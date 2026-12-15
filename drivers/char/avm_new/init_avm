@@ -42,13 +42,8 @@ done
 for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     dest=${i%.$KERNEL_CLASS}
     source="`pwd`/$i"
-    rm -f $dest 
-    echo -e "#############################################" >$dest
-    echo -e "# Makefile: automaticly genereated by $0" >>$dest
-    echo -e "#           `date`" >>$dest
-    echo -e "#############################################" >>$dest
-    echo -e "" >>$dest
-    cat  $source >> $dest
+    rm -f $dest
+    cp -fv $source $dest
     echo "EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST=\"\\\"$AVM_NEW_HWREV_LIST \\\"\"" >>$dest
 done
 

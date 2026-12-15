@@ -19,11 +19,6 @@
 #define _CPPHY_MGMT_H_
 
 void cpphy_mgmt_power_init(cpphy_mdio_t *mdio);
-void cpphy_mgmt_global_power(cpphy_mdio_t *mdio, unsigned int power_on);
-void cpphy_mgmt_global_power_set(cpphy_mdio_t *mdio, cpphy_power_mode_t mode);
-unsigned int cpphy_mgmt_check_link_phy(cpphy_mdio_t *mdio);
-unsigned int cpphy_mgmt_check_link_emv(cpphy_mdio_t *mdio);
-unsigned int cpphy_mgmt_check_link_orig(cpphy_mdio_t *mdio);
 unsigned int cpphy_mgmt_check_link(cpphy_mdio_t *mdio);
 void cpphy_mgmt_event_dataupdate(cpphy_mdio_t *mdio);
 void cpphy_mgmt_power(cpphy_mdio_t *mdio);
@@ -40,11 +35,6 @@ void cpphy_mgmt_work_stop(cpphy_mdio_t *mdio);
 cpmac_err_t cpphy_mgmt_init(cpphy_mdio_t *mdio);
 void cpphy_mgmt_deinit(cpphy_mdio_t *mdio);
 void cpphy_mgmt_support_data(cpphy_mdio_t *mdio);
-void cpphy_mgmt_debug(cpphy_mdio_t *mdio, unsigned int value);
-
-unsigned short cpphy_switch_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination);
-unsigned int cpphy_switch_check_assigned_vid(cpphy_mdio_t *mdio, unsigned short vid);
-void cpphy_switch_status(cpphy_mdio_t *mdio);
 
 #endif /*--- #if !defined(_CPPHY_MGMT_H_) ---*/
 

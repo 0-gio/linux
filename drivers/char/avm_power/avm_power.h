@@ -113,6 +113,7 @@ struct _power_managment_device_info {
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
 #define PM_TIME_INTERVALL          (24 * 3600) /*--- 24 h Intervall ---*/
 #define PM_TIME_ENTRIES            (24 * 6)    /*--- alle 10 Minuten ein Teilzeitfenster ---*/
+#define PM_MAX_USBHOSTINMWATT      (55*50)     /*--- 5.5 V * 500 mA ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _power_managment_cum_info {

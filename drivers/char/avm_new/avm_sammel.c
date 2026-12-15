@@ -31,7 +31,7 @@
 #include <linux/poll.h>
 #include <linux/timer.h>
 #include <linux/fs.h>
-/*--- #include <asm/semaphore.h> ---*/
+#include <asm/semaphore.h>
 
 /*------------------------------------------------------------------------------------------*\
  *  2.6 Kernel H-Files
@@ -61,7 +61,6 @@
 #include <asm/mips-boards/prom.h>
 #else
 #include <linux/env.h>
-#include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
 #include "avm_led.h"
@@ -77,10 +76,10 @@ MODULE_LICENSE("GPL");
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ar7wdt_no_reboot = 0;
-module_param(ar7wdt_no_reboot, int,  0744);
+module_param(ar7wdt_no_reboot, int,  0777);
 
 int avm_event_enable_push_button = 0;
-module_param(avm_event_enable_push_button, int, 0744);
+module_param(avm_event_enable_push_button, int, 0777);
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -191,7 +190,6 @@ int __init avm_sammel_init(void) {
     }
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
     avm_profiler_init();
-    printk("[avm]: AVM Simple Profiling enabled.\n");
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
     return 0;

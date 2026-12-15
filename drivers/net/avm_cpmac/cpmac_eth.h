@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -20,20 +20,23 @@ struct cpmac_devinfo {
     int                      is_wan;
     unsigned short           VID;
     struct net_device       *real_dev;
-    cpphy_mdio_t            *mdio;
     struct net_device_stats  stats;
     struct dev_mc_list      *old_mc_list;
     int                      old_allmulti;
     int                      old_promiscuity;
 };
 
+struct net_device *cpmac_register_eth_device(char              *name,
+                                             struct net_device *real_dev,
+                                             unsigned short     VID);
+
+struct net_device *cpmac_register_wan_device(char              *name,
+                                             struct net_device *real_dev,
+                                             unsigned short     VID);
+
 void cpmac_unregister_device(struct net_device *dev);
 
 void cpmac_update_device(struct net_device *dev, unsigned short VID);
-
-struct net_device *find_or_register_device(cpphy_mdio_t   *mdio,
-                                           char           *name,
-                                           unsigned short  VID);
 
 /* cpphy_main.c */
 void cpmac_set_wan_keep_tagging(struct net_device *dev, unsigned char enable);

@@ -113,9 +113,8 @@ union _TDM_RCR {
         volatile unsigned int Rsvd1:5;
         volatile unsigned int RWDLEN:3;
         volatile unsigned int RFRLEN:7;
-        volatile unsigned int Rsvd2:1;
         volatile unsigned int SetToOne:1;   /*--- should be set to 1 !! ---*/
-        volatile unsigned int Rsvd3:15;
+        volatile unsigned int Rsvd2:16;
     }Bits;
 };
 
@@ -129,9 +128,8 @@ union _TDM_XCR {
         volatile unsigned int Rsvd1:5;
         volatile unsigned int XWDLEN:3;
         volatile unsigned int XFRLEN:7;
-        volatile unsigned int Rsvd2:1;
         volatile unsigned int SetToOne:1;
-        volatile unsigned int Rsvd3:15;
+        volatile unsigned int Rsvd2:16;
     }Bits;
 };
 /*--------------------------------------------------------------------------------*\

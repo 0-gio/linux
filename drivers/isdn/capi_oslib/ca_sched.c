@@ -6,7 +6,7 @@
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <asm/atomic.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/ioport.h>
@@ -132,11 +132,7 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
             p_scheduler_workqueue = create_singlethread_workqueue("capi_oslib");
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
             INIT_WORK(&scheduler_work, (void (*)(void *))scheduler_tasklet_func, NULL);
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-            INIT_WORK(&scheduler_work, (void (*)(struct work_struct *))scheduler_tasklet_func);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
             return;
         } 
@@ -259,11 +255,7 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
             result = request_irq (
                     card->irq_num,
                     &capi_oslib_irq_handler,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
                     SA_INTERRUPT,
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-                    IRQF_DISABLED,
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
                     "capi_oslib",
                     card
                     );

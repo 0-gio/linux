@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -51,16 +51,16 @@
 #if !defined(AVM_CPMAC_H)
 #define AVM_CPMAC_H
 
-#if defined(__KERNEL__)
-#include <linux/skbuff.h>
-#endif /*--- #if defined(__KERNEL__) ---*/
+#define AVM_CPMAC_MAX_VLAN_GROUPS  16
+#define AVM_CPMAC_MAX_MAPPINGS     16
+#define AVM_CPMAC_MAX_PORTS        7
+#define AVM_CPMAC_MAX_DEVS         7
+#define AVM_CPMAC_MAX_DEVICE_NAME_LENGTH 6
+#define AVM_CPMAC_IOCTL_INFO       (SIOCDEVPRIVATE + 0)
+#define AVM_CPMAC_IOCTL_SET_CONFIG_N (SIOCDEVPRIVATE + 5)
+#define AVM_CPMAC_IOCTL_GET_CONFIG_N (SIOCDEVPRIVATE + 6)
 
-#define AVM_CPMAC_MAX_MAPPINGS     16u
-#define AVM_CPMAC_MAX_PORTS        7u
-#define AVM_CPMAC_MAX_DEVS         5u
-#define AVM_CPMAC_MAX_DEVICE_NAME_LENGTH 10u
-
-#define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 15)
+#define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 3)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -140,7 +140,7 @@ typedef struct {
 typedef struct {
   unsigned char number_of_devices;
   unsigned char wanport;
-  cpmac_device_struct device[AVM_CPMAC_MAX_DEVS];
+  cpmac_device_struct device[AVM_CPMAC_MAX_PORTS];
 } cpmac_switch_configuration_t;
 
 enum cpmac_adm_phy_power_mode {
@@ -170,24 +170,24 @@ typedef struct {
  *                                                                                          *
 \*------------------------------------------------------------------------------------------*/
 
-#define AVM_CPMAC_IOCTL_CONFIG_GET_INFO                 0x01u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE          0x02u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE          0x03u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL  0x04u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT  0x05u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER      0x06u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0au
-#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0bu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0cu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0du
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER         0x0eu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER         0x0fu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11u
-#define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12u
+#define AVM_CPMAC_IOCTL_CONFIG_GET_INFO                 0x01
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE          0x02
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE          0x03
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL  0x04
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT  0x05
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER      0x06
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0a
+#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0b
+#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0c
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0d
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER         0x0e
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER         0x0f
+#define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11
+#define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12
 
 
 struct avm_cpmac_ioctl_struct {

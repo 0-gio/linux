@@ -93,7 +93,7 @@ static unsigned char ikan6850_prio[38] = {
         3,      /* GIGE1 */
         0,      /* VDSP_IDMA2 = 15 */
         0,      /* VDSP_IDMA1 */
-        0,      /* DSP0_FL0 */
+        3,      /* DSP0_FL0 */
 #if defined(CONFIG_FUSIV_DSP_BASED_VOICE_V1_ARCH)
         0,      /* DSP0_FL1 */
 #else
@@ -113,7 +113,7 @@ static unsigned char ikan6850_prio[38] = {
         0,      /* VDSL_PHY */
         0,      /* DBUSC */
         0,      /* SPA */
-        4,      /* UART2 */
+        0,      /* UART2 */
         0,      /* WAP_GIGE   */
         4,      /* BMU_GIGE */
         0,      /* AP DMA */

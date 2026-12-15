@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -47,13 +47,16 @@ extern struct mcfw_netdriver *cpmac_mcfw_netdrv;
 extern int cpmac_mcfw_sourceid;
 #endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static volatile void (*cpmac_wan_receive)(struct sk_buff *skb) = 0; /* FIXME Move to global structure */
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_register_wan_receive(void (*wan_receive)(struct sk_buff *skb)) {
     local_bh_disable();
-    printk("***************** cpmac_register_wan_receive %p ****************\n", wan_receive); /* FIXME */
-    cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = wan_receive;
+    cpmac_wan_receive = wan_receive;
     local_bh_enable();
 }
 EXPORT_SYMBOL(cpmac_register_wan_receive);
@@ -63,7 +66,7 @@ EXPORT_SYMBOL(cpmac_register_wan_receive);
 \*------------------------------------------------------------------------------------------*/
 void cpmac_unregister_wan_receive(void) {
     local_bh_disable();
-    cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = 0;
+    cpmac_wan_receive = 0;
     local_bh_enable();
 }
 EXPORT_SYMBOL(cpmac_unregister_wan_receive);
@@ -98,9 +101,6 @@ static void log_from_dmaqueue(int wan) {
 #endif /*--- #if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG) ---*/
 
 
-#if !defined(CONFIG_FUSIV_VX180)
-
-
 /*------------------------------------------------------------------------------------------*\
  * Receive data from PHY
 \*------------------------------------------------------------------------------------------*/
@@ -108,13 +108,11 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                                    struct sk_buff *skb,
                                    unsigned int    length) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if !defined(CONFIG_FUSIV_VX180)
     int is_wan = 0;
-    unsigned int port = 1; /* Default for "silly" switches (e.g. 94.0.0.0 */
-    cpphy_mdio_t *mdio = cpmac_priv->cppi->mdio;
+    int port = 1; /* Default for "silly" switches (e.g. 94.0.0.0 */
 
     if(cpmac_if_check_mac_handle(cpmac_priv) != CPMAC_ERR_NOERR) {
-        DEB_ERR("[%s] ill mac_handle %p\n", __FUNCTION__, cpmac_priv);
+        DEB_ERR("[cpmac_if_data_from_phy] ill mac_handle %p\n", cpmac_priv);
         ret = CPMAC_ERR_ILL_HANDLE;
     } else {
         struct net_device *p_dev = cpmac_priv->owner;
@@ -126,21 +124,21 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
         __skb_trim(skb, length);
         skb->ip_summed = CHECKSUM_NONE;
 
-        /*--- DEB_TRC("[%s] %u %:24B ... \n", __FUNCTION__, skb->len, skb->data); ---*/
+        /*--- DEB_TRC("[cpmac_if_data_from_phy] %u %:24B ... \n", skb->len, skb->data); ---*/
 
         /* Discard big packets and packets with length 0 */
         if(   (length > 1522)
            || (   (length > 1518)
                && !CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)
               )
-           || (CPMAC_VLAN_IS_0_LEN_FRAME(skb->data) && !mdio->mode_pppoa)
+           || (CPMAC_VLAN_IS_0_LEN_FRAME(skb->data) && !cpmac_priv->cppi->mdio->mode_pppoa)
           ) {
             dev_kfree_skb_any(skb);
             if(length > 1518) {
                 cpmac_priv->local_stats_rx_length_errors++;
             }
             cpmac_priv->local_stats_rx_errors++;
-            DEB_WARN("[%s] drop pkt len %u\n", __FUNCTION__, length);
+            DEB_WARN("[cpmac_if_data_from_phy] drop pkt len %u\n", length);
             ret = CPMAC_ERR_DROPPED;
         } else {
             /* Port info in uniq_id per agreement with networking group */
@@ -152,45 +150,39 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                 while(1) { /* Cleaner solution than several if levels */
                     unsigned int devoffset;
 
-                    /*--- port = cpmac_priv->switch_config.map_vid_to_port[vid]; ---*/
-                    port = mdio->switch_config.vidgroup[mdio->switch_config.map_vid_to_group[vid]].port_in;
-                    devoffset = mdio->switch_config.map_port_to_dev[port];
+                    if(unlikely(   (cpmac_priv->map_in[vid].used == 0)
+                                || (cpmac_priv->map_in_port_dev[cpmac_priv->map_in[vid].port].used == 0))) {
+                        DEB_WARN("[cpmac_if_data_from_phy] Unused map entries!\n");
+                        break;
+                    }
+                    port = cpmac_priv->map_in[vid].port;
+                    devoffset = cpmac_priv->map_in_port_dev[port].dev;
                     skb->uniq_id |= (port + 1) << 24;
-                    is_wan = (port == mdio->switch_config.wanport);
+                    is_wan = (port == cpmac_priv->wanport);
 
                     assert(devoffset < AVM_CPMAC_MAX_DEVS);
-                    if(unlikely(mdio->switch_config.device[devoffset].net_device == 0)) {
+                    if(unlikely(cpmac_priv->devs[devoffset] == 0)) {
                         break; /* Device disappeared */
                     }
-                    p_dev = mdio->switch_config.device[devoffset].net_device;
-                    /*--- DEB_TRC("[%s] Received data on port %u for device '%s'\n", __FUNCTION__, port, p_dev->name); ---*/
+                    p_dev = cpmac_priv->devs[devoffset];
 
 #                   if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG)
                     log_from_dmaqueue(is_wan);
 #                   endif/*--- #if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG) ---*/
                     if(   !is_wan
-                       || mdio->switch_config.wanport_keeptags == 0
-                       || mdio->switch_config.wanport_default_vid == vid) {
+                       || cpmac_priv->wanport_keeptags == 0
+                       || cpmac_priv->wanport_default_vid == vid) {
                         /* Remove VLAN header */
-                        /*--- DEB_TRC("[%s] Removing VLAN header, because %s %s %s\n", ---*/
-                                /*--- __FUNCTION__, ---*/
-                                /*--- (!is_wan) ? "no wan  " : "", ---*/
-                                /*--- (mdio->switch_config.wanport_keeptags == 0) ? "no keep tags  " : "", ---*/
-                                /*--- (mdio->switch_config.wanport_default_vid == vid) ? "default vid" : ""); ---*/
                         memmove(skb->data + VLAN_HLEN, skb->data, 12);
                         skb_pull(skb, VLAN_HLEN);
                     }
 
-                    if(!p_dev) {
-                        p_dev = cpmac_priv->owner;
-                    } else {
-                        ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
-                        ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
-                    }
+                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
+                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
 
                     skb->dev = p_dev;
 #                   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-                    if(!(is_wan && mdio->mode_pppoa)) {
+                    if(!(is_wan && cpmac_priv->cppi->mdio->mode_pppoa)) {
                         if(cpmac_mcfw_netdrv) {
                             if(is_wan) {
                                 int rc;
@@ -209,36 +201,39 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
 
                     break; /* This while(1) should only run once! */
                 }
+            } else if(cpmac_priv->enable_vlan) {
+                DEB_INFO("[cpmac_if_data_from_phy] no 802.1, %u\n", skb->len);
             } else {
                 /* If there is exactly one virtual device, it should be the receiver */
-                if(mdio->switch_config.devices == 1) {
-                    if(mdio->switch_config.device[0].net_device != NULL) {
-                        p_dev = mdio->switch_config.device[0].net_device;
-                        if(!p_dev) {
-                            p_dev = cpmac_priv->owner;
+                if(cpmac_priv->devices == 1) {
+                    if(cpmac_priv->devs[0] != 0) {
+                        p_dev = cpmac_priv->devs[0];
+                        if(p_dev != cpmac_priv->owner) {
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
                         }
                     }
                 }
 #               if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-                if(mdio->f->get_phy_port) {
-                    port = mdio->f->get_phy_port(mdio, skb);
+                if(cpmac_priv->cppi->mdio->cpmac_switch == AVM_CPMAC_SWITCH_AR8216) {
+                    port = ar8216_get_phy_port(cpmac_priv->cppi->mdio, skb);
                     if(port == 100) {
                         return CPMAC_ERR_NOERR; /* skb reception postponed */
                     }
                     assert(port < AVM_CPMAC_MAX_PORTS);
-                    is_wan = (port == mdio->switch_config.wanport);
-                    p_dev = mdio->switch_config.device[mdio->switch_config.map_port_to_dev[port]].net_device;
-                    if(p_dev) {
-                        /*--- DEB_TRC("[%s] Received data on port %u for device %u\n", __FUNCTION__, port, cpmac_priv->map_in_port_dev[port].dev); ---*/
+                    is_wan = (port == cpmac_priv->wanport);
+                    if(cpmac_priv->map_in_port_dev[port].used) {
+                        p_dev = cpmac_priv->devs[cpmac_priv->map_in_port_dev[port].dev];
+                        /*--- DEB_TRC("[cpmac_if_data_from_phy] Received data on port %u for device %u\n", port, cpmac_priv->map_in_port_dev[port].dev); ---*/
                         if(p_dev != cpmac_priv->owner) {
                             ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
                             ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
                         }
                     } else {
-                        p_dev = cpmac_priv->owner;
+                        DEB_ERR("[cpmac_if_data_from_phy] Received data from port %u, which is in no device?\n", port);
                     }
                     /* The port should be 1-4, therefor there is no adjustment needed for the Atheros switches */
-                    /*--- skb->uniq_id |= (port) << 24; ---*/ /* Already done by get_phy_port */
+                    skb->uniq_id |= (port) << 24;
                 }
 
                 skb->dev = p_dev;
@@ -253,18 +248,13 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                         }
                     }
                 }
-#               else /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
-                if(p_dev != cpmac_priv->owner) {
-                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
-                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
-                }
-#               endif /*--- #else ---*/ /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+#               endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
             }
             skb->protocol = eth_type_trans(skb, p_dev);
             skb->dev = p_dev;
-            /*--- DEB_TRC("[%s] last data was received for device %s\n", __FUNCTION__, skb->dev->name); ---*/
-            if(is_wan && mdio->switch_config.wan_receive_function) {
-                mdio->switch_config.wan_receive_function(skb);
+            /*--- DEB_TRC("[cpmac_if_data_from_phy] last data was received for device %s\n", skb->dev->name); ---*/
+            if(is_wan && cpmac_wan_receive) {
+                (*cpmac_wan_receive)(skb);
             } else {
                 netif_rx(skb);
             }
@@ -272,7 +262,6 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
             cpmac_priv->net_dev_stats.rx_bytes += length;
         }
     }
-#   endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
     return ret;
 }
 
@@ -305,10 +294,32 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
         DEB_ERR("[cpmac_if_register] phy_id %u already registered\n", phy->instance);
         ret = CPMAC_ERR_ALREADY_REGISTERED;
     } else {
-        if(phy->mdio.switch_config.is_switch) {
-            sprintf(DevName, "cpmac%u", phy->instance);
-        } else {
-            sprintf(DevName, "eth%u", phy->instance);
+        /* FIXME: At this moment there is no precise switch info yet! */
+        char *hwrev = prom_getenv("HWRevision");
+        /* W503V, Speedbridge, 7240, 7270v2 */
+        if(hwrev && (   !(strncmp("136", hwrev, 3))
+                     || !(strncmp("143", hwrev, 3))
+                     || !(strncmp("144", hwrev, 3))
+                     || !(strncmp("145", hwrev, 3))
+                     || !(strncmp("147", hwrev, 3))
+                     || !(strncmp("148", hwrev, 3))
+                     || !(strncmp("149", hwrev, 3))
+                     )) {
+            phy->cpmac_switch = AVM_CPMAC_SWITCH_AR8216;
+        }
+        switch(phy->cpmac_switch) {
+            case AVM_CPMAC_SWITCH_ADM6996:
+            case AVM_CPMAC_SWITCH_ADM6996L:
+            case AVM_CPMAC_SWITCH_TANTOS:
+            case AVM_CPMAC_SWITCH_AR8216:
+            case AVM_CPMAC_SWITCH_ANY:
+                sprintf(DevName, "cpmac%u", phy->instance);
+                break;
+
+            case AVM_CPMAC_SWITCH_NONE:
+            default:
+                sprintf(DevName, "eth%u", phy->instance);
+                break;
         }
         if(!(p_dev = alloc_netdev(sizeof(cpmac_priv_t), DevName, cpmac_main_dev_init))) {
             DEB_ERR("[cpmac_if_register] no mem for device.\n");
@@ -355,14 +366,12 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
     return ret;
 }
 
-#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
-#   if !defined(CONFIG_FUSIV_VX180)
     if((ret = cpmac_if_check_mac_handle(cpmac_priv)) != CPMAC_ERR_NOERR) {
         DEB_ERR("[cpmac_if_release] ill mac_handle, %p\n", cpmac_priv);
     } else {
@@ -393,10 +402,6 @@ cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv) {
             cpmac_devices_installed--;
         }
     }
-#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
-    cpmac_priv = cpmac_priv; /* To avoid the warning */
-#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
     return ret;
 }
-
 

@@ -43,8 +43,6 @@ avm_power-objs	+=   \
 endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)
 avm_power-objs	+=   \
-					 wyatt_earp_vx180.o \
-					 dynpll.o \
-					 i2c.o
+					 wyatt_earp_vx180.o 
 endif
 endif

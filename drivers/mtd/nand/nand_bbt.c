@@ -449,9 +449,7 @@ static int create_bbt(struct mtd_info *mtd, uint8_t *buf,
 	for (i = startblock, once = 0; i < numblocks; once = 0) {
 		int ret;
 
-#if defined(ERASE_BAD_BLOCKS)
 rescan:
-#endif /*--- #if defined(ERASE_BAD_BLOCKS) ---*/
 		if (bd->options & NAND_BBT_SCANALLPAGES) {
 			ret = scan_block_full(mtd, bd, from, buf, readlen, scanlen, len);
         } else {
@@ -462,7 +460,6 @@ rescan:
 			return ret;
 
 		if (ret) {
-#if defined(ERASE_BAD_BLOCKS)
 			printk(KERN_WARNING "Bad eraseblock %d at 0x%08x\n", i >> 1, (unsigned int)from);
             if((once == 0) && (bd->options & NAND_BBT_RECOVER_BLOCK)) {
                 once = 1;
@@ -471,11 +468,9 @@ rescan:
                     goto rescan;
                 /*--- could not be recovered: will be/stay a bad block ---*/
             }
-#endif /*--- #if defined(ERASE_BAD_BLOCKS) ---*/
 			this->bbt[i >> 3] |= 0x03 << (i & 0x6);
 
 			mtd->ecc_stats.badblocks++;
-#if defined(ERASE_BAD_BLOCKS)
             if(once == 1) {
                 printk(KERN_INFO "Recover block failed !\n");
             }
@@ -483,7 +478,6 @@ rescan:
             if(once == 1) {
                 printk(KERN_INFO "Eraseblock successfully recovered\n");
             }
-#endif /*--- #if defined(ERASE_BAD_BLOCKS) ---*/
         }
 
 		i += 2;
@@ -1158,13 +1152,6 @@ static struct nand_bbt_descr smallpage_memorybased = {
 	.pattern = scan_ff_pattern
 };
 
-static struct nand_bbt_descr largepage_memorybased_8bit = {
-	.options = 0,
-	.offs = 0,
-	.len = 1,
-	.pattern = scan_ff_pattern
-};
-
 static struct nand_bbt_descr largepage_memorybased = {
 	.options = 0,
 	.offs = 0,
@@ -1265,15 +1252,8 @@ int nand_default_bbt(struct mtd_info *mtd)
 		this->bbt_td = NULL;
 		this->bbt_md = NULL;
 		if (!this->badblock_pattern) {
-            if (mtd->writesize > 512) {
-                if (this->options & NAND_BUSWIDTH_16) {
-                    this->badblock_pattern = &largepage_memorybased;
-                } else {
-                    this->badblock_pattern = &largepage_memorybased_8bit;
-                }
-            } else {
-                this->badblock_pattern = &smallpage_memorybased;
-            }
+			this->badblock_pattern = (mtd->writesize > 512) ?
+			    &largepage_memorybased : &smallpage_memorybased;
 		}
         /*--- printk("[NAND]: NAND_USE_MEMORY_BBT\n"); ---*/
 	}

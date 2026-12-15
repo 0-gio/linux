@@ -229,18 +229,18 @@ irqreturn_t ikan_gpio_manage_irq(int irq, void *dev_id) {
             ikan_gpio_set_bitmask(value_mask & handle->mask, 0);  /*--- Interrupt Acknowledge ---*/
 
             if(handle->is_both_edges)
-                    VX180_GPIO_BOTHEDGES(bit, 0);
-            if(handle->is_edge)
                 VX180_GPIO_SENSITIVE(bit, 0);
+            if(handle->is_edge)
+                    VX180_GPIO_BOTHEDGES(bit, 0);
 
             /*--- printk("gpio(%d)=0x%x/%x", bit, pflag->outputBits.flag_set, pflag->outputBits.flag_clr); ---*/
 
-            /*--- pflag->outputBits.flag_clr = (unsigned short) --*/(*handle->func)(value_mask & handle->mask);
+            handle->func(value_mask & handle->mask);
 
             if(handle->is_both_edges)
-                    VX180_GPIO_BOTHEDGES(bit, 1);
-            if(handle->is_edge)
                     VX180_GPIO_SENSITIVE(bit, 1);
+            if(handle->is_edge)
+                    VX180_GPIO_BOTHEDGES(bit, 1);
 
             ikan_gpio_set_bitmask(value_mask & handle->mask, 0);  /*--- Interrupt Acknowledge ---*/
             ikan_gpio_enable_irq(handle);
@@ -319,14 +319,12 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
                 case GPIO_LEVEL_SENSITIVE:
                     printk(KERN_ERR "[gpio %d]: GPIO_LEVEL_SENSITIVE\n", gpio_pin);
                     VX180_GPIO_SENSITIVE(gpio_pin, 0);
-                    VX180_GPIO_BOTHEDGES(gpio_pin, 0);
                     handle->is_edge = 0;
                     handle->is_both_edges = 0;
                     break;
                 case GPIO_EDGE_SENSITIVE:
                     printk(KERN_ERR "[gpio %d]: GPIO_EDGE_SENSITIVE\n", gpio_pin);
                     VX180_GPIO_SENSITIVE(gpio_pin, 1);
-                    VX180_GPIO_BOTHEDGES(gpio_pin, 0);
                     handle->is_edge = 1;
                     handle->is_both_edges = 0;
                     break;

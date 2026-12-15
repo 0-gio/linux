@@ -12,6 +12,7 @@
 #include <net/sock.h>
 #include <linux/sched.h>
 #include <linux/version.h>
+#include <asm/semaphore.h>
 
 #include "transparent.h"
 

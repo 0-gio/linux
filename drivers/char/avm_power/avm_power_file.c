@@ -37,9 +37,6 @@
 #include <linux/file.h>
 #include <linux/avm_power.h>
 #include <linux/avm_event.h>
-#include <linux/netdevice.h>
-#include <linux/mm.h>
-#include <linux/swap.h>
 /*--- #include <asm/semaphore.h> ---*/
 #include <asm/errno.h>
 /*--- #include <linux/wait.h> ---*/
@@ -50,14 +47,6 @@
 #include "wyatt_earp.h"
 #if defined(CONFIG_MIPS_UR8)
 #include <asm/mach-ur8/hw_gpio.h>
-#include <asm/mach-ur8/hw_irq.h>
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-#include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-
-#include "dynpll.h" 
-
 /*--- fiktive Werte: ---*/
 #define MIN_SYSTEMCLK           120000000
 #define STD_SYSTEMCLK           120000000
@@ -115,7 +104,6 @@ MODULE_LICENSE("GPL");
 #define ETH_MODE     "ETH_MODE"
 #define IDLE_MODE    "IDLE_MODE"
 #define SEMTECH_MODE "SEMTECH_MODE"
-#define DYNPLL_MODE   "DYNPLL_MODE"
 
 static volatile struct _power_managment_clients *PwClientAnker;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
@@ -145,109 +133,32 @@ static struct _telefonieprofile {
     unsigned int on;
 } telefonevent;
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _powermanagment_status_event {
-    void *handle;
-    int dsl_status;
-} powermanagment_status_event;
-
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
 static void avmevent_telefonprofile_notify(void *context, enum _avm_event_id id);
-static void avm_event_powermanagment_status_notify(void *context, enum _avm_event_id id);
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-
-#if defined(DECTSYNC_PATCH)
-static int idle_dectsynchandler(void);
-static int timer_dectsynchandler(int cycles_per_jiffy);
-static int get_dectsyncwaste_idle(void);
-static void set_dectsyncrun(unsigned int run);
-
-/*--- #define DEBUG_DECTSYNC ---*/
-#if defined(DEBUG_DECTSYNC)
-#define DBG_DS_TRC(args...)     printk(KERN_ERR args)
-/*--- #define DBG_DS_TRC(args...)  ---*/
-#else
-#define DBG_DS_TRC(args...)
-#endif
-
-#define DBG_DS_ERR(args...)     printk(KERN_ERR args)
-
-#define TIME_DIFF(act, old) ((unsigned long)(act) - (unsigned long)(old)) 
-
-#if 0
-#define CLK_TO_USEC(a) ((a) / (gdectsync.clk) )
-#define CLK_TO_MSEC(a) ((a) / (gdectsync.clk) / 1000)
-#define USEC_TO_CLK(a) ((a) * gdectsync.clk )
-#else
-#define UR8_MHZ  180L
-/*--- #define CLK_TO_NSEC(a) ((a) * (1000L /  UR8_MHZ))   ---*//*--- ggT(1000, 180) = 20 ---*/
-#define CLK_TO_NSEC(a) (((long)(a) * (1000L / 20)) /  (UR8_MHZ / 20))  /*--- ggT(1000, 180) = 20 ---*/
-#define CLK_TO_USEC(a) ((a) / UR8_MHZ )
-#define CLK_TO_MSEC(a) ((a) / UR8_MHZ / 1000)
-#define USEC_TO_CLK(a) ((a) * UR8_MHZ)
-#endif
-struct _dectsynchandler {
-    enum { resetmode, inactive, invalid_clk, init_dectsync, calibration_mode, calibration_mode2, calibrate_timerirq_delay, calibrate_timerirq, timerset_ok, corrupt_mode, wlantraffic_mode} state; 
-    unsigned long clk;
-    unsigned int wastepercent;
-    unsigned long waste_idle;
-    int cycles_per_jiffy;
-    int dt_offset;
-    int run;
-    int failcntdown;
-    int lastwasgood;
-    unsigned long synccnt;
-    unsigned long synclost;
-    unsigned long periodjiffies;
-    unsigned long periodcycle;
-    int goodcnt, periodcnt;
-    unsigned long settriggerusec;
-    unsigned long lowedgejiffies;
-    unsigned long lowedgecycles;
-    unsigned long lowcycles;
-    signed   long nohigh;
-    signed   long drift;
-    unsigned long violation;
-    unsigned long timeout;
-    unsigned long latency;
-    unsigned long goodpercent;
-    unsigned long avg_cycle_perjiffies;
-    unsigned long last_wlan_traffic;
-    unsigned long maxrun;
-    unsigned long start_maxrun;
-} gdectsync;
-#define DECT_SYNCGPIO       CONFIG_AVM_DECT_SYNC
-#define DECTFAILCNTDOWN     (120 * HZ)
-static void get_wlantraffic(unsigned long *rx_bytes, unsigned long *tx_bytes);
-
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
 
 /*-------------------------------------------------------------------------------------*\
  * Liste von registrierten Treibern, die den PowermanagmentCallback-Befehl bekommen
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry dslmode_entries[] =  {
-    { "speedup",    AVM_PM_CB_IGNORE,                 0 },  /*--- idleabhängiges Speedup-Control FastSpeed wird durch ATA-Abfrage verhindert ---*/
-    { "adsl_event", AVM_PM_CB_IGNORE,                10 },  /*--- DSL an: erzeuge Event ---*/
-    { "adsl",       AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },  /*--- DSL an ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                 0 },  /*--- idleabhängiges Speedup-Control FastSpeed wird durch ATA-Abfrage verhindert ---*/
+    { "adsl"   , AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },     /*--- DSL an ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry atamode_entries[] =  {
-    { "speedup",    AVM_PM_CB_IGNORE,                0 },   /*--- idleabhängiges Speedup-Control an ---*/
-    { "adsl_event", AVM_PM_CB_IGNORE,                1 },                  /*--- DSL komplett aus: erzeuge Event ---*/
-    { "adsl",       AVM_PM_CB_UNINSTALLED_OR_FAILED, 1 },   /*--- DSL komplett aus ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                0 },   /*--- idleabhängiges Speedup-Control an ---*/
+    { "adsl",    AVM_PM_CB_UNINSTALLED_OR_FAILED, 1 },   /*--- DSL komplett aus ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry vdslmode_entries[] =  {
-    { "speedup",    AVM_PM_CB_IGNORE,             0x80 },     /*--- kein idleabhängiges Speedup-Control ??? ---*/ 
-    { "adsl_event", AVM_PM_CB_IGNORE,               10 },     /*--- VDSL oder DSL (FUSIV) an: erzeuge Event ---*/
-    { "adsl",       AVM_PM_CB_UNINSTALLED_OR_FAILED, 3 },     /*--- (VDSL) OHIO/UR8-DSL aus aber Spannung an ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                0x80 },     /*--- kein idleabhängiges Speedup-Control ??? ---*/ 
+    { "adsl",    AVM_PM_CB_UNINSTALLED_OR_FAILED, 3 },        /*--- DSL aus aber Spannung an ---*/
     { NULL, 0, 0 }
 };
 
@@ -491,45 +402,6 @@ static struct _power_managment_dest_entry powerup_slic2_entries[] =  {
     { "isdn",  AVM_PM_CB_FAILED, 0x21 },         /*--- ueber PCM-Register anschalten ---*/
     { NULL, 0, 0 }
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pots_load_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x203 },        /*--- nur wenn TE aktuell Wechsel notwendig ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },         /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",   AVM_PM_CB_IGNORE, 0x210 },                      /*--- lade POTS-File ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry te_load_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x202 },        /*--- nur wenn POTS aktuell Wechsel notwendig ---*/
-    { "pcmlink", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },         /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",  AVM_PM_CB_IGNORE, 0x211 },                       /*--- lade TE-File ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry tepots_switchauto_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x204 },        /*--- AutoMode an ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry tepots_switchmanu_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x205 },        /*----AutoMode aus ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
- * wird vom pcmlink-Treiber ausgewertet:
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry teactive_entries[] =  {
-    { "piglet",  AVM_PM_CB_FAILED, 0x201 },
-    { NULL, 0, 0 }
-};
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*-------------------------------------------------------------------------------------*\
  * powermode mit nachfolgender Powermanagment-Treiber-Liste
@@ -576,11 +448,6 @@ static struct _power_managment power[] = {
     { "powerup_slic2",          powerup_slic2_entries,    PM_ACESS_ALL},
     { "wlan_booston",           powerup_wlan_entries,     PM_ACESS_ALL},    /*--- anheben der Spannung 7212 auf 1.2V ---*/
     { "wlan_boostoff",          powerdown_wlan_entries,   PM_ACESS_ALL},
-    { "pots_load",              pots_load_entries,        PM_ACESS_ALL},
-    { "te_load",                te_load_entries,           PM_ACESS_ALL},
-    { "tepots_switchauto",      tepots_switchauto_entries, PM_ACESS_ALL},
-    { "tepots_switchmanu",      tepots_switchmanu_entries, PM_ACESS_ALL},
-    { "te_active",              teactive_entries,          PM_ACESS_ALL},    /*--- die letzten werden die ersten sein (wird alle 8 msec aufgerufen) ---*/
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
     { NULL, NULL, 0}
 };
@@ -592,7 +459,6 @@ static int avm_power_open(struct inode *, struct file *);
 static int avm_power_close(struct inode *, struct file *);
 static int avm_power_dspboost_Callback(int state);
 static int avm_power_event_Callback(int state);
-static int avm_power_adsl_event_Callback(int state);
 #if defined(CONFIG_MIPS_UR8)
 static int avm_power_usb_Callback(int state);
 static int avm_power_wlan_Callback(int state);
@@ -754,13 +620,7 @@ static struct resource avmpower_gpioressource[] = {
     .name  = "usb_power",
     .flags = IORESOURCE_IO,		 
     .start = GPIO_BIT_DRVVBUS,
-    .end   = GPIO_BIT_DRVVBUS,
-#if defined(DECTSYNC_PATCH)
-    .name  = "dectsync",
-    .flags = IORESOURCE_IO,		 
-    .start = DECT_SYNCGPIO,
-    .end   = DECT_SYNCGPIO,
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
+    .end   = GPIO_BIT_DRVVBUS
 }
 };
 static unsigned int gRequestAvmPower_ok;
@@ -883,12 +743,6 @@ int __init avm_power_init(void) {
                            avmevent_telefonprofile_notify,
 						   &telefonevent
 						   );
-    powermanagment_status_event.handle = avm_event_source_register( "powermanagment_status", (
-                           (((unsigned long long) 1) << avm_event_id_powermanagment_status)),
-                           avm_event_powermanagment_status_notify,
-						   &powermanagment_status_event
-						   );
-    PowerManagmentRegister("adsl_event", avm_power_adsl_event_Callback);        /*--- nun wird zusaetzlich ein Event erzeugt ---*/
 #endif
     DEB_INFO("[avm_power]: major %d (success)\n", MAJOR(avm_power.device));
     return 0;
@@ -915,10 +769,6 @@ void __exit avm_power_cleanup(void) {
     if(telefonevent.handle) { 
       avm_event_source_release(telefonevent.handle);
       telefonevent.handle = NULL;
-    }
-    if(powermanagment_status_event.handle) { 
-      avm_event_source_release(powermanagment_status_event.handle);
-      powermanagment_status_event.handle = NULL;
     }
 #endif
 #if defined(CONFIG_MIPS_UR8)
@@ -1111,18 +961,6 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
         sscanf(p, "%u", &avm_power_activate_semtechfix);
         return write_length;
 #endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-#if defined(CONFIG_MIPS_FUSIV) & 0
-    } else if(!strncmp(DYNPLL_MODE, p, sizeof(DYNPLL_MODE) - 1)) {
-        p += sizeof(DYNPLL_MODE) - 1;
-        if(avm_power_write_find_special_char(&p, '=') == 0) {
-            unsigned int freq;
-            sscanf(p, "%d", &freq);
-            dynpll_setfrequency(freq);
-        } else {
-            dynpll_showregister();
-        }
-
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     } else if(!strncmp(IDLE_MODE, p, sizeof(IDLE_MODE) - 1)) {
         p += sizeof(IDLE_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -1171,12 +1009,12 @@ static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
                 locked = 1;
                 flags = LOCK();
             }
-            if((ret = registered_client->CallBackPowerManagmentControl(powermodetab[i].state))) {
+            if(registered_client->CallBackPowerManagmentControl(powermodetab[i].state)) {
                 if(powermodetab[i].mandatory & (AVM_PM_CB_UNINSTALLED_OR_FAILED | AVM_PM_CB_FAILED)) {
-                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->stop ret=%x\n", powermodetab[i].client_name, powermodetab[i].state, ret);
+                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->stop\n", powermodetab[i].client_name, powermodetab[i].state);
+                    ret = 1;
                 } else {
-                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->ignore ret=%x\n", powermodetab[i].client_name, powermodetab[i].state, ret);
-                    ret = 0;
+                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->ignore\n", powermodetab[i].client_name, powermodetab[i].state);
                 }
             } else {
                 DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment ok\n", powermodetab[i].client_name, powermodetab[i].state);
@@ -1641,16 +1479,6 @@ static int avm_power_event_Callback(int state){
     return 0;
 }
 /*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int avm_power_adsl_event_Callback(int state){
-    powermanagment_status_event.dsl_status = state; 
-    /*--- printk("avm_power_event_Callback: %d\n", state); ---*/
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    avm_event_powermanagment_status_notify(&powermanagment_status_event, avm_event_id_powermanagment_status);
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
  * state: 0     normal 
  *        1     boost
  *        2     maxboost
@@ -1762,30 +1590,6 @@ static void avmevent_telefonprofile_notify(void *context, enum _avm_event_id id)
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void avm_event_powermanagment_status_notify(void *context, enum _avm_event_id id){
-    struct _powermanagment_status_event *ppm = (struct _powermanagment_status_event *)context;
-    struct _avm_event_powermanagment_status *event;
-    int handled;
-
-	if(id != avm_event_id_powermanagment_status){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_powermanagment_status *)kmalloc(sizeof(struct _avm_event_powermanagment_status), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-	event->substatus = dsl_status;
-	event->param.dsl_status = ppm->dsl_status;
-	handled = avm_event_source_trigger(ppm->handle, id, sizeof(struct _avm_event_powermanagment_status), event);
-    if(handled == 0) {
-        /*--- printk(KERN_WARNING "[avm_power]event: %d not handled\n", id); ---*/
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
     struct _avm_event_temperature *event;
@@ -1802,10 +1606,7 @@ static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
     }
 	event->event_header.id = id;
 	event->temperature     = pm_info->deviceinfo[powerdevice_temperature].power_rate;
-
-    if(avm_power_disp_loadrate & 8) {
-        printk(KERN_ERR "[avm_power]temperature event: %d\n", event->temperature);
-    }
+    /*--- printk(KERN_ERR "[avm_power]temperature event: %d\n", event->temperature); ---*/
 	handled = avm_event_source_trigger(pm_info->temperature_eventhandle, id, sizeof(struct _avm_event_temperature), event);
     if(handled == 0) {
         printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
@@ -1816,14 +1617,6 @@ static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
 static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
     struct _avm_event_cpu_idle *event;
-    struct sysinfo meminfo;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
-	struct page_state ps;
-#endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-	unsigned long inactive;
-	unsigned long active;
-	unsigned long free;
-    long hard_mem;
     int handled;
 
 	if(id != avm_event_id_cpu_idle){
@@ -1839,33 +1632,7 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
 	event->cpu_idle       = pm_info->deviceinfo[powerdevice_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_loadrate].power_rate;
 	event->dsl_dsp_idle   = 0; /*--- todo ---*/
 	event->voice_dsp_idle = 0; /*--- todo ---*/
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
-	get_page_state(&ps);
-#endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-	get_zone_counts(&active, &inactive, &free);
-    si_meminfo(&meminfo);
-	si_swapinfo(&meminfo);
-
-    event->mem_physfree     = (unsigned char)((meminfo.freeram * 100) / (meminfo.totalram |1));
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
-    hard_mem = ps.nr_dirty + ps.nr_writeback + ps.nr_mapped + ps.nr_slab;
-#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-    hard_mem = global_page_state(NR_FILE_DIRTY) + global_page_state(NR_WRITEBACK) + global_page_state(NR_FILE_MAPPED) +
-               global_page_state(NR_SLAB_UNRECLAIMABLE) +
-               global_page_state(NR_ANON_PAGES); 
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-    if(active > hard_mem) hard_mem = active;
-
-    event->mem_strictlyused = (unsigned char)((hard_mem * 100) / (meminfo.totalram |1));
-    event->mem_cacheused    = (unsigned char)(100 - event->mem_strictlyused - event->mem_physfree); 
-
-    if(avm_power_disp_loadrate & 4) {
-        printk(KERN_ERR"[avm_power_disp_loadrate] cpu-idle-event: MEM: %d %d %d %%, active=%ld free=%ld/%ld\n", 
-                        event->mem_strictlyused, event->mem_cacheused, event->mem_physfree, active, free, meminfo.freeram);
-    }
 	handled = avm_event_source_trigger(pm_info->cpu_idle_eventhandle, id, sizeof(struct _avm_event_cpu_idle), event);
-
     if(handled == 0) {
         printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
     }
@@ -2028,7 +1795,7 @@ static void convert_isdnpowerstate(unsigned int *SaveValue, unsigned int Value) 
 \*--------------------------------------------------------------------------------*/
 static int pm_ressourceinfo_thread( void *data ) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)data;
-    int flags, usbmwatt, normmwatt;
+    int flags;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     int device, mWatt, norm_p, rate;
     int init = 1, activ_ethports, i;
@@ -2107,21 +1874,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         pm_info->stat.rate_battchargeact = (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].norm_power_rate) == 0) ? 0 : 
                                            (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].power_rate) * 100) / 
                                            (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].norm_power_rate));               /*--- Batterieladeverbrauch (DECT) ---*/
-        usbmwatt = PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) +
-                   PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host2]) +
-                   PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host3]) +
-                   0;
-        normmwatt = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) +
-                    PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host2]) +
-                    PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host3]) +
-                    0;
-        if(normmwatt) {
-            usbmwatt = (usbmwatt * 100) / normmwatt;
-            if(usbmwatt > 100) {
-                usbmwatt = 100;
-            }
-        }
-        pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
+        pm_info->stat.rate_usbhostact    = (unsigned char)((PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) * 100) / PM_MAX_USBHOSTINMWATT);             /*--- USB-Leistungsverbrauch in mWatt ---*/
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
 #if 0
         printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
@@ -2237,9 +1990,6 @@ static const char *pm_name_device(enum  _powermanagment_device device) {
         case powerdevice_charge:        return "powerdevice_charge";
         case powerdevice_loadrate:      return "powerdevice_loadrate";
         case powerdevice_temperature:   return "powerdevice_temperature";
-        case powerdevice_dectsync:      return "powerdevice_dectsync";
-        case powerdevice_usb_host2:     return "powerdevice_usb_host2";
-        case powerdevice_usb_host3:     return "powerdevice_usb_host3";
         case powerdevice_maxdevices:    return "powerdevice_maxdevices";
     }
     return "powerdevice_unknown";
@@ -2306,60 +2056,14 @@ static void pm_ressourceinfo_scriptparse(char *line) {
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
-int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate){
+void PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate){
     int flags = 0, changes = 0, ready;
     
     if((unsigned)device >= powerdevice_maxdevices) {
         DEB_ERR("[avm_power]PowerManagmentRessourceInfo: unknown device: %d\n", device);
-        return 0;
+        return;
     }
     ready =  pm_ressourceinfo.thread_id;
-#if defined(DECTSYNC_PATCH)
-    if(device == powerdevice_dectsync) {
-        if(ready == 0) {
-            return 0;
-        }
-        if(power_rate < 0) {
-            if(power_rate == -1) {
-                /*--- Piglet sagt wir haben DECT ---*/
-                gdectsync.state = init_dectsync;
-            } else if(power_rate == -2) {
-                gdectsync.state = resetmode;
-            } else {
-                printk(KERN_ERR"dectsync: cnt %ld %s lost %ld wp=%d %% good=%lu.%02lu %% - v/l/t=%lu/%lu/%lu low=%lu usec\n",
-                   gdectsync.synccnt, 
-                   gdectsync.state == timerset_ok ? "activ" : "is off - last value:", 
-                   gdectsync.synclost,
-                   gdectsync.wastepercent,
-                   gdectsync.goodpercent / 100, gdectsync.goodpercent % 100,
-                   gdectsync.violation, gdectsync.latency, gdectsync.timeout,
-                   CLK_TO_USEC(gdectsync.lowcycles));
-            }
-            power_rate = 0;
-        }
-        if(power_rate == 0) {
-            /*--- Indikator das jetzt im Idle-Kontext ---*/
-            return idle_dectsynchandler();
-        }
-        /*--- Indikator das jetzt im Timer-Kontext ---*/
-        return timer_dectsynchandler(power_rate);
-    }
-    if(device == powerdevice_loadrate) {
-        gdectsync.run = power_rate;
-        if(gdectsync.run == 100) {
-            gdectsync.maxrun++;
-        }
-        if(gdectsync.maxrun && TIME_DIFF(jiffies, gdectsync.start_maxrun) > (10 * HZ)) {
-            gdectsync.start_maxrun = jiffies;
-            printk(KERN_ERR"[%lu]maxrun: %ld\n", jiffies, gdectsync.maxrun);
-            gdectsync.maxrun = 0;
-        }
-        if(gdectsync.wastepercent < power_rate) {
-            /*--- Korrektur der power-rate ---*/
-            power_rate -=  gdectsync.wastepercent;
-        }
-    }
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
     if(ready) flags = LOCK();   /*--- falls vor Initialisierung dieses Moduls aufgerufen: kein lock ---*/
     if(pm_ressourceinfo.deviceinfo[device].power_rate != power_rate) {
         if((device == powerdevice_isdnte) || (device == powerdevice_isdnnt)) {
@@ -2367,27 +2071,12 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         } else {
             pm_ressourceinfo.deviceinfo[device].power_rate = power_rate;
         }
-        if((avm_power_disp_loadrate & 1) && (device == powerdevice_loadrate)) {
-#if defined(DECTSYNC_PATCH)
-            if(gdectsync.state == timerset_ok) 
-                printk(KERN_ERR"[%lu]idle: %d %%(%d %%) dectsync: %lu lost %ld wp=%d %% good=%lu.%02lu %% dt=%lu us - v/l/t=%lu/%lu/%lu low=%lu us drift=%ld ns\n",
-                   jiffies,
-                   100 - power_rate, power_rate, 
-                   gdectsync.synccnt, gdectsync.synclost,
-                   gdectsync.wastepercent,
-                   gdectsync.goodpercent / 100, gdectsync.goodpercent % 100,
-                   gdectsync.settriggerusec,
-                   gdectsync.violation, gdectsync.latency, gdectsync.timeout,
-                   CLK_TO_USEC(gdectsync.lowcycles),
-                   CLK_TO_NSEC(gdectsync.drift)
-                   );
-            else
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-                printk(KERN_ERR"[%lu]idle: %d %%(%d %%)\n", jiffies, 100 - power_rate, power_rate);
+        if(avm_power_disp_loadrate && (device == powerdevice_loadrate)) {
+            printk(KERN_ERR"idle: %d %%(%d %%)\n", 100 - power_rate, power_rate);
         }
         changes = (ready && pm_ressourceinfo.NormP) ? 1 : 0;   /*--- nur wenn Thread existiert und script geladen ----*/
         pm_ressourceinfo.Changes += changes;
-        if((avm_power_disp_loadrate & 2) && (device != powerdevice_loadrate)) printk(KERN_ERR"[avm_power]PowerManagmentRessourceInfo: device: %s value=(%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes);
+        /*--- if(device != powerdevice_loadrate) DEB_ERR("[avm_power]PowerManagmentRessourceInfo: device: %s value=(%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes); ---*/
 
     }
     if(ready) UNLOCK(flags);
@@ -2399,486 +2088,6 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         avm_power_semtechfix();
     }
 #endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-    return 0;
 }
 EXPORT_SYMBOL(PowerManagmentRessourceInfo);
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-
-#if defined(DECTSYNC_PATCH)
-#define DECT_SYNC_CHECK()   (hw_gpio->InputData.Register & (1 << DECT_SYNCGPIO))
-#define KBIT_TO_BYTES(kbit, sec) ((kbit) * (sec) * 1000 / 8)
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int check_irq_set(unsigned int irq) {
-    struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
-    unsigned int _irq = irq - (MIPS_EXCEPTION_OFFSET);
-    return(IRQ->status_set_reg[_irq / 32] & (1 << (_irq % 32)));
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline int check_dectsyncgpio(unsigned long clktimeout, unsigned int set, unsigned statereset){
-    volatile struct _hw_gpio *hw_gpio = (struct _hw_gpio *)UR8_GPIO_BASE;
-    register unsigned long start_time, end_time;
-
-    start_time  = get_cycles();
-    if(set) set = (1 << DECT_SYNCGPIO);
-    while(DECT_SYNC_CHECK() == set) {
-        end_time = get_cycles();
-        if((clktimeout > USEC_TO_CLK(11000)) || (TIME_DIFF(end_time, start_time) > clktimeout)) {
-            if(statereset) {
-                gdectsync.periodjiffies = jiffies;
-                gdectsync.periodcnt     = 0;
-                gdectsync.state         = corrupt_mode;
-            }
-            return 0;
-        }
-    }
-    end_time = get_cycles();
-    return TIME_DIFF(end_time, start_time);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned int lclock_notify(enum _avm_clock_id clock_id, unsigned int new_clk) {
-    if(gdectsync.state == inactive) {
-        return 0;
-    }
-    if(clock_id == avm_clock_id_cpu) {
-        gdectsync.clk = new_clk / 2 / 1000000;
-    }
-    if(gdectsync.clk != UR8_MHZ) {
-        printk("[dectsync]invalid cycle-cnt %lu\n", gdectsync.clk);
-        gdectsync.state = invalid_clk;
-    } else {
-        gdectsync.state = init_dectsync;
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
- * im Idle-Kontext
-\*--------------------------------------------------------------------------------*/
-static int idle_dectsynchandler(void) {
-    volatile struct _hw_gpio *hw_gpio = (struct _hw_gpio *)UR8_GPIO_BASE;
-    int flags = 0;
-    register unsigned long start_time, low, high, periodcnt,  wlan_diff;
-    unsigned long rx_wlan_bytes, tx_wlan_bytes;
-
-    switch(gdectsync.state) {
-        case resetmode:
-            DBG_DS_ERR("[dectsync] inactive\n");
-            avm_gpio_ctrl(DECT_SYNCGPIO, GPIO_PIN, GPIO_OUTPUT_PIN);
-            avm_gpio_out_bit(DECT_SYNCGPIO, 0);
-            gdectsync.violation = gdectsync.latency = gdectsync.periodcnt = gdectsync.timeout = 0;
-            gdectsync.state = inactive;
-            break;
-        case invalid_clk:
-        case inactive:
-            break;
-        case init_dectsync:
-            DBG_DS_TRC("[%lu][dectsync] calibration\n", jiffies);
-            avm_gpio_ctrl(DECT_SYNCGPIO, GPIO_PIN, GPIO_INPUT_PIN);
-            gdectsync.clk = (avm_get_clock_notify(avm_clock_id_cpu, lclock_notify) / 2 / 1000000);
-            if(gdectsync.clk != UR8_MHZ) {
-                printk("[dectsync]invalid cycle-cnt %lu -> inactive\n", gdectsync.clk);
-                gdectsync.state = invalid_clk;
-                break;
-            }
-            gdectsync.state         = calibration_mode;
-            gdectsync.periodjiffies = jiffies;
-            gdectsync.wastepercent  = 0; 
-            break;
-        case calibration_mode:
-            if(gdectsync.run > 80) {
-                break;
-            }
-            flags = LOCK();
-            start_time = get_cycles();
-            high = avm_gpio_in_bit(DECT_SYNCGPIO);
-            if(high == 0) {
-                UNLOCK(flags);
-                break;
-            }
-            /*--- wir erkennen einen Pegel nur die kuerzerer Highphase ausmessen: ---*/
-            gdectsync.failcntdown = DECTFAILCNTDOWN;
-            gdectsync.state = calibration_mode2;
-            UNLOCK(flags);
-            break;
-        case calibration_mode2:
-            /*--- lieber nur die kuerzere High-Phase ausmessen: ---*/
-            if(gdectsync.run > 80) {
-                break;
-            }
-            flags = LOCK();
-            start_time = get_cycles();
-            high = avm_gpio_in_bit(DECT_SYNCGPIO);
-            if(high == 1) {
-                gdectsync.failcntdown = DECTFAILCNTDOWN;
-                UNLOCK(flags);
-                break;
-            }
-            if(gdectsync.failcntdown) {
-                gdectsync.failcntdown--;
-                if(gdectsync.failcntdown == 0) {
-                    gdectsync.state = calibration_mode;
-                    UNLOCK(flags);
-                    break;
-                }
-            }
-            /*--- warte auf Flankenwechsel low -> high ---*/
-            if((low = check_dectsyncgpio(USEC_TO_CLK(4500), 1, 1)) == 0) {
-                UNLOCK(flags);
-                break;
-            }
-            if(check_irq_set(UR8INT_C55_DSP0)) {
-                DBG_DS_TRC("[%lu][dectsync]stop while UR8INT_C55_DSP0\n", jiffies);
-                UNLOCK(flags);
-                break;
-            }
-            /*--- warte auf Flankenwechsel high -> low ---*/
-            if((high = check_dectsyncgpio(USEC_TO_CLK(6050), 0, 1)) == 0) {
-                DBG_DS_TRC("[%lu][dectsync]can't get tx-dect-mode\n", jiffies);
-                UNLOCK(flags);
-                break;
-            }
-            low = (USEC_TO_CLK(10000) - high);
-            gdectsync.periodjiffies = jiffies;
-            gdectsync.state         = calibrate_timerirq_delay;
-            DBG_DS_ERR("[%lu][dectsync]low/high %ld/%ld usec blocked %ld usec\n", jiffies, CLK_TO_USEC(low), CLK_TO_USEC(high), CLK_TO_USEC(TIME_DIFF(get_cycles(), start_time)));
-            UNLOCK(flags);
-            break;
-        case calibrate_timerirq_delay:
-            if(TIME_DIFF(jiffies, gdectsync.periodjiffies) > (HZ * 2)) {
-                gdectsync.periodjiffies = jiffies;
-                gdectsync.state         = calibrate_timerirq;
-            }
-            break;
-        case timerset_ok: 
-            flags = LOCK();
-            /*--- hier mal schauen, ob wir hier wieder einen Highpegel messen koennen ---*/
-            if((gdectsync.lowedgejiffies == jiffies) && DECT_SYNC_CHECK()) {
-                unsigned long lowcycles;
-                gdectsync.lowedgejiffies = 0;
-                /*--- wir haben High-Pegel detektiert ---*/
-                lowcycles = TIME_DIFF(get_cycles(), gdectsync.lowedgecycles);
-#if defined(DEBUG_DECTSYNC) & 0
-                if(((CLK_TO_USEC(lowcycles) + 127) & ~0xFF) != ((CLK_TO_USEC(gdectsync.lowcycles) + 127) & ~0xFF)) {
-                    DBG_DS_TRC("[%lu][dectsync]idle: %ld -> %ld\n", jiffies, CLK_TO_USEC(gdectsync.lowcycles), CLK_TO_USEC(lowcycles));
-                }
-#endif/*--- #if defined(DEBUG_DECTSYNC) ---*/
-               gdectsync.lowcycles = lowcycles;
-            }
-            periodcnt =  gdectsync.periodcnt;
-            if((TIME_DIFF(jiffies, gdectsync.periodjiffies) >=  10 * HZ) && periodcnt) {
-               gdectsync.goodpercent   = ((gdectsync.goodcnt * 10 * 1000) + 1) / periodcnt;
-               gdectsync.wastepercent  = CLK_TO_USEC(gdectsync.waste_idle) / 100 / periodcnt;
-               gdectsync.settriggerusec  = CLK_TO_USEC((gdectsync.avg_cycle_perjiffies / periodcnt) << 10);
-               DBG_DS_TRC("[%lu][%lu][dectsync]waste %ld %%(syncnt=%ld good=%lu.%02lu %% dt=%lu usec) low=%ld usec v/l/t=%lu/%lu/%lu cpj=%d\n", 
-                                                                     CLK_TO_MSEC(TIME_DIFF(get_cycles(), gdectsync.periodcycle)),
-                                                                     jiffies, 
-                                                                     gdectsync.wastepercent,
-                                                                     gdectsync.synccnt,
-                                                                     gdectsync.goodpercent / 100, gdectsync.goodpercent % 100, 
-                                                                     gdectsync.settriggerusec,
-                                                                     CLK_TO_USEC(gdectsync.lowcycles), 
-                                                                     gdectsync.violation,
-                                                                     gdectsync.latency, gdectsync.timeout,
-                                                                     gdectsync.cycles_per_jiffy);
-                gdectsync.periodjiffies = jiffies;
-                gdectsync.periodcycle   = get_cycles();
-                gdectsync.goodcnt       = 0;
-                gdectsync.periodcnt     = 0;
-                gdectsync.waste_idle    = 0;
-                gdectsync.avg_cycle_perjiffies = 0;
-                UNLOCK(flags);
-                get_wlantraffic(&rx_wlan_bytes, &tx_wlan_bytes);
-                if(gdectsync.last_wlan_traffic) {
-                    wlan_diff = (rx_wlan_bytes + tx_wlan_bytes) - gdectsync.last_wlan_traffic;
-                    if(avm_power_disp_loadrate & 1) {
-                        printk(KERN_ERR"wlan-traffic(rx+tx): %lu kbit/s\n", wlan_diff * 8 / 10 / 1000);
-                    }
-                    if(wlan_diff > KBIT_TO_BYTES(25000 * 2, 10)) {
-                        gdectsync.periodjiffies = jiffies;
-                        gdectsync.periodcnt     = 0;
-                        gdectsync.state         = wlantraffic_mode;
-                        gdectsync.last_wlan_traffic = rx_wlan_bytes + tx_wlan_bytes;
-                    }
-                }
-                gdectsync.last_wlan_traffic = rx_wlan_bytes + tx_wlan_bytes;
-            } else {
-                UNLOCK(flags);
-            }
-            break;
-        case corrupt_mode:
-            gdectsync.goodcnt = 0;
-
-            if(gdectsync.run > 80) {
-                break;
-            }
-            gdectsync.last_wlan_traffic = 0;
-            gdectsync.violation         = 0;
-            gdectsync.latency           = 0;
-            gdectsync.timeout           = 0;
-            if(TIME_DIFF(jiffies, gdectsync.periodjiffies ) > HZ) {
-                gdectsync.state = calibration_mode;
-            }
-            break;
-        case wlantraffic_mode:
-            gdectsync.goodcnt = 0;
-            if(TIME_DIFF(jiffies, gdectsync.periodjiffies ) < (10 * HZ)) {
-                break;
-            }
-            gdectsync.periodjiffies = jiffies;
-            if(gdectsync.run > 80) {
-                break;
-            }
-            get_wlantraffic(&rx_wlan_bytes, &tx_wlan_bytes);
-            if(gdectsync.last_wlan_traffic) {
-                wlan_diff = (rx_wlan_bytes + tx_wlan_bytes) - gdectsync.last_wlan_traffic;
-                if(avm_power_disp_loadrate & 1) {
-                    printk(KERN_ERR"wlan-traffic(rx+tx): %lu kbit/s\n", wlan_diff * 8 / 10 / 1000);
-                }
-                if(wlan_diff > KBIT_TO_BYTES(25000 * 2, 10)) {
-                    gdectsync.last_wlan_traffic = rx_wlan_bytes + tx_wlan_bytes;
-                    break;
-                }
-            }
-            gdectsync.state = calibration_mode;
-            break;
-        default: 
-            break;
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
- * Im TimerIrq-Kontext                 
- * ret: 0 nicht verwenden, sonst direkt expirlo
- *
- * Achtung! der Code ist mit LA optimiert, um zu gewährleisten, das keine Speicher-
- * zugriffe/Instructioncache-prefetches mitten im DECT-Empfang passieren
-\*--------------------------------------------------------------------------------*/
-static int timer_dectsynchandler(int cycles_per_jiffy){
-    volatile struct _hw_gpio *hw_gpio = (struct _hw_gpio *)UR8_GPIO_BASE;
-    int flags, free_slotcycles, cycles_per_jiffies_per_freeslots, cycles_per_jiffies_per_run;
-    long drift = 0;
-    unsigned long start_time, endtime, dt, dt_offset = 0;
-    unsigned int ret = 0;
-    int idx, pegel, cnt, lastlow = 0;
-    enum { wait_for_highpegel = 0, high_pegel_detect, low_edge_found } p_state = wait_for_highpegel;  
-
-    flags = LOCK();
-    start_time = get_cycles();
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_func_begin, (unsigned int)timer_dectsynchandler, 0);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-
-    switch(gdectsync.state) {
-        case calibrate_timerirq:
-            /*--------------------------------------------------------------------------------*\
-            willkuerlich lowedgetrigger setzen: er sucht dann im timerset_ok sein Optimum, 
-            Da wir 500 usec Delay eingebaut haben, wenn wir keinen Trigger finden, 
-            ist gegeben, das er durchwandert, und spaetestens nach ca. 20 Sekunden einrastet
-            \*--------------------------------------------------------------------------------*/
-            gdectsync.periodjiffies      = jiffies;
-            gdectsync.state              = timerset_ok;
-            gdectsync.lowedgecycles      = get_cycles();
-            cycles_per_jiffy            -= USEC_TO_CLK(833);
-            gdectsync.cycles_per_jiffy   = cycles_per_jiffy; 
-            gdectsync.failcntdown        = DECTFAILCNTDOWN;
-            gdectsync.synccnt            = 0;
-            gdectsync.periodjiffies      = jiffies;
-            gdectsync.periodcycle        = get_cycles();
-            gdectsync.goodcnt            = 0;
-            gdectsync.periodcnt          = 0;
-            gdectsync.waste_idle         = 0;
-            ret = (gdectsync.lowedgecycles + cycles_per_jiffy) | 1;
-            break;
-        case timerset_ok:
-            pegel = DECT_SYNC_CHECK(); /*--- gleich mal Pegel merken ---*/
-            dt = TIME_DIFF(start_time, gdectsync.lowedgecycles); /*--- die Zeitdifferenz zur letzten Lowflanke ---*/
-            for(;;) {
-                int cnt = 0;
-                if(dt < cycles_per_jiffy + gdectsync.dt_offset) {
-                    break;
-                }
-                /*--- der letzte Timer ist laenger als 10 msec her: neu justieren ---*/
-                cnt++;
-                DBG_DS_TRC("<[%lu %lu]l %d le=%lu dt=%lu>", jiffies, get_cycles(), cnt, gdectsync.lowedgecycles, dt);
-                gdectsync.lowedgecycles += cycles_per_jiffy;
-                dt = TIME_DIFF(start_time, gdectsync.lowedgecycles);
-                gdectsync.latency++;
-            }
-            /*--- evtl. Latencies sind ausgeglichen, nun schaue ob Retrigger/zu kurzer Abstand ---*/
-            dt = TIME_DIFF(get_cycles(), gdectsync.lowedgecycles);
-            if(dt < gdectsync.cycles_per_jiffy && (dt < USEC_TO_CLK(4500))) {
-                /*--- wir sind zu frueh getriggert worden ---*/
-                DBG_DS_TRC("<[%lu %lu]k lcpj=%d dt=%lu>", jiffies, get_cycles(), gdectsync.cycles_per_jiffy, dt);
-                gdectsync.cycles_per_jiffy -= dt;
-                ret = (gdectsync.lowedgecycles + gdectsync.cycles_per_jiffy) | 1;
-                break;
-            }
-            /*--------------------------------------------------------------------------------*\
-              nun sind wir im Messfenster also wo DECT-Rx laeuft
-              da durch Verkuerzung der Flanke falsche lowedges gemessen werden 
-              koennen, halten wir uns strikt an das Zeitfenster
-            \*--------------------------------------------------------------------------------*/
-            endtime = gdectsync.lowedgecycles + cycles_per_jiffy + USEC_TO_CLK(500);
-            for(;;) {
-                dt = TIME_DIFF(endtime, get_cycles());
-                if(dt >= cycles_per_jiffy) {
-                    /*--- wir haben das Zeitfenster ueberschritten ---*/
-                    break;
-                }
-                if(check_irq_set(UR8INT_C55_DSP0)) {
-                    if(dt > (cycles_per_jiffy / 2) - USEC_TO_CLK(1000)) {
-                        /*--- es liegt der c55-irq an und es ist noch ca. 4 msec bis zum edge-detect: vorzeitiger Abbruch ---*/
-                        dt_offset = cycles_per_jiffy - dt - USEC_TO_CLK(600); /*--- retrigger dann aber auch spaeter ---*/
-                        break;
-                    }
-                }
-                if(p_state == low_edge_found) {
-                    /*--- wir haben eine Lowflanke gefunden ---*/
-                    break;
-                }
-                switch(p_state) {
-                    case wait_for_highpegel:
-                        if(pegel == 0) {
-                            lastlow = get_cycles() | 1;
-                        }
-                        if(pegel) {
-                            p_state  = high_pegel_detect;
-                            cnt      = 0;
-                        }
-                        break;
-                    case high_pegel_detect:
-                        if((pegel == 0) && (dt < USEC_TO_CLK(833))) {
-                            /*--- nur die hinteren 833 usec untersuchen ---*/
-                            p_state = low_edge_found;
-                            if(lastlow) {
-                                gdectsync.lowcycles = TIME_DIFF(lastlow, gdectsync.lowedgecycles);
-                                drift               = (long) TIME_DIFF(get_cycles(), gdectsync.lowedgecycles) - (long)cycles_per_jiffy;
-                            }
-                            gdectsync.lowedgecycles = get_cycles(); /*--- neu kalibriert ---*/
-                            /*--- DBG_DS_TRC("<[%lu]p=%lu>", jiffies, gdectsync.lowedgecycles); ---*/
-                        }
-                        break;
-                    case low_edge_found:
-                        break;
-                }
-                pegel = DECT_SYNC_CHECK(); /*--- Pegel checken ---*/
-            }
-            if(p_state != low_edge_found) {
-                /*--- mmmh - Lowflanke nicht gefunden  ---*/
-                gdectsync.lastwasgood = 0;
-                gdectsync.timeout++;
-                if(gdectsync.failcntdown) {
-                    gdectsync.failcntdown--;
-                } 
-                if(gdectsync.failcntdown == 0) {
-                    gdectsync.synclost++;
-                    gdectsync.periodjiffies = jiffies;
-                    gdectsync.periodcnt     = 0;
-                    gdectsync.state         = corrupt_mode;
-                    DBG_DS_ERR("[%lu][%u - %lu][dectsync]can't get dectsync synccnt=%lu state=%d pegel=%d lowcylces=%lu\n",
-                                jiffies, 
-                                get_cycles(), 
-                                gdectsync.lowedgecycles, 
-                                gdectsync.synccnt, p_state, pegel, CLK_TO_USEC(gdectsync.lowcycles));
-                    break;
-                }
-                if(p_state == wait_for_highpegel) {
-                    /*--------------------------------------------------------------------------------*\
-                    haben nicht mal einen Highpegel: schnellere Suche per zusaetzlichen Offset 
-                    \*--------------------------------------------------------------------------------*/
-                    if(gdectsync.nohigh < USEC_TO_CLK(1000)){
-                        gdectsync.nohigh += USEC_TO_CLK(10);
-                    }
-                    if(gdectsync.drift < 0) {
-                        /*--- MIPS langsamer: suche vorwaerts ---*/
-                        gdectsync.lowedgecycles += cycles_per_jiffy + gdectsync.nohigh;
-                    } else {
-                        /*--- MIPS schneller: suche rueckwarts ---*/
-                        gdectsync.lowedgecycles += cycles_per_jiffy - gdectsync.nohigh;
-                    }
-                } else {
-                    gdectsync.lowedgecycles += cycles_per_jiffy - gdectsync.drift; /*--- aproximierter Wert ---*/
-                    gdectsync.nohigh = 0;
-                }
-                gdectsync.lowedgecycles += gdectsync.drift;
-            } else {
-                /*--- alles korrekt erkannt --*/
-                if(gdectsync.lastwasgood && (drift > -USEC_TO_CLK(100)) && (drift < USEC_TO_CLK(100))) {
-                    /*--- letzte war auch ok: drift scheint konsistent: negativ MIPS-Clock langsamer als DECT-Clock ---*/
-                    gdectsync.drift = drift;
-                }
-                gdectsync.nohigh         = 0;
-                gdectsync.lowedgejiffies = jiffies + 1;
-                gdectsync.failcntdown    = DECTFAILCNTDOWN;
-                gdectsync.goodcnt++;
-                gdectsync.lastwasgood = 1;
-            }
-            cycles_per_jiffy /= 2;
-            gdectsync.synccnt++;
-
-            /*--- in fruehestens  5 msec sehen wir uns wieder um maximal 5 msec zu sperren ... ---*/
-            cycles_per_jiffies_per_freeslots = cycles_per_jiffy;
-            free_slotcycles = gdectsync.lowcycles - USEC_TO_CLK(833 + 5000 + 100);
-            if(free_slotcycles  > 0) {
-                cycles_per_jiffies_per_freeslots += free_slotcycles;
-            }
-            idx = (gdectsync.run - 55) / 5;
-            cycles_per_jiffies_per_run = cycles_per_jiffy;
-            if(idx > 0) {
-                /*--- ... naja oder spaeter da Box die Rechenleistung braucht ---*/
-                cycles_per_jiffies_per_run += (cycles_per_jiffy * idx) / 8;
-            }
-            if(cycles_per_jiffies_per_run > cycles_per_jiffies_per_freeslots) {
-                gdectsync.violation++;
-            }
-            cycles_per_jiffy = max(cycles_per_jiffies_per_run, cycles_per_jiffies_per_freeslots);
-
-            if((cycles_per_jiffy < 0) || (cycles_per_jiffy > USEC_TO_CLK(10000 - 400))) {
-                DBG_DS_TRC("error on cycles per jiffies: %d\n", cycles_per_jiffy);
-                cycles_per_jiffy = USEC_TO_CLK(10000 - 400);
-            }
-            gdectsync.cycles_per_jiffy = cycles_per_jiffy;
-            gdectsync.dt_offset        = dt_offset;
-            ret = (gdectsync.lowedgecycles + gdectsync.cycles_per_jiffy + dt_offset) | 1;
-            break;
-        default:
-            break;
-    }
-    gdectsync.periodcnt++;
-    gdectsync.waste_idle           += TIME_DIFF(get_cycles(), start_time);
-    gdectsync.avg_cycle_perjiffies += cycles_per_jiffy >> 10;
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_func_end, (unsigned int)timer_dectsynchandler, 0);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-    UNLOCK(flags);
-    return ret;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void get_wlantraffic(unsigned long *rx_bytes, unsigned long *tx_bytes) {
-    struct net_device_stats *pnetdevicestat;
-    struct net_device *pnetdevice = dev_get_by_name("ath0");
-
-    *rx_bytes = 0;
-    *tx_bytes = 0;
-    if(pnetdevice == NULL) {
-        return;
-    }
-    if(pnetdevice->get_stats == NULL) {
-        dev_put(pnetdevice);
-        return;
-    }
-    pnetdevicestat = pnetdevice->get_stats(pnetdevice);
-    if(pnetdevicestat == NULL) {
-        dev_put(pnetdevice);
-        return;
-    }
-    /*--- printk("NetStat rx %ld tx %ld\n", pnetdevicestat->rx_bytes, pnetdevicestat->tx_bytes); ---*/
-    *rx_bytes = pnetdevicestat->rx_bytes; 
-    *tx_bytes = pnetdevicestat->tx_bytes;
-    dev_put(pnetdevice);
-}
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/

@@ -28,7 +28,7 @@
 #include <linux/mm.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <asm/semaphore.h> ---*/
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/vmalloc.h>
@@ -368,7 +368,7 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
 \*--------------------------------------------------------------------------------*/
 static struct _debug_client *find_dbgclient_by_prefix(char *prefix){
     struct _debug_client *pdbg;
-    unsigned long flags;
+    long flags;
 
     spin_lock_irqsave(&avm_debug.lock, flags);
     pdbg = avm_debug.dbg_clientAnker;
@@ -386,7 +386,7 @@ static struct _debug_client *find_dbgclient_by_prefix(char *prefix){
 \*--------------------------------------------------------------------------------*/
 static struct _debug_client *add_dbgclient(char *prefix, void (*CallBackDebug)(char *string, void *refdata), void *refdata){
     struct _debug_client *pdbg;
-    unsigned long flags;
+    long flags;
     pdbg = kmalloc(sizeof(struct _debug_client) + strlen(prefix) + 1, GFP_KERNEL);
     if(pdbg == NULL) {
         return NULL;
@@ -433,7 +433,7 @@ EXPORT_SYMBOL(avm_DebugCallRegister);
 \*--------------------------------------------------------------------------------*/
 void avm_DebugCallUnRegister(void *handle){
     struct _debug_client *pdbg, *prev = NULL;
-    unsigned long flags;
+    long flags;
     DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", handle);
     spin_lock_irqsave(&avm_debug.lock, flags);
     pdbg = avm_debug.dbg_clientAnker;
@@ -932,14 +932,12 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
         pud->Pos += sizeof("(null)") - 1;
         return;
     }
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5)
+#if defined(CONFIG_MIPS_FUSIV)
     if((((unsigned int)B < 0x80000000))) {
-#elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+#else/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)B < 0x94000000) || ((unsigned int)B >= 0x98000000)) &&
        (((unsigned int)B < 0xA4000000) || ((unsigned int)B >= 0xA4008000))) {
-#else/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    {
-#endif/*--- #else ---*//*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
         if(vmalloc_to_page(B) == NULL) {
             char tmp[32];
             sprintf(tmp, "(inval=0x%x)", (unsigned int)B);
@@ -980,14 +978,12 @@ STATIC void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *p
     if(pstring == NULL) {
         pstring = "(null)";
     }
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5)
+#if defined(CONFIG_MIPS_FUSIV)
     if((((unsigned int)pstring < 0x80000000))) {
-#elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+#else/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)pstring < 0x94000000) || ((unsigned int)pstring >= 0x98000000)) &&
        (((unsigned int)pstring < 0xA4000000) || ((unsigned int)pstring >= 0xA4008000))) {
-#else/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    {
-#endif/*--- #else ---*//*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
         if(vmalloc_to_page(pstring) == NULL) {
             char tmp[32];
             sprintf(tmp, "(inval=0x%x)", (unsigned int)pstring);
@@ -1179,18 +1175,13 @@ int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker) {
     kfree(DebugData);
     return pud->Pos + pud->Sum;
 }
-EXPORT_SYMBOL(avm_DebugvPrintf);
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...) {
     va_list marker;
     va_start(marker,format);
-    if(avm_debug.init) {
-        avm_DebugvPrintf(1, format, marker);
-    } else {
-        vprintk(format, marker);
-    }
+    avm_DebugvPrintf(1, format, marker);
     va_end(marker);
 }
 
@@ -1264,7 +1255,7 @@ struct _avm_dbg_pool *pAccess;
  * ret: Buffernummer (0: Buffer besetzt)
 \*--------------------------------------------------------------------------------*/
 unsigned int avm_DebugAddWatchBuffer(unsigned char *pa, unsigned long size, const char *file, unsigned int line_nmb) {
-    unsigned long flags;
+    long flags;
     int i;
 
     if(pAccess == NULL) {
@@ -1294,7 +1285,7 @@ EXPORT_SYMBOL(avm_DebugAddWatchBuffer);
  * idx: Buffer
 \*--------------------------------------------------------------------------------*/
 void avm_DebugDelWatchBuffer(unsigned int idx) {
-    unsigned long flags;
+    long flags;
 
     if(pAccess == NULL) {
         return;
@@ -1315,7 +1306,7 @@ EXPORT_SYMBOL(avm_DebugDelWatchBuffer);
  * ret: != 0 offset ausserhalb 
 \*--------------------------------------------------------------------------------*/
 int avm_DebugWatchBuffer(unsigned char *p, unsigned int idx, const char *file, unsigned int line_nmb) {
-    unsigned long flags;
+    long flags;
 
     if(pAccess == NULL) {
         printk("avm_DebugDelWatchBuffer: no dbgbuffer allocated\n");

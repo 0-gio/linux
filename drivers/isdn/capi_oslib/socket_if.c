@@ -70,11 +70,7 @@ static struct net_device *capi_netdev;   /* interface "cpmac0", if it is there *
 #define get_fast_time(x) do_gettimeofday(x)
 #endif
 
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
 static void capi_oslib_socket_get(void* arg);
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-static void capi_oslib_socket_get(struct work_struct *work);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -82,11 +78,7 @@ static inline struct net_device *capi_device(void)
 {
    if (capi_netdev)
       return capi_netdev;
-   capi_netdev = dev_get_by_name(
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 24)
-           &init_net,
-#endif
-           "cpmac0");
+   capi_netdev = dev_get_by_name("cpmac0");
    if (capi_netdev)
       printk(KERN_NOTICE "capi_oslib: device %s now there.\n",
              capi_netdev->name);
@@ -94,14 +86,9 @@ static inline struct net_device *capi_device(void)
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static void capi_oslib_remove_conn
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-    (void* arg) {
+static void capi_oslib_remove_conn(void* arg)
+{
     struct _capi_connections *conn = (struct _capi_connections*)arg;
-#else
-    (struct work_struct *work) {
-	struct _capi_connections *conn = container_of(work, struct _capi_connections, remove);
-#endif/*--- #else ---*/
 
     /*--- printk(KERN_DEBUG "capi_oslib_remove_conn for conn %d\n", conn->conindex); ---*/
     skb_queue_purge(&conn->recvqueue);
@@ -144,11 +131,7 @@ static struct sk_buff* capi_oslib_allocskb(unsigned size, unsigned char type, un
     skb->dev = dev;
     skb->protocol = ethh->h_proto;
     skb->pkt_type = PACKET_OUTGOING;
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
     skb->nh.raw = skb->data;
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-    skb_reset_network_header(skb);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
     if (dataptr) {
         *dataptr = data;
@@ -196,14 +179,9 @@ static void capi_oslib_send_too_big_conf(unsigned char* msg, struct _capi_connec
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static void capi_oslib_socket_put
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-    (void* arg) {
+static void capi_oslib_socket_put(void* arg)
+{
     struct _capi_connections *conn = (struct _capi_connections*)arg;
-#else
-    (struct work_struct *work) {
-	struct _capi_connections *conn = container_of(work, struct _capi_connections, tx_work);
-#endif
     unsigned int status = ERR_SendBusy;
     struct sk_buff *skb;
     unsigned short ApplId;
@@ -321,11 +299,7 @@ static void capi_oslib_socket_put
       
                             /*--- printk(KERN_DEBUG "register success result sent\n"); ---*/
                             /* workqueue item erzeugen und einhängen */
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
                             INIT_WORK(&conn->rx_work, capi_oslib_socket_get, (void*)conn);
-#else
-                            INIT_WORK(&conn->rx_work, capi_oslib_socket_get);
-#endif
                             result = LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, &conn->rx_work);
                         } else {
                             unsigned char response[10];
@@ -405,16 +379,11 @@ next_message:
  
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static void capi_oslib_socket_get
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-            (void* arg){
-            struct _capi_connections *conn = (struct _capi_connections*)arg;
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-            (struct work_struct *work){
-            struct _capi_connections *conn = container_of(work, struct _capi_connections, rx_work);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+static void capi_oslib_socket_get(void* arg)
+{
     unsigned int status = ERR_NoError;
     unsigned char* buffer = NULL;
+    struct _capi_connections *conn = (struct _capi_connections*)arg;
 
     /*--- printk(KERN_DEBUG "capi_oslib_socket_get %p\n", arg); ---*/
     if (conn == NULL) return;
@@ -580,11 +549,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
                     conn->B3BlockSize = 0;
                     skb_queue_head_init(&conn->recvqueue);
                     list_add(&conn->list, &capi_conn_list);
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
                     INIT_WORK(&conn->tx_work, capi_oslib_socket_put, (void*)conn);
-#else
-                    INIT_WORK(&conn->tx_work, capi_oslib_socket_put);
-#endif
                 } else {
                     printk(KERN_ERR "capi_oslib: got APPL_CONT or _END w/o conn!\n");
                     goto freeskb;
@@ -607,16 +572,12 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
             }
             conn->recv_seqnr = rhdr->seqnr + 1;
 
-#if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 19)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
             if (skb->tstamp.off_sec == 0) {
                 struct timeval tv;
                 do_gettimeofday(&tv);
                 skb->tstamp.off_sec = tv.tv_sec;
                 skb->tstamp.off_usec = tv.tv_usec;
-            }
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 22)
-            if (skb->tstamp.tv.sec == 0) {
-                __net_timestamp(skb);
             }
 #else
             if (skb->stamp.tv_sec == 0) {
@@ -764,11 +725,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
    }
 
 exit_reader_thread:
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
     INIT_WORK(&conn->remove, capi_oslib_remove_conn, (void*)conn);
-#else
-    INIT_WORK(&conn->remove, capi_oslib_remove_conn);
-#endif
     queue_work(capi_remote_put_workqueue, &conn->remove);
 freeskb:
    kfree_skb(skb);

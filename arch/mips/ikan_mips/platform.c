@@ -102,13 +102,10 @@ arch_initcall(ikf68xx_platform_init);
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_MTD_NAND_DIRECT_AVM
 
-#define SZ_512K             0x00020000
-#define NAND_BLOCK_SIZE     SZ_128K
-#define DIRECT_NAND_SIZE    (unsigned int)((1024 << 20) >> 1)  /*--- 0.5 GByte ---*/
+#define DIRECT_NAND_SIZE    (unsigned int)((2 * 1024) << 20)   /*--- 2 GByte ---*/
 static struct mtd_partition direct_avm_nand_partitions[] = {
     {
         .offset = 0,
-#if 0
         .size   = 100 * (1 << 20),
         .name   = "nand-swap"
     },
@@ -120,9 +117,6 @@ static struct mtd_partition direct_avm_nand_partitions[] = {
     {
         .offset = 100 * (1 << 20) + 100 * (1 << 20), /*--- direct_avm_nand_partitions[0].size + direct_avm_nand_partitions[1].size, ---*/
         .size   = DIRECT_NAND_SIZE - (100 * (1 << 20) + 100 * (1 << 20)), /*--- direct_avm_nand_partitions[0].size + direct_avm_nand_partitions[1].size, ---*/
-#else
-        .size   = DIRECT_NAND_SIZE,
-#endif
         .name   = "nand-filesystem"
     }
 };
@@ -136,14 +130,12 @@ static struct direct_avm_nand_platdata direct_avm_nand_platform_data = {
 	.addr_cle = (1 << 17),
 	.addr_ale = (1 << 15),
 #endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
-	.gpio_rdy0 = CONFIG_MTD_NAND_DIRECT_AVM_READY0,
+	.gpio_rdy = CONFIG_MTD_NAND_DIRECT_AVM_READY,
 #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
-	.gpio_rdy1 = CONFIG_MTD_NAND_DIRECT_AVM_READY1,
-    .gpio_nwp  = CONFIG_MTD_NAND_DIRECT_AVM_NWP,
-    .gpio_nce0 = CONFIG_MTD_NAND_DIRECT_AVM_NCE0,
-    .gpio_nce1 = CONFIG_MTD_NAND_DIRECT_AVM_NCE1,
-    .gpio_cle  = CONFIG_MTD_NAND_DIRECT_AVM_CLE,
-    .gpio_ale  = CONFIG_MTD_NAND_DIRECT_AVM_ALE,
+    .gpio_nwp = CONFIG_MTD_NAND_DIRECT_AVM_NWP,
+    .gpio_nce = CONFIG_MTD_NAND_DIRECT_AVM_NCE,
+    .gpio_cle = CONFIG_MTD_NAND_DIRECT_AVM_CLE,
+    .gpio_ale = CONFIG_MTD_NAND_DIRECT_AVM_ALE,
 #endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
     .adjust_parts = direct_avm_nand_adjust_partitions,
 	.parts = direct_avm_nand_partitions,
@@ -190,7 +182,7 @@ void direct_avm_nand_adjust_partitions(struct direct_avm_nand_platdata *plat, si
     for(i = 0 ; i < plat->num_parts ; i++) {
         old_size += plat->parts[i].size;
     }
-    printk(KERN_ERR "[direct_avm_nand_adjust_partitions] old size 0x%x (%d)\n", old_size, old_size);
+    printk(KERN_ERR "[direct_avm_nand_adjust_partitions] old size s 0x%x (%d)\n", size, size);
 }
 
 /*------------------------------------------------------------------------------------------*\

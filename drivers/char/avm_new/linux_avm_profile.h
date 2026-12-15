@@ -34,17 +34,6 @@
 #include <asm/mach-ur8/hw_emif.h>
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#ifdef CONFIG_FUSIV_VX180
-#include <asm/mipsregs.h>
-static inline unsigned int avm_profile_sdramacess(void) {
-    return read_c0_perfcntr0();
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int avm_profile_sdramactivate(void) {
-    return read_c0_perfcntr1();
-}
-#else /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
 static inline unsigned int avm_profile_sdramacess(void) {
     struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
     return UR8_EMIF_register_memory_map->TotalAccesses; 
@@ -55,8 +44,7 @@ static inline unsigned int avm_profile_sdramactivate(void) {
     struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
     return UR8_EMIF_register_memory_map->TotalActivate; 
 }
-#endif /*--- #else ---*/ /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
+#endif
 
 enum _avm_profile_data_type {
     avm_profile_data_type_free,

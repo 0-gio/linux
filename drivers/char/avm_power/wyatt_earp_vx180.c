@@ -104,7 +104,6 @@ struct _hw_gpio_irqhandle *Wyatt_Earp_Irq_Handle;
 \*------------------------------------------------------------------------------------------*/
 static int Wyatt_Earp_GPIO(unsigned int mask) {
     Wyatt_Earp(0x7FF);
-    return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -122,18 +121,14 @@ void Wyatt_Earp_Init_GPIO(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void write_value(unsigned int base, unsigned int offset, unsigned int value) {
-    *((volatile unsigned int *)(base + offset)) = value;
-};
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 void Wyatt_Earp(int Mask) {
     int state = 0;
     unsigned reboot_count = 100;
     /*--- int i; ---*/
     /*--- unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF; ---*/
+    void write_value(unsigned int base, unsigned int offset, unsigned int value) {
+        *((volatile unsigned int *)(base + offset)) = value;
+    };
 
     if(Mask) {
 #if !defined(WE_DEBUG)

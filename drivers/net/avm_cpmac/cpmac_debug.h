@@ -51,6 +51,4 @@
 #define assert(i)  BUG_ON(!(i))
 /*--- #define assert(exp) ---*/
 
-#define VARIABLE_NOT_NEEDED(x) (x) = (x)
-
 #endif

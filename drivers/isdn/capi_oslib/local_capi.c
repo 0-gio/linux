@@ -1,7 +1,7 @@
 #include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -46,7 +46,6 @@
 /* swap mac addr with [5 - ()] */
 #define DA(a, bit) ((unsigned int)(((a)[5-((bit)>>3)] >> ((bit) & 7)) & 1))
 
-#if !defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
  * according to cpmac manual
 \*------------------------------------------------------------------------------------------*/
@@ -78,7 +77,6 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
         cppi->hash2 |= HashBit;
     }
 }
-#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -86,13 +84,12 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
 void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
                                      unsigned int multi,
                                      unsigned int promiscous) {
-#   if !defined(CONFIG_FUSIV_VX180) /* Not needed, the FUSIV driver does this */
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
-        DEB_WARN("[%s] illegal state %u\n", __FUNCTION__, cppi->hw_state);
+        DEB_WARN("[cpphy_cppi_set_multi_promiscous] illegal state %u\n", cppi->hw_state);
     } else {
-        int i;
+        unsigned int i;
 #       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
         unsigned int RxMbpEnable;
 #       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -107,8 +104,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
                 struct dev_mc_list *p_dmi = p_dev->mc_list;
 
                 for(i = 0; i < p_dev->mc_count; i++, p_dmi = p_dmi->next) {
-                    DEB_INFO("[%s] add %02x:%02x:%02x:%02x:%02x:%02x\n",
-                             __FUNCTION__,
+                    DEB_INFO("cpphy_cppi_set_multi_promiscous, add %02x:%02x:%02x:%02x:%02x:%02x\n",
                              p_dmi->dmi_addr[0],
                              p_dmi->dmi_addr[1],
                              p_dmi->dmi_addr[2],
@@ -129,7 +125,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
         CPMAC_RX_MBP_ENABLE(p_dev->base_addr) = RxMbpEnable;
         CPMAC_MACHASH1(p_dev->base_addr) = cppi->hash1;
         CPMAC_MACHASH2(p_dev->base_addr) = cppi->hash2;
-        DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __FUNCTION__,
+        DEB_TRC("[cpphy_cppi_set_multi_promiscous] MBP_ENABLE 0x%08X\n",
                 CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
         /* Promiscous mode for channel 0 */
@@ -140,7 +136,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
         cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Bits.rx_mult_ch = 0;
         cppi->cpmac_priv->CPGMAC_F->MAC_HASH1 = cppi->hash1;
         cppi->cpmac_priv->CPGMAC_F->MAC_HASH2 = cppi->hash2;
-        DEB_TRC("[%s] MBP_ENABLE 0x%08X (%s, %s)\n", __FUNCTION__,
+        DEB_TRC("cpphy_cppi_set_multi_promiscous, MBP_ENABLE 0x%08X (%s, %s)\n",
                 cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Reg,
                 promiscous ? "promiscous" : "not promiscous",
                 multi ? "multicast" : "no multicast");
@@ -148,11 +144,6 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
 #       warning  "Multicast and promiscous mode needed for this architecture"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
-#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
-    VARIABLE_NOT_NEEDED(cppi);
-    VARIABLE_NOT_NEEDED(promiscous);
-    VARIABLE_NOT_NEEDED(multi);
-#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
@@ -160,7 +151,6 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
   add counter to stats (may be preinitialized by cpphy_mdio_update_hw_status())
 \*----------------------------------------------------------------------------------*/
 void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi, struct net_device_stats *stats) {
-#   if !defined(CONFIG_FUSIV_VX180) /* Not needed, this is done in the FUSIV driver */
     unsigned int rx_crc_errors, rx_frame_errors, rx_length_errors, rx_over_errors,
                  rx_fifo_errors, rx_missed_errors, tx_carrier_errors, tx_fifo_errors,
                  collisions;
@@ -259,10 +249,6 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi, struct net_device_stats *st
 
     stats->collisions += collisions;
     stats->tx_errors += tx_carrier_errors + tx_fifo_errors + collisions;
-#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
-    cppi = cppi;
-    stats = stats;
-#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
@@ -309,10 +295,10 @@ void cpphy_cppi_free_rcb(cpphy_cppi_t *cppi) {
     rcb = cppi->RxPrevEnqueue;
     do {
         if(rcb->skb) {
-            dev_kfree_skb_any((struct sk_buff *) rcb->skb);
+            dev_kfree_skb_any(rcb->skb);
             rcb->skb = 0;
         }
-        rcb = (cpphy_rcb_t *) rcb->Next;
+        rcb = rcb->Next;
     } while(rcb && (rcb != cppi->RxPrevEnqueue));
 
     /* free up all desciptors at once */
@@ -450,10 +436,12 @@ cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
         rcb->HNext = 0;
         rcb->Off_BLen = CPPHY_MAX_RX_BUFFER_SIZE;
         rcb->mode = CB_OWNERSHIP_BIT;
+        dma_cache_wback_inv((unsigned long)(void *) rcb, 16);
 
         /*----------------------------------------------------------------------------------*\
          * If the ownership bit of the last rcb is set, DMA is still running.               *
         \*----------------------------------------------------------------------------------*/
+        dma_cache_inv((unsigned long)(void *) rcb_last, 16);
         dma_running = rcb_last->mode & CB_OWNERSHIP_BIT ? 1 : 0;
 
         /*----------------------------------------------------------------------------------*\
@@ -462,6 +450,7 @@ cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
          *            changed it in nearly the same moment!
         \*----------------------------------------------------------------------------------*/
         rcb_last->HNext = CPPHY_VIRT_TO_PHYS(rcb);
+        dma_cache_wback_inv((unsigned long)(void *) rcb_last, 16);
         cppi->RxPrevEnqueue = rcb;
         /* Add one free buffer to FreeBuffer count of CPMAC */
         CPMAC_RX_FREEBUFFER(base, 0) = 1;
@@ -535,7 +524,7 @@ cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
   }
 
   rcb = cppi->RxCurrDequeue;
-  rcb_ack = (cpphy_rcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_RX_INT_ACK (base , 0));
+  rcb_ack = (cpphy_rcb_t *)CPPHY_PHYS_TO_VIRT_CACHE(CPMAC_RX_INT_ACK (base , 0));
   mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb_ack->mode));
   if(!(mode & CB_OWNERSHIP_BIT)) {
     struct sk_buff *skb;
@@ -547,8 +536,8 @@ cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
       rcb->skb = NULL;
 
       mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb->mode));
-      if(   (cppi->CurrNeedCount <= cppi->MaxNeedCount) 
-         && (mode & (CB_SOF_BIT | CB_EOF_BIT)) == (CB_SOF_BIT | CB_EOF_BIT)) {
+      if((cppi->CurrNeedCount <= cppi->MaxNeedCount) &&
+          (mode & (CB_SOF_BIT | CB_EOF_BIT)) == (CB_SOF_BIT | CB_EOF_BIT)) {
         cpmac_if_data_from_phy (cppi->cpmac_priv, skb, mode & CB_SIZE_MASK);
         skb = NULL;
       } else {
@@ -587,7 +576,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
         }
     }
     tcb = cppi->TxCurrDequeue;
-    tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_TX_INT_ACK(base, cppi->TxChannel));
+    tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_CACHE(CPMAC_TX_INT_ACK(base, cppi->TxChannel));
     mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&tcb_ack->mode));
     if(!(mode & CB_OWNERSHIP_BIT)) {
         /* Write the completion pointer */
@@ -628,7 +617,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
         }
     } else {
         /* should never happen: tx int while no buffer completed */
-        DEB_ERR("[%s] ill tcb_ack: %p (%p,%p)\n", __FUNCTION__,
+        DEB_ERR("[cpphy_cppi_tx_int] ill tcb_ack: %p (%p,%p)\n",
                 tcb_ack, cppi->TxFirst, cppi->TxLast);
     }
     return CPMAC_ERR_NOERR;
@@ -639,14 +628,13 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
 /*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
-#if !defined(CONFIG_FUSIV_VX180)
 static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-    unsigned int i;
-    unsigned int Num = CPPHY_MAX_TX_BUFFERS;
+    int i;
+    int Num = CPPHY_MAX_TX_BUFFERS;
     cpphy_tcb_t *pTcb = NULL;
     char *AllTcb;
     int  tcbSize, size_malloc;
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     tcbSize = (sizeof (cpphy_tcb_t) + 0x3f) & ~0x3f;
     size_malloc = (tcbSize * Num) + 0x3f;
@@ -654,13 +642,11 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     /* if the memory has already been allocated, simply reuse it! */
     if(!(AllTcb = cppi->TcbStart)) {
         /* malloc all TCBs at once */
-        if(!(AllTcb = (char *) kmalloc (size_malloc, GFP_KERNEL))) {
+        if(!(AllTcb = (char *)kmalloc (size_malloc, GFP_KERNEL))) {
             ret = CPMAC_ERR_NOMEM;
         } else {
-            dma_cache_wback_inv((unsigned long) AllTcb, size_malloc);
             /* keep this address for freeing later */
             cppi->TcbStart = AllTcb;
-            AllTcb = (char *) CPPHY_VIRT_TO_VIRT_NO_CACHE(AllTcb);
             memset(AllTcb, 0, size_malloc);
         }
     }
@@ -669,7 +655,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
         AllTcb = (char *) (((unsigned int) AllTcb + 0x3f) & ~0x3f);
 
         if(Num <= cppi->NeededDMAtcbs) {
-            DEB_WARN("[%s] Need more DMA tcbs (%u) than are available (%u)!\n", __FUNCTION__,
+            DEB_WARN("[cpphy_cppi_init_tcb] Need more DMA tcbs (%u) than are available (%u)!\n",
                      cppi->NeededDMAtcbs, Num);
             return CPMAC_ERR_NOMEM;
         }
@@ -720,7 +706,6 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cppi->support.tcbs_freed = 0;
     return ret;
 }
-#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -742,15 +727,12 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
     size_malloc = (rcbSize * Num) + 0xf;
 
     if(!(AllRcb = (char *) kmalloc(size_malloc, GFP_KERNEL))) {
-        DEB_ERR("[%s] Could not allocate memory\n", __FUNCTION__);
+        DEB_ERR("[cpphy_cppi_init_rcb] Could not allocate memory\n");
         ret = CPMAC_ERR_NOMEM;
     } else {
-        dma_cache_wback_inv(AllRcb, size_malloc);
+        memset(AllRcb, 0, size_malloc);
         /* keep this address for freeing later */
         cppi->RcbStart = AllRcb;
-
-        AllRcb = CPPHY_VIRT_TO_VIRT_NO_CACHE(AllRcb);
-        memset(AllRcb, 0, size_malloc);
 
         /* align to cache line */
         AllRcb = (char *) (((unsigned int) AllRcb + 0xf) & ~0xf);
@@ -776,10 +758,11 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
                                                              &pRcb->skb);
             if(!pBuf) {
                 cpphy_cppi_free_rcb(cppi);
-                DEB_ERR("[%s] No buffer\n", __FUNCTION__);
+                DEB_ERR("[cpphy_cppi_init_rcb] No buffer\n");
                 return CPMAC_ERR_NO_BUFFER;
             }
             pRcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
+            dma_cache_wback_inv((unsigned long)(void *) pRcb, 16);
             Next = pRcb;
             pRcb = (cpphy_rcb_t *) (((unsigned char *) pRcb) - rcbSize);
         }
@@ -801,20 +784,19 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if !defined(CONFIG_FUSIV_VX180) /* Not needed for this architecture */
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     DEB_TRC("cpphy_channel_start_dma, init\n");
     if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
         /* hardware has never been opened, leave immediately */
-        DEB_WARN("[%s] hw not initialized (state %u)\n", __FUNCTION__, cppi->hw_state);
+        DEB_WARN("[cpphy_cppi_start_dma] hw not initialized (state %u)\n", cppi->hw_state);
         ret = CPMAC_ERR_HW_NOT_INITIALIZED;
     } else {
         if(cppi->TxOpen) {
-            DEB_WARN("[%s] tx, already open\n", __FUNCTION__);
+            DEB_WARN("cpphy_cppi_start_dma, tx, already open\n");
         } else {
             /* Initialize buffer memory for the tx handling */
             if((ret = cpphy_cppi_init_tcb(cppi)) == CPMAC_ERR_NOERR) {
@@ -828,12 +810,12 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
 #               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                 cppi->TxOpen = 1;
             } else {
-                DEB_ERR("[%s] failed!\n", __FUNCTION__);
+                DEB_ERR("[cpphy_cppi_init_tcb] failed!\n");
             }
         }
         if(ret == CPMAC_ERR_NOERR) {
             if(cppi->RxOpen) {
-                DEB_WARN("[%s] rx, already open\n", __FUNCTION__);
+                DEB_WARN("[cpphy_cppi_start_dma] rx, already open\n");
             } else {
                 /* Initialize buffer memory for the rx handling */
 #               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
@@ -844,7 +826,6 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
                     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
 #               else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #               warning "Rx-IRQ-Setup for unknown architecture missing"
-                if(0) {
 #               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                     cppi->RxOpen = 1;
                 } else {
@@ -857,9 +838,6 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
             }
         }
     }
-#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/ /* Not needed for this architecture */
-    cppi = cppi;
-#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/ /* Not needed for this architecture */
     return ret;
 }
 
@@ -874,7 +852,6 @@ void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi) {
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_clear.Register = (1 << UR8_RX_QUEUE);
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   warning "Rx-IRQ-Setup for unknown architecture missing"
-    cppi = cppi;
 #   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
@@ -889,7 +866,6 @@ void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi) {
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   warning "Rx-IRQ-Setup for unknown architecture missing"
-    cppi = cppi;
 #   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
@@ -909,9 +885,9 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
                 /* hardware has never been opened, leave immediately */
-                DEB_INFO("[%s] tx, hw in state %u\n", __FUNCTION__, cppi->hw_state);
+                DEB_INFO("[cpphy_cppi_teardown] tx, hw in state %u\n", cppi->hw_state);
             } else if(!cppi->TxOpen) {
-                DEB_WARN("[%s] tx, already torn down\n", __FUNCTION__);
+                DEB_WARN("[cpphy_cppi_teardown] tx, already torn down\n");
             } else {
                 /* set teardown flag for int handler */
                 cppi->TxTeardownPending = Mode;
@@ -943,7 +919,7 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
             DEB_WARN("cpphy_cppi_teardown, rx already pending\n");
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
-                DEB_INFO("[%s] rx, hw in state %u\n", __FUNCTION__, cppi->hw_state);
+                DEB_INFO("[cpphy_cppi_teardown] rx, hw in state %u\n", cppi->hw_state);
             } else if(!cppi->RxOpen) {
                 /* hardware has never been opened, leave immediately */
                 DEB_WARN("cpphy_cppi_teardown, rx, already torn down\n");

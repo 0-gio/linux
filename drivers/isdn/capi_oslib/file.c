@@ -31,7 +31,7 @@
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -316,11 +316,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
 #else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
     data = (unsigned char *)write_buffer;
 #endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
-    if(data == NULL) {
-        DEB_ERR("[write] wrong message buffer\n");
-        open_data->last_error = ERR_OS_Resource;
-        return -EIO;
-    }
+
     if(down_interruptible(&capi_oslib_sema)) {
         DEB_ERR("%s down_interruptible() failed\n", "capi_oslib_write");
         open_data->last_error = ERR_OS_Resource;
@@ -341,7 +337,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
         if(CA_IS_DATA_B3_REQ(data)) {
             unsigned int b3datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen);
             unsigned char *b3data = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(open_data->mode, open_data->ApplId, copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
-            if(b3data == NULL) {
+            if(data == NULL) {
                 DEB_ERR("[write] data b3 buffer overflow\n");
                 open_data->last_error = ERR_MessageLost;
                 up(&capi_oslib_sema);

@@ -18,22 +18,12 @@
 #ifndef _CPPHY_MDIO_H_
 #define _CPPHY_MDIO_H_
 
-unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t *mdio, 
-                                         unsigned short regadr,
-                                         unsigned short phyadr);
-void cpphy_mdio_user_access_write(cpphy_mdio_t *mdio, 
-                                  unsigned short regadr, 
-                                  unsigned short phyadr, 
-                                  unsigned short data);
-unsigned short mdio_write(cpphy_mdio_t  *mdio, 
-                          unsigned short phy, 
-                          unsigned short address,
-                          unsigned short value);
-unsigned short mdio_read(cpphy_mdio_t *mdio, unsigned short phy, unsigned short address);
+unsigned int cpphy_mdio_user_access_read (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr);
+void cpphy_mdio_user_access_write (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr, unsigned int data);
 void cpphy_mdio_update (cpphy_mdio_t *mdio, struct cpmac_event_struct *event_struct);
+void cpphy_mdio_update_hw_status (cpphy_mdio_t *mdio, struct net_device_stats *stats);
 void cpphy_mdio_phy_check_link(cpphy_mdio_t *mdio);
 unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio);
-void cpphy_mdio_init_phy(cpphy_mdio_t *mdio);
 void cpphy_mdio_init(cpphy_global_t *cpphy_global);
 void cpphy_mdio_work_start(cpphy_mdio_t *mdio, unsigned int timeout);
 void cpphy_mdio_work_stop(cpphy_mdio_t *mdio);

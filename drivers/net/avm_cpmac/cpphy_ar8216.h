@@ -20,44 +20,25 @@
 
 #include <linux/avm_cpmac.h>
 
-void ar_ar8216_init(cpphy_mdio_t *mdio);
-void ar_ar8316_init(cpphy_mdio_t *mdio);
+int ar_init(cpphy_mdio_t *mdio);
 void ar_vlan_fbox_reset (cpphy_mdio_t *mdio);
 unsigned int ar_check_link_orig(cpphy_mdio_t *mdio);
 unsigned int ar_check_link_emv(cpphy_mdio_t *mdio);
 unsigned int ar_switch_test_link(cpphy_mdio_t *mdio, unsigned int port);
-void ar8316_switch_port_power(cpphy_mdio_t *mdio, unsigned int port, unsigned int power_on);
 void ar_switch_port_power_orig(cpphy_mdio_t *mdio, unsigned int port, unsigned int power_on);
 void ar_switch_port_power_emv(cpphy_mdio_t *mdio, unsigned int port, unsigned int power_on);
 void ar_boot_power_on_emv(cpphy_mdio_t *mdio);
 void ar_switch_port_power_on_boot_orig(cpphy_mdio_t *mdio, unsigned int portset);
-void ar8216_mdio_write16(cpphy_mdio_t *mdio, unsigned short regadr, unsigned short data);
-int ar8216_mdio_write32(cpphy_mdio_t *mdio, unsigned short address, unsigned int data);
-unsigned short ar8216_mdio_read16(cpphy_mdio_t *mdio, unsigned short regadr);
-unsigned int ar8216_mdio_read32(cpphy_mdio_t *mdio, unsigned short regadr);
+void ar8216_mdio_write16(cpphy_mdio_t *mdio, unsigned int regadr, unsigned int data);
+void ar8216_mdio_write32(cpphy_mdio_t *mdio, unsigned int regadr, unsigned int data);
+unsigned int ar8216_mdio_read32(cpphy_mdio_t *mdio, unsigned int regadr);
 enum ath_display_regs { ATH_PORT_CONTROL, ATH_CONTROL, ATH_MII };
 void display_ath_regs(cpphy_mdio_t *mdio, enum ath_display_regs control);
-void ar8316_print_table(cpphy_mdio_t *mdio);
-void switch_dump_atheros(cpphy_mdio_t *mdio);
 
 unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio);
 unsigned int ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb);
 
-void ar_vlan_config(cpphy_mdio_t *mdio);
-void ar_config_ports(cpphy_mdio_t *mdio);
-void ar_vlan_clear(cpphy_mdio_t *mdio);
 cpmac_err_t ar_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config);
-unsigned short cpphy_ar_get_new_vid(cpphy_mdio_t   *mdio,
-                                    unsigned short  device);
-unsigned short cpphy_ar_get_vid_group(cpphy_mdio_t *mdio);
-void cpphy_ar_set_default_vid(cpphy_mdio_t   *mdio, 
-                               unsigned short  device, 
-                               unsigned short  portset);
-void ar_config_vlan_group(cpphy_mdio_t   *mdio,
-                          unsigned short  vid,
-                          unsigned short  portset,
-                          unsigned short  port,
-                          unsigned int    use_as_default);
 
 #define ATH_GET_TAG_GROUP(x) (((x) - 0x10) & 0xf)
 

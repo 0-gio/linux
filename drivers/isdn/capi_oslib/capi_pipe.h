@@ -7,7 +7,7 @@
 #include <linux/sched.h>
 #include <linux/completion.h>
 #include <linux/workqueue.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

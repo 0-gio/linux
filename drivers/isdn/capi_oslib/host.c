@@ -3,7 +3,7 @@
 #include <linux/string.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include "debug.h"
 #include "capi_pipe.h"
 #include "appl.h"

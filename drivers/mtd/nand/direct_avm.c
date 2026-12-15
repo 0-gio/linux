@@ -29,14 +29,16 @@
 #include <linux/io.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
-#include <asm/semaphore.h>
 #include <linux/mtd/partitions.h>
 #include <linux/mtd/nand-direct-avm.h>
 #include <asm/mach_avm.h>
-#include <linux/timer.h>
-#include <linux/delay.h>
 
-#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if !defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) && !defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+#error "CONFIG_MTD_NAND_DIRECT_AVM_GPIO or CONFIG_MTD_NAND_DIRECT_AVM_ADDR must be defined."
+#endif /*--- #if !defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) && !defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*--- #define DEBUG_DIRECT_NAND ---*/
@@ -46,8 +48,8 @@
 #ifdef DEBUG_DIRECT_NAND
 #define DBG_ERR(...)      printk(KERN_ERR __VA_ARGS__)
 #define DBG_WARN(...)     printk(KERN_WARNING __VA_ARGS__)
-#define DBG_DEBUG(...)    printk(KERN_DEBUG __VA_ARGS__)
-/*--- #define DBG_DEBUG(...)    printk(KERN_WARNING __VA_ARGS__) ---*/
+/*--- #define DBG_DEBUG(...)    printk(KERN_DEBUG __VA_ARGS__) ---*/
+#define DBG_DEBUG(...)    printk(KERN_WARNING __VA_ARGS__)
 #define DBG_PRINTK(...)   printk(__VA_ARGS__)
 #else
 #define DBG_ERR(...)      printk(KERN_ERR __VA_ARGS__)
@@ -56,38 +58,16 @@
 #define DBG_PRINTK(...) 
 #endif
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define DIRECT_NAND_USE_READY_SEMA
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define DIRECT_NAND_MAX_GPIO_RESOURCES      7
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+#define DIRECT_NAND_MAX_GPIO_RESOURCES      1
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+#define DIRECT_NAND_MAX_GPIO_RESOURCES      5
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 static struct resource direct_nand_gpioressource[DIRECT_NAND_MAX_GPIO_RESOURCES];
-#if defined(DIRECT_NAND_USE_READY_SEMA)
-static struct semaphore direct_nand_ready_sema;
-static struct _hw_gpio_irqhandle *direct_nand_ready_irq_handle[0];
-static struct timer_list direct_nand_ready_timer;
-#endif /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static struct nand_ecclayout avm_nand_oob_64_hwemulation_8bit = {
-	.eccbytes = 12,
-	.eccpos = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
-	.oobfree = {
-		{.offset = 13,
-		 .length = 51}}
-};
-
-static struct nand_ecclayout avm_nand_oob_128_hwemulation_8bit = {
-    .eccbytes = 24,
-	.eccpos = {  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 
-                65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76 },
-    .oobfree = { 
-        { .offset = 77, 
-          .length = 51}}
-};
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -130,6 +110,25 @@ struct direct_avm_nand {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+static __inline void direct_avm_nand_write_protect(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
+    DBG_DEBUG("[DIRECT_NAND] %s write protect ", yes ? "set" : "reset");
+    DBG_PRINTK("CHANGE: addr 0x%x => ", direct_avm_nand->ctrl_addr);
+    if(yes) {
+        DBG_PRINTK("NWP == 0 ");
+        direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_nwp;
+    } else {
+        DBG_PRINTK("NWP == 1 ");
+        direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_nwp;
+    }
+    *((volatile unsigned int *)direct_avm_nand->ctrl_addr) = 0; /* dummy write auf diese Addresse */
+    DBG_PRINTK(" %x\n", direct_avm_nand->ctrl_addr);
+}
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
 static __inline void direct_avm_nand_write_protect(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
     DBG_DEBUG("[DIRECT_NAND] %s write protect ", yes ? "set" : "reset");
     if(yes) {
@@ -141,20 +140,52 @@ static __inline void direct_avm_nand_write_protect(struct direct_avm_nand *direc
     }
     DBG_PRINTK("\n");
 }
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
 static __inline void direct_avm_nand_chip_select(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
     DBG_DEBUG("[DIRECT_NAND] %s chip select \n", yes ? "set" : "reset");
     if(yes) {
-        avm_gpio_out_bit(AVM_NAND_NCE(direct_avm_nand), 0);
+        direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_nce;
     } else {
-        avm_gpio_out_bit(AVM_NAND_NCE(direct_avm_nand), 1);
+        direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_nce;
     }
+    *((volatile unsigned int *)direct_avm_nand->ctrl_addr) = 0; /* dummy write auf diese Addresse */
 }
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+static __inline void direct_avm_nand_chip_select(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
+    DBG_DEBUG("[DIRECT_NAND] %s chip select \n", yes ? "set" : "reset");
+    if(yes) {
+        avm_gpio_out_bit(direct_avm_nand->plat.gpio_nce, 0);
+    } else {
+        avm_gpio_out_bit(direct_avm_nand->plat.gpio_nce, 1);
+    }
+}
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+static __inline void direct_avm_nand_command_latch_enable(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
+    DBG_DEBUG("[DIRECT_NAND] %s command latch enable\n", yes ? "set" : "reset");
+    if(yes) {
+        direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_cle;
+    } else {
+        direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_cle;
+    }
+    *((volatile unsigned int *)direct_avm_nand->ctrl_addr) = 0; /* dummy write auf diese Addresse */
+}
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
 static __inline void direct_avm_nand_command_latch_enable(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
     DBG_DEBUG("[DIRECT_NAND] %s command latch enable\n", yes ? "set" : "reset");
     if(yes) {
@@ -163,9 +194,25 @@ static __inline void direct_avm_nand_command_latch_enable(struct direct_avm_nand
         avm_gpio_out_bit(direct_avm_nand->plat.gpio_cle, 0);
     }
 }
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+static __inline void direct_avm_nand_address_latch_enable(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
+    DBG_DEBUG("[DIRECT_NAND] %s address latch enable\n", yes ? "set" : "reset");
+    if(yes) {
+        direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_ale;
+    } else {
+        direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_ale;
+    }
+    *((volatile unsigned int *)direct_avm_nand->ctrl_addr) = 0; /* dummy write auf diese Addresse */
+}
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
 static __inline void direct_avm_nand_address_latch_enable(struct direct_avm_nand *direct_avm_nand, unsigned int yes) {
     DBG_DEBUG("[DIRECT_NAND] %s address latch enable\n", yes ? "set" : "reset");
     if(yes) {
@@ -174,59 +221,53 @@ static __inline void direct_avm_nand_address_latch_enable(struct direct_avm_nand
         avm_gpio_out_bit(direct_avm_nand->plat.gpio_ale, 0);
     }
 }
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
-void signal_led(int _signal_led, int on) {
-    int index;
-    static int once = 1;
-    if(once) {
-        once = 0;
-        ikan_gpio_ctrl(26, GPIO_PIN, GPIO_OUTPUT_PIN);
-        ikan_gpio_ctrl(28, GPIO_PIN, GPIO_OUTPUT_PIN);
-    }
-    switch(_signal_led) {
-        case 1:
-            index = 26;
-            break;
-        case 0:
-            index = 28;
-            break;
-        default:
-            return;
-    }
-    /*--- printk("[%d] %s\n", index, on ? "high" : "low"); ---*/
-    avm_gpio_out_bit(index, on);
-}
-#endif
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int last_cmd = 0xAA;
-
 static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int ctrl) {
 	struct direct_avm_nand *direct_avm_nand = direct_avm_nand_getpriv(mtd);
-    void dummy_read(void) {
-        volatile unsigned char *p_dummy = (volatile unsigned char *)0xBF000000;
-        volatile unsigned char dummy;
-        dummy = *p_dummy;
-    }
 
 	if (ctrl & NAND_CTRL_CHANGE) {
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+        DBG_DEBUG("[DIRECT_NAND] CHANGE: 0x%x addr 0x%x => ", ctrl, direct_avm_nand->ctrl_addr);
+        if(ctrl & NAND_NCE) {
+            DBG_PRINTK("NCE == 1 ");
+            direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_nce;
+        } else {
+            DBG_PRINTK("NCE == 0 ");
+            direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_nce;
+        }
+        if(ctrl & NAND_CLE) {
+            DBG_PRINTK("CLE == 1 ");
+            direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_cle;
+        } else {
+            DBG_PRINTK("CLE == 0 ");
+            direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_cle;
+        }
+        if(ctrl & NAND_ALE) {
+            DBG_PRINTK("ALE == 1 ");
+            direct_avm_nand->ctrl_addr |= direct_avm_nand->plat.addr_ale;
+        } else {
+            DBG_PRINTK("ALE == 0 ");
+            direct_avm_nand->ctrl_addr &= ~direct_avm_nand->plat.addr_ale;
+        }
+        DBG_PRINTK(" %x\n", direct_avm_nand->ctrl_addr);
+        *((volatile unsigned short *)direct_avm_nand->ctrl_addr) = 0; /* dummy write auf diese Addresse */
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
         DBG_DEBUG("[DIRECT_NAND] CHANGE: 0x%x ", ctrl);
         if(ctrl & NAND_NCE) {
             DBG_PRINTK("NCE == 1 ");
-            avm_gpio_out_bit(AVM_NAND_NCE(direct_avm_nand), 0);
+            avm_gpio_out_bit(direct_avm_nand->plat.gpio_nce, 0);
         } else {
             DBG_PRINTK("NCE == 0 ");
-            avm_gpio_out_bit(AVM_NAND_NCE(direct_avm_nand), 1);
+            avm_gpio_out_bit(direct_avm_nand->plat.gpio_nce, 1);
         }
         if(ctrl & NAND_CLE) {
             DBG_PRINTK("CLE == 1 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_cle, 1);
         } else {
-            dummy_read();
             DBG_PRINTK("CLE == 0 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_cle, 0);
         }
@@ -234,11 +275,11 @@ static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int
             DBG_PRINTK("ALE == 1 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_ale, 1);
         } else {
-            dummy_read();
             DBG_PRINTK("ALE == 0 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_ale, 0);
         }
         DBG_PRINTK(" \n");
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 	}
 	if (cmd == NAND_CMD_NONE) {
         DBG_DEBUG("[DIRECT_NAND] CMD NONE\n");
@@ -246,7 +287,6 @@ static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int
     }
 
     DBG_DEBUG("[DIRECT_NAND] write 1 byte 0x%x to 0x%x\n", cmd & 0xFF, (unsigned int)direct_avm_nand->nand_chip.IO_ADDR_W);
-    /*--- printk(KERN_ERR "[DIRECT_NAND] write 1 byte 0x%x to 0x%x\n", cmd & 0xFF, (unsigned int)direct_avm_nand->nand_chip.IO_ADDR_W); ---*/
 	/*--- writeb(cmd, direct_avm_nand->nand_chip.IO_ADDR_W); ---*/
 	/*--- *((volatile unsigned short * )direct_avm_nand->nand_chip.IO_ADDR_W) = ((cmd & 0xFF) << 8) | (cmd & 0xFF); ---*/
 	*((volatile unsigned short * )direct_avm_nand->nand_chip.IO_ADDR_W) = (cmd & 0xFF);
@@ -315,97 +355,70 @@ static int direct_avm_nand_verifybuf(struct mtd_info *mtd, const u_char *buf, in
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void direct_avm_nand_devready_timer(unsigned long date) {
-    const char *text;
-    if(date)
-        text = (const char *)date;
-    else
-        text = "unbekannt";
+#if 0
+static void direct_avm_nand_writebuf16(struct mtd_info *mtd, const u_char *buf, int len) {
+	struct nand_chip *this = mtd->priv;
 
-    /*--- printk(KERN_ERR "[%s] up (%s) cmd=0x%x\n", __FUNCTION__, text, last_cmd); ---*/
-    del_timer(&direct_nand_ready_timer);
-/*--- signal_led(0,0); ---*/
-    up(&direct_nand_ready_sema);
+	if (IS_ALIGNED((unsigned long)buf, 2)) {
+		writesw(this->IO_ADDR_W, buf, len>>1);
+	} else {
+		int i;
+		unsigned short *ptr = (unsigned short *)buf;
+
+		for (i = 0; i < len; i += 2, ptr++) {
+			writew(*ptr, this->IO_ADDR_W);
+        }
+	}
 }
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct _value_queue {
-    int values[0x100];
-    int read, write;
-} value_queue[2];
-unsigned int ready_gpios[2];
+#if 0
+static void direct_avm_nand_readbuf16(struct mtd_info *mtd, u_char *buf, int len) {
+	struct nand_chip *this = mtd->priv;
 
+	if (IS_ALIGNED((unsigned long)buf, 2)) {
+		readsw(this->IO_ADDR_R, buf, len>>1);
+	} else {
+		int i;
+		unsigned short *ptr = (unsigned short *)buf;
+
+		for (i = 0; i < len; i += 2, ptr++)
+			*ptr = readw(this->IO_ADDR_R);
+	}
+}
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int direct_avm_nand_devready_interrupt(unsigned int mask, unsigned int index) {
-    int ret;
-    del_timer(&direct_nand_ready_timer);
-	ret = avm_gpio_in_bit(ready_gpios[index]);
-    /*--- printk(KERN_ERR "[%s/%d] up (bit %d=%x)\n", __FUNCTION__, index, ready_gpios[index], ret); ---*/
-    value_queue[index].values[value_queue[index].write++] = ret;
-    value_queue[index].write &= 0xFF;
-    if(value_queue[index].write == value_queue[index].read) {
-        printk(KERN_ERR "[%s/%d] queue overflow\n", __FUNCTION__, index);
-    }
-/*--- signal_led(1,0); ---*/
-    up(&direct_nand_ready_sema);
-    return mask;
-}
+#if 0
+static int direct_avm_nand_verifybuf16(struct mtd_info *mtd, const u_char *buf, int len) {
+	struct nand_chip *this = mtd->priv;
+	unsigned short read, *p = (unsigned short *) buf;
+	int i, err = 0;
+	len >>= 1;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int direct_avm_nand_devready_interrupt_0(unsigned int mask) {
-	avm_gpio_out_bit(ready_gpios[0], 1);
-    return direct_avm_nand_devready_interrupt(mask, 0);
+	for (i = 0; i < len; i++) {
+		read = readw(this->IO_ADDR_R);
+		if (read != p[i]) {
+			pr_debug("%s: err at %d (read %04x vs %04x)\n",
+			       __func__, i, read, p[i]);
+			err = -EFAULT;
+		}
+	}
+	return err;
 }
+#endif
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int direct_avm_nand_devready_interrupt_1(unsigned int mask) {
-	avm_gpio_out_bit(ready_gpios[1], 1);
-    return direct_avm_nand_devready_interrupt(mask, 1);
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int direct_avm_nand_devready(struct mtd_info *mtd) {
 	struct direct_avm_nand *direct_avm_nand = direct_avm_nand_getpriv(mtd);
     int ret;
-#if defined(DIRECT_NAND_USE_READY_SEMA)
-    unsigned int index = direct_avm_nand->plat.current_chip;
-    /*--- printk(KERN_ERR "[%s] down\n", __FUNCTION__); ---*/
-    /*--- dump_stack(); ---*/
-/*--- signal_led(0,1); ---*/
-    ret = down_interruptible(&direct_nand_ready_sema);
-/*--- signal_led(0,0); ---*/
-    if(ret != 0) {
-        printk(KERN_ERR "[%s] down_interruptable failed ret=%d\n", __FUNCTION__, ret);
-        return ret;
-    }
-    if(value_queue[index].write != value_queue[index].read) {
-        ret = value_queue[index].values[value_queue[index].read++];
-        value_queue[index].read &= 0xFF;
-    } else {
-        ret = 1;
-    }
-
-    if(ret == 0) {
-        printk(KERN_ERR "[%s] internal communication error, ready still %d (retry)\n", __FUNCTION__, ret);
-        del_timer(&direct_nand_ready_timer);
-        direct_nand_ready_timer.expires = jiffies + 2;
-        add_timer(&direct_nand_ready_timer);
-    /*--- } else { ---*/
-        /*--- ikan_gpio_disable_irq(direct_nand_ready_irq_handle[index]); ---*/
-        /*--- printk(KERN_ERR "[%s] rdy=%d\n", __FUNCTION__, ret); ---*/
-    }
-    return ret;
-#else /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
-    ret = avm_gpio_in_bit(AVM_NAND_RDY(direct_avm_nand));
+	ret = avm_gpio_in_bit(direct_avm_nand->plat.gpio_rdy);
     DBG_DEBUG("[DIRECT_NAND] device %sready\n", ret ? "" : "not ");
-#endif /*--- #else ---*/ /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
-
     return ret;
 }
 
@@ -425,16 +438,17 @@ static int __exit direct_avm_nand_remove(struct platform_device *dev) {
 		release_mem_region(res->start, res->end - res->start + 1);
 
 	res = platform_get_resource(dev, IORESOURCE_MEM, 0);
+	/*--- iounmap(direct_avm_nand->nand_chip.IO_ADDR_R); ---*/
 	release_mem_region(res->start, res->end - res->start + 1);
     
 	release_resource(&direct_nand_gpioressource[0]);
 
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
 	release_resource(&direct_nand_gpioressource[1]);
 	release_resource(&direct_nand_gpioressource[2]);
 	release_resource(&direct_nand_gpioressource[3]);
 	release_resource(&direct_nand_gpioressource[4]);
-	release_resource(&direct_nand_gpioressource[5]);
-	release_resource(&direct_nand_gpioressource[6]);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 
 	kfree(direct_avm_nand);
 
@@ -465,33 +479,14 @@ static void __iomem *request_and_remap(struct resource *res, size_t size, const 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void direct_avm_nand_select_chip(struct mtd_info *mtd, int chip_nr) {
-	struct direct_avm_nand *direct_avm_nand = direct_avm_nand_getpriv(mtd);
-	struct nand_chip *chip = mtd->priv;
-
-    switch (chip_nr) {
-        case -1:
-            chip->cmd_ctrl(mtd, NAND_CMD_NONE, 0 | NAND_CTRL_CHANGE);
-            direct_avm_nand->plat.current_chip = -1;
-            break;
-        case 0:
-            direct_avm_nand->plat.current_chip = 0;
-            break;
-        case 1:
-            direct_avm_nand->plat.current_chip = 1;
-            break;
-        default:
-            BUG();
-    }
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static int __devinit direct_avm_nand_probe(struct platform_device *dev)
 {
 	struct direct_avm_nand *direct_avm_nand;
 	struct nand_chip *this;
 	struct resource *res0;
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+	struct resource *res1;
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
 	int ret = 0;
 
     DBG_ERR("[direct_avm_nand_probe] error output\n");
@@ -525,109 +520,101 @@ static int __devinit direct_avm_nand_probe(struct platform_device *dev)
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+	res1 = platform_get_resource(dev, IORESOURCE_MEM, 1);
+	if (!res1) {
+		DBG_ERR("[direct_avm_nand_probe] no NAND control resource found\n");
+		goto err_map;
+    }
+
+    direct_avm_nand->io_ctrl = request_and_remap(res1, 4, "NAND Ctrl", &ret);
+    if (!direct_avm_nand->io_ctrl) {
+        DBG_ERR("[direct_avm_nand_probe] unable to map NAND Ctrl\n");
+        goto err_ctrl;
+    }
+    direct_avm_nand->ctrl_addr = (typeof(direct_avm_nand->ctrl_addr))res1->start;
+
+    DBG_DEBUG("[direct_avm_nand_probe] got resource values 1 (ctrl_addr %x)\n", direct_avm_nand->ctrl_addr);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
+
 	memcpy(&direct_avm_nand->plat, dev->dev.platform_data, sizeof(direct_avm_nand->plat));
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    direct_nand_gpioressource[0].start = direct_avm_nand->plat.gpio_rdy0;
-    direct_nand_gpioressource[0].end   = direct_avm_nand->plat.gpio_rdy0;
+    direct_nand_gpioressource[0].start = direct_avm_nand->plat.gpio_rdy;
+    direct_nand_gpioressource[0].end   = direct_avm_nand->plat.gpio_rdy;
     direct_nand_gpioressource[0].name  = "NAND Ready";
     direct_nand_gpioressource[0].flags = IORESOURCE_IO;
 	if(request_resource(&gpio_resource, &direct_nand_gpioressource[0])) {
         DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
         goto err_gpio;
     }
-    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_rdy0, GPIO_PIN, GPIO_INPUT_PIN);
+    DBG_DEBUG("[direct_avm_nand_probe] use GPIO %d as Ready\n", direct_avm_nand->plat.gpio_rdy);
+    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_rdy, GPIO_PIN, GPIO_INPUT_PIN);
 
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    direct_nand_gpioressource[1].start = direct_avm_nand->plat.gpio_rdy1;
-    direct_nand_gpioressource[1].end   = direct_avm_nand->plat.gpio_rdy1;
-    direct_nand_gpioressource[1].name  = "NAND Ready";
+    direct_nand_gpioressource[1].start = direct_avm_nand->plat.gpio_nce;
+    direct_nand_gpioressource[1].end   = direct_avm_nand->plat.gpio_nce;
+    direct_nand_gpioressource[1].name  = "NAND /CE";
     direct_nand_gpioressource[1].flags = IORESOURCE_IO;
 	if(request_resource(&gpio_resource, &direct_nand_gpioressource[1])) {
         DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio2;
+        goto err_gpio1;
     }
-    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_rdy1, GPIO_PIN, GPIO_INPUT_PIN);
+    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_nce, GPIO_PIN, GPIO_OUTPUT_PIN);
 
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-    direct_nand_gpioressource[2].start = direct_avm_nand->plat.gpio_nce0;
-    direct_nand_gpioressource[2].end   = direct_avm_nand->plat.gpio_nce0;
-    direct_nand_gpioressource[2].name  = "NAND /CE0";
+    direct_nand_gpioressource[2].start = direct_avm_nand->plat.gpio_nwp;
+    direct_nand_gpioressource[2].end   = direct_avm_nand->plat.gpio_nwp;
+    direct_nand_gpioressource[2].name  = "NAND /WP";
     direct_nand_gpioressource[2].flags = IORESOURCE_IO;
 	if(request_resource(&gpio_resource, &direct_nand_gpioressource[2])) {
         DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio3;
-    }
-    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_nce0, GPIO_PIN, GPIO_OUTPUT_PIN);
-
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-    direct_nand_gpioressource[3].start = direct_avm_nand->plat.gpio_nce1;
-    direct_nand_gpioressource[3].end   = direct_avm_nand->plat.gpio_nce1;
-    direct_nand_gpioressource[3].name  = "NAND /CE1";
-    direct_nand_gpioressource[3].flags = IORESOURCE_IO;
-	if(request_resource(&gpio_resource, &direct_nand_gpioressource[3])) {
-        DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio4;
-    }
-    ikan_gpio_ctrl(direct_avm_nand->plat.gpio_nce1, GPIO_PIN, GPIO_OUTPUT_PIN);
-
-    direct_nand_gpioressource[4].start = direct_avm_nand->plat.gpio_nwp;
-    direct_nand_gpioressource[4].end   = direct_avm_nand->plat.gpio_nwp;
-    direct_nand_gpioressource[4].name  = "NAND /WP";
-    direct_nand_gpioressource[4].flags = IORESOURCE_IO;
-	if(request_resource(&gpio_resource, &direct_nand_gpioressource[4])) {
-        DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio5;
+        goto err_gpio2;
     }
     ikan_gpio_ctrl(direct_avm_nand->plat.gpio_nwp, GPIO_PIN, GPIO_OUTPUT_PIN);
 
-    direct_nand_gpioressource[5].start = direct_avm_nand->plat.gpio_ale;
-    direct_nand_gpioressource[5].end   = direct_avm_nand->plat.gpio_ale;
-    direct_nand_gpioressource[5].name  = "NAND ALE";
-    direct_nand_gpioressource[5].flags = IORESOURCE_IO;
-	if(request_resource(&gpio_resource, &direct_nand_gpioressource[5])) {
+    direct_nand_gpioressource[3].start = direct_avm_nand->plat.gpio_ale;
+    direct_nand_gpioressource[3].end   = direct_avm_nand->plat.gpio_ale;
+    direct_nand_gpioressource[3].name  = "NAND ALE";
+    direct_nand_gpioressource[3].flags = IORESOURCE_IO;
+	if(request_resource(&gpio_resource, &direct_nand_gpioressource[3])) {
         DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio6;
+        goto err_gpio3;
     }
     ikan_gpio_ctrl(direct_avm_nand->plat.gpio_ale, GPIO_PIN, GPIO_OUTPUT_PIN);
 
-    direct_nand_gpioressource[6].start = direct_avm_nand->plat.gpio_cle;
-    direct_nand_gpioressource[6].end   = direct_avm_nand->plat.gpio_cle;
-    direct_nand_gpioressource[6].name  = "NAND CLE";
-    direct_nand_gpioressource[6].flags = IORESOURCE_IO;
-	if(request_resource(&gpio_resource, &direct_nand_gpioressource[6])) {
+    direct_nand_gpioressource[4].start = direct_avm_nand->plat.gpio_cle;
+    direct_nand_gpioressource[4].end   = direct_avm_nand->plat.gpio_cle;
+    direct_nand_gpioressource[4].name  = "NAND CLE";
+    direct_nand_gpioressource[4].flags = IORESOURCE_IO;
+	if(request_resource(&gpio_resource, &direct_nand_gpioressource[4])) {
         DBG_ERR("[direct_avm_nand_probe] unable to get GPIO resource\n");
-        goto err_gpio7;
+        goto err_gpio4;
     }
     ikan_gpio_ctrl(direct_avm_nand->plat.gpio_cle, GPIO_PIN, GPIO_OUTPUT_PIN);
 
-    DBG_ERR("[NAND] direct NAND: GPIO usage: %d: /CE0 %d: /CE1: %d /WP %d: CLE %d: ALE (0x%x)\n", 
-        direct_avm_nand->plat.gpio_nce0,
-        direct_avm_nand->plat.gpio_nce1,
+    DBG_ERR("[NAND] direct NAND: GPIO usage: %d: /CE %d: /WP %d: CLE %d: ALE (0x%x)\n", 
+        direct_avm_nand->plat.gpio_nce,
         direct_avm_nand->plat.gpio_nwp,
         direct_avm_nand->plat.gpio_cle,
         direct_avm_nand->plat.gpio_ale,
         *((volatile unsigned int *)0xB90000D4));
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
 
-	this->IO_ADDR_W   = this->IO_ADDR_R;
-	this->ecc.mode    = NAND_ECC_SOFT;
+	this->IO_ADDR_W  = this->IO_ADDR_R;
+	this->ecc.mode   = NAND_ECC_SOFT;
+	this->options    = direct_avm_nand->plat.options;
+	this->chip_delay = direct_avm_nand->plat.chip_delay;
 
-	this->options     = direct_avm_nand->plat.options;
-	this->chip_delay  = direct_avm_nand->plat.chip_delay;
-	this->select_chip = direct_avm_nand_select_chip;
-
-	/*--- this->bbt_td = &direct_avm_nand_bbt_main_descr; ---*/
-	/*--- this->bbt_md = &direct_avm_nand_bbt_mirror_descr; ---*/
+	this->bbt_td = &direct_avm_nand_bbt_main_descr;
+	this->bbt_md = &direct_avm_nand_bbt_mirror_descr;
 
 	/* install our routines */
 	this->cmd_ctrl   = direct_avm_nand_cmd_ctrl;
 	this->dev_ready  = direct_avm_nand_devready;
 
 	if (this->options & NAND_BUSWIDTH_16) {
-        printk("[direct_avm_nand_probe] NAND_BUSWIDTH_16\n");
 #if 0
 		this->read_buf   = direct_avm_nand_readbuf16;
 		this->write_buf  = direct_avm_nand_writebuf16;
@@ -645,18 +632,6 @@ static int __devinit direct_avm_nand_probe(struct platform_device *dev)
 	direct_avm_nand->mtd_info.priv  = this;
 	direct_avm_nand->mtd_info.owner = THIS_MODULE;
 
-#if defined(DIRECT_NAND_USE_READY_SEMA)
-    ready_gpios[0] = direct_avm_nand->plat.gpio_rdy0;
-    ready_gpios[1] = direct_avm_nand->plat.gpio_rdy1;
-    setup_timer(&direct_nand_ready_timer, direct_avm_nand_devready_timer, 0UL);
-    printk(KERN_ERR "[%s] irq init\n", __FUNCTION__);
-    direct_nand_ready_irq_handle[0] = ikan_gpio_request_irq(1 << direct_avm_nand->plat.gpio_rdy0, 0, GPIO_EDGE_SENSITIVE, direct_avm_nand_devready_interrupt_0);
-    direct_nand_ready_irq_handle[1] = ikan_gpio_request_irq(1 << direct_avm_nand->plat.gpio_rdy1, 0, GPIO_EDGE_SENSITIVE, direct_avm_nand_devready_interrupt_1);
-    ikan_gpio_enable_irq(direct_nand_ready_irq_handle[0]);
-    ikan_gpio_enable_irq(direct_nand_ready_irq_handle[1]);
-
-#endif /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
-
     DBG_DEBUG("[direct_avm_nand_probe] start nand_scan ...\n");
     direct_avm_nand_write_protect(direct_avm_nand, 0);
 	if (nand_scan(&direct_avm_nand->mtd_info, 1)) {
@@ -665,13 +640,6 @@ static int __devinit direct_avm_nand_probe(struct platform_device *dev)
 		goto err_wp;
 	}
     DBG_DEBUG("[direct_avm_nand_probe] adjust_parts ...\n");
-
-#if 0
-    if (direct_avm_nand->mtd_info.oobsize == 128)
-        this->ecc.layout = &avm_nand_oob_128_hwemulation_8bit;
-    else
-        this->ecc.layout = &avm_nand_oob_64_hwemulation_8bit;
-#endif
 
 	if (direct_avm_nand->plat.adjust_parts)
 		direct_avm_nand->plat.adjust_parts(&direct_avm_nand->plat, direct_avm_nand->mtd_info.size);
@@ -690,14 +658,30 @@ static int __devinit direct_avm_nand_probe(struct platform_device *dev)
 err_wp:
     direct_avm_nand_write_protect(direct_avm_nand, 1);
 
-err_gpio7: release_resource(&direct_nand_gpioressource[5]);
-err_gpio6: release_resource(&direct_nand_gpioressource[4]);
-err_gpio5: release_resource(&direct_nand_gpioressource[3]);
-err_gpio4: release_resource(&direct_nand_gpioressource[2]);
-err_gpio3: release_resource(&direct_nand_gpioressource[1]);
-err_gpio2: release_resource(&direct_nand_gpioressource[0]);
+err_gpio4:
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+	release_resource(&direct_nand_gpioressource[3]);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
+
+err_gpio3:
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+	release_resource(&direct_nand_gpioressource[2]);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
+
+err_gpio2:
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
+	release_resource(&direct_nand_gpioressource[1]);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/
+
+err_gpio1:
+	release_resource(&direct_nand_gpioressource[0]);
+
 err_gpio:
 	/*--- iounmap(direct_avm_nand->io_ctrl); ---*/
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR)
+	if (res1)
+		release_mem_region(res1->start, res1->end - res1->start + 1);
+#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
 
 err_ctrl:
 	/*--- iounmap(direct_avm_nand->nand_chip.IO_ADDR_R); ---*/
@@ -717,9 +701,6 @@ static struct platform_driver direct_avm_nand_driver = {
 
 static int __init direct_avm_nand_init(void) {
 	printk(KERN_INFO "AVM Direct NAND driver, © 2008 AVM Berlin\n");
-#if defined(DIRECT_NAND_USE_READY_SEMA)
-    sema_init(&direct_nand_ready_sema, 0);
-#endif /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
 	return platform_driver_register(&direct_avm_nand_driver);
 }
 
@@ -732,4 +713,3 @@ module_exit(direct_avm_nand_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("AVM Direct NAND Driver");
-#endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) ---*/

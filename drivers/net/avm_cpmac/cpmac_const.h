@@ -18,14 +18,13 @@
 #ifndef _CPMAC_CONST_H_
 #define _CPMAC_CONST_H_
 
-#include <linux/version.h>
-
 #define CPMAC_MAX_PHY 2
 #define CPMAC_MAX_LED_HANDLES 4
 
 #define AVM_CPMAC_MAX_HWREV_LENGTH 20
 
 #define CPMAC_TICK_LENGTH         (10 * HZ)
+#define CPMAC_ARL_UPDATE_INTERVAL ( 5 * HZ)
 
 #define CPMAC_TX_TIMEOUT        (10 * HZ)
 
@@ -75,8 +74,8 @@
 #define CPMAC_VLAN_PUT_VLAN_ID(hdr_byte_ptr, vid)    *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_PRIO(hdr_byte_ptr) | ((vid) & 0xfff))
 #define CPMAC_VLAN_PUT_VLAN_PRIO(hdr_byte_ptr, prio) *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_ID(hdr_byte_ptr) | ((prio) << 12))
 
-#define CPMAC_ADM_PHY_PDN_TO       ((165 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_TO       (( 40 * HZ) / 10)
+#define CPMAC_ADM_PHY_PDN_TO       ((125 * HZ) / 10)
+#define CPMAC_ADM_PHY_PUP_TO       (( 30 * HZ) / 10)
 #define RODERICK
 #define CPMAC_ADM_PHY_PUP_IDLE_TIME   ((10 * HZ) / 10)
 #define CPMAC_ADM_PHY_PUP_TEST_100_TO ((45 * HZ) / 10)
@@ -90,23 +89,7 @@
 #define CPMAC_ADM_PHY_PUP_MDI_TO   (( 10 * HZ) / 10)
 #define CPMAC_ADM_PHY_PUP_MDIX_TO  (( 10 * HZ) / 10)
 
-#define CPMAC_ARL_UPDATE_INTERVAL ( 5 * HZ)
-#define CPMAC_AR_AGE_TIME         18        /* Time is given in number of 17 second increments */
-#define CPMAC_AR_RESORT_WAIT      10        /* Number of AR accesses beforce list is resorted */
-#define CPMAC_ARL_UPDATE_COUNTER  12        /* Number of AR updates, before entry is removed */
+#define CPMAC_AR_AGE_TIME 18    /* Time is given in number of 17 second increments */
+#define CPMAC_AR_RESORT_WAIT 10 /* Number of AR accesses beforce list is resorted */
 
-#define CPMAC_MAX_ASSIGNED_VIDS   32
-#define CPMAC_MAX_VLAN_GROUPS   4096
-#define CPMAC_MAX_EXTERN_PORTS     4
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
-#   define kzalloc(size, flags) \
-    ({ \
-        void *__ret = kmalloc(size, flags); \
-        if(__ret) \
-            memset(__ret, 0, size); \
-        __ret; \
-    })
-#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19) ---*/
-
-#endif /*--- #ifndef _CPMAC_CONST_H_ ---*/
+#endif

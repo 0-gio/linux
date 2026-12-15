@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -87,8 +87,6 @@ static struct resource cpmac_resource_nwss_free_buffer_queue = {
 };
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
-
-#if !defined(CONFIG_FUSIV_VX180)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -456,7 +454,7 @@ cpmac_err_t cpphy_main_close(cpphy_cppi_t *cppi) {
         }
         cpphy_main_close_cpmac(p_dev);
 
-        if(cppi->mdio->switch_config.is_switch) {
+        if(cppi->mdio->cpmac_switch) {
             /* FIXME */
 #       if defined(CONFIG_AVM_LED)
         } else {
@@ -496,7 +494,7 @@ cpmac_err_t cpphy_main_register(cpphy_global_t *cpphy_global) {
     service_funcs.data_to_phy = &cpphy_if_g_data_to_phy;
     service_funcs.isr_tasklet = &cpphy_if_g_isr_tasklet;
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-#   warning "No data_to_phy function for this architecture!";
+#   error "No data_to_phy function for this architecture!";
 #   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     service_funcs.isr_end = &cpphy_if_isr_end;
 
@@ -504,6 +502,4 @@ cpmac_err_t cpphy_main_register(cpphy_global_t *cpphy_global) {
     return cpmac_if_register(cpphy_global, &service_funcs);
 }
 EXPORT_SYMBOL(cpphy_main_register);
-
-#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
