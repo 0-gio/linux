@@ -20,6 +20,12 @@
  * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <linux/module.h>
 #include <linux/pci.h>
 #include <linux/dmapool.h>
@@ -1291,6 +1297,10 @@ MODULE_LICENSE ("GPL");
 #ifdef CONFIG_MIPS_SEAD3
 #include "ehci-sead3.c"
 #define	PLATFORM_DRIVER		ehci_hcd_sead3_driver
+#endif
+#if defined(CONFIG_FUSIV_VX185) ||  defined(CONFIG_FUSIV_VX585)
+#include "ehci-ikf71xx.c"
+#define PLATFORM_DRIVER 	ehci_hcd_ikf71xx_driver
 #endif
 
 static int __init ehci_hcd_init(void)

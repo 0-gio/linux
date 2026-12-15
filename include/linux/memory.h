@@ -87,25 +87,31 @@ static inline int memory_dev_init(void)
 {
 	return 0;
 }
-static inline int register_memory_notifier(struct notifier_block *nb)
+static inline int register_memory_notifier(struct notifier_block *nb
+					   __maybe_unused)
 {
 	return 0;
 }
-static inline void unregister_memory_notifier(struct notifier_block *nb)
+static inline void unregister_memory_notifier(struct notifier_block *nb
+					      __maybe_unused)
 {
 }
-static inline int memory_notify(unsigned long val, void *v)
-{
-	return 0;
-}
-static inline int register_memory_isolate_notifier(struct notifier_block *nb)
+static inline int memory_notify(unsigned long val __maybe_unused,
+				void *v __maybe_unused)
 {
 	return 0;
 }
-static inline void unregister_memory_isolate_notifier(struct notifier_block *nb)
+static inline int register_memory_isolate_notifier(struct notifier_block *nb
+						   __maybe_unused)
+{
+	return 0;
+}
+static inline void unregister_memory_isolate_notifier(struct notifier_block *nb
+						      __maybe_unused)
 {
 }
-static inline int memory_isolate_notify(unsigned long val, void *v)
+static inline int memory_isolate_notify(unsigned long val __maybe_unused,
+					void *v __maybe_unused)
 {
 	return 0;
 }
