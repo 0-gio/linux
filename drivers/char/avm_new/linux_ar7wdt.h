@@ -50,9 +50,6 @@ struct _ar7wdt_appl_data {
     unsigned int *pf_owner;
     struct fasync_struct *fasync;
 	wait_queue_head_t wait_queue;
-    unsigned long req_jiffies;
-    unsigned long avg_trigger;
-    unsigned long pagefaults;
 };
 
 struct _ar7wdt_data {
@@ -97,7 +94,6 @@ void ar7wdt_hw_trigger(void);
 void ar7wdt_hw_reboot(void);
 void ar7wdt_hw_deinit(void);
 void ar7wdt_hw_init(void);
-int ar7wdt_hw_is_wdt_running(void);
 
 
 

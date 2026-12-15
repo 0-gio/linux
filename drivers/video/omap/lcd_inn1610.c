@@ -1,4 +1,6 @@
 /*
+ * File: drivers/video/omap/lcd-inn1610.c
+ *
  * LCD panel support for the TI OMAP1610 Innovator board
  *
  * Copyright (C) 2004 Nokia Corporation
@@ -22,53 +24,55 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 
-#include <mach/gpio.h>
-#include <mach/omapfb.h>
+#include <asm/arch/gpio.h>
+#include <asm/arch/omapfb.h>
 
 #define MODULE_NAME	"omapfb-lcd_h3"
+
+#define pr_err(fmt, args...) printk(KERN_ERR MODULE_NAME ": " fmt, ## args)
 
 static int innovator1610_panel_init(struct lcd_panel *panel,
 				    struct omapfb_device *fbdev)
 {
 	int r = 0;
 
-	if (gpio_request(14, "lcd_en0")) {
-		pr_err(MODULE_NAME ": can't request GPIO 14\n");
+	if (omap_request_gpio(14)) {
+		pr_err("can't request GPIO 14\n");
 		r = -1;
 		goto exit;
 	}
-	if (gpio_request(15, "lcd_en1")) {
-		pr_err(MODULE_NAME ": can't request GPIO 15\n");
-		gpio_free(14);
+	if (omap_request_gpio(15)) {
+		pr_err("can't request GPIO 15\n");
+		omap_free_gpio(14);
 		r = -1;
 		goto exit;
 	}
 	/* configure GPIO(14, 15) as outputs */
-	gpio_direction_output(14, 0);
-	gpio_direction_output(15, 0);
+	omap_set_gpio_direction(14, 0);
+	omap_set_gpio_direction(15, 0);
 exit:
 	return r;
 }
 
 static void innovator1610_panel_cleanup(struct lcd_panel *panel)
 {
-	gpio_free(15);
-	gpio_free(14);
+	omap_free_gpio(15);
+	omap_free_gpio(14);
 }
 
 static int innovator1610_panel_enable(struct lcd_panel *panel)
 {
 	/* set GPIO14 and GPIO15 high */
-	gpio_set_value(14, 1);
-	gpio_set_value(15, 1);
+	omap_set_gpio_dataout(14, 1);
+	omap_set_gpio_dataout(15, 1);
 	return 0;
 }
 
 static void innovator1610_panel_disable(struct lcd_panel *panel)
 {
 	/* set GPIO13, GPIO14 and GPIO15 low */
-	gpio_set_value(14, 0);
-	gpio_set_value(15, 0);
+	omap_set_gpio_dataout(14, 0);
+	omap_set_gpio_dataout(15, 0);
 }
 
 static unsigned long innovator1610_panel_get_caps(struct lcd_panel *panel)
@@ -111,8 +115,7 @@ static int innovator1610_panel_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static int innovator1610_panel_suspend(struct platform_device *pdev,
-				       pm_message_t mesg)
+static int innovator1610_panel_suspend(struct platform_device *pdev, pm_message_t mesg)
 {
 	return 0;
 }
@@ -133,12 +136,12 @@ struct platform_driver innovator1610_panel_driver = {
 	},
 };
 
-static int __init innovator1610_panel_drv_init(void)
+static int innovator1610_panel_drv_init(void)
 {
 	return platform_driver_register(&innovator1610_panel_driver);
 }
 
-static void __exit innovator1610_panel_drv_cleanup(void)
+static void innovator1610_panel_drv_cleanup(void)
 {
 	platform_driver_unregister(&innovator1610_panel_driver);
 }

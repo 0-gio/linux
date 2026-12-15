@@ -36,10 +36,10 @@ enum _tffs_id {
     FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
-    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
+    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,
 
     /*-------------------------------------------------------------------------------------*\
-     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelÃ¶scht
+     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
@@ -137,7 +137,7 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIGD           = 0x00A1,   /* /var/flash/configd */
 
     /*-------------------------------------------------------------------------------------*\
-     * Fritz Mini || DOCSIS (/var/flash/docsis.nvram 0x0042)
+     * Fritz Mini
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_PROV_BROWSER_DATA = 0x0042,   /*--- /var/flash/provider-default/browser-data ---*/
     FLASH_FS_ID_BROWSER_DATA      = 0x00A8,   /*--- /var/flash/browser-data ---*/
@@ -193,7 +193,7 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration fÃ¼r EWTEL Projekt */
+    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -589,6 +589,7 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
+extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);

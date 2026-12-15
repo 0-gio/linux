@@ -296,242 +296,6 @@ static int capi_oslib_close(struct inode *inode __attribute__((unused)), struct 
     return 0;
 }
 
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _generic_stat {
-    signed long cnt; 
-    signed long avg;
-    signed long min;
-    signed long max;
-};
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void init_generic_stat(struct _generic_stat *pgstat) {
-    pgstat->min = LONG_MAX;
-    pgstat->max = LONG_MIN;
-    pgstat->cnt = 0;
-    pgstat->avg = 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void generic_stat(struct _generic_stat *pgstat, signed long val) {
-    if(pgstat->cnt == 0) {
-        init_generic_stat(pgstat);
-    }
-    if(val > pgstat->max) pgstat->max = val;
-    if(val < pgstat->min) pgstat->min = val;
-    pgstat->avg += val;
-    pgstat->cnt++;
-}
-/*--------------------------------------------------------------------------------*\
- * reset: Statistik ruecksetzen
- * mode: 0 in msec 
- *       1 nur Wert
- *       2 in usec
-\*--------------------------------------------------------------------------------*/
-void display_generic_stat(char *prefix, unsigned int preval, struct _generic_stat *pgstat, unsigned int mode, unsigned int reset) {
-    struct _generic_stat gstat;
-    signed long cnt;
-    unsigned long flags;
-
-    spin_lock_irqsave(&capi_oslib_lock, flags);
-    cnt = pgstat->cnt;
-    if(cnt == 0) {
-        spin_unlock_irqrestore(&capi_oslib_lock, flags);
-        return;
-    }
-    memcpy(&gstat, pgstat, sizeof(gstat));
-    if(reset) {
-        pgstat->cnt = 0;
-    }
-    spin_unlock_irqrestore(&capi_oslib_lock, flags);
-    printk("[%x]%s[%ld] min=%ld max=%ld avg=%ld %s\n", preval, prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" : 
-                                                                                                                   mode == 2 ? "usec" : "");
-}
-
-#define CAPI_MAGIC_TIMESTAMP_START      0x434D5453UL
-#define CAPI_MAGIC_TIMESTAMP_END      (~0x434D5453UL)
-
-#define CAPI_MAGIC_TIMESTAMP_START_HOST      0x4D435354UL
-#define CAPI_MAGIC_TIMESTAMP_END_HOST      (~0x4D435354UL)
-#define MAX_STAT_INSTANCE                   64
-struct _capimagic_timestamp {
-    unsigned int tsmstart;
-    struct timeval tv;
-    unsigned int bytenmb;
-    unsigned int handle;
-    unsigned int tsmend;
-} __attribute__((packed));
-
-static unsigned int bytenmbcounter[MAX_STAT_INSTANCE];
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void capi_check_latency(unsigned int handle, char *name, unsigned int start) {
-    static unsigned long setflag[MAX_STAT_INSTANCE];
-    static struct timeval tvstart[MAX_STAT_INSTANCE];
-    static int last_jiffies[MAX_STAT_INSTANCE];
-    static struct _generic_stat latency[MAX_STAT_INSTANCE];
-
-    if(handle >= MAX_STAT_INSTANCE) {
-        return;
-    }
-    if(last_jiffies[handle] == 0) {
-        init_generic_stat(&latency[handle]);
-        last_jiffies[handle] = jiffies;
-    }
-    if(test_and_set_bit(1, &setflag[handle]) == 0) {
-        if((jiffies - last_jiffies[handle]) > 10 * HZ) {
-            last_jiffies[handle] = jiffies;
-            display_generic_stat(name ? name : "latency", handle, &latency[handle], 2, 1);
-        }
-    }
-    clear_bit(1, &setflag[handle]);
-    if(start) {
-        if(test_and_set_bit(0, &setflag[handle])) {
-            /*--- bereits ein start gemerkt ---*/
-            return;
-        }
-        do_gettimeofday(&tvstart[handle]);
-    } else {
-        struct timeval tvact;
-        long long te, ta;
-        unsigned long tdiff;
-        
-        ta    = ((long long)tvstart[handle].tv_sec  * (long long)(1000U * 1000U )) + (long long)tvstart[handle].tv_usec;
-        if(test_and_clear_bit(0, &setflag[handle]) == 0) {
-            /*--- start fehlte ---*/
-            return;
-        }
-        do_gettimeofday(&tvact);
-        te    = ((long long)tvact.tv_sec * (long long)(1000U * 1000U )) + (long long)tvact.tv_usec;
-        tdiff = (unsigned long) ((te - ta)); /*--- in usec ---*/
-
-        generic_stat(&latency[handle], tdiff);
-    }
-}
-EXPORT_SYMBOL(capi_check_latency);
-#define TS_FRAGMENT_OFFSET  max(64, sizeof(struct _capimagic_timestamp))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void capi_generate_timestamp(unsigned int handle, unsigned char *data, unsigned int datalen) {
-    struct timeval tv;
-#if 1
-    static int last_jiffies[MAX_STAT_INSTANCE];
-    static struct _generic_stat datalen_stat[MAX_STAT_INSTANCE];
-
-    if(handle >= MAX_STAT_INSTANCE) {
-        return;
-    }
-    if(last_jiffies[handle] == 0) {
-        init_generic_stat(&datalen_stat[handle]);
-        last_jiffies[handle] = jiffies;
-    }
-    if((jiffies - last_jiffies[handle]) > 10 * HZ) {
-        last_jiffies[handle] = jiffies;
-        /*--- printk("%s[%d]: len=%d %*B\n", __func__, handle, datalen, datalen, data); ---*/
-        display_generic_stat("capi-datalen", handle, &datalen_stat[handle], 1, 1);
-    }
-    generic_stat(&datalen_stat[handle], datalen);
-#endif
-    do_gettimeofday(&tv);
-
-    while(datalen >= sizeof(struct _capimagic_timestamp)) {
-        struct _capimagic_timestamp *pcmts = (struct _capimagic_timestamp *)data;
-        copy_dword_to_le_unaligned(&(pcmts->tsmstart), CAPI_MAGIC_TIMESTAMP_START);
-        copy_dword_to_le_unaligned(&(pcmts->tv.tv_sec), tv.tv_sec);
-        copy_dword_to_le_unaligned(&(pcmts->tv.tv_usec), tv.tv_usec);
-        copy_dword_to_le_unaligned(&(pcmts->bytenmb), bytenmbcounter[handle]);
-        copy_dword_to_le_unaligned(&(pcmts->handle),  handle);
-        copy_dword_to_le_unaligned(&(pcmts->tsmend), CAPI_MAGIC_TIMESTAMP_END);
-        if(datalen < TS_FRAGMENT_OFFSET) {
-            bytenmbcounter[handle] += datalen;
-            break;
-        }
-        datalen -= TS_FRAGMENT_OFFSET, data += TS_FRAGMENT_OFFSET;
-        bytenmbcounter[handle] += TS_FRAGMENT_OFFSET;
-    }
-}
-EXPORT_SYMBOL(capi_generate_timestamp);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void capi_parse_timestamp(unsigned int handle, char *name, unsigned char *data, unsigned int datalen) {
-    static int last_jiffies[MAX_STAT_INSTANCE];
-    static struct _generic_stat timestamp_stat[MAX_STAT_INSTANCE];
-    static struct _generic_stat bytenmbstat[MAX_STAT_INSTANCE];
-    unsigned int bytenmb, blkhandle;
-
-    if(handle >= MAX_STAT_INSTANCE) {
-        return;
-    }
-    if(last_jiffies[handle] == 0) {
-        init_generic_stat(&timestamp_stat[handle]);
-        init_generic_stat(&bytenmbstat[handle]);
-        last_jiffies[handle] = jiffies;
-    }
-    if((jiffies - last_jiffies[handle]) > 10 * HZ) {
-        last_jiffies[handle] = jiffies;
-        display_generic_stat(name ? name : "capi-latency", handle, &timestamp_stat[handle], 0, 1);
-        display_generic_stat("byte-latency", handle,  &bytenmbstat[handle], 1, 1);
-        /*--- printk("%s:%d: %s: len=%d %*B\n", __func__, handle, name, datalen, datalen, data); ---*/
-    }
-    while(datalen >= sizeof(struct _capimagic_timestamp)) {
-        struct timeval tvts;
-        unsigned int parsed;
-        struct _capimagic_timestamp *pcmts = (struct _capimagic_timestamp *)data;
-        if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START) && 
-           (extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END)) {
-            tvts.tv_sec  = extract_le_unaligned_dword(&(pcmts->tv.tv_sec)); 
-            tvts.tv_usec = extract_le_unaligned_dword(&(pcmts->tv.tv_usec));
-            bytenmb      = extract_le_unaligned_dword(&(pcmts->bytenmb));
-            blkhandle    = extract_le_unaligned_dword(&(pcmts->handle));
-            parsed = 1;
-        } else if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START_HOST) && 
-                  (extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END_HOST)) {
-            char buf[4];
-            /*--- die Daten liegen schon in 16 Bit-Hostformat vor: -> 16 Bit-Werte wieder in LE ---*/
-            unsigned char *pdata = data;
-            pdata = (unsigned char *)&(pcmts->tv.tv_sec);
-            buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
-            tvts.tv_sec  = extract_le_unaligned_dword(&buf); 
-            pdata = (unsigned char *)&(pcmts->tv.tv_usec);
-            buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
-            tvts.tv_usec = extract_le_unaligned_dword(&buf);
-            pdata = (unsigned char *)&(pcmts->bytenmb);
-            buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
-            bytenmb = extract_le_unaligned_dword(&buf);
-            pdata = (unsigned char *)&(pcmts->handle);
-            buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
-            blkhandle = extract_le_unaligned_dword(&buf);
-            parsed = 1;
-        } else {
-            datalen--, data++;
-            parsed = 0;
-        }
-        if(parsed) {
-            struct timeval tvact;
-            long long te, ta;
-            unsigned long tdiff;
-            do_gettimeofday(&tvact);
-
-            ta    = ((long long)tvts.tv_sec  * (long long)(1000U * 1000U )) + (long long)tvts.tv_usec;
-            te    = ((long long)tvact.tv_sec * (long long)(1000U * 1000U )) + (long long)tvact.tv_usec;
-            tdiff = (unsigned long) ((te - ta)) / 1000; /*--- in msec ---*/
-            generic_stat(&timestamp_stat[handle], tdiff);
-            memset(data, 0, sizeof(struct _capimagic_timestamp));
-            datalen -= sizeof(struct _capimagic_timestamp);
-            data    += sizeof(struct _capimagic_timestamp);
-            if(blkhandle < MAX_STAT_INSTANCE) {
-                generic_stat(&bytenmbstat[handle], bytenmbcounter[blkhandle] - bytenmb);
-            }
-        }
-    }
-}
-EXPORT_SYMBOL(capi_parse_timestamp);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 /*------------------------------------------------------------------------------------------*\
  * CapiTrace
 \*------------------------------------------------------------------------------------------*/
@@ -612,9 +376,6 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
                 up(&capi_oslib_sema);
                 return -EIO;
             }
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-            capi_generate_timestamp(0x20 + (open_data->ApplId & 0x1F), b3data, b3datalen);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
             copy_dword_to_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Data, (unsigned int)b3data);
             /*--- DEB_INFO("[b3_req] len=%u h=0x%x\n", b3datalen, C->capi_message_part.data_b3_req.Handle); ---*/
         /*--- } else if(CA_IS_DATA_B3_RESP(data)) { ---*/
@@ -679,9 +440,6 @@ capi_oslib_read_retry:
                     unsigned char *data = (unsigned char *)copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Data);  
                     /*--- unsigned char *data = C->capi_message_part.data_b3_ind.Data;   ---*/
                     unsigned int datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-                    capi_parse_timestamp(0x20 + (open_data->ApplId & 0x1F), (char *)__func__, data, datalen);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
                     /*--- DEB_INFO("[b3_ind] data=0x%x len=%u h=0x%x\n", data, datalen, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle)); ---*/
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
                     if(rx_buffer_length + datalen <= sizeof(open_data->get_message_buffer))
@@ -1029,7 +787,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
         case 0x22: /*--- #define CAPI_INSTALLED		_IOR('C',0x22, __u16) ---*/
             {
                 size = 0;
-                /*--- DEB_ERR("capi_installed\n"); ---*/
+                DEB_ERR("capi_installed\n");
 #if 0
                 if(capi_ioctl_struct.contr == 0) {
                     unsigned int controller;

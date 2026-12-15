@@ -1,4 +1,6 @@
 /*
+ *	arch/mips/pci/fixup-sb1250.c
+ *
  *	Copyright (C) 2004, 2006  MIPS Technologies, Inc.  All rights reserved.
  *	    Author:	Maciej W. Rozycki <macro@mips.com>
  *
@@ -12,7 +14,7 @@
 #include <linux/pci.h>
 
 /*
- * Set the BCM1250, etc. PCI host bridge's TRDY timeout
+ * Set the the BCM1250, etc. PCI host bridge's TRDY timeout
  * to the finite max.
  */
 static void __init quirk_sb1250_pci(struct pci_dev *dev)
@@ -33,7 +35,7 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_SIBYTE, PCI_DEVICE_ID_BCM1250_HT,
 			quirk_sb1250_ht);
 
 /*
- * Set the SP1011 HT/PCI bridge's TRDY timeout to the finite max.
+ * Set the the SP1011 HT/PCI bridge's TRDY timeout to the finite max.
  */
 static void __init quirk_sp1011(struct pci_dev *dev)
 {

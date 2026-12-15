@@ -31,17 +31,15 @@
 #include <linux/clk.h>
 
 #include <asm/io.h>
-
-#include <ur8.h>
-#include <hw_reset.h>
-#include <ur8_reset.h>
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_reset.h>
+#include <asm/mips-boards/ur8_reset.h>
 
 #ifdef CONFIG_AVM_POWER
 #include <linux/avm_power.h>
 #endif
 
-#include "musb_core.h"
-#include "musbhdrc.h"
+#include "musbdefs.h"
 
 #include "ur8.h"
 #include "cppi_dma.h"
@@ -90,11 +88,11 @@ void musb_platform_enable(struct musb *musb)
 	u32	tmp, old, val;
 
 	/* workaround:  setup irqs through both register sets */
-	tmp = (musb->epmask & DAVINCI_USB_TX_ENDPTS_MASK)
+	tmp = (musb->wEndMask & DAVINCI_USB_TX_ENDPTS_MASK)
 			<< DAVINCI_USB_TXINT_SHIFT;
 	musb_writel(musb->ctrl_base, DAVINCI_USB_INT_MASK_SET_REG, tmp);
 	old = tmp;
-	tmp = (musb->epmask & (0xfffe & DAVINCI_USB_RX_ENDPTS_MASK))
+	tmp = (musb->wEndMask & (0xfffe & DAVINCI_USB_RX_ENDPTS_MASK))
 			<< DAVINCI_USB_RXINT_SHIFT;
 	musb_writel(musb->ctrl_base, DAVINCI_USB_INT_MASK_SET_REG, tmp);
 	tmp |= old;
@@ -126,11 +124,11 @@ void musb_platform_disable(struct musb *musb)
 			  DAVINCI_USB_USBINT_MASK
 			| DAVINCI_USB_TXINT_MASK
 			| DAVINCI_USB_RXINT_MASK);
-	musb_writeb(musb->mregs, MGC_O_HDRC_DEVCTL, 0);
+	musb_writeb(musb->pRegs, MGC_O_HDRC_DEVCTL, 0);
 	musb_writel(musb->ctrl_base, DAVINCI_USB_EOI_REG, 0);
 
 	if (is_dma_capable() && !dma_off)
-		printk("[%s] dma still active\n", __FUNCTION__);
+		WARN("dma still active\n");
 }
 
 
@@ -150,51 +148,47 @@ static int vbus_state = UR8_vbus_power_invalid;
 
 static void session(struct musb *musb, int is_on)
 {
-	if (musb->xceiv != NULL) {
-		void	*__iomem mregs = musb->mregs;
-	
-		if (musb->xceiv->default_a) {
-			u8  devctl = musb_readb(mregs, MGC_O_HDRC_DEVCTL);
+	void	*__iomem mregs = musb->pRegs;
 
-			if (is_on)
-				devctl |= MGC_M_DEVCTL_SESSION;
-			else
-				devctl &= ~MGC_M_DEVCTL_SESSION;
-			musb_writeb(mregs, MGC_O_HDRC_DEVCTL, devctl);
-			//printk ("session on %u devctl pre %x post %x\n", is_on, devctl,  musb_readb(mregs, MGC_O_HDRC_DEVCTL));
-		} else
-			is_on = 0;
+	if (musb->xceiv.default_a) {
+        u8  devctl = musb_readb(mregs, MGC_O_HDRC_DEVCTL);
 
-		if (is_on) {
-			/* NOTE: assumes VBUS already exceeds A-valid */
-			if (musb->xceiv->state != OTG_STATE_A_HOST) {
-				musb->xceiv->state = OTG_STATE_A_WAIT_BCON;
-			}
-			portstate(musb->port1_status |= USB_PORT_STAT_POWER);
-			MUSB_HST_MODE(musb);
-		} else {
-			switch (musb->xceiv->state) {
-			case OTG_STATE_UNDEFINED:
-			case OTG_STATE_B_IDLE:
-				MUSB_DEV_MODE(musb);
-				musb->xceiv->state = OTG_STATE_B_IDLE;
-				break;
-			case OTG_STATE_A_IDLE:
-				break;
-			default:
-				musb->xceiv->state = OTG_STATE_A_WAIT_VFALL;
-				break;
-			}
-			portstate(musb->port1_status &= ~USB_PORT_STAT_POWER);
+		if (is_on)
+            devctl |= MGC_M_DEVCTL_SESSION;
+		else
+			devctl &= ~MGC_M_DEVCTL_SESSION;
+		musb_writeb(mregs, MGC_O_HDRC_DEVCTL, devctl);
+        //printk ("session on %u devctl pre %x post %x\n", is_on, devctl,  musb_readb(mregs, MGC_O_HDRC_DEVCTL));
+	} else
+		is_on = 0;
+
+	if (is_on) {
+		/* NOTE: assumes VBUS already exceeds A-valid */
+		musb->xceiv.state = OTG_STATE_A_WAIT_BCON;
+		portstate(musb->port1_status |= USB_PORT_STAT_POWER);
+		MUSB_HST_MODE(musb);
+	} else {
+		switch (musb->xceiv.state) {
+		case OTG_STATE_UNDEFINED:
+		case OTG_STATE_B_IDLE:
+			MUSB_DEV_MODE(musb);
+			musb->xceiv.state = OTG_STATE_B_IDLE;
+			break;
+		case OTG_STATE_A_IDLE:
+			break;
+		default:
+			musb->xceiv.state = OTG_STATE_A_WAIT_VFALL;
+			break;
 		}
-
-		DBG(2, "Default-%c, VBUS power %s, %s, devctl %02x, %s\n",
-			musb->xceiv->default_a ? 'A' : 'B',
-			is_on ? "on" : "off",
-			MUSB_MODE(musb),
-			musb_readb(musb->mregs, MGC_O_HDRC_DEVCTL),
-			otg_state_string(musb));
+		portstate(musb->port1_status &= ~USB_PORT_STAT_POWER);
 	}
+
+	DBG(2, "Default-%c, VBUS power %s, %s, devctl %02x, %s\n",
+		musb->xceiv.default_a ? 'A' : 'B',
+		is_on ? "on" : "off",
+		MUSB_MODE(musb),
+		musb_readb(musb->pRegs, MGC_O_HDRC_DEVCTL),
+		otg_state_string(musb));
 }
 
 static struct timer_list power_timer;
@@ -203,9 +197,9 @@ static void ur8musb_vbus_power(struct musb *musb, int is_on)
 {
     unsigned long flags;
 
-    spin_lock_irqsave(&musb->lock, flags);
+    spin_lock_irqsave(&musb->Lock, flags);
     if (vbus_state == is_on) {
-        spin_unlock_irqrestore(&musb->lock, flags);
+        spin_unlock_irqrestore(&musb->Lock, flags);
         return;
     }
 
@@ -270,22 +264,22 @@ static void ur8musb_vbus_power(struct musb *musb, int is_on)
         
     default: /* precharge vbus */
         DBG(0,"bogus VBUS state 0x%x\n", vbus_state);
-		printk("[%s] WARN!\n", __FUNCTION__);
+        WARN();
         break;
     }
-    spin_unlock_irqrestore(&musb->lock, flags);
+    spin_unlock_irqrestore(&musb->Lock, flags);
 }
 
 /* timer callback */
 static void power_timer_func (unsigned long _musb)
 {
     struct musb *musb = (struct musb *) _musb;
-    void    *__iomem mregs = musb->mregs;
+    void    *__iomem mregs = musb->pRegs;
     u8 bTimerStop = 0;
 
     unsigned long flags;
 
-    spin_lock_irqsave(&musb->lock, flags);
+    spin_lock_irqsave(&musb->Lock, flags);
     {
         u8 devctl = musb_readb(mregs, MGC_O_HDRC_DEVCTL);
 
@@ -293,7 +287,7 @@ static void power_timer_func (unsigned long _musb)
         case UR8_vbus_power_trigger_restart:
             if ((devctl&MGC_M_DEVCTL_VBUS) == 0) {
                 bTimerStop = 1;
-                spin_unlock_irqrestore(&musb->lock, flags);
+                spin_unlock_irqrestore(&musb->Lock, flags);
                 ur8musb_vbus_power (musb,  UR8_vbus_power_on);
             }
             break;
@@ -305,12 +299,12 @@ static void power_timer_func (unsigned long _musb)
                 DBG(2, "vbus power OK: start session\n");
                 session (musb, 1);
                 bTimerStop = 1;
-                spin_unlock_irqrestore(&musb->lock, flags);
+                spin_unlock_irqrestore(&musb->Lock, flags);
             }
             break;
         case UR8_vbus_power_trigger_cp:
             bTimerStop = 1;
-            spin_unlock_irqrestore(&musb->lock, flags);
+            spin_unlock_irqrestore(&musb->Lock, flags);
 
             if (((devctl&MGC_M_DEVCTL_VBUS) == MGC_M_DEVCTL_VBUS)
                && (!(devctl&MGC_M_DEVCTL_BDEVICE))
@@ -324,7 +318,7 @@ static void power_timer_func (unsigned long _musb)
 #endif
         default:
             bTimerStop = 1;
-            spin_unlock_irqrestore(&musb->lock, flags);
+            spin_unlock_irqrestore(&musb->Lock, flags);
             ERR("invalid vbus_state %d\n", vbus_state);
 
             break;
@@ -333,7 +327,7 @@ static void power_timer_func (unsigned long _musb)
 
     if (!bTimerStop) {
         mod_timer(&power_timer, jiffies + HZ/2);
-        spin_unlock_irqrestore(&musb->lock, flags);
+        spin_unlock_irqrestore(&musb->Lock, flags);
     }
 }
 
@@ -358,7 +352,7 @@ static irqreturn_t ur8musb_interrupt(int irq, void *__hci)
     void        *__iomem tibase = musb->ctrl_base;
     u32     tmp;
 
-    spin_lock_irqsave(&musb->lock, flags);
+    spin_lock_irqsave(&musb->Lock, flags);
 
     /* NOTE: DaVinci shadows the Mentor IRQs.  Don't manage them through
      * the Mentor registers (except for setup), use the TI ones and EOI.
@@ -368,19 +362,20 @@ static irqreturn_t ur8musb_interrupt(int irq, void *__hci)
      * current IRQ, not an irq handler address.  Would using those bits
      * resolve some of the races observed in this dispatch code??
      */
-/* == AVM/WK 20101105 FIX: CPPI on UR8 has own IRQ line, no need to call here == */
-#if 0
+
     /* CPPI interrupts share the same IRQ line, but have their own
      * mask, state, "vector", and EOI registers.
      */
-	{
-		struct cppi	*cppi;
-		cppi = container_of(musb->dma_controller, struct cppi, controller);
-		if (is_cppi_enabled() && musb->dma_controller && !cppi->irq)
-			retval = cppi_interrupt(irq, __hci);
-	}
-#endif
+    if (is_cppi_enabled()) {
+        u32 cppi_tx = musb_readl(tibase, DAVINCI_TXCPPI_RAW_REG);
+        u32 cppi_rx = musb_readl(tibase, DAVINCI_RXCPPI_RAW_REG);
 
+        if (cppi_tx || cppi_rx) {
+            DBG(4, "<== CPPI IRQ t%x r%x\n", cppi_tx, cppi_rx);
+            cppi_completion(musb, cppi_rx, cppi_tx);
+            retval = IRQ_HANDLED;
+        }
+    }
     /* ack and handle non-CPPI interrupts */
     tmp = musb_readl(tibase, DAVINCI_USB_INT_SRC_MASKED_REG);
     musb_writel(tibase, DAVINCI_USB_INT_SRC_CLR_REG, tmp);
@@ -398,7 +393,7 @@ static irqreturn_t ur8musb_interrupt(int irq, void *__hci)
     /* irq stays asserted until EOI is written */
     musb_writel(tibase, DAVINCI_USB_EOI_REG, 0);
 
-    spin_unlock_irqrestore(&musb->lock, flags);
+    spin_unlock_irqrestore(&musb->Lock, flags);
 
     /* REVISIT we sometimes get unhandled IRQs
      * (e.g. ep0).  not clear why...
@@ -408,33 +403,20 @@ static irqreturn_t ur8musb_interrupt(int irq, void *__hci)
     return IRQ_HANDLED;
 }
 
-int musb_platform_set_mode(struct musb *musb, u8 mode)
-{
-	/* EVM can't do this (right?) */
-	return -EIO;
-}
 int __devinit musb_platform_init(struct musb *musb)
 {
 	void	*__iomem tibase = musb->ctrl_base;
 	u32	revision;
 
-	usb_nop_xceiv_register();
-
-	musb->xceiv = otg_get_transceiver();
-	if (!musb->xceiv)
-		return -ENODEV;
-	
     ur8_take_device_out_of_reset (USB_RESET_BIT);
     ur8_take_device_out_of_reset (USB_PHY_RESET_BIT);
 
-	musb->mregs += DAVINCI_BASE_OFFSET;
+	musb->pRegs += DAVINCI_BASE_OFFSET;
 
 	/* returns zero if e.g. not clocked */
 	revision = musb_readl(tibase, DAVINCI_USB_VERSION_REG);
-	if (revision == 0) {
-		usb_nop_xceiv_unregister();	
+	if (revision == 0)
 		return -ENODEV;
-	}
 
     init_timer(&power_timer);
     power_timer.function = power_timer_func;
@@ -479,7 +461,7 @@ int musb_platform_exit(struct musb *musb)
 		 * long time to fall, especially on EVM with huge C133.
 		 */
 		do {
-			devctl = musb_readb(musb->mregs, MGC_O_HDRC_DEVCTL);
+			devctl = musb_readb(musb->pRegs, MGC_O_HDRC_DEVCTL);
 			if (!(devctl & MGC_M_DEVCTL_VBUS))
 				break;
 			if ((devctl & MGC_M_DEVCTL_VBUS) != warn) {
@@ -496,6 +478,5 @@ int musb_platform_exit(struct musb *musb)
 	}
 
 	phy_off();
-	usb_nop_xceiv_unregister();
 	return 0;
 }

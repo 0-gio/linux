@@ -17,8 +17,7 @@
 #include <linux/nfsd/export.h>
 #include <linux/lockd/lockd.h>
 #include <linux/lockd/share.h>
-#include <linux/module.h>
-#include <linux/mount.h>
+#include <linux/lockd/sm_inter.h>
 
 #define NLMDBG_FACILITY		NLMDBG_SVCSUBS
 
@@ -44,7 +43,7 @@ static inline void nlm_debug_print_fh(char *msg, struct nfs_fh *f)
 
 static inline void nlm_debug_print_file(char *msg, struct nlm_file *file)
 {
-	struct inode *inode = file->f_file->f_path.dentry->d_inode;
+	struct inode *inode = file->f_file->f_dentry->d_inode;
 
 	dprintk("lockd: %s %s/%ld\n",
 		msg, inode->i_sb->s_id, inode->i_ino);
@@ -88,7 +87,7 @@ nlm_lookup_file(struct svc_rqst *rqstp, struct nlm_file **result,
 	unsigned int	hash;
 	__be32		nfserr;
 
-	nlm_debug_print_fh("nlm_lookup_file", f);
+	nlm_debug_print_fh("nlm_file_lookup", f);
 
 	hash = file_hash(f);
 
@@ -183,7 +182,7 @@ again:
 			lock.fl_type  = F_UNLCK;
 			lock.fl_start = 0;
 			lock.fl_end   = OFFSET_MAX;
-			if (vfs_lock_file(file->f_file, F_SETLK, &lock, NULL) < 0) {
+			if (posix_lock_file(file->f_file, &lock) < 0) {
 				printk("lockd: unlock failure in %s:%d\n",
 						__FILE__, __LINE__);
 				return 1;
@@ -193,12 +192,6 @@ again:
 	}
 
 	return 0;
-}
-
-static int
-nlmsvc_always_match(void *dummy1, struct nlm_host *dummy2)
-{
-	return 1;
 }
 
 /*
@@ -237,8 +230,7 @@ nlm_file_inuse(struct nlm_file *file)
  * Loop over all files in the file table.
  */
 static int
-nlm_traverse_files(void *data, nlm_host_match_fn_t match,
-		int (*is_failover_file)(void *data, struct nlm_file *file))
+nlm_traverse_files(struct nlm_host *host, nlm_host_match_fn_t match)
 {
 	struct hlist_node *pos, *next;
 	struct nlm_file	*file;
@@ -247,14 +239,12 @@ nlm_traverse_files(void *data, nlm_host_match_fn_t match,
 	mutex_lock(&nlm_file_mutex);
 	for (i = 0; i < FILE_NRHASH; i++) {
 		hlist_for_each_entry_safe(file, pos, next, &nlm_files[i], f_list) {
-			if (is_failover_file && !is_failover_file(data, file))
-				continue;
 			file->f_count++;
 			mutex_unlock(&nlm_file_mutex);
 
 			/* Traverse locks, blocks and shares of this file
 			 * and update file->f_locks count */
-			if (nlm_inspect_file(data, file, match))
+			if (nlm_inspect_file(host, file, match))
 				ret = 1;
 
 			mutex_lock(&nlm_file_mutex);
@@ -313,27 +303,21 @@ nlm_release_file(struct nlm_file *file)
  *	Used by nlmsvc_invalidate_all
  */
 static int
-nlmsvc_mark_host(void *data, struct nlm_host *dummy)
+nlmsvc_mark_host(struct nlm_host *host, struct nlm_host *dummy)
 {
-	struct nlm_host *host = data;
-
 	host->h_inuse = 1;
 	return 0;
 }
 
 static int
-nlmsvc_same_host(void *data, struct nlm_host *other)
+nlmsvc_same_host(struct nlm_host *host, struct nlm_host *other)
 {
-	struct nlm_host *host = data;
-
 	return host == other;
 }
 
 static int
-nlmsvc_is_client(void *data, struct nlm_host *dummy)
+nlmsvc_is_client(struct nlm_host *host, struct nlm_host *dummy)
 {
-	struct nlm_host *host = data;
-
 	if (host->h_server) {
 		/* we are destroying locks even though the client
 		 * hasn't asked us too, so don't unmonitor the
@@ -353,7 +337,7 @@ void
 nlmsvc_mark_resources(void)
 {
 	dprintk("lockd: nlmsvc_mark_resources\n");
-	nlm_traverse_files(NULL, nlmsvc_mark_host, NULL);
+	nlm_traverse_files(NULL, nlmsvc_mark_host);
 }
 
 /*
@@ -364,7 +348,7 @@ nlmsvc_free_host_resources(struct nlm_host *host)
 {
 	dprintk("lockd: nlmsvc_free_host_resources\n");
 
-	if (nlm_traverse_files(host, nlmsvc_same_host, NULL)) {
+	if (nlm_traverse_files(host, nlmsvc_same_host)) {
 		printk(KERN_WARNING
 			"lockd: couldn't remove all locks held by %s\n",
 			host->h_name);
@@ -372,67 +356,17 @@ nlmsvc_free_host_resources(struct nlm_host *host)
 	}
 }
 
-/**
- * nlmsvc_invalidate_all - remove all locks held for clients
- *
- * Release all locks held by NFS clients.
- *
+/*
+ * Remove all locks held for clients
  */
 void
 nlmsvc_invalidate_all(void)
 {
-	/*
+	/* Release all locks held by NFS clients.
 	 * Previously, the code would call
 	 * nlmsvc_free_host_resources for each client in
 	 * turn, which is about as inefficient as it gets.
 	 * Now we just do it once in nlm_traverse_files.
 	 */
-	nlm_traverse_files(NULL, nlmsvc_is_client, NULL);
+	nlm_traverse_files(NULL, nlmsvc_is_client);
 }
-
-static int
-nlmsvc_match_sb(void *datap, struct nlm_file *file)
-{
-	struct super_block *sb = datap;
-
-	return sb == file->f_file->f_path.mnt->mnt_sb;
-}
-
-/**
- * nlmsvc_unlock_all_by_sb - release locks held on this file system
- * @sb: super block
- *
- * Release all locks held by clients accessing this file system.
- */
-int
-nlmsvc_unlock_all_by_sb(struct super_block *sb)
-{
-	int ret;
-
-	ret = nlm_traverse_files(sb, nlmsvc_always_match, nlmsvc_match_sb);
-	return ret ? -EIO : 0;
-}
-EXPORT_SYMBOL_GPL(nlmsvc_unlock_all_by_sb);
-
-static int
-nlmsvc_match_ip(void *datap, struct nlm_host *host)
-{
-	return rpc_cmp_addr(nlm_srcaddr(host), datap);
-}
-
-/**
- * nlmsvc_unlock_all_by_ip - release local locks by IP address
- * @server_addr: server's IP address as seen by clients
- *
- * Release all locks held by clients accessing this host
- * via the passed in IP address.
- */
-int
-nlmsvc_unlock_all_by_ip(struct sockaddr *server_addr)
-{
-	int ret;
-
-	ret = nlm_traverse_files(server_addr, nlmsvc_match_ip, NULL);
-	return ret ? -EIO : 0;
-}
-EXPORT_SYMBOL_GPL(nlmsvc_unlock_all_by_ip);

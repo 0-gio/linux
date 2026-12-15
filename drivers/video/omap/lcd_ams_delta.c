@@ -1,4 +1,6 @@
 /*
+ * File: drivers/video/omap/lcd_ams_delta.c
+ *
  * Based on drivers/video/omap/lcd_inn1510.c
  *
  * LCD panel support for the Amstrad E3 (Delta) videophone.
@@ -22,12 +24,13 @@
 
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/io.h>
-#include <linux/delay.h>
 
-#include <mach/board-ams-delta.h>
-#include <mach/hardware.h>
-#include <mach/omapfb.h>
+#include <asm/delay.h>
+#include <asm/io.h>
+
+#include <asm/arch/board-ams-delta.h>
+#include <asm/arch/hardware.h>
+#include <asm/arch/omapfb.h>
 
 #define AMS_DELTA_DEFAULT_CONTRAST	112
 

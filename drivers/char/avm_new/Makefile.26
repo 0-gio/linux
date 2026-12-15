@@ -98,9 +98,6 @@ endif
 ifeq ($(CONFIG_VR9),y)
 	avm-objs     += ifxmips_wdt.o
 endif
-ifeq ($(CONFIG_MACH_ATHEROS),y)
-	avm-objs     += ath_wdt.o
-endif
 ifeq ($(CONFIG_ARCH_DAVINCI),y)
 	avm-objs     += davinci_watchdog_hw.o
 endif

@@ -3,25 +3,24 @@
  *
  * This file implements a DMA  interface using TI's CPPI DMA.
  * For now it's DaVinci-only, but CPPI isn't specific to DaVinci or USB.
- * The TUSB6020, using VLYNQ, has CPPI that looks much like DaVinci.
+ * TUSB 6010 over VLYNQ has CPPI that looks much like DaVinci.
  */
 
-#include <linux/platform_device.h>
 #include <linux/usb.h>
 
-#include "musb_core.h"
-#include "musb_debug.h"
+#include "musbdefs.h"
 #include "cppi_dma.h"
+#include "musb_host.h"
 
 
-/* CPPI DMA status 7-mar-2006:
+/* CPPI DMA status 7-mar:
  *
  * - See musb_{host,gadget}.c for more info
  *
  * - Correct RX DMA generally forces the engine into irq-per-packet mode,
  *   which can easily saturate the CPU under non-mass-storage loads.
  *
- * NOTES 24-aug-2006 (2.6.18-rc4):
+ * NOTES 24-aug (2.6.18-rc4):
  *
  * - peripheral RXDMA wedged in a test with packets of length 512/512/1.
  *   evidently after the 1 byte packet was received and acked, the queue
@@ -40,10 +39,15 @@
  * more simply, switch to a global freelist not per-channel ones.
  * Note: at full speed, 64 descriptors == 4K bulk data.
  */
-
-/* 20110518 AVM/WK: more BDs like in 2.6.19 */
-#define NUM_TXCHAN_BD       128//64
-#define NUM_RXCHAN_BD       128//64
+ 
+ /* WK 20071219 more buffers 
+    JB MassStorage generates URB with up to 64kBytes. CPPI runs out
+       of BDS and the code does not return to multi-BD-Mode. Instead
+       a new CPPI Transfer (RX buffer list is created) for every
+       512 bytes USB packet.
+ */
+#define NUM_TXCHAN_BD       128 
+#define NUM_RXCHAN_BD       128
 
 static inline void cpu_drain_writebuffer(void)
 {
@@ -56,12 +60,13 @@ static inline void cpu_drain_writebuffer(void)
 #endif
 }
 
-static inline struct cppi_descriptor *cppi_bd_alloc(struct cppi_channel *c)
+static inline struct cppi_descriptor *
+cppi_bd_alloc(struct cppi_channel *c)
 {
-	struct cppi_descriptor	*bd = c->freelist;
+	struct cppi_descriptor	*bd = c->bdPoolHead;
 
 	if (bd)
-		c->freelist = bd->next;
+		c->bdPoolHead = bd->next;
 	return bd;
 }
 
@@ -70,60 +75,50 @@ cppi_bd_free(struct cppi_channel *c, struct cppi_descriptor *bd)
 {
 	if (!bd)
 		return;
-	bd->next = c->freelist;
-	c->freelist = bd;
+	bd->next = c->bdPoolHead;
+	c->bdPoolHead = bd;
 }
 
 /*
- *  Start DMA controller
+ *  Start Dma controller
  *
- *  Initialize the DMA controller as necessary.
+ *  Initialize the Dma Controller as necessary.
  */
 
+#define	CAST (void *__force __iomem)
+
 /* zero out entire rx state RAM entry for the channel */
-static void cppi_reset_rx(struct cppi_rx_stateram __iomem *rx)
+static void cppi_reset_rx(struct cppi_rx_stateram *__iomem rx)
 {
-	musb_writel(&rx->rx_skipbytes, 0, 0);
-	musb_writel(&rx->rx_head, 0, 0);
-	musb_writel(&rx->rx_sop, 0, 0);
-	musb_writel(&rx->rx_current, 0, 0);
-	musb_writel(&rx->rx_buf_current, 0, 0);
-	musb_writel(&rx->rx_len_len, 0, 0);
-	musb_writel(&rx->rx_cnt_cnt, 0, 0);
+	musb_writel(CAST &rx->buffOffset, 0, 0);
+	musb_writel(CAST &rx->headPtr, 0, 0);
+	musb_writel(CAST &rx->sopDescPtr, 0, 0);
+	musb_writel(CAST &rx->currDescPtr, 0, 0);
+	musb_writel(CAST &rx->currBuffPtr, 0, 0);
+	musb_writel(CAST &rx->pktLength, 0, 0);
+	musb_writel(CAST &rx->byteCount, 0, 0);
 }
 
-/* zero out entire tx state RAM entry for the channel */
-static void cppi_reset_tx(struct cppi_tx_stateram __iomem *tx, u32 ptr)
-{
-	musb_writel(&tx->tx_head, 0, 0);
-	musb_writel(&tx->tx_buf, 0, 0);
-	musb_writel(&tx->tx_current, 0, 0);
-	musb_writel(&tx->tx_buf_current, 0, 0);
-	musb_writel(&tx->tx_info, 0, 0);
-	musb_writel(&tx->tx_rem_len, 0, 0);
-	/* musb_writel(&tx->tx_dummy, 0, 0); */
-	musb_writel(&tx->tx_complete, 0, ptr);
-}
-
-static void __init cppi_pool_init(struct cppi *cppi, struct cppi_channel *c)
+static void __devinit cppi_pool_init(struct cppi *cppi, struct cppi_channel *c)
 {
 	int	j;
 
 	/* initialize channel fields */
-	c->head = NULL;
-	c->tail = NULL;
-	c->last_processed = NULL;
-	c->channel.status = MUSB_DMA_STATUS_UNKNOWN;
-	c->controller = cppi;
-	c->is_rndis = 0;
-	c->freelist = NULL;
+	c->activeQueueHead = NULL;
+	c->activeQueueTail = NULL;
+	c->lastHwBDProcessed = NULL;
+	c->Channel.bStatus = MGC_DMA_STATUS_UNKNOWN;
+	c->pController = cppi;
+	c->bLastModeRndis = 0;
+	c->Channel.pPrivateData = c;
+	c->bdPoolHead = NULL;
 
 	/* build the BD Free list for the channel */
 	for (j = 0; j < NUM_TXCHAN_BD + 1; j++) {
 		struct cppi_descriptor	*bd;
 		dma_addr_t		dma;
 
-		bd = dma_pool_alloc(cppi->pool, GFP_KERNEL, &dma);
+		bd = dma_pool_alloc(cppi->pool, SLAB_KERNEL, &dma);
 		bd->dma = dma;
 		cppi_bd_free(c, bd);
 	}
@@ -133,126 +128,137 @@ static int cppi_channel_abort(struct dma_channel *);
 
 static void cppi_pool_free(struct cppi_channel *c)
 {
-	struct cppi		*cppi = c->controller;
+	struct cppi		*cppi = c->pController;
 	struct cppi_descriptor	*bd;
 
-	(void) cppi_channel_abort(&c->channel);
-	c->channel.status = MUSB_DMA_STATUS_UNKNOWN;
-	c->controller = NULL;
+	(void) cppi_channel_abort(&c->Channel);
+	c->Channel.bStatus = MGC_DMA_STATUS_UNKNOWN;
+	c->pController = NULL;
 
 	/* free all its bds */
-	bd = c->last_processed;
+	bd = c->lastHwBDProcessed;
 	do {
 		if (bd)
 			dma_pool_free(cppi->pool, bd, bd->dma);
 		bd = cppi_bd_alloc(c);
 	} while (bd);
-	c->last_processed = NULL;
+	c->lastHwBDProcessed = NULL;
 }
 
-static int __init cppi_controller_start(struct dma_controller *c)
+static int __devinit cppi_controller_start(struct dma_controller *c)
 {
-	struct cppi	*controller;
-	void __iomem	*tibase;
+	struct cppi	*pController;
+	void		*__iomem regBase;
 	int		i;
 
-	controller = container_of(c, struct cppi, controller);
+	pController = container_of(c, struct cppi, Controller);
 
 	/* do whatever is necessary to start controller */
-	for (i = 0; i < ARRAY_SIZE(controller->tx); i++) {
-		controller->tx[i].transmit = true;
-		controller->tx[i].index = i;
+	for (i = 0; i < ARRAY_SIZE(pController->txCppi); i++) {
+		pController->txCppi[i].bTransmit = TRUE;
+		pController->txCppi[i].chNo = i;
 	}
-	for (i = 0; i < ARRAY_SIZE(controller->rx); i++) {
-		controller->rx[i].transmit = false;
-		controller->rx[i].index = i;
+	for (i = 0; i < ARRAY_SIZE(pController->rxCppi); i++) {
+		pController->rxCppi[i].bTransmit = FALSE;
+		pController->rxCppi[i].chNo = i;
 	}
 
 	/* setup BD list on a per channel basis */
-	for (i = 0; i < ARRAY_SIZE(controller->tx); i++)
-		cppi_pool_init(controller, controller->tx + i);
-	for (i = 0; i < ARRAY_SIZE(controller->rx); i++)
-		cppi_pool_init(controller, controller->rx + i);
+	for (i = 0; i < ARRAY_SIZE(pController->txCppi); i++)
+		cppi_pool_init(pController, pController->txCppi + i);
+	for (i = 0; i < ARRAY_SIZE(pController->rxCppi); i++)
+		cppi_pool_init(pController, pController->rxCppi + i);
 
-	tibase =  controller->tibase;
-	INIT_LIST_HEAD(&controller->tx_complete);
+	/* Do Necessary configuartion in H/w to get started */
+	regBase =  pController->pCoreBase - DAVINCI_BASE_OFFSET;
+
+	INIT_LIST_HEAD(&pController->tx_complete);
 
 	/* initialise tx/rx channel head pointers to zero */
-	for (i = 0; i < ARRAY_SIZE(controller->tx); i++) {
-		struct cppi_channel	*tx_ch = controller->tx + i;
-		struct cppi_tx_stateram __iomem *tx;
+	for (i = 0; i < ARRAY_SIZE(pController->txCppi); i++) {
+		struct cppi_channel	*txChannel = pController->txCppi + i;
+		struct cppi_tx_stateram *__iomem txState;
 
-		INIT_LIST_HEAD(&tx_ch->tx_complete);
+		INIT_LIST_HEAD(&txChannel->tx_complete);
 
-		tx = tibase + DAVINCI_TXCPPI_STATERAM_OFFSET(i);
-		tx_ch->state_ram = tx;
-		cppi_reset_tx(tx, 0);
+		txState = regBase + DAVINCI_TXCPPI_STATERAM_OFFSET(i);
+		txChannel->stateRam = txState;
+		/* zero out entire state RAM entry for the channel */
+		txState->headPtr = 0;
+		txState->sopDescPtr = 0;
+		txState->currDescPtr = 0;
+		txState->currBuffPtr = 0;
+		txState->flags = 0;
+		txState->remLength = 0;
+		/*txState->dummy = 0; */
+		txState->completionPtr = 0;
+
 	}
-	for (i = 0; i < ARRAY_SIZE(controller->rx); i++) {
-		struct cppi_channel	*rx_ch = controller->rx + i;
-		struct cppi_rx_stateram __iomem *rx;
+	for (i = 0; i < ARRAY_SIZE(pController->rxCppi); i++) {
+		struct cppi_channel	*rxChannel = pController->rxCppi + i;
+		struct cppi_rx_stateram *__iomem rxState;
 
-		INIT_LIST_HEAD(&rx_ch->tx_complete);
+		INIT_LIST_HEAD(&rxChannel->tx_complete);
 
-		rx = tibase + DAVINCI_RXCPPI_STATERAM_OFFSET(i);
-		rx_ch->state_ram = rx;
-		cppi_reset_rx(rx);
+		rxState = regBase + DAVINCI_RXCPPI_STATERAM_OFFSET(i);
+		rxChannel->stateRam = rxState;
+		cppi_reset_rx(rxChannel->stateRam);
 	}
 
 	/* enable individual cppi channels */
-	musb_writel(tibase, DAVINCI_TXCPPI_INTENAB_REG,
+	musb_writel(regBase, DAVINCI_TXCPPI_INTENAB_REG,
 			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
-	musb_writel(tibase, DAVINCI_RXCPPI_INTENAB_REG,
+	musb_writel(regBase, DAVINCI_RXCPPI_INTENAB_REG,
 			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
 
 	/* enable tx/rx CPPI control */
-	musb_writel(tibase, DAVINCI_TXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_ENABLE);
-	musb_writel(tibase, DAVINCI_RXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_ENABLE);
+	musb_writel(regBase, DAVINCI_TXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_ENABLE);
+	musb_writel(regBase, DAVINCI_RXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_ENABLE);
 
 	/* disable RNDIS mode, also host rx RNDIS autorequest */
-	musb_writel(tibase, DAVINCI_RNDIS_REG, 0);
-	musb_writel(tibase, DAVINCI_AUTOREQ_REG, 0);
+	musb_writel(regBase, DAVINCI_RNDIS_REG, 0);
+	musb_writel(regBase, DAVINCI_AUTOREQ_REG, 0);
 
 	return 0;
 }
 
 /*
- *  Stop DMA controller
+ *  Stop Dma controller
  *
- *  De-Init the DMA controller as necessary.
+ *  De-Init the Dma Controller as necessary.
  */
 
 static int cppi_controller_stop(struct dma_controller *c)
 {
-	struct cppi		*controller;
-	void __iomem		*tibase;
+	struct cppi		*pController;
+	void __iomem		*regBase;
 	int			i;
 
-	controller = container_of(c, struct cppi, controller);
+	pController = container_of(c, struct cppi, Controller);
 
-	tibase = controller->tibase;
+	regBase = pController->pCoreBase - DAVINCI_BASE_OFFSET;
 	/* DISABLE INDIVIDUAL CHANNEL Interrupts */
-	musb_writel(tibase, DAVINCI_TXCPPI_INTCLR_REG,
+	musb_writel(regBase, DAVINCI_TXCPPI_INTCLR_REG,
 			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
-	musb_writel(tibase, DAVINCI_RXCPPI_INTCLR_REG,
+	musb_writel(regBase, DAVINCI_RXCPPI_INTCLR_REG,
 			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
 
 	DBG(1, "Tearing down RX and TX Channels\n");
-	for (i = 0; i < ARRAY_SIZE(controller->tx); i++) {
+	for (i = 0; i < ARRAY_SIZE(pController->txCppi); i++) {
 		/* FIXME restructure of txdma to use bds like rxdma */
-		controller->tx[i].last_processed = NULL;
-		cppi_pool_free(controller->tx + i);
+		pController->txCppi[i].lastHwBDProcessed = NULL;
+		cppi_pool_free(pController->txCppi + i);
 	}
-	for (i = 0; i < ARRAY_SIZE(controller->rx); i++)
-		cppi_pool_free(controller->rx + i);
+	for (i = 0; i < ARRAY_SIZE(pController->rxCppi); i++)
+		cppi_pool_free(pController->rxCppi + i);
 
 	/* in Tx Case proper teardown is supported. We resort to disabling
 	 * Tx/Rx CPPI after cleanup of Tx channels. Before TX teardown is
 	 * complete TX CPPI cannot be disabled.
 	 */
 	/*disable tx/rx cppi */
-	musb_writel(tibase, DAVINCI_TXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_DISABLE);
-	musb_writel(tibase, DAVINCI_RXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_DISABLE);
+	musb_writel(regBase, DAVINCI_TXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_DISABLE);
+	musb_writel(regBase, DAVINCI_RXCPPI_CTRL_REG, DAVINCI_DMA_CTRL_DISABLE);
 
 	return 0;
 }
@@ -284,48 +290,51 @@ static inline void core_rxirq_enable(void __iomem *tibase, unsigned epnum)
  */
 static struct dma_channel *
 cppi_channel_allocate(struct dma_controller *c,
-		struct musb_hw_ep *ep, u8 transmit)
+		struct musb_hw_ep *ep,
+		u8 bTransmit)
 {
-	struct cppi		*controller;
-	u8			index;
-	struct cppi_channel	*cppi_ch;
+	struct cppi		*pController;
+	u8			chNum;
+	struct cppi_channel	*otgCh;
 	void __iomem		*tibase;
+	int			local_end = ep->bLocalEnd;
 
-	controller = container_of(c, struct cppi, controller);
-	tibase = controller->tibase;
+	pController = container_of(c, struct cppi, Controller);
+	tibase = pController->pCoreBase - DAVINCI_BASE_OFFSET;
 
-	/* ep0 doesn't use DMA; remember cppi indices are 0..N-1 */
-	index = ep->epnum - 1;
+	/* remember local_end: 1..Max_EndPt, and cppi ChNum:0..Max_EndPt-1 */
+	chNum = local_end - 1;
 
 	/* return the corresponding CPPI Channel Handle, and
 	 * probably disable the non-CPPI irq until we need it.
 	 */
-	if (transmit) {
-		if (index >= ARRAY_SIZE(controller->tx)) {
-			DBG(1, "no %cX%d CPPI channel\n", 'T', index);
+	if (bTransmit) {
+		if (local_end > ARRAY_SIZE(pController->txCppi)) {
+			DBG(1, "no %cX DMA channel for ep%d\n", 'T', local_end);
 			return NULL;
 		}
-		cppi_ch = controller->tx + index;
+		otgCh = pController->txCppi + chNum;
 	} else {
-		if (index >= ARRAY_SIZE(controller->rx)) {
-			DBG(1, "no %cX%d CPPI channel\n", 'R', index);
+		if (local_end > ARRAY_SIZE(pController->rxCppi)) {
+			DBG(1, "no %cX DMA channel for ep%d\n", 'R', local_end);
 			return NULL;
 		}
-		cppi_ch = controller->rx + index;
-		core_rxirq_disable(tibase, ep->epnum);
+		otgCh = pController->rxCppi + chNum;
+		core_rxirq_disable(tibase, local_end);
 	}
 
 	/* REVISIT make this an error later once the same driver code works
-	 * with the other DMA engine too
+	 * with the Mentor DMA engine too
 	 */
-	if (cppi_ch->hw_ep)
+	if (otgCh->pEndPt)
 		DBG(1, "re-allocating DMA%d %cX channel %p\n",
-				index, transmit ? 'T' : 'R', cppi_ch);
-	cppi_ch->hw_ep = ep;
-	cppi_ch->channel.status = MUSB_DMA_STATUS_FREE;
+				chNum, bTransmit ? 'T' : 'R', otgCh);
+	otgCh->pEndPt = ep;
+	otgCh->Channel.bStatus = MGC_DMA_STATUS_FREE;
 
-	DBG(4, "Allocate CPPI%d %cX\n", index, transmit ? 'T' : 'R');
-	return &cppi_ch->channel;
+	DBG(4, "Allocate CPPI%d %cX\n", chNum, bTransmit ? 'T' : 'R');
+	otgCh->Channel.pPrivateData = otgCh;
+	return &otgCh->Channel;
 }
 
 /* Release a CPPI Channel.  */
@@ -333,53 +342,49 @@ static void cppi_channel_release(struct dma_channel *channel)
 {
 	struct cppi_channel	*c;
 	void __iomem		*tibase;
+	unsigned		epnum;
 
 	/* REVISIT:  for paranoia, check state and abort if needed... */
 
-	c = container_of(channel, struct cppi_channel, channel);
-	tibase = c->controller->tibase;
-	if (!c->hw_ep)
+	c = container_of(channel, struct cppi_channel, Channel);
+	epnum = c->chNo + 1;
+	tibase = c->pController->pCoreBase - DAVINCI_BASE_OFFSET;
+	if (!c->pEndPt)
 		DBG(1, "releasing idle DMA channel %p\n", c);
-	else if (!c->transmit)
-		core_rxirq_enable(tibase, c->index + 1);
+	else if (!c->bTransmit)
+		core_rxirq_enable(tibase, epnum);
 
 	/* for now, leave its cppi IRQ enabled (we won't trigger it) */
-	c->hw_ep = NULL;
-	channel->status = MUSB_DMA_STATUS_UNKNOWN;
+	c->pEndPt = NULL;
+	channel->bStatus = MGC_DMA_STATUS_UNKNOWN;
 }
 
 /* Context: controller irqlocked */
-/* AVM/WK Warning: some functions rely on ep select called here.
-**                   even if not debug mode 
-*/
 static void
 cppi_dump_rx(int level, struct cppi_channel *c, const char *tag)
 {
-	void __iomem			*base = c->controller->mregs;
-#ifdef CONFIG_USB_MUSB_DEBUG
-	struct cppi_rx_stateram __iomem	*rx = c->state_ram;
-#endif
+	void	*__iomem base = c->pController->pCoreBase;
 
-	musb_ep_select(base, c->index + 1);
+	MGC_SelectEnd(base, c->chNo + 1);
 
 	DBG(level, "RX DMA%d%s: %d left, csr %04x, "
 			"%08x H%08x S%08x C%08x, "
 			"B%08x L%08x %08x .. %08x"
 			"\n",
-		c->index, tag,
-		musb_readl(c->controller->tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + 4 * c->index),
-		musb_readw(c->hw_ep->regs, MUSB_RXCSR),
+		c->chNo, tag,
+		musb_readl(base - DAVINCI_BASE_OFFSET,
+			DAVINCI_RXCPPI_BUFCNT0_REG + 4 *c->chNo),
+		musb_readw(c->pEndPt->regs, MGC_O_HDRC_RXCSR),
 
-		musb_readl(&rx->rx_skipbytes, 0),
-		musb_readl(&rx->rx_head, 0),
-		musb_readl(&rx->rx_sop, 0),
-		musb_readl(&rx->rx_current, 0),
+		musb_readl(c->stateRam, 0 * 4),	/* buf offset */
+		musb_readl(c->stateRam, 1 * 4),	/* head ptr */
+		musb_readl(c->stateRam, 2 * 4),	/* sop bd */
+		musb_readl(c->stateRam, 3 * 4),	/* current bd */
 
-		musb_readl(&rx->rx_buf_current, 0),
-		musb_readl(&rx->rx_len_len, 0),
-		musb_readl(&rx->rx_cnt_cnt, 0),
-		musb_readl(&rx->rx_complete, 0)
+		musb_readl(c->stateRam, 4 * 4),	/* current buf */
+		musb_readl(c->stateRam, 5 * 4),	/* pkt len */
+		musb_readl(c->stateRam, 6 * 4),	/* byte cnt */
+		musb_readl(c->stateRam, 7 * 4)	/* completion */
 		);
 }
 
@@ -387,108 +392,101 @@ cppi_dump_rx(int level, struct cppi_channel *c, const char *tag)
 static void
 cppi_dump_tx(int level, struct cppi_channel *c, const char *tag)
 {
-	void __iomem			*base = c->controller->mregs;
-#ifdef CONFIG_USB_MUSB_DEBUG
-	struct cppi_tx_stateram __iomem	*tx = c->state_ram;
-#endif
+	void	*__iomem base = c->pController->pCoreBase;
 
-	musb_ep_select(base, c->index + 1);
+	MGC_SelectEnd(base, c->chNo + 1);
 
 	DBG(level, "TX DMA%d%s: csr %04x, "
 			"H%08x S%08x C%08x %08x, "
 			"F%08x L%08x .. %08x"
 			"\n",
-		c->index, tag,
-		musb_readw(c->hw_ep->regs, MUSB_TXCSR),
+		c->chNo, tag,
+		musb_readw(c->pEndPt->regs, MGC_O_HDRC_TXCSR),
 
-		musb_readl(&tx->tx_head, 0),
-		musb_readl(&tx->tx_buf, 0),
-		musb_readl(&tx->tx_current, 0),
-		musb_readl(&tx->tx_buf_current, 0),
+		musb_readl(c->stateRam, 0 * 4),	/* head ptr */
+		musb_readl(c->stateRam, 1 * 4),	/* sop bd */
+		musb_readl(c->stateRam, 2 * 4),	/* current bd */
+		musb_readl(c->stateRam, 3 * 4),	/* buf offset */
 
-		musb_readl(&tx->tx_info, 0),
-		musb_readl(&tx->tx_rem_len, 0),
-		/* dummy/unused word 6 */
-		musb_readl(&tx->tx_complete, 0)
+		musb_readl(c->stateRam, 4 * 4),	/* flags */
+		musb_readl(c->stateRam, 5 * 4),	/* len */
+		// dummy/unused word 6
+		musb_readl(c->stateRam, 7 * 4)	/* completion */
 		);
 }
 
 /* Context: controller irqlocked */
 static inline void
 cppi_rndis_update(struct cppi_channel *c, int is_rx,
-		void __iomem *tibase, int is_rndis)
+		void *__iomem tibase, int is_rndis)
 {
 	/* we may need to change the rndis flag for this cppi channel */
-	if (c->is_rndis != is_rndis) {
-		u32	value = musb_readl(tibase, DAVINCI_RNDIS_REG);
-		u32	temp = 1 << (c->index);
+	if (c->bLastModeRndis != is_rndis) {
+		u32	regVal = musb_readl(tibase, DAVINCI_RNDIS_REG);
+		u32	temp = 1 << (c->chNo);
 
 		if (is_rx)
 			temp <<= 16;
 		if (is_rndis)
-			value |= temp;
+			regVal |= temp;
 		else
-			value &= ~temp;
-		musb_writel(tibase, DAVINCI_RNDIS_REG, value);
-		c->is_rndis = is_rndis;
+			regVal &= ~temp;
+		musb_writel(tibase, DAVINCI_RNDIS_REG, regVal);
+		c->bLastModeRndis = is_rndis;
 	}
 }
 
-#ifdef CONFIG_USB_MUSB_DEBUG
 static void cppi_dump_rxbd(const char *tag, struct cppi_descriptor *bd)
 {
 	pr_debug("RXBD/%s %08x: "
-			"nxt %08x buf %08x off.blen %08x opt.plen %08x\n",
+			"hNxt %08x nxt %p buf %08x off.blen %08x opt.plen %08x\n",
 			tag, bd->dma,
-			bd->hw_next, bd->hw_bufp, bd->hw_off_len,
-			bd->hw_options);
+			bd->hNext, bd->next, bd->buffPtr, bd->bOffBLen, bd->hOptions);
 }
-#endif
 
-#ifdef CONFIG_USB_MUSB_DEBUG
 static void cppi_dump_rxq(int level, const char *tag, struct cppi_channel *rx)
 {
+#if MUSB_DEBUG > 0
 	struct cppi_descriptor	*bd;
 
 	if (!_dbg_level(level))
 		return;
 	cppi_dump_rx(level, rx, tag);
-	if (rx->last_processed)
-		cppi_dump_rxbd("last", rx->last_processed);
-	for (bd = rx->head; bd; bd = bd->next)
+	if (rx->lastHwBDProcessed)
+		cppi_dump_rxbd("last", rx->lastHwBDProcessed);
+	for (bd = rx->activeQueueHead; bd; bd = bd->next)
 		cppi_dump_rxbd("active", bd);
-}
 #endif
+}
 
 
 /* NOTE:  DaVinci autoreq is ignored except for host side "RNDIS" mode RX;
  * so we won't ever use it (see "CPPI RX Woes" below).
  */
 static inline int cppi_autoreq_update(struct cppi_channel *rx,
-		void __iomem *tibase, int onepacket, unsigned n_bds)
+		void *__iomem tibase, int onepacket, unsigned n_bds)
 {
 	u32	val;
-/* AVM/WK 20110426 use AUTOREQ */
-#if 1  //ifdef	RNDIS_RX_IS_USABLE
+
+#if 1 //def	RNDIS_RX_IS_USABLE
 	u32	tmp;
 	/* assert(is_host_active(musb)) */
 
 	/* start from "AutoReq never" */
 	tmp = musb_readl(tibase, DAVINCI_AUTOREQ_REG);
-	val = tmp & ~((0x3) << (rx->index * 2));
+	val = tmp & ~((0x3) << (rx->chNo * 2));
 
 	/* HCD arranged reqpkt for packet #1.  we arrange int
 	 * for all but the last one, maybe in two segments.
 	 */
 	if (!onepacket) {
-/* AVM/WK 20110426 use AUTOREQ */
-#if 1 //0
+#if 1 // 0
 		/* use two segments, autoreq "all" then the last "never" */
-		val |= ((0x3) << (rx->index * 2));
+		val |= ((0x3) << (rx->chNo * 2));
 		n_bds--;
 #else
 		/* one segment, autoreq "all-but-last" */
-		val |= ((0x1) << (rx->index * 2));
+		val |= ((0x1) << (rx->chNo * 2));
 #endif
 	}
 
@@ -507,16 +505,18 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
 #endif
 
 	/* REQPKT is turned off after each segment */
-	if (n_bds && rx->channel.actual_len) {
-		void __iomem	*regs = rx->hw_ep->regs;
-		val = musb_readw(regs, MUSB_RXCSR);
-/* AVM/WK 20110426 use AUTOREQ */
-	//	if (!(val & MUSB_RXCSR_H_REQPKT)) {
-		if ((val & (MUSB_RXCSR_H_REQPKT | MUSB_RXCSR_FIFOFULL | MUSB_RXCSR_RXPKTRDY)) == 0) {
-			val |= MUSB_RXCSR_H_REQPKT | MUSB_RXCSR_H_WZC_BITS;
-			musb_writew(regs, MUSB_RXCSR, val);
+	if (n_bds && rx->actualLen) {
+		void		*__iomem regs = rx->pEndPt->regs;
+
+		val = musb_readw(regs, MGC_O_HDRC_RXCSR);
+		if ((val & (MGC_M_RXCSR_H_REQPKT | MGC_M_RXCSR_FIFOFULL | MGC_M_RXCSR_RXPKTRDY)) == 0) {
+			
+			val |= MGC_M_RXCSR_H_REQPKT | MGC_M_RXCSR_H_WZC_BITS;
+			musb_writew(regs, MGC_O_HDRC_RXCSR, val);
 			/* flush writebufer */
-			val = musb_readw(regs, MUSB_RXCSR);
+			val = musb_readw(regs, MGC_O_HDRC_RXCSR);
+		//} else {
+        //    ERR ("MGC_M_RXCSR_H_REQPKT was set:%x\n",val);
 		}
 	}
 	return n_bds;
@@ -551,7 +551,7 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
  * ========
  * TX is a lot more reasonable than RX; it doesn't need to run in
  * irq-per-packet mode very often.  RNDIS mode seems to behave too
- * (except how it handles the exactly-N-packets case).  Building a
+ * (other how it handles the exactly-N-packets case).  Building a
  * txdma queue with multiple requests (urb or usb_request) looks
  * like it would work ... but fault handling would need much testing.
  *
@@ -576,15 +576,13 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
 static void
 cppi_next_tx_segment(struct musb *musb, struct cppi_channel *tx)
 {
-	unsigned		maxpacket = tx->maxpacket;
-#ifdef CONFIG_USB_MUSB_DEBUG
-	dma_addr_t		addr = tx->buf_dma + tx->offset;
-#endif	
-	size_t			length = tx->buf_len - tx->offset;
+	unsigned		maxpacket = tx->pktSize;
+	dma_addr_t		addr = tx->startAddr + tx->currOffset;
+	size_t			length = tx->transferSize - tx->currOffset;
 	struct cppi_descriptor	*bd;
 	unsigned		n_bds;
 	unsigned		i;
-	struct cppi_tx_stateram	__iomem *tx_ram = tx->state_ram;
+	struct cppi_tx_stateram	*txState = tx->stateRam;
 	int			rndis;
 
 	/* TX can use the CPPI "rndis" mode, where we can probably fit this
@@ -593,7 +591,6 @@ cppi_next_tx_segment(struct musb *musb, struct cppi_channel *tx)
 	 * trigger the "send a ZLP?" confusion.
 	 */
 	rndis = (maxpacket & 0x3f) == 0
-		&& length > maxpacket
 		&& length < 0xffff
 		&& (length % maxpacket) != 0;
 
@@ -609,7 +606,7 @@ cppi_next_tx_segment(struct musb *musb, struct cppi_channel *tx)
 	}
 
 	DBG(4, "TX DMA%d, pktSz %d %s bds %d dma 0x%x len %u\n",
-			tx->index,
+			tx->chNo,
 			maxpacket,
 			rndis ? "rndis" : "transparent",
 			n_bds,
@@ -623,13 +620,10 @@ cppi_next_tx_segment(struct musb *musb, struct cppi_channel *tx)
 	 * the implicit ones of an iso urb).
 	 */
 
-	bd = tx->freelist;
-	tx->head = bd;
-	tx->last_processed = NULL;
+	bd = tx->bdPoolHead;
+	tx->activeQueueHead = tx->bdPoolHead;
+	tx->lastHwBDProcessed = NULL;
 
-	/* FIXME use BD pool like RX side does, and just queue
-	 * the minimum number for this request.
-	 */
 
 	/* Prepare queue of BDs first, then hand it to hardware.
 	 * All BDs except maybe the last should be of full packet
@@ -637,48 +631,50 @@ cppi_next_tx_segment(struct musb *musb, struct cppi_channel *tx)
 	 */
 	for (i = 0; i < n_bds; ) {
 		if (++i < n_bds && bd->next)
-			bd->hw_next = bd->next->dma;
+			bd->hNext = bd->next->dma;
 		else
-			bd->hw_next = 0;
+			bd->hNext = 0;
 
-		bd->hw_bufp = tx->buf_dma + tx->offset;
+		bd->buffPtr = tx->startAddr
+			+ tx->currOffset;
 
 		/* FIXME set EOP only on the last packet,
 		 * SOP only on the first ... avoid IRQs
 		 */
-		if ((tx->offset + maxpacket) <= tx->buf_len) {
-			tx->offset += maxpacket;
-			bd->hw_off_len = maxpacket;
-			bd->hw_options = CPPI_SOP_SET | CPPI_EOP_SET
+		if ((tx->currOffset + maxpacket)
+				<= tx->transferSize) {
+			tx->currOffset += maxpacket;
+			bd->bOffBLen = maxpacket;
+			bd->hOptions = CPPI_SOP_SET | CPPI_EOP_SET
 				| CPPI_OWN_SET | maxpacket;
 		} else {
 			/* only this one may be a partial USB Packet */
-			u32		partial_len;
+			u32 buffSz;
 
-			partial_len = tx->buf_len - tx->offset;
-			tx->offset = tx->buf_len;
-			bd->hw_off_len = partial_len;
+			buffSz = tx->transferSize - tx->currOffset;
+			tx->currOffset = tx->transferSize;
+			bd->bOffBLen = buffSz;
 
-			bd->hw_options = CPPI_SOP_SET | CPPI_EOP_SET
-				| CPPI_OWN_SET | partial_len;
-			if (partial_len == 0)
-				bd->hw_options |= CPPI_ZERO_SET;
+			bd->hOptions = CPPI_SOP_SET | CPPI_EOP_SET
+				| CPPI_OWN_SET | buffSz;
+			if (buffSz == 0)
+				bd->hOptions |= CPPI_ZERO_SET;
 		}
 
 		DBG(5, "TXBD %p: nxt %08x buf %08x len %04x opt %08x\n",
-				bd, bd->hw_next, bd->hw_bufp,
-				bd->hw_off_len, bd->hw_options);
+				bd, bd->hNext, bd->buffPtr,
+				bd->bOffBLen, bd->hOptions);
 
 		/* update the last BD enqueued to the list */
-		tx->tail = bd;
+		tx->activeQueueTail = bd;
 		bd = bd->next;
 	}
 
 	/* BDs live in DMA-coherent memory, but writes might be pending */
 	cpu_drain_writebuffer();
 
-	/* Write to the HeadPtr in state RAM to trigger */
-	musb_writel(&tx_ram->tx_head, 0, (u32)tx->freelist->dma);
+	/* Write to the HeadPtr in StateRam to trigger */
+	txState->headPtr = (u32)tx->bdPoolHead->dma;
 
 	cppi_dump_tx(5, tx, "/S");
 }
@@ -778,26 +774,21 @@ MODULE_PARM_DESC(cppi_rx_rndis, "enable/disable RX RNDIS heuristic");
 static void
 cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 {
-	unsigned		maxpacket = rx->maxpacket;
-	dma_addr_t		addr = rx->buf_dma + rx->offset;
-	size_t			length = rx->buf_len - rx->offset;
+	unsigned		maxpacket = rx->pktSize;
+	dma_addr_t		addr = rx->startAddr + rx->currOffset;
+	size_t			length = rx->transferSize - rx->currOffset;
 	struct cppi_descriptor	*bd, *tail;
 	unsigned		n_bds;
 	unsigned		i;
-	void __iomem		*tibase = musb->ctrl_base;
+	void			*__iomem tibase = musb->ctrl_base;
 	int			is_rndis = 0;
-	struct cppi_rx_stateram	__iomem *rx_ram = rx->state_ram;
-
-	/* 20110518 AVM/WK: Fix We can't rely on caller having selected EP */
-	musb_ep_select(rx->controller->mregs, rx->index + 1);
 
 	if (onepacket) {
 		/* almost every USB driver, host or peripheral side */
 		n_bds = 1;
-		
-		/* 20110511 AVM/WK HCD Optimization */
-#if !defined (CONFIG_USB_MUSB_HDRC_HCD)
+
 		/* maybe apply the heuristic above */
+#if 0
 		if (cppi_rx_rndis
 				&& is_peripheral_active(musb)
 				&& length > maxpacket
@@ -810,28 +801,20 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 #endif
 	} else {
 		/* virtually nothing except mass storage class */
-		/* 20110622 AVM/WK - Fix: switch to onepacket mode, if not multiple kB block read */
-		if ((length & (1024-1)) != 0) {
-			n_bds = 1;
-			onepacket = 1;
+		if (length > 0xffff) {
+			n_bds = 0xffff / maxpacket;
+			length = n_bds * maxpacket;
 		} else {
-			if (length > 0xffff) {
-				n_bds = 0xffff / maxpacket;
-				length = n_bds * maxpacket;
-			} else {
-				n_bds = length / maxpacket;
-				if (length % maxpacket)
-					n_bds++;
-			}
-			if (n_bds == 1)
-				onepacket = 1;
-			else
-				n_bds = min(n_bds, (unsigned) NUM_RXCHAN_BD);
+			n_bds = length / maxpacket;
+			if (length % maxpacket)
+				n_bds++;
 		}
+		if (n_bds == 1)
+			onepacket = 1;
+		else
+			n_bds = min(n_bds, (unsigned) NUM_RXCHAN_BD);
 	}
-	/* 20110511 AVM/WK ported from AVM Kernel 2.6.19
-	 *          record mode for later use
-	 */
+
 	rx->bRxOnePacketMode = onepacket;
 
 	/* In host mode, autorequest logic can generate some IN tokens; it's
@@ -842,96 +825,96 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 	if (is_host_active(musb))
 		n_bds = cppi_autoreq_update(rx, tibase, onepacket, n_bds);
 
-	cppi_rndis_update(rx, 1, musb->ctrl_base, is_rndis);
+	//cppi_rndis_update(rx, 1, musb->ctrl_base, is_rndis);
 
 	length = min(n_bds * maxpacket, length);
 
 	DBG(4, "RX DMA%d seg, maxp %d %s bds %d (cnt %d) "
 			"dma 0x%x len %u %u/%u\n",
-			rx->index, maxpacket,
+			rx->chNo, maxpacket,
 			onepacket
 				? (is_rndis ? "rndis" : "onepacket")
 				: "multipacket",
 			n_bds,
 			musb_readl(tibase,
-				DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4))
+				DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4))
 					& 0xffff,
-			addr, length, rx->channel.actual_len, rx->buf_len);
+			addr, length, rx->actualLen, rx->transferSize);
 
 	/* only queue one segment at a time, since the hardware prevents
 	 * correct queue shutdown after unexpected short packets
 	 */
 	bd = cppi_bd_alloc(rx);
-	rx->head = bd;
+	rx->activeQueueHead = bd;
 
 	/* Build BDs for all packets in this segment */
 	for (i = 0, tail = NULL; bd && i < n_bds; i++, tail = bd) {
-		u32	bd_len;
+		u32	buffSz;
 
 		if (i) {
 			bd = cppi_bd_alloc(rx);
 			if (!bd)
 				break;
 			tail->next = bd;
-			tail->hw_next = bd->dma;
+			tail->hNext = bd->dma;
 		}
-		bd->hw_next = 0;
+		bd->hNext = 0;
 
 		/* all but the last packet will be maxpacket size */
 		if (maxpacket < length)
-			bd_len = maxpacket;
+			buffSz = maxpacket;
 		else
-			bd_len = length;
+			buffSz = length;
 
-		bd->hw_bufp = addr;
-		addr += bd_len;
-		rx->offset += bd_len;
+		bd->buffPtr = addr;
+		addr += buffSz;
+		rx->currOffset += buffSz;
 
-		bd->hw_off_len = (0 /*offset*/ << 16) + bd_len;
-		bd->buflen = bd_len;
+		bd->bOffBLen = (0 /*offset*/ << 16) + buffSz;
+		bd->enqBuffLen = buffSz;
 
-		bd->hw_options = CPPI_OWN_SET | (i == 0 ? length : 0);
-		length -= bd_len;
+		bd->hOptions = CPPI_OWN_SET | (i == 0 ? length : 0);
+		length -= buffSz;
 	}
 
 	/* we always expect at least one reusable BD! */
 	if (!tail) {
-		WARNING("rx dma%d -- no BDs? need %d\n", rx->index, n_bds);
+		WARN("rx dma%d -- no BDs? need %d\n", rx->chNo, n_bds);
 		return;
 	} else if (i < n_bds)
-		WARNING("rx dma%d -- only %d of %d BDs\n", rx->index, i, n_bds);
+		WARN("rx dma%d -- only %d of %d BDs\n", rx->chNo, i, n_bds);
 
 	tail->next = NULL;
-	tail->hw_next = 0;
+	tail->hNext = 0;
 
-	bd = rx->head;
-	rx->tail = tail;
+	bd = rx->activeQueueHead;
+	rx->activeQueueTail = tail;
 
 	/* short reads and other faults should terminate this entire
 	 * dma segment.  we want one "dma packet" per dma segment, not
 	 * one per USB packet, terminating the whole queue at once...
 	 * NOTE that current hardware seems to ignore SOP and EOP.
 	 */
-	bd->hw_options |= CPPI_SOP_SET;
-	tail->hw_options |= CPPI_EOP_SET;
+	bd->hOptions |= CPPI_SOP_SET;
+	tail->hOptions |= CPPI_EOP_SET;
 
-#ifdef CONFIG_USB_MUSB_DEBUG
-	if (_dbg_level(5)) {
+	if (debug >= 5) {
 		struct cppi_descriptor	*d;
 
-		for (d = rx->head; d; d = d->next)
+		for (d = rx->activeQueueHead; d; d = d->next)
 			cppi_dump_rxbd("S", d);
 	}
-#endif
 
 	/* in case the preceding transfer left some state... */
-	tail = rx->last_processed;
+	tail = rx->lastHwBDProcessed;
+
+	WARN_ON (tail);
 	if (tail) {
 		tail->next = bd;
-		tail->hw_next = bd->dma;
+		tail->hNext = bd->dma;
 	}
 
-	core_rxirq_enable(tibase, rx->index + 1);
+	core_rxirq_enable(tibase, rx->chNo + 1);
 
 	/* BDs live in DMA-coherent memory, but writes might be pending */
 	cpu_drain_writebuffer();
@@ -939,33 +922,34 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 	/* REVISIT specs say to write this AFTER the BUFCNT register
 	 * below ... but that loses badly.
 	 */
-	musb_writel(&rx_ram->rx_head, 0, bd->dma);
+	musb_writel(rx->stateRam, 1 * 4, bd->dma);
+	/* JB/WK This starts the DMA-transfer */
 
 	/* bufferCount must be at least 3, and zeroes on completion
 	 * unless it underflows below zero, or stops at two, or keeps
 	 * growing ... grr.
 	 */
 	i = musb_readl(tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4))
+			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4))
 			& 0xffff;
 
 	if (!i)
 		musb_writel(tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4),
+			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4),
 			n_bds + 2);
 	else if (n_bds > (i - 3))
 		musb_writel(tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4),
+			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4),
 			n_bds - (i - 3));
 
 	i = musb_readl(tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4))
+			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4))
 			& 0xffff;
 	if (i < (2 + n_bds)) {
 		DBG(2, "bufcnt%d underrun - %d (for %d)\n",
-					rx->index, i, n_bds);
+					rx->chNo, i, n_bds);
 		musb_writel(tibase,
-			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->index * 4),
+			DAVINCI_RXCPPI_BUFCNT0_REG + (rx->chNo * 4),
 			n_bds + 2);
 	}
 
@@ -974,388 +958,518 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 
 /**
  * cppi_channel_program - program channel for data transfer
- * @ch: the channel
- * @maxpacket: max packet size
+ * @pChannel: the channel
+ * @wPacketSz: max packet size
  * @mode: For RX, 1 unless the usb protocol driver promised to treat
  *	all short reads as errors and kick in high level fault recovery.
  *	For TX, ignored because of RNDIS mode races/glitches.
  * @dma_addr: dma address of buffer
- * @len: length of buffer
+ * @dwLength: length of buffer
  * Context: controller irqlocked
  */
-static int cppi_channel_program(struct dma_channel *ch,
-		u16 maxpacket, u8 mode,
-		dma_addr_t dma_addr, u32 len)
+static int cppi_channel_program(struct dma_channel *pChannel,
+		u16 wPacketSz, u8 mode,
+		dma_addr_t dma_addr, u32 dwLength)
 {
-	struct cppi_channel	*cppi_ch;
-	struct cppi		*controller;
-	struct musb		*musb;
+	struct cppi_channel	*otgChannel = pChannel->pPrivateData;
+	struct cppi		*pController = otgChannel->pController;
+	struct musb		*musb = pController->musb;
 
-	cppi_ch = container_of(ch, struct cppi_channel, channel);
-	controller = cppi_ch->controller;
-	musb = controller->musb;
-
-	switch (ch->status) {
-	case MUSB_DMA_STATUS_BUS_ABORT:
-	case MUSB_DMA_STATUS_CORE_ABORT:
+	switch (pChannel->bStatus) {
+	case MGC_DMA_STATUS_BUS_ABORT:
+	case MGC_DMA_STATUS_CORE_ABORT:
 		/* fault irq handler should have handled cleanup */
-		WARNING("%cX DMA%d not cleaned up after abort!\n",
-				cppi_ch->transmit ? 'T' : 'R',
-				cppi_ch->index);
-		/* WARN_ON(1); */
+		WARN("%cX DMA%d not cleaned up after abort!\n",
+				otgChannel->bTransmit ? 'T' : 'R',
+				otgChannel->chNo);
+		//WARN_ON(1);
 		break;
-	case MUSB_DMA_STATUS_BUSY:
-		WARNING("program active channel?  %cX DMA%d\n",
-				cppi_ch->transmit ? 'T' : 'R',
-				cppi_ch->index);
-		/* WARN_ON(1); */
+	case MGC_DMA_STATUS_BUSY:
+		WARN("program active channel?  %cX DMA%d\n",
+				otgChannel->bTransmit ? 'T' : 'R',
+				otgChannel->chNo);
+		//WARN_ON(1);
 		break;
-	case MUSB_DMA_STATUS_UNKNOWN:
+	case MGC_DMA_STATUS_UNKNOWN:
 		DBG(1, "%cX DMA%d not allocated!\n",
-				cppi_ch->transmit ? 'T' : 'R',
-				cppi_ch->index);
+				otgChannel->bTransmit ? 'T' : 'R',
+				otgChannel->chNo);
 		/* FALLTHROUGH */
-	case MUSB_DMA_STATUS_FREE:
+	case MGC_DMA_STATUS_FREE:
 		break;
 	}
 
-	ch->status = MUSB_DMA_STATUS_BUSY;
+	pChannel->bStatus = MGC_DMA_STATUS_BUSY;
 
 	/* set transfer parameters, then queue up its first segment */
-	cppi_ch->buf_dma = dma_addr;
-	cppi_ch->offset = 0;
-	cppi_ch->maxpacket = maxpacket;
-	cppi_ch->buf_len = len;
-	cppi_ch->channel.actual_len = 0;
+	otgChannel->startAddr = dma_addr;
+    
+    /* WK 2008: modified due to NAK timeout scheduler 
+       retore old Value from URB
+    */
+    otgChannel->currOffset = pChannel->dwActualLength;
+    
+	otgChannel->pktSize = wPacketSz;
+    otgChannel->actualLen = 0;
+	otgChannel->transferSize = dwLength;
 
 	/* TX channel? or RX? */
-	if (cppi_ch->transmit)
-		cppi_next_tx_segment(musb, cppi_ch);
+	if (otgChannel->bTransmit)
+		cppi_next_tx_segment(musb, otgChannel);
 	else
-		cppi_next_rx_segment(musb, cppi_ch, mode);
+		cppi_next_rx_segment(musb, otgChannel, mode);
+   /* WK set actualLen here (no before autoreq_update)*/        
+    otgChannel->actualLen = pChannel->dwActualLength;
 
-	return true;
+	return TRUE;
 }
-/* 20110517 AVM/WK: RX Scanner simplified */
-static bool cppi_rx_scan(struct cppi *cppi, unsigned ch)
+
+static int cppi_rx_scan(struct cppi *cppi, unsigned ch)
 {
-	struct cppi_channel		*rx = &cppi->rx[ch];
-	struct cppi_rx_stateram __iomem	*state = rx->state_ram;
+	struct cppi_channel		*rx = &cppi->rxCppi[ch];
+	struct cppi_rx_stateram		*state = rx->stateRam;
 	struct cppi_descriptor		*bd;
-	struct cppi_descriptor		*head;
-	bool				completed = false;
+	struct cppi_descriptor		*last = rx->lastHwBDProcessed;
+	int				completed = 0, acked = 0;
+	int				i;
 	dma_addr_t			safe2ack;
-	dma_addr_t			last_dma = 0;
-//	void __iomem		*regs = rx->hw_ep->regs;
+	void				*__iomem regs = rx->pEndPt->regs;
+
+    /* WK/JB REVISIT
+       paranoid extra call to rmb */
+    rmb();
 
 	cppi_dump_rx(6, rx, "/K");
 
-	head = rx->head;
-	if (!head) {
-		safe2ack = musb_readl(&state->rx_complete, 0);
-		//ERR("!bd: should not happen! ACK anyway %p\n",(void*)safe2ack);
-		musb_writel(&state->rx_complete, 0, safe2ack);
-		safe2ack = musb_readl(&state->rx_complete, 0);
-		return false;
+	bd = last ? last->next : rx->activeQueueHead;
+	if (!bd) {
+		/* AVM/WK 20090603 Ack BD */
+		safe2ack = musb_readl(CAST &state->completionPtr, 0);
+		musb_writel(CAST &state->completionPtr, 0, safe2ack);
+		return 0;
 	}
 
 	/* run through all completed BDs */
-	while (head) {
+	for (i = 0, safe2ack = musb_readl(CAST &state->completionPtr, 0);
+			(safe2ack || completed) && bd && i < NUM_RXCHAN_BD;
+			i++, bd = bd->next) {
 		u16	len;
-		bd = head;
 
-		/* catch latest BD writes from CPPI */
 		rmb();
-		if (!completed) {
-			if (bd->hw_options & CPPI_OWN_SET)
-				break;
-			/* 20110517 AVM/WK Save last completed BD DMA addr */
-			last_dma = bd->dma;
+		if (!completed && (bd->hOptions & CPPI_OWN_SET)) {
+			/* WK/JB some more dbg msgs */
+			DBG(3, "NC/RXBD %08x: nxt %08x buf %08x "
+			    "off.len %08x opt.len %08x (%d)\n",
+			    bd->dma, bd->hNext, bd->buffPtr,
+			    bd->bOffBLen, bd->hOptions,
+			    rx->actualLen);
+			/* /WK/JB */
+			break;
 		}
 
 		DBG(5, "C/RXBD %08x: nxt %08x buf %08x "
 			"off.len %08x opt.len %08x (%d)\n",
-			bd->dma, bd->hw_next, bd->hw_bufp,
-			bd->hw_off_len, bd->hw_options,
-			rx->channel.actual_len);
+			bd->dma, bd->hNext, bd->buffPtr,
+			bd->bOffBLen, bd->hOptions,
+			rx->actualLen);
 
 		/* actual packet received length */
-		/* 20110411 AVM/WK ZERO packet detection */
-		if (((bd->hw_options & (CPPI_SOP_SET|CPPI_ZERO_SET)) == CPPI_SOP_SET) && !completed)
-			len = bd->hw_off_len & CPPI_RECV_PKTLEN_MASK;
+        if (((bd->hOptions & (CPPI_SOP_SET|CPPI_ZERO_SET)) == CPPI_SOP_SET) && !completed)
+			len = bd->bOffBLen & CPPI_RECV_PKTLEN_MASK;
 		else
 			len = 0;
 
-		if (bd->hw_options & CPPI_EOQ_MASK)
-			completed = true;
+		if (bd->hOptions & CPPI_EOQ_MASK)
+			completed = 1;
 
-		if (!completed && len < bd->buflen) {
+		if (!completed && len < bd->enqBuffLen) {
 			/* NOTE:  when we get a short packet, RXCSR_H_REQPKT
 			 * must have been cleared, and no more DMA packets may
 			 * active be in the queue... TI docs didn't say, but
 			 * CPPI ignores those BDs even though OWN is still set.
 			 */
-			completed = true;
+			completed = 1;
 			DBG(3, "rx short %d/%d (%d)\n",
-					len, bd->buflen,
-					rx->channel.actual_len);
+					len, bd->enqBuffLen, rx->actualLen);
+
+			/* WK/JB some more dbg msgs */
+			DBG(3, "WK/JB C/RXBD %08x: nxt %08x buf %08x "
+			    "off.len %08x opt.len %08x (%d), s2a %08x\n",
+			    bd->dma, bd->hNext, bd->buffPtr,
+			    bd->bOffBLen, bd->hOptions,
+			    rx->actualLen, safe2ack);
+			cppi_dump_rxq(3, "/WK/JB", rx);
+			/* */
 		}
 
-		rx->channel.actual_len += len;
+		/* If we got here, we expect to ack at least one BD; meanwhile
+		 * CPPI may completing other BDs while we scan this list...
+		 *
+		 * RACE: we can notice OWN cleared before CPPI raises the
+		 * matching irq by writing that BD as the completion pointer.
+		 * In such cases, stop scanning and wait for the irq, avoiding
+		 * lost acks and states where BD ownership is unclear.
+		 */
+		if (bd->dma == safe2ack) {
+			musb_writel(CAST &state->completionPtr, 0, safe2ack);
+			safe2ack = musb_readl(CAST &state->completionPtr, 0);
+			acked = 1;
+			if (bd->dma == safe2ack)
+				safe2ack = 0;
+		}
+
+		rx->actualLen += len;
+
+		cppi_bd_free(rx, last);
+		last = bd;
 
 		/* stop scanning on end-of-segment */
-		if (bd->hw_next == 0) {
-			completed = true;
-			cppi_bd_free(rx, bd);
-			bd = head = NULL;
-			break;
-		}
-		head = bd->next;
-		cppi_bd_free(rx, bd);
+		if (bd->hNext == 0)
+			completed = 1;
 	}
+	rx->lastHwBDProcessed = last;
 
-	safe2ack = musb_readl(&state->rx_complete, 0);
+
+	/* dma abort, lost ack, or ... */
+	if (!acked) {
+        /* JB/WK 20080117 
+           2 different if's to handle spurious interrupts in onepacket-mode also */
+        if (last) {
+            int	csr;
+            if (safe2ack == 0 || safe2ack == last->dma)
+                musb_writel(CAST &state->completionPtr, 0, safe2ack);
+            if (safe2ack == 0) {
+                cppi_bd_free(rx, last);
+                rx->lastHwBDProcessed = NULL;
+
+                /* if we land here on the host side, H_REQPKT will
+                 * be clear and we need to restart the queue...
+                 */
+                WARN_ON(rx->activeQueueHead);
+            }
+            MGC_SelectEnd(cppi->pCoreBase, rx->chNo + 1);
+            csr = musb_readw(regs, MGC_O_HDRC_RXCSR);
+            if (csr & MGC_M_RXCSR_DMAENAB) {
+                DBG(4, "list%d %p/%p, last %08x%s, csr %04x\n",
+                    rx->chNo,
+                    rx->activeQueueHead, rx->activeQueueTail,
+                    rx->lastHwBDProcessed
+                        ? rx->lastHwBDProcessed->dma
+                        : 0,
+                    completed ? ", completed" : "",
+                    csr);
+                cppi_dump_rxq(4, "/what?", rx);
+            }
+        }		
+
+		/* WK/JB 20080114
+
+		   This seems to fix an issue with some harddrives where
+		   CPPI lost USB packets and read the 13 status bytes into the
+		   data urb.
+		   Resulting in endless in-tokens on the bus when the hdd had
+		   already sent all data.
+
+		   Issue was:
+		   Interrupt generated by CPPI but OWN still set and packet length
+		   zero. In this case the software requested too many USB packets
+		   (with autoreq below) that got thrown away when the URB was
+		   completed.
+		*/
+        DBG(1, "CPPI interrupt, but packet not ready. CSR %04x, last %p s2a %x (avm)\n", musb_readw(regs, MGC_O_HDRC_RXCSR), last, safe2ack);
+		return 0;
+		/* /PATCH */
+
+	}
 	if (!completed) {
-		rx->head = head;
-		if (last_dma == safe2ack) {
-			/* ACK DMA */
-			musb_writel(&state->rx_complete, 0, safe2ack);
-			safe2ack = musb_readl(&state->rx_complete, 0);
+		int	csr;
+
+		rx->activeQueueHead = bd;
+
+		/* REVISIT seems like "autoreq all but EOP" doesn't...
+		 * setting it here "should" be racey, but seems to work
+		 *
+		 * WK/JB 20080114
+		 * REVISIT: How to detect those races ?
+		 */
+		 
+		 /*
+		csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
+		if (is_host_active(cppi->musb)
+				&& bd
+				&& !(csr & MGC_M_RXCSR_H_REQPKT)) {
+			csr |= MGC_M_RXCSR_H_REQPKT;
+			musb_writew(regs, MGC_O_HDRC_RXCSR,
+					MGC_M_RXCSR_H_WZC_BITS | csr);
+			csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
 		}
+		*/
+        if(ch == 0)musb_NAK_timer_control(1);
+
 	} else {
-		/* ACK DMA */
-		musb_writel(&state->rx_complete, 0, safe2ack);
-		safe2ack = musb_readl(&state->rx_complete, 0);
+
+		/* JB 20080114
+		   Sometimes REQPKT stays asserted after interrupt
+		   was generated. Why is unclear, issue is worked-around
+		   in musb_host_rx() */
+		int	csr;
+		/*
+		csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
+		if (csr & (MGC_M_RXCSR_H_REQPKT | 
+			   MGC_M_RXCSR_FIFOFULL | 
+			   MGC_M_RXCSR_RXPKTRDY)) {
+
+			ERR("CPPI interrupt: %04x. (avm)\n", csr);
+			cppi_dump_rxq(3, "/WK/JB/23", rx);
+		}
+		*/
+		/* /20080114 */
 		
-		rx->head = NULL;
-		rx->tail = NULL;
+		rx->activeQueueHead = NULL;
+		rx->activeQueueTail = NULL;
+
+
+		/* WK 20071218 Patch : Step by Step, separate, extra ack */
+
+#if 0
+		/* is assigned above, no bug_on needed */
+		BUG_ON(rx->lastHwBDProcessed != last);
+
+#endif 	
+
+		WARN_ON(last->next); 
+		if (last->next == NULL) {
+			cppi_bd_free(rx, last);
+			rx->lastHwBDProcessed = NULL;
+		}
+
+		/* /PATCH */
 	}
 
 	cppi_dump_rx(6, rx, completed ? "/completed" : "/cleaned");
 	return completed;
 }
 
-irqreturn_t cppi_interrupt(int irq, void *dev_id)
+void cppi_completion(struct musb *pThis, u32 rx, u32 tx)
 {
-	struct musb		*musb = dev_id;
+	void			*__iomem regBase;
+	int			i, chanNum, numCompleted;
+	u8			bReqComplete;
 	struct cppi		*cppi;
-	void __iomem		*tibase;
-	struct musb_hw_ep	*hw_ep = NULL;
-	u32			rx, tx;
-	int			i, index;
-	unsigned long flags;
+	struct cppi_descriptor	*bdPtr;
+	struct musb_hw_ep	*pEnd = NULL;
 
-/* == AVM/WK 20101105 FIX: use spinlock for sync with ur8 musb irq == */
+	cppi = container_of(pThis->pDmaController, struct cppi, Controller);
 
-	spin_lock_irqsave(&musb->lock, flags);
+	regBase = pThis->ctrl_base;
 
-	cppi = container_of(musb->dma_controller, struct cppi, controller);
-
-	tibase = musb->ctrl_base;
-
-	tx = musb_readl(tibase, DAVINCI_TXCPPI_MASKED_REG);
-	rx = musb_readl(tibase, DAVINCI_RXCPPI_MASKED_REG);
-
-	if (!tx && !rx) {
-		ERR ("Spurious CPPI-IRQ\n");
-		musb_writel(tibase, DAVINCI_CPPI_EOI_REG, 0);
-		spin_unlock_irqrestore(&musb->lock, flags);
-		return IRQ_NONE;
-	}
-
-	DBG(4, "CPPI IRQ Tx%x Rx%x\n", tx, rx);
-
+	chanNum = 0;
 	/* process TX channels */
-	for (index = 0; tx; tx = tx >> 1, index++) {
-		struct cppi_channel		*tx_ch;
-		struct cppi_tx_stateram __iomem	*tx_ram;
-		bool				completed = false;
-		struct cppi_descriptor		*bd;
+	for (chanNum = 0; tx; tx = tx >> 1, chanNum++) {
+		if (tx & 1) {
+			struct cppi_channel		*txChannel;
+			struct cppi_tx_stateram		*txState;
 
-		if (!(tx & 1))
-			continue;
+			txChannel = cppi->txCppi + chanNum;
+			txState = txChannel->stateRam;
 
-		tx_ch = cppi->tx + index;
-		tx_ram = tx_ch->state_ram;
-
-		/* FIXME  need a cppi_tx_scan() routine, which
-		 * can also be called from abort code
-		 */
-
-		cppi_dump_tx(5, tx_ch, "/E");
-
-		bd = tx_ch->head;
-
-		if (NULL == bd) {
-			DBG(1, "null BD\n");
-			continue;
-		}
-
-		/* run through all completed BDs */
-		for (i = 0; !completed && bd && i < NUM_TXCHAN_BD;
-				i++, bd = bd->next) {
-			u16	len;
-
-			/* catch latest BD writes from CPPI */
-			rmb();
-			if (bd->hw_options & CPPI_OWN_SET)
-				break;
-
-			DBG(5, "C/TXBD %p n %x b %x off %x opt %x\n",
-					bd, bd->hw_next, bd->hw_bufp,
-					bd->hw_off_len, bd->hw_options);
-
-			len = bd->hw_off_len & CPPI_BUFFER_LEN_MASK;
-			tx_ch->channel.actual_len += len;
-
-			tx_ch->last_processed = bd;
-
-			/* write completion register to acknowledge
-			 * processing of completed BDs, and possibly
-			 * release the IRQ; EOQ might not be set ...
-			 *
-			 * REVISIT use the same ack strategy as rx
-			 *
-			 * REVISIT have observed bit 18 set; huh??
+			/* FIXME  need a cppi_tx_scan() routine, which
+			 * can also be called from abort code
 			 */
-			/* if ((bd->hw_options & CPPI_EOQ_MASK)) */
-				musb_writel(&tx_ram->tx_complete, 0, bd->dma);
 
-			/* stop scanning on end-of-segment */
-			if (bd->hw_next == 0)
-				completed = true;
-		}
+			cppi_dump_tx(5, txChannel, "/E");
 
-		/* on end of segment, maybe go to next one */
-		if (completed) {
-			/* cppi_dump_tx(4, tx_ch, "/complete"); */
+			bdPtr = txChannel->activeQueueHead;
 
-			/* transfer more, or report completion */
-			if (tx_ch->offset >= tx_ch->buf_len) {
-				tx_ch->head = NULL;
-				tx_ch->tail = NULL;
-				tx_ch->channel.status = MUSB_DMA_STATUS_FREE;
-
-				hw_ep = tx_ch->hw_ep;
-
-				musb_dma_completion(musb, index + 1, 1);
-
-			} else {
-				/* Bigger transfer than we could fit in
-				 * that first batch of descriptors...
-				 */
-				cppi_next_tx_segment(musb, tx_ch);
+			if (NULL == bdPtr) {
+				DBG(1, "null BD\n");
+				continue;
 			}
-		} else
-			tx_ch->head = bd;
+
+			i = 0;
+			bReqComplete = 0;
+
+			numCompleted = 0;
+
+			/* run through all completed BDs */
+			for (i = 0;
+					!bReqComplete
+						&& bdPtr
+						&& i < NUM_TXCHAN_BD;
+					i++, bdPtr = bdPtr->next) {
+				u16	len;
+
+				rmb();
+				if (bdPtr->hOptions & CPPI_OWN_SET)
+					break;
+
+				DBG(5, "C/TXBD %p n %x b %x off %x opt %x\n",
+						bdPtr, bdPtr->hNext,
+						bdPtr->buffPtr,
+						bdPtr->bOffBLen,
+						bdPtr->hOptions);
+
+				len = bdPtr->bOffBLen & CPPI_BUFFER_LEN_MASK;
+				txChannel->actualLen += len;
+
+				numCompleted++;
+				txChannel->lastHwBDProcessed = bdPtr;
+
+				/* write completion register to acknowledge
+				 * processing of completed BDs, and possibly
+				 * release the IRQ; EOQ might not be set ...
+				 *
+				 * REVISIT use the same ack strategy as rx
+				 *
+				 * REVISIT have observed bit 18 set; huh??
+				 */
+//				if ((bdPtr->hOptions & CPPI_EOQ_MASK))
+					txState->completionPtr = bdPtr->dma;
+
+				/* stop scanning on end-of-segment */
+				if (bdPtr->hNext == 0)
+					bReqComplete = 1;
+			}
+
+			/* on end of segment, maybe go to next one */
+			if (bReqComplete) {
+				//cppi_dump_tx(4, txChannel, "/complete");
+
+				/* transfer more, or report completion */
+				if (txChannel->currOffset
+						>= txChannel->transferSize) {
+					txChannel->activeQueueHead = NULL;
+					txChannel->activeQueueTail = NULL;
+					txChannel->Channel.bStatus =
+							MGC_DMA_STATUS_FREE;
+
+					pEnd = txChannel->pEndPt;
+
+					txChannel->Channel.dwActualLength =
+						txChannel->actualLen;
+
+					/* Peripheral role never repurposes the
+					 * endpoint, so immediate completion is
+					 * safe.  Host role waits for the fifo
+					 * to empty (TXPKTRDY irq) before going
+					 * to the next queued bulk transfer.
+					 */
+					if (is_host_active(cppi->musb)) {
+/* WK 20070620 Workaround activated due to HW BUG */                        
+#if 1
+						/* WORKAROUND because we may
+						 * not always get TXKPTRDY ...
+						 */
+						int	csr;
+
+						csr = musb_readw(pEnd->regs,
+							MGC_O_HDRC_TXCSR);
+						if (csr & MGC_M_TXCSR_TXPKTRDY)
+#endif
+							bReqComplete = 0;
+					}
+					if (bReqComplete)
+						musb_dma_completion(
+							pThis, chanNum + 1, 1);
+
+				} else {
+					/* Bigger transfer than we could fit in
+					 * that first batch of descriptors...
+					 */
+					cppi_next_tx_segment(pThis, txChannel);
+				}
+			} else
+				txChannel->activeQueueHead = bdPtr;
+		}
 	}
 
 	/* Start processing the RX block */
-	for (index = 0; rx; rx = rx >> 1, index++) {
+	for (chanNum = 0; rx; rx = rx >> 1, chanNum++) {
 
 		if (rx & 1) {
-			struct cppi_channel		*rx_ch;
+			struct cppi_channel		*rxChannel;
 
-			rx_ch = cppi->rx + index;
+			rxChannel = cppi->rxCppi + chanNum;
+			bReqComplete = cppi_rx_scan(cppi, chanNum);
 
 			/* let incomplete dma segments finish */
-			if (!cppi_rx_scan(cppi, index))
+			if (!bReqComplete)
 				continue;
 
 			/* start another dma segment if needed */
-			if (rx_ch->channel.actual_len != rx_ch->buf_len
-					&& rx_ch->channel.actual_len
-						== rx_ch->offset) {
-				/* 20110511 AVM/WK ported from AVM Kernel 2.6.19
-							use saved mode */
-				//cppi_next_rx_segment(musb, rx_ch, 1);
-				cppi_next_rx_segment(musb, rx_ch, rx_ch->bRxOnePacketMode);
+			if (rxChannel->actualLen != rxChannel->transferSize
+					&& rxChannel->actualLen
+						== rxChannel->currOffset) {
+				cppi_next_rx_segment(pThis, rxChannel, rxChannel->bRxOnePacketMode);
 				continue;
 			}
 
 			/* all segments completed! */
-			rx_ch->channel.status = MUSB_DMA_STATUS_FREE;
+			rxChannel->Channel.bStatus = MGC_DMA_STATUS_FREE;
 
-			hw_ep = rx_ch->hw_ep;
+			pEnd = rxChannel->pEndPt;
 
-			core_rxirq_disable(tibase, index + 1);
-			musb_dma_completion(musb, index + 1, 0);
+			rxChannel->Channel.dwActualLength =
+					rxChannel->actualLen;
+            
+            if(chanNum == 0) {
+                musb_NAK_timer_control(0);
+            }
+			core_rxirq_disable(regBase, chanNum + 1);
+			musb_dma_completion(pThis, chanNum + 1, 0);
 		}
 	}
 
 	/* write to CPPI EOI register to re-enable interrupts */
-	musb_writel(tibase, DAVINCI_CPPI_EOI_REG, 0);
-	spin_unlock_irqrestore(&musb->lock, flags);
-
-	return IRQ_HANDLED;
+	musb_writel(regBase, DAVINCI_CPPI_EOI_REG, 0);
 }
 
 /* Instantiate a software object representing a DMA controller. */
-struct dma_controller *__init
-dma_controller_create(struct musb *musb, void __iomem *mregs)
+static struct dma_controller *
+cppi_controller_new(struct musb *musb, void __iomem *pCoreBase)
 {
-	struct cppi		*controller;
-	struct device		*dev = musb->controller;
-	struct platform_device	*pdev = to_platform_device(dev);
-	int			irq = platform_get_irq(pdev, 1);
+	struct cppi		*pController;
 
-	controller = kzalloc(sizeof *controller, GFP_KERNEL);
-	if (!controller)
+	pController = kzalloc(sizeof *pController, GFP_KERNEL);
+	if (!pController)
 		return NULL;
 
-	controller->mregs = mregs;
-	controller->tibase = mregs - DAVINCI_BASE_OFFSET;
-
-	controller->musb = musb;
-	controller->controller.start = cppi_controller_start;
-	controller->controller.stop = cppi_controller_stop;
-	controller->controller.channel_alloc = cppi_channel_allocate;
-	controller->controller.channel_release = cppi_channel_release;
-	controller->controller.channel_program = cppi_channel_program;
-	controller->controller.channel_abort = cppi_channel_abort;
+	/* Initialize the Cppi DmaController  structure */
+	pController->pCoreBase = pCoreBase;
+	pController->musb = musb;
+	pController->Controller.pPrivateData = pController;
+	pController->Controller.start = cppi_controller_start;
+	pController->Controller.stop = cppi_controller_stop;
+	pController->Controller.channel_alloc = cppi_channel_allocate;
+	pController->Controller.channel_release = cppi_channel_release;
+	pController->Controller.channel_program = cppi_channel_program;
+	pController->Controller.channel_abort = cppi_channel_abort;
 
 	/* NOTE: allocating from on-chip SRAM would give the least
 	 * contention for memory access, if that ever matters here.
 	 */
 
 	/* setup BufferPool */
-	controller->pool = dma_pool_create("cppi",
-			controller->musb->controller,
+	pController->pool = dma_pool_create("cppi",
+			pController->musb->controller,
 			sizeof(struct cppi_descriptor),
 			CPPI_DESCRIPTOR_ALIGN, 0);
-	if (!controller->pool) {
-		kfree(controller);
+	if (!pController->pool) {
+		kfree(pController);
 		return NULL;
 	}
 
-	if (irq > 0) {
-/*= AVM/WK 20100929: Activate DMA IRQ ==*/
-#if 1
-		if (request_irq(irq, cppi_interrupt, 0, "musb cppi-dma", musb)) {
-#else
-		if (1) {
-#endif
-			dev_err(dev, "cppi:request_irq %d failed!\n", irq);
-			dma_controller_destroy(&controller->controller);
-			return NULL;
-		}
-		controller->irq = irq;
-	}
-
-	return &controller->controller;
+	return &pController->Controller;
 }
 
 /*
  *  Destroy a previously-instantiated DMA controller.
  */
-void dma_controller_destroy(struct dma_controller *c)
+static void cppi_controller_destroy(struct dma_controller *c)
 {
 	struct cppi	*cppi;
 
-	cppi = container_of(c, struct cppi, controller);
-
-	if (cppi->irq)
-		free_irq(cppi->irq, cppi->musb);
+	cppi = container_of(c, struct cppi, Controller);
 
 	/* assert:  caller stopped the controller first */
 	dma_pool_destroy(cppi->pool);
@@ -1363,118 +1477,128 @@ void dma_controller_destroy(struct dma_controller *c)
 	kfree(cppi);
 }
 
+const struct dma_controller_factory dma_controller_factory = {
+	.create =	cppi_controller_new,
+	.destroy =	cppi_controller_destroy,
+};
+
 /*
  * Context: controller irqlocked, endpoint selected
  */
 static int cppi_channel_abort(struct dma_channel *channel)
 {
-	struct cppi_channel	*cppi_ch;
-	struct cppi		*controller;
-	void __iomem		*mbase;
-	void __iomem		*tibase;
-	void __iomem		*regs;
-	u32			value;
+	struct cppi_channel	*otgCh;
+	struct cppi		*pController;
+	int			chNum;
+	void			*__iomem mbase;
+	void			*__iomem regBase;
+	void			*__iomem regs;
+	u32			regVal;
 	struct cppi_descriptor	*queue;
 
-	cppi_ch = container_of(channel, struct cppi_channel, channel);
+	otgCh = container_of(channel, struct cppi_channel, Channel);
 
-	controller = cppi_ch->controller;
+	pController = otgCh->pController;
+	chNum = otgCh->chNo;
 
-	switch (channel->status) {
-	case MUSB_DMA_STATUS_BUS_ABORT:
-	case MUSB_DMA_STATUS_CORE_ABORT:
+	switch (channel->bStatus) {
+	case MGC_DMA_STATUS_BUS_ABORT:
+	case MGC_DMA_STATUS_CORE_ABORT:
 		/* from RX or TX fault irq handler */
-	case MUSB_DMA_STATUS_BUSY:
+	case MGC_DMA_STATUS_BUSY:
 		/* the hardware needs shutting down */
-		regs = cppi_ch->hw_ep->regs;
+		regs = otgCh->pEndPt->regs;
 		break;
-	case MUSB_DMA_STATUS_UNKNOWN:
-	case MUSB_DMA_STATUS_FREE:
+	case MGC_DMA_STATUS_UNKNOWN:
+	case MGC_DMA_STATUS_FREE:
 		return 0;
 	default:
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_USB_MUSB_DEBUG
-	if (!cppi_ch->transmit && cppi_ch->head)
-		cppi_dump_rxq(3, "/abort", cppi_ch);
-#endif
+	if (!otgCh->bTransmit && otgCh->activeQueueHead)
+		cppi_dump_rxq(3, "/abort", otgCh);
 
-	mbase = controller->mregs;
-	tibase = controller->tibase;
+	mbase = pController->pCoreBase;
+	regBase = mbase - DAVINCI_BASE_OFFSET;
 
-	queue = cppi_ch->head;
-	cppi_ch->head = NULL;
-	cppi_ch->tail = NULL;
+	queue = otgCh->activeQueueHead;
+	otgCh->activeQueueHead = NULL;
+	otgCh->activeQueueTail = NULL;
 
 	/* REVISIT should rely on caller having done this,
 	 * and caller should rely on us not changing it.
 	 * peripheral code is safe ... check host too.
 	 */
-	musb_ep_select(mbase, cppi_ch->index + 1);
+	MGC_SelectEnd(mbase, chNum + 1);
 
-	if (cppi_ch->transmit) {
-		struct cppi_tx_stateram __iomem *tx_ram;
+	if (otgCh->bTransmit) {
+		struct cppi_tx_stateram	*__iomem txState;
 		int			enabled;
 
 		/* mask interrupts raised to signal teardown complete.  */
-		enabled = musb_readl(tibase, DAVINCI_TXCPPI_INTENAB_REG)
-				& (1 << cppi_ch->index);
+		enabled = musb_readl(regBase, DAVINCI_TXCPPI_INTENAB_REG)
+				& (1 << otgCh->chNo);
 		if (enabled)
-			musb_writel(tibase, DAVINCI_TXCPPI_INTCLR_REG,
-					(1 << cppi_ch->index));
+			musb_writel(regBase, DAVINCI_TXCPPI_INTCLR_REG,
+					(1 << otgCh->chNo));
 
-		/* REVISIT put timeouts on these controller handshakes */
+		// REVISIT put timeouts on these controller handshakes
 
-		cppi_dump_tx(6, cppi_ch, " (teardown)");
+		cppi_dump_tx(6, otgCh, " (teardown)");
 
 		/* teardown DMA engine then usb core */
 		do {
-			value = musb_readl(tibase, DAVINCI_TXCPPI_TEAR_REG);
-		} while (!(value & CPPI_TEAR_READY));
-		musb_writel(tibase, DAVINCI_TXCPPI_TEAR_REG, cppi_ch->index);
+			regVal = musb_readl(regBase, DAVINCI_TXCPPI_TEAR_REG);
+		} while (!(regVal & CPPI_TEAR_READY));
+		musb_writel(regBase, DAVINCI_TXCPPI_TEAR_REG, chNum);
 
-		tx_ram = cppi_ch->state_ram;
+		txState = otgCh->stateRam;
 		do {
-			value = musb_readl(&tx_ram->tx_complete, 0);
-		} while (0xFFFFFFFC != value);
-		musb_writel(&tx_ram->tx_complete, 0, 0xFFFFFFFC);
+			regVal = txState->completionPtr;
+		} while (0xFFFFFFFC != regVal);
+		txState->completionPtr = 0xFFFFFFFC;
 
 		/* FIXME clean up the transfer state ... here?
 		 * the completion routine should get called with
 		 * an appropriate status code.
 		 */
 
-		value = musb_readw(regs, MUSB_TXCSR);
-		value &= ~MUSB_TXCSR_DMAENAB;
-		value |= MUSB_TXCSR_FLUSHFIFO;
-		/* == 20110615 AVM/WK Fix: flush did not work ==*/
-		value &= ~MUSB_TXCSR_FIFONOTEMPTY;
-		value &= ~MUSB_TXCSR_TXPKTRDY;
-		musb_writew(regs, MUSB_TXCSR, value);
-		musb_writew(regs, MUSB_TXCSR, value);
-		do {
-			value = musb_readw(regs, MUSB_TXCSR);
-		} while (value & MUSB_TXCSR_FLUSHFIFO);
+		regVal = musb_readw(regs, MGC_O_HDRC_TXCSR);
+		regVal &= ~MGC_M_TXCSR_DMAENAB;
+		regVal |= MGC_M_TXCSR_FLUSHFIFO;
+		musb_writew(regs, MGC_O_HDRC_TXCSR, regVal);
+		musb_writew(regs, MGC_O_HDRC_TXCSR, regVal);
 
-		/* While we scrub the TX state RAM, ensure that we clean
-		 * up any interrupt that's currently asserted:
+		/* re-enable interrupt */
+		if (enabled)
+			musb_writel(regBase, DAVINCI_TXCPPI_INTENAB_REG,
+					(1 << otgCh->chNo));
+
+		txState->headPtr = 0;
+		txState->sopDescPtr = 0;
+		txState->currBuffPtr = 0;
+		txState->currDescPtr = 0;
+		txState->flags = 0;
+		txState->remLength = 0;
+
+		/* Ensure that we clean up any Interrupt asserted
 		 * 1. Write to completion Ptr value 0x1(bit 0 set)
 		 *    (write back mode)
 		 * 2. Write to completion Ptr value 0x0(bit 0 cleared)
 		 *    (compare mode)
-		 * Value written is compared(for bits 31:2) and when
-		 * equal, interrupt is deasserted.
+		 * Value written is compared(for bits 31:2) and being
+		 * equal interrupt deasserted?
 		 */
-		cppi_reset_tx(tx_ram, 1);
-		musb_writel(&tx_ram->tx_complete, 0, 0);
 
-		/* re-enable interrupt */
-		if (enabled)
-			musb_writel(tibase, DAVINCI_TXCPPI_INTENAB_REG,
-					(1 << cppi_ch->index));
+		/* write back mode, bit 0 set, hence completion Ptr
+		 * must be updated
+		 */
+		txState->completionPtr = 0x1;
+		/* compare mode, write back zero now */
+		txState->completionPtr = 0;
 
-		cppi_dump_tx(5, cppi_ch, " (done teardown)");
+		cppi_dump_tx(5, otgCh, " (done teardown)");
 
 		/* REVISIT tx side _should_ clean up the same way
 		 * as the RX side ... this does no cleanup at all!
@@ -1489,41 +1613,41 @@ static int cppi_channel_abort(struct dma_channel *channel)
 		 * current RX DMA state iff any pending fifo transfer is done.
 		 */
 
-		core_rxirq_disable(tibase, cppi_ch->index + 1);
+		core_rxirq_disable(regBase, otgCh->chNo + 1);
 
 		/* for host, ensure ReqPkt is never set again */
-		if (is_host_active(cppi_ch->controller->musb)) {
-			value = musb_readl(tibase, DAVINCI_AUTOREQ_REG);
-			value &= ~((0x3) << (cppi_ch->index * 2));
-			musb_writel(tibase, DAVINCI_AUTOREQ_REG, value);
+		if (is_host_active(otgCh->pController->musb)) {
+			regVal = musb_readl(regBase, DAVINCI_AUTOREQ_REG);
+			regVal &= ~((0x3) << (otgCh->chNo * 2));
+			musb_writel(regBase, DAVINCI_AUTOREQ_REG, regVal);
 		}
 
-		csr = musb_readw(regs, MUSB_RXCSR);
+		csr = musb_readw(regs, MGC_O_HDRC_RXCSR);
 
 		/* for host, clear (just) ReqPkt at end of current packet(s) */
-		if (is_host_active(cppi_ch->controller->musb)) {
-			csr |= MUSB_RXCSR_H_WZC_BITS;
-			csr &= ~MUSB_RXCSR_H_REQPKT;
+		if (is_host_active(otgCh->pController->musb)) {
+			csr |= MGC_M_RXCSR_H_WZC_BITS;
+			csr &= ~MGC_M_RXCSR_H_REQPKT;
 		} else
-			csr |= MUSB_RXCSR_P_WZC_BITS;
+			csr |= MGC_M_RXCSR_P_WZC_BITS;
 
 		/* clear dma enable */
-		csr &= ~(MUSB_RXCSR_DMAENAB);
-		musb_writew(regs, MUSB_RXCSR, csr);
-		csr = musb_readw(regs, MUSB_RXCSR);
+		csr &= ~(MGC_M_RXCSR_DMAENAB);
+		musb_writew(regs, MGC_O_HDRC_RXCSR, csr);
+		csr = musb_readw(regs, MGC_O_HDRC_RXCSR);
 
-		/* Quiesce: wait for current dma to finish (if not cleanup).
-		 * We can't use bit zero of stateram->rx_sop, since that
+		/* quiesce: wait for current dma to finish (if not cleanup)
+		 * we can't use bit zero of stateram->sopDescPtr since that
 		 * refers to an entire "DMA packet" not just emptying the
-		 * current fifo.  Most segments need multiple usb packets.
+		 * current fifo; most segments need multiple usb packets.
 		 */
-		if (channel->status == MUSB_DMA_STATUS_BUSY)
+		if (channel->bStatus == MGC_DMA_STATUS_BUSY)
 			udelay(50);
 
 		/* scan the current list, reporting any data that was
 		 * transferred and acking any IRQ
 		 */
-		cppi_rx_scan(controller, cppi_ch->index);
+		cppi_rx_scan(pController, chNum);
 
 		/* clobber the existing state once it's idle
 		 *
@@ -1536,35 +1660,32 @@ static int cppi_channel_abort(struct dma_channel *channel)
 		 *
 		 * REVISIT does using rndis mode change that?
 		 */
-		cppi_reset_rx(cppi_ch->state_ram);
-
-		/* 20110517 AVM/WK: Reset Count: Start clean after abort */
-		musb_writel(tibase,
-					DAVINCI_RXCPPI_BUFCNT0_REG + (cppi_ch->index * 4),
-					0);
+		cppi_reset_rx(otgCh->stateRam);
 
 		/* next DMA request _should_ load cppi head ptr */
 
 		/* ... we don't "free" that list, only mutate it in place.  */
-		cppi_dump_rx(5, cppi_ch, " (done abort)");
+		cppi_dump_rx(5, otgCh, " (done abort)");
 
 		/* clean up previously pending bds */
-		cppi_bd_free(cppi_ch, cppi_ch->last_processed);
-		cppi_ch->last_processed = NULL;
+		cppi_bd_free(otgCh, otgCh->lastHwBDProcessed);
+		otgCh->lastHwBDProcessed = NULL;
 
 		while (queue) {
 			struct cppi_descriptor	*tmp = queue->next;
-
-			cppi_bd_free(cppi_ch, queue);
+			cppi_bd_free(otgCh, queue);
 			queue = tmp;
 		}
 	}
 
-	channel->status = MUSB_DMA_STATUS_FREE;
-	cppi_ch->buf_dma = 0;
-	cppi_ch->offset = 0;
-	cppi_ch->buf_len = 0;
-	cppi_ch->maxpacket = 0;
+	channel->bStatus = MGC_DMA_STATUS_FREE;
+    /* WK Bugfix: save result */
+    channel->dwActualLength = otgCh->actualLen;
+    
+    otgCh->startAddr = 0;
+	otgCh->currOffset = 0;
+	otgCh->transferSize = 0;
+	otgCh->pktSize = 0;
 	return 0;
 }
 

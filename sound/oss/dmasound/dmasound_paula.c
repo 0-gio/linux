@@ -91,6 +91,10 @@ static irqreturn_t AmiInterrupt(int irq, void *dummy);
      *  power LED are controlled by the same line.
      */
 
+#ifdef CONFIG_APUS
+#define mach_heartbeat	ppc_md.heartbeat
+#endif
+
 static void (*saved_heartbeat)(int) = NULL;
 
 static inline void disable_heartbeat(void)
@@ -710,7 +714,7 @@ static MACHINE machAmiga = {
 /*** Config & Setup **********************************************************/
 
 
-static int __init dmasound_paula_init(void)
+int __init dmasound_paula_init(void)
 {
 	int err;
 

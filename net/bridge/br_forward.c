@@ -5,6 +5,8 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
+ *	$Id: br_forward.c,v 1.4 2001/08/14 22:05:57 davem Exp $
+ *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
  *	as published by the Free Software Foundation; either version
@@ -19,11 +21,27 @@
 #include "br_private.h"
 
 /* Don't forward packets to originating port or forwarding diasabled */
-static inline int should_deliver(const struct net_bridge_port *p,
+static inline int should_deliver(const struct net_bridge_port *p, 
 				 const struct sk_buff *skb)
 {
-	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		p->state == BR_STATE_FORWARDING);
+/*------------------------------------------------------------------------------------------*\
+ * original stand da: return (skb->dev != p->dev && p->state == BR_STATE_FORWARDING);
+\*------------------------------------------------------------------------------------------*/
+        if (skb->dev == p->dev ||
+            p->state != BR_STATE_FORWARDING)
+                return 0;
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS )
+        if (skb->dev && p->dev)
+        {
+            if ((strncmp(skb->dev->name, "nas", 3) == 0) &&
+                (strncmp(p->dev->name, "nas", 3) == 0))
+            {
+                return 0;
+            }
+        }
+#endif
+
+        return 1;
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -68,14 +86,9 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 {
 	struct net_device *indev;
 
-	if (skb_warn_if_lro(skb)) {
-		kfree_skb(skb);
-		return;
-	}
-
 	indev = skb->dev;
 	skb->dev = to->dev;
-	skb_forward_csum(skb);
+	skb->ip_summed = CHECKSUM_NONE;
 
 	NF_HOOK(PF_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
 			br_forward_finish);
@@ -104,12 +117,23 @@ void br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 }
 
 /* called under bridge lock */
-static void br_flood(struct net_bridge *br, struct sk_buff *skb,
-	void (*__packet_hook)(const struct net_bridge_port *p,
+static void br_flood(struct net_bridge *br, struct sk_buff *skb, int clone,
+	void (*__packet_hook)(const struct net_bridge_port *p, 
 			      struct sk_buff *skb))
 {
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
+
+	if (clone) {
+		struct sk_buff *skb2;
+
+		if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+			br->statistics.tx_dropped++;
+			return;
+		}
+
+		skb = skb2;
+	}
 
 	prev = NULL;
 
@@ -119,7 +143,7 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 				struct sk_buff *skb2;
 
 				if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
-					br->dev->stats.tx_dropped++;
+					br->statistics.tx_dropped++;
 					kfree_skb(skb);
 					return;
 				}
@@ -141,13 +165,20 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 
 
 /* called with rcu_read_lock */
-void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb)
+void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, int clone)
 {
-	br_flood(br, skb, __br_deliver);
+	br_flood(br, skb, clone, __br_deliver);
 }
 
 /* called under bridge lock */
-void br_flood_forward(struct net_bridge *br, struct sk_buff *skb)
+void br_flood_forward(struct net_bridge *br, struct sk_buff *skb, int clone)
 {
-	br_flood(br, skb, __br_forward);
+	br_flood(br, skb, clone, __br_forward);
 }
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+EXPORT_SYMBOL(br_flood_forward);
+EXPORT_SYMBOL(br_forward_finish);
+#endif
+#if CONFIG_MCAST_AP_SUPPORT
+EXPORT_SYMBOL(br_forward);
+#endif

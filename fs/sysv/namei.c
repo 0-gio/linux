@@ -13,6 +13,7 @@
  */
 
 #include <linux/pagemap.h>
+#include <linux/smp_lock.h>
 #include "sysv.h"
 
 static int add_nondir(struct dentry *dentry, struct inode *inode)
@@ -38,7 +39,7 @@ static int sysv_hash(struct dentry *dentry, struct qstr *qstr)
 	return 0;
 }
 
-const struct dentry_operations sysv_dentry_operations = {
+struct dentry_operations sysv_dentry_operations = {
 	.d_hash		= sysv_hash,
 };
 
@@ -53,9 +54,9 @@ static struct dentry *sysv_lookup(struct inode * dir, struct dentry * dentry, st
 	ino = sysv_inode_by_name(dentry);
 
 	if (ino) {
-		inode = sysv_iget(dir->i_sb, ino);
-		if (IS_ERR(inode))
-			return ERR_CAST(inode);
+		inode = iget(dir->i_sb, ino);
+		if (!inode)
+			return ERR_PTR(-EACCES);
 	}
 	d_add(dentry, inode);
 	return NULL;
@@ -291,7 +292,7 @@ out:
 /*
  * directories can handle most operations...
  */
-const struct inode_operations sysv_dir_inode_operations = {
+struct inode_operations sysv_dir_inode_operations = {
 	.create		= sysv_create,
 	.lookup		= sysv_lookup,
 	.link		= sysv_link,

@@ -26,7 +26,7 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <asm/mach_avm.h>
@@ -114,7 +114,7 @@ static unsigned int avm_urlader_get_name(char *Name) {
 }
 
 /*-----------------------------------------------------------------------------------------------*\
- * liefert den Namen fÃ¼r den Index der Variable
+ * liefert den Namen für den Index der Variable
  *
  * Get the variable referenced by index
  *

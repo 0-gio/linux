@@ -6,7 +6,6 @@
  * published by the Free Software Foundation.
  */
 #include <linux/vmalloc.h>
-#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/io.h>
 
@@ -77,8 +76,6 @@ void __iounmap(void __iomem *addr)
 	struct vm_struct *p;
 
 	if ((unsigned long)addr >= P4SEG)
-		return;
-	if (PXSEG(addr) == P2SEG)
 		return;
 
 	p = remove_vm_area((void *)(PAGE_MASK & (unsigned long __force)addr));

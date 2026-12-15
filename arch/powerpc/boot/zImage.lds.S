@@ -1,8 +1,8 @@
 OUTPUT_ARCH(powerpc:common)
 ENTRY(_zimage_start)
-EXTERN(_zimage_start)
 SECTIONS
 {
+  . = (4*1024*1024);
   _start = .;
   .text      :
   {
@@ -20,11 +20,6 @@ SECTIONS
     *(.got2)
     __got2_end = .;
   }
-
-  . = ALIGN(8);
-  _dtb_start = .;
-  .kernel:dtb : { *(.kernel:dtb) }
-  _dtb_end = .;
 
   . = ALIGN(4096);
   _vmlinux_start =  .;

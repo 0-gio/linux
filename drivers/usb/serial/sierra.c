@@ -1,10 +1,7 @@
 /*
   USB Driver for Sierra Wireless
 
-  Copyright (C) 2006, 2007, 2008  Kevin Lloyd <klloyd@sierrawireless.com>,
-
-  Copyright (C) 2008, 2009  Elina Pasheva, Matthew Safar, Rory Filer
-			<linux@sierrawireless.com>
+  Copyright (C) 2006  Kevin Lloyd <linux@sierrawireless.com>
 
   IMPORTANT DISCLAIMER: This driver is not commercially supported by
   Sierra Wireless. Use at your own risk.
@@ -15,10 +12,12 @@
 
   Portions based on the option driver by Matthias Urlichs <smurf@smurf.noris.de>
   Whom based his on the Keyspan driver by Hugh Blemings <hugh@blemings.org>
+
+  History:
 */
 
-#define DRIVER_VERSION "v.1.3.8"
-#define DRIVER_AUTHOR "Kevin Lloyd, Elina Pasheva, Matthew Safar, Rory Filer"
+#define DRIVER_VERSION "v.1.0.5"
+#define DRIVER_AUTHOR "Kevin Lloyd <linux@sierrawireless.com>"
 #define DRIVER_DESC "USB Driver for Sierra Wireless USB modems"
 
 #include <linux/kernel.h>
@@ -30,266 +29,128 @@
 #include <linux/usb.h>
 #include <linux/usb/serial.h>
 
-#define SWIMS_USB_REQUEST_SetPower	0x00
-#define SWIMS_USB_REQUEST_SetNmea	0x07
+/* Vendor and product IDs */
+#define OPTION_VENDOR_ID                0x0AF0
+#define HUAWEI_VENDOR_ID                0x12D1
+#define AUDIOVOX_VENDOR_ID              0x0F3D
+#define NOVATELWIRELESS_VENDOR_ID       0x1410
+#define SIERRAWIRELESS_VENDOR_ID        0x1199
+#define ANYDATA_VENDOR_ID               0x16d5
+#define FOUR_G_SYSTEMS_VENDOR_ID       	0x16d8
 
-#define N_IN_URB	8
-#define N_OUT_URB	64
-#define IN_BUFLEN	4096
-
-#define MAX_TRANSFER		(PAGE_SIZE - 512)
-/* MAX_TRANSFER is chosen so that the VM is not stressed by
-   allocations > PAGE_SIZE and the number of packets in a page
-   is an integer 512 is the largest possible packet on EHCI */
-
-static int debug;
-static int nmea;
-
-/* Used in interface blacklisting */
-struct sierra_iface_info {
-	const u32 infolen;	/* number of interface numbers on blacklist */
-	const u8  *ifaceinfo;	/* pointer to the array holding the numbers */
-};
-
-struct sierra_intf_private {
-	spinlock_t susp_lock;
-	unsigned int suspended:1;
-	int in_flight;
-};
-
-static int sierra_set_power_state(struct usb_device *udev, __u16 swiState)
-{
-	int result;
-	dev_dbg(&udev->dev, "%s\n", __func__);
-	result = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
-			SWIMS_USB_REQUEST_SetPower,	/* __u8 request      */
-			USB_TYPE_VENDOR,		/* __u8 request type */
-			swiState,			/* __u16 value       */
-			0,				/* __u16 index       */
-			NULL,				/* void *data        */
-			0,				/* __u16 size 	     */
-			USB_CTRL_SET_TIMEOUT);		/* int timeout 	     */
-	return result;
-}
-
-static int sierra_vsc_set_nmea(struct usb_device *udev, __u16 enable)
-{
-	int result;
-	dev_dbg(&udev->dev, "%s\n", __func__);
-	result = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
-			SWIMS_USB_REQUEST_SetNmea,	/* __u8 request      */
-			USB_TYPE_VENDOR,		/* __u8 request type */
-			enable,				/* __u16 value       */
-			0x0000,				/* __u16 index       */
-			NULL,				/* void *data        */
-			0,				/* __u16 size 	     */
-			USB_CTRL_SET_TIMEOUT);		/* int timeout       */
-	return result;
-}
-
-static int sierra_calc_num_ports(struct usb_serial *serial)
-{
-	int num_ports = 0;
-	u8 ifnum, numendpoints;
-
-	dev_dbg(&serial->dev->dev, "%s\n", __func__);
-
-	ifnum = serial->interface->cur_altsetting->desc.bInterfaceNumber;
-	numendpoints = serial->interface->cur_altsetting->desc.bNumEndpoints;
-
-	/* Dummy interface present on some SKUs should be ignored */
-	if (ifnum == 0x99)
-		num_ports = 0;
-	else if (numendpoints <= 3)
-		num_ports = 1;
-	else
-		num_ports = (numendpoints-1)/2;
-	return num_ports;
-}
-
-static int is_blacklisted(const u8 ifnum,
-				const struct sierra_iface_info *blacklist)
-{
-	const u8  *info;
-	int i;
-
-	if (blacklist) {
-		info = blacklist->ifaceinfo;
-
-		for (i = 0; i < blacklist->infolen; i++) {
-			if (info[i] == ifnum)
-				return 1;
-		}
-	}
-	return 0;
-}
-
-static int sierra_calc_interface(struct usb_serial *serial)
-{
-	int interface;
-	struct usb_interface *p_interface;
-	struct usb_host_interface *p_host_interface;
-	dev_dbg(&serial->dev->dev, "%s\n", __func__);
-
-	/* Get the interface structure pointer from the serial struct */
-	p_interface = serial->interface;
-
-	/* Get a pointer to the host interface structure */
-	p_host_interface = p_interface->cur_altsetting;
-
-	/* read the interface descriptor for this active altsetting
-	 * to find out the interface number we are on
-	*/
-	interface = p_host_interface->desc.bInterfaceNumber;
-
-	return interface;
-}
-
-static int sierra_probe(struct usb_serial *serial,
-			const struct usb_device_id *id)
-{
-	int result = 0;
-	struct usb_device *udev;
-	struct sierra_intf_private *data;
-	u8 ifnum;
-
-	udev = serial->dev;
-	dev_dbg(&udev->dev, "%s\n", __func__);
-
-	ifnum = sierra_calc_interface(serial);
-	/*
-	 * If this interface supports more than 1 alternate
-	 * select the 2nd one
-	 */
-	if (serial->interface->num_altsetting == 2) {
-		dev_dbg(&udev->dev, "Selecting alt setting for interface %d\n",
-			ifnum);
-		/* We know the alternate setting is 1 for the MC8785 */
-		usb_set_interface(udev, ifnum, 1);
-	}
-
-	/* ifnum could have changed - by calling usb_set_interface */
-	ifnum = sierra_calc_interface(serial);
-
-	if (is_blacklisted(ifnum,
-				(struct sierra_iface_info *)id->driver_info)) {
-		dev_dbg(&serial->dev->dev,
-			"Ignoring blacklisted interface #%d\n", ifnum);
-		return -ENODEV;
-	}
-
-	data = serial->private = kzalloc(sizeof(struct sierra_intf_private), GFP_KERNEL);
-	if (!data)
-		return -ENOMEM;
-	spin_lock_init(&data->susp_lock);
-
-	return result;
-}
-
-static const u8 direct_ip_non_serial_ifaces[] = { 7, 8, 9, 10, 11 };
-static const struct sierra_iface_info direct_ip_interface_blacklist = {
-	.infolen = ARRAY_SIZE(direct_ip_non_serial_ifaces),
-	.ifaceinfo = direct_ip_non_serial_ifaces,
-};
+#define OPTION_PRODUCT_OLD              0x5000
+#define OPTION_PRODUCT_ICON_225			0x6971
+#define OPTION_PRODUCT_ICON_7_2			0x6911
+#define OPTION_PRODUCT_ICON_HSUPA		0x7251
+#define OPTION_PRODUCT_ICON_401			0x7401
+#define OPTION_PRODUCT_FUSION           0x6000
+#define OPTION_PRODUCT_FUSION2          0x6300
+#define OPTION_PRODUCT_COBRA            0x6500
+#define OPTION_PRODUCT_COBRA2           0x6600
+#define HUAWEI_PRODUCT_E600             0x1001
+#define HUAWEI_PRODUCT_E220             0x1003
+#define AUDIOVOX_PRODUCT_AIRCARD        0x0112
+#define NOVATELWIRELESS_PRODUCT_U740    0x1400
+#define NOVATELWIRELESS_PRODUCT_CD  	0x5010
+#define NOVATELWIRELESS_PRODUCT_MC950D  0x4400
+#define ANYDATA_PRODUCT_ID              0x6501
+#define _4GSYSTEMS_PRODUCT_XSW12		0x628a
+#define _4GSYSTEMS_PRODUCT_XSW12_CD		0xF000
+#define SIERRAWIRELESS_PRODUCT_CD  		0x0FFF
+#define SIERRAWIRELESS_PRODUCT_C885		0x6880
 
 static struct usb_device_id id_table [] = {
-	{ USB_DEVICE(0x0F3D, 0x0112) }, /* Airprime/Sierra PC 5220 */
-	{ USB_DEVICE(0x03F0, 0x1B1D) },	/* HP ev2200 a.k.a MC5720 */
-	{ USB_DEVICE(0x03F0, 0x211D) }, /* HP ev2210 a.k.a MC5725 */
-	{ USB_DEVICE(0x03F0, 0x1E1D) },	/* HP hs2300 a.k.a MC8775 */
-
-	{ USB_DEVICE(0x1199, 0x0017) },	/* Sierra Wireless EM5625 */
 	{ USB_DEVICE(0x1199, 0x0018) },	/* Sierra Wireless MC5720 */
-	{ USB_DEVICE(0x1199, 0x0218) },	/* Sierra Wireless MC5720 */
 	{ USB_DEVICE(0x1199, 0x0020) },	/* Sierra Wireless MC5725 */
-	{ USB_DEVICE(0x1199, 0x0220) },	/* Sierra Wireless MC5725 */
-	{ USB_DEVICE(0x1199, 0x0022) },	/* Sierra Wireless EM5725 */
-	{ USB_DEVICE(0x1199, 0x0024) },	/* Sierra Wireless MC5727 */
-	{ USB_DEVICE(0x1199, 0x0224) },	/* Sierra Wireless MC5727 */
+	{ USB_DEVICE(0x1199, 0x0017) },	/* Sierra Wireless EM5625 */
 	{ USB_DEVICE(0x1199, 0x0019) },	/* Sierra Wireless AirCard 595 */
-	{ USB_DEVICE(0x1199, 0x0021) },	/* Sierra Wireless AirCard 597E */
-	{ USB_DEVICE(0x1199, 0x0112) }, /* Sierra Wireless AirCard 580 */
-	{ USB_DEVICE(0x1199, 0x0120) },	/* Sierra Wireless USB Dongle 595U */
-	{ USB_DEVICE(0x1199, 0x0301) },	/* Sierra Wireless USB Dongle 250U */
-	/* Sierra Wireless C597 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x0023, 0xFF, 0xFF, 0xFF) },
-	/* Sierra Wireless T598 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x0025, 0xFF, 0xFF, 0xFF) },
-	{ USB_DEVICE(0x1199, 0x0026) }, /* Sierra Wireless T11 */
-	{ USB_DEVICE(0x1199, 0x0027) }, /* Sierra Wireless AC402 */
-	{ USB_DEVICE(0x1199, 0x0028) }, /* Sierra Wireless MC5728 */
-	{ USB_DEVICE(0x1199, 0x0029) }, /* Sierra Wireless Device */
-
 	{ USB_DEVICE(0x1199, 0x6802) },	/* Sierra Wireless MC8755 */
 	{ USB_DEVICE(0x1199, 0x6803) },	/* Sierra Wireless MC8765 */
-	{ USB_DEVICE(0x1199, 0x6804) },	/* Sierra Wireless MC8755 */
-	{ USB_DEVICE(0x1199, 0x6805) },	/* Sierra Wireless MC8765 */
-	{ USB_DEVICE(0x1199, 0x6808) },	/* Sierra Wireless MC8755 */
-	{ USB_DEVICE(0x1199, 0x6809) },	/* Sierra Wireless MC8765 */
-	{ USB_DEVICE(0x1199, 0x6812) },	/* Sierra Wireless MC8775 & AC 875U */
-	{ USB_DEVICE(0x1199, 0x6813) },	/* Sierra Wireless MC8775 */
-	{ USB_DEVICE(0x1199, 0x6815) },	/* Sierra Wireless MC8775 */
-	{ USB_DEVICE(0x1199, 0x6816) },	/* Sierra Wireless MC8775 */
+	{ USB_DEVICE(0x1199, 0x6804) },	/* Sierra Wireless MC8755 for Europe */
+	{ USB_DEVICE(0x1199, 0x6812) },	/* Sierra Wireless MC8775 */
 	{ USB_DEVICE(0x1199, 0x6820) },	/* Sierra Wireless AirCard 875 */
-	{ USB_DEVICE(0x1199, 0x6821) },	/* Sierra Wireless AirCard 875U */
-	{ USB_DEVICE(0x1199, 0x6822) },	/* Sierra Wireless AirCard 875E */
-	{ USB_DEVICE(0x1199, 0x6832) },	/* Sierra Wireless MC8780 */
-	{ USB_DEVICE(0x1199, 0x6833) },	/* Sierra Wireless MC8781 */
-	{ USB_DEVICE(0x1199, 0x6834) },	/* Sierra Wireless MC8780 */
-	{ USB_DEVICE(0x1199, 0x6835) },	/* Sierra Wireless MC8781 */
-	{ USB_DEVICE(0x1199, 0x6838) },	/* Sierra Wireless MC8780 */
-	{ USB_DEVICE(0x1199, 0x6839) },	/* Sierra Wireless MC8781 */
-	{ USB_DEVICE(0x1199, 0x683A) },	/* Sierra Wireless MC8785 */
-	{ USB_DEVICE(0x1199, 0x683B) },	/* Sierra Wireless MC8785 Composite */
-	/* Sierra Wireless MC8790, MC8791, MC8792 Composite */
-	{ USB_DEVICE(0x1199, 0x683C) },
-	{ USB_DEVICE(0x1199, 0x683D) },	/* Sierra Wireless MC8791 Composite */
-	/* Sierra Wireless MC8790, MC8791, MC8792 */
-	{ USB_DEVICE(0x1199, 0x683E) },
-	{ USB_DEVICE(0x1199, 0x6850) },	/* Sierra Wireless AirCard 880 */
-	{ USB_DEVICE(0x1199, 0x6851) },	/* Sierra Wireless AirCard 881 */
-	{ USB_DEVICE(0x1199, 0x6852) },	/* Sierra Wireless AirCard 880 E */
-	{ USB_DEVICE(0x1199, 0x6853) },	/* Sierra Wireless AirCard 881 E */
-	{ USB_DEVICE(0x1199, 0x6855) },	/* Sierra Wireless AirCard 880 U */
-	{ USB_DEVICE(0x1199, 0x6856) },	/* Sierra Wireless AirCard 881 U */
-	{ USB_DEVICE(0x1199, 0x6859) },	/* Sierra Wireless AirCard 885 E */
-	{ USB_DEVICE(0x1199, 0x685A) },	/* Sierra Wireless AirCard 885 E */
-	/* Sierra Wireless C885 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x6880, 0xFF, 0xFF, 0xFF)},
-	/* Sierra Wireless C888, Air Card 501, USB 303, USB 304 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x6890, 0xFF, 0xFF, 0xFF)},
-	/* Sierra Wireless C22/C33 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x6891, 0xFF, 0xFF, 0xFF)},
-	/* Sierra Wireless HSPA Non-Composite Device */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1199, 0x6892, 0xFF, 0xFF, 0xFF)},
-	{ USB_DEVICE(0x1199, 0x6893) },	/* Sierra Wireless Device */
-	{ USB_DEVICE(0x1199, 0x68A3), 	/* Sierra Wireless Direct IP modems */
-	  .driver_info = (kernel_ulong_t)&direct_ip_interface_blacklist
-	},
 
+	{ USB_DEVICE(0x1199, 0x0112) }, /* Sierra Wireless AirCard 580 */
+	{ USB_DEVICE(0x0F3D, 0x0112) }, /* AirPrime/Sierra PC 5220 */
+	
+	
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
+	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_MC950D) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_C885) },
+	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
+	
 	{ }
 };
 MODULE_DEVICE_TABLE(usb, id_table);
+
+static struct usb_device_id id_table_1port [] = {
+	{ USB_DEVICE(0x1199, 0x0112) }, /* Sierra Wireless AirCard 580 */
+	{ USB_DEVICE(0x0F3D, 0x0112) }, /* AirPrime/Sierra PC 5220 */
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
+	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_MC950D) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_C885) },
+	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
+	{ }
+};
+
+static struct usb_device_id id_table_3port [] = {
+	{ USB_DEVICE(0x1199, 0x0018) },	/* Sierra Wireless MC5720 */
+	{ USB_DEVICE(0x1199, 0x0020) },	/* Sierra Wireless MC5725 */
+	{ USB_DEVICE(0x1199, 0x0017) },	/* Sierra Wireless EM5625 */
+	{ USB_DEVICE(0x1199, 0x0019) },	/* Sierra Wireless AirCard 595 */
+	{ USB_DEVICE(0x1199, 0x6802) },	/* Sierra Wireless MC8755 */
+	{ USB_DEVICE(0x1199, 0x6803) },	/* Sierra Wireless MC8765 */
+	{ USB_DEVICE(0x1199, 0x6812) },	/* Sierra Wireless MC8775 */
+	{ USB_DEVICE(0x1199, 0x6820) },	/* Sierra Wireless AirCard 875 */
+	{ }
+};
 
 static struct usb_driver sierra_driver = {
 	.name       = "sierra",
 	.probe      = usb_serial_probe,
 	.disconnect = usb_serial_disconnect,
-	.suspend    = usb_serial_suspend,
-	.resume     = usb_serial_resume,
 	.id_table   = id_table,
 	.no_dynamic_id = 	1,
-	.supports_autosuspend =	1,
 };
 
-struct sierra_port_private {
-	spinlock_t lock;	/* lock the structure */
-	int outstanding_urbs;	/* number of out urbs in flight */
-	struct usb_anchor active;
-	struct usb_anchor delayed;
 
-	/* Input endpoints and buffers for this port */
+static int debug;
+
+/* per port private data */
+#define N_IN_URB	4
+#define N_OUT_URB	4
+#define IN_BUFLEN	4096
+#define OUT_BUFLEN	2024
+
+struct sierra_port_private {
+	/* Input endpoints and buffer for this port */
 	struct urb *in_urbs[N_IN_URB];
+	char in_buffer[N_IN_URB][IN_BUFLEN];
+	/* Output endpoints and buffer for this port */
+	struct urb *out_urbs[N_OUT_URB];
+	char out_buffer[N_OUT_URB][OUT_BUFLEN];
 
 	/* Settings for the port */
 	int rts_state;	/* Handshaking pins (outputs) */
@@ -298,76 +159,63 @@ struct sierra_port_private {
 	int dsr_state;
 	int dcd_state;
 	int ri_state;
-	unsigned int opened:1;
+
+	unsigned long tx_start_time[N_OUT_URB];
 };
 
 static int sierra_send_setup(struct usb_serial_port *port)
 {
 	struct usb_serial *serial = port->serial;
 	struct sierra_port_private *portdata;
-	__u16 interface = 0;
-	int val = 0;
-	int do_send = 0;
-	int retval;
 
-	dev_dbg(&port->dev, "%s\n", __func__);
+	dbg("%s", __FUNCTION__);
 
 	portdata = usb_get_serial_port_data(port);
 
-	if (portdata->dtr_state)
-		val |= 0x01;
-	if (portdata->rts_state)
-		val |= 0x02;
+	if (port->tty) {
+		int val = 0;
+		if (portdata->dtr_state)
+			val |= 0x01;
+		if (portdata->rts_state)
+			val |= 0x02;
 
-	/* If composite device then properly report interface */
-	if (serial->num_ports == 1) {
-		interface = sierra_calc_interface(serial);
-		/* Control message is sent only to interfaces with
-		 * interrupt_in endpoints
-		 */
-		if (port->interrupt_in_urb) {
-			/* send control message */
-			do_send = 1;
-		}
+		return usb_control_msg(serial->dev,
+				usb_rcvctrlpipe(serial->dev, 0),
+				0x22,0x21,val,0,NULL,0,USB_CTRL_SET_TIMEOUT);
 	}
 
-	/* Otherwise the need to do non-composite mapping */
-	else {
-		if (port->bulk_out_endpointAddress == 2)
-			interface = 0;
-		else if (port->bulk_out_endpointAddress == 4)
-			interface = 1;
-		else if (port->bulk_out_endpointAddress == 5)
-			interface = 2;
-
-		do_send = 1;
-	}
-	if (!do_send)
-		return 0;
-
-	usb_autopm_get_interface(serial->interface);
-	retval = usb_control_msg(serial->dev, usb_rcvctrlpipe(serial->dev, 0),
-		0x22, 0x21, val, interface, NULL, 0, USB_CTRL_SET_TIMEOUT);
-	usb_autopm_put_interface(serial->interface);
-
-	return retval;
+	return 0;
 }
 
-static void sierra_set_termios(struct tty_struct *tty,
-		struct usb_serial_port *port, struct ktermios *old_termios)
+static void sierra_rx_throttle(struct usb_serial_port *port)
 {
-	dev_dbg(&port->dev, "%s\n", __func__);
-	tty_termios_copy_hw(tty->termios, old_termios);
+	dbg("%s", __FUNCTION__);
+}
+
+static void sierra_rx_unthrottle(struct usb_serial_port *port)
+{
+	dbg("%s", __FUNCTION__);
+}
+
+static void sierra_break_ctl(struct usb_serial_port *port, int break_state)
+{
+	/* Unfortunately, I don't know how to send a break */
+	dbg("%s", __FUNCTION__);
+}
+
+static void sierra_set_termios(struct usb_serial_port *port,
+			struct termios *old_termios)
+{
+	dbg("%s", __FUNCTION__);
+
 	sierra_send_setup(port);
 }
 
-static int sierra_tiocmget(struct tty_struct *tty, struct file *file)
+static int sierra_tiocmget(struct usb_serial_port *port, struct file *file)
 {
-	struct usb_serial_port *port = tty->driver_data;
 	unsigned int value;
 	struct sierra_port_private *portdata;
 
-	dev_dbg(&port->dev, "%s\n", __func__);
 	portdata = usb_get_serial_port_data(port);
 
 	value = ((portdata->rts_state) ? TIOCM_RTS : 0) |
@@ -380,10 +228,9 @@ static int sierra_tiocmget(struct tty_struct *tty, struct file *file)
 	return value;
 }
 
-static int sierra_tiocmset(struct tty_struct *tty, struct file *file,
+static int sierra_tiocmset(struct usb_serial_port *port, struct file *file,
 			unsigned int set, unsigned int clear)
 {
-	struct usb_serial_port *port = tty->driver_data;
 	struct sierra_port_private *portdata;
 
 	portdata = usb_get_serial_port_data(port);
@@ -400,153 +247,68 @@ static int sierra_tiocmset(struct tty_struct *tty, struct file *file,
 	return sierra_send_setup(port);
 }
 
-static void sierra_release_urb(struct urb *urb)
+static int sierra_ioctl(struct usb_serial_port *port, struct file *file,
+			unsigned int cmd, unsigned long arg)
 {
-	struct usb_serial_port *port;
-	if (urb) {
-		port =  urb->context;
-		dev_dbg(&port->dev, "%s: %p\n", __func__, urb);
-		kfree(urb->transfer_buffer);
-		usb_free_urb(urb);
-	}
-}
-
-static void sierra_outdat_callback(struct urb *urb)
-{
-	struct usb_serial_port *port = urb->context;
-	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
-	struct sierra_intf_private *intfdata;
-	int status = urb->status;
-
-	dev_dbg(&port->dev, "%s - port %d\n", __func__, port->number);
-	intfdata = port->serial->private;
-
-	/* free up the transfer buffer, as usb_free_urb() does not do this */
-	kfree(urb->transfer_buffer);
-	usb_autopm_put_interface_async(port->serial->interface);
-	if (status)
-		dev_dbg(&port->dev, "%s - nonzero write bulk status "
-		    "received: %d\n", __func__, status);
-
-	spin_lock(&portdata->lock);
-	--portdata->outstanding_urbs;
-	spin_unlock(&portdata->lock);
-	spin_lock(&intfdata->susp_lock);
-	--intfdata->in_flight;
-	spin_unlock(&intfdata->susp_lock);
-
-	usb_serial_port_softint(port);
+	return -ENOIOCTLCMD;
 }
 
 /* Write */
-static int sierra_write(struct tty_struct *tty, struct usb_serial_port *port,
-					const unsigned char *buf, int count)
+static int sierra_write(struct usb_serial_port *port,
+			const unsigned char *buf, int count)
 {
-	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
-	struct sierra_intf_private *intfdata;
-	struct usb_serial *serial = port->serial;
-	unsigned long flags;
-	unsigned char *buffer;
-	struct urb *urb;
-	size_t writesize = min((size_t)count, (size_t)MAX_TRANSFER);
-	int retval = 0;
-
-	/* verify that we actually have some data to write */
-	if (count == 0)
-		return 0;
+	struct sierra_port_private *portdata;
+	int i;
+	int left, todo;
+	struct urb *this_urb = NULL; /* spurious */
+	int err;
 
 	portdata = usb_get_serial_port_data(port);
-	intfdata = serial->private;
 
-	dev_dbg(&port->dev, "%s: write (%zd bytes)\n", __func__, writesize);
-	spin_lock_irqsave(&portdata->lock, flags);
-	dev_dbg(&port->dev, "%s - outstanding_urbs: %d\n", __func__,
-		portdata->outstanding_urbs);
-	if (portdata->outstanding_urbs > N_OUT_URB) {
-		spin_unlock_irqrestore(&portdata->lock, flags);
-		dev_dbg(&port->dev, "%s - write limit hit\n", __func__);
-		return 0;
-	}
-	portdata->outstanding_urbs++;
-	dev_dbg(&port->dev, "%s - 1, outstanding_urbs: %d\n", __func__,
-		portdata->outstanding_urbs);
-	spin_unlock_irqrestore(&portdata->lock, flags);
+	dbg("%s: write (%d chars)", __FUNCTION__, count);
 
-	retval = usb_autopm_get_interface_async(serial->interface);
-	if (retval < 0) {
-		spin_lock_irqsave(&portdata->lock, flags);
-		portdata->outstanding_urbs--;
-		spin_unlock_irqrestore(&portdata->lock, flags);
-		goto error_simple;
-	}
+	i = 0;
+	left = count;
+	for (i=0; left > 0 && i < N_OUT_URB; i++) {
+		todo = left;
+		if (todo > OUT_BUFLEN)
+			todo = OUT_BUFLEN;
 
-	buffer = kmalloc(writesize, GFP_ATOMIC);
-	if (!buffer) {
-		dev_err(&port->dev, "out of memory\n");
-		retval = -ENOMEM;
-		goto error_no_buffer;
-	}
+		this_urb = portdata->out_urbs[i];
+		if (this_urb->status == -EINPROGRESS) {
+			if (time_before(jiffies,
+					portdata->tx_start_time[i] + 10 * HZ))
+				continue;
+			usb_unlink_urb(this_urb);
+			continue;
+		}
+		if (this_urb->status != 0)
+			dbg("usb_write %p failed (err=%d)",
+				this_urb, this_urb->status);
 
-	urb = usb_alloc_urb(0, GFP_ATOMIC);
-	if (!urb) {
-		dev_err(&port->dev, "no more free urbs\n");
-		retval = -ENOMEM;
-		goto error_no_urb;
-	}
+		dbg("%s: endpoint %d buf %d", __FUNCTION__,
+			usb_pipeendpoint(this_urb->pipe), i);
 
-	memcpy(buffer, buf, writesize);
+		/* send the data */
+		memcpy (this_urb->transfer_buffer, buf, todo);
+		this_urb->transfer_buffer_length = todo;
 
-	usb_serial_debug_data(debug, &port->dev, __func__, writesize, buffer);
-
-	usb_fill_bulk_urb(urb, serial->dev,
-			  usb_sndbulkpipe(serial->dev,
-					  port->bulk_out_endpointAddress),
-			  buffer, writesize, sierra_outdat_callback, port);
-
-	/* Handle the need to send a zero length packet */
-	urb->transfer_flags |= URB_ZERO_PACKET;
-
-	spin_lock_irqsave(&intfdata->susp_lock, flags);
-
-	if (intfdata->suspended) {
-		usb_anchor_urb(urb, &portdata->delayed);
-		spin_unlock_irqrestore(&intfdata->susp_lock, flags);
-		goto skip_power;
-	} else {
-		usb_anchor_urb(urb, &portdata->active);
-	}
-	/* send it down the pipe */
-	retval = usb_submit_urb(urb, GFP_ATOMIC);
-	if (retval) {
-		usb_unanchor_urb(urb);
-		spin_unlock_irqrestore(&intfdata->susp_lock, flags);
-		dev_err(&port->dev, "%s - usb_submit_urb(write bulk) failed "
-			"with status = %d\n", __func__, retval);
-		goto error;
-	} else {
-		intfdata->in_flight++;
-		spin_unlock_irqrestore(&intfdata->susp_lock, flags);
+		this_urb->dev = port->serial->dev;
+		err = usb_submit_urb(this_urb, GFP_ATOMIC);
+		if (err) {
+			dbg("usb_submit_urb %p (write bulk) failed "
+				"(%d, has %d)", this_urb,
+				err, this_urb->status);
+			continue;
+		}
+		portdata->tx_start_time[i] = jiffies;
+		buf += todo;
+		left -= todo;
 	}
 
-skip_power:
-	/* we are done with this urb, so let the host driver
-	 * really free it when it is finished with it */
-	usb_free_urb(urb);
-
-	return writesize;
-error:
-	usb_free_urb(urb);
-error_no_urb:
-	kfree(buffer);
-error_no_buffer:
-	spin_lock_irqsave(&portdata->lock, flags);
-	--portdata->outstanding_urbs;
-	dev_dbg(&port->dev, "%s - 2. outstanding_urbs: %d\n", __func__,
-		portdata->outstanding_urbs);
-	spin_unlock_irqrestore(&portdata->lock, flags);
-	usb_autopm_put_interface_async(serial->interface);
-error_simple:
-	return retval;
+	count -= left;
+	dbg("%s: wrote (did %d)", __FUNCTION__, count);
+	return count;
 }
 
 static void sierra_indat_callback(struct urb *urb)
@@ -556,66 +318,63 @@ static void sierra_indat_callback(struct urb *urb)
 	struct usb_serial_port *port;
 	struct tty_struct *tty;
 	unsigned char *data = urb->transfer_buffer;
-	int status = urb->status;
+
+	dbg("%s: %p", __FUNCTION__, urb);
 
 	endpoint = usb_pipeendpoint(urb->pipe);
-	port = urb->context;
+	port = (struct usb_serial_port *) urb->context;
 
-	dev_dbg(&port->dev, "%s: %p\n", __func__, urb);
-
-	if (status) {
-		dev_dbg(&port->dev, "%s: nonzero status: %d on"
-			" endpoint %02x\n", __func__, status, endpoint);
+	if (urb->status) {
+		dbg("%s: nonzero status: %d on endpoint %02x.",
+		    __FUNCTION__, urb->status, endpoint);
 	} else {
+		tty = port->tty;
 		if (urb->actual_length) {
-			tty = tty_port_tty_get(&port->port);
-			if (tty) {
-				tty_buffer_request_room(tty,
-					urb->actual_length);
-				tty_insert_flip_string(tty, data,
-					urb->actual_length);
-				tty_flip_buffer_push(tty);
-
-				tty_kref_put(tty);
-				usb_serial_debug_data(debug, &port->dev,
-					__func__, urb->actual_length, data);
-			}
+			tty_buffer_request_room(tty, urb->actual_length);
+			tty_insert_flip_string(tty, data, urb->actual_length);
+			tty_flip_buffer_push(tty);
 		} else {
-			dev_dbg(&port->dev, "%s: empty read urb"
-				" received\n", __func__);
+			dbg("%s: empty read urb received", __FUNCTION__);
+		}
+
+		/* Resubmit urb so we continue receiving */
+		if (port->open_count && urb->status != -ESHUTDOWN) {
+			err = usb_submit_urb(urb, GFP_ATOMIC);
+			if (err)
+				printk(KERN_ERR "%s: resubmit read urb failed. "
+					"(%d)", __FUNCTION__, err);
 		}
 	}
-
-	/* Resubmit urb so we continue receiving */
-	if (port->port.count && status != -ESHUTDOWN && status != -EPERM) {
-		usb_mark_last_busy(port->serial->dev);
-		err = usb_submit_urb(urb, GFP_ATOMIC);
-		if (err)
-			dev_err(&port->dev, "resubmit read urb failed."
-				"(%d)\n", err);
-	}
-
 	return;
+}
+
+static void sierra_outdat_callback(struct urb *urb)
+{
+	struct usb_serial_port *port;
+
+	dbg("%s", __FUNCTION__);
+
+	port = (struct usb_serial_port *) urb->context;
+
+	usb_serial_port_softint(port);
 }
 
 static void sierra_instat_callback(struct urb *urb)
 {
 	int err;
-	int status = urb->status;
-	struct usb_serial_port *port =  urb->context;
+	struct usb_serial_port *port = (struct usb_serial_port *) urb->context;
 	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
 	struct usb_serial *serial = port->serial;
 
-	dev_dbg(&port->dev, "%s: urb %p port %p has data %p\n", __func__,
-		urb, port, portdata);
+	dbg("%s", __FUNCTION__);
+	dbg("%s: urb %p port %p has data %p", __FUNCTION__,urb,port,portdata);
 
-	if (status == 0) {
+	if (urb->status == 0) {
 		struct usb_ctrlrequest *req_pkt =
 				(struct usb_ctrlrequest *)urb->transfer_buffer;
 
 		if (!req_pkt) {
-			dev_dbg(&port->dev, "%s: NULL req_pkt\n",
-				__func__);
+			dbg("%s: NULL req_pkt\n", __FUNCTION__);
 			return;
 		}
 		if ((req_pkt->bRequestType == 0xA1) &&
@@ -624,10 +383,8 @@ static void sierra_instat_callback(struct urb *urb)
 			unsigned char signals = *((unsigned char *)
 					urb->transfer_buffer +
 					sizeof(struct usb_ctrlrequest));
-			struct tty_struct *tty;
 
-			dev_dbg(&port->dev, "%s: signal x%x\n", __func__,
-				signals);
+			dbg("%s: signal x%x", __FUNCTION__, signals);
 
 			old_dcd_state = portdata->dcd_state;
 			portdata->cts_state = 1;
@@ -635,398 +392,333 @@ static void sierra_instat_callback(struct urb *urb)
 			portdata->dsr_state = ((signals & 0x02) ? 1 : 0);
 			portdata->ri_state = ((signals & 0x08) ? 1 : 0);
 
-			tty = tty_port_tty_get(&port->port);
-			if (tty && !C_CLOCAL(tty) &&
+			if (port->tty && !C_CLOCAL(port->tty) &&
 					old_dcd_state && !portdata->dcd_state)
-				tty_hangup(tty);
-			tty_kref_put(tty);
+				tty_hangup(port->tty);
 		} else {
-			dev_dbg(&port->dev, "%s: type %x req %x\n",
-				__func__, req_pkt->bRequestType,
-				req_pkt->bRequest);
+			dbg("%s: type %x req %x", __FUNCTION__,
+				req_pkt->bRequestType,req_pkt->bRequest);
 		}
 	} else
-		dev_dbg(&port->dev, "%s: error %d\n", __func__, status);
+		dbg("%s: error %d", __FUNCTION__, urb->status);
 
 	/* Resubmit urb so we continue receiving IRQ data */
-	if (port->port.count && status != -ESHUTDOWN && status != -ENOENT) {
-		usb_mark_last_busy(serial->dev);
+	if (urb->status != -ESHUTDOWN) {
 		urb->dev = serial->dev;
 		err = usb_submit_urb(urb, GFP_ATOMIC);
 		if (err)
-			dev_err(&port->dev, "%s: resubmit intr urb "
-				"failed. (%d)\n", __func__, err);
+			dbg("%s: resubmit intr urb failed. (%d)",
+				__FUNCTION__, err);
 	}
 }
 
-static int sierra_write_room(struct tty_struct *tty)
+static int sierra_write_room(struct usb_serial_port *port)
 {
-	struct usb_serial_port *port = tty->driver_data;
-	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
-	unsigned long flags;
+	struct sierra_port_private *portdata;
+	int i;
+	int data_len = 0;
+	struct urb *this_urb;
 
-	dev_dbg(&port->dev, "%s - port %d\n", __func__, port->number);
+	portdata = usb_get_serial_port_data(port);
 
-	/* try to give a good number back based on if we have any free urbs at
-	 * this point in time */
-	spin_lock_irqsave(&portdata->lock, flags);
-	if (portdata->outstanding_urbs > N_OUT_URB * 2 / 3) {
-		spin_unlock_irqrestore(&portdata->lock, flags);
-		dev_dbg(&port->dev, "%s - write limit hit\n", __func__);
-		return 0;
+	for (i=0; i < N_OUT_URB; i++) {
+		this_urb = portdata->out_urbs[i];
+		if (this_urb && this_urb->status != -EINPROGRESS)
+			data_len += OUT_BUFLEN;
 	}
-	spin_unlock_irqrestore(&portdata->lock, flags);
 
-	return 2048;
+	dbg("%s: %d", __FUNCTION__, data_len);
+	return data_len;
 }
 
-static void sierra_stop_rx_urbs(struct usb_serial_port *port)
+static int sierra_chars_in_buffer(struct usb_serial_port *port)
 {
+	struct sierra_port_private *portdata;
 	int i;
-	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
+	int data_len = 0;
+	struct urb *this_urb;
 
-	for (i = 0; i < ARRAY_SIZE(portdata->in_urbs); i++)
-		usb_kill_urb(portdata->in_urbs[i]);
+	portdata = usb_get_serial_port_data(port);
 
-	usb_kill_urb(port->interrupt_in_urb);
+	for (i=0; i < N_OUT_URB; i++) {
+		this_urb = portdata->out_urbs[i];
+		if (this_urb && this_urb->status == -EINPROGRESS)
+			data_len += this_urb->transfer_buffer_length;
+	}
+	dbg("%s: %d", __FUNCTION__, data_len);
+	return data_len;
 }
 
-static int sierra_submit_rx_urbs(struct usb_serial_port *port, gfp_t mem_flags)
+static int sierra_open(struct usb_serial_port *port, struct file *filp)
 {
-	int ok_cnt;
-	int err = -EINVAL;
-	int i;
+	struct sierra_port_private *portdata;
+	struct usb_serial *serial = port->serial;
+	int i, err;
 	struct urb *urb;
-	struct sierra_port_private *portdata = usb_get_serial_port_data(port);
 
-	ok_cnt = 0;
-	for (i = 0; i < ARRAY_SIZE(portdata->in_urbs); i++) {
+	portdata = usb_get_serial_port_data(port);
+
+	dbg("%s", __FUNCTION__);
+
+	/* Set some sane defaults */
+	portdata->rts_state = 1;
+	portdata->dtr_state = 1;
+
+	/* Reset low level data toggle and start reading from endpoints */
+	for (i = 0; i < N_IN_URB; i++) {
 		urb = portdata->in_urbs[i];
-		if (!urb)
+		if (! urb)
 			continue;
-		err = usb_submit_urb(urb, mem_flags);
+		if (urb->dev != serial->dev) {
+			dbg("%s: dev %p != %p", __FUNCTION__,
+				urb->dev, serial->dev);
+			continue;
+		}
+
+		/*
+		 * make sure endpoint data toggle is synchronized with the
+		 * device
+		 */
+		usb_clear_halt(urb->dev, urb->pipe);
+
+		err = usb_submit_urb(urb, GFP_KERNEL);
 		if (err) {
-			dev_err(&port->dev, "%s: submit urb failed: %d\n",
-				__func__, err);
-		} else {
-			ok_cnt++;
+			dbg("%s: submit urb %d failed (%d) %d",
+				__FUNCTION__, i, err,
+				urb->transfer_buffer_length);
 		}
 	}
 
-	if (ok_cnt && port->interrupt_in_urb) {
-		err = usb_submit_urb(port->interrupt_in_urb, mem_flags);
-		if (err) {
-			dev_err(&port->dev, "%s: submit intr urb failed: %d\n",
-				__func__, err);
-		}
+	/* Reset low level data toggle on out endpoints */
+	for (i = 0; i < N_OUT_URB; i++) {
+		urb = portdata->out_urbs[i];
+		if (! urb)
+			continue;
+		urb->dev = serial->dev;
+		/* usb_settoggle(urb->dev, usb_pipeendpoint(urb->pipe),
+				usb_pipeout(urb->pipe), 0); */
 	}
 
-	if (ok_cnt > 0) /* at least one rx urb submitted */
-		return 0;
-	else
-		return err;
+	port->tty->low_latency = 1;
+
+	sierra_send_setup(port);
+
+	return (0);
 }
 
-static struct urb *sierra_setup_urb(struct usb_serial *serial, int endpoint,
-					int dir, void *ctx, int len,
-					gfp_t mem_flags,
-					usb_complete_t callback)
+static inline void stop_urb(struct urb *urb)
 {
-	struct urb	*urb;
-	u8		*buf;
-
-	if (endpoint == -1)
-		return NULL;
-
-	urb = usb_alloc_urb(0, mem_flags);
-	if (urb == NULL) {
-		dev_dbg(&serial->dev->dev, "%s: alloc for endpoint %d failed\n",
-			__func__, endpoint);
-		return NULL;
-	}
-
-	buf = kmalloc(len, mem_flags);
-	if (buf) {
-		/* Fill URB using supplied data */
-		usb_fill_bulk_urb(urb, serial->dev,
-			usb_sndbulkpipe(serial->dev, endpoint) | dir,
-			buf, len, callback, ctx);
-
-		/* debug */
-		dev_dbg(&serial->dev->dev, "%s %c u : %p d:%p\n", __func__,
-				dir == USB_DIR_IN ? 'i' : 'o', urb, buf);
-	} else {
-		dev_dbg(&serial->dev->dev, "%s %c u:%p d:%p\n", __func__,
-				dir == USB_DIR_IN ? 'i' : 'o', urb, buf);
-
-		sierra_release_urb(urb);
-		urb = NULL;
-	}
-
-	return urb;
+	if (urb && urb->status == -EINPROGRESS)
+		usb_kill_urb(urb);
 }
 
-static void sierra_close(struct usb_serial_port *port)
+static void sierra_close(struct usb_serial_port *port, struct file *filp)
 {
 	int i;
 	struct usb_serial *serial = port->serial;
 	struct sierra_port_private *portdata;
-	struct sierra_intf_private *intfdata = port->serial->private;
 
-
-	dev_dbg(&port->dev, "%s\n", __func__);
+	dbg("%s", __FUNCTION__);
 	portdata = usb_get_serial_port_data(port);
 
 	portdata->rts_state = 0;
 	portdata->dtr_state = 0;
 
 	if (serial->dev) {
-		mutex_lock(&serial->disc_mutex);
-		if (!serial->disconnected) {
-			serial->interface->needs_remote_wakeup = 0;
-			usb_autopm_get_interface(serial->interface);
-			sierra_send_setup(port);
-		}
-		mutex_unlock(&serial->disc_mutex);
-		spin_lock_irq(&intfdata->susp_lock);
-		portdata->opened = 0;
-		spin_unlock_irq(&intfdata->susp_lock);
+		sierra_send_setup(port);
 
-
-		/* Stop reading urbs */
-		sierra_stop_rx_urbs(port);
-		/* .. and release them */
-		for (i = 0; i < N_IN_URB; i++) {
-			sierra_release_urb(portdata->in_urbs[i]);
-			portdata->in_urbs[i] = NULL;
-		}
+		/* Stop reading/writing urbs */
+		for (i = 0; i < N_IN_URB; i++)
+			stop_urb(portdata->in_urbs[i]);
+		for (i = 0; i < N_OUT_URB; i++)
+			stop_urb(portdata->out_urbs[i]);
 	}
+	port->tty = NULL;
 }
 
-static int sierra_open(struct tty_struct *tty, struct usb_serial_port *port)
+/* Helper functions used by sierra_setup_urbs */
+static struct urb *sierra_setup_urb(struct usb_serial *serial, int endpoint,
+				    int dir, void *ctx, char *buf, int len,
+				    usb_complete_t callback)
 {
-	struct sierra_port_private *portdata;
-	struct usb_serial *serial = port->serial;
-	struct sierra_intf_private *intfdata = serial->private;
-	int i;
-	int err;
-	int endpoint;
 	struct urb *urb;
 
-	portdata = usb_get_serial_port_data(port);
+	if (endpoint == -1)
+		return NULL;		/* endpoint not needed */
 
-	dev_dbg(&port->dev, "%s\n", __func__);
-
-	/* Set some sane defaults */
-	portdata->rts_state = 1;
-	portdata->dtr_state = 1;
-
-
-	endpoint = port->bulk_in_endpointAddress;
-	for (i = 0; i < ARRAY_SIZE(portdata->in_urbs); i++) {
-		urb = sierra_setup_urb(serial, endpoint, USB_DIR_IN, port,
-					IN_BUFLEN, GFP_KERNEL,
-					sierra_indat_callback);
-		portdata->in_urbs[i] = urb;
+	urb = usb_alloc_urb(0, GFP_KERNEL);		/* No ISO */
+	if (urb == NULL) {
+		dbg("%s: alloc for endpoint %d failed.", __FUNCTION__, endpoint);
+		return NULL;
 	}
-	/* clear halt condition */
-	usb_clear_halt(serial->dev,
-			usb_sndbulkpipe(serial->dev, endpoint) | USB_DIR_IN);
 
-	err = sierra_submit_rx_urbs(port, GFP_KERNEL);
-	if (err) {
-		/* get rid of everything as in close */
-		sierra_close(port);
-		/* restore balance for autopm */
-		usb_autopm_put_interface(serial->interface);
-		return err;
-	}
-	sierra_send_setup(port);
+		/* Fill URB using supplied data. */
+	usb_fill_bulk_urb(urb, serial->dev,
+		      usb_sndbulkpipe(serial->dev, endpoint) | dir,
+		      buf, len, callback, ctx);
 
-	serial->interface->needs_remote_wakeup = 1;
-	spin_lock_irq(&intfdata->susp_lock);
-	portdata->opened = 1;
-	spin_unlock_irq(&intfdata->susp_lock);
-	usb_autopm_put_interface(serial->interface);
-
-	return 0;
+	return urb;
 }
 
-
-static void sierra_dtr_rts(struct usb_serial_port *port, int on)
+/* Setup urbs */
+static void sierra_setup_urbs(struct usb_serial *serial)
 {
-	struct usb_serial *serial = port->serial;
+	int i,j;
+	struct usb_serial_port *port;
 	struct sierra_port_private *portdata;
 
-	portdata = usb_get_serial_port_data(port);
-	portdata->rts_state = on;
-	portdata->dtr_state = on;
+	dbg("%s", __FUNCTION__);
 
-	if (serial->dev) {
-		mutex_lock(&serial->disc_mutex);
-		if (!serial->disconnected)
-			sierra_send_setup(port);
-		mutex_unlock(&serial->disc_mutex);
+	for (i = 0; i < serial->num_ports; i++) {
+		port = serial->port[i];
+		portdata = usb_get_serial_port_data(port);
+
+	/* Do indat endpoints first */
+		for (j = 0; j < N_IN_URB; ++j) {
+			portdata->in_urbs[j] = sierra_setup_urb (serial,
+                  	port->bulk_in_endpointAddress, USB_DIR_IN, port,
+                  	portdata->in_buffer[j], IN_BUFLEN, sierra_indat_callback);
+		}
+
+		/* outdat endpoints */
+		for (j = 0; j < N_OUT_URB; ++j) {
+			portdata->out_urbs[j] = sierra_setup_urb (serial,
+                  	port->bulk_out_endpointAddress, USB_DIR_OUT, port,
+                  	portdata->out_buffer[j], OUT_BUFLEN, sierra_outdat_callback);
+		}
 	}
 }
 
 static int sierra_startup(struct usb_serial *serial)
 {
+	int i, err;
 	struct usb_serial_port *port;
 	struct sierra_port_private *portdata;
-	int i;
 
-	dev_dbg(&serial->dev->dev, "%s\n", __func__);
-
-	/* Set Device mode to D0 */
-	sierra_set_power_state(serial->dev, 0x0000);
-
-	/* Check NMEA and set */
-	if (nmea)
-		sierra_vsc_set_nmea(serial->dev, 1);
+	dbg("%s", __FUNCTION__);
 
 	/* Now setup per port private data */
 	for (i = 0; i < serial->num_ports; i++) {
 		port = serial->port[i];
 		portdata = kzalloc(sizeof(*portdata), GFP_KERNEL);
 		if (!portdata) {
-			dev_dbg(&port->dev, "%s: kmalloc for "
-				"sierra_port_private (%d) failed!.\n",
-				__func__, i);
-			return -ENOMEM;
+			dbg("%s: kmalloc for sierra_port_private (%d) failed!.",
+					__FUNCTION__, i);
+			return (1);
 		}
-		spin_lock_init(&portdata->lock);
-		init_usb_anchor(&portdata->active);
-		init_usb_anchor(&portdata->delayed);
-		/* Set the port private data pointer */
+
 		usb_set_serial_port_data(port, portdata);
+
+		if (! port->interrupt_in_urb)
+			continue;
+		err = usb_submit_urb(port->interrupt_in_urb, GFP_KERNEL);
+		if (err)
+			dbg("%s: submit irq_in urb failed %d",
+				__FUNCTION__, err);
 	}
 
-	return 0;
+	sierra_setup_urbs(serial);
+
+	return (0);
 }
 
-static void sierra_release(struct usb_serial *serial)
+static void sierra_shutdown(struct usb_serial *serial)
 {
-	int i;
+	int i, j;
 	struct usb_serial_port *port;
 	struct sierra_port_private *portdata;
 
-	dev_dbg(&serial->dev->dev, "%s\n", __func__);
-
-	for (i = 0; i < serial->num_ports; ++i) {
-		port = serial->port[i];
-		if (!port)
-			continue;
-		portdata = usb_get_serial_port_data(port);
-		if (!portdata)
-			continue;
-		kfree(portdata);
-	}
-}
-
-#ifdef CONFIG_PM
-static void stop_read_write_urbs(struct usb_serial *serial)
-{
-	int i;
-	struct usb_serial_port *port;
-	struct sierra_port_private *portdata;
+	dbg("%s", __FUNCTION__);
 
 	/* Stop reading/writing urbs */
 	for (i = 0; i < serial->num_ports; ++i) {
 		port = serial->port[i];
 		portdata = usb_get_serial_port_data(port);
-		sierra_stop_rx_urbs(port);
-		usb_kill_anchored_urbs(&portdata->active);
+		for (j = 0; j < N_IN_URB; j++)
+			stop_urb(portdata->in_urbs[j]);
+		for (j = 0; j < N_OUT_URB; j++)
+			stop_urb(portdata->out_urbs[j]);
 	}
-}
 
-static int sierra_suspend(struct usb_serial *serial, pm_message_t message)
-{
-	struct sierra_intf_private *intfdata;
-	int b;
-
-	if (serial->dev->auto_pm) {
-		intfdata = serial->private;
-		spin_lock_irq(&intfdata->susp_lock);
-		b = intfdata->in_flight;
-
-		if (b) {
-			spin_unlock_irq(&intfdata->susp_lock);
-			return -EBUSY;
-		} else {
-			intfdata->suspended = 1;
-			spin_unlock_irq(&intfdata->susp_lock);
-		}
-	}
-	stop_read_write_urbs(serial);
-
-	return 0;
-}
-
-static int sierra_resume(struct usb_serial *serial)
-{
-	struct usb_serial_port *port;
-	struct sierra_intf_private *intfdata = serial->private;
-	struct sierra_port_private *portdata;
-	struct urb *urb;
-	int ec = 0;
-	int i, err;
-
-	spin_lock_irq(&intfdata->susp_lock);
-	for (i = 0; i < serial->num_ports; i++) {
+	/* Now free them */
+	for (i = 0; i < serial->num_ports; ++i) {
 		port = serial->port[i];
 		portdata = usb_get_serial_port_data(port);
 
-		while ((urb = usb_get_from_anchor(&portdata->delayed))) {
-			usb_anchor_urb(urb, &portdata->active);
-			intfdata->in_flight++;
-			err = usb_submit_urb(urb, GFP_ATOMIC);
-			if (err < 0) {
-				intfdata->in_flight--;
-				usb_unanchor_urb(urb);
-				usb_scuttle_anchored_urbs(&portdata->delayed);
-				break;
+		for (j = 0; j < N_IN_URB; j++) {
+			if (portdata->in_urbs[j]) {
+				usb_free_urb(portdata->in_urbs[j]);
+				portdata->in_urbs[j] = NULL;
 			}
 		}
-
-		if (portdata->opened) {
-			err = sierra_submit_rx_urbs(port, GFP_ATOMIC);
-			if (err)
-				ec++;
+		for (j = 0; j < N_OUT_URB; j++) {
+			if (portdata->out_urbs[j]) {
+				usb_free_urb(portdata->out_urbs[j]);
+				portdata->out_urbs[j] = NULL;
+			}
 		}
 	}
-	intfdata->suspended = 0;
-	spin_unlock_irq(&intfdata->susp_lock);
 
-	return ec ? -EIO : 0;
+	/* Now free per port private data */
+	for (i = 0; i < serial->num_ports; i++) {
+		port = serial->port[i];
+		kfree(usb_get_serial_port_data(port));
+	}
 }
-#else
-#define sierra_suspend NULL
-#define sierra_resume NULL
-#endif
 
-static struct usb_serial_driver sierra_device = {
+static struct usb_serial_driver sierra_1port_device = {
 	.driver = {
 		.owner =	THIS_MODULE,
-		.name =		"sierra",
+		.name =		"sierra1",
 	},
-	.description       = "Sierra USB modem",
-	.id_table          = id_table,
-	.usb_driver        = &sierra_driver,
-	.calc_num_ports	   = sierra_calc_num_ports,
-	.probe		   = sierra_probe,
+	.description       = "Sierra USB modem (1 port)",
+	.id_table          = id_table_1port,
+	.num_interrupt_in  = NUM_DONT_CARE,
+	.num_bulk_in       = 1,
+	.num_bulk_out      = 1,
+	.num_ports         = 1,
 	.open              = sierra_open,
 	.close             = sierra_close,
-	.dtr_rts	   = sierra_dtr_rts,
 	.write             = sierra_write,
 	.write_room        = sierra_write_room,
+	.chars_in_buffer   = sierra_chars_in_buffer,
+	.throttle          = sierra_rx_throttle,
+	.unthrottle        = sierra_rx_unthrottle,
+	.ioctl             = sierra_ioctl,
 	.set_termios       = sierra_set_termios,
+	.break_ctl         = sierra_break_ctl,
 	.tiocmget          = sierra_tiocmget,
 	.tiocmset          = sierra_tiocmset,
 	.attach            = sierra_startup,
-	.release           = sierra_release,
-	.suspend	   = sierra_suspend,
-	.resume		   = sierra_resume,
+	.shutdown          = sierra_shutdown,
+	.read_int_callback = sierra_instat_callback,
+};
+
+static struct usb_serial_driver sierra_3port_device = {
+	.driver = {
+		.owner =	THIS_MODULE,
+		.name =		"sierra3",
+	},
+	.description       = "Sierra USB modem (3 port)",
+	.id_table          = id_table_3port,
+	.num_interrupt_in  = NUM_DONT_CARE,
+	.num_bulk_in       = 3,
+	.num_bulk_out      = 3,
+	.num_ports         = 3,
+	.open              = sierra_open,
+	.close             = sierra_close,
+	.write             = sierra_write,
+	.write_room        = sierra_write_room,
+	.chars_in_buffer   = sierra_chars_in_buffer,
+	.throttle          = sierra_rx_throttle,
+	.unthrottle        = sierra_rx_unthrottle,
+	.ioctl             = sierra_ioctl,
+	.set_termios       = sierra_set_termios,
+	.break_ctl         = sierra_break_ctl,
+	.tiocmget          = sierra_tiocmget,
+	.tiocmset          = sierra_tiocmset,
+	.attach            = sierra_startup,
+	.shutdown          = sierra_shutdown,
 	.read_int_callback = sierra_instat_callback,
 };
 
@@ -1034,30 +726,35 @@ static struct usb_serial_driver sierra_device = {
 static int __init sierra_init(void)
 {
 	int retval;
-	retval = usb_serial_register(&sierra_device);
+	retval = usb_serial_register(&sierra_1port_device);
 	if (retval)
-		goto failed_device_register;
+		goto failed_1port_device_register;
+	retval = usb_serial_register(&sierra_3port_device);
+	if (retval)
+		goto failed_3port_device_register;
 
 
 	retval = usb_register(&sierra_driver);
 	if (retval)
 		goto failed_driver_register;
 
-	printk(KERN_INFO KBUILD_MODNAME ": " DRIVER_VERSION ":"
-	       DRIVER_DESC "\n");
+	info(DRIVER_DESC ": " DRIVER_VERSION);
 
 	return 0;
 
 failed_driver_register:
-	usb_serial_deregister(&sierra_device);
-failed_device_register:
+	usb_serial_deregister(&sierra_3port_device);
+failed_3port_device_register:
+	usb_serial_deregister(&sierra_1port_device);
+failed_1port_device_register:
 	return retval;
 }
 
 static void __exit sierra_exit(void)
 {
-	usb_deregister(&sierra_driver);
-	usb_serial_deregister(&sierra_device);
+	usb_deregister (&sierra_driver);
+	usb_serial_deregister(&sierra_1port_device);
+	usb_serial_deregister(&sierra_3port_device);
 }
 
 module_init(sierra_init);
@@ -1068,8 +765,8 @@ MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_VERSION(DRIVER_VERSION);
 MODULE_LICENSE("GPL");
 
-module_param(nmea, bool, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(nmea, "NMEA streaming");
-
+#ifdef CONFIG_USB_DEBUG
 module_param(debug, bool, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(debug, "Debug messages");
+#endif
+

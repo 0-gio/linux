@@ -85,25 +85,6 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
 \*-------------------------------------------------------------------------------------*/
 void PowerManagmentRelease(void *Handle);
 
-/*--------------------------------------------------------------------------------*\
- * Load-Control-Callback-Schnittstelle
- * load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung) 
- * context:     Pointer der in avm_powermanager_load_control_register angegeben wurde
-\*--------------------------------------------------------------------------------*/
-typedef void (*load_control_callback_t)(int load_reduce, void *context);
-/*--------------------------------------------------------------------------------*\
- * Callback registrieren
- * name: Name des Treibers
- * load_control_callback_t: Callback (s.o.)
- * context: Parameter fuer Callback
-\*--------------------------------------------------------------------------------*/
-void *avm_powermanager_load_control_register(char *name, load_control_callback_t, void *context) __attribute__ ((weak));
-/*--------------------------------------------------------------------------------*\
- * Load-Control-Callback abmelden
-\*--------------------------------------------------------------------------------*/
-void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
-
-
 #define POWERMANAGEMENT_THROTTLE_ETH
 
 /*--------------------------------------------------------------------------------*\

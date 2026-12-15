@@ -1,37 +1,37 @@
-/*
- * MUSB OTG driver host support
- *
+/******************************************************************
  * Copyright 2005 Mentor Graphics Corporation
  * Copyright (C) 2005-2006 by Texas Instruments
- * Copyright (C) 2006-2007 Nokia Corporation
- * Copyright (C) 2008-2009 MontaVista Software, Inc. <source@mvista.com>
+ * Copyright (C) 2006 by Nokia Corporation
+ * Copyright (C) 2008 by AVM GmbH (some improvements)
  *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
+ * This file is part of the Inventra Controller Driver for Linux.
  *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
+ * The Inventra Controller Driver for Linux is free software; you
+ * can redistribute it and/or modify it under the terms of the GNU
+ * General Public License version 2 as published by the Free Software
+ * Foundation.
+ *
+ * The Inventra Controller Driver for Linux is distributed in
+ * the hope that it will be useful, but WITHOUT ANY WARRANTY;
+ * without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+ * License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
- * 02110-1301 USA
+ * along with The Inventra Controller Driver for Linux ; if not,
+ * write to the Free Software Foundation, Inc., 59 Temple Place,
+ * Suite 330, Boston, MA  02111-1307  USA
  *
- * THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
- * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN
- * NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
- */
+ * ANY DOWNLOAD, USE, REPRODUCTION, MODIFICATION OR DISTRIBUTION
+ * OF THIS DRIVER INDICATES YOUR COMPLETE AND UNCONDITIONAL ACCEPTANCE
+ * OF THOSE TERMS.THIS DRIVER IS PROVIDED "AS IS" AND MENTOR GRAPHICS
+ * MAKES NO WARRANTIES, EXPRESS OR IMPLIED, RELATED TO THIS DRIVER.
+ * MENTOR GRAPHICS SPECIFICALLY DISCLAIMS ALL IMPLIED WARRANTIES
+ * OF MERCHANTABILITY; FITNESS FOR A PARTICULAR PURPOSE AND
+ * NON-INFRINGEMENT.  MENTOR GRAPHICS DOES NOT PROVIDE SUPPORT
+ * SERVICES OR UPDATES FOR THIS DRIVER, EVEN IF YOU ARE A MENTOR
+ * GRAPHICS SUPPORT CUSTOMER.
+ ******************************************************************/
 
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -42,13 +42,14 @@
 #include <linux/init.h>
 #include <linux/list.h>
 
-#ifdef CONFIG_AVM_POWER
-#include <linux/avm_power.h>
-#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
-
-#include "musb_core.h"
+#include "musbdefs.h"
 #include "musb_host.h"
 
+/*
+    MUSB HOST April 2008 (AVM modifications)
+    Use of NAK timeout for EP_IN scheduling.
+    Discontinue support for non CPPI-DMA platforms.
+*/
 
 /* MUSB HOST status 22-mar-2006
  *
@@ -69,12 +70,15 @@
  *
  * - DMA (Mentor/OMAP) ...has at least toggle update problems
  *
- * - [23-feb-2009] minimal traffic scheduling to avoid bulk RX packet
- *   starvation ... nothing yet for TX, interrupt, or bulk.
+ * - Still no traffic scheduling code to make NAKing for bulk or control
+ *   transfers unable to starve other requests; or to make efficient use
+ *   of hardware with periodic transfers.  (Note that network drivers
+ *   commonly post bulk reads that stay pending for a long time; these
+ *   would make very visible trouble.)
  *
  * - Not tested with HNP, but some SRP paths seem to behave.
  *
- * NOTE 24-August-2006:
+ * NOTE 24-August:
  *
  * - Bulk traffic finally uses both sides of hardware ep1, freeing up an
  *   extra endpoint for periodic use enabling hub + keybd + mouse.  That
@@ -90,8 +94,11 @@
  *
  * CONTROL transfers all go through ep0.  BULK ones go through dedicated IN
  * and OUT endpoints ... hardware is dedicated for those "async" queue(s).
+ *
  * (Yes, bulk _could_ use more of the endpoints than that, and would even
- * benefit from it.)
+ * benefit from it ... one remote device may easily be NAKing while others
+ * need to perform transfers in that same direction.  The same thing could
+ * be done in software though, assuming dma cooperates.)
  *
  * INTERUPPT and ISOCHRONOUS transfers are scheduled to the other endpoints.
  * So far that scheduling is both dumb and optimistic:  the endpoint will be
@@ -99,249 +106,100 @@
  * of transfers between endpoints, or anything clever.
  */
 
-/*------------------------------------------------------------------*/
-/* 20110520 AVM/WK : Enh Trigger NAK Timeout for TT devices,
-						Hardware NAK Timeout doesn't work    */
-#define AVM_MUX_HELPER
+/*************************** NAK Timer ***************************
+AVM/WK 2008:
+Is needed for FULL speed and LOW speed on HIGH speed Hubs only (TT mode).
+The chip (DaVinci and UR8) seems not to detect a NAK Timeout in this mode.
+*************************** NAK Timer ***************************/
 
-/*------------------------------------------------------------------*/
+static struct timer_list NAK_timer;
 
-
-
-static void musb_ep_program(struct musb *musb, u8 epnum,
-			struct urb *urb, int is_out,
-			u8 *buf, u32 offset, u32 len);
-static void musb_bulk_rx_nak_timeout(struct musb *musb, struct musb_hw_ep *ep);
-
-/*------------------------------------------------------------------*/
-#ifdef CONFIG_AVM_POWER
-static struct tasklet_struct musb_giveback_tasklet;
-static struct timer_list musb_giveback_timer;
-static unsigned long defer_value = 0;
-static void* load_handle = NULL;
-                 
-static void musb_load_control_callback (int load_reduce, void *context) {
-	if (context) {
-		spin_lock(&((struct musb *)context)->lock);
-
-		defer_value = load_reduce;
-		
-		spin_unlock(&((struct musb *)context)->lock);
-	}
-}
-
-/* call locked */
-static void defer_musb_hcd_giveback_urb (struct musb *musb, struct urb *urb) {
-
-		if (!list_empty(&urb->urb_list)) {
-			list_del_init (&urb->urb_list);
-		}
-		//Insert the urbd in the complete list
-		list_add_tail(&urb->urb_list, &musb->urb_giveback_list);
-
-		if (defer_value > 0) {
-			if (timer_pending (&musb_giveback_timer)) {
-				return;
-			} else {
-				unsigned now = musb_readw(musb->mregs, MUSB_FRAME);
-				static unsigned last = 0;
-				static unsigned count = 0;
-				if ((now - last) < 8) {
-					/* less than 1 ms difference */
-					count ++;
-				}
-				last = now;
-				if (count > 50) {
-					count = 0;
-					mod_timer(&musb_giveback_timer, jiffies + defer_value);
-					return;
-				}
-			}
-		}
-
-		tasklet_schedule(&musb_giveback_tasklet);
-}
-
-static void musb_deferred_giveback_func(unsigned long _musb) {
-	unsigned long flags;
-	struct musb *musb = (void *) _musb;
-	struct urb *urb;
-
-	spin_lock_irqsave(&musb->lock, flags);
-	while (!list_empty(&musb->urb_giveback_list)) {
-		urb = list_entry(musb->urb_giveback_list.next, struct urb, urb_list);
-		list_del_init(&urb->urb_list);
-		spin_unlock_irqrestore(&musb->lock, flags);
-		usb_hcd_giveback_urb(musb_to_hcd(musb), urb, urb->status);
-		
-		spin_lock_irqsave(&musb->lock, flags);
-	}
-	spin_unlock_irqrestore(&musb->lock, flags);
-}
-#endif //CONFIG_AVM_POWER
-/*------------------------------------------------------------------*/
-
-/*------------------------------------------------------------------*/
-#ifdef AVM_MUX_HELPER
-static struct timer_list musb_mux_helper_timer;
-static void musb_mux_helper_func(unsigned long _musb) {
-	unsigned long flags;
-	struct musb *musb = (void *) _musb;
-
-	spin_lock_irqsave(&musb->lock, flags);
-	{
-		struct musb_hw_ep	*hw_ep = musb->endpoints + 1;
-		struct musb_qh		*qh = hw_ep->in_qh;
-		void __iomem		*epio = hw_ep->regs;
-		void __iomem		*mbase = musb->mregs;
-		struct urb			*urb;
-		u16				rx_csr;
-
-		urb = next_urb(qh);
-
-		del_timer(&musb_mux_helper_timer);
-
-		musb_ep_select(mbase, 1);
-		rx_csr = musb_readw(epio, MUSB_RXCSR);
-
-		DBG (4,"urb %p qh %p csr %x\n",urb,qh,rx_csr);
-
-		if (urb && usb_pipebulk(urb->pipe) && (qh->mux == 1) && qh->h_port_reg) {
-			if (list_is_singular(&musb->in_bulk)) {
-				mod_timer(&musb_mux_helper_timer, jiffies + 1);
-			} else {
-				if (rx_csr & MUSB_RXCSR_H_REQPKT) {
-					rx_csr |= MUSB_RXCSR_H_WZC_BITS;
-					rx_csr &= ~MUSB_RXCSR_H_REQPKT;
-					musb_writew(epio, MUSB_RXCSR, rx_csr);
-					rx_csr = musb_readw(epio, MUSB_RXCSR);
-				} else {
-					WARNING ("BOGUS NAK Timeout#1 urb %p qh %p csr %x\n", urb, qh, rx_csr);
-				}
-				if ((rx_csr & (MUSB_RXCSR_H_WZC_BITS|MUSB_RXCSR_H_REQPKT)) == 0) {
-					musb_bulk_rx_nak_timeout(musb, hw_ep);
-				} else {
-					if (rx_csr & MUSB_RXCSR_H_REQPKT) {
-						mod_timer(&musb_mux_helper_timer, jiffies + 1);
-						WARNING ("BOGUS NAK Timeout#2 urb %p qh %p csr %x\n", urb, qh, rx_csr);
-					} else {
-						WARNING ("BOGUS NAK Timeout#3 urb %p qh %p csr %x\n", urb, qh, rx_csr);
-					}
-				}
-			}
-		} else {
-			WARNING ("BOGUS NAK Timeout#4 urb %p qh %p csr %x\n", urb, qh, rx_csr);
-		}
-	}
-	spin_unlock_irqrestore(&musb->lock, flags);
-}
-#endif
-
-/*------------------------------------------------------------------*/
-
-/*
- * Clear TX fifo. Needed to avoid BABBLE errors.
- */
-static void musb_h_tx_flush_fifo(struct musb_hw_ep *ep)
+/* timer callback */
+static void NAK_timer_func (unsigned long _musb)
 {
-	void __iomem	*epio = ep->regs;
-	u16		csr;
-	u16		lastcsr = 0;
-	int		retries = 1000;
+    const unsigned bEnd = 1;
+    struct musb *musb = (struct musb *) _musb;
+    void        *__iomem tibase = musb->ctrl_base;
+    unsigned long flags;
 
-/* == 20110615 AVM/WK Fix: flush did not work ==*/
-	csr = musb_readw(epio, MUSB_TXCSR);
-	while (csr & MUSB_TXCSR_FIFONOTEMPTY) {
-		int i;
-		if (csr != lastcsr)
-			DBG(3, "Host TX FIFONOTEMPTY csr: %02x\n", csr);
-		lastcsr = csr;
-		csr |= MUSB_TXCSR_FLUSHFIFO;
-		csr &= ~MUSB_TXCSR_FIFONOTEMPTY;
-		csr &= ~MUSB_TXCSR_TXPKTRDY;
-		musb_writew(epio, MUSB_TXCSR, csr);
-		for (i = 0; i < 1000; i++) {
-			csr = musb_readw(epio, MUSB_TXCSR);
-			if (!(csr & MUSB_TXCSR_FLUSHFIFO)) {
-				DBG(4, "Host TX FIFO flushed after %d us; %d retries left; csr: %02x\n", i, retries, csr);
-				break;
-			}
-			udelay (1);
-		}
-		
-		if (WARN(retries-- < 1,
-				"Could not flush host TX%d fifo: csr: %04x\n",
-				ep->epnum, csr))
-			return;
-	}
+    struct musb_hw_ep   *pEnd = musb->aLocalEnd + bEnd;
+    void __iomem        *pBase = musb->pRegs;
+    u16 wRxCsrVal;
+
+    spin_lock_irqsave(&musb->Lock, flags);
+        if ((pEnd->in_qh != 0) && (pEnd->in_qh->h_addr_reg & 0x80)) {
+            if (pEnd->in_qh->ring.prev != pEnd->in_qh->ring.next) {
+                MGC_SelectEnd(pBase, bEnd);
+                wRxCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd);
+                if (wRxCsrVal& MGC_M_RXCSR_H_REQPKT) {
+                    const u16 wExpectVal = wRxCsrVal & (~MGC_M_RXCSR_H_REQPKT);
+                    unsigned int i;
+
+                    MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd, (wExpectVal|MGC_M_RXCSR_H_WZC_BITS));
+                    for (i = 0; (i < 80); i++) {
+                            spin_unlock_irqrestore(&musb->Lock, flags);
+                            spin_lock_irqsave(&musb->Lock, flags);
+                            MGC_SelectEnd(pBase, bEnd);
+                            wRxCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd);
+                            if (wExpectVal != wRxCsrVal) break;
+                    } 
+
+                    if (wExpectVal == wRxCsrVal) {
+                        musb_host_rx (musb, bEnd+128);
+                    } else {
+                        DBG (5, "call_not hrx %u\n", i);
+
+                    }
+                }
+            }
+        }
+    
+    spin_unlock_irqrestore(&musb->Lock, flags);
+    
 }
 
-static void musb_h_ep0_flush_fifo(struct musb_hw_ep *ep)
-{
-	void __iomem	*epio = ep->regs;
-	u16		csr;
-	int		retries = 5;
-
-	/* scrub any data left in the fifo */
-	do {
-		csr = musb_readw(epio, MUSB_TXCSR);
-		if (!(csr & (MUSB_CSR0_TXPKTRDY | MUSB_CSR0_RXPKTRDY)))
-			break;
-		musb_writew(epio, MUSB_TXCSR, MUSB_CSR0_FLUSHFIFO);
-		csr = musb_readw(epio, MUSB_TXCSR);
-		udelay(10);
-	} while (--retries);
-
-	WARN(!retries, "Could not flush host TX%d fifo: csr: %04x\n",
-			ep->epnum, csr);
-
-	/* and reset for the next transfer */
-	musb_writew(epio, MUSB_TXCSR, 0);
+void musb_NAK_timer_control (char bOn) {
+    del_timer (&NAK_timer);
+    
+    if (bOn) {
+        mod_timer(&NAK_timer, jiffies + 1);
+    }
 }
+
+
+/*************************** Forwards ***************************/
+static void musb_ep_program(struct musb *pThis, u8 bEnd,
+			struct urb *pUrb, unsigned int nOut,
+			u8 * pBuffer, u32 dwLength);
 
 /*
  * Start transmit. Caller is responsible for locking shared resources.
- * musb must be locked.
+ * pThis must be locked.
  */
 static inline void musb_h_tx_start(struct musb_hw_ep *ep)
 {
 	u16	txcsr;
 
 	/* NOTE: no locks here; caller should lock and select EP */
-	if (ep->epnum) {
-		txcsr = musb_readw(ep->regs, MUSB_TXCSR);
-		txcsr |= MUSB_TXCSR_TXPKTRDY | MUSB_TXCSR_H_WZC_BITS;
-		musb_writew(ep->regs, MUSB_TXCSR, txcsr);
+	if (ep->bLocalEnd) {
+		txcsr = musb_readw(ep->regs, MGC_O_HDRC_TXCSR);
+		txcsr |= MGC_M_TXCSR_TXPKTRDY | MGC_M_TXCSR_H_WZC_BITS;
+		musb_writew(ep->regs, MGC_O_HDRC_TXCSR, txcsr);
 	} else {
-		txcsr = MUSB_CSR0_H_SETUPPKT | MUSB_CSR0_TXPKTRDY;
-		musb_writew(ep->regs, MUSB_CSR0, txcsr);
+		txcsr = MGC_M_CSR0_H_SETUPPKT | MGC_M_CSR0_TXPKTRDY;
+		musb_writew(ep->regs, MGC_O_HDRC_CSR0, txcsr);
 	}
 
 }
 
-static inline void musb_h_tx_dma_start(struct musb_hw_ep *ep)
+static inline void cppi_host_txdma_start(struct musb_hw_ep *ep)
 {
 	u16	txcsr;
 
 	/* NOTE: no locks here; caller should lock and select EP */
-	txcsr = musb_readw(ep->regs, MUSB_TXCSR);
-	txcsr |= MUSB_TXCSR_DMAENAB | MUSB_TXCSR_H_WZC_BITS;
-	if (is_cppi_enabled())
-		txcsr |= MUSB_TXCSR_DMAMODE;
-	musb_writew(ep->regs, MUSB_TXCSR, txcsr);
-}
-
-static void musb_ep_set_qh(struct musb_hw_ep *ep, int is_in, struct musb_qh *qh)
-{
-	if (is_in != 0 || ep->is_shared_fifo)
-		ep->in_qh  = qh;
-	if (is_in == 0 || ep->is_shared_fifo)
-		ep->out_qh = qh;
-}
-
-static struct musb_qh *musb_ep_get_qh(struct musb_hw_ep *ep, int is_in)
-{
-	return is_in ? ep->in_qh : ep->out_qh;
+	txcsr = musb_readw(ep->regs, MGC_O_HDRC_TXCSR);
+	txcsr |= MGC_M_TXCSR_DMAENAB | MGC_M_TXCSR_H_WZC_BITS;
+	musb_writew(ep->regs, MGC_O_HDRC_TXCSR, txcsr);
 }
 
 /*
@@ -353,23 +211,15 @@ static struct musb_qh *musb_ep_get_qh(struct musb_hw_ep *ep, int is_in)
 static void
 musb_start_urb(struct musb *musb, int is_in, struct musb_qh *qh)
 {
-	u16			frame;
-	u32			len;
-	void __iomem		*mbase =  musb->mregs;
+	u16			wFrame;
+	u32			dwLength;
+	void			*pBuffer;
+	void __iomem		*pBase =  musb->pRegs;
 	struct urb		*urb = next_urb(qh);
-/* == AVM/WK 20101105 FIX: use uncached dma address, if possible == */
-#ifndef CONFIG_MUSB_PIO_ONLY
-	void		*buf = urb->transfer_dma ? (void *)UNCAC_ADDR(urb->transfer_dma) : urb->transfer_buffer;
-#else
-	void		*buf = urb->transfer_buffer;
-#endif
-	u32			offset = 0;
-	struct musb_hw_ep	*hw_ep = qh->hw_ep;
-#ifdef CONFIG_USB_MUSB_DEBUG
-	unsigned	pipe = urb->pipe;
-	u8			address = usb_pipedevice(pipe);
-#endif	
-	int			epnum = hw_ep->epnum;
+	struct musb_hw_ep	*pEnd = qh->hw_ep;
+	unsigned		nPipe = urb->pipe;
+	u8			bAddress = usb_pipedevice(nPipe);
+	int			bEnd = pEnd->bLocalEnd;
 
 	/* initialize software qh state */
 	qh->offset = 0;
@@ -380,36 +230,39 @@ musb_start_urb(struct musb *musb, int is_in, struct musb_qh *qh)
 	case USB_ENDPOINT_XFER_CONTROL:
 		/* control transfers always start with SETUP */
 		is_in = 0;
-		musb->ep0_stage = MUSB_EP0_START;
-		buf = urb->setup_packet;
-		len = 8;
+		pEnd->out_qh = qh;
+		musb->bEnd0Stage = MGC_END0_START;
+		pBuffer = urb->setup_packet;
+		dwLength = 8;
 		break;
 	case USB_ENDPOINT_XFER_ISOC:
 		qh->iso_idx = 0;
 		qh->frame = 0;
-		offset = urb->iso_frame_desc[0].offset;
-		len = urb->iso_frame_desc[0].length;
+		pBuffer = urb->transfer_buffer + urb->iso_frame_desc[0].offset;
+		dwLength = urb->iso_frame_desc[0].length;
 		break;
 	default:		/* bulk, interrupt */
-		/* actual_length may be nonzero on retry paths */
-		buf += urb->actual_length;
-		len = urb->transfer_buffer_length - urb->actual_length;
+		pBuffer = urb->transfer_buffer;
+		dwLength = urb->transfer_buffer_length;
 	}
 
 	DBG(4, "qh %p urb %p dev%d ep%d%s%s, hw_ep %d, %p/%d\n",
-			qh, urb, address, qh->epnum,
+			qh, urb, bAddress, qh->epnum,
 			is_in ? "in" : "out",
 			({char *s; switch (qh->type) {
 			case USB_ENDPOINT_XFER_CONTROL:	s = ""; break;
 			case USB_ENDPOINT_XFER_BULK:	s = "-bulk"; break;
 			case USB_ENDPOINT_XFER_ISOC:	s = "-iso"; break;
 			default:			s = "-intr"; break;
-			}; s; }),
-			epnum, buf + offset, len);
+			}; s;}),
+			bEnd, pBuffer, dwLength);
 
 	/* Configure endpoint */
-	musb_ep_set_qh(hw_ep, is_in, qh);
-	musb_ep_program(musb, epnum, urb, !is_in, buf, offset, len);
+	if (is_in || pEnd->bIsSharedFifo)
+		pEnd->in_qh = qh;
+	else
+		pEnd->out_qh = qh;
+	musb_ep_program(musb, bEnd, urb, !is_in, pBuffer, dwLength);
 
 	/* transmit may have more work: start it when it is time */
 	if (is_in)
@@ -420,12 +273,13 @@ musb_start_urb(struct musb *musb, int is_in, struct musb_qh *qh)
 	case USB_ENDPOINT_XFER_ISOC:
 	case USB_ENDPOINT_XFER_INT:
 		DBG(3, "check whether there's still time for periodic Tx\n");
-		frame = musb_readw(mbase, MUSB_FRAME);
+		qh->iso_idx = 0;
+		wFrame = musb_readw(pBase, MGC_O_HDRC_FRAME);
 		/* FIXME this doesn't implement that scheduling policy ...
 		 * or handle framecounter wrapping
 		 */
 		if ((urb->transfer_flags & URB_ISO_ASAP)
-				|| (frame >= urb->start_frame)) {
+				|| (wFrame >= urb->start_frame)) {
 			/* REVISIT the SOF irq handler shouldn't duplicate
 			 * this code; and we don't init urb->start_frame...
 			 */
@@ -434,30 +288,50 @@ musb_start_urb(struct musb *musb, int is_in, struct musb_qh *qh)
 		} else {
 			qh->frame = urb->start_frame;
 			/* enable SOF interrupt so we can count down */
-			DBG(1, "SOF for %d\n", epnum);
-#if 1 /* ifndef	CONFIG_ARCH_DAVINCI */
-			musb_writeb(mbase, MUSB_INTRUSBE, 0xff);
+DBG(1,"SOF for %d\n", bEnd);
+#if 1 // ifndef	CONFIG_ARCH_DAVINCI
+			musb_writeb(pBase, MGC_O_HDRC_INTRUSBE, 0xff);
 #endif
 		}
 		break;
 	default:
 start:
-		DBG(4, "Start TX%d %s\n", epnum,
-			hw_ep->tx_channel ? "dma" : "pio");
+		DBG(4, "Start TX%d %s\n", bEnd,
+			pEnd->tx_channel ? "dma" : "pio");
 
-		if (!hw_ep->tx_channel)
-			musb_h_tx_start(hw_ep);
-		else if (is_cppi_enabled() || tusb_dma_omap())
-			musb_h_tx_dma_start(hw_ep);
+		if (!pEnd->tx_channel)
+			musb_h_tx_start(pEnd);
+		else if (is_cppi_enabled())
+			cppi_host_txdma_start(pEnd);
 	}
 }
 
-/* Context: caller owns controller lock, IRQs are blocked */
-static void musb_giveback(struct musb *musb, struct urb *urb, int status)
-__releases(musb->lock)
-__acquires(musb->lock)
+/* caller owns controller lock, irqs are blocked */
+static void
+__musb_giveback(struct musb *musb, struct urb *urb, int status)
+__releases(musb->Lock)
+__acquires(musb->Lock)
 {
-	DBG(({ int level; switch (status) {
+	if ((urb->transfer_flags & URB_SHORT_NOT_OK)
+	    && (urb->actual_length < urb->transfer_buffer_length)
+	    && status == 0
+	    && usb_pipein(urb->pipe)) {
+		status = -EREMOTEIO;
+        DBG (3,"short read or error urb %p st %d", urb, urb->status);
+
+        /* JB/WK 20071213 fixes non reported short read errors */
+        /* WK 20080213 Bugfix: only on success, a real error wasn't propagated */
+        if (urb->status == 0)
+            urb->status = status;
+	}
+
+	spin_lock(&urb->lock);
+	urb->hcpriv = NULL;
+	if (urb->status == -EINPROGRESS)
+		urb->status = status;
+	spin_unlock(&urb->lock);
+
+	DBG(({ int level; switch (urb->status) {
 				case 0:
 					level = 4;
 					break;
@@ -472,68 +346,70 @@ __acquires(musb->lock)
 					level = 2;
 					break;
 				}; level; }),
-			"complete %p %pF (%d), dev%d ep%d%s, %d/%d\n",
-			urb, urb->complete, status,
+			"complete %p (%d), dev%d ep%d%s, %d/%d\n",
+			urb, urb->status,
 			usb_pipedevice(urb->pipe),
 			usb_pipeendpoint(urb->pipe),
 			usb_pipein(urb->pipe) ? "in" : "out",
 			urb->actual_length, urb->transfer_buffer_length
 			);
 
-	usb_hcd_unlink_urb_from_ep(musb_to_hcd(musb), urb);
-
-#ifdef CONFIG_AVM_POWER
-	urb->status = status;
-	defer_musb_hcd_giveback_urb (musb, urb);
-#else	
-	spin_unlock(&musb->lock);
-	usb_hcd_giveback_urb(musb_to_hcd(musb), urb, status);
-	spin_lock(&musb->lock);
-#endif    
+	spin_unlock(&musb->Lock);
+	usb_hcd_giveback_urb(musb_to_hcd(musb), urb);
+	spin_lock(&musb->Lock);
 }
 
-/* For bulk/interrupt endpoints only */
-static inline void musb_save_toggle(struct musb_qh *qh, int is_in,
-				    struct urb *urb)
+/* for bulk/interrupt endpoints only */
+static inline void musb_save_toggle(struct musb_hw_ep *ep, int is_in, struct urb *urb)
 {
-	void __iomem		*epio = qh->hw_ep->regs;
+	struct usb_device	*udev = urb->dev;
 	u16			csr;
+	void __iomem		*hw = ep->musb->pRegs;
+	struct musb_qh		*qh;
 
-	/*
-	 * FIXME: the current Mentor DMA code seems to have
+	/* FIXME:  the current Mentor DMA code seems to have
 	 * problems getting toggle correct.
 	 */
 
-	if (is_in)
-		csr = musb_readw(epio, MUSB_RXCSR) & MUSB_RXCSR_H_DATATOGGLE;
+	if (is_in || ep->bIsSharedFifo)
+		qh = ep->in_qh;
 	else
-		csr = musb_readw(epio, MUSB_TXCSR) & MUSB_TXCSR_H_DATATOGGLE;
+		qh = ep->out_qh;
 
-	usb_settoggle(urb->dev, qh->epnum, !is_in, csr ? 1 : 0);
+	if (!is_in) {
+		csr = MGC_ReadCsr16(hw, MGC_O_HDRC_TXCSR,
+				ep->bLocalEnd);
+		usb_settoggle(udev, qh->epnum, 1,
+			(csr & MGC_M_TXCSR_H_DATATOGGLE)
+				? 1 : 0);
+	} else {
+		csr = MGC_ReadCsr16(hw, MGC_O_HDRC_RXCSR,
+				ep->bLocalEnd);
+		usb_settoggle(udev, qh->epnum, 0,
+			(csr & MGC_M_RXCSR_H_DATATOGGLE)
+				? 1 : 0);
+	}
 }
 
-/*
- * Advance this hardware endpoint's queue, completing the specified URB and
- * advancing to either the next URB queued to that qh, or else invalidating
- * that qh and advancing to the next qh scheduled after the current one.
- *
- * Context: caller owns controller lock, IRQs are blocked
- */
-static void musb_advance_schedule(struct musb *musb, struct urb *urb,
-				  struct musb_hw_ep *hw_ep, int is_in)
+/* caller owns controller lock, irqs are blocked */
+static struct musb_qh *
+musb_giveback(struct musb_qh *qh, struct urb *urb, int status)
 {
-	struct musb_qh		*qh = musb_ep_get_qh(hw_ep, is_in);
+	int			is_in;
 	struct musb_hw_ep	*ep = qh->hw_ep;
+	struct musb		*musb = ep->musb;
 	int			ready = qh->is_ready;
-	int			status;
 
-	status = (urb->status == -EINPROGRESS) ? 0 : urb->status;
+	if (ep->bIsSharedFifo)
+		is_in = 1;
+	else
+		is_in = usb_pipein(urb->pipe);
 
 	/* save toggle eagerly, for paranoia */
 	switch (qh->type) {
 	case USB_ENDPOINT_XFER_BULK:
 	case USB_ENDPOINT_XFER_INT:
-		musb_save_toggle(qh, is_in, urb);
+		musb_save_toggle(ep, is_in, urb);
 		break;
 	case USB_ENDPOINT_XFER_ISOC:
 		if (status == 0 && urb->error_count)
@@ -541,8 +417,64 @@ static void musb_advance_schedule(struct musb *musb, struct urb *urb,
 		break;
 	}
 
+#if MUSB_DEBUG >= 3
+    /* JB usefull for debugging the dma-lost-packets issue */
+#if MUSB_DEBUG >= 4
+    if (urb) {
+#else
+    /* WK show only error in level 3 */
+    if (urb && urb->status) {
+#endif
+	  char* buf;
+	  if (urb->actual_length >= 6) {
+	    buf = (char*)(urb->transfer_buffer 
+			  ? urb->transfer_buffer : phys_to_virt(urb->transfer_dma));
+	    DBG(1, "urb %p: 0x%x, %d/%d: %p: %02x %02x %02x %02x %02x %02x ... %02x %02x %02x %02x %02x %02x, status %d (%d)\n", 
+		urb, /* buf */
+		urb->transfer_flags,
+		urb->actual_length, 
+		urb->transfer_buffer_length, 
+ 		buf,
+		buf[0] & 0xff,
+		buf[1] & 0xff,
+		buf[2] & 0xff,
+		buf[3] & 0xff,
+		buf[4] & 0xff,
+		buf[5] & 0xff,
+		buf[urb->actual_length-6] & 0xff,
+		buf[urb->actual_length-5] & 0xff,
+		buf[urb->actual_length-4] & 0xff,
+		buf[urb->actual_length-3] & 0xff,
+		buf[urb->actual_length-2] & 0xff,
+		buf[urb->actual_length-1] & 0xff,
+		urb->status,
+		status);
+	  } else 
+	    DBG(1, "urb %p: 0x%x, %d/%d, status %d\n", 
+		urb, 
+		urb->transfer_flags,
+		urb->actual_length, 
+		urb->transfer_buffer_length, 
+		urb->status);
+
+	}
+#endif 
+
+    if ((urb->status == -EINPROGRESS) && (qh->type == USB_ENDPOINT_XFER_BULK) ){
+        struct list_head    *head;
+        
+        ep->rx_reinit = 1;
+        
+        /* WK hinten einfügen*/
+        head = qh->ring.prev;
+        list_del(&qh->ring);
+        list_add_tail(&qh->ring, head);
+        qh = first_qh(head);
+        return qh;
+    }
+    
 	qh->is_ready = 0;
-	musb_giveback(musb, urb, status);
+	__musb_giveback(musb, urb, status);
 	qh->is_ready = ready;
 
 	/* reclaim resources (and bandwidth) ASAP; deschedule it, and
@@ -556,24 +488,14 @@ static void musb_advance_schedule(struct musb *musb, struct urb *urb,
 		else
 			ep->tx_reinit = 1;
 
-		/* Clobber old pointers to this qh */
-		musb_ep_set_qh(ep, is_in, NULL);
+		/* clobber old pointers to this qh */
+		if (is_in || ep->bIsSharedFifo)
+			ep->in_qh = NULL;
+		else
+			ep->out_qh = NULL;
 		qh->hep->hcpriv = NULL;
 
 		switch (qh->type) {
-
-		case USB_ENDPOINT_XFER_CONTROL:
-		case USB_ENDPOINT_XFER_BULK:
-			/* fifo policy for these lists, except that NAKing
-			 * should rotate a qh to the end (for fairness).
-			 */
-			if (qh->mux == 1) {
-				head = qh->ring.prev;
-				list_del(&qh->ring);
-				kfree(qh);
-				qh = first_qh(head);
-				break;
-			}
 
 		case USB_ENDPOINT_XFER_ISOC:
 		case USB_ENDPOINT_XFER_INT:
@@ -581,137 +503,177 @@ static void musb_advance_schedule(struct musb *musb, struct urb *urb,
 			 * de-allocated if it's tracked and allocated;
 			 * and where we'd update the schedule tree...
 			 */
+			musb->periodic[ep->bLocalEnd] = NULL;
 			kfree(qh);
 			qh = NULL;
 			break;
+
+		case USB_ENDPOINT_XFER_CONTROL:
+		case USB_ENDPOINT_XFER_BULK:
+			/* fifo policy for these lists, except that NAKing
+			 * should rotate a qh to the end (for fairness).
+			 */
+			head = qh->ring.prev;
+			list_del(&qh->ring);
+			kfree(qh);
+			qh = first_qh(head);
+			break;
 		}
 	}
+	return qh;
+}
 
-	if (qh != NULL && qh->is_ready) {
-		DBG(4, "... next ep%d %cX urb %p\n",
-		    hw_ep->epnum, is_in ? 'R' : 'T', next_urb(qh));
-		musb_start_urb(musb, is_in, qh);
+/*
+ * Advance this hardware endpoint's queue, completing the specified urb and
+ * advancing to either the next urb queued to that qh, or else invalidating
+ * that qh and advancing to the next qh scheduled after the current one.
+ *
+ * Context: caller owns controller lock, irqs are blocked
+ */
+static void
+musb_advance_schedule(struct musb *pThis, struct urb *urb,
+		struct musb_hw_ep *pEnd, int is_in)
+{
+	struct musb_qh	*qh;
+
+	if (is_in || pEnd->bIsSharedFifo)
+		qh = pEnd->in_qh;
+	else
+		qh = pEnd->out_qh;
+	qh = musb_giveback(qh, urb, 0);
+
+	while (qh) {
+		if (list_empty(&qh->hep->urb_list)) {
+			struct list_head *head;
+			head = qh->ring.prev;
+			list_del(&qh->ring);
+			/* FIX: WK 20081001 */
+			qh->hep->hcpriv = NULL;
+			kfree(qh);
+			qh = first_qh(head);
+		} else {
+			if (qh->is_ready) {
+				DBG(4, "... next ep%d %cX urb %p\n",
+					pEnd->bLocalEnd, is_in ? 'R' : 'T',
+					next_urb(qh));
+				musb_start_urb(pThis, is_in, qh);
+			}
+			break;
+		}
 	}
 }
 
-static u16 musb_h_flush_rxfifo(struct musb_hw_ep *hw_ep, u16 csr)
+static inline u16 musb_h_flush_rxfifo(struct musb_hw_ep *hw_ep, u16 csr)
 {
 	/* we don't want fifo to fill itself again;
 	 * ignore dma (various models),
 	 * leave toggle alone (may not have been saved yet)
 	 */
-	csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_RXPKTRDY;
-	csr &= ~(MUSB_RXCSR_H_REQPKT
-		| MUSB_RXCSR_H_AUTOREQ
-		| MUSB_RXCSR_AUTOCLEAR);
+	csr |= MGC_M_RXCSR_FLUSHFIFO | MGC_M_RXCSR_RXPKTRDY;
+	csr &= ~( MGC_M_RXCSR_H_REQPKT
+		| MGC_M_RXCSR_H_AUTOREQ
+		| MGC_M_RXCSR_AUTOCLEAR
+		);
 
 	/* write 2x to allow double buffering */
-	musb_writew(hw_ep->regs, MUSB_RXCSR, csr);
-	musb_writew(hw_ep->regs, MUSB_RXCSR, csr);
+	musb_writew(hw_ep->regs, MGC_O_HDRC_RXCSR, csr);
+	musb_writew(hw_ep->regs, MGC_O_HDRC_RXCSR, csr);
 
 	/* flush writebuffer */
-	return musb_readw(hw_ep->regs, MUSB_RXCSR);
+	return musb_readw(hw_ep->regs, MGC_O_HDRC_RXCSR);
 }
 
 /*
  * PIO RX for a packet (or part of it).
  */
-static bool
-musb_host_packet_rx(struct musb *musb, struct urb *urb, u8 epnum, u8 iso_err)
+static u8 musb_host_packet_rx(struct musb *pThis, struct urb *pUrb,
+		u8 bEnd, u8 bIsochError)
 {
-	u16			rx_count;
-	u8			*buf;
-	u16			csr;
-	bool			done = false;
+	u16 wRxCount;
+	u8 *pBuffer;
+	u16 wCsr;
+	u8 bDone = FALSE;
 	u32			length;
 	int			do_flush = 0;
-	struct musb_hw_ep	*hw_ep = musb->endpoints + epnum;
-	void __iomem		*epio = hw_ep->regs;
-	struct musb_qh		*qh = hw_ep->in_qh;
-	int			pipe = urb->pipe;
-/* == AVM/WK 20101105 FIX: use uncached dma address for reads, if possible == */
-#ifndef CONFIG_MUSB_PIO_ONLY
-	void		*buffer = urb->transfer_dma ? (void *)UNCAC_ADDR(urb->transfer_dma) : urb->transfer_buffer;
-#else
-	void		*buffer = urb->transfer_buffer;
-#endif
+	void __iomem		*pBase = pThis->pRegs;
+	struct musb_hw_ep	*pEnd = pThis->aLocalEnd + bEnd;
+	struct musb_qh		*qh = pEnd->in_qh;
+	int			nPipe = pUrb->pipe;
+	void			*buffer = pUrb->transfer_buffer;
 
-	/* musb_ep_select(mbase, epnum); */
-	rx_count = musb_readw(epio, MUSB_RXCOUNT);
-	DBG(3, "RX%d count %d, buffer %p dma %p len %d/%d\n", epnum, rx_count,
-			urb->transfer_buffer, (void*)urb->transfer_dma, qh->offset,
-			urb->transfer_buffer_length);
+	// MGC_SelectEnd(pBase, bEnd);
+	wRxCount = MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCOUNT, bEnd);
 
 	/* unload FIFO */
-	if (usb_pipeisoc(pipe)) {
+	if (usb_pipeisoc(nPipe)) {
 		int					status = 0;
 		struct usb_iso_packet_descriptor	*d;
 
-		if (iso_err) {
+		if (bIsochError) {
 			status = -EILSEQ;
-			urb->error_count++;
+			pUrb->error_count++;
 		}
 
-		d = urb->iso_frame_desc + qh->iso_idx;
-		buf = buffer + d->offset;
+		d = pUrb->iso_frame_desc + qh->iso_idx;
+		pBuffer = buffer + d->offset;
 		length = d->length;
-		if (rx_count > length) {
+		if (wRxCount > length) {
 			if (status == 0) {
 				status = -EOVERFLOW;
-				urb->error_count++;
+				pUrb->error_count++;
 			}
-			DBG(2, "** OVERFLOW %d into %d\n", rx_count, length);
+			DBG(2, "** OVERFLOW %d into %d\n", wRxCount, length);
 			do_flush = 1;
 		} else
-			length = rx_count;
-		urb->actual_length += length;
+			length = wRxCount;
+		pUrb->actual_length += length;
 		d->actual_length = length;
 
 		d->status = status;
 
 		/* see if we are done */
-		done = (++qh->iso_idx >= urb->number_of_packets);
+		bDone = (++qh->iso_idx >= pUrb->number_of_packets);
 	} else {
 		/* non-isoch */
-		buf = buffer + qh->offset;
-		length = urb->transfer_buffer_length - qh->offset;
-		if (rx_count > length) {
-			if (urb->status == -EINPROGRESS)
-				urb->status = -EOVERFLOW;
-			DBG(2, "** OVERFLOW %d into %d\n", rx_count, length);
+		pBuffer = buffer + qh->offset;
+		length = pUrb->transfer_buffer_length - qh->offset;
+		if (wRxCount > length) {
+			if (pUrb->status == -EINPROGRESS)
+				pUrb->status = -EOVERFLOW;
+			DBG(2, "** OVERFLOW %d into %d\n", wRxCount, length);
 			do_flush = 1;
 		} else
-			length = rx_count;
-		urb->actual_length += length;
+			length = wRxCount;
+		pUrb->actual_length += length;
 		qh->offset += length;
 
 		/* see if we are done */
-		done = (urb->actual_length == urb->transfer_buffer_length)
-			|| (rx_count < qh->maxpacket)
-			|| (urb->status != -EINPROGRESS);
-		if (done
-				&& (urb->status == -EINPROGRESS)
-				&& (urb->transfer_flags & URB_SHORT_NOT_OK)
-				&& (urb->actual_length
-					< urb->transfer_buffer_length))
-			urb->status = -EREMOTEIO;
+		bDone = (pUrb->actual_length == pUrb->transfer_buffer_length)
+			|| (wRxCount < qh->maxpacket)
+			|| (pUrb->status != -EINPROGRESS);
+		if (bDone
+				&& (pUrb->status == -EINPROGRESS)
+				&& (pUrb->transfer_flags & URB_SHORT_NOT_OK)
+				&& (pUrb->actual_length
+					< pUrb->transfer_buffer_length))
+			pUrb->status = -EREMOTEIO;
 	}
 
-	musb_read_fifo(hw_ep, length, buf);
+	musb_read_fifo(pEnd, length, pBuffer);
 
-	csr = musb_readw(epio, MUSB_RXCSR);
-	csr |= MUSB_RXCSR_H_WZC_BITS;
+	wCsr = MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd);
+	wCsr |= MGC_M_RXCSR_H_WZC_BITS;
 	if (unlikely(do_flush))
-		musb_h_flush_rxfifo(hw_ep, csr);
+		musb_h_flush_rxfifo(pEnd, wCsr);
 	else {
 		/* REVISIT this assumes AUTOCLEAR is never set */
-		csr &= ~(MUSB_RXCSR_RXPKTRDY | MUSB_RXCSR_H_REQPKT);
-		if (!done)
-			csr |= MUSB_RXCSR_H_REQPKT;
-		musb_writew(epio, MUSB_RXCSR, csr);
+		wCsr &= ~(MGC_M_RXCSR_RXPKTRDY | MGC_M_RXCSR_H_REQPKT);
+		if (!bDone)
+			wCsr |= MGC_M_RXCSR_H_REQPKT;
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd, wCsr);
 	}
 
-	return done;
+	return bDone;
 }
 
 /* we don't always need to reinit a given side of an endpoint...
@@ -733,738 +695,705 @@ musb_rx_reinit(struct musb *musb, struct musb_qh *qh, struct musb_hw_ep *ep)
 	 */
 
 	/* if programmed for Tx, put it in RX mode */
-	if (ep->is_shared_fifo) {
-		csr = musb_readw(ep->regs, MUSB_TXCSR);
-		if (csr & MUSB_TXCSR_MODE) {
-			musb_h_tx_flush_fifo(ep);
-			csr = musb_readw(ep->regs, MUSB_TXCSR);
-			musb_writew(ep->regs, MUSB_TXCSR,
-				    csr | MUSB_TXCSR_FRCDATATOG);
+	if (ep->bIsSharedFifo) {
+		csr = musb_readw(ep->regs, MGC_O_HDRC_TXCSR);
+		if (csr & MGC_M_TXCSR_MODE) {
+			if (csr & MGC_M_TXCSR_FIFONOTEMPTY) {
+				/* this shouldn't happen; irq?? */
+				ERR("shared fifo not empty?\n");
+				musb_writew(ep->regs, MGC_O_HDRC_TXCSR,
+						MGC_M_TXCSR_FLUSHFIFO);
+				musb_writew(ep->regs, MGC_O_HDRC_TXCSR,
+						MGC_M_TXCSR_FRCDATATOG);
+			}
 		}
-
-		/*
-		 * Clear the MODE bit (and everything else) to enable Rx.
-		 * NOTE: we mustn't clear the DMAMODE bit before DMAENAB.
-		 */
-		if (csr & MUSB_TXCSR_DMAMODE)
-			musb_writew(ep->regs, MUSB_TXCSR, MUSB_TXCSR_DMAMODE);
-		musb_writew(ep->regs, MUSB_TXCSR, 0);
+		/* clear mode (and everything else) to enable Rx */
+		musb_writew(ep->regs, MGC_O_HDRC_TXCSR, 0);
 
 	/* scrub all previous state, clearing toggle */
-	}
-	/* == 20110510 AVM/WK Toggle Error Fix : do 'else' path anyway == */
-	// else
-	{
-		csr = musb_readw(ep->regs, MUSB_RXCSR);
-		if (csr & MUSB_RXCSR_RXPKTRDY)
-			WARNING("rx%d, packet/%d ready?\n", ep->epnum,
-				musb_readw(ep->regs, MUSB_RXCOUNT));
+	} else {
+		csr = musb_readw(ep->regs, MGC_O_HDRC_RXCSR);
 
-		musb_h_flush_rxfifo(ep, MUSB_RXCSR_CLRDATATOG);
+		/* JB more msgs */
+		if (csr & (MGC_M_RXCSR_H_REQPKT | MGC_M_RXCSR_DMAENAB))
+            WARN("rx%d, count/%d REQPKT|DMA, csr %04x\n", ep->bLocalEnd,
+				musb_readw(ep->regs, MGC_O_HDRC_RXCOUNT), csr);
+		/* /JB */
+
+		if (csr & MGC_M_RXCSR_RXPKTRDY)
+			WARN("rx%d, packet/%d ready? csr %08x\n", ep->bLocalEnd,
+				musb_readw(ep->regs, MGC_O_HDRC_RXCOUNT), csr);
+
+		musb_h_flush_rxfifo(ep, MGC_M_RXCSR_CLRDATATOG);
 	}
 
 	/* target addr and (for multipoint) hub addr/port */
-	if (musb->is_multipoint) {
-		musb_write_rxfunaddr(ep->target_regs, qh->addr_reg);
-		musb_write_rxhubaddr(ep->target_regs, qh->h_addr_reg);
-		musb_write_rxhubport(ep->target_regs, qh->h_port_reg);
-
+	if (musb->bIsMultipoint) {
+		musb_writeb(ep->target_regs, MGC_O_HDRC_RXFUNCADDR,
+			qh->addr_reg);
+		musb_writeb(ep->target_regs, MGC_O_HDRC_RXHUBADDR,
+			qh->h_addr_reg);
+		musb_writeb(ep->target_regs, MGC_O_HDRC_RXHUBPORT,
+			qh->h_port_reg);
 	} else
-		musb_writeb(musb->mregs, MUSB_FADDR, qh->addr_reg);
+		musb_writeb(musb->pRegs, MGC_O_HDRC_FADDR, qh->addr_reg);
 
 	/* protocol/endpoint, interval/NAKlimit, i/o size */
-	musb_writeb(ep->regs, MUSB_RXTYPE, qh->type_reg);
-	musb_writeb(ep->regs, MUSB_RXINTERVAL, qh->intv_reg);
+	musb_writeb(ep->regs, MGC_O_HDRC_RXTYPE, qh->type_reg);
+	musb_writeb(ep->regs, MGC_O_HDRC_RXINTERVAL, qh->intv_reg);
 	/* NOTE: bulk combining rewrites high bits of maxpacket */
-	musb_writew(ep->regs, MUSB_RXMAXP,
-			qh->maxpacket | ((qh->hb_mult - 1) << 11));
+	musb_writew(ep->regs, MGC_O_HDRC_RXMAXP, qh->maxpacket);
 
 	ep->rx_reinit = 0;
+    ep->h_error_count = 0;
 }
 
-static bool musb_tx_dma_program(struct dma_controller *dma,
-		struct musb_hw_ep *hw_ep, struct musb_qh *qh,
-		struct urb *urb, u32 offset, u32 length)
-{
-	struct dma_channel	*channel = hw_ep->tx_channel;
-	void __iomem		*epio = hw_ep->regs;
-	u16			pkt_size = qh->maxpacket;
-	u16			csr;
-	u8			mode;
-
-#ifdef	CONFIG_USB_INVENTRA_DMA
-	if (length > channel->max_len)
-		length = channel->max_len;
-
-	csr = musb_readw(epio, MUSB_TXCSR);
-	if (length > pkt_size) {
-		mode = 1;
-		csr |= MUSB_TXCSR_DMAMODE | MUSB_TXCSR_DMAENAB;
-		/* autoset shouldn't be set in high bandwidth */
-		if (qh->hb_mult == 1)
-			csr |= MUSB_TXCSR_AUTOSET;
-	} else {
-		mode = 0;
-		csr &= ~(MUSB_TXCSR_AUTOSET | MUSB_TXCSR_DMAMODE);
-		csr |= MUSB_TXCSR_DMAENAB; /* against programmer's guide */
-	}
-	channel->desired_mode = mode;
-	musb_writew(epio, MUSB_TXCSR, csr);
-#else
-	if (!is_cppi_enabled() && !tusb_dma_omap())
-		return false;
-
-	channel->actual_len = 0;
-
-	/*
-	 * TX uses "RNDIS" mode automatically but needs help
-	 * to identify the zero-length-final-packet case.
-	 */
-	mode = (urb->transfer_flags & URB_ZERO_PACKET) ? 1 : 0;
-#endif
-
-	qh->segsize = length;
-
-	if (!dma->channel_program(channel, pkt_size, mode,
-			urb->transfer_dma + offset, length)) {
-		dma->channel_release(channel);
-		hw_ep->tx_channel = NULL;
-
-		csr = musb_readw(epio, MUSB_TXCSR);
-		csr &= ~(MUSB_TXCSR_AUTOSET | MUSB_TXCSR_DMAENAB);
-		musb_writew(epio, MUSB_TXCSR, csr | MUSB_TXCSR_H_WZC_BITS);
-		return false;
-	}
-	return true;
-}
 
 /*
  * Program an HDRC endpoint as per the given URB
  * Context: irqs blocked, controller lock held
  */
-static void musb_ep_program(struct musb *musb, u8 epnum,
-			struct urb *urb, int is_out,
-			u8 *buf, u32 offset, u32 len)
+static void musb_ep_program(struct musb *pThis, u8 bEnd,
+			struct urb *pUrb, unsigned int is_out,
+			u8 * pBuffer, u32 dwLength)
 {
-	struct dma_controller	*dma_controller;
-	struct dma_channel	*dma_channel;
-	u8			dma_ok;
-	void __iomem		*mbase = musb->mregs;
-	struct musb_hw_ep	*hw_ep = musb->endpoints + epnum;
-	void __iomem		*epio = hw_ep->regs;
-	struct musb_qh		*qh = musb_ep_get_qh(hw_ep, !is_out);
-	u16			packet_sz = qh->maxpacket;
+	struct dma_controller	*pDmaController;
+	struct dma_channel	*pDmaChannel;
+	u8			bDmaOk;
+	void __iomem		*pBase = pThis->pRegs;
+	struct musb_hw_ep	*pEnd = pThis->aLocalEnd + bEnd;
+	struct musb_qh		*qh;
+	u16			wPacketSize;
 
-	DBG(3, "%s hw%d urb %p spd%d dev%d ep%d%s "
+	if (!is_out || pEnd->bIsSharedFifo)
+		qh = pEnd->in_qh;
+	else
+		qh = pEnd->out_qh;
+
+	wPacketSize = qh->maxpacket;
+
+	DBG(4, "%s hw%d urb %p spd%d dev%d ep%d%s "
 				"h_addr%02x h_port%02x bytes %d\n",
 			is_out ? "-->" : "<--",
-			epnum, urb, urb->dev->speed,
+			bEnd, pUrb, pUrb->dev->speed,
 			qh->addr_reg, qh->epnum, is_out ? "out" : "in",
 			qh->h_addr_reg, qh->h_port_reg,
-			len);
+			dwLength);
 
-	musb_ep_select(mbase, epnum);
+	MGC_SelectEnd(pBase, bEnd);
 
 	/* candidate for DMA? */
-	dma_controller = musb->dma_controller;
-	if (is_dma_capable() && epnum && dma_controller) {
-		dma_channel = is_out ? hw_ep->tx_channel : hw_ep->rx_channel;
-		if (!dma_channel) {
-			dma_channel = dma_controller->channel_alloc(
-					dma_controller, hw_ep, is_out);
+	pDmaController = pThis->pDmaController;
+	if (is_dma_capable() && bEnd && pDmaController) {
+		pDmaChannel = is_out ? pEnd->tx_channel : pEnd->rx_channel;
+		if (!pDmaChannel) {
+			pDmaChannel = pDmaController->channel_alloc(
+					pDmaController, pEnd, is_out);
 			if (is_out)
-				hw_ep->tx_channel = dma_channel;
+				pEnd->tx_channel = pDmaChannel;
 			else
-				hw_ep->rx_channel = dma_channel;
+				pEnd->rx_channel = pDmaChannel;
 		}
 	} else
-		dma_channel = NULL;
+		pDmaChannel = NULL;
 
 	/* make sure we clear DMAEnab, autoSet bits from previous run */
 
 	/* OUT/transmit/EP0 or IN/receive? */
 	if (is_out) {
-		u16	csr;
-		u16	int_txe;
-		u16	load_count;
+		u16	wCsr;
+		u16	wIntrTxE;
+		u16	wLoadCount;
 
-		csr = musb_readw(epio, MUSB_TXCSR);
+		wCsr = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd);
 
 		/* disable interrupt in case we flush */
-		int_txe = musb_readw(mbase, MUSB_INTRTXE);
-		musb_writew(mbase, MUSB_INTRTXE, int_txe & ~(1 << epnum));
+		wIntrTxE = musb_readw(pBase, MGC_O_HDRC_INTRTXE);
+		musb_writew(pBase, MGC_O_HDRC_INTRTXE, wIntrTxE & ~(1 << bEnd));
 
 		/* general endpoint setup */
-		if (epnum) {
+		if (bEnd) {
+			u16	csr = wCsr;
+
+			/* ASSERT:  TXCSR_DMAENAB was already cleared */
+
 			/* flush all old state, set default */
-			musb_h_tx_flush_fifo(hw_ep);
-
-			/*
-			 * We must not clear the DMAMODE bit before or in
-			 * the same cycle with the DMAENAB bit, so we clear
-			 * the latter first...
-			 */
-			csr &= ~(MUSB_TXCSR_H_NAKTIMEOUT
-					| MUSB_TXCSR_AUTOSET
-					| MUSB_TXCSR_DMAENAB
-					| MUSB_TXCSR_FRCDATATOG
-					| MUSB_TXCSR_H_RXSTALL
-					| MUSB_TXCSR_H_ERROR
-					| MUSB_TXCSR_TXPKTRDY
+			if (csr & MGC_M_TXCSR_FIFONOTEMPTY)
+				csr |= MGC_M_TXCSR_FLUSHFIFO;
+			csr &= ~(MGC_M_TXCSR_H_NAKTIMEOUT
+					| MGC_M_TXCSR_DMAMODE
+					| MGC_M_TXCSR_FRCDATATOG
+					| MGC_M_TXCSR_H_RXSTALL
+					| MGC_M_TXCSR_H_ERROR
+					| MGC_M_TXCSR_FIFONOTEMPTY
+					| MGC_M_TXCSR_TXPKTRDY
 					);
-			csr |= MUSB_TXCSR_MODE;
+			csr |= MGC_M_TXCSR_MODE;
 
-			if (usb_gettoggle(urb->dev, qh->epnum, 1))
-				csr |= MUSB_TXCSR_H_WR_DATATOGGLE
-					| MUSB_TXCSR_H_DATATOGGLE;
+			if (usb_gettoggle(pUrb->dev,
+					qh->epnum, 1))
+				csr |= MGC_M_TXCSR_H_WR_DATATOGGLE
+					| MGC_M_TXCSR_H_DATATOGGLE;
 			else
-				csr |= MUSB_TXCSR_CLRDATATOG;
+				csr |= MGC_M_TXCSR_CLRDATATOG;
 
-			musb_writew(epio, MUSB_TXCSR, csr);
+			/* twice in case of double packet buffering */
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd,
+					csr);
 			/* REVISIT may need to clear FLUSHFIFO ... */
-			csr &= ~MUSB_TXCSR_DMAMODE;
-			musb_writew(epio, MUSB_TXCSR, csr);
-			csr = musb_readw(epio, MUSB_TXCSR);
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd,
+					csr);
+			wCsr = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR,
+					bEnd);
 		} else {
 			/* endpoint 0: just flush */
-			musb_h_ep0_flush_fifo(hw_ep);
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, bEnd,
+				wCsr | MGC_M_CSR0_FLUSHFIFO);
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, bEnd,
+				wCsr | MGC_M_CSR0_FLUSHFIFO);
 		}
 
 		/* target addr and (for multipoint) hub addr/port */
-		if (musb->is_multipoint) {
-			musb_write_txfunaddr(mbase, epnum, qh->addr_reg);
-			musb_write_txhubaddr(mbase, epnum, qh->h_addr_reg);
-			musb_write_txhubport(mbase, epnum, qh->h_port_reg);
-/* FIXME if !epnum, do the same for RX ... */
+		if (pThis->bIsMultipoint) {
+			musb_writeb(pBase,
+				MGC_BUSCTL_OFFSET(bEnd, MGC_O_HDRC_TXFUNCADDR),
+				qh->addr_reg);
+			musb_writeb(pBase,
+				MGC_BUSCTL_OFFSET(bEnd, MGC_O_HDRC_TXHUBADDR),
+				qh->h_addr_reg);
+			musb_writeb(pBase,
+				MGC_BUSCTL_OFFSET(bEnd, MGC_O_HDRC_TXHUBPORT),
+				qh->h_port_reg);
+/* FIXME if !bEnd, do the same for RX ... */
 		} else
-			musb_writeb(mbase, MUSB_FADDR, qh->addr_reg);
+			musb_writeb(pBase, MGC_O_HDRC_FADDR, qh->addr_reg);
 
 		/* protocol/endpoint/interval/NAKlimit */
-		if (epnum) {
-			musb_writeb(epio, MUSB_TXTYPE, qh->type_reg);
-			if (can_bulk_split(musb, qh->type))
-				musb_writew(epio, MUSB_TXMAXP,
-					packet_sz
-					| ((hw_ep->max_packet_sz_tx /
-						packet_sz) - 1) << 11);
+		if (bEnd) {
+			MGC_WriteCsr8(pBase, MGC_O_HDRC_TXTYPE, bEnd,
+						qh->type_reg);
+			if (can_bulk_split(pThis, qh->type))
+				MGC_WriteCsr16(pBase, MGC_O_HDRC_TXMAXP, bEnd,
+					wPacketSize
+					| ((pEnd->wMaxPacketSizeTx /
+						wPacketSize) - 1) << 11);
 			else
-				musb_writew(epio, MUSB_TXMAXP,
-					packet_sz);
-			musb_writeb(epio, MUSB_TXINTERVAL, qh->intv_reg);
+				MGC_WriteCsr16(pBase, MGC_O_HDRC_TXMAXP, bEnd,
+					wPacketSize);
+			MGC_WriteCsr8(pBase, MGC_O_HDRC_TXINTERVAL, bEnd,
+				qh->intv_reg);
 		} else {
-			musb_writeb(epio, MUSB_NAKLIMIT0, qh->intv_reg);
-			if (musb->is_multipoint)
-				musb_writeb(epio, MUSB_TYPE0,
+			MGC_WriteCsr8(pBase, MGC_O_HDRC_NAKLIMIT0, 0,
+				qh->intv_reg);
+			if (pThis->bIsMultipoint)
+				MGC_WriteCsr8(pBase, MGC_O_HDRC_TYPE0, 0,
 						qh->type_reg);
 		}
 
-		if (can_bulk_split(musb, qh->type))
-			load_count = min((u32) hw_ep->max_packet_sz_tx,
-						len);
+		if (can_bulk_split(pThis, qh->type))
+			wLoadCount = min((u32) pEnd->wMaxPacketSizeTx,
+						dwLength);
 		else
-			load_count = min((u32) packet_sz, len);
+			wLoadCount = min((u32) wPacketSize, dwLength);
 
-		if (dma_channel && musb_tx_dma_program(dma_controller,
-					hw_ep, qh, urb, offset, len))
-			load_count = 0;
+		/* candidate for DMA */
+		if (is_cppi_enabled() && pDmaChannel) {
 
-		if (load_count) {
+			/* program endpoint CSRs first, then setup DMA.
+			 * assume CPPI setup succeeds.
+			 * defer enabling dma.
+			 */
+			wCsr = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd);
+			wCsr &= ~(MGC_M_TXCSR_AUTOSET
+					| MGC_M_TXCSR_DMAMODE
+					| MGC_M_TXCSR_DMAENAB);
+			wCsr |= MGC_M_TXCSR_MODE;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd,
+				wCsr | MGC_M_TXCSR_MODE);
+
+			pDmaChannel->dwActualLength = 0L;
+			qh->segsize = dwLength;
+
+			/* TX uses "rndis" mode automatically, but needs help
+			 * to identify the zero-length-final-packet case.
+			 */
+			bDmaOk = pDmaController->channel_program(
+					pDmaChannel, wPacketSize,
+					(pUrb->transfer_flags
+							& URB_ZERO_PACKET)
+						== URB_ZERO_PACKET,
+					pUrb->transfer_dma,
+					qh->segsize);
+			if (bDmaOk) {
+				wLoadCount = 0;
+			} else {
+				pDmaController->channel_release(pDmaChannel);
+				pDmaChannel = pEnd->tx_channel = NULL;
+
+				/* REVISIT there's an error path here that
+				 * needs handling:  can't do dma, but
+				 * there's no pio buffer address...
+				 */
+			}
+		}
+
+		if (wLoadCount) {
+			/* ASSERT:  TXCSR_DMAENAB was already cleared */
+
 			/* PIO to load FIFO */
-			qh->segsize = load_count;
-			musb_write_fifo(hw_ep, load_count, buf);
+			qh->segsize = wLoadCount;
+			musb_write_fifo(pEnd, wLoadCount, pBuffer);
+			wCsr = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd);
+			wCsr &= ~(MGC_M_TXCSR_DMAENAB
+				| MGC_M_TXCSR_DMAMODE
+				| MGC_M_TXCSR_AUTOSET);
+			/* write CSR */
+			wCsr |= MGC_M_TXCSR_MODE;
+
+			if (bEnd)
+				MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR,
+						bEnd, wCsr);
+
 		}
 
 		/* re-enable interrupt */
-		musb_writew(mbase, MUSB_INTRTXE, int_txe);
+		musb_writew(pBase, MGC_O_HDRC_INTRTXE, wIntrTxE);
 
 	/* IN/receive */
 	} else {
 		u16	csr;
 
-		if (hw_ep->rx_reinit) {
-			musb_rx_reinit(musb, qh, hw_ep);
+		if (pEnd->rx_reinit) {
+			musb_rx_reinit(pThis, qh, pEnd);
 
 			/* init new state: toggle and NYET, maybe DMA later */
-			if (usb_gettoggle(urb->dev, qh->epnum, 0))
-				csr = MUSB_RXCSR_H_WR_DATATOGGLE
-					| MUSB_RXCSR_H_DATATOGGLE;
+			if (usb_gettoggle(pUrb->dev, qh->epnum, 0))
+				csr = MGC_M_RXCSR_H_WR_DATATOGGLE
+					| MGC_M_RXCSR_H_DATATOGGLE;
 			else
 				csr = 0;
 			if (qh->type == USB_ENDPOINT_XFER_INT)
-				csr |= MUSB_RXCSR_DISNYET;
+				csr |= MGC_M_RXCSR_DISNYET;
 
 		} else {
-			csr = musb_readw(hw_ep->regs, MUSB_RXCSR);
+            pEnd->h_error_count = 0;
+			csr = musb_readw(pEnd->regs, MGC_O_HDRC_RXCSR);
 
-			if (csr & (MUSB_RXCSR_RXPKTRDY
-					| MUSB_RXCSR_DMAENAB
-					| MUSB_RXCSR_H_REQPKT))
+			if (csr & (MGC_M_RXCSR_RXPKTRDY
+					| MGC_M_RXCSR_DMAENAB
+					| MGC_M_RXCSR_H_REQPKT))
 				ERR("broken !rx_reinit, ep%d csr %04x\n",
-						hw_ep->epnum, csr);
+						pEnd->bLocalEnd, csr);
 
 			/* scrub any stale state, leaving toggle alone */
-			csr &= MUSB_RXCSR_DISNYET;
+			csr &= MGC_M_RXCSR_DISNYET;
 		}
 
 		/* kick things off */
 
-		if ((is_cppi_enabled() || tusb_dma_omap()) && dma_channel) {
+		if (is_cppi_enabled()) {
 			/* candidate for DMA */
-			if (dma_channel) {
-				dma_channel->actual_len = 0L;
-				qh->segsize = len;
+			if (pDmaChannel) {
+                pDmaChannel->dwActualLength = pUrb->actual_length;//0L;
+                                              pUrb->actual_length = 0;
+				qh->segsize = dwLength;
 
 				/* AUTOREQ is in a DMA register */
-				musb_writew(hw_ep->regs, MUSB_RXCSR, csr);
-				csr = musb_readw(hw_ep->regs,
-						MUSB_RXCSR);
+				musb_writew(pEnd->regs, MGC_O_HDRC_RXCSR, csr);
+				csr = musb_readw(pEnd->regs,
+						MGC_O_HDRC_RXCSR);
 
 				/* unless caller treats short rx transfers as
 				 * errors, we dare not queue multiple transfers.
+				 * WK patch: must be multiple of 4K Block
 				 */
-				dma_ok = dma_controller->channel_program(
-						dma_channel, packet_sz,
-						!(urb->transfer_flags
-							& URB_SHORT_NOT_OK),
-						urb->transfer_dma + offset,
+				bDmaOk = pDmaController->channel_program(
+						pDmaChannel, wPacketSize,
+						((!(pUrb->transfer_flags & URB_SHORT_NOT_OK)) 
+						 || ((pUrb->transfer_buffer_length % 4096) != 0)),
+						pUrb->transfer_dma,
 						qh->segsize);
-				if (!dma_ok) {
-					dma_controller->channel_release(
-							dma_channel);
-					hw_ep->rx_channel = NULL;
-					dma_channel = NULL;
+				if (!bDmaOk) {
+					pDmaController->channel_release(
+							pDmaChannel);
+					pDmaChannel = pEnd->rx_channel = NULL;
 				} else
-					csr |= MUSB_RXCSR_DMAENAB;
+					csr |= MGC_M_RXCSR_DMAENAB;
 			}
 		}
-
-		csr |= MUSB_RXCSR_H_REQPKT;
-		DBG(7, "RXCSR%d := %04x\n", epnum, csr);
-		musb_writew(hw_ep->regs, MUSB_RXCSR, csr);
-		csr = musb_readw(hw_ep->regs, MUSB_RXCSR);
-		
-		if ((epnum == 1) && (qh->h_port_reg != 0)) {
-			mod_timer(&musb_mux_helper_timer, jiffies + 1);
-		}
-		
+        csr |= MGC_M_RXCSR_H_REQPKT;
+        //ERR("RXCSR%d := %04x dwlen %u\n", bEnd, csr, dwLength);
+        musb_writew(pEnd->regs, MGC_O_HDRC_RXCSR, csr);
+        csr = musb_readw(pEnd->regs, MGC_O_HDRC_RXCSR);
+        if((bEnd == 1) && (pUrb->dev->tt)) {
+            musb_NAK_timer_control(1);
+        }
 	}
 }
 
 
 /*
  * Service the default endpoint (ep0) as host.
- * Return true until it's time to start the status stage.
+ * return TRUE if more packets are required for this transaction
  */
-static bool musb_h_ep0_continue(struct musb *musb, u16 len, struct urb *urb)
+static u8 musb_h_ep0_continue(struct musb *pThis,
+				u16 wCount, struct urb *pUrb)
 {
-	bool			 more = false;
-	u8			*fifo_dest = NULL;
-	u16			fifo_count = 0;
-	struct musb_hw_ep	*hw_ep = musb->control_ep;
-	struct musb_qh		*qh = hw_ep->in_qh;
-	struct usb_ctrlrequest	*request;
+	u8 bMore = FALSE;
+	u8 *pFifoDest = NULL;
+	u16 wFifoCount = 0;
+	struct musb_hw_ep	*pEnd = pThis->control_ep;
+	struct musb_qh		*qh = pEnd->in_qh;
+	struct usb_ctrlrequest	*pRequest;
 
-	switch (musb->ep0_stage) {
-	case MUSB_EP0_IN:
-/* == AVM/WK 20101105 FIX: use uncached dma address for reads, if possible == */
-#ifndef CONFIG_MUSB_PIO_ONLY
-		fifo_dest = urb->transfer_dma ? (void *)UNCAC_ADDR(urb->transfer_dma) : urb->transfer_buffer;
-		fifo_dest += urb->actual_length;
-#else
-		fifo_dest = urb->transfer_buffer + urb->actual_length;
-#endif
-		fifo_count = min_t(size_t, len, urb->transfer_buffer_length -
-				   urb->actual_length);
-		if (fifo_count < len)
-			urb->status = -EOVERFLOW;
+	pRequest = (struct usb_ctrlrequest *) pUrb->setup_packet;
+	if (MGC_END0_IN == pThis->bEnd0Stage) {
+		/* we are receiving from peripheral */
+		pFifoDest = pUrb->transfer_buffer + pUrb->actual_length;
+		wFifoCount = min(wCount, ((u16) (pUrb->transfer_buffer_length
+					- pUrb->actual_length)));
+		if (wFifoCount < wCount)
+			pUrb->status = -EOVERFLOW;
 
-		musb_read_fifo(hw_ep, fifo_count, fifo_dest);
+		musb_read_fifo(pEnd, wFifoCount, pFifoDest);
 
-		urb->actual_length += fifo_count;
-		if (len < qh->maxpacket) {
+		pUrb->actual_length += wFifoCount;
+		if (wCount < qh->maxpacket) {
 			/* always terminate on short read; it's
 			 * rarely reported as an error.
 			 */
-		} else if (urb->actual_length <
-				urb->transfer_buffer_length)
-			more = true;
-		break;
-	case MUSB_EP0_START:
-		request = (struct usb_ctrlrequest *) urb->setup_packet;
+			if ((pUrb->transfer_flags & URB_SHORT_NOT_OK)
+					&& (pUrb->actual_length <
+						pUrb->transfer_buffer_length))
+				pUrb->status = -EREMOTEIO;
+		} else if (pUrb->actual_length <
+				pUrb->transfer_buffer_length)
+			bMore = TRUE;
+	} else {
+/*
+	DBG(3, "%s hw%d urb %p spd%d dev%d ep%d%s "
+				"hub%d port%d%s bytes %d\n",
+			is_out ? "-->" : "<--",
+			bEnd, pUrb, pUrb->dev->speed,
+			bAddress, qh->epnum, is_out ? "out" : "in",
+			bHubAddr, bHubPort + 1,
+			bIsMulti ? " multi" : "",
+			dwLength);
+*/
 
-		if (!request->wLength) {
-			DBG(4, "start no-DATA\n");
-			break;
-		} else if (request->bRequestType & USB_DIR_IN) {
-			DBG(4, "start IN-DATA\n");
-			musb->ep0_stage = MUSB_EP0_IN;
-			more = true;
-			break;
-		} else {
-			DBG(4, "start OUT-DATA\n");
-			musb->ep0_stage = MUSB_EP0_OUT;
-			more = true;
-		}
-		/* FALLTHROUGH */
-	case MUSB_EP0_OUT:
-		fifo_count = min_t(size_t, qh->maxpacket,
-				   urb->transfer_buffer_length -
-				   urb->actual_length);
-		if (fifo_count) {
-			fifo_dest = (u8 *) (urb->transfer_buffer
-					+ urb->actual_length);
-			DBG(3, "Sending %d byte%s to ep0 fifo %p\n",
-					fifo_count,
-					(fifo_count == 1) ? "" : "s",
-					fifo_dest);
-			musb_write_fifo(hw_ep, fifo_count, fifo_dest);
+        /* 20070629 WK Bugfix2: Control OUT did not work */
+        if (MGC_END0_START == pThis->bEnd0Stage) {
+		    if (pRequest->bRequestType & USB_DIR_IN) {
+                /* this means we just did setup; switch to IN */
+                DBG(4, "start IN-DATA\n");
+                pThis->bEnd0Stage = MGC_END0_IN;
+                bMore = TRUE;
+		    } else if (pRequest->wLength) {
+                pThis->bEnd0Stage = MGC_END0_OUT;
+                DBG(4, "start OUT-DATA\n");
+            }
+        }
+        if (MGC_END0_OUT == pThis->bEnd0Stage) {
+            wFifoCount = min(qh->maxpacket, ((u16)
+					(pUrb->transfer_buffer_length
+					- pUrb->actual_length)));
+            /* 20070629 WK Bugfix: Control OUT did not work */
+            if (wFifoCount > 0) {
+                pFifoDest = (u8 *) (pUrb->transfer_buffer
+                        + pUrb->actual_length);
+                DBG(3, "Sending %d bytes to %p\n",
+                        wFifoCount, pFifoDest);
+                musb_write_fifo(pEnd, wFifoCount, pFifoDest);
 
-			urb->actual_length += fifo_count;
-			more = true;
+                qh->segsize = wFifoCount;
+                pUrb->actual_length += wFifoCount;
+				bMore = TRUE;
+			}
 		}
-		break;
-	default:
-		ERR("bogus ep0 stage %d\n", musb->ep0_stage);
-		break;
 	}
 
-	return more;
+	return bMore;
 }
 
 /*
  * Handle default endpoint interrupt as host. Only called in IRQ time
- * from musb_interrupt().
+ * from the LinuxIsr() interrupt service routine.
  *
  * called with controller irqlocked
  */
-irqreturn_t musb_h_ep0_irq(struct musb *musb)
+irqreturn_t musb_h_ep0_irq(struct musb *pThis)
 {
-	struct urb		*urb;
-	u16			csr, len;
+	struct urb		*pUrb;
+	u16			wCsrVal, wCount;
 	int			status = 0;
-	void __iomem		*mbase = musb->mregs;
-	struct musb_hw_ep	*hw_ep = musb->control_ep;
-	void __iomem		*epio = hw_ep->regs;
-	struct musb_qh		*qh = hw_ep->in_qh;
-	bool			complete = false;
+	void __iomem		*pBase = pThis->pRegs;
+	struct musb_hw_ep	*pEnd = pThis->control_ep;
+	struct musb_qh		*qh = pEnd->in_qh;
+	u8			bComplete = FALSE;
 	irqreturn_t		retval = IRQ_NONE;
 
 	/* ep0 only has one queue, "in" */
-	urb = next_urb(qh);
+	pUrb = next_urb(qh);
 
-	musb_ep_select(mbase, 0);
-	csr = musb_readw(epio, MUSB_CSR0);
-	len = (csr & MUSB_CSR0_RXPKTRDY)
-			? musb_readb(epio, MUSB_COUNT0)
-			: 0;
+	MGC_SelectEnd(pBase, 0);
+	wCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_CSR0, 0);
+	wCount = MGC_ReadCsr8(pBase, MGC_O_HDRC_COUNT0, 0);
 
 	DBG(4, "<== csr0 %04x, qh %p, count %d, urb %p, stage %d\n",
-		csr, qh, len, urb, musb->ep0_stage);
+		wCsrVal, qh, wCount, pUrb, pThis->bEnd0Stage);
 
 	/* if we just did status stage, we are done */
-	if (MUSB_EP0_STATUS == musb->ep0_stage) {
+	if (MGC_END0_STATUS == pThis->bEnd0Stage) {
 		retval = IRQ_HANDLED;
-		complete = true;
+		bComplete = TRUE;
 	}
 
 	/* prepare status */
-	if (csr & MUSB_CSR0_H_RXSTALL) {
+	if (wCsrVal & MGC_M_CSR0_H_RXSTALL) {
 		DBG(6, "STALLING ENDPOINT\n");
 		status = -EPIPE;
 
-	} else if (csr & MUSB_CSR0_H_ERROR) {
-		DBG(2, "no response, csr0 %04x\n", csr);
+	} else if (wCsrVal & MGC_M_CSR0_H_ERROR) {
+		DBG(2, "no response, csr0 %04x\n", wCsrVal);
 		status = -EPROTO;
 
-	} else if (csr & MUSB_CSR0_H_NAKTIMEOUT) {
+	} else if (wCsrVal & MGC_M_CSR0_H_NAKTIMEOUT) {
 		DBG(2, "control NAK timeout\n");
 
 		/* NOTE:  this code path would be a good place to PAUSE a
 		 * control transfer, if another one is queued, so that
-		 * ep0 is more likely to stay busy.  That's already done
-		 * for bulk RX transfers.
+		 * ep0 is more likely to stay busy.
 		 *
 		 * if (qh->ring.next != &musb->control), then
 		 * we have a candidate... NAKing is *NOT* an error
 		 */
-		musb_writew(epio, MUSB_CSR0, 0);
+
+        /*WK 20070604 fixes endless NAK error*/
+        //MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, 0);
+        MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, MGC_M_CSR0_FLUSHFIFO);
 		retval = IRQ_HANDLED;
 	}
 
 	if (status) {
 		DBG(6, "aborting\n");
 		retval = IRQ_HANDLED;
-		if (urb)
-			urb->status = status;
-		complete = true;
+		if (pUrb)
+			pUrb->status = status;
+		bComplete = TRUE;
 
 		/* use the proper sequence to abort the transfer */
-		if (csr & MUSB_CSR0_H_REQPKT) {
-			csr &= ~MUSB_CSR0_H_REQPKT;
-			musb_writew(epio, MUSB_CSR0, csr);
-			csr &= ~MUSB_CSR0_H_NAKTIMEOUT;
-			musb_writew(epio, MUSB_CSR0, csr);
+		if (wCsrVal & MGC_M_CSR0_H_REQPKT) {
+			wCsrVal &= ~MGC_M_CSR0_H_REQPKT;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
+			wCsrVal &= ~MGC_M_CSR0_H_NAKTIMEOUT;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
 		} else {
-			musb_h_ep0_flush_fifo(hw_ep);
+			wCsrVal |= MGC_M_CSR0_FLUSHFIFO;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
+			wCsrVal &= ~MGC_M_CSR0_H_NAKTIMEOUT;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
 		}
 
-		musb_writeb(epio, MUSB_NAKLIMIT0, 0);
+		MGC_WriteCsr8(pBase, MGC_O_HDRC_NAKLIMIT0, 0, 0);
 
 		/* clear it */
-		musb_writew(epio, MUSB_CSR0, 0);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, 0);
 	}
 
-	if (unlikely(!urb)) {
+	if (unlikely(!pUrb)) {
 		/* stop endpoint since we have no place for its data, this
 		 * SHOULD NEVER HAPPEN! */
 		ERR("no URB for end 0\n");
 
-		musb_h_ep0_flush_fifo(hw_ep);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, MGC_M_CSR0_FLUSHFIFO);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, MGC_M_CSR0_FLUSHFIFO);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, 0);
+
 		goto done;
 	}
 
-	if (!complete) {
+	if (!bComplete) {
 		/* call common logic and prepare response */
-		if (musb_h_ep0_continue(musb, len, urb)) {
+		if (musb_h_ep0_continue(pThis, wCount, pUrb)) {
 			/* more packets required */
-			csr = (MUSB_EP0_IN == musb->ep0_stage)
-				?  MUSB_CSR0_H_REQPKT : MUSB_CSR0_TXPKTRDY;
+			wCsrVal = (MGC_END0_IN == pThis->bEnd0Stage)
+				?  MGC_M_CSR0_H_REQPKT : MGC_M_CSR0_TXPKTRDY;
 		} else {
 			/* data transfer complete; perform status phase */
-			if (usb_pipeout(urb->pipe)
-					|| !urb->transfer_buffer_length)
-				csr = MUSB_CSR0_H_STATUSPKT
-					| MUSB_CSR0_H_REQPKT;
-			else
-				csr = MUSB_CSR0_H_STATUSPKT
-					| MUSB_CSR0_TXPKTRDY;
-			/* 20110201 AVM/WK Patch from 2.6.28 gets buggy devices enumerated */
-			/* disable the ping token in status phase */
-			csr |= MUSB_CSR0_H_DIS_PING;
-
+			wCsrVal = MGC_M_CSR0_H_STATUSPKT
+				| (usb_pipeout(pUrb->pipe)
+					? MGC_M_CSR0_H_REQPKT
+					: MGC_M_CSR0_TXPKTRDY);
 			/* flag status stage */
-			musb->ep0_stage = MUSB_EP0_STATUS;
+			pThis->bEnd0Stage = MGC_END0_STATUS;
 
-			DBG(5, "ep0 STATUS, csr %04x\n", csr);
+			DBG(5, "ep0 STATUS, csr %04x\n", wCsrVal);
 
+			/*AVM/WK 20070604 fixes endless NAK error*/
+			/*AVM/WK 20100603 NAK limit only for PING/OUT 0 case*/
+			if (usb_pipein(pUrb->pipe)) {
+				/*AVM/WK 20091009 increase NAK timeout to 128 ms due to slow storage sticks*/
+				MGC_WriteCsr8(pBase, MGC_O_HDRC_NAKLIMIT0, 0, 11);
+			}
 		}
-		musb_writew(epio, MUSB_CSR0, csr);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
 		retval = IRQ_HANDLED;
-	} else
-		musb->ep0_stage = MUSB_EP0_IDLE;
+	}
 
 	/* call completion handler if done */
-	if (complete)
-		musb_advance_schedule(musb, urb, hw_ep, 1);
+	if (bComplete)
+		musb_advance_schedule(pThis, pUrb, pEnd, 1);
 done:
 	return retval;
 }
 
 
-#ifdef CONFIG_USB_INVENTRA_DMA
-
-/* Host side TX (OUT) using Mentor DMA works as follows:
-	submit_urb ->
-		- if queue was empty, Program Endpoint
-		- ... which starts DMA to fifo in mode 1 or 0
-
-	DMA Isr (transfer complete) -> TxAvail()
-		- Stop DMA (~DmaEnab)	(<--- Alert ... currently happens
-					only in musb_cleanup_urb)
-		- TxPktRdy has to be set in mode 0 or for
-			short packets in mode 1.
-*/
-
-#endif
-
 /* Service a Tx-Available or dma completion irq for the endpoint */
-void musb_host_tx(struct musb *musb, u8 epnum)
+void musb_host_tx(struct musb *pThis, u8 bEnd)
 {
-	int			pipe;
-	bool			done = false;
-	u16			tx_csr;
-	size_t			length = 0;
-	size_t			offset = 0;
-	struct musb_hw_ep	*hw_ep = musb->endpoints + epnum;
-	void __iomem		*epio = hw_ep->regs;
-	struct musb_qh		*qh = hw_ep->out_qh;
-	struct urb		*urb = next_urb(qh);
+	int			nPipe;
+	u8			bDone = FALSE;
+	u16			wTxCsrVal;
+	size_t			wLength = 0;
+	u8			*pBuffer = NULL;
+	struct urb		*pUrb;
+	struct musb_hw_ep	*pEnd = pThis->aLocalEnd + bEnd;
+    struct musb_qh      *qh = (pEnd->bIsSharedFifo)?pEnd->in_qh:
+                              pEnd->out_qh;
 	u32			status = 0;
-	void __iomem		*mbase = musb->mregs;
+	void __iomem		*pBase = pThis->pRegs;
 	struct dma_channel	*dma;
 
-	musb_ep_select(mbase, epnum);
-	tx_csr = musb_readw(epio, MUSB_TXCSR);
+	pUrb = next_urb(qh);
+
+	MGC_SelectEnd(pBase, bEnd);
+	wTxCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd);
 
 	/* with CPPI, DMA sometimes triggers "extra" irqs */
-	if (!urb) {
-		DBG(4, "extra TX%d ready, csr %04x\n", epnum, tx_csr);
-		return;
+	if (!pUrb) {
+		DBG(4, "extra TX%d ready, csr %04x\n", bEnd, wTxCsrVal);
+		goto finish;
 	}
 
-	pipe = urb->pipe;
-	dma = is_dma_capable() ? hw_ep->tx_channel : NULL;
-	DBG(4, "OUT/TX%d end, csr %04x%s\n", epnum, tx_csr,
+	nPipe = pUrb->pipe;
+	dma = is_dma_capable() ? pEnd->tx_channel : NULL;
+	DBG(4, "OUT/TX%d end, csr %04x%s\n", bEnd, wTxCsrVal,
 			dma ? ", dma" : "");
 
 	/* check for errors */
-	if (tx_csr & MUSB_TXCSR_H_RXSTALL) {
+	if (wTxCsrVal & MGC_M_TXCSR_H_RXSTALL) {
 		/* dma was disabled, fifo flushed */
-		DBG(3, "TX end %d stall\n", epnum);
+		DBG(3, "TX end %d stall\n", bEnd);
 
 		/* stall; record URB status */
 		status = -EPIPE;
 
-	} else if (tx_csr & MUSB_TXCSR_H_ERROR) {
+	} else if (wTxCsrVal & MGC_M_TXCSR_H_ERROR) {
 		/* (NON-ISO) dma was disabled, fifo flushed */
-		DBG(3, "TX 3strikes on ep=%d\n", epnum);
+		DBG(3, "TX 3strikes on ep=%d\n", bEnd);
 
 		status = -ETIMEDOUT;
 
-	} else if (tx_csr & MUSB_TXCSR_H_NAKTIMEOUT) {
-		DBG(6, "TX end=%d device not responding\n", epnum);
+	} else if (wTxCsrVal & MGC_M_TXCSR_H_NAKTIMEOUT) {
+		DBG(6, "TX end=%d device not responding\n", bEnd);
 
 		/* NOTE:  this code path would be a good place to PAUSE a
 		 * transfer, if there's some other (nonperiodic) tx urb
 		 * that could use this fifo.  (dma complicates it...)
-		 * That's already done for bulk RX transfers.
 		 *
 		 * if (bulk && qh->ring.next != &musb->out_bulk), then
 		 * we have a candidate... NAKing is *NOT* an error
 		 */
-		musb_ep_select(mbase, epnum);
-		musb_writew(epio, MUSB_TXCSR,
-				MUSB_TXCSR_H_WZC_BITS
-				| MUSB_TXCSR_TXPKTRDY);
-		return;
+		MGC_SelectEnd(pBase, bEnd);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0,
+				MGC_M_TXCSR_H_WZC_BITS
+				| MGC_M_TXCSR_TXPKTRDY);
+		goto finish;
 	}
 
 	if (status) {
-		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
-			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
-			(void) musb->dma_controller->channel_abort(dma);
+		if (dma_channel_status(dma) == MGC_DMA_STATUS_BUSY) {
+			dma->bStatus = MGC_DMA_STATUS_CORE_ABORT;
+			(void) pThis->pDmaController->channel_abort(dma);
 		}
 
 		/* do the proper sequence to abort the transfer in the
 		 * usb core; the dma engine should already be stopped.
 		 */
-		musb_h_tx_flush_fifo(hw_ep);
-		tx_csr &= ~(MUSB_TXCSR_AUTOSET
-				| MUSB_TXCSR_DMAENAB
-				| MUSB_TXCSR_H_ERROR
-				| MUSB_TXCSR_H_RXSTALL
-				| MUSB_TXCSR_H_NAKTIMEOUT
+// SCRUB (TX)
+		if (wTxCsrVal & MGC_M_TXCSR_FIFONOTEMPTY)
+			wTxCsrVal |= MGC_M_TXCSR_FLUSHFIFO;
+		wTxCsrVal &= ~(MGC_M_TXCSR_FIFONOTEMPTY
+				| MGC_M_TXCSR_AUTOSET
+				| MGC_M_TXCSR_DMAENAB
+				| MGC_M_TXCSR_H_ERROR
+				| MGC_M_TXCSR_H_RXSTALL
+				| MGC_M_TXCSR_H_NAKTIMEOUT
 				);
 
-		musb_ep_select(mbase, epnum);
-		musb_writew(epio, MUSB_TXCSR, tx_csr);
+		MGC_SelectEnd(pBase, bEnd);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd, wTxCsrVal);
 		/* REVISIT may need to clear FLUSHFIFO ... */
-		musb_writew(epio, MUSB_TXCSR, tx_csr);
-		musb_writeb(epio, MUSB_TXINTERVAL, 0);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd, wTxCsrVal);
+		MGC_WriteCsr8(pBase, MGC_O_HDRC_TXINTERVAL, bEnd, 0);
 
-		done = true;
+		bDone = TRUE;
 	}
 
 	/* second cppi case */
-	if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
-		DBG(4, "extra TX%d ready, csr %04x\n", epnum, tx_csr);
-		return;
+	if (dma_channel_status(dma) == MGC_DMA_STATUS_BUSY) {
+		DBG(4, "extra TX%d ready, csr %04x\n", bEnd, wTxCsrVal);
+		goto finish;
+
 	}
 
-	if (is_dma_capable() && dma && !status) {
-		/*
-		 * DMA has completed.  But if we're using DMA mode 1 (multi
-		 * packet DMA), we need a terminal TXPKTRDY interrupt before
-		 * we can consider this transfer completed, lest we trash
-		 * its last packet when writing the next URB's data.  So we
-		 * switch back to mode 0 to get that interrupt; we'll come
-		 * back here once it happens.
-		 */
-		if (tx_csr & MUSB_TXCSR_DMAMODE) {
-			/*
-			 * We shouldn't clear DMAMODE with DMAENAB set; so
-			 * clear them in a safe order.  That should be OK
-			 * once TXPKTRDY has been set (and I've never seen
-			 * it being 0 at this moment -- DMA interrupt latency
-			 * is significant) but if it hasn't been then we have
-			 * no choice but to stop being polite and ignore the
-			 * programmer's guide... :-)
-			 *
-			 * Note that we must write TXCSR with TXPKTRDY cleared
-			 * in order not to re-trigger the packet send (this bit
-			 * can't be cleared by CPU), and there's another caveat:
-			 * TXPKTRDY may be set shortly and then cleared in the
-			 * double-buffered FIFO mode, so we do an extra TXCSR
-			 * read for debouncing...
-			 */
-			tx_csr &= musb_readw(epio, MUSB_TXCSR);
-			if (tx_csr & MUSB_TXCSR_TXPKTRDY) {
-				tx_csr &= ~(MUSB_TXCSR_DMAENAB |
-					    MUSB_TXCSR_TXPKTRDY);
-				musb_writew(epio, MUSB_TXCSR,
-					    tx_csr | MUSB_TXCSR_H_WZC_BITS);
-			}
-			tx_csr &= ~(MUSB_TXCSR_DMAMODE |
-				    MUSB_TXCSR_TXPKTRDY);
-			musb_writew(epio, MUSB_TXCSR,
-				    tx_csr | MUSB_TXCSR_H_WZC_BITS);
+	/* REVISIT this looks wrong... */
+	if (!status || dma || usb_pipeisoc(nPipe)) {
 
-			/*
-			 * There is no guarantee that we'll get an interrupt
-			 * after clearing DMAMODE as we might have done this
-			 * too late (after TXPKTRDY was cleared by controller).
-			 * Re-read TXCSR as we have spoiled its previous value.
-			 */
-			tx_csr = musb_readw(epio, MUSB_TXCSR);
-		}
-
-		/*
-		 * We may get here from a DMA completion or TXPKTRDY interrupt.
-		 * In any case, we must check the FIFO status here and bail out
-		 * only if the FIFO still has data -- that should prevent the
-		 * "missed" TXPKTRDY interrupts and deal with double-buffered
-		 * FIFO mode too...
-		 */
-		if (tx_csr & (MUSB_TXCSR_FIFONOTEMPTY | MUSB_TXCSR_TXPKTRDY)) {
-			DBG(2, "DMA complete but packet still in FIFO, "
-			    "CSR %04x\n", tx_csr);
-			return;
-		}
-	}
-
-	if (!status || dma || usb_pipeisoc(pipe)) {
 		if (dma)
-			length = dma->actual_len;
+			wLength = dma->dwActualLength;
 		else
-			length = qh->segsize;
-		qh->offset += length;
+			wLength = qh->segsize;
+		qh->offset += wLength;
 
-		if (usb_pipeisoc(pipe)) {
+		if (usb_pipeisoc(nPipe)) {
 			struct usb_iso_packet_descriptor	*d;
 
-			d = urb->iso_frame_desc + qh->iso_idx;
-			d->actual_length = length;
-			d->status = status;
-			if (++qh->iso_idx >= urb->number_of_packets) {
-				done = true;
-			} else {
+			d = pUrb->iso_frame_desc + qh->iso_idx;
+			d->actual_length = qh->segsize;
+			if (++qh->iso_idx >= pUrb->number_of_packets) {
+				bDone = TRUE;
+			} else if (!dma) {
 				d++;
-				offset = d->offset;
-				length = d->length;
+				pBuffer = pUrb->transfer_buffer + d->offset;
+				wLength = d->length;
 			}
 		} else if (dma) {
-			done = true;
+            wTxCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd);
+            /* WK 20070604 fixes toggle error */
+            bDone = !(wTxCsrVal & (MGC_M_TXCSR_TXPKTRDY|MGC_M_TXCSR_FIFONOTEMPTY));
+            /* WK 20080123 my workaround caused AURA printer bug
+               fixed: actual_length was doubled reported.
+            */
+            if (!bDone) {
+                DBG(4, "extra TX%d ready, csr %04x\n", bEnd, wTxCsrVal);
+                qh->offset -= wLength;
+                goto finish;
+            }
 		} else {
 			/* see if we need to send more data, or ZLP */
 			if (qh->segsize < qh->maxpacket)
-				done = true;
-			else if (qh->offset == urb->transfer_buffer_length
-					&& !(urb->transfer_flags
-						& URB_ZERO_PACKET))
-				done = true;
-			if (!done) {
-				offset = qh->offset;
-				length = urb->transfer_buffer_length - offset;
+				bDone = TRUE;
+			else if (qh->offset == pUrb->transfer_buffer_length
+					&& !(pUrb-> transfer_flags
+							& URB_ZERO_PACKET))
+				bDone = TRUE;
+			if (!bDone) {
+				pBuffer = pUrb->transfer_buffer
+						+ qh->offset;
+				wLength = pUrb->transfer_buffer_length
+						- qh->offset;
 			}
 		}
 	}
@@ -1472,254 +1401,167 @@ void musb_host_tx(struct musb *musb, u8 epnum)
 	/* urb->status != -EINPROGRESS means request has been faulted,
 	 * so we must abort this transfer after cleanup
 	 */
-	if (urb->status != -EINPROGRESS) {
-		done = true;
+	if (pUrb->status != -EINPROGRESS) {
+		bDone = TRUE;
 		if (status == 0)
-			status = urb->status;
+			status = pUrb->status;
 	}
 
-	if (done) {
+	if (bDone) {
 		/* set status */
-		urb->status = status;
-		urb->actual_length = qh->offset;
-		musb_advance_schedule(musb, urb, hw_ep, USB_DIR_OUT);
-		return;
-	} else	if (usb_pipeisoc(pipe) && dma) {
-		if (musb_tx_dma_program(musb->dma_controller, hw_ep, qh, urb,
-				offset, length)) {
-			if (is_cppi_enabled() || tusb_dma_omap())
-				musb_h_tx_dma_start(hw_ep);
-			return;
-		}
-	} else	if (tx_csr & MUSB_TXCSR_DMAENAB) {
-		DBG(1, "not complete, but DMA enabled?\n");
-		return;
-	}
+		pUrb->status = status;
+		pUrb->actual_length = qh->offset;
+		musb_advance_schedule(pThis, pUrb, pEnd, USB_DIR_OUT);
 
-	/*
-	 * PIO: start next packet in this URB.
-	 *
-	 * REVISIT: some docs say that when hw_ep->tx_double_buffered,
-	 * (and presumably, FIFO is not half-full) we should write *two*
-	 * packets before updating TXCSR; other docs disagree...
-	 */
-	if (length > qh->maxpacket)
-		length = qh->maxpacket;
-	musb_write_fifo(hw_ep, length, urb->transfer_buffer + offset);
-	qh->segsize = length;
+	} else if (!(wTxCsrVal & MGC_M_TXCSR_DMAENAB)) {
+		// WARN_ON(!pBuffer);
 
-	musb_ep_select(mbase, epnum);
-	musb_writew(epio, MUSB_TXCSR,
-			MUSB_TXCSR_H_WZC_BITS | MUSB_TXCSR_TXPKTRDY);
+		/* REVISIT:  some docs say that when pEnd->tx_double_buffered,
+		 * (and presumably, fifo is not half-full) we should write TWO
+		 * packets before updating TXCSR ... other docs disagree ...
+		 */
+		/* PIO:  start next packet in this URB */
+		wLength = min(qh->maxpacket, (u16) wLength);
+		musb_write_fifo(pEnd, wLength, pBuffer);
+		qh->segsize = wLength;
+
+		MGC_SelectEnd(pBase, bEnd);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_TXCSR, bEnd,
+				MGC_M_TXCSR_H_WZC_BITS | MGC_M_TXCSR_TXPKTRDY);
+	} else
+		DBG(1, "not complete, but dma enabled?\n");
+
+finish:
+	return;
 }
 
-
-#ifdef CONFIG_USB_INVENTRA_DMA
-
-/* Host side RX (IN) using Mentor DMA works as follows:
-	submit_urb ->
-		- if queue was empty, ProgramEndpoint
-		- first IN token is sent out (by setting ReqPkt)
-	LinuxIsr -> RxReady()
-	/\	=> first packet is received
-	|	- Set in mode 0 (DmaEnab, ~ReqPkt)
-	|		-> DMA Isr (transfer complete) -> RxReady()
-	|		    - Ack receive (~RxPktRdy), turn off DMA (~DmaEnab)
-	|		    - if urb not complete, send next IN token (ReqPkt)
-	|			   |		else complete urb.
-	|			   |
-	---------------------------
- *
- * Nuances of mode 1:
- *	For short packets, no ack (+RxPktRdy) is sent automatically
- *	(even if AutoClear is ON)
- *	For full packets, ack (~RxPktRdy) and next IN token (+ReqPkt) is sent
- *	automatically => major problem, as collecting the next packet becomes
- *	difficult. Hence mode 1 is not used.
- *
- * REVISIT
- *	All we care about at this driver level is that
- *       (a) all URBs terminate with REQPKT cleared and fifo(s) empty;
- *       (b) termination conditions are: short RX, or buffer full;
- *       (c) fault modes include
- *           - iff URB_SHORT_NOT_OK, short RX status is -EREMOTEIO.
- *             (and that endpoint's dma queue stops immediately)
- *           - overflow (full, PLUS more bytes in the terminal packet)
- *
- *	So for example, usb-storage sets URB_SHORT_NOT_OK, and would
- *	thus be a great candidate for using mode 1 ... for all but the
- *	last packet of one URB's transfer.
- */
-
-#endif
-
-/* Schedule next QH from musb->in_bulk and move the current qh to
- * the end; avoids starvation for other endpoints.
- */
-static void musb_bulk_rx_nak_timeout(struct musb *musb, struct musb_hw_ep *ep)
-{
-	struct dma_channel	*dma;
-	struct urb		*urb;
-	void __iomem		*mbase = musb->mregs;
-	void __iomem		*epio = ep->regs;
-	struct musb_qh		*cur_qh, *next_qh;
-	u16			rx_csr;
-
-	musb_ep_select(mbase, ep->epnum);
-	dma = is_dma_capable() ? ep->rx_channel : NULL;
-
-	/* clear nak timeout bit */
-	rx_csr = musb_readw(epio, MUSB_RXCSR);
-	rx_csr |= MUSB_RXCSR_H_WZC_BITS;
-	rx_csr &= ~MUSB_RXCSR_DATAERROR;
-	/* 20110517 AVM/WK Fix: Stop INs */	
-	rx_csr &= ~MUSB_RXCSR_H_REQPKT;
-	musb_writew(epio, MUSB_RXCSR, rx_csr);
-	rx_csr = musb_readw(epio, MUSB_RXCSR);
-
-	cur_qh = first_qh(&musb->in_bulk);
-	DBG (4," csr %x cur_qh %p\n",rx_csr,cur_qh);
-	if (cur_qh) {
-		urb = next_urb(cur_qh);
-		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
-			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
-			musb->dma_controller->channel_abort(dma);
-			urb->actual_length += dma->actual_len;
-			dma->actual_len = 0L;
-		}
-		musb_save_toggle(cur_qh, 1, urb);
-
-		/* move cur_qh to end of queue */
-		list_move_tail(&cur_qh->ring, &musb->in_bulk);
-
-		/* get the next qh from musb->in_bulk */
-		next_qh = first_qh(&musb->in_bulk);
-
-		/* set rx_reinit and schedule the next qh */
-		ep->rx_reinit = 1;
-		musb_start_urb(musb, 1, next_qh);
-	}
-}
 
 /*
  * Service an RX interrupt for the given IN endpoint; docs cover bulk, iso,
  * and high-bandwidth IN transfer cases.
  */
-void musb_host_rx(struct musb *musb, u8 epnum)
+void musb_host_rx(struct musb *pThis, u8 _bEnd)
 {
-	struct urb		*urb;
-	struct musb_hw_ep	*hw_ep = musb->endpoints + epnum;
-	void __iomem		*epio = hw_ep->regs;
-	struct musb_qh		*qh = hw_ep->in_qh;
+	struct urb		*pUrb;
+    u8 bEnd = _bEnd & 0x0F;
+	struct musb_hw_ep	*pEnd = pThis->aLocalEnd + bEnd;
+	struct musb_qh		*qh = pEnd->in_qh;
 	size_t			xfer_len;
-	void __iomem		*mbase = musb->mregs;
-	int			pipe;
-	u16			rx_csr, val;
-	bool			iso_err = false;
-	bool			done = false;
+	void __iomem		*pBase = pThis->pRegs;
+	int			nPipe;
+	u16			wRxCsrVal, wVal;
+	u8			bIsochError = FALSE;
+	u8			bDone = FALSE;
 	u32			status;
 	struct dma_channel	*dma;
-	
-	musb_ep_select(mbase, epnum);
 
-	urb = next_urb(qh);
-	dma = is_dma_capable() ? hw_ep->rx_channel : NULL;
+	MGC_SelectEnd(pBase, bEnd);
+
+	pUrb = next_urb(qh);
+	dma = is_dma_capable() ? pEnd->rx_channel : NULL;
 	status = 0;
 	xfer_len = 0;
 
-	rx_csr = musb_readw(epio, MUSB_RXCSR);
-	val = rx_csr;
+    wVal = wRxCsrVal = MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd);
+    if (_bEnd > 128)  {
+        WARN_ON(wRxCsrVal&(MGC_M_RXCSR_DATAERROR|MGC_M_RXCSR_H_REQPKT));
+        wVal = wRxCsrVal = wRxCsrVal  | MGC_M_RXCSR_DATAERROR;
+    }
 
-	if (unlikely(!urb)) {
+	if (unlikely(!pUrb)) {
 		/* REVISIT -- THIS SHOULD NEVER HAPPEN ... but, at least
 		 * usbtest #11 (unlinks) triggers it regularly, sometimes
 		 * with fifo full.  (Only with DMA??)
 		 */
-		DBG(3, "BOGUS RX%d ready, csr %04x, count %d\n", epnum, val,
-			musb_readw(epio, MUSB_RXCOUNT));
-		musb_h_flush_rxfifo(hw_ep, MUSB_RXCSR_CLRDATATOG);
+		DBG(3, "BOGUS RX%d ready, csr %04x, count %d\n", bEnd, wVal,
+			MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCOUNT, bEnd));
+		musb_h_flush_rxfifo(pEnd, MGC_M_RXCSR_CLRDATATOG);
 		return;
 	}
 
-	pipe = urb->pipe;
+	nPipe = pUrb->pipe;
 
-	DBG(5, "<== hw %d rxcsr %04x, urb actual %d (+dma %zu)\n",
-		epnum, rx_csr, urb->actual_length,
-		dma ? dma->actual_len : 0);
+	DBG(5, "<== hw %d rxcsr %04x, urb actual %d (+dma %d)\n",
+		bEnd, wRxCsrVal, pUrb->actual_length,
+		dma ? dma->dwActualLength : 0);
 
 	/* check for errors, concurrent stall & unlink is not really
 	 * handled yet! */
-	if (rx_csr & MUSB_RXCSR_H_RXSTALL) {
-		DBG(3, "RX end %d STALL\n", epnum);
+	if (wRxCsrVal & MGC_M_RXCSR_H_RXSTALL) {
+		DBG(2, "RX end %d STALL\n", bEnd);
 
 		/* stall; record URB status */
 		status = -EPIPE;
 
-	} else if (rx_csr & MUSB_RXCSR_H_ERROR) {
-		DBG(3, "end %d RX proto error\n", epnum);
+	} else if (wRxCsrVal & MGC_M_RXCSR_H_ERROR) {
+		DBG(2, "end %d RX proto error\n", bEnd);
+        /* WK 20080213 Retry some times more, only report on too many errors */
+        pEnd->h_error_count ++;
+        ERR ("AVM CRC Error fix: count=%d RXCSR %X (%d/%d)bytes received\n", pEnd->h_error_count, wRxCsrVal, pUrb->actual_length, pUrb->transfer_buffer_length);
+        if (pEnd->h_error_count < 10) {
+            wRxCsrVal &= ~MGC_M_RXCSR_H_ERROR;
+            MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd,
+                    wRxCsrVal | MGC_M_RXCSR_H_REQPKT);
+            goto finish;
+        }
 
 		status = -EPROTO;
-		musb_writeb(epio, MUSB_RXINTERVAL, 0);
+		MGC_WriteCsr8(pBase, MGC_O_HDRC_RXINTERVAL, bEnd, 0);
 
-	} else if (rx_csr & MUSB_RXCSR_DATAERROR) {
+	} else if (wRxCsrVal & MGC_M_RXCSR_DATAERROR) {
 
 		if (USB_ENDPOINT_XFER_ISOC != qh->type) {
-			DBG(6, "RX end %d NAK timeout\n", epnum);
-
-			/* NOTE: NAKing is *NOT* an error, so we want to
-			 * continue.  Except ... if there's a request for
-			 * another QH, use that instead of starving it.
+			/* NOTE this code path would be a good place to PAUSE a
+			 * transfer, if there's some other (nonperiodic) rx urb
+			 * that could use this fifo.  (dma complicates it...)
 			 *
-			 * Devices like Ethernet and serial adapters keep
-			 * reads posted at all times, which will starve
-			 * other devices without this logic.
+			 * if (bulk && qh->ring.next != &musb->in_bulk), then
+			 * we have a candidate... NAKing is *NOT* an error
 			 */
-			if (usb_pipebulk(urb->pipe)
-					&& qh->mux == 1
-					&& !list_is_singular(&musb->in_bulk)) {
-				musb_bulk_rx_nak_timeout(musb, hw_ep);
-				return;
-			}
-			musb_ep_select(mbase, epnum);
-			rx_csr |= MUSB_RXCSR_H_WZC_BITS;
-			rx_csr &= ~MUSB_RXCSR_DATAERROR;
-			musb_writew(epio, MUSB_RXCSR, rx_csr);
-#ifdef AVM_MUX_HELPER
-			/* AVM/WK restart timer for TT device */
-			if ((epnum == 1) && (qh->h_port_reg != 0)) {
-				mod_timer(&musb_mux_helper_timer, jiffies + 1);
-			}
-#endif
-			goto finish;
+			DBG(6, "RX end %d NAK timeout\n", bEnd);
+            
+            if ((USB_ENDPOINT_XFER_BULK == qh->type)
+                &&(qh->ring.next != &pThis->in_bulk)) {
+                DBG(6, "return -EINPROGRESS RXCSR %X (%d/%d)bytes received\n", wRxCsrVal, pUrb->actual_length, pUrb->transfer_buffer_length);
+                status = -EINPROGRESS;
+            } else {
+                MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd,
+                        ((MGC_M_RXCSR_H_REQPKT|MGC_M_RXCSR_H_WZC_BITS|wRxCsrVal) & ~MGC_M_RXCSR_DATAERROR));
+                //DBG (6, ( "NAK: GO ON writehreq %x read RXCSR %X (%d/%d)bytes received\n", 
+                //        ((MGC_M_RXCSR_H_REQPKT|MGC_M_RXCSR_H_WZC_BITS|wRxCsrVal) & ~MGC_M_RXCSR_DATAERROR),MGC_ReadCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd), pUrb->actual_length, pUrb->transfer_buffer_length);
+                        
+                if (_bEnd > 128) {
+                        musb_NAK_timer_control (1);
+                }
+                goto finish;
+            }
+
 		} else {
-			DBG(4, "RX end %d ISO data error\n", epnum);
+			DBG(4, "RX end %d ISO data error\n", bEnd);
 			/* packet error reported later */
-			iso_err = true;
+			bIsochError = TRUE;
 		}
-	} else if (rx_csr & MUSB_RXCSR_INCOMPRX) {
-		DBG(3, "end %d high bandwidth incomplete ISO packet RX\n",
-				epnum);
-		status = -EPROTO;
 	}
 
 	/* faults abort the transfer */
 	if (status) {
 		/* clean up dma and collect transfer count */
-		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
-			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
-			(void) musb->dma_controller->channel_abort(dma);
-			xfer_len = dma->actual_len;
+		if (dma_channel_status(dma) == MGC_DMA_STATUS_BUSY) {
+			dma->bStatus = MGC_DMA_STATUS_CORE_ABORT;
+			(void) pThis->pDmaController->channel_abort(dma);
 		}
-		musb_h_flush_rxfifo(hw_ep, MUSB_RXCSR_CLRDATATOG);
-		musb_writeb(epio, MUSB_RXINTERVAL, 0);
-		done = true;
+        xfer_len = dma->dwActualLength;
+        DBG (4, "status %d %u xfer_len\n",status, xfer_len);
+		musb_h_flush_rxfifo(pEnd, 0);
+		MGC_WriteCsr8(pBase, MGC_O_HDRC_RXINTERVAL, bEnd, 0);
+		bDone = TRUE;
 		goto finish;
 	}
 
-	if (unlikely(dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY)) {
+	if (unlikely(dma_channel_status(dma) == MGC_DMA_STATUS_BUSY)) {
 		/* SHOULD NEVER HAPPEN ... but at least DaVinci has done it */
-		/* AVM/WK yes it happens */
-		DBG(3,"RX%d dma busy, csr %04x\n", epnum, rx_csr);
+		ERR("RX%d dma busy, csr %04x\n", bEnd, wRxCsrVal);
+		/* WARN_ON(1); */
 		goto finish;
 	}
 
@@ -1731,232 +1573,94 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 	/* FIXME this is _way_ too much in-line logic for Mentor DMA */
 
 #ifndef CONFIG_USB_INVENTRA_DMA
-/* 20110615 AVM/WK FIX: also check for RXPKTRDY */
-	if (rx_csr & (MUSB_RXCSR_H_REQPKT|MUSB_RXCSR_RXPKTRDY))  {
+	if (wRxCsrVal & MGC_M_RXCSR_H_REQPKT)  {
 		/* REVISIT this happened for a while on some short reads...
 		 * the cleanup still needs investigation... looks bad...
 		 * and also duplicates dma cleanup code above ... plus,
 		 * shouldn't this be the "half full" double buffer case?
 		 */
-		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
-			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
-			(void) musb->dma_controller->channel_abort(dma);
-			xfer_len = dma->actual_len;
-			done = true;
+
+		/* WK/JB we observed this behavior on 20080114@UR8 also! 
+		   Seems like H_REQPKT is not always set 0 by the hardware.
+		*/
+		if (dma_channel_status(dma) == MGC_DMA_STATUS_BUSY) {
+			DBG(2, "RXCSR%d %04x dma status %d\n", 
+			    bEnd, wRxCsrVal,
+			    dma_channel_status(dma));
+			    
+
+			dma->bStatus = MGC_DMA_STATUS_CORE_ABORT;
+			(void) pThis->pDmaController->channel_abort(dma);
+			xfer_len = dma->dwActualLength;
+			bDone = TRUE;
 		}
 
-		DBG(2, "RXCSR%d %04x, reqpkt, len %zu%s\n", epnum, rx_csr,
-				xfer_len, dma ? ", dma" : "");
-		rx_csr &= ~MUSB_RXCSR_H_REQPKT;
-		rx_csr |= MUSB_RXCSR_FLUSHFIFO;
+		ERR("RXCSR%d %04x, reqpkt, len %d%s (avm).\n", 
+		    bEnd, wRxCsrVal, xfer_len, dma ? ", dma" : "");
+		//WARN_ON(1);
 
-		musb_ep_select(mbase, epnum);
-		musb_writew(epio, MUSB_RXCSR,
-				MUSB_RXCSR_H_WZC_BITS | rx_csr);
+		wRxCsrVal &= ~MGC_M_RXCSR_H_REQPKT;
+
+		MGC_SelectEnd(pBase, bEnd);
+		MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd,
+				MGC_M_RXCSR_H_WZC_BITS | wRxCsrVal);
 	}
 #endif
-	if (dma && (rx_csr & MUSB_RXCSR_DMAENAB)) {
-		xfer_len = dma->actual_len;
-/* 20110615 AVM/WK FIX: don't set REQPKT again */
-		val &= ~(MUSB_RXCSR_DMAENAB
-			| MUSB_RXCSR_H_REQPKT
-			| MUSB_RXCSR_H_AUTOREQ
-			| MUSB_RXCSR_AUTOCLEAR
-			| MUSB_RXCSR_RXPKTRDY);
-		musb_writew(hw_ep->regs, MUSB_RXCSR, val);
 
-#ifdef CONFIG_USB_INVENTRA_DMA
-		if (usb_pipeisoc(pipe)) {
-			struct usb_iso_packet_descriptor *d;
+	/* JB/WK 20080111 
+	   Work-round for some cases where REQPKT was still set on
+	   short-reads and DMA was used.
+	   @see "observed ..." above
+	   @see "20080108 Revisit" below
+	*/
+	wVal = wRxCsrVal;
 
-			d = urb->iso_frame_desc + qh->iso_idx;
-			d->actual_length = xfer_len;
+	if (dma && (wRxCsrVal & MGC_M_RXCSR_DMAENAB)) {
+		xfer_len = dma->dwActualLength;
 
-			/* even if there was an error, we did the dma
-			 * for iso_frame_desc->length
-			 */
-			if (d->status != EILSEQ && d->status != -EOVERFLOW)
-				d->status = 0;
+		/* JB/WK 20080108 REVISIT
+		   Be aware that REQPKT MAY be re-set below in some cases
+		   (wVal vs. wRxCsrVal) */
 
-			if (++qh->iso_idx >= urb->number_of_packets)
-				done = true;
-			else
-				done = false;
+		wVal &= ~(MGC_M_RXCSR_DMAENAB
+			| MGC_M_RXCSR_H_AUTOREQ
+			| MGC_M_RXCSR_AUTOCLEAR
+			| MGC_M_RXCSR_RXPKTRDY);
+		musb_writew(pEnd->regs, MGC_O_HDRC_RXCSR, wVal);
 
-		} else  {
-		/* done if urb buffer is full or short packet is recd */
-		done = (urb->actual_length + xfer_len >=
-				urb->transfer_buffer_length
-			|| dma->actual_len < qh->maxpacket);
-		}
-
-		/* send IN token for next packet, without AUTOREQ */
-		if (!done) {
-			val |= MUSB_RXCSR_H_REQPKT;
-			musb_writew(epio, MUSB_RXCSR,
-				MUSB_RXCSR_H_WZC_BITS | val);
-		}
-
-		DBG(4, "ep %d dma %s, rxcsr %04x, rxcount %d\n", epnum,
-			done ? "off" : "reset",
-			musb_readw(epio, MUSB_RXCSR),
-			musb_readw(epio, MUSB_RXCOUNT));
-#else
-		done = true;
-#endif
-	} else if (urb->status == -EINPROGRESS) {
+		bDone = TRUE;
+	} else if (pUrb->status == -EINPROGRESS) {
 		/* if no errors, be sure a packet is ready for unloading */
-		if (unlikely(!(rx_csr & MUSB_RXCSR_RXPKTRDY))) {
+		if (unlikely(!(wRxCsrVal & MGC_M_RXCSR_RXPKTRDY))) {
 			status = -EPROTO;
 			ERR("Rx interrupt with no errors or packet!\n");
 
-			/* FIXME this is another "SHOULD NEVER HAPPEN" */
+			// FIXME this is another "SHOULD NEVER HAPPEN"
 
-/* SCRUB (RX) */
+// SCRUB (RX)
 			/* do the proper sequence to abort the transfer */
-			musb_ep_select(mbase, epnum);
-			val &= ~MUSB_RXCSR_H_REQPKT;
-			musb_writew(epio, MUSB_RXCSR, val);
+			MGC_SelectEnd(pBase, bEnd);
+			wVal &= ~MGC_M_RXCSR_H_REQPKT;
+			MGC_WriteCsr16(pBase, MGC_O_HDRC_RXCSR, bEnd, wVal);
 			goto finish;
 		}
 
 		/* we are expecting IN packets */
-#ifdef CONFIG_USB_INVENTRA_DMA
-		if (dma) {
-			struct dma_controller	*c;
-			u16			rx_count;
-			int			ret, length;
-			dma_addr_t		buf;
-
-			rx_count = musb_readw(epio, MUSB_RXCOUNT);
-
-			DBG(2, "RX%d count %d, buffer 0x%x len %d/%d\n",
-					epnum, rx_count,
-					urb->transfer_dma
-						+ urb->actual_length,
-					qh->offset,
-					urb->transfer_buffer_length);
-
-			c = musb->dma_controller;
-
-			if (usb_pipeisoc(pipe)) {
-				int status = 0;
-				struct usb_iso_packet_descriptor *d;
-
-				d = urb->iso_frame_desc + qh->iso_idx;
-
-				if (iso_err) {
-					status = -EILSEQ;
-					urb->error_count++;
-				}
-				if (rx_count > d->length) {
-					if (status == 0) {
-						status = -EOVERFLOW;
-						urb->error_count++;
-					}
-					DBG(2, "** OVERFLOW %d into %d\n",\
-					    rx_count, d->length);
-
-					length = d->length;
-				} else
-					length = rx_count;
-				d->status = status;
-				buf = urb->transfer_dma + d->offset;
-			} else {
-				length = rx_count;
-				buf = urb->transfer_dma +
-						urb->actual_length;
-			}
-
-			dma->desired_mode = 0;
-#ifdef USE_MODE1
-			/* because of the issue below, mode 1 will
-			 * only rarely behave with correct semantics.
-			 */
-			if ((urb->transfer_flags &
-						URB_SHORT_NOT_OK)
-				&& (urb->transfer_buffer_length -
-						urb->actual_length)
-					> qh->maxpacket)
-				dma->desired_mode = 1;
-			if (rx_count < hw_ep->max_packet_sz_rx) {
-				length = rx_count;
-				dma->bDesiredMode = 0;
-			} else {
-				length = urb->transfer_buffer_length;
-			}
-#endif
-
-/* Disadvantage of using mode 1:
- *	It's basically usable only for mass storage class; essentially all
- *	other protocols also terminate transfers on short packets.
- *
- * Details:
- *	An extra IN token is sent at the end of the transfer (due to AUTOREQ)
- *	If you try to use mode 1 for (transfer_buffer_length - 512), and try
- *	to use the extra IN token to grab the last packet using mode 0, then
- *	the problem is that you cannot be sure when the device will send the
- *	last packet and RxPktRdy set. Sometimes the packet is recd too soon
- *	such that it gets lost when RxCSR is re-set at the end of the mode 1
- *	transfer, while sometimes it is recd just a little late so that if you
- *	try to configure for mode 0 soon after the mode 1 transfer is
- *	completed, you will find rxcount 0. Okay, so you might think why not
- *	wait for an interrupt when the pkt is recd. Well, you won't get any!
- */
-
-			val = musb_readw(epio, MUSB_RXCSR);
-			val &= ~MUSB_RXCSR_H_REQPKT;
-
-			if (dma->desired_mode == 0)
-				val &= ~MUSB_RXCSR_H_AUTOREQ;
-			else
-				val |= MUSB_RXCSR_H_AUTOREQ;
-			val |= MUSB_RXCSR_DMAENAB;
-
-			/* autoclear shouldn't be set in high bandwidth */
-			if (qh->hb_mult == 1)
-				val |= MUSB_RXCSR_AUTOCLEAR;
-
-			musb_writew(epio, MUSB_RXCSR,
-				MUSB_RXCSR_H_WZC_BITS | val);
-
-			/* REVISIT if when actual_length != 0,
-			 * transfer_buffer_length needs to be
-			 * adjusted first...
-			 */
-			ret = c->channel_program(
-				dma, qh->maxpacket,
-				dma->desired_mode, buf, length);
-
-			if (!ret) {
-				c->channel_release(dma);
-				hw_ep->rx_channel = NULL;
-				dma = NULL;
-				/* REVISIT reset CSR */
-			}
-		}
-#endif	/* Mentor DMA */
 
 		if (!dma) {
-			done = musb_host_packet_rx(musb, urb,
-					epnum, iso_err);
-			DBG(6, "read %spacket\n", done ? "last " : "");
+			bDone = musb_host_packet_rx(pThis, pUrb,
+					bEnd, bIsochError);
+			DBG(6, "read %spacket\n", bDone ? "last " : "");
 		}
 	}
 
 finish:
-	urb->actual_length += xfer_len;
+	pUrb->actual_length += xfer_len;
 	qh->offset += xfer_len;
-	if (done) {
-		if (urb->status == -EINPROGRESS)
-			urb->status = status;
-#ifdef AVM_MUX_HELPER
-			/* AVM/WK stop timer for TT device */
-			if (epnum == 1) {
-				del_timer(&musb_mux_helper_timer);
-			}
-#endif			
-		musb_advance_schedule(musb, urb, hw_ep, USB_DIR_IN);
+	if (bDone) {
+		if (pUrb->status == -EINPROGRESS)
+			pUrb->status = status;
+		musb_advance_schedule(pThis, pUrb, pEnd, USB_DIR_IN);
 	}
 }
 
@@ -1971,139 +1675,126 @@ static int musb_schedule(
 	int			is_in)
 {
 	int			idle;
-	int			best_diff;
-	int			best_end, epnum;
+	int			wBestDiff;
+	int			nBestEnd, nEnd;
 	struct musb_hw_ep	*hw_ep = NULL;
 	struct list_head	*head = NULL;
 
 	/* use fixed hardware for control and bulk */
-	if (qh->type == USB_ENDPOINT_XFER_CONTROL) {
+	switch (qh->type) {
+	case USB_ENDPOINT_XFER_CONTROL:
 		head = &musb->control;
 		hw_ep = musb->control_ep;
+		break;
+	case USB_ENDPOINT_XFER_BULK:
+		hw_ep = musb->bulk_ep;
+		if (is_in)
+			head = &musb->in_bulk;
+		else
+			head = &musb->out_bulk;
+		break;
+	}
+	if (head) {
+		idle = list_empty(head);
+		list_add_tail(&qh->ring, head);
 		goto success;
 	}
 
 	/* else, periodic transfers get muxed to other endpoints */
 
-	/*
-	 * We know this qh hasn't been scheduled, so all we need to do
+	/* FIXME this doesn't consider direction, so it can only
+	 * work for one half of the endpoint hardware, and assumes
+	 * the previous cases handled all non-shared endpoints...
+	 */
+
+	/* we know this qh hasn't been scheduled, so all we need to do
 	 * is choose which hardware endpoint to put it on ...
 	 *
 	 * REVISIT what we really want here is a regular schedule tree
-	 * like e.g. OHCI uses.
+	 * like e.g. OHCI uses, but for now musb->periodic is just an
+	 * array of the _single_ logical endpoint associated with a
+	 * given physical one (identity mapping logical->physical).
+	 *
+	 * that simplistic approach makes TT scheduling a lot simpler;
+	 * there is none, and thus none of its complexity...
 	 */
-	best_diff = 4096;
-	best_end = -1;
+	wBestDiff = 4096;
+	nBestEnd = -1;
 
-	/* 20110523 AVM/WK Change: Choose free EP only for Mass Storage Bulk or Interrupt EPs
-				Use muxed EP for always IN devices like a modem */
-	if ((qh->type != USB_ENDPOINT_XFER_BULK) 
-		|| (!is_in) 
-		|| (next_urb(qh)->transfer_flags & URB_SHORT_NOT_OK) 
-		|| (next_urb(qh)->transfer_buffer_length == 13)) {
+	for (nEnd = 1; nEnd < musb->bEndCount; nEnd++) {
+		int	diff;
 
-		for (epnum = 1, hw_ep = musb->endpoints + 1;
-				epnum < musb->nr_endpoints;
-				epnum++, hw_ep++) {
-			int	diff;
+		if (musb->periodic[nEnd])
+			continue;
+		hw_ep = &musb->aLocalEnd[nEnd];
+		if (hw_ep == musb->bulk_ep)
+			continue;
 
-			if (musb_ep_get_qh(hw_ep, is_in) != NULL)
-				continue;
+		if (is_in)
+			diff = hw_ep->wMaxPacketSizeRx - qh->maxpacket;
+		else
+			diff = hw_ep->wMaxPacketSizeTx - qh->maxpacket;
 
-			if (hw_ep == musb->bulk_ep)
-				continue;
-
-			if (is_in)
-				diff = hw_ep->max_packet_sz_rx;
-			else
-				diff = hw_ep->max_packet_sz_tx;
-			diff -= (qh->maxpacket * qh->hb_mult);
-
-			if (diff >= 0 && best_diff > diff) {
-				best_diff = diff;
-				best_end = epnum;
-			}
+		if (diff > 0 && wBestDiff > diff) {
+			wBestDiff = diff;
+			nBestEnd = nEnd;
 		}
 	}
-
-	/* use bulk reserved ep1 if no other ep is free */
-	if (best_end < 0) {
-		if (qh->type == USB_ENDPOINT_XFER_BULK) {
-			hw_ep = musb->bulk_ep;
-			if (is_in)
-				head = &musb->in_bulk;
-			else
-				head = &musb->out_bulk;
-
-			/* Enable bulk RX NAK timeout scheme when bulk requests are
-			 * multiplexed.  This scheme doen't work in high speed to full
-			 * speed scenario as NAK interrupts are not coming from a
-			 * full speed device connected to a high speed device.
-			 * NAK timeout interval is 8 (128 uframe or 16ms) for HS and
-			 * 4 (8 frame or 8ms) for FS device.
-			 */
-			if (is_in && qh->dev)
-				qh->intv_reg =
-					(USB_SPEED_HIGH == qh->dev->speed) ? 8 : 4;
-			goto success;
-		} else {
-			ERR ("no EP Resource for dev%u EP%u%s\n", qh->addr_reg, qh->epnum, is_in?"in":"out");
-			return -ENOSPC;
-		}
-	}
+	if (nBestEnd < 0)
+		return -ENOSPC;
 
 	idle = 1;
-	qh->mux = 0;
-	hw_ep = musb->endpoints + best_end;
-	DBG(4, "qh %p periodic slot %d\n", qh, best_end);
+	hw_ep = musb->aLocalEnd + nBestEnd;
+	musb->periodic[nBestEnd] = qh;
+	DBG(4, "qh %p periodic slot %d\n", qh, nBestEnd);
 success:
-	if (head) {
-		idle = list_empty(head);
-		list_add_tail(&qh->ring, head);
-		qh->mux = 1;
-	}
 	qh->hw_ep = hw_ep;
 	qh->hep->hcpriv = qh;
-	if (idle)
+	if (idle) {
 		musb_start_urb(musb, is_in, qh);
+    } else if (head == &musb->in_bulk) {
+        musb_NAK_timer_control (1);
+    }
 	return 0;
 }
 
 static int musb_urb_enqueue(
 	struct usb_hcd			*hcd,
+	struct usb_host_endpoint	*hep,
 	struct urb			*urb,
 	gfp_t				mem_flags)
 {
 	unsigned long			flags;
 	struct musb			*musb = hcd_to_musb(hcd);
-	struct usb_host_endpoint	*hep = urb->ep;
-	struct musb_qh			*qh;
+	struct musb_qh			*qh = hep->hcpriv;
 	struct usb_endpoint_descriptor	*epd = &hep->desc;
-	int				ret;
+	int				status;
 	unsigned			type_reg;
 	unsigned			interval;
+
+	DBG(4, "urb=%p, dev%d ep%d%s hep=%p qh=%p\n", urb,
+			usb_pipedevice(urb->pipe),
+			usb_pipeendpoint(urb->pipe),
+			usb_pipein(urb->pipe) ? "in" : "out",
+			hep,
+			qh);
 
 	/* host role must be active */
 	if (!is_host_active(musb) || !musb->is_active)
 		return -ENODEV;
 
-	spin_lock_irqsave(&musb->lock, flags);
-	ret = usb_hcd_link_urb_to_ep(hcd, urb);
-	qh = ret ? NULL : hep->hcpriv;
-	if (qh)
-		urb->hcpriv = qh;
-	spin_unlock_irqrestore(&musb->lock, flags);
-
 	/* DMA mapping was already done, if needed, and this urb is on
-	 * hep->urb_list now ... so we're done, unless hep wasn't yet
-	 * scheduled onto a live qh.
+	 * hep->urb_list ... so there's little to do unless hep wasn't
+	 * yet scheduled onto a live qh.
 	 *
 	 * REVISIT best to keep hep->hcpriv valid until the endpoint gets
 	 * disabled, testing for empty qh->ring and avoiding qh setup costs
 	 * except for the first urb queued after a config change.
 	 */
-	if (qh || ret)
-		return ret;
+	if (qh) {
+		urb->hcpriv = qh;
+		return 0;
+	}
 
 	/* Allocate and initialize qh, minimizing the work done each time
 	 * hw_ep gets reprogrammed, or with irqs blocked.  Then schedule it.
@@ -2112,12 +1803,8 @@ static int musb_urb_enqueue(
 	 * for bugs in other kernel code to break this driver...
 	 */
 	qh = kzalloc(sizeof *qh, mem_flags);
-	if (!qh) {
-		spin_lock_irqsave(&musb->lock, flags);
-		usb_hcd_unlink_urb_from_ep(hcd, urb);
-		spin_unlock_irqrestore(&musb->lock, flags);
+	if (!qh)
 		return -ENOMEM;
-	}
 
 	qh->hep = hep;
 	qh->dev = urb->dev;
@@ -2125,27 +1812,15 @@ static int musb_urb_enqueue(
 	qh->is_ready = 1;
 
 	qh->maxpacket = le16_to_cpu(epd->wMaxPacketSize);
-	qh->type = usb_endpoint_type(epd);
 
-	/* Bits 11 & 12 of wMaxPacketSize encode high bandwidth multiplier.
-	 * Some musb cores don't support high bandwidth ISO transfers; and
-	 * we don't (yet!) support high bandwidth interrupt transfers.
-	 */
-	qh->hb_mult = 1 + ((qh->maxpacket >> 11) & 0x03);
-	if (qh->hb_mult > 1) {
-		int ok = (qh->type == USB_ENDPOINT_XFER_ISOC);
-
-		if (ok)
-			ok = (usb_pipein(urb->pipe) && musb->hb_iso_rx)
-				|| (usb_pipeout(urb->pipe) && musb->hb_iso_tx);
-		if (!ok) {
-			ret = -EMSGSIZE;
-			goto done;
-		}
-		qh->maxpacket &= 0x7ff;
+	/* no high bandwidth support yet */
+	if (qh->maxpacket & ~0x7ff) {
+		status = -EMSGSIZE;
+		goto done;
 	}
 
-	qh->epnum = usb_endpoint_num(epd);
+	qh->epnum = epd->bEndpointAddress & USB_ENDPOINT_NUMBER_MASK;
+	qh->type = epd->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK;
 
 	/* NOTE: urb->dev->devnum is wrong during SET_ADDRESS */
 	qh->addr_reg = (u8) usb_pipedevice(urb->pipe);
@@ -2164,43 +1839,50 @@ static int musb_urb_enqueue(
 	}
 	qh->type_reg = type_reg;
 
-	/* Precompute RXINTERVAL/TXINTERVAL register */
+	/* precompute rxinterval/txinterval register */
+	interval = min((u8)16, epd->bInterval);	/* log encoding */
 	switch (qh->type) {
 	case USB_ENDPOINT_XFER_INT:
-		/*
-		 * Full/low speeds use the  linear encoding,
-		 * high speed uses the logarithmic encoding.
-		 */
-		if (urb->dev->speed <= USB_SPEED_FULL) {
-			interval = max_t(u8, epd->bInterval, 1);
-			break;
+		/* fullspeed uses linear encoding */
+		if (USB_SPEED_FULL == urb->dev->speed) {
+			interval = epd->bInterval;
+			if (!interval)
+				interval = 1;
 		}
 		/* FALLTHROUGH */
 	case USB_ENDPOINT_XFER_ISOC:
-		/* ISO always uses logarithmic encoding */
-		interval = min_t(u8, epd->bInterval, 16);
+		/* iso always uses log encoding */
 		break;
+    case USB_ENDPOINT_XFER_BULK:
+        if (usb_pipein(urb->pipe)) {
+           /*  4 ms NAK Timeout for BULK_IN */
+           interval = (USB_SPEED_HIGH == urb->dev->speed) ? 6 : 3;
+           break;
+        }
+        /* FALLTHROUGH */
 	default:
 		/* REVISIT we actually want to use NAK limits, hinting to the
 		 * transfer scheduling logic to try some other qh, e.g. try
 		 * for 2 msec first:
 		 *
-		 * interval = (USB_SPEED_HIGH == urb->dev->speed) ? 16 : 2;
+		 * interval = (USB_SPEED_HIGH == pUrb->dev->speed) ? 16 : 2;
 		 *
 		 * The downside of disabling this is that transfer scheduling
 		 * gets VERY unfair for nonperiodic transfers; a misbehaving
-		 * peripheral could make that hurt.  That's perfectly normal
-		 * for reads from network or serial adapters ... so we have
-		 * partial NAKlimit support for bulk RX.
+		 * peripheral could make that hurt.  Or for reads, one that's
+		 * perfectly normal:  network and other drivers keep reads
+		 * posted at all times, having one pending for a week should
+		 * be perfectly safe.
 		 *
-		 * The upside of disabling it is simpler transfer scheduling.
+		 * The upside of disabling it is avoidng transfer scheduling
+		 * code to put this aside for while.
 		 */
 		interval = 0;
 	}
 	qh->intv_reg = interval;
 
 	/* precompute addressing for external hub/tt ports */
-	if (musb->is_multipoint) {
+	if (musb->bIsMultipoint) {
 		struct usb_device	*parent = urb->dev->parent;
 
 		if (parent != hcd->self.root_hub) {
@@ -2209,11 +1891,7 @@ static int musb_urb_enqueue(
 			/* set up tt info if needed */
 			if (urb->dev->tt) {
 				qh->h_port_reg = (u8) urb->dev->ttport;
-				if (urb->dev->tt->hub)
-					qh->h_addr_reg =
-						(u8) urb->dev->tt->hub->devnum;
-				if (urb->dev->tt->multi)
-					qh->h_addr_reg |= 0x80;
+				qh->h_addr_reg |= 0x80;
 			}
 		}
 	}
@@ -2222,33 +1900,34 @@ static int musb_urb_enqueue(
 	 * until we get real dma queues (with an entry for each urb/buffer),
 	 * we only have work to do in the former case.
 	 */
-	spin_lock_irqsave(&musb->lock, flags);
+	spin_lock_irqsave(&musb->Lock, flags);
 	if (hep->hcpriv) {
 		/* some concurrent activity submitted another urb to hep...
 		 * odd, rare, error prone, but legal.
 		 */
 		kfree(qh);
-		ret = 0;
-	} else
-		ret = musb_schedule(musb, qh,
+		status = 0;
+		/* FIX: WK 20081001 */
+        qh = hep->hcpriv;
+        urb->hcpriv = qh;
+	} else {
+		status = musb_schedule(musb, qh,
 				epd->bEndpointAddress & USB_ENDPOINT_DIR_MASK);
 
-	if (ret == 0) {
-		urb->hcpriv = qh;
-		/* FIXME set urb->start_frame for iso/intr, it's tested in
-		 * musb_start_urb(), but otherwise only konicawc cares ...
-		 */
-	}
-	spin_unlock_irqrestore(&musb->lock, flags);
+        if (status == 0) {
+            urb->hcpriv = qh;
+            /* FIXME set urb->start_frame for iso/intr, it's tested in
+             * musb_start_urb(), but otherwise only konicawc cares ...
+             */
+             
+        }
+    }
+	spin_unlock_irqrestore(&musb->Lock, flags);
 
 done:
-	if (ret != 0) {
-		spin_lock_irqsave(&musb->lock, flags);
-		usb_hcd_unlink_urb_from_ep(hcd, urb);
-		spin_unlock_irqrestore(&musb->lock, flags);
+	if (status != 0)
 		kfree(qh);
-	}
-	return ret;
+	return status;
 }
 
 
@@ -2257,29 +1936,30 @@ done:
  * called with controller locked, irqs blocked
  * that hardware queue advances to the next transfer, unless prevented
  */
-static int musb_cleanup_urb(struct urb *urb, struct musb_qh *qh)
+static int musb_cleanup_urb(struct urb *urb, struct musb_qh *qh, int is_in)
 {
 	struct musb_hw_ep	*ep = qh->hw_ep;
-	void __iomem		*epio = ep->regs;
-	unsigned		hw_end = ep->epnum;
-	void __iomem		*regs = ep->musb->mregs;
-	int			is_in = usb_pipein(urb->pipe);
-	int			status = 0;
+	unsigned		hw_end = ep->bLocalEnd;
+	void __iomem		*regs = ep->musb->pRegs;
 	u16			csr;
+	int			status = 0;
 
-	musb_ep_select(regs, hw_end);
+	MGC_SelectEnd(regs, hw_end);
 
 	if (is_dma_capable()) {
 		struct dma_channel	*dma;
 
 		dma = is_in ? ep->rx_channel : ep->tx_channel;
-		if (dma) {
-			status = ep->musb->dma_controller->channel_abort(dma);
-			DBG(status ? 1 : 3,
-				"abort %cX%d DMA for urb %p --> %d\n",
-				is_in ? 'R' : 'T', ep->epnum,
-				urb, status);
-			urb->actual_length += dma->actual_len;
+
+		/* WK fixes cleanup problems */
+		if (dma != NULL) {
+			status = ep->musb->pDmaController->channel_abort(dma);
+			DBG(status ? 1 : 3, "abort %cX%d DMA for urb %p --> %d\n",
+			    is_in ? 'R' : 'T', ep->bLocalEnd, urb, status);
+			urb->actual_length += dma->dwActualLength;
+		} else {
+			/* EP0 never uses DMA */
+			ERR("dma null: %cX%d\n", is_in ? 'R' : 'T', ep->bLocalEnd);
 		}
 	}
 
@@ -2292,230 +1972,213 @@ static int musb_cleanup_urb(struct urb *urb, struct musb_qh *qh)
 		 * endpoint's irq status here to avoid bogus irqs.
 		 * clearing that status is platform-specific...
 		 */
-	} else if (ep->epnum) {
-		musb_h_tx_flush_fifo(ep);
-		csr = musb_readw(epio, MUSB_TXCSR);
-		csr &= ~(MUSB_TXCSR_AUTOSET
-			| MUSB_TXCSR_DMAENAB
-			| MUSB_TXCSR_H_RXSTALL
-			| MUSB_TXCSR_H_NAKTIMEOUT
-			| MUSB_TXCSR_H_ERROR
-			| MUSB_TXCSR_TXPKTRDY);
-		musb_writew(epio, MUSB_TXCSR, csr);
+	} else {
+// SCRUB (TX)
+		csr = MGC_ReadCsr16(regs, MGC_O_HDRC_TXCSR, hw_end);
+		if (csr & MGC_M_TXCSR_FIFONOTEMPTY)
+			csr |= MGC_M_TXCSR_FLUSHFIFO;
+		csr &= ~( MGC_M_TXCSR_AUTOSET
+			| MGC_M_TXCSR_DMAENAB
+			| MGC_M_TXCSR_H_RXSTALL
+			| MGC_M_TXCSR_H_NAKTIMEOUT
+			| MGC_M_TXCSR_H_ERROR
+			| MGC_M_TXCSR_FIFONOTEMPTY
+			);
+		MGC_WriteCsr16(regs, MGC_O_HDRC_TXCSR, 0, csr);
 		/* REVISIT may need to clear FLUSHFIFO ... */
-		musb_writew(epio, MUSB_TXCSR, csr);
+		MGC_WriteCsr16(regs, MGC_O_HDRC_TXCSR, 0, csr);
 		/* flush cpu writebuffer */
-		csr = musb_readw(epio, MUSB_TXCSR);
-	} else  {
-		musb_h_ep0_flush_fifo(ep);
+		csr = MGC_ReadCsr16(regs, MGC_O_HDRC_TXCSR, hw_end);
 	}
 	if (status == 0)
 		musb_advance_schedule(ep->musb, urb, ep, is_in);
 	return status;
 }
 
-static int musb_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
+static int musb_urb_dequeue(struct usb_hcd *hcd, struct urb *urb)
 {
 	struct musb		*musb = hcd_to_musb(hcd);
 	struct musb_qh		*qh;
+	struct list_head	*sched;
+	struct urb		*tmp;
 	unsigned long		flags;
-	int			is_in  = usb_pipein(urb->pipe);
-	int			ret;
+	int			status = -ENOENT;
 
 	DBG(4, "urb=%p, dev%d ep%d%s\n", urb,
 			usb_pipedevice(urb->pipe),
 			usb_pipeendpoint(urb->pipe),
-			is_in ? "in" : "out");
+			usb_pipein(urb->pipe) ? "in" : "out");
 
-	spin_lock_irqsave(&musb->lock, flags);
-	ret = usb_hcd_check_unlink_urb(hcd, urb, status);
-	if (ret)
-		goto done;
+	spin_lock_irqsave(&musb->Lock, flags);
 
+	/* make sure the urb is still queued and not completed */
+	spin_lock(&urb->lock);
 	qh = urb->hcpriv;
-	if (!qh)
+	if (qh) {
+		struct usb_host_endpoint	*hep;
+
+		hep = qh->hep;
+		list_for_each_entry(tmp, &hep->urb_list, urb_list) {
+			if (urb == tmp) {
+				status = 0;
+				break;
+			}
+		}
+	}
+	spin_unlock(&urb->lock);
+// 20070703 WK Patch taken from GIT Kernel
+    /* already completed */
+    if (!qh) {
+        status = 0;
+        goto done;
+    }
+
+    /* still queued but not found on the list */
+    
+	if (status)
 		goto done;
 
-	/*
-	 * Any URB not actively programmed into endpoint hardware can be
-	 * immediately given back; that's any URB not at the head of an
+	/* Any URB not actively programmed into endpoint hardware can be
+	 * immediately given back.  Such an URB must be at the head of its
 	 * endpoint queue, unless someday we get real DMA queues.  And even
-	 * if it's at the head, it might not be known to the hardware...
+	 * then, it might not be known to the hardware...
 	 *
-	 * Otherwise abort current transfer, pending DMA, etc.; urb->status
+	 * Otherwise abort current transfer, pending dma, etc.; urb->status
 	 * has already been updated.  This is a synchronous abort; it'd be
 	 * OK to hold off until after some IRQ, though.
-	 *
-	 * NOTE: qh is invalid unless !list_empty(&hep->urb_list)
 	 */
-	if (!qh->is_ready
-			|| urb->urb_list.prev != &qh->hep->urb_list
-			|| musb_ep_get_qh(qh->hw_ep, is_in) != qh) {
+	if (!qh->is_ready || urb->urb_list.prev != &qh->hep->urb_list)
+		status = -EINPROGRESS;
+	else {
+		switch (qh->type) {
+		case USB_ENDPOINT_XFER_CONTROL:
+			sched = &musb->control;
+			break;
+		case USB_ENDPOINT_XFER_BULK:
+			if (usb_pipein(urb->pipe))
+				sched = &musb->in_bulk;
+			else
+				sched = &musb->out_bulk;
+			break;
+		default:
+			/* REVISIT when we get a schedule tree, periodic
+			 * transfers won't always be at the head of a
+			 * singleton queue...
+			 */
+			sched = NULL;
+			break;
+		}
+	}
+
+	/* NOTE:  qh is invalid unless !list_empty(&hep->urb_list) */
+	if (status < 0 || (sched && qh != first_qh(sched))) {
 		int	ready = qh->is_ready;
 
+		status = 0;
 		qh->is_ready = 0;
-		musb_giveback(musb, urb, 0);
+		__musb_giveback(musb, urb, 0);
 		qh->is_ready = ready;
-
-		/* If nothing else (usually musb_giveback) is using it
-		 * and its URB list has emptied, recycle this qh.
-		 */
-		if (ready && list_empty(&qh->hep->urb_list)) {
-			qh->hep->hcpriv = NULL;
-			list_del(&qh->ring);
-			kfree(qh);
-		}
 	} else
-		ret = musb_cleanup_urb(urb, qh);
+		status = musb_cleanup_urb(urb, qh, urb->pipe & USB_DIR_IN);
 done:
-	spin_unlock_irqrestore(&musb->lock, flags);
-	return ret;
+	spin_unlock_irqrestore(&musb->Lock, flags);
+	return status;
 }
 
 /* disable an endpoint */
 static void
 musb_h_disable(struct usb_hcd *hcd, struct usb_host_endpoint *hep)
 {
-	u8			is_in = hep->desc.bEndpointAddress & USB_DIR_IN;
+	u8			epnum = hep->desc.bEndpointAddress;
 	unsigned long		flags;
 	struct musb		*musb = hcd_to_musb(hcd);
-	struct musb_qh		*qh;
-	struct urb		*urb;
+	u8			is_in = epnum & USB_DIR_IN;
+	struct musb_qh		*qh = hep->hcpriv;
+	struct urb		*urb, *tmp;
+	struct list_head	*sched;
 
-	spin_lock_irqsave(&musb->lock, flags);
+	if (!qh)
+		return;
 
-	qh = hep->hcpriv;
-	if (qh == NULL)
-		goto exit;
-
-	/* NOTE: qh is invalid unless !list_empty(&hep->urb_list) */
-
-	/* Kick the first URB off the hardware, if needed */
-	qh->is_ready = 0;
-	if (musb_ep_get_qh(qh->hw_ep, is_in) == qh) {
-		urb = next_urb(qh);
-
-		/* make software (then hardware) stop ASAP */
-		if (!urb->unlinked)
-			urb->status = -ESHUTDOWN;
-
-		/* cleanup */
-		musb_cleanup_urb(urb, qh);
-
-		/* Then nuke all the others ... and advance the
-		 * queue on hw_ep (e.g. bulk ring) when we're done.
+	spin_lock_irqsave(&musb->Lock, flags);
+DBG(4,"h_dis hep %p\n",hep);
+	switch (qh->type) {
+	case USB_ENDPOINT_XFER_CONTROL:
+		sched = &musb->control;
+		break;
+	case USB_ENDPOINT_XFER_BULK:
+		if (is_in)
+			sched = &musb->in_bulk;
+		else
+			sched = &musb->out_bulk;
+		break;
+	default:
+		/* REVISIT when we get a schedule tree, periodic transfers
+		 * won't always be at the head of a singleton queue...
 		 */
-		while (!list_empty(&hep->urb_list)) {
-			urb = next_urb(qh);
-			urb->status = -ESHUTDOWN;
-			musb_advance_schedule(musb, urb, qh->hw_ep, is_in);
-		}
-	} else {
-		/* Just empty the queue; the hardware is busy with
-		 * other transfers, and since !qh->is_ready nothing
-		 * will activate any of these as it advances.
-		 */
-		while (!list_empty(&hep->urb_list))
-			musb_giveback(musb, next_urb(qh), -ESHUTDOWN);
-
-		hep->hcpriv = NULL;
-		list_del(&qh->ring);
-		kfree(qh);
+		sched = NULL;
+		break;
 	}
-exit:
-	spin_unlock_irqrestore(&musb->lock, flags);
+
+	/* NOTE:  qh is invalid unless !list_empty(&hep->urb_list) */
+
+	/* kick first urb off the hardware, if needed */
+	qh->is_ready = 0;
+	if (!sched || qh == first_qh(sched)) {
+		urb = next_urb(qh);
+        //WARN_ON(urb==0);
+        if (urb) {
+
+            /* make software (then hardware) stop ASAP */
+            spin_lock(&urb->lock);
+            if (urb->status == -EINPROGRESS)
+                urb->status = -ESHUTDOWN;
+            spin_unlock(&urb->lock);
+
+            /* cleanup */
+            musb_cleanup_urb(urb, qh, urb->pipe & USB_DIR_IN);
+        }
+	} 
+
+	/* then just nuke all the others */
+	list_for_each_entry_safe (urb, tmp, &hep->urb_list, urb_list)
+		musb_giveback(qh, urb, -ESHUTDOWN);
+
+	spin_unlock_irqrestore(&musb->Lock, flags);
 }
 
 static int musb_h_get_frame_number(struct usb_hcd *hcd)
 {
 	struct musb	*musb = hcd_to_musb(hcd);
 
-	return musb_readw(musb->mregs, MUSB_FRAME);
+	return musb_readw(musb->pRegs, MGC_O_HDRC_FRAME);
 }
 
 static int musb_h_start(struct usb_hcd *hcd)
 {
-	struct musb	*musb = hcd_to_musb(hcd);
-
 	/* NOTE: musb_start() is called when the hub driver turns
 	 * on port power, or when (OTG) peripheral starts.
 	 */
-#ifdef CONFIG_AVM_POWER
-    setup_timer (&musb_giveback_timer, musb_deferred_giveback_func, (unsigned long)musb);
-    tasklet_init(&musb_giveback_tasklet, musb_deferred_giveback_func, (unsigned long)musb);
-    INIT_LIST_HEAD (&musb->urb_giveback_list);
-
-	if(!IS_ERR(&avm_powermanager_load_control_register) && &avm_powermanager_load_control_register) {
-		load_handle = avm_powermanager_load_control_register ("musb_hdrc", musb_load_control_callback, musb);
-	}
-#endif // CONFIG_AVM_POWER
-#ifdef AVM_MUX_HELPER
-    setup_timer (&musb_mux_helper_timer, musb_mux_helper_func, (unsigned long)musb);
-#endif    
-	 
 	hcd->state = HC_STATE_RUNNING;
-	musb->port1_status = 0;
+
+    init_timer(&NAK_timer);
+    NAK_timer.function = NAK_timer_func;
+    NAK_timer.data = (unsigned long) hcd_to_musb(hcd);
+
 	return 0;
 }
 
 static void musb_h_stop(struct usb_hcd *hcd)
 {
-
-#ifdef CONFIG_AVM_POWER
-	if (load_handle != NULL) {
-		avm_powermanager_load_control_release (load_handle);
-		load_handle = NULL;
-	}
-	/* complete all in list */
-	tasklet_schedule(&musb_giveback_tasklet);
-#endif // CONFIG_AVM_POWER
-
+    del_timer(&NAK_timer);
 	musb_stop(hcd_to_musb(hcd));
 	hcd->state = HC_STATE_HALT;
-}
-
-static int musb_bus_suspend(struct usb_hcd *hcd)
-{
-	struct musb	*musb = hcd_to_musb(hcd);
-	u8		devctl;
-
-	if (!is_host_active(musb))
-		return 0;
-
-	switch (musb->xceiv->state) {
-	case OTG_STATE_A_SUSPEND:
-		return 0;
-	case OTG_STATE_A_WAIT_VRISE:
-		/* ID could be grounded even if there's no device
-		 * on the other end of the cable.  NOTE that the
-		 * A_WAIT_VRISE timers are messy with MUSB...
-		 */
-		devctl = musb_readb(musb->mregs, MUSB_DEVCTL);
-		if ((devctl & MUSB_DEVCTL_VBUS) == MUSB_DEVCTL_VBUS)
-			musb->xceiv->state = OTG_STATE_A_WAIT_BCON;
-		break;
-	default:
-		break;
-	}
-
-	if (musb->is_active) {
-		WARNING("trying to suspend as %s while active\n",
-				otg_state_string(musb));
-		return -EBUSY;
-	} else
-		return 0;
-}
-
-static int musb_bus_resume(struct usb_hcd *hcd)
-{
-	/* resuming child port does the work */
-	return 0;
 }
 
 const struct hc_driver musb_hc_driver = {
 	.description		= "musb-hcd",
 	.product_desc		= "MUSB HDRC host driver",
-	.hcd_priv_size		= sizeof(struct musb),
+	.hcd_priv_size		= sizeof (struct musb),
 	.flags			= HCD_USB2 | HCD_MEMORY,
 
 	/* not using irq handler or reset hooks from usbcore, since
@@ -2533,8 +2196,8 @@ const struct hc_driver musb_hc_driver = {
 
 	.hub_status_data	= musb_hub_status_data,
 	.hub_control		= musb_hub_control,
-	.bus_suspend		= musb_bus_suspend,
-	.bus_resume		= musb_bus_resume,
-	/* .start_port_reset	= NULL, */
-	/* .hub_irq_enable	= NULL, */
+//	.bus_suspend		= musb_bus_suspend,
+//	.bus_resume		= musb_bus_resume,
+//	.start_port_reset	= NULL,
+//	.hub_irq_enable		= NULL,
 };
