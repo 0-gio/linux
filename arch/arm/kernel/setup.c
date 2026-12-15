@@ -7,7 +7,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/stddef.h>
@@ -18,16 +17,17 @@
 #include <linux/console.h>
 #include <linux/bootmem.h>
 #include <linux/seq_file.h>
-#include <linux/tty.h>
+#include <linux/screen_info.h>
 #include <linux/init.h>
 #include <linux/root_dev.h>
 #include <linux/cpu.h>
+#include <linux/ioport.h>
 #include <linux/interrupt.h>
+#include <linux/smp.h>
+#include <linux/env.h>
 
 #include <asm/cpu.h>
 #include <asm/elf.h>
-#include <asm/hardware.h>
-#include <asm/io.h>
 #include <asm/procinfo.h>
 #include <asm/setup.h>
 #include <asm/mach-types.h>
@@ -38,7 +38,20 @@
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
 
-#include <linux/env.h>
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#include <asm/io.h>
+#include <asm/arch/io.h>
+#include <asm/arch/hardware.h>
+#include <asm/arch/gpio.h>
+#if defined(CONFIG_ARCH_DAVINCI)
+#include <asm/arch/hw_control.h>
+#include <video/davincifb.h>
+#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+#include "compat.h"
 
 #ifndef MEM_SIZE
 #define MEM_SIZE	(16*1024*1024)
@@ -56,10 +69,7 @@ static int __init fpe_setup(char *line)
 __setup("fpe=", fpe_setup);
 #endif
 
-extern unsigned int mem_fclk_21285;
 extern void paging_init(struct meminfo *, struct machine_desc *desc);
-extern void convert_to_tag_list(struct tag *tags);
-extern void squash_mem_tags(struct tag *tag);
 extern void reboot_setup(char *str);
 extern int root_mountflags;
 extern void _stext, _text, _etext, __data_start, _edata, _end;
@@ -108,26 +118,44 @@ EXPORT_SYMBOL(elf_platform);
 unsigned long phys_initrd_start __initdata = 0;
 unsigned long phys_initrd_size __initdata = 0;
 
-static struct meminfo meminfo __initdata = { 0, };
+static struct meminfo meminfo __initdata = { 0 };
 static const char *cpu_name;
 static const char *machine_name;
 static char command_line[COMMAND_LINE_SIZE];
+
+char *getcmdline(void) {
+    return command_line;
+}
 
 static char default_command_line[COMMAND_LINE_SIZE] __initdata = CONFIG_CMDLINE;
 static union { char c[4]; unsigned long l; } endian_test __initdata = { { 'l', '?', '?', 'b' } };
 #define ENDIANNESS ((char)endian_test.l)
 
-int *pEnvironment;
-
 DEFINE_PER_CPU(struct cpuinfo_arm, cpu_data);
 
+int *pEnvironment;
 /*
  * Standard memory resources
  */
 static struct resource mem_res[] = {
-	{ "Video RAM",   0,     0,     IORESOURCE_MEM			},
-	{ "Kernel text", 0,     0,     IORESOURCE_MEM			},
-	{ "Kernel data", 0,     0,     IORESOURCE_MEM			}
+	{
+		.name = "Video RAM",
+		.start = 0,
+		.end = 0,
+		.flags = IORESOURCE_MEM
+	},
+	{
+		.name = "Kernel text",
+		.start = 0,
+		.end = 0,
+		.flags = IORESOURCE_MEM
+	},
+	{
+		.name = "Kernel data",
+		.start = 0,
+		.end = 0,
+		.flags = IORESOURCE_MEM
+	}
 };
 
 #define video_ram   mem_res[0]
@@ -135,9 +163,24 @@ static struct resource mem_res[] = {
 #define kernel_data mem_res[2]
 
 static struct resource io_res[] = {
-	{ "reserved",    0x3bc, 0x3be, IORESOURCE_IO | IORESOURCE_BUSY },
-	{ "reserved",    0x378, 0x37f, IORESOURCE_IO | IORESOURCE_BUSY },
-	{ "reserved",    0x278, 0x27f, IORESOURCE_IO | IORESOURCE_BUSY }
+	{
+		.name = "reserved",
+		.start = 0x3bc,
+		.end = 0x3be,
+		.flags = IORESOURCE_IO | IORESOURCE_BUSY
+	},
+	{
+		.name = "reserved",
+		.start = 0x378,
+		.end = 0x37f,
+		.flags = IORESOURCE_IO | IORESOURCE_BUSY
+	},
+	{
+		.name = "reserved",
+		.start = 0x278,
+		.end = 0x27f,
+		.flags = IORESOURCE_IO | IORESOURCE_BUSY
+	}
 };
 
 #define lp0 io_res[0]
@@ -211,7 +254,7 @@ static const char *proc_arch[] = {
 	"5TE",
 	"5TEJ",
 	"6TEJ",
-	"?(10)",
+	"7",
 	"?(11)",
 	"?(12)",
 	"?(13)",
@@ -258,20 +301,26 @@ static void __init dump_cpu_info(int cpu)
 			dump_cache("cache", cpu, CACHE_ISIZE(info));
 		}
 	}
+
+	if (arch_is_coherent())
+		printk("Cache coherency enabled\n");
 }
 
 int cpu_architecture(void)
 {
 	int cpu_arch;
 
-	if ((processor_id & 0x0000f000) == 0) {
+	if ((processor_id & 0x0008f000) == 0) {
 		cpu_arch = CPU_ARCH_UNKNOWN;
-	} else if ((processor_id & 0x0000f000) == 0x00007000) {
+	} else if ((processor_id & 0x0008f000) == 0x00007000) {
 		cpu_arch = (processor_id & (1 << 23)) ? CPU_ARCH_ARMv4T : CPU_ARCH_ARMv3;
-	} else {
+	} else if ((processor_id & 0x00080000) == 0x00000000) {
 		cpu_arch = (processor_id >> 16) & 7;
 		if (cpu_arch)
 			cpu_arch += CPU_ARCH_ARMv3;
+	} else {
+		/* the revised CPUID */
+		cpu_arch = ((processor_id >> 12) & 0xf) - 0xb + CPU_ARCH_ARMv6;
 	}
 
 	return cpu_arch;
@@ -281,7 +330,7 @@ int cpu_architecture(void)
  * These functions re-use the assembly code in head.S, which
  * already provide the required functionality.
  */
-extern struct proc_info_list *lookup_processor_type(void);
+extern struct proc_info_list *lookup_processor_type(unsigned int);
 extern struct machine_desc *lookup_machine_type(unsigned int);
 
 static void __init setup_processor(void)
@@ -293,7 +342,7 @@ static void __init setup_processor(void)
 	 * types.  The linker builds this table for us from the
 	 * entries in arch/arm/mm/proc-*.S
 	 */
-	list = lookup_processor_type();
+	list = lookup_processor_type(processor_id);
 	if (!list) {
 		printk("CPU configuration botched (ID %08x), unable "
 		       "to continue.\n", processor_id);
@@ -315,13 +364,19 @@ static void __init setup_processor(void)
 	cpu_cache = *list->cache;
 #endif
 
-	printk("CPU: %s [%08x] revision %d (ARMv%s)\n",
+	printk("CPU: %s [%08x] revision %d (ARMv%s), cr=%08lx\n",
 	       cpu_name, processor_id, (int)processor_id & 15,
-	       proc_arch[cpu_architecture()]);
+	       proc_arch[cpu_architecture()], cr_alignment);
 
-	sprintf(system_utsname.machine, "%s%c", list->arch_name, ENDIANNESS);
+	sprintf(init_utsname()->machine, "%s%c", list->arch_name, ENDIANNESS);
 	sprintf(elf_platform, "%s%c", list->elf_name, ENDIANNESS);
 	elf_hwcap = list->elf_hwcap;
+#ifndef CONFIG_ARM_THUMB
+	elf_hwcap &= ~HWCAP_THUMB;
+#endif
+#ifndef CONFIG_VFP
+	elf_hwcap &= ~HWCAP_VFP;
+#endif
 
 	cpu_proc_init();
 }
@@ -342,7 +397,8 @@ void cpu_init(void)
 		BUG();
 	}
 
-	dump_cpu_info(cpu);
+	if (system_state == SYSTEM_BOOTING)
+		dump_cpu_info(cpu);
 
 	/*
 	 * setup stacks for re-entrant exception handlers
@@ -400,16 +456,13 @@ static void __init early_initrd(char **p)
 }
 __early_param("initrd=", early_initrd);
 
-static void __init add_memory(unsigned long start, unsigned long size)
+static void __init arm_add_memory(unsigned long start, unsigned long size)
 {
 	/*
 	 * Ensure that start/size are aligned to a page boundary.
 	 * Size is appropriately rounded down, start is rounded up.
 	 */
-
 	size -= start & ~PAGE_MASK;
-
-    printk("[add_memory] size 0x%lx meminfo.nr_banks %d\n", size, meminfo.nr_banks);
 
 	meminfo.bank[meminfo.nr_banks].start = PAGE_ALIGN(start);
 	meminfo.bank[meminfo.nr_banks].size  = size & PAGE_MASK;
@@ -441,7 +494,7 @@ static void __init early_mem(char **p)
 	if (**p == '@')
 		start = memparse(*p + 1, p);
 
-	add_memory(start, size);
+	arm_add_memory(start, size);
 }
 __early_param("mem=", early_mem);
 
@@ -529,17 +582,15 @@ request_standard_resources(struct meminfo *mi, struct machine_desc *mdesc)
 
 		if (kernel_code.start >= res->start &&
 		    kernel_code.end <= res->end)
-			request_resource(res, &kernel_code);
+		    request_resource(res, &kernel_code);
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
-        printk("[request_standard_resources] bank %x: start=%lx end=%lx\n", i, res->start, res->end);
 	}
 
 	if (mdesc->video_start) {
 		video_ram.start = mdesc->video_start;
 		video_ram.end   = mdesc->video_end;
-        printk("[request_standard_resources] video:  start=%x end=%x\n", mdesc->video_start, mdesc->video_end);
 		request_resource(&iomem_resource, &video_ram);
 	}
 
@@ -585,9 +636,7 @@ static int __init parse_tag_mem32(const struct tag *tag)
 			tag->u.mem.start, tag->u.mem.size / 1024);
 		return -EINVAL;
 	}
-    printk("[parse_tag_mem32] start 0x%x size 0x%x\n", tag->u.mem.start, tag->u.mem.size);
-	add_memory(tag->u.mem.start, tag->u.mem.size);
-
+	arm_add_memory(tag->u.mem.start, tag->u.mem.size);
 	return 0;
 }
 
@@ -669,11 +718,8 @@ __tagtable(ATAG_REVISION, parse_tag_revision);
 
 static int __init parse_tag_cmdline(const struct tag *tag)
 {
-    int len = strlen(default_command_line);
-    
-    if (len)
-        strncat(default_command_line, " ", COMMAND_LINE_SIZE - len);
-    strncat(default_command_line, tag->u.cmdline.cmdline, COMMAND_LINE_SIZE-len-1);
+	strlcat(default_command_line, " ", COMMAND_LINE_SIZE - strlen(default_command_line) - 1);
+	strlcat(default_command_line, tag->u.cmdline.cmdline, COMMAND_LINE_SIZE - strlen(default_command_line) - 1);
 	return 0;
 }
 
@@ -697,7 +743,6 @@ static int __init parse_tag(const struct tag *tag)
 	extern struct tagtable __tagtable_begin, __tagtable_end;
 	struct tagtable *t;
 
-    printk("[parse_tag] tag 0x%x\n", tag->hdr.tag);
 	for (t = &__tagtable_begin; t < &__tagtable_end; t++)
 		if (tag->hdr.tag == t->tag) {
 			t->parse(tag);
@@ -750,38 +795,113 @@ arch_initcall(customize_machine);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+unsigned int davinci_revision[5] = { 123, 0, 0, 0, 0 };
+EXPORT_SYMBOL(davinci_revision);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int hw_revision_setup(char *ptr) {
+    unsigned int i = 0;
+    unsigned int my_atoi(char *p);
+    printk("[hw_revision_setup] str=\"%s\"\n", ptr);
+    while(ptr && *ptr) {
+        printk("[hw_revision_setup] HWRevision: %s\n", ptr);
+        davinci_revision[i++] = my_atoi(ptr);
+        ptr = strchr(ptr, '.');
+        if(ptr) {
+            ptr++;
+            if(*ptr == ' ')
+                break;
+        }
+        if(i >= sizeof(davinci_revision) / sizeof(davinci_revision[0]))
+            break;
+    }
+    return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * zuerst suchen wir das Ende des Filesystems - auf der 8020 wird es in den RAM geladen
+ * dahinter können wir dem Kernel weiteren Speicher zuordnen
+ * wenn das Filesystem ins RAM geladen wurde wird ein neuer Memorybereich hinzugefügt,
+ * ansonsten wird nur die size des bereits eingerichteten angepasst
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_ARCH_DAVINCI)       /*--- wir haben 8MB mehr Speicher als im Urlader angegeben ---*/
+static int __init davinci_add_memory(unsigned int size) {
+
+    char buffer[32];
+    char *pstr;
+    unsigned int start, end;
+    unsigned int my_atoi(char *p);
+
+    memset(buffer, 0, 32);
+    if (strstr(saved_command_line, "mtdram1=")) {
+        pstr = strstr(saved_command_line, "mtdram1=") + sizeof("mtdram1=") - 1;
+        memcpy(buffer, pstr, sizeof("0x80000000,0x80000000"));
+        pstr = buffer;
+        /*--- printk("[davinci_move_filesystem] pstr %s\n", pstr); ---*/
+        start = my_atoi(pstr);
+        pstr = strchr(pstr, ',') + 1;
+        /*--- printk("[davinci_move_filesystem] pstr %s\n", pstr); ---*/
+        end = my_atoi(pstr);
+        /*--- printk("[davinci_move_filesystem] start 0x%x end 0x%x\n", start, end); ---*/
+        
+        arm_add_memory(end, size);
+        return 1;
+    }
+    return 0;
+}
+
+static void __init davinci_change_memory(unsigned int size) {
+
+    if (meminfo.nr_banks == 1) {            /*--- wir haben nur einen Memorybereich eingetragen ---*/
+        meminfo.bank[0].size += size;
+    }
+
+}
+
+static unsigned int __init search_fb_memory(void) {
+
+    unsigned int address = inl(OSD_OSDWIN0ADR);
+
+    if (!address) {
+        printk("[search_fb_memory] <ERROR: no memory found> 0x%x 0x%x 0x%x 0x%x \n", 
+                inl(OSD_VIDWIN0ADR), inl(OSD_VIDWIN1ADR), inl(OSD_OSDWIN0ADR), inl(OSD_OSDWIN1ADR));
+    }
+
+    return address;
+
+}
+
+#endif
+
+extern unsigned int davincifb_base_address;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void __init setup_arch(char **cmdline_p)
 {
 	struct tag *tags = (struct tag *)&init_tags;
 	struct machine_desc *mdesc;
 	char *from = default_command_line;
+    void set_flash_architecture(unsigned paged);
 
 	setup_processor();
 	mdesc = setup_machine(machine_arch_type);
 	machine_name = mdesc->name;
 
-    printk("[setup_arch] mdesc 0x%p\n", mdesc);
-
 	if (mdesc->soft_reboot)
 		reboot_setup("s");
 
-	if (mdesc->boot_params) {
-        printk("[setup_arch] tags from boot_params\n");
+	if (mdesc->boot_params)
 		tags = phys_to_virt(mdesc->boot_params);
-    }
 
 	/*
 	 * If we have the old style parameters, convert them to
 	 * a tag list.
 	 */
-    printk("[setup_arch] search tags 0x%p\n", tags);
 	if (tags->hdr.tag != ATAG_CORE)
 		convert_to_tag_list(tags);
-
-	if (tags->hdr.tag != ATAG_CORE) {
-        printk ("[setup_arch] invalid tags in boot_params\n");
+	if (tags->hdr.tag != ATAG_CORE)
 		tags = (struct tag *)&init_tags;
-    }
 
 	if (mdesc->fixup)
 		mdesc->fixup(mdesc, tags, &from, &meminfo);
@@ -799,11 +919,30 @@ void __init setup_arch(char **cmdline_p)
 
 	memcpy(saved_command_line, from, COMMAND_LINE_SIZE);
 	saved_command_line[COMMAND_LINE_SIZE-1] = '\0';
-    printk("[setup_arch] saved_command_line %s\n", saved_command_line);
 	parse_cmdline(cmdline_p, from);
 
+#if defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MACH_DAVINCI_8160_AVM)
+    if (!davinci_add_memory(16<<20))            /*--- wir haben 16MB mehr Speicher als im Urlader angegeben ---*/
+        davinci_change_memory(16<<20);
+#endif
+
 	paging_init(&meminfo, mdesc);
+
+#if defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MACH_DAVINCI_8160_AVM)
+    davincifb_base_address = search_fb_memory();
+
+    /*--- jeder FRAME-Buffer muss 4k aligned sein - also maximal 16k zusaetzlich reservieren ---*/
+    if (davincifb_base_address)
+        reserve_bootmem(davincifb_base_address, (OSD0_FB_SIZE+OSD1_FB_SIZE+VID0_FB_SIZE+VID1_FB_SIZE+((4*4)<<10)));
+#else
+    davincifb_base_address = 0x00000000;
+#endif
+
 	request_standard_resources(&meminfo, mdesc);
+
+#ifdef CONFIG_SMP
+	smp_init_cpus();
+#endif
 
 	cpu_init();
 
@@ -821,15 +960,76 @@ void __init setup_arch(char **cmdline_p)
 	conswitchp = &dummy_con;
 #endif
 #endif
-
     /*--- das Environment kann erst initialisiert werden, wenn das Memorymapping eingerichtet ist ---*/
-    env_init(phys_to_virt((unsigned long)pEnvironment));
-}
+#if defined(CONFIG_ARCH_DAVINCI)
+    if(strstr(saved_command_line, "HWRevision=")) { 
+        hw_revision_setup(strstr(saved_command_line, "HWRevision=") + sizeof("HWRevision=") - 1);
+    }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *getcmdline(void) {
-    return default_command_line;
+#ifdef CONFIG_MTD_COMPLEX_MAPPINGS 
+    if(davinci_revision[1] == 1) {
+        struct gpio_controller *GPIO = (struct gpio_controller *)IO_ADDRESS(DAVINCI_GPIO_BASE);
+        int i, *pi;
+        static struct resource my_gpio_resource[4] = {
+            {
+                .name = "flash A20",
+                .start = CONFIG_MTD_PAGED_BIT_A20,
+                .end   = CONFIG_MTD_PAGED_BIT_A20,
+                .flags = IORESOURCE_IO		
+            },
+            {
+                .name = "flash A21",
+                .start = CONFIG_MTD_PAGED_BIT_A21,
+                .end   = CONFIG_MTD_PAGED_BIT_A21,
+                .flags = IORESOURCE_IO		
+            },
+            {
+                .name = "flash A22",
+                .start = CONFIG_MTD_PAGED_BIT_A22,
+                .end   = CONFIG_MTD_PAGED_BIT_A22,
+                .flags = IORESOURCE_IO		
+            },
+            {
+                .name = "flash A23",
+                .start = CONFIG_MTD_PAGED_BIT_A23,
+                .end   = CONFIG_MTD_PAGED_BIT_A23,
+                .flags = IORESOURCE_IO		
+            }
+        };
+        for(i = 0 ; i < 4 ; i++) {
+            if(request_resource(&gpio_resource, &my_gpio_resource[i]))
+                printk(KERN_ERR "ERROR: mapped flash: gpio %u not available\n", my_gpio_resource[i].start);
+        }
+
+        set_flash_architecture(1);
+        /*--- board_setup_gpio("neue hardware", 4); ---*/
+        davinci_gpio_ctrl(CONFIG_MTD_PAGED_BIT_A20, GPIO_PIN, GPIO_OUTPUT_PIN);
+        davinci_gpio_ctrl(CONFIG_MTD_PAGED_BIT_A21, GPIO_PIN, GPIO_OUTPUT_PIN);
+        davinci_gpio_ctrl(CONFIG_MTD_PAGED_BIT_A22, GPIO_PIN, GPIO_OUTPUT_PIN);
+        davinci_gpio_ctrl(CONFIG_MTD_PAGED_BIT_A23, GPIO_PIN, GPIO_OUTPUT_PIN);
+
+        GPIO->clr_data =
+                (1 << CONFIG_MTD_PAGED_BIT_A20) |
+                (1 << CONFIG_MTD_PAGED_BIT_A21) |
+                (1 << CONFIG_MTD_PAGED_BIT_A22) |
+                (1 << CONFIG_MTD_PAGED_BIT_A23);
+
+        pi = (int *)EMIF_ADDRESS(0x02000000);
+        for(i = 0 ; i < 32 ; i++, pi++) {
+            printk("0x%p: 0x%x\n", pi, *pi);
+        }
+        env_init(phys_to_virt((unsigned long)pEnvironment), ENV_LOCATION_PHY_RAM);
+
+        gpio_control_hw(scart_sig_on, 1);
+        gpio_control_hw(scart_signal_rgb, 1);
+
+        return;
+    }
+#endif /*--- #ifdef CONFIG_MTD_COMPLEX_MAPPINGS ---*/ 
+
+    set_flash_architecture(0);
+#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
+    env_init((unsigned int *)phys_to_virt((unsigned long)pEnvironment), ENV_LOCATION_FLASH);
 }
 
 
@@ -837,8 +1037,8 @@ static int __init topology_init(void)
 {
 	int cpu;
 
-	for_each_cpu(cpu)
-		register_cpu(&per_cpu(cpu_data, cpu).cpu, cpu, NULL);
+	for_each_possible_cpu(cpu)
+		register_cpu(&per_cpu(cpu_data, cpu).cpu, cpu);
 
 	return 0;
 }
@@ -883,7 +1083,12 @@ static int c_show(struct seq_file *m, void *v)
 
 #if defined(CONFIG_SMP)
 	for_each_online_cpu(i) {
-		seq_printf(m, "Processor\t: %d\n", i);
+		/*
+		 * glibc reads /proc/cpuinfo to determine the number of
+		 * online processors, looking for lines beginning with
+		 * "processor".  Give glibc what it expects.
+		 */
+		seq_printf(m, "processor\t: %d\n", i);
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n\n",
 			   per_cpu(cpu_data, i).loops_per_jiffy / (500000UL/HZ),
 			   (per_cpu(cpu_data, i).loops_per_jiffy / (5000UL/HZ)) % 100);
@@ -904,11 +1109,11 @@ static int c_show(struct seq_file *m, void *v)
 	seq_printf(m, "\nCPU implementer\t: 0x%02x\n", processor_id >> 24);
 	seq_printf(m, "CPU architecture: %s\n", proc_arch[cpu_architecture()]);
 
-	if ((processor_id & 0x0000f000) == 0x00000000) {
+	if ((processor_id & 0x0008f000) == 0x00000000) {
 		/* pre-ARM7 */
 		seq_printf(m, "CPU part\t\t: %07x\n", processor_id >> 4);
 	} else {
-		if ((processor_id & 0x0000f000) == 0x00007000) {
+		if ((processor_id & 0x0008f000) == 0x00007000) {
 			/* ARM7 */
 			seq_printf(m, "CPU variant\t: 0x%02x\n",
 				   (processor_id >> 16) & 127);

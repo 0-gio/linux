@@ -19,7 +19,44 @@
 #ifndef _avm_profile_h_
 #define _avm_profile_h_
 
+#define AVM_PROFILING_VERSION   2
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#if defined(CONFIG_ARM)
+#define avm_profile_counter()   davinci_get_check_idle_timer();
+#define avm_profile_sdramacess()      0
+#define avm_profile_sdramactivate()   0
+#endif
+#if defined(CONFIG_MIPS)
+#define avm_profile_counter()   read_c0_count()
+#include <linux/skbuff.h>
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_emif.h>
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+#ifdef CONFIG_FUSIV_VX180
+#include <asm/mipsregs.h>
+static inline unsigned int avm_profile_sdramacess(void) {
+    return read_c0_perfcntr0();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_profile_sdramactivate(void) {
+    return read_c0_perfcntr1();
+}
+#else /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
+static inline unsigned int avm_profile_sdramacess(void) {
+    struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
+    return UR8_EMIF_register_memory_map->TotalAccesses; 
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_profile_sdramactivate(void) {
+    struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
+    return UR8_EMIF_register_memory_map->TotalActivate; 
+}
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
 
 enum _avm_profile_data_type {
     avm_profile_data_type_free,
@@ -49,42 +86,50 @@ enum _avm_profile_data_type {
 };
 
 struct _avm_profile_data {
-    enum _avm_profile_data_type type : 16;
-    struct task_struct *curr;
-    unsigned int id : 16;
-    unsigned int addr;  /* obersten 3 bit geben die quelle an */
-    unsigned int time;
-    unsigned int total_access;
-    unsigned int total_activate;
+    /* offset 0x00 */ struct task_struct *curr;
+    /* offset 0x04 */ enum _avm_profile_data_type type : 16;
+    /* offset 0x06 */ unsigned int id : 16;
+    /* offset 0x08 */ unsigned int addr;  /* obersten 3 bit geben die quelle an */
+    /* offset 0x0C */ unsigned int time;
+    /* offset 0x10 */ unsigned int total_access;
+    /* offset 0x14 */ unsigned int total_activate;
+    /* length 0x18 */
 };
 
-void avm_simple_profiling_text(const  char *text);
-void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
-unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irqnum);
-struct _avm_profile_data *avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff);
+#define profile_DataSetsPerBlock        ((1 << PAGE_SHIFT) / sizeof(struct _avm_profile_data))
+/*--- #define profile_DataSetsPerBlock        170 ---*/  /*--- 4096 / 0x18 ==> 170... */
+#define profile_BlockNeeded             (CONFIG_AVM_PROFILING_TRACE_MODE * 10)
+/*--- #define PROFILE_BUFFER_LEN              (profile_BlockNeeded * (1 << PAGE_SHIFT)) ---*/
 
-#include <asm/mips-boards/ohio.h>
-#include <asm/mach-ohio/hw_emif.h>
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int avm_profile_sdramacess(void) {
-    struct EMIF_register_memory_map *OHIO_EMIF_register_memory_map = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
-    return OHIO_EMIF_register_memory_map->TotalAccesses; 
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int avm_profile_sdramactivate(void) {
-    struct EMIF_register_memory_map *OHIO_EMIF_register_memory_map = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
-    return OHIO_EMIF_register_memory_map->TotalActivate; 
-}
-#define avm_profile_counter()   read_c0_count()
+#if defined(AVM_PROFILING_VERSION)
+struct _simple_profiling {
+    void *data[profile_BlockNeeded];
+    atomic_t pos;
+    unsigned int len;
+    unsigned int enabled;
+    unsigned int mode;
+    unsigned long start_time;
+    unsigned long end_time;
+    unsigned int wraparround;
+    spinlock_t lock;
+};
+#endif/*--- #if defined(AVM_PROFILING_VERSION) ---*/
+
+extern struct _simple_profiling simple_profiling;
+
+
+void avm_simple_profiling_text(const  char *text);
+void avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb);
+void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
+unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num);
+void avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff);
+struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx);
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#define avm_profile_counter()
 #define avm_simple_profiling_text(text)
-#define avm_simple_profiling_log(type, addr, id)
-#define avm_simple_profiling(regs, irqnum)
-#define avm_simple_profiling_enable(on, count, timediff)     NULL;
+#define avm_simple_profiling_log(addr, id)
+#define avm_simple_profiling(regs)
+#define avm_simple_profiling_enable(on, count, timediff)
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #endif /*--- #ifndef _avm_profile_h_ ---*/

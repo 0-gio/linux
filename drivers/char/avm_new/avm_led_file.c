@@ -19,7 +19,6 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -27,7 +26,6 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -409,7 +407,7 @@ static int avm_led_ioctl( struct inode * inode, struct file * file, unsigned int
             } 
             avm_led_virt_led_action(handle, L.led_action.state);
 #else /*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) ---*/
-            ret = -EACCES		
+            ret = -EACCES;
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) ---*/
             break;
     }

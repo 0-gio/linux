@@ -19,7 +19,6 @@
 #ifndef _AVM_LED_DRIVER_H_
 #define _AVM_LED_DRIVER_H_
 
-#include <linux/config.h>
 #include <linux/version.h>
 
 /*------------------------------------------------------------------------------------------*\

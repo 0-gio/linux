@@ -19,6 +19,13 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_TFFS_CRYPT)
+#include <linux/crypto.h>
+extern unsigned char *tffs_fs_key;
+#endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
@@ -75,6 +82,16 @@ struct _tffs_open {
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;
+#if defined(CONFIG_TFFS_CRYPT)
+    unsigned int key_len;
+#ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION
+    unsigned char key[16];
+#else /*--- #ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION ---*/
+    unsigned char *key;
+#endif /*--- #else ---*/ /*--- #ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION ---*/
+    struct crypto_tfm tfm;
+    unsigned int workspace[140];
+#endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
 };
 
 

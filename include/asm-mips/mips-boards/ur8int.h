@@ -104,11 +104,13 @@ extern unsigned long long ur8_nsec_timer(void);
 #define UR8_MAX_INT_VIRTUAL            (32 * MAX_VLYNQ_DEVICES)
 #define UR8_INT_START_VIRTUAL          UR8_INT_END_SECONDARY          
 #define UR8_INT_END_VIRTUAL            (UR8_MAX_INT_VIRTUAL + UR8_INT_END_SECONDARY)
+#else /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
+#define UR8_INT_END_VIRTUAL            UR8_INT_END_SECONDARY
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 
 #if defined(CONFIG_PCI )
 #define UR8_INT_PCI_BEGIN		( UR8_INT_END_VIRTUAL )
-#define UR8_INT_PCI_END		    	( UR8_INT_PCI_BEGIN + 4 * MAX_PCI_DEVICES)
+#define UR8_INT_PCI_END		    ( UR8_INT_PCI_BEGIN + 4)
 #define UR8_INT_END			UR8_INT_PCI_END
 
 #define UR8_PCI_INTA_SWIRQ		( UR8_INT_PCI_BEGIN + 0 )
@@ -185,4 +187,7 @@ extern unsigned long long ur8_nsec_timer(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#define UR8_C55_INTR_SET                   ((unsigned int *)(KERNEL_ADDR(0x08611A2C)))
+#define UR8_C55_INTR_CLEAR                 ((unsigned int *)(KERNEL_ADDR(0x08611A30)))
+#define UR8_C55_NMI_REG                    ((unsigned int *)(KERNEL_ADDR(0x08611A00)))
 #endif /* !(_MIPS_UR8INT_H) */

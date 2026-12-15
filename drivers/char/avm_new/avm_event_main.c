@@ -25,13 +25,12 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -78,7 +77,7 @@ extern spinlock_t avm_event_lock;
 \*------------------------------------------------------------------------------------------*/
 static int atomic_test_and_set(unsigned int *ptr, unsigned int value) {
     int ret = 0;
-    int flags;
+    unsigned long flags;
     LOCAL_LOCK();
     if(*ptr == 0) {
         *ptr = value;
@@ -91,7 +90,7 @@ static int atomic_test_and_set(unsigned int *ptr, unsigned int value) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_set_bits_long_long(unsigned long long *Dest, unsigned long long or_mask) {
-    int flags;
+    unsigned long flags;
     LOCAL_LOCK();
     *Dest |= or_mask;
     LOCAL_UNLOCK();
@@ -100,7 +99,7 @@ static void atomic_set_bits_long_long(unsigned long long *Dest, unsigned long lo
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_clear_bits_long_long(unsigned long long *Dest, unsigned long long or_mask) {
-    int flags;
+    unsigned long flags;
     LOCAL_LOCK();
     *Dest &= ~or_mask;
     LOCAL_UNLOCK();
@@ -109,7 +108,7 @@ static void atomic_clear_bits_long_long(unsigned long long *Dest, unsigned long 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_add_value(unsigned int *addr, signed int value) {
-	int	flags;
+	unsigned long flags;
     LOCAL_LOCK();
     *addr += value;
     LOCAL_UNLOCK();
@@ -118,7 +117,7 @@ static void atomic_add_value(unsigned int *addr, signed int value) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_add_to_front_of_queue(struct _avm_event_open_data *open_data) {
-	int	flags;
+	unsigned long flags;
 
     open_data->next = open_data->prev = NULL;
 
@@ -138,7 +137,7 @@ static void atomic_add_to_front_of_queue(struct _avm_event_open_data *open_data)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_rm_from_queue(struct _avm_event_open_data *open_data) {
-	int	flags;
+	unsigned long flags;
     LOCAL_LOCK();
 
     if(open_data->prev) {
@@ -253,7 +252,7 @@ void dump_all_user_data(void) {
             return;
         } else if(D->data) {
             struct _avm_event_header *event_header; 
-            event_header = (struct _avm_event_header *)(I->data->data);
+            event_header = (struct _avm_event_header *)(D->data);
             if(count > 0) {
                 printk("[dump_all_user_data] %u unused Data(s)\n", count);
                 count = 0;
@@ -290,7 +289,7 @@ int avm_event_register(struct _avm_event_open_data *open_data, struct _avm_event
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_event_release(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_release *data) {
+int avm_event_release(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_release *data __attribute__((unused))) {
     unsigned int i;
     DEB_INFO("[avm_event_release]: first=0x%p last=0x%p\n", first, last);
 
@@ -322,7 +321,7 @@ int avm_event_trigger(struct _avm_event_open_data *open_data, struct _avm_event_
 /*------------------------------------------------------------------------------------------*\
  * Den ersten Eintrag für den man benachrichtigt wurde holen
 \*------------------------------------------------------------------------------------------*/
-int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buffer, unsigned int *rx_buffer_length, unsigned int *event_pos) {
+int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buffer, unsigned int *rx_buffer_length, unsigned int *event_pos __attribute__((unused))) {
     if(open_data->item) {
         *rx_buffer        = open_data->item->data->data;
         *rx_buffer_length = open_data->item->data->data_length;
@@ -338,8 +337,8 @@ int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buf
  * Ruecksetzen der notified Maske, herunterzaehlen des link_count und ggf. freigaben
  * der event_data
 \*------------------------------------------------------------------------------------------*/
-void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos) {
-    int flags;
+void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos __attribute__((unused))) {
+    unsigned long flags;
     struct _avm_event_item *I = (struct _avm_event_item *) open_data->item;
     DEB_INFO("[avm_event_commit]: Name=%s\n", open_data->Name);
     if(I) { /*--- wenn ein event item vorhanden ---*/
@@ -538,7 +537,7 @@ int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigned int d
  * wird von beiden Kontexten aufgerufen
 \*------------------------------------------------------------------------------------------*/
 int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_event_data *D) {
-    int flags;
+    unsigned long flags;
     struct _avm_event_item *I;
 
     I = avm_event_alloc_item();

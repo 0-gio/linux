@@ -1,0 +1,1 @@
+gcc -o mkbootimg -I../../u-boot-1.1.3-adi/include mkbootimg.c crc32.c

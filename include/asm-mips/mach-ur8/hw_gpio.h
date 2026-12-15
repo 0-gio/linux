@@ -60,6 +60,51 @@
 #define GPIO_BIT_PINTC             	 1
 #define GPIO_BIT_DRVVBUS           	 0
 
+#define _GPIO_BIT_MII2RD1           43
+#define _GPIO_BIT_MII2RD0           42
+#define _GPIO_BIT_MII2TD1           41
+#define _GPIO_BIT_MII2TD0           40
+#define _GPIO_BIT_PREQ2             39 
+#define _GPIO_BIT_PREQ1             38
+#define _GPIO_BIT_EINT              37
+#define _GPIO_BIT_MII2RER           36
+#define _GPIO_BIT_MII2RDV           35
+#define _GPIO_BIT_MII2CRS           34 
+#define _GPIO_BIT_MII2COL           33 
+#define _GPIO_BIT_MII2TCLK          32
+#define _GPIO_BIT_MII2RCLK          31
+#define _GPIO_BIT_MII2RD3           30
+#define _GPIO_BIT_MII2RD2           29
+#define _GPIO_BIT_VLRXD1            28
+#define _GPIO_BIT_VLRXD0            27
+#define _GPIO_BIT_PINTB  		    26
+#define _GPIO_BIT_PGNT2            	25
+#define _GPIO_BIT_PGNT1            	24
+#define _GPIO_BIT_CE3              	23
+#define _GPIO_BIT_MII2TEN          	22
+#define _GPIO_BIT_MII2TD3         	21
+#define _GPIO_BIT_MII2TD2         	20
+#define _GPIO_BIT_UARTB_RD         	19
+#define _GPIO_BIT_UARTB_TD         	18
+#define _GPIO_BIT_UARTA_CTS        	17
+#define _GPIO_BIT_UARTA_TD         	16
+#define _GPIO_BIT_UARTA_RD       	15
+#define _GPIO_BIT_SPI_RX           	14
+#define _GPIO_BIT_SPI_TX           	13
+#define _GPIO_BIT_SPI_CLK          	12
+#define _GPIO_BIT_SPI_S1           	11
+#define _GPIO_BIT_SPI_S0           	10
+#define _GPIO_BIT_UARTA_RTS        	 9
+#define _GPIO_BIT_UARTC_RD           8
+#define _GPIO_BIT_UARTC_TD         	 7
+#define _GPIO_BIT_TDMTD            	 6
+#define _GPIO_BIT_TDMFS           	 5
+#define _GPIO_BIT_TDMCLK           	 4
+#define _GPIO_BIT_TDMRD            	 3
+#define _GPIO_BIT_JEMU1            	 2
+#define _GPIO_BIT_PINTC            	 1
+#define _GPIO_BIT_DRVVBUS          	 0
+
 #define GPIO_MASK_MII2RD1            (1 << 11)
 #define GPIO_MASK_MII2RD0            (1 << 10)
 #define GPIO_MASK_MII2TD1            (1 <<  9)
@@ -163,8 +208,8 @@ union _hw_gpio_bits {
         /*--- Bit 15 ----*/ unsigned int uart0_rd : 1;
         /*--- Bit 16 ----*/ unsigned int uart0_td : 1;
         /*--- Bit 17 ----*/ unsigned int uart0_cts : 1;
-        /*--- Bit 18 ----*/ unsigned int uart1_rd : 1;
-        /*--- Bit 19 ----*/ unsigned int uart1_td : 1;
+        /*--- Bit 18 ----*/ unsigned int uart1_td : 1;
+        /*--- Bit 19 ----*/ unsigned int uart1_rd : 1;
         /*--- Bit 20 ----*/ unsigned int mii2td2 : 1;
         /*--- Bit 21 ----*/ unsigned int mii2td3 : 1;
         /*--- Bit 22 ----*/ unsigned int mii2ten : 1;

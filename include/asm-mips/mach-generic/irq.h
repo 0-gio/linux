@@ -8,6 +8,6 @@
 #ifndef __ASM_MACH_GENERIC_IRQ_H
 #define __ASM_MACH_GENERIC_IRQ_H
 
-#define NR_IRQS	256
+#define NR_IRQS	128
 
 #endif /* __ASM_MACH_GENERIC_IRQ_H */

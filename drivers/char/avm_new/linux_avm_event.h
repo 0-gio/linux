@@ -69,8 +69,10 @@ enum _avm_event_id {
     avm_event_id_autoprov                = 7,  
     avm_event_id_usb_status              = 8,
 
-    avm_event_id_dsl_status              = 16,
-    avm_event_id_dsl_connect_status      = 17,
+    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in dsl_avm_event.h ---*/
+    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in dsl_avm_event.h ---*/
+    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in dsl_avm_event.h ---*/
+    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in dsl_avm_event.h ---*/
 
     avm_event_id_push_button             = 19,
     avm_event_id_telefon_wlan_command    = 20,
@@ -172,6 +174,9 @@ struct _avm_event {
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     dev_t               device;
     struct cdev        *cdev;
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
+    struct class *osclass;
+#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 	devfs_handle_t      devfs_handle;
     unsigned int        major;
@@ -316,7 +321,7 @@ extern unsigned long long avm_event_source_mask;
 \*------------------------------------------------------------------------------------------*/
 #if defined(__KERNEL__)
 void avm_event_push_button_deinit(void);
-void avm_event_push_button_init(void);
+int avm_event_push_button_init(void);
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 
@@ -453,14 +458,13 @@ struct _avm_event_powermanagment_status {
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_cpu_idle {
     struct _avm_event_header      event_header;
-    unsigned char cpu_idle;          /*--- 0 - 100 %  ---*/
-    unsigned char dsl_dsp_idle;      /*--- 0 - 100 % ---*/
-    unsigned char voice_dsp_idle;    /*--- 0 - 100 % ---*/
+    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
+    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
+    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
     unsigned char mem_strictlyused;  /*--- absolut notwendige Speicher (Active + Dirty + Writeback + Mapped + Slab) in Prozent ---*/
     unsigned char mem_cacheused;     /*--- cached Speicher, d.h. alles was verwerfbar in Prozent ---*/
     unsigned char mem_physfree;      /*--- freier Speicher (MemFree) in Prozent ---*/
 };
-
 /*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
 \*--------------------------------------------------------------------------------*/
@@ -488,7 +492,7 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
     unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
     unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
-	unsigned char   dect_status;      /*--- DECT-Status 1: ECO-Mode aktiv ---*/
+	unsigned char   dect_status;      /*--- DECT-Status ---*/
 	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/

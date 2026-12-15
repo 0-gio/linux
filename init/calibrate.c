@@ -131,7 +131,8 @@ void __devinit calibrate_delay(void)
 			loops_per_jiffy);
 	} else {
 		loops_per_jiffy = (1<<12);
-		printk("Calibrating delay loop... ");
+
+		printk(KERN_DEBUG "Calibrating delay loop... ");
 		while ((loops_per_jiffy <<= 1) != 0) {
 			/* wait for "start of" clock tick */
 			ticks = jiffies;
@@ -167,8 +168,6 @@ void __devinit calibrate_delay(void)
 			loops_per_jiffy/(500000/HZ),
 			(loops_per_jiffy/(5000/HZ)) % 100,
 			loops_per_jiffy);
-
-        printk("loops_per_jiffy=%lu\n", loops_per_jiffy);
 	}
 
 }

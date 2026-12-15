@@ -5,7 +5,7 @@
 
 union emu_mgt {
     volatile unsigned int Register;
-    volatile struct __emu_mgt {
+    struct __emu_mgt {
         volatile unsigned int free       :1;
         volatile unsigned int soft       :1;
         volatile unsigned int reserved   :30; 
@@ -14,7 +14,7 @@ union emu_mgt {
 
 union timer_tcr {
     volatile unsigned int Register;
-    volatile struct __timer_tcr {
+    struct __timer_tcr {
         volatile unsigned int reserved1  :6;
         volatile unsigned int enable12   :2;
         volatile unsigned int clksrc     :1;
@@ -26,7 +26,7 @@ union timer_tcr {
 
 union timer_tgcr {
     volatile unsigned int Register;
-    volatile struct __timer_tgcr {
+    struct __timer_tgcr {
         volatile unsigned int unreset12  :1;
         volatile unsigned int unreset34  :1;
         volatile unsigned int timmode    :2;
@@ -39,7 +39,7 @@ union timer_tgcr {
 
 union timer_wdtcr {
     volatile unsigned int Register;
-    volatile struct __timer_wdtcr {
+    struct __timer_wdtcr {
         volatile unsigned int reserved       :12;
         volatile unsigned int reservedzero   :2;
         volatile unsigned int wdt_enable     :1;
@@ -48,7 +48,7 @@ union timer_wdtcr {
     } Bits;
 };
 
-struct davinci_hw_timer {
+struct timer {
     volatile unsigned int   pid12;
     union emu_mgt           emumgt_clkspd;
     volatile unsigned int   reserved1;
@@ -64,3 +64,4 @@ struct davinci_hw_timer {
 
 
 #endif /*--- #ifndef _HW_TIMER_H_ ---*/
+

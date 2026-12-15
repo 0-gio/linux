@@ -62,6 +62,23 @@ config HW_CONSOLE
 	depends on VT && !S390 && !UML
 	default y
 
+config VT_HW_CONSOLE_BINDING
+       bool "Support for binding and unbinding console drivers"
+       depends on HW_CONSOLE
+       default n
+       ---help---
+         The virtual terminal is the device that interacts with the physical
+         terminal through console drivers. On these systems, at least one
+         console driver is loaded. In other configurations, additional console
+         drivers may be enabled, such as the framebuffer console. If more than
+         1 console driver is enabled, setting this to 'y' will allow you to
+         select the console driver that will serve as the backend for the
+         virtual terminals.
+
+	 See <file:Documentation/console/console.txt> for more
+	 information. For framebuffer console users, please refer to
+	 <file:Documentation/fb/fbcon.txt>.
+
 config SERIAL_NONSTANDARD
 	bool "Non-standard serial port support"
 	---help---
@@ -80,7 +97,7 @@ config SERIAL_NONSTANDARD
 
 config COMPUTONE
 	tristate "Computone IntelliPort Plus serial support"
-	depends on SERIAL_NONSTANDARD && BROKEN_ON_SMP && (BROKEN || !SPARC32)
+	depends on SERIAL_NONSTANDARD
 	---help---
 	  This driver supports the entire family of Intelliport II/Plus
 	  controllers with the exception of the MicroChannel controllers and
@@ -138,7 +155,7 @@ config CYZ_INTR
 
 config DIGIEPCA
 	tristate "Digiboard Intelligent Async Support"
-	depends on SERIAL_NONSTANDARD && BROKEN_ON_SMP && (!64BIT || BROKEN)
+	depends on SERIAL_NONSTANDARD
 	---help---
 	  This is a driver for Digi International's Xx, Xeve, and Xem series
 	  of cards which provide multiple serial ports. You would need
@@ -153,7 +170,7 @@ config DIGIEPCA
 
 config ESPSERIAL
 	tristate "Hayes ESP serial port support"
-	depends on SERIAL_NONSTANDARD && ISA && BROKEN_ON_SMP && ISA_DMA_API
+	depends on SERIAL_NONSTANDARD && ISA && ISA_DMA_API
 	help
 	  This is a driver which supports Hayes ESP serial ports.  Both single
 	  port cards and multiport cards are supported.  Make sure to read
@@ -166,7 +183,7 @@ config ESPSERIAL
 
 config MOXA_INTELLIO
 	tristate "Moxa Intellio support"
-	depends on SERIAL_NONSTANDARD && BROKEN_ON_SMP
+	depends on SERIAL_NONSTANDARD
 	help
 	  Say Y here if you have a Moxa Intellio multiport serial card.
 
@@ -187,6 +204,7 @@ config MOXA_SMARTIO
 config ISI
 	tristate "Multi-Tech multiport card support (EXPERIMENTAL)"
 	depends on SERIAL_NONSTANDARD
+	select FW_LOADER
 	help
 	  This is a driver for the Multi-Tech cards which provide several
 	  serial ports.  The driver is experimental and can currently only be
@@ -208,7 +226,7 @@ config SYNCLINK
 
 config SYNCLINKMP
 	tristate "SyncLink Multiport support"
-	depends on SERIAL_NONSTANDARD && (BROKEN || !SPARC32)
+	depends on SERIAL_NONSTANDARD
 	help
 	  Enable support for the SyncLink Multiport (2 or 4 ports)
 	  serial adapter, running asynchronous and HDLC communications up
@@ -219,6 +237,14 @@ config SYNCLINKMP
 	  inserted in and removed from the running kernel whenever you want).
 	  The module will be called synclinkmp.  If you want to do that, say M
 	  here.
+
+config SYNCLINK_GT
+	tristate "SyncLink GT/AC support"
+	depends on SERIAL_NONSTANDARD && PCI
+	help
+	  Support for SyncLink GT and SyncLink AC families of
+	  synchronous and asynchronous serial adapters
+	  manufactured by Microgate Systems, Ltd. (www.microgate.com)
 
 config N_HDLC
 	tristate "HDLC line discipline support"
@@ -282,7 +308,7 @@ config SX
 
 config RIO
 	tristate "Specialix RIO system support"
-	depends on SERIAL_NONSTANDARD && BROKEN_ON_SMP
+	depends on SERIAL_NONSTANDARD
 	help
 	  This is a driver for the Specialix RIO, a smart serial card which
 	  drives an outboard box that can support up to 128 ports.  Product
@@ -345,36 +371,6 @@ config AU1000_SERIAL_CONSOLE
 	  If you have an Alchemy AU1000 processor (MIPS based) and you want
 	  to use a console on a serial port, say Y.  Otherwise, say N.
 
-config QTRONIX_KEYBOARD
-	bool "Enable Qtronix 990P Keyboard Support"
-	depends on IT8712
-	help
-	  Images of Qtronix keyboards are at
-	  <http://www.qtronix.com/keyboard.html>.
-
-config IT8172_CIR
-	bool
-	depends on QTRONIX_KEYBOARD
-	default y
-
-config IT8172_SCR0
-	bool "Enable Smart Card Reader 0 Support "
-	depends on IT8712
-	help
-	  Say Y here to support smart-card reader 0 (SCR0) on the Integrated
-	  Technology Express, Inc. ITE8172 SBC.  Vendor page at
-	  <http://www.ite.com.tw/ia/brief_it8172bsp.htm>; picture of the
-	  board at <http://www.mvista.com/partners/semiconductor/ite.html>.
-
-config IT8172_SCR1
-	bool "Enable Smart Card Reader 1 Support "
-	depends on IT8712
-	help
-	  Say Y here to support smart-card reader 1 (SCR1) on the Integrated
-	  Technology Express, Inc. ITE8172 SBC.  Vendor page at
-	  <http://www.ite.com.tw/ia/brief_it8172bsp.htm>; picture of the
-	  board at <http://www.mvista.com/partners/semiconductor/ite.html>.
-
 config A2232
 	tristate "Commodore A2232 serial support (EXPERIMENTAL)"
 	depends on EXPERIMENTAL && ZORRO && BROKEN_ON_SMP
@@ -412,6 +408,14 @@ config SGI_MBCS
        help
          If you have an SGI Altix with an attached SABrick
          say Y or M here, otherwise say N.
+
+config MSPEC
+	tristate "Memory special operations driver"
+	depends on IA64
+	help
+	  If you have an ia64 and you want to enable memory special
+	  operations support (formerly known as fetchop), say Y here,
+	  otherwise say N.
 
 source "drivers/serial/Kconfig"
 
@@ -468,6 +472,21 @@ config LEGACY_PTY_COUNT
 
 	  When not in use, each legacy PTY occupies 12 bytes on 32-bit
 	  architectures and 24 bytes on 64-bit architectures.
+
+config BRIQ_PANEL
+	tristate 'Total Impact briQ front panel driver'
+	depends on PPC_CHRP
+	---help---
+	  The briQ is a small footprint CHRP computer with a frontpanel VFD, a
+	  tristate led and two switches. It is the size of a CDROM drive.
+
+	  If you have such one and want anything showing on the VFD then you
+	  must answer Y here.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called briq_panel.
+
+	  It's safe to say N here.
 
 config PRINTER
 	tristate "Parallel printer support"
@@ -552,13 +571,37 @@ config TIPAR
 
 	  If unsure, say N.
 
+config HVC_DRIVER
+	bool
+	help
+	  Users of pSeries machines that want to utilize the hvc console front-end
+	  module for their backend console driver should select this option.
+	  It will automatically be selected if one of the back-end console drivers
+	  is selected.
+
+
 config HVC_CONSOLE
 	bool "pSeries Hypervisor Virtual Console support"
 	depends on PPC_PSERIES
+	select HVC_DRIVER
 	help
 	  pSeries machines when partitioned support a hypervisor virtual
 	  console. This driver allows each pSeries partition to have a console
 	  which is accessed via the HMC.
+
+config HVC_ISERIES
+	bool "iSeries Hypervisor Virtual Console support"
+	depends on PPC_ISERIES && !VIOCONS
+	select HVC_DRIVER
+	help
+	  iSeries machines support a hypervisor virtual console.
+
+config HVC_RTAS
+	bool "IBM RTAS Console support"
+	depends on PPC_RTAS
+	select HVC_DRIVER
+	help
+	  IBM Console device driver which makes use of RTAS
 
 config HVCS
 	tristate "IBM Hypervisor Virtual Console Server support"
@@ -644,24 +687,21 @@ config NWFLASH
 
 	  If you're not sure, say N.
 
-config HW_RANDOM
-	tristate "Intel/AMD/VIA HW Random Number Generator support"
-	depends on (X86 || IA64) && PCI
+source "drivers/char/hw_random/Kconfig"
+
+config OMAP_RNG
+	tristate "OMAP Random Number Generator support"
+	depends on ARCH_OMAP16XX || ARCH_OMAP24XX
 	---help---
 	  This driver provides kernel-side support for the Random Number
-	  Generator hardware found on Intel i8xx-based motherboards,
-	  AMD 76x-based motherboards, and Via Nehemiah CPUs.
-
-	  Provides a character driver, used to read() entropy data.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called hw_random.
+	  Generator hardware found on OMAP16xx and OMAP24xx multimedia
+	  processors.
 
 	  If unsure, say N.
 
 config NVRAM
 	tristate "/dev/nvram support"
-	depends on ATARI || X86 || X86_64 || ARM || GENERIC_NVRAM
+	depends on ATARI || X86 || ARM || GENERIC_NVRAM
 	---help---
 	  If you say Y here and create a character special file /dev/nvram
 	  with major number 10 and minor number 144 using mknod ("man mknod"),
@@ -687,7 +727,7 @@ config NVRAM
 
 config RTC
 	tristate "Enhanced Real Time Clock Support"
-	depends on !PPC32 && !PARISC && !IA64 && !M68K
+	depends on !PPC && !PARISC && !IA64 && !M68K && (!SPARC || PCI) && !FRV && !ARM && !SUPERH
 	---help---
 	  If you say Y here and create a character special file /dev/rtc with
 	  major number 10 and minor number 135 using mknod ("man mknod"), you
@@ -735,7 +775,7 @@ config SGI_IP27_RTC
 
 config GEN_RTC
 	tristate "Generic /dev/rtc emulation"
-	depends on RTC!=y && !IA64 && !ARM && !PPC64 && !M32R && !SPARC32
+	depends on RTC!=y && !IA64 && !ARM && !M32R && !SPARC && !FRV
 	---help---
 	  If you say Y here and create a character special file /dev/rtc with
 	  major number 10 and minor number 135 using mknod ("man mknod"), you
@@ -761,6 +801,11 @@ config GEN_RTC_X
 config EFI_RTC
 	bool "EFI Real Time Clock Services"
 	depends on IA64
+config OMAP_RTC
+	bool "TI OMAP Real Time Clock"
+	depends on ARCH_OMAP15XX || ARCH_OMAP16XX || ARCH_OMAP730
+	help
+	  Support for TI OMAP RTC
 
 config DS1302
 	tristate "DS1302 RTC support"
@@ -771,17 +816,11 @@ config DS1302
 	  will get access to the real time clock (or hardware clock) built
 	  into your computer.
 
-config S3C2410_RTC
-	bool "S3C2410 RTC Driver"
-	depends on ARCH_S3C2410
+config DAVINCI_RTC
+	bool "TI DaVinci Real Time Clock"
+	depends on ARCH_DAVINCI && MACH_DAVINCI_EVM && I2C_DAVINCI
 	help
-	  RTC (Realtime Clock) driver for the clock inbuilt into the
-	  Samsung S3C2410. This can provide periodic interrupt rates
-	  from 1Hz to 64Hz for user programs, and wakeup from Alarm.
-
-config RTC_VR41XX
-	tristate "NEC VR4100 series Real Time Clock Support"
-	depends on CPU_VR41XX
+	  Support for TI DaVinci RTC
 
 config COBALT_LCD
 	bool "Support for Cobalt LCD"
@@ -842,8 +881,8 @@ config SONYPI
 
 config TANBAC_TB0219
 	tristate "TANBAC TB0219 base board support"
-	depends TANBAC_TB0229
-
+	depends TANBAC_TB022X
+	select GPIO_VR41XX
 
 menu "Ftape, the floppy tape device driver"
 
@@ -873,16 +912,6 @@ config FTAPE
 	  The ftape kernel driver is also available as a runtime loadable
 	  module. To compile this driver as a module, choose M here: the
 	  module will be called ftape.
-
-	  Note that the Ftape-HOWTO is out of date (sorry) and documents the
-	  older version 2.08 of this software but still contains useful
-	  information.  There is a web page with more recent documentation at
-	  <http://www.instmath.rwth-aachen.de/~heine/ftape/>.  This page
-	  always contains the latest release of the ftape driver and useful
-	  information (backup software, ftape related patches and
-	  documentation, FAQ).  Note that the file system interface has
-	  changed quite a bit compared to previous versions of ftape.  Please
-	  read <file:Documentation/ftape.txt>.
 
 source "drivers/char/ftape/Kconfig"
 
@@ -923,11 +952,44 @@ config MWAVE
 config SCx200_GPIO
 	tristate "NatSemi SCx200 GPIO Support"
 	depends on SCx200
+	select NSC_GPIO
 	help
 	  Give userspace access to the GPIO pins on the National
 	  Semiconductor SCx200 processors.
 
 	  If compiled as a module, it will be called scx200_gpio.
+
+config PC8736x_GPIO
+	tristate "NatSemi PC8736x GPIO Support"
+	depends on X86
+	default SCx200_GPIO	# mostly N
+	select NSC_GPIO		# needed for support routines
+	help
+	  Give userspace access to the GPIO pins on the National
+	  Semiconductor PC-8736x (x=[03456]) SuperIO chip.  The chip
+	  has multiple functional units, inc several managed by
+	  hwmon/pc87360 driver.  Tested with PC-87366
+
+	  If compiled as a module, it will be called pc8736x_gpio.
+
+config NSC_GPIO
+	tristate "NatSemi Base GPIO Support"
+	depends on X86_32
+	# selected by SCx200_GPIO and PC8736x_GPIO
+	# what about 2 selectors differing: m != y
+	help
+	  Common support used (and needed) by scx200_gpio and
+	  pc8736x_gpio drivers.  If those drivers are built as
+	  modules, this one will be too, named nsc_gpio
+
+config CS5535_GPIO
+	tristate "AMD CS5535/CS5536 GPIO (Geode Companion Device)"
+	depends on X86_32
+	help
+	  Give userspace access to the GPIO pins on the AMD CS5535 and
+	  CS5536 Geode companion devices.
+
+	  If compiled as a module, it will be called cs5535_gpio.
 
 config GPIO_VR41XX
 	tristate "NEC VR4100 series General-purpose I/O Unit support"
@@ -935,6 +997,7 @@ config GPIO_VR41XX
 
 config RAW_DRIVER
 	tristate "RAW driver (/dev/raw/rawN) (OBSOLETE)"
+	depends on BLOCK
 	help
 	  The raw driver permits block devices to be bound to /dev/raw/rawN. 
 	  Once bound, I/O against /dev/raw/rawN uses efficient zero-copy I/O. 
@@ -943,6 +1006,15 @@ config RAW_DRIVER
           The raw driver is deprecated and will be removed soon.
           Applications should simply open the device (eg /dev/hda1)
           with the O_DIRECT flag.
+
+config MAX_RAW_DEVS
+	int "Maximum number of RAW devices to support (1-8192)"
+	depends on RAW_DRIVER
+	default "256"
+	help
+	  The maximum number of RAW devices that are supported.
+	  Default is 256. Increase this number in case you need lots of
+	  raw devices.
 
 config HPET
 	bool "HPET - High Precision Event Timer" if (X86 || IA64)
@@ -975,18 +1047,9 @@ config HPET_MMAP
 	  exposed to the user.  If this applies to your hardware,
 	  say N here.
 
-config MAX_RAW_DEVS
-	int "Maximum number of RAW devices to support (1-8192)"
-	depends on RAW_DRIVER
-	default "256"
-	help
-	  The maximum number of RAW devices that are supported.
-	  Default is 256. Increase this number in case you need lots of
-	  raw devices.
-
 config HANGCHECK_TIMER
 	tristate "Hangcheck timer"
-	depends on X86_64 || X86 || IA64 || PPC64 || ARCH_S390
+	depends on X86 || IA64 || PPC64
 	help
 	  The hangcheck-timer module detects when the system has gone
 	  out to lunch past a certain margin.  It can reboot the system
@@ -1002,6 +1065,53 @@ config MMTIMER
 
 source "drivers/char/tpm/Kconfig"
 
+config TELCLOCK
+	tristate "Telecom clock driver for MPBL0010 ATCA SBC"
+	depends on EXPERIMENTAL && X86
+	default n
+	help
+	  The telecom clock device is specific to the MPBL0010 ATCA computer and
+	  allows direct userspace access to the configuration of the telecom clock
+	  configuration settings.  This device is used for hardware synchronization
+	  across the ATCA backplane fabric.  Upon loading, the driver exports a
+	  sysfs directory, /sys/devices/platform/telco_clock, with a number of
+	  files for controlling the behavior of this hardware.
+
+
+config TFFS
+    select ZLIB_INFLATE
+    select ZLIB_DEFLATE
+    bool "AVM (T)iny (F)lash (F)ile (S)ystem"
+    default y
+
+config TFFS_ENV
+    depends on TFFS
+    bool "AVM TFFS Enviorment support"
+    default y
+
+config TFFS_CRYPT
+    depends on TFFS
+    bool "AVM TFFS crypt support"
+    default y
+
+config TFFS_MTD_DEVICE_0
+    int "MTD partition used for first TFFS buffer"
+    default 3
+    depends on TFFS
+
+config TFFS_MTD_DEVICE_1
+    int "MTD partition used for second TFFS buffer"
+    default 4
+    depends on TFFS
+
+config TFFS_PANIC_LOG
+    bool "Enable TFFS Panic Log"
+    depends on TFFS
+
+config TFFS_PANIC_LOG_ID
+    int "TFFS ID for TFFS panic log"
+    depends on TFFS_PANIC_LOG
+
 config AVM_NET_TRACE
 	bool "AVM net trace"
 	default y
@@ -1009,8 +1119,8 @@ config AVM_NET_TRACE
 	  This driver provides tracing of network packets in pcap format.
 
 config AVM_POWER
-	tristate "AVM power managment support"
-	default y
+	bool "AVM power managment support"
+	default n
 	help
 	  This driver provides power managment functions for AVMs own drivers.
 	  
@@ -1024,21 +1134,21 @@ config AVM_POWERMETER
 	help
 	  This driver provides power managment ressource info function for AVMs own drivers.
 
-config AVM_SEMTECHFIX
-	bool "Semtech Fix for W701"
-    depends on AVM_POWER
-	default n
-	help
-	  This fix an hardwarebug for dsl
-
 config AVM_DECT_IO
 	tristate "AVM dect IO managment support"
-	default y
+	default n
 	help
 	  This driver provides power managment functions for AVMs own drivers.
 	  
 	  To compile this driver as a module, choose M here. The module
 	  will be called avm.
+
+config AVM_DECT_SYNC
+	int "AVM dect sync support"
+    depends on AVM_DECT_IO
+	default -1
+	help
+	  the number of gpio for sync-usage, -1: ignore sync 
 
 config AVM_SAMMEL
 	tristate "AVM general support (LED, Event, Watchdog)"
@@ -1094,42 +1204,47 @@ config AVM_PUSH_BUTTON2_GPIO
 	help
 	  This is the GPIO for avm event push button support
 
-config AVM_PIGLET
-	tristate "AVM Piglet load support"
+config AVM_PUSH_BUTTON3
+	bool "Switch support"
+    depends on AVM_EVENT
 	default n
 	help
-	  This driver provides the piglet load support.
+	  This driver provides switch support.
 
-config AVM_PIGLET_NOEMIF
-	tristate "AVM Piglet load support (No Emif)"
+config AVM_PUSH_BUTTON3_GPIO 
+	int "Switch GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON3
+	default 6
+	help
+	  This is the GPIO for avm event switch support
+
+config AVM_PUSH_BUTTON4
+	bool "4th Push button support"
+    depends on AVM_EVENT
 	default n
 	help
-	  This driver provides the piglet load support (without Emif).
+	  This driver provides 4th Push button support.
 
-config AVM_PIGLET_NOEMIF_PROG
-    int "GPIO pin used for PROG"
-    depends on AVM_PIGLET_NOEMIF
-    default 2
+config AVM_PUSH_BUTTON4_GPIO 
+	int "4th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON4
+	default 31
+	help
+	  This is the GPIO for avm event 4th Push button support
 
-config AVM_PIGLET_NOEMIF_DONE
-    int "GPIO pin used for DONE"
-    depends on AVM_PIGLET_NOEMIF
-    default 16
+config AVM_PUSH_BUTTON5
+	bool "5th Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides 5th Push button support.
 
-config AVM_PIGLET_NOEMIF_DATA
-    int "GPIO pin used for DATA"
-    depends on AVM_PIGLET_NOEMIF
-    default 5
-
-config AVM_PIGLET_NOEMIF_CLK
-    int "GPIO pin used for CLK"
-    depends on AVM_PIGLET_NOEMIF
-    default 4
-
-config AVM_PIGLET_NOEMIF_FPGAOK
-    int "GPIO pin used for FPGAOK"
-    depends on AVM_PIGLET_NOEMIF
-    default 3
+config AVM_PUSH_BUTTON5_GPIO 
+	int "5th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON5
+	default 31
+	help
+	  This is the GPIO for avm event 5th Push button support
 
 config AVM_AUDIO
 	tristate "AVM audio support"
@@ -1143,6 +1258,13 @@ config PIGLET_AUDIO
 	default n
 	help
 	  This driver provides the piglet audio support.
+	  
+config NLR_AUDIO
+	tristate "NLR audio support"
+	depends on AVM_AUDIO
+	default n
+	help
+	  This driver provides the NLR audio support.
 
 config AVM_WATCHDOG
 	bool "Watchdog support"
@@ -1151,31 +1273,28 @@ config AVM_WATCHDOG
 	help
 	  This driver provides the watchdog support.
 
-config MIPS_AVALANCHE_LED
-	bool "LED support on the MIPS avalanche"
-    depends on AVM_SAMMEL
+config AVM_LED_EVENTS
+	tristate "support for AVM Led event based version"
 	default n
-	help
-	  This driver provides LED support on the MIPS avalanche.
-
-config AVM_I2C
-	tristate "I2C Support for Ohio (AVM)"
-    depends on MIPS_OHIO
-	default y
 
 config AVM_LED
-	tristate "support for AVM Led new model"
-    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8
+	tristate "support for AVM Led "
 	default y
 
 config AVM_DEBUG
 	tristate "support for AVM Debug (instead UBIK2 Debug)"
-    depends on MIPS_UR8
+    depends on MIPS_UR8 || MIPS_FUSIV
 	default y
+
+config LED_REMAP_STATES
+    bool "enable remap of LED states"
+    depends on AVM_LED
+    default y
+
 
 config AVM_LED_OUTPUT_SHIFT_REGISTER
     bool "LED driver using shift registers (74HC595)"
-    depends on AVM_LED
+    depends on AVM_LED || AVM_LED_EVENTS
 	default n
 
 config AVM_LED_BIER_HOLEN
@@ -1205,7 +1324,7 @@ config AVM_LED_OUTPUT_SHIFT_REGISTER_DATA
 
 config AVM_LED_OUTPUT_GPIO
     bool "LED driver using direct GPIOs"
-    depends on AVM_LED
+    depends on AVM_LED || AVM_LED_EVENTS
 	default y
 
 config AVM_LED_OUTPUT_DUAL_GPIO
@@ -1213,65 +1332,71 @@ config AVM_LED_OUTPUT_DUAL_GPIO
     depends on AVM_LED_OUTPUT_GPIO
 	default n
 
-config UBIK2
-	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8 (AVM)"
-    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8
-	default n
-
-config PCMROUTE_ONLY
-	bool "only PCMROUTER for UBIK2 (minimize space)"
-    depends on UBIK2
-	default n
-
 config AVM_FLASH_UPDATE
-	tristate "FLASH_UPDATE Driver Support for Ohio (AVM)"
+	tristate "FLASH_UPDATE Driver Support (AVM)"
 	default n
 
-config TFFS2
-	tristate "TFFS 2.0"
-	default y
-    select ZLIB_INFLATE
-    select ZLIB_DEFLATE
+config AVM_PIGLET
+	tristate "AVM Piglet load support"
+	default n
 	help
-	  TFFS 2.0 support.
+	  This driver provides the piglet load support.
 
-config TFFS_ENV
-    bool "TFFS environment support"
-    depends on TFFS2
-    default 1
-    help
-      TFFS 2 environment support
+config AVM_PIGLET_NOEMIF
+	tristate "AVM Piglet load support (No Emif)"
+	default n
+	help
+	  This driver provides the piglet load support (without Emif).
 
-config TFFS_MTD_DEVICE_0
-    int "MTD device 0 for TFFS 2.0"
-    depends on TFFS2
-    default 3
-    help
-      Twin buffer for mtd 0
-
-config TFFS_MTD_DEVICE_1
-    int "MTD device 1 for TFFS 2.0"
-    depends on TFFS2
-    default 4
-    help
-      Twin buffer for mtd 1
-
-config TFFS_PANIC_LOG
-    bool "Enable TFFS Panic Log"
-    depends on TFFS2
-
-config TFFS_PANIC_LOG_ID
-    int "TFFS ID for TFFS panic log"
-    depends on TFFS_PANIC_LOG
-
-config AVM_RCAPI
-	tristate "AVM remote CAPI support"
+config AVM_PIGLET_DECT
+	bool "AVM Piglet DECT Loader support (only on Piglet No Emif)"
+    depends on AVM_PIGLET_NOEMIF
 	default y
 	help
-	  This driver provides remote CAPI support (local side)
-	  
-	  To compile this driver as a module, choose M here. The module
-	  will be called avm.
+	  This driver provides the DECT loader support in piglet
 
+config AVM_PIGLET_DECT_RESET_GPIO
+    int "GPIO pin used for DECT RESET"
+    depends on AVM_PIGLET_DECT
+    default 20
+	help
+	  GPIO Pin for DECT RESET by Piglet Driver (-1 no DECT Reset available)
+
+config AVM_PIGLET_NOEMIF_PROG
+    int "GPIO pin used for PROG"
+    depends on AVM_PIGLET_NOEMIF
+    default 39
+
+config AVM_PIGLET_NOEMIF_DONE
+    int "GPIO pin used for DONE"
+    depends on AVM_PIGLET_NOEMIF
+    default 41
+
+config AVM_PIGLET_NOEMIF_DATA
+    int "GPIO pin used for DATA"
+    depends on AVM_PIGLET_NOEMIF
+    default 13
+
+config AVM_PIGLET_NOEMIF_CLK
+    int "GPIO pin used for CLK"
+    depends on AVM_PIGLET_NOEMIF
+    default 12
+
+config AVM_PIGLET_NOEMIF_FPGAOK
+    int "GPIO pin used for FPGAOK"
+    depends on AVM_PIGLET_NOEMIF
+    default 29
+
+config UBIK2
+	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8/Fusiv (AVM)"
+    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8 || MIPS_FUSIV
+	default n
+config UBIK2_DEVELOPMENT_SUPPORT
+	int "Mask for Developmentfeature"
+    depends on UBIK2
+	default 0
+	help
+	  0x1 Touch-Datenerfassung/TDM-Rawdaten-Erfassung
+	  0x2 UK0-Interfacehack
 endmenu
 

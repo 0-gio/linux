@@ -22,7 +22,7 @@
  * Reset the MIPS boards.
  *
  */
-#include <linux/config.h>
+#include <linux/pm.h>
 
 #include <asm/io.h>
 #include <asm/reboot.h>
@@ -49,9 +49,10 @@ static void mips_machine_halt(void);
 static void atlas_machine_power_off(void);
 #endif
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
 static void mips_machine_restart(char *command) {
+    /*--- prom_printf("mips_machine_restart %s\n", command); ---*/
 #if defined(CONFIG_MIPS_OHIO)
     struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
     reset->reset_ctrl.Bits.swr1 = 1;
@@ -74,8 +75,8 @@ static void mips_machine_restart(char *command) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO)  und andere---*/
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
 static void mips_machine_halt(void) {
 #if defined(CONFIG_MIPS_OHIO)
     struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
@@ -99,10 +100,11 @@ static void mips_machine_halt(void) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_ATLAS)
-static void atlas_machine_power_off(void) {
+static void atlas_machine_power_off(void)
+{
         volatile unsigned int *psustby_reg = (unsigned int *)ioremap(ATLAS_PSUSTBY_REG, sizeof(unsigned int));
 
 	*psustby_reg = ATLAS_GOSTBY;
@@ -114,9 +116,9 @@ void mips_reboot_setup(void)
 	_machine_restart = mips_machine_restart;
 	_machine_halt = mips_machine_halt;
 #if defined(CONFIG_MIPS_ATLAS)
-	_machine_power_off = atlas_machine_power_off;
+	pm_power_off = atlas_machine_power_off;
 #endif
 #if defined(CONFIG_MIPS_MALTA) || defined(CONFIG_MIPS_SEAD)
-	_machine_power_off = mips_machine_halt;
+	pm_power_off = mips_machine_halt;
 #endif
 }

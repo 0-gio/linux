@@ -2,17 +2,12 @@
 # Miscellaneous I2C chip drivers configuration
 #
 
-config I2C_SENSOR
-	tristate
-	default n
-
 menu "Miscellaneous I2C Chip support"
 	depends on I2C
 
 config SENSORS_DS1337
 	tristate "Dallas Semiconductor DS1337 and DS1339 Real Time Clock"
 	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
 	help
 	  If you say yes here you get support for Dallas Semiconductor
 	  DS1337 and DS1339 real-time clock chips.
@@ -23,7 +18,6 @@ config SENSORS_DS1337
 config SENSORS_DS1374
 	tristate "Maxim/Dallas Semiconductor DS1374 Real Time Clock"
 	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
 	help
 	  If you say yes here you get support for Dallas Semiconductor
 	  DS1374 real-time clock chips.
@@ -34,7 +28,6 @@ config SENSORS_DS1374
 config SENSORS_EEPROM
 	tristate "EEPROM reader"
 	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
 	help
 	  If you say yes here you get read-only access to the EEPROM data
 	  available on modern memory DIMMs and Sony Vaio laptops.  Such
@@ -46,13 +39,16 @@ config SENSORS_EEPROM
 config SENSORS_PCF8574
 	tristate "Philips PCF8574 and PCF8574A"
 	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
+	default n
 	help
 	  If you say yes here you get support for Philips PCF8574 and 
 	  PCF8574A chips.
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called pcf8574.
+
+	  These devices are hard to detect and rarely found on mainstream
+	  hardware.  If unsure, say N.
 
 config SENSORS_PCA9539
 	tristate "Philips PCA9539 16-bit I/O port"
@@ -67,22 +63,15 @@ config SENSORS_PCA9539
 config SENSORS_PCF8591
 	tristate "Philips PCF8591"
 	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
+	default n
 	help
 	  If you say yes here you get support for Philips PCF8591 chips.
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called pcf8591.
 
-config SENSORS_RTC8564
-	tristate "Epson 8564 RTC chip"
-	depends on I2C && EXPERIMENTAL
-	select I2C_SENSOR
-	help
-	  If you say yes here you get support for the Epson 8564 RTC chip.
-
-	  This driver can also be built as a module.  If so, the module
-	  will be called i2c-rtc8564.
+	  These devices are hard to detect and rarely found on mainstream
+	  hardware.  If unsure, say N.
 
 config ISP1301_OMAP
 	tristate "Philips ISP1301 with OMAP OTG"
@@ -112,6 +101,26 @@ config TPS65010
 	  This driver can also be built as a module.  If so, the module
 	  will be called tps65010.
 
+config SENSORS_TLV320AIC23
+	tristate "Texas Instruments TLV320AIC23 Codec"
+	depends on I2C && I2C_OMAP
+	help
+	  If you say yes here you get support for the I2C control
+	  interface for Texas Instruments TLV320AIC23 audio codec.
+
+config GPIOEXPANDER_OMAP
+	bool "GPIO Expander PCF8574PWR for OMAP"
+	depends on I2C && (ARCH_OMAP16XX || ARCH_OMAP24XX)
+	help
+	  If you say yes here you get support for I/O expander calls
+	  to configure IrDA, Camera and audio devices.
+
+config MENELAUS
+	bool "Menelaus PM chip"
+	depends on I2C=y && ARCH_OMAP24XX
+	help
+	  Say yes here if you have Menelaus chip on your board
+
 config SENSORS_M41T00
 	tristate "ST M41T00 RTC chip"
 	depends on I2C && PPC32
@@ -135,5 +144,42 @@ config SENSORS_MAX6875
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called max6875.
+
+config SENSORS_TLV320AIC33
+	tristate "Texas Instruments TLV320AIC33 Codec"
+	depends on I2C && I2C_DAVINCI
+	select SENSORS_TLV320AIC23
+	help
+	  If you say yes here you get support for the I2C control
+	  interface for Texas Instruments TLV320AIC33 audio codec.
+
+config SENSORS_TLV320AIC33_ADDR
+	hex "TI DaVinci I2C TLV320AIC33 address"
+	default 0x1B
+	depends on I2C && I2C_DAVINCI && SENSORS_TLV320AIC33
+
+config SENSORS_AK4353
+	tristate "Texas Instruments AK4353 Codec"
+	depends on I2C && I2C_DAVINCI
+	select SENSORS_TLV320AIC23
+	help
+	  If you say yes here you get support for the I2C control
+	  interface for Texas Instruments TLV320AIC33 audio codec.
+
+config SENSORS_AK4353_ADDR
+	hex "TI DaVinci I2C AK4353 address"
+	default 0x10
+	depends on I2C && I2C_DAVINCI && SENSORS_AK4353
+
+config SENSORS_ADV7520NK_HDMI_AVM
+	tristate "Analog Device ADV7520NK HDMI 1.3 Transmitter"
+	depends on I2C && I2C_DAVINCI && FB_DAVINCI_HDMI
+	default y if CONFIG_FB_DAVINCI_HDMI
+	help
+
+config SENSORS_ADV7520NK_HDMI_AVM_GPIO
+	hex "GPIO used for Analog Device ADV7520NK HDMI Interrupt"
+	depends on SENSORS_ADV7520NK_HDMI_AVM
+	default 50
 
 endmenu

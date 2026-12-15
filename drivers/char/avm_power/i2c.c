@@ -5,12 +5,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 #include <asm/mach-ikan_mips/vx180.h>
-#else /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2.6.28) ---*/
-#include <vx180.h>
-#endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2.6.28) ---*/
 #include "i2c.h"
 
 /*--- #define DBG_TRC(arg...)  __printk(arg) ---*/

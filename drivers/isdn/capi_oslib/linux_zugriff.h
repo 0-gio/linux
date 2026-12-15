@@ -235,7 +235,7 @@ static inline void *set_le_aligned_qword(void *_dest, unsigned long long source)
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long long extract_le_unaligned_qword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long long)source[0] <<  0) | 
         ((unsigned long long)source[1] <<  8) | 
@@ -254,7 +254,7 @@ static inline unsigned long long extract_le_unaligned_qword(void *_source) {
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long long extract_be_unaligned_qword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long long)source[0] << 56) | 
         ((unsigned long long)source[1] << 48) | 
@@ -272,7 +272,7 @@ static inline unsigned long long extract_be_unaligned_qword(void *_source) {
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long long extract_le_aligned_qword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long long)source[0] <<  0) | 
         ((unsigned long long)source[1] <<  8) | 
@@ -290,7 +290,7 @@ static inline unsigned long long extract_le_aligned_qword(void *_source) {
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long extract_unaligned_qword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     unsigned long _dest;
     unsigned char *dest = (unsigned char *)&_dest;
     dest[0] = source[0];
@@ -365,7 +365,7 @@ static inline void *set_le_aligned_dword(void *_dest, unsigned long source) {
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long extract_le_unaligned_dword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long)source[0] <<  0) | 
         ((unsigned long)source[1] <<  8) | 
@@ -380,7 +380,7 @@ static inline unsigned long extract_le_unaligned_dword(void *_source) {
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long extract_be_unaligned_dword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long)source[0] << 24) | 
         ((unsigned long)source[1] << 16) | 
@@ -394,7 +394,7 @@ static inline unsigned long extract_be_unaligned_dword(void *_source) {
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long extract_le_aligned_dword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned long)source[0] <<  0) | 
         ((unsigned long)source[1] <<  8) | 
@@ -408,7 +408,7 @@ static inline unsigned long extract_le_aligned_dword(void *_source) {
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned long extract_unaligned_dword(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     unsigned long _dest;
     unsigned char *dest = (unsigned char *)&_dest;
     dest[0] = source[0];
@@ -475,7 +475,7 @@ static inline void *set_le_aligned_word(void *_dest, unsigned short source) {
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned short extract_le_unaligned_word(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned short)source[0] <<  0) | 
         ((unsigned short)source[1] <<  8) | 
@@ -488,7 +488,7 @@ static inline unsigned short extract_le_unaligned_word(void *_source) {
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned short extract_be_unaligned_word(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned short)source[0] <<  8) | 
         ((unsigned short)source[1] <<  0) | 
@@ -500,7 +500,7 @@ static inline unsigned short extract_be_unaligned_word(void *_source) {
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned short extract_le_aligned_word(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return 
         ((unsigned short)source[0] <<  0) | 
         ((unsigned short)source[1] <<  8) | 
@@ -513,7 +513,7 @@ static inline unsigned short extract_le_aligned_word(void *_source) {
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned short extract_unaligned_word(void *_source) {
     unsigned short _dest;
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     unsigned char *dest = (unsigned char *)&_dest;
     dest[0] = source[0];
     dest[1] = source[1];
@@ -557,7 +557,7 @@ static inline void *set_le_aligned_byte(void *_dest, unsigned char source) {
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned char extract_le_unaligned_byte(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return *source;
 }
 #define copy_byte_from_le_unaligned        extract_le_unaligned_byte
@@ -567,7 +567,7 @@ static inline unsigned char extract_le_unaligned_byte(void *_source) {
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned char extract_le_aligned_byte(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return *source;
 }
 #define copy_byte_from_le_aligned        extract_le_aligned_byte
@@ -576,7 +576,7 @@ static inline unsigned char extract_le_aligned_byte(void *_source) {
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned char extract_unaligned_byte(void *_source) {
-    unsigned char *source = (unsigned char*)_source;
+    unsigned char *source = _source;
     return *source;
 }
 #define copy_byte_from_unaligned        extract_unaligned_byte

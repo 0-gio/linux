@@ -39,7 +39,7 @@ config SPI_DEBUG
 #
 
 config SPI_MASTER
-	boolean "SPI Master Support"
+#	boolean "SPI Master Support"
 	boolean
 	default SPI
 	help
@@ -141,13 +141,6 @@ config TSC2102
 	---help---
 	  Say Y here if you want support for the TSC2102 chip.  It
 	  will be needed for the touchscreen driver on some boards.
-
-config UR8_SPI
-    depends on SPI_MASTER
-    tristate "UR8 spi support"
-    ---help---
-      Say Y here if you want support for the UR8 SPI Controller
-
 #
 # Add new SPI protocol masters in alphabetical order above this line
 #

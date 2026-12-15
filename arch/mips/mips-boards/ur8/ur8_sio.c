@@ -18,7 +18,7 @@
  * Putting things on the screen/serial line using YAMONs facilities.
  */
 
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/serial_reg.h>
@@ -51,3 +51,12 @@ char prom_getchar(void) {
 
     return U->data.rx.data;
 }
+
+#ifdef        CONFIG_DEBUG_LL
+void printascii(char *c) {
+    while (*c) {
+        prom_putchar(*c++);
+    }
+}
+#endif
+

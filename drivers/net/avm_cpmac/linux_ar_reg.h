@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -25,8 +25,7 @@
  * global Register 32bit
 \*------------------------------------------------------------------------------------------*/
 #define AR8216_GLOBAL_DEVICE_ID         0x00
-#define AR8216_DEVICE_ID                0x0101
-#define AR8226_DEVICE_ID                0x0201
+#define AR8216_DEVICE_ID                0x101
 #define AR8316_DEVICE_ID                0x1001
 
 #define AR8216_GLOBAL_INTERRUPT         0x10

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -343,7 +343,6 @@ void add_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid, unsigned int mem_mask) {
 
 extern spinlock_t ar8216_lock;
 unsigned int ath8316 = 0; /* FIXME FIXME FIXME */
-static unsigned int ar8226 = 0; /* FIXME FIXME FIXME */
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ar_init(cpphy_mdio_t *mdio) {
@@ -351,18 +350,13 @@ int ar_init(cpphy_mdio_t *mdio) {
     unsigned int port, tmp;
 
     DEB_TEST("[ar_init] Device ID = %#x\n", id & 0xFFFF); /* FIXME */
-    switch(id & 0xffff) {
-        case AR8316_DEVICE_ID:
-            ath8316 = 1;
-            break;
-        case AR8216_DEVICE_ID:
-            break;
-        case AR8226_DEVICE_ID:
-            ar8226 = 1;
-            break;
-        default:
+    if ((id & 0xFFFF) == AR8316_DEVICE_ID) {
+        ath8316 = 1;
+    } else {
+        if (!((id & 0xFFFF) == AR8216_DEVICE_ID)) {
             DEB_TRC("[cpphy_ar8216] <no switch found>\n");
             return 1;
+        } 
     }
 
     spin_lock_init(&ar8216_lock);
@@ -371,7 +365,7 @@ int ar_init(cpphy_mdio_t *mdio) {
     mdio->led_port_offset = 1;
     mdio->Mode = 0 | CPPHY_SWITCH_MODE_WRITE | CPPHY_SWITCH_MODE_READ;
     mdio->switch_ports = 5;
-    DEB_TRC("[%s] found switch\n", __FUNCTION__);
+    DEB_TRC("[cpphy_ar8216] found switch\n");
     mdio->switch_config = &(switch_configuration[CPMAC_SWITCH_CONF_AR8216][0]);
     mdio->switch_status.cpu_port = 0;
     mdio->run_ar_queue_without_removal_counter = 0;
@@ -390,11 +384,9 @@ int ar_init(cpphy_mdio_t *mdio) {
 
     mdelay(200);
 
-    if(!ar8226) {
-        tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_DEVICE_ID);
-        tmp |= 0x500000;
-        ar8216_mdio_write32(mdio, AR8216_GLOBAL_DEVICE_ID, (1<<24)|tmp);  /*--- change MII-Clockphase by 180 ---*/
-    }
+    tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_DEVICE_ID);
+    tmp |= 0x500000;
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_DEVICE_ID, (1<<24)|tmp);  /*--- change MII-Clockphase by 180 ---*/
 
     /*--- Port0 wird nicht konfiguriert - hier ist CPU angeschlossen ---*/
     /*--- Port5 wird auch nicht konfiguriert ---*/
@@ -430,23 +422,6 @@ int ar_init(cpphy_mdio_t *mdio) {
         ar8216_mdio_write32(mdio, 0x108, tmp);
 
         ar8216_mdio_write32(mdio, 0x100, 0x7d);
-    } else if(ar8226) {
-        /* Enable CPU port */
-        ar8216_mdio_write32(mdio, 
-                            AR8216_PORT0_CONTROL_BASIS,
-                            ATH_PORT_STATUS_SPEED_100M
-                            | ATH_PORT_STATUS_TXMACEN
-                            | ATH_PORT_STATUS_RXMACEN
-                            | ATH_PORT_STATUS_TXFLOWEN
-                            | ATH_PORT_STATUS_RXFLOWEN
-                            | ATH_PORT_STATUS_FULLDUPLEX
-                           );
-
-        ar8216_mdio_write32(mdio, 0x0,  0x201);
-        ar8216_mdio_write32(mdio, 0x04, 0x80000400);
-        ar8216_mdio_write32(mdio, 0x10, 0x80061B20);
-        ar8216_mdio_write32(mdio, 0x2c, 0xfe7f007f);
-        ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0x1f0);
     }
 
     /*--- ar8216_mdio_write32(mdio, 0x104, 0x6004); ---*/

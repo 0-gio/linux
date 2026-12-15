@@ -17,14 +17,6 @@
 #include <linux/capi.h>
 #include <linux/kernelcapi.h>
 
-#ifndef LINUX_VERSION_CODE
-# include <linux/version.h>
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
-#error "capilli.h aus linux-dir nur fuer kernel >= 2.6 einsetzen!"
-#endif
-
 typedef struct capiloaddatapart {
 	int user;		/* data in userspace ? */
 	int len;

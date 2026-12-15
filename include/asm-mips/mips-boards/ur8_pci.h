@@ -47,15 +47,11 @@ struct ur8_ictrl_regs /* UR8 Interrupt control registers */
 };
 
 
-
-
-
-unsigned int pci_get_irq(unsigned int instance);
-unsigned int pci_irq_ack(unsigned int instance, unsigned int irq);
-
-unsigned int pci_irq_status(unsigned int instance);
-unsigned int pci_irq_enable_mask(unsigned int instance);
-unsigned int pci_irq_enable(unsigned int instance, unsigned int irq);
-unsigned int pci_irq_disable(unsigned int instance, unsigned int irq);
+//unsigned int pci_irq_ack(unsigned int irq); /* not implemented */
+//unsigned int pci_irq_end(unsigned int irq); /* not implemented */
+// unsigned int pci_irq_status(void); /* not implemented */
+// unsigned int pci_irq_enable_mask(void); /* not implemented */
+unsigned int pci_irq_enable(unsigned int irq);
+unsigned int pci_irq_disable(unsigned int irq);
 
 #endif //--- #ifndef _ur8_pci_h_ ---

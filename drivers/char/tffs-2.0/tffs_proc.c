@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/sysctl.h>
@@ -24,7 +23,7 @@
 #include <asm/uaccess.h>
 #include <linux/ctype.h>
 #include <asm/mach_avm.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <asm/semaphore.h>
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
@@ -202,16 +201,47 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * fi
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 ctl_table avm_urlader_env_table[] = {
-	{DEV_ADAM2_ENV, "environment", info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_setenv_sysctl },
-	{FLASH_FS_FIRMWARE_VERSION, "firmware_version", info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_getenv_proc},
-	{FLASH_FS_ANNEX, "annex",            info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_getenv_proc},
-	{0}
-	};
+	{
+        .ctl_name       = DEV_ADAM2_ENV, 
+        .procname       = "environment", 
+        .data           = info, 
+        .maxlen         = ADAM2_ENV_STR_SIZE, 
+        .mode           = 0644, 
+        .child          = NULL, 
+        .proc_handler   = &avm_urlader_setenv_sysctl 
+    }, {
+        .ctl_name       = FLASH_FS_FIRMWARE_VERSION, 
+        .procname       = "firmware_version", 
+        .data           = info, 
+        .maxlen         = ADAM2_ENV_STR_SIZE, 
+        .mode           = 0644, 
+        .child          = NULL, 
+        .proc_handler   = &avm_urlader_getenv_proc
+    }, {
+        .ctl_name       = FLASH_FS_ANNEX, 
+        .procname       = "annex",            
+        .data           = info, 
+        .maxlen         = ADAM2_ENV_STR_SIZE, 
+        .mode           = 0644, 
+        .child          = NULL, 
+        .proc_handler   = &avm_urlader_getenv_proc
+    }, {
+        .ctl_name       = 0
+    }
+};
 
 ctl_table avm_urlader_root_table[] = {
-	{DEV_ADAM2_ENV, "urlader", NULL, 0, 0555, avm_urlader_env_table },
-	{0}
-	};
+	{
+        .ctl_name       = DEV_ADAM2_ENV, 
+        .procname       = "urlader", 
+        .data           = NULL, 
+        .maxlen         = 0, 
+        .mode           = 0555, 
+        .child          = avm_urlader_env_table 
+    }, {
+        .ctl_name       = 0
+    }
+};
 
 static struct ctl_table_header *avm_urlader_sysctl_header;
 
@@ -389,7 +419,9 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
     void *Handle;
     int status = 0;
 
-
+    if(count > sizeof(page)) {
+		return -EFAULT;
+    }
 	if( copy_from_user(page, buffer, count) ) {
 		return -EFAULT;
 	}
