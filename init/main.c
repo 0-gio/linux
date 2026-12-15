@@ -9,6 +9,11 @@
  *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
  */
 
+/*
+ * Includes Intel Corporation's changes dated: 2017,2019,2020.
+ * Changed portions - Copyright 2017-2020, Intel Corporation.
+ */
+
 #define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>
@@ -490,7 +495,6 @@ asmlinkage __visible void __init start_kernel(void)
 	/*
 	 * Set up the the initial canary ASAP:
 	 */
-	add_latent_entropy();
 	boot_init_stack_canary();
 
 	cgroup_init_early();
@@ -977,6 +981,7 @@ static int __ref kernel_init(void *unused)
 		panic("Requested init %s failed (error %d).",
 		      execute_command, ret);
 	}
+
 	if (!try_to_run_init_process("/sbin/init") ||
 	    !try_to_run_init_process("/etc/init") ||
 	    !try_to_run_init_process("/bin/init") ||

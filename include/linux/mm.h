@@ -32,7 +32,7 @@ struct user_struct;
 struct writeback_control;
 struct bdi_writeback;
 
-#if defined(CONFIG_AVM_PAGE_TRACE)
+#if defined(CONFIG_AVM_PAGE_TRACE) 
 unsigned long avm_get_page_current_pc(struct page *page);
 void avm_set_page_current_pc(struct page *page, unsigned long pc);
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
@@ -577,18 +577,7 @@ void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
 
-
-void __split_page(struct page *page, unsigned int order
-#if defined(CONFIG_AVM_PAGE_TRACE)
-		 , unsigned long pc
-#endif
-		);
-
-#if defined(CONFIG_AVM_PAGE_TRACE)
-#define split_page(page, order)	__split_page(page, order, _RET_IP_)
-#else
-#define split_page(page, order)	__split_page(page, order)
-#endif
+void split_page(struct page *page, unsigned int order);
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -1432,6 +1421,7 @@ void cancel_dirty_page(struct page *page);
 int clear_page_dirty_for_io(struct page *page);
 
 int get_cmdline(struct task_struct *task, char *buffer, int buflen);
+void show_parent_tasks_cmdlines(struct task_struct *task);
 
 static inline bool vma_is_anonymous(struct vm_area_struct *vma)
 {
@@ -2157,12 +2147,7 @@ int write_one_page(struct page *page, int wait);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#if defined (CONFIG_AVM_KERNEL)
-	/* 20160420 AVM/WK larger USB storage transfers for more speed */
-	#define VM_MAX_READAHEAD	512	/* kbytes */
-#else
-	#define VM_MAX_READAHEAD	128	/* kbytes */
-#endif
+#define VM_MAX_READAHEAD	128	/* kbytes */
 #define VM_MIN_READAHEAD	16	/* kbytes (includes current page) */
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,
@@ -2534,12 +2519,6 @@ static inline bool page_is_guard(struct page *page) { return false; }
 void __init setup_nr_node_ids(void);
 #else
 static inline void setup_nr_node_ids(void) {}
-#endif
-
-#ifdef CONFIG_MTD_AVM_MTDRAM
-int __init avm_mtdram_mem_reserve(void);
-#else
-static inline int avm_mtdram_mem_reserve(void) { return 0; }
 #endif
 
 #endif /* __KERNEL__ */

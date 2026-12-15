@@ -34,7 +34,6 @@
 #include <linux/jump_label.h>
 
 #include <asm/pgtable.h>	/* MODULE_START */
-#include <asm/unaligned.h>
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -46,14 +45,12 @@ static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
 #ifdef MODULE_START
-
 void *module_alloc(unsigned long size)
 {
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
 				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
-
 #endif
 
 int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
@@ -63,7 +60,7 @@ int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	put_unaligned(get_unaligned(location) + v, location);
+	*location += v;
 
 	return 0;
 }

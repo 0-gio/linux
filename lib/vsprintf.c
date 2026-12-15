@@ -38,6 +38,10 @@
 
 #include "../mm/internal.h"	/* For the trace_print_flags arrays */
 
+#if defined(CONFIG_AVM_ENHANCED)
+#include	<asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 #include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/sections.h>	/* for dereference_function_descriptor() */
 #include <asm/byteorder.h>	/* cpu_to_le16 */
@@ -669,10 +673,8 @@ char *symbol_string(char *buf, char *end, void *ptr,
 		    struct printf_spec spec, const char *fmt)
 {
 	unsigned long value;
+#ifdef CONFIG_KALLSYMS
 	char sym[KSYM_SYMBOL_LEN];
-#ifndef CONFIG_KALLSYMS
-	struct module *mod;
-	int len;
 #endif
 
 	if (fmt[1] == 'R')
@@ -687,19 +689,14 @@ char *symbol_string(char *buf, char *end, void *ptr,
 		print_memory_classifier(sym, sizeof(sym), value, 1);
 #else
 		sprint_symbol(sym, value);
-#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
 		sprint_symbol_no_offset(sym, value);
-#else
-	len = snprintf(sym, sizeof(sym), "0x%lx", value);
 
-	mod = __module_address(value);
-	if (mod)
-		snprintf(sym + len, sizeof(sym) - len, " [%s@%p+0x%x]",
-			 mod->name, mod->core_layout.base,
-			 mod->core_layout.size);
-#endif
 	return string(buf, end, sym, spec);
+#else
+	return special_hex_number(buf, end, value, sizeof(void *));
+#endif
 }
 
 static noinline_for_stack

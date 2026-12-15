@@ -30,10 +30,6 @@ obj-$(CONFIG_SFI)		+= sfi/
 obj-$(CONFIG_PNP)		+= pnp/
 obj-y				+= amba/
 
-# ICC support required in clk driver if we use regmap over icc
-obj-y				+= char/ltq_mps2/
-obj-y				+= char/ltq_icc/
-
 obj-y				+= clk/
 # Many drivers will want to use DMA so this has to be made available
 # really early.
@@ -179,3 +175,8 @@ obj-$(CONFIG_STM)		+= hwtracing/stm/
 obj-$(CONFIG_ANDROID)		+= android/
 obj-$(CONFIG_NVMEM)		+= nvmem/
 obj-$(CONFIG_FPGA)		+= fpga/
+obj-$(CONFIG_MRPC)		+= mrpc/
+
+# AVM extensions
+obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += avm-prom/
+obj-$(CONFIG_AVM_HW_CONFIG)	+= avm-hw-config/

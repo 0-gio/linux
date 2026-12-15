@@ -1,5 +1,5 @@
 /*
- * include/net/macsec.h - MACsec device
+ * drivers/net/macsec.c - MACsec device
  *
  * Copyright (c) 2015 Sabrina Dubroca <sd@queasysnail.net>
  *
@@ -7,17 +7,17 @@
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation; either version 2 of the License, or
  * (at your option) any later version.
- *
- * Includes Intel Corporation's changes dated: 2020.
- * Changed portions - Copyright 2020, Intel Corporation.
  */
+
+/*
+* Includes Intel Corporation's changes dated: 2019.
+* Changed portions - Copyright 2019, Intel Corporation.
+*/
 
 #ifndef _NET_MACSEC_H
 #define _NET_MACSEC_H
 
-#include <linux/etherdevice.h>
-#include <net/gro_cells.h>
-#include <uapi/linux/if_macsec.h>
+#include <linux/types.h>
 
 typedef u64 __bitwise sci_t;
 
@@ -29,28 +29,28 @@ typedef u64 __bitwise sci_t;
 struct macsec_eth_header {
 	struct ethhdr eth;
 	/* SecTAG */
-	u8 tci_an;
+	u8  tci_an;
 #if defined(__LITTLE_ENDIAN_BITFIELD)
-	u8 short_length : 6,
-		unused : 2;
+	u8  short_length:6,
+		  unused:2;
 #elif defined(__BIG_ENDIAN_BITFIELD)
-	u8 unused : 2,
-		short_length : 6;
+	u8        unused:2,
+	    short_length:6;
 #else
-#error "Please fix <asm/byteorder.h>"
+#error	"Please fix <asm/byteorder.h>"
 #endif
 	__be32 packet_number;
 	u8 secure_channel_id[8]; /* optional */
 } __packed;
 
 #define MACSEC_TCI_VERSION 0x80
-#define MACSEC_TCI_ES 0x40 /* end station */
-#define MACSEC_TCI_SC 0x20 /* SCI present */
-#define MACSEC_TCI_SCB 0x10 /* epon */
-#define MACSEC_TCI_E 0x08 /* encryption */
-#define MACSEC_TCI_C 0x04 /* changed text */
-#define MACSEC_AN_MASK 0x03 /* association number */
-#define MACSEC_TCI_CONFID (MACSEC_TCI_E | MACSEC_TCI_C)
+#define MACSEC_TCI_ES      0x40 /* end station */
+#define MACSEC_TCI_SC      0x20 /* SCI present */
+#define MACSEC_TCI_SCB     0x10 /* epon */
+#define MACSEC_TCI_E       0x08 /* encryption */
+#define MACSEC_TCI_C       0x04 /* changed text */
+#define MACSEC_AN_MASK     0x03 /* association number */
+#define MACSEC_TCI_CONFID  (MACSEC_TCI_E | MACSEC_TCI_C)
 
 /* minimum secure data length deemed "not short", see IEEE 802.1AE-2006 9.7 */
 #define MIN_NON_SHORT_LEN 48
@@ -60,24 +60,14 @@ struct macsec_eth_header {
 
 #define MACSEC_NUM_AN 4 /* 2 bits for the association number */
 
-#define for_each_rxsc(secy, sc)                    \
-	for (sc = rcu_dereference_bh(secy->rx_sc); \
-	     sc;                                   \
+#define for_each_rxsc(secy, sc)			\
+	for (sc = rcu_dereference_bh(secy->rx_sc);	\
+	     sc;				\
 	     sc = rcu_dereference_bh(sc->next))
-#define for_each_rxsc_rtnl(secy, sc)             \
-	for (sc = rtnl_dereference(secy->rx_sc); \
-	     sc;                                 \
+#define for_each_rxsc_rtnl(secy, sc)			\
+	for (sc = rtnl_dereference(secy->rx_sc);	\
+	     sc;					\
 	     sc = rtnl_dereference(sc->next))
-
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-enum macsec_offload {
-	MACSEC_OFFLOAD_OFF = 0,
-	MACSEC_OFFLOAD_PHY = 1,
-	MACSEC_OFFLOAD_MAC = 2,
-	__MACSEC_OFFLOAD_END,
-	MACSEC_OFFLOAD_MAX = __MACSEC_OFFLOAD_END - 1,
-};
-#endif
 
 struct gcm_iv {
 	union {
@@ -279,7 +269,7 @@ struct macsec_dev {
 	struct gro_cells gro_cells;
 	unsigned int nest_level;
 #ifdef CONFIG_MACSEC_HW_OFFLOAD
-	enum macsec_offload hw_offload;
+	bool hw_offload;
 #endif
 };
 
@@ -297,40 +287,23 @@ static inline struct macsec_dev *macsec_priv(const struct net_device *dev)
 }
 
 #ifdef CONFIG_MACSEC_HW_OFFLOAD
-struct macsec_context {
-	union {
-		struct net_device *netdev;
-		struct phy_device *phydev;
-	};
-	enum macsec_offload offload;
+struct macsec_hw_driver {
+	int (*add_rxsc)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc);
+	int (*del_rxsc)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc);
+	int (*upd_rxsc)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc);
+	int (*add_txsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_sa);
+	int (*del_txsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_sa);
+	int (*upd_txsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_sa);
+	int (*add_rxsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc, struct nlattr **tb_sa);
+	int (*del_rxsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc, struct nlattr **tb_sa);
+	int (*upd_rxsa)(struct net_device *dev, struct macsec_secy *secy, struct nlattr **tb_rxsc, struct nlattr **tb_sa);
+	int (*dump)(struct net_device *dev, struct macsec_secy *secy);
+	int (*change_link)(struct net_device *dev, struct macsec_secy *secy);
 };
 
-struct macsec_ops {
-	int (*add_secy)(struct macsec_context *ctx, struct macsec_secy *secy);
-	int (*del_secy)(struct macsec_context *ctx, struct macsec_secy *secy);
-	int (*add_rxsc)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc);
-	int (*del_rxsc)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc);
-	int (*upd_rxsc)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc);
-	int (*add_txsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_sa);
-	int (*del_txsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_sa);
-	int (*upd_txsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_sa);
-	int (*add_rxsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc, struct nlattr **tb_sa);
-	int (*del_rxsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc, struct nlattr **tb_sa);
-	int (*upd_rxsa)(struct macsec_context *ctx, struct macsec_secy *secy,
-			struct nlattr **tb_rxsc, struct nlattr **tb_sa);
-	int (*dump)(struct macsec_context *ctx, struct macsec_secy *secy);
-	int (*change_link)(struct macsec_context *ctx, struct macsec_secy *secy);
-};
-#endif
-
+int macsec_register_hw_driver(struct macsec_hw_driver * hw_driver);
+void macsec_unregister_hw_driver(void);
 bool is_macsec_master(struct net_device *dev);
+#endif
 
 #endif

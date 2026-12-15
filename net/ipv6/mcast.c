@@ -95,8 +95,6 @@ static int ip6_mc_add_src(struct inet6_dev *idev, const struct in6_addr *pmca,
 			  int delta);
 static int ip6_mc_leave_src(struct sock *sk, struct ipv6_mc_socklist *iml,
 			    struct inet6_dev *idev);
-static int __ipv6_dev_mc_inc(struct net_device *dev,
-			     const struct in6_addr *addr, unsigned int mode);
 
 #define MLD_QRV_DEFAULT		2
 /* RFC3810, 9.2. Query Interval */
@@ -134,8 +132,7 @@ static int unsolicited_report_interval(struct inet6_dev *idev)
 	return iv > 0 ? iv : 1;
 }
 
-static int __ipv6_sock_mc_join(struct sock *sk, int ifindex,
-			       const struct in6_addr *addr, unsigned int mode)
+int ipv6_sock_mc_join(struct sock *sk, int ifindex, const struct in6_addr *addr)
 {
 	struct net_device *dev = NULL;
 	struct ipv6_mc_socklist *mc_lst;
@@ -182,7 +179,7 @@ static int __ipv6_sock_mc_join(struct sock *sk, int ifindex,
 	}
 
 	mc_lst->ifindex = dev->ifindex;
-	mc_lst->sfmode = mode;
+	mc_lst->sfmode = MCAST_EXCLUDE;
 	rwlock_init(&mc_lst->sflock);
 	mc_lst->sflist = NULL;
 
@@ -190,7 +187,7 @@ static int __ipv6_sock_mc_join(struct sock *sk, int ifindex,
 	 *	now add/increase the group membership on the device
 	 */
 
-	err = __ipv6_dev_mc_inc(dev, addr, mode);
+	err = ipv6_dev_mc_inc(dev, addr);
 
 	if (err) {
 		sock_kfree_s(sk, mc_lst, sizeof(*mc_lst));
@@ -202,18 +199,7 @@ static int __ipv6_sock_mc_join(struct sock *sk, int ifindex,
 
 	return 0;
 }
-
-int ipv6_sock_mc_join(struct sock *sk, int ifindex, const struct in6_addr *addr)
-{
-	return __ipv6_sock_mc_join(sk, ifindex, addr, MCAST_EXCLUDE);
-}
 EXPORT_SYMBOL(ipv6_sock_mc_join);
-
-int ipv6_sock_mc_join_ssm(struct sock *sk, int ifindex,
-			  const struct in6_addr *addr, unsigned int mode)
-{
-	return __ipv6_sock_mc_join(sk, ifindex, addr, mode);
-}
 
 /*
  *	socket leave on multicast group
@@ -686,13 +672,7 @@ static void igmp6_group_added(struct ifmcaddr6 *mc)
 	}
 	/* else v2 */
 
-	/* Based on RFC3810 6.1, for newly added INCLUDE SSM, we
-	 * should not send filter-mode change record as the mode
-	 * should be from IN() to IN(A).
-	 */
-	if (mc->mca_sfmode == MCAST_EXCLUDE)
-		mc->mca_crcount = mc->idev->mc_qrv;
-
+	mc->mca_crcount = mc->idev->mc_qrv;
 	mld_ifc_event(mc->idev);
 }
 
@@ -851,7 +831,7 @@ static void ma_put(struct ifmcaddr6 *mc)
 }
 
 static struct ifmcaddr6 *mca_alloc(struct inet6_dev *idev,
-				   const struct in6_addr *addr, unsigned int mode)
+				   const struct in6_addr *addr)
 {
 	struct ifmcaddr6 *mc;
 
@@ -870,8 +850,8 @@ static struct ifmcaddr6 *mca_alloc(struct inet6_dev *idev,
 	spin_lock_init(&mc->mca_lock);
 
 	/* initial mode is (EX, empty) */
-	mc->mca_sfmode = mode;
-	mc->mca_sfcount[mode] = 1;
+	mc->mca_sfmode = MCAST_EXCLUDE;
+	mc->mca_sfcount[MCAST_EXCLUDE] = 1;
 
 	if (ipv6_addr_is_ll_all_nodes(&mc->mca_addr) ||
 	    IPV6_ADDR_MC_SCOPE(&mc->mca_addr) < IPV6_ADDR_SCOPE_LINKLOCAL)
@@ -883,8 +863,7 @@ static struct ifmcaddr6 *mca_alloc(struct inet6_dev *idev,
 /*
  *	device multicast group inc (add if not found)
  */
-static int __ipv6_dev_mc_inc(struct net_device *dev,
-			     const struct in6_addr *addr, unsigned int mode)
+int ipv6_dev_mc_inc(struct net_device *dev, const struct in6_addr *addr)
 {
 	struct ifmcaddr6 *mc;
 	struct inet6_dev *idev;
@@ -908,13 +887,14 @@ static int __ipv6_dev_mc_inc(struct net_device *dev,
 		if (ipv6_addr_equal(&mc->mca_addr, addr)) {
 			mc->mca_users++;
 			write_unlock_bh(&idev->lock);
-			ip6_mc_add_src(idev, &mc->mca_addr, mode, 0, NULL, 0);
+			ip6_mc_add_src(idev, &mc->mca_addr, MCAST_EXCLUDE, 0,
+				NULL, 0);
 			in6_dev_put(idev);
 			return 0;
 		}
 	}
 
-	mc = mca_alloc(idev, addr, mode);
+	mc = mca_alloc(idev, addr);
 	if (!mc) {
 		write_unlock_bh(&idev->lock);
 		in6_dev_put(idev);
@@ -934,11 +914,6 @@ static int __ipv6_dev_mc_inc(struct net_device *dev,
 	igmp6_group_added(mc);
 	ma_put(mc);
 	return 0;
-}
-
-int ipv6_dev_mc_inc(struct net_device *dev, const struct in6_addr *addr)
-{
-	return __ipv6_dev_mc_inc(dev, addr, MCAST_EXCLUDE);
 }
 
 /*

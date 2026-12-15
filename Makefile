@@ -1,6 +1,8 @@
+# Includes Intel Corporation's changes/modifications dated: 2017-2019.
+# Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
 VERSION = 4
 PATCHLEVEL = 9
-SUBLEVEL = 276
+SUBLEVEL = 279
 EXTRAVERSION =
 NAME = Roaring Lionus
 
@@ -381,16 +383,32 @@ LINUXINCLUDE    := \
 		-I$(objtree)/arch/$(hdr-arch)/include/generated \
 		$(if $(KBUILD_SRC), -I$(srctree)/include) \
 		-I$(objtree)/include \
-		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
-		$(USERINCLUDE)
+		-I$(srctree)/include/linux/avalanche/generic \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS)
 
 LINUXINCLUDE	+= $(filter-out $(LINUXINCLUDE),$(USERINCLUDE))
+
+LINUXINCLUDE	+= -include include/generated/autoconf.h \
+		-include $(srctree)/include/linux/puma_autoconf.h \
+		-I$(srctree)/include/asm-arm/arch-avalanche/generic
+
+ifeq ($(DOCSIS_SOC),PUMA5)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma5
+endif
+ifeq ($(DOCSIS_SOC),PUMA6)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma6
+endif
+ifeq ($(DOCSIS_SOC),PUMA7)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma7
+endif
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__
 KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   -fno-strict-aliasing -fno-common -fshort-wchar \
 		   -Werror-implicit-function-declaration \
 		   -Wno-format-security \
+		   -Wno-unused-parameter \
+		   -fno-delete-null-pointer-checks
 		   -std=gnu89
 KBUILD_CPPFLAGS := -D__KERNEL__
 KBUILD_AFLAGS_KERNEL :=
@@ -401,18 +419,13 @@ KBUILD_LDFLAGS_MODULE := -T $(srctree)/scripts/module-common.lds
 GCC_PLUGINS_CFLAGS :=
 CLANG_FLAGS :=
 
-ifdef CONFIG_LD_DEAD_CODE_DATA_ELIMINATION
-KBUILD_CFLAGS_KERNEL	+= $(call cc-option,-ffunction-sections,)
-KBUILD_CFLAGS_KERNEL	+= $(call cc-option,-fdata-sections,)
-endif
-
 # Read KERNELRELEASE from include/config/kernel.release (if it exists)
 KERNELRELEASE = $(shell cat include/config/kernel.release 2> /dev/null)
 KERNELVERSION = $(VERSION)$(if $(PATCHLEVEL),.$(PATCHLEVEL)$(if $(SUBLEVEL),.$(SUBLEVEL)))$(EXTRAVERSION)
 
 export VERSION PATCHLEVEL SUBLEVEL KERNELRELEASE KERNELVERSION
-export ARCH SRCARCH SUBARCH CONFIG_SHELL HOSTCC HOSTCFLAGS CROSS_COMPILE AS LD
-export CC CPP AR NM STRIP OBJCOPY OBJDUMP
+export ARCH SRCARCH CONFIG_SHELL HOSTCC HOSTCFLAGS CROSS_COMPILE AS LD CC
+export CPP AR NM STRIP OBJCOPY OBJDUMP
 export MAKE AWK GENKSYMS INSTALLKERNEL PERL PYTHON UTS_MACHINE
 export HOSTCXX HOSTCXXFLAGS LDFLAGS_MODULE CHECK CHECKFLAGS
 
@@ -455,7 +468,7 @@ PHONY += outputmakefile
 # output directory.
 outputmakefile:
 ifneq ($(KBUILD_SRC),)
-	$(Q)ln -fsn $(srctree) source
+	$(Q)ln --relative -fsn $(srctree) source
 	$(Q)$(CONFIG_SHELL) $(srctree)/scripts/mkmakefile \
 	    $(srctree) $(objtree) $(VERSION) $(PATCHLEVEL)
 endif
@@ -656,10 +669,15 @@ KBUILD_CFLAGS	+= $(call cc-disable-warning, int-in-bool-context)
 KBUILD_CFLAGS	+= $(call cc-disable-warning, address-of-packed-member)
 KBUILD_CFLAGS	+= $(call cc-disable-warning, attribute-alias)
 
+ifdef CONFIG_LD_DEAD_CODE_DATA_ELIMINATION
+KBUILD_CFLAGS	+= $(call cc-option,-ffunction-sections,)
+KBUILD_CFLAGS	+= $(call cc-option,-fdata-sections,)
+endif
+
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
-KBUILD_CFLAGS   += -Os $(EXTRA_OPTIMIZATION)
+KBUILD_CFLAGS   += -Os
 else
-KBUILD_CFLAGS   += -O2 -fno-reorder-blocks -fno-tree-ch $(EXTRA_OPTIMIZATION)
+KBUILD_CFLAGS   += -O2
 endif
 
 # Tell gcc to never replace conditional load with a non-conditional one
@@ -1172,10 +1190,16 @@ firmware_install:
 
 # ---------------------------------------------------------------------------
 # Kernel headers
+# This section is used for exporting Kernel Headers for use by user space.
+# Kbuild defines destination-y: destination directory of all headers in the dir & header-y: headers to install.
+# destination-y must be defined (and not blank) in the Kbuild files (otherwise hdr-dst will override)!
+# subdirectories to visit are also defined inside the Kbuild files.
+#include include/asm-arm/arch-avalanche/generic/Kbuild
+#kernel-headers-dir := $(TARGET_HOME)/ti/include/asm-arm/arch-avalanche/generic/
+#update := cp -uf  $(addprefix $(destination-y), $(header-y))
 
 #Default location for installed headers
-# (AVM|PHU: disabled, because it overwrites the .kernelvariables of GU)
-#export INSTALL_HDR_PATH = $(objtree)/usr
+export INSTALL_HDR_PATH = $(objtree)/usr
 
 # If we do an all arch process set dst to asm-$(hdr-arch)
 hdr-dst = $(if $(KBUILD_HEADERS), dst=include/asm-$(hdr-arch), dst=include/asm)
@@ -1200,6 +1224,14 @@ headers_install: __headers
 	  $(error Headers not exportable for the $(SRCARCH) architecture))
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(hdr-arch)/include/uapi/asm $(hdr-dst)
+ifeq ($(DOCSIS_SOC),PUMA6)
+	$(Q)$(MAKE) $(hdr-inst)=include/asm-$(hdr-arch)/arch-avalanche/puma6 $(hdr-dst)
+endif
+ifeq ($(DOCSIS_SOC),PUMA7)
+	$(Q)$(MAKE) $(hdr-inst)=include/asm-$(hdr-arch)/arch-avalanche/puma7 $(hdr-dst)
+endif
+	$(Q)$(MAKE) $(hdr-inst)=include/asm-$(hdr-arch)/arch-avalanche/generic $(hdr-dst)
+	$(Q)$(update) $(kernel-headers-dir)
 
 PHONY += headers_check_all
 headers_check_all: headers_install_all
@@ -1334,7 +1366,6 @@ MRPROPER_FILES += .config .config.old .version .old_version \
 		  signing_key.pem signing_key.priv signing_key.x509	\
 		  x509.genkey extra_certificates signing_key.x509.keyid	\
 		  signing_key.x509.signer vmlinux-gdb.py
-MRPROPER_FILES += .kernelvariables .kernelvariables.old
 
 # clean - Delete most, but leave enough to build external modules
 #
@@ -1596,7 +1627,7 @@ clean: $(clean-dirs)
 	$(call cmd,rmfiles)
 	@find $(if $(KBUILD_EXTMOD), $(KBUILD_EXTMOD), .) $(RCS_FIND_IGNORE) \
 		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
-		-o -name '*.ko.*' -o -name '*.dtb' -o -name '*.dtb.S' \
+		-o -name '*.ko.*' \
 		-o -name '*.dwo'  \
 		-o -name '*.su'  \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
@@ -1753,8 +1784,8 @@ ifneq ($(cmd_files),)
   include $(cmd_files)
 endif
 
--include $(srctree)/avm/make/generated/linux.make
 
+-include $(srctree)/avm/make/generated/linux.make
 endif	# skip-makefile
 
 PHONY += FORCE

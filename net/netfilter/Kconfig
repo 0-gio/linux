@@ -1,3 +1,5 @@
+# Includes Intel Corporation's changes/modifications dated: 2014.
+# Changed/modified portions - Copyright © 2014, Intel Corporation.
 menu "Core Netfilter Configuration"
 	depends on NET && INET && NETFILTER
 
@@ -10,7 +12,7 @@ config NETFILTER_INGRESS
 	  infrastructure.
 
 config NETFILTER_NETLINK
-	tristate "Netfilter NFNETLINK interface"
+	tristate
 
 config NETFILTER_NETLINK_ACCT
 tristate "Netfilter NFACCT over NFNETLINK interface"
@@ -114,18 +116,6 @@ config NF_CONNTRACK_EVENTS
 
 	  If unsure, say `N'.
 
-config NF_CONNTRACK_RTCACHE
-	tristate "Cache route entries in conntrack objects"
-	depends on NETFILTER_ADVANCED
-	depends on NF_CONNTRACK
-	help
-	  If this option is enabled, the connection tracking code will
-	  cache routing information for each connection that is being
-	  forwarded, at a cost of 32 bytes per conntrack object.
-
-	  To compile it as a module, choose M here.  If unsure, say N.
-	  The module will be called nf_conntrack_rtcache.
-
 config NF_CONNTRACK_TIMEOUT
 	bool  'Connection tracking timeout'
 	depends on NETFILTER_ADVANCED
@@ -218,6 +208,7 @@ config NF_CONNTRACK_FTP
 
 config NF_CONNTRACK_H323
 	tristate "H.323 protocol support"
+	depends on IPV6 || IPV6=n
 	depends on NETFILTER_ADVANCED
 	help
 	  H.323 is a VoIP signalling protocol from ITU-T. As one of the most
@@ -249,6 +240,16 @@ config NF_CONNTRACK_IRC
 	  have others initiate chats, or everything else in IRC.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_CONNTRACK_RTSP
+	tristate "RTSP protocol support"
+	default m if NETFILTER_ADVANCED=n
+	help
+	  Support the RTSP protocol.  This allows UDP transports to be setup
+	  properly, including RTP and RDT.
+
+	  If you want to compile it as a module, say 'M' here and read
+	  Documentation/modules.txt.  If unsure, say 'Y'.
 
 config NF_CONNTRACK_BROADCAST
 	tristate
@@ -420,6 +421,11 @@ config NF_NAT_IRC
 	tristate
 	depends on NF_CONNTRACK && NF_NAT
 	default NF_NAT && NF_CONNTRACK_IRC
+
+config NF_NAT_RTSP
+	tristate
+	depends on NF_CONNTRACK && NF_NAT
+	default NF_NAT && NF_CONNTRACK_RTSP
 
 config NF_NAT_SIP
 	tristate
@@ -641,12 +647,6 @@ config NETFILTER_XT_MARK
 	Prior to routing, the nfmark can influence the routing method and can
 	also be used by other subsystems to change their behavior.
 
-config NETFILTER_XT_EXTMARK
-	tristate 'extended nfmark target and match support'
-	default m if NETFILTER_ADVANCED=n
-	---help---
-	This option adds the "EXTMARK" target and "extmark" match.
-
 config NETFILTER_XT_CONNMARK
 	tristate 'ctmark target and match support'
 	depends on NF_CONNTRACK
@@ -857,15 +857,6 @@ config NETFILTER_XT_NAT
 
 	To compile it as a module, choose M here. If unsure, say N.
 
-config NETFILTER_XT_TARGET_EXTMARK
-	tristate '"EXTMARK" target support'
-	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_EXTMARK
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_EXTMARK (combined mark/MARK module).
-
 config NETFILTER_XT_TARGET_NETMAP
 	tristate '"NETMAP" target support'
 	depends on NF_NAT
@@ -980,16 +971,9 @@ config NETFILTER_XT_TARGET_SECMARK
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
-config PPA_IPTABLE_EVENT_HANDLING
-	tristate 'PPA iptable event handling'
-	default y
-	depends on PPA
-	help
-	  SDL Firewall Rule update for iptable with respect to PPA
-	  sessions programmed into the hardware
-
 config NETFILTER_XT_TARGET_TCPMSS
 	tristate '"TCPMSS" target support'
+	depends on IPV6 || IPV6=n
 	default m if NETFILTER_ADVANCED=n
 	---help---
 	  This option adds a `TCPMSS' target, which allows you to alter the
@@ -1021,6 +1005,14 @@ config NETFILTER_XT_TARGET_TCPOPTSTRIP
 	help
 	  This option adds a "TCPOPTSTRIP" target, which allows you to strip
 	  TCP options from TCP packets.
+
+config NETFILTER_XT_TARGET_GWMETA
+	tristate "GWMETA target support"
+	depends on INTEL_NF_GWMETA_SUPPORT
+	help
+          This option allows to label skb data of ip packets or disable packet processor
+	  To compile it as a module, choose M here.  If unsure, say N.
+
 
 # alphabetically ordered list of matches
 
@@ -1307,15 +1299,6 @@ config NETFILTER_XT_MATCH_MARK
 	This is a backwards-compat option for the user's convenience
 	(e.g. when running oldconfig). It selects
 	CONFIG_NETFILTER_XT_MARK (combined mark/MARK module).
-
-config NETFILTER_XT_MATCH_EXTMARK
-	tristate '"extmark" match support'
-	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_EXTMARK
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_EXTMARK (combined mark/MARK module).
 
 config NETFILTER_XT_MATCH_MULTIPORT
 	tristate '"multiport" Multiple port match support'

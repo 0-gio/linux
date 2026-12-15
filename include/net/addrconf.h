@@ -1,3 +1,7 @@
+ /*
+Includes Intel Corporation's changes/modifications dated: [2/3/2014]. 
+Changed/modified portions - Copyright © [2014], Intel Corporation. 
+*/
 #ifndef _ADDRCONF_H
 #define _ADDRCONF_H
 
@@ -90,6 +94,11 @@ int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
 		      u32 banned_flags);
 int ipv6_get_lladdr(struct net_device *dev, struct in6_addr *addr,
 		    u32 banned_flags);
+#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
+extern int intel_ipv6_ns_filter(struct net_device *dev,
+								const struct in6_addr* dst_addr,
+								unsigned char banned_flags);
+#endif
 int ipv4_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2,
 			 bool match_wildcard);
 int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2,
@@ -174,8 +183,6 @@ u32 ipv6_addr_label(struct net *net, const struct in6_addr *addr,
  */
 int ipv6_sock_mc_join(struct sock *sk, int ifindex,
 		      const struct in6_addr *addr);
-int ipv6_sock_mc_join_ssm(struct sock *sk, int ifindex,
-			  const struct in6_addr *addr, unsigned int mode);
 int ipv6_sock_mc_drop(struct sock *sk, int ifindex,
 		      const struct in6_addr *addr);
 void __ipv6_sock_mc_close(struct sock *sk);
@@ -247,6 +254,8 @@ static inline bool ipv6_is_mld(struct sk_buff *skb, int nexthdr, int offset)
 
 void addrconf_prefix_rcv(struct net_device *dev,
 			 u8 *opt, int len, bool sllao);
+void addrconf_prefix_rcv_by_table(struct net_device *dev,
+			 u8 *opt, int len, bool sllao, u32 table_id);
 
 /*
  *	anycast prototypes (anycast.c)

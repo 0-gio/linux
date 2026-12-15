@@ -97,6 +97,7 @@ config MMC_RICOH_MMC
 config MMC_SDHCI_ACPI
 	tristate "SDHCI support for ACPI enumerated SDHCI controllers"
 	depends on MMC_SDHCI && ACPI
+	select MMC_SDHCI_IO_ACCESSORS
 	select IOSF_MBI if X86
 	help
 	  This selects support for ACPI enumerated SDHCI controllers,
@@ -104,6 +105,22 @@ config MMC_SDHCI_ACPI
 	  ACPI Hardware IDs.
 
 	  If you have a controller with this interface, say Y or M here.
+
+	  If unsure, say N.
+
+config MMC_SDHCI_ACPI_FORCE_POWER_ON
+	bool "Force Power On through ACPI methods"
+	depends on X86_PUMA7
+	depends on MMC_SDHCI_ACPI
+	help
+	  This forces the controller and all connected devices to
+	  power on before probing. This is done using ACPI.
+
+	  Some devices may have separate enabling lines that are
+	  controlled through GPIO. By calling the ACPI _PS0 method,
+	  these devices will be powered on and enabled before
+	  probing. This is to ensure all devices connected can be
+	  seen by the controller.
 
 	  If unsure, say N.
 
@@ -173,6 +190,32 @@ config MMC_SDHCI_CNS3XXX
 	  This selects the SDHCI support for CNS3xxx System-on-Chip devices.
 
 	  If you have a controller with this interface, say Y or M here.
+
+	  If unsure, say N.
+
+config MMC_SDHCI_PUMA6
+	bool "SDHCI support on the Cat Mountain SoC"
+    depends on MMC_SDHCI_PLTFM
+    select MMC_SDHCI_IO_ACCESSORS
+	help
+	  This selects the SDHCI support for eMMC on Cat Mountain System-on-Chip devices.
+
+	  If unsure, say N.
+
+config MMC_SDHCI_PUMA7
+	bool "SDHCI support on the Cougar Mountain SoC"
+    depends on MMC_SDHCI_PLTFM
+    select MMC_SDHCI_IO_ACCESSORS
+	help
+	  This selects the SDHCI support for eMMC on Cougar Mountain System-on-Chip devices.
+
+	  If unsure, say N.
+
+config ARCH_GEN3
+	bool "SDHCI support Intel Gen3 - support some eMMC 4.4 feature"
+    depends on MMC_SDHCI_PUMA6 || MMC_SDHCI_PUMA7
+	help
+	  This selects the eMMC support for some eMMC 4.4 feature.
 
 	  If unsure, say N.
 

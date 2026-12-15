@@ -192,12 +192,6 @@ config SPI_CADENCE
 	  This selects the Cadence SPI controller master driver
 	  used by Xilinx Zynq and ZynqMP.
 
-config SPI_CADENCE_QSPI
-	tristate "Cadence QSPI controller"
-	help
-	  This enables support for the Cadence QSPI controller in master
-	  mode.
-
 config SPI_CLPS711X
 	tristate "CLPS711X host SPI controller"
 	depends on ARCH_CLPS711X || COMPILE_TEST
@@ -285,20 +279,6 @@ config SPI_GPIO
 	  making it unusually slow for SPI.  If your platform can inline
 	  GPIO operations, you should be able to leverage that for better
 	  speed with a custom version of this driver; see the source code.
-
-config SPI_GRX500
-	tristate "Lantiq GRX500 SPI controller"
-	select SPI_BITBANG
-	help
-	  This driver supports the Lantiq GRX500 SoC SPI controller in master mode.
-
-config SPI_GRX500_POLL
-	bool "Lantiq SPI/SSC polling mode"
-	depends on SPI_GRX500
-	default n
-	help
-	  Selecting this will do the read and write in polling mode or
-	  manually checking the FIFO level until avail.
 
 config SPI_IMG_SPFI
 	tristate "IMG SPFI controller"
@@ -583,30 +563,6 @@ config SPI_SC18IS602
 	help
 	  SPI driver for NXP SC18IS602/602B/603 I2C to SPI bridge.
 
-config LANTIQ_SPI
-	tristate "Lantiq SPI/SSC driver"
-	depends on SPI_MASTER
-	default n
-
-config LANTIQ_SPI_DEBUG
-    bool "Lantiq SPI/SSC runtime debug support"
-    depends on LANTIQ_SPI
-    default n
-    help
-    Choose this option to enable Lantiq SPI/SSC runtime debug options.
-    This can be enabled by writing debug options into
-    /proc/sys/dev/ltq_ssc/debug.
-
-config LANTIQ_SPI_ASYNCHRONOUS
-	bool "Lantiq SPI/SSC tasklet support"
-	depends on LANTIQ_SPI
-	default y
-	---help---
-	Choose this option to support synchronous and asynchronous APIs
-	at the same time. SPI itself will run in tasklet. If not,
-	only synchronous API is supported. SPI context will in kernel
-	thread mode and belong to caller's context.
-
 config SPI_SH_MSIOF
 	tristate "SuperH MSIOF SPI controller"
 	depends on HAVE_CLK && HAS_DMA
@@ -698,6 +654,66 @@ config SPI_THUNDERX
 	help
 	  SPI host driver for the hardware found on Cavium ThunderX
 	  SOCs.
+
+config SPI_TI_CODEC
+	bool "SPI interface in TI Codec implementation"
+	depends on SPI_MASTER && ARCH_AVALANCHE
+	help
+	  SPI master controller in TI Codec implementation.
+
+if SPI_TI_CODEC
+config SPI_TI_CODEC_ZSI_MODE
+	bool "ZSI mode"
+    default n
+	help
+	  Enable ZSI mode in SPI CODEC Driver.
+
+
+config SPI_TI_CODEC_NO_ZSI_3_WIRE_MODE
+	bool "No ZSI- 3 wIRE mode"
+    default n
+	help
+	  In case ZSI mode is disabled enable 3 wire mode in SPI CODEC Driver.
+
+config VOICE_VCODEC
+	bool "VCODEC"
+    default n
+	help
+	  Enable VCODEC access.
+
+config VOICE_VCODEC_INIT_CONFIG_SSI
+    bool "VCODEC init time config SSI"
+    default n
+    help
+      Enable VCODEC access during IOSFSB boot time.
+endif # SPI_TI_CODEC
+
+choice
+    prompt "SPI Operating Mode"
+    depends on ARCH_AVALANCHE && SPI 
+    default SPI_POLLING_MODE
+    help
+      Specifies the operating mode. Available mode - Pure Interrupt,
+      Polling and tasklet
+
+config SPI_INTERRUPT_MODE
+    bool "SPI Pure Interrupt Mode"
+    help
+      Works in pure interrupt mode. Interrupts will be generated for
+      every word.
+
+config SPI_TASKLET_MODE
+    bool "SPI Tasklet Mode"
+    help
+      Works in tasklet mode. Only one interrupt will be generated for
+      each transfer and the remaining transfer happens in a tasklet
+
+config SPI_POLLING_MODE
+    bool "SPI Polling Mode"
+    help
+      Works in polling mode. (Not recommended)
+
+endchoice
 
 config SPI_TOPCLIFF_PCH
 	tristate "Intel EG20T PCH/LAPIS Semicon IOH(ML7213/ML7223/ML7831) SPI"

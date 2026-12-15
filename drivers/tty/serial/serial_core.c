@@ -20,6 +20,10 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014, 2017.
+Changed/modified portions - Copyright (c) 2014-2017, Intel Corporation.
+*/
 #include <linux/module.h>
 #include <linux/tty.h>
 #include <linux/tty_flip.h>
@@ -559,38 +563,6 @@ static void uart_flush_chars(struct tty_struct *tty)
 {
 	uart_start(tty);
 }
-
-/*
- * keine Ausgaben auf der Console
- * avm_console_enabled=1 schaltet die Ausgaben auf der Console ueber
- * n_tty_write wieder frei beim Kunden beachtet niemand die Ausgaben auf der
- * Console
- */
-unsigned int avm_console_enabled;
-EXPORT_SYMBOL(avm_console_enabled);
-
-static int uart_avm_console_enabled(struct tty_struct *tty)
-{
-	struct uart_state *state = tty->driver_data;
-	struct uart_port *port = state->uart_port;
-
-	if (port->cons) {
-		if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
-			return avm_console_enabled;
-		}
-	}
-
-	return 1;
-}
-
-static int setup_debug_console(char *p)
-{
-	avm_console_enabled = 1;
-
-	return 0;
-}
-
-__setup("debug_console", setup_debug_console);
 
 static int uart_write(struct tty_struct *tty,
 					const unsigned char *buf, int count)
@@ -1803,6 +1775,7 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 	char stat_buf[32];
 	unsigned int status;
 	int mmio;
+	int j;
 
 	mutex_lock(&port->mutex);
 	uport = uart_port_check(state);
@@ -1866,6 +1839,14 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 		seq_puts(m, stat_buf);
 	}
 	seq_putc(m, '\n');
+	seq_printf(m, "Rx histogram (num of bytes read from fifo): \n");
+	if (uport->irq == 8)
+	{
+		for (j = 0; j < 16; j++)
+		{
+			seq_printf(m, "%d bytes: %d\n", j+1, uport->histogram_RX_stats[j]);
+		}
+	}
 #undef STATBIT
 #undef INFOBIT
 out:
@@ -2466,38 +2447,37 @@ static int uart_install(struct tty_driver *driver, struct tty_struct *tty)
 }
 
 static const struct tty_operations uart_ops = {
-	.install = uart_install,
-	.open = uart_open,
-	.close = uart_close,
-	.write = uart_write,
-	.put_char = uart_put_char,
-	.flush_chars = uart_flush_chars,
-	.write_room = uart_write_room,
-	.chars_in_buffer = uart_chars_in_buffer,
-	.flush_buffer = uart_flush_buffer,
-	.ioctl = uart_ioctl,
-	.throttle = uart_throttle,
-	.unthrottle = uart_unthrottle,
-	.send_xchar = uart_send_xchar,
-	.set_termios = uart_set_termios,
-	.set_ldisc = uart_set_ldisc,
-	.stop = uart_stop,
-	.start = uart_start,
-	.hangup = uart_hangup,
-	.break_ctl = uart_break_ctl,
-	.wait_until_sent = uart_wait_until_sent,
+	.install	= uart_install,
+	.open		= uart_open,
+	.close		= uart_close,
+	.write		= uart_write,
+	.put_char	= uart_put_char,
+	.flush_chars	= uart_flush_chars,
+	.write_room	= uart_write_room,
+	.chars_in_buffer= uart_chars_in_buffer,
+	.flush_buffer	= uart_flush_buffer,
+	.ioctl		= uart_ioctl,
+	.throttle	= uart_throttle,
+	.unthrottle	= uart_unthrottle,
+	.send_xchar	= uart_send_xchar,
+	.set_termios	= uart_set_termios,
+	.set_ldisc	= uart_set_ldisc,
+	.stop		= uart_stop,
+	.start		= uart_start,
+	.hangup		= uart_hangup,
+	.break_ctl	= uart_break_ctl,
+	.wait_until_sent= uart_wait_until_sent,
 #ifdef CONFIG_PROC_FS
-	.proc_fops = &uart_proc_fops,
+	.proc_fops	= &uart_proc_fops,
 #endif
-	.tiocmget = uart_tiocmget,
-	.tiocmset = uart_tiocmset,
-	.get_icount = uart_get_icount,
+	.tiocmget	= uart_tiocmget,
+	.tiocmset	= uart_tiocmset,
+	.get_icount	= uart_get_icount,
 #ifdef CONFIG_CONSOLE_POLL
-	.poll_init = uart_poll_init,
-	.poll_get_char = uart_poll_get_char,
-	.poll_put_char = uart_poll_put_char,
+	.poll_init	= uart_poll_init,
+	.poll_get_char	= uart_poll_get_char,
+	.poll_put_char	= uart_poll_put_char,
 #endif
-	.avm_console_enabled = uart_avm_console_enabled,
 };
 
 static const struct tty_port_operations uart_port_ops = {
