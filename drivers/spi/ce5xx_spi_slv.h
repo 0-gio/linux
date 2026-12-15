@@ -79,7 +79,7 @@
 
 
 #define  SPI_SLV_TIE_OFFSET   1 /* Transmitter FIFO interrupt bit 's offset  in SSCR1 */
-#define  SPI_SLV_TIE         (1 << SPI_SLV_TIE_OFFSET)
+#define  SPI_SLV_TIE         (1 << SPI_SLV_TIE_OFFSET) 
 
 
 #define  SPI_SLV_RIE_OFFSET   0 /* Receiver FIFO interrupt in SSCR1 */
@@ -92,7 +92,7 @@
 #define  SPI_SLV_TFL_MSK         ((SPI_SLV_FIFO_DEEP - 1) << SPI_SLV_TFL_OFFSET) /*Enties in Transmitter FIFO MSK*/
 
 #define  SPI_SLV_ROR_OFFSET   7  /* SPI SLV overrun bit 's offset in SSSR */
-#define  SPI_SLV_ROR         (1 << SPI_SLV_ROR_OFFSET)
+#define  SPI_SLV_ROR         (1 << SPI_SLV_ROR_OFFSET) 
 
 #define  SPI_SLV_RFS_OFFSET  6 /* SPI SLV Reciever FIFO Interrupt bit offset in SSSR */
 #define  SPI_SLV_RFS         (1 << SPI_SLV_RFS_OFFSET)

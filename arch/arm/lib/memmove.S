@@ -26,7 +26,7 @@
  * occurring in the opposite direction.
  */
 
-ENTRY(memmove)
+ENTRY(internal_memmove)
 
 		subs	ip, r0, r1
 		cmphi	r2, ip
@@ -196,4 +196,4 @@ ENTRY(memmove)
 
 18:		backward_copy_shift	push=24	pull=8
 
-ENDPROC(memmove)
+ENDPROC(internal_memmove)

@@ -3,8 +3,7 @@
 
 #include <linux/kernel.h>
 #include <linux/preempt.h>
-#include <linux/atomic.h>
-#include <linux/bug.h>
+#include <asm/atomic.h>
 
 /*
  *  bit-based spin_lock()
@@ -12,7 +11,7 @@
  * Don't use this unless you really need to: spin_lock() and spin_unlock()
  * are significantly faster.
  */
-static inline void bit_spin_lock(int bitnum, unsigned long *addr)
+static inline void bit_spin_lock(int bitnum __attribute__((unused)), unsigned long *addr __attribute__((unused)))
 {
 	/*
 	 * Assuming the lock is uncontended, this never enters
@@ -37,7 +36,7 @@ static inline void bit_spin_lock(int bitnum, unsigned long *addr)
 /*
  * Return true if it was acquired
  */
-static inline int bit_spin_trylock(int bitnum, unsigned long *addr)
+static inline int bit_spin_trylock(int bitnum __attribute__((unused)), unsigned long *addr __attribute__((unused)))
 {
 	preempt_disable();
 #if defined(CONFIG_SMP) || defined(CONFIG_DEBUG_SPINLOCK)
@@ -53,7 +52,7 @@ static inline int bit_spin_trylock(int bitnum, unsigned long *addr)
 /*
  *  bit-based spin_unlock()
  */
-static inline void bit_spin_unlock(int bitnum, unsigned long *addr)
+static inline void bit_spin_unlock(int bitnum __attribute__((unused)), unsigned long *addr __attribute__((unused)))
 {
 #ifdef CONFIG_DEBUG_SPINLOCK
 	BUG_ON(!test_bit(bitnum, addr));
@@ -70,7 +69,7 @@ static inline void bit_spin_unlock(int bitnum, unsigned long *addr)
  *  non-atomic version, which can be used eg. if the bit lock itself is
  *  protecting the rest of the flags in the word.
  */
-static inline void __bit_spin_unlock(int bitnum, unsigned long *addr)
+static inline void __bit_spin_unlock(int bitnum __attribute__((unused)), unsigned long *addr __attribute__((unused)))
 {
 #ifdef CONFIG_DEBUG_SPINLOCK
 	BUG_ON(!test_bit(bitnum, addr));
@@ -85,11 +84,11 @@ static inline void __bit_spin_unlock(int bitnum, unsigned long *addr)
 /*
  * Return true if the lock is held.
  */
-static inline int bit_spin_is_locked(int bitnum, unsigned long *addr)
+static inline int bit_spin_is_locked(int bitnum __attribute__((unused)), unsigned long *addr __attribute__((unused)))
 {
 #if defined(CONFIG_SMP) || defined(CONFIG_DEBUG_SPINLOCK)
 	return test_bit(bitnum, addr);
-#elif defined CONFIG_PREEMPT_COUNT
+#elif defined CONFIG_PREEMPT
 	return preempt_count();
 #else
 	return 1;

@@ -1393,8 +1393,7 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff,
     seq = (struct seq_file *) filp->private_data;
     this = (avmnet_module_t *) seq->private;
 
-    if (copy_from_user(&mybuff[0], buff, len))
-        return -EFAULT;
+    copy_from_user(&mybuff[0], buff, len);
     mybuff[len] = 0;
 
     if(sscanf(mybuff, "%u %u", &reg, &value) == 2){
@@ -1705,10 +1704,5 @@ static void reset_phy(avmnet_module_t *this, enum rst_type type)
         ath_avm_gpio_out_bit(this->initdata.phy.reset, 1);
         mdelay(100);
     }
-}
-#else
-static void reset_phy(avmnet_module_t *this, enum rst_type type)
-{
-    return;
 }
 #endif // INFINEON_CPU

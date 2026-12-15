@@ -45,16 +45,13 @@ enum {
 /**
  * struct the_nilfs - struct to supervise multiple nilfs mount points
  * @ns_flags: flags
- * @ns_flushed_device: flag indicating if all volatile data was flushed
  * @ns_bdev: block device
  * @ns_sem: semaphore for shared states
- * @ns_snapshot_mount_mutex: mutex to protect snapshot mounts
  * @ns_sbh: buffer heads of on-disk super blocks
  * @ns_sbp: pointers to super block data
  * @ns_sbwtime: previous write time of super block
  * @ns_sbwcount: write count of super block
  * @ns_sbsize: size of valid data in super block
- * @ns_mount_state: file system state
  * @ns_seg_seq: segment sequence counter
  * @ns_segnum: index number of the latest full segment.
  * @ns_nextnum: index number of the full segment index to be used next
@@ -99,16 +96,16 @@ enum {
  */
 struct the_nilfs {
 	unsigned long		ns_flags;
-	int			ns_flushed_device;
 
 	struct block_device    *ns_bdev;
 	struct rw_semaphore	ns_sem;
-	struct mutex		ns_snapshot_mount_mutex;
 
 	/*
 	 * used for
 	 * - loading the latest checkpoint exclusively.
 	 * - allocating a new full segment.
+	 * - protecting s_dirt in the super_block struct
+	 *   (see nilfs_write_super) and the following fields.
 	 */
 	struct buffer_head     *ns_sbh[2];
 	struct nilfs_super_block *ns_sbp[2];
@@ -232,8 +229,9 @@ THE_NILFS_FNS(SB_DIRTY, sb_dirty)
  * @count: refcount of this structure
  * @nilfs: nilfs object
  * @ifile: inode file
+ * @root: root inode
  * @inodes_count: number of inodes
- * @blocks_count: number of blocks
+ * @blocks_count: number of blocks (Reserved)
  */
 struct nilfs_root {
 	__u64 cno;
@@ -243,8 +241,8 @@ struct nilfs_root {
 	struct the_nilfs *nilfs;
 	struct inode *ifile;
 
-	atomic64_t inodes_count;
-	atomic64_t blocks_count;
+	atomic_t inodes_count;
+	atomic_t blocks_count;
 };
 
 /* Special checkpoint number */
@@ -270,8 +268,6 @@ struct the_nilfs *alloc_nilfs(struct block_device *bdev);
 void destroy_nilfs(struct the_nilfs *nilfs);
 int init_nilfs(struct the_nilfs *nilfs, struct super_block *sb, char *data);
 int load_nilfs(struct the_nilfs *nilfs, struct super_block *sb);
-unsigned long nilfs_nrsvsegs(struct the_nilfs *nilfs, unsigned long nsegs);
-void nilfs_set_nsegments(struct the_nilfs *nilfs, unsigned long nsegs);
 int nilfs_discard_segments(struct the_nilfs *, __u64 *, size_t);
 int nilfs_count_free_blocks(struct the_nilfs *, sector_t *);
 struct nilfs_root *nilfs_lookup_root(struct the_nilfs *nilfs, __u64 cno);
@@ -353,26 +349,6 @@ static inline __u64 nilfs_last_cno(struct the_nilfs *nilfs)
 static inline int nilfs_segment_is_active(struct the_nilfs *nilfs, __u64 n)
 {
 	return n == nilfs->ns_segnum || n == nilfs->ns_nextnum;
-}
-
-static inline int nilfs_flush_device(struct the_nilfs *nilfs)
-{
-	int err;
-
-	if (!nilfs_test_opt(nilfs, BARRIER) || nilfs->ns_flushed_device)
-		return 0;
-
-	nilfs->ns_flushed_device = 1;
-	/*
-	 * the store to ns_flushed_device must not be reordered after
-	 * blkdev_issue_flush().
-	 */
-	smp_wmb();
-
-	err = blkdev_issue_flush(nilfs->ns_bdev, GFP_KERNEL, NULL);
-	if (err != -EIO)
-		err = 0;
-	return err;
 }
 
 #endif /* _THE_NILFS_H */

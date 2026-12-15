@@ -63,4 +63,6 @@ static inline struct intelce_gpio_chip *to_intelce_gpio_chip(struct gpio_chip *c
 {
      return container_of(c, struct intelce_gpio_chip, chip);;
 }
+
+struct gpio_chip *intelce_get_gpio_chip(int *gpio);
 #endif

@@ -23,6 +23,7 @@
 #define ALPHA_MIN	((3*ALPHA_SCALE)/10)	/* ~0.3 */
 #define ALPHA_MAX	(10*ALPHA_SCALE)	/* 10.0 */
 #define ALPHA_BASE	ALPHA_SCALE		/* 1.0 */
+#define U32_MAX		((u32)~0U)
 #define RTT_MAX		(U32_MAX / ALPHA_MAX)	/* 3.3 secs */
 
 #define BETA_SHIFT	6
@@ -312,13 +313,11 @@ static void tcp_illinois_info(struct sock *sk, u32 ext,
 			.tcpv_rttcnt = ca->cnt_rtt,
 			.tcpv_minrtt = ca->base_rtt,
 		};
+		u64 t = ca->sum_rtt;
 
-		if (info.tcpv_rttcnt > 0) {
-			u64 t = ca->sum_rtt;
+		do_div(t, ca->cnt_rtt);
+		info.tcpv_rtt = t;
 
-			do_div(t, info.tcpv_rttcnt);
-			info.tcpv_rtt = t;
-		}
 		nla_put(skb, INET_DIAG_VEGASINFO, sizeof(info), &info);
 	}
 }

@@ -168,7 +168,7 @@ void athrs_sgmii_res_cal(void) {
 }
 #endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) ---*/
 
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
 void athrs_sgmii_res_cal(void) {
 
 	unsigned int v;
@@ -294,7 +294,8 @@ int athmac_setup(avmnet_module_t *this) {
 
     /*--- reset Hardware ---*/
 #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || \
+    defined(CONFIG_SOC_QCN550X)
     ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
 #else /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
     ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
@@ -315,7 +316,8 @@ int athmac_setup(avmnet_module_t *this) {
             ATH_RESET_GE1_MDIO);
 
 #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || \
+    defined(CONFIG_SOC_QCN550X)
     ath_reg_wr ( ATH_PLL_ETH_SGMII_SERDES, 
             ATH_PLL_ETH_SGMII_SERDES_PLL_REFCLK_SEL_SET(1) | 
             ATH_PLL_ETH_SGMII_SERDES_EN_LOCK_DETECT_SET(1) );
@@ -339,7 +341,7 @@ int athmac_setup(avmnet_module_t *this) {
         ath_reg_wr (ATH_PLL_SWITCH_CLOCK_CONTROL, switch_source);
     }
     athrs_sgmii_res_cal();
-#endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA955X) ---*/
+#endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCN550X) ---*/
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
@@ -355,7 +357,7 @@ int athmac_setup(avmnet_module_t *this) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
 int athmac_setup_hw219(avmnet_module_t *this) {
 
     int i, result;
@@ -397,8 +399,8 @@ int athmac_setup_hw219(avmnet_module_t *this) {
                        ATH_RESET_GE0_MDIO | 
                        ATH_RESET_GE1_MAC  | 
                        ATH_RESET_GE0_MAC  | 
-                       ATH_RESET_GE0_PHY  |    /*--- SGMII-Reset ---*/ 
-                       ATH_RESET_GE1_PHY  |    /*--- SGMII-Analog-Reset ---*/
+                       ATH_RESET_GE0_PHY  |    
+                       ATH_RESET_GE1_PHY  |    
                        ATH_RESET_ETH_SWITCH_RESET );
     mdelay (10);
     ath_reg_rmw_clear( ATH_RST_RESET, ATH_RESET_ETH_SWITCH_ANALOG_RESET );

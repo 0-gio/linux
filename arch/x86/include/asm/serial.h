@@ -1,3 +1,10 @@
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 07/2011.
+ Changed/modified portions - Copyright(c) 2011, Intel Corporation. 
+
+******************************************************************/
+
 #ifndef _ASM_X86_SERIAL_H
 #define _ASM_X86_SERIAL_H
 
@@ -8,7 +15,6 @@
  * clock, since the 16550A is capable of handling a top speed of 1.5
  * megabits/second; but this requires the faster clock.
  */
-
 /*
  * The following code is for Intel Media SOC Gen3 base support.
 */

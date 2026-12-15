@@ -1,6 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
-
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -15,38 +30,39 @@
 #include <linux/timer.h>
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
-#include <linux/threads.h> // für NR_CPUS
+#include <linux/threads.h>  // für NR_CPUS
 /*--- #include <asm/semaphore.h> ---*/
+
 
 /*------------------------------------------------------------------------------------------*\
  *  2.6 Kernel H-Files
 \*------------------------------------------------------------------------------------------*/
-#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
 #include <linux/cdev.h>
-#endif
+#endif 
 
 /*------------------------------------------------------------------------------------------*\
  *  2.4 Kernel H-Files
 \*------------------------------------------------------------------------------------------*/
-#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
 #include <linux/devfs_fs_kernel.h>
 #include <asm-mips/avalanche/sangam/sangam.h>
 #include <asm-mips/avalanche/sangam/sangam_clk_cntl.h>
 #include <asm/avalanche/generic/led_config.h>
 #include <asm/avalanche/generic/avalanche_misc.h>
 #include <asm/smplock.h>
-#endif
+#endif 
 
 #include <linux/ar7wdt.h>
 #include <linux/avm_event.h>
 #include "avm_event_intern.h"
 
 #if defined(CONFIG_MIPS)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 #include <asm/mips-boards/prom.h>
-#else /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #include <asm/prom.h>
-#endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #else
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
@@ -55,57 +71,55 @@
 #include "avm_debug.h"
 #include "ar7wdt.h"
 
-#define MODULE_NAME "avm"
+#define MODULE_NAME     "avm"
 MODULE_DESCRIPTION("AR7 Watchdog Timer + AVM Central Event distribution");
 MODULE_LICENSE("GPL");
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if IS_ENABLED(CONFIG_AVM_WATCHDOG)
 int ar7wdt_no_reboot = 0;
-module_param(ar7wdt_no_reboot, int, 0644);
+module_param(ar7wdt_no_reboot, int,  0644);
 EXPORT_SYMBOL(ar7wdt_no_reboot);
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 extern void avm_checkpoint_init(void);
-int __init avm_sammel_init(void)
-{
+int __init avm_sammel_init(void) {
 	int ret __maybe_unused;
 	/*--------------------------------------------------------------------------------------*\
 	\*--------------------------------------------------------------------------------------*/
 	printk("[avm] configured: "
 #ifdef CONFIG_AVM_WATCHDOG
-	       "watchdog "
+			"watchdog "
 #endif
 #ifdef CONFIG_AVM_WATCHDOG_MODULE
-	       "watchdog (module) "
+			"watchdog (module) "
 #endif
 #ifdef CONFIG_AVM_EVENT
-	       "event "
+			"event "
 #endif
 #ifdef CONFIG_AVM_DEBUG
-	       "debug "
+			"debug "
 #endif
 #ifdef CONFIG_AVM_EVENT_MODULE
-	       "event (module) "
+			"event (module) "
 #endif
-	);
+		  );
 	printk("\n");
 	/*--------------------------------------------------------------------------------------*\
 	\*--------------------------------------------------------------------------------------*/
 
 #if defined(CONFIG_AVM_WATCHDOG) || defined(CONFIG_AVM_WATCHDOG_MODULE)
 	ret = ar7wdt_init();
-	if (ret) {
+	if(ret) {
 		printk("[avm]: ar7wdt_init: failed\n");
 		return ret;
 	}
 #endif /*--- #if (CONFIG_AVM_WATCHDOG == 1) || (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
 	ret = avm_event_init();
-	if (ret) {
+	if(ret) {
 		printk("[avm]: avm_event_init: failed\n");
 		return ret;
 	}
@@ -113,7 +127,7 @@ int __init avm_sammel_init(void)
 #endif /*--- #if (CONFIG_AVM_EVENT == 1) || (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE)
 	ret = avm_debug_init();
-	if (ret) {
+	if(ret) {
 		printk("[avm]: avm_event_init: failed\n");
 		return ret;
 	}
@@ -133,40 +147,32 @@ module_init(avm_sammel_init);
 /*--------------------------------------------------------------------------------*\
  * actually used for get_cycles()
 \*--------------------------------------------------------------------------------*/
-static void initialize_perfcounter(void *dummy __attribute__((unused)))
-{
+static void initialize_perfcounter(void *dummy __attribute__((unused))) {
 	unsigned int val;
-
 	/*---  initialize c9, Performance Monitor Control Register ---*/
 	asm volatile("mrc p15, 0, %0, c9, c12, 0" : "=r"(val)); /* PMNC-read */
-
-	val |= 1; /* Enable all counters */
-	val |= (1 << 3); /* counts every 64th processor clock cycle */
-	/* count is enabled in regions where non-invasive debug is prohibited */
-	val &= ~(1 << 5);
-
+	val |= 1;	   /* Enable all counters */
+	val |= (1 << 3);   /* counts every 64th processor clock cycle */
+	val &= ~(1 << 5);  /* count is enabled in regions where non-invasive debug is prohibited */
 	isb();
-	asm volatile("mcr p15, 0, %0, c9, c12, 0"
-		     :
-		     : "r"(val)); /* PMNC-write */
+	asm volatile("mcr p15, 0, %0, c9, c12, 0" : : "r"(val)); /* PMNC-write */
 
 	/* Count Enable Set Register */
 	/*--- asm volatile("mrc p15, 0, %0, c9, c12, 1" : "=r"(val)); ---*/
-	val = 1 << 31; /* Enable cycle counter */
+	val = 1 << 31;	   /* Enable cycle counter */
 	asm volatile("mcr p15, 0, %0, c9, c12, 1" : : "r"(val)); /* write */
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-int __init avm_cycle_count_enable(void)
-{
+int __init avm_cycle_count_enable(void) {
 	on_each_cpu(initialize_perfcounter, NULL, 0);
 	return 0;
 }
 arch_initcall(avm_cycle_count_enable);
-#endif /*--- #if defined(CONFIG_ARCH_IPQ806X_DT) ---*/
+#endif/*--- #if defined(CONFIG_ARCH_IPQ806X_DT) ---*/
 
 /*--------------------------------------------------------------------------------*\
- * neccessary: early install the '/proc/avm' directory
+ * neccessary: early install the '/proc/avm' directory 
 \*--------------------------------------------------------------------------------*/
 struct proc_dir_entry *proc_avm __attribute__((weak));
 
@@ -181,8 +187,7 @@ fs_initcall(early_avm_proc_init);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(AVM_SAMMEL_MODULE)
-int avm_sammel_deinit(void)
-{
+int avm_sammel_deinit(void) {
 #if (CONFIG_AVM_WATCHDOG_MODULE == 1)
 	ar7wdt_cleanup();
 #endif /*--- #if (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/

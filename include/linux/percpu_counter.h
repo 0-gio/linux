@@ -16,7 +16,7 @@
 #ifdef CONFIG_SMP
 
 struct percpu_counter {
-	raw_spinlock_t lock;
+	spinlock_t lock;
 	s64 count;
 #ifdef CONFIG_HOTPLUG_CPU
 	struct list_head list;	/* All percpu_counters are on a list */
@@ -75,7 +75,7 @@ static inline s64 percpu_counter_read_positive(struct percpu_counter *fbc)
 	barrier();		/* Prevent reloads of fbc->count */
 	if (ret >= 0)
 		return ret;
-	return 0;
+	return 1;
 }
 
 static inline int percpu_counter_initialized(struct percpu_counter *fbc)
@@ -83,7 +83,7 @@ static inline int percpu_counter_initialized(struct percpu_counter *fbc)
 	return (fbc->counters != NULL);
 }
 
-#else /* !CONFIG_SMP */
+#else
 
 struct percpu_counter {
 	s64 count;
@@ -95,7 +95,7 @@ static inline int percpu_counter_init(struct percpu_counter *fbc, s64 amount)
 	return 0;
 }
 
-static inline void percpu_counter_destroy(struct percpu_counter *fbc)
+static inline void percpu_counter_destroy(struct percpu_counter *fbc __attribute__((unused)))
 {
 }
 
@@ -123,7 +123,7 @@ percpu_counter_add(struct percpu_counter *fbc, s64 amount)
 }
 
 static inline void
-__percpu_counter_add(struct percpu_counter *fbc, s64 amount, s32 batch)
+__percpu_counter_add(struct percpu_counter *fbc, s64 amount, s32 batch __attribute__((unused)))
 {
 	percpu_counter_add(fbc, amount);
 }
@@ -133,10 +133,6 @@ static inline s64 percpu_counter_read(struct percpu_counter *fbc)
 	return fbc->count;
 }
 
-/*
- * percpu_counter is intended to track positive numbers. In the UP case the
- * number should never be negative.
- */
 static inline s64 percpu_counter_read_positive(struct percpu_counter *fbc)
 {
 	return fbc->count;
@@ -152,7 +148,7 @@ static inline s64 percpu_counter_sum(struct percpu_counter *fbc)
 	return percpu_counter_read(fbc);
 }
 
-static inline int percpu_counter_initialized(struct percpu_counter *fbc)
+static inline int percpu_counter_initialized(struct percpu_counter *fbc __attribute__((unused)))
 {
 	return 1;
 }

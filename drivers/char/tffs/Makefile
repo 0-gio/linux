@@ -37,7 +37,6 @@ obj-$(CONFIG_TFFS_DEV_LEGACY)       += tffs_legacy.o
 obj-$(CONFIG_TFFS_DEV_REMOTE)       += tffs_remote.o tffs_remote_srv.o
 obj-$(CONFIG_TFFS_DEV_CACHE)        += tffs_cache.o
 obj-$(CONFIG_TFFS_DEV_EFI)          += tffs_efi.o
-obj-$(CONFIG_TFFS_EFI_SYNC)         += tffs_efi_sync.o
 obj-$(CONFIG_TFFS_PANIC_LOG)        += tffs_panic.o
 
 extra-y         += supportdata

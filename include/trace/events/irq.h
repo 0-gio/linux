@@ -34,6 +34,10 @@ struct softirq_action;
  * conjunction with the irq_handler_exit tracepoint, we can figure
  * out irq handler latencies.
  */
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
 TRACE_EVENT(irq_handler_entry,
 
 	TP_PROTO(int irq, struct irqaction *action),
@@ -143,6 +147,7 @@ DEFINE_EVENT(softirq, softirq_raise,
 
 	TP_ARGS(vec_nr)
 );
+#pragma GCC diagnostic pop
 
 #endif /*  _TRACE_IRQ_H */
 

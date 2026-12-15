@@ -1,6 +1,6 @@
 /*
  *  GPIO interface for Intel SoC CE4100.
- *
+ *  
  *  file : ce4100-gpio.h
  *
  *  Copyright (c) 2010, 2012 Intel Corporation

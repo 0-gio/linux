@@ -1657,9 +1657,8 @@ pa_match_bridged(struct avm_pa_pkt_match *a1, struct avm_pa_pkt_match *a2)
       return 0;
 
    /* Different VLANs is OK, even the VID may differ. So just skip the VLAN match */
-   /* JZ-63724: ...but only if there's no in-band VLAN header stored in skb->data */
-   if ((++p1)->type == AVM_PA_VLAN && p1->offset == AVM_PA_OFFSET_NOT_SET) ++p1;
-   if ((++p2)->type == AVM_PA_VLAN && p2->offset == AVM_PA_OFFSET_NOT_SET) ++p2;
+   if ((++p1)->type == AVM_PA_VLAN) ++p1;
+   if ((++p2)->type == AVM_PA_VLAN) ++p2;
 
    /* Compare the remainder for equality which ensures that modifications
     * to the packet data are not permitted. */
@@ -2386,26 +2385,7 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int nfrags)
             pkt->priority = egress->output.priority;
          }
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-         /*
-          * Relevant PP fields must be copied into the egress to ensure the PP handles
-          * the packet correctly as if it had taken the entire slow path (via ARM).
-          *
-          * In JZ-68647 (Puma 7: Cert-Fail SF-02 proc-1.1, root cause), it was found
-          * that we copied to little and added skb->ti_meta_info* to the list. In
-          * JZ-69391 it was found that we copied too much and overwrite important
-          * per-packet PP information and went back to a white list of individual fields.
-          *
-          * Reasoning: We don't need to store session information as the PP
-          * session is already set up (or no session at all). We need to store QoS / SF
-          * relevant fields that are used in the xmit routines of the interface drivers,
-          * even if there is no PP session at all. Except ti_epi_header which contains
-          * per-packet data set by the PP.
-          */
-         SKB_GET_PP_INFO_P(pkt)->egress_queue = egress->output.puma_pktinfo.egress_queue;
-#ifdef CONFIG_TI_META_DATA
-         pkt->ti_meta_info = egress->output.ti_meta_info;
-         pkt->ti_meta_info2 = egress->output.ti_meta_info2;
-#endif
+         *SKB_GET_PP_INFO_P(pkt) = egress->output.puma_pktinfo;
 #endif
 #if AVM_PA_TRACE
          if (ctx->dbgtrace)
@@ -5579,10 +5559,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          egress->output.mac_len = pkt->mac_len;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
          egress->output.puma_pktinfo = *SKB_GET_PP_INFO_P(pkt);
-#ifdef CONFIG_TI_META_DATA
-         egress->output.ti_meta_info = pkt->ti_meta_info;
-         egress->output.ti_meta_info2 = pkt->ti_meta_info2;
-#endif
 #endif
          if (epid->ecfg.cb_len) {
             memcpy(egress->output.cb,

@@ -88,7 +88,7 @@ static const struct __intr_status_bitset udma_intr_status[] = {
 		UDMA_DST_INT0_ACT_BIT, /* RX0, DMA channel 0 DST interrupt status bit offset when destination buffer is full */
 		UDMA_SRC_INT1_ACT_BIT, /* TX0, DMA channel 1 SRC interrupt status bit offset when source buffer is empty */
 	},
-	{
+	{	
 		UDMA_DST_INT2_ACT_BIT, /* RX1, DMA channel 2 DST interrupt status bit offset when destination buffer is full */
 		UDMA_SRC_INT3_ACT_BIT, /* TX1, DMA channel 3 SRC interrupt status bit offset when source buffer is empty */
 	}
@@ -114,11 +114,11 @@ int  udma_setup_sw(void *dev);
 void  udma_free_sw(void *dev);
 struct udma_hw * udma_alloc_hw(size_t size);
 
-static const struct pci_device_id udma_pci_tbl[] = {
+static const struct pci_device_id udma_pci_tbl[] __devinitdata = {
         { PCI_DEVICE( 0x8086, UDMA_DEVICE_ID), .driver_data = 0 },
         {0},
 };
-
+		
 MODULE_DEVICE_TABLE(pci, udma_pci_tbl);
 
 void udma_regs_dump(struct udma_hw *hw, bool direction)
@@ -146,7 +146,7 @@ void udma_regs_dump(struct udma_hw *hw, bool direction)
 /*
  * udma_is_active - check whether UDMA context is active or not
  * @direction: 0 for rx, 1 for tx
- *
+ * 
  * return 1, when it's active;
  * return 0, when it's stop
 */
@@ -158,7 +158,7 @@ static  bool udma_hw_rx_is_active(struct udma_hw *hw)
 	value = udma_readl(hw, udma_cntx_regs.rx->flag);
 	if (value & UDMA_DMA_IS_ACTIVE)
 		return true;
-
+	
 	value = udma_readl(hw, udma_cntx_regs.rx->size);
 	if ((value>>24) == DESC_HANDLING_FLAG)
 		return true;
@@ -172,7 +172,7 @@ static  bool udma_hw_tx_is_active(struct udma_hw *hw)
 	value = udma_readl(hw, udma_cntx_regs.tx->flag);
 	if (value & UDMA_DMA_IS_ACTIVE)
 		return true;
-
+	
 	value = udma_readl(hw, udma_cntx_regs.tx->size);
 	if ((value>>24) == DESC_HANDLING_FLAG)
 		return true;
@@ -270,16 +270,16 @@ static  u32 udma_hw_get_irq_status(struct udma_hw *hw)
 static inline int udma_hw_start_rx_transfer(struct udma_hw *hw, u32 desc_dma)
 {
 	udma_writel(hw, udma_cntx_regs.rx->other, UDMA_OTHER_MODE_DEFAULT_SETTING);
-	udma_writel(hw, udma_cntx_regs.rx->ndesc, desc_dma);
+	udma_writel(hw, udma_cntx_regs.rx->ndesc, desc_dma);	
 	udma_writel(hw, udma_cntx_regs.rx->size, 0);
-	udma_writel(hw, udma_cntx_regs.rx->flag, UDMA_FLAG_MODE_START_LL);
+	udma_writel(hw, udma_cntx_regs.rx->flag, UDMA_FLAG_MODE_START_LL);	
 	return 0;
 }
 
 static inline int udma_hw_start_tx_transfer(struct udma_hw *hw, u32 desc_dma)
 {
 	udma_writel(hw, udma_cntx_regs.tx->other, UDMA_OTHER_MODE_DEFAULT_SETTING);
-	udma_writel(hw, udma_cntx_regs.tx->ndesc, desc_dma);
+	udma_writel(hw, udma_cntx_regs.tx->ndesc, desc_dma);	
 	udma_writel(hw, udma_cntx_regs.tx->size, 0);
 	udma_writel(hw, udma_cntx_regs.tx->flag, UDMA_FLAG_MODE_START_LL);
 	return 0;
@@ -307,7 +307,7 @@ static inline int udma_hw_stop_tx_transfer(struct udma_hw *hw)
 static inline bool udma_hw_rx_is_stopped(struct udma_hw *hw)
 {
 	u32 value;
-
+	
 	value = udma_readl(hw, udma_cntx_regs.rx->other);
 	return !(value & UDMA_STOP);
 }
@@ -315,7 +315,7 @@ static inline bool udma_hw_rx_is_stopped(struct udma_hw *hw)
 static inline bool udma_hw_tx_is_stopped(struct udma_hw *hw)
 {
 	u32 value;
-
+	
 	value = udma_readl(hw, udma_cntx_regs.tx->other);
 	return !(value & UDMA_STOP);
 }
@@ -328,6 +328,7 @@ static inline bool udma_hw_tx_is_stopped(struct udma_hw *hw)
  **/
 static void udma_hw_init_rx_desc(struct udma_hw *hw, struct udma_desc *desc)
 {
+
 	/* rx , enable interrupt at each descriptor */
 	desc->src = udma_port_dma[hw->port].rx;
 }
@@ -402,8 +403,8 @@ static int udma_hw_init(struct udma_hw *hw)
 {
 	udma_hw_disable_tx_irq(hw);
 	udma_hw_disable_rx_irq(hw);
-	udma_writel(hw, udma_cntx_regs.rx->ndesc, 0);
-	udma_writel(hw, udma_cntx_regs.tx->ndesc, 0);
+	udma_writel(hw, udma_cntx_regs.rx->ndesc, 0);	
+	udma_writel(hw, udma_cntx_regs.tx->ndesc, 0);	
 	udma_hw_clear_tx_irq(hw);
 	udma_hw_clear_rx_irq(hw);
 	/* Set the other mode registers */
@@ -422,9 +423,9 @@ static int udma_hw_exit(struct udma_hw *hw)
 	udma_hw_clear_tx_irq(hw);
 	udma_hw_clear_rx_irq(hw);
 
-	udma_writel(hw, udma_cntx_regs.rx->ndesc, 0);
-	udma_writel(hw, udma_cntx_regs.tx->ndesc, 0);
-
+	udma_writel(hw, udma_cntx_regs.rx->ndesc, 0);	
+	udma_writel(hw, udma_cntx_regs.tx->ndesc, 0);	
+	
 	return 0;
 }
 
@@ -484,8 +485,8 @@ static struct udma_hw_operations udma_hw_ops = {
  * udma_probe initializes an adapter identified by a pci_dev structure.
  * The OS initialization, configuring of the device private structure
  **/
-
-static int udma_hw_probe(struct pci_dev *pdev,
+ 
+static int __devinit udma_hw_probe(struct pci_dev *pdev,
 				     const struct pci_device_id *ent)
 {
 	int ret = -ENODEV;
@@ -521,8 +522,8 @@ static int udma_hw_probe(struct pci_dev *pdev,
 	/* udma burst/gap default settings*/
    hw->mode.udma_to_l2_gap = UDMA_GAP_VAL_0_CLKS;
    hw->mode.udma_to_l2_burst = UDMA_BURST_SZ_128_BYTES;
-   hw->mode.l2_to_udma_gap = UDMA_GAP_VAL_0_CLKS;
-   hw->mode.l2_to_udma_burst = UDMA_BURST_SZ_128_BYTES;
+		hw->mode.l2_to_udma_gap = UDMA_GAP_VAL_0_CLKS;
+		hw->mode.l2_to_udma_burst = UDMA_BURST_SZ_128_BYTES;
 
 	pci_set_drvdata(pdev, hw);
 
@@ -542,7 +543,7 @@ free_mem:
 free_resource:
 	pci_release_regions(pdev);
 	pci_disable_device(pdev);
-	udma_err("udma HW probe failure \n");
+	udma_err("udma HW probe failure \n");	
 	return ret;
 }
 /**
@@ -552,7 +553,7 @@ free_resource:
  * Hot-Plug event, or because the driver is going to be removed from
  * memory.
  **/
-void udma_hw_remove(struct pci_dev *pdev)
+void __devexit udma_hw_remove(struct pci_dev *pdev)
 {
 	struct udma_hw *hw = pci_get_drvdata(pdev);
 	if (hw == NULL)
@@ -571,7 +572,7 @@ static struct pci_driver udma_driver = {
         .name           = udma_driver_name,
         .id_table       = udma_pci_tbl,
         .probe          = udma_hw_probe,
-        .remove         = udma_hw_remove,
+        .remove         = __devexit_p(udma_hw_remove),
 };
 
 /**

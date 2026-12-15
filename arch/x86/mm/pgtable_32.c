@@ -10,6 +10,7 @@
 #include <linux/spinlock.h>
 #include <linux/module.h>
 
+#include <asm/system.h>
 #include <asm/pgtable.h>
 #include <asm/pgalloc.h>
 #include <asm/fixmap.h>
@@ -18,9 +19,7 @@
 #include <asm/tlbflush.h>
 #include <asm/io.h>
 
-/* AVM: default vmalloc reservation is increased 128 → 512MB, cp. JZ-38453 */
-/* AVM: default vmalloc reservation is decreased 512 → 256MB, cp. JZ-42707 */
-unsigned int __VMALLOC_RESERVE = 256 << 20;
+unsigned int __VMALLOC_RESERVE = 128 << 20;
 
 /*
  * Associate a virtual page frame with a given physical page frame 
@@ -103,8 +102,6 @@ EXPORT_SYMBOL(__FIXADDR_TOP);
  * vmalloc=size forces the vmalloc area to be exactly 'size'
  * bytes. This can be used to increase (or decrease) the
  * vmalloc area - the default is 128m.
- *
- * AVM: default vmalloc reservation increased to 512MB, cp. JZ-38453
  */
 static int __init parse_vmalloc(char *arg)
 {

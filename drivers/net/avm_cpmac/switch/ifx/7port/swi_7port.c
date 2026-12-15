@@ -32,6 +32,7 @@
 #include <asm/prom.h>
 
 #ifdef CONFIG_AVM_PA
+#include <linux/if_vlan.h>
 #include <linux/avm_pa.h>
 #include <linux/avm_pa_hw.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
@@ -439,6 +440,9 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void set_pce_critical_mac(const char *mac, const unsigned char port);
+const unsigned char wifi_mgm_mac[] = {0xba,0xdb,0xad,0xc0,0xff,0xee};
+
 int avmnet_swi_7port_setup(avmnet_module_t *this)
 {
     int i, result;
@@ -546,6 +550,8 @@ int avmnet_swi_7port_setup(avmnet_module_t *this)
     setup_pce();
     avm_pa_multiplexer_register_instance( &avmnet_pce_pa );
     avmnet_cfg_add_seq_procentry(this, "pa_pce_sessions", &pa_sessions_fops);
+
+    set_pce_critical_mac(wifi_mgm_mac ,5);
 #endif
 
     return 0;
@@ -1363,6 +1369,46 @@ static int get_rmon_data(int port)
     return 0;
 }
 
+static inline u64 con32(u32 high, u32 low){
+	return ((u64)high << 32) | (u64)low;
+}
+
+struct avmnet_hw_rmon_counter *create_7port_rmon_cnt(avmnet_device_t *avm_dev){
+
+    int mac_port;
+    struct avmnet_hw_rmon_counter *res;
+
+    if (!avm_dev || !avm_dev->mac_module)
+        return NULL;
+
+    res = kzalloc(sizeof(struct avmnet_hw_rmon_counter),GFP_KERNEL);
+    if (!res)
+        return NULL;
+
+    mac_port = avm_dev->mac_module->initdata.mac.mac_nr;
+    get_rmon_data(mac_port);
+
+    res->rx_pkts_good = rmon_data[mac_port][31];
+    res->tx_pkts_good = rmon_data[mac_port][12];
+
+    res->rx_bytes_good = con32(rmon_data[mac_port][37], 
+                               rmon_data[mac_port][36]);
+    res->tx_bytes_good = con32(rmon_data[mac_port][15], 
+                               rmon_data[mac_port][14]);
+
+    res->rx_pkts_pause = rmon_data[mac_port][32];
+    res->tx_pkts_pause = rmon_data[mac_port][13];
+
+    res->rx_pkts_dropped = rmon_data[mac_port][24] +
+        rmon_data[mac_port][25];
+    res->tx_pkts_dropped = rmon_data[mac_port][16];
+
+    res->rx_bytes_error = con32(rmon_data[mac_port][39],
+                                rmon_data[mac_port][38]);
+
+    return res;
+}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int read_rmon_all_show(struct seq_file *seq, void *data __attribute__ ((unused)) )
@@ -1773,15 +1819,103 @@ static int set_pce_rules(struct avmnet_7port_pce_session *session)
     return status;
 }
 
+
+/*
+ * setup a critical drop precedence for packets with this
+ * (s-mac && s-port) || d-mac
+ */
+void set_pce_critical_mac(const char *mac, const unsigned char port)
+{
+	unsigned int index;
+
+	IFX_FLOW_PCE_rule_t s_rule;
+	IFX_FLOW_PCE_rule_t d_rule;
+
+	memset(&s_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
+	memset(&d_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
+
+	pr_err("[%s] setting critical mac rule for %pM, sw-m-port=%u\n",
+	       __func__, mac, (u32)port);
+
+	s_rule.pattern.bPortIdEnable = 1;
+	s_rule.pattern.nPortId = port;
+
+	s_rule.pattern.bMAC_SrcEnable = 1;
+	memcpy(s_rule.pattern.nMAC_Src, mac, 6);
+	s_rule.pattern.nMAC_SrcMask = ~GENMASK(ETH_ALEN * 2, 0);
+
+	s_rule.action.eCritFrameAction =
+	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
+	s_rule.action.eTrafficClassAction =
+	        IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE;
+	s_rule.action.nTrafficClassAlternate = 1;
+
+	s_rule.pattern.bEnable = 1;
+
+	d_rule.pattern.bMAC_DstEnable = 1;
+	memcpy(d_rule.pattern.nMAC_Dst, mac, 6);
+	d_rule.pattern.nMAC_DstMask = ~GENMASK(ETH_ALEN * 2, 0);
+
+	d_rule.action.eCritFrameAction =
+	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
+
+	d_rule.pattern.bEnable = 1;
+
+	// find a free slot in the rules table
+	index = 0;
+	while (index < IFX_PCE_TBL_SIZE) {
+		if (pce_table.pce_tbl_used[index] == 0)
+			break;
+
+		++index;
+	}
+
+	// no free slot found, clean up and abort
+	if (index >= IFX_PCE_TBL_SIZE) {
+		AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
+		return;
+	}
+
+	s_rule.pattern.nIndex = index;
+
+	if (ifx_pce_rule_write(&pce_table, &s_rule) != 0) {
+		pr_err("[%s] setting critical mac (%pM) s_rule failed\n",
+		       __func__, mac);
+	}
+
+	// find a free slot in the rules table
+	index = 0;
+	while (index < IFX_PCE_TBL_SIZE) {
+		if (pce_table.pce_tbl_used[index] == 0)
+			break;
+
+		++index;
+	}
+
+	// no free slot found, clean up and abort
+	if (index >= IFX_PCE_TBL_SIZE) {
+		AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
+		return;
+	}
+
+	d_rule.pattern.nIndex = index;
+
+	if (ifx_pce_rule_write(&pce_table, &d_rule) != 0) {
+		pr_err("[%s] setting critical mac (%pM) d_rule failed\n",
+		       __func__, mac);
+	}
+}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
-    unsigned int i, negress;
+    unsigned int negress;
     int mac_nr;
     int status;
     struct avm_pa_pid_hwinfo *ingress_hw;
     struct avm_pa_pid_hwinfo *egress_hw;
     struct avmnet_7port_pce_session *new_session;
+    struct avm_pa_egress *avm_egress;
 
     status = AVM_PA_TX_ERROR_SESSION;
     new_session = NULL;
@@ -1840,12 +1974,16 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
                  __func__, avm_session->ingress_pid_handle, new_session->ingress.mac_nr);
 
     memcpy(&(new_session->ingress.header),
+#if defined(AVM_PA_BSESSION_STRUCT) && AVM_PA_BSESSION_STRUCT == 2
+           (struct ethhdr *) avm_session->bsession->hdr,
+#else
            &(avm_session->bsession->ethh),
+#endif
            sizeof(struct ethhdr));
 
     negress = 0;
-    for(i = 0; i < avm_session->negress; ++i){
-        egress_hw = avm_pa_pid_get_hwinfo( avm_session->egress[i].pid_handle );
+    avm_pa_for_each_egress(avm_egress, avm_session) {
+        egress_hw = avm_pa_pid_get_hwinfo( avm_egress->pid_handle );
 
         if( egress_hw == NULL ||
             !(egress_hw->flags & ( AVMNET_DEVICE_IFXPPA_VIRT_TX | AVMNET_DEVICE_IFXPPA_ETH_LAN )))
@@ -1892,7 +2030,11 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
 
         new_session->egress[negress].mac_nr = mac_nr;
         memcpy(&(new_session->egress[negress].header),
+#if defined(AVM_PA_BSESSION_STRUCT) && AVM_PA_BSESSION_STRUCT == 2
+               (struct ethhdr *) avm_session->bsession->hdr,
+#else
                &(avm_session->bsession->ethh),
+#endif
                sizeof(struct ethhdr));
 
         ++negress;

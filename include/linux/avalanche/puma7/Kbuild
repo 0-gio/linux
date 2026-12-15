@@ -1,2 +1,0 @@
-destination-y := include/linux/
-header-y += puma7_npcpu_appcpu_defs.h

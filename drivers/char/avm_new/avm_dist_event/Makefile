@@ -3,7 +3,7 @@
 #   vim: noexpandtab
 #
 #####################################################################################
-#
+#   
 #   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
 #
 #   This program is free software; you can redistribute it and/or modify
@@ -18,8 +18,8 @@
 #
 #   You should have received a copy of the GNU General Public License
 #   along with this program; if not, write to the Free Software
-#   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-#
+#   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+# 
 #####################################################################################
 
 
@@ -32,10 +32,10 @@ AVM_EVENT_GEN_H_FILES     := \
 
 AVM_EVENT_GEN_C_FILES     := \
 						avm_event_gen_debug.c \
-						avm_event_gen_enum_range.c
+						avm_event_gen_enum_range.c 
 AVM_EVENT_GEN_O_FILES     := \
 						avm_event_gen_enum_range.o \
-						avm_event_gen_debug.o
+						avm_event_gen_debug.o 
 
 AVM_EVENT_GEN_PERL_FILES  := avm_event_generate.pl \
 						avm_event_generate_enum.pm \

@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
  *
- *   mips-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -190,34 +189,44 @@ static int match_data(unsigned long data, unsigned long data_array[], unsigned i
 /**
  */
 void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
-	unsigned long data_hist[40] = {0};
+	unsigned long data_hist[40];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int start = 0, limit = 0;
 	unsigned long stackdata;
-	unsigned long *sp;
+	unsigned long __user *sp;
+	mm_segment_t old_fs;
 
-	if (pregs == NULL || user_mode(pregs))
+	if(pregs == NULL) {
 		return;
-
-	sp = kernel_stack_pointer(pregs);
-
-	for (limit = 0; limit < ARRAY_SIZE(data_hist); ++limit) {
-		if (kstack_end(sp))
+	}
+	sp = (unsigned long __user *)pregs->sp;
+	old_fs = get_fs();
+	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
+		if (limit > 39) {
 			break;
+		}
+		set_fs(KERNEL_DS);
 
-		stackdata = *sp++;
-
-		if (stackdata && match_data(stackdata, data_hist,
-					ARRAY_SIZE(data_hist)))
+		if (__get_user(stackdata, sp++)) {
+			break;
+		}
+		if(start >= ARRAY_SIZE(data_hist)) {
+			printk(KERN_ERR"...\n");
+			break;
+		}
+		if(stackdata && match_data(stackdata, data_hist, ARRAY_SIZE(data_hist))) {
 			continue;
-
+		}
 		print_memory_classifier(txt, sizeof(txt), stackdata, 0);
-		if (!txt[0])
-			continue;
-
-		if (start++ == 0)
-			pr_err("Classified pointer on stack:\n");
-		pr_err("%08lx %s\n", stackdata, txt);
+		if(txt[0]) {
+			if(start == 0) {
+				printk(KERN_ERR"Classified pointer on stack:\n");
+			}
+			start++;
+			printk(KERN_ERR"%08lx %s\n", stackdata, txt);
+		}
+		set_fs(old_fs);
+		limit++;
 	}
 }
 static char *reg_name[] = {"eax","ebx","ecx","edx","esi","edi","ebp", "esp"};

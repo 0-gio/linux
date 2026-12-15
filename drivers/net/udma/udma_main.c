@@ -48,6 +48,8 @@
 #include "udma_hw.h"
 #include "udma_main.h"
 
+#define PDE_DATA(_inode) (PDE(_inode)->data)
+
 /* Rx buffer size definitions */
 #define UDMA_MIN_RX_SIZE      (1522)   // 1500 MTU + 18 HDR + 4 VLAN
 #define UDMA_MAX_RX_SIZE      (9216)

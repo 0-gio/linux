@@ -1,5 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
+/*------------------------------------------------------------------------------------------*\
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_AVM_WATCHDOG)
 
 #include <linux/clk.h>
 #include <asm/delay.h>
@@ -93,21 +110,20 @@ static atomic_t wd_reboot_str;
 unsigned int wd_retry_count = RETRY_COUNT;
 
 static RAW_NOTIFIER_HEAD(avm_nmi_chain);
-/**
+/**--------------------------------------------------------------------------------**\
  * der (pseudo-)nmi-handler ueber fastirq
- */
+\**--------------------------------------------------------------------------------**/
 int register_nmi_notifier(struct notifier_block *nb)
 {
 	return raw_notifier_chain_register(&avm_nmi_chain, nb);
 }
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static long qcom_wdt_configure_bark_dump(void *arg __attribute__((unused)))
 {
 	long ret = -ENOMEM;
 	struct {
-		unsigned int addr;
+		unsigned addr;
 		int len;
 	} cmd_buf;
 
@@ -119,11 +135,9 @@ static long qcom_wdt_configure_bark_dump(void *arg __attribute__((unused)))
 		cmd_buf.len = PAGE_SIZE;
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 4, 0))
-		ret = qcom_scm_regsave(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE,
-				       scm_regsave, PAGE_SIZE);
+		ret = qcom_scm_regsave(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE, scm_regsave, PAGE_SIZE);
 #else
-		ret = scm_call(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE, &cmd_buf,
-			       sizeof(cmd_buf), NULL, 0);
+		ret = scm_call(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE, &cmd_buf, sizeof(cmd_buf), NULL, 0);
 #endif
 	}
 
@@ -133,8 +147,8 @@ static long qcom_wdt_configure_bark_dump(void *arg __attribute__((unused)))
 	return ret;
 }
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int qcom_wdt_start(struct qcom_wdt *wdt)
 {
 	if (wdt->initialized) {
@@ -143,8 +157,7 @@ static int qcom_wdt_start(struct qcom_wdt *wdt)
 		writel_relaxed(1, wdt->wdt_reset);
 		dmb();
 		writel_relaxed(wdt->timeout * wdt->rate, wdt->wdt_bark_time);
-		writel_relaxed((wdt->timeout * 2) * wdt->rate,
-			       wdt->wdt_bite_time);
+		writel_relaxed((wdt->timeout * 2) * wdt->rate, wdt->wdt_bite_time);
 		dmb();
 		writel_relaxed(1, wdt->wdt_enable);
 		dmb();
@@ -154,8 +167,8 @@ static int qcom_wdt_start(struct qcom_wdt *wdt)
 	return 0;
 }
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static struct pt_regs avm_die_pregs;
 #if defined(CONFIG_AVM_FASTIRQ)
 static struct pt_regs *p_avm_die_pregs = &avm_die_pregs;
@@ -175,49 +188,45 @@ static struct pt_regs *collect_pregs(void)
 	avm_tick_jiffies_update(); /*--- auch im FASTIRQ-Fall jiffies korrigieren ---*/
 
 	/* pregs einsammeln ...
-	 * Skip Reboot-Cause ist in allen nicht-WD-Fällen gesetzt, damit diese den Cause später noch setzen können,
-	 * also sind wir hier im WD-Fall
-	 */
+	   Skip Reboot-Cause ist in allen nicht-WD-Fällen gesetzt, damit diese den Cause später noch setzen können,
+	   also sind wir hier im WD-Fall
+	*/
 	if (!(atomic_read(&wd_skip_reboot_cause))) {
 		pregs = get_fiq_regs();
-		pr_info("[%s] WD-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n",
-			__func__, (void *)pregs->ARM_pc, (void *)pregs->ARM_lr,
-			(void *)pregs->ARM_sp);
+		pr_info("[%s] WD-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n", __func__, (void *)pregs->ARM_pc,
+		       (void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
 	}
 	/* Hier kommen wir also aus einer Exception oder aber panic(...) wurde direkt gerufen */
 	else {
 		/* EXCEPTION, p_avm_die_pregs transportiert den uns übergebenen ptregs-Struktur-Pointer */
 		if (p_avm_die_pregs != NULL) {
 			pregs = get_exc_regs(avm_get_crashed_cpu());
-			pr_info("[%s] EXCEPTION-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n",
-				__func__, (void *)pregs->ARM_pc,
-				(void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
+			pr_info("[%s] EXCEPTION-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n", __func__, (void *)pregs->ARM_pc,
+			       (void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
 			/* PANIC, der uns übergebene ptregs-Struktur-Pointer war Null */
 		} else {
 			pregs = get_fiq_regs_per_cpu(avm_get_crashed_cpu());
-			pr_info("[%s] PANIC-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n",
-				__func__, (void *)pregs->ARM_pc,
-				(void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
+			pr_info("[%s] PANIC-HANDLING: PC=0x%p, LR=0x%p, SP=0x%p\n", __func__, (void *)pregs->ARM_pc,
+			       (void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
 
 			set_exc_regs_per_cpu(NULL, avm_get_crashed_cpu());
 		}
 	}
 
 	/* Da die eine ausführende Master-CPU später noch mal im SVC-Modus genutzt werden muss, Stichwort
-	 *  Memory-Classifier, müssen wir ihren eigentlichen Kontext jetzt schon korrigieren.
-	 *  Hintergrund ist, dass wir aus der FIQ-Assemblerroutine heraus die FIQ-ptregs Struktur weitergeben,
-	 *  Im rekursiven Fall zeigt diese die korrekten R8-R12 (drunterliegender FIQ), aber im Standard-Fall
-	 *  müssten wir R8-R12 durch Mode-Umschaltung aus dem drunterliegenden Modus erst mühsam umkopieren,
-	 *  was wir umgehen. Das bedeutet aber, dass wir diese Register jetzt korrigieren müssen.
-	 */
+	   Memory-Classifier, müssen wir ihren eigentlichen Kontext jetzt schon korrigieren.
+	   Hintergrund ist, dass wir aus der FIQ-Assemblerroutine heraus die FIQ-ptregs Struktur weitergeben,
+	   Im rekursiven Fall zeigt diese die korrekten R8-R12 (drunterliegender FIQ), aber im Standard-Fall
+	   müssten wir R8-R12 durch Mode-Umschaltung aus dem drunterliegenden Modus erst mühsam umkopieren,
+	   was wir umgehen. Das bedeutet aber, dass wir diese Register jetzt korrigieren müssen.
+	*/
 	priv_pregs = get_fiq_regs();
 	copy_banked_regs_full(&avm_die_master_pregs, priv_pregs);
 	set_fiq_regs(&avm_die_master_pregs);
 
 	prepare_register_for_trap(&regs, &pregs);
-	pr_info("[%s] nach Korrektur: PC=0x%p, LR=0x%p, SP=0x%p\n", __func__,
-		(void *)pregs->ARM_pc, (void *)pregs->ARM_lr,
-		(void *)pregs->ARM_sp);
+	pr_info("[%s] nach Korrektur: PC=0x%p, LR=0x%p, SP=0x%p\n", __func__, (void *)pregs->ARM_pc,
+	       (void *)pregs->ARM_lr, (void *)pregs->ARM_sp);
 	// prepare_register_for_trap(&regs, &pregs);
 #endif
 	avm_die_pregs = *pregs;
@@ -226,30 +235,29 @@ static struct pt_regs *collect_pregs(void)
 	barrier();
 
 	/* Achtung! Diese ausführende CPU muss nicht die gecrashte sein. Diese wurde durch avm_set_crashed_cpu()
-	 * gesetzt und kann durch avm_get_crashed_cpu() abgefragt werden. Wir geben ihr aber den Kontext der CRASH-CPU
-	 * weiter mit! (Damit alle sich darauf beziehenden Ausgaben in der Folge korrekt sind)
-	 */
+	   gesetzt und kann durch avm_get_crashed_cpu() abgefragt werden. Wir geben ihr aber den Kontext der CRASH-CPU
+	   weiter mit! (Damit alle sich darauf beziehenden Ausgaben in der Folge korrekt sind)
+	*/
 	return &avm_die_pregs;
 }
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_AVM_FASTIRQ
 int in_avm_wdt_handling(void)
 {
 	return atomic_read(&wd_handling);
 }
 EXPORT_SYMBOL(in_avm_wdt_handling);
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void avm_wdt_skip_reboot_cause(void)
 {
 	atomic_set(&wd_skip_reboot_cause, 1);
-}
 
-/**
- */
+	return;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void force_wd_handling(void)
 {
 	reinit_GIC();
@@ -258,9 +266,8 @@ static void force_wd_handling(void)
 		udelay(1000);
 	}
 }
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void _avm_die_panic_handling(const char *str, struct pt_regs *regs)
 {
 	struct pt_regs *pregs;
@@ -301,11 +308,10 @@ void avm_die_panic_handling(const char *str, struct pt_regs *regs)
 }
 #endif /* CONFIG_AVM_FASTIRQ */
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int qcom_wdt_restart(struct notifier_block *nb __attribute__((unused)),
-			    unsigned long action __attribute__((unused)),
-			    void *data __attribute__((unused)))
+			    unsigned long action __attribute__((unused)), void *data __attribute__((unused)))
 {
 #ifdef CONFIG_AVM_FASTIRQ
 	if (in_avm_wdt_handling()) {
@@ -326,7 +332,9 @@ static int qcom_wdt_restart(struct notifier_block *nb __attribute__((unused)),
 }
 
 #ifdef CONFIG_AVM_FASTIRQ
-/**
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+/*
  * Dies ist eine Einbahnstrasse, es gibt keine Rückkehr.
  * Mode-Umschaltung nach SVC, nachdem die aktuellen Backtraces
  * aus dem FIQ heraus gesichert wurden. Dann das finale Dumpen.
@@ -343,19 +351,17 @@ void avm_finalize_session(void)
 	bust_spinlocks(1);
 
 	if (_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&avm_die_lock))) {
-		pr_emerg(
-			"FIQ watchdog handling, master CPU calls nmi notifier ...\n");
+
+		pr_emerg("FIQ watchdog handling, master CPU calls nmi notifier ...\n");
 		raw_notifier_call_chain(&avm_nmi_chain, 0, &avm_die_pregs);
 
-		pr_emerg("FIQ watchdog handling, master CPU calls panic notifier chain ...\n");
-		atomic_notifier_call_chain(&panic_notifier_list, 0, NULL);
+		pr_emerg("FIQ watchdog handling, master CPU calls oom_show_memstat ...\n");
+		avm_oom_show_memstat(0x1);
 	}
 
-	avm_tz_log_print();
 	kmsg_dump(KMSG_DUMP_PANIC);
 
-	pr_emerg(
-		"FIQ watchdog handling, master CPU with kmsg_dump() done ...\n");
+	pr_emerg("FIQ watchdog handling, master CPU with kmsg_dump() done ...\n");
 
 	bust_spinlocks(0);
 	console_flush_on_panic();
@@ -385,15 +391,14 @@ void avm_die(void)
 }
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 int ar7wdt_hw_is_wdt_running(void)
 {
 	return atomic_read(&wdt_active);
 }
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void)
 {
 	/*--- pr_debug( "[qcom:watchdog] stop ...\n"); ---*/
@@ -404,15 +409,14 @@ void ar7wdt_hw_deinit(void)
 	}
 }
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void)
 {
-	panic("%s: watchdog expired\n", __func__);
+	panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
-
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 static void wd_timer_function(unsigned long context __maybe_unused)
 {
 	/*--- printk(KERN_INFO"%s\n", __func__); ---*/
@@ -422,13 +426,12 @@ static void wd_timer_function(unsigned long context __maybe_unused)
 		atomic_set(&wdt->wdt_busy, 0);
 	}
 }
-/**
+/**------------------------------------------------------------------------------------------*\
  * \brief: jede CPU per roundrobin triggern
- */
+\**------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void)
 {
 	unsigned int cpu, this_cpu, i;
-
 	if (!wdt->initialized) {
 		return;
 	}
@@ -438,8 +441,8 @@ void ar7wdt_hw_trigger(void)
 	this_cpu = get_cpu();
 	/*--- printk(KERN_INFO"[%s] trigger cpu=%u\n", __func__, wdt->act_wdt_cpu); ---*/
 	cpu = wdt->act_wdt_cpu;
-	for (i = 0; i < num_possible_cpus(); i++, cpu++) {
-		if (cpu >= num_possible_cpus())
+	for (i = 0; i < NR_CPUS; i++, cpu++) {
+		if (cpu >= NR_CPUS)
 			cpu = 0;
 		if (!cpu_online(cpu)) {
 			continue;
@@ -455,14 +458,13 @@ void ar7wdt_hw_trigger(void)
 		break;
 	}
 	put_cpu();
-	if (++cpu >= num_possible_cpus())
+	if (++cpu >= NR_CPUS)
 		cpu = 0;
 	wdt->act_wdt_cpu = cpu;
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 {
 #if defined(CONFIG_AVM_FASTIRQ)
@@ -492,17 +494,15 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 	printk_avm_console_bend(0);
 	die(priv_str, priv_regs, priv_err);
 }
-
-/**
- */
-static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
-				void *arg __attribute__((unused)))
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)), void *arg __attribute__((unused)))
 {
 	struct pt_regs *pregs;
 	unsigned int cpu = raw_smp_processor_id();
 
-	if (_BUILD_AVM_CONTEXT_FUNC(spin_trylock(
-		    &wd_lock))) { // Master Handling, wd_lock war noch frei
+	if (_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&wd_lock))) // Master Handling, wd_lock war noch frei
+	{
 		volatile int forced_panic = 0;
 		volatile int delay = 0;
 
@@ -518,11 +518,9 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 		dmb();
 
 		/* alle Slaves einsammeln */
-		while (atomic_read(&wd_sync) != (num_possible_cpus() - 1)) {
+		while (atomic_read(&wd_sync) != (NR_CPUS - 1)) {
 			if (delay > 100000) {
-				pr_emerg(
-					"Timeout at FIQ master CPU#%d, slave(s) missing!\n",
-					cpu);
+				pr_emerg("Timeout at FIQ master CPU#%d, slave(s) missing!\n", cpu);
 				forced_panic = 1;
 				break;
 			}
@@ -541,13 +539,10 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 #endif
 
 		if ((forced_panic) || (atomic_read(&wd_count) == 0)) {
-			const char *buf =
-				(const char *)(atomic_read(&wd_reboot_str));
+			const char *buf = (const char *)(atomic_read(&wd_reboot_str));
 
-			pr_emerg(
-				"FIQ watchdog handling, master: CPU#%d, retry counter=%d, caught slaves: %d\n",
-				cpu, atomic_read(&wd_count),
-				atomic_read(&wd_sync));
+			pr_emerg("FIQ watchdog handling, master: CPU#%d, retry counter=%d, caught slaves: %d\n", cpu,
+				 atomic_read(&wd_count), atomic_read(&wd_sync));
 
 #if defined(CONFIG_AVM_FASTIRQ)
 			if (tz_version <= 10000) {
@@ -564,8 +559,7 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 			if (!(atomic_read(&wd_skip_reboot_cause))) {
 				unsigned int core;
 
-				pr_emerg(
-					"no exception or panic, it was the WD\n");
+				pr_emerg("no exception or panic, it was the WD\n");
 
 				reinit_GIC();
 
@@ -579,18 +573,16 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 
 			barrier();
 #endif
-			pr_emerg(
-				"let slaves go awaiting the backtrace trigger\n");
+			pr_emerg("let slaves go awaiting the backtrace trigger\n");
 			/* Alle CPUs bereit, hiermit werden die Slaves (bei retry_count = 0)
-			 *  zum Erwarten des Backtrace-Trigger geschickt
-			 */
-			atomic_set(&wd_sync, num_possible_cpus());
+			   zum Erwarten des Backtrace-Trigger geschickt */
+			atomic_set(&wd_sync, NR_CPUS);
 
 			atomic_set(&wd_handling, 1);
 
 			/* Wir wollen uns nicht nur auf den Restart-Notifier am Ende der
-			 *  'die'-Routine verlassen, daher hier schon das Abschalten des
-			 * Secure-WDT Bark Triggers (Reset)
+			   'die'-Routine verlassen, daher hier schon das Abschalten des
+			   Secure-WDT Bark Triggers (Reset)
 			 */
 			atomic_set(&wdt_active_int, 1);
 
@@ -631,14 +623,10 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 				unsigned long restore_PMR = 0;
 
 				/* disable target routing of Wdt */
-				set_ICDIPTR(AVM_IRQ_WD,
-					    get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) &
-						    ~(1 << cpu),
-					    IS_ATOMIC);
+				set_ICDIPTR(AVM_IRQ_WD, get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) & ~(1 << cpu), IS_ATOMIC);
 
 				/* Mask all interrupts except Monitor */
-				avm_mask_all_fiqs_down(FIQ_PRIO_WATCHDOG,
-						       &restore_PMR, flags);
+				avm_mask_all_fiqs_down(FIQ_PRIO_WATCHDOG, &restore_PMR, flags);
 			}
 
 			barrier();
@@ -647,9 +635,8 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 			atomic_inc(&wd_sync);
 
 			/* Alle CPUs bereit, jetzt werden die Slaves (bei retry_count = 0)
-			 *  zum Erwarten des Backtrace-Trigger geschickt
-			 */
-			while (atomic_read(&wd_sync) < (num_possible_cpus())) {
+			   zum Erwarten des Backtrace-Trigger geschickt */
+			while (atomic_read(&wd_sync) < (NR_CPUS)) {
 			}
 
 #if defined(CONFIG_AVM_FASTIRQ)
@@ -676,8 +663,7 @@ static irqreturn_t wdt_bark_isr(int irq __attribute__((unused)),
 }
 
 #if defined(CONFIG_AVM_FASTIRQ)
-static irqreturn_t wdt_bite_isr(int irq __attribute__((unused)),
-				void *arg __attribute__((unused)))
+static irqreturn_t wdt_bite_isr(int irq __attribute__((unused)), void *arg __attribute__((unused)))
 {
 	/* Disable Wdt */
 	avm_gic_fiq_disable(AVM_IRQ_WD_BITE, 0);
@@ -687,9 +673,9 @@ static irqreturn_t wdt_bite_isr(int irq __attribute__((unused)),
 	return IRQ_HANDLED;
 }
 
-static irqreturn_t wdt_secure_bark_isr(int irq,
-				       void *arg __attribute__((unused)))
+static irqreturn_t wdt_secure_bark_isr(int irq, void *arg __attribute__((unused)))
 {
+
 	if (avm_is_avm_tz()) {
 		if (!(atomic_read(&wdt_active_int))) {
 			avm_secure_wdt_pet();
@@ -700,8 +686,8 @@ static irqreturn_t wdt_secure_bark_isr(int irq,
 	return IRQ_HANDLED;
 }
 #endif
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void register_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 {
 	int ret;
@@ -709,13 +695,10 @@ void register_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 	int cpu;
 
 	if (tz_version != 0) {
-		ret = avm_request_fiq_on((1 << num_possible_cpus()) - 1, irq,
-					 wdt_bark_isr, FIQ_CPUMASK,
-					 "watchdog_bark", wdt);
+		ret = avm_request_fiq_on((1 << NR_CPUS) - 1, irq, wdt_bark_isr, FIQ_CPUMASK, "watchdog_bark", wdt);
 		if (!ret) {
 			uint32_t hwirq = irq;
 			struct irq_desc *irq_desc = irq_to_desc(irq);
-
 			if (irq_desc)
 				hwirq = irq_desc->irq_data.hwirq;
 
@@ -723,44 +706,34 @@ void register_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 				// We need to alter the WDOG priority to the highest possible, as the TZ registers
 				// all interrupts with it and there is a high chance that these interrupts prevent the
 				// wdog interrupt. This is necessary till we decide for a TZ update.
-				avm_gic_fiq_setup(
-					hwirq, (1 << num_possible_cpus()) - 1,
-					FIQ_PRIO_MONITOR, 0x03, 0);
+				avm_gic_fiq_setup(hwirq, (1 << NR_CPUS) - 1, FIQ_PRIO_MONITOR, 0x03, 0);
 				pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with highest prio\n",
 					__func__, hwirq);
 			} else {
 				// Set watchdog to its default priority
-				avm_gic_fiq_setup(
-					hwirq, (1 << num_possible_cpus()) - 1,
-					FIQ_PRIO_WATCHDOG, 0x03, 0);
+				avm_gic_fiq_setup(hwirq, (1 << NR_CPUS) - 1, FIQ_PRIO_WATCHDOG, 0x03, 0);
 				pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with its default prio\n",
 					__func__, hwirq);
 			}
 
-			ret = avm_request_fiq_on((1 << num_possible_cpus()) - 1,
-						 AVM_IRQ_WD_BITE, wdt_bite_isr,
-						 FIQ_CPUMASK | FIQ_HWIRQ,
-						 "watchdog_bite", wdt);
+
+			ret = avm_request_fiq_on((1 << NR_CPUS) - 1, AVM_IRQ_WD_BITE, wdt_bite_isr,
+						 FIQ_CPUMASK | FIQ_HWIRQ, "watchdog_bite", wdt);
 			if (!ret) {
 				// Setup of non-secure bite watchdog
-				avm_gic_fiq_setup(AVM_IRQ_WD_BITE,
-						  (1 << num_possible_cpus()) -
-							  1,
-						  FIQ_PRIO_WATCHDOG, 0x03, 0);
+				avm_gic_fiq_setup(AVM_IRQ_WD_BITE, (1 << NR_CPUS) - 1, FIQ_PRIO_WATCHDOG, 0x03, 0);
 				pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with highest prio\n",
 					__func__, AVM_IRQ_WD_BITE);
 				return;
 			} else {
-				for (cpu = 0; cpu < num_possible_cpus();
-				     cpu++) {
+				for (cpu = 0; cpu < NR_CPUS; cpu++) {
 					(void)avm_free_fiq_on(cpu, irq, wdt);
 				}
 			}
 		}
 	}
 #endif
-	ret = request_irq(irq, wdt_bark_isr, IRQF_TRIGGER_HIGH, "watchdog_bark",
-			  wdt);
+	ret = request_irq(irq, wdt_bark_isr, IRQF_TRIGGER_HIGH, "watchdog_bark", wdt);
 	if (!ret) {
 		pr_info("[%s] watchdog as irq(%u) registered\n", __func__, irq);
 		return;
@@ -773,24 +746,19 @@ void register_secure_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 #if defined(CONFIG_AVM_FASTIRQ)
 	int ret = 0;
 
-	ret = avm_request_fiq_on((1 << num_possible_cpus()) - 1,
-				 AVM_IRQ_SWD_BARK, wdt_secure_bark_isr,
-				 FIQ_CPUMASK | FIQ_HWIRQ, "secure-watchdog",
-				 wdt);
+	ret = avm_request_fiq_on((1 << NR_CPUS) - 1, AVM_IRQ_SWD_BARK, wdt_secure_bark_isr, FIQ_CPUMASK | FIQ_HWIRQ,
+				 "secure-watchdog", wdt);
 	if (!ret) {
 		// Setup of secure bark watchdog
-		avm_gic_fiq_setup(AVM_IRQ_SWD_BARK,
-				  (1 << num_possible_cpus()) - 1,
-				  FIQ_PRIO_WATCHDOG, 0x03, 0);
-		pr_info("[%s] secure watchdog as fastirq(%u) on all cpus registered with highest prio\n",
-			__func__, AVM_IRQ_SWD_BARK);
+		avm_gic_fiq_setup(AVM_IRQ_SWD_BARK, (1 << NR_CPUS) - 1, FIQ_PRIO_WATCHDOG, 0x03, 0);
+		pr_info("[%s] secure watchdog as fastirq(%u) on all cpus registered with highest prio\n", __func__,
+			AVM_IRQ_SWD_BARK);
 		return;
 	}
 #endif
 }
-
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 void ar7wdt_hw_secure_wdt_disable(void)
 {
 #if defined(CONFIG_AVM_FASTIRQ)
@@ -802,11 +770,11 @@ void ar7wdt_hw_secure_wdt_disable(void)
 	}
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 }
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void)
 {
+
 	struct device_node *np;
 	int ret, cpu;
 	uint32_t val;
@@ -815,10 +783,10 @@ void ar7wdt_hw_init(void)
 	pr_info("[qcom:watchdog] %s...\n", __func__);
 
 	if (!wdt->initialized) {
+
 #if defined(CONFIG_AVM_FASTIRQ)
 		if (avm_get_tz_version(&tz_version, &modified)) {
-			pr_err("[qcom:%s] ERROR TZ version erroneous\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR TZ version erroneous\n", __func__);
 			goto err_out;
 		}
 #else
@@ -826,11 +794,9 @@ void ar7wdt_hw_init(void)
 		modified = 0;
 #endif
 
-		np = of_find_compatible_node(NULL, NULL,
-					     "qcom,kpss-wdt-ipq40xx");
+		np = of_find_compatible_node(NULL, NULL, "qcom,kpss-wdt-ipq40xx");
 		if (!np) {
-			np = of_find_compatible_node(NULL, NULL,
-						     "qcom,kpss-wdt-ipq807x");
+			np = of_find_compatible_node(NULL, NULL, "qcom,kpss-wdt-ipq807x");
 		}
 		if (!np) {
 			pr_err("[qcom:%s] ERROR dt-entry\n", __func__);
@@ -843,32 +809,28 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_res", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_res not set in dt\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR wdt_res not set in dt\n", __func__);
 			goto err_out;
 		} else {
 			wdt->wdt_reset = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_en", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_en not set in dt\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR wdt_en not set in dt\n", __func__);
 			goto err_out;
 		} else {
 			wdt->wdt_enable = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_bark_time", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_bark_time not set in dt\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR wdt_bark_time not set in dt\n", __func__);
 			goto err_out;
 		} else {
 			wdt->wdt_bark_time = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_bite_time", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_bite_time not set in dt\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR wdt_bite_time not set in dt\n", __func__);
 			goto err_out;
 		} else {
 			wdt->wdt_bite_time = wdt->base + val;
@@ -876,8 +838,7 @@ void ar7wdt_hw_init(void)
 
 		wdt->clk = of_clk_get_by_name(np, NULL);
 		if (IS_ERR(wdt->clk)) {
-			pr_err("[qcom:%s] ERROR failed to get input clock\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR failed to get input clock\n", __func__);
 			goto err_out;
 		}
 
@@ -887,16 +848,14 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_secure_irq", &val)) {
-			pr_info("[qcom:%s] ERROR wdt_secure_irq not set in dt\n",
-				__func__);
+			pr_info("[qcom:%s] ERROR wdt_secure_irq not set in dt\n", __func__);
 		} else {
 			register_secure_wdt_bark_irq(val, wdt);
 		}
 
 		ret = clk_prepare_enable(wdt->clk);
 		if (ret) {
-			pr_err("[qcom:%s] ERROR failed to setup clock\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR failed to setup clock\n", __func__);
 			goto err_out;
 		}
 
@@ -910,8 +869,7 @@ void ar7wdt_hw_init(void)
 		 */
 		wdt->rate = clk_get_rate(wdt->clk);
 		if (wdt->rate == 0 || wdt->rate > 0x10000000U) {
-			pr_err("[qcom:%s] ERROR invalid clock rate\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR invalid clock rate\n", __func__);
 			goto err_clk_unprepare;
 		}
 
@@ -931,8 +889,7 @@ void ar7wdt_hw_init(void)
 		wdt->restart_nb.notifier_call = qcom_wdt_restart;
 		ret = register_restart_handler(&wdt->restart_nb);
 		if (ret)
-			pr_err("[qcom:%s] ERROR failed to setup restart handler\n",
-			       __func__);
+			pr_err("[qcom:%s] ERROR failed to setup restart handler\n", __func__);
 
 		wdt->initialized = 1;
 	}
@@ -948,8 +905,7 @@ void ar7wdt_hw_init(void)
 	work_on_cpu(0, qcom_wdt_configure_bark_dump, NULL);
 
 	qcom_wdt_start(wdt);
-	pr_info("[qcom:%s] Wdt bark time: %d, bite time: %d\n", __func__,
-		readl_relaxed(wdt->wdt_bark_time),
+	pr_info("[qcom:%s] Wdt bark time: %d, bite time: %d\n", __func__, readl_relaxed(wdt->wdt_bark_time),
 		readl_relaxed(wdt->wdt_bite_time));
 
 	atomic_set(&wdt_active, 1);
@@ -958,11 +914,10 @@ void ar7wdt_hw_init(void)
 	/* Reconfigure Secure Watchdog */
 	if (avm_is_avm_tz()) {
 		avm_secure_wdt_config(1, 20000, 40000);
-		pr_info("[qcom:%s] Secure watchdog: bark: %ds, bite time: %ds\n",
-			__func__, 20, 40);
+		pr_info("[qcom:%s] Secure watchdog: bark: %ds, bite time: %ds\n", __func__, 20, 40);
 	}
 #endif
-	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
+	for (cpu = 0; cpu < NR_CPUS; cpu++) {
 		init_timer(&WDTimer[cpu]);
 		WDTimer[cpu].data = (unsigned long)&WDTimer[cpu];
 		WDTimer[cpu].function = wd_timer_function;
@@ -973,6 +928,7 @@ void ar7wdt_hw_init(void)
 err_clk_unprepare:
 	clk_disable_unprepare(wdt->clk);
 err_out:
+
 	return;
 }
 
@@ -980,7 +936,7 @@ err_out:
 static const struct of_device_id wdt_ipq40xx_match_table[] = {
 	{ .compatible = "qcom,kpss-wdt-ipq40xx" },
 	{ .compatible = "qcom,kpss-wdt-ipq807x" },
-	{}
+	{ }
 };
 MODULE_DEVICE_TABLE(of, wdt_ipq40xx_match_table);
 
@@ -1003,9 +959,14 @@ static int wdt_ipq40xx_probe(struct platform_device *pdev)
 	id = of_match_device(wdt_ipq40xx_match_table, dev);
 	if (!id)
 		goto err_out;
-
 	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+
+#ifdef CONFIG_AVM_FASTIRQ
+	wdt->base = IO_ADDR(mem->start);
+#else
 	wdt->base = devm_ioremap_resource(dev, mem);
+#endif
+
 	if (IS_ERR(wdt->base))
 		goto err_out;
 
@@ -1014,7 +975,6 @@ static int wdt_ipq40xx_probe(struct platform_device *pdev)
 err_out:
 	{
 		struct qcom_wdt *tmp = wdt;
-
 		wdt = NULL;
 		kfree(tmp);
 	}
@@ -1031,7 +991,6 @@ static int wdt_ipq40xx_remove(struct platform_device *pdev)
 
 	{
 		struct qcom_wdt *tmp = wdt;
-
 		wdt = NULL;
 		kfree(tmp);
 	}
@@ -1043,10 +1002,10 @@ static struct platform_driver wdt_ipq40xx_driver = {
 	.probe = wdt_ipq40xx_probe,
 	.remove = wdt_ipq40xx_remove,
 	.driver = {
-		.name = "qcom,kpss-wdt-ipq40xx",
-		.owner = THIS_MODULE,
-		.of_match_table = wdt_ipq40xx_match_table,
-	},
+			.name = "qcom,kpss-wdt-ipq40xx",
+			.owner = THIS_MODULE,
+			.of_match_table = wdt_ipq40xx_match_table,
+		},
 };
 static int __init wdt_ipq40xx_init(void)
 {
@@ -1058,3 +1017,5 @@ static void __exit wdt_ipq40xx_exit(void)
 	platform_driver_unregister(&wdt_ipq40xx_driver);
 }
 module_exit(wdt_ipq40xx_exit);
+
+#endif

@@ -105,7 +105,6 @@ int ti_deregister_protocol_handler (struct net_device* dev)
     return 0;
 }
 
-
 EXPORT_SYMBOL(ti_register_protocol_handler); 
 EXPORT_SYMBOL(ti_deregister_protocol_handler);
 

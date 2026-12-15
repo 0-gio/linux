@@ -26,7 +26,7 @@
  */
 
 /*------------------------------------------------------------------------------
- * File Name:_ce5300_iosf.c
+ * File Name:_ce5300_iosf.c 
  * Driver for  IOSF(Intel On chip System Fabric)
  *------------------------------------------------------------------------------
  */
@@ -48,17 +48,17 @@
 int  _ce5300_iosf_port_is_valid(struct iosf_host * host, uint8_t dest_port)
 {
 	int ret = 0;
-
+	
 	switch (dest_port)
 	{
 		case IOSF_PORT_VT:
 		case IOSF_PORT_MCU:
-		case IOSF_PORT_PUNIT:
+		case IOSF_PORT_PUNIT:	
 		case IOSF_PORT_CPUNIT:
-		case IOSF_PORT_ITUNIT1:
+		case IOSF_PORT_ITUNIT1:	
 		case IOSF_PORT_SAPms_BRIDGE:
-		case IOSF_PORT_ITUNIT2:
-		case IOSF_PORT_USB_AFE:
+		case IOSF_PORT_ITUNIT2:				
+		case IOSF_PORT_USB_AFE:	
 		case IOSF_PORT_ADAC:
 		case IOSF_PORT_HDMI_TX_AFE:
 		case IOSF_PORT_HDMI_RX_AFE:
@@ -67,10 +67,10 @@ int  _ce5300_iosf_port_is_valid(struct iosf_host * host, uint8_t dest_port)
 		case IOSF_PORT_DPLL:
 		case IOSF_PORT_APLL:
 		case IOSF_PORT_PSF_0S:
-		case IOSF_PORT_PSF_0N:
+		case IOSF_PORT_PSF_0N:	
 		case IOSF_PORT_PSF1:
 		case IOSF_PORT_PSF3:
-
+			
 		case IOSF_PORT_HUNIT:
 		case IOSF_PORT_BUNIT:
 		case IOSF_PORT_DDR_IO:
@@ -82,7 +82,7 @@ int  _ce5300_iosf_port_is_valid(struct iosf_host * host, uint8_t dest_port)
 		case IOSF_PORT_SATA_AFE:
 		case IOSF_PORT_PCIE_AFE:
 			break;
-
+			
 		default:
 				ret = -EINVAL;
 	}
@@ -93,8 +93,8 @@ int  _ce5300_iosf_port_is_valid(struct iosf_host * host, uint8_t dest_port)
 int _ce5300_iosf_msg_opcode_is_valid(struct iosf_host * host, uint8_t opcode)
 {
 	int ret = -EINVAL;
-
-	if ( ((opcode >= 0x80) && (opcode <= 0x9F)) ||
+	
+	if ( ((opcode >= 0x80) && (opcode <= 0x9F)) || 
 		 ((opcode >= 0xA0) && (opcode <= 0xFF) ) )
 		ret = 0;
 	return !ret;
@@ -103,12 +103,12 @@ int _ce5300_iosf_msg_opcode_is_valid(struct iosf_host * host, uint8_t opcode)
 int _ce5300_iosf_msg_data_opcode_is_valid(struct iosf_host * host, uint8_t opcode)
 {
 	int ret = -EINVAL;
-
-	if ( ((opcode >= 0x40) && (opcode <= 0x5F)) ||
+	
+	if ( ((opcode >= 0x40) && (opcode <= 0x5F)) || 
 		 ((opcode >= 0x60) && (opcode <= 0x7F) ) )
 		ret = 0;
 	return !ret;
-}
+}	
 
 int _ce5300_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint32_t offset, uint32_t *value)
 {
@@ -120,12 +120,12 @@ int _ce5300_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint32_t
 	{
 		case IOSF_PORT_VT:
 		case IOSF_PORT_MCU:
-		case IOSF_PORT_PUNIT:
+		case IOSF_PORT_PUNIT:	
 		case IOSF_PORT_CPUNIT:
-		case IOSF_PORT_ITUNIT1:
+		case IOSF_PORT_ITUNIT1:	
 		case IOSF_PORT_SAPms_BRIDGE:
-		case IOSF_PORT_ITUNIT2:
-		case IOSF_PORT_USB_AFE:
+		case IOSF_PORT_ITUNIT2:				
+		case IOSF_PORT_USB_AFE:	
 		case IOSF_PORT_ADAC:
 		case IOSF_PORT_HDMI_TX_AFE:
 		case IOSF_PORT_HDMI_RX_AFE:
@@ -134,12 +134,12 @@ int _ce5300_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint32_t
 		case IOSF_PORT_DPLL:
 		case IOSF_PORT_APLL:
 		case IOSF_PORT_PSF_0S:
-		case IOSF_PORT_PSF_0N:
+		case IOSF_PORT_PSF_0N:	
 		case IOSF_PORT_PSF1:
 		case IOSF_PORT_PSF3:
 			rd_opcode = IOSF_OPCODE_CRRd;
 			break;
-
+			
 		case IOSF_PORT_HUNIT:
 		case IOSF_PORT_BUNIT:
 		case IOSF_PORT_DDR_IO:
@@ -154,7 +154,7 @@ int _ce5300_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint32_t
 		case IOSF_PORT_PCIE_AFE:
 			rd_opcode = IOSF_OPCODE_0_RegRd;
 			break;
-
+			
 		default:
 				ret = -EINVAL;
 
@@ -165,7 +165,7 @@ int _ce5300_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint32_t
 
 	return _common_iosf_reg_read32(host, dest_port, rd_opcode, offset, value);
 
-}
+}	
 
 int _ce5300_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint32_t offset, uint32_t value)
 {
@@ -176,12 +176,12 @@ int _ce5300_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint32_
 	{
 		case IOSF_PORT_VT:
 		case IOSF_PORT_MCU:
-		case IOSF_PORT_PUNIT:
+		case IOSF_PORT_PUNIT:	
 		case IOSF_PORT_CPUNIT:
-		case IOSF_PORT_ITUNIT1:
+		case IOSF_PORT_ITUNIT1:	
 		case IOSF_PORT_SAPms_BRIDGE:
-		case IOSF_PORT_ITUNIT2:
-		case IOSF_PORT_USB_AFE:
+		case IOSF_PORT_ITUNIT2:				
+		case IOSF_PORT_USB_AFE:	
 		case IOSF_PORT_ADAC:
 		case IOSF_PORT_HDMI_TX_AFE:
 		case IOSF_PORT_HDMI_RX_AFE:
@@ -190,12 +190,12 @@ int _ce5300_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint32_
 		case IOSF_PORT_DPLL:
 		case IOSF_PORT_APLL:
 		case IOSF_PORT_PSF_0S:
-		case IOSF_PORT_PSF_0N:
+		case IOSF_PORT_PSF_0N:	
 		case IOSF_PORT_PSF1:
 		case IOSF_PORT_PSF3:
 			wr_opcode = IOSF_OPCODE_CRWr;
 			break;
-
+			
 		case IOSF_PORT_HUNIT:
 		case IOSF_PORT_BUNIT:
 		case IOSF_PORT_DDR_IO:
@@ -210,7 +210,7 @@ int _ce5300_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint32_
 		case IOSF_PORT_PCIE_AFE:
 			wr_opcode = IOSF_OPCODE_1_RegWr;
 			break;
-
+			
 		default:
 				ret = -EINVAL;
 
@@ -218,7 +218,7 @@ int _ce5300_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint32_
 
 	if (ret)
 		return ret;
-
+	
 	return _common_iosf_reg_write32(host, dest_port,wr_opcode,  offset, value);
 
 }
@@ -233,12 +233,12 @@ int _ce5300_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint32_t
 	{
 		case IOSF_PORT_VT:
 		case IOSF_PORT_MCU:
-		case IOSF_PORT_PUNIT:
+		case IOSF_PORT_PUNIT:	
 		case IOSF_PORT_CPUNIT:
-		case IOSF_PORT_ITUNIT1:
+		case IOSF_PORT_ITUNIT1:	
 		case IOSF_PORT_SAPms_BRIDGE:
-		case IOSF_PORT_ITUNIT2:
-		case IOSF_PORT_USB_AFE:
+		case IOSF_PORT_ITUNIT2:				
+		case IOSF_PORT_USB_AFE:	
 		case IOSF_PORT_ADAC:
 		case IOSF_PORT_HDMI_TX_AFE:
 		case IOSF_PORT_HDMI_RX_AFE:
@@ -247,13 +247,13 @@ int _ce5300_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint32_t
 		case IOSF_PORT_DPLL:
 		case IOSF_PORT_APLL:
 		case IOSF_PORT_PSF_0S:
-		case IOSF_PORT_PSF_0N:
+		case IOSF_PORT_PSF_0N:	
 		case IOSF_PORT_PSF1:
 		case IOSF_PORT_PSF3:
 			rd_opcode = IOSF_OPCODE_CRRd;
 			wr_opcode = IOSF_OPCODE_CRWr;
 			break;
-
+			
 		case IOSF_PORT_HUNIT:
 		case IOSF_PORT_BUNIT:
 		case IOSF_PORT_DDR_IO:
@@ -270,7 +270,7 @@ int _ce5300_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint32_t
 			rd_opcode = IOSF_OPCODE_0_RegRd;
 			wr_opcode = IOSF_OPCODE_1_RegWr;
 			break;
-
+			
 		default:
 				ret = -EINVAL;
 	}

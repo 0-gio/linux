@@ -7,7 +7,6 @@
 #include <linux/usb.h>
 #include <linux/wait.h>
 #include <linux/usb/hcd.h>
-#include <linux/scatterlist.h>
 
 #define to_urb(d) container_of(d, struct urb, kref)
 
@@ -55,12 +54,12 @@ EXPORT_SYMBOL_GPL(usb_init_urb);
  * Creates an urb for the USB driver to use, initializes a few internal
  * structures, incrementes the usage counter, and returns a pointer to it.
  *
+ * If no memory is available, NULL is returned.
+ *
  * If the driver want to use this urb for interrupt, control, or bulk
  * endpoints, pass '0' as the number of iso packets.
  *
  * The driver must call usb_free_urb() when it is finished with the urb.
- *
- * Return: A pointer to the new urb, or %NULL if no memory is available.
  */
 struct urb *usb_alloc_urb(int iso_packets, gfp_t mem_flags)
 {
@@ -103,7 +102,7 @@ EXPORT_SYMBOL_GPL(usb_free_urb);
  * host controller driver.  This allows proper reference counting to happen
  * for urbs.
  *
- * Return: A pointer to the urb with the incremented reference counter.
+ * A pointer to the urb with the incremented reference counter is returned.
  */
 struct urb *usb_get_urb(struct urb *urb)
 {
@@ -200,12 +199,13 @@ EXPORT_SYMBOL_GPL(usb_unanchor_urb);
  * the particular kind of transfer, although they will not initialize
  * any transfer flags.
  *
- * If the submission is successful, the complete() callback from the URB
- * will be called exactly once, when the USB core and Host Controller Driver
- * (HCD) are finished with the URB.  When the completion function is called,
- * control of the URB is returned to the device driver which issued the
- * request.  The completion handler may then immediately free or reuse that
- * URB.
+ * Successful submissions return 0; otherwise this routine returns a
+ * negative error number.  If the submission is successful, the complete()
+ * callback from the URB will be called exactly once, when the USB core and
+ * Host Controller Driver (HCD) are finished with the URB.  When the completion
+ * function is called, control of the URB is returned to the device
+ * driver which issued the request.  The completion handler may then
+ * immediately free or reuse that URB.
  *
  * With few exceptions, USB device drivers should never access URB fields
  * provided by usbcore or the HCD until its complete() is called.
@@ -214,34 +214,15 @@ EXPORT_SYMBOL_GPL(usb_unanchor_urb);
  * urb->interval is modified to reflect the actual transfer period used
  * (normally some power of two units).  And for isochronous urbs,
  * urb->start_frame is modified to reflect when the URB's transfers were
- * scheduled to start.
- *
- * Not all isochronous transfer scheduling policies will work, but most
- * host controller drivers should easily handle ISO queues going from now
- * until 10-200 msec into the future.  Drivers should try to keep at
- * least one or two msec of data in the queue; many controllers require
- * that new transfers start at least 1 msec in the future when they are
- * added.  If the driver is unable to keep up and the queue empties out,
- * the behavior for new submissions is governed by the URB_ISO_ASAP flag.
- * If the flag is set, or if the queue is idle, then the URB is always
- * assigned to the first available (and not yet expired) slot in the
- * endpoint's schedule.  If the flag is not set and the queue is active
- * then the URB is always assigned to the next slot in the schedule
- * following the end of the endpoint's previous URB, even if that slot is
- * in the past.  When a packet is assigned in this way to a slot that has
- * already expired, the packet is not transmitted and the corresponding
- * usb_iso_packet_descriptor's status field will return -EXDEV.  If this
- * would happen to all the packets in the URB, submission fails with a
- * -EXDEV error code.
+ * scheduled to start.  Not all isochronous transfer scheduling policies
+ * will work, but most host controller drivers should easily handle ISO
+ * queues going from now until 10-200 msec into the future.
  *
  * For control endpoints, the synchronous usb_control_msg() call is
  * often used (in non-interrupt context) instead of this call.
  * That is often used through convenience wrappers, for the requests
  * that are standardized in the USB 2.0 specification.  For bulk
  * endpoints, a synchronous usb_bulk_msg() call is available.
- *
- * Return:
- * 0 on successful submissions. A negative error number otherwise.
  *
  * Request Queuing:
  *
@@ -324,13 +305,8 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	struct usb_host_endpoint	*ep;
 	int				is_out;
 
-	if (!urb || !urb->complete)
+	if (!urb || urb->hcpriv || !urb->complete)
 		return -EINVAL;
-	if (urb->hcpriv) {
-		WARN_ONCE(1, "URB %p submitted while active\n", urb);
-		return -EBUSY;
-	}
-
 	dev = urb->dev;
 	if ((!dev) || (dev->state < USB_STATE_UNAUTHENTICATED))
 		return -ENODEV;
@@ -374,7 +350,7 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 			dev->state < USB_STATE_CONFIGURED)
 		return -ENODEV;
 
-	max = usb_endpoint_maxp(&ep->desc);
+	max = le16_to_cpu(ep->desc.wMaxPacketSize);
 	if (max <= 0) {
 		dev_dbg(&dev->dev,
 			"bogus endpoint ep%d%s in %s (bad maxpacket %d)\n",
@@ -393,7 +369,7 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 		/* SuperSpeed isoc endpoints have up to 16 bursts of up to
 		 * 3 packets each
 		 */
-		if (dev->speed >= USB_SPEED_SUPER) {
+		if (dev->speed == USB_SPEED_SUPER) {
 			int     burst = 1 + ep->ss_ep_comp.bMaxBurst;
 			int     mult = USB_SS_MULT(ep->ss_ep_comp.bmAttributes);
 			max *= burst;
@@ -416,14 +392,6 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 			urb->iso_frame_desc[n].status = -EXDEV;
 			urb->iso_frame_desc[n].actual_length = 0;
 		}
-	} else if (urb->num_sgs && !urb->dev->bus->no_sg_constraint &&
-			dev->speed != USB_SPEED_WIRELESS) {
-		struct scatterlist *sg;
-		int i;
-
-		for_each_sg(urb->sg, sg, urb->num_sgs - 1, i)
-			if (sg->length % max)
-				return -EINVAL;
 	}
 
 	/* the I/O buffer must be mapped/unmapped, except when length=0 */
@@ -435,17 +403,20 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	 * cause problems in HCDs if they get it wrong.
 	 */
 	{
+	unsigned int	orig_flags = urb->transfer_flags;
 	unsigned int	allowed;
 	static int pipetypes[4] = {
 		PIPE_CONTROL, PIPE_ISOCHRONOUS, PIPE_BULK, PIPE_INTERRUPT
 	};
 
 	/* Check that the pipe's type matches the endpoint's type */
-	if (usb_pipetype(urb->pipe) != pipetypes[xfertype])
-		dev_WARN(&dev->dev, "BOGUS urb xfer, pipe %x != type %x\n",
+	if (usb_pipetype(urb->pipe) != pipetypes[xfertype]) {
+		dev_err(&dev->dev, "BOGUS urb xfer, pipe %x != type %x\n",
 			usb_pipetype(urb->pipe), pipetypes[xfertype]);
+		return -EPIPE;		/* The most suitable error code :-) */
+	}
 
-	/* Check against a simple/standard policy */
+	/* enforce simple/standard policy */
 	allowed = (URB_NO_TRANSFER_DMA_MAP | URB_NO_INTERRUPT | URB_DIR_MASK |
 			URB_FREE_BUFFER);
 	switch (xfertype) {
@@ -464,12 +435,14 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 		allowed |= URB_ISO_ASAP;
 		break;
 	}
-	allowed &= urb->transfer_flags;
+	urb->transfer_flags &= allowed;
 
-	/* warn if submitter gave bogus flags */
-	if (allowed != urb->transfer_flags)
-		dev_WARN(&dev->dev, "BOGUS urb flags, %x --> %x\n",
-			urb->transfer_flags, allowed);
+	/* fail if submitter gave bogus flags */
+	if (urb->transfer_flags != orig_flags) {
+		dev_err(&dev->dev, "BOGUS urb flags, %x --> %x\n",
+			orig_flags, urb->transfer_flags);
+		return -EINVAL;
+	}
 	}
 #endif
 	/*
@@ -496,7 +469,6 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 		}
 		/* too big? */
 		switch (dev->speed) {
-		case USB_SPEED_SUPER_PLUS:
 		case USB_SPEED_SUPER:	/* units are 125us */
 			/* Handle up to 2^(16-1) microframes */
 			if (urb->interval > (1 << 15))
@@ -560,24 +532,14 @@ EXPORT_SYMBOL_GPL(usb_submit_urb);
  * a driver's I/O routines to insure that all URB-related activity has
  * completed before it returns.
  *
- * This request is asynchronous, however the HCD might call the ->complete()
- * callback during unlink. Therefore when drivers call usb_unlink_urb(), they
- * must not hold any locks that may be taken by the completion function.
- * Success is indicated by returning -EINPROGRESS, at which time the URB will
- * probably not yet have been given back to the device driver. When it is
- * eventually called, the completion function will see @urb->status ==
- * -ECONNRESET.
+ * This request is always asynchronous.  Success is indicated by
+ * returning -EINPROGRESS, at which time the URB will probably not yet
+ * have been given back to the device driver.  When it is eventually
+ * called, the completion function will see @urb->status == -ECONNRESET.
  * Failure is indicated by usb_unlink_urb() returning any other value.
  * Unlinking will fail when @urb is not currently "linked" (i.e., it was
  * never submitted, or it was unlinked before, or the hardware is already
  * finished with it), even if the completion handler has not yet run.
- *
- * The URB must not be deallocated while this routine is running.  In
- * particular, when a driver calls this routine, it must insure that the
- * completion handler cannot deallocate the URB.
- *
- * Return: -EINPROGRESS on success. See description for other values on
- * failure.
  *
  * Unlinking and Endpoint Queues:
  *
@@ -643,10 +605,6 @@ EXPORT_SYMBOL_GPL(usb_unlink_urb);
  * with error -EPERM.  Thus even if the URB's completion handler always
  * tries to resubmit, it will not succeed and the URB will become idle.
  *
- * The URB must not be deallocated while this routine is running.  In
- * particular, when a driver calls this routine, it must insure that the
- * completion handler cannot deallocate the URB.
- *
  * This routine may not be used in an interrupt context (such as a bottom
  * half or a completion handler), or when holding a spinlock, or in other
  * situations where the caller can't schedule().
@@ -684,10 +642,6 @@ EXPORT_SYMBOL_GPL(usb_kill_urb);
  * with error -EPERM.  Thus even if the URB's completion handler always
  * tries to resubmit, it will not succeed and the URB will become idle.
  *
- * The URB must not be deallocated while this routine is running.  In
- * particular, when a driver calls this routine, it must insure that the
- * completion handler cannot deallocate the URB.
- *
  * This routine may not be used in an interrupt context (such as a bottom
  * half or a completion handler), or when holding a spinlock, or in other
  * situations where the caller can't schedule().
@@ -698,12 +652,9 @@ EXPORT_SYMBOL_GPL(usb_kill_urb);
 void usb_poison_urb(struct urb *urb)
 {
 	might_sleep();
-	if (!urb)
+	if (!(urb && urb->dev && urb->ep))
 		return;
 	atomic_inc(&urb->reject);
-
-	if (!urb->dev || !urb->ep)
-		return;
 
 	usb_hcd_unlink_urb(urb, -ENOENT);
 	wait_event(usb_kill_urb_queue, atomic_read(&urb->use_count) == 0);
@@ -718,27 +669,6 @@ void usb_unpoison_urb(struct urb *urb)
 	atomic_dec(&urb->reject);
 }
 EXPORT_SYMBOL_GPL(usb_unpoison_urb);
-
-/**
- * usb_block_urb - reliably prevent further use of an URB
- * @urb: pointer to URB to be blocked, may be NULL
- *
- * After the routine has run, attempts to resubmit the URB will fail
- * with error -EPERM.  Thus even if the URB's completion handler always
- * tries to resubmit, it will not succeed and the URB will become idle.
- *
- * The URB must not be deallocated while this routine is running.  In
- * particular, when a driver calls this routine, it must insure that the
- * completion handler cannot deallocate the URB.
- */
-void usb_block_urb(struct urb *urb)
-{
-	if (!urb)
-		return;
-
-	atomic_inc(&urb->reject);
-}
-EXPORT_SYMBOL_GPL(usb_block_urb);
 
 /**
  * usb_kill_anchored_urbs - cancel transfer requests en masse
@@ -853,8 +783,6 @@ EXPORT_SYMBOL_GPL(usb_unlink_anchored_urbs);
  *
  * Call this is you want to be sure all an anchor's
  * URBs have finished
- *
- * Return: Non-zero if the anchor became unused. Zero on timeout.
  */
 int usb_wait_anchor_empty_timeout(struct usb_anchor *anchor,
 				  unsigned int timeout)
@@ -868,11 +796,8 @@ EXPORT_SYMBOL_GPL(usb_wait_anchor_empty_timeout);
  * usb_get_from_anchor - get an anchor's oldest urb
  * @anchor: the anchor whose urb you want
  *
- * This will take the oldest urb from an anchor,
+ * this will take the oldest urb from an anchor,
  * unanchor and return it
- *
- * Return: The oldest urb from @anchor, or %NULL if @anchor has no
- * urbs associated with it.
  */
 struct urb *usb_get_from_anchor(struct usb_anchor *anchor)
 {
@@ -921,7 +846,7 @@ EXPORT_SYMBOL_GPL(usb_scuttle_anchored_urbs);
  * usb_anchor_empty - is an anchor empty
  * @anchor: the anchor you want to query
  *
- * Return: 1 if the anchor has no urbs associated with it.
+ * returns 1 if the anchor has no urbs associated with it
  */
 int usb_anchor_empty(struct usb_anchor *anchor)
 {

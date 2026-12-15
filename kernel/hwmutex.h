@@ -54,10 +54,6 @@ static inline struct thread_info* hw_mutex_get_owner(struct hw_mutex *lock)
 {
 	return lock->owner;
 }
-static inline int hw_mutex_is_same_owner(struct hw_mutex *lock)
-{
-    return (lock->owner == current_thread_info()) ? 1 : 0;
-}
 
 #endif 
 /* end of hw_mutex.h */

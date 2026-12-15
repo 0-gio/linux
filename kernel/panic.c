@@ -5,11 +5,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * This function is used through-out the kernel (including mm and fs)
  * to indicate a major problem.
  */
@@ -20,7 +15,6 @@
 #include <linux/notifier.h>
 #include <linux/module.h>
 #include <linux/random.h>
-#include <linux/ftrace.h>
 #include <linux/reboot.h>
 #include <linux/delay.h>
 #include <linux/kexec.h>
@@ -28,18 +22,26 @@
 #include <linux/sysrq.h>
 #include <linux/init.h>
 #include <linux/nmi.h>
-#include <linux/console.h>
+#include <linux/dmi.h>
+#include <linux/time.h>
+#include <asm/cputime.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
+#if defined(CONFIG_AVM_WATCHDOG)
+#include <linux/ar7wdt.h>
+#endif
 
-int panic_on_oops = CONFIG_PANIC_ON_OOPS_VALUE;
+#ifdef CONFIG_TFFS_PANIC_LOG
+#include <linux/tffs.h>
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
+int panic_on_oops = 1;
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
 
-int panic_timeout;
+int panic_timeout = 5;
 EXPORT_SYMBOL_GPL(panic_timeout);
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
@@ -55,15 +57,6 @@ static long no_blink(int state)
 long (*panic_blink)(int state);
 EXPORT_SYMBOL(panic_blink);
 
-/*
- * Stop ourself in panic -- architecture code may override this
- */
-void __weak panic_smp_self_stop(void)
-{
-	while (1)
-		cpu_relax();
-}
-
 /**
  *	panic - halt the system
  *	@fmt: The text string to print
@@ -72,61 +65,37 @@ void __weak panic_smp_self_stop(void)
  *
  *	This function never returns.
  */
-#ifdef CONFIG_FULL_PANIC
-void panic(const char *fmt, ...)
+NORET_TYPE void panic(const char * fmt, ...)
 {
 	static char buf[1024];
 	va_list args;
-#else
-void tiny_panic(int a, ...)
-{
-#endif
-	static DEFINE_SPINLOCK(panic_lock);
 	long i, i_next = 0;
 	int state = 0;
 
-	/*
-	 * Disable local interrupts. This will prevent panic_smp_self_stop
-	 * from deadlocking the first cpu that invokes the panic, since
-	 * there is nothing to prevent an interrupt handler (that runs
-	 * after the panic_lock is acquired) from invoking panic again.
-	 */
-	local_irq_disable();
-
+#if defined(CONFIG_AVM_WATCHDOG)
+    AVM_WATCHDOG_emergency_retrigger();
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+    *(volatile unsigned int *)(0xbf101000 + 0xF4) = (1<<4);    /*--- disable WATCHDOG-preWarning ---*/
+#endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#endif
 	/*
 	 * It's possible to come here directly from a panic-assertion and
 	 * not have preempt disabled. Some functions called from here want
 	 * preempt to be disabled. No point enabling it later though...
-	 *
-	 * Only one CPU is allowed to execute the panic code from here. For
-	 * multiple parallel invocations of panic, all other CPUs either
-	 * stop themself or will wait until they are stopped by the 1st CPU
-	 * with smp_send_stop().
 	 */
-	if (!spin_trylock(&panic_lock))
-		panic_smp_self_stop();
+	preempt_disable();
 
 	console_verbose();
 	bust_spinlocks(1);
-
-#ifdef CONFIG_FULL_PANIC
+    dump_stack();
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	printk(KERN_EMERG "Kernel panic - not syncing: %s\n",buf);
-#else
-	printk(KERN_EMERG "Kernel panic - not syncing\n");
-#endif
-
 #ifdef CONFIG_DEBUG_BUGVERBOSE
-	/*
-	 * Avoid nested stack-dumping if a panic occurs during oops processing
-	 */
-	if (!test_taint(TAINT_DIE) && oops_in_progress <= 1)
-		dump_stack();
+	dump_stack();
 #endif
 
-#ifndef CONFIG_AVM_DEBUG
 	/*
 	 * If we have crashed and we have a crash kernel loaded let it handle
 	 * everything else.
@@ -134,43 +103,18 @@ void tiny_panic(int a, ...)
 	 */
 	crash_kexec(NULL);
 
+	kmsg_dump(KMSG_DUMP_PANIC);
+
 	/*
 	 * Note smp_send_stop is the usual smp shutdown function, which
 	 * unfortunately means it may not be hardened to work in a panic
 	 * situation.
 	 */
 	smp_send_stop();
-#endif
 
-	/*
-	 * Run any panic handlers, including those that might need to
-	 * add information to the kmsg dump output.
-	 */
-#ifdef CONFIG_FULL_PANIC
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
-#else
-	atomic_notifier_call_chain(&panic_notifier_list, 0, "");
-#endif
-
-	kmsg_dump(KMSG_DUMP_PANIC);
-
-#ifdef CONFIG_AVM_DEBUG
-	smp_send_stop();
-	crash_kexec(NULL);
-#endif
 
 	bust_spinlocks(0);
-
-	/*
-	 * We may have ended up stopping the CPU holding the lock (in
-	 * smp_send_stop()) while still having some valuable data in the console
-	 * buffer.  Try to acquire the lock then release it regardless of the
-	 * result.  The release will also print the buffers out.  Locks debug
-	 * should be disabled to avoid reporting bad unlock balance when
-	 * panic() is not being callled from OOPS.
-	 */
-	debug_locks_off();
-	console_flush_on_panic();
 
 	if (!panic_blink)
 		panic_blink = no_blink;
@@ -190,8 +134,6 @@ void tiny_panic(int a, ...)
 			}
 			mdelay(PANIC_TIMER_STEP);
 		}
-	}
-	if (panic_timeout != 0) {
 		/*
 		 * This will not be a clean reboot, with everything
 		 * shutting down.  But if there is a chance of
@@ -226,11 +168,8 @@ void tiny_panic(int a, ...)
 	}
 }
 
-#ifdef CONFIG_FULL_PANIC
 EXPORT_SYMBOL(panic);
-#else
-EXPORT_SYMBOL(tiny_panic);
-#endif
+
 
 struct tnt {
 	u8	bit;
@@ -251,7 +190,6 @@ static const struct tnt tnts[] = {
 	{ TAINT_WARN,			'W', ' ' },
 	{ TAINT_CRAP,			'C', ' ' },
 	{ TAINT_FIRMWARE_WORKAROUND,	'I', ' ' },
-	{ TAINT_OOT_MODULE,		'O', ' ' },
 };
 
 /**
@@ -269,7 +207,6 @@ static const struct tnt tnts[] = {
  *  'W' - Taint on warning.
  *  'C' - modules from drivers/staging are loaded.
  *  'I' - Working around severe firmware bug.
- *  'O' - Out-of-tree module has been loaded.
  *
  *	The string is overwritten by the next call to print_tainted().
  */
@@ -305,19 +242,17 @@ unsigned long get_taint(void)
 	return tainted_mask;
 }
 
-/**
- * add_taint: add a taint flag if not already set.
- * @flag: one of the TAINT_* constants.
- * @lockdep_ok: whether lock debugging is still OK.
- *
- * If something bad has gone wrong, you'll want @lockdebug_ok = false, but for
- * some notewortht-but-not-corrupting cases, it can be set to true.
- */
-void add_taint(unsigned flag, enum lockdep_ok lockdep_ok)
+void add_taint(unsigned flag)
 {
-	if (lockdep_ok == LOCKDEP_NOW_UNRELIABLE && __debug_locks_off())
-		printk(KERN_WARNING
-		       "Disabling lock debugging due to kernel taint\n");
+	/*
+	 * Can't trust the integrity of the kernel anymore.
+	 * We don't call directly debug_locks_off() because the issue
+	 * is not necessarily serious enough to set oops_in_progress to 1
+	 * Also we want to keep up lockdep for staging development and
+	 * post-warning case.
+	 */
+	if (flag != TAINT_CRAP && flag != TAINT_WARN && __debug_locks_off())
+		printk(KERN_WARNING "Disabling lock debugging due to kernel taint\n");
 
 	set_bit(flag, &tainted_mask);
 }
@@ -446,11 +381,13 @@ struct slowpath_args {
 static void warn_slowpath_common(const char *file, int line, void *caller,
 				 unsigned taint, struct slowpath_args *args)
 {
-	disable_trace_on_warning();
+	const char *board;
 
-	pr_warn("------------[ cut here ]------------\n");
-	pr_warn("WARNING: CPU: %d PID: %d at %s:%d %pS()\n",
-		raw_smp_processor_id(), current->pid, file, line, caller);
+	printk(KERN_WARNING "------------[ cut here ]------------\n");
+	printk(KERN_WARNING "WARNING: at %s:%d %pS()\n", file, line, caller);
+	board = dmi_get_system_info(DMI_PRODUCT_NAME);
+	if (board)
+		printk(KERN_WARNING "Hardware name: %s\n", board);
 
 	if (args)
 		vprintk(args->fmt, args->args);
@@ -458,8 +395,7 @@ static void warn_slowpath_common(const char *file, int line, void *caller,
 	print_modules();
 	dump_stack();
 	print_oops_end_marker();
-	/* Just a warning, don't kill lockdep. */
-	add_taint(taint, LOCKDEP_STILL_OK);
+	add_taint(taint);
 }
 
 void warn_slowpath_fmt(const char *file, int line, const char *fmt, ...)

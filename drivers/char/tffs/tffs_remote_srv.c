@@ -38,7 +38,6 @@
 #include <linux/slab.h>
 #include <linux/kthread.h>
 #include <linux/crc32.h>
-#include <linux/avm_reboot_status.h>
 #include "tffs_local.h"
 #include "tffs_remote.h"
 
@@ -990,16 +989,6 @@ send_err:
     return;
 }
 
-#if IS_ENABLED(CONFIG_AVM_TFFS_REMOTE_RESET_STATUS_HACK)
-static void avm_set_reset_status_on_remote_panic(void)
-{
-    avm_set_reset_status(RS_PANIC);
-}
-#else
-static void avm_set_reset_status_on_remote_panic(void)
-{ }
-#endif
-
 static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 {
     struct tffs_core_handle *loc_handle;
@@ -1013,8 +1002,6 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 //    pr_err("[%s] Called\n", __func__);
 
     BUG_ON(msg->type != avm_event_tffs_call_paniclog);
-
-    avm_set_reset_status_on_remote_panic();
 
     result = 0;
     io_addr = (uintptr_t) msg->call.read.buff_addr;

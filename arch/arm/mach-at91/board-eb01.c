@@ -27,9 +27,7 @@
 #include <mach/hardware.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
-
-#include "at91_aic.h"
-#include "board.h"
+#include <mach/board.h>
 #include "generic.h"
 
 static void __init at91eb01_init_irq(void)
@@ -37,16 +35,15 @@ static void __init at91eb01_init_irq(void)
 	at91x40_init_interrupts(NULL);
 }
 
-static void __init at91eb01_init_early(void)
+static void __init at91eb01_map_io(void)
 {
 	at91x40_initialize(40000000);
 }
 
 MACHINE_START(AT91EB01, "Atmel AT91 EB01")
 	/* Maintainer: Greg Ungerer <gerg@snapgear.com> */
-	.init_time	= at91x40_timer_init,
-	.handle_irq	= at91_aic_handle_irq,
-	.init_early	= at91eb01_init_early,
+	.timer		= &at91x40_timer,
 	.init_irq	= at91eb01_init_irq,
+	.map_io		= at91eb01_map_io,
 MACHINE_END
 

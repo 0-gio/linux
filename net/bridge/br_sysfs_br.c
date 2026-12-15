@@ -1,5 +1,5 @@
 /*
- *	Sysfs attributes of bridge
+ *	Sysfs attributes of bridge ports
  *	Linux ethernet bridge
  *
  *	Authors:
@@ -14,7 +14,6 @@
 #include <linux/capability.h>
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
-#include <linux/etherdevice.h>
 #include <linux/if_bridge.h>
 #include <linux/rtnetlink.h>
 #include <linux/spinlock.h>
@@ -37,14 +36,16 @@ static ssize_t store_bridge_parm(struct device *d,
 	unsigned long val;
 	int err;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
 	if (endp == buf)
 		return -EINVAL;
 
+	spin_lock_bh(&br->lock);
 	err = (*set)(br, val);
+	spin_unlock_bh(&br->lock);
 	return err ? err : len;
 }
 
@@ -56,11 +57,20 @@ static ssize_t show_forward_delay(struct device *d,
 	return sprintf(buf, "%lu\n", jiffies_to_clock_t(br->forward_delay));
 }
 
+static int set_forward_delay(struct net_bridge *br, unsigned long val)
+{
+	unsigned long delay = clock_t_to_jiffies(val);
+	br->forward_delay = delay;
+	if (br_is_root_bridge(br))
+		br->bridge_forward_delay = delay;
+	return 0;
+}
+
 static ssize_t store_forward_delay(struct device *d,
 				   struct device_attribute *attr,
 				   const char *buf, size_t len)
 {
-	return store_bridge_parm(d, buf, len, br_set_forward_delay);
+	return store_bridge_parm(d, buf, len, set_forward_delay);
 }
 static DEVICE_ATTR(forward_delay, S_IRUGO | S_IWUSR,
 		   show_forward_delay, store_forward_delay);
@@ -72,11 +82,24 @@ static ssize_t show_hello_time(struct device *d, struct device_attribute *attr,
 		       jiffies_to_clock_t(to_bridge(d)->hello_time));
 }
 
+static int set_hello_time(struct net_bridge *br, unsigned long val)
+{
+	unsigned long t = clock_t_to_jiffies(val);
+
+	if (t < HZ)
+		return -EINVAL;
+
+	br->hello_time = t;
+	if (br_is_root_bridge(br))
+		br->bridge_hello_time = t;
+	return 0;
+}
+
 static ssize_t store_hello_time(struct device *d,
 				struct device_attribute *attr, const char *buf,
 				size_t len)
 {
-	return store_bridge_parm(d, buf, len, br_set_hello_time);
+	return store_bridge_parm(d, buf, len, set_hello_time);
 }
 static DEVICE_ATTR(hello_time, S_IRUGO | S_IWUSR, show_hello_time,
 		   store_hello_time);
@@ -88,10 +111,19 @@ static ssize_t show_max_age(struct device *d, struct device_attribute *attr,
 		       jiffies_to_clock_t(to_bridge(d)->max_age));
 }
 
+static int set_max_age(struct net_bridge *br, unsigned long val)
+{
+	unsigned long t = clock_t_to_jiffies(val);
+	br->max_age = t;
+	if (br_is_root_bridge(br))
+		br->bridge_max_age = t;
+	return 0;
+}
+
 static ssize_t store_max_age(struct device *d, struct device_attribute *attr,
 			     const char *buf, size_t len)
 {
-	return store_bridge_parm(d, buf, len, br_set_max_age);
+	return store_bridge_parm(d, buf, len, set_max_age);
 }
 static DEVICE_ATTR(max_age, S_IRUGO | S_IWUSR, show_max_age, store_max_age);
 
@@ -133,7 +165,7 @@ static ssize_t store_stp_state(struct device *d,
 	char *endp;
 	unsigned long val;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -149,39 +181,6 @@ static ssize_t store_stp_state(struct device *d,
 }
 static DEVICE_ATTR(stp_state, S_IRUGO | S_IWUSR, show_stp_state,
 		   store_stp_state);
-
-static ssize_t show_group_fwd_mask(struct device *d,
-			      struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%#x\n", br->group_fwd_mask);
-}
-
-
-static ssize_t store_group_fwd_mask(struct device *d,
-			       struct device_attribute *attr, const char *buf,
-			       size_t len)
-{
-	struct net_bridge *br = to_bridge(d);
-	char *endp;
-	unsigned long val;
-
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
-		return -EPERM;
-
-	val = simple_strtoul(buf, &endp, 0);
-	if (endp == buf)
-		return -EINVAL;
-
-	if (val & BR_GROUPFWD_RESTRICTED)
-		return -EINVAL;
-
-	br->group_fwd_mask = val;
-
-	return len;
-}
-static DEVICE_ATTR(group_fwd_mask, S_IRUGO | S_IWUSR, show_group_fwd_mask,
-		   store_group_fwd_mask);
 
 static ssize_t show_priority(struct device *d, struct device_attribute *attr,
 			     char *buf)
@@ -298,18 +297,23 @@ static ssize_t store_group_addr(struct device *d,
 				const char *buf, size_t len)
 {
 	struct net_bridge *br = to_bridge(d);
-	u8 new_addr[6];
+	unsigned new_addr[6];
 	int i;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
-	if (sscanf(buf, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+	if (sscanf(buf, "%x:%x:%x:%x:%x:%x",
 		   &new_addr[0], &new_addr[1], &new_addr[2],
 		   &new_addr[3], &new_addr[4], &new_addr[5]) != 6)
 		return -EINVAL;
 
-	if (!is_link_local_ether_addr(new_addr))
+	/* Must be 01:80:c2:00:00:0X */
+	for (i = 0; i < 5; i++)
+		if (new_addr[i] != br_group_address[i])
+			return -EINVAL;
+
+	if (new_addr[5] & ~0xf)
 		return -EINVAL;
 
 	if (new_addr[5] == 1 ||		/* 802.3x Pause address */
@@ -333,7 +337,7 @@ static ssize_t store_flush(struct device *d,
 {
 	struct net_bridge *br = to_bridge(d);
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	br_fdb_flush(br);
@@ -374,48 +378,6 @@ static ssize_t store_multicast_snooping(struct device *d,
 }
 static DEVICE_ATTR(multicast_snooping, S_IRUGO | S_IWUSR,
 		   show_multicast_snooping, store_multicast_snooping);
-
-static ssize_t show_multicast_query_use_ifaddr(struct device *d,
-				      struct device_attribute *attr,
-				      char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->multicast_query_use_ifaddr);
-}
-
-static int set_query_use_ifaddr(struct net_bridge *br, unsigned long val)
-{
-	br->multicast_query_use_ifaddr = !!val;
-	return 0;
-}
-
-static ssize_t
-store_multicast_query_use_ifaddr(struct device *d,
-				 struct device_attribute *attr,
-				 const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_query_use_ifaddr);
-}
-static DEVICE_ATTR(multicast_query_use_ifaddr, S_IRUGO | S_IWUSR,
-		   show_multicast_query_use_ifaddr,
-		   store_multicast_query_use_ifaddr);
-
-static ssize_t show_multicast_querier(struct device *d,
-				      struct device_attribute *attr,
-				      char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->multicast_querier);
-}
-
-static ssize_t store_multicast_querier(struct device *d,
-				       struct device_attribute *attr,
-				       const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, br_multicast_set_querier);
-}
-static DEVICE_ATTR(multicast_querier, S_IRUGO | S_IWUSR,
-		   show_multicast_querier, store_multicast_querier);
 
 static ssize_t show_hash_elasticity(struct device *d,
 				    struct device_attribute *attr, char *buf)
@@ -715,144 +677,6 @@ static ssize_t store_nf_call_arptables(
 }
 static DEVICE_ATTR(nf_call_arptables, S_IRUGO | S_IWUSR,
 		   show_nf_call_arptables, store_nf_call_arptables);
-
-static ssize_t show_nf_disable_iptables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_iptables);
-}
-
-static int set_nf_disable_iptables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_iptables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_iptables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_iptables);
-}
-static DEVICE_ATTR(nf_disable_iptables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_iptables, store_nf_disable_iptables);
-
-static ssize_t show_nf_disable_ip6tables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_ip6tables);
-}
-
-static int set_nf_disable_ip6tables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_ip6tables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_ip6tables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_ip6tables);
-}
-static DEVICE_ATTR(nf_disable_ip6tables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_ip6tables, store_nf_disable_ip6tables);
-
-static ssize_t show_nf_disable_arptables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_arptables);
-}
-
-static int set_nf_disable_arptables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_arptables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_arptables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_arptables);
-}
-static DEVICE_ATTR(nf_disable_arptables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_arptables, store_nf_disable_arptables);
-
-
-#endif
-#ifdef CONFIG_BRIDGE_VLAN_FILTERING
-static ssize_t show_vlan_filtering(struct device *d,
-				   struct device_attribute *attr,
-				   char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->vlan_enabled);
-}
-
-static ssize_t store_vlan_filtering(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, br_vlan_filter_toggle);
-}
-static DEVICE_ATTR(vlan_filtering, S_IRUGO | S_IWUSR,
-		   show_vlan_filtering, store_vlan_filtering);
-#endif
-
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-
-static ssize_t avm_flood_ratelimit_show(struct device *d,
-				   struct device_attribute *attr,
-				   char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
-	                                atomic_read(&br->avm_flood_credits));
-}
-
-static ssize_t avm_flood_ratelimit_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
-{
-	/* Specify an initial amount of packets that are not rate limited */
-	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
-}
-
-static DEVICE_ATTR(avm_flood_ratelimit, S_IRUGO | S_IWUSR,
-		   avm_flood_ratelimit_show, avm_flood_ratelimit_store);
-
-static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
-						     struct device_attribute *attr,
-						     char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
-}
-
-static int set_rate(struct net_bridge *br, unsigned long v)
-{
-	if (v > INT_MAX)
-		return -EINVAL;
-
-	br->avm_flood_credits_recov_rate = v;
-	return 0;
-}
-
-static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
-{
-	/* Specify packets per seconds */
-	return store_bridge_parm(d, buf, len, set_rate);
-}
-
-static DEVICE_ATTR(avm_flood_ratelimit_recover_rate, S_IRUGO | S_IWUSR,
-		   avm_flood_ratelimit_recover_rate_show,
-		   avm_flood_ratelimit_recover_rate_store);
 #endif
 
 static struct attribute *bridge_attrs[] = {
@@ -861,7 +685,6 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_max_age.attr,
 	&dev_attr_ageing_time.attr,
 	&dev_attr_stp_state.attr,
-	&dev_attr_group_fwd_mask.attr,
 	&dev_attr_priority.attr,
 	&dev_attr_bridge_id.attr,
 	&dev_attr_root_id.attr,
@@ -878,8 +701,6 @@ static struct attribute *bridge_attrs[] = {
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&dev_attr_multicast_router.attr,
 	&dev_attr_multicast_snooping.attr,
-	&dev_attr_multicast_querier.attr,
-	&dev_attr_multicast_query_use_ifaddr.attr,
 	&dev_attr_hash_elasticity.attr,
 	&dev_attr_hash_max.attr,
 	&dev_attr_multicast_last_member_count.attr,
@@ -895,17 +716,6 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_nf_call_iptables.attr,
 	&dev_attr_nf_call_ip6tables.attr,
 	&dev_attr_nf_call_arptables.attr,
-	&dev_attr_nf_disable_iptables.attr,
-	&dev_attr_nf_disable_ip6tables.attr,
-	&dev_attr_nf_disable_arptables.attr,
-	
-#endif
-#ifdef CONFIG_BRIDGE_VLAN_FILTERING
-	&dev_attr_vlan_filtering.attr,
-#endif
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-	&dev_attr_avm_flood_ratelimit.attr,
-	&dev_attr_avm_flood_ratelimit_recover_rate.attr,
 #endif
 	NULL
 };

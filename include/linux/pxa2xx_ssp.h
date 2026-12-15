@@ -21,8 +21,6 @@
 
 #include <linux/list.h>
 #include <linux/io.h>
-#include <linux/of.h>
-
 
 /*
  * SSP Serial Port Registers
@@ -107,7 +105,6 @@
 #define SSCR1_RFT	(0x00000c00)	/* Receive FIFO Threshold (mask) */
 #define SSCR1_RxTresh(x) (((x) - 1) << 10) /* level [1..4] */
 
-#ifdef CONFIG_X86_PUMA6
 /* CE5X00 SSCR0 bit definition */
 #define CE5X00_SSCR0_DSS	((1<<5)-1)	/* Data Size Select (mask) */
 #define CE5X00_SSCR0_DataSize(x)  ((x) - 1)	/* Data Size Select [4..32] */
@@ -128,7 +125,6 @@
 #define CE5X00_SSCR1_RxTresh(x) (((x) - 1) << 11) /* level [1..32] */
 #define CE5X00_SSCR1_STRF       (1 << 17)	/* Select FIFO or EFWR */
 #define CE5X00_SSCR1_EFWR	(1 << 16)	/* Enable FIFO Write/Read */
-#endif /* CONFIG_X86_PUMA6 */
 
 #endif
 
@@ -181,26 +177,13 @@
 #define SSACD_ACDS(x)		((x) << 0)	/* Audio clock divider select */
 #define SSACD_SCDX8		(1 << 7)	/* SYSCLK division ratio select */
 
-/* LPSS SSP */
-#define SSITF			0x44		/* TX FIFO trigger level */
-#define SSITF_TxLoThresh(x)	(((x) - 1) << 8)
-#define SSITF_TxHiThresh(x)	((x) - 1)
-#define SSITF_TFL_MASK		(0xff << 16)	/* Transmit FIFO Level mask */
-
-#define SSIRF			0x48		/* RX FIFO trigger level */
-#define SSIRF_RxThresh(x)	((x) - 1)
-#define SSIRF_RFL_MASK		(0xff << 8)	/* Receive FIFO Level mask */
-
 enum pxa_ssp_type {
 	SSP_UNDEFINED = 0,
 	PXA25x_SSP,  /* pxa 210, 250, 255, 26x */
 	PXA25x_NSSP, /* pxa 255, 26x (including ASSP) */
 	PXA27x_SSP,
-	PXA3xx_SSP,
 	PXA168_SSP,
-	PXA910_SSP,
 	CE4100_SSP,
-	LPSS_SSP,
 	CE5X00_SSP,
 };
 
@@ -219,8 +202,6 @@ struct ssp_device {
 	int		irq;
 	int		drcmr_rx;
 	int		drcmr_tx;
-
-	struct device_node	*of_node;
 };
 
 /**
@@ -246,22 +227,6 @@ static inline u32 pxa_ssp_read_reg(struct ssp_device *dev, u32 reg)
 	return __raw_readl(dev->mmio_base + reg);
 }
 
-#ifdef CONFIG_ARCH_PXA
 struct ssp_device *pxa_ssp_request(int port, const char *label);
 void pxa_ssp_free(struct ssp_device *);
-struct ssp_device *pxa_ssp_request_of(const struct device_node *of_node,
-				      const char *label);
-#else
-static inline struct ssp_device *pxa_ssp_request(int port, const char *label)
-{
-	return NULL;
-}
-static inline struct ssp_device *pxa_ssp_request_of(const struct device_node *n,
-						    const char *name)
-{
-	return NULL;
-}
-static inline void pxa_ssp_free(struct ssp_device *ssp) {}
-#endif
-
 #endif

@@ -25,7 +25,6 @@
 #include <linux/io.h>
 #include <linux/irq.h>
 #include <linux/perf_event.h>
-#include <linux/export.h>
 #include <asm/processor.h>
 
 struct cpu_hw_events {
@@ -310,10 +309,6 @@ static int sh_pmu_event_init(struct perf_event *event)
 {
 	int err;
 
-	/* does not support taken branch sampling */
-	if (has_branch_stack(event))
-		return -EOPNOTSUPP;
-
 	switch (event->attr.type) {
 	case PERF_TYPE_RAW:
 	case PERF_TYPE_HW_CACHE:
@@ -367,7 +362,7 @@ static void sh_pmu_setup(int cpu)
 	memset(cpuhw, 0, sizeof(struct cpu_hw_events));
 }
 
-static int
+static int __cpuinit
 sh_pmu_notifier(struct notifier_block *self, unsigned long action, void *hcpu)
 {
 	unsigned int cpu = (long)hcpu;
@@ -384,7 +379,7 @@ sh_pmu_notifier(struct notifier_block *self, unsigned long action, void *hcpu)
 	return NOTIFY_OK;
 }
 
-int register_sh_pmu(struct sh_pmu *_pmu)
+int __cpuinit register_sh_pmu(struct sh_pmu *_pmu)
 {
 	if (sh_pmu)
 		return -EBUSY;

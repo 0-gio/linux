@@ -15,3 +15,4 @@ struct kpi_node *create_kpi_node(const char *name, struct kobject *parent);
 void destroy_kpi_node(struct kpi_node *node);
 
 #endif /* INTERNAL_AVM_KPI_H */
+

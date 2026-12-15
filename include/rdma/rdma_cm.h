@@ -65,15 +65,9 @@ enum rdma_cm_event_type {
 enum rdma_port_space {
 	RDMA_PS_SDP   = 0x0001,
 	RDMA_PS_IPOIB = 0x0002,
-	RDMA_PS_IB    = 0x013F,
 	RDMA_PS_TCP   = 0x0106,
 	RDMA_PS_UDP   = 0x0111,
 };
-
-#define RDMA_IB_IP_PS_MASK   0xFFFFFFFFFFFF0000ULL
-#define RDMA_IB_IP_PS_TCP    0x0000000001060000ULL
-#define RDMA_IB_IP_PS_UDP    0x0000000001110000ULL
-#define RDMA_IB_IP_PS_IB     0x00000000013F0000ULL
 
 struct rdma_addr {
 	struct sockaddr_storage src_addr;
@@ -98,7 +92,6 @@ struct rdma_conn_param {
 	/* Fields below ignored if a QP is created on the rdma_cm_id. */
 	u8 srq;
 	u32 qp_num;
-	u32 qkey;
 };
 
 struct rdma_ud_param {
@@ -116,20 +109,6 @@ struct rdma_cm_event {
 		struct rdma_conn_param	conn;
 		struct rdma_ud_param	ud;
 	} param;
-};
-
-enum rdma_cm_state {
-	RDMA_CM_IDLE,
-	RDMA_CM_ADDR_QUERY,
-	RDMA_CM_ADDR_RESOLVED,
-	RDMA_CM_ROUTE_QUERY,
-	RDMA_CM_ROUTE_RESOLVED,
-	RDMA_CM_CONNECT,
-	RDMA_CM_DISCONNECT,
-	RDMA_CM_ADDR_BOUND,
-	RDMA_CM_LISTEN,
-	RDMA_CM_DEVICE_REMOVAL,
-	RDMA_CM_DESTROYING
 };
 
 struct rdma_cm_id;
@@ -151,7 +130,6 @@ struct rdma_cm_id {
 	rdma_cm_event_handler	 event_handler;
 	struct rdma_route	 route;
 	enum rdma_port_space	 ps;
-	enum ib_qp_type		 qp_type;
 	u8			 port_num;
 };
 
@@ -162,11 +140,9 @@ struct rdma_cm_id {
  *   returned rdma_id.
  * @context: User specified context associated with the id.
  * @ps: RDMA port space.
- * @qp_type: type of queue pair associated with the id.
  */
 struct rdma_cm_id *rdma_create_id(rdma_cm_event_handler event_handler,
-				  void *context, enum rdma_port_space ps,
-				  enum ib_qp_type qp_type);
+				  void *context, enum rdma_port_space ps);
 
 /**
   * rdma_destroy_id - Destroys an RDMA identifier.
@@ -352,32 +328,5 @@ void rdma_leave_multicast(struct rdma_cm_id *id, struct sockaddr *addr);
  * requested may not be supported by the network to all destinations.
  */
 void rdma_set_service_type(struct rdma_cm_id *id, int tos);
-
-/**
- * rdma_set_reuseaddr - Allow the reuse of local addresses when binding
- *    the rdma_cm_id.
- * @id: Communication identifier to configure.
- * @reuse: Value indicating if the bound address is reusable.
- *
- * Reuse must be set before an address is bound to the id.
- */
-int rdma_set_reuseaddr(struct rdma_cm_id *id, int reuse);
-
-/**
- * rdma_set_afonly - Specify that listens are restricted to the
- *    bound address family only.
- * @id: Communication identifer to configure.
- * @afonly: Value indicating if listens are restricted.
- *
- * Must be set before identifier is in the listening state.
- */
-int rdma_set_afonly(struct rdma_cm_id *id, int afonly);
-
- /**
- * rdma_get_service_id - Return the IB service ID for a specified address.
- * @id: Communication identifier associated with the address.
- * @addr: Address for the service ID.
- */
-__be64 rdma_get_service_id(struct rdma_cm_id *id, struct sockaddr *addr);
 
 #endif /* RDMA_CM_H */

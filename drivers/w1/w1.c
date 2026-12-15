@@ -1,7 +1,7 @@
 /*
  *	w1.c
  *
- * Copyright (c) 2004 Evgeniy Polyakov <zbr@ioremap.net>
+ * Copyright (c) 2004 Evgeniy Polyakov <johnpol@2ka.mipt.ru>
  *
  *
  * This program is free software; you can redistribute it and/or modify
@@ -33,7 +33,7 @@
 #include <linux/kthread.h>
 #include <linux/freezer.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include "w1.h"
 #include "w1_log.h"
@@ -42,7 +42,7 @@
 #include "w1_netlink.h"
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Evgeniy Polyakov <zbr@ioremap.net>");
+MODULE_AUTHOR("Evgeniy Polyakov <johnpol@2ka.mipt.ru>");
 MODULE_DESCRIPTION("Driver for 1-wire Dallas network protocol.");
 
 static int w1_timeout = 10;
@@ -96,15 +96,14 @@ static void w1_slave_release(struct device *dev)
 	complete(&sl->released);
 }
 
-static ssize_t name_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t w1_slave_read_name(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct w1_slave *sl = dev_to_w1_slave(dev);
 
 	return sprintf(buf, "%s\n", sl->name);
 }
-static DEVICE_ATTR_RO(name);
 
-static ssize_t id_show(struct device *dev,
+static ssize_t w1_slave_read_id(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	struct w1_slave *sl = dev_to_w1_slave(dev);
@@ -113,20 +112,17 @@ static ssize_t id_show(struct device *dev,
 	memcpy(buf, (u8 *)&sl->reg_num, count);
 	return count;
 }
-static DEVICE_ATTR_RO(id);
 
-static struct attribute *w1_slave_attrs[] = {
-	&dev_attr_name.attr,
-	&dev_attr_id.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(w1_slave);
+static struct device_attribute w1_slave_attr_name =
+	__ATTR(name, S_IRUGO, w1_slave_read_name, NULL);
+static struct device_attribute w1_slave_attr_id =
+	__ATTR(id, S_IRUGO, w1_slave_read_id, NULL);
 
 /* Default family */
 
-static ssize_t rw_write(struct file *filp, struct kobject *kobj,
-			struct bin_attribute *bin_attr, char *buf, loff_t off,
-			size_t count)
+static ssize_t w1_default_write(struct file *filp, struct kobject *kobj,
+				struct bin_attribute *bin_attr,
+				char *buf, loff_t off, size_t count)
 {
 	struct w1_slave *sl = kobj_to_w1_slave(kobj);
 
@@ -143,9 +139,9 @@ out_up:
 	return count;
 }
 
-static ssize_t rw_read(struct file *filp, struct kobject *kobj,
-		       struct bin_attribute *bin_attr, char *buf, loff_t off,
-		       size_t count)
+static ssize_t w1_default_read(struct file *filp, struct kobject *kobj,
+			       struct bin_attribute *bin_attr,
+			       char *buf, loff_t off, size_t count)
 {
 	struct w1_slave *sl = kobj_to_w1_slave(kobj);
 
@@ -155,24 +151,29 @@ static ssize_t rw_read(struct file *filp, struct kobject *kobj,
 	return count;
 }
 
-static BIN_ATTR_RW(rw, PAGE_SIZE);
-
-static struct bin_attribute *w1_slave_bin_attrs[] = {
-	&bin_attr_rw,
-	NULL,
+static struct bin_attribute w1_default_attr = {
+      .attr = {
+              .name = "rw",
+              .mode = S_IRUGO | S_IWUSR,
+      },
+      .size = PAGE_SIZE,
+      .read = w1_default_read,
+      .write = w1_default_write,
 };
 
-static const struct attribute_group w1_slave_default_group = {
-	.bin_attrs = w1_slave_bin_attrs,
-};
+static int w1_default_add_slave(struct w1_slave *sl)
+{
+	return sysfs_create_bin_file(&sl->dev.kobj, &w1_default_attr);
+}
 
-static const struct attribute_group *w1_slave_default_groups[] = {
-	&w1_slave_default_group,
-	NULL,
-};
+static void w1_default_remove_slave(struct w1_slave *sl)
+{
+	sysfs_remove_bin_file(&sl->dev.kobj, &w1_default_attr);
+}
 
 static struct w1_family_ops w1_default_fops = {
-	.groups		= w1_slave_default_groups,
+	.add_slave	= w1_default_add_slave,
+	.remove_slave	= w1_default_remove_slave,
 };
 
 static struct w1_family w1_default_family = {
@@ -234,11 +235,9 @@ static ssize_t w1_master_attribute_store_search(struct device * dev,
 {
 	long tmp;
 	struct w1_master *md = dev_to_w1_master(dev);
-	int ret;
 
-	ret = kstrtol(buf, 0, &tmp);
-	if (ret)
-		return ret;
+	if (strict_strtol(buf, 0, &tmp) == -EINVAL)
+		return -EINVAL;
 
 	mutex_lock(&md->mutex);
 	md->search_count = tmp;
@@ -268,11 +267,9 @@ static ssize_t w1_master_attribute_store_pullup(struct device *dev,
 {
 	long tmp;
 	struct w1_master *md = dev_to_w1_master(dev);
-	int ret;
 
-	ret = kstrtol(buf, 0, &tmp);
-	if (ret)
-		return ret;
+	if (strict_strtol(buf, 0, &tmp) == -EINVAL)
+		return -EINVAL;
 
 	mutex_lock(&md->mutex);
 	md->enable_pullup = tmp;
@@ -554,12 +551,13 @@ void w1_destroy_master_attributes(struct w1_master *master)
 	sysfs_remove_group(&master->dev.kobj, &w1_master_defattr_group);
 }
 
+#ifdef CONFIG_HOTPLUG
 static int w1_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
 	struct w1_master *md = NULL;
 	struct w1_slave *sl = NULL;
 	char *event_owner, *name;
-	int err = 0;
+	int err;
 
 	if (dev->driver == &w1_master_driver) {
 		md = container_of(dev, struct w1_master, dev);
@@ -578,80 +576,25 @@ static int w1_uevent(struct device *dev, struct kobj_uevent_env *env)
 			event_owner, name, dev_name(dev));
 
 	if (dev->driver != &w1_slave_driver || !sl)
-		goto end;
+		return 0;
 
 	err = add_uevent_var(env, "W1_FID=%02X", sl->reg_num.family);
 	if (err)
-		goto end;
+		return err;
 
 	err = add_uevent_var(env, "W1_SLAVE_ID=%024LX",
 			     (unsigned long long)sl->reg_num.id);
-end:
-	return err;
-}
+	if (err)
+		return err;
 
-/*
- * Handle sysfs file creation and removal here, before userspace is told that
- * the device is added / removed from the system
- */
-static int w1_bus_notify(struct notifier_block *nb, unsigned long action,
-			 void *data)
+	return 0;
+};
+#else
+static int w1_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
-	struct device *dev = data;
-	struct w1_slave *sl;
-	struct w1_family_ops *fops;
-	int err;
-
-	/*
-	 * Only care about slave devices at the moment.  Yes, we should use a
-	 * separate "type" for this, but for now, look at the release function
-	 * to know which type it is...
-	 */
-	if (dev->release != w1_slave_release)
-		return 0;
-
-	sl = dev_to_w1_slave(dev);
-	fops = sl->family->fops;
-
-	if (!fops)
-		return 0;
-
-	switch (action) {
-	case BUS_NOTIFY_ADD_DEVICE:
-		/* if the family driver needs to initialize something... */
-		if (fops->add_slave) {
-			err = fops->add_slave(sl);
-			if (err < 0) {
-				dev_err(&sl->dev,
-					"add_slave() call failed. err=%d\n",
-					err);
-				return err;
-			}
-		}
-		if (fops->groups) {
-			err = sysfs_create_groups(&sl->dev.kobj, fops->groups);
-			if (err) {
-				dev_err(&sl->dev,
-					"sysfs group creation failed. err=%d\n",
-					err);
-				return err;
-			}
-		}
-
-		break;
-	case BUS_NOTIFY_DEL_DEVICE:
-		if (fops->remove_slave)
-			sl->family->fops->remove_slave(sl);
-		if (fops->groups)
-			sysfs_remove_groups(&sl->dev.kobj, fops->groups);
-		break;
-	}
 	return 0;
 }
-
-static struct notifier_block w1_bus_nb = {
-	.notifier_call = w1_bus_notify,
-};
+#endif
 
 static int __w1_attach_slave_device(struct w1_slave *sl)
 {
@@ -661,7 +604,6 @@ static int __w1_attach_slave_device(struct w1_slave *sl)
 	sl->dev.driver = &w1_slave_driver;
 	sl->dev.bus = &w1_bus_type;
 	sl->dev.release = &w1_slave_release;
-	sl->dev.groups = w1_slave_groups;
 
 	dev_set_name(&sl->dev, "%02x-%012llx",
 		 (unsigned int) sl->reg_num.family,
@@ -682,13 +624,44 @@ static int __w1_attach_slave_device(struct w1_slave *sl)
 		return err;
 	}
 
+	/* Create "name" entry */
+	err = device_create_file(&sl->dev, &w1_slave_attr_name);
+	if (err < 0) {
+		dev_err(&sl->dev,
+			"sysfs file creation for [%s] failed. err=%d\n",
+			dev_name(&sl->dev), err);
+		goto out_unreg;
+	}
 
-	dev_set_uevent_suppress(&sl->dev, false);
-	kobject_uevent(&sl->dev.kobj, KOBJ_ADD);
+	/* Create "id" entry */
+	err = device_create_file(&sl->dev, &w1_slave_attr_id);
+	if (err < 0) {
+		dev_err(&sl->dev,
+			"sysfs file creation for [%s] failed. err=%d\n",
+			dev_name(&sl->dev), err);
+		goto out_rem1;
+	}
+
+	/* if the family driver needs to initialize something... */
+	if (sl->family->fops && sl->family->fops->add_slave &&
+	    ((err = sl->family->fops->add_slave(sl)) < 0)) {
+		dev_err(&sl->dev,
+			"sysfs file creation for [%s] failed. err=%d\n",
+			dev_name(&sl->dev), err);
+		goto out_rem2;
+	}
 
 	list_add_tail(&sl->w1_slave_entry, &sl->master->slist);
 
 	return 0;
+
+out_rem2:
+	device_remove_file(&sl->dev, &w1_slave_attr_id);
+out_rem1:
+	device_remove_file(&sl->dev, &w1_slave_attr_name);
+out_unreg:
+	device_unregister(&sl->dev);
+	return err;
 }
 
 static int w1_attach_slave_device(struct w1_master *dev, struct w1_reg_num *rn)
@@ -715,11 +688,6 @@ static int w1_attach_slave_device(struct w1_master *dev, struct w1_reg_num *rn)
 	memcpy(&sl->reg_num, rn, sizeof(sl->reg_num));
 	atomic_set(&sl->refcnt, 0);
 	init_completion(&sl->released);
-
-	/* slave modules need to be loaded in a context with unlocked mutex */
-	mutex_unlock(&dev->mutex);
-	request_module("w1-family-0x%0x", rn->family);
-	mutex_lock(&dev->mutex);
 
 	spin_lock(&w1_flock);
 	f = w1_family_registered(rn->family);
@@ -762,11 +730,16 @@ void w1_slave_detach(struct w1_slave *sl)
 
 	list_del(&sl->w1_slave_entry);
 
+	if (sl->family->fops && sl->family->fops->remove_slave)
+		sl->family->fops->remove_slave(sl);
+
 	memset(&msg, 0, sizeof(msg));
 	memcpy(msg.id.id, &sl->reg_num, sizeof(msg.id));
 	msg.type = W1_SLAVE_REMOVE;
 	w1_netlink_send(sl->master, &msg);
 
+	device_remove_file(&sl->dev, &w1_slave_attr_id);
+	device_remove_file(&sl->dev, &w1_slave_attr_name);
 	device_unregister(&sl->dev);
 
 	wait_for_completion(&sl->released);
@@ -854,7 +827,7 @@ void w1_reconnect_slaves(struct w1_family *f, int attach)
 	mutex_unlock(&w1_mlock);
 }
 
-void w1_slave_found(struct w1_master *dev, u64 rn)
+static void w1_slave_found(struct w1_master *dev, u64 rn)
 {
 	struct w1_slave *sl;
 	struct w1_reg_num *tmp;
@@ -914,23 +887,8 @@ void w1_search(struct w1_master *dev, u8 search_type, w1_slave_found_callback cb
 		 *
 		 * Return 0 - device(s) present, 1 - no devices present.
 		 */
-		mutex_lock(&dev->bus_mutex);
 		if (w1_reset_bus(dev)) {
-			mutex_unlock(&dev->bus_mutex);
 			dev_dbg(&dev->dev, "No devices present on the wire.\n");
-			break;
-		}
-
-		/* Do fast search on single slave bus */
-		if (dev->max_slave_count == 1) {
-			int rv;
-			w1_write_8(dev, W1_READ_ROM);
-			rv = w1_read_block(dev, (u8 *)&rn, 8);
-			mutex_unlock(&dev->bus_mutex);
-
-			if (rv == 8 && rn)
-				cb(dev, rn);
-
 			break;
 		}
 
@@ -960,14 +918,11 @@ void w1_search(struct w1_master *dev, u8 search_type, w1_slave_found_callback cb
 			tmp64 = (triplet_ret >> 2);
 			rn |= (tmp64 << i);
 
-			/* ensure we're called from kthread and not by netlink callback */
-			if (!dev->priv && kthread_should_stop()) {
-				mutex_unlock(&dev->bus_mutex);
+			if (kthread_should_stop()) {
 				dev_dbg(&dev->dev, "Abort w1_search\n");
 				return;
 			}
 		}
-		mutex_unlock(&dev->bus_mutex);
 
 		if ( (triplet_ret & 0x03) != 0x03 ) {
 			if ( (desc_bit == last_zero) || (last_zero < 0))
@@ -978,15 +933,14 @@ void w1_search(struct w1_master *dev, u8 search_type, w1_slave_found_callback cb
 	}
 }
 
-void w1_search_process_cb(struct w1_master *dev, u8 search_type,
-	w1_slave_found_callback cb)
+void w1_search_process(struct w1_master *dev, u8 search_type)
 {
 	struct w1_slave *sl, *sln;
 
 	list_for_each_entry(sl, &dev->slist, w1_slave_entry)
 		clear_bit(W1_SLAVE_ACTIVE, (long *)&sl->flags);
 
-	w1_search_devices(dev, search_type, cb);
+	w1_search_devices(dev, search_type, w1_slave_found);
 
 	list_for_each_entry_safe(sl, sln, &dev->slist, w1_slave_entry) {
 		if (!test_bit(W1_SLAVE_ACTIVE, (unsigned long *)&sl->flags) && !--sl->ttl)
@@ -997,11 +951,6 @@ void w1_search_process_cb(struct w1_master *dev, u8 search_type,
 
 	if (dev->search_count > 0)
 		dev->search_count--;
-}
-
-static void w1_search_process(struct w1_master *dev, u8 search_type)
-{
-	w1_search_process_cb(dev, search_type, w1_slave_found);
 }
 
 int w1_process(void *data)
@@ -1051,10 +1000,6 @@ static int __init w1_init(void)
 		goto err_out_exit_init;
 	}
 
-	retval = bus_register_notifier(&w1_bus_type, &w1_bus_nb);
-	if (retval)
-		goto err_out_bus_unregister;
-
 	retval = driver_register(&w1_master_driver);
 	if (retval) {
 		printk(KERN_ERR
@@ -1066,7 +1011,7 @@ static int __init w1_init(void)
 	retval = driver_register(&w1_slave_driver);
 	if (retval) {
 		printk(KERN_ERR
-			"Failed to register slave driver. err=%d.\n",
+			"Failed to register master driver. err=%d.\n",
 			retval);
 		goto err_out_master_unregister;
 	}

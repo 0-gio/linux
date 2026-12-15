@@ -487,10 +487,6 @@ struct avm_pa_egress {
          int                       skb_iif;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
          PP_PACKET_INFO_t          puma_pktinfo;
-#ifdef CONFIG_TI_META_DATA
-         unsigned int              ti_meta_info;
-         unsigned int              ti_meta_info2;
-#endif
 #endif
       } output;
       struct avm_pa_localinfo {

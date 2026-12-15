@@ -132,12 +132,10 @@ static DECLARE_WAIT_QUEUE_HEAD(dlm_domain_events);
  * New in version 1.1:
  *	- Message DLM_QUERY_REGION added to support global heartbeat
  *	- Message DLM_QUERY_NODEINFO added to allow online node removes
- * New in version 1.2:
- * 	- Message DLM_BEGIN_EXIT_DOMAIN_MSG added to mark start of exit domain
  */
 static const struct dlm_protocol_version dlm_protocol = {
 	.pv_major = 1,
-	.pv_minor = 2,
+	.pv_minor = 1,
 };
 
 #define DLM_DOMAIN_BACKOFF_MS 200
@@ -157,18 +155,16 @@ static int dlm_protocol_compare(struct dlm_protocol_version *existing,
 
 static void dlm_unregister_domain_handlers(struct dlm_ctxt *dlm);
 
-void __dlm_unhash_lockres(struct dlm_ctxt *dlm, struct dlm_lock_resource *res)
+void __dlm_unhash_lockres(struct dlm_lock_resource *lockres)
 {
-	if (hlist_unhashed(&res->hash_node))
-		return;
-
-	mlog(0, "%s: Unhash res %.*s\n", dlm->name, res->lockname.len,
-	     res->lockname.name);
-	hlist_del_init(&res->hash_node);
-	dlm_lockres_put(res);
+	if (!hlist_unhashed(&lockres->hash_node)) {
+		hlist_del_init(&lockres->hash_node);
+		dlm_lockres_put(lockres);
+	}
 }
 
-void __dlm_insert_lockres(struct dlm_ctxt *dlm, struct dlm_lock_resource *res)
+void __dlm_insert_lockres(struct dlm_ctxt *dlm,
+		       struct dlm_lock_resource *res)
 {
 	struct hlist_head *bucket;
 	struct qstr *q;
@@ -182,9 +178,6 @@ void __dlm_insert_lockres(struct dlm_ctxt *dlm, struct dlm_lock_resource *res)
 	dlm_lockres_get(res);
 
 	hlist_add_head(&res->hash_node, bucket);
-
-	mlog(0, "%s: Hash res %.*s\n", dlm->name, res->lockname.len,
-	     res->lockname.name);
 }
 
 struct dlm_lock_resource * __dlm_lookup_lockres_full(struct dlm_ctxt *dlm,
@@ -193,7 +186,7 @@ struct dlm_lock_resource * __dlm_lookup_lockres_full(struct dlm_ctxt *dlm,
 						     unsigned int hash)
 {
 	struct hlist_head *bucket;
-	struct dlm_lock_resource *res;
+	struct hlist_node *list;
 
 	mlog(0, "%.*s\n", len, name);
 
@@ -201,7 +194,9 @@ struct dlm_lock_resource * __dlm_lookup_lockres_full(struct dlm_ctxt *dlm,
 
 	bucket = dlm_lockres_hash(dlm, hash);
 
-	hlist_for_each_entry(res, bucket, hash_node) {
+	hlist_for_each(list, bucket) {
+		struct dlm_lock_resource *res = hlist_entry(list,
+			struct dlm_lock_resource, hash_node);
 		if (res->lockname.name[0] != name[0])
 			continue;
 		if (unlikely(res->lockname.len != len))
@@ -260,19 +255,22 @@ struct dlm_lock_resource * dlm_lookup_lockres(struct dlm_ctxt *dlm,
 
 static struct dlm_ctxt * __dlm_lookup_domain_full(const char *domain, int len)
 {
-	struct dlm_ctxt *tmp;
+	struct dlm_ctxt *tmp = NULL;
+	struct list_head *iter;
 
 	assert_spin_locked(&dlm_domain_lock);
 
 	/* tmp->name here is always NULL terminated,
 	 * but domain may not be! */
-	list_for_each_entry(tmp, &dlm_domains, list) {
+	list_for_each(iter, &dlm_domains) {
+		tmp = list_entry (iter, struct dlm_ctxt, list);
 		if (strlen(tmp->name) == len &&
 		    memcmp(tmp->name, domain, len)==0)
-			return tmp;
+			break;
+		tmp = NULL;
 	}
 
-	return NULL;
+	return tmp;
 }
 
 /* For null terminated domain strings ONLY */
@@ -314,7 +312,9 @@ static void dlm_free_ctxt_mem(struct dlm_ctxt *dlm)
 	if (dlm->master_hash)
 		dlm_free_pagevec((void **)dlm->master_hash, DLM_HASH_PAGES);
 
-	kfree(dlm->name);
+	if (dlm->name)
+		kfree(dlm->name);
+
 	kfree(dlm);
 }
 
@@ -361,22 +361,25 @@ static void __dlm_get(struct dlm_ctxt *dlm)
  * you shouldn't trust your pointer. */
 struct dlm_ctxt *dlm_grab(struct dlm_ctxt *dlm)
 {
-	struct dlm_ctxt *target;
-	struct dlm_ctxt *ret = NULL;
+	struct list_head *iter;
+	struct dlm_ctxt *target = NULL;
 
 	spin_lock(&dlm_domain_lock);
 
-	list_for_each_entry(target, &dlm_domains, list) {
+	list_for_each(iter, &dlm_domains) {
+		target = list_entry (iter, struct dlm_ctxt, list);
+
 		if (target == dlm) {
 			__dlm_get(target);
-			ret = target;
 			break;
 		}
+
+		target = NULL;
 	}
 
 	spin_unlock(&dlm_domain_lock);
 
-	return ret;
+	return target;
 }
 
 int dlm_domain_fully_joined(struct dlm_ctxt *dlm)
@@ -446,18 +449,14 @@ redo_bucket:
 			dropped = dlm_empty_lockres(dlm, res);
 
 			spin_lock(&res->spinlock);
-			if (dropped)
-				__dlm_lockres_calc_usage(dlm, res);
-			else
-				iter = res->hash_node.next;
+			__dlm_lockres_calc_usage(dlm, res);
+			iter = res->hash_node.next;
 			spin_unlock(&res->spinlock);
 
 			dlm_lockres_put(res);
 
-			if (dropped) {
-				cond_resched_lock(&dlm->spinlock);
+			if (dropped)
 				goto redo_bucket;
-			}
 		}
 		cond_resched_lock(&dlm->spinlock);
 		num += n;
@@ -487,28 +486,6 @@ static int dlm_no_joining_node(struct dlm_ctxt *dlm)
 	return ret;
 }
 
-static int dlm_begin_exit_domain_handler(struct o2net_msg *msg, u32 len,
-					 void *data, void **ret_data)
-{
-	struct dlm_ctxt *dlm = data;
-	unsigned int node;
-	struct dlm_exit_domain *exit_msg = (struct dlm_exit_domain *) msg->buf;
-
-	if (!dlm_grab(dlm))
-		return 0;
-
-	node = exit_msg->node_idx;
-	mlog(0, "%s: Node %u sent a begin exit domain message\n", dlm->name, node);
-
-	spin_lock(&dlm->spinlock);
-	set_bit(node, dlm->exit_domain_map);
-	spin_unlock(&dlm->spinlock);
-
-	dlm_put(dlm);
-
-	return 0;
-}
-
 static void dlm_mark_domain_leaving(struct dlm_ctxt *dlm)
 {
 	/* Yikes, a double spinlock! I need domain_lock for the dlm
@@ -534,17 +511,17 @@ again:
 
 static void __dlm_print_nodes(struct dlm_ctxt *dlm)
 {
-	int node = -1, num = 0;
+	int node = -1;
 
 	assert_spin_locked(&dlm->spinlock);
 
-	printk("( ");
+	printk(KERN_NOTICE "o2dlm: Nodes in domain %s: ", dlm->name);
+
 	while ((node = find_next_bit(dlm->domain_map, O2NM_MAX_NODES,
 				     node + 1)) < O2NM_MAX_NODES) {
 		printk("%d ", node);
-		++num;
 	}
-	printk(") %u nodes\n", num);
+	printk("\n");
 }
 
 static int dlm_exit_domain_handler(struct o2net_msg *msg, u32 len, void *data,
@@ -561,10 +538,10 @@ static int dlm_exit_domain_handler(struct o2net_msg *msg, u32 len, void *data,
 
 	node = exit_msg->node_idx;
 
+	printk(KERN_NOTICE "o2dlm: Node %u leaves domain %s\n", node, dlm->name);
+
 	spin_lock(&dlm->spinlock);
 	clear_bit(node, dlm->domain_map);
-	clear_bit(node, dlm->exit_domain_map);
-	printk(KERN_NOTICE "o2dlm: Node %u leaves domain %s ", node, dlm->name);
 	__dlm_print_nodes(dlm);
 
 	/* notify anything attached to the heartbeat events */
@@ -577,56 +554,29 @@ static int dlm_exit_domain_handler(struct o2net_msg *msg, u32 len, void *data,
 	return 0;
 }
 
-static int dlm_send_one_domain_exit(struct dlm_ctxt *dlm, u32 msg_type,
+static int dlm_send_one_domain_exit(struct dlm_ctxt *dlm,
 				    unsigned int node)
 {
 	int status;
 	struct dlm_exit_domain leave_msg;
 
-	mlog(0, "%s: Sending domain exit message %u to node %u\n", dlm->name,
-	     msg_type, node);
+	mlog(0, "Asking node %u if we can leave the domain %s me = %u\n",
+		  node, dlm->name, dlm->node_num);
 
 	memset(&leave_msg, 0, sizeof(leave_msg));
 	leave_msg.node_idx = dlm->node_num;
 
-	status = o2net_send_message(msg_type, dlm->key, &leave_msg,
-				    sizeof(leave_msg), node, NULL);
+	status = o2net_send_message(DLM_EXIT_DOMAIN_MSG, dlm->key,
+				    &leave_msg, sizeof(leave_msg), node,
+				    NULL);
 	if (status < 0)
-		mlog(ML_ERROR, "Error %d sending domain exit message %u "
-		     "to node %u on domain %s\n", status, msg_type, node,
-		     dlm->name);
+		mlog(ML_ERROR, "Error %d when sending message %u (key 0x%x) to "
+		     "node %u\n", status, DLM_EXIT_DOMAIN_MSG, dlm->key, node);
+	mlog(0, "status return %d from o2net_send_message\n", status);
 
 	return status;
 }
 
-static void dlm_begin_exit_domain(struct dlm_ctxt *dlm)
-{
-	int node = -1;
-
-	/* Support for begin exit domain was added in 1.2 */
-	if (dlm->dlm_locking_proto.pv_major == 1 &&
-	    dlm->dlm_locking_proto.pv_minor < 2)
-		return;
-
-	/*
-	 * Unlike DLM_EXIT_DOMAIN_MSG, DLM_BEGIN_EXIT_DOMAIN_MSG is purely
-	 * informational. Meaning if a node does not receive the message,
-	 * so be it.
-	 */
-	spin_lock(&dlm->spinlock);
-	while (1) {
-		node = find_next_bit(dlm->domain_map, O2NM_MAX_NODES, node + 1);
-		if (node >= O2NM_MAX_NODES)
-			break;
-		if (node == dlm->node_num)
-			continue;
-
-		spin_unlock(&dlm->spinlock);
-		dlm_send_one_domain_exit(dlm, DLM_BEGIN_EXIT_DOMAIN_MSG, node);
-		spin_lock(&dlm->spinlock);
-	}
-	spin_unlock(&dlm->spinlock);
-}
 
 static void dlm_leave_domain(struct dlm_ctxt *dlm)
 {
@@ -652,8 +602,7 @@ static void dlm_leave_domain(struct dlm_ctxt *dlm)
 
 		clear_node = 1;
 
-		status = dlm_send_one_domain_exit(dlm, DLM_EXIT_DOMAIN_MSG,
-						  node);
+		status = dlm_send_one_domain_exit(dlm, node);
 		if (status < 0 &&
 		    status != -ENOPROTOOPT &&
 		    status != -ENOTCONN) {
@@ -728,7 +677,6 @@ void dlm_unregister_domain(struct dlm_ctxt *dlm)
 
 	if (leave) {
 		mlog(0, "shutting down domain %s\n", dlm->name);
-		dlm_begin_exit_domain(dlm);
 
 		/* We changed dlm state, notify the thread */
 		dlm_kick_thread(dlm, NULL);
@@ -749,7 +697,6 @@ void dlm_unregister_domain(struct dlm_ctxt *dlm)
 
 		dlm_mark_domain_leaving(dlm);
 		dlm_leave_domain(dlm);
-		printk(KERN_NOTICE "o2dlm: Leaving domain %s\n", dlm->name);
 		dlm_force_free_mles(dlm);
 		dlm_complete_dlm_shutdown(dlm);
 	}
@@ -808,7 +755,7 @@ static void dlm_query_join_packet_to_wire(struct dlm_query_join_packet *packet,
 	union dlm_query_join_response response;
 
 	response.packet = *packet;
-	*wire = be32_to_cpu(response.intval);
+	*wire = cpu_to_be32(response.intval);
 }
 
 static void dlm_query_join_wire_to_packet(u32 wire,
@@ -962,10 +909,9 @@ static int dlm_assert_joined_handler(struct o2net_msg *msg, u32 len, void *data,
 		 * leftover join state. */
 		BUG_ON(dlm->joining_node != assert->node_idx);
 		set_bit(assert->node_idx, dlm->domain_map);
-		clear_bit(assert->node_idx, dlm->exit_domain_map);
 		__dlm_set_joining_node(dlm, DLM_LOCK_RES_OWNER_UNKNOWN);
 
-		printk(KERN_NOTICE "o2dlm: Node %u joins domain %s ",
+		printk(KERN_NOTICE "o2dlm: Node %u joins domain %s\n",
 		       assert->node_idx, dlm->name);
 		__dlm_print_nodes(dlm);
 
@@ -1696,10 +1642,8 @@ static int dlm_try_to_join_domain(struct dlm_ctxt *dlm)
 bail:
 	spin_lock(&dlm->spinlock);
 	__dlm_set_joining_node(dlm, DLM_LOCK_RES_OWNER_UNKNOWN);
-	if (!status) {
-		printk(KERN_NOTICE "o2dlm: Joining domain %s ", dlm->name);
+	if (!status)
 		__dlm_print_nodes(dlm);
-	}
 	spin_unlock(&dlm->spinlock);
 
 	if (ctxt) {
@@ -1845,13 +1789,6 @@ static int dlm_register_domain_handlers(struct dlm_ctxt *dlm)
 	status = o2net_register_handler(DLM_FINALIZE_RECO_MSG, dlm->key,
 					sizeof(struct dlm_finalize_reco),
 					dlm_finalize_reco_handler,
-					dlm, NULL, &dlm->dlm_domain_handlers);
-	if (status)
-		goto bail;
-
-	status = o2net_register_handler(DLM_BEGIN_EXIT_DOMAIN_MSG, dlm->key,
-					sizeof(struct dlm_exit_domain),
-					dlm_begin_exit_domain_handler,
 					dlm, NULL, &dlm->dlm_domain_handlers);
 	if (status)
 		goto bail;
@@ -2128,6 +2065,13 @@ struct dlm_ctxt * dlm_register_domain(const char *domain,
 		goto leave;
 	}
 
+	if (!o2hb_check_local_node_heartbeating()) {
+		mlog(ML_ERROR, "the local node has not been configured, or is "
+		     "not heartbeating\n");
+		ret = -EPROTO;
+		goto leave;
+	}
+
 	mlog(0, "register called for domain \"%s\"\n", domain);
 
 retry:
@@ -2288,10 +2232,13 @@ static DECLARE_RWSEM(dlm_callback_sem);
 void dlm_fire_domain_eviction_callbacks(struct dlm_ctxt *dlm,
 					int node_num)
 {
+	struct list_head *iter;
 	struct dlm_eviction_cb *cb;
 
 	down_read(&dlm_callback_sem);
-	list_for_each_entry(cb, &dlm->dlm_eviction_callbacks, ec_item) {
+	list_for_each(iter, &dlm->dlm_eviction_callbacks) {
+		cb = list_entry(iter, struct dlm_eviction_cb, ec_item);
+
 		cb->ec_func(node_num, cb->ec_data);
 	}
 	up_read(&dlm_callback_sem);

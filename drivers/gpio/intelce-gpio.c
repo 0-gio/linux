@@ -54,12 +54,12 @@ static struct platform_device sch_device_gpio = {
 };
 
 static uint16_t  legacy_iobase = 1048;
-static int sch_gpio_setup(struct pci_dev *pdev, int gpio_base)
+static int __devinit sch_gpio_setup(struct pci_dev *pdev, int gpio_base)
 {
     struct pci_dev *lpc;
-
+	
 	sch_device_gpio.dev.parent = get_device(&pdev->dev);
-
+	
     lpc = pci_get_bus_and_slot(0,PCI_DEVFN(31, 0));
     if (NULL == lpc) {
        printk(KERN_ERR "Can't detect the  LPC PCI device!!");
@@ -72,19 +72,35 @@ static int sch_gpio_setup(struct pci_dev *pdev, int gpio_base)
 	sch_gpio_resource[0].end = legacy_iobase + 64 - 1;
 	sch_gpio_resource[1].start = gpio_base;
 	sch_gpio_resource[1].end = gpio_base;
-
+	
 	return platform_device_register(&sch_device_gpio);
 }
 
 static int (*intelce_gpio_suspend)(void *io_mem, unsigned short io_port);
 static int (*intelce_gpio_resume)(void *io_mem, unsigned short io_port);
 
-static int intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *pci_id)
+static struct intelce_gpio_chip *gpio_chiplist;
+
+struct gpio_chip *intelce_get_gpio_chip(int *gpio) {
+    int bank;
+    
+    if(gpio_chiplist == NULL) {
+        return NULL;
+    }
+    bank         = *gpio / gpios_per_bank;
+    if(bank >= banks) {
+        return NULL;
+    }
+    *gpio = *gpio % gpios_per_bank;
+    return &gpio_chiplist[bank].chip;
+}
+
+static int __devinit intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *pci_id)
 {
 	struct intelce_gpio_chip *c, *p;
 	unsigned long paddr;
 	void *vaddr;
-	int i;
+	int i; 
 	unsigned int id;
 	int gpio_base = 0;
 	int mux_ctl_offset = CE4100_PUB_GPIO_MUX_CTL;
@@ -95,10 +111,10 @@ static int intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *
 	int (*gpio_direction_input)(struct gpio_chip *chip, unsigned offset);
 	int (*gpio_irq_setup)(struct intelce_gpio_chip *c, struct pci_dev *pdev);
 	int ret;
-
-
+	
+	
 	intelce_get_soc_info(&id, NULL);
-	switch(id) {
+	switch(id) { 
 		case CE4100_SOC_DEVICE_ID:
 			banks = CE4100_PUB_GPIO_BANKS;
 			gpios_per_bank = CE4100_PUB_GPIOS_PER_BANK;
@@ -177,7 +193,7 @@ static int intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *
 	if (!paddr)
 		goto release_reg;
 	vaddr = ioremap(paddr, pci_resource_len(pdev, INTELCE_GPIO_BAR));
-
+	 
 	for (i=0; i < banks; i++) {
 		p = c + i;
 		spin_lock_init(&p->lock);
@@ -187,10 +203,10 @@ static int intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *
 		p->high_base = vaddr + 0x80 + 0x10*i;
 		p->mux_ctl_base = vaddr + mux_ctl_offset;
 		if ((CE4200_SOC_DEVICE_ID == id) && ((CE4200_PUB_GPIO_BANKS-1)) == i) {
-
+			
 			p->chip.ngpio = gpios_per_bank - 18;
 		}
-		else {
+		else {			
 			p->chip.ngpio = gpios_per_bank;
 		}
 		p->chip.set_multi_function = gpio_set_multi_function;
@@ -214,6 +230,7 @@ static int intelce_gpio_probe(struct pci_dev *pdev, const struct pci_device_id *
 	}
 	sch_gpio_setup(pdev, gpio_base);
 	pci_set_drvdata(pdev, c);
+    gpio_chiplist = c;
 	return 0;
 
 unmap:
@@ -229,6 +246,7 @@ release_reg:
 disable_pci:
 	pci_disable_device(pdev);
 done:
+    gpio_chiplist = NULL;
 	kfree(c);
 	return ret;
 }
@@ -239,7 +257,7 @@ static void intelce_gpio_remove(struct pci_dev *pdev)
 	struct intelce_gpio_chip *p;
 	int i;
 
-	platform_device_del(&sch_device_gpio);
+	platform_device_del(&sch_device_gpio); 
 	put_device(&pdev->dev);
 	for (i=0; i < banks; i++) {
 		p = c + i;
@@ -255,11 +273,10 @@ static void intelce_gpio_remove(struct pci_dev *pdev)
 	pci_set_drvdata(pdev, NULL);
 }
 
-static DEFINE_PCI_DEVICE_TABLE(intelce_gpio_pci_ids)= {
+static struct pci_device_id intelce_gpio_pci_ids[] __devinitdata = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_INTELCE_GPIO_DEVICE_ID) },
 	{ 0, },
 };
-MODULE_DEVICE_TABLE(pci, intelce_gpio_pci_ids);
 
 #ifdef CONFIG_PM
 
@@ -268,7 +285,7 @@ int intelce_gpio_device_suspend(struct device *dev)
 	struct pci_dev *pdev = to_pci_dev(dev);
 	struct intelce_gpio_chip *c = pci_get_drvdata(pdev);
 	int ret = 0;
-
+	
     /*gpio suspend */
 	if (intelce_gpio_suspend) {
    		ret = intelce_gpio_suspend(c->reg_base, legacy_iobase);
@@ -313,7 +330,7 @@ static struct pci_driver intelce_gpio_driver = {
 	.id_table = intelce_gpio_pci_ids,
 	.probe = intelce_gpio_probe,
 	.remove = intelce_gpio_remove,
-#ifdef CONFIG_PM
+#ifdef CONFIG_PM	
 	.driver.pm = &intelce_gpio_pm_ops,
 #endif
 };

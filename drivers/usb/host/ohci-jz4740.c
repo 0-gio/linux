@@ -145,7 +145,7 @@ static const struct hc_driver ohci_jz4740_hc_driver = {
 };
 
 
-static int jz4740_ohci_probe(struct platform_device *pdev)
+static __devinit int jz4740_ohci_probe(struct platform_device *pdev)
 {
 	int ret;
 	struct usb_hcd *hcd;
@@ -221,6 +221,7 @@ static int jz4740_ohci_probe(struct platform_device *pdev)
 	return 0;
 
 err_disable:
+	platform_set_drvdata(pdev, NULL);
 	if (jz4740_ohci->vbus) {
 		regulator_disable(jz4740_ohci->vbus);
 		regulator_put(jz4740_ohci->vbus);
@@ -238,12 +239,14 @@ err_free:
 	return ret;
 }
 
-static int jz4740_ohci_remove(struct platform_device *pdev)
+static __devexit int jz4740_ohci_remove(struct platform_device *pdev)
 {
 	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 	struct jz4740_ohci_hcd *jz4740_ohci = hcd_to_jz4740_hcd(hcd);
 
 	usb_remove_hcd(hcd);
+
+	platform_set_drvdata(pdev, NULL);
 
 	if (jz4740_ohci->vbus) {
 		regulator_disable(jz4740_ohci->vbus);
@@ -263,7 +266,7 @@ static int jz4740_ohci_remove(struct platform_device *pdev)
 
 static struct platform_driver ohci_hcd_jz4740_driver = {
 	.probe = jz4740_ohci_probe,
-	.remove = jz4740_ohci_remove,
+	.remove = __devexit_p(jz4740_ohci_remove),
 	.driver = {
 		.name = "jz4740-ohci",
 		.owner = THIS_MODULE,

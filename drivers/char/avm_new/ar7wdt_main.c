@@ -1,6 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
+/*
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ */
 
+#if defined(CONFIG_AVM_WATCHDOG)
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -41,17 +57,16 @@
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) && defined(CONFIG_MIPS)
 #include <linux/avm_kernel_config.h>
-#endif /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) ||       \
-	defined(CONFIG_AVM_EVENTNODE_PUMA7) && defined(CONFIG_ARCH_AVALANCHE)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7) && defined(CONFIG_ARCH_AVALANCHE)
 #define REMOTE_WATCHDOG_HOST
-#endif /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) ---*/
+#endif/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) ---*/
 
 #if defined(AVM_WATCHDOG_DEBUG)
-#define DBG(args...) pr_info(args)
+#define DBG(args...)  pr_info(args)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG(args...) no_printk(args)
+#define DBG(args...)	no_printk(args)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 #include "avm_sammel.h"
@@ -59,7 +74,7 @@
 #include "avm_profile.h"
 
 /*--- #define DBG_TRIGGER(args...)     pr_info(args) ---*/
-#define DBG_TRIGGER(args...) no_printk(args)
+#define DBG_TRIGGER(args...)	    no_printk(args)
 
 unsigned int watchdog_in_progress;
 EXPORT_SYMBOL(watchdog_in_progress);
@@ -79,7 +94,7 @@ extern int ar7wdt_no_reboot;
 /*--- #define WATCHDOG_LIST_TASK_STATISTIC ---*/
 #if defined(WATCHDOG_LIST_TASK_STATISTIC)
 static void show_task_statistic(void);
-#endif /*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
+#endif/*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
 static unsigned long get_act_pagefaults(void);
 
 /**
@@ -113,8 +128,8 @@ static int _AVM_WATCHDOG_atoi(char *p)
 
 /**
  */
-#define AVM_WATCHDOG_DEL_TIMER 0x01
-#define AVM_WATCHDOG_SET_TIMER 0x02
+#define AVM_WATCHDOG_DEL_TIMER    0x01
+#define AVM_WATCHDOG_SET_TIMER    0x02
 static void _AVM_WATCHDOG_ctrl_timer(int flags, int i)
 {
 	unsigned long lockflags;
@@ -124,21 +139,18 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i)
 	DBG("%s(flags=0x%x, handle=%d)\n", __func__, flags, i + 1);
 
 	if (i == -1) {
-		timer = &ar7wdt_timer;
+		timer        = &ar7wdt_timer;
 		default_time = WDT_DEFAULT_TIME;
-		if (jiffies - ar7wdt_data.last_hw_wd_trigger >
-		    (default_time + default_time / 2) * HZ) {
+		if (jiffies - ar7wdt_data.last_hw_wd_trigger > (default_time + default_time / 2) * HZ) {
 			int this_cpu = get_cpu();
 
 			pr_err("[%x][%s]Warning! last hw-trigger before %lu s (WDT_DEFAULT_TIME %lu s)\n",
-			       this_cpu, __func__,
-			       (jiffies - ar7wdt_data.last_hw_wd_trigger) / HZ,
-			       default_time);
+				this_cpu, __func__, (jiffies - ar7wdt_data.last_hw_wd_trigger) / HZ, default_time);
 			put_cpu();
 		}
 		ar7wdt_data.last_hw_wd_trigger = jiffies;
 	} else {
-		timer = &(ar7wdt_data.appl[i].Timer);
+		timer        = &(ar7wdt_data.appl[i].Timer);
 		default_time = ar7wdt_data.appl[i].default_time;
 	}
 	spin_lock_irqsave(&ar7_wdt_timer_lock, lockflags);
@@ -163,57 +175,49 @@ static int remote_cpu_handle;
 
 /**
  */
-static void avm_event_wdt_remote_sink(void *private __attribute__((unused)),
-				      unsigned char *buf, unsigned int len)
+static void avm_event_wdt_remote_sink(void *private __attribute__((unused)), unsigned char *buf, unsigned int len)
 {
 	struct _avm_event_remotewatchdog event;
 
 	if (len < sizeof(struct _avm_event_remotewatchdog)) {
-		pr_err("%s: incompatible event len=%u sizeof=%u\n", __func__,
-		       len, sizeof(struct _avm_event_remotewatchdog));
+		pr_err("%s: incompatible event len=%u sizeof=%u\n", __func__, len,
+							sizeof(struct _avm_event_remotewatchdog));
 		return;
 	}
 	memcpy(&event, buf, min(len, sizeof(event)));
 	if (event.event_header.id != avm_event_id_remotewatchdog) {
-		pr_err("%s: incompatible event (id=%u)\n", __func__,
-		       event.event_header.id);
+		pr_err("%s: incompatible event (id=%u)\n", __func__, event.event_header.id);
 		return;
 	}
 	/*--- pr_err("%s: cmd %d name %s param %d\n", __func__, event.cmd, event.name, event.param);  ---*/
 	switch (event.cmd) {
 	case wdt_register:
-		remote_cpu_handle = AVM_WATCHDOG_register(0, event.name,
-							  strlen(event.name));
+		remote_cpu_handle = AVM_WATCHDOG_register(0, event.name, strlen(event.name));
 		if ((remote_cpu_handle >= 0) && event.param) {
 			char param[32];
 
 			snprintf(param, sizeof(param), "%d", event.param);
-			AVM_WATCHDOG_set_timeout(remote_cpu_handle, param,
-						 strlen(param));
+			AVM_WATCHDOG_set_timeout(remote_cpu_handle, param, strlen(param));
 		}
 		break;
 	case wdt_release:
-		AVM_WATCHDOG_release(remote_cpu_handle, event.name,
-				     strlen(event.name));
+		AVM_WATCHDOG_release(remote_cpu_handle, event.name, strlen(event.name));
 		break;
 	case wdt_trigger:
-		AVM_WATCHDOG_trigger(remote_cpu_handle, event.name,
-				     strlen(event.name));
+		AVM_WATCHDOG_trigger(remote_cpu_handle, event.name, strlen(event.name));
 		break;
 	default:
-		pr_err("%s: incompatible remote_cmd(%u)\n", __func__,
-		       event.cmd);
+		pr_err("%s: incompatible remote_cmd(%u)\n", __func__, event.cmd);
 		break;
 	}
 }
 
 /**
  */
-#define is_handle_from_remote_cpu(idx)                                         \
-	(((idx + 1) == remote_cpu_handle) ? 1 : 0)
+#define is_handle_from_remote_cpu(idx) (((idx+1) == remote_cpu_handle) ? 1 : 0)
 #else
 #define is_handle_from_remote_cpu(idx) 0
-#endif /*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
+#endif/*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
 static void lproc_wdt(struct seq_file *seq, void *priv);
 
 /**
@@ -227,25 +231,26 @@ void AVM_WATCHDOG_init(void)
 	init_timer(&ar7wdt_timer);
 	init_timer(&PanicTimer);
 
+
 	if (ar7wdt_no_reboot == 0) {
 		ar7wdt_timer.function = AVM_WATCHDOG_timer_handler;
-		ar7wdt_timer.data = -1;
+		ar7wdt_timer.data     = -1;
 		_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, -1);
 	}
 #if defined(REMOTE_WATCHDOG_HOST)
 	{
 		struct _avm_event_id_mask id_mask;
 
-		wdt_remote_event_sink_handle = avm_event_sink_register(
-			"avm_event_remotewatchdog_sink",
-			avm_event_build_id_mask(&id_mask, 1,
-						avm_event_id_remotewatchdog),
-			avm_event_wdt_remote_sink, NULL);
+		wdt_remote_event_sink_handle = avm_event_sink_register("avm_event_remotewatchdog_sink",
+							avm_event_build_id_mask(&id_mask, 1, avm_event_id_remotewatchdog),
+							avm_event_wdt_remote_sink,
+							NULL
+							);
 		if (wdt_remote_event_sink_handle == NULL) {
 			pr_err("%s not registered\n", __func__);
 		}
 	}
-#endif /*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
+#endif/*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
 	add_simple_proc_file("avm/wdt", NULL, lproc_wdt, NULL);
 	if (ar7wdt_no_reboot == 0) {
 		ar7wdt_hw_init();
@@ -291,8 +296,7 @@ int AVM_WATCHDOG_strip_name(char **name, int len)
 	(*name)[len] = '\0';
 	len = strlen(*name);
 	DBG("-->('%s', len=%u)", *name, len);
-	while (len && (**name == ' ' || **name == '\t' || **name == '\n' ||
-		       **name == '\r'))
+	while (len && (**name == ' ' || **name == '\t' || **name == '\n' || **name == '\r'))
 		(*name)++, len--;
 	DBG("-->('%s', len=%u):\n", *name, len);
 	return len;
@@ -300,8 +304,7 @@ int AVM_WATCHDOG_strip_name(char **name, int len)
 
 /**
  */
-static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle
-						 __attribute__((unused)))
+static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle __attribute__((unused)))
 {
 	if (ar7wdt_no_reboot == 0) {
 		panic("ar7wdt_hw_reboot: init sequence hangs !\n");
@@ -310,8 +313,7 @@ static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle
 
 /**
  */
-int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name,
-			    int len __attribute__((unused)))
+int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int len __attribute__((unused)))
 {
 	/*--- ignore handle ---*/
 	unsigned int Sekunden = _AVM_WATCHDOG_atoi(name);
@@ -326,33 +328,29 @@ int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name,
 		}
 	}
 	init_waitqueue_head(&(ar7wdt_data.appl[MAX_WDT_APPLS].wait_queue));
-	ar7wdt_data.appl[MAX_WDT_APPLS].fasync = NULL;
-	ar7wdt_data.appl[MAX_WDT_APPLS].default_time = Sekunden;
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.function =
-		AVM_WATCHDOG_timer_init_ctrl_handler;
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.data =
-		MAX_WDT_APPLS + 1; /*--- handle ---*/
+	ar7wdt_data.appl[MAX_WDT_APPLS].fasync         = NULL;
+	ar7wdt_data.appl[MAX_WDT_APPLS].default_time   = Sekunden;
+	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.function = AVM_WATCHDOG_timer_init_ctrl_handler;
+	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.data     = MAX_WDT_APPLS + 1; /*--- handle ---*/
 
 	init_timer(&(ar7wdt_data.appl[MAX_WDT_APPLS].Timer));
 
 	strcpy(ar7wdt_data.appl[MAX_WDT_APPLS].Name, "init-ctrl");
 
-	pr_crit("AVM_WATCHDOG: System Init Ueberwachung %u Sekunden\n",
-		Sekunden);
+	pr_crit("AVM_WATCHDOG: System Init Ueberwachung %u Sekunden\n", Sekunden);
 	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, MAX_WDT_APPLS);
 	return MAX_WDT_APPLS + 1;
 }
 
 /**
  */
-int AVM_WATCHDOG_init_done(int handle, char *name __attribute__((unused)),
-			   int len __attribute__((unused)))
+int AVM_WATCHDOG_init_done(int handle, char *name __attribute__((unused)), int len __attribute__((unused)))
 {
 	pr_crit("AVM_WATCHDOG: System Init Ueberwachung abgeschlossen (%lu ms noch verfuegbar)\n",
-		10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
+			10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	boot_profiling_stop();
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, MAX_WDT_APPLS);
 	return handle;
 }
@@ -371,22 +369,19 @@ void AVM_WATCHDOG_ungraceful_release(int handle)
 	if (ar7wdt_data.mask & (1 << idx)) {
 		if (ar7wdt_data.appl[idx].is_announce == 0) {
 			ar7wdt_data.appl[idx].crashflag = 1;
-			pr_emerg("%s: handle %u (%s) still registered!\n",
-				 __func__, handle, ar7wdt_data.appl[idx].Name);
+			pr_emerg("%s: handle %u (%s) still registered!\n", __func__, handle,
+						  ar7wdt_data.appl[idx].Name);
 		} else {
 			pr_info("[watchdog] %s announced (timeout=%d s)\n",
-				ar7wdt_data.appl[idx].Name,
-				ar7wdt_data.appl[idx].default_time);
+				ar7wdt_data.appl[idx].Name, ar7wdt_data.appl[idx].default_time);
 		}
 	}
 }
 
 /**
  */
-static int _AVM_WATCHDOG_register_or_announce(int handle
-					      __attribute__((unused)),
-					      char *name, int len,
-					      unsigned int announce)
+static int _AVM_WATCHDOG_register_or_announce(int handle __attribute__((unused)), char *name, int len,
+						unsigned int announce)
 {
 	unsigned long flags;
 	int i;
@@ -406,10 +401,9 @@ static int _AVM_WATCHDOG_register_or_announce(int handle
 				continue;
 			}
 			ar7wdt_data.appl[i].crashflag = 0;
-			ar7wdt_data.appl[i].pid = task_pid_nr(current);
+			ar7wdt_data.appl[i].pid	      = task_pid_nr(current);
 			spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-			DBG("%s(%s): already registered (accept) handle=%u\n",
-			    __func__, name, i + 1);
+			DBG("%s(%s): already registered (accept) handle=%u\n", __func__, name, i + 1);
 			return i + 1;
 		}
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
@@ -435,7 +429,6 @@ static int _AVM_WATCHDOG_register_or_announce(int handle
 		ar7wdt_data.appl[i].crashflag   = 0;
 		ar7wdt_data.appl[i].pid		= task_pid_nr(current);
 		ar7wdt_data.appl[i].is_announce = announce;
-		ar7wdt_data.appl[i].crashlog_read_forbidden = 0;
 
 		ar7wdt_data.appl[i].wait_condition = 0;
 		init_waitqueue_head(&(ar7wdt_data.appl[i].wait_queue));
@@ -448,17 +441,15 @@ static int _AVM_WATCHDOG_register_or_announce(int handle
 
 		_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, i);
 
-		DBG("%s(%s): handle=%u mask=0x%08x %s pid=%u\n", __func__, name,
-		    i + 1, ar7wdt_data.mask,
-		    announce ? "announced" : "register", task_pid_nr(current));
+		DBG("%s(%s): handle=%u mask=0x%08x %s pid=%u\n", __func__, name, i + 1, ar7wdt_data.mask,
+					announce ? "announced" : "register", task_pid_nr(current));
 
 		return i + 1;
 	}
 	DBG("%s(%s): not registered, too many appls\n", __func__, name);
 	return -EUSERS; /*--- to many users ---*/
 }
-int AVM_WATCHDOG_register(int handle __attribute__((unused)), char *name,
-			  int len)
+int AVM_WATCHDOG_register(int handle __attribute__((unused)), char *name, int len)
 {
 	return _AVM_WATCHDOG_register_or_announce(handle, name, len, 0);
 }
@@ -481,8 +472,7 @@ struct fasync_struct **AVM_WATCHDOG_get_fasync_ptr(int handle)
 		return NULL; /*--- io error ---*/
 	}
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return NULL; /*--- io error ---*/
 	}
 	return &(ar7wdt_data.appl[idx].fasync);
@@ -499,8 +489,7 @@ wait_queue_head_t *AVM_WATCHDOG_get_wait_queue(int handle)
 		return NULL; /*--- io error ---*/
 	}
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return NULL; /*--- io error ---*/
 	}
 	return &(ar7wdt_data.appl[idx].wait_queue);
@@ -519,12 +508,10 @@ int AVM_WATCHDOG_wait_event_interruptible(int handle)
 		return ret; /*--- io error ---*/
 	}
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
-		pr_err("%s(hdl=%u): invalid handle (not set in mask)\n",
-		       __func__, handle);
+		pr_err("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return ret; /*--- io error ---*/
 	}
-	ret = wait_event_interruptible(ar7wdt_data.appl[idx].wait_queue,
-				       ar7wdt_data.appl[idx].wait_condition);
+	ret = wait_event_interruptible(ar7wdt_data.appl[idx].wait_queue, ar7wdt_data.appl[idx].wait_condition);
 	ar7wdt_data.appl[idx].wait_condition = 0;
 	DBG("%s(hdl=%u) done\n", __func__, handle);
 	return ret;
@@ -541,8 +528,7 @@ int AVM_WATCHDOG_poll(int handle)
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	return (ar7wdt_data.requested & (1 << idx)) ? 1 : 0;
@@ -566,11 +552,10 @@ int AVM_WATCHDOG_release(int handle, char *name, int len)
 	if (len) {
 		if (strcmp(name, ar7wdt_data.appl[idx].Name)) {
 			pr_info("%s(hdl=%u): name='%s', len=%u (name and handle do not correspond)\n",
-				__func__, idx + 1, name, len);
+					__func__, idx + 1, name, len);
 			handle = AVM_WATCHDOG_find_handle(name, len);
 			if (handle == 0) {
-				DBG("%s(hdl=%u): invalid name\n", __func__,
-				    handle);
+				DBG("%s(hdl=%u): invalid name\n", __func__, handle);
 				return -EINVAL; /*--- inval argument ---*/
 			}
 			idx = handle - 1;
@@ -579,8 +564,7 @@ int AVM_WATCHDOG_release(int handle, char *name, int len)
 	spin_lock_irqsave(&ar7_wdt_lock, flags);
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	ar7wdt_data.mask      &= ~(1 << idx);
@@ -592,16 +576,14 @@ int AVM_WATCHDOG_release(int handle, char *name, int len)
 	/*--- timer stoppen ---*/
 	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, idx);
 
-	pr_err("%s(hdl=%u %s): success\n", __func__, handle,
-	       ar7wdt_data.appl[idx].Name);
+	pr_err("%s(hdl=%u %s): success\n", __func__, handle, ar7wdt_data.appl[idx].Name);
 	return 0;
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_release);
 
 /**
  */
-int AVM_WATCHDOG_set_timeout(int handle, char *time,
-			     int len __attribute__((unused)))
+int AVM_WATCHDOG_set_timeout(int handle, char *time, int len __attribute__((unused)))
 {
 	int idx = handle - 1;
 	unsigned long flags;
@@ -619,10 +601,9 @@ int AVM_WATCHDOG_set_timeout(int handle, char *time,
 	ar7wdt_data.appl[idx].default_time = _AVM_WATCHDOG_atoi(time) / 2;
 	spin_unlock_irqrestore(&ar7_wdt_lock, flags);
 
-	_AVM_WATCHDOG_ctrl_timer(
-		AVM_WATCHDOG_SET_TIMER | AVM_WATCHDOG_DEL_TIMER, idx);
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER | AVM_WATCHDOG_DEL_TIMER, idx);
 	DBG("%s(hdl=%u): success (new timeout=%u)\n", __func__, handle,
-	    ar7wdt_data.appl[idx].default_time);
+			ar7wdt_data.appl[idx].default_time);
 	return handle;
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_set_timeout);
@@ -638,14 +619,13 @@ static unsigned long get_act_pagefaults(void)
 
 	__all_vm_events((unsigned long *)&new);
 	page_faults = new.event[PGFAULT];
-#endif /*--- #ifdef CONFIG_VM_EVENT_COUNTERS ---*/
+#endif/*--- #ifdef CONFIG_VM_EVENT_COUNTERS ---*/
 	return page_faults;
 }
 
 /**
  */
-int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)),
-			 int len __attribute__((unused)))
+int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len __attribute__((unused)))
 {
 	int idx = handle - 1;
 	unsigned long flags;
@@ -660,42 +640,35 @@ int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)),
 	spin_lock_irqsave(&ar7_wdt_lock, flags);
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	ar7wdt_data.triggered |=  (1 << idx);
 	ar7wdt_data.states    &= ~(1 << idx);
-	ar7wdt_data.appl[idx].crashlog_read_forbidden = 0;
 	spin_unlock_irqrestore(&ar7_wdt_lock, flags);
 
 	if (likely(ar7wdt_data.appl[idx].avg_trigger)) {
-		ar7wdt_data.appl[idx].avg_trigger +=
-			((signed long)((jiffies -
-					ar7wdt_data.appl[idx].req_jiffies) -
-				       ar7wdt_data.appl[idx].avg_trigger)) >>
-			3;
+		ar7wdt_data.appl[idx].avg_trigger += ((signed long)((jiffies - ar7wdt_data.appl[idx].req_jiffies) -
+								ar7wdt_data.appl[idx].avg_trigger)) >> 3;
 	} else {
-		ar7wdt_data.appl[idx].avg_trigger =
-			(jiffies - ar7wdt_data.appl[idx].req_jiffies);
+		ar7wdt_data.appl[idx].avg_trigger = (jiffies - ar7wdt_data.appl[idx].req_jiffies);
 	}
 	ar7wdt_data.appl[idx].req_jiffies = jiffies;
-	ar7wdt_data.appl[idx].pagefaults = get_act_pagefaults();
+	ar7wdt_data.appl[idx].pagefaults  = get_act_pagefaults();
 	/*--- timer neu aufsetzen ---*/
-	_AVM_WATCHDOG_ctrl_timer(
-		AVM_WATCHDOG_DEL_TIMER | AVM_WATCHDOG_SET_TIMER, idx);
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER | AVM_WATCHDOG_SET_TIMER, idx);
 
 #if defined(WATCHDOG_LIST_TASK_STATISTIC)
 	show_task_statistic();
-#endif /*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
-	DBG_TRIGGER("%s(hdl=%u): %s avg_trigger = %lu success\n", __func__,
-		    handle, ar7wdt_data.appl[idx].Name,
-		    ar7wdt_data.appl[idx].avg_trigger);
+#endif/*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
+	DBG_TRIGGER("%s(hdl=%u): %s avg_trigger = %lu success\n", __func__, handle,
+								ar7wdt_data.appl[idx].Name,
+								ar7wdt_data.appl[idx].avg_trigger);
 
 	if (task_pid_nr(current) != ar7wdt_data.appl[idx].pid) {
-		DBG("%s: warning %s: trigger-pid(%d) not same than register-pid(%d)\n",
-		    __func__, ar7wdt_data.appl[idx].Name, task_pid_nr(current),
-		    ar7wdt_data.appl[idx].pid);
+		DBG("%s: warning %s: trigger-pid(%d) not same than register-pid(%d)\n", __func__,
+			ar7wdt_data.appl[idx].Name,
+			task_pid_nr(current), ar7wdt_data.appl[idx].pid);
 		ar7wdt_data.appl[idx].pid = task_pid_nr(current);
 	}
 	return handle;
@@ -704,9 +677,8 @@ EXPORT_SYMBOL(AVM_WATCHDOG_trigger);
 
 /**
  */
-int AVM_WATCHDOG_disable(int handle __attribute__((unused)),
-			 char *time __attribute__((unused)),
-			 int len __attribute__((unused)))
+int AVM_WATCHDOG_disable(int handle __attribute__((unused)), char *time __attribute__((unused)),
+						 int len __attribute__((unused)))
 {
 	unsigned long flags;
 	int i;
@@ -722,8 +694,7 @@ int AVM_WATCHDOG_disable(int handle __attribute__((unused)),
 			ar7wdt_data.triggered &= ~(1 << i);
 			spin_unlock_irqrestore(&ar7_wdt_lock, flags);
 			_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, i);
-			pr_info("  hdl=%u, %s, disabled.\n", i + 1,
-				ar7wdt_data.appl[i].Name);
+			pr_info("  hdl=%u, %s, disabled.\n", i + 1, ar7wdt_data.appl[i].Name);
 		} else {
 			spin_unlock_irqrestore(&ar7_wdt_lock, flags);
 		}
@@ -750,8 +721,7 @@ int AVM_WATCHDOG_read(int handle, char *Buffer, int max_len)
 	spin_lock_irqsave(&ar7_wdt_lock, flags);
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	if ((ar7wdt_data.requested & (1 << idx)) == 0) {
@@ -785,11 +755,9 @@ static char *human_timediff(char *buf, long timediff, int mode)
 			strcpy(buf, "never");
 		}
 	} else if (mode == 1) {
-		sprintf(buf, "%10lu.%03lu ms", timediff / 1000,
-			(timediff % 1000));
+		sprintf(buf, "%10lu.%03lu ms", timediff / 1000, (timediff % 1000));
 	} else {
-		sprintf(buf, "%10lu.%03lu us", timediff / 1000,
-			(timediff % 1000));
+		sprintf(buf, "%10lu.%03lu us", timediff / 1000, (timediff % 1000));
 	}
 	return buf;
 }
@@ -820,56 +788,20 @@ static int cmp_wdt_name(const char *name)
 }
 
 /**
- * \note call put_task_struct() to free reference
- *
  */
-static struct task_struct *get_taskstruct_by_pid(pid_t pid)
-{
-	struct task_struct *tsk = NULL;
-	struct pid *ppid;
-
-	ppid = find_get_pid(pid);
-	if (ppid) {
-		tsk = get_pid_task(ppid, PIDTYPE_PID);
-		put_pid(ppid);
-	}
-	return tsk;
-}
-
-/**
- * \retval handle (0 - nicht gefunden)
- */
-static int cmp_wdt_task(struct task_struct *task)
+static int cmp_wdt_pid(pid_t pid)
 {
 	int i;
-	struct task_struct *wd_task;
 
 	for (i = 0; i < MAX_WDT_APPLS; i++) {
 		if ((ar7wdt_data.mask & (1 << i))) {
-			wd_task =
-				get_taskstruct_by_pid(ar7wdt_data.appl[i].pid);
-			if (wd_task) {
-				int same_process =
-					same_thread_group(wd_task, task);
-
-				put_task_struct(wd_task);
-				if (same_process) {
-					DBG("%s: %u: %s(%d)[wd-name=%s] in (%s(%d)\n",
-					    __func__, __LINE__, wd_task->comm,
-					    task_pid_nr(wd_task),
-					    ar7wdt_data.appl[i].Name,
-					    task->comm, task_pid_nr(task));
-					return i + 1;
-				}
+			if (pid == ar7wdt_data.appl[i].pid) {
+				return i + 1;
 			}
 		}
 	}
 	return 0;
 }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0)
-#define PGREFILL PGREFILL_NORMAL
-#endif
 
 /**
  */
@@ -894,15 +826,16 @@ void show_page_statistic(int now __attribute__((unused)))
 		if (tdiff == 0)
 			tdiff = 1;
 		pr_err("PGIN %lu(%lu) PGOUT %lu(%lu) PGFAULT %lu(%lu) SWPIN %lu(%lu) SWPOUT %lu(%lu) PGREFILL %lu(%lu)\n",
-		       new.event[PGPGIN], old.event[PGPGIN] / tdiff,
-		       new.event[PGPGOUT], old.event[PGPGOUT] / tdiff,
-		       new.event[PGFAULT], old.event[PGFAULT] / tdiff,
-		       new.event[PSWPIN], old.event[PSWPIN] / tdiff,
-		       new.event[PSWPOUT], old.event[PSWPOUT] / tdiff,
-		       new.event[PGREFILL], old.event[PGREFILL] / tdiff);
-		memcpy(&old, &new, sizeof(old));
-	}
-#endif /*--- #ifdef CONFIG_VM_EVENT_COUNTERS ---*/
+				new.event[PGPGIN],  old.event[PGPGIN] / tdiff,
+				new.event[PGPGOUT], old.event[PGPGOUT] / tdiff,
+				new.event[PGFAULT], old.event[PGFAULT] / tdiff,
+				new.event[PSWPIN],  old.event[PSWPIN] / tdiff,
+				new.event[PSWPOUT], old.event[PSWPOUT] / tdiff,
+				new.event[PGREFILL_NORMAL], old.event[PGREFILL_NORMAL] / tdiff
+			);
+			memcpy(&old, &new, sizeof(old));
+		}
+#endif/*--- #ifdef CONFIG_VM_EVENT_COUNTERS ---*/
 }
 
 #if defined(WATCHDOG_LIST_TASK_STATISTIC)
@@ -912,7 +845,7 @@ static struct _hist_task_times {
 	unsigned long stime_last;
 	unsigned long utime_last;
 	pid_t pid;
-	char name[13];
+	char         name[13];
 	unsigned int mark;
 } hist_task_times[120];
 
@@ -944,11 +877,11 @@ struct _hist_task_times *get_histtask_by_pid(unsigned int pid, char *name)
 			hist_task_times[i].utime_last = 0;
 			hist_task_times[i].stime_last = 0;
 			hist_task_times[i].mark = 2;
-			hist_task_times[i].pid = pid;
-			strncpy(hist_task_times[i].name, name,
-				sizeof(hist_task_times[i].name));
+			hist_task_times[i].pid  = pid;
+			strncpy(hist_task_times[i].name, name, sizeof(hist_task_times[i].name));
 			return &hist_task_times[i];
 		}
+
 	}
 	pr_info("%s: resource-error pid %d\n", __func__, pid);
 	return NULL;
@@ -964,7 +897,7 @@ static void show_task_statistic(void)
 	unsigned long flags;
 	unsigned long utime_sum = 0, stime_sum = 0;
 	unsigned int i;
-	unsigned long tdiff = (jiffies - lastjiffies);
+	unsigned long tdiff =  (jiffies - lastjiffies);
 
 	if (tdiff < 20 * HZ) {
 		return;
@@ -974,8 +907,7 @@ static void show_task_statistic(void)
 	read_lock_irqsave(&tasklist_lock, flags);
 
 	do_each_thread(g, p) {
-		struct _hist_task_times *pht =
-			get_histtask_by_pid(task_pid_nr(p), p->comm);
+		struct _hist_task_times *pht = get_histtask_by_pid(task_pid_nr(p), p->comm);
 
 		if (pht) {
 			pht->stime_act = task_stime(p);
@@ -988,11 +920,10 @@ static void show_task_statistic(void)
 
 	read_unlock_irqrestore(&tasklist_lock, flags);
 
-	pr_emerg(
-		"[%lu]%s: sum utime=%lu stime=%lu %lu (%lu %% from system - measure time %lu s)\n",
-		jiffies, __func__, utime_sum, stime_sum,
-		(utime_sum + stime_sum),
-		((utime_sum + stime_sum) * 100) / tdiff, tdiff / HZ);
+	pr_emerg("[%lu]%s: sum utime=%lu stime=%lu %lu (%lu %% from system - measure time %lu s)\n",
+			jiffies, __func__,
+			utime_sum, stime_sum, (utime_sum + stime_sum),
+			((utime_sum + stime_sum) * 100) / tdiff, tdiff / HZ);
 
 	utime_sum |= 1;
 	stime_sum |= 1;
@@ -1001,17 +932,12 @@ static void show_task_statistic(void)
 		struct _hist_task_times *pht = &hist_task_times[i];
 
 		if (pht->mark == 2) {
-			if (((pht->stime_act - pht->stime_last) * 100 >
-			     (unsigned long)stime_sum) ||
-			    ((pht->utime_act - pht->utime_last) * 100 >
-			     (unsigned long)utime_sum)) {
-				pr_emerg(
-					"name: %-13s pid %4d s/u %3lu %%%% %3lu %%%%)\n",
+			if (((pht->stime_act - pht->stime_last) * 100 > (unsigned long)stime_sum) ||
+			   ((pht->utime_act - pht->utime_last) * 100 > (unsigned long)utime_sum)) {
+				pr_emerg("name: %-13s pid %4d s/u %3lu %%%% %3lu %%%%)\n",
 					pht->name, task_pid_nr(pht),
-					((pht->stime_act - pht->stime_last) *
-					 1000) / (unsigned long)stime_sum,
-					((pht->utime_act - pht->utime_last) *
-					 1000) / (unsigned long)utime_sum);
+					((pht->stime_act - pht->stime_last) * 1000) / (unsigned long)stime_sum,
+					((pht->utime_act - pht->utime_last) * 1000) / (unsigned long)utime_sum);
 			}
 			pht->stime_last = pht->stime_act;
 			pht->utime_last = pht->utime_act;
@@ -1020,13 +946,11 @@ static void show_task_statistic(void)
 			pht->mark--;
 	}
 }
-#endif /*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
+#endif/*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
 
 volatile struct task_struct *hungingtask;
 #if defined(CONFIG_MIPS) & 0
-#define IS_MIPS16_EXTEND_OR_JAL(a)                                             \
-	((((a) >> (27 - 16)) == 30) |                                          \
-	 (((a) >> (27 - 16)) == 3)) /*--- Opcode EXTEND oder JAL ---*/
+#define IS_MIPS16_EXTEND_OR_JAL(a) ((((a) >> (27 - 16)) == 30) | (((a) >> (27 - 16)) == 3))  /*--- Opcode EXTEND oder JAL ---*/
 #if 0
 /**
  */
@@ -1069,7 +993,7 @@ static void __sched_show_user_task(struct task_struct *task)
 	}
 #if defined(CONFIG_MIPS)
 	preg = ((struct pt_regs *)__KSTK_TOS(task));
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
 
 #ifdef CONFIG_AVM_SIMPLE_PROFILING
 	if (__get_userinfo(txtbuf[0], sizeof(txtbuf[0]), mm, KSTK_EIP(task))) {
@@ -1079,43 +1003,42 @@ static void __sched_show_user_task(struct task_struct *task)
 	if (__get_userinfo(txtbuf[1], sizeof(txtbuf[1]), mm, preg->regs[31])) {
 		txtbuf[1][0] = 0;
 	}
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
 #else /*--- #ifdef CONFIG_AVM_SIMPLE_PROFILING ---*/
 	txtbuf[0][0] = txtbuf[1][0] = '\0';
 #endif /*--- CONFIG_AVM_SIMPLE_PROFILING ---*/
 
 	pr_cont("\n"
 #if defined(CONFIG_MIPS)
-		"\tat: %08lx v0: %08lx v1: %08lx\n"
-		"\ta0: %08lx a1: %08lx a2: %08lx a3: %08lx\n"
-		"\tt0: %08lx t1: %08lx t2: %08lx t3: %08lx\n"
-		"\tt4: %08lx t5: %08lx t6: %08lx t7: %08lx\n"
-		"\ts0: %08lx s1: %08lx s2: %08lx s3: %08lx\n"
-		"\ts4: %08lx s5: %08lx s6: %08lx s7: %08lx\n"
-		"\tt8: %08lx t9: %08lx\n"
-		"\tgp: %08lx fp: %08lx\n"
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
-		"\tsp:  %p (start_stack %p)\n"
-		"\tepc: %p %s\n"
+				   "\tat: %08lx v0: %08lx v1: %08lx\n"
+				   "\ta0: %08lx a1: %08lx a2: %08lx a3: %08lx\n"
+				   "\tt0: %08lx t1: %08lx t2: %08lx t3: %08lx\n"
+				   "\tt4: %08lx t5: %08lx t6: %08lx t7: %08lx\n"
+				   "\ts0: %08lx s1: %08lx s2: %08lx s3: %08lx\n"
+				   "\ts4: %08lx s5: %08lx s6: %08lx s7: %08lx\n"
+				   "\tt8: %08lx t9: %08lx\n"
+				   "\tgp: %08lx fp: %08lx\n"
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
+				  "\tsp:  %p (start_stack %p)\n"
+				  "\tepc: %p %s\n"
 #if defined(CONFIG_MIPS)
-		"\tra:  %p %s\n",
-		preg->regs[1], preg->regs[2], preg->regs[3], preg->regs[4],
-		preg->regs[5], preg->regs[6], preg->regs[7], preg->regs[8],
-		preg->regs[9], preg->regs[10], preg->regs[11], preg->regs[12],
-		preg->regs[13], preg->regs[14], preg->regs[15], preg->regs[16],
-		preg->regs[17], preg->regs[18], preg->regs[19], preg->regs[20],
-		preg->regs[21], preg->regs[22], preg->regs[23], preg->regs[24],
-		preg->regs[25], preg->regs[28], preg->regs[30]
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
-		,
-		(void *)KSTK_ESP(task), (void *)mm->start_stack,
-		(void *)KSTK_EIP(task), txtbuf[0]
+				  "\tra:  %p %s\n",
+				  preg->regs[1],  preg->regs[2],  preg->regs[3],
+				  preg->regs[4],  preg->regs[5],  preg->regs[6],  preg->regs[7],
+				  preg->regs[8],  preg->regs[9],  preg->regs[10], preg->regs[11],
+				  preg->regs[12], preg->regs[13], preg->regs[14], preg->regs[15],
+				  preg->regs[16], preg->regs[17], preg->regs[18], preg->regs[19],
+				  preg->regs[20], preg->regs[21], preg->regs[22], preg->regs[23],
+				  preg->regs[24], preg->regs[25],
+				  preg->regs[28], preg->regs[30]
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
+				 , (void *)KSTK_ESP(task), (void *)mm->start_stack,
+				  (void *)KSTK_EIP(task), txtbuf[0]
 #if defined(CONFIG_MIPS)
-		,
-		(void *)preg->regs[31], txtbuf[1]
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
-	);
-	/*--- print_stack(mm, KSTK_ESP(task)); ---*/
+				  , (void *)preg->regs[31], txtbuf[1]
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
+				  );
+/*--- print_stack(mm, KSTK_ESP(task)); ---*/
 	mmput_avm_context(mm);
 }
 
@@ -1132,27 +1055,27 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 	unsigned long oom_score, totalpages = totalram_pages + total_swap_pages;
 
 	read_lock_irqsave(&tasklist_lock, flags);
-
 	watchdog_in_progress = 1;
-	old_printk_status =
-		printk_avm_console_bend(0); /* folgende Ausgaben seriell */
+	old_printk_status = printk_avm_console_bend(0); /* folgende Ausgaben seriell */
 	console_verbose();
 	/*--- printk("utime_sum: %lld unorm %d\n", utime_sum, unorm); ---*/
 	oom_score = _oom_score(current, totalpages);
-	pr_emerg(
-		"[%x]AVM_WATCHDOG_reboot(hdl=%u, %s): reboot (current: %s pgfault %lu oom_score %lu)\n",
-		smp_processor_id(), notrigger_idx + 1,
-		ar7wdt_data.appl[notrigger_idx].Name, current->comm,
-		current->signal->cmaj_flt, oom_score);
-	page_faults = get_act_pagefaults();
+	pr_emerg("[%x]AVM_WATCHDOG_reboot(hdl=%u, %s): reboot (current: %s pgfault %lu oom_score %lu)\n",
+					smp_processor_id(),
+					notrigger_idx + 1, ar7wdt_data.appl[notrigger_idx].Name,
+					current->comm,
+					current->signal->cmaj_flt,
+					oom_score);
+	page_faults =  get_act_pagefaults();
 	pr_emerg("pagefaults absolut %lu since last %s-trigger %lu\n",
-		 page_faults, ar7wdt_data.appl[notrigger_idx].Name,
-		 page_faults - ar7wdt_data.appl[notrigger_idx].pagefaults);
+							page_faults,
+							ar7wdt_data.appl[notrigger_idx].Name,
+							page_faults - ar7wdt_data.appl[notrigger_idx].pagefaults);
 	do_each_thread(g, p) {
 		handle = cmp_wdt_name(p->comm);
 		if (handle == 0) {
 			/*--- fallback if thread renamed ---*/
-			handle = cmp_wdt_task(p);
+			handle = cmp_wdt_pid(task_pid_nr(p));
 			if (handle == 0) {
 				continue;
 			}
@@ -1160,21 +1083,17 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 		idx = handle - 1;
 		handle_mask |= (1 << idx);
 		oom_score = _oom_score(p, totalpages);
-		pr_emerg(
-			"  hdl=%2u %-13s pid %4d triggered before: %s(avg %s) state %c cpu%x"
-			" pgfault %lu oom_score %lu\n",
-			handle, ar7wdt_data.appl[idx].Name, task_pid_nr(p),
-			human_timediff(
-				txtbuf[0],
-				jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
-			human_timediff(txtbuf[1],
-				       ar7wdt_data.appl[idx].avg_trigger, 0),
-			task_state(p->state), task_cpu(p), p->signal->cmaj_flt,
-			oom_score);
+		pr_emerg("  hdl=%2u %-13s pid %4d triggered before: %s(avg %s) state %c cpu%x"
+				" pgfault %lu oom_score %lu\n", handle,
+				ar7wdt_data.appl[idx].Name, task_pid_nr(p),
+				human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
+				human_timediff(txtbuf[1], ar7wdt_data.appl[idx].avg_trigger, 0),
+				task_state(p->state), task_cpu(p),
+				p->signal->cmaj_flt,
+				oom_score);
 		if ((notrigger_idx == idx) && (delayed == 0)) {
 			delayed = 1;
-			pr_emerg(" force SIGBUS for %s (pid= %d)\n", p->comm,
-				 task_pid_nr(p));
+			pr_emerg(" force SIGBUS for %s (pid= %d)\n", p->comm, task_pid_nr(p));
 			hungtask = p;
 		}
 	} while_each_thread(g, p);
@@ -1182,44 +1101,28 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
 		if ((ar7wdt_data.mask & (1 << idx))) {
 			if ((handle_mask & (1 << idx)) == 0) {
-				pr_emerg(
-					"  hdl=%2u %-13s%s triggered before: %s(avg %s) %s\n",
+				pr_emerg("  hdl=%2u %-13s%s triggered before: %s(avg %s) %s\n",
 					idx + 1, ar7wdt_data.appl[idx].Name,
-					is_handle_from_remote_cpu(idx) ?
-						" (remote)" :
-						"",
-					human_timediff(
-						txtbuf[0],
-						jiffies - ar7wdt_data.appl[idx]
-								  .req_jiffies,
-						0),
-					human_timediff(txtbuf[1],
-						       ar7wdt_data.appl[idx]
-							       .avg_trigger,
-						       0),
-					is_handle_from_remote_cpu(idx) ?
-						"" :
-						ar7wdt_data.appl[idx].crashflag ?
-						"maybe crashed" :
-						"");
+					is_handle_from_remote_cpu(idx) ? " (remote)" : "",
+					human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
+					human_timediff(txtbuf[1], ar7wdt_data.appl[idx].avg_trigger, 0),
+					is_handle_from_remote_cpu(idx)  ? "" :
+					ar7wdt_data.appl[idx].crashflag ? "maybe crashed" : ""
+					);
 			}
 		}
 	}
 	if (hungtask) {
-		pr_emerg("ar7wdt_hw_reboot: kernel context for %s (pid= %d):\n",
-			 hungtask->comm, task_pid_nr(hungtask));
+		pr_emerg("ar7wdt_hw_reboot: kernel context for %s (pid= %d):\n", hungtask->comm, task_pid_nr(hungtask));
 		sched_show_task(hungtask);
-		pr_emerg("ar7wdt_hw_reboot: user context for %s:",
-			 hungtask->comm);
+		pr_emerg("ar7wdt_hw_reboot: user context for %s:", hungtask->comm);
 		__sched_show_user_task(hungtask);
 	}
 	read_unlock_irqrestore(&tasklist_lock, flags);
 	/*--- pr_emerg("ar7wdt_hw_reboot: kernel context for all blocked tasks:\n"); ---*/
 	/*--- show_state_filter(TASK_UNINTERRUPTIBLE); ---*/
 	{
-		extern struct task_struct *rtnl_debug_is_locked(
-			unsigned int *count, unsigned long *ra)
-			__attribute__((weak));
+		extern struct task_struct *rtnl_debug_is_locked(unsigned int *count, unsigned long *ra) __attribute__ ((weak));
 
 		if (!IS_ERR_OR_NULL(&rtnl_debug_is_locked)) {
 			unsigned int count;
@@ -1227,11 +1130,11 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 
 			rtnl_cur = rtnl_debug_is_locked(&count, &ra);
 			if (rtnl_cur) {
-				pr_emerg(
-					"ar7wdt_hw_reboot: RTNL_LOCK: locked by '%s' (%pS) %d waiting\n",
-					rtnl_cur->comm, (void *)ra, count);
-				pr_emerg(
-					"ar7wdt_hw_reboot: kernel context for all blocked tasks:\n");
+				pr_emerg("ar7wdt_hw_reboot: RTNL_LOCK: locked by '%s' (%pS) %d waiting\n",
+					rtnl_cur->comm,
+					(void *)ra,
+					count);
+				pr_emerg("ar7wdt_hw_reboot: kernel context for all blocked tasks:\n");
 				show_state_filter(TASK_UNINTERRUPTIBLE);
 			}
 		}
@@ -1258,14 +1161,13 @@ static void panic_function(unsigned long context)
 
 		info.si_signo = SIGBUS;
 		info.si_errno = ETIME;
-		info.si_code = BUS_OBJERR;
-		info.si_addr = (void *)0xEBADEBAD;
+		info.si_code  = BUS_OBJERR;
+		info.si_addr  = (void *)0xEBADEBAD;
 
 		force_sig_info(SIGBUS, &info, hungtask);
 		if (hungtask->state == TASK_UNINTERRUPTIBLE) {
-			pr_emerg(
-				"ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
-				hungtask->comm, task_pid_nr(hungtask));
+			pr_emerg("ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
+					hungtask->comm, task_pid_nr(hungtask));
 			wake_up_process(hungtask);
 		}
 		/*--- und nun noch panic verzoegert triggern ---*/
@@ -1274,10 +1176,10 @@ static void panic_function(unsigned long context)
 		PanicTimer.expires  = jiffies + HZ * 5;
 		add_timer(&PanicTimer);
 	} else {
-#if defined(CONFIG_ARCH_AVALANCHE)
+#if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_AVM_WATCHDOG)
 		ar7wdt_hw_reboot();
 #else
-		panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
+	panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
 #endif
 	}
 }
@@ -1293,8 +1195,7 @@ int AVM_WATCHDOG_reboot(int handle)
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	if ((ar7wdt_data.mask & (1 << idx)) == 0) {
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
 	if (ar7wdt_data.states & (1 << idx)) {
@@ -1322,9 +1223,7 @@ int AVM_WATCHDOG_reboot(int handle)
 			if (PanicTimer.function == NULL) {
 				PanicTimer.data     = (unsigned long)hungtask;
 				PanicTimer.function = panic_function;
-				PanicTimer.expires =
-					hungtask ? (jiffies + HZ * 1) :
-						   (jiffies + HZ * 5);
+				PanicTimer.expires  = hungtask ? (jiffies + HZ * 1) : (jiffies + HZ * 5);
 				add_timer(&PanicTimer);
 			}
 			return 0;
@@ -1353,8 +1252,7 @@ static void AVM_WATCHDOG_timer_handler_action(unsigned int idx)
 		wake_up_interruptible(&(ar7wdt_data.appl[idx].wait_queue));
 	}
 	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, idx);
-	DBG_TRIGGER("%s(hdl=%u):%s timer triggered once\n", __func__, idx + 1,
-		    ar7wdt_data.appl[idx].Name);
+	DBG_TRIGGER("%s(hdl=%u):%s timer triggered once\n", __func__, idx + 1, ar7wdt_data.appl[idx].Name);
 }
 
 /**
@@ -1385,8 +1283,7 @@ static void AVM_WATCHDOG_timer_handler(unsigned long _handle)
 	}
 	if (ar7wdt_data.states & (1 << idx)) {
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-		DBG("%s(hdl=%u): timer triggered twice (reboot)\n", __func__,
-		    handle);
+		DBG("%s(hdl=%u): timer triggered twice (reboot)\n", __func__, handle);
 		AVM_WATCHDOG_reboot(handle);
 		return;
 	}
@@ -1404,75 +1301,6 @@ void AVM_WATCHDOG_emergency_retrigger(void)
 EXPORT_SYMBOL(AVM_WATCHDOG_emergency_retrigger);
 
 /**
- * \brief
- * Wird im TFFS aufgerufen, wenn die current-Applikation einen Crash-Log schreibt
- * \retval 0 current in wdt-List gefunden
- *
- * \note
- * siehe https://wiki.avm.de/display/BA/Crashreport+Sendestrategien
- *
- */
-int AVM_WATCHDOG_Crashlog_notify(void)
-{
-	unsigned long flags;
-	unsigned int idx;
-	unsigned int handle;
-
-	DBG("%s: %u: %s pid=%d\n", __func__, __LINE__, current->comm,
-	    task_pid_nr(current));
-	handle = cmp_wdt_name(current->comm);
-
-	if (handle == 0) {
-		/*--- fallback if thread renamed ---*/
-		handle = cmp_wdt_task(current);
-	}
-	if (handle == 0) {
-		return 1;
-	}
-	idx = handle - 1;
-
-	spin_lock_irqsave(&ar7_wdt_lock, flags);
-	if ((ar7wdt_data.mask & (1 << idx))) {
-		ar7wdt_data.appl[idx].crashlog_read_forbidden = 1;
-	}
-	spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-	/*--- notify that crashlog was written (reset on next watchdog trigger) ---*/
-	return 0;
-}
-
-/**
- * \brief
- * Wird im TFFS-Treiber beim Zugriff auf /proc/avm/log_cr/crash aufgerufen.
- * Checkt ob ein Crashlog erzeugt und die entsprechende Applikation anschliessend
- * noch keinen Watchdog getriggert hat. Dann ist sie vermutlich abgestuerzt.
- * Dies soll verhindern, dass ein Crash-Log abgeschickt wird, obwohl
- * eigentlich noch ein panic-Log wegen Watchdogueberwachung folgt (verhindere aufgetrennte CRV's).
- * \retval: 1 - sperre Zugriff auf das Log
- *
- * \note
- * siehe https://wiki.avm.de/display/BA/Crashreport+Sendestrategien
- */
-int AVM_WATCHDOG_Crashlog_read_forbidden(void)
-{
-	unsigned long flags;
-	int ret = 0;
-	unsigned int i;
-
-	for (i = 0; i < MAX_WDT_APPLS; i++) {
-		spin_lock_irqsave(&ar7_wdt_lock, flags);
-		if ((ar7wdt_data.mask & (1 << i) &&
-		     ar7wdt_data.appl[i].crashlog_read_forbidden)) {
-			spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-			DBG("%s: ret=%d handle=%d name=%s\n", __func__, ret,
-			    i + 1, ar7wdt_data.appl[i].Name);
-			ret = 1;
-			break;
-		}
-		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-	}
-	return ret;
-}
-/**
  */
 static void lproc_wdt(struct seq_file *seq, void *priv __attribute__((unused)))
 {
@@ -1486,10 +1314,9 @@ static void lproc_wdt(struct seq_file *seq, void *priv __attribute__((unused)))
 	read_lock_irqsave(&tasklist_lock, flags);
 	do_each_thread(g, p) {
 		handle = cmp_wdt_name(p->comm);
-
 		if (handle == 0) {
 			/*--- fallback if thread renamed ---*/
-			handle = cmp_wdt_task(p);
+			handle = cmp_wdt_pid(task_pid_nr(p));
 			if (handle == 0) {
 				continue;
 			}
@@ -1497,45 +1324,30 @@ static void lproc_wdt(struct seq_file *seq, void *priv __attribute__((unused)))
 		idx = handle - 1;
 		handle_mask |= (1 << idx);
 		oom_score = _oom_score(current, totalpages);
-		seq_printf(
-			seq,
-			"hdl=%2u %-13s pid %4d triggered before: %s(avg %s) state: %c cpu%x pgfault %lu oom_score %lu\n",
-			handle, ar7wdt_data.appl[idx].Name, p->pid,
-			human_timediff(
-				txtbuf[0],
-				jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
-			human_timediff(txtbuf[1],
-				       ar7wdt_data.appl[idx].avg_trigger, 0),
-			task_state(p->state), task_cpu(p), p->signal->cmaj_flt,
-			oom_score);
+		seq_printf(seq, "hdl=%2u %-13s pid %4d triggered before: %s(avg %s) state: %c cpu%x pgfault %lu oom_score %lu\n",
+				handle,
+				ar7wdt_data.appl[idx].Name, p->pid,
+				human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
+				human_timediff(txtbuf[1], ar7wdt_data.appl[idx].avg_trigger, 0),
+				task_state(p->state), task_cpu(p),
+				p->signal->cmaj_flt,
+				oom_score);
 	} while_each_thread(g, p);
 
 	read_unlock_irqrestore(&tasklist_lock, flags);
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
 		if ((ar7wdt_data.mask & (1 << idx))) {
 			if ((handle_mask & (1 << idx)) == 0) {
-				seq_printf(
-					seq,
-					"hdl=%2u %-13s%s triggered before: %s(avg %s) %s\n",
-					idx + 1, ar7wdt_data.appl[idx].Name,
-					is_handle_from_remote_cpu(idx) ?
-						" (remote)" :
-						"",
-					human_timediff(
-						txtbuf[0],
-						jiffies - ar7wdt_data.appl[idx]
-								  .req_jiffies,
-						0),
-					human_timediff(txtbuf[1],
-						       ar7wdt_data.appl[idx]
-							       .avg_trigger,
-						       0),
-					is_handle_from_remote_cpu(idx) ?
-						"" :
-						ar7wdt_data.appl[idx].crashflag ?
-						"maybe crashed" :
-						"");
+				seq_printf(seq, "hdl=%2u %-13s%s triggered before: %s(avg %s) %s\n", idx + 1,
+					ar7wdt_data.appl[idx].Name,
+					is_handle_from_remote_cpu(idx) ? " (remote)" : "",
+					human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[idx].req_jiffies, 0),
+					human_timediff(txtbuf[1], ar7wdt_data.appl[idx].avg_trigger, 0),
+					is_handle_from_remote_cpu(idx)  ? "" :
+					ar7wdt_data.appl[idx].crashflag ? "maybe crashed" : "");
 			}
 		}
 	}
 }
+#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+

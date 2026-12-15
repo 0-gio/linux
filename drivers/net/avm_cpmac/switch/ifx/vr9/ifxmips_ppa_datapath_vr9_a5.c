@@ -345,7 +345,7 @@ module_param(mpoa_hack, int, S_IRUSR | S_IWUSR);
 
 /*change DMA packet size for IP tunnelling feature */
 // #define DMA_PACKET_SIZE                         1600    //  ((1518 + 62 + 8) + 31) & ~31
-#define DMA_PACKET_SIZE                         1632
+#define DMA_PACKET_SIZE                         1664       //  ((1590 + 62 + 8) + 31) & ~31
 
 #define DMA_RX_ALIGNMENT                        128
 #define DMA_TX_ALIGNMENT                        32
@@ -359,7 +359,7 @@ module_param(mpoa_hack, int, S_IRUSR | S_IWUSR);
  *  Ethernet Frame Definitions
  */
 #define ETH_CRC_LENGTH                          4
-#define ETH_MAX_DATA_LENGTH                     ETH_DATA_LEN
+#define ETH_MAX_DATA_LENGTH                     MAC_FLEN_MAX_SIZE
 #define ETH_MIN_TX_PACKET_LENGTH                ETH_ZLEN
 
 /*
@@ -2033,7 +2033,6 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
 	len = skb->len;
 	if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
 		if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
-			skb = NULL;
 			goto ETH_PAD_DROP;
 		}
 		len = ETH_MIN_TX_PACKET_LENGTH;
@@ -3968,8 +3967,8 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 
 			int dst_id;
 
-			for (dst_id = 3; dst_id < 7; dst_id++) {
-				if ((fheader->dest_list & (1 << dst_id))) //  3...6 (einschliesslich 3 u. 6)
+			for (dst_id = IFX_VIRT_DEV_OFFSET; dst_id < IFX_VIRT_DEV_OFFSET + MAX_PPA_PUSHTHROUGH_DEVICES; dst_id++) {
+				if ((fheader->dest_list & (1 << dst_id))) //  3...5 (einschliesslich 3 u. 5)
 				{
 					int if_id = HW_DEV_ID(dst_id);
 
@@ -4476,8 +4475,13 @@ static INLINE void init_internal_tantos(void) {
 	for (i = 6; i < 12; i++)
 		*PCE_PCTRL_REG(i, 0) |= 1 << 11; //  ingress special tag
 
-	*MAC_FLEN_REG = 1518 + 8 + 4 * 2; //  MAC frame + 8-byte special tag + 4-byte VLAN tag * 2
+	*MAC_FLEN_REG = MAC_FLEN_MAX_SIZE + 8 + 4 * 2; //  MAC frame + 8-byte special tag + 4-byte VLAN tag * 2
 	*MAC_CTRL_REG(6, 2) |= 1 << 3; //  enable jumbo frame
+
+    	for ( i = 0; i < 6; i++) {
+	    *MAC_CTRL_REG(i, 2) |= 1 << 3; //  enable jumbo frame
+    	}
+
 
 //    for ( i = 0; i < 7; i++ )
 //        *PCE_PCTRL_REG(i, 2) |= 3;  //  highest class, mapped to RX channel 0

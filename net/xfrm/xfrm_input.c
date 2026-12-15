@@ -163,11 +163,6 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 		skb->sp->xvec[skb->sp->len++] = x;
 
 		spin_lock(&x->lock);
-		if (unlikely(x->km.state == XFRM_STATE_ACQ)) {
-			XFRM_INC_STATS(net, LINUX_MIB_XFRMACQUIREERROR);
-			goto drop_unlock;
-		}
-
 		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATEINVALID);
 			goto drop_unlock;
@@ -196,7 +191,6 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 		XFRM_SKB_CB(skb)->seq.input.hi = seq_hi;
 
 		skb_dst_force(skb);
-		dev_hold(skb->dev);
 
 		nexthdr = x->type->input(x, skb);
 
@@ -204,8 +198,6 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 			return 0;
 
 resume:
-		dev_put(skb->dev);
-
 		spin_lock(&x->lock);
 		if (nexthdr <= 0) {
 			if (nexthdr == -EBADMSG) {
@@ -219,11 +211,6 @@ resume:
 
 		/* only the first xfrm gets the encap type */
 		encap_type = 0;
-
-		if (async && x->repl->recheck(x, skb, seq)) {
-			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
-			goto drop_unlock;
-		}
 
 		x->repl->advance(x, seq);
 
@@ -266,7 +253,7 @@ resume:
 		}
 	} while (!err);
 
-	nf_reset_no_generic_ct(skb);
+	nf_reset(skb);
 
 	if (decaps) {
 		skb_dst_drop(skb);

@@ -3,7 +3,7 @@
  * 
  */
 
-#include <mach/ixp4xx-regs.h>
+#include <mach/hardware.h>
 
 /*
  * We use IXP425 General purpose timer for our timer needs, it runs at 

@@ -40,7 +40,6 @@
 #include <linux/list.h>
 #include <linux/kconfig.h>
 #include <linux/avm_event.h>
-#include <linux/env.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
@@ -60,9 +59,6 @@ struct tffs3_cfg_funcs cfg_funcs = {
 #endif
 #if defined(CONFIG_TFFS_DEV_EFI)
         .efi = TFFS3_EFI_Configure,
-#endif
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        .efi_sync = TFFS3_EFI_SYNC_Configure,
 #endif
 #if defined(CONFIG_TFFS_DEV_REMOTE)
         .remote = TFFS3_REMOTE_Configure,
@@ -147,7 +143,136 @@ static void unlock_device(tffs_device *device, struct tffs_core_handle *handle)
     }
 }
 
-static void __maybe_unused notify_cb(void *priv __maybe_unused,
+#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
+/* Functions to sync urlader env writes back to EFI for puma7.
+ *       Remove these when a proper solution is available.
+ */
+#include <linux/efi.h>
+#include <linux/nls.h>
+
+#define EFI_TFFS_TOKENSPACE \
+    EFI_GUID( 0x692cccd4, 0xd3b9, 0x5e94, 0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d )
+
+struct efi_sync_work {
+    struct work_struct work;
+    unsigned int id;
+    enum tffs3_notify_event event;
+};
+
+static struct nls_table *efi_sync_nls_tbl;
+
+static noinline int ascii2utf(char *ascii, efi_char16_t *utf, size_t len)
+{
+    unsigned int i;
+    int result;
+
+//    pr_err("[%s-%d] Called. ctx: %p nls: %p ascii: %s len: %d\n", __func__, __LINE__, ctx, ctx->nls_tbl, ascii, len);
+    result = 0;
+    i = 0;
+    while(ascii[i] != '\0' && len > 0){
+#if 1
+        result = efi_sync_nls_tbl->char2uni(&(ascii[i]), 42, &(utf[i]));
+        if(result < 0){
+            goto err_out;
+        }
+#else
+        utf[i] = ascii[i];
+#endif
+        ++i;
+        if(--len == 0){
+            result = -ENOMEM;
+            break;
+        }
+    }
+
+    utf[i] = '\0';
+//    pr_err("[%s-%d] Called. utf: %ls len: %d\n", __func__, __LINE__, utf, len);
+
+err_out:
+    return result;
+}
+
+static void efi_sync_init(void)
+{
+    efi_sync_nls_tbl = NULL;
+    if(!efi_enabled(EFI_BOOT)){
+        pr_err("[%s] EFI services not available\n", __func__);
+        return;
+    }
+    efi_sync_nls_tbl = load_nls("ascii");
+    if(efi_sync_nls_tbl == NULL){
+        pr_err("[%s] Unable to load NLS table\n", __func__);
+    }
+    return;
+}
+
+static void efi_sync_do(char *var, char *val)
+{
+    efi_char16_t efi_name[256];
+    size_t write_length;
+    int result;
+
+    result = ascii2utf(var, efi_name, ARRAY_SIZE(efi_name));
+    if(result < 0){
+        pr_err("[%s] ascii2utf failed: %d\n", __func__, result);
+        goto err_out;
+    }
+
+    write_length = val ? strlen(val) + 1 : 0;
+    result = efivar_entry_set_safe(efi_name,
+                                   EFI_TFFS_TOKENSPACE,
+                                   (EFI_VARIABLE_NON_VOLATILE
+                                    | EFI_VARIABLE_RUNTIME_ACCESS
+                                    | EFI_VARIABLE_BOOTSERVICE_ACCESS),
+                                    true,
+                                    write_length,
+                                    val);
+
+    if(result == 0){
+        return;
+    }
+err_out:
+    pr_err("[%s] EFI sync failed for \"%s\"=\"%s\"; result=%d\n", __func__, var, val, result);
+    return;
+}
+
+static void tffs_efi_sync_work_func(struct work_struct *work)
+{
+    struct efi_sync_work *es_work = container_of(work, struct efi_sync_work, work);
+    char *var, *val;
+
+    pr_debug("[%s] Called for ID 0x%x event %s\n", __func__, es_work->id,
+                                                          es_work->event == tffs3_notify_clear  ? "clear" :
+                                                          es_work->event == tffs3_notify_update ? "update" :
+                                                          es_work->event == tffs3_notify_reinit ? "reinit" :
+                                                                                         "unknown");
+    /* Lookup idx in nametable first. */
+    val = NULL;
+    var = avm_urlader_env_get_id_name(es_work->id);
+    pr_debug("[%s] env_get_variable=%s\n", __func__, var);
+    if(var == NULL){
+        goto out;
+    }
+    if(es_work->event == tffs3_notify_update){
+        /* We don't know what was written/updated here so we need to read it
+         * from TFFS again.
+         */
+        val = avm_urlader_env_get_value_by_id(es_work->id);
+    }
+    if(es_work->event == tffs3_notify_update || es_work->event == tffs3_notify_clear){
+        pr_debug("[%s] sync id %x, var=%s, val=%s\n", __func__,
+                es_work->id, var, val);
+        efi_sync_do(var, val);
+    }
+out:
+    kfree(var);
+    kfree(val);
+    kfree(es_work);
+}
+
+#endif /*--- #if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7) ---*/
+
+static void __attribute__((unused)) notify_cb(void *priv __attribute__((unused)),
                         unsigned int id, enum tffs3_notify_event event)
 {
     pr_debug("[%s] Called for ID 0x%x event %s\n", __func__, id,
@@ -160,6 +285,24 @@ static void __maybe_unused notify_cb(void *priv __maybe_unused,
         TFFS_device.server.notify(TFFS_device.server.priv, id, event);
     }
 #endif /* CONFIG_TFFS_DEV_REMOTE */
+#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
+    /* On ATOM side: lookup name table; write to EFI on match; */
+    {
+        struct efi_sync_work *es_work = kmalloc(sizeof(*es_work), GFP_KERNEL);
+
+        if(es_work == NULL){
+            pr_err("[%s] oom.\n", __func__);
+        }
+
+        /* Do this later to avoid possible recursion/locking problems
+         * when we need to call into TFFS again.
+         */
+        es_work->id = id;
+        es_work->event = event;
+        INIT_WORK(&es_work->work, tffs_efi_sync_work_func);
+        schedule_work(&es_work->work);
+    }
+#endif /*--- #if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7) ---*/
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -432,13 +575,6 @@ int TFFS3_Init(void)
 #endif
 
     if(TFFS_device.backend_state == tffs3_module_configured){
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        result = TFFS3_EFI_SYNC_Configure(&TFFS_device.backend);
-        if(result != 0){
-            pr_err("[%s] Configuration of EFI sync module failed with status %d\n", __func__, result);
-            goto err_out;
-        }
-#endif
 
 #if defined(CONFIG_TFFS_DEV_CACHE)
         result = TFFS3_CACHE_Configure(&TFFS_device.cache, &TFFS_device.backend);
@@ -467,6 +603,10 @@ int TFFS3_Init(void)
 
         TFFS_device.backend_state = tffs3_module_running;
         TFFS_device.cache_state = tffs3_module_running;
+
+#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
+    efi_sync_init();
+#endif /*--- #if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7) ---*/
 
 #if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
         // backend device is up. Try starting server if configured

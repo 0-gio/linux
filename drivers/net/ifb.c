@@ -32,29 +32,16 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 #include <linux/moduleparam.h>
 #include <net/pkt_sched.h>
 #include <net/net_namespace.h>
-
-#if IS_ENABLED(CONFIG_AVM_PA)
-#include <linux/avm_pa.h>
-#endif
 
 #define TX_Q_LIMIT    32
 struct ifb_private {
 	struct tasklet_struct   ifb_tasklet;
 	int     tasklet_pending;
-
-	struct u64_stats_sync	rsync;
 	struct sk_buff_head     rq;
-	u64 rx_packets;
-	u64 rx_bytes;
-
-	struct u64_stats_sync	tsync;
 	struct sk_buff_head     tq;
-	u64 tx_packets;
-	u64 tx_bytes;
 };
 
 static int numifbs = 2;
@@ -66,8 +53,10 @@ static int ifb_close(struct net_device *dev);
 
 static void ri_tasklet(unsigned long dev)
 {
+
 	struct net_device *_dev = (struct net_device *)dev;
 	struct ifb_private *dp = netdev_priv(_dev);
+	struct net_device_stats *stats = &_dev->stats;
 	struct netdev_queue *txq;
 	struct sk_buff *skb;
 
@@ -87,18 +76,15 @@ static void ri_tasklet(unsigned long dev)
 
 		skb->tc_verd = 0;
 		skb->tc_verd = SET_TC_NCLS(skb->tc_verd);
-
-		u64_stats_update_begin(&dp->tsync);
-		dp->tx_packets++;
-		dp->tx_bytes += skb->len;
-		u64_stats_update_end(&dp->tsync);
+		stats->tx_packets++;
+		stats->tx_bytes +=skb->len;
 
 		rcu_read_lock();
-		skb->dev = dev_get_by_index_rcu(dev_net(_dev), skb->skb_iif);
+		skb->dev = dev_get_by_index_rcu(&init_net, skb->skb_iif);
 		if (!skb->dev) {
 			rcu_read_unlock();
 			dev_kfree_skb(skb);
-			_dev->stats.tx_dropped++;
+			stats->tx_dropped++;
 			if (skb_queue_len(&dp->tq) != 0)
 				goto resched;
 			break;
@@ -109,12 +95,8 @@ static void ri_tasklet(unsigned long dev)
 		if (from & AT_EGRESS) {
 			dev_queue_xmit(skb);
 		} else if (from & AT_INGRESS) {
-			skb_pull(skb, skb->mac_len);
-#if IS_ENABLED(CONFIG_AVM_PA)
-			AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
-			if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(txp->dev), skb) != AVM_PA_RX_STOLEN)
-#endif
-				netif_receive_skb(skb);
+			skb_pull(skb, skb->dev->hard_header_len);
+			netif_receive_skb(skb);
 		} else
 			BUG();
 	}
@@ -137,45 +119,16 @@ resched:
 
 }
 
-static struct rtnl_link_stats64 *ifb_stats64(struct net_device *dev,
-					     struct rtnl_link_stats64 *stats)
-{
-	struct ifb_private *dp = netdev_priv(dev);
-	unsigned int start;
-
-	do {
-		start = u64_stats_fetch_begin_bh(&dp->rsync);
-		stats->rx_packets = dp->rx_packets;
-		stats->rx_bytes = dp->rx_bytes;
-	} while (u64_stats_fetch_retry_bh(&dp->rsync, start));
-
-	do {
-		start = u64_stats_fetch_begin_bh(&dp->tsync);
-
-		stats->tx_packets = dp->tx_packets;
-		stats->tx_bytes = dp->tx_bytes;
-
-	} while (u64_stats_fetch_retry_bh(&dp->tsync, start));
-
-	stats->rx_dropped = dev->stats.rx_dropped;
-	stats->tx_dropped = dev->stats.tx_dropped;
-
-	return stats;
-}
-
-
 static const struct net_device_ops ifb_netdev_ops = {
 	.ndo_open	= ifb_open,
 	.ndo_stop	= ifb_close,
-	.ndo_get_stats64 = ifb_stats64,
 	.ndo_start_xmit	= ifb_xmit,
 	.ndo_validate_addr = eth_validate_addr,
 };
 
-#define IFB_FEATURES (NETIF_F_HW_CSUM | NETIF_F_SG  | NETIF_F_FRAGLIST	| \
+#define IFB_FEATURES (NETIF_F_NO_CSUM | NETIF_F_SG  | NETIF_F_FRAGLIST	| \
 		      NETIF_F_TSO_ECN | NETIF_F_TSO | NETIF_F_TSO6	| \
-		      NETIF_F_HIGHDMA | NETIF_F_HW_VLAN_CTAG_TX		| \
-		      NETIF_F_HW_VLAN_STAG_TX)
+		      NETIF_F_HIGHDMA | NETIF_F_HW_VLAN_TX)
 
 static void ifb_setup(struct net_device *dev)
 {
@@ -192,23 +145,22 @@ static void ifb_setup(struct net_device *dev)
 
 	dev->flags |= IFF_NOARP;
 	dev->flags &= ~IFF_MULTICAST;
-	dev->priv_flags &= ~(IFF_XMIT_DST_RELEASE | IFF_TX_SKB_SHARING);
-	eth_hw_addr_random(dev);
+	dev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
+	random_ether_addr(dev->dev_addr);
 }
 
 static netdev_tx_t ifb_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ifb_private *dp = netdev_priv(dev);
+	struct net_device_stats *stats = &dev->stats;
 	u32 from = G_TC_FROM(skb->tc_verd);
 
-	u64_stats_update_begin(&dp->rsync);
-	dp->rx_packets++;
-	dp->rx_bytes += skb->len;
-	u64_stats_update_end(&dp->rsync);
+	stats->rx_packets++;
+	stats->rx_bytes+=skb->len;
 
 	if (!(from & (AT_INGRESS|AT_EGRESS)) || !skb->skb_iif) {
 		dev_kfree_skb(skb);
-		dev->stats.rx_dropped++;
+		stats->rx_dropped++;
 		return NETDEV_TX_OK;
 	}
 
@@ -270,61 +222,6 @@ static struct rtnl_link_ops ifb_link_ops __read_mostly = {
 module_param(numifbs, int, 0);
 MODULE_PARM_DESC(numifbs, "Number of ifb devices");
 
-
-#if IS_ENABLED(CONFIG_AVM_PA)
-static void ifb_dev_transmit(void *arg, struct sk_buff *skb)
-{
-	int rc;
-	struct net_device *dev_ifb = (struct net_device *) arg;
-	struct net_device *orig_dev;
-
-	orig_dev = __dev_get_by_index(dev_net(dev_ifb), skb->skb_iif);
-	if (unlikely(!orig_dev)) {
-		printk(KERN_ERR "ifb_dev_transmit(%s) orig_dev not found\n",
-				 ((struct net_device *)arg)->name);
-		kfree_skb(skb);
-		return;
-	}
-	/* Clear pkt_info so that avm_pa can create one more session after
-	 * going through ifb_xmit() */
-	skb->dev = dev_ifb;
-	/* avm_pa already performs a push for certain ingress framing types */
-	if (skb_mac_header(skb) != skb->data)
-		skb_push(skb, orig_dev->hard_header_len);
-	skb->pkt_type = PACKET_HOST;
-	rc = dev_queue_xmit(skb);
-	if (rc != 0 && net_ratelimit()) {
-		printk(KERN_ERR "ifb_dev_transmit(%s) %d\n",
-				((struct net_device *)arg)->name, rc);
-	}
-}
-
-static void register_avm_pa_pid(struct net_device *dev_ifb)
-{
-	struct avm_pa_pid_cfg cfg = {
-		.framing     = avm_pa_framing_dev,
-		.default_mtu = 1500,
-		.tx_func     = ifb_dev_transmit,
-		.tx_arg      = dev_ifb,
-		0
-	};
-	struct avm_pa_pid_ecfg ecfg = {
-		.version     = AVM_PA_PID_ECFG_VERSION,
-		.flags       = AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK,
-		0,
-	};
-
-	strlcpy(cfg.name, dev_ifb->name, sizeof(cfg.name));
-	if (avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev_ifb), &cfg) < 0)
-		printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
-
-	if (avm_pa_pid_set_ecfg(AVM_PA_DEVINFO(dev_ifb)->pid_handle, &ecfg)) {
-		printk(KERN_ERR "%s: failed to set extended cfg for PA PID\n", cfg.name);
-	}
-}
-#endif
-
-
 static int __init ifb_init_one(int index)
 {
 	struct net_device *dev_ifb;
@@ -336,14 +233,14 @@ static int __init ifb_init_one(int index)
 	if (!dev_ifb)
 		return -ENOMEM;
 
+	err = dev_alloc_name(dev_ifb, dev_ifb->name);
+	if (err < 0)
+		goto err;
+
 	dev_ifb->rtnl_link_ops = &ifb_link_ops;
 	err = register_netdevice(dev_ifb);
 	if (err < 0)
 		goto err;
-
-#if IS_ENABLED(CONFIG_AVM_PA)
-	register_avm_pa_pid(dev_ifb);
-#endif
 
 	return 0;
 
@@ -358,17 +255,11 @@ static int __init ifb_init_module(void)
 
 	rtnl_lock();
 	err = __rtnl_link_register(&ifb_link_ops);
-	if (err < 0)
-		goto out;
 
-	for (i = 0; i < numifbs && !err; i++) {
+	for (i = 0; i < numifbs && !err; i++)
 		err = ifb_init_one(i);
-		cond_resched();
-	}
 	if (err)
 		__rtnl_link_unregister(&ifb_link_ops);
-
-out:
 	rtnl_unlock();
 
 	return err;
