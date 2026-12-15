@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #if defined(CONFIG_MIPS_UR8)
 #include <linux/interrupt.h>
@@ -93,7 +92,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     priority = skb->uniq_id >> 24;
     assert(priority < CPPHY_PRIO_QUEUES);
 
-    if(cppi->TxPrioQueues.q[priority].Free == 0) {
+    if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == 0) {
         DEB_INFOTRC("[%s] No priority queue (%u) entry free!\n", __FUNCTION__, priority);
         return CPMAC_ERR_NO_BUFFER;
     }
@@ -130,7 +129,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     /* Cache write back happens directly before enqueueing the tcb to the DMA */
 
     /* Enqueue tcb to the corresponding priority queue */
-    cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
+    cpphy_if_tcb_enqueue(cppi, priority, tcb);
     cppi->TxPrioQueues.q[priority].BytesEnqueued += skb->len;
     cpphy_if_data_from_queues(cppi);
 
@@ -140,13 +139,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-void cpphy_if_g_isr_end(cpmac_phy_handle_t phy_handle) {
-    CPMAC_MAC_EOI_VECTOR(((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
-}
-
-/*----------------------------------------------------------------------------------*\
-\*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
+static cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
     char *pBuf;
 
     memset(rcb, 0, sizeof(cpphy_rcb_t));
@@ -178,7 +171,7 @@ cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
 /*------------------------------------------------------------------------------------------*\
  * main handler of receive interrupts
 \*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
+static unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
     cpphy_rcb_t *rcb;
     cpphy_rcb_t *last_rcb;
 
@@ -232,7 +225,7 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
 /*------------------------------------------------------------------------------------------*\
  * Handler for transmit complete interrupts
 \*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
+static unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb, *next_tcb;
 
     /* Handle teardown interrupt */
@@ -278,7 +271,8 @@ unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
                 netif_wake_queue(p_dev);
             } else if(q->q.qlen) {
 #               if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-                /*--- napi_schedule(p_dev); ---*/
+                /*--- napi_schedule(&cppi->cpmac_priv->napi); ---*/
+                __netif_schedule(q);
 #               else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
                 netif_schedule(p_dev);
 #               endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/

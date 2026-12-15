@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #include <stdarg.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
@@ -23,11 +22,13 @@
 #include <linux/err.h>
 #include <linux/delay.h>
 #include <linux/netdevice.h>
+#include <linux/avm_debug.h>
 #include <net/pkt_sched.h>
 
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
+#include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
 #if defined(CONFIG_AVM_LED)
 #include <linux/avm_led.h>
@@ -50,14 +51,22 @@
 #include <asm/mach_avm.h>
 
 #include <linux/if_vlan.h>
+#include <linux/wireless.h>     /* For preventing the error on receiving the
+                                   wireless extension ioctl */
 
+#ifdef CONFIG_IP_MULTICAST_FASTFORWARD
+struct mcfw_netdriver *cpmac_mcfw_netdrv = 0;
+int cpmac_mcfw_sourceid = 0;
+#endif
+
+void *cpmac_event_handle;
 unsigned int cpmac_devices_installed = 0;
-dev_desc_t g_dev_array[AVM_CPMAC_MAX_INSTANCES];
+dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS];
 
 MODULE_AUTHOR("Maintainer: AVM GmbH");
 MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box");
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -93,6 +102,8 @@ static irqreturn_t cpmac_main_isr(int irq __attribute__ ((unused)),
 static irqreturn_t cpmac_main_isr(int irq __attribute__ ((unused)), void *p_param) {
 #endif /*--- # else ---*/
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) p_param;
+
+    /*--- DEB_DEBUG("[%s] received irq\n", __FUNCTION__); ---*/
 
     if(cpmac_priv->set_to_close) {
         DEB_INFO("[%s] set to close\n", __FUNCTION__);
@@ -164,7 +175,7 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
 
     DEB_INFO("[%s] %s\n", __FUNCTION__, p_dev->name);
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
     result = request_irq(cpmac_priv->intr, cpmac_main_isr, IRQF_DISABLED, "Cpmac Driver", cpmac_priv);
 #   else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
@@ -175,7 +186,7 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
                 cpmac_priv->intr, p_dev->name);
         return -EAGAIN;
     }
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     ur8int_set_type(UR8INT_NWSS_Tx0, ur8_interrupt_type_edge, ur8_interrupt_type_active_high);
     ur8int_set_type(UR8INT_NWSS_Rx0, ur8_interrupt_type_edge, ur8_interrupt_type_active_high);
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
@@ -199,7 +210,9 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
         free_irq(UR8INT_NWSS_Tx0, cpmac_priv);
         return (-1);
     }
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "No IRQs requested for this architecture!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
 #   if defined(CONFIG_AVM_LED)
     if(mdio->switch_config.is_switch) {
@@ -230,11 +243,11 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
         return -EAGAIN;
     }
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     cpmac_priv->irq_pace_handle = avm_int_ctrl_irq_pacing_register(cpmac_priv->intr);
     cpmac_priv->irq_pace_value = 1;
     avm_int_ctrl_irq_pacing_set(cpmac_priv->irq_pace_handle, cpmac_priv->irq_pace_value);
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
     netif_start_queue(p_dev);
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
@@ -264,9 +277,9 @@ static int cpmac_main_dev_close(struct net_device *p_dev) {
                                                             CPPHY_RX_TEARDOWN | CPPHY_TX_TEARDOWN |
                                                             CPPHY_FULL_TEARDOWN | CPPHY_BLOCKING_TEARDOWN);
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     free_irq(cpmac_priv->intr, cpmac_priv);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     free_irq(UR8INT_NWSS_Tx0, cpmac_priv);
     free_irq(UR8INT_NWSS_Rx0, cpmac_priv);
 #   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
@@ -339,10 +352,10 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
     if(ret == CPMAC_ERR_NO_BUFFER) {
         DEB_TRC("[%s] CPMAC_ERR_NO_BUFFER\n", __FUNCTION__);
         netif_stop_queue(p_dev);
-        return NETDEV_TX_BUSY;
+        drop = 1; /* Changed to fix TL6440 */
     }
     if(drop || (ret != CPMAC_ERR_NOERR)) {
-        DEB_WARN("[%s] drop, %u, %u\n", __FUNCTION__, drop, ret);
+        DEB_INFO("[%s] drop, %u, %u\n", __FUNCTION__, drop, ret);
         cpphy_if_tx_complete(cpmac_priv->cppi, skb, CPMAC_ERR_DROPPED);
     }
     return NETDEV_TX_OK;
@@ -423,7 +436,7 @@ static void cpmac_main_multicast_set(struct net_device *p_dev) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
+static int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     int ret = 0;
 
@@ -475,6 +488,10 @@ int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
             /* TODO Find out, why ethtool lets the box crash */
             /*--- ret = dev_ethtool(ifr); ---*/
 #           endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
+            break;
+        case SIOCGIWNAME:
+            /* We have no wireless extension, but do not want an error message */
+            ret = -EINVAL;
             break;
         default:
             DEB_ERR("[%s] Error! Unknown ioctl %u (%s priv: %u)\n", 
@@ -539,35 +556,259 @@ void cpmac_main_dev_init(struct net_device *p_dev) {
     p_dev->hard_header_len += CPPHY_TOTAL_RX_RESERVED;
     p_dev->flags &= ~(IFF_BROADCAST | IFF_MULTICAST);
     p_dev->flags |= cpmac_main_setup_configuration(&cpmac_priv->capabilities);
-    /*
-     * nur fuer cpmac0 die Queuelen auf 0 setzen.
-     * Wenn ein eth0 erzeugt wird, wird die Queue benoetigt.
-     */
-    if (strncmp(p_dev->name, "cpmac", 5) == 0)
-        p_dev->tx_queue_len = 0;
     netif_carrier_off(p_dev);
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_main_exit(void) {
-    DEB_INFO("[%s] init\n", __FUNCTION__);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5)
-    {
-        struct net_device *dev;
-        cpmac_priv_t *cpmac_priv;
-        unsigned int i;
+void cpmac_main_event_update(void) {
+    struct cpmac_event_struct *event_struct;
 
-        /* FIXME Code might be duplicated in cpphy_entry_exit! */
-        for(i = 0; i < AVM_CPMAC_MAX_INSTANCES; i++) {
-            if((dev = g_dev_array[i].p_dev)) {
-                cpmac_priv = (cpmac_priv_t *) netdev_priv(dev);
-                cpmac_if_release(cpmac_priv);
+    if(avm_event_source_check_id(cpmac_event_handle, avm_event_id_ethernet_connect_status)) {
+        if(!(event_struct = (struct cpmac_event_struct *) kmalloc(sizeof(struct cpmac_event_struct), GFP_ATOMIC))) {
+            DEB_ERR("[%s] nomem for status update\n", __FUNCTION__);
+        } else {
+            cpmac_global.event_data.ports = cpmac_global.ports;
+            memcpy((unsigned char *) event_struct,
+                   (unsigned char *) &cpmac_global.event_data,
+                   sizeof (struct cpmac_event_struct));
+            event_struct->event_header.id = avm_event_id_ethernet_connect_status;
+            avm_event_source_trigger(cpmac_event_handle,
+                                     avm_event_id_ethernet_connect_status,
+                                     sizeof(struct cpmac_event_struct),
+                                     (void *) event_struct);
+        }
+    } else {
+        DEB_TRC("[%s] no one interested in event\n", __FUNCTION__);
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+  to check: lock anything (own entry point)
+  update request from application
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_event_notify(void *context __attribute__ ((unused)), enum _avm_event_id id) {
+    DEB_TEST("[%s] id %u\n", __FUNCTION__, id); /* FIXME */
+    switch(id) {
+        case avm_event_id_ethernet_connect_status:
+            cpmac_main_event_update();
+            break;
+        default:
+            DEB_WARN("[%s] unhandled id %u!\n", __FUNCTION__, id);
+            break;
+    }
+}
+
+
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5)
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+
+static struct tasklet_struct cpmac_mcfw_tasklet;
+static struct sk_buff_head cpmac_mcfw_queue;
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_mcfw_handle_tasklet(unsigned long data __attribute__ ((unused))) {
+    struct sk_buff *skb;
+    int i = 32;
+
+    while(i-- > 0 && (skb = skb_dequeue(&cpmac_mcfw_queue)) != 0)
+        dev_queue_xmit(skb);
+    if(skb_queue_len(&cpmac_mcfw_queue))
+        tasklet_schedule(&cpmac_mcfw_tasklet);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb) {
+    struct ethhdr *eth = (struct ethhdr *) skb->data;
+
+    memcpy(eth->h_source, dev->dev_addr, ETH_ALEN);
+    skb->dev = dev;
+
+    if(irqs_disabled()) {       /* tiatm is source */
+        skb_queue_tail(&cpmac_mcfw_queue, skb);
+        tasklet_schedule(&cpmac_mcfw_tasklet);
+    } else {
+        dev_queue_xmit(skb);
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_mc_transmit(void           *privatedata __attribute__ ((unused)),
+                              int             sourceid __attribute__ ((unused)),
+                              mcfw_portset    portset,
+                              struct sk_buff *skb) {
+    struct net_device *p_dev;
+    t_cpphy_switch_config *switch_config;
+    struct sk_buff *tskb;
+    unsigned short vid = 0;
+
+    /* TODO Right now global variables are used. This should change in the future */
+
+#   if defined(CONFIG_ARCH_PUMA5)
+    p_dev = cpmac_puma_get_dev();
+#   else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+    p_dev = g_dev_array[0].p_dev;
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+
+    if(p_dev == 0) {
+        dev_kfree_skb_any(skb);
+        return;
+    }
+
+    /* MC streams go to the LAN */
+    skb->uniq_id &= 0xffffff;
+    skb->uniq_id |= (CPPHY_PRIO_QUEUE_LAN << 24);
+
+#   if defined(CONFIG_ARCH_PUMA5)
+    switch_config = &(cpmac_global.cpphy[0].mdio.switch_config);
+#   else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+    switch_config = &(((cpmac_priv_t *) (netdev_priv(p_dev)))->cppi->mdio->switch_config);
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+
+    assert(portset <= AVM_CPMAC_MAX_PORTSET);
+    vid = switch_config->map_portset_out[portset];
+
+    if(vid != 0) {
+        if((tskb = __vlan_put_tag(skb, vid)) != 0) {
+            cpmac_dev_queue_xmit(p_dev, tskb);
+        } else {
+            dev_kfree_skb_any(skb);
+        }
+    } else {
+        if(switch_config->enable_vlan) {
+            unsigned short tag;
+            int lastport = 0xff;
+            int port;
+            for(port = 0; port <= 5; port++) {
+                if(mcfw_portset_port_is_in_set(&portset, port)) {
+                    if(lastport != 0xff) {
+                        struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
+                        /*--- tag = switch_config->map_portset_out[1 << (lastport + switch_config->external_port_offset)]; ---*/
+                        tag = switch_config->map_portset_out[1 << (lastport)];
+                        if(nskb && (nskb = __vlan_put_tag(nskb, tag)) != 0) {
+                            cpmac_dev_queue_xmit(p_dev, nskb);
+                        }
+                    }
+                    lastport = port;
+                }
             }
+            if(lastport != 0xff) {
+                /*--- tag = switch_config->map_portset_out[1 << (lastport + switch_config->external_port_offset)]; ---*/
+                tag = switch_config->map_portset_out[1 << (lastport)];
+                if((skb = __vlan_put_tag(skb, tag)) != 0) {
+                    cpmac_dev_queue_xmit(p_dev, skb);
+                }
+            } else {
+                DEB_ERR("cpmac_mc_transmit: no port in portset\n");
+                dev_kfree_skb_any(skb);
+            }
+        } else {
+            cpmac_dev_queue_xmit(p_dev, skb);
         }
     }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5) ---*/
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct mcfw_netdriver _cpmac_mcfw_netdrv = {
+    name:                  "cpmac",
+    netdriver_mc_transmit: cpmac_mc_transmit,
+    privatedata:           (void *) 0
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_mcfw_init(void) {
+    int err;
+
+    skb_queue_head_init(&cpmac_mcfw_queue);
+    tasklet_init(&cpmac_mcfw_tasklet, cpmac_mcfw_handle_tasklet, 0);
+
+    err = mcfw_netdriver_register(&_cpmac_mcfw_netdrv);
+    if(err)
+        return err;
+    cpmac_mcfw_netdrv = &_cpmac_mcfw_netdrv;
+    cpmac_mcfw_sourceid =
+            mcfw_multicast_forward_alloc_id(cpmac_mcfw_netdrv->name);
+    DEB_INFO("[%s] done\n", __FUNCTION__);
+    return err;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if 0
+static void cpmac_mcfw_exit(void) {
+    if(cpmac_mcfw_netdrv) {
+        mcfw_netdriver_unregister(cpmac_mcfw_netdrv);
+        cpmac_mcfw_netdrv = 0;
+        mcfw_multicast_forward_free_id(cpmac_mcfw_sourceid);
+        tasklet_kill(&cpmac_mcfw_tasklet);
+        DEB_INFO("[%s] done\n", __FUNCTION__);
+    }
+}
+#endif /*--- #if 0 ---*/
+#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_probe(void) {
+    DEB_INFO("[%s] init\n", __FUNCTION__);
+
+    cpmac_event_handle = avm_event_source_register("Ethernet status",
+                                                     /*--- (1ull << avm_event_id_ethernet_status) ---*/
+                                                   (1ull << avm_event_id_ethernet_connect_status),
+                                                   cpmac_main_event_notify, NULL);
+    if(!cpmac_event_handle) {
+        DEB_ERR("[%s] Could not register avm_event_source!\n", __FUNCTION__);
+    }
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185))
+    if(cpmac_mcfw_init() != 0) {
+        DEB_ERR("[%s] cpmac_mcfw_init: failed!\n", __FUNCTION__);
+    }
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185))---*/
+}
+
+
+/* FIXME */
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if 0
+void cpmac_main_exit(void) {
+    struct net_device *dev;
+    cpmac_priv_t *cpmac_priv;
+    unsigned int i;
+
+    DEB_INFO("[%s] init\n", __FUNCTION__);
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+    cpmac_mcfw_exit();
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+#   if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE)
+    /* FIXME Activate the code! */
+#   else /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
+    avm_event_source_release(cpmac_event_handle);
+#   endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
+
+    /* FIXME Code might be duplicated in cpphy_entry_exit! */
+    for(i = 0; i < AVM_CPMAC_MAX_PHYS; i++) {
+        if((dev = g_dev_array[i].p_dev)) {
+            cpmac_priv = (cpmac_priv_t *) netdev_priv(dev);
+            cpmac_if_release(cpmac_priv);
+        }
+    }
+}
+#endif /*--- #if 0 ---*/
+
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 
