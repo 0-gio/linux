@@ -11,7 +11,6 @@
 
 #include <linux/types.h>
 
-
 /*
  * Partition definition structure:
  *
@@ -44,7 +43,7 @@
 
 struct mtd_partition {
 	const char *name;		/* identifier string */
-	const char *const *types;	/* names of parsers to use if any */
+	const char *const *types; /* names of parsers to use if any */
 	uint64_t size;			/* partition size */
 	uint64_t offset;		/* offset within the master MTD space */
 	uint32_t mask_flags;		/* master MTD flags to mask out for this partition */

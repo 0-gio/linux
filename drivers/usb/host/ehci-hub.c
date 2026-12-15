@@ -1,6 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  * Copyright (C) 2001-2004 by David Brownell
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
 /* this file is part of ehci-hcd.c */
@@ -16,13 +29,6 @@
 /*-------------------------------------------------------------------------*/
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
-
-#if defined(CONFIG_AVM_USB_SUSPEND) && defined(CONFIG_BCM963178)
-#define AVM_BCM_SUSPEND_WA
-// AVM/WKR: defines for BCM WA
-#define PORT_SUSPEND_BITS (PORT_POWER|PORT_SUSPEND|PORT_PE|PORT_CONNECT)
-#define PORT_IS_SE0(value) (((value) & (3 << 10)) == 0)
-#endif
 
 #ifdef	CONFIG_PM
 
@@ -303,14 +309,6 @@ static int ehci_bus_suspend (struct usb_hcd *hcd)
 	}
 	spin_unlock_irq(&ehci->lock);
 
-	if (changed && ehci_has_fsl_susp_errata(ehci))
-		/*
-		 * Wait for at least 10 millisecondes to ensure the controller
-		 * enter the suspend status before initiating a port resume
-		 * using the Force Port Resume bit (Not-EHCI compatible).
-		 */
-		usleep_range(10000, 20000);
-
 	if ((changed && ehci->has_tdi_phy_lpm) || fs_idle_delay) {
 		/*
 		 * Wait for HCD to enter low-power mode or for the bus
@@ -521,18 +519,10 @@ static int ehci_bus_resume (struct usb_hcd *hcd)
 	return -ESHUTDOWN;
 }
 
-static unsigned long ehci_get_resuming_ports(struct usb_hcd *hcd)
-{
-	struct ehci_hcd		*ehci = hcd_to_ehci(hcd);
-
-	return ehci->resuming_ports;
-}
-
 #else
 
 #define ehci_bus_suspend	NULL
 #define ehci_bus_resume		NULL
-#define ehci_get_resuming_ports	NULL
 
 #endif	/* CONFIG_PM */
 
@@ -594,15 +584,6 @@ static int check_reset_complete (
 			return port_status;
 		}
 
-#ifdef AVM_BCM_SUSPEND_WA
-		if (PORT_IS_SE0(port_status)) {
-			ehci_dbg(ehci, "port %d trigger disconnect\n",
-				index + 1);
-			port_status |= PORT_CSC;
-			port_status &= ~PORT_CONNECT;
-			return port_status;
-		}
-#endif
 		ehci_dbg (ehci, "port %d full speed --> companion\n",
 			index + 1);
 
@@ -659,7 +640,7 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 	 * always set, seem to clear PORT_OCC and PORT_CSC when writing to
 	 * PORT_POWER; that's surprising, but maybe within-spec.
 	 */
-	if (!ignore_oc)
+	if (!ignore_oc && !ehci->ignore_oc)
 		mask = PORT_CSC | PORT_PEC | PORT_OCC;
 	else
 		mask = PORT_CSC | PORT_PEC;
@@ -689,10 +670,6 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 		 */
 
 		if ((temp & mask) != 0 || test_bit(i, &ehci->port_c_suspend)
-#ifdef AVM_BCM_SUSPEND_WA
-				// AVM/WKR: query port for disconnect in SUSPEND mode
-				|| test_bit(i, &ehci->suspended_ports)
-#endif
 				|| (ehci->reset_done[i] && time_after_eq(
 					jiffies, ehci->reset_done[i]))) {
 			if (i < 7)
@@ -804,12 +781,12 @@ static struct urb *request_single_step_set_feature_urb(
 	atomic_inc(&urb->use_count);
 	atomic_inc(&urb->dev->urbnum);
 	urb->setup_dma = dma_map_single(
-			hcd->self.sysdev,
+			hcd->self.controller,
 			urb->setup_packet,
 			sizeof(struct usb_ctrlrequest),
 			DMA_TO_DEVICE);
 	urb->transfer_dma = dma_map_single(
-			hcd->self.sysdev,
+			hcd->self.controller,
 			urb->transfer_buffer,
 			urb->transfer_buffer_length,
 			DMA_FROM_DEVICE);
@@ -980,15 +957,8 @@ int ehci_hub_control(
 				spin_lock_irqsave(&ehci->lock, flags);
 			}
 			/* resume signaling for 20 msec */
-#ifdef AVM_BCM_SUSPEND_WA
-			// AVM/WKR trigger PORT_POWER instead of RESUME
-			dbg_port(ehci, "CL-SUSP-pre", wIndex + 1, temp);
-			ehci_writel(ehci, 0, status_reg);          // deactivate port
-			ehci_writel(ehci, PORT_POWER, status_reg); //recover BCM port
-#else
 			temp &= ~PORT_WAKE_BITS;
 			ehci_writel(ehci, temp | PORT_RESUME, status_reg);
-#endif
 			ehci->reset_done[wIndex] = jiffies
 					+ msecs_to_jiffies(USB_RESUME_TIMEOUT);
 			set_bit(wIndex, &ehci->resuming_ports);
@@ -1033,24 +1003,6 @@ int ehci_hub_control(
 		wIndex--;
 		status = 0;
 		temp = ehci_readl(ehci, status_reg);
-#ifdef AVM_BCM_SUSPEND_WA
-		// AVM/WKR: detect disconnect in SUSPEND mode WA for BCM SoC
-		if ((temp & PORT_SUSPEND_BITS) == PORT_SUSPEND_BITS) {
-			if ((PORT_IS_SE0(temp)) || (temp & PORT_CSC)) {
-				//se0 or CSC -> recover port and trigger disconnect
-				dbg_port(ehci, "GET-SUSP-disc", wIndex + 1, temp);
-				ehci_writel(ehci, 0, status_reg);          // deactivate port
-				ehci_writel(ehci, PORT_POWER, status_reg); // recover port
-				temp = ehci_readl(ehci, status_reg);
-				temp |= (PORT_CSC|PORT_PEC);
-				temp &= ~PORT_CONNECT; // trigger disconnect
-			} else if (test_bit(wIndex, &ehci->suspended_ports)) {
-				// still suspended -> schedule next check
-				dbg_port(ehci, "GET-SUSP-timer", wIndex + 1, temp);
-				mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
-			}
-		}
-#endif
 
 		// wPortChange bits
 		if (temp & PORT_CSC)
@@ -1058,7 +1010,7 @@ int ehci_hub_control(
 		if (temp & PORT_PEC)
 			status |= USB_PORT_STAT_C_ENABLE << 16;
 
-		if ((temp & PORT_OCC) && !ignore_oc){
+		if ((temp & PORT_OCC) && (!ignore_oc && !ehci->ignore_oc)) {
 			status |= USB_PORT_STAT_C_OVERCURRENT << 16;
 
 			/*
@@ -1250,18 +1202,7 @@ int ehci_hub_control(
 					wIndex, (temp1 & HOSTPC_PHCD) ?
 					"succeeded" : "failed");
 			}
-			if (ehci_has_fsl_susp_errata(ehci)) {
-				/* 10ms for HCD enter suspend */
-				spin_unlock_irqrestore(&ehci->lock, flags);
-				usleep_range(10000, 20000);
-				spin_lock_irqsave(&ehci->lock, flags);
-			}
 			set_bit(wIndex, &ehci->suspended_ports);
-#ifdef AVM_BCM_SUSPEND_WA
-			// trigger timer for BCM-Workaround
-			mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
-			temp = ehci_readl(ehci, status_reg);
-#endif
 			break;
 		case USB_PORT_FEAT_POWER:
 			if (HCS_PPC(ehci->hcs_params)) {

@@ -7,43 +7,38 @@
 # command after changing this file, to see if there are
 # any tracked files which get ignored after the change.
 #
-# Normal rules (sorted alphabetically)
+# Normal rules
 #
 .*
-*.a
-*.asn1.[ch]
-*.bin
-*.bz2
-*.c.[012]*.*
-*.dtb
-*.dtb.S
-*.dwo
-*.elf
-*.gcno
-*.gz
-*.i
-*.ko
-*.lex.c
-*.ll
-*.lst
-*.lz4
-*.lzma
-*.lzo
-*.mod.c
 *.o
 *.o.*
-*.order
-*.patch
+*.a
 *.s
+*.ko
 *.so
 *.so.dbg
-*.su
+*.mod.c
+*.i
+*.lst
 *.symtypes
-*.tab.[ch]
+*.order
+*.elf
+*.bin
 *.tar
+*.gz
+*.bz2
+*.lzma
 *.xz
-Module.symvers
+*.lz4
+*.lzo
+*.patch
+*.gcno
+*.ll
 modules.builtin
+Module.symvers
+*.dwo
+*.su
+*.c.[012]*.*
 
 #
 # Top-level generic files
@@ -53,26 +48,16 @@ modules.builtin
 /linux
 /vmlinux
 /vmlinux.32
-/vmlinux.map
 /vmlinux-gdb.py
 /vmlinuz
 /System.map
 /Module.markers
-
-#
-# RPM spec file (make rpm-pkg)
-#
-/*.spec
+/notags
 
 #
 # Debian directory (make deb-pkg)
 #
 /debian/
-
-#
-# Snap directory (make snap-pkg)
-#
-/snap/
 
 #
 # tar directory (make tar*-pkg)
@@ -88,12 +73,20 @@ modules.builtin
 !.clang-format
 
 #
+# Generated c files
+#
+arch/mips/boot/compressed/ashldi3.c
+arch/mips/boot/compressed/bswapsi.c
+
+#
 # Generated include files
 #
 include/config
 include/generated
-include/ksym
 arch/*/include/generated
+arch/mips/boot/compressed/ashldi3.c
+arch/mips/boot/compressed/bswapsi.c
+user_headers/
 
 # stgit generated dirs
 patches-*
@@ -105,6 +98,8 @@ series
 # cscope files
 cscope.*
 ncscope.*
+
+compile_commands.json
 
 # gnu global files
 GPATH
@@ -134,8 +129,54 @@ all.config
 # Kdevelop4
 *.kdev4
 
-brcm_sdk/
-compile_commands.json
+#
+# AVM kernel (sub)projects
+#
+drivers/char/avm_net_trace/
+drivers/char/avm_new/
+drivers/char/avm_power/
+drivers/char/tffs/
+drivers/dsl/
+drivers/isdn/capi_oslib/
+drivers/net/avm_cpmac/
+drivers/net/avm_coredump/
+net/avm_pa/
 
-avm/make/generated
-GNUmakefile
+#
+# AVM header
+#
+include/linux/ar7wdt.h
+include/linux/avm_debug.h
+include/linux/avm_event.h
+include/linux/avm_helpers.h
+include/linux/avm_kpi.h
+include/linux/avm_net_trace.h
+include/linux/avm_net_trace_ioctl.h
+include/linux/avm_pa.h
+include/linux/avm_pa_hw.h
+include/linux/avm_pa_ifx_multiplexer.h
+include/linux/avm_power.h
+include/linux/avm_profile.h
+include/linux/avm_reboot_status.h
+include/linux/capi_oslib.h
+include/linux/codec_dsp.h
+include/linux/import_rtp.h
+include/linux/irq_on.h
+include/linux/new_capi.h
+include/linux/rprot_nettty.h
+include/linux/rtp_fastpath.h
+include/linux/simple_mempool.h
+include/linux/simple_proc.h
+include/linux/tffs.h
+include/uapi/linux/avm_event.h
+include/uapi/linux/avm_net_trace_ioctl.h
+include/uapi/linux/capi_oslib.h
+include/uapi/linux/import_rtp.h
+include/uapi/linux/rprot_nettty.h
+include/uapi/linux/tffs.h
+
+#
+# AVM Header Introduced with New Kernel Wrapper
+#
+/include/avm
+/include/uapi/avm

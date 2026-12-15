@@ -26,22 +26,18 @@ config USB_DEFAULT_PERSIST
 	  unplugged, causing any mounted filesystems to be lost.  The
 	  persist feature can still be enabled for individual devices
 	  through the power/persist sysfs node. See
-	  Documentation/driver-api/usb/persist.rst for more info.
+	  Documentation/usb/persist.txt for more info.
 
 	  If you have any questions about this, say Y here, only say N
 	  if you know exactly what you are doing.
 
 config AVM_USB_SUSPEND
 	bool "Enable AVM USB Suspend Feature"
-	depends on !PM
 	default n
 	select USB_DEFAULT_PERSIST
 	help
 	  Say Y here if you need AVM USB power management
-	  Used for USB 3.0 Storage to avoid WLAN interference
 	  Do not use with CONFIG_PM
-
-	  If you are unsure about this, say N here.
 
 config USB_DYNAMIC_MINORS
 	bool "Dynamic USB minor allocation"
