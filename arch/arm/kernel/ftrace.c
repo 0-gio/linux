@@ -14,13 +14,12 @@
 
 #include <linux/ftrace.h>
 #include <linux/uaccess.h>
-#include <linux/module.h>
-#include <linux/stop_machine.h>
 
 #include <asm/cacheflush.h>
 #include <asm/opcodes.h>
 #include <asm/ftrace.h>
-#include <asm/insn.h>
+
+#include "insn.h"
 
 #ifdef CONFIG_THUMB2_KERNEL
 #define	NOP		0xf85deb04	/* pop.w {lr} */
@@ -29,23 +28,6 @@
 #endif
 
 #ifdef CONFIG_DYNAMIC_FTRACE
-
-static int __ftrace_modify_code(void *data)
-{
-	int *command = data;
-
-	set_kernel_text_rw();
-	ftrace_modify_all_code(*command);
-	set_kernel_text_ro();
-
-	return 0;
-}
-
-void arch_ftrace_update_code(int command)
-{
-	stop_machine(__ftrace_modify_code, &command, NULL);
-}
-
 #ifdef CONFIG_OLD_MCOUNT
 #define OLD_MCOUNT_ADDR	((unsigned long) mcount)
 #define OLD_FTRACE_ADDR ((unsigned long) ftrace_caller_old)
@@ -81,24 +63,9 @@ static unsigned long adjust_address(struct dyn_ftrace *rec, unsigned long addr)
 }
 #endif
 
-int ftrace_arch_code_modify_prepare(void)
+static unsigned long ftrace_call_replace(unsigned long pc, unsigned long addr)
 {
-	set_all_modules_text_rw();
-	return 0;
-}
-
-int ftrace_arch_code_modify_post_process(void)
-{
-	set_all_modules_text_ro();
-	/* Make sure any TLB misses during machine stop are cleared. */
-	flush_tlb_all();
-	return 0;
-}
-
-static unsigned long ftrace_call_replace(unsigned long pc, unsigned long addr,
-					 bool warn)
-{
-	return arm_gen_branch_link(pc, addr, warn);
+	return arm_gen_branch_link(pc, addr);
 }
 
 static int ftrace_modify_code(unsigned long pc, unsigned long old,
@@ -137,14 +104,14 @@ int ftrace_update_ftrace_func(ftrace_func_t func)
 	int ret;
 
 	pc = (unsigned long)&ftrace_call;
-	new = ftrace_call_replace(pc, (unsigned long)func, true);
+	new = ftrace_call_replace(pc, (unsigned long)func);
 
 	ret = ftrace_modify_code(pc, 0, new, false);
 
 #ifdef CONFIG_OLD_MCOUNT
 	if (!ret) {
 		pc = (unsigned long)&ftrace_call_old;
-		new = ftrace_call_replace(pc, (unsigned long)func, true);
+		new = ftrace_call_replace(pc, (unsigned long)func);
 
 		ret = ftrace_modify_code(pc, 0, new, false);
 	}
@@ -157,21 +124,9 @@ int ftrace_make_call(struct dyn_ftrace *rec, unsigned long addr)
 {
 	unsigned long new, old;
 	unsigned long ip = rec->ip;
-	unsigned long aaddr = adjust_address(rec, addr);
-	struct module *mod = NULL;
-
-#ifdef CONFIG_ARM_MODULE_PLTS
-	mod = rec->arch.mod;
-#endif
 
 	old = ftrace_nop_replace(rec);
-	new = ftrace_call_replace(ip, aaddr, !mod);
-#ifdef CONFIG_ARM_MODULE_PLTS
-	if (!new && mod) {
-		aaddr = get_module_plt(mod, ip, aaddr);
-		new = ftrace_call_replace(ip, aaddr, true);
-	}
-#endif
+	new = ftrace_call_replace(ip, adjust_address(rec, addr));
 
 	return ftrace_modify_code(rec->ip, old, new, true);
 }
@@ -179,29 +134,12 @@ int ftrace_make_call(struct dyn_ftrace *rec, unsigned long addr)
 int ftrace_make_nop(struct module *mod,
 		    struct dyn_ftrace *rec, unsigned long addr)
 {
-	unsigned long aaddr = adjust_address(rec, addr);
 	unsigned long ip = rec->ip;
 	unsigned long old;
 	unsigned long new;
 	int ret;
 
-#ifdef CONFIG_ARM_MODULE_PLTS
-	/* mod is only supplied during module loading */
-	if (!mod)
-		mod = rec->arch.mod;
-	else
-		rec->arch.mod = mod;
-#endif
-
-	old = ftrace_call_replace(ip, aaddr,
-				  !IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || !mod);
-#ifdef CONFIG_ARM_MODULE_PLTS
-	if (!old && mod) {
-		aaddr = get_module_plt(mod, ip, aaddr);
-		old = ftrace_call_replace(ip, aaddr, true);
-	}
-#endif
-
+	old = ftrace_call_replace(ip, adjust_address(rec, addr));
 	new = ftrace_nop_replace(rec);
 	ret = ftrace_modify_code(ip, old, new, true);
 
@@ -209,8 +147,7 @@ int ftrace_make_nop(struct module *mod,
 	if (ret == -EINVAL && addr == MCOUNT_ADDR) {
 		rec->arch.old_mcount = true;
 
-		old = ftrace_call_replace(ip, adjust_address(rec, addr),
-					  !IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || !mod);
+		old = ftrace_call_replace(ip, adjust_address(rec, addr));
 		new = ftrace_nop_replace(rec);
 		ret = ftrace_modify_code(ip, old, new, true);
 	}
@@ -219,8 +156,10 @@ int ftrace_make_nop(struct module *mod,
 	return ret;
 }
 
-int __init ftrace_dyn_arch_init(void)
+int __init ftrace_dyn_arch_init(void *data)
 {
+	*(unsigned long *)data = 0;
+
 	return 0;
 }
 #endif /* CONFIG_DYNAMIC_FTRACE */
@@ -250,7 +189,7 @@ void prepare_ftrace_return(unsigned long *parent, unsigned long self_addr,
 	}
 
 	err = ftrace_push_return_trace(old, self_addr, &trace.depth,
-				       frame_pointer, NULL);
+				       frame_pointer);
 	if (err == -EBUSY) {
 		*parent = old;
 		return;

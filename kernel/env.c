@@ -7,7 +7,7 @@
 
 #include <asm/prom.h>
 #define EMIF_ADDRESS
-#define phys_to_virt /*--- nur beim ARM notwendig ---*/
+#define phys_to_virt	/*--- nur beim ARM notwendig ---*/
 
 #if defined(DEBUG) || defined(DEBUG_PROM_INIT)
 static const int debug_prom_init = 1;
@@ -33,8 +33,8 @@ static void _env_debug_print_env(char **myenv)
 	pr_err("myenvp=%p\n", myenv);
 
 	for (i = 0; myenv[i] && myenv[i + 1]; i += 2)
-		pr_err("(%p)%s : (%p)%s\n", myenv[i], myenv[i], myenv[i + 1],
-		       myenv[i + 1]);
+		pr_err("(%p)%s : (%p)%s\n",
+		       myenv[i], myenv[i], myenv[i + 1], myenv[i + 1]);
 }
 
 static void _env_debug_print_cmdline(int argc, char **argv)
@@ -59,20 +59,24 @@ static void _env_debug_env_location(const char *prefix,
 
 	switch (env_location) {
 	case ENV_LOCATION_FLASH:
-		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n", prefix, index,
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
 		       (char *)phys_to_virt(envp[index]),
 		       (char *)EMIF_ADDRESS(envp[index + 1]));
 		break;
 
 	case ENV_LOCATION_PHY_RAM:
-		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n", prefix, index,
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
 		       (char *)phys_to_virt(envp[index]),
 		       (char *)phys_to_virt(envp[index + 1]));
 		break;
 
 	default:
-		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n", prefix, index,
-		       (char *)envp[index], (char *)envp[index + 1]);
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
+		       (char *)envp[index],
+		       (char *)envp[index + 1]);
 	}
 }
 
@@ -123,7 +127,7 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 		strcat(p, (char *)phys_to_virt(_prom_envp[i]));
 		p += strlen((char *)phys_to_virt(_prom_envp[i])) + 1;
 
-		while ((unsigned int)p & 0x3) /* align auf naechstes wort */
+		while ((unsigned int)p & 0x3)	/* align auf naechstes wort */
 			*p++ = '\0';
 
 		_local_envp[i + 1] = p;
@@ -131,19 +135,19 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 		case ENV_LOCATION_FLASH:
 			strcat(p, (char *)EMIF_ADDRESS(_prom_envp[i + 1]));
 			p += strlen((char *)EMIF_ADDRESS(_prom_envp[i + 1])) +
-			     1;
+			    1;
 			break;
 		case ENV_LOCATION_PHY_RAM:
 			strcat(p, (char *)phys_to_virt(_prom_envp[i + 1]));
 			p += strlen((char *)phys_to_virt(_prom_envp[i + 1])) +
-			     1;
+			    1;
 			break;
 		case ENV_LOCATION_VIRT_RAM:
 			strcat(p, (char *)(_prom_envp[i + 1]));
 			p += strlen((char *)(_prom_envp[i + 1])) + 1;
 			break;
 		}
-		while ((unsigned int)p & 0x3) /* align auf naechstes wort */
+		while ((unsigned int)p & 0x3)	/* align auf naechstes wort */
 			*p++ = '\0';
 	}
 
@@ -154,12 +158,32 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 	err = kstrtoul(prom_getenv("HWRevision"), 10, &fritz_box_hw_revision);
 	if (err)
 		pr_err("%s: Unable to get hardware revision (HWRevision) from "
-		       "PROM (error: %d)\n",
-		       __func__, err);
+		       "PROM (error: %d)\n", __func__, err);
 }
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
+const char *_ipq806x_dt_dummy_prom_env[] = {
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)
+    "HWRevision",       "211",
+    "HWSubRevision",    "1",
+    "ProductID",        "QCA_ARM",
+    "SerialNumber",     "0000000000000000",
+    "maca",             "00:03:7f:ba:db:00",
+    "macb",             "00:03:7f:ba:db:01",
+    "usb_board_mac",    "00:03:7f:ba:db:02",
+    "usb_rndis_mac",    "00:03:7f:ba:db:03",
+    "macdsl",           "00:03:7f:ba:db:04",
+    "linux_fs_start",   "1",
+    "mtd0",             "0x00000000,0x10000000",        // dummy, UBI volume
+    "mtd1",             "0x01740000,0x01f40000",  // kernel 0
+    "mtd2",             "0x00000000,0x01340000",        // Urlader
+    "mtd3",             "0x01340000,0x01740000",  // NAND-TFFS
+    "mtd4",             "0x01f40000,0x02740000",  // kernel 1
+    "mtd5",             "0x02740000,0x10000000", // UBI
+    NULL,			    NULL
+#endif
+};
 #if IS_ENABLED(CONFIG_OF_AVM_DT_ENV)
 #include <linux/of_fdt.h>
 #include <linux/of.h>
@@ -167,36 +191,37 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 /*
  *  Retrieves the AMV Environment Variables from the Device Tree
  */
-char *__must_check prom_getenv_device_tree(const char *envname)
-{
-	//Check if we have a device tree
-	if (of_have_populated_dt()) {
-		struct device_node *node;
-		char *string = 0;
-		//Go to the chosen node where the environment is stored
-		node = of_find_node_by_path("/chosen");
-		if (!node) {
-			pr_err("Chosen node not found\n");
-			return 0;
-		}
-		//check if the is a property with the name specified by envname
-		if (of_property_read_string(node, envname,
-					    (const char **)&string) == 0) {
-			pr_debug("Found env %s\n", string);
-			return string;
-		} else {
-			pr_err("Could not find Env '%s' in the device tree \n",
-			       envname);
-			return 0;
-		}
-	} else {
-		pr_err("Device Tree not populated\n");
-		return NULL;
-	}
+char *__must_check prom_getenv_device_tree(char *envname){
+    //Check if we have a device tree
+    if(of_have_populated_dt()){
+	    struct device_node *node;
+        char *string = 0;
+        //Go to the chosen node where the environment is stored
+        node =  of_find_node_by_path("/chosen");
+        if(!node){
+            pr_err("Chosen node not found\n");
+            return 0;
+        }
+        //check if the is a property with the name specified by envname
+        if(of_property_read_string(node, envname, (const char **) &string) == 0){
+            pr_debug("Found env %s\n", string);
+            return string;
+        }
+        else{
+            pr_err("Could not find Env '%s' in the device tree \n", envname);
+            return 0;
+        }
+    }
+    else{
+        pr_err("Device Tree not populated\n");
+        return NULL;
+    }
+
 }
 #endif
 
-char *__must_check prom_getenv(const char *envname)
+
+char *__must_check prom_getenv(char *envname)
 {
 	/*
 	 * Return a pointer to the given environment variable.
@@ -206,11 +231,25 @@ char *__must_check prom_getenv(const char *envname)
 	 */
 
 #if IS_ENABLED(CONFIG_OF_AVM_DT_ENV)
-	pr_debug("Retrieving %s from device tree\n", envname);
-	return prom_getenv_device_tree(envname);
+    pr_debug("Retrieving %s from device tree\n", envname);
+    return prom_getenv_device_tree(envname);
 #else
 	int i;
 	int index = 0;
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)
+	if (IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)) {
+		union {
+			int *i;
+			const char **s;
+		} dummy_prom_env;
+
+		pr_info("%s: Querying '%s' in IPQ806x dummy environment.\n",
+			__func__, envname);
+
+		dummy_prom_env.s = _ipq806x_dt_dummy_prom_env;
+		_prom_envp = dummy_prom_env.i;
+	}
+#endif
 
 	if (!_prom_envp)
 		return NULL;
@@ -223,6 +262,10 @@ char *__must_check prom_getenv(const char *envname)
 		if (strncmp(envname, env_str, i) == 0)
 			return (char *)_prom_envp[index + 1];
 	}
+
+	if (IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY))
+		pr_err("%s: name '%s' is not in IPQ806x dummy environment.\n",
+		       __func__, envname);
 
 	return NULL;
 #endif

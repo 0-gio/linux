@@ -18,14 +18,12 @@
 
 #undef DEBUG
 
-#include <linux/bootmem.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/smp.h>
 #include <linux/cpumask.h>
 #include <linux/interrupt.h>
 #include <linux/compiler.h>
-#include <linux/irqchip/mips-gic.h>
 
 #include <linux/atomic.h>
 #include <asm/cacheflush.h>
@@ -39,40 +37,232 @@
 #include <asm/mipsmtregs.h>
 #include <asm/mips_mt.h>
 #include <asm/amon.h>
-#ifdef CONFIG_LTQ_VMB
-#include <asm/ltq_vmb.h>
-#endif
-#ifdef CONFIG_AVM_ENHANCED
-#include <asm/dsp.h>
-#endif /*--- #ifdef CONFIG_AVM_ENHANCED ---*/
+#include <asm/gic.h>
+#include <asm/gcmpregs.h>
+#include <asm/bootinfo.h>
 
-#ifdef CONFIG_LTQ_ITC
-#include <asm/ltq_itc.h>
+#ifdef CONFIG_EVA
+extern int gcmp_present;
+extern unsigned long _gcmp_base;
+static unsigned long bev_location = -1;
+
+static int rd_bev_location(char *p)
+{
+	if (p && strlen(p)) {
+		bev_location = memparse(p, &p);
+	} else
+		bev_location = 0xbfc00000;
+	return 0;
+}
+early_param("force-bev-location", rd_bev_location);
+
+static void BEV_overlay_segment_map_check(unsigned long excBase,
+	unsigned long excMask, unsigned long excSize)
+{
+	unsigned long addr;
+
+	if ((excBase == (IO_BASE + IO_SHIFT)) && (excSize == IO_SIZE))
+		return;
+
+	printk("WARNING: BEV overlay segment doesn't fit whole I/O reg space, NMI/EJTAG/sRESET may not work\n");
+
+	if ((MAP_BASE < (excBase + excSize)) && (excBase < VMALLOC_END))
+		panic("BEV Overlay segment overlaps VMALLOC area\n");
+#ifdef CONFIG_HIGHMEM
+	if ((PKMAP_BASE < (excBase + excSize)) &&
+	    (excBase < (PKMAP_BASE + (PAGE_SIZE*(LAST_PKMAP-1)))))
+		panic("BEV Overlay segment overlaps HIGHMEM/PKMAP area\n");
+#endif
+	for (addr = excBase; addr < (excBase + excSize); addr += PAGE_SIZE) {
+		if (page_is_ram(__pa(addr>>PAGE_SHIFT)))
+			panic("BEV Overlay segment overlaps memory at %lx\n",addr);
+	}
+}
+
+void BEV_overlay_segment(void)
+{
+	unsigned long RExcBase;
+	unsigned long RExcExtBase;
+	unsigned long excBase;
+	unsigned long excMask;
+	unsigned long excSize;
+	unsigned long addr;
+	char *p;
+
+	printk("IO: BASE = 0x%lx, SHIFT = 0x%lx, SIZE = 0x%lx\n",IO_BASE, IO_SHIFT, IO_SIZE);
+	RExcBase = GCMPCLCB(RESETBASE);
+	RExcExtBase = GCMPCLCB(RESETBASEEXT);
+	printk("GCMP base addr = 0x%lx, CLB: ResetExcBase = 0x%lx, ResetExcExtBase = 0x%lx\n",
+		_gcmp_base,RExcBase,RExcExtBase);
+	if ( !(RExcExtBase & 0x1) )
+		return;
+
+	if (bev_location == -1) {
+		if ((p = strstr(arcs_cmdline, "force-bev-location")))
+			rd_bev_location(p);
+	}
+	if (bev_location != -1) {
+		addr = fls((IO_BASE + IO_SHIFT) ^ bev_location);
+nextSize:
+		if (addr > 28)
+			panic("enforced BEV location is too far from I/O reg space\n");
+
+		excMask = (0xffffffffUL >> (32 - addr));
+		excBase = bev_location & ~excMask;
+		if (((IO_BASE + IO_SHIFT + IO_SIZE - 1) & ~excMask) != excBase) {
+			addr++;
+			goto nextSize;
+		}
+		excSize = ((excBase | excMask) + 1) - excBase;
+		printk("Setting BEV = 0x%lx, Overlay segment = 0x%lx, size = 0x%lx\n",
+			bev_location, excBase, excSize);
+
+		BEV_overlay_segment_map_check(excBase, excMask, excSize);
+
+		GCMPCLCB(RESETBASEEXT) = (GCMPCLCB(RESETBASEEXT) &
+			~GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
+			(excMask & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK);
+		GCMPCLCB(RESETBASE) = (GCMPCLCB(RESETBASE) & ~GCMP_CCB_RESETBASE_BEV_MSK) |
+			bev_location;
+		RExcBase = GCMPCLCB(RESETBASE);
+		RExcExtBase = GCMPCLCB(RESETBASEEXT);
+
+		return;
+	}
+
+	excBase = RExcBase & GCMP_CCB_RESETBASE_BEV_MSK;
+	excMask = (RExcExtBase & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
+		    GCMP_CCB_RESETEXTBASE_BEV_MASK_LOWBITS;
+	excBase &= ~excMask;
+	excSize = ((excBase | excMask) + 1) - excBase;
+	printk("BEV Overlay segment = 0x%lx, size = 0x%lx\n",excBase, excSize);
+
+	BEV_overlay_segment_map_check(excBase, excMask, excSize);
+}
+#endif
+
+#ifdef CONFIG_EVA
+extern int gcmp_present;
+extern unsigned long _gcmp_base;
+static unsigned long bev_location = -1;
+
+static int rd_bev_location(char *p)
+{
+	if ((strlen(p) > 19) && (*(p + 18) == '=')) {
+		p += 19;
+		bev_location = memparse(p, &p);
+	} else
+		bev_location = 0xbfc00000;
+	return 0;
+}
+early_param("force-bev-location", rd_bev_location);
+
+static void BEV_overlay_segment_map_check(unsigned long excBase,
+	unsigned long excMask, unsigned long excSize)
+{
+	unsigned long addr;
+
+	if ((excBase == (IO_BASE + IO_SHIFT)) && (excSize == IO_SIZE))
+		return;
+
+	printk("WARNING: BEV overlay segment doesn't fit whole I/O reg space, NMI/EJTAG/sRESET may not work\n");
+
+	if ((MAP_BASE < (excBase + excSize)) && (excBase < VMALLOC_END))
+		panic("BEV Overlay segment overlaps VMALLOC area\n");
+#ifdef CONFIG_HIGHMEM
+	if ((PKMAP_BASE < (excBase + excSize)) &&
+	    (excBase < (PKMAP_BASE + (PAGE_SIZE*(LAST_PKMAP-1)))))
+		panic("BEV Overlay segment overlaps HIGHMEM/PKMAP area\n");
+#endif
+	for (addr = excBase; addr < (excBase + excSize); addr += PAGE_SIZE) {
+		if (page_is_ram(__pa(addr>>PAGE_SHIFT)))
+			panic("BEV Overlay segment overlaps memory at %lx\n",addr);
+	}
+}
+
+void BEV_overlay_segment(void)
+{
+	unsigned long RExcBase;
+	unsigned long RExcExtBase;
+	unsigned long excBase;
+	unsigned long excMask;
+	unsigned long excSize;
+	unsigned long addr;
+	char *p;
+
+	printk("IO: BASE = 0x%lx, SHIFT = 0x%lx, SIZE = 0x%lx\n",IO_BASE, IO_SHIFT, IO_SIZE);
+	RExcBase = GCMPCLCB(RESETBASE);
+	RExcExtBase = GCMPCLCB(RESETBASEEXT);
+	printk("GCMP base addr = 0x%lx, CLB: ResetExcBase = 0x%lx, ResetExcExtBase = 0x%lx\n",
+		_gcmp_base,RExcBase,RExcExtBase);
+	if ( !(RExcExtBase & 0x1) )
+		return;
+
+	if (bev_location == -1) {
+		if ((p = strstr(arcs_cmdline, "force-bev-location")))
+			rd_bev_location(p);
+	}
+	if (bev_location != -1) {
+		addr = fls((IO_BASE + IO_SHIFT) ^ bev_location);
+nextSize:
+		if (addr > 28)
+			panic("enforced BEV location is too far from I/O reg space\n");
+
+		excMask = (0xffffffffUL >> (32 - addr));
+		excBase = bev_location & ~excMask;
+		if (((IO_BASE + IO_SHIFT + IO_SIZE - 1) & ~excMask) != excBase) {
+			addr++;
+			goto nextSize;
+		}
+		excSize = ((excBase | excMask) + 1) - excBase;
+		printk("Setting BEV = 0x%lx, Overlay segment = 0x%lx, size = 0x%lx\n",
+			bev_location, excBase, excSize);
+
+		BEV_overlay_segment_map_check(excBase, excMask, excSize);
+
+		GCMPCLCB(RESETBASEEXT) = (GCMPCLCB(RESETBASEEXT) &
+			~GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
+			(excMask & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK);
+		GCMPCLCB(RESETBASE) = (GCMPCLCB(RESETBASE) & ~GCMP_CCB_RESETBASE_BEV_MSK) |
+			bev_location;
+		RExcBase = GCMPCLCB(RESETBASE);
+		RExcExtBase = GCMPCLCB(RESETBASEEXT);
+
+		return;
+	}
+
+	excBase = RExcBase & GCMP_CCB_RESETBASE_BEV_MSK;
+	excMask = (RExcExtBase & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
+		    GCMP_CCB_RESETEXTBASE_BEV_MASK_LOWBITS;
+	excBase &= ~excMask;
+	excSize = ((excBase | excMask) + 1) - excBase;
+	printk("BEV Overlay segment = 0x%lx, size = 0x%lx\n",excBase, excSize);
+
+	BEV_overlay_segment_map_check(excBase, excMask, excSize);
+}
 #endif
 
 static void cmp_init_secondary(void)
 {
-	struct cpuinfo_mips *c __maybe_unused = &current_cpu_data;
-
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	init_dsp(); /* initialize DSP register cpux */
-#endif
-	write_c0_errorepc(0);
+	struct cpuinfo_mips *c = &current_cpu_data;
 
 	/* Assume GIC is present */
-	change_c0_status(ST0_IM, STATUSF_IP2 | STATUSF_IP3 | STATUSF_IP4 |
-				 STATUSF_IP5 | STATUSF_IP6 | STATUSF_IP7);
+	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 | STATUSF_IP6 |
+				 STATUSF_IP7);
 
-	/* Enable per-cpu interrupts: platform specific */
-
-#ifdef CONFIG_MIPS_MT_SMP
+	c->core = (read_c0_ebase() & 0x3ff) >> (fls(smp_num_siblings)-1);
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 	if (cpu_has_mipsmt)
 		c->vpe_id = (read_c0_tcbind() >> TCBIND_CURVPE_SHIFT) &
 			TCBIND_CURVPE;
 #endif
+#ifdef CONFIG_MIPS_MT_SMTC
+	c->tc_id  = (read_c0_tcbind() & TCBIND_CURTC) >> TCBIND_CURTC_SHIFT;
+#endif
 
-#ifdef CONFIG_LTQ_ITC
-	itc_init();
+#ifdef CONFIG_EVA
+	if (gcmp_present)
+		BEV_overlay_segment();
 #endif
 }
 
@@ -86,23 +276,19 @@ static void cmp_smp_finish(void)
 #ifdef CONFIG_MIPS_MT_FPAFF
 	/* If we have an FPU, enroll ourselves in the FPU-full mask */
 	if (cpu_has_fpu)
-		cpumask_set_cpu(smp_processor_id(), &mt_fpu_cpumask);
+		cpu_set(smp_processor_id(), mt_fpu_cpumask);
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
 	local_irq_enable();
 }
 
-void play_dead(void)
+static void cmp_cpus_done(void)
 {
-	unsigned int cpu;
-
-	cpu = smp_processor_id();
-	pr_info("CPU%d going offline\n", cpu);
+	pr_debug("SMPCMP: CPU%d: %s\n", smp_processor_id(), __func__);
 }
 
-static void *stub_addr;
-
-/* Setup the PC, SP, and GP of a secondary processor and start it running
+/*
+ * Setup the PC, SP, and GP of a secondary processor and start it running
  * smp_bootstrap is the place to resume from
  * __KSTK_TOS(idle) is apparently the stack pointer
  * (unsigned long)idle->thread_info the gp
@@ -111,123 +297,35 @@ static void cmp_boot_secondary(int cpu, struct task_struct *idle)
 {
 	struct thread_info *gp = task_thread_info(idle);
 	unsigned long sp = __KSTK_TOS(idle);
-	unsigned long pc = (unsigned long)stub_addr;
+	unsigned long pc = (unsigned long)&smp_bootstrap;
 	unsigned long a0 = 0;
-#ifdef CONFIG_LTQ_VMB
-	int ret;
-	struct CPU_launch_t cpu_launch;
-#endif
 
 	pr_debug("SMPCMP: CPU%d: %s cpu %d\n", smp_processor_id(),
 		__func__, cpu);
 
-#ifdef CONFIG_LTQ_VMB
-	ret = vmb_cpu_alloc(cpu, "LINUX");
-	if (ret == -VMB_EBUSY) {
-		pr_err("VPE %d is Busy !!!\n", cpu);
-		ret = vmb_cpu_alloc(MAX_CPU, "LINUX");
-		pr_err("[%s]:[%d] CPU ret = %d\n",
-		       __func__, __LINE__, ret);
-		if (ret == -VMB_EBUSY) {
-			pr_err("ALL the CPUs are Busy !\n");
-			return;
-		}
-	}
-
-	memset(&cpu_launch, 0, sizeof(struct CPU_launch_t));
-
-#if defined(CONFIG_VMB_LAUNCH_KSEG1)
-	cpu_launch.start_addr = CKSEG1ADDR(pc);
-#else
-	cpu_launch.start_addr = pc;
+#if 0
+	/* Needed? */
+	local_flush_icache_range((unsigned long)gp,
+			   (unsigned long)(gp + sizeof(struct thread_info)));
 #endif
-	cpu_launch.sp = sp;
-	cpu_launch.gp = (unsigned long)gp;
-	cpu_launch.a0 = a0;
 
-	ret = vmb_cpu_start(ret, cpu_launch, 0, 0, 0);
-	if (ret == -VMB_ETIMEOUT || ret == -VMB_ENACK) {
-		pr_err("[%s]:[%d] FW %s could not be launched on CPU %d.",
-		       __func__, __LINE__, "LINUX", cpu);
-		pr_err("The CPU has been force reset. Please use alloc and then start.\n");
-		return;
-	}
-#else
 	amon_cpu_start(cpu, pc, sp, (unsigned long)gp, a0);
-#endif
 }
 
-static unsigned int core_vpe_count(unsigned int core)
-{
-	unsigned int cfg;
-
-	if ((!IS_ENABLED(CONFIG_MIPS_MT_SMP) || !cpu_has_mipsmt) &&
-	    (!IS_ENABLED(CONFIG_CPU_MIPSR6) || !cpu_has_vp))
-		return 1;
-
-	mips_cm_lock_other(core, 0);
-	cfg = read_gcr_co_config() & CM_GCR_Cx_CONFIG_PVPE_MSK;
-	mips_cm_unlock_other();
-	return (cfg >> CM_GCR_Cx_CONFIG_PVPE_SHF) + 1;
-}
-
-/*Common setup before any secondaries are started
+/*
+ * Common setup before any secondaries are started
  */
 void __init cmp_smp_setup(void)
 {
 	int i;
 	int ncpu = 0;
-	unsigned int ncores, nvpes, core_vpes;
-	int c, v, v_min;
 
-	/* Use a stub if the kernel code is located in >256MB, but we
-	 * are configured to run in EVA mode.
-	 */
-	if (IS_ENABLED(CONFIG_EVA) &&
-	    (unsigned long)smp_bootstrap_end > ARCH_LOW_ADDRESS_LIMIT) {
-		size_t stub_len = smp_bootstrap_end - (char *)&smp_bootstrap;
-		phys_addr_t stub_phys;
-
-		stub_addr = alloc_bootmem_low(stub_len);
-		stub_phys = virt_to_phys(stub_addr);
-
-		memcpy(stub_addr, &smp_bootstrap, stub_len);
-		pr_info("SMPCMP: initialized the EVA stub code: %zu@%pa\n",
-			stub_len, &stub_phys);
-	} else {
-		stub_addr = &smp_bootstrap;
-	}
-
-	pr_info("SMPCMP: CPU%d: %s\n", smp_processor_id(), __func__);
-
-	/* Detect & record VPE topology */
-	ncores = mips_cm_numcores();
-	pr_info("%s topology ", cpu_has_mips_r6 ? "VP" : "VPE");
-
-	for (c = nvpes = 0; c < ncores; c++) {
-		core_vpes = core_vpe_count(c);
-		pr_cont("%c%u", c ? ',' : '{', core_vpes);
-
-		/* Use the number of VPEs in core 0 for smp_num_siblings */
-		if (!c)
-			smp_num_siblings = core_vpes;
-		v_min = NR_CPUS - nvpes;
-		v_min = min_t(int, core_vpes, v_min);
-		for (v = 0; v < v_min; v++) {
-			cpu_data[nvpes + v].core = c;
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_CPU_MIPSR6)
-			cpu_data[nvpes + v].vpe_id = v;
-#endif
-		}
-
-		nvpes += core_vpes;
-	}
-	pr_cont("} total %u\n", nvpes);
+	pr_debug("SMPCMP: CPU%d: %s\n", smp_processor_id(), __func__);
 
 #ifdef CONFIG_MIPS_MT_FPAFF
 	/* If we have an FPU, enroll ourselves in the FPU-full mask */
 	if (cpu_has_fpu)
-		cpumask_set_cpu(0, &mt_fpu_cpumask);
+		cpu_set(0, mt_fpu_cpumask);
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
 	for (i = 1; i < NR_CPUS; i++) {
@@ -244,6 +342,10 @@ void __init cmp_smp_setup(void)
 		unsigned int mvpconf0 = read_c0_mvpconf0();
 
 		nvpe = ((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1;
+#elif defined(CONFIG_MIPS_MT_SMTC)
+		unsigned int mvpconf0 = read_c0_mvpconf0();
+
+		nvpe = ((mvpconf0 & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
 #endif
 		smp_num_siblings = nvpe;
 	}
@@ -252,43 +354,22 @@ void __init cmp_smp_setup(void)
 
 void __init cmp_prepare_cpus(unsigned int max_cpus)
 {
-	unsigned int cca;
-	bool cca_unsuitable;
-
 	pr_debug("SMPCMP: CPU%d: %s max_cpus=%d\n",
 		 smp_processor_id(), __func__, max_cpus);
 
-	/* Detect whether the CCA is unsuited to multi-core SMP */
-	cca = read_c0_config() & CONF_CM_CMASK;
-	switch (cca) {
-	case 0x4: /* CWBE */
-	case 0x5: /* CWB */
-		pr_info("CCA is coherent, multi-core is fine\n");
-		/* The CCA is coherent, multi-core is fine */
-		cca_unsuitable = false;
-		break;
-
-	default:
-		pr_info("CCA is not coherent, multi-core is not usable\n");
-		/* CCA is not coherent, multi-core is not usable */
-		cca_unsuitable = true;
-	}
-
-#ifdef CONFIG_MIPS_MT
 	/*
 	 * FIXME: some of these options are per-system, some per-core and
 	 * some per-cpu
 	 */
 	mips_mt_set_cpuoptions();
-#endif
-
 }
 
 struct plat_smp_ops cmp_smp_ops = {
-	.send_ipi_single	= mips_smp_send_ipi_single,
-	.send_ipi_mask		= mips_smp_send_ipi_mask,
+	.send_ipi_single	= gic_send_ipi_single,
+	.send_ipi_mask		= gic_send_ipi_mask,
 	.init_secondary		= cmp_init_secondary,
 	.smp_finish		= cmp_smp_finish,
+	.cpus_done		= cmp_cpus_done,
 	.boot_secondary		= cmp_boot_secondary,
 	.smp_setup		= cmp_smp_setup,
 	.prepare_cpus		= cmp_prepare_cpus,

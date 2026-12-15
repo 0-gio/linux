@@ -736,11 +736,6 @@ s64 ntfs_compressed_attr_pread(struct ntfs_attr *na, s64 pos, s64 count,
 	/* If it is a resident attribute, simply use ntfs_attr_pread(). */
 	if (!NAttrNonResident(na))
 		return ntfs_attr_pread(na, pos, count, b);
-	if (na->compression_block_size < NTFS_SB_SIZE) {
-		antfs_log_error("Unsupported compression block size %ld\n",
-				(long)na->compression_block_size);
-		return -EOVERFLOW;
-	}
 	total = total2 = 0;
 	/* Zero out reads beyond initialized size. */
 	if (pos + count > na->initialized_size) {
@@ -1599,7 +1594,7 @@ static int ntfs_read_append(struct ntfs_attr *na,
  *	@retval negative error code on other error
  */
 static s32 ntfs_flush(struct ntfs_attr *na, struct runlist_element *rl,
-		      s64 offs, char *outbuf, s32 count, bool compress,
+		      s64 offs, const char *outbuf, s32 count, bool compress,
 		      bool appending, VCN *update_from)
 {
 	s32 rounded;
@@ -1620,8 +1615,6 @@ static s32 ntfs_flush(struct ntfs_attr *na, struct runlist_element *rl,
 	if (!compress) {
 		clsz = 1 << na->ni->vol->cluster_size_bits;
 		rounded = ((count - 1) | (clsz - 1)) + 1;
-		if (rounded > count)
-			memset(&outbuf[count], 0, rounded - count);
 		written = write_clusters(na->ni->vol, rl,
 					 offs, rounded, outbuf);
 		if (written != rounded && written >= 0)
@@ -1684,11 +1677,6 @@ s64 ntfs_compressed_pwrite(struct ntfs_attr *na, struct runlist_element *wrl,
 	if (na->unused_runs < 2) {
 		antfs_log_error("No unused runs for compressed write");
 		return -EIO;
-	}
-	if (na->compression_block_size < NTFS_SB_SIZE) {
-		antfs_log_error("Unsupported compression block size %ld\n",
-				(long)na->compression_block_size);
-		return -EOVERFLOW;
 	}
 	if (wrl->vcn < *update_from)
 		*update_from = wrl->vcn;
@@ -1875,11 +1863,6 @@ int ntfs_compressed_close(struct ntfs_attr *na, struct runlist_element *wrl,
 	if (*update_from < 0) {
 		antfs_log_error("Bad update vcn for compressed close");
 		return -EIO;
-	}
-	if (na->compression_block_size < NTFS_SB_SIZE) {
-		antfs_log_error("Unsupported compression block size %ld\n",
-				(long)na->compression_block_size);
-		return -EOVERFLOW;
 	}
 	if (wrl->vcn < *update_from)
 		*update_from = wrl->vcn;

@@ -19,7 +19,7 @@ asmlinkage void avm_DebugPrintf(const char *format, ...);
 void avm_DebugvPrintf(const char *format, va_list args);
 extern asmlinkage int printk_avm(const char *fmt, ...);
 
-#if KERNEL_VERSION(3, 5, 0) <= LINUX_VERSION_CODE
+#if KERNEL_VERSION(3, 10, 0) <= LINUX_VERSION_CODE
 extern asmlinkage int vprintk_avm(const char *format, va_list args);
 #endif
 

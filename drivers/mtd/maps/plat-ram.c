@@ -23,6 +23,7 @@
 
 #include <linux/module.h>
 #include <linux/types.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/ioport.h>
@@ -54,7 +55,7 @@ struct platram_info {
 
 static inline struct platram_info *to_platram_info(struct platform_device *dev)
 {
-	return platform_get_drvdata(dev);
+	return (struct platram_info *)platform_get_drvdata(dev);
 }
 
 /* platram_setrw
@@ -82,6 +83,8 @@ static inline void platram_setrw(struct platram_info *info, int to)
 static int platram_remove(struct platform_device *pdev)
 {
 	struct platram_info *info = to_platram_info(pdev);
+
+	platform_set_drvdata(pdev, NULL);
 
 	dev_dbg(&pdev->dev, "removing device\n");
 
@@ -112,6 +115,33 @@ static int platram_remove(struct platform_device *pdev)
 	return 0;
 }
 
+static void debug_print_memmaps(struct resource *root, int level)
+{
+	int i;
+	char prefix[30]; 
+
+	for (i = 0; i < level * 3; i++) {
+		prefix[i] = ' ';
+	}
+
+	prefix[i] = 0;
+
+	printk("%s   [%d]-----------\n", prefix, level);
+	printk("%s   name=%s \n", prefix, root->name);
+	printk("%s   start=0x%08x \n", prefix, (unsigned int)root->start);
+	printk("%s   end=0x%08x \n", prefix, (unsigned int)root->end);
+	printk("%s   flags=%#lx \n", prefix, (long unsigned int)root->flags);
+	printk("%s   ------------\n", prefix);
+
+	if (root->child) {
+		debug_print_memmaps(root->child, level + 1);
+	}
+
+	if (root->sibling) {
+		debug_print_memmaps(root->sibling, level);
+	}
+}
+
 /* platram_probe
  *
  * called from device drive system when a device matching our
@@ -125,18 +155,20 @@ static int platram_probe(struct platform_device *pdev)
 	struct resource *res;
 	int err = 0;
 
+	printk("[%s] %d\n ", __func__, __LINE__);
 	dev_dbg(&pdev->dev, "probe entered\n");
 
-	if (dev_get_platdata(&pdev->dev) == NULL) {
+	if (pdev->dev.platform_data == NULL) {
 		dev_err(&pdev->dev, "no platform data supplied\n");
 		err = -ENOENT;
 		goto exit_error;
 	}
 
-	pdata = dev_get_platdata(&pdev->dev);
+	pdata = pdev->dev.platform_data;
 
 	info = kzalloc(sizeof(*info), GFP_KERNEL);
 	if (info == NULL) {
+		dev_err(&pdev->dev, "no memory for flash info\n");
 		err = -ENOMEM;
 		goto exit_error;
 	}
@@ -169,16 +201,22 @@ static int platram_probe(struct platform_device *pdev)
 
 	/* register our usage of the memory area */
 
+	debug_print_memmaps(&iomem_resource, 0);
+
 	info->area = request_mem_region(res->start, info->map.size, pdev->name);
 	if (info->area == NULL) {
 		dev_err(&pdev->dev, "failed to request memory region\n");
+		debug_print_memmaps(&iomem_resource, 0);
 		err = -EIO;
 		goto exit_free;
 	}
 
 	/* remap the memory area */
 
-	info->map.virt = ioremap_cache(res->start, info->map.size);
+	info->map.virt = ioremap(res->start, info->map.size);
+	printk("[%s] ioremap start=%#x, virt=%#x \n",
+	       __func__, (unsigned int)res->start,
+	       (unsigned int)info->map.virt);
 	dev_dbg(&pdev->dev, "virt %p, %lu bytes\n", info->map.virt, info->map.size);
 
 	if (info->map.virt == NULL) {
@@ -210,6 +248,7 @@ static int platram_probe(struct platform_device *pdev)
 		goto exit_free;
 	}
 
+	info->mtd->owner = THIS_MODULE;
 	info->mtd->dev.parent = &pdev->dev;
 
 	platram_setrw(info, PLATRAM_RW);
@@ -250,10 +289,25 @@ static struct platform_driver platram_driver = {
 	.remove		= platram_remove,
 	.driver		= {
 		.name	= "mtd-ram",
+		.owner	= THIS_MODULE,
 	},
 };
 
-module_platform_driver(platram_driver);
+/* module init/exit */
+
+static int __init platram_init(void)
+{
+	printk("Generic platform RAM MTD, (c) 2004 Simtec Electronics\n");
+	return platform_driver_register(&platram_driver);
+}
+
+static void __exit platram_exit(void)
+{
+	platform_driver_unregister(&platram_driver);
+}
+
+module_init(platram_init);
+module_exit(platram_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ben Dooks <ben@simtec.co.uk>");

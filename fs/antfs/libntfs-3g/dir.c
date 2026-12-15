@@ -153,7 +153,6 @@ int ntfs_inode_lookup_by_name(struct ntfs_inode *dir_ni,
 		goto put_err_out;
 	}
 	index_block_size_bits = __ffs(index_block_size);
-	/* Consistency check of ir done while fetching attribute */
 	index_end = (u8 *) &ir->index + le32_to_cpu(ir->index.index_length);
 	/* The first index entry. */
 	ie = (struct INDEX_ENTRY *) ((u8 *) &ir->index +
@@ -167,9 +166,9 @@ int ntfs_inode_lookup_by_name(struct ntfs_inode *dir_ni,
 		/* Bounds checks. */
 		if ((u8 *) ie < (u8 *) ctx->mrec || (u8 *) ie +
 		    sizeof(struct INDEX_ENTRY_HEADER) > index_end ||
-		    (u8 *) ie + le16_to_cpu(ie->length) > index_end) {
+		    (u8 *) ie + le16_to_cpu(ie->key_length) > index_end) {
 			antfs_log_error
-			    ("Index root entry out of bounds in inode %lld",
+			    ("Index entry out of bounds in inode %lld",
 			     (unsigned long long)dir_ni->mft_no);
 			goto put_err_out;
 		}
@@ -180,9 +179,9 @@ int ntfs_inode_lookup_by_name(struct ntfs_inode *dir_ni,
 		if (ie->ie_flags & INDEX_ENTRY_END)
 			break;
 
-		/* The file name must not overflow from the entry */
-		if (ntfs_index_entry_inconsistent(ie, COLLATION_FILE_NAME,
-						  dir_ni->mft_no)) {
+		if (!le16_to_cpu(ie->length)) {
+			antfs_log_error("Zero length index entry in inode %lld",
+					(unsigned long long)dir_ni->mft_no);
 			goto put_err_out;
 		}
 		/*
@@ -272,18 +271,40 @@ descend_into_child_node:
 			err = -EIO;
 		else
 			err = (int)br;
-		antfs_log_error("Failed to read vcn 0x%llx from inode %lld",
-				(unsigned long long)vcn,
-				(unsigned long long)ia_na->ni->mft_no);
+		antfs_log_error("Failed to read vcn 0x%llx",
+				(unsigned long long)vcn);
 		goto close_err_out;
 	}
 
-	if (ntfs_index_block_inconsistent((struct INDEX_BLOCK *)ia, index_block_size,
-					  ia_na->ni->mft_no, vcn)) {
+	if (sle64_to_cpu(ia->index_block_vcn) != vcn) {
+		antfs_log_error
+		    ("Actual VCN (0x%llx) of index buffer is different "
+		     "from expected VCN (0x%llx).",
+		     (long long)sle64_to_cpu(ia->index_block_vcn),
+		     (long long)vcn);
+		err = -EIO;
+		goto close_err_out;
+	}
+	if (le32_to_cpu(ia->index.allocated_size) + 0x18 != index_block_size) {
+		antfs_log_error
+		    ("Index buffer (VCN 0x%llx) of directory inode 0x%llx "
+		     "has a size (%u) differing from the directory "
+		     "specified size (%u).", (long long)vcn,
+		     (unsigned long long)dir_ni->mft_no,
+		     (unsigned)le32_to_cpu(ia->index.allocated_size) + 0x18,
+		     (unsigned)index_block_size);
 		err = -EIO;
 		goto close_err_out;
 	}
 	index_end = (u8 *) &ia->index + le32_to_cpu(ia->index.index_length);
+	if (index_end > (u8 *) ia + index_block_size) {
+		antfs_log_error
+		    ("Size of index buffer (VCN 0x%llx) of directory inode "
+		     "0x%llx exceeds maximum size.", (long long)vcn,
+		     (unsigned long long)dir_ni->mft_no);
+		err = -EIO;
+		goto close_err_out;
+	}
 
 	/* The first index entry. */
 	ie = (struct INDEX_ENTRY *) ((u8 *) &ia->index +
@@ -298,7 +319,7 @@ descend_into_child_node:
 		/* Bounds check. */
 		if ((u8 *) ie < (u8 *) ia || (u8 *) ie +
 		    sizeof(struct INDEX_ENTRY_HEADER) > index_end ||
-		    (u8 *) ie + le16_to_cpu(ie->length) > index_end) {
+		    (u8 *) ie + le16_to_cpu(ie->key_length) > index_end) {
 			antfs_log_error
 			    ("Index entry out of bounds in directory "
 			     "inode %lld.",
@@ -313,10 +334,10 @@ descend_into_child_node:
 		if (ie->ie_flags & INDEX_ENTRY_END)
 			break;
 
-		/* The file name must not overflow from the entry */
-		if (ntfs_index_entry_inconsistent(ie, COLLATION_FILE_NAME,
-						  dir_ni->mft_no)) {
+		if (!le16_to_cpu(ie->length)) {
 			err = -EIO;
+			antfs_log_error("Zero length index entry in inode %lld",
+					(unsigned long long)dir_ni->mft_no);
 			goto close_err_out;
 		}
 		/*
@@ -803,6 +824,13 @@ static MFT_REF ntfs_mft_get_parent_ref(struct ntfs_inode *ni)
 	}
 	fn = (struct FILE_NAME_ATTR *) ((u8 *) ctx->attr +
 				 le16_to_cpu(ctx->attr->value_offset));
+	if ((u8 *) fn + le32_to_cpu(ctx->attr->value_length) >
+	    (u8 *) ctx->attr + le32_to_cpu(ctx->attr->length)) {
+		/* log? do we want to know that corruption was here? */
+		antfs_log_error("Corrupt file name attribute in inode %lld.",
+				(unsigned long long)ni->mft_no);
+		goto io_err_out;
+	}
 	mref = le64_to_cpu(fn->parent_directory);
 	ntfs_attr_put_search_ctx(ctx);
 	return mref;
@@ -967,13 +995,8 @@ int ntfs_readdir(struct ntfs_inode *dir_ni, s64 *pos,
 		/* Bounds checks. */
 		if ((u8 *) ie < (u8 *) ctx->mrec || (u8 *) ie +
 		    sizeof(struct INDEX_ENTRY_HEADER) > index_end ||
-		    (u8*)ie + le16_to_cpu(ie->length) >
-		    index_end) {
-			antfs_log_error("Index root entry out of bounds in"
-					" inode %lld\n",
-					(unsigned long long)dir_ni->mft_no);
+		    (u8 *) ie + le16_to_cpu(ie->key_length) > index_end)
 			goto dir_err_out;
-		}
 		/* The last entry cannot contain a name. */
 		if (ie->ie_flags & INDEX_ENTRY_END)
 			break;
@@ -984,12 +1007,6 @@ int ntfs_readdir(struct ntfs_inode *dir_ni, s64 *pos,
 		/* Skip index root entry if continuing previous readdir. */
 		if (ir_pos > (u8 *) ie - (u8 *) ir)
 			continue;
-
-		/* The file name must not overflow from the entry */
-		if (ntfs_index_entry_inconsistent(ie, COLLATION_FILE_NAME,
-						  dir_ni->mft_no)) {
-			goto dir_err_out;
-		}
 		/*
 		 * Submit the directory entry to ntfs_filldir(), which will
 		 * invoke the filldir() callback as appropriate.
@@ -1092,12 +1109,36 @@ find_next_index_buffer:
 	}
 
 	ia_start = ia_pos & ~(s64) (index_block_size - 1);
-	if (ntfs_index_block_inconsistent((struct INDEX_BLOCK *)ia, index_block_size,
-			ia_na->ni->mft_no, ia_start >> index_vcn_size_bits)) {
+	if (sle64_to_cpu(ia->index_block_vcn) != ia_start >>
+	    index_vcn_size_bits) {
+		antfs_log_error
+		    ("Actual VCN (0x%llx) of index buffer is different "
+		     "from expected VCN (0x%llx) in inode 0x%llx.",
+		     (long long)sle64_to_cpu(ia->index_block_vcn),
+		     (long long)ia_start >> index_vcn_size_bits,
+		     (unsigned long long)dir_ni->mft_no);
+		goto dir_err_out;
+	}
+	if (le32_to_cpu(ia->index.allocated_size) + 0x18 != index_block_size) {
+		antfs_log_error
+		    ("Index buffer (VCN 0x%llx) of directory inode %lld "
+		     "has a size (%u) differing from the directory "
+		     "specified size (%u).",
+		     (long long)ia_start >> index_vcn_size_bits,
+		     (unsigned long long)dir_ni->mft_no,
+		     (unsigned)le32_to_cpu(ia->index.allocated_size)
+		     + 0x18, (unsigned)index_block_size);
 		goto dir_err_out;
 	}
 	index_end = (u8 *) &ia->index + le32_to_cpu(ia->index.index_length);
-
+	if (index_end > (u8 *) ia + index_block_size) {
+		antfs_log_error
+		    ("Size of index buffer (VCN 0x%llx) of directory inode "
+		     "%lld exceeds maximum size.",
+		     (long long)ia_start >> index_vcn_size_bits,
+		     (unsigned long long)dir_ni->mft_no);
+		goto dir_err_out;
+	}
 	/* The first index entry. */
 	ie = (struct INDEX_ENTRY *) ((u8 *) &ia->index +
 			      le32_to_cpu(ia->index.entries_offset));
@@ -1113,7 +1154,7 @@ find_next_index_buffer:
 		/* Bounds checks. */
 		if ((u8 *) ie < (u8 *) ia || (u8 *) ie +
 		    sizeof(struct INDEX_ENTRY_HEADER) > index_end ||
-		    (u8 *) ie + le16_to_cpu(ie->length) > index_end) {
+		    (u8 *) ie + le16_to_cpu(ie->key_length) > index_end) {
 			antfs_log_error
 			    ("Index entry out of bounds in directory inode "
 			     "%lld.", (unsigned long long)dir_ni->mft_no);
@@ -1129,12 +1170,6 @@ find_next_index_buffer:
 		/* Skip index entry if continuing previous readdir. */
 		if (ia_pos - ia_start > (u8 *) ie - (u8 *) ia)
 			continue;
-
-		/* The file name must not overflow from the entry */
-		if (ntfs_index_entry_inconsistent(ie, COLLATION_FILE_NAME,
-						  dir_ni->mft_no)) {
-			goto dir_err_out;
-		}
 		/*
 		 * Submit the directory entry to ntfs_filldir(), which will
 		 * invoke the filldir() callback as appropriate.

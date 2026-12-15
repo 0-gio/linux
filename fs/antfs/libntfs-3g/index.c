@@ -394,6 +394,50 @@ static struct INDEX_ENTRY *ntfs_ie_dup_novcn(struct INDEX_ENTRY *ie)
 }
 
 /**
+ * @retval 0 ok
+ * @retval -1 failure (no error code)
+ */
+static int ntfs_ia_check(struct ntfs_index_context *icx, struct INDEX_BLOCK *ib,
+			 VCN vcn)
+{
+	u32 ib_size = (unsigned)le32_to_cpu(ib->index.allocated_size) + 0x18;
+
+	antfs_log_enter();
+
+	if (!ntfs_is_indx_record(ib->magic)) {
+
+		/* log? message for already corrupt ib signature? */
+		antfs_log_error("Corrupt index block signature: vcn %lld inode "
+				"%llu", (long long)vcn,
+				(unsigned long long)icx->ni->mft_no);
+		return -1;
+	}
+
+	if (sle64_to_cpu(ib->index_block_vcn) != vcn) {
+
+		antfs_log_error("Corrupt index block: VCN (%lld) is different "
+				"from expected VCN (%lld) in inode %llu",
+				(long long)sle64_to_cpu(ib->index_block_vcn),
+				(long long)vcn,
+				(unsigned long long)icx->ni->mft_no);
+		return -1;
+	}
+
+	if (ib_size != 1 << icx->block_size_bits) {
+
+		antfs_log_error
+		    ("Corrupt index block : VCN (%lld) of inode %llu "
+		     "has a size (%u) differing from the index "
+		     "specified size (%u)", (long long)vcn,
+		     (unsigned long long)icx->ni->mft_no, ib_size,
+		     1 << icx->block_size_bits);
+		return -1;
+	}
+	antfs_log_leave();
+	return 0;
+}
+
+/**
  * @return Pointer to INDEX_ROOT or error ptr on failure
  */
 static struct INDEX_ROOT *ntfs_ir_lookup(struct ntfs_inode *ni, ntfschar *name,
@@ -455,133 +499,6 @@ static struct INDEX_ROOT *ntfs_ir_lookup2(struct ntfs_inode *ni, ntfschar *name,
 	return ir;
 }
 
-/*
- *		Check the consistency of an index block
- *
- *	Make sure the index block does not overflow from the index record.
- *	The size of block is assumed to have been checked to be what is
- *	defined in the index root.
- *
- *	Returns 0 if no error was found
- *		-1 otherwise
- *
- *      |<--->|  offsetof(INDEX_BLOCK, index)
- *      |     |<--->|  sizeof(INDEX_HEADER)
- *      |     |     |
- *      |     |     | seq          index entries         unused
- *      |=====|=====|=====|===========================|==============|
- *      |     |           |                           |              |
- *      |     |<--------->| entries_offset            |              |
- *      |     |<---------------- index_length ------->|              |
- *      |     |<--------------------- allocated_size --------------->|
- *      |<--------------------------- block_size ------------------->|
- *
- *      size(INDEX_HEADER) <= ent_offset < ind_length <= alloc_size < bk_size
- */
-
-int ntfs_index_block_inconsistent(const struct INDEX_BLOCK *ib, u32 block_size,
-				  u64 inum, VCN vcn)
-{
-	u32 ib_size = (unsigned)le32_to_cpu(ib->index.allocated_size) +
-		      offsetof(struct INDEX_BLOCK, index);
-
-	if (!ntfs_is_indx_record(ib->magic)) {
-		antfs_log_error("Corrupt index block signature: vcn %lld inode "
-				"%llu\n",
-				(long long)vcn, (unsigned long long)inum);
-		return -1;
-	}
-
-	if (sle64_to_cpu(ib->index_block_vcn) != vcn) {
-		antfs_log_error("Corrupt index block: VCN (%lld) is different "
-				"from expected VCN (%lld) in inode %llu\n",
-				(long long)sle64_to_cpu(ib->index_block_vcn),
-				(long long)vcn, (unsigned long long)inum);
-		return -1;
-	}
-
-	if (ib_size != block_size) {
-		antfs_log_error(
-			"Corrupt index block : VCN (%lld) of inode %llu "
-			"has a size (%u) differing from the index "
-			"specified size (%u)\n",
-			(long long)vcn, (unsigned long long)inum, ib_size,
-			(unsigned int)block_size);
-		return -1;
-	}
-	if (le32_to_cpu(ib->index.entries_offset) <
-	    sizeof(struct INDEX_HEADER)) {
-		antfs_log_error("Invalid index entry offset in inode %lld\n",
-				(unsigned long long)inum);
-		return -1;
-	}
-	if (le32_to_cpu(ib->index.index_length) <=
-	    le32_to_cpu(ib->index.entries_offset)) {
-		antfs_log_error("No space for index entries in inode %lld\n",
-				(unsigned long long)inum);
-		return -1;
-	}
-	if (le32_to_cpu(ib->index.allocated_size) <
-	    le32_to_cpu(ib->index.index_length)) {
-		antfs_log_error("Index entries overflow in inode %lld\n",
-				(unsigned long long)inum);
-		return -1;
-	}
-
-	return (0);
-}
-
-/*
- *		Check the consistency of an index entry
- *
- *	Make sure data and key do not overflow from entry.
- *	As a side effect, an entry with zero length is rejected.
- *	This entry must be a full one (no INDEX_ENTRY_END flag), and its
- *	length must have been checked beforehand to not overflow from the
- *	index record.
- *
- *	Returns 0 if no error was found
- *		-1 otherwise (with errno unchanged)
- */
-
-int ntfs_index_entry_inconsistent(const struct INDEX_ENTRY *ie,
-			enum COLLATION_RULES collation_rule, u64 inum)
-{
-	int ret;
-
-	ret = 0;
-	if (ie->key_length
-		&& ((le16_to_cpu(ie->key_length) + offsetof(struct INDEX_ENTRY, key))
-			> le16_to_cpu(ie->length))) {
-		antfs_log_error("Overflow from index entry in inode %lld\n",
-						(long long)inum);
-		ret = -1;
-
-	} else
-		if (collation_rule == COLLATION_FILE_NAME) {
-			if ((offsetof(struct INDEX_ENTRY, key.file_name.file_name)
-				 + ie->key.file_name.file_name_length
-				 * sizeof(ntfschar))
-				> le16_to_cpu(ie->length)) {
-				antfs_log_error("File name overflow from index"
-								" entry in inode %lld\n",
-								(long long)inum);
-				ret = -1;
-			}
-		} else {
-			if (ie->data_length
-				&& ((le16_to_cpu(ie->data_offset)
-					 + le16_to_cpu(ie->data_length))
-				    > le16_to_cpu(ie->length))) {
-				antfs_log_error("Data overflow from index"
-								" entry in inode %lld\n",
-								(long long)inum);
-				ret = -1;
-			}
-		}
-	return (ret);
-}
-
 /**
  * @brief Find a key in the index block.
  *
@@ -633,11 +550,6 @@ static int ntfs_ie_lookup(const void *key, const int key_len,
 		if (!icx->collate) {
 			antfs_log_error("Collation function not defined");
 			return -EOPNOTSUPP;
-		}
-		/* Make sure key and data do not overflow from entry */
-		if (ntfs_index_entry_inconsistent(ie, icx->ir->collation_rule,
-						  icx->ni->mft_no)) {
-			return -EIO;
 		}
 		rc = icx->collate(icx->ni->vol, key, key_len,
 				  &ie->key, le16_to_cpu(ie->key_length));
@@ -735,8 +647,7 @@ static int ntfs_ib_read(struct ntfs_index_context *icx, VCN vcn,
 		}
 	}
 
-	if (ntfs_index_block_inconsistent((struct INDEX_BLOCK *)dst, 1 << icx->block_size_bits,
-					  icx->ia_na->ni->mft_no, vcn)) {
+	if (ntfs_ia_check(icx, dst, vcn)) {
 		antfs_log_leave("-EIO");
 		return -EIO;
 	}
@@ -855,7 +766,6 @@ int ntfs_index_lookup(const void *key, const int key_len,
 	else
 		icx->vcn_size_bits = NTFS_BLOCK_SIZE_BITS;
 	/* get the appropriate collation function */
-	icx->ir = ir;
 	icx->collate = ntfs_get_collate_function(ir->collation_rule);
 	if (IS_ERR(icx->collate)) {
 		err = PTR_ERR(icx->collate);
@@ -865,9 +775,15 @@ int ntfs_index_lookup(const void *key, const int key_len,
 	}
 
 	old_vcn = VCN_INDEX_ROOT_PARENT;
+	/*
+	 * FIXME: check for both ir and ib that the first index entry is
+	 * within the index block.
+	 */
 	err = ntfs_ie_lookup(key, key_len, icx, &ir->index, &vcn, &ie);
 	if (IS_STATUS_ERROR(err))
 		goto err_lookup;
+
+	icx->ir = ir;
 
 	if (err != STATUS_KEEP_SEARCHING) {
 		/* STATUS_OK or STATUS_NOT_FOUND */
@@ -930,10 +846,6 @@ descend_into_child_node:
 err_out:
 	icx->bad_index = TRUE;	/* Force icx->* to be freed */
 err_lookup:
-	if (icx->actx) {
-		ntfs_attr_put_search_ctx(icx->actx);
-		icx->actx = NULL;
-	}
 	ntfs_free(ib);
 	if (!err)
 		err = -EIO;

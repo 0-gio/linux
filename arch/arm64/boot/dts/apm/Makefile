@@ -1,2 +1,0 @@
-dtb-$(CONFIG_ARCH_XGENE) += apm-mustang.dtb
-dtb-$(CONFIG_ARCH_XGENE) += apm-merlin.dtb

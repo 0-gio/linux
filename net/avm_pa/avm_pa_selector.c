@@ -40,7 +40,6 @@
 #include <linux/if_ether.h>
 #include <linux/skbuff.h>
 #include <linux/list.h>
-#include <linux/inet.h>
 
 #include "avm_pa.h"
 #include "avm_pa_hw.h"
@@ -480,18 +479,20 @@ host_selector_setup(struct pa_selector_entry *sel,
 
 	data->dir = prefix_to_dir(prefix);
 	if (!strchr(argv[1], ':')) {
-		u8 *ip = (u8 *) &data->u.ip4;
+		unsigned char *ip = (unsigned char *) &data->u.ip4;
 
 		data->ver = 4;
-		if (!in4_pton(argv[1], -1, ip, -1, NULL))
+		if (sscanf(argv[1], "%hhu.%hhu.%hhu.%hhu",
+		           &ip[0], &ip[1], &ip[2], &ip[3]) != 4)
 			return -EINVAL;
 	}
 #if IS_ENABLED(CONFIG_IPV6)
 	else {
-		u8 *ip = (u8 *) data->u.ip6.s6_addr;
+		unsigned short *ip = (unsigned short *) &data->u.ip6;
 
 		data->ver = 6;
-		if (!in6_pton(argv[1], -1, ip, -1, NULL))
+		if (sscanf(argv[1], "%hx:%hx:%hx:%hx:%hx:%hx:%hx:%hx",
+		           &ip[0], &ip[1], &ip[2], &ip[3], &ip[4], &ip[5], &ip[6], &ip[7]) != 8)
 			return -EINVAL;
 	}
 #endif
@@ -839,7 +840,7 @@ state_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 
 	if (sess->on_list == data->list) {
 		if (data->list == AVM_PA_LIST_ACTIVE)
-			return test_bit(PA_S_FLUSHED, &sess->flags) == data->flushed;
+			return sess->flushed == data->flushed;
 		return 1;
 	}
 

@@ -3,9 +3,6 @@
 
 #include <uapi/linux/seccomp.h>
 
-#define SECCOMP_FILTER_FLAG_MASK	(SECCOMP_FILTER_FLAG_TSYNC	| \
-					 SECCOMP_FILTER_FLAG_SPEC_ALLOW)
-
 #ifdef CONFIG_SECCOMP
 
 #include <linux/thread_info.h>
@@ -17,28 +14,30 @@ struct seccomp_filter;
  *
  * @mode:  indicates one of the valid values above for controlled
  *         system calls available to a process.
- * @filter: must always point to a valid seccomp-filter or NULL as it is
- *          accessed without locking during system call entry.
+ * @filter: The metadata and ruleset for determining what system calls
+ *          are allowed for a task.
  *
  *          @filter must only be accessed from the context of current as there
- *          is no read locking.
+ *          is no locking.
  */
 struct seccomp {
 	int mode;
 	struct seccomp_filter *filter;
 };
 
-#ifdef CONFIG_HAVE_ARCH_SECCOMP_FILTER
-extern int __secure_computing(const struct seccomp_data *sd);
-static inline int secure_computing(const struct seccomp_data *sd)
+extern int __secure_computing(int);
+static inline int secure_computing(int this_syscall)
 {
 	if (unlikely(test_thread_flag(TIF_SECCOMP)))
-		return  __secure_computing(sd);
+		return  __secure_computing(this_syscall);
 	return 0;
 }
-#else
-extern void secure_computing_strict(int this_syscall);
-#endif
+
+/* A wrapper for architectures supporting only SECCOMP_MODE_STRICT. */
+static inline void secure_computing_strict(int this_syscall)
+{
+	BUG_ON(secure_computing(this_syscall) != 0);
+}
 
 extern long prctl_get_seccomp(void);
 extern long prctl_set_seccomp(unsigned long, char __user *);
@@ -55,50 +54,37 @@ static inline int seccomp_mode(struct seccomp *s)
 struct seccomp { };
 struct seccomp_filter { };
 
-#ifdef CONFIG_HAVE_ARCH_SECCOMP_FILTER
-static inline int secure_computing(struct seccomp_data *sd) { return 0; }
-#else
-static inline void secure_computing_strict(int this_syscall) { return; }
-#endif
+static inline int secure_computing(int this_syscall __attribute__((unused))) { return 0; }
+static inline void secure_computing_strict(int this_syscall __attribute__((unused))) { return; }
 
 static inline long prctl_get_seccomp(void)
 {
 	return -EINVAL;
 }
 
-static inline long prctl_set_seccomp(unsigned long arg2, char __user *arg3)
+static inline long prctl_set_seccomp(unsigned long arg2 __attribute__((unused)), char __user *arg3 __attribute__((unused)))
 {
 	return -EINVAL;
 }
 
-static inline int seccomp_mode(struct seccomp *s)
+static inline int seccomp_mode(struct seccomp *s __attribute__((unused)))
 {
-	return SECCOMP_MODE_DISABLED;
+	return 0;
 }
 #endif /* CONFIG_SECCOMP */
 
 #ifdef CONFIG_SECCOMP_FILTER
 extern void put_seccomp_filter(struct task_struct *tsk);
 extern void get_seccomp_filter(struct task_struct *tsk);
+extern u32 seccomp_bpf_load(int off);
 #else  /* CONFIG_SECCOMP_FILTER */
-static inline void put_seccomp_filter(struct task_struct *tsk)
+static inline void put_seccomp_filter(struct task_struct *tsk __maybe_unused)
 {
 	return;
 }
-static inline void get_seccomp_filter(struct task_struct *tsk)
+static inline void get_seccomp_filter(struct task_struct *tsk __maybe_unused)
 {
 	return;
 }
 #endif /* CONFIG_SECCOMP_FILTER */
-
-#if defined(CONFIG_SECCOMP_FILTER) && defined(CONFIG_CHECKPOINT_RESTORE)
-extern long seccomp_get_filter(struct task_struct *task,
-			       unsigned long filter_off, void __user *data);
-#else
-static inline long seccomp_get_filter(struct task_struct *task,
-				      unsigned long n, void __user *data)
-{
-	return -EINVAL;
-}
-#endif /* CONFIG_SECCOMP_FILTER && CONFIG_CHECKPOINT_RESTORE */
 #endif /* _LINUX_SECCOMP_H */

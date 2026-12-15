@@ -4,12 +4,16 @@
  *   CPU-depend use of request_irq, free_irq, enable_irq, disable_irq
  */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kconfig.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/string.h>
 #include <linux/workqueue.h>
 #include <linux/version.h>
+#pragma GCC pop_options
 
 #if !defined(CONFIG_AR9) && !defined(CONFIG_VR9) && !defined(CONFIG_AR10)
 /**

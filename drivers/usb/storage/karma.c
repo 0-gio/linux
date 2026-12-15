@@ -1,5 +1,4 @@
-/*
- * Driver for Rio Karma
+/* Driver for Rio Karma
  *
  *   (c) 2006 Bob Copeland <me@bobcopeland.com>
  *   (c) 2006 Keith Bennett <keith@mcs.st-and.ac.uk>
@@ -29,9 +28,6 @@
 #include "usb.h"
 #include "transport.h"
 #include "debug.h"
-#include "scsiglue.h"
-
-#define DRV_NAME "ums-karma"
 
 MODULE_DESCRIPTION("Driver for Rio Karma");
 MODULE_AUTHOR("Bob Copeland <me@bobcopeland.com>, Keith Bennett <keith@mcs.st-and.ac.uk>");
@@ -185,27 +181,24 @@ static void rio_karma_destructor(void *extra)
 
 static int rio_karma_init(struct us_data *us)
 {
+	int ret = 0;
 	struct karma_data *data = kzalloc(sizeof(struct karma_data), GFP_NOIO);
 	if (!data)
-		return -ENOMEM;
+		goto out;
 
 	data->recv = kmalloc(RIO_RECV_LEN, GFP_NOIO);
 	if (!data->recv) {
 		kfree(data);
-		return -ENOMEM;
+		goto out;
 	}
 
 	us->extra = data;
 	us->extra_destructor = rio_karma_destructor;
-	if (rio_karma_send_command(RIO_ENTER_STORAGE, us))
-		return -EIO;
-
-	data->in_storage = 1;
-
-	return 0;
+	ret = rio_karma_send_command(RIO_ENTER_STORAGE, us);
+	data->in_storage = (ret == 0);
+out:
+	return ret;
 }
-
-static struct scsi_host_template karma_host_template;
 
 static int karma_probe(struct usb_interface *intf,
 			 const struct usb_device_id *id)
@@ -214,8 +207,7 @@ static int karma_probe(struct usb_interface *intf,
 	int result;
 
 	result = usb_stor_probe1(&us, intf, id,
-			(id - karma_usb_ids) + karma_unusual_dev_list,
-			&karma_host_template);
+			(id - karma_usb_ids) + karma_unusual_dev_list);
 	if (result)
 		return result;
 
@@ -228,7 +220,7 @@ static int karma_probe(struct usb_interface *intf,
 }
 
 static struct usb_driver karma_driver = {
-	.name =		DRV_NAME,
+	.name =		"ums-karma",
 	.probe =	karma_probe,
 	.disconnect =	usb_stor_disconnect,
 	.suspend =	usb_stor_suspend,
@@ -241,4 +233,4 @@ static struct usb_driver karma_driver = {
 	.no_dynamic_id = 1,
 };
 
-module_usb_stor_driver(karma_driver, karma_host_template, DRV_NAME);
+module_usb_driver(karma_driver);

@@ -59,18 +59,17 @@ class
 
 dma_mode
 
-	DMA transfer mode used by the device.
+	Transfer modes supported by the device when in DMA mode.
 	Mostly used by PATA device.
 
 pio_mode
 
-	PIO transfer mode used by the device.
+	Transfer modes supported by the device when in PIO mode.
 	Mostly used by PATA device.
 
 xfer_mode
 
 	Current transfer mode.
-	Mostly used by PATA device.
 
 id
 
@@ -90,17 +89,6 @@ gscr
 	96:	SATA_PMP_GSCR_FEAT_EN,
 	130:	SATA_PMP_GSCR_SII_GPIO
 	Only valid if the device is a PM.
-
-trim
-
-	Shows the DSM TRIM mode currently used by the device. Valid
-	values are:
-	unsupported:		Drive does not support DSM TRIM
-	unqueued:		Drive supports unqueued DSM TRIM only
-	queued:			Drive supports queued DSM TRIM
-	forced_unqueued:	Drive's queued DSM support is known to be
-				buggy and only unqueued TRIM commands
-				are sent
 
 spdn_cnt
 

@@ -123,24 +123,16 @@ static int __ntfs_volume_release(struct ntfs_volume *v)
 	return err;
 }
 
-static int ntfs_attr_setup_flag(struct ntfs_inode *ni)
+static void ntfs_attr_setup_flag(struct ntfs_inode *ni)
 {
 	struct STANDARD_INFORMATION *si;
-	s64 lth;
-	int r;
 
-	si = (struct STANDARD_INFORMATION *)ntfs_attr_readall(ni,
-			AT_STANDARD_INFORMATION, AT_UNNAMED, 0, &lth);
+	si = ntfs_attr_readall(ni, AT_STANDARD_INFORMATION, AT_UNNAMED,
+			       0, NULL);
 	if (!IS_ERR(si)) {
-		if ((u64)lth >= offsetof(struct STANDARD_INFORMATION, v1_end))
-			ni->flags = si->file_attributes;
+		ni->flags = si->file_attributes;
 		ntfs_free(si);
-		r = 0;
-	} else {
-		antfs_log_error("Failed to get standard information of $MFT\n");
-		r = -1;
 	}
-	return (r);
 }
 
 /**
@@ -240,19 +232,16 @@ static int ntfs_mft_load(struct ntfs_volume *vol)
 		antfs_log_error("Failed to get value of $MFT/$ATTR_LIST.");
 		goto io_error_exit;
 	}
-	if ((l != vol->mft_ni->attr_list_size)
-	    || (l < (s64)offsetof(struct ATTR_LIST_ENTRY, name))) {
+	if (l != vol->mft_ni->attr_list_size) {
 		antfs_log_error("Partial read of $MFT/$ATTR_LIST (%lld != "
-				"%u or < %d).\n", (long long)l,
-				vol->mft_ni->attr_list_size,
-				(int)offsetof(struct ATTR_LIST_ENTRY, name));
+			       "%u).", (long long)l,
+			       vol->mft_ni->attr_list_size);
 		goto io_error_exit;
 	}
 
 mft_has_no_attr_list:
 
-	if (ntfs_attr_setup_flag(vol->mft_ni))
-		goto io_error_exit;
+	ntfs_attr_setup_flag(vol->mft_ni);
 
 	/* We now have a fully setup ntfs inode for $MFT in vol->mft_ni. */
 
@@ -301,11 +290,6 @@ mft_has_no_attr_list:
 			if (!err)
 				err = -EIO;
 			goto error_exit;
-		}
-		/* Make sure $DATA is the MFT itself */
-		if (nrl->lcn != vol->mft_lcn) {
-			antfs_log_error("The MFT is not self-contained");
-			goto io_error_exit;
 		}
 		vol->mft_na->rl = nrl;
 
@@ -391,13 +375,6 @@ static int ntfs_mftmirr_load(struct ntfs_volume *vol)
 		goto error_exit;
 	}
 
-	if (vol->mftmirr_na->rl->lcn != vol->mftmirr_lcn) {
-		antfs_log_error("Bad $MFTMirr lcn 0x%llx, want 0x%llx\n",
-				(long long)vol->mftmirr_na->rl->lcn,
-				(long long)vol->mftmirr_lcn);
-		err = -EIO;
-		goto error_exit;
-	}
 out:
 	return err;
 
@@ -570,10 +547,6 @@ struct ntfs_volume *ntfs_volume_startup(struct ntfs_device *dev,
 	vol->mft_zone_end = vol->mft_lcn + mft_zone_size;
 	while (vol->mft_zone_end >= vol->nr_clusters) {
 		mft_zone_size >>= 1;
-		if (!mft_zone_size) {
-			err = -EINVAL;
-			goto error_exit;
-		}
 		vol->mft_zone_end = vol->mft_lcn + mft_zone_size;
 	}
 	antfs_log_debug("mft_zone_end = 0x%llx", (long long)vol->mft_zone_end);
@@ -923,10 +896,6 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 		}
 		goto error_exit;
 	}
-	for (i = 0; (i < l) && (i < FILE_FIRST_USER); ++i)
-		if (ntfs_mft_record_check(vol, FILE_MFT + i,
-					  (struct MFT_RECORD *)(m + i*vol->mft_record_size)))
-			goto io_error_exit;
 	l = ntfs_attr_mst_pread(vol->mftmirr_na, 0, vol->mftmirr_size,
 			vol->mft_record_size_bits, m2, true);
 	if (l != vol->mftmirr_size) {
@@ -937,10 +906,6 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 		}
 		vol->mftmirr_size = l;
 	}
-	for (i = 0; (i < l) && (i < FILE_FIRST_USER); ++i)
-		if (ntfs_mft_record_check(vol, FILE_MFT + i,
-					  (struct MFT_RECORD *)(m2 + i*vol->mft_record_size)))
-			goto io_error_exit;
 	antfs_log_debug("Comparing $MFTMirr to $MFT...");
 	for (i = 0; i < vol->mftmirr_size; ++i) {
 		struct MFT_RECORD *mrec, *mrec2;
@@ -1029,14 +994,15 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 	na = ANTFS_NA(ni);
 	/*
 	 * Note: Normally, the upcase table has a length equal to 65536
-	 * 2-byte Unicode characters. Anyway we currently can only process
-	 * such characters.
+	 * 2-byte Unicode characters but allow for different cases, so no
+	 * checks done. Just check we don't overflow 32-bits worth of Unicode
+	 * characters.
 	 */
-	if ((na->data_size - 2) & ~0x1fffeULL) {
-		antfs_log_error("Error: Upcase table is invalid (want size even "
-				"<= 131072).\n");
+	if (na->data_size & ~0x1ffffffffULL) {
+		antfs_log_error("Error: Upcase table is too big (max 32-bit "
+				"allowed).");
 		err = -EINVAL;
-		goto bad_upcase;
+		goto error_exit;
 	}
 	if (vol->upcase_len != na->data_size >> 1) {
 		vol->upcase_len = na->data_size >> 1;
@@ -1045,7 +1011,7 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 		vol->upcase = ntfs_malloc(na->data_size);
 		if (!vol->upcase) {
 			err = -ENOMEM;
-			goto bad_upcase;
+			goto error_exit;
 		}
 	}
 	/* Read in the $DATA attribute value into the buffer. */
@@ -1193,10 +1159,10 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 	}
 	/* Get an ntfs attribute for $AttrDef/$DATA. */
 	na = ANTFS_NA(ni);
-	/* Check we don't overflow 24-bits.  */
-	if ((u64)na->data_size > 0xffffffLL) {
+	/* Check we don't overflow 32-bits. */
+	if (na->data_size > 0xffffffffLL) {
 		antfs_log_error("Attribute definition table is too big (max "
-				"24-bit allowed).");
+			       "32-bit allowed).");
 		err = -EINVAL;
 		goto error_exit;
 	}
@@ -1266,9 +1232,6 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 	}
 
 	return vol;
-bad_upcase:
-	ntfs_inode_close(ni);
-	goto error_exit;
 io_error_exit:
 	err = -EIO;
 error_exit:

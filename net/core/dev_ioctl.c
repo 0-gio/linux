@@ -28,7 +28,6 @@ static int dev_ifname(struct net *net, struct ifreq __user *arg)
 
 	if (copy_from_user(&ifr, arg, sizeof(struct ifreq)))
 		return -EFAULT;
-	ifr.ifr_name[IFNAMSIZ-1] = 0;
 
 	error = netdev_get_name(net, ifr.ifr_name, ifr.ifr_ifindex);
 	if (error)
@@ -128,27 +127,25 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 		return -ENODEV;
 
 	switch (cmd) {
-	case SIOCGIFFLAGS: /* Get interface flags */
-		ifr->ifr_flags = (short)dev_get_flags(dev);
+	case SIOCGIFFLAGS:	/* Get interface flags */
+		ifr->ifr_flags = (short) dev_get_flags(dev);
 		return 0;
 
-	case SIOCGIFMETRIC: /* Get the metric on the interface
-					   (currently unused) */
+	case SIOCGIFMETRIC:	/* Get the metric on the interface
+				   (currently unused) */
 		ifr->ifr_metric = 0;
 		return 0;
 
-	case SIOCGIFMTU: /* Get the MTU of a device */
+	case SIOCGIFMTU:	/* Get the MTU of a device */
 		ifr->ifr_mtu = dev->mtu;
 		return 0;
 
 	case SIOCGIFHWADDR:
 		if (!dev->addr_len)
-			memset(ifr->ifr_hwaddr.sa_data, 0,
-			       sizeof(ifr->ifr_hwaddr.sa_data));
+			memset(ifr->ifr_hwaddr.sa_data, 0, sizeof ifr->ifr_hwaddr.sa_data);
 		else
 			memcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,
-			       min(sizeof(ifr->ifr_hwaddr.sa_data),
-				   (size_t)dev->addr_len));
+			       min(sizeof ifr->ifr_hwaddr.sa_data, (size_t) dev->addr_len));
 		ifr->ifr_hwaddr.sa_family = dev->type;
 		return 0;
 
@@ -158,11 +155,11 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 
 	case SIOCGIFMAP:
 		ifr->ifr_map.mem_start = dev->mem_start;
-		ifr->ifr_map.mem_end = dev->mem_end;
+		ifr->ifr_map.mem_end   = dev->mem_end;
 		ifr->ifr_map.base_addr = dev->base_addr;
-		ifr->ifr_map.irq = dev->irq;
-		ifr->ifr_map.dma = dev->dma;
-		ifr->ifr_map.port = dev->if_port;
+		ifr->ifr_map.irq       = dev->irq;
+		ifr->ifr_map.dma       = dev->dma;
+		ifr->ifr_map.port      = dev->if_port;
 		return 0;
 
 	case SIOCGIFINDEX:
@@ -175,11 +172,12 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 
 	default:
 		/* dev_ioctl() should ensure this case
-			 * is never reached
-			 */
+		 * is never reached
+		 */
 		WARN_ON(1);
 		err = -ENOTTY;
 		break;
+
 	}
 	return err;
 }
@@ -250,14 +248,14 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 	ops = dev->netdev_ops;
 
 	switch (cmd) {
-	case SIOCSIFFLAGS: /* Set interface flags */
+	case SIOCSIFFLAGS:	/* Set interface flags */
 		return dev_change_flags(dev, ifr->ifr_flags);
 
-	case SIOCSIFMETRIC: /* Set the metric on the interface
-					   (currently unused) */
+	case SIOCSIFMETRIC:	/* Set the metric on the interface
+				   (currently unused) */
 		return -EOPNOTSUPP;
 
-	case SIOCSIFMTU: /* Set the MTU of a device */
+	case SIOCSIFMTU:	/* Set the MTU of a device */
 		return dev_set_mtu(dev, ifr->ifr_mtu);
 
 	case SIOCSIFHWADDR:
@@ -267,8 +265,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		if (ifr->ifr_hwaddr.sa_family != dev->type)
 			return -EINVAL;
 		memcpy(dev->broadcast, ifr->ifr_hwaddr.sa_data,
-		       min(sizeof(ifr->ifr_hwaddr.sa_data),
-			   (size_t)dev->addr_len));
+		       min(sizeof ifr->ifr_hwaddr.sa_data, (size_t) dev->addr_len));
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
 		return 0;
 
@@ -303,7 +300,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		return 0;
 
 	case SIOCSIFNAME:
-		ifr->ifr_newname[IFNAMSIZ - 1] = '\0';
+		ifr->ifr_newname[IFNAMSIZ-1] = '\0';
 		return dev_change_name(dev, ifr->ifr_newname);
 
 	case SIOCSHWTSTAMP:
@@ -312,12 +309,12 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 			return err;
 		/* fall through */
 
-		/*
-			 *	Unknown or private ioctl
-			 */
+	/*
+	 *	Unknown or private ioctl
+	 */
 	default:
 		if ((cmd >= SIOCDEVPRIVATE &&
-		     cmd <= SIOCDEVPRIVATE + 15) ||
+		    cmd <= SIOCDEVPRIVATE + 15) ||
 		    cmd == SIOCBONDENSLAVE ||
 		    cmd == SIOCBONDRELEASE ||
 		    cmd == SIOCBONDSETHWADDR ||
@@ -329,13 +326,12 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCSMIIREG ||
 		    cmd == SIOCBRADDIF ||
 		    cmd == SIOCBRDELIF ||
-#ifdef CONFIG_MCAST_SNOOPING
-		    cmd == SIOCBRADDMGREC ||
-		    cmd == SIOCBRDELMGREC ||
-		    cmd == SIOCBRSETROUTERPORT ||
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+			cmd == SIOCBRADDMGREC ||
+			cmd == SIOCBRDELMGREC ||
+			cmd == SIOCBRSETROUTERPORT ||
 #endif
 		    cmd == SIOCSHWTSTAMP ||
-		    cmd == SIOCGHWTSTAMP ||
 		    cmd == SIOCWANDEV) {
 			err = -EOPNOTSUPP;
 			if (ops->ndo_do_ioctl) {
@@ -346,6 +342,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 			}
 		} else
 			err = -EINVAL;
+
 	}
 	return err;
 }
@@ -362,6 +359,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 
 void dev_load(struct net *net, const char *name)
 {
+#ifdef CONFIG_NET_DEV_LOAD
 	struct net_device *dev;
 	int no_module;
 
@@ -372,8 +370,12 @@ void dev_load(struct net *net, const char *name)
 	no_module = !dev;
 	if (no_module && capable(CAP_NET_ADMIN))
 		no_module = request_module("netdev-%s", name);
-	if (no_module && capable(CAP_SYS_MODULE))
-		request_module("%s", name);
+	if (no_module && capable(CAP_SYS_MODULE)) {
+		if (!request_module("%s", name))
+			pr_warn("Loading kernel module for a network device with CAP_SYS_MODULE (deprecated).  Use CAP_NET_ADMIN and alias netdev-%s instead.\n",
+				name);
+	}
+#endif /*--- #ifdef CONFIG_NET_DEV_LOAD ---*/
 }
 EXPORT_SYMBOL(dev_load);
 
@@ -381,6 +383,38 @@ EXPORT_SYMBOL(dev_load);
  *	This function handles all "interface"-type I/O control requests. The actual
  *	'doing' part of this is dev_ifsioc above.
  */
+
+void release_offload_lock(int in_offload_lock)
+{
+#ifdef CONFIG_AVM_ENHANCED
+    if (in_offload_lock)
+        rtnl_offload_read_unlock();
+#endif
+}
+
+int acquire_offload_lock(struct net *net, const char *name){
+   int need_lock = 0;
+#ifdef CONFIG_AVM_ENHANCED
+   struct net_device *dev;
+
+    read_lock(&dev_base_lock);
+    dev = __dev_get_by_name(net, name);
+    need_lock = ( dev && (dev->priv_flags & IFF_AVM_WLAN_OFFLOAD_DEVICE));
+    read_unlock(&dev_base_lock);
+
+    if (need_lock){
+        rtnl_offload_read_lock();
+        /*
+         * now we have to wait for for wasp device to become completely functional
+         * queue_state:
+         * - dev->flags: IFF_MULTICAST, IFF_BROADCAST, IFF_UP
+         * - dev->state: __LINK_STATE_START, __LINK_STATE_PRESENT
+         */
+        wait_for_link_to_offload_cpu();
+    }
+#endif
+    return need_lock;
+}
 
 /**
  *	dev_ioctl	-	network device ioctl
@@ -399,6 +433,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	struct ifreq ifr;
 	int ret;
 	char *colon;
+	int in_offload_lock = 0;
 
 	/* One special case: SIOCGIFCONF takes ifconf argument
 	   and requires shared lock, because it sleeps writing
@@ -429,11 +464,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 
 	switch (cmd) {
 	/*
-		 *	These ioctl calls:
-		 *	- can be done by all.
-		 *	- atomic and do not require locking.
-		 *	- return a value
-		 */
+	 *	These ioctl calls:
+	 *	- can be done by all.
+	 *	- atomic and do not require locking.
+	 *	- return a value
+	 */
 	case SIOCGIFFLAGS:
 	case SIOCGIFMETRIC:
 	case SIOCGIFMTU:
@@ -443,9 +478,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCGIFINDEX:
 	case SIOCGIFTXQLEN:
 		dev_load(net, ifr.ifr_name);
+        in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rcu_read_lock();
 		ret = dev_ifsioc_locked(net, &ifr, cmd);
 		rcu_read_unlock();
+        release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -457,9 +494,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 
 	case SIOCETHTOOL:
 		dev_load(net, ifr.ifr_name);
+		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ethtool(net, &ifr);
 		rtnl_unlock();
+		release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -469,21 +508,23 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		}
 		return ret;
 
-		/*
-			 *	These ioctl calls:
-			 *	- require superuser power.
-			 *	- require strict serialization.
-			 *	- return a value
-			 */
+	/*
+	 *	These ioctl calls:
+	 *	- require superuser power.
+	 *	- require strict serialization.
+	 *	- return a value
+	 */
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSIFNAME:
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 		dev_load(net, ifr.ifr_name);
+        in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
+        release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -493,23 +534,23 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		}
 		return ret;
 
-		/*
-			 *	These ioctl calls:
-			 *	- require superuser power.
-			 *	- require strict serialization.
-			 *	- do not return a value
-			 */
+	/*
+	 *	These ioctl calls:
+	 *	- require superuser power.
+	 *	- require strict serialization.
+	 *	- do not return a value
+	 */
 	case SIOCSIFMAP:
 	case SIOCSIFTXQLEN:
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
 		/* fall through */
-		/*
-			 *	These ioctl calls:
-			 *	- require local superuser power.
-			 *	- require strict serialization.
-			 *	- do not return a value
-			 */
+	/*
+	 *	These ioctl calls:
+	 *	- require local superuser power.
+	 *	- require strict serialization.
+	 *	- do not return a value
+	 */
 	case SIOCSIFFLAGS:
 	case SIOCSIFMETRIC:
 	case SIOCSIFMTU:
@@ -525,11 +566,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
-#ifdef CONFIG_MCAST_SNOOPING
-	case SIOCBRADDMGREC:
-	case SIOCBRDELMGREC:
-	case SIOCBRSETROUTERPORT:
-#endif
 	case SIOCSHWTSTAMP:
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
@@ -537,40 +573,47 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDSLAVEINFOQUERY:
 	case SIOCBONDINFOQUERY:
 		dev_load(net, ifr.ifr_name);
+        in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
+        release_offload_lock(in_offload_lock);
 		return ret;
 
 	case SIOCGIFMEM:
 		/* Get the per device memory space. We can add this but
-			 * currently do not support it */
+		 * currently do not support it */
 	case SIOCSIFMEM:
 		/* Set the per device memory buffer space.
-			 * Not applicable in our case */
+		 * Not applicable in our case */
 	case SIOCSIFLINK:
 		return -ENOTTY;
 
-		/*
-			 *	Unknown or private ioctl.
-			 */
+	/*
+	 *	Unknown or private ioctl.
+	 */
 	default:
 		if (cmd == SIOCWANDEV ||
-		    cmd == SIOCGHWTSTAMP ||
 		    (cmd >= SIOCDEVPRIVATE &&
 		     cmd <= SIOCDEVPRIVATE + 15)) {
 			dev_load(net, ifr.ifr_name);
+	        in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 			rtnl_lock();
 			ret = dev_ifsioc(net, &ifr, cmd);
 			rtnl_unlock();
+	        release_offload_lock(in_offload_lock);
 			if (!ret && copy_to_user(arg, &ifr,
 						 sizeof(struct ifreq)))
 				ret = -EFAULT;
 			return ret;
 		}
 		/* Take care of Wireless Extensions */
-		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST)
-			return wext_handle_ioctl(net, &ifr, cmd, arg);
+		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST){
+		    in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
+		    ret = wext_handle_ioctl(net, &ifr, cmd, arg);
+		    release_offload_lock(in_offload_lock);
+		    return ret;
+		}
 		return -ENOTTY;
 	}
 }

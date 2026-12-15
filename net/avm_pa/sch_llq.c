@@ -38,10 +38,6 @@
 #include <net/sock.h>
 #include <net/pkt_sched.h>
 
-/* tcf_classify and tcf_block_put */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-#include <net/pkt_cls.h>
-#endif
 
 /*  LLQ algorithm.
  *  =======================================
@@ -80,15 +76,9 @@ struct llq_class {
 	struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
 	struct gnet_stats_queue           qstats;
 	struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
 	struct gnet_stats_rate_est64        rate_est;
-#else
-	struct net_rate_estimator  __rcu   *rate_est;
-#endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 	int                               refcnt;
-#endif
 
 	/*
 	 * queue for this class, defaults to fifo
@@ -124,9 +114,6 @@ struct llq_class_head {
 struct llq_sched_data {
 	struct llq_class      *classes; /* all classes defined  (next) */
 	struct tcf_proto      *filter_list;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-	struct tcf_block      *block;
-#endif
 	int                    nfilter;
 
 	struct llq_class_head *priofirst;  /* next */
@@ -189,13 +176,6 @@ static inline struct llq_class *llq_find(u32 handle, struct Qdisc *sch)
 	return (idx >= LLQ_MAX_CLASSIDMINOR) ? 0 : llq->minor2class[idx];
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
-static unsigned long llq_find_cl(struct Qdisc *sch, u32 classid)
-{
-	return (unsigned long) llq_find(classid, sch);
-}
-#endif
-
 static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 {
 	struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
@@ -215,13 +195,8 @@ static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 	/*
 	 * check classifiers
 	 */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	if (llq->filter_list &&
 	    tc_classify(skb, llq->filter_list, &res, false) == 0) {
-#else
-	if (llq->filter_list &&
-	    tcf_classify(skb, llq->filter_list, &res, false) == 0) {
-#endif
 		cl = llq_find(res.classid, sch);
 		if (cl != 0)
 			return cl;
@@ -596,16 +571,10 @@ static const struct nla_policy llq_policy[TCA_LLQ_MAX + 1] = {
 	[TCA_LLQ_OPTIONS] = { .len = sizeof(struct tc_llq_copt) },
 };
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 static int llq_init(struct Qdisc *sch, struct nlattr *opt)
-#else
-static int llq_init(struct Qdisc *sch, struct nlattr *opt,
-					struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
 	struct tc_llq_qopt *qopt = nla_data(opt);
-	int __maybe_unused err;
 
 	llq_trace("llq_init: start");
 
@@ -615,24 +584,11 @@ static int llq_init(struct Qdisc *sch, struct nlattr *opt,
 	}
 	llq->params = *qopt;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
-	err = tcf_block_get(&llq->block, &llq->filter_list, sch, extack);
-	if (err) {
-		llq_trace("llq_init: failed tcf_block_get");
-		return err;
-	}
-#endif
-
 	llq_trace("llq_init: done");
 	return 0;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 static int llq_change(struct Qdisc *sch, struct nlattr *opt)
-#else
-static int llq_change(struct Qdisc *sch, struct nlattr *opt,
-					struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_sched_data *llq = qdisc_priv(sch);
 	struct tc_llq_qopt *ctl = nla_data(opt);
@@ -708,12 +664,7 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 
 	cl->qstats.qlen = cl->q->q.qlen;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
-	if (gnet_stats_copy_basic(qdisc_root_sleeping_running(sch), d,
-				  NULL, &cl->bstats) < 0 ||
-	    gnet_stats_copy_rate_est(d, &cl->rate_est) < 0 ||
-	    gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->qstats.qlen) < 0)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
 	if (gnet_stats_copy_basic(qdisc_root_sleeping_running(sch), d,
 				  NULL, &cl->bstats) < 0 ||
 	    gnet_stats_copy_rate_est(d, &cl->bstats, &cl->rate_est) < 0 ||
@@ -730,13 +681,8 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 
 /* -------------------------------------------------------------------- */
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 static int llq_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 		     struct Qdisc **old)
-#else
-static int llq_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
-		     struct Qdisc **old, struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_class *cl = (struct llq_class *)arg;
 
@@ -751,13 +697,8 @@ static int llq_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 		  (unsigned int)cl->params.priority,
 		  (unsigned int)cl->params.weight);
 	if (new == NULL) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 		new = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
 				        cl->classid);
-#else
-		new = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
-				        cl->classid, extack);
-#endif
 		if (new == NULL)
 			return -ENOBUFS;
 	}
@@ -778,7 +719,6 @@ static struct Qdisc *llq_leaf(struct Qdisc *sch, unsigned long arg)
 	return cl ? cl->q : NULL;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 static unsigned long llq_get(struct Qdisc *sch, u32 classid)
 {
 	struct llq_class *cl = llq_find(classid, sch);
@@ -794,9 +734,7 @@ static unsigned long llq_get(struct Qdisc *sch, u32 classid)
 
 	return (unsigned long)cl;
 }
-#endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 static void llq_destroy_filters(struct llq_sched_data *llq)
 {
 	struct tcf_proto *tp;
@@ -806,18 +744,13 @@ static void llq_destroy_filters(struct llq_sched_data *llq)
 		tp->ops->destroy(tp, true);
 	}
 }
-#endif
 
 static void llq_destroy_class(struct llq_class *cl)
 {
 	llq_trace("llq_destroy_class: start");
 
 	qdisc_destroy(cl->q);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
 	gen_kill_estimator(&cl->tbstats, &cl->rate_est);
-#else
-	gen_kill_estimator(&cl->rate_est);
-#endif
 	kfree(cl);
 
 	llq_trace("llq_destroy_class: end");
@@ -832,11 +765,7 @@ llq_destroy(struct Qdisc *sch)
 
 	llq_trace("llq_destroy: start");
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	llq_destroy_filters(llq);
-#else
-	tcf_block_put(llq->block);
-#endif
 
 	sch_tree_lock(sch);
 	priofirst = llq->priofirst;
@@ -859,7 +788,6 @@ llq_destroy(struct Qdisc *sch)
 	llq_trace("llq_destroy: done");
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 static void llq_put(struct Qdisc *sch, unsigned long arg)
 {
 	struct llq_class *cl = (struct llq_class *)arg;
@@ -870,7 +798,6 @@ static void llq_put(struct Qdisc *sch, unsigned long arg)
 	if (--cl->refcnt == 0)
 		llq_destroy_class(cl);
 }
-#endif
 
 /* -------------------------------------------------------------------- */
 
@@ -1014,15 +941,9 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 	return 0;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 static int
 llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		 struct nlattr **tca, unsigned long *arg)
-#else
-static int
-llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
-		 struct nlattr **tca, unsigned long *arg, struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
 	struct llq_class *cl = (struct llq_class *)*arg;
@@ -1033,11 +954,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 
 	llq_trace("llq_change_class: start");
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 	if (opt == NULL || nla_parse_nested(tb, TCA_LLQ_MAX, opt, llq_policy))
-#else
-	if (opt == NULL || nla_parse_nested(tb, TCA_LLQ_MAX, opt, llq_policy, extack))
-#endif
 		goto failure;
 
 	if (!tb[TCA_LLQ_OPTIONS])
@@ -1055,16 +972,9 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		if (cl == 0)
 			goto failure;
 		memset(cl, 0, sizeof(*cl));
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 		cl->refcnt = 1;
-#endif
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 		cl->q = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
 					  classid);
-#else
-		cl->q = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
-					  classid, extack);
-#endif
 		if (!cl->q) {
 			printk(KERN_ERR "llq: create pfifo qdisc failed, using noop\n");
 			cl->q = &noop_qdisc;
@@ -1190,31 +1100,18 @@ static int llq_delete(struct Qdisc *sch, unsigned long arg)
 	sch_tree_lock(sch);
 	llq_class_unlink(sch, cl);
 	sch_tree_unlock(sch);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 	if (--cl->refcnt == 0)
-#endif
 		llq_destroy_class(cl);
 	return 0;
 }
 
 /* -------------------------------------------------------------------- */
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 static struct tcf_proto **llq_find_tcf(struct Qdisc *sch, unsigned long arg)
-#else
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
-static struct tcf_block *llq_tcf_block(struct Qdisc *sch, unsigned long arg,
-				       struct netlink_ext_ack *extack)
-#endif
-#endif
 {
 	struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	return arg ? NULL : &llq->filter_list;
-#else
-	return arg ? NULL : llq->block;
-#endif
 }
 
 static unsigned long llq_bind_filter(struct Qdisc *sch, unsigned long parent,
@@ -1259,20 +1156,12 @@ static void llq_walk(struct Qdisc *sch, struct qdisc_walker *arg)
 static struct Qdisc_class_ops llq_class_ops = {
 	.graft      =   llq_graft,
 	.leaf       =   llq_leaf,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 	.get        =   llq_get,
 	.put        =   llq_put,
-#else
-	.find       =	llq_find_cl,
-#endif
 	.change     =   llq_change_class,
 	.delete     =   llq_delete,
 	.walk       =   llq_walk,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	.tcf_chain  =   llq_find_tcf,
-#else
-	.tcf_block  =   llq_tcf_block,
-#endif
 	.bind_tcf   =   llq_bind_filter,
 	.unbind_tcf =   llq_unbind_filter,
 	.dump       =   llq_dump_class,

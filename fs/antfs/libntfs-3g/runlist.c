@@ -5,7 +5,7 @@
  * Copyright (c) 2002-2005 Richard Russon
  * Copyright (c) 2002-2008 Szabolcs Szakacsits
  * Copyright (c) 2004 Yura Pakhuchiy
- * Copyright (c) 2007-2022 Jean-Pierre Andre
+ * Copyright (c) 2007-2010 Jean-Pierre Andre
  * Copyright (c) 2016 Martin Pommerenke, Jens Krieg, Arwed Meyer,
  *		      Christian René Sechting
  *
@@ -954,18 +954,11 @@ static struct runlist_element
 						"pairs array.");
 				goto err_out;
 			}
-			/* chkdsk accepts zero-sized runs only for holes */
-			if ((lcn != (LCN)-1) && !rl[rlpos].length) {
-				antfs_log_debug(
-					"Invalid zero-sized data run.");
-				goto err_out;
-			}
 			/* Enter the current lcn into the runlist element. */
 			rl[rlpos].lcn = lcn;
 		}
-		/* Get to the next runlist element, skipping zero-sized holes */
-		if (rl[rlpos].length)
-			rlpos++;
+		/* Get to the next runlist element. */
+		rlpos++;
 		/* Increment the buffer position to the next mapping pair. */
 		buf += (*buf & 0xf) + ((*buf >> 4) & 0xf) + 1;
 	}
@@ -1030,19 +1023,14 @@ mpa_err:
 	rl[rlpos].vcn = vcn;
 	rl[rlpos].length = (s64)0;
 	/* If no existing runlist was specified, we are done. */
-	if (!old_rl || !old_rl[0].length) {
+	if (!old_rl) {
 		antfs_log_debug("Mapping pairs array successfully "
 				"decompressed:");
 		ntfs_debug_runlist_dump(rl);
-		if (old_rl)
-			ntfs_free(old_rl);
 		return rl;
 	}
 	/* Now combine the new and old runlists checking for overlaps. */
-	if (rl[0].length)
-		old_rl = ntfs_runlists_merge(old_rl, rl);
-	else
-		ntfs_free(rl);
+	old_rl = ntfs_runlists_merge(old_rl, rl);
 	if (IS_ERR(old_rl)) {
 		antfs_log_debug("Failed to merge runlists.");
 		ntfs_free(rl);

@@ -195,8 +195,7 @@ static struct net_device * __init nfeth_probe(int unit)
 	char mac[ETH_ALEN], host_ip[32], local_ip[32];
 	int err;
 
-	if (!nf_call(nfEtherID + XIF_GET_MAC, unit, virt_to_phys(mac),
-		     ETH_ALEN))
+	if (!nf_call(nfEtherID + XIF_GET_MAC, unit, mac, ETH_ALEN))
 		return NULL;
 
 	dev = alloc_etherdev(sizeof(struct nfeth_private));
@@ -218,9 +217,9 @@ static struct net_device * __init nfeth_probe(int unit)
 	}
 
 	nf_call(nfEtherID + XIF_GET_IPHOST, unit,
-		virt_to_phys(host_ip), sizeof(host_ip));
+		host_ip, sizeof(host_ip));
 	nf_call(nfEtherID + XIF_GET_IPATARI, unit,
-		virt_to_phys(local_ip), sizeof(local_ip));
+		local_ip, sizeof(local_ip));
 
 	netdev_info(dev, KBUILD_MODNAME " addr:%s (%s) HWaddr:%pM\n", host_ip,
 		    local_ip, mac);
@@ -260,8 +259,8 @@ static void __exit nfeth_cleanup(void)
 
 	for (i = 0; i < MAX_UNIT; i++) {
 		if (nfeth_dev[i]) {
-			unregister_netdev(nfeth_dev[i]);
-			free_netdev(nfeth_dev[i]);
+			unregister_netdev(nfeth_dev[0]);
+			free_netdev(nfeth_dev[0]);
 		}
 	}
 	free_irq(nfEtherIRQ, nfeth_interrupt);

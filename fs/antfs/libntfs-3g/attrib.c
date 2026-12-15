@@ -445,17 +445,6 @@ static int ntfs_attr_fill(struct ntfs_inode *ni, struct ntfs_attr *na,
 	}
 
 	if (a->non_resident) {
-		if (((a->flags & ATTR_COMPRESSION_MASK)
-		     || a->compression_unit)
-		    && (ni->vol->major_ver < 3)) {
-			err = -EIO;
-			antfs_log_error("Compressed inode %lld not allowed"
-					" on NTFS %d.%d",
-					(unsigned long long)ni->mft_no,
-					ni->vol->major_ver,
-					ni->vol->major_ver);
-			goto err_out_put;
-		}
 		if ((a->flags & ATTR_COMPRESSION_MASK)
 		    && !a->compression_unit) {
 			err = -EIO;
@@ -463,17 +452,6 @@ static int ntfs_attr_fill(struct ntfs_inode *ni, struct ntfs_attr *na,
 					"no compression unit",
 					(unsigned long long)ni->mft_no,
 					le32_to_cpu(type));
-			goto err_out_put;
-		}
-		if ((a->flags & ATTR_COMPRESSION_MASK)
-		    && (a->compression_unit
-			!= STANDARD_COMPRESSION_UNIT)) {
-			err = -EIO;
-			antfs_log_error("Compressed inode %lld attr 0x%lx has "
-					"an unsupported compression unit %d",
-					(unsigned long long)ni->mft_no,
-					(long)le32_to_cpu(type),
-					(int)a->compression_unit);
 			goto err_out_put;
 		}
 		ntfs_attr_init(na, TRUE, a->flags,
@@ -1284,17 +1262,6 @@ static int ntfs_attr_fill_hole(struct ntfs_attr *na, s64 count, s64 *ofs,
 	LCN lcn_seek_from = -1;
 	VCN cur_vcn, from_vcn;
 
-	if (na->ni->mft_no == FILE_BITMAP) {
-		/*
-		 * Filling a hole in the main bitmap implies allocating
-		 * clusters, which is likely to imply updating the
-		 * bitmap in a cluster being allocated.
-		 * Not supported now, could lead to endless recursions.
-		 */
-		antfs_log_error("Corrupt $BitMap not fully allocated\n");
-		ret = -EIO;
-		goto err_out;
-	}
 	to_write = min(count, ((*rl)->length << vol->cluster_size_bits) - *ofs);
 
 	cur_vcn = (*rl)->vcn;
@@ -2912,8 +2879,6 @@ static int ntfs_attr_find(const enum ATTR_TYPES type, const ntfschar *name,
 	struct ATTR_RECORD *a;
 	struct ntfs_volume *vol;
 	ntfschar *upcase;
-	ptrdiff_t offs;
-	ptrdiff_t space;
 	u32 upcase_len;
 
 	antfs_log_enter("attribute type 0x%x", le32_to_cpu(type));
@@ -2943,17 +2908,8 @@ static int ntfs_attr_find(const enum ATTR_TYPES type, const ntfschar *name,
 				     le32_to_cpu(ctx->attr->length));
 	for (;; a = (struct ATTR_RECORD *) ((char *)a +
 		le32_to_cpu(a->length))) {
-		/*
-		 * Make sure the attribute fully lies within the MFT record
-		 * and we can safely access its minimal fields.
-		 */
-		offs = p2n(a) - p2n(ctx->mrec);
-		space = le32_to_cpu(ctx->mrec->bytes_in_use) - offs;
-		if ((offs < 0)
-		    || (((space < (ptrdiff_t)offsetof(struct ATTR_RECORD,
-						      resident_end))
-			 || (space < (ptrdiff_t)le32_to_cpu(a->length)))
-			&& ((space < 4) || (a->type != AT_END))))
+		if (p2n(a) < p2n(ctx->mrec) || (char *)a > (char *)ctx->mrec +
+		    le32_to_cpu(ctx->mrec->bytes_allocated))
 			break;
 		ctx->attr = a;
 		if (((type != AT_UNUSED) && (le32_to_cpu(a->type) >
@@ -2984,18 +2940,7 @@ static int ntfs_attr_find(const enum ATTR_TYPES type, const ntfschar *name,
 				return -ENOENT;
 			}
 		} else if (name) {
-			register int rc;
-
-			if (a->name_length
-			    && ((le16_to_cpu(a->name_offset)
-				 + a->name_length * sizeof(ntfschar))
-				> le32_to_cpu(a->length))) {
-				antfs_log_error("Corrupt attribute name"
-						" in MFT record %lld\n",
-						(long long)ctx->ntfs_ino->mft_no);
-				break;
-			}
-			rc = ntfs_names_full_collate(name,
+			register int rc = ntfs_names_full_collate(name,
 				name_len, (ntfschar *) ((char *) a +
 				le16_to_cpu(a->name_offset)), a->name_length,
 				ic, upcase, upcase_len);
@@ -3162,8 +3107,6 @@ static int ntfs_external_attr_find(enum ATTR_TYPES type, const ntfschar *name,
 	u8 *al_start, *al_end;
 	struct ATTR_RECORD *a;
 	ntfschar *al_name;
-	ptrdiff_t offs;
-	ptrdiff_t space;
 	u32 al_name_len;
 	bool is_first_search = FALSE;
 
@@ -3204,23 +3147,9 @@ static int ntfs_external_attr_find(enum ATTR_TYPES type, const ntfschar *name,
 		    le32_to_cpu(AT_ATTRIBUTE_LIST))
 			goto find_attr_list_attr;
 	} else {
-		/* Check for small entry */
-		if (((p2n(al_end) - p2n(ctx->al_entry))
-		     < (long)offsetof(struct ATTR_LIST_ENTRY, name))
-		    || (le16_to_cpu(ctx->al_entry->length) & 7)
-		    || (le16_to_cpu(ctx->al_entry->length)
-			< offsetof(struct ATTR_LIST_ENTRY, name)))
-			goto corrupt;
-
 		al_entry = (struct ATTR_LIST_ENTRY *) ((char *)ctx->al_entry +
 						le16_to_cpu(ctx->al_entry->
 							    length));
-		if ((u8*)al_entry == al_end)
-			goto not_found;
-		/* Preliminary check for small entry */
-		if ((p2n(al_end) - p2n(al_entry))
-		    < (long)offsetof(struct ATTR_LIST_ENTRY, name))
-			goto corrupt;
 		/*
 		 * If this is an enumeration and the attribute list attribute
 		 * is the next one in the enumeration sequence, just return the
@@ -3282,18 +3211,11 @@ find_attr_list_attr:
 		/* Catch the end of the attribute list. */
 		if ((u8 *) al_entry == al_end)
 			goto not_found;
-
-		if ((((u8*)al_entry + offsetof(struct ATTR_LIST_ENTRY, name)) > al_end)
-		    || ((u8*)al_entry + le16_to_cpu(al_entry->length) > al_end)
-		    || (le16_to_cpu(al_entry->length) & 7)
-		    || (le16_to_cpu(al_entry->length)
-			< offsetof(struct ATTR_LIST_ENTRY, name_length))
-		    || (al_entry->name_length
-			&& ((u8*)al_entry + al_entry->name_offset
-			    + al_entry->name_length * sizeof(ntfschar))
-			> al_end))
-			break; /* corrupt */
-
+		if (!al_entry->length)
+			break;
+		if ((u8 *) al_entry + 6 > al_end || (u8 *) al_entry +
+		    le16_to_cpu(al_entry->length) > al_end)
+			break;
 		next_al_entry = (struct ATTR_LIST_ENTRY *) ((u8 *) al_entry +
 						     le16_to_cpu(al_entry->
 								 length));
@@ -3370,12 +3292,6 @@ is_enumeration:
 				ctx->mrec = ctx->base_mrec;
 			} else {
 				/* We want an extent record. */
-				if (!vol->mft_na) {
-					antfs_log_error("$MFT not ready for "
-							"opening an extent to inode %lld\n",
-							(long long)base_ni->mft_no);
-					break;
-				}
 				ni = ntfs_extent_inode_open(base_ni,
 							    al_entry->
 							    mft_reference);
@@ -3406,18 +3322,13 @@ is_enumeration:
 		 * with the same meanings as above.
 		 */
 do_next_attr_loop:
-		/*
-		 * Make sure the attribute fully lies within the MFT record
-		 * and we can safely access its minimal fields.
-		 */
-		offs = p2n(a) - p2n(ctx->mrec);
-		space = le32_to_cpu(ctx->mrec->bytes_in_use) - offs;
-		if (offs < 0)
+		if ((char *)a < (char *)ctx->mrec
+		    || (char *)a >
+		    (char *)ctx->mrec + le32_to_cpu(ctx->mrec->bytes_allocated))
 			break;
-		if ((space >= 4) && (a->type == AT_END))
+		if (a->type == AT_END)
 			continue;
-		if ((space < (ptrdiff_t)offsetof(struct ATTR_RECORD, resident_end))
-		    || (space < (ptrdiff_t)le32_to_cpu(a->length)))
+		if (!a->length)
 			break;
 		if (al_entry->instance != a->instance)
 			goto do_next_attr;
@@ -3449,15 +3360,13 @@ do_next_attr:
 		a = (struct ATTR_RECORD *) ((char *)a + le32_to_cpu(a->length));
 		goto do_next_attr_loop;
 	}
-corrupt:
 	if (ni != base_ni) {
 		ctx->ntfs_ino = base_ni;
 		ctx->mrec = ctx->base_mrec;
 		ctx->attr = ctx->base_attr;
 	}
 	/* log? have a corrupt inode */
-	antfs_log_error("Corrupt attribute list entry in MFT record %lld",
-			(long long)base_ni->mft_no);
+	antfs_log_error("Inode is corrupt (%lld)", (long long)base_ni->mft_no);
 	return -EIO;
 not_found:
 	/*
@@ -3507,181 +3416,6 @@ not_found:
 		} while (!ret);
 		return ret;
 	}
-}
-
-/*
- *		Check the consistency of an attribute
- *
- *	Do the general consistency checks of the selected attribute :
- *	- the required fields can be accessed
- *	- the variable fields do not overflow
- *	- the attribute is [non-]resident if it must be
- *	- miscelleaneous checks
- *
- *	Returns 0 if the checks pass
- *		-EIO otherwise
- */
-
-int ntfs_attr_inconsistent(const struct ATTR_RECORD *a, const MFT_REF mref)
-{
-	const struct FILE_NAME_ATTR *fn;
-	const struct INDEX_ROOT *ir;
-	u64 inum;
-	int ret;
-
-	/*
-	 * The attribute was found to fully lie within the MFT
-	 * record, now make sure its relevant parts (name, runlist,
-	 * value) also lie within. The first step is to make sure
-	 * the attribute has the minimum length so that accesses to
-	 * the lengths and offsets of these parts are safe.
-	 */
-	ret = 0;
-	inum = MREF(mref);
-	if (a->non_resident) {
-		if ((a->non_resident != 1)
-		    || (le32_to_cpu(a->length)
-			< offsetof(struct ATTR_RECORD, non_resident_end))
-		    || (le16_to_cpu(a->mapping_pairs_offset)
-			>= le32_to_cpu(a->length))
-		    || (a->name_length
-			&& (((u32)le16_to_cpu(a->name_offset)
-			     + a->name_length * sizeof(ntfschar))
-			    > le32_to_cpu(a->length)))
-		    || (le64_to_cpu(a->highest_vcn)
-			< le64_to_cpu(a->lowest_vcn))) {
-			antfs_log_error("Corrupt non resident attribute"
-					" 0x%x in MFT record %lld\n",
-					(int)le32_to_cpu(a->type),
-					(long long)inum);
-			ret = -EIO;
-		}
-	} else {
-		if ((le32_to_cpu(a->length)
-		     < offsetof(struct ATTR_RECORD, resident_end))
-		    || (le32_to_cpu(a->value_length) & 0xff000000)
-		    || (a->value_length
-			&& ((le16_to_cpu(a->value_offset)
-			     + le32_to_cpu(a->value_length))
-			    > le32_to_cpu(a->length)))
-		    || (a->name_length
-			&& (((u32)le16_to_cpu(a->name_offset)
-			     + a->name_length * sizeof(ntfschar))
-			    > le32_to_cpu(a->length)))) {
-			antfs_log_error("Corrupt resident attribute"
-					" 0x%x in MFT record %lld\n",
-					(int)le32_to_cpu(a->type),
-					(long long)inum);
-			ret = -EIO;
-		}
-	}
-	if (!ret) {
-		/*
-		 * Checking whether an attribute must be [non-]resident
-		 * is hard-coded for well-known ones. This should be
-		 * done through ntfs_attr_can_be_non_resident(), based on
-		 * $AttrDef, but this would give an easy way to bypass
-		 * the checks.
-		 * Attributes which are not well-known are not checked.
-		 *
-		 * Note : at this stage we know that a->length and
-		 * a->value_length cannot look like being negative.
-		 */
-		switch (a->type) {
-		case AT_FILE_NAME:
-			/* Check file names are resident and do not overflow */
-			fn = (const struct FILE_NAME_ATTR *)((const u8 *)a
-							     + le16_to_cpu(a->value_offset));
-			if (a->non_resident
-			    || (le32_to_cpu(a->value_length)
-				< offsetof(struct FILE_NAME_ATTR, file_name))
-			    || !fn->file_name_length
-			    || ((fn->file_name_length * sizeof(ntfschar)
-				 + offsetof(struct FILE_NAME_ATTR, file_name))
-				> le32_to_cpu(a->value_length))) {
-				antfs_log_error("Corrupt file name"
-						" attribute in MFT record %lld.\n",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_INDEX_ROOT:
-			/* Check root index is resident and does not overflow */
-			ir = (const struct INDEX_ROOT *)((const u8 *)a +
-							 le16_to_cpu(a->value_offset));
-			/* index.allocated_size may overflow while resizing */
-			if (a->non_resident
-			    || (le32_to_cpu(a->value_length)
-				< offsetof(struct INDEX_ROOT, index.reserved))
-			    || (le32_to_cpu(ir->index.entries_offset)
-				< sizeof(struct INDEX_HEADER))
-			    || (le32_to_cpu(ir->index.index_length)
-				< le32_to_cpu(ir->index.entries_offset))
-			    || (le32_to_cpu(ir->index.allocated_size)
-				< le32_to_cpu(ir->index.index_length))
-			    || (le32_to_cpu(a->value_length)
-				< (le32_to_cpu(ir->index.allocated_size)
-				   + offsetof(struct INDEX_ROOT, reserved)))) {
-				antfs_log_error("Corrupt index root"
-						" in MFT record %lld.\n",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_STANDARD_INFORMATION :
-			if (a->non_resident
-			    || (le32_to_cpu(a->value_length)
-				< offsetof(struct STANDARD_INFORMATION,
-					   v1_end))) {
-				antfs_log_error("Corrupt standard information"
-						" in MFT record %lld\n",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_OBJECT_ID :
-			if (a->non_resident
-			    || (le32_to_cpu(a->value_length)
-				< sizeof(struct GUID))) {
-				antfs_log_error("Corrupt object id"
-						" in MFT record %lld\n",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_VOLUME_NAME:
-		case AT_EA_INFORMATION:
-			if (a->non_resident) {
-				antfs_log_error("Attribute 0x%x in MFT record"
-						" %lld should be resident.\n",
-						(int)le32_to_cpu(a->type),
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_VOLUME_INFORMATION :
-			if (a->non_resident
-			    || (le32_to_cpu(a->value_length)
-				< sizeof(struct VOLUME_INFORMATION))) {
-				antfs_log_error("Corrupt volume information"
-						" in MFT record %lld\n",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		case AT_INDEX_ALLOCATION:
-			if (!a->non_resident) {
-				antfs_log_error("Corrupt index allocation"
-						" in MFT record %lld",
-						(long long)inum);
-				ret = -EIO;
-			}
-			break;
-		default:
-			break;
-		}
-	}
-	return (ret);
 }
 
 /**
@@ -3944,9 +3678,8 @@ struct ATTR_DEF *ntfs_attr_find_in_attrdef(const struct ntfs_volume *vol,
 		antfs_log_error("type=0x%02x", le32_to_cpu(type));
 		return ERR_PTR(-EINVAL);
 	}
-	for (ad = vol->attrdef; ((ptrdiff_t)((u8*)ad - (u8*)vol->attrdef
-					     + sizeof(struct ATTR_DEF)) <= vol->attrdef_len)
-		     && ad->type; ++ad) {
+	for (ad = vol->attrdef; (u8 *) ad - (u8 *) vol->attrdef <
+	     vol->attrdef_len && ad->type; ++ad) {
 		/* We haven't found it yet, carry on searching. */
 		if (le32_to_cpu(ad->type) < le32_to_cpu(type))
 			continue;
@@ -4949,13 +4682,6 @@ int ntfs_attr_record_resize(struct MFT_RECORD *m, struct ATTR_RECORD *a,
 		}
 
 		/* Move attributes following @a to their new location. */
-		if (((u8 *)m + old_size) < ((u8 *)a + attr_size)) {
-			antfs_log_error("Attribute 0x%x overflows"
-					" from MFT record\n",
-					(int)le32_to_cpu(a->type));
-			err = -EIO;
-			goto out;
-		}
 		memmove((u8 *) a + new_size, (u8 *) a + attr_size,
 			old_size - ((u8 *) a - (u8 *) m) - attr_size);
 
@@ -4995,13 +4721,6 @@ int ntfs_resident_attr_value_resize(struct MFT_RECORD *m, struct ATTR_RECORD *a,
 	int ret = 0;
 
 	antfs_log_enter("new size %u", (unsigned)new_size);
-
-	if (!a->value_length) {
-		/* Offset is unsafe when no value */
-		int offset = ((offsetof(struct ATTR_RECORD, resident_end)
-			       + a->name_length*sizeof(ntfschar) - 1) | 7) + 1;
-		a->value_offset = cpu_to_le16(offset);
-	}
 
 	/* Resize the resident part of the attribute record. */
 	ret = ntfs_attr_record_resize(m, a, (le16_to_cpu(a->value_offset) +
@@ -7186,20 +6905,6 @@ void *ntfs_attr_readall(struct ntfs_inode *ni, const enum ATTR_TYPES type,
 				(long long)ni->mft_no, (long)le32_to_cpu(type));
 		ret = na;
 		goto err_exit;
-	}
-	/*
-	 * Consistency check : restrict to 65536 bytes.
-	 *   index bitmaps may need more, but still limited by
-	 *   the number of clusters.
-	 */
-	if (((u64)na->data_size > 65536)
-	    && ((type != AT_BITMAP)
-		|| ((u64)na->data_size >
-		    (u64)((ni->vol->nr_clusters + 7) >> 3)))) {
-		antfs_log_error("Corrupt attribute 0x%lx in inode %lld\n",
-				(long)le32_to_cpu(type),(long long)ni->mft_no);
-		ret = ERR_PTR(-EOVERFLOW);
-		goto out;
 	}
 	data = ntfs_malloc(na->data_size);
 	if (!data) {

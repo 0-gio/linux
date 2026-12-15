@@ -230,13 +230,6 @@ static struct ntfs_inode *ntfs_inode_real_open(struct ntfs_volume *vol,
 					" %lld", (long long)MREF(mref));
 		goto put_err_out;
 	}
-	lthle = ctx->attr->value_length;
-	if (le32_to_cpu(lthle) < offsetof(struct STANDARD_INFORMATION, v1_end)) {
-		antfs_log_error("Corrupt STANDARD_INFORMATION in base"
-				" record %lld\n",
-				(long long)MREF(mref));
-		goto put_err_out;
-	}
 	std_info = (struct STANDARD_INFORMATION *) ((u8 *) ctx->attr +
 					     le16_to_cpu(ctx->attr->
 							 value_offset));
@@ -245,9 +238,10 @@ static struct ntfs_inode *ntfs_inode_real_open(struct ntfs_volume *vol,
 	ni->last_data_change_time = std_info->last_data_change_time;
 	ni->last_mft_change_time = std_info->last_mft_change_time;
 	ni->last_access_time = std_info->last_access_time;
-	/* Insert v3 extensions if present */
-	/* length may be seen as 48 (v1.x) or 72 (v3.x) */
-	if (le32_to_cpu(lthle) >= offsetof(struct STANDARD_INFORMATION, v3_end)) {
+	/* JPA insert v3 extensions if present */
+	/* length may be seen as 72 (v1.x) or 96 (v3.x) */
+	lthle = ctx->attr->length;
+	if (le32_to_cpu(lthle) > sizeof(struct STANDARD_INFORMATION)) {
 		set_nino_flag(ni, v3_Extensions);
 		ni->owner_id = std_info->owner_id;
 		ni->security_id = std_info->security_id;
@@ -274,9 +268,9 @@ static struct ntfs_inode *ntfs_inode_real_open(struct ntfs_volume *vol,
 		err = (int)l;
 		goto put_err_out;
 	}
-	if ((u64)l > 0x40000) {
+	if (l > 0x40000) {
 		err = -EIO;
-		antfs_log_error("Too large attrlist attribute (%llu), inode "
+		antfs_log_error("Too large attrlist attribute (%lld), inode "
 				"%lld", (long long)l, (long long)MREF(mref));
 		goto put_err_out;
 	}
@@ -782,14 +776,14 @@ static int ntfs_inode_sync_standard_information(struct ntfs_inode *ni)
 
 	/* JPA update v3.x extensions, ensuring consistency */
 
-	lthle = ctx->attr->value_length;
+	lthle = ctx->attr->length;
 	lth = le32_to_cpu(lthle);
 	if (test_nino_flag(ni, v3_Extensions)
-		&& (lth < offsetof(struct STANDARD_INFORMATION, v3_end)))
+	    && (lth <= sizeof(struct STANDARD_INFORMATION)))
 		/* log? did we corrupt the inode now? */
 		antfs_log_error("bad sync of standard information");
 
-	if (lth >= offsetof(struct STANDARD_INFORMATION, v3_end)) {
+	if (lth > sizeof(struct STANDARD_INFORMATION)) {
 		std_info->owner_id = ni->owner_id;
 		std_info->security_id = ni->security_id;
 		std_info->quota_charged = ni->quota_charged;

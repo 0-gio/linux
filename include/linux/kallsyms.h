@@ -109,7 +109,7 @@ static inline int lookup_symbol_attrs(unsigned long addr, unsigned long *size, u
 
 /* This macro allows us to keep printk typechecking */
 static __printf(1, 2)
-void __check_printsym_format(const char *fmt, ...)
+void __check_printsym_format(const char *fmt __maybe_unused, ...)
 {
 }
 
@@ -122,7 +122,7 @@ static inline void print_symbol(const char *fmt, unsigned long addr)
 
 static inline void print_ip_sym(unsigned long ip)
 {
-	printk(KERN_ERR "[<%p>] %pS\n", (void *) ip, (void *) ip);
+	printk("[<%p>] %pS\n", (void *) ip, (void *) ip);
 }
 
 #endif /*_LINUX_KALLSYMS_H*/
