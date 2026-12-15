@@ -16,7 +16,6 @@
 #include <linux/export.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
-#include <linux/memblock.h>
 #include <linux/serial.h>
 #include <linux/smp.h>
 #include <linux/types.h>
@@ -37,49 +36,30 @@
 #include <asm/mipsregs.h>
 #include <asm/bootinfo.h>
 #include <asm/sections.h>
-#include <asm/fw/fw.h>
-#include <asm/setup.h>
-#include <asm/prom.h>
 #include <asm/time.h>
 
 #include <asm/octeon/octeon.h>
 #include <asm/octeon/pci-octeon.h>
+#include <asm/octeon/cvmx-mio-defs.h>
 #include <asm/octeon/cvmx-rst-defs.h>
 
-/*
- * TRUE for devices having registers with little-endian byte
- * order, FALSE for registers with native-endian byte order.
- * PCI mandates little-endian, USB and SATA are configuraable,
- * but we chose little-endian for these.
- */
-const bool octeon_should_swizzle_table[256] = {
-	[0x00] = true,	/* bootbus/CF */
-	[0x1b] = true,	/* PCI mmio window */
-	[0x1c] = true,	/* PCI mmio window */
-	[0x1d] = true,	/* PCI mmio window */
-	[0x1e] = true,	/* PCI mmio window */
-	[0x68] = true,	/* OCTEON III USB */
-	[0x69] = true,	/* OCTEON III USB */
-	[0x6c] = true,	/* OCTEON III SATA */
-	[0x6f] = true,	/* OCTEON II USB */
-};
-EXPORT_SYMBOL(octeon_should_swizzle_table);
+extern struct plat_smp_ops octeon_smp_ops;
 
 #ifdef CONFIG_PCI
 extern void pci_console_init(const char *arg);
 #endif
 
-static unsigned long long max_memory = ULLONG_MAX;
-static unsigned long long reserve_low_mem;
+static unsigned long long MAX_MEMORY = 512ull << 20;
 
 DEFINE_SEMAPHORE(octeon_bootbus_sem);
 EXPORT_SYMBOL(octeon_bootbus_sem);
 
-static struct octeon_boot_descriptor *octeon_boot_desc_ptr;
+struct octeon_boot_descriptor *octeon_boot_desc_ptr;
 
 struct cvmx_bootinfo *octeon_bootinfo;
 EXPORT_SYMBOL(octeon_bootinfo);
 
+static unsigned long long RESERVE_LOW_MEM = 0ull;
 #ifdef CONFIG_KEXEC
 #ifdef CONFIG_SMP
 /*
@@ -99,7 +79,7 @@ static void octeon_kexec_smp_down(void *ignored)
 	"	sync						\n"
 	"	synci	($0)					\n");
 
-	kexec_reboot();
+	relocated_kexec_smp_wait(NULL);
 }
 #endif
 
@@ -129,18 +109,18 @@ static void kexec_bootmem_init(uint64_t mem_size, uint32_t low_reserved_bytes)
 	bootmem_desc->major_version = CVMX_BOOTMEM_DESC_MAJ_VER;
 	bootmem_desc->minor_version = CVMX_BOOTMEM_DESC_MIN_VER;
 
-	addr = (OCTEON_DDR0_BASE + reserve_low_mem + low_reserved_bytes);
+	addr = (OCTEON_DDR0_BASE + RESERVE_LOW_MEM + low_reserved_bytes);
 	bootmem_desc->head_addr = 0;
 
 	if (mem_size <= OCTEON_DDR0_SIZE) {
 		__cvmx_bootmem_phy_free(addr,
-				mem_size - reserve_low_mem -
+				mem_size - RESERVE_LOW_MEM -
 				low_reserved_bytes, 0);
 		return;
 	}
 
 	__cvmx_bootmem_phy_free(addr,
-			OCTEON_DDR0_SIZE - reserve_low_mem -
+			OCTEON_DDR0_SIZE - RESERVE_LOW_MEM -
 			low_reserved_bytes, 0);
 
 	mem_size -= OCTEON_DDR0_SIZE;
@@ -284,6 +264,11 @@ void octeon_crash_smp_send_stop(void)
 
 #endif /* CONFIG_KEXEC */
 
+#ifdef CONFIG_CAVIUM_RESERVE32
+uint64_t octeon_reserve32_memory;
+EXPORT_SYMBOL(octeon_reserve32_memory);
+#endif
+
 #ifdef CONFIG_KEXEC
 /* crashkernel cmdline parameter is parsed _after_ memory setup
  * we also parse it here (workaround for EHB5200) */
@@ -295,10 +280,9 @@ static int octeon_uart;
 extern asmlinkage void handle_int(void);
 
 /**
- * octeon_is_simulation - Return non-zero if we are currently running
- * in the Octeon simulator
+ * Return non zero if we are currently running in the Octeon simulator
  *
- * Return: non-0 if running in the Octeon simulator, 0 otherwise
+ * Returns
  */
 int octeon_is_simulation(void)
 {
@@ -307,10 +291,10 @@ int octeon_is_simulation(void)
 EXPORT_SYMBOL(octeon_is_simulation);
 
 /**
- * octeon_is_pci_host - Return true if Octeon is in PCI Host mode. This means
+ * Return true if Octeon is in PCI Host mode. This means
  * Linux can control the PCI bus.
  *
- * Return: Non-zero if Octeon is in host mode.
+ * Returns Non zero if Octeon in host mode.
  */
 int octeon_is_pci_host(void)
 {
@@ -322,9 +306,9 @@ int octeon_is_pci_host(void)
 }
 
 /**
- * octeon_get_clock_rate - Get the clock rate of Octeon
+ * Get the clock rate of Octeon
  *
- * Return: Clock rate in HZ
+ * Returns Clock rate in HZ
  */
 uint64_t octeon_get_clock_rate(void)
 {
@@ -344,17 +328,17 @@ EXPORT_SYMBOL(octeon_get_io_clock_rate);
 
 
 /**
- * octeon_write_lcd - Write to the LCD display connected to the bootbus.
- * @s:	    String to write
+ * Write to the LCD display connected to the bootbus. This display
+ * exists on most Cavium evaluation boards. If it doesn't exist, then
+ * this function doesn't do anything.
  *
- * This display exists on most Cavium evaluation boards. If it doesn't exist,
- * then this function doesn't do anything.
+ * @s:	    String to write
  */
-static void octeon_write_lcd(const char *s)
+void octeon_write_lcd(const char *s)
 {
 	if (octeon_bootinfo->led_display_base_addr) {
 		void __iomem *lcd_address =
-			ioremap(octeon_bootinfo->led_display_base_addr,
+			ioremap_nocache(octeon_bootinfo->led_display_base_addr,
 					8);
 		int i;
 		for (i = 0; i < 8; i++, s++) {
@@ -368,20 +352,26 @@ static void octeon_write_lcd(const char *s)
 }
 
 /**
- * octeon_get_boot_uart - Return the console uart passed by the bootloader
+ * Return the console uart passed by the bootloader
  *
- * Return: uart number (0 or 1)
+ * Returns uart	  (0 or 1)
  */
-static int octeon_get_boot_uart(void)
+int octeon_get_boot_uart(void)
 {
-	return (octeon_boot_desc_ptr->flags & OCTEON_BL_FLAG_CONSOLE_UART1) ?
+	int uart;
+#ifdef CONFIG_CAVIUM_OCTEON_2ND_KERNEL
+	uart = 1;
+#else
+	uart = (octeon_boot_desc_ptr->flags & OCTEON_BL_FLAG_CONSOLE_UART1) ?
 		1 : 0;
+#endif
+	return uart;
 }
 
 /**
- * octeon_get_boot_coremask - Get the coremask Linux was booted on.
+ * Get the coremask Linux was booted on.
  *
- * Return: Core mask
+ * Returns Core mask
  */
 int octeon_get_boot_coremask(void)
 {
@@ -389,7 +379,7 @@ int octeon_get_boot_coremask(void)
 }
 
 /**
- * octeon_check_cpu_bist - Check the hardware BIST results for a CPU
+ * Check the hardware BIST results for a CPU
  */
 void octeon_check_cpu_bist(void)
 {
@@ -420,7 +410,7 @@ void octeon_check_cpu_bist(void)
 }
 
 /**
- * octeon_restart - Reboot Octeon
+ * Reboot Octeon
  *
  * @command: Command to pass to the bootloader. Currently ignored.
  */
@@ -445,7 +435,7 @@ static void octeon_restart(char *command)
 
 
 /**
- * octeon_kill_core - Permanently stop a core.
+ * Permanently stop a core.
  *
  * @arg: Ignored.
  */
@@ -465,7 +455,7 @@ static void octeon_kill_core(void *arg)
 
 
 /**
- * octeon_halt - Halt the system
+ * Halt the system
  */
 static void octeon_halt(void)
 {
@@ -487,30 +477,20 @@ static void octeon_halt(void)
 
 static char __read_mostly octeon_system_type[80];
 
-static void __init init_octeon_system_type(void)
+static int __init init_octeon_system_type(void)
 {
-	char const *board_type;
-
-	board_type = cvmx_board_type_to_string(octeon_bootinfo->board_type);
-	if (board_type == NULL) {
-		struct device_node *root;
-		int ret;
-
-		root = of_find_node_by_path("/");
-		ret = of_property_read_string(root, "model", &board_type);
-		of_node_put(root);
-		if (ret)
-			board_type = "Unsupported Board";
-	}
-
 	snprintf(octeon_system_type, sizeof(octeon_system_type), "%s (%s)",
-		 board_type, octeon_model_get_string(read_c0_prid()));
+		cvmx_board_type_to_string(octeon_bootinfo->board_type),
+		octeon_model_get_string(read_c0_prid()));
+
+	return 0;
 }
+early_initcall(init_octeon_system_type);
 
 /**
- * octeon_board_type_string - Return a string representing the system type
+ * Return a string representing the system type
  *
- * Return: system type string
+ * Returns
  */
 const char *octeon_board_type_string(void)
 {
@@ -523,6 +503,8 @@ const char *get_system_type(void)
 void octeon_user_io_init(void)
 {
 	union octeon_cvmemctl cvmmemctl;
+	union cvmx_iob_fau_timeout fau_timeout;
+	union cvmx_pow_nw_tim nm_tim;
 
 	/* Get the current settings for CP0_CVMMEMCTL_REG */
 	cvmmemctl.u64 = read_c0_cvmmemctl();
@@ -624,34 +606,24 @@ void octeon_user_io_init(void)
 			  CONFIG_CAVIUM_OCTEON_CVMSEG_SIZE,
 			  CONFIG_CAVIUM_OCTEON_CVMSEG_SIZE * 128);
 
-	if (octeon_has_feature(OCTEON_FEATURE_FAU)) {
-		union cvmx_iob_fau_timeout fau_timeout;
+	/* Set a default for the hardware timeouts */
+	fau_timeout.u64 = 0;
+	fau_timeout.s.tout_val = 0xfff;
+	/* Disable tagwait FAU timeout */
+	fau_timeout.s.tout_enb = 0;
+	cvmx_write_csr(CVMX_IOB_FAU_TIMEOUT, fau_timeout.u64);
 
-		/* Set a default for the hardware timeouts */
-		fau_timeout.u64 = 0;
-		fau_timeout.s.tout_val = 0xfff;
-		/* Disable tagwait FAU timeout */
-		fau_timeout.s.tout_enb = 0;
-		cvmx_write_csr(CVMX_IOB_FAU_TIMEOUT, fau_timeout.u64);
-	}
-
-	if ((!OCTEON_IS_MODEL(OCTEON_CN68XX) &&
-	     !OCTEON_IS_MODEL(OCTEON_CN7XXX)) ||
-	    OCTEON_IS_MODEL(OCTEON_CN70XX)) {
-		union cvmx_pow_nw_tim nm_tim;
-
-		nm_tim.u64 = 0;
-		/* 4096 cycles */
-		nm_tim.s.nw_tim = 3;
-		cvmx_write_csr(CVMX_POW_NW_TIM, nm_tim.u64);
-	}
+	nm_tim.u64 = 0;
+	/* 4096 cycles */
+	nm_tim.s.nw_tim = 3;
+	cvmx_write_csr(CVMX_POW_NW_TIM, nm_tim.u64);
 
 	write_octeon_c0_icacheerr(0);
 	write_c0_derraddr1(0);
 }
 
 /**
- * prom_init - Early entry point for arch setup
+ * Early entry point for arch setup
  */
 void __init prom_init(void)
 {
@@ -661,7 +633,9 @@ void __init prom_init(void)
 	int i;
 	u64 t;
 	int argc;
-
+#ifdef CONFIG_CAVIUM_RESERVE32
+	int64_t addr = -1;
+#endif
 	/*
 	 * The bootloader passes a pointer to the boot descriptor in
 	 * $a3, this is available as fw_arg3.
@@ -674,22 +648,9 @@ void __init prom_init(void)
 	sysinfo = cvmx_sysinfo_get();
 	memset(sysinfo, 0, sizeof(*sysinfo));
 	sysinfo->system_dram_size = octeon_bootinfo->dram_size << 20;
-	sysinfo->phy_mem_desc_addr = (u64)phys_to_virt(octeon_bootinfo->phy_mem_desc_addr);
-
-	if ((octeon_bootinfo->major_version > 1) ||
-	    (octeon_bootinfo->major_version == 1 &&
-	     octeon_bootinfo->minor_version >= 4))
-		cvmx_coremask_copy(&sysinfo->core_mask,
-				   &octeon_bootinfo->ext_core_mask);
-	else
-		cvmx_coremask_set64(&sysinfo->core_mask,
-				    octeon_bootinfo->core_mask);
-
-	/* Some broken u-boot pass garbage in upper bits, clear them out */
-	if (!OCTEON_IS_MODEL(OCTEON_CN78XX))
-		for (i = 512; i < 1024; i++)
-			cvmx_coremask_clear_core(&sysinfo->core_mask, i);
-
+	sysinfo->phy_mem_desc_ptr =
+		cvmx_phys_to_ptr(octeon_bootinfo->phy_mem_desc_addr);
+	sysinfo->core_mask = octeon_bootinfo->core_mask;
 	sysinfo->exception_base_addr = octeon_bootinfo->exception_base_addr;
 	sysinfo->cpu_clock_hz = octeon_bootinfo->eclock_hz;
 	sysinfo->dram_data_rate_hz = octeon_bootinfo->dclock_hz * 2;
@@ -776,6 +737,25 @@ void __init prom_init(void)
 		cvmx_write_csr(CVMX_LED_UDD_DATX(1), 0);
 		cvmx_write_csr(CVMX_LED_EN, 1);
 	}
+#ifdef CONFIG_CAVIUM_RESERVE32
+	/*
+	 * We need to temporarily allocate all memory in the reserve32
+	 * region. This makes sure the kernel doesn't allocate this
+	 * memory when it is getting memory from the
+	 * bootloader. Later, after the memory allocations are
+	 * complete, the reserve32 will be freed.
+	 *
+	 * Allocate memory for RESERVED32 aligned on 2MB boundary. This
+	 * is in case we later use hugetlb entries with it.
+	 */
+	addr = cvmx_bootmem_phy_named_block_alloc(CONFIG_CAVIUM_RESERVE32 << 20,
+						0, 0, 2 << 20,
+						"CAVIUM_RESERVE32", 0);
+	if (addr < 0)
+		pr_err("Failed to allocate CAVIUM_RESERVE32 memory area\n");
+	else
+		octeon_reserve32_memory = addr;
+#endif
 
 #ifdef CONFIG_CAVIUM_OCTEON_LOCK_L2
 	if (cvmx_read_csr(CVMX_L2D_FUS3) & (3ull << 34)) {
@@ -820,7 +800,7 @@ void __init prom_init(void)
 	 * BIST should always be enabled when doing a soft reset. L2
 	 * Cache locking for instance is not cleared unless BIST is
 	 * enabled.  Unfortunately due to a chip errata G-200 for
-	 * Cn38XX and CN31XX, BIST must be disabled on these parts.
+	 * Cn38XX and CN31XX, BIST msut be disabled on these parts.
 	 */
 	if (OCTEON_IS_MODEL(OCTEON_CN38XX_PASS2) ||
 	    OCTEON_IS_MODEL(OCTEON_CN31XX))
@@ -830,15 +810,15 @@ void __init prom_init(void)
 
 	/* Default to 64MB in the simulator to speed things up */
 	if (octeon_is_simulation())
-		max_memory = 64ull << 20;
+		MAX_MEMORY = 64ull << 20;
 
 	arg = strstr(arcs_cmdline, "mem=");
 	if (arg) {
-		max_memory = memparse(arg + 4, &p);
-		if (max_memory == 0)
-			max_memory = 32ull << 30;
+		MAX_MEMORY = memparse(arg + 4, &p);
+		if (MAX_MEMORY == 0)
+			MAX_MEMORY = 32ull << 30;
 		if (*p == '@')
-			reserve_low_mem = memparse(p + 1, &p);
+			RESERVE_LOW_MEM = memparse(p + 1, &p);
 	}
 
 	arcs_cmdline[0] = 0;
@@ -848,11 +828,11 @@ void __init prom_init(void)
 			cvmx_phys_to_ptr(octeon_boot_desc_ptr->argv[i]);
 		if ((strncmp(arg, "MEM=", 4) == 0) ||
 		    (strncmp(arg, "mem=", 4) == 0)) {
-			max_memory = memparse(arg + 4, &p);
-			if (max_memory == 0)
-				max_memory = 32ull << 30;
+			MAX_MEMORY = memparse(arg + 4, &p);
+			if (MAX_MEMORY == 0)
+				MAX_MEMORY = 32ull << 30;
 			if (*p == '@')
-				reserve_low_mem = memparse(p + 1, &p);
+				RESERVE_LOW_MEM = memparse(p + 1, &p);
 #ifdef CONFIG_KEXEC
 		} else if (strncmp(arg, "crashkernel=", 12) == 0) {
 			crashk_size = memparse(arg+12, &p);
@@ -874,10 +854,14 @@ void __init prom_init(void)
 	}
 
 	if (strstr(arcs_cmdline, "console=") == NULL) {
+#ifdef CONFIG_CAVIUM_OCTEON_2ND_KERNEL
+		strcat(arcs_cmdline, " console=ttyS0,115200");
+#else
 		if (octeon_uart == 1)
 			strcat(arcs_cmdline, " console=ttyS1,115200");
 		else
 			strcat(arcs_cmdline, " console=ttyS0,115200");
+#endif
 	}
 
 	mips_hpt_frequency = octeon_get_clock_rate();
@@ -897,7 +881,7 @@ void __init prom_init(void)
 #endif
 
 	octeon_user_io_init();
-	octeon_setup_smp();
+	register_smp_ops(&octeon_smp_ops);
 }
 
 /* Exclude a single page from the regions obtained in plat_mem_setup. */
@@ -906,7 +890,7 @@ static __init void memory_exclude_page(u64 addr, u64 *mem, u64 *size)
 {
 	if (addr > *mem && addr < *mem + *size) {
 		u64 inc = addr - *mem;
-		memblock_add(*mem, inc);
+		add_memory_region(*mem, inc, BOOT_MEM_RAM);
 		*mem += inc;
 		*size -= inc;
 	}
@@ -918,29 +902,6 @@ static __init void memory_exclude_page(u64 addr, u64 *mem, u64 *size)
 }
 #endif /* CONFIG_CRASH_DUMP */
 
-void __init fw_init_cmdline(void)
-{
-	int i;
-
-	octeon_boot_desc_ptr = (struct octeon_boot_descriptor *)fw_arg3;
-	for (i = 0; i < octeon_boot_desc_ptr->argc; i++) {
-		const char *arg =
-			cvmx_phys_to_ptr(octeon_boot_desc_ptr->argv[i]);
-		if (strlen(arcs_cmdline) + strlen(arg) + 1 <
-			   sizeof(arcs_cmdline) - 1) {
-			strcat(arcs_cmdline, " ");
-			strcat(arcs_cmdline, arg);
-		}
-	}
-}
-
-void __init *plat_get_fdt(void)
-{
-	octeon_bootinfo =
-		cvmx_phys_to_ptr(octeon_boot_desc_ptr->cvmx_desc_vaddr);
-	return phys_to_virt(octeon_bootinfo->fdt_addr);
-}
-
 void __init plat_mem_setup(void)
 {
 	uint64_t mem_alloc_size;
@@ -948,6 +909,8 @@ void __init plat_mem_setup(void)
 	uint64_t crashk_end;
 #ifndef CONFIG_CRASH_DUMP
 	int64_t memory;
+	uint64_t kernel_start;
+	uint64_t kernel_size;
 #endif
 
 	total = 0;
@@ -961,26 +924,28 @@ void __init plat_mem_setup(void)
 	 * to consistently work.
 	 */
 	mem_alloc_size = 4 << 20;
-	if (mem_alloc_size > max_memory)
-		mem_alloc_size = max_memory;
+	if (mem_alloc_size > MAX_MEMORY)
+		mem_alloc_size = MAX_MEMORY;
 
 /* Crashkernel ignores bootmem list. It relies on mem=X@Y option */
 #ifdef CONFIG_CRASH_DUMP
-	memblock_add(reserve_low_mem, max_memory);
-	total += max_memory;
+	add_memory_region(RESERVE_LOW_MEM, MAX_MEMORY, BOOT_MEM_RAM);
+	total += MAX_MEMORY;
 #else
 #ifdef CONFIG_KEXEC
 	if (crashk_size > 0) {
-		memblock_add(crashk_base, crashk_size);
+		add_memory_region(crashk_base, crashk_size, BOOT_MEM_RAM);
 		crashk_end = crashk_base + crashk_size;
 	}
 #endif
 	/*
-	 * When allocating memory, we want incrementing addresses,
-	 * which is handled by memblock
+	 * When allocating memory, we want incrementing addresses from
+	 * bootmem_alloc so the code in add_memory_region can merge
+	 * regions next to each other.
 	 */
 	cvmx_bootmem_lock();
-	while (total < max_memory) {
+	while ((boot_mem_map.nr_map < BOOT_MEM_MAP_MAX)
+		&& (total < MAX_MEMORY)) {
 		memory = cvmx_bootmem_phy_alloc(mem_alloc_size,
 						__pa_symbol(&_end), -1,
 						0x100000,
@@ -1012,9 +977,13 @@ void __init plat_mem_setup(void)
 			 */
 			if (memory < crashk_base && end >  crashk_end) {
 				/* region is fully in */
-				memblock_add(memory, crashk_base - memory);
+				add_memory_region(memory,
+						  crashk_base - memory,
+						  BOOT_MEM_RAM);
 				total += crashk_base - memory;
-				memblock_add(crashk_end, end - crashk_end);
+				add_memory_region(crashk_end,
+						  end - crashk_end,
+						  BOOT_MEM_RAM);
 				total += end - crashk_end;
 				continue;
 			}
@@ -1042,7 +1011,7 @@ void __init plat_mem_setup(void)
 				 */
 				mem_alloc_size -= end - crashk_base;
 #endif
-			memblock_add(memory, mem_alloc_size);
+			add_memory_region(memory, mem_alloc_size, BOOT_MEM_RAM);
 			total += mem_alloc_size;
 			/* Recovering mem_alloc_size */
 			mem_alloc_size = 4 << 20;
@@ -1051,7 +1020,24 @@ void __init plat_mem_setup(void)
 		}
 	}
 	cvmx_bootmem_unlock();
+	/* Add the memory region for the kernel. */
+	kernel_start = (unsigned long) _text;
+	kernel_size = _end - _text;
+
+	/* Adjust for physical offset. */
+	kernel_start &= ~0xffffffff80000000ULL;
+	add_memory_region(kernel_start, kernel_size, BOOT_MEM_RAM);
 #endif /* CONFIG_CRASH_DUMP */
+
+#ifdef CONFIG_CAVIUM_RESERVE32
+	/*
+	 * Now that we've allocated the kernel memory it is safe to
+	 * free the reserved region. We free it here so that builtin
+	 * drivers can use the memory.
+	 */
+	if (octeon_reserve32_memory)
+		cvmx_bootmem_free_named("CAVIUM_RESERVE32");
+#endif /* CONFIG_CAVIUM_RESERVE32 */
 
 	if (total == 0)
 		panic("Unable to allocate memory from "
@@ -1062,7 +1048,7 @@ void __init plat_mem_setup(void)
  * Emit one character to the boot UART.	 Exported for use by the
  * watchdog timer.
  */
-void prom_putchar(char c)
+int prom_putchar(char c)
 {
 	uint64_t lsrval;
 
@@ -1073,12 +1059,13 @@ void prom_putchar(char c)
 
 	/* Write the byte */
 	cvmx_write_csr(CVMX_MIO_UARTX_THR(octeon_uart), c & 0xffull);
+	return 1;
 }
 EXPORT_SYMBOL(prom_putchar);
 
 void __init prom_free_prom_memory(void)
 {
-	if (OCTEON_IS_MODEL(OCTEON_CN6XXX)) {
+	if (CAVIUM_OCTEON_DCACHE_PREFETCH_WAR) {
 		/* Check for presence of Core-14449 fix.  */
 		u32 insn;
 		u32 *foo;
@@ -1106,19 +1093,20 @@ void __init prom_free_prom_memory(void)
 	}
 }
 
-void __init octeon_fill_mac_addresses(void);
+int octeon_prune_device_tree(void);
 
+extern const char __appended_dtb;
+extern const char __dtb_octeon_3xxx_begin;
+extern const char __dtb_octeon_68xx_begin;
 void __init device_tree_init(void)
 {
 	const void *fdt;
 	bool do_prune;
-	bool fill_mac;
 
 #ifdef CONFIG_MIPS_ELF_APPENDED_DTB
 	if (!fdt_check_header(&__appended_dtb)) {
 		fdt = &__appended_dtb;
 		do_prune = false;
-		fill_mac = true;
 		pr_info("Using appended Device Tree.\n");
 	} else
 #endif
@@ -1127,16 +1115,13 @@ void __init device_tree_init(void)
 		if (fdt_check_header(fdt))
 			panic("Corrupt Device Tree passed to kernel.");
 		do_prune = false;
-		fill_mac = false;
 		pr_info("Using passed Device Tree.\n");
 	} else if (OCTEON_IS_MODEL(OCTEON_CN68XX)) {
 		fdt = &__dtb_octeon_68xx_begin;
 		do_prune = true;
-		fill_mac = true;
 	} else {
 		fdt = &__dtb_octeon_3xxx_begin;
 		do_prune = true;
-		fill_mac = true;
 	}
 
 	initial_boot_params = (void *)fdt;
@@ -1145,10 +1130,7 @@ void __init device_tree_init(void)
 		octeon_prune_device_tree();
 		pr_info("Using internal Device Tree.\n");
 	}
-	if (fill_mac)
-		octeon_fill_mac_addresses();
 	unflatten_and_copy_device_tree();
-	init_octeon_system_type();
 }
 
 static int __initdata disable_octeon_edac_p;

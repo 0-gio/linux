@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  *  Atheros AR71XX/AR724X/AR913X specific CPU feature overrides
  *
@@ -8,6 +7,11 @@
  *  This file was derived from: include/asm-mips/cpu-features.h
  *	Copyright (C) 2003, 2004 Ralf Baechle
  *	Copyright (C) 2004 Maciej W. Rozycki
+ *
+ *  This program is free software; you can redistribute it and/or modify it
+ *  under the terms of the GNU General Public License version 2 as published
+ *  by the Free Software Foundation.
+ *
  */
 #ifndef __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H
 #define __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H
@@ -39,12 +43,25 @@
 #define cpu_has_mips64r1	0
 #define cpu_has_mips64r2	0
 
+#if defined(CONFIG_CPU_HAS_DSP_ASE)
+#define cpu_has_dsp		    1
+#define cpu_has_dsp2		1
+#else
+#define cpu_has_dsp		    0
+#define cpu_has_dsp2		0
+#endif
+
 #define cpu_has_mipsmt		0
+#if defined(CONFIG_SOC_QCA953X)
 #define cpu_has_userlocal	0
+#else
+#define cpu_has_userlocal	1
+#endif
 
 #define cpu_has_64bits		0
 #define cpu_has_64bit_zero_reg	0
 #define cpu_has_64bit_gp_regs	0
+#define cpu_has_64bit_addresses 0
 
 #define cpu_dcache_line_size()	32
 #define cpu_icache_line_size()	32
@@ -53,4 +70,15 @@
 #define cpu_has_ic_fills_f_dc	0
 #define cpu_has_pindexed_dcache	0
 
+/* === Added by AVM to match internal CPU feature structure === */
+#define cpu_has_cm2                     0
+#define cpu_has_cm2_l2sync              0
+#define cpu_has_vtag_dcache             0
+#define cpu_has_vint                    1
+#if defined(CONFIG_SOC_QCA953X)
+#define cpu_has_ic_aliases              1
+#else
+#define cpu_has_ic_aliases              0
+#endif
+#define cpu_icache_snoops_remote_store  0
 #endif /* __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H */

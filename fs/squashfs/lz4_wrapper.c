@@ -1,10 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013, 2014
  * Phillip Lougher <phillip@squashfs.org.uk>
+ *
+ * This work is licensed under the terms of the GNU GPL, version 2. See
+ * the COPYING file in the top-level directory.
  */
 
-#include <linux/bio.h>
+#include <linux/buffer_head.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
@@ -38,7 +40,7 @@ static void *lz4_comp_opts(struct squashfs_sb_info *msblk,
 	if (comp_opts == NULL || len < sizeof(*comp_opts))
 		return ERR_PTR(-EIO);
 
-	if (le32_to_cpu(comp_opts->version) != LZ4_LEGACY) {
+	if (squash_le32_to_cpu(comp_opts->version) != LZ4_LEGACY) {
 		/* LZ4 format currently used by the kernel is the 'legacy'
 		 * format */
 		ERROR("Unknown LZ4 version\n");
@@ -89,47 +91,44 @@ static void lz4_free(void *strm)
 
 
 static int lz4_uncompress(struct squashfs_sb_info *msblk, void *strm,
-	struct bio *bio, int offset, int length,
+	struct buffer_head **bh, int b, int offset, int length,
 	struct squashfs_page_actor *output)
 {
-	struct bvec_iter_all iter_all = {};
-	struct bio_vec *bvec = bvec_init_iter_all(&iter_all);
 	struct squashfs_lz4 *stream = strm;
 	void *buff = stream->input, *data;
-	int bytes = length, res;
+	int avail, i, bytes = length, res;
+	size_t dest_len = output->length;
 
-	while (bio_next_segment(bio, &iter_all)) {
-		int avail = min(bytes, ((int)bvec->bv_len) - offset);
-
-		data = bvec_virt(bvec);
-		memcpy(buff, data + offset, avail);
+	for (i = 0; i < b; i++) {
+		avail = min(bytes, msblk->devblksize - offset);
+		memcpy(buff, bh[i]->b_data + offset, avail);
 		buff += avail;
 		bytes -= avail;
 		offset = 0;
+		put_bh(bh[i]);
 	}
 
-	res = LZ4_decompress_safe(stream->input, stream->output,
-		length, output->length);
-
-	if (res < 0)
+	res = lz4_decompress_unknownoutputsize(stream->input, length,
+					stream->output, &dest_len);
+	if (res)
 		return -EIO;
 
-	bytes = res;
+	bytes = dest_len;
 	data = squashfs_first_page(output);
 	buff = stream->output;
 	while (data) {
-		if (bytes <= PAGE_SIZE) {
+		if (bytes <= PAGE_CACHE_SIZE) {
 			memcpy(data, buff, bytes);
 			break;
 		}
-		memcpy(data, buff, PAGE_SIZE);
-		buff += PAGE_SIZE;
-		bytes -= PAGE_SIZE;
+		memcpy(data, buff, PAGE_CACHE_SIZE);
+		buff += PAGE_CACHE_SIZE;
+		bytes -= PAGE_CACHE_SIZE;
 		data = squashfs_next_page(output);
 	}
 	squashfs_finish_page(output);
 
-	return res;
+	return dest_len;
 }
 
 const struct squashfs_decompressor squashfs_lz4_comp_ops = {

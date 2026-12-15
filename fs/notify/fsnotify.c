@@ -1,6 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  Copyright (C) 2008 Red Hat, Inc., Eric Paris <eparis@redhat.com>
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2, or (at your option)
+ *  any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; see the file COPYING.  If not, write to
+ *  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
 #include <linux/dcache.h>
@@ -34,93 +47,65 @@ void __fsnotify_vfsmount_delete(struct vfsmount *mnt)
 	fsnotify_clear_marks_by_mount(mnt);
 }
 
-/**
- * fsnotify_unmount_inodes - an sb is unmounting.  handle any watched inodes.
- * @sb: superblock being unmounted.
- *
- * Called during unmount with no locks held, so needs to be safe against
- * concurrent modifiers. We temporarily drop sb->s_inode_list_lock and CAN block.
- */
-static void fsnotify_unmount_inodes(struct super_block *sb)
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+static void __fsnotify_update_child_dentry_flags_recursivly(struct dentry *dentry)
 {
-	struct inode *inode, *iput_inode = NULL;
+	struct dentry *child;
+	int watched_recursivly = 0;
 
-	spin_lock(&sb->s_inode_list_lock);
-	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
-		/*
-		 * We cannot __iget() an inode in state I_FREEING,
-		 * I_WILL_FREE, or I_NEW which is fine because by that point
-		 * the inode cannot have any associated watches.
-		 */
-		spin_lock(&inode->i_lock);
-		if (inode->i_state & (I_FREEING|I_WILL_FREE|I_NEW)) {
-			spin_unlock(&inode->i_lock);
+	if (dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY)
+		watched_recursivly = 1;
+
+	list_for_each_entry(child, &dentry->d_subdirs, d_child) {
+		if (!child->d_inode)
 			continue;
-		}
 
-		/*
-		 * If i_count is zero, the inode cannot have any watches and
-		 * doing an __iget/iput with SB_ACTIVE clear would actually
-		 * evict all inodes with zero i_count from icache which is
-		 * unnecessarily violent and may in fact be illegal to do.
-		 * However, we should have been called /after/ evict_inodes
-		 * removed all zero refcount inodes, in any case.  Test to
-		 * be sure.
-		 */
-		if (!atomic_read(&inode->i_count)) {
-			spin_unlock(&inode->i_lock);
-			continue;
-		}
+		spin_lock_nested(&child->d_lock, DENTRY_D_LOCK_NESTED);
+		if (watched_recursivly)
+			child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+		else
+			child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 
-		__iget(inode);
-		spin_unlock(&inode->i_lock);
-		spin_unlock(&sb->s_inode_list_lock);
-
-		iput(iput_inode);
-
-		/* for each watch, send FS_UNMOUNT and then remove it */
-		fsnotify_inode(inode, FS_UNMOUNT);
-
-		fsnotify_inode_delete(inode);
-
-		iput_inode = inode;
-
-		cond_resched();
-		spin_lock(&sb->s_inode_list_lock);
+		__fsnotify_update_child_dentry_flags_recursivly(child);
+		spin_unlock(&child->d_lock);
 	}
-	spin_unlock(&sb->s_inode_list_lock);
-
-	iput(iput_inode);
 }
-
-void fsnotify_sb_delete(struct super_block *sb)
-{
-	fsnotify_unmount_inodes(sb);
-	fsnotify_clear_marks_by_sb(sb);
-	/* Wait for outstanding object references from connectors */
-	wait_var_event(&sb->s_fsnotify_connectors,
-		       !atomic_long_read(&sb->s_fsnotify_connectors));
-}
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
 
 /*
  * Given an inode, first check if we care what happens to our children.  Inotify
  * and dnotify both tell their parents about events.  If we care about any event
  * on a child we run all of our children and set a dentry flag saying that the
- * parent cares.  Thus when an event happens on a child it can quickly tell
+ * parent cares.  Thus when an event happens on a child it can quickly tell if
  * if there is a need to find a parent and send the event to the parent.
  */
-void fsnotify_set_children_dentry_flags(struct inode *inode)
+void __fsnotify_update_child_dentry_flags(struct inode *inode)
 {
 	struct dentry *alias;
+	int watched;
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+	int watched_recursivly;
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
 
 	if (!S_ISDIR(inode->i_mode))
 		return;
+
+	/* determine if the children should tell inode about their events */
+	watched = fsnotify_inode_watches_children(inode);
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+	watched_recursivly = fsnotify_inode_watches_children_recursivly(inode);
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
 
 	spin_lock(&inode->i_lock);
 	/* run all of the dentries associated with this inode.  Since this is a
 	 * directory, there damn well better only be one item on this list */
 	hlist_for_each_entry(alias, &inode->i_dentry, d_u.d_alias) {
 		struct dentry *child;
+
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+		if (alias->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY)
+			watched_recursivly = 1;
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
 
 		/* run all of the children of the original inode and fix their
 		 * d_flags to indicate parental interest (their parent is the
@@ -131,7 +116,19 @@ void fsnotify_set_children_dentry_flags(struct inode *inode)
 				continue;
 
 			spin_lock_nested(&child->d_lock, DENTRY_D_LOCK_NESTED);
-			child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
+			if (watched)
+				child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
+			else
+				child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
+
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+			if (watched_recursivly)
+				child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+			else
+				child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+
+			__fsnotify_update_child_dentry_flags_recursivly(child);
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
 			spin_unlock(&child->d_lock);
 		}
 		spin_unlock(&alias->d_lock);
@@ -139,398 +136,381 @@ void fsnotify_set_children_dentry_flags(struct inode *inode)
 	spin_unlock(&inode->i_lock);
 }
 
-/*
- * Lazily clear false positive PARENT_WATCHED flag for child whose parent had
- * stopped watching children.
- */
-static void fsnotify_clear_child_dentry_flag(struct inode *pinode,
-					     struct dentry *dentry)
+/* Notify this dentry's parent about a child's events. */
+int __fsnotify_parent(struct path *path, struct dentry *dentry, __u32 mask)
 {
-	spin_lock(&dentry->d_lock);
-	/*
-	 * d_lock is a sufficient barrier to prevent observing a non-watched
-	 * parent state from before the fsnotify_set_children_dentry_flags()
-	 * or fsnotify_update_flags() call that had set PARENT_WATCHED.
-	 */
-	if (!fsnotify_inode_watches_children(pinode))
-		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
-	spin_unlock(&dentry->d_lock);
-}
-
-/* Are inode/sb/mount interested in parent and name info with this event? */
-static bool fsnotify_event_needs_parent(struct inode *inode, struct mount *mnt,
-					__u32 mask)
-{
-	__u32 marks_mask = 0;
-
-	/* We only send parent/name to inode/sb/mount for events on non-dir */
-	if (mask & FS_ISDIR)
-		return false;
-
-	/*
-	 * All events that are possible on child can also may be reported with
-	 * parent/name info to inode/sb/mount.  Otherwise, a watching parent
-	 * could result in events reported with unexpected name info to sb/mount.
-	 */
-	BUILD_BUG_ON(FS_EVENTS_POSS_ON_CHILD & ~FS_EVENTS_POSS_TO_PARENT);
-
-	/* Did either inode/sb/mount subscribe for events with parent/name? */
-	marks_mask |= fsnotify_parent_needed_mask(inode->i_fsnotify_mask);
-	marks_mask |= fsnotify_parent_needed_mask(inode->i_sb->s_fsnotify_mask);
-	if (mnt)
-		marks_mask |= fsnotify_parent_needed_mask(mnt->mnt_fsnotify_mask);
-
-	/* Did they subscribe for this event with parent/name info? */
-	return mask & marks_mask;
-}
-
-/*
- * Notify this dentry's parent about a child's events with child name info
- * if parent is watching or if inode/sb/mount are interested in events with
- * parent and name info.
- *
- * Notify only the child without name info if parent is not watching and
- * inode/sb/mount are not interested in events with parent and name info.
- */
-int __fsnotify_parent(struct dentry *dentry, __u32 mask, const void *data,
-		      int data_type)
-{
-	const struct path *path = fsnotify_data_path(data, data_type);
-	struct mount *mnt = path ? real_mount(path->mnt) : NULL;
-	struct inode *inode = d_inode(dentry);
 	struct dentry *parent;
-	bool parent_watched = dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED;
-	bool parent_needed, parent_interested;
-	__u32 p_mask;
-	struct inode *p_inode = NULL;
-	struct name_snapshot name;
-	struct qstr *file_name = NULL;
+	struct inode *p_inode;
 	int ret = 0;
 
-	/*
-	 * Do inode/sb/mount care about parent and name info on non-dir?
-	 * Do they care about any event at all?
-	 */
-	if (!inode->i_fsnotify_marks && !inode->i_sb->s_fsnotify_marks &&
-	    (!mnt || !mnt->mnt_fsnotify_marks) && !parent_watched)
+	if (!dentry)
+		dentry = path->dentry;
+
+	if (!(dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED))
 		return 0;
 
-	parent = NULL;
-	parent_needed = fsnotify_event_needs_parent(inode, mnt, mask);
-	if (!parent_watched && !parent_needed)
-		goto notify;
-
-	/* Does parent inode care about events on children? */
 	parent = dget_parent(dentry);
 	p_inode = parent->d_inode;
-	p_mask = fsnotify_inode_watches_children(p_inode);
-	if (unlikely(parent_watched && !p_mask))
-		fsnotify_clear_child_dentry_flag(p_inode, dentry);
 
-	/*
-	 * Include parent/name in notification either if some notification
-	 * groups require parent info or the parent is interested in this event.
-	 */
-	parent_interested = mask & p_mask & ALL_FSNOTIFY_EVENTS;
-	if (parent_needed || parent_interested) {
-		/* When notifying parent, child should be passed as data */
-		WARN_ON_ONCE(inode != fsnotify_data_inode(data, data_type));
+	if (unlikely(!fsnotify_inode_watches_children(p_inode)))
+		__fsnotify_update_child_dentry_flags(p_inode);
+	else if (p_inode->i_fsnotify_mask & mask) {
+		struct name_snapshot name;
 
-		/* Notify both parent and child with child name info */
+		/* we are notifying a parent so come up with the new mask which
+		 * specifies these are events which came from a child. */
+		mask |= FS_EVENT_ON_CHILD;
+
 		take_dentry_name_snapshot(&name, dentry);
-		file_name = &name.name;
-		if (parent_interested)
-			mask |= FS_EVENT_ON_CHILD;
+		if (path)
+			ret = fsnotify(p_inode, mask, path, FSNOTIFY_EVENT_PATH,
+				       name.name, 0);
+		else
+			ret = fsnotify(p_inode, mask, dentry->d_inode, FSNOTIFY_EVENT_INODE,
+				       name.name, 0);
+		release_dentry_name_snapshot(&name);
 	}
 
-notify:
-	ret = fsnotify(mask, data, data_type, p_inode, file_name, inode, 0);
-
-	if (file_name)
-		release_dentry_name_snapshot(&name);
 	dput(parent);
 
 	return ret;
 }
 EXPORT_SYMBOL_GPL(__fsnotify_parent);
 
-static int fsnotify_handle_inode_event(struct fsnotify_group *group,
-				       struct fsnotify_mark *inode_mark,
-				       u32 mask, const void *data, int data_type,
-				       struct inode *dir, const struct qstr *name,
-				       u32 cookie)
+#if defined(CONFIG_FSNOTIFY_RECURSIVE)
+/**
+ * Formats a relative path beginning at an entry with the given name up to top.
+ *
+ * @param parent The parent of the name
+ * @param root   The parent dentry from which to start the path
+ * @param name   The name of the last component
+ * @return       A kmalloc'd string representing the path
+ */
+static char *alloc_relative_path(struct dentry *root,
+				 struct dentry *parent,
+				 const char *name)
 {
-	const struct path *path = fsnotify_data_path(data, data_type);
-	struct inode *inode = fsnotify_data_inode(data, data_type);
-	const struct fsnotify_ops *ops = group->ops;
+	size_t size, name_size;
+	struct dentry *d;
+	int seq = 0;
+	char *buf;
 
-	if (WARN_ON_ONCE(!ops->handle_inode_event))
-		return 0;
+	WARN_ON_ONCE(!rcu_read_lock_held());
+	name_size = strlen(name) + 1;
+again:
+	size = name_size;
+	read_seqbegin_or_lock(&rename_lock, &seq);
 
-	if (WARN_ON_ONCE(!inode && !dir))
-		return 0;
+	/*
+	 * First we go upwards the tree to calculate the needed size.
+	 * __getname is supposedly faster, but wastes memory.
+	 */
+	for (d = parent;
+			d != root && !IS_ROOT(d);
+			d = ACCESS_ONCE(d->d_parent))
+		size += ACCESS_ONCE(d->d_name.len) + sizeof("/")-1;
 
-	if ((inode_mark->flags & FSNOTIFY_MARK_FLAG_EXCL_UNLINK) &&
-	    path && d_unlinked(path->dentry))
-		return 0;
+	buf = kmalloc(size, GFP_ATOMIC);
+	if (!buf) {
+		done_seqretry(&rename_lock, seq);
+		return ERR_PTR(-ENOMEM);
+	}
 
-	/* Check interest of this mark in case event was sent with two marks */
-	if (!(mask & inode_mark->mask & ALL_FSNOTIFY_EVENTS))
-		return 0;
+	size -= name_size;
+	memcpy(&buf[size], name, name_size);
 
-	return ops->handle_inode_event(inode_mark, mask, inode, dir, name, cookie);
+	/*
+	 * Traverse the path upwards again, building the path.
+	 */
+	for (d = parent;
+			d != root && !IS_ROOT(d);
+			d = ACCESS_ONCE(d->d_parent)) {
+		unsigned int dlen = ACCESS_ONCE(d->d_name.len);
+		const char *dname = ACCESS_ONCE(d->d_name.name);
+
+		/*
+		 * Dentry names may change anytime.  Here, just make sure we
+		 * don't overflow our buffer.  Any inconsistencies will be
+		 * caught by the seq check below.
+		 */
+		if (dlen + sizeof("/")-1 > size)
+			break;
+
+		buf[--size] = '/';
+		size -= dlen;
+		memcpy(&buf[size], dname, dlen);
+	}
+
+	/*
+	 * If no renames happened inbetween, we're done.  Else, redo with lock.
+	 */
+	if (need_seqretry(&rename_lock, seq)) {
+		kfree(buf);
+		seq = 1;
+		goto again;
+	}
+	done_seqretry(&rename_lock, seq);
+
+	return buf;
 }
 
-static int fsnotify_handle_event(struct fsnotify_group *group, __u32 mask,
-				 const void *data, int data_type,
-				 struct inode *dir, const struct qstr *name,
-				 u32 cookie, struct fsnotify_iter_info *iter_info)
+/**
+ * Find an ancestor dentry that is watching its children recursively for
+ * selected events.
+ *
+ * @param dentry The dentry for which to find an ancestor
+ * @param mask   The event bitmask in question
+ * @return       An interested ancestor dentry, with a reference held, or
+ *               NULL if there are none.
+ */
+static struct dentry *__dget_watching_ancestor(struct dentry *dentry, __u32 mask)
 {
-	struct fsnotify_mark *inode_mark = fsnotify_iter_inode_mark(iter_info);
-	struct fsnotify_mark *parent_mark = fsnotify_iter_parent_mark(iter_info);
-	int ret;
+	WARN_ON_ONCE(!rcu_read_lock_held());
 
-	if (WARN_ON_ONCE(fsnotify_iter_sb_mark(iter_info)) ||
-	    WARN_ON_ONCE(fsnotify_iter_vfsmount_mark(iter_info)))
-		return 0;
+	while (!IS_ROOT(dentry)) {
+		struct inode *inode;
+
+		dentry = ACCESS_ONCE(dentry->d_parent);
+		inode  = ACCESS_ONCE(dentry->d_inode);
+
+		if (inode && fsnotify_inode_watches_children_recursivly(inode) &&
+				    (inode->i_fsnotify_mask & mask))
+			return dget(dentry);
+
+		if (!(dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY))
+			break;
+	}
+
+	return NULL;
+}
+
+/**
+ * Notifies the ancestor interested.
+ *
+ * Walks the dentry tree upwards to find an interested ancestor and forwards the
+ * event to it.
+ *
+ * DOES NOT cross fs boundaries
+ * DOES ONLY notify the first interested ancestor dentry that is found
+ * The immediate parent is not notified here, but by the standard
+ * fsnotify_parent().
+ *
+ * @param path   path for the event
+ * @param dentry the dentry for the event
+ * @param parent the parent of dentry, if it is different because dentry has been moved
+ * @param name   the name of dentry, if it is different because dentry has been renamed
+ * @param mask   the event mask to pass
+ * @param cookie the cookie to pass
+ * @return 0 on success, !=0 otherwise
+ */
+int __fsnotify_parent_recursive(struct path *path,
+				struct dentry *dentry,
+				struct dentry *parent,
+				const char *name,
+				__u32 mask,
+				__u32 cookie)
+{
+	struct name_snapshot d_name;
+	struct dentry *d_to_tell;
+	struct inode *to_tell;
+	char *rel_path;
+	int ret = 0;
+
+	if (!dentry)
+		dentry = path->dentry;
 
 	/*
-	 * For FS_RENAME, 'dir' is old dir and 'data' is new dentry.
-	 * The only ->handle_inode_event() backend that supports FS_RENAME is
-	 * dnotify, where it means file was renamed within same parent.
+	 * No one above us in the hierarchy is interested in our events
 	 */
-	if (mask & FS_RENAME) {
-		struct dentry *moved = fsnotify_data_dentry(data, data_type);
-
-		if (dir != moved->d_parent->d_inode)
-			return 0;
-	}
-
-	if (parent_mark) {
-		ret = fsnotify_handle_inode_event(group, parent_mark, mask,
-						  data, data_type, dir, name, 0);
-		if (ret)
-			return ret;
-	}
-
-	if (!inode_mark)
+	if (!(dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY))
 		return 0;
 
 	/*
-	 * Some events can be sent on both parent dir and child marks (e.g.
-	 * FS_ATTRIB).  If both parent dir and child are watching, report the
-	 * event once to parent dir with name (if interested) and once to child
-	 * without name (if interested).
-	 *
-	 * In any case regardless whether the parent is watching or not, the
-	 * child watcher is expecting an event without the FS_EVENT_ON_CHILD
-	 * flag. The file name is expected if and only if this is a directory
+	 * The event is not allowed to propagate upwards
+	 */
+	if (!(mask & FS_EVENTS_POSS_ON_CHILD_RECURSIVLY))
+		return 0;
+
+	/*
+	 * If there is an ancestor watching recursively, we try to construct
+	 * the path from that ancestor down to the dentry that generated the
 	 * event.
+	 *
+	 * This is far from being bullet-proof.  For example, since the dentry
+	 * chain can be changed anytime by concurrent renames, traversing it
+	 * need not yield reproducible results.  We might fail to find a
+	 * watching ancestor, because the chain got destroyed before we came
+	 * to traverse it.  In this case we lose events.
+	 *
+	 * Also, no critical section ties the fsnotify hooks to the events
+	 * that triggered them, so things can get mixed up.
+	 *
+	 * Also, maintaining the d_flags in a sub-tree is prone to races.
+	 *
+	 * But if there's not too much activity on the directory tree,
+	 * results should be good enough.  Just don't count on it. ;)
 	 */
-	mask &= ~FS_EVENT_ON_CHILD;
-	if (!(mask & ALL_FSNOTIFY_DIRENT_EVENTS)) {
-		dir = NULL;
-		name = NULL;
+
+	/*
+	 * Protect against dentries perishing beneath us.
+	 */
+	rcu_read_lock();
+
+	if (!parent)
+		parent = ACCESS_ONCE(dentry->d_parent);
+
+	/*
+	 * Traverse upwards, looking for a watching ancestor.  This skips the
+	 * parent, which is already notified non-recursively.
+	 */
+	d_to_tell = __dget_watching_ancestor(parent, mask);
+	if (!d_to_tell) {
+		rcu_read_unlock();
+		return 0;
 	}
 
-	return fsnotify_handle_inode_event(group, inode_mark, mask, data, data_type,
-					   dir, name, cookie);
-}
+	/*
+	 * Try to construct the path.  This traverses the path again.
+	 */
+	if (!name) {
+		take_dentry_name_snapshot(&d_name, dentry);
+		name = d_name.name;
+	}
+	rel_path = alloc_relative_path(d_to_tell, parent, name);
+	if (IS_ERR(rel_path)) {
+		ret = PTR_ERR(rel_path);
+		rcu_read_unlock();
+		goto err_dput;
+	}
 
-static int send_to_group(__u32 mask, const void *data, int data_type,
-			 struct inode *dir, const struct qstr *file_name,
-			 u32 cookie, struct fsnotify_iter_info *iter_info)
+	/*
+	 * If the existing chain has been modified inbetween, the path might
+	 * not end up at the watching dentry, but at the root.  This cannot be
+	 * repaired without taking the global rename_lock.  Assume that we got
+	 * it right if there is still a linking chain.  Otherwise, drop the
+	 * event, since we lack useful data to report.
+	 */
+	if (!d_ancestor(d_to_tell, parent)) {
+		ret = 0;
+		rcu_read_unlock();
+		goto err_free;
+	}
+
+	rcu_read_unlock();
+
+	to_tell = ACCESS_ONCE(d_to_tell->d_inode);
+
+	/*
+	 * We are notifying a parent so come up with the new mask which
+	 * specifies these are events which came from a child.
+	 */
+	mask |= FS_EVENT_ON_CHILD_RECURSIVLY;
+
+	if (path)
+		ret = fsnotify(to_tell, mask, path,
+				FSNOTIFY_EVENT_PATH, rel_path, cookie);
+	else
+		ret = fsnotify(to_tell, mask, dentry->d_inode,
+				FSNOTIFY_EVENT_INODE, rel_path, cookie);
+err_free:
+	kfree(rel_path);
+err_dput:
+	dput(d_to_tell);
+
+	/*
+	 * Should we repeat, looking for more watchers upwards the path?
+	 * This would require dgetting the parent, since we drop rcu
+	 * when calling fsnotify().
+	 */
+
+	if (name == d_name.name)
+		release_dentry_name_snapshot(&d_name);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(__fsnotify_parent_recursive);
+#endif /* CONFIG_FSNOTIFY_RECURSIVE */
+
+static int send_to_group(struct inode *to_tell,
+			 struct fsnotify_mark *inode_mark,
+			 struct fsnotify_mark *vfsmount_mark,
+			 __u32 mask, void *data,
+			 int data_is, u32 cookie,
+			 const unsigned char *file_name)
 {
 	struct fsnotify_group *group = NULL;
-	__u32 test_mask = (mask & ALL_FSNOTIFY_EVENTS);
-	__u32 marks_mask = 0;
-	__u32 marks_ignore_mask = 0;
-	bool is_dir = mask & FS_ISDIR;
-	struct fsnotify_mark *mark;
-	int type;
+	__u32 inode_test_mask = 0;
+	__u32 vfsmount_test_mask = 0;
 
-	if (!iter_info->report_mask)
+	if (unlikely(!inode_mark && !vfsmount_mark)) {
+		BUG();
 		return 0;
+	}
 
 	/* clear ignored on inode modification */
 	if (mask & FS_MODIFY) {
-		fsnotify_foreach_iter_mark_type(iter_info, mark, type) {
-			if (!(mark->flags &
-			      FSNOTIFY_MARK_FLAG_IGNORED_SURV_MODIFY))
-				mark->ignore_mask = 0;
-		}
+		if (inode_mark &&
+		    !(inode_mark->flags & FSNOTIFY_MARK_FLAG_IGNORED_SURV_MODIFY))
+			inode_mark->ignored_mask = 0;
+		if (vfsmount_mark &&
+		    !(vfsmount_mark->flags & FSNOTIFY_MARK_FLAG_IGNORED_SURV_MODIFY))
+			vfsmount_mark->ignored_mask = 0;
 	}
 
-	/* Are any of the group marks interested in this event? */
-	fsnotify_foreach_iter_mark_type(iter_info, mark, type) {
-		group = mark->group;
-		marks_mask |= mark->mask;
-		marks_ignore_mask |=
-			fsnotify_effective_ignore_mask(mark, is_dir, type);
+	/* does the inode mark tell us to do something? */
+	if (inode_mark) {
+		group = inode_mark->group;
+		inode_test_mask = (mask & ~FS_EVENT_ON_CHILD);
+		inode_test_mask &= inode_mark->mask;
+		inode_test_mask &= ~inode_mark->ignored_mask;
 	}
 
-	pr_debug("%s: group=%p mask=%x marks_mask=%x marks_ignore_mask=%x data=%p data_type=%d dir=%p cookie=%d\n",
-		 __func__, group, mask, marks_mask, marks_ignore_mask,
-		 data, data_type, dir, cookie);
+	/* does the vfsmount_mark tell us to do something? */
+	if (vfsmount_mark) {
+		vfsmount_test_mask = (mask & ~FS_EVENT_ON_CHILD);
+		group = vfsmount_mark->group;
+		vfsmount_test_mask &= vfsmount_mark->mask;
+		vfsmount_test_mask &= ~vfsmount_mark->ignored_mask;
+		if (inode_mark)
+			vfsmount_test_mask &= ~inode_mark->ignored_mask;
+	}
 
-	if (!(test_mask & marks_mask & ~marks_ignore_mask))
+	pr_debug("%s: group=%p to_tell=%p mask=%x inode_mark=%p"
+		 " inode_test_mask=%x vfsmount_mark=%p vfsmount_test_mask=%x"
+		 " data=%p data_is=%d cookie=%d\n",
+		 __func__, group, to_tell, mask, inode_mark,
+		 inode_test_mask, vfsmount_mark, vfsmount_test_mask, data,
+		 data_is, cookie);
+
+	if (!inode_test_mask && !vfsmount_test_mask)
 		return 0;
 
-	if (group->ops->handle_event) {
-		return group->ops->handle_event(group, mask, data, data_type, dir,
-						file_name, cookie, iter_info);
-	}
-
-	return fsnotify_handle_event(group, mask, data, data_type, dir,
-				     file_name, cookie, iter_info);
-}
-
-static struct fsnotify_mark *fsnotify_first_mark(struct fsnotify_mark_connector **connp)
-{
-	struct fsnotify_mark_connector *conn;
-	struct hlist_node *node = NULL;
-
-	conn = srcu_dereference(*connp, &fsnotify_mark_srcu);
-	if (conn)
-		node = srcu_dereference(conn->list.first, &fsnotify_mark_srcu);
-
-	return hlist_entry_safe(node, struct fsnotify_mark, obj_list);
-}
-
-static struct fsnotify_mark *fsnotify_next_mark(struct fsnotify_mark *mark)
-{
-	struct hlist_node *node = NULL;
-
-	if (mark)
-		node = srcu_dereference(mark->obj_list.next,
-					&fsnotify_mark_srcu);
-
-	return hlist_entry_safe(node, struct fsnotify_mark, obj_list);
+	return group->ops->handle_event(group, to_tell, inode_mark,
+					vfsmount_mark, mask, data, data_is,
+					file_name, cookie);
 }
 
 /*
- * iter_info is a multi head priority queue of marks.
- * Pick a subset of marks from queue heads, all with the same group
- * and set the report_mask to a subset of the selected marks.
- * Returns false if there are no more groups to iterate.
+ * This is the main call to fsnotify.  The VFS calls into hook specific functions
+ * in linux/fsnotify.h.  Those functions then in turn call here.  Here will call
+ * out to all of the registered fsnotify_group.  Those groups can then use the
+ * notification event in whatever means they feel necessary.
  */
-static bool fsnotify_iter_select_report_types(
-		struct fsnotify_iter_info *iter_info)
+int fsnotify(struct inode *to_tell, __u32 mask, void *data, int data_is,
+	     const unsigned char *file_name, u32 cookie)
 {
-	struct fsnotify_group *max_prio_group = NULL;
-	struct fsnotify_mark *mark;
-	int type;
+	struct hlist_node *inode_node = NULL, *vfsmount_node = NULL;
+	struct fsnotify_mark *inode_mark = NULL, *vfsmount_mark = NULL;
+	struct fsnotify_group *inode_group, *vfsmount_group;
+	struct mount *mnt;
+	int idx, ret = 0;
+	/* global tests shouldn't care about events on child only the specific event */
+	__u32 test_mask = (mask & ~FS_EVENT_ON_CHILD);
 
-	/* Choose max prio group among groups of all queue heads */
-	fsnotify_foreach_iter_type(type) {
-		mark = iter_info->marks[type];
-		if (mark &&
-		    fsnotify_compare_groups(max_prio_group, mark->group) > 0)
-			max_prio_group = mark->group;
-	}
-
-	if (!max_prio_group)
-		return false;
-
-	/* Set the report mask for marks from same group as max prio group */
-	iter_info->current_group = max_prio_group;
-	iter_info->report_mask = 0;
-	fsnotify_foreach_iter_type(type) {
-		mark = iter_info->marks[type];
-		if (mark && mark->group == iter_info->current_group) {
-			/*
-			 * FSNOTIFY_ITER_TYPE_PARENT indicates that this inode
-			 * is watching children and interested in this event,
-			 * which is an event possible on child.
-			 * But is *this mark* watching children?
-			 */
-			if (type == FSNOTIFY_ITER_TYPE_PARENT &&
-			    !(mark->mask & FS_EVENT_ON_CHILD) &&
-			    !(fsnotify_ignore_mask(mark) & FS_EVENT_ON_CHILD))
-				continue;
-
-			fsnotify_iter_set_report_type(iter_info, type);
-		}
-	}
-
-	return true;
-}
-
-/*
- * Pop from iter_info multi head queue, the marks that belong to the group of
- * current iteration step.
- */
-static void fsnotify_iter_next(struct fsnotify_iter_info *iter_info)
-{
-	struct fsnotify_mark *mark;
-	int type;
-
-	/*
-	 * We cannot use fsnotify_foreach_iter_mark_type() here because we
-	 * may need to advance a mark of type X that belongs to current_group
-	 * but was not selected for reporting.
-	 */
-	fsnotify_foreach_iter_type(type) {
-		mark = iter_info->marks[type];
-		if (mark && mark->group == iter_info->current_group)
-			iter_info->marks[type] =
-				fsnotify_next_mark(iter_info->marks[type]);
-	}
-}
-
-/*
- * fsnotify - This is the main call to fsnotify.
- *
- * The VFS calls into hook specific functions in linux/fsnotify.h.
- * Those functions then in turn call here.  Here will call out to all of the
- * registered fsnotify_group.  Those groups can then use the notification event
- * in whatever means they feel necessary.
- *
- * @mask:	event type and flags
- * @data:	object that event happened on
- * @data_type:	type of object for fanotify_data_XXX() accessors
- * @dir:	optional directory associated with event -
- *		if @file_name is not NULL, this is the directory that
- *		@file_name is relative to
- * @file_name:	optional file name associated with event
- * @inode:	optional inode associated with event -
- *		If @dir and @inode are both non-NULL, event may be
- *		reported to both.
- * @cookie:	inotify rename cookie
- */
-int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
-	     const struct qstr *file_name, struct inode *inode, u32 cookie)
-{
-	const struct path *path = fsnotify_data_path(data, data_type);
-	struct super_block *sb = fsnotify_data_sb(data, data_type);
-	struct fsnotify_iter_info iter_info = {};
-	struct mount *mnt = NULL;
-	struct inode *inode2 = NULL;
-	struct dentry *moved;
-	int inode2_type;
-	int ret = 0;
-	__u32 test_mask, marks_mask;
-
-	if (path)
-		mnt = real_mount(path->mnt);
-
-	if (!inode) {
-		/* Dirent event - report on TYPE_INODE to dir */
-		inode = dir;
-		/* For FS_RENAME, inode is old_dir and inode2 is new_dir */
-		if (mask & FS_RENAME) {
-			moved = fsnotify_data_dentry(data, data_type);
-			inode2 = moved->d_parent->d_inode;
-			inode2_type = FSNOTIFY_ITER_TYPE_INODE2;
-		}
-	} else if (mask & FS_EVENT_ON_CHILD) {
-		/*
-		 * Event on child - report on TYPE_PARENT to dir if it is
-		 * watching children and on TYPE_INODE to child.
-		 */
-		inode2 = dir;
-		inode2_type = FSNOTIFY_ITER_TYPE_PARENT;
-	}
+	if (data_is == FSNOTIFY_EVENT_PATH)
+		mnt = real_mount(((struct path *)data)->mnt);
+	else
+		mnt = NULL;
 
 	/*
 	 * Optimization: srcu_read_lock() has a memory barrier which can
@@ -539,67 +519,86 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 	 * SRCU because we have no references to any objects and do not
 	 * need SRCU to keep them "alive".
 	 */
-	if (!sb->s_fsnotify_marks &&
-	    (!mnt || !mnt->mnt_fsnotify_marks) &&
-	    (!inode || !inode->i_fsnotify_marks) &&
-	    (!inode2 || !inode2->i_fsnotify_marks))
+	if (hlist_empty(&to_tell->i_fsnotify_marks) &&
+	    (!mnt || hlist_empty(&mnt->mnt_fsnotify_marks)))
 		return 0;
-
-	marks_mask = sb->s_fsnotify_mask;
-	if (mnt)
-		marks_mask |= mnt->mnt_fsnotify_mask;
-	if (inode)
-		marks_mask |= inode->i_fsnotify_mask;
-	if (inode2)
-		marks_mask |= inode2->i_fsnotify_mask;
-
-
 	/*
-	 * If this is a modify event we may need to clear some ignore masks.
-	 * In that case, the object with ignore masks will have the FS_MODIFY
-	 * event in its mask.
-	 * Otherwise, return if none of the marks care about this type of event.
+	 * if this is a modify event we may need to clear the ignored masks
+	 * otherwise return if neither the inode nor the vfsmount care about
+	 * this type of event.
 	 */
-	test_mask = (mask & ALL_FSNOTIFY_EVENTS);
-	if (!(test_mask & marks_mask))
+	if (!(mask & FS_MODIFY) &&
+	    !(test_mask & to_tell->i_fsnotify_mask) &&
+	    !(mnt && test_mask & mnt->mnt_fsnotify_mask))
 		return 0;
 
-	trace_fsnotify_event(inode, mask, file_name->name);
+	trace_fsnotify_event(to_tell, mask, file_name);
 
-	iter_info.srcu_idx = srcu_read_lock(&fsnotify_mark_srcu);
+	idx = srcu_read_lock(&fsnotify_mark_srcu);
 
-	iter_info.marks[FSNOTIFY_ITER_TYPE_SB] =
-		fsnotify_first_mark(&sb->s_fsnotify_marks);
-	if (mnt) {
-		iter_info.marks[FSNOTIFY_ITER_TYPE_VFSMOUNT] =
-			fsnotify_first_mark(&mnt->mnt_fsnotify_marks);
-	}
-	if (inode) {
-		iter_info.marks[FSNOTIFY_ITER_TYPE_INODE] =
-			fsnotify_first_mark(&inode->i_fsnotify_marks);
-	}
-	if (inode2) {
-		iter_info.marks[inode2_type] =
-			fsnotify_first_mark(&inode2->i_fsnotify_marks);
+	if ((mask & FS_MODIFY) ||
+	    (test_mask & to_tell->i_fsnotify_mask))
+		inode_node = srcu_dereference(to_tell->i_fsnotify_marks.first,
+					      &fsnotify_mark_srcu);
+
+	if (mnt && ((mask & FS_MODIFY) ||
+		    (test_mask & mnt->mnt_fsnotify_mask))) {
+		vfsmount_node = srcu_dereference(mnt->mnt_fsnotify_marks.first,
+						 &fsnotify_mark_srcu);
+		inode_node = srcu_dereference(to_tell->i_fsnotify_marks.first,
+					      &fsnotify_mark_srcu);
 	}
 
 	/*
-	 * We need to merge inode/vfsmount/sb mark lists so that e.g. inode mark
-	 * ignore masks are properly reflected for mount/sb mark notifications.
+	 * We need to merge inode & vfsmount mark lists so that inode mark
+	 * ignore masks are properly reflected for mount mark notifications.
 	 * That's why this traversal is so complicated...
 	 */
-	while (fsnotify_iter_select_report_types(&iter_info)) {
-		ret = send_to_group(mask, data, data_type, dir, file_name,
-				    cookie, &iter_info);
+	while (inode_node || vfsmount_node) {
+		inode_group = NULL;
+		inode_mark = NULL;
+		vfsmount_group = NULL;
+		vfsmount_mark = NULL;
+
+		if (inode_node) {
+			inode_mark = hlist_entry(srcu_dereference(inode_node, &fsnotify_mark_srcu),
+						 struct fsnotify_mark, obj_list);
+			inode_group = inode_mark->group;
+		}
+
+		if (vfsmount_node) {
+			vfsmount_mark = hlist_entry(srcu_dereference(vfsmount_node, &fsnotify_mark_srcu),
+						    struct fsnotify_mark, obj_list);
+			vfsmount_group = vfsmount_mark->group;
+		}
+
+		if (inode_group && vfsmount_group) {
+			int cmp = fsnotify_compare_groups(inode_group,
+							  vfsmount_group);
+			if (cmp > 0) {
+				inode_group = NULL;
+				inode_mark = NULL;
+			} else if (cmp < 0) {
+				vfsmount_group = NULL;
+				vfsmount_mark = NULL;
+			}
+		}
+		ret = send_to_group(to_tell, inode_mark, vfsmount_mark, mask,
+				    data, data_is, cookie, file_name);
 
 		if (ret && (mask & ALL_FSNOTIFY_PERM_EVENTS))
 			goto out;
 
-		fsnotify_iter_next(&iter_info);
+		if (inode_group)
+			inode_node = srcu_dereference(inode_node->next,
+						      &fsnotify_mark_srcu);
+		if (vfsmount_group)
+			vfsmount_node = srcu_dereference(vfsmount_node->next,
+							 &fsnotify_mark_srcu);
 	}
 	ret = 0;
 out:
-	srcu_read_unlock(&fsnotify_mark_srcu, iter_info.srcu_idx);
+	srcu_read_unlock(&fsnotify_mark_srcu, idx);
 
 	return ret;
 }
@@ -609,14 +608,11 @@ static __init int fsnotify_init(void)
 {
 	int ret;
 
-	BUILD_BUG_ON(HWEIGHT32(ALL_FSNOTIFY_BITS) != 23);
+	BUG_ON(hweight32(ALL_FSNOTIFY_EVENTS) != 23);
 
 	ret = init_srcu_struct(&fsnotify_mark_srcu);
 	if (ret)
 		panic("initializing fsnotify_mark_srcu");
-
-	fsnotify_mark_connector_cachep = KMEM_CACHE(fsnotify_mark_connector,
-						    SLAB_PANIC);
 
 	return 0;
 }

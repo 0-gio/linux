@@ -229,7 +229,7 @@ static irqreturn_t bcm_kona_i2c_isr(int irq, void *devid)
 		       dev->base + TXFCR_OFFSET);
 
 	writel(status & ~ISR_RESERVED_MASK, dev->base + ISR_OFFSET);
-	complete(&dev->done);
+	complete_all(&dev->done);
 
 	return IRQ_HANDLED;
 }
@@ -501,7 +501,10 @@ static int bcm_kona_i2c_do_addr(struct bcm_kona_i2c_dev *dev,
 				return -EREMOTEIO;
 		}
 	} else {
-		addr = i2c_8bit_addr_from_msg(msg);
+		addr = msg->addr << 1;
+
+		if (msg->flags & I2C_M_RD)
+			addr |= 1;
 
 		if (bcm_kona_i2c_write_byte(dev, addr, 0) < 0)
 			return -EREMOTEIO;
@@ -643,7 +646,7 @@ static int bcm_kona_i2c_xfer(struct i2c_adapter *adapter,
 			if (rc < 0) {
 				dev_err(dev->device,
 					"restart cmd failed rc = %d\n", rc);
-				goto xfer_send_stop;
+					goto xfer_send_stop;
 			}
 		}
 
@@ -722,16 +725,16 @@ static int bcm_kona_i2c_assign_bus_speed(struct bcm_kona_i2c_dev *dev)
 	}
 
 	switch (bus_speed) {
-	case I2C_MAX_STANDARD_MODE_FREQ:
+	case 100000:
 		dev->std_cfg = &std_cfg_table[BCM_SPD_100K];
 		break;
-	case I2C_MAX_FAST_MODE_FREQ:
+	case 400000:
 		dev->std_cfg = &std_cfg_table[BCM_SPD_400K];
 		break;
-	case I2C_MAX_FAST_MODE_PLUS_FREQ:
+	case 1000000:
 		dev->std_cfg = &std_cfg_table[BCM_SPD_1MHZ];
 		break;
-	case I2C_MAX_HIGH_SPEED_MODE_FREQ:
+	case 3400000:
 		/* Send mastercode at 100k */
 		dev->std_cfg = &std_cfg_table[BCM_SPD_100K];
 		dev->hs_cfg = &hs_cfg_table[BCM_SPD_3P4MHZ];
@@ -750,6 +753,7 @@ static int bcm_kona_i2c_probe(struct platform_device *pdev)
 	int rc = 0;
 	struct bcm_kona_i2c_dev *dev;
 	struct i2c_adapter *adap;
+	struct resource *iomem;
 
 	/* Allocate memory for private data structure */
 	dev = devm_kzalloc(&pdev->dev, sizeof(*dev), GFP_KERNEL);
@@ -761,7 +765,8 @@ static int bcm_kona_i2c_probe(struct platform_device *pdev)
 	init_completion(&dev->done);
 
 	/* Map hardware registers */
-	dev->base = devm_platform_ioremap_resource(pdev, 0);
+	iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	dev->base = devm_ioremap_resource(dev->device, iomem);
 	if (IS_ERR(dev->base))
 		return -ENOMEM;
 
@@ -821,7 +826,8 @@ static int bcm_kona_i2c_probe(struct platform_device *pdev)
 	/* Get the interrupt number */
 	dev->irq = platform_get_irq(pdev, 0);
 	if (dev->irq < 0) {
-		rc = dev->irq;
+		dev_err(dev->device, "no irq resource\n");
+		rc = -ENODEV;
 		goto probe_disable_clk;
 	}
 
@@ -855,8 +861,10 @@ static int bcm_kona_i2c_probe(struct platform_device *pdev)
 	adap->dev.of_node = pdev->dev.of_node;
 
 	rc = i2c_add_adapter(adap);
-	if (rc)
+	if (rc) {
+		dev_err(dev->device, "failed to add adapter\n");
 		return rc;
+	}
 
 	dev_info(dev->device, "device registered successfully\n");
 

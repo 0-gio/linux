@@ -50,7 +50,7 @@ nv50_devinit_pll_set(struct nvkm_devinit *init, u32 type, u32 freq)
 	ret = nv04_pll_calc(subdev, &info, freq, &N1, &M1, &N2, &M2, &P);
 	if (!ret) {
 		nvkm_error(subdev, "failed pll calculation\n");
-		return -EINVAL;
+		return ret;
 	}
 
 	switch (info.type) {
@@ -85,7 +85,7 @@ nv50_devinit_disable(struct nvkm_devinit *init)
 	u64 disable = 0ULL;
 
 	if (!(r001540 & 0x40000000))
-		nvkm_subdev_disable(device, NVKM_ENGINE_MPEG, 0);
+		disable |= (1ULL << NVKM_ENGINE_MPEG);
 
 	return disable;
 }
@@ -93,27 +93,28 @@ nv50_devinit_disable(struct nvkm_devinit *init)
 void
 nv50_devinit_preinit(struct nvkm_devinit *base)
 {
-	struct nvkm_subdev *subdev = &base->subdev;
+	struct nv50_devinit *init = nv50_devinit(base);
+	struct nvkm_subdev *subdev = &init->base.subdev;
 	struct nvkm_device *device = subdev->device;
 
 	/* our heuristics can't detect whether the board has had its
 	 * devinit scripts executed or not if the display engine is
 	 * missing, assume it's a secondary gpu which requires post
 	 */
-	if (!base->post) {
-		nvkm_devinit_disable(base);
-		if (!device->disp)
-			base->post = true;
+	if (!init->base.post) {
+		u64 disable = nvkm_devinit_disable(&init->base);
+		if (disable & (1ULL << NVKM_ENGINE_DISP))
+			init->base.post = true;
 	}
 
 	/* magic to detect whether or not x86 vbios code has executed
 	 * the devinit scripts to initialise the board
 	 */
-	if (!base->post) {
+	if (!init->base.post) {
 		if (!nvkm_rdvgac(device, 0, 0x00) &&
 		    !nvkm_rdvgac(device, 0, 0x1a)) {
 			nvkm_debug(subdev, "adaptor not initialised\n");
-			base->post = true;
+			init->base.post = true;
 		}
 	}
 }
@@ -137,19 +138,25 @@ nv50_devinit_init(struct nvkm_devinit *base)
 	while (init->base.post && dcb_outp_parse(bios, i, &ver, &hdr, &outp)) {
 		if (nvbios_outp_match(bios, outp.hasht, outp.hashm,
 				      &ver, &hdr, &cnt, &len, &info)) {
-			nvbios_init(subdev, info.script[0],
-				init.outp = &outp;
-				init.or   = ffs(outp.or) - 1;
-				init.link = outp.sorconf.link == 2;
-			);
+			struct nvbios_init exec = {
+				.subdev = subdev,
+				.bios = bios,
+				.offset = info.script[0],
+				.outp = &outp,
+				.crtc = -1,
+				.execute = 1,
+			};
+
+			nvbios_exec(&exec);
 		}
 		i++;
 	}
 }
 
 int
-nv50_devinit_new_(const struct nvkm_devinit_func *func, struct nvkm_device *device,
-		  enum nvkm_subdev_type type, int inst, struct nvkm_devinit **pinit)
+nv50_devinit_new_(const struct nvkm_devinit_func *func,
+		  struct nvkm_device *device, int index,
+		  struct nvkm_devinit **pinit)
 {
 	struct nv50_devinit *init;
 
@@ -157,7 +164,7 @@ nv50_devinit_new_(const struct nvkm_devinit_func *func, struct nvkm_device *devi
 		return -ENOMEM;
 	*pinit = &init->base;
 
-	nvkm_devinit_ctor(func, device, type, inst, &init->base);
+	nvkm_devinit_ctor(func, device, index, &init->base);
 	return 0;
 }
 
@@ -171,8 +178,8 @@ nv50_devinit = {
 };
 
 int
-nv50_devinit_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
+nv50_devinit_new(struct nvkm_device *device, int index,
 		 struct nvkm_devinit **pinit)
 {
-	return nv50_devinit_new_(&nv50_devinit, device, type, inst, pinit);
+	return nv50_devinit_new_(&nv50_devinit, device, index, pinit);
 }

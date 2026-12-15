@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * NFS protocol definitions
  *
@@ -35,6 +34,14 @@ static inline void nfs_copy_fh(struct nfs_fh *target, const struct nfs_fh *sourc
 	target->size = source->size;
 	memcpy(target->data, source->data, source->size);
 }
+
+
+/*
+ * This is really a general kernel constant, but since nothing like
+ * this is defined in the kernel headers, I have to do it here.
+ */
+#define NFS_OFFSET_MAX		((__s64)((~(__u64)0) >> 1))
+
 
 enum nfs3_stable_how {
 	NFS_UNSTABLE = 0,

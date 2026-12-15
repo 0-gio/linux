@@ -12,11 +12,12 @@
 #include <linux/qrtr.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
+#include <linux/mutex.h>
 
 struct socket;
 
 /**
- * struct qmi_header - wireformat header of QMI messages
+ * qmi_header - wireformat header of QMI messages
  * @type:	type of message
  * @txn_id:	transaction id
  * @msg_id:	message id
@@ -34,6 +35,9 @@ struct qmi_header {
 #define QMI_INDICATION	4
 
 #define QMI_COMMON_TLV_TYPE 0
+
+#define QMI_HDR_LEN	10
+#define QMI_LOG_SIZE	256
 
 enum qmi_elem_type {
 	QMI_EOTI,
@@ -88,12 +92,11 @@ struct qmi_elem_info {
 #define QMI_ERR_CLIENT_IDS_EXHAUSTED_V01	5
 #define QMI_ERR_INVALID_ID_V01			41
 #define QMI_ERR_ENCODING_V01			58
-#define QMI_ERR_DISABLED_V01                    69
 #define QMI_ERR_INCOMPATIBLE_STATE_V01		90
 #define QMI_ERR_NOT_SUPPORTED_V01		94
 
 /**
- * struct qmi_response_type_v01 - common response header (decoded)
+ * qmi_response_type_v01 - common response header (decoded)
  * @result:	result of the transaction
  * @error:	error value, when @result is QMI_RESULT_FAILURE_V01
  */
@@ -196,6 +199,11 @@ struct qmi_msg_handler {
 		   struct qmi_txn *txn, const void *decoded);
 };
 
+struct qmi_log_data {
+	u64 timestamp;
+	unsigned char data[QMI_HDR_LEN];
+};
+
 /**
  * struct qmi_handle - QMI context
  * @sock:	socket handle
@@ -235,6 +243,11 @@ struct qmi_handle {
 	struct mutex txn_lock;
 
 	const struct qmi_msg_handler *handlers;
+	struct list_head data_list;
+	struct completion complete;
+	struct qmi_log_data qmi_data_rdy_wrk[QMI_LOG_SIZE];
+	unsigned int qmidatardyindex;
+	atomic_t cnt, async_cnt, async_rsp, async_req, pass, fail;
 };
 
 int qmi_add_lookup(struct qmi_handle *qmi, unsigned int service,
