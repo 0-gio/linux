@@ -240,11 +240,10 @@ int tffs_open(struct inode *inode, struct file *filp) {
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (write) workspace\n", MODULE_NAME));
                 if(open_data->panic_mode == 0) {
-#if defined(CONFIG_TFFS_CRYPT)
                     if(!tffs_panic_mode && open_data->z_Buffer) {
+#if defined(CONFIG_TFFS_CRYPT)
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                     if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                         open_data->z_Buffer = NULL;
@@ -333,11 +332,10 @@ int tffs_open(struct inode *inode, struct file *filp) {
 
             if(status) {
                 if(open_data->panic_mode == 0) {
-#if defined(CONFIG_TFFS_CRYPT)
                     if(!tffs_panic_mode && open_data->z_Buffer) {
+#if defined(CONFIG_TFFS_CRYPT)
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                    if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                         open_data->z_Buffer = NULL;
@@ -369,11 +367,10 @@ int tffs_open(struct inode *inode, struct file *filp) {
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (read) workspace\n", MODULE_NAME));
                 if(open_data->panic_mode == 0) {
-#if defined(CONFIG_TFFS_CRYPT)
                     if(!tffs_panic_mode && open_data->z_Buffer) {
+#if defined(CONFIG_TFFS_CRYPT)
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                    if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                         open_data->z_Buffer = NULL;

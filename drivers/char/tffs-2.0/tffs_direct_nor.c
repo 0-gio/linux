@@ -48,7 +48,7 @@ void FlashReset(unsigned short Cmd) {
     /*--- irgend eine (gltige) Adresse ---*/
     unsigned char tmp;
     volatile unsigned char *Dummy = (volatile unsigned char *)&tmp;
-    unsigned char cDummy;
+    unsigned char cDummy __attribute__((unused));
 
     /*--- bei einem Write_Buffer_Abort muss die Komandosequenz vorangestellt werden ---*/
     if (Cmd == MX_Write_Buffer) { 
@@ -277,7 +277,7 @@ retry:
 \*------------------------------------------------------------------------------------------*/
 int tffs_direct_nor_read(unsigned int adr, unsigned int mtd_id, unsigned char *pdata, unsigned int len) {
 
-    unsigned int orig = adr, _len_= len;
+    unsigned int _len_= len;
     unsigned char *src;
 
     adr = adr + FLASH_BASE + tffs_mtd_offset[mtd_id];
@@ -300,8 +300,6 @@ int tffs_direct_nor_write(unsigned int adr, unsigned int mtd_id, unsigned char *
     unsigned char *pAddr;
     unsigned int written;
     unsigned int write;
-    int          config_area, config_len;
-    unsigned char buffer[FLASH_BUFFER_SIZE];
     unsigned int buffer_size;
    
     Address = FLASH_BASE + tffs_mtd_offset[mtd_id] + adr;

@@ -67,8 +67,9 @@ int ip_forward(struct sk_buff *skb)
 	if (skb_warn_if_lro(skb))
 		goto drop;
 
-	if (!xfrm4_policy_check(NULL, XFRM_POLICY_FWD, skb))
-		goto drop;
+	if (!xfrm4_policy_check(NULL, XFRM_POLICY_FWD, skb)) {
+				goto drop;
+        }
 
 	if (IPCB(skb)->opt.router_alert && ip_call_ra_chain(skb))
 		return NET_RX_SUCCESS;

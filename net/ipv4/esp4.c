@@ -119,6 +119,13 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	int alen;
 	int nfrags;
 
+#if CONFIG_IPSEC_AP_SUPPORT
+	/* The ESP processing will be done at security AP. Therefore nothing
+	   to do here. */
+	if(skb->apFlowData.encap_protocol == PROCESS_ESP_ENCAP)
+ 		return 0; 
+#endif
+
 	/* skb is pure payload to encrypt */
 
 	err = -ENOMEM;

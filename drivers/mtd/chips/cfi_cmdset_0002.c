@@ -39,7 +39,14 @@
 #include <linux/mtd/xip.h>
 
 #define AMD_BOOTLOC_BUG
-#define FORCE_WORD_WRITE 0
+
+
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+/* Disabling Buffer write for VX185 A1 as part of workaround for AMC issue */
+#define FORCE_WORD_WRITE 1 //Disable Buffer-Write
+#else
+#define FORCE_WORD_WRITE 0 //Enable Buffer-Write
+#endif
 
 #define MAX_WORD_RETRIES 3
 
@@ -85,22 +92,32 @@ static struct mtd_chip_driver cfi_amdstd_chipdrv = {
 /*------------------------------------------------------------------------------------------*\
  * No scheduling in panic mode
 \*------------------------------------------------------------------------------------------*/
+
+#if defined(CONFIG_TFFS)
 extern unsigned int tffs_panic_mode;
+#endif
 
 static inline void cfi_add_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+#if defined(CONFIG_TFFS)
     if(!tffs_panic_mode)
+#endif
         add_wait_queue(q, wait);
 }
 static inline void cfi_remove_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+#if defined(CONFIG_TFFS)
     if(!tffs_panic_mode)
+#endif
         remove_wait_queue(q, wait);
 }
 
 static inline void cfi_schedule(void) {
-    if(!tffs_panic_mode)
-        schedule();
-    else
+#if defined(CONFIG_TFFS)
+    if(tffs_panic_mode){
         cfi_udelay(10000);
+        return;
+    }else
+#endif
+        schedule();
 }
 
 
@@ -917,7 +934,9 @@ void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned 
 }
 #endif /*--- #if defined(CONFIG_MACH_FUSIV) ---*/
 
+#if defined(CONFIG_TFFS)
 extern unsigned int tffs_spi_mode;
+#endif
 
 static inline int do_read_onechip(struct map_info *map, struct flchip *chip, loff_t adr, size_t len, u_char *buf)
 {
@@ -930,12 +949,16 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 	/* Ensure cmd read/writes are aligned. */
 	cmd_addr = adr & ~(map_bankwidth(map)-1);
 
+#if defined(CONFIG_TFFS)
     if(!tffs_spi_mode)
-	    spin_lock(chip->mutex);
+#endif
+        spin_lock(chip->mutex);
 
 	ret = get_chip(map, chip, cmd_addr, FL_READY);
 	if (ret) {
+#if defined(CONFIG_TFFS)
         if(!tffs_spi_mode)
+#endif
             spin_unlock(chip->mutex);
 		return ret;
 	}
@@ -980,8 +1003,10 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 	put_chip(map, chip, cmd_addr);
 
 
+#if defined(CONFIG_TFFS)
     if(!tffs_spi_mode)
-	    spin_unlock(chip->mutex);
+#endif
+        spin_unlock(chip->mutex);
 	return 0;
 }
 
@@ -1023,6 +1048,9 @@ static int cfi_amdstd_read (struct mtd_info *mtd, loff_t from, size_t len, size_
 		ofs = 0;
 		chipnum++;
 	}
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 	return ret;
 }
 
@@ -1168,8 +1196,17 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 	xip_disable(map, chip, adr);
  retry:
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xA0, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	map_write(map, datum, adr);
 	chip->state = FL_WRITING;
 
@@ -1177,6 +1214,9 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 				adr, map_bankwidth(map),
 				chip->word_write_time);
 
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	/* See comment above for timeout value. */
 	timeo = jiffies + uWriteTimeout;
 	for (;;) {
@@ -1210,7 +1250,10 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 	/* Did we succeed? */
 	if (!chip_good(map, adr, datum)) {
 		/* reset on all failures. */
-		map_cmd_write( map, CMD(0xF0), chip->start );
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+		udelay(5); 
+#endif
+		map_write( map, CMD(0xF0), chip->start );
 		/* FIXME - should have reset delay before continuing */
 
 		if (++retry_cnt <= MAX_WORD_RETRIES)
@@ -1224,6 +1267,9 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 	put_chip(map, chip, adr);
 	spin_unlock(chip->mutex);
 
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 	return ret;
 }
 
@@ -1406,11 +1452,20 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	xip_disable(map, chip, cmd_adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	//cfi_send_gen_cmd(0xA0, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
 
 	/* Write Buffer Load */
-	map_cmd_write(map, CMD(0x25), cmd_adr);
+	map_write(map, CMD(0x25), cmd_adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_WRITING_TO_BUFFER;
 
@@ -1422,6 +1477,7 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	while(z < words * map_bankwidth(map)) {
 		datum = map_word_load(map, buf);
 		map_write(map, datum, adr + z);
+		udelay(5);
 
 		z += map_bankwidth(map);
 		buf += map_bankwidth(map);
@@ -1480,6 +1536,10 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	chip->state = FL_READY;
 	put_chip(map, chip, adr);
 	spin_unlock(chip->mutex);
+
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 
 	return ret;
 }
@@ -1594,11 +1654,29 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 	xip_disable(map, chip, adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x10, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_ERASING;
 	chip->erase_suspended = 0;
@@ -1653,6 +1731,9 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 	xip_enable(map, chip, adr);
 	put_chip(map, chip, adr);
 	spin_unlock(chip->mutex);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return ret;
 }
@@ -1682,11 +1763,29 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 	xip_disable(map, chip, adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	map_cmd_write(map, CMD(0x30), adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_ERASING;
 	chip->erase_suspended = 0;
@@ -1743,6 +1842,9 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 	chip->state = FL_READY;
 	put_chip(map, chip, adr);
 	spin_unlock(chip->mutex);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	return ret;
 }
 
@@ -1761,6 +1863,9 @@ static int cfi_amdstd_erase_varsize(struct mtd_info *mtd, struct erase_info *ins
 
 	instr->state = MTD_ERASE_DONE;
 	mtd_erase_callback(instr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return 0;
 }
@@ -1784,6 +1889,9 @@ static int cfi_amdstd_erase_chip(struct mtd_info *mtd, struct erase_info *instr)
 
 	instr->state = MTD_ERASE_DONE;
 	mtd_erase_callback(instr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return 0;
 }
@@ -1805,15 +1913,33 @@ static int do_atmel_lock(struct map_info *map, struct flchip *chip,
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	map_cmd_write(map, CMD(0x40), chip->start + adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_READY;
 	put_chip(map, chip, adr + chip->start);
@@ -1841,6 +1967,9 @@ static int do_atmel_unlock(struct map_info *map, struct flchip *chip,
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	map_cmd_write(map, CMD(0x70), adr);
 
 	chip->state = FL_READY;
@@ -1994,6 +2123,9 @@ static void cfi_amdstd_resume(struct mtd_info *mtd)
 		if (chip->state == FL_PM_SUSPENDED) {
 			chip->state = FL_READY;
 			map_cmd_write(map, CMD(0xF0), chip->start);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+			udelay(5); 
+#endif
 			wake_up(&chip->wq);
 		}
 		else

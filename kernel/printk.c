@@ -1156,7 +1156,7 @@ void console_start(struct console *console)
 {
 	acquire_console_sem();
 	console->flags |= CON_ENABLED;
-    
+
 #ifdef CONFIG_DEBUG_LL
     init_phase = 0;
 #endif

@@ -167,6 +167,9 @@ int __init avm_event_init(void) {
     avm_event_push_button_init();
 #endif /*--- #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 
+#if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32)
+    avm_event_proc_init();
+#endif/*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/
     return 0;
 }
 
@@ -451,7 +454,6 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_event_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
-    int status;
     unsigned int event_pos;
     unsigned int copy_length = 0;
     unsigned int rx_buffer_length = 0;
@@ -466,7 +468,7 @@ avm_event_read_retry:
         DEB_ERR("%s down_interruptible() failed\n", "avm_event_read");
         return -ERESTARTSYS;
     }
-    status = avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
+    avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
     /*--------------------------------------------------------------------------------------*\
      * sind überhaupt Daten vorhanden
     \*--------------------------------------------------------------------------------------*/

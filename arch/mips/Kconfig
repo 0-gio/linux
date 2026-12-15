@@ -81,9 +81,8 @@ config MIPS_COBALT
 
 config MACH_FUSIV
 	bool "Fusiv processor based boards"
-    select MIPS_FUSIV
-    select CEVT_R4K
-	select CSRC_R4K
+	select MIPS_FUSIV
+	select SYS_HAS_EARLY_PRINTK
 
 config MACH_DECSTATION
 	bool "DECstations"
@@ -665,6 +664,10 @@ source "arch/mips/vr41xx/Kconfig"
 
 endmenu
 
+config MIPS_FUSIV
+	bool 
+	default n
+
 config RWSEM_GENERIC_SPINLOCK
 	bool
 	default y
@@ -674,10 +677,6 @@ config RWSEM_XCHGADD_ALGORITHM
 
 config ARCH_HAS_ILOG2_U32
 	bool
-	default n
-
-config MIPS_FUSIV
-    bool
 	default n
 
 config ARCH_HAS_ILOG2_U64

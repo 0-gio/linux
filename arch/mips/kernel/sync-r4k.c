@@ -46,7 +46,7 @@ void __init synchronise_count_master(void)
 
 	printk(KERN_INFO "Synchronize counters across %u CPUs: ",
 	       num_online_cpus());
- 
+
 	local_irq_save(flags);
 
 	/*

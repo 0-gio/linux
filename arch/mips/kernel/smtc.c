@@ -929,7 +929,7 @@ void ipi_decode(struct smtc_ipi *pipi)
 	void *arg_copy = pipi->arg;
 	int type_copy = pipi->type;
  	int irq = MIPS_CPU_IRQ_BASE + 1;
- 
+
 	smtc_ipi_nq(&freeIPIq, pipi);
 	switch (type_copy) {
 	case SMTC_CLOCK_TICK:

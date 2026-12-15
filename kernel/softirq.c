@@ -27,6 +27,11 @@
 #include "linux/kallsyms.h" // sprint_symbol()
 
 #include <asm/irq.h>
+#ifdef CONFIG_FUSIV_VX185
+#include <vx185_int.h>
+#include <vx185_clocks.h>
+extern struct clock_values fusiv_718x_clks;
+#endif
 /*
    - No shared variables, all the data are CPU local.
    - If a softirq needs serialization, let it serialize itself
@@ -50,6 +55,15 @@ irq_cpustat_t irq_stat[NR_CPUS] ____cacheline_aligned;
 EXPORT_SYMBOL(irq_stat);
 #endif
 
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX	
+fusiv_irq_softirq_stats_t	fusiv_irq_softirq_stats[] ____cacheline_aligned;
+EXPORT_SYMBOL(fusiv_irq_softirq_stats);
+#endif
+
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+extern int loggerProfile(unsigned long event);
+#endif
+
 static struct softirq_action softirq_vec[NR_SOFTIRQS] __cacheline_aligned_in_smp;
 
 static DEFINE_PER_CPU(struct task_struct *, ksoftirqd);
@@ -69,20 +83,7 @@ static inline void wakeup_softirqd(void)
 		wake_up_process(tsk);
 }
 
-#if ((defined(CONFIG_FUSIV_MIPS_BASED_VOICE) && CONFIG_FUSIV_MIPS_BASED_VOICE) || (defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE) || (defined(CONFIG_FUSIV_DSP_BASED_VOICE) && CONFIG_FUSIV_DSP_BASED_VOICE))
-int is_softirqd(struct task_struct *currentTask)
-{
-  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
-  if(tsk == currentTask)
-    return 1;
-  else
-    return 0;
-}
-EXPORT_SYMBOL(is_softirqd);
-#endif /*--- #if ((defined(CONFIG_FUSIV_MIPS_BASED_VOICE) && CONFIG_FUSIV_MIPS_BASED_VOICE) || (defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE) || (defined(CONFIG_FUSIV_DSP_BASED_VOICE) && CONFIG_FUSIV_DSP_BASED_VOICE)) ---*/
-
-
-#if ( (defined(CONFIG_FUSIV_MIPS_BASED_VOICE) && CONFIG_FUSIV_MIPS_BASED_VOICE ) || (defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE ) || (defined(CONFIG_FUSIV_DSP_BASED_VOICE) && CONFIG_FUSIV_DSP_BASED_VOICE))
+#if ( CONFIG_FUSIV_MIPS_BASED_VOICE | CONFIG_FUSIV_KERNEL_PROFILER_MODULE | CONFIG_FUSIV_DSP_BASED_VOICE)
 int is_softirqd(struct task_struct *currentTask)
 {
   struct task_struct *tsk = __get_cpu_var(ksoftirqd);
@@ -217,7 +218,10 @@ asmlinkage void __do_softirq(void)
 	__u32 pending;
 	int max_restart = MAX_SOFTIRQ_RESTART;
 	int cpu;
-
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+ 	unsigned long	start_cycles=0, end_cycles=0, cycles_used=0;
+	unsigned long	period=(fusiv_718x_clks.cpu_clk_val/2)/100;	// clk/1000 * 10 = 1 tick (10 msec)
+#endif
 	pending = local_softirq_pending();
 	account_system_vtime(current);
 
@@ -225,6 +229,15 @@ asmlinkage void __do_softirq(void)
 	trace_softirq_enter();
 
 	cpu = smp_processor_id();
+
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+	// reset the hardirq cycles
+	local_reset_hardirq_cycles();
+
+	// take the start timestamp
+	start_cycles = GET_CYCLE_COUNTER();
+#endif
+
 restart:
 	/* Reset the pending bitmask before enabling irqs */
 	set_softirq_pending(0);
@@ -267,6 +280,34 @@ restart:
 	if (pending && --max_restart)
 		goto restart;
 
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+
+	// take the end timestamp
+	end_cycles = GET_CYCLE_COUNTER();
+
+	// update the softirq cycles spent in processing the softirqs
+	// Note that the softirq cycles are accumulated otherwise the cpu cycles will always be under-reported
+	// by vmstat/top commands
+	cycles_used = (start_cycles <= end_cycles)?(end_cycles-start_cycles):(end_cycles + (0xffffffff-start_cycles));
+	local_incr_softirq_cycles(cycles_used);
+
+	// subtract the cycles consumed processing hardware interrupts to get the actual cycles consumed in
+	// processing softirqs
+	if (local_hardirq_cycles() <= local_softirq_cycles())
+		local_decr_softirq_cycles (local_hardirq_cycles());
+	else
+		printk ("\nhardirq [%d] > softirq [%d] cycles\n", local_hardirq_cycles(), local_softirq_cycles());
+
+	// update a tick counter, which accumulates the time spent in handling softirqs in terms of linux tick
+	// "while" loop ensures that all accumulated cycles are converted to linux ticks except the remaining
+	// cycles which are still less than 1 tick
+	while (local_softirq_cycles() >= period)
+	{
+		local_incr_softirq_ticks(1);
+		local_decr_softirq_cycles(period);
+	}
+#endif
+
 	if (pending)
 		wakeup_softirqd();
 
@@ -279,7 +320,7 @@ restart:
 #ifndef __ARCH_HAS_DO_SOFTIRQ
 
 asmlinkage void do_softirq(void)
-{   
+{
 	__u32 pending;
 	unsigned long flags;
 
@@ -419,6 +460,10 @@ static void tasklet_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        int profileResult;
+#endif
+
 	local_irq_disable();
 	list = __get_cpu_var(tasklet_vec).head;
 	__get_cpu_var(tasklet_vec).head = NULL;
@@ -438,7 +483,16 @@ static void tasklet_action(struct softirq_action *a)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                profileResult = loggerProfile(t->func);
+#endif
 				t->func(t->data);
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                if(profileResult == 0)
+                	profileResult = loggerProfile(t->func);
+#endif
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
@@ -470,6 +524,9 @@ static void tasklet_hi_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        int profileResult;
+#endif
 	local_irq_disable();
 	list = __get_cpu_var(tasklet_hi_vec).head;
 	__get_cpu_var(tasklet_hi_vec).head = NULL;
@@ -488,10 +545,20 @@ static void tasklet_hi_action(struct softirq_action *a)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                profileResult = loggerProfile(t->func);
+#endif
 				t->func(t->data);
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                if(profileResult == 0)
+                    profileResult = loggerProfile(t->func);
+#endif
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
 				tasklet_unlock(t);
 				continue;
 			}
@@ -792,8 +859,9 @@ static int __cpuinit cpu_callback(struct notifier_block *nfb,
 	case CPU_UP_PREPARE_FROZEN:
 		p = kthread_create(ksoftirqd, hcpu, "ksoftirqd/%d", hotcpu);
 		if (IS_ERR(p)) {
+			printk("ksoftirqd for %i failed\n", hotcpu);
 			return NOTIFY_BAD;
-		} 
+		}
 		kthread_bind(p, hotcpu);
   		per_cpu(ksoftirqd, hotcpu) = p;
  		break;

@@ -1679,23 +1679,21 @@ int ti_hil_egress_hook(struct sk_buff* skb)
     ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) &&
     (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP)))
    {
-		TI_PP_VPID vpid;
 		TI_PP_PID   pid;
 
-		ti_ppm_get_vpid_info (ptr_session->egress[0].vpid_handle, &vpid);
-		ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
+		ti_ppm_get_pid_info(skb->dev->pid_handle, &pid);
 
         if (ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TCP_SYN)
         {
             /* In case it's a SYN packet - do not open the session yet, but make it expedited in DOCSIS Upstream */
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != vpid.parent_pid_handle)
+			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != skb->dev->pid_handle)
 			   skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
 			PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
             return 0;
         }
         else
 		{
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != vpid.parent_pid_handle)
+			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != skb->dev->pid_handle)
 			{
 			  /************************************************************************/
 			  /* DOCSIS Upstream flow case only.                                      */

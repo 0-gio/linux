@@ -555,16 +555,18 @@ int avm_urlader_env_defrag(void);
 
 enum _avm_clock_id {
     avm_clock_id_non        =  0x00,
-    avm_clock_id_cpu        =  0x01, /*--- default: 500.000 MHz ---*/
-    avm_clock_id_system     =  0x02, /*--- default: 166.000 MHz ---*/
-    avm_clock_id_usb        =  0x04, /*--- default:  12.000 MHz ---*/
-    avm_clock_id_usb2       =  0x08, /*--- default: 480.000 MHz ---*/
-    avm_clock_id_21xx       =  0x10, /*--- default: 100.000 MHz ??? ---*/
-    avm_clock_id_ddr        =  0x20, /*--- default: 333.000 MHz ---*/
-    avm_clock_id_ephy       =  0x80, /*--- default: 125.000 MHz ---*/
-    avm_clock_id_pci        = 0x100, /*--- default:  33.000 MHz ---*/
-    avm_clock_id_pci66      = 0x200, /*--- default:  63.000 MHz ---*/
-    avm_clock_id_ap         = 0x400, /*--- default: 400.000 MHz ??? ---*/
+    avm_clock_id_cpu        =  0x01,  /*--- default: 500.000 MHz ---*/
+    avm_clock_id_system     =  0x02,  /*--- default: 166.000 MHz ---*/
+    avm_clock_id_usb        =  0x04,  /*--- default:  12.000 MHz ---*/
+    avm_clock_id_usb2       =  0x08,  /*--- default: 480.000 MHz ---*/
+    avm_clock_id_21xx       =  0x10,  /*--- default: 100.000 MHz ??? ---*/
+    avm_clock_id_ddr        =  0x20,  /*--- default: 333.000 MHz ---*/
+    avm_clock_id_ephy       =  0x80,  /*--- default: 125.000 MHz ---*/
+    avm_clock_id_pci        = 0x100,  /*--- default:  33.000 MHz ---*/
+    avm_clock_id_pci66      = 0x200,  /*--- default:  63.000 MHz ---*/
+    avm_clock_id_ap         = 0x400,  /*--- default: 400.000 MHz ??? ---*/
+    avm_clock_id_bme        = 0x800,  /*--- default: 400.000 MHz ---*/
+    avm_clock_id_fd         = 0x1000,
 };
 
 #include <ikan_clk.h>

@@ -77,7 +77,7 @@ static unsigned char ikan6850_prio[38] = {
         0,      /* DMA = 0 */
         0,      /* ARB1 */
         6,      /* SCU */
-        1,      /* MIPS_TIMER */
+        PERIODIC_TIMER_INT_PRIORITY,	/* MIPS_TIMER */
         0,      /* GPIO2 */
         3,      /* DBUSA_ARB  */
         2,      /* UART1 = 6 */
@@ -130,7 +130,6 @@ extern void breakpoint(void);
 
 extern void set_debug_traps(void);
 extern irq_cpustat_t irq_stat [NR_CPUS];
-// extern asmlinkage void adi_6843_irq(void);
 unsigned int local_bh_count[NR_CPUS];
 unsigned int local_irq_count[NR_CPUS];
 
@@ -181,30 +180,35 @@ static inline void ack_irq(unsigned int irq_nr)
 	   nothing to do when kernel calls this . */
 	//local_disable_irq(irq_nr);
 }
+
 static inline void mask_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void mask_ack_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void unmask_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void eoi_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void end_irq(unsigned int irq_nr)
 {
 	if (!(irq_desc[irq_nr].status & (IRQ_DISABLED|IRQ_INPROGRESS)))
@@ -223,7 +227,7 @@ static void shutdown_irq(unsigned int irq_nr)
 	return;
 }
 
-static struct hw_interrupt_type adi_6843 = {
+static struct hw_interrupt_type vx180_ipc = {
 	.name     = "ADI fusiv",
 	.startup  = startup_irq,
 	.shutdown = shutdown_irq,
@@ -240,11 +244,11 @@ static struct hw_interrupt_type adi_6843 = {
 	.set_type     = NULL,
 	.set_wake     = NULL,
 };
+
 static spinlock_t irq_spinlock;
 
-void adi_6843_dispatch_irq(int prio, struct pt_regs *regs) {
-	/* This is over lovely dispatcher, which gets called from 
-	   Interrupt specific code */
+void fusiv_dispatch_irq(int prio, struct pt_regs *regs)
+{
 
 	/* Let us put some memory rather then few clocks. Memory is always 
 	   cheaper then CPU time . */
@@ -255,10 +259,21 @@ void adi_6843_dispatch_irq(int prio, struct pt_regs *regs) {
 	unsigned char IRQSet2[32];
 	unsigned long stat;
 	int irq;
-    unsigned long flags;
+    /*--- unsigned long flags; ---*/
 
     cpu_wait_end();
 
+	/* 
+	 * Check if the interrupt line is owned by the periodic timer.
+	 * We dont expect this line to be shared.
+	 */
+	if (prio == PERIODIC_TIMER_INT_PRIORITY) {
+		local_disable_irq(MIPS_TIMER_INT);
+		do_IRQ(MIPS_TIMER_INT);
+		return;
+	}
+
+	/* Process interrupts on other interrupt lines */
 	stat = ipc->cpe_stat[prio].l;
 	if(likely(stat != 0)) {
 	/* Very first thing to check if there is some thing to do */
@@ -330,26 +345,27 @@ static void __init mips_nmi_setup(void)
 
 void __init fusiv_init_IRQ(void) {
 	int i;
-	unsigned long cp0_status;
-
-	cp0_status = read_c0_status();
 
     spin_lock_init(&irq_spinlock);
+
 	/* Set all interrupt priorities to 0x1f so that they are not routed 
 	 * anywhere.
 	 */
+
 #if defined(CONFIG_FUSIV_VX200) && CONFIG_FUSIV_VX200
 	for (i = 0; i < 8; i++) {
 		ipc->cpe_prio[i] = 0x1f1f1f1f;
     }
 	ipc->ap_prio = 0x1f1f1f1f;
 #endif
+
 	for (i = 0; i < 10; i++)
 		ipc->cpe_prio[i] = 0x0f0f0f0f;
+
 	/* let us initialize all the IRQs Descriptors. */
 	for (i = 0; i <= ADI_6843_MAX_INTS; i++)
 	{
-		irq_desc[i].chip     = &adi_6843;
+		irq_desc[i].chip    = &vx180_ipc;
 		irq_desc[i].status	= IRQ_DISABLED;
 		irq_desc[i].action	= 0;
 		irq_desc[i].depth	= 1;
@@ -371,36 +387,20 @@ void __init fusiv_init_IRQ(void) {
 	
 }
 
-#ifdef CONFIG_HIGH_RES_TIMERS
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void mips_timer_configure(void) {
-    write_c0_compare(read_c0_count());      /*--- resete pending timer-irq ---*/
-    fusiv_set_irq_prio(GPT1_INT, 1);        /*--- der wird nicht gebraucht: auf niedrigere Prio ---*/
-    /*--------------------------------------------------------------------------------*\
-     * mbahr:
-     * Setze MIPS-Timer-IRQ auf IP7
-     * Der Irq-Dispatcher für diesen Cause wird bereits im Assemblerfile "int-handler.S"
-     * auf fusiv_timer_interrupt ("plat_time.c" ) gebogen
-     * Das Setzen des Routings an dieser Stelle ist notwendig, da, 
-     * sonst die die MIPS-Timer-Erkennung (Fkt. c0_compare_int_usable()) nicht funktioniert
-    \*--------------------------------------------------------------------------------*/
-    fusiv_set_irq_prio(MIPS_TIMER_INT, 5); 
-    /*--- Hack: wird eigentlich per Coprozessor-Reg IntCtl (Bit29-31) ausgelesen, ist bei Ikanaos aber ---*/
-    cp0_compare_irq = 7;    
-    local_enable_irq(MIPS_TIMER_INT);
-}
-/*--------------------------------------------------------------------------------*\
- * wird von mips-timer benoetigt:
-\*--------------------------------------------------------------------------------*/
-void unmask_mips_timer_irq(unsigned int irq) {
-    set_c0_status(STATUSF_IP7);
+void unmask_mips_timer_irq(unsigned int irq)
+{
+    if(irq == MIPS_TIMER_INT){
+        local_enable_irq(irq);
+    } else {
+        printk(KERN_ERR "[%s] ignoring request, irq %d != MIPS_TIMER_INT\n", __func__, irq);
+    }
 }
 
-/*--------------------------------------------------------------------------------*\
- * wird von mips-timer benoetigt:
-\*--------------------------------------------------------------------------------*/
-void mask_mips_timer_irq(unsigned int irq) {
-    clear_c0_status(STATUSF_IP7);
+void mask_mips_timer_irq(unsigned int irq)
+{
+    if(irq == MIPS_TIMER_INT){
+        local_disable_irq(irq);
+    } else {
+        printk(KERN_ERR "[%s] ignoring request, irq %d != MIPS_TIMER_INT\n", __func__, irq);
+    }
 }
-#endif/*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/

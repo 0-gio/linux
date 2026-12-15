@@ -30,6 +30,9 @@
 #include <linux/dmaengine.h>
 #include <linux/hrtimer.h>
 
+#if defined(CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE)
+#include <linux/ap2ap_apstatistics.h>
+#endif
 #ifdef CONFIG_GENERIC_CONNTRACK
 #include <linux/generic-ct.h>
 #endif
@@ -114,7 +117,7 @@ typedef struct
   unsigned char  qos_mark;             /* QoS Marking Information   */
 
   /* Information */
-  unsigned char  qos_drop_prob;        /* QoS Drop Probability      */
+  unsigned char  qos_done;        	/* used to indicate whether ipqos mapping/marking done for the packet */
   unsigned char  qos_cos;              /* QoS VLAN-COS value        */
   unsigned char  qos_priority;         /* QoS Traffic Priority      */
   unsigned char  qos_marking_priority; /* QoS Marking Info          */
@@ -168,6 +171,9 @@ struct apEntryInfo {
         unsigned char  apId[3];
         unsigned long  adi_nfmark;
         unsigned long  pktCount[3];
+#if defined(CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE)
+        struct ap2ap_fastpath_apStatistics_ct apPrevStatistics[3];
+#endif
 };
 
 struct apFlowInfo {
@@ -178,11 +184,38 @@ struct apFlowInfo {
         struct net_device *txDev;
 
         struct nf_conntrack     *nfct;
+#if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE) || defined(CONFIG_IPV6_TUNNEL) || defined(CONFIG_IPV6_TUNNEL_MODULE)
+#ifdef CONFIG_FUSIV_VX185
+
+        struct nf_conntrack     *org_nfct; //connection track information of Original packet IPv4/IPV6
+	__u8                    org_nfctinfo:3,
+				 encap_protocol:4;  // =1 if packet is to be encapsulated, else =0
+#define PROCESS_PLAIN          0
+#define PROCESS_ENCAP          1
+#define PROCESS_DECAP          2
+#define PROCESS_ESP_ENCAP      3
+#define PROCESS_ESP_DECAP      4
+#define PROCESS_ESP_PASSTHRU   5
+#define PROCESS_ESP_NAT_T      6
+#define PROCESS_ESP_SLOW_PATH  7
+#define PROCESS_L2TP_ENCAP     8
+#define PROCESS_L2TP_DECAP     9
+#define PROCESS_L2TP_SLOW_PATH 10
+#define	ESP_TUNNEL_HEADER_SIZE	(20+4+4+1+1+12)	// IPv4 header+ SPI + SeqNo + padlength + nexthdr + ICV
+#define AP_FLAG1_IS_IPSEC_DECRYPTED_BIT 7       // bit set in info flag, when ESP packet is decrypted by SecAP
+#else
+        struct nf_conntrack     *pretunnel_nfct;
+        int     		*pretunnel_dir;
+#endif
+#endif
 
         unsigned short hash;
 
         unsigned short flags1;
         unsigned short flags2;
+#ifdef VX185_BONDING
+        unsigned short localVlan; //when it originaed from local and from VLAN interface, then we store the VLAN number here for distr ibuting traffic.
+#endif
 
         // For ADSL modules like PPPoE, PPPoA, IPoA
         int sessionId;
@@ -194,6 +227,19 @@ struct apFlowInfo {
 #endif
 
         struct net_device *postRtDev;
+
+/* Following macros represent bits of the control flag	*/
+#define CONTROL_FLOW            0x1  // Represents the control connection.
+#define ESTABLISHED_FLOW        0x2  // Represents the established connection.
+#define VLAN_FLOW               0x4  // Represents the VLAN flow.
+#define AP2APROUTE_FLOW         0x8  // Represents the Route flow
+                                     // (to add into Route FlowTable).
+#define AP2APBRIDGE_FLOW        0x10 // Represents the bridge flow.
+//#define DIFFSERV_MARK         0x20 // Represents that the flow is marked with diffserv code point.
+#define  TCP_ACK_PACKET         0x20
+#define  AP2AP_MCAST_ROUTE_FLOW 0x40 // Represents multicast route flow
+#define  IPQOS_HOQ_PACKET       0x80
+
         unsigned char controlFlags;
 #ifdef CONFIG_BRIDGE
         struct net_bridge_fdb_entry *smac_entry;
@@ -206,13 +252,41 @@ struct apFlowInfo {
 #if defined(CONFIG_FUSIV_KERNEL_PERI_AP) || defined(CONFIG_FUSIV_KERNEL_PERI_AP_MODULE)
         void *wlanNode;
         unsigned char wlanFlags;
+		unsigned char srcwlanFlags;
+		unsigned char dstwlanFlags;
         unsigned char secHdrLen;
+		unsigned char srcsecHdrLen;
+		unsigned char dstsecHdrLen;
         void *secKey;
 #endif
 
-#if defined(CONFIG_IP_NF_IPSEC) || defined(CONFIG_IP_NF_IPSEC_MODULE)
+#if defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE)
         unsigned int spi;
 #endif
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+        unsigned int enc_tx_spi;
+        unsigned int enc_rx_spi;
+	unsigned int tx_seqNo;
+	unsigned int rx_seqNo;
+	unsigned char authAlg;
+	unsigned int authKeyLen;
+	unsigned char authKey[32];
+	unsigned int encKeyLen;
+	unsigned char encAlg;
+	unsigned char encKey[32];
+        unsigned int saddr;
+        unsigned int daddr;
+	void *pSA;
+#ifndef ETH_ALEN
+#define ETH_ALEN 6
+#endif
+        unsigned char srcMAC[ETH_ALEN];
+        unsigned char dstMAC[ETH_ALEN];
+#endif
+#ifdef CONFIG_L2TP_AP_SUPPORT
+        void *pApOps;
+#endif
+	unsigned int mcastSPDPkt;	//flag to identify multicast slowpath pkt
 };
 #endif
 
@@ -445,11 +519,9 @@ struct sk_buff {
 #endif
 
 #if defined(CONFIG_FUSIV_ENABLE_AP_MBUF) || defined(CONFIG_FUSIV_ENABLE_MBUF_AP)
-#if (CONFIG_FUSIV_ENABLE_AP_MBUF | CONFIG_FUSIV_ENABLE_MBUF_AP)
         /* Specific to FUSIV, used to map AP cluster to SK BUF and Vice
            versa. */
         unsigned char*          apAllocAddr;
-#endif
 #endif
 
 	unsigned int		len,

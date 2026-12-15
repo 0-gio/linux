@@ -24,6 +24,10 @@
 #include <linux/time.h>
 #include <asm/cputime.h>
 
+#if defined(CONFIG_AVM_WATCHDOG)
+#include <linux/ar7wdt.h>
+#endif
+
 #ifdef CONFIG_TFFS_PANIC_LOG
 #include <linux/tffs.h>
 unsigned int tffs_panic_log_suppress = 0;
@@ -67,12 +71,10 @@ NORET_TYPE void panic(const char * fmt, ...)
 #if defined(CONFIG_S390)
 	unsigned long caller = (unsigned long) __builtin_return_address(0);
 #endif
-    extern void ar7wdt_hw_trigger(void);
-    ar7wdt_hw_trigger();
 
-	bust_spinlocks(1);
-
-    dump_stack();
+#if defined(CONFIG_AVM_WATCHDOG)
+    AVM_WATCHDOG_emergency_retrigger();
+#endif
 
 	/*
 	 * It's possible to come here directly from a panic-assertion and not
@@ -81,6 +83,8 @@ NORET_TYPE void panic(const char * fmt, ...)
 	 */
 	preempt_disable();
 
+	bust_spinlocks(1);
+    dump_stack();
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
@@ -102,6 +106,7 @@ NORET_TYPE void panic(const char * fmt, ...)
 	 */
 	smp_send_stop();
 #endif
+
 #ifdef CONFIG_TFFS_PANIC_LOG
     if(tffs_panic_log_suppress == 0) {
         unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);

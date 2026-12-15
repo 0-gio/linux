@@ -240,17 +240,16 @@ static void macport_free(cpmac_macportmap_t *p) {
 \*------------------------------------------------------------------------------------------*/
 static void macport_del(cpmac_macportmap_t *p) {
     struct sk_buff *skb;
-    unsigned long flags = ar8216_lock();
+
     if(p->isinhash)
         macport_hash_del(p);
     macport_lru_del(p);
-    ar8216_unlock(flags);
     DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs)\n",
             __FUNCTION__, 
             p->mac[0], p->mac[1], p->mac[2],
             p->mac[3], p->mac[4], p->mac[5], 
             p->port, skb_queue_len(&p->list));
-    while((skb = skb_dequeue(&p->list)) != 0) {
+    while((skb = skb_dequeue(&p->list)) != NULL) {
         cpmac_global.macportmap.skb_dropped++;
         atomic_dec(&cpmac_global.macportmap.nskbs);
         dev_kfree_skb_any(skb);
@@ -271,7 +270,7 @@ static cpmac_macportmap_t *macport_alloc(unsigned char mac[ETH_ALEN]) {
     if(unlikely(atomic_read(&cpmac_global.macportmap.mapentries) >= CPMAC_ARL_MAX_AR_ENTRIES))
         return 0;
     p = (cpmac_macportmap_t *)kmem_cache_alloc(kmem_cache_macportmap, GFP_KERNEL);
-    if(p) {
+    if(likely(p)) {
         memset(p, 0, sizeof(cpmac_macportmap_t));
         skb_queue_head_init(&p->list);
         memcpy(p->mac, mac, ETH_ALEN);
@@ -311,7 +310,6 @@ unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
     flags = ar8216_lock();
     if(likely((p = macport_find(mac, &hash)) != 0)) {
         p->last_access = jiffies;
-        macport_lru_del(p);
         macport_lru_add(p);
         if(likely(p->is_resolved)) {
             unsigned char port = p->port;
@@ -320,11 +318,12 @@ unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
             skb->uniq_id |= (port) << 24;
             return port;
         }
-        ar8216_unlock(flags);
         if(atomic_read(&cpmac_global.macportmap.nskbs) < CPMAC_ARL_MAX_QUEUE_LENGTH) {
             skb_queue_tail(&p->list, skb);
             atomic_inc(&cpmac_global.macportmap.nskbs);
+            ar8216_unlock(flags);
         } else {
+            ar8216_unlock(flags);
             cpmac_global.macportmap.skb_dropped++;
             dev_kfree_skb_any(skb);
         }
@@ -344,13 +343,13 @@ unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
     macport_hash_add_head(p, hash);
     p->last_access = jiffies;
     macport_lru_add(p);
+    skb_queue_tail(&p->list, skb);
+    atomic_inc(&cpmac_global.macportmap.nskbs);
     ar8216_unlock(flags);
     DEB_DEBUG("[%s] need port for %02x:%02x:%02x:%02x:%02x:%02x\n",
               __FUNCTION__,
               p->mac[0], p->mac[1], p->mac[2],
               p->mac[3], p->mac[4], p->mac[5]);
-    skb_queue_tail(&p->list, skb);
-    atomic_inc(&cpmac_global.macportmap.nskbs);
     cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, 0);
     return 100; /* not resolved */
 }
@@ -379,7 +378,6 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
         struct sk_buff *skb;
         if(skb_queue_len(&p->list))
             p->last_access = jiffies;
-        macport_lru_del(p);
         macport_lru_add(p);
 #       if CPMAC_USE_DEBUG_LEVEL_TRACE
         if(p->is_resolved && (p->port != port)) {

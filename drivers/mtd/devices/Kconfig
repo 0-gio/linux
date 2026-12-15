@@ -365,5 +365,13 @@ config AVALANCHE_SFL_CLK
    help
      Set the Clock rate for Spansion Serial Flash 	 	     
 
+
+config MTD_VX185_SNOR
+	tristate "NOR flash on Ikanos  SPI-0"
+	depends on FUSIV_VX185
+	help
+	  This enables using SPI NOR flash on SPI-0 of the VX185.
+
+
 endmenu
 

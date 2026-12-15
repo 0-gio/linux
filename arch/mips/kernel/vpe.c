@@ -773,7 +773,7 @@ static int vpe_run(struct vpe * v)
                                                                                          read_tc_c0_tcbind(),
                                                                                          read_c0_mvpcontrol(),
                                                                                          __read_32bit_c0_register($1,7));
-                                                                                         
+
 	write_tc_c0_tchalt(read_tc_c0_tchalt() & ~TCHALT_H);
 
 	/*
@@ -1617,6 +1617,7 @@ static int __init vpe_module_init(void)
         the ConﬁgNN registers read-only.
         \*--------------------------------------------------------------------------------*/
 		set_c0_mvpcontrol(MVPCONTROL_VPC);
+
 		/* VPE's */
 		if (tc < hw_tcs) {
 			settc(tc);
@@ -1662,6 +1663,7 @@ static int __init vpe_module_init(void)
 				write_vpe_c0_config(read_c0_config());
 			}
 		}
+
 		/* TC's */
 		t->pvpe = v;	/* set the parent vpe */
 

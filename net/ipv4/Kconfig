@@ -10,7 +10,7 @@ config IFX_QDISC_DISABLE
 	  the packet queuing to be bypassed in bridging and routing paths.
 	  Instead the packet is transmitted directly using hard_start_xmit.
 	  setting it to 0 will enable packet queuing.
-	  
+
 
 config IP_MULTICAST
 	bool "IP: multicasting"

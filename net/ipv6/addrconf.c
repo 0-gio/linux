@@ -2371,7 +2371,7 @@ static void addrconf_dev_config(struct net_device *dev)
 	addr.s6_addr32[0] = htonl(0xFE800000);
 
 	if (ipv6_generate_eui64(addr.s6_addr + 8, dev) == 0)
-  		addrconf_add_linklocal(idev, &addr);
+		addrconf_add_linklocal(idev, &addr);
 }
 
 #if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE)
@@ -2468,7 +2468,7 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 	struct inet6_dev *idev = __in6_dev_get(dev);
 	int run_pending = 0;
 	int err;
-	
+
 	switch(event) {
 	case NETDEV_REGISTER:
 		if (!idev && dev->mtu >= IPV6_MIN_MTU) {
@@ -2498,7 +2498,7 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 			if (idev) {
 				idev->if_flags |= IF_READY;
 				if (!idev->cnf.disable_ipv6)
-					run_pending = 1;
+				run_pending = 1;
 			}
 		} else {
 			if (!addrconf_qdisc_ok(dev)) {
@@ -2774,6 +2774,13 @@ static void addrconf_dad_kick(struct inet6_ifaddr *ifp)
 	else
 		rand_num = net_random() % (idev->cnf.rtr_solicit_delay ? : 1);
 
+	/* Adding delay since the messages seem to get missed by peer otherwise (as seen while tesing using
+	 * TAHI scripts for IPv6 Ready logo certification)
+	 */
+	//rand_num += 1 * HZ;
+	//TCK: Changed the wait time to 5 seconds to allow interface to come up completely before DADs
+	rand_num += (5*HZ);
+
 	ifp->probes = idev->cnf.dad_transmits;
 	addrconf_mod_timer(ifp, AC_DAD, rand_num);
 }
@@ -2887,10 +2894,18 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp)
 	   start sending router solicitations.
 	 */
 
+#ifdef CONFIG_IPV6_CPE_RFC_6204
+	if ((ifp->idev->cnf.forwarding == 0 ||
+	     ifp->idev->cnf.forwarding == 2) &&
+	    ifp->idev->cnf.rtr_solicits > 0 &&
+	    (dev->flags&IFF_LOOPBACK) == 0 &&
+	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
+#else
 	if (ifp->idev->cnf.forwarding == 0 &&
 	    ifp->idev->cnf.rtr_solicits > 0 &&
 	    (dev->flags&IFF_LOOPBACK) == 0 &&
 	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
+#endif
 		/*
 		 *	If a host as already performed a random delay
 		 *	[...] as part of DAD [...] there is no need

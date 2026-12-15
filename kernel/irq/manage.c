@@ -15,6 +15,10 @@
 
 #include "internals.h"
 
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+#include <asm/mach-fusiv/vx185_int.h>
+#endif
+
 #ifdef CONFIG_SMP
 
 cpumask_t irq_default_affinity = CPU_MASK_ALL;
@@ -624,6 +628,16 @@ void free_irq(unsigned int irq, void *dev_id)
 			}
 #endif
 			kfree(action);
+
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+			if(cpu_has_vint) {
+				if(dev_id != NULL)
+        				shutdown_ipc_src(((fusiv_irq_params_t *) dev_id)->ipc_src);
+				else
+					printk(KERN_ERR "%s: ERROR unable to free ipc source...\n",
+						__FUNCTION__);
+			}
+#endif
 			return;
 		}
 		printk(KERN_ERR "Trying to free already-free IRQ %d\n", irq);
@@ -685,6 +699,11 @@ int request_irq(unsigned int irq, irq_handler_t handler,
 	 * which interrupt is which (messes up the interrupt freeing
 	 * logic etc).
 	 */
+#if 0 //defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	if(cpu_has_vint && !(irqflags & IRQF_SHARED))
+		return -EINVAL;
+#endif
+
 	if ((irqflags & IRQF_SHARED) && !dev_id)
 		return -EINVAL;
 
@@ -729,6 +748,14 @@ int request_irq(unsigned int irq, irq_handler_t handler,
 
 		local_irq_restore(flags);
 		enable_irq(irq);
+	}
+#endif
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	if(cpu_has_vint) {
+		printk("\nThe devId registered is %s ipc_src: %d \n",devname, ((fusiv_irq_params_t *) dev_id)->ipc_src);
+		//dump_stack();
+		if (!retval)
+			startup_ipc_src(((fusiv_irq_params_t *) dev_id)->ipc_src);
 	}
 #endif
 	return retval;

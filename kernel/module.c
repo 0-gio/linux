@@ -299,7 +299,7 @@ static bool find_symbol_in_section(const struct symsearch *syms,
 			printk(KERN_ERR "Symbol %s can not be used "
 			       "by a non-GPL module\n", fsa->name);
 			return false;
-                }
+        }
 		if (syms->licence == WILL_BE_GPL_ONLY && fsa->warn) {
 			printk(KERN_WARNING "Symbol %s is being used "
 			       "by a non-GPL module, which will not "
@@ -571,6 +571,7 @@ MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
+static unsigned long last_unloaded_module_jiffies;
 
 #ifdef CONFIG_MODULE_UNLOAD
 /* Init the unload section of the module. */
@@ -815,6 +816,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	mutex_lock(&module_mutex);
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
+    last_unloaded_module_jiffies = jiffies;
 	unregister_dynamic_debug_module(mod->name);
 	free_module(mod);
 
@@ -2752,8 +2754,11 @@ void print_modules(void)
 	list_for_each_entry_rcu(mod, &modules, list)
 		printk(" %s%s", mod->name, module_flags(mod, buf));
 	preempt_enable();
-	if (last_unloaded_module[0])
-		printk(" [last unloaded: %s]", last_unloaded_module);
+	if (last_unloaded_module[0]) {
+        struct timespec sincetime;
+        jiffies_to_timespec(jiffies - last_unloaded_module_jiffies, &sincetime);
+		printk(" [last unloaded: %s before %lu.%03lu s]", last_unloaded_module, sincetime.tv_sec, sincetime.tv_nsec / (1000* 1000));
+    }
 	printk("\n");
 }
 

@@ -11,6 +11,7 @@
 #define _LINUX_SERIAL_H
 
 #include <linux/types.h>
+
 #ifdef __KERNEL__
 #include <linux/serial_core.h>
 #include <asm/page.h>
@@ -83,8 +84,9 @@ struct serial_struct {
 #define PORT_UR8   17	/*--- mosty like 16550A ---*/
 #define PORT_DAVINCI   18	/*--- mosty like 16550A ---*/
 #define PORT_PUMA5   19	/*--- mosty like 16550A ---*/
-#define PORT_MAX_8250	19	/* max port ID */
-#define PORT_MAX	19
+#define PORT_RM9000 20 /* TKL: FUSIV SDK 8.2 - PMC-Sierra RM9xxx internal UART */
+#define PORT_MAX_8250	20	/* max port ID */
+#define PORT_MAX	20
 
 #define SERIAL_IO_PORT	0
 #define SERIAL_IO_HUB6	1

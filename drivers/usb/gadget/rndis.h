@@ -39,7 +39,7 @@
 
 #include "ndis.h"
 
-#define RNDIS_MAXIMUM_FRAME_SIZE	1518 
+#define RNDIS_MAXIMUM_FRAME_SIZE	1518
 #define RNDIS_MAX_TOTAL_SIZE		1514
 
 /* Remote NDIS Versions */
@@ -241,6 +241,7 @@ typedef struct rndis_resp_t
 	u32			length;
 	int			send;
 } rndis_resp_t;
+
 #ifdef CONFIG_MACH_PUMA5
 #define RNDIS_MAX_MULTICAST_SIZE        32
 #endif
@@ -258,7 +259,7 @@ typedef struct rndis_params
 	u8			perm_mac[6];
 	u8			*host_mac;
 #else
-	const u8                *host_mac;
+	const u8		*host_mac;
 #endif
 	u16			*filter;
 	struct net_device	*dev;

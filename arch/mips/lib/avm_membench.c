@@ -53,7 +53,7 @@
     #define WORTBREITE          16
 #elif defined(CONFIG_MACH_FUSIV)
     #define CPU_CLOCK           ikan_get_clock(avm_clock_id_cpu)
-    #define BUS_CLOCK           ikan_get_clock(avm_clock_id_ddr)
+    #define BUS_CLOCK           ikan_get_clock(avm_clock_id_system) * 2
     #define WORTBREITE          32
 #else
     #define CPU_CLOCK           1
@@ -908,7 +908,7 @@ static void print_write(char *buf, off_t off, int *len, int loops, int wortbreit
 static int do_complete_membench(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-	int wortbreite = WORTBREITE;
+    int wortbreite = WORTBREITE;
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 

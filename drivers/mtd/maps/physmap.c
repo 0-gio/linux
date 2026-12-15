@@ -86,6 +86,7 @@ static int physmap_flash_probe(struct platform_device *dev)
 	int err = 0;
 	int i;
 	int devices_found = 0;
+
 	physmap_data = dev->dev.platform_data;
 	if (physmap_data == NULL)
 		return -ENODEV;
@@ -171,7 +172,7 @@ static int physmap_flash_probe(struct platform_device *dev)
 		add_mtd_partitions(info->cmtd, info->parts, err);
 		return 0;
 	}
-    
+
     if (physmap_data->probes) {
         /*--- printk("[%s] line=%d, doing individual probes\n" ,__FUNCTION__, __LINE__); ---*/
         err = parse_mtd_partitions(info->cmtd, physmap_data->probes, &info->parts, 0);

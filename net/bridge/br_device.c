@@ -37,7 +37,7 @@ int br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb_pull(skb, ETH_HLEN);
 
 #if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-	if (dest[0] == 1)
+	if (dest[0] == 1 ||dest[0] == 0x33 )
 	{
 		if (br->mfdb)
 		{

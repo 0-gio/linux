@@ -455,7 +455,7 @@ static void __init alloc_init_pte(pmd_t *pmd, unsigned long addr,
 {
     /*--- printk("alloc_init_pte &pmd=0x%lx, pmd=0x%x, addr=%0xlx, end=0x%x, pfn=0x%x \n", (unsigned long)pmd, (*pmd), addr, end, pfn); ---*/
 	pte_t *pte;
-    
+
 	if (pmd_none(*pmd)) {
 		pte = alloc_bootmem_low_pages(2 * PTRS_PER_PTE * sizeof(pte_t));
 		__pmd_populate(pmd, __pa(pte) | type->prot_l1);
@@ -499,7 +499,7 @@ static void __init alloc_init_section(pgd_t *pgd, unsigned long addr,
 		 * No need to loop; pte's aren't interested in the
 		 * individual L1 entries.
 		 */
-        
+
 		alloc_init_pte(pmd, addr, end, __phys_to_pfn(phys), type);
 	}
 }
@@ -574,7 +574,7 @@ void __init create_mapping(struct map_desc *md)
 	unsigned long phys, addr, length, end;
 	const struct mem_type *type;
 	pgd_t *pgd;
-    
+
     /*--- printk("create_mapping: virt=0x%x, pfn=0x%x, length=0x%x, type=0x%x \n", md->virtual, md->pfn, md->length, md->type); ---*/
 
 	if (md->virtual != vectors_base() && md->virtual < TASK_SIZE) {

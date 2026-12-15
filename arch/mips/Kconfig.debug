@@ -59,4 +59,10 @@ config DEBUG_LL
 	  If you say Y here, enables low-level debugging.
 	  If unsure, say N.
 
+config BDI_SWITCH
+        bool "Include BDI-2000 user context switcher"
+        depends on DEBUG_KERNEL
+        help
+          Include in-kernel support for Abatron BDI2000 debugger.
+
 endmenu

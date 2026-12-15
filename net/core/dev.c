@@ -134,6 +134,10 @@
 
 #include "net-sysfs.h"
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+extern int loggerProfile(unsigned long event);
+#endif
+
 /*
  *	The list of packet types we will receive (as opposed to discard)
  *	and the routines to invoke.
@@ -653,7 +657,7 @@ struct net_device *__dev_get_by_name(struct net *net, const char *name)
 struct net_device *dev_get_by_name(struct net *net, const char *name)
 {
 	struct net_device *dev;
-	
+
 #if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
 	if (net == NULL) {
 		net = &init_net;
@@ -2050,6 +2054,11 @@ static void net_tx_action(struct softirq_action *h)
 {
 	struct softnet_data *sd = &__get_cpu_var(softnet_data);
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+  int profileResult;
+        profileResult = loggerProfile(net_tx_action);
+#endif
+
 	if (sd->completion_queue) {
 		struct sk_buff *clist;
 
@@ -2100,6 +2109,10 @@ static void net_tx_action(struct softirq_action *h)
 			}
 		}
 	}
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        if(profileResult == 0)
+                profileResult = loggerProfile(net_tx_action);
+#endif
 }
 
 static inline int deliver_skb(struct sk_buff *skb,
@@ -2501,6 +2514,11 @@ static void net_rx_action(struct softirq_action *h)
 	unsigned long start_time = jiffies;
 	int budget = netdev_budget;
 	void *have;
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+  int profileResult;
+  profileResult = loggerProfile(net_rx_action);
+#endif
+
 
 	local_irq_disable();
 
@@ -2577,6 +2595,11 @@ out:
 				dma_async_memcpy_issue_pending(chan);
 		}
 	}
+#endif
+
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        if(profileResult == 0)
+                profileResult = loggerProfile(net_rx_action);
 #endif
 
 	return;

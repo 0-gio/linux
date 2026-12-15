@@ -215,7 +215,6 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 		(void) skb_pull(skb, 1);
 	switch (pvcc->encaps) {		/* LLC encapsulation needed */
 	case e_llc:
-#if !defined(CONFIG_MACH_FUSIV)
 		if (skb_headroom(skb) < LLC_LEN) {
 			struct sk_buff *n;
 			n = skb_realloc_headroom(skb, LLC_LEN);
@@ -230,7 +229,6 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 		} else if (!atm_may_send(pvcc->atmvcc, skb->truesize))
 			goto nospace;
 		memcpy(skb_push(skb, LLC_LEN), pppllc, LLC_LEN);
-#endif /*--- #if !defined(CONFIG_MACH_FUSIV) ---*/
 		break;
 	case e_vc:
 		if (!atm_may_send(pvcc->atmvcc, skb->truesize))
@@ -429,7 +427,6 @@ static void __exit pppoatm_exit(void)
 {
 	deregister_atm_ioctl(&pppoatm_ioctl_ops);
 }
-
 
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);

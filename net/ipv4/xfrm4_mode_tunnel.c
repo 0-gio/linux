@@ -32,6 +32,12 @@ static int xfrm4_mode_tunnel_output(struct xfrm_state *x, struct sk_buff *skb)
 	struct iphdr *top_iph;
 	int flags;
 
+#if CONFIG_IPSEC_AP_SUPPORT
+	/* The ESP processing will be done at security AP. Therefore nothing
+	   to do here. */
+	if(skb->apFlowData.encap_protocol == PROCESS_ESP_ENCAP)
+		return 0; 
+#endif
 	skb_set_network_header(skb, -x->props.header_len);
 	skb->mac_header = skb->network_header +
 			  offsetof(struct iphdr, protocol);

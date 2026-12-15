@@ -31,6 +31,7 @@
 #include <net/snmp.h>
 #include <net/flow.h>
 
+#include <fusiv_align.h>
 struct sock;
 
 struct inet_skb_parm

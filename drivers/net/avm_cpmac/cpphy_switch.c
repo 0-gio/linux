@@ -473,6 +473,21 @@ static void cpphy_switch_set_device(cpphy_mdio_t       *mdio,
         if(ps != (ps & external_ps)) { /* ps is no subset of portset */
             continue;
         }
+        /* Prevent making all possible portsets for multicast forwarding, because
+         * there are not enough VLAN groups available in all cases! */
+        if(switch_config->max_vid_groups < 32) {
+            unsigned int okay = 0, ps_test = 1;
+            while(ps_test & AVM_CPMAC_MAX_PORTSET) {
+                if(ps_test == ps) {
+                    okay = 1;
+                }
+                ps_test <<= 1;
+            }
+            if(okay == 0) {
+                continue;
+            }
+        }
+
         /* If the default vid is set, it is set for this port set */
         if(   (ps == external_ps)
            && (switch_config->device[device_no].vid != 0)) {
@@ -599,7 +614,7 @@ static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_c
     memcpy(&switch_config->user_given_config, config, sizeof(struct avm_cpmac_config_struct));
 
     DEB_INFO("[%s] Configure cpmac to mode %u with %u devices:\n", __FUNCTION__,
-             config->cpmac_mode, switch_config->devices);
+             config->cpmac_mode, mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices);
 
     /* Convert old config to new configuration */
     device_config->number_of_devices = mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices;
@@ -950,6 +965,13 @@ void avm_cpmac_mirror_port(unsigned char enable_ingress,
 }
 EXPORT_SYMBOL(avm_cpmac_mirror_port);
 
+unsigned int avm_cpmac_get_wan_port_vlan(void) {
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
+    return mdio->switch_config.map_portset_out[ 
+	       1 << (0 /*Port 1*/ + mdio->switch_config.external_port_offset)];
+}
+
+EXPORT_SYMBOL(avm_cpmac_get_wan_port_vlan);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1406,7 +1428,9 @@ unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f,
         local_bh_disable();
     }
     if((port >= AVM_CPMAC_MAX_PORTS) || (cpmac_global.ffw_rx_ptr[port] != NULL)) {
-        local_bh_enable();
+        if(irqs_are_enabled) {
+            local_bh_enable();
+        }
         DEB_WARN("[%s] Illegal port (%u) or fast forward already set!\n", __FUNCTION__, port);
         return 1;
     }

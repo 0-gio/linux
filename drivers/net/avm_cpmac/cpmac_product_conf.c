@@ -1,7 +1,7 @@
 #include "cpphy_types.h"
 
 cpmac_product_struct cpmac_products = {
-    33,
+    36,
     {
         { /* Fritz_Box_3270 */
             "137 ",
@@ -9,7 +9,7 @@ cpmac_product_struct cpmac_products = {
             {
                 {
                     CPMAC_PHY_TYPE_TANTOS,
-                    CPMAC_PHY_MODE_VINAX7,
+                    CPMAC_PHY_MODE_7170,
                     0x6f,
                     26,
                     0x0
@@ -29,7 +29,7 @@ cpmac_product_struct cpmac_products = {
             {
                 {
                     CPMAC_PHY_TYPE_TANTOS,
-                    CPMAC_PHY_MODE_VINAX7,
+                    CPMAC_PHY_MODE_7170,
                     0x6f,
                     26,
                     0x0
@@ -49,7 +49,7 @@ cpmac_product_struct cpmac_products = {
             {
                 {
                     CPMAC_PHY_TYPE_TANTOS,
-                    CPMAC_PHY_MODE_VINAX7,
+                    CPMAC_PHY_MODE_7170,
                     0x6f,
                     26,
                     0x0
@@ -491,7 +491,7 @@ cpmac_product_struct cpmac_products = {
                     CPMAC_PHY_TYPE_AR8327,
                     CPMAC_PHY_MODE_AR8216,
                     0x1f,
-                    25,
+                    10,
                     0x0
                 },
                 {
@@ -523,7 +523,7 @@ cpmac_product_struct cpmac_products = {
                 }
             }
         },
-        { /* Fritz_Box_7360_SMP */
+        { /* Fritz_Box_HW196 */
             "196 ",
             0,
             {
@@ -603,6 +603,26 @@ cpmac_product_struct cpmac_products = {
                 }
             }
         },
+        { /* Fritz_Box_HW202 */
+            "202 ",
+            0,
+            {
+                {
+                    CPMAC_PHY_TYPE_NONE,
+                    CPMAC_PHY_MODE_DEFAULT,
+                    0x1,
+                    0xffff,
+                    0x0
+                },
+                {
+                    CPMAC_PHY_TYPE_NONE,
+                    CPMAC_PHY_MODE_DEFAULT,
+                    0x1,
+                    0xffff,
+                    0x0
+                }
+            }
+        },
         { /* Fritz_Box_HW203 */
             "203 ",
             0,
@@ -613,6 +633,46 @@ cpmac_product_struct cpmac_products = {
                     0x1,
                     0xffff,
                     0x0
+                },
+                {
+                    CPMAC_PHY_TYPE_NONE,
+                    CPMAC_PHY_MODE_DEFAULT,
+                    0x1,
+                    0xffff,
+                    0x0
+                }
+            }
+        },
+        { /* Fritz_Box_HW204a */
+            "204a ",
+            2,
+            {
+                {
+                    CPMAC_PHY_TYPE_AR8316,
+                    CPMAC_PHY_MODE_MAGPIE,
+                    0x3f,
+                    28,
+                    0x20
+                },
+                {
+                    CPMAC_PHY_TYPE_NONE,
+                    CPMAC_PHY_MODE_DEFAULT,
+                    0x1,
+                    0xffff,
+                    0x0
+                }
+            }
+        },
+        { /* Fritz_Box_HW204x */
+            "204x ",
+            2,
+            {
+                {
+                    CPMAC_PHY_TYPE_AR8316,
+                    CPMAC_PHY_MODE_MAGPIE,
+                    0x3f,
+                    28,
+                    0x20
                 },
                 {
                     CPMAC_PHY_TYPE_NONE,

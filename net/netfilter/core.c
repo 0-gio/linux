@@ -180,6 +180,14 @@ next_hook:
 		ret = 1;
 		goto unlock;
 	} else if (verdict == NF_DROP) {
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+            if((skb->apFlowData.flags1 & (1 << AP_FLAG1_IS_IPSEC_DECRYPTED_BIT ))) {
+                verdict = NF_ACCEPT;
+		ret = 1;
+		goto unlock;
+            }
+#endif
+
 #if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
 		if ( ppa_hook_session_del_fn != NULL )
 		{

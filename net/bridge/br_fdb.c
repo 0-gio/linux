@@ -48,8 +48,8 @@
 #endif
 
 #if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-void (*ap2apBridgeFlowDelete_ptr)(void *) = NULL;
-int (*Isap2apBridgeTraffic_ptr)(void *) = NULL;
+(*ap2apBridgeFlowDelete_ptr)(void *) = NULL;
+(*Isap2apBridgeTraffic_ptr)(void *) = NULL;
 short (*apAddBridgePortNewHWaddr_ptr)( struct net_bridge_port* p) = NULL;
 #endif
 
@@ -491,6 +491,7 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 
 	if (!fdb_create(head, source, addr, 1))
 		return -ENOMEM;
+
 	return 0;
 }
 

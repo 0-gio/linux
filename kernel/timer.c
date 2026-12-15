@@ -45,6 +45,10 @@
 #include <asm/timex.h>
 #include <asm/io.h>
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+extern int loggerProfile(unsigned long event);
+#endif
+
 u64 jiffies_64 __cacheline_aligned_in_smp = INITIAL_JIFFIES;
 
 EXPORT_SYMBOL(jiffies_64);
@@ -1108,10 +1112,21 @@ static void run_timer_softirq(struct softirq_action *h)
 {
 	struct tvec_base *base = __get_cpu_var(tvec_bases);
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+  int profileResult;
+  profileResult = loggerProfile(run_timer_softirq);
+#endif
+
 	hrtimer_run_pending();
 
 	if (time_after_eq(jiffies, base->timer_jiffies))
 		__run_timers(base);
+
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+  if(profileResult == 0)
+    profileResult = loggerProfile(run_timer_softirq);
+#endif
+
 }
 
 /*

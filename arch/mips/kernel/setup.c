@@ -604,7 +604,14 @@ static void __init resource_init(void)
 
 void __init setup_arch(char **cmdline_p)
 {
+    unsigned int cp0_status;
+
 	cpu_probe();
+	if(current_cpu_data.ases & MIPS_ASE_DSP){
+	    cp0_status = read_c0_status();
+	    cp0_status |= ST0_MX;
+	    write_c0_status(cp0_status);
+	}
 	prom_init();
 
 #ifdef CONFIG_EARLY_PRINTK

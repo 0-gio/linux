@@ -314,12 +314,53 @@ static inline int ipv6_addr_is_ll_all_nodes(const struct in6_addr *addr)
 		(addr->s6_addr32[3] ^ htonl(0x00000001))) == 0);
 }
 
+static inline int ipv6_addr_is_solicit_multi(const struct in6_addr *addr)
+{
+	return (((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+		addr->s6_addr32[1] | 
+                (addr->s6_addr32[2] ^ htonl(0x00000001)) |
+		((addr->s6_addr32[3] & 0xff000000) ^ htonl(0xff000000))) == 0);
+}
+
 static inline int ipv6_addr_is_ll_all_routers(const struct in6_addr *addr)
 {
 	return (((addr->s6_addr32[0] ^ htonl(0xff020000)) |
 		addr->s6_addr32[1] | addr->s6_addr32[2] |
 		(addr->s6_addr32[3] ^ htonl(0x00000002))) == 0);
 }
+
+static inline int ipv6_addr_is_ll_all_mldv2routers(const struct in6_addr *addr)
+{
+	return (((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+		addr->s6_addr32[1] | addr->s6_addr32[2] |
+		(addr->s6_addr32[3] ^ htonl(0x00000016))) == 0);
+}
+
+static inline int ipv6_addr_is_ll_mdns_nodes(const struct in6_addr *addr)
+{
+        return(((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+                addr->s6_addr32[1] |
+                addr->s6_addr32[2] |
+                (addr->s6_addr32[3] ^ htonl(0x000000fb))) == 0);
+}
+
+
+static inline int ipv6_addr_is_ll_ssdp_nodes(const struct in6_addr *addr)
+{
+        return (((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+                addr->s6_addr32[1] |
+                addr->s6_addr32[2] |
+                (addr->s6_addr32[3] ^ htonl(0x0000000c))) == 0);
+}
+
+static inline int ipv6_addr_is_resev(const struct in6_addr *addr)
+{
+	return ((((addr->s6_addr32[0]& 0xfff0ffff ) ^ htonl(0xff000000)) |
+		addr->s6_addr32[1] | addr->s6_addr32[2] |
+		((addr->s6_addr32[3]& 0xfffeff00) ^ htonl(0x00000000))) == 0);
+}
+
+
 
 extern int __ipv6_isatap_ifid(u8 *eui, __be32 addr);
 

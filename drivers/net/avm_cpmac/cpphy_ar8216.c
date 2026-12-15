@@ -812,7 +812,7 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
 
     /*--- ar8216_mdio_write32(mdio, 0x78, (1 << 8)); ---*/
     
-    /* Enable address table entry aging (18 * 17 seconds) */
+    /* Enable address table entry aging (CPMAC_AR_AGE_TIME * 17 seconds) */
     ar8216_mdio_write32(mdio, AR8216_GLOBAL_AR_CONTROL, AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME(CPMAC_AR_AGE_TIME));
 
     /* Enable CPU port */
@@ -1057,6 +1057,12 @@ void ar_ar8316_init(cpphy_mdio_t *mdio) {
     tmp = ar8216_mdio_read32(mdio, AR8316_QM_CONTROL);
     tmp &= ~(AR8316_QM_CONTROL_IGMP_COPY_EN);
     ar8216_mdio_write32(mdio, AR8316_QM_CONTROL, tmp);
+
+    /* Enable address table entry aging (CPMAC_AR_AGE_TIME * 17 seconds) */
+    tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_CONTROL);
+    tmp &= ~(AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME_MASK);
+    tmp |= AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME(CPMAC_AR_AGE_TIME);
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_AR_CONTROL, tmp);
 
     if(mdio->f->ar_work_item) {
         cpphy_mgmt_work_add(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, mdio->f->ar_work_item, CPMAC_ARL_UPDATE_INTERVAL);

@@ -17,7 +17,6 @@
 #include <asm/compiler.h>
 #include <asm/war.h>
 
-
 static inline void __delay(unsigned int loops)
 {
 	__asm__ __volatile__ (

@@ -38,6 +38,10 @@
 /* CPMAC_TXPAUSE */
 #include "cpmac_reg.h"
 
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#include <netpro/hostconfig.h>
+#endif
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline void destroy_mc_list(struct dev_mc_list *mc_list) {
@@ -478,6 +482,16 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
              cfg.tx_arg = dev;
              if (avm_pa_dev_pid_register_with_ingress(AVM_PA_DEVINFO(dev), &cfg, AVM_PA_DEVINFO(real_dev)->pid_handle) < 0)
                 printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+			 else {
+				struct avm_pa_pid_hwinfo hwinfo;
+				memset(&hwinfo, 0, sizeof(hwinfo));
+				hwinfo.apId = MAC1_ID;
+				if (avm_pa_pid_set_hwinfo(dev->avm_pa.devinfo.pid_handle, &hwinfo) < 0)
+				   printk(KERN_ERR "%s: failed to set HW Info for PID %d", 
+						 cfg.name, dev->avm_pa.devinfo.pid_handle);
+			 }
+#endif
         }
         {
              struct avm_pa_vpid_cfg cfg;

@@ -66,6 +66,7 @@ struct nf_ct_frag6_queue
 	struct in6_addr		saddr;
 	struct in6_addr		daddr;
 
+	int			iif; 	/* used for sending ICMP time exceeded errors (nf_ct_frag6_expire) */
 	unsigned int		csum;
 	__u16			nhoffset;
 };
@@ -148,9 +149,11 @@ static void nf_ct_frag6_evictor(void)
 	local_bh_enable();
 }
 
+extern struct net init_net;
 static void nf_ct_frag6_expire(unsigned long data)
 {
 	struct nf_ct_frag6_queue *fq;
+	struct net_device *dev = NULL;
 
 	fq = container_of((struct inet_frag_queue *)data,
 			struct nf_ct_frag6_queue, q);
@@ -161,8 +164,43 @@ static void nf_ct_frag6_expire(unsigned long data)
 		goto out;
 
 	fq_kill(fq);
+#if 1 
+	/* This code is lifted from net/ipv6/reassembly.c. In case of timeouts while waiting for 
+	 * fragments, a router is expected to send ICMPv6 timeout exceeded message. This was being 
+	 * done in the core ipv6 fragment handling code (see function ip6_frag_expire in the above 
+	 * file) but not in the corresponding code in netfilter. The fq->iif field has been added 
+	 * to the nf_ct_frag6_queue structure so that the device on which the error is to be sent
+	 * can be derived from it (skb->dev is reset to NULL when fragments are queued up (nf_ct_frag6_queue)
+	 * so it needs to be saved elsewhere). The only caveat is that the struct net pointer used in 
+	 * dev_get_by_index below uses a global struct pointer instead of deriving it more generically as 
+	 * is done in ip6_frag_expire since that would require some more involved changes. But this should 
+	 * work as long as we are working only with a single instance of the network stack. 
+	 */
+	dev = dev_get_by_index(&init_net, fq->iif);
+	if (!dev)
+		goto out;
+
+	rcu_read_lock();
+	IP6_INC_STATS_BH(&init_net, __in6_dev_get(dev), IPSTATS_MIB_REASMTIMEOUT);
+	IP6_INC_STATS_BH(&init_net, __in6_dev_get(dev), IPSTATS_MIB_REASMFAILS);
+	rcu_read_unlock();
+
+	/* Don't send error if the first segment did not arrive. */
+	if (!(fq->q.last_in & INET_FRAG_FIRST_IN) || !fq->q.fragments)
+		goto out;
+
+	/*
+	   But use as source device on which LAST ARRIVED
+	   segment was received. And do not use fq->dev
+	   pointer directly, device might already disappeared.
+	 */
+	fq->q.fragments->dev = dev;
+	icmpv6_send(fq->q.fragments, ICMPV6_TIME_EXCEED, ICMPV6_EXC_FRAGTIME, 0, dev);
+#endif
 
 out:
+	if (dev)
+		dev_put(dev);
 	spin_unlock(&fq->q.lock);
 	fq_put(fq);
 }
@@ -349,6 +387,12 @@ static int nf_ct_frag6_queue(struct nf_ct_frag6_queue *fq, struct sk_buff *skb,
 		prev->next = skb;
 	else
 		fq->q.fragments = skb;
+
+	/* Init fq->iif for use in sending ICMP time exceeded error later if fragments 
+	 * don't arrive (see nf_ct_frag6_expire)
+	 */
+	if (skb->dev)
+		fq->iif = skb->dev->ifindex;
 
 	skb->dev = NULL;
 	fq->q.stamp = skb->tstamp;

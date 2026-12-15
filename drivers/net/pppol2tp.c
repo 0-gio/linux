@@ -1019,6 +1019,9 @@ static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	unsigned int len;
 	int old_headroom;
 	int new_headroom;
+#ifdef CONFIG_L2TP_AP_SUPPORT
+	unsigned char innerIPTosVal ;
+#endif
 
 	if (sock_flag(sk, SOCK_DEAD) || !(sk->sk_state & PPPOX_CONNECTED))
 		goto abort;
@@ -1035,6 +1038,21 @@ static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	if (tunnel == NULL)
 		goto abort_put_sess;
 
+#ifdef CONFIG_L2TP_AP_SUPPORT
+	innerIPTosVal = qosGetTosValue(skb);
+#ifdef L2TP_AP_DEBUG
+	{
+		unsigned char *p = skb->data;
+		int i;
+		for(i = 0 ; i< 40 ; i++,p++)
+		{
+			printk("%X ",*p);
+			if(!((i+1) % 16)) printk("\n");
+		}
+	}
+#endif   
+	
+#endif
 	/* What header length is configured for this session? */
 	hdr_len = pppol2tp_l2tp_header_len(session);
 

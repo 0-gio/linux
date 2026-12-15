@@ -27,6 +27,9 @@ struct _avm_hw_config {
         } manufactor_lantiq_gpio_config;
         struct _manufactor_ikanos_gpio_config {
             unsigned int dir;
+#if defined(CONFIG_FUSIV_VX185)
+            unsigned int mode;
+#endif
             volatile unsigned int *func_reg;
             unsigned int func_set;
             unsigned int func_mask;

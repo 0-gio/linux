@@ -137,7 +137,7 @@ static struct proto vcc_proto = {
 	.owner	  = THIS_MODULE,
 	.obj_size = sizeof(struct atm_vcc),
 };
- 
+
 #ifdef CONFIG_IFX_OAM
 int (*ifx_push_oam_pfn)(struct atm_vcc *atmvcc, void *cell) = NULL;
 EXPORT_SYMBOL(ifx_push_oam_pfn);
@@ -213,7 +213,7 @@ static void vcc_destroy_socket(struct sock *sk)
 		module_put(vcc->dev->ops->owner);
 		atm_dev_put(vcc->dev);
 	}
-    printk(KERN_DEBUG "vcc_release(%d,%d) done.", vcc->vpi, vcc->vci);
+    /*--- printk(KERN_DEBUG "vcc_release(%d,%d) done.", vcc->vpi, vcc->vci); ---*/
 
 	vcc_remove_socket(sk);
 }

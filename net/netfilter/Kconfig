@@ -104,6 +104,9 @@ config NF_CT_PROTO_DCCP
 
 	  If unsure, say 'N'.
 
+config NF_CT_PROTO_ESP
+	tristate 'IPSEC pass-through support'
+
 config NF_CT_PROTO_GRE
 	tristate
 

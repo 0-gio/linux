@@ -88,6 +88,12 @@
 #include <linux/if_pppox.h>
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
+#include <../../../fusiv_src/kernel/ap_code/inc/netpro/vx185/commonconfig.h>
+#include <../../../fusiv_src/kernel/ap_code/inc/netpro/apprehdr.h>
+#include <../../../fusiv_src/kernel/ap_code/inc/netpro/buftrans.h>
+#if CONFIG_IPSEC_AP_SUPPORT
+#include <../../../fusiv_src/kernel/ap_code/seclib/cendef.h>
+#endif
 #endif
 
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
@@ -258,6 +264,11 @@ static inline int ip_skb_dst_mtu(struct sk_buff *skb)
 
 static int ip_finish_output(struct sk_buff *skb)
 {
+	struct net_device       *dev = skb->rtable->u.dst.dev;
+#if CONFIG_IPSEC_AP_SUPPORT
+	unsigned int	ivlen=0,padlen=0,encap_len=0;
+#endif
+
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_XFRM)
 	/* Policy lookup after SNAT yielded a new policy */
 	if (skb->dst->xfrm != NULL) {
@@ -265,8 +276,24 @@ static int ip_finish_output(struct sk_buff *skb)
 		return dst_output(skb);
 	}
 #endif
-	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb))
+#if CONFIG_IPSEC_AP_SUPPORT
+        if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+        {
+                ivlen = ((skb->apFlowData.encAlg == CEN_DES) || (skb->apFlowData.encAlg == CEN_TDES))?8:16;
+                padlen = (skb->len+2)%ivlen;
+                if (padlen) padlen = ivlen - padlen;
+                encap_len = ESP_TUNNEL_HEADER_SIZE+ivlen+padlen;
+        }
+	//printk ("\n %s, %d: skb->len = %d, encap_len = %d, mtu=%d\n", __FUNCTION__, __LINE__, skb->len,encap_len, ip_skb_dst_mtu(skb));
+#endif
+#if CONFIG_IPSEC_AP_SUPPORT
+	if ((skb->len + encap_len) > ip_skb_dst_mtu(skb) && !skb_is_gso(skb) && !(dev->features & NETIF_F_DF_RFC2473))
+#else
+	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb) && !(dev->features & NETIF_F_DF_RFC2473))
+#endif
+	{
 		return ip_fragment(skb, ip_finish_output2);
+	}
 	else
 		return ip_finish_output2(skb);
 }
@@ -506,6 +533,9 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 	__be16 not_last_frag;
 	struct rtable *rt = skb->rtable;
 	int err = 0;
+#if CONFIG_IPSEC_AP_SUPPORT
+	unsigned int ivlen=0,padlen=0,encap_len=0;
+#endif
 
 	dev = rt->u.dst.dev;
 
@@ -529,6 +559,18 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 
 	hlen = iph->ihl * 4;
 	mtu = dst_mtu(&rt->u.dst) - hlen;	/* Size of data space */
+
+#if CONFIG_IPSEC_AP_SUPPORT
+        if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+        {
+                ivlen = ((skb->apFlowData.encAlg == CEN_DES) || (skb->apFlowData.encAlg == CEN_TDES))?8:16;
+                padlen = (skb->len+2)%ivlen;
+                if (padlen) padlen = ivlen - padlen;
+                encap_len = ESP_TUNNEL_HEADER_SIZE+ivlen+padlen;
+        }
+	mtu -= encap_len;
+#endif
+
 	IPCB(skb)->flags |= IPSKB_FRAG_COMPLETE;
 
 	/* When frag_list is given, use it. First, check its validity:
@@ -675,6 +717,26 @@ slow_path:
 		/*
 		 *	Set up data on packet
 		 */
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#if defined (CONFIG_FUSIV_VX185)
+		// Bug 25821@dekumar: At this point skb2->head and skb2->data points to data part of 
+		// the cluster (which is assigned in alloc_skb). We have ap_prehdr and unused length prior to 
+		// data part of cluster. we need to copy the preheader from skb to skb2, hence we need to
+		// move back skb2->head to cluster base address by size of preheader and unused length
+
+		// As of now we are allocationg buffer of size 2304 bytes by creating a new slab
+		// Its being observed that the addresses are 32 byte aligned. 
+
+		// In order to move to base of the cluster we are subtracting ap_prehdr size+unused
+		//length from skb2->head.
+
+       
+        // Size of apPreHdr is 68 bytes + unused length is 56 bytes = 124bytes (0x7C). 
+        //Total copied is size of ap pre header 
+        skb2->head -= (PREHDR_SIZE + AP_PRE_LEAD_UNUSED_LEN);
+		memcpy(skb2->head, skb->head, PREHDR_SIZE);
+#endif
+#endif
 
 		ip_copy_metadata(skb2, skb);
 		skb_reserve(skb2, ll_rs);
@@ -1517,6 +1579,10 @@ void fragmentPacket(struct sk_buff      *skb,
         macHdrLen = fragInfo->l2HeaderLen;
     }
 
+    if(iph->version!=4)
+    {
+    	goto fail;
+    }	
     mtu  = fragInfo->mtuSize - hlen;
 
     left = skb->len - hlen;         /* Space per frame */
@@ -1630,8 +1696,18 @@ void fragmentPacket(struct sk_buff      *skb,
         }
 
         if (pppoeHdr)
+	{
             pppoeHdr->length = len + hlen - sizeof(struct ethhdr)
                                           - sizeof(struct pppoe_hdr);
+
+            if(fragInfo->pktType & (1 << PKT_TYPE_VLAN))
+	    {
+	        pppoeHdr->length -=  sizeof(struct vlan_hdr);
+		
+		
+	    }
+	}
+
 
         /*
          *      Fill in the new header fields.

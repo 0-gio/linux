@@ -1433,7 +1433,7 @@ void usb_disconnect(struct usb_device **pdev)
 		unsigned nextmA = 0;
 		unsigned avm_powerdevice;
 
-#if defined (CONFIG_FUSIV_VX180) || defined (CONFIG_MACH_AR934x)
+#if defined (CONFIG_FUSIV_VX180) || (CONFIG_FUSIV_VX185) || defined (CONFIG_MACH_AR934x)
 		avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
 		printk (KERN_INFO "Port#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 #else

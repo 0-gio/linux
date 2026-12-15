@@ -10,164 +10,88 @@
  */
 
 /***
- * AD6843 Control Processor Timer Routines
+ * VX180/VX185 periodic timer interrupt setup using MIPS count/compare timer
  ***/
 
 #include <linux/sched.h>
 #include <linux/interrupt.h>
-#include <linux/kernel_stat.h>
-#include <asm/io.h>
-#include <asm/hardirq.h>
-#include <ikan6850.h>
-#include <timer.h>
-#include <exports.h>
-#include <linux/clockchips.h>
-#ifdef CONFIG_HIGH_RES_TIMERS
-#include <asm/mach_avm.h>
-#include <asm/time.h>
-#endif/*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 
-extern void mips_timer_configure(void); /*--- MIPS-Timer auf Ikanos routen ---*/
+#ifndef CONFIG_FUSIV_VX185
+#include <ikan6850.h>
+#endif
+
+#ifdef CONFIG_FUSIV_VX185
+#include <vx185_int.h>
+#include <vx185_clocks.h>
+extern struct clock_values fusiv_718x_clks;
+extern void startup_ipc_src(unsigned int irq_nr);
+#endif
+
 extern int cpu_wait_end(void);
 
-void fusiv_timer_interrupt(struct pt_regs *regs);
-irqreturn_t pit_irq_handler(int irq, void *regs);
+extern unsigned int mips_hpt_frequency;
+extern int cp0_compare_irq;
+#if defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+extern void mipscpu_int_hw5_dispatch(void);
+#endif
 
-static void fusiv_set_mode(enum clock_event_mode mode,
-                          struct clock_event_device *evt);
+/* 
+ * Platform hook which returns the interrupt number of the count/compare
+ * timer. This is called by the platform-independent implementation 
+ * of the count/compare timer.
+ */
+unsigned int __cpuinit get_c0_compare_int(void) {
 
-static struct clock_event_device fusiv_clockevent_device = {
-	.name           = "fusiv-pit",
-	.features       = CLOCK_EVT_FEAT_PERIODIC,
-	.rating         = 200,
-	.set_mode       = fusiv_set_mode,
-};
-
-struct irqaction fusiv_pit_action = {
-        .handler        = pit_irq_handler,
-        .flags          = IRQF_DISABLED,
-        .name           = "fusiv_pit",
-        .dev_id         = NULL,
-};
-
-
-
-static volatile struct timer_regs *tregs = 
-			(volatile struct timer_regs *)KSEG1ADDR(0x19070000);
-
-static void fusiv_set_mode(enum clock_event_mode mode,
-                          struct clock_event_device *evt)
-{
-	switch (mode) {
-	case CLOCK_EVT_MODE_PERIODIC:
-	{
-		break;
-	}
-	default:
-		break;
-	}	
+	/* Install vector interrupt handler for timer */
+#if defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	if (cpu_has_vint) {
+		set_vi_handler (FUSIV_MIPS_INT_PIT, mipscpu_int_hw5_dispatch);
+		printk("Installed VI handler for MIPS Timer...\n");
+		return FUSIV_MIPS_INT_PIT;
+	} else
+#endif
+		return MIPS_TIMER_INT;
 }
 
-void fusiv_timer_interrupt(struct pt_regs *regs)
+/* 
+ * We use the platform-independent 'clockevent' device implementation of MIPS 
+ * CP0 Count/Compare timer for our periodic timer interrupt. The platform strap 
+ * code needs to provide the following information to the generic layer :-
+ * 1.) Frequency of the CP0 count/compare timer
+ * 2.) MIPS interrupt line (0..5) which is used by the timer interrupt. This is
+ *     used by the platform-independent code to verify the timer and its interrupt, 
+ *     since interrupt processing by software is not enabled yet at this stage.
+ * For the generic R4K CP0-timer clockevent device implementation, see:
+ * linux/arch/mips/kernel/cevt-r4k.c & linux/kernel/time/tick-common.c
+ */
+void __init plat_time_init(void)
 {
-    cpu_wait_end();
-#ifdef CONFIG_HIGH_RES_TIMERS
-    do_IRQ(MIPS_TIMER_INT);
-#else /*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
-	/* find out who has interrupted us */
-	if(tregs->status & 0x1)  {
-		/* acknowledge the interrupt(s) */
-		tregs->status = 1;
-		do_IRQ(GPT1_INT);
-	}
-#endif/*--- #else  ---*//*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
-}
-
-#ifdef CONFIG_HIGH_RES_TIMERS
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int get_c0_compare_int(void) {
-    return MIPS_TIMER_INT; 
-}
-#endif/*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
-
-irqreturn_t pit_irq_handler(int irq, void *regs)
-{
-	struct clock_event_device *cd = &fusiv_clockevent_device;
-
-	cd->event_handler(cd);
-
-	return IRQ_HANDLED;
-}
-
-/* In linux, the clock is set to a tick rate of 1/HZ. */
-void plat_time_init(void)
-{
-#ifndef CONFIG_HIGH_RES_TIMERS
-	unsigned long period;
-	unsigned long width;
-	struct irqaction *irq = &fusiv_pit_action;
-#endif/*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
-	unsigned long flags;
-	struct clock_event_device *cd = &fusiv_clockevent_device;
-
-	unsigned int cpu = smp_processor_id();
-	
-	cd->cpumask             = cpumask_of_cpu(cpu);
-
-	/* Lock Local Interrupts */
-	local_irq_save(flags);
-#ifndef CONFIG_HIGH_RES_TIMERS
-	tregs->status = 0x0200;
-
-        /* I want to make sure that for timer interrupt, SA_INTERRUPT bit is always there
-	   other my PIC will trouble me as I am handling timer interrupt seperately from
-	   other priority level interrupts. Good Luck Timer.
-	   Well, I know this FLAG is already asserted in kernel/time.c but still I want to
-	   make 100% sure it is there because this is the point where I am programming my
-	   IRQ so let it be MUST. 
+	/* The counter increments every two clock cycles,
+	 * hence the frequency is half of core clock
 	 */
-	irq->flags = IRQF_DISABLED;
-	period = 166*1000*1000 / HZ;
-	width = period / 2;
+#ifdef CONFIG_FUSIV_VX185
+	mips_hpt_frequency = fusiv_718x_clks.cpu_clk_val / 2;   
+#else
+	mips_hpt_frequency = MIPS_CORE_CLK_FREQ/2;
+#endif
 
-	/* This configures the timer as follows:
-	 * PWM_OUT Mode
-	 * Positive Active Pulse
-	 * Count to end of Period
-	 * Interrupt Request Enable
+	/* MIPS interrupt line 5 for periodic timer. Need to set this explicitly
+	 * for the generic code, since timer interrupt line number is not 
+	 * hardwired into CP0_INTCTL[31..29] on VX180.
 	 */
-	
-	tregs->config = 0x001d;
+#if defined (CONFIG_CPU_MIPSR2_IRQ_VI) 
+	if (cpu_has_vint)
+		cp0_compare_irq = FUSIV_MIPS_INT_PIT;
+	else
+#endif
+		cp0_compare_irq = CP0_LEGACY_COMPARE_IRQ;
 
-	/* Write top half of period register */
-	tregs->period_hi = period >> 16;
-
-	/* Write bottom half of period register */
-	tregs->period_lo = (period & 0xffff);
-
-	/* Write top half of width register */
-	tregs->width_hi = width >> 16;
-    
-	/* Write bottom half of width register */
-	tregs->width_lo = (width & 0xffff);
-
-	/* Set TIMEN0 and clear any lingering interrupts */
-	tregs->status = 0x0101;
-	
-	/* This seems to be mandatory for 'jiffies' updation even if we dont 
-         * call do_IRQ in timer interrupt handler
-         */
-	setup_irq(GPT1_INT, irq);
-	
-	cd->mult = 1;
-#else /*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
-    mips_timer_configure(); /*--- MIPS-Timer auf Ikanos routen ---*/
-	mips_hpt_frequency = avm_get_clock(avm_clock_id_cpu) / 2;
-    printk(KERN_INFO"MIPS_Ikanos-HIRES-Support %d MHz\n", mips_hpt_frequency);
-#endif /*--- #else  ---*//*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
-	/* Restore Interrupts */
-	local_irq_restore(flags);
-
-
+	/* Enable the VX180/VX185 IPC mapping of the timer to the MIPS interrupt
+	 * line to allow verification of the timer interrupt
+	 */
+#ifdef CONFIG_FUSIV_VX185
+	startup_ipc_src(MIPS_TIMER_INT);
+#else
+	enable_irq(MIPS_TIMER_INT);
+#endif
 }

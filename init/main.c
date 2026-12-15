@@ -774,7 +774,7 @@ asmlinkage void __init start_kernel(void)
 				"enabled *very* early, fixing it\n");
 		local_irq_disable();
 	}
-    
+
     #ifdef CONFIG_DEBUG_LL
     /*
     unsigned int virt_addr;
@@ -785,8 +785,8 @@ asmlinkage void __init start_kernel(void)
     */
 
     #endif
-    
-    sort_main_extable();
+
+	sort_main_extable();
 	trap_init();
 	rcu_init();
 	init_IRQ();
@@ -1024,10 +1024,10 @@ static int noinline init_post(void)
 
     printk("trying /etc/init\n");
 	run_init_process("/etc/init");
-    
+
     printk("trying /bin/init\n");
 	run_init_process("/bin/init");
-    
+
     printk("trying /bin/sh\n");
 	run_init_process("/bin/sh");
 

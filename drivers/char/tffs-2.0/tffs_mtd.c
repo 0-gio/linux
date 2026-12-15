@@ -137,6 +137,10 @@ unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
         unsigned int segment[2] = { 0, 0 };
         union _tffs_segment_entry u;
         ret = MTD_READ(TFFS_mtd, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
+        if(ret) {
+            DBG((KERN_ERR "MTD read failed on [%s:%d] could not read a complete _tffs_segment_entry\n", __func__, __LINE__ - 2));
+        }
+
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[0] = TFFS_GET_SEGMENT_VALUE(&u);
             DBG((KERN_INFO "double_buffer(0): segment value %u\n", segment[0]));
@@ -153,6 +157,10 @@ unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
         current_mtd = TFFS_mtd_number2;
 
         ret = MTD_READ(TFFS_mtd, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
+        if(ret) {
+            DBG((KERN_ERR "MTD read failed on [%s:%d] could not read a complete _tffs_segment_entry\n", __func__, __LINE__ - 2));
+        }
+
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[1] = TFFS_GET_SEGMENT_VALUE(&u);
             DBG((KERN_INFO "double_buffer(1): segment value %u\n", segment[1]));

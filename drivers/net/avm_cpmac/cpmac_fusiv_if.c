@@ -36,6 +36,8 @@
 #include <asm/mach_avm.h>
 #include "cpphy_mgmt.h"
 
+#include <netpro/hostconfig.h>
+
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
 static struct mcfw_netdriver *fusiv_mcfw_netdrv = NULL;
 extern int cpmac_mcfw_sourceid;
@@ -104,13 +106,25 @@ void cpmac_set_vx180_dev(struct net_device *dev) {
 #   ifdef CONFIG_AVM_PA
     {
         struct avm_pa_pid_cfg cfg;
+
         snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
         cfg.framing = avm_pa_framing_dev;
         cfg.default_mtu = 1500;
         cfg.tx_func = cpmac_pa_dev_transmit;
         cfg.tx_arg = dev;
-        if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
+        if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0) {
             printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+		} else {
+		   struct avm_pa_pid_hwinfo hwinfo;
+		   memset(&hwinfo, 0, sizeof(hwinfo));
+		   if (strcmp(dev->name, "eth0") == 0)
+		      hwinfo.apId = MAC2_ID; /* 7340 */
+		   else
+		      hwinfo.apId = MAC1_ID;
+		   if (avm_pa_pid_set_hwinfo(dev->avm_pa.devinfo.pid_handle, &hwinfo) < 0)
+			  printk(KERN_ERR "%s: failed to set HW Info for PID %d", 
+					 cfg.name, dev->avm_pa.devinfo.pid_handle);
+		}
     }
 	if (strncmp(dev->name, "cpmac", 5) != 0) {  /* z.B. 7340 */
         struct avm_pa_vpid_cfg cfg;

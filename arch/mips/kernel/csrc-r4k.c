@@ -24,7 +24,6 @@ static cycle_t c0_hpt_read(void)
 #define CLOCKSOURCE_VR9_333MHZ      CLOCKSOURCE_AR9_333MHZ
 #define CLOCKSOURCE_VR9_393MHZ      CLOCKSOURCE_AR9_393MHZ
 #define CLOCKSOURCE_VR9_500MHZ      6
-#define CLOCKSOURCE_IKS_500MHZ      7
 
 struct clocksource clocksource_mips[] = {
     [CLOCKSOURCE_DEFAULT] = {
@@ -70,21 +69,12 @@ struct clocksource clocksource_mips[] = {
         .read  = c0_hpt_read,
         .mask  = CLOCKSOURCE_MASK(32),
         .flags = CLOCK_SOURCE_IS_CONTINUOUS,
-    },
-#if defined(CONFIG_MIPS_FUSIV)
-    [CLOCKSOURCE_VR9_500MHZ] = {
-        .name  = "MIPS-500",
-        .read  = c0_hpt_read,
-        .mask  = CLOCKSOURCE_MASK(32),
-        .flags = CLOCK_SOURCE_IS_CONTINUOUS,
-    },
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+    }
 };
 
 int __init init_mips_clocksource(void)
 {
     int i = 0;
-    
 	if (!cpu_has_counter || !mips_hpt_frequency)
 		return -ENXIO;
 
@@ -127,11 +117,6 @@ int __init init_mips_clocksource(void)
                 freq = 500000000UL / 2;
                 break;
 #endif /*--- #ifdef CONFIG_VR9 ---*/
-#if defined(CONFIG_MIPS_FUSIV)
-            case CLOCKSOURCE_IKS_500MHZ: 
-                freq = 500000000UL / 2;
-                break;
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
             default:
                 freq = 0;
                 break;

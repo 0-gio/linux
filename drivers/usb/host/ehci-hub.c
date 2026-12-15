@@ -421,9 +421,22 @@ static int check_reset_complete (
 		port_status |= PORT_OWNER;
 		port_status &= ~PORT_RWC_BITS;
 		ehci_writel(ehci, port_status, status_reg);
-
 	} else
+#ifdef CONFIG_FUSIV_VX185
+	/* Workaround-2: If no USB 1.1 device is connected on the other port, then suspend
+	 * the OHCI controller.
+	 */
+	{
+		if (!(*(volatile unsigned long *)0xb90000ec & (0x01000000))) {
+			if (index == 0 && !(*(volatile unsigned long *)0xb9120058 & PORT_OWNER))
+				*(volatile unsigned long *)0xb9110004 |= 0x000000c0;
+			if (index == 1 && !(*(volatile unsigned long *)0xb9120054 & PORT_OWNER))
+				*(volatile unsigned long *)0xb9110004 |= 0x000000c0;
+		}
+	}
+#else	
 		ehci_dbg (ehci, "port %d high speed\n", index + 1);
+#endif
 
 	return port_status;
 }

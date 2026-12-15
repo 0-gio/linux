@@ -20,79 +20,108 @@
 #define _APCONF_H_
 
 #include <sysconf.h>
-#define   BRIDGE                1
 
-#define   STATISTICS            1
+#if defined(IS_VX185) && IS_VX185
+#include <apautoconf_185.h>
+#elif defined(IS_VX180) && IS_VX180
+#include <apautoconf_180.h>
+#elif defined(IS_VX160) && IS_VX160
+#include <apautoconf_160.h>
+#else
+#include <apautoconf_200.h>
+#endif
+
 #define   PORT_MONITORING       0
-#define   WLAN_ETH_8023         1
-#define   POLICY_BASED_VLAN     1
+/*--- #define   UART2                 0 ---*/
 
-#define UBR_PLUS_FEATURE    	1
+#if defined(CONFIG_FUSIV_KERNEL_PERI_AP) || defined(CONFIG_FUSIV_KERNEL_PERI_AP_MODULE)
+/* Following Macro is to enable support in host code for ETH-WLAN Hdr
+*  conversion at AP level.
+*  It's mandatory that WLAN_ETH_8023 macro in inc/netpro/apconf.h must be
+*  defined to have this support at AP level */
+#define WLAN_FASTPATH	1
+#ifdef WLAN_ETH_8023
+#define ETH_WLAN_HDR_CONVERT 1
+#endif
+#endif
 
-#if IS_VX180
+/* To Enable IPCQ priority mechanism */
+#if defined(IS_VX180) && IS_VX180
 #define IPCQOS	                0
 #else
 #define IPCQOS		        0
 #endif
 
-#if IS_VX180
+/* To Enable H/W tagging mechanism of incoming packets */
+#if defined(IS_VX180) && IS_VX180
 #define PACKET_TAGGING 		0
 #else
 #define PACKET_TAGGING 		0
 #endif
 #define FASTPATH_FOR_FRAGMENTS  0
 
-#if IS_VX180
-#define   AP_FRAGMENTATION      1
-#define   VENDOR_TAG            1
-#define   IPV6                  1
-#else
-#define   AP_FRAGMENTATION      0
-#define   VENDOR_TAG            0
-#define   IPV6                  1
-#define   ETH_NO_CLASSIFICATION	1
-#define   PERI_INQ2_ADDR	0x191A0610
-#endif
-
-#if VENDOR_TAG
+#if defined(VENDOR_TAG) && VENDOR_TAG
+/* NOTE: Either REALTEK or MARVELL should be enabled but not together
+*/
 #define   MARVELL             0
 #define   REALTEK             1
 
-#if MARVELL && REALTEK
+#if (defined(MARVELL) && MARVELL) && (defined(REALTEK) && REALTEK)
   Only one type of switch can be enabled.
 #endif
 #endif
 
-#if IPV6
-    #define   IPV4_INTO_IPV6        1
+// IPv4 into IPv6 can not be without IPv6 code
+#if defined(IPV6) && IPV6
+    #define   	IPV4_INTO_IPV6        	1
+	#define	IPV4_TO_IPV6_TUNNELING		1
+    #define	IPV4_TO_IPV6_TRANSLATION	1
+    #define	IPV6_TO_IPV4_TUNNELING		1
+    #define	IPV6_TO_IPV4_TRANSLATION	1
+#endif //IPV6
+
+#if !((defined(IS_VX180) && IS_VX180) || (defined(IS_VX185) && IS_VX185))
+#define   PERI_INQ2_ADDR        0x191A0610
 #endif
 
-#define   BM_SPECIAL_STATS      1
+// Protection from uncompatible combinations
+// This should be at the end of file
 
-#if IS_VX180
-#define VDSL_PMEM_SHORT		        0
-#define AP2AP_PPPOERELAY_FASTPATH       1
-#else
-#define VDSL_PMEM_SHORT		        0
-#if ETH_NO_CLASSIFICATION
-#define AP2AP_PPPOERELAY_FASTPATH       1
-#else
-#define AP2AP_PPPOERELAY_FASTPATH       0
-#endif
+#if (defined(IPV4_INTO_IPV6) && IPV4_INTO_IPV6) && (defined(UART2) && UART2)
+ Cannot coexist. .sbss+.sdata sections are too long
 #endif
 
-
-#if !(IS_VX180)
-#if IPV4_INTO_IPV6 && VENDOR_TAG
+#if !((defined(IS_VX180) && IS_VX180) || (defined(IS_VX185) && IS_VX185))
+#if (defined(IPV4_INTO_IPV6) && IPV4_INTO_IPV6) && (defined(VENDOR_TAG) && VENDOR_TAG)
  Flow entry address calculation is not correct for this combination
 #endif
 
-#if IPV6 &&  WLAN_ETH_8023
+#if (defined(IPV6) && IPV6) && (defined(WLAN_ETH_8023) && WLAN_ETH_8023)
+// Cannot coexist. pmem is in shortage for both options to be enabled.
 #endif
 
-#if POLICY_BASED_VLAN && VENDOR_TAG
+#if (defined(POLICY_BASED_VLAN) && POLICY_BASED_VLAN) && (defined(VENDOR_TAG) && VENDOR_TAG)
  Cannot coexist .pmem and .dmem is in shortage for both options to be enabled.
 #endif
+#endif
+
+#if defined(IS_VX185) && IS_VX185
+/* As such, not code is under this macro (except static_RFT), 
+ * disabling this causes nothing; But still make sure that
+ * if you disable at toolkit code; disable here also.
+ * 16th Dec 2010.
+ */
+#define	MESH_NETWORK 	1
+
+// This flag compiles in the software based IPQoS PQ/DWPFQ scheduler implementation
+// for ATM interface
+#define DWRR_SOFT_IPQOS_SCHEDULER       1
+
+// This flag enables enqueueing at the head of the IPQoS queues. This is used by the
+// egress AP for enqueuing high priority packets such as TCP ack, multicast, etc at
+// at the head of the queue so that those packets are not dropped even if queue is 
+// full and get prioritized over other packets in the queue
+#define DWRR_HOQ_ENQUEUE_ENABLE		1
 #endif
 
 #endif /* _APCONF_H_ */

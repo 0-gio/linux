@@ -325,6 +325,8 @@ void avm_cpmac_mirror_port(unsigned char enable_ingress,
                            unsigned char mirror_from_port,
                            unsigned char mirror_to_port);
 
+unsigned int avm_cpmac_get_wan_port_vlan(void);
+
 char *cpmac_device_name_get(unsigned int device_number);
 unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number);
 unsigned int cpmac_get_number_of_instances(void);

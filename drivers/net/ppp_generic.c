@@ -48,8 +48,7 @@
 #include <net/slhc_vj.h>
 #include <asm/atomic.h>
 
-
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
 #include <atm/atmencap.h>
 struct ppp_channel *getPPPChannel(struct net_device *net_dev);
 #endif
@@ -476,6 +475,26 @@ static ssize_t ppp_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
+#if defined(CONFIG_MACH_FUSIV)
+#if defined(CONFIG_FUSIV_VX185)
+	// This information is used by the ATM/Ethernet/VDSL drivers
+	// to decide whether this packet should be enqueued at the
+	// head of the ipqos queues. This is done to prioritize
+	// PPP control packet over other packets
+#define IPQOS_HOQ_PACKET	0x80
+	skb->apFlowData.controlFlags |= IPQOS_HOQ_PACKET;
+#endif
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX160)
+	// This will prioritize the PPP LCP packets when QoS is enabled. 
+#if defined(CONFIG_FUSIV_KERNEL_IPQOS_TC_MARKING)
+#if CONFIG_FUSIV_KERNEL_IPQOS_APQOS
+	skb->apFlowData.qosInfo.qos_priority = 1;
+#else
+	skb->qosInfo.qos_priority = 1;
+#endif
+#endif
+#endif
+#endif
 	skb_queue_tail(&pf->xq, skb);
 
 	switch (pf->kind) {
@@ -1566,7 +1585,7 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	struct sk_buff *ns;
 	int proto, len, npi;
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
 	unsigned char encap;
 #endif
 	/*
@@ -1641,11 +1660,13 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	++ppp->dev->stats.rx_packets;
 	ppp->dev->stats.rx_bytes += skb->len - 2;
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
 	encap = skb->encap;
 
 	if ((encap == ENCAPIDROUTEDLLCPPPOA) || (encap == ENCAPIDROUTEDVCPPPOA))
 		proto = PPP_IP;
+	if ((encap == ENCAPIDROUTEDLLCPPPOA_IPV6) || (encap == ENCAPIDROUTEDVCPPPOA_IPV6))
+		proto = PPP_IPV6;
 #endif
 
 	npi = proto_to_npindex(proto);
@@ -1695,9 +1716,11 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 			kfree_skb(skb);
 		} else {
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+		/* in this case; PPP 2 bytes are already chopped off, as pkt is ip/ipv6 */
 		if((encap != ENCAPIDROUTEDLLCPPPOA) &&
-			(encap != ENCAPIDROUTEDVCPPPOA))
+		   (encap != ENCAPIDROUTEDVCPPPOA)&& (encap != ENCAPIDROUTEDLLCPPPOA_IPV6)
+		    && (encap != ENCAPIDROUTEDVCPPPOA_IPV6))
 #endif
 			/* chop off protocol */
 			skb_pull_rcsum(skb, 2);
@@ -2833,7 +2856,7 @@ extern char *getPPPoEIfName(struct ppp_channel *);
 extern int getPPPoESessIdAndAddr(struct ppp_channel *, unsigned char *);
 #endif
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
 struct ppp_channel *getPPPChannel(struct net_device *net_dev)
 {
     struct list_head  *list;
@@ -2987,7 +3010,8 @@ int getSessIdAndAddr(char *pIfName, unsigned char *addr)
 
 module_init(ppp_init);
 module_exit(ppp_cleanup);
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
+
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
 EXPORT_SYMBOL(getPPPChannel);
 #endif
 

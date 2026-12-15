@@ -375,7 +375,7 @@ static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
-	
+
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600, 0xff, 0xff, 0xff) },
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220, 0xff, 0xff, 0xff) },
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220BIS, 0xff, 0xff, 0xff) },
@@ -602,7 +602,7 @@ static struct usb_serial_driver option_1port_device = {
 #ifdef OPTION_USE_ID_PARAMS	
 	.id_table   = option_param_ids,
 #else	
-	.id_table   = option_ids,
+	.id_table          = option_ids,
 #endif	
 	.num_ports         = 1,
 	.probe             = option_probe,

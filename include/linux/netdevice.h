@@ -44,6 +44,10 @@
 #include <net/net_namespace.h>
 #include <net/dsa.h>
 
+#ifdef CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
+#include "ap2ap_apstatistics.h"
+#endif
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 #include <linux/ti_ppm.h>
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
@@ -536,6 +540,7 @@ struct net_device
 					/* do not use LLTX in new drivers */
 #define NETIF_F_NETNS_LOCAL	8192	/* Does not change network namespaces */
 #define NETIF_F_LRO		32768	/* large receive offload */
+#define NETIF_F_DF_RFC2473	16384	/* Don't Fragment, IPv4 packets to be tunneled in IPV6 -- VB*/
 
 	/* Segmentation offload features */
 #define NETIF_F_GSO_SHIFT	16
@@ -824,6 +829,10 @@ struct net_device
 	/* for setting kernel sock attribute on TCP connection setup */
 #define GSO_MAX_SIZE		65536
 	unsigned int		gso_max_size;
+
+#ifdef CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
+    struct ap2ap_fastpath_apStatistics_s net_dev_apStatistics;
+#endif
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 

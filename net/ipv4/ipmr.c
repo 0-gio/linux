@@ -71,20 +71,20 @@
 #define CONFIG_IP_PIMSM	1
 #endif
 
-struct sock *mroute_socket;
+static struct sock *mroute_socket;
 
 
 /* Big lock, protecting vif table, mrt cache and mroute socket state.
    Note that the changes are semaphored via rtnl_lock.
  */
 
-static DEFINE_RWLOCK(mrt_lock);
+DEFINE_RWLOCK(mrt_lock);
 
 /*
  *	Multicast router control variables
  */
 
-struct vif_device vif_table[MAXVIFS];		/* Devices 		*/
+struct vif_device vif_table[MAXVIFS];		/* Devices */
 static int maxvif;
 
 #define VIF_EXISTS(idx) (vif_table[idx].dev != NULL)

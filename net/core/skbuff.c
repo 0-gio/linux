@@ -70,6 +70,7 @@
 #if (defined(CONFIG_FUSIV_ENABLE_MBUF_AP) && CONFIG_FUSIV_ENABLE_MBUF_AP) || (defined(CONFIG_FUSIV_ENABLE_AP_MBUF) && CONFIG_FUSIV_ENABLE_AP_MBUF)
 unsigned char* (*ap_get_cluster_ptr)(struct sk_buff *skbuff, int size) = NULL;
 void   (*putCluster_ptr)(void *ulPtr) = NULL;
+unsigned char* (*ap_get_cluster_without_skbrst_ptr)(struct sk_buff *skbuff, int size) = NULL;
 #endif
 
 static struct kmem_cache *skbuff_head_cache __read_mostly;
@@ -214,6 +215,12 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
         if (!data)
             goto nodata;
 
+	/*
+	 * Only clear those fields we need to clear, not those that we will
+	 * actually initialise below. Hence, don't put any more fields after
+	 * the tail pointer in struct sk_buff!
+	 */
+	memset(skb, 0, offsetof(struct sk_buff, tail));
     }
 
 	skb_track_caller(skb);
@@ -442,15 +449,14 @@ static void kfree_skbmem(struct sk_buff *skb)
 
 static void skb_release_head_state(struct sk_buff *skb)
 {
+	dst_release(skb->dst);
+#ifdef CONFIG_XFRM
+	secpath_put(skb->sp);
+#endif
 	if (skb->destructor) {
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
-	dst_release(skb->dst);
-	skb->dst = 0;
-#ifdef CONFIG_XFRM
-	secpath_put(skb->sp);
-#endif
 #if defined(CONFIG_GENERIC_CONNTRACK)
 	generic_ct_put(skb->generic_ct);
 #endif
@@ -874,8 +880,9 @@ out:
 int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 		     gfp_t gfp_mask)
 {
-	int i;
-	u8 *data;
+	int i,clusterAssigned=0;
+        unsigned char* apAllocAddrOld = NULL;
+	u8 *data = NULL;
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
 	int size = nhead + skb->end + ntail;
 #else
@@ -889,11 +896,30 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 		BUG();
 
 	size = SKB_DATA_ALIGN(size);
+#if (CONFIG_FUSIV_ENABLE_MBUF_AP | CONFIG_FUSIV_ENABLE_AP_MBUF)
+	if( (ap_get_cluster_without_skbrst_ptr != NULL) &&  (skb->apAllocAddr != NULL)) {
+		apAllocAddrOld = skb->apAllocAddr;
+		data =  (unsigned char*)(*ap_get_cluster_without_skbrst_ptr)(skb,size + sizeof(struct skb_shared_info));
+	}
+	if(data == NULL) 
+	{
+#endif
 
 	data = kmalloc(size + sizeof(struct skb_shared_info), gfp_mask);
 	if (!data)
 		goto nodata;
 
+#if (CONFIG_FUSIV_ENABLE_MBUF_AP | CONFIG_FUSIV_ENABLE_AP_MBUF)
+        } 
+	else
+	{
+		unsigned char *temp;
+		clusterAssigned = 1;
+		temp = skb->apAllocAddr;
+		skb->apAllocAddr = apAllocAddrOld;
+		apAllocAddrOld = temp;
+	}
+#endif
 	/* Copy only real data... and, alas, header. This should be
 	 * optimized for the cases when header is void. */
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
@@ -930,8 +956,11 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	skb->csum_start       += nhead;
 	skb->cloned   = 0;
 	skb->hdr_len  = 0;
-#if (defined(CONFIG_FUSIV_ENABLE_MBUF_AP) && CONFIG_FUSIV_ENABLE_MBUF_AP) || (defined(CONFIG_FUSIV_ENABLE_AP_MBUF) && CONFIG_FUSIV_ENABLE_AP_MBUF)
-	skb->apAllocAddr = NULL;
+#if (CONFIG_FUSIV_ENABLE_MBUF_AP | CONFIG_FUSIV_ENABLE_AP_MBUF)
+    if(clusterAssigned == 1)
+		skb->apAllocAddr = apAllocAddrOld;
+	else
+		skb->apAllocAddr = NULL;
 #endif
 	skb->nohdr    = 0;
 	atomic_set(&skb_shinfo(skb)->dataref, 1);
@@ -2838,6 +2867,7 @@ EXPORT_SYMBOL_GPL(skb_cow_data);
 EXPORT_SYMBOL_GPL(skb_partial_csum_set);
 #if (defined(CONFIG_FUSIV_ENABLE_MBUF_AP) && CONFIG_FUSIV_ENABLE_MBUF_AP) || (defined(CONFIG_FUSIV_ENABLE_AP_MBUF) && CONFIG_FUSIV_ENABLE_AP_MBUF)
 EXPORT_SYMBOL(ap_get_cluster_ptr);
+EXPORT_SYMBOL(ap_get_cluster_without_skbrst_ptr); 
 EXPORT_SYMBOL(putCluster_ptr);
 EXPORT_SYMBOL(ap_get_skb);
 #endif

@@ -22,7 +22,7 @@
  */
 
 #include <linux/platform_device.h>
-#include <asm/ikf68xx_usb.h>
+#include <ikf68xx_usb.h>
 
 #define USBH_ENABLE_BE (1<<0)
 #define USBH_ENABLE_C  (1<<1)
@@ -56,12 +56,12 @@ static void ikf68xx_start_ohci_hc(struct platform_device *dev)
 #if 0
         /* program DDR register */
         *((int *)0xb9180020) = 0x00100060;
-        msleep(5);
+        udelay(1000);
 #endif
 
         /* Enable Clock to USB host controller Phy */
         *((int *)0xb90000dc) = 0x00000001;
-        msleep(5);
+        udelay(1000);
 
         /* Reset both USB host controller Phys */
 		/* == AVM/WK 20090505 ==
@@ -70,14 +70,17 @@ static void ikf68xx_start_ohci_hc(struct platform_device *dev)
 		 */
         *((int *)0xb90000dc) = 0x00000031;
         msleep(5);
+        /* Reset USB host controller Phy */
+        *((int *)0xb90000dc) = 0x00000005;
+        udelay(1000);
 
         /* Release USB host controller Phy reset */
         *((int *)0xb90000dc) = 0x00000001;
-        msleep(5);
+        udelay(1000);
 
         /* Release USB host controller Phy suspend  */
         *((int *)0xb90000dc) = 0x00000007;
-        msleep(5);
+        udelay(1000);
 
         *clock_gate_control_reg |= (1 << 13);
 
@@ -93,7 +96,7 @@ static void ikf68xx_start_ohci_hc(struct platform_device *dev)
         temp = *((int *)0xb9000088);
         temp |= 0x60000000;
         *((int *)0xb9000088) = temp;
-        msleep(5);
+         udelay(1000);
 }
 
 static void ikf68xx_stop_ohci_hc(struct platform_device *dev)
@@ -162,7 +165,7 @@ int usb_hcd_ikf68xx_ohci_probe (const struct hc_driver *driver,
         ikf68xx_start_ohci_hc(dev);
 	ohci_hcd_init(hcd_to_ohci(hcd));
 
-	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_DISABLED | IRQF_SHARED);
+	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_DISABLED | IRQF_SHARED | IRQF_SAMPLE_RANDOM);
 	if (retval == 0)
 		return retval;
 
@@ -267,12 +270,15 @@ static const struct hc_driver ohci_ikf68xx_hc_driver = {
 
 static int ohci_hcd_ikf68xx_drv_probe(struct platform_device *pdev)
 {
+	int ret;
+
 	pr_debug ("In ohci_hcd_ikf68xx_drv_probe");
 
 	if (usb_disabled())
 		return -ENODEV;
 
-	return usb_hcd_ikf68xx_ohci_probe(&ohci_ikf68xx_hc_driver, pdev);
+	ret = usb_hcd_ikf68xx_ohci_probe(&ohci_ikf68xx_hc_driver, pdev);
+	return ret;
 }
 
 static int ohci_hcd_ikf68xx_drv_remove(struct platform_device *pdev)
@@ -284,30 +290,29 @@ static int ohci_hcd_ikf68xx_drv_remove(struct platform_device *pdev)
 	return 0;
 }
 	/*TBD*/
-/*static int ohci_hcd_ikf68xx_drv_suspend(struct device *dev)
+/*static int ohci_hcd_ikf68xx_drv_suspend(struct platform_device *pdev, 
+                                              pm_message_t mesg)
 {
-	struct platform_device *pdev = to_platform_device(dev);
-	struct usb_hcd *hcd = dev_get_drvdata(dev);
+	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
 	return 0;
 }
-static int ohci_hcd_ikf68xx_drv_resume(struct device *dev)
+static int ohci_hcd_ikf68xx_drv_resume(struct platform_device *pdev)
 {
-	struct platform_device *pdev = to_platform_device(dev);
-	struct usb_hcd *hcd = dev_get_drvdata(dev);
+	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
 	return 0;
 }
 */
 
-MODULE_ALIAS("ikf68xx-ohci-hcd");
+MODULE_ALIAS("vox180-ohci-hcd");
+
 static struct platform_driver ohci_hcd_ikf68xx_driver = {
 	.probe		= ohci_hcd_ikf68xx_drv_probe,
 	.remove		= ohci_hcd_ikf68xx_drv_remove,
-	/*.suspend	= ehci_hcd_ikf68xx_drv_suspend, */
-	/*.resume	= ehci_hcd_ikf68xx_drv_resume, */
 	.driver = {
-		.name		= "ikf68xx-ohci-hcd",
+		.name	= "fusiv-ohci-hcd",
 		.bus		= &platform_bus_type,
-	}
+		.owner	= THIS_MODULE,
+	},
 };

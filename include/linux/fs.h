@@ -1796,11 +1796,6 @@ unsigned long __invalidate_mapping_pages(struct address_space *mapping,
 unsigned long invalidate_mapping_pages(struct address_space *mapping,
 					pgoff_t start, pgoff_t end);
 
-#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
-/* Dervied from __invalidate_mapping_pages. Maximum 32 pages can be validated and index is stored back */
-unsigned long fusiv_invalidate_mapping_pages(struct address_space *mapping,pgoff_t end);
-#endif /*--- #ifdef CONFIG_FUSIV_USB_OPTIMIZATION ---*/
-
 static inline unsigned long __deprecated
 invalidate_inode_pages(struct address_space *mapping)
 {

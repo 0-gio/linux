@@ -131,7 +131,7 @@ int usb_choose_configuration(struct usb_device *udev)
 #endif // CONFIG_AR9
 				{
 					unsigned avm_powerdevice;
-#if defined (CONFIG_FUSIV_VX180) || defined (CONFIG_MACH_AR934x) 
+#if defined (CONFIG_FUSIV_VX180) || (CONFIG_FUSIV_VX185) || defined (CONFIG_MACH_AR934x) 
 					avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
 					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 #else

@@ -57,6 +57,7 @@ config USB_ARCH_HAS_EHCI
 	default y if PPC_83xx
 	default y if SOC_AU1200
 	default y if ARCH_IXP4XX
+	default y if MACH_FUSIV
 	default y if FUSIV_VX180
 	default PCI
 
@@ -111,8 +112,6 @@ source "drivers/usb/class/Kconfig"
 source "drivers/usb/storage/Kconfig"
 
 source "drivers/usb/image/Kconfig"
-
-
 
 comment "USB port drivers"
 	depends on USB

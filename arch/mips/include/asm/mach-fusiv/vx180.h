@@ -4,6 +4,9 @@
 #define _asm_mips_mach_ikan_mips_vx180_h_
 
 #include <asm/addrspace.h>
+#if defined(CONFIG_FUSIV_VX185)
+#error false platform VX185
+#endif/*--- #if defined(CONFIG_FUSIV_VX185) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * System Memory Map

@@ -343,7 +343,7 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 #ifdef CONFIG_MACH_PUMA5
  		*outbuf = cpu_to_le32 (*(u16 *)rndis_per_dev_params[configNr].filter);
 #else
-  		*outbuf = cpu_to_le32 (*rndis_per_dev_params[configNr].filter);
+		*outbuf = cpu_to_le32 (*rndis_per_dev_params[configNr].filter);
 #endif
 		retval = 0;
 		break;
@@ -369,7 +369,7 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 #ifdef CONFIG_MACH_PUMA5
 		*outbuf = __constant_cpu_to_le32 (2); //5
 #else
-  		*outbuf = __constant_cpu_to_le32 (0);
+		*outbuf = __constant_cpu_to_le32 (0);
 #endif
 		retval = 0;
 		break;
@@ -451,9 +451,9 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
                 rndis_per_dev_params [configNr].perm_mac,
                 length);
 #else
-  			memcpy (outbuf,
-  				rndis_per_dev_params [configNr].host_mac,
-  				length);
+			memcpy (outbuf,
+				rndis_per_dev_params [configNr].host_mac,
+				length);
 #endif
 			retval = 0;
 		}
@@ -486,7 +486,7 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 #ifdef CONFIG_MACH_PUMA5
 		*outbuf = __constant_cpu_to_le32 (32); /* TAG0008 */
 #else
-  		*outbuf = __constant_cpu_to_le32 (1);
+		*outbuf = __constant_cpu_to_le32 (1);
 #endif
 		retval = 0;
 		break;
@@ -902,6 +902,7 @@ void rndis_uninit (int configNr)
 	while ((buf = rndis_get_next_response(configNr, &length)))
 		rndis_free_response(configNr, buf);
 }
+
 void rndis_set_host_mac (int configNr, const u8 *addr)
 {
 	rndis_per_dev_params [configNr].host_mac = (u8*)addr;

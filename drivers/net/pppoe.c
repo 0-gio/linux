@@ -82,6 +82,9 @@
 #include <net/sock.h>
 
 #include <asm/uaccess.h>
+#if CONFIG_IPSEC_AP_SUPPORT
+#include <../../../fusiv_src/kernel/ap_code/seclib/cendef.h>
+#endif
 
 #define PPPOE_HASH_BITS 4
 #define PPPOE_HASH_SIZE (1<<PPPOE_HASH_BITS)
@@ -902,6 +905,9 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	struct net_device *dev = po->pppoe_dev;
 	struct pppoe_hdr *ph;
 	int data_len = skb->len;
+#if CONFIG_IPSEC_AP_SUPPORT
+	int ivlen=0,padlen=0,data_len1=0;
+#endif
 
 	if (sock_flag(sk, SOCK_DEAD) || !(sk->sk_state & PPPOX_CONNECTED))
 		goto abort;
@@ -923,7 +929,19 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	ph->type = 1;
 	ph->code = 0;
 	ph->sid	= po->num;
+#if CONFIG_IPSEC_AP_SUPPORT
+	data_len1 = data_len;
+	if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+	{
+		ivlen = ((skb->apFlowData.encAlg == CEN_DES) || (skb->apFlowData.encAlg == CEN_TDES))?8:16;
+		padlen = (data_len1 - 2 + 2)%ivlen;
+		if (padlen) padlen = ivlen - padlen;
+		data_len1 += ESP_TUNNEL_HEADER_SIZE+ivlen+padlen;
+	}
+	ph->length = htons(data_len1);
+#else
 	ph->length = htons(data_len);
+#endif
 
 	skb->protocol = __constant_htons(ETH_P_PPP_SES);
 	skb->dev = dev;

@@ -13,8 +13,6 @@
 #include <linux/stat.h>
 /*--- #include <asm/thread_info.h> ---*/
 #include <asm/mach_avm.h>
-#include <vx180.h>
-
 
 #ifdef CONFIG_PROC_FS
 

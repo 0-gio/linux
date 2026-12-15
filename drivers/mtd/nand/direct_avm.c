@@ -74,6 +74,20 @@ static struct timer_list direct_nand_ready_timer;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+static struct nand_ecclayout nand_oob_64_NANDwithHWEcc_FAILURE = {
+    .eccbytes = 32,
+    .eccpos = {
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+        0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+        0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f},
+    .oobfree = {
+        {.offset = 0x04, .length = 4},
+        {.offset = 0x14, .length = 4},
+        {.offset = 0x24, .length = 4},
+        {.offset = 0x34, .length = 4}
+    }
+};
 static struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
     .oobfree = {
         {.offset = 0x04, .length = 4},
@@ -700,12 +714,10 @@ static int __devinit direct_avm_nand_probe(struct platform_device *dev)
         chip_dev_id = direct_avm_nand_read(&direct_avm_nand->mtd_info);
         
         if(   (chip_maf_id == 0x2c)
-           && (chip_dev_id == 0xdc)) {
+           && (   chip_dev_id == 0xf1       // MT29F1G08ABADA
+               || chip_dev_id == 0xdc)) {   // MT29F4G08ABADA
             unsigned char result = 0;
             int no_tries = 0;
-
-            this->ecc.mode = NAND_ECC_NONE;
-            this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
 try_again:
             // use setfeature option to turn on internal ecc
             direct_avm_nand_cmd_ctrl(&direct_avm_nand->mtd_info, 0xEF, NAND_CTRL_CHANGE | NAND_NCE | NAND_CLE); // getFeature
@@ -744,6 +756,8 @@ try_again:
             }
 
             if(!result) {
+                this->ecc.layout = &nand_oob_64_NANDwithHWEcc_FAILURE;
+
                 PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
                 PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
                 PRINT_TO_SCREEN("!! MT29F4 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC  !!");
@@ -753,6 +767,13 @@ try_again:
                 PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
             } else {
                 PRINT_TO_SCREEN("Hardware-ECC activated");
+
+                this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
+                this->ecc.mode = NAND_ECC_NONE;
+
+                // Option, damit der generische nand-Part weiß, dass er nach einer Leseoperation noch
+                // den Status auf ECC-Fehler abfragen muss
+                this->options |= NAND_FLASH_HWECC;
             }
         }
     }

@@ -36,6 +36,10 @@
 #include <linux/if_bridge.h>
 #include <net/route.h>
 
+#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
+#include <linux/ap2ap_apstatistics.h>
+#endif
+
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
 
@@ -65,6 +69,9 @@ struct apBridgeEntryInfo
 	void            *pApBridgeEntry;
 	unsigned short  hashValue;
 	unsigned char   apId;
+#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
+    struct ap2ap_fastpath_apStatistics_s apPrevStatistics;
+#endif
 };
 #endif
 
@@ -210,7 +217,7 @@ struct net_bridge
 	struct timer_list		topology_change_timer;
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
- 
+
 	int				        automatic_mac_disabled; /* AVM */
  
 #ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING

@@ -1,7 +1,7 @@
 /*
  *     Definitions for AVM packet acceleration
  *
- * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -40,6 +40,7 @@ struct sk_buff;
 #endif
 
 /* ------------------------------------------------------------------------ */
+#define AVM_PA_HAS_LISP_SUPPORT
 /* ------------------------------------------------------------------------ */
 
 typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
@@ -66,6 +67,7 @@ struct avm_pa_stats {
    u32 rx_broadcast;
    u32 rx_search;
    u32 rx_match;
+   u32 rx_lispchanged;
    u32 rx_df;
    u32 rx_mod;
    u32 rx_overlimit;
@@ -177,6 +179,15 @@ struct avm_pa_vpid_stats
 	u32 tx_discard;
 };
 
+#define AVM_PA_MAX_PRIOS       10
+#define AVM_PA_HW_STATS
+
+struct avm_pa_hw_stats {
+	u64 tx_bytes;
+	u32 tx_pkts;
+};
+
+
 int avm_pa_init(void);
 void avm_pa_exit(void);
 
@@ -287,6 +298,9 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
 #define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
 #endif
 
+#ifdef CONFIG_MACH_FUSIV
+#define AVM_PA_HWINFO_HAS_APID
+#endif
 #define AVM_PA_HWINFO_HAS_ATMVCC
 struct avm_pa_pid_hwinfo {
    void *atmvcc; /* points to struct atm_vcc for ATM */
@@ -295,6 +309,9 @@ struct avm_pa_pid_hwinfo {
 #ifdef CONFIG_IFX_PPA
    int mac_nr;
    int flags;
+#endif
+#ifdef CONFIG_MACH_FUSIV
+   unsigned char apId;
 #endif
 };
 
@@ -412,6 +429,12 @@ int avm_pa_dev_reset_stats(struct avm_pa_dev_info *devinfo);
 void avm_pa_flush_sessions(void);
 
 /*
+ * avm_pa_flush_lispencap_sessions()
+ *    flushes lisp encap sessions
+ */
+void avm_pa_flush_lispencap_sessions(void);
+
+/*
  * avm_pa_flush_sessions_for_vpid()
  *    flushes all sessions having vpid as ingress or egress
  */
@@ -440,9 +463,11 @@ void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle);
 #define AVM_PA_ICMPV4           7
 #define AVM_PA_ICMPV6           8
 #define AVM_PA_LLC_SNAP         9
+#define AVM_PA_LISP             10
+#define AVM_PA_L2TP             11
 /* states */
-#define AVM_PA_ETH_PROTO        10
-#define AVM_PA_IP_PROTO         11
+#define AVM_PA_ETH_PROTO        12
+#define AVM_PA_IP_PROTO         13
 
 #define AVM_PA_MAX_MATCH        16
 
@@ -454,22 +479,42 @@ struct avm_pa_match_info {
 /*
  * IPv6 + IPv4 + UDP => IPv4 + UDP
  *        IPv4 + UDP => IPv4 + UDP
+ *
+ * IPV6 + UDP + LISP + IPV4 => IPV4
+ * IPV6 + UDP + LISP + IPV6 => IPV6
+ * IPV4 + UDP + LISP + IPV4 => IPV4
+ * IPV4 + UDP + LISP + IPV6 => IPV6
+ *
+ * IPV6 + L2TP + ETH + IPV4 => IPV4
+ * IPV6 + L2TP + ETH + IPV6 => IPV6
+ * IPV4 + L2TP + ETH + IPV4 => IPV4
+ * IPV4 + L2TP + ETH + IPV6 => IPV6
  */
+#define AVM_PA_PKTTYPE_PROTO_MASK    0x00FF
 #define AVM_PA_PKTTYPE_NONE          0x0000
-
+#define AVM_PA_PKTTYPE_LISP          0x0100
+/*                     IPBIT1        0x0200 */
+/*                     IPBIT2        0x0400 */
+#define AVM_PA_PKTTYPE_L2TP          0x0800
 #define AVM_PA_PKTTYPE_IPV6          0x0600
 #define AVM_PA_PKTTYPE_IPV4          0x0400
-#define AVM_PA_PKTTYPE_IP_MASK       0x0f00
-#define AVM_PA_PKTTYPE_IP_VERSION(t) (((t)>>8)&0xf)
-
+#define AVM_PA_PKTTYPE_IP_MASK       0x0600
+#define AVM_PA_PKTTYPE_IP_VERSION(t) (((t)>>8)&0x6)
+/*                     FREE          0x1000 */
+/*                     IPENCAPBIT1   0x2000 */
+/*                     IPENCAPBIT2   0x4000 */
+/*                     FREE          0x8000 */
 #define AVM_PA_PKTTYPE_IPV6ENCAP     0x6000
 #define AVM_PA_PKTTYPE_IPV4ENCAP     0x4000
-#define AVM_PA_PKTTYPE_IPENCAP_MASK  0xf000
-#define AVM_PA_PKTTYPE_IPENCAP_VERSION(t) (((t)>>12)&0xf)
+#define AVM_PA_PKTTYPE_IPENCAP_MASK  0x6000
 
-#define AVM_PA_PKTTYPE_PROTO_MASK   0x00ff
+#define AVM_PA_PKTTYPE_IPENCAP_VERSION(t) (((t)>>12)&0x6)
+#define AVM_PA_IPENCAP_VERSION_PKTTYPE(v) ((v&0x6)<<12)
 
-#define AVM_PA_PKTTYPE_BASE_MASK    (AVM_PA_PKTTYPE_IP_MASK|AVM_PA_PKTTYPE_PROTO_MASK)
+#define AVM_PA_PKTTYPE_IP2IPENCAP_VERSION(t) AVM_PA_IPENCAP_VERSION_PKTTYPE(AVM_PA_PKTTYPE_IP_VERSION(t))
+
+
+#define AVM_PA_PKTTYPE_BASE_MASK     (AVM_PA_PKTTYPE_IP_MASK|AVM_PA_PKTTYPE_PROTO_MASK)
 
 #define AVM_PA_PKTTYPE_BASE_EQ(t1,t2) ((t1) & AVM_PA_PKTTYPE_BASE_MASK) == ((t2) & AVM_PA_PKTTYPE_BASE_MASK)
 #define AVM_PA_PKTTYPE_EQ(t1,t2) (t1 == t2)
@@ -482,6 +527,7 @@ struct avm_pa_pkt_match {
    unsigned char               fragok:1,   /* IPv4 without DF-Bit */
                                fin:1,      /* TCP with fin or rst */
                                syn:1;      /* TCP with syn */
+   /* 5 bits hole */
    u16                         pkttype;
    u32                         hash;
    u8                          hdrcopy[AVM_PA_MAX_HEADER];
@@ -491,7 +537,9 @@ struct avm_pa_pkt_match {
    unsigned char               hdroff; /* where hdrcopy starts (alignment) */
    unsigned char               pppoe_offset; /* offset of pppoe header */
    unsigned char               encap_offset; /* offset of tunnel header */
+   unsigned char               lisp_offset;  /* offset of lisp data header */
    unsigned char               ip_offset;    /* offset of (inner) ip header */
+   /* 1 byte padding */
 };
 
 struct avm_pa_pkt_info {
@@ -504,6 +552,8 @@ struct avm_pa_pkt_info {
    u8                          use_protocol_specific;
    u8                          can_be_accelerated;
    u8                          is_accelerated;
+   u8                          already_modified;
+   u8                          egress_offset;
    struct avm_pa_pkt_match     match;
    unsigned int                hstart;
 };
@@ -627,6 +677,15 @@ void avm_pa_dev_vpid_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
 void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
 
 void avm_pa_filter_packet(PKT *pkt);
+
+/*
+ * avm_pa_dev_get_hw_stats()
+ * get upstream statistics for HW accelerated packets
+ * @prio: upstream priority
+ */
+int avm_pa_dev_get_hw_stats(struct avm_pa_dev_info *devinfo,
+                            struct avm_pa_hw_stats *stats, 
+							unsigned int prio);
 
 /*
  * avm_pa_telefon_state()

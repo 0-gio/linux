@@ -1303,6 +1303,7 @@ void vmemmap_populate_print_last(void);
  * to free unused pages
  */
 #define FUSIV_MAX_CACHE_MEM_THRHLD  (10*1024*1024)/PAGE_SIZE // No of pages
+unsigned long fusiv_invalidate_mapping_pages(struct address_space *mapping,pgoff_t end);
 #endif
 
 #endif /* __KERNEL__ */

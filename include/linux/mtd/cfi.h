@@ -301,7 +301,7 @@ static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
 		addr |= (type >> 1)*interleave;
 
 	/*--- printk("[%s], addr=%#x, cmd_ofs=%#x, type=%#x, interleave=%#x \n", __FUNCTION__, addr, cmd_ofs, type, interleave); ---*/
-	return  addr ;
+	return  addr;
 }
 
 /*
@@ -492,9 +492,13 @@ static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 }
 
 
+#if defined(CONFIG_TFFS)
 extern unsigned int tffs_panic_mode;
+#endif
+
 static inline void cfi_udelay(int us)
 {
+#if defined(CONFIG_TFFS)
     if(tffs_panic_mode) {
         for(; us > 1000; us -= 1000) {
 		    udelay(1000);
@@ -502,6 +506,7 @@ static inline void cfi_udelay(int us)
 		udelay(us);
         return;
     }
+#endif
 	if (us >= 1000) {
 		msleep((us+999)/1000);
 	} else {

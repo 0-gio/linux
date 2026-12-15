@@ -151,14 +151,25 @@ endif
 srctree		:= $(if $(KBUILD_SRC),$(KBUILD_SRC),$(CURDIR))
 TOPDIR		:= $(srctree)
 
-HPATH           = $(TOPDIR)/include
 ifeq ($(KERNEL_LAYOUT),iks)
+BUILD_FUSIV = yes
+endif
+
+ifeq ($(KERNEL_LAYOUT),iks34)
+BUILD_FUSIV = yes
+FUSIV_BONDING = yes
+endif
+
+HPATH           = $(TOPDIR)/include
+
+ifeq ($(BUILD_FUSIV),yes)
 FUSIV_TOPDIR    := fusiv_src
 FUSIV_APCODEPATH       = $(TOPDIR)/fusiv_src/kernel/ap_code
 FUSIV_APINCPATH        = $(TOPDIR)/fusiv_src/kernel/ap_code/inc
 FUSIV_DRIVERS_INCPATH  = $(TOPDIR)/fusiv_src/kernel/drivers/inc
 FUSIV_ATM_INCPATH      = $(TOPDIR)/fusiv_src/kernel/drivers/adsl
 FUSIV_SWITCH_INCPATH   = $(TOPDIR)/fusiv_src/kernel/drivers/switch
+FUSIV_PWRMGMT_INCPATH  = $(TOPDIR)/fusiv_src/kernel/drivers/powermgmt
 endif
 
 # FIXME - TOPDIR is obsolete, use srctree/objtree
@@ -235,7 +246,7 @@ CONFIG_SHELL := $(shell if [ -x "$$BASH" ]; then echo $$BASH; \
 
 HOSTCC       = gcc
 HOSTCXX      = g++
-HOSTCFLAGS   = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer 
+HOSTCFLAGS   = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer
 HOSTCXXFLAGS = -O2
 
 # Decide whether to build built-in, modular, or both.
@@ -336,6 +347,10 @@ CHECK		= sparse
 
 CHECKFLAGS     := -D__linux__ -Dlinux -D__STDC__ -Dunix -D__unix__ -Wbitwise $(CF)
 MODFLAGS	= -DMODULE
+ifeq ($(FUSIV_BONDING),yes)
+MODFLAGS	+= -DVX185_BONDING
+endif
+
 CFLAGS_MODULE   = $(MODFLAGS)
 AFLAGS_MODULE   = $(MODFLAGS)
 LDFLAGS_MODULE  =
@@ -359,9 +374,9 @@ LINUXINCLUDE    := -Iinclude \
                    -include include/linux/autoconf.h \
 				   $(EXTRALINUXINCLUDE)
 
-ifeq ($(KERNEL_LAYOUT),iks)
-KBUILD_CPPFLAGS := -D__KERNEL__ $(LINUXINCLUDE) -DNEW_CONFIG -I$(HPATH) -I$(FUSIV_APCODEPATH) -I$(FUSIV_APINCPATH) -I$(FUSIV_DRIVERS_INCPATH) -I$(FUSIV_ATM_INCPATH) -I$(FUSIV_SWITCH_INCPATH)
-else
+ifeq ($(BUILD_FUSIV),yes)
+KBUILD_CPPFLAGS := -D__KERNEL__ $(LINUXINCLUDE) -DNEW_CONFIG -I$(HPATH) -I$(FUSIV_APCODEPATH) -I$(FUSIV_APINCPATH) -I$(FUSIV_DRIVERS_INCPATH) -I$(FUSIV_ATM_INCPATH) -I$(FUSIV_SWITCH_INCPATH) -I$(FUSIV_PWRMGMT_INCPATH)
+else 
 KBUILD_CPPFLAGS := -D__KERNEL__ $(LINUXINCLUDE) -DNEW_CONFIG -I$(HPATH)
 endif
 
@@ -369,6 +384,10 @@ KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   		   -fno-strict-aliasing -fno-common \
 	           	   -Werror-implicit-function-declaration \
 		           $(KBUILD_CFLAGS_GCC40600)
+
+ifeq ($(FUSIV_BONDING),yes)
+KBUILD_CFLAGS	+= -DVX185_BONDING
+endif
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__
 
@@ -491,7 +510,7 @@ drivers-y	:= drivers/ sound/ firmware/
 net-y		:= net/
 libs-y		:= lib/
 core-y		:= usr/
-ifeq ($(KERNEL_LAYOUT),iks)
+ifeq ($(BUILD_FUSIV),yes)
 fusiv_src-y	:= fusiv_src/
 endif
 endif # KBUILD_EXTMOD
@@ -631,8 +650,11 @@ export	INSTALL_PATH ?= /boot
 # relocations required by build roots.  This is not defined in the
 # makefile but the argument can be passed to make if needed.
 #
+#BUILDROOT_SRCDIR := ../buildroot-2009.01
+#INSTALL_MOD_PATH := $(BUILDROOT_SRCDIR)/project_build_mips/uclibc/root/
+UTIL_PATH       := $(INSTALL_MOD_PATH)/sbin
 MODLIB	= $(INSTALL_MOD_PATH)/lib/modules/$(KERNELRELEASE)
-export MODLIB 
+export MODLIB UTIL_PATH
 
 #
 #  INSTALL_MOD_STRIP, if defined, will cause modules to be
@@ -668,7 +690,7 @@ init-y		:= $(patsubst %/, %/built-in.o, $(init-y))
 core-y		:= $(patsubst %/, %/built-in.o, $(core-y))
 drivers-y	:= $(patsubst %/, %/built-in.o, $(drivers-y))
 net-y		:= $(patsubst %/, %/built-in.o, $(net-y))
-ifeq ($(KERNEL_LAYOUT),iks)
+ifeq ($(BUILD_FUSIV),yes)
 fusiv_src-y	:= $(patsubst %/, %/built-in.o, $(fusiv_src-y))
 endif
 libs-y1		:= $(patsubst %/, %/lib.a, $(libs-y))
@@ -1059,6 +1081,154 @@ include/linux/version.h: $(srctree)/Makefile FORCE
 include/linux/utsrelease.h: include/config/kernel.release FORCE
 	$(call filechk,utsrelease.h)
 
+#Atheros 11g  WLAN driver Install
+atheros_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_11n/wlan.ko ]; then \
+		mkdir -p $(MODLIB)/atheros_11n; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/*.ko $(MODLIB)/atheros_11n/; \
+		chmod 644 $(MODLIB)/atheros_11n/*.ko; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/hostapd $(UTIL_PATH)/.; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/wlanconfig $(UTIL_PATH)/.; \
+	fi
+
+#Atheros 11n WLAN driver Install
+atheros_11n_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_11n/lib/wlan.ko ]; then \
+		rm -rf $(MODLIB)/atheros/* ; \
+		rm -rf ../fusiv_src/vendors/atheros/* ; \
+		mkdir -p $(MODLIB)/atheros_11n; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/lib/*.ko $(MODLIB)/atheros_11n/; \
+		chmod 644 $(MODLIB)/atheros_11n/*.ko; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/sbin/* $(UTIL_PATH)/.; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/etc/* $(INSTALL_MOD_PATH)/etc/.; \
+	fi
+
+#Atheros AQU WLAN driver Install
+atheros_aqu_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_aqu/lib/modules/$(KERNELRELEASE)/net/ath_hal.ko ]; then \
+                rm -rf $(MODLIB)/atheros/* ; \
+                rm -rf ../fusiv_src/vendors/atheros/* ; \
+		rm -rf $(MODLIB)/atheros_11n/* ; \
+                rm -rf ../fusiv_src/vendors/atheros_11n/* ; \
+                cp -fp ../fusiv_src/vendors/atheros_aqu/lib/* $(INSTALL_MOD_PATH)/lib/; \
+		mkdir -p $(MODLIB)/net; \
+		cp -fp ../fusiv_src/vendors/atheros_aqu/lib/modules/$(KERNELRELEASE)/net/*.ko $(MODLIB)/net/; \
+		chmod 644 $(MODLIB)/net/*.ko; \
+                cp -fp ../fusiv_src/vendors/atheros_aqu/sbin/* $(UTIL_PATH)/.; \
+                cp -rfp ../fusiv_src/vendors/atheros_aqu/etc/* $(INSTALL_MOD_PATH)/etc/.; \
+        fi
+
+tr69:
+	if [ -f ../fusiv_src/vendors/TR69/cwmpc ]; then \
+		cp -pf ../fusiv_src/vendors/TR69/cwmpc $(INSTALL_MOD_PATH)/bin/; \
+		cp -pf ../fusiv_src/vendors/TR69/cpestate.xml $(INSTALL_MOD_PATH);\
+	fi
+
+#Ralink 11g WLAN driver Install
+RT_11g_wlan_install:
+	if [ -f ../fusiv_src/vendors/Ralink/ra11g/rt61ap.ko ]; then \
+		mkdir -p $(MODLIB)/ra11g; \
+		cp ../fusiv_src/vendors/Ralink/ra11g/*.ko $(MODLIB)/ra11g/; \
+		chmod 644 $(MODLIB)/ra11g/*.ko; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT61AP.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT2561.bin $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT2561S.bin $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+	fi
+#Ralink 11n WLAN driver Install
+RT_11n_wlan_install:
+	if [ -f ../fusiv_src/vendors/Ralink/ra11n/rt3562ap.ko ]; then \
+		mkdir -p $(MODLIB)/ra11n; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/*.ko $(MODLIB)/ra11n/; \
+		chmod 644 $(MODLIB)/ra11n/*.ko; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/RT2860AP.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/RT2860APCard.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/rt2860apd $(INSTALL_MOD_PATH)/bin/; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/xml; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/*.xml $(INSTALL_MOD_PATH)/etc/xml; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/wscd $(INSTALL_MOD_PATH)/bin/; \
+	fi
+
+#IKANOS Vindhya WLAN Install  
+#vindhya_wlan_install:
+#	if [ -f ../adiwlan/adiwlan_ap.ko ]; then\
+#	mkdir -p $(MODLIB)/adiwlan;\
+#	cp ../adiwlan/adiwlan_ap.ko $(MODLIB)/adiwlan;\
+#	fi
+
+#IKANOS DSP Firmware Install
+dsp_V2_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_dsp*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_dsp*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+		#cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_6ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		#cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_6ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS DSP Firmware Install
+dsp_V1_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_1ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS DSP Firmware Install
+dsp_V1_FXO_TO_VOIP_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_2ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS SPI Driver Install
+spidrv_install:
+	if [ -f ../fusiv_src/kernel/drivers/spi/spi_driver_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/spi; \
+		cp ../fusiv_src/kernel/drivers/spi/spi_driver_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/spi; \
+	fi
+
+#IKANOS APCNTRL Install
+apcntrl_install:
+	if [ -f ../fusiv_src/kernel/drivers/apcntrl/apcntrl_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/apcntrl; \
+		cp ../fusiv_src/kernel/drivers/apcntrl/apcntrl_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/apcntrl; \
+	fi
+
+#IKANOS POWERMGMT Install
+pwrmgmt_install:
+	if [ -f ../fusiv_src/kernel/drivers/powermgmt/pwrmgmtdrv_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/powermgmt; \
+		cp ../fusiv_src/kernel/drivers/powermgmt/pwrmgmtdrv_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/powermgmt; \
+	fi
+
+#IKANOS IPQOS Install
+ipqos_install:
+	if [ -f ../fusiv_src/kernel/drivers/ipqos/ipqos_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/ipqos; \
+		cp ../fusiv_src/kernel/drivers/ipqos/ipqos_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/ipqos; \
+	fi
+
+#IKANOS IGMP_SNOOP Install
+igmpsnoop_install:
+	if [ -f ../fusiv_src/kernel/drivers/igmpsnoop/igmpsnoop_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/igmpsnoop; \
+		cp ../fusiv_src/kernel/drivers/igmpsnoop/igmpsnoop_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/igmpsnoop; \
+	fi
+
+#IKANOS GPON Install
+gpon_install:
+	if [ -f ../fusiv_src/kernel/drivers/gpon/gpon_lkm.ko ]; then \
+		mkdir -p $(INSTALL_MOD_PATH)/gpon; \
+		cp ../fusiv_src/kernel/drivers/gpon/gpon_lkm.ko  $(INSTALL_MOD_PATH)/gpon; \
+	fi
+
 # ---------------------------------------------------------------------------
 
 PHONY += depend dep
@@ -1122,7 +1292,67 @@ ifdef CONFIG_MODULES
 
 # By default, build modules as well
 
-all: modules 
+# By default, build modules as well
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V2_ARCH
+ADDITIONAL_MOD = dsp_V2_firmware_install
+endif
+
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V1_ARCH
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V1_FXO_TO_VOIP
+  ADDITIONAL_MOD = dsp_V1_FXO_TO_VOIP_firmware_install
+else
+  ADDITIONAL_MOD = dsp_V1_firmware_install
+endif
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_11G
+ADDITIONAL_MOD += atheros_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_11N
+ADDITIONAL_MOD += atheros_11n_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_AQU
+ADDITIONAL_MOD += atheros_aqu_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_RT_11G
+ADDITIONAL_MOD += RT_11g_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_RT_11N
+ADDITIONAL_MOD += RT_11n_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_HOST_IPQOS
+	ADDITIONAL_MOD += ipqos_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_APCONTROL
+	ADDITIONAL_MOD += apcntrl_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_POWERMGMT
+	ADDITIONAL_MOD += pwrmgmt_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_IGMP_SNOOP
+	ADDITIONAL_MOD += igmpsnoop_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_GPON
+	ADDITIONAL_MOD += gpon_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_TR69
+ADDITIONAL_MOD += tr69
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_SPI
+	ADDITIONAL_MOD += spidrv_install
+endif
+all: modules $(ADDITIONAL_MOD)
 
 #	Build modules
 #
@@ -1187,6 +1417,10 @@ modules modules_install: FORCE
 
 endif # CONFIG_MODULES
 
+ifdef CONFIG_MACH_FUSIV
+all: adiimage
+endif
+
 ###
 # Cleaning is done on three levels.
 # make clean     Delete most generated files
@@ -1221,14 +1455,14 @@ clean: archclean $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
 	@find . $(RCS_FIND_IGNORE) \
-		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
 		-o -name '*.symtypes' -o -name 'modules.order' \
 		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \) \
 		-type f -print | xargs rm -f
-ifeq ($(KERNEL_LAYOUT),iks)
+ifeq ($(BUILD_FUSIV),yes)
 	@find . $(FUSIV_TOPDIR) \
-		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
 		-o -name '*.symtypes' -o -name 'modules.order' \
 		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \) \
@@ -1433,7 +1667,7 @@ clean: $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
 	@find $(KBUILD_EXTMOD) $(RCS_FIND_IGNORE) \
-		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \) \
 		-type f -print | xargs rm -f
 

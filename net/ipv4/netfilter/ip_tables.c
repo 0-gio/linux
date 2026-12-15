@@ -88,9 +88,9 @@ ip_packet_match(const struct iphdr *ip,
 
 #define FWINV(bool, invflg) ((bool) ^ !!(ipinfo->invflags & (invflg)))
 
-	if (FWINV((ip->saddr&ipinfo->smsk.s_addr) != ipinfo->src.s_addr,
+	if (FWINV((RD16(ip->saddr)&ipinfo->smsk.s_addr) != ipinfo->src.s_addr,
 		  IPT_INV_SRCIP)
-	    || FWINV((ip->daddr&ipinfo->dmsk.s_addr) != ipinfo->dst.s_addr,
+	    || FWINV((RD16(ip->daddr)&ipinfo->dmsk.s_addr) != ipinfo->dst.s_addr,
 		     IPT_INV_DSTIP)) {
 		dprintf("Source or dest mismatch.\n");
 

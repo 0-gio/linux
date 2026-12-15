@@ -90,6 +90,13 @@ config MTD_NAND_AU1550
 	  This enables the driver for the NAND flash controller on the
 	  AMD/Alchemy 1550 SOC.
 
+config MTD_NAND_FUSIV
+	tristate "FUSIV NAND Controller support"
+	depends on MTD_NAND && MACH_FUSIV && FUSIV_VX185
+	help
+	  This enables the driver for the NAND flash controller on the
+	  Fusiv VX185 SOC.
+
 config MTD_NAND_BF5XX
 	tristate "Blackfin on-chip NAND Flash Controller driver"
 	depends on (BF54x || BF52x) && MTD_NAND

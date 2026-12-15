@@ -46,7 +46,7 @@
 #if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
 char (*get_apid_by_name_ptr)(char *name) = NULL;
 int (*apResetBridgePorts_ptr)(struct net_device *dev) = NULL;
-simResult_t (*apBridgeTable_ptr)( unsigned char, unsigned char, unsigned long) = NULL;
+int (*apBridgeTable_ptr)( unsigned char, unsigned char, unsigned long) = NULL;
 short (*apAddNewBridgePort_ptr)( struct net_bridge_port* p) = NULL;
 #endif
 
@@ -306,6 +306,7 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 	INIT_LIST_HEAD(&br->age_list);
 
 	br_stp_timer_init(br);
+
 #ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
     br->selective_packet_handler = NULL;
 #endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */

@@ -307,10 +307,10 @@ static int tcp_print_conntrack(struct seq_file *s, const struct nf_conn *ct)
 
 static unsigned int get_conntrack_index(const struct tcphdr *tcph)
 {
-	if (tcph->rst) return TCP_RST_SET;
-	else if (tcph->syn) return (tcph->ack ? TCP_SYNACK_SET : TCP_SYN_SET);
-	else if (tcph->fin) return TCP_FIN_SET;
-	else if (tcph->ack) return TCP_ACK_SET;
+	if (TCP_RST(tcph)) return TCP_RST_SET;
+	else if (TCP_SYN(tcph)) return (TCP_ACK(tcph) ? TCP_SYNACK_SET : TCP_SYN_SET);
+	else if (TCP_FIN(tcph)) return TCP_FIN_SET;
+	else if (TCP_ACK(tcph)) return TCP_ACK_SET;
 	else return TCP_NONE_SET;
 }
 
@@ -770,7 +770,7 @@ static int tcp_error(struct net *net,
 	}
 
 	/* Not whole TCP header or malformed packet */
-	if (th->doff*4 < sizeof(struct tcphdr) || tcplen < th->doff*4) {
+	if (TCP_DOFF(th)*4 < sizeof(struct tcphdr) || tcplen < TCP_DOFF(th)*4) {
 		if (LOG_INVALID(net, IPPROTO_TCP))
 			nf_log_packet(pf, 0, skb, NULL, NULL, NULL,
 				"nf_ct_tcp: truncated/malformed packet ");

@@ -273,6 +273,7 @@ typedef struct
 #define MX25L3205_ID 			(0x2016)
 #define MX25L6405_ID 			(0x2017)
 #define MX25L12805_ID 			(0x2018)
+#define MX25L25605_ID           (0x2019)
 #define W25Q64BV_ID				(0x4017)
 #define W25Q128BV_ID			(0x4018)
 #define N25Q128_ID				(0xBA18)
@@ -292,6 +293,7 @@ typedef struct
 #define N_MX25L3205_SECTORS		(1024)
 #define N_MX25L6405_SECTORS		(2048)
 #define N_MX25L12805_SECTORS		(4096)
+#define N_MX25L25605_SECTORS        (8192)
 #define N_W25Q64BV_SECTORS		(2048)
 #define N_W25Q128BV_SECTORS		(4096)
 #define N_N25Q128_SECTORS		( 256)
@@ -354,6 +356,9 @@ static struct mtd_erase_region_info mx25l6405_regions =
 
 static struct mtd_erase_region_info mx25l12805_regions =
 	{0, MX25LXXXX_SECT_SIZE, N_MX25L12805_SECTORS};
+
+static struct mtd_erase_region_info mx25l25605_regions =
+    {0, MX25LXXXX_SECT_SIZE, N_MX25L25605_SECTORS};
 
 /* winbond flashes */
 static struct mtd_erase_region_info w25q64bv_regions =
@@ -428,6 +433,10 @@ static struct sfl_flash_info sfl_data [] = {
     { "mx25l12805", mx25lxxxx_probe, MX25L12805_ID, MX25LXXXX_SECT_SIZE,
 			N_MX25L12805_SECTORS, MX25LXXXX_PAGE_SIZE, 0x3C, 1,
 			MX25LXXXX_PROT_RATIO, &mx25l12805_regions, &mx25lxxxx_cmd_table, MX25LXXXX_SECT_PER_BLOCK },
+
+    { "mx25l25605", mx25lxxxx_probe, MX25L25605_ID, MX25LXXXX_SECT_SIZE,
+            N_MX25L25605_SECTORS, MX25LXXXX_PAGE_SIZE, 0x3C, 1,
+            MX25LXXXX_PROT_RATIO, &mx25l25605_regions, &mx25lxxxx_cmd_table, MX25LXXXX_SECT_PER_BLOCK },
 
 	{ "w25q64bv", w25qxxxx_probe, W25Q64BV_ID, W25QXXXBV_SECT_SIZE,
 			N_W25Q64BV_SECTORS, W25QXXXBV_PAGE_SIZE, 0x3C, 1,

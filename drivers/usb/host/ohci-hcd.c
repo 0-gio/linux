@@ -806,6 +806,17 @@ static irqreturn_t ohci_irq (struct usb_hcd *hcd)
 		ohci_writel(ohci, OHCI_INTR_RD | OHCI_INTR_RHSC,
 				&regs->intrstatus);
 
+#ifdef CONFIG_FUSIV_VX185
+		/* Workaround-2: Even if we have one 1.1 device connected,
+		 * set the CF bit to 0 so that port routing logic default
+		 * routes each port to OHCI controller.
+		 */
+		if (!(*(volatile unsigned long *)0xb90000ec & (0x01000000))) {
+			if ((*(volatile unsigned long *)0xb9110054 & 0x00000001) ||
+		    	    *(volatile unsigned long *)0xb9110058 & 0x00000001)
+				*(volatile unsigned long *)0xb9120050 &= 0xfffffffe;
+		}
+#endif		
 		/* NOTE: Vendors didn't always make the same implementation
 		 * choices for RHSC.  Many followed the spec; RHSC triggers
 		 * on an edge, like setting and maybe clearing a port status
@@ -1069,6 +1080,11 @@ MODULE_LICENSE ("GPL");
 #ifdef CONFIG_FUSIV_VX180
 #include "ohci-ikf68xx.c"
 #define PLATFORM_DRIVER		ohci_hcd_ikf68xx_driver
+#endif
+
+#ifdef CONFIG_FUSIV_VX185
+#include "ohci-ikf71xx.c"
+#define PLATFORM_DRIVER         ohci_hcd_ikf71xx_driver
 #endif
 
 #ifdef CONFIG_USB_OHCI_HCD_PPC_OF

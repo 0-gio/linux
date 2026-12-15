@@ -107,6 +107,43 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 	unsigned int csum;
 	int carry;
 
+#if defined(CONFIG_FUSIV_VX185) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
+	const unsigned short *halfword = (const unsigned short *)word;
+	unsigned int last_csum;
+	
+	if (likely(((unsigned int)iph & 3) == 2)) {
+		/* Handle 2 byte mis-aligned IP header */
+		word = (const unsigned int *)(halfword + 1);
+		stop = (const unsigned int *)((unsigned int)stop & ~2);
+		csum = halfword[0];
+		csum += word[0];
+		carry = (csum < word[0]);
+		csum += carry;
+		
+		csum += word[1];
+		carry = (csum < word[1]);
+		csum += carry;
+		
+		csum += word[2];
+		carry = (csum < word[2]);
+		csum += carry;
+		
+		word += 3;
+		do {
+			csum += *word;
+			carry = (csum < *word);
+			csum += carry;
+			word++;
+		} while (word != stop);
+		
+		last_csum = csum;
+		csum += *(unsigned short *)word;
+		carry = (csum < last_csum);
+		csum += carry;
+		
+		return csum_fold(csum);
+	}
+#endif
 	csum = word[0];
 	csum += word[1];
 	carry = (csum < word[1]);

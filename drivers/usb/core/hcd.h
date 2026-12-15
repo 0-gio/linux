@@ -21,6 +21,10 @@
 
 #include <linux/rwsem.h>
 
+#ifdef CONFIG_FUSIV_VX185
+#include <vx185_int.h>
+#endif
+
 #ifdef CONFIG_AVM_NET_TRACE
 #include "avmusbtrace.h"
 #endif
@@ -280,7 +284,11 @@ void hcd_buffer_free(struct usb_bus *bus, size_t size,
 	void *addr, dma_addr_t dma);
 
 /* generic bus glue, needed for host controllers that don't use PCI */
+#if defined (CONFIG_FUSIV_VX185) &&  defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+extern irqreturn_t usb_hcd_irq(int irq, fusiv_irq_params_t *);
+#else
 extern irqreturn_t usb_hcd_irq(int irq, void *__hcd);
+#endif
 
 extern void usb_hc_died(struct usb_hcd *hcd);
 extern void usb_hcd_poll_rh_status(struct usb_hcd *hcd);

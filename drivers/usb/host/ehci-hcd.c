@@ -568,7 +568,7 @@ static int ehci_run (struct usb_hcd *hcd)
 	hcd->uses_new_polling = 1;
 	hcd->poll_rh = 0;
 
-#ifndef CONFIG_MACH_FUSIV
+#if !defined(CONFIG_FUSIV_VX180) && !defined(CONFIG_FUSIV_VX160)
 	/* EHCI spec section 4.1 */
 	if ((retval = ehci_reset(ehci)) != 0) {
 		ehci_mem_cleanup(ehci);
@@ -1055,6 +1055,10 @@ MODULE_LICENSE ("GPL");
 #define	PLATFORM_DRIVER	        ehci_hcd_ikf68xx_driver	
 #endif
 
+#ifdef CONFIG_FUSIV_VX185
+#include "ehci-ikf71xx.c"
+#define	PLATFORM_DRIVER	        ehci_hcd_ikf71xx_driver	
+#endif
 #if !defined(PCI_DRIVER) && !defined(PLATFORM_DRIVER) && \
     !defined(PS3_SYSTEM_BUS_DRIVER) && !defined(OF_PLATFORM_DRIVER)
 #error "missing bus glue for ehci-hcd"

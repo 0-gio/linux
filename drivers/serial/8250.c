@@ -67,6 +67,14 @@
 #include "suncore.h"
 #endif
 
+#ifdef CONFIG_FUSIV_VX185
+#include <asm/mach-fusiv/vx185_int.h>
+#endif
+
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+fusiv_irq_params_t      serial_fusiv_irq;
+#endif
+
 /*
  * Configuration:
  *   share_irqs - whether we pass IRQF_SHARED to request_irq().  This option
@@ -77,6 +85,13 @@ static unsigned int share_irqs = SERIAL8250_SHARE_IRQS;
 static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
+
+#if 0	/* This piece of code is commented to resolve Bug# 24551 & 24334 */ 	
+#if defined (CONFIG_MACH_FUSIV)
+extern void fusiv_uart_get_options(struct uart_port *uart, int *baud,
+                           int *parity, int *bits);
+#endif
+#endif
 
 static int serial_index(struct uart_port *port)
 {
@@ -147,7 +162,6 @@ static const struct old_serial_port old_serial_port[] = {
 static unsigned long probe_rsa[PORT_RSA_MAX];
 static unsigned int probe_rsa_count;
 #endif /* CONFIG_SERIAL_8250_RSA  */
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -347,7 +361,14 @@ static const struct serial8250_config uart_config[] = {
 		.tx_loadsz	= 32,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
 		.flags		= UART_CAP_FIFO | UART_CAP_UUE,
-	}
+	},
+	[PORT_RM9000] = {
+		.name		= "RM9000",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO,
+	},
 };
 
 #if defined (CONFIG_SERIAL_8250_AU1X00)
@@ -1603,7 +1624,11 @@ static void serial8250_handle_port(struct uart_8250_port *up)
  */
 static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
 {
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	struct irq_info *i = (struct irq_info *) (((fusiv_irq_params_t *) dev_id)->priv);
+#else
 	struct irq_info *i = dev_id;
+#endif
 	struct list_head *l, *end = NULL;
 	int pass_counter = 0, handled = 0;
 
@@ -1726,8 +1751,15 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 		i->head = &up->list;
 		spin_unlock_irq(&i->lock);
 
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+		serial_fusiv_irq.ipc_src = UART1_INT;
+		serial_fusiv_irq.priv = (void *) i;
+		ret = request_irq(up->port.irq, serial8250_interrupt,
+                                  irq_flags, "serial", &serial_fusiv_irq);
+#else
 		ret = request_irq(up->port.irq, serial8250_interrupt,
 				  irq_flags, "serial", i);
+#endif
 		if (ret < 0)
 			serial_do_unlink(i, up);
 	}
@@ -2283,7 +2315,7 @@ static void
 serial8250_set_termios(struct uart_port *port, struct ktermios *termios,
 		       struct ktermios *old)
 {
-
+/* We commented below piece of code to resolve Bug# 24551 & 24334 */ 
 #if !defined(CONFIG_MACH_FUSIV)
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 	unsigned char cval, fcr = 0;
@@ -2690,11 +2722,9 @@ static void __init serial8250_isa_init_ports(void)
 	static int first = 1;
 	int i;
 
-
 	if (!first)
 		return;
 	first = 0;
-
 
 	for (i = 0; i < nr_uarts; i++) {
 		struct uart_8250_port *up = &serial8250_ports[i];
@@ -2846,7 +2876,10 @@ static int __init serial8250_console_setup(struct console *co, char *options)
 
 	if (options)
 		uart_parse_options(options, &baud, &parity, &bits, &flow);
-
+#if 0 //defined (CONFIG_MACH_FUSIV)
+	else
+		fusiv_uart_get_options(port, &baud, &parity, &bits);
+#endif
 	return uart_set_options(port, co, baud, parity, bits, flow);
 #endif
 }

@@ -16,7 +16,7 @@
 #endif
 
 
-#define DEBUG_PROM_INIT
+/*--- #define DEBUG_PROM_INIT ---*/
 
 #if defined(CONFIG_ARCH_PUMA5)
 #warning: todo ? prom_getenv in arch/arm/kernel/setup.c ?!
@@ -48,9 +48,9 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 #else
 #if defined(DEBUG_PROM_INIT)
     printk("[prom_init] 0x%p\n", _prom_envp);
-    printk("[prom_init] 0x%p [0]\n", _prom_envp[0]);
-    printk("[prom_init] 0x%p [1]\n", _prom_envp[1]);
-    printk("[prom_init] 0x%p [2]\n", _prom_envp[2]);
+    printk("[prom_init] 0x%x [0]\n", _prom_envp[0]);
+    printk("[prom_init] 0x%x [1]\n", _prom_envp[1]);
+    printk("[prom_init] 0x%x [2]\n", _prom_envp[2]);
 #endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
     if(((_prom_envp[1] & 0xC0000000) == 0x80000000) && ((_prom_envp[2] & 0xC0000000) == 0x80000000)) {
 #if defined(DEBUG_PROM_INIT)
@@ -83,6 +83,8 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
                 break;
             case ENV_LOCATION_PHY_RAM:
                 printk("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)phys_to_virt(_prom_envp[i]), (char *)phys_to_virt(_prom_envp[i + 1]));
+                break;
+            case ENV_LOCATION_VIRT_RAM:
                 break;
         }
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/

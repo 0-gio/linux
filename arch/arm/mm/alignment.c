@@ -623,7 +623,7 @@ thumb2arm(u16 tinstr)
 	}
 }
 
-static int 
+static int
 print_mem_config(struct mm_struct *mmm, unsigned long addr) {
     struct vm_area_struct *vm;
     unsigned int i = 0;

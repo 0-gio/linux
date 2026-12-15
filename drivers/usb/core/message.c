@@ -1511,6 +1511,7 @@ int usb_set_configuration(struct usb_device *dev, int configuration)
 	struct usb_host_config *cp = NULL;
 	struct usb_interface **new_interfaces = NULL;
 	int n, nintf;
+	int hub_found = 0,msd_found = 0;
 
 	if (dev->authorized == 0 || configuration == -1)
 		configuration = 0;
@@ -1655,6 +1656,12 @@ free_interfaces:
 			"adding %s (config #%d, interface %d)\n",
 			dev_name(&intf->dev), configuration,
 			intf->cur_altsetting->desc.bInterfaceNumber);
+	
+		if(intf->cur_altsetting->desc.bInterfaceClass == USB_CLASS_MASS_STORAGE)
+			msd_found |= (1 << nintf);
+		if(intf->cur_altsetting->desc.bInterfaceClass == USB_CLASS_HUB)
+			hub_found |= (1 << nintf);
+
 		ret = device_add(&intf->dev);
 		if (ret != 0) {
 			dev_err(&dev->dev, "device_add(%s) --> %d\n",
@@ -1663,6 +1670,10 @@ free_interfaces:
 		}
 		usb_create_sysfs_intf_files(intf);
 	}
+
+	if(!((msd_found) || (hub_found)))
+		printk("USB Warning: Device %s From %s Not Supported\n",
+				dev->product, dev->manufacturer);
 
 	usb_autosuspend_device(dev);
 	return 0;

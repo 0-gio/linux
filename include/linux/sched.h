@@ -1,6 +1,10 @@
 #ifndef _LINUX_SCHED_H
 #define _LINUX_SCHED_H
 
+#if defined(CONFIG_AVM_WATCHDOG)
+extern volatile struct task_struct *hungingtask;
+#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+
 /*
  * cloning flags:
  */
@@ -2088,9 +2092,20 @@ static inline int fatal_signal_pending(struct task_struct *p)
 }
 
 static inline int signal_pending_state(long state, struct task_struct *p)
-{
-	if (!(state & (TASK_INTERRUPTIBLE | TASK_WAKEKILL)))
+{	
+    if (!(state & (TASK_INTERRUPTIBLE | TASK_WAKEKILL))) {
+#if defined(CONFIG_AVM_WATCHDOG)
+       if(p == hungingtask) {
+            /*--------------------------------------------------------------------------------*\
+            mbahr: softwatchdog want to kill this process with SIGBUS to get actual position in USERLAND
+                  even if TASK_UNINTERRUPTIBLE
+            \*--------------------------------------------------------------------------------*/
+            hungingtask = NULL;
+            return 1;
+        }
+#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 		return 0;
+    }
 	if (!signal_pending(p))
 		return 0;
 

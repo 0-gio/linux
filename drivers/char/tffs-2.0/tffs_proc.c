@@ -39,9 +39,7 @@
 #define DEV_ADAM2	    6
 #define DEV_ADAM2_ENV	    1
 
-#define ADAM2_ENV_STR_SIZE  80
-
-static char info[ADAM2_ENV_STR_SIZE];
+#define ADAM2_ENV_STR_SIZE  FLASH_ENV_ENTRY_SIZE        /*--- 256 Bytes ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -51,6 +49,8 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
                                    void        *buffer,
                                    size_t      *lenp,
                                    loff_t      *ppos) {
+
+    char info[ADAM2_ENV_STR_SIZE];
     char *val, len;
     char *default_val = NULL;
     int free_val;
@@ -59,7 +59,7 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
             /*--- (int)filp->f_pos, (int)ctl->ctl_name, (int)write, (int)*lenp, (int)*ppos); ---*/
 
     if(write) {
-        printk("write not supported\n");
+        printk(KERN_ERR"write not supported\n");
         return -EFAULT;
     }
 	if (!*lenp || (filp->f_pos && !write)) {
@@ -75,7 +75,7 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
             default_val = "";
             break;
         default:
-            printk(KERN_ERR"avm_urlader_getenv_proc: id %x not supported\n", ctl->ctl_name);
+            printk(KERN_ERR"%s: id %x not supported\n", __func__, ctl->ctl_name);
             return -EFAULT;
     }
 
@@ -91,8 +91,6 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
         free_val = 0;
     }
 
-    len   = 0;
-
     /* Scan thru the flash, looking for each possible variable index */
     len = strnlen(val, ADAM2_ENV_STR_SIZE);
     /*--- printk(KERN_INFO"[avm_urlader_getenv_proc] val=%s len=%u\n", val, len); ---*/
@@ -106,8 +104,9 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
         len = *lenp;
 
     if(len) {
-        if(copy_to_user(buffer, info, len))
+        if(copy_to_user(buffer, info, len)) {
             return -EFAULT;
+        }
     }
 
     *lenp = len;
@@ -122,6 +121,7 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 extern unsigned int avm_reset_status(void);
+extern void set_reboot_status_to_Update(void);
 static int avm_urlader_reset_status_proc(ctl_table   *ctl,
                                    int          write,
                                    struct file *filp,
@@ -132,38 +132,60 @@ static int avm_urlader_reset_status_proc(ctl_table   *ctl,
     unsigned int status;
     unsigned char *reason;
 
-    if(write) {
-        printk(KERN_WARNING"write not supported\n");
-        return -EFAULT;
-    }
-
-	if (!*lenp || (filp->f_pos && !write)) {
+	if (!*lenp || (*ppos && !write)) {
 		*lenp = 0;
 		return 0;
 	}
 
-    status = avm_reset_status();
-    switch (status) {
-        case 0:
-            reason = "poweron";
-            break;
-        case 1:
-            reason = "software";
-            break;
-        case 2:
-            reason = "watchdog";
-            break;
-        default:
-            reason = "unbekannt";
-            break;
-    }
+    if(write) {
+        char info[ADAM2_ENV_STR_SIZE];
+    
+        if (*lenp < ADAM2_ENV_STR_SIZE) {
+            copy_from_user(info, buffer, *lenp);
+            if (info[*lenp - 1] == '\n')
+                info[*lenp - 1] = 0;
+            else
+                info[*lenp] = 0;
+            *ppos = *lenp;
+        } else {
+            return -EFAULT;
+        }
 
-    *lenp = strlen(reason);
-    filp->f_pos = *lenp;
-    *ppos = *lenp;
+        /*--- printk(KERN_ERR "{%s} write -%s-\n", __func__, info); ---*/
 
-    if(copy_to_user(buffer, reason, *lenp)) {
-        return -EFAULT;
+        if ( ! strcmp(info, "FW-Update")) {
+            set_reboot_status_to_Update();
+        } else if ( ! strcmp(info, "reboot")) {
+            set_reboot_status_to_Update();
+        } else
+            return -EFAULT;
+    } else {
+
+        status = avm_reset_status();
+        switch (status) {
+            case 0:
+                reason = "poweron";
+                break;
+            case 1:
+                reason = "software";
+                break;
+            case 2:
+                reason = "watchdog";
+                break;
+            case 3:
+                reason = "reboot";
+                break;
+            default:
+                reason = "unbekannt";
+                break;
+        }
+
+        *lenp = strlen(reason);
+        *ppos = *lenp;
+
+        if(copy_to_user(buffer, reason, *lenp)) {
+            return -EFAULT;
+        }
     }
 
     return 0;
@@ -232,76 +254,88 @@ static int avm_urlader_get_config(ctl_table   *ctl,
 static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * filp,
 			void *buffer, size_t *lenp, loff_t *ppos)
 {
-	char *var, *val, *ptr;
-        int ret, i;
-        size_t total, len;
+    char *var, *val, *ptr;
+    int i;
+    size_t total, len;
 
 
-	if (!*lenp || (filp->f_pos && !write)) {
-		*lenp = 0;
-		return 0;
-	}
-
-	if(ctl->ctl_name != DEV_ADAM2_ENV) {
-                return -ENODEV;
+    if (!*lenp || (filp->f_pos && !write)) {
+        *lenp = 0;
+        return 0;
     }
 
-	if(write) {
-		ret = proc_dostring(ctl, write, filp, buffer, lenp, ppos);
+    if(ctl->ctl_name != DEV_ADAM2_ENV) {
+        return -ENODEV;
+    }
 
-                ptr = strpbrk(info, " \t");
-                if(!ptr)	{
-			/* We have no way to distinguish between unsetting a
-			 * variable and setting a non-value variable.
-			 *
-			 * Consequently, we will treat any variable
-			 * without a value as an unset request.
-			 */
-			avm_urlader_env_unset_variable(info);
-		} else {
-			/* Set the variable-value pair in flash */
-			*ptr++ = 0;
-			if(avm_urlader_env_set_variable(info, ptr) != 0) {
-				printk(KERN_NOTICE "Defragging the environment variable region.\n");
-				avm_urlader_env_defrag();
-				if( avm_urlader_env_set_variable(info, ptr) != 0 )
-					printk(KERN_WARNING "Failed to write %s to environment variable region.\n", info);
-			}
-		}
+    if(write) {
+        char info[ADAM2_ENV_STR_SIZE];
 
-	} else {
-		total=0;
-		len=0;
-		/* Scan thru the flash, looking for each possible variable index */
-		for(i = 0; i < MAX_ENV_ENTRY; i++) {
-            if( (var=avm_urlader_env_get_variable(i))!=NULL ) {
-				if( (val=avm_urlader_env_get_value(var)) != NULL) {
-					len = sprintf(info, "%s\t%s\n", var, val);
-					kfree(val);
-				}
+        if (*lenp < ADAM2_ENV_STR_SIZE) {
+            copy_from_user(info, buffer, *lenp);
+            if (info[*lenp - 1] == '\n')
+                info[*lenp - 1] = 0;
+            else
+                info[*lenp] = 0;
+            *ppos = *lenp;
+            filp->f_pos += *lenp;
+        } else {
+            return -EFAULT;
+        }
 
-				kfree(var);
+        ptr = strpbrk(info, " \t");
+        if(!ptr)	{
+            /* We have no way to distinguish between unsetting a
+             * variable and setting a non-value variable.
+             *
+             * Consequently, we will treat any variable
+             * without a value as an unset request.
+             */
+            avm_urlader_env_unset_variable(info);
+        } else {
+            /* Set the variable-value pair in flash */
+            *ptr++ = 0;
+            if(avm_urlader_env_set_variable(info, ptr) != 0) {
+                printk(KERN_NOTICE "Defragging the environment variable region.\n");
+                avm_urlader_env_defrag();
+                if( avm_urlader_env_set_variable(info, ptr) != 0 )
+                    printk(KERN_WARNING "Failed to write %s to environment variable region.\n", info);
+            }
+        }
 
-				if(len > *lenp - total)
-					len = *lenp - total;
+    } else {
+        len = total = 0;
+        /* Scan thru the flash, looking for each possible variable index */
+        for(i = 0; i < MAX_ENV_ENTRY; i++) {
+            if( (var = avm_urlader_env_get_variable(i)) != NULL ) {
+                char info[ADAM2_ENV_STR_SIZE * 2];
+                if( (val = avm_urlader_env_get_value(var)) != NULL) {
+                    len = snprintf(info, ( ADAM2_ENV_STR_SIZE * 2), "%s\t%s\n", var, val);
+                    kfree(val);
+                }
 
-				if(len) {
-					if(copy_to_user(buffer+total, info, len))
-						return -EFAULT;
-				}
+                kfree(var);
+
+                if(len > *lenp - total)
+                    len = *lenp - total;
+
+                if(len) {
+                    if(copy_to_user(buffer+total, info, len))
+                        return -EFAULT;
+                }
 #if !defined(CONFIG_TFFS_ENV)
-				else {
-					break;
-				}
+                else {
+                    break;
+                }
 #endif /*--- #if !defined(CONFIG_TFFS_ENV) ---*/
-				total += len;
+                total += len;
                 len = 0;
-			}
-		}
-		*lenp = total;
+            }
+        }
+        *lenp = total;
         *ppos += total;
-		filp->f_pos += total;
-	}
+        filp->f_pos += total;
+    }
 
     return 0;
 }
@@ -312,31 +346,31 @@ ctl_table avm_urlader_env_table[] = {
 	{
         .ctl_name       = DEV_ADAM2_ENV, 
         .procname       = "environment", 
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
+        .data           = NULL, 
+        .maxlen         = 0,
         .mode           = 0644, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_setenv_sysctl 
     }, {
         .ctl_name       = FLASH_FS_FIRMWARE_VERSION, 
         .procname       = "firmware_version", 
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
+        .data           = NULL, 
+        .maxlen         = 0,
+        .mode           = 0444, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_getenv_proc
     }, {
         .ctl_name       = FLASH_FS_ANNEX, 
         .procname       = "annex",            
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
+        .data           = NULL, 
+        .maxlen         = 0,
+        .mode           = 0444, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_getenv_proc
     }, {
         .procname       = "reboot_status",            
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE,
+        .data           = NULL, 
+        .maxlen         = 0,
         .mode           = 0644, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_reset_status_proc
@@ -344,8 +378,8 @@ ctl_table avm_urlader_env_table[] = {
 #if defined(CONFIG_ARCH_PUMA5)
     {
         .procname       = "config",            
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
+        .data           = NULL, 
+        .maxlen         = 0, 
         .mode           = 0644, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_get_config
@@ -381,9 +415,6 @@ static void avm_urlader_env_sysctl_register(void)
 		return;
 
 	avm_urlader_sysctl_header  = register_sysctl_table(avm_urlader_root_table);
-
-	/* set the defaults */
-	info[0] = 0;
 
 	initialized = 1;
 }
@@ -479,7 +510,7 @@ int tffs_read_proc ( char *page, char **start, off_t off,int count, int *eof, vo
 #if defined(CONFIG_TFFS_EXCLUSIVE)
     len += sprintf(page + len, "mode: read/write: exclusive\n");
 #else /*--- #if defined(CONFIG_TFFS_EXCLUSIVE) ---*/
-    len += sprintf(page + len, "mode: read/write: sheared\n");
+    len += sprintf(page + len, "mode: read/write: shared\n");
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_EXCLUSIVE) ---*/
 
     if(len + begin > off + count)

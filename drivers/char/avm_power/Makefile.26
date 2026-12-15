@@ -44,6 +44,10 @@ avm_power-objs	+=   \
 					 we_led.o \
 					 we_wlan.o 
 endif
+ifeq ($(CONFIG_AR10),y)
+avm_power-objs	+=   \
+					 temperature_policy.o
+endif
 ifeq ($(CONFIG_FUSIV_VX180),y)
 avm_power-objs	+=   \
 					 wyatt_earp_vx180.o \
