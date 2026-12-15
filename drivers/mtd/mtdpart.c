@@ -55,12 +55,9 @@ static void mtd_partition_split(struct mtd_info *master, struct mtd_part *part);
 
 /*
  * Given a pointer to the MTD object in the mtd_part structure, we can retrieve
- * the pointer to that structure.
+ * the pointer to that structure with this macro.
  */
-static inline struct mtd_part *mtd_to_part(const struct mtd_info *mtd)
-{
-	return container_of(mtd, struct mtd_part, mtd);
-}
+#define PART(x)  ((struct mtd_part *)(x))
 
 
 /*
@@ -71,7 +68,7 @@ static inline struct mtd_part *mtd_to_part(const struct mtd_info *mtd)
 static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	struct mtd_ecc_stats stats;
 	int res;
 
@@ -90,7 +87,7 @@ static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 static int part_point(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, void **virt, resource_size_t *phys)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 
 	return part->master->_point(part->master, from + part->offset, len,
 				    retlen, virt, phys);
@@ -98,7 +95,7 @@ static int part_point(struct mtd_info *mtd, loff_t from, size_t len,
 
 static int part_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 
 	return part->master->_unpoint(part->master, from + part->offset, len);
 }
@@ -108,7 +105,7 @@ static unsigned long part_get_unmapped_area(struct mtd_info *mtd,
 					    unsigned long offset,
 					    unsigned long flags)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 
 	offset += part->offset;
 	return part->master->_get_unmapped_area(part->master, len, offset,
@@ -118,7 +115,7 @@ static unsigned long part_get_unmapped_area(struct mtd_info *mtd,
 static int part_read_oob(struct mtd_info *mtd, loff_t from,
 		struct mtd_oob_ops *ops)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	int res;
 
 	if (from >= mtd->size)
@@ -133,7 +130,10 @@ static int part_read_oob(struct mtd_info *mtd, loff_t from,
 	if (ops->oobbuf) {
 		size_t len, pages;
 
-		len = mtd_oobavail(mtd, ops);
+		if (ops->mode == MTD_OPS_AUTO_OOB)
+			len = mtd->oobavail;
+		else
+			len = mtd->oobsize;
 		pages = mtd_div_by_ws(mtd->size, mtd);
 		pages -= mtd_div_by_ws(from, mtd);
 		if (ops->ooboffs + ops->ooblen > pages * len)
@@ -153,7 +153,7 @@ static int part_read_oob(struct mtd_info *mtd, loff_t from,
 static int part_read_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_read_user_prot_reg(part->master, from, len,
 						 retlen, buf);
 }
@@ -161,7 +161,7 @@ static int part_read_user_prot_reg(struct mtd_info *mtd, loff_t from,
 static int part_get_user_prot_info(struct mtd_info *mtd, size_t len,
 				   size_t *retlen, struct otp_info *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_get_user_prot_info(part->master, len, retlen,
 						 buf);
 }
@@ -169,7 +169,7 @@ static int part_get_user_prot_info(struct mtd_info *mtd, size_t len,
 static int part_read_fact_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_read_fact_prot_reg(part->master, from, len,
 						 retlen, buf);
 }
@@ -177,7 +177,7 @@ static int part_read_fact_prot_reg(struct mtd_info *mtd, loff_t from,
 static int part_get_fact_prot_info(struct mtd_info *mtd, size_t len,
 				   size_t *retlen, struct otp_info *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_get_fact_prot_info(part->master, len, retlen,
 						 buf);
 }
@@ -185,7 +185,7 @@ static int part_get_fact_prot_info(struct mtd_info *mtd, size_t len,
 static int part_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_write(part->master, to + part->offset, len,
 				    retlen, buf);
 }
@@ -193,7 +193,7 @@ static int part_write(struct mtd_info *mtd, loff_t to, size_t len,
 static int part_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_panic_write(part->master, to + part->offset, len,
 					  retlen, buf);
 }
@@ -201,7 +201,7 @@ static int part_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
 static int part_write_oob(struct mtd_info *mtd, loff_t to,
 		struct mtd_oob_ops *ops)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 
 	if (to >= mtd->size)
 		return -EINVAL;
@@ -213,7 +213,7 @@ static int part_write_oob(struct mtd_info *mtd, loff_t to,
 static int part_write_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_write_user_prot_reg(part->master, from, len,
 						  retlen, buf);
 }
@@ -221,21 +221,21 @@ static int part_write_user_prot_reg(struct mtd_info *mtd, loff_t from,
 static int part_lock_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_lock_user_prot_reg(part->master, from, len);
 }
 
 static int part_writev(struct mtd_info *mtd, const struct kvec *vecs,
 		unsigned long count, loff_t to, size_t *retlen)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_writev(part->master, vecs, count,
 				     to + part->offset, retlen);
 }
 
 static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	int ret;
 
 
@@ -292,13 +292,14 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 		if (mtd->flags & MTD_ERASE_PARTIAL)
 			kfree(instr->erase_buf);
 	}
+
 	return ret;
 }
 
 void mtd_erase_callback(struct erase_info *instr)
 {
 	if (instr->mtd->_erase == part_erase) {
-		struct mtd_part *part = mtd_to_part(instr->mtd);
+		struct mtd_part *part = PART(instr->mtd);
 		size_t wrlen = 0;
 
 		if (instr->mtd->flags & MTD_ERASE_PARTIAL) {
@@ -329,13 +330,14 @@ EXPORT_SYMBOL_GPL(mtd_erase_callback);
 
 static int part_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_lock(part->master, ofs + part->offset, len);
 }
 
 static int part_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
+
 	ofs += part->offset;
 	if (mtd->flags & MTD_ERASE_PARTIAL) {
 		/* round up len to next erasesize and round down offset to prev block */
@@ -347,45 +349,45 @@ static int part_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 
 static int part_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_is_locked(part->master, ofs + part->offset, len);
 }
 
 static void part_sync(struct mtd_info *mtd)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	part->master->_sync(part->master);
 }
 
 static int part_suspend(struct mtd_info *mtd)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return part->master->_suspend(part->master);
 }
 
 static void part_resume(struct mtd_info *mtd)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	part->master->_resume(part->master);
 }
 
 static int part_block_isreserved(struct mtd_info *mtd, loff_t ofs)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	ofs += part->offset;
 	return part->master->_block_isreserved(part->master, ofs);
 }
 
 static int part_block_isbad(struct mtd_info *mtd, loff_t ofs)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	ofs += part->offset;
 	return part->master->_block_isbad(part->master, ofs);
 }
 
 static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	int res;
 
 	ofs += part->offset;
@@ -394,27 +396,6 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
 		mtd->ecc_stats.badblocks++;
 	return res;
 }
-
-static int part_ooblayout_ecc(struct mtd_info *mtd, int section,
-			      struct mtd_oob_region *oobregion)
-{
-	struct mtd_part *part = mtd_to_part(mtd);
-
-	return mtd_ooblayout_ecc(part->master, section, oobregion);
-}
-
-static int part_ooblayout_free(struct mtd_info *mtd, int section,
-			       struct mtd_oob_region *oobregion)
-{
-	struct mtd_part *part = mtd_to_part(mtd);
-
-	return mtd_ooblayout_free(part->master, section, oobregion);
-}
-
-static const struct mtd_ooblayout_ops part_ooblayout_ops = {
-	.ecc = part_ooblayout_ecc,
-	.free = part_ooblayout_free,
-};
 
 static inline void free_partition(struct mtd_part *p)
 {
@@ -633,7 +614,7 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 			slave->mtd.erasesize = slave->mtd.size;
 	}
 
-	mtd_set_ooblayout(&slave->mtd, &part_ooblayout_ops);
+	slave->mtd.ecclayout = master->ecclayout;
 	slave->mtd.ecc_step_size = master->ecc_step_size;
 	slave->mtd.ecc_strength = master->ecc_strength;
 	slave->mtd.bitflip_threshold = master->bitflip_threshold;
@@ -658,7 +639,7 @@ static ssize_t mtd_partition_offset_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct mtd_info *mtd = dev_get_drvdata(dev);
-	struct mtd_part *part = mtd_to_part(mtd);
+	struct mtd_part *part = PART(mtd);
 	return snprintf(buf, PAGE_SIZE, "%lld\n", part->offset);
 }
 
@@ -1089,11 +1070,7 @@ struct mtd_info *mtdpart_get_master(const struct mtd_info *mtd)
 	if (!mtd_is_partition(mtd))
 		return (struct mtd_info *)mtd;
 
-#ifdef PART
 	return PART(mtd)->master;
-#else
-	return mtd_to_part(mtd)->master;
-#endif
 }
 EXPORT_SYMBOL_GPL(mtdpart_get_master);
 
@@ -1102,11 +1079,7 @@ uint64_t mtdpart_get_offset(const struct mtd_info *mtd)
 	if (!mtd_is_partition(mtd))
 		return 0;
 
-#ifdef PART
 	return PART(mtd)->offset;
-#else
-	return mtd_to_part(mtd)->offset;
-#endif
 }
 EXPORT_SYMBOL_GPL(mtdpart_get_offset);
 
@@ -1116,6 +1089,6 @@ uint64_t mtd_get_device_size(const struct mtd_info *mtd)
 	if (!mtd_is_partition(mtd))
 		return mtd->size;
 
-	return mtd_to_part(mtd)->master->size;
+	return PART(mtd)->master->size;
 }
 EXPORT_SYMBOL_GPL(mtd_get_device_size);

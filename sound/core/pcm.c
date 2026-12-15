@@ -25,11 +25,9 @@
 #include <linux/time.h>
 #include <linux/mutex.h>
 #include <linux/device.h>
-#include <linux/nospec.h>
 #include <sound/core.h>
 #include <sound/minors.h>
 #include <sound/pcm.h>
-#include <sound/timer.h>
 #include <sound/control.h>
 #include <sound/info.h>
 
@@ -126,7 +124,6 @@ static int snd_pcm_control_ioctl(struct snd_card *card,
 				return -EFAULT;
 			if (stream < 0 || stream > 1)
 				return -EINVAL;
-			stream = array_index_nospec(stream, 2);
 			if (get_user(subdevice, &info->subdevice))
 				return -EFAULT;
 			mutex_lock(&register_mutex);
@@ -152,9 +149,7 @@ static int snd_pcm_control_ioctl(struct snd_card *card,
 				err = -ENXIO;
 				goto _error;
 			}
-			mutex_lock(&pcm->open_mutex);
 			err = snd_pcm_info_user(substream, info);
-			mutex_unlock(&pcm->open_mutex);
 		_error:
 			mutex_unlock(&register_mutex);
 			return err;
@@ -747,6 +742,9 @@ int snd_pcm_new_stream(struct snd_pcm *pcm, int stream, int substream_count)
 		}
 		substream->group = &substream->self_group;
 		spin_lock_init(&substream->self_group.lock);
+#ifdef CONFIG_AUDIO_QGKI
+		spin_lock_init(&substream->runtime_lock);
+#endif
 		mutex_init(&substream->self_group.mutex);
 		INIT_LIST_HEAD(&substream->self_group.substreams);
 		list_add_tail(&substream->link_list, &substream->self_group.substreams);
@@ -1017,9 +1015,15 @@ int snd_pcm_attach_substream(struct snd_pcm *pcm, int stream,
 void snd_pcm_detach_substream(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime;
+#ifdef CONFIG_AUDIO_QGKI
+	unsigned long flags = 0;
+#endif
 
 	if (PCM_RUNTIME_CHECK(substream))
 		return;
+#ifdef CONFIG_AUDIO_QGKI
+	spin_lock_irqsave(&substream->runtime_lock, flags);
+#endif
 	runtime = substream->runtime;
 	if (runtime->private_free != NULL)
 		runtime->private_free(runtime);
@@ -1028,16 +1032,14 @@ void snd_pcm_detach_substream(struct snd_pcm_substream *substream)
 	snd_free_pages((void*)runtime->control,
 		       PAGE_ALIGN(sizeof(struct snd_pcm_mmap_control)));
 	kfree(runtime->hw_constraints.rules);
-	/* Avoid concurrent access to runtime via PCM timer interface */
-	if (substream->timer)
-		spin_lock_irq(&substream->timer->lock);
-	substream->runtime = NULL;
-	if (substream->timer)
-		spin_unlock_irq(&substream->timer->lock);
 	kfree(runtime);
+	substream->runtime = NULL;
 	put_pid(substream->pid);
 	substream->pid = NULL;
 	substream->pstr->substream_opened--;
+#ifdef CONFIG_AUDIO_QGKI
+	spin_unlock_irqrestore(&substream->runtime_lock, flags);
+#endif
 }
 
 static ssize_t show_pcm_class(struct device *dev,

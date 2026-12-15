@@ -3,8 +3,6 @@
 #
 obj-$(CONFIG_USB_PHY)			+= phy.o
 obj-$(CONFIG_OF)			+= of.o
-obj-$(CONFIG_USB_OTG_WAKELOCK)		+= otg-wakelock.o
-obj-$(CONFIG_DUAL_ROLE_USB_INTF)	+= class-dual-role.o
 
 # transceiver drivers, keep the list sorted
 
@@ -29,3 +27,6 @@ obj-$(CONFIG_USB_RCAR_PHY)		+= phy-rcar-usb.o
 obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
 obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
 obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
+obj-$(CONFIG_USB_QCOM_QUSB_PHY)		+= phy-msm-qusb.o
+obj-$(CONFIG_USB_QCOM_QMP_PHY)		+= phy-msm-ssusb-qmp.o
+obj-$(CONFIG_USB_QCA_M31_PHY)		+= phy-qca-m31.o

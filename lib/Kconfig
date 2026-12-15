@@ -218,26 +218,26 @@ config 842_DECOMPRESS
 	tristate
 
 config ZLIB_INFLATE
-	tristate
+	tristate "ZLIB inflate support"
 
 config ZLIB_DEFLATE
-	tristate "ZLIB_DEFLATE function"
+	tristate "ZLIB deflate support"
 	select BITREVERSE
 
 config LZO_COMPRESS
-	tristate
+	tristate "LZO compress support"
 
 config LZO_DECOMPRESS
-	tristate
+	tristate "LZO decompress support"
 
 config LZ4_COMPRESS
-	tristate
+	tristate "LZ4 compress support"
 
 config LZ4HC_COMPRESS
-	tristate
+	tristate "LZ4HC compress support"
 
 config LZ4_DECOMPRESS
-	tristate
+	tristate "LZ4 decompress support"
 
 source "lib/xz/Kconfig"
 
@@ -246,6 +246,9 @@ config LZMA_COMPRESS
 
 config LZMA_DECOMPRESS
     tristate
+
+config RLE_DECOMPRESS
+	tristate
 
 #
 # These all provide a common interface (hence the apparent duplication with
@@ -537,8 +540,13 @@ config ARCH_HAS_PMEM_API
 config ARCH_HAS_MMIO_FLUSH
 	bool
 
-config STACKDEPOT
-	bool
-	select STACKTRACE
+config QMI_ENCDEC
+	bool "QMI Encode/Decode Library"
+	help
+	 Library to encode & decode QMI messages from within
+	 the kernel. The kernel drivers encode the C structure into
+	 QMI message wire format and then send it over a transport.
+	 The kernel drivers receive the QMI message over a transport
+	 and then decode it into a C structure.
 
 endmenu

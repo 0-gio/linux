@@ -47,6 +47,14 @@
 #include <net/netns/generic.h>
 #include <net/rtnetlink.h>
 #include <net/dst_metadata.h>
+#include <net/vxlan.h>
+
+/* add by wanghao */
+#ifdef CONFIG_SFE_TUNNEL_HEADER
+int (*sfe_tunnel_6in4ParsePtr)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(sfe_tunnel_6in4ParsePtr);
+#endif
+/* add end */
 
 int iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 		  __be32 src, __be32 dst, __u8 proto,
@@ -55,7 +63,13 @@ int iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 	int pkt_len = skb->len - skb_inner_network_offset(skb);
 	struct net *net = dev_net(rt->dst.dev);
 	struct iphdr *iph;
+	struct net_device *in_dev = NULL;
 	int err;
+	int skb_iif;
+	int (*tunnel_parse)(struct sk_buff *skb) = NULL;
+
+	/* Save input interface index */
+	skb_iif = skb->skb_iif;
 
 	skb_scrub_packet(skb, xnet);
 
@@ -71,7 +85,7 @@ int iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 
 	iph->version	=	4;
 	iph->ihl	=	sizeof(struct iphdr) >> 2;
-	iph->frag_off	=	ip_mtu_locked(&rt->dst) ? 0 : df;
+	iph->frag_off	=	df;
 	iph->protocol	=	proto;
 	iph->tos	=	tos;
 	iph->daddr	=	dst;
@@ -79,7 +93,25 @@ int iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 	iph->ttl	=	ttl;
 	__ip_select_ident(net, iph, skb_shinfo(skb)->gso_segs ?: 1);
 
+	/* add by wanghao */
+#ifdef CONFIG_SFE_TUNNEL_HEADER
+	tunnel_parse = rcu_dereference(sfe_tunnel_6in4ParsePtr);
+	if (tunnel_parse) {
+		tunnel_parse(skb);
+	}
+#endif
+	/* add end */
+
+	/* Get input interface */
+	if (skb_iif)
+		in_dev = __dev_get_by_index(&init_net, skb_iif);
+
+	if (proto == IPPROTO_IPV6 || proto == IPPROTO_GRE ||
+			netif_is_vxlan(in_dev))
+		skb->skb_iif = skb_iif;
+
 	err = ip_local_out(net, sk, skb);
+
 	if (unlikely(net_xmit_eval(err)))
 		pkt_len = 0;
 	return pkt_len;

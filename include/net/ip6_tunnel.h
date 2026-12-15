@@ -5,8 +5,10 @@
 #include <linux/netdevice.h>
 #include <linux/if_tunnel.h>
 #include <linux/ip6_tunnel.h>
-#include <net/ip_tunnels.h>
-#include <net/dst_cache.h>
+
+#ifdef CONFIG_TP_IMAGE
+#include <net/ip6_route.h>
+#endif /*CONFIG_TP_IMAGE*/
 
 #define IP6TUNNEL_ERR_TIMEO (30*HZ)
 
@@ -35,16 +37,27 @@ struct __ip6_tnl_parm {
 	__u8 proto;		/* tunnel protocol */
 	__u8 encap_limit;	/* encapsulation limit for tunnel */
 	__u8 hop_limit;		/* hop limit for tunnel */
+	__u8 draft03;		/* FMR using draft03 of map-e */
 	__be32 flowinfo;	/* traffic class and flowlabel for tunnel */
 	__u32 flags;		/* tunnel flags */
 	struct in6_addr laddr;	/* local tunnel end-point address */
 	struct in6_addr raddr;	/* remote tunnel end-point address */
+#ifdef CONFIG_TP_IMAGE
+	struct in_addr fakeIpaddr;
+	__u32 fmrtrunk;
+#endif /*CONFIG_TP_IMAGE*/
 	struct __ip6_tnl_fmr *fmrs;	/* FMRs */
 
 	__be16			i_flags;
 	__be16			o_flags;
 	__be32			i_key;
 	__be32			o_key;
+};
+
+struct ip6_tnl_dst {
+	seqlock_t lock;
+	struct dst_entry __rcu *dst;
+	u32 cookie;
 };
 
 /* IPv6 tunnel */
@@ -54,7 +67,7 @@ struct ip6_tnl {
 	struct net *net;	/* netns for packet i/o */
 	struct __ip6_tnl_parm parms;	/* tunnel configuration parameters */
 	struct flowi fl;	/* flowi template for xmit */
-	struct dst_cache dst_cache;	/* cached dst */
+	struct ip6_tnl_dst __percpu *dst_cache;	/* cached dst */
 
 	int err_count;
 	unsigned long err_time;
@@ -74,6 +87,11 @@ struct ipv6_tlv_tnl_enc_lim {
 	__u8 encap_limit;	/* tunnel encapsulation limit   */
 } __packed;
 
+struct dst_entry *ip6_tnl_dst_get(struct ip6_tnl *t);
+int ip6_tnl_dst_init(struct ip6_tnl *t);
+void ip6_tnl_dst_destroy(struct ip6_tnl *t);
+void ip6_tnl_dst_reset(struct ip6_tnl *t);
+void ip6_tnl_dst_set(struct ip6_tnl *t, struct dst_entry *dst);
 int ip6_tnl_rcv_ctl(struct ip6_tnl *t, const struct in6_addr *laddr,
 		const struct in6_addr *raddr);
 int ip6_tnl_xmit_ctl(struct ip6_tnl *t, const struct in6_addr *laddr,
@@ -92,7 +110,18 @@ static inline void ip6tunnel_xmit(struct sock *sk, struct sk_buff *skb,
 
 	memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
 	pkt_len = skb->len - skb_inner_network_offset(skb);
+#ifdef CONFIG_TP_IMAGE
+	if (skb->len > ip6_skb_dst_mtu(skb))
+	{
+		err = ip6_fragment(dev_net(skb_dst(skb)->dev), sk, skb, ip6_local_out);
+	}
+	else
+	{
+		err = ip6_local_out(dev_net(skb_dst(skb)->dev), sk, skb);
+	}
+#else
 	err = ip6_local_out(dev_net(skb_dst(skb)->dev), sk, skb);
+#endif /*CONFIG_TP_IMAGE*/
 
 	if (net_xmit_eval(err) == 0) {
 		struct pcpu_sw_netstats *tstats = get_cpu_ptr(dev->tstats);

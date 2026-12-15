@@ -47,7 +47,6 @@
 #include <linux/io.h>
 #include <linux/slab.h>
 #include <linux/usb.h>
-#include <linux/reset.h>
 
 #include <linux/usb/hcd.h>
 #include <linux/usb/ch11.h>
@@ -1403,12 +1402,8 @@ static void dwc2_conn_id_status_change(struct work_struct *work)
 		if (count > 250)
 			dev_err(hsotg->dev,
 				"Connection id status change timed out\n");
-
-		spin_lock_irqsave(&hsotg->lock, flags);
-		dwc2_hsotg_disconnect(hsotg);
-		spin_unlock_irqrestore(&hsotg->lock, flags);
-
 		hsotg->op_state = OTG_STATE_A_HOST;
+
 		/* Initialize the Core for Host mode */
 		dwc2_core_init(hsotg, false, -1);
 		dwc2_enable_global_interrupts(hsotg);
@@ -3007,8 +3002,6 @@ int dwc2_hcd_init(struct dwc2_hsotg *hsotg, int irq)
 
 	retval = -ENOMEM;
 
-	device_reset(hsotg->dev);
-
 	hcfg = dwc2_readl(hsotg->regs + HCFG);
 	dev_dbg(hsotg->dev, "hcfg=%08x\n", hcfg);
 
@@ -3167,6 +3160,7 @@ error3:
 error2:
 	usb_put_hcd(hcd);
 error1:
+	kfree(hsotg->core_params);
 
 #ifdef CONFIG_USB_DWC2_TRACK_MISSED_SOFS
 	kfree(hsotg->last_frame_num_array);

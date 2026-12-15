@@ -13,7 +13,7 @@
 
 #define pr_fmt(fmt) "psci: " fmt
 
-#include <linux/arm-smccc.h>
+#include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/linkage.h>
 #include <linux/of.h>
@@ -59,6 +59,8 @@ struct psci_operations psci_ops;
 
 typedef unsigned long (psci_fn)(unsigned long, unsigned long,
 				unsigned long, unsigned long);
+asmlinkage psci_fn __invoke_psci_fn_hvc;
+asmlinkage psci_fn __invoke_psci_fn_smc;
 static psci_fn *invoke_psci_fn;
 
 enum psci_function {
@@ -104,26 +106,6 @@ bool psci_power_state_is_valid(u32 state)
 			       PSCI_0_2_POWER_STATE_MASK;
 
 	return !(state & ~valid_mask);
-}
-
-static unsigned long __invoke_psci_fn_hvc(unsigned long function_id,
-			unsigned long arg0, unsigned long arg1,
-			unsigned long arg2)
-{
-	struct arm_smccc_res res;
-
-	arm_smccc_hvc(function_id, arg0, arg1, arg2, 0, 0, 0, 0, &res);
-	return res.a0;
-}
-
-static unsigned long __invoke_psci_fn_smc(unsigned long function_id,
-			unsigned long arg0, unsigned long arg1,
-			unsigned long arg2)
-{
-	struct arm_smccc_res res;
-
-	arm_smccc_smc(function_id, arg0, arg1, arg2, 0, 0, 0, 0, &res);
-	return res.a0;
 }
 
 static int psci_to_linux_errno(int errno)
@@ -230,6 +212,31 @@ static int get_set_conduit_method(struct device_node *np)
 
 static void psci_sys_reset(enum reboot_mode reboot_mode, const char *cmd)
 {
+	/*
+	 * From kernel, psci_sys_reset function is called during reboot for
+	 * both warm and cold reset.
+	 *
+	 * QSEE differentiates between warm and cold reset by checking the
+	 * TZ_WONCE register, which is set by SBL based on CDT settings.
+	 *
+	 * During cold reset, QSEE communicates with RPM via glink and requests
+	 * RPM to reset and during warm reset, QSEE directly toggles PSHOLD
+	 * register.
+	 *
+	 * During warm reset case, the "Restarting system" print after reboot
+	 * command is given is not flushed from the serial driver to console
+	 * before which the board gets rebooted.
+	 *
+	 * The pr_emerg("Restarting system\n") is called after the reboot
+	 * notifier callbacks are finished, therefore even if we add a
+	 * reboot notifier in serial driver and flush the tx buffer, it still
+	 * wouldn't help.
+	 *
+	 * We have added this 100 ms delay before invoking psci call for the
+	 * serial driver to flush the tx buf contents to console before
+	 * rebooting.
+	 */
+	mdelay(100);
 	invoke_psci_fn(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0);
 }
 
@@ -443,7 +450,7 @@ out_put_node:
 	return err;
 }
 
-static const struct of_device_id psci_of_match[] __initconst = {
+static const struct of_device_id const psci_of_match[] __initconst = {
 	{ .compatible = "arm,psci",	.data = psci_0_1_init},
 	{ .compatible = "arm,psci-0.2",	.data = psci_0_2_init},
 	{ .compatible = "arm,psci-1.0",	.data = psci_0_2_init},
@@ -458,7 +465,7 @@ int __init psci_dt_init(void)
 
 	np = of_find_matching_node_and_match(NULL, psci_of_match, &matched_np);
 
-	if (!np)
+	if (!np || !of_device_is_available(np))
 		return -ENODEV;
 
 	init_fn = (psci_initcall_t)matched_np->data;

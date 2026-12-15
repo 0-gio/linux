@@ -5,6 +5,8 @@
 # Rewritten to use lists instead of if-statements.
 #
 
+KBUILD_CFLAGS_KERNEL := $(filter-out -Werror, $(KBUILD_CFLAGS_KERNEL))
+
 obj-$(CONFIG_NET)		:= socket.o core/
 
 tmp-$(CONFIG_COMPAT) 		:= compat.o
@@ -77,7 +79,5 @@ endif
 ifneq ($(CONFIG_NET_L3_MASTER_DEV),)
 obj-y				+= l3mdev/
 endif
-ifeq ($(CONFIG_RA_NAT_HW),y)
-obj-y				+= nat/foe_hook/
-endif
-obj-$(CONFIG_RA_HW_NAT)		+= nat/hw_nat/
+obj-$(CONFIG_RMNET_DATA) += rmnet_data/
+obj-$(CONFIG_QRTR)		+= qrtr/

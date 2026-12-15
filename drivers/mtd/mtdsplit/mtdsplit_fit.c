@@ -44,7 +44,6 @@ struct fdt_header {
 	uint32_t size_dt_struct;	 /* size of the structure block */
 };
 
-#define ASUS_HEADER_LEN 0x40
 static int
 mtdsplit_fit_parse(struct mtd_info *mtd, struct mtd_partition **pparts,
 	           struct mtd_part_parser_data *data)
@@ -61,14 +60,7 @@ mtdsplit_fit_parse(struct mtd_info *mtd, struct mtd_partition **pparts,
 
 	/* Parse the MTD device & search for the FIT image location */
 	for(offset = 0; offset < mtd->size; offset += mtd->erasesize) {
-	
-		if (mtd->type == MTD_NANDFLASH) {
-			ret = mtd_read(mtd, ASUS_HEADER_LEN + (mtd_countbad(mtd, 0, hdr_len) *
-					mtd->erasesize), hdr_len, &retlen,
-					(void*) &hdr);
-		} else {
-			ret = mtd_read(mtd, 0 + ASUS_HEADER_LEN, hdr_len, &retlen, (void*) &hdr);
-		}
+		ret = mtd_read(mtd, 0, hdr_len, &retlen, (void*) &hdr);
 		if (ret) {
 			pr_err("read error in \"%s\" at offset 0x%llx\n",
 			       mtd->name, (unsigned long long) offset);
@@ -101,31 +93,23 @@ mtdsplit_fit_parse(struct mtd_info *mtd, struct mtd_partition **pparts,
 	}
 
 	/* Search for the rootfs partition after the FIT image */
-	ret = mtd_find_rootfs_from(mtd, fit_offset + fit_size + ASUS_HEADER_LEN, mtd->size,
-				   &rootfs_offset, NULL);
+	ret = mtd_find_rootfs_from(mtd, fit_offset + fit_size,
+				   mtd->size, &rootfs_offset);
 	if (ret) {
 		pr_info("no rootfs found after FIT image in \"%s\"\n",
 			mtd->name);
 		return ret;
 	}
 
-	if (mtd->type == MTD_NANDFLASH)
-		rootfs_offset += mtd_countbad(mtd, 0, rootfs_offset) *
-				 mtd->erasesize;
 	rootfs_size = mtd->size - rootfs_offset;
 
 	parts = kzalloc(2 * sizeof(*parts), GFP_KERNEL);
 	if (!parts)
 		return -ENOMEM;
-	//pr_info("===========[%s->%d]: fit_offset[%llx], rootfs_offset[%llx]\n", __FUNCTION__, __LINE__, (unsigned long long) fit_offset, (unsigned long long)rootfs_offset);
 
 	parts[0].name = KERNEL_PART_NAME;
 	parts[0].offset = fit_offset;
 	parts[0].size = mtd_rounddown_to_eb(fit_size, mtd) + mtd->erasesize;
-
-	if (mtd->type == MTD_NANDFLASH)
-		parts[0].size += mtd_countbad(mtd, 0, parts[0].size) *
-				 mtd->erasesize;
 
 	parts[1].name = ROOTFS_PART_NAME;
 	parts[1].offset = rootfs_offset;

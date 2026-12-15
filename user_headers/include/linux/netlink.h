@@ -30,7 +30,27 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
+/*
+*      Notice: for userspace usage
+*/
+#ifndef CONFIG_TP_IMAGE
+#define CONFIG_TP_IMAGE
+#endif
+
+
+#ifdef CONFIG_TP_IMAGE
+#define NETLINK_DHCP_HOOK 	33
+#define NETLINK_IPTV		34
+#define NETLINK_WPORTAL     35
+#define NETLINK_URL_CLASS	36 /* add by wanghao */
+#define NETLINK_BLOCK_RULE	37 /* add by wanghao */
+#endif /* CONFIG_TP_IMAGE */
+
+#ifdef CONFIG_TP_IMAGE
+#define MAX_LINKS 64
+#else
 #define MAX_LINKS 32		
+#endif
 
 struct sockaddr_nl {
 	__kernel_sa_family_t	nl_family;	/* AF_NETLINK	*/

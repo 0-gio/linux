@@ -11,10 +11,6 @@
 
 #define RAMIPS_SYS_TYPE_LEN	32
 
-struct ralink_soc_info;
-
-typedef void (*ralink_detect_memory_region_t)(struct ralink_soc_info *soc_info);
-
 struct ralink_soc_info {
 	unsigned char sys_type[RAMIPS_SYS_TYPE_LEN];
 	unsigned char *compatible;
@@ -23,8 +19,6 @@ struct ralink_soc_info {
 	unsigned long mem_size;
 	unsigned long mem_size_min;
 	unsigned long mem_size_max;
-
-	ralink_detect_memory_region_t mem_detect;
 };
 extern struct ralink_soc_info soc_info;
 

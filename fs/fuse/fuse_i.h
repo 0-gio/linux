@@ -252,7 +252,6 @@ struct fuse_io_priv {
 	size_t size;
 	__u64 offset;
 	bool write;
-	bool should_dirty;
 	int err;
 	struct kiocb *iocb;
 	struct file *file;
@@ -372,9 +371,6 @@ struct fuse_req {
 
 	/** Inode used in the request or NULL */
 	struct inode *inode;
-
-	/** Path used for completing d_canonical_path */
-	struct path *canonical_path;
 
 	/** AIO control block */
 	struct fuse_io_priv *io;
@@ -846,7 +842,6 @@ void fuse_request_send_background_locked(struct fuse_conn *fc,
 
 /* Abort all requests */
 void fuse_abort_conn(struct fuse_conn *fc);
-void fuse_wait_aborted(struct fuse_conn *fc);
 
 /**
  * Invalidate inode attributes

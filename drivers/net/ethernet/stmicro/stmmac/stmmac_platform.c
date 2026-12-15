@@ -71,7 +71,7 @@ static int dwmac1000_validate_mcast_bins(int mcast_bins)
  * Description:
  * This function validates the number of Unicast address entries supported
  * by a particular Synopsys 10/100/1000 controller. The Synopsys controller
- * supports 1..32, 64, or 128 Unicast filter entries for it's Unicast filter
+ * supports 1, 32, 64, or 128 Unicast filter entries for it's Unicast filter
  * logic. This function validates a valid, supported configuration is
  * selected, and defaults to 1 Unicast address if an unsupported
  * configuration is selected.
@@ -81,7 +81,8 @@ static int dwmac1000_validate_ucast_entries(int ucast_entries)
 	int x = ucast_entries;
 
 	switch (x) {
-	case 1 ... 32:
+	case 1:
+	case 32:
 	case 64:
 	case 128:
 		break;
@@ -115,6 +116,19 @@ stmmac_probe_config_dt(struct platform_device *pdev, const char **mac)
 		return ERR_PTR(-ENOMEM);
 
 	*mac = of_get_mac_address(np);
+	if (!*mac) {
+		u8 mtd_mac[ETH_ALEN];
+		int ret;
+
+		ret = of_get_mac_address_mtd(np, mtd_mac);
+		if (ret == -EPROBE_DEFER)
+			return ERR_PTR(ret);
+
+		if (is_valid_ether_addr(mtd_mac))
+			*mac = devm_kmemdup(&pdev->dev, mtd_mac, ETH_ALEN,
+					    GFP_KERNEL);
+	}
+
 	plat->interface = of_get_phy_mode(np);
 
 	/* Get max speed of operation from device tree */

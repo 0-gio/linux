@@ -47,6 +47,12 @@
 #include <net/inet_ecn.h>
 #include <net/dst_metadata.h>
 
+#ifdef CONFIG_TP_IMAGE
+/* add for ipv6 pass through.*/
+int ipv6_pass_through_enable = 0;
+EXPORT_SYMBOL(ipv6_pass_through_enable);
+#endif /*CONFIG_TP_IMAGE*/
+
 int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	if (sysctl_ip_early_demux && !skb_dst(skb) && skb->sk == NULL) {
@@ -69,7 +75,12 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
 
+#ifndef CONFIG_TP_IMAGE
 	if (skb->pkt_type == PACKET_OTHERHOST) {
+#else
+	/* add for ipv6 pass through, we let the packets pass when ip6-bridge works*/
+	if ((skb->pkt_type == PACKET_OTHERHOST) && (ipv6_pass_through_enable == 0)){
+#endif /*CONFIG_TP_IMAGE*/
 		kfree_skb(skb);
 		return NET_RX_DROP;
 	}
@@ -149,16 +160,6 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	 * packets or appear in any Routing header.
 	 */
 	if (ipv6_addr_is_multicast(&hdr->saddr))
-		goto err;
-
-	/* While RFC4291 is not explicit about v4mapped addresses
-	 * in IPv6 headers, it seems clear linux dual-stack
-	 * model can not deal properly with these.
-	 * Security models could be fooled by ::ffff:127.0.0.1 for example.
-	 *
-	 * https://tools.ietf.org/html/draft-itojun-v6ops-v4mapped-harmful-02
-	 */
-	if (ipv6_addr_v4mapped(&hdr->saddr))
 		goto err;
 
 	skb->transport_header = skb->network_header + sizeof(*hdr);

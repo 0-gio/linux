@@ -39,6 +39,9 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
+int sysctl_ip_use_legacy_tos __read_mostly = 1;
+EXPORT_SYMBOL(sysctl_ip_use_legacy_tos);
+
 static bool ip_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
 {
 	if (skb->len <= mtu)
@@ -108,7 +111,25 @@ int ip_forward(struct sk_buff *skb)
 	 *	that the packet's lifetime expired.
 	 */
 	if (ip_hdr(skb)->ttl <= 1)
+#ifdef CONFIG_TP_IMAGE
+	{
+		/* When skb with TTL <= 1 send to wan, forward to lan, we need to set TTL = 128 */
+		/* Add by Jason Guo, 20140818 */
+		if (strncmp(skb->dev->name, "br", 2))
+		{
+			ip_hdr(skb)->ttl = 128; /* set ttl back to 128 */
+	
+			ip_hdr(skb)->check = 0x0000;
+			ip_hdr(skb)->check = ip_fast_csum((u8 *)(ip_hdr(skb)), ip_hdr(skb)->ihl);
+		}
+		else
+		{
+			goto too_many_hops;
+		}
+	}
+#else
 		goto too_many_hops;
+#endif /*CONFIG_TP_IMAGE*/
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
@@ -143,7 +164,11 @@ int ip_forward(struct sk_buff *skb)
 	    !skb_sec_path(skb))
 		ip_rt_send_redirect(skb);
 
-	skb->priority = rt_tos2priority(iph->tos);
+	/*
+	 * Set skb priority using legacy ToS method if required.
+	 */
+	if (sysctl_ip_use_legacy_tos != 0)
+		skb->priority = rt_tos2priority(iph->tos);
 
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD,
 		       net, NULL, skb, skb->dev, rt->dst.dev,

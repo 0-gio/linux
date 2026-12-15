@@ -23,8 +23,6 @@ LED sub-node properties:
   property is not present.
 - retain-state-suspended: (optional) The suspend state can be retained.Such
   as charge-led gpio.
-- panic-indicator : (optional)
-  see Documentation/devicetree/bindings/leds/common.txt
 
 Examples:
 
@@ -33,9 +31,9 @@ Examples:
 leds {
 	compatible = "gpio-leds";
 	hdd {
-		label = "Disk Activity";
+		label = "IDE Activity";
 		gpios = <&mcu_pio 0 GPIO_ACTIVE_LOW>;
-		linux,default-trigger = "disk-activity";
+		linux,default-trigger = "ide-disk";
 	};
 
 	fault {

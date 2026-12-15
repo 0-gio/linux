@@ -24,7 +24,7 @@ static char *cm2_tr[8] = {
 	"0x04", "cpc", "0x06", "0x07"
 };
 
-/* CM3 Tag ECC transaction type */
+/* CM3 Tag ECC transation type */
 static char *cm3_tr[16] = {
 	[0x0] = "ReqNoData",
 	[0x1] = "0x1",
@@ -232,7 +232,6 @@ int mips_cm_probe(void)
 		return -ENODEV;
 	}
 
-#if !defined(CONFIG_MIPS_L2_CACHE_ER35)
 	/* set default target to memory */
 	base_reg &= ~CM_GCR_BASE_CMDEFTGT_MSK;
 	base_reg |= CM_GCR_BASE_CMDEFTGT_MEM;
@@ -247,7 +246,6 @@ int mips_cm_probe(void)
 	write_gcr_reg2_mask(CM_GCR_REGn_MASK_ADDRMASK_MSK);
 	write_gcr_reg3_base(CM_GCR_REGn_BASE_BASEADDR_MSK);
 	write_gcr_reg3_mask(CM_GCR_REGn_MASK_ADDRMASK_MSK);
-#endif
 
 	/* probe for an L2-only sync region */
 	mips_cm_probe_l2sync();
@@ -267,34 +265,15 @@ void mips_cm_lock_other(unsigned int core, unsigned int vp)
 	u32 val;
 
 	preempt_disable();
+	curr_core = current_cpu_data.core;
+	spin_lock_irqsave(&per_cpu(cm_core_lock, curr_core),
+			  per_cpu(cm_core_lock_flags, curr_core));
 
 	if (mips_cm_revision() >= CM_REV_CM3) {
 		val = core << CM3_GCR_Cx_OTHER_CORE_SHF;
 		val |= vp << CM3_GCR_Cx_OTHER_VP_SHF;
-
-		/*
-		 * We need to disable interrupts in SMP systems in order to
-		 * ensure that we don't interrupt the caller with code which
-		 * may modify the redirect register. We do so here in a
-		 * slightly obscure way by using a spin lock, since this has
-		 * the neat property of also catching any nested uses of
-		 * mips_cm_lock_other() leading to a deadlock or a nice warning
-		 * with lockdep enabled.
-		 */
-		spin_lock_irqsave(this_cpu_ptr(&cm_core_lock),
-				  *this_cpu_ptr(&cm_core_lock_flags));
 	} else {
-		WARN_ON(vp != 0);
-
-		/*
-		 * We only have a GCR_CL_OTHER per core in systems with
-		 * CM 2.5 & older, so have to ensure other VP(E)s don't
-		 * race with us.
-		 */
-		curr_core = current_cpu_data.core;
-		spin_lock_irqsave(&per_cpu(cm_core_lock, curr_core),
-				  per_cpu(cm_core_lock_flags, curr_core));
-
+		BUG_ON(vp != 0);
 		val = core << CM_GCR_Cx_OTHER_CORENUM_SHF;
 	}
 
@@ -309,17 +288,10 @@ void mips_cm_lock_other(unsigned int core, unsigned int vp)
 
 void mips_cm_unlock_other(void)
 {
-	unsigned int curr_core;
+	unsigned curr_core = current_cpu_data.core;
 
-	if (mips_cm_revision() < CM_REV_CM3) {
-		curr_core = current_cpu_data.core;
-		spin_unlock_irqrestore(&per_cpu(cm_core_lock, curr_core),
-				       per_cpu(cm_core_lock_flags, curr_core));
-	} else {
-		spin_unlock_irqrestore(this_cpu_ptr(&cm_core_lock),
-				       *this_cpu_ptr(&cm_core_lock_flags));
-	}
-
+	spin_unlock_irqrestore(&per_cpu(cm_core_lock, curr_core),
+			       per_cpu(cm_core_lock_flags, curr_core));
 	preempt_enable();
 }
 
@@ -452,5 +424,5 @@ void mips_cm_error_report(void)
 	}
 
 	/* reprime cause register */
-	write_gcr_error_cause(cm_error);
+	write_gcr_error_cause(0);
 }

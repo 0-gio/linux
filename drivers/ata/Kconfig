@@ -46,6 +46,22 @@ config ATA_VERBOSE_ERROR
 
 	  If unsure, say Y.
 
+config ARCH_WANT_LIBATA_LEDS
+	bool
+
+config ATA_LEDS
+	bool "support ATA port LED triggers"
+	depends on ARCH_WANT_LIBATA_LEDS
+	select NEW_LEDS
+	select LEDS_CLASS
+	select LEDS_TRIGGERS
+	default y
+	help
+	  This option adds a LED trigger for each registered ATA port.
+	  It is used to drive disk activity leds connected via GPIO.
+
+	  If unsure, say N.
+
 config ATA_ACPI
 	bool "ATA ACPI Support"
 	depends on ACPI
@@ -133,24 +149,20 @@ config AHCI_IMX
 
 	  If unsure, say N.
 
+config AHCI_IPQ
+	tristate "Qualcomm Atheros IPQ806X AHCI SATA support"
+	help
+	  This option enables support for the IPQ806X SoC's
+	  onboard AHCI SATA.
+
+	  If unsure, say N.
+
 config AHCI_CEVA
 	tristate "CEVA AHCI SATA support"
 	depends on OF
 	help
 	  This option enables support for the CEVA AHCI SATA.
 	  It can be found on the Xilinx Zynq UltraScale+ MPSoC.
-
-	  If unsure, say N.
-
-config AHCI_MTK
-	tristate "MTK AHCI SATA support"
-	depends on OF
-	help
-	  This option enables support for Mediatek
-	  AHCI Serial ATA controllers.
-	  Its default value is no. Set the value to
-	  yes when support SATA device in Mediatek
-	  platform.
 
 	  If unsure, say N.
 
@@ -284,7 +296,6 @@ config SATA_SX4
 
 config ATA_BMDMA
 	bool "ATA BMDMA support"
-	depends on HAS_DMA
 	default y
 	help
 	  This option adds support for SFF ATA controllers with BMDMA
@@ -331,7 +342,6 @@ config SATA_DWC_VDEBUG
 
 config SATA_HIGHBANK
 	tristate "Calxeda Highbank SATA support"
-	depends on HAS_DMA
 	depends on ARCH_HIGHBANK || COMPILE_TEST
 	help
 	  This option enables support for the Calxeda Highbank SoC's
@@ -341,7 +351,6 @@ config SATA_HIGHBANK
 
 config SATA_MV
 	tristate "Marvell SATA support"
-	depends on HAS_DMA
 	depends on PCI || ARCH_DOVE || ARCH_MV78XX0 || \
 		   ARCH_MVEBU || ARCH_ORION5X || COMPILE_TEST
 	select GENERIC_PHY

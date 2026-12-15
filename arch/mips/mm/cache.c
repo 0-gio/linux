@@ -39,6 +39,7 @@ void (*__flush_cache_vunmap)(void);
 
 void (*__flush_kernel_vmap_range)(unsigned long vaddr, int size);
 EXPORT_SYMBOL_GPL(__flush_kernel_vmap_range);
+EXPORT_SYMBOL(__flush_cache_all);
 void (*__invalidate_kernel_vmap_range)(unsigned long vaddr, int size);
 
 /* MIPS specific cache operations */
@@ -110,13 +111,6 @@ EXPORT_SYMBOL(__flush_dcache_page);
 void __flush_anon_page(struct page *page, unsigned long vmaddr)
 {
 	unsigned long addr = (unsigned long) page_address(page);
-
-	if (PageHighMem(page)) {
-		addr = (unsigned long)kmap_atomic(page);
-		flush_data_cache_page(addr);
-		__kunmap_atomic((void *)addr);
-		return;
-	}
 
 	if (pages_do_alias(addr, vmaddr)) {
 		if (page_mapped(page) && !Page_dcache_dirty(page)) {

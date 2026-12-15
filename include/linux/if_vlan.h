@@ -30,6 +30,17 @@
 #define VLAN_ETH_DATA_LEN	1500	/* Max. octets in payload	 */
 #define VLAN_ETH_FRAME_LEN	1518	/* Max. octets in frame sans FCS */
 
+
+#ifdef CONFIG_TP_IMAGE
+struct tp_iptv_hooks{
+	int (*iptv_check_tag_hook)(u16 vlan_tci);
+#ifdef CONFIG_VLAN_MULTICAST_IPTV	
+	u16 (*iptv_handle_frame_hook)(struct sk_buff *skb, u16 vlan_tci, int flag);
+#endif /*CONFIG_VLAN_MULTICAST_IPTV*/	
+};
+extern const struct tp_iptv_hooks *iptv_hooks;
+#endif /*CONFIG_TP_IMAGE*/
+
 /*
  * 	struct vlan_hdr - vlan header
  * 	@h_vlan_TCI: priority and VLAN ID
@@ -108,7 +119,13 @@ struct vlan_pcpu_stats {
 
 extern struct net_device *__vlan_find_dev_deep_rcu(struct net_device *real_dev,
 					       __be16 vlan_proto, u16 vlan_id);
+extern void __vlan_dev_update_accel_stats(struct net_device *dev,
+				    struct rtnl_link_stats64 *stats);
+
+extern struct net_device *__vlan_find_dev_deep(struct net_device *real_dev,
+					       __be16 vlan_proto, u16 vlan_id);
 extern struct net_device *vlan_dev_real_dev(const struct net_device *dev);
+extern struct net_device *vlan_dev_next_dev(const struct net_device *dev);
 extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern __be16 vlan_dev_vlan_proto(const struct net_device *dev);
 
@@ -204,6 +221,12 @@ static inline int vlan_get_encap_level(struct net_device *dev)
 	return vlan_dev_priv(dev)->nest_level;
 }
 #else
+static inline void __vlan_dev_update_accel_stats(struct net_device *dev,
+					   struct rtnl_link_stats64 *stats)
+{
+
+}
+
 static inline struct net_device *
 __vlan_find_dev_deep_rcu(struct net_device *real_dev,
 		     __be16 vlan_proto, u16 vlan_id)
@@ -585,7 +608,7 @@ static inline bool skb_vlan_tagged(const struct sk_buff *skb)
  * Returns true if the skb is tagged with multiple vlan headers, regardless
  * of whether it is hardware accelerated or not.
  */
-static inline bool skb_vlan_tagged_multi(struct sk_buff *skb)
+static inline bool skb_vlan_tagged_multi(const struct sk_buff *skb)
 {
 	__be16 protocol = skb->protocol;
 
@@ -594,9 +617,6 @@ static inline bool skb_vlan_tagged_multi(struct sk_buff *skb)
 
 		if (likely(protocol != htons(ETH_P_8021Q) &&
 			   protocol != htons(ETH_P_8021AD)))
-			return false;
-
-		if (unlikely(!pskb_may_pull(skb, VLAN_ETH_HLEN)))
 			return false;
 
 		veh = (struct vlan_ethhdr *)skb->data;
@@ -616,19 +636,18 @@ static inline bool skb_vlan_tagged_multi(struct sk_buff *skb)
  *
  * Returns features without unsafe ones if the skb has multiple tags.
  */
-static inline netdev_features_t vlan_features_check(struct sk_buff *skb,
+static inline netdev_features_t vlan_features_check(const struct sk_buff *skb,
 						    netdev_features_t features)
 {
-	if (skb_vlan_tagged_multi(skb)) {
-		/* In the case of multi-tagged packets, use a direct mask
-		 * instead of using netdev_interesect_features(), to make
-		 * sure that only devices supporting NETIF_F_HW_CSUM will
-		 * have checksum offloading support.
-		 */
-		features &= NETIF_F_SG | NETIF_F_HIGHDMA | NETIF_F_HW_CSUM |
-			    NETIF_F_FRAGLIST | NETIF_F_HW_VLAN_CTAG_TX |
-			    NETIF_F_HW_VLAN_STAG_TX;
-	}
+	if (skb_vlan_tagged_multi(skb))
+		features = netdev_intersect_features(features,
+						     NETIF_F_SG |
+						     NETIF_F_HIGHDMA |
+						     NETIF_F_FRAGLIST |
+						     NETIF_F_GEN_CSUM |
+						     NETIF_F_HW_VLAN_CTAG_TX |
+						     NETIF_F_HW_VLAN_STAG_TX);
+
 	return features;
 }
 

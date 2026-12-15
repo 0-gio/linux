@@ -29,14 +29,9 @@ static inline struct tcphdr *tcp_hdr(const struct sk_buff *skb)
 	return (struct tcphdr *)skb_transport_header(skb);
 }
 
-static inline unsigned int __tcp_hdrlen(const struct tcphdr *th)
-{
-	return th->doff * 4;
-}
-
 static inline unsigned int tcp_hdrlen(const struct sk_buff *skb)
 {
-	return __tcp_hdrlen(tcp_hdr(skb));
+	return tcp_hdr(skb)->doff * 4;
 }
 
 static inline struct tcphdr *inner_tcp_hdr(const struct sk_buff *skb)
@@ -279,9 +274,10 @@ struct tcp_sock {
 	struct sk_buff* lost_skb_hint;
 	struct sk_buff *retransmit_skb_hint;
 
-	/* OOO segments go in this rbtree. Socket lock must be held. */
-	struct rb_root	out_of_order_queue;
-	struct sk_buff	*ooo_last_skb; /* cache rb_last(out_of_order_queue) */
+	/* OOO segments go in this list. Note that socket lock must be held,
+	 * as we do not use sk_buff_head lock.
+	 */
+	struct sk_buff_head	out_of_order_queue;
 
 	/* SACKs data, these 2 need to be together (see tcp_options_write) */
 	struct tcp_sack_block duplicate_sack[1]; /* D-SACK block */
@@ -323,7 +319,7 @@ struct tcp_sock {
 
 /* Receiver queue space */
 	struct {
-		u32	space;
+		int	space;
 		u32	seq;
 		u32	time;
 	} rcvq_space;
@@ -419,7 +415,9 @@ static inline void tcp_saved_syn_free(struct tcp_sock *tp)
 	tp->saved_syn = NULL;
 }
 
+#if defined(CONFIG_TP_IMAGE)
+/*CVE-2019-11477*/
 int tcp_skb_shift(struct sk_buff *to, struct sk_buff *from, int pcount,
 		  int shiftlen);
-
+#endif
 #endif	/* _LINUX_TCP_H */

@@ -157,14 +157,10 @@ static void dsa_slave_change_rx_flags(struct net_device *dev, int change)
 	struct dsa_slave_priv *p = netdev_priv(dev);
 	struct net_device *master = p->parent->dst->master_netdev;
 
-	if (dev->flags & IFF_UP) {
-		if (change & IFF_ALLMULTI)
-			dev_set_allmulti(master,
-					 dev->flags & IFF_ALLMULTI ? 1 : -1);
-		if (change & IFF_PROMISC)
-			dev_set_promiscuity(master,
-					    dev->flags & IFF_PROMISC ? 1 : -1);
-	}
+	if (change & IFF_ALLMULTI)
+		dev_set_allmulti(master, dev->flags & IFF_ALLMULTI ? 1 : -1);
+	if (change & IFF_PROMISC)
+		dev_set_promiscuity(master, dev->flags & IFF_PROMISC ? 1 : -1);
 }
 
 static void dsa_slave_set_rx_mode(struct net_device *dev)
@@ -232,7 +228,7 @@ static int dsa_bridge_check_vlan_range(struct dsa_switch *ds,
 		if (member == DSA_MAX_PORTS)
 			continue;
 
-		dev = ds->ports[member].netdev;
+		dev = ds->ports[member];
 		p = netdev_priv(dev);
 		vlan_br = p->bridge_dev;
 		if (vlan_br == bridge)
@@ -403,9 +399,9 @@ static u32 dsa_slave_br_port_mask(struct dsa_switch *ds,
 		if (!dsa_is_port_initialized(ds, port))
 			continue;
 
-		p = netdev_priv(ds->ports[port].netdev);
+		p = netdev_priv(ds->ports[port]);
 
-		if (ds->ports[port].netdev->priv_flags & IFF_BRIDGE_PORT &&
+		if (ds->ports[port]->priv_flags & IFF_BRIDGE_PORT &&
 		    p->bridge_dev == bridge)
 			mask |= 1 << port;
 	}
@@ -620,6 +616,14 @@ static netdev_tx_t dsa_slave_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	return NETDEV_TX_OK;
 }
+
+static struct sk_buff *dsa_slave_notag_xmit(struct sk_buff *skb,
+					    struct net_device *dev)
+{
+	/* Just return the original SKB */
+	return skb;
+}
+
 
 /* ethtool operations *******************************************************/
 static int
@@ -1002,8 +1006,10 @@ static int dsa_slave_phy_connect(struct dsa_slave_priv *p,
 	/* Use already configured phy mode */
 	if (p->phy_interface == PHY_INTERFACE_MODE_NA)
 		p->phy_interface = p->phy->interface;
-	return phy_connect_direct(slave_dev, p->phy, dsa_slave_adjust_link,
-				  p->phy_interface);
+	phy_connect_direct(slave_dev, p->phy, dsa_slave_adjust_link,
+			   p->phy_interface);
+
+	return 0;
 }
 
 static int dsa_slave_phy_setup(struct dsa_slave_priv *p,
@@ -1095,9 +1101,6 @@ int dsa_slave_suspend(struct net_device *slave_dev)
 {
 	struct dsa_slave_priv *p = netdev_priv(slave_dev);
 
-	if (!netif_running(slave_dev))
-		return 0;
-
 	netif_device_detach(slave_dev);
 
 	if (p->phy) {
@@ -1114,9 +1117,6 @@ int dsa_slave_suspend(struct net_device *slave_dev)
 int dsa_slave_resume(struct net_device *slave_dev)
 {
 	struct dsa_slave_priv *p = netdev_priv(slave_dev);
-
-	if (!netif_running(slave_dev))
-		return 0;
 
 	netif_device_attach(slave_dev);
 
@@ -1161,7 +1161,31 @@ int dsa_slave_create(struct dsa_switch *ds, struct device *parent,
 	p->parent = ds;
 	p->port = port;
 
-	p->xmit = ds->dst->tag_ops->xmit;
+	switch (ds->dst->tag_protocol) {
+#ifdef CONFIG_NET_DSA_TAG_DSA
+	case DSA_TAG_PROTO_DSA:
+		p->xmit = dsa_netdev_ops.xmit;
+		break;
+#endif
+#ifdef CONFIG_NET_DSA_TAG_EDSA
+	case DSA_TAG_PROTO_EDSA:
+		p->xmit = edsa_netdev_ops.xmit;
+		break;
+#endif
+#ifdef CONFIG_NET_DSA_TAG_TRAILER
+	case DSA_TAG_PROTO_TRAILER:
+		p->xmit = trailer_netdev_ops.xmit;
+		break;
+#endif
+#ifdef CONFIG_NET_DSA_TAG_BRCM
+	case DSA_TAG_PROTO_BRCM:
+		p->xmit = brcm_netdev_ops.xmit;
+		break;
+#endif
+	default:
+		p->xmit	= dsa_slave_notag_xmit;
+		break;
+	}
 
 	p->old_pause = -1;
 	p->old_link = -1;
@@ -1174,13 +1198,13 @@ int dsa_slave_create(struct dsa_switch *ds, struct device *parent,
 		return ret;
 	}
 
-	ds->ports[port].netdev = slave_dev;
+	ds->ports[port] = slave_dev;
 	ret = register_netdev(slave_dev);
 	if (ret) {
 		netdev_err(master, "error %d registering interface %s\n",
 			   ret, slave_dev->name);
 		phy_disconnect(p->phy);
-		ds->ports[port].netdev = NULL;
+		ds->ports[port] = NULL;
 		free_netdev(slave_dev);
 		return ret;
 	}

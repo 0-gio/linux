@@ -188,8 +188,7 @@ static struct nd_opt_hdr *ndisc_next_option(struct nd_opt_hdr *cur,
 static inline int ndisc_is_useropt(struct nd_opt_hdr *opt)
 {
 	return opt->nd_opt_type == ND_OPT_RDNSS ||
-		opt->nd_opt_type == ND_OPT_DNSSL ||
-		opt->nd_opt_type == ND_OPT_CAPTIVE_PORTAL;
+		opt->nd_opt_type == ND_OPT_DNSSL;
 }
 
 static struct nd_opt_hdr *ndisc_next_useropt(struct nd_opt_hdr *cur,
@@ -595,6 +594,7 @@ void ndisc_send_ns(struct net_device *dev, const struct in6_addr *solicit,
 
 	ndisc_send_skb(skb, daddr, saddr);
 }
+EXPORT_SYMBOL(ndisc_send_ns);
 
 void ndisc_send_rs(struct net_device *dev, const struct in6_addr *saddr,
 		   const struct in6_addr *daddr)
@@ -1172,6 +1172,13 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	if (old_if_flags != in6_dev->if_flags)
 		send_ifinfo_notify = true;
 
+#ifdef CONFIG_TP_IMAGE	  
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	in6_dev->cnf.ndisc_mbit = ra_msg->icmph.icmp6_addrconf_managed ? 1 : 0;
+	in6_dev->cnf.ndisc_obit = ra_msg->icmph.icmp6_addrconf_other ? 1 : 0;
+#endif
+#endif /* CONFIG_TP_IMAGE */
+
 	if (!in6_dev->cnf.accept_ra_defrtr) {
 		ND_PRINTK(2, info,
 			  "RA: %s, defrtr is false for dev: %s\n",
@@ -1230,6 +1237,14 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				  __func__);
 			return;
 		}
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+		else{
+				printk("%s get default gateway\n",skb->dev->name);
+				sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+		}
+#endif
+#endif /* CONFIG_TP_IMAGE*/
 
 		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
 		if (!neigh) {
@@ -1359,8 +1374,6 @@ skip_linkparms:
 			if (ri->prefix_len == 0 &&
 			    !in6_dev->cnf.accept_ra_defrtr)
 				continue;
-			if (ri->prefix_len < in6_dev->cnf.accept_ra_rt_info_min_plen)
-				continue;
 			if (ri->prefix_len > in6_dev->cnf.accept_ra_rt_info_max_plen)
 				continue;
 			rt6_route_rcv(skb->dev, (u8 *)p, (p->nd_opt_len) << 3,
@@ -1417,6 +1430,33 @@ skip_routeinfo:
 		     p;
 		     p = ndisc_next_useropt(p, ndopts.nd_useropts_end)) {
 			ndisc_ra_useropt(skb, p);
+			if(p->nd_opt_type == ND_OPT_RDNSS && p->nd_opt_len >= 3 && (p->nd_opt_len - 1) % 2 == 0){
+				if((p->nd_opt_len - 1) / 2 == 1){
+					struct in6_addr *p1 = (struct in6_addr *)(p + 4);
+					ND_PRINTK(2, info, "RA: rdnss1: %pI6\n", *p1);
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_RDNSS1
+					sprintf(in6_dev->cnf.rdnss1, "%pI6", p1);
+					in6_dev->cnf.rdnss1[39] = '\0';
+#endif
+#endif
+				}else{
+					struct in6_addr *p1 = (struct in6_addr *)(p + 4);
+					struct in6_addr *p2 = (struct in6_addr *)(p1 + 1);
+					ND_PRINTK(2, info, "RA: rdnss1: %pI6\n", *p1);
+					ND_PRINTK(2, info, "RA: rdnss2: %pI6\n", *p2);
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_RDNSS1
+					sprintf(in6_dev->cnf.rdnss1, "%pI6", p1);
+					in6_dev->cnf.rdnss1[39] = '\0';
+#endif
+#ifdef IPV6_EXPORT_RDNSS2
+					sprintf(in6_dev->cnf.rdnss2, "%pI6", p2);
+					in6_dev->cnf.rdnss2[39] = '\0';
+#endif
+#endif
+				}
+			}
 		}
 	}
 
@@ -1481,8 +1521,7 @@ static void ndisc_fill_redirect_hdr_option(struct sk_buff *skb,
 	*(opt++) = (rd_len >> 3);
 	opt += 6;
 
-	skb_copy_bits(orig_skb, skb_network_offset(orig_skb), opt,
-		      rd_len - 8);
+	memcpy(opt, ipv6_hdr(orig_skb), rd_len - 8);
 }
 
 void ndisc_send_redirect(struct sk_buff *skb, const struct in6_addr *target)
@@ -1652,9 +1691,10 @@ int ndisc_rcv(struct sk_buff *skb)
 		return 0;
 	}
 
+	memset(NEIGH_CB(skb), 0, sizeof(struct neighbour_cb));
+
 	switch (msg->icmph.icmp6_type) {
 	case NDISC_NEIGHBOUR_SOLICITATION:
-		memset(NEIGH_CB(skb), 0, sizeof(struct neighbour_cb));
 		ndisc_recv_ns(skb);
 		break;
 
@@ -1689,8 +1729,6 @@ static int ndisc_netdev_event(struct notifier_block *this, unsigned long event, 
 	case NETDEV_CHANGEADDR:
 		neigh_changeaddr(&nd_tbl, dev);
 		fib6_run_gc(0, net, false);
-		/* fallthrough */
-	case NETDEV_UP:
 		idev = in6_dev_get(dev);
 		if (!idev)
 			break;

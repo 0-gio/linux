@@ -17,6 +17,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <linux/dma-mapping-fast.h>
 #include <linux/gfp.h>
 #include <linux/acpi.h>
 #include <linux/export.h>
@@ -40,7 +41,7 @@ static pgprot_t __get_dma_pgprot(struct dma_attrs *attrs, pgprot_t prot,
 static struct gen_pool *atomic_pool;
 
 #define DEFAULT_DMA_COHERENT_POOL_SIZE  SZ_256K
-static size_t atomic_pool_size __initdata = DEFAULT_DMA_COHERENT_POOL_SIZE;
+static size_t atomic_pool_size = DEFAULT_DMA_COHERENT_POOL_SIZE;
 
 static int __init early_coherent_pool(char *p)
 {
@@ -170,7 +171,7 @@ static void *__dma_alloc(struct device *dev, size_t size,
 	/* create a coherent mapping */
 	page = virt_to_page(ptr);
 	coherent_ptr = dma_common_contiguous_remap(page, size, VM_USERMAP,
-						   prot, __builtin_return_address(0));
+						   prot, NULL);
 	if (!coherent_ptr)
 		goto no_map;
 
@@ -562,8 +563,8 @@ static void *__iommu_alloc_attrs(struct device *dev, size_t size,
 		struct page **pages;
 		pgprot_t prot = __get_dma_pgprot(attrs, PAGE_KERNEL, coherent);
 
-		pages = iommu_dma_alloc(dev, iosize, gfp, ioprot, handle,
-					flush_page);
+		pages = iommu_dma_alloc(dev, iosize, gfp, attrs, ioprot,
+					handle, flush_page);
 		if (!pages)
 			return NULL;
 
@@ -804,16 +805,31 @@ struct iommu_dma_notifier_data {
 static LIST_HEAD(iommu_dma_masters);
 static DEFINE_MUTEX(iommu_dma_notifier_lock);
 
+/* fast mapping is always true for now */
+static bool fast;
+
 /*
  * Temporarily "borrow" a domain feature flag to to tell if we had to resort
  * to creating our own domain here, in case we need to clean it up again.
  */
 #define __IOMMU_DOMAIN_FAKE_DEFAULT		(1U << 31)
 
+static void release_iommu_mapping(struct kref *kref)
+{
+	struct dma_iommu_mapping *mapping =
+		container_of(kref, struct dma_iommu_mapping, kref);
+
+	kfree(mapping);
+}
+
 static bool do_iommu_attach(struct device *dev, const struct iommu_ops *ops,
 			   u64 dma_base, u64 size)
 {
 	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	struct dma_iommu_mapping *mapping;
+	unsigned int bits = size >> PAGE_SHIFT;
+	unsigned int bitmap_size = BITS_TO_LONGS(bits) * sizeof(long);
+	int ret = 0;
 
 	/*
 	 * Best case: The device is either part of a group which was
@@ -840,11 +856,39 @@ static bool do_iommu_attach(struct device *dev, const struct iommu_ops *ops,
 			goto out_put_domain;
 	}
 
-	if (iommu_dma_init_domain(domain, dma_base, size))
-		goto out_detach;
+	if (fast && !domain->handler_token) {
+		/* Detach the one to arm-smmu and attach to fast-smmu */
+		iommu_detach_device(domain, dev);
+		mapping = kzalloc(sizeof(struct dma_iommu_mapping), GFP_KERNEL);
+		if (!mapping)
+			goto out_put_domain;
+		kref_init(&mapping->kref);
+		mapping->base = dma_base;
+		mapping->bits = BITS_PER_BYTE * bitmap_size;
+		mapping->domain = domain;
 
-	dev->archdata.dma_ops = &iommu_dma_ops;
-	return true;
+		ret = fast_smmu_attach_device(dev, mapping);
+		if (ret)
+			goto out_put_domain;
+		if (iommu_dma_init_domain(domain, dma_base, size))
+			goto out_detach;
+
+		dev->archdata.dma_ops = &fast_smmu_dma_ops;
+	} else if (domain->handler_token) {
+
+		dev->archdata.dma_ops = &fast_smmu_dma_ops;
+		dev->archdata.mapping = domain->handler_token;
+		mapping = domain->handler_token;
+		kref_get(&mapping->kref);
+
+	} else {
+		if (iommu_dma_init_domain(domain, dma_base, size))
+			goto out_detach;
+
+		dev->archdata.dma_ops = &iommu_dma_ops;
+	}
+
+	return ret;
 
 out_detach:
 	iommu_detach_device(domain, dev);
@@ -896,7 +940,7 @@ static int __iommu_attach_notifier(struct notifier_block *nb,
 	return 0;
 }
 
-static int __init register_iommu_dma_ops_notifier(struct bus_type *bus)
+static int register_iommu_dma_ops_notifier(struct bus_type *bus)
 {
 	struct notifier_block *nb = kzalloc(sizeof(*nb), GFP_KERNEL);
 	int ret;
@@ -966,6 +1010,7 @@ static void __iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
 void arch_teardown_dma_ops(struct device *dev)
 {
 	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	struct dma_iommu_mapping *mapping;
 
 	if (domain) {
 		iommu_detach_device(domain, dev);
@@ -974,18 +1019,22 @@ void arch_teardown_dma_ops(struct device *dev)
 	}
 
 	dev->archdata.dma_ops = NULL;
+	mapping = dev->archdata.mapping;
+
+	if (mapping)
+		kref_put(&mapping->kref, release_iommu_mapping);
 }
 
 #else
 
 static void __iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
-				  struct iommu_ops *iommu)
+				  const struct iommu_ops *iommu)
 { }
 
 #endif  /* CONFIG_IOMMU_DMA */
 
 void arch_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
-			struct iommu_ops *iommu, bool coherent)
+			const struct iommu_ops *iommu, bool coherent)
 {
 	if (!dev->archdata.dma_ops)
 		dev->archdata.dma_ops = &swiotlb_dma_ops;
@@ -993,3 +1042,4 @@ void arch_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
 	dev->archdata.dma_coherent = coherent;
 	__iommu_setup_dma_ops(dev, dma_base, size, iommu);
 }
+EXPORT_SYMBOL(arch_setup_dma_ops);

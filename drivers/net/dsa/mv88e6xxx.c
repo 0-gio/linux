@@ -280,7 +280,7 @@ static void mv88e6xxx_ppu_reenable_work(struct work_struct *ugly)
 
 	ps = container_of(ugly, struct mv88e6xxx_priv_state, ppu_work);
 	if (mutex_trylock(&ps->ppu_mutex)) {
-		struct dsa_switch *ds = ps->ds;
+		struct dsa_switch *ds = ((struct dsa_switch *)ps) - 1;
 
 		if (mv88e6xxx_ppu_enable(ds) == 0)
 			ps->ppu_disabled = 0;
@@ -712,7 +712,7 @@ static uint64_t _mv88e6xxx_get_ethtool_stat(struct dsa_switch *ds,
 		if (s->sizeof_stat == 8)
 			_mv88e6xxx_stats_read(ds, s->reg + 1, &high);
 	}
-	value = (((u64)high) << 32) | low;
+	value = (((u64)high) << 16) | low;
 	return value;
 }
 
@@ -1113,8 +1113,7 @@ int mv88e6xxx_port_stp_update(struct dsa_switch *ds, int port, u8 state)
 		break;
 	}
 
-	netdev_dbg(ds->ports[port].netdev, "port state %d [%d]\n",
-		   state, stp_state);
+	netdev_dbg(ds->ports[port], "port state %d [%d]\n", state, stp_state);
 
 	/* mv88e6xxx_port_stp_update may be called with softirqs disabled,
 	 * so we can not update the port state directly but need to schedule it.
@@ -1912,7 +1911,7 @@ static void mv88e6xxx_bridge_work(struct work_struct *work)
 	int port;
 
 	ps = container_of(work, struct mv88e6xxx_priv_state, bridge_work);
-	ds = ps->ds;
+	ds = ((struct dsa_switch *)ps) - 1;
 
 	while (ps->port_state_update_mask) {
 		port = __ffs(ps->port_state_update_mask);
@@ -2190,8 +2189,6 @@ int mv88e6xxx_setup_ports(struct dsa_switch *ds)
 int mv88e6xxx_setup_common(struct dsa_switch *ds)
 {
 	struct mv88e6xxx_priv_state *ps = ds_to_priv(ds);
-
-	ps->ds = ds;
 
 	mutex_init(&ps->smi_mutex);
 

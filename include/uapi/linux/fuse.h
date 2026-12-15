@@ -205,12 +205,10 @@ struct fuse_file_lock {
  * FOPEN_DIRECT_IO: bypass page cache for this open file
  * FOPEN_KEEP_CACHE: don't invalidate the data cache on open
  * FOPEN_NONSEEKABLE: the file is not seekable
- * FOPEN_STREAM: the file is stream-like (no file position at all)
  */
 #define FOPEN_DIRECT_IO		(1 << 0)
 #define FOPEN_KEEP_CACHE	(1 << 1)
 #define FOPEN_NONSEEKABLE	(1 << 2)
-#define FOPEN_STREAM		(1 << 4)
 
 /**
  * INIT request/reply flags
@@ -360,7 +358,6 @@ enum fuse_opcode {
 	FUSE_FALLOCATE     = 43,
 	FUSE_READDIRPLUS   = 44,
 	FUSE_RENAME2       = 45,
-	FUSE_CANONICAL_PATH= 2016,
 
 	/* CUSE specific operations */
 	CUSE_INIT          = 4096,
@@ -377,7 +374,11 @@ enum fuse_notify_code {
 };
 
 /* The read buffer is required to be at least 8k, but may be much larger */
+#ifdef CONFIG_TP_IMAGE
+#define FUSE_MIN_READ_BUFFER 65536
+#else
 #define FUSE_MIN_READ_BUFFER 8192
+#endif
 
 #define FUSE_COMPAT_ENTRY_OUT_SIZE 120
 

@@ -1,7 +1,8 @@
 /*
  * ar8216.h: AR8216 switch driver
  *
- * Copyright (C) 2009 Felix Fietkau <nbd@nbd.name>
+ * Copyright (c) 2017 The Linux Foundation. All rights reserved.
+ * Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -32,9 +33,6 @@
 #define AR8X16_MAX_VLANS	128
 #define AR8X16_PROBE_RETRIES	10
 #define AR8X16_MAX_PORTS	8
-
-#define AR8XXX_REG_ARL_CTRL_AGE_TIME_SECS	7
-#define AR8XXX_DEFAULT_ARL_AGE_TIME		300
 
 /* Atheros specific MII registers */
 #define MII_ATH_MMD_ADDR		0x0d
@@ -154,7 +152,6 @@
 #define   AR8216_PORT_STATUS_LINK_UP	BIT(8)
 #define   AR8216_PORT_STATUS_LINK_AUTO	BIT(9)
 #define   AR8216_PORT_STATUS_LINK_PAUSE	BIT(10)
-#define   AR8216_PORT_STATUS_FLOW_CONTROL  BIT(12)
 
 #define AR8216_REG_PORT_CTRL(_i)	(AR8216_PORT_OFFSET(_i) + 0x0004)
 
@@ -388,8 +385,6 @@ struct ar8xxx_chip {
 	unsigned reg_port_stats_start;
 	unsigned reg_port_stats_length;
 
-	unsigned reg_arl_ctrl;
-
 	int (*hw_init)(struct ar8xxx_priv *priv);
 	void (*cleanup)(struct ar8xxx_priv *priv);
 
@@ -412,7 +407,7 @@ struct ar8xxx_chip {
 	void (*get_arl_entry)(struct ar8xxx_priv *priv, struct arl_entry *a,
 			      u32 *status, enum arl_op op);
 	int (*sw_hw_apply)(struct switch_dev *dev);
-
+	void (*sw_link_function)(struct ar8xxx_priv *priv);
 	const struct ar8xxx_mib_desc *mib_decs;
 	unsigned num_mibs;
 	unsigned mib_func;
@@ -449,13 +444,15 @@ struct ar8xxx_priv {
 	struct list_head list;
 	unsigned int use_count;
 
+	struct mutex link_polling_lock; /* lock for link polling workqueue */
+	struct delayed_work link_polling_work; /* workqueue for link polling */
+
 	/* all fields below are cleared on reset */
 	bool vlan;
 	u16 vlan_id[AR8X16_MAX_VLANS];
 	u8 vlan_table[AR8X16_MAX_VLANS];
 	u8 vlan_tagged;
 	u16 pvid[AR8X16_MAX_PORTS];
-	int arl_age_time;
 
 	/* mirroring */
 	bool mirror_rx;
@@ -474,14 +471,19 @@ void
 ar8xxx_write(struct ar8xxx_priv *priv, int reg, u32 val);
 u32
 ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val);
+u32
+ar8xxx_rmr(struct ar8xxx_priv *priv, int reg, u32 mask);
 
+void
+ar8xxx_phy_dbg_read(struct ar8xxx_priv *priv, int phy_addr,
+		    u16 dbg_addr, u16 *dbg_data);
 void
 ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
 		     u16 dbg_addr, u16 dbg_data);
 void
-ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg, u16 data);
+ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 data);
 u16
-ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg);
+ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr);
 void
 ar8xxx_phy_init(struct ar8xxx_priv *priv);
 int
@@ -545,14 +547,6 @@ int
 ar8xxx_sw_get_port_mib(struct switch_dev *dev,
                        const struct switch_attr *attr,
                        struct switch_val *val);
-int
-ar8xxx_sw_get_arl_age_time(struct switch_dev *dev,
-			   const struct switch_attr *attr,
-			   struct switch_val *val);
-int
-ar8xxx_sw_set_arl_age_time(struct switch_dev *dev,
-			   const struct switch_attr *attr,
-			   struct switch_val *val);
 int
 ar8xxx_sw_get_arl_table(struct switch_dev *dev,
 			const struct switch_attr *attr,
@@ -637,7 +631,7 @@ split_addr(u32 regaddr, u16 *r1, u16 *r2, u16 *page)
 static inline void
 wait_for_page_switch(void)
 {
-	udelay(5);
+	usleep_range(1000, 2000);
 }
 
 #endif

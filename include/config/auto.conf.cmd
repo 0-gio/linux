@@ -1,11 +1,10 @@
 deps_config := \
-	ralink/Kconfig.misc \
-	drivers/vhost/Kconfig \
-	virt/kvm/Kconfig \
-	arch/mips/kvm/Kconfig \
+	tplink/Kconfig \
 	lib/fonts/Kconfig \
 	lib/xz/Kconfig \
 	lib/Kconfig \
+	arch/arm64/crypto/Kconfig \
+	crypto/ocf/Kconfig \
 	certs/Kconfig \
 	crypto/asymmetric_keys/Kconfig \
 	drivers/crypto/vmx/Kconfig \
@@ -13,6 +12,7 @@ deps_config := \
 	drivers/crypto/ccp/Kconfig \
 	drivers/crypto/ux500/Kconfig \
 	drivers/crypto/nx/Kconfig \
+	drivers/crypto/msm/Kconfig \
 	drivers/crypto/caam/Kconfig \
 	drivers/crypto/Kconfig \
 	crypto/async_tx/Kconfig \
@@ -27,6 +27,7 @@ deps_config := \
 	security/selinux/Kconfig \
 	security/keys/Kconfig \
 	security/Kconfig \
+	drivers/hwtracing/coresight/Kconfig \
 	lib/Kconfig.kgdb \
 	samples/Kconfig \
 	kernel/trace/Kconfig \
@@ -34,7 +35,9 @@ deps_config := \
 	lib/Kconfig.kmemcheck \
 	mm/Kconfig.debug \
 	lib/Kconfig.debug \
-	arch/mips/Kconfig.debug \
+	arch/arm64/Kconfig.debug \
+	virt/kvm/Kconfig \
+	arch/arm64/kvm/Kconfig \
 	fs/dlm/Kconfig \
 	fs/nls/Kconfig \
 	fs/9p/Kconfig \
@@ -68,7 +71,6 @@ deps_config := \
 	fs/befs/Kconfig \
 	fs/hfsplus/Kconfig \
 	fs/hfs/Kconfig \
-	fs/sdcardfs/Kconfig \
 	fs/ecryptfs/Kconfig \
 	fs/affs/Kconfig \
 	fs/adfs/Kconfig \
@@ -79,6 +81,7 @@ deps_config := \
 	fs/proc/Kconfig \
 	fs/ntfs/Kconfig \
 	fs/fat/Kconfig \
+	fs/exfat/Kconfig \
 	fs/udf/Kconfig \
 	fs/isofs/Kconfig \
 	fs/cachefiles/Kconfig \
@@ -91,7 +94,7 @@ deps_config := \
 	fs/notify/inotify/Kconfig \
 	fs/notify/dnotify/Kconfig \
 	fs/notify/Kconfig \
-	fs/crypto/Kconfig \
+	fs/yaffs2/Kconfig \
 	fs/f2fs/Kconfig \
 	fs/nilfs2/Kconfig \
 	fs/btrfs/Kconfig \
@@ -104,13 +107,12 @@ deps_config := \
 	fs/ext4/Kconfig \
 	fs/ext2/Kconfig \
 	fs/Kconfig \
+	drivers/acpi/apei/Kconfig \
+	drivers/acpi/Kconfig \
 	drivers/firmware/efi/Kconfig \
 	drivers/firmware/google/Kconfig \
 	drivers/firmware/broadcom/Kconfig \
 	drivers/firmware/Kconfig \
-	drivers/nvram/Kconfig \
-	drivers/tee/optee/Kconfig \
-	drivers/tee/Kconfig \
 	drivers/fpga/Kconfig \
 	drivers/hwtracing/intel_th/Kconfig \
 	drivers/hwtracing/stm/Kconfig \
@@ -123,7 +125,6 @@ deps_config := \
 	drivers/perf/Kconfig \
 	drivers/mcb/Kconfig \
 	drivers/powercap/Kconfig \
-	drivers/phy/mediatek/Kconfig \
 	drivers/phy/Kconfig \
 	drivers/fmc/Kconfig \
 	drivers/reset/sti/Kconfig \
@@ -175,6 +176,8 @@ deps_config := \
 	drivers/soc/ti/Kconfig \
 	drivers/soc/sunxi/Kconfig \
 	drivers/soc/rockchip/Kconfig \
+	drivers/soc/qcom/bt/Kconfig \
+	drivers/soc/qcom/rmnet_ctl/Kconfig \
 	drivers/soc/qcom/Kconfig \
 	drivers/soc/mediatek/Kconfig \
 	drivers/soc/brcmstb/Kconfig \
@@ -189,11 +192,12 @@ deps_config := \
 	drivers/clk/samsung/Kconfig \
 	drivers/clk/mvebu/Kconfig \
 	drivers/clk/qcom/Kconfig \
-	drivers/clk/mediatek/Kconfig \
 	drivers/clk/hisilicon/Kconfig \
 	drivers/clk/bcm/Kconfig \
 	drivers/clk/versatile/Kconfig \
 	drivers/clk/Kconfig \
+	drivers/platform/ipq/Kconfig \
+	drivers/platform/msm/Kconfig \
 	drivers/platform/chrome/Kconfig \
 	drivers/platform/goldfish/Kconfig \
 	drivers/platform/mips/Kconfig \
@@ -299,6 +303,7 @@ deps_config := \
 	drivers/dma/sh/Kconfig \
 	drivers/dma/hsu/Kconfig \
 	drivers/dma/dw/Kconfig \
+	drivers/dma/qcom/Kconfig \
 	drivers/dma/bestcomm/Kconfig \
 	drivers/dma/Kconfig \
 	drivers/rtc/Kconfig \
@@ -324,7 +329,6 @@ deps_config := \
 	drivers/memstick/host/Kconfig \
 	drivers/memstick/core/Kconfig \
 	drivers/memstick/Kconfig \
-	drivers/mmc/host/mt7621-sd/Kconfig \
 	drivers/mmc/host/Kconfig \
 	drivers/mmc/card/Kconfig \
 	drivers/mmc/core/Kconfig \
@@ -344,7 +348,6 @@ deps_config := \
 	drivers/usb/dwc2/Kconfig \
 	drivers/usb/dwc3/Kconfig \
 	drivers/usb/musb/Kconfig \
-	drivers/usb/mtu3/Kconfig \
 	drivers/usb/usbip/Kconfig \
 	drivers/usb/image/Kconfig \
 	drivers/usb/storage/Kconfig \
@@ -419,7 +422,6 @@ deps_config := \
 	sound/Kconfig \
 	drivers/video/logo/Kconfig \
 	drivers/video/console/Kconfig \
-	drivers/video/adf/Kconfig \
 	drivers/video/backlight/Kconfig \
 	drivers/video/fbdev/mmp/fb/Kconfig \
 	drivers/video/fbdev/mmp/panel/Kconfig \
@@ -431,9 +433,9 @@ deps_config := \
 	drivers/video/fbdev/omap2/dss/Kconfig \
 	drivers/video/fbdev/omap2/Kconfig \
 	drivers/video/fbdev/omap/Kconfig \
+	drivers/video/fbdev/qcom/Kconfig \
 	drivers/video/fbdev/geode/Kconfig \
 	drivers/video/fbdev/Kconfig \
-	drivers/gpu/drm/mediatek/Kconfig \
 	drivers/gpu/drm/vc4/Kconfig \
 	drivers/gpu/drm/imx/Kconfig \
 	drivers/gpu/drm/amd/amdkfd/Kconfig \
@@ -469,10 +471,6 @@ deps_config := \
 	drivers/gpu/ipu-v3/Kconfig \
 	drivers/gpu/host1x/Kconfig \
 	drivers/gpu/vga/Kconfig \
-	drivers/gpu/arm/midgard/platform/Kconfig \
-	drivers/gpu/arm/midgard/Kconfig \
-	drivers/gpu/arm/mali/Kconfig \
-	drivers/gpu/arm/Kconfig \
 	drivers/char/agp/Kconfig \
 	drivers/video/Kconfig \
 	drivers/media/dvb-frontends/drx39xyj/Kconfig \
@@ -563,7 +561,6 @@ deps_config := \
 	drivers/media/usb/gspca/stv06xx/Kconfig \
 	drivers/media/usb/gspca/m5602/Kconfig \
 	drivers/media/usb/gspca/Kconfig \
-	drivers/media/usb/uvc/Kconfig \
 	drivers/media/usb/Kconfig \
 	drivers/media/rc/img-ir/Kconfig \
 	drivers/media/rc/keymaps/Kconfig \
@@ -576,12 +573,14 @@ deps_config := \
 	drivers/bcma/Kconfig \
 	drivers/ssb/Kconfig \
 	drivers/watchdog/Kconfig \
+	drivers/thermal/qcom/Kconfig \
 	drivers/thermal/st/Kconfig \
 	drivers/thermal/samsung/Kconfig \
 	drivers/thermal/ti-soc-thermal/Kconfig \
 	drivers/thermal/Kconfig \
 	drivers/hwmon/pmbus/Kconfig \
 	drivers/hwmon/Kconfig \
+	drivers/power/qcom/Kconfig \
 	drivers/power/avs/Kconfig \
 	drivers/power/reset/Kconfig \
 	drivers/power/Kconfig \
@@ -613,6 +612,7 @@ deps_config := \
 	drivers/hsi/Kconfig \
 	drivers/spmi/Kconfig \
 	drivers/spi/Kconfig \
+	drivers/slimbus/Kconfig \
 	drivers/i2c/busses/Kconfig \
 	drivers/i2c/algos/Kconfig \
 	drivers/i2c/muxes/Kconfig \
@@ -625,7 +625,7 @@ deps_config := \
 	drivers/char/hw_random/Kconfig \
 	drivers/char/ipmi/Kconfig \
 	drivers/tty/hvc/Kconfig \
-	drivers/tty/serdev/Kconfig \
+	drivers/char/diag/Kconfig \
 	drivers/tty/serial/8250/Kconfig \
 	drivers/tty/serial/Kconfig \
 	drivers/tty/Kconfig \
@@ -633,13 +633,11 @@ deps_config := \
 	drivers/input/gameport/Kconfig \
 	drivers/input/serio/Kconfig \
 	drivers/input/misc/Kconfig \
-	drivers/input/touchscreen/mediatek/Kconfig \
 	drivers/input/touchscreen/Kconfig \
 	drivers/input/tablet/Kconfig \
 	drivers/input/joystick/iforce/Kconfig \
 	drivers/input/joystick/Kconfig \
 	drivers/input/mouse/Kconfig \
-	drivers/input/keyboard/mediatek/Kconfig \
 	drivers/input/keyboard/Kconfig \
 	drivers/input/Kconfig \
 	drivers/lightnvm/Kconfig \
@@ -663,6 +661,7 @@ deps_config := \
 	drivers/net/wan/Kconfig \
 	drivers/net/wimax/i2400m/Kconfig \
 	drivers/net/wimax/Kconfig \
+	drivers/net/wireless/cnss2/Kconfig \
 	drivers/net/wireless/rsi/Kconfig \
 	drivers/net/wireless/cw1200/Kconfig \
 	drivers/net/wireless/mwifiex/Kconfig \
@@ -674,9 +673,6 @@ deps_config := \
 	drivers/net/wireless/ti/Kconfig \
 	drivers/net/wireless/realtek/rtl8xxxu/Kconfig \
 	drivers/net/wireless/realtek/rtlwifi/Kconfig \
-	drivers/net/wireless/mediatek/mt_wifi_7915_v7400/mt_wifi_sta/Kconfig \
-	drivers/net/wireless/mediatek/mt_wifi_7915_v7400/mt_wifi_ap/Kconfig \
-	drivers/net/wireless/mediatek/mt_wifi_7915_v7400/mt_wifi/embedded/Kconfig \
 	drivers/net/wireless/mediatek/mt7601u/Kconfig \
 	drivers/net/wireless/mediatek/Kconfig \
 	drivers/net/wireless/rt2x00/Kconfig \
@@ -706,7 +702,8 @@ deps_config := \
 	drivers/net/slip/Kconfig \
 	drivers/net/ppp/Kconfig \
 	drivers/net/plip/Kconfig \
-	drivers/net/phy/mtk/mt753x/Kconfig \
+	drivers/net/phy/qca_85xx/Kconfig \
+	drivers/net/phy/b53/Kconfig \
 	drivers/net/phy/Kconfig \
 	drivers/net/hippi/Kconfig \
 	drivers/net/fddi/Kconfig \
@@ -734,6 +731,7 @@ deps_config := \
 	drivers/net/ethernet/rdc/Kconfig \
 	drivers/net/ethernet/renesas/Kconfig \
 	drivers/net/ethernet/realtek/Kconfig \
+	drivers/net/ethernet/qualcomm/rmnet/Kconfig \
 	drivers/net/ethernet/qualcomm/Kconfig \
 	drivers/net/ethernet/qlogic/Kconfig \
 	drivers/net/ethernet/pasemi/Kconfig \
@@ -746,7 +744,6 @@ deps_config := \
 	drivers/net/ethernet/nuvoton/Kconfig \
 	drivers/net/ethernet/8390/Kconfig \
 	drivers/net/ethernet/natsemi/Kconfig \
-	drivers/net/ethernet/raeth/Kconfig \
 	drivers/net/ethernet/myricom/Kconfig \
 	drivers/net/ethernet/moxa/Kconfig \
 	drivers/net/ethernet/microchip/Kconfig \
@@ -755,7 +752,6 @@ deps_config := \
 	drivers/net/ethernet/mellanox/mlx5/core/Kconfig \
 	drivers/net/ethernet/mellanox/mlx4/Kconfig \
 	drivers/net/ethernet/mellanox/Kconfig \
-	drivers/net/ethernet/mediatek/Kconfig \
 	drivers/net/ethernet/marvell/Kconfig \
 	drivers/net/ethernet/xscale/Kconfig \
 	drivers/net/ethernet/i825xx/Kconfig \
@@ -788,6 +784,7 @@ deps_config := \
 	drivers/net/ethernet/adi/Kconfig \
 	drivers/net/ethernet/cadence/Kconfig \
 	drivers/net/ethernet/aurora/Kconfig \
+	drivers/net/ethernet/atheros/ag71xx/Kconfig \
 	drivers/net/ethernet/atheros/Kconfig \
 	drivers/net/ethernet/arc/Kconfig \
 	drivers/net/ethernet/apple/Kconfig \
@@ -803,7 +800,7 @@ deps_config := \
 	drivers/net/ethernet/3com/Kconfig \
 	drivers/net/ethernet/Kconfig \
 	drivers/net/dsa/Kconfig \
-	drivers/vhost/Kconfig.vringh \
+	drivers/vhost/Kconfig \
 	drivers/net/caif/Kconfig \
 	drivers/atm/Kconfig \
 	drivers/net/arcnet/Kconfig \
@@ -846,38 +843,6 @@ deps_config := \
 	drivers/scsi/libsas/Kconfig \
 	drivers/scsi/Kconfig \
 	drivers/ide/Kconfig \
-	drivers/misc/mediatek/conn_md/Kconfig \
-	drivers/misc/mediatek/connectivity/Kconfig \
-	drivers/misc/mediatek/btmtk_btif/Kconfig \
-	drivers/misc/mediatek/btif/Kconfig \
-	drivers/misc/mediatek/hwmon/Kconfig \
-	drivers/misc/mediatek/alsps/cm36686-new/Kconfig \
-	drivers/misc/mediatek/alsps/Kconfig \
-	drivers/misc/mediatek/udi/Kconfig \
-	drivers/misc/mediatek/usb_c/Kconfig \
-	drivers/misc/mediatek/rt-regmap/Kconfig \
-	drivers/misc/mediatek/irrx/rcmm/Kconfig \
-	drivers/misc/mediatek/irrx/sirc/Kconfig \
-	drivers/misc/mediatek/irrx/rc6/Kconfig \
-	drivers/misc/mediatek/irrx/rc5/Kconfig \
-	drivers/misc/mediatek/irrx/nec/Kconfig \
-	drivers/misc/mediatek/irrx/Kconfig \
-	drivers/misc/mediatek/hw_random/Kconfig \
-	drivers/misc/mediatek/secure_efuse/Kconfig \
-	drivers/misc/mediatek/thermal/Kconfig \
-	drivers/misc/mediatek/freqhopping/Kconfig \
-	drivers/misc/mediatek/base/Kconfig \
-	drivers/misc/mediatek/sched/Kconfig \
-	drivers/misc/mediatek/emi/Kconfig \
-	drivers/misc/mediatek/aee/Kconfig \
-	drivers/misc/mediatek/ram_console/Kconfig \
-	drivers/misc/mediatek/mtk_sdio/Kconfig \
-	drivers/misc/mediatek/cirq/Kconfig \
-	drivers/misc/mediatek/ext_gic/Kconfig \
-	drivers/misc/mediatek/trustzone/Kconfig \
-	drivers/misc/mediatek/ice_debug/Kconfig \
-	drivers/misc/mediatek/usb20/Kconfig \
-	drivers/misc/mediatek/Kconfig \
 	drivers/misc/cxl/Kconfig \
 	drivers/misc/echo/Kconfig \
 	drivers/misc/genwqe/Kconfig \
@@ -905,7 +870,6 @@ deps_config := \
 	drivers/pnp/Kconfig \
 	drivers/parport/Kconfig \
 	drivers/of/Kconfig \
-	drivers/mtd/nmbm/Kconfig \
 	drivers/mtd/ubi/Kconfig \
 	drivers/mtd/spi-nor/Kconfig \
 	drivers/mtd/lpddr/Kconfig \
@@ -917,12 +881,14 @@ deps_config := \
 	drivers/mtd/mtdsplit/Kconfig \
 	drivers/mtd/Kconfig \
 	drivers/connector/Kconfig \
+	drivers/bus/mhi/devices/Kconfig \
+	drivers/bus/mhi/controllers/Kconfig \
 	drivers/bus/Kconfig \
 	drivers/base/regmap/Kconfig \
 	drivers/base/Kconfig \
 	drivers/amba/Kconfig \
 	drivers/Kconfig \
-	net/nat/hw_nat/Kconfig \
+	drivers/soc/qcom/ipc_router/Kconfig \
 	drivers/nfc/s3fwrn5/Kconfig \
 	drivers/nfc/nxp-nci/Kconfig \
 	drivers/nfc/st-nci/Kconfig \
@@ -966,6 +932,8 @@ deps_config := \
 	net/can/Kconfig \
 	drivers/net/hamradio/Kconfig \
 	net/ax25/Kconfig \
+	net/qrtr/Kconfig \
+	net/rmnet_data/Kconfig \
 	net/l3mdev/Kconfig \
 	net/switchdev/Kconfig \
 	net/hsr/Kconfig \
@@ -1014,27 +982,26 @@ deps_config := \
 	net/unix/Kconfig \
 	net/packet/Kconfig \
 	net/Kconfig \
-	drivers/cpuidle/Kconfig.powerpc \
-	drivers/cpuidle/Kconfig.mips \
-	drivers/cpuidle/Kconfig.arm \
-	drivers/cpuidle/Kconfig \
 	drivers/cpufreq/Kconfig.powerpc \
 	drivers/cpufreq/Kconfig.arm \
 	drivers/cpufreq/Kconfig.x86 \
 	drivers/cpufreq/Kconfig \
+	drivers/cpuidle/Kconfig.powerpc \
+	drivers/cpuidle/Kconfig.mips \
+	drivers/cpuidle/Kconfig.arm \
+	drivers/cpuidle/Kconfig \
 	kernel/power/Kconfig \
 	fs/Kconfig.binfmt \
-	drivers/rapidio/switches/Kconfig \
-	drivers/rapidio/devices/Kconfig \
-	drivers/rapidio/Kconfig \
+	mm/Kconfig \
+	kernel/Kconfig.hz \
+	kernel/Kconfig.preempt \
 	drivers/pci/hotplug/Kconfig \
-	drivers/pcmcia/Kconfig \
-	drivers/eisa/Kconfig \
 	drivers/pci/pcie/aer/Kconfig.debug \
 	drivers/pci/pcie/aer/Kconfig \
 	drivers/pci/pcie/Kconfig \
 	drivers/pci/host/Kconfig \
 	drivers/pci/Kconfig \
+	arch/arm64/Kconfig.platforms \
 	kernel/Kconfig.freezer \
 	kernel/Kconfig.locks \
 	block/Kconfig.iosched \
@@ -1046,46 +1013,19 @@ deps_config := \
 	kernel/time/Kconfig \
 	kernel/irq/Kconfig \
 	init/Kconfig \
-	kernel/Kconfig.preempt \
-	mm/Kconfig \
-	arch/mips/xilfpga/Kconfig \
-	arch/mips/paravirt/Kconfig \
-	arch/mips/netlogic/Kconfig \
-	arch/mips/loongson64/Kconfig \
-	arch/mips/loongson32/Kconfig \
-	arch/mips/cavium-octeon/Kconfig \
-	arch/mips/vr41xx/Kconfig \
-	arch/mips/txx9/Kconfig \
-	arch/mips/sibyte/Kconfig \
-	arch/mips/sgi-ip27/Kconfig \
-	arch/mips/ralink/Kconfig \
-	arch/mips/pmcs-msp71xx/Kconfig \
-	arch/mips/pistachio/Kconfig \
-	arch/mips/lasat/Kconfig \
-	arch/mips/lantiq/Kconfig \
-	arch/mips/jz4740/Kconfig \
-	arch/mips/jazz/Kconfig \
-	arch/mips/generic/Kconfig \
-	arch/mips/bmips/Kconfig \
-	arch/mips/bcm63xx/boards/Kconfig \
-	arch/mips/bcm63xx/Kconfig \
-	arch/mips/bcm47xx/Kconfig \
-	arch/mips/ath79/Kconfig \
-	arch/mips/ath25/Kconfig \
-	arch/mips/alchemy/Kconfig \
-	arch/mips/Kconfig \
+	arch/arm64/Kconfig \
 	Kconfig
 
 include/config/auto.conf: \
 	$(deps_config)
 
-ifneq "$(KERNELVERSION)" "4.4.198"
+ifneq "$(KERNELVERSION)" "4.4.60"
 include/config/auto.conf: FORCE
 endif
-ifneq "$(ARCH)" "mips"
+ifneq "$(ARCH)" "arm64"
 include/config/auto.conf: FORCE
 endif
-ifneq "$(SRCARCH)" "mips"
+ifneq "$(SRCARCH)" "arm64"
 include/config/auto.conf: FORCE
 endif
 

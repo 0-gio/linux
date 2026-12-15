@@ -4,7 +4,6 @@
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/if_vlan.h>
-#include <net/dsa.h>
 #include <net/ip.h>
 #include <net/ipv6.h>
 #include <linux/igmp.h>
@@ -96,7 +95,7 @@ __be32 __skb_flow_get_ports(const struct sk_buff *skb, int thoff, u8 ip_proto,
 		ports = __skb_header_pointer(skb, thoff + poff,
 					     sizeof(_ports), data, hlen, &_ports);
 		if (ports)
-			return *ports;
+			return (__be32)net_hdr_word(ports);
 	}
 
 	return 0;
@@ -139,19 +138,6 @@ bool __skb_flow_dissect(const struct sk_buff *skb,
 		proto = skb->protocol;
 		nhoff = skb_network_offset(skb);
 		hlen = skb_headlen(skb);
-#if IS_ENABLED(CONFIG_NET_DSA)
-		if (unlikely(netdev_uses_dsa(skb->dev))) {
-			const struct dsa_device_ops *ops;
-			int offset;
-
-			ops = skb->dev->dsa_ptr->tag_ops;
-			if (ops->flow_dissect &&
-			    !ops->flow_dissect(skb, &proto, &offset)) {
-				hlen -= offset;
-				nhoff += offset;
-			}
-		}
-#endif
 	}
 
 	/* It is ensured by skb_flow_dissector_init() that control key will
@@ -494,8 +480,8 @@ ip_proto_again:
 		break;
 	}
 
-	if (dissector_uses_key(flow_dissector, FLOW_DISSECTOR_KEY_PORTS) &&
-	    !(key_control->flags & FLOW_DIS_IS_FRAGMENT)) {
+	if (dissector_uses_key(flow_dissector,
+			       FLOW_DISSECTOR_KEY_PORTS)) {
 		key_ports = skb_flow_dissector_target(flow_dissector,
 						      FLOW_DISSECTOR_KEY_PORTS,
 						      target_container);
@@ -506,8 +492,8 @@ ip_proto_again:
 out_good:
 	ret = true;
 
+	key_control->thoff = (u16)nhoff;
 out:
-	key_control->thoff = min_t(u16, nhoff, skb ? skb->len : hlen);
 	key_basic->n_proto = proto;
 	key_basic->ip_proto = ip_proto;
 
@@ -515,6 +501,7 @@ out:
 
 out_bad:
 	ret = false;
+	key_control->thoff = min_t(u16, nhoff, skb ? skb->len : hlen);
 	goto out;
 }
 EXPORT_SYMBOL(__skb_flow_dissect);

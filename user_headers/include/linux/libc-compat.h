@@ -50,10 +50,18 @@
 
 /* We have included libc headers... */
 
-/* Coordinate with libc net/if.h header. */
+/* musl defines the ethhdr struct itself in its netinet/if_ether.h.
+ * Glibc just includes the kernel header and uses a different guard. */
+#if defined(_NETINET_IF_ETHER_H)
+#define __UAPI_DEF_ETHHDR		0
+#else
+#define __UAPI_DEF_ETHHDR		1
+#endif
+
+/* Coordinate with glibc net/if.h header. */
 #if defined(_NET_IF_H) && defined(__USE_MISC)
 
-/* LIBC headers included first so don't define anything
+/* GLIBC headers included first so don't define anything
  * that would already be defined. */
 
 #define __UAPI_DEF_IF_IFCONF 0
@@ -84,15 +92,7 @@
 
 #endif /* _NET_IF_H */
 
-/* musl defines the ethhdr struct itself in its netinet/if_ether.h.
- * Glibc just includes the kernel header and uses a different guard. */
-#if defined(_NETINET_IF_ETHER_H)
-#define __UAPI_DEF_ETHHDR              0
-#else
-#define __UAPI_DEF_ETHHDR              1
-#endif
-
-/* Coordinate with libc netinet/in.h header. */
+/* Coordinate with glibc netinet/in.h header. */
 #if defined(_NETINET_IN_H)
 
 /* LIBC headers included first so don't define anything

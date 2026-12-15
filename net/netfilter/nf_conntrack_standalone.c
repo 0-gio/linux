@@ -220,12 +220,10 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	NF_CT_ASSERT(l4proto);
 
 	ret = -ENOSPC;
-	seq_printf(s, "%-8s %u %-8s %u ",
+	seq_printf(s, "%-8s %u %-8s %u %ld ",
 		   l3proto->name, nf_ct_l3num(ct),
-		   l4proto->name, nf_ct_protonum(ct));
-
-	if (!test_bit(IPS_OFFLOAD_BIT, &ct->status))
-		seq_printf(s, "%ld ", timer_pending(&ct->timeout)
+		   l4proto->name, nf_ct_protonum(ct),
+		   timer_pending(&ct->timeout)
 		   ? (long)(ct->timeout.expires - jiffies)/HZ : 0);
 
 	if (l4proto->print_conntrack)
@@ -253,9 +251,7 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	if (seq_print_acct(s, ct, IP_CT_DIR_REPLY))
 		goto release;
 
-	if (test_bit(IPS_OFFLOAD_BIT, &ct->status))
-		seq_printf(s, "[OFFLOAD] ");
-	else if (test_bit(IPS_ASSURED_BIT, &ct->status))
+	if (test_bit(IPS_ASSURED_BIT, &ct->status))
 		seq_printf(s, "[ASSURED] ");
 
 	if (seq_has_overflowed(s))
@@ -316,6 +312,13 @@ static int kill_matching(struct nf_conn *i, void *data)
 	        nf_inet_addr_cmp(&kr->addr, &t2->dst.u3));
 }
 
+#ifdef CONFIG_TP_IMAGE
+static int kill_all(struct nf_conn *i, void *data)
+{
+    return 1;
+}
+#endif /*CONFIG_TP_IMAGE*/
+
 static ssize_t ct_file_write(struct file *file, const char __user *buf,
 			     size_t count, loff_t *ppos)
 {
@@ -332,6 +335,13 @@ static ssize_t ct_file_write(struct file *file, const char __user *buf,
 
 	if (copy_from_user(req, buf, count))
 		return -EFAULT;
+	
+#ifdef CONFIG_TP_IMAGE
+	if (req[0] == 'f' && count == 1) {
+		nf_ct_iterate_cleanup(net, kill_all, NULL, 0, 0);
+		return count;
+	}
+#endif /*CONFIG_TP_IMAGE*/
 
 	if (strnchr(req, count, ':')) {
 		kr.family = AF_INET6;

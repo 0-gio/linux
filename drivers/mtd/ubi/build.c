@@ -801,7 +801,8 @@ static int autoresize(struct ubi_device *ubi, int vol_id)
 	 * volume table, and 'ubi_resize_volume()' will propagate this change
 	 * to the flash.
 	 */
-	ubi->vtbl[vol_id].flags &= ~UBI_VTBL_AUTORESIZE_FLG;
+	ubi->vtbl[vol_id].flags &= ~(UBI_VTBL_AUTORESIZE_FLG |
+				     UBI_VTBL_AUTORESIZE_FLG_LINUX);
 
 	if (ubi->avail_pebs == 0) {
 		struct ubi_vtbl_record vtbl_rec;
@@ -885,17 +886,6 @@ int ubi_attach_mtd_dev(struct mtd_info *mtd, int ubi_num,
 	 */
 	if (mtd->type == MTD_UBIVOLUME) {
 		pr_err("ubi: refuse attaching mtd%d - it is already emulated on top of UBI",
-			mtd->index);
-		return -EINVAL;
-	}
-
-	/*
-	 * Both UBI and UBIFS have been designed for SLC NAND and NOR flashes.
-	 * MLC NAND is different and needs special care, otherwise UBI or UBIFS
-	 * will die soon and you will lose all your data.
-	 */
-	if (mtd->type == MTD_MLCNANDFLASH) {
-		pr_err("ubi: refuse attaching mtd%d - MLC NAND is not supported\n",
 			mtd->index);
 		return -EINVAL;
 	}
@@ -1132,9 +1122,6 @@ int ubi_detach_mtd_dev(int ubi_num, int anyway)
 	 */
 	get_device(&ubi->dev);
 
-#ifdef CONFIG_MTD_UBI_FASTMAP
-	cancel_work_sync(&ubi->fm_work);
-#endif
 	ubi_debugfs_exit_dev(ubi);
 	uif_close(ubi);
 

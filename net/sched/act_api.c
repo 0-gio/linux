@@ -101,10 +101,8 @@ static int tcf_dump_walker(struct sk_buff *skb, struct netlink_callback *cb,
 			a->order = n_i;
 
 			nest = nla_nest_start(skb, a->order);
-			if (nest == NULL) {
-				index--;
+			if (nest == NULL)
 				goto nla_put_failure;
-			}
 			err = tcf_action_dump_1(skb, a, 0, 0);
 			if (err < 0) {
 				index--;
@@ -946,15 +944,10 @@ static int
 tcf_action_add(struct net *net, struct nlattr *nla, struct nlmsghdr *n,
 	       u32 portid, int ovr)
 {
-	int loop, ret;
+	int ret = 0;
 	LIST_HEAD(actions);
 
-	for (loop = 0; loop < 10; loop++) {
-		ret = tcf_action_init(net, nla, NULL, NULL, ovr, 0, &actions);
-		if (ret != -EAGAIN)
-			break;
-	}
-
+	ret = tcf_action_init(net, nla, NULL, NULL, ovr, 0, &actions);
 	if (ret)
 		goto done;
 
@@ -997,7 +990,10 @@ static int tc_ctl_action(struct sk_buff *skb, struct nlmsghdr *n)
 		 */
 		if (n->nlmsg_flags & NLM_F_REPLACE)
 			ovr = 1;
+replay:
 		ret = tcf_action_add(net, tca[TCA_ACT_TAB], n, portid, ovr);
+		if (ret == -EAGAIN)
+			goto replay;
 		break;
 	case RTM_DELACTION:
 		ret = tca_action_gd(net, tca[TCA_ACT_TAB], n,

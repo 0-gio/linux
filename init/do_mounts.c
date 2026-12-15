@@ -438,7 +438,7 @@ retry:
 out:
 	put_page(page);
 }
- 
+
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -566,18 +566,13 @@ void __init prepare_namespace(void)
 	wait_for_device_probe();
 
 	md_run_setup();
-	dm_run_setup();
 
 	if (saved_root_name[0]) {
 		root_device_name = saved_root_name;
 		if (!strncmp(root_device_name, "mtd", 3) ||
 		    !strncmp(root_device_name, "ubi", 3)) {
-#if defined(CONFIG_DM_NFSB)
-			panic("MTD and UBI devices not supported when NFSB is required.");
-#else
 			mount_block_root(root_device_name, root_mountflags);
 			goto out;
-#endif
 		}
 		ROOT_DEV = name_to_dev_t(root_device_name);
 		if (strncmp(root_device_name, "/dev/", 5) == 0)
@@ -588,12 +583,31 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait) {
+	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(100);
+
+		async_synchronize_full();
+	} else if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
+			(ROOT_DEV == 0) && root_wait) {
+		pr_info(KERN_INFO "Waiting for root device ...\n");
+		/*
+		 * Though MMC devices get detected before kernel
+		 * reaches here, GPT partition table parsing happens
+		 * later. Since we assume the GPT partition "rootfs",
+		 * as the device to mount the Root FS from, the
+		 * "root=xxx" command line option might not be
+		 * present resulting in 'saved_root_name' being NULL.
+		 * Hence, don't try to do 'name_to_dev_t' on it.
+		 * Eventually, ROOT_DEV will get updated by the GPT
+		 * parsing code and we will break out of this loop.
+		 */
+		while (driver_probe_done() != 0 || ROOT_DEV == 0)
+			msleep(100);
+
 		async_synchronize_full();
 	}
 
@@ -601,11 +615,6 @@ void __init prepare_namespace(void)
 
 	if (is_floppy && rd_doload && rd_load_disk(0))
 		ROOT_DEV = Root_RAM0;
-
-#if defined(CONFIG_DM_NFSB)
-	/* If this succeeds, the ROOT_DEV will have changed. */
-	ROOT_DEV = dm_mount_nfsb(ROOT_DEV);
-#endif
 
 	mount_root();
 out:
@@ -643,6 +652,7 @@ int __init init_rootfs(void)
 	if (err)
 		return err;
 
+#if 0
 	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
 		(!root_fs_names || strstr(root_fs_names, "tmpfs"))) {
 		err = shmem_init();
@@ -650,6 +660,9 @@ int __init init_rootfs(void)
 	} else {
 		err = init_ramfs_fs();
 	}
+#else
+	err = init_ramfs_fs();
+#endif
 
 	if (err)
 		unregister_filesystem(&rootfs_fs_type);

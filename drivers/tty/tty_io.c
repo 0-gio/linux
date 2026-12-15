@@ -357,7 +357,7 @@ struct tty_driver *tty_find_polling_driver(char *name, int *line)
 	mutex_lock(&tty_mutex);
 	/* Search through the tty devices to look for a match */
 	list_for_each_entry(p, &tty_drivers, tty_drivers) {
-		if (!len || strncmp(name, p->name, len) != 0)
+		if (strncmp(name, p->name, len) != 0)
 			continue;
 		stp = str;
 		if (*stp == ',')
@@ -512,8 +512,6 @@ void proc_clear_tty(struct task_struct *p)
 	spin_unlock_irqrestore(&p->sighand->siglock, flags);
 	tty_kref_put(tty);
 }
-
-extern void tty_sysctl_init(void);
 
 /**
  * proc_set_tty -  set the controlling terminal
@@ -704,14 +702,6 @@ static void __tty_hangup(struct tty_struct *tty, int exit_session)
 		return;
 	}
 
-	/*
-	 * Some console devices aren't actually hung up for technical and
-	 * historical reasons, which can lead to indefinite interruptible
-	 * sleep in n_tty_read().  The following explicitly tells
-	 * n_tty_read() to abort readers.
-	 */
-	set_bit(TTY_HUPPING, &tty->flags);
-
 	/* inuse_filps is protected by the single tty lock,
 	   this really needs to change if we want to flush the
 	   workqueue with the lock held */
@@ -767,7 +757,6 @@ static void __tty_hangup(struct tty_struct *tty, int exit_session)
 	 * can't yet guarantee all that.
 	 */
 	set_bit(TTY_HUPPED, &tty->flags);
-	clear_bit(TTY_HUPPING, &tty->flags);
 	tty_unlock(tty);
 
 	if (f)
@@ -1548,6 +1537,15 @@ struct tty_struct *tty_init_dev(struct tty_driver *driver, int idx)
 			"%s: %s driver does not set tty->port. This will crash the kernel later. Fix the driver!\n",
 			__func__, tty->driver->name);
 
+#if defined(CONFIG_TP_IMAGE)
+		/* if tty->port is null,do not go further,otherwise it will casue kernel panic */
+		if (!tty->port)
+		{
+			retval=-ENODEV; /* it's nessesary ,or the retval=0 ;which means no error.the next code doesn't know it's bad arleady...*/
+			goto err_deinit_tty_cport_fail; /*driver need to release tty,or 2nd time the tty_open could be blocked!*/
+		}
+#endif
+
 	tty->port->itty = tty;
 
 	/*
@@ -1576,6 +1574,16 @@ err_release_tty:
 				 "clearing slot %d\n", idx);
 	release_tty(tty, idx);
 	return ERR_PTR(retval);
+
+#if defined(CONFIG_TP_IMAGE)
+err_deinit_tty_cport_fail:
+	tty_unlock(tty);
+	deinitialize_tty_struct(tty);
+	tty_driver_remove_tty(tty->driver, tty);
+	free_tty_struct(tty);
+	module_put(driver->owner);
+	return ERR_PTR(retval);
+#endif
 }
 
 void tty_free_termios(struct tty_struct *tty)
@@ -1705,8 +1713,6 @@ static void release_tty(struct tty_struct *tty, int idx)
 	if (tty->link)
 		tty->link->port->itty = NULL;
 	tty_buffer_cancel_work(tty->port);
-	if (tty->link)
-		tty_buffer_cancel_work(tty->link->port);
 
 	tty_kref_put(tty->link);
 	tty_kref_put(tty);
@@ -2083,12 +2089,13 @@ retry_open:
 		if (tty) {
 			mutex_unlock(&tty_mutex);
 			retval = tty_lock_interruptible(tty);
-			tty_kref_put(tty);  /* drop kref from tty_driver_lookup_tty() */
 			if (retval) {
 				if (retval == -EINTR)
 					retval = -ERESTARTSYS;
 				goto err_unref;
 			}
+			/* safe to drop the kref from tty_driver_lookup_tty() */
+			tty_kref_put(tty);
 			retval = tty_reopen(tty);
 			if (retval < 0) {
 				tty_unlock(tty);
@@ -2299,8 +2306,7 @@ static int tiocsti(struct tty_struct *tty, char __user *p)
 		return -EFAULT;
 	tty_audit_tiocsti(tty, ch);
 	ld = tty_ldisc_ref_wait(tty);
-	if (ld->ops->receive_buf)
-		ld->ops->receive_buf(tty, &ch, &mbz, 1);
+	ld->ops->receive_buf(tty, &ch, &mbz, 1);
 	tty_ldisc_deref(ld);
 	return 0;
 }
@@ -3157,10 +3163,7 @@ struct tty_struct *alloc_tty_struct(struct tty_driver *driver, int idx)
 
 	kref_init(&tty->kref);
 	tty->magic = TTY_MAGIC;
-	if (tty_ldisc_init(tty)) {
-		kfree(tty);
-		return NULL;
-	}
+	tty_ldisc_init(tty);
 	tty->session = NULL;
 	tty->pgrp = NULL;
 	mutex_init(&tty->legacy_mutex);
@@ -3478,7 +3481,7 @@ void tty_driver_kref_put(struct tty_driver *driver)
 EXPORT_SYMBOL(tty_driver_kref_put);
 
 void tty_set_operations(struct tty_driver *driver,
-			const struct tty_operations *op)
+			struct tty_operations *op)
 {
 	driver->ops = op;
 };
@@ -3691,7 +3694,6 @@ void console_sysfs_notify(void)
  */
 int __init tty_init(void)
 {
-	tty_sysctl_init();
 	cdev_init(&tty_cdev, &tty_fops);
 	if (cdev_add(&tty_cdev, MKDEV(TTYAUX_MAJOR, 0), 1) ||
 	    register_chrdev_region(MKDEV(TTYAUX_MAJOR, 0), 1, "/dev/tty") < 0)

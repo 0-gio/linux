@@ -43,15 +43,13 @@ typedef unsigned long mm_segment_t;
 
 /*
  * low level task data that entry.S needs immediate access to.
+ * __switch_to() assumes cpu_context follows immediately after cpu_domain.
  */
 struct thread_info {
 	unsigned long		flags;		/* low level flags */
 	mm_segment_t		addr_limit;	/* address limit */
 #ifndef CONFIG_THREAD_INFO_IN_TASK
 	struct task_struct	*task;		/* main task structure */
-#endif
-#ifdef CONFIG_ARM64_SW_TTBR0_PAN
-	u64			ttbr0;		/* saved TTBR0_EL1 */
 #endif
 	int			preempt_count;	/* 0 => preemptable, <0 => bug */
 #ifndef CONFIG_THREAD_INFO_IN_TASK
@@ -74,6 +72,8 @@ struct thread_info {
 	.addr_limit	= KERNEL_DS,					\
 }
 
+#define init_thread_info	(init_thread_union.thread_info)
+
 /*
  * how to get the thread information struct from C
  */
@@ -90,8 +90,6 @@ static inline struct thread_info *current_thread_info(void)
 
 	return (struct thread_info *)sp_el0;
 }
-
-#define init_thread_info	(init_thread_union.thread_info)
 #endif
 
 #define init_stack		(init_thread_union.stack)

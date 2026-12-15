@@ -1,0 +1,8 @@
+Package: perf
+Version: 4.4.60-2
+Depends: libc, libssp, libelf1, libdw, libpthread, librt, binutils
+Source: package/devel/perf
+Section: devel
+Architecture: ipq
+Installed-Size: 528131
+Description:  perf is the Linux performance monitoring tool

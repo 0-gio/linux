@@ -60,16 +60,6 @@ choice
 	  This option sets which thermal governor shall be loaded at
 	  startup. If in doubt, select 'step_wise'.
 
-config THERMAL_DEFAULT_GOV_LEGACY
-	bool "legacy"
-	select THERMAL_GOV_LEGACY
-	help
-	  Use the legacy governor as default. This throttles the
-	  devices when the temperature is over each trip point.
-	  Legacy governor resembles the behaviors of thermal
-	  framework in Linux kernel 2.6. It sets cooler states whenever
-	  temperature is updated no meter cooler state change or not.
-
 config THERMAL_DEFAULT_GOV_STEP_WISE
 	bool "step_wise"
 	select THERMAL_GOV_STEP_WISE
@@ -101,14 +91,6 @@ config THERMAL_DEFAULT_GOV_POWER_ALLOCATOR
 	  operate on cooling devices that implement the power API.
 
 endchoice
-
-config THERMAL_GOV_LEGACY
-	bool "Legacy thermal governor"
-	help
-	  Enable this to manage platform thermals using legacy governor.
-	  Legacy governor resembles the behaviors of thermal
-	  framework in Linux kernel 2.6. It sets cooler states whenever
-	  temperature is updated no meter cooler state change or not.
 
 config THERMAL_GOV_FAIR_SHARE
 	bool "Fair-share thermal governor"
@@ -201,6 +183,17 @@ config HISI_THERMAL
 	  thermal framework. cpufreq is used as the cooling device to throttle
 	  CPUs when the passive trip is crossed.
 
+config THERMAL_MONITOR
+	bool "Monitor thermal state and limit CPU Frequency"
+	depends on THERMAL_TSENS8974
+	depends on CPU_FREQ || CPU_FREQ_MSM
+	default n
+	help
+	  This enables thermal monitoring capability in the kernel in the
+	  absence of a system wide thermal monitoring entity or until such an
+	  entity starts running in the userspace. Monitors TSENS temperature
+	  and limits the max frequency of the cores.
+
 config IMX_THERMAL
 	tristate "Temperature sensor driver for Freescale i.MX SoCs"
 	depends on CPU_THERMAL
@@ -213,7 +206,7 @@ config IMX_THERMAL
 	  passive trip is crossed.
 
 config SPEAR_THERMAL
-	tristate "SPEAr thermal sensor driver"
+	bool "SPEAr thermal sensor driver"
 	depends on PLAT_SPEAR || COMPILE_TEST
 	depends on OF
 	help
@@ -255,8 +248,8 @@ config DOVE_THERMAL
 	  framework.
 
 config DB8500_THERMAL
-	tristate "DB8500 thermal management"
-	depends on MFD_DB8500_PRCMU
+	bool "DB8500 thermal management"
+	depends on ARCH_U8500
 	default y
 	help
 	  Adds DB8500 thermal management implementation according to the thermal
@@ -317,7 +310,7 @@ config X86_PKG_TEMP_THERMAL
 
 config INTEL_SOC_DTS_IOSF_CORE
 	tristate
-	depends on X86 && PCI
+	depends on X86
 	select IOSF_MBI
 	help
 	  This is becoming a common feature for Intel SoCs to expose the additional
@@ -327,7 +320,7 @@ config INTEL_SOC_DTS_IOSF_CORE
 
 config INTEL_SOC_DTS_THERMAL
 	tristate "Intel SoCs DTS thermal driver"
-	depends on X86 && PCI
+	depends on X86
 	select INTEL_SOC_DTS_IOSF_CORE
 	select THERMAL_WRITABLE_TRIPS
 	help
@@ -383,17 +376,6 @@ config INTEL_PCH_THERMAL
 	  Thermal reporting device will provide temperature reading,
 	  programmable trip points and other information.
 
-config MTK_THERMAL
-	tristate "Temperature sensor driver for mediatek SoCs"
-	depends on ARCH_MEDIATEK || COMPILE_TEST
-	depends on HAS_IOMEM
-	depends on NVMEM || NVMEM=n
-	depends on RESET_CONTROLLER
-	default y
-	help
-	  Enable this option if you want to have support for thermal management
-	  controller present in Mediatek SoCs
-
 menu "Texas Instruments thermal drivers"
 depends on ARCH_HAS_BANDGAP || COMPILE_TEST
 source "drivers/thermal/ti-soc-thermal/Kconfig"
@@ -419,5 +401,10 @@ config QCOM_SPMI_TEMP_ALARM
 	  trip points. The temperature reported by the thermal sensor reflects the
 	  real time die temperature if an ADC is present or an estimate of the
 	  temperature based upon the over temperature stage value.
+
+menu "Qualcomm thermal drivers"
+depends on (ARCH_QCOM && OF) || COMPILE_TEST
+source "drivers/thermal/qcom/Kconfig"
+endmenu
 
 endif

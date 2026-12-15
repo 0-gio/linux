@@ -43,7 +43,6 @@ config ARCH_MEDIATEK
 	bool "Mediatek MT65xx & MT81xx ARMv8 SoC"
 	select ARM_GIC
 	select PINCTRL
-	select MTK_TIMER
 	help
 	  Support for Mediatek MT65xx & MT81xx ARMv8 SoCs
 
@@ -52,6 +51,13 @@ config ARCH_QCOM
 	select PINCTRL
 	help
 	  This enables support for the ARMv8 based Qualcomm chipsets.
+
+config ARCH_IPQ6018
+	bool "Enable support for IPQ6018"
+	select SOC_BUS
+	help
+	  This enables support for the IPQ6018. If you dont
+	  know what to do here, say N
 
 config ARCH_ROCKCHIP
 	bool "Rockchip Platforms"
@@ -91,6 +97,8 @@ config ARCH_TEGRA_132_SOC
 	bool "NVIDIA Tegra132 SoC"
 	depends on ARCH_TEGRA
 	select PINCTRL_TEGRA124
+	select USB_ULPI if USB_PHY
+	select USB_ULPI_VIEWPORT if USB_PHY
 	help
 	  Enable support for NVIDIA Tegra132 SoC, based on the Denver
 	  ARMv8 CPU.  The Tegra132 SoC is similar to the Tegra124 SoC,
@@ -126,10 +134,5 @@ config ARCH_ZYNQMP
 	bool "Xilinx ZynqMP Family"
 	help
 	  This enables support for Xilinx ZynqMP Family
-
-config MT2712_FPGA
-	bool "2712 FPGA"
-	help
-	  This enables support for 2712 FPGA
 
 endmenu

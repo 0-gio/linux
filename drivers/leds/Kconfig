@@ -29,15 +29,6 @@ config LEDS_CLASS_FLASH
 	  for the flash related features of a LED device. It can be built
 	  as a module.
 
-config LEDS_BRIGHTNESS_HW_CHANGED
-	bool "LED Class brightness_hw_changed attribute support"
-	depends on LEDS_CLASS
-	help
-	  This option enables support for the brightness_hw_changed attribute
-	  for led sysfs class devices under /sys/class/leds.
-
-	  See Documentation/ABI/testing/sysfs-class-led for details.
-
 comment "LED drivers"
 
 config LEDS_88PM860X
@@ -123,14 +114,6 @@ config LEDS_MIKROTIK_RB532
 	help
 	  This option enables support for the so called "User LED" of
 	  Mikrotik's Routerboard 532.
-
-config LEDS_MT6323
-	tristate "LED Support for Mediatek MT6323 PMIC"
-	depends on LEDS_CLASS
-	depends on MFD_MT6397
-	help
-	  This option enables support for on-chip LED drivers found on
-	  Mediatek MT6323 PMIC.
 
 config LEDS_S3C24XX
 	tristate "LED Support for Samsung S3C24XX GPIO LEDs"
@@ -219,6 +202,15 @@ config LEDS_PCA9532_GPIO
 
 	  To use a pin as gpio pca9532_type in pca9532_platform data needs to
 	  set to PCA9532_TYPE_GPIO.
+
+config LEDS_PCA9956B
+	tristate "LED support for PCA9956B I2C chip"
+	depends on LEDS_CLASS
+	depends on I2C
+	help
+	  This option enables support for LEDs connected to the PCA9956B
+	  LED driver chip accessed via the I2C bus. Supported
+	  devices include PCA9956B
 
 config LEDS_GPIO
 	tristate "LED Support for GPIO connected LEDs"
@@ -585,6 +577,13 @@ config LEDS_SEAD3
 
 comment "LED driver for blink(1) USB RGB LED is under Special HID drivers (HID_THINGM)"
 
+config LEDS_NU801
+	tristate "LED driver for NU801 RGB LED"
+	depends on LEDS_CLASS && ATH79_MACH_MR18
+	help
+	  This option enables support for NU801 RGB LED driver chips
+	  accessed via GPIO.
+
 config LEDS_BLINKM
 	tristate "LED support for the BlinkM I2C RGB LED"
 	depends on LEDS_CLASS
@@ -622,13 +621,16 @@ config LEDS_VERSATILE
 	  This option enabled support for the LEDs on the ARM Versatile
 	  and RealView boards. Say Y to enabled these.
 
-config LEDS_USER
-	tristate "Userspace LED support"
-	depends on LEDS_CLASS
+config LEDS_WNDR3700_USB
+	tristate "NETGEAR WNDR3700 USB LED driver"
+	depends on LEDS_CLASS && ATH79_MACH_WNDR3700
 	help
-	  This option enables support for userspace LEDs. Say 'y' to enable this
-	  support in kernel. To compile this driver as a module, choose 'm' here:
-	  the module will be called uleds.
+	  This option enables support for the USB LED found on the
+	  NETGEAR WNDR3700 board.
+
+config LEDS_RB750
+	tristate "LED driver for the Mikrotik RouterBOARD 750"
+	depends on LEDS_CLASS && ATH79_MACH_RB750
 
 comment "LED Triggers"
 source "drivers/leds/trigger/Kconfig"

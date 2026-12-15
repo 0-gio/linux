@@ -1,7 +1,8 @@
 /*
  * ar8216.c: AR8216 switch driver
  *
- * Copyright (C) 2009 Felix Fietkau <nbd@nbd.name>
+ * Copyright (c) 2017 The Linux Foundation. All rights reserved.
+ * Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
  * Copyright (C) 2011-2012 Gabor Juhos <juhosg@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or
@@ -190,14 +191,15 @@ ar8xxx_phy_init(struct ar8xxx_priv *priv)
 
 	bus = priv->mii_bus;
 	for (i = 0; i < AR8XXX_NUM_PHYS; i++) {
-		if (priv->chip->phy_fixup)
-			priv->chip->phy_fixup(priv, i);
-
 		/* initialize the port itself */
 		mdiobus_write(bus, i, MII_ADVERTISE,
 			ADVERTISE_ALL | ADVERTISE_PAUSE_CAP | ADVERTISE_PAUSE_ASYM);
 		if (ar8xxx_has_gige(priv))
 			mdiobus_write(bus, i, MII_CTRL1000, ADVERTISE_1000FULL);
+
+		if (priv->chip->phy_fixup)
+			priv->chip->phy_fixup(priv, i);
+
 		mdiobus_write(bus, i, MII_BMCR, BMCR_RESET | BMCR_ANENABLE);
 	}
 
@@ -296,6 +298,40 @@ ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 	return ret;
 }
 
+u32
+ar8xxx_rmr(struct ar8xxx_priv *priv, int reg, u32 mask)
+{
+	struct mii_bus *bus = priv->mii_bus;
+	u16 r1, r2, page;
+	u32 ret;
+
+	split_addr((u32) reg, &r1, &r2, &page);
+
+	mutex_lock(&bus->mdio_lock);
+
+	bus->write(bus, 0x18, 0, page);
+	wait_for_page_switch();
+
+	ret = ar8xxx_mii_read32(priv, 0x10 | r2, r1);
+	ret &= mask;
+
+	mutex_unlock(&bus->mdio_lock);
+
+	return ret;
+}
+
+void
+ar8xxx_phy_dbg_read(struct ar8xxx_priv *priv, int phy_addr,
+		    u16 dbg_addr, u16 *dbg_data)
+{
+	struct mii_bus *bus = priv->mii_bus;
+
+	mutex_lock(&bus->mdio_lock);
+	bus->write(bus, phy_addr, MII_ATH_DBG_ADDR, dbg_addr);
+	*dbg_data = bus->read(bus, phy_addr, MII_ATH_DBG_DATA);
+	mutex_unlock(&bus->mdio_lock);
+}
+
 void
 ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
 		     u16 dbg_addr, u16 dbg_data)
@@ -308,33 +344,25 @@ ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
 	mutex_unlock(&bus->mdio_lock);
 }
 
-static inline void
-ar8xxx_phy_mmd_prep(struct mii_bus *bus, int phy_addr, u16 addr, u16 reg)
-{
-	bus->write(bus, phy_addr, MII_ATH_MMD_ADDR, addr);
-	bus->write(bus, phy_addr, MII_ATH_MMD_DATA, reg);
-	bus->write(bus, phy_addr, MII_ATH_MMD_ADDR, addr | 0x4000);
-}
-
 void
-ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg, u16 data)
+ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 data)
 {
 	struct mii_bus *bus = priv->mii_bus;
 
 	mutex_lock(&bus->mdio_lock);
-	ar8xxx_phy_mmd_prep(bus, phy_addr, addr, reg);
+	bus->write(bus, phy_addr, MII_ATH_MMD_ADDR, addr);
 	bus->write(bus, phy_addr, MII_ATH_MMD_DATA, data);
 	mutex_unlock(&bus->mdio_lock);
 }
 
 u16
-ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg)
+ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 data;
 
 	mutex_lock(&bus->mdio_lock);
-	ar8xxx_phy_mmd_prep(bus, phy_addr, addr, reg);
+	bus->write(bus, phy_addr, MII_ATH_MMD_ADDR, addr);
 	data = bus->read(bus, phy_addr, MII_ATH_MMD_DATA);
 	mutex_unlock(&bus->mdio_lock);
 
@@ -439,11 +467,9 @@ ar8216_read_port_link(struct ar8xxx_priv *priv, int port,
 	memset(link, '\0', sizeof(*link));
 
 	status = priv->chip->read_port_status(priv, port);
+	link->link = !!(status & AR8216_PORT_STATUS_LINK_UP);
 
-	link->aneg = !!(status & AR8216_PORT_STATUS_LINK_AUTO);
-	if (link->aneg) {
-		link->link = !!(status & AR8216_PORT_STATUS_LINK_UP);
-	} else {
+	if (port == AR8216_PORT_CPU) {
 		link->link = true;
 
 		if (priv->get_port_link) {
@@ -536,7 +562,7 @@ ar8216_mangle_rx(struct net_device *dev, struct sk_buff *skb)
 	if ((buf[12 + 2] != 0x81) || (buf[13 + 2] != 0x00))
 		return;
 
-	port = buf[0] & 0x7;
+	port = buf[0] & 0xf;
 
 	/* no need to fix up packets coming from a tagged source */
 	if (priv->vlan_tagged & (1 << port))
@@ -949,8 +975,7 @@ ar8xxx_sw_set_pvid(struct switch_dev *dev, int port, int vlan)
 
 	/* make sure no invalid PVIDs get set */
 
-	if (vlan < 0 || vlan >= dev->vlans ||
-	    port < 0 || port >= AR8X16_MAX_PORTS)
+	if (vlan >= dev->vlans)
 		return -EINVAL;
 
 	priv->pvid[port] = vlan;
@@ -961,10 +986,6 @@ int
 ar8xxx_sw_get_pvid(struct switch_dev *dev, int port, int *vlan)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
-	if (port < 0 || port >= AR8X16_MAX_PORTS)
-		return -EINVAL;
-
 	*vlan = priv->pvid[port];
 	return 0;
 }
@@ -974,10 +995,6 @@ ar8xxx_sw_set_vid(struct switch_dev *dev, const struct switch_attr *attr,
 		  struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
-	if (val->port_vlan >= AR8X16_MAX_VLANS)
-		return -EINVAL;
-
 	priv->vlan_id[val->port_vlan] = val->value.i;
 	return 0;
 }
@@ -1005,13 +1022,9 @@ static int
 ar8xxx_sw_get_ports(struct switch_dev *dev, struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	u8 ports;
+	u8 ports = priv->vlan_table[val->port_vlan];
 	int i;
 
-	if (val->port_vlan >= AR8X16_MAX_VLANS)
-		return -EINVAL;
-
-	ports = priv->vlan_table[val->port_vlan];
 	val->len = 0;
 	for (i = 0; i < dev->ports; i++) {
 		struct switch_port *p;
@@ -1097,25 +1110,10 @@ ar8216_set_mirror_regs(struct ar8xxx_priv *priv)
 			   AR8216_PORT_CTRL_MIRROR_TX);
 }
 
-static inline u32
-ar8xxx_age_time_val(int age_time)
-{
-	return (age_time + AR8XXX_REG_ARL_CTRL_AGE_TIME_SECS / 2) /
-	       AR8XXX_REG_ARL_CTRL_AGE_TIME_SECS;
-}
-
-static inline void
-ar8xxx_set_age_time(struct ar8xxx_priv *priv, int reg)
-{
-	u32 age_time = ar8xxx_age_time_val(priv->arl_age_time);
-	ar8xxx_rmw(priv, reg, AR8216_ATU_CTRL_AGE_TIME, age_time << AR8216_ATU_CTRL_AGE_TIME_S);
-}
-
 int
 ar8xxx_sw_hw_apply(struct switch_dev *dev)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	const struct ar8xxx_chip *chip = priv->chip;
 	u8 portmask[AR8X16_MAX_PORTS];
 	int i, j;
 
@@ -1139,8 +1137,8 @@ ar8xxx_sw_hw_apply(struct switch_dev *dev)
 					portmask[i] |= vp & ~mask;
 			}
 
-			chip->vtu_load_vlan(priv, priv->vlan_id[j],
-					    priv->vlan_table[j]);
+			priv->chip->vtu_load_vlan(priv, priv->vlan_id[j],
+						 priv->vlan_table[j]);
 		}
 	} else {
 		/* vlan disabled:
@@ -1156,14 +1154,10 @@ ar8xxx_sw_hw_apply(struct switch_dev *dev)
 
 	/* update the port destination mask registers and tag settings */
 	for (i = 0; i < dev->ports; i++) {
-		chip->setup_port(priv, i, portmask[i]);
+		priv->chip->setup_port(priv, i, portmask[i]);
 	}
 
-	chip->set_mirror_regs(priv);
-
-	/* set age time */
-	if (chip->reg_arl_ctrl)
-		ar8xxx_set_age_time(priv, chip->reg_arl_ctrl);
+	priv->chip->set_mirror_regs(priv);
 
 	mutex_unlock(&priv->reg_mutex);
 	return 0;
@@ -1183,18 +1177,18 @@ ar8xxx_sw_reset_switch(struct switch_dev *dev)
 	for (i = 0; i < AR8X16_MAX_VLANS; i++)
 		priv->vlan_id[i] = i;
 
-	/* Configure all ports */
-	for (i = 0; i < dev->ports; i++)
-		chip->init_port(priv, i);
+	if (priv->init) {
+		/* Configure all ports */
+		for (i = 0; i < dev->ports; i++)
+			chip->init_port(priv, i);
+	}
 
 	priv->mirror_rx = false;
 	priv->mirror_tx = false;
 	priv->source_port = 0;
 	priv->monitor_port = 0;
-	priv->arl_age_time = AR8XXX_DEFAULT_ARL_AGE_TIME;
 
 	chip->init_globals(priv);
-	chip->atu_flush(priv);
 
 	mutex_unlock(&priv->reg_mutex);
 
@@ -1359,31 +1353,6 @@ unlock:
 	return ret;
 }
 
-static void
-ar8xxx_byte_to_str(char *buf, int len, u64 byte)
-{
-	unsigned long b;
-	const char *unit;
-
-	if (byte >= 0x40000000) { /* 1 GiB */
-		b = byte * 10 / 0x40000000;
-		unit = "GiB";
-	} else if (byte >= 0x100000) { /* 1 MiB */
-		b = byte * 10 / 0x100000;
-		unit = "MiB";
-	} else if (byte >= 0x400) { /* 1 KiB */
-		b = byte * 10 / 0x400;
-		unit = "KiB";
-	} else {
-		b = byte;
-		unit = "Byte";
-	}
-	if (strcmp(unit, "Byte"))
-		snprintf(buf, len, "%lu.%lu %s", b / 10, b % 10, unit);
-	else
-		snprintf(buf, len, "%lu %s", b, unit);
-}
-
 int
 ar8xxx_sw_get_port_mib(struct switch_dev *dev,
 		       const struct switch_attr *attr,
@@ -1391,14 +1360,11 @@ ar8xxx_sw_get_port_mib(struct switch_dev *dev,
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	const struct ar8xxx_chip *chip = priv->chip;
-	u64 *mib_stats, mib_data;
-	unsigned int port;
+	u64 *mib_stats;
+	int port;
 	int ret;
 	char *buf = priv->buf;
-	char buf1[64];
-	const char *mib_name;
 	int i, len = 0;
-	bool mib_stats_empty = true;
 
 	if (!ar8xxx_has_mib_counters(priv))
 		return -EOPNOTSUPP;
@@ -1415,28 +1381,15 @@ ar8xxx_sw_get_port_mib(struct switch_dev *dev,
 	ar8xxx_mib_fetch_port_stat(priv, port, false);
 
 	len += snprintf(buf + len, sizeof(priv->buf) - len,
-			"MIB counters\n");
+			"Port %d MIB counters\n",
+			port);
 
 	mib_stats = &priv->mib_stats[port * chip->num_mibs];
-	for (i = 0; i < chip->num_mibs; i++) {
-		mib_name = chip->mib_decs[i].name;
-		mib_data = mib_stats[i];
+	for (i = 0; i < chip->num_mibs; i++)
 		len += snprintf(buf + len, sizeof(priv->buf) - len,
-				"%-12s: %llu\n", mib_name, mib_data);
-		if ((!strcmp(mib_name, "TxByte") ||
-		    !strcmp(mib_name, "RxGoodByte")) &&
-		    mib_data >= 1024) {
-			ar8xxx_byte_to_str(buf1, sizeof(buf1), mib_data);
-			--len; /* discard newline at the end of buf */
-			len += snprintf(buf + len, sizeof(priv->buf) - len,
-					" (%s)\n", buf1);
-		}
-		if (mib_stats_empty && mib_data)
-			mib_stats_empty = false;
-	}
-
-	if (mib_stats_empty)
-		len = snprintf(buf, sizeof(priv->buf), "No MIB data");
+				"%-12s: %llu\n",
+				chip->mib_decs[i].name,
+				mib_stats[i]);
 
 	val->value.s = buf;
 	val->len = len;
@@ -1446,34 +1399,6 @@ ar8xxx_sw_get_port_mib(struct switch_dev *dev,
 unlock:
 	mutex_unlock(&priv->mib_lock);
 	return ret;
-}
-
-int
-ar8xxx_sw_set_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
-			   struct switch_val *val)
-{
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	int age_time = val->value.i;
-	u32 age_time_val;
-
-	if (age_time < 0)
-		return -EINVAL;
-
-	age_time_val = ar8xxx_age_time_val(age_time);
-	if (age_time_val == 0 || age_time_val > 0xffff)
-		return -EINVAL;
-
-	priv->arl_age_time = age_time;
-	return 0;
-}
-
-int
-ar8xxx_sw_get_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
-                   struct switch_val *val)
-{
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	val->value.i = priv->arl_age_time;
-	return 0;
 }
 
 int
@@ -1703,7 +1628,6 @@ static const struct ar8xxx_chip ar8216_chip = {
 
 	.reg_port_stats_start = 0x19000,
 	.reg_port_stats_length = 0xa0,
-	.reg_arl_ctrl = AR8216_REG_ATU_CTRL,
 
 	.name = "Atheros AR8216",
 	.ports = AR8216_NUM_PORTS,
@@ -1733,7 +1657,6 @@ static const struct ar8xxx_chip ar8236_chip = {
 
 	.reg_port_stats_start = 0x20000,
 	.reg_port_stats_length = 0x100,
-	.reg_arl_ctrl = AR8216_REG_ATU_CTRL,
 
 	.name = "Atheros AR8236",
 	.ports = AR8216_NUM_PORTS,
@@ -1763,7 +1686,6 @@ static const struct ar8xxx_chip ar8316_chip = {
 
 	.reg_port_stats_start = 0x20000,
 	.reg_port_stats_length = 0x100,
-	.reg_arl_ctrl = AR8216_REG_ATU_CTRL,
 
 	.name = "Atheros AR8316",
 	.ports = AR8216_NUM_PORTS,
@@ -1903,7 +1825,38 @@ ar8xxx_mib_stop(struct ar8xxx_priv *priv)
 	if (!ar8xxx_has_mib_counters(priv))
 		return;
 
-	cancel_delayed_work_sync(&priv->mib_work);
+	cancel_delayed_work(&priv->mib_work);
+}
+
+#define AR8XXX_LINK_POLLING_DELAY	100
+
+static void
+ar8xxx_link_polling_work_task(struct work_struct *work)
+{
+	struct ar8xxx_priv *priv;
+
+	priv = container_of(work, struct ar8xxx_priv, link_polling_work.work);
+	mutex_lock(&priv->link_polling_lock);
+	priv->chip->sw_link_function(priv);
+	mutex_unlock(&priv->link_polling_lock);
+	schedule_delayed_work(&priv->link_polling_work,
+			      msecs_to_jiffies(AR8XXX_LINK_POLLING_DELAY));
+}
+
+int ar8xxx_link_polling_work_start(struct ar8xxx_priv *priv)
+{
+	if (!priv->chip->sw_link_function)
+		return -1;
+	schedule_delayed_work(&priv->link_polling_work,
+			      msecs_to_jiffies(AR8XXX_LINK_POLLING_DELAY));
+
+	return 0;
+}
+
+static void
+ar8xxx_link_polling_work_stop(struct ar8xxx_priv *priv)
+{
+	cancel_delayed_work_sync(&priv->link_polling_work);
 }
 
 static struct ar8xxx_priv *
@@ -1918,6 +1871,10 @@ ar8xxx_create(void)
 	mutex_init(&priv->reg_mutex);
 	mutex_init(&priv->mib_lock);
 	INIT_DELAYED_WORK(&priv->mib_work, ar8xxx_mib_work_func);
+
+	mutex_init(&priv->link_polling_lock);
+	INIT_DELAYED_WORK(&priv->link_polling_work,
+			  ar8xxx_link_polling_work_task);
 
 	return priv;
 }
@@ -1978,6 +1935,9 @@ ar8xxx_start(struct ar8xxx_priv *priv)
 	priv->init = false;
 
 	ar8xxx_mib_start(priv);
+	ar8xxx_link_polling_work_start(priv);
+
+	ar8xxx_phy_init(priv);
 
 	return 0;
 }
@@ -2106,6 +2066,7 @@ ar8xxx_phy_config_aneg(struct phy_device *phydev)
 static const u32 ar8xxx_phy_ids[] = {
 	0x004dd033,
 	0x004dd034, /* AR8327 */
+	0x004dd035,
 	0x004dd036, /* AR8337 */
 	0x004dd041,
 	0x004dd042,
@@ -2127,21 +2088,21 @@ ar8xxx_phy_match(u32 phy_id)
 static bool
 ar8xxx_is_possible(struct mii_bus *bus)
 {
-	unsigned int i, found_phys = 0;
+	unsigned i;
 
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < 4; i++) {
 		u32 phy_id;
 
 		phy_id = mdiobus_read(bus, i, MII_PHYSID1) << 16;
 		phy_id |= mdiobus_read(bus, i, MII_PHYSID2);
-		if (ar8xxx_phy_match(phy_id)) {
-			found_phys++;
-		} else if (phy_id) {
+		if (!ar8xxx_phy_match(phy_id)) {
 			pr_debug("ar8xxx: unknown PHY at %s:%02x id:%08x\n",
 				 dev_name(&bus->dev), i, phy_id);
+			return false;
 		}
 	}
-	return !!found_phys;
+
+	return true;
 }
 
 static int
@@ -2150,6 +2111,11 @@ ar8xxx_phy_probe(struct phy_device *phydev)
 	struct ar8xxx_priv *priv;
 	struct switch_dev *swdev;
 	int ret;
+
+#if defined(CONFIG_OF)
+	if (of_machine_is_compatible("qcom,ipq8064-ap161"))
+		return -ENODEV;
+#endif
 
 	/* skip PHYs at unused adresses */
 	if (phydev->addr != 0 && phydev->addr != 4)
@@ -2185,8 +2151,6 @@ ar8xxx_phy_probe(struct phy_device *phydev)
 		swdev->devname, swdev->name, priv->chip_rev,
 		dev_name(&priv->mii_bus->dev));
 
-	list_add(&priv->list, &ar8xxx_dev_list);
-
 found:
 	priv->use_count++;
 
@@ -2214,6 +2178,8 @@ found:
 	}
 
 	phydev->priv = priv;
+
+	list_add(&priv->list, &ar8xxx_dev_list);
 
 	mutex_unlock(&ar8xxx_dev_list_lock);
 
@@ -2255,19 +2221,16 @@ ar8xxx_phy_remove(struct phy_device *phydev)
 		return;
 
 	phydev->priv = NULL;
+	if (--priv->use_count > 0)
+		return;
 
 	mutex_lock(&ar8xxx_dev_list_lock);
-
-	if (--priv->use_count > 0) {
-		mutex_unlock(&ar8xxx_dev_list_lock);
-		return;
-	}
-
 	list_del(&priv->list);
 	mutex_unlock(&ar8xxx_dev_list_lock);
 
 	unregister_switch(&priv->dev);
 	ar8xxx_mib_stop(priv);
+	ar8xxx_link_polling_work_stop(priv);
 	ar8xxx_free(priv);
 }
 
@@ -2312,3 +2275,4 @@ ar8xxx_exit(void)
 module_init(ar8xxx_init);
 module_exit(ar8xxx_exit);
 MODULE_LICENSE("GPL");
+

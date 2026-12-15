@@ -537,6 +537,23 @@ config QCOM_WDT
 	  To compile this driver as a module, choose M here: the
 	  module will be called qcom_wdt.
 
+config QCA_MINIDUMP
+	bool "QCA minidump feature"
+	depends on QCOM_WDT && KALLSYMS
+	help
+	  Say Y here to include QCA minidump feature.
+	  This feature enables dumping desired regions
+	  instead of dumping whole DDR up on system crash
+	  Currently supported on IPQ807x /IPQ60xx targets.
+
+config QCA_MINIDUMP_DEBUG
+	bool "QCA minidump debug feauture"
+	depends on QCA_MINIDUMP
+	help
+		Say Y here to include QCA minidump debug feature.
+		This feature enables debug prints for QCA Minidump.
+		Currently supported on IPQ807x / IPQ60xx targets.
+
 config MESON_WATCHDOG
 	tristate "Amlogic Meson SoCs watchdog support"
 	depends on ARCH_MESON
@@ -551,7 +568,6 @@ config MEDIATEK_WATCHDOG
 	tristate "Mediatek SoCs watchdog support"
 	depends on ARCH_MEDIATEK
 	select WATCHDOG_CORE
-	select RESET_CONTROLLER
 	help
 	  Say Y here to include support for the watchdog timer
 	  in Mediatek SoCs.
@@ -1217,6 +1233,15 @@ config WDT_MTX1
 	  Hardware driver for the MTX-1 boards. This is a watchdog timer that
 	  will reboot the machine after a 100 seconds timer expired.
 
+config GPIO_WDT
+	tristate "GPIO Hardware Watchdog"
+ 	help
+	  Hardware driver for GPIO-controlled watchdogs. GPIO pin and
+	  toggle interval settings are platform-specific. The driver
+	  will stop toggling the GPIO (i.e. machine reboots) after a
+	  100 second timer expired and no process has written to
+	  /dev/watchdog during that time.
+
 config PNX833X_WDT
 	tristate "PNX833x Hardware Watchdog"
 	depends on SOC_PNX8335
@@ -1345,13 +1370,6 @@ config RALINK_WDT
 	depends on RALINK
 	help
 	  Hardware driver for the Ralink SoC Watchdog Timer.
-
-config MT7621_WDT
-	tristate "Mediatek SoC watchdog"
-	select WATCHDOG_CORE
-	depends on SOC_MT7620 || SOC_MT7621
-	help
-	  Hardware driver for the MediaTek SoC Watchdog Timer.
 
 # PARISC Architecture
 

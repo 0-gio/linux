@@ -3,7 +3,7 @@
  * under the terms of the GNU General Public License version 2 as published
  * by the Free Software Foundation.
  *
- * Copyright (C) 2008-2014 Imre Kaloz <kaloz@openwrt.org>
+ * Copyright (C) 2008 Imre Kaloz <kaloz@openwrt.org>
  * Copyright (C) 2008-2009 Gabor Juhos <juhosg@openwrt.org>
  * Copyright (C) 2013 John Crispin <blogic@openwrt.org>
  */
@@ -13,10 +13,8 @@
 #include <linux/init.h>
 #include <linux/sizes.h>
 #include <linux/of_fdt.h>
-#include <linux/libfdt.h>
 #include <linux/kernel.h>
 #include <linux/bootmem.h>
-#include <linux/module.h>
 #include <linux/of_platform.h>
 #include <linux/of_address.h>
 
@@ -24,13 +22,10 @@
 #include <asm/bootinfo.h>
 #include <asm/addrspace.h>
 #include <asm/prom.h>
-#include <asm/mach-ralink/ralink_regs.h>
 
 #include "common.h"
-#include "of.h"
 
 __iomem void *rt_sysc_membase;
-EXPORT_SYMBOL(rt_sysc_membase);
 __iomem void *rt_memc_membase;
 
 __iomem void *plat_of_remap_node(const char *node)
@@ -69,17 +64,6 @@ static int __init early_init_dt_find_memory(unsigned long node,
 	return 0;
 }
 
-static int chosen_dtb;
-
-static int __init early_init_dt_find_chosen(unsigned long node, const char *uname,
-				     int depth, void *data)
-{
-	if (depth == 1 && !strcmp(uname, "chosen"))
-		chosen_dtb = 1;
-
-	return 0;
-}
-
 void __init plat_mem_setup(void)
 {
 	set_io_port_base(KSEG1);
@@ -88,29 +72,18 @@ void __init plat_mem_setup(void)
 	 * Load the builtin devicetree. This causes the chosen node to be
 	 * parsed resulting in our memory appearing
 	 */
-	if (!fdt_check_header(&__image_dtb))
-		__dt_setup_arch(&__image_dtb);
-	else
-		__dt_setup_arch((void *) fw_passed_dtb);
-
-	of_scan_flat_dt(early_init_dt_find_chosen, NULL);
-	if (chosen_dtb)
-		strlcpy(arcs_cmdline, boot_command_line, COMMAND_LINE_SIZE);
+	__dt_setup_arch(__dtb_start);
 
 	of_scan_flat_dt(early_init_dt_find_memory, NULL);
-	if (memory_dtb) {
+	if (memory_dtb)
 		of_scan_flat_dt(early_init_dt_scan_memory, NULL);
-	} else if (soc_info.mem_size) {
-		add_memory_region(soc_info.mem_base,
-				  soc_info.mem_size * SZ_1M,
+	else if (soc_info.mem_size)
+		add_memory_region(soc_info.mem_base, soc_info.mem_size * SZ_1M,
 				  BOOT_MEM_RAM);
-	} else if (soc_info.mem_detect) {
-		soc_info.mem_detect(&soc_info);
-	} else {
+	else
 		detect_memory_region(soc_info.mem_base,
 				     soc_info.mem_size_min * SZ_1M,
 				     soc_info.mem_size_max * SZ_1M);
-	}
 }
 
 static int __init plat_of_setup(void)

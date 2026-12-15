@@ -1,5 +1,4 @@
 #include "util.h"
-#include <linux/compiler.h>
 #include "linux/string.h"
 
 #define K 1024LL
@@ -22,8 +21,6 @@ s64 perf_atoll(const char *str)
 		case 'b': case 'B':
 			if (*p)
 				goto out_err;
-
-			__fallthrough;
 		case '\0':
 			return length;
 		default:

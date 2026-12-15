@@ -81,17 +81,17 @@ config STI_MBOX
 config MAILBOX_TEST
 	tristate "Mailbox Test Client"
 	depends on OF
+	default n
 	help
 	  Test client to help with testing new Controller driver
 	  implementations.
 
-config MTK_CMDQ_MBOX
-	bool "MediaTek CMDQ Mailbox Support"
-	depends on ARM64 && ( ARCH_MEDIATEK || COMPILE_TEST )
-	select MTK_INFRACFG
+config QCOM_APCS_IPC
+	tristate "Qualcomm Technology Inc APCS IPC driver"
+	depends on ARCH_QCOM || COMPILE_TEST
 	help
-	  Say yes here to add support for the MediaTek Command Queue (CMDQ)
-	  mailbox driver. The CMDQ is used to help read/write registers with
-	  critical time limitation, such as updating display configuration
-	  during the vblank.
+	Say y here to enable support for the APCS IPC mailbox driver,
+	providing an interface for invoking the inter-process communication
+	signals from the application processor to other masters.
+
 endif

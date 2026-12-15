@@ -742,10 +742,7 @@ static inline int convert_mode(long *msgtyp, int msgflg)
 	if (*msgtyp == 0)
 		return SEARCH_ANY;
 	if (*msgtyp < 0) {
-		if (*msgtyp == LONG_MIN) /* -LONG_MIN is undefined */
-			*msgtyp = LONG_MAX;
-		else
-			*msgtyp = -*msgtyp;
+		*msgtyp = -*msgtyp;
 		return SEARCH_LESSEQUAL;
 	}
 	if (msgflg & MSG_EXCEPT)
@@ -1070,6 +1067,9 @@ static int sysvipc_msg_proc_show(struct seq_file *s, void *it)
 void __init msg_init(void)
 {
 	msg_init_ns(&init_ipc_ns);
+
+	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
+		return;
 
 	ipc_init_proc_interface("sysvipc/msg",
 				"       key      msqid perms      cbytes       qnum lspid lrpid   uid   gid  cuid  cgid      stime      rtime      ctime\n",

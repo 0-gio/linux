@@ -69,7 +69,6 @@ config INET6_ESP
 	select CRYPTO_CBC
 	select CRYPTO_SHA1
 	select CRYPTO_DES
-	select CRYPTO_ECHAINIV
 	---help---
 	  Support for IPsec ESP.
 
@@ -206,7 +205,6 @@ config IPV6_NDISC_NODETYPE
 config IPV6_TUNNEL
 	tristate "IPv6: IP-in-IPv6 tunnel (RFC2473)"
 	select INET6_TUNNEL
-	select DST_CACHE
 	---help---
 	  Support for IPv6-in-IPv6 and IPv4-in-IPv6 tunnels described in
 	  RFC 2473.
@@ -276,6 +274,16 @@ config IPV6_PIMSM_V2
 	depends on IPV6_MROUTE
 	---help---
 	  Support for IPv6 PIM multicast routing protocol PIM-SMv2.
+	  If unsure, say N.
+
+config MAP_E_SUPPORT
+	bool "IPv6: MAP (RFC 7597) support"
+	default n
+	depends on IPV6
+	---help---
+	  MAP-E is a mechanism for transporting IPv4 packets across
+	  an IPv6 network using IP encapsulation.
+
 	  If unsure, say N.
 
 endif # IPV6

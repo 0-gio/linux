@@ -106,19 +106,16 @@ static void pty_unthrottle(struct tty_struct *tty)
 static int pty_write(struct tty_struct *tty, const unsigned char *buf, int c)
 {
 	struct tty_struct *to = tty->link;
-	unsigned long flags;
 
 	if (tty->stopped)
 		return 0;
 
 	if (c > 0) {
-		spin_lock_irqsave(&to->port->lock, flags);
 		/* Stuff the data into the input queue of the other end */
 		c = tty_insert_flip_string(to->port, buf, c);
 		/* And shovel */
 		if (c)
 			tty_flip_buffer_push(to->port);
-		spin_unlock_irqrestore(&to->port->lock, flags);
 	}
 	return c;
 }
@@ -219,11 +216,16 @@ static int pty_signal(struct tty_struct *tty, int sig)
 static void pty_flush_buffer(struct tty_struct *tty)
 {
 	struct tty_struct *to = tty->link;
+	struct tty_ldisc *ld;
 
 	if (!to)
 		return;
 
-	tty_buffer_flush(to, NULL);
+	ld = tty_ldisc_ref(to);
+	tty_buffer_flush(to, ld);
+	if (ld)
+		tty_ldisc_deref(ld);
+
 	if (to->packet) {
 		spin_lock_irq(&tty->ctrl_lock);
 		tty->ctrl_status |= TIOCPKT_FLUSHWRITE;
@@ -506,7 +508,7 @@ module_param(legacy_count, int, 0);
  * The master side of a pty can do TIOCSPTLCK and thus
  * has pty_bsd_ioctl.
  */
-static const struct tty_operations master_pty_ops_bsd = {
+static struct tty_operations master_pty_ops_bsd = {
 	.install = pty_install,
 	.open = pty_open,
 	.close = pty_close,
@@ -521,7 +523,7 @@ static const struct tty_operations master_pty_ops_bsd = {
 	.remove = pty_remove
 };
 
-static const struct tty_operations slave_pty_ops_bsd = {
+static struct tty_operations slave_pty_ops_bsd = {
 	.install = pty_install,
 	.open = pty_open,
 	.close = pty_close,
@@ -687,7 +689,7 @@ static void pty_unix98_shutdown(struct tty_struct *tty)
 	devpts_put_ref(fsi);
 }
 
-static const struct tty_operations ptm_unix98_ops = {
+static struct tty_operations ptm_unix98_ops = {
 	.lookup = ptm_unix98_lookup,
 	.install = pty_unix98_install,
 	.remove = pty_unix98_remove,
@@ -704,7 +706,7 @@ static const struct tty_operations ptm_unix98_ops = {
 	.cleanup = pty_cleanup
 };
 
-static const struct tty_operations pty_unix98_ops = {
+static struct tty_operations pty_unix98_ops = {
 	.lookup = pts_unix98_lookup,
 	.install = pty_unix98_install,
 	.remove = pty_unix98_remove,

@@ -261,15 +261,6 @@ config GPIO_MB86S7X
 	help
 	  Say yes here to support the GPIO controller in Fujitsu MB86S70 SoCs.
 
-config GPIO_MT7621
-	bool "Mediatek GPIO Support"
-	depends on SOC_MT7620 || SOC_MT7621
-	help
-	  Say yes here to support the Mediatek SoC GPIO device.
-	  Currently supported MediaTek MT7621, MT7628 and MT7688.
-	  The GPIO pins are usually muxed with one peripheral, but sometimes
-	  some pins are muxed with two peripherals.
-
 config GPIO_MM_LANTIQ
 	bool "Lantiq Memory mapped GPIOs"
 	depends on LANTIQ && SOC_XWAY
@@ -360,12 +351,6 @@ config GPIO_SAMSUNG
 	help
 	  Legacy GPIO support. Use only for platforms without support for
 	  pinctrl.
-
-config GPIO_RALINK
-	bool "Ralink GPIO Support"
-	depends on RALINK
-	help
-	  Say yes here to support the Ralink SoC GPIO device
 
 config GPIO_SPEAR_SPICS
 	bool "ST SPEAr13xx SPI Chip Select as GPIO support"
@@ -594,7 +579,6 @@ config GPIO_ADP5588
 config GPIO_ADP5588_IRQ
 	bool "Interrupt controller support for ADP5588"
 	depends on GPIO_ADP5588=y
-	select GPIOLIB_IRQCHIP
 	help
 	  Say yes here to enable the adp5588 to be used as an interrupt
 	  controller. It requires the driver to be built in the kernel.
@@ -1007,7 +991,6 @@ menu "SPI GPIO expanders"
 
 config GPIO_74X164
 	tristate "74x164 serial-in/parallel-out 8-bits shift register"
-	depends on OF
 	help
 	  Driver for 74x164 compatible serial-in/parallel-out 8-outputs
 	  shift registers. This driver can be used to provide access
@@ -1055,5 +1038,18 @@ config GPIO_VIPERBOARD
           of the module parameters.
 
 endmenu
+
+comment "Other GPIO expanders"
+
+config GPIO_NXP_74HC153
+	tristate "NXP 74HC153 Dual 4-input multiplexer"
+	help
+	  Platform driver for NXP 74HC153 Dual 4-input Multiplexer. This
+	  provides a GPIO interface supporting input mode only.
+
+config GPIO_LATCH
+	tristate "GPIO latch driver"
+	help
+	  Say yes here to enable a GPIO latch driver.
 
 endif

@@ -291,13 +291,11 @@ static void sg_init_aead(struct scatterlist *sg, char *xbuf[XBUFSIZE],
 	}
 
 	sg_init_table(sg, np + 1);
-	if (rem)
-		np--;
+	np--;
 	for (k = 0; k < np; k++)
 		sg_set_buf(&sg[k + 1], xbuf[k], PAGE_SIZE);
 
-	if (rem)
-		sg_set_buf(&sg[k + 1], xbuf[k], rem);
+	sg_set_buf(&sg[k + 1], xbuf[k], rem);
 }
 
 static void test_aead_speed(const char *algo, int enc, unsigned int secs,
@@ -305,11 +303,11 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 			    unsigned int tcount, u8 authsize,
 			    unsigned int aad_size, u8 *keysize)
 {
-	unsigned int i, j;
 	struct crypto_aead *tfm;
+	struct aead_request *req;
+	unsigned int i, j;
 	int ret = -ENOMEM;
 	const char *key;
-	struct aead_request *req;
 	struct scatterlist *sg;
 	struct scatterlist *sgout;
 	const char *e;
@@ -348,32 +346,32 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 		goto out_nosg;
 	sgout = &sg[9];
 
-	tfm = crypto_alloc_aead(algo, 0, 0);
-
-	if (IS_ERR(tfm)) {
-		pr_err("alg: aead: Failed to load transform for %s: %ld\n", algo,
-		       PTR_ERR(tfm));
-		goto out_notfm;
-	}
-
-	init_completion(&result.completion);
-	printk(KERN_INFO "\ntesting speed of %s (%s) %s\n", algo,
-			get_driver_name(crypto_aead, tfm), e);
-
-	req = aead_request_alloc(tfm, GFP_KERNEL);
-	if (!req) {
-		pr_err("alg: aead: Failed to allocate request for %s\n",
-		       algo);
-		goto out_noreq;
-	}
-
-	aead_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
-				  tcrypt_complete, &result);
+	pr_info("testing speed of %s %s\n", algo, e);
 
 	i = 0;
 	do {
 		b_size = aead_sizes;
 		do {
+			tfm = crypto_alloc_aead(algo, 0, 0);
+			if (IS_ERR(tfm)) {
+				pr_err("alg: aead: Failed to load transform for %s: %ld\n", algo,
+					   PTR_ERR(tfm));
+				goto out_notfm;
+			}
+
+			init_completion(&result.completion);
+
+			req = aead_request_alloc(tfm, GFP_KERNEL);
+			if (!req) {
+				pr_err("alg: aead: Failed to allocate request for %s\n",
+					   algo);
+				crypto_free_aead(tfm);
+				goto out_notfm;
+			}
+
+			aead_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+						  tcrypt_complete, &result);
+
 			assoc = axbuf[0];
 			memset(assoc, 0xff, aad_size);
 
@@ -381,7 +379,9 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 				pr_err("template (%u) too big for tvmem (%lu)\n",
 				       *keysize + *b_size,
 					TVMEMSIZE * PAGE_SIZE);
-				goto out;
+				aead_request_free(req);
+				crypto_free_aead(tfm);
+				goto out_notfm;
 			}
 
 			key = tvmem[0];
@@ -402,17 +402,18 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 			printk(KERN_INFO "test %u (%d bit key, %d byte blocks): ",
 					i, *keysize * 8, *b_size);
 
-
 			memset(tvmem[0], 0xff, PAGE_SIZE);
 
 			if (ret) {
 				pr_err("setkey() failed flags=%x\n",
 						crypto_aead_get_flags(tfm));
-				goto out;
+				aead_request_free(req);
+				crypto_free_aead(tfm);
+				goto out_notfm;
 			}
 
 			sg_init_aead(sg, xbuf,
-				    *b_size + (enc ? 0 : authsize));
+				    *b_size + (enc ? authsize : 0));
 
 			sg_init_aead(sgout, xoutbuf,
 				    *b_size + (enc ? authsize : 0));
@@ -420,9 +421,7 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 			sg_set_buf(&sg[0], assoc, aad_size);
 			sg_set_buf(&sgout[0], assoc, aad_size);
 
-			aead_request_set_crypt(req, sg, sgout,
-					       *b_size + (enc ? 0 : authsize),
-					       iv);
+			aead_request_set_crypt(req, sg, sgout, *b_size, iv);
 			aead_request_set_ad(req, aad_size);
 
 			if (secs)
@@ -437,14 +436,13 @@ static void test_aead_speed(const char *algo, int enc, unsigned int secs,
 			}
 			b_size++;
 			i++;
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 		} while (*b_size);
 		keysize++;
 	} while (*keysize);
+	pr_info("speed test completed for %s algorithm\n", algo);
 
-out:
-	aead_request_free(req);
-out_noreq:
-	crypto_free_aead(tfm);
 out_notfm:
 	kfree(sg);
 out_nosg:
@@ -462,11 +460,11 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int secs,
 			      struct cipher_speed_template *template,
 			      unsigned int tcount, u8 *keysize)
 {
+	struct crypto_blkcipher *tfm;
+	struct blkcipher_desc desc;
 	unsigned int ret, i, j, iv_len;
 	const char *key;
 	char iv[128];
-	struct crypto_blkcipher *tfm;
-	struct blkcipher_desc desc;
 	const char *e;
 	u32 *b_size;
 
@@ -475,18 +473,7 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int secs,
 	else
 		e = "decryption";
 
-	tfm = crypto_alloc_blkcipher(algo, 0, CRYPTO_ALG_ASYNC);
-
-	if (IS_ERR(tfm)) {
-		printk("failed to load transform for %s: %ld\n", algo,
-		       PTR_ERR(tfm));
-		return;
-	}
-	desc.tfm = tfm;
-	desc.flags = 0;
-
-	printk(KERN_INFO "\ntesting speed of %s (%s) %s\n", algo,
-			get_driver_name(crypto_blkcipher, tfm), e);
+	pr_info("testing speed of %s %s\n", algo, e);
 
 	i = 0;
 	do {
@@ -495,14 +482,25 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int secs,
 		do {
 			struct scatterlist sg[TVMEMSIZE];
 
+			tfm = crypto_alloc_blkcipher(algo, 0, CRYPTO_ALG_ASYNC);
+
+			if (IS_ERR(tfm)) {
+				printk("failed to load transform for %s: %ld\n", algo,
+					   PTR_ERR(tfm));
+				return;
+			}
+			desc.tfm = tfm;
+			desc.flags = 0;
+
 			if ((*keysize + *b_size) > TVMEMSIZE * PAGE_SIZE) {
 				printk("template (%u) too big for "
 				       "tvmem (%lu)\n", *keysize + *b_size,
 				       TVMEMSIZE * PAGE_SIZE);
-				goto out;
+				crypto_free_blkcipher(tfm);
+				return;
 			}
 
-			printk("test %u (%d bit key, %d byte blocks): ", i,
+			pr_info("cipher speed test %u (%d bit key, %d byte blocks): ", i,
 					*keysize * 8, *b_size);
 
 			memset(tvmem[0], 0xff, PAGE_SIZE);
@@ -520,7 +518,8 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int secs,
 			if (ret) {
 				printk("setkey() failed flags=%x\n",
 						crypto_blkcipher_get_flags(tfm));
-				goto out;
+				crypto_free_blkcipher(tfm);
+				return;
 			}
 
 			sg_init_table(sg, TVMEMSIZE);
@@ -546,16 +545,15 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int secs,
 
 			if (ret) {
 				printk("%s() failed flags=%x\n", e, desc.flags);
+				crypto_free_blkcipher(tfm);
 				break;
 			}
 			b_size++;
 			i++;
+			crypto_free_blkcipher(tfm);
 		} while (*b_size);
 		keysize++;
 	} while (*keysize);
-
-out:
-	crypto_free_blkcipher(tfm);
 }
 
 static int test_hash_jiffies_digest(struct hash_desc *desc,
@@ -997,6 +995,8 @@ static void test_ahash_speed(const char *algo, unsigned int secs,
 			break;
 		}
 
+		test_hash_sg_init(sg);
+
 		pr_info("test%3u "
 			"(%5u byte blocks,%5u bytes per update,%4u updates): ",
 			i, speed[i].blen, speed[i].plen, speed[i].blen / speed[i].plen);
@@ -1294,9 +1294,11 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 		break;
 
 	case 4:
+#ifdef CONFIG_CRYPTO_ALL_CASES
 		ret += tcrypt_test("ecb(des3_ede)");
-		ret += tcrypt_test("cbc(des3_ede)");
 		ret += tcrypt_test("ctr(des3_ede)");
+#endif
+		ret += tcrypt_test("cbc(des3_ede)");
 		break;
 
 	case 5:
@@ -1330,12 +1332,12 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 		break;
 
 	case 10:
-		ret += tcrypt_test("ecb(aes)");
 		ret += tcrypt_test("cbc(aes)");
+#ifdef CONFIG_CRYPTO_ALL_CASES
 		ret += tcrypt_test("lrw(aes)");
 		ret += tcrypt_test("xts(aes)");
 		ret += tcrypt_test("ctr(aes)");
-		ret += tcrypt_test("rfc3686(ctr(aes))");
+#endif
 		break;
 
 	case 11:
@@ -1497,6 +1499,14 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 		ret += tcrypt_test("crct10dif");
 		break;
 
+	case 48:
+		ret += tcrypt_test("ecb(aes)");
+		break;
+
+	case 49:
+		ret += tcrypt_test("rfc3686(ctr(aes))");
+		break;
+
 	case 100:
 		ret += tcrypt_test("hmac(md5)");
 		break;
@@ -1572,6 +1582,9 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 	case 157:
 		ret += tcrypt_test("authenc(hmac(sha1),ecb(cipher_null))");
 		break;
+	case 180:
+		ret += tcrypt_test("authenc(hmac(sha256),cbc(aes))");
+		break;
 	case 181:
 		ret += tcrypt_test("authenc(hmac(sha1),cbc(des))");
 		break;
@@ -1602,6 +1615,13 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 	case 190:
 		ret += tcrypt_test("authenc(hmac(sha512),cbc(des3_ede))");
 		break;
+	case 191:
+		ret += tcrypt_test("authenc(hmac(sha384),cbc(aes))");
+		break;
+	case 192:
+		ret += tcrypt_test("authenc(hmac(sha512),cbc(aes))");
+		break;
+
 	case 200:
 		test_cipher_speed("ecb(aes)", ENCRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
@@ -1611,6 +1631,7 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 				speed_template_16_24_32);
 		test_cipher_speed("cbc(aes)", DECRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
+#ifdef CONFIG_CRYPTO_ALL_CASES
 		test_cipher_speed("lrw(aes)", ENCRYPT, sec, NULL, 0,
 				speed_template_32_40_48);
 		test_cipher_speed("lrw(aes)", DECRYPT, sec, NULL, 0,
@@ -1623,6 +1644,7 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 				speed_template_16_24_32);
 		test_cipher_speed("ctr(aes)", DECRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
+#endif
 		break;
 
 	case 201:
@@ -1810,7 +1832,6 @@ static int do_test(const char *alg, u32 type, u32 mask, int m)
 		test_cipher_speed("chacha20", ENCRYPT, sec, NULL, 0,
 				  speed_template_32);
 		break;
-
 
 	case 300:
 		if (alg) {

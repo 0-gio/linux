@@ -5,6 +5,7 @@
 
 #define ipv6_optlen(p)  (((p)->hdrlen+1) << 3)
 #define ipv6_authlen(p) (((p)->hdrlen+2) << 2)
+
 /*
  * This structure contains configuration options per IPv6 link.
  */
@@ -18,7 +19,6 @@ struct ipv6_devconf {
 	__s32		dad_transmits;
 	__s32		rtr_solicits;
 	__s32		rtr_solicit_interval;
-	__s32		rtr_solicit_max_interval;
 	__s32		rtr_solicit_delay;
 	__s32		force_mld_version;
 	__s32		mldv1_unsolicited_report_interval;
@@ -37,11 +37,9 @@ struct ipv6_devconf {
 	__s32		accept_ra_rtr_pref;
 	__s32		rtr_probe_interval;
 #ifdef CONFIG_IPV6_ROUTE_INFO
-	__s32		accept_ra_rt_info_min_plen;
 	__s32		accept_ra_rt_info_max_plen;
 #endif
 #endif
-	__s32		accept_ra_rt_table;
 	__s32		proxy_ndp;
 	__s32		accept_source_route;
 	__s32		accept_ra_from_local;
@@ -63,6 +61,27 @@ struct ipv6_devconf {
 		struct in6_addr secret;
 	} stable_secret;
 	__s32		use_oif_addrs_only;
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	__s32           ndisc_mbit;
+	__s32           ndisc_obit;
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	u8		default_gateway[64];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SLAAC_ADDR
+	u8		slaac_addr[40];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+       __s32		sendrs;
+#endif
+#ifdef IPV6_EXPORT_RDNSS1
+	u8		rdnss1[40];
+#endif
+#ifdef IPV6_EXPORT_RDNSS2
+	u8		rdnss2[40];
+#endif
+#endif /*CONFIG_TP_IMAGE*/	
 	void		*sysctl;
 };
 
@@ -218,8 +237,7 @@ struct ipv6_pinfo {
 						 * 100: prefer care-of address
 						 */
 				dontfrag:1,
-				autoflowlabel:1,
-				autoflowlabel_set:1;
+				autoflowlabel:1;
 	__u8			min_hopcount;
 	__u8			tclass;
 	__be32			rcv_flowinfo;

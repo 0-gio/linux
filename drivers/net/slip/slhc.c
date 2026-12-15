@@ -153,7 +153,7 @@ out_fail:
 void
 slhc_free(struct slcompress *comp)
 {
-	if ( IS_ERR_OR_NULL(comp) )
+	if ( comp == NULLSLCOMPR )
 		return;
 
 	if ( comp->tstate != NULLSLSTATE )
@@ -509,10 +509,12 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
 		if(x < 0 || x > comp->rslot_limit)
 			goto bad;
 
+#ifdef CONFIG_TP_IMAGE	
 		/* Check if the cstate is initialized */
-		if (!comp->rstate[x].initialized)
+		if (!comp->rstate[x].initialized) {
 			goto bad;
-
+		}	
+#endif /*CONFIG_TP_IMAGE*/
 		comp->flags &=~ SLF_TOSS;
 		comp->recv_current = x;
 	} else {
@@ -677,7 +679,9 @@ slhc_remember(struct slcompress *comp, unsigned char *icp, int isize)
 	if (cs->cs_tcp.doff > 5)
 	  memcpy(cs->cs_tcpopt, icp + ihl*4 + sizeof(struct tcphdr), (cs->cs_tcp.doff - 5) * 4);
 	cs->cs_hsize = ihl*2 + cs->cs_tcp.doff*2;
-	cs->initialized = true;
+#ifdef CONFIG_TP_IMAGE	
+	cs->initialized = true;	
+#endif /*CONFIG_TP_IMAGE*/
 	/* Put headers back on packet
 	 * Neither header checksum is recalculated
 	 */

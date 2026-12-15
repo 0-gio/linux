@@ -314,7 +314,10 @@ static void serial_cleanup(struct tty_struct *tty)
 	serial = port->serial;
 	owner = serial->type->driver.owner;
 
-	usb_autopm_put_interface(serial->interface);
+	mutex_lock(&serial->disc_mutex);
+	if (!serial->disconnected)
+		usb_autopm_put_interface(serial->interface);
+	mutex_unlock(&serial->disc_mutex);
 
 	usb_serial_put(serial);
 	module_put(owner);
@@ -1192,7 +1195,7 @@ static int usb_serial_reset_resume(struct usb_interface *intf)
 	return rv;
 }
 
-static const struct tty_operations serial_ops = {
+static struct tty_operations serial_ops = {
 	.open =			serial_open,
 	.close =		serial_close,
 	.write =		serial_write,
@@ -1223,9 +1226,6 @@ static struct usb_driver usb_serial_driver = {
 	.disconnect =	usb_serial_disconnect,
 	.suspend =	usb_serial_suspend,
 	.resume =	usb_serial_resume,
-#if 1 //Added by Quectel
-	.reset_resume = usb_serial_resume,
-#endif
 	.no_dynamic_id =	1,
 	.supports_autosuspend =	1,
 };

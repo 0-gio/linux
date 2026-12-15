@@ -23,11 +23,7 @@
 struct mm_struct;
 struct vm_area_struct;
 
-#if defined(CONFIG_MIPS_L2_CACHE_ER35)
-#define PAGE_NONE	__pgprot(_PAGE_PRESENT | _page_cachable_default)
-#else
 #define PAGE_NONE	__pgprot(_PAGE_PRESENT | _CACHE_CACHABLE_NONCOHERENT)
-#endif
 #define PAGE_SHARED	__pgprot(_PAGE_PRESENT | _PAGE_WRITE | _PAGE_READ | \
 				 _page_cachable_default)
 #define PAGE_COPY	__pgprot(_PAGE_PRESENT | _PAGE_READ | _PAGE_NO_EXEC | \
@@ -440,22 +436,13 @@ static inline pte_t pte_modify(pte_t pte, pgprot_t newprot)
 	pte.pte_low  &= (_PAGE_MODIFIED | _PAGE_ACCESSED | _PFNX_MASK);
 	pte.pte_high &= (_PFN_MASK | _CACHE_MASK);
 	pte.pte_low  |= pgprot_val(newprot) & ~_PFNX_MASK;
-#if defined(CONFIG_MIPS_L2_CACHE_ER35)
-	pte.pte_high |= pgprot_val(newprot) & ~(_PFN_MASK | _CACHE_MASK);
-#else
 	pte.pte_high |= pgprot_val(newprot) & ~_PFN_MASK;
-#endif
 	return pte;
 }
 #else
 static inline pte_t pte_modify(pte_t pte, pgprot_t newprot)
 {
-	return __pte((pte_val(pte) & _PAGE_CHG_MASK) |
-#if defined(CONFIG_MIPS_L2_CACHE_ER35)
-		     (pgprot_val(newprot) & ~_PAGE_CHG_MASK));
-#else
-		     pgprot_val(newprot));
-#endif
+	return __pte((pte_val(pte) & _PAGE_CHG_MASK) | pgprot_val(newprot));
 }
 #endif
 
@@ -618,12 +605,7 @@ static inline struct page *pmd_page(pmd_t pmd)
 
 static inline pmd_t pmd_modify(pmd_t pmd, pgprot_t newprot)
 {
-	pmd_val(pmd) = (pmd_val(pmd) & _PAGE_CHG_MASK) |
-#if defined(CONFIG_MIPS_L2_CACHE_ER35)
-		       (pgprot_val(newprot) & ~_PAGE_CHG_MASK);
-#else
-		       pgprot_val(newprot);
-#endif
+	pmd_val(pmd) = (pmd_val(pmd) & _PAGE_CHG_MASK) | pgprot_val(newprot);
 	return pmd;
 }
 
