@@ -1,0 +1,409 @@
+/*
+ * Packet Accelerator Interface
+ *
+ * vim:set expandtab shiftwidth=3 softtabstop=3:
+ *
+ * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions, and the following disclaimer,
+ *    without modification.
+ * 2. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * Alternatively, this software may be distributed and/or modified under the
+ * terms of the GNU General Public License as published by the Free Software
+ * Foundation.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+#ifndef _LINUX_AVM_PA_INTERN
+#define _LINUX_AVM_PA_INTERN
+
+#include <net/ip.h>
+#include <net/ipv6.h>
+#include <net/icmp.h>
+
+#define AVM_PA_AVOID_UNALIGNED    1
+#if AVM_PA_AVOID_UNALIGNED
+#define PA_IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
+#define PA_IPTOTLEN(iph)        (((u16 *)iph)[1])
+#define PA_TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
+#define PA_TCP_SYN(tcph)        (((u8 *)tcph)[13]&0x02)
+#define PA_TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
+#define PA_TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
+#define PA_TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
+#define PA_TCP_DOFF(tcph)       (((((u8 *)tcph)[12]&0xf0)>>4)*4)
+#define PA_IP6_PAYLOADLEN(ip6h) (((u16 *)ip6h)[2])
+#else
+#define PA_IPHLEN(iph)          ((iph)->ihl<<2)
+#define PA_IPTOTLEN(iph)        ((iph)->tot_len)
+#define PA_TCP_FIN(tcph)        ((tcph)->fin)
+#define PA_TCP_SYN(tcph)        ((tcph)->syn)
+#define PA_TCP_RST(tcph)        ((tcph)->rst)
+#define PA_TCP_ACK(tcph)        ((tcph)->ack)
+#define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
+#define PA_TCP_DOFF(tcph)       (((((tcph)->doff)&0xf000)>>12)*4)
+#define PA_IP6_PAYLOADLEN(ip6h) ((ip6h)->payload_len)
+#endif
+
+/* ------------------------------------------------------------------------ */
+
+#define ipv6fraghdr frag_hdr
+#define IP6_OFFSET  0xFFF8
+
+/* ------------------------------------------------------------------------ */
+
+/* vlan_id:12   802.1Q 9.3.2.3 */
+/* vlan_cfi:1   802.1Q 9.1 e2 (== 0, no E-RIF) */
+/* vlan_prio:3  802.1Q Appendix H.2 */
+
+struct vlanhdr {
+   u16 vlan_tci;
+#define VLAN_ID(p)   (ntohs((p)->vlan_tci) & 0xfff)
+#define VLAN_PRIO(p) (ntohs((p)->vlan_tci) >> 13)
+#define VLAN_CFI(p)  ((ntohs((p)->vlan_tci) & 0x1000) ? 1 : 0)
+   u16 vlan_proto;
+};
+
+/* ------------------------------------------------------------------------ */
+
+struct pppoehdr {
+#if defined (__BIG_ENDIAN_BITFIELD)
+   u8 type:4;
+   u8 ver:4;
+#elif defined(__LITTLE_ENDIAN_BITFIELD)
+   u8 ver:4;
+   u8 type:4;
+#else
+#error  "Please fix <asm/byteorder.h>"
+#endif
+   u8 code;
+   u16 sid;
+   u16 length;
+};
+#define ETH_P_PPP_SESS ETH_P_PPP_SES
+
+/* ------------------------------------------------------------------------ */
+
+struct llc_snap_hdr {
+   /* RFC 1483 LLC/SNAP encapsulation for routed IP PDUs */
+   u8  dsap;    /* Destination Service Access Point (0xAA)     */
+   u8  ssap;    /* Source Service Access Point      (0xAA)     */
+   u8  ui;      /* Unnumbered Information           (0x03)     */
+   u8  org[3];  /* Organizational identification    (0x000000) */
+   u16 type;    /* Ether type (for IP)              (0x0800)   */
+};
+
+struct l2tp_datahdr {
+   u32 session_id;
+   u32 default_l2_specific_sublayer;
+};
+
+struct tlb_grehdr { /* GRE Header for Transparent LAN Bridging */
+   u16 flags_and_version;
+   u16 protocol;
+   /* all optional fields not present */
+};
+
+/* ------------------------------------------------------------------------ */
+
+union hdrunion {
+   struct ethhdr   ethh;
+   struct vlanhdr  vlanh;
+   struct pppoehdr pppoeh;
+   u8              ppph[1];
+   struct iphdr    iph;
+   struct ipv6hdr  ipv6h;
+   u16             ports[2];
+   struct tcphdr   tcph;
+   struct udphdr   udph;
+   struct icmphdr  icmph;
+   struct icmp6hdr icmpv6h;
+   struct llc_snap_hdr llcsnap;
+   struct l2tp_datahdr l2tp;
+   struct tlb_grehdr   greh;
+};
+
+typedef union hdrunion hdrunion_t;
+
+#define LISP_DATAHDR_SIZE     8
+#define L2TP_DATAHDR_SIZE     8
+
+struct avm_pa_prio_map {
+   int enabled;
+   unsigned int prios[AVM_PA_MAX_PRIOS];
+};
+
+struct avm_pa_pid {
+   /* avm_pa_pid is reference counted, and may be unregistered lazily. */
+   struct kref                ref;
+#ifdef CONFIG_AVM_PA_TX_NAPI
+   struct napi_struct         tx_napi;
+   struct sk_buff_head        tx_napi_pkts;
+#ifdef CONFIG_SMP
+   /* the tasklet is used to switch cores for the napi_poll */
+   struct tasklet_struct      tx_napi_tsk;
+#endif
+#endif
+   struct avm_pa_pid_cfg      cfg;
+   struct avm_pa_pid_ecfg     ecfg;
+   avm_pid_handle             pid_handle;
+   avm_pid_handle             ingress_pid_handle;
+   enum avm_pa_framing        ingress_framing;
+   enum avm_pa_framing        egress_framing;
+   struct hlist_head          hash_sess[CONFIG_AVM_PA_MAX_SESSION];
+   struct hlist_head          hash_bsess[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_pid_hwinfo  *hw;
+   /* channel acceleration via hw */
+   unsigned                   rx_channel_activated:1,
+                              tx_channel_activated:1,
+                              rx_channel_stopped:1;
+
+   /* Provide an array of avm_pa_prio_map structs to store multiple priority
+    * maps which allow us to specificy per priority in which upstream queue
+    * classified TCP ACK (tack) and HTTP-GET (tget; JAZZ 10051) traffic should
+    * be enqueued. This enables us to configure the upstream prioritization in
+    * such way that tack traffic for priority 7 will not be enqeued in
+    * queue 5 (important) but in queue 7 (low). This is a prerequisite for the
+    * downstream regulation to work properly.
+    */
+#define AVM_PA_COUNT_PRIO_MAPS  2 /* tack and tget */
+   struct avm_pa_prio_map     prio_maps[AVM_PA_COUNT_PRIO_MAPS];
+   unsigned                   prioack_acks;
+   unsigned                   prioack_accl_acks;
+
+   /* stats */
+   u32                        tx_pkts;
+};
+
+struct avm_pa_vpid {
+   struct avm_pa_vpid_cfg           cfg;
+   avm_vpid_handle                  vpid_handle;
+   rwlock_t                         slow_stats_lock;
+   struct avm_pa_vpid_stats         stats;
+   struct avm_pa_traffic_stats      sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_ingress_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_ingress_hw_stats[AVM_PA_MAX_PRIOS];
+   /* at the end to enable clearing in one memset */
+   struct avm_pa_vpid_stats         slow_stats;
+   struct avm_pa_traffic_stats      slow_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_slow_sw_stats[AVM_PA_MAX_PRIOS];
+};
+
+/**
+ * Internal interfaces provided by the avm_pa core.
+ **/
+
+/**
+ * @internal
+ * Given a pid_handle, increase the ref count of the corresponding avm_pa_pid and return
+ * it.
+ *
+ * If the pid is not registered, NULL is returned and the ref count is restored. Otherwise,
+ * the reference must be released using @ref avm_pa_pid_put().
+ *
+ * @param pid_handle Handle to the wanted @c avm_pa_pid.
+ * @return The @c avm_pa_pid, must be released after use with @ref avm_pa_pid_put.
+ */
+struct avm_pa_pid *avm_pa_pid_get_pid(avm_pid_handle pid_handle);
+
+/**
+ * @internal
+ * Release one reference to a avm_pa_pid.
+ *
+ * @param pid_handle Handle to the reference to be released
+ */
+void avm_pa_pid_put(avm_pid_handle pid_handle);
+
+/**
+ * @internal
+ * Given a vpid_handle, return the corresponnding @c avm_pa_vpid.
+ *
+ * If the vpid is not registered, NULL is returned. @c avm_pa_vpid is not actually
+ * reference counted yet, but use this is provided as an interface similar to pids.
+ *
+ * @param vpid_handle Handle to the wanted @c avm_pa_vpid.
+ * @return The @c avm_pa_vpid, should be released after use with @ref avm_pa_vpid_put.
+ */
+struct avm_pa_vpid *avm_pa_vpid_get_vpid(avm_vpid_handle vpid_handle);
+
+/**
+ * @internal
+ * Release one reference to a avm_pa_vpid.
+ *
+ * @c avm_pa_vpid is not actually reference counted yet, so this doesn't do anything.
+ * But use this to be future proof.
+ *
+ * @param vpid_handle Handle to the reference to be released
+ */
+void avm_pa_vpid_put(avm_vpid_handle vpid_handle);
+
+#ifdef CONFIG_PROC_FS
+
+/**
+ * @internal
+ * Clear selectors for a given pid.
+ *
+ * If a pid is removed, the corresponding selectors must be removed as well.
+ *
+ * @param selector_list The list containing applicable selectors
+ * @param pid handle of the pid being removed
+ */
+void avm_pa_selector_clear_for_pid(struct list_head *selector_list, avm_pid_handle pid);
+
+/**
+ * @internal
+ * Clear selectors for a given vpid.
+ *
+ * If a vpid is removed, the corresponding selectors must be removed as well.
+ *
+ * @param selector_list The list containing applicable selectors
+ * @param vpid handle of the vpid being removed
+ */
+void avm_pa_selector_clear_for_vpid(struct list_head *selector_list, avm_vpid_handle vpid);
+/**
+ * @internal
+ * Dump selector list into buffer, in humand-readable and machine-parsable format.
+ *
+ * This is intended to be used for proc files that output the currently configured
+ * selector. Therefore, buffer must point to user-space memory.
+ *
+ * @param[in] selector_list The list containing applicable selectors
+ * @param[out] buffer Destination buffer, must point to user-space memory.
+ * @param[in] count Size of the buffer.
+ * @return Number of bytes written (0 if selector list is empty).
+ */
+ssize_t avm_pa_dump_selector_user(struct list_head *selector_list,
+                                  char __user *buffer,
+                                  size_t count);
+
+/**
+ * @internal
+ * Parse selector list from buffer.
+ *
+ * This is intended to be used for proc files that that receive input from the user.
+ * Therefore, buffer must point to user-space memory.
+ *
+ * Upon successful parsing, the selector list is populated with entries that select
+ * (match) sessions (@see avm_pa_session_is_selected). You must free those using
+ * @ref avm_pa_selector_free().
+ *
+ * @param selector_list The list containing applicable selectors.
+ * @param buffer Source buffer, must point to user-space memory.
+ * @param count Size of the buffer.
+ * @return Number of bytes read, or -EINVAL on error.
+ */
+ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
+                                   const char __user *buffer,
+                                   size_t count);
+#endif
+
+#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 20 : 10)
+
+/**
+ * @internal
+ * Global data (zero-initialized).
+ */
+struct avm_pa_data {
+   /** Global session array */
+   struct avm_pa_session     sessions[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_egress      egress_pool[EGRESS_POOL_SIZE];
+};
+
+extern struct avm_pa_data pa_data;
+
+/**
+ * Validate a session.
+ *
+ * A session is valid if it's not in the states FREE or CREATE, that is if it's
+ * in ACTIVE, FREE or DEAD states.
+ *
+ * @return @c true if the session is valid, @c false otherwise.
+ */
+static inline bool avm_pa_session_valid(struct avm_pa_session *session)
+{
+   int which = session->on_list;
+
+   return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
+}
+
+/* ------------------------------------------------------------------------ */
+
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 32)
+int kstrtol(const char *s, unsigned int base, long *res);
+int kstrtoul(const char *s, unsigned int base, unsigned long *res);
+#endif
+
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
+/* See mainline commits:
+ * commit 1d023284 list: fix order of arguments for hlist_add_after(_rcu)
+ *
+ * Note that the macro was renamed and arguments order swapped.
+ */
+#define hlist_add_behind_rcu(new, prev) hlist_add_after_rcu(prev, new)
+#endif
+
+/* See mainline commits:
+ * commit b67bfe0d hlist: drop the node parameter from iterators
+ **/
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 8, 0)
+
+#define hlist_entry_safe(ptr, type, member) \
+	({ typeof(ptr) ____ptr = (ptr); \
+	   ____ptr ? hlist_entry(____ptr, type, member) : NULL; \
+	})
+
+#undef hlist_for_each_entry_rcu
+#define hlist_for_each_entry_rcu(pos, head, member)			\
+	for (pos = hlist_entry_safe (rcu_dereference_raw(hlist_first_rcu(head)),\
+			typeof(*(pos)), member);			\
+		pos;							\
+		pos = hlist_entry_safe(rcu_dereference_raw(hlist_next_rcu(\
+			&(pos)->member)), typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_rcu_bh
+#define hlist_for_each_entry_rcu_bh(pos, head, member)			\
+	for (pos = hlist_entry_safe(rcu_dereference_bh(hlist_first_rcu(head)),\
+			typeof(*(pos)), member);			\
+		pos;							\
+		pos = hlist_entry_safe(rcu_dereference_bh(hlist_next_rcu(\
+			&(pos)->member)), typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_continue_rcu
+#define hlist_for_each_entry_continue_rcu(pos, member)			\
+	for (pos = hlist_entry_safe(rcu_dereference((pos)->member.next),\
+			typeof(*(pos)), member);			\
+	     pos;							\
+	     pos = hlist_entry_safe(rcu_dereference((pos)->member.next),\
+			typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_safe
+#define hlist_for_each_entry_safe(pos, n, head, member) 		\
+	for (pos = hlist_entry_safe((head)->first, typeof(*pos), member);\
+	     pos && ({ n = pos->member.next; 1; });			\
+	     pos = hlist_entry_safe(n, typeof(*pos), member))
+
+#endif
+
+#endif /* _LINUX_AVM_PA_INTERN */
