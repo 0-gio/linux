@@ -117,13 +117,6 @@ config DECOMPRESS_BZIP2
 config DECOMPRESS_LZMA
 	tristate
 
-config DECOMPRESS_LZMA_NEEDED
-	 boolean
-
-config DECOMPRESS_LZO
-	select LZO_DECOMPRESS
-	tristate
-
 #
 # Generic allocator support is selected if needed
 #
@@ -152,16 +145,16 @@ config REED_SOLOMON_DEC16
 # Textsearch support is select'ed if needed
 #
 config TEXTSEARCH
-	boolean	"Textsearch support"
+	boolean
 
 config TEXTSEARCH_KMP
-	tristate "Textsearch KMP"
+	tristate
 
 config TEXTSEARCH_BM
-	tristate "Textsearch BM"
+	tristate
 
 config TEXTSEARCH_FSM
-	tristate "Textsearch FSM"
+	tristate
 
 config HAS_IOMEM
 	boolean
