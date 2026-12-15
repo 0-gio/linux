@@ -18,6 +18,7 @@
 */
 #include <linux/module.h>
 #include <linux/moduleloader.h>
+#include <linux/ftrace_event.h>
 #include <linux/init.h>
 #include <linux/kallsyms.h>
 #include <linux/fs.h>
@@ -52,6 +53,7 @@
 #include <linux/ftrace.h>
 #include <linux/async.h>
 #include <linux/percpu.h>
+#include <linux/kmemleak.h>
 
 #if 0
 #define DEBUGP printk
@@ -66,44 +68,14 @@
 /* If this is set, the section belongs in the init part of the module */
 #define INIT_OFFSET_MASK (1UL << (BITS_PER_LONG-1))
 
-#if defined(CONFIG_MIPS_BRCM)
-/*
-** These are pointers to memory chunks allocated for the DSP module. The memory is allocated in
-** start_kernel() during initialization. 
-*/
-extern void *dsp_core;
-extern void *dsp_init;
-
-/*
-** These are pointers to memory chunks allocated for the FAP module. The memory is allocated in
-** start_kernel() during initialization. 
-*/
-
-/* Size of the DSP core and init buffers. */
-static unsigned long dsp_core_size;
-static unsigned long dsp_init_size;
-
-/*
- * is_dsp_module - is this the DSP module?
- * @addr: the module to check.
- */
-#define is_dsp_module(mod) (strcmp(mod->name, "dspdd") == 0)
-
-/*
- * is_dsp_module_address - is this address inside the DSP module?
- * @addr: the address to check.
- */
-#define is_dsp_module_address(addr) \
-	(dsp_core && ((unsigned long*)addr >= (unsigned long*)dsp_core) && ((unsigned long*)addr < ((unsigned long*)dsp_core) + dsp_core_size)) || \
-	(dsp_init && ((unsigned long*)addr >= (unsigned long*)dsp_init) && ((unsigned long*)addr < ((unsigned long*)dsp_init) + dsp_init_size))
-
-#endif /* defined(CONFIG_MIPS_BRCM) */
-
 /* List of modules, protected by module_mutex or preempt_disable
  * (delete uses stop_machine/add uses RCU list operations). */
 DEFINE_MUTEX(module_mutex);
 EXPORT_SYMBOL_GPL(module_mutex);
 static LIST_HEAD(modules);
+
+/* Block module loading/unloading? */
+int modules_disabled = 0;
 
 /* Waiting for a module to finish initializing? */
 static DECLARE_WAIT_QUEUE_HEAD(module_wq);
@@ -353,10 +325,10 @@ static bool find_symbol_in_section(const struct symsearch *syms,
 /* Find a symbol and return it, along with, (optional) crc and
  * (optional) module which owns it */
 const struct kernel_symbol *find_symbol(const char *name,
-				 struct module **owner,
-				 const unsigned long **crc,
-				 bool gplok,
-				 bool warn)
+					struct module **owner,
+					const unsigned long **crc,
+					bool gplok,
+					bool warn)
 {
 	struct find_symbol_arg fsa;
 
@@ -462,6 +434,7 @@ static void *percpu_modalloc(unsigned long size, unsigned long align,
 	unsigned long extra;
 	unsigned int i;
 	void *ptr;
+	int cpu;
 
 	if (align > PAGE_SIZE) {
 		printk(KERN_WARNING "%s: per-cpu alignment %li > %li\n",
@@ -491,6 +464,11 @@ static void *percpu_modalloc(unsigned long size, unsigned long align,
 			if (!split_block(i, size))
 				return NULL;
 
+		/* add the per-cpu scanning areas */
+		for_each_possible_cpu(cpu)
+			kmemleak_alloc(ptr + per_cpu_offset(cpu), size, 0,
+				       GFP_KERNEL);
+
 		/* Mark allocated */
 		pcpu_size[i] = -pcpu_size[i];
 		return ptr;
@@ -505,6 +483,7 @@ static void percpu_modfree(void *freeme)
 {
 	unsigned int i;
 	void *ptr = __per_cpu_start + block_size(pcpu_size[0]);
+	int cpu;
 
 	/* First entry is core kernel percpu data. */
 	for (i = 1; i < pcpu_num_used; ptr += block_size(pcpu_size[i]), i++) {
@@ -516,6 +495,10 @@ static void percpu_modfree(void *freeme)
 	BUG();
 
  free:
+	/* remove the per-cpu scanning areas */
+	for_each_possible_cpu(cpu)
+		kmemleak_free(freeme + per_cpu_offset(cpu));
+
 	/* Merge with previous? */
 	if (pcpu_size[i-1] >= 0) {
 		pcpu_size[i-1] += pcpu_size[i];
@@ -810,7 +793,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	char name[MODULE_NAME_LEN];
 	int ret, forced = 0;
 
-	if (!capable(CAP_SYS_MODULE))
+	if (!capable(CAP_SYS_MODULE) || modules_disabled)
 		return -EPERM;
 
 	if (strncpy_from_user(name, name_user, MODULE_NAME_LEN-1) < 0)
@@ -834,55 +817,42 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 		goto out;
 	}
 
-#if defined(CONFIG_MIPS_BRCM)
-    /* This check is not needed for the DSP module */
-	if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
-		{
-		if (!list_empty(&mod->modules_which_use_me)) {
-			/* Other modules depend on us: get rid of them first. */
-			ret = -EWOULDBLOCK;
-			goto out;
-		}
-	
-		/* Doing init or already dying? */
-		if (mod->state != MODULE_STATE_LIVE) {
-			/* FIXME: if (force), slam module count and wake up
-	                   waiter --RR */
-			DEBUGP("%s already dying\n", mod->name);
+	if (!list_empty(&mod->modules_which_use_me)) {
+		/* Other modules depend on us: get rid of them first. */
+		ret = -EWOULDBLOCK;
+		goto out;
+	}
+
+	/* Doing init or already dying? */
+	if (mod->state != MODULE_STATE_LIVE) {
+		/* FIXME: if (force), slam module count and wake up
+                   waiter --RR */
+		DEBUGP("%s already dying\n", mod->name);
+		ret = -EBUSY;
+		goto out;
+	}
+
+	/* If it has an init func, it must have an exit func to unload */
+	if (mod->init && !mod->exit) {
+		forced = try_force_unload(flags);
+		if (!forced) {
+			/* This module can't be removed */
 			ret = -EBUSY;
 			goto out;
 		}
+	}
 
-		/* If it has an init func, it must have an exit func to unload */
-		if (mod->init && !mod->exit) {
-			forced = try_force_unload(flags);
-			if (!forced) {
-				/* This module can't be removed */
-				ret = -EBUSY;
-				goto out;
-			}
-		}
+	/* Set this up before setting mod->state */
+	mod->waiter = current;
 
-		/* Set this up before setting mod->state */
-		mod->waiter = current;
+	/* Stop the machine so refcounts can't move and disable module. */
+	ret = try_stop_module(mod, flags, &forced);
+	if (ret != 0)
+		goto out;
 
-		/* Stop the machine so refcounts can't move and disable module. */
-		ret = try_stop_module(mod, flags, &forced);
-		if (ret != 0)
-			goto out;
-
-		/* Never wait if forced. */
-		if (!forced && module_refcount(mod) != 0)
-			wait_for_zero_refcount(mod);
-	    }
-
-#if defined(CONFIG_MIPS_BRCM)
-    else
-    {
-        ret = 0;
-    }
-#endif /* defined(CONFIG_MIPS_BRCM) */
+	/* Never wait if forced. */
+	if (!forced && module_refcount(mod) != 0)
+		wait_for_zero_refcount(mod);
 
 	mutex_unlock(&module_mutex);
 	/* Final destruction now noone is using it. */
@@ -939,16 +909,18 @@ void __symbol_put(const char *symbol)
 }
 EXPORT_SYMBOL(__symbol_put);
 
+/* Note this assumes addr is a function, which it currently always is. */
 void symbol_put_addr(void *addr)
 {
 	struct module *modaddr;
+	unsigned long a = (unsigned long)dereference_function_descriptor(addr);
 
-	if (core_kernel_text((unsigned long)addr))
+	if (core_kernel_text(a))
 		return;
 
 	/* module_text_address is safe here: we're supposed to have reference
 	 * to module from symbol_get, so it can't go away. */
-	modaddr = __module_text_address((unsigned long)addr);
+	modaddr = __module_text_address(a);
 	BUG_ON(!modaddr);
 	module_put(modaddr);
 }
@@ -1098,7 +1070,8 @@ static inline int check_modstruct_version(Elf_Shdr *sechdrs,
 {
 	const unsigned long *crc;
 
-	if (!find_symbol("module_layout", NULL, &crc, true, false))
+	if (!find_symbol(MODULE_SYMBOL_PREFIX "module_layout", NULL,
+			 &crc, true, false))
 		BUG();
 	return check_version(sechdrs, versindex, "module_layout", mod, crc);
 }
@@ -1140,9 +1113,9 @@ static inline int same_magic(const char *amagic, const char *bmagic,
 /* Resolve a symbol for this module.  I.e. if we find one, record usage.
    Must be holding module_mutex. */
 static const struct kernel_symbol *resolve_symbol(Elf_Shdr *sechdrs,
-				    unsigned int versindex,
-				    const char *name,
-				    struct module *mod)
+						  unsigned int versindex,
+						  const char *name,
+						  struct module *mod)
 {
 	struct module *owner;
 	const struct kernel_symbol *sym;
@@ -1150,8 +1123,8 @@ static const struct kernel_symbol *resolve_symbol(Elf_Shdr *sechdrs,
 
 	sym = find_symbol(name, &owner, &crc,
 			  !(mod->taints & (1 << TAINT_PROPRIETARY_MODULE)), true);
-		/* use_module can fail due to OOM,
-		   or module initialization or unloading */
+	/* use_module can fail due to OOM,
+	   or module initialization or unloading */
 	if (sym) {
 		if (!check_version(sechdrs, versindex, name, mod, crc) ||
 		    !use_module(mod, owner))
@@ -1300,6 +1273,10 @@ static void add_notes_attrs(struct module *mod, unsigned int nsect,
 	unsigned int notes, loaded, i;
 	struct module_notes_attrs *notes_attrs;
 	struct bin_attribute *nattr;
+
+	/* failed to create section attributes, so can't create notes */
+	if (!mod->sect_attrs)
+		return;
 
 	/* Count notes sections and allocate structures.  */
 	notes = 0;
@@ -1535,18 +1512,8 @@ static void free_module(struct module *mod)
 	/* Free any allocated parameters. */
 	destroy_params(mod->kp, mod->num_kp);
 
-	/* release any pointers to mcount in this module */
-	ftrace_release(mod->module_core, mod->core_size);
-
-#if defined(CONFIG_MIPS_BRCM)
 	/* This may be NULL, but that's OK */
-	if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
-	/* This may be NULL, but that's OK */
-        {
-		module_free(mod, mod->module_init);
-        }
-
+	module_free(mod, mod->module_init);
 	kfree(mod->args);
 	if (mod->percpu)
 		percpu_modfree(mod->percpu);
@@ -1557,13 +1524,8 @@ static void free_module(struct module *mod)
 	/* Free lock-classes: */
 	lockdep_free_key_range(mod->module_core, mod->core_size);
 
-#if defined(CONFIG_MIPS_BRCM)
 	/* Finally, free the core (containing the module structure) */
-	if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
-        {
-		module_free(mod, mod->module_core);
-	}
+	module_free(mod, mod->module_core);
 }
 
 void *__symbol_get(const char *symbol)
@@ -1650,7 +1612,7 @@ static int simplify_symbols(Elf_Shdr *sechdrs,
 
 		case SHN_UNDEF:
 			ksym = resolve_symbol(sechdrs, versindex,
-					   strtab + sym[i].st_name, mod);
+					      strtab + sym[i].st_name, mod);
 			/* Ok if resolved.  */
 			if (ksym) {
 				sym[i].st_value = ksym->value;
@@ -1936,6 +1898,36 @@ static void *module_alloc_update_bounds(unsigned long size)
 	return ret;
 }
 
+#ifdef CONFIG_DEBUG_KMEMLEAK
+static void kmemleak_load_module(struct module *mod, Elf_Ehdr *hdr,
+				 Elf_Shdr *sechdrs, char *secstrings)
+{
+	unsigned int i;
+
+	/* only scan the sections containing data */
+	kmemleak_scan_area(mod->module_core, (unsigned long)mod -
+			   (unsigned long)mod->module_core,
+			   sizeof(struct module), GFP_KERNEL);
+
+	for (i = 1; i < hdr->e_shnum; i++) {
+		if (!(sechdrs[i].sh_flags & SHF_ALLOC))
+			continue;
+		if (strncmp(secstrings + sechdrs[i].sh_name, ".data", 5) != 0
+		    && strncmp(secstrings + sechdrs[i].sh_name, ".bss", 4) != 0)
+			continue;
+
+		kmemleak_scan_area(mod->module_core, sechdrs[i].sh_addr -
+				   (unsigned long)mod->module_core,
+				   sechdrs[i].sh_size, GFP_KERNEL);
+	}
+}
+#else
+static inline void kmemleak_load_module(struct module *mod, Elf_Ehdr *hdr,
+					Elf_Shdr *sechdrs, char *secstrings)
+{
+}
+#endif
+
 /* Allocate and load the module: note that size of section 0 is always
    zero, and we rely on this for optional sections. */
 static noinline struct module *load_module(void __user *umod,
@@ -1950,11 +1942,9 @@ static noinline struct module *load_module(void __user *umod,
 	unsigned int symindex = 0;
 	unsigned int strindex = 0;
 	unsigned int modindex, versindex, infoindex, pcpuindex;
-	unsigned int num_mcount;
 	struct module *mod;
 	long err = 0;
 	void *percpu = NULL, *ptr = NULL; /* Stops spurious gcc warning */
-	unsigned long *mseg;
 	mm_segment_t old_fs;
 
 	DEBUGP("load_module: umod=%p, len=%lu, uargs=%p\n",
@@ -2107,16 +2097,13 @@ static noinline struct module *load_module(void __user *umod,
 	layout_sections(mod, hdr, sechdrs, secstrings);
 
 	/* Do the allocs. */
-	if ( is_dsp_module(mod) )
-	{
-		ptr = dsp_core;
-		dsp_core_size = dsp_core ? mod->core_size : 0;
-	}
-	else
-	{
-		ptr = module_alloc_update_bounds(mod->core_size);
-	} 
-	      
+	ptr = module_alloc_update_bounds(mod->core_size);
+	/*
+	 * The pointer to this block is stored in the module structure
+	 * which is inside the block. Just mark it as not being a
+	 * leak.
+	 */
+	kmemleak_not_leak(ptr);
 	if (!ptr) {
 		err = -ENOMEM;
 		goto free_percpu;
@@ -2124,18 +2111,14 @@ static noinline struct module *load_module(void __user *umod,
 	memset(ptr, 0, mod->core_size);
 	mod->module_core = ptr;
 
-#if defined(CONFIG_MIPS_BRCM)
-	if ( is_dsp_module(mod) )
-	{
-		ptr = dsp_init;
-		dsp_init_size = dsp_init ? mod->init_size : 0;
-	}
-	else
-#endif
-	{
-		ptr = module_alloc_update_bounds(mod->init_size);
-	} 
-	      
+	ptr = module_alloc_update_bounds(mod->init_size);
+	/*
+	 * The pointer to this block is stored in the module structure
+	 * which is inside the block. This block doesn't need to be
+	 * scanned as it contains data and code that will be freed
+	 * after the module is initialized.
+	 */
+	kmemleak_ignore(ptr);
 	if (!ptr && mod->init_size) {
 		err = -ENOMEM;
 		goto free_core;
@@ -2166,6 +2149,7 @@ static noinline struct module *load_module(void __user *umod,
 	}
 	/* Module has been moved. */
 	mod = (void *)sechdrs[modindex].sh_addr;
+	kmemleak_load_module(mod, hdr, sechdrs, secstrings);
 
 #if defined(CONFIG_MODULE_UNLOAD) && defined(CONFIG_SMP)
 	mod->refptr = percpu_modalloc(sizeof(local_t), __alignof__(local_t),
@@ -2239,6 +2223,10 @@ static noinline struct module *load_module(void __user *umod,
 	mod->unused_gpl_crcs = section_addr(hdr, sechdrs, secstrings,
 					    "__kcrctab_unused_gpl");
 #endif
+#ifdef CONFIG_CONSTRUCTORS
+	mod->ctors = section_objs(hdr, sechdrs, secstrings, ".ctors",
+				  sizeof(*mod->ctors), &mod->num_ctors);
+#endif
 
 #ifdef CONFIG_MARKERS
 	mod->markers = section_objs(hdr, sechdrs, secstrings, "__markers",
@@ -2250,7 +2238,19 @@ static noinline struct module *load_module(void __user *umod,
 					sizeof(*mod->tracepoints),
 					&mod->num_tracepoints);
 #endif
-
+#ifdef CONFIG_EVENT_TRACING
+	mod->trace_events = section_objs(hdr, sechdrs, secstrings,
+					 "_ftrace_events",
+					 sizeof(*mod->trace_events),
+					 &mod->num_trace_events);
+#endif
+#ifdef CONFIG_FTRACE_MCOUNT_RECORD
+	/* sechdrs[0].sh_size is always zero */
+	mod->ftrace_callsites = section_objs(hdr, sechdrs, secstrings,
+					     "__mcount_loc",
+					     sizeof(*mod->ftrace_callsites),
+					     &mod->num_ftrace_callsites);
+#endif
 #ifdef CONFIG_MODVERSIONS
 	if ((mod->num_syms && !mod->crcs)
 	    || (mod->num_gpl_syms && !mod->gpl_crcs)
@@ -2315,11 +2315,6 @@ static noinline struct module *load_module(void __user *umod,
 			dynamic_debug_setup(debug, num_debug);
 	}
 
-	/* sechdrs[0].sh_size is always zero */
-	mseg = section_objs(hdr, sechdrs, secstrings, "__mcount_loc",
-			    sizeof(*mseg), &num_mcount);
-	ftrace_init_module(mod, mseg, mseg + num_mcount);
-
 	err = module_finalize(hdr, sechdrs, mod);
 	if (err < 0)
 		goto cleanup;
@@ -2380,30 +2375,16 @@ static noinline struct module *load_module(void __user *umod,
  cleanup:
 	kobject_del(&mod->mkobj.kobj);
 	kobject_put(&mod->mkobj.kobj);
-	ftrace_release(mod->module_core, mod->core_size);
  free_unload:
 	module_unload_free(mod);
 #if defined(CONFIG_MODULE_UNLOAD) && defined(CONFIG_SMP)
  free_init:
 	percpu_modfree(mod->refptr);
 #endif
-
-#if defined(CONFIG_MIPS_BRCM)
-    /* Only if not the dsp module */
-	if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
-    {
 	module_free(mod, mod->module_init);
-    }
  free_core:
-#if defined(CONFIG_MIPS_BRCM)
-    /* Only if not the dsp module */
-    if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
-    {
 	module_free(mod, mod->module_core);
 	/* mod will be freed with core. Don't access it beyond this line! */
-    }
  free_percpu:
 	if (percpu)
 		percpu_modfree(percpu);
@@ -2419,6 +2400,17 @@ static noinline struct module *load_module(void __user *umod,
 	goto free_hdr;
 }
 
+/* Call module constructors. */
+static void do_mod_ctors(struct module *mod)
+{
+#ifdef CONFIG_CONSTRUCTORS
+	unsigned long i;
+
+	for (i = 0; i < mod->num_ctors; i++)
+		mod->ctors[i]();
+#endif
+}
+
 /* This is where the real work happens */
 SYSCALL_DEFINE3(init_module, void __user *, umod,
 		unsigned long, len, const char __user *, uargs)
@@ -2427,7 +2419,7 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 	int ret = 0;
 
 	/* Must have permission */
-	if (!capable(CAP_SYS_MODULE))
+	if (!capable(CAP_SYS_MODULE) || modules_disabled)
 		return -EPERM;
 
 	/* Only one module load at a time, please */
@@ -2447,6 +2439,7 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 	blocking_notifier_call_chain(&module_notify_list,
 			MODULE_STATE_COMING, mod);
 
+	do_mod_ctors(mod);
 	/* Start the module */
 	if (mod->init != NULL)
 		ret = do_one_initcall(mod->init);
@@ -2459,21 +2452,15 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 		blocking_notifier_call_chain(&module_notify_list,
 					     MODULE_STATE_GOING, mod);
 		mutex_lock(&module_mutex);
-
-#if defined(CONFIG_MIPS_BRCM)
-        /* Only if not the dsp module */
-		if ( !is_dsp_module(mod) )
-#endif /* defined(CONFIG_MIPS_BRCM) */
 		free_module(mod);
-
 		mutex_unlock(&module_mutex);
 		wake_up(&module_wq);
 		return ret;
 	}
 	if (ret > 0) {
-		printk(KERN_WARNING "%s: '%s'->init suspiciously returned %d, "
-				    "it should follow 0/-E convention\n"
-		       KERN_WARNING "%s: loading module anyway...\n",
+		printk(KERN_WARNING
+"%s: '%s'->init suspiciously returned %d, it should follow 0/-E convention\n"
+"%s: loading module anyway...\n",
 		       __func__, mod->name, ret,
 		       __func__);
 		dump_stack();
@@ -2491,19 +2478,11 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 	mutex_lock(&module_mutex);
 	/* Drop initial reference. */
 	module_put(mod);
-
-#if defined(CONFIG_MIPS_BRCM)
-#if !defined(CONFIG_BRCM_BOUNCE)
-    /* Only if not the dsp module */
-	if ( !is_dsp_module(mod) )
-        {
-		module_free(mod, mod->module_init);
-        }
+	trim_init_extable(mod);
+	module_free(mod, mod->module_init);
 	mod->module_init = NULL;
 	mod->init_size = 0;
 	mod->init_text_size = 0;
-#endif
-#endif  /* defined(CONFIG_MIPS_BRCM) */
 	mutex_unlock(&module_mutex);
 
 	return 0;
@@ -2792,11 +2771,7 @@ static int m_show(struct seq_file *m, void *p)
 		   mod->state == MODULE_STATE_COMING ? "Loading":
 		   "Live");
 	/* Used by oprofile and other similar tools. */
-#if defined(CONFIG_MIPS_BRCM) && !defined(CONFIG_BRCM_BOUNCE)
 	seq_printf(m, " 0x%p", mod->module_core);
-#else
-	seq_printf(m, " 0x%p 0x%p", mod->module_core, mod->module_init );
-#endif
 
 	/* Taints info */
 	if (mod->taints)
@@ -2891,12 +2866,7 @@ struct module *__module_address(unsigned long addr)
 {
 	struct module *mod;
 
-	if (
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BCM_BCMDSP_MODULE)
-		(!is_dsp_module_address(addr)) && 
-#endif /* defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BCM_BCMDSP_MODULE) */
-		(addr < module_addr_min || addr > module_addr_max)
-		)
+	if (addr < module_addr_min || addr > module_addr_max)
 		return NULL;
 
 	list_for_each_entry_rcu(mod, &modules, list)
@@ -2952,20 +2922,11 @@ void print_modules(void)
 	struct module *mod;
 	char buf[8];
 
-	printk("Modules linked in:\n");
+	printk(KERN_DEFAULT "Modules linked in:");
 	/* Most callers should already have preempt disabled, but make sure */
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list)
-	{
 		printk(" %s%s", mod->name, module_flags(mod, buf));
-#if defined (CONFIG_MIPS_BRCM)
-		printk(" init_addr(%p - %p), core_addr(%p - %p)\n",
-			mod->module_init,
-			mod->module_init+mod->init_text_size,
-			mod->module_core, 
-			mod->module_core+mod->core_text_size);
-#endif
-	}
 	preempt_enable();
 	if (last_unloaded_module[0])
 		printk(" [last unloaded: %s]", last_unloaded_module);

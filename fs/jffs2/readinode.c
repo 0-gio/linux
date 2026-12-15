@@ -1329,12 +1329,6 @@ static int jffs2_do_read_inode_internal(struct jffs2_sb_info *c,
 	if (f->inocache->state == INO_STATE_READING)
 		jffs2_set_inocache_state(c, f->inocache, INO_STATE_PRESENT);
 
-#if defined(CONFIG_MIPS_BRCM)
-    /* Set a "not compressed" flag so the inode does not get compressed when moved. */
-    if( latest_node->compr == JFFS2_COMPR_NONE )
-        f->inocache->flags |= INO_FLAGS_COMPR_NONE;
-#endif
-
 	return 0;
 }
 
@@ -1430,7 +1424,6 @@ void jffs2_do_clear_inode(struct jffs2_sb_info *c, struct jffs2_inode_info *f)
 	struct jffs2_full_dirent *fd, *fds;
 	int deleted;
 
-	jffs2_clear_acl(f);
 	jffs2_xattr_delete_inode(c, f->inocache);
 	mutex_lock(&f->sem);
 	deleted = f->inocache && !f->inocache->pino_nlink;

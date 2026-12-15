@@ -1,7 +1,8 @@
 /* Masquerade.  Simple mapping which alters range to a local IP address
    (depending on route). */
 
-/* (C) 1999-2001 Paul `Rusty' Russell
+/* 9/25/2010, Optimize for strict implementation of Cone, by yingming.yu@atheros.com
+ * (C) 1999-2001 Paul `Rusty' Russell
  * (C) 2002-2006 Netfilter Core Team <coreteam@netfilter.org>
  *
  * This program is free software; you can redistribute it and/or modify
@@ -23,23 +24,28 @@
 #include <linux/netfilter_ipv4.h>
 #include <linux/netfilter/x_tables.h>
 
-#ifdef CONFIG_MIPS_BRCM
+#undef CONFIG_INCLUDE_FULLCONE
+
+#define CONFIG_INCLUDE_FULLCONE
+
+#if defined(CONFIG_INCLUDE_FULLCONE)
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_rule.h>
 #include <net/netfilter/nf_nat_helper.h>
-#endif /* CONFIG_MIPS_BRCM */
+#endif /* CONFIG_INCLUDE_FULLCONE */
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
 MODULE_DESCRIPTION("Xtables: automatic-address SNAT");
 
-/* Lock protects masq region inside conntrack */
-static DEFINE_RWLOCK(masq_lock);
+#ifdef CONFIG_ATHRS17_HNAT
+extern unsigned int sys_mode;
+#endif
 
-#ifdef CONFIG_MIPS_BRCM
+#if defined(CONFIG_INCLUDE_FULLCONE)
 /****************************************************************************/
 static void bcm_nat_expect(struct nf_conn *ct,
 			   struct nf_conntrack_expect *exp)
@@ -63,29 +69,36 @@ static void bcm_nat_expect(struct nf_conn *ct,
 }
 
 /****************************************************************************/
-static int bcm_nat_help(struct sk_buff *skb, unsigned int protoff,
+static int bcm_nat_help(struct sk_buff *pskb, unsigned int protoff,
 			struct nf_conn *ct, enum ip_conntrack_info ctinfo)
 {
 	int dir = CTINFO2DIR(ctinfo);
 	struct nf_conn_help *help = nfct_help(ct);
 	struct nf_conntrack_expect *exp;
 	
-	if (dir != IP_CT_DIR_ORIGINAL ||
-	    help->expecting[NF_CT_EXPECT_CLASS_DEFAULT])
+	if (dir != IP_CT_DIR_ORIGINAL || help->expecting[NF_CT_EXPECT_CLASS_DEFAULT])
 		return NF_ACCEPT;
 
-	pr_debug("bcm_nat: packet[%d bytes] ", skb->len);
-	nf_ct_dump_tuple(&ct->tuplehash[dir].tuple);
-	pr_debug("reply: ");
-	nf_ct_dump_tuple(&ct->tuplehash[!dir].tuple);
+	pr_debug("bcm_nat: packet[%d bytes] %u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu, "
+	       "reply: %u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu\n",
+	       pskb->len,
+	       NIPQUAD(ct->tuplehash[dir].tuple.src.u3.ip),
+	       ntohs(ct->tuplehash[dir].tuple.src.u.udp.port),
+	       NIPQUAD(ct->tuplehash[dir].tuple.dst.u3.ip),
+	       ntohs(ct->tuplehash[dir].tuple.dst.u.udp.port),
+	       NIPQUAD(ct->tuplehash[!dir].tuple.src.u3.ip),
+	       ntohs(ct->tuplehash[!dir].tuple.src.u.udp.port),
+	       NIPQUAD(ct->tuplehash[!dir].tuple.dst.u3.ip),
+	       ntohs(ct->tuplehash[!dir].tuple.dst.u.udp.port));
 	
 	/* Create expect */
 	if ((exp = nf_ct_expect_alloc(ct)) == NULL)
 		return NF_ACCEPT;
 
 	nf_ct_expect_init(exp, NF_CT_EXPECT_CLASS_DEFAULT, AF_INET, NULL,
-			  &ct->tuplehash[!dir].tuple.dst.u3, IPPROTO_UDP,
-			  NULL, &ct->tuplehash[!dir].tuple.dst.u.udp.port);
+				 &ct->tuplehash[!dir].tuple.dst.u3,
+				 IPPROTO_UDP, NULL,
+				 &ct->tuplehash[!dir].tuple.dst.u.udp.port);
 	exp->flags = NF_CT_EXPECT_PERMANENT;
 	exp->saved_ip = ct->tuplehash[dir].tuple.src.u3.ip;
 	exp->saved_proto.udp.port = ct->tuplehash[dir].tuple.src.u.udp.port;
@@ -94,78 +107,94 @@ static int bcm_nat_help(struct sk_buff *skb, unsigned int protoff,
 
 	/* Setup expect */
 	nf_ct_expect_related(exp);
-	nf_ct_expect_put(exp);
 	pr_debug("bcm_nat: expect setup\n");
 
 	return NF_ACCEPT;
 }
 
 /****************************************************************************/
-static struct nf_conntrack_expect_policy bcm_nat_exp_policy __read_mostly = {
-	.max_expected 	= 1000,
-	.timeout	= 240,
+static const struct nf_conntrack_expect_policy fullcone_exp_policy __read_mostly = {
+		.max_expected   = 1000,
+		.timeout        = 240,
 };
 
-/****************************************************************************/
 static struct nf_conntrack_helper nf_conntrack_helper_bcm_nat __read_mostly = {
+	.hnode = {NULL, NULL},
 	.name = "BCM-NAT",
 	.me = THIS_MODULE,
+	.expect_policy = &fullcone_exp_policy,
 	.tuple.src.l3num = AF_INET,
 	.tuple.dst.protonum = IPPROTO_UDP,
-	.expect_policy = &bcm_nat_exp_policy,
-	.expect_class_max = 1,
 	.help = bcm_nat_help,
 };
 
 /****************************************************************************/
-static inline int find_exp(__be32 ip, __be16 port, struct nf_conn *ct)
+static inline int find_exp(u_int32_t ip, u_int16_t port, struct nf_conn *ct)
 {
+	struct net *net = nf_ct_net(ct);
+	struct nf_conntrack_expect * exp;
 	struct nf_conntrack_tuple tuple;
-	struct nf_conntrack_expect *i = NULL;
 
-	
 	memset(&tuple, 0, sizeof(tuple));
-	tuple.src.l3num = AF_INET;
-	tuple.dst.protonum = IPPROTO_UDP;
 	tuple.dst.u3.ip = ip;
-	tuple.dst.u.udp.port = port;
+	tuple.dst.u.tcp.port = port;
+	tuple.dst.protonum = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum;
 
-	rcu_read_lock();
-	i = __nf_ct_expect_find(nf_ct_net(ct), &tuple);
-	rcu_read_unlock();
-
-	return i != NULL;
+	exp = nf_ct_expect_find_get(net, &tuple);
+	if (exp && exp->master == ct)
+		return 1;
+	return 0;
 }
 
 /****************************************************************************/
 static inline struct nf_conntrack_expect *find_fullcone_exp(struct nf_conn *ct)
 {
+	struct net *net = nf_ct_net(ct);
+	struct nf_conntrack_expect * exp;
+	struct hlist_node *n;
 	struct nf_conntrack_tuple * tp =
 		&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
-	struct net *net = nf_ct_net(ct);
-	struct nf_conntrack_expect * exp = NULL;
-	struct nf_conntrack_expect * i;
-	struct hlist_node *n;
 	unsigned int h;
 
-	rcu_read_lock();
-	for (h = 0; h < nf_ct_expect_hsize; h++) {
-		hlist_for_each_entry_rcu(i, n, &net->ct.expect_hash[h], hnode) {
-			if (i->saved_ip == tp->src.u3.ip &&
-		    	    i->saved_proto.all == tp->src.u.all &&
-		    	    i->tuple.dst.protonum == tp->dst.protonum &&
-		    	    i->tuple.src.u3.ip == 0 &&
-		    	    i->tuple.src.u.udp.port == 0) {
-				exp = i;
-				break;
-			}
+	for (h = 0; h < nf_ct_expect_hsize; h++)
+	{
+		hlist_for_each_entry_rcu(exp, n, &net->ct.expect_hash[h], hnode) {
+			if (exp->saved_ip == tp->src.u3.ip &&
+			    exp->saved_proto.all == tp->src.u.all &&
+			    exp->tuple.dst.protonum == tp->dst.protonum &&
+			    exp->tuple.src.u3.ip == 0 &&
+			    exp->tuple.src.u.udp.port == 0)
+				return exp;
 		}
 	}
-	rcu_read_unlock();
-
-	return exp;
+	return NULL;
 }
-#endif /* CONFIG_MIPS_BRCM */
+#endif /* CONFIG_INCLUDE_FULLCONE */
+
+/*handle NATTYPE Stuff,only if NATTYPE module was defined*/
+#if defined(CONFIG_IP_NF_TARGET_NATTYPE_MODULE)
+    void (*nattype_update_rule)(struct sk_buff *skb, __be32 newsrc);
+/* Registration hooks for nattype. */
+int
+masq_register_nattype(void *nattype_fn)
+{
+    if (!nattype_fn)
+        return -1;
+    nattype_update_rule = nattype_fn;
+    printk("%s: register nattype_update_rule %p\n", __func__,nattype_update_rule);
+	return 0;
+}
+EXPORT_SYMBOL(masq_register_nattype);
+/* Unregistration hooks for nattype. */
+int
+masq_unregister_nattype(void)
+{
+    nattype_update_rule = NULL;
+    printk("%s:unregister nattype_update_rule\n",__func__);
+	return 0;
+}
+EXPORT_SYMBOL(masq_unregister_nattype);
+#endif
 
 /* FIXME: Multiple targets. --RR */
 static bool masquerade_tg_check(const struct xt_tgchk_param *par)
@@ -209,21 +238,26 @@ masquerade_tg(struct sk_buff *skb, const struct xt_target_param *par)
 		return NF_ACCEPT;
 
 	mr = par->targinfo;
-	rt = skb->rtable;
+	rt = skb_rtable(skb);
 	newsrc = inet_select_addr(par->out, rt->rt_gateway, RT_SCOPE_UNIVERSE);
 	if (!newsrc) {
 		printk("MASQUERADE: %s ate my IP address\n", par->out->name);
 		return NF_DROP;
 	}
 
-	write_lock_bh(&masq_lock);
+/*handle NATTYPE Stuff,only if NATTYPE module was defined*/
+#if defined(CONFIG_IP_NF_TARGET_NATTYPE_MODULE)
+    if(nattype_update_rule)
+        nattype_update_rule(skb,newsrc);
+#endif
+
 	nat->masq_index = par->out->ifindex;
-	write_unlock_bh(&masq_lock);
-	
-#ifdef CONFIG_MIPS_BRCM
+
+#if defined(CONFIG_INCLUDE_FULLCONE)
 	if (mr->range[0].min_ip != 0 /* nat_mode == full cone */
-	    && (nfct_help(ct) == NULL || nfct_help(ct)->helper == NULL)
-	    && nf_ct_protonum(ct) == IPPROTO_UDP) {
+		&& nfct_help(ct) == NULL
+	    && ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum ==
+	    IPPROTO_UDP) {
 		unsigned int ret;
 		u_int16_t minport;
 		u_int16_t maxport;
@@ -232,13 +266,12 @@ masquerade_tg(struct sk_buff *skb, const struct xt_target_param *par)
 		pr_debug("bcm_nat: need full cone NAT\n");
 
 		/* Choose port */
-		spin_lock_bh(&nf_conntrack_lock);
-		/* Look for existing expectation */
+		read_lock_bh(&nf_conntrack_lock);
 		exp = find_fullcone_exp(ct);
 		if (exp) {
 			minport = maxport = exp->tuple.dst.u.udp.port;
 			pr_debug("bcm_nat: existing mapped port = %hu\n",
-			       	 ntohs(minport));
+			       ntohs(minport));
 		} else { /* no previous expect */
 			u_int16_t newport, tmpport;
 			
@@ -251,39 +284,31 @@ masquerade_tg(struct sk_buff *skb, const struct xt_target_param *par)
 			     newport <= tmpport; newport++) {
 			     	if (!find_exp(newsrc, htons(newport), ct)) {
 					pr_debug("bcm_nat: new mapped port = "
-					       	 "%hu\n", newport);
+					       "%hu\n", newport);
 					minport = maxport = htons(newport);
 					break;
 				}
 			}
 		}
-		spin_unlock_bh(&nf_conntrack_lock);
+		read_unlock_bh(&nf_conntrack_lock);
 
-		/*
 		newrange = ((struct nf_nat_range)
 			{ mr->range[0].flags | IP_NAT_RANGE_MAP_IPS |
-			  IP_NAT_RANGE_PROTO_SPECIFIED, newsrc, newsrc,
-		  	  mr->range[0].min, mr->range[0].max });
-		*/
-		newrange.flags = mr->range[0].flags | IP_NAT_RANGE_MAP_IPS |
-			IP_NAT_RANGE_PROTO_SPECIFIED;
-		newrange.max_ip = newrange.min_ip = newsrc;
-		newrange.min.udp.port = newrange.max.udp.port = minport;
+			  IP_NAT_RANGE_MAP_IPS, newsrc, newsrc,
+			  {.udp = {minport}}, {.udp = {maxport}}});
 	
 		/* Set ct helper */
 		ret = nf_nat_setup_info(ct, &newrange, IP_NAT_MANIP_SRC);
 		if (ret == NF_ACCEPT) {
-			struct nf_conn_help *help = nfct_help(ct);
-			if (help == NULL)
-				help = nf_ct_helper_ext_add(ct, GFP_ATOMIC);
-			if (help != NULL) {
-				help->helper = &nf_conntrack_helper_bcm_nat;
-				pr_debug("bcm_nat: helper set\n");
-			}
+			struct nf_conn_help *help;
+			help = nf_ct_helper_ext_add(ct, GFP_ATOMIC);
+			if (help)
+				rcu_assign_pointer(help->helper, &nf_conntrack_helper_bcm_nat);
+			pr_debug("bcm_nat: helper set\n");
 		}
 		return ret;
 	}
-#endif /* CONFIG_MIPS_BRCM */
+#endif /* CONFIG_INCLUDE_FULLCONE */
 
 	/* Transfer from original range. */
 	newrange = ((struct nf_nat_range)
@@ -299,16 +324,11 @@ static int
 device_cmp(struct nf_conn *i, void *ifindex)
 {
 	const struct nf_conn_nat *nat = nfct_nat(i);
-	int ret;
 
 	if (!nat)
 		return 0;
 
-	read_lock_bh(&masq_lock);
-	ret = (nat->masq_index == (int)(long)ifindex);
-	read_unlock_bh(&masq_lock);
-
-	return ret;
+	return nat->masq_index == (int)(long)ifindex;
 }
 
 static int masq_device_event(struct notifier_block *this,
@@ -322,10 +342,23 @@ static int masq_device_event(struct notifier_block *this,
 		/* Device was downed.  Search entire table for
 		   conntracks which were associated with that device,
 		   and forget them. */
+
+/* modified by wuzhiqin, 2014-2-20. ipt_MASQUERADE.c-->masq_device_eventg函数里, 因EWAN支持加速,
+ * 由硬件清contrack条目, 因此需要在masq_device_eventg里将软件清contrack条目的代码禁掉. 但我们
+ * 还有DSL模式, 因此不能使用宏来控制代码,必须使用变量控制. */
+#ifdef CONFIG_ATHRS17_HNAT
+		if (!sys_mode)
+		{
+#endif
+/* #ifndef CONFIG_ATHRS17_HNAT  *///ly modified 2013-8-16 according to atheros documents
 		NF_CT_ASSERT(dev->ifindex != 0);
 
 		nf_ct_iterate_cleanup(net, device_cmp,
 				      (void *)(long)dev->ifindex);
+/* #endif */
+#ifdef CONFIG_ATHRS17_HNAT
+		}
+#endif
 	}
 
 	return NOTIFY_DONE;
@@ -346,6 +379,7 @@ static struct notifier_block masq_dev_notifier = {
 static struct notifier_block masq_inet_notifier = {
 	.notifier_call	= masq_inet_event,
 };
+ 
 
 static struct xt_target masquerade_tg_reg __read_mostly = {
 	.name		= "MASQUERADE",
@@ -361,7 +395,9 @@ static struct xt_target masquerade_tg_reg __read_mostly = {
 static int __init masquerade_tg_init(void)
 {
 	int ret;
-
+#if defined(CONFIG_IP_NF_TARGET_NATTYPE_MODULE)
+    nattype_update_rule = NULL;
+#endif
 	ret = xt_register_target(&masquerade_tg_reg);
 
 	if (ret == 0) {
@@ -376,9 +412,6 @@ static int __init masquerade_tg_init(void)
 
 static void __exit masquerade_tg_exit(void)
 {
-#ifdef CONFIG_MIPS_BRCM
-	nf_conntrack_helper_unregister(&nf_conntrack_helper_bcm_nat);
-#endif /* CONFIG_MIPS_BRCM */
 	xt_unregister_target(&masquerade_tg_reg);
 	unregister_netdevice_notifier(&masq_dev_notifier);
 	unregister_inetaddr_notifier(&masq_inet_notifier);

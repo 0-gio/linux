@@ -1,133 +1,81 @@
-/*
-* <:copyright-BRCM:2011:DUAL/GPL:standard
-* 
-*    Copyright (c) 2011 Broadcom Corporation
-*    All Rights Reserved
-* 
-* Unless you and Broadcom execute a separate written software license
-* agreement governing use of this software, this software is licensed
-* to you under the terms of the GNU General Public License version 2
-* (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php,
-* with the following added to such license:
-* 
-*    As a special exception, the copyright holders of this software give
-*    you permission to link this software with independent modules, and
-*    to copy and distribute the resulting executable under terms of your
-*    choice, provided that you also meet, for each linked independent
-*    module, the terms and conditions of the license of that module.
-*    An independent module is a module which is not derived from this
-*    software.  The special exception does not apply to any modifications
-*    of the software.
-* 
-* Not withstanding the above, under no circumstances may you combine
-* this software in any way with any other Broadcom software provided
-* under a license other than the GPL, without Broadcom's express prior
-* written consent.
-* 
-:>
-*/
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
 #include <linux/times.h>
+#include <linux/skbuff.h>
+#include <linux/ip.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/jhash.h>
 #include <asm/atomic.h>
-#include <linux/ip.h>
-#include <linux/if_vlan.h>
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>
-#include <linux/list.h>
-#include <linux/rtnetlink.h>
 #include "br_private.h"
 #include "br_igmp.h"
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-#include <linux/if_vlan.h>
-#include <linux/blog.h>
-#include <linux/blog_rule.h>
-#endif
-#include "br_mcast.h"
-#include <linux/bcm_skb_defines.h>
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
 
-static struct kmem_cache *br_igmp_mc_fdb_cache __read_mostly;
-static struct kmem_cache *br_igmp_mc_rep_cache __read_mostly;
-static u32 br_igmp_mc_fdb_salt __read_mostly;
-static struct proc_dir_entry *br_igmp_entry = NULL;
-static int br_igmp_lan2lan_snooping = 0;
+#ifdef CONFIG_TP_IGMP_SNOOPING
 
-extern int mcpd_process_skb(struct net_bridge *br, struct sk_buff *skb,
-                            int protocol);
+/* Define ipv6 multicast mac address to let them pass through control filtering.
+ * All ipv6 multicast mac addresses start with 0x33 0x33. So control_filter
+ * only need to compare the first 2 bytes of the address.
+ */
+static mac_addr ipv6_mc_addr = {{0x33, 0x33, 0x00, 0x00, 0x00, 0x00}}; /* only the left two bytes are significant */
 
-static struct in_addr ip_upnp_addr      = {0xEFFFFFFA}; /* UPnP / SSDP */
-static struct in_addr ip_ntfy_srvr_addr = {0xE000FF87}; /* Notificatoin Server*/
+static mac_addr upnp_addr = {{0x01, 0x00, 0x5e, 0x7f, 0xff, 0xfa}};
+static mac_addr sys1_addr = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0x01}};
+static mac_addr sys2_addr = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0x02}};
+static mac_addr ospf1_addr = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0x05}};
+static mac_addr ospf2_addr = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0x06}};
+static mac_addr ripv2_addr = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0x09}};
+static mac_addr sys_addr = {{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
 
-static inline int br_igmp_mc_fdb_hash(const u32 grp)
+/*hzg,2012-11-21 modified to support bonjour protocol, if dest is a bonjour addr, just flood it*/	
+static mac_addr bonjour_addr_ipv4 = {{0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb}};
+static mac_addr bonjour_addr_ipv6 = {{0x33, 0x33, 0x00, 0x00, 0x00, 0xfb}};
+/*end, hzg*/
+
+
+static int control_filter(const unsigned char *dest)
 {
-	return jhash_1word(grp, br_igmp_mc_fdb_salt) & (BR_IGMP_HASH_SIZE - 1);
+   if ((!memcmp(dest, &upnp_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &sys1_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &sys2_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &ospf1_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &ospf2_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &sys_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &ripv2_addr, ETH_ALEN)) ||
+       (!memcmp(dest, &ipv6_mc_addr, 2)))
+      return 0;
+   else
+      return 1;
 }
 
-int br_igmp_control_filter(const unsigned char *dest, __be32 dest_ip)
+static void conv_ip_to_mac(char *ipa, char *maca)
 {
-    if(((dest) && is_broadcast_ether_addr(dest)) ||
-       ((htonl(dest_ip) & htonl(0xFFFFFF00)) == htonl(0xE0000000)) ||
-       (htonl(dest_ip) == htonl(ip_upnp_addr.s_addr)) || /* UPnp/SSDP */
-       (htonl(dest_ip) == htonl(ip_ntfy_srvr_addr.s_addr)))   /* Notification srvr */
-    {
-        return 0;
-    }
-    else
-    {
-        return 1;
-    }
-} /* br_igmp_control_filter */
+   maca[0] = 0x01;
+   maca[1] = 0x00;
+   maca[2] = 0x5e;
+   maca[3] = 0x7F & ipa[1];
+   maca[4] = ipa[2];
+   maca[5] = ipa[3];
 
-void br_igmp_lan2lan_snooping_update(int val)
-{
-    br_igmp_lan2lan_snooping = val;
+   return;
 }
 
-int br_igmp_get_lan2lan_snooping_info(void)
-{
-    return br_igmp_lan2lan_snooping;
-}
-
-static void br_igmp_query_timeout(unsigned long ptr)
+static void query_timeout(unsigned long ptr)
 {
 	struct net_bridge_mc_fdb_entry *dst;
+	struct net_bridge_mc_fdb_entry *n;
 	struct net_bridge *br;
-	struct net_bridge_mc_rep_entry *rep_entry, *rep_entry_n;
-	int i;
     
 	br = (struct net_bridge *) ptr;
 
-	/* if snooping is disabled just return */
-	if ( 0 == br->igmp_snooping )
-		return;
-
 	spin_lock_bh(&br->mcl_lock);
-    for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-    {
-		struct hlist_node *h, *n;
-		hlist_for_each_entry_safe(dst, h, n, &br->mc_hash[i], hlist) 
-        {
-            if (time_after_eq(jiffies, dst->tstamp)) 
-            {
-            mcpd_nl_send_igmp_purge_entry(dst);
-		    list_for_each_entry_safe(rep_entry, 
-                            rep_entry_n, &dst->rep_list, list)     
-                {
-		        list_del(&rep_entry->list);
-                    kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-		    }
-                hlist_del(&dst->hlist);
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-		    br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)dst);
-#endif
-                kmem_cache_free(br_igmp_mc_fdb_cache, dst);
-            }
+	list_for_each_entry_safe(dst, n, &br->mc_list, list) {
+	    if (time_after_eq(jiffies, dst->tstamp)) {
+		list_del_rcu(&dst->list);
+		kfree(dst);
 	    }
 	}
 	spin_unlock_bh(&br->mcl_lock);
@@ -135,260 +83,130 @@ static void br_igmp_query_timeout(unsigned long ptr)
 	mod_timer(&br->igmp_timer, jiffies + TIMER_CHECK_TIMEOUT*HZ);		
 }
 
-static struct net_bridge_mc_rep_entry *
-                br_igmp_rep_find(const struct net_bridge_mc_fdb_entry *mc_fdb,
-                                 const struct in_addr *rep)
-{
-	struct net_bridge_mc_rep_entry *rep_entry;
-	
-	list_for_each_entry(rep_entry, &mc_fdb->rep_list, list)
-	{
-	    if(rep_entry->rep.s_addr == rep->s_addr)
-		return rep_entry;
-	}
-
-	return NULL;
-}
-
-/* this is called during addition of a snooping entry and requires that 
-   mcl_lock is already held */
-static int br_mc_fdb_update(struct net_bridge *br, 
-                            struct net_bridge_port *prt, 
-                            struct in_addr *grp, 
-                            struct in_addr *rep, 
-                            int mode, 
-                            struct in_addr *src,
-                            struct net_device *from_dev)
+static int br_mc_fdb_update(struct net_bridge *br, struct net_bridge_port *prt, const unsigned char *dest, unsigned char *host, int mode, struct in_addr *src)
 {
 	struct net_bridge_mc_fdb_entry *dst;
-	struct net_bridge_mc_rep_entry *rep_entry = NULL;
 	int ret = 0;
 	int filt_mode;
-	struct hlist_head *head;
-	struct hlist_node *h;
 
-	if(mode == SNOOP_IN_ADD)
-		filt_mode = MCAST_INCLUDE;
-	else
-		filt_mode = MCAST_EXCLUDE;
+        if(mode == SNOOP_IN_ADD)
+          filt_mode = MCAST_INCLUDE;
+        else
+          filt_mode = MCAST_EXCLUDE;
     
-	head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	hlist_for_each_entry(dst, h, head, hlist) {
-		if (dst->grp.s_addr == grp->s_addr)
-		{
-			if((src->s_addr == dst->src_entry.src.s_addr) &&
-			   (filt_mode == dst->src_entry.filt_mode) && 
-			   (dst->from_dev == from_dev) &&
-			   (dst->dst == prt))
-			{
-				/* found entry - update TS */
-				dst->tstamp = jiffies + BR_IGMP_MEMBERSHIP_TIMEOUT*HZ;
-				if(!br_igmp_rep_find(dst, rep))
-				{
-					rep_entry = kmem_cache_alloc(br_igmp_mc_rep_cache, GFP_ATOMIC);
-					if(rep_entry)
-					{
-						rep_entry->rep.s_addr = rep->s_addr;
-						list_add_tail(&rep_entry->list, &dst->rep_list);
-					}
-				}
-				ret = 1;
-			}
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    if (!memcmp(&dst->addr, dest, ETH_ALEN)) {
+	       if((src->s_addr == dst->src_entry.src.s_addr) &&
+	          (filt_mode == dst->src_entry.filt_mode) && 
+	          (!memcmp(&dst->host, host, ETH_ALEN)) && 
+	          (dst->dst == prt)) {
+	             dst->tstamp = jiffies + QUERY_TIMEOUT*HZ;
+	             ret = 1;
+	       }
 #if defined(CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH)
-			/* patch for igmp report flooding by robo */
-			else if ((0 == dst->src_entry.src.s_addr) &&
-			         (MCAST_EXCLUDE == dst->src_entry.filt_mode)) {
-				dst->tstamp = jiffies + BR_IGMP_MEMBERSHIP_TIMEOUT*HZ;
-			}
+	/* patch for igmp report flooding by robo */
+	       else if ((0 == dst->src_entry.src.s_addr) &&
+	                (MCAST_EXCLUDE == dst->src_entry.filt_mode)) {
+	           dst->tstamp = jiffies + QUERY_TIMEOUT*HZ;
+	       }
 #endif /* CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH*/
-		}
+           }
 	}
 
 	return ret;
 }
 
 #if 0
-static struct net_bridge_mc_fdb_entry *br_mc_fdb_get(struct net_bridge *br, 
-                                                     struct net_bridge_port *prt, 
-                                                     struct in_addr *grp, 
-                                                     struct in_addr *rep, 
-                                                     int mode, 
-                                                     struct in_addr *src,
-                                                     struct net_device *from_dev)
+static struct net_bridge_mc_fdb_entry *br_mc_fdb_get(struct net_bridge *br, struct net_bridge_port *prt, unsigned char *dest, unsigned char *host, int mode, struct in_addr *src)
 {
-    struct net_bridge_mc_fdb_entry *dst;
+	struct net_bridge_mc_fdb_entry *dst;
 	int filt_mode;
-	struct hlist_head *head;
-	struct hlist_node *h;
     
-	if(mode == SNOOP_IN_CLEAR)
-        filt_mode = MCAST_INCLUDE;
-	else
-        filt_mode = MCAST_EXCLUDE;
+        if(mode == SNOOP_IN_CLEAR)
+          filt_mode = MCAST_INCLUDE;
+        else
+          filt_mode = MCAST_EXCLUDE;
           
-	spin_lock_bh(&br->mcl_lock);
-   head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	hlist_for_each_entry(dst, h, head, hlist) {
-	    if ((dst->grp.s_addr == grp->s_addr) && 
-            (br_igmp_rep_find(dst, rep)) &&
-            (filt_mode == dst->src_entry.filt_mode) && 
-            (dst->src_entry.src.s_addr == src->s_addr) &&
-            (dst->from_dev == from_dev) &&
-            (dst->dst == prt)) 
-        {
-            spin_unlock_bh(&br->mcl_lock);
-            return dst;
-        }
-    }
-	spin_unlock_bh(&br->mcl_lock);
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    if ((!memcmp(&dst->addr, dest, ETH_ALEN)) && 
+                (!memcmp(&dst->host, host, ETH_ALEN)) &&
+                (filt_mode == dst->src_entry.filt_mode) && 
+                (dst->src_entry.src.s_addr == src->s_addr)) {
+		if (dst->dst == prt)
+		    return dst;
+	    }
+	}
 	
 	return NULL;
 }
 #endif
+extern mac_addr upnp_addr;
 
-int br_igmp_process_if_change(struct net_bridge *br, struct net_device *ndev)
+int br_igmp_mc_fdb_add(struct net_bridge *br, struct net_bridge_port *prt, const unsigned char *dest, unsigned char *host, int mode, struct in_addr *src)
 {
-	struct net_bridge_mc_fdb_entry *dst;
-	int i;
-
-	spin_lock_bh(&br->mcl_lock);
-	for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-	{
-		struct hlist_node *h, *n;
-		hlist_for_each_entry_safe(dst, h, n, &br->mc_hash[i], hlist) 
-		{
-			if ((NULL == ndev) ||
-			    (dst->dst->dev == ndev) ||
-			    (dst->from_dev == ndev))
-			{
-				mcpd_nl_send_igmp_purge_entry(dst);
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-				br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)dst);
-#endif
-				br_igmp_mc_fdb_del_entry(br, dst);
-			}
-		}
-	}
-	spin_unlock_bh(&br->mcl_lock);
-
-	return 0;
-}
-
-int br_igmp_mc_fdb_add(struct net_device *from_dev,
-                       int wan_ops,
-                       struct net_bridge *br, 
-                       struct net_bridge_port *prt, 
-                       struct in_addr *grp, 
-                       struct in_addr *rep, 
-                       int mode, 
-                       int tci, 
-                       struct in_addr *src)
-{
-	struct net_bridge_mc_fdb_entry *mc_fdb = NULL;
-   struct net_bridge_mc_rep_entry *rep_entry = NULL;
-   struct hlist_head *head = NULL;
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-    int ret = 1;
-#endif
+	struct net_bridge_mc_fdb_entry *mc_fdb;
 #if defined(CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH)
-	struct net_bridge_mc_fdb_entry *mc_fdb_robo, *mc_fdb_robo_n;
+	struct net_bridge_mc_fdb_entry *mc_fdb_robo;
+	struct list_head *tmp;
 #endif /* CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH */
 
-	if(!br || !prt || !grp|| !rep || !from_dev)
-		return 0;
+	
 
-	if(!br_igmp_control_filter(NULL, grp->s_addr))
-		return 0;
+        if(!br || !prt || !dest || !host)
+            return 0;
 
-	if(!netdev_path_is_leaf(from_dev))
-		return 0;
+        if((SNOOP_IN_ADD != mode) && (SNOOP_EX_ADD != mode))             
+            return 0;
 
-	if((SNOOP_IN_ADD != mode) && (SNOOP_EX_ADD != mode))
-		return 0;
-
-	if(grp->s_addr == ip_upnp_addr.s_addr)
-		return 0;
-
-	mc_fdb = kmem_cache_alloc(br_igmp_mc_fdb_cache, GFP_KERNEL);
-	if ( !mc_fdb )
-	{
-		return -ENOMEM;
-	}
-	rep_entry = kmem_cache_alloc(br_igmp_mc_rep_cache, GFP_KERNEL);
-	if ( !rep_entry )
-	{
-		kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb);
-		return -ENOMEM;
-	}
-
-	spin_lock_bh(&br->mcl_lock);
-	if (br_mc_fdb_update(br, prt, grp, rep, mode, src, from_dev))
-	{
-		kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb);
-		kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-		spin_unlock_bh(&br->mcl_lock);
-		return 0;
-	}
+	if (!memcmp(dest, &upnp_addr, ETH_ALEN))
+	    return 0;
+	    
+	if (br_mc_fdb_update(br, prt, dest, host, mode, src))
+	    return 0;
 
 #if defined(CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH)
 	/* patch for snooping entry when LAN client access port is moved & 
-	   igmp report flooding by robo */
-	head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	hlist_for_each_entry(mc_fdb_robo, h, head, hlist) {
-		if ((mc_fdb_robo->grp.s_addr == grp->s_addr) &&
-		    (0 == mc_fdb_robo->src_entry.src.s_addr) &&
-		    (MCAST_EXCLUDE == mc_fdb_robo->src_entry.filt_mode) && 
-		    (br_igmp_rep_find(mc_fdb_robo, rep)) &&
-		    (mc_fdb_robo->dst != prt)) {
-			list_del(&mc_fdb_robo->list);
-			kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb_robo);
-		}
+           igmp report flooding by robo */
+	spin_lock_bh(&br->mcl_lock);
+	list_for_each_entry_safe(mc_fdb_robo, tmp, &br->mc_list, list) {
+	   if ((!memcmp(&mc_fdb_robo->addr, dest, ETH_ALEN)) &&
+                (0 == mc_fdb_robo->src_entry.src.s_addr) &&
+                (MCAST_EXCLUDE == mc_fdb_robo->src_entry.filt_mode) && 
+		(!memcmp(&mc_fdb_robo->host, host, ETH_ALEN)) &&
+                (mc_fdb_robo->dst != prt)) {
+		   list_del_rcu(&mc_fdb_robo->list);
+		   kfree(mc_fdb_robo);
+	   }
 	}
+	spin_unlock_bh(&br->mcl_lock);
 #endif /* CONFIG_BR_IGMP_SNOOP_SWITCH_PATCH */
-
-	mc_fdb->grp.s_addr = grp->s_addr;
+	    
+	mc_fdb = kmalloc(sizeof(struct net_bridge_mc_fdb_entry), GFP_ATOMIC);
+	if (!mc_fdb)
+	    return ENOMEM;
+	memcpy(mc_fdb->addr.addr, dest, ETH_ALEN);
+	memcpy(mc_fdb->host.addr, host, ETH_ALEN);
 	memcpy(&mc_fdb->src_entry, src, sizeof(struct in_addr));
-	mc_fdb->src_entry.filt_mode = (mode == SNOOP_IN_ADD) ? MCAST_INCLUDE : MCAST_EXCLUDE;
+	mc_fdb->src_entry.filt_mode = 
+                  (mode == SNOOP_IN_ADD) ? MCAST_INCLUDE : MCAST_EXCLUDE;
 	mc_fdb->dst = prt;
-	mc_fdb->tstamp = jiffies + BR_IGMP_MEMBERSHIP_TIMEOUT * HZ;
-	mc_fdb->lan_tci = tci;
-	mc_fdb->wan_tci = 0;
-	mc_fdb->num_tags = 0;
-	mc_fdb->from_dev = from_dev;
-	mc_fdb->type = wan_ops;
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	mc_fdb->root = 1;
-	mc_fdb->blog_idx = BLOG_KEY_INVALID;
-#endif
-	memcpy(mc_fdb->wan_name, from_dev->name, IFNAMSIZ);
-	memcpy(mc_fdb->lan_name, prt->dev->name, IFNAMSIZ);
-	INIT_LIST_HEAD(&mc_fdb->rep_list);
-	rep_entry->rep.s_addr = rep->s_addr;
-	list_add_tail(&rep_entry->list, &mc_fdb->rep_list);
+	mc_fdb->tstamp = jiffies + QUERY_TIMEOUT*HZ;
 
-	head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	hlist_add_head(&mc_fdb->hlist, head);
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	ret = br_mcast_blog_process(br, (void*)mc_fdb, BR_MCAST_PROTO_IGMP);
-	if(ret < 0)
-	{
-		hlist_del(&mc_fdb->hlist);
-		kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb);
-		kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-		spin_unlock_bh(&br->mcl_lock);
-		return ret;
-	}
-#endif
+	spin_lock_bh(&br->mcl_lock);
+	list_add_tail_rcu(&mc_fdb->list, &br->mc_list);
 	spin_unlock_bh(&br->mcl_lock);
 
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+	blog_stop(NULL, NULL);
+#endif
+
 	if (!br->start_timer) {
-		init_timer(&br->igmp_timer);
-		br->igmp_timer.expires = jiffies + TIMER_CHECK_TIMEOUT*HZ;
-		br->igmp_timer.function = br_igmp_query_timeout;
-		br->igmp_timer.data = (unsigned long) br;
-		add_timer(&br->igmp_timer);
-		br->start_timer = 1;
+    	    init_timer(&br->igmp_timer);
+	    br->igmp_timer.expires = jiffies + TIMER_CHECK_TIMEOUT*HZ;
+	    br->igmp_timer.function = query_timeout;
+	    br->igmp_timer.data = (unsigned long) br;
+	    add_timer(&br->igmp_timer);
+	    br->start_timer = 1;
 	}
 
 	return 1;
@@ -397,441 +215,407 @@ int br_igmp_mc_fdb_add(struct net_device *from_dev,
 void br_igmp_mc_fdb_cleanup(struct net_bridge *br)
 {
 	struct net_bridge_mc_fdb_entry *dst;
-	struct net_bridge_mc_rep_entry *rep_entry, *rep_entry_n;
-    int i;
+	struct net_bridge_mc_fdb_entry *tmp;
     
 	spin_lock_bh(&br->mcl_lock);
-    for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-    {
-		struct hlist_node *h, *n;
-		hlist_for_each_entry_safe(dst, h, n, &br->mc_hash[i], hlist) 
-        {
-	    list_for_each_entry_safe(rep_entry, 
-	                             rep_entry_n, &dst->rep_list, list) {
-            list_del(&rep_entry->list);
-                kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-	    }
-            hlist_del(&dst->hlist);
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG) 
-	    br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)dst);
-#endif
-            kmem_cache_free(br_igmp_mc_fdb_cache, dst);
-        }
+	list_for_each_entry_safe(dst, tmp, &br->mc_list, list) {
+	    list_del_rcu(&dst->list);
+	    kfree(dst);
 	}
 	spin_unlock_bh(&br->mcl_lock);
 }
 
-void br_igmp_mc_fdb_remove_grp(struct net_bridge *br, 
-                               struct net_bridge_port *prt, 
-                               struct in_addr *grp)
+void br_igmp_mc_fdb_remove_grp(struct net_bridge *br, struct net_bridge_port *prt, unsigned char *dest)
 {
 	struct net_bridge_mc_fdb_entry *dst;
-	struct net_bridge_mc_rep_entry *rep_entry, *rep_entry_n;
-	struct hlist_head *head = NULL;
-    struct hlist_node *h, *n;
-
-    if(!br || !prt || !grp)
-        return;
-
+	struct net_bridge_mc_fdb_entry *tmp;
 	spin_lock_bh(&br->mcl_lock);
-   head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	hlist_for_each_entry_safe(dst, h, n, head, hlist) {
-	    if ((dst->grp.s_addr == grp->s_addr) && 
-           (dst->dst == prt))
-       {
-		list_for_each_entry_safe(rep_entry, 
-	                             rep_entry_n, &dst->rep_list, list) {
-		    list_del(&rep_entry->list);
-		        kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-		}
-            hlist_del(&dst->hlist);
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG) 
-		br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)dst);
+	list_for_each_entry_safe(dst, tmp, &br->mc_list, list) {
+	    if ((!memcmp(&dst->addr, dest, ETH_ALEN)) && (dst->dst == prt)) {
+		list_del_rcu(&dst->list);
+		kfree(dst);
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+		blog_stop(NULL, NULL);
 #endif
-            kmem_cache_free(br_igmp_mc_fdb_cache, dst);
 	    }
 	}
 	spin_unlock_bh(&br->mcl_lock);
 }
-
-int br_igmp_mc_fdb_remove(struct net_device *from_dev,
-                          struct net_bridge *br, 
-                          struct net_bridge_port *prt, 
-                          struct in_addr *grp, 
-                          struct in_addr *rep, 
-                          int mode, 
-                          struct in_addr *src)
+void br_igmp_mc_fdb_remove_grp2(struct net_bridge *br, struct net_bridge_port *prt, unsigned char *dest, unsigned char *host)
 {
-	struct net_bridge_mc_fdb_entry *mc_fdb;
-	struct net_bridge_mc_rep_entry *rep_entry, *rep_entry_n;
-	int filt_mode;
-	struct hlist_head *head = NULL;
-    struct hlist_node *h, *n;
-
-	//printk("--- remove mc entry ---\n");
-	
-	if(!br || !prt || !grp|| !rep || !from_dev)
-	    return 0;
-
-    if(!br_igmp_control_filter(NULL, grp->s_addr))
-        return 0;
-
-	if(!netdev_path_is_leaf(from_dev))
-	    return 0;
-
-	if((SNOOP_IN_CLEAR != mode) && (SNOOP_EX_CLEAR != mode))
-	   return 0;
-
-	if(mode == SNOOP_IN_CLEAR)
-        filt_mode = MCAST_INCLUDE;
-	else
-        filt_mode = MCAST_EXCLUDE;
-
+    struct net_bridge_mc_fdb_entry *dst;
+    struct net_bridge_mc_fdb_entry *tmp;
     spin_lock_bh(&br->mcl_lock);
-    head = &br->mc_hash[br_igmp_mc_fdb_hash(grp->s_addr)];
-	 hlist_for_each_entry_safe(mc_fdb, h, n, head, hlist)
-    {
-	    if ((mc_fdb->grp.s_addr == grp->s_addr) && 
-            (filt_mode == mc_fdb->src_entry.filt_mode) && 
-            (mc_fdb->src_entry.src.s_addr == src->s_addr) &&
-            (mc_fdb->from_dev == from_dev) &&
-            (mc_fdb->dst == prt)) 
-       {
-            list_for_each_entry_safe(rep_entry, 
-	                                  rep_entry_n, &mc_fdb->rep_list, list) 
-            {
-		          if(rep_entry->rep.s_addr == rep->s_addr)
-                {
-                    list_del(&rep_entry->list);
-                    kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-                }
-	        }
-	        if(list_empty(&mc_fdb->rep_list)) 
-           {
-                hlist_del(&mc_fdb->hlist);
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG) 
-                br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)mc_fdb);
-#endif
-                kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb);
-	        }
-        }
+    list_for_each_entry_safe(dst, tmp, &br->mc_list, list){
+	if ((!memcmp(&dst->addr, dest, ETH_ALEN)) 
+	    && (!memcmp(&dst->host, host, ETH_ALEN))
+	    && (dst->dst == prt))
+	{
+	    list_del_rcu(&dst->list);
+	    kfree(dst);		
 	}
+    }
     spin_unlock_bh(&br->mcl_lock);
+}
+
+int br_igmp_mc_fdb_remove(struct net_bridge *br, struct net_bridge_port *prt, unsigned char *dest, unsigned char *host, int mode, struct in_addr *src)
+{
+	struct net_bridge_mc_fdb_entry *dst;
+	struct net_bridge_mc_fdb_entry *tmp;
+	int filt_mode;
+
+        if((SNOOP_IN_CLEAR != mode) && (SNOOP_EX_CLEAR != mode))             
+            return 0;
 	
+	if(mode == SNOOP_IN_CLEAR)
+		filt_mode = MCAST_INCLUDE;
+	else
+		filt_mode = MCAST_EXCLUDE;
+
+	    spin_lock_bh(&br->mcl_lock);
+
+	list_for_each_entry_safe(dst, tmp, &br->mc_list, list){
+        if ((!memcmp(&dst->addr, dest, ETH_ALEN)) && 
+                (!memcmp(&dst->host, host, ETH_ALEN)) &&
+                (filt_mode == dst->src_entry.filt_mode) && 
+                (dst->src_entry.src.s_addr == src->s_addr)) {
+	        if (dst->dst == prt)
+	        {
+	            list_del_rcu(&dst->list);
+	            kfree(dst);
+	}
+        }
+    }
+    spin_unlock_bh(&br->mcl_lock);
 	return 0;
 }
 
-int br_igmp_mc_forward(struct net_bridge *br, 
-                       struct sk_buff *skb, 
-                       int forward,
-                       int is_routed)
+static struct net_bridge_mc_fdb_entry *br_mc_fdb_find(struct net_bridge *br, struct net_bridge_port *prt, unsigned char *dest, unsigned char *host, struct in_addr *src)
+{
+	struct net_bridge_mc_fdb_entry *dst;
+    
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    if ((!memcmp(&dst->addr, dest, ETH_ALEN)) && 
+                (!memcmp(&dst->host, host, ETH_ALEN)) &&
+                (dst->src_entry.src.s_addr == src->s_addr)) {
+		if (dst->dst == prt)
+		    return dst;
+	    }
+	}
+	
+	return NULL;
+}
+
+int  br_igmp_forward_report(struct net_bridge_port *p,  const struct sk_buff *skb)
+{
+	unsigned char igmp_type = 0;
+	struct iphdr *pip = ip_hdr(skb);
+
+	if (p->br->igmp_snooping) {
+	  if (skb->data[9] == IPPROTO_IGMP) {
+	    if(pip->ihl == 5) {
+	      igmp_type = skb->data[20];
+	    } else {
+	      igmp_type = skb->data[24];
+	    }
+
+	    if (igmp_type == IGMP_HOST_MEMBERSHIP_REPORT
+		|| igmp_type == IGMPV2_HOST_MEMBERSHIP_REPORT
+		|| igmp_type == IGMPV3_HOST_MEMBERSHIP_REPORT
+		|| igmp_type == IGMP_HOST_LEAVE_MESSAGE) {
+			/*Just for tp-link. suppose our wan dev's (in bridge) all has a name with "nas", such as nas0_2 
+			we just forward IGMP_HOST_MEMBERSHIP_QUERY to these wan device*/
+/* For ArcherD7, the name of ADSL wan connection for 9558 is from "eth0.2000" to "eth0.2007", fix
+ * the problem from Australia that IPTV is not available for the ISP TPG with our ArcherD7.
+ */
+#if 0
+		if (!strncmp(p->dev->name, "nas", 3)) 
+#else
+		if (!strncmp(p->dev->name, "eth0.200", 8)) 
+#endif	
+		{
+			return 1;
+		}		
+		else
+		{
+			return 0;
+		}
+	    }
+	  }
+	}
+	return 1;
+ 
+}
+
+static void br_igmp_process_v3(struct net_bridge *br, struct sk_buff *skb, const unsigned char *dest, struct igmpv3_report *report)
+{
+  struct igmpv3_grec *grec;
+  int i;
+  struct in_addr src;
+  union ip_array igmpv3_mcast;
+  int num_src;
+  int entryRemove ;
+  int entryExist;
+  unsigned char tmp[6];
+  struct net_bridge_mc_fdb_entry *mc_fdb;
+
+  if(report) {
+    grec = &report->grec[0];
+    for(i = 0; i < report->ngrec; i++) {
+      igmpv3_mcast.ip_addr = grec->grec_mca;
+      conv_ip_to_mac(igmpv3_mcast.ip_ar, tmp);
+      switch(grec->grec_type) {
+        case IGMPV3_CHANGE_TO_INCLUDE:
+	    br_igmp_mc_fdb_remove_grp2(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source);
+	    for(num_src = 0; num_src < grec->grec_nsrcs; num_src++){
+		src.s_addr = grec->grec_src[num_src];
+		br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_IN_ADD, &src);
+	    }
+	    break;
+        case IGMPV3_MODE_IS_INCLUDE:
+        case IGMPV3_ALLOW_NEW_SOURCES:
+	  entryRemove = 0;
+	  entryExist = 0;
+          for(num_src = 0; num_src < grec->grec_nsrcs; num_src++) {
+            src.s_addr = grec->grec_src[num_src];
+            mc_fdb = br_mc_fdb_find(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, &src);
+            if((NULL != mc_fdb) && 
+               (mc_fdb->src_entry.filt_mode == MCAST_EXCLUDE)) {
+              br_igmp_mc_fdb_remove(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_CLEAR, &src);
+	      entryRemove = 1;
+            }
+            else {
+              br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_IN_ADD, &src);
+            }
+          }
+	  if (entryRemove == 1)
+	  {
+	    list_for_each_entry_rcu(mc_fdb, &br->mc_list, list)
+	    {
+		if ((!memcmp(&mc_fdb->addr, tmp, ETH_ALEN))
+		    && (!memcmp(&mc_fdb->host, eth_hdr(skb)->h_source, ETH_ALEN))
+		    && mc_fdb->dst == skb->dev->br_port)
+		{
+		    entryExist = 1;
+		    break;
+		}
+	    }
+	    if (!entryExist)
+	    {
+		 src.s_addr = 0;
+		 br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+	    }
+	  }
+#if 0
+          if(0 == grec->grec_nsrcs) {
+            src.s_addr = 0;
+            br_igmp_mc_fdb_remove(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_CLEAR, &src);
+          }
+#endif
+         break;
+       
+         case IGMPV3_MODE_IS_EXCLUDE:
+         case IGMPV3_CHANGE_TO_EXCLUDE:
+	    br_igmp_mc_fdb_remove_grp2(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source);
+	    if (0 == grec->grec_nsrcs)
+	    {
+		src.s_addr = 0;
+		br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+	    }
+	    else
+	    {
+		 for(num_src = 0; num_src < grec->grec_nsrcs; num_src++)
+		 {
+		    src.s_addr = grec->grec_src[num_src];
+		    br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+		 }
+	    }
+	    break;
+         case IGMPV3_BLOCK_OLD_SOURCES:
+          for(num_src = 0; num_src < grec->grec_nsrcs; num_src++) {
+            src.s_addr = grec->grec_src[num_src];
+            mc_fdb = br_mc_fdb_find(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, &src);
+            if((NULL != mc_fdb) && 
+               (mc_fdb->src_entry.filt_mode == MCAST_INCLUDE)) {
+              br_igmp_mc_fdb_remove(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_IN_CLEAR, &src);
+            }
+            else {
+              br_igmp_mc_fdb_add(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+            }
+          }
+        break;
+      }
+      grec = (struct igmpv3_grec *)((char *)grec + IGMPV3_GRP_REC_SIZE(grec));
+    }
+  }
+  return;
+}
+
+ int br_igmp_mc_forward(struct net_bridge *br, struct sk_buff *skb, const unsigned char *dest,int forward, int clone)
 {
 	struct net_bridge_mc_fdb_entry *dst;
 	int status = 0;
 	struct sk_buff *skb2;
-	struct net_bridge_port *p, *p_n;
-	struct iphdr *pip = NULL;
-	const unsigned char *dest = eth_hdr(skb)->h_dest;
-	struct hlist_head *head = NULL;
-	struct hlist_node *h;
-	__u8 igmpTypeOffset = 0;
+	struct net_bridge_port *p;
+	unsigned char tmp[6];
+	struct igmpv3_report *report;
+	struct iphdr *pip = ip_hdr(skb);
+	struct in_addr src;
+        unsigned char igmp_type = 0;
+	
+	if (!br->igmp_snooping)
+		{
+			return 0;
+		}
+	if ((br->igmp_snooping== SNOOPING_BLOCKING_MODE) && control_filter(dest))
+		
+	    status = 1;
 
-	if(vlan_eth_hdr(skb)->h_vlan_proto != ETH_P_IP)
-	{
-		if ( vlan_eth_hdr(skb)->h_vlan_proto == ETH_P_8021Q )
-		{
-			if ( vlan_eth_hdr(skb)->h_vlan_encapsulated_proto != ETH_P_IP )
-			{
-				return status;
-			}
-			pip = (struct iphdr *)(skb_network_header(skb) + sizeof(struct vlan_hdr));
-			igmpTypeOffset = (pip->ihl << 2) + sizeof(struct vlan_hdr);
+	if (skb->data[9] == IPPROTO_IGMP) {
+		if(pip->ihl == 5) {
+                  igmp_type = skb->data[20];
+		} else {
+                  igmp_type = skb->data[24];
 		}
-		else
-		{
-			return status;
+		if ((igmp_type == IGMP_HOST_MEMBERSHIP_REPORT) &&
+		    (skb->protocol == __constant_htons(ETH_P_IP))) {
+	            src.s_addr = 0;
+		    br_igmp_mc_fdb_add(br, skb->dev->br_port, dest, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+                }
+		else if ((igmp_type == IGMPV2_HOST_MEMBERSHIP_REPORT) &&
+		    (skb->protocol == __constant_htons(ETH_P_IP))) {
+	            src.s_addr = 0;
+		    br_igmp_mc_fdb_add(br, skb->dev->br_port, dest, eth_hdr(skb)->h_source, SNOOP_EX_ADD, &src);
+                }
+                else if((igmp_type == IGMPV3_HOST_MEMBERSHIP_REPORT) &&
+                        (skb->protocol == __constant_htons(ETH_P_IP))) {
+                    if(pip->ihl == 5) {
+                      report = (struct igmpv3_report *)&skb->data[20];
+                    }
+                    else {
+                      report = (struct igmpv3_report *)&skb->data[24];
+                    }
+                    if(report) {
+                      br_igmp_process_v3(br, skb, dest, report);
+                    }
+                }
+		else if (igmp_type == IGMP_HOST_LEAVE_MESSAGE) {
+		    tmp[0] = 0x01;
+		    tmp[1] = 0x00;
+		    tmp[2] = 0x5e;
+                    if(pip->ihl == 5) {
+                      tmp[3] = 0x7F & skb->data[25];
+                      tmp[4] = skb->data[26];
+                      tmp[5] = skb->data[27];
+                    } 
+                    else {
+                      tmp[3] = 0x7F & skb->data[29];
+                      tmp[4] = skb->data[30];
+                      tmp[5] = skb->data[31];
+                    }
+	            src.s_addr = 0;
+		    br_igmp_mc_fdb_remove(br, skb->dev->br_port, tmp, eth_hdr(skb)->h_source, SNOOP_EX_CLEAR, &src);
 		}
+	    return 0;
 	}
-	else
-	{
-		pip = ip_hdr(skb);
-		igmpTypeOffset = (pip->ihl << 2); 
+
+	/*
+	if (clone) {
+		struct sk_buff *skb3;
+
+		if ((skb3 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+			br->statistics.tx_dropped++;
+			return;
+		}
+
+		skb = skb3;
 	}
+	*/
 
-	if ((pip->protocol == IPPROTO_IGMP)  &&
-		 (br->igmp_proxy || br->igmp_snooping))
+	/*hzg, 2012-11-21, modified to support bonjour protocol, if dest is a bonjour addr, just flood it*/
+	if ( (!memcmp(dest, &bonjour_addr_ipv4, ETH_ALEN))
+			|| (!memcmp(dest, &bonjour_addr_ipv6, ETH_ALEN)))
 	{
-		/* for bridged WAN service, do not pass any IGMP packets
-		   coming from the WAN port to mcpd. Queries can be passed 
-		   through for forwarding, other types should be dropped */
-		if (skb->dev)
-		{
-		if ( skb->dev->priv_flags & IFF_WANDEV )
-		{
-			unsigned char igmp_type = skb->data[igmpTypeOffset];
-			if ( igmp_type != IGMP_HOST_MEMBERSHIP_QUERY )
-			{
-				kfree_skb(skb);
-				status = 1;
-			}
-		}
-		else
-		{
-				if(skb->dev->br_port) 
-			{ 
-				mcpd_process_skb(br, skb, ETH_P_IP);
-			}
-		}
-		}
-		return status;
+		return 0;
 	}
+	/*end ,hzg*/
+	
 
-	/* snooping could be disabled and still have manual entries */
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    if (!memcmp(&dst->addr, dest, ETH_ALEN)) {
+              if((dst->src_entry.filt_mode == MCAST_INCLUDE) && 
+                 (pip->saddr == dst->src_entry.src.s_addr)) {
 
-	/* drop traffic by default when snooping is enabled
-	   in blocking mode */
-	if ((br->igmp_snooping == SNOOPING_BLOCKING_MODE) && 
-		 br_igmp_control_filter(dest, pip->daddr))
-	{
+		if (!dst->dst->dirty) {
+		    skb2 = skb_clone(skb, GFP_ATOMIC);
+		    if (forward)
+			br_forward(dst->dst, skb2);
+				
+		    else
+			br_deliver(dst->dst, skb2);
+
+		}
+		dst->dst->dirty = 1;
 		status = 1;
-	}
+              }
+              else if(dst->src_entry.filt_mode == MCAST_EXCLUDE) {
+                if((0 == dst->src_entry.src.s_addr) ||
+                   (pip->saddr != dst->src_entry.src.s_addr)) {
 
-	spin_lock_bh(&br->mcl_lock);
-	head = &br->mc_hash[br_igmp_mc_fdb_hash(pip->daddr)];
-	hlist_for_each_entry(dst, h, head, hlist) {
-		if (dst->grp.s_addr == pip->daddr) {
-			/* routed packet will have bridge as dev - cannot match to mc_fdb */
-			if ( is_routed ) {
-				if ( dst->type != MCPD_IF_TYPE_ROUTED ) {
-					continue;
-				}
-			}
-			else {
-				if ( dst->type != MCPD_IF_TYPE_BRIDGED ) {
-					continue;
-				}
-				if (skb->dev->priv_flags & IFF_WANDEV) {
-					/* match exactly if skb device is a WAN device - otherwise continue */
-					if (dst->from_dev != skb->dev)
-						continue;
-				}
-				else {
-					/* if this is not an L2L mc_fdb entry continue */
-					if (dst->from_dev != br->dev)
-						continue;            
-				}
-			}
-
-			if((dst->src_entry.filt_mode == MCAST_INCLUDE) && 
-				(pip->saddr == dst->src_entry.src.s_addr)) {
-				if (!dst->dst->dirty) {
-					if((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL)
-					{
-						return 0;
-					}
+		  if (!dst->dst->dirty) {
+		    skb2 = skb_clone(skb, GFP_ATOMIC);
 #if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-					blog_clone(skb, blog_ptr(skb2));
+			blog_clone(skb, skb2->blog_p);
 #endif
-					if(forward)
-						br_forward(dst->dst, skb2);
-					else
-						br_deliver(dst->dst, skb2);
-				}
-				dst->dst->dirty = 1;
-				status = 1;
+		    if (forward)
+		    	{
+			br_forward(dst->dst, skb2);
 			}
-			else if(dst->src_entry.filt_mode == MCAST_EXCLUDE) {
-				if((0 == dst->src_entry.src.s_addr) ||
-					(pip->saddr != dst->src_entry.src.s_addr)) {
-					if (!dst->dst->dirty) {
-						if((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL)
-						{
-							return 0;
-						}
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-						blog_clone(skb, blog_ptr(skb2));
-#endif
-						if(forward)
-							br_forward(dst->dst, skb2);
-						else
-							br_deliver(dst->dst, skb2);
-					}
-					dst->dst->dirty = 1;
-					status = 1;
-				}
-				else if(pip->saddr == dst->src_entry.src.s_addr) {
-					status = 1;
-				}
+		    else
+		    	{
+			br_deliver(dst->dst, skb2);
 			}
-		}
+		
+		  }
+		  dst->dst->dirty = 1;
+		  status = 1;
+                }
+                else if(pip->saddr == dst->src_entry.src.s_addr) {
+                  status = 1;
+                }
+              }
+	    }
 	}
-	spin_unlock_bh(&br->mcl_lock);
 
 	if (status) {
-		list_for_each_entry_safe(p, p_n, &br->port_list, list) {
-			p->dirty = 0;
-		}
+	    list_for_each_entry_rcu(p, &br->port_list, list) {
+		p->dirty = 0;
+	  }
 	}
 
-	if(status)
-		kfree_skb(skb);
+	if ((!forward) && (status))
+	kfree_skb(skb);
 
 	return status;
-}
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-int br_igmp_mc_fdb_update_bydev( struct net_bridge *br,
-                                 struct net_device *dev )
-{
-	struct net_bridge_mc_fdb_entry *mc_fdb;
-	int ret;
-	int i;
-
-	if(!br || !dev)
-		return 0;
-
-	if(!netdev_path_is_leaf(dev))
-		return 0;
-
-	spin_lock_bh(&br->mcl_lock);
-	for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-	{
-		struct hlist_node *h, *n;
-		hlist_for_each_entry_safe(mc_fdb, h, n, &br->mc_hash[i], hlist) 
-		{
-			if ((mc_fdb->dst->dev == dev) ||
-		    	(mc_fdb->from_dev == dev))
-			{
-				br_mcast_blog_release(BR_MCAST_PROTO_IGMP, (void *)mc_fdb);
-				/* do note remove the root entry */
-				if (0 == mc_fdb->root)
-				{
-                br_igmp_mc_fdb_del_entry(br, mc_fdb);
-				}
-			}
-		}
-	}
-
-	for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-	{
-		struct hlist_node *h, *n;
-		hlist_for_each_entry_safe(mc_fdb, h, n, &br->mc_hash[i], hlist) 
-		{ 
-			if ( (1 == mc_fdb->root) && 
-			     ((mc_fdb->dst->dev == dev) ||
-			      (mc_fdb->from_dev == dev)) )
-			{
-				mc_fdb->wan_tci  = 0;
-				mc_fdb->num_tags = 0; 
-				ret = br_mcast_blog_process(br, (void*)mc_fdb, BR_MCAST_PROTO_IGMP);
-				if(ret < 0)
-				{
-                /* br_mcast_blog_process may return -1 if there are no blog rules
-                 * which may be a valid scenario, in which case we delete the
-                 * multicast entry.
-                 */
-                br_igmp_mc_fdb_del_entry(br, mc_fdb);
-//              printk(KERN_DEBUG "%s: Failed to create the blog\n", __FUNCTION__);
-				}
-			}
-		}
-	}
-	spin_unlock_bh(&br->mcl_lock);
-
-	return 0;
-}
-
-/* This is a support function for vlan/blog processing that requires that 
-   br->mcl_lock is already held */
-struct net_bridge_mc_fdb_entry *br_igmp_mc_fdb_copy(
-                       struct net_bridge *br, 
-                       const struct net_bridge_mc_fdb_entry *igmp_fdb)
-{
-	struct net_bridge_mc_fdb_entry *new_igmp_fdb = NULL;
-	struct net_bridge_mc_rep_entry *rep_entry = NULL;
-	struct net_bridge_mc_rep_entry *rep_entry_n = NULL;
-	int success = 1;
-	struct hlist_head *head = NULL;
-
-	new_igmp_fdb = kmem_cache_alloc(br_igmp_mc_fdb_cache, GFP_ATOMIC);
-	if (new_igmp_fdb)
-	{
-		memcpy(new_igmp_fdb, igmp_fdb, sizeof(struct net_bridge_mc_fdb_entry));
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-		new_igmp_fdb->blog_idx = BLOG_KEY_INVALID;
-#endif
-		new_igmp_fdb->root = 0;
-		INIT_LIST_HEAD(&new_igmp_fdb->rep_list);
-
-		list_for_each_entry(rep_entry, &igmp_fdb->rep_list, list) {
-			rep_entry_n = kmem_cache_alloc(br_igmp_mc_rep_cache, GFP_ATOMIC);
-			if(rep_entry_n)
-			{
-				memcpy(rep_entry_n, 
-				       rep_entry, 
-				       sizeof(struct net_bridge_mc_rep_entry));
-				list_add_tail(&rep_entry_n->list, &new_igmp_fdb->rep_list);
-			}
-			else 
-			{
-				success = 0;
-				break;
-			}
-		}
-
-		if(success)
-		{
-			head = &br->mc_hash[br_igmp_mc_fdb_hash(igmp_fdb->grp.s_addr)];
-			hlist_add_head(&new_igmp_fdb->hlist, head);
-		}
-		else
-		{
-			list_for_each_entry_safe(rep_entry, 
-			                         rep_entry_n, &new_igmp_fdb->rep_list, list) {
-				list_del(&rep_entry->list);
-				kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-			}
-			kmem_cache_free(br_igmp_mc_fdb_cache, new_igmp_fdb);
-			new_igmp_fdb = NULL;
-		}
-	}
-
-	return new_igmp_fdb;
-} /* br_igmp_mc_fdb_copy */
-#endif
-
-/* This function requires that br->mcl_lock is already held */
-void br_igmp_mc_fdb_del_entry(struct net_bridge *br, 
-                              struct net_bridge_mc_fdb_entry *igmp_fdb)
-{
-	struct net_bridge_mc_rep_entry *rep_entry = NULL;
-	struct net_bridge_mc_rep_entry *rep_entry_n = NULL;
-
-	list_for_each_entry_safe(rep_entry, 
-	                         rep_entry_n, &igmp_fdb->rep_list, list) {
-		list_del(&rep_entry->list);
-		kmem_cache_free(br_igmp_mc_rep_cache, rep_entry);
-	}
-	hlist_del(&igmp_fdb->hlist);
-	kmem_cache_free(br_igmp_mc_fdb_cache, igmp_fdb);
-
-	return;
 }
 
 static void *snoop_seq_start(struct seq_file *seq, loff_t *pos)
 {
 	struct net_device *dev;
+	struct net *net = seq_file_net(seq);
 	loff_t offs = 0;
 
-    read_lock(&dev_base_lock);
-	for_each_netdev(&init_net, dev)
-    {
-		if ((dev->priv_flags & IFF_EBRIDGE) &&
-            (*pos == offs)) { 
-            return dev;
+	rtnl_lock();
+	for(dev = first_net_device(net); dev != NULL; dev = next_net_device(dev)) {
+		if (dev->priv_flags & IFF_EBRIDGE) { 
+			if (*pos == offs)
+			{
+				return dev;
+			}
+			++offs;
 		}
 	}
-	++offs;
+	
 	return NULL;
 }
 
@@ -841,10 +625,10 @@ static void *snoop_seq_next(struct seq_file *seq, void *v, loff_t *pos)
 
 	++*pos;
 	
-	for(dev = next_net_device(dev); dev; dev = next_net_device(dev)) {
+	for(dev = next_net_device(dev); dev != NULL; dev = next_net_device(dev)) {
 		if(dev->priv_flags & IFF_EBRIDGE)
 			return dev;
-        }
+	}
 	return NULL;
 }
 
@@ -853,74 +637,25 @@ static int snoop_seq_show(struct seq_file *seq, void *v)
 	struct net_device *dev = v;
 	struct net_bridge_mc_fdb_entry *dst;
 	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_mc_rep_entry *rep_entry;
-	int first;
-	int i;
-	int tstamp;
 
-	seq_printf(seq, "igmp snooping %d  proxy %d  lan2lan-snooping %d, rate-limit %dpps, priority %d\n", 
-	           br->igmp_snooping, 
-	           br->igmp_proxy,
-	           br_igmp_lan2lan_snooping,
-              br->igmp_rate_limit,
-              br_mcast_get_pri_queue());
-	seq_printf(seq, "bridge device src-dev #tags lan-tci    wan-tci");
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	seq_printf(seq, "    group      mode source     timeout reporter   Index\n");
-#else
-	seq_printf(seq, "    group      mode source     timeout reporter\n");
-#endif
+	seq_printf(seq, "bridge	device	group		   reporter          mode  source timeout\n");
 
-	for (i = 0; i < BR_IGMP_HASH_SIZE; i++) 
-	{
-		struct hlist_node *h;
-		hlist_for_each(h, &br->mc_hash[i]) 
-		{
-			dst = hlist_entry(h, struct net_bridge_mc_fdb_entry, hlist);
-			if(dst)
-	{
-		seq_printf(seq, "%-6s %-6s %-7s %02d    0x%08x 0x%08x", 
-		           br->dev->name, 
-		           dst->dst->dev->name, 
-		           dst->from_dev->name, 
-		           dst->num_tags,
-		           dst->lan_tci,
-		           dst->wan_tci);
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+		seq_printf(seq, "%s %6s    ", br->dev->name, dst->dst->dev->name);
+		seq_printf(seq, "%02x:%02x:%02x:%02x:%02x:%02x   ", 
+			dst->addr.addr[0], dst->addr.addr[1], 
+			dst->addr.addr[2], dst->addr.addr[3], 
+			dst->addr.addr[4], dst->addr.addr[5]);
 
-		seq_printf(seq, " 0x%08x", dst->grp.s_addr);
+		seq_printf(seq, "%02x:%02x:%02x:%02x:%02x:%02x   ", 
+			dst->host.addr[0], dst->host.addr[1], 
+			dst->host.addr[2], dst->host.addr[3], 
+			dst->host.addr[4], dst->host.addr[5]);
 
-		if ( 0 == br->igmp_snooping )
-		{
-			tstamp = 0;
-		}
-		else
-		{
-			tstamp = (int)(dst->tstamp - jiffies) / HZ;
-		}
-		seq_printf(seq, " %-4s 0x%08x %-7d", 
-		           (dst->src_entry.filt_mode == MCAST_EXCLUDE) ? 
-		           "EX" : "IN", dst->src_entry.src.s_addr, 
-		           tstamp);
-
-		first = 1;
-		list_for_each_entry(rep_entry, &dst->rep_list, list)
-		{ 
-			if(first)
-			{
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-				seq_printf(seq, " 0x%08x 0x%08x\n", rep_entry->rep.s_addr, dst->blog_idx);
-#else
-				seq_printf(seq, " 0x%08x\n", rep_entry->rep.s_addr);
-#endif
-				first = 0;
-			}
-			else
-			{
-				seq_printf(seq, "%84s 0x%08x\n", " ", rep_entry->rep.s_addr);
-			}
-		}
-	}
-		}
+		seq_printf(seq, "%2s   %04x   %d\n", 
+			(dst->src_entry.filt_mode == MCAST_EXCLUDE) ? 
+			"EX" : "IN", dst->src_entry.src.s_addr, 
+			(int) (dst->tstamp - jiffies)/HZ);
 	}
 
 	return 0;
@@ -928,7 +663,7 @@ static int snoop_seq_show(struct seq_file *seq, void *v)
 
 static void snoop_seq_stop(struct seq_file *seq, void *v)
 {
-    read_unlock(&dev_base_lock);
+	rtnl_unlock();
 }
 
 static struct seq_operations snoop_seq_ops = {
@@ -951,57 +686,27 @@ static struct file_operations br_igmp_snoop_proc_fops = {
 	.release = seq_release,
 };
 
-void br_igmp_mc_rep_free(struct net_bridge_mc_rep_entry *rep)
-{
-    kmem_cache_free(br_igmp_mc_rep_cache, rep);
 
-    return;
+static int __net_init br_igmp_snooping_net_init(struct net *net)
+{
+	if (!proc_net_fops_create(net, "igmp_snooping", S_IRUGO, &br_igmp_snoop_proc_fops))
+		return -ENOMEM;
+	return 0;
 }
 
-void br_igmp_mc_fdb_free(struct net_bridge_mc_fdb_entry *mc_fdb)
+static void __net_exit br_igmp_snooping_net_exit(struct net *net)
 {
-    kmem_cache_free(br_igmp_mc_fdb_cache, mc_fdb);
+	proc_net_remove(net, "igmp_snooping");
+	}
 
-    return;
-}
+static struct pernet_operations br_igmp_snooping_net_ops = {
+	.init = br_igmp_snooping_net_init,
+	.exit = br_igmp_snooping_net_exit,
+};
 
 int __init br_igmp_snooping_init(void)
 {
-	br_igmp_entry = proc_create("igmp_snooping", 0, init_net.proc_net,
-			   &br_igmp_snoop_proc_fops);
-
-	if(!br_igmp_entry) {
-		printk("error while creating igmp_snooping proc\n");
-        return -ENOMEM;
-	}
-
-	br_igmp_mc_fdb_cache = kmem_cache_create("bridge_igmp_mc_fdb_cache",
-                            sizeof(struct net_bridge_mc_fdb_entry),
-                            0,
-                            SLAB_HWCACHE_ALIGN, NULL);
-    if (!br_igmp_mc_fdb_cache)
-		return -ENOMEM;
-
-    br_igmp_mc_rep_cache = kmem_cache_create("bridge_igmp_mc_rep_cache",
-                            sizeof(struct net_bridge_mc_rep_entry),
-                            0,
-                            SLAB_HWCACHE_ALIGN, NULL);
-    if (!br_igmp_mc_rep_cache)
-    {
-        kmem_cache_destroy(br_igmp_mc_fdb_cache);
-		return -ENOMEM;
-    }
-
-	get_random_bytes(&br_igmp_mc_fdb_salt, sizeof(br_igmp_mc_fdb_salt));
-
-    return 0;
+	return register_pernet_subsys(&br_igmp_snooping_net_ops);
 }
 
-void br_igmp_snooping_fini(void)
-{
-	kmem_cache_destroy(br_igmp_mc_fdb_cache);
-	kmem_cache_destroy(br_igmp_mc_rep_cache);
-
-    return;
-}
 #endif

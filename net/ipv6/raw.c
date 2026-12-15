@@ -152,25 +152,15 @@ EXPORT_SYMBOL(rawv6_mh_filter_unregister);
  */
 static int ipv6_raw_deliver(struct sk_buff *skb, int nexthdr)
 {
-#if defined(CONFIG_MIPS_BRCM)
-	struct in6_addr saddr;
-	struct in6_addr daddr;
-#else
 	struct in6_addr *saddr;
 	struct in6_addr *daddr;
-#endif
 	struct sock *sk;
 	int delivered = 0;
 	__u8 hash;
 	struct net *net;
 
-#if defined(CONFIG_MIPS_BRCM)
-	ipv6_addr_copy(&saddr, &ipv6_hdr(skb)->saddr);
-	ipv6_addr_copy(&daddr, &ipv6_hdr(skb)->daddr);
-#else
 	saddr = &ipv6_hdr(skb)->saddr;
 	daddr = saddr + 1;
-#endif
 
 	hash = nexthdr & (MAX_INET_PROTOS - 1);
 
@@ -181,11 +171,8 @@ static int ipv6_raw_deliver(struct sk_buff *skb, int nexthdr)
 		goto out;
 
 	net = dev_net(skb->dev);
-#if defined(CONFIG_MIPS_BRCM)
-	sk = __raw_v6_lookup(net, sk, nexthdr, &daddr, &saddr, IP6CB(skb)->iif);
-#else
 	sk = __raw_v6_lookup(net, sk, nexthdr, daddr, saddr, IP6CB(skb)->iif);
-#endif
+
 	while (sk) {
 		int filtered;
 
@@ -227,13 +214,8 @@ static int ipv6_raw_deliver(struct sk_buff *skb, int nexthdr)
 				rawv6_rcv(sk, clone);
 			}
 		}
-#if defined(CONFIG_MIPS_BRCM)
-		sk = __raw_v6_lookup(net, sk_next(sk), nexthdr, &daddr, &saddr,
-				     IP6CB(skb)->iif);
-#else
 		sk = __raw_v6_lookup(net, sk_next(sk), nexthdr, daddr, saddr,
 				     IP6CB(skb)->iif);
-#endif
 	}
 out:
 	read_unlock(&raw_v6_hashinfo.lock);
@@ -328,7 +310,7 @@ out:
 
 static void rawv6_err(struct sock *sk, struct sk_buff *skb,
 	       struct inet6_skb_parm *opt,
-	       int type, int code, int offset, __be32 info)
+	       u8 type, u8 code, int offset, __be32 info)
 {
 	struct inet_sock *inet = inet_sk(sk);
 	struct ipv6_pinfo *np = inet6_sk(sk);
@@ -361,7 +343,7 @@ static void rawv6_err(struct sock *sk, struct sk_buff *skb,
 }
 
 void raw6_icmp_error(struct sk_buff *skb, int nexthdr,
-		int type, int code, int inner_offset, __be32 info)
+		u8 type, u8 code, int inner_offset, __be32 info)
 {
 	struct sock *sk;
 	int hash;
@@ -419,10 +401,6 @@ int rawv6_rcv(struct sock *sk, struct sk_buff *skb)
 {
 	struct inet_sock *inet = inet_sk(sk);
 	struct raw6_sock *rp = raw6_sk(sk);
-#if defined(CONFIG_MIPS_BRCM)
-	struct in6_addr dstAddr;
-	struct in6_addr srcAddr;
-#endif
 
 	if (!xfrm6_policy_check(sk, XFRM_POLICY_IN, skb)) {
 		atomic_inc(&sk->sk_drops);
@@ -433,37 +411,19 @@ int rawv6_rcv(struct sock *sk, struct sk_buff *skb)
 	if (!rp->checksum)
 		skb->ip_summed = CHECKSUM_UNNECESSARY;
 
-#if defined(CONFIG_MIPS_BRCM)
-	ipv6_addr_copy(&srcAddr, &ipv6_hdr(skb)->saddr);
-	ipv6_addr_copy(&dstAddr, &ipv6_hdr(skb)->daddr);
-#endif
-
 	if (skb->ip_summed == CHECKSUM_COMPLETE) {
 		skb_postpull_rcsum(skb, skb_network_header(skb),
 				   skb_network_header_len(skb));
-#if defined(CONFIG_MIPS_BRCM)
-		if (!csum_ipv6_magic(&srcAddr, &dstAddr,
-				     skb->len, inet->num, skb->csum))
-			skb->ip_summed = CHECKSUM_UNNECESSARY;
-#else
 		if (!csum_ipv6_magic(&ipv6_hdr(skb)->saddr,
 				     &ipv6_hdr(skb)->daddr,
 				     skb->len, inet->num, skb->csum))
 			skb->ip_summed = CHECKSUM_UNNECESSARY;
-#endif
 	}
 	if (!skb_csum_unnecessary(skb))
-#if defined(CONFIG_MIPS_BRCM)
-		skb->csum = ~csum_unfold(csum_ipv6_magic(&srcAddr,
-							 &dstAddr,
-							 skb->len,
-							 inet->num, 0));
-#else
 		skb->csum = ~csum_unfold(csum_ipv6_magic(&ipv6_hdr(skb)->saddr,
 							 &ipv6_hdr(skb)->daddr,
 							 skb->len,
 							 inet->num, 0));
-#endif
 
 	if (inet->hdrincl) {
 		if (skb_checksum_complete(skb)) {
@@ -665,7 +625,7 @@ static int rawv6_send_hdrinc(struct sock *sk, void *from, int length,
 
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
-	skb->dst = dst_clone(&rt->u.dst);
+	skb_dst_set(skb, dst_clone(&rt->u.dst));
 
 	skb_put(skb, length);
 	skb_reset_network_header(skb);
@@ -678,7 +638,7 @@ static int rawv6_send_hdrinc(struct sock *sk, void *from, int length,
 	if (err)
 		goto error_fault;
 
-	IP6_INC_STATS(sock_net(sk), rt->rt6i_idev, IPSTATS_MIB_OUTREQUESTS);
+	IP6_UPD_PO_STATS(sock_net(sk), rt->rt6i_idev, IPSTATS_MIB_OUT, skb->len);
 	err = NF_HOOK(PF_INET6, NF_INET_LOCAL_OUT, skb, NULL, rt->u.dst.dev,
 		      dst_output);
 	if (err > 0)
@@ -1008,7 +968,6 @@ static int do_rawv6_setsockopt(struct sock *sk, int level, int optname,
 
 	switch (optname) {
 		case IPV6_CHECKSUM:
-#if !defined(CONFIG_MIPS_BRCM)
 			if (inet_sk(sk)->num == IPPROTO_ICMPV6 &&
 			    level == IPPROTO_IPV6) {
 				/*
@@ -1021,11 +980,10 @@ static int do_rawv6_setsockopt(struct sock *sk, int level, int optname,
 				 */
 				return -EINVAL;
 			}
-#endif
 
 			/* You may get strange result with a positive odd offset;
 			   RFC2292bis agrees with me. */
-			if (val > 0 && (val&1)) 
+			if (val > 0 && (val&1))
 				return(-EINVAL);
 			if (val < 0) {
 				rp->checksum = 0;
@@ -1172,7 +1130,8 @@ static int rawv6_ioctl(struct sock *sk, int cmd, unsigned long arg)
 	switch(cmd) {
 		case SIOCOUTQ:
 		{
-			int amount = atomic_read(&sk->sk_wmem_alloc);
+			int amount = sk_wmem_alloc_get(sk);
+
 			return put_user(amount, (int __user *)arg);
 		}
 		case SIOCINQ:
@@ -1278,8 +1237,8 @@ static void raw6_sock_seq_show(struct seq_file *seq, struct sock *sp, int i)
 		   dest->s6_addr32[0], dest->s6_addr32[1],
 		   dest->s6_addr32[2], dest->s6_addr32[3], destp,
 		   sp->sk_state,
-		   atomic_read(&sp->sk_wmem_alloc),
-		   atomic_read(&sp->sk_rmem_alloc),
+		   sk_wmem_alloc_get(sp),
+		   sk_rmem_alloc_get(sp),
 		   0, 0L, 0,
 		   sock_i_uid(sp), 0,
 		   sock_i_ino(sp),

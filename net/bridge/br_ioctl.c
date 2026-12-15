@@ -19,24 +19,92 @@
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+#ifdef CONFIG_TP_IGMP_SNOOPING
 #include "br_igmp.h"
-#endif // defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-#include "br_mld.h"
-#endif //defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-#if defined(CONFIG_MIPS_BRCM)
-#include "br_fdb.h"
-#include "br_flows.h"
 #endif
 
-#if defined(CONFIG_MIPS_BRCM)
-#include <linux/bcm_log.h>
-#if defined(CONFIG_BCM96828) && !defined(CONFIG_EPON_HGU)
-extern int uni_uni_enabled;
-#endif
+#ifdef CONFIG_TP_IGMP_SNOOPING
+
+
+void addr_debug(unsigned char *dest)
+{
+#define NUM2PRINT 50
+	char buf[NUM2PRINT * 3 + 1];	/* 3 chars per byte */
+	int i = 0;
+	for (i = 0; i < 6 && i < NUM2PRINT; i++) {
+		sprintf(buf + i * 3, "%2.2x ", 0xff & dest[i]);
+	}
+	printk("%s ", buf);
+}
+
+#if 0 //not used
+static void ip_addr_debug(struct in_addr *addr)
+{
+        char buf[4];
+	int i = 0;
+	union ip_array src;
+
+        src.ip_addr = addr->s_addr;
+	printk("%3d.%3d.%3d.%3d", 
+                      src.ip_ar[0], src.ip_ar[1], src.ip_ar[2], src.ip_ar[3]);
+}
 #endif
 
+static void dolist(struct net_bridge *br)
+{
+	struct net_bridge_mc_fdb_entry *dst;
+
+	if (!br)
+	    return;
+
+	printk("bridge	device	group		   reporter          mode  source timeout\n");
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    printk("%s %6s    ", br->dev->name, dst->dst->dev->name);
+	    addr_debug((unsigned char *) &dst->addr);
+	    //printk("  ");
+	    addr_debug((unsigned char *) &dst->host);
+            //ip_addr_debug(&dst->src_entry.src);
+	    printk(" %2s   %04x   %d\n", 
+                        (dst->src_entry.filt_mode == MCAST_EXCLUDE) ? 
+                                                            "EX" : "IN",
+                                    dst->src_entry.src.s_addr, 
+                                 (int) (dst->tstamp - jiffies)/HZ);
+	}
+}
+
+static int br_set_port_snooping(struct net_bridge_port *p,  void __user * userbuf)
+{
+    unsigned char tmp[26];
+    struct in_addr src;
+
+    if (copy_from_user(tmp, userbuf, sizeof(tmp)))
+		return -EFAULT;
+    
+    src.s_addr = *(unsigned int *)(tmp+13);
+    br_igmp_mc_fdb_add(p->br, p, tmp, tmp+6, tmp[12], &src);
+    return 0;
+}
+
+static int br_clear_port_snooping(struct net_bridge_port *p,  void __user * userbuf)
+{
+    unsigned char tmp[26];
+    unsigned char all[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    struct in_addr src;
+
+    if (copy_from_user(tmp, userbuf, sizeof(tmp)))
+		return -EFAULT;
+
+    p->br->igmp_proxy = 1;
+    if (!memcmp(tmp+6, all, 6)) {
+	br_igmp_mc_fdb_remove_grp(p->br, p, tmp);
+    }
+    else {
+	src.s_addr = *(unsigned int *)(tmp+13);
+	br_igmp_mc_fdb_remove(p->br, p, tmp, tmp+6, tmp[12], &src);
+    }
+    return 1;
+}
+#endif
 
 /* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
@@ -99,178 +167,6 @@ static int get_fdb_entries(struct net_bridge *br, void __user *userbuf,
 	return num;
 }
 
-#if defined(CONFIG_MIPS_BRCM)
-static int add_fdb_entries(struct net_bridge *br, void __user *userbuf,
-			   unsigned long maxnum, int ifindex)
-{
-	struct net_device *dev;
-	unsigned char     *pMacAddr = NULL;
-	unsigned char     *pMac = NULL;
-	int                size;
-	int                i;
-	int                ret = 0;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	dev = dev_get_by_index(dev_net(br->dev), ifindex);
-	if (dev == NULL)
-		return -EINVAL;
-
-	size     = maxnum * ETH_ALEN;
-	pMacAddr = kmalloc(size, GFP_KERNEL);
-	if (!pMacAddr)
-		return -ENOMEM;
-
-	copy_from_user(pMacAddr, userbuf, size);
-
-	pMac = pMacAddr;
-	for ( i = 0; i < maxnum; i++ )
-	{
-		ret = br_fdb_adddel_static(br, dev->br_port, (const unsigned char *)pMac, 1);    
-		pMac += ETH_ALEN;
-	}
-
-	kfree(pMacAddr);
-   
-	return ret;
-}
-
-
-static int delete_fdb_entries(struct net_bridge *br, void __user *userbuf,
-			unsigned long maxnum, int ifindex)
-{
-	struct net_device *dev;
-	unsigned char     *pMacAddr = NULL;
-	unsigned char     *pMac = NULL;
-	int                size;
-	int                i;
-	int                ret = 0;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	dev = dev_get_by_index(dev_net(br->dev), ifindex);
-	if (dev == NULL)
-		return -EINVAL;
-
-	size     = maxnum * ETH_ALEN;
-	pMacAddr = kmalloc(size, GFP_KERNEL);
-	if (!pMacAddr)
-    {
-        dev_put(dev);
-		return -ENOMEM;
-    }
-
-	copy_from_user(pMacAddr, userbuf, size);
-
-	pMac = pMacAddr;
-	for ( i = 0; i < maxnum; i++ )
-	{
-		ret = br_fdb_adddel_static(br, dev->br_port, (const unsigned char *)pMac, 0);
-		pMac += ETH_ALEN;
-	}
-
-	kfree(pMacAddr);
-
-    dev_put(dev);
-
-	return ret;
-}
-
-static int set_flows(struct net_bridge *br, int rxifindex, int txifindex)
-{
-	struct net_device *rxdev, *txdev;
-	int                ret = 0;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	rxdev = dev_get_by_index(dev_net(br->dev), rxifindex);
-	if (rxdev == NULL)
-		return -EINVAL;
-
-	txdev = dev_get_by_index(dev_net(br->dev), txifindex);
-	if (txdev == NULL)
-		return -EINVAL;
-
-   br_flow_blog_rules(br, rxdev, txdev);
-
-   dev_put(rxdev);
-   dev_put(txdev);
-
-	return ret;
-}
-
-struct net_device *bridge_get_next_port(char *brName, unsigned int *brPort)
-{
-    struct net_bridge_port *cp;
-    struct net_bridge_port *np;
-    struct net_bridge *br;
-    struct net_device *dev;
-    struct net_device *prtDev;
-
-    dev = dev_get_by_name(&init_net, brName);
-    if(!dev)
-        return NULL;
-
-    br = netdev_priv(dev);
-    rcu_read_lock();
-    if (list_empty(&br->port_list))
-    {
-        rcu_read_unlock();
-        dev_put(dev);
-        return NULL;
-    }
-
-    if (*brPort == 0xFFFFFFFF)
-    {
-        np = list_first_entry(&br->port_list, struct net_bridge_port, list);
-        *brPort = np->port_no;
-        prtDev = np->dev;
-    }
-    else
-    {
-        cp = br_get_port(br, *brPort);
-        if ( cp )
-        {
-           if (list_is_last(&cp->list, &br->port_list))
-           {
-               prtDev = NULL;
-           }
-           else
-           {
-              np = list_first_entry(&cp->list, struct net_bridge_port, list);
-              *brPort = np->port_no;
-              prtDev = np->dev;
-           }
-        }
-        else
-        {
-           prtDev = NULL;
-        }
-    }
-
-    rcu_read_unlock();
-    dev_put(dev);
-    return prtDev;
-}
-EXPORT_SYMBOL(bridge_get_next_port);
-
-static RAW_NOTIFIER_HEAD(bridge_event_chain);
-int register_bridge_notifier(struct notifier_block *nb)
-{
-    return raw_notifier_chain_register(&bridge_event_chain, nb);
-}
-EXPORT_SYMBOL(register_bridge_notifier);
-
-int unregister_bridge_notifier(struct notifier_block *nb)
-{
-    return raw_notifier_chain_unregister(&bridge_event_chain, nb);
-}
-EXPORT_SYMBOL(unregister_bridge_notifier);
-#endif
-
 static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 {
 	struct net_device *dev;
@@ -287,10 +183,6 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 		ret = br_add_if(br, dev);
 	else
 		ret = br_del_if(br, dev);
-
-#if defined(CONFIG_MIPS_BRCM)
-	raw_notifier_call_chain(&bridge_event_chain, BREVT_IF_CHANGED, &br->dev->name);
-#endif
 
 	dev_put(dev);
 	return ret;
@@ -484,6 +376,74 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		spin_unlock_bh(&br->lock);
 		return ret;
 	}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case BRCTL_ENABLE_SNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev2;
+		struct net_bridge *br;
+		if (!capable(CAP_NET_ADMIN))
+			{
+				printk(KERN_ERR "CAP_NET_ADMIN ERROR!\n");
+				return -EPERM;
+			}
+	
+
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			{
+				printk(KERN_ERR "copy_from_user ERROR!\n");
+				return -EFAULT;
+			}
+		buf[IFNAMSIZ - 1 ] = 0;
+	
+		dev2 = __dev_get_by_name(dev_net(dev), buf);
+		if(dev2 == NULL)
+			{
+				printk(KERN_ERR "__dev_get_by_name error ERROR!\n");
+				return -ENXIO; /*Could not find device*/
+			}
+		br = netdev_priv(dev2);
+		br->igmp_snooping = args[2];
+	
+
+		return 0;
+	}
+	
+	case BRCTL_SET_PORT_SNOOPING:
+	{
+		struct net_bridge_port *p;
+		int ret = 0;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			ret = -EINVAL;
+		else
+			br_set_port_snooping(p, (void __user *) args[2]);
+		return ret;
+	}
+
+	case BRCTL_CLEAR_PORT_SNOOPING:
+	{
+		struct net_bridge_port *p;
+		int ret = 0;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+		
+		rcu_read_lock();
+		p = br_get_port(br, args[1]);
+		rcu_read_unlock();
+
+		if(p == NULL)
+			ret = -EINVAL;
+		else
+			br_clear_port_snooping(p, (void __user *) args[2]);
+
+		return ret;
+	}
+#endif
 
 	case BRCTL_SET_PATH_COST:
 	{
@@ -504,19 +464,6 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_GET_FDB_ENTRIES:
 		return get_fdb_entries(br, (void __user *)args[1],
 				       args[2], args[3]);
-
-#if defined(CONFIG_MIPS_BRCM)
-	case BRCTL_ADD_FDB_ENTRIES:
-		return add_fdb_entries(br, (void __user *)args[1],
-				       args[2], args[3]);
-
-	case BRCTL_DEL_FDB_ENTRIES:
-		return delete_fdb_entries(br, (void __user *)args[1],
-				       args[2], args[3]);
-                   
-	case BRCTL_SET_FLOWS:
-		return set_flows(br, args[1], args[2]);
-#endif
 	}
 
 	return -EOPNOTSUPP;
@@ -571,12 +518,11 @@ static int old_deviceless(struct net *net, void __user *uarg)
 
 		return br_del_bridge(net, buf);
 	}
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
-	case BRCTL_ENABLE_SNOOPING:
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case BRCTL_SHOW_SNOOPING:
 	{
 		char buf[IFNAMSIZ];
 		struct net_device *dev;
-		struct net_bridge *br;
 
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
@@ -586,13 +532,38 @@ static int old_deviceless(struct net *net, void __user *uarg)
 
 		buf[IFNAMSIZ-1] = 0;
 
-		dev = dev_get_by_name(&init_net, buf);
+		dev = __dev_get_by_name(net, buf);
 		if (dev == NULL) 
 		    return  -ENXIO; 	/* Could not find device */
+		dolist(netdev_priv(dev));
+
+		return 0;
+	}
+
+	case BRCTL_ENABLE_SNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+		struct net_bridge *br;
+
+		if (!capable(CAP_NET_ADMIN))
+			{
+				return -EPERM;
+			}
+	
 		
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			{
+				return -EFAULT;
+			}
+		buf[IFNAMSIZ - 1 ] = 0;
+		dev = __dev_get_by_name(net, buf);
+		if(dev == NULL)
+			{
+				return -ENXIO; /*Could not find device*/
+			}
 		br = netdev_priv(dev);
 		br->igmp_snooping = args[2];
-        dev_put(dev);
 
 		return 0;
 	}
@@ -611,189 +582,18 @@ static int old_deviceless(struct net *net, void __user *uarg)
 
 		buf[IFNAMSIZ-1] = 0;
 
-		dev = dev_get_by_name(&init_net, buf);
+		dev = __dev_get_by_name(net, buf);
 		if (dev == NULL) 
 		    return  -ENXIO; 	/* Could not find device */
 		
 		br = netdev_priv(dev);
 		br->igmp_proxy = args[2];
 
-        dev_put(dev);
-
 		return 0;
 	}
-#endif
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-	case BRCTL_MLD_ENABLE_SNOOPING:
-	{
-		char buf[IFNAMSIZ];
-		struct net_device *dev;
-		struct net_bridge *br;
-
-		if (!capable(CAP_NET_ADMIN))
-			return -EPERM;
-
-		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
-			return -EFAULT;
-
-		buf[IFNAMSIZ-1] = 0;
-
-		dev = dev_get_by_name(&init_net, buf);
-		if (dev == NULL) 
-		    return  -ENXIO; 	/* Could not find device */
-		
-		br = netdev_priv(dev);
-		br->mld_snooping = args[2];
-		if(br->mld_snooping==SNOOPING_DISABLED_MODE) 
-			br_mcast_wl_flush(br) ;
-        
-        dev_put(dev);
-
-		return 0;
-	}
-
-	case BRCTL_MLD_ENABLE_PROXY_MODE:
-	{
-		char buf[IFNAMSIZ];
-		struct net_device *dev;
-		struct net_bridge *br;
-
-		if (!capable(CAP_NET_ADMIN))
-			return -EPERM;
-
-		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
-			return -EFAULT;
-
-		buf[IFNAMSIZ-1] = 0;
-
-		dev = dev_get_by_name(&init_net, buf);
-		if (dev == NULL) 
-		    return  -ENXIO; 	/* Could not find device */
-		
-		br = netdev_priv(dev);
-		br->mld_proxy = args[2];
-
-        
-        dev_put(dev);
-
-		return 0;
-	}
+	
 #endif
 
-#if defined(CONFIG_MIPS_BRCM)
-	case BRCTL_ENABLE_IGMP_RATE_LIMIT:
-	{
-		char buf[IFNAMSIZ];
-		struct net_device *dev;
-		struct net_bridge *br;
-
-		if (!capable(CAP_NET_ADMIN))
-			return -EPERM;
-
-		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
-		{
-			return -EFAULT;
-		}
-
-		buf[IFNAMSIZ-1] = 0;
-
-		dev = dev_get_by_name(&init_net, buf);
-		if (dev == NULL)
-		{
-			return  -ENXIO; 	/* Could not find device */
-		}
-
-		if (args[2] > 500)
-		{
-			dev_put(dev);
-			return  -EINVAL; 	/* Could not find device */
-		}
-
-		br = netdev_priv(dev);
-		br->igmp_rate_limit       = args[2];
-		br->igmp_rate_last_packet = ktime_set(0,0);
-		br->igmp_rate_bucket      = 0;
-      br->igmp_rate_rem_time    = 0;
-
-		dev_put(dev);
-
-		return 0;
-	}
-#if defined(CONFIG_BCM96828) && !defined(CONFIG_EPON_HGU) 
-    case BRCTL_SET_UNI_UNI_CTRL:
-    {
-        bcmFun_t *regFunc;
-        BCM_EnetHandle_t param;
-        BCM_EponHandle_t epon_param;
-        char rxif[16], txif[16];
-        int i, j, uniport_cnt = 0;
-        char buf[IFNAMSIZ];
-        struct net_device *dev, *rxdev, *txdev;
-        struct net_bridge *br;
-
-        uni_uni_enabled       = args[2];
-        if ((regFunc = bcmFun_get(BCM_FUN_ID_ENET_HANDLE))) {
-            param.type = BCM_ENET_FUN_TYPE_UNI_UNI_CTRL;
-            param.enable = uni_uni_enabled;
-            regFunc((void *)&param);
-        }
-        if ((regFunc = bcmFun_get(BCM_FUN_ID_EPON_HANDLE))) {
-            epon_param.type = BCM_EPON_FUN_TYPE_UNI_UNI_CTRL;
-            epon_param.enable = uni_uni_enabled;
-            regFunc((void *)&epon_param);
-        }
-
-        if ((regFunc = bcmFun_get(BCM_FUN_ID_ENET_HANDLE))) {
-            param.type = BCM_ENET_FUN_TYPE_GET_VPORT_CNT;
-            regFunc((void *)&param);
-            uniport_cnt = param.uniport_cnt;
-
-            if (!capable(CAP_NET_ADMIN))
-                return -EPERM;
-            if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
-                return -EFAULT;
-            buf[IFNAMSIZ-1] = 0;
-            dev = dev_get_by_name(&init_net, buf);
-            if (dev == NULL) 
-                return  -ENXIO;
-            br = netdev_priv(dev);
-
-            param.type = BCM_ENET_FUN_TYPE_GET_IF_NAME_OF_VPORT;
-            for(i = 1; i <= uniport_cnt; i++) {
-                param.port = i;
-                regFunc((void *)&param);
-                strcpy(rxif, param.name);
-                strcat(rxif,".v0");
-                rxdev = dev_get_by_name(&init_net, rxif);
-                if (rxdev == NULL) 
-                    return  -ENXIO;
-                for(j = 1; j <= uniport_cnt; j++) {
-                    if (i != j) {
-                        param.port = j;
-                        regFunc((void *)&param);
-                        strcpy(txif, param.name);
-                        strcat(txif,".v0");
-                        txdev = dev_get_by_name(&init_net, txif);
-                        if (txdev == NULL) 
-                            return  -ENXIO;
-                        if (uni_uni_enabled) {
-                            br_flow_blog_rules(br, rxdev, txdev);
-                        } else {
-                            br_flow_path_delete(br, rxdev, txdev);
-                        }
-                        dev_put(txdev);
-                    }
-                }
-                dev_put(rxdev);
-            }
-
-            dev_put(dev);
-        }
-
-        return 0;
-    }
-#endif
-#endif
 	}
 
 	return -EOPNOTSUPP;
@@ -823,6 +623,28 @@ int br_ioctl_deviceless_stub(struct net *net, unsigned int cmd, void __user *uar
 
 		return br_del_bridge(net, buf);
 	}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case SIOCBRSHOWSNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if (copy_from_user(buf, uarg, IFNAMSIZ))
+			return -EFAULT;
+
+		buf[IFNAMSIZ-1] = 0;
+		
+		dev = __dev_get_by_name(net, buf);
+		if (dev == NULL) 
+		    return -ENXIO; 	/* Could not find device */
+		dolist(netdev_priv(dev));
+		
+		return 0;
+	}
+#endif
 	}
 	return -EOPNOTSUPP;
 }

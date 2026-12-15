@@ -137,11 +137,6 @@ static void br_stp_start(struct net_bridge *br)
 		br_port_state_selection(br);
 		spin_unlock_bh(&br->lock);
 	}
-
-#if defined(CONFIG_MIPS_BRCM)
-	/* STP enabled, send notification for all ports */
-	br_stp_notify_state_bridge(br);
-#endif
 }
 
 static void br_stp_stop(struct net_bridge *br)
@@ -163,10 +158,6 @@ static void br_stp_stop(struct net_bridge *br)
 	}
 
 	br->stp_enabled = BR_NO_STP;
-#if defined(CONFIG_MIPS_BRCM)
-	/* STP disabled, send notification for all ports */
-	br_stp_notify_state_bridge(br);
-#endif
 }
 
 void br_stp_set_enabled(struct net_bridge *br, unsigned long val)
@@ -216,16 +207,37 @@ void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
 static const unsigned short br_mac_zero_aligned[ETH_ALEN >> 1];
 
 /* called under bridge lock */
-bool br_stp_recalculate_bridge_id(struct net_bridge *br)
+void br_stp_recalculate_bridge_id(struct net_bridge *br)
 {
 	const unsigned char *br_mac_zero =
 			(const unsigned char *)br_mac_zero_aligned;
 	const unsigned char *addr = br_mac_zero;
 	struct net_bridge_port *p;
 
+	/* changed by yangxv, 2012.3 
+	 * assume eth* has the same mac address
+	 */
+	const unsigned char *eth0_addr = br_mac_zero;
+
 	/* user has chosen a value so keep it */
 	if (br->flags & BR_SET_MAC_ADDR)
-		return false;
+		return;
+
+	list_for_each_entry(p, &br->port_list, list) {
+		if (!strncmp(p->dev->name, "eth", strlen("eth"))) /* record eth*'s mac */
+		{
+			eth0_addr = p->dev->dev_addr;
+		}
+		
+		if (addr == br_mac_zero ||
+			memcmp(p->dev->dev_addr, addr, ETH_ALEN) > 0)
+			addr = p->dev->dev_addr;
+	}
+
+	if (eth0_addr != br_mac_zero)	/* if eth* exists, use eth*'s mac */
+		addr = eth0_addr;
+	/* no eth*, use the max one */
+#if 0
 
 	list_for_each_entry(p, &br->port_list, list) {
 		if (addr == br_mac_zero ||
@@ -233,12 +245,11 @@ bool br_stp_recalculate_bridge_id(struct net_bridge *br)
 			addr = p->dev->dev_addr;
 
 	}
+#endif
+	/* end changed */
 
-	if (compare_ether_addr(br->bridge_id.addr, addr) == 0)
-		return false;	/* no change */
-
-	br_stp_change_bridge_id(br, addr);
-	return true;
+	if (compare_ether_addr(br->bridge_id.addr, addr))
+		br_stp_change_bridge_id(br, addr);
 }
 
 /* called under bridge lock */

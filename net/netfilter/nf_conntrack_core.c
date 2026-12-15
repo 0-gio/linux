@@ -1,4 +1,4 @@
-/* Connection state tracking for netfilter.  This is separated from,
+ /* Connection state tracking for netfilter.  This is separated from,
    but required by, the NAT layer; it can also be used by an iptables
    extension. */
 
@@ -30,10 +30,7 @@
 #include <linux/socket.h>
 #include <linux/mm.h>
 #include <linux/rculist_nulls.h>
-#if defined(CONFIG_MIPS_BRCM)
-#include <linux/blog.h>
-#include <linux/iqos.h>
-#endif
+#include <linux/ip.h>
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_l3proto.h>
@@ -43,10 +40,15 @@
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_extend.h>
 #include <net/netfilter/nf_conntrack_acct.h>
+#include <net/netfilter/nf_conntrack_ecache.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
 
 #define NF_CONNTRACK_VERSION	"0.5.0"
+
+#define print_tuple(x) \
+printk("%s:%d reply src:%d reply dst:%d org src:%d org dst:%d\n", __FILE__, __LINE__, \
+ 	   x->src.u.all, x->dst.u.all);
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
@@ -70,10 +72,201 @@ static struct kmem_cache *nf_conntrack_cachep __read_mostly;
 static int nf_conntrack_hash_rnd_initted;
 static unsigned int nf_conntrack_hash_rnd;
 
-#if defined(CONFIG_MIPS_BRCM)
-/* bugfix for lost connection */
-LIST_HEAD(lo_safe_list);
-LIST_HEAD(hi_safe_list);
+/*hanjiayan added 2012-6-26 for DUT reserve local connection*/
+/*----------------hanjiayan edit  start---------------*/
+
+#define CONFIG_NF_CT_LOCAL_LIMIT 1
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+/* 
+ * brief	For lan reserve connection debug
+ */
+#if 0
+#define	HJY_DBG	 printk
+#else
+#define	HJY_DBG(arg...)	do {} while(0)
+#endif
+
+/* 
+ * brief	max reserved connection
+ */
+#define	MAX_RESERVE_CONNTRACT		100
+
+/* 
+ * brief	LAN reserved connection
+ */
+#define	LOCAL_RESERVE_CONNTRACT		100
+
+/* 
+ * brief	Proc file temp  length 
+ */
+#define    PROC_TMP_LEN		128
+
+/* 
+ * brief	Net interface structure
+ */
+ struct netInterface{
+	const char ifName[20];
+	unsigned int ifAddr;
+};
+
+/* 
+ * brief	Net interfaces 
+ */
+static  struct netInterface ifLocalArray[] = 
+{
+	{{"br0"}, 0xFFFFFFFF},
+	{{"br1"}, 0xFFFFFFFF},
+	{{"br2"}, 0xFFFFFFFF},
+	{{"br3"}, 0xFFFFFFFF},
+	{{"br4"}, 0xFFFFFFFF},
+	/*TODO: You can add new interface here.*/
+};
+
+/*Get current net Interface numbers*/
+static int getNetInterfaceNum(void)
+{
+	return (unsigned int)(sizeof( ifLocalArray)/sizeof(struct netInterface));
+}
+/*hjy, 2012.6.26, the write net interface of conntract limit. */
+static ssize_t localConntractWriteAddr(struct file *filp,	
+									const char __user *buff,
+									unsigned long len,	
+									void *data )
+{
+	char temp[PROC_TMP_LEN] = {0, };
+	char ifName[20]  = {0, };
+	int ifNum = getNetInterfaceNum();
+	unsigned int ifAddr;
+	int index = 0;
+	int ret = 0;
+
+	ret = copy_from_user( temp, buff, len );
+	if (0 != ret) 
+	{
+		return -EFAULT;
+	}	
+		
+	sscanf(temp, "%s %u,", ifName, &ifAddr);
+
+	for(index = 0; index < ifNum; ++index)
+	{
+		if(0 == strcmp(ifName,  ifLocalArray[index].ifName))
+		{
+			 ifLocalArray[index].ifAddr = ifAddr;
+			 
+			 HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, write Local Addr: "
+				" set %s ip %u.%u.%u.%u.\033[0m\n", ifName, NIPQUAD(ifAddr));	
+			 break;
+		}
+	}
+
+#ifdef HJY_DBG
+	if(index == ifNum)
+	{
+		HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, write error! not find the "
+				"interface %s ip %u.%u.%u.%u.\033[0m\n", ifName, NIPQUAD(ifAddr));	
+	}
+#endif /*HJY_DBG*/
+
+	return (len);
+}
+/*hjy, 2012.6.26, the read net interface of conntract limit. */
+static int localConntractReadAddr(char* page, char** start, off_t off,
+									int count,	int *eof, void *data )
+{
+	int len = 0;
+	
+	if (off > 0) 
+	{
+		*eof = 1;
+		return 0;
+	}
+
+	/*TODO : If you add a new interface, please modify here 
+	for proc file reading.*/
+	len = sprintf(page, "%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n",
+		ifLocalArray[0].ifName, NIPQUAD(ifLocalArray[0].ifAddr), 
+		ifLocalArray[1].ifName, NIPQUAD(ifLocalArray[1].ifAddr),
+		ifLocalArray[2].ifName, NIPQUAD(ifLocalArray[2].ifAddr),
+		ifLocalArray[3].ifName, NIPQUAD(ifLocalArray[3].ifAddr),
+		ifLocalArray[4].ifName, NIPQUAD(ifLocalArray[4].ifAddr));
+
+	return (len);
+}
+
+/*hjy, 2012.6.26, the init net interface of conntract limit. */
+int initLocalContractAddr(void)
+{
+	struct proc_dir_entry* procEntryAddr	= NULL;
+	
+	procEntryAddr = create_proc_entry("conntract_LocalAddr", 0644, init_net.proc_net);
+	if (NULL == procEntryAddr)
+	{
+		printk(KERN_ERR "\033[0;40;35mKernel: hjy, could not create a proc entry "
+							"conntract_LocalAddr.\033[0m\n");
+		return (-1);	
+	}	
+	
+	procEntryAddr->write_proc	= localConntractWriteAddr;
+	procEntryAddr->read_proc	= localConntractReadAddr;
+
+	/*Reserve local connection at initial.*/
+	nf_conntrack_max -= MAX_RESERVE_CONNTRACT;
+		
+	HJY_DBG(KERN_ERR "\033[0;40;35mKernel: hjy, proc entry loaded. reserve "
+		"local connection %d, nf_conntrack_max %d \033[0m\n", 
+		LOCAL_RESERVE_CONNTRACT, nf_conntrack_max);
+	
+	return (0);
+}
+
+/*hjy, 2012.6.26, the release net interface of conntract limit. */
+void releaseLocalContractAddr( void )
+{
+	remove_proc_entry("conntract_LocalAddr", init_net.proc_net);
+	nf_conntrack_max += MAX_RESERVE_CONNTRACT;
+	
+	HJY_DBG(KERN_ERR "\033[0;40;35mKernel: hjy, proc entry unloaded.\033[0m\n");
+}
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
+
+#ifdef CONFIG_ATHRS17_HNAT
+/* For ATHRS17 HNAT */
+int nf_athrs17_hnat;
+int nf_athrs17_hnat_wan_type;
+int nf_athrs17_hnat_ppp_id;
+int nf_athrs17_hnat_udp_thresh;
+
+//ly added 2013-7-28 
+unsigned char nf_athrs17_hnat_wan_ip[ATHRS17_IP_LEN] = {0};
+unsigned int nf_athrs17_hnat_napt_no;
+unsigned char nf_athrs17_hnat_ppp_peer_ip[ATHRS17_PEER_IP_LEN];
+unsigned char nf_athrs17_hnat_ppp_peer_mac[ATHRS17_MAC_LEN];
+unsigned char nf_athrs17_hnat_wan_mac[ATHRS17_MAC_LEN];
+
+EXPORT_SYMBOL_GPL(nf_athrs17_hnat_wan_ip);
+EXPORT_SYMBOL(nf_athrs17_hnat);
+EXPORT_SYMBOL(nf_athrs17_hnat_wan_type);
+EXPORT_SYMBOL(nf_athrs17_hnat_ppp_id);
+EXPORT_SYMBOL(nf_athrs17_hnat_ppp_peer_ip);
+EXPORT_SYMBOL(nf_athrs17_hnat_ppp_peer_mac);
+EXPORT_SYMBOL(nf_athrs17_hnat_wan_mac);
+EXPORT_SYMBOL(nf_athrs17_hnat_napt_no);
+EXPORT_SYMBOL(nf_athrs17_hnat_udp_thresh);
+#endif
+
+#ifdef CONFIG_ATHRS_HW_NAT
+athr_nf_nat_ops_t *athr_nat_sw_ops;
+EXPORT_SYMBOL_GPL(athr_nat_sw_ops);
+#endif
+#if defined(CONFIG_ATHRS_HW_NAT)
+uint32_t hash_conntrack(const struct nf_conntrack_tuple *tuple);
+EXPORT_SYMBOL(hash_conntrack);
 #endif
 
 static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
@@ -94,7 +287,11 @@ static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
 	return ((u64)h * size) >> 32;
 }
 
+#if defined(CONFIG_ATHRS_HW_NAT)
+uint32_t hash_conntrack(const struct nf_conntrack_tuple *tuple)
+#else
 static inline u_int32_t hash_conntrack(const struct nf_conntrack_tuple *tuple)
+#endif
 {
 	return __hash_conntrack(tuple, nf_conntrack_htable_size,
 				nf_conntrack_hash_rnd);
@@ -181,10 +378,6 @@ clean_from_lists(struct nf_conn *ct)
 	nf_ct_remove_expectations(ct);
 }
 
-#if defined(CONFIG_MIPS_BRCM)
-static void death_by_timeout(unsigned long ul_conntrack);
-#endif
-
 static void
 destroy_conntrack(struct nf_conntrack *nfct)
 {
@@ -192,41 +385,9 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_l4proto *l4proto;
 
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	pr_debug("destroy_conntrack(%p) blog keys[0x%08x,0x%08x]\n",
-		ct, ct->blog_key[IP_CT_DIR_ORIGINAL], ct->blog_key[IP_CT_DIR_REPLY]);
-
-
-	/* Conntrack going away, notify blog client */
-	if ( (ct->blog_key[IP_CT_DIR_ORIGINAL] != BLOG_KEY_NONE) || 
-			(ct->blog_key[IP_CT_DIR_REPLY] != BLOG_KEY_NONE) )
-	{
-		/*
-		 *  Blog client may perform the following blog requests:
-		 *	- FLOWTRACK_KEY_SET BLOG_PARAM1_DIR_ORIG 0
-		 *	- FLOWTRACK_KEY_SET BLOG_PARAM1_DIR_REPLY 0
-		 *	- FLOWTRACK_EXCLUDE
-		 */
-		blog_notify(DESTROY_FLOWTRACK, (void*)ct,
-					(uint32_t)ct->blog_key[IP_CT_DIR_ORIGINAL],
-					(uint32_t)ct->blog_key[IP_CT_DIR_REPLY]);
-
-		/* Safe: In case blog client does not set key to 0 explicilty */
-		ct->blog_key[IP_CT_DIR_ORIGINAL] = BLOG_KEY_NONE;
-		ct->blog_key[IP_CT_DIR_REPLY]    = BLOG_KEY_NONE;
-	}
-	clear_bit(IPS_BLOG_BIT, &ct->status);	/* Disable further blogging */
-#else
 	pr_debug("destroy_conntrack(%p)\n", ct);
-#endif
-
 	NF_CT_ASSERT(atomic_read(&nfct->use) == 0);
 	NF_CT_ASSERT(!timer_pending(&ct->timeout));
-
-	if (!test_bit(IPS_DYING_BIT, &ct->status))
-		nf_conntrack_event(IPCT_DESTROY, ct);
-	set_bit(IPS_DYING_BIT, &ct->status);
 
 	/* To make sure we don't get any weird locking issues here:
 	 * destroy_conntrack() MUST NOT be called with a write lock
@@ -252,55 +413,106 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	}
 
 	NF_CT_STAT_INC(net, delete);
+	
+#ifdef CONFIG_ATHRS17_HNAT
+	/* clear flag */
+	atomic_set(&ct->in_hnat, 0);
+#endif
 	spin_unlock_bh(&nf_conntrack_lock);
 
 	if (ct->master)
-	{
-#if defined(CONFIG_MIPS_BRCM)
-		list_del(&ct->derived_list);
-#endif
 		nf_ct_put(ct->master);
-	}
-
-#if defined(CONFIG_MIPS_BRCM)
-	/* Disconnect all child connections that have infinit timeout */
-	if (!list_empty(&ct->derived_connections)) {
-		struct nf_conn *child, *tmp;
-
-		list_for_each_entry_safe(child, tmp, &ct->derived_connections,
-			derived_list) {
-			if (child->derived_timeout == 0xFFFFFFFF &&
-			    del_timer(&child->timeout))
-				death_by_timeout((unsigned long)child);
-		}
-	}
-#endif
 
 	pr_debug("destroy_conntrack: returning ct=%p to slab\n", ct);
 	nf_conntrack_free(ct);
 }
 
-static void death_by_timeout(unsigned long ul_conntrack)
+void nf_ct_delete_from_lists(struct nf_conn *ct)
 {
-	struct nf_conn *ct = (void *)ul_conntrack;
 	struct net *net = nf_ct_net(ct);
-	struct nf_conn_help *help = nfct_help(ct);
-	struct nf_conntrack_helper *helper;
 
-	if (help) {
-		rcu_read_lock();
-		helper = rcu_dereference(help->helper);
-		if (helper && helper->destroy)
-			helper->destroy(ct);
-		rcu_read_unlock();
-	}
-
+	nf_ct_helper_destroy(ct);
 	spin_lock_bh(&nf_conntrack_lock);
 	/* Inside lock so preempt is disabled on module removal path.
 	 * Otherwise we can get spurious warnings. */
 	NF_CT_STAT_INC(net, delete_list);
 	clean_from_lists(ct);
 	spin_unlock_bh(&nf_conntrack_lock);
+}
+EXPORT_SYMBOL_GPL(nf_ct_delete_from_lists);
+
+static void death_by_event(unsigned long ul_conntrack)
+{
+	struct nf_conn *ct = (void *)ul_conntrack;
+	struct net *net = nf_ct_net(ct);
+
+
+	if (nf_conntrack_event(IPCT_DESTROY, ct) < 0) {
+		/* bad luck, let's retry again */
+		ct->timeout.expires = jiffies +
+			(random32() % net->ct.sysctl_events_retry_timeout);
+		add_timer(&ct->timeout);
+		return;
+	}
+	/* we've got the event delivered, now it's dying */
+	set_bit(IPS_DYING_BIT, &ct->status);
+	
+#ifdef CONFIG_ATHRS17_HNAT
+	/* clear flag */
+	atomic_set(&ct->in_hnat, 0);
+#endif
+	spin_lock(&nf_conntrack_lock);
+	hlist_nulls_del(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
+	spin_unlock(&nf_conntrack_lock);
+	nf_ct_put(ct);
+}
+
+void nf_ct_insert_dying_list(struct nf_conn *ct)
+{
+	struct net *net = nf_ct_net(ct);
+
+	/* add this conntrack to the dying list */
+	spin_lock_bh(&nf_conntrack_lock);
+	hlist_nulls_add_head(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
+			     &net->ct.dying);
+	spin_unlock_bh(&nf_conntrack_lock);
+	/* set a new timer to retry event delivery */
+	setup_timer(&ct->timeout, death_by_event, (unsigned long)ct);
+	ct->timeout.expires = jiffies +
+		(random32() % net->ct.sysctl_events_retry_timeout);
+	add_timer(&ct->timeout);
+}
+EXPORT_SYMBOL_GPL(nf_ct_insert_dying_list);
+
+static void death_by_timeout(unsigned long ul_conntrack)
+{
+	struct nf_conn *ct = (void *)ul_conntrack;
+
+#ifdef CONFIG_ATHRS17_HNAT
+	/* clear flag */
+	atomic_set(&ct->in_hnat, 0);
+#endif
+
+#ifdef CONFIG_ATHRS_HW_NAT
+        void (*athr_process_hwnat)(struct sk_buff *, struct nf_conn *,
+                                   enum ip_conntrack_info, u_int8_t);
+
+        if (athr_nat_sw_ops) {
+                athr_process_hwnat = rcu_dereference(athr_nat_sw_ops->nf_process_nat);
+                if (athr_process_hwnat)
+                        athr_process_hwnat(NULL, ct, 0, 0);
+        }
+#endif
+
+	if (!test_bit(IPS_DYING_BIT, &ct->status) &&
+	    unlikely(nf_conntrack_event(IPCT_DESTROY, ct) < 0)) {
+		/* destroy event was not delivered */
+		nf_ct_delete_from_lists(ct);
+		nf_ct_insert_dying_list(ct);
+		return;
+	}
+	set_bit(IPS_DYING_BIT, &ct->status);
+	nf_ct_delete_from_lists(ct);
 	nf_ct_put(ct);
 }
 
@@ -356,7 +568,8 @@ begin:
 	h = __nf_conntrack_find(net, tuple);
 	if (h) {
 		ct = nf_ct_tuplehash_to_ctrack(h);
-		if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
+		if (unlikely(nf_ct_is_dying(ct) ||
+			     !atomic_inc_not_zero(&ct->ct_general.use)))
 			h = NULL;
 		else {
 			if (unlikely(!nf_ct_tuple_equal(tuple, &h->tuple))) {
@@ -436,17 +649,39 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	   not in the hash.  If there is, we lost race. */
 	hlist_nulls_for_each_entry(h, n, &net->ct.hash[hash], hnnode)
 		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
-				      &h->tuple))
+				      &h->tuple)) {
+                        printk("\nDropping packet:%s:%d %d %d %d::%d %d %d %d %d\n",__func__,__LINE__, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u.all, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.l3num, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum, \
+                                h->tuple.src.u.all, \
+                                h->tuple.src.l3num, \
+                                h->tuple.dst.u.all, \
+                                h->tuple.dst.protonum
+                                );
 			goto out;
+                }
 	hlist_nulls_for_each_entry(h, n, &net->ct.hash[repl_hash], hnnode)
 		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_REPLY].tuple,
-				      &h->tuple))
+				      &h->tuple)) {
+
+                        printk("\nDropping packet:%s:%d %d %d %d :: %d %d %d %d %d\n",__func__,__LINE__, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.l3num, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.protonum, \
+                                h->tuple.src.u.all, \
+                                h->tuple.src.l3num, \
+                                h->tuple.dst.u.all, \
+                                h->tuple.dst.protonum
+                                );
 			goto out;
+               }
 
 	/* Remove from unconfirmed list */
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
 
-	__nf_conntrack_hash_insert(ct, hash, repl_hash);
 	/* Timer relative to confirmation time, not original
 	   setting time, otherwise we'd get timer wrap in
 	   weird delay cases. */
@@ -454,16 +689,20 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	add_timer(&ct->timeout);
 	atomic_inc(&ct->ct_general.use);
 	set_bit(IPS_CONFIRMED_BIT, &ct->status);
+
+	/* Since the lookup is lockless, hash insertion must be done after
+     * starting the timer and setting the CONFIRMED bit. The RCU barriers
+     * guarantee that no other CPU can find the conntrack before the above
+     * stores are visible.
+     */
+    __nf_conntrack_hash_insert(ct, hash, repl_hash);
 	NF_CT_STAT_INC(net, insert);
 	spin_unlock_bh(&nf_conntrack_lock);
+
 	help = nfct_help(ct);
 	if (help && help->helper)
 		nf_conntrack_event_cache(IPCT_HELPER, ct);
-#ifdef CONFIG_NF_NAT_NEEDED
-	if (test_bit(IPS_SRC_NAT_DONE_BIT, &ct->status) ||
-	    test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))
-		nf_conntrack_event_cache(IPCT_NATINFO, ct);
-#endif
+
 	nf_conntrack_event_cache(master_ct(ct) ?
 				 IPCT_RELATED : IPCT_NEW, ct);
 	return NF_ACCEPT;
@@ -485,12 +724,17 @@ nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
 	struct nf_conntrack_tuple_hash *h;
 	struct hlist_nulls_node *n;
 	unsigned int hash = hash_conntrack(tuple);
+#ifdef CONFIG_ATHRS_HW_NAT
+        int (*athr_tuple_taken)(const struct nf_conntrack_tuple *,
+                                const struct nf_conn *);
+#endif
 
 	/* Disable BHs the entire time since we need to disable them at
 	 * least once for the stats anyway.
 	 */
 	rcu_read_lock_bh();
 	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash], hnnode) {
+
 		if (nf_ct_tuplehash_to_ctrack(h) != ignored_conntrack &&
 		    nf_ct_tuple_equal(tuple, &h->tuple)) {
 			NF_CT_STAT_INC(net, found);
@@ -501,63 +745,17 @@ nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
 	}
 	rcu_read_unlock_bh();
 
+#ifdef CONFIG_ATHRS_HW_NAT
+        if (athr_nat_sw_ops) {
+                athr_tuple_taken = rcu_dereference(athr_nat_sw_ops->nf_tuple_taken);
+                if (athr_tuple_taken)
+                        return athr_tuple_taken(tuple, ignored_conntrack);
+        }
+#endif
 	return 0;
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_tuple_taken);
 
-#if defined(CONFIG_MIPS_BRCM)
-static int regardless_drop(struct net *net, struct sk_buff *skb)
-{
-	struct nf_conn *ct = NULL;
-	struct list_head *tmp;
-	int dropped = 0;
-
-	/* Choose the first one (also the oldest one). LRU */
-	spin_lock_bh(&nf_conntrack_lock);
-	if (!list_empty(&lo_safe_list)) {
-		list_for_each(tmp, &lo_safe_list) {
-			ct = container_of(lo_safe_list.next, struct nf_conn, safe_list);
-			if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
-				ct = NULL;
-
-			if (ct)
-				break;
-		}
-	}
-
-	if (!ct && (blog_iq(skb) == IQOS_PRIO_HIGH) ) {
-		list_for_each(tmp, &hi_safe_list) {
-			ct = container_of(hi_safe_list.next, struct nf_conn, safe_list);
-			if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
-				ct = NULL;
-
-			if (ct)
-				break;
-		}
-	}
-	spin_unlock_bh(&nf_conntrack_lock);
-
-	if (!ct) {
-		return dropped;
-	}
-
-	if (del_timer(&ct->timeout)) {
-		death_by_timeout((unsigned long)ct);
-		dropped = 1;
-		NF_CT_STAT_INC_ATOMIC(net, early_drop);
-	} 
-	/*else{
-	* this happens when the ct at safelist head is removed from the timer list 
-	* but not yet freed due to ct->ct_general.use > 1. This ct will be freed when its
-	* ref count is dropped to zero. At this point we dont create new connections 
-	* until some old connection are freed.
-	* } 
-	*/     
-
-	nf_ct_put(ct);
-	return dropped;
-}
-#else
 #define NF_CT_EVICTION_RANGE	8
 
 /* There's a small race here where we may free a just-assured
@@ -581,7 +779,8 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 			cnt++;
 		}
 
-		if (ct && unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
+		if (ct && unlikely(nf_ct_is_dying(ct) ||
+				   !atomic_inc_not_zero(&ct->ct_general.use)))
 			ct = NULL;
 		if (ct || cnt >= NF_CT_EVICTION_RANGE)
 			break;
@@ -600,22 +799,17 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 	nf_ct_put(ct);
 	return dropped;
 }
-#endif
 
-#if defined(CONFIG_MIPS_BRCM)
-struct nf_conn *nf_conntrack_alloc(struct net *net,
-				   struct sk_buff *skb,
-				   const struct nf_conntrack_tuple *orig,
-				   const struct nf_conntrack_tuple *repl,
-				   gfp_t gfp)
-#else
 struct nf_conn *nf_conntrack_alloc(struct net *net,
 				   const struct nf_conntrack_tuple *orig,
 				   const struct nf_conntrack_tuple *repl,
 				   gfp_t gfp)
-#endif
 {
 	struct nf_conn *ct;
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	int ifNum = getNetInterfaceNum();
+	int ifIndex;
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
 
 	if (unlikely(!nf_conntrack_hash_rnd_initted)) {
 		get_random_bytes(&nf_conntrack_hash_rnd,
@@ -627,66 +821,86 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 	atomic_inc(&net->ct.count);
 
 	if (nf_conntrack_max &&
-		unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
-#if defined(CONFIG_MIPS_BRCM)	
-        /* Sorry, we have to kick LRU out regardlessly. */
-		if (!regardless_drop(net, skb)) {
-				atomic_dec(&net->ct.count);
+	    unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
+		unsigned int hash = hash_conntrack(orig);
+
+/* ---------hanjiayan added for local reserving connection,2012.6.26 start---------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+
+for(ifIndex = 0; ifIndex < ifNum; ++ifIndex)
+{
+	HJY_DBG(KERN_ERR "\033[0;40;32m Kernel: hjy, name %s IP %u.%u.%u.%u,"
+		"test IP:src %u.%u.%u.%u, dst %u.%u.%u.%u, nf_conntrack_count: %d.\033[0m\n",
+		ifLocalArray[ifIndex].ifName, NIPQUAD(ifLocalArray[ifIndex].ifAddr), 
+		NIPQUAD(orig->src.u3.ip), NIPQUAD(orig->dst.u3.ip), atomic_read(&net->ct.count));
+
+	/* For local interface reserve connection*/
+	if (((orig->dst.u3.ip == ifLocalArray[ifIndex].ifAddr) ||
+		(orig->src.u3.ip == ifLocalArray[ifIndex].ifAddr))&& 
+		(0xFFFFFFFF != ifLocalArray[ifIndex].ifAddr) && 
+	      	(unlikely(atomic_read(&net->ct.count) <= (nf_conntrack_max + LOCAL_RESERVE_CONNTRACT))))
+	{
+	
+		HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, Local conntrack match %s, "
+			"Don't drop!\033[0m\n", ifLocalArray[ifIndex].ifName);
+		
+		goto LOCAL_OUT_LABLE;
+	}
+	/*TODO: You can add new net interface here for reserving connection*/
+	
+}
+		
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/* ---------hanjiayan added for local reserving connection,2012.6.26 end---------*/
+
+		if (!early_drop(net, hash)) {
+			atomic_dec(&net->ct.count);
 			if (net_ratelimit())
-			printk(KERN_WARNING
-				"nf_conntrack: table full, dropping"
-				" packet.\n");
+				printk(KERN_WARNING
+				       "nf_conntrack: table full, dropping"
+				       " packet.\n");
 			return ERR_PTR(-ENOMEM);
 		}
-#else
-		{
-			unsigned int hash = hash_conntrack(orig);
-
-			if (!early_drop(net, hash))
-			{
-				atomic_dec(&net->ct.count);
-				if (net_ratelimit())
-					printk(KERN_WARNING
-						"nf_conntrack: table full, dropping"
-						" packet.\n");
-				return ERR_PTR(-ENOMEM);
-			}
-		}
-#endif
 	}
 
-	ct = kmem_cache_zalloc(nf_conntrack_cachep, gfp);
+/* ---------hanjiayan added for local reserving connection,2012.6.26 start---------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT	
+LOCAL_OUT_LABLE:
+#endif/*CONFIG_NF_CT_LOCAL_LIMIT*/
+/* ---------hanjiayan added for local reserving connection,2012.6.26 end---------*/
+
+	/*
+	 * Do not use kmem_cache_zalloc(), as this cache uses
+	 * SLAB_DESTROY_BY_RCU.
+	 */
+	ct = kmem_cache_alloc(nf_conntrack_cachep, gfp);
 	if (ct == NULL) {
 		pr_debug("nf_conntrack_alloc: Can't alloc conntrack.\n");
 		atomic_dec(&net->ct.count);
 		return ERR_PTR(-ENOMEM);
 	}
+	/*
+	 * Let ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.next
+	 * and ct->tuplehash[IP_CT_DIR_REPLY].hnnode.next unchanged.
+	 */
+	memset(&ct->tuplehash[IP_CT_DIR_MAX], 0,
+	       sizeof(*ct) - offsetof(struct nf_conn, tuplehash[IP_CT_DIR_MAX]));
 
-	atomic_set(&ct->ct_general.use, 1);
-#ifdef CONFIG_MIPS_BRCM
-	INIT_LIST_HEAD(&ct->derived_connections);
-#endif
-
-#if defined(CONFIG_MIPS_BRCM)
-#if defined(CONFIG_BLOG)
-	pr_debug("nf_conntrack_alloc: ct<%p> BLOGible\n", ct );
-	set_bit(IPS_BLOG_BIT, &ct->status);  /* Enable conntrack blogging */
-
-	/* new conntrack: reset blog keys */
-	ct->blog_key[IP_CT_DIR_ORIGINAL] = BLOG_KEY_NONE;
-	ct->blog_key[IP_CT_DIR_REPLY]    = BLOG_KEY_NONE;
-#endif
-	ct->iq_prio = blog_iq(skb);
-#endif
-
+	spin_lock_init(&ct->lock);
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple = *orig;
+	ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.pprev = NULL;
 	ct->tuplehash[IP_CT_DIR_REPLY].tuple = *repl;
+	ct->tuplehash[IP_CT_DIR_REPLY].hnnode.pprev = NULL;
 	/* Don't set timer yet: wait for confirmation */
 	setup_timer(&ct->timeout, death_by_timeout, (unsigned long)ct);
 #ifdef CONFIG_NET_NS
 	ct->ct_net = net;
 #endif
-
+	/*
+	 * changes to lookup keys must be done before setting refcnt to 1
+	 */
+	smp_wmb();
+	atomic_set(&ct->ct_general.use, 1);
 	return ct;
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
@@ -694,14 +908,6 @@ EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
 void nf_conntrack_free(struct nf_conn *ct)
 {
 	struct net *net = nf_ct_net(ct);
-
-#if defined(CONFIG_MIPS_BRCM)
-	/* bugfix for lost connections */
-	spin_lock_bh(&nf_conntrack_lock);
-	if (ct->safe_list.next)
-		list_del(&ct->safe_list);
-	spin_unlock_bh(&nf_conntrack_lock);
-#endif
 	nf_ct_ext_destroy(ct);
 	atomic_dec(&net->ct.count);
 	nf_ct_ext_free(ct);
@@ -713,32 +919,37 @@ EXPORT_SYMBOL_GPL(nf_conntrack_free);
    failed due to stress.  Otherwise it really is unclassifiable. */
 static struct nf_conntrack_tuple_hash *
 init_conntrack(struct net *net,
-	       const struct nf_conntrack_tuple *tuple,
+	       struct nf_conntrack_tuple *tuple,
 	       struct nf_conntrack_l3proto *l3proto,
 	       struct nf_conntrack_l4proto *l4proto,
 	       struct sk_buff *skb,
-	       unsigned int dataoff)
+	       unsigned int dataoff
+	       )
 {
 	struct nf_conn *ct;
 	struct nf_conn_help *help;
 	struct nf_conntrack_tuple repl_tuple;
 	struct nf_conntrack_expect *exp;
+#ifdef CONFIG_ATHRS_HW_NAT
+        void (*athr_get_wan_addr)(uint32_t *);
+#endif
 
 	if (!nf_ct_invert_tuple(&repl_tuple, tuple, l3proto, l4proto)) {
 		pr_debug("Can't invert tuple.\n");
 		return NULL;
 	}
-
-#if defined(CONFIG_MIPS_BRCM)
-	ct = nf_conntrack_alloc(net, skb, tuple, &repl_tuple, GFP_ATOMIC);
-#else
-	ct = nf_conntrack_alloc(net, tuple, &repl_tuple, GFP_ATOMIC);
+#ifdef CONFIG_ATHRS_HW_NAT
+        if ((skb->ath_hw_nat_fw_flags == 3) && athr_nat_sw_ops) {
+                athr_get_wan_addr = rcu_dereference(athr_nat_sw_ops->get_wan_ipaddr);
+                if (athr_get_wan_addr)
+                        athr_get_wan_addr(&tuple->dst.u3.ip);
+        }
 #endif
+	ct = nf_conntrack_alloc(net, tuple, &repl_tuple, GFP_ATOMIC);
 	if (IS_ERR(ct)) {
 		pr_debug("Can't allocate conntrack.\n");
 		return (struct nf_conntrack_tuple_hash *)ct;
 	}
-
 	if (!l4proto->new(ct, skb, dataoff)) {
 		nf_conntrack_free(ct);
 		pr_debug("init conntrack: can't track with proto module\n");
@@ -746,15 +957,9 @@ init_conntrack(struct net *net,
 	}
 
 	nf_ct_acct_ext_add(ct, GFP_ATOMIC);
+	nf_ct_ecache_ext_add(ct, GFP_ATOMIC);
 
 	spin_lock_bh(&nf_conntrack_lock);
-#if defined(CONFIG_MIPS_BRCM)
-	/* bugfix for lost connections */
-	if (ct->iq_prio == IQOS_PRIO_HIGH)
-		list_add_tail(&ct->safe_list, &hi_safe_list);
-	else
-		list_add_tail(&ct->safe_list, &lo_safe_list);
-#endif
 	exp = nf_ct_find_expectation(net, tuple);
 	if (exp) {
 		pr_debug("conntrack: expectation arrives ct=%p exp=%p\n",
@@ -762,13 +967,6 @@ init_conntrack(struct net *net,
 		/* Welcome, Mr. Bond.  We've been expecting you... */
 		__set_bit(IPS_EXPECTED_BIT, &ct->status);
 		ct->master = exp->master;
-#if defined(CONFIG_MIPS_BRCM)
-		list_add(&ct->derived_list,
-			 &exp->master->derived_connections);
-		if (exp->flags & NF_CT_EXPECT_DERIVED_TIMEOUT) {
-			ct->derived_timeout = exp->derived_timeout;
-		}
-#endif
 		if (exp->helper) {
 			help = nf_ct_helper_ext_add(ct, GFP_ATOMIC);
 			if (help)
@@ -791,6 +989,33 @@ init_conntrack(struct net *net,
 	/* Overload tuple linked list to put us in unconfirmed list. */
 	hlist_nulls_add_head_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
 		       &net->ct.unconfirmed);
+
+#ifdef CONFIG_ATHRS_HW_NAT
+	if(skb->ath_hw_nat_fw_flags == 3)
+		set_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status);
+#endif
+
+#ifdef CONFIG_ATHRS17_HNAT
+#ifndef CONFIG_ATHRS17_WIFI_HNAT
+	if(skb->athrs17_hnat_flags == 1)
+	{
+		/*
+		 * 0-15 bits, means it belong to hnat
+		 * 16-23 bits, means it belong to wireless
+		 * 24-31 bits, means the pkt is udp and the checksum is zero
+		 * if it from wireless, set the mark(16-23 bits)
+		 * it will init once, so no need to read the flag at first
+		 */
+		atomic_set(&ct->in_hnat, 0x10000);
+	}
+	else
+	{
+		atomic_set(&ct->in_hnat, 0x0);
+	}
+#else
+	atomic_set(&ct->in_hnat, 0x0);
+#endif
+#endif
 
 	spin_unlock_bh(&nf_conntrack_lock);
 
@@ -816,8 +1041,12 @@ resolve_normal_ct(struct net *net,
 		  enum ip_conntrack_info *ctinfo)
 {
 	struct nf_conntrack_tuple tuple;
-	struct nf_conntrack_tuple_hash *h;
-	struct nf_conn *ct;
+	struct nf_conntrack_tuple_hash *h = NULL;
+	struct nf_conn *ct = NULL;
+#ifdef CONFIG_ATHRS_HW_NAT
+        struct nf_conn *(*athr_find_get)(struct net *, struct nf_conntrack_tuple *,
+                                         __u32, struct nf_conntrack_tuple_hash **);
+#endif
 
 	if (!nf_ct_get_tuple(skb, skb_network_offset(skb),
 			     dataoff, l3num, protonum, &tuple, l3proto,
@@ -825,6 +1054,21 @@ resolve_normal_ct(struct net *net,
 		pr_debug("resolve_normal_ct: Can't get tuple\n");
 		return NULL;
 	}
+
+#ifdef CONFIG_ATHRS_HW_NAT
+        /*
+         * for ingress, change the dest ip addr to wan router ip addr
+         * so as to make conntrack to find the match. Should be called only 
+         * for DNAT */
+        if (athr_nat_sw_ops) {
+                athr_find_get = rcu_dereference(athr_nat_sw_ops->nf_find_get);
+                if (athr_find_get) {
+                        ct = athr_find_get(net, &tuple, skb->ath_hw_nat_fw_flags, &h);
+                        if (ct)
+                                goto out;
+                }
+        }
+#endif
 
 	/* look for tuple match */
 	h = nf_conntrack_find_get(net, &tuple);
@@ -836,7 +1080,9 @@ resolve_normal_ct(struct net *net,
 			return (void *)h;
 	}
 	ct = nf_ct_tuplehash_to_ctrack(h);
-
+#ifdef CONFIG_ATHRS_HW_NAT
+out:
+#endif
 	/* It exists; we have (non-exclusive) reference. */
 	if (NF_CT_DIRECTION(h) == IP_CT_DIR_REPLY) {
 		*ctinfo = IP_CT_ESTABLISHED + IP_CT_IS_REPLY;
@@ -859,36 +1105,26 @@ resolve_normal_ct(struct net *net,
 	}
 	skb->nfct = &ct->ct_general;
 	skb->nfctinfo = *ctinfo;
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	{
-		struct nf_conn_help * help = nfct_help(ct);
-
-		if ( (help != (struct nf_conn_help *)NULL) &&
-			 (help->helper != (struct nf_conntrack_helper *)NULL) )
-		{
-			pr_debug("nf_conntrack_in: skb<%p> ct<%p> helper<%s> found\n",
-						skb, ct, help->helper->name);
-			clear_bit(IPS_BLOG_BIT, &ct->status);
-		}
-		if (test_bit(IPS_BLOG_BIT, &ct->status))    /* OK to blog ? */
-		{
-			uint32_t ct_type=(l3num==PF_INET)?BLOG_PARAM2_IPV4:BLOG_PARAM2_IPV6;
-			pr_debug("nf_conntrack_in: skb<%p> blog<%p> ct<%p>\n",
-						skb, blog_ptr(skb), ct );
-			blog_link(FLOWTRACK, blog_ptr(skb),
-					  (void*)ct, CTINFO2DIR(skb->nfctinfo), ct_type);
-		}
-		else
-		{
-			pr_debug("nf_conntrack_in: skb<%p> ct<%p> NOT BLOGible<%p>\n",
-						skb, ct, blog_ptr(skb));
-			blog_skip(skb);                         /* No blogging */
-		}
-	}
-#endif
-
 	return ct;
 }
+
+#ifdef CONFIG_ATH_HWCS
+/* Setup checksum engine to start computation */
+inline __wsum
+ath_hwcs_skb_checksum(struct sk_buff *skb, int offset, int len)
+{
+	extern __sum16 ath_hwcs_start(void *buf, int len);
+
+	int start = skb_headlen(skb);
+	int copy = start - offset;
+
+	if (copy > 0) {
+        	ath_hwcs_start(skb->data + offset, copy);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_ATH_HWCS */
 
 unsigned int
 nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
@@ -902,6 +1138,10 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	u_int8_t protonum;
 	int set_reply = 0;
 	int ret;
+#ifdef CONFIG_ATHRS_HW_NAT
+        void (*athr_process_hwnat)(struct sk_buff *, struct nf_conn *,
+                                   enum ip_conntrack_info, u_int8_t);
+#endif
 
 	/* Previously seen (loopback or untracked)?  Ignore. */
 	if (skb->nfct) {
@@ -925,7 +1165,18 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	/* It may be an special packet, error, unclean...
 	 * inverse of the return code tells to the netfilter
 	 * core what to do with the packet. */
-	if (l4proto->error != NULL) {
+
+#ifdef CONFIG_ATH_HWCS
+        if (hooknum == NF_INET_PRE_ROUTING && l4proto->error != NULL) {
+		ath_hwcs_skb_checksum(skb, dataoff - 0x14, skb->len);
+	}
+#else
+#ifdef CONFIG_ATHRS_HW_NAT
+        if ((protonum == IPPROTO_ICMP) && (l4proto->error != NULL))
+#else
+        if (l4proto->error != NULL)
+#endif
+	{
 		ret = l4proto->error(net, skb, dataoff, &ctinfo, pf, hooknum);
 		if (ret <= 0) {
 			NF_CT_STAT_INC_ATOMIC(net, error);
@@ -933,13 +1184,26 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 			return -ret;
 		}
 	}
+#endif /* CONFIG_ATH_HWCS */
 
 	ct = resolve_normal_ct(net, skb, dataoff, pf, protonum,
 			       l3proto, l4proto, &set_reply, &ctinfo);
 	if (!ct) {
 		/* Not valid part of a connection */
 		NF_CT_STAT_INC_ATOMIC(net, invalid);
+		
+		/* Add by HYY: accept IPv6 packets, 03May12 */
+		if (PF_INET6 == pf)	
+		{
 		return NF_ACCEPT;
+	}
+		/* End Add */
+
+		/* Modify by yangxv from WR841N, 2008.09.11
+		 * We are a NAT Router 
+		 */		
+		return NF_DROP;
+		//return NF_ACCEPT;
 	}
 
 	if (IS_ERR(ct)) {
@@ -966,21 +1230,29 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_STATUS, ct);
 
-#ifdef CONFIG_MIPS_BRCM
-	/* Maintain LRU list. The least recently used ctt is on the head */
-	if (ctinfo == IP_CT_ESTABLISHED ||
-	    ctinfo == IP_CT_ESTABLISHED + IP_CT_IS_REPLY) {
-		spin_lock_bh(&nf_conntrack_lock);
-		/* Update ct as latest used */
-		if (ct->iq_prio == IQOS_PRIO_HIGH)
-			list_move_tail(&ct->safe_list, &hi_safe_list);
-		else
-			list_move_tail(&ct->safe_list, &lo_safe_list);
-
-		spin_unlock_bh(&nf_conntrack_lock);
+#ifdef CONFIG_ATH_HWCS
+#ifdef CONFIG_ATHRS_HW_NAT
+        if ((protonum == IPPROTO_ICMP) && (l4proto->error != NULL))
+#else
+        if (l4proto->error != NULL)
+#endif
+	{
+		ret = l4proto->error(net, skb, dataoff, &ctinfo, pf, hooknum);
+		if (ret <= 0) {
+			NF_CT_STAT_INC_ATOMIC(net, error);
+			NF_CT_STAT_INC_ATOMIC(net, invalid);
+			return -ret;
+		}
 	}
 #endif
 
+#ifdef CONFIG_ATHRS_HW_NAT
+        if (athr_nat_sw_ops) {
+                athr_process_hwnat = rcu_dereference(athr_nat_sw_ops->nf_process_nat);
+                if (athr_process_hwnat)
+                        athr_process_hwnat(skb, ct, ctinfo, protonum);
+        }
+#endif
 	return ret;
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_in);
@@ -1030,12 +1302,8 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 			  unsigned long extra_jiffies,
 			  int do_acct)
 {
-	int event = 0;
-
 	NF_CT_ASSERT(ct->timeout.data == (unsigned long)ct);
 	NF_CT_ASSERT(skb);
-
-	spin_lock_bh(&nf_conntrack_lock);
 
 	/* Only update if this is not a fixed timeout */
 	if (test_bit(IPS_FIXED_TIMEOUT_BIT, &ct->status))
@@ -1044,53 +1312,29 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 	/* If not in hash table, timer will not be active yet */
 	if (!nf_ct_is_confirmed(ct)) {
 		ct->timeout.expires = extra_jiffies;
-		event = IPCT_REFRESH;
 	} else {
 		unsigned long newtime = jiffies + extra_jiffies;
 
 		/* Only update the timeout if the new timeout is at least
 		   HZ jiffies from the old timeout. Need del_timer for race
 		   avoidance (may already be dying). */
-		if (newtime - ct->timeout.expires >= HZ
-		    && del_timer(&ct->timeout)) {
-			ct->timeout.expires = newtime;
-			add_timer(&ct->timeout);
-			event = IPCT_REFRESH;
-		}
+		if (newtime - ct->timeout.expires >= HZ)
+			mod_timer_pending(&ct->timeout, newtime);
 	}
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	/* Check if the flow is blogged i.e. currently being accelerated */
-	if (ct->blog_key[BLOG_PARAM1_DIR_ORIG] != BLOG_KEY_NONE || 
-		ct->blog_key[BLOG_PARAM1_DIR_REPLY] != BLOG_KEY_NONE) {
-	    /* Maintain LRU list. The least recently used ct is on the head */
-	    /*
-		 * safe_list through blog refresh is updated at an interval refresh is called 
-		 * If that interval is large - it is possible that a connection getting high traffic 
-		 * may be seen as LRU by conntrack. 
-		 */
-		if (ct->iq_prio == IQOS_PRIO_HIGH)
-			list_move_tail(&ct->safe_list, &hi_safe_list);
-		else
-			list_move_tail(&ct->safe_list, &lo_safe_list);
-	}
-#endif
+
 acct:
 	if (do_acct) {
 		struct nf_conn_counter *acct;
 
 		acct = nf_conn_acct_find(ct);
 		if (acct) {
+			spin_lock_bh(&ct->lock);
 			acct[CTINFO2DIR(ctinfo)].packets++;
 			acct[CTINFO2DIR(ctinfo)].bytes +=
 				skb->len - skb_network_offset(skb);
+			spin_unlock_bh(&ct->lock);
 		}
 	}
-
-	spin_unlock_bh(&nf_conntrack_lock);
-
-	/* must be unlocked when calling event cache */
-	if (event)
-		nf_conntrack_event_cache(event, ct);
 }
 EXPORT_SYMBOL_GPL(__nf_ct_refresh_acct);
 
@@ -1102,14 +1346,14 @@ bool __nf_ct_kill_acct(struct nf_conn *ct,
 	if (do_acct) {
 		struct nf_conn_counter *acct;
 
-		spin_lock_bh(&nf_conntrack_lock);
 		acct = nf_conn_acct_find(ct);
 		if (acct) {
+			spin_lock_bh(&ct->lock);
 			acct[CTINFO2DIR(ctinfo)].packets++;
 			acct[CTINFO2DIR(ctinfo)].bytes +=
 				skb->len - skb_network_offset(skb);
+			spin_unlock_bh(&ct->lock);
 		}
-		spin_unlock_bh(&nf_conntrack_lock);
 	}
 
 	if (del_timer(&ct->timeout)) {
@@ -1227,6 +1471,23 @@ void nf_ct_iterate_cleanup(struct net *net,
 		/* Time to push up daises... */
 		if (del_timer(&ct->timeout))
 			death_by_timeout((unsigned long)ct);
+		else
+		{
+#ifdef CONFIG_ATHRS17_HNAT
+			/*
+			 * when enable hnat, it will add nat conntrack to hnat engine
+			 * and del the timer of connntrack. It will make del_timer return 0
+			 * so it will enter dead cycle
+			 * 0-15 bits, means it belong to hnat
+			 * 16-23 bits, means it belong to wireless
+			 * 24-31 bits, means the pkt is udp and the checksum is zero
+			 */
+			if (atomic_read(&ct->in_hnat) & 0xffff)
+			{
+				death_by_timeout((unsigned long)ct);
+			}
+#endif
+		}
 		/* ... else the timer will get him soon. */
 
 		nf_ct_put(ct);
@@ -1239,15 +1500,22 @@ struct __nf_ct_flush_report {
 	int report;
 };
 
-static int kill_all(struct nf_conn *i, void *data)
+static int kill_report(struct nf_conn *i, void *data)
 {
 	struct __nf_ct_flush_report *fr = (struct __nf_ct_flush_report *)data;
 
-	/* get_next_corpse sets the dying bit for us */
-	nf_conntrack_event_report(IPCT_DESTROY,
-				  i,
-				  fr->pid,
-				  fr->report);
+	/* If we fail to deliver the event, death_by_timeout() will retry */
+	if (nf_conntrack_event_report(IPCT_DESTROY, i,
+				      fr->pid, fr->report) < 0)
+		return 1;
+
+	/* Avoid the delivery of the destroy event in death_by_timeout(). */
+	set_bit(IPS_DYING_BIT, &i->status);
+	return 1;
+}
+
+static int kill_all(struct nf_conn *i, void *data)
+{
 	return 1;
 }
 
@@ -1261,15 +1529,30 @@ void nf_ct_free_hashtable(void *hash, int vmalloced, unsigned int size)
 }
 EXPORT_SYMBOL_GPL(nf_ct_free_hashtable);
 
-void nf_conntrack_flush(struct net *net, u32 pid, int report)
+void nf_conntrack_flush_report(struct net *net, u32 pid, int report)
 {
 	struct __nf_ct_flush_report fr = {
 		.pid 	= pid,
 		.report = report,
 	};
-	nf_ct_iterate_cleanup(net, kill_all, &fr);
+	nf_ct_iterate_cleanup(net, kill_report, &fr);
 }
-EXPORT_SYMBOL_GPL(nf_conntrack_flush);
+EXPORT_SYMBOL_GPL(nf_conntrack_flush_report);
+
+static void nf_ct_release_dying_list(void)
+{
+	struct nf_conntrack_tuple_hash *h;
+	struct nf_conn *ct;
+	struct hlist_nulls_node *n;
+
+	spin_lock_bh(&nf_conntrack_lock);
+	hlist_nulls_for_each_entry(h, n, &init_net.ct.dying, hnnode) {
+		ct = nf_ct_tuplehash_to_ctrack(h);
+		/* never fails to remove them, no listeners at this point */
+		nf_ct_kill(ct);
+	}
+	spin_unlock_bh(&nf_conntrack_lock);
+}
 
 static void nf_conntrack_cleanup_init_net(void)
 {
@@ -1280,26 +1563,11 @@ static void nf_conntrack_cleanup_init_net(void)
 
 static void nf_conntrack_cleanup_net(struct net *net)
 {
-#if defined(CONFIG_MIPS_BRCM)
-	int try_counter = 0;
-	unsigned long start = jiffies;
-	unsigned long end = start + HZ;
-#endif
-	nf_ct_event_cache_flush(net);
-	nf_conntrack_ecache_fini(net);
  i_see_dead_people:
-	nf_conntrack_flush(net, 0, 0);
+	nf_ct_iterate_cleanup(net, kill_all, NULL);
+	nf_ct_release_dying_list();
 	if (atomic_read(&net->ct.count) != 0) {
-#ifdef CONFIG_MIPS_BRCM
-		if (jiffies >= end) {
-			printk("waiting for %d conntrack to be cleaned, "
-			       "tried %d times\n",
-			       atomic_read(&net->ct.count), try_counter);
-			end += HZ;
-		}
-		try_counter++;
-#endif
-	schedule();
+		schedule();
 		goto i_see_dead_people;
 	}
 	/* wait until all references to nf_conntrack_untracked are dropped */
@@ -1308,16 +1576,10 @@ static void nf_conntrack_cleanup_net(struct net *net)
 
 	nf_ct_free_hashtable(net->ct.hash, net->ct.hash_vmalloc,
 			     nf_conntrack_htable_size);
+	nf_conntrack_ecache_fini(net);
 	nf_conntrack_acct_fini(net);
 	nf_conntrack_expect_fini(net);
 	free_percpu(net->ct.stat);
-#if defined(CONFIG_MIPS_BRCM)
-	end = jiffies;
-	if (end - start > HZ) {
-		printk("nf_conntrack took %lu milliseconds to clean up\n",
-		       (end - start) * 1000 / HZ);
-	}
-#endif
 }
 
 /* Mishearing the voices in his head, our hero wonders how he's
@@ -1338,6 +1600,13 @@ void nf_conntrack_cleanup(struct net *net)
 		rcu_assign_pointer(nf_ct_destroy, NULL);
 		nf_conntrack_cleanup_init_net();
 	}
+
+/*hanjiayan added 2012-6-26 for DUT reserve connection*/
+/*----------------hanjiayan edit  start---------------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	releaseLocalContractAddr();
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
 }
 
 void *nf_ct_alloc_hashtable(unsigned int *sizep, int *vmalloced, int nulls)
@@ -1448,6 +1717,10 @@ static int nf_conntrack_init_init_net(void)
 	}
 	nf_conntrack_max = max_factor * nf_conntrack_htable_size;
 
+	/* added by yangxv from WR841N, 2008.06.10 */
+	/* for W89300V1, make it more to 10K */
+	nf_conntrack_max = 1024 * 10;
+
 	printk("nf_conntrack version %s (%u buckets, %d max)\n",
 	       NF_CONNTRACK_VERSION, nf_conntrack_htable_size,
 	       nf_conntrack_max);
@@ -1479,20 +1752,24 @@ err_cache:
 	return ret;
 }
 
+/*
+ * We need to use special "null" values, not used in hash table
+ */
+#define UNCONFIRMED_NULLS_VAL	((1<<30)+0)
+#define DYING_NULLS_VAL		((1<<30)+1)
+
 static int nf_conntrack_init_net(struct net *net)
 {
 	int ret;
 
 	atomic_set(&net->ct.count, 0);
-	INIT_HLIST_NULLS_HEAD(&net->ct.unconfirmed, 0);
+	INIT_HLIST_NULLS_HEAD(&net->ct.unconfirmed, UNCONFIRMED_NULLS_VAL);
+	INIT_HLIST_NULLS_HEAD(&net->ct.dying, DYING_NULLS_VAL);
 	net->ct.stat = alloc_percpu(struct ip_conntrack_stat);
 	if (!net->ct.stat) {
 		ret = -ENOMEM;
 		goto err_stat;
 	}
-	ret = nf_conntrack_ecache_init(net);
-	if (ret < 0)
-		goto err_ecache;
 	net->ct.hash = nf_ct_alloc_hashtable(&nf_conntrack_htable_size,
 					     &net->ct.hash_vmalloc, 1);
 	if (!net->ct.hash) {
@@ -1506,6 +1783,9 @@ static int nf_conntrack_init_net(struct net *net)
 	ret = nf_conntrack_acct_init(net);
 	if (ret < 0)
 		goto err_acct;
+	ret = nf_conntrack_ecache_init(net);
+	if (ret < 0)
+		goto err_ecache;
 
 	/* Set up fake conntrack:
 	    - to never be deleted, not in any hashes */
@@ -1516,20 +1796,16 @@ static int nf_conntrack_init_net(struct net *net)
 	/*  - and look it like as a confirmed connection */
 	set_bit(IPS_CONFIRMED_BIT, &nf_conntrack_untracked.status);
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	blog_refresh_fn = (blog_refresh_t)__nf_ct_refresh_acct;
-#endif
-
 	return 0;
 
+err_ecache:
+	nf_conntrack_acct_fini(net);
 err_acct:
 	nf_conntrack_expect_fini(net);
 err_expect:
 	nf_ct_free_hashtable(net->ct.hash, net->ct.hash_vmalloc,
 			     nf_conntrack_htable_size);
 err_hash:
-	nf_conntrack_ecache_fini(net);
-err_ecache:
 	free_percpu(net->ct.stat);
 err_stat:
 	return ret;
@@ -1553,6 +1829,14 @@ int nf_conntrack_init(struct net *net)
 		rcu_assign_pointer(ip_ct_attach, nf_conntrack_attach);
 		rcu_assign_pointer(nf_ct_destroy, destroy_conntrack);
 	}
+
+/*hanjiayan added 2012-6-26 for DUT reserve connection*/
+/*----------------hanjiayan edit  start---------------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	initLocalContractAddr();
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
+	
 	return 0;
 
 out_net:

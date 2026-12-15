@@ -311,7 +311,7 @@ static struct sk_buff *igmpv3_newpack(struct net_device *dev, int size)
 		return NULL;
 	}
 
-	skb->dst = &rt->u.dst;
+	skb_dst_set(skb, &rt->u.dst);
 	skb->dev = dev;
 
 	skb_reserve(skb, LL_RESERVED_SPACE(dev));
@@ -594,41 +594,24 @@ static void igmpv3_send_cr(struct in_device *in_dev)
 	/* change recs */
 	for (pmc=in_dev->mc_list; pmc; pmc=pmc->next) {
 		spin_lock_bh(&pmc->lock);
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
-		if ( pmc->osfmode == pmc->sfmode ) {
-#endif
-			if (pmc->sfcount[MCAST_EXCLUDE]) {
-				type = IGMPV3_BLOCK_OLD_SOURCES;
-				dtype = IGMPV3_ALLOW_NEW_SOURCES;
-			} else {
-				type = IGMPV3_ALLOW_NEW_SOURCES;
-				dtype = IGMPV3_BLOCK_OLD_SOURCES;
-			}
-			skb = add_grec(skb, pmc, type, 0, 0);
-			skb = add_grec(skb, pmc, dtype, 0, 1);	/* deleted sources */
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
+		if (pmc->sfcount[MCAST_EXCLUDE]) {
+			type = IGMPV3_BLOCK_OLD_SOURCES;
+			dtype = IGMPV3_ALLOW_NEW_SOURCES;
+		} else {
+			type = IGMPV3_ALLOW_NEW_SOURCES;
+			dtype = IGMPV3_BLOCK_OLD_SOURCES;
 		}
-#endif
+		skb = add_grec(skb, pmc, type, 0, 0);
+		skb = add_grec(skb, pmc, dtype, 0, 1);	/* deleted sources */
 
 		/* filter mode changes */
 		if (pmc->crcount) {
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
-			if ( pmc->osfmode != pmc->sfmode ) {
-#endif
-				if (pmc->sfmode == MCAST_EXCLUDE)
-					type = IGMPV3_CHANGE_TO_EXCLUDE;
-				else
-					type = IGMPV3_CHANGE_TO_INCLUDE;
-				skb = add_grec(skb, pmc, type, 0, 0);
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
-			}
-#endif
+			if (pmc->sfmode == MCAST_EXCLUDE)
+				type = IGMPV3_CHANGE_TO_EXCLUDE;
+			else
+				type = IGMPV3_CHANGE_TO_INCLUDE;
+			skb = add_grec(skb, pmc, type, 0, 0);
 			pmc->crcount--;
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
-			if ( pmc->crcount == 0 ) {
-				pmc->osfmode = pmc->sfmode;
-			}
-#endif
 		}
 		spin_unlock_bh(&pmc->lock);
 	}
@@ -676,7 +659,7 @@ static int igmp_send_report(struct in_device *in_dev, struct ip_mc_list *pmc,
 		return -1;
 	}
 
-	skb->dst = &rt->u.dst;
+	skb_dst_set(skb, &rt->u.dst);
 
 	skb_reserve(skb, LL_RESERVED_SPACE(dev));
 
@@ -965,7 +948,7 @@ int igmp_rcv(struct sk_buff *skb)
 	case IGMPV2_HOST_MEMBERSHIP_REPORT:
 	case IGMPV3_HOST_MEMBERSHIP_REPORT:
 		/* Is it our report looped back? */
-		if (skb->rtable->fl.iif == 0)
+		if (skb_rtable(skb)->fl.iif == 0)
 			break;
 		/* don't rely on MC router hearing unicast reports */
 		if (skb->pkt_type == PACKET_MULTICAST ||
@@ -1133,10 +1116,6 @@ static void igmpv3_clear_delrec(struct in_device *in_dev)
 }
 #endif
 
-#if defined(CONFIG_MIPS_BRCM)
-#define IGMP_RIP_ROUTER htonl(0xE0000009L)
-#endif
-
 static void igmp_group_dropped(struct ip_mc_list *im)
 {
 	struct in_device *in_dev = im->interface;
@@ -1152,11 +1131,6 @@ static void igmp_group_dropped(struct ip_mc_list *im)
 #ifdef CONFIG_IP_MULTICAST
 	if (im->multiaddr == IGMP_ALL_HOSTS)
 		return;
-
-#if defined(CONFIG_MIPS_BRCM)
-	if (im->multiaddr == IGMP_RIP_ROUTER)
-		return;
-#endif
 
 	reporter = im->reporter;
 	igmp_stop_timer(im);
@@ -1191,11 +1165,6 @@ static void igmp_group_added(struct ip_mc_list *im)
 #ifdef CONFIG_IP_MULTICAST
 	if (im->multiaddr == IGMP_ALL_HOSTS)
 		return;
-
-#if defined(CONFIG_MIPS_BRCM)
-	if (im->multiaddr == IGMP_RIP_ROUTER)
-		return;
-#endif
 
 	if (in_dev->dead)
 		return;
@@ -1247,9 +1216,6 @@ void ip_mc_inc_group(struct in_device *in_dev, __be32 addr)
 	im->multiaddr = addr;
 	/* initial mode is (EX, empty) */
 	im->sfmode = MCAST_EXCLUDE;
-#if defined(CONFIG_MIPS_BRCM) && defined(CC_BRCM_KF_MULTI_IGMP_GR_SUPPRESSION)
-	im->osfmode = MCAST_INCLUDE;
-#endif
 	im->sfcount[MCAST_INCLUDE] = 0;
 	im->sfcount[MCAST_EXCLUDE] = 1;
 	im->sources = NULL;
@@ -2230,7 +2196,7 @@ int ip_mc_sf_allow(struct sock *sk, __be32 loc_addr, __be32 rmt_addr, int dif)
 			break;
 	}
 	if (!pmc)
-		return 1;
+		return inet->mc_all;
 	psl = pmc->sflist;
 	if (!psl)
 		return pmc->sfmode == MCAST_EXCLUDE;

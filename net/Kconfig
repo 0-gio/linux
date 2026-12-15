@@ -52,37 +52,21 @@ config INET
 
 	  Short answer: say Y.
 
-# CONFIG_MIPS_BRCM Begin Broadcom added code
-config BLOG
-	bool "Enable Network Buffer Logging"
-	---help---
-	  Debug logging of protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug kernel networking stack.
-
-config BLOG_IPV6
-    bool "Enable Network Buffer Logging of IPv6 packets"
-    ---help---
-      Debug logging of IPv6 protocol header information of a network packet
-      buffer as it traverses the Linux networking stack.
-
-      Say N unless you wish to debug IPv6 kernel networking stack.
-
-config BLOG_MCAST
-    bool "Enable Network Buffer Logging support for Multicast packets"
-    ---help---
-      Debug logging of Multicast packet replication in Linux networking stack.
-
-      Say N unless you wish to debug Multicast in networking stack.
-# CONFIG_MIPS_BRCM End Broadcom added code.
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
+
+config MAPPING
+       bool "IVI(test only)"
+       ---help---
+          This option enables the IVI function of the kernel.
+          It may introduce unstable factors to your system.
+          Please use mroute and mroute6 programs for configuration.
+          Recommended to read detailed information, available from
+          <http://www.ipivi.org>
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -204,6 +188,7 @@ source "net/lapb/Kconfig"
 source "net/econet/Kconfig"
 source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
+source "net/ieee802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 

@@ -42,10 +42,6 @@
 #include <net/protocol.h>
 #include <linux/icmpv6.h>
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
@@ -149,10 +145,6 @@ static int esp6_output(struct xfrm_state *x, struct sk_buff *skb)
 	u8 *tail;
 	struct esp_data *esp = x->data;
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
-
 	/* skb is pure payload to encrypt */
 	err = -ENOMEM;
 
@@ -211,20 +203,6 @@ static int esp6_output(struct xfrm_state *x, struct sk_buff *skb)
 			      XFRM_SKB_CB(skb)->seq.output);
 
 	ESP_SKB_CB(skb)->tmp = tmp;
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BCM_SPU)
-	if((skb_headroom(skb) < 32) ||
-	   (skb_tailroom(skb) < 16))
-	{
-		req->areq.alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->areq.alloc_buff_spu = 0;
-	}
-	req->areq.headerLen = esph->enc_data + crypto_aead_ivsize(aead) - skb->data;
-#endif
-   
 	err = crypto_aead_givencrypt(req);
 	if (err == -EINPROGRESS)
 		goto error;
@@ -304,10 +282,6 @@ static int esp6_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct scatterlist *sg;
 	struct scatterlist *asg;
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
-
 	if (!pskb_may_pull(skb, sizeof(*esph) + crypto_aead_ivsize(aead))) {
 		ret = -EINVAL;
 		goto out;
@@ -349,19 +323,6 @@ static int esp6_input(struct xfrm_state *x, struct sk_buff *skb)
 	aead_request_set_crypt(req, sg, sg, elen, iv);
 	aead_request_set_assoc(req, asg, sizeof(*esph));
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BCM_SPU)
-	if((skb_headroom(skb) < 32) ||
-	   (skb_tailroom(skb) < 16))
-	{
-		req->alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->alloc_buff_spu = 0;
-	}
-	req->headerLen = sizeof(*esph) + crypto_aead_ivsize(aead);
-#endif
-
 	ret = crypto_aead_decrypt(req);
 	if (ret == -EINPROGRESS)
 		goto out;
@@ -393,7 +354,7 @@ static u32 esp6_get_mtu(struct xfrm_state *x, int mtu)
 }
 
 static void esp6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
-		     int type, int code, int offset, __be32 info)
+		     u8 type, u8 code, int offset, __be32 info)
 {
 	struct net *net = dev_net(skb->dev);
 	struct ipv6hdr *iph = (struct ipv6hdr*)skb->data;
@@ -512,7 +473,7 @@ static int esp_init_authenc(struct xfrm_state *x)
 		}
 
 		err = crypto_aead_setauthsize(
-			aead, x->aalg->alg_trunc_len / 8);
+			aead, aalg_desc->uinfo.auth.icv_truncbits / 8);
 		if (err)
 			goto free_key;
 	}

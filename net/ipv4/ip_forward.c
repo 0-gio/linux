@@ -42,7 +42,7 @@ static int ip_forward_finish(struct sk_buff *skb)
 {
 	struct ip_options * opt	= &(IPCB(skb)->opt);
 
-	IP_INC_STATS_BH(dev_net(skb->dst->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
+	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
@@ -75,13 +75,48 @@ int ip_forward(struct sk_buff *skb)
 	 *	that reaches zero, we must reply an ICMP control message telling
 	 *	that the packet's lifetime expired.
 	 */
+#if 0
 	if (ip_hdr(skb)->ttl <= 1)
 		goto too_many_hops;
+#endif
+	/* ZJin100409, do forward wan2lan pkts whos ttl <=1 */	
 
+	/* __dev_get_by_index(skb->iif)->name is eth2(physical), 
+	 * skb->dev->name is br0 or ppp0 etc. yangxv
+	 */
+#define RECOVER_TTL 	(64)
+	if (ip_hdr(skb)->ttl <= 1)
+	{
+
+		/*if (!strcmp(skb->input_dev->name, "eth1") 
+			|| !strcmp(skb->input_dev->name, "eth2") 
+			|| !strcmp(skb->input_dev->name, "ppp0"))*/
+		iph = ip_hdr(skb);
+		
+		/* prefix match */
+		if (strncmp(skb->dev->name, "br", strlen("br")))
+		{
+
+			iph->ttl = RECOVER_TTL; /* set ttl back to 64 */
+
+			/* re calc csum. */
+			iph->check = 0;
+			iph->check = ip_fast_csum(skb_network_header(skb), iph->ihl);
+		}
+		else
+		{
+			goto too_many_hops;
+		}
+	}
+	/* end modify */
+
+
+#ifndef	CONFIG_MAPPING
 	if (!xfrm4_route_forward(skb))
 		goto drop;
+#endif
 
-	rt = skb->rtable;
+	rt = skb_rtable(skb);
 
 	if (opt->is_strictroute && rt->rt_dst != rt->rt_gateway)
 		goto sr_failed;
@@ -111,13 +146,6 @@ int ip_forward(struct sk_buff *skb)
 
 	skb->priority = rt_tos2priority(iph->tos);
 
-#if defined(CONFIG_MIPS_BRCM)
-	/* Never forward a packet from a WAN intf to the other WAN intf */
-	if( (skb->dev) && (rt->u.dst.dev) && 
-		((skb->dev->priv_flags & rt->u.dst.dev->priv_flags) & IFF_WANDEV) )
-		goto drop;
-#endif
-
 	return NF_HOOK(PF_INET, NF_INET_FORWARD, skb, skb->dev, rt->u.dst.dev,
 		       ip_forward_finish);
 
@@ -130,7 +158,7 @@ sr_failed:
 
 too_many_hops:
 	/* Tell the sender its packet died... */
-	IP_INC_STATS_BH(dev_net(skb->dst->dev), IPSTATS_MIB_INHDRERRORS);
+	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_INHDRERRORS);
 	icmp_send(skb, ICMP_TIME_EXCEEDED, ICMP_EXC_TTL, 0);
 drop:
 	kfree_skb(skb);

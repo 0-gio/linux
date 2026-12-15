@@ -1,4 +1,4 @@
-/* $Id: io.c,v 1.5 2004/02/22 23:08:43 kkojima Exp $
+/* $Id: //depot/sw/releases/9.5.2/linux/kernels/mips-linux-2.6.31/arch/sh/boards/mach-se/7206/io.c#1 $
  *
  * linux/arch/sh/boards/se/7206/io.c
  *
@@ -50,7 +50,7 @@ unsigned char se7206_inb_p(unsigned long port)
 
 unsigned short se7206_inw(unsigned long port)
 {
-	return *port2adr(port);;
+	return *port2adr(port);
 }
 
 void se7206_outb(unsigned char value, unsigned long port)

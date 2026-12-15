@@ -16,14 +16,6 @@
 #define LKC_DIRECT_LINK
 #include "lkc.h"
 
-// CONFIG_MIPS_BRCM begin: fix compiler warning
-// This underscore stuff is for internationalization, defined in lkc.h but
-// I guess our compiler does not like a static inline function being passed
-// as an arg to printf.  So define basically the same thing here.
-#undef _
-#define _(text) (text)
-// CONFIG_MIPS_BRCM end
-
 static void conf(struct menu *menu);
 static void check_conf(struct menu *menu);
 
@@ -110,14 +102,7 @@ static int conf_askvalue(struct symbol *sym, const char *def)
 		check_stdin();
 	case ask_all:
 		fflush(stdout);
-		if (NULL == fgets(line, 128, stdin)) {  //BRCM: check ret val to fix compiler warning
-			printf("fgets failed, exiting\n");
-			exit(2);
-		}
-		if (feof(stdin)) {
-			printf("\nEOF on std input -- exiting\n");
-			exit(2);
-		}
+		fgets(line, 128, stdin);
 		return 1;
 	default:
 		break;
@@ -171,14 +156,14 @@ int conf_string(struct menu *menu)
 static int conf_sym(struct menu *menu)
 {
 	struct symbol *sym = menu->sym;
-	// int type;  backported future linux patch to 2.6.30 to fix gcc4.6 compiler warning
+	int type;
 	tristate oldval, newval;
 
 	while (1) {
 		printf("%*s%s ", indent - 1, "", _(menu->prompt->text));
 		if (sym->name)
 			printf("(%s) ", sym->name);
-		// type = sym_get_type(sym); see backport comment above
+		type = sym_get_type(sym);
 		putchar('[');
 		oldval = sym_get_tristate_value(sym);
 		switch (oldval) {
@@ -243,11 +228,11 @@ static int conf_choice(struct menu *menu)
 {
 	struct symbol *sym, *def_sym;
 	struct menu *child;
-	// int type; backported future linux patch to 2.6.30 to fix gcc4.6 compiler warning
+	int type;
 	bool is_new;
 
 	sym = menu->sym;
-	// type = sym_get_type(sym); see backported comment above
+	type = sym_get_type(sym);
 	is_new = !sym_has_value(sym);
 	if (sym_is_changable(sym)) {
 		conf_sym(menu);
@@ -319,10 +304,7 @@ static int conf_choice(struct menu *menu)
 			check_stdin();
 		case ask_all:
 			fflush(stdout);
-			if (NULL == fgets(line, 128, stdin)) { //BRCM: check ret val to fix compiler warning
-				printf("fgets failed, exiting\n");
-				exit(2);
-			}
+			fgets(line, 128, stdin);
 			strip(line);
 			if (line[0] == '?') {
 				printf("\n%s\n", get_help(menu));
@@ -516,14 +498,15 @@ int main(int ac, char **av)
 	conf_parse(name);
 	//zconfdump(stdout);
 	if (sync_kconfig) {
-		if (stat(".config", &tmpstat)) {
+		name = conf_get_configname();
+		if (stat(name, &tmpstat)) {
 			fprintf(stderr, _("***\n"
 				"*** You have not yet configured your kernel!\n"
-				"*** (missing kernel .config file)\n"
+				"*** (missing kernel config file \"%s\")\n"
 				"***\n"
 				"*** Please run some configurator (e.g. \"make oldconfig\" or\n"
 				"*** \"make menuconfig\" or \"make xconfig\").\n"
-				"***\n"));
+				"***\n"), name);
 			exit(1);
 		}
 	}

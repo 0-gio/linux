@@ -1,4 +1,4 @@
-/*  $Id$
+/*  $Id: //depot/sw/releases/9.5.2/linux/kernels/mips-linux-2.6.31/drivers/scsi/aha1740.c#1 $
  *  1993/03/31
  *  linux/kernel/aha1740.c
  *
@@ -646,7 +646,7 @@ static int aha1740_probe (struct device *dev)
 
 static __devexit int aha1740_remove (struct device *dev)
 {
-	struct Scsi_Host *shpnt = dev->driver_data;
+	struct Scsi_Host *shpnt = dev_get_drvdata(dev);
 	struct aha1740_hostdata *host = HOSTDATA (shpnt);
 
 	scsi_remove_host(shpnt);

@@ -5,6 +5,7 @@
 # Select HAVE_IDE if IDE is supported
 config HAVE_IDE
 	bool
+	default n
 
 menuconfig IDE
 	tristate "ATA/ATAPI/MFM/RLL support"
@@ -46,7 +47,7 @@ menuconfig IDE
 	  SMART parameters from disk drives.
 
 	  To compile this driver as a module, choose M here: the
-	  module will be called ide-core.ko.
+	  module will be called ide-core.
 
 	  For further information, please read <file:Documentation/ide/ide.txt>.
 

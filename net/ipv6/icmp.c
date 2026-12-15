@@ -117,7 +117,7 @@ static __inline__ void icmpv6_xmit_unlock(struct sock *sk)
 /*
  * Slightly more convenient version of icmpv6_send.
  */
-void icmpv6_param_prob(struct sk_buff *skb, int code, int pos)
+void icmpv6_param_prob(struct sk_buff *skb, u8 code, int pos)
 {
 	icmpv6_send(skb, ICMPV6_PARAMPROB, code, pos, skb->dev);
 	kfree_skb(skb);
@@ -161,7 +161,7 @@ static int is_ineligible(struct sk_buff *skb)
 /*
  * Check the ICMP output rate limit
  */
-static inline int icmpv6_xrlim_allow(struct sock *sk, int type,
+static inline int icmpv6_xrlim_allow(struct sock *sk, u8 type,
 				     struct flowi *fl)
 {
 	struct dst_entry *dst;
@@ -305,7 +305,7 @@ static inline void mip6_addr_swap(struct sk_buff *skb) {}
 /*
  *	Send an ICMP message in response to a packet in error
  */
-void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info,
+void icmpv6_send(struct sk_buff *skb, u8 type, u8 code, __u32 info,
 		 struct net_device *dev)
 {
 	struct net *net = dev_net(skb->dev);
@@ -371,11 +371,7 @@ void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info,
 	 *	and anycast addresses will be checked later.
 	 */
 	if ((addr_type == IPV6_ADDR_ANY) || (addr_type & IPV6_ADDR_MULTICAST)) {
-#ifdef CONFIG_MIPS_BRCM 	
-		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6_send: addr_any/mcast source type %d\n", type);
-#else
 		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6_send: addr_any/mcast source\n");
-#endif				
 		return;
 	}
 
@@ -594,7 +590,7 @@ out:
 	icmpv6_xmit_unlock(sk);
 }
 
-static void icmpv6_notify(struct sk_buff *skb, int type, int code, __be32 info)
+static void icmpv6_notify(struct sk_buff *skb, u8 type, u8 code, __be32 info)
 {
 	struct inet6_protocol *ipprot;
 	int inner_offset;
@@ -644,14 +640,10 @@ static int icmpv6_rcv(struct sk_buff *skb)
 {
 	struct net_device *dev = skb->dev;
 	struct inet6_dev *idev = __in6_dev_get(dev);
-#if defined(CONFIG_MIPS_BRCM)
-	struct in6_addr saddr, daddr;
-#else
 	struct in6_addr *saddr, *daddr;
-#endif
 	struct ipv6hdr *orig_hdr;
 	struct icmp6hdr *hdr;
-	int type;
+	u8 type;
 
 	if (!xfrm6_policy_check(NULL, XFRM_POLICY_IN, skb)) {
 		struct sec_path *sp = skb_sec_path(skb);
@@ -675,43 +667,22 @@ static int icmpv6_rcv(struct sk_buff *skb)
 
 	ICMP6_INC_STATS_BH(dev_net(dev), idev, ICMP6_MIB_INMSGS);
 
-#if defined(CONFIG_MIPS_BRCM)
-	ipv6_addr_copy(&saddr, &ipv6_hdr(skb)->saddr);
-	ipv6_addr_copy(&daddr, &ipv6_hdr(skb)->daddr);
-#else
 	saddr = &ipv6_hdr(skb)->saddr;
 	daddr = &ipv6_hdr(skb)->daddr;
-#endif
 
 	/* Perform checksum. */
 	switch (skb->ip_summed) {
 	case CHECKSUM_COMPLETE:
-#if defined(CONFIG_MIPS_BRCM)
-		if (!csum_ipv6_magic(&saddr, &daddr, skb->len, IPPROTO_ICMPV6,
-				     skb->csum))
-			break;
-#else
 		if (!csum_ipv6_magic(saddr, daddr, skb->len, IPPROTO_ICMPV6,
 				     skb->csum))
 			break;
-#endif
 		/* fall through */
 	case CHECKSUM_NONE:
-#if defined(CONFIG_MIPS_BRCM)
-		skb->csum = ~csum_unfold(csum_ipv6_magic(&saddr, &daddr, skb->len,
-					     IPPROTO_ICMPV6, 0));
-#else
 		skb->csum = ~csum_unfold(csum_ipv6_magic(saddr, daddr, skb->len,
 					     IPPROTO_ICMPV6, 0));
-#endif
 		if (__skb_checksum_complete(skb)) {
-#if defined(CONFIG_MIPS_BRCM)
-			LIMIT_NETDEBUG(KERN_DEBUG "ICMPv6 checksum failed [%pI6 > %pI6]\n",
-				       &saddr, &daddr);
-#else
 			LIMIT_NETDEBUG(KERN_DEBUG "ICMPv6 checksum failed [%pI6 > %pI6]\n",
 				       saddr, daddr);
-#endif
 			goto discard_it;
 		}
 	}
@@ -744,15 +715,8 @@ static int icmpv6_rcv(struct sk_buff *skb)
 			goto discard_it;
 		hdr = icmp6_hdr(skb);
 		orig_hdr = (struct ipv6hdr *) (hdr + 1);
-#if defined(CONFIG_MIPS_BRCM)
-		ipv6_addr_copy(&saddr, &orig_hdr->saddr);
-		ipv6_addr_copy(&daddr, &orig_hdr->daddr);
-		rt6_pmtu_discovery(&daddr, &saddr, dev,
-				   ntohl(hdr->icmp6_mtu));
-#else
 		rt6_pmtu_discovery(&orig_hdr->daddr, &orig_hdr->saddr, dev,
 				   ntohl(hdr->icmp6_mtu));
-#endif
 
 		/*
 		 *	Drop through to notify
@@ -950,7 +914,7 @@ static const struct icmp6_err {
 	},
 };
 
-int icmpv6_err_convert(int type, int code, int *err)
+int icmpv6_err_convert(u8 type, u8 code, int *err)
 {
 	int fatal = 0;
 

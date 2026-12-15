@@ -25,17 +25,11 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-#if defined(CONFIG_MIPS_BRCM)
-#include <linux/blog.h>
-#endif
-
-static unsigned int nf_ct_udp_timeout __read_mostly = 30*HZ;
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
-/*RFC 4008 */
-#define  nf_ct_udp_timeout_stream  blog_nat_udp_def_idle_timeout
-#else
-static unsigned int nf_ct_udp_timeout_stream __read_mostly = 180*HZ;
-#endif
+/* changed by yangxv from WR841N, 2008.06.10 */
+//static unsigned int nf_ct_udp_timeout __read_mostly = 30*HZ;
+//static unsigned int nf_ct_udp_timeout_stream __read_mostly = 180*HZ;
+static unsigned int nf_ct_udp_timeout __read_mostly = 60*HZ;
+static unsigned int nf_ct_udp_timeout_stream __read_mostly = 120*HZ;
 
 static bool udp_pkt_to_tuple(const struct sk_buff *skb,
 			     unsigned int dataoff,
@@ -56,7 +50,7 @@ static bool udp_pkt_to_tuple(const struct sk_buff *skb,
 }
 
 static bool udp_invert_tuple(struct nf_conntrack_tuple *tuple,
-			    const struct nf_conntrack_tuple *orig)
+			     const struct nf_conntrack_tuple *orig)
 {
 	tuple->src.u.udp.port = orig->dst.u.udp.port;
 	tuple->dst.u.udp.port = orig->src.u.udp.port;
@@ -80,32 +74,46 @@ static int udp_packet(struct nf_conn *ct,
 		      u_int8_t pf,
 		      unsigned int hooknum)
 {
+	/* If this is a dns connection, shorten timeout
+	 * added by yangxv from WR841N, 2008.06.10
+	 */
+	const struct iphdr *iph = ip_hdr(skb);
+	struct udphdr *udph = (void *)iph + iph->ihl*4;	
+	if (udph->source == 53 || udph->dest == 53)
+		nf_ct_refresh_acct(ct, ctinfo, skb, 20 * HZ);
+	else
+	/* end added */
+
 	/* If we've seen traffic both ways, this is some kind of UDP
 	   stream.  Extend timeout. */
 	if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {
-#ifdef CONFIG_MIPS_BRCM
-                unsigned timeout = nf_ct_udp_timeout_stream;
-                if (ct->derived_timeout == 0xFFFFFFFF){
-                        timeout = 0xFFFFFFFF - jiffies;
-                } else if(ct->derived_timeout > 0) {
-                        timeout = ct->derived_timeout;
-                }
-                nf_ct_refresh_acct(ct, ctinfo, skb, timeout);
-#else
 		nf_ct_refresh_acct(ct, ctinfo, skb, nf_ct_udp_timeout_stream);
-#endif
 		/* Also, more likely to be important, and not a probe */
 		if (!test_and_set_bit(IPS_ASSURED_BIT, &ct->status))
 			nf_conntrack_event_cache(IPCT_STATUS, ct);
 	} else
+        {
+#ifdef CONFIG_ATHRS17_HNAT
+		if (!udph->check)
+		{
+			/*
+			 * 0-15 bits, means it belong to hnat
+			 * 16-23 bits, means it belong to wireless
+			 * 24-31 bits, means the pkt is udp and the checksum is zero
+			 * if it from wireless, set the mark(16-23 bits)
+			 */
+			atomic_set(&ct->in_hnat, (atomic_read(&ct->in_hnat) & 0xffffff) | 0x1000000);
+		}
+#endif
 		nf_ct_refresh_acct(ct, ctinfo, skb, nf_ct_udp_timeout);
+        }
 
 	return NF_ACCEPT;
 }
 
 /* Called when a new connection for this protocol found. */
 static bool udp_new(struct nf_conn *ct, const struct sk_buff *skb,
-		   unsigned int dataoff)
+		    unsigned int dataoff)
 {
 	return true;
 }

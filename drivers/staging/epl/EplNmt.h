@@ -51,9 +51,9 @@
 
                 $RCSfile: EplNmt.h,v $
 
-                $Author: D.Krueger $
+                $Author: lance $
 
-                $Revision: 1.6 $  $Date: 2008/11/17 16:40:39 $
+                $Revision: #1 $  $Date: 2012/08/13 $
 
                 $State: Exp $
 

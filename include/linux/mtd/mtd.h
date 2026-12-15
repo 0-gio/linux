@@ -122,10 +122,7 @@ struct mtd_info {
 
 	uint32_t oobsize;   // Amount of OOB data per block (e.g. 16)
 	uint32_t oobavail;  // Available OOB bytes per block
-	
-#if defined(CONFIG_MIPS_BRCM)
-	u_int32_t eccsize;
-#endif
+
 	/*
 	 * If erasesize is a power of 2 then the shift is stored in
 	 * erasesize_shift otherwise erasesize_shift is zero. Ditto writesize.
@@ -254,7 +251,7 @@ struct mtd_info {
 
 static inline struct mtd_info *dev_to_mtd(struct device *dev)
 {
-	return dev ? container_of(dev, struct mtd_info, dev) : NULL;
+	return dev ? dev_get_drvdata(dev) : NULL;
 }
 
 static inline uint32_t mtd_div_by_eb(uint64_t sz, struct mtd_info *mtd)

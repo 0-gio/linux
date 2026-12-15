@@ -1,8 +1,15 @@
 VERSION = 2
 PATCHLEVEL = 6
-SUBLEVEL = 30
-EXTRAVERSION =
+SUBLEVEL = 31
 NAME = Man-Eating Seals of Antiquity
+
+ifndef EXTRAVERSION
+EXTRAVERSION=-$(shell if test -e ./ath_version.mk ; then \
+                cat ./ath_version.mk | sed s/EXTRAVERSION=//g; fi)
+ifeq ($(EXTRAVERSION),-)
+EXTRAVERSION=
+endif
+endif
 
 # *DOCUMENTATION*
 # To see a list of typical targets execute "make help"
@@ -35,10 +42,8 @@ MAKEFLAGS += -rR --no-print-directory
 # To put more focus on warnings, be less verbose as default
 # Use 'make V=1' to see the full commands
 
-ifdef V
-  ifeq ("$(origin V)", "command line")
-    KBUILD_VERBOSE = $(V)
-  endif
+ifeq ("$(origin V)", "command line")
+  KBUILD_VERBOSE = $(V)
 endif
 ifndef KBUILD_VERBOSE
   KBUILD_VERBOSE = 0
@@ -54,10 +59,8 @@ endif
 # See the file "Documentation/sparse.txt" for more details, including
 # where to get the "sparse" utility.
 
-ifdef C
-  ifeq ("$(origin C)", "command line")
-    KBUILD_CHECKSRC = $(C)
-  endif
+ifeq ("$(origin C)", "command line")
+  KBUILD_CHECKSRC = $(C)
 endif
 ifndef KBUILD_CHECKSRC
   KBUILD_CHECKSRC = 0
@@ -69,12 +72,10 @@ endif
 ifdef SUBDIRS
   KBUILD_EXTMOD ?= $(SUBDIRS)
 endif
-ifdef M
-  ifeq ("$(origin M)", "command line")
-    KBUILD_EXTMOD := $(M)
-  endif
-endif
 
+ifeq ("$(origin M)", "command line")
+  KBUILD_EXTMOD := $(M)
+endif
 
 # kbuild supports saving output files in a separate directory.
 # To locate output files in a separate directory two syntaxes are supported.
@@ -98,10 +99,8 @@ ifeq ($(KBUILD_SRC),)
 
 # OK, Make called in directory where kernel src resides
 # Do we want to locate output files in a separate directory?
-ifdef O
-  ifeq ("$(origin O)", "command line")
-    KBUILD_OUTPUT := $(O)
-  endif
+ifeq ("$(origin O)", "command line")
+  KBUILD_OUTPUT := $(O)
 endif
 
 # That's our default target when none is given on the command line
@@ -148,15 +147,13 @@ _all: modules
 endif
 
 srctree		:= $(if $(KBUILD_SRC),$(KBUILD_SRC),$(CURDIR))
-TOPDIR		:= $(srctree)
-# FIXME - TOPDIR is obsolete, use srctree/objtree
 objtree		:= $(CURDIR)
 src		:= $(srctree)
 obj		:= $(objtree)
 
 VPATH		:= $(srctree)$(if $(KBUILD_EXTMOD),:$(KBUILD_EXTMOD))
 
-export srctree objtree VPATH TOPDIR
+export srctree objtree VPATH
 
 
 # SUBARCH tells the usermode build what the underlying arch is.  That is set
@@ -165,11 +162,7 @@ export srctree objtree VPATH TOPDIR
 # then ARCH is assigned, getting whatever value it gets normally, and 
 # SUBARCH is subsequently ignored.
 
-SUBARCH := $(shell uname -m | sed -e s/i.86/i386/ -e s/sun4u/sparc64/ \
-				  -e s/arm.*/arm/ -e s/sa110/arm/ \
-				  -e s/s390x/s390/ -e s/parisc64/parisc/ \
-				  -e s/ppc.*/powerpc/ -e s/mips.*/mips/ \
-				  -e s/sh[234].*/sh/ )
+SUBARCH := mips
 
 # Cross compiling and selecting different set of gcc/bin-utils
 # ---------------------------------------------------------------------------
@@ -189,10 +182,9 @@ SUBARCH := $(shell uname -m | sed -e s/i.86/i386/ -e s/sun4u/sparc64/ \
 # Alternatively CROSS_COMPILE can be set in the environment.
 # Default value for CROSS_COMPILE is not to prefix executables
 # Note: Some architectures assign CROSS_COMPILE in their arch/*/Makefile
-
 export KBUILD_BUILDHOST := $(SUBARCH)
-ARCH		?= mips
-CROSS_COMPILE	?=
+ARCH		:= mips
+CROSS_COMPILE	?= mips-linux-uclibc-
 
 # Architecture as present in compile.h
 UTS_MACHINE 	:= $(ARCH)
@@ -232,18 +224,7 @@ CONFIG_SHELL := $(shell if [ -x "$$BASH" ]; then echo $$BASH; \
 
 HOSTCC       = gcc
 HOSTCXX      = g++
-
-#CONFIG_MIPS_BRCM: begin
-IS_GCC4 := $(shell $(HOSTCC) -v 2>&1 | grep "gcc version 4.")
-ifneq ($(IS_GCC4),)
-BCM_HOST_FATAL_FLAGS := -Werror -Wfatal-errors
-endif
-
-HOSTCFLAGS   = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer \
-               $(BCM_HOST_FATAL_FLAGS)
-#orig: HOSTCFLAGS   = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer
-#CONFIG_MIPS_BRCM: end
-
+HOSTCFLAGS   = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer
 HOSTCXXFLAGS = -O2
 
 # Decide whether to build built-in, modular, or both.
@@ -348,8 +329,9 @@ MODFLAGS	= -DMODULE
 CFLAGS_MODULE   = $(MODFLAGS)
 AFLAGS_MODULE   = $(MODFLAGS)
 LDFLAGS_MODULE  =
-CFLAGS_KERNEL	= 
+CFLAGS_KERNEL	=
 AFLAGS_KERNEL	=
+CFLAGS_GCOV	= -fprofile-arcs -ftest-coverage
 
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
@@ -363,7 +345,9 @@ KBUILD_CPPFLAGS := -D__KERNEL__
 
 KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   -fno-strict-aliasing -fno-common \
-		   -Werror-implicit-function-declaration
+		   -Werror-implicit-function-declaration \
+		   -Wno-format-security \
+		   -fno-delete-null-pointer-checks
 KBUILD_AFLAGS   := -D__ASSEMBLY__
 
 # Read KERNELRELEASE from include/config/kernel.release (if it exists)
@@ -376,7 +360,7 @@ export CPP AR NM STRIP OBJCOPY OBJDUMP MAKE AWK GENKSYMS PERL UTS_MACHINE
 export HOSTCXX HOSTCXXFLAGS LDFLAGS_MODULE CHECK CHECKFLAGS
 
 export KBUILD_CPPFLAGS NOSTDINC_FLAGS LINUXINCLUDE OBJCOPYFLAGS LDFLAGS
-export KBUILD_CFLAGS CFLAGS_KERNEL CFLAGS_MODULE
+export KBUILD_CFLAGS CFLAGS_KERNEL CFLAGS_MODULE CFLAGS_GCOV
 export KBUILD_AFLAGS AFLAGS_KERNEL AFLAGS_MODULE
 
 # When compiling out-of-tree modules, put MODVERDIR in the module
@@ -492,12 +476,6 @@ libs-y		:= lib/
 core-y		:= usr/
 endif # KBUILD_EXTMOD
 
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-export HPATH 	:= $(TOPDIR)/include
-brcmdrivers-y	:= $(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)/ $(BRCMDRIVERS_DIR)/ $(INC_SPI_PATH)/ $(INC_FLASH_PATH)/ $(INC_UTILS_PATH)/
-BRCMDRIVERS	:= $(brcmdrivers-y)
-# CONFIG_MIPS_BRCM End Broadcom changed code.
-
 ifeq ($(dot-config),1)
 # Read in config
 -include include/config/auto.conf
@@ -541,12 +519,11 @@ endif # $(dot-config)
 # command line.
 # This allow a user to issue only 'make' to build a kernel including modules
 # Defaults vmlinux but it is usually overridden in the arch makefile
-#all: vmlinux
+all: linux.7z #vmlinux
 
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-all: __vmlinux
-# CONFIG_MIPS_BRCM End Broadcom changed code.
-
+linux.7z: vmlinux
+	$(OBJCOPY) -S -O binary vmlinux vmlinux.bin
+	./lzma e vmlinux.bin linux.7z
 
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 KBUILD_CFLAGS	+= -Os
@@ -585,6 +562,23 @@ ifdef CONFIG_DEBUG_SECTION_MISMATCH
 KBUILD_CFLAGS += $(call cc-option, -fno-inline-functions-called-once)
 endif
 
+# Advanced mips 24kc optimization
+ifdef CONFIG_MIPS_24K_KERNEL_OPTIMIZATION
+KBUILD_CFLAGS	+= $(call cc-option,-funit-at-a-time)
+KBUILD_CFLAGS	+= $(call cc-option,-pipe)
+KBUILD_CFLAGS	+= $(call cc-option,-mips32r2)
+KBUILD_CFLAGS	+= $(call cc-option,-mtune=mips32r2)
+KBUILD_CFLAGS	+= $(call cc-option,-Os)
+endif
+
+# Advanced mips 74kc optimization
+ifdef CONFIG_MIPS_74K_KERNEL_OPTIMIZATION
+KBUILD_CFLAGS	+= $(call cc-option,-funit-at-a-time)
+KBUILD_CFLAGS	+= $(call cc-option,-pipe)
+KBUILD_CFLAGS	+= $(call cc-option,-mtune=74kc)
+KBUILD_CFLAGS	+= $(call cc-option,-Os)
+endif
+
 # arch Makefile may override CC so keep this after arch Makefile is included
 NOSTDINC_FLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 CHECKFLAGS     += $(NOSTDINC_FLAGS)
@@ -596,29 +590,10 @@ KBUILD_CFLAGS += $(call cc-option,-Wdeclaration-after-statement,)
 KBUILD_CFLAGS += $(call cc-option,-Wno-pointer-sign,)
 
 # disable invalid "can't wrap" optimizations for signed / pointers
-KBUILD_CFLAGS	+= $(call cc-option,-fwrapv)
+KBUILD_CFLAGS	+= $(call cc-option,-fno-strict-overflow)
 
 # revert to pre-gcc-4.4 behaviour of .eh_frame
 KBUILD_CFLAGS	+= $(call cc-option,-fno-dwarf2-cfi-asm)
-
-
-#BRCM begin
-
-# defining DCFG_LINUX_NET_PACKED flag builds the linux net structures 
-# with packed attribute to avoid unaligned access
-KBUILD_CFLAGS += -DCFG_LINUX_NET_PACKED
-
-# The way we pass down these flags to the kernel build will change in 
-# the 4.14 release series.  This is just a temporary method for 4.12
-# Uncomment if you want to use these features.
-
-# Low overhead and simple timestamp functions using MIPS c0 counter
-#KBUILD_CFLAGS += -DBCM_KF_TSTAMP
-
-# Broadcom customizations to tracing code
-#KBUILD_CFLAGS += -DBCM_KF_TRACE_CUSTOM
-
-#BRCM end
 
 
 # Add user supplied CPPFLAGS, AFLAGS and CFLAGS as the last assignments
@@ -639,18 +614,11 @@ ifneq ($(KCFLAGS),)
         KBUILD_CFLAGS += $(KCFLAGS)
 endif
 
-#BRCM begin
-KBUILD_CFLAGS += $(BRCM_WERRORS_CFLAGS)
-#BRCM end
-
 # Use --build-id when available.
-# BRCM: build-id causing compiler warnings, not supported on our mips ld?
-# BRCM: maybe enable again on the next toolchain upgrade
-# BRCM: See fedoraproject.org/wiki/Releases/FeatureBuildId
-# LDFLAGS_BUILD_ID = $(patsubst -Wl$(comma)%,%,\
-# 			      $(call ld-option, -Wl$(comma)--build-id,))
-# LDFLAGS_MODULE += $(LDFLAGS_BUILD_ID)
-# LDFLAGS_vmlinux += $(LDFLAGS_BUILD_ID)
+LDFLAGS_BUILD_ID = $(patsubst -Wl$(comma)%,%,\
+			      $(call ld-option, -Wl$(comma)--build-id,))
+LDFLAGS_MODULE += $(LDFLAGS_BUILD_ID)
+LDFLAGS_vmlinux += $(LDFLAGS_BUILD_ID)
 
 ifeq ($(CONFIG_STRIP_ASM_SYMS),y)
 LDFLAGS_vmlinux	+= -X
@@ -673,10 +641,6 @@ export	INSTALL_PATH ?= /boot
 # relocations required by build roots.  This is not defined in the
 # makefile but the argument can be passed to make if needed.
 #
-
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-INSTALL_MOD_PATH := $(PROFILE_DIR)/modules
-# CONFIG_MIPS_BRCM End Broadcom changed code.
 
 MODLIB	= $(INSTALL_MOD_PATH)/lib/modules/$(KERNELRELEASE)
 export MODLIB
@@ -702,38 +666,18 @@ export mod_strip_cmd
 ifeq ($(KBUILD_EXTMOD),)
 core-y		+= kernel/ mm/ fs/ ipc/ security/ crypto/ block/
 
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-# Split vmlinux-dirs to code that must be compiled before bcmdrivers,
-# bcmdrivers, and code that must be compiled after bcmdrivers.
-# This allows us to compile bcmdrivers with -j 1 and everything else
-# with -j
 vmlinux-dirs	:= $(patsubst %/,%,$(filter %/, $(init-y) $(init-m) \
 		     $(core-y) $(core-m) $(drivers-y) $(drivers-m) \
-		     $(brcmdrivers-y) $(brcmdrivers-m) \
-		     $(net-y) $(net-m) $(libs-y) $(libs-m)))
-
-vmlinux-dirs-1	:= $(patsubst %/,%,$(filter %/, $(init-y) $(init-m) \
-		     $(core-y) $(core-m) $(drivers-y) $(drivers-m)))
-
-brcmdriver-dirs	:= $(patsubst %/,%,$(filter %/, \
-		     $(brcmdrivers-y) $(brcmdrivers-m)))
-
-vmlinux-dirs-2	:= $(patsubst %/,%,$(filter %/, \
 		     $(net-y) $(net-m) $(libs-y) $(libs-m)))
 
 vmlinux-alldirs	:= $(sort $(vmlinux-dirs) $(patsubst %/,%,$(filter %/, \
 		     $(init-n) $(init-) \
 		     $(core-n) $(core-) $(drivers-n) $(drivers-) \
-		     $(brcmdrivers-n) $(brcmdrivers-) \
 		     $(net-n)  $(net-)  $(libs-n)    $(libs-))))
-# CONFIG_MIPS_BRCM End Broadcom changed code.
 
 init-y		:= $(patsubst %/, %/built-in.o, $(init-y))
 core-y		:= $(patsubst %/, %/built-in.o, $(core-y))
 drivers-y	:= $(patsubst %/, %/built-in.o, $(drivers-y))
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-brcmdrivers-y   := $(patsubst %/, %/built-in.o, $(brcmdrivers-y))
-# CONFIG_MIPS_BRCM End Broadcom changed code.
 net-y		:= $(patsubst %/, %/built-in.o, $(net-y))
 libs-y1		:= $(patsubst %/, %/lib.a, $(libs-y))
 libs-y2		:= $(patsubst %/, %/built-in.o, $(libs-y))
@@ -767,7 +711,7 @@ libs-y		:= $(libs-y1) $(libs-y2)
 # System.map is generated to document addresses of all kernel symbols
 
 vmlinux-init := $(head-y) $(init-y)
-vmlinux-main := $(core-y) $(libs-y) $(drivers-y) $(brcmdrivers-y) $(net-y)
+vmlinux-main := $(core-y) $(libs-y) $(drivers-y) $(net-y)
 vmlinux-all  := $(vmlinux-init) $(vmlinux-main)
 vmlinux-lds  := arch/$(SRCARCH)/kernel/vmlinux.lds
 export KBUILD_VMLINUX_OBJS := $(vmlinux-all)
@@ -916,12 +860,6 @@ define rule_vmlinux-modpost
 endef
 
 # vmlinux image - including updated kernel symbols
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-
-__vmlinux: preparebrcmdriver vmlinux
-
-# CONFIG_MIPS_BRCM End Broadcom changed code.
-
 vmlinux: $(vmlinux-lds) $(vmlinux-init) $(vmlinux-main) vmlinux.o $(kallsyms.o) FORCE
 ifdef CONFIG_HEADERS_CHECK
 	$(Q)$(MAKE) -f $(srctree)/Makefile headers_check
@@ -947,10 +885,7 @@ vmlinux.o: $(modpost-init) $(vmlinux-main) FORCE
 
 # The actual objects are generated when descending, 
 # make sure no implicit rule kicks in
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-
-#$(sort $(vmlinux-init) $(vmlinux-main)) $(vmlinux-lds): $(vmlinux-dirs) ;
-$(sort $(vmlinux-init) $(vmlinux-main)) $(vmlinux-lds): $(vmlinux-dirs-1) $(brcmdriver-dirs) $(vmlinux-dirs-2);
+$(sort $(vmlinux-init) $(vmlinux-main)) $(vmlinux-lds): $(vmlinux-dirs) ;
 
 # Handle descending into subdirectories listed in $(vmlinux-dirs)
 # Preset locale variables to speed up the build process. Limit locale
@@ -958,24 +893,9 @@ $(sort $(vmlinux-init) $(vmlinux-main)) $(vmlinux-lds): $(vmlinux-dirs-1) $(brcm
 # make menuconfig etc.
 # Error messages still appears in the original language
 
-#PHONY += $(vmlinux-dirs)
-#$(vmlinux-dirs): prepare scripts
-#	$(Q)$(MAKE) $(build)=$@
-
-PHONY += $(vmlinux-dirs-1)
-$(vmlinux-dirs-1): prepare scripts
-	$(Q)$(MAKE) BCM_FATAL_FLAGS='-g -Werror -Wfatal-errors' $(build)=$@
-
-# temporary: force bcmdriver compile to be serialized using -j1
-PHONY += $(brcmdriver-dirs)
-$(brcmdriver-dirs): $(vmlinux-dirs-1) preparebrcmdriver
-	$(Q)$(MAKE) -j1 $(build)=$@
-
-PHONY += $(vmlinux-dirs-2)
-$(vmlinux-dirs-2): $(brcmdriver-dirs)
-	$(Q)$(MAKE) BCM_FATAL_FLAGS='-g -Werror -Wfatal-errors' $(build)=$@
-
-# CONFIG_MIPS_BRCM End Broadcom changed code.
+PHONY += $(vmlinux-dirs)
+$(vmlinux-dirs): prepare scripts
+	$(Q)$(MAKE) $(build)=$@
 
 # Build the kernel release string
 #
@@ -1049,20 +969,7 @@ include/config/kernel.release: include/config/auto.conf FORCE
 # version.h and scripts_basic is processed / created.
 
 # Listed in dependency order
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-PHONY += prepare archprepare prepare0 prepare1 prepare2 prepare3 preparebrcmdriver version_info
-# CONFIG_MIPS_BRCM End Broadcom changed code.
-
-
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-preparebrcmdriver:
-	$(Q)$(MAKE) -C $(BRCMDRIVERS_DIR) symlinks
-	
-version_info:
-	$(Q)$(MAKE) -C $(BRCMDRIVERS_DIR) version_info
-	
-# CONFIG_MIPS_BRCM End Broadcom changed code.
-
+PHONY += prepare archprepare prepare0 prepare1 prepare2 prepare3
 
 # prepare3 is used to check if we are building in a separate output directory,
 # and if so do:
@@ -1242,16 +1149,11 @@ all: modules
 #	using awk while concatenating to the final file.
 
 PHONY += modules
-
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-#modules: preparebrcmdriver $(vmlinux-dirs) $(if $(KBUILD_BUILTIN),vmlinux)
-modules: $(vmlinux-dirs-2) $(if $(KBUILD_BUILTIN),vmlinux)
-	#$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=$(objtree)/%/modules.order) > $(objtree)/modules.order
-	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=%/modules.order) > $(objtree)/modules.order
+modules: $(vmlinux-dirs) $(if $(KBUILD_BUILTIN),vmlinux)
+	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=$(objtree)/%/modules.order) > $(objtree)/modules.order
 	@$(kecho) '  Building modules, stage 2.';
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.fwinst obj=firmware __fw_modbuild
-# CONFIG_MIPS_BRCM End Broadcom changed code.
 
 
 # Target to prepare building external modules
@@ -1260,32 +1162,24 @@ modules_prepare: prepare scripts
 
 # Target to install modules
 PHONY += modules_install
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-#modules_install: _modinst_ _modinst_post
-#We have no need for it "_modinst_post"
-modules_install: _modinst_ 
-# CONFIG_MIPS_BRCM End Broadcom changed code.
+modules_install: _modinst_ _modinst_post
 
 PHONY += _modinst_
 _modinst_:
-# CONFIG_MIPS_BRCM Begin Broadcom changed code.
-#	@if [ -z "`$(DEPMOD) -V | grep module-init-tools`" ]; then \
-#		echo "Warning: you may need to install module-init-tools"; \
-#		echo "See http://www.codemonkey.org.uk/docs/post-halloween-2.6.txt";\
-#		sleep 1; \
-#	fi
-# CONFIG_MIPS_BRCM End Broadcom changed code.
+	@if [ -z "`$(DEPMOD) -V 2>/dev/null | grep module-init-tools`" ]; then \
+		echo "Warning: you may need to install module-init-tools"; \
+		echo "See http://www.codemonkey.org.uk/docs/post-halloween-2.6.txt";\
+		sleep 1; \
+	fi
 	@rm -rf $(MODLIB)/kernel
 	@rm -f $(MODLIB)/source
 	@mkdir -p $(MODLIB)/kernel
-# CONFIG_MIPS_BRCM Begin Broadcom changed code	
-#	@ln -s $(srctree) $(MODLIB)/source
-#	@if [ ! $(objtree) -ef  $(MODLIB)/build ]; then \
-#		rm -f $(MODLIB)/build ; \
-#		ln -s $(objtree) $(MODLIB)/build ; \
-#	fi
-#	@cp -f $(objtree)/modules.order $(MODLIB)/
-# CONFIG_MIPS_BRCM End Broadcom changed code.	
+	@ln -s $(srctree) $(MODLIB)/source
+	@if [ ! $(objtree) -ef  $(MODLIB)/build ]; then \
+		rm -f $(MODLIB)/build ; \
+		ln -s $(objtree) $(MODLIB)/build ; \
+	fi
+	@cp -f $(objtree)/modules.order $(MODLIB)/
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modinst
 
 # This depmod is only for convenience to give the initial
@@ -1344,13 +1238,12 @@ $(clean-dirs):
 clean: archclean $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
-# CONFIG_MIPS_BRCM Broadcom changed code.
-	@find . $(BRCMDRIVERS) $(RCS_FIND_IGNORE) \
+	@find . $(RCS_FIND_IGNORE) \
 		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
 		-o -name '*.symtypes' -o -name 'modules.order' \
-		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \) \
-		-type f -print | xargs rm -f
+		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \
+		-o -name '*.gcno' \) -type f -print | xargs rm -f
 
 # mrproper - Delete all generated files, including .config
 #
@@ -1527,12 +1420,7 @@ modules: $(module-dirs)
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 
 PHONY += modules_install
-# CONFIG_MIPS_BRCM Begin Broadcom changed code	
-# Removing the dependency on depmod as the depmod on RHEL4 seems to be
-# broken.
-#modules_install: _emodinst_ _emodinst_post
-modules_install: _emodinst_
-# CONFIG_MIPS_BRCM End Broadcom changed code	
+modules_install: _emodinst_ _emodinst_post
 
 install-dir := $(if $(INSTALL_MOD_DIR),$(INSTALL_MOD_DIR),extra)
 PHONY += _emodinst_
@@ -1559,8 +1447,8 @@ clean: $(clean-dirs)
 	$(call cmd,rmfiles)
 	@find $(KBUILD_EXTMOD) $(RCS_FIND_IGNORE) \
 		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
-		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \) \
-		-type f -print | xargs rm -f
+		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
+		-o -name '*.gcno' \) -type f -print | xargs rm -f
 
 help:
 	@echo  '  Building external modules.'

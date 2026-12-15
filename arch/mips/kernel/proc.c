@@ -1,6 +1,4 @@
 /*
- *  linux/arch/mips/kernel/proc.c
- *
  *  Copyright (C) 1995, 1996, 2001  Ralf Baechle
  *  Copyright (C) 2001, 2004  MIPS Technologies, Inc.
  *  Copyright (C) 2004  Maciej W. Rozycki
@@ -16,10 +14,6 @@
 #include <asm/processor.h>
 
 unsigned int vced_count, vcei_count;
-
-#if defined(CONFIG_MIPS_BRCM)
-extern unsigned int unaligned_instructions;
-#endif
 
 static int show_cpuinfo(struct seq_file *m, void *v)
 {
@@ -82,10 +76,6 @@ static int show_cpuinfo(struct seq_file *m, void *v)
 	seq_printf(m, fmt, 'D', vced_count);
 	seq_printf(m, fmt, 'I', vcei_count);
 	seq_printf(m, "\n");
-
-#if defined(CONFIG_MIPS_BRCM)
-	seq_printf(m, "unaligned exceptions\t\t: %d\n", unaligned_instructions);
-#endif
 
 	return 0;
 }

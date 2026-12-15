@@ -187,11 +187,8 @@ extern __u64 __xchg_u64_unsupported_on_32bit_kernels(volatile __u64 * m, __u64 v
    if something tries to do an invalid xchg().  */
 extern void __xchg_called_with_bad_pointer(void);
 
-static inline unsigned long __xchg(unsigned long x, volatile void * ptr, int size)
+static __always_inline unsigned long __xchg(unsigned long x, volatile void * ptr, int size)
 {
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BRCM_BOUNCE)
-	return __xchg_u32(ptr, x);
-#else
 	switch (size) {
 	case 4:
 		return __xchg_u32(ptr, x);
@@ -200,7 +197,6 @@ static inline unsigned long __xchg(unsigned long x, volatile void * ptr, int siz
 	}
 	__xchg_called_with_bad_pointer();
 	return x;
-#endif	
 }
 
 #define xchg(ptr, x) ((__typeof__(*(ptr)))__xchg((unsigned long)(x), (ptr), sizeof(*(ptr))))

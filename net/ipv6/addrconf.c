@@ -152,10 +152,6 @@ static void inet6_prefix_notify(int event, struct inet6_dev *idev,
 static int ipv6_chk_same_addr(struct net *net, const struct in6_addr *addr,
 			      struct net_device *dev);
 
-#if defined(CONFIG_MIPS_BRCM)
-static struct inet6_dev * ipv6_find_idev(struct net_device *dev);
-#endif
-
 static ATOMIC_NOTIFIER_HEAD(inet6addr_chain);
 
 static struct ipv6_devconf ipv6_devconf __read_mostly = {
@@ -190,10 +186,9 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
-#if defined(CONFIG_MIPS_BRCM)
-	.accept_dad		= 2,
-#else
 	.accept_dad		= 1,
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+	.slaac_addr		= "",
 #endif
 };
 
@@ -228,10 +223,9 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
-#if defined(CONFIG_MIPS_BRCM)
-	.accept_dad		= 2,
-#else
 	.accept_dad		= 1,
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+	.slaac_addr		= "",
 #endif
 };
 
@@ -363,19 +357,6 @@ static struct inet6_dev * ipv6_add_dev(struct net_device *dev)
 	memcpy(&ndev->cnf, dev_net(dev)->ipv6.devconf_dflt, sizeof(ndev->cnf));
 	ndev->cnf.mtu6 = dev->mtu;
 	ndev->cnf.sysctl = NULL;
-
-#if defined(CONFIG_MIPS_BRCM)
-	/* 
-	* At bootup time, there is no interfaces attached to brX. Therefore, DAD of
-	* brX cannot take any effect and we cannot pass IPv6 ReadyLogo. We here
-	* increase DAD period of brX to 4 sec which should be long enough for our
-	* system to attach all interfaces to brX. Thus, DAD of brX can send/receive
-	* packets through attached interfaces.
-	*/
-	if ( !strncmp(dev->name, "br", 2) )
-		ndev->cnf.dad_transmits = 4;
-#endif
-
 	ndev->nd_parms = neigh_parms_alloc(dev, &nd_tbl);
 	if (ndev->nd_parms == NULL) {
 		kfree(ndev);
@@ -452,15 +433,6 @@ static struct inet6_dev * ipv6_add_dev(struct net_device *dev)
 	/* Join all-node multicast group */
 	ipv6_dev_mc_inc(dev, &in6addr_linklocal_allnodes);
 
-#if defined(CONFIG_MIPS_BRCM)
-	/* Join all-router multicast group */
-	if (dev && (dev->flags & IFF_MULTICAST)) {
-		struct inet6_dev *idev = ipv6_find_idev(dev);
-
-		if (idev->cnf.forwarding && !(idev->dev->priv_flags & IFF_WANDEV))
-			ipv6_dev_mc_inc(dev, &in6addr_linklocal_allrouters);
-	}
-#endif
 	return ndev;
 }
 
@@ -537,7 +509,7 @@ static int addrconf_fixup_forwarding(struct ctl_table *table, int *p, int old)
 		return 0;
 
 	if (!rtnl_trylock())
-		return -ERESTARTSYS;
+		return restart_syscall();
 
 	if (p == &net->ipv6.devconf_all->forwarding) {
 		__s32 newf = net->ipv6.devconf_all->forwarding;
@@ -625,7 +597,6 @@ ipv6_add_addr(struct inet6_dev *idev, const struct in6_addr *addr, int pfxlen,
 {
 	struct inet6_ifaddr *ifa = NULL;
 	struct rt6_info *rt;
-	struct net *net = dev_net(idev->dev);
 	int hash;
 	int err = 0;
 	int addr_type = ipv6_addr_type(addr);
@@ -642,7 +613,7 @@ ipv6_add_addr(struct inet6_dev *idev, const struct in6_addr *addr, int pfxlen,
 		goto out2;
 	}
 
-	if (idev->cnf.disable_ipv6 || net->ipv6.devconf_all->disable_ipv6) {
+	if (idev->cnf.disable_ipv6) {
 		err = -EACCES;
 		goto out2;
 	}
@@ -1554,6 +1525,8 @@ static int addrconf_ifid_infiniband(u8 *eui, struct net_device *dev)
 
 int __ipv6_isatap_ifid(u8 *eui, __be32 addr)
 {
+	if (addr == 0)
+		return -1;
 	eui[0] = (ipv4_is_zeronet(addr) || ipv4_is_private_10(addr) ||
 		  ipv4_is_loopback(addr) || ipv4_is_linklocal_169(addr) ||
 		  ipv4_is_private_172(addr) || ipv4_is_test_192(addr) ||
@@ -1784,6 +1757,7 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len)
 	__u32 prefered_lft;
 	int addr_type;
 	struct inet6_dev *in6_dev;
+	struct net *net = dev_net(dev);
 
 	pinfo = (struct prefix_info *) opt;
 
@@ -1841,7 +1815,7 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len)
 		if (addrconf_finite_timeout(rt_expires))
 			rt_expires *= HZ;
 
-		rt = rt6_lookup(dev_net(dev), &pinfo->prefix, NULL,
+		rt = rt6_lookup(net, &pinfo->prefix, NULL,
 				dev->ifindex, 1);
 
 		if (rt && addrconf_is_prefix_route(rt)) {
@@ -1878,7 +1852,6 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len)
 		struct inet6_ifaddr * ifp;
 		struct in6_addr addr;
 		int create = 0, update_lft = 0;
-		struct net *net = dev_net(dev);
 
 		if (pinfo->prefix_len == 64) {
 			memcpy(&addr, &pinfo->prefix, 8);
@@ -1923,6 +1896,10 @@ ok:
 				return;
 			}
 
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+			sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d", &addr, pinfo->prefix_len);
+#endif
+
 			update_lft = create = 1;
 			ifp->cstamp = jiffies;
 			addrconf_dad_start(ifp, RTF_ADDRCONF|RTF_PREFIX_RT);
@@ -1949,8 +1926,32 @@ ok:
 					update_lft = 1;
 				else if (stored_lft <= MIN_VALID_LIFETIME) {
 					/* valid_lft <= stored_lft is always true */
-					/* XXX: IPsec */
-					update_lft = 0;
+					/*
+					 * RFC 4862 Section 5.5.3e:
+					 * "Note that the preferred lifetime of
+					 *  the corresponding address is always
+					 *  reset to the Preferred Lifetime in
+					 *  the received Prefix Information
+					 *  option, regardless of whether the
+					 *  valid lifetime is also reset or
+					 *  ignored."
+					 *
+					 *  So if the preferred lifetime in
+					 *  this advertisement is different
+					 *  than what we have stored, but the
+					 *  valid lifetime is invalid, just
+					 *  reset prefered_lft.
+					 *
+					 *  We must set the valid lifetime
+					 *  to the stored lifetime since we'll
+					 *  be updating the timestamp below,
+					 *  else we'll set it back to the
+					 *  minumum.
+					 */
+					if (prefered_lft != ifp->prefered_lft) {
+						valid_lft = stored_lft;
+						update_lft = 1;
+					}
 				} else {
 					valid_lft = MIN_VALID_LIFETIME;
 					if (valid_lft < prefered_lft)
@@ -2408,54 +2409,6 @@ static void addrconf_sit_config(struct net_device *dev)
 }
 #endif
 
-#if defined(CONFIG_MIPS_BRCM)
-static int addrconf_update_lladdr(struct net_device *dev)
-{
-	struct inet6_dev *idev;
-	struct inet6_ifaddr *ifladdr = NULL;
-	struct inet6_ifaddr *ifp;
-	struct in6_addr addr6;
-	int err = -EADDRNOTAVAIL;
-
-	ASSERT_RTNL();
-
-	idev = __in6_dev_get(dev);
-	if (idev != NULL)
-	{
-		read_lock_bh(&idev->lock);
-		for (ifp=idev->addr_list; ifp; ifp=ifp->if_next)
-		{        
-			if (IFA_LINK == ifp->scope)
-			{
-				ifladdr = ifp;
-				in6_ifa_hold(ifp);
-				break;
-			}
-		}
-		read_unlock_bh(&idev->lock);
-
-		if ( ifladdr )
-		{
-			/* delete the address */
-			ipv6_del_addr(ifladdr);
-
-			/* add new LLA */ 
-			memset(&addr6, 0, sizeof(struct in6_addr));
-			addr6.s6_addr32[0] = htonl(0xFE800000);
-
-			if (0 == ipv6_generate_eui64(addr6.s6_addr + 8, dev))
-			{
-				addrconf_add_linklocal(idev, &addr6);
-				err = 0;
-			}
-		}
-	}
-
-	return err;
-
-}
-#endif
-
 static inline int
 ipv6_inherit_linklocal(struct inet6_dev *idev, struct net_device *link_dev)
 {
@@ -2637,14 +2590,6 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 				return notifier_from_errno(err);
 		}
 		break;
-
-#if defined(CONFIG_MIPS_BRCM)
-	case NETDEV_CHANGEADDR:
-		addrconf_update_lladdr(dev);
-		break;
-#endif
-
-      
 	}
 
 	return NOTIFY_OK;
@@ -2773,16 +2718,7 @@ static void addrconf_rs_timer(unsigned long data)
 {
 	struct inet6_ifaddr *ifp = (struct inet6_ifaddr *) data;
 
-#if defined(CONFIG_MIPS_BRCM)
-	/* WAN interface needs to act as a host. */
-	if (ifp->idev->cnf.forwarding && 
-		(!(ifp->idev->dev->priv_flags & IFF_WANDEV) ||
-		((ifp->idev->dev->priv_flags & IFF_WANDEV) && 
-		!strchr(ifp->idev->dev->name, '.'))
-        ))
-#else
 	if (ifp->idev->cnf.forwarding)
-#endif
 		goto out;
 
 	if (ifp->idev->if_flags & IF_RA_RCVD) {
@@ -2864,7 +2800,7 @@ static void addrconf_dad_start(struct inet6_ifaddr *ifp, u32 flags)
 		spin_unlock_bh(&ifp->lock);
 		read_unlock_bh(&idev->lock);
 		/*
-		 * If the defice is not ready:
+		 * If the device is not ready:
 		 * - keep it tentative if it is a permanent address.
 		 * - otherwise, kill it.
 		 */
@@ -2938,14 +2874,7 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp)
 	   start sending router solicitations.
 	 */
 
-#if defined(CONFIG_MIPS_BRCM)
-	/* WAN interface needs to act as a host. */
-	if (( (ifp->idev->cnf.forwarding == 0) || 
-		((ifp->idev->dev->priv_flags & IFF_WANDEV) && 
-		strchr(ifp->idev->dev->name, '.')) ) &&
-#else
 	if (ifp->idev->cnf.forwarding == 0 &&
-#endif
 	    ifp->idev->cnf.rtr_solicits > 0 &&
 	    (dev->flags&IFF_LOOPBACK) == 0 &&
 	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
@@ -3190,7 +3119,7 @@ restart:
 				spin_unlock(&ifp->lock);
 				continue;
 			} else if (age >= ifp->prefered_lft) {
-				/* jiffies - ifp->tsamp > age >= ifp->prefered_lft */
+				/* jiffies - ifp->tstamp > age >= ifp->prefered_lft */
 				int deprecate = 0;
 
 				if (!(ifp->flags&IFA_F_DEPRECATED)) {
@@ -3467,7 +3396,10 @@ static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
 		valid = ifa->valid_lft;
 		if (preferred != INFINITY_LIFE_TIME) {
 			long tval = (jiffies - ifa->tstamp)/HZ;
-			preferred -= tval;
+			if (preferred > tval)
+				preferred -= tval;
+			else
+				preferred = 0;
 			if (valid != INFINITY_LIFE_TIME)
 				valid -= tval;
 		}
@@ -4018,21 +3950,11 @@ static void __ipv6_ifa_notify(int event, struct inet6_ifaddr *ifp)
 		 */
 		if (!(ifp->rt->rt6i_node))
 			ip6_ins_rt(ifp->rt);
-#if defined(CONFIG_MIPS_BRCM)
-		if (ifp->idev->cnf.forwarding && 
-			!(ifp->idev->dev->priv_flags & IFF_WANDEV))
-#else
 		if (ifp->idev->cnf.forwarding)
-#endif
 			addrconf_join_anycast(ifp);
 		break;
 	case RTM_DELADDR:
-#if defined(CONFIG_MIPS_BRCM)
-		if (ifp->idev->cnf.forwarding && 
-			!(ifp->idev->dev->priv_flags & IFF_WANDEV))
-#else
 		if (ifp->idev->cnf.forwarding)
-#endif
 			addrconf_leave_anycast(ifp);
 		addrconf_leave_solict(ifp->idev, &ifp->addr);
 		dst_hold(&ifp->rt->u.dst);
@@ -4100,6 +4022,75 @@ static int addrconf_sysctl_forward_strategy(ctl_table *table,
 
 	*valp = new;
 	return addrconf_fixup_forwarding(table, valp, val);
+}
+
+static void dev_disable_change(struct inet6_dev *idev)
+{
+	if (!idev || !idev->dev)
+		return;
+
+	if (idev->cnf.disable_ipv6)
+		addrconf_notify(NULL, NETDEV_DOWN, idev->dev);
+	else
+		addrconf_notify(NULL, NETDEV_UP, idev->dev);
+}
+
+static void addrconf_disable_change(struct net *net, __s32 newf)
+{
+	struct net_device *dev;
+	struct inet6_dev *idev;
+
+	read_lock(&dev_base_lock);
+	for_each_netdev(net, dev) {
+		rcu_read_lock();
+		idev = __in6_dev_get(dev);
+		if (idev) {
+			int changed = (!idev->cnf.disable_ipv6) ^ (!newf);
+			idev->cnf.disable_ipv6 = newf;
+			if (changed)
+				dev_disable_change(idev);
+		}
+		rcu_read_unlock();
+	}
+	read_unlock(&dev_base_lock);
+}
+
+static int addrconf_disable_ipv6(struct ctl_table *table, int *p, int old)
+{
+	struct net *net;
+
+	net = (struct net *)table->extra2;
+
+	if (p == &net->ipv6.devconf_dflt->disable_ipv6)
+		return 0;
+
+	if (!rtnl_trylock())
+		return restart_syscall();
+
+	if (p == &net->ipv6.devconf_all->disable_ipv6) {
+		__s32 newf = net->ipv6.devconf_all->disable_ipv6;
+		net->ipv6.devconf_dflt->disable_ipv6 = newf;
+		addrconf_disable_change(net, newf);
+	} else if ((!*p) ^ (!old))
+		dev_disable_change((struct inet6_dev *)table->extra1);
+
+	rtnl_unlock();
+	return 0;
+}
+
+static
+int addrconf_sysctl_disable(ctl_table *ctl, int write, struct file * filp,
+			    void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int *valp = ctl->data;
+	int val = *valp;
+	int ret;
+
+	ret = proc_dointvec(ctl, write, filp, buffer, lenp, ppos);
+
+	if (write)
+		ret = addrconf_disable_ipv6(ctl, valp, val);
+	return ret;
 }
 
 static struct addrconf_sysctl_table
@@ -4339,7 +4330,8 @@ static struct addrconf_sysctl_table
 			.data		=	&ipv6_devconf.disable_ipv6,
 			.maxlen		=	sizeof(int),
 			.mode		=	0644,
-			.proc_handler	=	proc_dointvec,
+			.proc_handler	=	addrconf_sysctl_disable,
+			.strategy	=	sysctl_intvec,
 		},
 		{
 			.ctl_name	=	CTL_UNNUMBERED,
@@ -4349,6 +4341,16 @@ static struct addrconf_sysctl_table
 			.mode		=	0644,
 			.proc_handler	=	proc_dointvec,
 		},
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+		{
+			.ctl_name	=	CTL_UNNUMBERED,
+			.procname	=	"slaac_addr",
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen		=	48,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
+		},
+#endif
 		{
 			.ctl_name	=	0,	/* sentinel */
 		}
@@ -4460,6 +4462,10 @@ static int addrconf_init_net(struct net *net)
 		dflt = kmemdup(dflt, sizeof(ipv6_devconf_dflt), GFP_KERNEL);
 		if (dflt == NULL)
 			goto err_alloc_dflt;
+	} else {
+		/* these will be inherited by all namespaces */
+		dflt->autoconf = ipv6_defaults.autoconf;
+		dflt->disable_ipv6 = ipv6_defaults.disable_ipv6;
 	}
 
 	net->ipv6.devconf_all = all;

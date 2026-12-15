@@ -166,11 +166,6 @@ static int test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 	char *xbuf[XBUFSIZE];
 	int ret = -ENOMEM;
 
-/* disable testing spu alg*/
-#ifdef CONFIG_MIPS_BRCM
-	return 0;
-#endif
-
 	if (testmgr_alloc_buf(xbuf))
 		goto out_nobuf;
 
@@ -194,6 +189,10 @@ static int test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 		memset(result, 0, 64);
 
 		hash_buff = xbuf[0];
+
+		ret = -EINVAL;
+		if (WARN_ON(template[i].psize > PAGE_SIZE))
+			goto out;
 
 		memcpy(hash_buff, template[i].plaintext, template[i].psize);
 		sg_init_one(&sg[0], hash_buff, template[i].psize);
@@ -1206,7 +1205,7 @@ static int test_cprng(struct crypto_rng *tfm, struct cprng_testvec *template,
 		      unsigned int tcount)
 {
 	const char *algo = crypto_tfm_alg_driver_name(crypto_rng_tfm(tfm));
-	int err = 0, i, j, seedsize;
+	int err, i, j, seedsize;
 	u8 *seed;
 	char result[32];
 
@@ -1948,15 +1947,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
-		.alg = "ghash",
-		.test = alg_test_hash,
-		.suite = {
-			.hash = {
-				.vecs = ghash_tv_template,
-				.count = GHASH_TEST_VECTORS
-			}
-		}
-	}, {
 		.alg = "hmac(md5)",
 		.test = alg_test_hash,
 		.suite = {
@@ -2262,15 +2252,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
-		.alg = "vmac(aes)",
-		.test = alg_test_hash,
-		.suite = {
-			.hash = {
-				.vecs = aes_vmac128_tv_template,
-				.count = VMAC_AES_TEST_VECTORS
-			}
-		}
-	}, {
 		.alg = "wp256",
 		.test = alg_test_hash,
 		.suite = {
@@ -2367,7 +2348,6 @@ static int alg_find_test(const char *alg)
 int alg_test(const char *driver, const char *alg, u32 type, u32 mask)
 {
 	int i;
-	int j;
 	int rc;
 
 	if ((type & CRYPTO_ALG_TYPE_MASK) == CRYPTO_ALG_TYPE_CIPHER) {
@@ -2389,22 +2369,14 @@ int alg_test(const char *driver, const char *alg, u32 type, u32 mask)
 	}
 
 	i = alg_find_test(alg);
-	j = alg_find_test(driver);
-	if (i < 0 && j < 0)
+	if (i < 0)
 		goto notest;
 
-	if (fips_enabled && ((i >= 0 && !alg_test_descs[i].fips_allowed) ||
-			     (j >= 0 && !alg_test_descs[j].fips_allowed)))
+	if (fips_enabled && !alg_test_descs[i].fips_allowed)
 		goto non_fips_alg;
 
-	rc = 0;
-	if (i >= 0)
-		rc |= alg_test_descs[i].test(alg_test_descs + i, driver,
-					     type, mask);
-	if (j >= 0)
-		rc |= alg_test_descs[j].test(alg_test_descs + j, driver,
-					     type, mask);
-
+	rc = alg_test_descs[i].test(alg_test_descs + i, driver,
+				      type, mask);
 test_done:
 	if (fips_enabled && rc)
 		panic("%s: %s alg self test failed in fips mode!\n", driver, alg);
@@ -2416,9 +2388,7 @@ test_done:
 	return rc;
 
 notest:
-#if !defined(CONFIG_MIPS_BRCM) /* brcm start : remove console print out*/
 	printk(KERN_INFO "alg: No test for %s (%s)\n", alg, driver);
-#endif 
 	return 0;
 non_fips_alg:
 	return -EINVAL;

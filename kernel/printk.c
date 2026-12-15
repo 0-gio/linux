@@ -50,11 +50,7 @@ void asmlinkage __attribute__((weak)) early_printk(const char *fmt, ...)
 
 /* We show everything that is MORE important than this.. */
 #define MINIMUM_CONSOLE_LOGLEVEL 1 /* Minimum loglevel we let people use */
-#ifdef CONFIG_MIPS_BRCM
-#define DEFAULT_CONSOLE_LOGLEVEL CONFIG_BCM_DEFAULT_CONSOLE_LOGLEVEL
-#else
 #define DEFAULT_CONSOLE_LOGLEVEL 7 /* anything MORE serious than KERN_DEBUG */
-#endif
 
 DECLARE_WAIT_QUEUE_HEAD(log_wait);
 
@@ -64,10 +60,6 @@ int console_printk[4] = {
 	MINIMUM_CONSOLE_LOGLEVEL,	/* minimum_console_loglevel */
 	DEFAULT_CONSOLE_LOGLEVEL,	/* default_console_loglevel */
 };
-
-#ifdef CONFIG_MIPS_BRCM
-int printk_with_interrupts_enabled = 0;
-#endif
 
 /*
  * Low level drivers may need that to know if they can schedule in
@@ -580,7 +572,25 @@ static int have_callable_console(void)
  *
  * See the vsnprintf() documentation for format string extensions over C99.
  */
+#if 0
+#define EARLY_SERIAL_DEBUG  1
 
+extern void serial_print(char *fmt, ...);
+extern void writeserial(char *str,int count);
+static char sprint_buf[1024];
+asmlinkage int printk(const char *fmt, ...)
+{
+        va_list args;
+        int n;
+
+        va_start(args, fmt);
+        n = vsprintf(sprint_buf, fmt, args);
+        va_end(args);
+        writeserial(sprint_buf,n);
+        return n;
+}
+#endif
+#if 1
 asmlinkage int printk(const char *fmt, ...)
 {
 	va_list args;
@@ -592,7 +602,7 @@ asmlinkage int printk(const char *fmt, ...)
 
 	return r;
 }
-
+#endif
 /* cpu currently holding logbuf_lock */
 static volatile unsigned int printk_cpu = UINT_MAX;
 
@@ -650,9 +660,6 @@ static char printk_buf[1024];
 
 asmlinkage int vprintk(const char *fmt, va_list args)
 {
-#ifdef CONFIG_MIPS_BRCM
-	int int_lock_released = 0;
-#endif	
 	int printed_len = 0;
 	int current_log_level = default_message_loglevel;
 	unsigned long flags;
@@ -698,20 +705,35 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 				  sizeof(printk_buf) - printed_len, fmt, args);
 
 
+	p = printk_buf;
+
+	/* Do we have a loglevel in the string? */
+	if (p[0] == '<') {
+		unsigned char c = p[1];
+		if (c && p[2] == '>') {
+			switch (c) {
+			case '0' ... '7': /* loglevel */
+				current_log_level = c - '0';
+			/* Fallthrough - make sure we're on a new line */
+			case 'd': /* KERN_DEFAULT */
+				if (!new_text_line) {
+					emit_log_char('\n');
+					new_text_line = 1;
+				}
+			/* Fallthrough - skip the loglevel */
+			case 'c': /* KERN_CONT */
+				p += 3;
+				break;
+			}
+		}
+	}
+
 	/*
 	 * Copy the output into log_buf.  If the caller didn't provide
 	 * appropriate log level tags, we insert them here
 	 */
-	for (p = printk_buf; *p; p++) {
+	for ( ; *p; p++) {
 		if (new_text_line) {
-			/* If a token, set current_log_level and skip over */
-			if (p[0] == '<' && p[1] >= '0' && p[1] <= '7' &&
-			    p[2] == '>') {
-				current_log_level = p[1] - '0';
-				p += 3;
-				printed_len -= 3;
-			}
-
 			/* Always output the token */
 			emit_log_char('<');
 			emit_log_char(current_log_level + '0');
@@ -757,32 +779,12 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 	 * actually gets the semaphore or not.
 	 */
 	if (acquire_console_semaphore_for_printk(this_cpu))
-	{
-#ifdef CONFIG_MIPS_BRCM
-		if ( printk_with_interrupts_enabled )
-		{
-			lockdep_on();
-			raw_local_irq_restore(flags);
-			int_lock_released = 1;
-		}
-#endif		
 		release_console_sem();
-	}
-
-	
-#ifdef CONFIG_MIPS_BRCM
-	if ( int_lock_released )
-	{
-		goto out;
-	}
-#endif
 
 	lockdep_on();
 out_restore_irqs:
 	raw_local_irq_restore(flags);
-#ifdef CONFIG_MIPS_BRCM
-out:
-#endif
+
 	preempt_enable();
 	return printed_len;
 }
@@ -1030,9 +1032,6 @@ void release_console_sem(void)
 	unsigned long flags;
 	unsigned _con_start, _log_end;
 	unsigned wake_klogd = 0;
-#ifdef CONFIG_MIPS_BRCM
-	int int_lock_released = 0;
-#endif	
 
 	if (console_suspended) {
 		up(&console_sem);
@@ -1049,25 +1048,11 @@ void release_console_sem(void)
 		_con_start = con_start;
 		_log_end = log_end;
 		con_start = log_end;		/* Flush */
-#ifdef CONFIG_MIPS_BRCM		
-		int_lock_released = 0;
-		if ( printk_with_interrupts_enabled )
-		{
-			spin_unlock_irqrestore(&logbuf_lock, flags);
-			int_lock_released = 1;
-		}
-		else
-#endif		
 		spin_unlock(&logbuf_lock);
-
 		stop_critical_timings();	/* don't trace print latency */
 		call_console_drivers(_con_start, _log_end);
 		start_critical_timings();
-#ifdef CONFIG_MIPS_BRCM
-		if ( !int_lock_released )
-#endif
-			local_irq_restore(flags);
-
+		local_irq_restore(flags);
 	}
 	console_locked = 0;
 	up(&console_sem);

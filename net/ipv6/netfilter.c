@@ -12,7 +12,7 @@
 
 int ip6_route_me_harder(struct sk_buff *skb)
 {
-	struct net *net = dev_net(skb->dst->dev);
+	struct net *net = dev_net(skb_dst(skb)->dev);
 	struct ipv6hdr *iph = ipv6_hdr(skb);
 	struct dst_entry *dst;
 	struct flowi fl = {
@@ -28,9 +28,15 @@ int ip6_route_me_harder(struct sk_buff *skb)
 
 #ifdef CONFIG_XFRM
 	if (!(IP6CB(skb)->flags & IP6SKB_XFRM_TRANSFORMED) &&
-	    xfrm_decode_session(skb, &fl, AF_INET6) == 0)
-		if (xfrm_lookup(net, &skb->dst, &fl, skb->sk, 0))
+	    xfrm_decode_session(skb, &fl, AF_INET6) == 0) {
+		struct dst_entry *dst2 = skb_dst(skb);
+
+		if (xfrm_lookup(net, &dst2, &fl, skb->sk, 0)) {
+			skb_dst_set(skb, NULL);
 			return -1;
+		}
+		skb_dst_set(skb, dst2);
+	}
 #endif
 
 	if (dst->error) {
@@ -41,9 +47,9 @@ int ip6_route_me_harder(struct sk_buff *skb)
 	}
 
 	/* Drop old route. */
-	dst_release(skb->dst);
+	skb_dst_drop(skb);
 
-	skb->dst = dst;
+	skb_dst_set(skb, dst);
 	return 0;
 }
 EXPORT_SYMBOL(ip6_route_me_harder);
@@ -99,28 +105,11 @@ __sum16 nf_ip6_checksum(struct sk_buff *skb, unsigned int hook,
 {
 	struct ipv6hdr *ip6h = ipv6_hdr(skb);
 	__sum16 csum = 0;
-#if defined(CONFIG_MIPS_BRCM)
-	struct in6_addr sAddr;
-	struct in6_addr dAddr;
-
-	ipv6_addr_copy(&sAddr, &ip6h->saddr);
-	ipv6_addr_copy(&dAddr, &ip6h->daddr);
-#endif
 
 	switch (skb->ip_summed) {
 	case CHECKSUM_COMPLETE:
 		if (hook != NF_INET_PRE_ROUTING && hook != NF_INET_LOCAL_IN)
 			break;
-#if defined(CONFIG_MIPS_BRCM)
-		if (!csum_ipv6_magic(&sAddr, &dAddr,
-				     skb->len - dataoff, protocol,
-				     csum_sub(skb->csum,
-					      skb_checksum(skb, 0,
-							   dataoff, 0)))) {
-			skb->ip_summed = CHECKSUM_UNNECESSARY;
-			break;
-		}
-#else
 		if (!csum_ipv6_magic(&ip6h->saddr, &ip6h->daddr,
 				     skb->len - dataoff, protocol,
 				     csum_sub(skb->csum,
@@ -129,18 +118,8 @@ __sum16 nf_ip6_checksum(struct sk_buff *skb, unsigned int hook,
 			skb->ip_summed = CHECKSUM_UNNECESSARY;
 			break;
 		}
-#endif
 		/* fall through */
 	case CHECKSUM_NONE:
-#if defined(CONFIG_MIPS_BRCM)
-		skb->csum = ~csum_unfold(
-				csum_ipv6_magic(&sAddr, &dAddr,
-					     skb->len - dataoff,
-					     protocol,
-					     csum_sub(0,
-						      skb_checksum(skb, 0,
-								   dataoff, 0))));
-#else
 		skb->csum = ~csum_unfold(
 				csum_ipv6_magic(&ip6h->saddr, &ip6h->daddr,
 					     skb->len - dataoff,
@@ -148,7 +127,6 @@ __sum16 nf_ip6_checksum(struct sk_buff *skb, unsigned int hook,
 					     csum_sub(0,
 						      skb_checksum(skb, 0,
 								   dataoff, 0))));
-#endif
 		csum = __skb_checksum_complete(skb);
 	}
 	return csum;
@@ -162,13 +140,6 @@ static __sum16 nf_ip6_checksum_partial(struct sk_buff *skb, unsigned int hook,
 	struct ipv6hdr *ip6h = ipv6_hdr(skb);
 	__wsum hsum;
 	__sum16 csum = 0;
-#if defined(CONFIG_MIPS_BRCM)
-	struct in6_addr sAddr;
-	struct in6_addr dAddr;
-
-	ipv6_addr_copy(&sAddr, &ip6h->saddr);
-	ipv6_addr_copy(&dAddr, &ip6h->daddr);
-#endif
 
 	switch (skb->ip_summed) {
 	case CHECKSUM_COMPLETE:
@@ -177,19 +148,11 @@ static __sum16 nf_ip6_checksum_partial(struct sk_buff *skb, unsigned int hook,
 		/* fall through */
 	case CHECKSUM_NONE:
 		hsum = skb_checksum(skb, 0, dataoff, 0);
-#if defined(CONFIG_MIPS_BRCM)
-		skb->csum = ~csum_unfold(csum_ipv6_magic(&sAddr,
-							 &dAddr,
-							 skb->len - dataoff,
-							 protocol,
-							 csum_sub(0, hsum)));
-#else
 		skb->csum = ~csum_unfold(csum_ipv6_magic(&ip6h->saddr,
 							 &ip6h->daddr,
 							 skb->len - dataoff,
 							 protocol,
 							 csum_sub(0, hsum)));
-#endif
 		skb->ip_summed = CHECKSUM_NONE;
 		csum = __skb_checksum_complete_head(skb, dataoff + len);
 		if (!csum)

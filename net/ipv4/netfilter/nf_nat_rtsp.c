@@ -1,360 +1,554 @@
 /*
- * RTSP extension for NAT alteration.
+ * RTSP extension for TCP NAT alteration
+ * (C) 2003 by Tom Marshall <tmarshall at real.com>
+ * based on ip_nat_irc.c
  *
- * Copyright (c) 2008 Broadcom Corporation.
+ *      This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
  *
- * <:label-BRCM:2011:DUAL/GPL:standard
- * 
- * Unless you and Broadcom execute a separate written software license 
- * agreement governing use of this software, this software is licensed 
- * to you under the terms of the GNU General Public License version 2 
- * (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php, 
- * with the following added to such license:
- * 
- *    As a special exception, the copyright holders of this software give 
- *    you permission to link this software with independent modules, and 
- *    to copy and distribute the resulting executable under terms of your 
- *    choice, provided that you also meet, for each linked independent 
- *    module, the terms and conditions of the license of that module. 
- *    An independent module is a module which is not derived from this
- *    software.  The special exception does not apply to any modifications 
- *    of the software.  
- * 
- * Not withstanding the above, under no circumstances may you combine 
- * this software in any way with any other Broadcom software provided 
- * under a license other than the GPL, without Broadcom's express prior 
- * written consent. 
- * 
- * :>
+ * Module load syntax:
+ *      insmod nf_nat_rtsp.o ports=port1,port2,...port<MAX_PORTS>
+ *                           stunaddr=<address>
+ *                           destaction=[auto|strip|none]
  *
+ * If no ports are specified, the default will be port 554 only.
+ *
+ * stunaddr specifies the address used to detect that a client is using STUN.
+ * If this address is seen in the destination parameter, it is assumed that
+ * the client has already punched a UDP hole in the firewall, so we don't
+ * mangle the client_port.  If none is specified, it is autodetected.  It
+ * only needs to be set if you have multiple levels of NAT.  It should be
+ * set to the external address that the STUN clients detect.  Note that in
+ * this case, it will not be possible for clients to use UDP with servers
+ * between the NATs.
+ *
+ * If no destaction is specified, auto is used.
+ *   destaction=auto:  strip destination parameter if it is not stunaddr.
+ *   destaction=strip: always strip destination parameter (not recommended).
+ *   destaction=none:  do not touch destination parameter (not recommended).
  */
 
 #include <linux/module.h>
-#include <linux/moduleparam.h>
-#include <linux/tcp.h>
 #include <net/tcp.h>
-
-#include <net/netfilter/nf_conntrack_core.h>
-#include <net/netfilter/nf_conntrack_helper.h>
-#include <net/netfilter/nf_conntrack_expect.h>
-#include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_helper.h>
 #include <net/netfilter/nf_nat_rule.h>
 #include <linux/netfilter/nf_conntrack_rtsp.h>
+#include <net/netfilter/nf_conntrack_expect.h>
 
-/****************************************************************************/
-static int modify_ports(struct sk_buff *skb, struct nf_conn *ct,
-			enum ip_conntrack_info ctinfo,
-			int matchoff, int matchlen,
-			u_int16_t rtpport, u_int16_t rtcpport,
-			char dash, int *delta)
+#include <linux/inet.h>
+#include <linux/ctype.h>
+#define NF_NEED_STRNCASECMP
+#define NF_NEED_STRTOU16
+#include <linux/netfilter_helpers.h>
+#define NF_NEED_MIME_NEXTLINE
+#include <linux/netfilter_mime.h>
+
+#define INFOP(fmt, args...) printk(KERN_INFO "%s: %s: " fmt, __FILE__, __FUNCTION__ , ## args)
+#if 0
+#define DEBUGP(fmt, args...) printk(KERN_DEBUG "%s: %s: " fmt, __FILE__, __FUNCTION__ , ## args)
+#else
+#define DEBUGP(fmt, args...)
+#endif
+
+#define MAX_PORTS       8
+#define DSTACT_AUTO     0
+#define DSTACT_STRIP    1
+#define DSTACT_NONE     2
+
+static char*    stunaddr = NULL;
+static char*    destaction = NULL;
+
+static u_int32_t extip = 0;
+static int       dstact = 0;
+
+MODULE_AUTHOR("Tom Marshall <tmarshall at real.com>");
+MODULE_DESCRIPTION("RTSP network address translation module");
+MODULE_LICENSE("GPL");
+module_param(stunaddr, charp, 0644);
+MODULE_PARM_DESC(stunaddr, "Address for detecting STUN");
+module_param(destaction, charp, 0644);
+MODULE_PARM_DESC(destaction, "Action for destination parameter (auto/strip/none)");
+
+#define SKIP_WSPACE(ptr,len,off) while(off < len && isspace(*(ptr+off))) { off++; }
+
+/*** helper functions ***/
+
+int 
+mangle_tran_buf(char * buf,
+					unsigned int buflen,
+					unsigned int diff_offset,
+					unsigned int match_offset,
+					unsigned int match_len,
+					const char *rep_buffer,
+					unsigned int rep_len)
 {
-	char buf[sizeof("65535-65535")];
-	int len;
-
-	if (dash)
-		len = sprintf(buf, "%hu%c%hu", rtpport, dash, rtcpport);
-	else
-		len = sprintf(buf, "%hu", rtpport);
-	if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo, matchoff, matchlen,
-				      buf, len)) {
-		if (net_ratelimit())
-			printk("nf_nat_rtsp: nf_nat_mangle_tcp_packet error\n");
-		return -1;
-	}
-	*delta = len - matchlen;
-	return 0;
+	memmove(buf+match_offset+rep_len+diff_offset,  
+		buf+match_offset+match_len+diff_offset,  buflen-match_offset-match_len);
+	
+	memcpy(buf+match_offset+diff_offset,  rep_buffer, rep_len);
+	return 1;
 }
 
-/****************************************************************************/
-/* One data channel */
-static int nat_rtsp_channel (struct sk_buff *skb, struct nf_conn *ct,
-			     enum ip_conntrack_info ctinfo,
-			     unsigned int matchoff, unsigned int matchlen,
-			     struct nf_conntrack_expect *rtp_exp, int *delta)
+static void
+get_skb_tcpdata(struct sk_buff* skb, char** pptcpdata, uint* ptcpdatalen)
 {
-	struct nf_conn_help *help = nfct_help(ct);
-	struct nf_conntrack_expect *exp;
+    struct iphdr*   iph  = ip_hdr(skb);
+    struct tcphdr*  tcph = (void *)iph + ip_hdrlen(skb);
+
+    *pptcpdata = (char*)tcph +  tcph->doff*4;
+    *ptcpdatalen = ((char*)skb_transport_header(skb) + skb->len) - *pptcpdata;
+}
+
+/*** nat functions ***/
+
+/*
+ * Mangle the "Transport:" header:
+ *   - Replace all occurences of "client_port=<spec>"
+ *   - Handle destination parameter
+ *
+ * In:
+ *   ct, ctinfo = conntrack context
+ *   skb        = packet
+ *   tranoff    = Transport header offset from TCP data
+ *   tranlen    = Transport header length (incl. CRLF)
+ *   rport_lo   = replacement low  port (host endian)
+ *   rport_hi   = replacement high port (host endian)
+ *
+ * Returns packet size difference.
+ *
+ * Assumes that a complete transport header is present, ending with CR or LF
+ */
+static int
+rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
+                 struct nf_conntrack_expect* exp,
+								 struct ip_ct_rtsp_expect* prtspexp,
+                 struct sk_buff* skb, uint tranoff, uint tranlen)
+{
+    char*       ptcp;
+    uint        tcplen;
+    char*       ptran;
+    char        rbuf1[16];      /* Replacement buffer (one port) */
+    uint        rbuf1len;       /* Replacement len (one port) */
+    char        rbufa[16];      /* Replacement buffer (all ports) */
+    uint        rbufalen;       /* Replacement len (all ports) */
+    u_int32_t   newip;
+    u_int16_t   loport, hiport;
+    uint        off = 0;
+    uint        diff;           /* Number of bytes we removed */
+
+    struct nf_conn *ct = exp->master;
+    struct nf_conntrack_tuple *t;
+
+	/* Add 2012-02-24  Rugemeng*/
+	char tran_buf[2048];
+	uint  tranbuf_len = tranlen;
+	int tranbuf_diff = 0;
 	int dir = CTINFO2DIR(ctinfo);
-	u_int16_t nated_port = 0;
-	struct hlist_node *n;
-	int exp_exist = 0;
 
-	/* Set expectations for NAT */
-	rtp_exp->saved_proto.udp.port = rtp_exp->tuple.dst.u.udp.port;
-	rtp_exp->expectfn = nf_nat_follow_master;
-	rtp_exp->dir = !dir;
+    char    szextaddr[15+1];
+    uint    extaddrlen;
+    int     is_stun;
 
-	/* Lookup existing expects */
-	spin_lock_bh(&nf_conntrack_lock);
-	hlist_for_each_entry(exp, n, &help->expectations, lnode) {
-		if (exp->saved_proto.udp.port == rtp_exp->saved_proto.udp.port){
-			/* Expectation already exists */ 
-			rtp_exp->tuple.dst.u.udp.port = 
-				exp->tuple.dst.u.udp.port;
-			nated_port = ntohs(exp->tuple.dst.u.udp.port);
-			exp_exist = 1;
-			break;
-		}
-	}
-	spin_unlock_bh(&nf_conntrack_lock);
+    get_skb_tcpdata(skb, &ptcp, &tcplen);
+    ptran = ptcp+tranoff;
 
-	if (exp_exist) {
-		nf_ct_expect_related(rtp_exp);
-		goto modify_message;
-	}
+    if (tranoff+tranlen > tcplen || tcplen-tranoff < tranlen ||
+        tranlen < 10 || !iseol(ptran[tranlen-1]) ||
+        nf_strncasecmp(ptran, "Transport:", 10) != 0)
+    {
+        INFOP("sanity check failed\n");
+        return 0;
+    }
+	
+	/* Add 2012-02-24  Rugemeng*/
+	memcpy(tran_buf, ptran, tranlen);
+	
+    off += 10;
+    SKIP_WSPACE(ptcp+tranoff, tranlen, off);
 
-	/* Try to get a port. */
-	for (nated_port = ntohs(rtp_exp->tuple.dst.u.udp.port);
-	     nated_port != 0; nated_port++) {
-		rtp_exp->tuple.dst.u.udp.port = htons(nated_port);
-		if (nf_ct_expect_related(rtp_exp) == 0)
-			break;
-	}
+    newip = ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u3.ip;
+    t = &exp->tuple;
+    t->dst.u3.ip = newip;
 
-	if (nated_port == 0) {	/* No port available */
-		if (net_ratelimit())
-			printk("nf_nat_rtsp: out of UDP ports\n");
-		return 0;
-	}
+    extaddrlen = extip ? sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(extip))
+                       : sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(newip));
+    DEBUGP("stunaddr=%s (%s)\n", szextaddr, (extip?"forced":"auto"));
 
-modify_message:
-	/* Modify message */
-	if (modify_ports(skb, ct, ctinfo, matchoff, matchlen,
-			 nated_port, 0, 0, delta) < 0) {
-		nf_ct_unexpect_related(rtp_exp);
-		return -1;
-	}
+    rbuf1len = rbufalen = 0;
+    switch (prtspexp->pbtype)
+    {
+    case pb_single:
+        for (loport = prtspexp->loport; loport != 0; loport++) /* XXX: improper wrap? */
+        {
+            t->dst.u.udp.port = htons(loport);
+            if (nf_ct_expect_related(exp) == 0)
+            {
+                DEBUGP("using port %hu\n", loport);
+                break;
+            }
+        }
+        if (loport != 0)
+        {
+            rbuf1len = sprintf(rbuf1, "%hu", loport);
+            rbufalen = sprintf(rbufa, "%hu", loport);
+        }
+        break;
+    case pb_range:
+        for (loport = prtspexp->loport; loport != 0; loport += 2) /* XXX: improper wrap? */
+        {
+            t->dst.u.udp.port = htons(loport);
+            if (nf_ct_expect_related(exp) == 0)
+            {
+                hiport = loport + ~exp->mask.src.u.udp.port;
+                DEBUGP("using ports %hu-%hu\n", loport, hiport);
+                break;
+            }
+        }
+        if (loport != 0)
+        {
+            rbuf1len = sprintf(rbuf1, "%hu", loport);
+            rbufalen = sprintf(rbufa, "%hu-%hu", loport, loport+1);
+        }
+        break;
+    case pb_discon:
+        for (loport = prtspexp->loport; loport != 0; loport++) /* XXX: improper wrap? */
+        {
+            t->dst.u.udp.port = htons(loport);
+            if (nf_ct_expect_related(exp) == 0)
+            {
+                DEBUGP("using port %hu (1 of 2)\n", loport);
+                break;
+            }
+        }
+        for (hiport = prtspexp->hiport; hiport != 0; hiport++) /* XXX: improper wrap? */
+        {
+            t->dst.u.udp.port = htons(hiport);
+            if (nf_ct_expect_related(exp) == 0)
+            {
+                DEBUGP("using port %hu (2 of 2)\n", hiport);
+                break;
+            }
+        }
+        if (loport != 0 && hiport != 0)
+        {
+            rbuf1len = sprintf(rbuf1, "%hu", loport);
+            if (hiport == loport+1)
+            {
+                rbufalen = sprintf(rbufa, "%hu-%hu", loport, hiport);
+            }
+            else
+            {
+                rbufalen = sprintf(rbufa, "%hu/%hu", loport, hiport);
+            }
+        }
+        break;
+    }
 
-	/* Success */
-	pr_debug("nf_nat_rtsp: expect RTP ");
-	nf_ct_dump_tuple(&rtp_exp->tuple);
+    if (rbuf1len == 0)
+    {
+        return 0;   /* cannot get replacement port(s) */
+    }
 
-	return 0;
+    /* Transport: tran;field;field=val,tran;field;field=val,... */
+    while (off < tranlen)
+    {
+        uint        saveoff;
+        const char* pparamend;
+        uint        nextparamoff;
+
+        pparamend = memchr(ptran+off, ',', tranlen-off);
+        pparamend = (pparamend == NULL) ? ptran+tranlen : pparamend+1;
+        nextparamoff = pparamend-ptcp;
+
+        /*
+         * We pass over each param twice.  On the first pass, we look for a
+         * destination= field.  It is handled by the security policy.  If it
+         * is present, allowed, and equal to our external address, we assume
+         * that STUN is being used and we leave the client_port= field alone.
+         */
+        is_stun = 0;
+        saveoff = off;
+        while (off < nextparamoff)
+        {
+            const char* pfieldend;
+            uint        nextfieldoff;
+
+            pfieldend = memchr(ptran+off, ';', nextparamoff-off);
+            nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
+
+            if (dstact != DSTACT_NONE && strncmp(ptran+off, "destination=", 12) == 0)
+            {
+				/* Add 2012-2-21 Rugemeng; modify the destination */
+				char        temaddr[15+1];
+				uint  	tmplen;
+				u_int32_t   tmpip;
+
+                if (strncmp(ptran+off+12, szextaddr, extaddrlen) == 0)
+                {
+                    is_stun = 1;
+                }
+				
+				if(dir == IP_CT_DIR_ORIGINAL)
+				{
+					tmpip = ct->tuplehash[!dir].tuple.dst.u3.ip;
+				}
+				else
+				{
+					tmpip = ct->tuplehash[!dir].tuple.src.u3.ip;
+				}
+				tmplen = sprintf(temaddr, "%u.%u.%u.%u", NIPQUAD(tmpip));
+
+				diff = nextfieldoff-off;
+				//ip_nat_mangle_tcp_packet(pskb, ct, ctinfo, (ptran-ptcp)+off+12, diff-12-1,  temaddr, tmplen);
+				mangle_tran_buf(tran_buf, tranbuf_len, tranbuf_diff, off+12, diff-12-1, temaddr, tmplen);
+				tranbuf_diff = tranbuf_diff + tmplen - (diff -12 -1);
+
+				/* end add */
+		 #if 0		
+                if (dstact == DSTACT_STRIP || (dstact == DSTACT_AUTO && !is_stun))
+                {
+                    diff = nextfieldoff-off;
+                    if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo,
+                                                         off, diff, NULL, 0))
+                    {
+                        /* mangle failed, all we can do is bail */
+			nf_ct_unexpect_related(exp);
+                        return 0;
+                    }
+                    get_skb_tcpdata(skb, &ptcp, &tcplen);
+                    ptran = ptcp+tranoff;
+                    tranlen -= diff;
+                    nextparamoff -= diff;
+                    nextfieldoff -= diff;
+                }
+		 #endif
+            }
+
+            off = nextfieldoff;
+        }
+        if (is_stun)
+        {
+            continue;
+        }
+        off = saveoff;
+        while (off < nextparamoff)
+        {
+            const char* pfieldend;
+            uint        nextfieldoff;
+
+            pfieldend = memchr(ptran+off, ';', nextparamoff-off);
+            nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
+
+            if (strncmp(ptran+off, "client_port=", 12) == 0)
+            {
+                u_int16_t   port;
+                uint        numlen;
+                uint        origoff;
+                uint        origlen;
+                char*       rbuf    = rbuf1;
+                uint        rbuflen = rbuf1len;
+
+                off += 12;
+                //origoff = (ptran-ptcp)+off;
+                origoff = off;
+                origlen = 0;
+                numlen = nf_strtou16(ptran+off, &port);
+                off += numlen;
+                origlen += numlen;
+                if (port != prtspexp->loport)
+                {
+                    DEBUGP("multiple ports found, port %hu ignored\n", port);
+                }
+                else
+                {
+                    if (ptran[off] == '-' || ptran[off] == '/')
+                    {
+                        off++;
+                        origlen++;
+                        numlen = nf_strtou16(ptran+off, &port);
+                        off += numlen;
+                        origlen += numlen;
+                        rbuf = rbufa;
+                        rbuflen = rbufalen;
+                    }
+
+                    /*
+                     * note we cannot just memcpy() if the sizes are the same.
+                     * the mangle function does skb resizing, checks for a
+                     * cloned skb, and updates the checksums.
+                     *
+                     * parameter 4 below is offset from start of tcp data.
+                     */
+                    diff = origlen-rbuflen;
+			#if 0
+                    if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo,
+                                              origoff, origlen, rbuf, rbuflen))
+                    {
+                        /* mangle failed, all we can do is bail */
+			nf_ct_unexpect_related(exp);
+                        return 0;
+                    }
+					#endif
+			/* Add 2012-02-24  Rugemeng*/
+			mangle_tran_buf(tran_buf, tranbuf_len,  tranbuf_diff, origoff, origlen, rbuf, rbuflen);
+			tranbuf_diff = tranbuf_diff + rbuflen - origlen;
+			
+                    get_skb_tcpdata(skb, &ptcp, &tcplen);
+                    ptran = ptcp+tranoff;
+                    tranlen -= diff;
+                    nextparamoff -= diff;
+                    nextfieldoff -= diff;
+                }
+            }
+
+            off = nextfieldoff;
+        }
+
+        off = nextparamoff;
+    }
+nf_nat_mangle_tcp_packet(skb, ct, ctinfo, tranoff, tranbuf_len, tran_buf, tranbuf_len + tranbuf_diff);
+
+    return 1;
 }
 
-/****************************************************************************/
-/* A pair of data channels (RTP/RTCP) */
-static int nat_rtsp_channel2 (struct sk_buff *skb, struct nf_conn *ct,
-			      enum ip_conntrack_info ctinfo,
-			      unsigned int matchoff, unsigned int matchlen,
-			      struct nf_conntrack_expect *rtp_exp,
-			      struct nf_conntrack_expect *rtcp_exp,
-			      char dash, int *delta)
+static uint
+help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
+	 unsigned int matchoff, unsigned int matchlen, struct ip_ct_rtsp_expect* prtspexp,
+	 struct nf_conntrack_expect* exp)
 {
-	struct nf_conn_help *help = nfct_help(ct);
-	struct nf_conntrack_expect *exp;
-	int dir = CTINFO2DIR(ctinfo);
-	u_int16_t nated_port = 0;
-	struct hlist_node *n;
-	int exp_exist = 0;
+    char*   ptcp;
+    uint    tcplen;
+    uint    hdrsoff;
+    uint    hdrslen;
+    uint    lineoff;
+    uint    linelen;
+    uint    off;
 
-	/* Set expectations for NAT */
-	rtp_exp->saved_proto.udp.port = rtp_exp->tuple.dst.u.udp.port;
-	rtp_exp->expectfn = nf_nat_follow_master;
-	rtp_exp->dir = !dir;
-	rtcp_exp->saved_proto.udp.port = rtcp_exp->tuple.dst.u.udp.port;
-	rtcp_exp->expectfn = nf_nat_follow_master;
-	rtcp_exp->dir = !dir;
+    //struct iphdr* iph = (struct iphdr*)skb->nh.iph;
+    //struct tcphdr* tcph = (struct tcphdr*)((void*)iph + iph->ihl*4);
 
-	/* Lookup existing expects */
-	spin_lock_bh(&nf_conntrack_lock);
-	hlist_for_each_entry(exp, n, &help->expectations, lnode) {
-		if (exp->saved_proto.udp.port == rtp_exp->saved_proto.udp.port){
-			/* Expectation already exists */ 
-			rtp_exp->tuple.dst.u.udp.port = 
-				exp->tuple.dst.u.udp.port;
-			rtcp_exp->tuple.dst.u.udp.port = 
-				htons(ntohs(exp->tuple.dst.u.udp.port) + 1);
-			nated_port = ntohs(exp->tuple.dst.u.udp.port);
-			exp_exist = 1;
-			break;
-		}
-	}
-	spin_unlock_bh(&nf_conntrack_lock);
+    get_skb_tcpdata(skb, &ptcp, &tcplen);
+    hdrsoff = matchoff;//exp->seq - ntohl(tcph->seq);
+    hdrslen = matchlen;
+    off = hdrsoff;
+    DEBUGP("NAT rtsp help_out\n");
 
-	if (exp_exist) {
-		nf_ct_expect_related(rtp_exp);
-		nf_ct_expect_related(rtcp_exp);
-		goto modify_message;
-	}
+    while (nf_mime_nextline(ptcp, hdrsoff+hdrslen, &off, &lineoff, &linelen))
+    {
+        if (linelen == 0)
+        {
+            break;
+        }
+        if (off > hdrsoff+hdrslen)
+        {
+            INFOP("!! overrun !!");
+            break;
+        }
+        DEBUGP("hdr: len=%u, %.*s", linelen, (int)linelen, ptcp+lineoff);
 
-	/* Try to get a pair of ports. */
-	for (nated_port = ntohs(rtp_exp->tuple.dst.u.udp.port) & (~1);
-	     nated_port != 0; nated_port += 2) {
-		rtp_exp->tuple.dst.u.udp.port = htons(nated_port);
-		if (nf_ct_expect_related(rtp_exp) == 0) {
-			rtcp_exp->tuple.dst.u.udp.port =
-			    htons(nated_port + 1);
-			if (nf_ct_expect_related(rtcp_exp) == 0)
-				break;
-			nf_ct_unexpect_related(rtp_exp);
-		}
-	}
+        if (nf_strncasecmp(ptcp+lineoff, "Transport:", 10) == 0)
+        {
+            uint oldtcplen = tcplen;
+	    DEBUGP("hdr: Transport\n");
+            if (!rtsp_mangle_tran(ctinfo, exp, prtspexp, skb, lineoff, linelen))
+            {
+		DEBUGP("hdr: Transport mangle failed");
+                break;
+            }
+            get_skb_tcpdata(skb, &ptcp, &tcplen);
+            hdrslen -= (oldtcplen-tcplen);
+            off -= (oldtcplen-tcplen);
+            lineoff -= (oldtcplen-tcplen);
+            linelen -= (oldtcplen-tcplen);
+            DEBUGP("rep: len=%u, %.*s", linelen, (int)linelen, ptcp+lineoff);
+        }
+    }
 
-	if (nated_port == 0) {	/* No port available */
-		if (net_ratelimit())
-			printk("nf_nat_rtsp: out of RTP/RTCP ports\n");
-		return 0;
-	}
-
-modify_message:
-	/* Modify message */
-	if (modify_ports(skb, ct, ctinfo, matchoff, matchlen,
-			 nated_port, nated_port + 1, dash, delta) < 0) {
-		nf_ct_unexpect_related(rtp_exp);
-		nf_ct_unexpect_related(rtcp_exp);
-		return -1;
-	}
-
-	/* Success */
-	pr_debug("nf_nat_rtsp: expect RTP ");
-	nf_ct_dump_tuple(&rtp_exp->tuple);
-	pr_debug("nf_nat_rtsp: expect RTCP ");
-	nf_ct_dump_tuple(&rtcp_exp->tuple);
-
-	return 0;
+    return NF_ACCEPT;
 }
 
-/****************************************************************************/
-static __be16 lookup_mapping_port(struct nf_conn *ct,
-				  enum ip_conntrack_info ctinfo,
-				  __be16 port)
+static unsigned int
+help(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
+     unsigned int matchoff, unsigned int matchlen, struct ip_ct_rtsp_expect* prtspexp,
+     struct nf_conntrack_expect* exp)
 {
-	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
-	struct nf_conn_help *help = nfct_help(ct);
-	struct nf_conntrack_expect *exp;
-	struct nf_conn *child;
-	struct hlist_node *n;
+    int dir = CTINFO2DIR(ctinfo);
+    int rc = NF_ACCEPT;
 
-	/* Lookup existing expects */
-	pr_debug("nf_nat_rtsp: looking up existing expectations...\n");
-	hlist_for_each_entry(exp, n, &help->expectations, lnode) {
-		if (exp->tuple.dst.u.udp.port == port) {
-			pr_debug("nf_nat_rtsp: found port %hu mapped from "
-				 "%hu\n",
-			       	 ntohs(exp->tuple.dst.u.udp.port),
-			       	 ntohs(exp->saved_proto.all));
-			return exp->saved_proto.all;
-		}
-	}
+    switch (dir)
+    {
+    case IP_CT_DIR_ORIGINAL:
+        rc = help_out(skb, ctinfo, matchoff, matchlen, prtspexp, exp);
+        break;
+    case IP_CT_DIR_REPLY:
+	DEBUGP("unmangle ! %u\n", ctinfo);
+    	/* XXX: unmangle */
+	rc = NF_ACCEPT;
+        break;
+    }
+    //UNLOCK_BH(&ip_rtsp_lock);
 
-	/* Lookup existing connections */
-	pr_debug("nf_nat_rtsp: looking up existing connections...\n");
-	list_for_each_entry(child, &ct->derived_connections, derived_list) {
-		if (child->tuplehash[dir].tuple.dst.u.udp.port == port) {
-			pr_debug("nf_nat_rtsp: found port %hu mapped from "
-				 "%hu\n",
-			       	 ntohs(child->tuplehash[dir].
-			       	 tuple.dst.u.udp.port),
-			       	 ntohs(child->tuplehash[!dir].
-			       	 tuple.src.u.udp.port));
-			return child->tuplehash[!dir].tuple.src.u.udp.port;
-		}
-	}
-
-	return htons(0);
+    return rc;
 }
 
-/****************************************************************************/
-static int nat_rtsp_modify_port (struct sk_buff *skb, struct nf_conn *ct,
-			      	 enum ip_conntrack_info ctinfo,
-				 unsigned int matchoff, unsigned int matchlen,
-			      	 __be16 rtpport, int *delta)
+static void expected(struct nf_conn* ct, struct nf_conntrack_expect *exp)
 {
-	__be16 orig_port;
+    struct nf_nat_multi_range_compat mr;
+    u_int32_t newdstip, newsrcip, newip;
 
-	orig_port = lookup_mapping_port(ct, ctinfo, rtpport);
-	if (orig_port == htons(0)) {
-		*delta = 0;
-		return 0;
-	}
-	if (modify_ports(skb, ct, ctinfo, matchoff, matchlen,
-			 ntohs(orig_port), 0, 0, delta) < 0)
-		return -1;
-	pr_debug("nf_nat_rtsp: Modified client_port from %hu to %hu\n",
-	       	 ntohs(rtpport), ntohs(orig_port));
-	return 0;
+    struct nf_conn *master = ct->master;
+
+    newdstip = master->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
+    newsrcip = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
+    //FIXME (how to port that ?)
+    //code from 2.4 : newip = (HOOK2MANIP(hooknum) == IP_NAT_MANIP_SRC) ? newsrcip : newdstip;
+    newip = newdstip;
+
+    DEBUGP("newsrcip=%u.%u.%u.%u, newdstip=%u.%u.%u.%u, newip=%u.%u.%u.%u\n",
+           NIPQUAD(newsrcip), NIPQUAD(newdstip), NIPQUAD(newip));
+
+    mr.rangesize = 1;
+    // We don't want to manip the per-protocol, just the IPs.
+    mr.range[0].flags = IP_NAT_RANGE_MAP_IPS;
+    mr.range[0].min_ip = mr.range[0].max_ip = newip;
+
+    nf_nat_setup_info(ct, &mr.range[0], IP_NAT_MANIP_DST);
 }
 
-/****************************************************************************/
-static int nat_rtsp_modify_port2 (struct sk_buff *skb, struct nf_conn *ct,
-			       	  enum ip_conntrack_info ctinfo,
-				  unsigned int matchoff, unsigned int matchlen,
-			       	  __be16 rtpport, __be16 rtcpport,
-				  char dash, int *delta)
-{
-	__be16 orig_port;
 
-	orig_port = lookup_mapping_port(ct, ctinfo, rtpport);
-	if (orig_port == htons(0)) {
-		*delta = 0;
-		return 0;
-	}
-	if (modify_ports(skb, ct, ctinfo, matchoff, matchlen,
-			 ntohs(orig_port), ntohs(orig_port)+1, dash, delta) < 0)
-		return -1;
-	pr_debug("nf_nat_rtsp: Modified client_port from %hu to %hu\n",
-	       	 ntohs(rtpport), ntohs(orig_port));
-	return 0;
-}
-
-/****************************************************************************/
-static int nat_rtsp_modify_addr(struct sk_buff *skb, struct nf_conn *ct,
-				enum ip_conntrack_info ctinfo,
-				int matchoff, int matchlen, int *delta)
-{
-	char buf[sizeof("255.255.255.255")];
-	int dir = CTINFO2DIR(ctinfo);
-	int len;
-
-	/* Change the destination address to FW's WAN IP address */
-	len = sprintf(buf, "%u.%u.%u.%u",
-		      NIPQUAD(ct->tuplehash[!dir].tuple.dst.u3.ip));
-	if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo, matchoff, matchlen,
-				      buf, len)) {
-		if (net_ratelimit())
-			printk("nf_nat_rtsp: nf_nat_mangle_tcp_packet error\n");
-		return -1;
-	}
-	*delta = len - matchlen;
-	return 0;
-}
-
-/****************************************************************************/
-static int __init init(void)
-{
-	BUG_ON(rcu_dereference(nat_rtsp_channel_hook) != NULL);
-	BUG_ON(rcu_dereference(nat_rtsp_channel2_hook) != NULL);
-	BUG_ON(rcu_dereference(nat_rtsp_modify_port_hook) != NULL);
-	BUG_ON(rcu_dereference(nat_rtsp_modify_port2_hook) != NULL);
-	BUG_ON(rcu_dereference(nat_rtsp_modify_addr_hook) != NULL);
-	rcu_assign_pointer(nat_rtsp_channel_hook, nat_rtsp_channel);
-	rcu_assign_pointer(nat_rtsp_channel2_hook, nat_rtsp_channel2);
-	rcu_assign_pointer(nat_rtsp_modify_port_hook, nat_rtsp_modify_port);
-	rcu_assign_pointer(nat_rtsp_modify_port2_hook, nat_rtsp_modify_port2);
-	rcu_assign_pointer(nat_rtsp_modify_addr_hook, nat_rtsp_modify_addr);
-
-	pr_debug("nf_nat_rtsp: init success\n");
-	return 0;
-}
-
-/****************************************************************************/
 static void __exit fini(void)
 {
-	rcu_assign_pointer(nat_rtsp_channel_hook, NULL);
-	rcu_assign_pointer(nat_rtsp_channel2_hook, NULL);
-	rcu_assign_pointer(nat_rtsp_modify_port_hook, NULL);
-	rcu_assign_pointer(nat_rtsp_modify_port2_hook, NULL);
-	rcu_assign_pointer(nat_rtsp_modify_addr_hook, NULL);
-	synchronize_rcu();
+	nf_nat_rtsp_hook = NULL;
+        nf_nat_rtsp_hook_expectfn = NULL;
+	synchronize_net();
 }
 
-/****************************************************************************/
+static int __init init(void)
+{
+	printk("nf_nat_rtsp v" IP_NF_RTSP_VERSION " loading\n");
+
+	BUG_ON(nf_nat_rtsp_hook);
+	nf_nat_rtsp_hook = help;
+        nf_nat_rtsp_hook_expectfn = &expected;
+
+	if (stunaddr != NULL)
+		extip = in_aton(stunaddr);
+
+	if (destaction != NULL) {
+	        if (strcmp(destaction, "auto") == 0)
+			dstact = DSTACT_AUTO;
+
+		if (strcmp(destaction, "strip") == 0)
+			dstact = DSTACT_STRIP;
+
+		if (strcmp(destaction, "none") == 0)
+			dstact = DSTACT_NONE;
+	}
+
+	return 0;
+}
+
 module_init(init);
 module_exit(fini);
-
-MODULE_AUTHOR("Broadcom Corporation");
-MODULE_DESCRIPTION("RTSP NAT helper");
-MODULE_LICENSE("GPL");
-MODULE_ALIAS("ip_nat_rtsp");

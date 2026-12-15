@@ -51,9 +51,9 @@
 
                 $RCSfile: EplDllk.c,v $
 
-                $Author: D.Krueger $
+                $Author: lance $
 
-                $Revision: 1.21 $  $Date: 2008/11/13 17:13:09 $
+                $Revision: #1 $  $Date: 2012/08/13 $
 
                 $State: Exp $
 

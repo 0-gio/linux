@@ -91,6 +91,14 @@ static inline __sum16 csum_fold(__wsum sum)
 	return (__force __sum16)sum;
 }
 
+#ifdef CONFIG_ATHRS_HW_CSUM
+typedef struct
+{
+    __sum16 (*compute_csum_hw)(const void *buff, int len);
+} csum_hw_ops;
+extern csum_hw_ops *csum_hw;
+#endif
+
 /*
  *	This is a version of ip_compute_csum() optimized for IP headers,
  *	which always checksum on 4 octet boundaries.
@@ -98,70 +106,25 @@ static inline __sum16 csum_fold(__wsum sum)
  *	By Jorge Cwik <jorge@laser.satlink.net>, adapted for linux by
  *	Arnt Gulbrandsen.
  */
-
-#if defined(CONFIG_MIPS_BRCM)
-
-/* Brcm version can handle unaligned data. Merged from brcm 2.6.8 kernel.*/
-static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
-{
-	if (((__u32)iph&0x3) == 0) {
-		unsigned int *word = (unsigned int *) iph;
-		unsigned int *stop = word + ihl;
-		unsigned int csum;
-		int carry;
-
-		csum = word[0];
-		csum += word[1];
-		carry = (csum < word[1]);
-		csum += carry;
-
-		csum += word[2];
-		carry = (csum < word[2]);
-		csum += carry;
-
-		csum += word[3];
-		carry = (csum < word[3]);
-		csum += carry;
-
-		word += 4;
-		do {
-			csum += *word;
-			carry = (csum < *word);
-			csum += carry;
-			word++;
-		} while (word != stop);
-
-		return csum_fold(csum);
-	} else {
-	        __u16 * buff = (__u16 *) iph;
-	        __u32 sum=0;
-	        __u16 i;
-
-	        // make 16 bit words out of every two adjacent 8 bit words in the packet
-	        // and add them up
-	        for (i=0;i<ihl*2;i++){
-	                sum = sum + (__u32) buff[i];
-	        }
-
-	        // take only 16 bits out of the 32 bit sum and add up the carries
-	        while (sum>>16)
-	          sum = (sum & 0xFFFF)+(sum >> 16);
-
-	        // one's complement the result
-	        sum = ~sum;
-
-	        return ((__sum16) sum);
-	}
-}
-
-#else
-
 static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 {
 	const unsigned int *word = iph;
 	const unsigned int *stop = word + ihl;
 	unsigned int csum;
 	int carry;
+#if 0
+#ifdef CONFIG_ATHRS_HW_CSUM
+        __sum16 (*compute_csum)(const void *buff, int len);
+        __sum16 csum;
+        if (csum_hw) {
+                compute_csum = rcu_dereference(csum_hw->compute_csum_hw);
+                if (compute_csum) {
+                        csum = compute_csum(iph, ihl); 
+                        printk("hw checksum = 0x%x\n", csum);
+                }
+        }
+#endif
+#endif
 
 	csum = word[0];
 	csum += word[1];
@@ -186,8 +149,6 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 
 	return csum_fold(csum);
 }
-
-#endif
 
 static inline __wsum csum_tcpudp_nofold(__be32 saddr,
 	__be32 daddr, unsigned short len, unsigned short proto,

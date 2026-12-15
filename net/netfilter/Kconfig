@@ -2,10 +2,7 @@ menu "Core Netfilter Configuration"
 	depends on NET && INET && NETFILTER
 
 config NETFILTER_NETLINK
-	tristate "Netfilter netlink interface"
-	help
-		If this option is enabled, the kernel will include support
-		for the new netfilter netlink interface.
+	tristate
 
 config NETFILTER_NETLINK_QUEUE
 	tristate "Netfilter NFQUEUE over NFNETLINK interface"
@@ -271,25 +268,15 @@ config NF_CONNTRACK_TFTP
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
-#BRCM begin
-
-config NF_DYNDSCP
-  tristate  "Dynamic DSCP Mangling support "
-  depends on NF_CONNTRACK
-  default n
-  help
-  	This option enables support for dynamic DSCP, i.e tos will be derived from 
-  	tos value of WAN packets of each connection.
-
 config NF_CONNTRACK_RTSP
 	tristate "RTSP protocol support"
 	depends on NF_CONNTRACK
 	help
-	  RTSP (Real Time Streaming Protocol) support.
+		Support the RTSP protocol.  This allows UDP transports to be setup
+		properly, including RTP and RDT.
 
-	  To compile it as a module, choose M here.  If unsure, say N.
-
-#BRCM end
+		If you want to compile it as a module, say 'M' here and read
+		Documentation/modules.txt.  If unsure, say 'Y'.
 
 config NF_CT_NETLINK
 	tristate 'Connection tracking netlink interface'
@@ -350,7 +337,7 @@ config NETFILTER_XT_TARGET_CONNMARK
 
 	  If you want to compile it as a module, say M here and read
 	  <file:Documentation/kbuild/modules.txt>.  The module will be called
-	  ipt_CONNMARK.ko.  If unsure, say `N'.
+	  ipt_CONNMARK.  If unsure, say `N'.
 
 config NETFILTER_XT_TARGET_CONNSECMARK
 	tristate '"CONNSECMARK" target support'
@@ -418,6 +405,18 @@ config NETFILTER_XT_TARGET_LED
 
 	  For more information on the LEDs available on your system, see
 	  Documentation/leds-class.txt
+
+config NETFILTER_XT_TARGET_IMQ
+        tristate '"IMQ" target support'
+	depends on NETFILTER_XTABLES
+	depends on IP_NF_MANGLE || IP6_NF_MANGLE
+	select IMQ
+	default m if NETFILTER_ADVANCED=n
+        help
+          This option adds a `IMQ' target which is used to specify if and
+          to which imq device packets should get enqueued/dequeued.
+
+          To compile it as a module, choose M here.  If unsure, say N.
 
 config NETFILTER_XT_TARGET_MARK
 	tristate '"MARK" target support'
@@ -541,6 +540,23 @@ config NETFILTER_XT_TARGET_TCPMSS
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+#yangxv added 2012.3
+config NETFILTER_XT_TARGET_TRIGGER 
+    tristate '"Port Trigger" target support'   
+    depends on NETFILTER_ADVANCED && NF_NAT 
+    help     
+      To compile it as a module, choose M here.  If unsure, say Y. 
+       
+config NETFILTER_XT_MATCH_MASSURL 
+    tristate '"massurl" match support'   
+    depends on NETFILTER_XTABLES 
+    help     
+      This option adds a 'massurl' match 
+ 
+      To compile it as a module, choose M here.  If unsure, say Y.
+
+#end added 
+
 config NETFILTER_XT_TARGET_TCPOPTSTRIP
 	tristate '"TCPOPTSTRIP" target support (EXPERIMENTAL)'
 	depends on EXPERIMENTAL
@@ -549,16 +565,6 @@ config NETFILTER_XT_TARGET_TCPOPTSTRIP
 	help
 	  This option adds a "TCPOPTSTRIP" target, which allows you to strip
 	  TCP options from TCP packets.
-
-config NETFILTER_XT_TARGET_SKIPLOG
-	tristate '"SKIPLOG" target support'
-	depends on NETFILTER_XTABLES && (IPV6 || IPV6=n)
-	---help---
-	  configuration like:
-
-	  iptables -A FORWARD -p tcp -j SKIPLOG
-
-	  To compile it as a module, choose M here.  If unsure, say N.
 
 config NETFILTER_XT_MATCH_CLUSTER
 	tristate '"cluster" match support'
@@ -617,7 +623,7 @@ config NETFILTER_XT_MATCH_CONNMARK
 
 	  If you want to compile it as a module, say M here and read
 	  <file:Documentation/kbuild/modules.txt>.  The module will be called
-	  ipt_connmark.ko.  If unsure, say `N'.
+	  ipt_connmark.  If unsure, say `N'.
 
 config NETFILTER_XT_MATCH_CONNTRACK
 	tristate '"conntrack" connection tracking match support'
@@ -949,6 +955,33 @@ config NETFILTER_XT_MATCH_U32
 	  lengths.
 
 	  Details and examples are in the kernel module source.
+
+config NETFILTER_XT_MATCH_OSF
+	tristate '"osf" Passive OS fingerprint match'
+	depends on NETFILTER_ADVANCED && NETFILTER_NETLINK
+	help
+	  This option selects the Passive OS Fingerprinting match module
+	  that allows to passively match the remote operating system by
+	  analyzing incoming TCP SYN packets.
+
+	  Rules and loading software can be downloaded from
+	  http://www.ioremap.net/projects/osf
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NETFILTER_XT_MATCH_WEBSTR
+        tristate "Webstr match support (EXPERIMENTAL)"
+	depends on NETFILTER_ADVANCED
+	help
+	   This option is used for url filter.	
+	   To compile it as a module, choose M here.  If unsure, say N.
+
+config NETFILTER_XT_MATCH_CLASSIFY
+        tristate "skb->priority match support (EXPERIMENTAL)"
+	depends on NETFILTER_ADVANCED
+	help
+	   This option is used for ip filter.	
+	   To compile it as a module, choose M here.  If unsure, say N.
 
 endif # NETFILTER_XTABLES
 

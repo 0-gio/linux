@@ -46,18 +46,31 @@ struct pppoe_addr{
        char            dev[IFNAMSIZ];          /* Local device to use */ 
 }; 
  
+/* Add by chz for PPTP kernel driver */
+struct pptp_addr{
+       __u16           call_id;
+       struct in_addr  sin_addr;
+};
+/* end add */
 /************************************************************************ 
  * Protocols supported by AF_PPPOX 
  */ 
 #define PX_PROTO_OE    0 /* Currently just PPPoE */
+/* Modify by chz for PPTP, add PX_PROTO_PPTP */
 #define PX_PROTO_OL2TP 1 /* Now L2TP also */
-#define PX_MAX_PROTO   2
+#define PX_PROTO_PPTP  2
+#define PX_MAX_PROTO   3
+/* end modify */
 
 struct sockaddr_pppox { 
        sa_family_t     sa_family;            /* address family, AF_PPPOX */ 
        unsigned int    sa_protocol;          /* protocol identifier */ 
        union{ 
                struct pppoe_addr       pppoe; 
+/* Add by chz for L2TP/PPTP */
+			   struct pptp_addr 	   pptp;
+			   struct pppol2tp_addr    pppol2tp;
+/* end add */
        }sa_addr; 
 }__attribute__ ((packed)); 
 
@@ -122,6 +135,12 @@ struct pppoe_hdr {
 	struct pppoe_tag tag[0];
 } __attribute__ ((packed));
 
+
+/* Add by chz for PPTP kernel driver */
+/* Socket options */
+#define PPTP_SO_TIMEOUT 1
+/* end add */
+
 /* Length of entire PPPoE + PPP header */
 #define PPPOE_SES_HLEN	8
 
@@ -141,6 +160,18 @@ struct pppoe_opt {
 					     relayed to (PPPoE relaying) */
 };
 
+/* Add by chz for PPTP kernel driver */
+struct pptp_opt {
+	struct pptp_addr	src_addr;
+	struct pptp_addr	dst_addr;
+	__u32 ack_sent, ack_recv;
+	__u32 seq_sent, seq_recv;
+	int ppp_flags;
+};
+#define PPTP_FLAG_PAUSE 0
+#define PPTP_FLAG_PROC 1
+/* end add */
+
 #include <net/sock.h>
 
 struct pppox_sock {
@@ -150,6 +181,9 @@ struct pppox_sock {
 	struct pppox_sock	*next;	  /* for hash table */
 	union {
 		struct pppoe_opt pppoe;
+                /* Add by chz for PPTP kernel driver */
+		struct pptp_opt pptp;
+                /* end add */
 	} proto;
 	__be16			num;
 };

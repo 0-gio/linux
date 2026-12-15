@@ -22,17 +22,9 @@
 #include <net/sock.h>
 
 #include "br_private.h"
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+#ifdef CONFIG_TP_IGMP_SNOOPING
 #include "br_igmp.h"
 #endif
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-#include "br_mld.h"
-#endif
-#if defined(CONFIG_MIPS_BRCM)
-#include "br_flows.h"
-#endif
-
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -54,10 +46,6 @@ static int port_cost(struct net_device *dev)
 				return 19;
 			case SPEED_10:
 				return 100;
-		default:
-			pr_info("bridge: can't decode speed from %s: %d\n",
-				dev->name, ecmd.speed);
-			return 100;
 			}
 		}
 	}
@@ -176,15 +164,11 @@ static void del_br(struct net_bridge *br)
 		del_nbp(p);
 	}
 
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+#ifdef CONFIG_TP_IGMP_SNOOPING
 	br_igmp_mc_fdb_cleanup(br);
+
 	if (br->start_timer)
-        del_timer_sync(&br->igmp_timer);
-#endif
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-	br_mld_mc_fdb_cleanup(br);
-	if (br->mld_start_timer)
-        del_timer_sync(&br->mld_timer);
+		del_timer_sync(&br->igmp_timer);
 #endif
 
 	del_timer_sync(&br->gc_timer);
@@ -218,16 +202,12 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 	memcpy(br->group_addr, br_group_address, ETH_ALEN);
 
 	br->feature_mask = dev->features;
-#if defined(CONFIG_MIPS_BRCM)
-	br->num_fdb_entries = 0;
-#endif /* CONFIG_MIPS_BRCM */
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+#ifdef CONFIG_TP_IGMP_SNOOPING
 	spin_lock_init(&br->mcl_lock);
-#endif
-
-#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
-	spin_lock_init(&br->mld_mcl_lock);
+	br->mcl_lock = SPIN_LOCK_UNLOCKED;
+	br->lock = SPIN_LOCK_UNLOCKED;
+	INIT_LIST_HEAD(&br->mc_list);
+	br->hash_lock = SPIN_LOCK_UNLOCKED;
 #endif
 	br->stp_enabled = BR_NO_STP;
 	br->designated_root = br->bridge_id;
@@ -296,9 +276,6 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 
-#if defined(CONFIG_MIPS_BRCM)
-	br_stp_notify_state_port(p);
-#endif
 	return p;
 }
 
@@ -408,7 +385,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
-	bool changed_addr;
 
 	if (dev->flags & IFF_LOOPBACK || dev->type != ARPHRD_ETHER)
 		return -EINVAL;
@@ -446,7 +422,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	list_add_rcu(&p->list, &br->port_list);
 
 	spin_lock_bh(&br->lock);
-	changed_addr = br_stp_recalculate_bridge_id(br);
+	br_stp_recalculate_bridge_id(br);
 	br_features_recompute(br);
 
 	if ((dev->flags & IFF_UP) && netif_carrier_ok(dev) &&
@@ -456,9 +432,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
-	if (changed_addr)
-		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
-
 	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
@@ -467,7 +440,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 err2:
 	br_fdb_delete_by_port(br, p, 1);
 err1:
-	kobject_del(&p->kobj);
+	kobject_put(&p->kobj);
 err0:
 	dev_set_promiscuity(dev, -1);
 put_back:
@@ -480,36 +453,16 @@ put_back:
 int br_del_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p = dev->br_port;
-	bool changed_addr;
 
 	if (!p || p->br != br)
 		return -EINVAL;
 
-#if defined(CONFIG_MIPS_BRCM)
-   /* delete all flow paths tx through this port (dev) from ANY rx port */
-   if (dev->priv_flags & IFF_BCM_VLAN)
-   {
-      br_flow_path_delete(br, NULL, dev);
-      
-      /* delete all flow paths tx through other ports from this rx port (dev) */
-	   list_for_each_entry(p, &br->port_list, list) {
-         if (p->dev && (p->dev != dev) && ((p->dev)->priv_flags & IFF_BCM_VLAN))
-            br_flow_path_delete(br, dev, p->dev);
-	   }
-   }
-   
-   p = dev->br_port;
-#endif
-
 	del_nbp(p);
 
 	spin_lock_bh(&br->lock);
-	changed_addr = br_stp_recalculate_bridge_id(br);
+	br_stp_recalculate_bridge_id(br);
 	br_features_recompute(br);
 	spin_unlock_bh(&br->lock);
-
-	if (changed_addr)
-		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
 	return 0;
 }

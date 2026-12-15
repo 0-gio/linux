@@ -59,8 +59,9 @@
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
 #endif
-
-#include <net/dst_ops.h>
+#ifdef CONFIG_MAPPING
+#include "proto_trans.h"
+#endif
 
 /* Set to 3 to get tracing. */
 #define RT6_DEBUG 2
@@ -711,7 +712,9 @@ static struct rt6_info *ip6_pol_route(struct net *net, struct fib6_table *table,
 	int attempts = 3;
 	int err;
 	int reachable = net->ipv6.devconf_all->forwarding ? 0 : RT6_LOOKUP_F_REACHABLE;
-
+#ifdef CONFIG_MAPPING
+	struct sk_buff *skb = fl->skb;
+#endif
 	strict |= flags & RT6_LOOKUP_F_IFACE;
 
 relookup:
@@ -723,6 +726,16 @@ restart_2:
 restart:
 	rt = rt6_select(fn, oif, strict | reachable);
 
+#ifdef CONFIG_MAPPING
+        if ((rt->rt6i_flags & RTF_MAPPING)) {
+               if (!ip6_mapping(skb))
+                       printk("Mapping6 Failed!\n");
+               dst_hold(&rt->u.dst);
+               read_unlock_bh(&table->tb6_lock);
+	       skb_dst_set(skb,NULL);
+               return rt;
+        }
+#endif
 	BACKTRACK(net, &fl->fl6_src);
 	if (rt == net->ipv6.ip6_null_entry ||
 	    rt->rt6i_flags & RTF_CACHE)
@@ -771,7 +784,12 @@ out:
 out2:
 	rt->u.dst.lastuse = jiffies;
 	rt->u.dst.__use++;
-
+#ifdef	CONFIG_MAPPING
+	if (rt->rt6i_flags & RTF_MAPPING)
+		rt->u.dst.mapping = 1;
+	else
+		rt->u.dst.mapping = 0;
+#endif
 	return rt;
 }
 
@@ -786,18 +804,10 @@ void ip6_route_input(struct sk_buff *skb)
 	struct ipv6hdr *iph = ipv6_hdr(skb);
 	struct net *net = dev_net(skb->dev);
 	int flags = RT6_LOOKUP_F_HAS_SADDR;
-#if defined(CONFIG_MIPS_BRCM)
-	struct flowi fl = {0};
-
-	fl.iif  = skb->dev->ifindex;
-	fl.mark = skb->mark;
-	fl.proto = iph->nexthdr;
-	ipv6_addr_copy(&fl.fl6_dst, &iph->daddr);
-	ipv6_addr_copy(&fl.fl6_src, &iph->saddr);
-	memcpy(&fl.fl6_flowlabel, iph, sizeof(__be32));
-	fl.fl6_flowlabel &= IPV6_FLOWINFO_MASK;
-#else
 	struct flowi fl = {
+#ifdef CONFIG_MAPPING
+		.skb = skb,
+#endif
 		.iif = skb->dev->ifindex,
 		.nl_u = {
 			.ip6_u = {
@@ -809,12 +819,11 @@ void ip6_route_input(struct sk_buff *skb)
 		.mark = skb->mark,
 		.proto = iph->nexthdr,
 	};
-#endif
 
 	if (rt6_need_strict(&iph->daddr) && skb->dev->type != ARPHRD_PIMREG)
 		flags |= RT6_LOOKUP_F_IFACE;
 
-	skb->dst = fib6_rule_lookup(net, &fl, flags, ip6_pol_route_input);
+	skb_dst_set(skb, fib6_rule_lookup(net, &fl, flags, ip6_pol_route_input));
 }
 
 static struct rt6_info *ip6_pol_route_output(struct net *net, struct fib6_table *table,
@@ -925,7 +934,7 @@ static void ip6_link_failure(struct sk_buff *skb)
 
 	icmpv6_send(skb, ICMPV6_DEST_UNREACH, ICMPV6_ADDR_UNREACH, 0, skb->dev);
 
-	rt = (struct rt6_info *) skb->dst;
+	rt = (struct rt6_info *) skb_dst(skb);
 	if (rt) {
 		if (rt->rt6i_flags&RTF_CACHE) {
 			dst_set_expires(&rt->u.dst, 0);
@@ -1075,7 +1084,6 @@ static int ip6_dst_gc(struct dst_ops *ops)
 {
 	unsigned long now = jiffies;
 	struct net *net = ops->dst_net;
-
 	int rt_min_interval = net->ipv6.sysctl.ip6_rt_gc_min_interval;
 	int rt_max_size = net->ipv6.sysctl.ip6_rt_max_size;
 	int rt_elasticity = net->ipv6.sysctl.ip6_rt_gc_elasticity;
@@ -1296,6 +1304,12 @@ int ip6_route_add(struct fib6_config *cfg)
 	}
 
 	rt->rt6i_flags = cfg->fc_flags;
+#ifdef	CONFIG_MAPPING
+	if (rt->rt6i_flags&RTF_MAPPING)
+		rt->u.dst.mapping = 1;
+	else
+		rt->u.dst.mapping = 0;
+#endif
 
 install_route:
 	if (cfg->fc_mx) {
@@ -1880,10 +1894,10 @@ int ipv6_route_ioctl(struct net *net, unsigned int cmd, void __user *arg)
  *	Drop the packet on the floor
  */
 
-static int ip6_pkt_drop(struct sk_buff *skb, int code, int ipstats_mib_noroutes)
+static int ip6_pkt_drop(struct sk_buff *skb, u8 code, int ipstats_mib_noroutes)
 {
 	int type;
-	struct dst_entry *dst = skb->dst;
+	struct dst_entry *dst = skb_dst(skb);
 	switch (ipstats_mib_noroutes) {
 	case IPSTATS_MIB_INNOROUTES:
 		type = ipv6_addr_type(&ipv6_hdr(skb)->daddr);
@@ -1910,7 +1924,7 @@ static int ip6_pkt_discard(struct sk_buff *skb)
 
 static int ip6_pkt_discard_out(struct sk_buff *skb)
 {
-	skb->dev = skb->dst->dev;
+	skb->dev = skb_dst(skb)->dev;
 	return ip6_pkt_drop(skb, ICMPV6_NOROUTE, IPSTATS_MIB_OUTNOROUTES);
 }
 
@@ -1923,7 +1937,7 @@ static int ip6_pkt_prohibit(struct sk_buff *skb)
 
 static int ip6_pkt_prohibit_out(struct sk_buff *skb)
 {
-	skb->dev = skb->dst->dev;
+	skb->dev = skb_dst(skb)->dev;
 	return ip6_pkt_drop(skb, ICMPV6_ADM_PROHIBITED, IPSTATS_MIB_OUTNOROUTES);
 }
 
@@ -2381,7 +2395,7 @@ static int inet6_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr* nlh, void
 	skb_reserve(skb, MAX_HEADER + sizeof(struct ipv6hdr));
 
 	rt = (struct rt6_info*) ip6_route_output(net, NULL, &fl);
-	skb->dst = &rt->u.dst;
+	skb_dst_set(skb, &rt->u.dst);
 
 	err = rt6_fill_node(net, skb, rt, &fl.fl6_dst, &fl.fl6_src, iif,
 			    RTM_NEWROUTE, NETLINK_CB(in_skb).pid,
