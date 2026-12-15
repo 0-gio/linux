@@ -10,12 +10,12 @@ menuconfig PPC_83xx
 if PPC_83xx
 
 config MPC830x_RDB
-	bool "Freescale MPC830x RDB and derivatives"
+	bool "Freescale MPC830x RDB"
 	select DEFAULT_UIMAGE
 	select PPC_MPC831x
 	select FSL_GTM
 	help
-	  This option enables support for the MPC8308 RDB and MPC8308 P1M boards.
+	  This option enables support for the MPC8308 RDB board.
 
 config MPC831x_RDB
 	bool "Freescale MPC831x RDB"
@@ -99,6 +99,7 @@ config SBC834x
 config ASP834x
 	bool "Analogue & Micro ASP 834x"
 	select PPC_MPC834x
+	select REDBOOT
 	help
 	  This enables support for the Analogue & Micro ASP 83xx
 	  board.
@@ -113,21 +114,18 @@ config KMETER1
 
 endif
 
-# used for usb & gpio
+# used for usb
 config PPC_MPC831x
 	bool
-	select ARCH_WANT_OPTIONAL_GPIOLIB
 
 # used for math-emu
 config PPC_MPC832x
 	bool
 
-# used for usb & gpio
+# used for usb
 config PPC_MPC834x
 	bool
-	select ARCH_WANT_OPTIONAL_GPIOLIB
 
-# used for usb & gpio
+# used for usb
 config PPC_MPC837x
 	bool
-	select ARCH_WANT_OPTIONAL_GPIOLIB

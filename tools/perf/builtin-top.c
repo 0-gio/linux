@@ -5,7 +5,6 @@
  * any workload, CPU or specific PID.
  *
  * Copyright (C) 2008, Red Hat Inc, Ingo Molnar <mingo@redhat.com>
- *		 2011, Red Hat Inc, Arnaldo Carvalho de Melo <acme@redhat.com>
  *
  * Improvements and fixes by:
  *
@@ -21,285 +20,629 @@
 
 #include "perf.h"
 
-#include "util/annotate.h"
-#include "util/cache.h"
 #include "util/color.h"
-#include "util/evlist.h"
-#include "util/evsel.h"
-#include "util/machine.h"
 #include "util/session.h"
 #include "util/symbol.h"
 #include "util/thread.h"
-#include "util/thread_map.h"
-#include "util/top.h"
 #include "util/util.h"
 #include <linux/rbtree.h>
 #include "util/parse-options.h"
 #include "util/parse-events.h"
 #include "util/cpumap.h"
-#include "util/xyarray.h"
-#include "util/sort.h"
-#include "util/intlist.h"
-#include "util/parse-branch-options.h"
-#include "arch/common.h"
 
 #include "util/debug.h"
 
 #include <assert.h>
-#include <elf.h>
 #include <fcntl.h>
 
 #include <stdio.h>
 #include <termios.h>
 #include <unistd.h>
-#include <inttypes.h>
 
 #include <errno.h>
 #include <time.h>
 #include <sched.h>
+#include <pthread.h>
 
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
-#include <poll.h>
+#include <sys/poll.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <sys/uio.h>
-#include <sys/utsname.h>
 #include <sys/mman.h>
 
+#include <linux/unistd.h>
 #include <linux/types.h>
 
-static volatile int done;
-static volatile int resize;
+static int			*fd[MAX_NR_CPUS][MAX_COUNTERS];
 
-#define HEADER_LINE_NR  5
+static bool			system_wide			=  false;
 
-static void perf_top__update_print_entries(struct perf_top *top)
+static int			default_interval		=      0;
+
+static int			count_filter			=      5;
+static int			print_entries;
+
+static int			target_pid			=     -1;
+static int			target_tid			=     -1;
+static pid_t			*all_tids			=      NULL;
+static int			thread_num			=      0;
+static bool			inherit				=  false;
+static int			profile_cpu			=     -1;
+static int			nr_cpus				=      0;
+static int			realtime_prio			=      0;
+static bool			group				=  false;
+static unsigned int		page_size;
+static unsigned int		mmap_pages			=     16;
+static int			freq				=   1000; /* 1 KHz */
+
+static int			delay_secs			=      2;
+static bool			zero                            =  false;
+static bool			dump_symtab                     =  false;
+
+static bool			hide_kernel_symbols		=  false;
+static bool			hide_user_symbols		=  false;
+static struct winsize		winsize;
+
+/*
+ * Source
+ */
+
+struct source_line {
+	u64			eip;
+	unsigned long		count[MAX_COUNTERS];
+	char			*line;
+	struct source_line	*next;
+};
+
+static const char		*sym_filter			=   NULL;
+struct sym_entry		*sym_filter_entry		=   NULL;
+struct sym_entry		*sym_filter_entry_sched		=   NULL;
+static int			sym_pcnt_filter			=      5;
+static int			sym_counter			=      0;
+static int			display_weighted		=     -1;
+static const char		*cpu_list;
+
+/*
+ * Symbols
+ */
+
+struct sym_entry_source {
+	struct source_line	*source;
+	struct source_line	*lines;
+	struct source_line	**lines_tail;
+	pthread_mutex_t		lock;
+};
+
+struct sym_entry {
+	struct rb_node		rb_node;
+	struct list_head	node;
+	unsigned long		snap_count;
+	double			weight;
+	int			skip;
+	u16			name_len;
+	u8			origin;
+	struct map		*map;
+	struct sym_entry_source	*src;
+	unsigned long		count[0];
+};
+
+/*
+ * Source functions
+ */
+
+static inline struct symbol *sym_entry__symbol(struct sym_entry *self)
 {
-	top->print_entries = top->winsize.ws_row - HEADER_LINE_NR;
+       return ((void *)self) + symbol_conf.priv_size;
 }
 
-static void perf_top__sig_winch(int sig __maybe_unused,
-				siginfo_t *info __maybe_unused, void *arg __maybe_unused)
+void get_term_dimensions(struct winsize *ws)
 {
-	resize = 1;
+	char *s = getenv("LINES");
+
+	if (s != NULL) {
+		ws->ws_row = atoi(s);
+		s = getenv("COLUMNS");
+		if (s != NULL) {
+			ws->ws_col = atoi(s);
+			if (ws->ws_row && ws->ws_col)
+				return;
+		}
+	}
+#ifdef TIOCGWINSZ
+	if (ioctl(1, TIOCGWINSZ, ws) == 0 &&
+	    ws->ws_row && ws->ws_col)
+		return;
+#endif
+	ws->ws_row = 25;
+	ws->ws_col = 80;
 }
 
-static void perf_top__resize(struct perf_top *top)
+static void update_print_entries(struct winsize *ws)
 {
-	get_term_dimensions(&top->winsize);
-	perf_top__update_print_entries(top);
+	print_entries = ws->ws_row;
+
+	if (print_entries > 9)
+		print_entries -= 9;
 }
 
-static int perf_top__parse_source(struct perf_top *top, struct hist_entry *he)
+static void sig_winch_handler(int sig __used)
+{
+	get_term_dimensions(&winsize);
+	update_print_entries(&winsize);
+}
+
+static int parse_source(struct sym_entry *syme)
 {
 	struct symbol *sym;
-	struct annotation *notes;
+	struct sym_entry_source *source;
 	struct map *map;
-	int err = -1;
+	FILE *file;
+	char command[PATH_MAX*2];
+	const char *path;
+	u64 len;
 
-	if (!he || !he->ms.sym)
+	if (!syme)
 		return -1;
 
-	sym = he->ms.sym;
-	map = he->ms.map;
+	sym = sym_entry__symbol(syme);
+	map = syme->map;
 
 	/*
 	 * We can't annotate with just /proc/kallsyms
 	 */
-	if (map->dso->symtab_type == DSO_BINARY_TYPE__KALLSYMS &&
-	    !dso__is_kcore(map->dso)) {
-		pr_err("Can't annotate %s: No vmlinux file was found in the "
-		       "path\n", sym->name);
-		sleep(1);
+	if (map->dso->origin == DSO__ORIG_KERNEL)
 		return -1;
+
+	if (syme->src == NULL) {
+		syme->src = zalloc(sizeof(*source));
+		if (syme->src == NULL)
+			return -1;
+		pthread_mutex_init(&syme->src->lock, NULL);
 	}
 
-	notes = symbol__annotation(sym);
-	if (notes->src != NULL) {
-		pthread_mutex_lock(&notes->lock);
+	source = syme->src;
+
+	if (source->lines) {
+		pthread_mutex_lock(&source->lock);
 		goto out_assign;
 	}
+	path = map->dso->long_name;
 
-	pthread_mutex_lock(&notes->lock);
+	len = sym->end - sym->start;
 
-	if (symbol__alloc_hist(sym) < 0) {
-		pthread_mutex_unlock(&notes->lock);
-		pr_err("Not enough memory for annotating '%s' symbol!\n",
-		       sym->name);
-		sleep(1);
-		return err;
+	sprintf(command,
+		"objdump --start-address=%#0*Lx --stop-address=%#0*Lx -dS %s",
+		BITS_PER_LONG / 4, map__rip_2objdump(map, sym->start),
+		BITS_PER_LONG / 4, map__rip_2objdump(map, sym->end), path);
+
+	file = popen(command, "r");
+	if (!file)
+		return -1;
+
+	pthread_mutex_lock(&source->lock);
+	source->lines_tail = &source->lines;
+	while (!feof(file)) {
+		struct source_line *src;
+		size_t dummy = 0;
+		char *c, *sep;
+
+		src = malloc(sizeof(struct source_line));
+		assert(src != NULL);
+		memset(src, 0, sizeof(struct source_line));
+
+		if (getline(&src->line, &dummy, file) < 0)
+			break;
+		if (!src->line)
+			break;
+
+		c = strchr(src->line, '\n');
+		if (c)
+			*c = 0;
+
+		src->next = NULL;
+		*source->lines_tail = src;
+		source->lines_tail = &src->next;
+
+		src->eip = strtoull(src->line, &sep, 16);
+		if (*sep == ':')
+			src->eip = map__objdump_2ip(map, src->eip);
+		else /* this line has no ip info (e.g. source line) */
+			src->eip = 0;
 	}
-
-	err = symbol__annotate(sym, map, 0);
-	if (err == 0) {
+	pclose(file);
 out_assign:
-		top->sym_filter_entry = he;
+	sym_filter_entry = syme;
+	pthread_mutex_unlock(&source->lock);
+	return 0;
+}
+
+static void __zero_source_counters(struct sym_entry *syme)
+{
+	int i;
+	struct source_line *line;
+
+	line = syme->src->lines;
+	while (line) {
+		for (i = 0; i < nr_counters; i++)
+			line->count[i] = 0;
+		line = line->next;
 	}
-
-	pthread_mutex_unlock(&notes->lock);
-	return err;
 }
 
-static void __zero_source_counters(struct hist_entry *he)
+static void record_precise_ip(struct sym_entry *syme, int counter, u64 ip)
 {
-	struct symbol *sym = he->ms.sym;
-	symbol__annotate_zero_histograms(sym);
-}
+	struct source_line *line;
 
-static void ui__warn_map_erange(struct map *map, struct symbol *sym, u64 ip)
-{
-	struct utsname uts;
-	int err = uname(&uts);
-
-	ui__warning("Out of bounds address found:\n\n"
-		    "Addr:   %" PRIx64 "\n"
-		    "DSO:    %s %c\n"
-		    "Map:    %" PRIx64 "-%" PRIx64 "\n"
-		    "Symbol: %" PRIx64 "-%" PRIx64 " %c %s\n"
-		    "Arch:   %s\n"
-		    "Kernel: %s\n"
-		    "Tools:  %s\n\n"
-		    "Not all samples will be on the annotation output.\n\n"
-		    "Please report to linux-kernel@vger.kernel.org\n",
-		    ip, map->dso->long_name, dso__symtab_origin(map->dso),
-		    map->start, map->end, sym->start, sym->end,
-		    sym->binding == STB_GLOBAL ? 'g' :
-		    sym->binding == STB_LOCAL  ? 'l' : 'w', sym->name,
-		    err ? "[unknown]" : uts.machine,
-		    err ? "[unknown]" : uts.release, perf_version_string);
-	if (use_browser <= 0)
-		sleep(5);
-
-	map->erange_warned = true;
-}
-
-static void perf_top__record_precise_ip(struct perf_top *top,
-					struct hist_entry *he,
-					int counter, u64 ip)
-{
-	struct annotation *notes;
-	struct symbol *sym;
-	int err = 0;
-
-	if (he == NULL || he->ms.sym == NULL ||
-	    ((top->sym_filter_entry == NULL ||
-	      top->sym_filter_entry->ms.sym != he->ms.sym) && use_browser != 1))
+	if (syme != sym_filter_entry)
 		return;
 
-	sym = he->ms.sym;
-	notes = symbol__annotation(sym);
-
-	if (pthread_mutex_trylock(&notes->lock))
+	if (pthread_mutex_trylock(&syme->src->lock))
 		return;
 
-	ip = he->ms.map->map_ip(he->ms.map, ip);
-
-	if (ui__has_annotation())
-		err = hist_entry__inc_addr_samples(he, counter, ip);
-
-	pthread_mutex_unlock(&notes->lock);
-
-	/*
-	 * This function is now called with he->hists->lock held.
-	 * Release it before going to sleep.
-	 */
-	pthread_mutex_unlock(&he->hists->lock);
-
-	if (err == -ERANGE && !he->ms.map->erange_warned)
-		ui__warn_map_erange(he->ms.map, sym, ip);
-	else if (err == -ENOMEM) {
-		pr_err("Not enough memory for annotating '%s' symbol!\n",
-		       sym->name);
-		sleep(1);
-	}
-
-	pthread_mutex_lock(&he->hists->lock);
-}
-
-static void perf_top__show_details(struct perf_top *top)
-{
-	struct hist_entry *he = top->sym_filter_entry;
-	struct annotation *notes;
-	struct symbol *symbol;
-	int more;
-
-	if (!he)
-		return;
-
-	symbol = he->ms.sym;
-	notes = symbol__annotation(symbol);
-
-	pthread_mutex_lock(&notes->lock);
-
-	if (notes->src == NULL)
+	if (syme->src == NULL || syme->src->source == NULL)
 		goto out_unlock;
 
-	printf("Showing %s for %s\n", perf_evsel__name(top->sym_evsel), symbol->name);
-	printf("  Events  Pcnt (>=%d%%)\n", top->sym_pcnt_filter);
-
-	more = symbol__annotate_printf(symbol, he->ms.map, top->sym_evsel,
-				       0, top->sym_pcnt_filter, top->print_entries, 4);
-
-	if (top->evlist->enabled) {
-		if (top->zero)
-			symbol__annotate_zero_histogram(symbol, top->sym_evsel->idx);
-		else
-			symbol__annotate_decay_histogram(symbol, top->sym_evsel->idx);
+	for (line = syme->src->lines; line; line = line->next) {
+		/* skip lines without IP info */
+		if (line->eip == 0)
+			continue;
+		if (line->eip == ip) {
+			line->count[counter]++;
+			break;
+		}
+		if (line->eip > ip)
+			break;
 	}
-	if (more != 0)
-		printf("%d lines not displayed, maybe increase display entries [e]\n", more);
 out_unlock:
-	pthread_mutex_unlock(&notes->lock);
+	pthread_mutex_unlock(&syme->src->lock);
 }
 
-static void perf_top__print_sym_table(struct perf_top *top)
+#define PATTERN_LEN		(BITS_PER_LONG / 4 + 2)
+
+static void lookup_sym_source(struct sym_entry *syme)
 {
-	char bf[160];
-	int printed = 0;
-	const int win_width = top->winsize.ws_col - 1;
-	struct hists *hists = evsel__hists(top->sym_evsel);
+	struct symbol *symbol = sym_entry__symbol(syme);
+	struct source_line *line;
+	char pattern[PATTERN_LEN + 1];
+
+	sprintf(pattern, "%0*Lx <", BITS_PER_LONG / 4,
+		map__rip_2objdump(syme->map, symbol->start));
+
+	pthread_mutex_lock(&syme->src->lock);
+	for (line = syme->src->lines; line; line = line->next) {
+		if (memcmp(line->line, pattern, PATTERN_LEN) == 0) {
+			syme->src->source = line;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&syme->src->lock);
+}
+
+static void show_lines(struct source_line *queue, int count, int total)
+{
+	int i;
+	struct source_line *line;
+
+	line = queue;
+	for (i = 0; i < count; i++) {
+		float pcnt = 100.0*(float)line->count[sym_counter]/(float)total;
+
+		printf("%8li %4.1f%%\t%s\n", line->count[sym_counter], pcnt, line->line);
+		line = line->next;
+	}
+}
+
+#define TRACE_COUNT     3
+
+static void show_details(struct sym_entry *syme)
+{
+	struct symbol *symbol;
+	struct source_line *line;
+	struct source_line *line_queue = NULL;
+	int displayed = 0;
+	int line_queue_count = 0, total = 0, more = 0;
+
+	if (!syme)
+		return;
+
+	if (!syme->src->source)
+		lookup_sym_source(syme);
+
+	if (!syme->src->source)
+		return;
+
+	symbol = sym_entry__symbol(syme);
+	printf("Showing %s for %s\n", event_name(sym_counter), symbol->name);
+	printf("  Events  Pcnt (>=%d%%)\n", sym_pcnt_filter);
+
+	pthread_mutex_lock(&syme->src->lock);
+	line = syme->src->source;
+	while (line) {
+		total += line->count[sym_counter];
+		line = line->next;
+	}
+
+	line = syme->src->source;
+	while (line) {
+		float pcnt = 0.0;
+
+		if (!line_queue_count)
+			line_queue = line;
+		line_queue_count++;
+
+		if (line->count[sym_counter])
+			pcnt = 100.0 * line->count[sym_counter] / (float)total;
+		if (pcnt >= (float)sym_pcnt_filter) {
+			if (displayed <= print_entries)
+				show_lines(line_queue, line_queue_count, total);
+			else more++;
+			displayed += line_queue_count;
+			line_queue_count = 0;
+			line_queue = NULL;
+		} else if (line_queue_count > TRACE_COUNT) {
+			line_queue = line_queue->next;
+			line_queue_count--;
+		}
+
+		line->count[sym_counter] = zero ? 0 : line->count[sym_counter] * 7 / 8;
+		line = line->next;
+	}
+	pthread_mutex_unlock(&syme->src->lock);
+	if (more)
+		printf("%d lines not displayed, maybe increase display entries [e]\n", more);
+}
+
+/*
+ * Symbols will be added here in event__process_sample and will get out
+ * after decayed.
+ */
+static LIST_HEAD(active_symbols);
+static pthread_mutex_t active_symbols_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * Ordering weight: count-1 * count-2 * ... / count-n
+ */
+static double sym_weight(const struct sym_entry *sym)
+{
+	double weight = sym->snap_count;
+	int counter;
+
+	if (!display_weighted)
+		return weight;
+
+	for (counter = 1; counter < nr_counters-1; counter++)
+		weight *= sym->count[counter];
+
+	weight /= (sym->count[counter] + 1);
+
+	return weight;
+}
+
+static long			samples;
+static long			kernel_samples, us_samples;
+static long			exact_samples;
+static long			guest_us_samples, guest_kernel_samples;
+static const char		CONSOLE_CLEAR[] = "[H[2J";
+
+static void __list_insert_active_sym(struct sym_entry *syme)
+{
+	list_add(&syme->node, &active_symbols);
+}
+
+static void list_remove_active_sym(struct sym_entry *syme)
+{
+	pthread_mutex_lock(&active_symbols_lock);
+	list_del_init(&syme->node);
+	pthread_mutex_unlock(&active_symbols_lock);
+}
+
+static void rb_insert_active_sym(struct rb_root *tree, struct sym_entry *se)
+{
+	struct rb_node **p = &tree->rb_node;
+	struct rb_node *parent = NULL;
+	struct sym_entry *iter;
+
+	while (*p != NULL) {
+		parent = *p;
+		iter = rb_entry(parent, struct sym_entry, rb_node);
+
+		if (se->weight > iter->weight)
+			p = &(*p)->rb_left;
+		else
+			p = &(*p)->rb_right;
+	}
+
+	rb_link_node(&se->rb_node, parent, p);
+	rb_insert_color(&se->rb_node, tree);
+}
+
+static void print_sym_table(void)
+{
+	int printed = 0, j;
+	int counter, snap = !display_weighted ? sym_counter : 0;
+	float samples_per_sec = samples/delay_secs;
+	float ksamples_per_sec = kernel_samples/delay_secs;
+	float us_samples_per_sec = (us_samples)/delay_secs;
+	float guest_kernel_samples_per_sec = (guest_kernel_samples)/delay_secs;
+	float guest_us_samples_per_sec = (guest_us_samples)/delay_secs;
+	float esamples_percent = (100.0*exact_samples)/samples;
+	float sum_ksamples = 0.0;
+	struct sym_entry *syme, *n;
+	struct rb_root tmp = RB_ROOT;
+	struct rb_node *nd;
+	int sym_width = 0, dso_width = 0, dso_short_width = 0;
+	const int win_width = winsize.ws_col - 1;
+
+	samples = us_samples = kernel_samples = exact_samples = 0;
+	guest_kernel_samples = guest_us_samples = 0;
+
+	/* Sort the active symbols */
+	pthread_mutex_lock(&active_symbols_lock);
+	syme = list_entry(active_symbols.next, struct sym_entry, node);
+	pthread_mutex_unlock(&active_symbols_lock);
+
+	list_for_each_entry_safe_from(syme, n, &active_symbols, node) {
+		syme->snap_count = syme->count[snap];
+		if (syme->snap_count != 0) {
+
+			if ((hide_user_symbols &&
+			     syme->origin == PERF_RECORD_MISC_USER) ||
+			    (hide_kernel_symbols &&
+			     syme->origin == PERF_RECORD_MISC_KERNEL)) {
+				list_remove_active_sym(syme);
+				continue;
+			}
+			syme->weight = sym_weight(syme);
+			rb_insert_active_sym(&tmp, syme);
+			sum_ksamples += syme->snap_count;
+
+			for (j = 0; j < nr_counters; j++)
+				syme->count[j] = zero ? 0 : syme->count[j] * 7 / 8;
+		} else
+			list_remove_active_sym(syme);
+	}
 
 	puts(CONSOLE_CLEAR);
 
-	perf_top__header_snprintf(top, bf, sizeof(bf));
-	printf("%s\n", bf);
+	printf("%-*.*s\n", win_width, win_width, graph_dotted_line);
+	if (!perf_guest) {
+		printf("   PerfTop:%8.0f irqs/sec  kernel:%4.1f%%"
+			"  exact: %4.1f%% [",
+			samples_per_sec,
+			100.0 - (100.0 * ((samples_per_sec - ksamples_per_sec) /
+					 samples_per_sec)),
+			esamples_percent);
+	} else {
+		printf("   PerfTop:%8.0f irqs/sec  kernel:%4.1f%% us:%4.1f%%"
+			" guest kernel:%4.1f%% guest us:%4.1f%%"
+			" exact: %4.1f%% [",
+			samples_per_sec,
+			100.0 - (100.0 * ((samples_per_sec-ksamples_per_sec) /
+					  samples_per_sec)),
+			100.0 - (100.0 * ((samples_per_sec-us_samples_per_sec) /
+					  samples_per_sec)),
+			100.0 - (100.0 * ((samples_per_sec -
+						guest_kernel_samples_per_sec) /
+					  samples_per_sec)),
+			100.0 - (100.0 * ((samples_per_sec -
+					   guest_us_samples_per_sec) /
+					  samples_per_sec)),
+			esamples_percent);
+	}
 
-	perf_top__reset_sample_counters(top);
+	if (nr_counters == 1 || !display_weighted) {
+		printf("%Ld", (u64)attrs[0].sample_period);
+		if (freq)
+			printf("Hz ");
+		else
+			printf(" ");
+	}
+
+	if (!display_weighted)
+		printf("%s", event_name(sym_counter));
+	else for (counter = 0; counter < nr_counters; counter++) {
+		if (counter)
+			printf("/");
+
+		printf("%s", event_name(counter));
+	}
+
+	printf( "], ");
+
+	if (target_pid != -1)
+		printf(" (target_pid: %d", target_pid);
+	else if (target_tid != -1)
+		printf(" (target_tid: %d", target_tid);
+	else
+		printf(" (all");
+
+	if (profile_cpu != -1)
+		printf(", cpu: %d)\n", profile_cpu);
+	else {
+		if (target_tid != -1)
+			printf(")\n");
+		else
+			printf(", %d CPUs)\n", nr_cpus);
+	}
 
 	printf("%-*.*s\n", win_width, win_width, graph_dotted_line);
 
-	if (hists->stats.nr_lost_warned !=
-	    hists->stats.nr_events[PERF_RECORD_LOST]) {
-		hists->stats.nr_lost_warned =
-			      hists->stats.nr_events[PERF_RECORD_LOST];
-		color_fprintf(stdout, PERF_COLOR_RED,
-			      "WARNING: LOST %d chunks, Check IO/CPU overload",
-			      hists->stats.nr_lost_warned);
-		++printed;
-	}
-
-	if (top->sym_filter_entry) {
-		perf_top__show_details(top);
+	if (sym_filter_entry) {
+		show_details(sym_filter_entry);
 		return;
 	}
 
-	if (top->evlist->enabled) {
-		if (top->zero) {
-			hists__delete_entries(hists);
-		} else {
-			hists__decay_entries(hists, top->hide_user_symbols,
-					     top->hide_kernel_symbols);
-		}
+	/*
+	 * Find the longest symbol name that will be displayed
+	 */
+	for (nd = rb_first(&tmp); nd; nd = rb_next(nd)) {
+		syme = rb_entry(nd, struct sym_entry, rb_node);
+		if (++printed > print_entries ||
+		    (int)syme->snap_count < count_filter)
+			continue;
+
+		if (syme->map->dso->long_name_len > dso_width)
+			dso_width = syme->map->dso->long_name_len;
+
+		if (syme->map->dso->short_name_len > dso_short_width)
+			dso_short_width = syme->map->dso->short_name_len;
+
+		if (syme->name_len > sym_width)
+			sym_width = syme->name_len;
 	}
 
-	hists__collapse_resort(hists, NULL);
-	hists__output_resort(hists, NULL);
+	printed = 0;
 
-	hists__output_recalc_col_len(hists, top->print_entries - printed);
+	if (sym_width + dso_width > winsize.ws_col - 29) {
+		dso_width = dso_short_width;
+		if (sym_width + dso_width > winsize.ws_col - 29)
+			sym_width = winsize.ws_col - dso_width - 29;
+	}
 	putchar('\n');
-	hists__fprintf(hists, false, top->print_entries - printed, win_width,
-		       top->min_percent, stdout);
+	if (nr_counters == 1)
+		printf("             samples  pcnt");
+	else
+		printf("   weight    samples  pcnt");
+
+	if (verbose)
+		printf("         RIP       ");
+	printf(" %-*.*s DSO\n", sym_width, sym_width, "function");
+	printf("   %s    _______ _____",
+	       nr_counters == 1 ? "      " : "______");
+	if (verbose)
+		printf(" ________________");
+	printf(" %-*.*s", sym_width, sym_width, graph_line);
+	printf(" %-*.*s", dso_width, dso_width, graph_line);
+	puts("\n");
+
+	for (nd = rb_first(&tmp); nd; nd = rb_next(nd)) {
+		struct symbol *sym;
+		double pcnt;
+
+		syme = rb_entry(nd, struct sym_entry, rb_node);
+		sym = sym_entry__symbol(syme);
+		if (++printed > print_entries || (int)syme->snap_count < count_filter)
+			continue;
+
+		pcnt = 100.0 - (100.0 * ((sum_ksamples - syme->snap_count) /
+					 sum_ksamples));
+
+		if (nr_counters == 1 || !display_weighted)
+			printf("%20.2f ", syme->weight);
+		else
+			printf("%9.1f %10ld ", syme->weight, syme->snap_count);
+
+		percent_color_fprintf(stdout, "%4.1f%%", pcnt);
+		if (verbose)
+			printf(" %016llx", sym->start);
+		printf(" %-*.*s", sym_width, sym_width, sym->name);
+		printf(" %-*.*s\n", dso_width, dso_width,
+		       dso_width >= syme->map->dso->long_name_len ?
+					syme->map->dso->long_name :
+					syme->map->dso->short_name);
+	}
 }
 
 static void prompt_integer(int *target, const char *msg)
@@ -337,18 +680,18 @@ static void prompt_percent(int *target, const char *msg)
 		*target = tmp;
 }
 
-static void perf_top__prompt_symbol(struct perf_top *top, const char *msg)
+static void prompt_symbol(struct sym_entry **target, const char *msg)
 {
 	char *buf = malloc(0), *p;
-	struct hist_entry *syme = top->sym_filter_entry, *n, *found = NULL;
-	struct hists *hists = evsel__hists(top->sym_evsel);
-	struct rb_node *next;
+	struct sym_entry *syme = *target, *n, *found = NULL;
 	size_t dummy = 0;
 
 	/* zero counters of active symbol */
 	if (syme) {
+		pthread_mutex_lock(&syme->src->lock);
 		__zero_source_counters(syme);
-		top->sym_filter_entry = NULL;
+		*target = NULL;
+		pthread_mutex_unlock(&syme->src->lock);
 	}
 
 	fprintf(stdout, "\n%s: ", msg);
@@ -359,59 +702,66 @@ static void perf_top__prompt_symbol(struct perf_top *top, const char *msg)
 	if (p)
 		*p = 0;
 
-	next = rb_first(&hists->entries);
-	while (next) {
-		n = rb_entry(next, struct hist_entry, rb_node);
-		if (n->ms.sym && !strcmp(buf, n->ms.sym->name)) {
-			found = n;
+	pthread_mutex_lock(&active_symbols_lock);
+	syme = list_entry(active_symbols.next, struct sym_entry, node);
+	pthread_mutex_unlock(&active_symbols_lock);
+
+	list_for_each_entry_safe_from(syme, n, &active_symbols, node) {
+		struct symbol *sym = sym_entry__symbol(syme);
+
+		if (!strcmp(buf, sym->name)) {
+			found = syme;
 			break;
 		}
-		next = rb_next(&n->rb_node);
 	}
 
 	if (!found) {
 		fprintf(stderr, "Sorry, %s is not active.\n", buf);
 		sleep(1);
+		return;
 	} else
-		perf_top__parse_source(top, found);
+		parse_source(found);
 
 out_free:
 	free(buf);
 }
 
-static void perf_top__print_mapped_keys(struct perf_top *top)
+static void print_mapped_keys(void)
 {
 	char *name = NULL;
 
-	if (top->sym_filter_entry) {
-		struct symbol *sym = top->sym_filter_entry->ms.sym;
+	if (sym_filter_entry) {
+		struct symbol *sym = sym_entry__symbol(sym_filter_entry);
 		name = sym->name;
 	}
 
 	fprintf(stdout, "\nMapped keys:\n");
-	fprintf(stdout, "\t[d]     display refresh delay.             \t(%d)\n", top->delay_secs);
-	fprintf(stdout, "\t[e]     display entries (lines).           \t(%d)\n", top->print_entries);
+	fprintf(stdout, "\t[d]     display refresh delay.             \t(%d)\n", delay_secs);
+	fprintf(stdout, "\t[e]     display entries (lines).           \t(%d)\n", print_entries);
 
-	if (top->evlist->nr_entries > 1)
-		fprintf(stdout, "\t[E]     active event counter.              \t(%s)\n", perf_evsel__name(top->sym_evsel));
+	if (nr_counters > 1)
+		fprintf(stdout, "\t[E]     active event counter.              \t(%s)\n", event_name(sym_counter));
 
-	fprintf(stdout, "\t[f]     profile display filter (count).    \t(%d)\n", top->count_filter);
+	fprintf(stdout, "\t[f]     profile display filter (count).    \t(%d)\n", count_filter);
 
-	fprintf(stdout, "\t[F]     annotate display filter (percent). \t(%d%%)\n", top->sym_pcnt_filter);
+	fprintf(stdout, "\t[F]     annotate display filter (percent). \t(%d%%)\n", sym_pcnt_filter);
 	fprintf(stdout, "\t[s]     annotate symbol.                   \t(%s)\n", name?: "NULL");
 	fprintf(stdout, "\t[S]     stop annotation.\n");
 
+	if (nr_counters > 1)
+		fprintf(stdout, "\t[w]     toggle display weighted/count[E]r. \t(%d)\n", display_weighted ? 1 : 0);
+
 	fprintf(stdout,
 		"\t[K]     hide kernel_symbols symbols.     \t(%s)\n",
-		top->hide_kernel_symbols ? "yes" : "no");
+		hide_kernel_symbols ? "yes" : "no");
 	fprintf(stdout,
 		"\t[U]     hide user symbols.               \t(%s)\n",
-		top->hide_user_symbols ? "yes" : "no");
-	fprintf(stdout, "\t[z]     toggle sample zeroing.             \t(%d)\n", top->zero ? 1 : 0);
+		hide_user_symbols ? "yes" : "no");
+	fprintf(stdout, "\t[z]     toggle sample zeroing.             \t(%d)\n", zero ? 1 : 0);
 	fprintf(stdout, "\t[qQ]    quit.\n");
 }
 
-static int perf_top__key_mapped(struct perf_top *top, int c)
+static int key_mapped(int c)
 {
 	switch (c) {
 		case 'd':
@@ -427,7 +777,8 @@ static int perf_top__key_mapped(struct perf_top *top, int c)
 		case 'S':
 			return 1;
 		case 'E':
-			return top->evlist->nr_entries > 1 ? 1 : 0;
+		case 'w':
+			return nr_counters > 1 ? 1 : 0;
 		default:
 			break;
 	}
@@ -435,232 +786,158 @@ static int perf_top__key_mapped(struct perf_top *top, int c)
 	return 0;
 }
 
-static bool perf_top__handle_keypress(struct perf_top *top, int c)
+static void handle_keypress(struct perf_session *session, int c)
 {
-	bool ret = true;
-
-	if (!perf_top__key_mapped(top, c)) {
+	if (!key_mapped(c)) {
 		struct pollfd stdin_poll = { .fd = 0, .events = POLLIN };
-		struct termios save;
+		struct termios tc, save;
 
-		perf_top__print_mapped_keys(top);
+		print_mapped_keys();
 		fprintf(stdout, "\nEnter selection, or unmapped key to continue: ");
 		fflush(stdout);
 
-		set_term_quiet_input(&save);
+		tcgetattr(0, &save);
+		tc = save;
+		tc.c_lflag &= ~(ICANON | ECHO);
+		tc.c_cc[VMIN] = 0;
+		tc.c_cc[VTIME] = 0;
+		tcsetattr(0, TCSANOW, &tc);
 
 		poll(&stdin_poll, 1, -1);
 		c = getc(stdin);
 
 		tcsetattr(0, TCSAFLUSH, &save);
-		if (!perf_top__key_mapped(top, c))
-			return ret;
+		if (!key_mapped(c))
+			return;
 	}
 
 	switch (c) {
 		case 'd':
-			prompt_integer(&top->delay_secs, "Enter display delay");
-			if (top->delay_secs < 1)
-				top->delay_secs = 1;
+			prompt_integer(&delay_secs, "Enter display delay");
+			if (delay_secs < 1)
+				delay_secs = 1;
 			break;
 		case 'e':
-			prompt_integer(&top->print_entries, "Enter display entries (lines)");
-			if (top->print_entries == 0) {
-				struct sigaction act = {
-					.sa_sigaction = perf_top__sig_winch,
-					.sa_flags     = SA_SIGINFO,
-				};
-				perf_top__resize(top);
-				sigaction(SIGWINCH, &act, NULL);
-			} else {
+			prompt_integer(&print_entries, "Enter display entries (lines)");
+			if (print_entries == 0) {
+				sig_winch_handler(SIGWINCH);
+				signal(SIGWINCH, sig_winch_handler);
+			} else
 				signal(SIGWINCH, SIG_DFL);
-			}
 			break;
 		case 'E':
-			if (top->evlist->nr_entries > 1) {
-				/* Select 0 as the default event: */
-				int counter = 0;
+			if (nr_counters > 1) {
+				int i;
 
 				fprintf(stderr, "\nAvailable events:");
+				for (i = 0; i < nr_counters; i++)
+					fprintf(stderr, "\n\t%d %s", i, event_name(i));
 
-				evlist__for_each(top->evlist, top->sym_evsel)
-					fprintf(stderr, "\n\t%d %s", top->sym_evsel->idx, perf_evsel__name(top->sym_evsel));
+				prompt_integer(&sym_counter, "Enter details event counter");
 
-				prompt_integer(&counter, "Enter details event counter");
-
-				if (counter >= top->evlist->nr_entries) {
-					top->sym_evsel = perf_evlist__first(top->evlist);
-					fprintf(stderr, "Sorry, no such event, using %s.\n", perf_evsel__name(top->sym_evsel));
+				if (sym_counter >= nr_counters) {
+					fprintf(stderr, "Sorry, no such event, using %s.\n", event_name(0));
+					sym_counter = 0;
 					sleep(1);
-					break;
 				}
-				evlist__for_each(top->evlist, top->sym_evsel)
-					if (top->sym_evsel->idx == counter)
-						break;
-			} else
-				top->sym_evsel = perf_evlist__first(top->evlist);
+			} else sym_counter = 0;
 			break;
 		case 'f':
-			prompt_integer(&top->count_filter, "Enter display event count filter");
+			prompt_integer(&count_filter, "Enter display event count filter");
 			break;
 		case 'F':
-			prompt_percent(&top->sym_pcnt_filter,
-				       "Enter details display event filter (percent)");
+			prompt_percent(&sym_pcnt_filter, "Enter details display event filter (percent)");
 			break;
 		case 'K':
-			top->hide_kernel_symbols = !top->hide_kernel_symbols;
+			hide_kernel_symbols = !hide_kernel_symbols;
 			break;
 		case 'q':
 		case 'Q':
 			printf("exiting.\n");
-			if (top->dump_symtab)
-				perf_session__fprintf_dsos(top->session, stderr);
-			ret = false;
-			break;
+			if (dump_symtab)
+				perf_session__fprintf_dsos(session, stderr);
+			exit(0);
 		case 's':
-			perf_top__prompt_symbol(top, "Enter details symbol");
+			prompt_symbol(&sym_filter_entry, "Enter details symbol");
 			break;
 		case 'S':
-			if (!top->sym_filter_entry)
+			if (!sym_filter_entry)
 				break;
 			else {
-				struct hist_entry *syme = top->sym_filter_entry;
+				struct sym_entry *syme = sym_filter_entry;
 
-				top->sym_filter_entry = NULL;
+				pthread_mutex_lock(&syme->src->lock);
+				sym_filter_entry = NULL;
 				__zero_source_counters(syme);
+				pthread_mutex_unlock(&syme->src->lock);
 			}
 			break;
 		case 'U':
-			top->hide_user_symbols = !top->hide_user_symbols;
+			hide_user_symbols = !hide_user_symbols;
+			break;
+		case 'w':
+			display_weighted = ~display_weighted;
 			break;
 		case 'z':
-			top->zero = !top->zero;
+			zero = !zero;
 			break;
 		default:
 			break;
 	}
-
-	return ret;
 }
 
-static void perf_top__sort_new_samples(void *arg)
-{
-	struct perf_top *t = arg;
-	struct hists *hists;
-
-	perf_top__reset_sample_counters(t);
-
-	if (t->evlist->selected != NULL)
-		t->sym_evsel = t->evlist->selected;
-
-	hists = evsel__hists(t->sym_evsel);
-
-	if (t->evlist->enabled) {
-		if (t->zero) {
-			hists__delete_entries(hists);
-		} else {
-			hists__decay_entries(hists, t->hide_user_symbols,
-					     t->hide_kernel_symbols);
-		}
-	}
-
-	hists__collapse_resort(hists, NULL);
-	hists__output_resort(hists, NULL);
-}
-
-static void *display_thread_tui(void *arg)
-{
-	struct perf_evsel *pos;
-	struct perf_top *top = arg;
-	const char *help = "For a higher level overview, try: perf top --sort comm,dso";
-	struct hist_browser_timer hbt = {
-		.timer		= perf_top__sort_new_samples,
-		.arg		= top,
-		.refresh	= top->delay_secs,
-	};
-
-	perf_top__sort_new_samples(top);
-
-	/*
-	 * Initialize the uid_filter_str, in the future the TUI will allow
-	 * Zooming in/out UIDs. For now juse use whatever the user passed
-	 * via --uid.
-	 */
-	evlist__for_each(top->evlist, pos) {
-		struct hists *hists = evsel__hists(pos);
-		hists->uid_filter_str = top->record_opts.target.uid_str;
-	}
-
-	perf_evlist__tui_browse_hists(top->evlist, help, &hbt,
-				      top->min_percent,
-				      &top->session->header.env);
-
-	done = 1;
-	return NULL;
-}
-
-static void display_sig(int sig __maybe_unused)
-{
-	done = 1;
-}
-
-static void display_setup_sig(void)
-{
-	signal(SIGSEGV, sighandler_dump_stack);
-	signal(SIGFPE, sighandler_dump_stack);
-	signal(SIGINT,  display_sig);
-	signal(SIGQUIT, display_sig);
-	signal(SIGTERM, display_sig);
-}
-
-static void *display_thread(void *arg)
+static void *display_thread(void *arg __used)
 {
 	struct pollfd stdin_poll = { .fd = 0, .events = POLLIN };
-	struct termios save;
-	struct perf_top *top = arg;
+	struct termios tc, save;
 	int delay_msecs, c;
+	struct perf_session *session = (struct perf_session *) arg;
 
-	display_setup_sig();
-	pthread__unblock_sigwinch();
+	tcgetattr(0, &save);
+	tc = save;
+	tc.c_lflag &= ~(ICANON | ECHO);
+	tc.c_cc[VMIN] = 0;
+	tc.c_cc[VTIME] = 0;
+
 repeat:
-	delay_msecs = top->delay_secs * 1000;
-	set_term_quiet_input(&save);
+	delay_msecs = delay_secs * 1000;
+	tcsetattr(0, TCSANOW, &tc);
 	/* trash return*/
 	getc(stdin);
 
-	while (!done) {
-		perf_top__print_sym_table(top);
-		/*
-		 * Either timeout expired or we got an EINTR due to SIGWINCH,
-		 * refresh screen in both cases.
-		 */
-		switch (poll(&stdin_poll, 1, delay_msecs)) {
-		case 0:
-			continue;
-		case -1:
-			if (errno == EINTR)
-				continue;
-			__fallthrough;
-		default:
-			c = getc(stdin);
-			tcsetattr(0, TCSAFLUSH, &save);
+	do {
+		print_sym_table();
+	} while (!poll(&stdin_poll, 1, delay_msecs) == 1);
 
-			if (perf_top__handle_keypress(top, c))
-				goto repeat;
-			done = 1;
-		}
-	}
-
+	c = getc(stdin);
 	tcsetattr(0, TCSAFLUSH, &save);
+
+	handle_keypress(session, c);
+	goto repeat;
+
 	return NULL;
 }
 
+/* Tag samples to be skipped. */
+static const char *skip_symbols[] = {
+	"default_idle",
+	"cpu_idle",
+	"enter_idle",
+	"exit_idle",
+	"mwait_idle",
+	"mwait_idle_with_hints",
+	"poll_idle",
+	"ppc64_runlatch_off",
+	"pseries_dedicated_idle_sleep",
+	NULL
+};
+
 static int symbol_filter(struct map *map, struct symbol *sym)
 {
+	struct sym_entry *syme;
 	const char *name = sym->name;
+	int i;
 
-	if (!__map__is_kernel(map))
-		return 0;
 	/*
 	 * ppc64 uses function descriptors and appends a '.' to the
 	 * start of every instruction address. Remove it.
@@ -677,86 +954,84 @@ static int symbol_filter(struct map *map, struct symbol *sym)
 	    strstr(name, "_text_end"))
 		return 1;
 
-	if (symbol__is_idle(sym))
-		sym->ignore = true;
+	syme = symbol__priv(sym);
+	syme->map = map;
+	syme->src = NULL;
 
-	return 0;
-}
-
-static int hist_iter__top_callback(struct hist_entry_iter *iter,
-				   struct addr_location *al, bool single,
-				   void *arg)
-{
-	struct perf_top *top = arg;
-	struct hist_entry *he = iter->he;
-	struct perf_evsel *evsel = iter->evsel;
-
-	if (sort__has_sym && single) {
-		u64 ip = al->addr;
-
-		if (al->map)
-			ip = al->map->unmap_ip(al->map, ip);
-
-		perf_top__record_precise_ip(top, he, evsel->idx, ip);
+	if (!sym_filter_entry && sym_filter && !strcmp(name, sym_filter)) {
+		/* schedule initial sym_filter_entry setup */
+		sym_filter_entry_sched = syme;
+		sym_filter = NULL;
 	}
 
-	hist__account_cycles(iter->sample->branch_stack, al, iter->sample,
-		     !(top->record_opts.branch_stack & PERF_SAMPLE_BRANCH_ANY));
+	for (i = 0; skip_symbols[i]; i++) {
+		if (!strcmp(skip_symbols[i], name)) {
+			syme->skip = 1;
+			break;
+		}
+	}
+
+	if (!syme->skip)
+		syme->name_len = strlen(sym->name);
+
 	return 0;
 }
 
-static void perf_event__process_sample(struct perf_tool *tool,
-				       const union perf_event *event,
-				       struct perf_evsel *evsel,
-				       struct perf_sample *sample,
-				       struct machine *machine)
+static void event__process_sample(const event_t *self,
+				 struct perf_session *session, int counter)
 {
-	struct perf_top *top = container_of(tool, struct perf_top, tool);
+	u64 ip = self->ip.ip;
+	struct sym_entry *syme;
 	struct addr_location al;
-	int err;
+	struct sample_data data;
+	struct machine *machine;
+	u8 origin = self->header.misc & PERF_RECORD_MISC_CPUMODE_MASK;
+
+	++samples;
+
+	switch (origin) {
+	case PERF_RECORD_MISC_USER:
+		++us_samples;
+		if (hide_user_symbols)
+			return;
+		machine = perf_session__find_host_machine(session);
+		break;
+	case PERF_RECORD_MISC_KERNEL:
+		++kernel_samples;
+		if (hide_kernel_symbols)
+			return;
+		machine = perf_session__find_host_machine(session);
+		break;
+	case PERF_RECORD_MISC_GUEST_KERNEL:
+		++guest_kernel_samples;
+		machine = perf_session__find_machine(session, self->ip.pid);
+		break;
+	case PERF_RECORD_MISC_GUEST_USER:
+		++guest_us_samples;
+		/*
+		 * TODO: we don't process guest user from host side
+		 * except simple counting.
+		 */
+		return;
+	default:
+		return;
+	}
 
 	if (!machine && perf_guest) {
-		static struct intlist *seen;
-
-		if (!seen)
-			seen = intlist__new(NULL);
-
-		if (!intlist__has_entry(seen, sample->pid)) {
-			pr_err("Can't find guest [%d]'s kernel information\n",
-				sample->pid);
-			intlist__add(seen, sample->pid);
-		}
+		pr_err("Can't find guest [%d]'s kernel information\n",
+			self->ip.pid);
 		return;
 	}
 
-	if (!machine) {
-		pr_err("%u unprocessable samples recorded.\r",
-		       top->session->evlist->stats.nr_unprocessable_samples++);
+	if (self->header.misc & PERF_RECORD_MISC_EXACT_IP)
+		exact_samples++;
+
+	if (event__preprocess_sample(self, session, &al, &data,
+				     symbol_filter) < 0 ||
+	    al.filtered)
 		return;
-	}
-
-	if (event->header.misc & PERF_RECORD_MISC_EXACT_IP)
-		top->exact_samples++;
-
-	if (perf_event__preprocess_sample(event, machine, &al, sample) < 0)
-		return;
-
-	if (!top->kptr_restrict_warned &&
-	    symbol_conf.kptr_restrict &&
-	    al.cpumode == PERF_RECORD_MISC_KERNEL) {
-		ui__warning(
-"Kernel address maps (/proc/{kallsyms,modules}) are restricted.\n\n"
-"Check /proc/sys/kernel/kptr_restrict.\n\n"
-"Kernel%s samples will not be resolved.\n",
-			  al.map && !RB_EMPTY_ROOT(&al.map->dso->symbols[MAP__FUNCTION]) ?
-			  " modules" : "");
-		if (use_browser <= 0)
-			sleep(5);
-		top->kptr_restrict_warned = true;
-	}
 
 	if (al.sym == NULL) {
-		const char *msg = "Kernel samples will not be resolved.\n";
 		/*
 		 * As we do lazy loading of symtabs we only will know if the
 		 * specified vmlinux file is invalid when we actually have a
@@ -768,577 +1043,428 @@ static void perf_event__process_sample(struct perf_tool *tool,
 		 * --hide-kernel-symbols, even if the user specifies an
 		 * invalid --vmlinux ;-)
 		 */
-		if (!top->kptr_restrict_warned && !top->vmlinux_warned &&
-		    al.map == machine->vmlinux_maps[MAP__FUNCTION] &&
+		if (al.map == machine->vmlinux_maps[MAP__FUNCTION] &&
 		    RB_EMPTY_ROOT(&al.map->dso->symbols[MAP__FUNCTION])) {
-			if (symbol_conf.vmlinux_name) {
-				char serr[256];
-				dso__strerror_load(al.map->dso, serr, sizeof(serr));
-				ui__warning("The %s file can't be used: %s\n%s",
-					    symbol_conf.vmlinux_name, serr, msg);
-			} else {
-				ui__warning("A vmlinux file was not found.\n%s",
-					    msg);
-			}
+			pr_err("The %s file can't be used\n",
+			       symbol_conf.vmlinux_name);
+			exit(1);
+		}
 
-			if (use_browser <= 0)
-				sleep(5);
-			top->vmlinux_warned = true;
+		return;
+	}
+
+	/* let's see, whether we need to install initial sym_filter_entry */
+	if (sym_filter_entry_sched) {
+		sym_filter_entry = sym_filter_entry_sched;
+		sym_filter_entry_sched = NULL;
+		if (parse_source(sym_filter_entry) < 0) {
+			struct symbol *sym = sym_entry__symbol(sym_filter_entry);
+
+			pr_err("Can't annotate %s", sym->name);
+			if (sym_filter_entry->map->dso->origin == DSO__ORIG_KERNEL) {
+				pr_err(": No vmlinux file was found in the path:\n");
+				machine__fprintf_vmlinux_path(machine, stderr);
+			} else
+				pr_err(".\n");
+			exit(1);
 		}
 	}
 
-	if (al.sym == NULL || !al.sym->ignore) {
-		struct hists *hists = evsel__hists(evsel);
-		struct hist_entry_iter iter = {
-			.evsel		= evsel,
-			.sample 	= sample,
-			.add_entry_cb 	= hist_iter__top_callback,
-		};
-
-		if (symbol_conf.cumulate_callchain)
-			iter.ops = &hist_iter_cumulative;
-		else
-			iter.ops = &hist_iter_normal;
-
-		pthread_mutex_lock(&hists->lock);
-
-		err = hist_entry_iter__add(&iter, &al, top->max_stack, top);
-		if (err < 0)
-			pr_err("Problem incrementing symbol period, skipping event\n");
-
-		pthread_mutex_unlock(&hists->lock);
+	syme = symbol__priv(al.sym);
+	if (!syme->skip) {
+		syme->count[counter]++;
+		syme->origin = origin;
+		record_precise_ip(syme, counter, ip);
+		pthread_mutex_lock(&active_symbols_lock);
+		if (list_empty(&syme->node) || !syme->node.next)
+			__list_insert_active_sym(syme);
+		pthread_mutex_unlock(&active_symbols_lock);
 	}
-
-	addr_location__put(&al);
 }
 
-static void perf_top__mmap_read_idx(struct perf_top *top, int idx)
+struct mmap_data {
+	int			counter;
+	void			*base;
+	int			mask;
+	unsigned int		prev;
+};
+
+static unsigned int mmap_read_head(struct mmap_data *md)
 {
-	struct perf_sample sample;
-	struct perf_evsel *evsel;
-	struct perf_session *session = top->session;
-	union perf_event *event;
-	struct machine *machine;
-	u8 origin;
-	int ret;
+	struct perf_event_mmap_page *pc = md->base;
+	int head;
 
-	while ((event = perf_evlist__mmap_read(top->evlist, idx)) != NULL) {
-		ret = perf_evlist__parse_sample(top->evlist, event, &sample);
-		if (ret) {
-			pr_err("Can't parse sample, err = %d\n", ret);
-			goto next_event;
+	head = pc->data_head;
+	rmb();
+
+	return head;
+}
+
+static void perf_session__mmap_read_counter(struct perf_session *self,
+					    struct mmap_data *md)
+{
+	unsigned int head = mmap_read_head(md);
+	unsigned int old = md->prev;
+	unsigned char *data = md->base + page_size;
+	int diff;
+
+	/*
+	 * If we're further behind than half the buffer, there's a chance
+	 * the writer will bite our tail and mess up the samples under us.
+	 *
+	 * If we somehow ended up ahead of the head, we got messed up.
+	 *
+	 * In either case, truncate and restart at head.
+	 */
+	diff = head - old;
+	if (diff > md->mask / 2 || diff < 0) {
+		fprintf(stderr, "WARNING: failed to keep up with mmap data.\n");
+
+		/*
+		 * head points to a known good entry, start there.
+		 */
+		old = head;
+	}
+
+	for (; old != head;) {
+		event_t *event = (event_t *)&data[old & md->mask];
+
+		event_t event_copy;
+
+		size_t size = event->header.size;
+
+		/*
+		 * Event straddles the mmap boundary -- header should always
+		 * be inside due to u64 alignment of output.
+		 */
+		if ((old & md->mask) + size != ((old + size) & md->mask)) {
+			unsigned int offset = old;
+			unsigned int len = min(sizeof(*event), size), cpy;
+			void *dst = &event_copy;
+
+			do {
+				cpy = min(md->mask + 1 - (offset & md->mask), len);
+				memcpy(dst, &data[offset & md->mask], cpy);
+				offset += cpy;
+				dst += cpy;
+				len -= cpy;
+			} while (len);
+
+			event = &event_copy;
 		}
-
-		evsel = perf_evlist__id2evsel(session->evlist, sample.id);
-		assert(evsel != NULL);
-
-		origin = event->header.misc & PERF_RECORD_MISC_CPUMODE_MASK;
 
 		if (event->header.type == PERF_RECORD_SAMPLE)
-			++top->samples;
+			event__process_sample(event, self, md->counter);
+		else
+			event__process(event, self);
+		old += size;
+	}
 
-		switch (origin) {
-		case PERF_RECORD_MISC_USER:
-			++top->us_samples;
-			if (top->hide_user_symbols)
-				goto next_event;
-			machine = &session->machines.host;
-			break;
-		case PERF_RECORD_MISC_KERNEL:
-			++top->kernel_samples;
-			if (top->hide_kernel_symbols)
-				goto next_event;
-			machine = &session->machines.host;
-			break;
-		case PERF_RECORD_MISC_GUEST_KERNEL:
-			++top->guest_kernel_samples;
-			machine = perf_session__find_machine(session,
-							     sample.pid);
-			break;
-		case PERF_RECORD_MISC_GUEST_USER:
-			++top->guest_us_samples;
-			/*
-			 * TODO: we don't process guest user from host side
-			 * except simple counting.
-			 */
-			goto next_event;
-		default:
-			if (event->header.type == PERF_RECORD_SAMPLE)
-				goto next_event;
-			machine = &session->machines.host;
-			break;
-		}
+	md->prev = old;
+}
 
+static struct pollfd *event_array;
+static struct mmap_data *mmap_array[MAX_NR_CPUS][MAX_COUNTERS];
 
-		if (event->header.type == PERF_RECORD_SAMPLE) {
-			perf_event__process_sample(&top->tool, event, evsel,
-						   &sample, machine);
-		} else if (event->header.type < PERF_RECORD_MAX) {
-			hists__inc_nr_events(evsel__hists(evsel), event->header.type);
-			machine__process_event(machine, event, &sample);
-		} else
-			++session->evlist->stats.nr_unknown_events;
-next_event:
-		perf_evlist__mmap_consume(top->evlist, idx);
+static void perf_session__mmap_read(struct perf_session *self)
+{
+	int i, counter, thread_index;
+
+	for (i = 0; i < nr_cpus; i++) {
+		for (counter = 0; counter < nr_counters; counter++)
+			for (thread_index = 0;
+				thread_index < thread_num;
+				thread_index++) {
+				perf_session__mmap_read_counter(self,
+					&mmap_array[i][counter][thread_index]);
+			}
 	}
 }
 
-static void perf_top__mmap_read(struct perf_top *top)
+int nr_poll;
+int group_fd;
+
+static void start_counter(int i, int counter)
 {
-	int i;
+	struct perf_event_attr *attr;
+	int cpu;
+	int thread_index;
 
-	for (i = 0; i < top->evlist->nr_mmaps; i++)
-		perf_top__mmap_read_idx(top, i);
-}
+	cpu = profile_cpu;
+	if (target_tid == -1 && profile_cpu == -1)
+		cpu = cpumap[i];
 
-static int perf_top__start_counters(struct perf_top *top)
-{
-	char msg[512];
-	struct perf_evsel *counter;
-	struct perf_evlist *evlist = top->evlist;
-	struct record_opts *opts = &top->record_opts;
+	attr = attrs + counter;
 
-	perf_evlist__config(evlist, opts);
+	attr->sample_type	= PERF_SAMPLE_IP | PERF_SAMPLE_TID;
 
-	evlist__for_each(evlist, counter) {
+	if (freq) {
+		attr->sample_type	|= PERF_SAMPLE_PERIOD;
+		attr->freq		= 1;
+		attr->sample_freq	= freq;
+	}
+
+	attr->inherit		= (cpu < 0) && inherit;
+	attr->mmap		= 1;
+
+	for (thread_index = 0; thread_index < thread_num; thread_index++) {
 try_again:
-		if (perf_evsel__open(counter, top->evlist->cpus,
-				     top->evlist->threads) < 0) {
-			if (perf_evsel__fallback(counter, errno, msg, sizeof(msg))) {
+		fd[i][counter][thread_index] = sys_perf_event_open(attr,
+				all_tids[thread_index], cpu, group_fd, 0);
+
+		if (fd[i][counter][thread_index] < 0) {
+			int err = errno;
+
+			if (err == EPERM || err == EACCES)
+				die("No permission - are you root?\n");
+			/*
+			 * If it's cycles then fall back to hrtimer
+			 * based cpu-clock-tick sw counter, which
+			 * is always available even if no PMU support:
+			 */
+			if (attr->type == PERF_TYPE_HARDWARE
+					&& attr->config == PERF_COUNT_HW_CPU_CYCLES) {
+
 				if (verbose)
-					ui__warning("%s\n", msg);
+					warning(" ... trying to fall back to cpu-clock-ticks\n");
+
+				attr->type = PERF_TYPE_SOFTWARE;
+				attr->config = PERF_COUNT_SW_CPU_CLOCK;
 				goto try_again;
 			}
-
-			perf_evsel__open_strerror(counter, &opts->target,
-						  errno, msg, sizeof(msg));
-			ui__error("%s\n", msg);
-			goto out_err;
+			printf("\n");
+			error("perfcounter syscall returned with %d (%s)\n",
+					fd[i][counter][thread_index], strerror(err));
+			die("No CONFIG_PERF_EVENTS=y kernel support configured?\n");
+			exit(-1);
 		}
+		assert(fd[i][counter][thread_index] >= 0);
+		fcntl(fd[i][counter][thread_index], F_SETFL, O_NONBLOCK);
+
+		/*
+		 * First counter acts as the group leader:
+		 */
+		if (group && group_fd == -1)
+			group_fd = fd[i][counter][thread_index];
+
+		event_array[nr_poll].fd = fd[i][counter][thread_index];
+		event_array[nr_poll].events = POLLIN;
+		nr_poll++;
+
+		mmap_array[i][counter][thread_index].counter = counter;
+		mmap_array[i][counter][thread_index].prev = 0;
+		mmap_array[i][counter][thread_index].mask = mmap_pages*page_size - 1;
+		mmap_array[i][counter][thread_index].base = mmap(NULL, (mmap_pages+1)*page_size,
+				PROT_READ, MAP_SHARED, fd[i][counter][thread_index], 0);
+		if (mmap_array[i][counter][thread_index].base == MAP_FAILED)
+			die("failed to mmap with %d (%s)\n", errno, strerror(errno));
 	}
-
-	if (perf_evlist__mmap(evlist, opts->mmap_pages, false) < 0) {
-		ui__error("Failed to mmap with %d (%s)\n",
-			    errno, strerror_r(errno, msg, sizeof(msg)));
-		goto out_err;
-	}
-
-	return 0;
-
-out_err:
-	return -1;
 }
 
-static int perf_top__setup_sample_type(struct perf_top *top __maybe_unused)
+static int __cmd_top(void)
 {
-	if (!sort__has_sym) {
-		if (symbol_conf.use_callchain) {
-			ui__error("Selected -g but \"sym\" not present in --sort/-s.");
-			return -EINVAL;
-		}
-	} else if (callchain_param.mode != CHAIN_NONE) {
-		if (callchain_register_param(&callchain_param) < 0) {
-			ui__error("Can't register callchain params.\n");
-			return -EINVAL;
-		}
-	}
-
-	return 0;
-}
-
-static int __cmd_top(struct perf_top *top)
-{
-	struct record_opts *opts = &top->record_opts;
 	pthread_t thread;
+	int i, counter;
 	int ret;
-
-	top->session = perf_session__new(NULL, false, NULL);
-	if (top->session == NULL)
-		return -1;
-
-	machines__set_symbol_filter(&top->session->machines, symbol_filter);
-
-	if (!objdump_path) {
-		ret = perf_env__lookup_objdump(&top->session->header.env);
-		if (ret)
-			goto out_delete;
-	}
-
-	ret = perf_top__setup_sample_type(top);
-	if (ret)
-		goto out_delete;
-
-	if (perf_session__register_idle_thread(top->session) == NULL)
-		goto out_delete;
-
-	machine__synthesize_threads(&top->session->machines.host, &opts->target,
-				    top->evlist->threads, false, opts->proc_map_timeout);
-
-	if (sort__has_socket) {
-		ret = perf_env__read_cpu_topology_map(&perf_env);
-		if (ret < 0)
-			goto out_err_cpu_topo;
-	}
-
-	ret = perf_top__start_counters(top);
-	if (ret)
-		goto out_delete;
-
-	top->session->evlist = top->evlist;
-	perf_session__set_id_hdr_size(top->session);
-
 	/*
-	 * When perf is starting the traced process, all the events (apart from
-	 * group members) have enable_on_exec=1 set, so don't spoil it by
-	 * prematurely enabling them.
-	 *
-	 * XXX 'top' still doesn't start workloads like record, trace, but should,
-	 * so leave the check here.
+	 * FIXME: perf_session__new should allow passing a O_MMAP, so that all this
+	 * mmap reading, etc is encapsulated in it. Use O_WRONLY for now.
 	 */
-        if (!target__none(&opts->target))
-                perf_evlist__enable(top->evlist);
+	struct perf_session *session = perf_session__new(NULL, O_WRONLY, false, false);
+	if (session == NULL)
+		return -ENOMEM;
+
+	if (target_tid != -1)
+		event__synthesize_thread(target_tid, event__process, session);
+	else
+		event__synthesize_threads(event__process, session);
+
+	for (i = 0; i < nr_cpus; i++) {
+		group_fd = -1;
+		for (counter = 0; counter < nr_counters; counter++)
+			start_counter(i, counter);
+	}
 
 	/* Wait for a minimal set of events before starting the snapshot */
-	perf_evlist__poll(top->evlist, 100);
+	poll(&event_array[0], nr_poll, 100);
 
-	perf_top__mmap_read(top);
+	perf_session__mmap_read(session);
 
-	ret = -1;
-	if (pthread_create(&thread, NULL, (use_browser > 0 ? display_thread_tui :
-							    display_thread), top)) {
-		ui__error("Could not create display thread.\n");
-		goto out_delete;
+	if (pthread_create(&thread, NULL, display_thread, session)) {
+		printf("Could not create display thread.\n");
+		exit(-1);
 	}
 
-	if (top->realtime_prio) {
+	if (realtime_prio) {
 		struct sched_param param;
 
-		param.sched_priority = top->realtime_prio;
+		param.sched_priority = realtime_prio;
 		if (sched_setscheduler(0, SCHED_FIFO, &param)) {
-			ui__error("Could not set realtime priority.\n");
-			goto out_join;
+			printf("Could not set realtime priority.\n");
+			exit(-1);
 		}
 	}
 
-	while (!done) {
-		u64 hits = top->samples;
+	while (1) {
+		int hits = samples;
 
-		perf_top__mmap_read(top);
+		perf_session__mmap_read(session);
 
-		if (hits == top->samples)
-			ret = perf_evlist__poll(top->evlist, 100);
-
-		if (resize) {
-			perf_top__resize(top);
-			resize = 0;
-		}
+		if (hits == samples)
+			ret = poll(event_array, nr_poll, 100);
 	}
 
-	ret = 0;
-out_join:
-	pthread_join(thread, NULL);
-out_delete:
-	perf_session__delete(top->session);
-	top->session = NULL;
-
-	return ret;
-
-out_err_cpu_topo: {
-	char errbuf[BUFSIZ];
-	const char *err = strerror_r(-ret, errbuf, sizeof(errbuf));
-
-	ui__error("Could not read the CPU topology map: %s\n", err);
-	goto out_delete;
-}
-}
-
-static int
-callchain_opt(const struct option *opt, const char *arg, int unset)
-{
-	symbol_conf.use_callchain = true;
-	return record_callchain_opt(opt, arg, unset);
-}
-
-static int
-parse_callchain_opt(const struct option *opt, const char *arg, int unset)
-{
-	struct record_opts *record = (struct record_opts *)opt->value;
-
-	record->callgraph_set = true;
-	callchain_param.enabled = !unset;
-	callchain_param.record_mode = CALLCHAIN_FP;
-
-	/*
-	 * --no-call-graph
-	 */
-	if (unset) {
-		symbol_conf.use_callchain = false;
-		callchain_param.record_mode = CALLCHAIN_NONE;
-		return 0;
-	}
-
-	return parse_callchain_top_opt(arg);
-}
-
-static int perf_top_config(const char *var, const char *value, void *cb)
-{
-	if (!strcmp(var, "top.call-graph"))
-		var = "call-graph.record-mode"; /* fall-through */
-	if (!strcmp(var, "top.children")) {
-		symbol_conf.cumulate_callchain = perf_config_bool(var, value);
-		return 0;
-	}
-
-	return perf_default_config(var, value, cb);
-}
-
-static int
-parse_percent_limit(const struct option *opt, const char *arg,
-		    int unset __maybe_unused)
-{
-	struct perf_top *top = opt->value;
-
-	top->min_percent = strtof(arg, NULL);
 	return 0;
 }
 
-const char top_callchain_help[] = CALLCHAIN_RECORD_HELP CALLCHAIN_REPORT_HELP
-	"\n\t\t\t\tDefault: fp,graph,0.5,caller,function";
+static const char * const top_usage[] = {
+	"perf top [<options>]",
+	NULL
+};
 
-int cmd_top(int argc, const char **argv, const char *prefix __maybe_unused)
-{
-	char errbuf[BUFSIZ];
-	struct perf_top top = {
-		.count_filter	     = 5,
-		.delay_secs	     = 2,
-		.record_opts = {
-			.mmap_pages	= UINT_MAX,
-			.user_freq	= UINT_MAX,
-			.user_interval	= ULLONG_MAX,
-			.freq		= 4000, /* 4 KHz */
-			.target		= {
-				.uses_mmap   = true,
-			},
-			.proc_map_timeout    = 500,
-		},
-		.max_stack	     = PERF_MAX_STACK_DEPTH,
-		.sym_pcnt_filter     = 5,
-	};
-	struct record_opts *opts = &top.record_opts;
-	struct target *target = &opts->target;
-	const struct option options[] = {
-	OPT_CALLBACK('e', "event", &top.evlist, "event",
+static const struct option options[] = {
+	OPT_CALLBACK('e', "event", NULL, "event",
 		     "event selector. use 'perf list' to list available events",
-		     parse_events_option),
-	OPT_U64('c', "count", &opts->user_interval, "event period to sample"),
-	OPT_STRING('p', "pid", &target->pid, "pid",
+		     parse_events),
+	OPT_INTEGER('c', "count", &default_interval,
+		    "event period to sample"),
+	OPT_INTEGER('p', "pid", &target_pid,
 		    "profile events on existing process id"),
-	OPT_STRING('t', "tid", &target->tid, "tid",
+	OPT_INTEGER('t', "tid", &target_tid,
 		    "profile events on existing thread id"),
-	OPT_BOOLEAN('a', "all-cpus", &target->system_wide,
+	OPT_BOOLEAN('a', "all-cpus", &system_wide,
 			    "system-wide collection from all CPUs"),
-	OPT_STRING('C', "cpu", &target->cpu_list, "cpu",
+	OPT_STRING('C', "cpu", &cpu_list, "cpu",
 		    "list of cpus to monitor"),
 	OPT_STRING('k', "vmlinux", &symbol_conf.vmlinux_name,
 		   "file", "vmlinux pathname"),
-	OPT_BOOLEAN(0, "ignore-vmlinux", &symbol_conf.ignore_vmlinux,
-		    "don't load vmlinux even if found"),
-	OPT_BOOLEAN('K', "hide_kernel_symbols", &top.hide_kernel_symbols,
+	OPT_BOOLEAN('K', "hide_kernel_symbols", &hide_kernel_symbols,
 		    "hide kernel symbols"),
-	OPT_CALLBACK('m', "mmap-pages", &opts->mmap_pages, "pages",
-		     "number of mmap data pages",
-		     perf_evlist__parse_mmap_pages),
-	OPT_INTEGER('r', "realtime", &top.realtime_prio,
+	OPT_UINTEGER('m', "mmap-pages", &mmap_pages, "number of mmap data pages"),
+	OPT_INTEGER('r', "realtime", &realtime_prio,
 		    "collect data with this RT SCHED_FIFO priority"),
-	OPT_INTEGER('d', "delay", &top.delay_secs,
+	OPT_INTEGER('d', "delay", &delay_secs,
 		    "number of seconds to delay between refreshes"),
-	OPT_BOOLEAN('D', "dump-symtab", &top.dump_symtab,
+	OPT_BOOLEAN('D', "dump-symtab", &dump_symtab,
 			    "dump the symbol table used for profiling"),
-	OPT_INTEGER('f', "count-filter", &top.count_filter,
+	OPT_INTEGER('f', "count-filter", &count_filter,
 		    "only display functions with more events than this"),
-	OPT_BOOLEAN(0, "group", &opts->group,
+	OPT_BOOLEAN('g', "group", &group,
 			    "put the counters into a counter group"),
-	OPT_BOOLEAN('i', "no-inherit", &opts->no_inherit,
-		    "child tasks do not inherit counters"),
-	OPT_STRING(0, "sym-annotate", &top.sym_filter, "symbol name",
+	OPT_BOOLEAN('i', "inherit", &inherit,
+		    "child tasks inherit counters"),
+	OPT_STRING('s', "sym-annotate", &sym_filter, "symbol name",
 		    "symbol to annotate"),
-	OPT_BOOLEAN('z', "zero", &top.zero, "zero history across updates"),
-	OPT_UINTEGER('F', "freq", &opts->user_freq, "profile at this frequency"),
-	OPT_INTEGER('E', "entries", &top.print_entries,
+	OPT_BOOLEAN('z', "zero", &zero,
+		    "zero history across updates"),
+	OPT_INTEGER('F', "freq", &freq,
+		    "profile at this frequency"),
+	OPT_INTEGER('E', "entries", &print_entries,
 		    "display this many functions"),
-	OPT_BOOLEAN('U', "hide_user_symbols", &top.hide_user_symbols,
+	OPT_BOOLEAN('U', "hide_user_symbols", &hide_user_symbols,
 		    "hide user symbols"),
-	OPT_BOOLEAN(0, "tui", &top.use_tui, "Use the TUI interface"),
-	OPT_BOOLEAN(0, "stdio", &top.use_stdio, "Use the stdio interface"),
 	OPT_INCR('v', "verbose", &verbose,
 		    "be more verbose (show counter open errors, etc)"),
-	OPT_STRING('s', "sort", &sort_order, "key[,key2...]",
-		   "sort by key(s): pid, comm, dso, symbol, parent, cpu, srcline, ..."
-		   " Please refer the man page for the complete list."),
-	OPT_STRING(0, "fields", &field_order, "key[,keys...]",
-		   "output field(s): overhead, period, sample plus all of sort keys"),
-	OPT_BOOLEAN('n', "show-nr-samples", &symbol_conf.show_nr_samples,
-		    "Show a column with the number of samples"),
-	OPT_CALLBACK_NOOPT('g', NULL, &top.record_opts,
-			   NULL, "enables call-graph recording and display",
-			   &callchain_opt),
-	OPT_CALLBACK(0, "call-graph", &top.record_opts,
-		     "record_mode[,record_size],print_type,threshold[,print_limit],order,sort_key[,branch]",
-		     top_callchain_help, &parse_callchain_opt),
-	OPT_BOOLEAN(0, "children", &symbol_conf.cumulate_callchain,
-		    "Accumulate callchains of children and show total overhead as well"),
-	OPT_INTEGER(0, "max-stack", &top.max_stack,
-		    "Set the maximum stack depth when parsing the callchain. "
-		    "Default: " __stringify(PERF_MAX_STACK_DEPTH)),
-	OPT_CALLBACK(0, "ignore-callees", NULL, "regex",
-		   "ignore callees of these functions in call graphs",
-		   report_parse_ignore_callees_opt),
-	OPT_BOOLEAN(0, "show-total-period", &symbol_conf.show_total_period,
-		    "Show a column with the sum of periods"),
-	OPT_STRING(0, "dsos", &symbol_conf.dso_list_str, "dso[,dso...]",
-		   "only consider symbols in these dsos"),
-	OPT_STRING(0, "comms", &symbol_conf.comm_list_str, "comm[,comm...]",
-		   "only consider symbols in these comms"),
-	OPT_STRING(0, "symbols", &symbol_conf.sym_list_str, "symbol[,symbol...]",
-		   "only consider these symbols"),
-	OPT_BOOLEAN(0, "source", &symbol_conf.annotate_src,
-		    "Interleave source code with assembly code (default)"),
-	OPT_BOOLEAN(0, "asm-raw", &symbol_conf.annotate_asm_raw,
-		    "Display raw encoding of assembly instructions (default)"),
-	OPT_BOOLEAN(0, "demangle-kernel", &symbol_conf.demangle_kernel,
-		    "Enable kernel symbol demangling"),
-	OPT_STRING(0, "objdump", &objdump_path, "path",
-		    "objdump binary to use for disassembly and annotations"),
-	OPT_STRING('M', "disassembler-style", &disassembler_style, "disassembler style",
-		   "Specify disassembler style (e.g. -M intel for intel syntax)"),
-	OPT_STRING('u', "uid", &target->uid_str, "user", "user to profile"),
-	OPT_CALLBACK(0, "percent-limit", &top, "percent",
-		     "Don't show entries under that percent", parse_percent_limit),
-	OPT_CALLBACK(0, "percentage", NULL, "relative|absolute",
-		     "How to display percentage of filtered entries", parse_filter_percentage),
-	OPT_STRING('w', "column-widths", &symbol_conf.col_width_list_str,
-		   "width[,width...]",
-		   "don't try to adjust column width, use these fixed values"),
-	OPT_UINTEGER(0, "proc-map-timeout", &opts->proc_map_timeout,
-			"per thread proc mmap processing timeout in ms"),
-	OPT_CALLBACK_NOOPT('b', "branch-any", &opts->branch_stack,
-		     "branch any", "sample any taken branches",
-		     parse_branch_stack),
-	OPT_CALLBACK('j', "branch-filter", &opts->branch_stack,
-		     "branch filter mask", "branch stack filter modes",
-		     parse_branch_stack),
 	OPT_END()
-	};
-	const char * const top_usage[] = {
-		"perf top [<options>]",
-		NULL
-	};
-	int status = hists__init();
+};
 
-	if (status < 0)
-		return status;
+int cmd_top(int argc, const char **argv, const char *prefix __used)
+{
+	int counter;
+	int i,j;
 
-	top.evlist = perf_evlist__new();
-	if (top.evlist == NULL)
-		return -ENOMEM;
-
-	perf_config(perf_top_config, &top);
+	page_size = sysconf(_SC_PAGE_SIZE);
 
 	argc = parse_options(argc, argv, options, top_usage, 0);
 	if (argc)
 		usage_with_options(top_usage, options);
 
-	sort__mode = SORT_MODE__TOP;
-	/* display thread wants entries to be collapsed in a different tree */
-	sort__need_collapse = 1;
+	if (target_pid != -1) {
+		target_tid = target_pid;
+		thread_num = find_all_tid(target_pid, &all_tids);
+		if (thread_num <= 0) {
+			fprintf(stderr, "Can't find all threads of pid %d\n",
+				target_pid);
+			usage_with_options(top_usage, options);
+		}
+	} else {
+		all_tids=malloc(sizeof(pid_t));
+		if (!all_tids)
+			return -ENOMEM;
 
-	if (setup_sorting() < 0) {
-		if (sort_order)
-			parse_options_usage(top_usage, options, "s", 1);
-		if (field_order)
-			parse_options_usage(sort_order ? NULL : top_usage,
-					    options, "fields", 0);
-		goto out_delete_evlist;
+		all_tids[0] = target_tid;
+		thread_num = 1;
 	}
 
-	if (top.use_stdio)
-		use_browser = 0;
-	else if (top.use_tui)
-		use_browser = 1;
+	for (i = 0; i < MAX_NR_CPUS; i++) {
+		for (j = 0; j < MAX_COUNTERS; j++) {
+			fd[i][j] = malloc(sizeof(int)*thread_num);
+			mmap_array[i][j] = zalloc(
+				sizeof(struct mmap_data)*thread_num);
+			if (!fd[i][j] || !mmap_array[i][j])
+				return -ENOMEM;
+		}
+	}
+	event_array = malloc(
+		sizeof(struct pollfd)*MAX_NR_CPUS*MAX_COUNTERS*thread_num);
+	if (!event_array)
+		return -ENOMEM;
 
-	setup_browser(false);
-
-	status = target__validate(target);
-	if (status) {
-		target__strerror(target, status, errbuf, BUFSIZ);
-		ui__warning("%s\n", errbuf);
+	/* CPU and PID are mutually exclusive */
+	if (target_tid > 0 && cpu_list) {
+		printf("WARNING: PID switch overriding CPU\n");
+		sleep(1);
+		cpu_list = NULL;
 	}
 
-	status = target__parse_uid(target);
-	if (status) {
-		int saved_errno = errno;
+	if (!nr_counters)
+		nr_counters = 1;
 
-		target__strerror(target, status, errbuf, BUFSIZ);
-		ui__error("%s\n", errbuf);
-
-		status = -saved_errno;
-		goto out_delete_evlist;
-	}
-
-	if (target__none(target))
-		target->system_wide = true;
-
-	if (perf_evlist__create_maps(top.evlist, target) < 0)
-		usage_with_options(top_usage, options);
-
-	if (!top.evlist->nr_entries &&
-	    perf_evlist__add_default(top.evlist) < 0) {
-		ui__error("Not enough memory for event selector list\n");
-		goto out_delete_evlist;
-	}
-
-	symbol_conf.nr_events = top.evlist->nr_entries;
-
-	if (top.delay_secs < 1)
-		top.delay_secs = 1;
-
-	if (record_opts__config(opts)) {
-		status = -EINVAL;
-		goto out_delete_evlist;
-	}
-
-	top.sym_evsel = perf_evlist__first(top.evlist);
-
-	if (!symbol_conf.use_callchain) {
-		symbol_conf.cumulate_callchain = false;
-		perf_hpp__cancel_cumulate();
-	}
-
-	if (symbol_conf.cumulate_callchain && !callchain_param.order_set)
-		callchain_param.order = ORDER_CALLER;
-
-	symbol_conf.priv_size = sizeof(struct annotation);
+	symbol_conf.priv_size = (sizeof(struct sym_entry) +
+				 (nr_counters + 1) * sizeof(unsigned long));
 
 	symbol_conf.try_vmlinux_path = (symbol_conf.vmlinux_name == NULL);
-	if (symbol__init(NULL) < 0)
+	if (symbol__init() < 0)
 		return -1;
 
-	sort__setup_elide(stdout);
+	if (delay_secs < 1)
+		delay_secs = 1;
 
-	get_term_dimensions(&top.winsize);
-	if (top.print_entries == 0) {
-		struct sigaction act = {
-			.sa_sigaction = perf_top__sig_winch,
-			.sa_flags     = SA_SIGINFO,
-		};
-		perf_top__update_print_entries(&top);
-		sigaction(SIGWINCH, &act, NULL);
+	/*
+	 * User specified count overrides default frequency.
+	 */
+	if (default_interval)
+		freq = 0;
+	else if (freq) {
+		default_interval = freq;
+	} else {
+		fprintf(stderr, "frequency and count are zero, aborting\n");
+		exit(EXIT_FAILURE);
 	}
 
-	status = __cmd_top(&top);
+	/*
+	 * Fill in the ones not specifically initialized via -c:
+	 */
+	for (counter = 0; counter < nr_counters; counter++) {
+		if (attrs[counter].sample_period)
+			continue;
 
-out_delete_evlist:
-	perf_evlist__delete(top.evlist);
+		attrs[counter].sample_period = default_interval;
+	}
 
-	return status;
+	if (target_tid != -1)
+		nr_cpus = 1;
+	else
+		nr_cpus = read_cpu_map(cpu_list);
+
+	if (nr_cpus < 1)
+		usage_with_options(top_usage, options);
+
+	get_term_dimensions(&winsize);
+	if (print_entries == 0) {
+		update_print_entries(&winsize);
+		signal(SIGWINCH, sig_winch_handler);
+	}
+
+	return __cmd_top();
 }

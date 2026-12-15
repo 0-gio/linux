@@ -20,6 +20,7 @@
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
+#include <asm/system.h>
 #include <asm/setup.h>
 
 /*
@@ -143,7 +144,6 @@ static const struct file_operations rtc_fops = {
 	.unlocked_ioctl	= rtc_ioctl,
 	.open		= rtc_open,
 	.release	= rtc_release,
-	.llseek		= noop_llseek,
 };
 
 static struct miscdevice rtc_dev=
@@ -161,4 +161,4 @@ static int __init rtc_MK48T08_init(void)
 	printk(KERN_INFO "MK48T08 Real Time Clock Driver v%s\n", RTC_VERSION);
 	return misc_register(&rtc_dev);
 }
-device_initcall(rtc_MK48T08_init);
+module_init(rtc_MK48T08_init);

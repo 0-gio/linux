@@ -25,7 +25,6 @@
 #include <asm/dma.h>
 #include <asm/macints.h>
 #include <asm/macintosh.h>
-#include <asm/mac_via.h>
 
 #include <scsi/scsi_host.h>
 
@@ -55,7 +54,6 @@ struct mac_esp_priv {
 	int error;
 };
 static struct esp *esp_chips[2];
-static DEFINE_SPINLOCK(esp_chips_lock);
 
 #define MAC_ESP_GET_PRIV(esp) ((struct mac_esp_priv *) \
 			       platform_get_drvdata((struct platform_device *) \
@@ -151,7 +149,7 @@ static inline int mac_esp_wait_for_dreq(struct esp *esp)
 
 	do {
 		if (mep->pdma_regs == NULL) {
-			if (via2_scsi_drq_pending())
+			if (mac_irq_pending(IRQ_MAC_SCSIDRQ))
 				return 0;
 		} else {
 			if (nubus_readl(mep->pdma_regs) & 0x200)
@@ -232,6 +230,9 @@ static void mac_esp_send_pdma_cmd(struct esp *esp, u32 addr, u32 esp_count,
 				  u32 dma_count, int write, u8 cmd)
 {
 	struct mac_esp_priv *mep = MAC_ESP_GET_PRIV(esp);
+	unsigned long flags;
+
+	local_irq_save(flags);
 
 	mep->error = 0;
 
@@ -269,6 +270,8 @@ static void mac_esp_send_pdma_cmd(struct esp *esp, u32 addr, u32 esp_count,
 			esp_count = n;
 		}
 	} while (esp_count);
+
+	local_irq_restore(flags);
 }
 
 /*
@@ -350,6 +353,8 @@ static void mac_esp_send_pio_cmd(struct esp *esp, u32 addr, u32 esp_count,
 	struct mac_esp_priv *mep = MAC_ESP_GET_PRIV(esp);
 	u8 *fifo = esp->regs + ESP_FDATA * 16;
 
+	disable_irq(esp->host->irq);
+
 	cmd &= ~ESP_CMD_DMA;
 	mep->error = 0;
 
@@ -427,7 +432,7 @@ static void mac_esp_send_pio_cmd(struct esp *esp, u32 addr, u32 esp_count,
 		}
 	}
 
-	esp->send_cmd_residual = esp_count;
+	enable_irq(esp->host->irq);
 }
 
 static int mac_esp_irq_pending(struct esp *esp)
@@ -484,7 +489,7 @@ static struct esp_driver_ops mac_esp_ops = {
 	.dma_error        = mac_esp_dma_error,
 };
 
-static int esp_mac_probe(struct platform_device *dev)
+static int __devinit esp_mac_probe(struct platform_device *dev)
 {
 	struct scsi_host_template *tpnt = &scsi_esp_template;
 	struct Scsi_Host *host;
@@ -565,18 +570,16 @@ static int esp_mac_probe(struct platform_device *dev)
 	}
 
 	host->irq = IRQ_MAC_SCSI;
-
-	/* The request_irq() call is intended to succeed for the first device
-	 * and fail for the second device.
-	 */
-	err = request_irq(host->irq, mac_scsi_esp_intr, 0, "ESP", NULL);
-	spin_lock(&esp_chips_lock);
-	if (err < 0 && esp_chips[!dev->id] == NULL) {
-		spin_unlock(&esp_chips_lock);
-		goto fail_free_priv;
-	}
 	esp_chips[dev->id] = esp;
-	spin_unlock(&esp_chips_lock);
+	mb();
+	if (esp_chips[!dev->id] == NULL) {
+		err = request_irq(host->irq, mac_scsi_esp_intr, 0,
+		                  "Mac ESP", NULL);
+		if (err < 0) {
+			esp_chips[dev->id] = NULL;
+			goto fail_free_priv;
+		}
+	}
 
 	err = scsi_esp_register(esp, &dev->dev);
 	if (err)
@@ -585,13 +588,8 @@ static int esp_mac_probe(struct platform_device *dev)
 	return 0;
 
 fail_free_irq:
-	spin_lock(&esp_chips_lock);
-	esp_chips[dev->id] = NULL;
-	if (esp_chips[!dev->id] == NULL) {
-		spin_unlock(&esp_chips_lock);
+	if (esp_chips[!dev->id] == NULL)
 		free_irq(host->irq, esp);
-	} else
-		spin_unlock(&esp_chips_lock);
 fail_free_priv:
 	kfree(mep);
 fail_free_command_block:
@@ -602,7 +600,7 @@ fail:
 	return err;
 }
 
-static int esp_mac_remove(struct platform_device *dev)
+static int __devexit esp_mac_remove(struct platform_device *dev)
 {
 	struct mac_esp_priv *mep = platform_get_drvdata(dev);
 	struct esp *esp = mep->esp;
@@ -610,13 +608,9 @@ static int esp_mac_remove(struct platform_device *dev)
 
 	scsi_esp_unregister(esp);
 
-	spin_lock(&esp_chips_lock);
 	esp_chips[dev->id] = NULL;
-	if (esp_chips[!dev->id] == NULL) {
-		spin_unlock(&esp_chips_lock);
+	if (!(esp_chips[0] || esp_chips[1]))
 		free_irq(irq, NULL);
-	} else
-		spin_unlock(&esp_chips_lock);
 
 	kfree(mep);
 
@@ -629,9 +623,10 @@ static int esp_mac_remove(struct platform_device *dev)
 
 static struct platform_driver esp_mac_driver = {
 	.probe    = esp_mac_probe,
-	.remove   = esp_mac_remove,
+	.remove   = __devexit_p(esp_mac_remove),
 	.driver   = {
 		.name	= DRV_MODULE_NAME,
+		.owner	= THIS_MODULE,
 	},
 };
 

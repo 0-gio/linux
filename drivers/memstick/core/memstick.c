@@ -17,8 +17,6 @@
 #include <linux/fs.h>
 #include <linux/delay.h>
 #include <linux/slab.h>
-#include <linux/module.h>
-#include <linux/pm_runtime.h>
 
 #define DRIVER_NAME "memstick"
 
@@ -154,24 +152,24 @@ static ssize_t name##_show(struct device *dev, struct device_attribute *attr, \
 	struct memstick_dev *card = container_of(dev, struct memstick_dev,    \
 						 dev);                        \
 	return sprintf(buf, format, card->id.name);                           \
-}                                                                             \
-static DEVICE_ATTR_RO(name);
+}
 
 MEMSTICK_ATTR(type, "%02X");
 MEMSTICK_ATTR(category, "%02X");
 MEMSTICK_ATTR(class, "%02X");
 
-static struct attribute *memstick_dev_attrs[] = {
-	&dev_attr_type.attr,
-	&dev_attr_category.attr,
-	&dev_attr_class.attr,
-	NULL,
+#define MEMSTICK_ATTR_RO(name) __ATTR(name, S_IRUGO, name##_show, NULL)
+
+static struct device_attribute memstick_dev_attrs[] = {
+	MEMSTICK_ATTR_RO(type),
+	MEMSTICK_ATTR_RO(category),
+	MEMSTICK_ATTR_RO(class),
+	__ATTR_NULL
 };
-ATTRIBUTE_GROUPS(memstick_dev);
 
 static struct bus_type memstick_bus_type = {
 	.name           = "memstick",
-	.dev_groups	= memstick_dev_groups,
+	.dev_attrs      = memstick_dev_attrs,
 	.match          = memstick_bus_match,
 	.uevent         = memstick_uevent,
 	.probe          = memstick_device_probe,
@@ -254,7 +252,7 @@ void memstick_new_req(struct memstick_host *host)
 {
 	if (host->card) {
 		host->retries = cmd_retries;
-		reinit_completion(&host->card->mrq_complete);
+		INIT_COMPLETION(host->card->mrq_complete);
 		host->request(host);
 	}
 }
@@ -437,7 +435,6 @@ static void memstick_check(struct work_struct *work)
 	struct memstick_dev *card;
 
 	dev_dbg(&host->dev, "memstick_check started\n");
-	pm_runtime_get_noresume(host->dev.parent);
 	mutex_lock(&host->lock);
 	if (!host->card) {
 		if (memstick_power_on(host))
@@ -468,7 +465,6 @@ static void memstick_check(struct work_struct *work)
 		if (!host->card) {
 			host->card = card;
 			if (device_register(&card->dev)) {
-				put_device(&card->dev);
 				kfree(host->card);
 				host->card = NULL;
 			}
@@ -481,7 +477,6 @@ out_power_off:
 		host->set_param(host, MEMSTICK_POWER, MEMSTICK_POWER_OFF);
 
 	mutex_unlock(&host->lock);
-	pm_runtime_put(host->dev.parent);
 	dev_dbg(&host->dev, "memstick_check finished\n");
 }
 
@@ -515,16 +510,13 @@ int memstick_add_host(struct memstick_host *host)
 {
 	int rc;
 
-	idr_preload(GFP_KERNEL);
+	if (!idr_pre_get(&memstick_host_idr, GFP_KERNEL))
+		return -ENOMEM;
+
 	spin_lock(&memstick_host_lock);
-
-	rc = idr_alloc(&memstick_host_idr, host, 0, 0, GFP_NOWAIT);
-	if (rc >= 0)
-		host->id = rc;
-
+	rc = idr_get_new(&memstick_host_idr, host, &host->id);
 	spin_unlock(&memstick_host_lock);
-	idr_preload_end();
-	if (rc < 0)
+	if (rc)
 		return rc;
 
 	dev_set_name(&host->dev, "memstick%u", host->id);
@@ -624,7 +616,7 @@ static int __init memstick_init(void)
 {
 	int rc;
 
-	workqueue = create_freezable_workqueue("kmemstick");
+	workqueue = create_freezeable_workqueue("kmemstick");
 	if (!workqueue)
 		return -ENOMEM;
 

@@ -35,6 +35,7 @@
 #include <linux/slab.h>
 #include <linux/platform_device.h>
 
+#include <pcmcia/cs.h>
 #include <pcmcia/ss.h>
 
 #include <asm/hardware/scoop.h>
@@ -52,9 +53,6 @@ static int (*sa11x0_pcmcia_hw_init[])(struct device *dev) = {
 #endif
 #if defined(CONFIG_SA1100_H3100) || defined(CONFIG_SA1100_H3600)
 	pcmcia_h3600_init,
-#endif
-#ifdef CONFIG_SA1100_NANOENGINE
-	pcmcia_nanoengine_init,
 #endif
 #ifdef CONFIG_SA1100_SHANNON
 	pcmcia_shannon_init,
@@ -93,12 +91,14 @@ static int sa11x0_drv_pcmcia_remove(struct platform_device *dev)
 	for (i = 0; i < sinfo->nskt; i++)
 		soc_pcmcia_remove_one(&sinfo->skt[i]);
 
+	kfree(sinfo);
 	return 0;
 }
 
 static struct platform_driver sa11x0_pcmcia_driver = {
 	.driver = {
 		.name		= "sa11x0-pcmcia",
+		.owner		= THIS_MODULE,
 	},
 	.probe		= sa11x0_drv_pcmcia_probe,
 	.remove		= sa11x0_drv_pcmcia_remove,

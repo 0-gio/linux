@@ -1,5 +1,5 @@
 /***********************************
- * $Id: m68360_enet.h,v 1.1 2002/03/02 15:01:07 gerg Exp $
+ * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/arch/m68k/include/asm/m68360_enet.h#1 $
  ***********************************
  *
  ***************************************
@@ -10,7 +10,7 @@
 #ifndef __ETHER_H
 #define __ETHER_H
 
-#include <asm/quicc_simple.h>
+#include "quicc_simple.h"
 
 /*
  * transmit BD's

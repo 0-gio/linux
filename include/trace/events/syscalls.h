@@ -1,6 +1,5 @@
 #undef TRACE_SYSTEM
 #define TRACE_SYSTEM raw_syscalls
-#undef TRACE_INCLUDE_FILE
 #define TRACE_INCLUDE_FILE syscalls
 
 #if !defined(_TRACE_EVENTS_SYSCALLS_H) || defined(TRACE_HEADER_MULTI_READ)
@@ -13,6 +12,9 @@
 
 
 #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+
+extern void syscall_regfunc(void);
+extern void syscall_unregfunc(void);
 
 TRACE_EVENT_FN(sys_enter,
 
@@ -38,8 +40,6 @@ TRACE_EVENT_FN(sys_enter,
 	syscall_regfunc, syscall_unregfunc
 );
 
-TRACE_EVENT_FLAGS(sys_enter, TRACE_EVENT_FL_CAP_ANY)
-
 TRACE_EVENT_FN(sys_exit,
 
 	TP_PROTO(struct pt_regs *regs, long ret),
@@ -61,8 +61,6 @@ TRACE_EVENT_FN(sys_exit,
 
 	syscall_regfunc, syscall_unregfunc
 );
-
-TRACE_EVENT_FLAGS(sys_exit, TRACE_EVENT_FL_CAP_ANY)
 
 #endif /* CONFIG_HAVE_SYSCALL_TRACEPOINTS */
 

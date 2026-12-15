@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2008 Nokia Corporation.
  *
- * Authors: Sakari Ailus <sakari.ailus@nokia.com>
- *          Rémi Denis-Courmont
+ * Contact: Remi Denis-Courmont <remi.denis-courmont@nokia.com>
+ * Original author: Sakari Ailus <sakari.ailus@nokia.com>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -30,7 +30,6 @@
 #include <net/sock.h>
 
 #include <linux/phonet.h>
-#include <linux/export.h>
 #include <net/phonet/phonet.h>
 
 static int pn_backlog_rcv(struct sock *sk, struct sk_buff *skb);
@@ -53,19 +52,6 @@ static int pn_ioctl(struct sock *sk, int cmd, unsigned long arg)
 		answ = skb ? skb->len : 0;
 		release_sock(sk);
 		return put_user(answ, (int __user *)arg);
-
-	case SIOCPNADDRESOURCE:
-	case SIOCPNDELRESOURCE: {
-			u32 res;
-			if (get_user(res, (u32 __user *)arg))
-				return -EFAULT;
-			if (res >= 256)
-				return -EINVAL;
-			if (cmd == SIOCPNADDRESOURCE)
-				return pn_sock_bind_res(sk, res);
-			else
-				return pn_sock_unbind_res(sk, res);
-		}
 	}
 
 	return -ENOIOCTLCMD;
@@ -83,9 +69,10 @@ static int pn_init(struct sock *sk)
 	return 0;
 }
 
-static int pn_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
+static int pn_sendmsg(struct kiocb *iocb, struct sock *sk,
+			struct msghdr *msg, size_t len)
 {
-	DECLARE_SOCKADDR(struct sockaddr_pn *, target, msg->msg_name);
+	struct sockaddr_pn *target;
 	struct sk_buff *skb;
 	int err;
 
@@ -93,12 +80,13 @@ static int pn_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 				MSG_CMSG_COMPAT))
 		return -EOPNOTSUPP;
 
-	if (target == NULL)
+	if (msg->msg_name == NULL)
 		return -EDESTADDRREQ;
 
 	if (msg->msg_namelen < sizeof(struct sockaddr_pn))
 		return -EINVAL;
 
+	target = (struct sockaddr_pn *)msg->msg_name;
 	if (target->spn_family != AF_PHONET)
 		return -EAFNOSUPPORT;
 
@@ -108,7 +96,7 @@ static int pn_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 		return err;
 	skb_reserve(skb, MAX_PHONET_HEADER);
 
-	err = memcpy_from_msg((void *)skb_put(skb, len), msg, len);
+	err = memcpy_fromiovec((void *)skb_put(skb, len), msg->msg_iov, len);
 	if (err < 0) {
 		kfree_skb(skb);
 		return err;
@@ -124,8 +112,9 @@ static int pn_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 	return (err >= 0) ? len : err;
 }
 
-static int pn_recvmsg(struct sock *sk, struct msghdr *msg, size_t len,
-		      int noblock, int flags, int *addr_len)
+static int pn_recvmsg(struct kiocb *iocb, struct sock *sk,
+			struct msghdr *msg, size_t len, int noblock,
+			int flags, int *addr_len)
 {
 	struct sk_buff *skb = NULL;
 	struct sockaddr_pn sa;
@@ -135,6 +124,9 @@ static int pn_recvmsg(struct sock *sk, struct msghdr *msg, size_t len,
 	if (flags & ~(MSG_PEEK|MSG_TRUNC|MSG_DONTWAIT|MSG_NOSIGNAL|
 			MSG_CMSG_COMPAT))
 		goto out_nofree;
+
+	if (addr_len)
+		*addr_len = sizeof(sa);
 
 	skb = skb_recv_datagram(sk, flags, noblock, &rval);
 	if (skb == NULL)
@@ -148,7 +140,7 @@ static int pn_recvmsg(struct sock *sk, struct msghdr *msg, size_t len,
 		copylen = len;
 	}
 
-	rval = skb_copy_datagram_msg(skb, 0, msg, copylen);
+	rval = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copylen);
 	if (rval) {
 		rval = -EFAULT;
 		goto out;
@@ -156,11 +148,8 @@ static int pn_recvmsg(struct sock *sk, struct msghdr *msg, size_t len,
 
 	rval = (flags & MSG_TRUNC) ? skb->len : copylen;
 
-	if (msg->msg_name != NULL) {
-		__sockaddr_check_size(sizeof(sa));
-		memcpy(msg->msg_name, &sa, sizeof(sa));
-		*addr_len = sizeof(sa);
-	}
+	if (msg->msg_name != NULL)
+		memcpy(msg->msg_name, &sa, sizeof(struct sockaddr_pn));
 
 out:
 	skb_free_datagram(sk, skb);

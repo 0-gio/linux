@@ -37,7 +37,7 @@
  * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGES.
  *
- * $Id: //depot/aic7xxx/aic7xxx/aicasm/aicasm_insformat.h#12 $
+ * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/scsi/aic7xxx/aicasm/aicasm_insformat.h#1 $
  *
  * $FreeBSD$
  */
@@ -208,6 +208,7 @@ struct instruction {
 #define AIC_OP_JMP16	0x9005
 #define AIC_OP_JC16	0x9105
 #define AIC_OP_JNC16	0x9205
+#define AIC_OP_CALL16	0x9305
 #define AIC_OP_CALL16	0x9305
 
 /* Page extension is low three bits of second opcode byte. */

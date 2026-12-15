@@ -17,16 +17,18 @@ struct seq_file;
 /*
  * This is internal.  Do not use it.
  */
-extern void init_FIQ(int);
-extern int show_fiq_list(struct seq_file *, int);
+extern unsigned int arch_nr_irqs;
+extern void (*init_arch_irq)(void);
+extern void init_FIQ(void);
+extern int show_fiq_list(struct seq_file *, void *);
 
 /*
  * This is for easy migration, but should be changed in the source
  */
-#define do_bad_IRQ(desc)				\
+#define do_bad_IRQ(irq,desc)				\
 do {							\
 	raw_spin_lock(&desc->lock);			\
-	handle_bad_irq(desc);				\
+	handle_bad_irq(irq, desc);			\
 	raw_spin_unlock(&desc->lock);			\
 } while(0)
 

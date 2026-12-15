@@ -19,7 +19,6 @@
 #include <asm/bootx.h>
 #include <asm/btext.h>
 #include <asm/io.h>
-#include <asm/setup.h>
 
 #undef DEBUG
 #define SET_BOOT_BAT
@@ -246,7 +245,7 @@ static void __init bootx_scan_dt_build_strings(unsigned long base,
 		DBG(" detected display ! adding properties names !\n");
 		bootx_dt_add_string("linux,boot-display", mem_end);
 		bootx_dt_add_string("linux,opened", mem_end);
-		strlcpy(bootx_disp_path, namep, sizeof(bootx_disp_path));
+		strncpy(bootx_disp_path, namep, 255);
 	}
 
 	/* get and store all property names */
@@ -467,7 +466,7 @@ void __init bootx_init(unsigned long r3, unsigned long r4)
 	boot_infos_t *bi = (boot_infos_t *) r4;
 	unsigned long hdr;
 	unsigned long space;
-	unsigned long ptr;
+	unsigned long ptr, x;
 	char *model;
 	unsigned long offset = reloc_offset();
 
@@ -561,8 +560,6 @@ void __init bootx_init(unsigned long r3, unsigned long r4)
 	 * MMU switched OFF, so this should not be useful anymore.
 	 */
 	if (bi->version < 4) {
-		unsigned long x __maybe_unused;
-
 		bootx_printf("Touching pages...\n");
 
 		/*

@@ -3,12 +3,12 @@
 /* (C) 1999-2001 Paul `Rusty' Russell
  * (C) 2002-2004 Netfilter Core Team <coreteam@netfilter.org>
  * (C) 2003,2004 USAGI/WIDE Project <http://www.linux-ipv6.org>
- * (C) 2006-2012 Patrick McHardy <kaber@trash.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+/* Modifications were made by Linksys on or before Tue Nov 18 10:49:50 CST 2014 */
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -43,26 +43,21 @@ static u_int16_t ports[MAX_PORTS];
 static unsigned int ports_c;
 module_param_array(ports, ushort, &ports_c, 0400);
 
-static bool loose;
+static int loose;
 module_param(loose, bool, 0600);
 
 unsigned int (*nf_nat_ftp_hook)(struct sk_buff *skb,
 				enum ip_conntrack_info ctinfo,
 				enum nf_ct_ftp_type type,
-				unsigned int protoff,
 				unsigned int matchoff,
 				unsigned int matchlen,
 				struct nf_conntrack_expect *exp);
 EXPORT_SYMBOL_GPL(nf_nat_ftp_hook);
 
-static int try_rfc959(const char *, size_t, struct nf_conntrack_man *,
-		      char, unsigned int *);
-static int try_rfc1123(const char *, size_t, struct nf_conntrack_man *,
-		       char, unsigned int *);
-static int try_eprt(const char *, size_t, struct nf_conntrack_man *,
-		    char, unsigned int *);
+static int try_rfc959(const char *, size_t, struct nf_conntrack_man *, char);
+static int try_eprt(const char *, size_t, struct nf_conntrack_man *, char);
 static int try_epsv_response(const char *, size_t, struct nf_conntrack_man *,
-			     char, unsigned int *);
+			     char);
 
 static struct ftp_search {
 	const char *pattern;
@@ -70,7 +65,7 @@ static struct ftp_search {
 	char skip;
 	char term;
 	enum nf_ct_ftp_type ftptype;
-	int (*getnum)(const char *, size_t, struct nf_conntrack_man *, char, unsigned int *);
+	int (*getnum)(const char *, size_t, struct nf_conntrack_man *, char);
 } search[IP_CT_DIR_MAX][2] = {
 	[IP_CT_DIR_ORIGINAL] = {
 		{
@@ -94,8 +89,10 @@ static struct ftp_search {
 		{
 			.pattern	= "227 ",
 			.plen		= sizeof("227 ") - 1,
+			.skip		= '(',
+			.term		= ')',
 			.ftptype	= NF_CT_FTP_PASV,
-			.getnum		= try_rfc1123,
+			.getnum		= try_rfc959,
 		},
 		{
 			.pattern	= "229 ",
@@ -134,9 +131,8 @@ static int try_number(const char *data, size_t dlen, u_int32_t array[],
 			i++;
 		else {
 			/* Unexpected character; true if it's the
-			   terminator (or we don't care about one)
-			   and we're finished. */
-			if ((*data == term || !term) && i == array_size - 1)
+			   terminator and we're finished. */
+			if (*data == term && i == array_size - 1)
 				return len;
 
 			pr_debug("Char %u (got %u nums) `%u' unexpected\n",
@@ -151,8 +147,7 @@ static int try_number(const char *data, size_t dlen, u_int32_t array[],
 
 /* Returns 0, or length of numbers: 192,168,1,1,5,6 */
 static int try_rfc959(const char *data, size_t dlen,
-		      struct nf_conntrack_man *cmd, char term,
-		      unsigned int *offset)
+		      struct nf_conntrack_man *cmd, char term)
 {
 	int length;
 	u_int32_t array[6];
@@ -165,33 +160,6 @@ static int try_rfc959(const char *data, size_t dlen,
 				    (array[2] << 8) | array[3]);
 	cmd->u.tcp.port = htons((array[4] << 8) | array[5]);
 	return length;
-}
-
-/*
- * From RFC 1123:
- * The format of the 227 reply to a PASV command is not
- * well standardized.  In particular, an FTP client cannot
- * assume that the parentheses shown on page 40 of RFC-959
- * will be present (and in fact, Figure 3 on page 43 omits
- * them).  Therefore, a User-FTP program that interprets
- * the PASV reply must scan the reply for the first digit
- * of the host and port numbers.
- */
-static int try_rfc1123(const char *data, size_t dlen,
-		       struct nf_conntrack_man *cmd, char term,
-		       unsigned int *offset)
-{
-	int i;
-	for (i = 0; i < dlen; i++)
-		if (isdigit(data[i]))
-			break;
-
-	if (i == dlen)
-		return 0;
-
-	*offset += i;
-
-	return try_rfc959(data + i, dlen - i, cmd, 0, offset);
 }
 
 /* Grab port: number up to delimiter */
@@ -222,7 +190,7 @@ static int get_port(const char *data, int start, size_t dlen, char delim,
 
 /* Returns 0, or length of numbers: |1|132.235.1.2|6275| or |2|3ffe::1|6275| */
 static int try_eprt(const char *data, size_t dlen, struct nf_conntrack_man *cmd,
-		    char term, unsigned int *offset)
+		    char term)
 {
 	char delim;
 	int length;
@@ -270,8 +238,7 @@ static int try_eprt(const char *data, size_t dlen, struct nf_conntrack_man *cmd,
 
 /* Returns 0, or length of numbers: |||6446| */
 static int try_epsv_response(const char *data, size_t dlen,
-			     struct nf_conntrack_man *cmd, char term,
-			     unsigned int *offset)
+			     struct nf_conntrack_man *cmd, char term)
 {
 	char delim;
 
@@ -285,6 +252,31 @@ static int try_epsv_response(const char *data, size_t dlen,
 	return get_port(data, 3, dlen, delim, &cmd->u.tcp.port);
 }
 
+static int find_pasv_digit(const char *data, unsigned int *offset)
+{
+	/* Find the first digit*/
+	char parenthese      = '(';
+	unsigned int offnum  = 0;
+	int have_parentheses = 0;
+
+	char *src = data;
+
+	while(*src)
+	{
+		if(*src == parenthese)
+			have_parentheses = 1;
+
+		if(*src >= '0' && *src <= '9')
+		{
+			*offset = offnum;
+			return have_parentheses;
+		}
+		offnum++;
+		src++;
+	}
+	return have_parentheses;
+}
+
 /* Return 1 for match, 0 for accept, -1 for partial. */
 static int find_pattern(const char *data, size_t dlen,
 			const char *pattern, size_t plen,
@@ -293,10 +285,9 @@ static int find_pattern(const char *data, size_t dlen,
 			unsigned int *numlen,
 			struct nf_conntrack_man *cmd,
 			int (*getnum)(const char *, size_t,
-				      struct nf_conntrack_man *, char,
-				      unsigned int *))
+				      struct nf_conntrack_man *, char))
 {
-	size_t i = plen;
+	size_t i;
 
 	pr_debug("find_pattern `%s': dlen = %Zu\n", pattern, dlen);
 	if (dlen == 0)
@@ -304,12 +295,12 @@ static int find_pattern(const char *data, size_t dlen,
 
 	if (dlen <= plen) {
 		/* Short packet: try for partial? */
-		if (strncasecmp(data, pattern, dlen) == 0)
+		if (strnicmp(data, pattern, dlen) == 0)
 			return -1;
 		else return 0;
 	}
 
-	if (strncasecmp(data, pattern, plen) != 0) {
+	if (strnicmp(data, pattern, plen) != 0) {
 #if 0
 		size_t i;
 
@@ -326,10 +317,49 @@ static int find_pattern(const char *data, size_t dlen,
 	pr_debug("Pattern matches!\n");
 	/* Now we've found the constant string, try to skip
 	   to the 'skip' character */
-	if (skip) {
+
+	/* RFC-1123:
+            A server-FTP MUST implement the PASV command.
+
+            If multiple third-party transfers are to be executed during
+            the same session, a new PASV command MUST be issued before
+            each transfer command, to obtain a unique port pair.
+
+            IMPLEMENTATION:
+                 The format of the 227 reply to a PASV command is not
+                 well standardized.  In particular, an FTP client cannot
+                 assume that the parentheses shown on page 40 of RFC-959
+                 will be present (and in fact, Figure 3 on page 43 omits
+                 them).  Therefore, a User-FTP program that interprets
+                 the PASV reply must scan the reply for the first digit
+                 of the host and port numbers.
+
+                 Note that the host number h1,h2,h3,h4 is the IP address
+                 of the server host that is sending the reply, and that
+                 p1,p2 is a non-default data transfer port that PASV has
+                 assigned.
+	 */
+	char pasv_cmd[5] = "227 ";
+	if(strncmp(pattern, pasv_cmd, 4)==0)
+	{
+		/* offset is to find the first digit in the response string except the Response Code.
+		 * For command 227, if the Response arg not include parentheses, it should have '\r' as the term char.
+		 * eg:
+		 * 1. 227 Entering Passive Mode (192.168.4.1,66,161)
+		 * 2  227 Entering Passive Mode 192.168.4.1,66,161\r\n
+		 * */
+		unsigned int offset = 0;
+		if(!find_pasv_digit(data+plen, &offset))
+			term = '\r';
+
+		i = offset + plen;
+		if (i == dlen - 1)
+			return -1;
+	}
+	else
+	{
 		for (i = plen; data[i] != skip; i++)
 			if (i == dlen - 1) return -1;
-
 		/* Skip over the last character */
 		i++;
 	}
@@ -337,7 +367,7 @@ static int find_pattern(const char *data, size_t dlen,
 	pr_debug("Skipped up to `%c'!\n", skip);
 
 	*numoff = i;
-	*numlen = getnum(data + i, dlen - i, cmd, term, numoff);
+	*numlen = getnum(data + i, dlen - i, cmd, term);
 	if (!*numlen)
 		return -1;
 
@@ -395,7 +425,7 @@ static int help(struct sk_buff *skb,
 	u32 seq;
 	int dir = CTINFO2DIR(ctinfo);
 	unsigned int uninitialized_var(matchlen), uninitialized_var(matchoff);
-	struct nf_ct_ftp_master *ct_ftp_info = nfct_help_data(ct);
+	struct nf_ct_ftp_master *ct_ftp_info = &nfct_help(ct)->help.ct_ftp_info;
 	struct nf_conntrack_expect *exp;
 	union nf_inet_addr *daddr;
 	struct nf_conntrack_man cmd = {};
@@ -405,7 +435,7 @@ static int help(struct sk_buff *skb,
 
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED &&
-	    ctinfo != IP_CT_ESTABLISHED_REPLY) {
+	    ctinfo != IP_CT_ESTABLISHED + IP_CT_IS_REPLY) {
 		pr_debug("ftp: Conntrackinfo = %u\n", ctinfo);
 		return NF_ACCEPT;
 	}
@@ -432,12 +462,6 @@ static int help(struct sk_buff *skb,
 
 	/* Look up to see if we're just after a \n. */
 	if (!find_nl_seq(ntohl(th->seq), ct_ftp_info, dir)) {
-		/* We're picking up this, clear flags and let it continue */
-		if (unlikely(ct_ftp_info->flags[dir] & NF_CT_FTP_SEQ_PICKUP)) {
-			ct_ftp_info->flags[dir] ^= NF_CT_FTP_SEQ_PICKUP;
-			goto skip_nl_seq;
-		}
-
 		/* Now if this ends in \n, update ftp info. */
 		pr_debug("nf_conntrack_ftp: wrong seq pos %s(%u) or %s(%u)\n",
 			 ct_ftp_info->seq_aft_nl_num[dir] > 0 ? "" : "(UNSET)",
@@ -448,7 +472,6 @@ static int help(struct sk_buff *skb,
 		goto out_update_nl;
 	}
 
-skip_nl_seq:
 	/* Initialize IP/IPv6 addr to expected address (it's not mentioned
 	   in EPSV responses) */
 	cmd.l3num = nf_ct_l3num(ct);
@@ -471,8 +494,8 @@ skip_nl_seq:
 		   connection tracking, not packet filtering.
 		   However, it is necessary for accurate tracking in
 		   this case. */
-		nf_ct_helper_log(skb, ct, "partial matching of `%s'",
-			         search[dir][i].pattern);
+		pr_debug("conntrack_ftp: partial %s %u+%u\n",
+			 search[dir][i].pattern,  ntohl(th->seq), datalen);
 		ret = NF_DROP;
 		goto out;
 	} else if (found == 0) { /* No match */
@@ -486,7 +509,6 @@ skip_nl_seq:
 
 	exp = nf_ct_expect_alloc(ct);
 	if (exp == NULL) {
-		nf_ct_helper_log(skb, ct, "cannot alloc expectation");
 		ret = NF_DROP;
 		goto out;
 	}
@@ -534,13 +556,12 @@ skip_nl_seq:
 	nf_nat_ftp = rcu_dereference(nf_nat_ftp_hook);
 	if (nf_nat_ftp && ct->status & IPS_NAT_MASK)
 		ret = nf_nat_ftp(skb, ctinfo, search[dir][i].ftptype,
-				 protoff, matchoff, matchlen, exp);
+				 matchoff, matchlen, exp);
 	else {
 		/* Can't expect this?  Best to drop packet now. */
-		if (nf_ct_expect_related(exp) != 0) {
-			nf_ct_helper_log(skb, ct, "cannot add expectation");
+		if (nf_ct_expect_related(exp) != 0)
 			ret = NF_DROP;
-		} else
+		else
 			ret = NF_ACCEPT;
 	}
 
@@ -557,20 +578,8 @@ out_update_nl:
 	return ret;
 }
 
-static int nf_ct_ftp_from_nlattr(struct nlattr *attr, struct nf_conn *ct)
-{
-	struct nf_ct_ftp_master *ftp = nfct_help_data(ct);
-
-	/* This conntrack has been injected from user-space, always pick up
-	 * sequence tracking. Otherwise, the first FTP command after the
-	 * failover breaks.
-	 */
-	ftp->flags[IP_CT_DIR_ORIGINAL] |= NF_CT_FTP_SEQ_PICKUP;
-	ftp->flags[IP_CT_DIR_REPLY] |= NF_CT_FTP_SEQ_PICKUP;
-	return 0;
-}
-
 static struct nf_conntrack_helper ftp[MAX_PORTS][2] __read_mostly;
+static char ftp_names[MAX_PORTS][2][sizeof("ftp-65535")] __read_mostly;
 
 static const struct nf_conntrack_expect_policy ftp_exp_policy = {
 	.max_expected	= 1,
@@ -599,6 +608,7 @@ static void nf_conntrack_ftp_fini(void)
 static int __init nf_conntrack_ftp_init(void)
 {
 	int i, j = -1, ret = 0;
+	char *tmpname;
 
 	ftp_buffer = kmalloc(65536, GFP_KERNEL);
 	if (!ftp_buffer)
@@ -613,17 +623,17 @@ static int __init nf_conntrack_ftp_init(void)
 		ftp[i][0].tuple.src.l3num = PF_INET;
 		ftp[i][1].tuple.src.l3num = PF_INET6;
 		for (j = 0; j < 2; j++) {
-			ftp[i][j].data_len = sizeof(struct nf_ct_ftp_master);
 			ftp[i][j].tuple.src.u.tcp.port = htons(ports[i]);
 			ftp[i][j].tuple.dst.protonum = IPPROTO_TCP;
 			ftp[i][j].expect_policy = &ftp_exp_policy;
 			ftp[i][j].me = THIS_MODULE;
 			ftp[i][j].help = help;
-			ftp[i][j].from_nlattr = nf_ct_ftp_from_nlattr;
+			tmpname = &ftp_names[i][j][0];
 			if (ports[i] == FTP_PORT)
-				sprintf(ftp[i][j].name, "ftp");
+				sprintf(tmpname, "ftp");
 			else
-				sprintf(ftp[i][j].name, "ftp-%d", ports[i]);
+				sprintf(tmpname, "ftp-%d", ports[i]);
+			ftp[i][j].name = tmpname;
 
 			pr_debug("nf_ct_ftp: registering helper for pf: %d "
 				 "port: %d\n",

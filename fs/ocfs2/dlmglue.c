@@ -64,7 +64,7 @@ struct ocfs2_mask_waiter {
 	unsigned long		mw_mask;
 	unsigned long		mw_goal;
 #ifdef CONFIG_OCFS2_FS_STATS
-	ktime_t			mw_lock_start;
+	unsigned long long 	mw_lock_start;
 #endif
 };
 
@@ -397,6 +397,8 @@ static void ocfs2_build_lock_name(enum ocfs2_lock_type type,
 {
 	int len;
 
+	mlog_entry_void();
+
 	BUG_ON(type >= OCFS2_NUM_LOCK_TYPES);
 
 	len = snprintf(name, OCFS2_LOCK_ID_MAX_LEN, "%c%s%016llx%08x",
@@ -406,6 +408,8 @@ static void ocfs2_build_lock_name(enum ocfs2_lock_type type,
 	BUG_ON(len != (OCFS2_LOCK_ID_MAX_LEN - 1));
 
 	mlog(0, "built lock resource with name: %s\n", name);
+
+	mlog_exit_void();
 }
 
 static DEFINE_SPINLOCK(ocfs2_dlm_tracking_lock);
@@ -431,41 +435,44 @@ static void ocfs2_remove_lockres_tracking(struct ocfs2_lock_res *res)
 #ifdef CONFIG_OCFS2_FS_STATS
 static void ocfs2_init_lock_stats(struct ocfs2_lock_res *res)
 {
+	res->l_lock_num_prmode = 0;
+	res->l_lock_num_prmode_failed = 0;
+	res->l_lock_total_prmode = 0;
+	res->l_lock_max_prmode = 0;
+	res->l_lock_num_exmode = 0;
+	res->l_lock_num_exmode_failed = 0;
+	res->l_lock_total_exmode = 0;
+	res->l_lock_max_exmode = 0;
 	res->l_lock_refresh = 0;
-	memset(&res->l_lock_prmode, 0, sizeof(struct ocfs2_lock_stats));
-	memset(&res->l_lock_exmode, 0, sizeof(struct ocfs2_lock_stats));
 }
 
 static void ocfs2_update_lock_stats(struct ocfs2_lock_res *res, int level,
 				    struct ocfs2_mask_waiter *mw, int ret)
 {
-	u32 usec;
-	ktime_t kt;
-	struct ocfs2_lock_stats *stats;
+	unsigned long long *num, *sum;
+	unsigned int *max, *failed;
+	struct timespec ts = current_kernel_time();
+	unsigned long long time = timespec_to_ns(&ts) - mw->mw_lock_start;
 
-	if (level == LKM_PRMODE)
-		stats = &res->l_lock_prmode;
-	else if (level == LKM_EXMODE)
-		stats = &res->l_lock_exmode;
-	else
+	if (level == LKM_PRMODE) {
+		num = &res->l_lock_num_prmode;
+		sum = &res->l_lock_total_prmode;
+		max = &res->l_lock_max_prmode;
+		failed = &res->l_lock_num_prmode_failed;
+	} else if (level == LKM_EXMODE) {
+		num = &res->l_lock_num_exmode;
+		sum = &res->l_lock_total_exmode;
+		max = &res->l_lock_max_exmode;
+		failed = &res->l_lock_num_exmode_failed;
+	} else
 		return;
 
-	kt = ktime_sub(ktime_get(), mw->mw_lock_start);
-	usec = ktime_to_us(kt);
-
-	stats->ls_gets++;
-	stats->ls_total += ktime_to_ns(kt);
-	/* overflow */
-	if (unlikely(stats->ls_gets == 0)) {
-		stats->ls_gets++;
-		stats->ls_total = ktime_to_ns(kt);
-	}
-
-	if (stats->ls_max < usec)
-		stats->ls_max = usec;
-
+	(*num)++;
+	(*sum) += time;
+	if (time > *max)
+		*max = time;
 	if (ret)
-		stats->ls_fail++;
+		(*failed)++;
 }
 
 static inline void ocfs2_track_lock_refresh(struct ocfs2_lock_res *lockres)
@@ -475,7 +482,8 @@ static inline void ocfs2_track_lock_refresh(struct ocfs2_lock_res *lockres)
 
 static inline void ocfs2_init_start_time(struct ocfs2_mask_waiter *mw)
 {
-	mw->mw_lock_start = ktime_get();
+	struct timespec ts = current_kernel_time();
+	mw->mw_lock_start = timespec_to_ns(&ts);
 }
 #else
 static inline void ocfs2_init_lock_stats(struct ocfs2_lock_res *res)
@@ -531,7 +539,6 @@ void ocfs2_lock_res_init_once(struct ocfs2_lock_res *res)
 	init_waitqueue_head(&res->l_event);
 	INIT_LIST_HEAD(&res->l_blocked_list);
 	INIT_LIST_HEAD(&res->l_mask_waiters);
-	INIT_LIST_HEAD(&res->l_holders);
 }
 
 void ocfs2_inode_lock_res_init(struct ocfs2_lock_res *res,
@@ -722,6 +729,8 @@ void ocfs2_refcount_lock_res_init(struct ocfs2_lock_res *lockres,
 
 void ocfs2_lock_res_free(struct ocfs2_lock_res *res)
 {
+	mlog_entry_void();
+
 	if (!(res->l_flags & OCFS2_LOCK_INITIALIZED))
 		return;
 
@@ -747,55 +756,14 @@ void ocfs2_lock_res_free(struct ocfs2_lock_res *res)
 	memset(&res->l_lksb, 0, sizeof(res->l_lksb));
 
 	res->l_flags = 0UL;
-}
-
-/*
- * Keep a list of processes who have interest in a lockres.
- * Note: this is now only uesed for check recursive cluster locking.
- */
-static inline void ocfs2_add_holder(struct ocfs2_lock_res *lockres,
-				   struct ocfs2_lock_holder *oh)
-{
-	INIT_LIST_HEAD(&oh->oh_list);
-	oh->oh_owner_pid = get_pid(task_pid(current));
-
-	spin_lock(&lockres->l_lock);
-	list_add_tail(&oh->oh_list, &lockres->l_holders);
-	spin_unlock(&lockres->l_lock);
-}
-
-static inline void ocfs2_remove_holder(struct ocfs2_lock_res *lockres,
-				       struct ocfs2_lock_holder *oh)
-{
-	spin_lock(&lockres->l_lock);
-	list_del(&oh->oh_list);
-	spin_unlock(&lockres->l_lock);
-
-	put_pid(oh->oh_owner_pid);
-}
-
-static inline int ocfs2_is_locked_by_me(struct ocfs2_lock_res *lockres)
-{
-	struct ocfs2_lock_holder *oh;
-	struct pid *pid;
-
-	/* look in the list of holders for one with the current task as owner */
-	spin_lock(&lockres->l_lock);
-	pid = task_pid(current);
-	list_for_each_entry(oh, &lockres->l_holders, oh_list) {
-		if (oh->oh_owner_pid == pid) {
-			spin_unlock(&lockres->l_lock);
-			return 1;
-		}
-	}
-	spin_unlock(&lockres->l_lock);
-
-	return 0;
+	mlog_exit_void();
 }
 
 static inline void ocfs2_inc_holders(struct ocfs2_lock_res *lockres,
 				     int level)
 {
+	mlog_entry_void();
+
 	BUG_ON(!lockres);
 
 	switch(level) {
@@ -808,11 +776,15 @@ static inline void ocfs2_inc_holders(struct ocfs2_lock_res *lockres,
 	default:
 		BUG();
 	}
+
+	mlog_exit_void();
 }
 
 static inline void ocfs2_dec_holders(struct ocfs2_lock_res *lockres,
 				     int level)
 {
+	mlog_entry_void();
+
 	BUG_ON(!lockres);
 
 	switch(level) {
@@ -827,6 +799,7 @@ static inline void ocfs2_dec_holders(struct ocfs2_lock_res *lockres,
 	default:
 		BUG();
 	}
+	mlog_exit_void();
 }
 
 /* WARNING: This function lives in a world where the only three lock
@@ -873,6 +846,8 @@ static void lockres_clear_flags(struct ocfs2_lock_res *lockres,
 
 static inline void ocfs2_generic_handle_downconvert_action(struct ocfs2_lock_res *lockres)
 {
+	mlog_entry_void();
+
 	BUG_ON(!(lockres->l_flags & OCFS2_LOCK_BUSY));
 	BUG_ON(!(lockres->l_flags & OCFS2_LOCK_ATTACHED));
 	BUG_ON(!(lockres->l_flags & OCFS2_LOCK_BLOCKED));
@@ -885,10 +860,14 @@ static inline void ocfs2_generic_handle_downconvert_action(struct ocfs2_lock_res
 		lockres_clear_flags(lockres, OCFS2_LOCK_BLOCKED);
 	}
 	lockres_clear_flags(lockres, OCFS2_LOCK_BUSY);
+
+	mlog_exit_void();
 }
 
 static inline void ocfs2_generic_handle_convert_action(struct ocfs2_lock_res *lockres)
 {
+	mlog_entry_void();
+
 	BUG_ON(!(lockres->l_flags & OCFS2_LOCK_BUSY));
 	BUG_ON(!(lockres->l_flags & OCFS2_LOCK_ATTACHED));
 
@@ -906,19 +885,18 @@ static inline void ocfs2_generic_handle_convert_action(struct ocfs2_lock_res *lo
 	 * We set the OCFS2_LOCK_UPCONVERT_FINISHING flag before clearing
 	 * the OCFS2_LOCK_BUSY flag to prevent the dc thread from
 	 * downconverting the lock before the upconvert has fully completed.
-	 * Do not prevent the dc thread from downconverting if NONBLOCK lock
-	 * had already returned.
 	 */
-	if (!(lockres->l_flags & OCFS2_LOCK_NONBLOCK_FINISHED))
-		lockres_or_flags(lockres, OCFS2_LOCK_UPCONVERT_FINISHING);
-	else
-		lockres_clear_flags(lockres, OCFS2_LOCK_NONBLOCK_FINISHED);
+	lockres_or_flags(lockres, OCFS2_LOCK_UPCONVERT_FINISHING);
 
 	lockres_clear_flags(lockres, OCFS2_LOCK_BUSY);
+
+	mlog_exit_void();
 }
 
 static inline void ocfs2_generic_handle_attach_action(struct ocfs2_lock_res *lockres)
 {
+	mlog_entry_void();
+
 	BUG_ON((!(lockres->l_flags & OCFS2_LOCK_BUSY)));
 	BUG_ON(lockres->l_flags & OCFS2_LOCK_ATTACHED);
 
@@ -930,12 +908,15 @@ static inline void ocfs2_generic_handle_attach_action(struct ocfs2_lock_res *loc
 	lockres->l_level = lockres->l_requested;
 	lockres_or_flags(lockres, OCFS2_LOCK_ATTACHED);
 	lockres_clear_flags(lockres, OCFS2_LOCK_BUSY);
+
+	mlog_exit_void();
 }
 
 static int ocfs2_generic_handle_bast(struct ocfs2_lock_res *lockres,
 				     int level)
 {
 	int needs_downconvert = 0;
+	mlog_entry_void();
 
 	assert_spin_locked(&lockres->l_lock);
 
@@ -957,7 +938,8 @@ static int ocfs2_generic_handle_bast(struct ocfs2_lock_res *lockres,
 
 	if (needs_downconvert)
 		lockres_or_flags(lockres, OCFS2_LOCK_BLOCKED);
-	mlog(0, "needs_downconvert = %d\n", needs_downconvert);
+
+	mlog_exit(needs_downconvert);
 	return needs_downconvert;
 }
 
@@ -1169,6 +1151,8 @@ static void ocfs2_unlock_ast(struct ocfs2_dlm_lksb *lksb, int error)
 	struct ocfs2_lock_res *lockres = ocfs2_lksb_to_lock_res(lksb);
 	unsigned long flags;
 
+	mlog_entry_void();
+
 	mlog(ML_BASTS, "UNLOCK AST fired for lockres %s, action = %d\n",
 	     lockres->l_name, lockres->l_unlock_action);
 
@@ -1178,6 +1162,7 @@ static void ocfs2_unlock_ast(struct ocfs2_dlm_lksb *lksb, int error)
 		     "unlock_action %d\n", error, lockres->l_name,
 		     lockres->l_unlock_action);
 		spin_unlock_irqrestore(&lockres->l_lock, flags);
+		mlog_exit_void();
 		return;
 	}
 
@@ -1201,6 +1186,8 @@ static void ocfs2_unlock_ast(struct ocfs2_dlm_lksb *lksb, int error)
 	lockres->l_unlock_action = OCFS2_UNLOCK_INVALID;
 	wake_up(&lockres->l_event);
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
+
+	mlog_exit_void();
 }
 
 /*
@@ -1246,6 +1233,7 @@ static inline void ocfs2_recover_from_dlm_error(struct ocfs2_lock_res *lockres,
 {
 	unsigned long flags;
 
+	mlog_entry_void();
 	spin_lock_irqsave(&lockres->l_lock, flags);
 	lockres_clear_flags(lockres, OCFS2_LOCK_BUSY);
 	lockres_clear_flags(lockres, OCFS2_LOCK_UPCONVERT_FINISHING);
@@ -1256,6 +1244,7 @@ static inline void ocfs2_recover_from_dlm_error(struct ocfs2_lock_res *lockres,
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
 
 	wake_up(&lockres->l_event);
+	mlog_exit_void();
 }
 
 /* Note: If we detect another process working on the lock (i.e.,
@@ -1270,6 +1259,8 @@ static int ocfs2_lock_create(struct ocfs2_super *osb,
 	int ret = 0;
 	unsigned long flags;
 	unsigned int gen;
+
+	mlog_entry_void();
 
 	mlog(0, "lock %s, level = %d, flags = %u\n", lockres->l_name, level,
 	     dlm_flags);
@@ -1302,6 +1293,7 @@ static int ocfs2_lock_create(struct ocfs2_super *osb,
 	mlog(0, "lock %s, return from ocfs2_dlm_lock\n", lockres->l_name);
 
 bail:
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -1354,7 +1346,7 @@ static int ocfs2_wait_for_mask(struct ocfs2_mask_waiter *mw)
 {
 	wait_for_completion(&mw->mw_complete);
 	/* Re-arm the completion in case we want to wait on it again */
-	reinit_completion(&mw->mw_complete);
+	INIT_COMPLETION(mw->mw_complete);
 	return mw->mw_status;
 }
 
@@ -1374,23 +1366,6 @@ static void lockres_add_mask_waiter(struct ocfs2_lock_res *lockres,
 
 /* returns 0 if the mw that was removed was already satisfied, -EBUSY
  * if the mask still hadn't reached its goal */
-static int __lockres_remove_mask_waiter(struct ocfs2_lock_res *lockres,
-				      struct ocfs2_mask_waiter *mw)
-{
-	int ret = 0;
-
-	assert_spin_locked(&lockres->l_lock);
-	if (!list_empty(&mw->mw_item)) {
-		if ((lockres->l_flags & mw->mw_mask) != mw->mw_goal)
-			ret = -EBUSY;
-
-		list_del_init(&mw->mw_item);
-		init_completion(&mw->mw_complete);
-	}
-
-	return ret;
-}
-
 static int lockres_remove_mask_waiter(struct ocfs2_lock_res *lockres,
 				      struct ocfs2_mask_waiter *mw)
 {
@@ -1398,7 +1373,13 @@ static int lockres_remove_mask_waiter(struct ocfs2_lock_res *lockres,
 	int ret = 0;
 
 	spin_lock_irqsave(&lockres->l_lock, flags);
-	ret = __lockres_remove_mask_waiter(lockres, mw);
+	if (!list_empty(&mw->mw_item)) {
+		if ((lockres->l_flags & mw->mw_mask) != mw->mw_goal)
+			ret = -EBUSY;
+
+		list_del_init(&mw->mw_item);
+		init_completion(&mw->mw_complete);
+	}
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
 
 	return ret;
@@ -1416,7 +1397,7 @@ static int ocfs2_wait_for_mask_interruptible(struct ocfs2_mask_waiter *mw,
 	else
 		ret = mw->mw_status;
 	/* Re-arm the completion in case we want to wait on it again */
-	reinit_completion(&mw->mw_complete);
+	INIT_COMPLETION(mw->mw_complete);
 	return ret;
 }
 
@@ -1434,13 +1415,8 @@ static int __ocfs2_cluster_lock(struct ocfs2_super *osb,
 	unsigned long flags;
 	unsigned int gen;
 	int noqueue_attempted = 0;
-	int dlm_locked = 0;
-	int kick_dc = 0;
 
-	if (!(lockres->l_flags & OCFS2_LOCK_INITIALIZED)) {
-		mlog_errno(-EINVAL);
-		return -EINVAL;
-	}
+	mlog_entry_void();
 
 	ocfs2_init_mask_waiter(&mw);
 
@@ -1549,7 +1525,6 @@ again:
 			ocfs2_recover_from_dlm_error(lockres, 1);
 			goto out;
 		}
-		dlm_locked = 1;
 
 		mlog(0, "lock %s, successful return from ocfs2_dlm_lock\n",
 		     lockres->l_name);
@@ -1570,12 +1545,7 @@ update_holders:
 unlock:
 	lockres_clear_flags(lockres, OCFS2_LOCK_UPCONVERT_FINISHING);
 
-	/* ocfs2_unblock_lock reques on seeing OCFS2_LOCK_UPCONVERT_FINISHING */
-	kick_dc = (lockres->l_flags & OCFS2_LOCK_BLOCKED);
-
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
-	if (kick_dc)
-		ocfs2_wake_downconvert_thread(osb);
 out:
 	/*
 	 * This is helping work around a lock inversion between the page lock
@@ -1588,17 +1558,10 @@ out:
 	if (wait && arg_flags & OCFS2_LOCK_NONBLOCK &&
 	    mw.mw_mask & (OCFS2_LOCK_BUSY|OCFS2_LOCK_BLOCKED)) {
 		wait = 0;
-		spin_lock_irqsave(&lockres->l_lock, flags);
-		if (__lockres_remove_mask_waiter(lockres, &mw)) {
-			if (dlm_locked)
-				lockres_or_flags(lockres,
-					OCFS2_LOCK_NONBLOCK_FINISHED);
-			spin_unlock_irqrestore(&lockres->l_lock, flags);
+		if (lockres_remove_mask_waiter(lockres, &mw))
 			ret = -EAGAIN;
-		} else {
-			spin_unlock_irqrestore(&lockres->l_lock, flags);
+		else
 			goto again;
-		}
 	}
 	if (wait) {
 		ret = ocfs2_wait_for_mask(&mw);
@@ -1620,6 +1583,7 @@ out:
 				caller_ip);
 	}
 #endif
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -1641,6 +1605,7 @@ static void __ocfs2_cluster_unlock(struct ocfs2_super *osb,
 {
 	unsigned long flags;
 
+	mlog_entry_void();
 	spin_lock_irqsave(&lockres->l_lock, flags);
 	ocfs2_dec_holders(lockres, level);
 	ocfs2_downconvert_on_unlock(osb, lockres);
@@ -1649,6 +1614,7 @@ static void __ocfs2_cluster_unlock(struct ocfs2_super *osb,
 	if (lockres->l_lockdep_map.key != NULL)
 		rwsem_release(&lockres->l_lockdep_map, 1, caller_ip);
 #endif
+	mlog_exit_void();
 }
 
 static int ocfs2_create_new_lock(struct ocfs2_super *osb,
@@ -1681,6 +1647,8 @@ int ocfs2_create_new_inode_locks(struct inode *inode)
 
 	BUG_ON(!inode);
 	BUG_ON(!ocfs2_inode_is_new(inode));
+
+	mlog_entry_void();
 
 	mlog(0, "Inode %llu\n", (unsigned long long)OCFS2_I(inode)->ip_blkno);
 
@@ -1715,6 +1683,7 @@ int ocfs2_create_new_inode_locks(struct inode *inode)
 	}
 
 bail:
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -1726,12 +1695,16 @@ int ocfs2_rw_lock(struct inode *inode, int write)
 
 	BUG_ON(!inode);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu take %s RW lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno,
 	     write ? "EXMODE" : "PRMODE");
 
-	if (ocfs2_mount_local(osb))
+	if (ocfs2_mount_local(osb)) {
+		mlog_exit(0);
 		return 0;
+	}
 
 	lockres = &OCFS2_I(inode)->ip_rw_lockres;
 
@@ -1742,6 +1715,7 @@ int ocfs2_rw_lock(struct inode *inode, int write)
 	if (status < 0)
 		mlog_errno(status);
 
+	mlog_exit(status);
 	return status;
 }
 
@@ -1751,12 +1725,16 @@ void ocfs2_rw_unlock(struct inode *inode, int write)
 	struct ocfs2_lock_res *lockres = &OCFS2_I(inode)->ip_rw_lockres;
 	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu drop %s RW lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno,
 	     write ? "EXMODE" : "PRMODE");
 
 	if (!ocfs2_mount_local(osb))
 		ocfs2_cluster_unlock(OCFS2_SB(inode->i_sb), lockres, level);
+
+	mlog_exit_void();
 }
 
 /*
@@ -1770,10 +1748,12 @@ int ocfs2_open_lock(struct inode *inode)
 
 	BUG_ON(!inode);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu take PRMODE open lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno);
 
-	if (ocfs2_is_hard_readonly(osb) || ocfs2_mount_local(osb))
+	if (ocfs2_mount_local(osb))
 		goto out;
 
 	lockres = &OCFS2_I(inode)->ip_open_lockres;
@@ -1784,6 +1764,7 @@ int ocfs2_open_lock(struct inode *inode)
 		mlog_errno(status);
 
 out:
+	mlog_exit(status);
 	return status;
 }
 
@@ -1795,15 +1776,11 @@ int ocfs2_try_open_lock(struct inode *inode, int write)
 
 	BUG_ON(!inode);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu try to take %s open lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno,
 	     write ? "EXMODE" : "PRMODE");
-
-	if (ocfs2_is_hard_readonly(osb)) {
-		if (write)
-			status = -EROFS;
-		goto out;
-	}
 
 	if (ocfs2_mount_local(osb))
 		goto out;
@@ -1822,6 +1799,7 @@ int ocfs2_try_open_lock(struct inode *inode, int write)
 				    level, DLM_LKF_NOQUEUE, 0);
 
 out:
+	mlog_exit(status);
 	return status;
 }
 
@@ -1832,6 +1810,8 @@ void ocfs2_open_unlock(struct inode *inode)
 {
 	struct ocfs2_lock_res *lockres = &OCFS2_I(inode)->ip_open_lockres;
 	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
+
+	mlog_entry_void();
 
 	mlog(0, "inode %llu drop open lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno);
@@ -1847,7 +1827,7 @@ void ocfs2_open_unlock(struct inode *inode)
 				     DLM_LOCK_EX);
 
 out:
-	return;
+	mlog_exit_void();
 }
 
 static int ocfs2_flock_handle_signal(struct ocfs2_lock_res *lockres,
@@ -2063,6 +2043,8 @@ static void ocfs2_downconvert_on_unlock(struct ocfs2_super *osb,
 {
 	int kick = 0;
 
+	mlog_entry_void();
+
 	/* If we know that another node is waiting on our lock, kick
 	 * the downconvert thread * pre-emptively when we reach a release
 	 * condition. */
@@ -2083,6 +2065,8 @@ static void ocfs2_downconvert_on_unlock(struct ocfs2_super *osb,
 
 	if (kick)
 		ocfs2_wake_downconvert_thread(osb);
+
+	mlog_exit_void();
 }
 
 #define OCFS2_SEC_BITS   34
@@ -2111,6 +2095,8 @@ static void __ocfs2_stuff_meta_lvb(struct inode *inode)
 	struct ocfs2_lock_res *lockres = &oi->ip_inode_lockres;
 	struct ocfs2_meta_lvb *lvb;
 
+	mlog_entry_void();
+
 	lvb = ocfs2_dlm_lvb(&lockres->l_lksb);
 
 	/*
@@ -2126,8 +2112,8 @@ static void __ocfs2_stuff_meta_lvb(struct inode *inode)
 	lvb->lvb_version   = OCFS2_LVB_VERSION;
 	lvb->lvb_isize	   = cpu_to_be64(i_size_read(inode));
 	lvb->lvb_iclusters = cpu_to_be32(oi->ip_clusters);
-	lvb->lvb_iuid      = cpu_to_be32(i_uid_read(inode));
-	lvb->lvb_igid      = cpu_to_be32(i_gid_read(inode));
+	lvb->lvb_iuid      = cpu_to_be32(inode->i_uid);
+	lvb->lvb_igid      = cpu_to_be32(inode->i_gid);
 	lvb->lvb_imode     = cpu_to_be16(inode->i_mode);
 	lvb->lvb_inlink    = cpu_to_be16(inode->i_nlink);
 	lvb->lvb_iatime_packed  =
@@ -2142,6 +2128,8 @@ static void __ocfs2_stuff_meta_lvb(struct inode *inode)
 
 out:
 	mlog_meta_lvb(0, lockres);
+
+	mlog_exit_void();
 }
 
 static void ocfs2_unpack_timespec(struct timespec *spec,
@@ -2156,6 +2144,8 @@ static void ocfs2_refresh_inode_from_lvb(struct inode *inode)
 	struct ocfs2_inode_info *oi = OCFS2_I(inode);
 	struct ocfs2_lock_res *lockres = &oi->ip_inode_lockres;
 	struct ocfs2_meta_lvb *lvb;
+
+	mlog_entry_void();
 
 	mlog_meta_lvb(0, lockres);
 
@@ -2176,10 +2166,10 @@ static void ocfs2_refresh_inode_from_lvb(struct inode *inode)
 	else
 		inode->i_blocks = ocfs2_inode_sector_count(inode);
 
-	i_uid_write(inode, be32_to_cpu(lvb->lvb_iuid));
-	i_gid_write(inode, be32_to_cpu(lvb->lvb_igid));
+	inode->i_uid     = be32_to_cpu(lvb->lvb_iuid);
+	inode->i_gid     = be32_to_cpu(lvb->lvb_igid);
 	inode->i_mode    = be16_to_cpu(lvb->lvb_imode);
-	set_nlink(inode, be16_to_cpu(lvb->lvb_inlink));
+	inode->i_nlink   = be16_to_cpu(lvb->lvb_inlink);
 	ocfs2_unpack_timespec(&inode->i_atime,
 			      be64_to_cpu(lvb->lvb_iatime_packed));
 	ocfs2_unpack_timespec(&inode->i_mtime,
@@ -2187,6 +2177,8 @@ static void ocfs2_refresh_inode_from_lvb(struct inode *inode)
 	ocfs2_unpack_timespec(&inode->i_ctime,
 			      be64_to_cpu(lvb->lvb_ictime_packed));
 	spin_unlock(&oi->ip_lock);
+
+	mlog_exit_void();
 }
 
 static inline int ocfs2_meta_lvb_is_trustable(struct inode *inode,
@@ -2213,6 +2205,8 @@ static int ocfs2_should_refresh_lock_res(struct ocfs2_lock_res *lockres)
 	unsigned long flags;
 	int status = 0;
 
+	mlog_entry_void();
+
 refresh_check:
 	spin_lock_irqsave(&lockres->l_lock, flags);
 	if (!(lockres->l_flags & OCFS2_LOCK_NEEDS_REFRESH)) {
@@ -2233,7 +2227,7 @@ refresh_check:
 
 	status = 1;
 bail:
-	mlog(0, "status %d\n", status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -2243,6 +2237,7 @@ static inline void ocfs2_complete_lock_res_refresh(struct ocfs2_lock_res *lockre
 						   int status)
 {
 	unsigned long flags;
+	mlog_entry_void();
 
 	spin_lock_irqsave(&lockres->l_lock, flags);
 	lockres_clear_flags(lockres, OCFS2_LOCK_REFRESHING);
@@ -2251,6 +2246,8 @@ static inline void ocfs2_complete_lock_res_refresh(struct ocfs2_lock_res *lockre
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
 
 	wake_up(&lockres->l_event);
+
+	mlog_exit_void();
 }
 
 /* may or may not return a bh if it went to disk. */
@@ -2262,6 +2259,8 @@ static int ocfs2_inode_lock_update(struct inode *inode,
 	struct ocfs2_lock_res *lockres = &oi->ip_inode_lockres;
 	struct ocfs2_dinode *fe;
 	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
+
+	mlog_entry_void();
 
 	if (ocfs2_mount_local(osb))
 		goto bail;
@@ -2331,6 +2330,7 @@ static int ocfs2_inode_lock_update(struct inode *inode,
 bail_refresh:
 	ocfs2_complete_lock_res_refresh(lockres, status);
 bail:
+	mlog_exit(status);
 	return status;
 }
 
@@ -2374,6 +2374,8 @@ int ocfs2_inode_lock_full_nested(struct inode *inode,
 
 	BUG_ON(!inode);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu, take %s META lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno,
 	     ex ? "EXMODE" : "PRMODE");
@@ -2385,12 +2387,11 @@ int ocfs2_inode_lock_full_nested(struct inode *inode,
 	if (ocfs2_is_hard_readonly(osb)) {
 		if (ex)
 			status = -EROFS;
-		goto getbh;
+		goto bail;
 	}
 
-	if ((arg_flags & OCFS2_META_LOCK_GETBH) ||
-	    ocfs2_mount_local(osb))
-		goto update;
+	if (ocfs2_mount_local(osb))
+		goto local;
 
 	if (!(arg_flags & OCFS2_META_LOCK_RECOVERY))
 		ocfs2_wait_for_recovery(osb);
@@ -2404,7 +2405,7 @@ int ocfs2_inode_lock_full_nested(struct inode *inode,
 	status = __ocfs2_cluster_lock(osb, lockres, level, dlm_flags,
 				      arg_flags, subclass, _RET_IP_);
 	if (status < 0) {
-		if (status != -EAGAIN)
+		if (status != -EAGAIN && status != -EIOCBRETRY)
 			mlog_errno(status);
 		goto bail;
 	}
@@ -2419,7 +2420,7 @@ int ocfs2_inode_lock_full_nested(struct inode *inode,
 	if (!(arg_flags & OCFS2_META_LOCK_RECOVERY))
 		ocfs2_wait_for_recovery(osb);
 
-update:
+local:
 	/*
 	 * We only see this flag if we're being called from
 	 * ocfs2_read_locked_inode(). It means we're locking an inode
@@ -2444,7 +2445,7 @@ update:
 			mlog_errno(status);
 		goto bail;
 	}
-getbh:
+
 	if (ret_bh) {
 		status = ocfs2_assign_bh(inode, ret_bh, local_bh);
 		if (status < 0) {
@@ -2466,6 +2467,7 @@ bail:
 	if (local_bh)
 		brelse(local_bh);
 
+	mlog_exit(status);
 	return status;
 }
 
@@ -2515,6 +2517,7 @@ int ocfs2_inode_lock_atime(struct inode *inode,
 {
 	int ret;
 
+	mlog_entry_void();
 	ret = ocfs2_inode_lock(inode, NULL, 0);
 	if (ret < 0) {
 		mlog_errno(ret);
@@ -2542,6 +2545,7 @@ int ocfs2_inode_lock_atime(struct inode *inode,
 	} else
 		*level = 0;
 
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -2552,6 +2556,8 @@ void ocfs2_inode_unlock(struct inode *inode,
 	struct ocfs2_lock_res *lockres = &OCFS2_I(inode)->ip_inode_lockres;
 	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
 
+	mlog_entry_void();
+
 	mlog(0, "inode %llu drop %s META lock\n",
 	     (unsigned long long)OCFS2_I(inode)->ip_blkno,
 	     ex ? "EXMODE" : "PRMODE");
@@ -2559,59 +2565,8 @@ void ocfs2_inode_unlock(struct inode *inode,
 	if (!ocfs2_is_hard_readonly(OCFS2_SB(inode->i_sb)) &&
 	    !ocfs2_mount_local(osb))
 		ocfs2_cluster_unlock(OCFS2_SB(inode->i_sb), lockres, level);
-}
 
-/*
- * This _tracker variantes are introduced to deal with the recursive cluster
- * locking issue. The idea is to keep track of a lock holder on the stack of
- * the current process. If there's a lock holder on the stack, we know the
- * task context is already protected by cluster locking. Currently, they're
- * used in some VFS entry routines.
- *
- * return < 0 on error, return == 0 if there's no lock holder on the stack
- * before this call, return == 1 if this call would be a recursive locking.
- */
-int ocfs2_inode_lock_tracker(struct inode *inode,
-			     struct buffer_head **ret_bh,
-			     int ex,
-			     struct ocfs2_lock_holder *oh)
-{
-	int status;
-	int arg_flags = 0, has_locked;
-	struct ocfs2_lock_res *lockres;
-
-	lockres = &OCFS2_I(inode)->ip_inode_lockres;
-	has_locked = ocfs2_is_locked_by_me(lockres);
-	/* Just get buffer head if the cluster lock has been taken */
-	if (has_locked)
-		arg_flags = OCFS2_META_LOCK_GETBH;
-
-	if (likely(!has_locked || ret_bh)) {
-		status = ocfs2_inode_lock_full(inode, ret_bh, ex, arg_flags);
-		if (status < 0) {
-			if (status != -ENOENT)
-				mlog_errno(status);
-			return status;
-		}
-	}
-	if (!has_locked)
-		ocfs2_add_holder(lockres, oh);
-
-	return has_locked;
-}
-
-void ocfs2_inode_unlock_tracker(struct inode *inode,
-				int ex,
-				struct ocfs2_lock_holder *oh,
-				int had_lock)
-{
-	struct ocfs2_lock_res *lockres;
-
-	lockres = &OCFS2_I(inode)->ip_inode_lockres;
-	if (!had_lock) {
-		ocfs2_remove_holder(lockres, oh);
-		ocfs2_inode_unlock(inode, ex);
-	}
+	mlog_exit_void();
 }
 
 int ocfs2_orphan_scan_lock(struct ocfs2_super *osb, u32 *seqno)
@@ -2662,6 +2617,8 @@ int ocfs2_super_lock(struct ocfs2_super *osb,
 	int level = ex ? DLM_LOCK_EX : DLM_LOCK_PR;
 	struct ocfs2_lock_res *lockres = &osb->osb_super_lockres;
 
+	mlog_entry_void();
+
 	if (ocfs2_is_hard_readonly(osb))
 		return -EROFS;
 
@@ -2679,18 +2636,21 @@ int ocfs2_super_lock(struct ocfs2_super *osb,
 	 * refreshed, so we do it here. Of course, making sense of
 	 * everything is up to the caller :) */
 	status = ocfs2_should_refresh_lock_res(lockres);
+	if (status < 0) {
+		mlog_errno(status);
+		goto bail;
+	}
 	if (status) {
 		status = ocfs2_refresh_slot_info(osb);
 
 		ocfs2_complete_lock_res_refresh(lockres, status);
 
-		if (status < 0) {
-			ocfs2_cluster_unlock(osb, lockres, level);
+		if (status < 0)
 			mlog_errno(status);
-		}
 		ocfs2_track_lock_refresh(lockres);
 	}
 bail:
+	mlog_exit(status);
 	return status;
 }
 
@@ -2767,11 +2727,8 @@ int ocfs2_dentry_lock(struct dentry *dentry, int ex)
 
 	BUG_ON(!dl);
 
-	if (ocfs2_is_hard_readonly(osb)) {
-		if (ex)
-			return -EROFS;
-		return 0;
-	}
+	if (ocfs2_is_hard_readonly(osb))
+		return -EROFS;
 
 	if (ocfs2_mount_local(osb))
 		return 0;
@@ -2789,7 +2746,7 @@ void ocfs2_dentry_unlock(struct dentry *dentry, int ex)
 	struct ocfs2_dentry_lock *dl = dentry->d_fsdata;
 	struct ocfs2_super *osb = OCFS2_SB(dentry->d_sb);
 
-	if (!ocfs2_is_hard_readonly(osb) && !ocfs2_mount_local(osb))
+	if (!ocfs2_mount_local(osb))
 		ocfs2_cluster_unlock(osb, &dl->dl_lockres, level);
 }
 
@@ -2912,15 +2869,8 @@ static void *ocfs2_dlm_seq_next(struct seq_file *m, void *v, loff_t *pos)
 	return iter;
 }
 
-/*
- * Version is used by debugfs.ocfs2 to determine the format being used
- *
- * New in version 2
- *	- Lock stats printed
- * New in version 3
- *	- Max time in lock stats is in usecs (instead of nsecs)
- */
-#define OCFS2_DLM_DEBUG_STR_VERSION 3
+/* So that debugfs.ocfs2 can determine which format is being used */
+#define OCFS2_DLM_DEBUG_STR_VERSION 2
 static int ocfs2_dlm_seq_show(struct seq_file *m, void *v)
 {
 	int i;
@@ -2962,18 +2912,18 @@ static int ocfs2_dlm_seq_show(struct seq_file *m, void *v)
 		seq_printf(m, "0x%x\t", lvb[i]);
 
 #ifdef CONFIG_OCFS2_FS_STATS
-# define lock_num_prmode(_l)		((_l)->l_lock_prmode.ls_gets)
-# define lock_num_exmode(_l)		((_l)->l_lock_exmode.ls_gets)
-# define lock_num_prmode_failed(_l)	((_l)->l_lock_prmode.ls_fail)
-# define lock_num_exmode_failed(_l)	((_l)->l_lock_exmode.ls_fail)
-# define lock_total_prmode(_l)		((_l)->l_lock_prmode.ls_total)
-# define lock_total_exmode(_l)		((_l)->l_lock_exmode.ls_total)
-# define lock_max_prmode(_l)		((_l)->l_lock_prmode.ls_max)
-# define lock_max_exmode(_l)		((_l)->l_lock_exmode.ls_max)
-# define lock_refresh(_l)		((_l)->l_lock_refresh)
+# define lock_num_prmode(_l)		(_l)->l_lock_num_prmode
+# define lock_num_exmode(_l)		(_l)->l_lock_num_exmode
+# define lock_num_prmode_failed(_l)	(_l)->l_lock_num_prmode_failed
+# define lock_num_exmode_failed(_l)	(_l)->l_lock_num_exmode_failed
+# define lock_total_prmode(_l)		(_l)->l_lock_total_prmode
+# define lock_total_exmode(_l)		(_l)->l_lock_total_exmode
+# define lock_max_prmode(_l)		(_l)->l_lock_max_prmode
+# define lock_max_exmode(_l)		(_l)->l_lock_max_exmode
+# define lock_refresh(_l)		(_l)->l_lock_refresh
 #else
-# define lock_num_prmode(_l)		(0)
-# define lock_num_exmode(_l)		(0)
+# define lock_num_prmode(_l)		(0ULL)
+# define lock_num_exmode(_l)		(0ULL)
 # define lock_num_prmode_failed(_l)	(0)
 # define lock_num_exmode_failed(_l)	(0)
 # define lock_total_prmode(_l)		(0ULL)
@@ -2983,8 +2933,8 @@ static int ocfs2_dlm_seq_show(struct seq_file *m, void *v)
 # define lock_refresh(_l)		(0)
 #endif
 	/* The following seq_print was added in version 2 of this output */
-	seq_printf(m, "%u\t"
-		   "%u\t"
+	seq_printf(m, "%llu\t"
+		   "%llu\t"
 		   "%u\t"
 		   "%u\t"
 		   "%llu\t"
@@ -3027,24 +2977,37 @@ static int ocfs2_dlm_debug_release(struct inode *inode, struct file *file)
 
 static int ocfs2_dlm_debug_open(struct inode *inode, struct file *file)
 {
+	int ret;
 	struct ocfs2_dlm_seq_priv *priv;
+	struct seq_file *seq;
 	struct ocfs2_super *osb;
 
-	priv = __seq_open_private(file, &ocfs2_dlm_seq_ops, sizeof(*priv));
+	priv = kzalloc(sizeof(struct ocfs2_dlm_seq_priv), GFP_KERNEL);
 	if (!priv) {
-		mlog_errno(-ENOMEM);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		mlog_errno(ret);
+		goto out;
 	}
-
 	osb = inode->i_private;
 	ocfs2_get_dlm_debug(osb->osb_dlm_debug);
 	priv->p_dlm_debug = osb->osb_dlm_debug;
 	INIT_LIST_HEAD(&priv->p_iter_res.l_debug_list);
 
+	ret = seq_open(file, &ocfs2_dlm_seq_ops);
+	if (ret) {
+		kfree(priv);
+		mlog_errno(ret);
+		goto out;
+	}
+
+	seq = file->private_data;
+	seq->private = priv;
+
 	ocfs2_add_lockres_tracking(&priv->p_iter_res,
 				   priv->p_dlm_debug);
 
-	return 0;
+out:
+	return ret;
 }
 
 static const struct file_operations ocfs2_dlm_debug_fops = {
@@ -3091,6 +3054,8 @@ int ocfs2_dlm_init(struct ocfs2_super *osb)
 	int status = 0;
 	struct ocfs2_cluster_connection *conn = NULL;
 
+	mlog_entry_void();
+
 	if (ocfs2_mount_local(osb)) {
 		osb->node_num = 0;
 		goto local;
@@ -3103,8 +3068,7 @@ int ocfs2_dlm_init(struct ocfs2_super *osb)
 	}
 
 	/* launch downconvert thread */
-	osb->dc_task = kthread_run(ocfs2_downconvert_thread, osb, "ocfs2dc-%s",
-			osb->uuid_str);
+	osb->dc_task = kthread_run(ocfs2_downconvert_thread, osb, "ocfs2dc");
 	if (IS_ERR(osb->dc_task)) {
 		status = PTR_ERR(osb->dc_task);
 		osb->dc_task = NULL;
@@ -3114,8 +3078,6 @@ int ocfs2_dlm_init(struct ocfs2_super *osb)
 
 	/* for now, uuid == domain */
 	status = ocfs2_cluster_connect(osb->osb_cluster_stack,
-				       osb->osb_cluster_name,
-				       strlen(osb->osb_cluster_name),
 				       osb->uuid_str,
 				       strlen(osb->uuid_str),
 				       &lproto, ocfs2_do_node_down, osb,
@@ -3125,7 +3087,7 @@ int ocfs2_dlm_init(struct ocfs2_super *osb)
 		goto bail;
 	}
 
-	status = ocfs2_cluster_this_node(conn, &osb->node_num);
+	status = ocfs2_cluster_this_node(&osb->node_num);
 	if (status < 0) {
 		mlog_errno(status);
 		mlog(ML_ERROR,
@@ -3141,6 +3103,8 @@ local:
 	ocfs2_orphan_scan_lock_res_init(&osb->osb_orphan_scan.os_lockres, osb);
 
 	osb->cconn = conn;
+
+	status = 0;
 bail:
 	if (status < 0) {
 		ocfs2_dlm_shutdown_debug(osb);
@@ -3148,12 +3112,15 @@ bail:
 			kthread_stop(osb->dc_task);
 	}
 
+	mlog_exit(status);
 	return status;
 }
 
 void ocfs2_dlm_shutdown(struct ocfs2_super *osb,
 			int hangup_pending)
 {
+	mlog_entry_void();
+
 	ocfs2_drop_osb_locks(osb);
 
 	/*
@@ -3176,6 +3143,8 @@ void ocfs2_dlm_shutdown(struct ocfs2_super *osb,
 	osb->cconn = NULL;
 
 	ocfs2_dlm_shutdown_debug(osb);
+
+	mlog_exit_void();
 }
 
 static int ocfs2_drop_lock(struct ocfs2_super *osb,
@@ -3257,11 +3226,9 @@ static int ocfs2_drop_lock(struct ocfs2_super *osb,
 
 	ocfs2_wait_on_busy_lock(lockres);
 out:
+	mlog_exit(0);
 	return 0;
 }
-
-static void ocfs2_process_blocked_lock(struct ocfs2_super *osb,
-				       struct ocfs2_lock_res *lockres);
 
 /* Mark the lockres as being dropped. It will no longer be
  * queued if blocking, but we still may have to wait on it
@@ -3269,51 +3236,16 @@ static void ocfs2_process_blocked_lock(struct ocfs2_super *osb,
  * it safe to drop.
  *
  * You can *not* attempt to call cluster_lock on this lockres anymore. */
-void ocfs2_mark_lockres_freeing(struct ocfs2_super *osb,
-				struct ocfs2_lock_res *lockres)
+void ocfs2_mark_lockres_freeing(struct ocfs2_lock_res *lockres)
 {
 	int status;
 	struct ocfs2_mask_waiter mw;
-	unsigned long flags, flags2;
+	unsigned long flags;
 
 	ocfs2_init_mask_waiter(&mw);
 
 	spin_lock_irqsave(&lockres->l_lock, flags);
 	lockres->l_flags |= OCFS2_LOCK_FREEING;
-	if (lockres->l_flags & OCFS2_LOCK_QUEUED && current == osb->dc_task) {
-		/*
-		 * We know the downconvert is queued but not in progress
-		 * because we are the downconvert thread and processing
-		 * different lock. So we can just remove the lock from the
-		 * queue. This is not only an optimization but also a way
-		 * to avoid the following deadlock:
-		 *   ocfs2_dentry_post_unlock()
-		 *     ocfs2_dentry_lock_put()
-		 *       ocfs2_drop_dentry_lock()
-		 *         iput()
-		 *           ocfs2_evict_inode()
-		 *             ocfs2_clear_inode()
-		 *               ocfs2_mark_lockres_freeing()
-		 *                 ... blocks waiting for OCFS2_LOCK_QUEUED
-		 *                 since we are the downconvert thread which
-		 *                 should clear the flag.
-		 */
-		spin_unlock_irqrestore(&lockres->l_lock, flags);
-		spin_lock_irqsave(&osb->dc_task_lock, flags2);
-		list_del_init(&lockres->l_blocked_list);
-		osb->blocked_lock_count--;
-		spin_unlock_irqrestore(&osb->dc_task_lock, flags2);
-		/*
-		 * Warn if we recurse into another post_unlock call.  Strictly
-		 * speaking it isn't a problem but we need to be careful if
-		 * that happens (stack overflow, deadlocks, ...) so warn if
-		 * ocfs2 grows a path for which this can happen.
-		 */
-		WARN_ON_ONCE(lockres->l_ops->post_unlock);
-		/* Since the lock is freeing we don't do much in the fn below */
-		ocfs2_process_blocked_lock(osb, lockres);
-		return;
-	}
 	while (lockres->l_flags & OCFS2_LOCK_QUEUED) {
 		lockres_add_mask_waiter(lockres, &mw, OCFS2_LOCK_QUEUED, 0);
 		spin_unlock_irqrestore(&lockres->l_lock, flags);
@@ -3334,7 +3266,7 @@ void ocfs2_simple_drop_lockres(struct ocfs2_super *osb,
 {
 	int ret;
 
-	ocfs2_mark_lockres_freeing(osb, lockres);
+	ocfs2_mark_lockres_freeing(lockres);
 	ret = ocfs2_drop_lock(osb, lockres);
 	if (ret)
 		mlog_errno(ret);
@@ -3351,6 +3283,8 @@ static void ocfs2_drop_osb_locks(struct ocfs2_super *osb)
 int ocfs2_drop_inode_locks(struct inode *inode)
 {
 	int status, err;
+
+	mlog_entry_void();
 
 	/* No need to call ocfs2_mark_lockres_freeing here -
 	 * ocfs2_clear_inode has done it for us. */
@@ -3376,6 +3310,7 @@ int ocfs2_drop_inode_locks(struct inode *inode)
 	if (err < 0 && !status)
 		status = err;
 
+	mlog_exit(status);
 	return status;
 }
 
@@ -3417,18 +3352,10 @@ static int ocfs2_downconvert_lock(struct ocfs2_super *osb,
 	int ret;
 	u32 dlm_flags = DLM_LKF_CONVERT;
 
+	mlog_entry_void();
+
 	mlog(ML_BASTS, "lockres %s, level %d => %d\n", lockres->l_name,
 	     lockres->l_level, new_level);
-
-	/*
-	 * On DLM_LKF_VALBLK, fsdlm behaves differently with o2cb. It always
-	 * expects DLM_LKF_VALBLK being set if the LKB has LVB, so that
-	 * we can recover correctly from node failure. Otherwise, we may get
-	 * invalid LVB in LKB, but without DLM_SBF_VALNOTVALID being set.
-	 */
-	if (!ocfs2_is_o2cb_active() &&
-	    lockres->l_ops->flags & LOCK_TYPE_USES_LVB)
-		lvb = 1;
 
 	if (lvb)
 		dlm_flags |= DLM_LKF_VALBLK;
@@ -3448,6 +3375,7 @@ static int ocfs2_downconvert_lock(struct ocfs2_super *osb,
 
 	ret = 0;
 bail:
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -3456,6 +3384,8 @@ static int ocfs2_prepare_cancel_convert(struct ocfs2_super *osb,
 				        struct ocfs2_lock_res *lockres)
 {
 	assert_spin_locked(&lockres->l_lock);
+
+	mlog_entry_void();
 
 	if (lockres->l_unlock_action == OCFS2_UNLOCK_CANCEL_CONVERT) {
 		/* If we're already trying to cancel a lock conversion
@@ -3486,6 +3416,8 @@ static int ocfs2_cancel_convert(struct ocfs2_super *osb,
 {
 	int ret;
 
+	mlog_entry_void();
+
 	ret = ocfs2_dlm_unlock(osb->cconn, &lockres->l_lksb,
 			       DLM_LKF_CANCEL);
 	if (ret) {
@@ -3495,6 +3427,7 @@ static int ocfs2_cancel_convert(struct ocfs2_super *osb,
 
 	mlog(ML_BASTS, "lockres %s\n", lockres->l_name);
 
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -3509,6 +3442,8 @@ static int ocfs2_unblock_lock(struct ocfs2_super *osb,
 	int ret = 0;
 	int set_lvb = 0;
 	unsigned int gen;
+
+	mlog_entry_void();
 
 	spin_lock_irqsave(&lockres->l_lock, flags);
 
@@ -3684,14 +3619,14 @@ downconvert:
 				     gen);
 
 leave:
-	if (ret)
-		mlog_errno(ret);
+	mlog_exit(ret);
 	return ret;
 
 leave_requeue:
 	spin_unlock_irqrestore(&lockres->l_lock, flags);
 	ctl->requeue = 1;
 
+	mlog_exit(0);
 	return 0;
 }
 
@@ -3700,17 +3635,9 @@ static int ocfs2_data_convert_worker(struct ocfs2_lock_res *lockres,
 {
 	struct inode *inode;
 	struct address_space *mapping;
-	struct ocfs2_inode_info *oi;
 
        	inode = ocfs2_lock_res_inode(lockres);
 	mapping = inode->i_mapping;
-
-	if (S_ISDIR(inode->i_mode)) {
-		oi = OCFS2_I(inode);
-		oi->ip_dir_lock_gen++;
-		mlog(0, "generation: %u\n", oi->ip_dir_lock_gen);
-		goto out;
-	}
 
 	if (!S_ISREG(inode->i_mode))
 		goto out;
@@ -3869,10 +3796,8 @@ static int ocfs2_dentry_convert_worker(struct ocfs2_lock_res *lockres,
 			break;
 		spin_unlock(&dentry_attach_lock);
 
-		if (S_ISDIR(dl->dl_inode->i_mode))
-			shrink_dcache_parent(dentry);
-
-		mlog(0, "d_delete(%pd);\n", dentry);
+		mlog(0, "d_delete(%.*s);\n", dentry->d_name.len,
+		     dentry->d_name.name);
 
 		/*
 		 * The following dcache calls may do an
@@ -3926,6 +3851,8 @@ static void ocfs2_set_qinfo_lvb(struct ocfs2_lock_res *lockres)
 	struct mem_dqinfo *info = sb_dqinfo(oinfo->dqi_gi.dqi_sb,
 					    oinfo->dqi_gi.dqi_type);
 
+	mlog_entry_void();
+
 	lvb = ocfs2_dlm_lvb(&lockres->l_lksb);
 	lvb->lvb_version = OCFS2_QINFO_LVB_VERSION;
 	lvb->lvb_bgrace = cpu_to_be32(info->dqi_bgrace);
@@ -3934,6 +3861,8 @@ static void ocfs2_set_qinfo_lvb(struct ocfs2_lock_res *lockres)
 	lvb->lvb_blocks = cpu_to_be32(oinfo->dqi_gi.dqi_blocks);
 	lvb->lvb_free_blk = cpu_to_be32(oinfo->dqi_gi.dqi_free_blk);
 	lvb->lvb_free_entry = cpu_to_be32(oinfo->dqi_gi.dqi_free_entry);
+
+	mlog_exit_void();
 }
 
 void ocfs2_qinfo_unlock(struct ocfs2_mem_dqinfo *oinfo, int ex)
@@ -3942,8 +3871,10 @@ void ocfs2_qinfo_unlock(struct ocfs2_mem_dqinfo *oinfo, int ex)
 	struct ocfs2_super *osb = OCFS2_SB(oinfo->dqi_gi.dqi_sb);
 	int level = ex ? DLM_LOCK_EX : DLM_LOCK_PR;
 
+	mlog_entry_void();
 	if (!ocfs2_is_hard_readonly(osb) && !ocfs2_mount_local(osb))
 		ocfs2_cluster_unlock(osb, lockres, level);
+	mlog_exit_void();
 }
 
 static int ocfs2_refresh_qinfo(struct ocfs2_mem_dqinfo *oinfo)
@@ -3998,6 +3929,8 @@ int ocfs2_qinfo_lock(struct ocfs2_mem_dqinfo *oinfo, int ex)
 	int level = ex ? DLM_LOCK_EX : DLM_LOCK_PR;
 	int status = 0;
 
+	mlog_entry_void();
+
 	/* On RO devices, locking really isn't needed... */
 	if (ocfs2_is_hard_readonly(osb)) {
 		if (ex)
@@ -4020,6 +3953,7 @@ int ocfs2_qinfo_lock(struct ocfs2_mem_dqinfo *oinfo, int ex)
 		ocfs2_qinfo_unlock(oinfo, ex);
 	ocfs2_complete_lock_res_refresh(lockres, status);
 bail:
+	mlog_exit(status);
 	return status;
 }
 
@@ -4065,6 +3999,8 @@ static void ocfs2_process_blocked_lock(struct ocfs2_super *osb,
 	 * considered valid until we remove the OCFS2_LOCK_QUEUED
 	 * flag. */
 
+	mlog_entry_void();
+
 	BUG_ON(!lockres);
 	BUG_ON(!lockres->l_ops);
 
@@ -4098,12 +4034,14 @@ unqueue:
 	if (ctl.unblock_action != UNBLOCK_CONTINUE
 	    && lockres->l_ops->post_unlock)
 		lockres->l_ops->post_unlock(osb, lockres);
+
+	mlog_exit_void();
 }
 
 static void ocfs2_schedule_blocked_lock(struct ocfs2_super *osb,
 					struct ocfs2_lock_res *lockres)
 {
-	unsigned long flags;
+	mlog_entry_void();
 
 	assert_spin_locked(&lockres->l_lock);
 
@@ -4118,72 +4056,71 @@ static void ocfs2_schedule_blocked_lock(struct ocfs2_super *osb,
 
 	lockres_or_flags(lockres, OCFS2_LOCK_QUEUED);
 
-	spin_lock_irqsave(&osb->dc_task_lock, flags);
+	spin_lock(&osb->dc_task_lock);
 	if (list_empty(&lockres->l_blocked_list)) {
 		list_add_tail(&lockres->l_blocked_list,
 			      &osb->blocked_lock_list);
 		osb->blocked_lock_count++;
 	}
-	spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+	spin_unlock(&osb->dc_task_lock);
+
+	mlog_exit_void();
 }
 
 static void ocfs2_downconvert_thread_do_work(struct ocfs2_super *osb)
 {
 	unsigned long processed;
-	unsigned long flags;
 	struct ocfs2_lock_res *lockres;
 
-	spin_lock_irqsave(&osb->dc_task_lock, flags);
+	mlog_entry_void();
+
+	spin_lock(&osb->dc_task_lock);
 	/* grab this early so we know to try again if a state change and
 	 * wake happens part-way through our work  */
 	osb->dc_work_sequence = osb->dc_wake_sequence;
 
 	processed = osb->blocked_lock_count;
-	/*
-	 * blocked lock processing in this loop might call iput which can
-	 * remove items off osb->blocked_lock_list. Downconvert up to
-	 * 'processed' number of locks, but stop short if we had some
-	 * removed in ocfs2_mark_lockres_freeing when downconverting.
-	 */
-	while (processed && !list_empty(&osb->blocked_lock_list)) {
+	while (processed) {
+		BUG_ON(list_empty(&osb->blocked_lock_list));
+
 		lockres = list_entry(osb->blocked_lock_list.next,
 				     struct ocfs2_lock_res, l_blocked_list);
 		list_del_init(&lockres->l_blocked_list);
 		osb->blocked_lock_count--;
-		spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+		spin_unlock(&osb->dc_task_lock);
 
 		BUG_ON(!processed);
 		processed--;
 
 		ocfs2_process_blocked_lock(osb, lockres);
 
-		spin_lock_irqsave(&osb->dc_task_lock, flags);
+		spin_lock(&osb->dc_task_lock);
 	}
-	spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+	spin_unlock(&osb->dc_task_lock);
+
+	mlog_exit_void();
 }
 
 static int ocfs2_downconvert_thread_lists_empty(struct ocfs2_super *osb)
 {
 	int empty = 0;
-	unsigned long flags;
 
-	spin_lock_irqsave(&osb->dc_task_lock, flags);
+	spin_lock(&osb->dc_task_lock);
 	if (list_empty(&osb->blocked_lock_list))
 		empty = 1;
 
-	spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+	spin_unlock(&osb->dc_task_lock);
 	return empty;
 }
 
 static int ocfs2_downconvert_thread_should_wake(struct ocfs2_super *osb)
 {
 	int should_wake = 0;
-	unsigned long flags;
 
-	spin_lock_irqsave(&osb->dc_task_lock, flags);
+	spin_lock(&osb->dc_task_lock);
 	if (osb->dc_work_sequence != osb->dc_wake_sequence)
 		should_wake = 1;
-	spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+	spin_unlock(&osb->dc_task_lock);
 
 	return should_wake;
 }
@@ -4213,12 +4150,10 @@ static int ocfs2_downconvert_thread(void *arg)
 
 void ocfs2_wake_downconvert_thread(struct ocfs2_super *osb)
 {
-	unsigned long flags;
-
-	spin_lock_irqsave(&osb->dc_task_lock, flags);
+	spin_lock(&osb->dc_task_lock);
 	/* make sure the voting thread gets a swipe at whatever changes
 	 * the caller may have made to the voting state */
 	osb->dc_wake_sequence++;
-	spin_unlock_irqrestore(&osb->dc_task_lock, flags);
+	spin_unlock(&osb->dc_task_lock);
 	wake_up(&osb->dc_event);
 }

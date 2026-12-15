@@ -5,38 +5,21 @@
 #define _TRACE_IRQ_H
 
 #include <linux/tracepoint.h>
+#include <linux/interrupt.h>
 
-struct irqaction;
-struct softirq_action;
-
-#define SOFTIRQ_NAME_LIST				\
-			 softirq_name(HI)		\
-			 softirq_name(TIMER)		\
-			 softirq_name(NET_TX)		\
-			 softirq_name(NET_RX)		\
-			 softirq_name(BLOCK)		\
-			 softirq_name(BLOCK_IOPOLL)	\
-			 softirq_name(TASKLET)		\
-			 softirq_name(SCHED)		\
-			 softirq_name(HRTIMER)		\
-			 softirq_name_end(RCU)
-
-#undef softirq_name
-#undef softirq_name_end
-
-#define softirq_name(sirq) TRACE_DEFINE_ENUM(sirq##_SOFTIRQ);
-#define softirq_name_end(sirq)  TRACE_DEFINE_ENUM(sirq##_SOFTIRQ);
-
-SOFTIRQ_NAME_LIST
-
-#undef softirq_name
-#undef softirq_name_end
-
-#define softirq_name(sirq) { sirq##_SOFTIRQ, #sirq },
-#define softirq_name_end(sirq) { sirq##_SOFTIRQ, #sirq }
-
+#define softirq_name(sirq) { sirq##_SOFTIRQ, #sirq }
 #define show_softirq_name(val)				\
-	__print_symbolic(val, SOFTIRQ_NAME_LIST)
+	__print_symbolic(val,				\
+			 softirq_name(HI),		\
+			 softirq_name(TIMER),		\
+			 softirq_name(NET_TX),		\
+			 softirq_name(NET_RX),		\
+			 softirq_name(BLOCK),		\
+			 softirq_name(BLOCK_IOPOLL),	\
+			 softirq_name(TASKLET),		\
+			 softirq_name(SCHED),		\
+			 softirq_name(HRTIMER),		\
+			 softirq_name(RCU))
 
 /**
  * irq_handler_entry - called immediately before the irq action handler
@@ -101,62 +84,56 @@ TRACE_EVENT(irq_handler_exit,
 
 DECLARE_EVENT_CLASS(softirq,
 
-	TP_PROTO(unsigned int vec_nr),
+	TP_PROTO(struct softirq_action *h, struct softirq_action *vec),
 
-	TP_ARGS(vec_nr),
+	TP_ARGS(h, vec),
 
 	TP_STRUCT__entry(
-		__field(	unsigned int,	vec	)
+		__field(	int,	vec			)
 	),
 
 	TP_fast_assign(
-		__entry->vec = vec_nr;
+		__entry->vec = (int)(h - vec);
 	),
 
-	TP_printk("vec=%u [action=%s]", __entry->vec,
+	TP_printk("vec=%d [action=%s]", __entry->vec,
 		  show_softirq_name(__entry->vec))
 );
 
 /**
  * softirq_entry - called immediately before the softirq handler
- * @vec_nr:  softirq vector number
+ * @h: pointer to struct softirq_action
+ * @vec: pointer to first struct softirq_action in softirq_vec array
  *
- * When used in combination with the softirq_exit tracepoint
- * we can determine the softirq handler routine.
+ * The @h parameter, contains a pointer to the struct softirq_action
+ * which has a pointer to the action handler that is called. By subtracting
+ * the @vec pointer from the @h pointer, we can determine the softirq
+ * number. Also, when used in combination with the softirq_exit tracepoint
+ * we can determine the softirq latency.
  */
 DEFINE_EVENT(softirq, softirq_entry,
 
-	TP_PROTO(unsigned int vec_nr),
+	TP_PROTO(struct softirq_action *h, struct softirq_action *vec),
 
-	TP_ARGS(vec_nr)
+	TP_ARGS(h, vec)
 );
 
 /**
  * softirq_exit - called immediately after the softirq handler returns
- * @vec_nr:  softirq vector number
+ * @h: pointer to struct softirq_action
+ * @vec: pointer to first struct softirq_action in softirq_vec array
  *
- * When used in combination with the softirq_entry tracepoint
- * we can determine the softirq handler routine.
+ * The @h parameter contains a pointer to the struct softirq_action
+ * that has handled the softirq. By subtracting the @vec pointer from
+ * the @h pointer, we can determine the softirq number. Also, when used in
+ * combination with the softirq_entry tracepoint we can determine the softirq
+ * latency.
  */
 DEFINE_EVENT(softirq, softirq_exit,
 
-	TP_PROTO(unsigned int vec_nr),
+	TP_PROTO(struct softirq_action *h, struct softirq_action *vec),
 
-	TP_ARGS(vec_nr)
-);
-
-/**
- * softirq_raise - called immediately when a softirq is raised
- * @vec_nr:  softirq vector number
- *
- * When used in combination with the softirq_entry tracepoint
- * we can determine the softirq raise to run latency.
- */
-DEFINE_EVENT(softirq, softirq_raise,
-
-	TP_PROTO(unsigned int vec_nr),
-
-	TP_ARGS(vec_nr)
+	TP_ARGS(h, vec)
 );
 
 #endif /*  _TRACE_IRQ_H */

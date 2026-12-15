@@ -27,20 +27,19 @@
  *   chunk size is not aligned.  percpu-km code will whine about it.
  */
 
-#if defined(CONFIG_SMP) && defined(CONFIG_NEED_PER_CPU_PAGE_FIRST_CHUNK)
+#ifdef CONFIG_NEED_PER_CPU_PAGE_FIRST_CHUNK
 #error "contiguous percpu allocation is incompatible with paged first chunk"
 #endif
 
 #include <linux/log2.h>
 
-static int pcpu_populate_chunk(struct pcpu_chunk *chunk,
-			       int page_start, int page_end)
+static int pcpu_populate_chunk(struct pcpu_chunk *chunk, int off, int size)
 {
+	/* noop */
 	return 0;
 }
 
-static void pcpu_depopulate_chunk(struct pcpu_chunk *chunk,
-				  int page_start, int page_end)
+static void pcpu_depopulate_chunk(struct pcpu_chunk *chunk, int off, int size)
 {
 	/* nada */
 }
@@ -67,11 +66,6 @@ static struct pcpu_chunk *pcpu_create_chunk(void)
 
 	chunk->data = pages;
 	chunk->base_addr = page_address(pages) - pcpu_group_offsets[0];
-
-	spin_lock_irq(&pcpu_lock);
-	pcpu_chunk_populated(chunk, 0, nr_pages);
-	spin_unlock_irq(&pcpu_lock);
-
 	return chunk;
 }
 

@@ -100,7 +100,10 @@
 struct nuc900_audio {
 	void __iomem *mmio;
 	spinlock_t lock;
+	dma_addr_t dma_addr[2];
+	unsigned long buffersize[2];
 	unsigned long irq_num;
+	struct snd_pcm_substream *substream;
 	struct resource *res;
 	struct clk *clk;
 	struct device *dev;
@@ -108,5 +111,7 @@ struct nuc900_audio {
 };
 
 extern struct nuc900_audio *nuc900_ac97_data;
+extern struct snd_soc_dai nuc900_ac97_dai;
+extern struct snd_soc_platform nuc900_soc_platform;
 
 #endif /*end _NUC900_AUDIO_H */

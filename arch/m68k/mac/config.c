@@ -26,11 +26,11 @@
 #include <linux/adb.h>
 #include <linux/cuda.h>
 
+#define BOOTINFO_COMPAT_1_0
 #include <asm/setup.h>
 #include <asm/bootinfo.h>
-#include <asm/bootinfo-mac.h>
-#include <asm/byteorder.h>
 
+#include <asm/system.h>
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/pgtable.h>
@@ -53,7 +53,7 @@ struct mac_booter_data mac_bi_data;
 static unsigned long mac_orig_videoaddr;
 
 /* Mac specific timer functions */
-extern u32 mac_gettimeoffset(void);
+extern unsigned long mac_gettimeoffset(void);
 extern int mac_hwclk(int, struct rtc_time *);
 extern int mac_set_clock_mmss(unsigned long);
 extern void iop_preinit(void);
@@ -83,46 +83,45 @@ static void __init mac_sched_init(irq_handler_t vector)
 int __init mac_parse_bootinfo(const struct bi_record *record)
 {
 	int unknown = 0;
-	const void *data = record->data;
+	const u_long *data = record->data;
 
-	switch (be16_to_cpu(record->tag)) {
+	switch (record->tag) {
 	case BI_MAC_MODEL:
-		mac_bi_data.id = be32_to_cpup(data);
+		mac_bi_data.id = *data;
 		break;
 	case BI_MAC_VADDR:
-		mac_bi_data.videoaddr = be32_to_cpup(data);
+		mac_bi_data.videoaddr = *data;
 		break;
 	case BI_MAC_VDEPTH:
-		mac_bi_data.videodepth = be32_to_cpup(data);
+		mac_bi_data.videodepth = *data;
 		break;
 	case BI_MAC_VROW:
-		mac_bi_data.videorow = be32_to_cpup(data);
+		mac_bi_data.videorow = *data;
 		break;
 	case BI_MAC_VDIM:
-		mac_bi_data.dimensions = be32_to_cpup(data);
+		mac_bi_data.dimensions = *data;
 		break;
 	case BI_MAC_VLOGICAL:
-		mac_orig_videoaddr = be32_to_cpup(data);
-		mac_bi_data.videological =
-			VIDEOMEMBASE + (mac_orig_videoaddr & ~VIDEOMEMMASK);
+		mac_bi_data.videological = VIDEOMEMBASE + (*data & ~VIDEOMEMMASK);
+		mac_orig_videoaddr = *data;
 		break;
 	case BI_MAC_SCCBASE:
-		mac_bi_data.sccbase = be32_to_cpup(data);
+		mac_bi_data.sccbase = *data;
 		break;
 	case BI_MAC_BTIME:
-		mac_bi_data.boottime = be32_to_cpup(data);
+		mac_bi_data.boottime = *data;
 		break;
 	case BI_MAC_GMTBIAS:
-		mac_bi_data.gmtbias = be32_to_cpup(data);
+		mac_bi_data.gmtbias = *data;
 		break;
 	case BI_MAC_MEMSIZE:
-		mac_bi_data.memsize = be32_to_cpup(data);
+		mac_bi_data.memsize = *data;
 		break;
 	case BI_MAC_CPUID:
-		mac_bi_data.cpuid = be32_to_cpup(data);
+		mac_bi_data.cpuid = *data;
 		break;
 	case BI_MAC_ROMBASE:
-		mac_bi_data.rombase = be32_to_cpup(data);
+		mac_bi_data.rombase = *data;
 		break;
 	default:
 		unknown = 1;
@@ -154,7 +153,7 @@ void __init config_mac(void)
 	mach_sched_init = mac_sched_init;
 	mach_init_IRQ = mac_init_IRQ;
 	mach_get_model = mac_get_model;
-	arch_gettimeoffset = mac_gettimeoffset;
+	mach_gettimeoffset = mac_gettimeoffset;
 	mach_hwclk = mac_hwclk;
 	mach_set_clock_mmss = mac_set_clock_mmss;
 	mach_reset = mac_reset;
@@ -193,7 +192,7 @@ void __init config_mac(void)
  * inaccurate, so look here if a new Mac model won't run. Example: if
  * a Mac crashes immediately after the VIA1 registers have been dumped
  * to the screen, it probably died attempting to read DirB on a RBV.
- * Meaning it should have MAC_VIA_IICI here :-)
+ * Meaning it should have MAC_VIA_IIci here :-)
  */
 
 struct mac_model *macintosh_config;
@@ -268,7 +267,7 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_IICI,
 		.name		= "IIci",
 		.adb_type	= MAC_ADB_II,
-		.via_type	= MAC_VIA_IICI,
+		.via_type	= MAC_VIA_IIci,
 		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
@@ -277,8 +276,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_IIFX,
 		.name		= "IIfx",
 		.adb_type	= MAC_ADB_IOP,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_IIFX,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_IOP,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_IOP,
@@ -286,7 +285,7 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_IISI,
 		.name		= "IIsi",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
+		.via_type	= MAC_VIA_IIci,
 		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
@@ -295,8 +294,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_IIVI,
 		.name		= "IIvi",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -304,8 +303,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_IIVX,
 		.name		= "IIvx",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -319,8 +318,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_CLII,
 		.name		= "Classic II",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -328,8 +327,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_CCL,
 		.name		= "Color Classic",
 		.adb_type	= MAC_ADB_CUDA,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -337,8 +336,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_CCLII,
 		.name		= "Color Classic II",
 		.adb_type	= MAC_ADB_CUDA,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -352,8 +351,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_LC,
 		.name		= "LC",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -361,8 +360,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_LCII,
 		.name		= "LC II",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -370,8 +369,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_LCIII,
 		.name		= "LC III",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -498,8 +497,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_P460,
 		.name		= "Performa 460",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -525,8 +524,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_P520,
 		.name		= "Performa 520",
 		.adb_type	= MAC_ADB_CUDA,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -534,8 +533,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_P550,
 		.name		= "Performa 550",
 		.adb_type	= MAC_ADB_CUDA,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -566,8 +565,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_TV,
 		.name		= "TV",
 		.adb_type	= MAC_ADB_CUDA,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_QUADRA,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -575,8 +574,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_P600,
 		.name		= "Performa 600",
 		.adb_type	= MAC_ADB_IISI,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_LC,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_II,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -646,8 +645,8 @@ static struct mac_model mac_data_table[] = {
 	}, {
 		.ident		= MAC_MODEL_PB150,
 		.name		= "PowerBook 150",
-		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
+		.adb_type	= MAC_ADB_PB1,
+		.via_type	= MAC_VIA_IIci,
 		.scsi_type	= MAC_SCSI_OLD,
 		.ide_type	= MAC_IDE_PB,
 		.scc_type	= MAC_SCC_QUADRA,
@@ -712,7 +711,7 @@ static struct mac_model mac_data_table[] = {
 		.name		= "PowerBook 190",
 		.adb_type	= MAC_ADB_PB2,
 		.via_type	= MAC_VIA_QUADRA,
-		.scsi_type	= MAC_SCSI_LATE,
+		.scsi_type	= MAC_SCSI_OLD,
 		.ide_type	= MAC_IDE_BABOON,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
@@ -722,7 +721,7 @@ static struct mac_model mac_data_table[] = {
 		.name		= "PowerBook 520",
 		.adb_type	= MAC_ADB_PB2,
 		.via_type	= MAC_VIA_QUADRA,
-		.scsi_type	= MAC_SCSI_LATE,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.ether_type	= MAC_ETHER_SONIC,
 		.nubus_type	= MAC_NUBUS,
@@ -733,14 +732,18 @@ static struct mac_model mac_data_table[] = {
 	 * PowerBook Duos are pretty much like normal PowerBooks
 	 * All of these probably have onboard SONIC in the Dock which
 	 * means we'll have to probe for it eventually.
+	 *
+	 * Are these really MAC_VIA_IIci? The developer notes for the
+	 * Duos show pretty much the same custom parts as in most of
+	 * the other PowerBooks which would imply MAC_VIA_QUADRA.
 	 */
 
 	{
 		.ident		= MAC_MODEL_PB210,
 		.name		= "PowerBook Duo 210",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -748,8 +751,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_PB230,
 		.name		= "PowerBook Duo 230",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -757,8 +760,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_PB250,
 		.name		= "PowerBook Duo 250",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -766,8 +769,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_PB270C,
 		.name		= "PowerBook Duo 270c",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -775,8 +778,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_PB280,
 		.name		= "PowerBook Duo 280",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -784,8 +787,8 @@ static struct mac_model mac_data_table[] = {
 		.ident		= MAC_MODEL_PB280C,
 		.name		= "PowerBook Duo 280c",
 		.adb_type	= MAC_ADB_PB2,
-		.via_type	= MAC_VIA_IICI,
-		.scsi_type	= MAC_SCSI_DUO,
+		.via_type	= MAC_VIA_IIci,
+		.scsi_type	= MAC_SCSI_OLD,
 		.scc_type	= MAC_SCC_QUADRA,
 		.nubus_type	= MAC_NUBUS,
 		.floppy_type	= MAC_FLOPPY_SWIM_ADDR2,
@@ -861,14 +864,8 @@ static void __init mac_identify(void)
 		scc_b_rsrcs[1].start = scc_b_rsrcs[1].end = IRQ_MAC_SCC_B;
 		break;
 	default:
-		/* On non-PSC machines, the serial ports share an IRQ. */
-		if (macintosh_config->ident == MAC_MODEL_IIFX) {
-			scc_a_rsrcs[1].start = scc_a_rsrcs[1].end = IRQ_MAC_SCC;
-			scc_b_rsrcs[1].start = scc_b_rsrcs[1].end = IRQ_MAC_SCC;
-		} else {
-			scc_a_rsrcs[1].start = scc_a_rsrcs[1].end = IRQ_AUTO_4;
-			scc_b_rsrcs[1].start = scc_b_rsrcs[1].end = IRQ_AUTO_4;
-		}
+		scc_a_rsrcs[1].start = scc_a_rsrcs[1].end = IRQ_MAC_SCC;
+		scc_b_rsrcs[1].start = scc_b_rsrcs[1].end = IRQ_MAC_SCC;
 		break;
 	}
 
@@ -929,70 +926,6 @@ static struct platform_device swim_pdev = {
 	.resource	= &swim_rsrc,
 };
 
-static const struct resource mac_scsi_iifx_rsrc[] __initconst = {
-	{
-		.flags = IORESOURCE_IRQ,
-		.start = IRQ_MAC_SCSI,
-		.end   = IRQ_MAC_SCSI,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50008000,
-		.end   = 0x50009FFF,
-	},
-};
-
-static const struct resource mac_scsi_duo_rsrc[] __initconst = {
-	{
-		.flags = IORESOURCE_MEM,
-		.start = 0xFEE02000,
-		.end   = 0xFEE03FFF,
-	},
-};
-
-static const struct resource mac_scsi_old_rsrc[] __initconst = {
-	{
-		.flags = IORESOURCE_IRQ,
-		.start = IRQ_MAC_SCSI,
-		.end   = IRQ_MAC_SCSI,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50010000,
-		.end   = 0x50011FFF,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50006000,
-		.end   = 0x50007FFF,
-	},
-};
-
-static const struct resource mac_scsi_late_rsrc[] __initconst = {
-	{
-		.flags = IORESOURCE_IRQ,
-		.start = IRQ_MAC_SCSI,
-		.end   = IRQ_MAC_SCSI,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50010000,
-		.end   = 0x50011FFF,
-	},
-};
-
-static const struct resource mac_scsi_ccl_rsrc[] __initconst = {
-	{
-		.flags = IORESOURCE_IRQ,
-		.start = IRQ_MAC_SCSI,
-		.end   = IRQ_MAC_SCSI,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50F10000,
-		.end   = 0x50F11FFF,
-	}, {
-		.flags = IORESOURCE_MEM,
-		.start = 0x50F06000,
-		.end   = 0x50F07FFF,
-	},
-};
-
 static struct platform_device esp_0_pdev = {
 	.name		= "mac_esp",
 	.id		= 0,
@@ -1016,9 +949,6 @@ static struct platform_device mace_pdev = {
 int __init mac_platform_init(void)
 {
 	u8 *swim_base;
-
-	if (!MACH_IS_MAC)
-		return -ENODEV;
 
 	/*
 	 * Serial devices
@@ -1063,62 +993,6 @@ int __init mac_platform_init(void)
 		if ((macintosh_config->ident == MAC_MODEL_Q900) ||
 		    (macintosh_config->ident == MAC_MODEL_Q950))
 			platform_device_register(&esp_1_pdev);
-		break;
-	case MAC_SCSI_IIFX:
-		/* Addresses from The Guide to Mac Family Hardware.
-		 * $5000 8000 - $5000 9FFF: SCSI DMA
-		 * $5000 C000 - $5000 DFFF: Alternate SCSI (DMA)
-		 * $5000 E000 - $5000 FFFF: Alternate SCSI (Hsk)
-		 * The SCSI DMA custom IC embeds the 53C80 core. mac_scsi does
-		 * not make use of its DMA or hardware handshaking logic.
-		 */
-		platform_device_register_simple("mac_scsi", 0,
-			mac_scsi_iifx_rsrc, ARRAY_SIZE(mac_scsi_iifx_rsrc));
-		break;
-	case MAC_SCSI_DUO:
-		/* Addresses from the Duo Dock II Developer Note.
-		 * $FEE0 2000 - $FEE0 3FFF: normal mode
-		 * $FEE0 4000 - $FEE0 5FFF: pseudo DMA without /DRQ
-		 * $FEE0 6000 - $FEE0 7FFF: pseudo DMA with /DRQ
-		 * The NetBSD code indicates that both 5380 chips share
-		 * an IRQ (?) which would need careful handling (see mac_esp).
-		 */
-		platform_device_register_simple("mac_scsi", 1,
-			mac_scsi_duo_rsrc, ARRAY_SIZE(mac_scsi_duo_rsrc));
-		/* fall through */
-	case MAC_SCSI_OLD:
-		/* Addresses from Developer Notes for Duo System,
-		 * PowerBook 180 & 160, 140 & 170, Macintosh IIsi
-		 * and also from The Guide to Mac Family Hardware for
-		 * SE/30, II, IIx, IIcx, IIci.
-		 * $5000 6000 - $5000 7FFF: pseudo-DMA with /DRQ
-		 * $5001 0000 - $5001 1FFF: normal mode
-		 * $5001 2000 - $5001 3FFF: pseudo-DMA without /DRQ
-		 * GMFH says that $5000 0000 - $50FF FFFF "wraps
-		 * $5000 0000 - $5001 FFFF eight times" (!)
-		 * mess.org says IIci and Color Classic do not alias
-		 * I/O address space.
-		 */
-		platform_device_register_simple("mac_scsi", 0,
-			mac_scsi_old_rsrc, ARRAY_SIZE(mac_scsi_old_rsrc));
-		break;
-	case MAC_SCSI_LATE:
-		/* PDMA logic in 68040 PowerBooks is somehow different to
-		 * '030 models. It's probably more like Quadras (see mac_esp).
-		 */
-		platform_device_register_simple("mac_scsi", 0,
-			mac_scsi_late_rsrc, ARRAY_SIZE(mac_scsi_late_rsrc));
-		break;
-	case MAC_SCSI_LC:
-		/* Addresses from Mac LC data in Designing Cards & Drivers 3ed.
-		 * Also from the Developer Notes for Classic II, LC III,
-		 * Color Classic and IIvx.
-		 * $50F0 6000 - $50F0 7FFF: SCSI handshake
-		 * $50F1 0000 - $50F1 1FFF: SCSI
-		 * $50F1 2000 - $50F1 3FFF: SCSI DMA
-		 */
-		platform_device_register_simple("mac_scsi", 0,
-			mac_scsi_ccl_rsrc, ARRAY_SIZE(mac_scsi_ccl_rsrc));
 		break;
 	}
 

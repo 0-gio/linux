@@ -13,15 +13,13 @@
 #include <linux/freezer.h>
 #include <linux/kthread.h>
 #include <linux/lockdep.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/sysctl.h>
-#include <linux/utsname.h>
-#include <trace/events/sched.h>
 
 /*
  * The number of tasks checked:
  */
-int __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
+unsigned long __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
 
 /*
  * Limit number of tasks checked in a batch.
@@ -30,14 +28,14 @@ int __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
  * is disabled during the critical section. It also controls the size of
  * the RCU grace period. So it needs to be upper-bound.
  */
-#define HUNG_TASK_LOCK_BREAK (HZ / 10)
+#define HUNG_TASK_BATCHING 1024
 
 /*
  * Zero means infinite timeout - no checking done:
  */
-unsigned long __read_mostly sysctl_hung_task_timeout_secs = CONFIG_DEFAULT_HUNG_TASK_TIMEOUT;
+unsigned long __read_mostly sysctl_hung_task_timeout_secs = 120;
 
-int __read_mostly sysctl_hung_task_warnings = 10;
+unsigned long __read_mostly sysctl_hung_task_warnings = 10;
 
 static int __read_mostly did_panic;
 
@@ -52,10 +50,8 @@ unsigned int __read_mostly sysctl_hung_task_panic =
 
 static int __init hung_task_panic_setup(char *str)
 {
-	int rc = kstrtouint(str, 0, &sysctl_hung_task_panic);
+	sysctl_hung_task_panic = simple_strtoul(str, NULL, 0);
 
-	if (rc)
-		return rc;
 	return 1;
 }
 __setup("hung_task_panic=", hung_task_panic_setup);
@@ -78,53 +74,36 @@ static void check_hung_task(struct task_struct *t, unsigned long timeout)
 
 	/*
 	 * Ensure the task is not frozen.
-	 * Also, skip vfork and any other user process that freezer should skip.
+	 * Also, when a freshly created task is scheduled once, changes
+	 * its state to TASK_UNINTERRUPTIBLE without having ever been
+	 * switched out once, it musn't be checked.
 	 */
-	if (unlikely(t->flags & (PF_FROZEN | PF_FREEZER_SKIP)))
-	    return;
-
-	/*
-	 * When a freshly created task is scheduled once, changes its state to
-	 * TASK_UNINTERRUPTIBLE without having ever been switched out once, it
-	 * musn't be checked.
-	 */
-	if (unlikely(!switch_count))
+	if (unlikely(t->flags & PF_FROZEN || !switch_count))
 		return;
 
 	if (switch_count != t->last_switch_count) {
 		t->last_switch_count = switch_count;
 		return;
 	}
-
-	trace_sched_process_hang(t);
-
 	if (!sysctl_hung_task_warnings)
 		return;
-
-	if (sysctl_hung_task_warnings > 0)
-		sysctl_hung_task_warnings--;
+	sysctl_hung_task_warnings--;
 
 	/*
 	 * Ok, the task did not get scheduled for more than 2 minutes,
 	 * complain:
 	 */
-	pr_err("INFO: task %s:%d blocked for more than %ld seconds.\n",
-		t->comm, t->pid, timeout);
-	pr_err("      %s %s %.*s\n",
-		print_tainted(), init_utsname()->release,
-		(int)strcspn(init_utsname()->version, " "),
-		init_utsname()->version);
-	pr_err("\"echo 0 > /proc/sys/kernel/hung_task_timeout_secs\""
-		" disables this message.\n");
+	printk(KERN_ERR "INFO: task %s:%d blocked for more than "
+			"%ld seconds.\n", t->comm, t->pid, timeout);
+	printk(KERN_ERR "\"echo 0 > /proc/sys/kernel/hung_task_timeout_secs\""
+			" disables this message.\n");
 	sched_show_task(t);
-	debug_show_held_locks(t);
+	__debug_show_held_locks(t);
 
 	touch_nmi_watchdog();
 
-	if (sysctl_hung_task_panic) {
-		trigger_all_cpu_backtrace();
+	if (sysctl_hung_task_panic)
 		panic("hung_task: blocked tasks");
-	}
 }
 
 /*
@@ -132,22 +111,17 @@ static void check_hung_task(struct task_struct *t, unsigned long timeout)
  * periodically exit the critical section and enter a new one.
  *
  * For preemptible RCU it is sufficient to call rcu_read_unlock in order
- * to exit the grace period. For classic RCU, a reschedule is required.
+ * exit the grace period. For classic RCU, a reschedule is required.
  */
-static bool rcu_lock_break(struct task_struct *g, struct task_struct *t)
+static void rcu_lock_break(struct task_struct *g, struct task_struct *t)
 {
-	bool can_cont;
-
 	get_task_struct(g);
 	get_task_struct(t);
 	rcu_read_unlock();
 	cond_resched();
 	rcu_read_lock();
-	can_cont = pid_alive(g) && pid_alive(t);
 	put_task_struct(t);
 	put_task_struct(g);
-
-	return can_cont;
 }
 
 /*
@@ -158,7 +132,7 @@ static bool rcu_lock_break(struct task_struct *g, struct task_struct *t)
 static void check_hung_uninterruptible_tasks(unsigned long timeout)
 {
 	int max_count = sysctl_hung_task_check_count;
-	unsigned long last_break = jiffies;
+	int batch_count = HUNG_TASK_BATCHING;
 	struct task_struct *g, *t;
 
 	/*
@@ -169,18 +143,20 @@ static void check_hung_uninterruptible_tasks(unsigned long timeout)
 		return;
 
 	rcu_read_lock();
-	for_each_process_thread(g, t) {
+	do_each_thread(g, t) {
 		if (!max_count--)
 			goto unlock;
-		if (time_after(jiffies, last_break + HUNG_TASK_LOCK_BREAK)) {
-			if (!rcu_lock_break(g, t))
+		if (!--batch_count) {
+			batch_count = HUNG_TASK_BATCHING;
+			rcu_lock_break(g, t);
+			/* Exit if t or g was unhashed during refresh. */
+			if (t->state == TASK_DEAD || g->state == TASK_DEAD)
 				goto unlock;
-			last_break = jiffies;
 		}
 		/* use "==" to skip the TASK_KILLABLE tasks waiting on NFS */
 		if (t->state == TASK_UNINTERRUPTIBLE)
 			check_hung_task(t, timeout);
-	}
+	} while_each_thread(g, t);
  unlock:
 	rcu_read_unlock();
 }
@@ -211,14 +187,6 @@ int proc_dohung_task_timeout_secs(struct ctl_table *table, int write,
 	return ret;
 }
 
-static atomic_t reset_hung_task = ATOMIC_INIT(0);
-
-void reset_hung_task_detector(void)
-{
-	atomic_set(&reset_hung_task, 1);
-}
-EXPORT_SYMBOL_GPL(reset_hung_task_detector);
-
 /*
  * kthread which checks for tasks stuck in D state
  */
@@ -231,9 +199,6 @@ static int watchdog(void *dummy)
 
 		while (schedule_timeout_interruptible(timeout_jiffies(timeout)))
 			timeout = sysctl_hung_task_timeout_secs;
-
-		if (atomic_xchg(&reset_hung_task, 0))
-			continue;
 
 		check_hung_uninterruptible_tasks(timeout);
 	}
@@ -248,4 +213,5 @@ static int __init hung_task_init(void)
 
 	return 0;
 }
-subsys_initcall(hung_task_init);
+
+module_init(hung_task_init);

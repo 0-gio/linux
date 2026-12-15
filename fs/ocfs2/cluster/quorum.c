@@ -89,7 +89,7 @@ static void o2quo_fence_self(void)
 	};
 }
 
-/* Indicate that a timeout occurred on a hearbeat region write. The
+/* Indicate that a timeout occured on a hearbeat region write. The
  * other nodes in the cluster may consider us dead at that time so we
  * want to "fence" ourselves so that we don't scribble on the disk
  * after they think they've recovered us. This can't solve all
@@ -160,18 +160,9 @@ static void o2quo_make_decision(struct work_struct *work)
 	}
 
 out:
-	if (fence) {
-		spin_unlock(&qs->qs_lock);
+	spin_unlock(&qs->qs_lock);
+	if (fence)
 		o2quo_fence_self();
-	} else {
-		mlog(ML_NOTICE, "not fencing this node, heartbeating: %d, "
-			"connected: %d, lowest: %d (%sreachable)\n",
-			qs->qs_heartbeating, qs->qs_connected, lowest_hb,
-			lowest_reachable ? "" : "un");
-		spin_unlock(&qs->qs_lock);
-
-	}
-
 }
 
 static void o2quo_set_hold(struct o2quo_state *qs, u8 node)
@@ -270,10 +261,10 @@ void o2quo_hb_still_up(u8 node)
 	spin_unlock(&qs->qs_lock);
 }
 
-/* This is analogous to hb_up.  as a node's connection comes up we delay the
+/* This is analagous to hb_up.  as a node's connection comes up we delay the
  * quorum decision until we see it heartbeating.  the hold will be droped in
  * hb_up or hb_down.  it might be perpetuated by con_err until hb_down.  if
- * it's already heartbeating we might be dropping a hold that conn_up got.
+ * it's already heartbeating we we might be dropping a hold that conn_up got.
  * */
 void o2quo_conn_up(u8 node)
 {
@@ -334,7 +325,5 @@ void o2quo_init(void)
 
 void o2quo_exit(void)
 {
-	struct o2quo_state *qs = &o2quo_state;
-
-	flush_work(&qs->qs_work);
+	flush_scheduled_work();
 }

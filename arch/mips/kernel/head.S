@@ -21,12 +21,53 @@
 #include <asm/asmmacro.h>
 #include <asm/irqflags.h>
 #include <asm/regdef.h>
+#include <asm/page.h>
 #include <asm/pgtable-bits.h>
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
+#if (defined (CONFIG_RALINK_MT7621) && (CONFIG_RALINK_RAM_SIZE == 512))
 #include <asm/cacheops.h>
-
+#endif
 #include <kernel-entry-init.h>
+
+	/*
+	 * inputs are the text nasid in t1, data nasid in t2.
+	 */
+	.macro MAPPED_KERNEL_SETUP_TLB
+#ifdef CONFIG_MAPPED_KERNEL
+	/*
+	 * This needs to read the nasid - assume 0 for now.
+	 * Drop in 0xffffffffc0000000 in tlbhi, 0+VG in tlblo_0,
+	 * 0+DVG in tlblo_1.
+	 */
+	dli	t0, 0xffffffffc0000000
+	dmtc0	t0, CP0_ENTRYHI
+	li	t0, 0x1c000		# Offset of text into node memory
+	dsll	t1, NASID_SHFT		# Shift text nasid into place
+	dsll	t2, NASID_SHFT		# Same for data nasid
+	or	t1, t1, t0		# Physical load address of kernel text
+	or	t2, t2, t0		# Physical load address of kernel data
+	dsrl	t1, 12			# 4K pfn
+	dsrl	t2, 12			# 4K pfn
+	dsll	t1, 6			# Get pfn into place
+	dsll	t2, 6			# Get pfn into place
+	li	t0, ((_PAGE_GLOBAL|_PAGE_VALID| _CACHE_CACHABLE_COW) >> 6)
+	or	t0, t0, t1
+	mtc0	t0, CP0_ENTRYLO0	# physaddr, VG, cach exlwr
+	li	t0, ((_PAGE_GLOBAL|_PAGE_VALID| _PAGE_DIRTY|_CACHE_CACHABLE_COW) >> 6)
+	or	t0, t0, t2
+	mtc0	t0, CP0_ENTRYLO1	# physaddr, DVG, cach exlwr
+	li	t0, 0x1ffe000		# MAPPED_KERN_TLBMASK, TLBPGMASK_16M
+	mtc0	t0, CP0_PAGEMASK
+	li	t0, 0			# KMAP_INX
+	mtc0	t0, CP0_INDEX
+	li	t0, 1
+	mtc0	t0, CP0_WIRED
+	tlbwi
+#else
+	mtc0	zero, CP0_WIRED
+#endif
+	.endm
 
 	/*
 	 * For the moment disable interrupts, mark the kernel mode and
@@ -36,12 +77,33 @@
 	 */
 	.macro	setup_c0_status set clr
 	.set	push
+#ifdef CONFIG_MIPS_MT_SMTC
+	/*
+	 * For SMTC, we need to set privilege and disable interrupts only for
+	 * the current TC, using the TCStatus register.
+	 */
+	mfc0	t0, CP0_TCSTATUS
+	/* Fortunately CU 0 is in the same place in both registers */
+	/* Set TCU0, TMX, TKSU (for later inversion) and IXMT */
+	li	t1, ST0_CU0 | 0x08001c00
+	or	t0, t1
+	/* Clear TKSU, leave IXMT */
+	xori	t0, 0x00001800
+	mtc0	t0, CP0_TCSTATUS
+	_ehb
+	/* We need to leave the global IE bit set, but clear EXL...*/
+	mfc0	t0, CP0_STATUS
+	or	t0, ST0_CU0 | ST0_EXL | ST0_ERL | \set | \clr
+	xor	t0, ST0_EXL | ST0_ERL | \clr
+	mtc0	t0, CP0_STATUS
+#else
 	mfc0	t0, CP0_STATUS
 	or	t0, ST0_CU0|\set|0x1f|\clr
 	xor	t0, 0x1f|\clr
 	mtc0	t0, CP0_STATUS
 	.set	noreorder
 	sll	zero,3				# ehb
+#endif
 	.set	pop
 	.endm
 
@@ -74,7 +136,7 @@ EXPORT(_stext)
 #ifdef CONFIG_BOOT_RAW
 	/*
 	 * Give us a fighting chance of running if execution beings at the
-	 * kernel load address.	 This is needed because this platform does
+	 * kernel load address.  This is needed because this platform does
 	 * not have a ELF loader yet.
 	 */
 FEXPORT(__kernel_entry)
@@ -88,82 +150,96 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	kernel_entry_setup			# cpu specific setup
 
 	setup_c0_status_pri
-
-#ifdef CONFIG_MIPS_L2_CACHE_ER35
+#ifdef CONFIG_RALINK_MT7621
 	/* Set L2 CCA Override to WT on lowest 256MB */
+	.set push
+	.set noreorder
 
-	/* Jump to KSEG1 so that we can perform cache related operations */
-	PTR_LA	t0, 0f
-	li	t1, 5
-	ins	t0, t1, 29, 3
-	jr	t0
+	jal 1f
+	li t0, 5
+1:
+	ins ra, t0, 29, 3
+	addiu   ra, 2f-1b
+	jr  ra
 	nop
-0:
 
+   /* Running in KSEG 1*/
+2:
+	.set pop
+#if (CONFIG_RALINK_RAM_SIZE < 512)	
+	lui     v0,0xbfbf
+	ori     v0,v0,0x80c0
+
+#if (CONFIG_RALINK_RAM_SIZE > 128)
+	lui     v1,0xF000
+#else
+	/* Set appropriate value in CM Address mask */
+	lui     v1,(~((CONFIG_RALINK_RAM_SIZE << 4)-1)) & 0xFFFF
+#endif
+	ori     v1,v1,0x0011
+	sw      v1, 8(v0)
+
+	/* Base */
+	sw      zero,0(v0)
+#else
 	/* Flush L2 Cache before setting CCA overrides */
 	/* Define L2 Cache Line Size 32 */
-#define L2_LINE_SIZE	32
+#define L2_LINE_SIZE  32
 	/* Define L2 Size 256K */
-#define L2_SIZE		(256 << 10)
-	li	t0, L2_SIZE
-	move	t1, zero
+#define L2_SIZE       (256<<10)
+	li      v0, L2_SIZE
+	move    v1, zero 
 
 1:
-	cache	Index_Writeback_Inv_SD, 0(t1)
-	addiu	t1, t1, L2_LINE_SIZE    /* Increase Index */
-	bne	t1, t0, 1b
+	cache   Index_Writeback_Inv_SD, 0(v1)
+	addiu   v1, v1, L2_LINE_SIZE    /* Increase Index */
+	bne     v1, v0, 1b
 	nop
 
 	sync
 
 	/* Override bottom half of DDR to uncached (DMA zone) */
-	PTR_LI	t0, 0xbfbf8000
+	lui     v0,0xbfbf
+	ori     v0,v0,0x8000
 
-	lui	t1, (~((CONFIG_ZONE_DMA_SIZE - 1) >> 16)) & 0xffff
-	ori	t1, t1, 0x0051
-	sw	t1, 0xb8(t0)
+	lui    v1, (~(((CONFIG_KERNEL_START_ADDR-0x80001000)-1)>>16))& 0xFFFF
+	ori     v1,v1,0x0051
+	sw      v1, 0xb8(v0)
 
 	/* Base */
-	sw	zero, 0xb0(t0)
+	sw      zero,0xb0(v0)
 
 	/* Set default override to WT */
-	PTR_LI	t1, 0x1fbf8010
-	sw	t1, 0x08(t0)
+	lui     v1,0x1fbf
+	ori     v1,v1,0x8010
+	sw      v1, 0x08(v0)
+#endif	
 #endif
 
 	/* We might not get launched at the address the kernel is linked to,
 	   so we jump there.  */
 	PTR_LA	t0, 0f
-	jr	t0
+	jr.hb	t0
 0:
 
-#ifdef CONFIG_USE_OF
-#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
-	PTR_LA		t2, __appended_dtb
-#elif defined (CONFIG_BUILTIN_DTB)
-	PTR_LA		t2, __dtb_start
-#else
-	b		dtb_fw_arg_check
-	nop
-#endif
+#ifdef CONFIG_MIPS_MT_SMTC
+	/*
+	 * In SMTC kernel, "CLI" is thread-specific, in TCStatus.
+	 * We still need to enable interrupts globally in Status,
+	 * and clear EXL/ERL.
+	 *
+	 * TCContext is used to track interrupt levels under
+	 * service in SMTC kernel. Clear for boot TC before
+	 * allowing any interrupts.
+	 */
+	mtc0	zero, CP0_TCCONTEXT
 
-#ifdef CONFIG_CPU_BIG_ENDIAN
-	li		t1, 0xd00dfeed
-#else
-	li		t1, 0xedfe0dd0
-#endif
-	lw		t0, (t2)
-	beq		t0, t1, dtb_found
+	mfc0	t0, CP0_STATUS
+	ori	t0, t0, 0xff1f
+	xori	t0, t0, 0x001e
+	mtc0	t0, CP0_STATUS
+#endif /* CONFIG_MIPS_MT_SMTC */
 
-dtb_fw_arg_check:
-	li		t1, -2
-	move		t2, a1
-	beq		a0, t1, dtb_found
-	nop
-
-	li		t2, 0
-dtb_found:
-#endif
 	PTR_LA		t0, __bss_start		# clear .bss
 	LONG_S		zero, (t0)
 	PTR_LA		t1, __bss_stop - LONGSIZE
@@ -177,10 +253,6 @@ dtb_found:
 	LONG_S		a2, fw_arg2
 	LONG_S		a3, fw_arg3
 
-#ifdef CONFIG_USE_OF
-	LONG_S		t2, fw_passed_dtb
-#endif
-
 	MTC0		zero, CP0_CONTEXT	# clear context register
 	PTR_LA		$28, init_thread_union
 	/* Set the SP after an empty pt_regs.  */
@@ -193,14 +265,35 @@ dtb_found:
 	j		start_kernel
 	END(kernel_entry)
 
+	__CPUINIT
+
 #ifdef CONFIG_SMP
 /*
- * SMP slave cpus entry point.	Board specific code for bootstrap calls this
+ * SMP slave cpus entry point.  Board specific code for bootstrap calls this
  * function after setting up the stack and gp registers.
  */
 NESTED(smp_bootstrap, 16, sp)
-	smp_slave_setup
+#ifdef CONFIG_MIPS_MT_SMTC
+	/*
+	 * Read-modify-writes of Status must be atomic, and this
+	 * is one case where CLI is invoked without EXL being
+	 * necessarily set. The CLI and setup_c0_status will
+	 * in fact be redundant for all but the first TC of
+	 * each VPE being booted.
+	 */
+	DMT	10	# dmt t2 /* t0, t1 are used by CLI and setup_c0_status() */
+	jal	mips_ihb
+#endif /* CONFIG_MIPS_MT_SMTC */
 	setup_c0_status_sec
+	smp_slave_setup
+#ifdef CONFIG_MIPS_MT_SMTC
+	andi	t2, t2, VPECONTROL_TE
+	beqz	t2, 2f
+	EMT		# emt
+2:
+#endif /* CONFIG_MIPS_MT_SMTC */
 	j	start_secondary
 	END(smp_bootstrap)
 #endif /* CONFIG_SMP */
+
+	__FINIT

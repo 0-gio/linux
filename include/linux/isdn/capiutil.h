@@ -1,4 +1,4 @@
-/* $Id: capiutil.h,v 1.5.6.2 2001/09/23 22:24:33 kai Exp $
+/* $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/isdn/capiutil.h#1 $
  *
  * CAPI 2.0 defines & types
  *
@@ -163,6 +163,11 @@ unsigned capi_message2cmsg(_cmsg * cmsg, __u8 * msg);
 unsigned capi_cmsg_header(_cmsg * cmsg, __u16 _ApplId,
 			  __u8 _Command, __u8 _Subcommand,
 			  __u16 _Messagenumber, __u32 _Controller);
+
+/*
+ * capi_info2str generated a readable string for Capi2.0 reasons.
+ */
+char *capi_info2str(__u16 reason);
 
 /*-----------------------------------------------------------------------*/
 

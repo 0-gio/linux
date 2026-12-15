@@ -1,0 +1,1 @@
+cmd_net/sched/sch_tbf.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o net/sched/sch_tbf.ko net/sched/sch_tbf.o net/sched/sch_tbf.mod.o

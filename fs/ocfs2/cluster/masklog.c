@@ -30,7 +30,7 @@
 
 struct mlog_bits mlog_and_bits = MLOG_BITS_RHS(MLOG_INITIAL_AND_MASK);
 EXPORT_SYMBOL_GPL(mlog_and_bits);
-struct mlog_bits mlog_not_bits = MLOG_BITS_RHS(0);
+struct mlog_bits mlog_not_bits = MLOG_BITS_RHS(MLOG_INITIAL_NOT_MASK);
 EXPORT_SYMBOL_GPL(mlog_not_bits);
 
 static ssize_t mlog_mask_show(u64 mask, char *buf)
@@ -49,13 +49,13 @@ static ssize_t mlog_mask_show(u64 mask, char *buf)
 
 static ssize_t mlog_mask_store(u64 mask, const char *buf, size_t count)
 {
-	if (!strncasecmp(buf, "allow", 5)) {
+	if (!strnicmp(buf, "allow", 5)) {
 		__mlog_set_u64(mask, mlog_and_bits);
 		__mlog_clear_u64(mask, mlog_not_bits);
-	} else if (!strncasecmp(buf, "deny", 4)) {
+	} else if (!strnicmp(buf, "deny", 4)) {
 		__mlog_set_u64(mask, mlog_not_bits);
 		__mlog_clear_u64(mask, mlog_and_bits);
-	} else if (!strncasecmp(buf, "off", 3)) {
+	} else if (!strnicmp(buf, "off", 3)) {
 		__mlog_clear_u64(mask, mlog_not_bits);
 		__mlog_clear_u64(mask, mlog_and_bits);
 	} else
@@ -63,40 +63,6 @@ static ssize_t mlog_mask_store(u64 mask, const char *buf, size_t count)
 
 	return count;
 }
-
-void __mlog_printk(const u64 *mask, const char *func, int line,
-		   const char *fmt, ...)
-{
-	struct va_format vaf;
-	va_list args;
-	const char *level;
-	const char *prefix = "";
-
-	if (!__mlog_test_u64(*mask, mlog_and_bits) ||
-	    __mlog_test_u64(*mask, mlog_not_bits))
-		return;
-
-	if (*mask & ML_ERROR) {
-		level = KERN_ERR;
-		prefix = "ERROR: ";
-	} else if (*mask & ML_NOTICE) {
-		level = KERN_NOTICE;
-	} else {
-		level = KERN_INFO;
-	}
-
-	va_start(args, fmt);
-
-	vaf.fmt = fmt;
-	vaf.va = &args;
-
-	printk("%s(%s,%u,%u):%s:%d %s%pV",
-	       level, current->comm, task_pid_nr(current),
-	       raw_smp_processor_id(), func, line, prefix, &vaf);
-
-	va_end(args);
-}
-EXPORT_SYMBOL_GPL(__mlog_printk);
 
 struct mlog_attribute {
 	struct attribute attr;
@@ -114,6 +80,8 @@ struct mlog_attribute {
 }
 
 static struct mlog_attribute mlog_attrs[MLOG_MAX_BITS] = {
+	define_mask(ENTRY),
+	define_mask(EXIT),
 	define_mask(TCP),
 	define_mask(MSG),
 	define_mask(SOCKET),
@@ -125,15 +93,30 @@ static struct mlog_attribute mlog_attrs[MLOG_MAX_BITS] = {
 	define_mask(DLM_THREAD),
 	define_mask(DLM_MASTER),
 	define_mask(DLM_RECOVERY),
+	define_mask(AIO),
+	define_mask(JOURNAL),
+	define_mask(DISK_ALLOC),
+	define_mask(SUPER),
+	define_mask(FILE_IO),
+	define_mask(EXTENT_MAP),
 	define_mask(DLM_GLUE),
+	define_mask(BH_IO),
+	define_mask(UPTODATE),
+	define_mask(NAMEI),
+	define_mask(INODE),
 	define_mask(VOTE),
+	define_mask(DCACHE),
 	define_mask(CONN),
 	define_mask(QUORUM),
+	define_mask(EXPORT),
+	define_mask(XATTR),
+	define_mask(QUOTA),
+	define_mask(REFCOUNT),
 	define_mask(BASTS),
-	define_mask(CLUSTER),
 	define_mask(ERROR),
 	define_mask(NOTICE),
 	define_mask(KTHREAD),
+	define_mask(RESERVATIONS),
 };
 
 static struct attribute *mlog_attr_ptrs[MLOG_MAX_BITS] = {NULL, };

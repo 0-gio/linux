@@ -17,7 +17,7 @@
 
 static unsigned int base_addr;
 
-void microblaze_heartbeat(void)
+void heartbeat(void)
 {
 	static unsigned int cnt, period, dist;
 
@@ -42,15 +42,16 @@ void microblaze_heartbeat(void)
 	}
 }
 
-void microblaze_setup_heartbeat(void)
+void setup_heartbeat(void)
 {
 	struct device_node *gpio = NULL;
 	int *prop;
 	int j;
-	const char * const gpio_list[] = {
-		"xlnx,xps-gpio-1.00.a",
-		NULL
-	};
+	char *gpio_list[] = {
+				"xlnx,xps-gpio-1.00.a",
+				"xlnx,opb-gpio-1.00.a",
+				NULL
+			};
 
 	for (j = 0; gpio_list[j] != NULL; j++) {
 		gpio = of_find_compatible_node(NULL, NULL, gpio_list[j]);
@@ -59,9 +60,9 @@ void microblaze_setup_heartbeat(void)
 	}
 
 	if (gpio) {
-		base_addr = be32_to_cpup(of_get_property(gpio, "reg", NULL));
+		base_addr = *(int *) of_get_property(gpio, "reg", NULL);
 		base_addr = (unsigned long) ioremap(base_addr, PAGE_SIZE);
-		pr_notice("Heartbeat GPIO at 0x%x\n", base_addr);
+		printk(KERN_NOTICE "Heartbeat GPIO at 0x%x\n", base_addr);
 
 		/* GPIO is configured as output */
 		prop = (int *) of_get_property(gpio, "xlnx,is-bidir", NULL);

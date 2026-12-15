@@ -111,7 +111,8 @@ static struct mdiobb_ctrl ep8248e_mdio_ctrl = {
 	.ops = &ep8248e_mdio_ops,
 };
 
-static int ep8248e_mdio_probe(struct platform_device *ofdev)
+static int __devinit ep8248e_mdio_probe(struct platform_device *ofdev,
+                                        const struct of_device_id *match)
 {
 	struct mii_bus *bus;
 	struct resource res;
@@ -166,9 +167,10 @@ static const struct of_device_id ep8248e_mdio_match[] = {
 	{},
 };
 
-static struct platform_driver ep8248e_mdio_driver = {
+static struct of_platform_driver ep8248e_mdio_driver = {
 	.driver = {
 		.name = "ep8248e-mdio-bitbang",
+		.owner = THIS_MODULE,
 		.of_match_table = ep8248e_mdio_match,
 	},
 	.probe = ep8248e_mdio_probe,
@@ -297,7 +299,7 @@ static void __init ep8248e_setup_arch(void)
 		ppc_md.progress("ep8248e_setup_arch(), finish", 0);
 }
 
-static const struct of_device_id of_bus_ids[] __initconst = {
+static  __initdata struct of_device_id of_bus_ids[] = {
 	{ .compatible = "simple-bus", },
 	{ .compatible = "fsl,ep8248e-bcsr", },
 	{},
@@ -306,7 +308,7 @@ static const struct of_device_id of_bus_ids[] __initconst = {
 static int __init declare_of_platform_devices(void)
 {
 	of_platform_bus_probe(NULL, of_bus_ids, NULL);
-	platform_driver_register(&ep8248e_mdio_driver);
+	of_register_platform_driver(&ep8248e_mdio_driver);
 
 	return 0;
 }

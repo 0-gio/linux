@@ -23,7 +23,8 @@
  * Platform dependent definition
  */
 struct si4713_platform_data {
-	bool is_platform_device;
+	/* Set power state, zero is off, non-zero is on. */
+	int (*set_power)(int power);
 };
 
 /*

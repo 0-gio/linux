@@ -20,12 +20,13 @@
 #include <linux/fd.h>
 #include <linux/slab.h>
 #include <linux/blkdev.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 #include <linux/hdreg.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
 #include <linux/platform_device.h>
 
+#include <asm/macintosh.h>
 #include <asm/mac_via.h>
 
 #define CARDNAME "swim"
@@ -221,7 +222,6 @@ extern int swim_read_sector_header(struct swim __iomem *base,
 extern int swim_read_sector_data(struct swim __iomem *base,
 				 unsigned char *data);
 
-static DEFINE_MUTEX(swim_mutex);
 static inline void set_swim_mode(struct swim __iomem *base, int enable)
 {
 	struct iwm __iomem *iwm_base;
@@ -549,7 +549,7 @@ static void redo_fd_request(struct request_queue *q)
 		case READ:
 			err = floppy_read_sectors(fs, blk_rq_pos(req),
 						  blk_rq_cur_sectors(req),
-						  bio_data(req->bio));
+						  req->buffer);
 			break;
 		}
 	done:
@@ -666,19 +666,19 @@ static int floppy_unlocked_open(struct block_device *bdev, fmode_t mode)
 {
 	int ret;
 
-	mutex_lock(&swim_mutex);
+	lock_kernel();
 	ret = floppy_open(bdev, mode);
-	mutex_unlock(&swim_mutex);
+	unlock_kernel();
 
 	return ret;
 }
 
-static void floppy_release(struct gendisk *disk, fmode_t mode)
+static int floppy_release(struct gendisk *disk, fmode_t mode)
 {
 	struct floppy_state *fs = disk->private_data;
 	struct swim __iomem *base = fs->swd->base;
 
-	mutex_lock(&swim_mutex);
+	lock_kernel();
 	if (fs->ref_count < 0)
 		fs->ref_count = 0;
 	else if (fs->ref_count > 0)
@@ -686,7 +686,9 @@ static void floppy_release(struct gendisk *disk, fmode_t mode)
 
 	if (fs->ref_count == 0)
 		swim_motor(base, OFF);
-	mutex_unlock(&swim_mutex);
+	unlock_kernel();
+
+	return 0;
 }
 
 static int floppy_ioctl(struct block_device *bdev, fmode_t mode,
@@ -702,9 +704,9 @@ static int floppy_ioctl(struct block_device *bdev, fmode_t mode,
 	case FDEJECT:
 		if (fs->ref_count != 1)
 			return -EBUSY;
-		mutex_lock(&swim_mutex);
+		lock_kernel();
 		err = floppy_eject(fs);
-		mutex_unlock(&swim_mutex);
+		unlock_kernel();
 		return err;
 
 	case FDGETPRM:
@@ -738,12 +740,11 @@ static int floppy_getgeo(struct block_device *bdev, struct hd_geometry *geo)
 	return 0;
 }
 
-static unsigned int floppy_check_events(struct gendisk *disk,
-					unsigned int clearing)
+static int floppy_check_change(struct gendisk *disk)
 {
 	struct floppy_state *fs = disk->private_data;
 
-	return fs->ejected ? DISK_EVENT_MEDIA_CHANGE : 0;
+	return fs->ejected;
 }
 
 static int floppy_revalidate(struct gendisk *disk)
@@ -770,7 +771,7 @@ static const struct block_device_operations floppy_fops = {
 	.release	 = floppy_release,
 	.ioctl		 = floppy_ioctl,
 	.getgeo		 = floppy_getgeo,
-	.check_events	 = floppy_check_events,
+	.media_changed	 = floppy_check_change,
 	.revalidate_disk = floppy_revalidate,
 };
 
@@ -786,7 +787,8 @@ static struct kobject *floppy_find(dev_t dev, int *part, void *data)
 	return get_disk(swd->unit[drive].disk);
 }
 
-static int swim_add_floppy(struct swim_priv *swd, enum drive_location location)
+static int __devinit swim_add_floppy(struct swim_priv *swd,
+				     enum drive_location location)
 {
 	struct floppy_state *fs = &swd->unit[swd->floppy_count];
 	struct swim __iomem *base = swd->base;
@@ -809,7 +811,7 @@ static int swim_add_floppy(struct swim_priv *swd, enum drive_location location)
 	return 0;
 }
 
-static int swim_floppy_init(struct swim_priv *swd)
+static int __devinit swim_floppy_init(struct swim_priv *swd)
 {
 	int err;
 	int drive;
@@ -842,7 +844,6 @@ static int swim_floppy_init(struct swim_priv *swd)
 		swd->unit[drive].swd = swd;
 	}
 
-	spin_lock_init(&swd->lock);
 	swd->queue = blk_init_queue(do_fd_request, &swd->lock);
 	if (!swd->queue) {
 		err = -ENOMEM;
@@ -868,21 +869,12 @@ static int swim_floppy_init(struct swim_priv *swd)
 
 exit_put_disks:
 	unregister_blkdev(FLOPPY_MAJOR, "fd");
-	do {
-		struct gendisk *disk = swd->unit[drive].disk;
-
-		if (disk) {
-			if (disk->queue) {
-				blk_cleanup_queue(disk->queue);
-				disk->queue = NULL;
-			}
-			put_disk(disk);
-		}
-	} while (drive--);
+	while (drive--)
+		put_disk(swd->unit[drive].disk);
 	return err;
 }
 
-static int swim_probe(struct platform_device *dev)
+static int __devinit swim_probe(struct platform_device *dev)
 {
 	struct resource *res;
 	struct swim __iomem *swim_base;
@@ -902,7 +894,7 @@ static int swim_probe(struct platform_device *dev)
 
 	swim_base = ioremap(res->start, resource_size(res));
 	if (!swim_base) {
-		ret = -ENOMEM;
+		return -ENOMEM;
 		goto out_release_io;
 	}
 
@@ -933,6 +925,7 @@ static int swim_probe(struct platform_device *dev)
 	return 0;
 
 out_kfree:
+	platform_set_drvdata(dev, NULL);
 	kfree(swd);
 out_iounmap:
 	iounmap(swim_base);
@@ -942,7 +935,7 @@ out:
 	return ret;
 }
 
-static int swim_remove(struct platform_device *dev)
+static int __devexit swim_remove(struct platform_device *dev)
 {
 	struct swim_priv *swd = platform_get_drvdata(dev);
 	int drive;
@@ -970,6 +963,7 @@ static int swim_remove(struct platform_device *dev)
 	if (res)
 		release_mem_region(res->start, resource_size(res));
 
+	platform_set_drvdata(dev, NULL);
 	kfree(swd);
 
 	return 0;
@@ -977,9 +971,10 @@ static int swim_remove(struct platform_device *dev)
 
 static struct platform_driver swim_driver = {
 	.probe  = swim_probe,
-	.remove = swim_remove,
+	.remove = __devexit_p(swim_remove),
 	.driver   = {
 		.name	= CARDNAME,
+		.owner	= THIS_MODULE,
 	},
 };
 

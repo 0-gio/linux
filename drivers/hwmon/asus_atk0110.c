@@ -5,44 +5,22 @@
  * See COPYING in the top level directory of the kernel tree.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/debugfs.h>
 #include <linux/kernel.h>
 #include <linux/hwmon.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/slab.h>
-#include <linux/dmi.h>
-#include <linux/jiffies.h>
-#include <linux/err.h>
-#include <linux/acpi.h>
+
+#include <acpi/acpi.h>
+#include <acpi/acpixf.h>
+#include <acpi/acpi_drivers.h>
+#include <acpi/acpi_bus.h>
+
 
 #define ATK_HID "ATK0110"
 
-static bool new_if;
-module_param(new_if, bool, 0);
-MODULE_PARM_DESC(new_if, "Override detection heuristic and force the use of the new ATK0110 interface");
-
-static const struct dmi_system_id __initconst atk_force_new_if[] = {
-	{
-		/* Old interface has broken MCH temp monitoring */
-		.ident = "Asus Sabertooth X58",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_NAME, "SABERTOOTH X58")
-		}
-	}, {
-		/* Old interface reads the same sensor for fan0 and fan1 */
-		.ident = "Asus M5A78L",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_NAME, "M5A78L")
-		}
-	},
-	{ }
-};
-
-/*
- * Minimum time between readings, enforced in order to avoid
+/* Minimum time between readings, enforced in order to avoid
  * hogging the CPU.
  */
 #define CACHE_TIME		HZ
@@ -114,7 +92,7 @@ struct atk_data {
 	acpi_handle rtmp_handle;
 	acpi_handle rvlt_handle;
 	acpi_handle rfan_handle;
-	/* new interface */
+	/* new inteface */
 	acpi_handle enumerate_handle;
 	acpi_handle read_handle;
 	acpi_handle write_handle;
@@ -165,8 +143,7 @@ struct atk_sensor_data {
 	char const *acpi_name;
 };
 
-/*
- * Return buffer format:
+/* Return buffer format:
  * [0-3] "value" is valid flag
  * [4-7] value
  * [8- ] unknown stuff on newer mobos
@@ -185,7 +162,7 @@ struct atk_acpi_input_buf {
 };
 
 static int atk_add(struct acpi_device *device);
-static int atk_remove(struct acpi_device *device);
+static int atk_remove(struct acpi_device *device, int type);
 static void atk_print_sensor(struct atk_data *data, union acpi_object *obj);
 static int atk_read_value(struct atk_sensor_data *sensor, u64 *value);
 static void atk_free_sensors(struct atk_data *data);
@@ -273,7 +250,6 @@ static struct device_attribute atk_name_attr =
 static void atk_init_attribute(struct device_attribute *attr, char *name,
 		sysfs_show_func show)
 {
-	sysfs_attr_init(&attr->attr);
 	attr->attr.name = name;
 	attr->attr.mode = 0444;
 	attr->show = show;
@@ -315,8 +291,7 @@ static union acpi_object *atk_get_pack_member(struct atk_data *data,
 }
 
 
-/*
- * New package format is:
+/* New package format is:
  * - flag (int)
  *	class - used for de-muxing the request to the correct GITn
  *	type (volt, temp, fan)
@@ -619,8 +594,7 @@ static int atk_read_value_new(struct atk_sensor_data *sensor, u64 *value)
 
 	buf = (struct atk_acpi_ret_buffer *)obj->buffer.pointer;
 	if (buf->flags == 0) {
-		/*
-		 * The reading is not valid, possible causes:
+		/* The reading is not valid, possible causes:
 		 * - sensor failure
 		 * - enumeration was FUBAR (and we didn't notice)
 		 */
@@ -645,9 +619,6 @@ static int atk_read_value(struct atk_sensor_data *sensor, u64 *value)
 			err = atk_read_value_old(sensor, value);
 		else
 			err = atk_read_value_new(sensor, value);
-
-		if (err)
-			return err;
 
 		sensor->is_valid = true;
 		sensor->last_updated = jiffies;
@@ -684,14 +655,13 @@ static int atk_debugfs_gitm_get(void *p, u64 *val)
 	else
 		err = -EIO;
 
-	ACPI_FREE(ret);
 	return err;
 }
 
 DEFINE_SIMPLE_ATTRIBUTE(atk_debugfs_gitm,
 			atk_debugfs_gitm_get,
 			NULL,
-			"0x%08llx\n");
+			"0x%08llx\n")
 
 static int atk_acpi_print(char *buf, size_t sz, union acpi_object *obj)
 {
@@ -792,7 +762,6 @@ static const struct file_operations atk_debugfs_ggrp_fops = {
 	.read		= atk_debugfs_ggrp_read,
 	.open		= atk_debugfs_ggrp_open,
 	.release	= atk_debugfs_ggrp_release,
-	.llseek		= no_llseek,
 };
 
 static void atk_debugfs_init(struct atk_data *data)
@@ -962,6 +931,7 @@ static int atk_add_sensor(struct atk_data *data, union acpi_object *obj)
 
 	return 1;
 out:
+	kfree(sensor->acpi_name);
 	kfree(sensor);
 	return err;
 }
@@ -1199,15 +1169,19 @@ static int atk_create_files(struct atk_data *data)
 	int err;
 
 	list_for_each_entry(s, &data->sensor_list, list) {
+		sysfs_attr_init(&s->input_attr.attr);
 		err = device_create_file(data->hwmon_dev, &s->input_attr);
 		if (err)
 			return err;
+		sysfs_attr_init(&s->label_attr.attr);
 		err = device_create_file(data->hwmon_dev, &s->label_attr);
 		if (err)
 			return err;
+		sysfs_attr_init(&s->limit1_attr.attr);
 		err = device_create_file(data->hwmon_dev, &s->limit1_attr);
 		if (err)
 			return err;
+		sysfs_attr_init(&s->limit2_attr.attr);
 		err = device_create_file(data->hwmon_dev, &s->limit2_attr);
 		if (err)
 			return err;
@@ -1320,16 +1294,12 @@ static int atk_probe_if(struct atk_data *data)
 		dev_dbg(dev, "method " METHOD_WRITE " not found: %s\n",
 				 acpi_format_exception(status));
 
-	/*
-	 * Check for hwmon methods: first check "old" style methods; note that
+	/* Check for hwmon methods: first check "old" style methods; note that
 	 * both may be present: in this case we stick to the old interface;
 	 * analysis of multiple DSDTs indicates that when both interfaces
 	 * are present the new one (GGRP/GITM) is not functional.
 	 */
-	if (new_if)
-		dev_info(dev, "Overriding interface detection\n");
-	if (data->rtmp_handle &&
-			data->rvlt_handle && data->rfan_handle && !new_if)
+	if (data->rtmp_handle && data->rvlt_handle && data->rfan_handle)
 		data->old_interface = true;
 	else if (data->enumerate_handle && data->read_handle &&
 			data->write_handle)
@@ -1414,7 +1384,7 @@ out:
 	return err;
 }
 
-static int atk_remove(struct acpi_device *device)
+static int atk_remove(struct acpi_device *device, int type)
 {
 	struct atk_data *data = device->driver_data;
 	dev_dbg(&device->dev, "removing...\n");
@@ -1443,16 +1413,14 @@ static int __init atk0110_init(void)
 
 	/* Make sure it's safe to access the device through ACPI */
 	if (!acpi_resources_are_enforced()) {
-		pr_err("Resources not safely usable due to acpi_enforce_resources kernel parameter\n");
+		pr_err("atk: Resources not safely usable due to "
+		       "acpi_enforce_resources kernel parameter\n");
 		return -EBUSY;
 	}
 
-	if (dmi_check_system(atk_force_new_if))
-		new_if = true;
-
 	ret = acpi_bus_register_driver(&atk_driver);
 	if (ret)
-		pr_info("acpi_bus_register_driver failed: %d\n", ret);
+		pr_info("atk: acpi_bus_register_driver failed: %d\n", ret);
 
 	return ret;
 }

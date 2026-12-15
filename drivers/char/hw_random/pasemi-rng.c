@@ -24,7 +24,6 @@
 #include <linux/platform_device.h>
 #include <linux/hw_random.h>
 #include <linux/delay.h>
-#include <linux/of_address.h>
 #include <linux/of_platform.h>
 #include <asm/io.h>
 
@@ -95,7 +94,8 @@ static struct hwrng pasemi_rng = {
 	.data_read	= pasemi_rng_data_read,
 };
 
-static int rng_probe(struct platform_device *ofdev)
+static int __devinit rng_probe(struct platform_device *ofdev,
+			       const struct of_device_id *match)
 {
 	void __iomem *rng_regs;
 	struct device_node *rng_np = ofdev->dev.of_node;
@@ -113,7 +113,7 @@ static int rng_probe(struct platform_device *ofdev)
 
 	pasemi_rng.priv = (unsigned long)rng_regs;
 
-	pr_info("Registering PA Semi RNG\n");
+	printk(KERN_INFO "Registering PA Semi RNG\n");
 
 	err = hwrng_register(&pasemi_rng);
 
@@ -123,7 +123,7 @@ static int rng_probe(struct platform_device *ofdev)
 	return err;
 }
 
-static int rng_remove(struct platform_device *dev)
+static int __devexit rng_remove(struct platform_device *dev)
 {
 	void __iomem *rng_regs = (void __iomem *)pasemi_rng.priv;
 
@@ -133,23 +133,33 @@ static int rng_remove(struct platform_device *dev)
 	return 0;
 }
 
-static const struct of_device_id rng_match[] = {
+static struct of_device_id rng_match[] = {
 	{ .compatible      = "1682m-rng", },
 	{ .compatible      = "pasemi,pwrficient-rng", },
 	{ },
 };
-MODULE_DEVICE_TABLE(of, rng_match);
 
-static struct platform_driver rng_driver = {
+static struct of_platform_driver rng_driver = {
 	.driver = {
 		.name = "pasemi-rng",
+		.owner = THIS_MODULE,
 		.of_match_table = rng_match,
 	},
 	.probe		= rng_probe,
 	.remove		= rng_remove,
 };
 
-module_platform_driver(rng_driver);
+static int __init rng_init(void)
+{
+	return of_register_platform_driver(&rng_driver);
+}
+module_init(rng_init);
+
+static void __exit rng_exit(void)
+{
+	of_unregister_platform_driver(&rng_driver);
+}
+module_exit(rng_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Egor Martovetsky <egor@pasemi.com>");

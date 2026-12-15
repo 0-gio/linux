@@ -14,11 +14,9 @@
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/errno.h>
-#include <linux/export.h>
 #include <linux/suspend.h>
 #include <linux/delay.h>
 #include <linux/device.h>
-#include <linux/of_address.h>
 #include <linux/of_platform.h>
 
 struct pmc_regs {
@@ -55,12 +53,13 @@ static int pmc_suspend_valid(suspend_state_t state)
 	return 1;
 }
 
-static const struct platform_suspend_ops pmc_suspend_ops = {
+static struct platform_suspend_ops pmc_suspend_ops = {
 	.valid = pmc_suspend_valid,
 	.enter = pmc_suspend_enter,
 };
 
-static int pmc_probe(struct platform_device *ofdev)
+static int pmc_probe(struct platform_device *ofdev,
+		     const struct of_device_id *id)
 {
 	pmc_regs = of_iomap(ofdev->dev.of_node, 0);
 	if (!pmc_regs)
@@ -77,9 +76,10 @@ static const struct of_device_id pmc_ids[] = {
 	{ },
 };
 
-static struct platform_driver pmc_driver = {
+static struct of_platform_driver pmc_driver = {
 	.driver = {
 		.name = "fsl-pmc",
+		.owner = THIS_MODULE,
 		.of_match_table = pmc_ids,
 	},
 	.probe = pmc_probe,
@@ -87,6 +87,6 @@ static struct platform_driver pmc_driver = {
 
 static int __init pmc_init(void)
 {
-	return platform_driver_register(&pmc_driver);
+	return of_register_platform_driver(&pmc_driver);
 }
 device_initcall(pmc_init);

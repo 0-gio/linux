@@ -13,9 +13,8 @@ sys.path.append(os.environ['PERF_EXEC_PATH'] + \
 
 from perf_trace_context import *
 from Core import *
-from Util import syscall_name
 
-usage = "perf script -s syscall-counts.py [comm]\n";
+usage = "perf trace -s syscall-counts.py [comm]\n";
 
 for_comm = None
 
@@ -28,14 +27,14 @@ if len(sys.argv) > 1:
 syscalls = autodict()
 
 def trace_begin():
-	print "Press control+C to stop and show the summary"
+	pass
 
 def trace_end():
 	print_syscall_totals()
 
 def raw_syscalls__sys_enter(event_name, context, common_cpu,
 	common_secs, common_nsecs, common_pid, common_comm,
-	common_callchain, id, args):
+	id, args):
 	if for_comm is not None:
 		if common_comm != for_comm:
 			return
@@ -43,11 +42,6 @@ def raw_syscalls__sys_enter(event_name, context, common_cpu,
 		syscalls[id] += 1
 	except TypeError:
 		syscalls[id] = 1
-
-def syscalls__sys_enter(event_name, context, common_cpu,
-	common_secs, common_nsecs, common_pid, common_comm,
-	id, args):
-	raw_syscalls__sys_enter(**locals())
 
 def print_syscall_totals():
     if for_comm is not None:
@@ -61,4 +55,4 @@ def print_syscall_totals():
 
     for id, val in sorted(syscalls.iteritems(), key = lambda(k, v): (v, k), \
 				  reverse = True):
-	    print "%-40s  %10d\n" % (syscall_name(id), val),
+	    print "%-40d  %10d\n" % (id, val),

@@ -5,28 +5,27 @@
  * interface and Solaris-compatible ioctls as best it is
  * able.
  *
- * NOTE:	CP1400 systems appear to have a defective intr_mask
- *			register on the PLD, preventing the disabling of
- *			timer interrupts.  We use a timer to periodically
- *			reset 'stopped' watchdogs on affected platforms.
+ * NOTE: 	CP1400 systems appear to have a defective intr_mask
+ * 			register on the PLD, preventing the disabling of
+ * 			timer interrupts.  We use a timer to periodically
+ * 			reset 'stopped' watchdogs on affected platforms.
  *
  * Copyright (c) 2000 Eric Brower (ebrower@usa.net)
  * Copyright (C) 2008 David S. Miller <davem@davemloft.net>
  */
-
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/errno.h>
 #include <linux/major.h>
+#include <linux/init.h>
 #include <linux/miscdevice.h>
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/timer.h>
 #include <linux/slab.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
@@ -36,6 +35,7 @@
 #include <asm/watchdog.h>
 
 #define DRIVER_NAME	"cpwd"
+#define PFX		DRIVER_NAME ": "
 
 #define WD_OBPNAME	"watchdog"
 #define WD_BADMODEL	"SUNW,501-5336"
@@ -89,7 +89,6 @@ struct cpwd {
 	} devs[WD_NUMDEVS];
 };
 
-static DEFINE_MUTEX(cpwd_mutex);
 static struct cpwd *cpwd_device;
 
 /* Sun uses Altera PLD EPF8820ATC144-4
@@ -107,13 +106,13 @@ static struct cpwd *cpwd_device;
  * -------------------
  * |-  counter val  -|
  * -------------------
- * dcntr -	Current 16-bit downcounter value.
- *			When downcounter reaches '0' watchdog expires.
- *			Reading this register resets downcounter with
- *			'limit' value.
- * limit -	16-bit countdown value in 1/10th second increments.
- *			Writing this register begins countdown with input value.
- *			Reading from this register does not affect counter.
+ * dcntr - 	Current 16-bit downcounter value.
+ * 			When downcounter reaches '0' watchdog expires.
+ * 			Reading this register resets downcounter with
+ * 			'limit' value.
+ * limit - 	16-bit countdown value in 1/10th second increments.
+ * 			Writing this register begins countdown with input value.
+ * 			Reading from this register does not affect counter.
  * NOTES:	After watchdog reset, dcntr and limit contain '1'
  *
  * status register (byte access):
@@ -123,7 +122,7 @@ static struct cpwd *cpwd_device;
  * |-   UNUSED  -| EXP | RUN |
  * ---------------------------
  * status-	Bit 0 - Watchdog is running
- *			Bit 1 - Watchdog has expired
+ * 			Bit 1 - Watchdog has expired
  *
  *** PLD register block definition (struct wd_pld_regblk)
  *
@@ -197,7 +196,7 @@ static u8 cpwd_readb(void __iomem *addr)
  * Because of the CP1400 defect this should only be
  * called during initialzation or by wd_[start|stop]timer()
  *
- * index	- sub-device index, or -1 for 'all'
+ * index 	- sub-device index, or -1 for 'all'
  * enable	- non-zero to enable interrupts, zero to disable
  */
 static void cpwd_toggleintr(struct cpwd *p, int index, int enable)
@@ -317,13 +316,13 @@ static int cpwd_getstatus(struct cpwd *p, int index)
 		} else {
 			/* Fudge WD_EXPIRED status for defective CP1400--
 			 * IF timer is running
-			 *	AND brokenstop is set
-			 *	AND an interrupt has been serviced
+			 * 	AND brokenstop is set
+			 * 	AND an interrupt has been serviced
 			 * we are WD_EXPIRED.
 			 *
 			 * IF timer is running
-			 *	AND brokenstop is set
-			 *	AND no interrupt has been serviced
+			 * 	AND brokenstop is set
+			 * 	AND no interrupt has been serviced
 			 * we are WD_FREERUN.
 			 */
 			if (p->broken &&
@@ -369,7 +368,7 @@ static int cpwd_open(struct inode *inode, struct file *f)
 {
 	struct cpwd *p = cpwd_device;
 
-	mutex_lock(&cpwd_mutex);
+	lock_kernel();
 	switch (iminor(inode)) {
 	case WD0_MINOR:
 	case WD1_MINOR:
@@ -377,7 +376,7 @@ static int cpwd_open(struct inode *inode, struct file *f)
 		break;
 
 	default:
-		mutex_unlock(&cpwd_mutex);
+		unlock_kernel();
 		return -ENODEV;
 	}
 
@@ -385,14 +384,15 @@ static int cpwd_open(struct inode *inode, struct file *f)
 	if (!p->initialized) {
 		if (request_irq(p->irq, &cpwd_interrupt,
 				IRQF_SHARED, DRIVER_NAME, p)) {
-			pr_err("Cannot register IRQ %d\n", p->irq);
-			mutex_unlock(&cpwd_mutex);
+			printk(KERN_ERR PFX "Cannot register IRQ %d\n",
+				p->irq);
+			unlock_kernel();
 			return -EBUSY;
 		}
 		p->initialized = true;
 	}
 
-	mutex_unlock(&cpwd_mutex);
+	unlock_kernel();
 
 	return nonseekable_open(inode, f);
 }
@@ -410,7 +410,7 @@ static long cpwd_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		.identity		= DRIVER_NAME,
 	};
 	void __user *argp = (void __user *)arg;
-	struct inode *inode = file_inode(file);
+	struct inode *inode = file->f_path.dentry->d_inode;
 	int index = iminor(inode) - WD0_MINOR;
 	struct cpwd *p = cpwd_device;
 	int setopt = 0;
@@ -482,9 +482,9 @@ static long cpwd_compat_ioctl(struct file *file, unsigned int cmd,
 	case WIOCSTART:
 	case WIOCSTOP:
 	case WIOCGSTAT:
-		mutex_lock(&cpwd_mutex);
+		lock_kernel();
 		rval = cpwd_ioctl(file, cmd, arg);
-		mutex_unlock(&cpwd_mutex);
+		unlock_kernel();
 		break;
 
 	/* everything else is handled by the generic compat layer */
@@ -498,7 +498,7 @@ static long cpwd_compat_ioctl(struct file *file, unsigned int cmd,
 static ssize_t cpwd_write(struct file *file, const char __user *buf,
 			  size_t count, loff_t *ppos)
 {
-	struct inode *inode = file_inode(file);
+	struct inode *inode = file->f_path.dentry->d_inode;
 	struct cpwd *p = cpwd_device;
 	int index = iminor(inode);
 
@@ -524,10 +524,10 @@ static const struct file_operations cpwd_fops = {
 	.write =		cpwd_write,
 	.read =			cpwd_read,
 	.release =		cpwd_release,
-	.llseek =		no_llseek,
 };
 
-static int cpwd_probe(struct platform_device *op)
+static int __devinit cpwd_probe(struct platform_device *op,
+				const struct of_device_id *match)
 {
 	struct device_node *options;
 	const char *str_prop;
@@ -541,7 +541,7 @@ static int cpwd_probe(struct platform_device *op)
 	p = kzalloc(sizeof(*p), GFP_KERNEL);
 	err = -ENOMEM;
 	if (!p) {
-		pr_err("Unable to allocate struct cpwd\n");
+		printk(KERN_ERR PFX "Unable to allocate struct cpwd.\n");
 		goto out;
 	}
 
@@ -552,14 +552,14 @@ static int cpwd_probe(struct platform_device *op)
 	p->regs = of_ioremap(&op->resource[0], 0,
 			     4 * WD_TIMER_REGSZ, DRIVER_NAME);
 	if (!p->regs) {
-		pr_err("Unable to map registers\n");
+		printk(KERN_ERR PFX "Unable to map registers.\n");
 		goto out_free;
 	}
 
 	options = of_find_node_by_path("/options");
 	err = -ENODEV;
 	if (!options) {
-		pr_err("Unable to find /options node\n");
+		printk(KERN_ERR PFX "Unable to find /options node.\n");
 		goto out_iounmap;
 	}
 
@@ -604,23 +604,23 @@ static int cpwd_probe(struct platform_device *op)
 
 		err = misc_register(&p->devs[i].misc);
 		if (err) {
-			pr_err("Could not register misc device for dev %d\n",
-			       i);
+			printk(KERN_ERR "Could not register misc device for "
+			       "dev %d\n", i);
 			goto out_unregister;
 		}
 	}
 
 	if (p->broken) {
 		init_timer(&cpwd_timer);
-		cpwd_timer.function	= cpwd_brokentimer;
+		cpwd_timer.function 	= cpwd_brokentimer;
 		cpwd_timer.data		= (unsigned long) p;
 		cpwd_timer.expires	= WD_BTIMEOUT;
 
-		pr_info("PLD defect workaround enabled for model %s\n",
-			WD_BADMODEL);
+		printk(KERN_INFO PFX "PLD defect workaround enabled for "
+		       "model " WD_BADMODEL ".\n");
 	}
 
-	platform_set_drvdata(op, p);
+	dev_set_drvdata(&op->dev, p);
 	cpwd_device = p;
 	err = 0;
 
@@ -639,12 +639,12 @@ out_free:
 	goto out;
 }
 
-static int cpwd_remove(struct platform_device *op)
+static int __devexit cpwd_remove(struct platform_device *op)
 {
-	struct cpwd *p = platform_get_drvdata(op);
+	struct cpwd *p = dev_get_drvdata(&op->dev);
 	int i;
 
-	for (i = 0; i < WD_NUMDEVS; i++) {
+	for (i = 0; i < 4; i++) {
 		misc_deregister(&p->devs[i].misc);
 
 		if (!p->enabled) {
@@ -676,13 +676,25 @@ static const struct of_device_id cpwd_match[] = {
 };
 MODULE_DEVICE_TABLE(of, cpwd_match);
 
-static struct platform_driver cpwd_driver = {
+static struct of_platform_driver cpwd_driver = {
 	.driver = {
 		.name = DRIVER_NAME,
+		.owner = THIS_MODULE,
 		.of_match_table = cpwd_match,
 	},
 	.probe		= cpwd_probe,
-	.remove		= cpwd_remove,
+	.remove		= __devexit_p(cpwd_remove),
 };
 
-module_platform_driver(cpwd_driver);
+static int __init cpwd_init(void)
+{
+	return of_register_platform_driver(&cpwd_driver);
+}
+
+static void __exit cpwd_exit(void)
+{
+	of_unregister_platform_driver(&cpwd_driver);
+}
+
+module_init(cpwd_init);
+module_exit(cpwd_exit);

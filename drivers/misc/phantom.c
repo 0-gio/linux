@@ -24,9 +24,9 @@
 #include <linux/slab.h>
 #include <linux/phantom.h>
 #include <linux/sched.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/io.h>
 
 #define PHANTOM_VERSION		"n0.9.8"
@@ -38,7 +38,6 @@
 #define PHB_RUNNING		1
 #define PHB_NOT_OH		2
 
-static DEFINE_MUTEX(phantom_mutex);
 static struct class *phantom_class;
 static int phantom_major;
 
@@ -216,17 +215,17 @@ static int phantom_open(struct inode *inode, struct file *file)
 	struct phantom_device *dev = container_of(inode->i_cdev,
 			struct phantom_device, cdev);
 
-	mutex_lock(&phantom_mutex);
+	lock_kernel();
 	nonseekable_open(inode, file);
 
 	if (mutex_lock_interruptible(&dev->open_lock)) {
-		mutex_unlock(&phantom_mutex);
+		unlock_kernel();
 		return -ERESTARTSYS;
 	}
 
 	if (dev->opened) {
 		mutex_unlock(&dev->open_lock);
-		mutex_unlock(&phantom_mutex);
+		unlock_kernel();
 		return -EINVAL;
 	}
 
@@ -237,7 +236,7 @@ static int phantom_open(struct inode *inode, struct file *file)
 	atomic_set(&dev->counter, 0);
 	dev->opened++;
 	mutex_unlock(&dev->open_lock);
-	mutex_unlock(&phantom_mutex);
+	unlock_kernel();
 	return 0;
 }
 
@@ -280,7 +279,6 @@ static const struct file_operations phantom_file_ops = {
 	.unlocked_ioctl = phantom_ioctl,
 	.compat_ioctl = phantom_compat_ioctl,
 	.poll = phantom_poll,
-	.llseek = no_llseek,
 };
 
 static irqreturn_t phantom_isr(int irq, void *data)
@@ -324,7 +322,7 @@ static irqreturn_t phantom_isr(int irq, void *data)
  * Init and deinit driver
  */
 
-static unsigned int phantom_get_free(void)
+static unsigned int __devinit phantom_get_free(void)
 {
 	unsigned int i;
 
@@ -335,7 +333,7 @@ static unsigned int phantom_get_free(void)
 	return i;
 }
 
-static int phantom_probe(struct pci_dev *pdev,
+static int __devinit phantom_probe(struct pci_dev *pdev,
 	const struct pci_device_id *pci_id)
 {
 	struct phantom_device *pht;
@@ -343,10 +341,8 @@ static int phantom_probe(struct pci_dev *pdev,
 	int retval;
 
 	retval = pci_enable_device(pdev);
-	if (retval) {
-		dev_err(&pdev->dev, "pci_enable_device failed!\n");
+	if (retval)
 		goto err;
-	}
 
 	minor = phantom_get_free();
 	if (minor == PHANTOM_MAX_MINORS) {
@@ -358,10 +354,8 @@ static int phantom_probe(struct pci_dev *pdev,
 	phantom_devices[minor] = 1;
 
 	retval = pci_request_regions(pdev, "phantom");
-	if (retval) {
-		dev_err(&pdev->dev, "pci_request_regions failed!\n");
+	if (retval)
 		goto err_null;
-	}
 
 	retval = -ENOMEM;
 	pht = kzalloc(sizeof(*pht), GFP_KERNEL);
@@ -395,7 +389,7 @@ static int phantom_probe(struct pci_dev *pdev,
 	iowrite32(0, pht->caddr + PHN_IRQCTL);
 	ioread32(pht->caddr + PHN_IRQCTL); /* PCI posting */
 	retval = request_irq(pdev->irq, phantom_isr,
-			IRQF_SHARED, "phantom", pht);
+			IRQF_SHARED | IRQF_DISABLED, "phantom", pht);
 	if (retval) {
 		dev_err(&pdev->dev, "can't establish ISR\n");
 		goto err_unmo;
@@ -435,7 +429,7 @@ err:
 	return retval;
 }
 
-static void phantom_remove(struct pci_dev *pdev)
+static void __devexit phantom_remove(struct pci_dev *pdev)
 {
 	struct phantom_device *pht = pci_get_drvdata(pdev);
 	unsigned int minor = MINOR(pht->cdev.dev);
@@ -487,7 +481,7 @@ static int phantom_resume(struct pci_dev *pdev)
 #define phantom_resume	NULL
 #endif
 
-static struct pci_device_id phantom_pci_tbl[] = {
+static struct pci_device_id phantom_pci_tbl[] __devinitdata = {
 	{ .vendor = PCI_VENDOR_ID_PLX, .device = PCI_DEVICE_ID_PLX_9050,
 	  .subvendor = PCI_VENDOR_ID_PLX, .subdevice = PCI_DEVICE_ID_PLX_9050,
 	  .class = PCI_CLASS_BRIDGE_OTHER << 8, .class_mask = 0xffff00 },
@@ -499,7 +493,7 @@ static struct pci_driver phantom_pci_driver = {
 	.name = "phantom",
 	.id_table = phantom_pci_tbl,
 	.probe = phantom_probe,
-	.remove = phantom_remove,
+	.remove = __devexit_p(phantom_remove),
 	.suspend = phantom_suspend,
 	.resume = phantom_resume
 };
