@@ -25,14 +25,13 @@
 #include <linux/bug.h>
 #include <linux/delay.h>
 #include <linux/init.h>
-#include <linux/sched/signal.h>
-#include <linux/sched/debug.h>
-#include <linux/sched/task_stack.h>
+#include <linux/sched.h>
 #include <linux/irq.h>
 
 #include <linux/atomic.h>
 #include <asm/cacheflush.h>
 #include <asm/exception.h>
+#include <asm/spectre.h>
 #include <asm/unistd.h>
 #include <asm/traps.h>
 #include <asm/ptrace.h>
@@ -40,13 +39,7 @@
 #include <asm/tls.h>
 #include <asm/system_misc.h>
 #include <asm/opcodes.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_fiq_os.h>
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static const char *handler[]= {
 	"prefetch abort",
@@ -73,21 +66,14 @@ static void dump_mem(const char *, const char *, unsigned long, unsigned long);
 
 void dump_backtrace_entry(unsigned long where, unsigned long from, unsigned long frame)
 {
-	unsigned long end = frame + 4 + sizeof(struct pt_regs);
-
 #ifdef CONFIG_KALLSYMS
-#if defined(CONFIG_AVM_ENHANCED)
-	printk(KERN_ERR"%04lx: [<%08lx>] (%pS)\n", frame & (THREAD_SIZE - 1), where, (void *)where);
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-	printk(KERN_DEFAULT "[<%08lx>] (%pS) from [<%08lx>] (%pS)\n",
-			where, (void *)where, from, (void *)from);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	printk("[<%08lx>] (%ps) from [<%08lx>] (%pS)\n", where, (void *)where, from, (void *)from);
 #else
 	printk("Function entered at [<%08lx>] from [<%08lx>]\n", where, from);
 #endif
 
-	if (in_entry_text(from) && end <= ALIGN(frame, THREAD_SIZE))
-		dump_mem("", "Exception stack", frame + 4, end);
+	if (in_exception_text(where))
+		dump_mem("", "Exception stack", frame + 4, frame + 4 + sizeof(struct pt_regs));
 }
 
 void dump_backtrace_stm(u32 *stack, u32 instruction)
@@ -217,9 +203,6 @@ static void dump_instr(const char *lvl, struct pt_regs *regs)
 #ifdef CONFIG_ARM_UNWIND
 static inline void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	printk(KERN_EMERG"Backtrace:\n");
-#endif/*--- #endif ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	unwind_backtrace(regs, tsk);
 }
 #else
@@ -286,9 +269,6 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	struct task_struct *tsk = current;
 	static int die_counter;
 	int ret;
-#if defined(CONFIG_AVM_FASTIRQ)
-	tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
 	         str, err, ++die_counter);
@@ -308,9 +288,6 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 			 THREAD_SIZE + (unsigned long)task_stack_page(tsk));
 		dump_backtrace(regs, tsk);
 		dump_instr(KERN_EMERG, regs);
-#if defined(CONFIG_AVM_ENHANCED)
-		show_stacktrace_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
 
 	return 0;
@@ -345,11 +322,7 @@ static unsigned long oops_begin(void)
 
 static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 {
-	struct thread_info *thread = current_thread_info();
-#if defined(CONFIG_AVM_FASTIRQ)
-	thread = current_thread_info_depend_on_context(regs);
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	if (regs && kexec_should_crash(thread->task))
+	if (regs && kexec_should_crash(current))
 		crash_kexec(regs);
 
 	bust_spinlocks(0);
@@ -362,11 +335,6 @@ static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 	raw_local_irq_restore(flags);
 	oops_exit();
 
-#if defined(CONFIG_AVM_FASTIRQ)
-	if(panic_oops_on_fiq) {
-		panic("Fatal exception in fastirq");
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	if (in_interrupt())
 		panic("Fatal exception in interrupt");
 	if (panic_on_oops)
@@ -399,14 +367,10 @@ void arm_notify_die(const char *str, struct pt_regs *regs,
 		struct siginfo *info, unsigned long err, unsigned long trap)
 {
 	if (user_mode(regs)) {
-		struct task_struct *tsk = current;
-#if defined(CONFIG_AVM_FASTIRQ)
-		tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-		tsk->thread.error_code = err;
-		tsk->thread.trap_no = trap;
+		current->thread.error_code = err;
+		current->thread.trap_no = trap;
 
-		force_sig_info(info->si_signo, info, tsk);
+		force_sig_info(info->si_signo, info, current);
 	} else {
 		die(str, regs, err);
 	}
@@ -470,27 +434,15 @@ int call_undef_hook(struct pt_regs *regs, unsigned int instr)
 	return fn ? fn(regs, instr) : 1;
 }
 
-asmlinkage void do_undefinstr(struct pt_regs *regs)
+asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 {
 	unsigned int instr;
 	siginfo_t info;
 	void __user *pc;
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-	prepare_register_for_trap(&fregs, &regs);
-	if(processor_mode(regs) == FIQ_MODE) {
-		panic_oops_on_fiq = 1 + raw_smp_processor_id();
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-	clear_siginfo(&info);
 	pc = (void __user *)instruction_pointer(regs);
 
-	if (processor_mode(regs) == SVC_MODE
-#if defined(CONFIG_AVM_FASTIRQ)
-	|| (processor_mode(regs) == FIQ_MODE)
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	) {
+	if (processor_mode(regs) == SVC_MODE) {
 #ifdef CONFIG_THUMB2_KERNEL
 		if (thumb_mode(regs)) {
 			instr = __mem_to_opcode_thumb16(((u16 *)pc)[0]);
@@ -525,12 +477,8 @@ asmlinkage void do_undefinstr(struct pt_regs *regs)
 die_sig:
 #ifdef CONFIG_DEBUG_USER
 	if (user_debug & UDBG_UNDEFINED) {
-		struct task_struct *tsk = current;
-#if defined(CONFIG_AVM_FASTIRQ)
-		tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 		pr_info("%s (%d): undefined instruction: pc=%p\n",
-			tsk->comm, task_pid_nr(tsk), pc);
+			current->comm, task_pid_nr(current), pc);
 		__show_regs(regs);
 		dump_instr(KERN_INFO, regs);
 	}
@@ -578,31 +526,10 @@ asmlinkage void __exception_irq_entry handle_fiq_as_nmi(struct pt_regs *regs)
  */
 asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 {
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	console_verbose();
 
 	pr_crit("Bad mode in %s handler detected\n", handler[reason]);
-#if defined(CONFIG_AVM_FASTIRQ)
-	prepare_register_for_trap(&fregs, &regs);
-	if(processor_mode(regs) == FIQ_MODE) {
-		if(reason == 4 /* BAD_UNDEFINSTR */) {
-			regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
-		}
-		panic_oops_on_fiq = 1 + raw_smp_processor_id();
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    prepare_register_for_trap(&fregs, &regs);
-    if(processor_mode(regs) == FIQ_MODE) {
-        if(reason == 4 /* BAD_UNDEFINSTR */) {
-            regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
-        }
-        panic_oops_on_fiq = 1 + raw_smp_processor_id();
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	die("Oops - bad mode", regs, 0);
 	local_irq_disable();
 	panic("bad mode");
@@ -612,7 +539,6 @@ static int bad_syscall(int n, struct pt_regs *regs)
 {
 	siginfo_t info;
 
-	clear_siginfo(&info);
 	if ((current->personality & PER_MASK) != PER_LINUX) {
 		send_sig(SIGSEGV, current, 1);
 		return regs->ARM_r0;
@@ -680,7 +606,6 @@ asmlinkage int arm_syscall(int no, struct pt_regs *regs)
 {
 	siginfo_t info;
 
-	clear_siginfo(&info);
 	if ((no >> 16) != (__ARM_NR_BASE>> 16))
 		return bad_syscall(no, regs);
 
@@ -731,9 +656,6 @@ asmlinkage int arm_syscall(int no, struct pt_regs *regs)
 	case NR(set_tls):
 		set_tls(regs->ARM_r0);
 		return 0;
-
-	case NR(get_tls):
-		return current_thread_info()->tp_value[0];
 
 	default:
 		/* Calls 9f00xx..9f07ff are defined to return -ENOSYS
@@ -816,26 +738,13 @@ baddataabort(int code, unsigned long instr, struct pt_regs *regs)
 {
 	unsigned long addr = instruction_pointer(regs);
 	siginfo_t info;
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-	prepare_register_for_trap(&fregs, &regs);
-	if(processor_mode(regs) == FIQ_MODE) {
-		panic_oops_on_fiq = 1 + raw_smp_processor_id();
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-
-	clear_siginfo(&info);
 
 #ifdef CONFIG_DEBUG_USER
 	if (user_debug & UDBG_BADABORT) {
-		struct task_struct *tsk = current;
-#if defined(CONFIG_AVM_FASTIRQ)
-		tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-		printk(KERN_ERR "[%d] %s: bad data abort: code %d instr 0x%08lx\n",
-		task_pid_nr(tsk), tsk->comm, code, instr);
+		pr_err("[%d] %s: bad data abort: code %d instr 0x%08lx\n",
+		       task_pid_nr(current), current->comm, code, instr);
 		dump_instr(KERN_ERR, regs);
-		show_pte(tsk->mm, addr);
+		show_pte(current->mm, addr);
 	}
 #endif
 
@@ -883,6 +792,7 @@ void abort(void)
 	/* if that doesn't kill us, halt */
 	panic("Oops failed to kill thread");
 }
+EXPORT_SYMBOL(abort);
 
 void __init trap_init(void)
 {
@@ -910,10 +820,59 @@ static inline void __init kuser_init(void *vectors)
 }
 #endif
 
+#ifndef CONFIG_CPU_V7M
+static void copy_from_lma(void *vma, void *lma_start, void *lma_end)
+{
+	memcpy(vma, lma_start, lma_end - lma_start);
+}
+
+static void flush_vectors(void *vma, size_t offset, size_t size)
+{
+	unsigned long start = (unsigned long)vma + offset;
+	unsigned long end = start + size;
+
+	flush_icache_range(start, end);
+}
+
+#ifdef CONFIG_HARDEN_BRANCH_HISTORY
+int spectre_bhb_update_vectors(unsigned int method)
+{
+	extern char __vectors_bhb_bpiall_start[], __vectors_bhb_bpiall_end[];
+	extern char __vectors_bhb_loop8_start[], __vectors_bhb_loop8_end[];
+	void *vec_start, *vec_end;
+
+	if (system_state >= SYSTEM_RUNNING) {
+		pr_err("CPU%u: Spectre BHB workaround too late - system vulnerable\n",
+		       smp_processor_id());
+		return SPECTRE_VULNERABLE;
+	}
+
+	switch (method) {
+	case SPECTRE_V2_METHOD_LOOP8:
+		vec_start = __vectors_bhb_loop8_start;
+		vec_end = __vectors_bhb_loop8_end;
+		break;
+
+	case SPECTRE_V2_METHOD_BPIALL:
+		vec_start = __vectors_bhb_bpiall_start;
+		vec_end = __vectors_bhb_bpiall_end;
+		break;
+
+	default:
+		pr_err("CPU%u: unknown Spectre BHB state %d\n",
+		       smp_processor_id(), method);
+		return SPECTRE_VULNERABLE;
+	}
+
+	copy_from_lma(vectors_page, vec_start, vec_end);
+	flush_vectors(vectors_page, 0, vec_end - vec_start);
+
+	return SPECTRE_MITIGATED;
+}
+#endif
+
 void __init early_trap_init(void *vectors_base)
 {
-#ifndef CONFIG_CPU_V7M
-	unsigned long vectors = (unsigned long)vectors_base;
 	extern char __stubs_start[], __stubs_end[];
 	extern char __vectors_start[], __vectors_end[];
 	unsigned i;
@@ -934,17 +893,20 @@ void __init early_trap_init(void *vectors_base)
 	 * into the vector page, mapped at 0xffff0000, and ensure these
 	 * are visible to the instruction stream.
 	 */
-	memcpy((void *)vectors, __vectors_start, __vectors_end - __vectors_start);
-	memcpy((void *)vectors + 0x1000, __stubs_start, __stubs_end - __stubs_start);
+	copy_from_lma(vectors_base, __vectors_start, __vectors_end);
+	copy_from_lma(vectors_base + 0x1000, __stubs_start, __stubs_end);
 
 	kuser_init(vectors_base);
 
-	flush_icache_range(vectors, vectors + PAGE_SIZE * 2);
+	flush_vectors(vectors_base, 0, PAGE_SIZE * 2);
+}
 #else /* ifndef CONFIG_CPU_V7M */
+void __init early_trap_init(void *vectors_base)
+{
 	/*
 	 * on V7-M there is no need to copy the vector table to a dedicated
 	 * memory area. The address is configurable and so a table in the kernel
 	 * image can be used.
 	 */
-#endif
 }
+#endif

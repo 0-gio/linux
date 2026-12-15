@@ -4,11 +4,6 @@
 config XFRM
        bool
        depends on NET
-       select GRO_CELLS
-
-config XFRM_OFFLOAD
-       bool
-       depends on XFRM
 
 config XFRM_ALGO
 	tristate
@@ -97,3 +92,4 @@ config NET_KEY_MIGRATE
 	  <draft-sugimoto-mip6-pfkey-migrate>.
 
 	  If unsure, say N.
+
