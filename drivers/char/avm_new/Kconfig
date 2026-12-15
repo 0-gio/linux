@@ -42,33 +42,6 @@ config AVM_LED_EVENTS
 	depends on AVM_SAMMEL
 	default n
 
-config AVM_PAGE_STATISTICS
-	bool "Enable AVM memory management page statistics"
-	depends on AVM_SAMMEL
-	default y
-
-config AVM_PAGE_STATISTICS_DEBUG
-	bool "Enable debug output for AVM page statistics"
-	depends on AVM_PAGE_STATISTICS
-	default n
-	help
-	  Enable AVM page statistics debug messages, most useful for debugging
-	  the page statistics functions themselves.  You probably want to say N
-	  here.
-
-	  Must not be activated on customer firmware.
-
-config AVM_PAGE_STATISTICS_DEBUG_NON_FREE_PAGES
-	bool "Print non-freed pages"
-	depends on AVM_PAGE_STATISTICS
-	default n
-	help
-	  Print a debug output line for each non-freed page when generating AVM
-	  page statistic output.  This is quite a lot of extra output, enable
-	  only on purpose.
-
-	  Must not be activated on customer firmware.
-
 source "drivers/char/avm_new/profiling/Kconfig"
 
 config AVM_PAGE_TRACE

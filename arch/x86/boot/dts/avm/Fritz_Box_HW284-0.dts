@@ -250,6 +250,7 @@
 	};
 
 	wifi0: wifi0@f00000 {
+		reg = <0 0 0 0 0>;
 		compatible  = "qcom,cnss-qcn9224";
 		qti,disable-rddm-prealloc;
 		qti,rddm-seg-len = <0x1000>;

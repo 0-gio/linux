@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.141.1.7-release_smart24-v1.141.7
+# Auto-generated at 1.141.1.9-release_smart24-v1.141.9
 # while generating for atomp7
 #
 ARCH = x86
@@ -34,10 +34,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.atomp7
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1732175980
+export SOURCE_DATE_EPOCH = 1733407420
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2024-11-21
+export KBUILD_BUILD_TIMESTAMP = 2024-12-05
 endif
 # No variables exported via $(kernelvariables_extra)
 
