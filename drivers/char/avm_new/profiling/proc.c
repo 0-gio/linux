@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <avm/compat/proc_fs.h>
+#include <avm/enh/proc_compat.h>
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/timer.h>
@@ -507,12 +507,8 @@ static int readcsv_open(struct inode *inode, struct file *file)
 
 /**
  */
-static const struct proc_ops readcsv_operations = {
-	.proc_open = readcsv_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release_private,
-};
+static const PROC_COMPAT_FOPS(readcsv_operations,
+	readcsv_open, seq_read, NULL, seq_lseek, seq_release_private);
 
 /**
  */
@@ -585,14 +581,8 @@ static int profilestat_close(struct inode *inode, struct file *file)
 	return single_release(inode, file);
 }
 
-/**
- */
-static const struct proc_ops profilestat_fops = {
-	.proc_open = profilestat_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = profilestat_close,
-};
+static const PROC_COMPAT_FOPS(profilestat_fops,
+	profilestat_open, seq_read, NULL, seq_lseek, profilestat_close);
 
 /**
  */

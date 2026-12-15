@@ -2,12 +2,12 @@
 
 #ifndef __avm_reboot_status_h__
 #define __avm_reboot_status_h__
+#include <avm/sammel/helpers.h>
 #include <avm/enh/fw_info.h>
 
 /**
  */
 enum _avm_reset_status {
-	RS_UNSPECIFIED,
 	RS_POWERON,
 	RS_SOFTWATCHDOG,	/*--- Userland-Watchdog because Application do not trigger ---*/
 	RS_NMIWATCHDOG,		/*--- Watchdog over NMI ---*/
@@ -37,11 +37,6 @@ struct avm_reboot_info {
 	struct avm_firmware_info    fw;
 };
 
-struct avm_pltfm_reset_status {
-	enum _avm_reset_status status;
-	const char *message;
-};
-
 #if IS_ENABLED(CONFIG_AVM_REBOOT_STATUS)
 extern enum _avm_reset_status avm_reset_status(void);
 extern enum _avm_reset_status avm_next_reset_status(void);
@@ -49,10 +44,6 @@ extern enum _avm_reset_status avm_next_reset_status(void);
  * ein zweites Setzen des Status wird ignoriert !
  */
 extern void avm_set_reset_status(enum _avm_reset_status status);
-
-#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
-extern void avm_pltfm_set_reset_status(const struct avm_pltfm_reset_status *prs);
-#endif
 
 extern bool rebooting_after_panic(void);
 

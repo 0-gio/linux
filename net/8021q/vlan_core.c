@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/netpoll.h>
 #include <linux/export.h>
+#include <net/gro.h>
 #include "vlan.h"
 
 bool vlan_do_receive(struct sk_buff **skbp)
@@ -59,6 +65,17 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
 	__vlan_hwaccel_clear_tag(skb);
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/* 
+	 * Need to save the vpid vlan_tci before it will erased
+	 * We will use it later in the ingress hook to reproduce 
+	 * the vlan_tci of the real internal vpid's Vlan. 
+	 */
+	if (skb->vpid_vlan_tci != 0)
+		skb->parent_vpid_vlan_tci = skb->vpid_vlan_tci;
+	skb->vpid_vlan_tci = skb_vlan_tag_get(skb);
+#endif
+
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
 
 	u64_stats_update_begin(&rx_stats->syncp);
@@ -70,26 +87,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 
 	return true;
 }
-
-/* Update the VLAN device with statistics from network offload engines */
-void __vlan_dev_update_accel_stats(struct net_device *dev,
-				   struct rtnl_link_stats64 *nlstats)
-{
-	struct vlan_pcpu_stats *stats;
-
-	if (!is_vlan_dev(dev))
-		return;
-
-	stats = this_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats);
-
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets += nlstats->rx_packets;
-	stats->rx_bytes += nlstats->rx_bytes;
-	stats->tx_packets += nlstats->tx_packets;
-	stats->tx_bytes += nlstats->tx_bytes;
-	u64_stats_update_end(&stats->syncp);
-}
-EXPORT_SYMBOL(__vlan_dev_update_accel_stats);
 
 /* Must be invoked with rcu_read_lock. */
 struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev,
@@ -128,13 +125,6 @@ struct net_device *vlan_dev_real_dev(const struct net_device *dev)
 	return ret;
 }
 EXPORT_SYMBOL(vlan_dev_real_dev);
-
-/* Caller is responsible to hold the reference of the returned device */
-struct net_device *vlan_dev_next_dev(const struct net_device *dev)
-{
-	return vlan_dev_priv(dev)->real_dev;
-}
-EXPORT_SYMBOL(vlan_dev_next_dev);
 
 u16 vlan_dev_vlan_id(const struct net_device *dev)
 {
@@ -386,9 +376,8 @@ static void __vlan_vid_del(struct vlan_info *vlan_info,
 	int err;
 
 	err = vlan_kill_rx_filter_info(dev, proto, vid);
-	if (err)
-		pr_warn("failed to kill vid %04x/%d for device %s\n",
-			proto, vid, dev->name);
+	if (err && dev->reg_state != NETREG_UNREGISTERING)
+		netdev_warn(dev, "failed to kill vid %04x/%d\n", proto, vid);
 
 	list_del(&vid_info->list);
 	kfree(vid_info);
@@ -523,7 +512,10 @@ static struct sk_buff *vlan_gro_receive(struct list_head *head,
 
 	skb_gro_pull(skb, sizeof(*vhdr));
 	skb_gro_postpull_rcsum(skb, vhdr, sizeof(*vhdr));
-	pp = call_gro_receive(ptype->callbacks.gro_receive, head, skb);
+
+	pp = indirect_call_gro_receive_inet(ptype->callbacks.gro_receive,
+					    ipv6_gro_receive, inet_gro_receive,
+					    head, skb);
 
 out_unlock:
 	rcu_read_unlock();
@@ -543,7 +535,9 @@ static int vlan_gro_complete(struct sk_buff *skb, int nhoff)
 	rcu_read_lock();
 	ptype = gro_find_complete_by_type(type);
 	if (ptype)
-		err = ptype->callbacks.gro_complete(skb, nhoff + sizeof(*vhdr));
+		err = INDIRECT_CALL_INET(ptype->callbacks.gro_complete,
+					 ipv6_gro_complete, inet_gro_complete,
+					 skb, nhoff + sizeof(*vhdr));
 
 	rcu_read_unlock();
 	return err;

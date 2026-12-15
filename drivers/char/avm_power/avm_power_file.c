@@ -33,7 +33,6 @@
 #include <linux/file.h>
 #include <avm/power/power.h>
 #include <avm/event/event.h>
-#include <avm/compat/misc.h>
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>

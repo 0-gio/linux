@@ -6,6 +6,11 @@
  */
 
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * UBI attaching sub-system.
  *
  * This sub-system is responsible for attaching MTD devices and it also
@@ -76,7 +81,11 @@
 #include <linux/random.h>
 #include "ubi.h"
 
+#ifdef CONFIG_MTD_UBI_DEBUG
 static int self_check_ai(struct ubi_device *ubi, struct ubi_attach_info *ai);
+#else
+#define  self_check_ai(ubi, ai) 0
+#endif
 
 #define AV_FIND		BIT(0)
 #define AV_ADD		BIT(1)
@@ -926,13 +935,6 @@ static bool vol_ignored(int vol_id)
 #endif
 }
 
-static bool ec_hdr_has_eof(struct ubi_ec_hdr *ech)
-{
-	return ech->padding1[0] == 'E' &&
-	       ech->padding1[1] == 'O' &&
-	       ech->padding1[2] == 'F';
-}
-
 /**
  * scan_peb - scan and process UBI headers of a PEB.
  * @ubi: UBI device description object
@@ -965,21 +967,9 @@ static int scan_peb(struct ubi_device *ubi, struct ubi_attach_info *ai,
 		return 0;
 	}
 
-	if (!ai->eof_found) {
-		err = ubi_io_read_ec_hdr(ubi, pnum, ech, 0);
-		if (err < 0)
-			return err;
-
-		if (ec_hdr_has_eof(ech)) {
-			pr_notice("UBI: EOF marker found, PEBs from %d will be erased\n",
-				pnum);
-			ai->eof_found = true;
-		}
-	}
-
-	if (ai->eof_found)
-		err = UBI_IO_FF_BITFLIPS;
-
+	err = ubi_io_read_ec_hdr(ubi, pnum, ech, 0);
+	if (err < 0)
+		return err;
 	switch (err) {
 	case 0:
 		break;
@@ -1078,7 +1068,7 @@ static int scan_peb(struct ubi_device *ubi, struct ubi_attach_info *ai,
 			 * be a result of power cut during erasure.
 			 */
 			ai->maybe_bad_peb_count += 1;
-		/* fall through */
+		fallthrough;
 	case UBI_IO_BAD_HDR:
 			/*
 			 * If we're facing a bad VID header we have to drop *all*
@@ -1659,13 +1649,14 @@ int ubi_attach(struct ubi_device *ubi, int force_scan)
 out_wl:
 	ubi_wl_close(ubi);
 out_vtbl:
-	ubi_free_internal_volumes(ubi);
+	ubi_free_all_volumes(ubi);
 	vfree(ubi->vtbl);
 out_ai:
 	destroy_ai(ai);
 	return err;
 }
 
+#ifdef CONFIG_MTD_UBI_DEBUG
 /**
  * self_check_ai - check the attaching information.
  * @ubi: UBI device description object
@@ -1940,3 +1931,4 @@ out:
 	dump_stack();
 	return -EINVAL;
 }
+#endif /* CONFIG_MTD_UBI_DEBUG */

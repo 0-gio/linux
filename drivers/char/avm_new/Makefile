@@ -3,7 +3,7 @@
 #
 #   vim: noexpandtab
 
-subdir-ccflags-y += -I$(srctree)/$(src)
+ccflags-y += -I$(src)
 
 obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
@@ -22,7 +22,6 @@ avm-$(CONFIG_AVM_RTE) += simple_mempool.o
 avm-objs += simple_proc.o
 avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config_procfs.o
 avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config.o
-avm-objs += compat.o
 avm-objs += $(avm-objs-y)
 
 export IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
@@ -44,6 +43,7 @@ avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA7) += checkpoint_proc.o
 
 ### AVM Debug
 avm-objs-$(CONFIG_AVM_DEBUG) += avm_debug.o avm_logger.o
+avm-objs-$(CONFIG_AVM_DEBUG_CONSOLE) += avm_console.o
 
 
 ### AVM Net Event

@@ -141,10 +141,10 @@ static int ar7wdt_hw_shim_nmi_enable(void)
 	 * watchdog and the timekeeping on the same cpu.  TODO: Handle this
 	 * cpu going offline.
 	 */
-	watchdog_cpu = get_boot_cpu_id();
+	watchdog_cpu = smp_processor_id();
 	ar7wdt_hw_shim_nmi_configure_bark(nmi_delay);
 
-	result = avm_nmi_timer_start(watchdog_cpu, nmi_delay);
+	result = avm_nmi_timer_start(nmi_delay, cpumask_of(watchdog_cpu));
 	if (result != 0) {
 		pr_err("[%s] avm_nmi_timer_start() failed\n", __func__);
 		unregister_nmi_handler(NMI_LOCAL, "nmi_wd");
@@ -222,6 +222,7 @@ static int nmi_notify_first(struct notifier_block *self,
 		cpu_self_stop();
 
 	bust_spinlocks(1);
+	printk_avm_console_bend(0);
 	console_verbose();
 
 	avm_set_reset_status(RS_NMIWATCHDOG);
@@ -296,7 +297,7 @@ static int ar7wdt_hw_shim_start_watchdog(struct ar7wdt_shim_info *shim)
 	for (i = 0; i < shim->nwdts; ++i) {
 		wdd = shim->watchdog[i];
 
-		ret = avm_watchdog_start(wdd);
+		ret = watchdog_start(wdd);
 		if (ret) {
 			pr_err("%s: Starting watchdog failed: %d\n", DRV_NAME, ret);
 			return ret;
@@ -320,7 +321,7 @@ static int ar7wdt_hw_shim_stop_watchdog(struct ar7wdt_shim_info *shim)
 	for (i = 0; i < shim->nwdts; ++i) {
 		wdd = shim->watchdog[i];
 
-		ret = avm_watchdog_stop(wdd);
+		ret = watchdog_stop(wdd);
 		if (ret) {
 			pr_err("%s: Error stopping watchdog: %d\n", DRV_NAME, ret);
 			return ret;

@@ -25,7 +25,10 @@
 \*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME   "tffs"
 #define MAX_ENV_ENTRY TFFS_MAX_ENV_ENTRY
-#define FLASH_ENV_ENTRY_SIZE URLADER_ENV_VALUE_MAX
+#if defined(FLASH_ENV_ENTRY_SIZE)
+	#undef FLASH_ENV_ENTRY_SIZE
+#endif
+#define FLASH_ENV_ENTRY_SIZE 256
 
 #ifdef CONFIG_TFFS_AUTO_INIT
 #  define __tffs_init __init
@@ -51,9 +54,9 @@
 #define TFFS_EVENT_BIT_TRIGGER (BITS_PER_LONG - 1)
 #define TFFS_EVENT_BIT_CLEANUP 0
 #define TFFS_EVENT_BIT_PANIC   1
-#define TFFS_EVENT_TRIGGER     (1UL << TFFS_EVENT_BIT_TRIGGER)
-#define TFFS_EVENT_CLEANUP     (1UL << TFFS_EVENT_BIT_CLEANUP)
-#define TFFS_EVENT_PANIC       (1UL << TFFS_EVENT_BIT_PANIC)
+#define TFFS_EVENT_TRIGGER     (1 << TFFS_EVENT_BIT_TRIGGER)
+#define TFFS_EVENT_CLEANUP     (1 << TFFS_EVENT_BIT_CLEANUP)
+#define TFFS_EVENT_PANIC       (1 << TFFS_EVENT_BIT_PANIC)
 
 enum tffs3_types {
 	tffs3_type_legacy,
@@ -107,12 +110,11 @@ struct tffs_cdev {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern void tffs_send_event(unsigned long event);
+extern void tffs_send_event(unsigned int event);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_urlader_env_set_variable_by_id(int id, const char *val);
-int avm_urlader_env_unset_variable_by_id(unsigned int id);
+int avm_urlader_env_defrag(void);
 char *avm_urlader_env_get_value_by_id(unsigned int id);
 char *avm_urlader_env_get_variable(int idx);
 char *avm_urlader_env_get_id_name(unsigned int id);
@@ -122,8 +124,8 @@ size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 \*------------------------------------------------------------------------------------------*/
 extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode);
 extern int TFFS3_Close(struct tffs_core_handle *);
-extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, size_t *);
-extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, size_t, unsigned int);
+extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
+extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, unsigned int, unsigned int);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -240,7 +242,7 @@ extern int TFFS3_Cleanup(struct tffs_core_handle *);
 extern int TFFS3_Create_Index(void);
 extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
 extern void TFFS3_Panic_Lock(void);
-extern void tffs_send_event(unsigned long event);
+extern void tffs_send_event(unsigned int event);
 
 extern char *__avm_urlader_env_get_value(const char *var);
 
@@ -301,6 +303,39 @@ extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #  define _FLASH_FS_ID_PANIC_LOG FLASH_FS_ID_PANIC2_LOG
 #  define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH2_LOG
 #  define _FLASH_FS_ID_USER_LOG FLASH_FS_ID_USER2_LOG
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
+/* Upstream has renamed the old wait_queue_t to wait_queue_entry_t */
+typedef wait_queue_t wait_queue_entry_t;
+#endif
+
+struct mtd_erase_waiter {
+	wait_queue_head_t wait_q;
+};
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+void mtd_prepare_erase_compat(struct erase_info *instr,
+				     struct mtd_info *mtd,
+				     struct mtd_erase_waiter *waiter);
+
+int mtd_erase_compat(struct mtd_info *mtd,
+		     struct erase_info *instr,
+		     struct mtd_erase_waiter *waiter);
+
+#else /* Linux >= v4.17 */
+
+static inline void mtd_prepare_erase_compat(struct erase_info *instr,
+					    struct mtd_info *mtd,
+					    struct mtd_erase_waiter *waiter)
+{ }
+
+static inline int mtd_erase_compat(struct mtd_info *mtd,
+				   struct erase_info *instr,
+				   struct mtd_erase_waiter *waiter)
+{
+	return mtd_erase(mtd, instr);
+}
 #endif
 
 static inline void smp_mb__before_clear_bit(void)

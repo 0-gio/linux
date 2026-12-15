@@ -183,7 +183,7 @@ static int ar7wdt_fasync(int fd, struct file *filp, int mode)
 	struct fasync_struct **fasync;
 
 	DBG("%s: fd=%u\n", __func__, fd);
-	fasync = AVM_WATCHDOG_get_fasync_ptr((int)(size_t)filp->private_data);
+	fasync = AVM_WATCHDOG_get_fasync_ptr((int)filp->private_data);
 	if (fasync)
 		return fasync_helper(fd, filp, mode, fasync);
 	return -EPERM;
@@ -196,13 +196,13 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait)
 	wait_queue_head_t *wait_queue;
 	int poll;
 
-	wait_queue = AVM_WATCHDOG_get_wait_queue((int)(size_t)filp->private_data);
+	wait_queue = AVM_WATCHDOG_get_wait_queue((int)filp->private_data);
 	if (wait_queue == NULL)
 		return 0;
 
 	poll_wait(filp, wait_queue, wait);
 
-	poll = AVM_WATCHDOG_poll((int)(size_t)filp->private_data);
+	poll = AVM_WATCHDOG_poll((int)filp->private_data);
 	if (poll > 0) {
 		/*--- DBG("%s: data avail\n", __func__); ---*/
 		return POLLIN | POLLRDNORM;
@@ -226,7 +226,7 @@ static int ar7wdt_release(struct inode *inode, struct file *filp)
 {
 	DBG("%s: always success\n", __func__);
 	if (filp->private_data) {
-		AVM_WATCHDOG_ungraceful_release((int)(size_t)filp->private_data);
+		AVM_WATCHDOG_ungraceful_release((int)filp->private_data);
 		/*--- AVM_WATCHDOG_reboot((int)filp->private_data); ---*/
 		return 0;
 	}
@@ -241,13 +241,13 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 	char Buffer[64];
 	int ret, len = 0;
 
-	if (filp->private_data == NULL)
+	if ((int)filp->private_data == 0)
 		return -EINVAL;
 
 	for (;;) {
 		DBG("%s:\n", __func__);
 
-		ret = AVM_WATCHDOG_read((int)(size_t)filp->private_data, Buffer,
+		ret = AVM_WATCHDOG_read((int)filp->private_data, Buffer,
 					sizeof(Buffer));
 		if (ret < 0) {
 			break;
@@ -261,7 +261,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 			return -EAGAIN;
 		}
 		if (AVM_WATCHDOG_wait_event_interruptible(
-			    (ssize_t)filp->private_data) < 0) {
+			    (int)filp->private_data) < 0) {
 			DBG("%s: inval wait or got signal\n", __func__);
 			break;
 		}
@@ -294,20 +294,20 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 	}
 	Buffer[copy_count] = '\0';
 
-	DBG("%s: hdl=%d '%s'\n", __func__, (int)(size_t)filp->private_data, Buffer);
+	DBG("%s: hdl=%d '%s'\n", __func__, (int)filp->private_data, Buffer);
 	while (C->cmd) {
 		if (write_length >= (size_t)C->cmd_len &&
 		    !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
 			DBG("%s: call funktion for '%s'\n", __func__, C->cmd);
 			filp->private_data =
-				(void *)(ssize_t)C->funktion((int)(size_t)filp->private_data,
+				(void *)C->funktion((int)filp->private_data,
 						    Buffer + C->cmd_len,
 						    write_length - C->cmd_len);
-			if ((ssize_t)filp->private_data < 0) {
+			if ((int)filp->private_data < 0) {
 				/*--- io error ---*/
 				DBG("%s: error %d\n", __func__,
-				    (int)(ssize_t)filp->private_data);
-				return (int)(ssize_t)filp->private_data;
+				    (int)filp->private_data);
+				return (int)filp->private_data;
 			}
 			DBG("%s: success\n", __func__);
 			break;

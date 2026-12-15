@@ -15,7 +15,7 @@
 #endif
 
 #include <avm/sammel/debug.h>
-#include <avm/compat/proc_fs.h>
+#include <avm/enh/proc_compat.h>
 #include "avm_sammel.h"
 
 #if defined(CONFIG_PROC_FS)
@@ -534,14 +534,12 @@ static int proc_logger_close(struct inode *inode, struct file *file)
 	return ret;
 }
 
-/**
- */
-static const struct proc_ops avm_logger_stat_fops = {
-	.proc_open = proc_logger_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = proc_logger_close,
-};
+static const PROC_COMPAT_FOPS(avm_logger_stat_fops,
+		proc_logger_open,
+		seq_read,
+		NULL,
+		seq_lseek,
+		proc_logger_close);
 
 /**
  * @brief:       create logger

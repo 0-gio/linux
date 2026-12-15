@@ -1,27 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Released under the GPLv2 only.
  */
 
 #include <linux/pm.h>
 #include <linux/acpi.h>
-
-#if defined CONFIG_AVM_USB_PM && !defined(CONFIG_PM)
-#error CONFIG_AVM_USB_PM needs CONFIG_PM
-#endif
-
-#if defined(CONFIG_AVM_USB_PM)
-#define AVM_USB_PM_MAX_BLACKLIST_SIZE 8
-#define AVM_USB_PM_SPINDOWN_DELAY (630*1000) // 10.5 min in ms
-#define AVM_USB_PM_FLASH_DELAY    (20*1000)  // 20 s in ms
-#define AVM_USB_PM_MIN_DELAY      2000       // 2 s in ms
-
-struct avm_usb_pm_blacklist {
-	unsigned int idVendor;
-	unsigned int idProduct;
-	unsigned int bcdDevice;
-};
-#endif
 
 struct usb_hub_descriptor;
 struct usb_dev_state;
@@ -54,7 +37,7 @@ extern void usb_authorize_interface(struct usb_interface *);
 extern void usb_detect_quirks(struct usb_device *udev);
 extern void usb_detect_interface_quirks(struct usb_device *udev);
 extern void usb_release_quirk_list(void);
-extern bool usb_endpoint_is_blacklisted(struct usb_device *udev,
+extern bool usb_endpoint_is_ignored(struct usb_device *udev,
 		struct usb_host_interface *intf,
 		struct usb_endpoint_descriptor *epd);
 extern int usb_remove_device(struct usb_device *udev);
@@ -67,6 +50,12 @@ extern void usb_release_bos_descriptor(struct usb_device *dev);
 extern char *usb_cache_string(struct usb_device *udev, int index);
 extern int usb_set_configuration(struct usb_device *dev, int configuration);
 extern int usb_choose_configuration(struct usb_device *udev);
+extern int usb_generic_driver_probe(struct usb_device *udev);
+extern void usb_generic_driver_disconnect(struct usb_device *udev);
+extern int usb_generic_driver_suspend(struct usb_device *udev,
+		pm_message_t msg);
+extern int usb_generic_driver_resume(struct usb_device *udev,
+		pm_message_t msg);
 
 static inline unsigned usb_get_max_power(struct usb_device *udev,
 		struct usb_host_config *c)
@@ -83,6 +72,10 @@ extern int usb_match_one_id_intf(struct usb_device *dev,
 				 const struct usb_device_id *id);
 extern int usb_match_device(struct usb_device *dev,
 			    const struct usb_device_id *id);
+extern const struct usb_device_id *usb_device_match_id(struct usb_device *udev,
+				const struct usb_device_id *id);
+extern bool usb_driver_applicable(struct usb_device *udev,
+				  struct usb_device_driver *udrv);
 extern void usb_forced_unbind_intf(struct usb_interface *intf);
 extern void usb_unbind_and_rebind_marked_interfaces(struct usb_device *udev);
 
@@ -117,45 +110,6 @@ extern int usb_disable_usb2_hardware_lpm(struct usb_device *udev);
 
 extern void usbfs_notify_suspend(struct usb_device *udev);
 extern void usbfs_notify_resume(struct usb_device *udev);
-
-#if defined(CONFIG_AVM_USB_PM)
-extern int suspend_error_count;
-
-extern int avm_usb_pm_is_blacklisted(struct usb_device *udev);
-extern void avm_usb_pm_add_to_blacklist(struct usb_device *udev);
-
-static inline void avm_usb_pm_min_delay(struct usb_device *udev, unsigned int msecs)
-{
-	if ((udev->dev.power.autosuspend_delay > 0) && (udev->dev.power.autosuspend_delay < msecs)) {
-		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
-	}
-}
-
-static inline void avm_usb_pm_max_delay(struct usb_device *udev, unsigned int msecs)
-{
-	if (udev->dev.power.autosuspend_delay > msecs) {
-		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
-	}
-}
-
-static inline unsigned int avm_usb_pm_get_idle_ms(struct usb_device *udev)
-{
-	if (atomic_read(&udev->dev.power.usage_count) > 0) {
-		return 0;
-	}
-
-	return jiffies_to_msecs(jiffies - READ_ONCE(udev->dev.power.last_busy));
-}
-
-#else
-
-#define avm_usb_pm_min_delay(udev_p, delay) do {} while (0)
-#define avm_usb_pm_max_delay(udev_p, delay) do {} while (0)
-#define avm_usb_pm_get_idle_ms(udev_p) (0)
-
-#endif
 
 #else
 
@@ -239,7 +193,6 @@ extern const struct attribute_group *usb_interface_groups[];
 extern struct usb_driver usbfs_driver;
 extern const struct file_operations usbfs_devices_fops;
 extern const struct file_operations usbdev_file_operations;
-extern void usbfs_conn_disc_event(void);
 
 extern int usb_devio_init(void);
 extern void usb_devio_cleanup(void);

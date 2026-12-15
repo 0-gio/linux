@@ -209,7 +209,6 @@ $union{wlan_event_data} = {
         { "type" => "struct wlan_event_data_channel_change"     , "name" => "channel_change"     , "select" => [ "WLAN_CHAN_CHANGE"     ] },
         { "type" => "struct wlan_event_data_radar_block"        , "name" => "radar_block"        , "select" => [ "WLAN_RADAR_BLOCK"     ] },
         { "type" => "struct wlan_event_data_radar_block_end"    , "name" => "radar_block_end "   , "select" => [ "WLAN_RADAR_BLOCK_END" ] },
-        { "type" => "struct wlan_event_data_airtime_push"       , "name" => "airtime_push "      , "select" => [ "WLAN_AIRTIME_PUSH"    ] },
     ]
 };
 ##########################################################################################

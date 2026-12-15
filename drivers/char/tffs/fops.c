@@ -167,7 +167,7 @@ struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 		// z_Buffer must be DMA-able
 		handle->z_Buffer = kmalloc(handle->z_length, GFP_KERNEL);
 		if (handle->z_Buffer == NULL) {
-			pr_err("[%s] no memory for z_buffer, requested 0x%zx bytes\n", __func__,
+			pr_err("[%s] no memory for z_buffer, requested 0x%x bytes\n", __func__,
 			       handle->core_handle->max_segment_size);
 			result = -ENOMEM;
 			goto err_out;
@@ -790,7 +790,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		buffer = kmalloc(tffs_cmd.size, GFP_KERNEL);
 		if (buffer == NULL) {
-			pr_err("[%s]: %s: alloc(%zu) failed\n", MODULE_NAME, __func__,
+			pr_err("[%s]: %s: alloc(%u) failed\n", MODULE_NAME, __func__,
 			       tffs_cmd.size);
 			result = -ENOMEM;
 			goto err_out;
@@ -835,7 +835,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		buffer = kmalloc(tffs_cmd.size, GFP_KERNEL);
 		if (!buffer) {
-			pr_err("%s: tffs_ioctl: alloc(%zu) failed\n", MODULE_NAME, tffs_cmd.size);
+			pr_err("%s: tffs_ioctl: alloc(%u) failed\n", MODULE_NAME, tffs_cmd.size);
 			result = -ENOMEM;
 			goto err_out;
 		}

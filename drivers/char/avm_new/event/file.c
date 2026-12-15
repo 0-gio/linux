@@ -288,11 +288,11 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 	struct _avm_event_open_data *open_data =
 		(struct _avm_event_open_data *)filp->private_data;
 
-	DBG_TRC("%s: write_length = %zu *write_pos = 0x%llx\n", __func__,
+	DBG_TRC("%s: write_length = %u *write_pos = 0x%llx\n", __func__,
 		write_length, *write_pos);
 
 	if (write_length < sizeof(Buffer)) {
-		DBG_ERR("%s: write_lengh < %zu\n", __func__, sizeof(Buffer));
+		DBG_ERR("%s: write_lengh < %u\n", __func__, sizeof(Buffer));
 		return -EINVAL;
 	}
 	if (copy_from_user(&Buffer, write_buffer, sizeof(Buffer))) {

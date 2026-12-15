@@ -3,6 +3,8 @@
 #include <linux/kernel.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
+#include <linux/rtc.h>
+#include <linux/sched.h>
 #include <linux/version.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 #include <linux/dma-map-ops.h>
@@ -10,7 +12,6 @@
 #include <linux/dma-mapping.h>
 #endif
 #include <avm/sammel/helpers.h>
-#include <avm/compat/misc.h>
 
 int avm_read_from_file(const char *filename, char *str, int maxlen)
 {
@@ -22,12 +23,18 @@ int avm_read_from_file(const char *filename, char *str, int maxlen)
 		return -EINVAL;
 
 	fp = filp_open(filename, O_RDONLY, 00);
-	if (IS_ERR(fp)) {
+	if (IS_ERR(fp) || (fp->f_op == 0)) {
 		str[0] = 0;
-		return PTR_ERR(fp);
+		return -EIO;
+	}
+	/* Lesezugriff auf File(system) erlaubt? */
+	if (fp->f_op->read == NULL) {
+		str[0] = 0;
+		filp_close(fp, NULL);
+		return -EPERM;
 	}
 	bytesRead = avm_kernel_read(fp, str, maxlen - 1, &pos);
-	filp_close(fp, NULL);
+	filp_close(fp, NULL); /* Close the file */
 
 	if (bytesRead < 0)
 		str[0] = 0;
@@ -118,3 +125,31 @@ void unregister_simple_dma_device(struct device *dev)
 	device_unregister(dev);
 }
 EXPORT_SYMBOL(unregister_simple_dma_device);
+
+/*
+ * ktime_get_seconds() reads the monotonic clock without taking locks.
+ * Emulate it on old kernels.
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
+time64_t ktime_get_seconds(void)
+{
+	unsigned long long nsecs;
+	unsigned long flags;
+
+	/*
+	 * We use sched_clock() as a lockless fallback here.  Now, it depends
+	 * on the kernel/arch if sched_clock() is lockless.  The default
+	 * (weak) implementation is, but arch code can override it.
+	 *
+	 * However, at AVM we only have two platforms with kernels < v3.19,
+	 * VR9 and Puma6.  VR9 and armp6 don't touch sched_clock().  Atomp6
+	 * overrides it with native_sched_clock(), which is also lockless.
+	 */
+	local_irq_save(flags);
+	nsecs = sched_clock();
+	local_irq_restore(flags);
+
+	return div_u64(nsecs, NSEC_PER_SEC);
+}
+EXPORT_SYMBOL_GPL(ktime_get_seconds);
+#endif

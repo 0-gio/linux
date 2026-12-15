@@ -7,6 +7,7 @@ obj-$(CONFIG_TFFS)	+= init.o   \
                        fops.o   \
                        core.o   \
                        intern.o \
+                       common.o \
                        proc.o   \
                        stat.o
 

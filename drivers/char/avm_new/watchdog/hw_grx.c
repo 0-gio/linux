@@ -309,6 +309,7 @@ static int nmi_notify_last(struct notifier_block *self,
 	console_verbose();
 	avm_stack_check(NULL);
 
+	printk_avm_console_bend(0); /* force serial-output */
 	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS ",
 		 raw_smp_processor_id(),
 		 regs ? (void *)regs->cp0_epc : (void *)read_c0_errorepc());

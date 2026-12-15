@@ -52,6 +52,16 @@ static struct notifier_block oom_nb = {
 	.priority = 0,
 };
 
+#if defined(TAINT_ALLOC_FAIL)
+static int panic_notify(struct notifier_block *self, unsigned long dummy,
+			void *param);
+
+static struct notifier_block panic_nb = {
+	.notifier_call = panic_notify,
+	.priority = 0,
+};
+#endif
+
 /**
  * @brief OOM-Retry uesfull on boxes with less user-applications
  * - OOM-Count will be reseted, is 100 s no OOM occur
@@ -99,6 +109,11 @@ static int oom_notify(struct notifier_block *self,
 		mb();
 		if (sysctl_panic_on_oom) {
 			bust_spinlocks(1);
+#if defined(TAINT_ALLOC_FAIL)
+			// This should probbably be set at this point, but force it
+			// to always print the memstat
+			add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
+#endif
 #if IS_ENABLED(CONFIG_AVM_REBOOT_STATUS)
 			avm_set_reset_status(RS_OOM);
 #endif
@@ -107,13 +122,27 @@ static int oom_notify(struct notifier_block *self,
 			set_watchdog_in_progress();
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 			console_verbose();
+#if !defined(TAINT_ALLOC_FAIL)
 			avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+#endif
 			/*--- make panic here - because oom-kernel infos obsolete ---*/
 			panic("Out of memory: panic_on_oom is enabled\n");
 		}
 	}
 	return NOTIFY_OK;
 }
+
+#if defined(TAINT_ALLOC_FAIL)
+static int panic_notify(struct notifier_block *self,
+			unsigned long dummy,
+			void *param)
+{
+	if (test_taint(TAINT_ALLOC_FAIL))
+		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+
+	return NOTIFY_OK;
+}
+#endif
 
 #define PSS_SHIFT 12
 
@@ -506,7 +535,11 @@ void avm_oom_show_memstat(unsigned int force)
 #else
 	    critical_slabmem_consume(slab_pages, totalram_pages)) {
 #endif
-		DEFINE_SEMI_SEQ(ssseq, KERN_ERR);
+		char buf[128];
+		struct semi_seq sseq;
+		struct seq_file *seq;
+
+		seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
 
 		pr_debug(
 			"-------------------- memory-situation --------------------\n");
@@ -515,7 +548,7 @@ void avm_oom_show_memstat(unsigned int force)
 #else
 		show_mem(0);
 #endif
-		atomic_notifier_call_chain(&oom_info_chain, 0, ssseq_to_seq(ssseq));
+		atomic_notifier_call_chain(&oom_info_chain, 0, seq);
 		if (!IS_ERR_OR_NULL(&show_slab)) {
 			show_slab();
 		}
@@ -525,7 +558,11 @@ void avm_oom_show_memstat(unsigned int force)
 static __init int avm_oom_init(void)
 {
 	avm_oom_info_chain_register(&dump_task_memory_block);
+
 	register_oom_notifier(&oom_nb);
+#if defined(TAINT_ALLOC_FAIL)
+	atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
+#endif
 
 	return 0;
 }

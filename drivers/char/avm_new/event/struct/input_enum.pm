@@ -462,7 +462,6 @@ $enum{wlan_event_id} = {
         { "name" => "WLAN_CHAN_CHANGE"    , "value" => "5" },
         { "name" => "WLAN_RADAR_BLOCK"    , "value" => "6" },
         { "name" => "WLAN_RADAR_BLOCK_END", "value" => "7" },
-        { "name" => "WLAN_AIRTIME_PUSH"   , "value" => "8" },
     ]
 };
 

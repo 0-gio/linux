@@ -21,12 +21,11 @@ config MHI_BUS_DEBUG
 	  reading and/or modifying some values within the MHI controller
 	  for debug and test purposes.
 
-config MHI_BUS_TEST
-	tristate "MHI bus Test driver"
-	default n
+config MHI_BUS_PCI_GENERIC
+	tristate "MHI PCI controller driver"
 	depends on MHI_BUS
+	depends on PCI
 	help
-	  Test driver for testing the MHI bus
+	  This driver provides MHI PCI controller driver for devices such as
+	  Qualcomm SDX55 based PCIe modems.
 
-source "drivers/bus/mhi/clients/Kconfig"
-source "drivers/bus/mhi/controllers/Kconfig"

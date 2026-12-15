@@ -23,7 +23,6 @@
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <avm/profile/profile.h>
-#include <avm/compat/misc.h>
 
 #include "avm_profile.h"
 #include "arch_profile.h"

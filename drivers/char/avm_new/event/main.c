@@ -31,7 +31,7 @@
 #include "struct/endian.h"
 
 #include <avm/enh/fw_info.h>
-#include <avm/compat/proc_fs.h>
+#include <avm/enh/proc_compat.h>
 
 static unsigned int avm_check_event_msg;
 
@@ -103,8 +103,8 @@ avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
 		}
 		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |=
 			(avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id);
-		DBG_TRC("%s: set idx=%lu bit=%ld (%llx)\n", __func__,
-			(unsigned long)AVM_EVENT_MASK_IDX(id), (long)AVM_EVENT_MASK_BIT(id),
+		DBG_TRC("%s: set idx=%u bit=%d (%llx)\n", __func__,
+			AVM_EVENT_MASK_IDX(id), AVM_EVENT_MASK_BIT(id),
 			id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
 	}
 	va_end(listPointer);
@@ -1059,7 +1059,7 @@ static int source_show(struct seq_file *seq, void *data)
 			continue;
 
 		seq_printf(seq,
-			   "Source: %-*.s sent:%5d notify: %-60ps: Function: ",
+			   "Source: %-*.s sent:%5d notify: %-60pF: Function: ",
 			   MAX_EVENT_SOURCE_NAME_LEN, S->Name, S->send_count,
 			   S->notify);
 
@@ -1289,34 +1289,14 @@ static int stats_open(struct inode *inode, struct file *file)
 	return single_open(file, stats_show, NULL);
 }
 
-
-static const struct proc_ops stats_fops = {
-	.proc_open = stats_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-};
-
-static const struct proc_ops source_fops = {
-	.proc_open = source_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-};
-
-static const struct proc_ops sink_fops = {
-	.proc_open = sink_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-};
-
-static const struct proc_ops events_fops = {
-	.proc_open = events_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-};
+static const PROC_COMPAT_FOPS(stats_fops,
+	stats_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(source_fops,
+	source_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(sink_fops,
+	sink_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(events_fops,
+	events_open, seq_read, NULL, seq_lseek, single_release);
 
 /**
  */

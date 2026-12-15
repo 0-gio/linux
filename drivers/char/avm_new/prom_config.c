@@ -13,6 +13,7 @@
 #include <linux/blkdev.h>
 #include <linux/version.h>
 
+#include <avm/enh/proc_compat.h>
 #include <avm/enh/prom_config.h>
 #include <avm/enh/prom_config_legacy.h>
 #include "prom_config_internal.h"
@@ -542,7 +543,7 @@ static int avm_prom_load_config_entry(loff_t offset)
 	config->is_present = 1;
 	config->has_zipped_src = 0;
 
-	pr_debug("Add entry ofs=0x%llx type=%d size=0x%zx\n",
+	pr_debug("Add entry ofs=0x%llx type=%d size=0x%x\n",
 	       config->offset, hdr.type, config->size);
 
 	avm_prom_create_files(hdr.type);

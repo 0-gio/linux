@@ -13,13 +13,13 @@
 #include <linux/mm.h>
 
 #include <avm/sammel/simple_proc.h>
-#include <avm/compat/proc_fs.h>
+#include <avm/enh/proc_compat.h>
 
 LIST_HEAD(simple_proc_file_list);
 
 struct simple_proc_file_internal {
 	struct list_head list;
-	struct proc_ops fops;
+	DECLARE_PROC_COMPAT_FOPS(fops);
 	char *path;
 	int (*kernel_input)(char *send, void *private);
 	void (*kernel_output)(struct seq_file *pseq, void *private);
@@ -117,7 +117,6 @@ int add_simple_proc_file(const char *path, int (*kernel_input)(char *, void *),
 {
 	struct simple_proc_file_internal *simple_proc_file_entry = NULL;
 	unsigned int path_len;
-	void *maybe_proc_write;
 
 	/* path check */
 	path_len = strlen(path) + 1;
@@ -133,15 +132,21 @@ int add_simple_proc_file(const char *path, int (*kernel_input)(char *, void *),
 	}
 	simple_proc_file_entry->path = (char *)(simple_proc_file_entry + 1);
 
-	/* setup fops */
-	maybe_proc_write = kernel_input ? simple_proc_file_write : NULL;
-	simple_proc_file_entry->fops = (struct proc_ops) {
-		.proc_open = simple_proc_file_open,
-		.proc_read = seq_read,
-		.proc_lseek = seq_lseek,
-		.proc_release = single_release,
-		.proc_write = maybe_proc_write,
-	};
+	if (kernel_input) {
+		PROC_SET_COMPAT_FOPS(simple_proc_file_entry->fops,
+				simple_proc_file_open,
+				seq_read,
+				simple_proc_file_write,
+				seq_lseek,
+				single_release);
+	} else {
+		PROC_SET_COMPAT_FOPS(simple_proc_file_entry->fops,
+				simple_proc_file_open,
+				seq_read,
+				NULL,
+				seq_lseek,
+				single_release);
+	}
 
 	/*setup more */
 	simple_proc_file_entry->priv_data = priv_data;

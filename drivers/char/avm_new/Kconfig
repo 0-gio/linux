@@ -37,6 +37,14 @@ config AVM_DEBUG_BUF_SHIFT
     help
       Selects the debug buffer size
 
+config AVM_DEBUG_CONSOLE
+	bool "support for AVM Debug console"
+	depends on AVM_DEBUG
+	default n
+	help
+	  Implements the console bending via a console driver and
+	  CON_MUTED (avm-only) support.
+
 config AVM_LED_EVENTS
 	bool "support for AVM Led event based version"
 	depends on AVM_SAMMEL
@@ -181,10 +189,6 @@ config AVM_REBOOT_STATUS
 	depends on AVM_SAMMEL
 	default y
 
-config AVM_PLATFORM_RESET_STATUS
-	bool
-	depends on AVM_REBOOT_STATUS
-
 config AVM_PROM_CONFIG
 	bool "AVM prom config"
 	depends on AVM_SAMMEL
@@ -198,7 +202,7 @@ config AVM_OF_OVERLAY_EXPORT
 	help
 	 Saves read devicetree overlays and exposes them to other drivers.
 
-menuconfig AVM_CORE_DEBUG
+config AVM_CORE_DEBUG
 	tristate "AVM kernel debugging interface"
 	depends on AVM_SAMMEL && m
 	default m
@@ -206,10 +210,9 @@ menuconfig AVM_CORE_DEBUG
 	 Enables the AVM kernel interface in /proc/avm/simulate, which
 	 can be used to test several kernel failure cases and behaviours.
 
-if AVM_CORE_DEBUG
-
 config AVM_CORE_DEBUG_WASTE_TIME
 	bool "Enable a debug command to waste CPU time"
+	depends on AVM_SAMMEL
 	default y
 	help
 	 Adds the "timer" command to /proc/avm/simulate to waste a
@@ -217,18 +220,9 @@ config AVM_CORE_DEBUG_WASTE_TIME
 
 config AVM_CORE_DEBUG_ALLOC_STRESS
 	bool "Enable a debug command to stress test the allocator"
+	depends on AVM_SAMMEL
 	default y
 	help
 	 Adds the "alloc" command to /proc/avm/simulate to stress test
 	 the allocator.
-
-config AVM_CORE_DEBUG_FIQ_COMMANDS
-	bool "Enable debug commands to test rte/fiq related functionality"
-	depends on CONFIG_AVM_FASTIRQ_TZ
-	default y
-	help
-	 Adds the "bug_on_firq", "kcrash_firq", "panic_firq" and "deadlock"
-	 commands to /proc/avm/simulate.
-
-endif
 endmenu

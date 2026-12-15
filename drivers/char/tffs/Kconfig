@@ -187,6 +187,10 @@ config TFFS_REMOTE_CRASHLOG_READER
 	  These crashlogs will be read by the crash reporter on the other
 	  system instead of being read locally.
 
+config TFFS_DUMMY_PANIC_LOG_AFTER_RESET
+	def_bool y
+	depends on AVM_ARCH_NMI_BROKEN
+
 endif
 
 config TFFS_DEBUGFS

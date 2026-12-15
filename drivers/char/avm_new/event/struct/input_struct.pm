@@ -1200,20 +1200,6 @@ $struct{wlan_event_data_radar_block_end} = {
     ]
 };
 
-$struct{wlan_event_data_airtime_push} = {
-    "priority" => 10000,
-    "name" => "wlan_event_data_airtime_push",
-    "struct" => [
-        { "type" => "uint8_t",                          "name" => "interface_id" },
-        { "type" => "uint64_t",                         "name" => "timestamp"    },
-        { "type" => "uint8_t",                          "name" => "rxc_pct"      },
-        { "type" => "uint8_t",                          "name" => "rxf_pct"      },
-        { "type" => "uint8_t",                          "name" => "txf_pct"      },
-        { "type" => "int8_t",                           "name" => "nf"           },
-        { "type" => "struct wlan_event_data_channel",   "name" => "chan"         },
-    ]
-};
-
 $struct{wlan_event_def} = {
     "priority" => 10000,
     "name" => "wlan_event_def",

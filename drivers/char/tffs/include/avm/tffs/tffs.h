@@ -33,11 +33,7 @@ extern int TFFS3_Register_SERVER(unsigned int node_id);
 extern int TFFS3_Register_Panic_CB(struct mtd_info *mtd, panic_setup_cb panic_setup_fn);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
-#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
-void tffs_write_pltfm_paniclog(const char *message);
-#else
-static inline void tffs_write_pltfm_paniclog(const char *message) { }
-#endif
+extern void TFFS3_panic_dummy_log(const char *txt);
 
 #if defined(CONFIG_TFFS_DEV_LEGACY)
 extern int tffs_mtd[2];

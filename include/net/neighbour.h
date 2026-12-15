@@ -174,7 +174,7 @@ struct pneigh_entry {
 	struct net_device	*dev;
 	u8			flags;
 	u8			protocol;
-	u8			key[0];
+	u8			key[];
 };
 
 /*
@@ -240,11 +240,6 @@ static inline int neigh_parms_family(struct neigh_parms *p)
 {
 	return p->tbl->family;
 }
-
-struct neigh_mac_update {
-	unsigned char old_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-	unsigned char update_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-};
 
 #define NEIGH_PRIV_ALIGN	sizeof(long long)
 #define NEIGH_ENTRY_SIZE(size)	ALIGN((size), NEIGH_PRIV_ALIGN)
@@ -381,9 +376,6 @@ int neigh_xmit(int fam, struct net_device *, const void *, struct sk_buff *);
 void pneigh_for_each(struct neigh_table *tbl,
 		     void (*cb)(struct pneigh_entry *));
 
-extern void neigh_mac_update_register_notify(struct notifier_block *nb);
-extern void neigh_mac_update_unregister_notify(struct notifier_block *nb);
-
 struct neigh_seq_state {
 	struct seq_net_private p;
 	struct neigh_table *tbl;
@@ -402,13 +394,12 @@ void *neigh_seq_next(struct seq_file *, void *, loff_t *);
 void neigh_seq_stop(struct seq_file *, void *);
 
 int neigh_proc_dointvec(struct ctl_table *ctl, int write,
-			void __user *buffer, size_t *lenp, loff_t *ppos);
+			void *buffer, size_t *lenp, loff_t *ppos);
 int neigh_proc_dointvec_jiffies(struct ctl_table *ctl, int write,
-				void __user *buffer,
+				void *buffer,
 				size_t *lenp, loff_t *ppos);
 int neigh_proc_dointvec_ms_jiffies(struct ctl_table *ctl, int write,
-				   void __user *buffer,
-				   size_t *lenp, loff_t *ppos);
+				   void *buffer, size_t *lenp, loff_t *ppos);
 
 int neigh_sysctl_register(struct net_device *dev, struct neigh_parms *p,
 			  proc_handler *proc_handler);

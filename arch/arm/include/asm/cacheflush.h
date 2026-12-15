@@ -4,6 +4,10 @@
  *
  *  Copyright (C) 1999-2002 Russell King
  */
+/*
+  Includes Intel Corporation's changes/modifications dated: 2017.
+  Changed/modified portions - Copyright © 2017, Intel Corporation.
+*/
 #ifndef _ASMARM_CACHEFLUSH_H
 #define _ASMARM_CACHEFLUSH_H
 
@@ -91,21 +95,6 @@
  *	DMA Cache Coherency
  *	===================
  *
- *	dma_inv_range(start, end)
- *
- *		Invalidate (discard) the specified virtual address range.
- *		May not write back any entries.  If 'start' or 'end'
- *		are not cache line aligned, those lines must be written
- *		back.
- *		- start  - virtual start address
- *		- end    - virtual end address
- *
- *	dma_clean_range(start, end)
- *
- *		Clean (write back) the specified virtual address range.
- *		- start  - virtual start address
- *		- end    - virtual end address
- *
  *	dma_flush_range(start, end)
  *
  *		Clean and invalidate the specified virtual address range.
@@ -127,12 +116,7 @@ struct cpu_cache_fns {
 	void (*dma_map_area)(const void *, size_t, int);
 	void (*dma_unmap_area)(const void *, size_t, int);
 
-	void (*dma_inv_range)(const void *, const void *);
-	void (*dma_inv_range_no_dsb)(const void *, const void *);
-	void (*dma_clean_range)(const void *, const void *);
-	void (*dma_clean_range_no_dsb)(const void *, const void *);
 	void (*dma_flush_range)(const void *, const void *);
-	void (*dma_flush_range_no_dsb)(const void *, const void *);
 } __no_randomize_layout;
 
 /*
@@ -157,12 +141,9 @@ extern struct cpu_cache_fns cpu_cache;
  * is visible to DMA, or data written by DMA to system memory is
  * visible to the CPU.
  */
-#define dmac_inv_range			cpu_cache.dma_inv_range
-#define dmac_inv_range_no_dsb		cpu_cache.dma_inv_range_no_dsb
-#define dmac_clean_range		cpu_cache.dma_clean_range
-#define dmac_clean_range_no_dsb		cpu_cache.dma_clean_range_no_dsb
 #define dmac_flush_range		cpu_cache.dma_flush_range
-#define dmac_flush_range_no_dsb		cpu_cache.dma_flush_range_no_dsb
+#define dmac_inv_range			dmac_flush_range
+#define dmac_clean_range		dmac_flush_range
 
 #else
 
@@ -181,12 +162,10 @@ extern void __cpuc_flush_dcache_area(void *, size_t);
  * is visible to DMA, or data written by DMA to system memory is
  * visible to the CPU.
  */
-extern void dmac_inv_range(const void *start, const void *end);
-extern void dmac_inv_range_no_dsb(const void *start, const void *end);
-extern void dmac_clean_range(const void *start, const void *end);
-extern void dmac_clean_range_no_dsb(const void *start, const void *end);
 extern void dmac_flush_range(const void *, const void *);
-extern void dmac_flush_range_no_dsb(const void *, const void *);
+
+#define dmac_inv_range			dmac_flush_range
+#define dmac_clean_range		dmac_flush_range
 
 #endif
 
@@ -288,11 +267,11 @@ extern void flush_cache_page(struct vm_area_struct *vma, unsigned long user_addr
 #define flush_cache_dup_mm(mm) flush_cache_mm(mm)
 
 /*
- * flush_cache_user_range is used when we want to ensure that the
+ * flush_icache_user_range is used when we want to ensure that the
  * Harvard caches are synchronised for the user space address range.
  * This is used for the ARM private sys_cacheflush system call.
  */
-#define flush_cache_user_range(s,e)	__cpuc_coherent_user_range(s,e)
+#define flush_icache_user_range(s,e)	__cpuc_coherent_user_range(s,e)
 
 /*
  * Perform necessary cache operations to ensure that data previously
@@ -321,6 +300,7 @@ extern void flush_cache_page(struct vm_area_struct *vma, unsigned long user_addr
 #define ARCH_IMPLEMENTS_FLUSH_DCACHE_PAGE 1
 extern void flush_dcache_page(struct page *);
 
+#define ARCH_IMPLEMENTS_FLUSH_KERNEL_VMAP_RANGE 1
 static inline void flush_kernel_vmap_range(void *addr, int size)
 {
 	if ((cache_is_vivt() || cache_is_vipt_aliasing()))
@@ -342,14 +322,8 @@ static inline void flush_anon_page(struct vm_area_struct *vma,
 		__flush_anon_page(vma, page, vmaddr);
 }
 
-#define ARCH_HAS_FLUSH_KERNEL_DCACHE_PAGE
-extern void flush_kernel_dcache_page(struct page *);
-
 #define flush_dcache_mmap_lock(mapping)		xa_lock_irq(&mapping->i_pages)
 #define flush_dcache_mmap_unlock(mapping)	xa_unlock_irq(&mapping->i_pages)
-
-#define flush_icache_user_range(vma,page,addr,len) \
-	flush_dcache_page(page)
 
 /*
  * We don't appear to need to do anything here.  In fact, if we did, we'd

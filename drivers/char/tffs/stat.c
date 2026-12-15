@@ -5,7 +5,7 @@
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <avm/tffs/tffs.h>
-#include <avm/compat/proc_fs.h>
+#include <avm/enh/proc_compat.h>
 #include <linux/seq_file.h>
 #include <linux/sched.h>
 
@@ -307,20 +307,14 @@ static int tffsstat_release(struct inode *inode, struct file *file)
 	return single_release(inode, file);
 }
 
-/**
- */
-static const struct proc_ops tffsstat_ops = {
-	.proc_open	= tffsstat_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= tffsstat_release,
-};
+static const PROC_COMPAT_FOPS(tffsstat_fops,
+	tffsstat_open, seq_read, NULL, seq_lseek, tffsstat_release);
 
 /**
  */
 static int tffs_procstat_init(void)
 {
-	proc_create("tffs_stat", 0444, NULL, &tffsstat_ops);
+	proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
 	return 0;
 }
 late_initcall(tffs_procstat_init);

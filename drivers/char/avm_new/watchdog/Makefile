@@ -1,3 +1,5 @@
+ccflags-y += -I$(srctree)/$(src)/..
+
 obj-$(CONFIG_AVM_WATCHDOG) += avmwdt.o
 
 avmwdt-y += main.o

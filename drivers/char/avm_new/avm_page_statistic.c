@@ -830,9 +830,13 @@ static void avm_page_statistic_print(struct seq_file *file, bool _complete)
  */
 void show_avm_page_statistic(bool complete)
 {
-	DEFINE_SEMI_SEQ(ssseq, KERN_ERR);
+	char buf[128];
+	struct semi_seq sseq;
+	struct seq_file *seq;
 
-	avm_page_statistic_print(ssseq_to_seq(ssseq), complete);
+	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
+
+	avm_page_statistic_print(seq, complete);
 }
 /**
  */

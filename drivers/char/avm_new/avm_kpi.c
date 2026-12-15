@@ -592,7 +592,7 @@ static void collect_samples_worker(struct work_struct *work)
 		(sampler->next_sample + 1) % sampler->window.num_samples;
 
 	sampler->num_valid_samples = min(sampler->num_valid_samples + 1,
-					 (size_t)sampler->window.num_samples);
+					 sampler->window.num_samples);
 
 	mutex_unlock(&sampler->collect_lock);
 

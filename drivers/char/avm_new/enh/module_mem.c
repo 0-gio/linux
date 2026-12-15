@@ -345,6 +345,13 @@ static inline void __init mark_space_executable(void *start, unsigned long size)
 
 #endif
 
+/*
+ * Use memblock iff available and the reservations will be persistent.
+ *
+ * On some platforms that still provide bootmem memblock allocation may not
+ * survive the boot process. This is indicated by CONFIG_ARCH_DISCARD_MEMBLOCK,
+ * therefore we can not use this allocator and fall back to bootmem.
+ */
 #if USE_MEMBLOCK
 
 static __init phys_addr_t find_low_mem(phys_addr_t size)
@@ -613,10 +620,9 @@ static __init int test_reserved(void)
 		struct page *page = pfn_to_page(i);
 
 		if (!PageReserved(page)) {
-			phys_addr_t pa = page_to_phys(page);
 			unreserved++;
-			pr_err("Page %lu: %pa is not reserved: %08lx\n", i,
-			       &pa, page->flags);
+			pr_err("Page %ld: %08x is not reserved: %08lx\n", i,
+			       page_to_phys(page), page->flags);
 		}
 	}
 
@@ -800,7 +806,7 @@ static void *module_space_alloc(size_t size, char *name,
 
 		strlcpy(space->name, name, sizeof(space->name));
 
-		pr_info("give 0x%zx bytes at %p to module '%s' (0x%zx bytes left)\n",
+		pr_info("give 0x%zx bytes at %p to module '%s' (0x%x bytes left)\n",
 			space->size, space->base, space->name,
 			module_mem_free_size);
 		atomic_set(&space->valid, 1);
@@ -861,7 +867,7 @@ static void module_alloc_proc_allocated(struct seq_file *file, void *ctx)
 	seq_printf(file, "  Modules: %u/%u\n", i, module_spaces_count);
 	seq_printf(file, "    Total: %8ld\n", module_mem_free_size + allocated);
 	seq_printf(file, "Allocated: %8ld\n", allocated);
-	seq_printf(file, " Reserved: %8zd\n", module_mem_free_size);
+	seq_printf(file, " Reserved: %8d\n", module_mem_free_size);
 }
 
 #define MODULE_MEM_PROC_SIZES_RESERVED (void *)0
@@ -893,7 +899,7 @@ static void module_alloc_proc_sizes(struct seq_file *file, void *ctx)
 		else
 			symbol_size = 0;
 
-		seq_printf(file, "%30s %15zd %15d %15d\n", mod->name,
+		seq_printf(file, "%30s %15d %15d %15d\n", mod->name,
 			   reserved_module_size(mod), mod->core_size,
 			   symbol_size);
 	}

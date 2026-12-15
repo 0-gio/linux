@@ -36,9 +36,8 @@ struct dm_device {
 	struct list_head list;
 };
 
-const char * const dm_allowed_targets[] __initconst = {
+static const char * const dm_allowed_targets[] __initconst = {
 	"crypt",
-	"inline-crypt",
 	"delay",
 	"linear",
 	"snapshot-origin",
