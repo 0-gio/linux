@@ -24,17 +24,12 @@
 #include <asm/mach/arch.h>
 #include <asm/mach-types.h>
 
-#if defined(CONFIG_MTD_AVM_MTDRAM)
-int __init avm_mtdram_mem_reserve(void);
-#else
-static inline int avm_mtdram_mem_reserve(void) { return 0; }
-#endif
 
 #ifdef CONFIG_SMP
 extern struct of_cpu_method __cpu_method_of_table[];
 
 static const struct of_cpu_method __cpu_method_of_table_sentinel
-	__used __section(__cpu_method_of_table_end);
+	__used __section("__cpu_method_of_table_end");
 
 
 static int __init set_smp_ops_by_method(struct device_node *node)
@@ -221,9 +216,6 @@ const struct machine_desc * __init setup_machine_fdt(void *dt_virt)
 	DT_MACHINE_START(GENERIC_DT, "Generic DT based system")
 		.l2c_aux_val = 0x0,
 		.l2c_aux_mask = ~0x0,
-#if defined(CONFIG_MTD_AVM_MTDRAM)
-	.reserve = (void*)avm_mtdram_mem_reserve
-#endif
 	MACHINE_END
 
 	mdesc_best = &__mach_desc_GENERIC_DT;

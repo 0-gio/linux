@@ -14,6 +14,18 @@
  *		Use hash table for VLAN groups - David S. Miller <davem@redhat.com>
  */
 
+/*
+ * Includes MaxLinear's changes dated: 2022.
+ * Changed portions - Copyright (c) 2022, MaxLinear, Inc.
+ * Includes Intel Corporation's changes dated: 2017.
+ * Changed portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/capability.h>
@@ -33,6 +45,7 @@
 #include <linux/uaccess.h>
 
 #include <linux/if_vlan.h>
+#include <linux/ti_hil.h>
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -51,21 +64,28 @@ static int vlan_group_prealloc_vid(struct vlan_group *vg,
 				   __be16 vlan_proto, u16 vlan_id)
 {
 	struct net_device **array;
-	unsigned int pidx, vidx;
+	unsigned int vidx;
 	unsigned int size;
+	int pidx;
 
 	ASSERT_RTNL();
 
 	pidx  = vlan_proto_idx(vlan_proto);
+	if (pidx < 0)
+		return -EINVAL;
+
 	vidx  = vlan_id / VLAN_GROUP_ARRAY_PART_LEN;
 	array = vg->vlan_devices_arrays[pidx][vidx];
 	if (array != NULL)
 		return 0;
 
 	size = sizeof(struct net_device *) * VLAN_GROUP_ARRAY_PART_LEN;
-	array = kzalloc(size, GFP_KERNEL);
+	array = kzalloc(size, GFP_KERNEL_ACCOUNT);
 	if (array == NULL)
 		return -ENOBUFS;
+
+	/* paired with smp_rmb() in __vlan_group_get_device() */
+	smp_wmb();
 
 	vg->vlan_devices_arrays[pidx][vidx] = array;
 	return 0;
@@ -91,7 +111,13 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-
+#ifdef CONFIG_TI_PACKET_PROCESSOR	
+    /* Send an event to HIL PP indicating that the VLAN
+     * device is being brought down. The HIL PP could 
+     * clean up any if existing references to this VLAN 
+     * device in its domain. */
+    ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -186,6 +212,16 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	vlan_group_set_device(grp, vlan->vlan_proto, vlan_id, dev);
 	grp->nr_vlan_devs++;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Inheritance at work here. We copy the VPID Information block from the parent device
+     * to the new VLAN virtual device. */
+    ti_hil_clone_netdev_pp_info(dev, real_dev);
+
+    /* Send an event to HIL PP indicating that a new VLAN device
+     * is being created. The HIL may store the VLAN info and use it 
+     * later for PP session creation and acceleration decision making */
+    ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)dev);
+#endif
 	return 0;
 
 out_unregister_netdev:
@@ -270,13 +306,20 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	err = register_vlan_dev(new_dev, NULL);
 	if (err < 0)
 		goto out_free_newdev;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Inheritance at work here. We copy the VPID Information block from the parent device
+     * to the new VLAN virtual device. */
+    ti_hil_clone_netdev_pp_info(new_dev, real_dev);
 
+    /* Send an event to HIL PP indicating that a new VLAN device
+     * is being created. The HIL may store the VLAN info and use it 
+     * later for PP session creation and acceleration decision making */
+    ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)new_dev);
+#endif
 	return 0;
 
 out_free_newdev:
-	if (new_dev->reg_state == NETREG_UNINITIALIZED ||
-	    new_dev->reg_state == NETREG_UNREGISTERED)
-		free_netdev(new_dev);
+	free_netdev(new_dev);
 	return err;
 }
 
@@ -627,7 +670,8 @@ static int vlan_ioctl_handler(struct net *net, void __user *arg)
 
 	case GET_VLAN_REALDEV_NAME_CMD:
 		err = 0;
-		vlan_dev_get_realdev_name(dev, args.u.device2);
+		vlan_dev_get_realdev_name(dev, args.u.device2,
+					  sizeof(args.u.device2));
 		if (copy_to_user(arg, &args,
 				 sizeof(struct vlan_ioctl_args)))
 			err = -EFAULT;
