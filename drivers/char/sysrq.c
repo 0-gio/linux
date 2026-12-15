@@ -24,8 +24,9 @@
 #include <linux/sysrq.h>
 #include <linux/kbd_kern.h>
 #include <linux/proc_fs.h>
+#include <linux/nmi.h>
 #include <linux/quotaops.h>
-#include <linux/perf_counter.h>
+#include <linux/perf_event.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/suspend.h>
@@ -198,23 +199,48 @@ static struct sysrq_key_op sysrq_showlocks_op = {
 
 #ifdef CONFIG_SMP
 static DEFINE_SPINLOCK(show_lock);
+static void *cpu_stackp[NR_CPUS];
 
-static void showacpu(void *dummy)
+static void showacpu(void *dummy __attribute__((unused)))
 {
 	unsigned long flags;
 
+#if !defined(CONFIG_MIPS)
 	/* Idle CPUs have no interesting backtrace. */
 	if (idle_cpu(smp_processor_id()))
 		return;
+#endif/*--- #if !defined(CONFIG_MIPS) ---*/
 
 	spin_lock_irqsave(&show_lock, flags);
-	printk(KERN_INFO "CPU%d:\n", smp_processor_id());
-	show_stack(NULL, NULL);
+#if defined(CONFIG_MIPS)
+    if(cpu_stackp[smp_processor_id()]) {
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
+        printk(KERN_INFO "CPU%d:\n", smp_processor_id());
+        show_stack(NULL, cpu_stackp[smp_processor_id()]);
+#if defined(CONFIG_MIPS)
+    }
+#endif/*--- #if defined(CONFIG_MIPS) ---*/
 	spin_unlock_irqrestore(&show_lock, flags);
 }
 
 static void sysrq_showregs_othercpus(struct work_struct *dummy)
 {
+#if defined(CONFIG_MIPS)
+    {
+    int cpu;
+    unsigned long flags, cpuflags;
+	local_irq_save(flags);
+    cpuflags = dvpe();
+    for_each_online_cpu(cpu) {
+        /*--- get stackpointer form all cpus ---*/
+        struct task_struct *task = curr_task(cpu);
+        /* Idle CPUs have no interesting backtrace. */
+        cpu_stackp[cpu] = task && (idle_cpu(cpu) == 0) ? task->thread.reg29 : NULL;
+    }
+    evpe(cpuflags);
+	local_irq_restore(flags);
+    }
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS) ---*/
 	smp_call_function(showacpu, NULL, 0);
 }
 
@@ -222,12 +248,20 @@ static DECLARE_WORK(sysrq_showallcpus, sysrq_showregs_othercpus);
 
 static void sysrq_handle_showallcpus(int key, struct tty_struct *tty)
 {
-	struct pt_regs *regs = get_irq_regs();
-	if (regs) {
-		printk(KERN_INFO "CPU%d:\n", smp_processor_id());
-		show_regs(regs);
+	/*
+	 * Fall back to the workqueue based printing if the
+	 * backtrace printing did not succeed or the
+	 * architecture has no support for it:
+	 */
+	if (!trigger_all_cpu_backtrace()) {
+		struct pt_regs *regs = get_irq_regs();
+
+		if (regs) {
+			printk(KERN_INFO "CPU%d:\n", smp_processor_id());
+			show_regs(regs);
+		}
+		schedule_work(&sysrq_showallcpus);
 	}
-	schedule_work(&sysrq_showallcpus);
 }
 
 static struct sysrq_key_op sysrq_showallcpus_op = {
@@ -243,7 +277,7 @@ static void sysrq_handle_showregs(int key, struct tty_struct *tty)
 	struct pt_regs *regs = get_irq_regs();
 	if (regs)
 		show_regs(regs);
-	perf_counter_print_debug();
+	perf_event_print_debug();
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
