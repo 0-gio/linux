@@ -1,1 +1,112 @@
-Fritz_Box_HW278-0.dts
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW278.dts>
+
+/ {
+	model = "AVM FRITZ!Box 7530 AX TypB";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "278";
+		subrevision = "0";
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+		pinctrl-0 = <&avm_led_pins>;
+		pinctrl-names = "default";
+		status = "ok";
+
+
+		dim_leds: dim-leds {
+			brightness-range = <0>, <180>;
+			compatible = "avm,hui-generic-led-pwm";
+			led-type = "always-on";
+			/* GPIO 2 is channel 22*/
+			pwms = <&pwm 2 100000>;
+			dimmable;
+		};
+
+		box-power@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 40 GPIO_ACTIVE_HIGH>;
+			location = <1>;
+		};
+
+		box-wlan@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 18 GPIO_ACTIVE_HIGH>;
+			location = <2>;
+		};
+
+		box-fon-dect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+			location = <3>;
+		};
+
+		connect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
+			location = <4>;
+		};
+
+		box_info: info {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>,
+					<&tlmm 17 GPIO_ACTIVE_HIGH>;
+			location = <5>;
+			colors {
+					normal = <0x00>, <0xFF>, <0x00>;
+					error  = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+
+		box-wlan@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 13 GPIO_ACTIVE_HIGH>;
+		};
+
+		box-fon@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
+		};
+
+		box-connect@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 19 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	pmuv8: pmu {
+		compatible = "arm,cortex-a7-pmu";
+	};
+
+};
+
+&tlmm {
+	pwm_pins: pwm_pinmux {
+		mux_1 {
+			pins = "gpio2";
+			function = "pwm2";
+			drive-strength = <16>;
+		};
+	};
+
+	avm_led_pins: avm_led_pins {
+		mux {
+			pins = "gpio10", "gpio13", "gpio17", "gpio18", "gpio19", "gpio38", "gpio39", "gpio40", "gpio46";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+};
+
+&pwm {
+		pinctrl-0 = <&pwm_pins>;
+		pinctrl-names = "default";
+		used-pwm-indices = <0>, <0>, <1>, <0>;
+		status = "ok";
+		#pwm-cells = <2>;
+};

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
 /*  LzmaEnc.h -- LZMA Encoder
 2009-02-07 : Igor Pavlov : Public domain */
 

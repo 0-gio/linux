@@ -1395,8 +1395,8 @@ static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
 		ipv6h = (struct ipv6hdr *)iph;
 		seglen = ntohs(ipv6h->payload_len);
 	} else {
-		WARN_ON_ONCE(1);  /* shouldn't happen */
-		return 0;
+		BUG();  /* shouldn't happen */
+		return -1;
 	}
 
 	if (seglen - __tcp_hdrlen(tcph)) {

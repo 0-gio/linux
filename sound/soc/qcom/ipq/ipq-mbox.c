@@ -21,7 +21,6 @@
 #include <linux/delay.h>
 #include <sound/soc.h>
 #include <linux/of_device.h>
-#include <linux/irq.h>
 
 #include "ipq-mbox.h"
 
@@ -44,10 +43,7 @@ static inline uint32_t ipq_get_desc_size(void)
 {
 	struct ipq_mbox_desc *desc;
 
-	if (ipq_mbox_info.ipq_hw == IPQ4019)
-		ipq_mbox_info.ipq_desc_size = (sizeof(desc[0]));
-	else
-		ipq_mbox_info.ipq_desc_size =
+	ipq_mbox_info.ipq_desc_size =
 			(sizeof(desc[0]) - sizeof(desc[0].vuc_dword));
 
 	return ipq_mbox_info.ipq_desc_size;
@@ -695,7 +691,7 @@ static void irq_proc_status(struct ipq_mbox_rt_dir_priv *priv, int irq,
 
 static irqreturn_t ipq_mbox_dma_irq(int irq, void *dev_id)
 {
-	unsigned int status, mask = 0, ack;
+	unsigned int status, mask = 0;
 	struct ipq_mbox_rt_priv *curr_rtime = dev_id;
 	void __iomem *mbox_reg = curr_rtime->mbox_reg_base;
 	struct ipq_mbox_rt_dir_priv *p = &curr_rtime->dir_priv[PLAYBACK];
@@ -717,8 +713,7 @@ static irqreturn_t ipq_mbox_dma_irq(int irq, void *dev_id)
 					MBOX_INT_STATUS_TX_FIFO_OVERFLOW);
 
 	if (mask) {
-		ack = IPQ_MBOX_IRQ_ACK(status, mask, ipq_mbox_info.ipq_hw);
-		writel(ack, mbox_reg + ADSS_MBOXn_MBOX_INT_STATUS_REG);
+		writel(mask, mbox_reg + ADSS_MBOXn_MBOX_INT_STATUS_REG);
 		return IRQ_HANDLED;
 	}
 
@@ -779,7 +774,6 @@ int ipq_mbox_dma_init(struct device *dev, int channel_id,
 EXPORT_SYMBOL(ipq_mbox_dma_init);
 
 static const struct of_device_id ipq_mbox_table[] = {
-	{ .compatible = "qca,ipq4019-mbox", .data = (void *)IPQ4019 },
 	{ .compatible = "qca,ipq8074-mbox", .data = (void *)IPQ8074 },
 	{},
 };
@@ -846,7 +840,6 @@ static int ipq_mbox_probe(struct platform_device *pdev)
 	if (!mbox_rtime[id])
 		return -ENOMEM;
 
-	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
 	rc = devm_request_irq(&pdev->dev, irq, ipq_mbox_dma_irq, 0,
 				"ipq-mbox", mbox_rtime[id]);
 	if (rc) {
@@ -863,10 +856,7 @@ static int ipq_mbox_probe(struct platform_device *pdev)
 		(rx_channel == CHN_STATUS_DISABLE) ? CHN_DISABLED : CHN_ENABLED;
 	mbox_rtime[id]->irq_no = irq;
 
-	if (ipq_mbox_info.ipq_hw == IPQ4019)
-		ipq_mbox_info.ipq_mbox_mask = DMA_BIT_MASK(28);
-	else
-		ipq_mbox_info.ipq_mbox_mask = DMA_BIT_MASK(32);
+	ipq_mbox_info.ipq_mbox_mask = DMA_BIT_MASK(32);
 
 	return 0;
 }

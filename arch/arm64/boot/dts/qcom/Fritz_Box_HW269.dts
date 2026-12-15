@@ -1,25 +1,12 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
 /dts-v1/;
-/*
- * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- */
-#include "qcom-ipq5018.dtsi"
-#include "qcom-ipq5018-avm-common.dtsi"
-#include "../../../../include/linux/avm_hw_config_def.h"
+
+#include "ipq5018.dtsi"
+#include "ipq5018-avm-common.dtsi"
 
 / {
-	model = "AVM FRITZ!Repeater 600 AX";
+	model = "AVM FRITZ!Repeater 700";
 
 	#address-cells = <0x2>;
 	#size-cells = <0x2>;
@@ -29,11 +16,12 @@
 	MP_256;
 	/delete-property/ MP_512;
 
-	avm_netdev_map {
-		compatible = "avm,port_netdev";
-
-		lan1 {
-			netdev = "eth0";
+	avm-portinfo {
+		p1 {
+			ifname = "eth0";
+			case_label = "LAN1";
+			description = "scomphy_1G_m7";
+			hiddenport;
 		};
 	};
 
@@ -44,15 +32,13 @@
 	};
 
 	aliases {
-		sdhc1 = &sdhc_1; /* SDC1 eMMC slot */
 		serial0 = &blsp1_uart1;
-		serial1 = &blsp1_uart2;
 		ethernet0 = "/soc/dp1";
 		ethernet1 = "/soc/dp2";
 	};
 
 	chosen {
-		bootargs-append = " swiotlb=1";
+		bootargs-prepend = " swiotlb=1 slub_debug=- ";
 		stdout-path = "serial0";
 	};
 
@@ -71,7 +57,7 @@
 
 		m3_dump@4c700000 {
 			no-map;
-			reg = <0x0 0x4C700000 0x0 0x100000>;
+			reg = <0x0 0x4c700000 0x0 0x100000>;
 		};
 
 		q6_etr_region:q6_etr_dump@4c800000 {
@@ -82,24 +68,12 @@
 
 	soc {
 		serial@78af000 {
-			status = "ok";
 			pinctrl-0 = <&blsp0_uart_pins>;
 			pinctrl-names = "default";
-		};
-
-		serial@78b0000 {
 			status = "ok";
-			pinctrl-0 = <&blsp1_uart_pins>;
-			pinctrl-names = "default";
 		};
 
 		qpic_bam: dma@7984000{
-			status = "ok";
-		};
-
-		nand: qpic-nand@79b0000 {
-			pinctrl-0 = <&qspi_nand_pins>;
-			pinctrl-names = "default";
 			status = "ok";
 		};
 
@@ -118,7 +92,7 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 			ess-switch@0x39c00000 {
-				switch_mac_mode = <0xf>; /* mac mode for uniphy instance*/
+				switch_mac_mode = <0xff>; /* PORT_WRAPPER_MAX (nothing connected) */
 				cmnblk_clk = "internal_96MHz"; /* cmnblk clk*/
 				qcom,port_phyinfo {
 					port@0 {
@@ -133,10 +107,9 @@
 			};
 		};
 
-		qcom_q6v5_wcss@CD00000 {
-			memory-region = <&q6_region>, <&q6_etr_region>;
+		nss-common {
+			avm,mem-profile-low;
 		};
-
 
 		dp1 {
 			device_type = "network";
@@ -178,10 +151,6 @@
 	};
 };
 
-&sdhc_1 {
-	status = "disabled";
-};
-
 &tlmm {
 	blsp0_uart_pins: blsp0_uart_pins {
 		blsp0_uart_rx {
@@ -196,81 +165,40 @@
 		};
 	};
 
-	blsp1_uart_pins: blsp1_uart_pins {
-		blsp1_uart_rx {
-			pins = "gpio12";
-			function = "blsp1_uart0";
-			drive-strength = <8>;
-		};
-		blsp1_uart_tx {
-			pins = "gpio11";
-			function = "blsp1_uart0";
-			drive-strength = <8>;
-		};
-	};
-
-	qspi_nand_pins: qspi_nand_pins {
-		qspi_clock {
-				pins = "gpio9";
-				function = "qspi_clk";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_cs {
-				pins = "gpio8";
-				function = "qspi_cs";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_0 {
-				pins = "gpio7";
-				function = "qspi0";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_1 {
-				pins = "gpio6";
-				function = "qspi1";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_2 {
-				pins = "gpio5";
-				function = "qspi2";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_3 {
-				pins = "gpio4";
-				function = "qspi3";
-				drive-strength = <8>;
-				bias-disable;
-			};
-	};
-
 	avm_led_pins: avm_led_pins {
 		mux {
-			pins = "gpio36", "gpio37", "gpio45";
+			pins = "gpio13", "gpio36", "gpio37", "gpio27";
 			function = "gpio";
-			drive-strength = <2>;
-			bias-pull-up;
+			drive-strength = <8>;
+			bias-disable;
 		};
 	};
+};
 
+/* PCI */
+&pcie_x1phy {
+	status = "disabled";
 };
 
 &pcie_x1 {
 	status = "disabled";
-	perst-gpio = <&tlmm 18 1>;
+};
+
+&pcie_x1_rp {
+	status = "disabled";
+};
+
+&pcie_x2phy {
+	status = "disabled";
 };
 
 &pcie_x2 {
 	status = "disabled";
-	perst-gpio = <&tlmm 15 1>;
 };
 
+/* USB */
 &eud {
-	status = "ok";
+	status = "disabled";
 };
 
 &dwc_0 {
@@ -280,19 +208,11 @@
 };
 
 &hs_m31phy_0 {
-	status = "ok";
-};
-
-&pcie_x2phy {
 	status = "disabled";
 };
 
-&pcie_x1_rp {
-    #address-cells = <5>;
-    #size-cells = <0>;
-	mhi_0: qcom,mhi@0 {
-		reg = <0 0 0 0 0 >;
-	};
+&usb3 {
+	status = "disabled";
 };
 
 &qfprom {
@@ -303,16 +223,8 @@
 	status = "ok";
 };
 
-&qgic_msi_0 {
-	status = "ok";
-};
-
-&qgic_msi_1 {
-	status = "ok";
-};
-
-&qcom_q6v5_wcss {
-	qcom,nosecure;
+&q6v5_wcss {
+	memory-region = <&q6_region>, <&q6_etr_region>;
 	/* IPQ5018 */
 	q6v5_wcss_userpd1 {
 		m3_firmware = "IPQ5018/m3_fw.mdt";
@@ -334,13 +246,13 @@
 		qca,auto-restart;
 		qca,int_radio;
 	};
-
 };
 
 &wifi0 {
 	/* IPQ5018 */
+	mem-region = <&q6_region>;
 	qcom,tgt-mem-mode = <2>;
-	qcom,board_id = <0x10>;
+	qcom,board_id = <0x24>;
 	qcom,bdf-addr = <0x4ba00000 0x4ba00000 0x4ba00000 0x0 0x0>;
 	qcom,caldb-addr = <0x0 0x0 0 0 0>;
 	qcom,caldb-size = <0x0>;

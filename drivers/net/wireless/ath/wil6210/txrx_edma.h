@@ -1,6 +1,17 @@
-/* SPDX-License-Identifier: ISC */
 /*
- * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2016,2018-2021, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
 #ifndef WIL6210_TXRX_EDMA_H
@@ -16,6 +27,7 @@
 #define WIL_TX_SRING_SIZE_ORDER_DEFAULT	(14)
 #define WIL_RX_BUFF_ARR_SIZE_DEFAULT (2600)
 
+#define WIL_DEFAULT_RX_STATUS_RING_ID 0
 #define WIL_RX_DESC_RING_ID 0
 #define WIL_RX_STATUS_IRQ_IDX 0
 #define WIL_TX_STATUS_IRQ_IDX 1
@@ -37,10 +49,10 @@
 #define WIL_RX_EDMA_ERROR_L4_ERR	(BIT(0) | BIT(1))
 
 #define WIL_RX_EDMA_DLPF_LU_MISS_BIT		BIT(11)
-#define WIL_RX_EDMA_DLPF_LU_MISS_CID_TID_MASK	0xf
+#define WIL_RX_EDMA_DLPF_LU_MISS_CID_TID_MASK	0x7
 #define WIL_RX_EDMA_DLPF_LU_HIT_CID_TID_MASK	0xf
 
-#define WIL_RX_EDMA_DLPF_LU_MISS_CID_POS	3
+#define WIL_RX_EDMA_DLPF_LU_MISS_CID_POS	2
 #define WIL_RX_EDMA_DLPF_LU_HIT_CID_POS		4
 
 #define WIL_RX_EDMA_DLPF_LU_MISS_TID_POS	5
@@ -377,12 +389,12 @@ static inline u8 wil_rx_status_get_mcast(void *msg)
 
 /**
  * In case of DLPF miss the parsing of flow Id should be as follows:
- * dest_id:3
- * src_id :4 - cid
- * tid:4
+ * dest_id:2
+ * src_id :3 - cid
+ * tid:3
  * Otherwise:
- * cid:4
  * tid:4
+ * cid:4
  */
 
 static inline u8 wil_rx_status_get_cid(void *msg)
@@ -390,12 +402,13 @@ static inline u8 wil_rx_status_get_cid(void *msg)
 	u16 val = wil_rx_status_get_flow_id(msg);
 
 	if (val & WIL_RX_EDMA_DLPF_LU_MISS_BIT)
-		/* CID is in bits 3..6 */
+		/* CID is in bits 2..4 */
 		return (val >> WIL_RX_EDMA_DLPF_LU_MISS_CID_POS) &
 			WIL_RX_EDMA_DLPF_LU_MISS_CID_TID_MASK;
 	else
-		/* CID is in bits 0..3 */
-		return (val & WIL_RX_EDMA_DLPF_LU_HIT_CID_TID_MASK);
+		/* CID is in bits 4..7 */
+		return (val >> WIL_RX_EDMA_DLPF_LU_HIT_CID_POS) &
+			WIL_RX_EDMA_DLPF_LU_HIT_CID_TID_MASK;
 }
 
 static inline u8 wil_rx_status_get_tid(void *msg)

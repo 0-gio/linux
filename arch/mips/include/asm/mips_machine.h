@@ -1,10 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  *  Copyright (C) 2008-2010 Gabor Juhos <juhosg@openwrt.org>
- *
- *  This program is free software; you can redistribute it and/or modify it
- *  under the terms of the GNU General Public License version 2 as published
- *  by the Free Software Foundation.
- *
  */
 
 #ifndef __ASM_MIPS_MACHINE_H
@@ -33,18 +29,6 @@ static struct mips_machine machine_##_type			\
 	.mach_type	= _type,				\
 	.mach_id	= machine_id_##_type,			\
 	.mach_name	= machine_name_##_type,			\
-	.mach_setup	= _setup,				\
-};
-
-#define MIPS_MACHINE_NONAME(_type, _id, _setup)		\
-static const char machine_id_##_type[] __initconst		\
-			__aligned(1) = _id;			\
-static struct mips_machine machine_##_type			\
-		__used __section(.mips.machines.init) =		\
-{								\
-	.mach_type	= _type,				\
-	.mach_id	= machine_id_##_type,			\
-	.mach_name	= NULL,					\
 	.mach_setup	= _setup,				\
 };
 

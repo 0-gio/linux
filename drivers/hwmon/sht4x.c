@@ -15,13 +15,6 @@
 #include <linux/jiffies.h>
 #include <linux/module.h>
 
-/* AVM/PME Linux compatibility layer */
-#include <linux/version.h>
-#if KERNEL_VERSION(4, 9, 0) >= LINUX_VERSION_CODE
-#include <linux/hwmon-sysfs.h>
-#include "sht4x-avm-compatibility.h"
-#endif
-
 /*
  * Poll intervals (in milliseconds)
  */
@@ -239,64 +232,6 @@ static const struct hwmon_chip_info sht4x_chip_info = {
 	.info = sht4x_info,
 };
 
-/* Begin AVM/PME hwmon API compatibility wrapper to Linux 4.9.0 */
-#if KERNEL_VERSION(4, 9, 0) >= LINUX_VERSION_CODE
-static ssize_t __sh4tx_avm_read_temp(struct device *dev,
-	struct device_attribute *attr,
-	char *buf)
-{
-	int res;
-	long val;
-
-	res = sht4x_hwmon_read(dev, hwmon_temp, 0, 0, &val);
-	if (res)
-		return res;
-	return sprintf(buf, "%ld\n", val);
-}
-static ssize_t __sht4x_avm_read_humidity(struct device *dev,
-	struct device_attribute *attr,
-	char *buf)
-{
-	int res;
-	long val;
-
-	res = sht4x_hwmon_read(dev, hwmon_humidity, 0, 0, &val);
-	if (res)
-		return res;
-	return sprintf(buf, "%ld\n", val);
-}
-
-static ssize_t __sht4x_avm_write_interval(struct device *dev,
-				  struct device_attribute *attr,
-				  const char *buf, size_t count)
-{
-	int res;
-	long val;
-
-	if (kstrtol(buf, 10, &val))
-		return -EINVAL;
-	res = sht4x_hwmon_write(dev, hwmon_chip, 0, 0, val);
-	return res;
-}
-
-static SENSOR_DEVICE_ATTR(temp1_input, 0444, __sh4tx_avm_read_temp,
-	NULL, 0);
-static SENSOR_DEVICE_ATTR(humidity1_input, 0444, __sht4x_avm_read_humidity,
-	NULL, 0);
-static SENSOR_DEVICE_ATTR(update_interval, 0644, NULL,
-	__sht4x_avm_write_interval, 0);
-
-static struct attribute *sht4x_attrs[] = {
-	&sensor_dev_attr_temp1_input.dev_attr.attr,
-	&sensor_dev_attr_humidity1_input.dev_attr.attr,
-	&sensor_dev_attr_update_interval.dev_attr.attr,
-	NULL
-};
-
-ATTRIBUTE_GROUPS(sht4x);
-#endif
-/* End AVM/PME hwmon API compatibility wrapper to Linux 4.9.0 */
-
 static int sht4x_probe(struct i2c_client *client,
 		       const struct i2c_device_id *sht4x_id)
 {
@@ -330,18 +265,12 @@ static int sht4x_probe(struct i2c_client *client,
 		return ret;
 	if (ret != SHT4X_CMD_LEN)
 		return -EIO;
-#if KERNEL_VERSION(4, 9, 0) >= LINUX_VERSION_CODE
-	hwmon_dev = devm_hwmon_device_register_with_groups(device,
-		client->name,
-		data,
-		sht4x_groups);
-#else
+
 	hwmon_dev = devm_hwmon_device_register_with_info(device,
 							 client->name,
 							 data,
 							 &sht4x_chip_info,
 							 NULL);
-#endif
 
 	return PTR_ERR_OR_ZERO(hwmon_dev);
 }
