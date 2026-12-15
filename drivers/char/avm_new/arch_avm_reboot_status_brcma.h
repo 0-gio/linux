@@ -8,10 +8,6 @@
 #include <asm/mach_avm.h>
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/cacheflush.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/task_stack.h>
-#endif
 
 #define UPDATE_REBOOT_STATUS_TEXT                                              \
 	"(c) AVM 2015, Reboot Status is: Firmware-Update"                      \
@@ -64,50 +60,13 @@
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"
 
-#if defined(CONFIG_OF_AVM_DT)
-#include <linux/of.h>
-#endif /* defined(CONFIG_OF_AVM_DT) */
-
 extern void *avm_boot_string_virt_addr;
 
 /**
  */
 static char *arch_get_mailbox(void)
 {
-	static char *mailbox;
-
-	if (mailbox)
-		return mailbox;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
-	{
-	u32 addr = 0;
-	struct device_node *rsvdmem_node, *rebootstr_node;
-
-	rsvdmem_node = of_find_node_by_path("/reserved-memory");
-	if (rsvdmem_node) {
-		rebootstr_node = of_get_compatible_child(rsvdmem_node, "avm,reboot_string");
-		if (rebootstr_node) {
-			of_property_read_u32(rebootstr_node, "reg", &addr);
-			of_node_put(rebootstr_node);
-		} else {
-			of_property_read_u32(rsvdmem_node, "avm_reboot_string", &addr);
-		}
-		of_node_put(rsvdmem_node);
-	}
-	if (addr)
-		mailbox = (char *)phys_to_virt(addr);
-	}
-#else
-
-	if (!mailbox) {
-		mailbox = (char *)avm_boot_string_virt_addr;
-		pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x\n",
-		       (uint32_t)mailbox);
-	}
-#endif
-
-	return mailbox;
+	return (char *)avm_boot_string_virt_addr;
 }
 
 #if defined(CONFIG_AVM_FASTIRQ)

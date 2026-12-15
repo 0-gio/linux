@@ -27,7 +27,7 @@
 #if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_MACH_PUMA7)
 #  define TFFS_ARM_PUMA7
 #endif
-#if defined(CONFIG_X86) && defined(CONFIG_ARCH_GEN3)
+#if defined(CONFIG_X86) && defined(CONFIG_MACH_PUMA6)
 #  define TFFS_X86_PUMA6
 #endif
 #if defined(CONFIG_ARM) && defined(CONFIG_MACH_PUMA6)
@@ -93,6 +93,7 @@ extern unsigned int TFFS_Info(void *, unsigned int *);
 extern unsigned char *TFFS_Read_Buffer(void *, unsigned int **);
 extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 extern unsigned int tffs_panic_log_suppress;
+void tffs_panic_log_register_spi(void);
 extern void tffs_send_event(unsigned int event);
 
 
@@ -133,10 +134,13 @@ extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode
 extern int TFFS3_Close(struct tffs_core_handle *);
 extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
 extern int TFFS3_Write(struct tffs_core_handle *, unsigned char *, unsigned int, unsigned int);
-#if defined(CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET)
-void TFFS3_panic_dummy_log(const char *txt);
-#endif
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
+
+#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG)
+void TFFS3_panic_dummy_log(const char *txt);
+#else
+static inline void TFFS3_panic_dummy_log(const char *txt __maybe_unused) {}
+#endif
 
 #define TFFS_EVENT_BIT_TRIGGER  (BITS_PER_LONG - 1)
 #define TFFS_EVENT_BIT_CLEANUP  0

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2015-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -30,7 +27,6 @@
 #include <linux/nmi.h>
 #include <asm/irq_regs.h>
 #include <linux/kmsg_dump.h>
-#pragma GCC pop_options
 
 #include <asm/mach_avm.h>
 
@@ -56,14 +52,17 @@
 #include "avm_sammel.h"
 
 #include <bcm_map_part.h>
+#include <board.h>
 
 #if defined(CONFIG_BCM_EXT_TIMER)
 #include "bcm_ext_timer.h"
 #endif
 
-#define WDT_HZ				50000000 /* Fclk */
-#define SECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * WDT_HZ))
-#define WDOG_TICKS_TO_SECS(x) ((uint32_t)((x) / WDT_HZ))
+void bcm_init_watchdog(void);
+void bcm_configure_watchdog(unsigned int enabled, unsigned int timer,
+			    unsigned int userMode, unsigned int userThreshold);
+void bcm_acknowledge_watchdog(void);
+int bcm_suspend_watchdog(void);
 
 static struct timer_list WDTimers[NR_CPUS];
 
@@ -88,54 +87,9 @@ int register_nmi_notifier(struct notifier_block *nb)
 	return raw_notifier_chain_register(&nmi_chain, nb);
 }
 
-static void _bcm_start_watchdog(unsigned int timeout)
-{
-	WDTIMER0->WatchDogDefCount = SECS_TO_WDOG_TICKS(timeout);
-	WDTIMER0->WatchDogCtl = 0xFF00;
-	WDTIMER0->WatchDogCtl = 0x00FF;
-	dmb();
-}
-
-static void _bcm_stop_watchdog(void)
-{
-        WDTIMER0->WatchDogCtl = 0xEE00;
-        WDTIMER0->WatchDogCtl = 0x00EE;
-	dmb();
-}
-
-static void bcm_start_watchdog(unsigned int timeout)
-{
-	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
-	_bcm_start_watchdog(timeout);
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
-}
-
-static void bcm_stop_watchdog(void)
-{
-	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
-	_bcm_stop_watchdog();
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
-}
-
-static void bcm_acknowledge_watchdog(void)
-{
-	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
-	WDTIMER0->WatchDogCtl = 0xFF00;
-	WDTIMER0->WatchDogCtl = 0x00FF;
-	dmb();
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
-}
-
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 static void wd_timer_function(unsigned long context)
-#else
-static void wd_timer_function(struct timer_list *t)
-#endif
 {
 	bcm_acknowledge_watchdog();
 	atomic_set(&wdt_busy, 0);
@@ -199,7 +153,6 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 	unsigned int cpu = raw_smp_processor_id();
 
-	pr_err("[%s]\n", __func__);
 	if (!_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&wd_lock))) {
 		int wd_counter = 0;
 
@@ -256,8 +209,31 @@ irqreturn_t wdt_isr(int irq, void *arg)
 		(void)get_ICCIAR(IS_ATOMIC);
 #endif
 
-		_bcm_stop_watchdog();
-		_bcm_start_watchdog(64);
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178)
+		/* Watchdog anhalten */
+		WDTIMER0->WatchDogCtl = 0xEE00;
+		WDTIMER0->WatchDogCtl = 0x00EE;
+		dmb();
+
+		/* Watchdog wieder starten */
+		WDTIMER0->WatchDogCtl = 0xFF00;
+		WDTIMER0->WatchDogCtl = 0x00FF;
+		dmb();
+#else
+		/* Watchdog anhalten */
+		TIMER->WatchDogCtl = 0xEE00;
+		TIMER->WatchDogCtl = 0x00EE;
+		dmb();
+
+		/* Watchdog wieder starten */
+		TIMER->WatchDogCtl = 0xFF00;
+		TIMER->WatchDogCtl = 0x00FF;
+		dmb();
+
+		/* Watchdog-Interrupt zurücksetzen */
+		TIMER->TimerInts |= WATCHDOG;
+		dmb();
+#endif
 
 #ifdef CONFIG_AVM_FASTIRQ
 		/* Interrupt Pending löschen */
@@ -332,14 +308,11 @@ void ar7wdt_hw_init(void)
 	       __func__);
 
 	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 		init_timer(&WDTimers[cpu]);
 		WDTimers[cpu].data = (unsigned long)&WDTimers[cpu];
 		WDTimers[cpu].function = wd_timer_function;
-#else
-		timer_setup(&WDTimers[cpu], wd_timer_function, 0);
-#endif
 	}
+	bcm_init_watchdog();
 	_BUILD_AVM_CONTEXT_FUNC(spin_lock_init(&wd_lock));
 	atomic_set(&wd_sync, 0);
 
@@ -351,9 +324,9 @@ void ar7wdt_hw_init(void)
 #endif
 #endif
 
-	bcm_stop_watchdog();
+	bcm_configure_watchdog(0, 64000000, 0, 0);
 	mdelay(100);
-	bcm_start_watchdog(64);
+	bcm_configure_watchdog(1, 64000000, 0, 0);
 	atomic_set(&wd_count, wd_retry_count);
 	mdelay(100);
 	atomic_set(&wdt_active, 1);
@@ -380,7 +353,10 @@ void ar7wdt_hw_deinit(void)
 	pr_err("[%s]: Switching off watchdog ...\n", __func__);
 	bcm_acknowledge_watchdog();
 	mdelay(100);
-	bcm_stop_watchdog();
+	bcm_configure_watchdog(0, 64000000, 0, 0);
+	mdelay(100);
+	bcm_configure_watchdog(1, 64000000, 0, 0);
+	atomic_set(&wd_count, 10);
 	mdelay(100);
 	atomic_set(&wdt_active, 0);
 }
@@ -392,6 +368,6 @@ void ar7wdt_hw_reboot(void)
 	pr_err("[%s]: triggered ...\n", __func__);
 	bcm_acknowledge_watchdog();
 	mdelay(100);
-	bcm_start_watchdog(10);
+	bcm_configure_watchdog(1, 1000000, 0, 0);
 	//panic("%s: Watchdog expired\n", __func__);
 }

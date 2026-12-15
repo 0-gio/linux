@@ -3,16 +3,13 @@
 #ifndef _linux_ar7wdt_h_
 #define _linux_ar7wdt_h_
 
-#include <linux/wait.h>
-
 #define MAX_WDT_NAME_LEN 64
 #define MAX_WDT_APPLS    63 /*--- letzte Position ist fuer init-Ueberwachung reserviert ---*/
 
 #if defined(CONFIG_GRX5) || defined(CONFIG_MACH_PUMA7)
 #define WDT_DEFAULT_TIME 2
 #elif defined(CONFIG_LANTIQ) ||                                                \
-	defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX) ||               \
-	defined(CONFIG_ARCH_IPQ5018)
+	defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
 #define WDT_DEFAULT_TIME 5
 #elif defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7) ||              \
 	defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) ||               \
@@ -27,22 +24,16 @@ struct _ar7wdt_command_queue {
 	unsigned char cmd[8];
 };
 
-struct ar7wdt_timer {
-	struct timer_list timer;
-	unsigned int handle;
-};
-
 struct _ar7wdt_appl_data {
 	char Name[MAX_WDT_NAME_LEN + 1];
 	unsigned int default_time;
-	struct ar7wdt_timer Timer;
+	struct timer_list Timer;
 	unsigned int *pf_owner;
 	struct fasync_struct *fasync;
 	wait_queue_head_t wait_queue;
 	unsigned int  wait_condition;
 	unsigned long req_jiffies;
 	unsigned long avg_trigger;
-	unsigned long worst_trigger;
 	unsigned long pagefaults;
 	unsigned int crashflag;
 	unsigned int crashlog_read_forbidden; /*--- falls dieses flag gesetzt, so darf der crash-log nicht lesbar sein ---*/
@@ -73,11 +64,6 @@ extern int AVM_WATCHDOG_reboot(int handle);
 extern int AVM_WATCHDOG_poll(int handle);
 extern void AVM_WATCHDOG_ungraceful_release(int handle);
 extern void AVM_WATCHDOG_emergency_retrigger(void);
-
-/* An atomic notifier chain, called when the watchdog is about
- * to trigger a reboot */
-extern int AVM_WATCHDOG_register_reboot_notifier(struct notifier_block *nb);
-extern int AVM_WATCHDOG_unregister_reboot_notifier(struct notifier_block *nb);
 
 /**
  * \brief
@@ -152,8 +138,6 @@ static inline int AVM_WATCHDOG_Crashlog_notify(void) { return -ENODEV; }
 
 static inline int AVM_WATCHDOG_Crashlog_read_forbidden(void) { return 0; }
 
-static inline int AVM_WATCHDOG_register_reboot_notifier(struct notifier_block *nb) { return 0; }
-static inline int AVM_WATCHDOG_unregister_reboot_notifier(struct notifier_block *nb) { return 0; }
 static inline void AVM_WATCHDOG_init(void) {}
 static inline void AVM_WATCHDOG_deinit(void) {}
 static inline void AVM_WATCHDOG_OOM_init(void) {}

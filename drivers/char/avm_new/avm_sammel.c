@@ -110,7 +110,7 @@ int __init avm_sammel_init(void)
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
 
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
+#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX)
 // Dakota: Funktioniert nicht - cycle counter werden irgendwo wieder ausgeschaltet?
 /*--------------------------------------------------------------------------------*\
  * actually used for get_cycles()

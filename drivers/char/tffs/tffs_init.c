@@ -22,7 +22,7 @@
 #include <linux/proc_fs.h>
 #include <linux/kthread.h>
 #include <linux/module.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>

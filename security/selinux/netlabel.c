@@ -4,7 +4,7 @@
  * This file provides the necessary glue to tie NetLabel into the SELinux
  * subsystem.
  *
- * Author: Paul Moore <paul@paul-moore.com>
+ * Author: Paul Moore <paul.moore@hp.com>
  *
  */
 
@@ -98,32 +98,6 @@ static struct netlbl_lsm_secattr *selinux_netlbl_sock_genattr(struct sock *sk)
 	sksec->nlbl_secattr = secattr;
 
 	return secattr;
-}
-
-/**
- * selinux_netlbl_sock_getattr - Get the cached NetLabel secattr
- * @sk: the socket
- * @sid: the SID
- *
- * Query the socket's cached secattr and if the SID matches the cached value
- * return the cache, otherwise return NULL.
- *
- */
-static struct netlbl_lsm_secattr *selinux_netlbl_sock_getattr(
-							const struct sock *sk,
-							u32 sid)
-{
-	struct sk_security_struct *sksec = sk->sk_security;
-	struct netlbl_lsm_secattr *secattr = sksec->nlbl_secattr;
-
-	if (secattr == NULL)
-		return NULL;
-
-	if ((secattr->flags & NETLBL_SECATTR_SECID) &&
-	    (secattr->attr.secid == sid))
-		return secattr;
-
-	return NULL;
 }
 
 /**
@@ -245,12 +219,12 @@ int selinux_netlbl_skbuff_setsid(struct sk_buff *skb,
 
 	/* if this is a locally generated packet check to see if it is already
 	 * being labeled by it's parent socket, if it is just exit */
-	sk = skb_to_full_sk(skb);
+	sk = skb->sk;
 	if (sk != NULL) {
 		struct sk_security_struct *sksec = sk->sk_security;
 		if (sksec->nlbl_state != NLBL_REQSKB)
 			return 0;
-		secattr = selinux_netlbl_sock_getattr(sk, sid);
+		secattr = sksec->nlbl_secattr;
 	}
 	if (secattr == NULL) {
 		secattr = &secattr_storage;
@@ -436,9 +410,6 @@ int selinux_netlbl_socket_setsockopt(struct socket *sock,
 	     sksec->nlbl_state == NLBL_CONNLABELED)) {
 		netlbl_secattr_init(&secattr);
 		lock_sock(sk);
-		/* call the netlabel function directly as we want to see the
-		 * on-the-wire label that is assigned via the socket's options
-		 * and not the cached netlabel/lsm attributes */
 		rc = netlbl_sock_getattr(sk, &secattr);
 		release_sock(sk);
 		if (rc == 0)
@@ -471,7 +442,8 @@ int selinux_netlbl_socket_connect(struct sock *sk, struct sockaddr *addr)
 	    sksec->nlbl_state != NLBL_CONNLABELED)
 		return 0;
 
-	lock_sock(sk);
+	local_bh_disable();
+	bh_lock_sock_nested(sk);
 
 	/* connected sockets are allowed to disconnect when the address family
 	 * is set to AF_UNSPEC, if that is what is happening we want to reset
@@ -492,6 +464,7 @@ int selinux_netlbl_socket_connect(struct sock *sk, struct sockaddr *addr)
 		sksec->nlbl_state = NLBL_CONNLABELED;
 
 socket_connect_return:
-	release_sock(sk);
+	bh_unlock_sock(sk);
+	local_bh_enable();
 	return rc;
 }

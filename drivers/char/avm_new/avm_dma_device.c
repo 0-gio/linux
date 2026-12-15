@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2016-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/err.h>
 #include <linux/timer.h>
@@ -13,7 +10,6 @@
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
 #include <linux/dma-mapping.h>
-#pragma GCC pop_options
 
 /**
  */

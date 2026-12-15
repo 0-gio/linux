@@ -10,10 +10,6 @@
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/task_stack.h>
-#endif
 #include <linux/interrupt.h>
 #include <linux/skbuff.h>
 #ifdef CONFIG_MIPS
@@ -602,11 +598,7 @@ unsigned long timediff_msec(unsigned int count)
 
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 static void profilestatus_timerfunction(unsigned long context)
-#else
-static void profilestatus_timerfunction(struct timer_list *timer)
-#endif
 {
 	if (profilestatus_ena) {
 		if (simple_profiling.enabled == 0) {
@@ -691,11 +683,9 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		pr_info("[simple-profiling]profiler on %u free entries %s\n",
 			simple_profiling.len,
 			simple_profiling.enabled == 2 ? "(wrap-mode)" : "");
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 		profilestatus_timer.data = 0;
 
 		profilestatus_timer.function = profilestatus_timerfunction;
-#endif
 		profilestatus_timer.expires = jiffies + HZ;
 		profilestatus_ena = 1;
 		add_timer(&profilestatus_timer);
@@ -789,11 +779,7 @@ int avm_simple_profiling_init(void)
 	atomic_set(&simple_profiling.busy, 0);
 	gCycle_per_usec = avm_get_cyclefreq() / (1000 * 1000);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 	init_timer(&profilestatus_timer);
-#else
-	timer_setup(&profilestatus_timer, profilestatus_timerfunction, 0);
-#endif
 	/*--- pr_info("[simple-profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE); ---*/
 	return 0;
 }

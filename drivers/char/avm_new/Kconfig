@@ -235,15 +235,4 @@ config AVM_PROMCONFIG_FORCE_WORDALIGNED_ACCESS
 	    Force word-alignment for all reads of the prom-config flash area.
 	    You should not need this on new F!Boxen.
 
-config AVM_COMPANION_PANIC
-	tristate "AVM helper for synchronized panics via GPIOs"
-	depends on GPIOLIB
-	help
-	    Say Y to enable support for the avm,companion-panic platform
-	    device.
-
-	    This driver will notify the companion CPU of a panic via GPIO and
-	    react to panics of the companion CPUs as notified by them by
-	    panicking.
-
 endmenu

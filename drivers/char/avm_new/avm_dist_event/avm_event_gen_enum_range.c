@@ -135,8 +135,6 @@ uint32_t avm_event_check_enum_range__avm_event_push_button_key(enum _avm_event_p
 		case avm_event_push_button_connect_started:
 		case avm_event_push_button_lan_pairing:
 		case avm_event_push_button_lan_pairing_off:
-		case avm_event_push_button_lrwpan_pairing:
-		case avm_event_push_button_lrwpan_pairing_off:
 			return 0;
 		default:
 			return 1;

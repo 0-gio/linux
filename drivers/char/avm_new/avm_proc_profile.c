@@ -9,10 +9,6 @@
 #include <linux/timer.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/mm.h>
-#include <linux/sched/task.h>
-#endif
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <avm/profile/profile.h>

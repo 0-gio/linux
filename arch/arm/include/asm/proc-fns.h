@@ -60,16 +60,12 @@ extern struct processor {
 	/*
 	 * Set the page table
 	 */
-	void (*switch_mm)(phys_addr_t pgd_phys, struct mm_struct *mm);
+	void (*switch_mm)(unsigned long pgd_phys, struct mm_struct *mm);
 	/*
 	 * Set a possibly extended PTE.  Non-extended PTEs should
 	 * ignore 'ext'.
 	 */
-#ifdef CONFIG_ARM_LPAE
-	void (*set_pte_ext)(pte_t *ptep, pte_t pte);
-#else
 	void (*set_pte_ext)(pte_t *ptep, pte_t pte, unsigned int ext);
-#endif
 
 	/* Suspend/resume */
 	unsigned int suspend_size;
@@ -82,29 +78,17 @@ extern void cpu_proc_init(void);
 extern void cpu_proc_fin(void);
 extern int cpu_do_idle(void);
 extern void cpu_dcache_clean_area(void *, int);
-extern void cpu_do_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm);
-#ifdef CONFIG_ARM_LPAE
-extern void cpu_set_pte_ext(pte_t *ptep, pte_t pte);
-#else
+extern void cpu_do_switch_mm(unsigned long pgd_phys, struct mm_struct *mm);
 extern void cpu_set_pte_ext(pte_t *ptep, pte_t pte, unsigned int ext);
-#endif
 extern void cpu_reset(unsigned long addr) __attribute__((noreturn));
-
-/* These three are private to arch/arm/kernel/suspend.c */
-extern void cpu_do_suspend(void *);
-extern void cpu_do_resume(void *);
 #else
-#define cpu_proc_init			processor._proc_init
-#define cpu_proc_fin			processor._proc_fin
-#define cpu_reset			processor.reset
-#define cpu_do_idle			processor._do_idle
-#define cpu_dcache_clean_area		processor.dcache_clean_area
-#define cpu_set_pte_ext			processor.set_pte_ext
-#define cpu_do_switch_mm		processor.switch_mm
-
-/* These three are private to arch/arm/kernel/suspend.c */
-#define cpu_do_suspend			processor.do_suspend
-#define cpu_do_resume			processor.do_resume
+#define cpu_proc_init()			processor._proc_init()
+#define cpu_proc_fin()			processor._proc_fin()
+#define cpu_reset(addr)			processor.reset(addr)
+#define cpu_do_idle()			processor._do_idle()
+#define cpu_dcache_clean_area(addr,sz)	processor.dcache_clean_area(addr,sz)
+#define cpu_set_pte_ext(ptep,pte,ext)	processor.set_pte_ext(ptep,pte,ext)
+#define cpu_do_switch_mm(pgd,mm)	processor.switch_mm(pgd,mm)
 #endif
 
 extern void cpu_resume(void);
@@ -115,45 +99,6 @@ extern void cpu_resume(void);
 
 #define cpu_switch_mm(pgd,mm) cpu_do_switch_mm(virt_to_phys(pgd),mm)
 
-#ifdef CONFIG_ARM_LPAE
-
-#define cpu_get_ttbr(nr)					\
-	({							\
-		u64 ttbr;					\
-		__asm__("mrrc	p15, " #nr ", %Q0, %R0, c2"	\
-			: "=r" (ttbr));				\
-		ttbr;						\
-	})
-
-#define cpu_get_pgd()	\
-	({						\
-		u64 pg = cpu_get_ttbr(0);		\
-		pg &= ~(PTRS_PER_PGD*sizeof(pgd_t)-1);	\
-		(pgd_t *)phys_to_virt(pg);		\
-	})
-#define cpu_set_ttbr0(val)					\
-	do {							\
-		u64 ttbr = val;					\
-		__asm__("mcrr	p15, 0, %0, %1, c2"		\
-			: : "r" (ttbr), "r" (ttbr >> 32));	\
-	} while (0)
-
-#else
-#define cpu_get_ttbr(nr)					\
-	({							\
-		unsigned long ttbr;				\
-		__asm__("mrc	p15, 0, %0, c2, c0, 0"		\
-			: "=r" (ttbr));				\
-		ttbr;						\
-	})
-
-#define cpu_set_ttbr0(val)					\
-	do {							\
-		u64 ttbr = val;					\
-		__asm__("mcr	p15, 0, %0, c2, c0, 0"		\
-			: : "r" (ttbr));			\
-	} while (0)
-
 #define cpu_get_pgd()	\
 	({						\
 		unsigned long pg;			\
@@ -162,11 +107,6 @@ extern void cpu_resume(void);
 		pg &= ~0x3fff;				\
 		(pgd_t *)phys_to_virt(pg);		\
 	})
-#endif
-
-#else	/*!CONFIG_MMU */
-
-#define cpu_switch_mm(pgd,mm)	{ }
 
 #endif
 

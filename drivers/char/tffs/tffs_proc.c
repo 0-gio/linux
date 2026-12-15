@@ -21,7 +21,7 @@
 #include <linux/sysctl.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <linux/ctype.h>
 #include <asm/mach_avm.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
@@ -367,11 +367,11 @@ static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
             case RS_NMIWATCHDOG:
                 reason = "watchdog";
                 break;
-            case RS_PANIC:
-            case RS_OOM:
-            case RS_OOPS:
             case RS_REBOOT:
                 reason = "reboot";
+                break;
+            case RS_NMI_WA:
+                reason = "nmi_workaround";
                 break;
             case RS_FIRMWAREUPDATE:
                 reason = "firmware_update";
@@ -523,7 +523,7 @@ unsigned int tffs_info_value;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos)
+static int tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos __attribute__((unused)))
 {
     char page[80];
     char *p;
@@ -633,7 +633,7 @@ err_out:
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int tffsproc_show(struct seq_file *seq, void *data)
+static int tffsproc_show(struct seq_file *seq, void *data __attribute__((unused)))
 {
     seq_printf(seq, "TFFS \n");
 
@@ -670,7 +670,7 @@ static int tffsproc_show(struct seq_file *seq, void *data)
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int tffsproc_open(struct inode *inode, struct file *file)
+static int tffsproc_open(struct inode *inode __attribute__((unused)), struct file *file)
 {
     int result;
 

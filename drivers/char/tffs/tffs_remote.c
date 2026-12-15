@@ -327,7 +327,7 @@ enum flush_type {
     flush_read_write,
 };
 
-static void flush_cache(void *addr, size_t len, enum flush_type type)
+static void flush_cache(void *addr, size_t len, enum flush_type type __attribute__((unused)))
 {
     mb();
 #if defined(CONFIG_X86)
@@ -1084,7 +1084,7 @@ static int TFFS3_REMOTE_Info(struct tffs_module *this, unsigned int *Fill)
     return 0;
 }
 
-static void event_established_cb(void *priv, unsigned int param1, unsigned int param2)
+static void event_established_cb(void *priv, unsigned int param1 __attribute__((unused)), unsigned int param2 __attribute__((unused)))
 {
     struct tffs_remote_ctx *ctx;
 

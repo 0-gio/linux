@@ -131,8 +131,6 @@ char *get_enum__avm_event_push_button_key_name (enum _avm_event_push_button_key 
 		case avm_event_push_button_connect_started: return("avm_event_push_button_connect_started");
 		case avm_event_push_button_lan_pairing: return("avm_event_push_button_lan_pairing");
 		case avm_event_push_button_lan_pairing_off: return("avm_event_push_button_lan_pairing_off");
-		case avm_event_push_button_lrwpan_pairing: return("avm_event_push_button_lrwpan_pairing");
-		case avm_event_push_button_lrwpan_pairing_off: return("avm_event_push_button_lrwpan_pairing_off");
 		case avm_event_push_button_last: return("avm_event_push_button_last");
 	}
 }

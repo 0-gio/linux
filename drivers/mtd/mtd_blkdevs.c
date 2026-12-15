@@ -30,7 +30,9 @@
 #include <linux/blkpg.h>
 #include <linux/spinlock.h>
 #include <linux/hdreg.h>
+#include <linux/init.h>
 #include <linux/mutex.h>
+#include <linux/kthread.h>
 #include <asm/uaccess.h>
 
 #include "mtdcore.h"
@@ -82,13 +84,11 @@ static int do_blktrans_request(struct mtd_blktrans_ops *tr,
 
 	block = blk_rq_pos(req) << 9 >> tr->blkshift;
 	nsect = blk_rq_cur_bytes(req) >> tr->blkshift;
-	buf = bio_data(req->bio);
+
+	buf = req->buffer;
 
 	if (req->cmd_type != REQ_TYPE_FS)
 		return -EIO;
-
-	if (req->cmd_flags & REQ_FLUSH)
-		return tr->flush(dev);
 
 	if (blk_rq_pos(req) + blk_rq_cur_sectors(req) >
 	    get_capacity(req->rq_disk))
@@ -97,13 +97,14 @@ static int do_blktrans_request(struct mtd_blktrans_ops *tr,
 	if (req->cmd_flags & REQ_DISCARD)
 		return tr->discard(dev, block, nsect);
 
-	if (rq_data_dir(req) == READ) {
+	switch(rq_data_dir(req)) {
+	case READ:
 		for (; nsect > 0; nsect--, block++, buf += tr->blksize)
 			if (tr->readsect(dev, block, buf))
 				return -EIO;
 		rq_flush_dcache_pages(req);
 		return 0;
-	} else {
+	case WRITE:
 		if (!tr->writesect)
 			return -EIO;
 
@@ -112,27 +113,35 @@ static int do_blktrans_request(struct mtd_blktrans_ops *tr,
 			if (tr->writesect(dev, block, buf))
 				return -EIO;
 		return 0;
+	default:
+		printk(KERN_NOTICE "Unknown request %u\n", rq_data_dir(req));
+		return -EIO;
 	}
 }
 
 int mtd_blktrans_cease_background(struct mtd_blktrans_dev *dev)
 {
+	if (kthread_should_stop())
+		return 1;
+
 	return dev->bg_stop;
 }
 EXPORT_SYMBOL_GPL(mtd_blktrans_cease_background);
 
-static void mtd_blktrans_work(struct work_struct *work)
+static int mtd_blktrans_thread(void *arg)
 {
-	struct mtd_blktrans_dev *dev =
-		container_of(work, struct mtd_blktrans_dev, work);
+	struct mtd_blktrans_dev *dev = arg;
 	struct mtd_blktrans_ops *tr = dev->tr;
 	struct request_queue *rq = dev->rq;
 	struct request *req = NULL;
 	int background_done = 0;
 
+#ifdef CONFIG_ARCH_GEN3	
+	down(&dev->thread_sem);
+#endif
 	spin_lock_irq(rq->queue_lock);
 
-	while (1) {
+	while (!kthread_should_stop()) {
 		int res;
 
 		dev->bg_stop = false;
@@ -150,7 +159,21 @@ static void mtd_blktrans_work(struct work_struct *work)
 				background_done = !dev->bg_stop;
 				continue;
 			}
-			break;
+			set_current_state(TASK_INTERRUPTIBLE);
+
+			if (kthread_should_stop())
+				set_current_state(TASK_RUNNING);
+
+			spin_unlock_irq(rq->queue_lock);
+#ifdef CONFIG_ARCH_GEN3	
+			up(&dev->thread_sem);
+#endif
+			schedule();
+#ifdef CONFIG_ARCH_GEN3	
+			down(&dev->thread_sem);
+#endif
+			spin_lock_irq(rq->queue_lock);
+			continue;
 		}
 
 		spin_unlock_irq(rq->queue_lock);
@@ -167,7 +190,15 @@ static void mtd_blktrans_work(struct work_struct *work)
 		background_done = 0;
 	}
 
+	if (req)
+		__blk_end_request_all(req, -EIO);
+
 	spin_unlock_irq(rq->queue_lock);
+#ifdef CONFIG_ARCH_GEN3	
+	up(&dev->thread_sem);
+#endif
+
+	return 0;
 }
 
 static void mtd_blktrans_request(struct request_queue *rq)
@@ -180,8 +211,10 @@ static void mtd_blktrans_request(struct request_queue *rq)
 	if (!dev)
 		while ((req = blk_fetch_request(rq)) != NULL)
 			__blk_end_request_all(req, -ENODEV);
-	else
-		queue_work(dev->wq, &dev->work);
+	else {
+		dev->bg_stop = true;
+		wake_up_process(dev->thread);
+	}
 }
 
 static int blktrans_open(struct block_device *bdev, fmode_t mode)
@@ -192,56 +225,33 @@ static int blktrans_open(struct block_device *bdev, fmode_t mode)
 	if (!dev)
 		return -ERESTARTSYS; /* FIXME: busy loop! -arnd*/
 
-	mutex_lock(&mtd_table_mutex);
 	mutex_lock(&dev->lock);
 
-	if (dev->open)
+	if (dev->open++)
 		goto unlock;
 
 	kref_get(&dev->ref);
 	__module_get(dev->tr->owner);
 
-	if (!dev->mtd)
-		goto unlock;
-
-	if (dev->tr->open) {
-		ret = dev->tr->open(dev);
-		if (ret)
-			goto error_put;
+	if (dev->mtd) {
+		ret = dev->tr->open ? dev->tr->open(dev) : 0;
+		__get_mtd_device(dev->mtd);
 	}
 
-	ret = __get_mtd_device(dev->mtd);
-	if (ret)
-		goto error_release;
-	dev->file_mode = mode;
-
 unlock:
-	dev->open++;
 	mutex_unlock(&dev->lock);
-	mutex_unlock(&mtd_table_mutex);
-	blktrans_dev_put(dev);
-	return ret;
-
-error_release:
-	if (dev->tr->release)
-		dev->tr->release(dev);
-error_put:
-	module_put(dev->tr->owner);
-	kref_put(&dev->ref, blktrans_dev_release);
-	mutex_unlock(&dev->lock);
-	mutex_unlock(&mtd_table_mutex);
 	blktrans_dev_put(dev);
 	return ret;
 }
 
-static void blktrans_release(struct gendisk *disk, fmode_t mode)
+static int blktrans_release(struct gendisk *disk, fmode_t mode)
 {
 	struct mtd_blktrans_dev *dev = blktrans_dev_get(disk);
+	int ret = 0;
 
 	if (!dev)
-		return;
+		return ret;
 
-	mutex_lock(&mtd_table_mutex);
 	mutex_lock(&dev->lock);
 
 	if (--dev->open)
@@ -251,14 +261,13 @@ static void blktrans_release(struct gendisk *disk, fmode_t mode)
 	module_put(dev->tr->owner);
 
 	if (dev->mtd) {
-		if (dev->tr->release)
-			dev->tr->release(dev);
+		ret = dev->tr->release ? dev->tr->release(dev) : 0;
 		__put_mtd_device(dev->mtd);
 	}
 unlock:
 	mutex_unlock(&dev->lock);
-	mutex_unlock(&mtd_table_mutex);
 	blktrans_dev_put(dev);
+	return ret;
 }
 
 static int blktrans_getgeo(struct block_device *bdev, struct hd_geometry *geo)
@@ -274,7 +283,7 @@ static int blktrans_getgeo(struct block_device *bdev, struct hd_geometry *geo)
 	if (!dev->mtd)
 		goto unlock;
 
-	ret = dev->tr->getgeo ? dev->tr->getgeo(dev, geo) : -ENOTTY;
+	ret = dev->tr->getgeo ? dev->tr->getgeo(dev, geo) : 0;
 unlock:
 	mutex_unlock(&dev->lock);
 	blktrans_dev_put(dev);
@@ -308,7 +317,7 @@ unlock:
 	return ret;
 }
 
-static const struct block_device_operations mtd_block_ops = {
+static const struct block_device_operations mtd_blktrans_ops = {
 	.owner		= THIS_MODULE,
 	.open		= blktrans_open,
 	.release	= blktrans_release,
@@ -384,7 +393,7 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	gd->private_data = new;
 	gd->major = tr->major;
 	gd->first_minor = (new->devnum) << tr->part_bits;
-	gd->fops = &mtd_block_ops;
+	gd->fops = &mtd_blktrans_ops;
 
 	if (tr->part_bits)
 		if (new->devnum < 26)
@@ -399,7 +408,7 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 		snprintf(gd->disk_name, sizeof(gd->disk_name),
 			 "%s%d", tr->name, new->devnum);
 
-	set_capacity(gd, ((u64)new->size * tr->blksize) >> 9);
+	set_capacity(gd, (new->size * tr->blksize) >> 9);
 
 	/* Create the request queue */
 	spin_lock_init(&new->queue_lock);
@@ -408,29 +417,27 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	if (!new->rq)
 		goto error3;
 
-	if (tr->flush)
-		blk_queue_flush(new->rq, REQ_FLUSH);
-
 	new->rq->queuedata = new;
 	blk_queue_logical_block_size(new->rq, tr->blksize);
 
-	queue_flag_set_unlocked(QUEUE_FLAG_NONROT, new->rq);
-	queue_flag_clear_unlocked(QUEUE_FLAG_ADD_RANDOM, new->rq);
-
 	if (tr->discard) {
 		queue_flag_set_unlocked(QUEUE_FLAG_DISCARD, new->rq);
-		blk_queue_max_discard_sectors(new->rq, UINT_MAX);
+		new->rq->limits.max_discard_sectors = UINT_MAX;
 	}
 
 	gd->queue = new->rq;
 
-	/* Create processing workqueue */
-	new->wq = alloc_workqueue("%s%d", 0, 0,
-				  tr->name, new->mtd->index);
-	if (!new->wq)
+	/* Create processing thread */
+	/* TODO: workqueue ? */
+#ifdef CONFIG_ARCH_GEN3	
+	sema_init(&new->thread_sem, 1);
+#endif
+	new->thread = kthread_run(mtd_blktrans_thread, new,
+			"%s%d", tr->name, new->mtd->index);
+	if (IS_ERR(new->thread)) {
+		ret = PTR_ERR(new->thread);
 		goto error4;
-	INIT_WORK(&new->work, mtd_blktrans_work);
-
+	}
 	gd->driverfs_dev = &new->mtd->dev;
 
 	if (new->readonly)
@@ -470,8 +477,9 @@ int del_mtd_blktrans_dev(struct mtd_blktrans_dev *old)
 	/* Stop new requests to arrive */
 	del_gendisk(old->disk);
 
-	/* Stop workqueue. This will perform any pending request. */
-	destroy_workqueue(old->wq);
+
+	/* Stop the thread */
+	kthread_stop(old->thread);
 
 	/* Kill current requests */
 	spin_lock_irqsave(&old->queue_lock, flags);

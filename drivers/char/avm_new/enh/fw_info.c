@@ -9,16 +9,12 @@
 #include <avm/enh/fw_info.h>
 
 /* copied from module.c */
+#ifdef CONFIG_DEBUG_SET_MODULE_RONX
 # define debug_align(X) ALIGN(X, PAGE_SIZE)
-
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
-#include <linux/bootmem.h>
-static void * early_init_dt_alloc_memory_arch(u64 size, u64 align)
-{
-	return memblock_virt_alloc(size, align);
-}
+#else
+# define debug_align(X) (X)
 #endif
+
 
 static const char *fw_version;
 static bool fw_is_internal;

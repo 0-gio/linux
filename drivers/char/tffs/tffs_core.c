@@ -394,8 +394,6 @@ void TFFS3_Wait_For_Backend(void)
     }
 }
 
-BLOCKING_NOTIFIER_HEAD(tffs_state_notifier);
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int TFFS3_Init(void)
@@ -506,9 +504,6 @@ int TFFS3_Init(void)
 
 err_out:
     up(&TFFS_device.inner_lock);
-
-    blocking_notifier_call_chain(&tffs_state_notifier, tffs3_module_running,
-            &TFFS_device);
 
     return result;
 }
