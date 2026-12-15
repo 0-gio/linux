@@ -21,7 +21,7 @@
 
 /* Free memory management - zoned buddy allocator.  */
 #ifndef CONFIG_FORCE_MAX_ZONEORDER
-#define MAX_ORDER 11
+#define MAX_ORDER 14
 #else
 #define MAX_ORDER CONFIG_FORCE_MAX_ZONEORDER
 #endif
@@ -789,7 +789,7 @@ extern unsigned long lruvec_lru_size(struct lruvec *lruvec, enum lru_list lru, i
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid __maybe_unused, unsigned long start __maybe_unused, unsigned long end __maybe_unused) {}
+static inline void memory_present(int nid, unsigned long start, unsigned long end) {}
 #endif
 
 #ifdef CONFIG_HAVE_MEMORYLESS_NODES
@@ -837,7 +837,7 @@ static inline int zone_movable_is_highmem(void)
 }
 #endif
 
-static inline int is_highmem_idx(enum zone_type idx __maybe_unused)
+static inline int is_highmem_idx(enum zone_type idx)
 {
 #ifdef CONFIG_HIGHMEM
 	return (idx == ZONE_HIGHMEM ||
@@ -853,7 +853,7 @@ static inline int is_highmem_idx(enum zone_type idx __maybe_unused)
  *              to ZONE_{DMA/NORMAL/HIGHMEM/etc} in general code to a minimum.
  * @zone - pointer to struct zone variable
  */
-static inline int is_highmem(struct zone *zone __maybe_unused)
+static inline int is_highmem(struct zone *zone)
 {
 #ifdef CONFIG_HIGHMEM
 	return is_highmem_idx(zone_idx(zone));
@@ -1038,7 +1038,7 @@ static inline struct zoneref *first_zones_zonelist(struct zonelist *zonelist,
 
 #if !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID) && \
 	!defined(CONFIG_HAVE_MEMBLOCK_NODE_MAP)
-static inline unsigned long early_pfn_to_nid(unsigned long pfn __maybe_unused)
+static inline unsigned long early_pfn_to_nid(unsigned long pfn)
 {
 	return 0;
 }

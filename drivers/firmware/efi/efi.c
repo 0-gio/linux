@@ -28,6 +28,7 @@
 #include <linux/acpi.h>
 #include <linux/ucs2_string.h>
 #include <linux/memblock.h>
+#include <linux/env.h> /* AVM prom env */
 
 #include <asm/early_ioremap.h>
 
@@ -336,6 +337,8 @@ static int __init efisubsys_init(void)
 		pr_err("efivars: Subsystem registration failed.\n");
 		goto err_remove_group;
 	}
+
+	avm_prom_env_init();
 
 	return 0;
 

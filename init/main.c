@@ -9,11 +9,6 @@
  *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
- * Changed/modified portions - Copyright (c) 2017 - 2019, Intel Corporation.
- */
-
 #define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>
@@ -93,7 +88,6 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
-#include <asm-arm/arch-avalanche/generic/boot_monitor.h>
 
 static int kernel_init(void *);
 
@@ -484,6 +478,12 @@ static void __init mm_init(void)
 	kaiser_init();
 }
 
+static void avm_reset_console(void)
+{
+	if (IS_ENABLED(CONFIG_AVM_KERNEL))
+		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
+}
+
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -498,6 +498,7 @@ asmlinkage __visible void __init start_kernel(void)
 	 */
 	boot_init_stack_canary();
 
+	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();
@@ -980,9 +981,6 @@ static int __ref kernel_init(void *unused)
 		panic("Requested init %s failed (error %d).",
 		      execute_command, ret);
 	}
-#ifdef CONFIG_INTEL_BOOT_MONITOR_TIME_CAPTURE
-    BM_setEventTime(BOOT_MONITOR_EVENT_RCS);
-#endif
 	if (!try_to_run_init_process("/sbin/init") ||
 	    !try_to_run_init_process("/etc/init") ||
 	    !try_to_run_init_process("/bin/init") ||

@@ -45,7 +45,7 @@ extern int pinctrl_init_done(struct device *dev);
 
 /* Stubs if we're not using pinctrl */
 
-static inline int pinctrl_bind_pins(struct device *dev __maybe_unused)
+static inline int pinctrl_bind_pins(struct device *dev)
 {
 	return 0;
 }

@@ -314,7 +314,7 @@ void tiny_panic(int a, ...)
 #else
 	pr_emerg("---[ end Kernel panic - not syncing\n");
 #endif
-	//local_irq_enable();
+	local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
 		if (i >= i_next) {

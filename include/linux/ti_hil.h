@@ -1,25 +1,28 @@
 /*
- * ti_hil.h - Header file for HIL
- *
- * Description:
- *  This file contains structures and definitions that are used by the
- *  HIL Framework.
- *
- * Copyright (C) <2008>, Texas Instruments, Incorporated
- *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
- *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
- */
+  GPL LICENSE SUMMARY
+
+  Copyright(c) 2016 -2019 Intel Corporation.
+
+  This program is free software; you can redistribute it and/or modify
+  it under the terms of version 2 of the GNU General Public License as
+  published by the Free Software Foundation.
+
+  This program is distributed in the hope that it will be useful, but
+  WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+  General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program; if not, write to the Free Software
+  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
+  The full GNU General Public License is included in this distribution
+  in the file called LICENSE.GPL.
+
+  Contact Information:
+    Intel Corporation
+    2200 Mission College Blvd.
+    Santa Clara, CA  97052
+*/
 
 #ifndef __TI_HIL_H__
 #define __TI_HIL_H__
@@ -29,9 +32,15 @@
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
 #include <linux/in.h>
 #include <linux/in6.h>
-#include <asm-arm/arch-avalanche/generic/avalanche_pp_api.h>
+#include <linux/avalanche/generic/avalanche_pp_api.h>
 #endif /* KERNEL*/
 
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+struct hil_core_notifier_param
+{
+    struct sk_buff    *skb;
+};
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */
 
 #define TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED          0x00000001
 #define TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS                    0x00000002
@@ -40,8 +49,9 @@
 #define TI_HIL_PACKET_FLAG_PP_SCB_VALID                         0x00000010
 #define TI_HIL_PACKET_FLAG_PP_SCB_CONNTRACK_ATTACHED            0x00000020
 #define TI_HIL_PACKET_FLAG_PP_B2B_ACCELERATED                   0x00000040
-#define TI_HIL_PACKET_FLAG_PP_SESSION_ALG_BYPASS                0x00000080
 #define TI_HIL_PACKET_FLAG_PP_SESSION_DROP_OFFSET               24
+#define TI_HIL_PACKET_FLAG_PP_SESSION_ALG_BYPASS                0x00000080
+#define TI_HIL_PACKET_FLAG_PP_TX_B2B                            0x00000100
 
 #define TI_HIL_NETDEV_READ32_REG(x)                    ntohl(x)                /* convert network byte order to native host byte order */
 #define TI_HIL_NETDEV_WRITE32_REG(x)                   htonl(x)                /* convert native host byte order to network byte order */
@@ -139,7 +149,6 @@
 
 /* Event generated when a VLAN device is deleted. */
 #define TI_VLAN_DEV_DELETED         (TI_VLAN_EVENT + 0x2)
-
 
 /**************************************************************************
  ********************* PP Connection Tracking Event Identifiers ***********
@@ -272,7 +281,7 @@ struct ct_entry_created_t {
 #define TI_PP_REMOVE_VPID       (TI_PP_GENERAL_EVENT + 0x2)
 
 /* Event generated when created session by sanity test module */
-#define TI_PP_TEST_SESSION       (TI_PP_GENERAL_EVENT + 0x3)
+#define TI_PP_TEST_SESSION      (TI_PP_GENERAL_EVENT + 0x3)
 
 /* Event generated when it is needed to disable moca pdsp */
 #define TI_PP_CONTROL_MOCA      (TI_PP_GENERAL_EVENT + 0x4)
@@ -402,6 +411,10 @@ typedef struct TI_HIL_PROFILE
 /**************************************************************************
  ********************* PP Multicast Routing Event param *************
  **************************************************************************/
+struct pp_mr_param {
+    struct vif_device *vif_table;
+    struct mfc_cache *cache;
+};
 
 typedef enum {
         HIL_MR_IPV4 = 0,
@@ -441,7 +454,7 @@ extern void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_de
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-
+/* MAC Counter feature PP session notification */
 typedef int (*TI_HIL_MCS_START_SESSION)(unsigned int sessionHandle, struct sk_buff* skb);
 extern int ti_hil_mcs_ctl_register_start_session_notification(TI_HIL_MCS_START_SESSION ti_hil_mcs_start_session_notification);
 extern int ti_hil_mcs_ctl_unregister_start_session_notification(void);
@@ -475,3 +488,5 @@ extern int ti_hil_delete_tunnel(void);
 #endif /*CONFIG_INTEL_PP_TUNNEL_SUPPORT*/
 #endif /*KERNEL*/
 #endif /* __TI_HIL_H__ */
+
+

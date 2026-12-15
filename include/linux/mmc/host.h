@@ -7,14 +7,6 @@
  *
  *  Host driver specific definitions.
  */
-
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 10/2011.
- Changed/modified portions - Copyright(c) 2011-2017, Intel Corporation. 
-
-******************************************************************/
-
 #ifndef LINUX_MMC_HOST_H
 #define LINUX_MMC_HOST_H
 
@@ -104,6 +96,14 @@ struct mmc_host_ops {
 	void	(*pre_req)(struct mmc_host *host, struct mmc_request *req,
 			   bool is_first_req);
 	void	(*request)(struct mmc_host *host, struct mmc_request *req);
+#ifdef CONFIG_TFFS_PANIC_LOG
+	/*
+	 * AVM synchronous read/write support
+	 */
+	int     (*avm_sync_io_init)(struct mmc_host *host);
+	int     (*avm_sync_io_rw_blocks)(struct mmc_host *host, sector_t sect,
+			size_t len, u8 *in, const u8 *out);
+#endif
 
 	/*
 	 * Avoid calling the next three functions too often or in a "fast
@@ -320,10 +320,7 @@ struct mmc_host {
 #define MMC_CAP2_HS400_ES	(1 << 20)	/* Host supports enhanced strobe */
 #define MMC_CAP2_NO_SD		(1 << 21)	/* Do not send SD commands during initialization */
 #define MMC_CAP2_NO_MMC		(1 << 22)	/* Do not send (e)MMC commands during initialization */
-#ifdef CONFIG_ARCH_GEN3
 #define MMC_CAP2_NO_SHUTDOWN_BUS (1 << 23)	/* Don't allow shutdown callback for shared mmc.*/
-#define MMC_CAP2_RESCAN_ACTIVE  (1 << 24)   /* For disabling H/W mutex during rescan */
-#endif
 
 	mmc_pm_flag_t		pm_caps;	/* supported pm features */
 

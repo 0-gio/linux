@@ -1542,12 +1542,12 @@ config PCSPKR_PLATFORM
           support, saving some memory.
 
 config FULL_PANIC
-	bool "Full panic reporting data"
-	default y
-	help
-	  This includes text descriptions of panics in addition to stack dumps.
-	  Disabling compiles out the explanations for panics, saving
-	  string space. Use with caution.
+       bool "Full panic reporting data"
+       default y
+       help
+         This includes text descriptions of panics in addition to stack dumps.
+          Disabling compiles out the explanations for panics, saving
+         string space. Use with caution.
 
 config BASE_FULL
 	default y
@@ -1946,11 +1946,11 @@ config MODULE_FORCE_LOAD
 	  is usually a really bad idea.
 
 config INTEL_DEBUG_MODULES
-	bool "Add debug information about loaded modules"
+	bool "Debug information about loaded modules"
 	default n
 	help
-	    Select this option to get information about start/end address of
-	    module on crash or while loading
+	  Select this option to get information about start/end address of
+	  module on crash or while loading
 
 config MODULE_UNLOAD
 	bool "Module unloading"

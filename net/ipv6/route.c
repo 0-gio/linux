@@ -23,11 +23,6 @@
  *	Ville Nuorvala
  *		Fixed routing subtrees.
  */
-/*
-         Includes Intel Corporation's changes/modifications dated: [Dec.2013].
-         Changed/modified portions - Copyright © 2011, Intel Corporation
-         1. PP Hook
-*/
 
 #define pr_fmt(fmt) "IPv6: " fmt
 
@@ -78,7 +73,6 @@
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 #include <linux/ti_hil.h>
 #endif
-
 enum rt6_nud_state {
 	RT6_NUD_FAIL_HARD = -3,
 	RT6_NUD_FAIL_PROBE = -2,
@@ -91,7 +85,6 @@ static struct dst_entry	*ip6_dst_check(struct dst_entry *dst, u32 cookie);
 static unsigned int	 ip6_default_advmss(const struct dst_entry *dst);
 static unsigned int	 ip6_mtu(const struct dst_entry *dst);
 static struct dst_entry *ip6_negative_advice(struct dst_entry *);
-static void		ip6_dst_destroy(struct dst_entry *);
 static void		ip6_dst_ifdown(struct dst_entry *,
 				       struct net_device *dev, int how);
 static int		 ip6_dst_gc(struct dst_ops *ops);
@@ -107,24 +100,17 @@ static void		rt6_do_redirect(struct dst_entry *dst, struct sock *sk,
 					struct sk_buff *skb);
 static void		rt6_dst_from_metrics_check(struct rt6_info *rt);
 static int rt6_score_route(struct rt6_info *rt, int oif, int strict);
-
+void		ip6_dst_destroy(struct dst_entry *);
 #ifdef CONFIG_IPV6_ROUTE_INFO
 static struct rt6_info *rt6_add_route_info(struct net *net,
 					   const struct in6_addr *prefix, int prefixlen,
 					   const struct in6_addr *gwaddr,
 					   struct net_device *dev,
 					   unsigned int pref);
-static struct rt6_info *rt6_add_route_info_by_table(struct net *net,
-					   const struct in6_addr *prefix, int prefixlen,
-					   const struct in6_addr *gwaddr, int ifindex,
-					   unsigned int pref, u32 table_id);
 static struct rt6_info *rt6_get_route_info(struct net *net,
 					   const struct in6_addr *prefix, int prefixlen,
 					   const struct in6_addr *gwaddr,
 					   struct net_device *dev);
-static struct rt6_info *rt6_get_route_info_by_table(struct net *net,
-					   const struct in6_addr *prefix, int prefixlen,
-					   const struct in6_addr *gwaddr, int ifindex, u32 table_id);
 #endif
 
 struct uncached_list {
@@ -384,7 +370,7 @@ struct rt6_info *ip6_dst_alloc(struct net *net,
 }
 EXPORT_SYMBOL(ip6_dst_alloc);
 
-static void ip6_dst_destroy(struct dst_entry *dst)
+void ip6_dst_destroy(struct dst_entry *dst)
 {
 	struct rt6_info *rt = (struct rt6_info *)dst;
 	struct dst_entry *from = dst->from;
@@ -403,6 +389,7 @@ static void ip6_dst_destroy(struct dst_entry *dst)
 	dst->from = NULL;
 	dst_release(from);
 }
+EXPORT_SYMBOL(ip6_dst_destroy);
 
 static void ip6_dst_ifdown(struct dst_entry *dst, struct net_device *dev,
 			   int how)
@@ -776,11 +763,6 @@ static bool rt6_is_gw_or_nonexthop(const struct rt6_info *rt)
 int rt6_route_rcv(struct net_device *dev, u8 *opt, int len,
 		  const struct in6_addr *gwaddr)
 {
-    return rt6_route_rcv_by_table(dev, opt, len, gwaddr, RT6_TABLE_DFLT);
-}
-int rt6_route_rcv_by_table(struct net_device *dev, u8 *opt, int len,
-		  const struct in6_addr *gwaddr, u32 table_id)
-{
 	struct net *net = dev_net(dev);
 	struct route_info *rinfo = (struct route_info *) opt;
 	struct in6_addr prefix_buf, *prefix;
@@ -824,10 +806,10 @@ int rt6_route_rcv_by_table(struct net_device *dev, u8 *opt, int len,
 	}
 
 	if (rinfo->prefix_len == 0)
-		rt = rt6_get_dflt_router_by_table(gwaddr, dev, table_id);
+		rt = rt6_get_dflt_router(gwaddr, dev);
 	else
-		rt = rt6_get_route_info_by_table(net, prefix, rinfo->prefix_len,
-					gwaddr, dev->ifindex, (table_id == RT6_TABLE_DFLT ? RT6_TABLE_INFO : table_id));
+		rt = rt6_get_route_info(net, prefix, rinfo->prefix_len,
+					gwaddr, dev);
 
 	if (rt && !lifetime) {
 		ip6_del_rt(rt);
@@ -835,8 +817,8 @@ int rt6_route_rcv_by_table(struct net_device *dev, u8 *opt, int len,
 	}
 
 	if (!rt && lifetime)
-		rt = rt6_add_route_info_by_table(net, prefix, rinfo->prefix_len, gwaddr, dev->ifindex,
-					pref, table_id);
+		rt = rt6_add_route_info(net, prefix, rinfo->prefix_len, gwaddr,
+					dev, pref);
 	else if (rt)
 		rt->rt6i_flags = RTF_ROUTEINFO |
 				 (rt->rt6i_flags & ~RTF_PREF_MASK) | RTF_PREF(pref);
@@ -1438,7 +1420,7 @@ static void ip6_rt_update_pmtu(struct dst_entry *dst, struct sock *sk,
 }
 
 void ip6_update_pmtu(struct sk_buff *skb, struct net *net, __be32 mtu,
-		     int oif, u32 mark)
+		     int oif, u32 mark, kuid_t uid)
 {
 	const struct ipv6hdr *iph = (struct ipv6hdr *) skb->data;
 	struct dst_entry *dst;
@@ -1450,6 +1432,7 @@ void ip6_update_pmtu(struct sk_buff *skb, struct net *net, __be32 mtu,
 	fl6.daddr = iph->daddr;
 	fl6.saddr = iph->saddr;
 	fl6.flowlabel = ip6_flowinfo(iph);
+	fl6.flowi6_uid = uid;
 
 	dst = ip6_route_output(net, NULL, &fl6);
 	if (!dst->error)
@@ -1466,7 +1449,7 @@ void ip6_sk_update_pmtu(struct sk_buff *skb, struct sock *sk, __be32 mtu)
 	if (!oif && skb->dev)
 		oif = l3mdev_master_ifindex(skb->dev);
 
-	ip6_update_pmtu(skb, sock_net(sk), mtu, oif, sk->sk_mark);
+	ip6_update_pmtu(skb, sock_net(sk), mtu, oif, sk->sk_mark, sk->sk_uid);
 
 	dst = __sk_dst_get(sk);
 	if (!dst || !dst->obsolete ||
@@ -1558,7 +1541,8 @@ static struct dst_entry *ip6_route_redirect(struct net *net,
 				flags, __ip6_route_redirect);
 }
 
-void ip6_redirect(struct sk_buff *skb, struct net *net, int oif, u32 mark)
+void ip6_redirect(struct sk_buff *skb, struct net *net, int oif, u32 mark,
+		  kuid_t uid)
 {
 	const struct ipv6hdr *iph = (struct ipv6hdr *) skb->data;
 	struct dst_entry *dst;
@@ -1571,6 +1555,7 @@ void ip6_redirect(struct sk_buff *skb, struct net *net, int oif, u32 mark)
 	fl6.daddr = iph->daddr;
 	fl6.saddr = iph->saddr;
 	fl6.flowlabel = ip6_flowinfo(iph);
+	fl6.flowi6_uid = uid;
 
 	dst = ip6_route_redirect(net, &fl6, &ipv6_hdr(skb)->saddr);
 	rt6_do_redirect(dst, NULL, skb);
@@ -1592,6 +1577,7 @@ void ip6_redirect_no_header(struct sk_buff *skb, struct net *net, int oif,
 	fl6.flowi6_mark = mark;
 	fl6.daddr = msg->dest;
 	fl6.saddr = iph->daddr;
+	fl6.flowi6_uid = sock_net_uid(net, NULL);
 
 	dst = ip6_route_redirect(net, &fl6, &iph->saddr);
 	rt6_do_redirect(dst, NULL, skb);
@@ -1600,7 +1586,8 @@ void ip6_redirect_no_header(struct sk_buff *skb, struct net *net, int oif,
 
 void ip6_sk_redirect(struct sk_buff *skb, struct sock *sk)
 {
-	ip6_redirect(skb, sock_net(sk), sk->sk_bound_dev_if, sk->sk_mark);
+	ip6_redirect(skb, sock_net(sk), sk->sk_bound_dev_if, sk->sk_mark,
+		     sk->sk_uid);
 }
 EXPORT_SYMBOL_GPL(ip6_sk_redirect);
 
@@ -2375,19 +2362,13 @@ static struct rt6_info *rt6_get_route_info(struct net *net,
 					   const struct in6_addr *gwaddr,
 					   struct net_device *dev)
 {
-    return rt6_get_route_info_by_table(net, prefix, prefixlen, gwaddr, ifindex, RT6_TABLE_INFO);
-}
-static struct rt6_info *rt6_get_route_info_by_table(struct net *net,
-					   const struct in6_addr *prefix, int prefixlen,
-					   const struct in6_addr *gwaddr, int ifindex, u32 table_id)
-{
 	u32 tb_id = l3mdev_fib_table(dev) ? : RT6_TABLE_INFO;
 	int ifindex = dev->ifindex;
 	struct fib6_node *fn;
 	struct rt6_info *rt = NULL;
 	struct fib6_table *table;
 
-	table = fib6_get_table(net, table_id);
+	table = fib6_get_table(net, tb_id);
 	if (!table)
 		return NULL;
 
@@ -2417,15 +2398,7 @@ static struct rt6_info *rt6_add_route_info(struct net *net,
 					   struct net_device *dev,
 					   unsigned int pref)
 {
-    return rt6_add_route_info_by_table(net, prefix, prefixlen, gwaddr, ifindex, pref, RT6_TABLE_INFO);
-}
-static struct rt6_info *rt6_add_route_info_by_table(struct net *net,
-					   const struct in6_addr *prefix, int prefixlen,
-					   const struct in6_addr *gwaddr, int ifindex,
-					   unsigned int pref, u32 table_id)
-{
 	struct fib6_config cfg = {
-		.fc_table	= table_id,
 		.fc_metric	= IP6_RT_PRIO_USER,
 		.fc_ifindex	= dev->ifindex,
 		.fc_dst_len	= prefixlen,
@@ -2446,20 +2419,17 @@ static struct rt6_info *rt6_add_route_info_by_table(struct net *net,
 
 	ip6_route_add(&cfg);
 
-	return rt6_get_route_info_by_table(net, prefix, prefixlen, gwaddr, ifindex, table_id);
+	return rt6_get_route_info(net, prefix, prefixlen, gwaddr, dev);
 }
 #endif
 
 struct rt6_info *rt6_get_dflt_router(const struct in6_addr *addr, struct net_device *dev)
 {
-    return rt6_get_dflt_router_by_table(addr, dev, RT6_TABLE_DFLT);
-}
-struct rt6_info *rt6_get_dflt_router_by_table(const struct in6_addr *addr, struct net_device *dev, u32 table_id)
-{
+	u32 tb_id = l3mdev_fib_table(dev) ? : RT6_TABLE_DFLT;
 	struct rt6_info *rt;
 	struct fib6_table *table;
 
-	table = fib6_get_table(dev_net(dev), table_id);
+	table = fib6_get_table(dev_net(dev), tb_id);
 	if (!table)
 		return NULL;
 
@@ -2480,14 +2450,8 @@ struct rt6_info *rt6_add_dflt_router(const struct in6_addr *gwaddr,
 				     struct net_device *dev,
 				     unsigned int pref)
 {
-    return rt6_add_dflt_router_by_table(gwaddr, dev, pref, RT6_TABLE_DFLT);
-}
-struct rt6_info *rt6_add_dflt_router_by_table(const struct in6_addr *gwaddr,
-				     struct net_device *dev,
-				     unsigned int pref, u32 table_id)
-{
 	struct fib6_config cfg = {
-		.fc_table	= table_id,
+		.fc_table	= l3mdev_fib_table(dev) ? : RT6_TABLE_DFLT,
 		.fc_metric	= IP6_RT_PRIO_USER,
 		.fc_ifindex	= dev->ifindex,
 		.fc_flags	= RTF_GATEWAY | RTF_ADDRCONF | RTF_DEFAULT |
@@ -2507,7 +2471,7 @@ struct rt6_info *rt6_add_dflt_router_by_table(const struct in6_addr *gwaddr,
 			table->flags |= RT6_TABLE_HAS_DFLT_ROUTER;
 	}
 
-	return rt6_get_dflt_router_by_table(gwaddr, dev, table_id);
+	return rt6_get_dflt_router(gwaddr, dev);
 }
 
 static void __rt6_purge_dflt_routers(struct fib6_table *table)
@@ -2639,10 +2603,8 @@ static int ip6_pkt_discard(struct sk_buff *skb)
 {
 	int ret;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* Create a NULL PP device, to drop all dropped packets before they reach the host */
 	ti_hil_pp_event (TI_IP_DISCARD_PKT_IPV6, (void *)skb);
-#endif //CONFIG_TI_PACKET_PROCESSOR	
-	/* "ip6_pkt_drop" include kfree_skb(skb), thats why we must do the PP event before that function - PP evevt use the skb pointer */
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 	ret = ip6_pkt_drop(skb, ICMPV6_NOROUTE, IPSTATS_MIB_INNOROUTES);
 	return ret;
 }
@@ -2873,6 +2835,7 @@ static const struct nla_policy rtm_ipv6_policy[RTA_MAX+1] = {
 	[RTA_ENCAP]		= { .type = NLA_NESTED },
 	[RTA_EXPIRES]		= { .type = NLA_U32 },
 	[RTA_TABLE]		= { .type = NLA_U32 },
+	[RTA_UID]		= { .type = NLA_U32 },
 };
 
 static int rtm_to_fib6_config(struct sk_buff *skb, struct nlmsghdr *nlh,
@@ -3451,6 +3414,12 @@ static int inet6_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh)
 
 	if (tb[RTA_MARK])
 		fl6.flowi6_mark = nla_get_u32(tb[RTA_MARK]);
+
+	if (tb[RTA_UID])
+		fl6.flowi6_uid = make_kuid(current_user_ns(),
+					   nla_get_u32(tb[RTA_UID]));
+	else
+		fl6.flowi6_uid = iif ? INVALID_UID : current_uid();
 
 	if (iif) {
 		struct net_device *dev;

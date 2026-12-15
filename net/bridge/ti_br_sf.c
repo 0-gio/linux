@@ -18,6 +18,10 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
+/*
+    Includes Intel Corporation's changes/modifications dated: 2018.
+    Changed/modified portions - Copyright (C) 2018, Intel Corporation.
+*/
 
 #include <linux/bitops.h>
 #include <linux/cpu.h>
@@ -36,6 +40,7 @@
  **************************************************************************/
 extern struct net_device *ti_netdevice[TI_MAX_DEVICE_INDEX];
 
+#if 0
 /**************************************************************************
  * FUNCTION NAME : get_enabled_bit_count
  **************************************************************************
@@ -56,6 +61,12 @@ static int get_enabled_bit_count(unsigned long long value)
     return count;
 }
 
+/*
+ * Since skb->ti_selective_fwd_dev_info is 8 bytes (one bit per each interface)
+ * and we increased maximum number of interfaces to 256 (32 bytes) then it
+ * it breaks ti_selective_forward() internal logic. So, no one should use
+ * this function until it will be aligned with 256 interfaces.
+ */
 /**************************************************************************
  * FUNCTION NAME : ti_selective_forward
  **************************************************************************
@@ -81,10 +92,10 @@ int ti_selective_forward(struct sk_buff *skb)
         unsigned int        dev_index = 0, count;
         struct sk_buff      *skb2;
         struct net_device   *dev = skb->dev;
-       
+
         /* Get number of bits that are marked */ 
         count = get_enabled_bit_count(interface_list);
-        
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     /* Check if the packet is about to be forwarded to single egress interface ONLY.
        For all the cases of cloning make sure the BYPASS flag is set. */
@@ -119,7 +130,7 @@ int ti_selective_forward(struct sk_buff *skb)
                     }
                 }
                 else
-                {    
+                {
                     printk ( KERN_DEBUG "Local Bridge: Device info not found for device index (%d), info = 0x%llx\n", dev_index+1, skb->ti_selective_fwd_dev_info);
                 }
                 count--;
@@ -145,6 +156,7 @@ int ti_selective_forward(struct sk_buff *skb)
 }
 
 EXPORT_SYMBOL(ti_selective_forward);
+#endif
 
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 
