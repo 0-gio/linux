@@ -38,9 +38,14 @@
 
 /*
  * mmid - get context id from mm pointer (mm->context.id)
+ * note, this field is 64bit, so in big-endian the two words are swapped too.
  */
 	.macro	mmid, rd, rn
+#ifdef __ARMEB__
+	ldr	\rd, [\rn, #MM_CONTEXT_ID + 4 ]
+#else
 	ldr	\rd, [\rn, #MM_CONTEXT_ID]
+#endif
 	.endm
 
 /*
@@ -167,11 +172,9 @@
 	tst	r1, #L_PTE_YOUNG
 	tstne	r1, #L_PTE_PRESENT
 	moveq	r3, #0
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 #ifndef CONFIG_CPU_USE_DOMAINS
 	tstne	r1, #L_PTE_NONE
 	movne	r3, #0
-#endif
 #endif
 
 	str	r3, [r0]
@@ -305,9 +308,7 @@ ENTRY(\name\()_processor_functions)
 ENTRY(\name\()_cache_fns)
 	.long	\name\()_flush_icache_all
 	.long	\name\()_flush_kern_cache_all
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 	.long   \name\()_flush_kern_cache_louis
-#endif
 	.long	\name\()_flush_user_cache_all
 	.long	\name\()_flush_user_cache_range
 	.long	\name\()_coherent_kern_range
@@ -333,10 +334,7 @@ ENTRY(\name\()_tlb_fns)
 	.size	\name\()_tlb_fns, . - \name\()_tlb_fns
 .endm
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-.macro issue_mega_barrier
-	stmfd	sp!,{r3,lr}
-	blx	BcmMegaBarrier
-	ldmfd	sp!,{r3,lr}
+.macro globl_equ x, y
+	.globl	\x
+	.equ	\x, \y
 .endm
-#endif

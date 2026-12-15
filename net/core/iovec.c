@@ -27,12 +27,6 @@
 #include <net/checksum.h>
 #include <net/sock.h>
 
-#if ((defined(CONFIG_BCM_KF_RECVFILE) && defined(CONFIG_BCM_RECVFILE)) \
-     && (defined(CONFIG_BCM_KF_M2M_DMA) && defined(CONFIG_BCM_M2M_DMA)))
-#include <linux/bcm_m2mdma.h>
-#endif
-
-
 /*
  *	Verify iovec. The caller must ensure that the iovec is big enough
  *	to hold the message iovec.
@@ -81,31 +75,6 @@ int verify_iovec(struct msghdr *m, struct iovec *iov, struct sockaddr_storage *a
 
 /*
  *	Copy kernel to iovec. Returns -EFAULT on error.
- *
- *	Note: this modifies the original iovec.
- */
-
-int memcpy_toiovec(struct iovec *iov, unsigned char *kdata, int len)
-{
-	while (len > 0) {
-		if (iov->iov_len) {
-			int copy = min_t(unsigned int, iov->iov_len, len);
-			if (copy_to_user(iov->iov_base, kdata, copy))
-				return -EFAULT;
-			kdata += copy;
-			len -= copy;
-			iov->iov_len -= copy;
-			iov->iov_base += copy;
-		}
-		iov++;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL(memcpy_toiovec);
-
-/*
- *	Copy kernel to iovec. Returns -EFAULT on error.
  */
 
 int memcpy_toiovecend(const struct iovec *iov, unsigned char *kdata,
@@ -130,61 +99,31 @@ int memcpy_toiovecend(const struct iovec *iov, unsigned char *kdata,
 }
 EXPORT_SYMBOL(memcpy_toiovecend);
 
-#if defined(CONFIG_BCM_KF_RECVFILE) && defined(CONFIG_BCM_RECVFILE)
-/* This was removed in 2.6. Re-add it for splice from socket to file. */
+#if defined (CONFIG_SPLICE_NET_SUPPORT)
+/* this was removed in 2.6. Re-add it because we beed it in recvfile. */
 /*
  *	In kernel copy to iovec. Returns -EFAULT on error.
  *
  *	Note: this modifies the original iovec.
  */
 
-void memcpy_tokerneliovec(struct iovec *iov, unsigned char *kdata, int len,
-			unsigned int *dma_cookie)
-{
-	while(len>0)
-	{
-		if(iov->iov_len)
-		{
-			int copy = min_t(unsigned int, iov->iov_len, len);
-#if defined(CONFIG_BCM_KF_M2M_DMA) && defined(CONFIG_BCM_M2M_DMA)
-            *dma_cookie = bcm_m2m_dma_memcpy_async_no_flush(iov->iov_base, kdata, copy);
-#else
-            memcpy(iov->iov_base, kdata, copy);
-#endif
-			len -= copy;
-			kdata += copy;
-			iov->iov_base += copy;
-			iov->iov_len -= copy;
-		}
-		iov++;
-	}
-}
-#endif
 
-/*
- *	Copy iovec to kernel. Returns -EFAULT on error.
- *
- *	Note: this modifies the original iovec.
- */
-
-int memcpy_fromiovec(unsigned char *kdata, struct iovec *iov, int len)
+void memcpy_tokerneliovec(struct iovec *iov, unsigned char *kdata, int len)
 {
 	while (len > 0) {
-		if (iov->iov_len) {
-			int copy = min_t(unsigned int, len, iov->iov_len);
-			if (copy_from_user(kdata, iov->iov_base, copy))
-				return -EFAULT;
-			len -= copy;
-			kdata += copy;
-			iov->iov_base += copy;
-			iov->iov_len -= copy;
+		if(iov->iov_len) {
+			int copy = min_t(unsigned int, iov->iov_len, len);
+
+			memcpy(iov->iov_base, kdata, copy);
+			kdata+=copy;
+			len-=copy;
+			iov->iov_len-=copy;
+			iov->iov_base+=copy;
 		}
 		iov++;
 	}
-
-	return 0;
 }
-EXPORT_SYMBOL(memcpy_fromiovec);
+#endif
 
 /*
  *	Copy iovec from kernel. Returns -EFAULT on error.

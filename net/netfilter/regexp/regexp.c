@@ -720,8 +720,6 @@ STATIC char *regprop(char *op);
 
 /*
  - regexec - match a regexp against a string
- *  return 1: success
- *           0: failed
  */
 int
 regexec(regexp *prog, char *string)

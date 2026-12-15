@@ -20,6 +20,9 @@
 #include <trace/events/asoc.h>
 
 #ifdef CONFIG_REGMAP
+#if defined(CONFIG_SND_RALINK_SOC)
+extern void i2c_WM8751_write(unsigned int address, unsigned int data);
+#endif
 static int hw_write(struct snd_soc_codec *codec, unsigned int reg,
 		    unsigned int value)
 {
@@ -37,8 +40,12 @@ static int hw_write(struct snd_soc_codec *codec, unsigned int reg,
 		codec->cache_sync = 1;
 		return 0;
 	}
-
+#if defined(CONFIG_SND_RALINK_SOC)
+	i2c_WM8751_write(reg, value);
+	return 0;
+#else
 	return regmap_write(codec->control_data, reg, value);
+#endif
 }
 
 static unsigned int hw_read(struct snd_soc_codec *codec, unsigned int reg)
@@ -51,12 +58,13 @@ static unsigned int hw_read(struct snd_soc_codec *codec, unsigned int reg)
 	    codec->cache_bypass) {
 		if (codec->cache_only)
 			return -1;
-
+#if !defined(CONFIG_SND_RALINK_SOC)
 		ret = regmap_read(codec->control_data, reg, &val);
 		if (ret == 0)
 			return val;
 		else
 			return -1;
+#endif
 	}
 
 	ret = snd_soc_cache_read(codec, reg, &val);
@@ -142,21 +150,23 @@ int snd_soc_codec_set_cache_io(struct snd_soc_codec *codec,
 	case SND_SOC_REGMAP:
 		/* Device has made its own regmap arrangements */
 		codec->using_regmap = true;
+		if (!codec->control_data)
+			codec->control_data = dev_get_regmap(codec->dev, NULL);
 
-		ret = regmap_get_val_bytes(codec->control_data);
-		/* Errors are legitimate for non-integer byte multiples */
-		if (ret > 0)
-			codec->val_bytes = ret;
+		if (codec->control_data) {
+			ret = regmap_get_val_bytes(codec->control_data);
+			/* Errors are legitimate for non-integer byte
+			 * multiples */
+			if (ret > 0)
+				codec->val_bytes = ret;
+		}
 		break;
 
 	default:
 		return -EINVAL;
 	}
 
-	if (IS_ERR(codec->control_data))
-		return PTR_ERR(codec->control_data);
-
-	return 0;
+	return PTR_RET(codec->control_data);
 }
 EXPORT_SYMBOL_GPL(snd_soc_codec_set_cache_io);
 #else

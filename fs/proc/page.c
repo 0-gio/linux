@@ -115,9 +115,6 @@ u64 stable_page_flags(struct page *page)
 		u |= 1 << KPF_COMPOUND_TAIL;
 	if (PageHuge(page))
 		u |= 1 << KPF_HUGE;
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
-	else if (PageTransCompound(page))
-#else
 	/*
 	 * PageTransCompound can be true for non-huge compound pages (slab
 	 * pages or pages allocated by drivers with __GFP_COMP) because it
@@ -125,7 +122,6 @@ u64 stable_page_flags(struct page *page)
 	 * sure a given page is a thp, not a non-huge compound page.
 	 */
 	else if (PageTransCompound(page) && PageLRU(compound_trans_head(page)))
-#endif
 		u |= 1 << KPF_THP;
 
 	/*

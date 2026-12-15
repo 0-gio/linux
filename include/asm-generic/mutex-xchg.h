@@ -26,9 +26,6 @@ static inline void
 __mutex_fastpath_lock(atomic_t *count, void (*fail_fn)(atomic_t *))
 {
 	if (unlikely(atomic_xchg(count, 0) != 1))
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
-		fail_fn(count);
-#else
 		/*
 		 * We failed to acquire the lock, so mark it contended
 		 * to ensure that any waiting tasks are woken up by the
@@ -36,7 +33,6 @@ __mutex_fastpath_lock(atomic_t *count, void (*fail_fn)(atomic_t *))
 		 */
 		if (likely(atomic_xchg(count, -1) != 1))
 			fail_fn(count);
-#endif
 }
 
 /**
@@ -53,12 +49,8 @@ static inline int
 __mutex_fastpath_lock_retval(atomic_t *count, int (*fail_fn)(atomic_t *))
 {
 	if (unlikely(atomic_xchg(count, 0) != 1))
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
-		return fail_fn(count);
-#else
 		if (likely(atomic_xchg(count, -1) != 1))
 			return fail_fn(count);
-#endif
 	return 0;
 }
 

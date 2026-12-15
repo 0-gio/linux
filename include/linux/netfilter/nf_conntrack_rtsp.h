@@ -1,83 +1,72 @@
-#if defined(CONFIG_BCM_KF_NETFILTER)
-
 /*
-* <:copyright-BRCM:2012:DUAL/GPL:standard
-* 
-*    Copyright (c) 2012 Broadcom 
-*    All Rights Reserved
-* 
-* This program is free software; you can redistribute it and/or modify
-* it under the terms of the GNU General Public License, version 2, as published by
-* the Free Software Foundation (the "GPL").
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-* GNU General Public License for more details.
-* 
-* 
-* A copy of the GPL is available at http://www.broadcom.com/licenses/GPLv2.php, or by
-* writing to the Free Software Foundation, Inc., 59 Temple Place - Suite 330,
-* Boston, MA 02111-1307, USA.
-* 
-:>
+ * RTSP extension for IP connection tracking.
+ * (C) 2003 by Tom Marshall <tmarshall at real.com>
+ * based on ip_conntrack_irc.h
+ *
+ *      This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
+ *
+ * 2013-03-04: Il'inykh Sergey <sergeyi at inango-sw.com>. Inango Systems Ltd
+ *	- conditional compilation for kernel 3.7
+ *	- port mapping improvements
 */
+#ifndef _IP_CONNTRACK_RTSP_H
+#define _IP_CONNTRACK_RTSP_H
 
-#ifndef _NF_CONNTRACK_RTSP_H
-#define _NF_CONNTRACK_RTSP_H
+#include <linux/version.h>
+
+//#define IP_NF_RTSP_DEBUG 1
+#define IP_NF_RTSP_VERSION "0.7"
 
 #ifdef __KERNEL__
+/* port block types */
+typedef enum {
+    pb_single,  /* client_port=x */
+    pb_range,   /* client_port=x-y */
+    pb_discon   /* client_port=x/y (rtspbis) */
+} portblock_t;
 
-/* This structure exists only once per master */
-struct nf_ct_rtsp_master {
-	/* The client has sent PAUSE message and not replied */
-	int paused;
+/* We record seq number and length of rtsp headers here, all in host order. */
+
+/*
+ * This structure is per expected connection.  It is a member of struct
+ * ip_conntrack_expect.  The TCP SEQ for the conntrack expect is stored
+ * there and we are expected to only store the length of the data which
+ * needs replaced.  If a packet contains multiple RTSP messages, we create
+ * one expected connection per message.
+ *
+ * We use these variables to mark the entire header block.  This may seem
+ * like overkill, but the nature of RTSP requires it.  A header may appear
+ * multiple times in a message.  We must treat two Transport headers the
+ * same as one Transport header with two entries.
+ */
+struct ip_ct_rtsp_expect
+{
+    u_int32_t   len;        /* length of header block */
+    portblock_t pbtype;     /* Type of port block that was requested */
+    u_int16_t   loport;     /* Port that was requested, low or first */
+    u_int16_t   hiport;     /* Port that was requested, high or second */
+#if 0
+    uint        method;     /* RTSP method */
+    uint        cseq;       /* CSeq from request */
+#endif
 };
 
-/* Single data channel */
-extern int (*nat_rtsp_channel_hook) (struct sk_buff *skb,
-				     struct nf_conn *ct,
-				     enum ip_conntrack_info ctinfo,
-				     unsigned int matchoff,
-				     unsigned int matchlen,
-				     struct nf_conntrack_expect *exp,
-				     int *delta);
+extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
+					enum ip_conntrack_info ctinfo,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
+					unsigned int protoff,
+#endif
+					unsigned int matchoff,
+					unsigned int matchlen,
+					struct ip_ct_rtsp_expect *prtspexp,
+					struct nf_conntrack_expect *rtp_exp,
+					struct nf_conntrack_expect *rtcp_exp);
 
-/* A pair of data channels (RTP/RTCP) */
-extern int (*nat_rtsp_channel2_hook) (struct sk_buff *skb,
-				      struct nf_conn *ct,
-				      enum ip_conntrack_info ctinfo,
-				      unsigned int matchoff,
-				      unsigned int matchlen,
-				      struct nf_conntrack_expect *rtp_exp,
-				      struct nf_conntrack_expect *rtcp_exp,
-				      char dash, int *delta);
+#define RTSP_PORT   554
 
-/* Modify parameters like client_port in Transport for single data channel */
-extern int (*nat_rtsp_modify_port_hook) (struct sk_buff *skb,
-					 struct nf_conn *ct,
-			      	  	 enum ip_conntrack_info ctinfo,
-			      	  	 unsigned int matchoff,
-					 unsigned int matchlen,
-			      	  	 __be16 rtpport, int *delta);
-
-/* Modify parameters like client_port in Transport for multiple data channels*/
-extern int (*nat_rtsp_modify_port2_hook) (struct sk_buff *skb,
-					  struct nf_conn *ct,
-			       	   	  enum ip_conntrack_info ctinfo,
-			       	   	  unsigned int matchoff,
-					  unsigned int matchlen,
-			       	   	  __be16 rtpport, __be16 rtcpport,
-				   	  char dash, int *delta);
-
-/* Modify parameters like destination in Transport */
-extern int (*nat_rtsp_modify_addr_hook) (struct sk_buff *skb,
-					 struct nf_conn *ct,
-				 	 enum ip_conntrack_info ctinfo,
-					 int matchoff, int matchlen,
-					 int *delta);
 #endif /* __KERNEL__ */
 
-#endif /* _NF_CONNTRACK_RTSP_H */
-
-#endif
+#endif /* _IP_CONNTRACK_RTSP_H */

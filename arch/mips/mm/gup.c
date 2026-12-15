@@ -1,10 +1,3 @@
-#if (defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX))
-/* get_user_pages_fast() is not working properly on BMIPS4350, some times wrong
- * data is seen when the pages returned by this fucntion are used. The problem might
- * be related to cache flushing. Disabling this architure related function, and
- * the kernel will fallback to use of get_user_pages(), see mm/util.c
- */
-#else
 /*
  * Lockless get_user_pages_fast for MIPS
  *
@@ -159,10 +152,8 @@ static int gup_huge_pud(pud_t pud, unsigned long addr, unsigned long end,
 	do {
 		VM_BUG_ON(compound_head(page) != head);
 		pages[*nr] = page;
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 		if (PageTail(page))
 			get_huge_page_tail(page);
-#endif
 		(*nr)++;
 		page++;
 		refs++;
@@ -258,7 +249,7 @@ int __get_user_pages_fast(unsigned long start, int nr_pages, int write,
  * @nr_pages:	number of pages from start to pin
  * @write:	whether pages will be written to
  * @pages:	array that receives pointers to the pages pinned.
- * 		Should be at least nr_pages long.
+ *		Should be at least nr_pages long.
  *
  * Attempt to pin user pages in memory without taking mm->mmap_sem.
  * If not successful, it will fall back to taking the lock and
@@ -324,4 +315,3 @@ slow_irqon:
 	}
 	return ret;
 }
-#endif

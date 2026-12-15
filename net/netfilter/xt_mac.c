@@ -36,7 +36,7 @@ static bool mac_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		return false;
 	if (skb_mac_header(skb) + ETH_HLEN > skb->data)
 		return false;
-	ret  = compare_ether_addr(eth_hdr(skb)->h_source, info->srcaddr) == 0;
+	ret  = ether_addr_equal(eth_hdr(skb)->h_source, info->srcaddr);
 	ret ^= info->invert;
 	return ret;
 }
@@ -47,8 +47,10 @@ static struct xt_match mac_mt_reg __read_mostly = {
 	.family    = NFPROTO_UNSPEC,
 	.match     = mac_mt,
 	.matchsize = sizeof(struct xt_mac_info),
+	// NOTE: bandwidth limtier and traditional qos need NF_INET_LOCAL_OUT for non-imq models, DON"T remove it!
 	.hooks     = (1 << NF_INET_PRE_ROUTING) | (1 << NF_INET_LOCAL_IN) |
-	             (1 << NF_INET_FORWARD),
+	             (1 << NF_INET_FORWARD) | (1 << NF_INET_POST_ROUTING) |
+	             (1 << NF_INET_LOCAL_OUT),
 	.me        = THIS_MODULE,
 };
 

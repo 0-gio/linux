@@ -245,6 +245,7 @@ struct map_info {
 	unsigned long pfow_base;
 	unsigned long map_priv_1;
 	unsigned long map_priv_2;
+	struct device_node *device_node;
 	void *fldrv_priv;
 	struct mtd_chip_driver *fldrv;
 };
@@ -342,6 +343,8 @@ static inline map_word map_word_load(struct map_info *map, const void *ptr)
 #endif
 	else if (map_bankwidth_is_large(map))
 		memcpy(r.x, ptr, map->bankwidth);
+	else
+		BUG();
 
 	return r;
 }
@@ -362,7 +365,11 @@ static inline map_word map_word_load_partial(struct map_info *map, map_word orig
 			bitpos = (map_bankwidth(map)-1-i)*8;
 #endif
 			orig.x[0] &= ~(0xff << bitpos);
+#if defined(CONFIG_SUPPORT_OPENWRT)
+			orig.x[0] |= (unsigned long)buf[i-start] << bitpos;
+#else
 			orig.x[0] |= buf[i-start] << bitpos;
+#endif
 		}
 	}
 	return orig;
@@ -381,7 +388,11 @@ static inline map_word map_word_ff(struct map_info *map)
 
 	if (map_bankwidth(map) < MAP_FF_LIMIT) {
 		int bw = 8 * map_bankwidth(map);
+#if defined(CONFIG_SUPPORT_OPENWRT)
+		r.x[0] = (1UL << bw) - 1;
+#else
 		r.x[0] = (1 << bw) - 1;
+#endif
 	} else {
 		for (i=0; i<map_words(map); i++)
 			r.x[i] = ~0UL;
@@ -425,6 +436,8 @@ static inline void inline_map_write(struct map_info *map, const map_word datum, 
 #endif
 	else if (map_bankwidth_is_large(map))
 		memcpy_toio(map->virt+ofs, datum.x, map->bankwidth);
+	else
+		BUG();
 	mb();
 }
 

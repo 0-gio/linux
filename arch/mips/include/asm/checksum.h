@@ -31,6 +31,12 @@ __wsum csum_partial(const void *buff, int len, __wsum sum);
 
 __wsum __csum_partial_copy_user(const void *src, void *dst,
 				int len, __wsum sum, int *err_ptr);
+#ifdef  CONFIG_EVA
+__wsum __csum_partial_copy_fromuser(const void *src, void *dst,
+				    int len, __wsum sum, int *err_ptr);
+__wsum __csum_partial_copy_touser(const void *src, void *dst,
+				  int len, __wsum sum, int *err_ptr);
+#endif
 
 /*
  * this is a new version of the above that records errors it finds in *errp,
@@ -40,9 +46,34 @@ static inline
 __wsum csum_partial_copy_from_user(const void __user *src, void *dst, int len,
 				   __wsum sum, int *err_ptr)
 {
+#ifndef CONFIG_EVA
 	might_fault();
 	return __csum_partial_copy_user((__force void *)src, dst,
-					len, sum, err_ptr);
+					    len, sum, err_ptr);
+#else
+	if (segment_eq(get_fs(), KERNEL_DS))
+		return __csum_partial_copy_user((__force void *)src, dst,
+						len, sum, err_ptr);
+	else {
+		might_fault();
+		return __csum_partial_copy_fromuser((__force void *)src, dst,
+						    len, sum, err_ptr);
+	}
+#endif
+}
+
+#define _HAVE_ARCH_COPY_AND_CSUM_FROM_USER
+static inline
+__wsum csum_and_copy_from_user (const void __user *src, void *dst,
+				      int len, __wsum sum, int *err_ptr)
+{
+	if (access_ok(VERIFY_READ, src, len))
+		return csum_partial_copy_from_user(src, dst, len, sum, err_ptr);
+
+	if (len)
+		*err_ptr = -EFAULT;
+
+	return sum;
 }
 
 /*
@@ -53,10 +84,22 @@ static inline
 __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
 			     __wsum sum, int *err_ptr)
 {
-	might_fault();
-	if (access_ok(VERIFY_WRITE, dst, len))
+	if (access_ok(VERIFY_WRITE, dst, len)) {
+#ifndef CONFIG_EVA
+		might_fault();
 		return __csum_partial_copy_user(src, (__force void *)dst,
-						len, sum, err_ptr);
+						  len, sum, err_ptr);
+#else
+		if (segment_eq(get_fs(), KERNEL_DS))
+			return __csum_partial_copy_user(src, (__force void *)dst,
+							  len, sum, err_ptr);
+		else {
+			might_fault();
+			return __csum_partial_copy_touser(src, (__force void *)dst,
+							  len, sum, err_ptr);
+		}
+#endif
+	}
 	if (len)
 		*err_ptr = -EFAULT;
 
@@ -98,64 +141,6 @@ static inline __sum16 csum_fold(__wsum sum)
  *	By Jorge Cwik <jorge@laser.satlink.net>, adapted for linux by
  *	Arnt Gulbrandsen.
  */
-
-#if defined(CONFIG_BCM_KF_CSUM_UNALIGNED)
-
-/* Brcm version can handle unaligned data. Merged from brcm 2.6.8 kernel.*/
-static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
-{
-	if (((__u32)iph&0x3) == 0) {
-		unsigned int *word = (unsigned int *) iph;
-		unsigned int *stop = word + ihl;
-		unsigned int csum;
-		int carry;
-
-		csum = word[0];
-		csum += word[1];
-		carry = (csum < word[1]);
-		csum += carry;
-
-		csum += word[2];
-		carry = (csum < word[2]);
-		csum += carry;
-
-		csum += word[3];
-		carry = (csum < word[3]);
-		csum += carry;
-
-		word += 4;
-		do {
-			csum += *word;
-			carry = (csum < *word);
-			csum += carry;
-			word++;
-		} while ((unsigned int) word < (unsigned int) stop);
-
-		return csum_fold(csum);
-	} else {
-	        __u16 * buff = (__u16 *) iph;
-	        __u32 sum=0;
-	        __u16 i;
-
-	        // make 16 bit words out of every two adjacent 8 bit words in the packet
-	        // and add them up
-	        for (i=0;i<ihl*2;i++){
-	                sum = sum + (__u32) buff[i];
-	        }
-
-	        // take only 16 bits out of the 32 bit sum and add up the carries
-	        while (sum>>16)
-	          sum = (sum & 0xFFFF)+(sum >> 16);
-
-	        // one's complement the result
-	        sum = ~sum;
-
-	        return ((__sum16) sum);
-	}
-}
-
-#else
-
 static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 {
 	const unsigned int *word = iph;
@@ -186,8 +171,6 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 
 	return csum_fold(csum);
 }
-
-#endif
 
 static inline __wsum csum_tcpudp_nofold(__be32 saddr,
 	__be32 daddr, unsigned short len, unsigned short proto,
@@ -254,7 +237,7 @@ static inline __sum16 ip_compute_csum(const void *buff, int len)
 
 #define _HAVE_ARCH_IPV6_CSUM
 static __inline__ __sum16 csum_ipv6_magic(const struct in6_addr *saddr,
-				          const struct in6_addr *daddr,
+					  const struct in6_addr *daddr,
 					  __u32 len, unsigned short proto,
 					  __wsum sum)
 {

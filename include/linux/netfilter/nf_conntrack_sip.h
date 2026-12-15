@@ -2,61 +2,17 @@
 #define __NF_CONNTRACK_SIP_H__
 #ifdef __KERNEL__
 
+#include <net/netfilter/nf_conntrack_expect.h>
+
+#include <linux/types.h>
+
 #define SIP_PORT	5060
 #define SIP_TIMEOUT	3600
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-
-/* Classes defined by Broadcom */
-#define SIP_EXPECT_CLASS_SIGNALLING	0
-#define SIP_EXPECT_CLASS_AUDIO		1
-#define SIP_EXPECT_CLASS_VIDEO		2
-#define SIP_EXPECT_CLASS_OTHER		3
-#define SIP_EXPECT_CLASS_MAX		3
-
-enum sip_header_pos {
-	POS_VIA,
-	POS_CONTACT,
-	POS_CONTENT,
-	POS_OWNER_IP4,
-	POS_CONNECTION_IP4,
-	POS_ANAT,
-	POS_MEDIA_AUDIO,
-	POS_MEDIA_VIDEO,
-	POS_ARTCP_IP4,
-};
-
-extern int (*nf_nat_addr_hook)(struct sk_buff *skb, unsigned int protoff,
-			       struct nf_conn *ct,
-			       enum ip_conntrack_info ctinfo, char **dptr,
-			       int *dlen, char **addr_begin, int *addr_len,
-			       struct nf_conntrack_man *addr);
-
-extern int (*nf_nat_rtp_hook)(struct sk_buff *skb, unsigned int protoff,
-			      struct nf_conn *ct,
-			      enum ip_conntrack_info ctinfo, char **dptr,
-			      int *dlen, struct nf_conntrack_expect *exp,
-			      char **port_begin, int *port_len);
-
-extern int (*nf_nat_snat_hook)(struct nf_conn *ct,
-			       enum ip_conntrack_info ctinfo,
-			       struct nf_conntrack_expect *exp);
-
-extern int (*nf_nat_sip_hook)(struct sk_buff *skb, unsigned int protoff,
-			      struct nf_conn *ct,
-			      enum ip_conntrack_info ctinfo, char **dptr,
-			      int *dlen, struct nf_conntrack_expect *exp,
-			      char **addr_begin, int *addr_len);
-
 struct nf_ct_sip_master {
 	unsigned int	register_cseq;
 	unsigned int	invite_cseq;
-};
-#else /* CONFIG_BCM_KF_NETFILTER */
-
-struct nf_ct_sip_master {
-	unsigned int	register_cseq;
-	unsigned int	invite_cseq;
+	__be16		forced_dport;
 };
 
 enum sip_expectation_classes {
@@ -84,10 +40,12 @@ struct sdp_media_type {
 struct sip_handler {
 	const char	*method;
 	unsigned int	len;
-	int		(*request)(struct sk_buff *skb, unsigned int dataoff,
+	int		(*request)(struct sk_buff *skb, unsigned int protoff,
+				   unsigned int dataoff,
 				   const char **dptr, unsigned int *datalen,
 				   unsigned int cseq);
-	int		(*response)(struct sk_buff *skb, unsigned int dataoff,
+	int		(*response)(struct sk_buff *skb, unsigned int protoff,
+				    unsigned int dataoff,
 				    const char **dptr, unsigned int *datalen,
 				    unsigned int cseq, unsigned int code);
 };
@@ -144,19 +102,20 @@ enum sip_header_types {
 enum sdp_header_types {
 	SDP_HDR_UNSPEC,
 	SDP_HDR_VERSION,
-	SDP_HDR_OWNER_IP4,
-	SDP_HDR_CONNECTION_IP4,
-	SDP_HDR_OWNER_IP6,
-	SDP_HDR_CONNECTION_IP6,
+	SDP_HDR_OWNER,
+	SDP_HDR_CONNECTION,
 	SDP_HDR_MEDIA,
 };
 
 extern unsigned int (*nf_nat_sip_hook)(struct sk_buff *skb,
+				       unsigned int protoff,
 				       unsigned int dataoff,
 				       const char **dptr,
 				       unsigned int *datalen);
-extern void (*nf_nat_sip_seq_adjust_hook)(struct sk_buff *skb, s16 off);
+extern void (*nf_nat_sip_seq_adjust_hook)(struct sk_buff *skb,
+					  unsigned int protoff, s16 off);
 extern unsigned int (*nf_nat_sip_expect_hook)(struct sk_buff *skb,
+					      unsigned int protoff,
 					      unsigned int dataoff,
 					      const char **dptr,
 					      unsigned int *datalen,
@@ -164,6 +123,7 @@ extern unsigned int (*nf_nat_sip_expect_hook)(struct sk_buff *skb,
 					      unsigned int matchoff,
 					      unsigned int matchlen);
 extern unsigned int (*nf_nat_sdp_addr_hook)(struct sk_buff *skb,
+					    unsigned int protoff,
 					    unsigned int dataoff,
 					    const char **dptr,
 					    unsigned int *datalen,
@@ -172,6 +132,7 @@ extern unsigned int (*nf_nat_sdp_addr_hook)(struct sk_buff *skb,
 					    enum sdp_header_types term,
 					    const union nf_inet_addr *addr);
 extern unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb,
+					    unsigned int protoff,
 					    unsigned int dataoff,
 					    const char **dptr,
 					    unsigned int *datalen,
@@ -179,12 +140,14 @@ extern unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb,
 					    unsigned int matchlen,
 					    u_int16_t port);
 extern unsigned int (*nf_nat_sdp_session_hook)(struct sk_buff *skb,
+					       unsigned int protoff,
 					       unsigned int dataoff,
 					       const char **dptr,
 					       unsigned int *datalen,
 					       unsigned int sdpoff,
 					       const union nf_inet_addr *addr);
 extern unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb,
+					     unsigned int protoff,
 					     unsigned int dataoff,
 					     const char **dptr,
 					     unsigned int *datalen,
@@ -211,7 +174,7 @@ extern int ct_sip_parse_address_param(const struct nf_conn *ct, const char *dptr
 				      unsigned int dataoff, unsigned int datalen,
 				      const char *name,
 				      unsigned int *matchoff, unsigned int *matchlen,
-				      union nf_inet_addr *addr);
+				      union nf_inet_addr *addr, bool delim);
 extern int ct_sip_parse_numerical_param(const struct nf_conn *ct, const char *dptr,
 					unsigned int off, unsigned int datalen,
 					const char *name,
@@ -223,6 +186,6 @@ extern int ct_sip_get_sdp_header(const struct nf_conn *ct, const char *dptr,
 				 enum sdp_header_types type,
 				 enum sdp_header_types term,
 				 unsigned int *matchoff, unsigned int *matchlen);
-#endif /* CONFIG_BCM_KF_NETFILTER */
+
 #endif /* __KERNEL__ */
 #endif /* __NF_CONNTRACK_SIP_H__ */

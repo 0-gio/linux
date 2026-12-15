@@ -1,851 +1,576 @@
-#if defined(CONFIG_BCM_KF_NETFILTER)
-/* RTSP helper for connection tracking. */
-
-/* (C) 2008 Broadcom Corporation
+/*
+ * RTSP extension for IP connection tracking
+ * (C) 2003 by Tom Marshall <tmarshall at real.com>
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * 2005-02-13: Harald Welte <laforge at netfilter.org>
+ * 	- port to 2.6
+ * 	- update to recent post-2.6.11 api changes
+ * 2006-09-14: Steven Van Acker <deepstar at singularity.be>
+ *	- removed calls to NAT code from conntrack helper: NAT no longer needed to use rtsp-conntrack
+ * 2007-04-18: Michael Guntsche <mike at it-loops.com>
+ * 			- Port to new NF API
+ * 2013-03-04: Il'inykh Sergey <sergeyi at inango-sw.com>. Inango Systems Ltd
+ *	- fixed rtcp nat mapping and other port mapping fixes
+ *	- simple TEARDOWN request handling
+ *	- codestyle fixes and other less significant bug fixes 
+ *
+ * based on ip_conntrack_irc.c
+ *
+ *      This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
+ *
+ * Module load syntax:
+ *   insmod nf_conntrack_rtsp.o ports=port1,port2,...port<MAX_PORTS>
+ *                              max_outstanding=n setup_timeout=secs
+ *
+ * If no ports are specified, the default will be port 554.
+ *
+ * With max_outstanding you can define the maximum number of not yet
+ * answered SETUP requests per RTSP session (default 8).
+ * With setup_timeout you can specify how long the system waits for
+ * an expected data channel (default 300 seconds).
+ *
  */
 
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/netfilter.h>
 #include <linux/ip.h>
-#include <linux/ipv6.h>
-#include <linux/ctype.h>
 #include <linux/inet.h>
-#include <linux/in.h>
-#include <net/checksum.h>
 #include <net/tcp.h>
 
 #include <net/netfilter/nf_conntrack.h>
-#include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_expect.h>
-#include <net/netfilter/nf_conntrack_ecache.h>
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <linux/netfilter/nf_conntrack_rtsp.h>
-#include <linux/iqos.h>
 
-MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Broadcom Corporation");
-MODULE_DESCRIPTION("RTSP connection tracking helper");
-MODULE_ALIAS("ip_conntrack_rtsp");
+#define NF_NEED_STRNCASECMP
+#define NF_NEED_STRTOU16
+#define NF_NEED_STRTOU32
+#define NF_NEED_NEXTLINE
+#include <linux/netfilter_helpers.h>
+#define NF_NEED_MIME_NEXTLINE
+#include <linux/netfilter_mime.h>
 
-#define RTSP_PORT 554
-
-/* This is slow, but it's simple. --RR */
-static char *rtsp_buffer;
-
-static DEFINE_SPINLOCK(nf_rtsp_lock);
+#include <linux/ctype.h>
 
 #define MAX_PORTS 8
-static u_int16_t ports[MAX_PORTS];
-static unsigned int ports_c;
-module_param_array(ports, ushort, &ports_c, 0400);
+static int ports[MAX_PORTS];
+static int num_ports = 0;
+static int max_outstanding = 8;
+static unsigned int setup_timeout = 300;
+
+MODULE_AUTHOR("Tom Marshall <tmarshall at real.com>");
+MODULE_DESCRIPTION("RTSP connection tracking module");
+MODULE_LICENSE("GPL");
+module_param_array(ports, int, &num_ports, 0400);
 MODULE_PARM_DESC(ports, "port numbers of RTSP servers");
+module_param(max_outstanding, int, 0400);
+MODULE_PARM_DESC(max_outstanding, "max number of outstanding SETUP requests per RTSP session");
+module_param(setup_timeout, int, 0400);
+MODULE_PARM_DESC(setup_timeout, "timeout on for unestablished data channels");
 
-#define RTSP_CHANNEL_MAX 8
-static int max_outstanding = RTSP_CHANNEL_MAX;
-module_param(max_outstanding, int, 0600);
-MODULE_PARM_DESC(max_outstanding,
-		 "max number of outstanding SETUP requests per RTSP session");
+static char *rtsp_buffer;
+static DEFINE_SPINLOCK(rtsp_buffer_lock);
 
-/* Single data channel */
-int (*nat_rtsp_channel_hook) (struct sk_buff *skb, struct nf_conn *ct,
-			      enum ip_conntrack_info ctinfo,
-			      unsigned int matchoff, unsigned int matchlen,
-			      struct nf_conntrack_expect *exp, int *delta);
-EXPORT_SYMBOL_GPL(nat_rtsp_channel_hook);
+static struct nf_conntrack_expect_policy rtsp_exp_policy;
 
-/* A pair of data channels (RTP/RTCP) */
-int (*nat_rtsp_channel2_hook) (struct sk_buff *skb, struct nf_conn *ct,
-			       enum ip_conntrack_info ctinfo,
-			       unsigned int matchoff, unsigned int matchlen,
-			       struct nf_conntrack_expect *rtp_exp,
-			       struct nf_conntrack_expect *rtcp_exp,
-			       char dash, int *delta);
-EXPORT_SYMBOL_GPL(nat_rtsp_channel2_hook);
-
-/* Modify parameters like client_port in Transport for single data channel */
-int (*nat_rtsp_modify_port_hook) (struct sk_buff *skb, struct nf_conn *ct,
-			      	  enum ip_conntrack_info ctinfo,
-			      	  unsigned int matchoff, unsigned int matchlen,
-			      	  __be16 rtpport, int *delta);
-EXPORT_SYMBOL_GPL(nat_rtsp_modify_port_hook);
-
-/* Modify parameters like client_port in Transport for multiple data channels*/
-int (*nat_rtsp_modify_port2_hook) (struct sk_buff *skb, struct nf_conn *ct,
-			       	   enum ip_conntrack_info ctinfo,
-			       	   unsigned int matchoff, unsigned int matchlen,
-			       	   __be16 rtpport, __be16 rtcpport,
-				   char dash, int *delta);
-EXPORT_SYMBOL_GPL(nat_rtsp_modify_port2_hook);
-
-/* Modify parameters like destination in Transport */
-int (*nat_rtsp_modify_addr_hook) (struct sk_buff *skb, struct nf_conn *ct,
-			 	  enum ip_conntrack_info ctinfo,
-			 	  int matchoff, int matchlen, int *delta);
-EXPORT_SYMBOL_GPL(nat_rtsp_modify_addr_hook);
-
-static int memmem(const char *haystack, int haystacklen,
-		  const char *needle, int needlelen)
-{
-	const char *p = haystack;
-	int l = haystacklen - needlelen + 1;
-	char c = *needle;
-
-	while(l-- > 0) { /* "!=0" won't handle haystacklen less than needlelen, need ">" */
-		if (*p++ == c) {
-			if (memcmp(p, needle+1, needlelen-1) == 0)
-				return p - haystack - 1;
-		}
-	}
-	return -1;
-}
-
-static int memstr(const char *haystack, int haystacklen,
-		  const char *needle, int needlelen)
-{
-	const char *p = haystack;
-	int l = haystacklen - needlelen + 1;
-	char c = *needle;
-
-	if (isalpha(c)) {
-		char lower = __tolower(c);
-		char upper = __toupper(c);
-
-		while(l-- > 0) {  /* "!=0" won't handle haystacklen less than needlelen, need ">" */
-			if (*p == lower || *p == upper) {
-				if (strncasecmp(p, needle, needlelen) == 0)
-					return p - haystack;
-			}
-			p++;
-		}
-	} else {
-		while(l-- > 0) {
-			if (*p++ == c) {
-				if (strncasecmp(p, needle+1, needlelen-1) == 0)
-					return p - haystack - 1;
-			}
-		}
-	}
-	return -1;
-}
-
-static int get_cseq(const char *str)
-{
-	unsigned long cseq = 0, i = 0;
-	char c = *str;
-	while(i++ < 10 && c && c != 0xd && c>='0' && c <= '9'){
-		cseq = (cseq * 10) + (c - '0');
-		c = *(str + i);
-	}
-	if(!cseq)
-		cseq = -1;
-	return (int) cseq;
-}
-
-/* Get next message in a packet */
-static int get_next_message(const char *tcpdata, int tcpdatalen,
-			    int *msgoff, int *msglen, int *msghdrlen)
-{
-	if (*msglen == 0) { /* The first message */
-		*msgoff = 0;
-	} else {
-		*msgoff += *msglen;
-		if ((*msgoff + 4) >= tcpdatalen) /* No more message */
-			return 0;
-	}
-
-	/* Get message header length */
-	*msghdrlen = memmem(tcpdata+*msgoff, tcpdatalen-*msgoff, "\r\n\r\n", 4);
-	if (*msghdrlen < 0) {
-		*msghdrlen = *msglen = tcpdatalen - *msgoff;
-	} else {
-		/* Get message length including SDP */
-		int cloff = memstr(tcpdata+*msgoff, *msghdrlen, "Content-Length: ", 16);
-		if (cloff < 0) {
-			*msglen = *msghdrlen + 4;
-		} else {
-			unsigned long cl = simple_strtoul(tcpdata+*msgoff+cloff+16, NULL, 10);
-			*msglen = *msghdrlen + 4 + cl;
-		}
-	}
-
-	return 1;
-}
-
-/* Get next client_port parameter in a Transport header */
-static int get_next_client_port(const char *tcpdata, int tpoff, int tplen,
-				int *portoff, int *portlen,
-				__be16 *rtpport, __be16 *rtcpport,
-				char *dash)
-{
-	int off;
-	char *p;
-
-	if (*portlen == 0) { /* The first client_port */
-		*portoff = tpoff;
-	} else {
-		*portoff += *portlen;
-		if (*portoff >= tpoff + tplen) /* No more data */
-			return 0;
-	}
-
-	off = memmem(tcpdata+*portoff, tplen-(*portoff-tpoff),
-		     ";client_port=", 13);
-	if (off < 0)
-		return 0;
-	*portoff += off + 13;
-
-	*rtpport = htons((unsigned short)simple_strtoul(tcpdata+*portoff,
-							&p, 10));
-	if (*p != '-' && *p != '/') {
-		*dash = 0;
-	} else {
-		*dash = *p++;
-		*rtcpport = htons((unsigned short)simple_strtoul(p, &p, 10));
-	}
-	*portlen = p - tcpdata - *portoff;
-	return 1;
-}
-
-/* Get next destination=<ip>:<port> parameter in a Transport header
- * This is not a standard parameter, so far, it's only seen in some customers'
- * products.
- */
-static int get_next_dest_ipport(const char *tcpdata, int tpoff, int tplen,
-				int *destoff, int *destlen, __be32 *dest,
-				int *portoff, int *portlen, __be16 *port)
-{
-	int off;
-	char *p;
-
-	if (*destlen == 0) { /* The first destination */
-		*destoff = tpoff;
-	} else {
-		*destoff += *destlen + 1 + *portlen;
-		if (*destoff >= tpoff + tplen) /* No more data */
-			return 0;
-	}
-
-	off = memmem(tcpdata+*destoff, tplen-(*destoff-tpoff),
-		     ";destination=", 13);
-	if (off < 0)
-		return 0;
-	*destoff += off + 13;
-
-        if (in4_pton(tcpdata+*destoff, tplen-(*destoff-tpoff), (u8 *)dest,
-                     -1, (const char **)&p) == 0) {
-		return 0;
-	}
-	*destlen = p - tcpdata - *destoff;
-
-	if (*p != ':') {
-		return 0;
-	}
-	*portoff = p - tcpdata + 1;
-
-	*port = htons((unsigned short)simple_strtoul(tcpdata+*portoff, &p, 10));
-	*portlen = p - tcpdata - *portoff;
-
-	return 1;
-}
-
-/* Get next destination parameter in a Transport header */
-static int get_next_destination(const char *tcpdata, int tpoff, int tplen,
-				int *destoff, int *destlen, __be32 *dest)
-{
-	int off;
-	char *p;
-
-	if (*destlen == 0) { /* The first destination */
-		*destoff = tpoff;
-	} else {
-		*destoff += *destlen;
-		if (*destoff >= tpoff + tplen) /* No more data */
-			return 0;
-	}
-
-	off = memmem(tcpdata+*destoff, tplen-(*destoff-tpoff),
-		     ";destination=", 13);
-	if (off < 0)
-		return 0;
-	*destoff += off + 13;
-
-        if (in4_pton(tcpdata+*destoff, tplen-(*destoff-tpoff), (u8 *)dest,
-                     -1, (const char **)&p)) {
-		*destlen = p - tcpdata - *destoff;
-		return 1;
-	} else {
-		return 0;
-	}
-}
-
-static int expect_rtsp_channel(struct sk_buff *skb, struct nf_conn *ct,
-			       enum ip_conntrack_info ctinfo,
-			       int portoff, int portlen,
-			       __be16 rtpport, int *delta)
-{
-	int ret = 0;
-	int dir = CTINFO2DIR(ctinfo);
-	struct nf_conntrack_expect *rtp_exp;
-	typeof(nat_rtsp_channel_hook) nat_rtsp_channel;
-
-	if (rtpport == 0)
-		return -1;
-
-	/* Create expect for RTP */
-	if ((rtp_exp = nf_ct_expect_alloc(ct)) == NULL)
-		return -1;
-
-	nf_ct_expect_init(rtp_exp, NF_CT_EXPECT_CLASS_DEFAULT, nf_ct_l3num(ct),
-			  NULL, &ct->tuplehash[!dir].tuple.dst.u3,
-			  IPPROTO_UDP, NULL, &rtpport);
-
-	if ((nat_rtsp_channel = rcu_dereference(nat_rtsp_channel_hook)) &&
-	    ct->status & IPS_NAT_MASK) {
-		/* NAT needed */
-		ret = nat_rtsp_channel(skb, ct, ctinfo, portoff, portlen,
-				       rtp_exp, delta);
-	} else {		/* Conntrack only */
-		if (nf_ct_expect_related(rtp_exp) == 0) {
-			pr_debug("nf_ct_rtsp: expect RTP ");
-			nf_ct_dump_tuple(&rtp_exp->tuple);
-		} else
-			ret = -1;
-	}
-
-	nf_ct_expect_put(rtp_exp);
-
-	return ret;
-}
-
-static int expect_rtsp_channel2(struct sk_buff *skb, struct nf_conn *ct,
-				enum ip_conntrack_info ctinfo,
-				int portoff, int portlen,
-				__be16 rtpport, __be16 rtcpport,
-				char dash, int *delta)
-{
-	int ret = 0;
-	int dir = CTINFO2DIR(ctinfo);
-	struct nf_conntrack_expect *rtp_exp;
-	struct nf_conntrack_expect *rtcp_exp;
-	typeof(nat_rtsp_channel2_hook) nat_rtsp_channel2;
-
-	if (rtpport == 0 || rtcpport == 0)
-		return -1;
-
-	/* Create expect for RTP */
-	if ((rtp_exp = nf_ct_expect_alloc(ct)) == NULL)
-		return -1;
-	nf_ct_expect_init(rtp_exp, NF_CT_EXPECT_CLASS_DEFAULT ,nf_ct_l3num(ct),
-			  NULL, &ct->tuplehash[!dir].tuple.dst.u3,
-			  IPPROTO_UDP, NULL, &rtpport);
-
-	/* Create expect for RTCP */
-	if ((rtcp_exp = nf_ct_expect_alloc(ct)) == NULL) {
-		nf_ct_expect_put(rtp_exp);
-		return -1;
-	}
-	nf_ct_expect_init(rtcp_exp, NF_CT_EXPECT_CLASS_DEFAULT, nf_ct_l3num(ct),
-			  NULL, &ct->tuplehash[!dir].tuple.dst.u3,
-			  IPPROTO_UDP, NULL, &rtcpport);
-
-	if ((nat_rtsp_channel2 = rcu_dereference(nat_rtsp_channel2_hook)) &&
-	    ct->status & IPS_NAT_MASK) {
-		/* NAT needed */
-		ret = nat_rtsp_channel2(skb, ct, ctinfo, portoff, portlen,
-				   	rtp_exp, rtcp_exp, dash, delta);
-	} else {		/* Conntrack only */
-		if (nf_ct_expect_related(rtp_exp) == 0) {
-			if (nf_ct_expect_related(rtcp_exp) == 0) {
-				pr_debug("nf_ct_rtsp: expect RTP ");
-				nf_ct_dump_tuple(&rtp_exp->tuple);
-				pr_debug("nf_ct_rtsp: expect RTCP ");
-				nf_ct_dump_tuple(&rtcp_exp->tuple);
-			} else {
-				nf_ct_unexpect_related(rtp_exp);
-				ret = -1;
-			}
-		} else
-			ret = -1;
-	}
-
-	nf_ct_expect_put(rtp_exp);
-	nf_ct_expect_put(rtcp_exp);
-
-	return ret;
-}
-
-static void set_normal_timeout(struct nf_conn *ct, struct sk_buff *skb)
-{
-	struct nf_conn *child;
-
-	/* nf_conntrack_lock is locked inside __nf_ct_refresh_acct, locking here results in a deadlock */
-	/* write_lock_bh(&nf_conntrack_lock); */ 
-	list_for_each_entry(child, &ct->derived_connections, derived_list) {
-		child->derived_timeout = 5*HZ;
-		nf_ct_refresh(child, skb, 5*HZ);
-	}
-	/* write_unlock_bh(&nf_conntrack_lock); */
-}
-
-static void set_long_timeout(struct nf_conn *ct, struct sk_buff *skb)
-{
-	struct nf_conn *child;
-
-	/* write_lock_bh(&nf_conntrack_lock); */
-	list_for_each_entry(child, &ct->derived_connections, derived_list) {
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-		blog_lock();
-		if ((child->blog_key[IP_CT_DIR_ORIGINAL] != BLOG_KEY_NONE)
-			|| (child->blog_key[IP_CT_DIR_REPLY] != BLOG_KEY_NONE)) {
-			/* remove flow from flow cache */
-			blog_notify(DESTROY_FLOWTRACK, (void*)child,
-								(uint32_t)child->blog_key[IP_CT_DIR_ORIGINAL],
-								(uint32_t)child->blog_key[IP_CT_DIR_REPLY]);
-
-			/* Safe: In case blog client does not set key to 0 explicilty */
-			child->blog_key[IP_CT_DIR_ORIGINAL] = BLOG_KEY_NONE;
-			child->blog_key[IP_CT_DIR_REPLY]    = BLOG_KEY_NONE;
-			set_bit(IPS_BLOG_BIT, &child->status);  /* Enable conntrack blogging */
-		}
-		blog_unlock();
+unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
+				 enum ip_conntrack_info ctinfo,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
+				 unsigned int protoff,
 #endif
-		nf_ct_refresh(child, skb, 3600*HZ);
+				 unsigned int matchoff, unsigned int matchlen,
+				 struct ip_ct_rtsp_expect* prtspexp,
+				 struct nf_conntrack_expect *rtp_exp,
+				 struct nf_conntrack_expect *rtcp_exp);
+
+EXPORT_SYMBOL_GPL(nf_nat_rtsp_hook);
+
+/*
+ * Max mappings we will allow for one RTSP connection (for RTP, the number
+ * of allocated ports is twice this value).  Note that SMIL burns a lot of
+ * ports so keep this reasonably high.  If this is too low, you will see a
+ * lot of "no free client map entries" messages.
+ */
+#define MAX_PORT_MAPS 16
+
+/*** default port list was here in the masq code: 554, 3030, 4040 ***/
+
+#define SKIP_WSPACE(ptr,len,off) while(off < len && isspace(*(ptr+off))) { off++; }
+
+/*
+ * Parse an RTSP packet.
+ *
+ * Returns zero if parsing failed.
+ *
+ * Parameters:
+ *  IN      ptcp        tcp data pointer
+ *  IN      tcplen      tcp data len
+ *  IN/OUT  ptcpoff     points to current tcp offset
+ *  OUT     phdrsoff    set to offset of rtsp headers
+ *  OUT     phdrslen    set to length of rtsp headers
+ *  OUT     pcseqoff    set to offset of CSeq header
+ *  OUT     pcseqlen    set to length of CSeq header
+ */
+static int
+rtsp_parse_message(char* ptcp, uint tcplen, uint* ptcpoff,
+		   uint* phdrsoff, uint* phdrslen,
+		   uint* pcseqoff, uint* pcseqlen,
+		   uint* transoff, uint* translen)
+{
+	uint	entitylen = 0;
+	uint	lineoff;
+	uint	linelen;
+	
+	if (!nf_nextline(ptcp, tcplen, ptcpoff, &lineoff, &linelen))
+		return 0;
+	
+	*phdrsoff = *ptcpoff;
+	while (nf_mime_nextline(ptcp, tcplen, ptcpoff, &lineoff, &linelen)) {
+		if (linelen == 0) {
+			if (entitylen > 0)
+				*ptcpoff += min(entitylen, tcplen - *ptcpoff);
+			break;
+		}
+		if (lineoff+linelen > tcplen) {
+			pr_info("!! overrun !!\n");
+			break;
+		}
+
+		if (nf_strncasecmp(ptcp+lineoff, "CSeq:", 5) == 0) {
+			*pcseqoff = lineoff;
+			*pcseqlen = linelen;
+		} 
+
+		if (nf_strncasecmp(ptcp+lineoff, "Transport:", 10) == 0) {
+			*transoff = lineoff;
+			*translen = linelen;
+		}
+		
+		if (nf_strncasecmp(ptcp+lineoff, "Content-Length:", 15) == 0) {
+			uint off = lineoff+15;
+			SKIP_WSPACE(ptcp+lineoff, linelen, off);
+			nf_strtou32(ptcp+off, &entitylen);
+		}
 	}
-	/*	write_unlock_bh(&nf_conntrack_lock); */
+	*phdrslen = (*ptcpoff) - (*phdrsoff);
+	
+	return 1;
+}
+
+/*
+ * Find lo/hi client ports (if any) in transport header
+ * In:
+ *   ptcp, tcplen = packet
+ *   tranoff, tranlen = buffer to search
+ *
+ * Out:
+ *   pport_lo, pport_hi = lo/hi ports (host endian)
+ *
+ * Returns nonzero if any client ports found
+ *
+ * Note: it is valid (and expected) for the client to request multiple
+ * transports, so we need to parse the entire line.
+ */
+static int
+rtsp_parse_transport(char* ptran, uint tranlen,
+		     struct ip_ct_rtsp_expect* prtspexp)
+{
+	int  rc = 0;
+	uint off = 0;
+	
+	if (tranlen < 10 || !iseol(ptran[tranlen-1]) ||
+	    nf_strncasecmp(ptran, "Transport:", 10) != 0) {
+		pr_info("sanity check failed\n");
+		return 0;
+	}
+	
+	pr_debug("tran='%.*s'\n", (int)tranlen, ptran);
+	off += 10;
+	SKIP_WSPACE(ptran, tranlen, off);
+	
+	/* Transport: tran;field;field=val,tran;field;field=val,... */
+	while (off < tranlen) {
+		const char* pparamend;
+		uint        nextparamoff;
+		
+		pparamend = memchr(ptran+off, ',', tranlen-off);
+		pparamend = (pparamend == NULL) ? ptran+tranlen : pparamend+1;
+		nextparamoff = pparamend-ptran;
+		
+		while (off < nextparamoff) {
+			const char* pfieldend;
+			uint        nextfieldoff;
+			
+			pfieldend = memchr(ptran+off, ';', nextparamoff-off);
+			nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
+		   
+			if (strncmp(ptran+off, "client_port=", 12) == 0) {
+				u_int16_t   port;
+				uint        numlen;
+
+				off += 12;
+				numlen = nf_strtou16(ptran+off, &port);
+				off += numlen;
+				if (prtspexp->loport != 0 && prtspexp->loport != port)
+					pr_debug("multiple ports found, port %hu ignored\n", port);
+				else {
+					pr_debug("lo port found : %hu\n", port);
+					prtspexp->loport = prtspexp->hiport = port;
+					if (ptran[off] == '-') {
+						off++;
+						numlen = nf_strtou16(ptran+off, &port);
+						off += numlen;
+						prtspexp->pbtype = pb_range;
+						prtspexp->hiport = port;
+						
+						// If we have a range, assume rtp:
+						// loport must be even, hiport must be loport+1
+						if ((prtspexp->loport & 0x0001) != 0 ||
+						    prtspexp->hiport != prtspexp->loport+1) {
+							pr_debug("incorrect range: %hu-%hu, correcting\n",
+							       prtspexp->loport, prtspexp->hiport);
+							prtspexp->loport &= 0xfffe;
+							prtspexp->hiport = prtspexp->loport+1;
+						}
+					} else if (ptran[off] == '/') {
+						off++;
+						numlen = nf_strtou16(ptran+off, &port);
+						off += numlen;
+						prtspexp->pbtype = pb_discon;
+						prtspexp->hiport = port;
+					}
+					rc = 1;
+				}
+			}
+			
+			/*
+			 * Note we don't look for the destination parameter here.
+			 * If we are using NAT, the NAT module will handle it.  If not,
+			 * and the client is sending packets elsewhere, the expectation
+			 * will quietly time out.
+			 */
+			
+			off = nextfieldoff;
+		}
+		
+		off = nextparamoff;
+	}
+	
+	return rc;
 }
 
 
-static int help(struct sk_buff *skb, unsigned int protoff,
-		struct nf_conn *ct, enum ip_conntrack_info ctinfo)
+/*** conntrack functions ***/
+
+/* outbound packet: client->server */
+
+static inline int
+help_out(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
+	 struct nf_conn *ct, enum ip_conntrack_info ctinfo,
+	 unsigned int protoff)
+#else
+	 struct nf_conn *ct, enum ip_conntrack_info ctinfo)
+#endif
 {
-	int dir = CTINFO2DIR(ctinfo);
-	struct nf_conn_help *hlp = nfct_help(ct);
-	struct tcphdr _tcph, *th;
-	unsigned int tcpdataoff, tcpdatalen;
-	char *tcpdata;
-	int msgoff, msglen, msghdrlen;
-	int tpoff, tplen;
-	int portlen = 0;
-	int portoff = 0;
-	__be16 rtpport = 0;
-	__be16 rtcpport = 0;
-	char dash = 0;
-	int destlen = 0;
-	int destoff = 0;
-	__be32 dest = 0;
-	typeof(nat_rtsp_modify_addr_hook) nat_rtsp_modify_addr;
-	typeof(nat_rtsp_modify_port_hook) nat_rtsp_modify_port;
-	typeof(nat_rtsp_modify_port2_hook) nat_rtsp_modify_port2;
+	struct ip_ct_rtsp_expect expinfo;
+	
+	int dir = CTINFO2DIR(ctinfo);   /* = IP_CT_DIR_ORIGINAL */
+	//struct  tcphdr* tcph = (void*)iph + iph->ihl * 4;
+	//uint    tcplen = pktlen - iph->ihl * 4;
+	char*   pdata = rb_ptr;
+	//uint    datalen = tcplen - tcph->doff * 4;
+	uint    dataoff = 0;
+	int ret = NF_ACCEPT;
+	
+	struct nf_conntrack_expect *rtp_exp;
+	struct nf_conntrack_expect *rtcp_exp = NULL;
+	
+	__be16 be_loport;
+	__be16 be_hiport;
+	
+	typeof(nf_nat_rtsp_hook) nf_nat_rtsp;
 
-	/* Until there's been traffic both ways, don't look in packets. */
-	if (ctinfo != IP_CT_ESTABLISHED
-	    && ctinfo != IP_CT_ESTABLISHED+IP_CT_IS_REPLY) {
-		return NF_ACCEPT;
-	}
-	pr_debug("nf_ct_rtsp: skblen = %u\n", skb->len);
+	memset(&expinfo, 0, sizeof(expinfo));
+	
+	while (dataoff < datalen) {
+		uint cmdoff = dataoff;
+		uint hdrsoff = 0;
+		uint hdrslen = 0;
+		uint cseqoff = 0;
+		uint cseqlen = 0;
+		uint transoff = 0;
+		uint translen = 0;
+		uint off;
+		
+		if (!rtsp_parse_message(pdata, datalen, &dataoff,
+					&hdrsoff, &hdrslen,
+					&cseqoff, &cseqlen,
+					&transoff, &translen))
+			break;      /* not a valid message */
 
-	/* Get TCP header */
-	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
-	if (th == NULL) {
-		return NF_ACCEPT;
-	}
+		if (strncmp(pdata+cmdoff, "TEARDOWN ", 9) == 0) {
+			pr_debug("teardown handled\n");
+			nf_ct_remove_expectations(ct); /* FIXME must be session id aware */
+			break;
+		}
 
-	/* Get TCP payload offset */
-	tcpdataoff = protoff + th->doff * 4;
-	if (tcpdataoff >= skb->len) { /* No data? */
-		return NF_ACCEPT;
-	}
+		if (strncmp(pdata+cmdoff, "SETUP ", 6) != 0)
+			continue;   /* not a SETUP message */
 
-	/* Get TCP payload length */
-	tcpdatalen = skb->len - tcpdataoff;
+		pr_debug("found a setup message\n");
 
-	spin_lock_bh(&nf_rtsp_lock);
+		off = 0;
+		if(translen)
+			rtsp_parse_transport(pdata+transoff, translen, &expinfo);
 
-	/* Get TCP payload pointer */
-	tcpdata = skb_header_pointer(skb, tcpdataoff, tcpdatalen, rtsp_buffer);
-	BUG_ON(tcpdata == NULL);
+		if (expinfo.loport == 0) {
+			pr_debug("no udp transports found\n");
+			continue;   /* no udp transports found */
+		}
 
-	/* There may be more than one message in a packet, check them
-	 * one by one */
-	msgoff = msglen = msghdrlen = 0;
-	while(get_next_message(tcpdata, tcpdatalen, &msgoff, &msglen,
-			       &msghdrlen)) {
-		/* Messages from LAN side through MASQUERADED connections */
-		if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
-			   &ct->tuplehash[!dir].tuple.dst.u3,
-			   sizeof(ct->tuplehash[dir].tuple.src.u3)) != 0) {
-			if(memcmp(tcpdata+msgoff, "PAUSE ", 6) == 0) {
-				int cseq = memmem(tcpdata+msgoff, msglen, "CSeq: ", 6);
-				if(cseq == -1) {
-				        /* Fix the IOP issue with DSS on Drawin system */
-				        cseq = memmem(tcpdata+msgoff, msglen, "Cseq: ", 6);
-				        if(cseq == -1) {
-					   pr_debug("nf_ct_rtsp: wrong PAUSE msg\n");
-				        } else {
-					   cseq = get_cseq(tcpdata+msgoff+cseq+6);
-				        }
-				} else {
-					cseq = get_cseq(tcpdata+msgoff+cseq+6);
-				}
-				
-				pr_debug("nf_ct_rtsp: PAUSE, CSeq=%d\n", cseq);
-				hlp->help.ct_rtsp_info.paused = cseq;
-				continue;
-			} else {
-				hlp->help.ct_rtsp_info.paused = 0;
+		pr_debug("udp transport found, ports=(%d,%hu,%hu)\n",
+			 (int)expinfo.pbtype, expinfo.loport, expinfo.hiport);
+
+
+		be_loport = htons(expinfo.loport);
+
+		rtp_exp = nf_ct_expect_alloc(ct);
+		if (rtp_exp == NULL) {
+			ret = NF_DROP;
+			goto out;
+		}
+
+		nf_ct_expect_init(rtp_exp, NF_CT_EXPECT_CLASS_DEFAULT,
+				  nf_ct_l3num(ct),
+				  &ct->tuplehash[!dir].tuple.src.u3,
+				  &ct->tuplehash[!dir].tuple.dst.u3,
+				  IPPROTO_UDP, NULL, &be_loport);
+
+		rtp_exp->flags = 0;
+
+		if (expinfo.pbtype == pb_range) {
+			pr_debug("setup expectation for rtcp\n");
+
+			be_hiport = htons(expinfo.hiport);
+			rtcp_exp = nf_ct_expect_alloc(ct);
+			if (rtcp_exp == NULL) {
+				ret = NF_DROP;
+				goto out1;
 			}
-			if(memcmp(tcpdata+msgoff, "TEARDOWN ", 9) == 0) {
-				pr_debug("nf_ct_rtsp: TEARDOWN\n");
-				set_normal_timeout(ct, skb);
-				continue;
-			} else if(memcmp(tcpdata+msgoff, "SETUP ", 6) != 0) {
-				continue;
-			}
-			
-			/* Now begin to process SETUP message */
-			pr_debug("nf_ct_rtsp: SETUP\n");
-		/* Reply message that's from WAN side. */
+
+			nf_ct_expect_init(rtcp_exp, NF_CT_EXPECT_CLASS_DEFAULT,
+					  nf_ct_l3num(ct),
+					  &ct->tuplehash[!dir].tuple.src.u3,
+					  &ct->tuplehash[!dir].tuple.dst.u3,
+					  IPPROTO_UDP, NULL, &be_hiport);
+
+			rtcp_exp->flags = 0;
+
+			pr_debug("expect_related %pI4:%u-%u-%pI4:%u-%u\n",
+				   &rtp_exp->tuple.src.u3.ip,
+				   ntohs(rtp_exp->tuple.src.u.udp.port),
+				   ntohs(rtcp_exp->tuple.src.u.udp.port),
+				   &rtp_exp->tuple.dst.u3.ip,
+				   ntohs(rtp_exp->tuple.dst.u.udp.port),
+				   ntohs(rtcp_exp->tuple.dst.u.udp.port));
 		} else {
-			/* We only check replies */
-			if(memcmp(tcpdata+msgoff, "RTSP/", 5) != 0)
-				continue;
-			
-			pr_debug("nf_ct_rtsp: Reply message\n");
-
-		 	/* Response to a previous PAUSE message */
-			if (hlp->help.ct_rtsp_info.paused) {
-				int cseq = memmem(tcpdata+msgoff, msglen, "CSeq: ", 6);
-				if(cseq == -1) {
-				        /* Fix the IOP issue with DSS on Drawin system */
-				        cseq = memmem(tcpdata+msgoff, msglen, "Cseq: ", 6);
-				        if(cseq == -1) {
-					   pr_debug("nf_ct_rtsp: wrong reply msg\n");
-				        } else {
-					   cseq = get_cseq(tcpdata+msgoff+cseq+6);
-				        }
-				} else {
-					cseq = get_cseq(tcpdata+msgoff+cseq+6);
-				}
-				if(cseq == hlp->help.ct_rtsp_info.paused) {
-				pr_debug("nf_ct_rtsp: Reply to PAUSE\n");
-				set_long_timeout(ct, skb);
-				hlp->help.ct_rtsp_info.paused = 0;
-				goto end;
-			}
-			
-			}
-			
-			/* Now begin to process other reply message */
+			pr_debug("expect_related %pI4:%u-%pI4:%u\n",
+					&rtp_exp->tuple.src.u3.ip,
+					ntohs(rtp_exp->tuple.src.u.udp.port),
+					&rtp_exp->tuple.dst.u3.ip,
+					ntohs(rtp_exp->tuple.dst.u.udp.port));
 		}
 
-		/* Get Transport header offset */
-		tpoff = memmem(tcpdata+msgoff+6, msghdrlen-6,
-			       "\r\nTransport: ", 13);
-		if (tpoff < 0)
-			continue;
-		tpoff += msgoff + 6 + 13;
-
-		/* Get Transport header length */
-		tplen = memmem(tcpdata+tpoff, msghdrlen-(tpoff - msgoff),
-			       "\r\n", 2);
-		if (tplen < 0)
-			tplen = msghdrlen - (tpoff - msgoff);
-
-		/* There maybe more than one client_port parameter in this
-		 * field, we'll process each of them. I know not all of them
-		 * are unicast UDP ports, but that is the only situation we
-		 * care about so far. So just KISS. */
-		portoff = portlen = 0;
-		while(get_next_client_port(tcpdata, tpoff, tplen,
-					   &portoff, &portlen,
-					   &rtpport, &rtcpport, &dash)) {
-			int ret=0, delta;
-
-			if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
-			   	   &ct->tuplehash[!dir].tuple.dst.u3,
-			   	   sizeof(ct->tuplehash[dir].tuple.src.u3))
-			    != 0) {
-				/* LAN to WAN */
-				if (dash == 0) {
-					/* Single data channel */
-					ret = expect_rtsp_channel(skb, ct,
-								  ctinfo,
-			 					  portoff,
-								  portlen,
-								  rtpport,
-								  &delta);
-				} else {
-					/* A pair of data channels (RTP/RTCP)*/
-					ret = expect_rtsp_channel2(skb, ct,
-								   ctinfo,
-								   portoff,
-								   portlen,
-								   rtpport,
-								   rtcpport,
-								   dash,
-								   &delta);
+		nf_nat_rtsp = rcu_dereference(nf_nat_rtsp_hook);
+		if (nf_nat_rtsp && ct->status & IPS_NAT_MASK)
+			/* pass the request off to the nat helper */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
+			ret = nf_nat_rtsp(skb, ctinfo, protoff, hdrsoff, hdrslen,
+					  &expinfo, rtp_exp, rtcp_exp);
+#else
+			ret = nf_nat_rtsp(skb, ctinfo, hdrsoff, hdrslen,
+					  &expinfo, rtp_exp, rtcp_exp);
+#endif
+		else {
+			if (nf_ct_expect_related(rtp_exp) == 0) {
+				if (rtcp_exp && nf_ct_expect_related(rtcp_exp) != 0) {
+					nf_ct_unexpect_related(rtp_exp);
+					pr_info("nf_conntrack_expect_related failed for rtcp\n");
+					ret = NF_DROP;
 				}
 			} else {
-				nat_rtsp_modify_port = rcu_dereference(
-					nat_rtsp_modify_port_hook);
-				nat_rtsp_modify_port2 = rcu_dereference(
-					nat_rtsp_modify_port2_hook);
-				/* WAN to LAN */
-				if (dash == 0 ) {
-					/* Single data channel */
-					if (nat_rtsp_modify_port) {
-					ret = nat_rtsp_modify_port(skb, ct,
-								   ctinfo,
-								   portoff,
-								   portlen,
-								   rtpport,
-								   &delta);
-					}
-				} else {
-					/* A pair of data channels (RTP/RTCP)*/
-					if (nat_rtsp_modify_port2) {
-					ret = nat_rtsp_modify_port2(skb, ct,
-								    ctinfo,
-								    portoff,
-								    portlen,
-								    rtpport,
-								    rtcpport,
-								    dash,
-								    &delta);
-					}
-				}
-			}
-
-            /* register the RTP ports with ingress QoS classifier */
-            pr_debug("\n RTP Port = %d, RTCP Port = %d\n", rtpport, rtcpport);
-            iqos_add_L4port(IPPROTO_UDP, rtpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
-            iqos_add_L4port(IPPROTO_UDP, rtcpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
-
-			if (ret < 0)
-				goto end;
-
-			if (delta) {
-				/* Packet length has changed, we need to adjust
-				 * everthing */
-				tcpdatalen += delta;
-				msglen += delta;
-				msghdrlen += delta;
-				tplen += delta;
-				portlen += delta;
-
-				/* Relocate TCP payload pointer */
-				tcpdata = skb_header_pointer(skb,
-							     tcpdataoff,
-							     tcpdatalen,
-							     rtsp_buffer);
-				BUG_ON(tcpdata == NULL);
+				pr_info("nf_conntrack_expect_related failed for rtp\n");
+				ret = NF_DROP;
 			}
 		}
-
-		/* Process special destination=<ip>:<port> parameter in 
-		 * Transport header. This is not a standard parameter,
-		 * so far, it's only seen in some customers' products.
- 		 */
-		while(get_next_dest_ipport(tcpdata, tpoff, tplen,
-					   &destoff, &destlen, &dest,
-					   &portoff, &portlen, &rtpport)) {
-			int ret = 0, delta;
-
-			/* Process the port part */
-			if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
-			   	   &ct->tuplehash[!dir].tuple.dst.u3,
-			   	   sizeof(ct->tuplehash[dir].tuple.src.u3))
-			    != 0) {
-				/* LAN to WAN */
-				ret = expect_rtsp_channel(skb, ct, ctinfo,
-							  portoff, portlen,
-							  rtpport, &delta);
-			} else {
-				/* WAN to LAN */
-				if ((nat_rtsp_modify_port = rcu_dereference(
-				    nat_rtsp_modify_port_hook))) {
-					ret = nat_rtsp_modify_port(skb, ct,
-								   ctinfo,
-								   portoff,
-								   portlen,
-								   rtpport,
-								   &delta);
-				}
-			}
-            
-            /* register the RTP ports with ingress QoS classifier */
-            pr_debug("\n RTP Port = %d\n", rtpport);
-            iqos_add_L4port(IPPROTO_UDP, rtpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
-
-			if (ret < 0)
-				goto end;
-
-			if (delta) {
-				/* Packet length has changed, we need to adjust
-				 * everthing */
-				tcpdatalen += delta;
-				msglen += delta;
-				msghdrlen += delta;
-				tplen += delta;
-				portlen += delta;
-
-				/* Relocate TCP payload pointer */
-				tcpdata = skb_header_pointer(skb,
-							     tcpdataoff,
-							     tcpdatalen,
-							     rtsp_buffer);
-				BUG_ON(tcpdata == NULL);
-			}
-
-			/* Then the IP part */
-			if (dest != ct->tuplehash[dir].tuple.src.u3.ip)
-				continue;
-			if ((nat_rtsp_modify_addr =
-			     rcu_dereference(nat_rtsp_modify_addr_hook)) &&
-			    ct->status & IPS_NAT_MASK) {
-			}
-			/* NAT needed */
-			ret = nat_rtsp_modify_addr(skb, ct, ctinfo,
-						   destoff, destlen, &delta);
-			if (ret < 0)
-				goto end;
-
-			if (delta) {
-				/* Packet length has changed, we need
-				 * to adjust everthing */
-				tcpdatalen += delta;
-				msglen += delta;
-				msghdrlen += delta;
-				tplen += delta;
-				portlen += delta;
-
-				/* Relocate TCP payload pointer */
-				tcpdata = skb_header_pointer(skb, tcpdataoff,
-							     tcpdatalen,
-							     rtsp_buffer);
-				BUG_ON(tcpdata == NULL);
-			}
+		if (rtcp_exp) {
+			nf_ct_expect_put(rtcp_exp);
 		}
-
-		if ((nat_rtsp_modify_addr =
-		     rcu_dereference(nat_rtsp_modify_addr_hook)) &&
-		    ct->status & IPS_NAT_MASK) {
-			destoff = destlen = 0;
-			while(get_next_destination(tcpdata, tpoff, tplen,
-					   	   &destoff, &destlen, &dest)) {
-				int ret, delta;
-				
-				if (dest != ct->tuplehash[dir].tuple.src.u3.ip)
-					continue;
-
-				/* NAT needed */
-				ret = nat_rtsp_modify_addr(skb, ct, ctinfo,
-							   destoff, destlen,
-				   			   &delta);
-				if (ret < 0)
-					goto end;
-
-				if (delta) {
-					/* Packet length has changed, we need
-					 * to adjust everthing */
-					tcpdatalen += delta;
-					msglen += delta;
-					msghdrlen += delta;
-					tplen += delta;
-					portlen += delta;
-
-					/* Relocate TCP payload pointer */
-					tcpdata = skb_header_pointer(skb,
-							     tcpdataoff,
-							     tcpdatalen,
-							     rtsp_buffer);
-					BUG_ON(tcpdata == NULL);
-				}
-
-			}
-		}
+out1:
+		nf_ct_expect_put(rtp_exp);
+		goto out;
 	}
+out:
 
-end:
-	spin_unlock_bh(&nf_rtsp_lock);
+	return ret;
+}
+
+
+static inline int
+help_in(struct sk_buff *skb, size_t pktlen,
+	struct nf_conn* ct, enum ip_conntrack_info ctinfo)
+{
 	return NF_ACCEPT;
 }
 
-static struct nf_conntrack_helper rtsp[MAX_PORTS];
-static char rtsp_names[MAX_PORTS][sizeof("rtsp-65535")];
-static struct nf_conntrack_expect_policy rtsp_exp_policy;
-
-/* don't make this __exit, since it's called from __init ! */
-static void nf_conntrack_rtsp_fini(void)
+static int help(struct sk_buff *skb, unsigned int protoff,
+		struct nf_conn *ct, enum ip_conntrack_info ctinfo) 
 {
-	int i;
+	struct tcphdr _tcph, *th;
+	unsigned int dataoff, datalen;
+	char *rb_ptr;
+	int ret = NF_DROP;
 
-	for (i = 0; i < ports_c; i++) {
-		if (rtsp[i].me == NULL)
-			continue;
+	/* Until there's been traffic both ways, don't look in packets. */
+	if (ctinfo != IP_CT_ESTABLISHED && 
+	    ctinfo != IP_CT_ESTABLISHED + IP_CT_IS_REPLY) {
+		pr_debug("conntrackinfo = %u\n", ctinfo);
+		return NF_ACCEPT;
+	} 
 
-        /* unregister the RTSP ports with ingress QoS classifier */
-        iqos_rem_L4port( rtsp[i].tuple.dst.protonum, 
-                         rtsp[i].tuple.src.u.tcp.port, IQOS_ENT_STAT );
-		pr_debug("nf_ct_rtsp: unregistering helper for port %d\n",
-		       	 ports[i]);
-		nf_conntrack_helper_unregister(&rtsp[i]);
+	/* Not whole TCP header? */
+	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
+
+	if (!th)
+		return NF_ACCEPT;
+   
+	/* No data ? */
+	dataoff = protoff + th->doff*4;
+	datalen = skb->len - dataoff;
+	if (dataoff >= skb->len)
+		return NF_ACCEPT;
+
+	spin_lock_bh(&rtsp_buffer_lock);
+	rb_ptr = skb_header_pointer(skb, dataoff,
+				    skb->len - dataoff, rtsp_buffer);
+	BUG_ON(rb_ptr == NULL);
+
+#if 0
+	/* Checksum invalid?  Ignore. */
+	/* FIXME: Source route IP option packets --RR */
+	if (tcp_v4_check(tcph, tcplen, iph->saddr, iph->daddr,
+			 csum_partial((char*)tcph, tcplen, 0)))
+	{
+		DEBUGP("bad csum: %p %u %u.%u.%u.%u %u.%u.%u.%u\n",
+		       tcph, tcplen, NIPQUAD(iph->saddr), NIPQUAD(iph->daddr));
+		return NF_ACCEPT;
+	}
+#endif
+
+	switch (CTINFO2DIR(ctinfo)) {
+	case IP_CT_DIR_ORIGINAL:
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
+		ret = help_out(skb, rb_ptr, datalen, ct, ctinfo, protoff);
+#else
+		ret = help_out(skb, rb_ptr, datalen, ct, ctinfo);
+#endif
+		break;
+	case IP_CT_DIR_REPLY:
+		pr_debug("IP_CT_DIR_REPLY\n");
+		/* inbound packet: server->client */
+		ret = NF_ACCEPT;
+		break;
 	}
 
+	spin_unlock_bh(&rtsp_buffer_lock);
+
+	return ret;
+}
+
+static struct nf_conntrack_helper rtsp_helpers[MAX_PORTS];
+static char rtsp_names[MAX_PORTS][10];
+
+/* This function is intentionally _NOT_ defined as __exit */
+static void
+fini(void)
+{
+	int i;
+	for (i = 0; i < num_ports; i++) {
+		pr_debug("unregistering port %d\n", ports[i]);
+		nf_conntrack_helper_unregister(&rtsp_helpers[i]);
+	}
 	kfree(rtsp_buffer);
 }
 
-static int __init nf_conntrack_rtsp_init(void)
+static int __init
+init(void)
 {
-	int i, ret = 0;
+	int i, ret;
+	struct nf_conntrack_helper *hlpr;
 	char *tmpname;
 
-	rtsp_buffer = kmalloc(4000, GFP_KERNEL);
-	if (!rtsp_buffer)
-		return -ENOMEM;
+	printk("nf_conntrack_rtsp v" IP_NF_RTSP_VERSION " loading\n");
 
-	if (ports_c == 0)
-		ports[ports_c++] = RTSP_PORT;
-
-	rtsp_exp_policy.max_expected = max_outstanding;
-	rtsp_exp_policy.timeout	= 5 * 60;
-	for (i = 0; i < ports_c; i++) {
-		rtsp[i].tuple.src.l3num = PF_INET;
-		rtsp[i].tuple.src.u.tcp.port = htons(ports[i]);
-		rtsp[i].tuple.dst.protonum = IPPROTO_TCP;
-		rtsp[i].expect_policy = &rtsp_exp_policy;
-		rtsp[i].expect_class_max = 1;
-		rtsp[i].me = THIS_MODULE;
-		rtsp[i].help = help;
-		tmpname = &rtsp_names[i][0];
-		if (ports[i] == RTSP_PORT)
-			sprintf(tmpname, "rtsp");
-		else
-			sprintf(tmpname, "rtsp-%d", ports[i]);
-		rtsp[i].name = tmpname;
-
-		pr_debug("nf_ct_rtsp: registering helper for port %d\n",
-		       	 ports[i]);
-		ret = nf_conntrack_helper_register(&rtsp[i]);
-		if (ret) {
-			printk("nf_ct_rtsp: failed to register helper "
-			       "for port %d\n", ports[i]);
-			nf_conntrack_rtsp_fini();
-			return ret;
-		}
-
-        /* register the RTSP ports with ingress QoS classifier */
-        iqos_add_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
+	if (max_outstanding < 1) {
+		printk("nf_conntrack_rtsp: max_outstanding must be a positive integer\n");
+		return -EBUSY;
+	}
+	if (setup_timeout < 0) {
+		printk("nf_conntrack_rtsp: setup_timeout must be a positive integer\n");
+		return -EBUSY;
 	}
 
+	rtsp_exp_policy.max_expected = max_outstanding;
+	rtsp_exp_policy.timeout = setup_timeout;
+	
+	rtsp_buffer = kmalloc(65536, GFP_KERNEL);
+	if (!rtsp_buffer) 
+		return -ENOMEM;
+
+	/* If no port given, default to standard rtsp port */
+	if (ports[0] == 0) {
+		ports[0] = RTSP_PORT;
+		num_ports = 1;
+	}
+
+	for (i = 0; (i < MAX_PORTS) && ports[i]; i++) {
+		hlpr = &rtsp_helpers[i];
+		memset(hlpr, 0, sizeof(struct nf_conntrack_helper));
+		hlpr->tuple.src.l3num = AF_INET;
+		hlpr->tuple.src.u.tcp.port = htons(ports[i]);
+		hlpr->tuple.dst.protonum = IPPROTO_TCP;
+		hlpr->expect_policy = &rtsp_exp_policy;
+		hlpr->me = THIS_MODULE;
+		hlpr->help = help;
+
+		tmpname = &rtsp_names[i][0];
+		if (ports[i] == RTSP_PORT) {
+			sprintf(tmpname, "rtsp");
+		} else {
+			sprintf(tmpname, "rtsp-%d", i);
+		}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,6,0)
+		strlcpy(hlpr->name, tmpname, sizeof(hlpr->name));
+#else
+		hlpr->name = tmpname;
+#endif
+		pr_debug("port #%d: %d\n", i, ports[i]);
+
+		ret = nf_conntrack_helper_register(hlpr);
+
+		if (ret) {
+			printk("nf_conntrack_rtsp: ERROR registering port %d\n", ports[i]);
+			fini();
+			return -EBUSY;
+		}
+	}
 	return 0;
 }
 
-module_init(nf_conntrack_rtsp_init);
-module_exit(nf_conntrack_rtsp_fini);
-#endif
+module_init(init);
+module_exit(fini);

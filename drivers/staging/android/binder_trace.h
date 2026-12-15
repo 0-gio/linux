@@ -1,4 +1,3 @@
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * Copyright (C) 2012 Google, Inc.
  *
@@ -326,4 +325,3 @@ TRACE_EVENT(binder_return,
 #define TRACE_INCLUDE_PATH .
 #define TRACE_INCLUDE_FILE binder_trace
 #include <trace/define_trace.h>
-#endif

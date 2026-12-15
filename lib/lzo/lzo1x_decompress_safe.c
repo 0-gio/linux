@@ -1,4 +1,3 @@
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  *  LZO1X Decompressor from LZO
  *
@@ -73,11 +72,9 @@ copy_literal_run:
 						COPY8(op, ip);
 						op += 8;
 						ip += 8;
-#  if !defined(__arm__)
 						COPY8(op, ip);
 						op += 8;
 						ip += 8;
-#  endif
 					} while (ip < ie);
 					ip = ie;
 					op = oe;
@@ -162,11 +159,9 @@ copy_literal_run:
 					COPY8(op, m_pos);
 					op += 8;
 					m_pos += 8;
-#  if !defined(__arm__)
 					COPY8(op, m_pos);
 					op += 8;
 					m_pos += 8;
-#  endif
 				} while (op < oe);
 				op = oe;
 				if (HAVE_IP(6)) {
@@ -239,5 +234,4 @@ EXPORT_SYMBOL_GPL(lzo1x_decompress_safe);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("LZO1X Decompressor");
 
-#endif
 #endif

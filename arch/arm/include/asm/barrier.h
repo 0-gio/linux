@@ -13,10 +13,6 @@
 #define wfi()	__asm__ __volatile__ ("wfi" : : : "memory")
 #endif
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-#include <mach/barriers.h>
-#else /*!(defined(CONFIG_BCM_KF_ARM_BCM963XX)*/
-
 #if __LINUX_ARM_ARCH__ >= 7
 #define isb() __asm__ __volatile__ ("isb" : : : "memory")
 #define dsb() __asm__ __volatile__ ("dsb" : : : "memory")
@@ -48,10 +44,9 @@
 #define rmb()		dsb()
 #define wmb()		mb()
 #else
-#include <asm/memory.h>
-#define mb()	do { if (arch_is_coherent()) dmb(); else barrier(); } while (0)
-#define rmb()	do { if (arch_is_coherent()) dmb(); else barrier(); } while (0)
-#define wmb()	do { if (arch_is_coherent()) dmb(); else barrier(); } while (0)
+#define mb()		barrier()
+#define rmb()		barrier()
+#define wmb()		barrier()
 #endif
 
 #ifndef CONFIG_SMP
@@ -62,7 +57,6 @@
 #define smp_mb()	dmb()
 #define smp_rmb()	dmb()
 #define smp_wmb()	dmb()
-#endif
 #endif
 
 #define read_barrier_depends()		do { } while(0)

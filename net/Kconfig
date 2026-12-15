@@ -52,6 +52,8 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
+	select CRYPTO
+	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -72,86 +74,12 @@ config INET
 
 	  Short answer: say Y.
 
-config BLOG
-	bool "Enable Network Buffer Logging"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug kernel networking stack.
-
-config BLOG_IPV6
-	bool "Enable Network Buffer Logging of IPv6 packets"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of IPv6 protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug IPv6 kernel networking stack.
-
-config BLOG_MCAST
-	bool "Enable Network Buffer Logging support for Multicast packets"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of Multicast packet replication in Linux networking stack.
-
-	  Say N unless you wish to debug Multicast in networking stack.
-
-config BLOG_GRE
-	bool "Enable GRE support"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of GRE protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug GRE in networking stack.
-
-config BLOG_FEATURE
-	bool "Enable Per Packet Modification support for packet flow"
-	depends on BCM_KF_BLOG
-	---help---
-	  Enhance the flow cache to be able to modify the packets on the fly.
-
-config BRCM_DPI
-	bool "Enable Deep Packet Inspection"
-	depends on BCM_KF_DPI
-	---help---
-	  Deep packet inspection support
-
-	  Say N unless you wish to peek deeper.
-
-config BLOG_L2TP
-	bool "Enable L2TP support"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of L2TP protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug l2TP in networking stack.
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
-
-config ANDROID_PARANOID_NETWORK
-	bool "Only allow certain groups to create sockets"
-	depends on BCM_KF_ANDROID && BCM_ANDROID
-	default y
-	help
-		none
-
-config NET_ACTIVITY_STATS
-	bool "Network activity statistics tracking"
-	depends on BCM_KF_ANDROID && BCM_ANDROID
-	default y
-	help
-	 Network activity statistics are useful for tracking wireless
-	 modem activity on 2G, 3G, 4G wireless networks. Counts number of
-	 transmissions and groups them in specified time buckets.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -162,7 +90,6 @@ config NETWORK_SECMARK
 
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
-	depends on EXPERIMENTAL
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -247,7 +174,7 @@ config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default y
+	default n
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -281,18 +208,16 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
-source "net/econet/Kconfig"
-source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
-if BCM_KF_MHI
-source "net/mhi/Kconfig"
-endif
 source "net/ieee802154/Kconfig"
+source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 source "net/dns_resolver/Kconfig"
 source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
+source "net/vmw_vsock/Kconfig"
+source "net/netlink/Kconfig"
 
 config RPS
 	boolean
@@ -307,7 +232,7 @@ config RFS_ACCEL
 
 config XPS
 	boolean
-	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
+	depends on SMP && USE_GENERIC_SMP_HELPERS
 	default y
 
 config NETPRIO_CGROUP
@@ -323,9 +248,6 @@ config BQL
 	select DQL
 	default y
 
-config HAVE_BPF_JIT
-	bool
-
 config BPF_JIT
 	bool "enable BPF Just In Time compiler"
 	depends on HAVE_BPF_JIT
@@ -336,6 +258,11 @@ config BPF_JIT
 	  code when filter is loaded in memory. This should speedup
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
+
+config SPLICE_NET_SUPPORT
+	bool "NET SPLICE"
+	default n
+
 
 menu "Network testing"
 
@@ -356,7 +283,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
+	depends on INET && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -372,8 +299,8 @@ config NET_TCPPROBE
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	boolean "Network packet drop alerting service"
-	depends on INET && EXPERIMENTAL && TRACEPOINTS
+	tristate "Network packet drop alerting service"
+	depends on INET && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -415,4 +342,9 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+
 endif   # if NET
+
+# Used by archs to tell that they support BPF_JIT
+config HAVE_BPF_JIT
+	bool

@@ -12,6 +12,64 @@ menuconfig MTD
 
 if MTD
 
+if SUPPORT_OPENWRT
+menu "OpenWrt specific MTD options"
+
+config MTD_ROOTFS_ROOT_DEV
+        bool "Automatically set 'rootfs' partition to be root filesystem"
+        default y
+
+config MTD_ROOTFS_SPLIT
+        bool "Automatically split 'rootfs' partition for squashfs"
+        select MTD_SPLIT
+        default y
+
+config MTD_SPLIT_FIRMWARE
+        bool "Automatically split firmware partition for kernel+rootfs"
+        default y
+
+config MTD_SPLIT_FIRMWARE_NAME
+        string "Firmware partition name"
+        depends on MTD_SPLIT_FIRMWARE
+        default "firmware"
+
+config MTD_UIMAGE_SPLIT
+        bool "Enable split support for firmware partitions containing a uImage"
+        depends on MTD_SPLIT_FIRMWARE
+        default y
+
+comment "Rootfs partition parsers"
+
+config MTD_SPLIT_SQUASHFS_ROOT
+        bool "Squashfs based root partition parser"
+        select MTD_SPLIT
+        default n
+        help
+          This provides a parsing function which allows to detect the
+          offset and size of the unused portion of a rootfs partition
+          containing a squashfs.
+comment "Firmware partition parsers"
+
+config MTD_SPLIT_SEAMA_FW
+        bool "Seama firmware parser"
+        select MTD_SPLIT
+
+config MTD_SPLIT_UIMAGE_FW
+        bool "uImage based firmware partition parser"
+        select MTD_SPLIT
+
+config MTD_SPLIT_LZMA_FW
+        bool "LZMA compressed kernel based firmware partition parser"
+        select MTD_SPLIT
+
+config MTD_SPLIT
+        def_bool n
+        depends on SUPPORT_OPENWRT
+        help
+          Generic MTD split support.
+
+endmenu
+endif # SUPPORT_OPENWRT
 config MTD_TESTS
 	tristate "MTD tests support (DANGEROUS)"
 	depends on m
@@ -74,8 +132,8 @@ config MTD_REDBOOT_PARTS_READONLY
 endif # MTD_REDBOOT_PARTS
 
 config MTD_CMDLINE_PARTS
-	bool "Command line partition table parsing"
-	depends on MTD = "y"
+	tristate "Command line partition table parsing"
+	depends on MTD
 	---help---
 	  Allow generic configuration of the MTD partition tables via the kernel
 	  command line. Multiple flash resources are supported for hardware where
@@ -148,20 +206,14 @@ config MTD_BCM63XX_PARTS
 	  This provides partions parsing for BCM63xx devices with CFE
 	  bootloaders.
 
+config MTD_BCM47XX_PARTS
+	tristate "BCM47XX partitioning support"
+	depends on BCM47XX
+	help
+	  This provides partitions parser for devices based on BCM47xx
+	  boards.
+
 comment "User Modules And Translation Layers"
-
-config MTD_CHAR
-	tristate "Direct char device access to MTD devices"
-	help
-	  This provides a character device for each MTD device present in
-	  the system, allowing the user to read and write directly to the
-	  memory chips, and also use ioctl() to obtain information about
-	  the device, or to erase parts of it.
-
-config HAVE_MTD_OTP
-	bool
-	help
-	  Enable access to OTP regions using MTD_CHAR.
 
 config MTD_BLKDEVS
 	tristate "Common interface to block layer for MTD 'translation layers'"
@@ -284,7 +336,7 @@ config SSFDC
 
 config SM_FTL
 	tristate "SmartMedia/xD new translation layer"
-	depends on EXPERIMENTAL && BLOCK
+	depends on BLOCK
 	select MTD_BLKDEVS
 	select MTD_NAND_ECC
 	help
@@ -327,9 +379,5 @@ source "drivers/mtd/onenand/Kconfig"
 source "drivers/mtd/lpddr/Kconfig"
 
 source "drivers/mtd/ubi/Kconfig"
-
-if BCM_KF_MTD_BCMNAND
-source "drivers/mtd/brcmnand/Kconfig"
-endif
 
 endif # MTD
