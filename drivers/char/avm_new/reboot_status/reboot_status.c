@@ -59,7 +59,7 @@
 
 #endif
 
-#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178)
+#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
 #include "arch_brcma.h"
 #endif /*--- #if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) ---*/
 
@@ -80,7 +80,9 @@
 
 #define DEBUG_MAILBOX 0
 
-static struct avm_reboot_info current_reboot_info __ro_after_init;
+static struct avm_reboot_info current_reboot_info = {
+	.reboot_status = RS_POWERON,
+};
 static struct avm_reboot_info next_reboot_info;
 static struct avm_firmware_build_info reboot_buildinfo; /* parsed from mailbox */
 
@@ -462,16 +464,15 @@ static size_t write_reboot_counters(char *mbox, int maxlen)
 {
 	struct avm_firmware_build_info *bi;
 	struct avm_reboot_info *info;
-	size_t len;
+	int len, avail;
 
 	len = write_reboot_counters_array(mbox, maxlen, mailbox_format);
-	if (len >= (size_t)maxlen)
-		return len;
 
 	info = &next_reboot_info;
 	avm_get_firmware_uptime(&info->tm);
 
-	len += snprintf(&mbox[len], maxlen - len, "%s(%lu)%s(%lld)%s(%s)%s(%s)%s(%s)%s(%s)",
+	avail = max(0, maxlen - len);
+	len += snprintf(&mbox[len], avail, "%s(%lu)%s(%lld)%s(%s)%s(%s)%s(%s)%s(%s)",
 			"UP",  info->tm.uptime,
 			"UTC", info->tm.time,
 			"FW",  info->fw.fw_version,
@@ -483,7 +484,8 @@ static size_t write_reboot_counters(char *mbox, int maxlen)
 	if (bi == NULL)
 		return len;
 
-	len += snprintf(&mbox[len], maxlen - len, "%s(%s)%s(%s)%s(%d)%s(%d)",
+	avail = max(0, maxlen - len);
+	len += snprintf(&mbox[len], avail, "%s(%s)%s(%s)%s(%d)%s(%d)",
 			"BN",  bi->buildnumber,
 			"FS",  bi->firmwarestring,
 			"BT",  bi->buildtype,
@@ -514,17 +516,12 @@ static void debug_mailbox_dump(const char *prefix, const char *mbox, size_t len)
 		goto dump;
 
 	size = len;
-	if (mbox[size - 1]) {
-		/* No terminating NUL, need to append one */
-		++size;
-	} else {
-		/*
-		 * While the mailbox data may contain embedded NUL chars,
-		 * we merge trailing consecutive NUL chars to one.
-		 */
-		while (size > 1 && !mbox[size - 2])
-			--size;
-	}
+	/*
+	 * While the mailbox data may contain embedded NUL chars,
+	 * we merge trailing consecutive NUL chars to one.
+	 */
+	while (size > 1 && !mbox[size - 2])
+		--size;
 	size = min(sizeof(__mb), size);
 
 	/*
@@ -600,6 +597,60 @@ static __init int read_mailbox(char *mbox, size_t size)
 #  define IGNORE_MISSING_MAILBOX 0
 #endif
 
+static void inc_reboot_counter(struct _reboot_info *ri)
+{
+	if (ri->flags & RI_OTHER_EVENT)
+		ri->live_count++;
+	else if ((ri->flags & RI_CNT_ON_BOOTUP) == 0 &&
+		 ri->mbs.cntr)
+		ri->reboot_count++;
+}
+
+static void write_mailbox(struct _reboot_info *ri, char *mailbox,
+			  char **reboot_counters_str)
+{
+	const u8 *mbstr;
+	unsigned int len;
+	char *rcs;
+	int ret;
+
+	if (!mailbox)
+		return;
+
+	if (ri->mbs.str) {
+		mbstr = ri->mbs.str;
+		len = ri->mbs.strlen;
+	} else {
+		mbstr = "-----";
+		len = strlen(mbstr) + 1;
+	}
+
+	memset(mailbox, 0, MAILBOX_SIZE);
+	memcpy(mailbox, mbstr, len);
+
+	/* Append reboot counter string AFTER terminating NUL */
+	*reboot_counters_str = rcs = mailbox + len;
+	len += write_reboot_counters(rcs, MAILBOX_SIZE - len);
+	if (len >= MAILBOX_SIZE) {
+		pr_err("Mailbox overflow when saving reboot status, data truncated\n");
+		len = MAILBOX_SIZE;
+	} else {
+		++len; /* Include NUL */
+	}
+
+	debug_mailbox_dump("Writing mailbox: ", mailbox, len);
+
+	ret = arch_flush_mailbox(mailbox, len);
+	if (ret)
+		pr_err("Error flushing mailbox: %d\n", ret);
+}
+
+#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
+#define __avm_reset_init
+#else
+#define __avm_reset_init __init
+#endif
+
 /**
  * \brief Set reboot-status that applies after the next reboot.
  * \param status reboot-status
@@ -615,16 +666,29 @@ static __init int read_mailbox(char *mbox, size_t size)
  */
 void avm_set_reset_status(enum _avm_reset_status status)
 {
-	int ret;
-	const char *text = "-----";
-	unsigned int len = strlen(text) + 1;
 	static bool reboot_cause_sealed;
-	char *mailbox;
 	char *reboot_counters_str = "";
 	struct _reboot_info *ri;
+	char *mailbox;
 
 	/*--- only if not valid set before: ---*/
 	if (reboot_cause_sealed)
+		return;
+
+	if (status == RS_REBOOT && oops_in_progress)
+		status = RS_OOPS;
+
+	if (WARN_ON(status == RS_UNSPECIFIED))
+		return;
+
+	if (status == avm_next_reset_status()) {
+		pr_notice("%s: Ignoring request to set status %d which is already set\n",
+			  __func__, (int)status);
+		return;
+	}
+
+	ri = get_reboot_info_struct(status);
+	if (!ri)
 		return;
 
 	mailbox = get_mailbox();
@@ -633,29 +697,8 @@ void avm_set_reset_status(enum _avm_reset_status status)
 			PTR_ERR(mailbox));
 		return;
 	}
-	if (!mailbox && !IGNORE_MISSING_MAILBOX)
-		goto out;
-
-	if ((status == RS_REBOOT) && oops_in_progress) {
-		status = RS_OOPS;
-	}
-
-	if (status == avm_next_reset_status()) {
-		pr_notice("%s: Ignoring request to set status %d which is already set\n",
-			  __func__, (int)status);
-		return;
-	}
 
 	pr_debug("Setting reboot status: %d\n", status);
-
-	ri = get_reboot_info_struct(status);
-	if (!ri)
-		goto out;
-
-	if (ri->mbs.str) {
-		text = ri->mbs.str;
-		len = ri->mbs.strlen;
-	}
 
 	/**
 	 * Reboot-Counter updaten/loeschen
@@ -663,39 +706,14 @@ void avm_set_reset_status(enum _avm_reset_status status)
 	if (ri->flags & RI_CLEARALL_ON_BOOTUP)
 		clear_reboot_counters();
 
-	if (ri->flags & RI_OTHER_EVENT)
-		ri->live_count++;
-	else if ((ri->flags & RI_CNT_ON_BOOTUP) == 0 &&
-		 ri->mbs.cntr)
-		ri->reboot_count++;
+	inc_reboot_counter(ri);
 
 	reboot_cause_sealed = !(ri->flags & RI_PROVISIONAL);
 
+	write_mailbox(ri, mailbox, &reboot_counters_str);
+
 	if ((ri->flags & RI_OTHER_EVENT) == 0)
 		next_reboot_info.reboot_status = status;
-
-	/* Without a mailbox, that's all we can do */
-	if (!mailbox)
-		goto print_status;
-
-	memset(mailbox, 0, MAILBOX_SIZE);
-	memcpy(mailbox, text, len);
-
-	/* Append reboot counter string AFTER terminating zero */
-	reboot_counters_str = &mailbox[len];
-	len += write_reboot_counters(reboot_counters_str, MAILBOX_SIZE - len);
-	if (len > MAILBOX_SIZE) {
-		pr_err("Mailbox overflow when saving reboot status, data truncated\n");
-		len = MAILBOX_SIZE;
-	}
-
-	ret = arch_flush_mailbox(mailbox, len);
-	if (ret)
-		pr_err("Error flushing mailbox: %d\n", ret);
-
-	debug_mailbox_dump("Writing mailbox: ", mailbox, len);
-
-print_status:
 	if (reboot_cause_sealed) {
 		/* Note, Hochsee parses this and expects __func__ */
 		pr_emerg("%s: %s%s%s%s%s%s\n", __func__,
@@ -708,7 +726,6 @@ print_status:
 		       *reboot_counters_str ? " - " : "",
 		       reboot_counters_str);
 	}
-out:
 	put_mailbox();
 }
 EXPORT_SYMBOL(avm_set_reset_status);
@@ -817,34 +834,25 @@ static int die_notifier(struct notifier_block *self, unsigned long cmd,
 #endif /*--- #if #defined(arch_die_notifier) ---*/
 }
 
-#ifdef CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET
-/*--- workarround - should be a nmi/freezer  ---*/
-static struct _reboot_info *fixup_reboot_status(struct _reboot_info *ri)
+static struct _reboot_info *fixup_reboot_status(struct _reboot_info *ri,
+						const struct avm_pltfm_reset_status *prs)
 {
-	unsigned long error_epc = read_c0_errorepc();
-	unsigned int sticky_reg = ath_reg_rd(ATH_RESET_BASE + ATH_RESET_REG_STICKY);
-	struct _reboot_info *ri_nmi;
-	char txt[128];
+	struct _reboot_info *pri;
 
-	if (ri->status != RS_SHORTREBOOT)
+	if (ri->status != RS_SHORTREBOOT || !prs || prs->status == RS_UNSPECIFIED)
 		return ri;
 
-	snprintf(txt, sizeof(txt),
-		"Maybe watchdog without log\nerror-epc=%pS\nsticky-reg=0x%08x\n",
-		(void *)error_epc, sticky_reg);
-	TFFS3_panic_dummy_log(txt);
+	pr_notice("Platform override for reboot_status: (%d -> %d) %s\n",
+		  ri->status, prs->status, prs->message ?: "(no description provided)");
 
-	ri_nmi = get_reboot_info_struct(RS_NMIWATCHDOG);
-	ri_nmi->reboot_count++;
+	if (prs->message)
+		tffs_write_pltfm_paniclog(prs->message);
 
-	return ri_nmi;
+	pri = get_reboot_info_struct(prs->status);
+	inc_reboot_counter(pri);
+
+	return pri;
 }
-#else
-static struct _reboot_info *fixup_reboot_status(struct _reboot_info *ri)
-{
-	return ri;
-}
-#endif
 
 /**
  * \brief initial function called over arch_initcall-chain of linux-os
@@ -855,7 +863,7 @@ static struct _reboot_info *fixup_reboot_status(struct _reboot_info *ri)
  *  - register die-notifier
  *  - register panic-notifier
  */
-static __init int get_reboot_status(void)
+static __avm_reset_init int get_reboot_status(const struct avm_pltfm_reset_status *prs)
 {
 	unsigned int i, len;
 	char Buffer[MAILBOX_SIZE] = {0};
@@ -867,6 +875,11 @@ static __init int get_reboot_status(void)
 		if (IGNORE_MISSING_MAILBOX)
 			goto no_mailbox;
 		return 0;
+	}
+	if (ret == -ENOENT) {
+		pr_notice("No mailbox with reboot status found, defaulting to RS_POWERON\n");
+		ri = get_reboot_info_struct(RS_POWERON);
+		goto rs_poweron;
 	}
 	if (ret) {
 		pr_err("Error reading reboot status: %d\n", ret);
@@ -890,7 +903,7 @@ static __init int get_reboot_status(void)
 	mailbox_get_reboot_info(&Buffer[len], &current_reboot_info);
 
 	read_reboot_counters(&Buffer[len]);
-	ri = fixup_reboot_status(ri);
+	ri = fixup_reboot_status(ri, prs);
 
 	if (ri->flags & RI_CNT_ON_BOOTUP)
 		ri->reboot_count++;
@@ -905,9 +918,6 @@ rs_poweron:
 		       "",
 	       ri->mbs.cntr ? ") " : " ",
 	       Buffer);
-#if defined(CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET)
-	write_c0_errorepc(0x0);
-#endif
 no_mailbox:
 	avm_get_firmware_info(&next_reboot_info.fw, AVM_FWINFO_VERSION(3, 0));
 	fixup_fwinfo_from_mailbox(&current_reboot_info.fw, &next_reboot_info.fw);
@@ -920,10 +930,19 @@ no_mailbox:
 	register_reboot_notifier(&avm_reboot_notifier);
 	return 0;
 }
-#if defined(CONFIG_X86_PUMA7)
-fs_initcall(get_reboot_status);
+
+#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
+void avm_pltfm_set_reset_status(const struct avm_pltfm_reset_status *prs)
+{
+	get_reboot_status(prs);
+}
 #else
-arch_initcall(get_reboot_status);
+static int __init init_reboot_status(void)
+{
+	get_reboot_status(NULL);
+	return 0;
+}
+arch_initcall(init_reboot_status);
 #endif
 
 /**

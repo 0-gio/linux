@@ -276,7 +276,7 @@ static int nmi_notify_last(struct notifier_block *self,
 
 	console_verbose();
 
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF",
+	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS",
 		 smp_processor_id(),
 		 regs ? (void *)regs->cp0_epc : (void *)read_c0_errorepc());
 	die(str, regs);

@@ -203,12 +203,12 @@ void avm_cpu_wait_start(void)
 }
 
 static struct _hist_process_times {
-	unsigned long last_runtime;
+	cputime_t last_runtime;
 	unsigned int pid;
 	unsigned int mark;
 } hist_process_times[200];
 
-static unsigned long last_process_cputime;
+static cputime_t last_process_cputime;
 
 /**
  */

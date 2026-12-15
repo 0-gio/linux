@@ -6,10 +6,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  */
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright © [2011], Intel Corporation.
- */
+
 #include <linux/kernel.h>
 #include <linux/kmod.h>
 #include <linux/etherdevice.h>

@@ -56,7 +56,7 @@ static int urlader_env_buf_is_valid(void)
 static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
 				      void *buffer, size_t *lenp, loff_t *ppos)
 {
-	int tffs_id = (int)ctl->extra1;
+	int tffs_id = (unsigned long)ctl->extra1;
 	int ret;
 
 	if (write) {
@@ -112,8 +112,10 @@ static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
 		if (IS_ERR(data)) {
 			if (PTR_ERR(data) != -ENOENT)
 				return PTR_ERR(data);
+            data = "";
 			/* Return default */
-			data = tffs_id == FLASH_FS_ANNEX ? "B" : "";
+			if (tffs_id == FLASH_FS_ANNEX)
+				data = kstrdup("B", GFP_KERNEL);
 		}
 
 		len = strlen(data);
@@ -249,7 +251,7 @@ err_out:
 
 static bool avm_urlader_env_hidden_id(unsigned int id)
 {
-	return !id || id == FLASH_FS_TABLE_VERSION;
+	return id == FLASH_FS_TABLE_VERSION;
 }
 
 static int avm_urlader_count_environ(const struct _TFFS_Name_Table *name_table)
@@ -259,6 +261,9 @@ static int avm_urlader_count_environ(const struct _TFFS_Name_Table *name_table)
 	for (i = 0; i < TFFS_MAX_ENV_ENTRY; ++i) {
 		const char *name = name_table[i].Name;
 		unsigned int id  = name_table[i].id;
+
+		if (!id)
+			break;
 
 		if (*name && !avm_urlader_env_hidden_id(id))
 			cnt++;
@@ -274,14 +279,16 @@ static struct ctl_table *avm_urlader_env_sysctl_create_table(void)
 
 	name_table = avm_urlader_get_nametable();
 	tblsiz = avm_urlader_count_environ(name_table);
-	ctl = kcalloc(tblsiz, sizeof(*ctl), GFP_KERNEL);
+	ctl = kcalloc(tblsiz + 1, sizeof(*ctl), GFP_KERNEL);
 	if (!ctl)
 		return ERR_PTR(-ENOMEM);
 
 	for (i = 0, j = 0; i < TFFS_MAX_ENV_ENTRY; ++i) {
 		const char *name = name_table[i].Name;
-		unsigned int id  = name_table[i].id;
+		unsigned long id  = name_table[i].id;
 
+		if (!id)
+			break;
 		if (!*name || avm_urlader_env_hidden_id(id))
 			continue;
 
@@ -545,7 +552,7 @@ unsigned int tffs_info_value;
 
 /**
  */
-static int tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos)
+static ssize_t tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos)
 {
 	char page[80];
 	char *p;

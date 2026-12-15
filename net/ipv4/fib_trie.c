@@ -35,11 +35,6 @@
  *		Paul E. McKenney <paulmck@us.ibm.com>
  *		Patrick McHardy <kaber@trash.net>
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-
 #include <linux/cache.h>
 #include <linux/uaccess.h>
 #include <linux/bitops.h>
@@ -74,7 +69,9 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <net/ip_fib.h>
 #include <net/fib_notifier.h>
 #include <trace/events/fib.h>
+#ifdef CONFIG_TI_PACKET_PROCESSOR
 #include <linux/ti_hil.h>
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 #include "fib_lookup.h"
 
 static int call_fib_entry_notifier(struct notifier_block *nb,
@@ -1330,6 +1327,9 @@ int fib_table_insert(struct net *net, struct fib_table *tb,
 				}
 			}
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+			ti_hil_pp_event(TI_ROUTE_ADDED, (void *)new_fa);
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 			rtmsg_fib(RTM_NEWROUTE, htonl(key), new_fa, plen,
 				  tb->tb_id, &cfg->fc_nlinfo, nlflags);
 
@@ -1401,13 +1401,6 @@ int fib_table_insert(struct net *net, struct fib_table *tb,
 		tb->tb_num_default++;
 
 	rt_cache_flush(cfg->fc_nlinfo.nl_net);
-#ifdef CONFIG_TI_PACKET_PROCESSOR   
-	/* Send an event to HIL in PP indicating that a new route is being added. 
-	 * The HIL will take the appropriate action, i.e. either selectively flush 
-	 * the sessions that are affected by this route addition or just flush all
-	 *  sessions to be coherent with the updated routing table. */
-	ti_hil_pp_event(TI_ROUTE_ADDED, (void *)new_fa);
-#endif //CONFIG_TI_PACKET_PROCESSOR
 	rtmsg_fib(RTM_NEWROUTE, htonl(key), new_fa, plen, new_fa->tb_id,
 		  &cfg->fc_nlinfo, nlflags);
 succeeded:
@@ -1770,13 +1763,10 @@ int fib_table_delete(struct net *net, struct fib_table *tb,
 		return -ESRCH;
 
 	fib_notify_alias_delete(net, key, &l->leaf, fa_to_delete, extack);
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* Send an event to the HIL Packet Processor indicating
-	 * that this route is being deleted. The HIL will take
-	 * the appropriate action - selectively flush its sessions
-	 * which could be affected by this route / flush all sessions */
 	ti_hil_pp_event(TI_ROUTE_DELETED, (void *)fa);
-#endif // CONFIG_TI_PACKET_PROCESSOR	
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 	rtmsg_fib(RTM_DELROUTE, htonl(key), fa_to_delete, plen, tb->tb_id,
 		  &cfg->fc_nlinfo, 0);
 

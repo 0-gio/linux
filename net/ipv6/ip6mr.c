@@ -1124,7 +1124,6 @@ static int ip6mr_cache_report(struct mr_table *mrt, struct sk_buff *pkt,
 	ret = sock_queue_rcv_skb(mroute6_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {
-		net_warn_ratelimited("mroute6: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 

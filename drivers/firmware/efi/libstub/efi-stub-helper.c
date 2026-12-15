@@ -702,3 +702,38 @@ efi_status_t efi_wait_for_key(unsigned long usec, efi_input_key_t *key)
 
 	return status;
 }
+
+efi_status_t avm_for_each_protocol_call(efi_guid_t *protocol_guid,
+					efi_status_t (*callback)(void *iface, void *arg),
+					void *arg)
+{
+	unsigned long nhandles, i;
+	efi_handle_t *handles;
+	efi_status_t status;
+
+	status = efi_bs_call(locate_handle_buffer, EFI_LOCATE_BY_PROTOCOL,
+			     protocol_guid, NULL, &nhandles, &handles);
+	if (status != EFI_SUCCESS) {
+		efi_err("[%s] locate_handle_buffer failed:(%lu)\n", __func__, status);
+		return status;
+	}
+
+	for (i = 0; i < nhandles; ++i) {
+		efi_handle_t handle;
+		void *iface;
+
+		handle = efi_get_handle_at(handles, i);
+		status = efi_bs_call(handle_protocol, handle, protocol_guid, &iface);
+		if (status != EFI_SUCCESS) {
+			efi_err("[%s] Failed to handle PCI protocol: %lu\n", __func__, status);
+			continue;
+		}
+
+		status = callback(iface, arg);
+		if (status == EFI_AVM_LOOP_STOP)
+			break;
+	}
+
+	efi_bs_call(free_pool, handles);
+	return status;
+}

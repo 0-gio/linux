@@ -32,10 +32,10 @@ static int puma7_read_mailbox(char *mbox, size_t size)
 		size = MAILBOX_SIZE;
 
 	mblen = avm_efivar_get_one(EFIVAR_REBOOTSTATUS, mbox, size);
-	if (mblen > size)
-		return -ERANGE;
 	if (mblen < 0)
 		return mblen;
+	if (mblen > size)
+		return -ERANGE;
 
 	static_mbox = arch_get_mailbox();
 	memcpy(static_mbox, mbox, mblen);

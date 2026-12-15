@@ -166,7 +166,7 @@ _modlib = $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
 
 non-default-targets += modules_install.post
 .PHONY: modules_install.post
-modules_install.post: FORCE
+modules_install.post: FORCE modules_install
 ifneq ($(GU_PROJECT_NAME),)
 	# modules_install.post: Rename $(MODLIB)/modules.* only for GU-API2 projects
 	$(call kmod-move-files-to-dot-dir,\
@@ -178,7 +178,6 @@ endif
 	$(Q)mkdir -p $(kmod-debug-install-staged)
 	echo $(call __kbuild,$@,INSTALL_MOD_PATH=$(kmod-debug-install-staged) INSTALL_MOD_STRIP= DEPMOD=true)
 	+$(call __kbuild,modules_install,INSTALL_MOD_PATH=$(kmod-debug-install-staged) INSTALL_MOD_STRIP= DEPMOD=true)
-	find $(INSTALL_MOD_PATH) -name 004-build-external-module-against-avm_pa.ko -ls
 	@echo '  OBJCOPY adding debug links to stripped kernel modules'
 	@# Install unstripped kmods into stage dir to be able to process each
 	@# module without accidentially catching something different from

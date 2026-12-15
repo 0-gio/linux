@@ -211,4 +211,14 @@ config QCOM_APR
 	  application processor and QDSP6. APR is
 	  used by audio driver to configure QDSP6
 	  ASM, ADM and AFE modules.
+
+config QCOM_EXTERNAL_CNSS
+	bool "Dependencies for Qualcomm CNSS module for 11ax and 11be chipsets"
+	select QCOM_QMI_HELPERS
+	select MHI_BUS
+	depends on REMOTEPROC
+	help
+	  The CNSS module is shipped and compiled as an external module,
+	  but relies on certain kernel features. This configuration
+	  option activates all the necessary features.
 endmenu

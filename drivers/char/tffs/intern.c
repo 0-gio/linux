@@ -379,7 +379,7 @@ err_out:
 char *avm_urlader_env_get_value_by_id(unsigned int id)
 {
 	struct tffs_core_handle *handle;
-	unsigned int length, total_len;
+	size_t length, total_len;
 	unsigned char *buffer;
 	int result;
 

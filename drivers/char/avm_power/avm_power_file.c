@@ -178,7 +178,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 	const struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL;
 
 	if (write_pos != NULL) {
-		DEB_INFO("[%s]: %s write_length = %u *write_pos = 0x%llx\n", MODULE_NAME, __func__, write_length, *write_pos);
+		DEB_INFO("[%s]: %s write_length = %zu *write_pos = 0x%llx\n", MODULE_NAME, __func__, write_length, *write_pos);
 	}
 #if defined(AVM_POWER_DEBUG)
 	org_write_length = write_length;
@@ -186,7 +186,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 
 	if (write_length >= sizeof(Buffer)) {
 		write_length = sizeof(Buffer) - 1;
-		DEB_NOTE("[%s] %s: long line reduce to %u bytes\n", MODULE_NAME, __func__, write_length);
+		DEB_NOTE("[%s] %s: long line reduce to %zu bytes\n", MODULE_NAME, __func__, write_length);
 	}
 	if (filp == NULL) {
 		memcpy(Buffer, write_buffer, write_length);
@@ -206,7 +206,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 	if (pm) {
 		*pm = '\0';
 		write_length = strlen(Buffer) + 1;
-		DEB_NOTE("[%s] %s: multi line reduce to %u bytes\n", MODULE_NAME, __func__, write_length);
+		DEB_NOTE("[%s] %s: multi line reduce to %zu bytes\n", MODULE_NAME, __func__, write_length);
 	}
 	p = Buffer;
 

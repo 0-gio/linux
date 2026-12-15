@@ -3,6 +3,8 @@
 #ifndef _uapi_tffs_h_
 #define _uapi_tffs_h_
 
+#include <linux/types.h>
+
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
 enum _tffs_id {
@@ -456,10 +458,13 @@ static inline int provider_default_mapping(int id)
 	}
 }
 
-#define TFFS_MAX_ENV_ENTRY 256
+#define TFFS_MAX_ENV_ENTRY    256   /* Number of environment entries */
+#define URLADER_ENV_NAME_MAX  64    /* Maximum size of an env variable name, including nul */
+#define URLADER_ENV_VALUE_MAX 256   /* Maximum size of an env entry, including nul */
+
 struct _TFFS_Name_Table {
 	unsigned int id;
-	char Name[64];
+	char Name[URLADER_ENV_NAME_MAX];
 };
 
 /*
@@ -572,7 +577,7 @@ struct _TFFS_Name_Table {
 \*-----------------------------------------------------------------------------------------*/
 struct _tffs_cmd {
 	enum _tffs_id id;
-	unsigned int size;
+	__kernel_size_t size;
 	unsigned int status;
 	void *buffer;
 };

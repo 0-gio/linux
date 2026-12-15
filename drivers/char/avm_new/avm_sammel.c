@@ -98,6 +98,7 @@ module_init(avm_sammel_init);
 \*--------------------------------------------------------------------------------*/
 static void initialize_perfcounter(void *dummy)
 {
+#ifndef CONFIG_ARM64
 	unsigned int val;
 
 	/*---  initialize c9, Performance Monitor Control Register ---*/
@@ -117,6 +118,7 @@ static void initialize_perfcounter(void *dummy)
 	/*--- asm volatile("mrc p15, 0, %0, c9, c12, 1" : "=r"(val)); ---*/
 	val = 1 << 31; /* Enable cycle counter */
 	asm volatile("mcr p15, 0, %0, c9, c12, 1" : : "r"(val)); /* write */
+#endif
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

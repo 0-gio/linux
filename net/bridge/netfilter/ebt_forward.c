@@ -1,7 +1,7 @@
 /*
   GPL LICENSE SUMMARY
 
-  Copyright(c) 2016-2020 Intel Corporation.
+  Copyright(c) 2016 Intel Corporation.
 
   This program is free software; you can redistribute it and/or modify
   it under the terms of version 2 of the GNU General Public License as
@@ -38,20 +38,18 @@ ebt_forward_tg(struct sk_buff *skb, const struct xt_action_param *par)
 {
 	const struct ebt_forward_info *info = par->targinfo;
 	struct net_bridge_port *p;
+	const struct net_device *in = xt_in(par);
 
 	if (!skb_ensure_writable(skb, 0))
 		return EBT_DROP;
 
-	rcu_read_lock();
-
-	list_for_each_entry_rcu(p, &br_port_get_rcu(xt_in(par))->br->port_list, list) {
+	list_for_each_entry_rcu(p, &br_port_get_rcu(in)->br->port_list, list) {
 		if(strcmp(info->dst, p->dev->name) == 0) {
 			skb->bridge_forward_port = p;
 			goto out;
 		}
 	}
 out:
-	rcu_read_unlock();
 	return info->target;
 }
 
