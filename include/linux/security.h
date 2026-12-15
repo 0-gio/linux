@@ -86,9 +86,9 @@ extern int cap_inode_setxattr(struct dentry *dentry, const char *name,
 extern int cap_inode_removexattr(struct dentry *dentry, const char *name);
 extern int cap_inode_need_killpriv(struct dentry *dentry);
 extern int cap_inode_killpriv(struct dentry *dentry);
-extern int cap_file_mmap(struct file *file, unsigned long reqprot,
-			 unsigned long prot, unsigned long flags,
-			 unsigned long addr, unsigned long addr_only);
+extern int cap_mmap_addr(unsigned long addr);
+extern int cap_mmap_file(struct file *file, unsigned long reqprot,
+			 unsigned long prot, unsigned long flags);
 extern int cap_task_fix_setuid(struct cred *new, const struct cred *old, int flags);
 extern int cap_task_prctl(int option, unsigned long arg2, unsigned long arg3,
 			  unsigned long arg4, unsigned long arg5);
@@ -118,6 +118,7 @@ void reset_security_ops(void);
 extern unsigned long mmap_min_addr;
 extern unsigned long dac_mmap_min_addr;
 #else
+#define mmap_min_addr		0UL
 #define dac_mmap_min_addr	0UL
 #endif
 
@@ -144,6 +145,7 @@ struct request_sock;
 #define LSM_UNSAFE_SHARE	1
 #define LSM_UNSAFE_PTRACE	2
 #define LSM_UNSAFE_PTRACE_CAP	4
+#define LSM_UNSAFE_NO_NEW_PRIVS	8
 
 #ifdef CONFIG_MMU
 extern int mmap_min_addr_handler(struct ctl_table *table, int write,
@@ -585,15 +587,17 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
  *	simple integer value.  When @arg represents a user space pointer, it
  *	should never be used by the security module.
  *	Return 0 if permission is granted.
- * @file_mmap :
+ * @mmap_addr :
+ *	Check permissions for a mmap operation at @addr.
+ *	@addr contains virtual address that will be used for the operation.
+ *	Return 0 if permission is granted.
+ * @mmap_file :
  *	Check permissions for a mmap operation.  The @file may be NULL, e.g.
  *	if mapping anonymous memory.
  *	@file contains the file structure for file to map (may be NULL).
  *	@reqprot contains the protection requested by the application.
  *	@prot contains the protection that will be applied by the kernel.
  *	@flags contains the operational flags.
- *	@addr contains virtual address that will be used for the operation.
- *	@addr_only contains a boolean: 0 if file-backed VMA, otherwise 1.
  *	Return 0 if permission is granted.
  * @file_mprotect:
  *	Check permissions before changing memory access permissions.
@@ -639,10 +643,7 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
  *	to receive an open file descriptor via socket IPC.
  *	@file contains the file structure being received.
  *	Return 0 if permission is granted.
- *
- * Security hook for dentry
- *
- * @dentry_open
+ * @file_open
  *	Save open-time permission checking state for later use upon
  *	file_permission, and recheck access if anything has changed
  *	since inode_permission.
@@ -693,6 +694,12 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
  *	userspace to load a kernel module with the given name.
  *	@kmod_name name of the module requested by the kernel
  *	Return 0 if successful.
+ * @kernel_module_from_file:
+ *	Load a kernel module from userspace.
+ *	@file contains the file structure pointing to the file containing
+ *	the kernel module to load. If the module is being loaded from a blob,
+ *	this argument will be NULL.
+ *	Return 0 if permission is granted.
  * @task_fix_setuid:
  *	Update the module's state after setting one or more of the user
  *	identity attributes of the current process.  The @flags parameter
@@ -982,17 +989,33 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
  *	tells the LSM to decrement the number of secmark labeling rules loaded
  * @req_classify_flow:
  *	Sets the flow's sid to the openreq sid.
+ * @tun_dev_alloc_security:
+ *	This hook allows a module to allocate a security structure for a TUN
+ *	device.
+ *	@security pointer to a security structure pointer.
+ *	Returns a zero on success, negative values on failure.
+ * @tun_dev_free_security:
+ *	This hook allows a module to free the security structure for a TUN
+ *	device.
+ *	@security pointer to the TUN device's security structure
  * @tun_dev_create:
  *	Check permissions prior to creating a new TUN device.
- * @tun_dev_post_create:
- *	This hook allows a module to update or allocate a per-socket security
- *	structure.
- *	@sk contains the newly created sock structure.
+ * @tun_dev_attach_queue:
+ *	Check permissions prior to attaching to a TUN device queue.
+ *	@security pointer to the TUN device's security structure.
  * @tun_dev_attach:
- *	Check permissions prior to attaching to a persistent TUN device.  This
- *	hook can also be used by the module to update any security state
+ *	This hook can be used by the module to update any security state
  *	associated with the TUN device's sock structure.
  *	@sk contains the existing sock structure.
+ *	@security pointer to the TUN device's security structure.
+ * @tun_dev_open:
+ *	This hook can be used by the module to update any security state
+ *	associated with the TUN device's security structure.
+ *	@security pointer to the TUN devices's security structure.
+ * @skb_owned_by:
+ *	This hook sets the packet's owning sock.
+ *	@skb is the packet.
+ *	@sk the sock which owns the packet.
  *
  * Security hooks for XFRM operations.
  *
@@ -1242,8 +1265,6 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
  *	Check that the @parent process has sufficient permission to trace the
  *	current process before allowing the current process to present itself
  *	to the @parent process for tracing.
- *	The parent process will still have to undergo the ptrace_access_check
- *	checks before it is allowed to trace this one.
  *	@parent contains the task_struct structure for debugger process.
  *	Return 0 if permission is granted.
  * @capget:
@@ -1381,13 +1402,6 @@ static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
 struct security_operations {
 	char name[SECURITY_NAME_MAX + 1];
 
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-	int (*binder_set_context_mgr) (struct task_struct *mgr);
-	int (*binder_transaction) (struct task_struct *from, struct task_struct *to);
-	int (*binder_transfer_binder) (struct task_struct *from, struct task_struct *to);
-	int (*binder_transfer_file) (struct task_struct *from, struct task_struct *to, struct file *file);
-
-#endif
 	int (*ptrace_access_check) (struct task_struct *child, unsigned int mode);
 	int (*ptrace_traceme) (struct task_struct *parent);
 	int (*capget) (struct task_struct *target,
@@ -1419,14 +1433,14 @@ struct security_operations {
 	int (*sb_kern_mount) (struct super_block *sb, int flags, void *data);
 	int (*sb_show_options) (struct seq_file *m, struct super_block *sb);
 	int (*sb_statfs) (struct dentry *dentry);
-	int (*sb_mount) (char *dev_name, struct path *path,
-			 char *type, unsigned long flags, void *data);
+	int (*sb_mount) (const char *dev_name, struct path *path,
+			 const char *type, unsigned long flags, void *data);
 	int (*sb_umount) (struct vfsmount *mnt, int flags);
 	int (*sb_pivotroot) (struct path *old_path,
 			     struct path *new_path);
 	int (*sb_set_mnt_opts) (struct super_block *sb,
 				struct security_mnt_opts *opts);
-	void (*sb_clone_mnt_opts) (const struct super_block *oldsb,
+	int (*sb_clone_mnt_opts) (const struct super_block *oldsb,
 				   struct super_block *newsb);
 	int (*sb_parse_opts_str) (char *options, struct security_mnt_opts *opts);
 
@@ -1444,7 +1458,7 @@ struct security_operations {
 	int (*path_rename) (struct path *old_dir, struct dentry *old_dentry,
 			    struct path *new_dir, struct dentry *new_dentry);
 	int (*path_chmod) (struct path *path, umode_t mode);
-	int (*path_chown) (struct path *path, uid_t uid, gid_t gid);
+	int (*path_chown) (struct path *path, kuid_t uid, kgid_t gid);
 	int (*path_chroot) (struct path *path);
 #endif
 
@@ -1490,10 +1504,10 @@ struct security_operations {
 	void (*file_free_security) (struct file *file);
 	int (*file_ioctl) (struct file *file, unsigned int cmd,
 			   unsigned long arg);
-	int (*file_mmap) (struct file *file,
+	int (*mmap_addr) (unsigned long addr);
+	int (*mmap_file) (struct file *file,
 			  unsigned long reqprot, unsigned long prot,
-			  unsigned long flags, unsigned long addr,
-			  unsigned long addr_only);
+			  unsigned long flags);
 	int (*file_mprotect) (struct vm_area_struct *vma,
 			      unsigned long reqprot,
 			      unsigned long prot);
@@ -1504,7 +1518,7 @@ struct security_operations {
 	int (*file_send_sigiotask) (struct task_struct *tsk,
 				    struct fown_struct *fown, int sig);
 	int (*file_receive) (struct file *file);
-	int (*dentry_open) (struct file *file, const struct cred *cred);
+	int (*file_open) (struct file *file, const struct cred *cred);
 
 	int (*task_create) (unsigned long clone_flags);
 	void (*task_free) (struct task_struct *task);
@@ -1516,6 +1530,7 @@ struct security_operations {
 	int (*kernel_act_as)(struct cred *new, u32 secid);
 	int (*kernel_create_files_as)(struct cred *new, struct inode *inode);
 	int (*kernel_module_request)(char *kmod_name);
+	int (*kernel_module_from_file)(struct file *file);
 	int (*task_fix_setuid) (struct cred *new, const struct cred *old,
 				int flags);
 	int (*task_setpgid) (struct task_struct *p, pid_t pgid);
@@ -1621,9 +1636,13 @@ struct security_operations {
 	void (*secmark_refcount_inc) (void);
 	void (*secmark_refcount_dec) (void);
 	void (*req_classify_flow) (const struct request_sock *req, struct flowi *fl);
-	int (*tun_dev_create)(void);
-	void (*tun_dev_post_create)(struct sock *sk);
-	int (*tun_dev_attach)(struct sock *sk);
+	int (*tun_dev_alloc_security) (void **security);
+	void (*tun_dev_free_security) (void *security);
+	int (*tun_dev_create) (void);
+	int (*tun_dev_attach_queue) (void *security);
+	int (*tun_dev_attach) (struct sock *sk, void *security);
+	int (*tun_dev_open) (void *security);
+	void (*skb_owned_by) (struct sk_buff *skb, struct sock *sk);
 #endif	/* CONFIG_SECURITY_NETWORK */
 
 #ifdef CONFIG_SECURITY_NETWORK_XFRM
@@ -1671,12 +1690,6 @@ extern void __init security_fixup_ops(struct security_operations *ops);
 
 
 /* Security operations */
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-int security_binder_set_context_mgr(struct task_struct *mgr);
-int security_binder_transaction(struct task_struct *from, struct task_struct *to);
-int security_binder_transfer_binder(struct task_struct *from, struct task_struct *to);
-int security_binder_transfer_file(struct task_struct *from, struct task_struct *to, struct file *file);
-#endif
 int security_ptrace_access_check(struct task_struct *child, unsigned int mode);
 int security_ptrace_traceme(struct task_struct *parent);
 int security_capget(struct task_struct *target,
@@ -1708,12 +1721,12 @@ int security_sb_remount(struct super_block *sb, void *data);
 int security_sb_kern_mount(struct super_block *sb, int flags, void *data);
 int security_sb_show_options(struct seq_file *m, struct super_block *sb);
 int security_sb_statfs(struct dentry *dentry);
-int security_sb_mount(char *dev_name, struct path *path,
-		      char *type, unsigned long flags, void *data);
+int security_sb_mount(const char *dev_name, struct path *path,
+		      const char *type, unsigned long flags, void *data);
 int security_sb_umount(struct vfsmount *mnt, int flags);
 int security_sb_pivotroot(struct path *old_path, struct path *new_path);
 int security_sb_set_mnt_opts(struct super_block *sb, struct security_mnt_opts *opts);
-void security_sb_clone_mnt_opts(const struct super_block *oldsb,
+int security_sb_clone_mnt_opts(const struct super_block *oldsb,
 				struct super_block *newsb);
 int security_sb_parse_opts_str(char *options, struct security_mnt_opts *opts);
 
@@ -1758,9 +1771,9 @@ int security_file_permission(struct file *file, int mask);
 int security_file_alloc(struct file *file);
 void security_file_free(struct file *file);
 int security_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
-int security_file_mmap(struct file *file, unsigned long reqprot,
-			unsigned long prot, unsigned long flags,
-			unsigned long addr, unsigned long addr_only);
+int security_mmap_file(struct file *file, unsigned long prot,
+			unsigned long flags);
+int security_mmap_addr(unsigned long addr);
 int security_file_mprotect(struct vm_area_struct *vma, unsigned long reqprot,
 			   unsigned long prot);
 int security_file_lock(struct file *file, unsigned int cmd);
@@ -1769,7 +1782,7 @@ int security_file_set_fowner(struct file *file);
 int security_file_send_sigiotask(struct task_struct *tsk,
 				 struct fown_struct *fown, int sig);
 int security_file_receive(struct file *file);
-int security_dentry_open(struct file *file, const struct cred *cred);
+int security_file_open(struct file *file, const struct cred *cred);
 int security_task_create(unsigned long clone_flags);
 void security_task_free(struct task_struct *task);
 int security_cred_alloc_blank(struct cred *cred, gfp_t gfp);
@@ -1779,6 +1792,7 @@ void security_transfer_creds(struct cred *new, const struct cred *old);
 int security_kernel_act_as(struct cred *new, u32 secid);
 int security_kernel_create_files_as(struct cred *new, struct inode *inode);
 int security_kernel_module_request(char *kmod_name);
+int security_kernel_module_from_file(struct file *file);
 int security_task_fix_setuid(struct cred *new, const struct cred *old,
 			     int flags);
 int security_task_setpgid(struct task_struct *p, pid_t pgid);
@@ -1837,11 +1851,11 @@ int security_inode_getsecctx(struct inode *inode, void **ctx, u32 *ctxlen);
 struct security_mnt_opts {
 };
 
-static inline void security_init_mnt_opts(struct security_mnt_opts *opts __attribute__((unused)))
+static inline void security_init_mnt_opts(struct security_mnt_opts *opts)
 {
 }
 
-static inline void security_free_mnt_opts(struct security_mnt_opts *opts __attribute__((unused)))
+static inline void security_free_mnt_opts(struct security_mnt_opts *opts)
 {
 }
 
@@ -1855,28 +1869,6 @@ static inline int security_init(void)
 	return 0;
 }
 
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-static inline int security_binder_set_context_mgr(struct task_struct *mgr)
-{
-	return 0;
-}
-
-static inline int security_binder_transaction(struct task_struct *from, struct task_struct *to)
-{
-	return 0;
-}
-
-static inline int security_binder_transfer_binder(struct task_struct *from, struct task_struct *to)
-{
-	return 0;
-}
-
-static inline int security_binder_transfer_file(struct task_struct *from, struct task_struct *to, struct file *file)
-{
-	return 0;
-}
-
-#endif
 static inline int security_ptrace_access_check(struct task_struct *child,
 					     unsigned int mode)
 {
@@ -1916,18 +1908,18 @@ static inline int security_capable_noaudit(const struct cred *cred,
 	return cap_capable(cred, ns, cap, SECURITY_CAP_NOAUDIT);
 }
 
-static inline int security_quotactl(int cmds __attribute__((unused)), int type __attribute__((unused)), int id __attribute__((unused)),
-				     struct super_block *sb __attribute__((unused)))
+static inline int security_quotactl(int cmds, int type, int id,
+				     struct super_block *sb)
 {
 	return 0;
 }
 
-static inline int security_quota_on(struct dentry *dentry __attribute__((unused)))
+static inline int security_quota_on(struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_syslog(int type __attribute__((unused)))
+static inline int security_syslog(int type)
 {
 	return 0;
 }
@@ -1948,16 +1940,16 @@ static inline int security_bprm_set_creds(struct linux_binprm *bprm)
 	return cap_bprm_set_creds(bprm);
 }
 
-static inline int security_bprm_check(struct linux_binprm *bprm __attribute__((unused)))
+static inline int security_bprm_check(struct linux_binprm *bprm)
 {
 	return 0;
 }
 
-static inline void security_bprm_committing_creds(struct linux_binprm *bprm __attribute__((unused)))
+static inline void security_bprm_committing_creds(struct linux_binprm *bprm)
 {
 }
 
-static inline void security_bprm_committed_creds(struct linux_binprm *bprm __attribute__((unused)))
+static inline void security_bprm_committed_creds(struct linux_binprm *bprm)
 {
 }
 
@@ -1966,178 +1958,180 @@ static inline int security_bprm_secureexec(struct linux_binprm *bprm)
 	return cap_bprm_secureexec(bprm);
 }
 
-static inline int security_sb_alloc(struct super_block *sb __attribute__((unused)))
+static inline int security_sb_alloc(struct super_block *sb)
 {
 	return 0;
 }
 
-static inline void security_sb_free(struct super_block *sb __attribute__((unused)))
+static inline void security_sb_free(struct super_block *sb)
 { }
 
-static inline int security_sb_copy_data(char *orig __attribute__((unused)), char *copy __attribute__((unused)))
+static inline int security_sb_copy_data(char *orig, char *copy)
 {
 	return 0;
 }
 
-static inline int security_sb_remount(struct super_block *sb __attribute__((unused)), void *data __attribute__((unused)))
+static inline int security_sb_remount(struct super_block *sb, void *data)
 {
 	return 0;
 }
 
-static inline int security_sb_kern_mount(struct super_block *sb __attribute__((unused)), int flags __attribute__((unused)), void *data __attribute__((unused)))
+static inline int security_sb_kern_mount(struct super_block *sb, int flags, void *data)
 {
 	return 0;
 }
 
-static inline int security_sb_show_options(struct seq_file *m __attribute__((unused)),
-					   struct super_block *sb __attribute__((unused)))
+static inline int security_sb_show_options(struct seq_file *m,
+					   struct super_block *sb)
 {
 	return 0;
 }
 
-static inline int security_sb_statfs(struct dentry *dentry __attribute__((unused)))
+static inline int security_sb_statfs(struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_sb_mount(char *dev_name __attribute__((unused)), struct path *path __attribute__((unused)),
-				    char *type __attribute__((unused)), unsigned long flags __attribute__((unused)),
-				    void *data __attribute__((unused)))
+static inline int security_sb_mount(const char *dev_name, struct path *path,
+				    const char *type, unsigned long flags,
+				    void *data)
 {
 	return 0;
 }
 
-static inline int security_sb_umount(struct vfsmount *mnt __attribute__((unused)), int flags __attribute__((unused)))
+static inline int security_sb_umount(struct vfsmount *mnt, int flags)
 {
 	return 0;
 }
 
-static inline int security_sb_pivotroot(struct path *old_path __attribute__((unused)),
-					struct path *new_path __attribute__((unused)))
+static inline int security_sb_pivotroot(struct path *old_path,
+					struct path *new_path)
 {
 	return 0;
 }
 
-static inline int security_sb_set_mnt_opts(struct super_block *sb __attribute__((unused)),
-					   struct security_mnt_opts *opts __attribute__((unused)))
+static inline int security_sb_set_mnt_opts(struct super_block *sb,
+					   struct security_mnt_opts *opts)
 {
 	return 0;
 }
 
-static inline void security_sb_clone_mnt_opts(const struct super_block *oldsb __attribute__((unused)),
-					      struct super_block *newsb __attribute__((unused)))
+static inline int security_sb_clone_mnt_opts(const struct super_block *oldsb,
+					      struct super_block *newsb)
+{
+	return 0;
+}
+
+static inline int security_sb_parse_opts_str(char *options, struct security_mnt_opts *opts)
+{
+	return 0;
+}
+
+static inline int security_inode_alloc(struct inode *inode)
+{
+	return 0;
+}
+
+static inline void security_inode_free(struct inode *inode)
 { }
 
-static inline int security_sb_parse_opts_str(char *options __attribute__((unused)), struct security_mnt_opts *opts __attribute__((unused)))
+static inline int security_inode_init_security(struct inode *inode,
+						struct inode *dir,
+						const struct qstr *qstr,
+						const initxattrs initxattrs,
+						void *fs_data)
 {
 	return 0;
 }
 
-static inline int security_inode_alloc(struct inode *inode __attribute__((unused)))
-{
-	return 0;
-}
-
-static inline void security_inode_free(struct inode *inode __attribute__((unused)))
-{ }
-
-static inline int security_inode_init_security(struct inode *inode __attribute__((unused)),
-						struct inode *dir __attribute__((unused)),
-						const struct qstr *qstr __attribute__((unused)),
-						const initxattrs initxattrs __attribute__((unused)),
-						void *fs_data __attribute__((unused)))
-{
-	return 0;
-}
-
-static inline int security_old_inode_init_security(struct inode *inode __attribute__((unused)),
-						   struct inode *dir __attribute__((unused)),
-						   const struct qstr *qstr __attribute__((unused)),
-						   char **name __attribute__((unused)), void **value __attribute__((unused)),
-						   size_t *len __attribute__((unused)))
+static inline int security_old_inode_init_security(struct inode *inode,
+						   struct inode *dir,
+						   const struct qstr *qstr,
+						   char **name, void **value,
+						   size_t *len)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline int security_inode_create(struct inode *dir __attribute__((unused)),
-					 struct dentry *dentry __attribute__((unused)),
-					 umode_t mode __attribute__((unused)))
+static inline int security_inode_create(struct inode *dir,
+					 struct dentry *dentry,
+					 umode_t mode)
 {
 	return 0;
 }
 
-static inline int security_inode_link(struct dentry *old_dentry __attribute__((unused)),
-				       struct inode *dir __attribute__((unused)),
-				       struct dentry *new_dentry __attribute__((unused)))
+static inline int security_inode_link(struct dentry *old_dentry,
+				       struct inode *dir,
+				       struct dentry *new_dentry)
 {
 	return 0;
 }
 
-static inline int security_inode_unlink(struct inode *dir __attribute__((unused)),
-					 struct dentry *dentry __attribute__((unused)))
+static inline int security_inode_unlink(struct inode *dir,
+					 struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_inode_symlink(struct inode *dir __attribute__((unused)),
-					  struct dentry *dentry __attribute__((unused)),
-					  const char *old_name __attribute__((unused)))
+static inline int security_inode_symlink(struct inode *dir,
+					  struct dentry *dentry,
+					  const char *old_name)
 {
 	return 0;
 }
 
-static inline int security_inode_mkdir(struct inode *dir __attribute__((unused)),
-					struct dentry *dentry __attribute__((unused)),
-					int mode __attribute__((unused)))
+static inline int security_inode_mkdir(struct inode *dir,
+					struct dentry *dentry,
+					int mode)
 {
 	return 0;
 }
 
-static inline int security_inode_rmdir(struct inode *dir __attribute__((unused)),
-					struct dentry *dentry __attribute__((unused)))
+static inline int security_inode_rmdir(struct inode *dir,
+					struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_inode_mknod(struct inode *dir __attribute__((unused)),
-					struct dentry *dentry __attribute__((unused)),
-					int mode __attribute__((unused)), dev_t dev __attribute__((unused)))
+static inline int security_inode_mknod(struct inode *dir,
+					struct dentry *dentry,
+					int mode, dev_t dev)
 {
 	return 0;
 }
 
-static inline int security_inode_rename(struct inode *old_dir __attribute__((unused)),
-					 struct dentry *old_dentry __attribute__((unused)),
-					 struct inode *new_dir __attribute__((unused)),
-					 struct dentry *new_dentry __attribute__((unused)))
+static inline int security_inode_rename(struct inode *old_dir,
+					 struct dentry *old_dentry,
+					 struct inode *new_dir,
+					 struct dentry *new_dentry)
 {
 	return 0;
 }
 
-static inline int security_inode_readlink(struct dentry *dentry __attribute__((unused)))
+static inline int security_inode_readlink(struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_inode_follow_link(struct dentry *dentry __attribute__((unused)),
-					      struct nameidata *nd __attribute__((unused)))
+static inline int security_inode_follow_link(struct dentry *dentry,
+					      struct nameidata *nd)
 {
 	return 0;
 }
 
-static inline int security_inode_permission(struct inode *inode __attribute__((unused)), int mask __attribute__((unused)))
+static inline int security_inode_permission(struct inode *inode, int mask)
 {
 	return 0;
 }
 
-static inline int security_inode_setattr(struct dentry *dentry __attribute__((unused)),
-					  struct iattr *attr __attribute__((unused)))
+static inline int security_inode_setattr(struct dentry *dentry,
+					  struct iattr *attr)
 {
 	return 0;
 }
 
-static inline int security_inode_getattr(struct vfsmount *mnt __attribute__((unused)),
-					  struct dentry *dentry __attribute__((unused)))
+static inline int security_inode_getattr(struct vfsmount *mnt,
+					  struct dentry *dentry)
 {
 	return 0;
 }
@@ -2148,17 +2142,17 @@ static inline int security_inode_setxattr(struct dentry *dentry,
 	return cap_inode_setxattr(dentry, name, value, size, flags);
 }
 
-static inline void security_inode_post_setxattr(struct dentry *dentry __attribute__((unused)),
-		const char *name __attribute__((unused)), const void *value __attribute__((unused)), size_t size __attribute__((unused)), int flags __attribute__((unused)))
+static inline void security_inode_post_setxattr(struct dentry *dentry,
+		const char *name, const void *value, size_t size, int flags)
 { }
 
-static inline int security_inode_getxattr(struct dentry *dentry __attribute__((unused)),
-			const char *name __attribute__((unused)))
+static inline int security_inode_getxattr(struct dentry *dentry,
+			const char *name)
 {
 	return 0;
 }
 
-static inline int security_inode_listxattr(struct dentry *dentry __attribute__((unused)))
+static inline int security_inode_listxattr(struct dentry *dentry)
 {
 	return 0;
 }
@@ -2179,135 +2173,142 @@ static inline int security_inode_killpriv(struct dentry *dentry)
 	return cap_inode_killpriv(dentry);
 }
 
-static inline int security_inode_getsecurity(const struct inode *inode __attribute__((unused)), const char *name __attribute__((unused)), void **buffer __attribute__((unused)), bool alloc __attribute__((unused)))
+static inline int security_inode_getsecurity(const struct inode *inode, const char *name, void **buffer, bool alloc)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline int security_inode_setsecurity(struct inode *inode __attribute__((unused)), const char *name __attribute__((unused)), const void *value __attribute__((unused)), size_t size __attribute__((unused)), int flags __attribute__((unused)))
+static inline int security_inode_setsecurity(struct inode *inode, const char *name, const void *value, size_t size, int flags)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline int security_inode_listsecurity(struct inode *inode __attribute__((unused)), char *buffer __attribute__((unused)), size_t buffer_size __attribute__((unused)))
+static inline int security_inode_listsecurity(struct inode *inode, char *buffer, size_t buffer_size)
 {
 	return 0;
 }
 
-static inline void security_inode_getsecid(const struct inode *inode __attribute__((unused)), u32 *secid)
+static inline void security_inode_getsecid(const struct inode *inode, u32 *secid)
 {
 	*secid = 0;
 }
 
-static inline int security_file_permission(struct file *file __attribute__((unused)), int mask __attribute__((unused)))
+static inline int security_file_permission(struct file *file, int mask)
 {
 	return 0;
 }
 
-static inline int security_file_alloc(struct file *file __attribute__((unused)))
+static inline int security_file_alloc(struct file *file)
 {
 	return 0;
 }
 
-static inline void security_file_free(struct file *file __attribute__((unused)))
+static inline void security_file_free(struct file *file)
 { }
 
-static inline int security_file_ioctl(struct file *file __attribute__((unused)), unsigned int cmd __attribute__((unused)),
-				      unsigned long arg __attribute__((unused)))
+static inline int security_file_ioctl(struct file *file, unsigned int cmd,
+				      unsigned long arg)
 {
 	return 0;
 }
 
-static inline int security_file_mmap(struct file *file, unsigned long reqprot,
-				     unsigned long prot,
-				     unsigned long flags,
-				     unsigned long addr,
-				     unsigned long addr_only)
-{
-	return cap_file_mmap(file, reqprot, prot, flags, addr, addr_only);
-}
-
-static inline int security_file_mprotect(struct vm_area_struct *vma __attribute__((unused)),
-					 unsigned long reqprot __attribute__((unused)),
-					 unsigned long prot __attribute__((unused)))
+static inline int security_mmap_file(struct file *file, unsigned long prot,
+				     unsigned long flags)
 {
 	return 0;
 }
 
-static inline int security_file_lock(struct file *file __attribute__((unused)), unsigned int cmd __attribute__((unused)))
+static inline int security_mmap_addr(unsigned long addr)
+{
+	return cap_mmap_addr(addr);
+}
+
+static inline int security_file_mprotect(struct vm_area_struct *vma,
+					 unsigned long reqprot,
+					 unsigned long prot)
 {
 	return 0;
 }
 
-static inline int security_file_fcntl(struct file *file __attribute__((unused)), unsigned int cmd __attribute__((unused)),
-				      unsigned long arg __attribute__((unused)))
+static inline int security_file_lock(struct file *file, unsigned int cmd)
 {
 	return 0;
 }
 
-static inline int security_file_set_fowner(struct file *file __attribute__((unused)))
+static inline int security_file_fcntl(struct file *file, unsigned int cmd,
+				      unsigned long arg)
 {
 	return 0;
 }
 
-static inline int security_file_send_sigiotask(struct task_struct *tsk __attribute__((unused)),
-					       struct fown_struct *fown __attribute__((unused)),
-					       int sig __attribute__((unused)))
+static inline int security_file_set_fowner(struct file *file)
 {
 	return 0;
 }
 
-static inline int security_file_receive(struct file *file __attribute__((unused)))
+static inline int security_file_send_sigiotask(struct task_struct *tsk,
+					       struct fown_struct *fown,
+					       int sig)
 {
 	return 0;
 }
 
-static inline int security_dentry_open(struct file *file __attribute__((unused)),
-				       const struct cred *cred __attribute__((unused)))
+static inline int security_file_receive(struct file *file)
 {
 	return 0;
 }
 
-static inline int security_task_create(unsigned long clone_flags __attribute__((unused)))
+static inline int security_file_open(struct file *file,
+				     const struct cred *cred)
 {
 	return 0;
 }
 
-static inline void security_task_free(struct task_struct *task __attribute__((unused)))
+static inline int security_task_create(unsigned long clone_flags)
+{
+	return 0;
+}
+
+static inline void security_task_free(struct task_struct *task)
 { }
 
-static inline int security_cred_alloc_blank(struct cred *cred __attribute__((unused)), gfp_t gfp __attribute__((unused)))
+static inline int security_cred_alloc_blank(struct cred *cred, gfp_t gfp)
 {
 	return 0;
 }
 
-static inline void security_cred_free(struct cred *cred __attribute__((unused)))
+static inline void security_cred_free(struct cred *cred)
 { }
 
-static inline int security_prepare_creds(struct cred *new __attribute__((unused)),
-					 const struct cred *old __attribute__((unused)),
-					 gfp_t gfp __attribute__((unused)))
+static inline int security_prepare_creds(struct cred *new,
+					 const struct cred *old,
+					 gfp_t gfp)
 {
 	return 0;
 }
 
-static inline void security_transfer_creds(struct cred *new __attribute__((unused)),
-					   const struct cred *old __attribute__((unused)))
+static inline void security_transfer_creds(struct cred *new,
+					   const struct cred *old)
 {
 }
 
-static inline int security_kernel_act_as(struct cred *cred __attribute__((unused)), u32 secid __attribute__((unused)))
-{
-	return 0;
-}
-
-static inline int security_kernel_create_files_as(struct cred *cred __attribute__((unused)),
-						  struct inode *inode __attribute__((unused)))
+static inline int security_kernel_act_as(struct cred *cred, u32 secid)
 {
 	return 0;
 }
 
-static inline int security_kernel_module_request(char *kmod_name __attribute__((unused)))
+static inline int security_kernel_create_files_as(struct cred *cred,
+						  struct inode *inode)
+{
+	return 0;
+}
+
+static inline int security_kernel_module_request(char *kmod_name)
+{
+	return 0;
+}
+
+static inline int security_kernel_module_from_file(struct file *file)
 {
 	return 0;
 }
@@ -2319,22 +2320,22 @@ static inline int security_task_fix_setuid(struct cred *new,
 	return cap_task_fix_setuid(new, old, flags);
 }
 
-static inline int security_task_setpgid(struct task_struct *p __attribute__((unused)), pid_t pgid __attribute__((unused)))
+static inline int security_task_setpgid(struct task_struct *p, pid_t pgid)
 {
 	return 0;
 }
 
-static inline int security_task_getpgid(struct task_struct *p __attribute__((unused)))
+static inline int security_task_getpgid(struct task_struct *p)
 {
 	return 0;
 }
 
-static inline int security_task_getsid(struct task_struct *p __attribute__((unused)))
+static inline int security_task_getsid(struct task_struct *p)
 {
 	return 0;
 }
 
-static inline void security_task_getsecid(struct task_struct *p __attribute__((unused)), u32 *secid)
+static inline void security_task_getsecid(struct task_struct *p, u32 *secid)
 {
 	*secid = 0;
 }
@@ -2349,14 +2350,14 @@ static inline int security_task_setioprio(struct task_struct *p, int ioprio)
 	return cap_task_setioprio(p, ioprio);
 }
 
-static inline int security_task_getioprio(struct task_struct *p __attribute__((unused)))
+static inline int security_task_getioprio(struct task_struct *p)
 {
 	return 0;
 }
 
-static inline int security_task_setrlimit(struct task_struct *p __attribute__((unused)),
-					  unsigned int resource __attribute__((unused)),
-					  struct rlimit *new_rlim __attribute__((unused)))
+static inline int security_task_setrlimit(struct task_struct *p,
+					  unsigned int resource,
+					  struct rlimit *new_rlim)
 {
 	return 0;
 }
@@ -2366,150 +2367,150 @@ static inline int security_task_setscheduler(struct task_struct *p)
 	return cap_task_setscheduler(p);
 }
 
-static inline int security_task_getscheduler(struct task_struct *p __attribute__((unused)))
+static inline int security_task_getscheduler(struct task_struct *p)
 {
 	return 0;
 }
 
-static inline int security_task_movememory(struct task_struct *p __attribute__((unused)))
+static inline int security_task_movememory(struct task_struct *p)
 {
 	return 0;
 }
 
-static inline int security_task_kill(struct task_struct *p __attribute__((unused)),
-				     struct siginfo *info __attribute__((unused)), int sig __attribute__((unused)),
-				     u32 secid __attribute__((unused)))
+static inline int security_task_kill(struct task_struct *p,
+				     struct siginfo *info, int sig,
+				     u32 secid)
 {
 	return 0;
 }
 
-static inline int security_task_wait(struct task_struct *p __attribute__((unused)))
+static inline int security_task_wait(struct task_struct *p)
 {
 	return 0;
 }
 
 static inline int security_task_prctl(int option, unsigned long arg2,
 				      unsigned long arg3,
-				      unsigned long arg4 __attribute__((unused)),
+				      unsigned long arg4,
 				      unsigned long arg5)
 {
 	return cap_task_prctl(option, arg2, arg3, arg3, arg5);
 }
 
-static inline void security_task_to_inode(struct task_struct *p __attribute__((unused)), struct inode *inode __attribute__((unused)))
+static inline void security_task_to_inode(struct task_struct *p, struct inode *inode)
 { }
 
-static inline int security_ipc_permission(struct kern_ipc_perm *ipcp __attribute__((unused)),
-					  short flag __attribute__((unused)))
+static inline int security_ipc_permission(struct kern_ipc_perm *ipcp,
+					  short flag)
 {
 	return 0;
 }
 
-static inline void security_ipc_getsecid(struct kern_ipc_perm *ipcp __attribute__((unused)), u32 *secid)
+static inline void security_ipc_getsecid(struct kern_ipc_perm *ipcp, u32 *secid)
 {
 	*secid = 0;
 }
 
-static inline int security_msg_msg_alloc(struct msg_msg *msg __attribute__((unused)))
+static inline int security_msg_msg_alloc(struct msg_msg *msg)
 {
 	return 0;
 }
 
-static inline void security_msg_msg_free(struct msg_msg *msg __attribute__((unused)))
+static inline void security_msg_msg_free(struct msg_msg *msg)
 { }
 
-static inline int security_msg_queue_alloc(struct msg_queue *msq __attribute__((unused)))
+static inline int security_msg_queue_alloc(struct msg_queue *msq)
 {
 	return 0;
 }
 
-static inline void security_msg_queue_free(struct msg_queue *msq __attribute__((unused)))
+static inline void security_msg_queue_free(struct msg_queue *msq)
 { }
 
-static inline int security_msg_queue_associate(struct msg_queue *msq __attribute__((unused)),
-					       int msqflg __attribute__((unused)))
+static inline int security_msg_queue_associate(struct msg_queue *msq,
+					       int msqflg)
 {
 	return 0;
 }
 
-static inline int security_msg_queue_msgctl(struct msg_queue *msq __attribute__((unused)), int cmd __attribute__((unused)))
+static inline int security_msg_queue_msgctl(struct msg_queue *msq, int cmd)
 {
 	return 0;
 }
 
-static inline int security_msg_queue_msgsnd(struct msg_queue *msq __attribute__((unused)),
-					    struct msg_msg *msg __attribute__((unused)), int msqflg __attribute__((unused)))
+static inline int security_msg_queue_msgsnd(struct msg_queue *msq,
+					    struct msg_msg *msg, int msqflg)
 {
 	return 0;
 }
 
-static inline int security_msg_queue_msgrcv(struct msg_queue *msq __attribute__((unused)),
-					    struct msg_msg *msg __attribute__((unused)),
-					    struct task_struct *target __attribute__((unused)),
-					    long type __attribute__((unused)), int mode __attribute__((unused)))
+static inline int security_msg_queue_msgrcv(struct msg_queue *msq,
+					    struct msg_msg *msg,
+					    struct task_struct *target,
+					    long type, int mode)
 {
 	return 0;
 }
 
-static inline int security_shm_alloc(struct shmid_kernel *shp __attribute__((unused)))
+static inline int security_shm_alloc(struct shmid_kernel *shp)
 {
 	return 0;
 }
 
-static inline void security_shm_free(struct shmid_kernel *shp __attribute__((unused)))
+static inline void security_shm_free(struct shmid_kernel *shp)
 { }
 
-static inline int security_shm_associate(struct shmid_kernel *shp __attribute__((unused)),
-					 int shmflg __attribute__((unused)))
+static inline int security_shm_associate(struct shmid_kernel *shp,
+					 int shmflg)
 {
 	return 0;
 }
 
-static inline int security_shm_shmctl(struct shmid_kernel *shp __attribute__((unused)), int cmd __attribute__((unused)))
+static inline int security_shm_shmctl(struct shmid_kernel *shp, int cmd)
 {
 	return 0;
 }
 
-static inline int security_shm_shmat(struct shmid_kernel *shp __attribute__((unused)),
-				     char __user *shmaddr __attribute__((unused)), int shmflg __attribute__((unused)))
+static inline int security_shm_shmat(struct shmid_kernel *shp,
+				     char __user *shmaddr, int shmflg)
 {
 	return 0;
 }
 
-static inline int security_sem_alloc(struct sem_array *sma __attribute__((unused)))
+static inline int security_sem_alloc(struct sem_array *sma)
 {
 	return 0;
 }
 
-static inline void security_sem_free(struct sem_array *sma __attribute__((unused)))
+static inline void security_sem_free(struct sem_array *sma)
 { }
 
-static inline int security_sem_associate(struct sem_array *sma __attribute__((unused)), int semflg __attribute__((unused)))
+static inline int security_sem_associate(struct sem_array *sma, int semflg)
 {
 	return 0;
 }
 
-static inline int security_sem_semctl(struct sem_array *sma __attribute__((unused)), int cmd __attribute__((unused)))
+static inline int security_sem_semctl(struct sem_array *sma, int cmd)
 {
 	return 0;
 }
 
-static inline int security_sem_semop(struct sem_array *sma __attribute__((unused)),
-				     struct sembuf *sops __attribute__((unused)), unsigned nsops __attribute__((unused)),
-				     int alter __attribute__((unused)))
+static inline int security_sem_semop(struct sem_array *sma,
+				     struct sembuf *sops, unsigned nsops,
+				     int alter)
 {
 	return 0;
 }
 
-static inline void security_d_instantiate(struct dentry *dentry __attribute__((unused)), struct inode *inode __attribute__((unused)))
+static inline void security_d_instantiate(struct dentry *dentry, struct inode *inode)
 { }
 
-static inline int security_getprocattr(struct task_struct *p __attribute__((unused)), char *name __attribute__((unused)), char **value __attribute__((unused)))
+static inline int security_getprocattr(struct task_struct *p, char *name, char **value)
 {
 	return -EINVAL;
 }
 
-static inline int security_setprocattr(struct task_struct *p __attribute__((unused)), char *name __attribute__((unused)), void *value __attribute__((unused)), size_t size __attribute__((unused)))
+static inline int security_setprocattr(struct task_struct *p, char *name, void *value, size_t size)
 {
 	return -EINVAL;
 }
@@ -2519,33 +2520,31 @@ static inline int security_netlink_send(struct sock *sk, struct sk_buff *skb)
 	return cap_netlink_send(sk, skb);
 }
 
-static inline int security_secid_to_secctx(u32 secid __attribute__((unused)), 
-                                char **secdata __attribute__((unused)), 
-                                u32 *seclen __attribute__((unused)))
+static inline int security_secid_to_secctx(u32 secid, char **secdata, u32 *seclen)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline int security_secctx_to_secid(const char *secdata __attribute__((unused)),
-					   u32 seclen __attribute__((unused)),
-					   u32 *secid __attribute__((unused)))
+static inline int security_secctx_to_secid(const char *secdata,
+					   u32 seclen,
+					   u32 *secid)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline void security_release_secctx(char *secdata __attribute__((unused)), u32 seclen __attribute__((unused)))
+static inline void security_release_secctx(char *secdata, u32 seclen)
 {
 }
 
-static inline int security_inode_notifysecctx(struct inode *inode __attribute__((unused)), void *ctx __attribute__((unused)), u32 ctxlen __attribute__((unused)))
+static inline int security_inode_notifysecctx(struct inode *inode, void *ctx, u32 ctxlen)
 {
 	return -EOPNOTSUPP;
 }
-static inline int security_inode_setsecctx(struct dentry *dentry __attribute__((unused)), void *ctx __attribute__((unused)), u32 ctxlen __attribute__((unused)))
+static inline int security_inode_setsecctx(struct dentry *dentry, void *ctx, u32 ctxlen)
 {
 	return -EOPNOTSUPP;
 }
-static inline int security_inode_getsecctx(struct inode *inode __attribute__((unused)), void **ctx __attribute__((unused)), u32 *ctxlen __attribute__((unused)))
+static inline int security_inode_getsecctx(struct inode *inode, void **ctx, u32 *ctxlen)
 {
 	return -EOPNOTSUPP;
 }
@@ -2589,160 +2588,166 @@ void security_inet_conn_established(struct sock *sk,
 int security_secmark_relabel_packet(u32 secid);
 void security_secmark_refcount_inc(void);
 void security_secmark_refcount_dec(void);
+int security_tun_dev_alloc_security(void **security);
+void security_tun_dev_free_security(void *security);
 int security_tun_dev_create(void);
-void security_tun_dev_post_create(struct sock *sk);
-int security_tun_dev_attach(struct sock *sk);
+int security_tun_dev_attach_queue(void *security);
+int security_tun_dev_attach(struct sock *sk, void *security);
+int security_tun_dev_open(void *security);
+
+void security_skb_owned_by(struct sk_buff *skb, struct sock *sk);
 
 #else	/* CONFIG_SECURITY_NETWORK */
-static inline int security_unix_stream_connect(struct sock *sock __attribute__((unused)),
-					       struct sock *other __attribute__((unused)),
-					       struct sock *newsk __attribute__((unused)))
+static inline int security_unix_stream_connect(struct sock *sock,
+					       struct sock *other,
+					       struct sock *newsk)
 {
 	return 0;
 }
 
-static inline int security_unix_may_send(struct socket *sock __attribute__((unused)),
-					 struct socket *other __attribute__((unused)))
+static inline int security_unix_may_send(struct socket *sock,
+					 struct socket *other)
 {
 	return 0;
 }
 
-static inline int security_socket_create(int family __attribute__((unused)), int type __attribute__((unused)),
-					 int protocol __attribute__((unused)), int kern __attribute__((unused)))
+static inline int security_socket_create(int family, int type,
+					 int protocol, int kern)
 {
 	return 0;
 }
 
-static inline int security_socket_post_create(struct socket *sock __attribute__((unused)),
-					      int family __attribute__((unused)),
-					      int type __attribute__((unused)),
-					      int protocol __attribute__((unused)), int kern __attribute__((unused)))
+static inline int security_socket_post_create(struct socket *sock,
+					      int family,
+					      int type,
+					      int protocol, int kern)
 {
 	return 0;
 }
 
-static inline int security_socket_bind(struct socket *sock __attribute__((unused)),
-				       struct sockaddr *address __attribute__((unused)),
-				       int addrlen __attribute__((unused)))
+static inline int security_socket_bind(struct socket *sock,
+				       struct sockaddr *address,
+				       int addrlen)
 {
 	return 0;
 }
 
-static inline int security_socket_connect(struct socket *sock __attribute__((unused)),
-					  struct sockaddr *address __attribute__((unused)),
-					  int addrlen __attribute__((unused)))
+static inline int security_socket_connect(struct socket *sock,
+					  struct sockaddr *address,
+					  int addrlen)
 {
 	return 0;
 }
 
-static inline int security_socket_listen(struct socket *sock __attribute__((unused)), int backlog __attribute__((unused)))
+static inline int security_socket_listen(struct socket *sock, int backlog)
 {
 	return 0;
 }
 
-static inline int security_socket_accept(struct socket *sock __attribute__((unused)),
-					 struct socket *newsock __attribute__((unused)))
+static inline int security_socket_accept(struct socket *sock,
+					 struct socket *newsock)
 {
 	return 0;
 }
 
-static inline int security_socket_sendmsg(struct socket *sock __attribute__((unused)),
-					  struct msghdr *msg __attribute__((unused)), int size __attribute__((unused)))
+static inline int security_socket_sendmsg(struct socket *sock,
+					  struct msghdr *msg, int size)
 {
 	return 0;
 }
 
-static inline int security_socket_recvmsg(struct socket *sock __attribute__((unused)),
-					  struct msghdr *msg __attribute__((unused)), int size __attribute__((unused)),
-					  int flags __attribute__((unused)))
+static inline int security_socket_recvmsg(struct socket *sock,
+					  struct msghdr *msg, int size,
+					  int flags)
 {
 	return 0;
 }
 
-static inline int security_socket_getsockname(struct socket *sock __attribute__((unused)))
+static inline int security_socket_getsockname(struct socket *sock)
 {
 	return 0;
 }
 
-static inline int security_socket_getpeername(struct socket *sock __attribute__((unused)))
+static inline int security_socket_getpeername(struct socket *sock)
 {
 	return 0;
 }
 
-static inline int security_socket_getsockopt(struct socket *sock __attribute__((unused)),
-					     int level __attribute__((unused)), int optname __attribute__((unused)))
+static inline int security_socket_getsockopt(struct socket *sock,
+					     int level, int optname)
 {
 	return 0;
 }
 
-static inline int security_socket_setsockopt(struct socket *sock __attribute__((unused)),
-					     int level __attribute__((unused)), int optname __attribute__((unused)))
+static inline int security_socket_setsockopt(struct socket *sock,
+					     int level, int optname)
 {
 	return 0;
 }
 
-static inline int security_socket_shutdown(struct socket *sock __attribute__((unused)), int how __attribute__((unused)))
+static inline int security_socket_shutdown(struct socket *sock, int how)
 {
 	return 0;
 }
-static inline int security_sock_rcv_skb(struct sock *sk __attribute__((unused)), struct sk_buff *skb __attribute__((unused)))
+static inline int security_sock_rcv_skb(struct sock *sk,
+					struct sk_buff *skb)
 {
 	return 0;
 }
 
-static inline int security_socket_getpeersec_stream(struct socket *sock __attribute__((unused)), char __user *optval __attribute__((unused)),
-						    int __user *optlen __attribute__((unused)), unsigned len __attribute__((unused)))
+static inline int security_socket_getpeersec_stream(struct socket *sock, char __user *optval,
+						    int __user *optlen, unsigned len)
 {
 	return -ENOPROTOOPT;
 }
 
-static inline int security_socket_getpeersec_dgram(struct socket *sock __attribute__((unused)), struct sk_buff *skb __attribute__((unused)), u32 *secid __attribute__((unused)))
+static inline int security_socket_getpeersec_dgram(struct socket *sock, struct sk_buff *skb, u32 *secid)
 {
 	return -ENOPROTOOPT;
 }
 
-static inline int security_sk_alloc(struct sock *sk __attribute__((unused)), int family __attribute__((unused)), gfp_t priority __attribute__((unused)))
+static inline int security_sk_alloc(struct sock *sk, int family, gfp_t priority)
 {
 	return 0;
 }
 
-static inline void security_sk_free(struct sock *sk __attribute__((unused)))
+static inline void security_sk_free(struct sock *sk)
 {
 }
 
-static inline void security_sk_clone(const struct sock *sk __attribute__((unused)), struct sock *newsk __attribute__((unused)))
+static inline void security_sk_clone(const struct sock *sk, struct sock *newsk)
 {
 }
 
-static inline void security_sk_classify_flow(struct sock *sk __attribute__((unused)), struct flowi *fl __attribute__((unused)))
+static inline void security_sk_classify_flow(struct sock *sk, struct flowi *fl)
 {
 }
 
-static inline void security_req_classify_flow(const struct request_sock *req __attribute__((unused)), struct flowi *fl __attribute__((unused)))
+static inline void security_req_classify_flow(const struct request_sock *req, struct flowi *fl)
 {
 }
 
-static inline void security_sock_graft(struct sock *sk __attribute__((unused)), struct socket *parent __attribute__((unused)))
+static inline void security_sock_graft(struct sock *sk, struct socket *parent)
 {
 }
 
-static inline int security_inet_conn_request(struct sock *sk __attribute__((unused)),
-			struct sk_buff *skb __attribute__((unused)), struct request_sock *req __attribute__((unused)))
+static inline int security_inet_conn_request(struct sock *sk,
+			struct sk_buff *skb, struct request_sock *req)
 {
 	return 0;
 }
 
-static inline void security_inet_csk_clone(struct sock *newsk __attribute__((unused)),
-			const struct request_sock *req __attribute__((unused)))
+static inline void security_inet_csk_clone(struct sock *newsk,
+			const struct request_sock *req)
 {
 }
 
-static inline void security_inet_conn_established(struct sock *sk __attribute__((unused)),
-			struct sk_buff *skb __attribute__((unused)))
+static inline void security_inet_conn_established(struct sock *sk,
+			struct sk_buff *skb)
 {
 }
 
-static inline int security_secmark_relabel_packet(u32 secid __attribute__((unused)))
+static inline int security_secmark_relabel_packet(u32 secid)
 {
 	return 0;
 }
@@ -2755,19 +2760,39 @@ static inline void security_secmark_refcount_dec(void)
 {
 }
 
+static inline int security_tun_dev_alloc_security(void **security)
+{
+	return 0;
+}
+
+static inline void security_tun_dev_free_security(void *security)
+{
+}
+
 static inline int security_tun_dev_create(void)
 {
 	return 0;
 }
 
-static inline void security_tun_dev_post_create(struct sock *sk __attribute__((unused)))
-{
-}
-
-static inline int security_tun_dev_attach(struct sock *sk __attribute__((unused)))
+static inline int security_tun_dev_attach_queue(void *security)
 {
 	return 0;
 }
+
+static inline int security_tun_dev_attach(struct sock *sk, void *security)
+{
+	return 0;
+}
+
+static inline int security_tun_dev_open(void *security)
+{
+	return 0;
+}
+
+static inline void security_skb_owned_by(struct sk_buff *skb, struct sock *sk)
+{
+}
+
 #endif	/* CONFIG_SECURITY_NETWORK */
 
 #ifdef CONFIG_SECURITY_NETWORK_XFRM
@@ -2790,85 +2815,63 @@ void security_skb_classify_flow(struct sk_buff *skb, struct flowi *fl);
 
 #else	/* CONFIG_SECURITY_NETWORK_XFRM */
 
-static inline int security_xfrm_policy_alloc(
-				struct xfrm_sec_ctx **ctxp __maybe_unused,
-				struct xfrm_user_sec_ctx *sec_ctx
-				__maybe_unused)
+static inline int security_xfrm_policy_alloc(struct xfrm_sec_ctx **ctxp, struct xfrm_user_sec_ctx *sec_ctx)
 {
 	return 0;
 }
 
-static inline int security_xfrm_policy_clone(
-				struct xfrm_sec_ctx *old __maybe_unused,
-				struct xfrm_sec_ctx **new_ctxp __maybe_unused)
+static inline int security_xfrm_policy_clone(struct xfrm_sec_ctx *old, struct xfrm_sec_ctx **new_ctxp)
 {
 	return 0;
 }
 
-static inline void security_xfrm_policy_free(
-				struct xfrm_sec_ctx *ctx __maybe_unused)
+static inline void security_xfrm_policy_free(struct xfrm_sec_ctx *ctx)
 {
 }
 
-static inline int security_xfrm_policy_delete(
-				struct xfrm_sec_ctx *ctx __maybe_unused)
+static inline int security_xfrm_policy_delete(struct xfrm_sec_ctx *ctx)
 {
 	return 0;
 }
 
-static inline int security_xfrm_state_alloc(
-				struct xfrm_state *x __maybe_unused,
-				struct xfrm_user_sec_ctx *sec_ctx
-				__maybe_unused)
+static inline int security_xfrm_state_alloc(struct xfrm_state *x,
+					struct xfrm_user_sec_ctx *sec_ctx)
 {
 	return 0;
 }
 
-static inline int security_xfrm_state_alloc_acquire(
-				struct xfrm_state *x __maybe_unused,
-				struct xfrm_sec_ctx *polsec __maybe_unused,
-				u32 secid __maybe_unused)
+static inline int security_xfrm_state_alloc_acquire(struct xfrm_state *x,
+					struct xfrm_sec_ctx *polsec, u32 secid)
 {
 	return 0;
 }
 
-static inline void security_xfrm_state_free(
-				struct xfrm_state *x __maybe_unused)
+static inline void security_xfrm_state_free(struct xfrm_state *x)
 {
 }
 
-static inline int security_xfrm_state_delete(
-				struct xfrm_state *x __maybe_unused)
+static inline int security_xfrm_state_delete(struct xfrm_state *x)
 {
 	return 0;
 }
 
-static inline int security_xfrm_policy_lookup(
-				struct xfrm_sec_ctx *ctx __maybe_unused,
-				u32 fl_secid __maybe_unused,
-				u8 dir __maybe_unused)
+static inline int security_xfrm_policy_lookup(struct xfrm_sec_ctx *ctx, u32 fl_secid, u8 dir)
 {
 	return 0;
 }
 
-static inline int security_xfrm_state_pol_flow_match(
-				struct xfrm_state *x __maybe_unused,
-				struct xfrm_policy *xp __maybe_unused,
-				const struct flowi *fl __maybe_unused)
+static inline int security_xfrm_state_pol_flow_match(struct xfrm_state *x,
+			struct xfrm_policy *xp, const struct flowi *fl)
 {
 	return 1;
 }
 
-static inline int security_xfrm_decode_session(
-				struct sk_buff *skb __maybe_unused,
-				u32 *secid __maybe_unused)
+static inline int security_xfrm_decode_session(struct sk_buff *skb, u32 *secid)
 {
 	return 0;
 }
 
-static inline void security_skb_classify_flow(
-				struct sk_buff *skb __maybe_unused,
-				struct flowi *fl __maybe_unused)
+static inline void security_skb_classify_flow(struct sk_buff *skb, struct flowi *fl)
 {
 }
 
@@ -2888,78 +2891,68 @@ int security_path_link(struct dentry *old_dentry, struct path *new_dir,
 int security_path_rename(struct path *old_dir, struct dentry *old_dentry,
 			 struct path *new_dir, struct dentry *new_dentry);
 int security_path_chmod(struct path *path, umode_t mode);
-int security_path_chown(struct path *path, uid_t uid, gid_t gid);
+int security_path_chown(struct path *path, kuid_t uid, kgid_t gid);
 int security_path_chroot(struct path *path);
 #else	/* CONFIG_SECURITY_PATH */
-static inline int security_path_unlink(struct path *dir __maybe_unused,
-				       struct dentry *dentry __maybe_unused)
+static inline int security_path_unlink(struct path *dir, struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_path_mkdir(struct path *dir __maybe_unused,
-				      struct dentry *dentry __maybe_unused,
-				      umode_t mode __maybe_unused)
+static inline int security_path_mkdir(struct path *dir, struct dentry *dentry,
+				      umode_t mode)
 {
 	return 0;
 }
 
-static inline int security_path_rmdir(struct path *dir __maybe_unused,
-				      struct dentry *dentry __maybe_unused)
+static inline int security_path_rmdir(struct path *dir, struct dentry *dentry)
 {
 	return 0;
 }
 
-static inline int security_path_mknod(struct path *dir __maybe_unused,
-				      struct dentry *dentry __maybe_unused,
-				      umode_t mode __maybe_unused,
-				      unsigned int dev __maybe_unused)
+static inline int security_path_mknod(struct path *dir, struct dentry *dentry,
+				      umode_t mode, unsigned int dev)
 {
 	return 0;
 }
 
-static inline int security_path_truncate(struct path *path __maybe_unused)
+static inline int security_path_truncate(struct path *path)
 {
 	return 0;
 }
 
-static inline int security_path_symlink(struct path *dir __maybe_unused,
-					struct dentry *dentry __maybe_unused,
-					const char *old_name __maybe_unused)
+static inline int security_path_symlink(struct path *dir, struct dentry *dentry,
+					const char *old_name)
 {
 	return 0;
 }
 
-static inline int security_path_link(struct dentry *old_dentry __maybe_unused,
-				     struct path *new_dir __maybe_unused,
-				     struct dentry *new_dentry __maybe_unused)
+static inline int security_path_link(struct dentry *old_dentry,
+				     struct path *new_dir,
+				     struct dentry *new_dentry)
 {
 	return 0;
 }
 
-static inline int security_path_rename(
-				struct path *old_dir __maybe_unused,
-				struct dentry *old_dentry __maybe_unused,
-				struct path *new_dir __maybe_unused,
-				struct dentry *new_dentry __maybe_unused)
+static inline int security_path_rename(struct path *old_dir,
+				       struct dentry *old_dentry,
+				       struct path *new_dir,
+				       struct dentry *new_dentry)
 {
 	return 0;
 }
 
-static inline int security_path_chmod(struct path *path __maybe_unused,
-				      umode_t mode __maybe_unused)
+static inline int security_path_chmod(struct path *path, umode_t mode)
 {
 	return 0;
 }
 
-static inline int security_path_chown(struct path *path __maybe_unused,
-				      uid_t uid __maybe_unused,
-				      gid_t gid __maybe_unused)
+static inline int security_path_chown(struct path *path, kuid_t uid, kgid_t gid)
 {
 	return 0;
 }
 
-static inline int security_path_chroot(struct path *path __maybe_unused)
+static inline int security_path_chroot(struct path *path)
 {
 	return 0;
 }
@@ -2976,26 +2969,25 @@ int security_key_getsecurity(struct key *key, char **_buffer);
 
 #else
 
-static inline int security_key_alloc(struct key *key __maybe_unused,
-				     const struct cred *cred __maybe_unused,
-				     unsigned long flags __maybe_unused)
+static inline int security_key_alloc(struct key *key,
+				     const struct cred *cred,
+				     unsigned long flags)
 {
 	return 0;
 }
 
-static inline void security_key_free(struct key *key __maybe_unused)
+static inline void security_key_free(struct key *key)
 {
 }
 
-static inline int security_key_permission(key_ref_t key_ref __maybe_unused,
-					  const struct cred *cred __maybe_unused,
-					  key_perm_t perm __maybe_unused)
+static inline int security_key_permission(key_ref_t key_ref,
+					  const struct cred *cred,
+					  key_perm_t perm)
 {
 	return 0;
 }
 
-static inline int security_key_getsecurity(struct key *key __maybe_unused,
-					   char **_buffer)
+static inline int security_key_getsecurity(struct key *key, char **_buffer)
 {
 	*_buffer = NULL;
 	return 0;
@@ -3047,22 +3039,22 @@ extern void securityfs_remove(struct dentry *dentry);
 
 #else /* CONFIG_SECURITYFS */
 
-static inline struct dentry *securityfs_create_dir(const char *name __attribute__((unused)),
-						   struct dentry *parent __attribute__((unused)))
+static inline struct dentry *securityfs_create_dir(const char *name,
+						   struct dentry *parent)
 {
 	return ERR_PTR(-ENODEV);
 }
 
-static inline struct dentry *securityfs_create_file(const char *name __attribute__((unused)),
-						    umode_t mode __attribute__((unused)),
-						    struct dentry *parent __attribute__((unused)),
-						    void *data __attribute__((unused)),
-						    const struct file_operations *fops __attribute__((unused)))
+static inline struct dentry *securityfs_create_file(const char *name,
+						    umode_t mode,
+						    struct dentry *parent,
+						    void *data,
+						    const struct file_operations *fops)
 {
 	return ERR_PTR(-ENODEV);
 }
 
-static inline void securityfs_remove(struct dentry *dentry __attribute__((unused)))
+static inline void securityfs_remove(struct dentry *dentry)
 {}
 
 #endif
@@ -3086,9 +3078,40 @@ static inline char *alloc_secdata(void)
         return (char *)1;
 }
 
-static inline void free_secdata(void *secdata __attribute__((unused)))
+static inline void free_secdata(void *secdata)
 { }
 #endif /* CONFIG_SECURITY */
+
+#ifdef CONFIG_SECURITY_YAMA
+extern int yama_ptrace_access_check(struct task_struct *child,
+				    unsigned int mode);
+extern int yama_ptrace_traceme(struct task_struct *parent);
+extern void yama_task_free(struct task_struct *task);
+extern int yama_task_prctl(int option, unsigned long arg2, unsigned long arg3,
+			   unsigned long arg4, unsigned long arg5);
+#else
+static inline int yama_ptrace_access_check(struct task_struct *child,
+					   unsigned int mode)
+{
+	return 0;
+}
+
+static inline int yama_ptrace_traceme(struct task_struct *parent)
+{
+	return 0;
+}
+
+static inline void yama_task_free(struct task_struct *task)
+{
+}
+
+static inline int yama_task_prctl(int option, unsigned long arg2,
+				  unsigned long arg3, unsigned long arg4,
+				  unsigned long arg5)
+{
+	return -ENOSYS;
+}
+#endif /* CONFIG_SECURITY_YAMA */
 
 #endif /* ! __LINUX_SECURITY_H */
 

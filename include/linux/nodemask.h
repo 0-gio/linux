@@ -380,6 +380,11 @@ enum node_states {
 #else
 	N_HIGH_MEMORY = N_NORMAL_MEMORY,
 #endif
+#ifdef CONFIG_MOVABLE_NODE
+	N_MEMORY,		/* The node has memory(regular, high, movable) */
+#else
+	N_MEMORY = N_HIGH_MEMORY,
+#endif
 	N_CPU,		/* The node has one or more cpus */
 	NR_NODE_STATES
 };
@@ -435,22 +440,20 @@ static inline void node_set_offline(int nid)
 
 #else
 
-static inline int node_state(int node, enum node_states state __maybe_unused)
+static inline int node_state(int node, enum node_states state)
 {
 	return node == 0;
 }
 
-static inline void node_set_state(int node __maybe_unused,
-				  enum node_states state __maybe_unused)
+static inline void node_set_state(int node, enum node_states state)
 {
 }
 
-static inline void node_clear_state(int node __maybe_unused,
-				    enum node_states state __maybe_unused)
+static inline void node_clear_state(int node, enum node_states state)
 {
 }
 
-static inline int num_node_state(enum node_states state __maybe_unused)
+static inline int num_node_state(enum node_states state)
 {
 	return 1;
 }
@@ -471,7 +474,7 @@ static inline int num_node_state(enum node_states state __maybe_unused)
 #if defined(CONFIG_NUMA) && (MAX_NUMNODES > 1)
 extern int node_random(const nodemask_t *maskp);
 #else
-static inline int node_random(const nodemask_t *mask __maybe_unused)
+static inline int node_random(const nodemask_t *mask)
 {
 	return 0;
 }

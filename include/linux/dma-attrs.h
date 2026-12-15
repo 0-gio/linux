@@ -15,6 +15,9 @@ enum dma_attr {
 	DMA_ATTR_WEAK_ORDERING,
 	DMA_ATTR_WRITE_COMBINE,
 	DMA_ATTR_NON_CONSISTENT,
+	DMA_ATTR_NO_KERNEL_MAPPING,
+	DMA_ATTR_SKIP_CPU_SYNC,
+	DMA_ATTR_FORCE_CONTIGUOUS,
 	DMA_ATTR_MAX,
 };
 
@@ -65,11 +68,11 @@ static inline int dma_get_attr(enum dma_attr attr, struct dma_attrs *attrs)
 	return test_bit(attr, attrs->flags);
 }
 #else /* !CONFIG_HAVE_DMA_ATTRS */
-static inline void dma_set_attr(enum dma_attr attr __maybe_unused, struct dma_attrs *attrs __maybe_unused)
+static inline void dma_set_attr(enum dma_attr attr, struct dma_attrs *attrs)
 {
 }
 
-static inline int dma_get_attr(enum dma_attr attr __maybe_unused, struct dma_attrs *attrs __maybe_unused)
+static inline int dma_get_attr(enum dma_attr attr, struct dma_attrs *attrs)
 {
 	return 0;
 }
