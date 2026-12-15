@@ -9,6 +9,7 @@
  *
  */
 #include <asm/apic.h>
+#include <asm/nmi.h>
 
 #include <linux/cpumask.h>
 #include <linux/kdebug.h>
@@ -19,9 +20,9 @@
 #include <linux/delay.h>
 
 #ifdef CONFIG_HARDLOCKUP_DETECTOR
-u64 hw_nmi_get_sample_period(void)
+u64 hw_nmi_get_sample_period(int watchdog_thresh)
 {
-	return (u64)(cpu_khz) * 1000 * 60;
+	return (u64)(cpu_khz) * 1000 * watchdog_thresh;
 }
 #endif
 
@@ -32,9 +33,8 @@ static DECLARE_BITMAP(backtrace_mask, NR_CPUS) __read_mostly;
 /* "in progress" flag of arch_trigger_all_cpu_backtrace */
 static unsigned long backtrace_flag;
 
-static void __arch_trigger_all_cpu_backtrace(bool exclude_self)
+void arch_trigger_all_cpu_backtrace(void)
 {
-	int this_cpu = get_cpu();
 	int i;
 
 	if (test_and_set_bit(0, &backtrace_flag))
@@ -46,14 +46,8 @@ static void __arch_trigger_all_cpu_backtrace(bool exclude_self)
 
 	cpumask_copy(to_cpumask(backtrace_mask), cpu_online_mask);
 
-	printk(KERN_INFO "sending NMI to all %sCPUs:\n",
-			exclude_self ? "other " : "");
-	if (exclude_self) {
-		cpumask_clear_cpu(this_cpu, to_cpumask(backtrace_mask));
-		apic->send_IPI_allbutself(NMI_VECTOR);
-	} else {
-		apic->send_IPI_all(NMI_VECTOR);
-	}
+	printk(KERN_INFO "sending NMI to all CPUs:\n");
+	apic->send_IPI_all(NMI_VECTOR);
 
 	/* Wait for up to 10 seconds for all CPUs to do the backtrace */
 	for (i = 0; i < 10 * 1000; i++) {
@@ -64,38 +58,13 @@ static void __arch_trigger_all_cpu_backtrace(bool exclude_self)
 
 	clear_bit(0, &backtrace_flag);
 	smp_mb__after_clear_bit();
-
-	put_cpu();
-}
-
-
-void arch_trigger_allbutself_cpu_backtrace(void)
-{
-	__arch_trigger_all_cpu_backtrace(true);
-}
-
-void arch_trigger_all_cpu_backtrace(void)
-{
-	__arch_trigger_all_cpu_backtrace(false);
 }
 
 static int __kprobes
-arch_trigger_all_cpu_backtrace_handler(struct notifier_block *self,
-			 unsigned long cmd, void *__args)
+arch_trigger_all_cpu_backtrace_handler(unsigned int cmd, struct pt_regs *regs)
 {
-	struct die_args *args = __args;
-	struct pt_regs *regs;
 	int cpu;
 
-	switch (cmd) {
-	case DIE_NMI:
-		break;
-
-	default:
-		return NOTIFY_DONE;
-	}
-
-	regs = args->regs;
 	cpu = smp_processor_id();
 
 	if (cpumask_test_cpu(cpu, to_cpumask(backtrace_mask))) {
@@ -106,21 +75,16 @@ arch_trigger_all_cpu_backtrace_handler(struct notifier_block *self,
 		show_regs(regs);
 		arch_spin_unlock(&lock);
 		cpumask_clear_cpu(cpu, to_cpumask(backtrace_mask));
-		return NOTIFY_STOP;
+		return NMI_HANDLED;
 	}
 
-	return NOTIFY_DONE;
+	return NMI_DONE;
 }
-
-static __read_mostly struct notifier_block backtrace_notifier = {
-	.notifier_call          = arch_trigger_all_cpu_backtrace_handler,
-	.next                   = NULL,
-	.priority               = NMI_LOCAL_LOW_PRIOR,
-};
 
 static int __init register_trigger_all_cpu_backtrace(void)
 {
-	register_die_notifier(&backtrace_notifier);
+	register_nmi_handler(NMI_LOCAL, arch_trigger_all_cpu_backtrace_handler,
+				0, "arch_bt");
 	return 0;
 }
 early_initcall(register_trigger_all_cpu_backtrace);

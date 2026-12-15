@@ -2,7 +2,7 @@
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2010
- * Phillip Lougher <phillip@lougher.demon.co.uk>
+ * Phillip Lougher <phillip@squashfs.org.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -65,8 +65,8 @@ ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 		if (err < 0)
 			goto failed;
 
-		name_size = sqsh16_to_cpu(entry.size);
-		handler = squashfs_xattr_handler(sqsh16_to_cpu(entry.type));
+		name_size = squash_le16_to_cpu(entry.size);
+		handler = squashfs_xattr_handler(squash_le16_to_cpu(entry.type));
 		if (handler)
 			prefix_size = handler->list(d, buffer, rest, NULL,
 				name_size, handler->flags);
@@ -103,7 +103,7 @@ ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 			goto failed;
 
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						sqsh32_to_cpu(val.vsize));
+						squash_le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}
@@ -141,8 +141,8 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 		if (err < 0)
 			goto failed;
 
-		name_size = sqsh16_to_cpu(entry.size);
-		type = sqsh16_to_cpu(entry.type);
+		name_size = squash_le16_to_cpu(entry.size);
+		type = squash_le16_to_cpu(entry.type);
 		prefix = type & SQUASHFS_XATTR_PREFIX_MASK;
 
 		if (prefix == name_index && name_size == name_len)
@@ -169,7 +169,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 					&start, &offset, sizeof(xattr_val));
 				if (err < 0)
 					goto failed;
-				xattr = sqsh64_to_cpu(xattr_val);
+				xattr = squash_le64_to_cpu(xattr_val);
 				start = SQUASHFS_XATTR_BLK(xattr) +
 							msblk->xattr_table;
 				offset = SQUASHFS_XATTR_OFFSET(xattr);
@@ -180,7 +180,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 			if (err < 0)
 				goto failed;
 
-			vsize = sqsh32_to_cpu(val.vsize);
+			vsize = squash_le32_to_cpu(val.vsize);
 			if (buffer) {
 				if (vsize > buffer_size) {
 					err = -ERANGE;
@@ -200,7 +200,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 		if (err < 0)
 			goto failed;
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						sqsh32_to_cpu(val.vsize));
+						squash_le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}
