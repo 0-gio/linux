@@ -34,6 +34,7 @@
 #include <linux/init.h>
 #include <linux/security.h>
 #include <linux/mutex.h>
+#include <linux/rwsem.h>
 #include <linux/if_addr.h>
 #include <linux/if_bridge.h>
 #include <linux/pci.h>
@@ -59,6 +60,45 @@ struct rtnl_link {
 	rtnl_dumpit_func	dumpit;
 	rtnl_calcit_func 	calcit;
 };
+
+#if IS_ENABLED(CONFIG_AVM_RTNETLINK_ENHANCEMENT)
+static DECLARE_RWSEM(rtnl_offload_rwsem);
+
+void rtnl_offload_read_lock(void)
+{
+    down_read(&rtnl_offload_rwsem);
+}
+EXPORT_SYMBOL(rtnl_offload_read_lock);
+
+void rtnl_offload_read_unlock(void)
+{
+    up_read(&rtnl_offload_rwsem);
+}
+EXPORT_SYMBOL(rtnl_offload_read_unlock);
+
+
+void rtnl_offload_write_lock(void)
+{
+    down_write(&rtnl_offload_rwsem);
+}
+EXPORT_SYMBOL(rtnl_offload_write_lock);
+
+void rtnl_offload_write_unlock(void)
+{
+    up_write(&rtnl_offload_rwsem);
+}
+EXPORT_SYMBOL(rtnl_offload_write_unlock);
+
+void (*wait_for_link_to_offload_cpu_hook)(void) = NULL;
+EXPORT_SYMBOL(wait_for_link_to_offload_cpu_hook);
+
+void wait_for_link_to_offload_cpu(void){
+   if(wait_for_link_to_offload_cpu_hook != NULL)
+      wait_for_link_to_offload_cpu_hook();
+}
+#endif /* CONFIG_AVM_RTNETLINK_ENHANCEMENT */
+
+// ---------------------------------
 
 static DEFINE_MUTEX(rtnl_mutex);
 
@@ -1138,14 +1178,10 @@ static const struct nla_policy ifla_vfinfo_policy[IFLA_VF_INFO_MAX+1] = {
 };
 
 static const struct nla_policy ifla_vf_policy[IFLA_VF_MAX+1] = {
-	[IFLA_VF_MAC]		= { .type = NLA_BINARY,
-				    .len = sizeof(struct ifla_vf_mac) },
-	[IFLA_VF_VLAN]		= { .type = NLA_BINARY,
-				    .len = sizeof(struct ifla_vf_vlan) },
-	[IFLA_VF_TX_RATE]	= { .type = NLA_BINARY,
-				    .len = sizeof(struct ifla_vf_tx_rate) },
-	[IFLA_VF_SPOOFCHK]	= { .type = NLA_BINARY,
-				    .len = sizeof(struct ifla_vf_spoofchk) },
+	[IFLA_VF_MAC]		= { .len = sizeof(struct ifla_vf_mac) },
+	[IFLA_VF_VLAN]		= { .len = sizeof(struct ifla_vf_vlan) },
+	[IFLA_VF_TX_RATE]	= { .len = sizeof(struct ifla_vf_tx_rate) },
+	[IFLA_VF_SPOOFCHK]	= { .len = sizeof(struct ifla_vf_spoofchk) },
 };
 
 static const struct nla_policy ifla_port_policy[IFLA_PORT_MAX+1] = {
@@ -1318,6 +1354,7 @@ static int do_setlink(const struct sk_buff *skb,
 			goto errout;
 		}
 		if (!netlink_ns_capable(skb, net->user_ns, CAP_NET_ADMIN)) {
+			put_net(net);
 			err = -EPERM;
 			goto errout;
 		}
@@ -1854,8 +1891,16 @@ replay:
 			goto out;
 
 		err = rtnl_configure_link(dev, ifm);
-		if (err < 0)
-			unregister_netdevice(dev);
+		if (err < 0) {
+			if (ops->newlink) {
+				LIST_HEAD(list_kill);
+
+				ops->dellink(dev, &list_kill);
+				unregister_netdevice_many(&list_kill);
+			} else {
+				unregister_netdevice(dev);
+			}
+		}
 out:
 		put_net(dest_net);
 		return err;
@@ -2476,12 +2521,16 @@ static int rtnl_bridge_notify(struct net_device *dev, u16 flags)
 			goto errout;
 	}
 
+	if (!skb->len)
+		goto errout;
+
 	rtnl_notify(skb, net, 0, RTNLGRP_LINK, NULL, GFP_ATOMIC);
 	return 0;
 errout:
 	WARN_ON(err == -EMSGSIZE);
 	kfree_skb(skb);
-	rtnl_set_sk_err(net, RTNLGRP_LINK, err);
+	if (err)
+		rtnl_set_sk_err(net, RTNLGRP_LINK, err);
 	return err;
 }
 

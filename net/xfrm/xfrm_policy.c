@@ -13,6 +13,12 @@
  *
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/kmod.h>
@@ -1356,6 +1362,18 @@ xfrm_tmpl_resolve(struct xfrm_policy **pols, int npols, const struct flowi *fl,
 	return error;
 
 }
+
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT)
+int xfrm_tmpl_resolve_wrapper(struct xfrm_policy **pols, int npols, const struct flowi *fl,
+                                        struct xfrm_state **xfrm, unsigned short family)
+{
+
+        return xfrm_tmpl_resolve (pols, npols, fl, xfrm, family);
+}
+
+#endif
+#endif
 
 /* Check that the bundle accepts the flow and its components are
  * still valid.
@@ -3255,4 +3273,10 @@ restore_state:
 	return err;
 }
 EXPORT_SYMBOL(xfrm_migrate);
+#endif
+
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT)
+EXPORT_SYMBOL(xfrm_tmpl_resolve_wrapper);
+#endif
 #endif
