@@ -16,7 +16,6 @@
 #include <asm/atomic.h>
 #include <asm/ptrace.h>
 #include <asm/sigp.h>
-#include <asm/smp.h>
 
 #include "sclp.h"
 
@@ -43,7 +42,7 @@ sclp_quiesce_handler(struct evbuf_header *evbuf)
 }
 
 static struct sclp_register sclp_quiesce_event = {
-	.receive_mask = EVTYP_SIGQUIESCE_MASK,
+	.receive_mask = EvTyp_SigQuiesce_Mask,
 	.receiver_fn = sclp_quiesce_handler
 };
 
@@ -51,7 +50,13 @@ static struct sclp_register sclp_quiesce_event = {
 static int __init
 sclp_quiesce_init(void)
 {
-	return sclp_register(&sclp_quiesce_event);
+	int rc;
+
+	rc = sclp_register(&sclp_quiesce_event);
+	if (rc)
+		printk(KERN_WARNING "sclp: could not register quiesce handler "
+		       "(rc=%d)\n", rc);
+	return rc;
 }
 
 module_init(sclp_quiesce_init);

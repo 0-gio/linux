@@ -20,8 +20,8 @@
 #include <linux/moduleparam.h>
 #include <linux/platform_device.h>
 #include <linux/delay.h>
-#include <mach/ep93xx-regs.h>
-#include <mach/platform.h>
+#include <asm/arch/ep93xx-regs.h>
+#include <asm/arch/platform.h>
 #include <asm/io.h>
 
 #define DRV_MODULE_NAME		"ep93xx-eth"
@@ -153,7 +153,7 @@ struct ep93xx_descs
 struct ep93xx_priv
 {
 	struct resource		*res;
-	void __iomem		*base_addr;
+	void			*base_addr;
 	int			irq;
 
 	struct ep93xx_descs	*descs;
@@ -168,9 +168,6 @@ struct ep93xx_priv
 	unsigned int		tx_pointer;
 	spinlock_t		tx_pending_lock;
 	unsigned int		tx_pending;
-
-	struct net_device	*dev;
-	struct napi_struct	napi;
 
 	struct net_device_stats	stats;
 
@@ -193,11 +190,15 @@ static struct net_device_stats *ep93xx_get_stats(struct net_device *dev)
 	return &(ep->stats);
 }
 
-static int ep93xx_rx(struct net_device *dev, int processed, int budget)
+static int ep93xx_rx(struct net_device *dev, int *budget)
 {
 	struct ep93xx_priv *ep = netdev_priv(dev);
+	int rx_done;
+	int processed;
 
-	while (processed < budget) {
+	rx_done = 0;
+	processed = 0;
+	while (*budget > 0) {
 		int entry;
 		struct ep93xx_rstat *rstat;
 		u32 rstat0;
@@ -210,8 +211,10 @@ static int ep93xx_rx(struct net_device *dev, int processed, int budget)
 
 		rstat0 = rstat->rstat0;
 		rstat1 = rstat->rstat1;
-		if (!(rstat0 & RSTAT0_RFP) || !(rstat1 & RSTAT1_RFP))
+		if (!(rstat0 & RSTAT0_RFP) || !(rstat1 & RSTAT1_RFP)) {
+			rx_done = 1;
 			break;
+		}
 
 		rstat->rstat0 = 0;
 		rstat->rstat1 = 0;
@@ -252,12 +255,15 @@ static int ep93xx_rx(struct net_device *dev, int processed, int budget)
 
 		skb = dev_alloc_skb(length + 2);
 		if (likely(skb != NULL)) {
+			skb->dev = dev;
 			skb_reserve(skb, 2);
-			dma_sync_single_for_cpu(NULL, ep->descs->rdesc[entry].buf_addr,
+			dma_sync_single(NULL, ep->descs->rdesc[entry].buf_addr,
 						length, DMA_FROM_DEVICE);
-			skb_copy_to_linear_data(skb, ep->rx_buf[entry], length);
+			eth_copy_and_sum(skb, ep->rx_buf[entry], length, 0);
 			skb_put(skb, length);
 			skb->protocol = eth_type_trans(skb, dev);
+
+			dev->last_rx = jiffies;
 
 			netif_receive_skb(skb);
 
@@ -270,6 +276,8 @@ static int ep93xx_rx(struct net_device *dev, int processed, int budget)
 err:
 		ep->rx_pointer = (entry + 1) & (RX_QUEUE_ENTRIES - 1);
 		processed++;
+		dev->quota--;
+		(*budget)--;
 	}
 
 	if (processed) {
@@ -277,7 +285,7 @@ err:
 		wrw(ep, REG_RXSTSENQ, processed);
 	}
 
-	return processed;
+	return !rx_done;
 }
 
 static int ep93xx_have_more_rx(struct ep93xx_priv *ep)
@@ -286,32 +294,36 @@ static int ep93xx_have_more_rx(struct ep93xx_priv *ep)
 	return !!((rstat->rstat0 & RSTAT0_RFP) && (rstat->rstat1 & RSTAT1_RFP));
 }
 
-static int ep93xx_poll(struct napi_struct *napi, int budget)
+static int ep93xx_poll(struct net_device *dev, int *budget)
 {
-	struct ep93xx_priv *ep = container_of(napi, struct ep93xx_priv, napi);
-	struct net_device *dev = ep->dev;
-	int rx = 0;
+	struct ep93xx_priv *ep = netdev_priv(dev);
+
+	/*
+	 * @@@ Have to stop polling if device is downed while we
+	 * are polling.
+	 */
 
 poll_some_more:
-	rx = ep93xx_rx(dev, rx, budget);
-	if (rx < budget) {
-		int more = 0;
+	if (ep93xx_rx(dev, budget))
+		return 1;
 
-		spin_lock_irq(&ep->rx_lock);
-		__napi_complete(napi);
-		wrl(ep, REG_INTEN, REG_INTEN_TX | REG_INTEN_RX);
-		if (ep93xx_have_more_rx(ep)) {
-			wrl(ep, REG_INTEN, REG_INTEN_TX);
-			wrl(ep, REG_INTSTSP, REG_INTSTS_RX);
-			more = 1;
-		}
+	netif_rx_complete(dev);
+
+	spin_lock_irq(&ep->rx_lock);
+	wrl(ep, REG_INTEN, REG_INTEN_TX | REG_INTEN_RX);
+	if (ep93xx_have_more_rx(ep)) {
+		wrl(ep, REG_INTEN, REG_INTEN_TX);
+		wrl(ep, REG_INTSTSP, REG_INTSTS_RX);
 		spin_unlock_irq(&ep->rx_lock);
 
-		if (more && napi_reschedule(napi))
+		if (netif_rx_reschedule(dev, 0))
 			goto poll_some_more;
-	}
 
-	return rx;
+		return 0;
+	}
+	spin_unlock_irq(&ep->rx_lock);
+
+	return 0;
 }
 
 static int ep93xx_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -331,7 +343,7 @@ static int ep93xx_xmit(struct sk_buff *skb, struct net_device *dev)
 	ep->descs->tdesc[entry].tdesc1 =
 		TDESC1_EOF | (entry << 16) | (skb->len & 0xfff);
 	skb_copy_and_csum_dev(skb, ep->tx_buf[entry]);
-	dma_sync_single_for_cpu(NULL, ep->descs->tdesc[entry].buf_addr,
+	dma_sync_single(NULL, ep->descs->tdesc[entry].buf_addr,
 				skb->len, DMA_TO_DEVICE);
 	dev_kfree_skb(skb);
 
@@ -415,9 +427,9 @@ static irqreturn_t ep93xx_irq(int irq, void *dev_id)
 
 	if (status & REG_INTSTS_RX) {
 		spin_lock(&ep->rx_lock);
-		if (likely(napi_schedule_prep(&ep->napi))) {
+		if (likely(__netif_rx_schedule_prep(dev))) {
 			wrl(ep, REG_INTEN, REG_INTEN_TX);
-			__napi_schedule(&ep->napi);
+			__netif_rx_schedule(dev);
 		}
 		spin_unlock(&ep->rx_lock);
 	}
@@ -480,7 +492,7 @@ static int ep93xx_alloc_buffers(struct ep93xx_priv *ep)
 			goto err;
 
 		d = dma_map_single(NULL, page, PAGE_SIZE, DMA_FROM_DEVICE);
-		if (dma_mapping_error(NULL, d)) {
+		if (dma_mapping_error(d)) {
 			free_page((unsigned long)page);
 			goto err;
 		}
@@ -503,7 +515,7 @@ static int ep93xx_alloc_buffers(struct ep93xx_priv *ep)
 			goto err;
 
 		d = dma_map_single(NULL, page, PAGE_SIZE, DMA_TO_DEVICE);
-		if (dma_mapping_error(NULL, d)) {
+		if (dma_mapping_error(d)) {
 			free_page((unsigned long)page);
 			goto err;
 		}
@@ -637,10 +649,7 @@ static int ep93xx_open(struct net_device *dev)
 			dev->dev_addr[4], dev->dev_addr[5]);
 	}
 
-	napi_enable(&ep->napi);
-
 	if (ep93xx_start_hw(dev)) {
-		napi_disable(&ep->napi);
 		ep93xx_free_buffers(ep);
 		return -EIO;
 	}
@@ -654,7 +663,6 @@ static int ep93xx_open(struct net_device *dev)
 
 	err = request_irq(ep->irq, ep93xx_irq, IRQF_SHARED, dev->name, dev);
 	if (err) {
-		napi_disable(&ep->napi);
 		ep93xx_stop_hw(dev);
 		ep93xx_free_buffers(ep);
 		return err;
@@ -671,7 +679,6 @@ static int ep93xx_close(struct net_device *dev)
 {
 	struct ep93xx_priv *ep = netdev_priv(dev);
 
-	napi_disable(&ep->napi);
 	netif_stop_queue(dev);
 
 	wrl(ep, REG_GIINTMSK, 0);
@@ -770,18 +777,7 @@ static struct ethtool_ops ep93xx_ethtool_ops = {
 	.get_link		= ep93xx_get_link,
 };
 
-static const struct net_device_ops ep93xx_netdev_ops = {
-	.ndo_open		= ep93xx_open,
-	.ndo_stop		= ep93xx_close,
-	.ndo_start_xmit		= ep93xx_xmit,
-	.ndo_get_stats		= ep93xx_get_stats,
-	.ndo_do_ioctl		= ep93xx_ioctl,
-	.ndo_validate_addr	= eth_validate_addr,
-	.ndo_change_mtu		= eth_change_mtu,
-	.ndo_set_mac_address	= eth_mac_addr,
-};
-
-static struct net_device *ep93xx_dev_alloc(struct ep93xx_eth_data *data)
+struct net_device *ep93xx_dev_alloc(struct ep93xx_eth_data *data)
 {
 	struct net_device *dev;
 
@@ -791,10 +787,16 @@ static struct net_device *ep93xx_dev_alloc(struct ep93xx_eth_data *data)
 
 	memcpy(dev->dev_addr, data->dev_addr, ETH_ALEN);
 
+	dev->get_stats = ep93xx_get_stats;
 	dev->ethtool_ops = &ep93xx_ethtool_ops;
-	dev->netdev_ops = &ep93xx_netdev_ops;
+	dev->poll = ep93xx_poll;
+	dev->hard_start_xmit = ep93xx_xmit;
+	dev->open = ep93xx_open;
+	dev->stop = ep93xx_close;
+	dev->do_ioctl = ep93xx_ioctl;
 
 	dev->features |= NETIF_F_SG | NETIF_F_HW_CSUM;
+	dev->weight = 64;
 
 	return dev;
 }
@@ -846,14 +848,12 @@ static int ep93xx_eth_probe(struct platform_device *pdev)
 		goto err_out;
 	}
 	ep = netdev_priv(dev);
-	ep->dev = dev;
-	netif_napi_add(dev, &ep->napi, ep93xx_poll, 64);
 
 	platform_set_drvdata(pdev, dev);
 
 	ep->res = request_mem_region(pdev->resource[0].start,
 			pdev->resource[0].end - pdev->resource[0].start + 1,
-			dev_name(&pdev->dev));
+			pdev->dev.bus_id);
 	if (ep->res == NULL) {
 		dev_err(&pdev->dev, "Could not reserve memory region\n");
 		err = -ENOMEM;
@@ -902,7 +902,6 @@ static struct platform_driver ep93xx_eth_driver = {
 	.remove		= ep93xx_eth_remove,
 	.driver		= {
 		.name	= "ep93xx-eth",
-		.owner	= THIS_MODULE,
 	},
 };
 
@@ -920,4 +919,3 @@ static void __exit ep93xx_eth_cleanup_module(void)
 module_init(ep93xx_eth_init_module);
 module_exit(ep93xx_eth_cleanup_module);
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:ep93xx-eth");

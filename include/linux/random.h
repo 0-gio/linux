@@ -7,9 +7,7 @@
 #ifndef _LINUX_RANDOM_H
 #define _LINUX_RANDOM_H
 
-#include <linux/types.h>
 #include <linux/ioctl.h>
-#include <linux/irqnr.h>
 
 /* ioctl()'s for the random number generator */
 
@@ -33,6 +31,9 @@
 
 /* Clear the entropy pool and associated counters.  (Superuser only.) */
 #define RNDCLEARPOOL	_IO( 'R', 0x06 )
+
+/* Patch from OCF */
+#define HAS_RANDOM_INPUT_WAIT 1
 
 struct rand_pool_info {
 	int	entropy_count;
@@ -65,7 +66,7 @@ extern u64 secure_dccp_sequence_number(__be32 saddr, __be32 daddr,
 				       __be16 sport, __be16 dport);
 
 #ifndef MODULE
-extern const struct file_operations random_fops, urandom_fops;
+extern struct file_operations random_fops, urandom_fops;
 #endif
 
 unsigned int get_random_int(void);

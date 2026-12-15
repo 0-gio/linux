@@ -15,6 +15,7 @@
 #include <linux/posix_acl.h>
 #include <linux/posix_acl_xattr.h>
 #include <linux/gfs2_ondisk.h>
+#include <linux/lm_interface.h>
 
 #include "gfs2.h"
 #include "incore.h"
@@ -73,7 +74,7 @@ int gfs2_acl_validate_remove(struct gfs2_inode *ip, int access)
 {
 	if (!GFS2_SB(&ip->i_inode)->sd_args.ar_posix_acl)
 		return -EOPNOTSUPP;
-	if (!is_owner_or_cap(&ip->i_inode))
+	if (current->fsuid != ip->i_inode.i_uid && !capable(CAP_FOWNER))
 		return -EPERM;
 	if (S_ISLNK(ip->i_inode.i_mode))
 		return -EOPNOTSUPP;
@@ -90,7 +91,7 @@ static int acl_get(struct gfs2_inode *ip, int access, struct posix_acl **acl,
 	struct gfs2_ea_location el_this;
 	int error;
 
-	if (!ip->i_eattr)
+	if (!ip->i_di.di_eattr)
 		return 0;
 
 	memset(&er, 0, sizeof(struct gfs2_ea_request));
@@ -115,7 +116,7 @@ static int acl_get(struct gfs2_inode *ip, int access, struct posix_acl **acl,
 		goto out;
 
 	er.er_data_len = GFS2_EA_DATA_LEN(el->el_ea);
-	er.er_data = kmalloc(er.er_data_len, GFP_NOFS);
+	er.er_data = kmalloc(er.er_data_len, GFP_KERNEL);
 	error = -ENOMEM;
 	if (!er.er_data)
 		goto out;
@@ -215,13 +216,13 @@ int gfs2_acl_create(struct gfs2_inode *dip, struct gfs2_inode *ip)
 	if (error)
 		return error;
 	if (!acl) {
-		mode &= ~current_umask();
+		mode &= ~current->fs->umask;
 		if (mode != ip->i_inode.i_mode)
 			error = munge_mode(ip, mode);
 		return error;
 	}
 
-	clone = posix_acl_clone(acl, GFP_NOFS);
+	clone = posix_acl_clone(acl, GFP_KERNEL);
 	error = -ENOMEM;
 	if (!clone)
 		goto out;
@@ -271,7 +272,7 @@ int gfs2_acl_chmod(struct gfs2_inode *ip, struct iattr *attr)
 	if (!acl)
 		return gfs2_setattr_simple(ip, attr);
 
-	clone = posix_acl_clone(acl, GFP_NOFS);
+	clone = posix_acl_clone(acl, GFP_KERNEL);
 	error = -ENOMEM;
 	if (!clone)
 		goto out;

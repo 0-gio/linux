@@ -22,7 +22,7 @@
  * BEGIN_DESC
  *
  *  File:
- *	@(#)	pa/spmath/dfsqrt.c		$Revision: #1 $
+ *	@(#)	pa/spmath/dfsqrt.c		$Revision: 1.1 $
  *
  *  Purpose:
  *	Double Floating-point Square Root
@@ -76,7 +76,7 @@ dbl_fsqrt(
                 }
                 /*
                  * Return quiet NaN or positive infinity.
-		 *  Fall through to negative test if negative infinity.
+		 *  Fall thru to negative test if negative infinity.
                  */
 		if (Dbl_iszero_sign(srcp1) || 
 		    Dbl_isnotzero_mantissa(srcp1,srcp2)) {

@@ -10,9 +10,9 @@
  * the Free Software Foundation.
  */
 
-#include <linux/types.h>
 #include <linux/delay.h>
 #include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
@@ -20,7 +20,6 @@
 #include <linux/err.h>
 #include <linux/rcupdate.h>
 #include <linux/platform_device.h>
-#include <linux/i8042.h>
 
 #include <asm/io.h>
 
@@ -64,12 +63,6 @@ static unsigned int i8042_blink_frequency = 500;
 module_param_named(panicblink, i8042_blink_frequency, uint, 0600);
 MODULE_PARM_DESC(panicblink, "Frequency with which keyboard LEDs should blink when kernel panics");
 
-#ifdef CONFIG_X86
-static unsigned int i8042_dritek;
-module_param_named(dritek, i8042_dritek, bool, 0);
-MODULE_PARM_DESC(dritek, "Force enable the Dritek keyboard extension");
-#endif
-
 #ifdef CONFIG_PNP
 static int i8042_nopnp;
 module_param_named(nopnp, i8042_nopnp, bool, 0);
@@ -82,6 +75,13 @@ static int i8042_debug;
 module_param_named(debug, i8042_debug, bool, 0600);
 MODULE_PARM_DESC(debug, "Turn i8042 debugging mode on and off");
 #endif
+
+__obsolete_setup("i8042_noaux");
+__obsolete_setup("i8042_nomux");
+__obsolete_setup("i8042_unlock");
+__obsolete_setup("i8042_reset");
+__obsolete_setup("i8042_direct");
+__obsolete_setup("i8042_dumbkbd");
 
 #include "i8042.h"
 
@@ -215,7 +215,7 @@ static int __i8042_command(unsigned char *param, int command)
 	return 0;
 }
 
-int i8042_command(unsigned char *param, int command)
+static int i8042_command(unsigned char *param, int command)
 {
 	unsigned long flags;
 	int retval;
@@ -226,7 +226,6 @@ int i8042_command(unsigned char *param, int command)
 
 	return retval;
 }
-EXPORT_SYMBOL(i8042_command);
 
 /*
  * i8042_kbd_write() sends a byte out through the keyboard interface.
@@ -286,14 +285,7 @@ static void i8042_stop(struct serio *serio)
 	struct i8042_port *port = serio->port_data;
 
 	port->exists = 0;
-
-	/*
-	 * We synchronize with both AUX and KBD IRQs because there is
-	 * a (very unlikely) chance that AUX IRQ is raised for KBD port
-	 * and vice versa.
-	 */
-	synchronize_irq(I8042_AUX_IRQ);
-	synchronize_irq(I8042_KBD_IRQ);
+	synchronize_sched();
 	port->serio = NULL;
 }
 
@@ -400,8 +392,6 @@ static int i8042_enable_kbd_port(void)
 	i8042_ctr |= I8042_CTR_KBDINT;
 
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		i8042_ctr &= ~I8042_CTR_KBDINT;
-		i8042_ctr |= I8042_CTR_KBDDIS;
 		printk(KERN_ERR "i8042.c: Failed to enable KBD port.\n");
 		return -EIO;
 	}
@@ -419,8 +409,6 @@ static int i8042_enable_aux_port(void)
 	i8042_ctr |= I8042_CTR_AUXINT;
 
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		i8042_ctr &= ~I8042_CTR_AUXINT;
-		i8042_ctr |= I8042_CTR_AUXDIS;
 		printk(KERN_ERR "i8042.c: Failed to enable AUX port.\n");
 		return -EIO;
 	}
@@ -531,7 +519,6 @@ static irqreturn_t __devinit i8042_aux_test_irq(int irq, void *dev_id)
 {
 	unsigned long flags;
 	unsigned char str, data;
-	int ret = 0;
 
 	spin_lock_irqsave(&i8042_lock, flags);
 	str = i8042_read_status();
@@ -540,11 +527,10 @@ static irqreturn_t __devinit i8042_aux_test_irq(int irq, void *dev_id)
 		if (i8042_irq_being_tested &&
 		    data == 0xa5 && (str & I8042_STR_AUXDATA))
 			complete(&i8042_aux_irq_delivered);
-		ret = 1;
 	}
 	spin_unlock_irqrestore(&i8042_lock, flags);
 
-	return IRQ_RETVAL(ret);
+	return IRQ_HANDLED;
 }
 
 /*
@@ -713,43 +699,22 @@ static int i8042_controller_check(void)
 static int i8042_controller_selftest(void)
 {
 	unsigned char param;
-	int i = 0;
 
 	if (!i8042_reset)
 		return 0;
 
-	/*
-	 * We try this 5 times; on some really fragile systems this does not
-	 * take the first time...
-	 */
-	do {
+	if (i8042_command(&param, I8042_CMD_CTL_TEST)) {
+		printk(KERN_ERR "i8042.c: i8042 controller self test timeout.\n");
+		return -ENODEV;
+	}
 
-		if (i8042_command(&param, I8042_CMD_CTL_TEST)) {
-			printk(KERN_ERR "i8042.c: i8042 controller self test timeout.\n");
-			return -ENODEV;
-		}
-
-		if (param == I8042_RET_CTL_TEST)
-			return 0;
-
+	if (param != I8042_RET_CTL_TEST) {
 		printk(KERN_ERR "i8042.c: i8042 controller selftest failed. (%#x != %#x)\n",
-			param, I8042_RET_CTL_TEST);
-		msleep(50);
-	} while (i++ < 5);
+			 param, I8042_RET_CTL_TEST);
+		return -EIO;
+	}
 
-#ifdef CONFIG_X86
-	/*
-	 * On x86, we don't fail entire i8042 initialization if controller
-	 * reset fails in hopes that keyboard port will still be functional
-	 * and user will still get a working keyboard. This is especially
-	 * important on netbooks. On other arches we trust hardware more.
-	 */
-	printk(KERN_INFO
-		"i8042: giving up on controller selftest, continuing anyway...\n");
 	return 0;
-#else
-	return -EIO;
-#endif
 }
 
 /*
@@ -788,7 +753,7 @@ static int i8042_controller_init(void)
 	if (~i8042_read_status() & I8042_STR_KEYLOCK) {
 		if (i8042_unlock)
 			i8042_ctr |= I8042_CTR_IGNKEYLOCK;
-		else
+		 else
 			printk(KERN_WARNING "i8042.c: Warning: Keylock active.\n");
 	}
 	spin_unlock_irqrestore(&i8042_lock, flags);
@@ -833,13 +798,6 @@ static void i8042_controller_reset(void)
 	i8042_flush();
 
 /*
- * Disable both KBD and AUX interfaces so they don't get in the way
- */
-
-	i8042_ctr |= I8042_CTR_KBDDIS | I8042_CTR_AUXDIS;
-	i8042_ctr &= ~(I8042_CTR_KBDINT | I8042_CTR_AUXINT);
-
-/*
  * Disable MUX mode if present.
  */
 
@@ -858,6 +816,27 @@ static void i8042_controller_reset(void)
 
 	if (i8042_command(&i8042_initial_ctr, I8042_CMD_CTL_WCTR))
 		printk(KERN_WARNING "i8042.c: Can't restore CTR.\n");
+}
+
+
+/*
+ * Here we try to reset everything back to a state in which the BIOS will be
+ * able to talk to the hardware when rebooting.
+ */
+
+static void i8042_controller_cleanup(void)
+{
+	int i;
+
+/*
+ * Reset anything that is connected to the ports.
+ */
+
+	for (i = 0; i < I8042_NUM_PORTS; i++)
+		if (i8042_ports[i].serio)
+			serio_cleanup(i8042_ports[i].serio);
+
+	i8042_controller_reset();
 }
 
 
@@ -907,38 +886,13 @@ static long i8042_panic_blink(long count)
 
 #undef DELAY
 
-#ifdef CONFIG_X86
-static void i8042_dritek_enable(void)
-{
-	char param = 0x90;
-	int error;
-
-	error = i8042_command(&param, 0x1059);
-	if (error)
-		printk(KERN_WARNING
-			"Failed to enable DRITEK extension: %d\n",
-			error);
-}
-#endif
-
-#ifdef CONFIG_PM
-
-static bool i8042_suspended;
-
 /*
- * Here we try to restore the original BIOS settings. We only want to
- * do that once, when we really suspend, not when we taking memory
- * snapshot for swsusp (in this case we'll perform required cleanup
- * as part of shutdown process).
+ * Here we try to restore the original BIOS settings
  */
 
 static int i8042_suspend(struct platform_device *dev, pm_message_t state)
 {
-	if (!i8042_suspended && state.event == PM_EVENT_SUSPEND)
-		i8042_controller_reset();
-
-	i8042_suspended = state.event == PM_EVENT_SUSPEND ||
-			  state.event == PM_EVENT_FREEZE;
+	i8042_controller_cleanup();
 
 	return 0;
 }
@@ -952,12 +906,6 @@ static int i8042_resume(struct platform_device *dev)
 {
 	int error;
 
-/*
- * Do not bother with restoring state if we haven't suspened yet
- */
-	if (!i8042_suspended)
-		return 0;
-
 	error = i8042_controller_check();
 	if (error)
 		return error;
@@ -967,28 +915,15 @@ static int i8042_resume(struct platform_device *dev)
 		return error;
 
 /*
- * Restore original CTR value and disable all ports
+ * Restore pre-resume CTR value and disable all ports
  */
 
-	i8042_ctr = i8042_initial_ctr;
-	if (i8042_direct)
-		i8042_ctr &= ~I8042_CTR_XLATE;
 	i8042_ctr |= I8042_CTR_AUXDIS | I8042_CTR_KBDDIS;
 	i8042_ctr &= ~(I8042_CTR_AUXINT | I8042_CTR_KBDINT);
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		printk(KERN_WARNING "i8042: Can't write CTR to resume, retrying...\n");
-		msleep(50);
-		if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-			printk(KERN_ERR "i8042: CTR write retry failed\n");
-			return -EIO;
-		}
+		printk(KERN_ERR "i8042: Can't write CTR to resume\n");
+		return -EIO;
 	}
-
-
-#ifdef CONFIG_X86
-	if (i8042_dritek)
-		i8042_dritek_enable();
-#endif
 
 	if (i8042_mux_present) {
 		if (i8042_set_mux_mode(1, NULL) || i8042_enable_mux_ports())
@@ -1001,12 +936,10 @@ static int i8042_resume(struct platform_device *dev)
 	if (i8042_ports[I8042_KBD_PORT_NO].serio)
 		i8042_enable_kbd_port();
 
-	i8042_suspended = false;
 	i8042_interrupt(0, NULL);
 
 	return 0;
 }
-#endif /* CONFIG_PM */
 
 /*
  * We need to reset the 8042 back to original mode on system shutdown,
@@ -1015,7 +948,7 @@ static int i8042_resume(struct platform_device *dev)
 
 static void i8042_shutdown(struct platform_device *dev)
 {
-	i8042_controller_reset();
+	i8042_controller_cleanup();
 }
 
 static int __devinit i8042_create_kbd_port(void)
@@ -1105,7 +1038,7 @@ static void __devinit i8042_register_ports(void)
 	}
 }
 
-static void __devexit i8042_unregister_ports(void)
+static void __devinit i8042_unregister_ports(void)
 {
 	int i;
 
@@ -1207,11 +1140,6 @@ static int __devinit i8042_probe(struct platform_device *dev)
 	if (error)
 		return error;
 
-#ifdef CONFIG_X86
-	if (i8042_dritek)
-		i8042_dritek_enable();
-#endif
-
 	if (!i8042_noaux) {
 		error = i8042_setup_aux();
 		if (error && error != -ENODEV && error != -EBUSY)
@@ -1223,6 +1151,7 @@ static int __devinit i8042_probe(struct platform_device *dev)
 		if (error)
 			goto out_fail;
 	}
+
 /*
  * Ok, everything is ready, let's register all serio ports
  */
@@ -1254,11 +1183,9 @@ static struct platform_driver i8042_driver = {
 	},
 	.probe		= i8042_probe,
 	.remove		= __devexit_p(i8042_remove),
-	.shutdown	= i8042_shutdown,
-#ifdef CONFIG_PM
 	.suspend	= i8042_suspend,
 	.resume		= i8042_resume,
-#endif
+	.shutdown	= i8042_shutdown,
 };
 
 static int __init i8042_init(void)

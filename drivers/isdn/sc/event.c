@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/sc/event.c#1 $
+/* $Id: event.c,v 1.4.8.1 2001/09/23 22:24:59 kai Exp $
  *
  * Copyright (C) 1996  SpellCaster Telecommunications Inc.
  *
@@ -19,6 +19,9 @@
 #include "hardware.h"
 #include "message.h"
 #include "card.h"
+
+extern int cinst;
+extern board *sc_adapter[];
 
 #ifdef DEBUG
 static char *events[] = { "ISDN_STAT_STAVAIL",

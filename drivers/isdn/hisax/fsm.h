@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/fsm.h#1 $
+/* $Id: fsm.h,v 1.3.2.2 2001/09/23 22:24:47 kai Exp $
  *
  * Finite state machine
  *

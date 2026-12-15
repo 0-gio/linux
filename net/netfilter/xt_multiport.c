@@ -22,7 +22,7 @@
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
-MODULE_DESCRIPTION("Xtables: multiple port matching for TCP, UDP, UDP-Lite, SCTP and DCCP");
+MODULE_DESCRIPTION("x_tables multiple port match module");
 MODULE_ALIAS("ipt_multiport");
 MODULE_ALIAS("ip6t_multiport");
 
@@ -33,24 +33,24 @@ MODULE_ALIAS("ip6t_multiport");
 #endif
 
 /* Returns 1 if the port is matched by the test, 0 otherwise. */
-static inline bool
-ports_match_v0(const u_int16_t *portlist, enum xt_multiport_flags flags,
-	       u_int8_t count, u_int16_t src, u_int16_t dst)
+static inline int
+ports_match(const u_int16_t *portlist, enum xt_multiport_flags flags,
+	    u_int8_t count, u_int16_t src, u_int16_t dst)
 {
 	unsigned int i;
 	for (i = 0; i < count; i++) {
 		if (flags != XT_MULTIPORT_DESTINATION && portlist[i] == src)
-			return true;
+			return 1;
 
 		if (flags != XT_MULTIPORT_SOURCE && portlist[i] == dst)
-			return true;
+			return 1;
 	}
 
-	return false;
+	return 0;
 }
 
 /* Returns 1 if the port is matched by the test, 0 otherwise. */
-static inline bool
+static inline int
 ports_match_v1(const struct xt_multiport_v1 *minfo,
 	       u_int16_t src, u_int16_t dst)
 {
@@ -67,81 +67,94 @@ ports_match_v1(const struct xt_multiport_v1 *minfo,
 
 			if (minfo->flags == XT_MULTIPORT_SOURCE
 			    && src >= s && src <= e)
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 			if (minfo->flags == XT_MULTIPORT_DESTINATION
 			    && dst >= s && dst <= e)
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 			if (minfo->flags == XT_MULTIPORT_EITHER
 			    && ((dst >= s && dst <= e)
 				|| (src >= s && src <= e)))
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 		} else {
 			/* exact port matching */
 			duprintf("src or dst matches with %d?\n", s);
 
 			if (minfo->flags == XT_MULTIPORT_SOURCE
 			    && src == s)
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 			if (minfo->flags == XT_MULTIPORT_DESTINATION
 			    && dst == s)
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 			if (minfo->flags == XT_MULTIPORT_EITHER
 			    && (src == s || dst == s))
-				return true ^ minfo->invert;
+				return 1 ^ minfo->invert;
 		}
 	}
 
-	return minfo->invert;
+ 	return minfo->invert;
 }
 
-static bool
-multiport_mt_v0(const struct sk_buff *skb, const struct xt_match_param *par)
+static int
+match(const struct sk_buff *skb,
+      const struct net_device *in,
+      const struct net_device *out,
+      const struct xt_match *match,
+      const void *matchinfo,
+      int offset,
+      unsigned int protoff,
+      int *hotdrop)
 {
-	const __be16 *pptr;
-	__be16 _ports[2];
-	const struct xt_multiport *multiinfo = par->matchinfo;
+	__be16 _ports[2], *pptr;
+	const struct xt_multiport *multiinfo = matchinfo;
 
-	if (par->fragoff != 0)
-		return false;
+	if (offset)
+		return 0;
 
-	pptr = skb_header_pointer(skb, par->thoff, sizeof(_ports), _ports);
+	pptr = skb_header_pointer(skb, protoff, sizeof(_ports), _ports);
 	if (pptr == NULL) {
 		/* We've been asked to examine this packet, and we
 		 * can't.  Hence, no choice but to drop.
 		 */
 		duprintf("xt_multiport: Dropping evil offset=0 tinygram.\n");
-		*par->hotdrop = true;
-		return false;
+		*hotdrop = 1;
+		return 0;
 	}
 
-	return ports_match_v0(multiinfo->ports, multiinfo->flags,
-	       multiinfo->count, ntohs(pptr[0]), ntohs(pptr[1]));
+	return ports_match(multiinfo->ports,
+			   multiinfo->flags, multiinfo->count,
+			   ntohs(pptr[0]), ntohs(pptr[1]));
 }
 
-static bool
-multiport_mt(const struct sk_buff *skb, const struct xt_match_param *par)
+static int
+match_v1(const struct sk_buff *skb,
+	 const struct net_device *in,
+	 const struct net_device *out,
+	 const struct xt_match *match,
+	 const void *matchinfo,
+	 int offset,
+	 unsigned int protoff,
+	 int *hotdrop)
 {
-	const __be16 *pptr;
-	__be16 _ports[2];
-	const struct xt_multiport_v1 *multiinfo = par->matchinfo;
+	__be16 _ports[2], *pptr;
+	const struct xt_multiport_v1 *multiinfo = matchinfo;
 
-	if (par->fragoff != 0)
-		return false;
+	if (offset)
+		return 0;
 
-	pptr = skb_header_pointer(skb, par->thoff, sizeof(_ports), _ports);
+	pptr = skb_header_pointer(skb, protoff, sizeof(_ports), _ports);
 	if (pptr == NULL) {
 		/* We've been asked to examine this packet, and we
 		 * can't.  Hence, no choice but to drop.
 		 */
 		duprintf("xt_multiport: Dropping evil offset=0 tinygram.\n");
-		*par->hotdrop = true;
-		return false;
+		*hotdrop = 1;
+		return 0;
 	}
 
 	return ports_match_v1(multiinfo, ntohs(pptr[0]), ntohs(pptr[1]));
 }
 
-static inline bool
+static inline int
 check(u_int16_t proto,
       u_int8_t ip_invflags,
       u_int8_t match_flags,
@@ -158,91 +171,113 @@ check(u_int16_t proto,
 		&& count <= XT_MULTI_PORTS;
 }
 
-static bool multiport_mt_check_v0(const struct xt_mtchk_param *par)
+/* Called when user tries to insert an entry of this type. */
+static int
+checkentry(const char *tablename,
+	   const void *info,
+	   const struct xt_match *match,
+	   void *matchinfo,
+	   unsigned int hook_mask)
 {
-	const struct ipt_ip *ip = par->entryinfo;
-	const struct xt_multiport *multiinfo = par->matchinfo;
+	const struct ipt_ip *ip = info;
+	const struct xt_multiport *multiinfo = matchinfo;
 
 	return check(ip->proto, ip->invflags, multiinfo->flags,
 		     multiinfo->count);
 }
 
-static bool multiport_mt_check(const struct xt_mtchk_param *par)
+static int
+checkentry_v1(const char *tablename,
+	      const void *info,
+	      const struct xt_match *match,
+	      void *matchinfo,
+	      unsigned int hook_mask)
 {
-	const struct ipt_ip *ip = par->entryinfo;
-	const struct xt_multiport_v1 *multiinfo = par->matchinfo;
+	const struct ipt_ip *ip = info;
+	const struct xt_multiport_v1 *multiinfo = matchinfo;
 
 	return check(ip->proto, ip->invflags, multiinfo->flags,
 		     multiinfo->count);
 }
 
-static bool multiport_mt6_check_v0(const struct xt_mtchk_param *par)
+static int
+checkentry6(const char *tablename,
+	    const void *info,
+	    const struct xt_match *match,
+	    void *matchinfo,
+	    unsigned int hook_mask)
 {
-	const struct ip6t_ip6 *ip = par->entryinfo;
-	const struct xt_multiport *multiinfo = par->matchinfo;
+	const struct ip6t_ip6 *ip = info;
+	const struct xt_multiport *multiinfo = matchinfo;
 
 	return check(ip->proto, ip->invflags, multiinfo->flags,
 		     multiinfo->count);
 }
 
-static bool multiport_mt6_check(const struct xt_mtchk_param *par)
+static int
+checkentry6_v1(const char *tablename,
+	       const void *info,
+	       const struct xt_match *match,
+	       void *matchinfo,
+	       unsigned int hook_mask)
 {
-	const struct ip6t_ip6 *ip = par->entryinfo;
-	const struct xt_multiport_v1 *multiinfo = par->matchinfo;
+	const struct ip6t_ip6 *ip = info;
+	const struct xt_multiport_v1 *multiinfo = matchinfo;
 
 	return check(ip->proto, ip->invflags, multiinfo->flags,
 		     multiinfo->count);
 }
 
-static struct xt_match multiport_mt_reg[] __read_mostly = {
+static struct xt_match xt_multiport_match[] = {
 	{
 		.name		= "multiport",
-		.family		= NFPROTO_IPV4,
+		.family		= AF_INET,
 		.revision	= 0,
-		.checkentry	= multiport_mt_check_v0,
-		.match		= multiport_mt_v0,
+		.checkentry	= checkentry,
+		.match		= match,
 		.matchsize	= sizeof(struct xt_multiport),
 		.me		= THIS_MODULE,
 	},
 	{
 		.name		= "multiport",
-		.family		= NFPROTO_IPV4,
+		.family		= AF_INET,
 		.revision	= 1,
-		.checkentry	= multiport_mt_check,
-		.match		= multiport_mt,
+		.checkentry	= checkentry_v1,
+		.match		= match_v1,
 		.matchsize	= sizeof(struct xt_multiport_v1),
 		.me		= THIS_MODULE,
 	},
 	{
 		.name		= "multiport",
-		.family		= NFPROTO_IPV6,
+		.family		= AF_INET6,
 		.revision	= 0,
-		.checkentry	= multiport_mt6_check_v0,
-		.match		= multiport_mt_v0,
+		.checkentry	= checkentry6,
+		.match		= match,
 		.matchsize	= sizeof(struct xt_multiport),
 		.me		= THIS_MODULE,
 	},
 	{
 		.name		= "multiport",
-		.family		= NFPROTO_IPV6,
+		.family		= AF_INET6,
 		.revision	= 1,
-		.checkentry	= multiport_mt6_check,
-		.match		= multiport_mt,
+		.checkentry	= checkentry6_v1,
+		.match		= match_v1,
 		.matchsize	= sizeof(struct xt_multiport_v1),
 		.me		= THIS_MODULE,
 	},
 };
 
-static int __init multiport_mt_init(void)
+static int __init xt_multiport_init(void)
 {
-	return xt_register_matches(multiport_mt_reg,
-	       ARRAY_SIZE(multiport_mt_reg));
+	return xt_register_matches(xt_multiport_match,
+				   ARRAY_SIZE(xt_multiport_match));
 }
 
-static void __exit multiport_mt_exit(void)
+static void __exit xt_multiport_fini(void)
 {
-	xt_unregister_matches(multiport_mt_reg, ARRAY_SIZE(multiport_mt_reg));
+	xt_unregister_matches(xt_multiport_match,
+			      ARRAY_SIZE(xt_multiport_match));
 }
 
-module_init(multiport_mt_init);
-module_exit(multiport_mt_exit);
+module_init(xt_multiport_init);
+module_exit(xt_multiport_fini);

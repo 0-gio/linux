@@ -44,10 +44,13 @@ static struct bio *get_swap_bio(gfp_t gfp_flags, pgoff_t index,
 	return bio;
 }
 
-static void end_swap_bio_write(struct bio *bio, int err)
+static int end_swap_bio_write(struct bio *bio, unsigned int bytes_done, int err)
 {
 	const int uptodate = test_bit(BIO_UPTODATE, &bio->bi_flags);
 	struct page *page = bio->bi_io_vec[0].bv_page;
+
+	if (bio->bi_size)
+		return 1;
 
 	if (!uptodate) {
 		SetPageError(page);
@@ -68,12 +71,16 @@ static void end_swap_bio_write(struct bio *bio, int err)
 	}
 	end_page_writeback(page);
 	bio_put(bio);
+	return 0;
 }
 
-void end_swap_bio_read(struct bio *bio, int err)
+int end_swap_bio_read(struct bio *bio, unsigned int bytes_done, int err)
 {
 	const int uptodate = test_bit(BIO_UPTODATE, &bio->bi_flags);
 	struct page *page = bio->bi_io_vec[0].bv_page;
+
+	if (bio->bi_size)
+		return 1;
 
 	if (!uptodate) {
 		SetPageError(page);
@@ -87,6 +94,7 @@ void end_swap_bio_read(struct bio *bio, int err)
 	}
 	unlock_page(page);
 	bio_put(bio);
+	return 0;
 }
 
 /*
@@ -98,7 +106,7 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 	struct bio *bio;
 	int ret = 0, rw = WRITE;
 
-	if (try_to_free_swap(page)) {
+	if (remove_exclusive_swap_page(page)) {
 		unlock_page(page);
 		goto out;
 	}
@@ -111,22 +119,26 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 		goto out;
 	}
 	if (wbc->sync_mode == WB_SYNC_ALL)
-		rw |= (1 << BIO_RW_SYNCIO) | (1 << BIO_RW_UNPLUG);
+		rw |= (1 << BIO_RW_SYNC);
 	count_vm_event(PSWPOUT);
 	set_page_writeback(page);
+#ifdef CONFIG_LTT
+    MARK(mm_swap_out, "%p", page_address(page));
+#endif
+
 	unlock_page(page);
 	submit_bio(rw, bio);
 out:
 	return ret;
 }
 
-int swap_readpage(struct page *page)
+int swap_readpage(struct file *file, struct page *page)
 {
 	struct bio *bio;
 	int ret = 0;
 
-	VM_BUG_ON(!PageLocked(page));
-	VM_BUG_ON(PageUptodate(page));
+	BUG_ON(!PageLocked(page));
+	ClearPageUptodate(page);
 	bio = get_swap_bio(GFP_KERNEL, page_private(page), page,
 				end_swap_bio_read);
 	if (bio == NULL) {

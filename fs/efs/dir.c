@@ -5,17 +5,17 @@
  */
 
 #include <linux/buffer_head.h>
-#include "efs.h"
+#include <linux/efs_fs.h>
+#include <linux/smp_lock.h>
 
 static int efs_readdir(struct file *, void *, filldir_t);
 
 const struct file_operations efs_dir_operations = {
-	.llseek		= generic_file_llseek,
 	.read		= generic_read_dir,
 	.readdir	= efs_readdir,
 };
 
-const struct inode_operations efs_dir_inode_operations = {
+struct inode_operations efs_dir_inode_operations = {
 	.lookup		= efs_lookup,
 };
 
@@ -32,6 +32,8 @@ static int efs_readdir(struct file *filp, void *dirent, filldir_t filldir) {
 
 	if (inode->i_size & (EFS_DIRBSIZE-1))
 		printk(KERN_WARNING "EFS: WARNING: readdir(): directory size not a multiple of EFS_DIRBSIZE\n");
+
+	lock_kernel();
 
 	/* work out where this entry can be found */
 	block = filp->f_pos >> EFS_DIRBSIZE_BITS;
@@ -105,6 +107,7 @@ static int efs_readdir(struct file *filp, void *dirent, filldir_t filldir) {
 
 	filp->f_pos = (block << EFS_DIRBSIZE_BITS) | slot;
 out:
+	unlock_kernel();
 	return 0;
 }
 

@@ -1,7 +1,6 @@
 #ifndef _LINUX_ATMBR2684_H
 #define _LINUX_ATMBR2684_H
 
-#include <linux/types.h>
 #include <linux/atm.h>
 #include <linux/if.h>		/* For IFNAMSIZ */
 
@@ -85,6 +84,8 @@ struct atm_backend_br2684 {
 	int fcs_out;		/* BR2684_FCSOUT_* */
 	int fcs_auto;		/* 1: fcs_{in,out} disabled if no FCS rx'ed */
 	int encaps;		/* BR2684_ENCAPS_* */
+	int has_addr;		/* 1: include HW addr */
+	struct sockaddr addr;
 	int has_vpiid;		/* 1: use vpn_id - Unsupported */
 	__u8 vpn_id[7];
 	int send_padding;	/* unsupported */

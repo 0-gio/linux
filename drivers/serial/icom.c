@@ -27,6 +27,7 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/signal.h>
+#include <linux/sched.h>
 #include <linux/timer.h>
 #include <linux/interrupt.h>
 #include <linux/tty.h>
@@ -47,8 +48,9 @@
 #include <linux/pci.h>
 #include <linux/vmalloc.h>
 #include <linux/smp.h>
+#include <linux/smp_lock.h>
 #include <linux/spinlock.h>
-#include <linux/kref.h>
+#include <linux/kobject.h>
 #include <linux/firmware.h>
 #include <linux/bitops.h>
 
@@ -65,44 +67,37 @@
 #define ICOM_VERSION_STR "1.3.1"
 #define NR_PORTS	       128
 #define ICOM_PORT ((struct icom_port *)port)
-#define to_icom_adapter(d) container_of(d, struct icom_adapter, kref)
+#define to_icom_adapter(d) container_of(d, struct icom_adapter, kobj)
 
 static const struct pci_device_id icom_pci_table[] = {
 	{
-		.vendor = PCI_VENDOR_ID_IBM,
-		.device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_1,
-		.subvendor = PCI_ANY_ID,
-		.subdevice = PCI_ANY_ID,
-		.driver_data = ADAPTER_V1,
-	},
+	      .vendor = PCI_VENDOR_ID_IBM,
+	      .device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_1,
+	      .subvendor = PCI_ANY_ID,
+	      .subdevice = PCI_ANY_ID,
+	      .driver_data = ADAPTER_V1,
+	 },
 	{
-		.vendor = PCI_VENDOR_ID_IBM,
-		.device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
-		.subvendor = PCI_VENDOR_ID_IBM,
-		.subdevice = PCI_DEVICE_ID_IBM_ICOM_V2_TWO_PORTS_RVX,
-		.driver_data = ADAPTER_V2,
-	},
+	      .vendor = PCI_VENDOR_ID_IBM,
+	      .device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
+	      .subvendor = PCI_VENDOR_ID_IBM,
+	      .subdevice = PCI_DEVICE_ID_IBM_ICOM_V2_TWO_PORTS_RVX,
+	      .driver_data = ADAPTER_V2,
+	 },
 	{
-		.vendor = PCI_VENDOR_ID_IBM,
-		.device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
-		.subvendor = PCI_VENDOR_ID_IBM,
-		.subdevice = PCI_DEVICE_ID_IBM_ICOM_V2_ONE_PORT_RVX_ONE_PORT_MDM,
-		.driver_data = ADAPTER_V2,
-	},
+	      .vendor = PCI_VENDOR_ID_IBM,
+	      .device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
+	      .subvendor = PCI_VENDOR_ID_IBM,
+	      .subdevice = PCI_DEVICE_ID_IBM_ICOM_V2_ONE_PORT_RVX_ONE_PORT_MDM,
+	      .driver_data = ADAPTER_V2,
+	 },
 	{
-		.vendor = PCI_VENDOR_ID_IBM,
-		.device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
-		.subvendor = PCI_VENDOR_ID_IBM,
-		.subdevice = PCI_DEVICE_ID_IBM_ICOM_FOUR_PORT_MODEL,
-		.driver_data = ADAPTER_V2,
-	},
-	{
-		.vendor = PCI_VENDOR_ID_IBM,
-		.device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
-		.subvendor = PCI_VENDOR_ID_IBM,
-		.subdevice = PCI_DEVICE_ID_IBM_ICOM_V2_ONE_PORT_RVX_ONE_PORT_MDM_PCIE,
-		.driver_data = ADAPTER_V2,
-	},
+	      .vendor = PCI_VENDOR_ID_IBM,
+	      .device = PCI_DEVICE_ID_IBM_ICOM_DEV_ID_2,
+	      .subvendor = PCI_VENDOR_ID_IBM,
+	      .subdevice = PCI_DEVICE_ID_IBM_ICOM_FOUR_PORT_MODEL,
+	      .driver_data = ADAPTER_V2,
+	 },
 	{}
 };
 
@@ -137,16 +132,10 @@ static LIST_HEAD(icom_adapter_head);
 static spinlock_t icom_lock;
 
 #ifdef ICOM_TRACE
-static inline void trace(struct icom_port *icom_port, char *trace_pt,
-			unsigned long trace_data)
-{
-	dev_info(&icom_port->adapter->pci_dev->dev, ":%d:%s - %lx\n",
-	icom_port->port, trace_pt, trace_data);
-}
+static inline void trace(struct icom_port *, char *, unsigned long) {};
 #else
 static inline void trace(struct icom_port *icom_port, char *trace_pt, unsigned long trace_data) {};
 #endif
-static void icom_kref_release(struct kref *kref);
 
 static void free_port_memory(struct icom_port *icom_port)
 {
@@ -176,7 +165,7 @@ static void free_port_memory(struct icom_port *icom_port)
 	}
 }
 
-static int __devinit get_port_memory(struct icom_port *icom_port)
+static int __init get_port_memory(struct icom_port *icom_port)
 {
 	int index;
 	unsigned long stgAddr;
@@ -413,7 +402,7 @@ static void load_code(struct icom_port *icom_port)
 	release_firmware(fw);
 
 	/* Set Hardware level */
-	if (icom_port->adapter->version == ADAPTER_V2)
+	if ((icom_port->adapter->version | ADAPTER_V2) == ADAPTER_V2)
 		writeb(V2_HARDWARE, &(icom_port->dram->misc_flags));
 
 	/* Start the processor in Adapter */
@@ -735,7 +724,7 @@ static void xmit_interrupt(u16 port_int_reg, struct icom_port *icom_port)
 static void recv_interrupt(u16 port_int_reg, struct icom_port *icom_port)
 {
 	short int count, rcv_buff;
-	struct tty_struct *tty = icom_port->uart_port.info->port.tty;
+	struct tty_struct *tty = icom_port->uart_port.info->tty;
 	unsigned short int status;
 	struct uart_icount *icount;
 	unsigned long offset;
@@ -866,7 +855,7 @@ static irqreturn_t icom_interrupt(int irq, void *dev_id)
 	/* find icom_port for this interrupt */
 	icom_adapter = (struct icom_adapter *) dev_id;
 
-	if (icom_adapter->version == ADAPTER_V2) {
+	if ((icom_adapter->version | ADAPTER_V2) == ADAPTER_V2) {
 		int_reg = icom_adapter->base_addr + 0x8024;
 
 		adapter_interrupts = readl(int_reg);
@@ -1069,11 +1058,11 @@ static int icom_open(struct uart_port *port)
 {
 	int retval;
 
-	kref_get(&ICOM_PORT->adapter->kref);
+	kobject_get(&ICOM_PORT->adapter->kobj);
 	retval = startup(ICOM_PORT);
 
 	if (retval) {
-		kref_put(&ICOM_PORT->adapter->kref, icom_kref_release);
+		kobject_put(&ICOM_PORT->adapter->kobj);
 		trace(ICOM_PORT, "STARTUP_ERROR", 0);
 		return retval;
 	}
@@ -1094,7 +1083,7 @@ static void icom_close(struct uart_port *port)
 
 	shutdown(ICOM_PORT);
 
-	kref_put(&ICOM_PORT->adapter->kref, icom_kref_release);
+	kobject_put(&ICOM_PORT->adapter->kobj);
 }
 
 static void icom_set_termios(struct uart_port *port,
@@ -1103,6 +1092,7 @@ static void icom_set_termios(struct uart_port *port,
 {
 	int baud;
 	unsigned cflag, iflag;
+	int bits;
 	char new_config2;
 	char new_config3 = 0;
 	char tmp_byte;
@@ -1123,27 +1113,34 @@ static void icom_set_termios(struct uart_port *port,
 	switch (cflag & CSIZE) {
 	case CS5:		/* 5 bits/char */
 		new_config2 |= ICOM_ACFG_5BPC;
+		bits = 7;
 		break;
 	case CS6:		/* 6 bits/char */
 		new_config2 |= ICOM_ACFG_6BPC;
+		bits = 8;
 		break;
 	case CS7:		/* 7 bits/char */
 		new_config2 |= ICOM_ACFG_7BPC;
+		bits = 9;
 		break;
 	case CS8:		/* 8 bits/char */
 		new_config2 |= ICOM_ACFG_8BPC;
+		bits = 10;
 		break;
 	default:
+		bits = 10;
 		break;
 	}
 	if (cflag & CSTOPB) {
 		/* 2 stop bits */
 		new_config2 |= ICOM_ACFG_2STOP_BIT;
+		bits++;
 	}
 	if (cflag & PARENB) {
 		/* parity bit enabled */
 		new_config2 |= ICOM_ACFG_PARITY_ENAB;
 		trace(ICOM_PORT, "PARENB", 0);
+		bits++;
 	}
 	if (cflag & PARODD) {
 		/* odd parity */
@@ -1319,6 +1316,7 @@ static struct uart_driver icom_uart_driver = {
 static int __devinit icom_init_ports(struct icom_adapter *icom_adapter)
 {
 	u32 subsystem_id = icom_adapter->subsystem_id;
+	int retval = 0;
 	int i;
 	struct icom_port *icom_port;
 
@@ -1364,7 +1362,7 @@ static int __devinit icom_init_ports(struct icom_adapter *icom_adapter)
 		}
 	}
 
-	return 0;
+	return retval;
 }
 
 static void icom_port_active(struct icom_port *icom_port, struct icom_adapter *icom_adapter, int port_num)
@@ -1383,10 +1381,11 @@ static void icom_port_active(struct icom_port *icom_port, struct icom_adapter *i
 			    0x8024 + 2 - 2 * (icom_port->port - 2);
 	}
 }
-static int __devinit icom_load_ports(struct icom_adapter *icom_adapter)
+static int __init icom_load_ports(struct icom_adapter *icom_adapter)
 {
 	struct icom_port *icom_port;
 	int port_num;
+	int retval;
 
 	for (port_num = 0; port_num < icom_adapter->numb_ports; port_num++) {
 
@@ -1400,7 +1399,7 @@ static int __devinit icom_load_ports(struct icom_adapter *icom_adapter)
 			icom_port->adapter = icom_adapter;
 
 			/* get port memory */
-			if (get_port_memory(icom_port) != 0) {
+			if ((retval = get_port_memory(icom_port)) != 0) {
 				dev_err(&icom_port->adapter->pci_dev->dev,
 					"Memory allocation for port FAILED\n");
 			}
@@ -1418,11 +1417,13 @@ static int __devinit icom_alloc_adapter(struct icom_adapter
 	struct list_head *tmp;
 
 	icom_adapter = (struct icom_adapter *)
-	    kzalloc(sizeof(struct icom_adapter), GFP_KERNEL);
+	    kmalloc(sizeof(struct icom_adapter), GFP_KERNEL);
 
 	if (!icom_adapter) {
 		return -ENOMEM;
 	}
+
+	memset(icom_adapter, 0, sizeof(struct icom_adapter));
 
 	list_for_each(tmp, &icom_adapter_head) {
 		cur_adapter_entry =
@@ -1475,19 +1476,23 @@ static void icom_remove_adapter(struct icom_adapter *icom_adapter)
 		}
 	}
 
-	free_irq(icom_adapter->pci_dev->irq, (void *) icom_adapter);
+	free_irq(icom_adapter->irq_number, (void *) icom_adapter);
 	iounmap(icom_adapter->base_addr);
-	pci_release_regions(icom_adapter->pci_dev);
 	icom_free_adapter(icom_adapter);
+	pci_release_regions(icom_adapter->pci_dev);
 }
 
-static void icom_kref_release(struct kref *kref)
+static void icom_kobj_release(struct kobject *kobj)
 {
 	struct icom_adapter *icom_adapter;
 
-	icom_adapter = to_icom_adapter(kref);
+	icom_adapter = to_icom_adapter(kobj);
 	icom_remove_adapter(icom_adapter);
 }
+
+static struct kobj_type icom_kobj_type = {
+	.release = icom_kobj_release,
+};
 
 static int __devinit icom_probe(struct pci_dev *dev,
 				const struct pci_device_id *ent)
@@ -1537,6 +1542,7 @@ static int __devinit icom_probe(struct pci_dev *dev,
 	}
 
 	 icom_adapter->base_addr_pci = pci_resource_start(dev, 0);
+	 icom_adapter->irq_number = dev->irq;
 	 icom_adapter->pci_dev = dev;
 	 icom_adapter->version = ent->driver_data;
 	 icom_adapter->subsystem_id = ent->subdevice;
@@ -1548,7 +1554,8 @@ static int __devinit icom_probe(struct pci_dev *dev,
 		goto probe_exit1;
 	}
 
-	 icom_adapter->base_addr = pci_ioremap_bar(dev, 0);
+	 icom_adapter->base_addr = ioremap(icom_adapter->base_addr_pci,
+						pci_resource_len(dev, 0));
 
 	if (!icom_adapter->base_addr)
 		goto probe_exit1;
@@ -1566,7 +1573,7 @@ static int __devinit icom_probe(struct pci_dev *dev,
 		icom_port = &icom_adapter->port_info[index];
 
 		if (icom_port->status == ICOM_PORT_ACTIVE) {
-			icom_port->uart_port.irq = icom_port->adapter->pci_dev->irq;
+			icom_port->uart_port.irq = icom_port->adapter->irq_number;
 			icom_port->uart_port.type = PORT_ICOM;
 			icom_port->uart_port.iotype = UPIO_MEM;
 			icom_port->uart_port.membase =
@@ -1583,7 +1590,8 @@ static int __devinit icom_probe(struct pci_dev *dev,
 		}
 	}
 
-	kref_init(&icom_adapter->kref);
+	kobject_init(&icom_adapter->kobj);
+	icom_adapter->kobj.ktype = &icom_kobj_type;
 	return 0;
 
 probe_exit2:
@@ -1609,7 +1617,7 @@ static void __devexit icom_remove(struct pci_dev *dev)
 		icom_adapter = list_entry(tmp, struct icom_adapter,
 					  icom_adapter_entry);
 		if (icom_adapter->pci_dev == dev) {
-			kref_put(&icom_adapter->kref, icom_kref_release);
+			kobject_put(&icom_adapter->kobj);
 			return;
 		}
 	}
@@ -1650,6 +1658,15 @@ static void __exit icom_exit(void)
 
 module_init(icom_init);
 module_exit(icom_exit);
+
+#ifdef ICOM_TRACE
+static inline void trace(struct icom_port *icom_port, char *trace_pt,
+		  unsigned long trace_data)
+{
+	dev_info(&icom_port->adapter->pci_dev->dev, ":%d:%s - %lx\n",
+		 icom_port->port, trace_pt, trace_data);
+}
+#endif
 
 MODULE_AUTHOR("Michael Anderson <mjanders@us.ibm.com>");
 MODULE_DESCRIPTION("IBM iSeries Serial IOA driver");

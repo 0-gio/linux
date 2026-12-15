@@ -103,8 +103,8 @@ DRV_NAME ".c:v" DRV_VERSION " " DRV_RELDATE " Richard Procter <rnp@paradise.net.
 #include <linux/ethtool.h>
 #include <linux/completion.h>
 #include <linux/bitops.h>
-#include <linux/semaphore.h>
 
+#include <asm/semaphore.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
 #include <asm/io.h>
@@ -124,6 +124,8 @@ static const char* cardname = DRV_NAME;
 #ifndef NET_DEBUG
 #define NET_DEBUG 2
 #endif
+
+#undef DEBUG_IRQ
 
 static unsigned int mc32_debug = NET_DEBUG;
 
@@ -156,6 +158,7 @@ struct mc32_local
 	int slot;
 
 	u32 base;
+	struct net_device_stats net_stats;
 	volatile struct mc32_mailbox *rx_box;
 	volatile struct mc32_mailbox *tx_box;
 	volatile struct mc32_mailbox *exec_box;
@@ -254,6 +257,8 @@ struct net_device *__init mc32_probe(int unit)
 	if (unit >= 0)
 		sprintf(dev->name, "eth%d", unit);
 
+	SET_MODULE_OWNER(dev);
+
 	/* Do not check any supplied i/o locations.
 	   POS registers usually don't fail :) */
 
@@ -285,18 +290,6 @@ struct net_device *__init mc32_probe(int unit)
 	free_netdev(dev);
 	return ERR_PTR(-ENODEV);
 }
-
-static const struct net_device_ops netdev_ops = {
-	.ndo_open		= mc32_open,
-	.ndo_stop		= mc32_close,
-	.ndo_start_xmit		= mc32_send_packet,
-	.ndo_get_stats		= mc32_get_stats,
-	.ndo_set_multicast_list = mc32_set_multicast_list,
-	.ndo_tx_timeout		= mc32_timeout,
-	.ndo_change_mtu		= eth_change_mtu,
-	.ndo_set_mac_address 	= eth_mac_addr,
-	.ndo_validate_addr	= eth_validate_addr,
-};
 
 /**
  * mc32_probe1	-	Check a given slot for a board and test the card
@@ -349,15 +342,15 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	/* Time to play MCA games */
 
 	if (mc32_debug  &&  version_printed++ == 0)
-		pr_debug("%s", version);
+		printk(KERN_DEBUG "%s", version);
 
-	pr_info("%s: %s found in slot %d: ", dev->name, cardname, slot);
+	printk(KERN_INFO "%s: %s found in slot %d:", dev->name, cardname, slot);
 
 	POS = mca_read_stored_pos(slot, 2);
 
 	if(!(POS&1))
 	{
-		pr_cont("disabled.\n");
+		printk(" disabled.\n");
 		return -ENODEV;
 	}
 
@@ -368,7 +361,7 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	POS = mca_read_stored_pos(slot, 4);
 	if(!(POS&1))
 	{
-		pr_cont("memory window disabled.\n");
+		printk("memory window disabled.\n");
 		return -ENODEV;
 	}
 
@@ -377,7 +370,7 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	i=(POS>>4)&3;
 	if(i==3)
 	{
-		pr_cont("invalid memory window.\n");
+		printk("invalid memory window.\n");
 		return -ENODEV;
 	}
 
@@ -390,11 +383,11 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 
 	if(!request_region(dev->base_addr, MC32_IO_EXTENT, cardname))
 	{
-		pr_cont("io 0x%3lX, which is busy.\n", dev->base_addr);
+		printk("io 0x%3lX, which is busy.\n", dev->base_addr);
 		return -EBUSY;
 	}
 
-	pr_cont("io 0x%3lX irq %d mem 0x%lX (%dK)\n",
+	printk("io 0x%3lX irq %d mem 0x%lX (%dK)\n",
 		dev->base_addr, dev->irq, dev->mem_start, i/1024);
 
 
@@ -405,16 +398,16 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	 *	Go PROM browsing
 	 */
 
+	printk("%s: Address ", dev->name);
+
 	/* Retrieve and print the ethernet address. */
 	for (i = 0; i < 6; i++)
 	{
 		mca_write_pos(slot, 6, i+12);
 		mca_write_pos(slot, 7, 0);
 
-		dev->dev_addr[i] = mca_read_pos(slot,3);
+		printk(" %2.2x", dev->dev_addr[i] = mca_read_pos(slot,3));
 	}
-
-	pr_info("%s: Address %pM ", dev->name, dev->dev_addr);
 
 	mca_write_pos(slot, 6, 0);
 	mca_write_pos(slot, 7, 0);
@@ -422,9 +415,9 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	POS = mca_read_stored_pos(slot, 4);
 
 	if(POS&2)
-		pr_cont(": BNC port selected.\n");
+		printk(" : BNC port selected.\n");
 	else
-		pr_cont(": AUI port selected.\n");
+		printk(" : AUI port selected.\n");
 
 	POS=inb(dev->base_addr+HOST_CTRL);
 	POS|=HOST_CTRL_ATTN|HOST_CTRL_RESET;
@@ -445,7 +438,7 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	err = request_irq(dev->irq, &mc32_interrupt, IRQF_SHARED | IRQF_SAMPLE_RANDOM, DRV_NAME, dev);
 	if (err) {
 		release_region(dev->base_addr, MC32_IO_EXTENT);
-		pr_err("%s: unable to get IRQ %d.\n", DRV_NAME, dev->irq);
+		printk(KERN_ERR "%s: unable to get IRQ %d.\n", DRV_NAME, dev->irq);
 		goto err_exit_ports;
 	}
 
@@ -461,7 +454,7 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 		i++;
 		if(i == 1000)
 		{
-			pr_err("%s: failed to boot adapter.\n", dev->name);
+			printk(KERN_ERR "%s: failed to boot adapter.\n", dev->name);
 			err = -ENODEV;
 			goto err_exit_irq;
 		}
@@ -473,10 +466,10 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	if(base>0)
 	{
 		if(base < 0x0C)
-			pr_err("%s: %s%s.\n", dev->name, failures[base-1],
+			printk(KERN_ERR "%s: %s%s.\n", dev->name, failures[base-1],
 				base<0x0A?" test failure":"");
 		else
-			pr_err("%s: unknown failure %d.\n", dev->name, base);
+			printk(KERN_ERR "%s: unknown failure %d.\n", dev->name, base);
 		err = -ENODEV;
 		goto err_exit_irq;
 	}
@@ -492,7 +485,7 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 			udelay(50);
 			if(n>100)
 			{
-				pr_err("%s: mailbox read fail (%d).\n", dev->name, i);
+				printk(KERN_ERR "%s: mailbox read fail (%d).\n", dev->name, i);
 				err = -ENODEV;
 				goto err_exit_irq;
 			}
@@ -525,10 +518,15 @@ static int __init mc32_probe1(struct net_device *dev, int slot)
 	init_completion(&lp->execution_cmd);
 	init_completion(&lp->xceiver_cmd);
 
-	pr_info("%s: Firmware Rev %d. %d RX buffers, %d TX buffers. Base of 0x%08X.\n",
+	printk("%s: Firmware Rev %d. %d RX buffers, %d TX buffers. Base of 0x%08X.\n",
 		dev->name, lp->exec_box->data[12], lp->rx_len, lp->tx_len, lp->base);
 
-	dev->netdev_ops		= &netdev_ops;
+	dev->open		= mc32_open;
+	dev->stop		= mc32_close;
+	dev->hard_start_xmit	= mc32_send_packet;
+	dev->get_stats		= mc32_get_stats;
+	dev->set_multicast_list = mc32_set_multicast_list;
+	dev->tx_timeout		= mc32_timeout;
 	dev->watchdog_timeo	= HZ*5;	/* Board does all the work */
 	dev->ethtool_ops	= &netdev_ethtool_ops;
 
@@ -937,7 +935,7 @@ static int mc32_open(struct net_device *dev)
 	 */
 
 	if(mc32_command(dev, 8, descnumbuffs, 4)) {
-		pr_info("%s: %s rejected our buffer configuration!\n",
+		printk("%s: %s rejected our buffer configuration!\n",
 	 	       dev->name, cardname);
 		mc32_close(dev);
 		return -ENOBUFS;
@@ -993,7 +991,7 @@ static int mc32_open(struct net_device *dev)
 
 static void mc32_timeout(struct net_device *dev)
 {
-	pr_warning("%s: transmit timed out?\n", dev->name);
+	printk(KERN_WARNING "%s: transmit timed out?\n", dev->name);
 	/* Try to restart the adaptor. */
 	netif_wake_queue(dev);
 }
@@ -1030,7 +1028,7 @@ static int mc32_send_packet(struct sk_buff *skb, struct net_device *dev)
 	netif_stop_queue(dev);
 
 	if(atomic_read(&lp->tx_count)==0) {
-		return NETDEV_TX_BUSY;
+		return 1;
 	}
 
 	if (skb_padto(skb, ETH_ZLEN)) {
@@ -1096,24 +1094,24 @@ static void mc32_update_stats(struct net_device *dev)
 
 	u32 rx_errors=0;
 
-	rx_errors+=dev->stats.rx_crc_errors   +=st->rx_crc_errors;
+	rx_errors+=lp->net_stats.rx_crc_errors   +=st->rx_crc_errors;
 	                                           st->rx_crc_errors=0;
-	rx_errors+=dev->stats.rx_fifo_errors  +=st->rx_overrun_errors;
+	rx_errors+=lp->net_stats.rx_fifo_errors  +=st->rx_overrun_errors;
 	                                           st->rx_overrun_errors=0;
-	rx_errors+=dev->stats.rx_frame_errors +=st->rx_alignment_errors;
+	rx_errors+=lp->net_stats.rx_frame_errors +=st->rx_alignment_errors;
  	                                           st->rx_alignment_errors=0;
-	rx_errors+=dev->stats.rx_length_errors+=st->rx_tooshort_errors;
+	rx_errors+=lp->net_stats.rx_length_errors+=st->rx_tooshort_errors;
 	                                           st->rx_tooshort_errors=0;
-	rx_errors+=dev->stats.rx_missed_errors+=st->rx_outofresource_errors;
+	rx_errors+=lp->net_stats.rx_missed_errors+=st->rx_outofresource_errors;
 	                                           st->rx_outofresource_errors=0;
-        dev->stats.rx_errors=rx_errors;
+        lp->net_stats.rx_errors=rx_errors;
 
 	/* Number of packets which saw one collision */
-	dev->stats.collisions+=st->dataC[10];
+	lp->net_stats.collisions+=st->dataC[10];
 	st->dataC[10]=0;
 
 	/* Number of packets which saw 2--15 collisions */
-	dev->stats.collisions+=st->dataC[11];
+	lp->net_stats.collisions+=st->dataC[11];
 	st->dataC[11]=0;
 }
 
@@ -1181,7 +1179,7 @@ static void mc32_rx_ring(struct net_device *dev)
 				skb=dev_alloc_skb(length+2);
 
 				if(skb==NULL) {
-					dev->stats.rx_dropped++;
+					lp->net_stats.rx_dropped++;
 					goto dropped;
 				}
 
@@ -1191,8 +1189,10 @@ static void mc32_rx_ring(struct net_device *dev)
 			}
 
 			skb->protocol=eth_type_trans(skb,dev);
- 			dev->stats.rx_packets++;
- 			dev->stats.rx_bytes += length;
+			skb->dev=dev;
+			dev->last_rx = jiffies;
+ 			lp->net_stats.rx_packets++;
+ 			lp->net_stats.rx_bytes += length;
 			netif_rx(skb);
 		}
 
@@ -1255,34 +1255,34 @@ static void mc32_tx_ring(struct net_device *dev)
 			/* Not COMPLETED */
 			break;
 		}
-		dev->stats.tx_packets++;
+		lp->net_stats.tx_packets++;
 		if(!(np->status & (1<<6))) /* Not COMPLETED_OK */
 		{
-			dev->stats.tx_errors++;
+			lp->net_stats.tx_errors++;
 
 			switch(np->status&0x0F)
 			{
 				case 1:
-					dev->stats.tx_aborted_errors++;
+					lp->net_stats.tx_aborted_errors++;
 					break; /* Max collisions */
 				case 2:
-					dev->stats.tx_fifo_errors++;
+					lp->net_stats.tx_fifo_errors++;
 					break;
 				case 3:
-					dev->stats.tx_carrier_errors++;
+					lp->net_stats.tx_carrier_errors++;
 					break;
 				case 4:
-					dev->stats.tx_window_errors++;
+					lp->net_stats.tx_window_errors++;
 					break;  /* CTS Lost */
 				case 5:
-					dev->stats.tx_aborted_errors++;
+					lp->net_stats.tx_aborted_errors++;
 					break; /* Transmit timeout */
 			}
 		}
 		/* Packets are sent in order - this is
 		    basically a FIFO queue of buffers matching
 		    the card ring */
-		dev->stats.tx_bytes+=lp->tx_ring[t].skb->len;
+		lp->net_stats.tx_bytes+=lp->tx_ring[t].skb->len;
 		dev_kfree_skb_irq(lp->tx_ring[t].skb);
 		lp->tx_ring[t].skb=NULL;
 		atomic_inc(&lp->tx_count);
@@ -1333,9 +1333,11 @@ static irqreturn_t mc32_interrupt(int irq, void *dev_id)
 	{
 		status=inb(ioaddr+HOST_CMD);
 
-		pr_debug("Status TX%d RX%d EX%d OV%d BC%d\n",
+#ifdef DEBUG_IRQ
+		printk("Status TX%d RX%d EX%d OV%d BC%d\n",
 			(status&7), (status>>3)&7, (status>>6)&1,
 			(status>>7)&1, boguscount);
+#endif
 
 		switch(status&7)
 		{
@@ -1350,7 +1352,7 @@ static irqreturn_t mc32_interrupt(int irq, void *dev_id)
 				complete(&lp->xceiver_cmd);
 				break;
 			default:
-				pr_notice("%s: strange tx ack %d\n", dev->name, status&7);
+				printk("%s: strange tx ack %d\n", dev->name, status&7);
 		}
 		status>>=3;
 		switch(status&7)
@@ -1367,12 +1369,12 @@ static irqreturn_t mc32_interrupt(int irq, void *dev_id)
 			case 6:
 				/* Out of RX buffers stat */
 				/* Must restart rx */
-				dev->stats.rx_dropped++;
+				lp->net_stats.rx_dropped++;
 				mc32_rx_ring(dev);
 				mc32_start_transceiver(dev);
 				break;
 			default:
-				pr_notice("%s: strange rx ack %d\n",
+				printk("%s: strange rx ack %d\n",
 					dev->name, status&7);
 		}
 		status>>=3;
@@ -1489,8 +1491,10 @@ static int mc32_close(struct net_device *dev)
 
 static struct net_device_stats *mc32_get_stats(struct net_device *dev)
 {
+	struct mc32_local *lp = netdev_priv(dev);
+
 	mc32_update_stats(dev);
-	return &dev->stats;
+	return &lp->net_stats;
 }
 
 
@@ -1522,11 +1526,14 @@ static void do_mc32_set_multicast_list(struct net_device *dev, int retry)
 	struct mc32_local *lp = netdev_priv(dev);
 	u16 filt = (1<<2); /* Save Bad Packets, for stats purposes */
 
-	if ((dev->flags&IFF_PROMISC) ||
-	    (dev->flags&IFF_ALLMULTI) ||
-	    dev->mc_count > 10)
+	if (dev->flags&IFF_PROMISC)
 		/* Enable promiscuous mode */
 		filt |= 1;
+	else if((dev->flags&IFF_ALLMULTI) || dev->mc_count > 10)
+	{
+		dev->flags|=IFF_PROMISC;
+		filt |= 1;
+	}
 	else if(dev->mc_count)
 	{
 		unsigned char block[62];

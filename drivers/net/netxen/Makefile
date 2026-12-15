@@ -1,4 +1,4 @@
-# Copyright (C) 2003 - 2009 NetXen, Inc.
+# Copyright (C) 2003 - 2006 NetXen, Inc.
 # All rights reserved.
 # 
 # This program is free software; you can redistribute it and/or
@@ -21,14 +21,15 @@
 # 
 # Contact Information:
 #    info@netxen.com
-# NetXen Inc,
-# 18922 Forge Drive
-# Cupertino, CA 95014-0701
+# NetXen,
+# 3965 Freedom Circle, Fourth floor,
+# Santa Clara, CA 95054
 #
+# Makefile for the NetXen NIC Driver
 #
 
 
 obj-$(CONFIG_NETXEN_NIC) := netxen_nic.o
 
 netxen_nic-y := netxen_nic_hw.o netxen_nic_main.o netxen_nic_init.o \
-	netxen_nic_ethtool.o netxen_nic_niu.o netxen_nic_ctx.o
+	netxen_nic_isr.o netxen_nic_ethtool.o netxen_nic_niu.o

@@ -42,10 +42,10 @@ do {							\
 		if (cond)				\
 			break;				\
 		unlock_cmd;				\
-		io_schedule();				\
+		schedule();				\
 		lock_cmd;				\
 	}						\
-	__set_current_state(TASK_RUNNING);			\
+	current->state = TASK_RUNNING;			\
 	remove_wait_queue(&wq, &__wait);		\
 } while (0)
 

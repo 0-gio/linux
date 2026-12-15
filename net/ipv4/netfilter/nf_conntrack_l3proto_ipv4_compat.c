@@ -11,56 +11,65 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/percpu.h>
-#include <net/net_namespace.h>
 
 #include <linux/netfilter.h>
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
 #include <net/netfilter/nf_conntrack_expect.h>
-#include <net/netfilter/nf_conntrack_acct.h>
+
+#if 0
+#define DEBUGP printk
+#else
+#define DEBUGP(format, args...)
+#endif
+
+#ifdef CONFIG_NF_CT_ACCT
+static unsigned int
+seq_print_counters(struct seq_file *s,
+		   const struct ip_conntrack_counter *counter)
+{
+	return seq_printf(s, "packets=%llu bytes=%llu ",
+			  (unsigned long long)counter->packets,
+			  (unsigned long long)counter->bytes);
+}
+#else
+#define seq_print_counters(x, y)	0
+#endif
 
 struct ct_iter_state {
-	struct seq_net_private p;
 	unsigned int bucket;
 };
 
-static struct hlist_nulls_node *ct_get_first(struct seq_file *seq)
+static struct list_head *ct_get_first(struct seq_file *seq)
 {
-	struct net *net = seq_file_net(seq);
 	struct ct_iter_state *st = seq->private;
-	struct hlist_nulls_node *n;
 
 	for (st->bucket = 0;
 	     st->bucket < nf_conntrack_htable_size;
 	     st->bucket++) {
-		n = rcu_dereference(net->ct.hash[st->bucket].first);
-		if (!is_a_nulls(n))
-			return n;
+		if (!list_empty(&nf_conntrack_hash[st->bucket]))
+			return nf_conntrack_hash[st->bucket].next;
 	}
 	return NULL;
 }
 
-static struct hlist_nulls_node *ct_get_next(struct seq_file *seq,
-				      struct hlist_nulls_node *head)
+static struct list_head *ct_get_next(struct seq_file *seq, struct list_head *head)
 {
-	struct net *net = seq_file_net(seq);
 	struct ct_iter_state *st = seq->private;
 
-	head = rcu_dereference(head->next);
-	while (is_a_nulls(head)) {
-		if (likely(get_nulls_value(head) == st->bucket)) {
-			if (++st->bucket >= nf_conntrack_htable_size)
-				return NULL;
-		}
-		head = rcu_dereference(net->ct.hash[st->bucket].first);
+	head = head->next;
+	while (head == &nf_conntrack_hash[st->bucket]) {
+		if (++st->bucket >= nf_conntrack_htable_size)
+			return NULL;
+		head = nf_conntrack_hash[st->bucket].next;
 	}
 	return head;
 }
 
-static struct hlist_nulls_node *ct_get_idx(struct seq_file *seq, loff_t pos)
+static struct list_head *ct_get_idx(struct seq_file *seq, loff_t pos)
 {
-	struct hlist_nulls_node *head = ct_get_first(seq);
+	struct list_head *head = ct_get_first(seq);
 
 	if (head)
 		while (pos && (head = ct_get_next(seq, head)))
@@ -69,9 +78,8 @@ static struct hlist_nulls_node *ct_get_idx(struct seq_file *seq, loff_t pos)
 }
 
 static void *ct_seq_start(struct seq_file *seq, loff_t *pos)
-	__acquires(RCU)
 {
-	rcu_read_lock();
+	read_lock_bh(&nf_conntrack_lock);
 	return ct_get_idx(seq, *pos);
 }
 
@@ -82,140 +90,86 @@ static void *ct_seq_next(struct seq_file *s, void *v, loff_t *pos)
 }
 
 static void ct_seq_stop(struct seq_file *s, void *v)
-	__releases(RCU)
 {
-	rcu_read_unlock();
+	read_unlock_bh(&nf_conntrack_lock);
 }
-
-#ifdef CONFIG_ATHRS_HW_NAT
-static int check_hw_entry(const struct nf_conntrack_tuple *tuple) {
-
-	uint32_t ipaddr;
-	uint16_t port;
-        int ret = -1;
-        typeof(athrs_hw_nat_lkup_entry_hook) athrs_hw_nat_lkup_entry;
-        athrs_hw_nat_lkup_entry =
-                    rcu_dereference(athrs_hw_nat_lkup_entry_hook);
-
-        if (athrs_hw_nat_lkup_entry != NULL) {
-                ret = athrs_hw_nat_lkup_entry(tuple->src.u3.ip, tuple->src.u.all,
-                                              tuple->dst.dir, tuple->dst.protonum,
-                                              &ipaddr, &port);
-        }
-#if 0
-	if ((ipaddr == tuple->dst.u3.ip) && (port == tuple->dst.u.all))
-	{
-		return 1;
-	} else
-	{
-		return 0;
-	}
-#endif
-
-        return ret;
-}
-static int hw_print_tuple(struct seq_file *s,
-			    const struct nf_conntrack_tuple *tuple)
-{
-	return seq_printf(s, " src=%pI4 sport=%hu dst=%pI4 dport=%hu proto=%hhu hwflag = %d",
-			  &tuple->src.u3.ip, ntohs(tuple->src.u.all), &tuple->dst.u3.ip, \
-			  ntohs(tuple->dst.u.all), tuple->dst.protonum, check_hw_entry(tuple));
-}
-#endif
 
 static int ct_seq_show(struct seq_file *s, void *v)
 {
-	struct nf_conntrack_tuple_hash *hash = v;
-	struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(hash);
-	const struct nf_conntrack_l3proto *l3proto;
-	const struct nf_conntrack_l4proto *l4proto;
-	int ret = 0;
+	const struct nf_conntrack_tuple_hash *hash = v;
+	const struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(hash);
+	struct nf_conntrack_l3proto *l3proto;
+	struct nf_conntrack_l4proto *l4proto;
 
 	NF_CT_ASSERT(ct);
-	if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
-		return 0;
-
 
 	/* we only want to print DIR_ORIGINAL */
 	if (NF_CT_DIRECTION(hash))
-		goto release;
-	if (nf_ct_l3num(ct) != AF_INET)
-		goto release;
+		return 0;
+	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.l3num != AF_INET)
+		return 0;
 
-	l3proto = __nf_ct_l3proto_find(nf_ct_l3num(ct));
+	l3proto = __nf_ct_l3proto_find(ct->tuplehash[IP_CT_DIR_ORIGINAL]
+				       .tuple.src.l3num);
 	NF_CT_ASSERT(l3proto);
-	l4proto = __nf_ct_l4proto_find(nf_ct_l3num(ct), nf_ct_protonum(ct));
+	l4proto = __nf_ct_l4proto_find(ct->tuplehash[IP_CT_DIR_ORIGINAL]
+				       .tuple.src.l3num,
+				       ct->tuplehash[IP_CT_DIR_ORIGINAL]
+				       .tuple.dst.protonum);
 	NF_CT_ASSERT(l4proto);
 
-	ret = -ENOSPC;
 	if (seq_printf(s, "%-8s %u %ld ",
-		      l4proto->name, nf_ct_protonum(ct),
+		      l4proto->name,
+		      ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum,
 		      timer_pending(&ct->timeout)
 		      ? (long)(ct->timeout.expires - jiffies)/HZ : 0) != 0)
-		goto release;
+		return -ENOSPC;
 
-	if (l4proto->print_conntrack && l4proto->print_conntrack(s, ct))
-		goto release;
+	if (l3proto->print_conntrack(s, ct))
+		return -ENOSPC;
+
+	if (l4proto->print_conntrack(s, ct))
+		return -ENOSPC;
 
 	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
 			l3proto, l4proto))
-		goto release;
+		return -ENOSPC;
 
-	if (seq_print_acct(s, ct, IP_CT_DIR_ORIGINAL))
-		goto release;
+ 	if (seq_print_counters(s, &ct->counters[IP_CT_DIR_ORIGINAL]))
+		return -ENOSPC;
 
 	if (!(test_bit(IPS_SEEN_REPLY_BIT, &ct->status)))
 		if (seq_printf(s, "[UNREPLIED] "))
-			goto release;
+			return -ENOSPC;
 
 	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
 			l3proto, l4proto))
-		goto release;
+		return -ENOSPC;
 
-	if (seq_print_acct(s, ct, IP_CT_DIR_REPLY))
-		goto release;
+ 	if (seq_print_counters(s, &ct->counters[IP_CT_DIR_REPLY]))
+		return -ENOSPC;
 
 	if (test_bit(IPS_ASSURED_BIT, &ct->status))
 		if (seq_printf(s, "[ASSURED] "))
-			goto release;
+			return -ENOSPC;
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
 	if (seq_printf(s, "mark=%u ", ct->mark))
-		goto release;
+		return -ENOSPC;
 #endif
 
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 	if (seq_printf(s, "secmark=%u ", ct->secmark))
-		goto release;
+		return -ENOSPC;
 #endif
-	if (seq_printf(s, "use=%u", atomic_read(&ct->ct_general.use)))
-		goto release;
 
-#ifdef CONFIG_ATHRS_HW_NAT
-        if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
-                if (seq_printf(s, "\n**** [HWNAT EGRESS] "))
-                        goto release;
-        }
+	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
+		return -ENOSPC;
 
-	if (hw_print_tuple(s, &ct->tuple[0]))
-		goto release;
-        if (seq_printf(s, "\n**** [HWNAT INGRESS] "))
-                goto release;
-	if (hw_print_tuple(s, &ct->tuple[1]))
-		goto release;
-#endif /* CONFIG_ATHRS_HW_NAT */
-
-        if (seq_printf(s, "\n"))
-                goto release;
-
-
-	ret = 0;
-release:
-	nf_ct_put(ct);
-	return ret;
+	return 0;
 }
 
-static const struct seq_operations ct_seq_ops = {
+static struct seq_operations ct_seq_ops = {
 	.start = ct_seq_start,
 	.next  = ct_seq_next,
 	.stop  = ct_seq_stop,
@@ -224,88 +178,75 @@ static const struct seq_operations ct_seq_ops = {
 
 static int ct_open(struct inode *inode, struct file *file)
 {
-	return seq_open_net(inode, file, &ct_seq_ops,
-			    sizeof(struct ct_iter_state));
+	struct seq_file *seq;
+	struct ct_iter_state *st;
+	int ret;
+
+	st = kmalloc(sizeof(struct ct_iter_state), GFP_KERNEL);
+	if (st == NULL)
+		return -ENOMEM;
+	ret = seq_open(file, &ct_seq_ops);
+	if (ret)
+		goto out_free;
+	seq          = file->private_data;
+	seq->private = st;
+	memset(st, 0, sizeof(struct ct_iter_state));
+	return ret;
+out_free:
+	kfree(st);
+	return ret;
 }
 
-static const struct file_operations ct_file_ops = {
+static struct file_operations ct_file_ops = {
 	.owner   = THIS_MODULE,
 	.open    = ct_open,
 	.read    = seq_read,
 	.llseek  = seq_lseek,
-	.release = seq_release_net,
+	.release = seq_release_private,
 };
 
 /* expects */
-struct ct_expect_iter_state {
-	struct seq_net_private p;
-	unsigned int bucket;
-};
-
-static struct hlist_node *ct_expect_get_first(struct seq_file *seq)
+static void *exp_seq_start(struct seq_file *s, loff_t *pos)
 {
-	struct net *net = seq_file_net(seq);
-	struct ct_expect_iter_state *st = seq->private;
-	struct hlist_node *n;
+	struct list_head *e = &nf_conntrack_expect_list;
+	loff_t i;
 
-	for (st->bucket = 0; st->bucket < nf_ct_expect_hsize; st->bucket++) {
-		n = rcu_dereference(net->ct.expect_hash[st->bucket].first);
-		if (n)
-			return n;
-	}
-	return NULL;
-}
+	/* strange seq_file api calls stop even if we fail,
+	 * thus we need to grab lock since stop unlocks */
+	read_lock_bh(&nf_conntrack_lock);
 
-static struct hlist_node *ct_expect_get_next(struct seq_file *seq,
-					     struct hlist_node *head)
-{
-	struct net *net = seq_file_net(seq);
-	struct ct_expect_iter_state *st = seq->private;
+	if (list_empty(e))
+		return NULL;
 
-	head = rcu_dereference(head->next);
-	while (head == NULL) {
-		if (++st->bucket >= nf_ct_expect_hsize)
+	for (i = 0; i <= *pos; i++) {
+		e = e->next;
+		if (e == &nf_conntrack_expect_list)
 			return NULL;
-		head = rcu_dereference(net->ct.expect_hash[st->bucket].first);
 	}
-	return head;
+	return e;
 }
 
-static struct hlist_node *ct_expect_get_idx(struct seq_file *seq, loff_t pos)
+static void *exp_seq_next(struct seq_file *s, void *v, loff_t *pos)
 {
-	struct hlist_node *head = ct_expect_get_first(seq);
+ 	struct list_head *e = v;
 
-	if (head)
-		while (pos && (head = ct_expect_get_next(seq, head)))
-			pos--;
-	return pos ? NULL : head;
+	++*pos;
+	e = e->next;
+
+	if (e == &nf_conntrack_expect_list)
+		return NULL;
+
+	return e;
 }
 
-static void *exp_seq_start(struct seq_file *seq, loff_t *pos)
-	__acquires(RCU)
+static void exp_seq_stop(struct seq_file *s, void *v)
 {
-	rcu_read_lock();
-	return ct_expect_get_idx(seq, *pos);
-}
-
-static void *exp_seq_next(struct seq_file *seq, void *v, loff_t *pos)
-{
-	(*pos)++;
-	return ct_expect_get_next(seq, v);
-}
-
-static void exp_seq_stop(struct seq_file *seq, void *v)
-	__releases(RCU)
-{
-	rcu_read_unlock();
+	read_unlock_bh(&nf_conntrack_lock);
 }
 
 static int exp_seq_show(struct seq_file *s, void *v)
 {
-	struct nf_conntrack_expect *exp;
-	const struct hlist_node *n = v;
-
-	exp = hlist_entry(n, struct nf_conntrack_expect, hnode);
+	struct nf_conntrack_expect *exp = v;
 
 	if (exp->tuple.src.l3num != AF_INET)
 		return 0;
@@ -321,11 +262,11 @@ static int exp_seq_show(struct seq_file *s, void *v)
 	print_tuple(s, &exp->tuple,
 		    __nf_ct_l3proto_find(exp->tuple.src.l3num),
 		    __nf_ct_l4proto_find(exp->tuple.src.l3num,
-					 exp->tuple.dst.protonum));
+		    			 exp->tuple.dst.protonum));
 	return seq_putc(s, '\n');
 }
 
-static const struct seq_operations exp_seq_ops = {
+static struct seq_operations exp_seq_ops = {
 	.start = exp_seq_start,
 	.next = exp_seq_next,
 	.stop = exp_seq_stop,
@@ -334,31 +275,29 @@ static const struct seq_operations exp_seq_ops = {
 
 static int exp_open(struct inode *inode, struct file *file)
 {
-	return seq_open_net(inode, file, &exp_seq_ops,
-			    sizeof(struct ct_expect_iter_state));
+	return seq_open(file, &exp_seq_ops);
 }
 
-static const struct file_operations ip_exp_file_ops = {
+static struct file_operations ip_exp_file_ops = {
 	.owner   = THIS_MODULE,
 	.open    = exp_open,
 	.read    = seq_read,
 	.llseek  = seq_lseek,
-	.release = seq_release_net,
+	.release = seq_release
 };
 
 static void *ct_cpu_seq_start(struct seq_file *seq, loff_t *pos)
 {
-	struct net *net = seq_file_net(seq);
 	int cpu;
 
 	if (*pos == 0)
 		return SEQ_START_TOKEN;
 
-	for (cpu = *pos-1; cpu < nr_cpu_ids; ++cpu) {
+	for (cpu = *pos-1; cpu < NR_CPUS; ++cpu) {
 		if (!cpu_possible(cpu))
 			continue;
 		*pos = cpu+1;
-		return per_cpu_ptr(net->ct.stat, cpu);
+		return &per_cpu(nf_conntrack_stat, cpu);
 	}
 
 	return NULL;
@@ -366,14 +305,13 @@ static void *ct_cpu_seq_start(struct seq_file *seq, loff_t *pos)
 
 static void *ct_cpu_seq_next(struct seq_file *seq, void *v, loff_t *pos)
 {
-	struct net *net = seq_file_net(seq);
 	int cpu;
 
-	for (cpu = *pos; cpu < nr_cpu_ids; ++cpu) {
+	for (cpu = *pos; cpu < NR_CPUS; ++cpu) {
 		if (!cpu_possible(cpu))
 			continue;
 		*pos = cpu+1;
-		return per_cpu_ptr(net->ct.stat, cpu);
+		return &per_cpu(nf_conntrack_stat, cpu);
 	}
 
 	return NULL;
@@ -385,9 +323,8 @@ static void ct_cpu_seq_stop(struct seq_file *seq, void *v)
 
 static int ct_cpu_seq_show(struct seq_file *seq, void *v)
 {
-	struct net *net = seq_file_net(seq);
-	unsigned int nr_conntracks = atomic_read(&net->ct.count);
-	const struct ip_conntrack_stat *st = v;
+	unsigned int nr_conntracks = atomic_read(&nf_conntrack_count);
+	struct ip_conntrack_stat *st = v;
 
 	if (v == SEQ_START_TOKEN) {
 		seq_printf(seq, "entries  searched found new invalid ignore delete delete_list insert insert_failed drop early_drop icmp_error  expect_new expect_create expect_delete\n");
@@ -417,7 +354,7 @@ static int ct_cpu_seq_show(struct seq_file *seq, void *v)
 	return 0;
 }
 
-static const struct seq_operations ct_cpu_seq_ops = {
+static struct seq_operations ct_cpu_seq_ops = {
 	.start  = ct_cpu_seq_start,
 	.next   = ct_cpu_seq_next,
 	.stop   = ct_cpu_seq_stop,
@@ -426,63 +363,50 @@ static const struct seq_operations ct_cpu_seq_ops = {
 
 static int ct_cpu_seq_open(struct inode *inode, struct file *file)
 {
-	return seq_open_net(inode, file, &ct_cpu_seq_ops,
-			    sizeof(struct seq_net_private));
+	return seq_open(file, &ct_cpu_seq_ops);
 }
 
-static const struct file_operations ct_cpu_seq_fops = {
+static struct file_operations ct_cpu_seq_fops = {
 	.owner   = THIS_MODULE,
 	.open    = ct_cpu_seq_open,
 	.read    = seq_read,
 	.llseek  = seq_lseek,
-	.release = seq_release_net,
-};
-
-static int __net_init ip_conntrack_net_init(struct net *net)
-{
-	struct proc_dir_entry *proc, *proc_exp, *proc_stat;
-
-	proc = proc_net_fops_create(net, "ip_conntrack", 0440, &ct_file_ops);
-	if (!proc)
-		goto err1;
-
-	proc_exp = proc_net_fops_create(net, "ip_conntrack_expect", 0440,
-					&ip_exp_file_ops);
-	if (!proc_exp)
-		goto err2;
-
-	proc_stat = proc_create("ip_conntrack", S_IRUGO,
-				net->proc_net_stat, &ct_cpu_seq_fops);
-	if (!proc_stat)
-		goto err3;
-	return 0;
-
-err3:
-	proc_net_remove(net, "ip_conntrack_expect");
-err2:
-	proc_net_remove(net, "ip_conntrack");
-err1:
-	return -ENOMEM;
-}
-
-static void __net_exit ip_conntrack_net_exit(struct net *net)
-{
-	remove_proc_entry("ip_conntrack", net->proc_net_stat);
-	proc_net_remove(net, "ip_conntrack_expect");
-	proc_net_remove(net, "ip_conntrack");
-}
-
-static struct pernet_operations ip_conntrack_net_ops = {
-	.init = ip_conntrack_net_init,
-	.exit = ip_conntrack_net_exit,
+	.release = seq_release_private,
 };
 
 int __init nf_conntrack_ipv4_compat_init(void)
 {
-	return register_pernet_subsys(&ip_conntrack_net_ops);
+	struct proc_dir_entry *proc, *proc_exp, *proc_stat;
+
+	proc = proc_net_fops_create("ip_conntrack", 0440, &ct_file_ops);
+	if (!proc)
+		goto err1;
+
+	proc_exp = proc_net_fops_create("ip_conntrack_expect", 0440,
+					&ip_exp_file_ops);
+	if (!proc_exp)
+		goto err2;
+
+	proc_stat = create_proc_entry("ip_conntrack", S_IRUGO, proc_net_stat);
+	if (!proc_stat)
+		goto err3;
+
+	proc_stat->proc_fops = &ct_cpu_seq_fops;
+	proc_stat->owner = THIS_MODULE;
+
+	return 0;
+
+err3:
+	proc_net_remove("ip_conntrack_expect");
+err2:
+	proc_net_remove("ip_conntrack");
+err1:
+	return -ENOMEM;
 }
 
 void __exit nf_conntrack_ipv4_compat_fini(void)
 {
-	unregister_pernet_subsys(&ip_conntrack_net_ops);
+	remove_proc_entry("ip_conntrack", proc_net_stat);
+	proc_net_remove("ip_conntrack_expect");
+	proc_net_remove("ip_conntrack");
 }

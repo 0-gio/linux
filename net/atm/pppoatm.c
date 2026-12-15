@@ -34,6 +34,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/autoconf.h>
 #include <linux/init.h>
 #include <linux/skbuff.h>
 #include <linux/atm.h>
@@ -45,6 +46,13 @@
 #include <linux/atmppp.h>
 
 #include "common.h"
+
+#if 0
+#define DPRINTK(format, args...) \
+	printk(KERN_DEBUG "pppoatm: " format, ##args)
+#else
+#define DPRINTK(format, args...)
+#endif
 
 enum pppoatm_encaps {
 	e_autodetect = PPPOATM_ENCAPS_AUTODETECT,
@@ -132,9 +140,9 @@ static void pppoatm_unassign_vcc(struct atm_vcc *atmvcc)
 static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
 	struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
-	pr_debug("pppoatm push\n");
+	DPRINTK("pppoatm push\n");
 	if (skb == NULL) {			/* VCC was closed */
-		pr_debug("removing ATMPPP VCC %p\n", pvcc);
+		DPRINTK("removing ATMPPP VCC %p\n", pvcc);
 		pppoatm_unassign_vcc(atmvcc);
 		atmvcc->push(atmvcc, NULL);	/* Pass along bad news */
 		return;
@@ -165,8 +173,9 @@ static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 			pvcc->chan.mtu += LLC_LEN;
 			break;
 		}
-		pr_debug("Couldn't autodetect yet "
+		DPRINTK("(unit %d): Couldn't autodetect yet "
 		    "(skb: %02X %02X %02X %02X %02X %02X)\n",
+		    pvcc->chan.unit,
 		    skb->data[0], skb->data[1], skb->data[2],
 		    skb->data[3], skb->data[4], skb->data[5]);
 		goto error;
@@ -194,7 +203,8 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 {
 	struct pppoatm_vcc *pvcc = chan_to_pvcc(chan);
 	ATM_SKB(skb)->vcc = pvcc->atmvcc;
-	pr_debug("pppoatm_send (skb=0x%p, vcc=0x%p)\n", skb, pvcc->atmvcc);
+	DPRINTK("(unit %d): pppoatm_send (skb=0x%p, vcc=0x%p)\n",
+	    pvcc->chan.unit, skb, pvcc->atmvcc);
 	if (skb->data[0] == '\0' && (pvcc->flags & SC_COMP_PROT))
 		(void) skb_pull(skb, 1);
 	switch (pvcc->encaps) {		/* LLC encapsulation needed */
@@ -219,14 +229,16 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 			goto nospace;
 		break;
 	case e_autodetect:
-		pr_debug("Trying to send without setting encaps!\n");
+		DPRINTK("(unit %d): Trying to send without setting encaps!\n",
+		    pvcc->chan.unit);
 		kfree_skb(skb);
 		return 1;
 	}
 
 	atomic_add(skb->truesize, &sk_atm(ATM_SKB(skb)->vcc)->sk_wmem_alloc);
 	ATM_SKB(skb)->atm_options = ATM_SKB(skb)->vcc->atm_options;
-	pr_debug("atm_skb(%p)->vcc(%p)->dev(%p)\n", skb, ATM_SKB(skb)->vcc,
+	DPRINTK("(unit %d): atm_skb(%p)->vcc(%p)->dev(%p)\n",
+	    pvcc->chan.unit, skb, ATM_SKB(skb)->vcc,
 	    ATM_SKB(skb)->vcc->dev);
 	return ATM_SKB(skb)->vcc->send(ATM_SKB(skb)->vcc, skb)
 	    ? DROP_PACKET : 1;
@@ -261,6 +273,9 @@ static /*const*/ struct ppp_channel_ops pppoatm_ops = {
 	.ioctl = pppoatm_devppp_ioctl,
 };
 
+#if defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_DANUBE_PPA_A4)
+  extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
+#endif
 static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 {
 	struct atm_backend_ppp be;
@@ -296,6 +311,10 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
+#if defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_DANUBE_PPA_A4)
+        if ( ppa_hook_mpoa_setup )
+                ppa_hook_mpoa_setup(atmvcc, 2, pvcc->encaps == e_llc ? 1 : 0);  //  PPPoA
+#endif
 	__module_get(THIS_MODULE);
 	return 0;
 }
@@ -351,6 +370,54 @@ static void __exit pppoatm_exit(void)
 
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+extern int32_t ppa_ppp_get_chan(struct net_device *netif, struct ppp_channel **chan);
+
+int32_t ppa_pppoa_get_vcc(struct net_device *netif, struct atm_vcc **patmvcc)
+{
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
+
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
+    {
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        if ( (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan && pvcc->atmvcc )
+        {
+            *patmvcc = pvcc->atmvcc;
+            return 0;
+        }
+    }
+
+    return -1;
+}
+
+int32_t ppa_if_is_pppoa(struct net_device *netif, char *ifname)
+{
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
+
+    if ( !netif )
+    {
+        netif = dev_get_by_name(ifname);
+        if ( netif )
+            dev_put(netif);
+        else
+            return 0;   //  can not get
+    }
+
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
+    {
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        return (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan ? 1 : 0;
+    }
+
+    return 0;
+}
+
+EXPORT_SYMBOL(ppa_pppoa_get_vcc);
+EXPORT_SYMBOL(ppa_if_is_pppoa);
+#endif
 
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("RFC2364 PPP over ATM/AAL5");

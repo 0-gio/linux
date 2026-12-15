@@ -75,7 +75,7 @@ SECTIONS
 	*(.int_redirect)
 #endif
 	__stext = . ;
-	TEXT_TEXT
+        	*(.text)
 	SCHED_TEXT
 	LOCK_TEXT
 	__etext = . ;
@@ -103,16 +103,16 @@ SECTIONS
 	. = ALIGN(0x2000) ;
 		*(.data.init_task)
 	. = ALIGN(0x4) ;
-		DATA_DATA
+		*(.data)
 	. = ALIGN(0x4) ;
 		*(.data.*)	
 
 	. = ALIGN(0x4) ;
 	___init_begin = .;
 	__sinittext = .; 
-		INIT_TEXT
+		*(.init.text)
 	__einittext = .; 
-		INIT_DATA
+		*(.init.data)
 	. = ALIGN(0x4) ;
 	___setup_start = .;
 		*(.init.setup)
@@ -124,14 +124,12 @@ SECTIONS
 	___con_initcall_start = .;
 		*(.con_initcall.init)
 	___con_initcall_end = .;
-		EXIT_TEXT
-		EXIT_DATA
-#if defined(CONFIG_BLK_DEV_INITRD)
+		*(.exit.text)
+		*(.exit.data)
 		. = ALIGN(4);
 	___initramfs_start = .;
   		*(.init.ramfs)
   	___initramfs_end = .;
-#endif
 	. = ALIGN(0x4) ;
 	___init_end = .;
 	__edata = . ;

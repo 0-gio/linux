@@ -1,6 +1,5 @@
 /*
  * Copyright (C) 2003 Sistina Software
- * Copyright (C) 2004-2008 Red Hat, Inc. All rights reserved.
  *
  * This file is released under the LGPL.
  */
@@ -9,147 +8,72 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/vmalloc.h>
-#include <linux/dm-io.h>
-#include <linux/dm-dirty-log.h>
 
-#include <linux/device-mapper.h>
+#include "dm-log.h"
+#include "dm-io.h"
 
-#define DM_MSG_PREFIX "dirty region log"
+#define DM_MSG_PREFIX "mirror log"
 
 static LIST_HEAD(_log_types);
 static DEFINE_SPINLOCK(_lock);
 
-static struct dm_dirty_log_type *__find_dirty_log_type(const char *name)
+int dm_register_dirty_log_type(struct dirty_log_type *type)
 {
-	struct dm_dirty_log_type *log_type;
-
-	list_for_each_entry(log_type, &_log_types, list)
-		if (!strcmp(name, log_type->name))
-			return log_type;
-
-	return NULL;
-}
-
-static struct dm_dirty_log_type *_get_dirty_log_type(const char *name)
-{
-	struct dm_dirty_log_type *log_type;
-
 	spin_lock(&_lock);
-
-	log_type = __find_dirty_log_type(name);
-	if (log_type && !try_module_get(log_type->module))
-		log_type = NULL;
-
+	type->use_count = 0;
+	list_add(&type->list, &_log_types);
 	spin_unlock(&_lock);
 
-	return log_type;
+	return 0;
 }
 
-/*
- * get_type
- * @type_name
- *
- * Attempt to retrieve the dm_dirty_log_type by name.  If not already
- * available, attempt to load the appropriate module.
- *
- * Log modules are named "dm-log-" followed by the 'type_name'.
- * Modules may contain multiple types.
- * This function will first try the module "dm-log-<type_name>",
- * then truncate 'type_name' on the last '-' and try again.
- *
- * For example, if type_name was "clustered-disk", it would search
- * 'dm-log-clustered-disk' then 'dm-log-clustered'.
- *
- * Returns: dirty_log_type* on success, NULL on failure
- */
-static struct dm_dirty_log_type *get_type(const char *type_name)
+int dm_unregister_dirty_log_type(struct dirty_log_type *type)
 {
-	char *p, *type_name_dup;
-	struct dm_dirty_log_type *log_type;
-
-	if (!type_name)
-		return NULL;
-
-	log_type = _get_dirty_log_type(type_name);
-	if (log_type)
-		return log_type;
-
-	type_name_dup = kstrdup(type_name, GFP_KERNEL);
-	if (!type_name_dup) {
-		DMWARN("No memory left to attempt log module load for \"%s\"",
-		       type_name);
-		return NULL;
-	}
-
-	while (request_module("dm-log-%s", type_name_dup) ||
-	       !(log_type = _get_dirty_log_type(type_name))) {
-		p = strrchr(type_name_dup, '-');
-		if (!p)
-			break;
-		p[0] = '\0';
-	}
-
-	if (!log_type)
-		DMWARN("Module for logging type \"%s\" not found.", type_name);
-
-	kfree(type_name_dup);
-
-	return log_type;
-}
-
-static void put_type(struct dm_dirty_log_type *type)
-{
-	if (!type)
-		return;
-
 	spin_lock(&_lock);
-	if (!__find_dirty_log_type(type->name))
-		goto out;
 
-	module_put(type->module);
-
-out:
-	spin_unlock(&_lock);
-}
-
-int dm_dirty_log_type_register(struct dm_dirty_log_type *type)
-{
-	int r = 0;
-
-	spin_lock(&_lock);
-	if (!__find_dirty_log_type(type->name))
-		list_add(&type->list, &_log_types);
+	if (type->use_count)
+		DMWARN("Attempt to unregister a log type that is still in use");
 	else
-		r = -EEXIST;
-	spin_unlock(&_lock);
-
-	return r;
-}
-EXPORT_SYMBOL(dm_dirty_log_type_register);
-
-int dm_dirty_log_type_unregister(struct dm_dirty_log_type *type)
-{
-	spin_lock(&_lock);
-
-	if (!__find_dirty_log_type(type->name)) {
-		spin_unlock(&_lock);
-		return -EINVAL;
-	}
-
-	list_del(&type->list);
+		list_del(&type->list);
 
 	spin_unlock(&_lock);
 
 	return 0;
 }
-EXPORT_SYMBOL(dm_dirty_log_type_unregister);
 
-struct dm_dirty_log *dm_dirty_log_create(const char *type_name,
-					 struct dm_target *ti,
-					 unsigned int argc, char **argv)
+static struct dirty_log_type *get_type(const char *type_name)
 {
-	struct dm_dirty_log_type *type;
-	struct dm_dirty_log *log;
+	struct dirty_log_type *type;
+
+	spin_lock(&_lock);
+	list_for_each_entry (type, &_log_types, list)
+		if (!strcmp(type_name, type->name)) {
+			if (!type->use_count && !try_module_get(type->module)){
+				spin_unlock(&_lock);
+				return NULL;
+			}
+			type->use_count++;
+			spin_unlock(&_lock);
+			return type;
+		}
+
+	spin_unlock(&_lock);
+	return NULL;
+}
+
+static void put_type(struct dirty_log_type *type)
+{
+	spin_lock(&_lock);
+	if (!--type->use_count)
+		module_put(type->module);
+	spin_unlock(&_lock);
+}
+
+struct dirty_log *dm_create_dirty_log(const char *type_name, struct dm_target *ti,
+				      unsigned int argc, char **argv)
+{
+	struct dirty_log_type *type;
+	struct dirty_log *log;
 
 	log = kmalloc(sizeof(*log), GFP_KERNEL);
 	if (!log)
@@ -170,15 +94,13 @@ struct dm_dirty_log *dm_dirty_log_create(const char *type_name,
 
 	return log;
 }
-EXPORT_SYMBOL(dm_dirty_log_create);
 
-void dm_dirty_log_destroy(struct dm_dirty_log *log)
+void dm_destroy_dirty_log(struct dirty_log *log)
 {
 	log->type->dtr(log);
 	put_type(log->type);
 	kfree(log);
 }
-EXPORT_SYMBOL(dm_dirty_log_destroy);
 
 /*-----------------------------------------------------------------
  * Persistent and core logs share a lot of their implementation.
@@ -227,16 +149,13 @@ struct log_c {
 		FORCESYNC,	/* Force a sync to happen */
 	} sync;
 
-	struct dm_io_request io_req;
-
 	/*
 	 * Disk log fields
 	 */
-	int log_dev_failed;
 	struct dm_dev *log_dev;
 	struct log_header header;
 
-	struct dm_io_region header_location;
+	struct io_region header_location;
 	struct log_header *disk_header;
 };
 
@@ -244,7 +163,7 @@ struct log_c {
  * The touched member needs to be updated every time we access
  * one of the bitsets.
  */
-static inline int log_test_bit(uint32_t *bs, unsigned bit)
+static  inline int log_test_bit(uint32_t *bs, unsigned bit)
 {
 	return ext2_test_bit(bit, (unsigned long *) bs) ? 1 : 0;
 }
@@ -280,18 +199,13 @@ static void header_from_disk(struct log_header *core, struct log_header *disk)
 	core->nr_regions = le64_to_cpu(disk->nr_regions);
 }
 
-static int rw_header(struct log_c *lc, int rw)
-{
-	lc->io_req.bi_rw = rw;
-
-	return dm_io(&lc->io_req, 1, &lc->header_location, NULL);
-}
-
 static int read_header(struct log_c *log)
 {
 	int r;
+	unsigned long ebits;
 
-	r = rw_header(log, READ);
+	r = dm_io_sync_vm(1, &log->header_location, READ,
+			  log->disk_header, &ebits);
 	if (r)
 		return r;
 
@@ -317,15 +231,13 @@ static int read_header(struct log_c *log)
 	return 0;
 }
 
-static int _check_region_size(struct dm_target *ti, uint32_t region_size)
+static inline int write_header(struct log_c *log)
 {
-	if (region_size < 2 || region_size > ti->len)
-		return 0;
+	unsigned long ebits;
 
-	if (!is_power_of_2(region_size))
-		return 0;
-
-	return 1;
+	header_to_disk(&log->header, log->disk_header);
+	return dm_io_sync_vm(1, &log->header_location, WRITE,
+			     log->disk_header, &ebits);
 }
 
 /*----------------------------------------------------------------
@@ -334,7 +246,7 @@ static int _check_region_size(struct dm_target *ti, uint32_t region_size)
  * argv contains region_size followed optionally by [no]sync
  *--------------------------------------------------------------*/
 #define BYTE_SHIFT 3
-static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
+static int create_log_context(struct dirty_log *log, struct dm_target *ti,
 			      unsigned int argc, char **argv,
 			      struct dm_dev *dev)
 {
@@ -344,10 +256,9 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 	uint32_t region_size;
 	unsigned int region_count;
 	size_t bitset_size, buf_size;
-	int r;
 
 	if (argc < 1 || argc > 2) {
-		DMWARN("wrong number of arguments to dirty region log");
+		DMWARN("wrong number of arguments to mirror log");
 		return -EINVAL;
 	}
 
@@ -357,15 +268,14 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 		else if (!strcmp(argv[1], "nosync"))
 			sync = NOSYNC;
 		else {
-			DMWARN("unrecognised sync argument to "
-			       "dirty region log: %s", argv[1]);
+			DMWARN("unrecognised sync argument to mirror log: %s",
+			       argv[1]);
 			return -EINVAL;
 		}
 	}
 
-	if (sscanf(argv[0], "%u", &region_size) != 1 ||
-	    !_check_region_size(ti, region_size)) {
-		DMWARN("invalid region size %s", argv[0]);
+	if (sscanf(argv[0], "%u", &region_size) != 1) {
+		DMWARN("invalid region size string");
 		return -EINVAL;
 	}
 
@@ -405,47 +315,23 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 		lc->disk_header = NULL;
 	} else {
 		lc->log_dev = dev;
-		lc->log_dev_failed = 0;
 		lc->header_location.bdev = lc->log_dev->bdev;
 		lc->header_location.sector = 0;
 
 		/*
 		 * Buffer holds both header and bitset.
 		 */
-		buf_size =
-		    dm_round_up((LOG_OFFSET << SECTOR_SHIFT) + bitset_size,
-				bdev_logical_block_size(lc->header_location.
-							    bdev));
-
-		if (buf_size > i_size_read(dev->bdev->bd_inode)) {
-			DMWARN("log device %s too small: need %llu bytes",
-				dev->name, (unsigned long long)buf_size);
-			kfree(lc);
-			return -EINVAL;
-		}
-
+		buf_size = dm_round_up((LOG_OFFSET << SECTOR_SHIFT) +
+				       bitset_size, ti->limits.hardsect_size);
 		lc->header_location.count = buf_size >> SECTOR_SHIFT;
-
-		lc->io_req.mem.type = DM_IO_VMA;
-		lc->io_req.notify.fn = NULL;
-		lc->io_req.client = dm_io_client_create(dm_div_up(buf_size,
-								   PAGE_SIZE));
-		if (IS_ERR(lc->io_req.client)) {
-			r = PTR_ERR(lc->io_req.client);
-			DMWARN("couldn't allocate disk io client");
-			kfree(lc);
-			return -ENOMEM;
-		}
 
 		lc->disk_header = vmalloc(buf_size);
 		if (!lc->disk_header) {
 			DMWARN("couldn't allocate disk log buffer");
-			dm_io_client_destroy(lc->io_req.client);
 			kfree(lc);
 			return -ENOMEM;
 		}
 
-		lc->io_req.mem.ptr.vma = lc->disk_header;
 		lc->clean_bits = (void *)lc->disk_header +
 				 (LOG_OFFSET << SECTOR_SHIFT);
 	}
@@ -457,8 +343,6 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 		DMWARN("couldn't allocate sync bitset");
 		if (!dev)
 			vfree(lc->clean_bits);
-		else
-			dm_io_client_destroy(lc->io_req.client);
 		vfree(lc->disk_header);
 		kfree(lc);
 		return -ENOMEM;
@@ -472,8 +356,6 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 		vfree(lc->sync_bits);
 		if (!dev)
 			vfree(lc->clean_bits);
-		else
-			dm_io_client_destroy(lc->io_req.client);
 		vfree(lc->disk_header);
 		kfree(lc);
 		return -ENOMEM;
@@ -485,7 +367,7 @@ static int create_log_context(struct dm_dirty_log *log, struct dm_target *ti,
 	return 0;
 }
 
-static int core_ctr(struct dm_dirty_log *log, struct dm_target *ti,
+static int core_ctr(struct dirty_log *log, struct dm_target *ti,
 		    unsigned int argc, char **argv)
 {
 	return create_log_context(log, ti, argc, argv, NULL);
@@ -498,7 +380,7 @@ static void destroy_log_context(struct log_c *lc)
 	kfree(lc);
 }
 
-static void core_dtr(struct dm_dirty_log *log)
+static void core_dtr(struct dirty_log *log)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 
@@ -511,14 +393,14 @@ static void core_dtr(struct dm_dirty_log *log)
  *
  * argv contains log_device region_size followed optionally by [no]sync
  *--------------------------------------------------------------*/
-static int disk_ctr(struct dm_dirty_log *log, struct dm_target *ti,
+static int disk_ctr(struct dirty_log *log, struct dm_target *ti,
 		    unsigned int argc, char **argv)
 {
 	int r;
 	struct dm_dev *dev;
 
 	if (argc < 2 || argc > 3) {
-		DMWARN("wrong number of arguments to disk dirty region log");
+		DMWARN("wrong number of arguments to disk mirror log");
 		return -EINVAL;
 	}
 
@@ -536,13 +418,12 @@ static int disk_ctr(struct dm_dirty_log *log, struct dm_target *ti,
 	return 0;
 }
 
-static void disk_dtr(struct dm_dirty_log *log)
+static void disk_dtr(struct dirty_log *log)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 
 	dm_put_device(lc->ti, lc->log_dev);
 	vfree(lc->disk_header);
-	dm_io_client_destroy(lc->io_req.client);
 	destroy_log_context(lc);
 }
 
@@ -556,16 +437,7 @@ static int count_bits32(uint32_t *addr, unsigned size)
 	return count;
 }
 
-static void fail_log_device(struct log_c *lc)
-{
-	if (lc->log_dev_failed)
-		return;
-
-	lc->log_dev_failed = 1;
-	dm_table_event(lc->ti->table);
-}
-
-static int disk_resume(struct dm_dirty_log *log)
+static int disk_resume(struct dirty_log *log)
 {
 	int r;
 	unsigned i;
@@ -574,19 +446,8 @@ static int disk_resume(struct dm_dirty_log *log)
 
 	/* read the disk header */
 	r = read_header(lc);
-	if (r) {
-		DMWARN("%s: Failed to read header on dirty region log device",
-		       lc->log_dev->name);
-		fail_log_device(lc);
-		/*
-		 * If the log device cannot be read, we must assume
-		 * all regions are out-of-sync.  If we simply return
-		 * here, the state will be uninitialized and could
-		 * lead us to return 'in-sync' status for regions
-		 * that are actually 'out-of-sync'.
-		 */
-		lc->header.nr_regions = 0;
-	}
+	if (r)
+		return r;
 
 	/* set or clear any new bits -- device has grown */
 	if (lc->sync == NOSYNC)
@@ -610,51 +471,42 @@ static int disk_resume(struct dm_dirty_log *log)
 	/* set the correct number of regions in the header */
 	lc->header.nr_regions = lc->region_count;
 
-	header_to_disk(&lc->header, lc->disk_header);
-
 	/* write the new header */
-	r = rw_header(lc, WRITE);
-	if (r) {
-		DMWARN("%s: Failed to write header on dirty region log device",
-		       lc->log_dev->name);
-		fail_log_device(lc);
-	}
-
-	return r;
+	return write_header(lc);
 }
 
-static uint32_t core_get_region_size(struct dm_dirty_log *log)
+static uint32_t core_get_region_size(struct dirty_log *log)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	return lc->region_size;
 }
 
-static int core_resume(struct dm_dirty_log *log)
+static int core_resume(struct dirty_log *log)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	lc->sync_search = 0;
 	return 0;
 }
 
-static int core_is_clean(struct dm_dirty_log *log, region_t region)
+static int core_is_clean(struct dirty_log *log, region_t region)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	return log_test_bit(lc->clean_bits, region);
 }
 
-static int core_in_sync(struct dm_dirty_log *log, region_t region, int block)
+static int core_in_sync(struct dirty_log *log, region_t region, int block)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	return log_test_bit(lc->sync_bits, region);
 }
 
-static int core_flush(struct dm_dirty_log *log)
+static int core_flush(struct dirty_log *log)
 {
 	/* no op */
 	return 0;
 }
 
-static int disk_flush(struct dm_dirty_log *log)
+static int disk_flush(struct dirty_log *log)
 {
 	int r;
 	struct log_c *lc = (struct log_c *) log->context;
@@ -663,28 +515,26 @@ static int disk_flush(struct dm_dirty_log *log)
 	if (!lc->touched)
 		return 0;
 
-	r = rw_header(lc, WRITE);
-	if (r)
-		fail_log_device(lc);
-	else
+	r = write_header(lc);
+	if (!r)
 		lc->touched = 0;
 
 	return r;
 }
 
-static void core_mark_region(struct dm_dirty_log *log, region_t region)
+static void core_mark_region(struct dirty_log *log, region_t region)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	log_clear_bit(lc, lc->clean_bits, region);
 }
 
-static void core_clear_region(struct dm_dirty_log *log, region_t region)
+static void core_clear_region(struct dirty_log *log, region_t region)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 	log_set_bit(lc, lc->clean_bits, region);
 }
 
-static int core_get_resync_work(struct dm_dirty_log *log, region_t *region)
+static int core_get_resync_work(struct dirty_log *log, region_t *region)
 {
 	struct log_c *lc = (struct log_c *) log->context;
 
@@ -707,7 +557,7 @@ static int core_get_resync_work(struct dm_dirty_log *log, region_t *region)
 	return 1;
 }
 
-static void core_set_region_sync(struct dm_dirty_log *log, region_t region,
+static void core_set_region_sync(struct dirty_log *log, region_t region,
 				 int in_sync)
 {
 	struct log_c *lc = (struct log_c *) log->context;
@@ -722,7 +572,7 @@ static void core_set_region_sync(struct dm_dirty_log *log, region_t region,
 	}
 }
 
-static region_t core_get_sync_count(struct dm_dirty_log *log)
+static region_t core_get_sync_count(struct dirty_log *log)
 {
         struct log_c *lc = (struct log_c *) log->context;
 
@@ -733,7 +583,7 @@ static region_t core_get_sync_count(struct dm_dirty_log *log)
 	if (lc->sync != DEFAULTSYNC) \
 		DMEMIT("%ssync ", lc->sync == NOSYNC ? "no" : "")
 
-static int core_status(struct dm_dirty_log *log, status_type_t status,
+static int core_status(struct dirty_log *log, status_type_t status,
 		       char *result, unsigned int maxlen)
 {
 	int sz = 0;
@@ -741,7 +591,6 @@ static int core_status(struct dm_dirty_log *log, status_type_t status,
 
 	switch(status) {
 	case STATUSTYPE_INFO:
-		DMEMIT("1 %s", log->type->name);
 		break;
 
 	case STATUSTYPE_TABLE:
@@ -753,21 +602,21 @@ static int core_status(struct dm_dirty_log *log, status_type_t status,
 	return sz;
 }
 
-static int disk_status(struct dm_dirty_log *log, status_type_t status,
+static int disk_status(struct dirty_log *log, status_type_t status,
 		       char *result, unsigned int maxlen)
 {
 	int sz = 0;
+	char buffer[16];
 	struct log_c *lc = log->context;
 
 	switch(status) {
 	case STATUSTYPE_INFO:
-		DMEMIT("3 %s %s %c", log->type->name, lc->log_dev->name,
-		       lc->log_dev_failed ? 'D' : 'A');
 		break;
 
 	case STATUSTYPE_TABLE:
+		format_dev_t(buffer, lc->log_dev->bdev->bd_dev);
 		DMEMIT("%s %u %s %u ", log->type->name,
-		       lc->sync == DEFAULTSYNC ? 2 : 3, lc->log_dev->name,
+		       lc->sync == DEFAULTSYNC ? 2 : 3, buffer,
 		       lc->region_size);
 		DMEMIT_SYNC;
 	}
@@ -775,7 +624,7 @@ static int disk_status(struct dm_dirty_log *log, status_type_t status,
 	return sz;
 }
 
-static struct dm_dirty_log_type _core_type = {
+static struct dirty_log_type _core_type = {
 	.name = "core",
 	.module = THIS_MODULE,
 	.ctr = core_ctr,
@@ -793,12 +642,12 @@ static struct dm_dirty_log_type _core_type = {
 	.status = core_status,
 };
 
-static struct dm_dirty_log_type _disk_type = {
+static struct dirty_log_type _disk_type = {
 	.name = "disk",
 	.module = THIS_MODULE,
 	.ctr = disk_ctr,
 	.dtr = disk_dtr,
-	.postsuspend = disk_flush,
+	.suspend = disk_flush,
 	.resume = disk_resume,
 	.get_region_size = core_get_region_size,
 	.is_clean = core_is_clean,
@@ -812,32 +661,30 @@ static struct dm_dirty_log_type _disk_type = {
 	.status = disk_status,
 };
 
-static int __init dm_dirty_log_init(void)
+int __init dm_dirty_log_init(void)
 {
 	int r;
 
-	r = dm_dirty_log_type_register(&_core_type);
+	r = dm_register_dirty_log_type(&_core_type);
 	if (r)
 		DMWARN("couldn't register core log");
 
-	r = dm_dirty_log_type_register(&_disk_type);
+	r = dm_register_dirty_log_type(&_disk_type);
 	if (r) {
 		DMWARN("couldn't register disk type");
-		dm_dirty_log_type_unregister(&_core_type);
+		dm_unregister_dirty_log_type(&_core_type);
 	}
 
 	return r;
 }
 
-static void __exit dm_dirty_log_exit(void)
+void dm_dirty_log_exit(void)
 {
-	dm_dirty_log_type_unregister(&_disk_type);
-	dm_dirty_log_type_unregister(&_core_type);
+	dm_unregister_dirty_log_type(&_disk_type);
+	dm_unregister_dirty_log_type(&_core_type);
 }
 
-module_init(dm_dirty_log_init);
-module_exit(dm_dirty_log_exit);
-
-MODULE_DESCRIPTION(DM_NAME " dirty region log");
-MODULE_AUTHOR("Joe Thornber, Heinz Mauelshagen <dm-devel@redhat.com>");
-MODULE_LICENSE("GPL");
+EXPORT_SYMBOL(dm_register_dirty_log_type);
+EXPORT_SYMBOL(dm_unregister_dirty_log_type);
+EXPORT_SYMBOL(dm_create_dirty_log);
+EXPORT_SYMBOL(dm_destroy_dirty_log);

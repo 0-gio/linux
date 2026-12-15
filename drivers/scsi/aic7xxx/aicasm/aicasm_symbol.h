@@ -37,7 +37,7 @@
  * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGES.
  *
- * $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/scsi/aic7xxx/aicasm/aicasm_symbol.h#1 $
+ * $Id: //depot/aic7xxx/aic7xxx/aicasm/aicasm_symbol.h#17 $
  *
  * $FreeBSD$
  */
@@ -128,7 +128,6 @@ typedef struct expression_info {
 typedef struct symbol {
 	char	*name;
 	symtype	type;
-	int	count;
 	union	{
 		struct reg_info	  *rinfo;
 		struct field_info *finfo;
@@ -137,8 +136,7 @@ typedef struct symbol {
 		struct label_info *linfo;
 		struct cond_info  *condinfo;
 		struct macro_info *macroinfo;
-	} info;
-	int	dont_generate_debug_code;
+	}info;
 } symbol_t;
 
 typedef struct symbol_ref {

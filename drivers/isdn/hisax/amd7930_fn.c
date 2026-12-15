@@ -744,7 +744,8 @@ dbusy_timer_handler(struct IsdnCardState *cs)
 
 
 
-void Amd7930_init(struct IsdnCardState *cs)
+void __devinit
+Amd7930_init(struct IsdnCardState *cs)
 {
     WORD *ptr;
     BYTE cmd, cnt;
@@ -766,7 +767,7 @@ void Amd7930_init(struct IsdnCardState *cs)
                 /* read */
                 if (*ptr++ >= 0x100) {
 			if (cmd < 8)
-                                /* reset register */
+                                /* setzt Register zurück */
                                 rByteAMD(cs, cmd);
 			else {
 				wByteAMD(cs, 0x00, cmd);

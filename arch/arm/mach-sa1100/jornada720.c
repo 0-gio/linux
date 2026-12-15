@@ -3,7 +3,6 @@
  *
  * HP Jornada720 init code
  *
- * Copyright (C) 2007 Kristoffer Ericson <Kristoffer.Ericson@gmail.com>
  * Copyright (C) 2006 Filip Zyzniewski <filip.zyzniewski@tefnet.pl>
  *  Copyright (C) 2005 Michael Gernoth <michael@gernoth.net>
  *
@@ -23,7 +22,7 @@
 #include <linux/mtd/partitions.h>
 #include <video/s1d13xxxfb.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/hardware/sa1111.h>
 #include <asm/irq.h>
 #include <asm/mach-types.h>
@@ -221,47 +220,41 @@ static struct platform_device sa1111_device = {
 	.resource	= sa1111_resources,
 };
 
-static struct platform_device jornada_ssp_device = {
-	.name           = "jornada_ssp",
-	.id             = -1,
-};
-
-static struct platform_device jornada_kbd_device = {
-	.name		= "jornada720_kbd",
-	.id		= -1,
-};
-
-static struct platform_device jornada_ts_device = {
-	.name		= "jornada_ts",
+static struct platform_device jornada720_mcu_device = {
+	.name		= "jornada720_mcu",
 	.id		= -1,
 };
 
 static struct platform_device *devices[] __initdata = {
 	&sa1111_device,
-	&jornada_ssp_device,
+	&jornada720_mcu_device,
 	&s1d13xxxfb_device,
-	&jornada_kbd_device,
-	&jornada_ts_device,
 };
+
+/* a stub for now, we theoretically cannot suspend without a flashboard */
+int pm_suspend(suspend_state_t state)
+{
+	return -1;
+}
 
 static int __init jornada720_init(void)
 {
 	int ret = -ENODEV;
 
 	if (machine_is_jornada720()) {
-		/* we want to use gpio20 as input to drive the clock of our uart 3 */
-		GPDR |= GPIO_GPIO20;	/* Clear gpio20 pin as input */
+		GPDR |= GPIO_GPIO20;
+		/* oscillator setup (line 116 of HP's doc) */
 		TUCR = TUCR_VAL;
-		GPSR = GPIO_GPIO20;	/* start gpio20 pin */
+		/* resetting SA1111 (line 118 of HP's doc) */
+		GPSR = GPIO_GPIO20;
 		udelay(1);
-		GPCR = GPIO_GPIO20;	/* stop gpio20 */
+		GPCR = GPIO_GPIO20;
 		udelay(1);
-		GPSR = GPIO_GPIO20;	/* restart gpio20 */
-		udelay(20);		/* give it some time to restart */
+		GPSR = GPIO_GPIO20;
+		udelay(20);
 
 		ret = platform_add_devices(devices, ARRAY_SIZE(devices));
 	}
-
 	return ret;
 }
 
@@ -358,7 +351,7 @@ static void __init jornada720_mach_init(void)
 }
 
 MACHINE_START(JORNADA720, "HP Jornada 720")
-	/* Maintainer: Kristoffer Ericson <Kristoffer.Ericson@gmail.com> */
+	/* Maintainer: Michael Gernoth <michael@gernoth.net> */
 	.phys_io	= 0x80000000,
 	.io_pg_offst	= ((0xf8000000) >> 18) & 0xfffc,
 	.boot_params	= 0xc0000100,

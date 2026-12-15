@@ -23,21 +23,35 @@
 
 #include <asm/machdep.h>
 #include <asm/udbg.h>
+#include <asm/ps3.h>
 
 #include "platform.h"
 
 #if defined(DEBUG)
-#define DBG udbg_printf
+#define DBG(fmt...) udbg_printf(fmt)
 #else
-#define DBG pr_debug
+#define DBG(fmt...) do{if(0)printk(fmt);}while(0)
 #endif
 
+static irqreturn_t ipi_function_handler(int irq, void *msg)
+{
+	smp_message_recv((int)(long)msg);
+	return IRQ_HANDLED;
+}
+
 /**
-  * ps3_ipi_virqs - a per cpu array of virqs for ipi use
+  * virqs - a per cpu array of virqs for ipi use
   */
 
 #define MSG_COUNT 4
-static DEFINE_PER_CPU(unsigned int, ps3_ipi_virqs[MSG_COUNT]);
+static DEFINE_PER_CPU(unsigned int, virqs[MSG_COUNT]);
+
+static const char *names[MSG_COUNT] = {
+	"ipi call",
+	"ipi reschedule",
+	"ipi migrate",
+	"ipi debug brk"
+};
 
 static void do_message_pass(int target, int msg)
 {
@@ -49,7 +63,7 @@ static void do_message_pass(int target, int msg)
 		return;
 	}
 
-	virq = per_cpu(ps3_ipi_virqs, target)[msg];
+	virq = per_cpu(virqs, target)[msg];
 	result = ps3_send_event_locally(virq);
 
 	if (result)
@@ -81,24 +95,23 @@ static int ps3_smp_probe(void)
 static void __init ps3_smp_setup_cpu(int cpu)
 {
 	int result;
-	unsigned int *virqs = per_cpu(ps3_ipi_virqs, cpu);
+	unsigned int *virqs = per_cpu(virqs, cpu);
 	int i;
 
 	DBG(" -> %s:%d: (%d)\n", __func__, __LINE__, cpu);
 
 	/*
-	 * Check assumptions on ps3_ipi_virqs[] indexing. If this
+	 * Check assumptions on virqs[] indexing. If this
 	 * check fails, then a different mapping of PPC_MSG_
 	 * to index needs to be setup.
 	 */
 
-	BUILD_BUG_ON(PPC_MSG_CALL_FUNCTION    != 0);
-	BUILD_BUG_ON(PPC_MSG_RESCHEDULE       != 1);
-	BUILD_BUG_ON(PPC_MSG_CALL_FUNC_SINGLE != 2);
-	BUILD_BUG_ON(PPC_MSG_DEBUGGER_BREAK   != 3);
+	BUILD_BUG_ON(PPC_MSG_CALL_FUNCTION  != 0);
+	BUILD_BUG_ON(PPC_MSG_RESCHEDULE     != 1);
+	BUILD_BUG_ON(PPC_MSG_DEBUGGER_BREAK != 3);
 
 	for (i = 0; i < MSG_COUNT; i++) {
-		result = ps3_event_receive_port_setup(cpu, &virqs[i]);
+		result = ps3_alloc_event_irq(&virqs[i]);
 
 		if (result)
 			continue;
@@ -106,10 +119,9 @@ static void __init ps3_smp_setup_cpu(int cpu)
 		DBG("%s:%d: (%d, %d) => virq %u\n",
 			__func__, __LINE__, cpu, i, virqs[i]);
 
-		result = smp_request_message_ipi(virqs[i], i);
 
-		if (result)
-			virqs[i] = NO_IRQ;
+		request_irq(virqs[i], ipi_function_handler, IRQF_DISABLED,
+			names[i], (void*)(long)i);
 	}
 
 	ps3_register_ipi_debug_brk(cpu, virqs[PPC_MSG_DEBUGGER_BREAK]);
@@ -119,17 +131,15 @@ static void __init ps3_smp_setup_cpu(int cpu)
 
 void ps3_smp_cleanup_cpu(int cpu)
 {
-	unsigned int *virqs = per_cpu(ps3_ipi_virqs, cpu);
+	unsigned int *virqs = per_cpu(virqs, cpu);
 	int i;
 
 	DBG(" -> %s:%d: (%d)\n", __func__, __LINE__, cpu);
-
 	for (i = 0; i < MSG_COUNT; i++) {
-		/* Can't call free_irq from interrupt context. */
-		ps3_event_receive_port_destroy(virqs[i]);
+		ps3_free_event_irq(virqs[i]);
+		free_irq(virqs[i], (void*)(long)i);
 		virqs[i] = NO_IRQ;
 	}
-
 	DBG(" <- %s:%d: (%d)\n", __func__, __LINE__, cpu);
 }
 

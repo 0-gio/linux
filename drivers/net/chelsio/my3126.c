@@ -1,4 +1,4 @@
-/* $Date: 2010/07/04 $ $RCSfile: my3126.c,v $ $Revision: #1 $ */
+/* $Date: 2005/11/12 02:13:49 $ $RCSfile: my3126.c,v $ $Revision: 1.15 $ */
 #include "cphy.h"
 #include "elmer0.h"
 #include "suni1x10gexp_regs.h"
@@ -10,25 +10,25 @@ static int my3126_reset(struct cphy *cphy, int wait)
 	 * This can be done through registers.  It is not required since
 	 * a full chip reset is used.
 	 */
-	return 0;
+	return (0);
 }
 
 static int my3126_interrupt_enable(struct cphy *cphy)
 {
 	schedule_delayed_work(&cphy->phy_update, HZ/30);
 	t1_tpi_read(cphy->adapter, A_ELMER0_GPO, &cphy->elmer_gpo);
-	return 0;
+	return (0);
 }
 
 static int my3126_interrupt_disable(struct cphy *cphy)
 {
 	cancel_rearming_delayed_work(&cphy->phy_update);
-	return 0;
+	return (0);
 }
 
 static int my3126_interrupt_clear(struct cphy *cphy)
 {
-	return 0;
+	return (0);
 }
 
 #define OFFSET(REG_ADDR)    (REG_ADDR << 2)
@@ -43,11 +43,11 @@ static int my3126_interrupt_handler(struct cphy *cphy)
 	adapter = cphy->adapter;
 
 	if (cphy->count == 50) {
-		cphy_mdio_read(cphy, MDIO_MMD_PMAPMD, MDIO_STAT1, &val);
+		mdio_read(cphy, 0x1, 0x1, &val);
 		val16 = (u16) val;
 		status = cphy->bmsr ^ val16;
 
-		if (status & MDIO_STAT1_LSTATUS)
+		if (status & BMSR_LSTATUS)
 			t1_link_changed(adapter, 0);
 		cphy->bmsr = val16;
 
@@ -102,7 +102,7 @@ static void my3216_poll(struct work_struct *work)
 
 static int my3126_set_loopback(struct cphy *cphy, int on)
 {
-	return 0;
+	return (0);
 }
 
 /* To check the activity LED */
@@ -114,14 +114,14 @@ static int my3126_get_link_status(struct cphy *cphy,
 	adapter_t *adapter;
 
 	adapter = cphy->adapter;
-	cphy_mdio_read(cphy, MDIO_MMD_PMAPMD, MDIO_STAT1, &val);
+	mdio_read(cphy, 0x1, 0x1, &val);
 	val16 = (u16) val;
 
 	/* Populate elmer_gpo with the register value */
 	t1_tpi_read(adapter, A_ELMER0_GPO, &val);
 	cphy->elmer_gpo = val;
 
-	*link_ok = (val16 & MDIO_STAT1_LSTATUS);
+	*link_ok = (val16 & BMSR_LSTATUS);
 
 	if (*link_ok) {
 		/* Turn on the LED. */
@@ -146,7 +146,7 @@ static int my3126_get_link_status(struct cphy *cphy,
 	if (fc)
 		*fc = PAUSE_RX | PAUSE_TX;
 
-	return 0;
+	return (0);
 }
 
 static void my3126_destroy(struct cphy *cphy)
@@ -163,23 +163,21 @@ static struct cphy_ops my3126_ops = {
 	.interrupt_handler	= my3126_interrupt_handler,
 	.get_link_status	= my3126_get_link_status,
 	.set_loopback		= my3126_set_loopback,
-	.mmds			= (MDIO_DEVS_PMAPMD | MDIO_DEVS_PCS |
-				   MDIO_DEVS_PHYXS),
 };
 
-static struct cphy *my3126_phy_create(struct net_device *dev,
-			int phy_addr, const struct mdio_ops *mdio_ops)
+static struct cphy *my3126_phy_create(adapter_t *adapter,
+			int phy_addr, struct mdio_ops *mdio_ops)
 {
 	struct cphy *cphy = kzalloc(sizeof (*cphy), GFP_KERNEL);
 
 	if (!cphy)
 		return NULL;
 
-	cphy_init(cphy, dev, phy_addr, &my3126_ops, mdio_ops);
+	cphy_init(cphy, adapter, phy_addr, &my3126_ops, mdio_ops);
 	INIT_DELAYED_WORK(&cphy->phy_update, my3216_poll);
 	cphy->bmsr = 0;
 
-	return cphy;
+	return (cphy);
 }
 
 /* Chip Reset */
@@ -200,10 +198,10 @@ static int my3126_phy_reset(adapter_t * adapter)
 	val |= 0x8000;
 	t1_tpi_write(adapter, A_ELMER0_GPO, val);
 	udelay(100);
-	return 0;
+	return (0);
 }
 
-const struct gphy t1_my3126_ops = {
-	.create = my3126_phy_create,
-	.reset = my3126_phy_reset
+struct gphy t1_my3126_ops = {
+	my3126_phy_create,
+	my3126_phy_reset
 };

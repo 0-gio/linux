@@ -16,40 +16,52 @@
 #include <linux/list.h>
 #include <asm/mach/irq.h>
 #include <asm/irq.h>
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/mach-types.h>
 
 static u32 iop33x_mask0;
 static u32 iop33x_mask1;
 
-static void intctl0_write(u32 val)
+static inline void intctl0_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c0, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
-static void intctl1_write(u32 val)
+static inline void intctl1_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c1, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
-static void intstr0_write(u32 val)
+static inline void intstr0_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c2, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
-static void intstr1_write(u32 val)
+static inline void intstr1_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c3, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
-static void intbase_write(u32 val)
+static inline void intbase_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c12, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
-static void intsize_write(u32 val)
+static inline void intsize_write(u32 val)
 {
+	iop3xx_cp6_enable();
 	asm volatile("mcr p6, 0, %0, c13, c0, 0" : : "r" (val));
+	iop3xx_cp6_disable();
 }
 
 static void
@@ -97,8 +109,6 @@ struct irq_chip iop33x_irqchip2 = {
 void __init iop33x_init_irq(void)
 {
 	int i;
-
-	iop_init_cp6_handler();
 
 	intctl0_write(0);
 	intctl1_write(0);

@@ -111,9 +111,10 @@ static struct device_attribute *atm_attrs[] = {
 };
 
 
-static int atm_uevent(struct device *cdev, struct kobj_uevent_env *env)
+static int atm_uevent(struct device *cdev, char **envp, int num_envp, char *buf, int size)
 {
 	struct atm_dev *adev;
+	int i = 0, len = 0;
 
 	if (!cdev)
 		return -ENODEV;
@@ -122,7 +123,8 @@ static int atm_uevent(struct device *cdev, struct kobj_uevent_env *env)
 	if (!adev)
 		return -ENODEV;
 
-	if (add_uevent_var(env, "NAME=%s%d", adev->type, adev->number))
+	if (add_uevent_var(envp, num_envp, &i, buf, size, &len,
+			"NAME=%s%d", adev->type, adev->number))
 		return -ENOMEM;
 
 	return 0;
@@ -149,7 +151,7 @@ int atm_register_sysfs(struct atm_dev *adev)
 	cdev->class = &atm_class;
 	dev_set_drvdata(cdev, adev);
 
-	dev_set_name(cdev, "%s%d", adev->type, adev->number);
+	snprintf(cdev->bus_id, BUS_ID_SIZE, "%s%d", adev->type, adev->number);
 	err = device_register(cdev);
 	if (err < 0)
 		return err;

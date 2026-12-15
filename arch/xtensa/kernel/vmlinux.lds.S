@@ -16,8 +16,7 @@
 
 #include <asm-generic/vmlinux.lds.h>
 
-#include <variant/core.h>
-#include <platform/hardware.h>
+#include <asm/variant/core.h>
 OUTPUT_ARCH(xtensa)
 ENTRY(_start)
 
@@ -27,9 +26,7 @@ jiffies = jiffies_64 + 4;
 jiffies = jiffies_64;
 #endif
 
-#ifndef KERNELOFFSET
 #define KERNELOFFSET 0xd0001000
-#endif
 
 /* Note: In the following macros, it would be nice to specify only the
    vector name and section kind and construct "sym" and "section" using
@@ -85,9 +82,10 @@ SECTIONS
 
   .text :
   {
-    /* The HEAD_TEXT section must be the first section! */
-    HEAD_TEXT
-    TEXT_TEXT
+    /* The .head.text section must be the first section! */
+    *(.head.text)
+    *(.literal .text)
+    *(.srom.text)
     VMLINUX_SYMBOL(__sched_text_start) = .;
     *(.sched.literal .sched.text)
     VMLINUX_SYMBOL(__sched_text_end) = .;
@@ -97,13 +95,38 @@ SECTIONS
 
   }
   _etext = .;
-  PROVIDE (etext = .);
 
   . = ALIGN(16);
 
   RODATA
 
   /*  Relocation table */
+
+  . = ALIGN(16);
+  __boot_reloc_table_start = ABSOLUTE(.);
+
+  __relocate : {
+
+    RELOCATE_ENTRY(_WindowVectors_text,
+		   .WindowVectors.text);
+#if 0
+    RELOCATE_ENTRY(_KernelExceptionVector_literal,
+		   .KernelExceptionVector.literal);
+#endif
+    RELOCATE_ENTRY(_KernelExceptionVector_text,
+		   .KernelExceptionVector.text);
+#if 0
+    RELOCATE_ENTRY(_UserExceptionVector_literal,
+		   .UserExceptionVector.literal);
+#endif
+    RELOCATE_ENTRY(_UserExceptionVector_text,
+		   .UserExceptionVector.text);
+    RELOCATE_ENTRY(_DoubleExceptionVector_literal,
+		   .DoubleExceptionVector.literal);
+    RELOCATE_ENTRY(_DoubleExceptionVector_text,
+		   .DoubleExceptionVector.text);
+  }
+  __boot_reloc_table_end = ABSOLUTE(.) ;
 
   .fixup   : { *(.fixup) }
 
@@ -121,8 +144,7 @@ SECTIONS
   _fdata = .;
   .data :
   {
-    DATA_DATA
-    CONSTRUCTORS
+    *(.data) CONSTRUCTORS
     . = ALIGN(XCHAL_ICACHE_LINESIZE);
     *(.data.cacheline_aligned)
   }
@@ -139,35 +161,17 @@ SECTIONS
   __init_begin = .;
   .init.text : {
   	_sinittext = .;
-	INIT_TEXT
+	*(.init.literal) *(.init.text)
 	_einittext = .;
   }
 
   .init.data :
   {
-    INIT_DATA
+    *(.init.data)
     . = ALIGN(0x4);
     __tagtable_begin = .;
     *(.taglist)
     __tagtable_end = .;
-
-    . = ALIGN(16);
-    __boot_reloc_table_start = ABSOLUTE(.);
-
-    RELOCATE_ENTRY(_WindowVectors_text,
-		   .WindowVectors.text);
-    RELOCATE_ENTRY(_KernelExceptionVector_text,
-		   .KernelExceptionVector.text);
-    RELOCATE_ENTRY(_UserExceptionVector_text,
-		   .UserExceptionVector.text);
-    RELOCATE_ENTRY(_DoubleExceptionVector_literal,
-		   .DoubleExceptionVector.literal);
-    RELOCATE_ENTRY(_DoubleExceptionVector_text,
-		   .DoubleExceptionVector.text);
-    RELOCATE_ENTRY(_DebugInterruptVector_text,
-		   .DebugInterruptVector.text);
-  
-    __boot_reloc_table_end = ABSOLUTE(.) ;
   }
 
   . = ALIGN(XCHAL_ICACHE_LINESIZE);
@@ -188,16 +192,21 @@ SECTIONS
 
   SECURITY_INIT
 
+  . = ALIGN(4);
 
-#ifdef CONFIG_BLK_DEV_INITRD
+  __start___ftr_fixup = .;
+  __ftr_fixup : { *(__ftr_fixup) }
+  __stop___ftr_fixup = .;
+
+  . = ALIGN(32);
+  __per_cpu_start = .;
+  .data.percpu  : { *(.data.percpu) }
+  __per_cpu_end = .;
+
   . = ALIGN(4096);
   __initramfs_start =.;
   .init.ramfs : { *(.init.ramfs) }
   __initramfs_end = .;
-#endif
-
-  PERCPU(4096)
-
 
   /* We need this dummy segment here */
 
@@ -260,9 +269,9 @@ SECTIONS
 
   /* BSS section */
   _bss_start = .;
-  .bss : { *(.bss.page_aligned) *(.bss) }
+  .sbss : { *(.sbss) *(.scommon) }
+  .bss : { *(COMMON) *(.bss) }
   _bss_end = .;
-
   _end = .;
 
   /* only used by the boot loader  */
@@ -280,17 +289,16 @@ SECTIONS
     *(.ResetVector.text)
   }
 
+
   /* Sections to be discarded */
   /DISCARD/ :
   {
-	*(.exit.literal)
-	EXIT_TEXT
-	EXIT_DATA
+        *(.text.exit)
+	*(.text.exit.literal)
+        *(.data.exit)
         *(.exitcall.exit)
   }
 
-  .xt.lit : { *(.xt.lit) }
-  .xt.prop : { *(.xt.prop) }
 
   .debug  0 :  { *(.debug) }
   .line  0 :  { *(.line) }

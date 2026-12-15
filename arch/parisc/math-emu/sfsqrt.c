@@ -22,7 +22,7 @@
  * BEGIN_DESC
  *
  *  File:
- *	@(#)	pa/spmath/sfsqrt.c		$Revision: #1 $
+ *	@(#)	pa/spmath/sfsqrt.c		$Revision: 1.1 $
  *
  *  Purpose:
  *	Single Floating-point Square Root
@@ -76,7 +76,7 @@ sgl_fsqrt(
                 }
                 /*
                  * Return quiet NaN or positive infinity.
-		 *  Fall through to negative test if negative infinity.
+		 *  Fall thru to negative test if negative infinity.
                  */
 		if (Sgl_iszero_sign(src) || Sgl_isnotzero_mantissa(src)) {
                 	*dstptr = src;

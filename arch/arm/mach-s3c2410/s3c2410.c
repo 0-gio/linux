@@ -16,34 +16,31 @@
 #include <linux/list.h>
 #include <linux/timer.h>
 #include <linux/init.h>
-#include <linux/clk.h>
 #include <linux/sysdev.h>
 #include <linux/serial_core.h>
 #include <linux/platform_device.h>
-#include <linux/io.h>
 
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 #include <asm/mach/irq.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
+#include <asm/io.h>
 #include <asm/irq.h>
 
-#include <plat/cpu-freq.h>
+#include <asm/arch/regs-clock.h>
+#include <asm/arch/regs-serial.h>
 
-#include <mach/regs-clock.h>
-#include <plat/regs-serial.h>
-
-#include <plat/s3c2410.h>
-#include <plat/cpu.h>
-#include <plat/devs.h>
-#include <plat/clock.h>
-#include <plat/pll.h>
+#include "s3c2410.h"
+#include "cpu.h"
+#include "devs.h"
+#include "clock.h"
 
 /* Initial IO mappings */
 
 static struct map_desc s3c2410_iodesc[] __initdata = {
 	IODESC_ENT(CLKPWR),
+	IODESC_ENT(LCD),
 	IODESC_ENT(TIMER),
 	IODESC_ENT(WATCHDOG),
 };
@@ -63,28 +60,25 @@ void __init s3c2410_init_uarts(struct s3c2410_uartcfg *cfg, int no)
  * machine specific initialisation.
 */
 
-void __init s3c2410_map_io(void)
+void __init s3c2410_map_io(struct map_desc *mach_desc, int mach_size)
 {
+	/* register our io-tables */
+
 	iotable_init(s3c2410_iodesc, ARRAY_SIZE(s3c2410_iodesc));
+	iotable_init(mach_desc, mach_size);
 }
 
-void __init_or_cpufreq s3c2410_setup_clocks(void)
+void __init s3c2410_init_clocks(int xtal)
 {
-	struct clk *xtal_clk;
 	unsigned long tmp;
-	unsigned long xtal;
 	unsigned long fclk;
 	unsigned long hclk;
 	unsigned long pclk;
 
-	xtal_clk = clk_get(NULL, "xtal");
-	xtal = clk_get_rate(xtal_clk);
-	clk_put(xtal_clk);
-
 	/* now we've got our machine bits initialised, work out what
 	 * clocks we've got */
 
-	fclk = s3c24xx_get_pll(__raw_readl(S3C2410_MPLLCON), xtal);
+	fclk = s3c2410_get_pll(__raw_readl(S3C2410_MPLLCON), xtal);
 
 	tmp = __raw_readl(S3C2410_CLKDIVN);
 
@@ -102,18 +96,12 @@ void __init_or_cpufreq s3c2410_setup_clocks(void)
 	 * console to use them
 	 */
 
-	s3c24xx_setup_clocks(fclk, hclk, pclk);
-}
-
-void __init s3c2410_init_clocks(int xtal)
-{
-	s3c24xx_register_baseclocks(xtal);
-	s3c2410_setup_clocks();
+	s3c24xx_setup_clocks(xtal, fclk, hclk, pclk);
 	s3c2410_baseclk_add();
 }
 
 struct sysdev_class s3c2410_sysclass = {
-	.name = "s3c2410-core",
+	set_kset_name("s3c2410-core"),
 };
 
 static struct sys_device s3c2410_sysdev = {
@@ -122,7 +110,7 @@ static struct sys_device s3c2410_sysdev = {
 
 /* need to register class before we actually register the device, and
  * we also need to ensure that it has been initialised before any of the
- * drivers even try to use it (even if not on an s3c2410 based system)
+ * drivers even try to use it (even if not on an s3c2440 based system)
  * as a driver which may support both 2410 and 2440 may try and use it.
 */
 

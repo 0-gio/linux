@@ -9,8 +9,7 @@
  * Round-robin path selector.
  */
 
-#include <linux/device-mapper.h>
-
+#include "dm.h"
 #include "dm-path-selector.h"
 
 #include <linux/slab.h>
@@ -161,7 +160,7 @@ static int rr_reinstate_path(struct path_selector *ps, struct dm_path *p)
 }
 
 static struct dm_path *rr_select_path(struct path_selector *ps,
-				      unsigned *repeat_count, size_t nr_bytes)
+				   unsigned *repeat_count)
 {
 	struct selector *s = (struct selector *) ps->context;
 	struct path_info *pi = NULL;
@@ -206,7 +205,7 @@ static void __exit dm_rr_exit(void)
 	int r = dm_unregister_path_selector(&rr_ps);
 
 	if (r < 0)
-		DMERR("unregister failed %d", r);
+		DMERR("round-robin: unregister failed %d", r);
 }
 
 module_init(dm_rr_init);

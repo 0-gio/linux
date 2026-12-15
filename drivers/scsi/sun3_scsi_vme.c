@@ -20,6 +20,7 @@
 
 #include <linux/module.h>
 #include <linux/signal.h>
+#include <linux/sched.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
 #include <linux/blkdev.h>
@@ -230,7 +231,7 @@ static int sun3scsi_detect(struct scsi_host_template * tpnt)
         ((struct NCR5380_hostdata *)instance->hostdata)->ctrl = 0;
 
 	if (request_irq(instance->irq, scsi_sun3_intr,
-			0, "Sun3SCSI-5380VME", instance)) {
+			     0, "Sun3SCSI-5380VME", NULL)) {
 #ifndef REAL_DMA
 		printk("scsi%d: IRQ%d not free, interrupts disabled\n",
 		       instance->host_no, instance->irq);
@@ -279,7 +280,7 @@ static int sun3scsi_detect(struct scsi_host_template * tpnt)
 int sun3scsi_release (struct Scsi_Host *shpnt)
 {
 	if (shpnt->irq != SCSI_IRQ_NONE)
-		free_irq(shpnt->irq, shpnt);
+		free_irq (shpnt->irq, NULL);
 
 	iounmap((void *)sun3_scsi_regp);
 
@@ -582,4 +583,3 @@ static struct scsi_host_template driver_template = {
 
 #include "scsi_module.c"
 
-MODULE_LICENSE("GPL");

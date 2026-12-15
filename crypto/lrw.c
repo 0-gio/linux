@@ -45,13 +45,7 @@ struct priv {
 
 static inline void setbit128_bbe(void *b, int bit)
 {
-	__set_bit(bit ^ (0x80 -
-#ifdef __BIG_ENDIAN
-			 BITS_PER_LONG
-#else
-			 BITS_PER_BYTE
-#endif
-			), b);
+	__set_bit(bit ^ 0x78, b);
 }
 
 static int setkey(struct crypto_tfm *parent, const u8 *key,
@@ -97,9 +91,8 @@ struct sinfo {
 
 static inline void inc(be128 *iv)
 {
-	be64_add_cpu(&iv->b, 1);
-	if (!iv->b)
-		be64_add_cpu(&iv->a, 1);
+	if (!(iv->b = cpu_to_be64(be64_to_cpu(iv->b) + 1)))
+		iv->a = cpu_to_be64(be64_to_cpu(iv->a) + 1);
 }
 
 static inline void lrw_round(struct sinfo *s, void *dst, const void *src)
@@ -208,22 +201,21 @@ static int decrypt(struct blkcipher_desc *desc, struct scatterlist *dst,
 
 static int init_tfm(struct crypto_tfm *tfm)
 {
-	struct crypto_cipher *cipher;
 	struct crypto_instance *inst = (void *)tfm->__crt_alg;
 	struct crypto_spawn *spawn = crypto_instance_ctx(inst);
 	struct priv *ctx = crypto_tfm_ctx(tfm);
 	u32 *flags = &tfm->crt_flags;
 
-	cipher = crypto_spawn_cipher(spawn);
-	if (IS_ERR(cipher))
-		return PTR_ERR(cipher);
+	tfm = crypto_spawn_tfm(spawn);
+	if (IS_ERR(tfm))
+		return PTR_ERR(tfm);
 
-	if (crypto_cipher_blocksize(cipher) != 16) {
+	if (crypto_tfm_alg_blocksize(tfm) != 16) {
 		*flags |= CRYPTO_TFM_RES_BAD_BLOCK_LEN;
 		return -EINVAL;
 	}
 
-	ctx->child = cipher;
+	ctx->child = crypto_cipher_cast(tfm);
 	return 0;
 }
 
@@ -235,20 +227,15 @@ static void exit_tfm(struct crypto_tfm *tfm)
 	crypto_free_cipher(ctx->child);
 }
 
-static struct crypto_instance *alloc(struct rtattr **tb)
+static struct crypto_instance *alloc(void *param, unsigned int len)
 {
 	struct crypto_instance *inst;
 	struct crypto_alg *alg;
-	int err;
 
-	err = crypto_check_attr_type(tb, CRYPTO_ALG_TYPE_BLKCIPHER);
-	if (err)
-		return ERR_PTR(err);
-
-	alg = crypto_get_attr_alg(tb, CRYPTO_ALG_TYPE_CIPHER,
-				  CRYPTO_ALG_TYPE_MASK);
+	alg = crypto_get_attr_alg(param, len, CRYPTO_ALG_TYPE_CIPHER,
+				  CRYPTO_ALG_TYPE_MASK | CRYPTO_ALG_ASYNC);
 	if (IS_ERR(alg))
-		return ERR_CAST(alg);
+		return ERR_PTR(PTR_ERR(alg));
 
 	inst = crypto_alloc_instance("lrw", alg);
 	if (IS_ERR(inst))

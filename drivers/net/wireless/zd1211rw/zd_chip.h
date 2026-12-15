@@ -1,7 +1,4 @@
-/* ZD1211 USB-WLAN driver for Linux
- *
- * Copyright (C) 2005-2007 Ulrich Kunitz <kune@deine-taler.de>
- * Copyright (C) 2006-2007 Daniel Drake <dsd@gentoo.org>
+/* zd_chip.h
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,6 +18,7 @@
 #ifndef _ZD_CHIP_H
 #define _ZD_CHIP_H
 
+#include "zd_types.h"
 #include "zd_rf.h"
 #include "zd_usb.h"
 
@@ -28,37 +26,6 @@
  * (BBP). It appears that the ZD1211 wraps the old ZD1205 with USB glue and
  * adds a processor for handling the USB protocol.
  */
-
-/* Address space */
-enum {
-	/* CONTROL REGISTERS */
-	CR_START			= 0x9000,
-
-
-	/* FIRMWARE */
-	FW_START			= 0xee00,
-
-
-	/* EEPROM */
-	E2P_START			= 0xf800,
-	E2P_LEN				= 0x800,
-
-	/* EEPROM layout */
-	E2P_LOAD_CODE_LEN		= 0xe,		/* base 0xf800 */
-	E2P_LOAD_VECT_LEN		= 0x9,		/* base 0xf80e */
-	/* E2P_DATA indexes into this */
-	E2P_DATA_LEN			= 0x7e,		/* base 0xf817 */
-	E2P_BOOT_CODE_LEN		= 0x760,	/* base 0xf895 */
-	E2P_INTR_VECT_LEN		= 0xb,		/* base 0xfff5 */
-
-	/* Some precomputed offsets into the EEPROM */
-	E2P_DATA_OFFSET			= E2P_LOAD_CODE_LEN + E2P_LOAD_VECT_LEN,
-	E2P_BOOT_CODE_OFFSET		= E2P_DATA_OFFSET + E2P_DATA_LEN,
-};
-
-#define CTL_REG(offset) ((zd_addr_t)(CR_START + (offset)))
-#define E2P_DATA(offset) ((zd_addr_t)(E2P_START + E2P_DATA_OFFSET + (offset)))
-#define FWRAW_DATA(offset) ((zd_addr_t)(FW_START + (offset)))
 
 /* 8-bit hardware registers */
 #define CR0   CTL_REG(0x0000)
@@ -335,7 +302,7 @@ enum {
 
 #define CR_MAX_PHY_REG 255
 
-/* Taken from the ZYDAS driver, not all of them are relevant for the ZD1211
+/* Taken from the ZYDAS driver, not all of them are relevant for the ZSD1211
  * driver.
  */
 
@@ -436,10 +403,9 @@ enum {
 #define CR_GROUP_HASH_P2		CTL_REG(0x0628)
 
 #define CR_RX_TIMEOUT			CTL_REG(0x062C)
-
 /* Basic rates supported by the BSS. When producing ACK or CTS messages, the
  * device will use a rate in this table that is less than or equal to the rate
- * of the incoming frame which prompted the response. */
+ * of the incoming frame which prompted the response */
 #define CR_BASIC_RATE_TBL		CTL_REG(0x0630)
 #define CR_RATE_1M	(1 <<  0)	/* 802.11b */
 #define CR_RATE_2M	(1 <<  1)	/* 802.11b */
@@ -489,7 +455,6 @@ enum {
 
 #define CR_RX_OFFSET			CTL_REG(0x065c)
 
-#define CR_BCN_LENGTH			CTL_REG(0x0664)
 #define CR_PHY_DELAY			CTL_REG(0x066C)
 #define CR_BCN_FIFO			CTL_REG(0x0670)
 #define CR_SNIFFER_ON			CTL_REG(0x0674)
@@ -514,39 +479,14 @@ enum {
 #define CR_UNDERRUN_CNT			CTL_REG(0x0688)
 
 #define CR_RX_FILTER			CTL_REG(0x068c)
-#define RX_FILTER_ASSOC_REQUEST		(1 <<  0)
 #define RX_FILTER_ASSOC_RESPONSE	(1 <<  1)
-#define RX_FILTER_REASSOC_REQUEST	(1 <<  2)
 #define RX_FILTER_REASSOC_RESPONSE	(1 <<  3)
-#define RX_FILTER_PROBE_REQUEST		(1 <<  4)
 #define RX_FILTER_PROBE_RESPONSE	(1 <<  5)
-/* bits 6 and 7 reserved */
 #define RX_FILTER_BEACON		(1 <<  8)
-#define RX_FILTER_ATIM			(1 <<  9)
 #define RX_FILTER_DISASSOC		(1 << 10)
 #define RX_FILTER_AUTH			(1 << 11)
-#define RX_FILTER_DEAUTH		(1 << 12)
-#define RX_FILTER_PSPOLL		(1 << 26)
-#define RX_FILTER_RTS			(1 << 27)
-#define RX_FILTER_CTS			(1 << 28)
-#define RX_FILTER_ACK			(1 << 29)
-#define RX_FILTER_CFEND			(1 << 30)
-#define RX_FILTER_CFACK			(1 << 31)
-
-/* Enable bits for all frames you are interested in. */
-#define STA_RX_FILTER	(RX_FILTER_ASSOC_REQUEST | RX_FILTER_ASSOC_RESPONSE | \
-	RX_FILTER_REASSOC_REQUEST | RX_FILTER_REASSOC_RESPONSE | \
-	RX_FILTER_PROBE_REQUEST | RX_FILTER_PROBE_RESPONSE | \
-	(0x3 << 6) /* vendor driver sets these reserved bits */ | \
-	RX_FILTER_BEACON | RX_FILTER_ATIM | RX_FILTER_DISASSOC | \
-	RX_FILTER_AUTH | RX_FILTER_DEAUTH | \
-	(0x7 << 13) /* vendor driver sets these reserved bits */ | \
-	RX_FILTER_PSPOLL | RX_FILTER_ACK) /* 0x2400ffff */
-
-#define RX_FILTER_CTRL (RX_FILTER_RTS | RX_FILTER_CTS | \
-	RX_FILTER_CFEND | RX_FILTER_CFACK)
-
-#define BCN_MODE_IBSS			0x2000000
+#define AP_RX_FILTER			0x0400feff
+#define STA_RX_FILTER			0x0000ffff
 
 /* Monitor mode sets filter to 0xfffff */
 
@@ -581,11 +521,6 @@ enum {
 
 /* CAM: Continuous Access Mode (power management) */
 #define CR_CAM_MODE			CTL_REG(0x0700)
-#define MODE_IBSS			0x0
-#define MODE_AP				0x1
-#define MODE_STA			0x2
-#define MODE_AP_WDS			0x3
-
 #define CR_CAM_ROLL_TB_LOW		CTL_REG(0x0704)
 #define CR_CAM_ROLL_TB_HIGH		CTL_REG(0x0708)
 #define CR_CAM_ADDRESS			CTL_REG(0x070C)
@@ -633,17 +568,15 @@ enum {
 #define CR_S_MD				CTL_REG(0x0830)
 
 #define CR_USB_DEBUG_PORT		CTL_REG(0x0888)
-#define CR_ZD1211B_CWIN_MAX_MIN_AC0	CTL_REG(0x0b00)
-#define CR_ZD1211B_CWIN_MAX_MIN_AC1	CTL_REG(0x0b04)
-#define CR_ZD1211B_CWIN_MAX_MIN_AC2	CTL_REG(0x0b08)
-#define CR_ZD1211B_CWIN_MAX_MIN_AC3	CTL_REG(0x0b0c)
+
+#define CR_ZD1211B_TX_PWR_CTL1		CTL_REG(0x0b00)
+#define CR_ZD1211B_TX_PWR_CTL2		CTL_REG(0x0b04)
+#define CR_ZD1211B_TX_PWR_CTL3		CTL_REG(0x0b08)
+#define CR_ZD1211B_TX_PWR_CTL4		CTL_REG(0x0b0c)
 #define CR_ZD1211B_AIFS_CTL1		CTL_REG(0x0b10)
 #define CR_ZD1211B_AIFS_CTL2		CTL_REG(0x0b14)
 #define CR_ZD1211B_TXOP			CTL_REG(0x0b20)
 #define CR_ZD1211B_RETRY_MAX		CTL_REG(0x0b28)
-
-/* Used to detect PLL lock */
-#define UW2453_INTR_REG			((zd_addr_t)0x85c1)
 
 #define CWIN_SIZE			0x007f043f
 
@@ -661,69 +594,79 @@ enum {
 /*
  * Upper 16 bit contains the regulatory domain.
  */
-#define E2P_SUBID		E2P_DATA(0x00)
-#define E2P_POD			E2P_DATA(0x02)
-#define E2P_MAC_ADDR_P1		E2P_DATA(0x04)
-#define E2P_MAC_ADDR_P2		E2P_DATA(0x06)
-#define E2P_PWR_CAL_VALUE1	E2P_DATA(0x08)
-#define E2P_PWR_CAL_VALUE2	E2P_DATA(0x0a)
-#define E2P_PWR_CAL_VALUE3	E2P_DATA(0x0c)
-#define E2P_PWR_CAL_VALUE4      E2P_DATA(0x0e)
-#define E2P_PWR_INT_VALUE1	E2P_DATA(0x10)
-#define E2P_PWR_INT_VALUE2	E2P_DATA(0x12)
-#define E2P_PWR_INT_VALUE3	E2P_DATA(0x14)
-#define E2P_PWR_INT_VALUE4	E2P_DATA(0x16)
+#define E2P_SUBID		E2P_REG(0x00)
+#define E2P_POD			E2P_REG(0x02)
+#define E2P_MAC_ADDR_P1		E2P_REG(0x04)
+#define E2P_MAC_ADDR_P2		E2P_REG(0x06)
+#define E2P_PWR_CAL_VALUE1	E2P_REG(0x08)
+#define E2P_PWR_CAL_VALUE2	E2P_REG(0x0a)
+#define E2P_PWR_CAL_VALUE3	E2P_REG(0x0c)
+#define E2P_PWR_CAL_VALUE4      E2P_REG(0x0e)
+#define E2P_PWR_INT_VALUE1	E2P_REG(0x10)
+#define E2P_PWR_INT_VALUE2	E2P_REG(0x12)
+#define E2P_PWR_INT_VALUE3	E2P_REG(0x14)
+#define E2P_PWR_INT_VALUE4	E2P_REG(0x16)
 
 /* Contains a bit for each allowed channel. It gives for Europe (ETSI 0x30)
  * also only 11 channels. */
-#define E2P_ALLOWED_CHANNEL	E2P_DATA(0x18)
+#define E2P_ALLOWED_CHANNEL	E2P_REG(0x18)
 
-#define E2P_DEVICE_VER		E2P_DATA(0x20)
-#define E2P_PHY_REG		E2P_DATA(0x25)
-#define E2P_36M_CAL_VALUE1	E2P_DATA(0x28)
-#define E2P_36M_CAL_VALUE2      E2P_DATA(0x2a)
-#define E2P_36M_CAL_VALUE3      E2P_DATA(0x2c)
-#define E2P_36M_CAL_VALUE4	E2P_DATA(0x2e)
-#define E2P_11A_INT_VALUE1	E2P_DATA(0x30)
-#define E2P_11A_INT_VALUE2	E2P_DATA(0x32)
-#define E2P_11A_INT_VALUE3	E2P_DATA(0x34)
-#define E2P_11A_INT_VALUE4	E2P_DATA(0x36)
-#define E2P_48M_CAL_VALUE1	E2P_DATA(0x38)
-#define E2P_48M_CAL_VALUE2	E2P_DATA(0x3a)
-#define E2P_48M_CAL_VALUE3	E2P_DATA(0x3c)
-#define E2P_48M_CAL_VALUE4	E2P_DATA(0x3e)
-#define E2P_48M_INT_VALUE1	E2P_DATA(0x40)
-#define E2P_48M_INT_VALUE2	E2P_DATA(0x42)
-#define E2P_48M_INT_VALUE3	E2P_DATA(0x44)
-#define E2P_48M_INT_VALUE4	E2P_DATA(0x46)
-#define E2P_54M_CAL_VALUE1	E2P_DATA(0x48)	/* ??? */
-#define E2P_54M_CAL_VALUE2	E2P_DATA(0x4a)
-#define E2P_54M_CAL_VALUE3	E2P_DATA(0x4c)
-#define E2P_54M_CAL_VALUE4	E2P_DATA(0x4e)
-#define E2P_54M_INT_VALUE1	E2P_DATA(0x50)
-#define E2P_54M_INT_VALUE2	E2P_DATA(0x52)
-#define E2P_54M_INT_VALUE3	E2P_DATA(0x54)
-#define E2P_54M_INT_VALUE4	E2P_DATA(0x56)
+#define E2P_PHY_REG		E2P_REG(0x1a)
+#define E2P_DEVICE_VER		E2P_REG(0x20)
+#define E2P_36M_CAL_VALUE1	E2P_REG(0x28)
+#define E2P_36M_CAL_VALUE2      E2P_REG(0x2a)
+#define E2P_36M_CAL_VALUE3      E2P_REG(0x2c)
+#define E2P_36M_CAL_VALUE4	E2P_REG(0x2e)
+#define E2P_11A_INT_VALUE1	E2P_REG(0x30)
+#define E2P_11A_INT_VALUE2	E2P_REG(0x32)
+#define E2P_11A_INT_VALUE3	E2P_REG(0x34)
+#define E2P_11A_INT_VALUE4	E2P_REG(0x36)
+#define E2P_48M_CAL_VALUE1	E2P_REG(0x38)
+#define E2P_48M_CAL_VALUE2	E2P_REG(0x3a)
+#define E2P_48M_CAL_VALUE3	E2P_REG(0x3c)
+#define E2P_48M_CAL_VALUE4	E2P_REG(0x3e)
+#define E2P_48M_INT_VALUE1	E2P_REG(0x40)
+#define E2P_48M_INT_VALUE2	E2P_REG(0x42)
+#define E2P_48M_INT_VALUE3	E2P_REG(0x44)
+#define E2P_48M_INT_VALUE4	E2P_REG(0x46)
+#define E2P_54M_CAL_VALUE1	E2P_REG(0x48)	/* ??? */
+#define E2P_54M_CAL_VALUE2	E2P_REG(0x4a)
+#define E2P_54M_CAL_VALUE3	E2P_REG(0x4c)
+#define E2P_54M_CAL_VALUE4	E2P_REG(0x4e)
+#define E2P_54M_INT_VALUE1	E2P_REG(0x50)
+#define E2P_54M_INT_VALUE2	E2P_REG(0x52)
+#define E2P_54M_INT_VALUE3	E2P_REG(0x54)
+#define E2P_54M_INT_VALUE4	E2P_REG(0x56)
 
-/* This word contains the base address of the FW_REG_ registers below */
-#define FWRAW_REGS_ADDR		FWRAW_DATA(0x1d)
+/* All 16 bit values */
+#define FW_FIRMWARE_VER         FW_REG(0)
+/* non-zero if USB high speed connection */
+#define FW_USB_SPEED            FW_REG(1)
+#define FW_FIX_TX_RATE          FW_REG(2)
+/* Seems to be able to control LEDs over the firmware */
+#define FW_LINK_STATUS          FW_REG(3)
+#define FW_SOFT_RESET           FW_REG(4)
+#define FW_FLASH_CHK            FW_REG(5)
 
-/* All 16 bit values, offset from the address in FWRAW_REGS_ADDR */
-enum {
-	FW_REG_FIRMWARE_VER	= 0,
-	/* non-zero if USB high speed connection */
-	FW_REG_USB_SPEED	= 1,
-	FW_REG_FIX_TX_RATE	= 2,
-	/* Seems to be able to control LEDs over the firmware */
-	FW_REG_LED_LINK_STATUS	= 3,
-	FW_REG_SOFT_RESET	= 4,
-	FW_REG_FLASH_CHK	= 5,
-};
-
-/* Values for FW_LINK_STATUS */
 #define FW_LINK_OFF		0x0
 #define FW_LINK_TX		0x1
 /* 0x2 - link led on? */
+
+enum {
+	CR_BASE_OFFSET			= 0x9000,
+	FW_START_OFFSET			= 0xee00,
+	FW_BASE_ADDR_OFFSET		= FW_START_OFFSET + 0x1d,
+	EEPROM_START_OFFSET		= 0xf800,
+	EEPROM_SIZE			= 0x800, /* words */
+	LOAD_CODE_SIZE			= 0xe, /* words */
+	LOAD_VECT_SIZE			= 0x10000 - 0xfff7, /* words */
+	EEPROM_REGS_OFFSET		= LOAD_CODE_SIZE + LOAD_VECT_SIZE,
+	EEPROM_REGS_SIZE		= 0x7e, /* words */
+	E2P_BASE_OFFSET			= EEPROM_START_OFFSET +
+		                          EEPROM_REGS_OFFSET,
+};
+
+#define FW_REG_TABLE_ADDR	USB_ADDR(FW_START_OFFSET + 0x1d)
 
 enum {
 	/* indices for ofdm_cal_values */
@@ -736,8 +679,7 @@ struct zd_chip {
 	struct zd_usb usb;
 	struct zd_rf rf;
 	struct mutex mutex;
-	/* Base address of FW_REG_ registers */
-	zd_addr_t fw_regs_base;
+	u8 e2p_mac[ETH_ALEN];
 	/* EepSetPoint in the vendor driver */
 	u8 pwr_cal_values[E2P_CHANNEL_COUNT];
 	/* integration values in the vendor driver */
@@ -747,8 +689,8 @@ struct zd_chip {
 	u16 link_led;
 	unsigned int pa_type:4,
 		patch_cck_gain:1, patch_cr157:1, patch_6m_band_edge:1,
-		new_phy_layout:1, al2230s_bit:1,
-		supports_tx_led:1;
+		new_phy_layout:1,
+		is_zd1211b:1, supports_tx_led:1;
 };
 
 static inline struct zd_chip *zd_usb_to_chip(struct zd_usb *usb)
@@ -764,17 +706,11 @@ static inline struct zd_chip *zd_rf_to_chip(struct zd_rf *rf)
 #define zd_chip_dev(chip) (&(chip)->usb.intf->dev)
 
 void zd_chip_init(struct zd_chip *chip,
-	         struct ieee80211_hw *hw,
+	         struct net_device *netdev,
 	         struct usb_interface *intf);
 void zd_chip_clear(struct zd_chip *chip);
-int zd_chip_read_mac_addr_fw(struct zd_chip *chip, u8 *addr);
-int zd_chip_init_hw(struct zd_chip *chip);
+int zd_chip_init_hw(struct zd_chip *chip, u8 device_type);
 int zd_chip_reset(struct zd_chip *chip);
-
-static inline int zd_chip_is_zd1211b(struct zd_chip *chip)
-{
-	return chip->usb.is_zd1211b;
-}
 
 static inline int zd_ioread16v_locked(struct zd_chip *chip, u16 *values,
 	                              const zd_addr_t *addresses,
@@ -864,17 +800,20 @@ static inline u8 _zd_chip_get_channel(struct zd_chip *chip)
 }
 u8  zd_chip_get_channel(struct zd_chip *chip);
 int zd_read_regdomain(struct zd_chip *chip, u8 *regdomain);
+void zd_get_e2p_mac_addr(struct zd_chip *chip, u8 *mac_addr);
+int zd_read_mac_addr(struct zd_chip *chip, u8 *mac_addr);
 int zd_write_mac_addr(struct zd_chip *chip, const u8 *mac_addr);
 int zd_chip_switch_radio_on(struct zd_chip *chip);
 int zd_chip_switch_radio_off(struct zd_chip *chip);
 int zd_chip_enable_int(struct zd_chip *chip);
 void zd_chip_disable_int(struct zd_chip *chip);
-int zd_chip_enable_rxtx(struct zd_chip *chip);
-void zd_chip_disable_rxtx(struct zd_chip *chip);
+int zd_chip_enable_rx(struct zd_chip *chip);
+void zd_chip_disable_rx(struct zd_chip *chip);
 int zd_chip_enable_hwint(struct zd_chip *chip);
 int zd_chip_disable_hwint(struct zd_chip *chip);
-int zd_chip_generic_patch_6m_band(struct zd_chip *chip, int channel);
-int zd_chip_set_rts_cts_rate_locked(struct zd_chip *chip, int preamble);
+
+int zd_chip_set_rts_cts_rate_locked(struct zd_chip *chip,
+	u8 rts_rate, int preamble);
 
 static inline int zd_get_encryption_type(struct zd_chip *chip, u32 *type)
 {
@@ -891,7 +830,22 @@ static inline int zd_chip_get_basic_rates(struct zd_chip *chip, u16 *cr_rates)
 	return zd_ioread16(chip, CR_BASIC_RATE_TBL, cr_rates);
 }
 
-int zd_chip_set_basic_rates(struct zd_chip *chip, u16 cr_rates);
+int zd_chip_set_basic_rates_locked(struct zd_chip *chip, u16 cr_rates);
+
+static inline int zd_chip_set_basic_rates(struct zd_chip *chip, u16 cr_rates)
+{
+	int r;
+
+	mutex_lock(&chip->mutex);
+	r = zd_chip_set_basic_rates_locked(chip, cr_rates);
+	mutex_unlock(&chip->mutex);
+	return r;
+}
+
+static inline int zd_chip_set_rx_filter(struct zd_chip *chip, u32 filter)
+{
+	return zd_iowrite32(chip, CR_RX_FILTER, filter);
+}
 
 int zd_chip_lock_phy_regs(struct zd_chip *chip);
 int zd_chip_unlock_phy_regs(struct zd_chip *chip);
@@ -915,8 +869,9 @@ struct rx_status;
 
 u8 zd_rx_qual_percent(const void *rx_frame, unsigned int size,
 	               const struct rx_status *status);
+u8 zd_rx_strength_percent(u8 rssi);
 
-u8 zd_rx_rate(const void *rx_frame, const struct rx_status *status);
+u16 zd_rx_rate(const void *rx_frame, const struct rx_status *status);
 
 struct zd_mc_hash {
 	u32 low;
@@ -949,7 +904,5 @@ static inline void zd_mc_add_addr(struct zd_mc_hash *hash, u8 *addr)
 
 int zd_chip_set_multicast_hash(struct zd_chip *chip,
 	                       struct zd_mc_hash *hash);
-
-u64 zd_chip_get_tsf(struct zd_chip *chip);
 
 #endif /* _ZD_CHIP_H */

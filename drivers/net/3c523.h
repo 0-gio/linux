@@ -15,7 +15,7 @@
  *
  * See 3c523.c for details.
  *
- * $Header: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/net/3c523.h#1 $
+ * $Header: /home/chrisb/linux-1.2.13-3c523/drivers/net/RCS/3c523.h,v 1.6 1996/01/20 05:09:00 chrisb Exp chrisb $
  */
 
 /*

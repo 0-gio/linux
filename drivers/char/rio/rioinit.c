@@ -29,6 +29,9 @@
 **
 ** -----------------------------------------------------------------------------
 */
+#ifdef SCCS_LABELS
+static char *_rioinit_c_sccs_ = "@(#)rioinit.c	1.3";
+#endif
 
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -37,6 +40,7 @@
 #include <asm/io.h>
 #include <asm/system.h>
 #include <asm/string.h>
+#include <asm/semaphore.h>
 #include <asm/uaccess.h>
 
 #include <linux/termios.h>

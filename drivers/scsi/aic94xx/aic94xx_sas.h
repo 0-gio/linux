@@ -34,7 +34,6 @@
  * domain that this sequencer can maintain low-level connections for
  * us.  They are be 64 bytes.
  */
-#define ASD_MAX_DDBS	128
 
 struct asd_ddb_ssp_smp_target_port {
 	u8     conn_type;	  /* byte 0 */
@@ -292,7 +291,7 @@ struct scb_header {
 #define INITIATE_SSP_TASK       0x00
 #define INITIATE_LONG_SSP_TASK  0x01
 #define INITIATE_BIDIR_SSP_TASK 0x02
-#define SCB_ABORT_TASK          0x03
+#define ABORT_TASK              0x03
 #define INITIATE_SSP_TMF        0x04
 #define SSP_TARG_GET_DATA       0x05
 #define SSP_TARG_GET_DATA_GOOD  0x06

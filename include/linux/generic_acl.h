@@ -1,5 +1,5 @@
 /*
- * include/linux/generic_acl.h
+ * fs/generic_acl.c
  *
  * (C) 2005 Andreas Gruenbacher <agruen@suse.de>
  *

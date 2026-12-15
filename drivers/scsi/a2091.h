@@ -1,7 +1,7 @@
 #ifndef A2091_H
 #define A2091_H
 
-/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/scsi/a2091.h#1 $
+/* $Id: a2091.h,v 1.4 1997/01/19 23:07:09 davem Exp $
  *
  * Header file for the Commodore A2091 Zorro II SCSI controller for Linux
  *
@@ -10,6 +10,9 @@
  */
 
 #include <linux/types.h>
+
+int a2091_detect(struct scsi_host_template *);
+int a2091_release(struct Scsi_Host *);
 
 #ifndef CMD_PER_LUN
 #define CMD_PER_LUN 2

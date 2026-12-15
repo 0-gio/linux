@@ -22,6 +22,7 @@
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/module.h>
+#include <linux/smp_lock.h>
 #include <linux/completion.h>
 #include <linux/mutex.h>
 #include <asm/uaccess.h>
@@ -66,7 +67,6 @@ static struct usb_device_id idmouse_table[] = {
 	USB_TYPE_VENDOR | USB_RECIP_ENDPOINT | USB_DIR_OUT, value, index, NULL, 0, 1000)
 
 MODULE_DEVICE_TABLE(usb, idmouse_table);
-static DEFINE_MUTEX(open_disc_mutex);
 
 /* structure to hold all of our device specific stuff */
 struct usb_idmouse {
@@ -81,7 +81,7 @@ struct usb_idmouse {
 
 	int open; /* if the port is open or not */
 	int present; /* if the device is not disconnected */
-	struct mutex lock; /* locks this structure */
+	struct semaphore sem; /* locks this structure */
 
 };
 
@@ -119,6 +119,9 @@ static struct usb_driver idmouse_driver = {
 	.disconnect = idmouse_disconnect,
 	.id_table = idmouse_table,
 };
+
+/* prevent races between open() and disconnect() */
+static DEFINE_MUTEX(disconnect_mutex);
 
 static int idmouse_create_image(struct usb_idmouse *dev)
 {
@@ -209,22 +212,24 @@ static int idmouse_open(struct inode *inode, struct file *file)
 	struct usb_interface *interface;
 	int result;
 
+	/* prevent disconnects */
+	mutex_lock(&disconnect_mutex);
+
 	/* get the interface from minor number and driver information */
 	interface = usb_find_interface (&idmouse_driver, iminor (inode));
-	if (!interface)
+	if (!interface) {
+		mutex_unlock(&disconnect_mutex);
 		return -ENODEV;
-
-	mutex_lock(&open_disc_mutex);
+	}
 	/* get the device information block from the interface */
 	dev = usb_get_intfdata(interface);
 	if (!dev) {
-		mutex_unlock(&open_disc_mutex);
+		mutex_unlock(&disconnect_mutex);
 		return -ENODEV;
 	}
 
 	/* lock this device */
-	mutex_lock(&dev->lock);
-	mutex_unlock(&open_disc_mutex);
+	down(&dev->sem);
 
 	/* check if already open */
 	if (dev->open) {
@@ -250,7 +255,10 @@ static int idmouse_open(struct inode *inode, struct file *file)
 error:
 
 	/* unlock this device */
-	mutex_unlock(&dev->lock);
+	up(&dev->sem);
+
+	/* unlock the disconnect semaphore */
+	mutex_unlock(&disconnect_mutex);
 	return result;
 }
 
@@ -258,19 +266,23 @@ static int idmouse_release(struct inode *inode, struct file *file)
 {
 	struct usb_idmouse *dev;
 
-	dev = file->private_data;
+	/* prevent a race condition with open() */
+	mutex_lock(&disconnect_mutex);
 
-	if (dev == NULL)
+	dev = (struct usb_idmouse *) file->private_data;
+
+	if (dev == NULL) {
+		mutex_unlock(&disconnect_mutex);
 		return -ENODEV;
+	}
 
-	mutex_lock(&open_disc_mutex);
 	/* lock our device */
-	mutex_lock(&dev->lock);
+	down(&dev->sem);
 
 	/* are we really open? */
 	if (dev->open <= 0) {
-		mutex_unlock(&dev->lock);
-		mutex_unlock(&open_disc_mutex);
+		up(&dev->sem);
+		mutex_unlock(&disconnect_mutex);
 		return -ENODEV;
 	}
 
@@ -278,35 +290,38 @@ static int idmouse_release(struct inode *inode, struct file *file)
 
 	if (!dev->present) {
 		/* the device was unplugged before the file was released */
-		mutex_unlock(&dev->lock);
-		mutex_unlock(&open_disc_mutex);
+		up(&dev->sem);
 		idmouse_delete(dev);
-	} else {
-		mutex_unlock(&dev->lock);
-		mutex_unlock(&open_disc_mutex);
+		mutex_unlock(&disconnect_mutex);
+		return 0;
 	}
+
+	up(&dev->sem);
+	mutex_unlock(&disconnect_mutex);
 	return 0;
 }
 
 static ssize_t idmouse_read(struct file *file, char __user *buffer, size_t count,
 				loff_t * ppos)
 {
-	struct usb_idmouse *dev = file->private_data;
+	struct usb_idmouse *dev;
 	int result;
 
+	dev = (struct usb_idmouse *) file->private_data;
+
 	/* lock this object */
-	mutex_lock(&dev->lock);
+	down (&dev->sem);
 
 	/* verify that the device wasn't unplugged */
 	if (!dev->present) {
-		mutex_unlock(&dev->lock);
+		up (&dev->sem);
 		return -ENODEV;
 	}
 
 	result = simple_read_from_buffer(buffer, count, ppos,
 					dev->bulk_in_buffer, IMGSIZE);
 	/* unlock the device */
-	mutex_unlock(&dev->lock);
+	up(&dev->sem);
 	return result;
 }
 
@@ -329,7 +344,7 @@ static int idmouse_probe(struct usb_interface *interface,
 	if (dev == NULL)
 		return -ENOMEM;
 
-	mutex_init(&dev->lock);
+	init_MUTEX(&dev->sem);
 	dev->udev = udev;
 	dev->interface = interface;
 
@@ -379,39 +394,39 @@ static void idmouse_disconnect(struct usb_interface *interface)
 {
 	struct usb_idmouse *dev;
 
+	/* prevent races with open() */
+	mutex_lock(&disconnect_mutex);
+
 	/* get device structure */
 	dev = usb_get_intfdata(interface);
+	usb_set_intfdata(interface, NULL);
+
+	/* lock it */
+	down(&dev->sem);
 
 	/* give back our minor */
 	usb_deregister_dev(interface, &idmouse_class);
 
-	mutex_lock(&open_disc_mutex);
-	usb_set_intfdata(interface, NULL);
-	/* lock the device */
-	mutex_lock(&dev->lock);
-	mutex_unlock(&open_disc_mutex);
-
 	/* prevent device read, write and ioctl */
 	dev->present = 0;
 
-	/* if the device is opened, idmouse_release will clean this up */
-	if (!dev->open) {
-		mutex_unlock(&dev->lock);
-		idmouse_delete(dev);
-	} else {
-		/* unlock */
-		mutex_unlock(&dev->lock);
-	}
+	/* unlock */
+	up(&dev->sem);
 
-	dev_info(&interface->dev, "disconnected\n");
+	/* if the device is opened, idmouse_release will clean this up */
+	if (!dev->open)
+		idmouse_delete(dev);
+
+	mutex_unlock(&disconnect_mutex);
+
+	info("%s disconnected", DRIVER_DESC);
 }
 
 static int __init usb_idmouse_init(void)
 {
 	int result;
 
-	printk(KERN_INFO KBUILD_MODNAME ": " DRIVER_VERSION ":"
-	       DRIVER_DESC "\n");
+	info(DRIVER_DESC " " DRIVER_VERSION);
 
 	/* register this driver with the USB subsystem */
 	result = usb_register(&idmouse_driver);

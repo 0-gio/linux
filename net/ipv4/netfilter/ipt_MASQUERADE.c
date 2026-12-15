@@ -19,101 +19,146 @@
 #include <net/ip.h>
 #include <net/checksum.h>
 #include <net/route.h>
-#include <net/netfilter/nf_nat_rule.h>
 #include <linux/netfilter_ipv4.h>
-#include <linux/netfilter/x_tables.h>
+#ifdef CONFIG_NF_NAT_NEEDED
+#include <net/netfilter/nf_nat_rule.h>
+#else
+#include <linux/netfilter_ipv4/ip_nat_rule.h>
+#endif
+#include <linux/netfilter_ipv4/ip_tables.h>
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
-MODULE_DESCRIPTION("Xtables: automatic-address SNAT");
+MODULE_DESCRIPTION("iptables MASQUERADE target module");
+
+#if 0
+#define DEBUGP printk
+#else
+#define DEBUGP(format, args...)
+#endif
+
+/* Lock protects masq region inside conntrack */
+static DEFINE_RWLOCK(masq_lock);
 
 /* FIXME: Multiple targets. --RR */
-static bool masquerade_tg_check(const struct xt_tgchk_param *par)
+static int
+masquerade_check(const char *tablename,
+		 const void *e,
+		 const struct xt_target *target,
+		 void *targinfo,
+		 unsigned int hook_mask)
 {
-	const struct nf_nat_multi_range_compat *mr = par->targinfo;
+	const struct ip_nat_multi_range_compat *mr = targinfo;
 
 	if (mr->range[0].flags & IP_NAT_RANGE_MAP_IPS) {
-		pr_debug("masquerade_check: bad MAP_IPS.\n");
-		return false;
+		DEBUGP("masquerade_check: bad MAP_IPS.\n");
+		return 0;
 	}
 	if (mr->rangesize != 1) {
-		pr_debug("masquerade_check: bad rangesize %u\n", mr->rangesize);
-		return false;
+		DEBUGP("masquerade_check: bad rangesize %u.\n", mr->rangesize);
+		return 0;
 	}
-	return true;
+	return 1;
 }
 
 static unsigned int
-masquerade_tg(struct sk_buff *skb, const struct xt_target_param *par)
+masquerade_target(struct sk_buff **pskb,
+		  const struct net_device *in,
+		  const struct net_device *out,
+		  unsigned int hooknum,
+		  const struct xt_target *target,
+		  const void *targinfo)
 {
-	struct nf_conn *ct;
+#ifdef CONFIG_NF_NAT_NEEDED
 	struct nf_conn_nat *nat;
+#endif
+	struct ip_conntrack *ct;
 	enum ip_conntrack_info ctinfo;
-	struct nf_nat_range newrange;
-	const struct nf_nat_multi_range_compat *mr;
-	const struct rtable *rt;
+	struct ip_nat_range newrange;
+	const struct ip_nat_multi_range_compat *mr;
+	struct rtable *rt;
 	__be32 newsrc;
 
-	NF_CT_ASSERT(par->hooknum == NF_INET_POST_ROUTING);
+	IP_NF_ASSERT(hooknum == NF_IP_POST_ROUTING);
 
-	ct = nf_ct_get(skb, &ctinfo);
+	ct = ip_conntrack_get(*pskb, &ctinfo);
+#ifdef CONFIG_NF_NAT_NEEDED
 	nat = nfct_nat(ct);
-
-	NF_CT_ASSERT(ct && (ctinfo == IP_CT_NEW || ctinfo == IP_CT_RELATED
-			    || ctinfo == IP_CT_RELATED + IP_CT_IS_REPLY));
+#endif
+	IP_NF_ASSERT(ct && (ctinfo == IP_CT_NEW || ctinfo == IP_CT_RELATED
+	                    || ctinfo == IP_CT_RELATED + IP_CT_IS_REPLY));
 
 	/* Source address is 0.0.0.0 - locally generated packet that is
 	 * probably not supposed to be masqueraded.
 	 */
+#ifdef CONFIG_NF_NAT_NEEDED
 	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip == 0)
+#else
+	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.ip == 0)
+#endif
 		return NF_ACCEPT;
 
-	mr = par->targinfo;
-	rt = skb_rtable(skb);
-	newsrc = inet_select_addr(par->out, rt->rt_gateway, RT_SCOPE_UNIVERSE);
+	mr = targinfo;
+	rt = (struct rtable *)(*pskb)->dst;
+	newsrc = inet_select_addr(out, rt->rt_gateway, RT_SCOPE_UNIVERSE);
 	if (!newsrc) {
-		printk("MASQUERADE: %s ate my IP address\n", par->out->name);
+		printk("MASQUERADE: %s ate my IP address\n", out->name);
 		return NF_DROP;
 	}
 
-	nat->masq_index = par->out->ifindex;
+	write_lock_bh(&masq_lock);
+#ifdef CONFIG_NF_NAT_NEEDED
+	nat->masq_index = out->ifindex;
+#else
+	ct->nat.masq_index = out->ifindex;
+#endif
+	write_unlock_bh(&masq_lock);
 
 	/* Transfer from original range. */
-	newrange = ((struct nf_nat_range)
+	newrange = ((struct ip_nat_range)
 		{ mr->range[0].flags | IP_NAT_RANGE_MAP_IPS,
 		  newsrc, newsrc,
 		  mr->range[0].min, mr->range[0].max });
 
 	/* Hand modified range to generic setup. */
-	return nf_nat_setup_info(ct, &newrange, IP_NAT_MANIP_SRC);
+	return ip_nat_setup_info(ct, &newrange, hooknum);
 }
 
-static int
-device_cmp(struct nf_conn *i, void *ifindex)
+static inline int
+device_cmp(struct ip_conntrack *i, void *ifindex)
 {
-	const struct nf_conn_nat *nat = nfct_nat(i);
+	int ret;
+#ifdef CONFIG_NF_NAT_NEEDED
+	struct nf_conn_nat *nat = nfct_nat(i);
 
 	if (!nat)
 		return 0;
+#endif
 
-	return nat->masq_index == (int)(long)ifindex;
+	read_lock_bh(&masq_lock);
+#ifdef CONFIG_NF_NAT_NEEDED
+	ret = (nat->masq_index == (int)(long)ifindex);
+#else
+	ret = (i->nat.masq_index == (int)(long)ifindex);
+#endif
+	read_unlock_bh(&masq_lock);
+
+	return ret;
 }
 
 static int masq_device_event(struct notifier_block *this,
 			     unsigned long event,
 			     void *ptr)
 {
-	const struct net_device *dev = ptr;
-	struct net *net = dev_net(dev);
+	struct net_device *dev = ptr;
 
 	if (event == NETDEV_DOWN) {
 		/* Device was downed.  Search entire table for
 		   conntracks which were associated with that device,
 		   and forget them. */
-		NF_CT_ASSERT(dev->ifindex != 0);
+		IP_NF_ASSERT(dev->ifindex != 0);
 
-		nf_ct_iterate_cleanup(net, device_cmp,
-				      (void *)(long)dev->ifindex);
+		ip_ct_iterate_cleanup(device_cmp, (void *)(long)dev->ifindex);
 	}
 
 	return NOTIFY_DONE;
@@ -124,7 +169,17 @@ static int masq_inet_event(struct notifier_block *this,
 			   void *ptr)
 {
 	struct net_device *dev = ((struct in_ifaddr *)ptr)->ifa_dev->dev;
-	return masq_device_event(this, event, dev);
+
+	if (event == NETDEV_DOWN) {
+		/* IP address was deleted.  Search entire table for
+		   conntracks which were associated with that device,
+		   and forget them. */
+		IP_NF_ASSERT(dev->ifindex != 0);
+
+		ip_ct_iterate_cleanup(device_cmp, (void *)(long)dev->ifindex);
+	}
+
+	return NOTIFY_DONE;
 }
 
 static struct notifier_block masq_dev_notifier = {
@@ -135,22 +190,21 @@ static struct notifier_block masq_inet_notifier = {
 	.notifier_call	= masq_inet_event,
 };
 
-static struct xt_target masquerade_tg_reg __read_mostly = {
+static struct ipt_target masquerade = {
 	.name		= "MASQUERADE",
-	.family		= NFPROTO_IPV4,
-	.target		= masquerade_tg,
-	.targetsize	= sizeof(struct nf_nat_multi_range_compat),
+	.target		= masquerade_target,
+	.targetsize	= sizeof(struct ip_nat_multi_range_compat),
 	.table		= "nat",
-	.hooks		= 1 << NF_INET_POST_ROUTING,
-	.checkentry	= masquerade_tg_check,
+	.hooks		= 1 << NF_IP_POST_ROUTING,
+	.checkentry	= masquerade_check,
 	.me		= THIS_MODULE,
 };
 
-static int __init masquerade_tg_init(void)
+static int __init ipt_masquerade_init(void)
 {
 	int ret;
 
-	ret = xt_register_target(&masquerade_tg_reg);
+	ret = ipt_register_target(&masquerade);
 
 	if (ret == 0) {
 		/* Register for device down reports */
@@ -162,12 +216,12 @@ static int __init masquerade_tg_init(void)
 	return ret;
 }
 
-static void __exit masquerade_tg_exit(void)
+static void __exit ipt_masquerade_fini(void)
 {
-	xt_unregister_target(&masquerade_tg_reg);
+	ipt_unregister_target(&masquerade);
 	unregister_netdevice_notifier(&masq_dev_notifier);
-	unregister_inetaddr_notifier(&masq_inet_notifier);
+	unregister_inetaddr_notifier(&masq_inet_notifier);	
 }
 
-module_init(masquerade_tg_init);
-module_exit(masquerade_tg_exit);
+module_init(ipt_masquerade_init);
+module_exit(ipt_masquerade_fini);

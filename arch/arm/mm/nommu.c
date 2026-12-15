@@ -7,14 +7,15 @@
 #include <linux/mm.h>
 #include <linux/pagemap.h>
 #include <linux/bootmem.h>
-#include <linux/io.h>
 
 #include <asm/cacheflush.h>
-#include <asm/sections.h>
+#include <asm/io.h>
 #include <asm/page.h>
 #include <asm/mach/arch.h>
 
 #include "mm.h"
+
+extern void _stext, __data_start, _end;
 
 /*
  * Reserve the various regions of node 0
@@ -26,11 +27,9 @@ void __init reserve_node_zero(pg_data_t *pgdat)
 	 * Note that this can only be in node 0.
 	 */
 #ifdef CONFIG_XIP_KERNEL
-	reserve_bootmem_node(pgdat, __pa(_data), _end - _data,
-			BOOTMEM_DEFAULT);
+	reserve_bootmem_node(pgdat, __pa(&__data_start), &_end - &__data_start);
 #else
-	reserve_bootmem_node(pgdat, __pa(_stext), _end - _stext,
-			BOOTMEM_DEFAULT);
+	reserve_bootmem_node(pgdat, __pa(&_stext), &_end - &_stext);
 #endif
 
 	/*
@@ -38,17 +37,16 @@ void __init reserve_node_zero(pg_data_t *pgdat)
 	 * some architectures which the DRAM is the exception vector to trap,
 	 * alloc_page breaks with error, although it is not NULL, but "0."
 	 */
-	reserve_bootmem_node(pgdat, CONFIG_VECTORS_BASE, PAGE_SIZE,
-			BOOTMEM_DEFAULT);
+	reserve_bootmem_node(pgdat, CONFIG_VECTORS_BASE, PAGE_SIZE);
 }
 
 /*
  * paging_init() sets up the page tables, initialises the zone memory
  * maps, and sets up the zero page, bad page and bad page tables.
  */
-void __init paging_init(struct machine_desc *mdesc)
+void __init paging_init(struct meminfo *mi, struct machine_desc *mdesc)
 {
-	bootmem_init();
+	bootmem_init(mi);
 }
 
 /*
@@ -64,21 +62,21 @@ void flush_dcache_page(struct page *page)
 }
 EXPORT_SYMBOL(flush_dcache_page);
 
-void __iomem *__arm_ioremap_pfn(unsigned long pfn, unsigned long offset,
-				size_t size, unsigned int mtype)
+void __iomem *__ioremap_pfn(unsigned long pfn, unsigned long offset,
+			    size_t size, unsigned long flags)
 {
 	if (pfn >= (0x100000000ULL >> PAGE_SHIFT))
 		return NULL;
 	return (void __iomem *) (offset + (pfn << PAGE_SHIFT));
 }
-EXPORT_SYMBOL(__arm_ioremap_pfn);
+EXPORT_SYMBOL(__ioremap_pfn);
 
-void __iomem *__arm_ioremap(unsigned long phys_addr, size_t size,
-			    unsigned int mtype)
+void __iomem *__ioremap(unsigned long phys_addr, size_t size,
+			unsigned long flags)
 {
 	return (void __iomem *)phys_addr;
 }
-EXPORT_SYMBOL(__arm_ioremap);
+EXPORT_SYMBOL(__ioremap);
 
 void __iounmap(volatile void __iomem *addr)
 {

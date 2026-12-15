@@ -1,13 +1,15 @@
 /*
- * Copyright (C) 2006 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+ * Copyright (C) 2006 Jeff Dike (jdike@addtoit.com)
  * Licensed under the GPL
  */
 
 #include <signal.h>
 
-extern void handle_signal(int sig, struct sigcontext *sc);
+extern void (*handlers[])(int sig, struct sigcontext *sc);
 
 void hard_handler(int sig)
 {
-	handle_signal(sig, (struct sigcontext *) (&sig + 1));
+	struct sigcontext *sc = (struct sigcontext *) (&sig + 1);
+
+	(*handlers[sig])(sig, sc);
 }

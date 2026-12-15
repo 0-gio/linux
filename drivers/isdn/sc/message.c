@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/sc/message.c#1 $
+/* $Id: message.c,v 1.5.8.2 2001/09/23 22:24:59 kai Exp $
  *
  * functions for sending and receiving control messages
  *
@@ -16,11 +16,21 @@
  *     +1 (416) 297-8565
  *     +1 (416) 297-6433 Facsimile
  */
-#include <linux/sched.h>
+
 #include "includes.h"
 #include "hardware.h"
 #include "message.h"
 #include "card.h"
+
+extern board *sc_adapter[];
+extern unsigned int cinst;
+
+/*
+ * Obligatory function prototypes
+ */
+extern int indicate_status(int,ulong,char*);
+extern int scm_command(isdn_ctrl *);
+
 
 /*
  * receive a message from the board

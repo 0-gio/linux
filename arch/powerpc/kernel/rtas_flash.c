@@ -286,7 +286,7 @@ static ssize_t rtas_flash_read(struct file *file, char __user *buf,
 }
 
 /* constructor for flash_block_cache */
-void rtas_block_ctor(void *ptr)
+void rtas_block_ctor(void *ptr, struct kmem_cache *cache, unsigned long flags)
 {
 	memset(ptr, 0, RTAS_BLK_SIZE);
 }
@@ -356,7 +356,7 @@ static int rtas_excl_open(struct inode *inode, struct file *file)
 
 	/* Enforce exclusive open with use count of PDE */
 	spin_lock(&flash_file_open_lock);
-	if (atomic_read(&dp->count) > 2) {
+	if (atomic_read(&dp->count) > 1) {
 		spin_unlock(&flash_file_open_lock);
 		return -EBUSY;
 	}
@@ -669,6 +669,7 @@ static void remove_flash_pde(struct proc_dir_entry *dp)
 {
 	if (dp) {
 		kfree(dp->data);
+		dp->owner = NULL;
 		remove_proc_entry(dp->name, dp->parent);
 	}
 }
@@ -701,36 +702,42 @@ static int initialize_flash_pde_data(const char *rtas_call_name,
 }
 
 static struct proc_dir_entry *create_flash_pde(const char *filename,
-					       const struct file_operations *fops)
+					       struct file_operations *fops)
 {
-	return proc_create(filename, S_IRUSR | S_IWUSR, NULL, fops);
+	struct proc_dir_entry *ent = NULL;
+
+	ent = create_proc_entry(filename, S_IRUSR | S_IWUSR, NULL);
+	if (ent != NULL) {
+		ent->nlink = 1;
+		ent->proc_fops = fops;
+		ent->owner = THIS_MODULE;
+	}
+
+	return ent;
 }
 
-static const struct file_operations rtas_flash_operations = {
-	.owner		= THIS_MODULE,
+static struct file_operations rtas_flash_operations = {
 	.read		= rtas_flash_read,
 	.write		= rtas_flash_write,
 	.open		= rtas_excl_open,
 	.release	= rtas_flash_release,
 };
 
-static const struct file_operations manage_flash_operations = {
-	.owner		= THIS_MODULE,
+static struct file_operations manage_flash_operations = {
 	.read		= manage_flash_read,
 	.write		= manage_flash_write,
 	.open		= rtas_excl_open,
 	.release	= rtas_excl_release,
 };
 
-static const struct file_operations validate_flash_operations = {
-	.owner		= THIS_MODULE,
+static struct file_operations validate_flash_operations = {
 	.read		= validate_flash_read,
 	.write		= validate_flash_write,
 	.open		= rtas_excl_open,
 	.release	= validate_flash_release,
 };
 
-static int __init rtas_flash_init(void)
+int __init rtas_flash_init(void)
 {
 	int rc;
 
@@ -798,10 +805,10 @@ static int __init rtas_flash_init(void)
 
 	flash_block_cache = kmem_cache_create("rtas_flash_cache",
 				RTAS_BLK_SIZE, RTAS_BLK_SIZE, 0,
-				rtas_block_ctor);
+				rtas_block_ctor, NULL);
 	if (!flash_block_cache) {
 		printk(KERN_ERR "%s: failed to create block cache\n",
-				__func__);
+				__FUNCTION__);
 		rc = -ENOMEM;
 		goto cleanup;
 	}
@@ -816,7 +823,7 @@ cleanup:
 	return rc;
 }
 
-static void __exit rtas_flash_cleanup(void)
+void __exit rtas_flash_cleanup(void)
 {
 	rtas_flash_term_hook = NULL;
 
