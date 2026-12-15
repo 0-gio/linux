@@ -1,7 +1,7 @@
 /*
- * Line6 Linux USB driver - 0.9.1beta
+ * Line6 Linux USB driver - 0.8.0
  *
- * Copyright (C) 2004-2010 Markus Grabner (grabner@icg.tugraz.at)
+ * Copyright (C) 2004-2009 Markus Grabner (grabner@icg.tugraz.at)
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License as
@@ -9,9 +9,12 @@
  *
  */
 
+#include "config.h"
+
 #include <linux/slab.h>
 
 #include "midibuf.h"
+
 
 static int midibuf_message_length(unsigned char code)
 {
@@ -22,34 +25,23 @@ static int midibuf_message_length(unsigned char code)
 		return length[(code >> 4) - 8];
 	} else {
 		/*
-		   Note that according to the MIDI specification 0xf2 is
-		   the "Song Position Pointer", but this is used by Line6
-		   to send sysex messages to the host.
-		 */
+			Note that according to the MIDI specification 0xf2 is
+			the "Song Position Pointer", but this is used by Line6
+			to send sysex messages to the host.
+		*/
 		static const int length[] = { -1, 2, -1, 2, -1, -1, 1, 1, 1, 1,
-			1, 1, 1, -1, 1, 1
-		};
+					       1, 1, 1, -1, 1, 1 };
 		return length[code & 0x0f];
 	}
 }
 
-static int midibuf_is_empty(struct midi_buffer *this)
-{
-	return (this->pos_read == this->pos_write) && !this->full;
-}
-
-static int midibuf_is_full(struct midi_buffer *this)
-{
-	return this->full;
-}
-
-void line6_midibuf_reset(struct midi_buffer *this)
+void midibuf_reset(struct MidiBuffer *this)
 {
 	this->pos_read = this->pos_write = this->full = 0;
 	this->command_prev = -1;
 }
 
-int line6_midibuf_init(struct midi_buffer *this, int size, int split)
+int midibuf_init(struct MidiBuffer *this, int size, int split)
 {
 	this->buf = kmalloc(size, GFP_KERNEL);
 
@@ -58,37 +50,44 @@ int line6_midibuf_init(struct midi_buffer *this, int size, int split)
 
 	this->size = size;
 	this->split = split;
-	line6_midibuf_reset(this);
+	midibuf_reset(this);
 	return 0;
 }
 
-void line6_midibuf_status(struct midi_buffer *this)
+void midibuf_status(struct MidiBuffer *this)
 {
-	pr_debug("midibuf size=%d split=%d pos_read=%d pos_write=%d full=%d command_prev=%02x\n",
-		 this->size, this->split, this->pos_read, this->pos_write,
-		 this->full, this->command_prev);
+	printk(KERN_DEBUG "midibuf size=%d split=%d pos_read=%d pos_write=%d "
+	       "full=%d command_prev=%02x\n", this->size, this->split,
+	       this->pos_read, this->pos_write, this->full, this->command_prev);
 }
 
-int line6_midibuf_bytes_free(struct midi_buffer *this)
+static int midibuf_is_empty(struct MidiBuffer *this)
+{
+	return (this->pos_read == this->pos_write) && !this->full;
+}
+
+static int midibuf_is_full(struct MidiBuffer *this)
+{
+	return this->full;
+}
+
+int midibuf_bytes_free(struct MidiBuffer *this)
 {
 	return
-	    midibuf_is_full(this) ?
-	    0 :
-	    (this->pos_read - this->pos_write + this->size - 1) % this->size +
-	    1;
+		midibuf_is_full(this) ?
+		0 :
+		(this->pos_read - this->pos_write + this->size - 1) % this->size + 1;
 }
 
-int line6_midibuf_bytes_used(struct midi_buffer *this)
+int midibuf_bytes_used(struct MidiBuffer *this)
 {
 	return
-	    midibuf_is_empty(this) ?
-	    0 :
-	    (this->pos_write - this->pos_read + this->size - 1) % this->size +
-	    1;
+		midibuf_is_empty(this) ?
+		0 :
+		(this->pos_write - this->pos_read + this->size - 1) % this->size + 1;
 }
 
-int line6_midibuf_write(struct midi_buffer *this, unsigned char *data,
-			int length)
+int midibuf_write(struct MidiBuffer *this, unsigned char *data, int length)
 {
 	int bytes_free;
 	int length1, length2;
@@ -103,7 +102,7 @@ int line6_midibuf_write(struct midi_buffer *this, unsigned char *data,
 		skip_active_sense = 1;
 	}
 
-	bytes_free = line6_midibuf_bytes_free(this);
+	bytes_free = midibuf_bytes_free(this);
 
 	if (length > bytes_free)
 		length = bytes_free;
@@ -130,8 +129,7 @@ int line6_midibuf_write(struct midi_buffer *this, unsigned char *data,
 	return length + skip_active_sense;
 }
 
-int line6_midibuf_read(struct midi_buffer *this, unsigned char *data,
-		       int length)
+int midibuf_read(struct MidiBuffer *this, unsigned char *data, int length)
 {
 	int bytes_used;
 	int length1, length2;
@@ -147,7 +145,7 @@ int line6_midibuf_read(struct midi_buffer *this, unsigned char *data,
 	if (midibuf_is_empty(this))
 		return 0;
 
-	bytes_used = line6_midibuf_bytes_used(this);
+	bytes_used = midibuf_bytes_used(this);
 
 	if (length > bytes_used)
 		length = bytes_used;
@@ -162,8 +160,7 @@ int line6_midibuf_read(struct midi_buffer *this, unsigned char *data,
 		this->command_prev = command;
 	} else {
 		if (this->command_prev > 0) {
-			int midi_length_prev =
-			    midibuf_message_length(this->command_prev);
+			int midi_length_prev = midibuf_message_length(this->command_prev);
 
 			if (midi_length_prev > 0) {
 				midi_length = midi_length_prev - 1;
@@ -203,15 +200,15 @@ int line6_midibuf_read(struct midi_buffer *this, unsigned char *data,
 		}
 
 		if (midi_length == length)
-			midi_length = -1;	/* end of message not found */
+			midi_length = -1;  /* end of message not found */
 	}
 
 	if (midi_length < 0) {
 		if (!this->split)
-			return 0;	/* command is not yet complete */
+			return 0;  /* command is not yet complete */
 	} else {
 		if (length < midi_length)
-			return 0;	/* command is not yet complete */
+			return 0;  /* command is not yet complete */
 
 		length = midi_length;
 	}
@@ -235,9 +232,9 @@ int line6_midibuf_read(struct midi_buffer *this, unsigned char *data,
 	return length + repeat;
 }
 
-int line6_midibuf_ignore(struct midi_buffer *this, int length)
+int midibuf_ignore(struct MidiBuffer *this, int length)
 {
-	int bytes_used = line6_midibuf_bytes_used(this);
+	int bytes_used = midibuf_bytes_used(this);
 
 	if (length > bytes_used)
 		length = bytes_used;
@@ -247,7 +244,7 @@ int line6_midibuf_ignore(struct midi_buffer *this, int length)
 	return length;
 }
 
-int line6_midibuf_skip_message(struct midi_buffer *this, unsigned short mask)
+int midibuf_skip_message(struct MidiBuffer *this, unsigned short mask)
 {
 	int cmd = this->command_prev;
 
@@ -258,7 +255,7 @@ int line6_midibuf_skip_message(struct midi_buffer *this, unsigned short mask)
 	return 0;
 }
 
-void line6_midibuf_destroy(struct midi_buffer *this)
+void midibuf_destroy(struct MidiBuffer *this)
 {
 	kfree(this->buf);
 	this->buf = NULL;

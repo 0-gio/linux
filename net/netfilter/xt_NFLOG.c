@@ -22,31 +22,30 @@ MODULE_ALIAS("ipt_NFLOG");
 MODULE_ALIAS("ip6t_NFLOG");
 
 static unsigned int
-nflog_tg(struct sk_buff *skb, const struct xt_action_param *par)
+nflog_tg(struct sk_buff *skb, const struct xt_target_param *par)
 {
 	const struct xt_nflog_info *info = par->targinfo;
 	struct nf_loginfo li;
-	struct net *net = dev_net(par->in ? par->in : par->out);
 
 	li.type		     = NF_LOG_TYPE_ULOG;
 	li.u.ulog.copy_len   = info->len;
 	li.u.ulog.group	     = info->group;
 	li.u.ulog.qthreshold = info->threshold;
 
-	nfulnl_log_packet(net, par->family, par->hooknum, skb, par->in,
+	nfulnl_log_packet(par->family, par->hooknum, skb, par->in,
 			  par->out, &li, info->prefix);
 	return XT_CONTINUE;
 }
 
-static int nflog_tg_check(const struct xt_tgchk_param *par)
+static bool nflog_tg_check(const struct xt_tgchk_param *par)
 {
 	const struct xt_nflog_info *info = par->targinfo;
 
 	if (info->flags & ~XT_NFLOG_MASK)
-		return -EINVAL;
+		return false;
 	if (info->prefix[sizeof(info->prefix) - 1] != '\0')
-		return -EINVAL;
-	return 0;
+		return false;
+	return true;
 }
 
 static struct xt_target nflog_tg_reg __read_mostly = {

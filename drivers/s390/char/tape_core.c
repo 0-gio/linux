@@ -1,8 +1,9 @@
 /*
+ *  drivers/s390/char/tape_core.c
  *    basic function of the tape device driver
  *
  *  S390 and zSeries version
- *    Copyright IBM Corp. 2001, 2009
+ *    Copyright IBM Corp. 2001,2006
  *    Author(s): Carsten Otte <cotte@de.ibm.com>
  *		 Michael Holzheu <holzheu@de.ibm.com>
  *		 Tuan Ngo-Anh <ngoanh@de.ibm.com>
@@ -11,15 +12,12 @@
  */
 
 #define KMSG_COMPONENT "tape"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
-
 #include <linux/module.h>
 #include <linux/init.h>	     // for kernel parameters
 #include <linux/kmod.h>	     // for requesting modules
 #include <linux/spinlock.h>  // for locks
 #include <linux/vmalloc.h>
 #include <linux/list.h>
-#include <linux/slab.h>
 
 #include <asm/types.h>	     // for variable types
 
@@ -94,7 +92,7 @@ tape_medium_state_show(struct device *dev, struct device_attribute *attr, char *
 {
 	struct tape_device *tdev;
 
-	tdev = dev_get_drvdata(dev);
+	tdev = (struct tape_device *) dev->driver_data;
 	return scnprintf(buf, PAGE_SIZE, "%i\n", tdev->medium_state);
 }
 
@@ -106,7 +104,7 @@ tape_first_minor_show(struct device *dev, struct device_attribute *attr, char *b
 {
 	struct tape_device *tdev;
 
-	tdev = dev_get_drvdata(dev);
+	tdev = (struct tape_device *) dev->driver_data;
 	return scnprintf(buf, PAGE_SIZE, "%i\n", tdev->first_minor);
 }
 
@@ -118,7 +116,7 @@ tape_state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct tape_device *tdev;
 
-	tdev = dev_get_drvdata(dev);
+	tdev = (struct tape_device *) dev->driver_data;
 	return scnprintf(buf, PAGE_SIZE, "%s\n", (tdev->first_minor < 0) ?
 		"OFFLINE" : tape_state_verbose[tdev->tape_state]);
 }
@@ -132,7 +130,7 @@ tape_operation_show(struct device *dev, struct device_attribute *attr, char *buf
 	struct tape_device *tdev;
 	ssize_t rc;
 
-	tdev = dev_get_drvdata(dev);
+	tdev = (struct tape_device *) dev->driver_data;
 	if (tdev->first_minor < 0)
 		return scnprintf(buf, PAGE_SIZE, "N/A\n");
 
@@ -158,7 +156,7 @@ tape_blocksize_show(struct device *dev, struct device_attribute *attr, char *buf
 {
 	struct tape_device *tdev;
 
-	tdev = dev_get_drvdata(dev);
+	tdev = (struct tape_device *) dev->driver_data;
 
 	return scnprintf(buf, PAGE_SIZE, "%i\n", tdev->char_data.block_size);
 }
@@ -208,79 +206,27 @@ tape_state_set(struct tape_device *device, enum tape_state newstate)
 	wake_up(&device->state_change_wq);
 }
 
-struct tape_med_state_work_data {
-	struct tape_device *device;
-	enum tape_medium_state state;
-	struct work_struct  work;
-};
-
-static void
-tape_med_state_work_handler(struct work_struct *work)
-{
-	static char env_state_loaded[] = "MEDIUM_STATE=LOADED";
-	static char env_state_unloaded[] = "MEDIUM_STATE=UNLOADED";
-	struct tape_med_state_work_data *p =
-		container_of(work, struct tape_med_state_work_data, work);
-	struct tape_device *device = p->device;
-	char *envp[] = { NULL, NULL };
-
-	switch (p->state) {
-	case MS_UNLOADED:
-		pr_info("%s: The tape cartridge has been successfully "
-			"unloaded\n", dev_name(&device->cdev->dev));
-		envp[0] = env_state_unloaded;
-		kobject_uevent_env(&device->cdev->dev.kobj, KOBJ_CHANGE, envp);
-		break;
-	case MS_LOADED:
-		pr_info("%s: A tape cartridge has been mounted\n",
-			dev_name(&device->cdev->dev));
-		envp[0] = env_state_loaded;
-		kobject_uevent_env(&device->cdev->dev.kobj, KOBJ_CHANGE, envp);
-		break;
-	default:
-		break;
-	}
-	tape_put_device(device);
-	kfree(p);
-}
-
-static void
-tape_med_state_work(struct tape_device *device, enum tape_medium_state state)
-{
-	struct tape_med_state_work_data *p;
-
-	p = kzalloc(sizeof(*p), GFP_ATOMIC);
-	if (p) {
-		INIT_WORK(&p->work, tape_med_state_work_handler);
-		p->device = tape_get_device(device);
-		p->state = state;
-		schedule_work(&p->work);
-	}
-}
-
 void
 tape_med_state_set(struct tape_device *device, enum tape_medium_state newstate)
 {
-	enum tape_medium_state oldstate;
-
-	oldstate = device->medium_state;
-	if (oldstate == newstate)
+	if (device->medium_state == newstate)
 		return;
-	device->medium_state = newstate;
 	switch(newstate){
 	case MS_UNLOADED:
 		device->tape_generic_status |= GMT_DR_OPEN(~0);
-		if (oldstate == MS_LOADED)
-			tape_med_state_work(device, MS_UNLOADED);
+		dev_info(&device->cdev->dev, "The tape cartridge has been "
+			"successfully unloaded\n");
 		break;
 	case MS_LOADED:
 		device->tape_generic_status &= ~GMT_DR_OPEN(~0);
-		if (oldstate == MS_UNLOADED)
-			tape_med_state_work(device, MS_LOADED);
+		dev_info(&device->cdev->dev, "A tape cartridge has been "
+			"mounted\n");
 		break;
 	default:
+		// print nothing
 		break;
 	}
+	device->medium_state = newstate;
 	wake_up(&device->state_change_wq);
 }
 
@@ -400,6 +346,9 @@ tape_generic_online(struct tape_device *device,
 	rc = tapechar_setup_device(device);
 	if (rc)
 		goto out_minor;
+	rc = tapeblock_setup_device(device);
+	if (rc)
+		goto out_char;
 
 	tape_state_set(device, TS_UNUSED);
 
@@ -407,11 +356,13 @@ tape_generic_online(struct tape_device *device,
 
 	return 0;
 
-out_minor:
-	tape_remove_minor(device);
+out_char:
+	tapechar_cleanup_device(device);
 out_discipline:
 	device->discipline->cleanup_device(device);
 	device->discipline = NULL;
+out_minor:
+	tape_remove_minor(device);
 out:
 	module_put(discipline->owner);
 	return rc;
@@ -420,60 +371,12 @@ out:
 static void
 tape_cleanup_device(struct tape_device *device)
 {
+	tapeblock_cleanup_device(device);
 	tapechar_cleanup_device(device);
 	device->discipline->cleanup_device(device);
 	module_put(device->discipline->owner);
 	tape_remove_minor(device);
 	tape_med_state_set(device, MS_UNKNOWN);
-}
-
-/*
- * Suspend device.
- *
- * Called by the common I/O layer if the drive should be suspended on user
- * request. We refuse to suspend if the device is loaded or in use for the
- * following reason:
- * While the Linux guest is suspended, it might be logged off which causes
- * devices to be detached. Tape devices are automatically rewound and unloaded
- * during DETACH processing (unless the tape device was attached with the
- * NOASSIGN or MULTIUSER option). After rewind/unload, there is no way to
- * resume the original state of the tape device, since we would need to
- * manually re-load the cartridge which was active at suspend time.
- */
-int tape_generic_pm_suspend(struct ccw_device *cdev)
-{
-	struct tape_device *device;
-
-	device = dev_get_drvdata(&cdev->dev);
-	if (!device) {
-		return -ENODEV;
-	}
-
-	DBF_LH(3, "(%08x): tape_generic_pm_suspend(%p)\n",
-		device->cdev_id, device);
-
-	if (device->medium_state != MS_UNLOADED) {
-		pr_err("A cartridge is loaded in tape device %s, "
-		       "refusing to suspend\n", dev_name(&cdev->dev));
-		return -EBUSY;
-	}
-
-	spin_lock_irq(get_ccwdev_lock(device->cdev));
-	switch (device->tape_state) {
-		case TS_INIT:
-		case TS_NOT_OPER:
-		case TS_UNUSED:
-			spin_unlock_irq(get_ccwdev_lock(device->cdev));
-			break;
-		default:
-			pr_err("Tape device %s is busy, refusing to "
-			       "suspend\n", dev_name(&cdev->dev));
-			spin_unlock_irq(get_ccwdev_lock(device->cdev));
-			return -EBUSY;
-	}
-
-	DBF_LH(3, "(%08x): Drive suspended.\n", device->cdev_id);
-	return 0;
 }
 
 /*
@@ -488,7 +391,7 @@ tape_generic_offline(struct ccw_device *cdev)
 {
 	struct tape_device *device;
 
-	device = dev_get_drvdata(&cdev->dev);
+	device = cdev->dev.driver_data;
 	if (!device) {
 		return -ENODEV;
 	}
@@ -538,7 +441,6 @@ tape_alloc_device(void)
 		kfree(device);
 		return ERR_PTR(-ENOMEM);
 	}
-	mutex_init(&device->mutex);
 	INIT_LIST_HEAD(&device->req_queue);
 	INIT_LIST_HEAD(&device->node);
 	init_waitqueue_head(&device->state_change_wq);
@@ -558,12 +460,11 @@ tape_alloc_device(void)
  * increment the reference count.
  */
 struct tape_device *
-tape_get_device(struct tape_device *device)
+tape_get_device_reference(struct tape_device *device)
 {
-	int count;
+	DBF_EVENT(4, "tape_get_device_reference(%p) = %i\n", device,
+		atomic_inc_return(&device->ref_count));
 
-	count = atomic_inc_return(&device->ref_count);
-	DBF_EVENT(4, "tape_get_device(%p) = %i\n", device, count);
 	return device;
 }
 
@@ -573,25 +474,32 @@ tape_get_device(struct tape_device *device)
  * The function returns a NULL pointer to be used by the caller
  * for clearing reference pointers.
  */
-void
+struct tape_device *
 tape_put_device(struct tape_device *device)
 {
-	int count;
+	int remain;
 
-	count = atomic_dec_return(&device->ref_count);
-	DBF_EVENT(4, "tape_put_device(%p) -> %i\n", device, count);
-	BUG_ON(count < 0);
-	if (count == 0) {
-		kfree(device->modeset_byte);
-		kfree(device);
+	remain = atomic_dec_return(&device->ref_count);
+	if (remain > 0) {
+		DBF_EVENT(4, "tape_put_device(%p) -> %i\n", device, remain);
+	} else {
+		if (remain < 0) {
+			DBF_EVENT(4, "put device without reference\n");
+		} else {
+			DBF_EVENT(4, "tape_free_device(%p)\n", device);
+			kfree(device->modeset_byte);
+			kfree(device);
+		}
 	}
+
+	return NULL;			
 }
 
 /*
  * Find tape device by a device index.
  */
 struct tape_device *
-tape_find_device(int devindex)
+tape_get_device(int devindex)
 {
 	struct tape_device *device, *tmp;
 
@@ -599,7 +507,7 @@ tape_find_device(int devindex)
 	read_lock(&tape_device_lock);
 	list_for_each_entry(tmp, &tape_device_list, node) {
 		if (tmp->first_minor / TAPE_MINORS_PER_DEV == devindex) {
-			device = tape_get_device(tmp);
+			device = tape_get_device_reference(tmp);
 			break;
 		}
 	}
@@ -620,14 +528,13 @@ tape_generic_probe(struct ccw_device *cdev)
 	device = tape_alloc_device();
 	if (IS_ERR(device))
 		return -ENODEV;
-	ccw_device_set_options(cdev, CCWDEV_DO_PATHGROUP |
-				     CCWDEV_DO_MULTIPATH);
+	ccw_device_set_options(cdev, CCWDEV_DO_PATHGROUP);
 	ret = sysfs_create_group(&cdev->dev.kobj, &tape_attr_group);
 	if (ret) {
 		tape_put_device(device);
 		return ret;
 	}
-	dev_set_drvdata(&cdev->dev, device);
+	cdev->dev.driver_data = device;
 	cdev->handler = __tape_do_irq;
 	device->cdev = cdev;
 	ccw_device_get_id(cdev, &dev_id);
@@ -648,8 +555,7 @@ __tape_discard_requests(struct tape_device *device)
 		list_del(&request->list);
 
 		/* Decrease ref_count for removed request. */
-		request->device = NULL;
-		tape_put_device(device);
+		request->device = tape_put_device(device);
 		request->rc = -EIO;
 		if (request->callback != NULL)
 			request->callback(request, request->callback_data);
@@ -667,7 +573,7 @@ tape_generic_remove(struct ccw_device *cdev)
 {
 	struct tape_device *	device;
 
-	device = dev_get_drvdata(&cdev->dev);
+	device = cdev->dev.driver_data;
 	if (!device) {
 		return;
 	}
@@ -699,19 +605,17 @@ tape_generic_remove(struct ccw_device *cdev)
 			 */
 			DBF_EVENT(3, "(%08x): Drive in use vanished!\n",
 				device->cdev_id);
-			pr_warning("%s: A tape unit was detached while in "
-				   "use\n", dev_name(&device->cdev->dev));
+			dev_warn(&device->cdev->dev, "A tape unit was detached"
+				" while in use\n");
 			tape_state_set(device, TS_NOT_OPER);
 			__tape_discard_requests(device);
 			spin_unlock_irq(get_ccwdev_lock(device->cdev));
 			tape_cleanup_device(device);
 	}
 
-	device = dev_get_drvdata(&cdev->dev);
-	if (device) {
+	if (cdev->dev.driver_data != NULL) {
 		sysfs_remove_group(&cdev->dev.kobj, &tape_attr_group);
-		dev_set_drvdata(&cdev->dev, NULL);
-		tape_put_device(device);
+		cdev->dev.driver_data = tape_put_device(cdev->dev.driver_data);
 	}
 }
 
@@ -766,8 +670,9 @@ tape_free_request (struct tape_request * request)
 {
 	DBF_LH(6, "Free request %p\n", request);
 
-	if (request->device)
-		tape_put_device(request->device);
+	if (request->device != NULL) {
+		request->device = tape_put_device(request->device);
+	}
 	kfree(request->cpdata);
 	kfree(request->cpaddr);
 	kfree(request);
@@ -778,6 +683,10 @@ __tape_start_io(struct tape_device *device, struct tape_request *request)
 {
 	int rc;
 
+#ifdef CONFIG_S390_TAPE_BLOCK
+	if (request->op == TO_BLOCK)
+		device->discipline->check_locate(device, request);
+#endif
 	rc = ccw_device_start(
 		device->cdev,
 		request->cpaddr,
@@ -878,8 +787,7 @@ static void tape_long_busy_timeout(unsigned long data)
 	BUG_ON(request->status != TAPE_REQUEST_LONG_BUSY);
 	DBF_LH(6, "%08x: Long busy timeout.\n", device->cdev_id);
 	__tape_start_next_request(device);
-	device->lb_timeout.data = 0UL;
-	tape_put_device(device);
+	device->lb_timeout.data = (unsigned long) tape_put_device(device);
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
 }
 
@@ -959,7 +867,7 @@ __tape_start_request(struct tape_device *device, struct tape_request *request)
 	}
 
 	/* Increase use count of device for the added request. */
-	request->device = tape_get_device(device);
+	request->device = tape_get_device_reference(device);
 
 	if (list_empty(&device->req_queue)) {
 		/* No other requests are on the queue. Start this one. */
@@ -1103,7 +1011,7 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 	struct tape_request *request;
 	int rc;
 
-	device = dev_get_drvdata(&cdev->dev);
+	device = (struct tape_device *) cdev->dev.driver_data;
 	if (device == NULL) {
 		return;
 	}
@@ -1116,14 +1024,15 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 		/* FIXME: What to do with the request? */
 		switch (PTR_ERR(irb)) {
 			case -ETIMEDOUT:
-				DBF_LH(1, "(%08x): Request timed out\n",
-				       device->cdev_id);
+				DBF_LH(1, "(%s): Request timed out\n",
+					dev_name(&cdev->dev));
 			case -EIO:
 				__tape_end_request(device, request, -EIO);
 				break;
 			default:
-				DBF_LH(1, "(%08x): Unexpected i/o error %li\n",
-				       device->cdev_id,	PTR_ERR(irb));
+				DBF_LH(1, "(%s): Unexpected i/o error %li\n",
+					dev_name(&cdev->dev),
+					PTR_ERR(irb));
 		}
 		return;
 	}
@@ -1157,8 +1066,8 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 		if (req->status == TAPE_REQUEST_LONG_BUSY) {
 			DBF_EVENT(3, "(%08x): del timer\n", device->cdev_id);
 			if (del_timer(&device->lb_timeout)) {
-				device->lb_timeout.data = 0UL;
-				tape_put_device(device);
+				device->lb_timeout.data = (unsigned long)
+					tape_put_device(device);
 				__tape_start_next_request(device);
 			}
 			return;
@@ -1213,7 +1122,7 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 			break;
 		case TAPE_IO_LONG_BUSY:
 			device->lb_timeout.data =
-				(unsigned long) tape_get_device(device);
+				(unsigned long)tape_get_device_reference(device);
 			device->lb_timeout.expires = jiffies +
 				LONG_BUSY_TIMEOUT * HZ;
 			DBF_EVENT(3, "(%08x): add timer\n", device->cdev_id);
@@ -1242,7 +1151,7 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 }
 
 /*
- * Tape device open function used by tape_char frontend.
+ * Tape device open function used by tape_char & tape_block frontends.
  */
 int
 tape_open(struct tape_device *device)
@@ -1272,7 +1181,7 @@ tape_open(struct tape_device *device)
 }
 
 /*
- * Tape device release function used by tape_char frontend.
+ * Tape device release function used by tape_char & tape_block frontends.
  */
 int
 tape_release(struct tape_device *device)
@@ -1333,6 +1242,7 @@ tape_init (void)
 	DBF_EVENT(3, "tape init\n");
 	tape_proc_init();
 	tapechar_init ();
+	tapeblock_init ();
 	return 0;
 }
 
@@ -1346,6 +1256,7 @@ tape_exit(void)
 
 	/* Get rid of the frontends */
 	tapechar_exit();
+	tapeblock_exit();
 	tape_proc_cleanup();
 	debug_unregister (TAPE_DBF_AREA);
 }
@@ -1362,9 +1273,8 @@ EXPORT_SYMBOL(tape_generic_remove);
 EXPORT_SYMBOL(tape_generic_probe);
 EXPORT_SYMBOL(tape_generic_online);
 EXPORT_SYMBOL(tape_generic_offline);
-EXPORT_SYMBOL(tape_generic_pm_suspend);
 EXPORT_SYMBOL(tape_put_device);
-EXPORT_SYMBOL(tape_get_device);
+EXPORT_SYMBOL(tape_get_device_reference);
 EXPORT_SYMBOL(tape_state_verbose);
 EXPORT_SYMBOL(tape_op_verbose);
 EXPORT_SYMBOL(tape_state_set);
