@@ -19,20 +19,6 @@
 
 #define AVM_PROM_DEVICEWAIT_MS 1000
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 3, 0)
-static inline int mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
-			   size_t *retlen, u_char *buf)
-{
-	return mtd->read(mtd, from, len, retlen, buf);
-}
-#endif
-
-struct ondisk_config_hdr {
-	u8 version;
-	u8 type;
-	__be16 len;
-} __packed;
-
 struct config_data {
 	loff_t offset;
 	size_t size;
@@ -80,6 +66,7 @@ static struct config_data configs[AVM_PROM_NUM_TYPES] = {
 };
 
 static struct avm_prom_config_device *avm_prom_config_device;
+unsigned int (*avm_prom_config_offsets)[AVM_PROM_CONFIG_LEGACY_ENTRY_COUNT] __initdata;
 
 #define to_mtd(prom_dev) (((struct avm_prom_mtd_device *)(prom_dev))->mtd)
 #define to_blockdev(prom_dev) (((struct avm_prom_block_device *)(prom_dev))->bdev)
@@ -207,15 +194,8 @@ static ssize_t config_mtd_read(struct avm_prom_config_device *prom_dev,
 	return buf - bufstart;
 }
 
-static loff_t config_mtd_lba_to_ofs(struct avm_prom_config_device *prom_dev,
-				    u32 lba)
-{
-	return lba;
-}
-
 static const struct avm_prom_config_device_ops mtd_ops = {
 	.read = config_mtd_read,
-	.lba_to_ofs = config_mtd_lba_to_ofs,
 };
 
 static ssize_t config_blk_read(struct avm_prom_config_device *prom_dev,
@@ -269,11 +249,11 @@ static loff_t config_blk_lba_to_ofs(struct avm_prom_config_device *prom_dev,
 }
 
 static const struct avm_prom_config_device_ops blk_ops = {
-	.read       = config_blk_read,
-	.lba_to_ofs = config_blk_lba_to_ofs,
+	.read      = config_blk_read,
+	.to_loff_t = config_blk_lba_to_ofs,
 };
 
-int avm_prom_config_add_device(struct avm_prom_config_device *prom_dev)
+static int avm_prom_config_add_device(struct avm_prom_config_device *prom_dev)
 {
 	BUG_ON(!prom_dev || !prom_dev->ops);
 	WARN_ON(avm_prom_config_device);
@@ -281,9 +261,8 @@ int avm_prom_config_add_device(struct avm_prom_config_device *prom_dev)
 
 	return 0;
 }
-EXPORT_SYMBOL(avm_prom_config_add_device);
 
-int avm_prom_config_add_mtd_device(struct avm_prom_mtd_device *prom_mtd)
+static int avm_prom_config_add_mtd_device(struct avm_prom_mtd_device *prom_mtd)
 {
 	struct avm_prom_config_device *prom_dev;
 	struct mtd_info *mtd;
@@ -309,11 +288,9 @@ int avm_prom_config_add_mtd_device(struct avm_prom_mtd_device *prom_mtd)
 	       mtd->index);
 
 	return 0;
-
 }
-EXPORT_SYMBOL(avm_prom_config_add_mtd_device);
 
-int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
+static int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
 {
 	struct avm_prom_config_device *prom_dev;
 	struct block_device *bdev;
@@ -331,8 +308,12 @@ int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
 	 * error. So, the required sequence for us here is bdgrab ->
 	 * blkdev_get -> blkdev_put.
 	 */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	ret = PTR_ERR_OR_ZERO(blkdev_get_by_dev(bdev->bd_dev, FMODE_READ, NULL));
+#else
 	bdgrab(bdev);
 	ret = blkdev_get(bdev, FMODE_READ, NULL);
+#endif
 	if (ret)
 		return ret;
 
@@ -344,12 +325,15 @@ int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
 		return ret;
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+	pr_debug("Use config blkdev %s (%s)\n",
+	       bdev->bd_meta_info->volname, bdevname(bdev, b));
+#else
 	pr_debug("Use config blkdev %s (%s)\n",
 	       bdev->bd_part->info->volname, bdevname(bdev, b));
-
+#endif
 	return 0;
 }
-EXPORT_SYMBOL(avm_prom_config_add_blkdev);
 
 static const char *avm_prom_get_config_device_name(void)
 {
@@ -370,17 +354,32 @@ out_default:
 	return "urlader";
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+static struct partition_meta_info *bdev_part_info(struct device *dev)
+{
+	struct block_device *blkdev = dev_to_bdev(dev);
+
+	return blkdev->bd_meta_info;
+}
+#else
+static struct partition_meta_info *bdev_part_info(struct device *dev)
+{
+	struct hd_struct *part = dev_to_part(dev);
+
+	return part->info;
+}
+#endif
+
 static int match_dev_by_label(struct device *dev, const void *data)
 {
 	const char *label = data;
-	struct hd_struct *part = dev_to_part(dev);
+	struct partition_meta_info *info = bdev_part_info(dev);
 
-	if (!part->info)
+	if (!info)
 		return 0;
 
-	if (strcasecmp(label, part->info->volname))
+	if (strcasecmp(label, info->volname))
 		return 0;
-
 	// TODO: we should make sure that we have an internal (non-usb) device
 	return 1;
 }
@@ -504,14 +503,14 @@ static void avm_prom_create_files(enum avm_prom_config_type type)
 	avm_prom_create_config_debugfs(type);
 }
 
-static int avm_prom_load_config_entry_internal(loff_t offset)
+static int avm_prom_load_config_entry(loff_t offset)
 {
-	struct ondisk_config_hdr hdr;
+	struct avm_prom_config_hdr hdr;
 	ssize_t len = 0;
 	struct config_data *config;
 	int ret;
 
-	BUILD_BUG_ON(sizeof(struct ondisk_config_hdr) != 4);
+	BUILD_BUG_ON(sizeof(struct avm_prom_config_hdr) != 4);
 	ret = avm_prom_read(offset, &hdr, sizeof(hdr));
 	if (ret < 0)
 		return ret;
@@ -543,7 +542,7 @@ static int avm_prom_load_config_entry_internal(loff_t offset)
 	config->is_present = 1;
 	config->has_zipped_src = 0;
 
-	pr_debug("Add entry ofs=0x%llx type=%d size=0x%x\n",
+	pr_debug("Add entry ofs=0x%llx type=%d size=0x%zx\n",
 	       config->offset, hdr.type, config->size);
 
 	avm_prom_create_files(hdr.type);
@@ -555,72 +554,25 @@ ssize_t avm_prom_raw_read_config(loff_t offset, void *buf, size_t len)
 {
 	return avm_prom_read(offset, buf, len);
 }
-EXPORT_SYMBOL(avm_prom_raw_read_config);
 
-int avm_prom_load_config_entry(loff_t offset)
+static int __avm_prom_load_config_at_offsets(struct avm_prom_config_device *promdev,
+					     const unsigned int *dev_offsets, size_t noffs)
 {
-	enum avm_prom_config_type type;
-	int ret;
+	int i, ret;
 
-	ret = avm_prom_detect_config_device();
-	if (ret < 0)
-		return ret;
+	for (i = 0; i < noffs; i++) {
+		loff_t off;
 
-	type = avm_prom_load_config_entry_internal(offset);
-	if (type < 0)
-		return type;
+		if (promdev->ops->to_loff_t)
+			off = promdev->ops->to_loff_t(promdev, dev_offsets[i]);
+		else
+			off = dev_offsets[i];
+		ret = avm_prom_load_config_entry(off);
 
-	// Conceal returned size
-	return min_t(int, type, 0);
-}
-
-static loff_t avm_prom_align(struct avm_prom_config_device *prom_dev,
-			     loff_t offset,
-			     bool force)
-{
-	struct avm_prom_config_loc *loc = &prom_dev->loc;
-
-	BUG_ON(force && !loc->align_at);
-	if (loc->align_at)
-		return ALIGN(offset, loc->align_at);
-
-	return offset;
-}
-
-int avm_prom_load_config_entries(void)
-{
-	struct avm_prom_config_device *prom_dev;
-	struct avm_prom_config_loc *loc;
-	enum avm_prom_config_type type;
-	loff_t offset, end;
-	ssize_t ret;
-
-	ret = avm_prom_detect_config_device();
-	if (ret < 0)
-		return ret;
-
-	prom_dev = avm_prom_config_device;
-	BUG_ON(!prom_dev);
-	loc = &prom_dev->loc;
-	BUG_ON(!loc->len);
-
-	offset = loc->offset;
-	end = loc->offset + loc->len;
-	while (offset < end) {
-		type = avm_prom_load_config_entry_internal(offset);
-		if (type == -ENOENT) {
-			/* Skip entry */
-			offset = avm_prom_align(prom_dev, offset + 1, false);
-			continue;
-		} else if (type < 0) {
-			pr_err("Error reading entry: %d\n", type);
-			return type;
+		if (ret < 0 && ret != -ENOENT) {
+			pr_err("Error reading entry %d: %d\n", i, ret);
+			return ret;
 		}
-
-		offset += sizeof(struct ondisk_config_hdr) + configs[type].size;
-
-		if (configs[type].is_aligned)
-			offset = avm_prom_align(prom_dev, offset, true);
 	}
 
 	return 0;
@@ -631,7 +583,8 @@ static void __avm_prom_load_config_devicetree(struct work_struct *work)
 {
 	struct avm_prom_config_device *prom_dev;
 	int count, i, ret;
-	const __be32 *lbas;
+	const __be32 *dev_offsets_be;
+	u32 dev_offsets[AVM_PROM_NUM_TYPES];
 
 	if (!of_have_populated_dt() || !of_chosen)
 		pr_err("Don't have chosen node in DT\n");
@@ -643,24 +596,19 @@ static void __avm_prom_load_config_devicetree(struct work_struct *work)
 	prom_dev = avm_prom_config_device;
 	BUG_ON(!prom_dev || !prom_dev->ops);
 
-	lbas = of_get_property(of_chosen, "wlan_dect_configs", &count);
-	if (!lbas) {
+	dev_offsets_be = of_get_property(of_chosen, "wlan_dect_configs", &count);
+	if (!dev_offsets_be) {
 		pr_err("No wlan_dect_configs property in chosen node\n");
 		return;
 	}
 
 	count /= sizeof(__be32);
+	BUG_ON(count > ARRAY_SIZE(dev_offsets));
 
-	for (i = 0; i < count; i++) {
-		ret = avm_prom_load_config_entry(
-			prom_dev->ops->lba_to_ofs(prom_dev,
-				be32_to_cpu(lbas[i])));
+	for (i = 0; i < count; i++)
+		dev_offsets[i] = be32_to_cpu(dev_offsets_be[i]);
 
-		if (ret != 0 && ret != -ENOENT) {
-			pr_err("Error reading entry %d: %d\n", i, ret);
-			return;
-		}
-	}
+	__avm_prom_load_config_at_offsets(prom_dev, dev_offsets, count);
 }
 
 static DECLARE_DELAYED_WORK(dev_init_dwork, __avm_prom_load_config_devicetree);
@@ -686,8 +634,117 @@ static int prom_device_schedule_timeout(unsigned long msecs)
 	msleep(msecs);
 	return 0;
 }
-#endif /* CONFIG_OF_AVM_DT_ENV */
 
+/*
+ * Legacy setups, no devicetree
+ */
+static int __init avm_prom_load_config_at_offsets(struct avm_prom_config_device *promdev,
+						  unsigned int *dev_offs)
+{
+	unsigned int offs[AVM_PROM_CONFIG_LEGACY_ENTRY_COUNT];
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(offs); ++i)
+		offs[i] = dev_offs[i] & AVM_PROM_CONFIG_LEGACY_OFFSET_MASK;
+
+	__avm_prom_load_config_at_offsets(promdev, offs, ARRAY_SIZE(offs));
+
+	return 0;
+}
+
+static int __init avm_prom_load_config(void)
+{
+	int ret;
+
+	/* We handle only legacy setups here */
+	if (!avm_prom_config_offsets) {
+		pr_info("No config offsets provided, skipping legacy setup\n");
+		return 0;
+	}
+
+	ret = avm_prom_detect_config_device();
+	if (ret)
+		return ret;
+
+	return avm_prom_load_config_at_offsets(avm_prom_config_device,
+					       *avm_prom_config_offsets);
+}
+late_initcall(avm_prom_load_config);
+
+static loff_t avm_prom_align(struct avm_prom_config_packed_locator *locat,
+			     loff_t offset)
+{
+	if (locat->align_at)
+		return ALIGN(offset, locat->align_at);
+
+	return offset;
+}
+
+/*
+ * Packed config data with locator info
+ */
+static int avm_prom_load_config_packed(struct avm_prom_config_device *promdev,
+				       struct avm_prom_config_packed_locator *locat)
+{
+	enum avm_prom_config_type type;
+	loff_t offset, end;
+
+	BUG_ON(!locat->len);
+
+	offset = locat->offset;
+	end = locat->offset + locat->len;
+	while (offset < end) {
+		type = avm_prom_load_config_entry(offset);
+		if (type == -ENOENT) {
+			/* Skip entry */
+			offset = avm_prom_align(locat, offset + 1);
+			continue;
+		} else if (type < 0) {
+			pr_err("Error reading entry: %d\n", type);
+			return type;
+		}
+
+		offset += sizeof(struct avm_prom_config_hdr) + configs[type].size;
+		if (configs[type].is_aligned)
+			offset = avm_prom_align(locat, offset);
+	}
+
+	return 0;
+}
+
+int avm_prom_config_load_packed(struct avm_prom_config_device *prom_dev,
+				struct avm_prom_config_packed_locator *locat)
+{
+	int ret;
+
+	ret = avm_prom_config_add_device(prom_dev);
+	if (ret)
+		return ret;
+	return avm_prom_load_config_packed(prom_dev, locat);
+}
+
+int avm_prom_config_load_mtd_packed(struct avm_prom_mtd_device *prom_mtd,
+				    struct avm_prom_config_packed_locator *locat)
+{
+	int ret;
+
+	ret = avm_prom_config_add_mtd_device(prom_mtd);
+	if (ret)
+		return ret;
+	return avm_prom_load_config_packed(&prom_mtd->prom_dev, locat);
+}
+
+int avm_prom_config_load_blkdev_packed(struct avm_prom_block_device *prom_bdev,
+				       struct avm_prom_config_packed_locator *locat)
+{
+	int ret;
+
+	ret = avm_prom_config_add_blkdev(prom_bdev);
+	if (ret)
+		return ret;
+	return avm_prom_load_config_packed(&prom_bdev->prom_dev, locat);
+}
+#endif /* !CONFIG_OF_AVM_DT_ENV */
 
 static ssize_t avm_prom_get_config_raw_alloc(enum avm_prom_config_type type,
 					     void **buf, size_t max_len)

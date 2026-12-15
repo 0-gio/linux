@@ -1,8 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2008 Intel Corporation
  * Author: Matthew Wilcox <willy@linux.intel.com>
- *
- * Distributed under the terms of the GNU GPL, version 2
  *
  * This file implements counting semaphores.
  * A counting semaphore may be acquired 'n' times before sleeping.
@@ -29,12 +28,10 @@
 #include <linux/kernel.h>
 #include <linux/export.h>
 #include <linux/sched.h>
+#include <linux/sched/debug.h>
 #include <linux/semaphore.h>
 #include <linux/spinlock.h>
 #include <linux/ftrace.h>
-#if defined(CONFIG_AVM_IPI_YIELD)
-#include <asm/yield_context.h>
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 static noinline void __down(struct semaphore *sem);
 static noinline int __down_interruptible(struct semaphore *sem);
@@ -57,6 +54,7 @@ void down(struct semaphore *sem)
 {
 	unsigned long flags;
 
+	might_sleep();
 	raw_spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
@@ -80,6 +78,7 @@ int down_interruptible(struct semaphore *sem)
 	unsigned long flags;
 	int result = 0;
 
+	might_sleep();
 	raw_spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
@@ -106,6 +105,7 @@ int down_killable(struct semaphore *sem)
 	unsigned long flags;
 	int result = 0;
 
+	might_sleep();
 	raw_spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
@@ -122,7 +122,7 @@ EXPORT_SYMBOL(down_killable);
  * @sem: the semaphore to be acquired
  *
  * Try to acquire the semaphore atomically.  Returns 0 if the semaphore has
- * been acquired successfully or 1 if it it cannot be acquired.
+ * been acquired successfully or 1 if it cannot be acquired.
  *
  * NOTE: This return value is inverted from both spin_trylock and
  * mutex_trylock!  Be careful about this when converting code.
@@ -145,26 +145,6 @@ int down_trylock(struct semaphore *sem)
 }
 EXPORT_SYMBOL(down_trylock);
 
-#if defined(CONFIG_AVM_IPI_YIELD)
-/*--------------------------------------------------------------------------------*\
-  auch aus YIELD-Kontext verwendbar
-\*--------------------------------------------------------------------------------*/
-int yield_down_trylock(struct semaphore *sem)
-{
-	unsigned long flags;
-	int count;
-
-	yield_raw_spin_lock_irqsave(&sem->lock, flags);
-	count = sem->count - 1;
-	if (likely(count >= 0))
-		sem->count = count;
-	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
-
-	return (count < 0);
-}
-EXPORT_SYMBOL(yield_down_trylock);
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
-
 /**
  * down_timeout - acquire the semaphore within a specified time
  * @sem: the semaphore to be acquired
@@ -180,6 +160,7 @@ int down_timeout(struct semaphore *sem, long timeout)
 	unsigned long flags;
 	int result = 0;
 
+	might_sleep();
 	raw_spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
@@ -218,31 +199,6 @@ struct semaphore_waiter {
 	struct task_struct *task;
 	bool up;
 };
-#if defined(CONFIG_AVM_IPI_YIELD)
-/*--------------------------------------------------------------------------------*\
-  auch aus YIELD-Kontext verwendbar
-\*--------------------------------------------------------------------------------*/
-void yield_up(struct semaphore *sem)
-{
-	unsigned long flags;
-
-	if (yield_is_linux_context()) {
-		up(sem);
-		return;
-	}
-	yield_raw_spin_lock_irqsave(&sem->lock, flags);
-	if (likely(list_empty(&sem->wait_list))) {
-		sem->count++;
-	} else {
-		struct semaphore_waiter *waiter = list_first_entry(
-			&sem->wait_list, struct semaphore_waiter, list);
-		list_del(&waiter->list);
-		waiter->up = true;
-		yield_wake_up_process(waiter->task);
-	}
-	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
-}
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 /*
  * Because this function is inlined, the 'state' parameter will be
@@ -252,19 +208,18 @@ void yield_up(struct semaphore *sem)
 static inline int __sched __down_common(struct semaphore *sem, long state,
 								long timeout)
 {
-	struct task_struct *task = current;
 	struct semaphore_waiter waiter;
 
 	list_add_tail(&waiter.list, &sem->wait_list);
-	waiter.task = task;
+	waiter.task = current;
 	waiter.up = false;
 
 	for (;;) {
-		if (signal_pending_state(state, task))
+		if (signal_pending_state(state, current))
 			goto interrupted;
 		if (unlikely(timeout <= 0))
 			goto timed_out;
-		__set_task_state(task, state);
+		__set_current_state(state);
 		raw_spin_unlock_irq(&sem->lock);
 		timeout = schedule_timeout(timeout);
 		raw_spin_lock_irq(&sem->lock);

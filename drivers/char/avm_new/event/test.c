@@ -23,9 +23,6 @@ pid_t getpid(void);
 int pipefd[2];
 unsigned int count;
 
-#if !defined(CONFIG_AVM_EVENTNODE_PUMA6)
-#define msg_poll(a)
-#endif /*--- #if !defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int send_msg_sync(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
@@ -163,7 +160,6 @@ int main(int argc, char *argv[])
 	sink_handle = avm_event_sink_register(
 		"sink", 1ULL << avm_event_id_telefon_up, event_received, NULL);
 	for (;;) {
-		msg_poll(NULL);
 		sleep(1);
 		switch (state) {
 		case 4:

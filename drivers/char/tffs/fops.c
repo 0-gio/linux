@@ -19,6 +19,8 @@
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
+#include <asm/pgtable.h>
+#include <linux/gfp.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -32,6 +34,9 @@ static volatile unsigned long panic_handle_use = 0;
 #define STATIC_ZBUFFER_LEN	 ((32 * 1024) + 16)
 #define STATIC_ZBUFFER_LEN_CRYPT (STATIC_ZBUFFER_LEN + 4)
 static unsigned char static_z_Buffer[STATIC_ZBUFFER_LEN_CRYPT];
+
+#define WINDOW_BITS 12
+#define MEM_LEVEL 4
 
 #define PANIC_LOG_WRKSPC_SIZE 268000
 static char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
@@ -118,6 +123,11 @@ static inline size_t flush_threshold(struct tffs_fops_handle *handle)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#define __vmalloc(size, flags) __vmalloc((size), (flags), PAGE_KERNEL)
+#endif
+
 struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 {
 	struct tffs_fops_handle *handle;
@@ -157,7 +167,7 @@ struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 		// z_Buffer must be DMA-able
 		handle->z_Buffer = kmalloc(handle->z_length, GFP_KERNEL);
 		if (handle->z_Buffer == NULL) {
-			pr_err("[%s] no memory for z_buffer, requested 0x%x bytes\n", __func__,
+			pr_err("[%s] no memory for z_buffer, requested 0x%zx bytes\n", __func__,
 			       handle->core_handle->max_segment_size);
 			result = -ENOMEM;
 			goto err_out;
@@ -168,7 +178,8 @@ struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 		memset(&(handle->stream), 0x0, sizeof(handle->stream));
 		handle->stream.data_type = Z_ASCII;
 		if (wr_mode) {
-			workspacesize = zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL);
+			workspacesize = max(zlib_deflate_workspacesize(WINDOW_BITS, MEM_LEVEL),
+					    zlib_inflate_workspacesize());
 			handle->stream.next_out	 = handle->z_Buffer;
 			handle->stream.avail_out = handle->z_length;
 			handle->stream.total_out = 0;
@@ -178,7 +189,8 @@ struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 			handle->stream.avail_in = 0;
 			handle->stream.total_in = 0;
 		}
-		handle->stream.workspace = vmalloc(workspacesize);
+		handle->stream.workspace = __vmalloc(workspacesize, GFP_KERNEL | __GFP_HIGHMEM
+							| __GFP_NORETRY);
 		if (handle->stream.workspace == NULL) {
 			pr_err("[%s] no memory for %s workspace\n", __func__,
 			       wr_mode ? "write" : "read");
@@ -187,7 +199,8 @@ struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode)
 		}
 
 		if (wr_mode) {
-			status = zlib_deflateInit(&handle->stream, Z_DEFAULT_COMPRESSION);
+			status = zlib_deflateInit2(&handle->stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, WINDOW_BITS,
+						    MEM_LEVEL, Z_DEFAULT_STRATEGY);
 		} else {
 			status = zlib_inflateInit(&handle->stream);
 		}
@@ -323,7 +336,7 @@ static int tffs_open(struct inode *inode, struct file *filp)
 	}
 
 	filp->private_data = handle;
-	return 0;
+	return nonseekable_open(inode, filp);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -410,7 +423,7 @@ int tffs_release_kern(struct tffs_fops_handle *handle)
 
 				to_write = handle->z_length - handle->stream.avail_out;
 				while (to_write >= flush_threshold(handle)) {
-					/* zbuffer holds enough data for writing a non-final 
+					/* zbuffer holds enough data for writing a non-final
 					 * entry segment */
 					result = write_segment(
 						handle, handle->core_handle->max_segment_size, 0);
@@ -598,7 +611,7 @@ static ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_l
 	}
 
 	if (copy_to_user(read_buffer, local_buff, total_read)) {
-		result = -EIO;
+		result = -EFAULT;
 		goto err_out;
 	}
 
@@ -709,7 +722,7 @@ static ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t wr
 	}
 
 	if (copy_from_user(local_write_buffer, write_buffer, write_length)) {
-		result = -EINVAL;
+		result = -EFAULT;
 		goto err_out;
 	}
 
@@ -758,7 +771,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 	if (copy_from_user(&tffs_cmd, (const void *)argv, sizeof(tffs_cmd))) {
 		pr_err("%s: tffs_ioctl: copy_from_user failed\n", MODULE_NAME);
-		return -EINVAL;
+		return -EFAULT;
 	}
 
 	buffer		= NULL;
@@ -777,7 +790,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		buffer = kmalloc(tffs_cmd.size, GFP_KERNEL);
 		if (buffer == NULL) {
-			pr_err("[%s]: %s: alloc(%u) failed\n", MODULE_NAME, __func__,
+			pr_err("[%s]: %s: alloc(%zu) failed\n", MODULE_NAME, __func__,
 			       tffs_cmd.size);
 			result = -ENOMEM;
 			goto err_out;
@@ -800,7 +813,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		if (copy_to_user((void *)tffs_cmd.buffer, buffer, (unsigned long)tffs_cmd.size)) {
 			pr_err("%s: tffs_ioctl: copy_to_user failed\n", MODULE_NAME);
-			result = -EINVAL;
+			result = -EFAULT;
 			goto err_out;
 		}
 		break;
@@ -822,14 +835,14 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		buffer = kmalloc(tffs_cmd.size, GFP_KERNEL);
 		if (!buffer) {
-			pr_err("%s: tffs_ioctl: alloc(%u) failed\n", MODULE_NAME, tffs_cmd.size);
+			pr_err("%s: tffs_ioctl: alloc(%zu) failed\n", MODULE_NAME, tffs_cmd.size);
 			result = -ENOMEM;
 			goto err_out;
 		}
 
 		if (copy_from_user(buffer, (void *)tffs_cmd.buffer, (unsigned long)tffs_cmd.size)) {
 			pr_err("%s: tffs_ioctl: copy_from_user failed\n", MODULE_NAME);
-			result = -EINVAL;
+			result = -EFAULT;
 			goto err_out;
 		}
 		tffs_cmd.status = TFFS3_Write(tmp_handle, buffer, tffs_cmd.size, 1);
@@ -876,7 +889,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 	if (copy_to_user((void *)argv, &tffs_cmd, sizeof(tffs_cmd))) {
 		pr_err("%s: tffs_ioctl: copy_to_user failed\n", MODULE_NAME);
-		tffs_cmd.status = -EINVAL;
+		tffs_cmd.status = -EFAULT;
 	}
 	result = tffs_cmd.status;
 
@@ -895,14 +908,10 @@ err_out:
 static long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param,
 				unsigned long argv)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 20)
-	return tffs_ioctl(filp->f_dentry->d_inode, filp, ioctl_param, argv);
-#else
 	return tffs_ioctl(filp->f_path.dentry->d_inode, filp, ioctl_param, argv);
-#endif
 }
 
-struct file_operations tffs_fops = {
+const struct file_operations tffs_fops = {
 	.owner   = THIS_MODULE,
 	.open    = tffs_open,
 	.flush   = tffs_flush,

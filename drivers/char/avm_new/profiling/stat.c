@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 /**
- * gcc stat.c -O3 -Wall -g -I../include -ggdb -o profile_new
+ * gcc profiling/stat.c -O3 -Wall -g -Iinclude -ggdb -o profile_new
  */
 #if defined(__KERNEL__)
 #include <linux/version.h>
@@ -15,7 +15,9 @@
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
-
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/task.h>
+#endif
 #include <avm/profile/profile.h>
 #include <avm/sammel/debug.h>
 #include <asm/mach_avm.h>
@@ -337,6 +339,7 @@ static struct _profile_list_data_type_mapper {
 #define ID_IS_PID                 (0x1 << 8)		  /*--- die ID kann als PID ausgewertet werden ---*/
 #define IRQ_DISABLE		  (0x1 << 9)
 #define CHANGE_ENTRY              (0x1 << 10)		  /*--- fuer Scheduler: neuer Task ---*/
+
 	unsigned int operation;
 } data_type_mapper[avm_profile_data_type_unknown] = {
 	[avm_profile_data_type_code_address_info]	{ .name = "Code",	.profileheader = &profileheader[0],  .operation = CODE_ENTRY | ID_COMPARE | ID_IS_PID},
@@ -1389,6 +1392,7 @@ static int cumulate_code_consumption(unsigned int cpu, unsigned int cpu_id,
 	return 0;
 }
 
+#define MAX_HWTHREAD_ENTRIES 12
 /**
  * geht alle Eintrage durch und füllt die einzelnen Typen
  * profileheader im data_type_mapper
@@ -1403,7 +1407,7 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 				    unsigned int timeline)
 {
 	char txtbuf[KSYM_NAME_LEN * 2] __maybe_unused;
-	struct _last_per_cpu last[cpu_offset + cpus];
+	struct _last_per_cpu last[MAX_HWTHREAD_ENTRIES];
 	unsigned int cpu;
 	unsigned int activ_cpus = 0;
 	unsigned int activ_cpu_mask = 0;
@@ -1416,6 +1420,9 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 	__u32 last_time = 0;
 	__u32 diff_time = 0;
 	__u64 act_time = 1;
+
+	if ((cpu_offset + cpus) >= MAX_HWTHREAD_ENTRIES)
+		return 0;
 
 #if defined(__KERNEL__)
 	avm_simple_profiling_enable(sp_enable_off, 0, 0, &len, NULL, 1);
@@ -2779,9 +2786,6 @@ static int parse_cmdline(int argc, char *argv[])
 }
 
 /**
- * gcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -I "include" -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -o profile_new
- * lantiq:
- * crossgcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -DCONFIG_MIPS -DCONFIG_MIPS_MT_SMTC  -o profile_stat
  */
 int main(int argc, char *argv[0])
 {
