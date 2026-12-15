@@ -23,14 +23,13 @@
  * 'line' in this context means logical line (includes LWS continuations).
  * Returns 1 on success, 0 on failure.
  */
-//#ifdef NF_NEED_MIME_NEXTLINE
+#ifdef NF_NEED_MIME_NEXTLINE
 static int
 nf_mime_nextline(char* p, uint len, uint* poff, uint* plineoff, uint* plinelen)
 {
     uint    off = *poff;
     uint    physlen = 0;
     int     is_first_line = 1;
-
 
     if (off >= len)
     {
@@ -48,9 +47,7 @@ nf_mime_nextline(char* p, uint len, uint* poff, uint* plineoff, uint* plinelen)
 
             physlen++;
             off++;
-     //printk("physlen %u    off %u \n ",physlen,off );
         }
-
 
         /* if we saw a crlf, physlen needs adjusted */
         if (physlen > 0 && p[off] == '\n' && p[off-1] == '\r')
@@ -79,16 +76,14 @@ nf_mime_nextline(char* p, uint len, uint* poff, uint* plineoff, uint* plinelen)
     }
     while (p[off] == ' ' || p[off] == '\t');
 
-
     *plineoff = *poff;
     *plinelen = (physlen == 0) ? 0 : (off - *poff);
     *poff = off;
 
     return 1;
 }
-//#endif /* NF_NEED_MIME_NEXTLINE */
+#endif /* NF_NEED_MIME_NEXTLINE */
 
 #endif /* __KERNEL__ */
 
 #endif /* _NETFILTER_MIME_H */
-

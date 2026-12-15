@@ -1,6 +1,6 @@
 /*
  * RTSP extension for IP connection tracking.
- * (C) 2003 by Tom Marshall <tmarshall@real.com>
+ * (C) 2003 by Tom Marshall <tmarshall at real.com>
  * based on ip_conntrack_irc.h
  *
  *      This program is free software; you can redistribute it and/or
@@ -11,27 +11,16 @@
 #ifndef _IP_CONNTRACK_RTSP_H
 #define _IP_CONNTRACK_RTSP_H
 
-/* #define IP_NF_RTSP_DEBUG */
-//#define IP_NF_RTSP_VERSION "0.01"
+//#define IP_NF_RTSP_DEBUG 1
 #define IP_NF_RTSP_VERSION "0.6.21"
 
-
+#ifdef __KERNEL__
 /* port block types */
 typedef enum {
     pb_single,  /* client_port=x */
     pb_range,   /* client_port=x-y */
     pb_discon   /* client_port=x/y (rtspbis) */
 } portblock_t;
-
-
-typedef enum
-{
-    // RTP used by other players
-    IP_CT_RTSP_RTP,
-
-    // RDT used by Realplayer
-    IP_CT_RTSP_RDT
-}nf_ct_rtsp_protocol_type;
 
 /* We record seq number and length of rtsp headers here, all in host order. */
 
@@ -47,7 +36,7 @@ typedef enum
  * multiple times in a message.  We must treat two Transport headers the
  * same as one Transport header with two entries.
  */
-struct nf_ct_rtsp_expect
+struct ip_ct_rtsp_expect
 {
     u_int32_t   len;        /* length of header block */
     portblock_t pbtype;     /* Type of port block that was requested */
@@ -57,48 +46,18 @@ struct nf_ct_rtsp_expect
     uint        method;     /* RTSP method */
     uint        cseq;       /* CSeq from request */
 #endif
-    nf_ct_rtsp_protocol_type rtsp_protocol;
-
-	// RTCP from client to server or server to client
-	enum ip_conntrack_dir rtcp_dir;
-    /* [ Sumedh:15Sep06. Fix RTSP ALG to store RTP/RTCP port translated values */
-    /* Store the translated ports */
-    u_int16_t nat_rtp_port;  /* Translated loport for RTP */
-    u_int16_t nat_rtcp_port; /* Translated hiport for RTCP if applicable */
-    /* ] End changes */
 };
 
-/* This structure exists only once per master */
-struct nf_ct_rtsp_master
-{
-    /* Empty (?) */
-};
+extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
+				 enum ip_conntrack_info ctinfo,
+				 unsigned int matchoff, unsigned int matchlen,
+				 struct ip_ct_rtsp_expect *prtspexp,
+				 struct nf_conntrack_expect *exp);
 
-
-
-
-extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff **pskb,
-                                 enum ip_conntrack_info ctinfo,
-                                 struct nf_ct_rtsp_expect *expinfo,
-                                 struct nf_conntrack_expect *exp);
-
-
-
-
-#ifdef __KERNEL__
-
-//#include <linux/netfilter_ipv4/lockhelp.h>
+extern void (*nf_nat_rtsp_hook_expectfn)(struct nf_conn *ct, struct nf_conntrack_expect *exp);
 
 #define RTSP_PORT   554
-
-//struct ip_ct_rtsp_expect exp_rtsp_info_master_common;   // added because help is removed which had this declaration
-//struct ip_ct_rtsp_expect exp_rtsp_info_common;
-
-/* Protects rtsp part of conntracks */
-//DECLARE_LOCK_EXTERN(ip_rtsp_lock);
-extern spinlock_t ip_rtsp_lock;
 
 #endif /* __KERNEL__ */
 
 #endif /* _IP_CONNTRACK_RTSP_H */
-

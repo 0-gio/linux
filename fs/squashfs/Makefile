@@ -2,7 +2,6 @@
 # Makefile for the linux squashfs routines.
 #
 
-obj-$(CONFIG_SQUASHFS_LZMA) += squashfs.o
-squashfs-y += inode.o
-squashfs-y += squashfs2_0.o
-squashfs-y += LzmaDecode.o LzmaDecodeSize.o
+obj-$(CONFIG_SQUASHFS) += squashfs.o
+squashfs-y += block.o cache.o dir.o export.o file.o fragment.o id.o inode.o
+squashfs-y += namei.o super.o symlink.o

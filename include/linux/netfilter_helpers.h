@@ -131,4 +131,3 @@ nf_nextline(char* p, uint len, uint* poff, uint* plineoff, uint* plinelen)
 #endif /* __KERNEL__ */
 
 #endif /* _NETFILTER_HELPERS_H */
-

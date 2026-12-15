@@ -29,8 +29,7 @@ struct brport_attribute {
 #define BRPORT_ATTR(_name,_mode,_show,_store)		        \
 struct brport_attribute brport_attr_##_name = { 	        \
 	.attr = {.name = __stringify(_name), 			\
-		 .mode = _mode, 				\
-		 .owner = THIS_MODULE, },			\
+		 .mode = _mode },				\
 	.show	= _show,					\
 	.store	= _store,					\
 };
@@ -137,6 +136,43 @@ static ssize_t show_hold_timer(struct net_bridge_port *p,
 }
 static BRPORT_ATTR(hold_timer, S_IRUGO, show_hold_timer, NULL);
 
+static ssize_t store_flush(struct net_bridge_port *p, unsigned long v)
+{
+	br_fdb_delete_by_port(p->br, p, 0); // Don't delete local entry
+	return 0;
+}
+static BRPORT_ATTR(flush, S_IWUSR, NULL, store_flush);
+
+#ifdef CONFIG_ATH_HOTSPOT
+static ssize_t show_iswan(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", p->iswan);
+}
+static ssize_t store_iswan(struct net_bridge_port *p, unsigned long v)
+{
+	if (v >= 2)
+		return -ERANGE;
+	p->iswan = v;
+	return 0;
+}
+static BRPORT_ATTR(hotspot_wan, S_IRUGO | S_IWUSR,
+			 show_iswan, store_iswan);
+
+static ssize_t show_l2tif(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", p->l2tif);
+}
+static ssize_t store_l2tif(struct net_bridge_port *p, unsigned long v)
+{
+	if (v >= 2)
+		return -ERANGE;
+	p->l2tif = v;
+	return 0;
+}
+static BRPORT_ATTR(hotspot_l2tif, S_IRUGO | S_IWUSR,
+			 show_l2tif, store_l2tif);
+#endif
+
 static struct brport_attribute *brport_attrs[] = {
 	&brport_attr_path_cost,
 	&brport_attr_priority,
@@ -152,6 +188,11 @@ static struct brport_attribute *brport_attrs[] = {
 	&brport_attr_message_age_timer,
 	&brport_attr_forward_delay_timer,
 	&brport_attr_hold_timer,
+	&brport_attr_flush,
+#ifdef CONFIG_ATH_HOTSPOT
+	&brport_attr_hotspot_wan,
+	&brport_attr_hotspot_l2tif,
+#endif
 	NULL
 };
 
@@ -182,7 +223,8 @@ static ssize_t brport_store(struct kobject * kobj,
 
 	val = simple_strtoul(buf, &endp, 0);
 	if (endp != buf) {
-		rtnl_lock();
+		if (!rtnl_trylock())
+			return restart_syscall();
 		if (p->dev && p->br && brport_attr->store) {
 			spin_lock_bh(&p->br->lock);
 			ret = brport_attr->store(p, val);
@@ -211,7 +253,7 @@ int br_sysfs_addif(struct net_bridge_port *p)
 	struct brport_attribute **a;
 	int err;
 
-	err = sysfs_create_link(&p->kobj, &br->dev->class_dev.kobj, 
+	err = sysfs_create_link(&p->kobj, &br->dev->dev.kobj,
 				SYSFS_BRIDGE_PORT_LINK);
 	if (err)
 		goto out2;
@@ -222,7 +264,7 @@ int br_sysfs_addif(struct net_bridge_port *p)
 			goto out2;
 	}
 
-	err= sysfs_create_link(&br->ifobj, &p->kobj, p->dev->name);
+	err = sysfs_create_link(br->ifobj, &p->kobj, p->dev->name);
 out2:
 	return err;
 }
