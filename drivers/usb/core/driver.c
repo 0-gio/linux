@@ -160,6 +160,7 @@ static ssize_t remove_id_store(struct device_driver *driver, const char *buf,
 	spin_lock(&usb_driver->dynids.lock);
 	list_for_each_entry_safe(dynid, n, &usb_driver->dynids.list, node) {
 		struct usb_device_id *id = &dynid->id;
+
 		if ((id->idVendor == idVendor) &&
 		    (id->idProduct == idProduct)) {
 			list_del(&dynid->node);
@@ -295,9 +296,13 @@ static int usb_probe_interface(struct device *dev)
 	if (udev->authorized == 0) {
 		dev_err(&intf->dev, "Device is not authorized for usage\n");
 		return error;
+	} else if (intf->authorized == 0) {
+		dev_err(&intf->dev, "Interface %d is not authorized for usage\n",
+				intf->altsetting->desc.bInterfaceNumber);
+		return error;
 	}
 
-#if 1 /* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#if 1 /* == 20170908 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
 	if (udev->noprobe) {
 		dev_err(&intf->dev, "Probing is disabled for this device\n");
 		return error;
@@ -367,10 +372,6 @@ static int usb_probe_interface(struct device *dev)
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
 
-	/* == 20180328 AVM/VGJ - Inc USB use counter -> prevents suspension
-	 * The interface's driver must dec the counter to allow suspension ==*/
-	avm_usb_suspend_get_locked(udev);
-
 	usb_autosuspend_device(udev);
 	return error;
 
@@ -431,12 +432,10 @@ static int usb_unbind_interface(struct device *dev)
 		if (ep->streams == 0)
 			continue;
 		if (j == 0) {
-			eps = kmalloc(USB_MAXENDPOINTS * sizeof(void *),
+			eps = kmalloc_array(USB_MAXENDPOINTS, sizeof(void *),
 				      GFP_KERNEL);
-			if (!eps) {
-				dev_warn(dev, "oom, leaking streams\n");
+			if (!eps)
 				break;
-			}
 		}
 		eps[j++] = ep;
 	}
@@ -472,9 +471,6 @@ static int usb_unbind_interface(struct device *dev)
 	/* Attempt to re-enable USB3 LPM, if the disable succeeded. */
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
-
-	/* == 20180328 AVM/VGJ - Dec USB use counter -> allows suspension ==*/
-	avm_usb_suspend_put_locked(udev);
 
 	/* Unbound interfaces are always runtime-PM-disabled and -suspended */
 	if (driver->supports_autosuspend)
@@ -529,6 +525,10 @@ int usb_driver_claim_interface(struct usb_driver *driver,
 	if (dev->driver)
 		return -EBUSY;
 
+	/* reject claim if interface is not authorized */
+	if (!iface->authorized)
+		return -ENODEV;
+
 	udev = interface_to_usbdev(iface);
 
 	dev->driver = &driver->drvwrap.driver;
@@ -546,10 +546,6 @@ int usb_driver_claim_interface(struct usb_driver *driver,
 			return -ENOMEM;
 		}
 	}
-
-	/* == 20180328 AVM/VGJ - Inc USB use counter -> prevents suspension
-	 * The interface's driver must dec the counter to allow suspension ==*/
-	avm_usb_suspend_get_locked(interface_to_usbdev(iface));
 
 	/* Claimed interfaces are initially inactive (suspended) and
 	 * runtime-PM-enabled, but only if the driver has autosuspend

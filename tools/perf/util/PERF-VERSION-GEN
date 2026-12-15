@@ -25,7 +25,7 @@ then
 fi
 if test -z "$TAG"
 then
-	TAG=$(MAKEFLAGS= make -sC ../.. kernelversion | grep "^[0-9]")
+	TAG=$(MAKEFLAGS= make -sC ../.. kernelversion)
 fi
 VN="$TAG$CID"
 if test -n "$CID"

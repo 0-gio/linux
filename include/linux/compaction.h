@@ -15,7 +15,8 @@
 /* For more detailed tracepoint output */
 #define COMPACT_NO_SUITABLE_PAGE	5
 #define COMPACT_NOT_SUITABLE_ZONE	6
-/* When adding new state, please change compaction_status_string, too */
+#define COMPACT_CONTENDED		7
+/* When adding new states, please adjust include/trace/events/compaction.h */
 
 /* Used to signal whether compaction detected need_sched() or lock contention */
 /* No contention detected */
@@ -52,33 +53,33 @@ extern void compaction_defer_reset(struct zone *zone, int order,
 extern bool compaction_restarting(struct zone *zone, int order);
 
 #else
-static inline unsigned long try_to_compact_pages(gfp_t gfp_mask __maybe_unused,
-			unsigned int order __maybe_unused, int alloc_flags __maybe_unused,
-			const struct alloc_context *ac __maybe_unused,
-			enum migrate_mode mode __maybe_unused, int *contended __maybe_unused)
+static inline unsigned long try_to_compact_pages(gfp_t gfp_mask,
+			unsigned int order, int alloc_flags,
+			const struct alloc_context *ac,
+			enum migrate_mode mode, int *contended)
 {
 	return COMPACT_CONTINUE;
 }
 
-static inline void compact_pgdat(pg_data_t *pgdat __maybe_unused, int order __maybe_unused)
+static inline void compact_pgdat(pg_data_t *pgdat, int order)
 {
 }
 
-static inline void reset_isolation_suitable(pg_data_t *pgdat __maybe_unused)
+static inline void reset_isolation_suitable(pg_data_t *pgdat)
 {
 }
 
-static inline unsigned long compaction_suitable(struct zone *zone __maybe_unused, int order __maybe_unused,
-					int alloc_flags __maybe_unused, int classzone_idx __maybe_unused)
+static inline unsigned long compaction_suitable(struct zone *zone, int order,
+					int alloc_flags, int classzone_idx)
 {
 	return COMPACT_SKIPPED;
 }
 
-static inline void defer_compaction(struct zone *zone __maybe_unused, int order __maybe_unused)
+static inline void defer_compaction(struct zone *zone, int order)
 {
 }
 
-static inline bool compaction_deferred(struct zone *zone __maybe_unused, int order __maybe_unused)
+static inline bool compaction_deferred(struct zone *zone, int order)
 {
 	return true;
 }
@@ -91,12 +92,12 @@ extern void compaction_unregister_node(struct node *node);
 
 #else
 
-static inline int compaction_register_node(struct node *node __maybe_unused)
+static inline int compaction_register_node(struct node *node)
 {
 	return 0;
 }
 
-static inline void compaction_unregister_node(struct node *node __maybe_unused)
+static inline void compaction_unregister_node(struct node *node)
 {
 }
 #endif /* CONFIG_COMPACTION && CONFIG_SYSFS && CONFIG_NUMA */

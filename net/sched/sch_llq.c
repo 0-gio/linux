@@ -78,7 +78,7 @@ struct llq_class
 	struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
 	struct gnet_stats_queue           qstats;
 	struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
-	struct gnet_stats_rate_est64      rate_est;
+	struct gnet_stats_rate_est64        rate_est;
 
 	int                               refcnt;
 
@@ -219,7 +219,7 @@ static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 	/*
 	 * check classifiers
 	 */
-	if (llq->filter_list && tc_classify(skb, llq->filter_list, &res) == 0) {
+	if (llq->filter_list && tc_classify(skb, llq->filter_list, &res, false) == 0) {
 		if ((cl = llq_find(res.classid, sch)) != 0)
 			return cl;
 	}
@@ -500,7 +500,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 			continue;
 		cl = head->classes;
 		if (head->nclasses == 1) {
-			if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+			if (cl->q->q.qlen > 1 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 				cl->qstats.drops++;
 				sch->qstats.drops++;
 				sch->q.qlen--;
@@ -523,7 +523,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 
 		if (cl == 0) cl = head->classes; /* should not happen */
 
-		if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+		if (cl->q->q.qlen > 1 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 			cl->qstats.drops++;
 			sch->qstats.drops++;
 			sch->q.qlen--;
@@ -672,7 +672,7 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 
 	if (   gnet_stats_copy_basic(d, NULL, &cl->bstats) < 0
 	    || gnet_stats_copy_rate_est(d, &cl->bstats, &cl->rate_est) < 0
-	    || gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->q->q.qlen) < 0)
+	    || gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->qstats.qlen) < 0)
 		return -1;
 
 	return gnet_stats_copy_app(d, &cl->tbstats, sizeof(cl->tbstats));
@@ -1162,7 +1162,7 @@ struct Qdisc_ops llq_qdisc_ops =
 
 static int __init llq_module_init(void)
 {
-	printk(KERN_INFO "sch_llq: %s %s\n", __DATE__, __TIME__);
+	/*--- printk(KERN_INFO "sch_llq: %s %s\n", __DATE__, __TIME__); ---*/
 	return register_qdisc(&llq_qdisc_ops);
 }
 static void __exit llq_module_exit(void)

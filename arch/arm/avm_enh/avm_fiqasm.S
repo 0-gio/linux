@@ -28,7 +28,7 @@
 
 #include <asm/avm_enh/avm_gic.h>
 
-#ifdef CONFIG_ARCH_IPQ40XX
+#ifdef CONFIG_ARCH_QCOM
 #include <mach/avm_gic_smc.h>
 #endif
 
@@ -80,7 +80,7 @@ avm_secmon_fiqhandler_begin:
 	.long	0x00000000
 	.long	0x00000000
 
-#ifndef CONFIG_ARCH_IPQ40XX
+#ifndef CONFIG_ARCH_QCOM
 
 #if 0
 ENTRY(avm_secmon_fiqhandler)
@@ -201,13 +201,13 @@ avm_fiq_stacks:
 
 	.text
 	.global avm_fiqhandler_regsave
-#ifdef CONFIG_ARCH_IPQ40XX
+#ifdef CONFIG_ARCH_QCOM
 	.global jump_into_linux
 #endif
 	.global avm_fiq_handler_begin
 	.global avm_fiq_handler_end
 
-#ifndef CONFIG_ARCH_IPQ40XX
+#ifndef CONFIG_ARCH_QCOM
 
 /* Secmon-FIQ Transition, ab hier im FIQ-Modus
     - R0: SPSR, R0_orig in avm_secmon_fiqhandler_begin
@@ -271,7 +271,7 @@ avm_fiq_stacks:
 
 	//subs	pc, lr, #4
 
-#else   // #ifndef CONFIG_ARCH_IPQ40XX
+#else   // #ifndef CONFIG_ARCH_QCOM
 
 /* Secmon-FIQ Transition, ab hier im FIQ-Modus
    CPU MODE: FIRQ non-secure
@@ -363,7 +363,7 @@ avm_fiq_handler_begin:
 	ldr	r11, [r9], #4
 	ldr	r12, [r9]
 
-#ifndef CONFIG_ARCH_IPQ40XX
+#ifndef CONFIG_ARCH_QCOM
 	/* Hoechste anliegende Prioritaet lesen */
 	ldr	r9, [r12, #OFFSET_ICCHPIR]
 
@@ -376,19 +376,9 @@ avm_fiq_handler_begin:
 
 	/* Ack für den Interrupt nur im nicht-Watchdog Fall; Interrupt-Nr jetzt in R9 */
 	moveq	r9, r8
-#endif
-
-#ifdef CONFIG_ARCH_IPQ40XX
-	/* beq 6f*/
-    	movw r0, #:lower16:AVM_SMC_GIC_ACK
-	movt r0, #:upper16:AVM_SMC_GIC_ACK
-    //.arch_extension sec
-    	smc #0
-    	mov r9, r0
-#else
 	ldrne	r9, [r12, #OFFSET_ICCIAR]
 #endif
-6:
+
         /* --- Kern der FIQ-Routine ---
 
 	/* Register
@@ -432,25 +422,16 @@ avm_fiq_handler_begin:
         /* ---------------------------- */
 
 
-#ifndef CONFIG_ARCH_IPQ40XX
+#ifndef CONFIG_ARCH_QCOM
 	/* Watchdog */
 	cmp	r9, #AVM_IRQ_WD			@ Watchdog? Dann spaetes Ack, denn wir kommen nur hierher,
 						@ wenn auf der anderen CPU das Handling bereits begonnen hat.
 	//ldreq	r9, [r12, #OFFSET_ICCIAR]
-#endif
 
 	/* EOI */
-#ifdef CONFIG_ARCH_IPQ40XX
-	/* beq 7f*/
-	movw r0, #:lower16:AVM_SMC_GIC_EOI
-	movt r0, #:upper16:AVM_SMC_GIC_EOI
-	mov  r1, r9
-    //.arch_extension sec
-	smc #0
-#else
 	strne	r9, [r12, #OFFSET_ICCEOIR]
 #endif
-7:
+
         /* ---------------------------- */
 
 
@@ -464,6 +445,12 @@ avm_fiq_handler_begin:
 	ldmia	r0!, {r1-r12}			@ R1 - R12 wieder herstellen
 	ldr	sp, [r0], #4
 	ldr	lr, [r0], #4
+
+	/* siehe ARM DDI 0406C.bID072512 Abschnitt A3.4 'Synchronization and semaphores',
+	   und besonders die Unterabschnitte A3.4.4 und A3.4.5.
+	   Bitte auch den Kommentar in ./arch/arm/include/asm/atomic.h beachten! */
+	clrex
+
 	ldmia   sp!, {r0,pc}^			@ Zum Schluss R0 und PC holen, mit Modewechsel ueber SPSR ...
 
 ENDPROC(avm_fiq_handler)

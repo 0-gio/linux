@@ -102,8 +102,15 @@ static ssize_t ageing_time_show(struct device *d,
 
 static int set_ageing_time(struct net_bridge *br, unsigned long val)
 {
-	br->ageing_time = clock_t_to_jiffies(val);
-	return 0;
+	int ret;
+
+	if (!rtnl_trylock())
+		return restart_syscall();
+
+	ret = br_set_ageing_time(br, val);
+	rtnl_unlock();
+
+	return ret;
 }
 
 static ssize_t ageing_time_store(struct device *d,
@@ -743,62 +750,55 @@ static ssize_t default_pvid_store(struct device *d,
 static DEVICE_ATTR_RW(default_pvid);
 #endif
 
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-static ssize_t show_mac_entry_discard_counter(struct device *d,
-                struct device_attribute *attr, char *buf)
-{
-    struct net_bridge *br = to_bridge(d);
-    return sprintf(buf, "%u\n", br->mac_entry_discard_counter);
-}
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
 
-static int set_mac_entry_discard_counter(struct net_bridge *br, unsigned long val)
-{
-    br->mac_entry_discard_counter = val;
-    return 0;
-}
-
-static ssize_t store_mac_entry_discard_counter(struct device *d,
-                 struct device_attribute *attr,
-                 const char *buf, size_t len)
-{
-    return store_bridge_parm(d, buf, len, set_mac_entry_discard_counter);
-}
-static DEVICE_ATTR(mac_entry_discard_counter, S_IRUGO | S_IWUSR, show_mac_entry_discard_counter,
-        store_mac_entry_discard_counter);
-#endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-static ssize_t max_fdb_entries_show(struct device *d,
-				  struct device_attribute *attr, char *buf)
+static ssize_t avm_flood_ratelimit_show(struct device *d,
+				   struct device_attribute *attr,
+				   char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->max_br_fdb_entries);
+	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
+	                                atomic_read(&br->avm_flood_credits));
 }
 
-static int set_max_fdb_entries(struct net_bridge *br, unsigned long val)
+static ssize_t avm_flood_ratelimit_store(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf, size_t len)
 {
-	spin_lock_bh(&br->lock);
-	br_set_fdb_limit(br, NULL, 0, 0, (int)val);
-	spin_unlock_bh(&br->lock);
+	/* Specify an initial amount of packets that are not rate limited */
+	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
+}
+
+static DEVICE_ATTR_RW(avm_flood_ratelimit);
+
+static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
+						     struct device_attribute *attr,
+						     char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
+}
+
+
+static ssize_t set_rate(struct net_bridge *br, unsigned long v)
+{
+	if (v > INT_MAX)
+		return -EINVAL;
+
+	br->avm_flood_credits_recov_rate = v;
 	return 0;
 }
 
-static ssize_t max_fdb_entries_store(struct device *d,
-				   struct device_attribute *attr,
-				   const char *buf, size_t len)
+static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf, size_t len)
 {
-	return store_bridge_parm(d, buf, len, set_max_fdb_entries);
+	/* Specify packets per seconds */
+	return store_bridge_parm(d, buf, len, set_rate);
 }
-static DEVICE_ATTR_RW(max_fdb_entries);
 
-static ssize_t used_fdb_entries_show(struct device *d, struct device_attribute *attr,
-			      char *buf)
-{
-	return sprintf(buf, "%d\n", to_bridge(d)->used_br_fdb_entries);
-}
-static DEVICE_ATTR_RO(used_fdb_entries);
+static DEVICE_ATTR_RW(avm_flood_ratelimit_recover_rate);
 #endif
-
 
 static struct attribute *bridge_attrs[] = {
 	&dev_attr_forward_delay.attr,
@@ -819,9 +819,6 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_topology_change_timer.attr,
 	&dev_attr_gc_timer.attr,
 	&dev_attr_group_addr.attr,
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-    &dev_attr_mac_entry_discard_counter.attr,
-#endif
 	&dev_attr_flush.attr,
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&dev_attr_multicast_router.attr,
@@ -849,9 +846,9 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_vlan_protocol.attr,
 	&dev_attr_default_pvid.attr,
 #endif
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-	&dev_attr_max_fdb_entries.attr,
-	&dev_attr_used_fdb_entries.attr,
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
+	&dev_attr_avm_flood_ratelimit.attr,
+	&dev_attr_avm_flood_ratelimit_recover_rate.attr,
 #endif
 	NULL
 };

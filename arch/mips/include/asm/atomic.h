@@ -30,7 +30,7 @@
  *
  * Atomically reads the value of @v.
  */
-#define atomic_read(v)		ACCESS_ONCE((v)->counter)
+#define atomic_read(v)		READ_ONCE((v)->counter)
 
 /*
  * atomic_set - set atomic variable
@@ -39,7 +39,7 @@
  *
  * Atomically sets the value of @v to @i.
  */
-#define atomic_set(v, i)		((v)->counter = (i))
+#define atomic_set(v, i)	WRITE_ONCE((v)->counter, (i))
 
 #define ATOMIC_OP(op, c_op, asm_op)					      \
 static __inline__ void atomic_##op(int i, atomic_t * v)			      \
@@ -137,6 +137,10 @@ static __inline__ int atomic_##op##_return(int i, atomic_t * v)		      \
 ATOMIC_OPS(add, +=, addu)
 ATOMIC_OPS(sub, -=, subu)
 
+ATOMIC_OP(and, &=, and)
+ATOMIC_OP(or, |=, or)
+ATOMIC_OP(xor, ^=, xor)
+
 #undef ATOMIC_OPS
 #undef ATOMIC_OP_RETURN
 #undef ATOMIC_OP
@@ -205,6 +209,87 @@ static __inline__ int atomic_sub_if_positive(int i, atomic_t * v)
 
 	smp_llsc_mb();
 
+	return result;
+}
+
+/*
+ *  return the incremented value if value < max_value
+ *  if incremented value == max_value so do not write and return -1
+ */
+static __inline__ int atomic_inc_with_max_return(atomic_t * v, unsigned int max_value)
+{
+	int result;
+	max_value -= 1; /* exclusiv */
+
+	smp_mb__before_llsc();
+
+	if (kernel_uses_llsc && R10000_LLSC_WAR) {
+        panic("atomic_inc_with_max_return not implemented\n");
+	} else if (kernel_uses_llsc) {
+		int temp;
+		int inc;
+
+		do {
+			__asm__ __volatile__(
+                      "	.set	push						                            \n"
+                      "	.set	mips32r2					                            \n"
+                      "	ll	    %[temp], %[counter]	# atomic_add_return	                \n"
+                      "	sltu	%[inc], %[temp], %[max_value] # temp kleiner max_value 	\n"
+                      "	addu	%[result], %[temp], %[inc]			                    \n"
+                      "	sc	    %[result], %[counter]				                    \n"
+                      "	.set	pop						                                \n"
+                      : [inc] "=&r" (inc), [result] "=&r" (result), [temp] "=&r" (temp), [counter] "+m" (v->counter)
+                      : [max_value] "Ir" (max_value)
+                      );
+        } while (unlikely(!result));
+        if(inc == 0) 
+            result = -1;
+        else 
+            result = temp + inc;
+	} else {
+        panic("atomic_inc_with_max_return not implemented\n");
+	}
+
+	smp_llsc_mb();
+
+	return result;
+}
+
+/*
+ *  return the incremented value if value < max_value
+ *  if incremented value == max_value so write and return zero 
+ */
+static __inline__ int atomic_inc_with_wrap_return(atomic_t * v, unsigned int max_value)
+{
+	int result;
+	max_value -= 1; /* exclusiv */
+
+	smp_mb__before_llsc();
+	if (kernel_uses_llsc && R10000_LLSC_WAR) {
+        panic("atomic_inc_with_max_return not implemented\n");
+	} else if (kernel_uses_llsc) {
+        int temp;
+        int inc;
+
+		do {
+			__asm__ __volatile__(
+                        "	.set	push						                            \n"
+                        "	.set	mips32r2					                            \n"
+                        "	ll	    %[temp], %[counter]	# atomic_add_return	                \n"
+                        "	sltu	%[inc], %[temp], %[max_value] # temp kleiner max_value 	\n"
+                        "	movz	%[temp], %[inc], %[inc]			                        \n"
+                        "	addu	%[result], %[temp], %[inc]			                    \n"
+                        "	sc	    %[result], %[counter]				                    \n"
+                        "	.set	pop                                                     \n"
+                        : [inc] "=&r" (inc), [result] "=&r" (result), [temp] "=&r" (temp), [counter] "+m" (v->counter)
+                        : [max_value] "Ir" (max_value)
+		);
+		} while (unlikely(!result));
+		result = temp + inc;
+	} else {
+        panic("atomic_inc_with_max_return not implemented\n");
+	}
+	smp_llsc_mb();
 	return result;
 }
 
@@ -311,14 +396,14 @@ static __inline__ int __atomic_add_unless(atomic_t *v, int a, int u)
  * @v: pointer of type atomic64_t
  *
  */
-#define atomic64_read(v)	ACCESS_ONCE((v)->counter)
+#define atomic64_read(v)	READ_ONCE((v)->counter)
 
 /*
  * atomic64_set - set atomic variable
  * @v: pointer of type atomic64_t
  * @i: required value
  */
-#define atomic64_set(v, i)	((v)->counter = (i))
+#define atomic64_set(v, i)	WRITE_ONCE((v)->counter, (i))
 
 #define ATOMIC64_OP(op, c_op, asm_op)					      \
 static __inline__ void atomic64_##op(long i, atomic64_t * v)		      \
@@ -416,6 +501,9 @@ static __inline__ long atomic64_##op##_return(long i, atomic64_t * v)	      \
 
 ATOMIC64_OPS(add, +=, daddu)
 ATOMIC64_OPS(sub, -=, dsubu)
+ATOMIC64_OP(and, &=, and)
+ATOMIC64_OP(or, |=, or)
+ATOMIC64_OP(xor, ^=, xor)
 
 #undef ATOMIC64_OPS
 #undef ATOMIC64_OP_RETURN
@@ -500,7 +588,7 @@ static __inline__ long atomic64_sub_if_positive(long i, atomic64_t * v)
  * @u: ...unless v is equal to u.
  *
  * Atomically adds @a to @v, so long as it was not @u.
- * Returns the old value of @v.
+ * Returns true iff @v was not @u.
  */
 static __inline__ int atomic64_add_unless(atomic64_t *v, long a, long u)
 {

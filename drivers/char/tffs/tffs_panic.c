@@ -868,6 +868,11 @@ static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason){
 			/* These are almost always orderly shutdowns. */
 			return;
 		case KMSG_DUMP_OOPS:
+#ifdef CONFIG_AVM_FASTIRQ
+#ifdef CONFIG_ARCH_QCOM
+			return; // We want to split OOPS and PANIC
+#endif
+#endif
 		case KMSG_DUMP_PANIC:
 			panicking = true;
 			break;
@@ -1027,6 +1032,11 @@ static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason,
 		/* These are almost always orderly shutdowns. */
 			return;
 		case KMSG_DUMP_OOPS:
+#ifdef CONFIG_AVM_FASTIRQ
+#ifdef CONFIG_ARCH_QCOM
+			return; // We want to split OOPS and PANIC
+#endif
+#endif
 		case KMSG_DUMP_PANIC:
 			panicking = true;
 			break;

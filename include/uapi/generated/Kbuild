@@ -1,3 +1,0 @@
-#if CONFIG_AVM_ENHANCED
-header-y += autoconf.h
-#endif CONFIG_AVM_ENHANCED
