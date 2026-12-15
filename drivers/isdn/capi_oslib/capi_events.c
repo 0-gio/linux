@@ -7,7 +7,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int Capi_Set_Events(struct capi_events *E __attribute((unused)), unsigned int SetEvents __attribute((unused)), int AndOr __attribute((unused))) {
+int Capi_Set_Events(struct capi_events *E, unsigned int SetEvents, int AndOr) {
     return 0;
 }
 

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -17,7 +17,6 @@
 
 #include <linux/interrupt.h>
 #include <linux/timer.h>
-#include <linux/sched.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/module.h>
@@ -37,6 +36,7 @@
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
+#include <asm/mips-boards/prom.h>
 #include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
 #include <linux/adm_reg.h>
@@ -73,29 +73,33 @@
 /* alle 200ms Register aktualisieren */
 #define MAX_SERIAL_REGISTER_AGE (HZ / 4)
 struct adm_struct adm_serial_register;
+static unsigned long serial_register_timestamp[NUMBER_OF_SERIAL_REGISTERS];
+#if !defined(CONFIG_FUSIV_VX180)
 static unsigned int *serial_register = (unsigned int *) &adm_serial_register;
-#define ADM_SERIAL_SIZE 42
-static unsigned short adm_serial_registers[ADM_SERIAL_SIZE] = {
-/* 3 */  REG_ADM_LC_ID, REG_ADM_LC_STATUS0, REG_ADM_LC_STATUS2,
-/* 6 */  REG_ADM_LC_RXPKTCNT0, REG_ADM_LC_RXPKTCNT1, REG_ADM_LC_RXPKTCNT2, REG_ADM_LC_RXPKTCNT3, REG_ADM_LC_RXPKTCNT4, REG_ADM_LC_RXPKTCNT5,
-/* 6 */  REG_ADM_LC_RXPKTBYTECNT0, REG_ADM_LC_RXPKTBYTECNT1, REG_ADM_LC_RXPKTBYTECNT2, REG_ADM_LC_RXPKTBYTECNT3, REG_ADM_LC_RXPKTBYTECNT4, REG_ADM_LC_RXPKTBYTECNT5,
-/* 6 */  REG_ADM_LC_TXPKTCNT0, REG_ADM_LC_TXPKTCNT1, REG_ADM_LC_TXPKTCNT2, REG_ADM_LC_TXPKTCNT3, REG_ADM_LC_TXPKTCNT4, REG_ADM_LC_TXPKTCNT5,
-/* 6 */  REG_ADM_LC_TXPKTBYTECNT0, REG_ADM_LC_TXPKTBYTECNT1, REG_ADM_LC_TXPKTBYTECNT2, REG_ADM_LC_TXPKTBYTECNT3, REG_ADM_LC_TXPKTBYTECNT4, REG_ADM_LC_TXPKTBYTECNT5,
-/* 6 */  REG_ADM_LC_COLLISIONCNT0, REG_ADM_LC_COLLISIONCNT1, REG_ADM_LC_COLLISIONCNT2, REG_ADM_LC_COLLISIONCNT3, REG_ADM_LC_COLLISIONCNT4, REG_ADM_LC_COLLISIONCNT5,
-/* 6 */  REG_ADM_LC_ERRCNT0, REG_ADM_LC_ERRCNT1, REG_ADM_LC_ERRCNT2, REG_ADM_LC_ERRCNT3, REG_ADM_LC_ERRCNT4, REG_ADM_LC_ERRCNT5,
-/* 3 */  REG_ADM_LC_OVERFLOWFLAG0, REG_ADM_LC_OVERFLOWFLAG2, REG_ADM_LC_OVERFLOWFLAG4
-/* => 42 */
+static int adm_serial_registers[] = {
+    REG_ADM_LC_ID, REG_ADM_LC_STATUS0, REG_ADM_LC_STATUS2,
+    REG_ADM_LC_RXPKTCNT0, REG_ADM_LC_RXPKTCNT1, REG_ADM_LC_RXPKTCNT2, REG_ADM_LC_RXPKTCNT3, REG_ADM_LC_RXPKTCNT4, REG_ADM_LC_RXPKTCNT5,
+    REG_ADM_LC_RXPKTBYTECNT0, REG_ADM_LC_RXPKTBYTECNT1, REG_ADM_LC_RXPKTBYTECNT2, REG_ADM_LC_RXPKTBYTECNT3, REG_ADM_LC_RXPKTBYTECNT4, REG_ADM_LC_RXPKTBYTECNT5,
+    REG_ADM_LC_TXPKTCNT0, REG_ADM_LC_TXPKTCNT1, REG_ADM_LC_TXPKTCNT2, REG_ADM_LC_TXPKTCNT3, REG_ADM_LC_TXPKTCNT4, REG_ADM_LC_TXPKTCNT5,
+    REG_ADM_LC_TXPKTBYTECNT0, REG_ADM_LC_TXPKTBYTECNT1, REG_ADM_LC_TXPKTBYTECNT2, REG_ADM_LC_TXPKTBYTECNT3, REG_ADM_LC_TXPKTBYTECNT4, REG_ADM_LC_TXPKTBYTECNT5,
+    REG_ADM_LC_COLLISIONCNT0, REG_ADM_LC_COLLISIONCNT1, REG_ADM_LC_COLLISIONCNT2, REG_ADM_LC_COLLISIONCNT3, REG_ADM_LC_COLLISIONCNT4, REG_ADM_LC_COLLISIONCNT5,
+    REG_ADM_LC_ERRCNT0, REG_ADM_LC_ERRCNT1, REG_ADM_LC_ERRCNT2, REG_ADM_LC_ERRCNT3, REG_ADM_LC_ERRCNT4, REG_ADM_LC_ERRCNT5,
+    REG_ADM_LC_OVERFLOWFLAG0, REG_ADM_LC_OVERFLOWFLAG2, REG_ADM_LC_OVERFLOWFLAG4,
+    -1
 };
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
-static const unsigned short adm_port_registers[] = {
+static const unsigned int adm_port_registers[] = {
     REG_ADM_LC_PORT0_CONF, REG_ADM_LC_PORT1_CONF, REG_ADM_LC_PORT2_CONF,
     REG_ADM_LC_PORT3_CONF, REG_ADM_LC_PORT4_CONF, REG_ADM_LC_PORT5_CONF
 };
 
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static const unsigned int adm_port_link_bits[] = {
     ADM_STATUS0_PORT0_LINKUP, ADM_STATUS0_PORT1_LINKUP, ADM_STATUS0_PORT2_LINKUP,
     ADM_STATUS0_PORT3_LINKUP, ADM_STATUS0_PORT4_LINKUP, 0, 0
 };
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 static const unsigned int adm_vlan_port_map[] = {
     (1 << 0), (1 << 2), (1 << 4), (1 << 6), (1 << 7), (1 << 8)
@@ -103,25 +107,342 @@ static const unsigned int adm_vlan_port_map[] = {
 
 static tantos_switch_struct tantos_switch_memory;
 tantos_ports_struct *tantos_ports = (tantos_ports_struct *) &tantos_switch_memory;
+#if !defined(CONFIG_FUSIV_VX180)
 static tantos_switch_struct *tantos_switch = &tantos_switch_memory;
 static tantos_phy_struct tantos_phy_memory[7];
 static tantos_phy_struct *tantos_phys = tantos_phy_memory;
 static tantos_counter_struct tantos_counter_memory[7];
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
+#define read_serial_register_timestamp(reg) _read_serial_register_timestamp(reg, __FILE__, __LINE__)
+inline static unsigned long _read_serial_register_timestamp(unsigned int reg, char *file, int line) {
+    if(reg >= sizeof(serial_register_timestamp) / sizeof(serial_register_timestamp[0])) {
+        panic("[%s] illegal index 0x%x (max=%x) (%s, %u)\n", __FUNCTION__,
+                reg, sizeof(serial_register_timestamp) / sizeof(serial_register_timestamp[0]),
+                file, line);
+    } else {
+        return serial_register_timestamp[reg];
+    }
+}
+
+#define write_serial_register_timestamp(reg, value) _write_serial_register_timestamp(reg, value, __FILE__, __LINE__)
+inline static void _write_serial_register_timestamp(unsigned int reg, unsigned long value, char *file, int line) {
+    if(reg >= sizeof(serial_register_timestamp) / sizeof(serial_register_timestamp[0])) {
+        panic("[%s] illegal index 0x%x (max=%x, %s, %d)\n", __FUNCTION__,
+                reg, sizeof(serial_register_timestamp) / sizeof(serial_register_timestamp[0]),
+                file, line);
+    } else {
+        serial_register_timestamp[reg] = value;
+    }
+}
 
 /*------------------------------------------------------------------------------------------*\
  * The configuration is defined in cpphy_switch.c                                           *
 \*------------------------------------------------------------------------------------------*/
 extern cpmac_switch_configuration_t switch_configuration[CPMAC_SWITCH_CONF_MAX_PRODUCTS][CPMAC_MODE_MAX_NO];
 
+#if !defined(CONFIG_FUSIV_VX180)
+
 /*------------------------------------------------------------------------------------------*\
  * initialize GPIO pins.  output mode, low
 \*------------------------------------------------------------------------------------------*/
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static void adm_gpio_init(void) {
+    /*--- set pins GPIO, OUTPUT, LOW ---*/
+    avm_gpio_ctrl(GPIO_BIT_FSER_CLK, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_ctrl(GPIO_BIT_MII_DIO, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_ctrl(GPIO_BIT_MII_DCLK, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_set_bitmask(GPIO_MASK_MII_DCLK | GPIO_MASK_MII_DIO | GPIO_MASK_FSER_CLK, 0);
+}
+
 static void adm_gpio_finit(void) {
     avm_gpio_ctrl(GPIO_BIT_FSER_CLK, FUNCTION_PIN, GPIO_OUTPUT_PIN);
     avm_gpio_ctrl(GPIO_BIT_MII_DIO, FUNCTION_PIN, GPIO_OUTPUT_PIN);
     avm_gpio_ctrl(GPIO_BIT_MII_DCLK, FUNCTION_PIN, GPIO_OUTPUT_PIN);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * read one bit from mdio port
+\*------------------------------------------------------------------------------------------*/
+static int adm_mdio_readbit(void) {
+    return avm_gpio_in_bit(GPIO_BIT_MII_DIO);
+}
+
+/*------------------------------------------------------------------------------------------*\
+  MDIO mode selection
+  0 -> output
+  1 -> input
+  switch input/output mode of GPIO 0
+\*------------------------------------------------------------------------------------------*/
+static void adm_mdio_mode(int mode) {
+    avm_gpio_ctrl(GPIO_BIT_MII_DIO, GPIO_PIN, (GPIO_DIR)mode);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void adm_mdc_hi(void) {
+    avm_gpio_out_bit(GPIO_BIT_MII_DCLK, 1);
+}
+
+static void adm_mdio_hi(void) {
+    avm_gpio_out_bit(GPIO_BIT_MII_DIO, 1);
+}
+
+static void adm_mdcs_hi(void) {
+    avm_gpio_out_bit(GPIO_BIT_FSER_CLK, 1);
+}
+
+static void adm_mdc_lo(void) {
+    avm_gpio_out_bit(GPIO_BIT_MII_DCLK, 0);
+}
+
+static void adm_mdio_lo(void) {
+    avm_gpio_out_bit(GPIO_BIT_MII_DIO, 0);
+}
+
+static void adm_mdcs_lo(void) {
+    avm_gpio_out_bit(GPIO_BIT_FSER_CLK, 0);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * mdc pulse
+ * 0 -> 1 -> 0
+\*------------------------------------------------------------------------------------------*/
+static void adm_mdc_pulse(void) {
+    adm_mdc_lo();
+    udelay(ADM_SW_MDC_DOWN_DELAY);
+    adm_mdc_hi();
+    udelay(ADM_SW_MDC_UP_DELAY);
+    adm_mdc_lo();
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * mdc toggle
+ * 1 -> 0
+\*------------------------------------------------------------------------------------------*/
+static void adm_mdc_toggle(void) {
+    adm_mdc_hi();
+    udelay(ADM_SW_MDC_UP_DELAY);
+    adm_mdc_lo();
+    udelay(ADM_SW_MDC_DOWN_DELAY);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * enable eeprom write
+ * For ATC 93C66 type EEPROM; accessing ADM6996 internal EEPROM type registers
+\*------------------------------------------------------------------------------------------*/
+static void adm_eeprom_write_enable(void) {
+    unsigned int op;
+
+    adm_mdcs_lo();
+    adm_mdc_lo();
+    adm_mdio_hi();
+    udelay(ADM_SW_CS_DELAY);
+    /* enable chip select */
+    adm_mdcs_hi();
+    udelay(ADM_SW_CS_DELAY);
+    /* start bit */
+    adm_mdio_hi();
+    adm_mdc_pulse();
+
+    /* eeprom write enable */
+    op = ADM_SW_BIT_MASK_4;
+    while(op) {
+        if(op & ADM_SW_EEPROM_WRITE_ENABLE)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    op = ADM_SW_BIT_MASK_1 << (EEPROM_TYPE - 3);
+    while(op) {
+        adm_mdio_lo();
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+    /* disable chip select */
+    adm_mdcs_lo();
+    udelay(ADM_SW_CS_DELAY);
+    adm_mdc_pulse();
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * disable eeprom write
+\*------------------------------------------------------------------------------------------*/
+static void adm_eeprom_write_disable(void) {
+    unsigned int op;
+
+    adm_mdcs_lo();
+    adm_mdc_lo();
+    adm_mdio_hi();
+    udelay(ADM_SW_CS_DELAY);
+    /* enable chip select */
+    adm_mdcs_hi();
+    udelay(ADM_SW_CS_DELAY);
+
+    /* start bit */
+    adm_mdio_hi();
+    adm_mdc_pulse();
+    /* eeprom write disable */
+    op = ADM_SW_BIT_MASK_4;
+    while(op) {
+        if(op & ADM_SW_EEPROM_WRITE_DISABLE)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    op = ADM_SW_BIT_MASK_1 << (EEPROM_TYPE - 3);
+    while(op) {
+        adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+    /* disable chip select */
+    adm_mdcs_lo();
+    udelay(ADM_SW_CS_DELAY);
+    adm_mdc_pulse();
+}
+
+/*------------------------------------------------------------------------------------------*\
+  read registers from ADM6996
+  32 Bit Mode:
+    serial registers start at 0x200 (addr bit 9 = 1b)
+    EEPROM registers -> shifted to 16bits; Serial registers -> 32bits
+  Autodetect with addr == 0x0: (checks for EEPROM Signature)
+\*------------------------------------------------------------------------------------------*/
+static unsigned int adm_read_adml(unsigned int addr) {
+    unsigned int op, dat;
+
+    adm_gpio_init();
+
+    adm_mdcs_hi();
+    udelay(ADM_SW_CS_DELAY);
+
+    adm_mdcs_lo();
+    adm_mdc_lo();
+    adm_mdio_lo();
+
+    udelay(ADM_SW_CS_DELAY);
+
+    /* preamble, 32 bit 1 */
+    adm_mdio_hi();
+    op = ADM_SW_BIT_MASK_32;
+    while(op) {
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    /* command start (01b) */
+    /*--- adm_write_bits_pulsed(ADM_SW_SMI_START, 2); ---*/
+    op = ADM_SW_BIT_MASK_2;
+    while(op) {
+        if(op & ADM_SW_SMI_START)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    /* read command (10b) */
+    /*--- adm_write_bits_pulsed(ADM_SW_SMI_READ, 2); ---*/
+    op = ADM_SW_BIT_MASK_2;
+    while(op) {
+        if(op & ADM_SW_SMI_READ)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    /* send address A9 ~ A0 */
+    /*--- adm_write_bits_pulsed(addr, 10); ---*/
+    op = ADM_SW_BIT_MASK_10;
+    while(op) {
+        if(op & addr)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    /* set MDIO pin to input mode */
+    adm_mdio_mode(ADM_SW_MDIO_INPUT);
+
+    /* turnaround bits */
+    op = ADM_SW_BIT_MASK_2;
+    adm_mdio_hi();
+    while(op) {
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    udelay(ADM_SW_MDC_DOWN_DELAY);
+
+    /* start read data */
+    dat = 0;
+    if(!addr) {
+        /* Autodetect: erstmal nur 16 Bit lesen, weil Mode unbekannt ist */
+        op = ADM_SW_BIT_MASK_16;
+    } else {
+        op = ADM_SW_BIT_MASK_32;
+    }
+    while(op) {
+        dat <<= 1;
+        if(adm_mdio_readbit())
+            dat |= 1;
+        adm_mdc_toggle();
+        op >>= 1;
+    }
+    if(!addr && (dat != 0x4154)) {
+        /* Autodetect: im 32 Bit Mode die restlichen 16 Bit lesen */
+        op = ADM_SW_BIT_MASK_16;
+        while(op) {
+            dat <<= 1;
+            if(adm_mdio_readbit())
+                dat |= 1;
+            adm_mdc_toggle();
+            op >>= 1;
+        }
+    }
+
+    /* set MDIO to output mode */
+    adm_mdio_mode(ADM_SW_MDIO_OUTPUT);
+
+    /* dummy clock */
+    op = ADM_SW_BIT_MASK_4;
+    adm_mdio_lo();
+    while(op) {
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    adm_mdc_lo();
+    adm_mdio_lo();
+    adm_mdcs_hi();
+
+    /* EEPROM registers */
+    if(!(addr & ADM_SERIAL_OFFSET))
+    {
+        if(addr & 1)
+            dat >>= 16;
+        else
+        dat &= 0xffff;
+    }
+    return dat;
 }
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
@@ -129,55 +450,63 @@ static void adm_gpio_finit(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int adm_read_32Bit_cached(cpphy_mdio_t *mdio, unsigned int addr) {
-    unsigned int address, data;
+    unsigned int address, data = 0;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ))
         return 0;
 
     /* Counter Register lesen */
     address = (addr - 0xa0) >> 1;
-    data =   mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f) 
-          + (mdio_read(mdio, (unsigned short) ((addr + 1)) >> 5, (addr + 1) & 0x1f) << 16);
+    /*--- if(   (mdio->Mode & CPPHY_SWITCH_MODE_16BIT) ---*/ /* No caching for 16 bit hardware mdio access */
+       /*--- || (unsigned int)(jiffies - read_serial_register_timestamp(address)) > MAX_SERIAL_REGISTER_AGE) { ---*/
+        /* Invalid cache value of register */
+        write_serial_register_timestamp(address, jiffies);
+        if(mdio->Mode & CPPHY_SWITCH_MODE_16BIT) {
+            data = cpphy_mdio_user_access_read(mdio, addr & 0x1f, addr >> 5) +
+                  (cpphy_mdio_user_access_read(mdio, (addr + 1) & 0x1f, (addr + 1) >> 5) << 16);
+        }
+#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+          else {
+            data = adm_read_adml(address + ADM_DEVICE_ADDRESS + ADM_SERIAL_OFFSET);
+        }
+#       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+        if(address >= sizeof(adm_serial_register) / sizeof(serial_register[0])) {
+            panic("write: serial_register[%x] out of index (max 0x%x)\n", address, sizeof(adm_serial_register) / sizeof(serial_register[0]));
+        }
+        serial_register[address] = data;
+        return data;
+    /*--- } ---*/
     if(address >= sizeof(adm_serial_register) / sizeof(serial_register[0])) {
         panic("read: serial_register[%x] out of index (max 0x%x)\n", address, sizeof(adm_serial_register) / sizeof(serial_register[0]));
     }
-    serial_register[address] = data;
-    return data;
+    return serial_register[address];
 }
 
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned short adm_read(cpphy_mdio_t *mdio, unsigned short addr) {
+unsigned int adm_read(cpphy_mdio_t *mdio, unsigned short addr) {
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ)) {
         DEB_INFO("adm_read called without being allowed to read!\n");
         return 0;
     }
 
-    return mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f);
+    if(mdio->Mode & CPPHY_SWITCH_MODE_16BIT) {
+        return cpphy_mdio_user_access_read(mdio, addr & 0x1f, addr >> 5);
+    } else {
+#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+        return adm_read_adml(addr + ADM_DEVICE_ADDRESS);
+#       else /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+        return 0xdead;
+#       endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    }
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int adm_read_32(cpphy_mdio_t *mdio, unsigned int addr) {
-    if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ)) {
-        DEB_INFO("[%s] called without being allowed to read!\n", __FUNCTION__);
-        return 0;
-    }
-    if(addr >= (1u << 16)) {
-        DEB_WARN("[%s] No 32 bit reads possible\n", __FUNCTION__);
-        return 0;
-    }
-
-    return mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if 0
-static unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
+unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
     unsigned int count = 0, first, second;
 
     first = adm_read(mdio, addr);
@@ -197,13 +526,13 @@ static unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
     DEB_ERR("Could not read correct value for register %#x\n", addr);
     return 0;
 }
-#endif /*--- #if 0 ---*/
 
 
+#if !defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned short tantos_read(cpphy_mdio_t *mdio, unsigned short *ptr) {
-    unsigned short addr    = (unsigned short) (ptr - (unsigned short *) tantos_switch);
+    unsigned int addr    = (unsigned int) (ptr - (unsigned short *) tantos_switch);
     unsigned short value = adm_read(mdio, addr);
 
     /*--- DEB_TEST("tantos_read: ptr = %p, tantos_switch = %p\n", ptr, tantos_switch); ---*/
@@ -217,7 +546,7 @@ unsigned short tantos_read(cpphy_mdio_t *mdio, unsigned short *ptr) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void adm_update_error_status(cpphy_mdio_t *mdio, unsigned char port) {
+void adm_update_error_status(cpphy_mdio_t *mdio, unsigned int port) {
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ))
         return;
 
@@ -255,53 +584,112 @@ void adm_update_error_status(cpphy_mdio_t *mdio, unsigned char port) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_update_cache(cpphy_mdio_t *mdio) {
-    unsigned short i = 0;
+    unsigned int i = 0;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ))
         return;
 
-    for(i = 0; i < ADM_SERIAL_SIZE; i++) {
+    for(i = 0; adm_serial_registers[i] != -1; i++) {
         ADM_GET_SERIAL_REG(mdio, adm_serial_registers[i]);
         PRINT_REGISTER(adm_serial_registers[i]);
     }
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static int adm_write_adml(unsigned int addr, unsigned int dat) {
+    unsigned int op;
+
+    adm_gpio_init();
+
+    /* enable write */
+    adm_eeprom_write_enable();
+
+    /* chip select */
+    adm_mdcs_hi();
+    udelay(ADM_SW_CS_DELAY);
+
+    /* issue write command */
+    /* start bit */
+    adm_mdio_hi();
+    adm_mdc_pulse();
+
+    /* EEPROM write command */
+    op = ADM_SW_BIT_MASK_2;
+    while(op) {
+        if(op & ADM_SW_EEPROM_WRITE)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_pulse();
+        op >>= 1;
+    }
+
+    /* send address A7 ~ A0 */
+    op = ADM_SW_BIT_MASK_1 << (EEPROM_TYPE - 1);
+
+    while(op) {
+        if(op & addr)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_toggle();
+        op >>= 1;
+    }
+
+    /* start write data */
+    op = ADM_SW_BIT_MASK_16;
+    while(op) {
+        if(op & dat)
+            adm_mdio_hi();
+        else
+            adm_mdio_lo();
+
+        adm_mdc_toggle();
+        op >>= 1;
+    }
+
+    /* disable cs & wait 1 clock */
+    adm_mdcs_lo();
+    udelay(ADM_SW_CS_DELAY);
+    adm_mdc_toggle();
+
+    adm_eeprom_write_disable();
+
+    return 0;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * write register to ADM6996 eeprom registers
 \*------------------------------------------------------------------------------------------*/
-int adm_write(cpphy_mdio_t *mdio, unsigned short addr, unsigned short dat) {
+int adm_write(cpphy_mdio_t *mdio, unsigned short addr, unsigned int dat) {
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE)) {
         return -1;
     }
 
-    /*--- DEB_TEST("[%s] Write reg %#x: %#x -> %#x\n", __FUNCTION__, addr, cpphy_mdio_user_access_read(mdio, addr & 0x1f, addr >> 5), dat); ---*/
-    mdio_write(mdio, (unsigned short) (addr >> 5), addr & 0x1f, dat);
-    /*--- cpphy_mdio_user_access_write(mdio, addr & 0x1f, addr >> 5, dat); ---*/
+    if(mdio->Mode & CPPHY_SWITCH_MODE_16BIT) {
+        /*--- DEB_TEST("[%s] Write reg %#x: %#x -> %#x\n", __FUNCTION__, addr, cpphy_mdio_user_access_read(mdio, addr & 0x1f, addr >> 5), dat); ---*/
+        cpphy_mdio_user_access_write(mdio, addr & 0x1f, addr >> 5, dat);
+    }
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+      else {
+        adm_write_adml(addr + 0x80, dat);
+    }
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
 
 
+#if !defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int adm_write_32(cpphy_mdio_t *mdio, unsigned int addr, unsigned int dat) {
-    if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE)) {
-        DEB_INFO("[%s] called without being allowed to write!\n", __FUNCTION__);
-        return 0;
-    }
-    if((addr >= (1u << 16)) || (dat >= (1u << 16))) {
-        DEB_WARN("[%s] No 32 bit writes possible\n", __FUNCTION__);
-        return 0;
-    }
-
-    return mdio_write(mdio, (unsigned short) (addr >> 5), addr & 0x1f, (unsigned short) dat);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static unsigned short tantos_write(cpphy_mdio_t *mdio, unsigned short *ptr, unsigned short value) {
-    unsigned short addr = (unsigned short) (ptr - (unsigned short *) tantos_switch);
+unsigned short tantos_write(cpphy_mdio_t *mdio, unsigned short *ptr, unsigned short value) {
+    unsigned int addr    = (unsigned int) (ptr - (unsigned short *) tantos_switch);
 
     if(addr > sizeof(tantos_switch_memory) / sizeof(unsigned short))
         panic("[%s] addr %x out of range (max %x)\n", __FUNCTION__, addr, sizeof(tantos_switch_memory) / sizeof(unsigned short));
@@ -325,12 +713,12 @@ static void tantos_wait_for_access_complete(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
-                                      unsigned char   method,
+                                      unsigned int    method,
                                       unsigned short *regadr,
-                                      unsigned short  phyadr,
-                                      unsigned short  data) {
-    unsigned short value = 0;
-    unsigned short addr  = (unsigned short) (regadr - (unsigned short *) tantos_phys);
+                                      unsigned int    phyadr,
+                                      unsigned int    data) {
+    unsigned int value;
+    unsigned int addr  = (unsigned int) (regadr - (unsigned short *) tantos_phys);
 
     if(phyadr >= sizeof(tantos_phy_memory) / sizeof(tantos_phy_memory[0])) {
         panic("[%s] illegal phyadr %x (max 0x%x)\n", __FUNCTION__, phyadr, sizeof(tantos_phy_memory) / sizeof(tantos_phy_memory[0]));
@@ -344,10 +732,7 @@ static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
         method = TANTOS_MIIAC_WRITE;
     }
     value = data;
-    if(down_interruptible(&mdio->semaphore_switch) != 0) {
-        DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
-        return 0;
-    }
+    down_interruptible(&mdio->semaphore_switch);
     tantos_wait_for_access_complete(mdio);  /* Wait until UserAccess ready */
     tantos_switch->MIIAC.OP    = method;
     tantos_switch->MIIAC.PHYAD = phyadr;
@@ -364,10 +749,10 @@ static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
         ((unsigned short *) &(tantos_phy_memory[phyadr]))[addr] = value;
     }
     /*--- DEB_TRC("[%s] %s phy %u, reg %#x = %#x\n", __FUNCTION__, ---*/
-    /*--- (method == TANTOS_MIIAC_WRITE) ? "Writing" : "Reading", ---*/
-    /*--- phyadr, ---*/
-    /*--- addr, ---*/
-    /*--- value); ---*/
+            /*--- (method == TANTOS_MIIAC_WRITE) ? "Writing" : "Reading", ---*/
+            /*--- phyadr, ---*/
+            /*--- addr, ---*/
+            /*--- value); ---*/
     up(&mdio->semaphore_switch);
     return value;
 }
@@ -410,10 +795,7 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
 
     switch(method) {
         case TANTOS_COUNTER_READ:
-            if(down_interruptible(&mdio->semaphore_switch) != 0) {
-                DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
-                return 0;
-            }
+            down_interruptible(&mdio->semaphore_switch);
             tantos_wait_for_counter_access_complete(mdio);
             tantos_switch->RCC.CAC = method;
             tantos_switch->RCC.PORTC = phy;
@@ -425,11 +807,9 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
                     + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
             up(&mdio->semaphore_switch);
             return value;
+            break;
         case TANTOS_COUNTER_READ_ALL:
-            if(down_interruptible(&mdio->semaphore_switch) != 0) {
-                DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
-                return 0;
-            }
+            down_interruptible(&mdio->semaphore_switch);
             tantos_wait_for_counter_access_complete(mdio);
             tantos_switch->RCC.CAC = method;
             tantos_switch->RCC.PORTC = phy;
@@ -442,17 +822,18 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
             for(offset = 0; offset <= 0x27; offset++) {
                 tantos_wait_for_counter_access_complete(mdio);
                 value =   ADM_TANTOS_GET(mdio, tantos_switch->RCSL)
-                    + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
+                        + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
                 ((unsigned int *) &(tantos_counter_memory[phy]))[offset] = value;
             }
             tantos_counter_memory[phy].RxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[23]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[22]);
+                                                    + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[22]);
             tantos_counter_memory[phy].RxBadByte  =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[25]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[24]);
+                                                    + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[24]);
             tantos_counter_memory[phy].TxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[27]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[26]);
+                                                    + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[26]);
             up(&mdio->semaphore_switch);
             return 0;
+            break;
         case TANTOS_COUNTER_RENEW_PORT_COUNTERS:
         case TANTOS_COUNTER_RENEW_ALL_COUNTERS:
             printk("[%s] Method %u not yet implemented\n", __FUNCTION__, method);
@@ -465,7 +846,6 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
     return value;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_prepare_reboot(cpphy_mdio_t *mdio) {
@@ -474,9 +854,9 @@ void adm_prepare_reboot(cpphy_mdio_t *mdio) {
     adm_vlan_fbox_reset(mdio);
     adm_write(mdio, REG_ADM_LC_VLAN_MODE, ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE) & 0xffcf);
     mdio->switch_config.enable_vlan = 0;
-    cpmac_global.power.roundrobin = 0;
+    mdio->adm_power.roundrobin = 0;
     for(i = 0; i < 5; i++) {
-        cpmac_global.power.setup.mode[i] = ADM_PHY_POWER_ON;
+        mdio->adm_power.setup.mode[i] = ADM_PHY_POWER_ON;
     }
     cpphy_mgmt_power(mdio);
 }
@@ -499,11 +879,16 @@ static irqreturn_t adm_interrupt(int irq, void *p_param, struct pt_regs *regs) {
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 #endif /*--- #if 0 ---*/
 
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void switch_dump_adm6996(cpphy_mdio_t *mdio __attribute__ ((unused))) {
-    unsigned short i;
+void switch_dump_adm6996(cpphy_mdio_t *mdio) {
+#   if defined(CONFIG_FUSIV_VX180)
+    VARIABLE_NOT_NEEDED(mdio);
+#   else /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+    unsigned int i;
 
     DEB_SUPPORT("Registerdump ADM6996: All values are hexadecimal!\n");
     PRINT_REGISTER(0x000);
@@ -605,47 +990,46 @@ void switch_dump_adm6996(cpphy_mdio_t *mdio __attribute__ ((unused))) {
     }
     up(&mdio->semaphore_switch);
 #endif /*--- #if 0 ---*/
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
-    unsigned char phy;
+void switch_dump_tantos(cpphy_mdio_t *mdio) {
+#   if defined(CONFIG_FUSIV_VX180)
+    VARIABLE_NOT_NEEDED(mdio);
+#   else /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+    unsigned int i, phy;
 
     if(mdio->switch_dump_value == 1) { /* Register dump */
-        unsigned short reg;
         DEB_SUPPORT("Registerdump Tantos: All values are hexadecimal!\n");
-        for(reg = 0x00; reg < 0x20; reg++) {
+        for(i = 0x00; i < 0x20; i++) {
             DEB_SUPPORT("Reg %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x\n",
-                    0x00 + reg, ADM_GET_EEPROM_REG(mdio, 0x00 + reg),
-                    0x20 + reg, ADM_GET_EEPROM_REG(mdio, 0x20 + reg),
-                    0x40 + reg, ADM_GET_EEPROM_REG(mdio, 0x40 + reg),
-                    0x60 + reg, ADM_GET_EEPROM_REG(mdio, 0x60 + reg),
-                    0x80 + reg, ADM_GET_EEPROM_REG(mdio, 0x80 + reg),
-                    0xa0 + reg, ADM_GET_EEPROM_REG(mdio, 0xa0 + reg),
-                    0xc0 + reg, ADM_GET_EEPROM_REG(mdio, 0xc0 + reg));
+                    0x00 + i, ADM_GET_EEPROM_REG(mdio, 0x00 + i),
+                    0x20 + i, ADM_GET_EEPROM_REG(mdio, 0x20 + i),
+                    0x40 + i, ADM_GET_EEPROM_REG(mdio, 0x40 + i),
+                    0x60 + i, ADM_GET_EEPROM_REG(mdio, 0x60 + i),
+                    0x80 + i, ADM_GET_EEPROM_REG(mdio, 0x80 + i),
+                    0xa0 + i, ADM_GET_EEPROM_REG(mdio, 0xa0 + i),
+                    0xc0 + i, ADM_GET_EEPROM_REG(mdio, 0xc0 + i));
         }
-        for(reg = 0xe0; reg <= 0x122; reg++) PRINT_REGISTER(reg);
+        for(i = 0xe0; i <= 0x122; i++) PRINT_REGISTER(i);
         DEB_SUPPORT("Additional register dump:\n");
         for(phy = 0; phy < 7; phy++) {
             DEB_SUPPORT("  For PHY %u\n", phy);
-            for(reg = 0x00; reg < 0x18; reg++) {
-                DEB_SUPPORT("    Reg %3x = %4x\n", reg, tantos_phy_access(mdio, TANTOS_MIIAC_READ, ((unsigned short *) tantos_phys) + reg, (phy), 0));
+            for(i = 0x00; i < 0x18; i++) {
+                DEB_SUPPORT("    Reg %3x = %4x\n", i, tantos_phy_access(mdio, TANTOS_MIIAC_READ, ((unsigned short *) tantos_phys) + i, (phy), 0));
             }
             tantos_counter_access(mdio, TANTOS_COUNTER_READ_ALL, phy, 0);
-            for(reg = 0x00; reg <= 0x27; reg++) {
-                DEB_SUPPORT("    Counter %3x = %4x\n", reg, ((unsigned int *) &(tantos_counter_memory[phy]))[reg]);
+            for(i = 0x00; i <= 0x27; i++) {
+                DEB_SUPPORT("    Counter %3x = %4x\n", i, ((unsigned int *) &(tantos_counter_memory[phy]))[i]);
             }
         }
     } else if(mdio->switch_dump_value == 2) { /* MAC Hash table */
-        unsigned char FID;
-        if(down_interruptible(&mdio->semaphore_switch) != 0) {
-            DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
-            return;
-        }
-        for(FID = 0; FID < 4; FID++) { /* Search through all four possible FIDs */
-            DEB_SUPPORT("MAC table entries for FID = %u\n", FID);
+        down_interruptible(&mdio->semaphore_switch);
+        for(i = 0; i < 4; i++) { /* Search through all four possible FIDs */
+            DEB_SUPPORT("MAC table entries for FID = %u\n", i);
             do { ADM_TANTOS_GET(mdio, tantos_switch->ATS5); } while(tantos_switch->ATS5.BUSY);
 
             tantos_switch->ATC5.AC_CMD = TANTOS_MACTABLE_INITIAL_FIRST;
@@ -653,7 +1037,7 @@ void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
             do { ADM_TANTOS_GET(mdio, tantos_switch->ATS5); } while(tantos_switch->ATS5.BUSY);
 
             do {
-                tantos_switch->ATC3.FID = FID;
+                tantos_switch->ATC3.FID = i;
                 tantos_switch->ATC5.AC_CMD = TANTOS_MACTABLE_SEARCH_FID;
                 ADM_TANTOS_SYNC(mdio, tantos_switch->ATC3);
                 ADM_TANTOS_SYNC(mdio, tantos_switch->ATC5);
@@ -691,12 +1075,12 @@ void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
     } else if(mdio->switch_dump_value == 3) { /* Counter dump */
         /* TODO */
     } else { /* Unknown, probably everything */
-        unsigned char i;
         for(i = 1; i < 4; i++) {
             mdio->switch_dump_value = i;
             switch_dump_tantos(mdio);
         }
     }
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
@@ -710,6 +1094,7 @@ unsigned long switch_dump(cpphy_mdio_t *mdio) {
     for(i = 0; i <= 0x28c; i += 4) {
         DEB_SUPPORT("CPMAC Register 0x%x = 0x%x\n", i, *((volatile unsigned int *) (mdio->cpmac_priv->owner->base_addr + i)));
     }
+    DEB_SUPPORT("\n");
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     DEB_SUPPORT("Registerdump CPMAC UR8\n");
     DEB_SUPPORT("    ID_VER             = %#x\n", mdio->cpmac_priv->CPGMAC_F->ID_VER);
@@ -790,109 +1175,53 @@ unsigned long switch_dump(cpphy_mdio_t *mdio) {
     DEB_SUPPORT("    Queue rx_int_enable       = %#x\n", mdio->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register);
     DEB_SUPPORT("    Queue rx_int_end          = %#x\n", mdio->cpmac_priv->UR8_QUEUE->rx_int_end.Register);
     DEB_SUPPORT("    Queue rx starvation count = %#x\n", mdio->cpmac_priv->UR8_QUEUE->queue_starvation_count.Register);
-#   elif defined(CONFIG_ARCH_PUMA5) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-        /*--- printk("Registerdump CPMAC Puma\n"); ---*/
-        /*--- printk("IdVer                  = %#x\n", hDDA->hDDC->regs->IdVer); ---*/
-        /*--- printk("Mac_In_Vector          = %#x\n", hDDA->hDDC->regs->Mac_In_Vector); ---*/
-        /*--- printk("Mac_EOI_Vector         = %#x\n", hDDA->hDDC->regs->Mac_EOI_Vector); ---*/
-        /*--- printk("Mac_IntStat_Raw        = %#x\n", hDDA->hDDC->regs->Mac_IntStat_Raw); ---*/
-        /*--- printk("Mac_IntStat_Masked     = %#x\n", hDDA->hDDC->regs->Mac_IntStat_Masked); ---*/
-        /*--- printk("Mac_IntMask_Set        = %#x\n", hDDA->hDDC->regs->Mac_IntMask_Set); ---*/
-        /*--- printk("Mac_IntMask_Clear      = %#x\n", hDDA->hDDC->regs->Mac_IntMask_Clear); ---*/
-        /*--- printk("Rx_MBP_Enable          = %#x\n", hDDA->hDDC->regs->Rx_MBP_Enable); ---*/
-        /*--- printk("Rx_Unicast_Set         = %#x\n", hDDA->hDDC->regs->Rx_Unicast_Set); ---*/
-        /*--- printk("Rx_Unicast_Clear       = %#x\n", hDDA->hDDC->regs->Rx_Unicast_Clear); ---*/
-        /*--- printk("Rx_Maxlen              = %#x\n", hDDA->hDDC->regs->Rx_Maxlen); ---*/
-        /*--- printk("MacControl             = %#x\n", hDDA->hDDC->regs->MacControl); ---*/
-        /*--- printk("MacStatus              = %#x\n", hDDA->hDDC->regs->MacStatus); ---*/
-        /*--- printk("EMControl              = %#x\n", hDDA->hDDC->regs->EMControl); ---*/
-        /*--- printk("FifoControl            = %#x\n", hDDA->hDDC->regs->FifoControl); ---*/
-        /*--- printk("Mac_Cfig               = %#x\n", hDDA->hDDC->regs->Mac_Cfig); ---*/
-        /*--- printk("Soft_Reset             = %#x\n", hDDA->hDDC->regs->Soft_Reset); ---*/
-        /*--- printk("MacSrcAddr_Lo          = %#x\n", hDDA->hDDC->regs->MacSrcAddr_Lo); ---*/
-        /*--- printk("MacSrcAddr_Hi          = %#x\n", hDDA->hDDC->regs->MacSrcAddr_Hi); ---*/
-        /*--- printk("MacHash1               = %#x\n", hDDA->hDDC->regs->MacHash1); ---*/
-        /*--- printk("MacHash2               = %#x\n", hDDA->hDDC->regs->MacHash2); ---*/
-        /*--- printk("BoffTest               = %#x\n", hDDA->hDDC->regs->BoffTest); ---*/
-        /*--- printk("Tpace_Test             = %#x\n", hDDA->hDDC->regs->Tpace_Test); ---*/
-        /*--- printk("Rx_Pause               = %#x\n", hDDA->hDDC->regs->Rx_Pause); ---*/
-        /*--- printk("Tx_Pause               = %#x\n", hDDA->hDDC->regs->Tx_Pause); ---*/
-        /*--- printk("Port_VLAN              = %#x\n", hDDA->hDDC->regs->Port_VLAN); ---*/
-        /*--- printk("Rx_Flowthresh          = %#x\n", hDDA->hDDC->regs->Rx_Flowthresh); ---*/
-        /*--- printk("RxGoodFrames           = %#x\n", hDDA->hDDC->regs->RxGoodFrames); ---*/
-        /*--- printk("RxBroadcastFrames      = %#x\n", hDDA->hDDC->regs->RxBroadcastFrames); ---*/
-        /*--- printk("RxMulticastFrames      = %#x\n", hDDA->hDDC->regs->RxMulticastFrames); ---*/
-        /*--- printk("RxPauseFrames          = %#x\n", hDDA->hDDC->regs->RxPauseFrames); ---*/
-        /*--- printk("RxCRCErrors            = %#x\n", hDDA->hDDC->regs->RxCRCErrors); ---*/
-        /*--- printk("RxAlignCodeErrors      = %#x\n", hDDA->hDDC->regs->RxAlignCodeErrors); ---*/
-        /*--- printk("RxOversizedFrames      = %#x\n", hDDA->hDDC->regs->RxOversizedFrames); ---*/
-        /*--- printk("RxJabberFrames         = %#x\n", hDDA->hDDC->regs->RxJabberFrames); ---*/
-        /*--- printk("RxUndersizedFrames     = %#x\n", hDDA->hDDC->regs->RxUndersizedFrames); ---*/
-        /*--- printk("RxFragments            = %#x\n", hDDA->hDDC->regs->RxFragments); ---*/
-        /*--- printk("RxFilteredFrames       = %#x\n", hDDA->hDDC->regs->RxFilteredFrames); ---*/
-        /*--- printk("RxOctets               = %#x\n", hDDA->hDDC->regs->RxOctets); ---*/
-        /*--- printk("TxGoodFrames           = %#x\n", hDDA->hDDC->regs->TxGoodFrames); ---*/
-        /*--- printk("TxBroadcastFrames      = %#x\n", hDDA->hDDC->regs->TxBroadcastFrames); ---*/
-        /*--- printk("TxMulticastFrames      = %#x\n", hDDA->hDDC->regs->TxMulticastFrames); ---*/
-        /*--- printk("TxPauseFrames          = %#x\n", hDDA->hDDC->regs->TxPauseFrames); ---*/
-        /*--- printk("TxDeferredFrames       = %#x\n", hDDA->hDDC->regs->TxDeferredFrames); ---*/
-        /*--- printk("TxCollisionFrames      = %#x\n", hDDA->hDDC->regs->TxCollisionFrames); ---*/
-        /*--- printk("TxSingleCollFrames     = %#x\n", hDDA->hDDC->regs->TxSingleCollFrames); ---*/
-        /*--- printk("TxMultCollFrames       = %#x\n", hDDA->hDDC->regs->TxMultCollFrames); ---*/
-        /*--- printk("TxExcessiveCollisions  = %#x\n", hDDA->hDDC->regs->TxExcessiveCollisions); ---*/
-        /*--- printk("TxLateCollisions       = %#x\n", hDDA->hDDC->regs->TxLateCollisions); ---*/
-        /*--- printk("TxUnderrun             = %#x\n", hDDA->hDDC->regs->TxUnderrun); ---*/
-        /*--- printk("TxCarrierSenseErrors   = %#x\n", hDDA->hDDC->regs->TxCarrierSenseErrors); ---*/
-        /*--- printk("TxOctets               = %#x\n", hDDA->hDDC->regs->TxOctets); ---*/
-        /*--- printk("Reg64octetFrames       = %#x\n", hDDA->hDDC->regs->Reg64octetFrames); ---*/
-        /*--- printk("Reg65t127octetFrames   = %#x\n", hDDA->hDDC->regs->Reg65t127octetFrames); ---*/
-        /*--- printk("Reg128t255octetFrames  = %#x\n", hDDA->hDDC->regs->Reg128t255octetFrames); ---*/
-        /*--- printk("Reg256t511octetFrames  = %#x\n", hDDA->hDDC->regs->Reg256t511octetFrames); ---*/
-        /*--- printk("Reg512t1023octetFrames = %#x\n", hDDA->hDDC->regs->Reg512t1023octetFrames); ---*/
-        /*--- printk("Reg1024tUPoctetFrames  = %#x\n", hDDA->hDDC->regs->Reg1024tUPoctetFrames); ---*/
-        /*--- printk("NetOctets              = %#x\n", hDDA->hDDC->regs->NetOctets); ---*/
-        /*--- printk("RxSofOverruns          = %#x\n", hDDA->hDDC->regs->RxSofOverruns); ---*/
-        /*--- printk("RxMofOverruns          = %#x\n", hDDA->hDDC->regs->RxMofOverruns); ---*/
-        /*--- printk("RxDmaOverruns          = %#x\n", hDDA->hDDC->regs->RxDmaOverruns); ---*/
-        /*--- printk("MacAddr_Lo             = %#x\n", hDDA->hDDC->regs->MacAddr_Lo); ---*/
-        /*--- printk("MacAddr_Hi             = %#x\n", hDDA->hDDC->regs->MacAddr_Hi); ---*/
-        /*--- printk("QueueInfo              = %#x\n", hDDA->hDDC->regs->QueueInfo); ---*/
-        /*--- printk("MacIndex               = %#x\n", hDDA->hDDC->regs->MacIndex); ---*/
-#   endif /*--- #elif defined(CONFIG_ARCH_PUMA5) ---*/
     DEB_SUPPORT("\n");
+#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
-    if(cpmac_global.global_power == CPPHY_POWER_GLOBAL_NONE) {
-        cpphy_switch_status(mdio);
+    cpphy_switch_status(mdio);
 
-        if(mdio->f->switch_dump != NULL) {
-            mdio->f->switch_dump(mdio);
-        } else {
-            DEB_SUPPORT("Switch dump requested, but no known switch is connected.\n");
-        }
-        if(mdio->f->print_mac_table != NULL) {
-            mdio->f->print_mac_table(mdio);
-        }
+    if(mdio->f->switch_dump != NULL) {
+        mdio->f->switch_dump(mdio);
     } else {
-        DEB_SUPPORT("Global power setting used. Doing no switch dump.\n");
+        DEB_SUPPORT("Switch dump requested, but no known switch is connected.\n");
+    }
+    if(mdio->f->print_mac_table != NULL) {
+        mdio->f->print_mac_table(mdio);
     }
     mdio->switch_dump_value = 0;
     cpphy_mgmt_work_del(mdio, CPMAC_WORK_SWITCH_DUMP);
     return 0;
 }
 
+#if !defined(CONFIG_FUSIV_VX180)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void adm_generic_init(cpphy_mdio_t *mdio) {
+void adm_generic_init(cpphy_mdio_t *mdio) {
     unsigned int i;
 
     for(i = 0; i < NUMBER_OF_SERIAL_REGISTERS; i++) {
         serial_register[i] = 0;
+        write_serial_register_timestamp(i, 0);
     }
     init_MUTEX(&mdio->semaphore_switch);
     mdio->state = CPPHY_MDIO_ST_LINKED;
+    cpphy_mgmt_power_init(mdio);
     if(mdio->f->check_link)
         mdio->f->check_link(mdio);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void adm_adm6996l_init(cpphy_mdio_t *mdio) {
+    DEB_INFOTRC("[%s]\n", __FUNCTION__);
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    adm_gpio_init();
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+    adm_generic_init(mdio);
 }
 
 
@@ -904,6 +1233,7 @@ void adm_adm6996xc_init(cpphy_mdio_t *mdio) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     adm_gpio_finit();
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    mdio->Mode |= CPPHY_SWITCH_MODE_16BIT;
 
     adm_generic_init(mdio);
 
@@ -933,7 +1263,7 @@ void adm_adm6996xc_init(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_tantos_init(cpphy_mdio_t *mdio) {
-    unsigned short i;
+    unsigned int i;
 
     DEB_INFOTRC("[%s]\n", __FUNCTION__);
 
@@ -941,8 +1271,7 @@ void adm_tantos_init(cpphy_mdio_t *mdio) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     adm_gpio_finit();
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-
-    adm_generic_init(mdio);
+    mdio->Mode |= CPPHY_SWITCH_MODE_16BIT;
 
     adm_write(mdio, 0xa1, 0x4);
     adm_write(mdio, 0xf5, 0x777);
@@ -962,6 +1291,7 @@ void adm_tantos_init(cpphy_mdio_t *mdio) {
         ADM_TANTOS_SYNC(mdio, tantos_ports->port[i].PBC);
     }
 
+    adm_generic_init(mdio);
 }
 
 
@@ -1067,6 +1397,7 @@ void adm_init(cpphy_mdio_t *mdio) {
         mdio->switch_ports = 6;
     }
 
+    cpphy_mgmt_power_init(mdio);
     /* TODO: Would we benefit? Or is this workqueue variant better anyway? */
 #   if 0
 #   if defined(CONFIG_MIPS_OHIO)
@@ -1095,6 +1426,53 @@ void adm_init(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+unsigned int adm_6996l_check_link(cpphy_mdio_t *mdio) {
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    unsigned int port, adm_status = 0;
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    unsigned int linked = 0;
+
+    if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ))
+        return 0xff;
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    /* Is needed for 2070, 3070, some 7170 */
+    adm_status = ADM_GET_SERIAL_REG(mdio, REG_ADM_LC_STATUS0);
+    for(port = 0; port < TANTOS_MAX_PORTS ; port++) {
+        if(adm_status & adm_port_link_bits[port]) {
+            linked |= 1 << port;
+        }
+    }
+    cpmac_global.event_data.port[0].link = adm_serial_register.status.port0linkup;
+    cpmac_global.event_data.port[0].speed100 = adm_serial_register.status.port0speed;
+    cpmac_global.event_data.port[0].fullduplex = adm_serial_register.status.port0duplex;
+    cpmac_global.event_data.port[1].link = adm_serial_register.status.port1linkup;
+    cpmac_global.event_data.port[1].speed100 = adm_serial_register.status.port1speed;
+    cpmac_global.event_data.port[1].fullduplex = adm_serial_register.status.port1duplex;
+    cpmac_global.event_data.port[2].link = adm_serial_register.status.port2linkup;
+    cpmac_global.event_data.port[2].speed100 = adm_serial_register.status.port2speed;
+    cpmac_global.event_data.port[2].fullduplex = adm_serial_register.status.port2duplex;
+    cpmac_global.event_data.port[3].link = adm_serial_register.status.port3linkup;
+    cpmac_global.event_data.port[3].speed100 = adm_serial_register.status.port3speed;
+    cpmac_global.event_data.port[3].fullduplex = adm_serial_register.status.port3duplex;
+    cpmac_global.event_data.port[4].link = adm_serial_register.status.port4linkup;
+    cpmac_global.event_data.port[4].speed100 = adm_serial_register.status.port4speed;
+    cpmac_global.event_data.port[4].fullduplex = adm_serial_register.status.port4duplex;
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+    if(mdio->linked != linked) {
+        mdio->linked = linked;
+        cpmac_main_event_update();
+    }
+
+    mdio->linked = linked;
+
+    return mdio->linked;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned int adm_6996xc_check_link(cpphy_mdio_t *mdio) {
     unsigned int adm_status = 0;
     unsigned int linked = 0;
@@ -1107,15 +1485,9 @@ unsigned int adm_6996xc_check_link(cpphy_mdio_t *mdio) {
     linked |= ((adm_status & ADM_LC_STATUS0_PORT1_LINKUP) ? 1 : 0) << 1;
     cpmac_global.event_data.port[0].link       = ((adm_status & ADM_LC_STATUS0_PORT0_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[0].speed100   = ((adm_status & ADM_LC_STATUS0_PORT0_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[0].speed      =   (adm_status & ADM_LC_STATUS0_PORT0_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[0].fullduplex = ((adm_status & ADM_LC_STATUS0_PORT0_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[1].link       = ((adm_status & ADM_LC_STATUS0_PORT1_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[1].speed100   = ((adm_status & ADM_LC_STATUS0_PORT1_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[1].speed      =   (adm_status & ADM_LC_STATUS0_PORT1_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[1].fullduplex = ((adm_status & ADM_LC_STATUS0_PORT1_DUPLEX) ? 1 : 0);
     adm_status = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_STATUS1);
     linked |= ((adm_status & ADM_LC_STATUS1_PORT2_LINKUP) ? 1 : 0) << 2;
@@ -1123,29 +1495,17 @@ unsigned int adm_6996xc_check_link(cpphy_mdio_t *mdio) {
     linked |= ((adm_status & ADM_LC_STATUS1_PORT4_LINKUP) ? 1 : 0) << 4;
     cpmac_global.event_data.port[2].link       = ((adm_status & ADM_LC_STATUS1_PORT2_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[2].speed100   = ((adm_status & ADM_LC_STATUS1_PORT2_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[2].speed      =   (adm_status & ADM_LC_STATUS1_PORT2_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[2].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT2_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[3].link       = ((adm_status & ADM_LC_STATUS1_PORT3_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[3].speed100   = ((adm_status & ADM_LC_STATUS1_PORT3_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[3].speed      =   (adm_status & ADM_LC_STATUS1_PORT3_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[3].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT3_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[4].link       = ((adm_status & ADM_LC_STATUS1_PORT4_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[4].speed100   = ((adm_status & ADM_LC_STATUS1_PORT4_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[4].speed      =   (adm_status & ADM_LC_STATUS1_PORT4_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[4].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT4_DUPLEX) ? 1 : 0);
     adm_status = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_STATUS2);
     linked |= ((adm_status & ADM_LC_STATUS2_PORT5_LINKUP) ? 1 : 0) << 5;
     cpmac_global.event_data.port[5].link       = ((adm_status & ADM_LC_STATUS2_PORT5_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[5].speed100   = ((adm_status & ADM_LC_STATUS2_PORT5_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[5].speed      =   (adm_status & ADM_LC_STATUS2_PORT5_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[5].fullduplex = ((adm_status & ADM_LC_STATUS2_PORT5_DUPLEX) ? 1 : 0);
 
     if(mdio->linked != linked) {
@@ -1176,9 +1536,6 @@ unsigned int adm_tantos_check_link(cpphy_mdio_t *mdio) {
         if(port < 5) {
             cpmac_global.event_data.port[port].link = tantos_ports->port[port].PS.link;
             cpmac_global.event_data.port[port].speed100 = tantos_ports->port[port].PS.speed;
-            cpmac_global.event_data.port[port].speed =   tantos_ports->port[port].PS.speed
-                                                       ? avm_event_ethernet_speed_100M
-                                                       : avm_event_ethernet_speed_10M;
             cpmac_global.event_data.port[port].fullduplex = tantos_ports->port[port].PS.duplex;
         }
     }
@@ -1199,9 +1556,9 @@ unsigned int adm_tantos_check_link(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_switch_port_power_6996(cpphy_mdio_t *mdio, 
-                                unsigned char port, 
-                                unsigned char power_on) {
-    unsigned short value;
+                                unsigned int  port, 
+                                unsigned int  power_on) {
+    unsigned int value;
 
     assert(port < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
 
@@ -1216,9 +1573,9 @@ void adm_switch_port_power_6996(cpphy_mdio_t *mdio,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_switch_port_power_tantos(cpphy_mdio_t *mdio, 
-                                  unsigned char port, 
-                                  unsigned char power_on) {
-    unsigned short value;
+                                  unsigned int  port, 
+                                  unsigned int  power_on) {
+    unsigned int value;
 
     assert(port < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
 
@@ -1260,7 +1617,7 @@ static void adm_vlan_reset(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_switch_wan_keep_tagging_adm6996(cpphy_mdio_t *mdio, unsigned char port) {
-    unsigned short RegData;
+    unsigned int RegData;
 
     RegData = ADM_GET_EEPROM_REG(mdio, adm_port_registers[port]);
     if(mdio->switch_status.port[port].keep_tag_outgoing)
@@ -1268,6 +1625,19 @@ void adm_switch_wan_keep_tagging_adm6996(cpphy_mdio_t *mdio, unsigned char port)
     else
         RegData &= ~ADM_SW_PORT_TAG;
     adm_write(mdio, adm_port_registers[port], RegData);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port) {
+    unsigned int RegData;
+
+    RegData = ar8216_mdio_read32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET);
+    RegData &= ~(3u << 8); /* Delete VLAN status */
+    if(!mdio->switch_status.port[port].keep_tag_outgoing)
+        RegData |= ATH_PORT_CTRL_EG_VLAN_MODE(1);
+    ar8216_mdio_write32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
 }
 
 
@@ -1296,18 +1666,16 @@ unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
         DEB_INFO("Configured wan keep_tagging to %d\n", mdio->wan_tagging_enable);
     }
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
     cpphy_if_data_from_queues(mdio->cpmac_priv->cppi);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
     return 0;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
+unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
     t_cpphy_switch_config *config = &(mdio->switch_config);
-    unsigned char wanport = mdio->switch_predefined_configs[config->user_given_config.cpmac_mode].wanport;
+    unsigned char wanport = mdio->switch_predefined_configs[mdio->cpmac_config.cpmac_mode].wanport;
 
     cpphy_mgmt_work_del(mdio, CPMAC_WORK_TOGGLE_PPPOA);
     tasklet_disable(&mdio->cpmac_priv->tasklet);
@@ -1339,7 +1707,7 @@ static unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t adm_set_mode_pppoa(cpphy_mdio_t *mdio, unsigned int enable_pppoa) {
-    if(mdio->switch_predefined_configs[mdio->switch_config.user_given_config.cpmac_mode].wanport > AVM_CPMAC_MAX_PORTS) {
+    if(mdio->switch_predefined_configs[mdio->cpmac_config.cpmac_mode].wanport > AVM_CPMAC_MAX_PORTS) {
         DEB_ERR("[%s] There seems to be no WAN port for PPPoA!?\n", __FUNCTION__);
         return CPMAC_ERR_ILL_CONTROL;
     }
@@ -1485,8 +1853,10 @@ static void adm_vlan_config(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
  * Reset the VLAN settings of the switch                                                    *
 \*------------------------------------------------------------------------------------------*/
-void adm_vlan_fbox_reset(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+void adm_vlan_fbox_reset(cpphy_mdio_t *mdio) {
     /* switch off VLAN */
+#   warning "adm_vlan_fbox_reset excluded"
+    mdio = mdio;
 #   if 0
     adm_vlan_reset(mdio);
     adm_vlan_config(mdio);
@@ -1978,6 +2348,33 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
 }
 #endif /*--- #if 0 ---*/
 
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+cpmac_err_t adm_configure_special(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config) {
+    memcpy((unsigned char *) &mdio->switch_predefined_configs[CPMAC_MODE_SPECIAL], config, sizeof(cpmac_switch_configuration_t));
+    return CPMAC_ERR_NOERR;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config) {
+    memcpy(config,
+           &mdio->switch_predefined_configs[mdio->cpmac_config.cpmac_mode],
+           sizeof(cpmac_switch_configuration_t));
+    return CPMAC_ERR_NOERR;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+cpmac_err_t adm_get_config_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
+    memcpy(config, &mdio->cpmac_config, sizeof(struct avm_cpmac_config_struct));
+    return CPMAC_ERR_NOERR;
+}
+
 
 /*------------------------------------------------------------------------------------------*\
  * Try to find a bit shift that allows to minimize the numbers of VID groups to use for the *
@@ -1986,9 +2383,11 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
  * vid_group and the lower two bits.                                                        *
 \*------------------------------------------------------------------------------------------*/
 void adm_set_good_vid_bitshift(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
-    unsigned int needed_groups, optimal_needed_groups = CPMAC_MAX_VLAN_GROUPS;
-    unsigned short i, j, bits_A, bits_B, RegData;
-    unsigned char bitshift, optimal_bitshift = 8;
+    unsigned int bitshift, needed_groups;
+    unsigned int optimal_needed_groups = CPMAC_MAX_VLAN_GROUPS;
+    unsigned int i, j;
+    unsigned short bits_A, bits_B, RegData;
+    unsigned char optimal_bitshift = 8;
 
     mdio->switch_config.adm_bitshift = 8;
     for(bitshift = 0; bitshift <= 8; bitshift++) {
@@ -2059,12 +2458,11 @@ use_bitcombination:
 void adm_adm6996_config_vlan_group(cpphy_mdio_t   *mdio,
                                    unsigned short  vid,
                                    unsigned short  portset,
-                                   unsigned short  tagged_portset __attribute__ ((unused)),
-                                   unsigned char   port,
-                                   unsigned char   FID __attribute__ ((unused)),
-                                   unsigned char   use_as_default) {
+                                   unsigned short  port,
+                                   unsigned int    use_as_default) {
+    unsigned int vlan_mapping, group;
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vlan_mapping, target_register, vid_mask, vid_compare, pseudovid, group;
+    unsigned short target_register, vid_mask, vid_compare, pseudovid;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
         return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
@@ -2119,7 +2517,7 @@ void adm_adm6996_config_vlan_group(cpphy_mdio_t   *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination) {
+unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid_group;
 
@@ -2144,9 +2542,9 @@ static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned c
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_adm_get_new_vid_for_group(cpphy_mdio_t   *mdio,
-                                                      unsigned char   device,
-                                                      unsigned short  vid_group) {
+unsigned short cpphy_adm_get_new_vid_for_group(cpphy_mdio_t   *mdio,
+                                               unsigned short  device,
+                                               unsigned short  vid_group) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid, vid_mask, vid_compare;
     unsigned char bitcombination;
@@ -2169,8 +2567,8 @@ static unsigned short cpphy_adm_get_new_vid_for_group(cpphy_mdio_t   *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned short cpphy_adm_get_new_vid(cpphy_mdio_t  *mdio,
-                                     unsigned char  device) {
+unsigned short cpphy_adm_get_new_vid(cpphy_mdio_t   *mdio,
+                                     unsigned short  device) {
     unsigned short vid_group;
     unsigned char bitcombination;
 
@@ -2183,11 +2581,10 @@ unsigned short cpphy_adm_get_new_vid(cpphy_mdio_t  *mdio,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_adm_set_default_vid(cpphy_mdio_t   *mdio, 
-                               unsigned char   device, 
+                               unsigned short  device, 
                                unsigned short  portset) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vid, vid_group = 0;
-    unsigned char port, first_port;
+    unsigned short vid, vid_group = 0, port, first_port;
 
     first_port = 1;
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
@@ -2211,7 +2608,7 @@ void cpphy_adm_set_default_vid(cpphy_mdio_t   *mdio,
         assert(mdio->f->config_vlan_group);
         DEB_INFOTRC("[%s] Setting default VID %#x for '%s' (portset %#x)\n",
                     __FUNCTION__, vid, mdio->switch_config.device[device].name, portset);
-        mdio->f->config_vlan_group(mdio, vid, portset, 0, port, vid & 0x3, first_port);
+        mdio->f->config_vlan_group(mdio, vid, portset, port, first_port);
         if(first_port) {
             switch_config->port[switch_config->cpu_port].vid = vid;
             switch_config->device[device].vid = vid;
@@ -2230,8 +2627,8 @@ void cpphy_adm_set_default_vid(cpphy_mdio_t   *mdio,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_adm_set_port_vid_mapping(cpphy_mdio_t   *mdio, 
-                                           unsigned char   device,
-                                           unsigned char   port) {
+                                           unsigned short  device,
+                                           unsigned short  port) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid;
 
@@ -2244,9 +2641,7 @@ cpmac_err_t cpphy_adm_set_port_vid_mapping(cpphy_mdio_t   *mdio,
     mdio->f->config_vlan_group(mdio, 
                                vid,
                                (1 << switch_config->cpu_port) | (1 << port),
-                               0,
                                port,
-                               vid & 0x3,
                                0);
     /*--- switch_config->map_vid_to_port[vid] = port; ---*/
     /*--- switch_config->map_port_out[port] = vid; ---*/
@@ -2259,7 +2654,7 @@ cpmac_err_t cpphy_adm_set_port_vid_mapping(cpphy_mdio_t   *mdio,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void adm_vlan_clear(cpphy_mdio_t *mdio) {
-    unsigned short group;
+    unsigned int group;
 
     mdio->switch_config.enable_vlan = 0;
     for(group = 0; group < mdio->switch_config.max_vid_groups; group++) {
@@ -2291,8 +2686,7 @@ void adm_vlan_reset(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 void adm_config_ports(cpphy_mdio_t *mdio) {
     t_cpphy_switch_config *switch_config = &mdio->switch_config;
-    unsigned char port;
-    unsigned short RegData;
+    unsigned int port, RegData;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
         return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
@@ -2337,170 +2731,42 @@ void adm_config_ports(cpphy_mdio_t *mdio) {
 
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_tantos_get_vid_group(cpphy_mdio_t *mdio) {
-    t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vid_group;
-
-    for(vid_group = 0; vid_group < switch_config->max_vid_groups; vid_group++) {
-        if(!switch_config->vidgroup[vid_group].used) {
-            break;
-        }
-    }
-    if(vid_group >= switch_config->max_vid_groups) {
-        DEB_ERR("[%s] Error! No free VLAN groups! Using 0 anyway!\n", __FUNCTION__);
-        vid_group = 0;
-    }
-    switch_config->vidgroup[vid_group].used = 1;
-    return vid_group;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned short cpphy_tantos_get_new_vid(cpphy_mdio_t  *mdio,
-                                        unsigned char  device __attribute__ ((unused))) {
-    t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vid;
-
-    for(vid = 4; vid < 4096; vid++) {
-        if(!cpphy_switch_check_assigned_vid(mdio, vid)) {
-            switch_config->assigned_vids[switch_config->assigned_vids_count++] = vid;
-            return vid;
-        }
-    }
-    return 0;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Configure VLAN group for TANTOS                                                          *
-\*------------------------------------------------------------------------------------------*/
-void adm_tantos_config_vlan_group(cpphy_mdio_t   *mdio,
-                                  unsigned short  vid,
-                                  unsigned short  portset,
-                                  unsigned short  tagged_portset,
-                                  unsigned char   port,
-                                  unsigned char   FID,
-                                  unsigned char   use_as_default) {
-    unsigned short group;
-    t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    tantos_vlan_filter filter;
-
-    if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
-        return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
-
-    group = cpphy_tantos_get_vid_group(mdio);
-    assert(group < 16); /* Tantos has 16 VID groups */
-    switch_config->vidgroup[group].vid = vid;
-    switch_config->vidgroup[group].portset = portset;
-    switch_config->vidgroup[group].port_in = port;
-    switch_config->vidgroup[group].FID = FID;
-    switch_config->map_vid_to_group[vid] = group;
-
-    filter.VFL.Bits.VV = 1;
-    filter.VFH.Bits.FID = FID;
-    filter.VFL.Bits.VID = vid;
-    filter.VFH.Bits.M = portset;
-    filter.VFH.Bits.TM = tagged_portset;
-
-    if(group < 8) {
-        ADM_TANTOS_PUT(mdio, tantos_switch->VF0[group].VFH, filter.VFH.Register);
-        ADM_TANTOS_PUT(mdio, tantos_switch->VF0[group].VFL, filter.VFL.Register);
-    } else {
-        ADM_TANTOS_PUT(mdio, tantos_switch->VF8[group - 8].VFH, filter.VFH.Register);
-        ADM_TANTOS_PUT(mdio, tantos_switch->VF8[group - 8].VFL, filter.VFL.Register);
-    }
-
-    DEB_INFOTRC("[%s] Assign VLAN group %#x: VID %#x (%u) FID %u target %#x tagged %#x port_in %u\n", 
-                __FUNCTION__,
-                group, vid, vid, FID, portset, tagged_portset, port);
-
-    /* Set the default VID */
-    if(use_as_default) {
-        ADM_TANTOS_GET(mdio, tantos_ports->port[port].PDVID);
-        tantos_ports->port[port].PDVID.PVID = mdio->switch_status.port[port].vid;
-        ADM_TANTOS_SYNC(mdio, tantos_ports->port[port].PDVID);
-        DEB_INFOTRC("[%s] Mapping VID %#x (%u) to port %u\n", __FUNCTION__, vid, vid, port);
-    }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
  * Configure ports on the Tantos switch                                                     *
 \*------------------------------------------------------------------------------------------*/
+#if 0
 void adm_tantos_config_ports(cpphy_mdio_t *mdio) {
     t_cpphy_switch_config *switch_config = &mdio->switch_config;
-    unsigned int port;
+    unsigned int port, RegData;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
         return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
 
-    for(port = 0; port < switch_config->ports; port++) {
+    for(port = 0; port < mdio->switch_ports; port++) {
         ADM_TANTOS_GET(mdio, tantos_ports->port[port].PBVM);
-        tantos_ports->port[port].PBVM.TBVE = switch_config->enable_vlan;
+        tantos_ports->port[port].PBVM.TBVE = mdio->cpmac_priv->enable_vlan;
         ADM_TANTOS_SYNC(mdio, tantos_ports->port[port].PBVM);
     }
 
-    for(port = 0; port < switch_config->ports; port++) {
-        DEB_INFOTRC("Configure port %u with VID %#x %stagged\n",
+    for(port = 0; port < mdio->switch_ports; port++) {
+        DEB_INFOTRC("Configure port %u with VLAN group %#x %stagged %s\n",
                 port,
-                mdio->switch_config.port[port].vid,
-                mdio->switch_config.port[port].keep_tag_outgoing ? "" : "un");
+                mdio->switch_status.port[port].vid,
+                mdio->switch_status.port[port].keep_tag_outgoing ? "" : "un",
+                mdio->switch_status.port[port].written ? "" : "(new)");
 
+        if(mdio->switch_status.port[port].written)
+            continue;
+        mdio->switch_status.port[port].written = 1;
         /*--- Set the default VID ---*/
         ADM_TANTOS_GET(mdio, tantos_ports->port[port].PDVID);
-        tantos_ports->port[port].PDVID.PVID = mdio->switch_config.port[port].vid;
+        tantos_ports->port[port].PDVID.PVID = mdio->switch_status.port[port].vid;
         ADM_TANTOS_SYNC(mdio, tantos_ports->port[port].PDVID);
     }
 }
+#endif /*--- #if 0 ---*/
 
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpphy_tantos_set_default_vid(cpphy_mdio_t   *mdio, 
-                                  unsigned char   device, 
-                                  unsigned short  portset) {
-    t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vid, tagged_portset;
-    unsigned char port, first_port;
-
-    first_port = 1;
-    for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        if((portset & (1 << port)) == 0) {
-            continue; /* Port is not in portset */
-        }
-        DEB_TEST("[%s] port %u\n", __FUNCTION__, port);
-        switch_config->port[port].port_vlan_mask = portset;
-        if(port == switch_config->cpu_port)  {
-            continue; /* No tag for the CPU port needed */
-        }
-        vid = cpphy_tantos_get_new_vid(mdio, 0);
-        if(vid == 0) {
-            DEB_ERR("[%s] Error! No unassigned VID (for default) available!\n", __FUNCTION__);
-            return;
-        }
-        tagged_portset = portset & (  (1 << switch_config->cpu_port)
-                                    | (switch_config->wanport_keeptags ? (1 << switch_config->wanport) : 0));
-        assert(mdio->f->config_vlan_group);
-        mdio->f->config_vlan_group(mdio, vid, portset, tagged_portset,
-                                   port, mdio->switch_config.device[device].FID, first_port);
-        if(first_port) {
-            DEB_INFOTRC("[%s] Setting default VID %#x for '%s' (portset %#x)\n",
-                        __FUNCTION__, vid, mdio->switch_config.device[device].name, portset);
-            switch_config->port[switch_config->cpu_port].vid = vid;
-            switch_config->device[device].vid = vid;
-        }
-        switch_config->port[port].vid = vid;
-        switch_config->port[port].keep_tag_outgoing = 0;
-        /*--- DEB_INFOTRC("[%s] Mapping VID %#x (%u) to port %u\n", __FUNCTION__, ---*/ 
-                    /*--- vid, vid, switch_config->map_vid_to_port[vid]); ---*/
-        first_port = 0;
-    }
-    switch_config->port[switch_config->cpu_port].keep_tag_outgoing = 1;
-}
-
-
+#if !defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
  * Statistics for ADM6996 switches                                                          *
 \*------------------------------------------------------------------------------------------*/
@@ -2520,116 +2786,5 @@ void cpphy_adm_update_hw_status(cpphy_mdio_t *mdio, struct net_device_stats *sta
     /* unfortunately switch has no distinction for rx/tx errors */
     stats->tx_errors = stats->rx_errors;
 }
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid) {
-    unsigned int group, found = 12345;
-    t_cpphy_switch_config *switch_config = &mdio->switch_config;
-    unsigned char wanport = switch_config->wanport;
-    unsigned short tagged_portset;
-    unsigned char use_tag_incoming = (vid == 0) ? 0 : 1;
-
-    DEB_INFOTRC("[%s] Asked to add port %u to WAN for VLAN ID %u (%#x)\n",
-                __FUNCTION__, port, vid, vid);
-
-    /* Check port */
-    if(port > 3) {
-        DEB_ERR("[%s] Illegal port %u given\n", __FUNCTION__, port);
-        return CPMAC_ERR_EXCEEDS_LIMIT;
-    }
-    port += switch_config->external_port_offset;
-    
-    /* This function is only intended for a kind of ATA mode */
-    if(wanport == 0xff) {
-        DEB_ERR("[%s] No WAN port defined!\n", __FUNCTION__);
-        return CPMAC_ERR_ILL_CONTROL;
-    }
-    /* Find group for this VID */
-    for(group = 0; group < switch_config->max_vid_groups; group++) {
-        if(!switch_config->vidgroup[group].used) 
-            continue;
-        /* VID == 0 => Use first VLAN group that includes the WAN port */
-        if((vid == 0) && (switch_config->vidgroup[group].portset & (1 << wanport))) {
-            vid = switch_config->vidgroup[group].vid & 0xfff; /* & 0xfff for Klocwork */
-        }
-        if(switch_config->vidgroup[group].vid != vid) 
-            continue;
-        found = group;
-        DEB_TRC("[%s] Found group %u for VID %u\n", __FUNCTION__, group, vid);
-        break;
-    }
-    if(found == 12345) {
-        DEB_ERR("[%s] Unknown VID %u given!\n", __FUNCTION__, vid);
-        return CPMAC_ERR_EXCEEDS_LIMIT;
-    }
-
-    assert(mdio->f->config_vlan_group);
-    /* Remove port from generic ethernet VLAN */
-    for(group = 0; group < switch_config->max_vid_groups; group++) {
-        unsigned int bit, count = 0;
-
-        /* Only valid groups are interesting */
-        if(!switch_config->vidgroup[group].used) 
-            continue;
-
-        /* Group should include port and exclude wanport */
-        if(   !(switch_config->vidgroup[group].portset & (1 << port))
-           ||  (switch_config->vidgroup[group].portset & (1 << wanport))) {
-            continue;
-        }
-
-        /* Group should include more than two ports */
-        for(bit = 0; bit < 16; bit++) {
-            if(switch_config->vidgroup[group].portset & (1 << bit))
-                count++;
-        }
-        if(count < 3) {
-            DEB_INFOTRC("[%s] Not removing port from portset %#x, because only one port would be left!\n",
-                        __FUNCTION__, switch_config->vidgroup[group].portset);
-            continue;
-        }
-
-        /* Remove port from portmasks */
-        switch_config->vidgroup[group].portset  &= ~(1 << port);
-        tagged_portset =   switch_config->vidgroup[group].portset 
-                         & (  (1 << switch_config->cpu_port)
-                            | (switch_config->wanport_keeptags ? (1 << switch_config->wanport) : 0));
-        mdio->f->config_vlan_group(mdio, switch_config->vidgroup[group].vid,
-                                   switch_config->vidgroup[group].portset, 
-                                   tagged_portset,
-                                   switch_config->vidgroup[group].port_in, 
-                                   switch_config->vidgroup[group].FID, 0);
-    }
-
-    /* Add port to given VID */
-    switch_config->vidgroup[found].portset |= 1 << port;
-    tagged_portset =   switch_config->vidgroup[found].portset 
-                     & (  (1 << switch_config->cpu_port)
-                        | (switch_config->wanport_keeptags ? (1 << switch_config->wanport) : 0));
-    mdio->f->config_vlan_group(mdio, switch_config->vidgroup[found].vid,
-                               switch_config->vidgroup[found].portset, 
-                               tagged_portset,
-                               switch_config->vidgroup[found].port_in, 
-                               switch_config->vidgroup[found].FID, 0);
-
-
-    /* Change default VID for the given port */
-    DEB_INFOTRC("[%s] Setting default VID %u for port %u\n", __FUNCTION__, vid, port);
-    switch_config->port[port].vid = vid;
-    switch_config->port[port].keep_tag_outgoing = 0;
-    switch_config->port[port].use_tag_incoming = use_tag_incoming;
-
-    for(port = 0; port < switch_config->ports; port++) {
-        unsigned int portset;
-        vid     = switch_config->port[port].vid;
-        group   = switch_config->map_vid_to_group[vid];
-        portset = switch_config->vidgroup[group].portset;
-        switch_config->port[port].port_vlan_mask = portset;
-    }
-    mdio->f->config_ports(mdio);
-
-    return CPMAC_ERR_NOERR;
-}
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 

@@ -20,19 +20,12 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
-#include <asm/mips-boards/prom.h>
-#else
-#include <asm/prom.h>
-#endif
-#include <linux/timer.h>
 #include <linux/ar7wdt.h>
 #include "avm_sammel.h"
 #include "ikan_wdt.h"

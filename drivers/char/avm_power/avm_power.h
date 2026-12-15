@@ -49,9 +49,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_power {
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
     dev_t         device;
     struct cdev  *cdev;
     void         *event_handle;
@@ -100,16 +97,6 @@ struct _power_managment_clients {
     char *client_name;
     int (*CallBackPowerManagmentControl)(int state);
 };
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _load_control_set {
-    load_control_auto = 0x0,
-    load_control_off  = 0x1,
-    load_control_manu = 0x2 /*--- (+ Offset fuer welcher Mode) ---*/
-};
-void avm_powermanager_load_control_set(enum _load_control_set mode, int scale);
-int avm_powermanager_load_control_handler(int run);
 
 #ifdef CONFIG_AVM_POWERMETER
 /*--------------------------------------------------------------------------------*\
@@ -165,10 +152,6 @@ struct _power_managment_ressource_info {
 #define AVMPOWER_MAX_ETHERNETPORTS   8 
     unsigned char eth_status[AVMPOWER_MAX_ETHERNETPORTS];
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-    int speedstep_sema;      
-    volatile unsigned int speedstep_state;      
-    volatile unsigned int act_gov_cpufreqstate; /*--- Kontext des Threads ---*/
-    volatile unsigned int loadcntrl; /*--- Kontext des Threads ---*/
 };
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 #endif /*--- #ifndef _AVM_POWER_H_ ---*/

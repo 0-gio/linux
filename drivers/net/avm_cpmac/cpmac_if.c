@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -24,6 +24,7 @@
 #include <linux/proc_fs.h>
 #include <linux/env.h>
 #include <asm/io.h>
+#include <asm/mips-boards/prom.h>
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
@@ -38,7 +39,7 @@
 #include "cpmac_eth.h"    /* for struct cpmac_devinfo */
 #include "cpphy_ar8216.h"
 
-extern dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS];
+extern dev_desc_t g_dev_array[CPMAC_MAX_PHY];
 extern unsigned int cpmac_devices_installed;
 
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
@@ -49,11 +50,10 @@ extern int cpmac_mcfw_sourceid;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_register_wan_receive(cpmac_fast_forward_rx_func_ptr wan_receive) {
+void cpmac_register_wan_receive(void (*wan_receive)(struct sk_buff *skb)) {
     local_bh_disable();
-    DEB_INFO("[%s] function %p\n", __FUNCTION__, wan_receive);
+    printk("***************** cpmac_register_wan_receive %p ****************\n", wan_receive); /* FIXME */
     cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = wan_receive;
-    cpphy_switch_register_ffw_port(wan_receive, cpmac_global.cpphy[0].mdio.switch_config.wanport);
     local_bh_enable();
 }
 EXPORT_SYMBOL(cpmac_register_wan_receive);
@@ -63,9 +63,7 @@ EXPORT_SYMBOL(cpmac_register_wan_receive);
 \*------------------------------------------------------------------------------------------*/
 void cpmac_unregister_wan_receive(void) {
     local_bh_disable();
-    DEB_INFO("[%s]\n", __FUNCTION__);
     cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = 0;
-    cpphy_switch_unregister_ffw_port(cpmac_global.cpphy[0].mdio.switch_config.wanport);
     local_bh_enable();
 }
 EXPORT_SYMBOL(cpmac_unregister_wan_receive);
@@ -100,7 +98,9 @@ static void log_from_dmaqueue(int wan) {
 #endif /*--- #if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG) ---*/
 
 
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !defined(CONFIG_FUSIV_VX180)
+
+
 /*------------------------------------------------------------------------------------------*\
  * Receive data from PHY
 \*------------------------------------------------------------------------------------------*/
@@ -108,6 +108,7 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                                    struct sk_buff *skb,
                                    unsigned int    length) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
+#   if !defined(CONFIG_FUSIV_VX180)
     int is_wan = 0;
     unsigned int port = 1; /* Default for "silly" switches (e.g. 94.0.0.0 */
     cpphy_mdio_t *mdio = cpmac_priv->cppi->mdio;
@@ -124,7 +125,8 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
         /* Strip potential padding */
         __skb_trim(skb, length);
         skb->ip_summed = CHECKSUM_NONE;
-        DEB_DEBUG("[%s] (%u) %*pB ...\n", __FUNCTION__, skb->len, min(24u, skb->len), skb->data);
+
+        /*--- DEB_TRC("[%s] %u %:24B ... \n", __FUNCTION__, skb->len, skb->data); ---*/
 
         /* Discard big packets and packets with length 0 */
         if(   (length > 1522)
@@ -182,9 +184,8 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                     if(!p_dev) {
                         p_dev = cpmac_priv->owner;
                     } else {
-                        struct cpmac_devinfo *d_priv = netdev_priv(p_dev);
-                        d_priv->stats.rx_packets++;
-                        d_priv->stats.rx_bytes += length;
+                        ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
+                        ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
                     }
 
                     skb->dev = p_dev;
@@ -230,9 +231,8 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                     if(p_dev) {
                         /*--- DEB_TRC("[%s] Received data on port %u for device %u\n", __FUNCTION__, port, cpmac_priv->map_in_port_dev[port].dev); ---*/
                         if(p_dev != cpmac_priv->owner) {
-                            struct cpmac_devinfo *d_priv = netdev_priv(p_dev);
-                            d_priv->stats.rx_packets++;
-                            d_priv->stats.rx_bytes += length;
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
                         }
                     } else {
                         p_dev = cpmac_priv->owner;
@@ -272,6 +272,7 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
             cpmac_priv->net_dev_stats.rx_bytes += length;
         }
     }
+#   endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
     return ret;
 }
 
@@ -297,7 +298,7 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     char DevName[16];
 
-    if(phy->instance >= AVM_CPMAC_MAX_PHYS) {
+    if(phy->instance >= CPMAC_MAX_PHY) {
         DEB_ERR("[cpmac_if_register] phy_id %u exceeds limit\n", phy->instance);
         ret = CPMAC_ERR_EXCEEDS_LIMIT;
     } else if(g_dev_array[phy->instance].p_dev) {
@@ -354,14 +355,14 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
     return ret;
 }
 
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv __attribute__ ((unused))) {
+cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !defined(CONFIG_FUSIV_VX180)
     if((ret = cpmac_if_check_mac_handle(cpmac_priv)) != CPMAC_ERR_NOERR) {
         DEB_ERR("[cpmac_if_release] ill mac_handle, %p\n", cpmac_priv);
     } else {
@@ -392,7 +393,9 @@ cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv __attribute__ ((unused))) 
             cpmac_devices_installed--;
         }
     }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+    cpmac_priv = cpmac_priv; /* To avoid the warning */
+#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
     return ret;
 }
 

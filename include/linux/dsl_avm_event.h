@@ -2,11 +2,13 @@
 #define __DSL_AVM_EVENT__
 
 #include <linux/avm_event.h>
-
-/*General Version Number of the file. Increase after each check-in. It is used to 
- * keep the header synchronised through the kernel versions and to cope with 
- * incompatible changes.*/
-#define DSL_AVM_EVENT_V 3
+/* *****************************************************************************************
+ * Andrea: Versionsmummer der Datei. 
+ * BITTE HOCHZÃ„HLEN VOR JEDEM CHECK IN. DIE APPLIKATIONEN UND DIE DRIVERS, DIE DIESE DATEI 
+ * INCLUDIEREN, SOLLEN DEN WERT DIESES DEFINES BEIM HOCHFAHREN AUSGEBEN, UM SICHERZUSTELLEN, 
+ * DASS SIE GEGEN DIE SELBE VERSION DES HEADERS KOMPILIERT WORDEN SIND.
+ * *****************************************************************************************/
+#define DSL_AVM_EVENT_FILE_VERSION	1
 
 //! This driver version supports the datapump version in ctlmgr interface
 #define SUPPORT_DSL_AVM_EVENT_DATAPUMPVERSION   1
@@ -23,22 +25,16 @@
 /*! This defines the structure version of DSL_SMALL_STAT_EVENT */
 #define AVM_SMALL_STAT_EVENT_VERSION            1
 
-/*! This defines the structure version of DSL_STAT_EVENT */
-#define AVM_DSL_STAT_EVENT_VERSION		5
-
 /* Set this define to a valid DSL parametrization interface.
    Note: the parametrization interface version must match to that of the DSL pump!
 */
-#define AVM_DSL_PARAM_INTERFACE_VERSION         4
-
-/*define if version number für TIOIDINFO should be used*/
-#define USE_TIOIDINFO_VERSION_NUMBER
+#define AVM_DSL_PARAM_INTERFACE_VERSION         2
 
 #if AVM_DSL_PARAM_INTERFACE_VERSION
 /* Type used for setting and getting the DSL parameters */
 typedef struct TIOIDDSL_PARAMS
 {
-    unsigned int    InterfaceVersion;   /* Version number of this interface !DSP writes! */
+    unsigned int    InterfaceVersion;   /* Version number of this interface */
     unsigned int    ControlBits;        /* Control bit field.
                                             bit0     RFI detection off
                                             bit1-2   0: automatic delay path selection
@@ -54,9 +50,7 @@ typedef struct TIOIDDSL_PARAMS
     signed char     OffsetDsMargin;     /* [dB/10] steps */
     signed char     OffsetDsPcb;        /* [dB] ADSL2(+) only */
     signed char     OffsetUsPcb;        /* [dB] ADSL2(+) only */
-    unsigned char   UsNoiseBits;    /* Host writes! Upstream Noise Bits (limits the upstream data rate) */
-    unsigned char   RFI_mode;       /* Host writes! RFI Mode */
-    unsigned char   DsINP;          /* char for future use, set to 0 */
+    unsigned char   _reserved[3];       /* Reserved field */
     #if 1 //AVM_2X_TX_IFFT //AVMsr tx debug
     unsigned char   ReverbCombCC;
     unsigned char   MedleyCC;
@@ -84,15 +78,6 @@ typedef struct TIOIDDSL_FEATURES
 } TIOIDDSL_FEATURES;
 
 #endif /* AVM_DSL_PARAM_INTERFACE_VERSION */
-
-typedef struct DSL_INVENTORY
-{
-    char   G_994_1_Vendor[8];
-    char   System_Vendor_ID[8];
-    char   Version_Number[16];
-    char   Vendor_Serial_Number[32];
-} DSL_INVENTORY;
-
 
 #define AVM_TIATM_IOCTL_GET_STATUS             _IOR(0xF8, 1, TIOIDINFO)
 #define AVM_TIATM_IOCTL_GET_STATUS_NOSIZE      _IOC(_IOC_READ, 0xF8, 1, 0)
@@ -124,14 +109,6 @@ typedef struct DSL_INVENTORY
 /* TR69: DSL Test Parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET          _IOR(0xA6, 1, DSL_CONFIG_PARAMS)      /* get DSL test parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET_NO_SIZE  _IOC(_IOC_READ, 0xA6, 1, 0)
-
-//FROM DSL_AVM_EVENT_V 3
-/*! Set feature bits for given channel. */
-#define AVM_TIATM_IOCTL_SET_INVENTORY           _IOW(0xA7, 1, DSL_INVENTORY)
-#define AVM_TIATM_IOCTL_SET_INVENTORY_NOSIZE    _IOC(_IOC_WRITE, 0xA7, 1, 0)
-/*! Get current feature bits for given channel. */
-#define AVM_TIATM_IOCTL_GET_INVENTORY           _IOR(0xA7, 2, DSL_INVENTORY)
-#define AVM_TIATM_IOCTL_GET_INVENTORY_NOSIZE    _IOC(_IOC_READ, 0xA7, 2, 0)
 
 enum
 {
@@ -403,50 +380,6 @@ typedef struct tagTIOIDINFO
 #endif
   //end andrea
   
-#ifdef USE_TIOIDINFO_VERSION_NUMBER
-  unsigned int     tioidinfo_version_number;
-#endif
-
-  //from AVM_DSL_STAT_EVENT_VERSION 1
-  unsigned short   toneSet;
-  unsigned short   us_band[8];              //! maximum of 4 pairs Start/End frequencies
-  unsigned short   ds_band[8];
-  unsigned short   PSD_mask[ 1+2*64 ];      //! NOTE: the very first element contains the actual count of breakpoints
-                                            //        the breakpoints are organized as Bin/Value pairs. E.g. having 4 breakpoints
-                                            //        the array looks like this: [ 4 (the number of bps),
-                                            //                                     60 (Bin 60), 65 (-65 db), 
-                                            //                                     63 (Bin 63), 30 (-30 db), 
-                                            //                                     90 (Bin 90), 32 (-32 db), 
-                                            //                                     511 (Bin 511), 35 (-35 db) ]
-  unsigned short   NominalPSD_mask[ 1+2*64 ]; //! NOTE: the same is valid as for PSD_mask, unit is dbm/Hz.
-  unsigned short   electricalLength;        // electrical length used only for VDSL2  ( [0.1dB]; 0..128 dB )
-  signed short     upboParamA[3];           // UPBO Parameter A used only for VDSL2   ( A [a = 0.01*A+40] )
-  signed short     upboParamB[3];           // UPBO Parameter B used only for VDSL2   ( B [b = 0.01*B] )
-  unsigned int     ds_fecPer15Min;          // DS FEC / 15 min
-  unsigned int     ds_crcPer15Min;          // DS CRC / 15 min
-  unsigned int     us_fecPer15Min;          // US FEC / 15 min
-  unsigned int     us_crcPer15Min;          // US CRC / 15 min
-  unsigned short   submodePsdMask;          // Annex J/M Submode PSD Mask. Currently one of 32 36 40 44 48 52 56 60 64
-  unsigned char    bandPlan;                //!AVMsb FR_infoBandPlan
-  unsigned char    vdsl2_US0;               //!AVMsb FR_infoVdsl2
-
-  //from  AVM_DSL_STAT_EVENT_VERSION 4
-  unsigned short   pmL2Cnt;
-  unsigned short   detectedRFI_f[4];      
-  unsigned int     usBitswapCnt;
-  unsigned int     dsBitswapCnt;
-  unsigned int     usSraCnt;
-  unsigned int     dsSraCnt;
-
-  //from AVM_DSL_STAT_EVENT_VERSION 5
-  signed char snrTblDstrmMax[512];
-  signed char snrTblDstrmMin[512];
-  signed char snrTblDstrmSht[512]; // Snr values at showtime
-  unsigned char BitAllocTblMax[512];
-  unsigned char BitAllocTblMin[512];
-  unsigned char BitAllocTblSht[512]; // Bit values at showtime
-
-  //AVMbk: PLEASE KEEP THIS STRUCTURE 32 BIT ALIGNED !! 
 //  
 //bk added fields from TI UR8 driver
 //
@@ -635,7 +568,6 @@ typedef struct dsl_small_stat_event {
 enum _dsl_event_set_status {
     dsl_params_set,
     dsl_retrain_set,
-    dsl_inventory_set,
     /*--- ... fuer weitere substates vorbereitet ---*/
 };
 
@@ -643,8 +575,6 @@ enum _dsl_event_set_status {
 \*--------------------------------------------------------------------------------*/
 enum _dsl_event_get_status {
     dsl_params_get,
-    dsl_retrain_get_not_supported,
-    dsl_inventory_get,
     /*--- ... fuer weitere substates vorbereitet ---*/
 };
 
@@ -657,7 +587,6 @@ struct _avm_event_dsl_set {
     unsigned int                  param_size;
     union {
         TIOIDDSL_PARAMS dsl_params_to_set;
-        DSL_INVENTORY dsl_inventory_to_set;
         /*--- ... fuer weitere substates vorbereitet ---*/
     } param;
 };
@@ -671,7 +600,6 @@ struct _avm_event_dsl_get {
     unsigned int                  param_size;
     union {
         TIOIDDSL_PARAMS dsl_params_to_get;
-        unsigned int dsl_inventory_to_get;
         /*--- ... fuer weitere substates vorbereitet ---*/
     } param;
 };
@@ -827,59 +755,6 @@ typedef enum {
     PROFILE_17B,
     PROFILE_30A
 } eDslProfile;
-
-/* originates from Lantiq VR9 enum */
-typedef enum
-{
-   DSL_AVM_BP_INDEX_OFFSET                               =  90,       /* keep aligned with first element of this struct */
-   DSL_AVM_GENERIC_997                                   =  90,
-   DSL_AVM_GENERIC_998                                   =  91,
-   AVM_BP_PAD92                                              =  92,
-   AVM_BP_PAD93                                              =  93,
-   AVM_BP_PAD94                                              =  94,
-   AVM_BP_PAD95                                              =  95,
-   AVM_BP_PAD96                                              =  96,
-   AVM_BP_PAD97                                              =  97,
-   AVM_BP_PAD98                                              =  98,
-   AVM_BP_PAD99                                              =  99,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_1_997_M1C_A_7                 =  100,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_2_997_M1X_M_8                 =  101,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_3_997_M1X_M                   =  102,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_4_997_M2X_M_8                 =  103,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_5_997_M2X_A                   =  104,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_6_997_M2X_M                   =  105,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_7_HPE17_M1_NUS0               =  106,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_8_HPE30_M1_NUS0               =  107,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_9_997E17_M2X_NUS0             =  108,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B7_10_997E30_M2X_NUS0            =  109,
-   AVM_BP_PAD110                                             =  110,
-   AVM_BP_PAD111                                             =  111,
-   AVM_BP_PAD112                                             =  112,
-   AVM_BP_PAD113                                             =  113,
-   AVM_BP_PAD114                                             =  114,
-   AVM_BP_PAD115                                             =  115,
-   AVM_BP_PAD116                                             =  116,
-   AVM_BP_PAD117                                             =  117,
-   AVM_BP_PAD118                                             =  118,
-   AVM_BP_PAD119                                             =  119,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_1_998_M1X_A                   =  120,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_2_998_M1X_B                   =  121,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_3_998_M1X_NUS0                =  122,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_4_998_M2X_A                   =  123,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_5_998_M2X_M                   =  124,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_6_998_M2X_B                   =  125,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_7_998_M2X_NUS0                =  126,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_8_998E17_M2X_NUS0             =  127,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_9_998E17_M2X_NUS0_M           =  128,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_10_998ADE17_M2X_NUS0_M        =  129,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_11_998ADE17_M2X_A             =  130,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_12_998ADE17_M2X_B             =  131,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_13_998E30_M2X_NUS0            =  132,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_14_998E30_M2X_NUS0_M          =  133,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_15_998ADE30_M2X_NUS0_M        =  134,
-   AVM_DSL_ITU_VDSL2_ANNEXB_B8_16_998ADE30_M2X_NUS0_A        =  135,
-   DSL_AVM_BP_LAST_INDEX                                 =  135,       /* keep aligned with last element of this struct */
-} eDslBandPlan;
 
 
 // DSL config and test parameters

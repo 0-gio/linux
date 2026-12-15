@@ -15,7 +15,6 @@
 #include <linux/slab.h>
 #include <linux/dm-ioctl.h>
 #include <linux/hdreg.h>
-#include <linux/compat.h>
 
 #include <asm/uaccess.h>
 
@@ -55,11 +54,6 @@ static void dm_hash_remove_all(int keep_open_devices);
  * Guards access to both hash tables.
  */
 static DECLARE_RWSEM(_hash_lock);
-
-/*
- * Protects use of mdptr to obtain hash cell name and uuid from mapped device.
- */
-static DEFINE_MUTEX(dm_hash_cells_mutex);
 
 static void init_buckets(struct list_head *buckets)
 {
@@ -211,9 +205,7 @@ static int dm_hash_insert(const char *name, const char *uuid, struct mapped_devi
 		list_add(&cell->uuid_list, _uuid_buckets + hash_str(uuid));
 	}
 	dm_get(md);
-	mutex_lock(&dm_hash_cells_mutex);
 	dm_set_mdptr(md, cell);
-	mutex_unlock(&dm_hash_cells_mutex);
 	up_write(&_hash_lock);
 
 	return 0;
@@ -231,9 +223,7 @@ static void __hash_remove(struct hash_cell *hc)
 	/* remove from the dev hash */
 	list_del(&hc->uuid_list);
 	list_del(&hc->name_list);
-	mutex_lock(&dm_hash_cells_mutex);
 	dm_set_mdptr(hc->md, NULL);
-	mutex_unlock(&dm_hash_cells_mutex);
 
 	table = dm_get_table(hc->md);
 	if (table) {
@@ -242,56 +232,50 @@ static void __hash_remove(struct hash_cell *hc)
 	}
 
 	if (hc->new_map)
-		dm_table_destroy(hc->new_map);
+		dm_table_put(hc->new_map);
 	dm_put(hc->md);
 	free_cell(hc);
 }
 
 static void dm_hash_remove_all(int keep_open_devices)
 {
-	int i, dev_skipped;
+	int i, dev_skipped, dev_removed;
 	struct hash_cell *hc;
-	struct mapped_device *md;
-
-retry:
-	dev_skipped = 0;
+	struct list_head *tmp, *n;
 
 	down_write(&_hash_lock);
 
+retry:
+	dev_skipped = dev_removed = 0;
 	for (i = 0; i < NUM_BUCKETS; i++) {
-		list_for_each_entry(hc, _name_buckets + i, name_list) {
-			md = hc->md;
-			dm_get(md);
+		list_for_each_safe (tmp, n, _name_buckets + i) {
+			hc = list_entry(tmp, struct hash_cell, name_list);
 
-			if (keep_open_devices && dm_lock_for_deletion(md)) {
-				dm_put(md);
+			if (keep_open_devices &&
+			    dm_lock_for_deletion(hc->md)) {
 				dev_skipped++;
 				continue;
 			}
-
 			__hash_remove(hc);
-
-			up_write(&_hash_lock);
-
-			dm_put(md);
-
-			/*
-			 * Some mapped devices may be using other mapped
-			 * devices, so repeat until we make no further
-			 * progress.  If a new mapped device is created
-			 * here it will also get removed.
-			 */
-			goto retry;
+			dev_removed = 1;
 		}
 	}
 
-	up_write(&_hash_lock);
+	/*
+	 * Some mapped devices may be using other mapped devices, so if any
+	 * still exist, repeat until we make no further progress.
+	 */
+	if (dev_skipped) {
+		if (dev_removed)
+			goto retry;
 
-	if (dev_skipped)
 		DMWARN("remove_all left %d open device(s)", dev_skipped);
+	}
+
+	up_write(&_hash_lock);
 }
 
-static int dm_hash_rename(uint32_t cookie, const char *old, const char *new)
+static int dm_hash_rename(const char *old, const char *new)
 {
 	char *new_name, *old_name;
 	struct hash_cell *hc;
@@ -336,9 +320,7 @@ static int dm_hash_rename(uint32_t cookie, const char *old, const char *new)
 	 */
 	list_del(&hc->name_list);
 	old_name = hc->name;
-	mutex_lock(&dm_hash_cells_mutex);
 	hc->name = new_name;
-	mutex_unlock(&dm_hash_cells_mutex);
 	list_add(&hc->name_list, _name_buckets + hash_str(new_name));
 
 	/*
@@ -349,8 +331,6 @@ static int dm_hash_rename(uint32_t cookie, const char *old, const char *new)
 		dm_table_event(table);
 		dm_table_put(table);
 	}
-
-	dm_kobject_uevent(hc->md, KOBJ_CHANGE, cookie);
 
 	dm_put(hc->md);
 	up_write(&_hash_lock);
@@ -443,7 +423,7 @@ static int list_devices(struct dm_ioctl *param, size_t param_size)
 				old_nl->next = (uint32_t) ((void *) nl -
 							   (void *) old_nl);
 			disk = dm_disk(hc->md);
-			nl->dev = huge_encode_dev(disk_devt(disk));
+			nl->dev = huge_encode_dev(MKDEV(disk->major, disk->first_minor));
 			nl->next = 0;
 			strcpy(nl->name, hc->name);
 
@@ -556,7 +536,7 @@ static int __dev_status(struct mapped_device *md, struct dm_ioctl *param)
 	if (dm_suspended(md))
 		param->flags |= DM_SUSPEND_FLAG;
 
-	param->dev = huge_encode_dev(disk_devt(disk));
+	param->dev = huge_encode_dev(MKDEV(disk->major, disk->first_minor));
 
 	/*
 	 * Yes, this will be out of date by the time it gets back
@@ -565,7 +545,7 @@ static int __dev_status(struct mapped_device *md, struct dm_ioctl *param)
 	 */
 	param->open_count = dm_open_count(md);
 
-	if (get_disk_ro(disk))
+	if (disk->policy)
 		param->flags |= DM_READONLY_FLAG;
 
 	param->event_nr = dm_get_event_nr(md);
@@ -626,14 +606,9 @@ static struct hash_cell *__find_device_hash_cell(struct dm_ioctl *param)
 		return __get_name_cell(param->name);
 
 	md = dm_get_md(huge_decode_dev(param->dev));
-	if (!md)
-		goto out;
+	if (md)
+		mdptr = dm_get_mdptr(md);
 
-	mdptr = dm_get_mdptr(md);
-	if (!mdptr)
-		dm_put(md);
-
-out:
 	return mdptr;
 }
 
@@ -697,9 +672,6 @@ static int dev_remove(struct dm_ioctl *param, size_t param_size)
 
 	__hash_remove(hc);
 	up_write(&_hash_lock);
-
-	dm_kobject_uevent(md, KOBJ_REMOVE, param->event_nr);
-
 	dm_put(md);
 	param->data_size = 0;
 	return 0;
@@ -723,9 +695,8 @@ static int dev_rename(struct dm_ioctl *param, size_t param_size)
 	int r;
 	char *new_name = (char *) param + param->data_start;
 
-	if (new_name < param->data ||
-	    invalid_str(new_name, (void *) param + param_size) ||
-	    strlen(new_name) > DM_NAME_LEN - 1) {
+	if (new_name < (char *) (param + 1) ||
+	    invalid_str(new_name, (void *) param + param_size)) {
 		DMWARN("Invalid new logical volume name supplied.");
 		return -EINVAL;
 	}
@@ -735,7 +706,7 @@ static int dev_rename(struct dm_ioctl *param, size_t param_size)
 		return r;
 
 	param->data_size = 0;
-	return dm_hash_rename(param->event_nr, param->name, new_name);
+	return dm_hash_rename(param->name, new_name);
 }
 
 static int dev_set_geometry(struct dm_ioctl *param, size_t param_size)
@@ -750,7 +721,7 @@ static int dev_set_geometry(struct dm_ioctl *param, size_t param_size)
 	if (!md)
 		return -ENXIO;
 
-	if (geostr < param->data ||
+	if (geostr < (char *) (param + 1) ||
 	    invalid_str(geostr, (void *) param + param_size)) {
 		DMWARN("Invalid geometry supplied.");
 		goto out;
@@ -789,7 +760,7 @@ out:
 static int do_suspend(struct dm_ioctl *param)
 {
 	int r = 0;
-	unsigned suspend_flags = DM_SUSPEND_LOCKFS_FLAG;
+	int do_lockfs = 1;
 	struct mapped_device *md;
 
 	md = find_device(param);
@@ -797,12 +768,10 @@ static int do_suspend(struct dm_ioctl *param)
 		return -ENXIO;
 
 	if (param->flags & DM_SKIP_LOCKFS_FLAG)
-		suspend_flags &= ~DM_SUSPEND_LOCKFS_FLAG;
-	if (param->flags & DM_NOFLUSH_FLAG)
-		suspend_flags |= DM_SUSPEND_NOFLUSH_FLAG;
+		do_lockfs = 0;
 
 	if (!dm_suspended(md))
-		r = dm_suspend(md, suspend_flags);
+		r = dm_suspend(md, do_lockfs);
 
 	if (!r)
 		r = __dev_status(md, param);
@@ -814,7 +783,7 @@ static int do_suspend(struct dm_ioctl *param)
 static int do_resume(struct dm_ioctl *param)
 {
 	int r = 0;
-	unsigned suspend_flags = DM_SUSPEND_LOCKFS_FLAG;
+	int do_lockfs = 1;
 	struct hash_cell *hc;
 	struct mapped_device *md;
 	struct dm_table *new_map;
@@ -840,16 +809,14 @@ static int do_resume(struct dm_ioctl *param)
 	if (new_map) {
 		/* Suspend if it isn't already suspended */
 		if (param->flags & DM_SKIP_LOCKFS_FLAG)
-			suspend_flags &= ~DM_SUSPEND_LOCKFS_FLAG;
-		if (param->flags & DM_NOFLUSH_FLAG)
-			suspend_flags |= DM_SUSPEND_NOFLUSH_FLAG;
+			do_lockfs = 0;
 		if (!dm_suspended(md))
-			dm_suspend(md, suspend_flags);
+			dm_suspend(md, do_lockfs);
 
 		r = dm_swap_table(md, new_map);
 		if (r) {
-			dm_table_destroy(new_map);
 			dm_put(md);
+			dm_table_put(new_map);
 			return r;
 		}
 
@@ -857,16 +824,15 @@ static int do_resume(struct dm_ioctl *param)
 			set_disk_ro(dm_disk(md), 0);
 		else
 			set_disk_ro(dm_disk(md), 1);
+
+		dm_table_put(new_map);
 	}
 
 	if (dm_suspended(md))
 		r = dm_resume(md);
 
-
-	if (!r) {
-		dm_kobject_uevent(md, KOBJ_CHANGE, param->event_nr);
+	if (!r)
 		r = __dev_status(md, param);
-	}
 
 	dm_put(md);
 	return r;
@@ -1010,9 +976,9 @@ static int dev_wait(struct dm_ioctl *param, size_t param_size)
 	return r;
 }
 
-static inline fmode_t get_mode(struct dm_ioctl *param)
+static inline int get_mode(struct dm_ioctl *param)
 {
-	fmode_t mode = FMODE_READ | FMODE_WRITE;
+	int mode = FMODE_READ | FMODE_WRITE;
 
 	if (param->flags & DM_READONLY_FLAG)
 		mode = FMODE_READ;
@@ -1067,26 +1033,7 @@ static int populate_table(struct dm_table *table,
 		next = spec->next;
 	}
 
-	r = dm_table_set_type(table);
-	if (r) {
-		DMWARN("unable to set table type");
-		return r;
-	}
-
 	return dm_table_complete(table);
-}
-
-static int table_prealloc_integrity(struct dm_table *t,
-				    struct mapped_device *md)
-{
-	struct list_head *devices = dm_table_get_devices(t);
-	struct dm_dev_internal *dd;
-
-	list_for_each_entry(dd, devices, list)
-		if (bdev_get_integrity(dd->dm_dev.bdev))
-			return blk_integrity_register(dm_disk(md), NULL);
-
-	return 0;
 }
 
 static int table_load(struct dm_ioctl *param, size_t param_size)
@@ -1106,22 +1053,7 @@ static int table_load(struct dm_ioctl *param, size_t param_size)
 
 	r = populate_table(t, param, param_size);
 	if (r) {
-		dm_table_destroy(t);
-		goto out;
-	}
-
-	r = table_prealloc_integrity(t, md);
-	if (r) {
-		DMERR("%s: could not register integrity profile.",
-		      dm_device_name(md));
-		dm_table_destroy(t);
-		goto out;
-	}
-
-	r = dm_table_alloc_md_mempools(t);
-	if (r) {
-		DMWARN("unable to allocate mempools for this table");
-		dm_table_destroy(t);
+		dm_table_put(t);
 		goto out;
 	}
 
@@ -1129,14 +1061,14 @@ static int table_load(struct dm_ioctl *param, size_t param_size)
 	hc = dm_get_mdptr(md);
 	if (!hc || hc->md != md) {
 		DMWARN("device has been removed from the dev hash table.");
-		dm_table_destroy(t);
+		dm_table_put(t);
 		up_write(&_hash_lock);
 		r = -ENXIO;
 		goto out;
 	}
 
 	if (hc->new_map)
-		dm_table_destroy(hc->new_map);
+		dm_table_put(hc->new_map);
 	hc->new_map = t;
 	up_write(&_hash_lock);
 
@@ -1165,7 +1097,7 @@ static int table_clear(struct dm_ioctl *param, size_t param_size)
 	}
 
 	if (hc->new_map) {
-		dm_table_destroy(hc->new_map);
+		dm_table_put(hc->new_map);
 		hc->new_map = NULL;
 	}
 
@@ -1187,7 +1119,7 @@ static void retrieve_deps(struct dm_table *table,
 	unsigned int count = 0;
 	struct list_head *tmp;
 	size_t len, needed;
-	struct dm_dev_internal *dd;
+	struct dm_dev *dd;
 	struct dm_target_deps *deps;
 
 	deps = get_result_buffer(param, param_size, &len);
@@ -1213,7 +1145,7 @@ static void retrieve_deps(struct dm_table *table,
 	deps->count = count;
 	count = 0;
 	list_for_each_entry (dd, dm_table_get_devices(table), list)
-		deps->dev[count++] = huge_encode_dev(dd->dm_dev.bdev->bd_dev);
+		deps->dev[count++] = huge_encode_dev(dd->bdev->bd_dev);
 
 	param->data_size = param->data_start + needed;
 }
@@ -1292,7 +1224,7 @@ static int target_message(struct dm_ioctl *param, size_t param_size)
 	if (r)
 		goto out;
 
-	if (tmsg < (struct dm_target_msg *) param->data ||
+	if (tmsg < (struct dm_target_msg *) (param + 1) ||
 	    invalid_str(tmsg->message, (void *) param + param_size)) {
 		DMWARN("Invalid target message parameters.");
 		r = -EINVAL;
@@ -1309,17 +1241,21 @@ static int target_message(struct dm_ioctl *param, size_t param_size)
 	if (!table)
 		goto out_argv;
 
-	ti = dm_table_find_target(table, tmsg->sector);
-	if (!dm_target_is_valid(ti)) {
+	if (tmsg->sector >= dm_table_get_size(table)) {
 		DMWARN("Target message sector outside device.");
 		r = -EINVAL;
-	} else if (ti->type->message)
+		goto out_table;
+	}
+
+	ti = dm_table_find_target(table, tmsg->sector);
+	if (ti->type->message)
 		r = ti->type->message(ti, argc, argv);
 	else {
 		DMWARN("Target type does not support messages");
 		r = -EINVAL;
 	}
 
+ out_table:
 	dm_table_put(table);
  out_argv:
 	kfree(argv);
@@ -1407,13 +1343,13 @@ static int copy_params(struct dm_ioctl __user *user, struct dm_ioctl **param)
 {
 	struct dm_ioctl tmp, *dmi;
 
-	if (copy_from_user(&tmp, user, sizeof(tmp) - sizeof(tmp.data)))
+	if (copy_from_user(&tmp, user, sizeof(tmp)))
 		return -EFAULT;
 
-	if (tmp.data_size < (sizeof(tmp) - sizeof(tmp.data)))
+	if (tmp.data_size < sizeof(tmp))
 		return -EINVAL;
 
-	dmi = vmalloc(tmp.data_size);
+	dmi = (struct dm_ioctl *) vmalloc(tmp.data_size);
 	if (!dmi)
 		return -ENOMEM;
 
@@ -1454,11 +1390,13 @@ static int validate_params(uint cmd, struct dm_ioctl *param)
 	return 0;
 }
 
-static int ctl_ioctl(uint command, struct dm_ioctl __user *user)
+static int ctl_ioctl(struct inode *inode, struct file *file,
+		     uint command, ulong u)
 {
 	int r = 0;
 	unsigned int cmd;
-	struct dm_ioctl *uninitialized_var(param);
+	struct dm_ioctl *param;
+	struct dm_ioctl __user *user = (struct dm_ioctl __user *) u;
 	ioctl_fn fn = NULL;
 	size_t param_size;
 
@@ -1526,30 +1464,14 @@ static int ctl_ioctl(uint command, struct dm_ioctl __user *user)
 	return r;
 }
 
-static long dm_ctl_ioctl(struct file *file, uint command, ulong u)
-{
-	return (long)ctl_ioctl(command, (struct dm_ioctl __user *)u);
-}
-
-#ifdef CONFIG_COMPAT
-static long dm_compat_ctl_ioctl(struct file *file, uint command, ulong u)
-{
-	return (long)dm_ctl_ioctl(file, command, (ulong) compat_ptr(u));
-}
-#else
-#define dm_compat_ctl_ioctl NULL
-#endif
-
-static const struct file_operations _ctl_fops = {
-	.unlocked_ioctl	 = dm_ctl_ioctl,
-	.compat_ioctl = dm_compat_ctl_ioctl,
+static struct file_operations _ctl_fops = {
+	.ioctl	 = ctl_ioctl,
 	.owner	 = THIS_MODULE,
 };
 
 static struct miscdevice _dm_misc = {
 	.minor 		= MISC_DYNAMIC_MINOR,
 	.name  		= DM_NAME,
-	.nodename	= "mapper/control",
 	.fops  		= &_ctl_fops
 };
 
@@ -1583,36 +1505,4 @@ void dm_interface_exit(void)
 		DMERR("misc_deregister failed for control device");
 
 	dm_hash_exit();
-}
-
-/**
- * dm_copy_name_and_uuid - Copy mapped device name & uuid into supplied buffers
- * @md: Pointer to mapped_device
- * @name: Buffer (size DM_NAME_LEN) for name
- * @uuid: Buffer (size DM_UUID_LEN) for uuid or empty string if uuid not defined
- */
-int dm_copy_name_and_uuid(struct mapped_device *md, char *name, char *uuid)
-{
-	int r = 0;
-	struct hash_cell *hc;
-
-	if (!md)
-		return -ENXIO;
-
-	mutex_lock(&dm_hash_cells_mutex);
-	hc = dm_get_mdptr(md);
-	if (!hc || hc->md != md) {
-		r = -ENXIO;
-		goto out;
-	}
-
-	if (name)
-		strcpy(name, hc->name);
-	if (uuid)
-		strcpy(uuid, hc->uuid ? : "");
-
-out:
-	mutex_unlock(&dm_hash_cells_mutex);
-
-	return r;
 }

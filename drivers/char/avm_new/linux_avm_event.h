@@ -174,9 +174,6 @@ struct _avm_event {
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     dev_t               device;
     struct cdev        *cdev;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 	devfs_handle_t      devfs_handle;
     unsigned int        major;
@@ -326,48 +323,33 @@ int avm_event_push_button_init(void);
 
 
 enum _avm_event_push_button_key {
-        avm_event_push_button_wlan_on_off               = 2,  /*--- ehemals avm_event_push_button_key_1 ---*/
-        avm_event_push_button_wlan_wps                  = 4,  /*--- ehemals avm_event_push_button_key_3 ---*/
-        avm_event_push_button_wlan_standby              = 32,
-        
-        avm_event_push_button_dect_paging               = 11, /*--- ehemals avm_event_push_button_key_10 ---*/
-        avm_event_push_button_dect_pairing              = 13, /*--- ehemals avm_event_push_button_key_12 ---*/
-        avm_event_push_button_dect_on_off               = 42,
-        avm_event_push_button_dect_standby              = 43,
+    avm_event_push_button_gpio_low  = 0,
+    avm_event_push_button_gpio_high = 1,
+    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrückt 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrückt 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrückt mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrückt 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrückt 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrückt mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_7     = 8,  /*--- Schalter: aus ---*/
+    avm_event_push_button_key_8     = 9,  /*--- Schalter: an ---*/
+    avm_event_push_button_key_9     = 10, /*--- Schalter: Dummy ---*/
+    avm_event_push_button_key_10    = 11, /*--- Taster4: kurz gedrückt 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_11    = 12, /*--- Taster4: mittel lang gedrückt 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_12    = 13, /*--- Taster4: lang gedrückt mehr als 8 Sekunden ---*/
 
-        avm_event_push_button_power_set_factory         = 7,  /*--- ehemals avm_event_push_button_key_6 ---*/
-        avm_event_push_button_power_on_off              = 51,
-        avm_event_push_button_power_standby             = 52,
+    avm_event_push_button_key_13    = 14, /*--- TOUCH1: gedrückt ---*/
+    avm_event_push_button_key_14    = 15, /*--- TOUCH1: reserved ---*/
+    avm_event_push_button_key_15    = 16, /*--- TOUCH2: gedrückt ---*/
+    avm_event_push_button_key_16    = 17, /*--- TOUCH2: reserved ---*/
+    avm_event_push_button_key_17    = 18, /*--- TOUCH3: gedrückt ---*/
+    avm_event_push_button_key_18    = 19, /*--- TOUCH3: reserved ---*/
+    avm_event_push_button_key_19    = 20, /*--- TOUCH4: gedrückt ---*/
+    avm_event_push_button_key_20    = 21, /*--- TOUCH4: reserved ---*/
 
-        avm_event_push_button_tools_profiling           = 61,
-
-/*--- Alte Push-Button-Namen - nicht mehr verwenden! ---*/
-#define avm_event_push_button_gpio_low    0
-#define avm_event_push_button_gpio_high   1
-#define avm_event_push_button_key_1       2  /*--- Taster1: kurz gedrückt 0,25 - 2 Sekunden ---*/
-#define avm_event_push_button_key_2       3  /*--- Taster1: mittel lang gedrückt 2 - 8 Sekunden ---*/
-#define avm_event_push_button_key_3       4  /*--- Taster1: lang gedrückt mehr als 8 Sekunden ---*/
-#define avm_event_push_button_key_4       5  /*--- Taster2: kurz gedrückt 0,25 - 2 Sekunden ---*/
-#define avm_event_push_button_key_5       6  /*--- Taster2: mittel lang gedrückt 2 - 8 Sekunden ---*/
-#define avm_event_push_button_key_6       7  /*--- Taster2: lang gedrückt mehr als 8 Sekunden ---*/
-#define avm_event_push_button_key_7       8  /*--- Schalter: aus ---*/
-#define avm_event_push_button_key_8       9  /*--- Schalter: an ---*/
-#define avm_event_push_button_key_9       10 /*--- Schalter: Dummy ---*/
-#define avm_event_push_button_key_10      11 /*--- Taster4: kurz gedrückt 0,25 - 2 Sekunden ---*/
-#define avm_event_push_button_key_11      12 /*--- Taster4: mittel lang gedrückt 2 - 8 Sekunden ---*/
-#define avm_event_push_button_key_12      13 /*--- Taster4: lang gedrückt mehr als 8 Sekunden ---*/
-#define avm_event_push_button_key_13      14 /*--- TOUCH1: gedrückt ---*/
-#define avm_event_push_button_key_14      15 /*--- TOUCH1: reserved ---*/
-#define avm_event_push_button_key_15      16 /*--- TOUCH2: gedrückt ---*/
-#define avm_event_push_button_key_16      17 /*--- TOUCH2: reserved ---*/
-#define avm_event_push_button_key_17      18 /*--- TOUCH3: gedrückt ---*/
-#define avm_event_push_button_key_18      19 /*--- TOUCH3: reserved ---*/
-#define avm_event_push_button_key_19      20 /*--- TOUCH4: gedrückt ---*/
-#define avm_event_push_button_key_20      21 /*--- TOUCH4: reserved ---*/
-#define avm_event_push_button_key_21      22 /*--- Taster5: kurz gedrückt 0,25 - 2 Sekunden ---*/
-#define avm_event_push_button_key_22      23 /*--- Taster5: mittel lang gedrückt 2 - 8 Sekunden ---*/
-#define avm_event_push_button_key_23      24 /*--- Taster5: lang gedrückt mehr als 8 Sekunden ---*/
-    
+    avm_event_push_button_key_21    = 22, /*--- Taster5: kurz gedrückt 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_22    = 23, /*--- Taster5: mittel lang gedrückt 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_23    = 24, /*--- Taster5: lang gedrückt mehr als 8 Sekunden ---*/
 };
 
 struct _avm_event_push_button {
@@ -376,20 +358,11 @@ struct _avm_event_push_button {
     unsigned int pressed;  /*--- in ms ---*/
 };
 
-enum _avm_event_ethernet_speed {
-    avm_event_ethernet_speed_no_link = 0, /* no link */
-    avm_event_ethernet_speed_10M     = 1, /* 10   MiBits/s */
-    avm_event_ethernet_speed_100M    = 2, /* 100  MiBits/s */
-    avm_event_ethernet_speed_1G      = 3, /* 1    GiBits/s */
-    avm_event_ethernet_speed_items   = 4, /* number of speed values */
-};
-
 struct cpmac_port {
     unsigned int cable      : 1; /* Cable detected? */ /* not for all chips available */
     unsigned int link       : 1; /* Link up? */
-    unsigned int speed100   : 1; /* 100 Mbps? Otherwise 10 Mbps */ /* FIXME obsolete! */
+    unsigned int speed100   : 1; /* 100 Mbps? Otherwise 10 Mbps */
     unsigned int fullduplex : 1; /* Full duplex? Otherwise half duplex */
-    enum _avm_event_ethernet_speed speed : 4; /* Speed of the port */ 
 };
 
 struct cpmac_event_struct {

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,...,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -16,6 +16,7 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <stdarg.h>
+#include <asm/mips-boards/prom.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
@@ -30,7 +31,6 @@
 #include "cpphy_types.h"
 #include "cpmac_debug.h"
 #include "cpmac_eth.h"
-#include "cpphy_mgmt.h"
 
 /* CPMAC_TXPAUSE */
 #include "cpmac_reg.h"
@@ -77,7 +77,7 @@ static void copy_mc_list(struct dev_mc_list *mc_list,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void flush_mc_list(struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct dev_mc_list *dmi = dev->mc_list;
 
     while(dmi) {
@@ -133,7 +133,7 @@ static int should_add_mc(struct dev_mc_list *dmi, struct dev_mc_list *mc_list) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void cpmaceth_set_multicast_list(struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct dev_mc_list *dmi;
     struct net_device *real_dev;
     int inc;
@@ -197,7 +197,7 @@ static void cpmaceth_set_multicast_list(struct net_device *dev) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static struct net_device_stats *cpmaceth_get_stats(struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     return &devinfo->stats;
 }
 
@@ -205,7 +205,7 @@ static struct net_device_stats *cpmaceth_get_stats(struct net_device *dev) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_change_mtu(struct net_device *dev, int new_mtu) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     if(devinfo->real_dev->mtu < (unsigned int) new_mtu)
         return -ERANGE;
     dev->mtu = new_mtu;
@@ -216,21 +216,16 @@ static int cpmaceth_change_mtu(struct net_device *dev, int new_mtu) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct net_device_stats *stats = &devinfo->stats;
 
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
+#   if !defined(CONFIG_FUSIV_VX180)
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[0].Free) == 0) {
-            if(netif_queue_stopped(devinfo->real_dev)) {
-                DEB_TRC("[%s] Base queue stopped, so stop this queue, too.\n", __FUNCTION__);
-                netif_stop_queue(dev);
-            }
+        if(cpmac_priv->cppi->TxPrioQueues.q[0].Free == 0)
             return NETDEV_TX_BUSY;
-        }
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
     /* use queue 0 */
     skb->uniq_id &= 0xffffff;
@@ -247,23 +242,24 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     stats->tx_packets++;
     stats->tx_bytes += skb->len;
-    /*--- DEB_TRC("[%s] %s (%u) %*pB ... \n", __FUNCTION__, skb->dev->name, skb->len, min(24u, skb->len), skb->data); ---*/
     skb->dev = devinfo->real_dev;
     dev->trans_start = jiffies;
+    /*--- DEB_TRC("[cpmaceth_hard_start_xmit] (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
     return dev_queue_xmit(skb);
+    /*--- return NETDEV_TX_OK; ---*/
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct net_device_stats *stats = &devinfo->stats;
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !defined(CONFIG_FUSIV_VX180)
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(   (atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[1].Free) == 0)
+        if(   (cpmac_priv->cppi->TxPrioQueues.q[1].Free == 0)
 #       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
            || (CPMAC_TXPAUSE(devinfo->real_dev->base_addr))) {
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -272,14 +268,10 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
            ) {
 #       warning "Pause handling for unknown architecture?"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-            if(netif_queue_stopped(devinfo->real_dev)) {
-                DEB_TRC("[%s] Base queue stopped, so stop this queue, too.\n", __FUNCTION__);
-                netif_stop_queue(dev);
-            }
             return NETDEV_TX_BUSY;
         }
     }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
     /* use queue 1 */
     skb->uniq_id &= 0xffffff;
@@ -294,23 +286,25 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     }
     stats->tx_packets++;
     stats->tx_bytes += skb->len;
-    /*--- DEB_TRC("[%s] (%u) %:24B ... \n", __FUNCTION__, skb->len, skb->data, skb->len); ---*/
     skb->dev = devinfo->real_dev;
     dev->trans_start = jiffies;
-    return dev_queue_xmit(skb);
+    /*--- DEB_TRC("[cpmacwan_hard_start_xmit] (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
+    dev_queue_xmit(skb);
+    return NETDEV_TX_OK;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_open(struct net_device *dev) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
 
     if(!(devinfo->real_dev->flags & IFF_UP))
         return -ENETDOWN;
 
-    DEB_INFO("[%s] %s\n", __FUNCTION__, dev->name);
+    DEB_INFO("cpmaceth_open(%s)\n", dev->name);
     netif_carrier_off(dev);
+    /*--- devinfo->mdio->global_power = CPPHY_POWER_GLOBAL_ON; ---*/
     netif_start_queue(dev);
 
     return 0;
@@ -321,7 +315,7 @@ static int cpmaceth_open(struct net_device *dev) {
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_stop(struct net_device *dev) {
     flush_mc_list(dev);
-    DEB_INFO("[%s] %s\n", __FUNCTION__, dev->name);
+    DEB_INFO("cpmaceth_close(%s)\n", dev->name);
 
     if(!netif_queue_stopped(dev))
         netif_stop_queue(dev);
@@ -332,7 +326,7 @@ static int cpmaceth_stop(struct net_device *dev) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct net_device *real_dev = devinfo->real_dev;
     struct ifreq ifrr;
     int err = -EOPNOTSUPP;
@@ -341,14 +335,12 @@ static int cpmaceth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
     ifrr.ifr_ifru = ifr->ifr_ifru;
 
     switch(cmd) {
+        case SIOCETHTOOL:
+            err = dev_ethtool(&ifrr);
+            break;
         default:
-#           if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-            if(real_dev->netdev_ops && real_dev->netdev_ops->ndo_do_ioctl && netif_device_present(real_dev))
-                err = real_dev->netdev_ops->ndo_do_ioctl(real_dev, &ifrr, cmd);
-#           else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
             if(real_dev->do_ioctl && netif_device_present(real_dev))
                 err = real_dev->do_ioctl(real_dev, &ifrr, cmd);
-#           endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
             break;
     }
 
@@ -362,33 +354,13 @@ static int cpmaceth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmacwan_set_wan_keep_tagging(struct net_device *dev __attribute__ ((unused)),
-                                   int enable __attribute__ ((unused))) {
-    DEB_INFO("[%s] Not used anymore!\n", __FUNCTION__);
+void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable) {
+    DEB_INFO("[cpmacwan_set_wan_keep_tagging] Not used anymore!\n");
+    dev = dev;
+    enable = enable;
 }
 EXPORT_SYMBOL(cpmacwan_set_wan_keep_tagging);
 
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-static struct net_device_ops cpmac_ethops = {
-        .ndo_get_stats = cpmaceth_get_stats,
-        .ndo_open = cpmaceth_open,
-        .ndo_stop = cpmaceth_stop,
-        .ndo_change_mtu = cpmaceth_change_mtu,
-        .ndo_set_multicast_list = cpmaceth_set_multicast_list,
-        .ndo_do_ioctl = cpmaceth_ioctl,
-        .ndo_start_xmit = cpmaceth_hard_start_xmit
-};
-static struct net_device_ops cpmac_wanops = {
-        .ndo_get_stats = cpmaceth_get_stats,
-        .ndo_open = cpmaceth_open,
-        .ndo_stop = cpmaceth_stop,
-        .ndo_change_mtu = cpmaceth_change_mtu,
-        .ndo_set_multicast_list = cpmaceth_set_multicast_list,
-        .ndo_do_ioctl = cpmaceth_ioctl,
-        .ndo_start_xmit = cpmacwan_hard_start_xmit
-};
-#endif /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -403,16 +375,16 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
     if(dev) {
         struct cpmac_devinfo *devinfo;
         int ret;
-        unsigned char len;
+        unsigned int len;
 
-        devinfo = netdev_priv(dev);
+        devinfo = ((struct cpmac_devinfo *)(dev->priv));
         memset(devinfo, 0, sizeof(struct cpmac_devinfo));
         devinfo->pseudo_device = 1;
         devinfo->mdio = mdio;
         devinfo->real_dev = real_dev;
         devinfo->VID = VID;
         devinfo->is_wan = is_wan;
-        DEB_INFOTRC("[%s] '%s' with VID %#x (%u)\n", __FUNCTION__, name, VID, VID);
+        DEB_INFOTRC("[cpmac_register_device] '%s' with VID %#x (%u)\n", name, VID, VID);
 
         dev->flags = real_dev->flags;
         dev->flags &= ~(IFF_UP | IFF_RUNNING);
@@ -423,53 +395,32 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
         memcpy(dev->broadcast, real_dev->broadcast, len);
         memcpy(dev->dev_addr, real_dev->dev_addr, len);
         dev->addr_len = len;
-        /* Change the standard MTU for the Magpie only */
-        if(!(strncmp(dev->name, "magpie", 6))) {
-            dev->mtu = 1950;
-            real_dev->mtu = 1950;
-        }
-#       if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-        if(is_wan) {
-            dev->netdev_ops = &cpmac_wanops;
-        } else {
-            dev->netdev_ops = &cpmac_ethops;
-        }
-#       else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
+
+        dev->get_stats = cpmaceth_get_stats;
+
         /* set up method calls */
         dev->change_mtu = cpmaceth_change_mtu;
         dev->open = cpmaceth_open;
         dev->stop = cpmaceth_stop;
         dev->set_multicast_list = cpmaceth_set_multicast_list;
         dev->destructor = free_netdev;
-        dev->get_stats = cpmaceth_get_stats;
         dev->do_ioctl = cpmaceth_ioctl;
-        if(is_wan) {
-            dev->hard_start_xmit = cpmacwan_hard_start_xmit;
-        } else {
-            dev->hard_start_xmit = cpmaceth_hard_start_xmit;
-        }
-#       endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
 
         if(is_wan) {
+            dev->hard_start_xmit = cpmacwan_hard_start_xmit;
             dev->tx_queue_len = 32;
         } else {
+            dev->hard_start_xmit = cpmaceth_hard_start_xmit;
             dev->tx_queue_len = 128;
         }
 
-#       if defined(CONFIG_TI_PACKET_PROCESSOR)
-        if(!is_wan) /* no vpid for wan interface */
-            memcpy(&dev->vpid_block, &real_dev->vpid_block, sizeof(TI_PP_VPID));
-#       endif /*--- #if defined(CONFIG_TI_PACKET_PROCESSOR) ---*/
-
         ret = register_netdevice(dev);
         if(ret != 0) {
-            DEB_ERR("[%s] register_netdev(%s) failed rc = %d\n", __FUNCTION__, dev->name, ret);
+            DEB_ERR("cpmac: register_netdev(%s) failed rc = %d\n", dev->name, ret);
             free_netdev(dev);
             dev = 0;
-        } else {
-            netif_carrier_off(dev);
         }
-        cpphy_switch_device_vlan_change_notify(dev->name, VID);
+        netif_carrier_off(dev);
     }
     return dev;
 }
@@ -478,7 +429,6 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_unregister_device(struct net_device *dev) {
-    cpphy_switch_device_vlan_change_notify(dev->name, 0);
     unregister_netdevice(dev);
 }
 
@@ -486,11 +436,10 @@ void cpmac_unregister_device(struct net_device *dev) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_update_device(struct net_device *dev, unsigned short VID) {
-    struct cpmac_devinfo *devinfo = netdev_priv(dev);
+    struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
 
     devinfo->VID = VID;
-    DEB_INFOTRC("[%s] '%s' with VID %#x (%u)\n", __FUNCTION__, dev->name, VID, VID);
-    cpphy_switch_device_vlan_change_notify(dev->name, VID);
+    DEB_INFOTRC("[cpmac_update_device] '%s' with VID %#x (%u)\n", dev->name, VID, VID);
 }
 
 

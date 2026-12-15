@@ -1,7 +1,7 @@
 /****************************************************************************
         TNETD73xx Software Support
         Copyright(c) 2000, Texas Instruments Incorporated. All Rights Reserved.
-        Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+        Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
 
         FILE: cpmac_reg.h   Register definitions for the CPMAC module
 

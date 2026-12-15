@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -27,13 +27,7 @@
 /*--- #define CPPHY_MAX_RX_BUFFERS 256 ---*/ /* 256 needed for Multicast-Streams */
 #define CPPHY_MAX_RX_BUFFERS    CONFIG_AVM_CPMAC_NUM_RX_BUFFERS
 #define CPPHY_MAX_NEEDS CPPHY_MAX_RX_BUFFERS
-
-/********************************************************************************\
- * ATTENTION!                                                                   *
- * For Puma this has to be defined in avalanche_cpgmac_f/cpgmac_f_NetLxCfg.h as *
- * CPMAC_DDA_DEFAULT_MAX_FRAME_SIZE as well!                                    *
-\********************************************************************************/
-#define CPPHY_MAX_RX_BUFFER_SIZE (2000 + (CPMAC_VLAN_TCI_LENGTH + CPMAC_VLAN_TPID_LENGTH))
+#define CPPHY_MAX_RX_BUFFER_SIZE (1518 + (CPMAC_VLAN_TCI_LENGTH + CPMAC_VLAN_TPID_LENGTH))
 #define CPPHY_MAX_RX_SERVICE (CPPHY_MAX_TX_BUFFERS / 3)
 /* "2+" is needed to align the headers for 32 bit. performance++ */
 /* 32 should be enough even for WLAN header */
@@ -72,7 +66,7 @@
 #define CPPHY_AUTOMDIX_DELAY_MIN  80
 
 /* additionally to cpmac NWAY defines */
-#define NWAY_AUTOMDIX (1u << 15)
+#define NWAY_AUTOMDIX (1 << 16)
 
 #define CPPHY_CPMAC_LOW_PORT_ID 0
 #define CPPHY_CPMAC_HIGH_PORT_ID 1

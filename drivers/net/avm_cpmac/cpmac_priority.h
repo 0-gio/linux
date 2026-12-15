@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -72,7 +72,7 @@ typedef struct {
     volatile unsigned int   pData;
     volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif defined(CONFIG_FUSIV_VX180) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     /* Nothing needed yet */
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No rcb definition available!"
@@ -95,7 +95,7 @@ typedef struct {
     volatile unsigned int   pData;
 	volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif defined(CONFIG_FUSIV_VX180) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     /* Nothing needed yet */
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No tcb definition available!"
@@ -107,7 +107,7 @@ typedef struct {
 } cpphy_tcb_t;
 
 typedef struct {
-    atomic_t               Free;
+    volatile unsigned int  Free;
     atomic_t               DMAFree;
     spinlock_t             lock;
              unsigned int  MaxSize;

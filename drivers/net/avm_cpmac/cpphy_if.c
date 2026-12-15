@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -20,17 +20,18 @@
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <net/pkt_sched.h>
-#include <linux/version.h>
-#include <linux/sched.h>
-#include <linux/env.h>
+#include <asm/mips-boards/prom.h>
 #include <asm/mach_avm.h>
 #include <asm/io.h>
 #include <asm/atomic.h>
+
+
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
 #include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
+
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
@@ -50,14 +51,14 @@
 #include "cpphy_ar8216.h"
 #include "cpphy_switch.h"
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
+#if !defined(CONFIG_FUSIV_VX180)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     /* TODO: remove NULL checks; IRQ disabling not necessary? */
     if(tcb == NULL) {
-        DEB_ERR("[%s] tcb == NULL\n", __FUNCTION__);
+        DEB_ERR("[cpphy_if_free_tcb] tcb == NULL\n");
         return;
     }
     if(tcb->IsDynamicallyAllocated) {
@@ -67,7 +68,7 @@ void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     }
     local_irq_disable();
     if(cppi->TxLastFree == NULL) {
-        DEB_ERR("[%s] cppi->TxLastFree == NULL\n", __FUNCTION__);
+        DEB_ERR("[cpphy_if_free_tcb] cppi->TxLastFree == NULL\n");
         return;
     }
     tcb->Next = NULL;
@@ -91,7 +92,7 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
         ptr = kmalloc(tcbSize, GFP_ATOMIC);
         if(ptr == NULL) {
             local_irq_enable();
-            DEB_ERR("[%s] Unable to allocate a new tcb!\n", __FUNCTION__);
+            DEB_ERR("[cpphy_if_alloc_tcb] Unable to allocate a new tcb!\n");
             return NULL;
         }
         tcb = (cpphy_tcb_t *)(((unsigned int) ptr + 0x3f) & ~0x3f);
@@ -119,55 +120,27 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           unsigned int status) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
     unsigned int enough_free;
-    unsigned int prio_queue;
-
-    cppi->TxLastCompleted = jiffies;
-
-    if(skb == NULL) {
-        DEB_ERR("[%s] skb is NULL!\n", __FUNCTION__);
-        return;
-    }
-
-    prio_queue = skb->uniq_id >> 24;
+    unsigned int prio_queue = skb->uniq_id >> 24;
 
     if(status == CPMAC_ERR_NOERR) {
-        /*--- DEB_TRC("[%s] %u bytes sent\n",__FUNCTION__,  skb->len); ---*/
+        /*--- DEB_TRC("[cpphy_if_tx_complete] %u bytes sent\n", skb->len); ---*/
         cpmac_priv->net_dev_stats.tx_packets++;
         cpmac_priv->net_dev_stats.tx_bytes += skb->len;
     } else {
-        DEB_WARN("[%s] %u bytes dropped (%u)\n", __FUNCTION__, skb->len, status);
+        DEB_WARN("[cpphy_if_tx_complete] %u bytes dropped (%u)\n", skb->len, status);
         cpmac_priv->local_stats_tx_errors++;
     }
 
-    enough_free = !atomic_read(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
+    enough_free = atomic_read(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     atomic_inc(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     cppi->TxPrioQueues.q[prio_queue].BytesDequeued += skb->len;
 
-#   if defined(CONFIG_AVM_SIMPLE_PROFILING)
     skb_trace(skb, 20);
-#   endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
     dev_kfree_skb_any(skb);
 
     /* Wakeup of queue should be here, if there is more than one caller of this function */
 
-    if(enough_free) {
-        if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
-            if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
-                t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
-                unsigned char dev_num;
-
-                DEB_TRC("[%s] Starting tx queue\n", __FUNCTION__);
-                netif_start_queue(cppi->cpmac_priv->owner);
-                for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
-                    if(   netif_carrier_ok(switch_config->device[dev_num].net_device)
-                       && netif_queue_stopped(switch_config->device[dev_num].net_device)) {
-                        DEB_TRC("[%s] Restarting queue for device '%s'\n", __FUNCTION__,
-                                switch_config->device[dev_num].net_device->name);
-                        netif_start_queue(switch_config->device[dev_num].net_device);
-                    }
-                }
-            }
-        }
+    if(!enough_free) {
         cpphy_if_data_from_queues(cppi);
     }
 }
@@ -217,7 +190,7 @@ void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
-    unsigned long flags;
+    long flags;
 
     spin_lock_irqsave(&queue->lock, flags);
     tcb->Next = NULL;
@@ -228,22 +201,22 @@ inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
     if(queue->First == NULL) {
         queue->First = tcb;
     }
-    atomic_dec(&queue->Free);
+    queue->Free--;
 	spin_unlock_irqrestore(&queue->lock, flags);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
+inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     cpphy_tcb_t *tcb;
-    unsigned long flags;
+    long flags;
 
     spin_lock_irqsave(&queue->lock, flags);
     tcb = (cpphy_tcb_t *) queue->First;
     if(queue->First != NULL) {
         queue->First = queue->First->Next;
-        atomic_inc(&queue->Free);
+        queue->Free++;
     }
     if(queue->First == NULL) {
         queue->Last = NULL;
@@ -307,7 +280,6 @@ static void log_to_dmaqueue(int priority) {
 }
 #endif /*--- #if defined(CPMAC_DMA_TX_PRIOQUEUE_DEBUG) ---*/
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -315,19 +287,19 @@ unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tc
     cpphy_mdio_t *mdio = cppi->mdio;
 
     if((tcb != NULL) && (CPMAC_VLAN_IS_802_1Q_FRAME(tcb->skb->data))) { /* VLAN should be used */
-        unsigned char is_tagged = mdio->switch_config.wanport_default_vid != CPMAC_VLAN_GET_VLAN_ID(tcb->skb->data);
-        unsigned char keep_tagging;
+        unsigned int is_tagged = mdio->switch_config.wanport_default_vid != CPMAC_VLAN_GET_VLAN_ID(tcb->skb->data);
+        unsigned int keep_tagging;
         assert(mdio->switch_config.wanport < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
         keep_tagging = mdio->switch_status.port[mdio->switch_config.wanport].keep_tag_outgoing;
         if(keep_tagging != is_tagged) {
-            DEB_TRC("[%s] Need to switch tagging\n", __FUNCTION__);
+            DEB_TRC("[cpphy_if_data_from_queues] Need to switch tagging\n");
             /* Need to change the keep_tagging setting */
             if(   (unsigned int) atomic_read(&cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].DMAFree) 
                     != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
                 /* Wait until there are no more WAN packets in *\
                  * the DMA queue before the tagging can be     *
                  \* switched.                                   */
-                DEB_TRC("[%s] Waiting, until the WAN DMA queue is empty\n", __FUNCTION__);
+                DEB_TRC("[cpphy_if_data_from_queues] Waiting, until the WAN DMA queue is empty\n");
                 return 0;
             }
             if(mdio->wan_tagging_enable != is_tagged) {
@@ -343,38 +315,29 @@ unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tc
 }
 
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int priority, count, all_queues_full;
+    unsigned int priority, count;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
-        DEB_ERR("[%s] conflict\n", __FUNCTION__); /* FIXME */
+        DEB_ERR("[cpphy_if_data_from_queues] conflict\n"); /* FIXME */
         return;
     }
 
     /* Part 2: Find next skb from appropriate queue and send it */
     for( ;; ) {
         count = 0;
-        all_queues_full = 1;
 
         for(priority = 0; priority < CPPHY_PRIO_QUEUES; priority++) {
-            if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == (int) cppi->TxPrioQueues.q[priority].MaxSize) {
-                all_queues_full = 0;
+            if(cppi->TxPrioQueues.q[priority].Free == cppi->TxPrioQueues.q[priority].MaxSize) {
                 continue; /* TxPrioQueue is empty */
             }
-            if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) <= 0) {
+            if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) == 0) {
                 /*--- DEB_TRC("DMA queue full\n"); ---*/
-                if(time_after(jiffies, cppi->TxLastCompleted + CPMAC_TX_TIMEOUT)) {
-                    DEB_TRC("[%s] Queue %u full, completion outstanding. Stopping tx queue.\n", __FUNCTION__, priority);
-                    netif_stop_queue(cppi->cpmac_priv->owner);
-                }
                 continue;
             }
-            all_queues_full = 0;
             count++;
             if(!cppi->TxPrioQueues.q[priority].Pause) {
                 tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[priority].First;
@@ -407,10 +370,6 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
                 cppi->TxPrioQueues.q[priority].Pause--;
             }
         }
-        if(all_queues_full) {
-            DEB_TRC("[%s] All queues full. Stopping tx queue.\n", __FUNCTION__);
-            netif_stop_queue(cppi->cpmac_priv->owner);
-        }
         if((count == 0) && (atomic_sub_return(1, &cppi->dequeue_running) == 0)) {
             break;
         }
@@ -437,12 +396,10 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
 
     /* We do not want a zero length packet */
     if(CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)) {
-#       if defined(CONFIG_AVM_SIMPLE_PROFILING)
         skb_trace(skb, 21);
-#       endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
         dev_kfree_skb_any(skb);
         cppi->cpmac_priv->local_stats_tx_errors++;
-        DEB_TRC("[%s] packet dropped!\n", __FUNCTION__);
+        DEB_TRC("[cpphy_if_data_to_phy] packet dropped!\n");
         return CPMAC_ERR_NOERR;
     }
 
@@ -472,7 +429,7 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     /* prepare tx data to be available for dma */
     dma_cache_wback_inv((unsigned long) skb->data, frame_length);
 
-    if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == 0)
+    if(cppi->TxPrioQueues.q[priority].Free == 0)
         return CPMAC_ERR_NO_BUFFER;
 
     /* Allocate tcb, set it up with the skb data */
@@ -550,6 +507,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
         case CPMAC_CONTROL_REQ_TEARDOWN:
             {
                 unsigned int mode;
+                cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
                 va_start(param, control);
                 mode = va_arg(param, unsigned int);
@@ -568,12 +526,16 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             ret = (cpmac_err_t) cpmac_global.ports;
             break;
         case CPMAC_CONTROL_REQ_GENERIC_CONFIG:
-            va_start(param, control);
-            ret = cpphy_switch_ioctl(mdio, va_arg(param, void *));
-            va_end(param);
+            {
+                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
+
+                va_start(param, control);
+                ret = cpphy_switch_ioctl(mdio, va_arg(param, void *));
+                va_end(param);
+            }
             break;
         default:
-            DEB_INFO("[%s] unhandled control %u\n", __FUNCTION__, control);
+            DEB_INFO("[cpphy_if_control_req] unhandled control %u\n", control);
             ret = CPMAC_ERR_ILL_CONTROL;
             break;
     }
@@ -615,7 +577,8 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_RX_INT_OR) { /* only chan 0 in use */
         if((IntVec >> 8) & 0x7) {
-            DEB_ERR("[%s] unexpected rx chan %u\n", __FUNCTION__, (IntVec >> 8) & 0x7);
+            DEB_ERR("[cpphy_if_isr_tasklet] unexpected rx chan %u\n",
+                    (IntVec >> 8) & 0x7);
         } else {
             cpphy_cppi_rx_int(cppi);
         }
@@ -623,8 +586,7 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_HOST_INT) {
         /* severe problem */
-        DEB_ERR("[%s] status %08X for base:%X\n",
-                __FUNCTION__,
+        DEB_ERR("[cpphy_if_isr_tasklet] status %08X for base:%X\n",
                 CPMAC_MACSTATUS(cpmac_priv->owner->base_addr),
                 (unsigned int) cpmac_priv->owner->base_addr);
         /* to do: reset hardware */
@@ -709,7 +671,7 @@ cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_pri
         DEB_ERR("    setenv %s xx.xx.xx.xx.xx.xx\n",mac_name);
         DEB_ERR("to set mac address\n");
     }
-    DEB_INFO("[%s] dev %s has mac addr: %s\n", __FUNCTION__, p_dev->name, mac_string);
+    DEB_INFO("[cpphy_if_init] dev %s has mac addr: %s\n", p_dev->name, mac_string);
     cpphy_misc_str2eaddr(p_dev->dev_addr, mac_string);
 
     /* Use the external PHY only for the switch variants of the FBox */
@@ -747,10 +709,14 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
     struct net_device *p_dev = (struct net_device *) (cpmac_priv->owner);
     cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
-    DEB_TRC("[%s]\n", __FUNCTION__);
+    DEB_TRC("[cpphy_if_deinit]\n");
 
-    cpphy_main_close(cppi);
-    DEB_INFO("[%s] device %s closed\n", __FUNCTION__, p_dev->name);
+    if(cpphy_main_close(cppi) != CPMAC_ERR_NOERR) {
+        DEB_ERR("[cpphy_if_deinit] failed to teardown channel\n");
+    } else {
+        /* hope that the HAL closes down the tick timer.*/
+        DEB_INFO("[cpphy_if_deinit] device %s closed\n", p_dev->name);
+    }
 
     /* Buffer/descriptor resources may still need to be freed if a Close
        Mode 1 was performed prior to Shutdown - clean up here */
@@ -764,5 +730,5 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
     release_mem_region(p_dev->base_addr, cpmac_priv->dev_size);
 }
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 

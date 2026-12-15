@@ -59,12 +59,13 @@ void sn_teardown_msi_irq(unsigned int irq)
 	sn_intr_free(nasid, widget, sn_irq_info);
 	sn_msi_info[irq].sn_irq_info = NULL;
 
-	destroy_irq(irq);
+	return;
 }
 
-int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
+int sn_setup_msi_irq(unsigned int irq, struct pci_dev *pdev)
 {
 	struct msi_msg msg;
+	struct msi_desc *entry;
 	int widget;
 	int status;
 	nasid_t nasid;
@@ -72,8 +73,8 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 	struct sn_irq_info *sn_irq_info;
 	struct pcibus_bussoft *bussoft = SN_PCIDEV_BUSSOFT(pdev);
 	struct sn_pcibus_provider *provider = SN_PCIDEV_BUSPROVIDER(pdev);
-	int irq;
 
+	entry = get_irq_data(irq);
 	if (!entry->msi_attrib.is_64)
 		return -EINVAL;
 
@@ -82,10 +83,6 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 
 	if (provider == NULL || provider->dma_map_consistent == NULL)
 		return -EINVAL;
-
-	irq = create_irq();
-	if (irq < 0)
-		return irq;
 
 	/*
 	 * Set up the vector plumbing.  Let the prom (via sn_intr_alloc)
@@ -98,15 +95,12 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 			SWIN_WIDGETNUM(bussoft->bs_base);
 
 	sn_irq_info = kzalloc(sizeof(struct sn_irq_info), GFP_KERNEL);
-	if (! sn_irq_info) {
-		destroy_irq(irq);
+	if (! sn_irq_info)
 		return -ENOMEM;
-	}
 
 	status = sn_intr_alloc(nasid, widget, sn_irq_info, irq, -1, -1);
 	if (status) {
 		kfree(sn_irq_info);
-		destroy_irq(irq);
 		return -ENOMEM;
 	}
 
@@ -127,7 +121,6 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 	if (! bus_addr) {
 		sn_intr_free(nasid, widget, sn_irq_info);
 		kfree(sn_irq_info);
-		destroy_irq(irq);
 		return -ENOMEM;
 	}
 
@@ -143,7 +136,10 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 	 */
 	msg.data = 0x100 + irq;
 
-	set_irq_msi(irq, entry);
+#ifdef CONFIG_SMP
+	set_irq_affinity_info(irq, sn_irq_info->irq_cpuid, 0);
+#endif
+
 	write_msi_msg(irq, &msg);
 	set_irq_chip_and_handler(irq, &sn_msi_chip, handle_edge_irq);
 
@@ -151,8 +147,7 @@ int sn_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *entry)
 }
 
 #ifdef CONFIG_SMP
-static int sn_set_msi_irq_affinity(unsigned int irq,
-				    const struct cpumask *cpu_mask)
+static void sn_set_msi_irq_affinity(unsigned int irq, cpumask_t cpu_mask)
 {
 	struct msi_msg msg;
 	int slice;
@@ -165,10 +160,10 @@ static int sn_set_msi_irq_affinity(unsigned int irq,
 	struct sn_pcibus_provider *provider;
 	unsigned int cpu;
 
-	cpu = cpumask_first(cpu_mask);
+	cpu = first_cpu(cpu_mask);
 	sn_irq_info = sn_msi_info[irq].sn_irq_info;
 	if (sn_irq_info == NULL || sn_irq_info->irq_int_bit >= 0)
-		return -1;
+		return;
 
 	/*
 	 * Release XIO resources for the old MSI PCI address
@@ -189,7 +184,7 @@ static int sn_set_msi_irq_affinity(unsigned int irq,
 	new_irq_info = sn_retarget_vector(sn_irq_info, nasid, slice);
 	sn_msi_info[irq].sn_irq_info = new_irq_info;
 	if (new_irq_info == NULL)
-		return -1;
+		return;
 
 	/*
 	 * Map the xio address into bus space
@@ -205,9 +200,7 @@ static int sn_set_msi_irq_affinity(unsigned int irq,
 	msg.address_lo = (u32)(bus_addr & 0x00000000ffffffff);
 
 	write_msi_msg(irq, &msg);
-	cpumask_copy(irq_desc[irq].affinity, cpu_mask);
-
-	return 0;
+	set_native_irq_info(irq, cpu_mask);
 }
 #endif /* CONFIG_SMP */
 

@@ -1,4 +1,6 @@
 /*
+ * File: drivers/video/omap/lcd_palmz71.c
+ *
  * LCD panel support for the Palm Zire71
  *
  * Original version : Romain Goyet
@@ -22,33 +24,36 @@
 
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/io.h>
 
-#include <mach/omapfb.h>
+#include <asm/io.h>
 
-static int palmz71_panel_init(struct lcd_panel *panel,
-			      struct omapfb_device *fbdev)
+#include <asm/arch/gpio.h>
+#include <asm/arch/omapfb.h>
+
+/* #define OMAPFB_DBG 1 */
+
+static int palmz71_panel_init(struct omapfb_device *panel)
 {
 	return 0;
 }
 
-static void palmz71_panel_cleanup(struct lcd_panel *panel)
+static void palmz71_panel_cleanup(void)
 {
 
 }
 
-static int palmz71_panel_enable(struct lcd_panel *panel)
+static int palmz71_panel_enable(void)
 {
 	return 0;
 }
 
-static void palmz71_panel_disable(struct lcd_panel *panel)
+static void palmz71_panel_disable(void)
 {
 }
 
-static unsigned long palmz71_panel_get_caps(struct lcd_panel *panel)
+static unsigned long palmz71_panel_get_caps(void)
 {
-	return OMAPFB_CAPS_SET_BACKLIGHT;
+return OMAPFB_CAPS_SET_BACKLIGHT;
 }
 
 struct lcd_panel palmz71_panel = {
@@ -87,8 +92,7 @@ static int palmz71_panel_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static int palmz71_panel_suspend(struct platform_device *pdev,
-				 pm_message_t mesg)
+static int palmz71_panel_suspend(struct platform_device *pdev, pm_message_t mesg)
 {
 	return 0;
 }
@@ -109,12 +113,12 @@ struct platform_driver palmz71_panel_driver = {
 	},
 };
 
-static int __init palmz71_panel_drv_init(void)
+static int palmz71_panel_drv_init(void)
 {
 	return platform_driver_register(&palmz71_panel_driver);
 }
 
-static void __exit palmz71_panel_drv_cleanup(void)
+static void palmz71_panel_drv_cleanup(void)
 {
 	platform_driver_unregister(&palmz71_panel_driver);
 }

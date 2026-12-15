@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -16,7 +16,6 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/interrupt.h>
-#include <linux/version.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
@@ -24,18 +23,8 @@
 #include <linux/delay.h>
 #include <asm/mach_avm.h>
 /*--- #include <asm/mach-ohio/led_hal.h> ---*/ /* FIXME Is this still needed? */
-
-#if defined(CONFIG_MIPS_UR8)
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-#include <asm/mach-ur8/ur8.h>
-#else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
 #include <asm/mips-boards/ur8.h>
-#endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
-
 #include <asm/mach-ur8/hw_nwss.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
 #include <asm/io.h>
 
 #if !defined(CONFIG_NETCHIP_ADM69961)
@@ -57,7 +46,7 @@
 /* swap mac addr with [5 - ()] */
 #define DA(a, bit) ((unsigned int)(((a)[5-((bit)>>3)] >> ((bit) & 7)) & 1))
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
+#if !defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
  * according to cpmac manual
 \*------------------------------------------------------------------------------------------*/
@@ -89,15 +78,15 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
         cppi->hash2 |= HashBit;
     }
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused)),
-                                     unsigned int  multi __attribute__ ((unused)),
-                                     unsigned int  promiscous __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, the FUSIV driver does this */
+void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
+                                     unsigned int multi,
+                                     unsigned int promiscous) {
+#   if !defined(CONFIG_FUSIV_VX180) /* Not needed, the FUSIV driver does this */
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
@@ -159,16 +148,19 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
 #       warning  "Multicast and promiscous mode needed for this architecture"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+    VARIABLE_NOT_NEEDED(cppi);
+    VARIABLE_NOT_NEEDED(promiscous);
+    VARIABLE_NOT_NEEDED(multi);
+#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
 /*----------------------------------------------------------------------------------*\
   add counter to stats (may be preinitialized by cpphy_mdio_update_hw_status())
 \*----------------------------------------------------------------------------------*/
-void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
-                                 struct net_device_stats *stats __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, this is done in the FUSIV driver */
+void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi, struct net_device_stats *stats) {
+#   if !defined(CONFIG_FUSIV_VX180) /* Not needed, this is done in the FUSIV driver */
     unsigned int rx_crc_errors, rx_frame_errors, rx_length_errors, rx_over_errors,
                  rx_fifo_errors, rx_missed_errors, tx_carrier_errors, tx_fifo_errors,
                  collisions;
@@ -267,7 +259,10 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
 
     stats->collisions += collisions;
     stats->tx_errors += tx_carrier_errors + tx_fifo_errors + collisions;
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+    cppi = cppi;
+    stats = stats;
+#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 }
 
 
@@ -644,7 +639,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
 /*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
+#if !defined(CONFIG_FUSIV_VX180)
 static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     unsigned int i;
@@ -725,7 +720,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cppi->support.tcbs_freed = 0;
     return ret;
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -805,9 +800,9 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
+cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
+#   if !defined(CONFIG_FUSIV_VX180) /* Not needed for this architecture */
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -862,32 +857,40 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
             }
         }
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/ /* Not needed for this architecture */
+#   else /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/ /* Not needed for this architecture */
+    cppi = cppi;
+#   endif /*--- #else ---*/ /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/ /* Not needed for this architecture */
     return ret;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi __attribute__ ((unused))) {
+void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_CLEAR(p_dev->base_addr) = (1 << 0);
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_clear.Register = (1 << UR8_RX_QUEUE);
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "Rx-IRQ-Setup for unknown architecture missing"
+    cppi = cppi;
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi __attribute__ ((unused))) {
+void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_SET(p_dev->base_addr) = (1 << 0);
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "Rx-IRQ-Setup for unknown architecture missing"
+    cppi = cppi;
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
 

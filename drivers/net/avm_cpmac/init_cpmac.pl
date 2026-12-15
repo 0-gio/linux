@@ -37,7 +37,7 @@ unless(-e "./Makefile.$KERNEL_CLASS") {
     exit 0; # No architecture specific Makefile available
 }
 unlink("./Makefile");
-system("ln -sf ./Makefile.$KERNEL_CLASS ./Makefile");
+system("cp ./Makefile.$KERNEL_CLASS ./Makefile");
 system("ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h");
 system("ln -fs `pwd`/linux_adm_reg.h ../../../include/linux/adm_reg.h");
 system("ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h");
@@ -69,19 +69,16 @@ sub check_configuration {
     my %phy_types = ();
     my %phy_modes = ();
 
-    # Read the header file to obtain the legal configurations
     open(HEADER, "<cpmac_product_conf.h"); 
     while(<HEADER>) {
-        # Read the numeral constants
         if(/\/\* init_cpmac defines \*\//) {
             $_ = <HEADER>;
-            $_ =~ s/\#define AVM_CPMAC_MAX_HWREV_LENGTH ([0-9]*.*)/$1/;
+            $_ =~ s/\#define AVM_CPMAC_MAX_HWREV_LENGTH ([0-9]*)/$1/;
             $max_hwrev_length = $_;
             $_ = <HEADER>;
-            $_ =~ s/\#define AVM_CPMAC_MAX_PHYS ([0-9]*).*/$1/;
+            $_ =~ s/\#define AVM_CPMAC_MAX_PHYS ([0-9]*)/$1/;
             $max_phys = $_;
         }
-        # Read the possible PHY types
         if(/\/\* init_cpmac PHY_TYPES \*\//) {
             $_ = <HEADER>; # Skip typedef enum
             while(<HEADER>) {
@@ -95,7 +92,6 @@ sub check_configuration {
                 $phy_types{$_} = 1;
             }
         }
-        # Read the possible PHY modes
         if(/\/\* init_cpmac PHY_MODES \*\//) {
             $_ = <HEADER>; # Skip typedef enum
             while(<HEADER>) {
@@ -126,9 +122,6 @@ sub check_configuration {
                 if($product_data{$hwrev}{"phys"}{$phy}{"type"} eq "none") {
                     next PHYS;
                 }
-                unless(exists $product_data{$hwrev}{"phys"}{$phy}{"config"}) {
-                    $product_data{$hwrev}{"phys"}{$phy}{"config"} = "default";
-                }
                 # Do we have a switch? Then we need a mode configuration
                 if(   ($product_data{$hwrev}{"phys"}{$phy}{"type"} eq "adm6996l")
                    || ($product_data{$hwrev}{"phys"}{$phy}{"type"} eq "adm6996fc")
@@ -151,14 +144,11 @@ sub check_configuration {
                 }
                 # External switches/PHYs need a reset pin
                 if($product_data{$hwrev}{"phys"}{$phy}{"type"} ne "internal") { # "none" was skipped already
-                    if(exists $product_data{$hwrev}{"phys"}{$phy}{"rst"}) {
-                        unless($product_data{$hwrev}{"phys"}{$phy}{"rst"} =~ /[[:digit:]]*/) {
-                            $product_data{$hwrev}{"valid"} = 0;
-                            print "init_cpmac.pl: Wrong reset bit configuration given for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
-                            next HWREV;
-                        }
-                    } else {
-                        $product_data{$hwrev}{"phys"}{$phy}{"rst"} = 0xffff;
+                    unless(   (exists $product_data{$hwrev}{"phys"}{$phy}{"rst"})
+                           && ($product_data{$hwrev}{"phys"}{$phy}{"rst"} =~ /[[:digit:]]*/)) {
+                        $product_data{$hwrev}{"valid"} = 0;
+                        print "init_cpmac.pl: Wrong reset bit configuration given for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
+                        next HWREV;
                     }
                 }
             }
@@ -184,21 +174,19 @@ sub write_configuration {
     foreach my $hwrev (sort { (($a =~ /^\d+$/) && ($b =~ /^\d+$/)) ? $a <=> $b : $a cmp $b } keys %product_data) {
         next unless($product_data{$hwrev}{"valid"});
         print CONF ",\n" if($hwrevkomma);
+        printf "HWRev = % 3s: '%-28s'   ", $hwrev, $product_data{$hwrev}{"name"};
         print CONF "        { /* " . $product_data{$hwrev}{"name"} . " */\n";
         print CONF "            \"$hwrev \",\n";
         print CONF "            " . scalar (keys %{$product_data{$hwrev}{"phys"}}) . ",\n";
-
-#        printf "HWRev = % 3s: '%-28s'   ", $hwrev, $product_data{$hwrev}{"name"};
-#        foreach $phy (sort keys %{$product_data{$hwrev}{"phys"}}) {
-#            printf "PHY %s: %-10s %-7s %-9s %-13s ", 
-#                   $phy,
-#                   (exists $product_data{$hwrev}{"phys"}{$phy}{"type"}) ? $product_data{$hwrev}{"phys"}{$phy}{"type"} : "",
-#                   (exists $product_data{$hwrev}{"phys"}{$phy}{"rst"}) ? "rst " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} : "",
-#                   (exists $product_data{$hwrev}{"phys"}{$phy}{"config"}) ? $product_data{$hwrev}{"phys"}{$phy}{"config"} : "",
-#                   (exists $product_data{$hwrev}{"phys"}{$phy}{"ports"}) ? "ports " . $product_data{$hwrev}{"phys"}{$phy}{"ports"} : "";
-#        }
-#        print "\n";
-
+        foreach $phy (sort keys %{$product_data{$hwrev}{"phys"}}) {
+            printf "PHY %s: %-10s %-7s %-9s %-13s ", 
+                   $phy,
+                   (exists $product_data{$hwrev}{"phys"}{$phy}{"type"}) ? $product_data{$hwrev}{"phys"}{$phy}{"type"} : "",
+                   (exists $product_data{$hwrev}{"phys"}{$phy}{"rst"}) ? "rst " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} : "",
+                   (exists $product_data{$hwrev}{"phys"}{$phy}{"config"}) ? $product_data{$hwrev}{"phys"}{$phy}{"config"} : "",
+                   (exists $product_data{$hwrev}{"phys"}{$phy}{"ports"}) ? "ports " . $product_data{$hwrev}{"phys"}{$phy}{"ports"} : "";
+        }
+        print "\n";
         $phykomma = 0;
         print CONF "            {\n";
         for($phy = 0; $phy < $max_phys; $phy++) {
@@ -213,15 +201,13 @@ sub write_configuration {
             } else {
                 $product_data{$hwrev}{"phys"}{$phy}{"config"} = "CPMAC_PHY_MODE_DEFAULT";
             }
-            $product_data{$hwrev}{"phys"}{$phy}{"ports"} = "0x1" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"ports"});
+            $product_data{$hwrev}{"phys"}{$phy}{"ports"} = "0x0" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"ports"});
             $product_data{$hwrev}{"phys"}{$phy}{"rst"} = "0xffff" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"rst"});
-            $product_data{$hwrev}{"phys"}{$phy}{"mii"} = "0x0" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"mii"});
             print CONF "                {\n";
             print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"type"} . ",\n";
             print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"config"} . ",\n";
             print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"ports"} . ",\n";
-            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} . ",\n";
-            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"mii"} . "\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} . "\n";
             print CONF "                }";
             $phykomma = 1;
         }
@@ -258,26 +244,13 @@ sub init {
             write_configuration();
             return; # No CPMAC_INIT yet, therefor the old configuration is needed
         }
-
         $hwrev = $config_data{produkte}{$box}{params}{"HWREV"};
-        if(exists $product_data{$hwrev}) {
-            print "\n*******************************************************************************\n";
-            print "***** ATTENTION! The HWRev $hwrev is not unique! Ignoring the later entries! *****\n";
-            print "*******************************************************************************\n\n";
-            next;
-        }
-
         $product_data{$hwrev}{"name"} = $box;
         $product_data{$hwrev}{"init"} = $config_data{produkte}{$box}{params}{"CPMAC_INIT"};
         $product_data{$hwrev}{"valid"} = 0;
         foreach my $entry (split " ", $config_data{produkte}{$box}{params}{"CPMAC_INIT"}) {
-            if($entry =~ /ignore_device/) {
-                # This entry is intentionally ignored
-                delete $product_data{$hwrev};
-                next;
-            }
             if($entry =~ /xxxcpmacxxx/) {
-#                print "init_cpmac.pl: No configuration for $box ($hwrev).\n";
+                print "init_cpmac.pl: No configuration for $box ($hwrev).\n";
                 delete $product_data{$hwrev};
                 next;
             }

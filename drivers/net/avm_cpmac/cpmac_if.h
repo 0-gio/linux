@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -23,8 +23,6 @@
     (although common part of cpphy drivers is linked with cpmac driver for performance reasons)
 \*-------------------------------------------------------------------------------------*/
 
-#include <linux/interrupt.h>
-#include <linux/netdevice.h>
 #include "cpmac_const.h"
 #ifdef CONFIG_IP_MULTICAST_FASTFORWARD
 #include <linux/mcfastforward.h>
@@ -37,7 +35,9 @@
 #include <asm/mach-ur8/hw_nwss.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #if defined(CONFIG_FUSIV_VX180)
-#include "cpmac_fusiv_if.h"
+#include <defines.h>
+#include <devinfo.h>
+#include "ethdriver/std_ap/sraport.h"
 #endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 typedef enum {
@@ -72,18 +72,10 @@ typedef struct {
 
 typedef struct {
 #   if defined(CONFIG_FUSIV_VX180)
-    struct {
-        void                   *port;
-        fusiv_mdio_read_t       mdio_read;
-        fusiv_mdio_write_t      mdio_write;
-        fusiv_set_port_speed_t  set_port_speed;
-    } fusiv;
+    net_local_t *vx180_priv;
+    sra_port_t *vx180_port;
+    sra_port_t *VX180PHY;
 #   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
-#   if defined(CONFIG_ARCH_PUMA5)
-#   endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
-#   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-    struct napi_struct napi;
-#   endif /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
     unsigned int pseudo_device;
     unsigned int intr;
     unsigned int inst;

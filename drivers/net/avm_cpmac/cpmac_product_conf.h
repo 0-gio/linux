@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -21,21 +21,20 @@
 /* Attention! The format of this file has to match the init_cpmac.pl script! */
 
 /* init_cpmac defines */
-#define AVM_CPMAC_MAX_HWREV_LENGTH 20u
-#define AVM_CPMAC_MAX_PHYS 2u
+#define AVM_CPMAC_MAX_HWREV_LENGTH 20
+#define AVM_CPMAC_MAX_PHYS 2
 
 /* init_cpmac PHY_TYPES */
 typedef enum {
     CPMAC_PHY_TYPE_NONE,
     CPMAC_PHY_TYPE_INTERNAL,
+    CPMAC_PHY_TYPE_ADM6996L,
     CPMAC_PHY_TYPE_ADM6996FC,
     CPMAC_PHY_TYPE_TANTOS,
     CPMAC_PHY_TYPE_AR8216,
-    CPMAC_PHY_TYPE_AR8226,
     CPMAC_PHY_TYPE_AR8316,
     CPMAC_PHY_TYPE_ADM7001,
-    CPMAC_PHY_TYPE_VITESSE,
-    CPMAC_PHY_TYPE_11G
+    CPMAC_PHY_TYPE_VITESSE
 } cpmac_phy_types;
 
 /* init_cpmac PHY_MODES */
@@ -47,23 +46,20 @@ typedef enum {
     CPMAC_PHY_MODE_VINAX7,
     CPMAC_PHY_MODE_PROFI1,
     CPMAC_PHY_MODE_PROFI2,
-    CPMAC_PHY_MODE_AR8216,
-    CPMAC_PHY_MODE_MAGPIE
+    CPMAC_PHY_MODE_AR8216
 } cpmac_phy_configs;
 
 typedef struct {
-    cpmac_phy_types   type;
-    cpmac_phy_configs config;
-    unsigned short    ports;
-    unsigned short    reset_pin;
-    unsigned short    mii_portmask; /* Switch ports connected via MII that report no link status */
-} cpmac_product_config_phy_struct;
-
-typedef struct {
-    char                            hwrev[AVM_CPMAC_MAX_HWREV_LENGTH];
-    unsigned char                   phys;
-    cpmac_product_config_phy_struct phy[AVM_CPMAC_MAX_PHYS];
+    char hwrev[AVM_CPMAC_MAX_HWREV_LENGTH];
+    unsigned char phys;
+    struct {
+        cpmac_phy_types   type;
+        cpmac_phy_configs config;
+        unsigned short    ports;
+        unsigned short    reset_pin;
+    } phy[AVM_CPMAC_MAX_PHYS];
 } cpmac_product_config_struct;
+
 
 typedef struct {
     unsigned int number_of_products;

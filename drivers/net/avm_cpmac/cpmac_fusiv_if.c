@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -27,6 +27,7 @@
 #include "cpphy_types.h"
 #include "cpmac_debug.h"
 #include "cpphy_ar8216.h"
+#include <ethdriver/std_ap/sraport.h>
 #include "cpphy_mdio.h"
 #include "cpphy_if.h"
 #include "cpmac_eth.h"
@@ -34,83 +35,75 @@
 #include "cpphy_mgmt.h"
 
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-static struct mcfw_netdriver *fusiv_mcfw_netdrv = NULL;
+extern struct mcfw_netdriver *cpmac_mcfw_netdrv;
 extern int cpmac_mcfw_sourceid;
 #endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
 /* TODO list */
 /* - Get MAC address from environment and assign it to the PHY (from cpphy_if_init) */
+/* - Reboot notifier from cpphy_main_open */
+/* - Reorder initialization and make PHY hack obsolete */
  
+cpmac_priv_t vx180_cpmac_priv;
 extern cpmac_global_t cpmac_global;
-extern unsigned int cpmac_devices_installed;
-/*--- extern dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS]; ---*/
+/*--- extern dev_desc_t g_dev_array[CPMAC_MAX_PHY]; ---*/
 struct semaphore mdio_semaphore;
 EXPORT_SYMBOL(mdio_semaphore);
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_register_fastforward(struct mcfw_netdriver *mcfwdrv) {
-    DEB_TRC("[%s]\n", __FUNCTION__);
-    fusiv_mcfw_netdrv = mcfwdrv;
+unsigned int cpmac_get_cpmac_priv_size(void) {
+    return sizeof(cpmac_priv_t);
 }
-EXPORT_SYMBOL(cpmac_fusiv_register_fastforward);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_unregister_fastforward(void) {
-    DEB_TRC("[%s]\n", __FUNCTION__);
-    fusiv_mcfw_netdrv = NULL;
-}
-EXPORT_SYMBOL(cpmac_fusiv_unregister_fastforward);
+EXPORT_SYMBOL(cpmac_get_cpmac_priv_size);
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_set_vx180_port(void                   *pPort,
-                          unsigned int            instance,
-                          fusiv_mdio_read_t       mdio_read_ptr,
-                          fusiv_mdio_write_t      mdio_write_ptr,
-                          fusiv_set_port_speed_t  set_port_speed) {
-    cpmac_priv_t *cpmac_priv;
-
-    DEB_INFO("[%s] Initializing for instance %u\n", __FUNCTION__, instance);
-    cpmac_priv = cpmac_global.cpphy[instance].cpmac_priv;
-    assert(cpmac_priv); /* This must be set, otherwise something must have gone badly wrong */
-    cpmac_priv->fusiv.port = pPort;
-    cpmac_priv->fusiv.mdio_read = mdio_read_ptr;
-    cpmac_priv->fusiv.mdio_write = mdio_write_ptr;
-    cpmac_priv->fusiv.set_port_speed = set_port_speed;
-    if(instance == 0) {
-        init_MUTEX(&mdio_semaphore);
-    }
-    cpphy_mdio_init(&cpmac_global.cpphy[instance]);
+void cpmac_fusiv_init(void) {
+    cpmac_main_probe();
+    cpmac_global.workqueue = create_singlethread_workqueue("CPMAC");
+    cpmac_global.cpphy[0].cpmac_priv = &vx180_cpmac_priv;
+    init_MUTEX(&mdio_semaphore);
+    cpphy_mdio_init(&cpmac_global.cpphy[0]);
 }
-EXPORT_SYMBOL(cpmac_set_vx180_port);
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_set_vx180_dev(struct net_device *dev) {
-    cpmac_priv_t *cpmac_priv;
-
-    cpmac_priv = kzalloc(sizeof(cpmac_priv_t), GFP_KERNEL);
-    cpmac_global.cpphy[cpmac_devices_installed].cpmac_priv = cpmac_priv;
-    assert(cpmac_priv); /* Can not work without memory */
-    cpmac_priv->owner = dev;
-    cpmac_devices_installed++;
-    DEB_INFO("[%s] Instance %u started\n", __FUNCTION__, cpmac_devices_installed);
+    t_cpphy_switch_config *switch_config;
+    DEB_TEST("[cpmac_set_vx180_dev]\n");
+    vx180_cpmac_priv.owner = dev;
+    vx180_cpmac_priv.vx180_priv = (net_local_t *) netdev_priv(dev);
+    switch_config = &cpmac_global.cpphy[0].mdio.switch_config;
 }
 EXPORT_SYMBOL(cpmac_set_vx180_dev);
 
 
+#if defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t  *mdio,
                                          unsigned short regadr,
                                          unsigned short phyadr) {
-    return mdio->cpmac_priv->fusiv.mdio_read(mdio->cpmac_priv->fusiv.port, regadr, phyadr);
+    unsigned short value, repeats = 3;
+    eth_port_t *vxport = (eth_port_t *) vx180_cpmac_priv.vx180_port;
+
+    VARIABLE_NOT_NEEDED(mdio);
+
+    /*--- down_interruptible(&mdio->semaphore); ---*/
+    while(repeats--) {
+        if(vxport->readPhyRegister(vxport, phyadr, regadr, &value) == ETH_SUCCESS) {
+            if(repeats != 2) {
+                DEB_TEST("[cpphy_mdio_user_access_read] Needed %u tries to read data!\n", 3 - repeats);
+            }
+            return value;
+        }
+    }
+    DEB_ERR("[cpphy_mdio_user_access_read] No correct write after 3 tries!\n");
+    /*--- up(&mdio->semaphore); ---*/
+    return 0;
 }
 
 
@@ -120,8 +113,24 @@ void cpphy_mdio_user_access_write(cpphy_mdio_t  *mdio,
                                   unsigned short regadr,
                                   unsigned short phyadr,
                                   unsigned short data) {
-    mdio->cpmac_priv->fusiv.mdio_write(mdio->cpmac_priv->fusiv.port, regadr, phyadr, data);
+    unsigned int repeats = 3;
+    eth_port_t *vxport = (eth_port_t *) vx180_cpmac_priv.vx180_port;
+
+    VARIABLE_NOT_NEEDED(mdio);
+
+    /*--- down_interruptible(&mdio->semaphore); ---*/
+    while(repeats--) {
+        if(vxport->writePhyRegister(vxport, phyadr, regadr, data) == ETH_SUCCESS) {
+            if(repeats != 2) {
+                DEB_TEST("[cpphy_mdio_user_access_write] Needed %u tries to read data!\n", 3 - repeats);
+            }
+            return;
+        }
+    }
+    DEB_ERR("[cpphy_mdio_user_access_write] No correct write after 3 tries!\n");
+    /*--- up(&mdio->semaphore); ---*/
 }
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -138,26 +147,40 @@ void ath_mdio_write(cpphy_mdio_t *mdio, unsigned short address, unsigned short v
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void cpmac_set_vx180_port(sra_port_t *pPort) {
+    vx180_cpmac_priv.vx180_port = pPort;
+    cpmac_fusiv_init();
+}
+EXPORT_SYMBOL(cpmac_set_vx180_port);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void cpmac_fusiv_set_fusiv_functions(void (*fusiv_transfer_startstop)(unsigned int start)) {
-    cpmac_global.cpphy[0].f->cpmac_transfer_startstop = fusiv_transfer_startstop;
+    cpmac_global.cpphy[0].f->fusiv_transfer_startstop = fusiv_transfer_startstop;
 }
 EXPORT_SYMBOL(cpmac_fusiv_set_fusiv_functions);
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_open(unsigned int instance) {
-    DEB_TRC("[%s] instance %u\n", __FUNCTION__, instance);
-    cpmac_global.cpphy[instance].is_open = 1;
-
-    /* TODO Find cleaner solution for the power on */
-    cpphy_mgmt_work_stop(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_ON);
-    cpphy_mgmt_process_global_power(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_work_start(&cpmac_global.cpphy[0].mdio);
+void cpmac_fusiv_open(void) {
+    cpphy_mgmt_global_power_set(&cpmac_global.cpphy[0].mdio, CPPHY_POWER_GLOBAL_ON);
     cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, CPMAC_WORK_TICK, 0);
 }
 EXPORT_SYMBOL(cpmac_fusiv_open);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_fusiv_rx_final(struct sk_buff *skb) {
+    int hlen = skb->data - skb->mac.raw;
+    skb_push(skb, hlen);
+    mcfw_snoop_recv(&vx180_cpmac_priv.vx180_priv->mcfwdrv,
+                    (skb->uniq_id >> 24) & 0xff, skb);
+    skb_pull(skb, hlen);
+    netif_rx(skb);
+}
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -167,11 +190,7 @@ void cpmac_fusiv_if_rx(struct sk_buff *skb) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
     unsigned char port, is_wan = 0;
     struct net_device *p_dev;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
     int hlen = skb->data - skb->mac.raw;
-#else
-    int hlen = skb->data - skb_mac_header(skb);
-#endif
 
     if(mdio->f->get_phy_port) {
         port = mdio->f->get_phy_port(mdio, skb);
@@ -195,14 +214,12 @@ void cpmac_fusiv_if_rx(struct sk_buff *skb) {
                 /*--- skb->mac.raw); ---*/
     }
 
+    skb_push(skb, hlen);
+    mcfw_snoop_recv(&vx180_cpmac_priv.vx180_priv->mcfwdrv, (skb->uniq_id >> 24) & 0xff, skb);
+    skb_pull(skb, hlen);
     if(is_wan && mdio->switch_config.wan_receive_function) {
         mdio->switch_config.wan_receive_function(skb);
     } else {
-#       if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    	skb_push(skb, hlen);
-	    mcfw_snoop_recv(fusiv_mcfw_netdrv, (skb->uniq_id >> 24) & 0xff, skb);
-    	skb_pull(skb, hlen);
-#       endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
         netif_rx(skb);
     }
 }
@@ -211,31 +228,26 @@ EXPORT_SYMBOL(cpmac_fusiv_if_rx);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int cpmac_fusiv_ioctl(struct net_device *dev __attribute__ ((unused)),
-                      struct ifreq *ifr,
-                      int cmd __attribute__ ((unused))) {
+int cpmac_fusiv_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
     struct avm_cpmac_ioctl_struct ioctl_struct;
     cpmac_err_t err;
 
+    dev = dev;
+    cmd = cmd;
+
     if(copy_from_user(&ioctl_struct, ifr->ifr_data, sizeof(ioctl_struct))) {
-        DEB_ERR("[%s] copy from user failed\n", __FUNCTION__);
+        DEB_ERR("[cpmac_fusiv_ioctl] copy from user failed\n");
         return -EFAULT;
     }
     err = cpphy_switch_ioctl(&cpmac_global.cpphy[0].mdio, &ioctl_struct);
-    switch(err) {
-        case CPMAC_ERR_NOERR:
-            break;
-        case CPMAC_ERR_NO_VLAN_POSSIBLE:
-        case CPMAC_ERR_CHAN_NOT_OPEN:
-            return -EIO;
-        default:
-            return -EINVAL;
-    }
-    if(copy_to_user(ifr->ifr_data, &ioctl_struct, sizeof(ioctl_struct))) {
-        DEB_ERR("[%s] copy to user failed\n", __FUNCTION__);
+    if(err != CPMAC_ERR_NOERR) {
         return -EFAULT;
     }
-    return 0;
+    if(copy_to_user(ifr->ifr_data, &ioctl_struct, sizeof(ioctl_struct))) {
+        DEB_ERR("[cpmac_fusiv_ioctl] copy to user failed\n");
+        return -EFAULT;
+    }
+    return (SUCCESS);
 }
 EXPORT_SYMBOL(cpmac_fusiv_ioctl);
 
@@ -254,28 +266,5 @@ unsigned short cpmac_fusiv_portset_to_vlan(mcfw_portset portset) {
 EXPORT_SYMBOL(cpmac_fusiv_portset_to_vlan);
 
 
-/*------------------------------------------------------------------------------------------*\
- * Functions for working with different device names                                        *
-\*------------------------------------------------------------------------------------------*/
-char *fusiv_device_name_get(unsigned int device_number) {
-    return cpmac_device_name_get(device_number);
-}
-EXPORT_SYMBOL(fusiv_device_name_get);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int fusiv_device_name_cmp(char *name, unsigned int device_number) {
-    return cpmac_device_name_cmp(name, device_number);
-}
-EXPORT_SYMBOL(fusiv_device_name_cmp);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int fusiv_get_number_of_instances(void) {
-    return cpmac_get_number_of_instances();
-}
-EXPORT_SYMBOL(fusiv_get_number_of_instances);
 #endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 

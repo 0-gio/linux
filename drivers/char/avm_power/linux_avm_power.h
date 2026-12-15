@@ -86,39 +86,13 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
 void PowerManagmentRelease(void *Handle);
 
 /*--------------------------------------------------------------------------------*\
- * Load-Control-Callback-Schnittstelle
- * load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung) 
- * context:     Pointer der in avm_powermanager_load_control_register angegeben wurde
-\*--------------------------------------------------------------------------------*/
-typedef void (*load_control_callback_t)(int load_reduce, void *context);
-/*--------------------------------------------------------------------------------*\
- * Callback registrieren
- * name: Name des Treibers
- * load_control_callback_t: Callback (s.o.)
- * context: Parameter fuer Callback
-\*--------------------------------------------------------------------------------*/
-void *avm_powermanager_load_control_register(char *name, load_control_callback_t, void *context) __attribute__ ((weak));
-/*--------------------------------------------------------------------------------*\
- * Load-Control-Callback abmelden
-\*--------------------------------------------------------------------------------*/
-void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
-
-
-#define POWERMANAGEMENT_THROTTLE_ETH
-
-/*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 union  _powermanagment_ethernet_state {
     unsigned int Register;
     struct {
         unsigned int port:8;        /*--- auszuwaehlender port ---*/ 
-        unsigned int status:2;      /*--- 0: aus, 1: power_save (+throttle), 2: normal 3: power_save (aber kein throttle) ---*/
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-        unsigned int throttle_eth:1; /*--- reduziere Speed ---*/
-        unsigned int reserved:21; 
-#else/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
+        unsigned int status:2;      /*--- 0: aus, 1: power_save, 2: normal ---*/
         unsigned int reserved:22; 
-#endif/*--- #else ---*//*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
     } Bits;
 };
 /*-------------------------------------------------------------------------------------*\
@@ -138,28 +112,26 @@ int PowerManagmentActivatePowerMode(char *powermodename);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 enum _powermanagment_device {
-    powerdevice_none          = 0,
-    powerdevice_cpuclock      = 1,        /*--- power_rate in % Bezug: NormFrequenz 212 MHz ---*/
-    powerdevice_dspclock      = 2,        /*--- power_rate in % Bezug: NormFrequenz 250 MHz ---*/
-    powerdevice_systemclock   = 3,        /*--- power_rate in % Bezug: NormFrequenz 150 MHz ---*/
-    powerdevice_wlan          = 4,        /*--- power_rate in % Maximal-Last ---*/
-    powerdevice_isdnnt        = 5,        /*--- power_rate 0 oder 100 % (Ebene 1 aktiv)  ---*/
-    powerdevice_isdnte        = 6,        /*--- power_rate 0 oder 100 % (Ebene 1 aktiv)  ---*/
-    powerdevice_analog        = 7,        /*--- power_rate 100 % pro abgehobenen Telefon ---*/    
-    powerdevice_dect          = 8,        /*--- power_rate in % Maximal-Last ---*/
-    powerdevice_ethernet      = 9,        /*--- power_rate 100 % pro aktiven Port ---*/
-    powerdevice_dsl           = 10,       /*--- power_rate in % Maximal-Last (????) ---*/
-    powerdevice_usb_host      = 11,       /*--- power_rate in Milli-Ampere ---*/ 
-    powerdevice_usb_client    = 12,       /*--- power_rate 100 % der Maximal-Last ---*/   
-    powerdevice_charge        = 13,       /*--- power_rate in Milli-Watt ---*/
-    powerdevice_loadrate      = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_temperature   = 15,       /*--- power_rate in Grad Celcius ---*/    
-    powerdevice_dectsync      = 16,       /*--- power_rate clks_per_jiffies---*/    
-    powerdevice_usb_host2     = 17,       /*--- power_rate in Milli-Ampere ---*/ 
-    powerdevice_usb_host3     = 18,       /*--- power_rate in Milli-Ampere ---*/ 
-    powerdevice_dsp_loadrate  = 19,       /*--- (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_maxdevices    = 21
+    powerdevice_none        = 0,
+    powerdevice_cpuclock    = 1,        /*--- power_rate in % Bezug: NormFrequenz 212 MHz ---*/
+    powerdevice_dspclock    = 2,        /*--- power_rate in % Bezug: NormFrequenz 250 MHz ---*/
+    powerdevice_systemclock = 3,        /*--- power_rate in % Bezug: NormFrequenz 150 MHz ---*/
+    powerdevice_wlan        = 4,        /*--- power_rate in % Maximal-Last ---*/
+    powerdevice_isdnnt      = 5,        /*--- power_rate 0 oder 100 % (Ebene 1 aktiv)  ---*/
+    powerdevice_isdnte      = 6,        /*--- power_rate 0 oder 100 % (Ebene 1 aktiv)  ---*/
+    powerdevice_analog      = 7,        /*--- power_rate 100 % pro abgehobenen Telefon ---*/    
+    powerdevice_dect        = 8,        /*--- power_rate in % Maximal-Last ---*/
+    powerdevice_ethernet    = 9,        /*--- power_rate 100 % pro aktiven Port ---*/
+    powerdevice_dsl         = 10,       /*--- power_rate in % Maximal-Last (????) ---*/
+    powerdevice_usb_host    = 11,       /*--- power_rate in Milli-Ampere ---*/ 
+    powerdevice_usb_client  = 12,       /*--- power_rate 100 % der Maximal-Last ---*/   
+    powerdevice_charge      = 13,       /*--- power_rate in Milli-Watt ---*/
+    powerdevice_loadrate    = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
+    powerdevice_temperature = 15,       /*--- power_rate in Grad Celcius ---*/    
+    powerdevice_dectsync    = 16,       /*--- power_rate clks_per_jiffies---*/    
+    powerdevice_usb_host2   = 17,       /*--- power_rate in Milli-Ampere ---*/ 
+    powerdevice_usb_host3   = 18,       /*--- power_rate in Milli-Ampere ---*/ 
+    powerdevice_maxdevices  = 19        
 };
 
 /*--------------------------------------------------------------------------------*\

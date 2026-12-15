@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -20,7 +20,10 @@
 
 #include <linux/version.h>
 
-#define CPMAC_MAX_LED_HANDLES 4u
+#define CPMAC_MAX_PHY 2
+#define CPMAC_MAX_LED_HANDLES 4
+
+#define AVM_CPMAC_MAX_HWREV_LENGTH 20
 
 #define CPMAC_TICK_LENGTH         (10 * HZ)
 
@@ -87,11 +90,10 @@
 #define CPMAC_ADM_PHY_PUP_MDI_TO   (( 10 * HZ) / 10)
 #define CPMAC_ADM_PHY_PUP_MDIX_TO  (( 10 * HZ) / 10)
 
-#define CPMAC_ARL_UPDATE_INTERVAL  (10 * HZ)
-#define CPMAC_AR_AGE_TIME           18        /* Time is given in number of 17 second increments */
-#define CPMAC_ARL_REMOVE_TIMER     (60 * HZ)  /* Time, until AR entry is removed */
-#define CPMAC_ARL_MAX_QUEUE_LENGTH 256        /* Maximum packets waiting in the AR queue */
-#define CPMAC_ARL_MAX_AR_ENTRIES  5000        /* Maximum AR entries */
+#define CPMAC_ARL_UPDATE_INTERVAL ( 5 * HZ)
+#define CPMAC_AR_AGE_TIME         18        /* Time is given in number of 17 second increments */
+#define CPMAC_AR_RESORT_WAIT      10        /* Number of AR accesses beforce list is resorted */
+#define CPMAC_ARL_UPDATE_COUNTER  12        /* Number of AR updates, before entry is removed */
 
 #define CPMAC_MAX_ASSIGNED_VIDS   32
 #define CPMAC_MAX_VLAN_GROUPS   4096

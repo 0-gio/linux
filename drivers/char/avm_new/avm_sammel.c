@@ -58,11 +58,7 @@
 #include <linux/avm_event.h>
 
 #if defined(CONFIG_MIPS)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 #include <asm/mips-boards/prom.h>
-#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
-#include <asm/prom.h>
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #else
 #include <linux/env.h>
 #include <asm/setup.h>
