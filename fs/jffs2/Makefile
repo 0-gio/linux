@@ -1,17 +1,28 @@
 #
-# Makefile for the Linux Journalling Flash File System v2 (JFFS2)
+# Makefile for the linux Journalling Flash FileSystem (JFFS) routines.
 #
-# $Id: Makefile.common,v 1.9 2005/02/09 09:23:53 pavlov Exp $
+# $Id: Makefile,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
+# Note 2! The CFLAGS definitions are now in the main makefile...
 
-obj-$(CONFIG_JFFS2_FS) += jffs2.o
 
-jffs2-y	:= compr.o dir.o file.o ioctl.o nodelist.o malloc.o
-jffs2-y	+= read.o nodemgmt.o readinode.o write.o scan.o gc.o
-jffs2-y	+= symlink.o build.o erase.o background.o fs.o writev.o
-jffs2-y	+= super.o
+COMPR_OBJS	:= compr.o compr_rubin.o compr_rtime.o pushpull.o \
+			compr_zlib.o
+ifndef CONFIG_ZLIB
+COMPR_OBJS	+= zlib.o
+endif
+JFFS2_OBJS	:= crc32.o dir.o file.o ioctl.o nodelist.o malloc.o \
+	read.o nodemgmt.o readinode.o super.o write.o scan.o gc.o \
+	symlink.o build.o erase.o background.o
 
-jffs2-$(CONFIG_JFFS2_FS_WRITEBUFFER)	+= wbuf.o
-jffs2-$(CONFIG_JFFS2_RUBIN)	+= compr_rubin.o
-jffs2-$(CONFIG_JFFS2_RTIME)	+= compr_rtime.o
-jffs2-$(CONFIG_JFFS2_ZLIB)	+= compr_zlib.o
+O_TARGET := jffs2.o
+
+obj-y := $(COMPR_OBJS) $(JFFS2_OBJS)
+obj-m := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make
+

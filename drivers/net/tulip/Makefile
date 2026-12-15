@@ -1,17 +1,17 @@
 #
-# Makefile for the Linux "Tulip" family network device drivers.
+# Makefile for the Tulip ethernet driver
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
+# Note 2! The CFLAGS definitions are now in the main makefile...
 
-obj-$(CONFIG_PCMCIA_XIRTULIP)	+= xircom_tulip_cb.o
-obj-$(CONFIG_PCMCIA_XIRCOM)	+= xircom_cb.o
-obj-$(CONFIG_DM9102)		+= dmfe.o
-obj-$(CONFIG_WINBOND_840)	+= winbond-840.o
-obj-$(CONFIG_DE2104X)		+= de2104x.o
-obj-$(CONFIG_TULIP)		+= tulip.o
-obj-$(CONFIG_DE4X5)		+= de4x5.o
+O_TARGET := tulip.o
 
-# Declare multi-part drivers.
+obj-y   := eeprom.o interrupt.o media.o \
+	   timer.o tulip_core.o		\
+	   21142.o pnic.o pnic2.o
+obj-m   := $(O_TARGET)
 
-tulip-objs			:= eeprom.o interrupt.o media.o \
-				   timer.o tulip_core.o		\
-				   21142.o pnic.o pnic2.o
+include $(TOPDIR)/Rules.make

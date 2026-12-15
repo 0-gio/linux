@@ -1,4 +1,4 @@
-/*
+/* $Id: dma.h,v 1.3 2002/06/13 15:08:36 jamesb Exp $
  * linux/include/asm/dma.h: Defines for using and allocating dma channels.
  * Written by Hennus Bergman, 1992.
  * High DMA channel support & info by Hannu Savolainen
@@ -9,10 +9,15 @@
  * as the R4030 on Jazz boards behave totally different!
  */
 
-#ifndef _ASM_DMA_H
-#define _ASM_DMA_H
+#ifndef __ASM_MIPS_DMA_H
+#define __ASM_MIPS_DMA_H
 
 #include <linux/config.h>
+
+#if defined(CONFIG_MIPS_AVALANCHE_DMA)
+#include <asm/avalanche/generic/avalanche_dma.h>
+#else
+
 #include <asm/io.h>			/* need byte IO */
 #include <linux/spinlock.h>		/* And spinlocks */
 #include <linux/delay.h>
@@ -83,13 +88,7 @@
  * Deskstations or Acer PICA but not the much more versatile DMA logic used
  * for the local devices on Acer PICA or Magnums.
  */
-#ifdef CONFIG_SGI_IP22
-/* Horrible hack to have a correct DMA window on IP22 */
-#include <asm/sgi/mc.h>
-#define MAX_DMA_ADDRESS		(PAGE_OFFSET + SGIMC_SEG0_BADDR + 0x01000000)
-#else
-#define MAX_DMA_ADDRESS		(PAGE_OFFSET + 0x01000000)
-#endif
+#define MAX_DMA_ADDRESS         (PAGE_OFFSET + 0x01000000)
 
 /* 8237 DMA controllers */
 #define IO_DMA1_BASE	0x00	/* 8 bit slave DMA, channels 0..3 */
@@ -148,7 +147,6 @@
 #define DMA_MODE_WRITE	0x48	/* memory to I/O, no autoinit, increment, single mode */
 #define DMA_MODE_CASCADE 0xC0   /* pass thru DREQ->HRQ, DACK<-HLDA only */
 
-#define DMA_AUTOINIT	0x10
 
 extern spinlock_t  dma_spin_lock;
 
@@ -254,7 +252,7 @@ static __inline__ void set_dma_addr(unsigned int dmanr, unsigned int a)
 }
 
 
-/* Set transfer size (max 64k for DMA0..3, 128k for DMA5..7) for
+/* Set transfer size (max 64k for DMA1..3, 128k for DMA5..7) for
  * a specific DMA channel.
  * You must ensure the parameters are valid.
  * NOTE: from a manual: "the number of transfers is one more
@@ -302,12 +300,11 @@ static __inline__ int get_dma_residue(unsigned int dmanr)
 extern int request_dma(unsigned int dmanr, const char * device_id);	/* reserve a DMA channel */
 extern void free_dma(unsigned int dmanr);	/* release it again */
 
-/* From PCI */
-
 #ifdef CONFIG_PCI
 extern int isa_dma_bridge_buggy;
 #else
-#define isa_dma_bridge_buggy	(0)
+#define isa_dma_bridge_buggy 	(0)
 #endif
 
-#endif /* _ASM_DMA_H */
+#endif
+#endif /* __ASM_MIPS_DMA_H */

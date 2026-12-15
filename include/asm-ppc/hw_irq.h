@@ -1,61 +1,43 @@
 /*
+ * BK Id: SCCS/s.hw_irq.h 1.13 11/04/01 21:07:38 paulus
+ */
+/*
  * Copyright (C) 1999 Cort Dougan <cort@cs.nmt.edu>
  */
 #ifdef __KERNEL__
 #ifndef _PPC_HW_IRQ_H
 #define _PPC_HW_IRQ_H
 
-#include <asm/ptrace.h>
-#include <asm/reg.h>
+extern unsigned long timer_interrupt_intercept;
+extern unsigned long do_IRQ_intercept;
+extern int timer_interrupt(struct pt_regs *);
+extern void ppc_irq_dispatch_handler(struct pt_regs *regs, int irq);
 
-extern void timer_interrupt(struct pt_regs *);
+#ifdef CONFIG_ILATENCY
 
-#define INLINE_IRQS
+extern void intr_cli(const char*, unsigned);
+extern void intr_sti(const char *, unsigned, int);
+extern void intr_restore_flags(const char *, unsigned, unsigned);
 
-#define irqs_disabled()	((mfmsr() & MSR_EE) == 0)
+#define __cli()                intr_cli(__BASE_FILE__,__LINE__);
+#define __sti()                intr_sti(__BASE_FILE__,__LINE__,0);
+#define __restore_flags(flags) intr_restore_flags(__BASE_FILE__,__LINE__, flags);
 
-#ifdef INLINE_IRQS
+extern void __intr_sti(void);
+extern void __intr_cli(void);
+extern void __intr_restore_flags(unsigned long);
 
-static inline void local_irq_disable(void)
-{
-	unsigned long msr;
-	msr = mfmsr();
-	mtmsr(msr & ~MSR_EE);
-	__asm__ __volatile__("": : :"memory");
-}
-
-static inline void local_irq_enable(void)
-{
-	unsigned long msr;
-	__asm__ __volatile__("": : :"memory");
-	msr = mfmsr();
-	mtmsr(msr | MSR_EE);
-}
-
-static inline void local_irq_save_ptr(unsigned long *flags)
-{
-	unsigned long msr;
-	msr = mfmsr();
-	*flags = msr;
-	mtmsr(msr & ~MSR_EE);
-	__asm__ __volatile__("": : :"memory");
-}
-
-#define local_save_flags(flags)		((flags) = mfmsr())
-#define local_irq_save(flags)		local_irq_save_ptr(&flags)
-#define local_irq_restore(flags)	mtmsr(flags)
-
-#else
-
-extern void local_irq_enable(void);
-extern void local_irq_disable(void);
-extern void local_irq_restore(unsigned long);
-extern void local_save_flags_ptr(unsigned long *);
-
-#define local_save_flags(flags) local_save_flags_ptr(&flags)
-#define local_irq_save(flags) ({local_save_flags(flags);local_irq_disable();})
-
+#else 
+extern void __sti(void);
+extern void __cli(void);
+extern void __restore_flags(unsigned long);
 #endif
+
+extern void __save_flags_ptr(unsigned long *);
+extern unsigned long __sti_end, __cli_end, __restore_flags_end, __save_flags_ptr_end;
+
+#define __save_flags(flags) __save_flags_ptr((unsigned long *)&flags)
+#define __save_and_cli(flags) ({__save_flags(flags);__cli();})
 
 extern void do_lost_interrupts(unsigned long);
 

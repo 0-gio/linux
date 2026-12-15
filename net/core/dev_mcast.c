@@ -1,12 +1,12 @@
 /*
- *	Linux NET3:	Multicast List maintenance.
+ *	Linux NET3:	Multicast List maintenance. 
  *
  *	Authors:
- *		Tim Kordas <tjk@nostromo.eeap.cwru.edu>
+ *		Tim Kordas <tjk@nostromo.eeap.cwru.edu> 
  *		Richard Underwood <richard@wuzz.demon.co.uk>
  *
  *	Stir fried together from the IP multicast and CAP patches above
- *		Alan Cox <Alan.Cox@linux.org>
+ *		Alan Cox <Alan.Cox@linux.org>	
  *
  *	Fixes:
  *		Alan Cox	:	Update the device on a real delete
@@ -21,11 +21,10 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-#include <linux/config.h>
-#include <linux/module.h>
+#include <linux/config.h> 
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -41,7 +40,6 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include <linux/init.h>
 #include <net/ip.h>
 #include <net/route.h>
@@ -51,11 +49,11 @@
 
 
 /*
- *	Device multicast list maintenance.
+ *	Device multicast list maintenance. 
  *
- *	This is used both by IP and by the user level maintenance functions.
- *	Unlike BSD we maintain a usage count on a given multicast address so
- *	that a casual user application can add/delete multicasts used by
+ *	This is used both by IP and by the user level maintenance functions. 
+ *	Unlike BSD we maintain a usage count on a given multicast address so 
+ *	that a casual user application can add/delete multicasts used by 
  *	protocols without doing damage to the protocols when it deletes the
  *	entries. It also helps IP as it tracks overlapping maps.
  *
@@ -68,7 +66,7 @@
 /*
  *	Update the multicast list into the physical NIC controller.
  */
-
+ 
 static void __dev_mc_upload(struct net_device *dev)
 {
 	/* Don't do anything till we up the interface
@@ -101,7 +99,7 @@ void dev_mc_upload(struct net_device *dev)
 /*
  *	Delete a device level multicast
  */
-
+ 
 int dev_mc_delete(struct net_device *dev, void *addr, int alen, int glbl)
 {
 	int err = 0;
@@ -138,7 +136,7 @@ int dev_mc_delete(struct net_device *dev, void *addr, int alen, int glbl)
 			 *	loaded filter is now wrong. Fix it
 			 */
 			__dev_mc_upload(dev);
-
+			
 			spin_unlock_bh(&dev->xmit_lock);
 			return 0;
 		}
@@ -152,7 +150,7 @@ done:
 /*
  *	Add a device level multicast
  */
-
+ 
 int dev_mc_add(struct net_device *dev, void *addr, int alen, int glbl)
 {
 	int err = 0;
@@ -188,7 +186,7 @@ int dev_mc_add(struct net_device *dev, void *addr, int alen, int glbl)
 	dev->mc_count++;
 
 	__dev_mc_upload(dev);
-
+	
 	spin_unlock_bh(&dev->xmit_lock);
 	return 0;
 
@@ -206,7 +204,7 @@ done:
 void dev_mc_discard(struct net_device *dev)
 {
 	spin_lock_bh(&dev->xmit_lock);
-
+	
 	while (dev->mc_list != NULL) {
 		struct dev_mc_list *tmp = dev->mc_list;
 		dev->mc_list = tmp->next;
@@ -220,82 +218,58 @@ void dev_mc_discard(struct net_device *dev)
 }
 
 #ifdef CONFIG_PROC_FS
-static void *dev_mc_seq_start(struct seq_file *seq, loff_t *pos)
+static int dev_mc_read_proc(char *buffer, char **start, off_t offset,
+			    int length, int *eof, void *data)
 {
+	off_t pos = 0, begin = 0;
+	struct dev_mc_list *m;
+	int len = 0;
 	struct net_device *dev;
-	loff_t off = 0;
 
 	read_lock(&dev_base_lock);
 	for (dev = dev_base; dev; dev = dev->next) {
-		if (off++ == *pos)
-			return dev;
+		spin_lock_bh(&dev->xmit_lock);
+		for (m = dev->mc_list; m; m = m->next) {
+			int i;
+
+			len += sprintf(buffer+len,"%-4d %-15s %-5d %-5d ", dev->ifindex,
+				       dev->name, m->dmi_users, m->dmi_gusers);
+
+			for (i = 0; i < m->dmi_addrlen; i++)
+				len += sprintf(buffer+len, "%02x", m->dmi_addr[i]);
+
+			len += sprintf(buffer+len, "\n");
+
+			pos = begin + len;
+			if (pos < offset) {
+				len = 0;
+				begin = pos;
+			}
+			if (pos > offset + length) {
+				spin_unlock_bh(&dev->xmit_lock);
+				goto done;
+			}
+		}
+		spin_unlock_bh(&dev->xmit_lock);
 	}
-	return NULL;
-}
+	*eof = 1;
 
-static void *dev_mc_seq_next(struct seq_file *seq, void *v, loff_t *pos)
-{
-	struct net_device *dev = v;
-	++*pos;
-	return dev->next;
-}
-
-static void dev_mc_seq_stop(struct seq_file *seq, void *v)
-{
+done:
 	read_unlock(&dev_base_lock);
+	*start = buffer + (offset - begin);
+	len -= (offset - begin);
+	if (len > length)
+		len = length;
+	if (len < 0)
+		len = 0;
+	return len;
 }
-
-
-static int dev_mc_seq_show(struct seq_file *seq, void *v)
-{
-	struct dev_mc_list *m;
-	struct net_device *dev = v;
-
-	spin_lock_bh(&dev->xmit_lock);
-	for (m = dev->mc_list; m; m = m->next) {
-		int i;
-
-		seq_printf(seq, "%-4d %-15s %-5d %-5d ", dev->ifindex,
-			   dev->name, m->dmi_users, m->dmi_gusers);
-
-		for (i = 0; i < m->dmi_addrlen; i++)
-			seq_printf(seq, "%02x", m->dmi_addr[i]);
-
-		seq_putc(seq, '\n');
-	}
-	spin_unlock_bh(&dev->xmit_lock);
-	return 0;
-}
-
-static struct seq_operations dev_mc_seq_ops = {
-	.start = dev_mc_seq_start,
-	.next  = dev_mc_seq_next,
-	.stop  = dev_mc_seq_stop,
-	.show  = dev_mc_seq_show,
-};
-
-static int dev_mc_seq_open(struct inode *inode, struct file *file)
-{
-	return seq_open(file, &dev_mc_seq_ops);
-}
-
-static struct file_operations dev_mc_seq_fops = {
-	.owner	 = THIS_MODULE,
-	.open    = dev_mc_seq_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
-	.release = seq_release,
-};
-
 #endif
 
-#if defined(CONFIG_PROC_FS)
 void __init dev_mcast_init(void)
 {
-	proc_net_fops_create("dev_mcast", 0, &dev_mc_seq_fops);
+#ifdef CONFIG_PROC_FS
+	create_proc_read_entry("net/dev_mcast", 0, 0, dev_mc_read_proc, NULL);
+#endif
 }
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
-EXPORT_SYMBOL(dev_mc_add);
-EXPORT_SYMBOL(dev_mc_delete);
-EXPORT_SYMBOL(dev_mc_upload);

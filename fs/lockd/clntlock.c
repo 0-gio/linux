@@ -6,10 +6,13 @@
  * Copyright (C) 1996, Olaf Kirch <okir@monad.swb.de>
  */
 
+#define __KERNEL_SYSCALLS__
+
 #include <linux/module.h>
 #include <linux/types.h>
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/nfs_fs.h>
+#include <linux/unistd.h>
 #include <linux/sunrpc/clnt.h>
 #include <linux/sunrpc/svc.h>
 #include <linux/lockd/lockd.h>
@@ -31,7 +34,7 @@ static int			reclaimer(void *ptr);
  * This is the representation of a blocked client lock.
  */
 struct nlm_wait {
-	struct list_head	b_list;		/* linked list */
+	struct nlm_wait *	b_next;		/* linked list */
 	wait_queue_head_t	b_wait;		/* where to wait on */
 	struct nlm_host *	b_host;
 	struct file_lock *	b_lock;		/* local file lock */
@@ -39,54 +42,27 @@ struct nlm_wait {
 	u32			b_status;	/* grant callback status */
 };
 
-static LIST_HEAD(nlm_blocked);
-
-/*
- * Queue up a lock for blocking so that the GRANTED request can see it
- */
-int nlmclnt_prepare_block(struct nlm_rqst *req, struct nlm_host *host, struct file_lock *fl)
-{
-	struct nlm_wait *block;
-
-	BUG_ON(req->a_block != NULL);
-	block = kmalloc(sizeof(*block), GFP_KERNEL);
-	if (block == NULL)
-		return -ENOMEM;
-	block->b_host = host;
-	block->b_lock = fl;
-	init_waitqueue_head(&block->b_wait);
-	block->b_status = NLM_LCK_BLOCKED;
-
-	list_add(&block->b_list, &nlm_blocked);
-	req->a_block = block;
-
-	return 0;
-}
-
-void nlmclnt_finish_block(struct nlm_rqst *req)
-{
-	struct nlm_wait *block = req->a_block;
-
-	if (block == NULL)
-		return;
-	req->a_block = NULL;
-	list_del(&block->b_list);
-	kfree(block);
-}
+static struct nlm_wait *	nlm_blocked;
 
 /*
  * Block on a lock
  */
-long nlmclnt_block(struct nlm_rqst *req, long timeout)
+int
+nlmclnt_block(struct nlm_host *host, struct file_lock *fl, u32 *statp)
 {
-	struct nlm_wait	*block = req->a_block;
-	long ret;
+	struct nlm_wait	block, **head;
+	int		err;
+	u32		pstate;
 
-	/* A borken server might ask us to block even if we didn't
-	 * request it. Just say no!
-	 */
-	if (!req->a_args.block)
-		return -EAGAIN;
+	block.b_host   = host;
+	block.b_lock   = fl;
+	init_waitqueue_head(&block.b_wait);
+	block.b_status = NLM_LCK_BLOCKED;
+	block.b_next   = nlm_blocked;
+	nlm_blocked    = &block;
+
+	/* Remember pseudo nsm state */
+	pstate = host->h_state;
 
 	/* Go to sleep waiting for GRANT callback. Some servers seem
 	 * to lose callbacks, however, so we're going to poll from
@@ -96,16 +72,28 @@ long nlmclnt_block(struct nlm_rqst *req, long timeout)
 	 * a 1 minute timeout would do. See the comment before
 	 * nlmclnt_lock for an explanation.
 	 */
-	ret = wait_event_interruptible_timeout(block->b_wait,
-			block->b_status != NLM_LCK_BLOCKED,
-			timeout);
+	sleep_on_timeout(&block.b_wait, 30*HZ);
 
-	if (block->b_status != NLM_LCK_BLOCKED) {
-		req->a_res.status = block->b_status;
-		block->b_status = NLM_LCK_BLOCKED;
+	for (head = &nlm_blocked; *head; head = &(*head)->b_next) {
+		if (*head == &block) {
+			*head = block.b_next;
+			break;
+		}
 	}
 
-	return ret;
+	if (!signalled()) {
+		*statp = block.b_status;
+		return 0;
+	}
+
+	/* Okay, we were interrupted. Cancel the pending request
+	 * unless the server has rebooted.
+	 */
+	if (pstate == host->h_state && (err = nlmclnt_cancel(host, fl)) < 0)
+		printk(KERN_NOTICE
+			"lockd: CANCEL call failed (errno %d)\n", -err);
+
+	return -ERESTARTSYS;
 }
 
 /*
@@ -115,23 +103,27 @@ u32
 nlmclnt_grant(struct nlm_lock *lock)
 {
 	struct nlm_wait	*block;
-	u32 res = nlm_lck_denied;
 
 	/*
 	 * Look up blocked request based on arguments. 
 	 * Warning: must not use cookie to match it!
 	 */
-	list_for_each_entry(block, &nlm_blocked, b_list) {
-		if (nlm_compare_locks(block->b_lock, &lock->fl)) {
-			/* Alright, we found a lock. Set the return status
-			 * and wake up the caller
-			 */
-			block->b_status = NLM_LCK_GRANTED;
-			wake_up(&block->b_wait);
-			res = nlm_granted;
-		}
+	for (block = nlm_blocked; block; block = block->b_next) {
+		if (nlm_compare_locks(block->b_lock, &lock->fl))
+			break;
 	}
-	return res;
+
+	/* Ooops, no blocked request found. */
+	if (block == NULL)
+		return nlm_lck_denied;
+
+	/* Alright, we found the lock. Set the return status and
+	 * wake up the caller.
+	 */
+	block->b_status = NLM_LCK_GRANTED;
+	wake_up(&block->b_wait);
+
+	return nlm_granted;
 }
 
 /*
@@ -157,7 +149,7 @@ void nlmclnt_mark_reclaim(struct nlm_host *host)
 		inode = fl->fl_file->f_dentry->d_inode;
 		if (inode->i_sb->s_magic != NFS_SUPER_MAGIC)
 			continue;
-		if (fl->fl_u.nfs_fl.owner->host != host)
+		if (fl->fl_u.nfs_fl.host != host)
 			continue;
 		if (!(fl->fl_u.nfs_fl.flags & NFS_LCK_GRANTED))
 			continue;
@@ -195,9 +187,8 @@ nlmclnt_recovery(struct nlm_host *host, u32 newstate)
 	} else {
 		nlmclnt_prepare_reclaim(host, newstate);
 		nlm_get_host(host);
-		__module_get(THIS_MODULE);
-		if (kernel_thread(reclaimer, host, CLONE_KERNEL) < 0)
-			module_put(THIS_MODULE);
+		MOD_INC_USE_COUNT;
+		kernel_thread(reclaimer, host, CLONE_SIGNAL);
 	}
 }
 
@@ -210,8 +201,11 @@ reclaimer(void *ptr)
 	struct file_lock *fl;
 	struct inode *inode;
 
-	daemonize("%s-reclaim", host->h_name);
-	allow_signal(SIGKILL);
+	daemonize();
+	reparent_to_init();
+	snprintf(current->comm, sizeof(current->comm),
+		 "%s-reclaim",
+		 host->h_name);
 
 	/* This one ensures that our parent doesn't terminate while the
 	 * reclaim is in progress */
@@ -226,7 +220,7 @@ restart:
 		inode = fl->fl_file->f_dentry->d_inode;
 		if (inode->i_sb->s_magic != NFS_SUPER_MAGIC)
 			continue;
-		if (fl->fl_u.nfs_fl.owner->host != host)
+		if (fl->fl_u.nfs_fl.host != host)
 			continue;
 		if (!(fl->fl_u.nfs_fl.flags & NFS_LCK_RECLAIM))
 			continue;
@@ -239,9 +233,10 @@ restart:
 	}
 
 	host->h_reclaiming = 0;
+	wake_up(&host->h_gracewait);
 
 	/* Now, wake up all processes that sleep on a blocked lock */
-	list_for_each_entry(block, &nlm_blocked, b_list) {
+	for (block = nlm_blocked; block; block = block->b_next) {
 		if (block->b_host == host) {
 			block->b_status = NLM_LCK_DENIED_GRACE_PERIOD;
 			wake_up(&block->b_wait);
@@ -252,5 +247,7 @@ restart:
 	nlm_release_host(host);
 	lockd_down();
 	unlock_kernel();
-	module_put_and_exit(0);
+	MOD_DEC_USE_COUNT;
+
+	return 0;
 }

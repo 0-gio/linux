@@ -84,8 +84,8 @@ static void iiSendPendingMail(i2eBordStrPtr);
 static void serviceOutgoingFifo(i2eBordStrPtr);
 
 // Functions defined in ip2.c as part of interrupt handling
-static void do_input(void *);
-static void do_status(void *);
+static void do_input(i2ChanStrPtr);
+static void do_status(i2ChanStrPtr);
 
 //***************
 //* Debug  Data *
@@ -141,7 +141,7 @@ fatality(i2eBordStrPtr pB )
 //* Code *
 //********
 
-static inline int
+inline int
 i2Validate ( i2ChanStrPtr pCh )
 {
 	//ip2trace(pCh->port_index, ITRC_VERIFY,ITRC_ENTER,2,pCh->validity,
@@ -326,13 +326,17 @@ i2InitChannels ( i2eBordStrPtr pB, int nChannels, i2ChanStrPtr pCh)
 		pCh->speed       = CBR_9600;
 
 		pCh->flags    = 0;
+		pCh->session  = 0;
+		pCh->pgrp     = 0;
 
 		pCh->ClosingDelay     = 5*HZ/10;
 		pCh->ClosingWaitTime  = 30*HZ;
 
 		// Initialize task queue objects
-		INIT_WORK(&pCh->tqueue_input, do_input, pCh);
-		INIT_WORK(&pCh->tqueue_status, do_status, pCh);
+		pCh->tqueue_input.routine = (void(*)(void*)) do_input;
+		pCh->tqueue_input.data = pCh;
+		pCh->tqueue_status.routine = (void(*)(void*)) do_status;
+		pCh->tqueue_status.data = pCh;
 
 #ifdef IP2DEBUG_TRACE
 		pCh->trace = ip2trace;
@@ -1089,7 +1093,7 @@ i2Output(i2ChanStrPtr pCh, const char *pSource, int count, int user )
 
 			// Move the data
 			if ( user ) {
-				rc = copy_from_user((char*)(DATA_OF(pInsert)), pSource,
+				COPY_FROM_USER(rc, (char*)(DATA_OF(pInsert)), pSource,
 						amountToMove );
 			} else {
 				memcpy( (char*)(DATA_OF(pInsert)), pSource, amountToMove );
@@ -1249,7 +1253,7 @@ i2RetryFlushOutput(i2ChanStrPtr pCh)
 
 	}
 	if ( old_flags & STOPFL_FLAG ) {
-		if (1 == i2QueueCommands(PTYPE_INLINE, pCh, 0, 1, CMD_STOPFL)) {
+		if ( 1 == i2QueueCommands(PTYPE_INLINE, pCh, 0, 1, CMD_STOPFL) > 0 ) {
 			old_flags = 0;	// Success - clear flags
 		}
 
@@ -1326,7 +1330,7 @@ i2DrainOutput(i2ChanStrPtr pCh, int timeout)
 
 	// if expires == 0 then timer poped, then do not need to del_timer
 	if ((timeout > 0) && pCh->BookmarkTimer.expires && 
-	                     time_before(jiffies, pCh->BookmarkTimer.expires)) {
+				(pCh->BookmarkTimer.expires > jiffies)) {
 		del_timer( &(pCh->BookmarkTimer) );
 		pCh->BookmarkTimer.expires = 0;
 
@@ -1578,7 +1582,8 @@ i2StripFifo(i2eBordStrPtr pB)
 			WRITE_UNLOCK_IRQRESTORE(&pB->read_fifo_spinlock,bflags);
 
 #ifdef USE_IQ
-			schedule_work(&pCh->tqueue_input);
+			queue_task(&pCh->tqueue_input, &tq_immediate);
+			mark_bh(IMMEDIATE_BH);
 #else
 			do_input(pCh);
 #endif
@@ -1815,7 +1820,8 @@ i2StripFifo(i2eBordStrPtr pB)
 					}  /* End of switch on status type */
 					if (dss_change) {
 #ifdef USE_IQ
-						schedule_work(&pCh->tqueue_status);
+						queue_task(&pCh->tqueue_status, &tq_immediate);
+						mark_bh(IMMEDIATE_BH);
 #else
 						do_status(pCh);
 #endif

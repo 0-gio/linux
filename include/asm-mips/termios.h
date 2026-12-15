@@ -3,8 +3,7 @@
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1995, 1996, 2000, 2001 by Ralf Baechle
- * Copyright (C) 2000, 2001 Silicon Graphics, Inc.
+ * Copyright (C) 1995, 1996, 2001 by Ralf Baechle
  */
 #ifndef _ASM_TERMIOS_H
 #define _ASM_TERMIOS_H
@@ -59,8 +58,6 @@ struct termio {
 };
 
 #ifdef __KERNEL__
-#include <linux/module.h>
-
 /*
  *	intr=^C		quit=^\		erase=del	kill=^U
  *	vmin=\1		vtime=\0	eol2=\0		swtc=\0

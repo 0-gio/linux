@@ -1,7 +1,6 @@
 #ifndef _MPC_H_
 #define _MPC_H_
 
-#include <linux/types.h>
 #include <linux/atm.h>
 #include <linux/atmmpc.h>
 #include <linux/skbuff.h>
@@ -10,6 +9,10 @@
 
 /* kernel -> mpc-daemon */
 int msg_to_mpoad(struct k_message *msg, struct mpoa_client *mpc);
+
+/* Functions for ioctl(ATMMPC_*) operations */
+int atm_mpoa_mpoad_attach(struct atm_vcc *vcc, int arg);
+int atm_mpoa_vcc_attach(struct atm_vcc *vcc, long arg);
 
 struct mpoa_client {
         struct mpoa_client *next;
@@ -41,13 +44,22 @@ struct atm_mpoa_qos {
 };
 
 
+/* Functions to call during ioctl(ATMMPC, ) */
+struct atm_mpoa_ops {
+        int (*mpoad_attach)(struct atm_vcc *vcc, int arg);  /* attach mpoa daemon  */
+        int (*vcc_attach)(struct atm_vcc *vcc, long arg);   /* attach shortcut vcc */
+};
+
+/* Boot/module initialization function */
+void atm_mpoa_init(void);
+void atm_mpoa_init_ops(struct atm_mpoa_ops *ops);
+
 /* MPOA QoS operations */
 struct atm_mpoa_qos *atm_mpoa_add_qos(uint32_t dst_ip, struct atm_qos *qos);
 struct atm_mpoa_qos *atm_mpoa_search_qos(uint32_t dst_ip);
 int atm_mpoa_delete_qos(struct atm_mpoa_qos *qos);
 
 /* Display QoS entries. This is for the procfs */
-struct seq_file;
-void atm_mpoa_disp_qos(struct seq_file *m);
+void atm_mpoa_disp_qos(char *page, int *len);
 
 #endif /* _MPC_H_ */

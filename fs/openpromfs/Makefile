@@ -1,7 +1,15 @@
 #
-# Makefile for the Linux Sun Openprom filesystem routines.
+# Makefile for the Linux minix filesystem routines.
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (not a .c file).
+#
+# Note 2! The CFLAGS definitions are now in the main makefile.
 
-obj-$(CONFIG_SUN_OPENPROMFS) += openpromfs.o
+O_TARGET := openpromfs.o
 
-openpromfs-objs := inode.o
+obj-y   := inode.o
+obj-m   := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

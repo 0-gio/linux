@@ -30,6 +30,8 @@
 #ifndef _VXFS_DIR_H_
 #define _VXFS_DIR_H_
 
+#ident "$Id: vxfs_dir.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - directory structure.
  *

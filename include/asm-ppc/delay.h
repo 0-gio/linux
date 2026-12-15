@@ -1,3 +1,6 @@
+/*
+ * BK Id: SCCS/s.delay.h 1.11 10/30/01 07:58:36 boutcher
+ */
 #ifdef __KERNEL__
 #ifndef _PPC_DELAY_H
 #define _PPC_DELAY_H
@@ -30,37 +33,22 @@ extern void __delay(unsigned int loops);
  * (which corresponds to ~3800 bogomips at HZ = 100).
  *  -- paulus
  */
-#define __MAX_UDELAY	(226050910UL/HZ)	/* maximum udelay argument */
-#define __MAX_NDELAY	(4294967295UL/HZ)	/* maximum ndelay argument */
+#define __MAX_UDELAY	(226050910/HZ)	/* maximum udelay argument */
 
-extern __inline__ void __udelay(unsigned int x)
+extern __inline__ void __udelay(unsigned int usecs)
 {
 	unsigned int loops;
 
 	__asm__("mulhwu %0,%1,%2" : "=r" (loops) :
-		"r" (x), "r" (loops_per_jiffy * 226));
-	__delay(loops);
-}
-
-extern __inline__ void __ndelay(unsigned int x)
-{
-	unsigned int loops;
-
-	__asm__("mulhwu %0,%1,%2" : "=r" (loops) :
-		"r" (x), "r" (loops_per_jiffy * 5));
+		"r" (usecs * (19 * HZ)), "r" (loops_per_jiffy * 226));
 	__delay(loops);
 }
 
 extern void __bad_udelay(void);		/* deliberately undefined */
-extern void __bad_ndelay(void);		/* deliberately undefined */
 
 #define udelay(n) (__builtin_constant_p(n)? \
-	((n) > __MAX_UDELAY? __bad_udelay(): __udelay((n) * (19 * HZ))) : \
-	__udelay((n) * (19 * HZ)))
-
-#define ndelay(n) (__builtin_constant_p(n)? \
-	((n) > __MAX_NDELAY? __bad_ndelay(): __ndelay((n) * HZ)) : \
-	__ndelay((n) * HZ))
+		   ((n) > __MAX_UDELAY? __bad_udelay(): __udelay((n))) : \
+		   __udelay(n))
 
 #endif /* defined(_PPC_DELAY_H) */
 #endif /* __KERNEL__ */

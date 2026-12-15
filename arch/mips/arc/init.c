@@ -1,5 +1,5 @@
 /*
- * This file is subject to the terms and conditions of the GNU General Public
+ * This file is subject to the terms and conditions of the GNU General Public+ 
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
@@ -10,23 +10,28 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 
-#include <asm/bootinfo.h>
 #include <asm/sgialib.h>
 
 #undef DEBUG_PROM_INIT
 
 /* Master romvec interface. */
 struct linux_romvec *romvec;
+struct linux_promblock *sgi_pblock;
 int prom_argc;
-LONG *_prom_argv, *_prom_envp;
+char **prom_argv, **prom_envp;
+unsigned short prom_vers, prom_rev;
 
-void __init prom_init(void)
+extern void prom_testtree(void);
+
+void __init prom_init(int argc, char **argv, char **envp, int *prom_vec)
 {
-	PSYSTEM_PARAMETER_BLOCK pb = PROMBLOCK;
+	struct linux_promblock *pb;
+
 	romvec = ROMVECTOR;
-	prom_argc = fw_arg0;
-	_prom_argv = (LONG *) fw_arg1;
-	_prom_envp = (LONG *) fw_arg2;
+	pb = sgi_pblock = PROMBLOCK;
+	prom_argc = argc;
+	prom_argv = argv;
+	prom_envp = envp;
 
 	if (pb->magic != 0x53435241) {
 		prom_printf("Aieee, bad prom vector magic %08lx\n", pb->magic);
@@ -35,14 +40,19 @@ void __init prom_init(void)
 	}
 
 	prom_init_cmdline();
+
+	prom_vers = pb->ver;
+	prom_rev = pb->rev;
 	prom_identify_arch();
-	printk(KERN_INFO "PROMLIB: ARC firmware Version %d Revision %d\n",
-	       pb->ver, pb->rev);
+	printk("PROMLIB: ARC firmware Version %d Revision %d\n",
+		    prom_vers, prom_rev);
 	prom_meminit();
 
 #ifdef DEBUG_PROM_INIT
-	prom_printf("Press a key to reboot\n");
-	prom_getchar();
-	ArcEnterInteractiveMode();
+	{
+		prom_printf("Press a key to reboot\n");
+		(void) prom_getchar();
+		romvec->imode();
+	}
 #endif
 }

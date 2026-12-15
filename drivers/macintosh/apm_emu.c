@@ -180,10 +180,10 @@ static int check_apm_user(struct apm_user *as, const char *func)
 	return 0;
 }
 
-static ssize_t do_read(struct file *fp, char __user *buf, size_t count, loff_t *ppos)
+static ssize_t do_read(struct file *fp, char *buf, size_t count, loff_t *ppos)
 {
 	struct apm_user *	as;
-	size_t			i;
+	int			i;
 	apm_event_t		event;
 	DECLARE_WAITQUEUE(wait, current);
 
@@ -438,41 +438,30 @@ static int apm_emu_get_info(char *buf, char **start, off_t fpos, int length)
 	int		real_count     = 0;
 	int		i;
 	char *		p = buf;
-	char		charging       = 0;
-	long		charge	       = -1;
-	long		amperage       = 0;
-	unsigned long	btype          = 0;
 
 	ac_line_status = ((pmu_power_flags & PMU_PWR_AC_PRESENT) != 0);
 	for (i=0; i<pmu_battery_count; i++) {
+		if (percentage < 0)
+			percentage = 0;
+		if (time_units < 0)
+			time_units = 0;
 		if (pmu_batteries[i].flags & PMU_BATT_PRESENT) {
-			if (percentage < 0)
-				percentage = 0;
-			if (charge < 0)
-				charge = 0;
 			percentage += (pmu_batteries[i].charge * 100) /
 				pmu_batteries[i].max_charge;
-			charge += pmu_batteries[i].charge;
-			amperage += pmu_batteries[i].amperage;
-			if (btype == 0)
-				btype = (pmu_batteries[i].flags & PMU_BATT_TYPE_MASK);
+			/* hrm... should we provide the remaining charge
+			 * time when AC is plugged ? If yes, just remove
+			 * that test --BenH
+			 */
+			if (!ac_line_status)
+				time_units += pmu_batteries[i].time_remaining / 60;
 			real_count++;
-			if ((pmu_batteries[i].flags & PMU_BATT_CHARGING))
-				charging++;
+			if (pmu_batteries[i].flags & PMU_BATT_CHARGING)
+				battery_flag |= 0x08;
 		}
 	}
 	if (real_count) {
-		if (amperage < 0) {
-			if (btype == PMU_BATT_TYPE_SMART)
-				time_units = (charge * 59) / (amperage * -1);
-			else
-				time_units = (charge * 16440) / (amperage * -60);
-		}
 		percentage /= real_count;
-		if (charging > 0) {
-			battery_status = 0x03;
-			battery_flag = 0x08;
-		} else if (percentage <= APM_CRITICAL) {
+		if (percentage <= APM_CRITICAL) {
 			battery_status = 0x02;
 			battery_flag = 0x04;
 		} else if (percentage <= APM_LOW) {
@@ -482,6 +471,8 @@ static int apm_emu_get_info(char *buf, char **start, off_t fpos, int length)
 			battery_status = 0x00;
 			battery_flag = 0x01;
 		}
+		if (battery_flag & 0x08)
+			battery_status = 0x03;
 	}
 	p += sprintf(p, "%s %d.%d 0x%02x 0x%02x 0x%02x 0x%02x %d%% %d %s\n",
 		     driver_version,
@@ -499,12 +490,12 @@ static int apm_emu_get_info(char *buf, char **start, off_t fpos, int length)
 }
 
 static struct file_operations apm_bios_fops = {
-	.owner		= THIS_MODULE,
-	.read		= do_read,
-	.poll		= do_poll,
-	.ioctl		= do_ioctl,
-	.open		= do_open,
-	.release	= do_release,
+	owner:		THIS_MODULE,
+	read:		do_read,
+	poll:		do_poll,
+	ioctl:		do_ioctl,
+	open:		do_open,
+	release:	do_release,
 };
 
 static struct miscdevice apm_device = {
@@ -524,7 +515,7 @@ static int __init apm_emu_init(void)
 		
 	apm_proc = create_proc_info_entry("apm", 0, NULL, apm_emu_get_info);
 	if (apm_proc)
-		apm_proc->owner = THIS_MODULE;
+		SET_MODULE_OWNER(apm_proc);
 
 	misc_register(&apm_device);
 
@@ -550,4 +541,5 @@ module_exit(apm_emu_exit);
 MODULE_AUTHOR("Benjamin Herrenschmidt");
 MODULE_DESCRIPTION("APM emulation layer for PowerMac");
 MODULE_LICENSE("GPL");
+EXPORT_NO_SYMBOLS;
 

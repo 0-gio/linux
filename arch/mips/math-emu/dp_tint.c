@@ -3,7 +3,7 @@
  */
 /*
  * MIPS floating point support
- * Copyright (C) 1994-2000 Algorithmics Ltd.
+ * Copyright (C) 1994-2000 Algorithmics Ltd.  All rights reserved.
  * http://www.algor.co.uk
  *
  * ########################################################################
@@ -49,7 +49,10 @@ int ieee754dp_tint(ieee754dp x)
 	case IEEE754_CLASS_NORM:
 		break;
 	}
-	if (xe > 31) {
+	if (xe >= 31) {
+		/* look for valid corner case */
+		if (xe == 31 && xs && xm == DP_HIDDEN_BIT)
+			return -2147483648;
 		/* Set invalid. We will only use overflow for floating
 		   point overflow */
 		SETCX(IEEE754_INVALID_OPERATION);
@@ -59,7 +62,7 @@ int ieee754dp_tint(ieee754dp x)
 	if (xe > DP_MBITS) {
 		xm <<= xe - DP_MBITS;
 	} else if (xe < DP_MBITS) {
-		u64 residue;
+		unsigned long long residue;
 		int round;
 		int sticky;
 		int odd;
@@ -95,8 +98,7 @@ int ieee754dp_tint(ieee754dp x)
 				xm++;
 			break;
 		}
-		/* look for valid corner case 0x80000000 */
-		if ((xm >> 31) != 0 && (xs == 0 || xm != 0x80000000)) {
+		if ((xm >> 31) != 0) {
 			/* This can happen after rounding */
 			SETCX(IEEE754_INVALID_OPERATION);
 			return ieee754si_xcpt(ieee754si_indef(), "dp_tint", x);

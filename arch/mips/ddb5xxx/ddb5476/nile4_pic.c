@@ -1,5 +1,5 @@
 /*
- *  arch/mips/ddb5476/nile4.c --
+ *  arch/mips/ddb5476/nile4.c -- 
  *  	low-level PIC code for NEC Vrc-5476 (Nile 4)
  *
  *  Copyright (C) 2000 Geert Uytterhoeven <geert@sonycom.com>
@@ -9,7 +9,6 @@
  *  Author: jsun@mvista.com or jsun@junsun.net
  *
  */
-#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
 
@@ -163,7 +162,7 @@ u8 nile4_i8259_iack(void)
 	return irq + I8259_IRQ_BASE;
 }
 
-#if defined(CONFIG_RUNTIME_DEBUG)
+#if defined(CONFIG_LL_DEBUG)
 void nile4_dump_irq_status(void)
 {
 	printk(KERN_DEBUG "

@@ -17,7 +17,6 @@
 #include <linux/init.h>
 #include <linux/parport.h>
 #include <linux/ioport.h>
-#include <linux/interrupt.h>
 #include <asm/setup.h>
 #include <asm/amigahw.h>
 #include <asm/irq.h>
@@ -138,10 +137,9 @@ static unsigned char amiga_read_status(struct parport *p)
 }
 
 /* as this ports irq handling is already done, we use a generic funktion */
-static irqreturn_t amiga_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+static void amiga_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	parport_generic_irq(irq, (struct parport *) dev_id, regs);
-	return IRQ_HANDLED;
 }
 
 static void amiga_enable_irq(struct parport *p)
@@ -196,45 +194,56 @@ static void amiga_restore_state(struct parport *p, struct parport_state *s)
 	mb();
 }
 
+static void amiga_inc_use_count(void)
+{
+	MOD_INC_USE_COUNT;
+}
+
+static void amiga_dec_use_count(void)
+{
+	MOD_DEC_USE_COUNT;
+}
+
 static struct parport_operations pp_amiga_ops = {
-	.write_data	= amiga_write_data,
-	.read_data	= amiga_read_data,
+	amiga_write_data,
+	amiga_read_data,
 
-	.write_control	= amiga_write_control,
-	.read_control	= amiga_read_control,
-	.frob_control	= amiga_frob_control,
+	amiga_write_control,
+	amiga_read_control,
+	amiga_frob_control,
 
-	.read_status	= amiga_read_status,
+	amiga_read_status,
 
-	.enable_irq	= amiga_enable_irq,
-	.disable_irq	= amiga_disable_irq,
+	amiga_enable_irq,
+	amiga_disable_irq,
 
-	.data_forward	= amiga_data_forward,
-	.data_reverse	= amiga_data_reverse,
+	amiga_data_forward,
+	amiga_data_reverse,
 
-	.init_state	= amiga_init_state,
-	.save_state	= amiga_save_state,
-	.restore_state	= amiga_restore_state,
+	amiga_init_state,
+	amiga_save_state,
+	amiga_restore_state,
 
-	.epp_write_data	= parport_ieee1284_epp_write_data,
-	.epp_read_data	= parport_ieee1284_epp_read_data,
-	.epp_write_addr	= parport_ieee1284_epp_write_addr,
-	.epp_read_addr	= parport_ieee1284_epp_read_addr,
+	amiga_inc_use_count,
+	amiga_dec_use_count,
 
-	.ecp_write_data	= parport_ieee1284_ecp_write_data,
-	.ecp_read_data	= parport_ieee1284_ecp_read_data,
-	.ecp_write_addr	= parport_ieee1284_ecp_write_addr,
+	parport_ieee1284_epp_write_data,
+	parport_ieee1284_epp_read_data,
+	parport_ieee1284_epp_write_addr,
+	parport_ieee1284_epp_read_addr,
 
-	.compat_write_data	= parport_ieee1284_write_compat,
-	.nibble_read_data	= parport_ieee1284_read_nibble,
-	.byte_read_data		= parport_ieee1284_read_byte,
+	parport_ieee1284_ecp_write_data,
+	parport_ieee1284_ecp_read_data,
+	parport_ieee1284_ecp_write_addr,
 
-	.owner		= THIS_MODULE,
+	parport_ieee1284_write_compat,
+	parport_ieee1284_read_nibble,
+	parport_ieee1284_read_byte,
 };
 
 /* ----------- Initialisation code --------------------------------- */
 
-static int __init parport_amiga_init(void)
+int __init parport_amiga_init(void)
 {
 	struct parport *p;
 	int err;
@@ -262,24 +271,26 @@ static int __init parport_amiga_init(void)
 	this_port = p;
 	printk(KERN_INFO "%s: Amiga built-in port using irq\n", p->name);
 	/* XXX: set operating mode */
+	parport_proc_register(p);
+
 	parport_announce_port(p);
 
 	return 0;
 
 out_irq:
-	parport_put_port(p);
+	parport_unregister_port(p);
 out_port:
 	release_mem_region(CIAA_PHYSADDR-1+0x100, 0x100);
 out_mem:
 	return err;
 }
 
-static void __exit parport_amiga_exit(void)
+void __exit parport_amiga_exit(void)
 {
-	parport_remove_port(this_port);
 	if (this_port->irq != PARPORT_IRQ_NONE)
 		free_irq(IRQ_AMIGA_CIAA_FLG, this_port);
-	parport_put_port(this_port);
+	parport_proc_unregister(this_port);
+	parport_unregister_port(this_port);
 	release_mem_region(CIAA_PHYSADDR-1+0x100, 0x100);
 }
 

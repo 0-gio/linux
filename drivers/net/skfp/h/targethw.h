@@ -33,7 +33,11 @@
 #endif
 
 #ifndef	HW_PTR
-#define HW_PTR  void __iomem *
+#ifdef  MEM_MAPPED_IO
+#define HW_PTR  u_long
+#else
+#define HW_PTR  u_short
+#endif
 #endif
 
 #ifdef MULT_OEM

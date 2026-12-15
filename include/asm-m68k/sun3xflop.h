@@ -3,7 +3,7 @@
  * Derived partially from asm-sparc/floppy.h, which is:
  *     Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)
  *
- * Sun3x version 2/4/2000 Sam Creasey (sammy@sammy.net)
+ * Sun3x version 2/4/2000 Sam Creasey (sammy@oh.verio.com)
  */
 
 #ifndef __ASM_SUN3X_FLOPPY_H
@@ -89,11 +89,11 @@ static void sun3x_82072_fd_outb(unsigned char value, int port)
 
 		if(value & 0x10) {
 			fcr |= (FCR_DSEL0 | FCR_MTRON);
-		} else
+		} else 
 			fcr &= ~(FCR_DSEL0 | FCR_MTRON);
-
-
-		if(fcr != sun3x_fdc.fcr) {
+		
+		
+		if(fcr != sun3x_fdc.fcr) { 
 			*(sun3x_fdc.fcr_r) = fcr;
 			sun3x_fdc.fcr = fcr;
 		}
@@ -113,22 +113,21 @@ static void sun3x_82072_fd_outb(unsigned char value, int port)
 }
 
 
-asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
-					 struct pt_regs * regs)
+asmlinkage void sun3xflop_hardint(int irq, void *dev_id, struct pt_regs * regs)
 {
 	register unsigned char st;
 
 #undef TRACE_FLPY_INT
 #define NO_FLOPPY_ASSEMBLER
 
-#ifdef TRACE_FLPY_INT
+#ifdef TRACE_FLPY_INT 
 	static int calls=0;
 	static int bytes=0;
 	static int dma_wait=0;
 #endif
 	if(!doing_pdma) {
 		floppy_interrupt(irq, dev_id, regs);
-		return IRQ_HANDLED;
+		return;
 	}
 
 //	printk("doing pdma\n");// st %x\n", sun_fdc->status_82072);
@@ -142,22 +141,22 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
 		register int lcount;
 		register char *lptr;
 
-		for(lcount=virtual_dma_count, lptr=virtual_dma_addr;
+		for(lcount=virtual_dma_count, lptr=virtual_dma_addr; 
 		    lcount; lcount--, lptr++) {
 /*			st=fd_inb(virtual_dma_port+4) & 0x80 ;  */
 			st = *(sun3x_fdc.status_r);
 /*			if(st != 0xa0)                  */
 /*				break;                  */
-
+	
 			if((st & 0x80) == 0) {
 				virtual_dma_count = lcount;
 				virtual_dma_addr = lptr;
-				return IRQ_HANDLED;
+				return;
 			}
 
 			if((st & 0x20) == 0)
 				break;
-
+		
 			if(virtual_dma_mode)
 /*				fd_outb(*lptr, virtual_dma_port+5); */
 				*(sun3x_fdc.data_r) = *lptr;
@@ -165,7 +164,7 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
 /*				*lptr = fd_inb(virtual_dma_port+5); */
 				*lptr = *(sun3x_fdc.data_r);
 		}
-
+		
 		virtual_dma_count = lcount;
 		virtual_dma_addr = lptr;
 /*		st = fd_inb(virtual_dma_port+4);   */
@@ -177,14 +176,14 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
 #endif
 //	printk("st=%02x\n", st);
 	if(st == 0x20)
-		return IRQ_HANDLED;
+		return;
 	if(!(st & 0x20)) {
 		virtual_dma_residue += virtual_dma_count;
 		virtual_dma_count=0;
 		doing_pdma = 0;
 
 #ifdef TRACE_FLPY_INT
-		printk("count=%x, residue=%x calls=%d bytes=%x dma_wait=%d\n",
+		printk("count=%x, residue=%x calls=%d bytes=%x dma_wait=%d\n", 
 		       virtual_dma_count, virtual_dma_residue, calls, bytes,
 		       dma_wait);
 		calls = 0;
@@ -192,15 +191,14 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
 #endif
 
 		floppy_interrupt(irq, dev_id, regs);
-		return IRQ_HANDLED;
+		return;
 	}
 
-
+	
 #ifdef TRACE_FLPY_INT
 	if(!virtual_dma_count)
 		dma_wait++;
 #endif
-	return IRQ_HANDLED;
 }
 
 static int sun3xflop_request_irq(void)
@@ -232,9 +230,9 @@ static int sun3xflop_init(void)
 	if(*sun3x_fdc.status_r == 0xff) {
 		return -1;
 	}
-
+	
 	*sun3x_fdc.fvr_r = FLOPPY_IRQ;
-
+	
 	*sun3x_fdc.fcr_r = FCR_TC;
 	udelay(10);
 	*sun3x_fdc.fcr_r = 0;
@@ -249,7 +247,7 @@ static int sun3xflop_init(void)
 static int sun3x_eject(void)
 {
 	if(MACH_IS_SUN3X) {
-
+	
 		sun3x_fdc.fcr |= (FCR_DSEL0 | FCR_EJECT);
 		*(sun3x_fdc.fcr_r) = sun3x_fdc.fcr;
 		udelay(10);

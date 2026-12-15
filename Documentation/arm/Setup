@@ -97,7 +97,7 @@ below:
  initrd_size
 
    This describes the kernel virtual start address and size of the
-   initial ramdisk.
+   inital ramdisk.
 
  rd_start
 

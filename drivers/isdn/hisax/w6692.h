@@ -1,4 +1,4 @@
-/* $Id: w6692.h,v 1.4.2.2 2004/01/12 22:52:29 keil Exp $
+/* $Id: w6692.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Winbond W6692 specific defines
  *

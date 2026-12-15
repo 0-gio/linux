@@ -1,12 +1,11 @@
 /*
  * Amiga Linux/68k A2065 Ethernet Driver
  *
- * (C) Copyright 1995-2003 by Geert Uytterhoeven <geert@linux-m68k.org>
+ * (C) Copyright 1995 by Geert Uytterhoeven <geert@linux-m68k.org>
  *
  * Fixes and tips by:
  *	- Janos Farkas (CHEXUM@sparta.banki.hu)
  *	- Jes Degn Soerensen (jds@kom.auc.dk)
- *	- Matt Domsch (Matt_Domsch@dell.com)
  *
  * ----------------------------------------------------------------------------
  *
@@ -37,27 +36,30 @@
  *	  both 10BASE-2 (thin coax) and AUI (DB-15) connectors
  */
 
-#include <linux/errno.h>
-#include <linux/netdevice.h>
-#include <linux/etherdevice.h>
 #include <linux/module.h>
 #include <linux/stddef.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/interrupt.h>
+#include <linux/ptrace.h>
 #include <linux/ioport.h>
-#include <linux/skbuff.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/config.h>
 #include <linux/init.h>
-#include <linux/crc32.h>
-#include <linux/zorro.h>
-#include <linux/bitops.h>
 
+#include <asm/bitops.h>
+#include <asm/io.h>
 #include <asm/irq.h>
+#include <linux/errno.h>
+
 #include <asm/amigaints.h>
 #include <asm/amigahw.h>
+#include <linux/zorro.h>
 
+#include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/skbuff.h>
 #include "a2065.h"
 
 
@@ -130,7 +132,13 @@ struct lance_private {
 	int burst_sizes;	      /* ledma SBus burst sizes */
 #endif
 	struct timer_list         multicast_timer;
+	struct net_device *dev;		/* Backpointer */
+	struct lance_private *next_module;
 };
+
+#ifdef MODULE
+static struct lance_private *root_a2065_dev;
+#endif
 
 #define TX_BUFFS_AVAIL ((lp->tx_old<=lp->tx_new)?\
 			lp->tx_old+lp->tx_ring_mod_mask-lp->tx_new:\
@@ -164,7 +172,7 @@ static void load_csrs (struct lance_private *lp)
 /* Setup the Lance Rx and Tx rings */
 static void lance_init_ring (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_init_block *ib = lp->init_block;
 	volatile struct lance_init_block *aib; /* for LANCE_ADDR computations */
 	int leptr;
@@ -190,7 +198,7 @@ static void lance_init_ring (struct net_device *dev)
 	ib->phys_addr [5] = dev->dev_addr [4];
 
 	if (ZERO)
-		printk(KERN_DEBUG "TX rings:\n");
+		printk ("TX rings:\n");
     
 	/* Setup the Tx ring entries */
 	for (i = 0; i <= (1<<lp->lance_log_tx_bufs); i++) {
@@ -200,13 +208,13 @@ static void lance_init_ring (struct net_device *dev)
 		ib->btx_ring [i].tmd1_bits = 0;
 		ib->btx_ring [i].length    = 0xf000; /* The ones required by tmd2 */
 		ib->btx_ring [i].misc      = 0;
-		if (i < 3 && ZERO)
-			printk(KERN_DEBUG "%d: 0x%8.8x\n", i, leptr);
+		if (i < 3)
+			if (ZERO) printk ("%d: 0x%8.8x\n", i, leptr);
 	}
 
 	/* Setup the Rx ring entries */
 	if (ZERO)
-		printk(KERN_DEBUG "RX rings:\n");
+		printk ("RX rings:\n");
 	for (i = 0; i < (1<<lp->lance_log_rx_bufs); i++) {
 		leptr = LANCE_ADDR(&aib->rx_buf[i][0]);
 
@@ -216,7 +224,7 @@ static void lance_init_ring (struct net_device *dev)
 		ib->brx_ring [i].length    = -RX_BUFF_SIZE | 0xf000;
 		ib->brx_ring [i].mblength  = 0;
 		if (i < 3 && ZERO)
-			printk(KERN_DEBUG "%d: 0x%8.8x\n", i, leptr);
+			printk ("%d: 0x%8.8x\n", i, leptr);
 	}
 
 	/* Setup the initialization block */
@@ -226,14 +234,14 @@ static void lance_init_ring (struct net_device *dev)
 	ib->rx_len = (lp->lance_log_rx_bufs << 13) | (leptr >> 16);
 	ib->rx_ptr = leptr;
 	if (ZERO)
-		printk(KERN_DEBUG "RX ptr: %8.8x\n", leptr);
+		printk ("RX ptr: %8.8x\n", leptr);
     
 	/* Setup tx descriptor pointer */
 	leptr = LANCE_ADDR(&aib->btx_ring);
 	ib->tx_len = (lp->lance_log_tx_bufs << 13) | (leptr >> 16);
 	ib->tx_ptr = leptr;
 	if (ZERO)
-		printk(KERN_DEBUG "TX ptr: %8.8x\n", leptr);
+		printk ("TX ptr: %8.8x\n", leptr);
 
 	/* Clear the multicast filter */
 	ib->filter [0] = 0;
@@ -252,8 +260,7 @@ static int init_restart_lance (struct lance_private *lp)
 	for (i = 0; (i < 100) && !(ll->rdp & (LE_C0_ERR | LE_C0_IDON)); i++)
 		barrier();
 	if ((i == 100) || (ll->rdp & LE_C0_ERR)) {
-		printk(KERN_ERR "LANCE unopened after %d ticks, csr0=%4.4x.\n",
-		       i, ll->rdp);
+		printk ("LANCE unopened after %d ticks, csr0=%4.4x.\n", i, ll->rdp);
 		return -EIO;
 	}
 
@@ -266,7 +273,7 @@ static int init_restart_lance (struct lance_private *lp)
 
 static int lance_rx (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_init_block *ib = lp->init_block;
 	volatile struct lance_regs *ll = lp->ll;
 	volatile struct lance_rx_desc *rd;
@@ -275,8 +282,7 @@ static int lance_rx (struct net_device *dev)
 	struct sk_buff *skb = 0;	/* XXX shut up gcc warnings */
 
 #ifdef TEST_HITS
-	int i;
-	printk(KERN_DEBUG "[");
+	printk ("[");
 	for (i = 0; i < RX_RING_SIZE; i++) {
 		if (i == lp->rx_new)
 			printk ("%s",
@@ -285,7 +291,7 @@ static int lance_rx (struct net_device *dev)
 			printk ("%s",
 				ib->brx_ring [i].rmd1_bits & LE_R1_OWN ? "." : "1");
 	}
-	printk ("]\n");
+	printk ("]");
 #endif
     
 	ll->rdp = LE_C0_RINT|LE_C0_INEA;
@@ -312,8 +318,8 @@ static int lance_rx (struct net_device *dev)
 			skb = dev_alloc_skb (len+2);
 
 			if (skb == 0) {
-				printk(KERN_WARNING "%s: Memory squeeze, "
-				       "deferring packet.\n", dev->name);
+				printk ("%s: Memory squeeze, deferring packet.\n",
+					dev->name);
 				lp->stats.rx_dropped++;
 				rd->mblength = 0;
 				rd->rmd1_bits = LE_R1_OWN;
@@ -344,7 +350,7 @@ static int lance_rx (struct net_device *dev)
 
 static int lance_tx (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_init_block *ib = lp->init_block;
 	volatile struct lance_regs *ll = lp->ll;
 	volatile struct lance_tx_desc *td;
@@ -374,9 +380,8 @@ static int lance_tx (struct net_device *dev)
 				lp->stats.tx_carrier_errors++;
 				if (lp->auto_select) {
 					lp->tpe = 1 - lp->tpe;
-					printk(KERN_ERR "%s: Carrier Lost, "
-					       "trying %s\n", dev->name,
-					       lp->tpe?"TPE":"AUI");
+					printk("%s: Carrier Lost, trying %s\n",
+					       dev->name, lp->tpe?"TPE":"AUI");
 					/* Stop the lance */
 					ll->rap = LE_CSR0;
 					ll->rdp = LE_C0_STOP;
@@ -392,8 +397,8 @@ static int lance_tx (struct net_device *dev)
 			if (status & (LE_T3_BUF|LE_T3_UFL)) {
 				lp->stats.tx_fifo_errors++;
 
-				printk(KERN_ERR "%s: Tx: ERR_BUF|ERR_UFL, "
-				       "restarting\n", dev->name);
+				printk ("%s: Tx: ERR_BUF|ERR_UFL, restarting\n",
+					dev->name);
 				/* Stop the lance */
 				ll->rap = LE_CSR0;
 				ll->rdp = LE_C0_STOP;
@@ -426,8 +431,7 @@ static int lance_tx (struct net_device *dev)
 	return 0;
 }
 
-static irqreturn_t
-lance_interrupt (int irq, void *dev_id, struct pt_regs *regs)
+static void lance_interrupt (int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev;
 	struct lance_private *lp;
@@ -436,14 +440,14 @@ lance_interrupt (int irq, void *dev_id, struct pt_regs *regs)
 
 	dev = (struct net_device *) dev_id;
 
-	lp = netdev_priv(dev);
+	lp = (struct lance_private *) dev->priv;
 	ll = lp->ll;
 
 	ll->rap = LE_CSR0;		/* LANCE Controller Status */
 	csr0 = ll->rdp;
 
 	if (!(csr0 & LE_C0_INTR))	/* Check if any interrupt has */
-		return IRQ_NONE;	/* been generated by the Lance. */
+		return;			/* been generated by the Lance. */
 
 	/* Acknowledge all the interrupt sources ASAP */
 	ll->rdp = csr0 & ~(LE_C0_INEA|LE_C0_TDMD|LE_C0_STOP|LE_C0_STRT|
@@ -466,8 +470,7 @@ lance_interrupt (int irq, void *dev_id, struct pt_regs *regs)
 	if (csr0 & LE_C0_MISS)
 		lp->stats.rx_errors++;       /* Missed a Rx frame. */
 	if (csr0 & LE_C0_MERR) {
-		printk(KERN_ERR "%s: Bus master arbitration failure, status "
-		       "%4.4x.\n", dev->name, csr0);
+		printk("%s: Bus master arbitration failure, status %4.4x.\n", dev->name, csr0);
 		/* Restart the chip. */
 		ll->rdp = LE_C0_STRT;
 	}
@@ -478,27 +481,27 @@ lance_interrupt (int irq, void *dev_id, struct pt_regs *regs)
 	ll->rap = LE_CSR0;
 	ll->rdp = LE_C0_BABL|LE_C0_CERR|LE_C0_MISS|LE_C0_MERR|
 					LE_C0_IDON|LE_C0_INEA;
-	return IRQ_HANDLED;
+
 }
 
 struct net_device *last_dev = 0;
 
 static int lance_open (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *)dev->priv;
 	volatile struct lance_regs *ll = lp->ll;
 	int ret;
 
 	last_dev = dev;
 
-	/* Stop the Lance */
-	ll->rap = LE_CSR0;
-	ll->rdp = LE_C0_STOP;
-
 	/* Install the Interrupt handler */
 	ret = request_irq(IRQ_AMIGA_PORTS, lance_interrupt, SA_SHIRQ,
 			  dev->name, dev);
 	if (ret) return ret;
+
+	/* Stop the Lance */
+	ll->rap = LE_CSR0;
+	ll->rdp = LE_C0_STOP;
 
 	load_csrs (lp);
 	lance_init_ring (dev);
@@ -510,7 +513,7 @@ static int lance_open (struct net_device *dev)
 
 static int lance_close (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_regs *ll = lp->ll;
 
 	netif_stop_queue(dev);
@@ -526,7 +529,7 @@ static int lance_close (struct net_device *dev)
 
 static inline int lance_reset (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *)dev->priv;
 	volatile struct lance_regs *ll = lp->ll;
 	int status;
     
@@ -542,14 +545,14 @@ static inline int lance_reset (struct net_device *dev)
 
 	status = init_restart_lance (lp);
 #ifdef DEBUG_DRIVER
-	printk(KERN_DEBUG "Lance restart=%d\n", status);
+	printk ("Lance restart=%d\n", status);
 #endif
 	return status;
 }
 
 static void lance_tx_timeout(struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_regs *ll = lp->ll;
 
 	printk(KERN_ERR "%s: transmit timed out, status %04x, reset\n",
@@ -560,7 +563,7 @@ static void lance_tx_timeout(struct net_device *dev)
 
 static int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *)dev->priv;
 	volatile struct lance_regs *ll = lp->ll;
 	volatile struct lance_init_block *ib = lp->init_block;
 	int entry, skblen, len;
@@ -569,19 +572,12 @@ static int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 	unsigned long flags;
 
 	skblen = skb->len;
-	len = skblen;
-	
-	if (len < ETH_ZLEN) {
-		len = ETH_ZLEN;
-		skb = skb_padto(skb, ETH_ZLEN);
-		if (skb == NULL)
-			return 0;
-	}
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	if (!TX_BUFFS_AVAIL){
-		local_irq_restore(flags);
+		restore_flags(flags);
 		return -1;
 	}
 
@@ -592,12 +588,12 @@ static int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 	
 		for (i = 0; i < 64; i++) {
 			if ((i % 16) == 0)
-				printk("\n" KERN_DEBUG);
+				printk ("\n");
 			printk ("%2.2x ", skb->data [i]);
 		}
-		printk("\n");
 	}
 #endif
+	len = (skblen <= ETH_ZLEN) ? ETH_ZLEN : skblen;
 	entry = lp->tx_new & lp->tx_ring_mod_mask;
 	ib->btx_ring [entry].length = (-len) | 0xf000;
 	ib->btx_ring [entry].misc = 0;
@@ -622,14 +618,14 @@ static int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 	dev->trans_start = jiffies;
 	dev_kfree_skb (skb);
     
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	return status;
 }
 
 static struct net_device_stats *lance_get_stats (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 
 	return &lp->stats;
 }
@@ -637,13 +633,13 @@ static struct net_device_stats *lance_get_stats (struct net_device *dev)
 /* taken from the depca driver */
 static void lance_load_multicast (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_init_block *ib = lp->init_block;
 	volatile u16 *mcast_table = (u16 *)&ib->filter;
 	struct dev_mc_list *dmi=dev->mc_list;
 	char *addrs;
-	int i;
-	u32 crc;
+	int i, j, bit, byte;
+	u32 crc, poly = CRC_POLYNOMIAL_LE;
 	
 	/* set all multicast bits */
 	if (dev->flags & IFF_ALLMULTI){ 
@@ -664,7 +660,21 @@ static void lance_load_multicast (struct net_device *dev)
 		if (!(*addrs & 1))
 			continue;
 		
-		crc = ether_crc_le(6, addrs);
+		crc = 0xffffffff;
+		for (byte = 0; byte < 6; byte++)
+			for (bit = *addrs++, j = 0; j < 8; j++, bit>>=1)
+			{
+				int test;
+
+				test = ((bit ^ crc) & 0x01);
+				crc >>= 1;
+
+				if (test)
+				{
+					crc = crc ^ poly;
+				}
+			}
+		
 		crc = crc >> 26;
 		mcast_table [crc >> 4] |= 1 << (crc & 0xf);
 	}
@@ -673,7 +683,7 @@ static void lance_load_multicast (struct net_device *dev)
 
 static void lance_set_multicast (struct net_device *dev)
 {
-	struct lance_private *lp = netdev_priv(dev);
+	struct lance_private *lp = (struct lance_private *) dev->priv;
 	volatile struct lance_init_block *ib = lp->init_block;
 	volatile struct lance_regs *ll = lp->ll;
 
@@ -703,141 +713,128 @@ static void lance_set_multicast (struct net_device *dev)
 	netif_wake_queue(dev);
 }
 
-static int __devinit a2065_init_one(struct zorro_dev *z,
-				    const struct zorro_device_id *ent);
-static void __devexit a2065_remove_one(struct zorro_dev *z);
-
-
-static struct zorro_device_id a2065_zorro_tbl[] __devinitdata = {
-	{ ZORRO_PROD_CBM_A2065_1 },
-	{ ZORRO_PROD_CBM_A2065_2 },
-	{ ZORRO_PROD_AMERISTAR_A2065 },
-	{ 0 }
-};
-
-static struct zorro_driver a2065_driver = {
-	.name		= "a2065",
-	.id_table	= a2065_zorro_tbl,
-	.probe		= a2065_init_one,
-	.remove		= __devexit_p(a2065_remove_one),
-};
-
-static int __devinit a2065_init_one(struct zorro_dev *z,
-				    const struct zorro_device_id *ent)
+static int __init a2065_probe(void)
 {
+	struct zorro_dev *z = NULL;
 	struct net_device *dev;
 	struct lance_private *priv;
-	unsigned long board, base_addr, mem_start;
-	struct resource *r1, *r2;
-	int err;
+	int res = -ENODEV;
 
-	board = z->resource.start;
-	base_addr = board+A2065_LANCE;
-	mem_start = board+A2065_RAM;
+	while ((z = zorro_find_device(ZORRO_WILDCARD, z))) {
+		unsigned long board, base_addr, mem_start;
+		struct resource *r1, *r2;
+		int is_cbm;
 
-	r1 = request_mem_region(base_addr, sizeof(struct lance_regs),
-				"Am7990");
-	if (!r1)
-		return -EBUSY;
-	r2 = request_mem_region(mem_start, A2065_RAM_SIZE, "RAM");
-	if (!r2) {
-		release_resource(r1);
-		return -EBUSY;
+		if (z->id == ZORRO_PROD_CBM_A2065_1 ||
+		    z->id == ZORRO_PROD_CBM_A2065_2)
+			is_cbm = 1;
+		else if (z->id == ZORRO_PROD_AMERISTAR_A2065)
+			is_cbm = 0;
+		else
+			continue;
+
+		board = z->resource.start;
+		base_addr = board+A2065_LANCE;
+		mem_start = board+A2065_RAM;
+
+		r1 = request_mem_region(base_addr, sizeof(struct lance_regs),
+					"Am7990");
+		if (!r1) continue;
+		r2 = request_mem_region(mem_start, A2065_RAM_SIZE, "RAM");
+		if (!r2) {
+			release_resource(r1);
+			continue;
+		}
+
+		dev = init_etherdev(NULL, sizeof(struct lance_private));
+
+		if (dev == NULL) {
+			release_resource(r1);
+			release_resource(r2);
+			return -ENOMEM;
+		}
+		SET_MODULE_OWNER(dev);
+		priv = dev->priv;
+
+		r1->name = dev->name;
+		r2->name = dev->name;
+
+		priv->dev = dev;
+		dev->dev_addr[0] = 0x00;
+		if (is_cbm) {				/* Commodore */
+			dev->dev_addr[1] = 0x80;
+			dev->dev_addr[2] = 0x10;
+		} else {				/* Ameristar */
+			dev->dev_addr[1] = 0x00;
+			dev->dev_addr[2] = 0x9f;
+		}
+		dev->dev_addr[3] = (z->rom.er_SerialNumber>>16) & 0xff;
+		dev->dev_addr[4] = (z->rom.er_SerialNumber>>8) & 0xff;
+		dev->dev_addr[5] = z->rom.er_SerialNumber & 0xff;
+		printk("%s: A2065 at 0x%08lx, Ethernet Address "
+		       "%02x:%02x:%02x:%02x:%02x:%02x\n", dev->name, board,
+		       dev->dev_addr[0], dev->dev_addr[1], dev->dev_addr[2],
+		       dev->dev_addr[3], dev->dev_addr[4], dev->dev_addr[5]);
+
+		dev->base_addr = ZTWO_VADDR(base_addr);
+		dev->mem_start = ZTWO_VADDR(mem_start);
+		dev->mem_end = dev->mem_start+A2065_RAM_SIZE;
+
+		priv->ll = (volatile struct lance_regs *)dev->base_addr;
+		priv->init_block = (struct lance_init_block *)dev->mem_start;
+		priv->lance_init_block = (struct lance_init_block *)A2065_RAM;
+		priv->auto_select = 0;
+		priv->busmaster_regval = LE_C3_BSWP;
+
+		priv->lance_log_rx_bufs = LANCE_LOG_RX_BUFFERS;
+		priv->lance_log_tx_bufs = LANCE_LOG_TX_BUFFERS;
+		priv->rx_ring_mod_mask = RX_RING_MOD_MASK;
+		priv->tx_ring_mod_mask = TX_RING_MOD_MASK;
+
+		dev->open = &lance_open;
+		dev->stop = &lance_close;
+		dev->hard_start_xmit = &lance_start_xmit;
+		dev->tx_timeout = &lance_tx_timeout;
+		dev->watchdog_timeo = 5*HZ;
+		dev->get_stats = &lance_get_stats;
+		dev->set_multicast_list = &lance_set_multicast;
+		dev->dma = 0;
+
+#ifdef MODULE
+		priv->next_module = root_a2065_dev;
+		root_a2065_dev = priv;
+#endif
+		ether_setup(dev);
+		init_timer(&priv->multicast_timer);
+		priv->multicast_timer.data = (unsigned long) dev;
+		priv->multicast_timer.function =
+			(void (*)(unsigned long)) &lance_set_multicast;
+
+		res = 0;
 	}
-
-	dev = alloc_etherdev(sizeof(struct lance_private));
-	if (dev == NULL) {
-		release_resource(r1);
-		release_resource(r2);
-		return -ENOMEM;
-	}
-
-	SET_MODULE_OWNER(dev);
-	priv = netdev_priv(dev);
-
-	r1->name = dev->name;
-	r2->name = dev->name;
-
-	dev->dev_addr[0] = 0x00;
-	if (z->id != ZORRO_PROD_AMERISTAR_A2065) {	/* Commodore */
-		dev->dev_addr[1] = 0x80;
-		dev->dev_addr[2] = 0x10;
-	} else {					/* Ameristar */
-		dev->dev_addr[1] = 0x00;
-		dev->dev_addr[2] = 0x9f;
-	}
-	dev->dev_addr[3] = (z->rom.er_SerialNumber>>16) & 0xff;
-	dev->dev_addr[4] = (z->rom.er_SerialNumber>>8) & 0xff;
-	dev->dev_addr[5] = z->rom.er_SerialNumber & 0xff;
-	dev->base_addr = ZTWO_VADDR(base_addr);
-	dev->mem_start = ZTWO_VADDR(mem_start);
-	dev->mem_end = dev->mem_start+A2065_RAM_SIZE;
-
-	priv->ll = (volatile struct lance_regs *)dev->base_addr;
-	priv->init_block = (struct lance_init_block *)dev->mem_start;
-	priv->lance_init_block = (struct lance_init_block *)A2065_RAM;
-	priv->auto_select = 0;
-	priv->busmaster_regval = LE_C3_BSWP;
-
-	priv->lance_log_rx_bufs = LANCE_LOG_RX_BUFFERS;
-	priv->lance_log_tx_bufs = LANCE_LOG_TX_BUFFERS;
-	priv->rx_ring_mod_mask = RX_RING_MOD_MASK;
-	priv->tx_ring_mod_mask = TX_RING_MOD_MASK;
-
-	dev->open = &lance_open;
-	dev->stop = &lance_close;
-	dev->hard_start_xmit = &lance_start_xmit;
-	dev->tx_timeout = &lance_tx_timeout;
-	dev->watchdog_timeo = 5*HZ;
-	dev->get_stats = &lance_get_stats;
-	dev->set_multicast_list = &lance_set_multicast;
-	dev->dma = 0;
-
-	init_timer(&priv->multicast_timer);
-	priv->multicast_timer.data = (unsigned long) dev;
-	priv->multicast_timer.function =
-		(void (*)(unsigned long)) &lance_set_multicast;
-
-	err = register_netdev(dev);
-	if (err) {
-		release_resource(r1);
-		release_resource(r2);
-		free_netdev(dev);
-		return err;
-	}
-	zorro_set_drvdata(z, dev);
-
-	printk(KERN_INFO "%s: A2065 at 0x%08lx, Ethernet Address "
-	       "%02x:%02x:%02x:%02x:%02x:%02x\n", dev->name, board,
-	       dev->dev_addr[0], dev->dev_addr[1], dev->dev_addr[2],
-	       dev->dev_addr[3], dev->dev_addr[4], dev->dev_addr[5]);
-
-	return 0;
+	return res;
 }
 
 
-static void __devexit a2065_remove_one(struct zorro_dev *z)
+static void __exit a2065_cleanup(void)
 {
-	struct net_device *dev = zorro_get_drvdata(z);
+#ifdef MODULE
+	struct lance_private *next;
+	struct net_device *dev;
 
-	unregister_netdev(dev);
-	release_mem_region(ZTWO_PADDR(dev->base_addr),
-			   sizeof(struct lance_regs));
-	release_mem_region(ZTWO_PADDR(dev->mem_start), A2065_RAM_SIZE);
-	free_netdev(dev);
+	while (root_a2065_dev) {
+		next = root_a2065_dev->next_module;
+		dev = root_a2065_dev->dev;
+		unregister_netdev(dev);
+		release_mem_region(ZTWO_PADDR(dev->base_addr),
+				   sizeof(struct lance_regs));
+		release_mem_region(ZTWO_PADDR(dev->mem_start), A2065_RAM_SIZE);
+		kfree(dev);
+		root_a2065_dev = next;
+	}
+#endif
 }
 
-static int __init a2065_init_module(void)
-{
-	return zorro_module_init(&a2065_driver);
-}
-
-static void __exit a2065_cleanup_module(void)
-{
-	zorro_unregister_driver(&a2065_driver);
-}
-
-module_init(a2065_init_module);
-module_exit(a2065_cleanup_module);
-
+module_init(a2065_probe);
+module_exit(a2065_cleanup);
 MODULE_LICENSE("GPL");

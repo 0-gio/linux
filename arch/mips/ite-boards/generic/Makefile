@@ -5,11 +5,24 @@
 #
 # Makefile for the ITE 8172 (qed-4n-s01b) board, generic files.
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
 
-obj-y			+= it8172_setup.o irq.o int-handler.o pmon_prom.o \
-			   time.o lpc.o puts.o reset.o
+.S.s:
+	$(CPP) $(CFLAGS) $< -o $*.s
+.S.o:
+	$(CC) $(CFLAGS) -c $< -o $*.o
 
-obj-$(CONFIG_IT8172_CIR)+= it8172_cir.o
-obj-$(CONFIG_KGDB)	+= dbg_io.o
+all: it8172.o
 
-EXTRA_AFLAGS := $(CFLAGS)
+O_TARGET := it8172.o
+
+obj-y := it8172_rtc.o it8172_setup.o irq.o int-handler.o pmon_prom.o time.o lpc.o puts.o reset.o
+
+obj-$(CONFIG_PCI) += it8172_pci.o
+obj-$(CONFIG_IT8172_CIR) += it8172_cir.o 
+obj-$(CONFIG_REMOTE_DEBUG) += dbg_io.o             
+
+include $(TOPDIR)/Rules.make

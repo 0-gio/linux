@@ -4,42 +4,58 @@
  * for more details.
  *
  * Copyright (C) 1994 - 1999, 2000, 01 Ralf Baechle
- * Copyright (C) 1995, 1996 Paul M. Antoine
- * Copyright (C) 1998 Ulf Carlsson
+ * Modified for R3000 by Paul M. Antoine, 1995, 1996
+ * Complete output from die() by Ulf Carlsson, 1998
  * Copyright (C) 1999 Silicon Graphics, Inc.
+ *
  * Kevin D. Kissell, kevink@mips.com and Carsten Langgaard, carstenl@mips.com
  * Copyright (C) 2000, 01 MIPS Technologies, Inc.
- * Copyright (C) 2002, 2003, 2004  Maciej W. Rozycki
  */
 #include <linux/config.h>
 #include <linux/init.h>
-#include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/smp.h>
 #include <linux/smp_lock.h>
 #include <linux/spinlock.h>
-#include <linux/kallsyms.h>
 
 #include <asm/bootinfo.h>
 #include <asm/branch.h>
-#include <asm/break.h>
 #include <asm/cpu.h>
-#include <asm/fpu.h>
+#include <asm/cachectl.h>
+#include <asm/inst.h>
+#include <asm/jazz.h>
 #include <asm/module.h>
 #include <asm/pgtable.h>
-#include <asm/ptrace.h>
-#include <asm/sections.h>
+#include <asm/io.h>
+#include <asm/siginfo.h>
+#include <asm/watch.h>
 #include <asm/system.h>
-#include <asm/tlbdebug.h>
-#include <asm/traps.h>
 #include <asm/uaccess.h>
 #include <asm/mmu_context.h>
-#include <asm/watch.h>
-#include <asm/types.h>
 
-extern asmlinkage void handle_tlbm(void);
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+#include <asm/avalanche/avalanche_map.h>
+#endif
+
+#if defined(CONFIG_NO_PRINTK) && defined(printk)
+#undef printk
+#define printk   __printk
+#endif /*--- #if defined(CONFIG_NO_PRINTK) && defined(printk) ---*/
+
+
+
+/*
+ * Machine specific interrupt handlers
+ */
+extern asmlinkage void acer_pica_61_handle_int(void);
+extern asmlinkage void decstation_handle_int(void);
+extern asmlinkage void deskstation_rpc44_handle_int(void);
+extern asmlinkage void deskstation_tyne_handle_int(void);
+extern asmlinkage void mips_magnum_4000_handle_int(void);
+
+extern asmlinkage void handle_mod(void);
 extern asmlinkage void handle_tlbl(void);
 extern asmlinkage void handle_tlbs(void);
 extern asmlinkage void handle_adel(void);
@@ -53,55 +69,18 @@ extern asmlinkage void handle_cpu(void);
 extern asmlinkage void handle_ov(void);
 extern asmlinkage void handle_tr(void);
 extern asmlinkage void handle_fpe(void);
-extern asmlinkage void handle_mdmx(void);
 extern asmlinkage void handle_watch(void);
 extern asmlinkage void handle_mcheck(void);
 extern asmlinkage void handle_reserved(void);
 
-#if defined(CONFIG_MIPS_OHIO) && 0
-extern asmlinkage void ohio_handle_tlbm(void);
-extern asmlinkage void ohio_handle_tlbl(void);
-extern asmlinkage void ohio_handle_tlbs(void);
-extern asmlinkage void ohio_handle_adel(void);
-extern asmlinkage void ohio_handle_ades(void);
-extern asmlinkage void ohio_handle_ibe(void);
-extern asmlinkage void ohio_handle_dbe(void);
-extern asmlinkage void ohio_handle_sys(void);
-extern asmlinkage void ohio_handle_bp(void);
-extern asmlinkage void ohio_handle_ri(void);
-extern asmlinkage void ohio_handle_cpu(void);
-extern asmlinkage void ohio_handle_ov(void);
-extern asmlinkage void ohio_handle_tr(void);
-extern asmlinkage void ohio_handle_fpe(void);
-extern asmlinkage void ohio_handle_mdmx(void);
-extern asmlinkage void ohio_handle_watch(void);
-extern asmlinkage void ohio_handle_mcheck(void);
-extern asmlinkage void ohio_handle_reserved(void);
-/*--- #define handle_mcheck ohio_handle_mcheck ---*/
-/*--- #define handle_watch ohio_handle_watch ---*/
-/*--- #define handle_mdmx ohio_handle_mdmx ---*/
-/*--- #define handle_fpe ohio_handle_fpe ---*/
-/*--- #define handle_tr ohio_handle_tr ---*/
-/*--- #define handle_ov ohio_handle_ov ---*/
-/*--- #define handle_cpu ohio_handle_cpu ---*/
-/*--- #define handle_ri ohio_handle_ri ---*/
-/*--- #define handle_bp ohio_handle_bp ---*/
-/*--- #define handle_sys ohio_handle_sys ---*/
-/*--- #define handle_dbe ohio_handle_dbe ---*/
-/*--- #define handle_ibe ohio_handle_ibe ---*/
-/*--- #define handle_ades ohio_handle_ades ---*/
-/*--- #define handle_adel ohio_handle_adel ---*/
-/*--- #define handle_tlbs ohio_handle_tlbs ---*/
-/*--- #define handle_tlbl ohio_handle_tlbl ---*/
-/*--- #define handle_tlbm ohio_handle_tlbm ---*/
-/*--- #define handle_reserved ohio_handle_reserved ---*/
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+extern int fpu_emulator_cop1Handler(struct pt_regs *);
 
-extern int fpu_emulator_cop1Handler(int xcptno, struct pt_regs *xcp,
-	struct mips_fpu_soft_struct *ctx);
+char watch_available = 0;
 
-void (*board_be_init)(void);
-int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
+void (*ibe_board_handler)(struct pt_regs *regs);
+void (*dbe_board_handler)(struct pt_regs *regs);
+
+int kstack_depth_to_print = 24;
 
 /*
  * These constant is for searching for possible module text segments.
@@ -110,293 +89,7 @@ int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
 #define MODULE_RANGE (8*1024*1024)
 
 /*
- * This routine abuses get_user()/put_user() to reference pointers
- * with at least a bit of error checking ...
- */
-void show_stack(struct task_struct *task, unsigned long *sp)
-{
-	const int field = 2 * sizeof(unsigned long);
-	long stackdata;
-	int i;
-
-	if (!sp) {
-		if (task && task != current)
-			sp = (unsigned long *) task->thread.reg29;
-		else
-			sp = (unsigned long *) &sp;
-	}
-
-	printk("Stack :");
-	i = 0;
-	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
-		if (i && ((i % (64 / field)) == 0))
-			printk("\n       ");
-		if (i > 39) {
-			printk(" ...");
-			break;
-		}
-
-		if (__get_user(stackdata, sp++)) {
-			printk(" (Bad stack address)");
-			break;
-		}
-
-		printk(" %0*lx", field, stackdata);
-		i++;
-	}
-	printk("\n");
-}
-
-void show_trace(struct task_struct *task, unsigned long *stack)
-{
-	const int field = 2 * sizeof(unsigned long);
-	unsigned long addr;
-
-	if (!stack) {
-		if (task && task != current)
-			stack = (unsigned long *) task->thread.reg29;
-		else
-			stack = (unsigned long *) &stack;
-	}
-
-	printk("Call Trace:");
-#ifdef CONFIG_KALLSYMS
-	printk("\n");
-#endif
-	while (!kstack_end(stack)) {
-		addr = *stack++;
-		if (__kernel_text_address(addr)) {
-			printk(" [<%0*lx>] ", field, addr);
-			print_symbol("%s\n", addr);
-		}
-	}
-	printk("\n");
-}
-
-/*
- * The architecture-independent dump_stack generator
- */
-void dump_stack(void)
-{
-	unsigned long stack;
-
-	show_trace(current, &stack);
-}
-
-EXPORT_SYMBOL(dump_stack);
-
-void show_code(unsigned int *pc)
-{
-	long i;
-
-	printk("\nCode:");
-
-	for(i = -3 ; i < 6 ; i++) {
-		unsigned int insn;
-		if (__get_user(insn, pc + i)) {
-			printk(" (Bad address in epc)\n");
-			break;
-		}
-		printk("%c%08x%c", (i?' ':'<'), insn, (i?' ':'>'));
-	}
-}
-
-void show_regs(struct pt_regs *regs)
-{
-	const int field = 2 * sizeof(unsigned long);
-	unsigned int cause = regs->cp0_cause;
-	int i;
-
-	printk("Cpu %d\n", smp_processor_id());
-
-	/*
-	 * Saved main processor registers
-	 */
-	for (i = 0; i < 32; ) {
-		if ((i % 4) == 0)
-			printk("$%2d   :", i);
-		if (i == 0)
-			printk(" %0*lx", field, 0UL);
-		else if (i == 26 || i == 27)
-			printk(" %*s", field, "");
-		else
-			printk(" %0*lx", field, regs->regs[i]);
-
-		i++;
-		if ((i % 4) == 0)
-			printk("\n");
-	}
-
-	printk("Hi    : %0*lx\n", field, regs->hi);
-	printk("Lo    : %0*lx\n", field, regs->lo);
-
-	/*
-	 * Saved cp0 registers
-	 */
-	printk("epc   : %0*lx ", field, regs->cp0_epc);
-	print_symbol("%s ", regs->cp0_epc);
-	printk("    %s\n", print_tainted());
-	printk("ra    : %0*lx ", field, regs->regs[31]);
-	print_symbol("%s\n", regs->regs[31]);
-
-	printk("Status: %08x    ", (uint32_t) regs->cp0_status);
-
-	if (regs->cp0_status & ST0_KX)
-		printk("KX ");
-	if (regs->cp0_status & ST0_SX)
-		printk("SX ");
-	if (regs->cp0_status & ST0_UX)
-		printk("UX ");
-	switch (regs->cp0_status & ST0_KSU) {
-	case KSU_USER:
-		printk("USER ");
-		break;
-	case KSU_SUPERVISOR:
-		printk("SUPERVISOR ");
-		break;
-	case KSU_KERNEL:
-		printk("KERNEL ");
-		break;
-	default:
-		printk("BAD_MODE ");
-		break;
-	}
-	if (regs->cp0_status & ST0_ERL)
-		printk("ERL ");
-	if (regs->cp0_status & ST0_EXL)
-		printk("EXL ");
-	if (regs->cp0_status & ST0_IE)
-		printk("IE ");
-	printk("\n");
-
-	printk("Cause : %08x\n", cause);
-
-	cause = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
-	if (1 <= cause && cause <= 5)
-		printk("BadVA : %0*lx\n", field, regs->cp0_badvaddr);
-
-	printk("PrId  : %08x\n", read_c0_prid());
-}
-
-void show_registers(struct pt_regs *regs)
-{
-	show_regs(regs);
-	print_modules();
-	printk("Process %s (pid: %d, threadinfo=%p, task=%p)\n",
-	        current->comm, current->pid, current_thread_info(), current);
-	show_stack(current, (long *) regs->regs[29]);
-	show_trace(current, (long *) regs->regs[29]);
-	show_code((unsigned int *) regs->cp0_epc);
-	printk("\n");
-}
-
-static DEFINE_SPINLOCK(die_lock);
-
-NORET_TYPE void __die(const char * str, struct pt_regs * regs,
-	const char * file, const char * func, unsigned long line)
-{
-	static int die_counter;
-
-
-	console_verbose();
-	spin_lock_irq(&die_lock);
-	printk("%s", str);
-	if (file && func)
-		printk(" in %s:%s, line %ld", file, func, line);
-	printk("[#%d]:\n", ++die_counter);
-	show_registers(regs);
-	spin_unlock_irq(&die_lock);
-	do_exit(SIGSEGV);
-}
-
-void __die_if_kernel(const char * str, struct pt_regs * regs,
-		     const char * file, const char * func, unsigned long line)
-{
-	if (!user_mode(regs))
-		__die(str, regs, file, func, line);
-}
-
-extern const struct exception_table_entry __start___dbe_table[];
-extern const struct exception_table_entry __stop___dbe_table[];
-
-void __declare_dbe_table(void)
-{
-	__asm__ __volatile__(
-	".section\t__dbe_table,\"a\"\n\t"
-	".previous"
-	);
-}
-
-/* Given an address, look for it in the exception tables. */
-static const struct exception_table_entry *search_dbe_tables(unsigned long addr)
-{
-	const struct exception_table_entry *e;
-
-	e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr);
-	if (!e)
-		e = search_module_dbetables(addr);
-	return e;
-}
-
-asmlinkage void do_be(struct pt_regs *regs)
-{
-	const int field = 2 * sizeof(unsigned long);
-	const struct exception_table_entry *fixup = NULL;
-	int data = regs->cp0_cause & 4;
-	int action = MIPS_BE_FATAL;
-
-
-	/* XXX For now.  Fixme, this searches the wrong table ...  */
-	if (data && !user_mode(regs))
-		fixup = search_dbe_tables(exception_epc(regs));
-
-	if (fixup)
-		action = MIPS_BE_FIXUP;
-
-	if (board_be_handler)
-		action = board_be_handler(regs, fixup != 0);
-
-	switch (action) {
-	case MIPS_BE_DISCARD:
-		return;
-	case MIPS_BE_FIXUP:
-		if (fixup) {
-			regs->cp0_epc = fixup->nextinsn;
-			return;
-		}
-		break;
-	default:
-		break;
-	}
-
-	/*
-	 * Assume it would be too dangerous to continue ...
-	 */
-    if (!user_mode(regs)) {
-        restore_printk();   /*--- standard-printk ---*/
-    }
-	printk(KERN_ALERT "%s bus error, epc == %0*lx, ra == %0*lx\n",
-	       data ? "Data" : "Instruction",
-	       field, regs->cp0_epc, field, regs->regs[31]);
-	die_if_kernel("Oops", regs);
-	force_sig(SIGBUS, current);
-}
-
-static inline int get_insn_opcode(struct pt_regs *regs, unsigned int *opcode)
-{
-	unsigned int *epc;
-
-	epc = (unsigned int *) regs->cp0_epc +
-	      ((regs->cp0_cause & CAUSEF_BD) != 0);
-	if (!get_user(*opcode, epc))
-		return 0;
-
-	force_sig(SIGSEGV, current);
-	return 1;
-}
-
-/*
- * ll/sc emulation
+ * This stuff is needed for the userland ll-sc emulation for R2300
  */
 
 #define OPCODE 0xfc000000
@@ -411,10 +104,14 @@ static inline int get_insn_opcode(struct pt_regs *regs, unsigned int *opcode)
  */
 
 unsigned long ll_bit;
+#ifdef CONFIG_PROC_FS
+extern unsigned long ll_ops;
+extern unsigned long sc_ops;
+#endif
 
 static struct task_struct *ll_task = NULL;
 
-static inline void simulate_ll(struct pt_regs *regs, unsigned int opcode)
+static inline void simulate_ll(struct pt_regs *regp, unsigned int opcode)
 {
 	unsigned long value, *vaddr;
 	long offset;
@@ -430,38 +127,32 @@ static inline void simulate_ll(struct pt_regs *regs, unsigned int opcode)
 	offset <<= 16;
 	offset >>= 16;
 
-	vaddr = (unsigned long *)((long)(regs->regs[(opcode & BASE) >> 21]) + offset);
+	vaddr = (unsigned long *)((long)(regp->regs[(opcode & BASE) >> 21]) + offset);
 
-	if ((unsigned long)vaddr & 3) {
+#ifdef CONFIG_PROC_FS
+	ll_ops++;
+#endif
+
+	if ((unsigned long)vaddr & 3)
 		signal = SIGBUS;
-		goto sig;
-	}
-	if (get_user(value, vaddr)) {
+	else if (get_user(value, vaddr))
 		signal = SIGSEGV;
-		goto sig;
+	else {
+		if (ll_task == NULL || ll_task == current) {
+			ll_bit = 1;
+		} else {
+			ll_bit = 0;
+		}
+		ll_task = current;
+		regp->regs[(opcode & RT) >> 16] = value;
 	}
-
-	preempt_disable();
-
-	if (ll_task == NULL || ll_task == current) {
-		ll_bit = 1;
-	} else {
-		ll_bit = 0;
-	}
-	ll_task = current;
-
-	preempt_enable();
-
-	regs->regs[(opcode & RT) >> 16] = value;
-
-	compute_return_epc(regs);
-	return;
-
-sig:
-	force_sig(signal, current);
+	if (compute_return_epc(regp))
+		return;
+	if (signal)
+		send_sig(signal, current, 1);
 }
 
-static inline void simulate_sc(struct pt_regs *regs, unsigned int opcode)
+static inline void simulate_sc(struct pt_regs *regp, unsigned int opcode)
 {
 	unsigned long *vaddr, reg;
 	long offset;
@@ -477,74 +168,311 @@ static inline void simulate_sc(struct pt_regs *regs, unsigned int opcode)
 	offset <<= 16;
 	offset >>= 16;
 
-	vaddr = (unsigned long *)((long)(regs->regs[(opcode & BASE) >> 21]) + offset);
+	vaddr = (unsigned long *)((long)(regp->regs[(opcode & BASE) >> 21]) + offset);
 	reg = (opcode & RT) >> 16;
 
-	if ((unsigned long)vaddr & 3) {
+#ifdef CONFIG_PROC_FS
+	sc_ops++;
+#endif
+
+	if ((unsigned long)vaddr & 3)
 		signal = SIGBUS;
-		goto sig;
-	}
-
-	preempt_disable();
-
-	if (ll_bit == 0 || ll_task != current) {
-		regs->regs[reg] = 0;
-		preempt_enable();
-		compute_return_epc(regs);
-		return;
-	}
-
-	preempt_enable();
-
-	if (put_user(regs->regs[reg], vaddr)) {
+	else if (ll_bit == 0 || ll_task != current)
+		regp->regs[reg] = 0;
+	else if (put_user(regp->regs[reg], vaddr))
 		signal = SIGSEGV;
-		goto sig;
-	}
-
-	regs->regs[reg] = 1;
-
-	compute_return_epc(regs);
-	return;
-
-sig:
-	force_sig(signal, current);
+	else
+		regp->regs[reg] = 1;
+	if (compute_return_epc(regp))
+		return;
+	if (signal)
+		send_sig(signal, current, 1);
 }
 
 /*
- * ll uses the opcode of lwc0 and sc uses the opcode of swc0.  That is both
- * opcodes are supposed to result in coprocessor unusable exceptions if
- * executed on ll/sc-less processors.  That's the theory.  In practice a
- * few processors such as NEC's VR4100 throw reserved instruction exceptions
- * instead, so we're doing the emulation thing in both exception handlers.
+ * This routine abuses get_user()/put_user() to reference pointers
+ * with at least a bit of error checking ...
  */
-static inline int simulate_llsc(struct pt_regs *regs)
+void show_stack(unsigned int *sp)
 {
-	unsigned int opcode;
+	int i;
+	unsigned int *stack;
 
-	if (unlikely(get_insn_opcode(regs, &opcode)))
-		return -EFAULT;
+	stack = sp ? sp : (unsigned int *)&sp;
+	i = 0;
 
-	if ((opcode & OPCODE) == LL) {
-		simulate_ll(regs, opcode);
-		return 0;
+	printk("Stack:");
+	while ((unsigned long) stack & (PAGE_SIZE - 1)) {
+		unsigned long stackdata;
+
+		if (__get_user(stackdata, stack++)) {
+			printk(" (Bad stack address)");
+			break;
+		}
+
+		printk(" %08lx", stackdata);
+
+		if (++i > 40) {
+			printk(" ...");
+			break;
+		}
+
+		if (i % 8 == 0)
+			printk("\n      ");
 	}
-	if ((opcode & OPCODE) == SC) {
-		simulate_sc(regs, opcode);
-		return 0;
+}
+
+void show_trace(unsigned int *sp)
+{
+	int i;
+	int column = 0;
+	unsigned int *stack;
+	unsigned long kernel_start, kernel_end;
+	unsigned long module_start, module_end;
+	extern char _stext, _etext;
+
+	stack = sp ? sp : (unsigned int *) &sp;
+	i = 0;
+
+	kernel_start = (unsigned long) &_stext;
+	kernel_end = (unsigned long) &_etext;
+	module_start = VMALLOC_START;
+	module_end = module_start + MODULE_RANGE;
+
+	printk("\nCall Trace:");
+
+	while ((unsigned long) stack & (PAGE_SIZE -1)) {
+		unsigned long addr;
+
+		if (__get_user(addr, stack++)) {
+			printk(" (Bad stack address)\n");
+			break;
+		}
+
+		/*
+		 * If the address is either in the text segment of the
+		 * kernel, or in the region which contains vmalloc'ed
+		 * memory, it *may* be the address of a calling
+		 * routine; if so, print it so that someone tracing
+		 * down the cause of the crash will be able to figure
+		 * out the call path that was taken.
+		 */
+
+		if ((addr >= kernel_start && addr < kernel_end) ||
+		    (addr >= module_start && addr < module_end)) {
+
+			printk(" [<%08lx>]", addr);
+			if (column++ == 5) {
+				printk("\n");
+				column = 0;
+			}
+			if (++i > 40) {
+				printk(" ...");
+				break;
+			}
+		}
+	}
+	if (column != 0)
+		printk("\n");
+}
+
+void show_trace_task(struct task_struct *tsk)
+{
+	show_trace((unsigned int *)tsk->thread.reg29);
+}
+
+void show_code(unsigned int *pc)
+{
+	long i;
+
+	printk("\nCode:");
+
+	for(i = -3 ; i < 6 ; i++) {
+		unsigned long insn;
+		if (__get_user(insn, pc + i)) {
+			printk(" (Bad address in epc)\n");
+			break;
+		}
+		printk("%c%08lx%c",(i?' ':'<'),insn,(i?' ':'>'));
+	}
+}
+
+void show_regs(struct pt_regs * regs)
+{
+	/*
+	 * Saved main processor registers
+	 */
+	printk("$0 : %08x %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+	       0,             regs->regs[1], regs->regs[2], regs->regs[3],
+	       regs->regs[4], regs->regs[5], regs->regs[6], regs->regs[7]);
+	printk("$8 : %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+	       regs->regs[8],  regs->regs[9],  regs->regs[10], regs->regs[11],
+               regs->regs[12], regs->regs[13], regs->regs[14], regs->regs[15]);
+	printk("$16: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+	       regs->regs[16], regs->regs[17], regs->regs[18], regs->regs[19],
+               regs->regs[20], regs->regs[21], regs->regs[22], regs->regs[23]);
+	printk("$24: %08lx %08lx                   %08lx %08lx %08lx %08lx\n",
+	       regs->regs[24], regs->regs[25],
+	       regs->regs[28], regs->regs[29], regs->regs[30], regs->regs[31]);
+	printk("Hi : %08lx\n", regs->hi);
+	printk("Lo : %08lx\n", regs->lo);
+
+	/*
+	 * Saved cp0 registers
+	 */
+	printk("epc  : %08lx    %s\nStatus: %08lx\nCause : %08lx\n",
+	       regs->cp0_epc, print_tainted(), regs->cp0_status,
+	       regs->cp0_cause);
+}
+
+void show_registers(struct pt_regs *regs)
+{
+	show_regs(regs);
+	printk("Process %s (pid: %d, stackpage=%08lx)\n",
+		current->comm, current->pid, (unsigned long) current);
+	show_stack((unsigned int *) regs->regs[29]);
+	show_trace((unsigned int *) regs->regs[29]);
+	show_code((unsigned int *) regs->cp0_epc);
+	printk("\n");
+}
+
+static spinlock_t die_lock = SPIN_LOCK_UNLOCKED;
+
+void __die(const char * str, struct pt_regs * regs, const char *where,
+           unsigned long line)
+{
+	console_verbose();
+	spin_lock_irq(&die_lock);
+	printk("%s", str);
+	if (where)
+		printk(" in %s, line %ld", where, line);
+	printk(":\n");
+	show_registers(regs);
+	spin_unlock_irq(&die_lock);
+	do_exit(SIGSEGV);
+}
+
+void __die_if_kernel(const char * str, struct pt_regs * regs, const char *where,
+	unsigned long line)
+{
+	if (!user_mode(regs))
+		__die(str, regs, where, line);
+}
+
+extern const struct exception_table_entry __start___dbe_table[];
+extern const struct exception_table_entry __stop___dbe_table[];
+
+void __declare_dbe_table(void)
+{
+	__asm__ __volatile__(
+	".section\t__dbe_table,\"a\"\n\t"
+	".previous"
+	);
+}
+
+static inline unsigned long
+search_one_table(const struct exception_table_entry *first,
+		 const struct exception_table_entry *last,
+		 unsigned long value)
+{
+	const struct exception_table_entry *mid;
+	long diff;
+
+	while (first < last) {
+		mid = (last - first) / 2 + first;
+		diff = mid->insn - value;
+		if (diff < 0)
+			first = mid + 1;
+		else
+			last = mid;
+	}
+	return (first == last && first->insn == value) ? first->nextinsn : 0;
+}
+
+extern spinlock_t modlist_lock;
+
+static inline unsigned long
+search_dbe_table(unsigned long addr)
+{
+	unsigned long ret = 0;
+
+#ifndef CONFIG_MODULES
+	/* There is only the kernel to search.  */
+	ret = search_one_table(__start___dbe_table, __stop___dbe_table-1, addr);
+	return ret;
+#else
+	unsigned long flags;
+
+	/* The kernel is the last "module" -- no need to treat it special.  */
+	struct module *mp;
+	struct archdata *ap;
+
+	spin_lock_irqsave(&modlist_lock, flags);
+	for (mp = module_list; mp != NULL; mp = mp->next) {
+		if (!mod_member_present(mp, archdata_end) ||
+        	    !mod_archdata_member_present(mp, struct archdata,
+						 dbe_table_end))
+			continue;
+		ap = (struct archdata *)(mp->archdata_start);
+
+		if (ap->dbe_table_start == NULL ||
+		    !(mp->flags & (MOD_RUNNING | MOD_INITIALIZING)))
+			continue;
+		ret = search_one_table(ap->dbe_table_start,
+				       ap->dbe_table_end - 1, addr);
+		if (ret)
+			break;
+	}
+	spin_unlock_irqrestore(&modlist_lock, flags);
+	return ret;
+#endif
+}
+
+static void default_be_board_handler(struct pt_regs *regs)
+{
+	unsigned long new_epc;
+	unsigned long fixup;
+	int data = regs->cp0_cause & 4;
+
+	if (data && !user_mode(regs)) {
+		fixup = search_dbe_table(regs->cp0_epc);
+		if (fixup) {
+			new_epc = fixup_exception(dpf_reg, fixup,
+						  regs->cp0_epc);
+			regs->cp0_epc = new_epc;
+			return;
+		}
 	}
 
-	return -EFAULT;			/* Strange things going on ... */
+	/*
+	 * Assume it would be too dangerous to continue ...
+	 */
+#if !defined(CONFIG_DDB5477)
+	printk(KERN_ALERT "%s bus error, epc == %08lx, ra == %08lx\n",
+	       data ? "Data" : "Instruction",
+	       regs->cp0_epc, regs->regs[31]);
+	die_if_kernel("Oops", regs);
+#endif
+
+	force_sig(SIGBUS, current);
+}
+
+asmlinkage void do_ibe(struct pt_regs *regs)
+{
+	ibe_board_handler(regs);
+}
+
+asmlinkage void do_dbe(struct pt_regs *regs)
+{
+	dbe_board_handler(regs);
 }
 
 asmlinkage void do_ov(struct pt_regs *regs)
 {
-	siginfo_t info;
+	if (compute_return_epc(regs))
+		return;
 
-	info.si_code = FPE_INTOVF;
-	info.si_signo = SIGFPE;
-	info.si_errno = 0;
-	info.si_addr = (void *)regs->cp0_epc;
-	force_sig_info(SIGFPE, &info, current);
+	force_sig(SIGFPE, current);
 }
 
 /*
@@ -553,36 +481,33 @@ asmlinkage void do_ov(struct pt_regs *regs)
 asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 {
 	if (fcr31 & FPU_CSR_UNI_X) {
+		extern void save_fp(struct task_struct *);
+		extern void restore_fp(struct task_struct *);
 		int sig;
-
-		preempt_disable();
-
 		/*
-	 	 * Unimplemented operation exception.  If we've got the full
-		 * software emulator on-board, let's use it...
+	 	 * Unimplemented operation exception.  If we've got the
+	 	 * full software emulator on-board, let's use it...
 		 *
-		 * Force FPU to dump state into task/thread context.  We're
-		 * moving a lot of data here for what is probably a single
-		 * instruction, but the alternative is to pre-decode the FP
-		 * register operands before invoking the emulator, which seems
-		 * a bit extreme for what should be an infrequent event.
+		 * Force FPU to dump state into task/thread context.
+		 * We're moving a lot of data here for what is probably
+		 * a single instruction, but the alternative is to
+		 * pre-decode the FP register operands before invoking
+		 * the emulator, which seems a bit extreme for what
+		 * should be an infrequent event.
 		 */
 		save_fp(current);
 
 		/* Run the emulator */
-		sig = fpu_emulator_cop1Handler (0, regs,
-			&current->thread.fpu.soft);
+		sig = fpu_emulator_cop1Handler(regs);
 
 		/*
-		 * We can't allow the emulated instruction to leave any of
-		 * the cause bit set in $fcr31.
+		 * We can't allow the emulated instruction to leave the
+		 * Unimplemented Operation bit set in $fcr31.
 		 */
-		current->thread.fpu.soft.fcr31 &= ~FPU_CSR_ALL_X;
+		current->thread.fpu.soft.sr &= ~FPU_CSR_UNI_X;
 
 		/* Restore the hardware register state */
 		restore_fp(current);
-
-		preempt_enable();
 
 		/* If something went wrong, signal */
 		if (sig)
@@ -591,31 +516,42 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		return;
 	}
 
+	if (compute_return_epc(regs))
+		return;
+
 	force_sig(SIGFPE, current);
+}
+
+static inline int get_insn_opcode(struct pt_regs *regs, unsigned int *opcode)
+{
+	unsigned int *epc;
+
+	epc = (unsigned int *) regs->cp0_epc +
+	      ((regs->cp0_cause & CAUSEF_BD) != 0);
+	if (!get_user(*opcode, epc))
+		return 0;
+
+	force_sig(SIGSEGV, current);
+	return 1;
 }
 
 asmlinkage void do_bp(struct pt_regs *regs)
 {
-	unsigned int opcode, bcode;
 	siginfo_t info;
+	unsigned int opcode, bcode;
+	unsigned int *epc;
 
-    if (!user_mode(regs)) {
-        restore_printk();   /*--- standard-printk ---*/
-    }
-	die_if_kernel("Break instruction in kernel code", regs);
-
-	if (get_insn_opcode(regs, &opcode))
-		return;
+	epc = (unsigned int *) regs->cp0_epc +
+	      ((regs->cp0_cause & CAUSEF_BD) != 0);
+	if (get_user(opcode, epc))
+		goto sigsegv;
 
 	/*
 	 * There is the ancient bug in the MIPS assemblers that the break
 	 * code starts left to bit 16 instead to bit 6 in the opcode.
-	 * Gas is bug-compatible, but not always, grrr...
-	 * We handle both cases with a simple heuristics.  --macro
+	 * Gas is bug-compatible ...
 	 */
-	bcode = ((opcode >> 6) & ((1 << 20) - 1));
-	if (bcode < (1 << 10))
-		bcode <<= 10;
+	bcode = ((opcode >> 16) & ((1 << 20) - 1));
 
 	/*
 	 * (A short test says that IRIX 5.3 sends SIGTRAP for all break
@@ -624,9 +560,9 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	 * But should we continue the brokenness???  --macro
 	 */
 	switch (bcode) {
-	case BRK_OVERFLOW << 10:
-	case BRK_DIVZERO << 10:
-		if (bcode == (BRK_DIVZERO << 10))
+	case 6:
+	case 7:
+		if (bcode == 7)
 			info.si_code = FPE_INTDIV;
 		else
 			info.si_code = FPE_INTOVF;
@@ -638,35 +574,35 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	default:
 		force_sig(SIGTRAP, current);
 	}
+	return;
+
+sigsegv:
+	force_sig(SIGSEGV, current);
 }
 
 asmlinkage void do_tr(struct pt_regs *regs)
 {
-	unsigned int opcode, tcode = 0;
 	siginfo_t info;
+	unsigned int opcode, bcode;
+	unsigned *epc;
 
-    if (!user_mode(regs)) {
-        restore_printk();   /*--- standard-printk ---*/
-    }
-	die_if_kernel("Trap instruction in kernel code", regs);
+	epc = (unsigned int *) regs->cp0_epc +
+	      ((regs->cp0_cause & CAUSEF_BD) != 0);
+	if (get_user(opcode, epc))
+		goto sigsegv;
 
-	if (get_insn_opcode(regs, &opcode))
-		return;
-
-	/* Immediate versions don't provide a code.  */
-	if (!(opcode & OPCODE))
-		tcode = ((opcode >> 6) & ((1 << 10) - 1));
+	bcode = ((opcode >> 6) & ((1 << 20) - 1));
 
 	/*
-	 * (A short test says that IRIX 5.3 sends SIGTRAP for all trap
-	 * insns, even for trap codes that indicate arithmetic failures.
+	 * (A short test says that IRIX 5.3 sends SIGTRAP for all break
+	 * insns, even for break codes that indicate arithmetic failures.
 	 * Weird ...)
 	 * But should we continue the brokenness???  --macro
 	 */
-	switch (tcode) {
-	case BRK_OVERFLOW:
-	case BRK_DIVZERO:
-		if (tcode == BRK_DIVZERO)
+	switch (bcode) {
+	case 6:
+	case 7:
+		if (bcode == 7)
 			info.si_code = FPE_INTDIV;
 		else
 			info.si_code = FPE_INTOVF;
@@ -678,79 +614,113 @@ asmlinkage void do_tr(struct pt_regs *regs)
 	default:
 		force_sig(SIGTRAP, current);
 	}
+	return;
+
+sigsegv:
+	force_sig(SIGSEGV, current);
 }
 
+/*
+ * userland emulation for R2300 CPUs
+ * needed for the multithreading part of glibc
+ *
+ * this implementation can handle only sychronization between 2 or more
+ * user contexts and is not SMP safe.
+ */
 asmlinkage void do_ri(struct pt_regs *regs)
 {
-    if (!user_mode(regs)) {
-        restore_printk();   /*--- standard-printk ---*/
-    }
-	die_if_kernel("Reserved instruction in kernel code", regs);
+	if (!user_mode(regs))
+		BUG();
 
-	if (!cpu_has_llsc)
-		if (!simulate_llsc(regs))
+#ifndef CONFIG_CPU_HAS_LLSC
+
+#ifdef CONFIG_SMP
+#error "ll/sc emulation is not SMP safe"
+#endif
+
+	{
+	unsigned int opcode;
+
+	if (!get_insn_opcode(regs, &opcode)) {
+		if ((opcode & OPCODE) == LL) {
+			simulate_ll(regs, opcode);
 			return;
+		}
+		if ((opcode & OPCODE) == SC) {
+			simulate_sc(regs, opcode);
+			return;
+		}
+	}
+	}
+#endif /* CONFIG_CPU_HAS_LLSC */
 
+	if (compute_return_epc(regs))
+		return;
 	force_sig(SIGILL, current);
 }
 
 asmlinkage void do_cpu(struct pt_regs *regs)
 {
 	unsigned int cpid;
-
-    if (!user_mode(regs)) {
-        restore_printk();   /*--- standard-printk ---*/
-    }
-	die_if_kernel("do_cpu invoked from kernel context!", regs);
+	extern void lazy_fpu_switch(void *);
+	extern void save_fp(struct task_struct *);
+	extern void init_fpu(void);
+	void fpu_emulator_init_fpu(void);
+	int sig;
 
 	cpid = (regs->cp0_cause >> CAUSEB_CE) & 3;
+	if (cpid != 1)
+		goto bad_cid;
 
-	switch (cpid) {
-	case 0:
-		if (cpu_has_llsc)
-			break;
+	if (!(mips_cpu.options & MIPS_CPU_FPU))
+		goto fp_emul;
 
-		if (!simulate_llsc(regs))
-			return;
-		break;
-
-	case 1:
-		preempt_disable();
-
-		own_fpu();
-		if (used_math()) {	/* Using the FPU again.  */
-			restore_fp(current);
-		} else {			/* First time FPU user.  */
-			init_fpu();
-			set_used_math();
-		}
-
-		if (!cpu_has_fpu) {
-			int sig = fpu_emulator_cop1Handler(0, regs,
-						&current->thread.fpu.soft);
-			if (sig)
-				force_sig(sig, current);
-		}
-
-		preempt_enable();
-
+	regs->cp0_status |= ST0_CU1;
+	if (last_task_used_math == current)
 		return;
 
-	case 2:
-	case 3:
-		break;
+	if (current->used_math) {		/* Using the FPU again.  */
+		lazy_fpu_switch(last_task_used_math);
+	} else {				/* First time FPU user.  */
+		if (last_task_used_math != NULL)
+			save_fp(last_task_used_math);
+		init_fpu();
+		current->used_math = 1;
 	}
+	last_task_used_math = current;
 
-	force_sig(SIGILL, current);
-}
+	return;
 
-asmlinkage void do_mdmx(struct pt_regs *regs)
-{
+fp_emul:
+	if (last_task_used_math != current) {
+		if (!current->used_math) {
+			fpu_emulator_init_fpu();
+			current->used_math = 1;
+		}
+	}
+	sig = fpu_emulator_cop1Handler(regs);
+	last_task_used_math = current;
+	if (sig)
+		force_sig(sig, current);
+	return;
+
+bad_cid:
+#ifndef CONFIG_CPU_HAS_LLSC
+	switch (mips_cpu.cputype) {
+	case CPU_TX3927:
+	case CPU_TX39XX:
+		do_ri(regs);
+		return;
+	}
+#endif
+	compute_return_epc(regs);
 	force_sig(SIGILL, current);
 }
 
 asmlinkage void do_watch(struct pt_regs *regs)
 {
+	extern void dump_tlb_all(void);
+
 	/*
 	 * We use the watch exception where available to detect stack
 	 * overflows.
@@ -763,14 +733,8 @@ asmlinkage void do_watch(struct pt_regs *regs)
 asmlinkage void do_mcheck(struct pt_regs *regs)
 {
 	show_regs(regs);
-	dump_tlb_all();
-	/*
-	 * Some chips may have other causes of machine check (e.g. SB1
-	 * graduation timer)
-	 */
-	panic("Caught Machine Check exception - %scaused by multiple "
-	      "matching entries in the TLB.",
-	      (regs->cp0_status & ST0_TS) ? "" : "not ");
+	panic("Caught Machine Check exception - probably caused by multiple "
+	      "matching entries in the TLB.");
 }
 
 asmlinkage void do_reserved(struct pt_regs *regs)
@@ -781,8 +745,15 @@ asmlinkage void do_reserved(struct pt_regs *regs)
 	 * hard/software error.
 	 */
 	show_regs(regs);
-	panic("Caught reserved exception %ld - should not happen.",
-	      (regs->cp0_cause & 0x7f) >> 2);
+	panic("Caught reserved exception - should not happen.");
+}
+
+static inline void watch_init(void)
+{
+	if (mips_cpu.options & MIPS_CPU_WATCH ) {
+		set_except_vector(23, handle_watch);
+ 		watch_available = 1;
+ 	}
 }
 
 /*
@@ -791,25 +762,14 @@ asmlinkage void do_reserved(struct pt_regs *regs)
  */
 static inline void parity_protection_init(void)
 {
-	switch (current_cpu_data.cputype) {
-	case CPU_24K:
-		/* 24K cache parity not currently implemented in FPGA */
-		printk(KERN_INFO "Disable cache parity protection for "
-		       "MIPS 24K CPU.\n");
-		write_c0_ecc(read_c0_ecc() & ~0x80000000);
-		break;
+	switch (mips_cpu.cputype) {
 	case CPU_5KC:
-		/* Set the PE bit (bit 31) in the c0_ecc register. */
-		printk(KERN_INFO "Enable cache parity protection for "
-		       "MIPS 5KC/24K CPUs.\n");
-		write_c0_ecc(read_c0_ecc() | 0x80000000);
-		break;
-	case CPU_20KC:
-	case CPU_25KF:
-		/* Clear the DE bit (bit 16) in the c0_status register. */
-		printk(KERN_INFO "Enable cache parity protection for "
-		       "MIPS 20KC/25KF CPUs.\n");
-		clear_c0_status(ST0_DE);
+		/* Set the PE bit (bit 31) in the CP0_ECC register. */
+		printk(KERN_INFO "Enable the cache parity protection for "
+		       "MIPS 5KC CPUs.\n");
+		write_32bit_cp0_register(CP0_ECC,
+		                         read_32bit_cp0_register(CP0_ECC)
+		                         | 0x80000000);
 		break;
 	default:
 		break;
@@ -818,16 +778,16 @@ static inline void parity_protection_init(void)
 
 asmlinkage void cache_parity_error(void)
 {
-	const int field = 2 * sizeof(unsigned long);
 	unsigned int reg_val;
 
 	/* For the moment, report the problem and hang. */
+	reg_val = read_32bit_cp0_register(CP0_ERROREPC);
 	printk("Cache error exception:\n");
-	printk("cp0_errorepc == %0*lx\n", field, read_c0_errorepc());
-	reg_val = read_c0_cacheerr();
-	printk("c0_cacheerr == %08x\n", reg_val);
+	printk("cp0_errorepc == %08x\n", reg_val);
+	reg_val = read_32bit_cp0_register(CP0_CACHEERR);
+	printk("cp0_cacheerr == %08x\n", reg_val);
 
-	printk("Decoded c0_cacheerr: %s cache fault in %s reference.\n",
+	printk("Decoded CP0_CACHEERR: %s cache fault in %s reference.\n",
 	       reg_val & (1<<30) ? "secondary" : "primary",
 	       reg_val & (1<<31) ? "data" : "insn");
 	printk("Error bits: %s%s%s%s%s%s%s\n",
@@ -840,72 +800,15 @@ asmlinkage void cache_parity_error(void)
 	       reg_val & (1<<22) ? "E0 " : "");
 	printk("IDX: 0x%08x\n", reg_val & ((1<<22)-1));
 
-#if defined(CONFIG_CPU_MIPS32) || defined (CONFIG_CPU_MIPS64)
-	if (reg_val & (1<<22))
-		printk("DErrAddr0: 0x%0*lx\n", field, read_c0_derraddr0());
+	if (reg_val&(1<<22))
+		printk("DErrAddr0: 0x%08x\n",
+		       read_32bit_cp0_set1_register(CP0_S1_DERRADDR0));
 
-	if (reg_val & (1<<23))
-		printk("DErrAddr1: 0x%0*lx\n", field, read_c0_derraddr1());
-#endif
+	if (reg_val&(1<<23))
+		printk("DErrAddr1: 0x%08x\n",
+		       read_32bit_cp0_set1_register(CP0_S1_DERRADDR1));
 
 	panic("Can't handle the cache error!");
-}
-
-/*
- * SDBBP EJTAG debug exception handler.
- * We skip the instruction and return to the next instruction.
- */
-void ejtag_exception_handler(struct pt_regs *regs)
-{
-	const int field = 2 * sizeof(unsigned long);
-	unsigned long depc, old_epc;
-	unsigned int debug;
-
-	printk("SDBBP EJTAG debug exception - not handled yet, just ignored!\n");
-	depc = read_c0_depc();
-	debug = read_c0_debug();
-	printk("c0_depc = %0*lx, DEBUG = %08x\n", field, depc, debug);
-	if (debug & 0x80000000) {
-		/*
-		 * In branch delay slot.
-		 * We cheat a little bit here and use EPC to calculate the
-		 * debug return address (DEPC). EPC is restored after the
-		 * calculation.
-		 */
-		old_epc = regs->cp0_epc;
-		regs->cp0_epc = depc;
-		__compute_return_epc(regs);
-		depc = regs->cp0_epc;
-		regs->cp0_epc = old_epc;
-	} else
-		depc += 4;
-	write_c0_depc(depc);
-
-#if 0
-	printk("\n\n----- Enable EJTAG single stepping ----\n\n");
-	write_c0_debug(debug | 0x100);
-#endif
-}
-
-/*
- * NMI exception handler.
- */
-void nmi_exception_handler(struct pt_regs *regs)
-{
-    restore_printk();   /*--- standard-printk ---*/
-	printk("NMI taken!!!!\n");
-	die("NMI", regs);
-	while(1) ;
-}
-
-void create_long_jump_with_KO(void *addr, void *handler, char *text) {
-    printk("[create_long_jump_with_KO] gen jump code to 0x%p (%s) at 0x%p\n", handler, text, addr);
-    /*--- 3c1a____        lui,k0,____ ---*/
-    /*--- 275a____        addiu k0,k0,____ ---*/
-    /*--- 03400008        jr k0 ---*/
-    ((unsigned int *)addr)[0] = 0x3c1a0000 | ((unsigned int)handler >> 16);
-    ((unsigned int *)addr)[1] = 0x275a0000 | ((unsigned int)handler & 0xFFFF);
-    ((unsigned int *)addr)[2] = 0x03400008;
 }
 
 unsigned long exception_handlers[32];
@@ -917,167 +820,73 @@ unsigned long exception_handlers[32];
  */
 void *set_except_vector(int n, void *addr)
 {
-	unsigned long handler = (unsigned long) addr;
-	unsigned long old_handler = exception_handlers[n];
-
+	unsigned handler = (unsigned long) addr;
+	unsigned old_handler = exception_handlers[n];
 	exception_handlers[n] = handler;
-	if (n == 0 && cpu_has_divec) {
-#if defined(CONFIG_MIPS_OHIO) && 0
-        /*----------------------------------------------------------------------------------*\
-         *  addiu   sp,sp,-8        = 0x27bdfff8
-         *  sw      v0,4(sp)        = 0x8fa20004
-         *  lui     v0,_handler     = 0x3c02xxxx
-         *  ori     v0,v0,_handler  = 0x3442xxxx
-         *  jr      v0              = 0x00400008
-         *  nop                     = 0x00000000
-        \*----------------------------------------------------------------------------------*/
-        unsigned int first_handler[] = { 0x27bdfff8, 0x8fa20004, 0x3c020000, 0x34420000, 0x00400008, 0x00000000 };
-        volatile unsigned int *p_first_handler = *(volatile unsigned int *)(CAC_BASE + 0x200);
-        if(handler == handle_mcheck) handler = ohio_handle_mcheck;
-        else if(handler == (unsigned int)handle_watch) handler = ohio_handle_watch;
-        else if(handler == (unsigned int)handle_mdmx) handler = ohio_handle_mdmx;
-        else if(handler == (unsigned int)handle_fpe) handler = ohio_handle_fpe;
-        else if(handler == (unsigned int)handle_tr) handler = ohio_handle_tr;
-        else if(handler == (unsigned int)handle_ov) handler = ohio_handle_ov;
-        else if(handler == (unsigned int)handle_cpu) handler = ohio_handle_cpu;
-        else if(handler == (unsigned int)handle_ri) handler = ohio_handle_ri;
-        else if(handler == (unsigned int)handle_bp) handler = ohio_handle_bp;
-        else if(handler == (unsigned int)handle_sys) handler = ohio_handle_sys;
-        else if(handler == (unsigned int)handle_dbe) handler = ohio_handle_dbe;
-        else if(handler == (unsigned int)handle_ibe) handler = ohio_handle_ibe;
-        else if(handler == (unsigned int)handle_ades) handler = ohio_handle_ades;
-        else if(handler == (unsigned int)handle_adel) handler = ohio_handle_adel;
-        else if(handler == (unsigned int)handle_tlbs) handler = ohio_handle_tlbs;
-        else if(handler == (unsigned int)handle_tlbl) handler = ohio_handle_tlbl;
-        else if(handler == (unsigned int)handle_tlbm) handler = ohio_handle_tlbm;
-        else if(handler == (unsigned int)handle_reserved) handler = ohio_handle_reserved;
 
-        p_first_handler[0] = first_handler[0];
-        p_first_handler[1] = first_handler[1];
-        p_first_handler[2] = first_handler[2] | (handler >> 16);
-        p_first_handler[3] = first_handler[3] | (handler && 0xFFFF);
-        p_first_handler[4] = first_handler[4];
-        p_first_handler[5] = first_handler[5];
-#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-		/*--- *(volatile u32 *)(CAC_BASE + 0x200) = 0x08000000 | (0x03ffffff & (handler >> 2)); ---*/
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-		/*--- flush_icache_range(CAC_BASE + 0x200, CAC_BASE + 0x204); ---*/
+	if (n == 0 && mips_cpu.options & MIPS_CPU_DIVEC) {
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+		*(volatile u32 *)(AVALANCHE_VECS_KSEG0+0x200) = 0x08000000 |
+                                                 (0x03ffffff & (handler >> 2));
+		flush_icache_range(AVALANCHE_VECS_KSEG0+0x200, AVALANCHE_VECS_KSEG0 + 0x204);
+#else
+
+		*(volatile u32 *)(KSEG0+0x200) = 0x08000000 |
+		                                 (0x03ffffff & (handler >> 2));
+		flush_icache_range(KSEG0+0x200, KSEG0 + 0x204);
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
 	}
 	return (void *)old_handler;
 }
 
-/*
- * This is used by native signal handling
- */
 asmlinkage int (*save_fp_context)(struct sigcontext *sc);
 asmlinkage int (*restore_fp_context)(struct sigcontext *sc);
-
 extern asmlinkage int _save_fp_context(struct sigcontext *sc);
 extern asmlinkage int _restore_fp_context(struct sigcontext *sc);
 
 extern asmlinkage int fpu_emulator_save_context(struct sigcontext *sc);
 extern asmlinkage int fpu_emulator_restore_context(struct sigcontext *sc);
 
-static inline void signal_init(void)
-{
-	if (cpu_has_fpu) {
-		save_fp_context = _save_fp_context;
-		restore_fp_context = _restore_fp_context;
-	} else {
-		save_fp_context = fpu_emulator_save_context;
-		restore_fp_context = fpu_emulator_restore_context;
-	}
-}
-
-#ifdef CONFIG_MIPS32_COMPAT
-
-/*
- * This is used by 32-bit signal stuff on the 64-bit kernel
- */
-asmlinkage int (*save_fp_context32)(struct sigcontext32 *sc);
-asmlinkage int (*restore_fp_context32)(struct sigcontext32 *sc);
-
-extern asmlinkage int _save_fp_context32(struct sigcontext32 *sc);
-extern asmlinkage int _restore_fp_context32(struct sigcontext32 *sc);
-
-extern asmlinkage int fpu_emulator_save_context32(struct sigcontext32 *sc);
-extern asmlinkage int fpu_emulator_restore_context32(struct sigcontext32 *sc);
-
-static inline void signal32_init(void)
-{
-	if (cpu_has_fpu) {
-		save_fp_context32 = _save_fp_context32;
-		restore_fp_context32 = _restore_fp_context32;
-	} else {
-		save_fp_context32 = fpu_emulator_save_context32;
-		restore_fp_context32 = fpu_emulator_restore_context32;
-	}
-}
-#endif
-
-extern void cpu_cache_init(void);
-extern void tlb_init(void);
-
-void __init per_cpu_trap_init(void)
-{
-	unsigned int cpu = smp_processor_id();
-	unsigned int status_set = ST0_CU0;
-
-	/*
-	 * Disable coprocessors and select 32-bit or 64-bit addressing
-	 * and the 16/32 or 32/32 FPR register model.  Reset the BEV
-	 * flag that some firmware may have left set and the TS bit (for
-	 * IP27).  Set XX for ISA IV code to work.
-	 */
-#ifdef CONFIG_MIPS64
-	status_set |= ST0_FR|ST0_KX|ST0_SX|ST0_UX;
-#endif
-	if (current_cpu_data.isa_level == MIPS_CPU_ISA_IV)
-		status_set |= ST0_XX;
-	change_c0_status(ST0_CU|ST0_FR|ST0_BEV|ST0_TS|ST0_KX|ST0_SX|ST0_UX,
-			 status_set);
-
-	/*
-	 * Some MIPS CPUs have a dedicated interrupt vector which reduces the
-	 * interrupt processing overhead.  Use it where available.
-	 */
-	if (cpu_has_divec)
-		set_c0_cause(CAUSEF_IV);
-
-	cpu_data[cpu].asid_cache = ASID_FIRST_VERSION;
-	TLBMISS_HANDLER_SETUP();
-
-	atomic_inc(&init_mm.mm_count);
-	current->active_mm = &init_mm;
-	BUG_ON(current->mm);
-	enter_lazy_tlb(&init_mm, current);
-
-	cpu_cache_init();
-	tlb_init();
-}
-
 void __init trap_init(void)
 {
+	extern char except_vec1_generic, except_vec2_generic;
 	extern char except_vec3_generic, except_vec3_r4000;
-	extern char except_vec_ejtag_debug;
 	extern char except_vec4;
-	extern char except_vec3_generic_end, except_vec3_r4000_end;
-	extern char except_vec_ejtag_debug_end;
-	extern char except_vec4_end;
+	extern char except_vec_ejtag_debug;
 	unsigned long i;
-    unsigned int len;
 
-	per_cpu_trap_init();
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+        extern char jump_tlb_miss, jump_tlb_miss_unused;
+        extern char jump_cache_error,jump_general_exception;
+        extern char jump_dedicated_interrupt;
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
 
-	/*
-	 * Copy the generic exception handlers to their final destination.
-	 * This will be overriden later as suitable for a particular
-	 * configuration.
-	 */
-    len = (unsigned int)&except_vec3_generic_end - (unsigned int)&except_vec3_generic;
-    /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x180), &except_vec3_generic, 0x%x);\n", len); ---*/
-	memcpy((void *)(CAC_BASE + 0x180), &except_vec3_generic, len);
+	/* Some firmware leaves the BEV flag set, clear it.  */
+	clear_cp0_status(ST0_BEV);
 
+	/* Copy the generic exception handler code to it's final destination. */
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+	memcpy((void *)(AVALANCHE_VECS_KSEG0 + 0x80), &except_vec1_generic, 0x80);
+	memcpy((void *)(AVALANCHE_VECS_KSEG0 + 0x100), &except_vec2_generic, 0x80);
+	memcpy((void *)(AVALANCHE_VECS_KSEG0 + 0x180), &except_vec3_generic, 0x80);
+        flush_icache_range(AVALANCHE_VECS_KSEG0, AVALANCHE_VECS_KSEG0 + 0x200);
+
+        /* jump table to exception routines */
+
+	memcpy((void *)(KSEG0 + 0x0),   &jump_tlb_miss, 0x80);            /* TLB miss (R4Kc core) */
+	memcpy((void *)(KSEG0 + 0x80),  &jump_tlb_miss_unused, 0x80);     /* TLB miss (unused by R4Kc core */
+	memcpy((void *)(KSEG0 + 0x100), &jump_cache_error, 0x80);         /* Cache error exception */
+	memcpy((void *)(KSEG0 + 0x180), &jump_general_exception, 0x80);   /* General excpetion (handler called) */
+	memcpy((void *)(KSEG0 + 0x200), &jump_dedicated_interrupt, 0x80); /* Dedicated interrupt (mipsIRQ) */
+
+#else /* !CONFIG_MIPS_AVALANCHE_SOC */
+
+	memcpy((void *)(KSEG0 + 0x80), &except_vec1_generic, 0x80);
+	memcpy((void *)(KSEG0 + 0x100), &except_vec2_generic, 0x80);
+	memcpy((void *)(KSEG0 + 0x180), &except_vec3_generic, 0x80);
+
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
+	flush_icache_range(KSEG0 + 0x80, KSEG0 + 0x200);
 	/*
 	 * Setup default vectors
 	 */
@@ -1088,27 +897,27 @@ void __init trap_init(void)
 	 * Copy the EJTAG debug exception vector handler code to it's final
 	 * destination.
 	 */
-	if (cpu_has_ejtag) {
-        len = (unsigned int)&except_vec_ejtag_debug_end - (unsigned int)&except_vec_ejtag_debug;
-        /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x300), &except_vec_ejtag_debug, 0x%x);\n", len); ---*/
-		memcpy((void *)(CAC_BASE + 0x300), &except_vec_ejtag_debug, len);
-    }
+	if (mips_cpu.options & MIPS_CPU_EJTAG)
+		memcpy((void *)(KSEG0 + 0x200), &except_vec_ejtag_debug, 0x80);
 
 	/*
-	 * Only some CPUs have the watch exceptions.
+	 * Only some CPUs have the watch exceptions or a dedicated
+	 * interrupt vector.
 	 */
-	if (cpu_has_watch)
-		set_except_vector(23, handle_watch);
+	watch_init();
 
 	/*
 	 * Some MIPS CPUs have a dedicated interrupt vector which reduces the
 	 * interrupt processing overhead.  Use it where available.
 	 */
-	if (cpu_has_divec) {
-        len = (unsigned int)&except_vec4_end - (unsigned int)&except_vec4;
-        /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x200), &except_vec4, 0x%x);\n", len); ---*/
-		memcpy((void *)(CAC_BASE + 0x200), &except_vec4, len);
-    }
+	if (mips_cpu.options & MIPS_CPU_DIVEC) {
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+          memcpy((void *)(AVALANCHE_VECS_KSEG0 + 0x200), &except_vec4, 8);
+#else
+		memcpy((void *)(KSEG0 + 0x200), &except_vec4, 8);
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
+		set_cp0_cause(CAUSEF_IV);
+	}
 
 	/*
 	 * Some CPUs can enable/disable for cache parity detection, but does
@@ -1116,23 +925,21 @@ void __init trap_init(void)
 	 */
 	parity_protection_init();
 
-	/*
-	 * The Data Bus Errors / Instruction Bus Errors are signaled
-	 * by external hardware.  Therefore these two exceptions
-	 * may have board specific handlers.
-	 */
-	if (board_be_init)
-		board_be_init();
-
-	set_except_vector(1, handle_tlbm);
+	set_except_vector(1, handle_mod);
 	set_except_vector(2, handle_tlbl);
 	set_except_vector(3, handle_tlbs);
-
 	set_except_vector(4, handle_adel);
 	set_except_vector(5, handle_ades);
 
+	/*
+	 * The Data Bus Error/ Instruction Bus Errors are signaled
+	 * by external hardware.  Therefore these two expection have
+	 * board specific handlers.
+	 */
 	set_except_vector(6, handle_ibe);
 	set_except_vector(7, handle_dbe);
+	ibe_board_handler = default_be_board_handler;
+	dbe_board_handler = default_be_board_handler;
 
 	set_except_vector(8, handle_sys);
 	set_except_vector(9, handle_bp);
@@ -1140,48 +947,113 @@ void __init trap_init(void)
 	set_except_vector(11, handle_cpu);
 	set_except_vector(12, handle_ov);
 	set_except_vector(13, handle_tr);
-	set_except_vector(22, handle_mdmx);
 
-	if (cpu_has_fpu && !cpu_has_nofpuex)
+	if (mips_cpu.options & MIPS_CPU_FPU)
 		set_except_vector(15, handle_fpe);
-
-	if (cpu_has_mcheck)
+	if (mips_cpu.options & MIPS_CPU_MCHECK)
 		set_except_vector(24, handle_mcheck);
 
-	if (cpu_has_vce) {
-		/* Special exception: R4[04]00 uses also the divec space. */
-        len = (unsigned int)&except_vec3_r4000_end - (unsigned int)&except_vec3_r4000;
-        /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x180), &except_vec3_r4000, 0x%x);\n", len); ---*/
-		memcpy((void *)(CAC_BASE + 0x180), &except_vec3_r4000, len);
-    } else if (cpu_has_4kex) {
-        len = (unsigned int)&except_vec3_generic_end - (unsigned int)&except_vec3_generic;
-        /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x180), &except_vec3_generic, 0x%x);\n", len); ---*/
-		memcpy((void *)(CAC_BASE + 0x180), &except_vec3_generic, len);
-    } else {
-        len = (unsigned int)&except_vec3_generic_end - (unsigned int)&except_vec3_generic;
-        /*--- printk("[trap_init] memcpy((void *)(CAC_BASE + 0x080), &except_vec3_generic, 0x%x);\n", len); ---*/
-		memcpy((void *)(CAC_BASE + 0x080), &except_vec3_generic, len);
-    }
+	/*
+	 * Handling the following exceptions depends mostly of the cpu type
+	 */
+	if ((mips_cpu.options & MIPS_CPU_4KEX)
+	    && (mips_cpu.options & MIPS_CPU_4KTLB)) {
+		/* Cache error vector already set above.  */
 
-	if (current_cpu_data.cputype == CPU_R6000 ||
-	    current_cpu_data.cputype == CPU_R6000A) {
+		if (mips_cpu.options & MIPS_CPU_VCE) {
+			memcpy((void *)(KSEG0 + 0x180), &except_vec3_r4000,
+			       0x80);
+		} else {
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+			memcpy((void *)(AVALANCHE_VECS_KSEG0 + 0x180), &except_vec3_generic,
+			       0x80);
+#else
+			memcpy((void *)(KSEG0 + 0x180), &except_vec3_generic,
+			       0x80);
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
+		}
+
+		if (mips_cpu.options & MIPS_CPU_FPU) {
+		        save_fp_context = _save_fp_context;
+			restore_fp_context = _restore_fp_context;
+		} else {
+		        save_fp_context = fpu_emulator_save_context;
+			restore_fp_context = fpu_emulator_restore_context;
+		}
+	} else switch (mips_cpu.cputype) {
+	case CPU_SB1:
+		/*
+		 * XXX - This should be folded in to the "cleaner" handling,
+		 * above
+		 */
+		memcpy((void *)(KSEG0 + 0x180), &except_vec3_r4000, 0x80);
+#ifdef CONFIG_SB1_CACHE_ERROR
+		/* Special cache error handler for SB1 */
+		extern char except_vec2_sb1;
+		memcpy((void *)(KSEG0 + 0x100), &except_vec2_sb1, 0x80);
+		memcpy((void *)(KSEG1 + 0x100), &except_vec2_sb1, 0x80);
+#endif
+
+		save_fp_context = _save_fp_context;
+		restore_fp_context = _restore_fp_context;
+
+		/* Enable timer interrupt and scd mapped interrupt */
+		clear_cp0_status(0xf000);
+		set_cp0_status(0xc00);
+		break;
+	case CPU_R6000:
+	case CPU_R6000A:
+	        save_fp_context = _save_fp_context;
+		restore_fp_context = _restore_fp_context;
+
 		/*
 		 * The R6000 is the only R-series CPU that features a machine
 		 * check exception (similar to the R4000 cache error) and
 		 * unaligned ldc1/sdc1 exception.  The handlers have not been
 		 * written yet.  Well, anyway there is no R6000 machine on the
 		 * current list of targets for Linux/MIPS.
-		 * (Duh, crap, there is someone with a triple R6k machine)
+		 * (Duh, crap, there is someone with a tripple R6k machine)
 		 */
 		//set_except_vector(14, handle_mc);
 		//set_except_vector(15, handle_ndc);
+	case CPU_R2000:
+	case CPU_R3000:
+	case CPU_R3000A:
+	case CPU_R3041:
+	case CPU_R3051:
+	case CPU_R3052:
+	case CPU_R3081:
+	case CPU_R3081E:
+	case CPU_TX3912:
+	case CPU_TX3922:
+	case CPU_TX3927:
+	case CPU_TX39XX:
+	        save_fp_context = _save_fp_context;
+		restore_fp_context = _restore_fp_context;
+		memcpy((void *)(KSEG0 + 0x80), &except_vec3_generic, 0x80);
+		break;
+
+	case CPU_UNKNOWN:
+	default:
+		panic("Unknown CPU type");
 	}
+	if (!(mips_cpu.options & MIPS_CPU_FPU)) {
+		save_fp_context = fpu_emulator_save_context;
+		restore_fp_context = fpu_emulator_restore_context;
+	}
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+	flush_icache_range(AVALANCHE_VECS_KSEG0, AVALANCHE_VECS_KSEG0 + 0x200);
+#else
+	flush_icache_range(KSEG0, KSEG0 + 0x200);
+#endif /* CONFIG_MIPS_AVALANCHE _SOC */
 
-	signal_init();
-#ifdef CONFIG_MIPS32_COMPAT
-	signal32_init();
-#endif
+	if (mips_cpu.isa_level == MIPS_CPU_ISA_IV)
+		set_cp0_status(ST0_XX);
 
-    /*--- printk("[trap_init] flush_icache_range(CAC_BASE, CAC_BASE + 0x400);\n"); ---*/
-	flush_icache_range(CAC_BASE, CAC_BASE + 0x400);
+	atomic_inc(&init_mm.mm_count);	/* XXX  UP?  */
+	current->active_mm = &init_mm;
+
+	/* XXX Must be done for all CPUs  */
+	current_cpu_data.asid_cache = ASID_FIRST_VERSION;
+	TLBMISS_HANDLER_SETUP();
 }

@@ -17,7 +17,7 @@
 
 #define UART(x)		(*(volatile unsigned long *)(serial_port + (x)))
 
-static void putstr( const char *s )
+static void puts( const char *s )
 {
 	unsigned long serial_port;
 
@@ -32,7 +32,7 @@ static void putstr( const char *s )
 	} while (0);
 
 	for (; *s; s++) {
-		/* wait for space in the UART's transmitter */
+		/* wait for space in the UART's transmiter */
 		while (!(UART(UTSR1) & UTSR1_TNF));
 
 		/* send the character out. */

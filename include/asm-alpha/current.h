@@ -1,9 +1,6 @@
 #ifndef _ALPHA_CURRENT_H
 #define _ALPHA_CURRENT_H
 
-#include <linux/thread_info.h>
+register struct task_struct *current __asm__("$8");
 
-#define get_current()	(current_thread_info()->task + 0)
-#define current		get_current()
-
-#endif /* _ALPHA_CURRENT_H */
+#endif /* !(_ALPHA_CURRENT_H) */

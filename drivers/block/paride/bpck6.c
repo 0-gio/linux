@@ -21,12 +21,11 @@
 
 
 /* PARAMETERS */
-static int verbose; /* set this to 1 to see debugging messages and whatnot */
+int verbose=0; /* set this to 1 to see debugging messages and whatnot */
 
 #define BACKPACK_VERSION "2.0.2"
 
 #include <linux/module.h>
-#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/types.h>
@@ -41,7 +40,7 @@ static int verbose; /* set this to 1 to see debugging messages and whatnot */
 
  
 
-#define PPCSTRUCT(pi) ((Interface *)(pi->private))
+#define PPCSTRUCT(pi) ((PPC *)(pi->private))
 
 /****************************************************************/
 /*
@@ -193,11 +192,11 @@ static int bpck6_probe_unit ( PIA *pi )
   	if(out)
  	{
 		ppc6_close(PPCSTRUCT(pi));
+		return(1);	
 		if(verbose)
 		{
 			printk(KERN_DEBUG "leaving probe\n");
 		}
-               return(1);
 	}
   	else
   	{
@@ -222,61 +221,96 @@ static void bpck6_log_adapter( PIA *pi, char * scratch, int verbose )
 		pi->unit,pi->mode,mode_string[pi->mode],pi->delay);
 }
 
-static int bpck6_init_proto(PIA *pi)
+static void bpck6_init_proto(PIA *pi)
 {
-	Interface *p = kmalloc(sizeof(Interface), GFP_KERNEL);
+	int i;
 
-	if (p) {
-		memset(p, 0, sizeof(Interface));
-		pi->private = (unsigned long)p;
-		return 0;
+	/* allocate a state structure for this item */
+	pi->private=(int)kmalloc(sizeof(PPC),GFP_KERNEL);
+
+	if(pi->private==(int)NULL)
+	{
+		printk(KERN_ERR "%s: ERROR COULDN'T ALLOCATE MEMORY\n",pi->device); 
+		return;
+	}
+	else
+	{	
+		MOD_INC_USE_COUNT; 
 	}
 
-	printk(KERN_ERR "%s: ERROR COULDN'T ALLOCATE MEMORY\n", pi->device); 
-	return -1;
+	for(i=0;i<sizeof(PPC);i++)
+	{
+		((unsigned char *)(pi->private))[i]=0;
+	}
 }
 
 static void bpck6_release_proto(PIA *pi)
 {
+	MOD_DEC_USE_COUNT;
+	/* free after use count decremented so that we aren't using it
+		when it is decremented */
 	kfree((void *)(pi->private)); 
 }
 
-static struct pi_protocol bpck6 = {
-	.owner		= THIS_MODULE,
-	.name		= "bpck6",
-	.max_mode	= 5,
-	.epp_first	= 2, /* 2-5 use epp (need 8 ports) */
-	.max_units	= 255,
-	.write_regr	= bpck6_write_regr,
-	.read_regr	= bpck6_read_regr,
-	.write_block	= bpck6_write_block,
-	.read_block	= bpck6_read_block,
-	.connect	= bpck6_connect,
-	.disconnect	= bpck6_disconnect,
-	.test_port	= bpck6_test_port,
-	.probe_unit	= bpck6_probe_unit,
-	.log_adapter	= bpck6_log_adapter,
-	.init_proto	= bpck6_init_proto,
-	.release_proto	= bpck6_release_proto,
-};
+struct pi_protocol bpck6 = { "bpck6", /* name for proto*/
+				0, /* index into proto table */
+				5, /* max mode =5 */
+				2, /* 2-5 use epp (need 8 ports) */
+				0, /* no delay (not used anyway) */
+				255, /* we can have units  up to 255 */
+				bpck6_write_regr,
+				bpck6_read_regr,
+				bpck6_write_block,
+				bpck6_read_block,
+				bpck6_connect,
+				bpck6_disconnect,
+				bpck6_test_port,
+ 				bpck6_probe_unit,
+				0,
+				bpck6_log_adapter,
+				bpck6_init_proto,
+				bpck6_release_proto
+                        };
 
-static int __init bpck6_init(void)
+
+EXPORT_SYMBOL(bpck6_write_regr);
+EXPORT_SYMBOL(bpck6_read_regr);
+EXPORT_SYMBOL(bpck6_write_block);
+EXPORT_SYMBOL(bpck6_read_block);
+EXPORT_SYMBOL(bpck6_connect);
+EXPORT_SYMBOL(bpck6_disconnect);
+EXPORT_SYMBOL(bpck6_test_port);
+EXPORT_SYMBOL(bpck6_probe_unit);
+EXPORT_SYMBOL(bpck6_log_adapter);
+EXPORT_SYMBOL(bpck6_init_proto);
+EXPORT_SYMBOL(bpck6_release_proto);
+
+/*---------------------------MODULE STUFF-----------------------*/
+
+#ifdef MODULE
+/*module information*/
+
+static int init_module(void)
 {
 	printk(KERN_INFO "bpck6: BACKPACK Protocol Driver V"BACKPACK_VERSION"\n");
 	printk(KERN_INFO "bpck6: Copyright 2001 by Micro Solutions, Inc., DeKalb IL. USA\n");
+
 	if(verbose)
+	{
 		printk(KERN_DEBUG "bpck6: verbose debug enabled.\n");
+	}
+
 	return pi_register(&bpck6) - 1;  
 }
 
-static void __exit bpck6_exit(void)
+void    cleanup_module(void)
 {
 	pi_unregister(&bpck6);
 }
 
-MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Micro Solutions Inc.");
 MODULE_DESCRIPTION("BACKPACK Protocol module, compatible with PARIDE");
-module_param(verbose, bool, 0644);
-module_init(bpck6_init)
-module_exit(bpck6_exit)
+MODULE_PARM(verbose,"i");
+
+#endif
+

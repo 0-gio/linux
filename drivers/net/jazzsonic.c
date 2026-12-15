@@ -14,35 +14,31 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/module.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
+#include <linux/ptrace.h>
 #include <linux/init.h>
 #include <linux/ioport.h>
 #include <linux/in.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/delay.h>
-#include <linux/errno.h>
-#include <linux/netdevice.h>
-#include <linux/etherdevice.h>
-#include <linux/skbuff.h>
-#include <linux/bitops.h>
-#include <linux/device.h>
-
 #include <asm/bootinfo.h>
 #include <asm/system.h>
+#include <asm/bitops.h>
 #include <asm/pgtable.h>
+#include <asm/segment.h>
 #include <asm/io.h>
 #include <asm/dma.h>
 #include <asm/jazz.h>
 #include <asm/jazzdma.h>
+#include <linux/errno.h>
 
-static char jazz_sonic_string[] = "jazzsonic";
-static struct platform_device *jazz_sonic_device;
-
-#define SONIC_MEM_SIZE	0x100
+#include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/skbuff.h>
 
 #define SREGS_PAD(n)    u16 n;
 
@@ -55,8 +51,8 @@ static struct platform_device *jazz_sonic_device;
 
 #define SONIC_WRITE(reg,val)						\
 do {									\
-	*((volatile unsigned int *)base_addr+(reg)) = (val);		\
-} while (0)
+	*((volatile unsigned int *)base_addr+reg) = val;		\
+}
 
 
 /* use 0 for production, 1 for verification, >2 for debug */
@@ -85,18 +81,51 @@ static unsigned short known_revisions[] =
 	0xffff			/* end of list */
 };
 
-static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
+/* Index to functions, as function prototypes. */
+
+extern int sonic_probe(struct net_device *dev);
+static int sonic_probe1(struct net_device *dev, unsigned int base_addr,
+                        unsigned int irq);
+
+
+/*
+ * Probe for a SONIC ethernet controller on a Mips Jazz board.
+ * Actually probing is superfluous but we're paranoid.
+ */
+int __init sonic_probe(struct net_device *dev)
+{
+	unsigned int base_addr = dev ? dev->base_addr : 0;
+	int i;
+
+	/*
+	 * Don't probe if we're not running on a Jazz board.
+	 */
+	if (mips_machgroup != MACH_GROUP_JAZZ)
+		return -ENODEV;
+	if (base_addr >= KSEG0)	/* Check a single specified location. */
+		return sonic_probe1(dev, base_addr, dev->irq);
+	else if (base_addr != 0)	/* Don't probe at all. */
+		return -ENXIO;
+
+	for (i = 0; sonic_portlist[i].port; i++) {
+		int base_addr = sonic_portlist[i].port;
+		if (check_region(base_addr, 0x100))
+			continue;
+		if (sonic_probe1(dev, base_addr, sonic_portlist[i].irq) == 0)
+			return 0;
+	}
+	return -ENODEV;
+}
+
+static int __init sonic_probe1(struct net_device *dev, unsigned int base_addr,
                                unsigned int irq)
 {
 	static unsigned version_printed;
 	unsigned int silicon_revision;
 	unsigned int val;
 	struct sonic_local *lp;
-	int err = -ENODEV;
 	int i;
 
-	if (!request_mem_region(base_addr, SONIC_MEM_SIZE, jazz_sonic_string))
-		return -EBUSY;
 	/*
 	 * get the Silicon Revision ID. If this is one of the known
 	 * one assume that we found a SONIC ethernet controller at
@@ -114,9 +143,12 @@ static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
 	if (known_revisions[i] == 0xffff) {
 		printk("SONIC ethernet controller not found (0x%4x)\n",
 		       silicon_revision);
-		goto out;
+		return -ENODEV;
 	}
     
+	if (!request_region(base_addr, 0x100, dev->name))
+		return -EBUSY;
+
 	if (sonic_debug  &&  version_printed++ == 0)
 		printk(version);
 
@@ -146,8 +178,6 @@ static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
 	}
 
 	printk(" IRQ %d\n", irq);
-
-	err = -ENOMEM;
     
 	/* Initialize the device structure. */
 	if (dev->priv == NULL) {
@@ -169,17 +199,17 @@ static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
 		if (lp == NULL) {
 			printk("%s: couldn't allocate memory for descriptors\n",
 			       dev->name);
-			goto out;
+			return -ENOMEM;
 		}
 
 		memset(lp, 0, sizeof(struct sonic_local));
 
 		/* get the virtual dma address */
-		lp->cda_laddr = vdma_alloc(CPHYSADDR(lp),sizeof(*lp));
+		lp->cda_laddr = vdma_alloc(PHYSADDR(lp),sizeof(*lp));
 		if (lp->cda_laddr == ~0UL) {
 			printk("%s: couldn't get DMA page entry for "
 			       "descriptors\n", dev->name);
-			goto out1;
+			return -ENOMEM;
 		}
 
 		lp->tda_laddr = lp->cda_laddr + sizeof (lp->cda);
@@ -192,16 +222,16 @@ static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
 		if (!lp->rba) {
 			printk("%s: couldn't allocate receive buffers\n",
 			       dev->name);
-			goto out2;
+			return -ENOMEM;
 		}
 
 		/* get virtual dma address */
-		lp->rba_laddr = vdma_alloc(CPHYSADDR(lp->rba),
+		lp->rba_laddr = vdma_alloc(PHYSADDR(lp->rba),
 		                           SONIC_NUM_RRS * SONIC_RBSIZE);
 		if (lp->rba_laddr == ~0UL) {
 			printk("%s: couldn't get DMA page entry for receive "
 			       "buffers\n",dev->name);
-			goto out3;
+			return -ENOMEM;
 		}
 
 		/* now convert pointer to KSEG1 pointer */
@@ -225,75 +255,9 @@ static int __init sonic_probe1(struct net_device *dev, unsigned long base_addr,
 	SONIC_WRITE(SONIC_FAET,0xffff);
 	SONIC_WRITE(SONIC_MPT,0xffff);
 
+	/* Fill in the fields of the device structure with ethernet values. */
+	ether_setup(dev);
 	return 0;
-out3:
-	kfree(lp->rba);
-out2:
-	vdma_free(lp->cda_laddr);
-out1:
-	kfree(lp);
-out:
-	release_region(base_addr, SONIC_MEM_SIZE);
-	return err;
-}
-
-/*
- * Probe for a SONIC ethernet controller on a Mips Jazz board.
- * Actually probing is superfluous but we're paranoid.
- */
-static int __init jazz_sonic_probe(struct device *device)
-{
-	struct net_device *dev;
-	struct sonic_local *lp;
-	unsigned long base_addr;
-	int err = 0;
-	int i;
-
-	/*
-	 * Don't probe if we're not running on a Jazz board.
-	 */
-	if (mips_machgroup != MACH_GROUP_JAZZ)
-		return -ENODEV;
-
-	dev = alloc_etherdev(0);
-	if (!dev)
-		return -ENOMEM;
-
-	netdev_boot_setup_check(dev);
-	base_addr = dev->base_addr;
-
-	if (base_addr >= KSEG0)	{ /* Check a single specified location. */
-		err = sonic_probe1(dev, base_addr, dev->irq);
-	} else if (base_addr != 0) { /* Don't probe at all. */
-		err = -ENXIO;
-	} else {
-		for (i = 0; sonic_portlist[i].port; i++) {
-			int io = sonic_portlist[i].port;
-			if (sonic_probe1(dev, io, sonic_portlist[i].irq) == 0)
-				break;
-		}
-		if (!sonic_portlist[i].port)
-			err = -ENODEV;
-	}
-	if (err)
-		goto out;
-	err = register_netdev(dev);
-	if (err)
-		goto out1;
-
-	return 0;
-
-out1:
-	lp = dev->priv;
-	vdma_free(lp->rba_laddr);
-	kfree(lp->rba);
-	vdma_free(lp->cda_laddr);
-	kfree(lp);
-	release_region(dev->base_addr, SONIC_MEM_SIZE);
-out:
-	free_netdev(dev);
-
-	return err;
 }
 
 /*
@@ -305,77 +269,3 @@ out:
 #define sonic_chiptomem(x)      KSEG1ADDR(vdma_log2phys(x))
 
 #include "sonic.c"
-
-static int __devexit jazz_sonic_device_remove (struct device *device)
-{
-	struct net_device *dev = device->driver_data;
-
-	unregister_netdev (dev);
-	release_region (dev->base_addr, SONIC_MEM_SIZE);
-	free_netdev (dev);
-
-	return 0;
-}
-
-static struct device_driver jazz_sonic_driver = {
-	.name	= jazz_sonic_string,
-	.bus	= &platform_bus_type,
-	.probe	= jazz_sonic_probe,
-	.remove	= __devexit_p(jazz_sonic_device_remove),
-};
-                                                                                
-static void jazz_sonic_platform_release (struct device *device)
-{
-	struct platform_device *pldev;
-
-	/* free device */
-	pldev = to_platform_device (device);
-	kfree (pldev);
-}
-
-static int __init jazz_sonic_init_module(void)
-{
-	struct platform_device *pldev;
-
-	if (driver_register(&jazz_sonic_driver)) {
-		printk(KERN_ERR "Driver registration failed\n");
-		return -ENOMEM;
-	}
-
-	jazz_sonic_device = NULL;
-
-	if (!(pldev = kmalloc (sizeof (*pldev), GFP_KERNEL))) {
-		goto out_unregister;
-	}
-
-	memset(pldev, 0, sizeof (*pldev));
-	pldev->name		= jazz_sonic_string;
-	pldev->id		= 0;
-	pldev->dev.release	= jazz_sonic_platform_release;
-	jazz_sonic_device	= pldev;
-
-	if (platform_device_register (pldev)) {
-		kfree(pldev);
-		jazz_sonic_device = NULL;
-	}
-
-	return 0;
-
-out_unregister:
-	platform_device_unregister(pldev);
-
-	return -ENOMEM;
-}
-
-static void __exit jazz_sonic_cleanup_module(void)
-{
-	driver_unregister(&jazz_sonic_driver);
-
-	if (jazz_sonic_device) {
-		platform_device_unregister(jazz_sonic_device);
-		jazz_sonic_device = NULL;
-	}
-}
-
-module_init(jazz_sonic_init_module);
-module_exit(jazz_sonic_cleanup_module);

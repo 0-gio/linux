@@ -18,9 +18,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-io.c,v $
- * $Revision: 1.4 $
- * $Date: 1997/11/11 14:02:36 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-io.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the general control functions for the
  *      QIC-40/80/3010/3020 floppy-tape driver "ftape" for Linux.
@@ -29,10 +29,10 @@
 #include <linux/errno.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
+#include <asm/segment.h>
 #include <asm/system.h>
 #include <linux/ioctl.h>
 #include <linux/mtio.h>
-#include <linux/delay.h>
 
 #include <linux/ftape.h>
 #include <linux/qic117.h>
@@ -97,12 +97,19 @@ void ftape_sleep(unsigned int time)
 		timeout = ticks;
 		save_flags(flags);
 		sti();
-		msleep_interruptible(jiffies_to_msecs(timeout));
-		/*  Mmm. Isn't current->blocked == 0xffffffff ?
-		 */
-		if (signal_pending(current)) {
-			TRACE(ft_t_err, "awoken by non-blocked signal :-(");
-		}
+		set_current_state(TASK_INTERRUPTIBLE);
+		do {
+			/*  Mmm. Isn't current->blocked == 0xffffffff ?
+			 */
+			if (signal_pending(current)) {
+				TRACE(ft_t_err,
+				      "awoken by non-blocked signal :-(");
+				break;	/* exit on signal */
+			}
+			while (current->state != TASK_RUNNING) {
+				timeout = schedule_timeout(timeout);
+			}
+		} while (timeout);
 		restore_flags(flags);
 	}
 	TRACE_EXIT;
@@ -350,7 +357,7 @@ int ftape_command_wait(qic117_cmd_t command, unsigned int timeout, int *status)
 	return result;
 }
 
-static int ftape_parameter_wait(unsigned int parm, unsigned int timeout, int *status)
+int ftape_parameter_wait(unsigned int parm, unsigned int timeout, int *status)
 {
 	int result;
 
@@ -503,6 +510,16 @@ int ftape_report_error(unsigned int *error,
 	TRACE_EXIT 0;
 }
 
+int ftape_in_error_state(int status)
+{
+	TRACE_FUN(ft_t_any);
+
+	if ((status & QIC_STATUS_READY) && (status & QIC_STATUS_ERROR)) {
+		TRACE_ABORT(1, ft_t_warn, "warning: error status set!");
+	}
+	TRACE_EXIT 0;
+}
+
 int ftape_report_configuration(qic_model *model,
 			       unsigned int *rate,
 			       int *qic_std,
@@ -607,7 +624,7 @@ int ftape_report_configuration(qic_model *model,
 	TRACE_EXIT (result < 0) ? -EIO : 0;
 }
 
-static int ftape_report_rom_version(int *version)
+int ftape_report_rom_version(int *version)
 {
 
 	if (ftape_report_operation(version, QIC_REPORT_ROM_VERSION, 8) < 0) {
@@ -615,6 +632,16 @@ static int ftape_report_rom_version(int *version)
 	} else {
 		return 0;
 	}
+}
+
+int ftape_report_signature(int *signature)
+{
+	int result;
+
+	result = ftape_command(28);
+	result = ftape_report_operation(signature, 9, 8);
+	result = ftape_command(30);
+	return (result < 0) ? -EIO : 0;
 }
 
 void ftape_report_vendor_id(unsigned int *id)

@@ -25,9 +25,6 @@
 #include <linux/serial.h>
 #include <linux/mm.h>
 #include <linux/generic_serial.h>
-#include <linux/interrupt.h>
-#include <linux/tty_flip.h>
-#include <linux/delay.h>
 #include <asm/semaphore.h>
 #include <asm/uaccess.h>
 
@@ -44,9 +41,9 @@ static int gs_debug;
 #define gs_dprintk(f, str...) /* nothing */
 #endif
 
-#define func_enter() gs_dprintk (GS_DEBUG_FLOW, "gs: enter %s\n", __FUNCTION__)
-#define func_exit()  gs_dprintk (GS_DEBUG_FLOW, "gs: exit  %s\n", __FUNCTION__)
-#define NEW_WRITE_LOCKING 1
+#define func_enter() gs_dprintk (GS_DEBUG_FLOW, "gs: enter " __FUNCTION__ "\n")
+#define func_exit()  gs_dprintk (GS_DEBUG_FLOW, "gs: exit  " __FUNCTION__ "\n")
+
 #if NEW_WRITE_LOCKING
 #define DECL      /* Nothing */
 #define LOCKIT    down (& port->port_write_sem);
@@ -59,7 +56,7 @@ static int gs_debug;
 
 #define RS_EVENT_WRITE_WAKEUP	1
 
-module_param(gs_debug, int, 0644);
+MODULE_PARM(gs_debug, "i");
 
 
 void gs_put_char(struct tty_struct * tty, unsigned char ch)
@@ -104,7 +101,7 @@ void gs_put_char(struct tty_struct * tty, unsigned char ch)
 >       -3- Other processes that are also trying to do a "write". 
 */
 
-int gs_write(struct tty_struct * tty, 
+int gs_write(struct tty_struct * tty, int from_user, 
                     const unsigned char *buf, int count)
 {
 	struct gs_port *port;
@@ -115,7 +112,7 @@ int gs_write(struct tty_struct * tty,
 
 	if (!tty) return 0;
 
-	port = tty->driver_data;
+	port = tty->driver;
 
 	if (!port) return 0;
 
@@ -145,8 +142,10 @@ int gs_write(struct tty_struct * tty,
  
 		/* Can't copy more? break out! */
 		if (c <= 0) break;
-
-		memcpy (port->xmit_buf + port->xmit_head, buf, c);
+		if (from_user)
+			copy_from_user (port->xmit_buf + port->xmit_head, buf, c);
+		else
+			memcpy         (port->xmit_buf + port->xmit_head, buf, c);
 
 		port -> xmit_cnt += c;
 		port -> xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE -1);
@@ -177,7 +176,7 @@ int gs_write(struct tty_struct * tty,
 >       -3- Other processes that are also trying to do a "write". 
 */
 
-int gs_write(struct tty_struct * tty,
+int gs_write(struct tty_struct * tty, int from_user, 
                     const unsigned char *buf, int count)
 {
 	struct gs_port *port;
@@ -209,36 +208,80 @@ int gs_write(struct tty_struct * tty,
 	if (!port || !port->xmit_buf || !tmp_buf)
 		return -EIO;
 
-	local_save_flags(flags);
-	while (1) {
-		cli();
-		c = count;
+	save_flags(flags);
+	if (from_user) {
+		down(&tmp_buf_sem);
+		while (1) {
+			c = count;
 
-		/* This is safe because we "OWN" the "head". Noone else can 
-		   change the "head": we own the port_write_sem. */
-		/* Don't overrun the end of the buffer */
-		t = SERIAL_XMIT_SIZE - port->xmit_head;
-		if (t < c) c = t;
+			/* This is safe because we "OWN" the "head". Noone else can 
+			   change the "head": we own the port_write_sem. */
+			/* Don't overrun the end of the buffer */
+			t = SERIAL_XMIT_SIZE - port->xmit_head;
+			if (t < c) c = t;
+ 
+			/* This is safe because the xmit_cnt can only decrease. This 
+			   would increase "t", so we might copy too little chars. */
+			/* Don't copy past the "head" of the buffer */
+			t = SERIAL_XMIT_SIZE - 1 - port->xmit_cnt;
+			if (t < c) c = t;	 
 
-		/* This is safe because the xmit_cnt can only decrease. This 
-		   would increase "t", so we might copy too little chars. */
-		/* Don't copy past the "head" of the buffer */
-		t = SERIAL_XMIT_SIZE - 1 - port->xmit_cnt;
-		if (t < c) c = t;
+			/* Can't copy more? break out! */
+			if (c <= 0) break;
 
-		/* Can't copy more? break out! */
-		if (c <= 0) {
-			local_restore_flags(flags);
-			break;
+			c -= copy_from_user(tmp_buf, buf, c);
+			if (!c) {
+				if (!total)
+					total = -EFAULT;
+				break;
+			}
+			cli();
+			t = SERIAL_XMIT_SIZE - port->xmit_head;
+			if (t < c) c = t;
+			t = SERIAL_XMIT_SIZE - 1 - port->xmit_cnt;
+			if (t < c) c = t;
+
+			memcpy(port->xmit_buf + port->xmit_head, tmp_buf, c);
+			port->xmit_head = ((port->xmit_head + c) &
+			                   (SERIAL_XMIT_SIZE-1));
+			port->xmit_cnt += c;
+			restore_flags(flags);
+			buf += c;
+			count -= c;
+			total += c;
 		}
-		memcpy(port->xmit_buf + port->xmit_head, buf, c);
-		port->xmit_head = ((port->xmit_head + c) &
-		                   (SERIAL_XMIT_SIZE-1));
-		port->xmit_cnt += c;
-		local_restore_flags(flags);
-		buf += c;
-		count -= c;
-		total += c;
+		up(&tmp_buf_sem);
+	} else {
+		while (1) {
+			cli();
+			c = count;
+
+			/* This is safe because we "OWN" the "head". Noone else can 
+			   change the "head": we own the port_write_sem. */
+			/* Don't overrun the end of the buffer */
+			t = SERIAL_XMIT_SIZE - port->xmit_head;
+			if (t < c) c = t;
+ 
+			/* This is safe because the xmit_cnt can only decrease. This 
+			   would increase "t", so we might copy too little chars. */
+			/* Don't copy past the "head" of the buffer */
+			t = SERIAL_XMIT_SIZE - 1 - port->xmit_cnt;
+			if (t < c) c = t;
+ 
+			/* Can't copy more? break out! */
+			if (c <= 0) {
+				restore_flags(flags);
+				break;
+			}
+			memcpy(port->xmit_buf + port->xmit_head, buf, c);
+			port->xmit_head = ((port->xmit_head + c) &
+			                   (SERIAL_XMIT_SIZE-1));
+			port->xmit_cnt += c;
+			restore_flags(flags);
+			buf += c;
+			count -= c;
+			total += c;
+		}
 	}
 
 	if (port->xmit_cnt && 
@@ -280,7 +323,7 @@ int gs_chars_in_buffer(struct tty_struct *tty)
 }
 
 
-static int gs_real_chars_in_buffer(struct tty_struct *tty)
+int gs_real_chars_in_buffer(struct tty_struct *tty)
 {
 	struct gs_port *port;
 	func_enter ();
@@ -296,10 +339,10 @@ static int gs_real_chars_in_buffer(struct tty_struct *tty)
 }
 
 
-static int gs_wait_tx_flushed (void * ptr, unsigned long timeout) 
+static int gs_wait_tx_flushed (void * ptr, int timeout) 
 {
 	struct gs_port *port = ptr;
-	unsigned long end_jiffies;
+	long end_jiffies;
 	int jiffies_to_transmit, charsleft = 0, rv = 0;
 	int rcib;
 
@@ -350,7 +393,8 @@ static int gs_wait_tx_flushed (void * ptr, unsigned long timeout)
 		gs_dprintk (GS_DEBUG_FLUSH, "Expect to finish in %d jiffies "
 			    "(%d chars).\n", jiffies_to_transmit, charsleft); 
 
-		msleep_interruptible(jiffies_to_msecs(jiffies_to_transmit));
+		set_current_state (TASK_INTERRUPTIBLE);
+		schedule_timeout(jiffies_to_transmit);
 		if (signal_pending (current)) {
 			gs_dprintk (GS_DEBUG_FLUSH, "Signal pending. Bombing out: "); 
 			rv = -EINTR;
@@ -381,12 +425,14 @@ void gs_flush_buffer(struct tty_struct *tty)
 	if (!port) return;
 
 	/* XXX Would the write semaphore do? */
-	spin_lock_irqsave (&port->driver_lock, flags);
+	save_flags(flags); cli();
 	port->xmit_cnt = port->xmit_head = port->xmit_tail = 0;
-	spin_unlock_irqrestore (&port->driver_lock, flags);
+	restore_flags(flags);
 
 	wake_up_interruptible(&tty->write_wait);
-	tty_wakeup(tty);
+	if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+	    tty->ldisc.write_wakeup)
+		(tty->ldisc.write_wakeup)(tty);
 	func_exit ();
 }
 
@@ -458,9 +504,9 @@ void gs_start(struct tty_struct * tty)
 }
 
 
-static void gs_shutdown_port (struct gs_port *port)
+void gs_shutdown_port (struct gs_port *port)
 {
-	unsigned long flags;
+	long flags;
 
 	func_enter();
 	
@@ -469,11 +515,12 @@ static void gs_shutdown_port (struct gs_port *port)
 	if (!(port->flags & ASYNC_INITIALIZED))
 		return;
 
-	spin_lock_irqsave(&port->driver_lock, flags);
+	save_flags (flags);
+	cli ();
 
 	if (port->xmit_buf) {
 		free_page((unsigned long) port->xmit_buf);
-		port->xmit_buf = NULL;
+		port->xmit_buf = 0;
 	}
 
 	if (port->tty)
@@ -482,7 +529,7 @@ static void gs_shutdown_port (struct gs_port *port)
 	port->rd->shutdown_port (port);
 
 	port->flags &= ~ASYNC_INITIALIZED;
-	spin_unlock_irqrestore(&port->driver_lock, flags);
+	restore_flags (flags);
 
 	func_exit();
 }
@@ -502,11 +549,34 @@ void gs_hangup(struct tty_struct *tty)
 		return;
 
 	gs_shutdown_port (port);
-	port->flags &= ~(ASYNC_NORMAL_ACTIVE|GS_ACTIVE);
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE |GS_ACTIVE);
 	port->tty = NULL;
 	port->count = 0;
 
 	wake_up_interruptible(&port->open_wait);
+	func_exit ();
+}
+
+
+void gs_do_softint(void *private_)
+{
+	struct gs_port *port = private_;
+	struct tty_struct *tty;
+
+	func_enter ();
+
+	if (!port) return;
+
+	tty = port->tty;
+
+	if (!tty) return;
+
+	if (test_and_clear_bit(RS_EVENT_WRITE_WAKEUP, &port->event)) {
+		if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+		    tty->ldisc.write_wakeup)
+			(tty->ldisc.write_wakeup)(tty);
+		wake_up_interruptible(&tty->write_wait);
+	}
 	func_exit ();
 }
 
@@ -519,7 +589,6 @@ int gs_block_til_ready(void *port_, struct file * filp)
 	int    do_clocal = 0;
 	int    CD;
 	struct tty_struct *tty;
-	unsigned long flags;
 
 	func_enter ();
 
@@ -535,7 +604,7 @@ int gs_block_til_ready(void *port_, struct file * filp)
 	 * until it's done, and then try again.
 	 */
 	if (tty_hung_up_p(filp) || port->flags & ASYNC_CLOSING) {
-		interruptible_sleep_on(&port->close_wait);
+	  interruptible_sleep_on(&port->close_wait);
 		if (port->flags & ASYNC_HUP_NOTIFY)
 			return -EAGAIN;
 		else
@@ -545,19 +614,47 @@ int gs_block_til_ready(void *port_, struct file * filp)
 	gs_dprintk (GS_DEBUG_BTR, "after hung up\n"); 
 
 	/*
+	 * If this is a callout device, then just make sure the normal
+	 * device isn't being used.
+	 */
+	if (tty->driver.subtype == GS_TYPE_CALLOUT) {
+		if (port->flags & ASYNC_NORMAL_ACTIVE)
+			return -EBUSY;
+		if ((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (port->flags & ASYNC_SESSION_LOCKOUT) &&
+		    (port->session != current->session))
+			return -EBUSY;
+		if ((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (port->flags & ASYNC_PGRP_LOCKOUT) &&
+		    (port->pgrp != current->pgrp))
+			return -EBUSY;
+		port->flags |= ASYNC_CALLOUT_ACTIVE;
+		return 0;
+	}
+
+	gs_dprintk (GS_DEBUG_BTR, "after subtype\n");
+
+	/*
 	 * If non-blocking mode is set, or the port is not enabled,
 	 * then make the check up front and then exit.
 	 */
 	if ((filp->f_flags & O_NONBLOCK) ||
 	    (tty->flags & (1 << TTY_IO_ERROR))) {
+		if (port->flags & ASYNC_CALLOUT_ACTIVE)
+			return -EBUSY;
 		port->flags |= ASYNC_NORMAL_ACTIVE;
 		return 0;
 	}
 
 	gs_dprintk (GS_DEBUG_BTR, "after nonblock\n"); 
  
-	if (C_CLOCAL(tty))
-		do_clocal = 1;
+	if (port->flags & ASYNC_CALLOUT_ACTIVE) {
+		if (port->normal_termios.c_cflag & CLOCAL) 
+			do_clocal = 1;
+	} else {
+		if (C_CLOCAL(tty))
+			do_clocal = 1;
+	}
 
 	/*
 	 * Block waiting for the carrier detect and the line to become
@@ -571,11 +668,10 @@ int gs_block_til_ready(void *port_, struct file * filp)
 	add_wait_queue(&port->open_wait, &wait);
 
 	gs_dprintk (GS_DEBUG_BTR, "after add waitq.\n"); 
-	spin_lock_irqsave(&port->driver_lock, flags);
-	if (!tty_hung_up_p(filp)) {
+	cli();
+	if (!tty_hung_up_p(filp))
 		port->count--;
-	}
-	spin_unlock_irqrestore(&port->driver_lock, flags);
+	sti();
 	port->blocked_open++;
 	while (1) {
 		CD = port->rd->get_CD (port);
@@ -589,7 +685,8 @@ int gs_block_til_ready(void *port_, struct file * filp)
 				retval = -ERESTARTSYS;
 			break;
 		}
-		if (!(port->flags & ASYNC_CLOSING) &&
+		if (!(port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    !(port->flags & ASYNC_CLOSING) &&
 		    (do_clocal || CD))
 			break;
 		gs_dprintk (GS_DEBUG_BTR, "signal_pending is now: %d (%lx)\n", 
@@ -604,9 +701,8 @@ int gs_block_til_ready(void *port_, struct file * filp)
 		    port->blocked_open);
 	set_current_state (TASK_RUNNING);
 	remove_wait_queue(&port->open_wait, &wait);
-	if (!tty_hung_up_p(filp)) {
+	if (!tty_hung_up_p(filp))
 		port->count++;
-	}
 	port->blocked_open--;
 	if (retval)
 		return retval;
@@ -621,7 +717,7 @@ void gs_close(struct tty_struct * tty, struct file * filp)
 {
 	unsigned long flags;
 	struct gs_port *port;
-	
+
 	func_enter ();
 
 	if (!tty) return;
@@ -636,34 +732,40 @@ void gs_close(struct tty_struct * tty, struct file * filp)
 		port->tty = tty;
 	}
 
-	spin_lock_irqsave(&port->driver_lock, flags);
+	save_flags(flags); cli();
 
 	if (tty_hung_up_p(filp)) {
-		spin_unlock_irqrestore(&port->driver_lock, flags);
-		if (port->rd->hungup)
-			port->rd->hungup (port);
+		restore_flags(flags);
+		port->rd->hungup (port);
 		func_exit ();
 		return;
 	}
 
 	if ((tty->count == 1) && (port->count != 1)) {
-		printk(KERN_ERR "gs: gs_close port %p: bad port count;"
-		       " tty->count is 1, port count is %d\n", port, port->count);
+		printk(KERN_ERR "gs: gs_close: bad port count;"
+		       " tty->count is 1, port count is %d\n", port->count);
 		port->count = 1;
 	}
 	if (--port->count < 0) {
-		printk(KERN_ERR "gs: gs_close port %p: bad port count: %d\n", port, port->count);
+		printk(KERN_ERR "gs: gs_close: bad port count: %d\n", port->count);
 		port->count = 0;
 	}
-
 	if (port->count) {
-		gs_dprintk(GS_DEBUG_CLOSE, "gs_close port %p: count: %d\n", port, port->count);
-		spin_unlock_irqrestore(&port->driver_lock, flags);
+		gs_dprintk(GS_DEBUG_CLOSE, "gs_close: count: %d\n", port->count);
+		restore_flags(flags);
 		func_exit ();
 		return;
 	}
 	port->flags |= ASYNC_CLOSING;
 
+	/*
+	 * Save the termios structure, since this port may have
+	 * separate termios for callout and dialin.
+	 */
+	if (port->flags & ASYNC_NORMAL_ACTIVE)
+		port->normal_termios = *tty->termios;
+	if (port->flags & ASYNC_CALLOUT_ACTIVE)
+		port->callout_termios = *tty->termios;
 	/*
 	 * Now we wait for the transmit buffer to clear; and we notify 
 	 * the line discipline to only process XON/XOFF characters.
@@ -680,36 +782,36 @@ void gs_close(struct tty_struct * tty, struct file * filp)
 	 */
 
 	port->rd->disable_rx_interrupts (port);
-	spin_unlock_irqrestore(&port->driver_lock, flags);
 
 	/* close has no way of returning "EINTR", so discard return value */
 	if (port->closing_wait != ASYNC_CLOSING_WAIT_NONE)
-		gs_wait_tx_flushed (port, port->closing_wait);
+		gs_wait_tx_flushed (port, port->closing_wait); 
 
 	port->flags &= ~GS_ACTIVE;
 
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer(tty);
-
-	tty_ldisc_flush(tty);
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer(tty);
+	if (tty->ldisc.flush_buffer)
+		tty->ldisc.flush_buffer(tty);
 	tty->closing = 0;
 
 	port->event = 0;
 	port->rd->close (port);
 	port->rd->shutdown_port (port);
-	port->tty = NULL;
+	port->tty = 0;
 
 	if (port->blocked_open) {
 		if (port->close_delay) {
-			spin_unlock_irqrestore(&port->driver_lock, flags);
-			msleep_interruptible(jiffies_to_msecs(port->close_delay));
-			spin_lock_irqsave(&port->driver_lock, flags);
+			set_current_state (TASK_INTERRUPTIBLE);
+			schedule_timeout(port->close_delay);
 		}
 		wake_up_interruptible(&port->open_wait);
 	}
-	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING | ASYNC_INITIALIZED);
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE|
+	                 ASYNC_CLOSING | ASYNC_INITIALIZED);
 	wake_up_interruptible(&port->close_wait);
 
+	restore_flags(flags);
 	func_exit ();
 }
 
@@ -734,12 +836,6 @@ void gs_set_termios (struct tty_struct * tty,
 	port = tty->driver_data;
 
 	if (!port) return;
-	if (!port->tty) {
-		/* This seems to happen when this is called after gs_close. */
-		gs_dprintk (GS_DEBUG_TERMIOS, "gs: Odd: port->tty is NULL\n");
-		port->tty = tty;
-	}
-
 
 	tiosp = tty->termios;
 
@@ -834,7 +930,7 @@ void gs_set_termios (struct tty_struct * tty,
 
 	if (!(old_termios->c_cflag & CLOCAL) &&
 	    (tty->termios->c_cflag & CLOCAL))
-		wake_up_interruptible(&port->gs.open_wait);
+		wake_up_interruptible(&info->open_wait);
 #endif
 
 	func_exit();
@@ -849,66 +945,65 @@ int gs_init_port(struct gs_port *port)
 	unsigned long flags;
 	unsigned long page;
 
-	func_enter ();
+	save_flags (flags);
+	if (!tmp_buf) {
+		page = get_free_page(GFP_KERNEL);
 
-        if (!tmp_buf) {
-		page = get_zeroed_page(GFP_KERNEL);
-		spin_lock_irqsave (&port->driver_lock, flags); /* Don't expect this to make a difference. */
+		cli (); /* Don't expect this to make a difference. */ 
 		if (tmp_buf)
 			free_page(page);
 		else
 			tmp_buf = (unsigned char *) page;
-		spin_unlock_irqrestore (&port->driver_lock, flags);
+		restore_flags (flags);
+
 		if (!tmp_buf) {
-			func_exit ();
 			return -ENOMEM;
 		}
 	}
 
-	if (port->flags & ASYNC_INITIALIZED) {
-		func_exit ();
+	if (port->flags & ASYNC_INITIALIZED)
 		return 0;
-	}
+
 	if (!port->xmit_buf) {
-		/* We may sleep in get_zeroed_page() */
+		/* We may sleep in get_free_page() */
 		unsigned long tmp;
 
-		tmp = get_zeroed_page(GFP_KERNEL);
-		spin_lock_irqsave (&port->driver_lock, flags);
+		tmp = get_free_page(GFP_KERNEL);
+
+		/* Spinlock? */
+		cli ();
 		if (port->xmit_buf) 
 			free_page (tmp);
 		else
 			port->xmit_buf = (unsigned char *) tmp;
-		spin_unlock_irqrestore(&port->driver_lock, flags);
-		if (!port->xmit_buf) {
-			func_exit ();
+		restore_flags (flags);
+
+		if (!port->xmit_buf)
 			return -ENOMEM;
-		}
 	}
 
-	spin_lock_irqsave (&port->driver_lock, flags);
+	cli();
+
 	if (port->tty) 
 		clear_bit(TTY_IO_ERROR, &port->tty->flags);
-	init_MUTEX(&port->port_write_sem);
+
 	port->xmit_cnt = port->xmit_head = port->xmit_tail = 0;
-	spin_unlock_irqrestore(&port->driver_lock, flags);
+
 	gs_set_termios(port->tty, NULL);
-	spin_lock_irqsave (&port->driver_lock, flags);
+
 	port->flags |= ASYNC_INITIALIZED;
 	port->flags &= ~GS_TX_INTEN;
 
-	spin_unlock_irqrestore(&port->driver_lock, flags);
-	func_exit ();
+	restore_flags(flags);
 	return 0;
 }
 
 
-int gs_setserial(struct gs_port *port, struct serial_struct __user *sp)
+int gs_setserial(struct gs_port *port, struct serial_struct *sp)
 {
 	struct serial_struct sio;
 
-	if (copy_from_user(&sio, sp, sizeof(struct serial_struct)))
-		return(-EFAULT);
+	copy_from_user(&sio, sp, sizeof(struct serial_struct));
 
 	if (!capable(CAP_SYS_ADMIN)) {
 		if ((sio.baud_base != port->baud_base) ||
@@ -938,7 +1033,7 @@ int gs_setserial(struct gs_port *port, struct serial_struct __user *sp)
  *      Generate the serial struct info.
  */
 
-int gs_getserial(struct gs_port *port, struct serial_struct __user *sp)
+void gs_getserial(struct gs_port *port, struct serial_struct *sp)
 {
 	struct serial_struct    sio;
 
@@ -960,24 +1055,19 @@ int gs_getserial(struct gs_port *port, struct serial_struct __user *sp)
 	if (port->rd->getserial)
 		port->rd->getserial (port, &sio);
 
-	if (copy_to_user(sp, &sio, sizeof(struct serial_struct)))
-		return -EFAULT;
-	return 0;
-
+	copy_to_user(sp, &sio, sizeof(struct serial_struct));
 }
 
 
 void gs_got_break(struct gs_port *port)
 {
-	func_enter ();
-
-	tty_insert_flip_char(port->tty, 0, TTY_BREAK);
-	tty_schedule_flip(port->tty);
 	if (port->flags & ASYNC_SAK) {
 		do_SAK (port->tty);
 	}
-
-	func_exit ();
+	*(port->tty->flip.flag_buf_ptr) = TTY_BREAK;
+	port->tty->flip.flag_buf_ptr++;
+	port->tty->flip.char_buf_ptr++;
+	port->tty->flip.count++;
 }
 
 
@@ -990,6 +1080,7 @@ EXPORT_SYMBOL(gs_flush_chars);
 EXPORT_SYMBOL(gs_stop);
 EXPORT_SYMBOL(gs_start);
 EXPORT_SYMBOL(gs_hangup);
+EXPORT_SYMBOL(gs_do_softint);
 EXPORT_SYMBOL(gs_block_til_ready);
 EXPORT_SYMBOL(gs_close);
 EXPORT_SYMBOL(gs_set_termios);

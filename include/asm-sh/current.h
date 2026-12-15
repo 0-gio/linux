@@ -6,13 +6,16 @@
  *
  */
 
-#include <linux/thread_info.h>
-
 struct task_struct;
 
 static __inline__ struct task_struct * get_current(void)
 {
-	return current_thread_info()->task;
+	struct task_struct *current;
+
+	__asm__("stc	r7_bank, %0"
+		:"=r" (current));
+
+	return current;
 }
 
 #define current get_current()

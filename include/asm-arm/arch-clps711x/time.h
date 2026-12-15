@@ -25,24 +25,19 @@ extern void clps711x_setup_timer(void);
 /*
  * IRQ handler for the timer
  */
-static irqreturn_t
-p720t_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+static void p720t_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	do_leds();
 	do_timer(regs);
-#ifndef CONFIG_SMP
-	update_process_times(user_mode(regs));
-#endif
 	do_profile(regs);
-	return IRQ_HANDLED;
 }
 
 /*
  * Set up timer interrupt, and return the current time in seconds.
  */
-void __init time_init(void)
+static inline void setup_timer(void)
 {
 	clps711x_setup_timer();
 	timer_irq.handler = p720t_timer_interrupt;
-	setup_irq(IRQ_TC2OI, &timer_irq);
+	setup_arm_irq(IRQ_TC2OI, &timer_irq);
 }

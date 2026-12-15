@@ -1,3 +1,6 @@
+/*
+ * BK Id: SCCS/s.types.h 1.10 10/15/01 22:51:33 paulus
+ */
 #ifndef _PPC_TYPES_H
 #define _PPC_TYPES_H
 
@@ -19,26 +22,12 @@ typedef unsigned long long __u64;
 
 typedef struct {
 	__u32 u[4];
-} __vector128;
-
-/*
- * XXX allowed outside of __KERNEL__ for now, until glibc gets
- * a proper set of asm headers of its own.  -- paulus
- */
-typedef unsigned short umode_t;
-
-#endif /* __ASSEMBLY__ */
+} __attribute((aligned(16))) __vector128;
 
 #ifdef __KERNEL__
 /*
  * These aren't exported outside the kernel to avoid name space clashes
  */
-#define BITS_PER_LONG 32
-
-#ifndef __ASSEMBLY__
-
-#include <linux/config.h>
-
 typedef signed char s8;
 typedef unsigned char u8;
 
@@ -53,19 +42,20 @@ typedef unsigned long long u64;
 
 typedef __vector128 vector128;
 
+#define BITS_PER_LONG 32
+
 /* DMA addresses are 32-bits wide */
 typedef u32 dma_addr_t;
 typedef u64 dma64_addr_t;
 
-#ifdef CONFIG_LBD
-typedef u64 sector_t;
-#define HAVE_SECTOR_T
-#endif
+#endif /* __KERNEL__ */
 
-typedef unsigned int kmem_bufctl_t;
+/*
+ * XXX allowed outside of __KERNEL__ for now, until glibc gets
+ * a proper set of asm headers of its own.  -- paulus
+ */
+typedef unsigned short umode_t;
 
 #endif /* __ASSEMBLY__ */
-
-#endif /* __KERNEL__ */
 
 #endif

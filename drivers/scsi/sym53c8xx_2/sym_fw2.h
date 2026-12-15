@@ -22,19 +22,32 @@
  *
  *-----------------------------------------------------------------------------
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
  *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Where this Software is combined with software released under the terms of 
+ * the GNU Public License ("GPL") and the terms of the GPL would require the 
+ * combined work to also be released under the terms of the GPL, the terms
+ * and conditions of this License will apply in addition to those of the
+ * GPL with the exception of any terms or conditions of this License that
+ * conflict with, or are expressly prohibited by, the GPL.
  *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
  */
 
 /*
@@ -215,6 +228,14 @@ struct SYM_FWB_SCR {
 struct SYM_FWZ_SCR {
 	u32 snooptest		[  6];
 	u32 snoopend		[  2];
+#ifdef SYM_OPT_NO_BUS_MEMORY_MAPPING
+	u32 start_ram		[  1];
+	u32 scripta0_ba		[  4];
+	u32 start_ram64		[  3];
+	u32 scripta0_ba64	[  3];
+	u32 scriptb0_ba64	[  6];
+	u32 ram_seg64		[  1];
+#endif
 };
 
 static struct SYM_FWA_SCR SYM_FWA_SCR = {
@@ -259,7 +280,7 @@ static struct SYM_FWA_SCR SYM_FWA_SCR = {
 	 *  The below GETJOB_BEGIN to GETJOB_END section of SCRIPTS 
 	 *  is a critical path. If it is partially executed, it then 
 	 *  may happen that the job address is not yet in the DSA 
-	 *  and the next queue position points to the next JOB.
+	 *  and the the next queue position points to the next JOB.
 	 */
 	SCR_LOAD_ABS (dsa, 4),
 		PADDR_B (startpos),
@@ -299,7 +320,7 @@ static struct SYM_FWA_SCR SYM_FWA_SCR = {
 	/*
 	 *  Now there are 4 possibilities:
 	 *
-	 *  (1) The chip loses arbitration.
+	 *  (1) The chip looses arbitration.
 	 *  This is ok, because it will try again,
 	 *  when the bus becomes idle.
 	 *  (But beware of the timeout function!)
@@ -1225,7 +1246,7 @@ static struct SYM_FWB_SCR SYM_FWB_SCR = {
 	 *  some target to reset or some disconnected 
 	 *  job to abort. Since error recovery is a serious 
 	 *  busyness, we will really reset the SCSI BUS, if 
-	 *  case of a SCSI interrupt occurring in this path.
+	 *  case of a SCSI interrupt occuring in this path.
 	 */
 #ifdef SYM_CONF_TARGET_ROLE_SUPPORT
 	/*
@@ -1923,5 +1944,51 @@ static struct SYM_FWZ_SCR SYM_FWZ_SCR = {
 	 */
 	SCR_INT,
 		99,
+#ifdef SYM_OPT_NO_BUS_MEMORY_MAPPING
+	/*
+	 *  We may use MEMORY MOVE instructions to load the on chip-RAM,
+	 *  if it happens that mapping PCI memory is not possible.
+	 *  But writing the RAM from the CPU is the preferred method, 
+	 *  since PCI 2.2 seems to disallow PCI self-mastering.
+	 */
+}/*-------------------------< START_RAM >------------------------*/,{
+	/*
+	 *  Load the script into on-chip RAM, 
+	 *  and jump to start point.
+	 */
+	SCR_COPY (sizeof(struct SYM_FWA_SCR)),
+}/*-------------------------< SCRIPTA0_BA >----------------------*/,{
+		0,
+		PADDR_A (start),
+	SCR_JUMP,
+		PADDR_A (init),
+}/*-------------------------< START_RAM64 >----------------------*/,{
+	/*
+	 *  Load the RAM and start for 64 bit PCI (895A,896).
+	 *  Both scripts (script and scripth) are loaded into 
+	 *  the RAM which is 8K (4K for 825A/875/895).
+	 *  We also need to load some 32-63 bit segments 
+	 *  address of the SCRIPTS processor.
+	 *  LOAD/STORE ABSOLUTE always refers to on-chip RAM 
+	 *  in our implementation. The main memory is 
+	 *  accessed using LOAD/STORE DSA RELATIVE.
+	 */
+	SCR_LOAD_REL (mmws, 4),
+		offsetof (struct sym_hcb, scr_ram_seg),
+	SCR_COPY (sizeof(struct SYM_FWA_SCR)),
+}/*-------------------------< SCRIPTA0_BA64 >--------------------*/,{
+		0,
+		PADDR_A (start),
+	SCR_COPY (sizeof(struct SYM_FWB_SCR)),
+}/*-------------------------< SCRIPTB0_BA64 >--------------------*/,{
+		0,
+		PADDR_B  (start64),
+	SCR_LOAD_REL (mmrs, 4),
+		offsetof (struct sym_hcb, scr_ram_seg),
+	SCR_JUMP64,
+		PADDR_B (start64),
+}/*-------------------------< RAM_SEG64 >------------------------*/,{
+		0,
+#endif /* SYM_OPT_NO_BUS_MEMORY_MAPPING */
 }/*-------------------------<>-----------------------------------*/
 };

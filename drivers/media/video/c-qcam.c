@@ -33,6 +33,7 @@
 #include <linux/mm.h>
 #include <linux/parport.h>
 #include <linux/sched.h>
+#include <linux/version.h>
 #include <linux/videodev.h>
 #include <asm/semaphore.h>
 #include <asm/uaccess.h>
@@ -103,7 +104,8 @@ static unsigned int qcam_await_ready1(struct qcam_device *qcam,
 	{
 		if (qcam_ready1(qcam) == value)
 			return 0;
-		msleep_interruptible(100);
+		current->state=TASK_INTERRUPTIBLE;
+		schedule_timeout(HZ/10);
 	}
 
 	/* Probably somebody pulled the plug out.  Not much we can do. */
@@ -128,7 +130,8 @@ static unsigned int qcam_await_ready2(struct qcam_device *qcam, int value)
 	{
 		if (qcam_ready2(qcam) == value)
 			return 0;
-		msleep_interruptible(100);
+		current->state=TASK_INTERRUPTIBLE;
+		schedule_timeout(HZ/10);
 	}
 
 	/* Probably somebody pulled the plug out.  Not much we can do. */
@@ -356,14 +359,14 @@ get_fragment:
 
 #define BUFSZ	150
 
-static long qc_capture(struct qcam_device *q, char __user *buf, unsigned long len)
+static long qc_capture(struct qcam_device *q, char *buf, unsigned long len)
 {
 	unsigned lines, pixelsperline, bitsperxfer;
 	unsigned int is_bi_dir = q->bidirectional;
 	size_t wantlen, outptr = 0;
 	char tmpbuf[BUFSZ];
 
-	if (!access_ok(VERIFY_WRITE, buf, len))
+	if (verify_area(VERIFY_WRITE, buf, len))
 		return -EFAULT;
 
 	/* Wait for camera to become ready */
@@ -422,7 +425,8 @@ static long qc_capture(struct qcam_device *q, char __user *buf, unsigned long le
 		wantlen -= t;
 		if (t < s)
 			break;
-		cond_resched();
+		if (current->need_resched)
+			schedule();
 	}
 
 	len = outptr;
@@ -441,7 +445,8 @@ static long qc_capture(struct qcam_device *q, char __user *buf, unsigned long le
 		int l;
 		do {
 			l = qcam_read_bytes(q, tmpbuf, 3);
-			cond_resched();
+			if (current->need_resched)
+				schedule();
 		} while (l && (tmpbuf[0] == 0x7e || tmpbuf[1] == 0x7e || tmpbuf[2] == 0x7e));
 		if (force_rgb) {
 			if (tmpbuf[0] != 0xe || tmpbuf[1] != 0x0 || tmpbuf[2] != 0xf)
@@ -473,7 +478,8 @@ static long qc_capture(struct qcam_device *q, char __user *buf, unsigned long le
 		int l;
 		do {
 			l = qcam_read_bytes(q, tmpbuf, 1);
-			cond_resched();
+			if (current->need_resched)
+				schedule();
 		} while (l && tmpbuf[0] == 0x7e);
 		l = qcam_read_bytes(q, tmpbuf+1, 2);
 		if (force_rgb) {
@@ -493,93 +499,125 @@ static long qc_capture(struct qcam_device *q, char __user *buf, unsigned long le
  *	Video4linux interfacing
  */
 
-static int qcam_do_ioctl(struct inode *inode, struct file *file,
-			 unsigned int cmd, void *arg)
+static int qcam_open(struct video_device *dev, int flags)
 {
-	struct video_device *dev = video_devdata(file);
+	return 0;
+}
+
+static void qcam_close(struct video_device *dev)
+{
+}
+
+static long qcam_write(struct video_device *v, const char *buf, unsigned long count, int noblock)
+{
+	return -EINVAL;
+}
+
+static int qcam_ioctl(struct video_device *dev, unsigned int cmd, void *arg)
+{
 	struct qcam_device *qcam=(struct qcam_device *)dev;
 	
 	switch(cmd)
 	{
 		case VIDIOCGCAP:
 		{
-			struct video_capability *b = arg;
-			strcpy(b->name, "Quickcam");
-			b->type = VID_TYPE_CAPTURE|VID_TYPE_SCALES;
-			b->channels = 1;
-			b->audios = 0;
-			b->maxwidth = 320;
-			b->maxheight = 240;
-			b->minwidth = 80;
-			b->minheight = 60;
+			struct video_capability b;
+			strcpy(b.name, "Quickcam");
+			b.type = VID_TYPE_CAPTURE|VID_TYPE_SCALES;
+			b.channels = 1;
+			b.audios = 0;
+			b.maxwidth = 320;
+			b.maxheight = 240;
+			b.minwidth = 80;
+			b.minheight = 60;
+			if(copy_to_user(arg, &b,sizeof(b)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCGCHAN:
 		{
-			struct video_channel *v = arg;
-			if(v->channel!=0)
+			struct video_channel v;
+			if(copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if(v.channel!=0)
 				return -EINVAL;
-			v->flags=0;
-			v->tuners=0;
+			v.flags=0;
+			v.tuners=0;
 			/* Good question.. its composite or SVHS so.. */
-			v->type = VIDEO_TYPE_CAMERA;
-			strcpy(v->name, "Camera");
+			v.type = VIDEO_TYPE_CAMERA;
+			strcpy(v.name, "Camera");
+			if(copy_to_user(arg, &v, sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCSCHAN:
 		{
-			struct video_channel *v = arg;
-			if(v->channel!=0)
+			int v;
+			if(copy_from_user(&v, arg,sizeof(v)))
+				return -EFAULT;
+			if(v!=0)
 				return -EINVAL;
 			return 0;
 		}
 		case VIDIOCGTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner)
+			struct video_tuner v;
+			if(copy_from_user(&v, arg, sizeof(v))!=0)
+				return -EFAULT;
+			if(v.tuner)
 				return -EINVAL;
-			memset(v,0,sizeof(*v));
-			strcpy(v->name, "Format");
-			v->mode = VIDEO_MODE_AUTO;
+			strcpy(v.name, "Format");
+			v.rangelow=0;
+			v.rangehigh=0;
+			v.flags= 0;
+			v.mode = VIDEO_MODE_AUTO;
+			if(copy_to_user(arg,&v,sizeof(v))!=0)
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCSTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner)
+			struct video_tuner v;
+			if(copy_from_user(&v, arg, sizeof(v))!=0)
+				return -EFAULT;
+			if(v.tuner)
 				return -EINVAL;
-			if(v->mode!=VIDEO_MODE_AUTO)
+			if(v.mode!=VIDEO_MODE_AUTO)
 				return -EINVAL;
 			return 0;
 		}
 		case VIDIOCGPICT:
 		{
-			struct video_picture *p = arg;
-			p->colour=0x8000;
-			p->hue=0x8000;
-			p->brightness=qcam->brightness<<8;
-			p->contrast=qcam->contrast<<8;
-			p->whiteness=qcam->whitebal<<8;
-			p->depth=24;
-			p->palette=VIDEO_PALETTE_RGB24;
+			struct video_picture p;
+			p.colour=0x8000;
+			p.hue=0x8000;
+			p.brightness=qcam->brightness<<8;
+			p.contrast=qcam->contrast<<8;
+			p.whiteness=qcam->whitebal<<8;
+			p.depth=24;
+			p.palette=VIDEO_PALETTE_RGB24;
+			if(copy_to_user(arg, &p, sizeof(p)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCSPICT:
 		{
-			struct video_picture *p = arg;
+			struct video_picture p;
+			if(copy_from_user(&p, arg, sizeof(p)))
+				return -EFAULT;
 
 			/*
 			 *	Sanity check args
 			 */
-			if (p->depth != 24 || p->palette != VIDEO_PALETTE_RGB24)
+			if (p.depth != 24 || p.palette != VIDEO_PALETTE_RGB24)
 				return -EINVAL;
 			
 			/*
 			 *	Now load the camera.
 			 */
-			qcam->brightness = p->brightness>>8;
-			qcam->contrast = p->contrast>>8;
-			qcam->whitebal = p->whiteness>>8;
+			qcam->brightness = p.brightness>>8;
+			qcam->contrast = p.contrast>>8;
+			qcam->whitebal = p.whiteness>>8;
 
 			down(&qcam->lock);			
 			parport_claim_or_block(qcam->pdev);
@@ -590,28 +628,30 @@ static int qcam_do_ioctl(struct inode *inode, struct file *file,
 		}
 		case VIDIOCSWIN:
 		{
-			struct video_window *vw = arg;
+			struct video_window vw;
 
-			if(vw->flags)
+			if(copy_from_user(&vw, arg,sizeof(vw)))
+				return -EFAULT;
+			if(vw.flags)
 				return -EINVAL;
-			if(vw->clipcount)
+			if(vw.clipcount)
 				return -EINVAL;
-			if(vw->height<60||vw->height>240)
+			if(vw.height<60||vw.height>240)
 				return -EINVAL;
-			if(vw->width<80||vw->width>320)
+			if(vw.width<80||vw.width>320)
 				return -EINVAL;
 				
 			qcam->width = 80;
 			qcam->height = 60;
 			qcam->mode = QC_DECIMATION_4;
 			
-			if(vw->width>=160 && vw->height>=120)
+			if(vw.width>=160 && vw.height>=120)
 			{
 				qcam->width = 160;
 				qcam->height = 120;
 				qcam->mode = QC_DECIMATION_2;
 			}
-			if(vw->width>=320 && vw->height>=240)
+			if(vw.width>=320 && vw.height>=240)
 			{
 				qcam->width = 320;
 				qcam->height = 240;
@@ -619,7 +659,7 @@ static int qcam_do_ioctl(struct inode *inode, struct file *file,
 			}
 			qcam->mode |= QC_MILLIONS;
 #if 0
-			if(vw->width>=640 && vw->height>=480)
+			if(vw.width>=640 && vw.height>=480)
 			{
 				qcam->width = 640;
 				qcam->height = 480;
@@ -637,20 +677,28 @@ static int qcam_do_ioctl(struct inode *inode, struct file *file,
 		}
 		case VIDIOCGWIN:
 		{
-			struct video_window *vw = arg;
-			memset(vw, 0, sizeof(*vw));
-			vw->width=qcam->width;
-			vw->height=qcam->height;
+			struct video_window vw;
+			memset(&vw, 0, sizeof(vw));
+			vw.width=qcam->width;
+			vw.height=qcam->height;
+			if(copy_to_user(arg, &vw, sizeof(vw)))
+				return -EFAULT;
 			return 0;
 		}
+		case VIDIOCCAPTURE:
+			return -EINVAL;
+		case VIDIOCGFBUF:
+			return -EINVAL;
+		case VIDIOCSFBUF:
+			return -EINVAL;
 		case VIDIOCKEY:
 			return 0;
-		case VIDIOCCAPTURE:
-		case VIDIOCGFBUF:
-		case VIDIOCSFBUF:
 		case VIDIOCGFREQ:
+			return -EINVAL;
 		case VIDIOCSFREQ:
+			return -EINVAL;
 		case VIDIOCGAUDIO:
+			return -EINVAL;
 		case VIDIOCSAUDIO:
 			return -EINVAL;
 		default:
@@ -659,16 +707,8 @@ static int qcam_do_ioctl(struct inode *inode, struct file *file,
 	return 0;
 }
 
-static int qcam_ioctl(struct inode *inode, struct file *file,
-		     unsigned int cmd, unsigned long arg)
+static long qcam_read(struct video_device *v, char *buf, unsigned long count,  int noblock)
 {
-	return video_usercopy(inode, file, cmd, arg, qcam_do_ioctl);
-}
-
-static ssize_t qcam_read(struct file *file, char __user *buf,
-			 size_t count, loff_t *ppos)
-{
-	struct video_device *v = video_devdata(file);
 	struct qcam_device *qcam=(struct qcam_device *)v;
 	int len;
 
@@ -682,22 +722,17 @@ static ssize_t qcam_read(struct file *file, char __user *buf,
 }
 
 /* video device template */
-static struct file_operations qcam_fops = {
-	.owner		= THIS_MODULE,
-	.open           = video_exclusive_open,
-	.release        = video_exclusive_release,
-	.ioctl          = qcam_ioctl,
-	.read		= qcam_read,
-	.llseek         = no_llseek,
-};
-
 static struct video_device qcam_template=
 {
-	.owner		= THIS_MODULE,
-	.name		= "Colour QuickCam",
-	.type		= VID_TYPE_CAPTURE,
-	.hardware	= VID_HARDWARE_QCAM_C,
-	.fops           = &qcam_fops,
+	owner:		THIS_MODULE,
+	name:		"Colour QuickCam",
+	type:		VID_TYPE_CAPTURE,
+	hardware:	VID_HARDWARE_QCAM_C,
+	open:		qcam_open,
+	close:		qcam_close,
+	read:		qcam_read,
+	write:		qcam_write,
+	ioctl:		qcam_ioctl,
 };
 
 /* Initialize the QuickCam driver control structure. */
@@ -741,7 +776,7 @@ static struct qcam_device *qcam_init(struct parport *port)
 static struct qcam_device *qcams[MAX_CAMS];
 static unsigned int num_cams = 0;
 
-static int init_cqcam(struct parport *port)
+int init_cqcam(struct parport *port)
 {
 	struct qcam_device *qcam;
 
@@ -798,7 +833,7 @@ static int init_cqcam(struct parport *port)
 	return 0;
 }
 
-static void close_cqcam(struct qcam_device *qcam)
+void close_cqcam(struct qcam_device *qcam)
 {
 	video_unregister_device(&qcam->vdev);
 	parport_unregister_device(qcam->pdev);
@@ -816,9 +851,10 @@ static void cq_detach(struct parport *port)
 }
 
 static struct parport_driver cqcam_driver = {
-	.name = "cqcam",
-	.attach = cq_attach,
-	.detach = cq_detach,
+	"cqcam",
+	cq_attach,
+	cq_detach,
+	NULL
 };
 
 static int __init cqcam_init (void)
@@ -842,14 +878,13 @@ MODULE_AUTHOR("Philip Blundell <philb@gnu.org>");
 MODULE_DESCRIPTION(BANNER);
 MODULE_LICENSE("GPL");
 
-/* FIXME: parport=auto would never have worked, surely? --RR */
 MODULE_PARM_DESC(parport ,"parport=<auto|n[,n]...> for port detection method\n\
 probe=<0|1|2> for camera detection method\n\
 force_rgb=<0|1> for RGB data format (default BGR)");
-module_param_array(parport, int, NULL, 0);
-module_param(probe, int, 0);
-module_param(force_rgb, bool, 0);
-module_param(video_nr, int, 0);
+MODULE_PARM(parport, "1-" __MODULE_STRING(MAX_CAMS) "i");
+MODULE_PARM(probe, "i");
+MODULE_PARM(force_rgb, "i");
+MODULE_PARM(video_nr,"i");
 
 module_init(cqcam_init);
 module_exit(cqcam_cleanup);

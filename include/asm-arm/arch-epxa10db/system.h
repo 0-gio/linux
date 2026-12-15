@@ -24,13 +24,13 @@
 
 #include <asm/arch/platform.h>
 
-static inline void arch_idle(void)
+static void arch_idle(void)
 {
 	/*
 	 * This should do all the clock switching
 	 * and wait for interrupt tricks
 	 */
-	cpu_do_idle();
+	cpu_do_idle(0);
 }
 
 extern __inline__ void arch_reset(char mode)

@@ -6,10 +6,9 @@
  * Portions derived from work (c) 1995,1996 Christian Vogelgsang.
  */
 
-#include <linux/buffer_head.h>
 #include <linux/efs_fs.h>
 
-int efs_get_block(struct inode *inode, sector_t iblock,
+int efs_get_block(struct inode *inode, long iblock,
 		  struct buffer_head *bh_result, int create)
 {
 	int error = -EROFS;
@@ -30,8 +29,11 @@ int efs_get_block(struct inode *inode, sector_t iblock,
 		return 0;
 	}
 	phys = efs_map_block(inode, iblock);
-	if (phys)
-		map_bh(bh_result, inode->i_sb, phys);
+	if (phys) {
+		bh_result->b_dev = inode->i_dev;
+		bh_result->b_blocknr = phys;
+		bh_result->b_state |= (1UL << BH_Mapped);
+	}
 	return 0;
 }
 

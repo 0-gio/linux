@@ -1,4 +1,4 @@
-/* $Id: act2000_isa.c,v 1.11.6.3 2001/09/23 22:24:32 kai Exp $
+/* $Id: act2000_isa.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * ISDN lowlevel-module for the IBM ISDN-S0 Active 2000 (ISA-Version).
  *
@@ -12,11 +12,21 @@
  *
  */
 
+#define __NO_VERSION__
 #include "act2000.h"
 #include "act2000_isa.h"
 #include "capi.h"
 
 static act2000_card *irq2card_map[16];
+
+static void
+act2000_isa_delay(long t)
+{
+        sti();
+        set_current_state(TASK_INTERRUPTIBLE);
+        schedule_timeout(t);
+        sti();
+}
 
 /*
  * Reset Controller, then try to read the Card's signature.
@@ -55,14 +65,12 @@ act2000_isa_detect(unsigned short portbase)
 {
         int ret = 0;
 
-	if (request_region(portbase, ACT2000_PORTLEN, "act2000isa")) {
+        if (!check_region(portbase, ISA_REGION))
                 ret = act2000_isa_reset(portbase);
-		release_region(portbase, ISA_REGION);
-	}
         return ret;
 }
 
-static irqreturn_t
+static void
 act2000_isa_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
         act2000_card *card = irq2card_map[irq];
@@ -71,7 +79,7 @@ act2000_isa_interrupt(int irq, void *dev_id, struct pt_regs *regs)
         if (!card) {
                 printk(KERN_WARNING
                        "act2000: Spurious interrupt!\n");
-                return IRQ_NONE;
+                return;
         }
         istatus = (inb(ISA_PORT_ISR) & 0x07);
         if (istatus & ISA_ISR_OUT) {
@@ -88,7 +96,6 @@ act2000_isa_interrupt(int irq, void *dev_id, struct pt_regs *regs)
         }
 	if (istatus)
 		printk(KERN_DEBUG "act2000: ?IRQ %d %02x\n", irq, istatus);
-	return IRQ_HANDLED;
 }
 
 static void
@@ -170,13 +177,13 @@ act2000_isa_config_port(act2000_card * card, unsigned short portbase)
                 release_region(card->port, ISA_REGION);
                 card->flags &= ~ACT2000_FLAGS_PVALID;
         }
-	if (request_region(portbase, ACT2000_PORTLEN, card->regname) == NULL)
-		return -EBUSY;
-	else {
+        if (!check_region(portbase, ISA_REGION)) {
+                request_region(portbase, ACT2000_PORTLEN, card->regname);
                 card->port = portbase;
                 card->flags |= ACT2000_FLAGS_PVALID;
                 return 0;
         }
+        return -EBUSY;
 }
 
 /*
@@ -187,7 +194,8 @@ act2000_isa_release(act2000_card * card)
 {
         unsigned long flags;
 
-        spin_lock_irqsave(&card->lock, flags);
+        save_flags(flags);
+        cli();
         if (card->flags & ACT2000_FLAGS_IVALID) {
                 free_irq(card->irq, NULL);
                 irq2card_map[card->irq] = NULL;
@@ -196,7 +204,7 @@ act2000_isa_release(act2000_card * card)
         if (card->flags & ACT2000_FLAGS_PVALID)
                 release_region(card->port, ISA_REGION);
         card->flags &= ~ACT2000_FLAGS_PVALID;
-        spin_unlock_irqrestore(&card->lock, flags);
+        restore_flags(flags);
 }
 
 static int
@@ -307,7 +315,8 @@ act2000_isa_send(act2000_card * card)
         if (test_and_set_bit(ACT2000_LOCK_TX, (void *) &card->ilock) != 0)
 		return;
 	while (1) {
-		spin_lock_irqsave(&card->lock, flags);
+		save_flags(flags);
+		cli();
 		if (!(card->sbuf)) {
 			if ((card->sbuf = skb_dequeue(&card->sndq))) {
 				card->ack_msg = card->sbuf->data;
@@ -320,7 +329,7 @@ act2000_isa_send(act2000_card * card)
 				}
 			}
 		}
-		spin_unlock_irqrestore(&card->lock, flags);
+		restore_flags(flags);
 		if (!(card->sbuf)) {
 			/* No more data to send */
 			test_and_clear_bit(ACT2000_LOCK_TX, (void *) &card->ilock);
@@ -398,26 +407,27 @@ act2000_isa_getid(act2000_card * card)
  * Download microcode into card, check Firmware signature.
  */
 int
-act2000_isa_download(act2000_card * card, act2000_ddef __user * cb)
+act2000_isa_download(act2000_card * card, act2000_ddef * cb)
 {
         unsigned int length;
+        int ret;
         int l;
         int c;
         long timeout;
         u_char *b;
-        u_char __user *p;
+        u_char *p;
         u_char *buf;
         act2000_ddef cblock;
 
         if (!act2000_isa_reset(card->port))
                 return -ENXIO;
-        msleep_interruptible(500);
-        if (copy_from_user(&cblock, cb, sizeof(cblock)))
+        act2000_isa_delay(HZ / 2);
+        if(copy_from_user(&cblock, (char *) cb, sizeof(cblock)))
         	return -EFAULT;
         length = cblock.length;
         p = cblock.buffer;
-        if (!access_ok(VERIFY_READ, p, length))
-                return -EFAULT;
+        if ((ret = verify_area(VERIFY_READ, (void *) p, length)))
+                return ret;
         buf = (u_char *) kmalloc(1024, GFP_KERNEL);
         if (!buf)
                 return -ENOMEM;
@@ -426,10 +436,7 @@ act2000_isa_download(act2000_card * card, act2000_ddef __user * cb)
                 l = (length > 1024) ? 1024 : length;
                 c = 0;
                 b = buf;
-                if (copy_from_user(buf, p, l)) {
-                        kfree(buf);
-                        return -EFAULT;
-                }
+                copy_from_user(buf, p, l);
                 while (c < l) {
                         if (act2000_isa_writeb(card, *b++)) {
                                 printk(KERN_WARNING
@@ -444,6 +451,6 @@ act2000_isa_download(act2000_card * card, act2000_ddef __user * cb)
                 p += l;
         }
         kfree(buf);
-        msleep_interruptible(500);
+        act2000_isa_delay(HZ / 2);
         return (act2000_isa_getid(card));
 }

@@ -43,30 +43,81 @@
  */
 
 #include <linux/config.h>
+#include <linux/sched.h>
+#include <linux/minix_fs.h>
+#include <linux/ext2_fs.h>
+#include <linux/romfs_fs.h>
+#include <linux/squashfs_fs.h>
+#include <linux/fs.h>
+#include <linux/kernel.h>
+#include <linux/hdreg.h>
 #include <linux/string.h>
+#include <linux/mm.h>
+#include <linux/mman.h>
 #include <linux/slab.h>
-#include <asm/atomic.h>
-#include <linux/bio.h>
+#include <linux/ioctl.h>
+#include <linux/fd.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/init.h>
 #include <linux/devfs_fs_kernel.h>
-#include <linux/pagemap.h>
-#include <linux/blkdev.h>
-#include <linux/genhd.h>
-#include <linux/buffer_head.h>		/* for invalidate_bdev() */
-#include <linux/backing-dev.h>
-#include <linux/blkpg.h>
-#include <linux/writeback.h>
+#include <linux/smp_lock.h>
 
+#include <asm/system.h>
 #include <asm/uaccess.h>
+#include <asm/byteorder.h>
+
+#if defined(CONFIG_TI_FILESYSTEM)
+#include <asm/mips-boards/prom.h>
+extern char *prom_getenv(char *name);
+#endif /* CONFIG_TI_FILESYSTEM */
+
+
+extern void wait_for_keypress(void);
+
+
+/*
+ * 35 has been officially registered as the RAMDISK major number, but
+ * so is the original MAJOR number of 1.  We're using 1 in
+ * include/linux/major.h for now
+ */
+#define MAJOR_NR RAMDISK_MAJOR
+#include <linux/blk.h>
+#include <linux/blkpg.h>
+
+/* The RAM disk size is now a parameter */
+#define NUM_RAMDISKS 16		/* This cannot be overridden (yet) */
+
+#ifndef MODULE
+/* We don't have to load RAM disks or gunzip them in a module. */
+#define RD_LOADER
+#define BUILD_CRAMDISK
+
+#if defined(CONFIG_TI_FILESYSTEM)
+static void tirg_load_image(int);
+typedef unsigned char  uch;
+static char *input_data;
+static uch *flash;
+static char *fs_ptr_s;
+static int ticrd_load(uch *indata, struct file *outfp);
+void rd_load(void);
+#else /* !CONFIG_TI_FILESYSTEM*/
+static int crd_load(struct file *fp, struct file *outfp);
+#endif /* CONFIG_TI_FILESYSTEM */
+
+#ifdef CONFIG_BLK_DEV_INITRD
+static int initrd_users;
+#endif /* CONFIG_BLK_DEV_INITRD */
+#endif /* !MODULE */
 
 /* Various static variables go here.  Most are used only in the RAM disk code.
  */
 
-static struct gendisk *rd_disks[CONFIG_BLK_DEV_RAM_COUNT];
-static struct block_device *rd_bdev[CONFIG_BLK_DEV_RAM_COUNT];/* Protected device data */
-static struct request_queue *rd_queue[CONFIG_BLK_DEV_RAM_COUNT];
+static unsigned long rd_length[NUM_RAMDISKS];	/* Size of RAM disks in bytes   */
+static int rd_hardsec[NUM_RAMDISKS];		/* Size of real blocks in bytes */
+static int rd_blocksizes[NUM_RAMDISKS];		/* Size of 1024 byte blocks :)  */
+static int rd_kbsize[NUM_RAMDISKS];		/* Size in blocks of 1024 bytes */
+static devfs_handle_t devfs_handle;
+static struct block_device *rd_bdev[NUM_RAMDISKS];/* Protected device data */
 
 /*
  * Parameters for the boot-loading of the RAM disk.  These are set by
@@ -86,171 +137,184 @@ int rd_size = CONFIG_BLK_DEV_RAM_SIZE;		/* Size of the RAM disks */
  * behaviour. The default is still BLOCK_SIZE (needed by rd_load_image that
  * supposes the filesystem in the image uses a BLOCK_SIZE blocksize).
  */
-static int rd_blocksize = BLOCK_SIZE;		/* blocksize of the RAM disks */
+int rd_blocksize = BLOCK_SIZE;			/* blocksize of the RAM disks */
+
+#ifndef MODULE
+
+int rd_doload;			/* 1 = load RAM disk, 0 = don't load */
+int rd_prompt = 1;		/* 1 = prompt for RAM disk, 0 = don't prompt */
+int rd_image_start;		/* starting block # of image */
+
+#ifdef CONFIG_BLK_DEV_INITRD
+unsigned long initrd_start, initrd_end;
+int mount_initrd = 1;		/* zero if initrd should not be mounted */
+int initrd_below_start_ok;
+
+static int __init no_initrd(char *str)
+{
+	mount_initrd = 0;
+	return 1;
+}
+
+__setup("noinitrd", no_initrd);
+
+#endif
+
+static int __init ramdisk_start_setup(char *str)
+{
+	rd_image_start = simple_strtol(str,NULL,0);
+	return 1;
+}
+
+static int __init load_ramdisk(char *str)
+{
+	rd_doload = simple_strtol(str,NULL,0) & 3;
+	return 1;
+}
+
+static int __init prompt_ramdisk(char *str)
+{
+	rd_prompt = simple_strtol(str,NULL,0) & 1;
+	return 1;
+}
+
+static int __init ramdisk_size(char *str)
+{
+	rd_size = simple_strtol(str,NULL,0);
+	return 1;
+}
+
+static int __init ramdisk_size2(char *str)
+{
+	return ramdisk_size(str);
+}
+
+static int __init ramdisk_blocksize(char *str)
+{
+	rd_blocksize = simple_strtol(str,NULL,0);
+	return 1;
+}
+
+__setup("ramdisk_start=", ramdisk_start_setup);
+__setup("load_ramdisk=", load_ramdisk);
+__setup("prompt_ramdisk=", prompt_ramdisk);
+__setup("ramdisk=", ramdisk_size);
+__setup("ramdisk_size=", ramdisk_size2);
+__setup("ramdisk_blocksize=", ramdisk_blocksize);
+
+#endif /* CONFIG_BLK_DEV_INITRD */
 
 /*
  * Copyright (C) 2000 Linus Torvalds.
  *               2000 Transmeta Corp.
  * aops copied from ramfs.
  */
-
-/*
- * If a ramdisk page has buffers, some may be uptodate and some may be not.
- * To bring the page uptodate we zero out the non-uptodate buffers.  The
- * page must be locked.
- */
-static void make_page_uptodate(struct page *page)
+static int ramdisk_readpage(struct file *file, struct page * page)
 {
-	if (page_has_buffers(page)) {
-		struct buffer_head *bh = page_buffers(page);
-		struct buffer_head *head = bh;
-
-		do {
-			if (!buffer_uptodate(bh)) {
-				memset(bh->b_data, 0, bh->b_size);
-				/*
-				 * akpm: I'm totally undecided about this.  The
-				 * buffer has just been magically brought "up to
-				 * date", but nobody should want to be reading
-				 * it anyway, because it hasn't been used for
-				 * anything yet.  It is still in a "not read
-				 * from disk yet" state.
-				 *
-				 * But non-uptodate buffers against an uptodate
-				 * page are against the rules.  So do it anyway.
-				 */
-				 set_buffer_uptodate(bh);
-			}
-		} while ((bh = bh->b_this_page) != head);
-	} else {
-		memset(page_address(page), 0, PAGE_CACHE_SIZE);
+	if (!Page_Uptodate(page)) {
+		memset(kmap(page), 0, PAGE_CACHE_SIZE);
+		kunmap(page);
+		flush_dcache_page(page);
+		SetPageUptodate(page);
 	}
-	flush_dcache_page(page);
-	SetPageUptodate(page);
-}
-
-static int ramdisk_readpage(struct file *file, struct page *page)
-{
-	if (!PageUptodate(page))
-		make_page_uptodate(page);
-	unlock_page(page);
+	UnlockPage(page);
 	return 0;
 }
 
-static int ramdisk_prepare_write(struct file *file, struct page *page,
-				unsigned offset, unsigned to)
+static int ramdisk_prepare_write(struct file *file, struct page *page, unsigned offset, unsigned to)
 {
-	if (!PageUptodate(page))
-		make_page_uptodate(page);
-	return 0;
-}
-
-static int ramdisk_commit_write(struct file *file, struct page *page,
-				unsigned offset, unsigned to)
-{
-	set_page_dirty(page);
-	return 0;
-}
-
-/*
- * ->writepage to the the blockdev's mapping has to redirty the page so that the
- * VM doesn't go and steal it.  We return WRITEPAGE_ACTIVATE so that the VM
- * won't try to (pointlessly) write the page again for a while.
- *
- * Really, these pages should not be on the LRU at all.
- */
-static int ramdisk_writepage(struct page *page, struct writeback_control *wbc)
-{
-	if (!PageUptodate(page))
-		make_page_uptodate(page);
+	if (!Page_Uptodate(page)) {
+		void *addr = page_address(page);
+		memset(addr, 0, PAGE_CACHE_SIZE);
+		flush_dcache_page(page);
+		SetPageUptodate(page);
+	}
 	SetPageDirty(page);
-	if (wbc->for_reclaim)
-		return WRITEPAGE_ACTIVATE;
-	unlock_page(page);
 	return 0;
 }
 
-/*
- * This is a little speedup thing: short-circuit attempts to write back the
- * ramdisk blockdev inode to its non-existent backing store.
- */
-static int ramdisk_writepages(struct address_space *mapping,
-				struct writeback_control *wbc)
+static int ramdisk_commit_write(struct file *file, struct page *page, unsigned offset, unsigned to)
 {
-	return 0;
-}
-
-/*
- * ramdisk blockdev pages have their own ->set_page_dirty() because we don't
- * want them to contribute to dirty memory accounting.
- */
-static int ramdisk_set_page_dirty(struct page *page)
-{
-	SetPageDirty(page);
 	return 0;
 }
 
 static struct address_space_operations ramdisk_aops = {
-	.readpage	= ramdisk_readpage,
-	.prepare_write	= ramdisk_prepare_write,
-	.commit_write	= ramdisk_commit_write,
-	.writepage	= ramdisk_writepage,
-	.set_page_dirty	= ramdisk_set_page_dirty,
-	.writepages	= ramdisk_writepages,
+	readpage: ramdisk_readpage,
+	writepage: fail_writepage,
+	prepare_write: ramdisk_prepare_write,
+	commit_write: ramdisk_commit_write,
 };
 
-static int rd_blkdev_pagecache_IO(int rw, struct bio_vec *vec, sector_t sector,
-				struct address_space *mapping)
+static int rd_blkdev_pagecache_IO(int rw, struct buffer_head * sbh, int minor)
 {
-	pgoff_t index = sector >> (PAGE_CACHE_SHIFT - 9);
-	unsigned int vec_offset = vec->bv_offset;
-	int offset = (sector << 9) & ~PAGE_CACHE_MASK;
-	int size = vec->bv_len;
-	int err = 0;
+	struct address_space * mapping;
+	unsigned long index;
+	int offset, size, err;
+
+	err = -EIO;
+	err = 0;
+	mapping = rd_bdev[minor]->bd_inode->i_mapping;
+
+	index = sbh->b_rsector >> (PAGE_CACHE_SHIFT - 9);
+	offset = (sbh->b_rsector << 9) & ~PAGE_CACHE_MASK;
+	size = sbh->b_size;
 
 	do {
 		int count;
-		struct page *page;
-		char *src;
-		char *dst;
+		struct page ** hash;
+		struct page * page;
+		char * src, * dst;
+		int unlock = 0;
 
 		count = PAGE_CACHE_SIZE - offset;
 		if (count > size)
 			count = size;
 		size -= count;
 
-		page = grab_cache_page(mapping, index);
+		hash = page_hash(mapping, index);
+		page = __find_get_page(mapping, index, hash);
 		if (!page) {
+			page = grab_cache_page(mapping, index);
 			err = -ENOMEM;
-			goto out;
-		}
+			if (!page)
+				goto out;
+			err = 0;
 
-		if (!PageUptodate(page))
-			make_page_uptodate(page);
+			if (!Page_Uptodate(page)) {
+				memset(kmap(page), 0, PAGE_CACHE_SIZE);
+				kunmap(page);
+				SetPageUptodate(page);
+			}
+
+			unlock = 1;
+		}
 
 		index++;
 
 		if (rw == READ) {
-			src = kmap_atomic(page, KM_USER0) + offset;
-			dst = kmap_atomic(vec->bv_page, KM_USER1) + vec_offset;
+			src = kmap(page);
+			src += offset;
+			dst = bh_kmap(sbh);
 		} else {
-			src = kmap_atomic(vec->bv_page, KM_USER0) + vec_offset;
-			dst = kmap_atomic(page, KM_USER1) + offset;
+			dst = kmap(page);
+			dst += offset;
+			src = bh_kmap(sbh);
 		}
 		offset = 0;
-		vec_offset += count;
 
 		memcpy(dst, src, count);
 
-		kunmap_atomic(src, KM_USER0);
-		kunmap_atomic(dst, KM_USER1);
+		kunmap(page);
+		bh_kunmap(sbh);
 
-		if (rw == READ)
-			flush_dcache_page(vec->bv_page);
-		else
-			set_page_dirty(page);
-		unlock_page(page);
-		put_page(page);
+		if (rw == READ) {
+			flush_dcache_page(page);
+		} else {
+			SetPageDirty(page);
+		}
+		if (unlock)
+			UnlockPage(page);
+		__free_page(page);
 	} while (size);
 
  out:
@@ -265,251 +329,902 @@ static int rd_blkdev_pagecache_IO(int rw, struct bio_vec *vec, sector_t sector,
  * 19-JAN-1998  Richard Gooch <rgooch@atnf.csiro.au>  Added devfs support
  *
  */
-static int rd_make_request(request_queue_t *q, struct bio *bio)
+static int rd_make_request(request_queue_t * q, int rw, struct buffer_head *sbh)
 {
-	struct block_device *bdev = bio->bi_bdev;
-	struct address_space * mapping = bdev->bd_inode->i_mapping;
-	sector_t sector = bio->bi_sector;
-	unsigned long len = bio->bi_size >> 9;
-	int rw = bio_data_dir(bio);
-	struct bio_vec *bvec;
-	int ret = 0, i;
+	unsigned int minor;
+	unsigned long offset, len;
 
-	if (sector + len > get_capacity(bdev->bd_disk))
+	minor = MINOR(sbh->b_rdev);
+
+	if (minor >= NUM_RAMDISKS)
+		goto fail;
+
+
+	offset = sbh->b_rsector << 9;
+	len = sbh->b_size;
+
+	if ((offset + len) > rd_length[minor])
 		goto fail;
 
 	if (rw==READA)
 		rw=READ;
-
-	bio_for_each_segment(bvec, bio, i) {
-		ret |= rd_blkdev_pagecache_IO(rw, bvec, sector, mapping);
-		sector += bvec->bv_len >> 9;
+	if ((rw != READ) && (rw != WRITE)) {
+		printk(KERN_INFO "RAMDISK: bad command: %d\n", rw);
+		goto fail;
 	}
-	if (ret)
+
+	if (rd_blkdev_pagecache_IO(rw, sbh, minor))
 		goto fail;
 
-	bio_endio(bio, bio->bi_size, 0);
+	sbh->b_end_io(sbh,1);
 	return 0;
-fail:
-	bio_io_error(bio, bio->bi_size);
+ fail:
+	sbh->b_end_io(sbh,0);
 	return 0;
-} 
+}
 
-static int rd_ioctl(struct inode *inode, struct file *file,
-			unsigned int cmd, unsigned long arg)
+static int rd_ioctl(struct inode *inode, struct file *file, unsigned int cmd, unsigned long arg)
 {
-	int error;
-	struct block_device *bdev = inode->i_bdev;
+	int error = -EINVAL;
+	unsigned int minor;
 
-	if (cmd != BLKFLSBUF)
-		return -ENOTTY;
+	if (!inode || !inode->i_rdev)
+		goto out;
 
-	/*
-	 * special: we want to release the ramdisk memory, it's not like with
-	 * the other blockdevices where this ioctl only flushes away the buffer
-	 * cache
-	 */
-	error = -EBUSY;
-	down(&bdev->bd_sem);
-	if (bdev->bd_openers <= 2) {
-		truncate_inode_pages(bdev->bd_inode->i_mapping, 0);
-		error = 0;
-	}
-	up(&bdev->bd_sem);
+	minor = MINOR(inode->i_rdev);
+
+	switch (cmd) {
+		case BLKFLSBUF:
+			if (!capable(CAP_SYS_ADMIN))
+				return -EACCES;
+			/* special: we want to release the ramdisk memory,
+			   it's not like with the other blockdevices where
+			   this ioctl only flushes away the buffer cache. */
+			error = -EBUSY;
+			down(&inode->i_bdev->bd_sem);
+			if (inode->i_bdev->bd_openers <= 2) {
+				truncate_inode_pages(inode->i_mapping, 0);
+				error = 0;
+			}
+			up(&inode->i_bdev->bd_sem);
+			break;
+         	case BLKGETSIZE:   /* Return device size */
+			if (!arg)
+				break;
+			error = put_user(rd_kbsize[minor] << 1, (unsigned long *) arg);
+			break;
+         	case BLKGETSIZE64:
+			error = put_user((u64)rd_kbsize[minor]<<10, (u64*)arg);
+			break;
+		case BLKROSET:
+		case BLKROGET:
+		case BLKSSZGET:
+			error = blk_ioctl(inode->i_rdev, cmd, arg);
+	};
+out:
 	return error;
 }
 
-/*
- * This is the backing_dev_info for the blockdev inode itself.  It doesn't need
- * writeback and it does not contribute to dirty memory accounting.
- */
-static struct backing_dev_info rd_backing_dev_info = {
-	.ra_pages	= 0,	/* No readahead */
-	.capabilities	= BDI_CAP_NO_ACCT_DIRTY | BDI_CAP_NO_WRITEBACK | BDI_CAP_MAP_COPY,
-	.unplug_io_fn	= default_unplug_io_fn,
-};
 
-/*
- * This is the backing_dev_info for the files which live atop the ramdisk
- * "device".  These files do need writeback and they do contribute to dirty
- * memory accounting.
- */
-static struct backing_dev_info rd_file_backing_dev_info = {
-	.ra_pages	= 0,	/* No readahead */
-	.capabilities	= BDI_CAP_MAP_COPY,	/* Does contribute to dirty memory */
-	.unplug_io_fn	= default_unplug_io_fn,
-};
+#ifdef CONFIG_BLK_DEV_INITRD
 
-static int rd_open(struct inode *inode, struct file *filp)
+static ssize_t initrd_read(struct file *file, char *buf,
+			   size_t count, loff_t *ppos)
 {
-	unsigned unit = iminor(inode);
+	int left;
 
+	left = initrd_end - initrd_start - *ppos;
+	if (count > left) count = left;
+	if (count == 0) return 0;
+	copy_to_user(buf, (char *)initrd_start + *ppos, count);
+	*ppos += count;
+	return count;
+}
+
+
+static int initrd_release(struct inode *inode,struct file *file)
+{
+	extern void free_initrd_mem(unsigned long, unsigned long);
+
+	lock_kernel();
+	if (!--initrd_users) {
+		free_initrd_mem(initrd_start, initrd_end);
+		initrd_start = 0;
+	}
+	unlock_kernel();
+	blkdev_put(inode->i_bdev, BDEV_FILE);
+	return 0;
+}
+
+
+static struct file_operations initrd_fops = {
+	read:		initrd_read,
+	release:	initrd_release,
+};
+
+#endif /* CONFIG_BLK_DEV_INITRD */
+
+
+static int rd_open(struct inode * inode, struct file * filp)
+{
+	int unit = DEVICE_NR(inode->i_rdev);
+
+#ifdef CONFIG_BLK_DEV_INITRD
+	if (unit == INITRD_MINOR) {
+		if (!initrd_start) return -ENODEV;
+		initrd_users++;
+		filp->f_op = &initrd_fops;
+		return 0;
+	}
+#endif /* CONFIG_BLK_DEV_INITRD */
+
+	if (unit >= NUM_RAMDISKS)
+		return -ENXIO;
+
+	/*
+	 * Immunize device against invalidate_buffers() and prune_icache().
+	 */
 	if (rd_bdev[unit] == NULL) {
-		struct block_device *bdev = inode->i_bdev;
-		struct address_space *mapping;
-		unsigned bsize;
-		int gfp_mask;
-
-		inode = igrab(bdev->bd_inode);
-		rd_bdev[unit] = bdev;
-		bdev->bd_openers++;
-		bsize = bdev_hardsect_size(bdev);
-		bdev->bd_block_size = bsize;
-		inode->i_blkbits = blksize_bits(bsize);
-		inode->i_size = get_capacity(bdev->bd_disk)<<9;
-
-		mapping = inode->i_mapping;
-		mapping->a_ops = &ramdisk_aops;
-		mapping->backing_dev_info = &rd_backing_dev_info;
-		bdev->bd_inode_backing_dev_info = &rd_file_backing_dev_info;
-
-		/*
-		 * Deep badness.  rd_blkdev_pagecache_IO() needs to allocate
-		 * pagecache pages within a request_fn.  We cannot recur back
-		 * into the filesytem which is mounted atop the ramdisk, because
-		 * that would deadlock on fs locks.  And we really don't want
-		 * to reenter rd_blkdev_pagecache_IO when we're already within
-		 * that function.
-		 *
-		 * So we turn off __GFP_FS and __GFP_IO.
-		 *
-		 * And to give this thing a hope of working, turn on __GFP_HIGH.
-		 * Hopefully, there's enough regular memory allocation going on
-		 * for the page allocator emergency pools to keep the ramdisk
-		 * driver happy.
-		 */
-		gfp_mask = mapping_gfp_mask(mapping);
-		gfp_mask &= ~(__GFP_FS|__GFP_IO);
-		gfp_mask |= __GFP_HIGH;
-		mapping_set_gfp_mask(mapping, gfp_mask);
+		rd_bdev[unit] = bdget(kdev_t_to_nr(inode->i_rdev));
+		rd_bdev[unit]->bd_openers++;
+		rd_bdev[unit]->bd_inode->i_mapping->a_ops = &ramdisk_aops;
 	}
 
 	return 0;
 }
 
 static struct block_device_operations rd_bd_op = {
-	.owner =	THIS_MODULE,
-	.open =		rd_open,
-	.ioctl =	rd_ioctl,
+	owner:		THIS_MODULE,
+	open:		rd_open,
+	ioctl:		rd_ioctl,
 };
 
-/*
- * Before freeing the module, invalidate all of the protected buffers!
- */
-static void __exit rd_cleanup(void)
+#ifdef MODULE
+/* Before freeing the module, invalidate all of the protected buffers! */
+static void __exit rd_cleanup (void)
 {
 	int i;
 
-	for (i = 0; i < CONFIG_BLK_DEV_RAM_COUNT; i++) {
+	for (i = 0 ; i < NUM_RAMDISKS; i++) {
 		struct block_device *bdev = rd_bdev[i];
 		rd_bdev[i] = NULL;
-		if (bdev) {
-			invalidate_bdev(bdev, 1);
-			blkdev_put(bdev);
-		}
-		del_gendisk(rd_disks[i]);
-		put_disk(rd_disks[i]);
-		blk_cleanup_queue(rd_queue[i]);
+		if (bdev)
+			blkdev_put(bdev, BDEV_FILE);
+		destroy_buffers(MKDEV(MAJOR_NR, i));
 	}
-	devfs_remove("rd");
-	unregister_blkdev(RAMDISK_MAJOR, "ramdisk");
-}
 
-/*
- * This is the registration and initialization section of the RAM disk driver
- */
-static int __init rd_init(void)
+	devfs_unregister (devfs_handle);
+	unregister_blkdev( MAJOR_NR, "ramdisk" );
+	hardsect_size[MAJOR_NR] = NULL;
+	blksize_size[MAJOR_NR] = NULL;
+	blk_size[MAJOR_NR] = NULL;
+}
+#endif /* MODULE */
+
+/* This is the registration and initialization section of the RAM disk driver */
+int __init rd_init (void)
 {
-	int i;
-	int err = -ENOMEM;
+	int		i;
 
 	if (rd_blocksize > PAGE_SIZE || rd_blocksize < 512 ||
-			(rd_blocksize & (rd_blocksize-1))) {
+	    (rd_blocksize & (rd_blocksize-1)))
+	{
 		printk("RAMDISK: wrong blocksize %d, reverting to defaults\n",
 		       rd_blocksize);
 		rd_blocksize = BLOCK_SIZE;
 	}
 
-	for (i = 0; i < CONFIG_BLK_DEV_RAM_COUNT; i++) {
-		rd_disks[i] = alloc_disk(1);
-		if (!rd_disks[i])
-			goto out;
+	if (register_blkdev(MAJOR_NR, "ramdisk", &rd_bd_op)) {
+		printk("RAMDISK: Could not get major %d", MAJOR_NR);
+		return -EIO;
 	}
 
-	if (register_blkdev(RAMDISK_MAJOR, "ramdisk")) {
-		err = -EIO;
-		goto out;
+	blk_queue_make_request(BLK_DEFAULT_QUEUE(MAJOR_NR), &rd_make_request);
+
+	for (i = 0; i < NUM_RAMDISKS; i++) {
+		/* rd_size is given in kB */
+		rd_length[i] = rd_size << 10;
+		rd_hardsec[i] = rd_blocksize;
+		rd_blocksizes[i] = rd_blocksize;
+		rd_kbsize[i] = rd_size;
 	}
+	devfs_handle = devfs_mk_dir (NULL, "rd", NULL);
+	devfs_register_series (devfs_handle, "%u", NUM_RAMDISKS,
+			       DEVFS_FL_DEFAULT, MAJOR_NR, 0,
+			       S_IFBLK | S_IRUSR | S_IWUSR,
+			       &rd_bd_op, NULL);
 
-	devfs_mk_dir("rd");
+	for (i = 0; i < NUM_RAMDISKS; i++)
+		register_disk(NULL, MKDEV(MAJOR_NR,i), 1, &rd_bd_op, rd_size<<1);
 
-	for (i = 0; i < CONFIG_BLK_DEV_RAM_COUNT; i++) {
-		struct gendisk *disk = rd_disks[i];
+#ifdef CONFIG_BLK_DEV_INITRD
+	/* We ought to separate initrd operations here */
+	register_disk(NULL, MKDEV(MAJOR_NR,INITRD_MINOR), 1, &rd_bd_op, rd_size<<1);
+#endif /* CONFIG_BLK_DEV_INITRD */
 
-		rd_queue[i] = blk_alloc_queue(GFP_KERNEL);
-		if (!rd_queue[i])
-			goto out_queue;
-
-		blk_queue_make_request(rd_queue[i], &rd_make_request);
-		blk_queue_hardsect_size(rd_queue[i], rd_blocksize);
+	hardsect_size[MAJOR_NR] = rd_hardsec;		/* Size of the RAM disk blocks */
+	blksize_size[MAJOR_NR] = rd_blocksizes;		/* Avoid set_blocksize() check */
+	blk_size[MAJOR_NR] = rd_kbsize;			/* Size of the RAM disk in kB  */
 
 		/* rd_size is given in kB */
-		disk->major = RAMDISK_MAJOR;
-		disk->first_minor = i;
-		disk->fops = &rd_bd_op;
-		disk->queue = rd_queue[i];
-		disk->flags |= GENHD_FL_SUPPRESS_PARTITION_INFO;
-		sprintf(disk->disk_name, "ram%d", i);
-		sprintf(disk->devfs_name, "rd/%d", i);
-		set_capacity(disk, rd_size * 2);
-		add_disk(rd_disks[i]);
-	}
-
-	/* rd_size is given in kB */
 	printk("RAMDISK driver initialized: "
-		"%d RAM disks of %dK size %d blocksize\n",
-		CONFIG_BLK_DEV_RAM_COUNT, rd_size, rd_blocksize);
+	       "%d RAM disks of %dK size %d blocksize\n",
+	       NUM_RAMDISKS, rd_size, rd_blocksize);
 
 	return 0;
-out_queue:
-	unregister_blkdev(RAMDISK_MAJOR, "ramdisk");
-out:
-	while (i--) {
-		put_disk(rd_disks[i]);
-		blk_cleanup_queue(rd_queue[i]);
-	}
-	return err;
 }
 
+#ifdef MODULE
 module_init(rd_init);
 module_exit(rd_cleanup);
+#endif /* MODULE */
 
-/* options - nonmodular */
-#ifndef MODULE
-static int __init ramdisk_size(char *str)
-{
-	rd_size = simple_strtol(str,NULL,0);
-	return 1;
-}
-static int __init ramdisk_size2(char *str)	/* kludge */
-{
-	return ramdisk_size(str);
-}
-static int __init ramdisk_blocksize(char *str)
-{
-	rd_blocksize = simple_strtol(str,NULL,0);
-	return 1;
-}
-__setup("ramdisk=", ramdisk_size);
-__setup("ramdisk_size=", ramdisk_size2);
-__setup("ramdisk_blocksize=", ramdisk_blocksize);
-#endif
-
-/* options - modular */
-module_param(rd_size, int, 0);
+/* loadable module support */
+MODULE_PARM     (rd_size, "1i");
 MODULE_PARM_DESC(rd_size, "Size of each RAM disk in kbytes.");
-module_param(rd_blocksize, int, 0);
+MODULE_PARM     (rd_blocksize, "i");
 MODULE_PARM_DESC(rd_blocksize, "Blocksize of each RAM disk in bytes.");
-MODULE_ALIAS_BLOCKDEV_MAJOR(RAMDISK_MAJOR);
 
 MODULE_LICENSE("GPL");
+
+/* End of non-loading portions of the RAM disk driver */
+
+#ifdef RD_LOADER
+#if defined(CONFIG_TI_FILESYSTEM)
+static void __init tirg_load_image(int unit)
+{
+ 	struct inode *out_inode;
+	struct file  outfile;
+	struct dentry out_dentry;
+	mm_segment_t fs;
+	kdev_t ram_device;
+	int nblocks;
+        char *fs_ptr_s;
+
+	ram_device = MKDEV(MAJOR_NR, unit);
+
+	if ((out_inode = get_empty_inode()) == NULL)
+          return;
+     	memset(&outfile, 0, sizeof(outfile));
+	memset(&out_dentry, 0, sizeof(out_dentry));
+	outfile.f_mode = 3; /* read/write */
+	outfile.f_dentry = &out_dentry;
+	out_dentry.d_inode = out_inode;
+	outfile.f_op = &def_blk_fops;
+	init_special_inode(out_inode, S_IFBLK | S_IRUSR | S_IWUSR,
+                           kdev_t_to_nr(ram_device));
+
+	if (blkdev_open(out_inode, &outfile) != 0)
+          goto free_inode;
+
+	fs = get_fs();
+	set_fs(KERNEL_DS);
+
+        nblocks = 0;
+
+	if (nblocks == 0) {
+
+#ifdef BUILD_CRAMDISK
+          /* get base address of flash file system from environment */
+          fs_ptr_s = prom_getenv("linux_fs_start");
+          if(fs_ptr_s == NULL)
+            {
+              printk("RAMDISK ERROR: linux_fs_start not set in enviroment memory\n");
+              goto free_inode;
+            }
+
+          else
+            flash = simple_strtol(fs_ptr_s,NULL,0);
+
+          if(!flash)
+            {
+              printk("RAMDISK ERROR: Invalid linux_fs_start\n");
+              goto free_inode;
+            }
+
+
+          printk("Loading compressed image TI RG (0x%x) \n",flash);
+
+           if (ticrd_load(flash, &outfile) == 0)  /* Need to enter address of flash image */
+              goto successful_load;
+
+#else /* !BUILD_CRAMDISK */
+           printk(KERN_NOTICE                         /* The rest of this is for non-compressed img */
+              "RAMDISK: Kernel does not support compressed "
+              "RAM disk images\n");
+
+#endif /* BUILD_CRAMDISK */
+              goto done;
+	}
+
+
+successful_load:
+        printk("Ram Disk successfully loaded with TI-RG image \n");
+	ROOT_DEV = MKDEV(MAJOR_NR, unit);
+	if (ROOT_DEVICE_NAME != NULL) strcpy (ROOT_DEVICE_NAME, "rd/0");
+
+done:
+	set_fs(fs);
+        return;
+
+free_inode:
+        iput(out_inode);
+
+
+} /* tirg_load_image()*/
+
+void __init rd_load(void)
+{
+        tirg_load_image(0);
+}
+
+void __init rd_load_secondary(void)
+{
+        tirg_load_image(1);
+}
+
+
+#else /* !CONFIG_TI_FILESYSTEM */
+
+
+/*
+ * This routine tries to find a RAM disk image to load, and returns the
+ * number of blocks to read for a non-compressed image, 0 if the image
+ * is a compressed image, and -1 if an image with the right magic
+ * numbers could not be found.
+ *
+ * We currently check for the following magic numbers:
+ * 	minix
+ * 	ext2
+ *	romfs
+ * 	gzip
+ *  squashfs
+ */
+static int __init
+identify_ramdisk_image(kdev_t device, struct file *fp, int start_block)
+{
+	const int size = 512;
+	struct minix_super_block *minixsb;
+	struct ext2_super_block *ext2sb;
+	struct romfs_super_block *romfsb;
+    struct squashfs_super_block *squashfsb;
+	int nblocks = -1;
+	unsigned char *buf;
+
+	buf = kmalloc(size, GFP_KERNEL);
+	if (buf == 0)
+		return -1;
+
+	minixsb = (struct minix_super_block *) buf;
+	ext2sb = (struct ext2_super_block *) buf;
+	romfsb = (struct romfs_super_block *) buf;
+    squashfsb = (struct squashfs_super_block *) buf;
+	memset(buf, 0xe5, size);
+
+	/*
+	 * Read block 0 to test for gzipped kernel
+	 */
+	if (fp->f_op->llseek)
+		fp->f_op->llseek(fp, start_block * BLOCK_SIZE, 0);
+	fp->f_pos = start_block * BLOCK_SIZE;
+
+	fp->f_op->read(fp, buf, size, &fp->f_pos);
+
+	/*
+	 * If it matches the gzip magic numbers, return -1
+	 */
+	if (buf[0] == 037 && ((buf[1] == 0213) || (buf[1] == 0236))) {
+		printk(KERN_NOTICE
+		       "RAMDISK: Compressed image found at block %d\n",
+		       start_block);
+		nblocks = 0;
+		goto done;
+	}
+
+	/* romfs is at block zero too */
+	if (romfsb->word0 == ROMSB_WORD0 &&
+	    romfsb->word1 == ROMSB_WORD1) {
+		printk(KERN_NOTICE
+		       "RAMDISK: romfs filesystem found at block %d\n",
+		       start_block);
+		nblocks = (ntohl(romfsb->size)+BLOCK_SIZE-1)>>BLOCK_SIZE_BITS;
+		goto done;
+	}
+
+    	/* squashfs is at block zero too */
+    	if (squashfsb->s_magic == SQUASHFS_MAGIC) {
+       	 	printk(KERN_NOTICE
+               		"RAMDISK: squashfs filesystem found at block %d\n",
+               		start_block);
+        	nblocks = (squashfsb->bytes_used+BLOCK_SIZE-1)>>BLOCK_SIZE_BITS;
+        	goto done;
+    	}
+
+	/*
+	 * Read block 1 to test for minix and ext2 superblock
+	 */
+	if (fp->f_op->llseek)
+		fp->f_op->llseek(fp, (start_block+1) * BLOCK_SIZE, 0);
+	fp->f_pos = (start_block+1) * BLOCK_SIZE;
+
+	fp->f_op->read(fp, buf, size, &fp->f_pos);
+
+	/* Try minix */
+	if (minixsb->s_magic == MINIX_SUPER_MAGIC ||
+	    minixsb->s_magic == MINIX_SUPER_MAGIC2) {
+		printk(KERN_NOTICE
+		       "RAMDISK: Minix filesystem found at block %d\n",
+		       start_block);
+		nblocks = minixsb->s_nzones << minixsb->s_log_zone_size;
+		goto done;
+	}
+
+	/* Try ext2 */
+	if (ext2sb->s_magic == cpu_to_le16(EXT2_SUPER_MAGIC)) {
+		printk(KERN_NOTICE
+		       "RAMDISK: ext2 filesystem found at block %d\n",
+		       start_block);
+		nblocks = le32_to_cpu(ext2sb->s_blocks_count);
+		goto done;
+	}
+
+	printk(KERN_NOTICE
+	       "RAMDISK: Couldn't find valid RAM disk image starting at %d.\n",
+	       start_block);
+
+done:
+	if (fp->f_op->llseek)
+		fp->f_op->llseek(fp, start_block * BLOCK_SIZE, 0);
+	fp->f_pos = start_block * BLOCK_SIZE;
+
+	kfree(buf);
+	return nblocks;
+}
+
+/*
+ * This routine loads in the RAM disk image.
+ */
+static void __init rd_load_image(kdev_t device, int offset, int unit)
+{
+ 	struct inode *inode, *out_inode;
+	struct file infile, outfile;
+	struct dentry in_dentry, out_dentry;
+	mm_segment_t fs;
+	kdev_t ram_device;
+	int nblocks, i;
+	char *buf;
+	unsigned short rotate = 0;
+	unsigned short devblocks = 0;
+#if !defined(CONFIG_ARCH_S390) && !defined(CONFIG_PPC_ISERIES)
+	char rotator[4] = { '|' , '/' , '-' , '\\' };
+#endif /* !CONFIG_ARCH_S390 && !CONFIG_PPC_ISERIES */
+	ram_device = MKDEV(MAJOR_NR, unit);
+
+	if ((inode = get_empty_inode()) == NULL)
+		return;
+	memset(&infile, 0, sizeof(infile));
+	memset(&in_dentry, 0, sizeof(in_dentry));
+	infile.f_mode = 1; /* read only */
+	infile.f_dentry = &in_dentry;
+	in_dentry.d_inode = inode;
+	infile.f_op = &def_blk_fops;
+	init_special_inode(inode, S_IFBLK | S_IRUSR, kdev_t_to_nr(device));
+
+	if ((out_inode = get_empty_inode()) == NULL)
+		goto free_inode;
+	memset(&outfile, 0, sizeof(outfile));
+	memset(&out_dentry, 0, sizeof(out_dentry));
+	outfile.f_mode = 3; /* read/write */
+	outfile.f_dentry = &out_dentry;
+	out_dentry.d_inode = out_inode;
+	outfile.f_op = &def_blk_fops;
+	init_special_inode(out_inode, S_IFBLK | S_IRUSR | S_IWUSR, kdev_t_to_nr(ram_device));
+
+	if (blkdev_open(inode, &infile) != 0) {
+		iput(out_inode);
+		goto free_inode;
+	}
+	if (blkdev_open(out_inode, &outfile) != 0)
+		goto free_inodes;
+
+	fs = get_fs();
+	set_fs(KERNEL_DS);
+
+	nblocks = identify_ramdisk_image(device, &infile, offset);
+	if (nblocks < 0)
+		goto done;
+
+	if (nblocks == 0) {
+#ifdef BUILD_CRAMDISK
+		if (crd_load(&infile, &outfile) == 0)
+			goto successful_load;
+#else /* !BUILD_CRAMDISK */
+		printk(KERN_NOTICE
+		       "RAMDISK: Kernel does not support compressed "
+		       "RAM disk images\n");
+#endif /* BUILD_CRAMDISK */
+		goto done;
+	}
+
+	/*
+	 * NOTE NOTE: nblocks suppose that the blocksize is BLOCK_SIZE, so
+	 * rd_load_image will work only with filesystem BLOCK_SIZE wide!
+	 * So make sure to use 1k blocksize while generating ext2fs
+	 * ramdisk-images.
+	 */
+	if (nblocks > (rd_length[unit] >> BLOCK_SIZE_BITS)) {
+		printk("RAMDISK: image too big! (%d/%ld blocks)\n",
+		       nblocks, rd_length[unit] >> BLOCK_SIZE_BITS);
+		goto done;
+	}
+
+	/*
+	 * OK, time to copy in the data
+	 */
+	buf = kmalloc(BLOCK_SIZE, GFP_KERNEL);
+	if (buf == 0) {
+		printk(KERN_ERR "RAMDISK: could not allocate buffer\n");
+		goto done;
+	}
+
+	if (blk_size[MAJOR(device)])
+		devblocks = blk_size[MAJOR(device)][MINOR(device)];
+
+#ifdef CONFIG_BLK_DEV_INITRD
+	if (MAJOR(device) == MAJOR_NR && MINOR(device) == INITRD_MINOR)
+		devblocks = nblocks;
+#endif /* CONFIG_BLK_DEV_INITRD */
+
+	if (devblocks == 0) {
+		printk(KERN_ERR "RAMDISK: could not determine device size\n");
+		goto done;
+	}
+
+	printk(KERN_NOTICE "RAMDISK: Loading %d blocks [%d disk%s] into ram disk... ",
+		nblocks, ((nblocks-1)/devblocks)+1, nblocks>devblocks ? "s" : "");
+	for (i=0; i < nblocks; i++) {
+		if (i && (i % devblocks == 0)) {
+			printk("done disk #%d.\n", i/devblocks);
+			rotate = 0;
+			if (infile.f_op->release(inode, &infile) != 0) {
+				printk("Error closing the disk.\n");
+				goto noclose_input;
+			}
+			printk("Please insert disk #%d and press ENTER\n", i/devblocks+1);
+			wait_for_keypress();
+			if (blkdev_open(inode, &infile) != 0)  {
+				printk("Error opening disk.\n");
+				goto noclose_input;
+			}
+			infile.f_pos = 0;
+			printk("Loading disk #%d... ", i/devblocks+1);
+		}
+		infile.f_op->read(&infile, buf, BLOCK_SIZE, &infile.f_pos);
+		outfile.f_op->write(&outfile, buf, BLOCK_SIZE, &outfile.f_pos);
+#if !defined(CONFIG_ARCH_S390) && !defined(CONFIG_PPC_ISERIES)
+		if (!(i % 16)) {
+			printk("%c\b", rotator[rotate & 0x3]);
+			rotate++;
+		}
+#endif /* !CONFIG_ARCH_S390 && !CONFIG_PPC_ISERIES */
+	}
+	printk("done.\n");
+	kfree(buf);
+
+successful_load:
+	ROOT_DEV = MKDEV(MAJOR_NR, unit);
+	if (ROOT_DEVICE_NAME != NULL) strcpy (ROOT_DEVICE_NAME, "rd/0");
+
+done:
+	infile.f_op->release(inode, &infile);
+noclose_input:
+	blkdev_close(out_inode, &outfile);
+	iput(inode);
+	iput(out_inode);
+	set_fs(fs);
+	return;
+free_inodes: /* free inodes on error */
+	iput(out_inode);
+	infile.f_op->release(inode, &infile);
+free_inode:
+	iput(inode);
+}
+
+#ifdef CONFIG_MAC_FLOPPY
+int swim3_fd_eject(int devnum);
+#endif /* CONFIG_MAC_FLOPPY */
+
+static void __init rd_load_disk(int n)
+{
+
+	if (rd_doload == 0)
+		return;
+
+	if (MAJOR(ROOT_DEV) != FLOPPY_MAJOR
+#ifdef CONFIG_BLK_DEV_INITRD
+		&& MAJOR(real_root_dev) != FLOPPY_MAJOR
+#endif /* CONFIG_BLK_DEV_INITRD */
+#ifdef CONFIG_MTD_BLOCK
+		&& MAJOR(ROOT_DEV) != 31
+#endif /* CONFIG_MTD_BLOCK */
+	)
+		return;
+
+	if (rd_prompt) {
+#ifdef CONFIG_BLK_DEV_FD
+		floppy_eject();
+#endif
+#ifdef CONFIG_MAC_FLOPPY
+		if(MAJOR(ROOT_DEV) == FLOPPY_MAJOR)
+			swim3_fd_eject(MINOR(ROOT_DEV));
+		else if(MAJOR(real_root_dev) == FLOPPY_MAJOR)
+			swim3_fd_eject(MINOR(real_root_dev));
+#endif
+		printk(KERN_NOTICE
+		       "VFS: Insert root floppy disk to be loaded into RAM disk and press ENTER\n");
+		wait_for_keypress();
+	}
+
+	rd_load_image(ROOT_DEV,rd_image_start, n);
+
+}
+
+void __init rd_load(void)
+{
+#if defined(CONFIG_TI_FILESYSTEM)
+        tirg_load_image(0);
+#else
+	rd_load_disk(0);
+#endif /* CONFIG_TI_FILESYSTEM */
+}
+
+void __init rd_load_secondary(void)
+{
+#if defined(CONFIG_TI_FILESYSTEM)
+        tirg_load_image(1);
+#else
+	rd_load_disk(1);
+#endif /* CONFIG_TI_FILESYSTEM */
+}
+
+#ifdef CONFIG_BLK_DEV_INITRD
+void __init initrd_load(void)
+{
+	rd_load_image(MKDEV(MAJOR_NR, INITRD_MINOR),rd_image_start,0);
+}
+#endif /* CONFIG_BLK_DEV_INITRD */
+#endif /* CONFIG_TI_FILESYSTEM */
+
+#endif /* RD_LOADER */
+
+
+#ifdef BUILD_CRAMDISK
+
+/*
+ * gzip declarations
+ */
+
+#define OF(args)  args
+
+#ifndef memzero
+#define memzero(s, n)     memset ((s), 0, (n))
+#endif
+
+#if defined(CONFIG_TI_FILESYSTEM)
+/*nothing*/
+#else
+typedef unsigned char  uch;
+static unsigned insize;  /* valid bytes in inbuf */
+static struct file *crd_infp;
+#endif /* CONFIG_TI_FILESYSTEM */
+
+static uch *inbuf;
+typedef unsigned short ush;
+typedef unsigned long  ulg;
+
+#define INBUFSIZ 4096
+#define WSIZE 0x8000    /* window size--must be a power of two, and */
+			/*  at least 32K for zip's deflate method */
+
+
+static uch *window;
+
+
+static unsigned inptr;   /* index of next byte to be processed in inbuf */
+static unsigned outcnt;  /* bytes in output buffer */
+static int exit_code;
+static long bytes_out;
+static struct file *crd_outfp;
+
+#if defined(CONFIG_TI_FILESYSTEM)
+uch get_byte(void);
+#else
+#define get_byte()  (inptr < insize ? inbuf[inptr++] : fill_inbuf())
+#endif /* CONFIG_TI_FILESYSTEM */
+
+
+/* Diagnostic functions (stubbed out) */
+#define Assert(cond,msg)
+#define Trace(x)
+#define Tracev(x)
+#define Tracevv(x)
+#define Tracec(c,x)
+#define Tracecv(c,x)
+
+#define STATIC static
+
+#if defined(CONFIG_TI_FILESYSTEM)
+/*nothing*/
+#else
+static int  fill_inbuf(void);
+#endif /* CONFIG_TI_FILESYSTEM */
+
+static void flush_window(void);
+static void *malloc(int size);
+static void free(void *where);
+static void error(char *m);
+static void gzip_mark(void **);
+static void gzip_release(void **);
+
+#include "../../lib/inflate.c"
+
+static void __init *malloc(int size)
+{
+	return kmalloc(size, GFP_KERNEL);
+}
+
+static void __init free(void *where)
+{
+	kfree(where);
+}
+
+static void __init gzip_mark(void **ptr)
+{
+}
+
+static void __init gzip_release(void **ptr)
+{
+}
+
+#if defined(CONFIG_TI_FILESYSTEM)
+uch get_byte(void)
+{
+  uch c;
+
+  c = *input_data;
+  input_data++;
+
+  return(c);
+}
+#endif /* CONFIG_TI_FILESYSTEM */
+
+#if defined(CONFIG_TI_FILESYSTEM)
+/*nothing*/
+#else
+/* ===========================================================================
+ * Fill the input buffer. This is called only when the buffer is empty
+ * and at least one byte is really needed.
+ */
+static int __init fill_inbuf(void)
+{
+	if (exit_code) return -1;
+
+	insize = crd_infp->f_op->read(crd_infp, inbuf, INBUFSIZ,
+				      &crd_infp->f_pos);
+	if (insize == 0) return -1;
+
+	inptr = 1;
+
+	return inbuf[0];
+}
+#endif /* CONFIG_TI_FILESYSTEM*/
+
+
+
+/* ===========================================================================
+ * Write the output window window[0..outcnt-1] and update crc and bytes_out.
+ * (Used for the decompressed data only.)
+ */
+static void __init flush_window(void)
+{
+    ulg c = crc;         /* temporary variable */
+    unsigned n, written;
+    uch *in, ch;
+
+    written = crd_outfp->f_op->write(crd_outfp, window, outcnt, &crd_outfp->f_pos);
+    if (written != outcnt && exit_code == 0) {
+    	printk(KERN_ERR "RAMDISK: incomplete write (ramdisk too small?) "
+		"(%d != %d)\n", written, outcnt);
+	exit_code = 1;
+    }
+    in = window;
+    for (n = 0; n < outcnt; n++) {
+	    ch = *in++;
+	    c = crc_32_tab[((int)c ^ ch) & 0xff] ^ (c >> 8);
+    }
+    crc = c;
+    bytes_out += (ulg)outcnt;
+    outcnt = 0;
+}
+
+static void __init error(char *x)
+{
+	printk(KERN_ERR "%s", x);
+	exit_code = 1;
+}
+
+#if defined(CONFIG_TI_FILESYSTEM)
+static int __init
+ticrd_load(uch *indata, struct file *outfp)
+{
+  	int result;
+	outcnt = 0;		/* bytes in output buffer */
+	exit_code = 0;
+	bytes_out = 0;
+	crc = (ulg)0xffffffffL; /* shift register contents */
+
+	input_data = indata;
+	crd_outfp = outfp;
+        inbuf = kmalloc(INBUFSIZ, GFP_KERNEL);
+        if (inbuf == 0){
+          printk(KERN_ERR "RAMDISK: Couldn't allocate gzip buffer\n");
+          return -1;
+        }
+	window = kmalloc(WSIZE, GFP_KERNEL);
+	if (window == 0) {
+		printk(KERN_ERR "RAMDISK: Couldn't allocate gzip window\n");
+                kfree(inbuf);
+		return -1;
+	}
+	makecrc();
+        result = gunzip();
+        kfree(inbuf);
+	kfree(window);
+	return result;
+}
+
+#else /* !CONFIG_TI_FILESYSTEM*/
+
+static int __init
+crd_load(struct file * fp, struct file *outfp)
+{
+	int result;
+
+	insize = 0;		/* valid bytes in inbuf */
+	inptr = 0;		/* index of next byte to be processed in inbuf */
+	outcnt = 0;		/* bytes in output buffer */
+	exit_code = 0;
+	bytes_out = 0;
+	crc = (ulg)0xffffffffL; /* shift register contents */
+
+	crd_infp = fp;
+	crd_outfp = outfp;
+	inbuf = kmalloc(INBUFSIZ, GFP_KERNEL);
+	if (inbuf == 0) {
+		printk(KERN_ERR "RAMDISK: Couldn't allocate gzip buffer\n");
+		return -1;
+	}
+	window = kmalloc(WSIZE, GFP_KERNEL);
+	if (window == 0) {
+		printk(KERN_ERR "RAMDISK: Couldn't allocate gzip window\n");
+		kfree(inbuf);
+		return -1;
+	}
+	makecrc();
+	result = gunzip();
+	kfree(inbuf);
+	kfree(window);
+	return result;
+}
+
+#endif  /* CONFIG_TI_FILESYSTEM*/
+#endif  /* BUILD_CRAMDISK */
+
+
+
+
+
+
+
+
+

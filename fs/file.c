@@ -1,5 +1,5 @@
 /*
- *  linux/fs/file.c
+ *  linux/fs/open.c
  *
  *  Copyright (C) 1998-1999, Stephen Tweedie and Bill Hawes
  *
@@ -8,11 +8,11 @@
 
 #include <linux/fs.h>
 #include <linux/mm.h>
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
-#include <linux/file.h>
-#include <linux/bitops.h>
+
+#include <asm/bitops.h>
 
 
 /*
@@ -36,7 +36,7 @@ void free_fd_array(struct file **array, int num)
 	int size = num * sizeof(struct file *);
 
 	if (!array) {
-		printk (KERN_ERR "free_fd_array: array = 0 (num = %d)\n", num);
+		printk (KERN_ERR __FUNCTION__ "array = 0 (num = %d)\n", num);
 		return;
 	}
 
@@ -53,9 +53,7 @@ void free_fd_array(struct file **array, int num)
  * spinlock held for write.
  */
 
-static int expand_fd_array(struct files_struct *files, int nr)
-	__releases(files->file_lock)
-	__acquires(files->file_lock)
+int expand_fd_array(struct files_struct *files, int nr)
 {
 	struct file **new_fds;
 	int error, nfds;
@@ -66,7 +64,7 @@ static int expand_fd_array(struct files_struct *files, int nr)
 		goto out;
 
 	nfds = files->max_fds;
-	spin_unlock(&files->file_lock);
+	write_unlock(&files->file_lock);
 
 	/* 
 	 * Expand to the max in easy steps, and keep expanding it until
@@ -90,7 +88,7 @@ static int expand_fd_array(struct files_struct *files, int nr)
 
 	error = -ENOMEM;
 	new_fds = alloc_fd_array(nfds);
-	spin_lock(&files->file_lock);
+	write_lock(&files->file_lock);
 	if (!new_fds)
 		goto out;
 
@@ -111,15 +109,15 @@ static int expand_fd_array(struct files_struct *files, int nr)
 			memset(&new_fds[i], 0,
 			       (nfds-i) * sizeof(struct file *)); 
 
-			spin_unlock(&files->file_lock);
+			write_unlock(&files->file_lock);
 			free_fd_array(old_fds, i);
-			spin_lock(&files->file_lock);
+			write_lock(&files->file_lock);
 		}
 	} else {
 		/* Somebody expanded the array while we slept ... */
-		spin_unlock(&files->file_lock);
+		write_unlock(&files->file_lock);
 		free_fd_array(new_fds, nfds);
-		spin_lock(&files->file_lock);
+		write_lock(&files->file_lock);
 	}
 	error = 0;
 out:
@@ -146,6 +144,11 @@ void free_fdset(fd_set *array, int num)
 {
 	int size = num / 8;
 
+	if (!array) {
+		printk (KERN_ERR __FUNCTION__ "array = 0 (num = %d)\n", num);
+		return;
+	}
+	
 	if (num <= __FD_SETSIZE) /* Don't free an embedded fdset */
 		return;
 	else if (size <= PAGE_SIZE)
@@ -158,11 +161,9 @@ void free_fdset(fd_set *array, int num)
  * Expand the fdset in the files_struct.  Called with the files spinlock
  * held for write.
  */
-static int expand_fdset(struct files_struct *files, int nr)
-	__releases(file->file_lock)
-	__acquires(file->file_lock)
+int expand_fdset(struct files_struct *files, int nr)
 {
-	fd_set *new_openset = NULL, *new_execset = NULL;
+	fd_set *new_openset = 0, *new_execset = 0;
 	int error, nfds = 0;
 
 	error = -EMFILE;
@@ -170,7 +171,7 @@ static int expand_fdset(struct files_struct *files, int nr)
 		goto out;
 
 	nfds = files->max_fdset;
-	spin_unlock(&files->file_lock);
+	write_unlock(&files->file_lock);
 
 	/* Expand to the max in easy steps */
 	do {
@@ -186,7 +187,7 @@ static int expand_fdset(struct files_struct *files, int nr)
 	error = -ENOMEM;
 	new_openset = alloc_fdset(nfds);
 	new_execset = alloc_fdset(nfds);
-	spin_lock(&files->file_lock);
+	write_lock(&files->file_lock);
 	if (!new_openset || !new_execset)
 		goto out;
 
@@ -211,44 +212,21 @@ static int expand_fdset(struct files_struct *files, int nr)
 		nfds = xchg(&files->max_fdset, nfds);
 		new_openset = xchg(&files->open_fds, new_openset);
 		new_execset = xchg(&files->close_on_exec, new_execset);
-		spin_unlock(&files->file_lock);
+		write_unlock(&files->file_lock);
 		free_fdset (new_openset, nfds);
 		free_fdset (new_execset, nfds);
-		spin_lock(&files->file_lock);
+		write_lock(&files->file_lock);
 		return 0;
 	} 
 	/* Somebody expanded the array while we slept ... */
 
 out:
-	spin_unlock(&files->file_lock);
+	write_unlock(&files->file_lock);
 	if (new_openset)
 		free_fdset(new_openset, nfds);
 	if (new_execset)
 		free_fdset(new_execset, nfds);
-	spin_lock(&files->file_lock);
+	write_lock(&files->file_lock);
 	return error;
 }
 
-/*
- * Expand files.
- * Return <0 on error; 0 nothing done; 1 files expanded, we may have blocked.
- * Should be called with the files->file_lock spinlock held for write.
- */
-int expand_files(struct files_struct *files, int nr)
-{
-	int err, expand = 0;
-
-	if (nr >= files->max_fdset) {
-		expand = 1;
-		if ((err = expand_fdset(files, nr)))
-			goto out;
-	}
-	if (nr >= files->max_fds) {
-		expand = 1;
-		if ((err = expand_fd_array(files, nr)))
-			goto out;
-	}
-	err = expand;
-out:
-	return err;
-}

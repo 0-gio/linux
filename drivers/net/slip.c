@@ -57,11 +57,10 @@
 #define SL_CHECK_TRANSMIT
 #include <linux/config.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 
 #include <asm/system.h>
 #include <asm/uaccess.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
 #include <linux/string.h>
 #include <linux/mm.h>
 #include <linux/interrupt.h>
@@ -74,7 +73,6 @@
 #include <linux/rtnetlink.h>
 #include <linux/if_arp.h>
 #include <linux/if_slip.h>
-#include <linux/delay.h>
 #include <linux/init.h>
 #include "slip.h"
 #ifdef CONFIG_INET
@@ -83,13 +81,24 @@
 #include <net/slhc_vj.h>
 #endif
 
-#define SLIP_VERSION	"0.8.4-NET3.019-NEWTTY"
+#ifdef MODULE
+#define SLIP_VERSION    "0.8.4-NET3.019-NEWTTY-MODULAR"
+#else
+#define	SLIP_VERSION	"0.8.4-NET3.019-NEWTTY"
+#endif
 
-static struct net_device **slip_devs;
 
-static int slip_maxdev = SL_NRUNIT;
-module_param(slip_maxdev, int, 0);
+typedef struct slip_ctrl {
+	struct slip	ctrl;		/* SLIP things			*/
+	struct net_device	dev;		/* the device			*/
+} slip_ctrl_t;
+static slip_ctrl_t	**slip_ctrls;
+
+int slip_maxdev = SL_NRUNIT;		/* Can be overridden with insmod! */
+MODULE_PARM(slip_maxdev, "i");
 MODULE_PARM_DESC(slip_maxdev, "Maximum number of slip devices");
+
+static struct tty_ldisc	sl_ldisc;
 
 static int slip_esc(unsigned char *p, unsigned char *d, int len);
 static void slip_unesc(struct slip *sl, unsigned char c);
@@ -186,12 +195,15 @@ sl_alloc_bufs(struct slip *sl, int mtu)
 	/* Cleanup */
 err_exit:
 #ifdef SL_INCLUDE_CSLIP
-	kfree(cbuff);
+	if (cbuff)
+		kfree(cbuff);
 	if (slcomp)
 		slhc_free(slcomp);
 #endif
-	kfree(xbuff);
-	kfree(rbuff);
+	if (xbuff)
+		kfree(xbuff);
+	if (rbuff)
+		kfree(rbuff);
 	return err;
 }
 
@@ -199,12 +211,18 @@ err_exit:
 static void
 sl_free_bufs(struct slip *sl)
 {
+	void * tmp;
+
 	/* Free all SLIP frame buffers. */
-	kfree(xchg(&sl->rbuff, NULL));
-	kfree(xchg(&sl->xbuff, NULL));
+	if ((tmp = xchg(&sl->rbuff, NULL)) != NULL)
+		kfree(tmp);
+	if ((tmp = xchg(&sl->xbuff, NULL)) != NULL)
+		kfree(tmp);
 #ifdef SL_INCLUDE_CSLIP
-	kfree(xchg(&sl->cbuff, NULL));
-	slhc_free(xchg(&sl->slcomp, NULL));
+	if ((tmp = xchg(&sl->cbuff, NULL)) != NULL)
+		kfree(tmp);
+	if ((tmp = xchg(&sl->slcomp, NULL)) != NULL)
+		slhc_free(tmp);
 #endif
 }
 
@@ -243,7 +261,7 @@ static int sl_realloc_bufs(struct slip *sl, int mtu)
 	if (xbuff == NULL || rbuff == NULL)  {
 #endif
 		if (mtu >= sl->mtu) {
-			printk(KERN_WARNING "%s: unable to grow slip buffers, MTU change cancelled.\n",
+			printk("%s: unable to grow slip buffers, MTU change cancelled.\n",
 			       dev->name);
 			err = -ENOBUFS;
 		}
@@ -289,10 +307,13 @@ done_on_bh:
 	spin_unlock_bh(&sl->lock);
 
 done:
-	kfree(xbuff);
-	kfree(rbuff);
+	if (xbuff)
+		kfree(xbuff);
+	if (rbuff)
+		kfree(rbuff);
 #ifdef SL_INCLUDE_CSLIP
-	kfree(cbuff);
+	if (cbuff)
+		kfree(cbuff);
 #endif
 	return err;
 }
@@ -327,7 +348,7 @@ sl_bump(struct slip *sl)
 		if ((c = sl->rbuff[0]) & SL_TYPE_COMPRESSED_TCP) {
 			/* ignore compressed packets when CSLIP is off */
 			if (!(sl->mode & SL_MODE_CSLIP)) {
-				printk(KERN_WARNING "%s: compressed packet ignored\n", sl->dev->name);
+				printk("%s: compressed packet ignored\n", sl->dev->name);
 				return;
 			}
 			/* make sure we've reserved enough space for uncompress to use */
@@ -344,7 +365,7 @@ sl_bump(struct slip *sl)
 				/* turn on header compression */
 				sl->mode |= SL_MODE_CSLIP;
 				sl->mode &= ~SL_MODE_ADAPTIVE;
-				printk(KERN_INFO "%s: header compression turned on\n", sl->dev->name);
+				printk("%s: header compression turned on\n", sl->dev->name);
 			}
 			sl->rbuff[0] &= 0x4f;
 			if (slhc_remember(sl->slcomp, sl->rbuff, count) <= 0) {
@@ -358,7 +379,7 @@ sl_bump(struct slip *sl)
 	
 	skb = dev_alloc_skb(count);
 	if (skb == NULL)  {
-		printk(KERN_WARNING "%s: memory squeeze, dropping packet.\n", sl->dev->name);
+		printk("%s: memory squeeze, dropping packet.\n", sl->dev->name);
 		sl->rx_dropped++;
 		return;
 	}
@@ -379,7 +400,7 @@ sl_encaps(struct slip *sl, unsigned char *icp, int len)
 	int actual, count;
 
 	if (len > sl->mtu) {		/* Sigh, shouldn't occur BUT ... */
-		printk(KERN_WARNING "%s: truncating oversized transmit packet!\n", sl->dev->name);
+		printk ("%s: truncating oversized transmit packet!\n", sl->dev->name);
 		sl->tx_dropped++;
 		sl_unlock(sl);
 		return;
@@ -407,7 +428,7 @@ sl_encaps(struct slip *sl, unsigned char *icp, int len)
 	 *       14 Oct 1994  Dmitry Gorodchanin.
 	 */
 	sl->tty->flags |= (1 << TTY_DO_WRITE_WAKEUP);
-	actual = sl->tty->driver->write(sl->tty, sl->xbuff, count);
+	actual = sl->tty->driver.write(sl->tty, 0, sl->xbuff, count);
 #ifdef SL_CHECK_TRANSMIT
 	sl->dev->trans_start = jiffies;
 #endif
@@ -441,18 +462,20 @@ static void slip_write_wakeup(struct tty_struct *tty)
 		return;
 	}
 
-	actual = tty->driver->write(tty, sl->xhead, sl->xleft);
+	actual = tty->driver.write(tty, 0, sl->xhead, sl->xleft);
 	sl->xleft -= actual;
 	sl->xhead += actual;
 }
 
 static void sl_tx_timeout(struct net_device *dev)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	spin_lock(&sl->lock);
 
 	if (netif_queue_stopped(dev)) {
+		struct slip *sl = (struct slip*)(dev->priv);
+
 		if (!netif_running(dev))
 			goto out;
 
@@ -460,12 +483,12 @@ static void sl_tx_timeout(struct net_device *dev)
 		 *      14 Oct 1994 Dmitry Gorodchanin.
 		 */
 #ifdef SL_CHECK_TRANSMIT
-		if (time_before(jiffies, dev->trans_start + 20 * HZ))  {
+		if (jiffies - dev->trans_start  < 20 * HZ)  {
 			/* 20 sec timeout not reached */
 			goto out;
 		}
-		printk(KERN_WARNING "%s: transmit timed out, %s?\n", dev->name,
-		       (sl->tty->driver->chars_in_buffer(sl->tty) || sl->xleft) ?
+		printk("%s: transmit timed out, %s?\n", dev->name,
+		       (sl->tty->driver.chars_in_buffer(sl->tty) || sl->xleft) ?
 		       "bad line quality" : "driver error");
 		sl->xleft = 0;
 		sl->tty->flags &= ~(1 << TTY_DO_WRITE_WAKEUP);
@@ -482,12 +505,12 @@ out:
 static int
 sl_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	spin_lock(&sl->lock);
 	if (!netif_running(dev))  {
 		spin_unlock(&sl->lock);
-		printk(KERN_WARNING "%s: xmit call when iface is down\n", dev->name);
+		printk("%s: xmit call when iface is down\n", dev->name);
 		dev_kfree_skb(skb);
 		return 0;
 	}
@@ -516,7 +539,7 @@ sl_xmit(struct sk_buff *skb, struct net_device *dev)
 static int
 sl_close(struct net_device *dev)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	spin_lock_bh(&sl->lock);
 	if (sl->tty) {
@@ -535,7 +558,7 @@ sl_close(struct net_device *dev)
 
 static int sl_open(struct net_device *dev)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	if (sl->tty==NULL)
 		return -ENODEV;
@@ -549,7 +572,7 @@ static int sl_open(struct net_device *dev)
 
 static int sl_change_mtu(struct net_device *dev, int new_mtu)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	if (new_mtu < 68 || new_mtu > 65534)
 		return -EINVAL;
@@ -565,7 +588,7 @@ static struct net_device_stats *
 sl_get_stats(struct net_device *dev)
 {
 	static struct net_device_stats stats;
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 #ifdef SL_INCLUDE_CSLIP
 	struct slcompress *comp;
 #endif
@@ -600,51 +623,38 @@ sl_get_stats(struct net_device *dev)
 
 static int sl_init(struct net_device *dev)
 {
-	struct slip *sl = netdev_priv(dev);
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	/*
 	 *	Finish setting up the DEVICE info. 
 	 */
 
 	dev->mtu		= sl->mtu;
-	dev->type		= ARPHRD_SLIP + sl->mode;
+	dev->hard_start_xmit	= sl_xmit;
 #ifdef SL_CHECK_TRANSMIT
 	dev->tx_timeout		= sl_tx_timeout;
 	dev->watchdog_timeo	= 20*HZ;
 #endif
-	return 0;
-}
-
-
-static void sl_uninit(struct net_device *dev)
-{
-	struct slip *sl = netdev_priv(dev);
-
-	sl_free_bufs(sl);
-}
-
-static void sl_setup(struct net_device *dev)
-{
-	dev->init		= sl_init;
-	dev->uninit	  	= sl_uninit;
 	dev->open		= sl_open;
-	dev->destructor		= free_netdev;
 	dev->stop		= sl_close;
 	dev->get_stats	        = sl_get_stats;
 	dev->change_mtu		= sl_change_mtu;
-	dev->hard_start_xmit	= sl_xmit;
 #ifdef CONFIG_SLIP_SMART
 	dev->do_ioctl		= sl_ioctl;
 #endif
 	dev->hard_header_len	= 0;
 	dev->addr_len		= 0;
+	dev->type		= ARPHRD_SLIP + sl->mode;
 	dev->tx_queue_len	= 10;
 
 	SET_MODULE_OWNER(dev);
 
 	/* New-style flags. */
 	dev->flags		= IFF_NOARP|IFF_POINTOPOINT|IFF_MULTICAST;
+
+	return 0;
 }
+
 
 /******************************************
   Routines looking at TTY side.
@@ -660,9 +670,7 @@ static int slip_receive_room(struct tty_struct *tty)
  * Handle the 'receiver data ready' interrupt.
  * This function is called by the 'tty_io' module in the kernel when
  * a block of SLIP data has been received, which can now be decapsulated
- * and sent on to some IP layer for further processing. This will not
- * be re-entered while running but other ldisc functions may be called
- * in parallel
+ * and sent on to some IP layer for further processing.
  */
  
 static void slip_receive_buf(struct tty_struct *tty, const unsigned char *cp, char *fp, int count)
@@ -700,57 +708,52 @@ static void slip_receive_buf(struct tty_struct *tty, const unsigned char *cp, ch
 static void sl_sync(void)
 {
 	int i;
-	struct net_device *dev;
-	struct slip	  *sl;
 
 	for (i = 0; i < slip_maxdev; i++) {
-		if ((dev = slip_devs[i]) == NULL)
+		slip_ctrl_t *slp = slip_ctrls[i];
+		if (slp == NULL)
 			break;
-
-		sl = netdev_priv(dev);
-		if (sl->tty || sl->leased)
+		if (slp->ctrl.tty || slp->ctrl.leased)
 			continue;
-		if (dev->flags&IFF_UP)
-			dev_close(dev);
+		if (slp->dev.flags&IFF_UP)
+			dev_close(&slp->dev);
 	}
 }
 
-
 /* Find a free SLIP channel, and link in this `tty' line. */
 static struct slip *
-sl_alloc(dev_t line)
+sl_alloc(kdev_t line)
 {
+	struct slip *sl;
+	slip_ctrl_t *slp = NULL;
 	int i;
 	int sel = -1;
 	int score = -1;
-	struct net_device *dev = NULL;
-	struct slip       *sl;
 
-	if (slip_devs == NULL) 
+	if (slip_ctrls == NULL)
 		return NULL;	/* Master array missing ! */
 
 	for (i = 0; i < slip_maxdev; i++) {
-		dev = slip_devs[i];
-		if (dev == NULL)
+		slp = slip_ctrls[i];
+		if (slp == NULL)
 			break;
 
-		sl = netdev_priv(dev);
-		if (sl->leased) {
-			if (sl->line != line)
+		if (slp->ctrl.leased) {
+			if (slp->ctrl.line != line)
 				continue;
-			if (sl->tty)
+			if (slp->ctrl.tty)
 				return NULL;
 
 			/* Clear ESCAPE & ERROR flags */
-			sl->flags &= (1 << SLF_INUSE);
-			return sl;
+			slp->ctrl.flags &= (1 << SLF_INUSE);
+			return &slp->ctrl;
 		}
 
-		if (sl->tty)
+		if (slp->ctrl.tty)
 			continue;
 
-		if (current->pid == sl->pid) {
-			if (sl->line == line && score < 3) {
+		if (current->pid == slp->ctrl.pid) {
+			if (slp->ctrl.line == line && score < 3) {
 				sel = i;
 				score = 3;
 				continue;
@@ -761,7 +764,7 @@ sl_alloc(dev_t line)
 			}
 			continue;
 		}
-		if (sl->line == line && score < 1) {
+		if (slp->ctrl.line == line && score < 1) {
 			sel = i;
 			score = 1;
 			continue;
@@ -774,11 +777,10 @@ sl_alloc(dev_t line)
 
 	if (sel >= 0) {
 		i = sel;
-		dev = slip_devs[i];
+		slp = slip_ctrls[i];
 		if (score > 1) {
-			sl = netdev_priv(dev);
-			sl->flags &= (1 << SLF_INUSE);
-			return sl;
+			slp->ctrl.flags &= (1 << SLF_INUSE);
+			return &slp->ctrl;
 		}
 	}
 
@@ -786,32 +788,26 @@ sl_alloc(dev_t line)
 	if (i >= slip_maxdev)
 		return NULL;
 
-	if (dev) {
-		sl = netdev_priv(dev);
-		if (test_bit(SLF_INUSE, &sl->flags)) {
-			unregister_netdevice(dev);
-			dev = NULL;
-			slip_devs[i] = NULL;
+	if (slp) {
+		if (test_bit(SLF_INUSE, &slp->ctrl.flags)) {
+			unregister_netdevice(&slp->dev);
+			sl_free_bufs(&slp->ctrl);
 		}
-	}
-	
-	if (!dev) {
-		char name[IFNAMSIZ];
-		sprintf(name, "sl%d", i);
+	} else if ((slp = (slip_ctrl_t *)kmalloc(sizeof(slip_ctrl_t),GFP_KERNEL)) == NULL)
+		return NULL;
 
-		dev = alloc_netdev(sizeof(*sl), name, sl_setup);
-		if (!dev)
-			return NULL;
-		dev->base_addr  = i;
-	}
+	memset(slp, 0, sizeof(slip_ctrl_t));
 
-	sl = netdev_priv(dev);
-
+	sl = &slp->ctrl;
 	/* Initialize channel control data */
 	sl->magic       = SLIP_MAGIC;
-	sl->dev	      	= dev;
+	sl->dev	      	= &slp->dev;
 	spin_lock_init(&sl->lock);
 	sl->mode        = SL_MODE_DEFAULT;
+	sprintf(slp->dev.name, "sl%d", i);
+	slp->dev.base_addr    = i;
+	slp->dev.priv         = (void*)sl;
+	slp->dev.init         = sl_init;
 #ifdef CONFIG_SLIP_SMART
 	init_timer(&sl->keepalive_timer);	/* initialize timer_list struct */
 	sl->keepalive_timer.data=(unsigned long)sl;
@@ -820,9 +816,8 @@ sl_alloc(dev_t line)
 	sl->outfill_timer.data=(unsigned long)sl;
 	sl->outfill_timer.function=sl_outfill;
 #endif
-	slip_devs[i] = dev;
-				   
-	return sl;
+	slip_ctrls[i] 	      = slp;
+	return &slp->ctrl;
 }
 
 /*
@@ -831,11 +826,9 @@ sl_alloc(dev_t line)
  * SLIP line discipline is called for.  Because we are
  * sure the tty line exists, we only have to link it to
  * a free SLIP channel...
- *
- * Called in process context serialized from other ldisc calls.
  */
-
-static int slip_open(struct tty_struct *tty)
+static int
+slip_open(struct tty_struct *tty)
 {
 	struct slip *sl;
 	int err;
@@ -843,6 +836,8 @@ static int slip_open(struct tty_struct *tty)
 	if(!capable(CAP_NET_ADMIN))
 		return -EPERM;
 		
+	MOD_INC_USE_COUNT;
+
 	/* RTnetlink lock is misused here to serialize concurrent
 	   opens of slip channels. There are better ways, but it is
 	   the simplest one.
@@ -861,27 +856,29 @@ static int slip_open(struct tty_struct *tty)
 
 	/* OK.  Find a free SLIP channel to use. */
 	err = -ENFILE;
-	if ((sl = sl_alloc(tty_devnum(tty))) == NULL)
+	if ((sl = sl_alloc(tty->device)) == NULL)
 		goto err_exit;
 
 	sl->tty = tty;
 	tty->disc_data = sl;
-	sl->line = tty_devnum(tty);
+	sl->line = tty->device;
 	sl->pid = current->pid;
-	
-	/* FIXME: already done before we were called - seems this can go */
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer(tty);
-		
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer(tty);
+	if (tty->ldisc.flush_buffer)
+		tty->ldisc.flush_buffer(tty);
+
 	if (!test_bit(SLF_INUSE, &sl->flags)) {
 		/* Perform the low-level SLIP initialization. */
 		if ((err = sl_alloc_bufs(sl, SL_MTU)) != 0)
 			goto err_free_chan;
 
-		set_bit(SLF_INUSE, &sl->flags);
+		if (register_netdevice(sl->dev)) {
+			sl_free_bufs(sl);
+			goto err_free_chan;
+		}
 
-		if ((err = register_netdevice(sl->dev)))
-			goto err_free_bufs;
+		set_bit(SLF_INUSE, &sl->flags);
 	}
 
 #ifdef CONFIG_SLIP_SMART
@@ -899,9 +896,6 @@ static int slip_open(struct tty_struct *tty)
 	rtnl_unlock();
 	return sl->dev->base_addr;
 
-err_free_bufs:
-	sl_free_bufs(sl);
-
 err_free_chan:
 	sl->tty = NULL;
 	tty->disc_data = NULL;
@@ -911,13 +905,11 @@ err_exit:
 	rtnl_unlock();
 
 	/* Count references from TTY module */
+	MOD_DEC_USE_COUNT;
 	return err;
 }
 
 /*
-
-  FIXME: 1,2 are fixed 3 was never true anyway.
-  
    Let me to blame a bit.
    1. TTY module calls this funstion on soft interrupt.
    2. TTY module calls this function WITH MASKED INTERRUPTS!
@@ -936,8 +928,9 @@ err_exit:
 
 /*
  * Close down a SLIP channel.
- * This means flushing out any pending queues, and then returning. This
- * call is serialized against other ldisc functions.
+ * This means flushing out any pending queues, and then restoring the
+ * TTY line discipline to what it was before it got hooked to SLIP
+ * (which usually is TTY again).
  */
 static void
 slip_close(struct tty_struct *tty)
@@ -948,7 +941,7 @@ slip_close(struct tty_struct *tty)
 	if (!sl || sl->magic != SLIP_MAGIC || sl->tty != tty)
 		return;
 
-	tty->disc_data = NULL;
+	tty->disc_data = 0;
 	sl->tty = NULL;
 	if (!sl->leased)
 		sl->line = 0;
@@ -960,6 +953,7 @@ slip_close(struct tty_struct *tty)
 #endif
 
 	/* Count references from TTY module */
+	MOD_DEC_USE_COUNT;
 }
 
  /************************************************************************
@@ -1128,11 +1122,11 @@ slip_unesc6(struct slip *sl, unsigned char s)
 #endif /* CONFIG_SLIP_MODE_SLIP6 */
 
 /* Perform I/O control on an active SLIP channel. */
-static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cmd, unsigned long arg)
+static int
+slip_ioctl(struct tty_struct *tty, void *file, int cmd, void *arg)
 {
 	struct slip *sl = (struct slip *) tty->disc_data;
 	unsigned int tmp;
-	int __user *p = (int __user *)arg;
 
 	/* First make sure we're connected. */
 	if (!sl || sl->magic != SLIP_MAGIC) {
@@ -1141,18 +1135,21 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 
 	switch(cmd) {
 	 case SIOCGIFNAME:
+		/* Please, do not put this line under copy_to_user,
+		   it breaks my old poor gcc on alpha --ANK
+		 */
 		tmp = strlen(sl->dev->name) + 1;
-		if (copy_to_user((void __user *)arg, sl->dev->name, tmp))
+		if (copy_to_user(arg, sl->dev->name, tmp))
 			return -EFAULT;
 		return 0;
 
 	case SIOCGIFENCAP:
-		if (put_user(sl->mode, p))
+		if (put_user(sl->mode, (int *)arg))
 			return -EFAULT;
 		return 0;
 
 	case SIOCSIFENCAP:
-		if (get_user(tmp, p))
+		if (get_user(tmp,(int *)arg))
 			return -EFAULT;
 #ifndef SL_INCLUDE_CSLIP
 		if (tmp & (SL_MODE_CSLIP|SL_MODE_ADAPTIVE))  {
@@ -1180,7 +1177,7 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 #ifdef CONFIG_SLIP_SMART
 	/* VSV changes start here */
         case SIOCSKEEPALIVE:
-		if (get_user(tmp, p))
+		if (get_user(tmp,(int *)arg))
 			return -EFAULT;
                 if (tmp > 255) /* max for unchar */
 			return -EINVAL;
@@ -1200,12 +1197,12 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 		return 0;
 
         case SIOCGKEEPALIVE:
-		if (put_user(sl->keepalive, p))
+		if (put_user(sl->keepalive, (int *)arg))
 			return -EFAULT;
 		return 0;
 
         case SIOCSOUTFILL:
-		if (get_user(tmp, p))
+		if (get_user(tmp,(int *)arg))
 			return -EFAULT;
                 if (tmp > 255) /* max for unchar */
 			return -EINVAL;
@@ -1224,7 +1221,7 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
                 return 0;
 
         case SIOCGOUTFILL:
-		if (put_user(sl->outfill, p))
+		if (put_user(sl->outfill, (int *)arg))
 			return -EFAULT;
 		return 0;
 	/* VSV changes end */
@@ -1233,7 +1230,7 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 	/* Allow stty to read, but not set, the serial port */
 	case TCGETS:
 	case TCGETA:
-		return n_tty_ioctl(tty, file, cmd, arg);
+		return n_tty_ioctl(tty, (struct file *) file, cmd, (unsigned long) arg);
 
 	default:
 		return -ENOIOCTLCMD;
@@ -1248,8 +1245,7 @@ static int slip_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 
 static int sl_ioctl(struct net_device *dev,struct ifreq *rq,int cmd)
 {
-	struct slip *sl = netdev_priv(dev);
-	unsigned long *p = (unsigned long *)&rq->ifr_ifru;
+	struct slip *sl = (struct slip*)(dev->priv);
 
 	if (sl == NULL)		/* Allocation failed ?? */
 		return -ENODEV;
@@ -1264,11 +1260,11 @@ static int sl_ioctl(struct net_device *dev,struct ifreq *rq,int cmd)
 	switch(cmd){
         case SIOCSKEEPALIVE:
 		/* max for unchar */
-                if ((unsigned)*p > 255) {
+                if (((unsigned int)((unsigned long)rq->ifr_data)) > 255) {
 			spin_unlock_bh(&sl->lock);
 			return -EINVAL;
 		}
-		sl->keepalive = (unchar) *p;
+		sl->keepalive = (unchar) ((unsigned long)rq->ifr_data);
 		if (sl->keepalive != 0) {
 			sl->keepalive_timer.expires=jiffies+sl->keepalive*HZ;
 			mod_timer(&sl->keepalive_timer, jiffies+sl->keepalive*HZ);
@@ -1279,15 +1275,15 @@ static int sl_ioctl(struct net_device *dev,struct ifreq *rq,int cmd)
 		break;
 
         case SIOCGKEEPALIVE:
-		*p = sl->keepalive;
+		rq->ifr_data=(caddr_t)((unsigned long)sl->keepalive);
 		break;
 
         case SIOCSOUTFILL:
-                if ((unsigned)*p > 255) { /* max for unchar */
+                if (((unsigned)((unsigned long)rq->ifr_data)) > 255) { /* max for unchar */
 			spin_unlock_bh(&sl->lock);
 			return -EINVAL;
 		}
-                if ((sl->outfill = (unchar)*p) != 0){
+                if ((sl->outfill = (unchar)((unsigned long) rq->ifr_data)) != 0){
 			mod_timer(&sl->outfill_timer, jiffies+sl->outfill*HZ);
 			set_bit(SLF_OUTWAIT, &sl->flags);
 		} else {
@@ -1296,24 +1292,24 @@ static int sl_ioctl(struct net_device *dev,struct ifreq *rq,int cmd)
                 break;
 
         case SIOCGOUTFILL:
-		*p = sl->outfill;
+		rq->ifr_data=(caddr_t)((unsigned long)sl->outfill);
 		break;
 
         case SIOCSLEASE:
 		/* Resolve race condition, when ioctl'ing hanged up 
 		   and opened by another process device.
 		 */
-		if (sl->tty != current->signal->tty && sl->pid != current->pid) {
+		if (sl->tty != current->tty && sl->pid != current->pid) {
 			spin_unlock_bh(&sl->lock);
 			return -EPERM;
 		}
 		sl->leased = 0;
-                if (*p)
+                if ((unsigned long)rq->ifr_data)
 			sl->leased = 1;
                 break;
 
         case SIOCGLEASE:
-		*p = sl->leased;
+		rq->ifr_data=(caddr_t)((unsigned long)sl->leased);
 	};
 	spin_unlock_bh(&sl->lock);
 	return 0;
@@ -1321,24 +1317,13 @@ static int sl_ioctl(struct net_device *dev,struct ifreq *rq,int cmd)
 #endif
 /* VSV changes end */
 
-static struct tty_ldisc	sl_ldisc = {
-	.owner 		= THIS_MODULE,
-	.magic 		= TTY_LDISC_MAGIC,
-	.name 		= "slip",
-	.open 		= slip_open,
-	.close	 	= slip_close,
-	.ioctl		= slip_ioctl,
-	.receive_buf	= slip_receive_buf,
-	.receive_room	= slip_receive_room,
-	.write_wakeup	= slip_write_wakeup,
-};
+/* Initialize SLIP control device -- register SLIP line discipline */
 
-static int __init slip_init(void)
+int __init slip_init_ctrl_dev(void)
 {
 	int status;
 
-	if (slip_maxdev < 4)
-		slip_maxdev = 4; /* Sanity */
+	if (slip_maxdev < 4) slip_maxdev = 4; /* Sanity */
 
 	printk(KERN_INFO "SLIP: version %s (dynamic channels, max=%d)"
 #ifdef CONFIG_SLIP_MODE_SLIP6
@@ -1346,91 +1331,117 @@ static int __init slip_init(void)
 #endif
 	       ".\n",
 	       SLIP_VERSION, slip_maxdev );
-#if defined(SL_INCLUDE_CSLIP)
-	printk(KERN_INFO "CSLIP: code copyright 1989 Regents of the University of California.\n");
+#if defined(SL_INCLUDE_CSLIP) && !defined(MODULE)
+	printk("CSLIP: code copyright 1989 Regents of the University of California.\n");
 #endif
 #ifdef CONFIG_SLIP_SMART
 	printk(KERN_INFO "SLIP linefill/keepalive option.\n");
 #endif
 
-	slip_devs = kmalloc(sizeof(struct net_device *)*slip_maxdev, GFP_KERNEL);
-	if (!slip_devs) {
-		printk(KERN_ERR "SLIP: Can't allocate slip devices array!  Uaargh! (-> No SLIP available)\n");
+	slip_ctrls = (slip_ctrl_t **) kmalloc(sizeof(void*)*slip_maxdev, GFP_KERNEL);
+	if (slip_ctrls == NULL)
+	{
+		printk("SLIP: Can't allocate slip_ctrls[] array!  Uaargh! (-> No SLIP available)\n");
 		return -ENOMEM;
 	}
 
 	/* Clear the pointer array, we allocate devices when we need them */
-	memset(slip_devs, 0, sizeof(struct net_device *)*slip_maxdev); 
+	memset(slip_ctrls, 0, sizeof(void*)*slip_maxdev); /* Pointers */
 
 	/* Fill in our line protocol discipline, and register it */
+	memset(&sl_ldisc, 0, sizeof(sl_ldisc));
+	sl_ldisc.magic  = TTY_LDISC_MAGIC;
+	sl_ldisc.name   = "slip";
+	sl_ldisc.flags  = 0;
+	sl_ldisc.open   = slip_open;
+	sl_ldisc.close  = slip_close;
+	sl_ldisc.read   = NULL;
+	sl_ldisc.write  = NULL;
+	sl_ldisc.ioctl  = (int (*)(struct tty_struct *, struct file *,
+				   unsigned int, unsigned long)) slip_ioctl;
+	sl_ldisc.poll   = NULL;
+	sl_ldisc.receive_buf = slip_receive_buf;
+	sl_ldisc.receive_room = slip_receive_room;
+	sl_ldisc.write_wakeup = slip_write_wakeup;
 	if ((status = tty_register_ldisc(N_SLIP, &sl_ldisc)) != 0)  {
-		printk(KERN_ERR "SLIP: can't register line discipline (err = %d)\n", status);
-		kfree(slip_devs);
+		printk("SLIP: can't register line discipline (err = %d)\n", status);
 	}
+
+
 	return status;
 }
 
-static void __exit slip_exit(void)
+
+
+#ifdef MODULE
+
+int
+init_module(void)
+{
+	return slip_init_ctrl_dev();
+}
+
+void
+cleanup_module(void)
 {
 	int i;
-	struct net_device *dev;
-	struct slip *sl;
-	unsigned long timeout = jiffies + HZ;
-	int busy = 0;
 
-	if (slip_devs == NULL) 
-		return;
+	if (slip_ctrls != NULL) {
+		unsigned long start = jiffies;
+		int busy = 0;
 
-	/* First of all: check for active disciplines and hangup them.
-	 */
-	do {
-		if (busy)
-			msleep_interruptible(100);
+		/* First of all: check for active disciplines and hangup them.
+		 */
+		do {
+			if (busy) {
+				current->counter = 0;
+				schedule();
+			}
+
+			busy = 0;
+			local_bh_disable();
+			for (i = 0; i < slip_maxdev; i++) {
+				struct slip_ctrl *slc = slip_ctrls[i];
+				if (!slc)
+					continue;
+				spin_lock(&slc->ctrl.lock);
+				if (slc->ctrl.tty) {
+					busy++;
+					tty_hangup(slc->ctrl.tty);
+				}
+				spin_unlock(&slc->ctrl.lock);
+			}
+			local_bh_enable();
+		} while (busy && jiffies - start < 1*HZ);
 
 		busy = 0;
 		for (i = 0; i < slip_maxdev; i++) {
-			dev = slip_devs[i];
-			if (!dev)
-				continue;
-			sl = netdev_priv(dev);
-			spin_lock_bh(&sl->lock);
-			if (sl->tty) {
-				busy++;
-				tty_hangup(sl->tty);
+			struct slip_ctrl *slc = slip_ctrls[i];
+			if (slc) {
+				unregister_netdev(&slc->dev);
+				if (slc->ctrl.tty) {
+					printk("%s: tty discipline is still running\n", slc->dev.name);
+					/* Pin module forever */
+					MOD_INC_USE_COUNT;
+					busy++;
+					continue;
+				}
+				sl_free_bufs(&slc->ctrl);
+				kfree(slc);
+				slip_ctrls[i] = NULL;
 			}
-			spin_unlock_bh(&sl->lock);
 		}
-	} while (busy && time_before(jiffies, timeout));
-
-
-	for (i = 0; i < slip_maxdev; i++) {
-		dev = slip_devs[i];
-		if (!dev)
-			continue;
-		slip_devs[i] = NULL;
-
-		sl = netdev_priv(dev);
-		if (sl->tty) {
-			printk(KERN_ERR "%s: tty discipline still running\n",
-			       dev->name);
-			/* Intentionally leak the control block. */
-			dev->destructor = NULL;
-		} 
-
-		unregister_netdev(dev);
+		if (!busy) {
+			kfree(slip_ctrls);
+			slip_ctrls = NULL;
+		}
 	}
-
-	kfree(slip_devs);
-	slip_devs = NULL;
-
-	if ((i = tty_unregister_ldisc(N_SLIP)))
+	if ((i = tty_register_ldisc(N_SLIP, NULL)))
 	{
-		printk(KERN_ERR "SLIP: can't unregister line discipline (err = %d)\n", i);
+		printk("SLIP: can't unregister line discipline (err = %d)\n", i);
 	}
 }
-
-module_init(slip_init);
-module_exit(slip_exit);
+#endif /* MODULE */
 
 #ifdef CONFIG_SLIP_SMART
 /*
@@ -1461,7 +1472,7 @@ static void sl_outfill(unsigned long sls)
 			if (!netif_queue_stopped(sl->dev))
 			{
 				/* if device busy no outfill */
-				sl->tty->driver->write(sl->tty, &s, 1);
+				sl->tty->driver.write(sl->tty, 0, &s, 1);
 			}
 		}
 		else
@@ -1489,7 +1500,7 @@ static void sl_keepalive(unsigned long sls)
 			/* keepalive still high :(, we must hangup */
 			if( sl->outfill ) /* outfill timer must be deleted too */
 				(void)del_timer(&sl->outfill_timer);
-			printk(KERN_DEBUG "%s: no packets received during keepalive timeout, hangup.\n", sl->dev->name);
+			printk("%s: no packets received during keepalive timeout, hangup.\n", sl->dev->name);
 			tty_hangup(sl->tty); /* this must hangup tty & close slip */
 			/* I think we need not something else */
 			goto out;
@@ -1506,4 +1517,3 @@ out:
 
 #endif
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_LDISC(N_SLIP);

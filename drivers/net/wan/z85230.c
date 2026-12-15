@@ -150,15 +150,19 @@ static inline u8 read_zsdata(struct z8530_channel *c)
  *	Write a value to an indexed register. The caller must hold the lock
  *	to honour the irritating delay rules. We know about register 0
  *	being fast to access.
- *
- *      Assumes c->lock is held.
  */
+ 
 static inline void write_zsreg(struct z8530_channel *c, u8 reg, u8 val)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(c->lock, flags);
+
 	if(reg)
 		z8530_write_port(c->ctrlio, reg);
 	z8530_write_port(c->ctrlio, val);
 
+	spin_unlock_irqrestore(c->lock, flags);
 }
 
 /**
@@ -331,7 +335,6 @@ static void z8530_rtsdtr(struct z8530_channel *c, int set)
 static void z8530_rx(struct z8530_channel *c)
 {
 	u8 ch,stat;
-	spin_lock(c->lock);
  
 	while(1)
 	{
@@ -390,7 +393,6 @@ static void z8530_rx(struct z8530_channel *c)
 	 */
 	write_zsctrl(c, ERR_RES);
 	write_zsctrl(c, RES_H_IUS);
-	spin_unlock(c->lock);
 }
 
 
@@ -406,7 +408,6 @@ static void z8530_rx(struct z8530_channel *c)
  
 static void z8530_tx(struct z8530_channel *c)
 {
-	spin_lock(c->lock);
 	while(c->txcount) {
 		/* FIFO full ? */
 		if(!(read_zsreg(c, R0)&4))
@@ -434,7 +435,6 @@ static void z8530_tx(struct z8530_channel *c)
 
 	z8530_tx_done(c);	 
 	write_zsctrl(c, RES_H_IUS);
-	spin_unlock(c->lock);
 }
 
 /**
@@ -452,7 +452,6 @@ static void z8530_status(struct z8530_channel *chan)
 {
 	u8 status, altered;
 
-	spin_lock(chan->lock);
 	status=read_zsreg(chan, R0);
 	altered=chan->status^status;
 	
@@ -487,7 +486,6 @@ static void z8530_status(struct z8530_channel *chan)
 	}	
 	write_zsctrl(chan, RES_EXT_INT);
 	write_zsctrl(chan, RES_H_IUS);
-	spin_unlock(chan->lock);
 }
 
 struct z8530_irqhandler z8530_sync=
@@ -511,7 +509,6 @@ EXPORT_SYMBOL(z8530_sync);
  
 static void z8530_dma_rx(struct z8530_channel *chan)
 {
-	spin_lock(chan->lock);
 	if(chan->rxdma_on)
 	{
 		/* Special condition check only */
@@ -534,7 +531,6 @@ static void z8530_dma_rx(struct z8530_channel *chan)
 		/* DMA is off right now, drain the slow way */
 		z8530_rx(chan);
 	}	
-	spin_unlock(chan->lock);
 }
 
 /**
@@ -547,7 +543,6 @@ static void z8530_dma_rx(struct z8530_channel *chan)
  
 static void z8530_dma_tx(struct z8530_channel *chan)
 {
-	spin_lock(chan->lock);
 	if(!chan->dma_tx)
 	{
 		printk(KERN_WARNING "Hey who turned the DMA off?\n");
@@ -557,7 +552,6 @@ static void z8530_dma_tx(struct z8530_channel *chan)
 	/* This shouldnt occur in DMA mode */
 	printk(KERN_ERR "DMA tx - bogus event!\n");
 	z8530_tx(chan);
-	spin_unlock(chan->lock);
 }
 
 /**
@@ -595,8 +589,6 @@ static void z8530_dma_status(struct z8530_channel *chan)
 			z8530_tx_done(chan);
 		}
 	}
-
-	spin_lock(chan->lock);
 	if(altered&chan->dcdcheck)
 	{
 		if(status&chan->dcdcheck)
@@ -615,10 +607,8 @@ static void z8530_dma_status(struct z8530_channel *chan)
 			z8530_flush_fifo(chan);
 		}
 	}	
-
 	write_zsctrl(chan, RES_EXT_INT);
 	write_zsctrl(chan, RES_H_IUS);
-	spin_unlock(chan->lock);
 }
 
 struct z8530_irqhandler z8530_dma_sync=
@@ -728,18 +718,18 @@ EXPORT_SYMBOL(z8530_nop);
  *	channel). c->lock for both channels points to dev->lock
  */
 
-irqreturn_t z8530_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+void z8530_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct z8530_dev *dev=dev_id;
 	u8 intr;
 	static volatile int locker=0;
 	int work=0;
-	struct z8530_irqhandler *irqs;
+	struct z8530_irqhandler *irqs=dev->chanA.irqs;
 	
 	if(locker)
 	{
 		printk(KERN_ERR "IRQ re-enter\n");
-		return IRQ_NONE;
+		return;
 	}
 	locker=1;
 
@@ -758,8 +748,6 @@ irqreturn_t z8530_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 		/* Now walk the chip and see what it is wanting - it may be
 		   an IRQ for someone else remember */
 		   
-		irqs=dev->chanA.irqs;
-
 		if(intr & (CHARxIP|CHATxIP|CHAEXT))
 		{
 			if(intr&CHARxIP)
@@ -787,7 +775,6 @@ irqreturn_t z8530_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 		printk(KERN_ERR "%s: interrupt jammed - abort(0x%X)!\n", dev->name, intr);
 	/* Ok all done */
 	locker=0;
-	return IRQ_HANDLED;
 }
 
 EXPORT_SYMBOL(z8530_interrupt);
@@ -880,7 +867,7 @@ EXPORT_SYMBOL(z8530_sync_close);
  
 int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 {
-	unsigned long cflags, dflags;
+	unsigned long flags;
 	
 	c->sync = 1;
 	c->mtu = dev->mtu+64;
@@ -902,12 +889,12 @@ int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 	if(c->mtu  > PAGE_SIZE/2)
 		return -EMSGSIZE;
 	 
-	c->rx_buf[0]=(void *)get_zeroed_page(GFP_KERNEL|GFP_DMA);
+	c->rx_buf[0]=(void *)get_free_page(GFP_KERNEL|GFP_DMA);
 	if(c->rx_buf[0]==NULL)
 		return -ENOBUFS;
 	c->rx_buf[1]=c->rx_buf[0]+PAGE_SIZE/2;
 	
-	c->tx_dma_buf[0]=(void *)get_zeroed_page(GFP_KERNEL|GFP_DMA);
+	c->tx_dma_buf[0]=(void *)get_free_page(GFP_KERNEL|GFP_DMA);
 	if(c->tx_dma_buf[0]==NULL)
 	{
 		free_page((unsigned long)c->rx_buf[0]);
@@ -925,7 +912,7 @@ int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 	 *	Enable DMA control mode
 	 */
 
-	spin_lock_irqsave(c->lock, cflags);
+	spin_lock_irqsave(c->lock, flags);
 	 
 	/*
 	 *	TX DMA via DIR/REQ
@@ -957,7 +944,7 @@ int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 	 *	Set up the DMA configuration
 	 */	
 	 
-	dflags=claim_dma_lock();
+	flags=claim_dma_lock();
 	 
 	disable_dma(c->rxdma);
 	clear_dma_ff(c->rxdma);
@@ -971,7 +958,7 @@ int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 	set_dma_mode(c->txdma, DMA_MODE_WRITE);
 	disable_dma(c->txdma);
 	
-	release_dma_lock(dflags);
+	release_dma_lock(flags);
 	
 	/*
 	 *	Select the DMA interrupt handlers
@@ -985,7 +972,7 @@ int z8530_sync_dma_open(struct net_device *dev, struct z8530_channel *c)
 	z8530_rtsdtr(c,1);
 	write_zsreg(c, R3, c->regs[R3]|RxENABLE);
 
-	spin_unlock_irqrestore(c->lock, cflags);
+	spin_unlock_irqrestore(c->lock, flags);
 	
 	return 0;
 }
@@ -1074,7 +1061,7 @@ EXPORT_SYMBOL(z8530_sync_dma_close);
 
 int z8530_sync_txdma_open(struct net_device *dev, struct z8530_channel *c)
 {
-	unsigned long cflags, dflags;
+	unsigned long flags;
 
 	printk("Opening sync interface for TX-DMA\n");
 	c->sync = 1;
@@ -1092,14 +1079,14 @@ int z8530_sync_txdma_open(struct net_device *dev, struct z8530_channel *c)
 	if(c->mtu  > PAGE_SIZE/2)
 		return -EMSGSIZE;
 	 
-	c->tx_dma_buf[0]=(void *)get_zeroed_page(GFP_KERNEL|GFP_DMA);
+	c->tx_dma_buf[0]=(void *)get_free_page(GFP_KERNEL|GFP_DMA);
 	if(c->tx_dma_buf[0]==NULL)
 		return -ENOBUFS;
 
 	c->tx_dma_buf[1] = c->tx_dma_buf[0] + PAGE_SIZE/2;
 
 
-	spin_lock_irqsave(c->lock, cflags);
+	spin_lock_irqsave(c->lock, flags);
 
 	/*
 	 *	Load the PIO receive ring
@@ -1137,14 +1124,14 @@ int z8530_sync_txdma_open(struct net_device *dev, struct z8530_channel *c)
 	 *	Set up the DMA configuration
 	 */	
 	 
-	dflags = claim_dma_lock();
+	flags = claim_dma_lock();
 
 	disable_dma(c->txdma);
 	clear_dma_ff(c->txdma);
 	set_dma_mode(c->txdma, DMA_MODE_WRITE);
 	disable_dma(c->txdma);
 
-	release_dma_lock(dflags);
+	release_dma_lock(flags);
 	
 	/*
 	 *	Select the DMA interrupt handlers
@@ -1157,7 +1144,7 @@ int z8530_sync_txdma_open(struct net_device *dev, struct z8530_channel *c)
 	c->irqs = &z8530_txdma_sync;
 	z8530_rtsdtr(c,1);
 	write_zsreg(c, R3, c->regs[R3]|RxENABLE);
-	spin_unlock_irqrestore(c->lock, cflags);
+	spin_unlock_irqrestore(c->lock, flags);
 	
 	return 0;
 }
@@ -1175,11 +1162,11 @@ EXPORT_SYMBOL(z8530_sync_txdma_open);
 
 int z8530_sync_txdma_close(struct net_device *dev, struct z8530_channel *c)
 {
-	unsigned long dflags, cflags;
+	unsigned long flags;
 	u8 chk;
 
 	
-	spin_lock_irqsave(c->lock, cflags);
+	spin_lock_irqsave(c->lock, flags);
 	
 	c->irqs = &z8530_nop;
 	c->max = 0;
@@ -1189,14 +1176,14 @@ int z8530_sync_txdma_close(struct net_device *dev, struct z8530_channel *c)
 	 *	Disable the PC DMA channels
 	 */
 	 
-	dflags = claim_dma_lock();
+	flags = claim_dma_lock();
 
 	disable_dma(c->txdma);
 	clear_dma_ff(c->txdma);
 	c->txdma_on = 0;
 	c->tx_dma_used = 0;
 
-	release_dma_lock(dflags);
+	release_dma_lock(flags);
 
 	/*
 	 *	Disable DMA control mode
@@ -1218,8 +1205,6 @@ int z8530_sync_txdma_close(struct net_device *dev, struct z8530_channel *c)
 	chk=read_zsreg(c,R0);
 	write_zsreg(c, R3, c->regs[R3]);
 	z8530_rtsdtr(c,0);
-
-	spin_unlock_irqrestore(c->lock, cflags);
 	return 0;
 }
 
@@ -1265,7 +1250,7 @@ EXPORT_SYMBOL(z8530_describe);
  *	Locked operation part of the z8530 init code
  */
  
-static inline int do_z8530_init(struct z8530_dev *dev)
+static int do_z8530_init(struct z8530_dev *dev)
 {
 	/* NOP the interrupt handlers first - we might get a
 	   floating IRQ transition when we reset the chip */
@@ -1273,6 +1258,11 @@ static inline int do_z8530_init(struct z8530_dev *dev)
 	dev->chanB.irqs=&z8530_nop;
 	dev->chanA.dcdcheck=DCD;
 	dev->chanB.dcdcheck=DCD;
+
+	/* Set up the chip level lock */
+	spin_lock_init(&dev->lock);
+	dev->chanA.lock = &dev->lock;
+	dev->chanB.lock = &dev->lock;
 
 	/* Reset the chip */
 	write_zsreg(&dev->chanA, R9, 0xC0);
@@ -1461,6 +1451,7 @@ static void z8530_tx_begin(struct z8530_channel *c)
 	c->tx_next_skb=NULL;
 	c->tx_ptr=c->tx_next_ptr;
 	
+	netif_wake_queue(c->netdevice);
 	if(c->tx_skb==NULL)
 	{
 		/* Idle on */
@@ -1522,6 +1513,7 @@ static void z8530_tx_begin(struct z8530_channel *c)
 			/* ABUNDER off */
 			write_zsreg(c, R10, c->regs[10]);
 			write_zsctrl(c, RES_Tx_CRC);
+//???			write_zsctrl(c, RES_EOM_L);
 	
 			while(c->txcount && (read_zsreg(c,R0)&Tx_BUF_EMP))
 			{		
@@ -1531,10 +1523,6 @@ static void z8530_tx_begin(struct z8530_channel *c)
 
 		}
 	}
-	/*
-	 *	Since we emptied tx_skb we can ask for more
-	 */
-	netif_wake_queue(c->netdevice);
 }
 
 /**
@@ -1552,6 +1540,7 @@ static void z8530_tx_done(struct z8530_channel *c)
 {
 	struct sk_buff *skb;
 
+	netif_wake_queue(c->netdevice);
 	/* Actually this can happen.*/
 	if(c->tx_skb==NULL)
 		return;
@@ -1806,6 +1795,7 @@ int z8530_queue_xmit(struct z8530_channel *c, struct sk_buff *skb)
 	z8530_tx_begin(c);
 	spin_unlock_irqrestore(c->lock, flags);
 	
+	netif_wake_queue(c->netdevice);
 	return 0;
 }
 

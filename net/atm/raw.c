@@ -25,26 +25,21 @@
  * SKB == NULL indicates that the link is being closed
  */
 
-static void atm_push_raw(struct atm_vcc *vcc,struct sk_buff *skb)
+void atm_push_raw(struct atm_vcc *vcc,struct sk_buff *skb)
 {
 	if (skb) {
-		struct sock *sk = sk_atm(vcc);
-
-		skb_queue_tail(&sk->sk_receive_queue, skb);
-		sk->sk_data_ready(sk, skb->len);
+		skb_queue_tail(&vcc->recvq,skb);
+		wake_up(&vcc->sleep);
 	}
 }
 
 
 static void atm_pop_raw(struct atm_vcc *vcc,struct sk_buff *skb)
 {
-	struct sock *sk = sk_atm(vcc);
-
-	DPRINTK("APopR (%d) %d -= %d\n", vcc->vci, sk->sk_wmem_alloc,
-		skb->truesize);
-	atomic_sub(skb->truesize, &sk->sk_wmem_alloc);
+	DPRINTK("APopR (%d) %d -= %d\n",vcc->vci,vcc->tx_inuse,skb->truesize);
+	atomic_sub(skb->truesize+ATM_PDU_OVHD,&vcc->tx_inuse);
 	dev_kfree_skb_any(skb);
-	sk->sk_write_space(sk);
+	wake_up(&vcc->sleep);
 }
 
 

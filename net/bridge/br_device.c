@@ -5,7 +5,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br_device.c,v 1.6 2001/12/24 00:59:55 davem Exp $
+ *	$Id: br_device.c,v 1.2 2003/10/30 20:09:27 sneha Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -15,47 +15,85 @@
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
-#include <linux/module.h>
+#include <linux/if_bridge.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
 
+static int br_dev_do_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
+{
+	unsigned long args[4];
+	unsigned long *data;
+
+	if (cmd != SIOCDEVPRIVATE)
+		return -EOPNOTSUPP;
+
+	data = (unsigned long *)rq->ifr_data;
+	if (copy_from_user(args, data, 4*sizeof(unsigned long)))
+		return -EFAULT;
+
+	return br_ioctl(dev->priv, args[0], args[1], args[2], args[3]);
+}
+
 static struct net_device_stats *br_dev_get_stats(struct net_device *dev)
 {
-	struct net_bridge *br = netdev_priv(dev);
+	struct net_bridge *br;
+
+	br = dev->priv;
+
 	return &br->statistics;
 }
 
-int br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
+static int __br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct net_bridge *br = netdev_priv(dev);
-	const unsigned char *dest = skb->data;
+	struct net_bridge *br;
+	unsigned char *dest;
 	struct net_bridge_fdb_entry *dst;
 
+	br = dev->priv;
 	br->statistics.tx_packets++;
 	br->statistics.tx_bytes += skb->len;
 
-	skb->mac.raw = skb->data;
+	dest = skb->mac.raw = skb->data;
 	skb_pull(skb, ETH_HLEN);
 
-	rcu_read_lock();
-	if (dest[0] & 1) 
+	if (dest[0] & 1) {
 		br_flood_deliver(br, skb, 0);
-	else if ((dst = __br_fdb_get(br, dest)) != NULL)
-		br_deliver(dst->dst, skb);
-	else
-		br_flood_deliver(br, skb, 0);
+		return 0;
+	}
 
-	rcu_read_unlock();
+	if ((dst = br_fdb_get(br, dest)) != NULL) {
+		br_deliver(dst->dst, skb);
+		br_fdb_put(dst);
+		return 0;
+	}
+
+	br_flood_deliver(br, skb, 0);
 	return 0;
+}
+
+static int br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
+{
+	struct net_bridge *br;
+	int ret;
+
+	br = dev->priv;
+	read_lock(&br->lock);
+	ret = __br_dev_xmit(skb, dev);
+	read_unlock(&br->lock);
+
+	return ret;
 }
 
 static int br_dev_open(struct net_device *dev)
 {
-	struct net_bridge *br = netdev_priv(dev);
+	struct net_bridge *br;
 
-	br_features_recompute(br);
 	netif_start_queue(dev);
+
+	br = dev->priv;
+	read_lock(&br->lock);
 	br_stp_enable_bridge(br);
+	read_unlock(&br->lock);
 
 	return 0;
 }
@@ -66,62 +104,34 @@ static void br_dev_set_multicast_list(struct net_device *dev)
 
 static int br_dev_stop(struct net_device *dev)
 {
-	br_stp_disable_bridge(netdev_priv(dev));
+	struct net_bridge *br;
+
+	br = dev->priv;
+	read_lock(&br->lock);
+	br_stp_disable_bridge(br);
+	read_unlock(&br->lock);
 
 	netif_stop_queue(dev);
 
 	return 0;
 }
 
-static int br_change_mtu(struct net_device *dev, int new_mtu)
+static int br_dev_accept_fastpath(struct net_device *dev, struct dst_entry *dst)
 {
-	if (new_mtu < 68 || new_mtu > br_min_mtu(netdev_priv(dev)))
-		return -EINVAL;
-
-	dev->mtu = new_mtu;
-	return 0;
+	return -1;
 }
-
-static int br_set_mac_address(struct net_device *dev, void *addr_struct_p)
-{
-        struct net_bridge *br;
-        struct sockaddr *addr = (struct sockaddr *)(addr_struct_p);
-        unsigned char br_mac_zero[6] = {0,0,0,0,0,0};
-
-        br = dev->priv;
-        spin_lock_bh(&br->lock);
-
-        if (!memcmp(addr->sa_data, br_mac_zero, ETH_ALEN)) {
-                if (br->automatic_mac_disabled) {
-                        br->automatic_mac_disabled = 0;
-                        br_stp_recalculate_bridge_id(br);
-                }
-        } else {
-                br->automatic_mac_disabled = 1;
-                br_stp_set_bridge_id(br, addr->sa_data);
-        }
-        spin_unlock_bh(&br->lock);
-
-        return 0;
-}
-
 
 void br_dev_setup(struct net_device *dev)
 {
 	memset(dev->dev_addr, 0, ETH_ALEN);
 
-	ether_setup(dev);
-
-	dev->do_ioctl = br_dev_ioctl;
+	dev->do_ioctl = br_dev_do_ioctl;
 	dev->get_stats = br_dev_get_stats;
 	dev->hard_start_xmit = br_dev_xmit;
 	dev->open = br_dev_open;
 	dev->set_multicast_list = br_dev_set_multicast_list;
-	dev->change_mtu = br_change_mtu;
-	dev->destructor = free_netdev;
-	SET_MODULE_OWNER(dev);
 	dev->stop = br_dev_stop;
-	dev->tx_queue_len = 0;
-	dev->set_mac_address = br_set_mac_address; /* AVM */
-	dev->priv_flags = IFF_EBRIDGE;
+	dev->accept_fastpath = br_dev_accept_fastpath;
+	dev->tx_queue_len = 100; /* Changed from 0 to 100, for the PRIOWRR scheduler */
+	dev->set_mac_address = NULL;
 }

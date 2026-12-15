@@ -30,6 +30,8 @@
 #ifndef _VXFS_EXTERN_H_
 #define _VXFS_EXTERN_H_
 
+#ident "$Id: vxfs_extern.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - external prototypes.
  *
@@ -59,7 +61,7 @@ extern void			vxfs_put_fake_inode(struct inode *);
 extern struct vxfs_inode_info *	vxfs_blkiget(struct super_block *, u_long, ino_t);
 extern struct vxfs_inode_info *	vxfs_stiget(struct super_block *, ino_t);
 extern void			vxfs_read_inode(struct inode *);
-extern void			vxfs_clear_inode(struct inode *);
+extern void			vxfs_put_inode(struct inode *);
 
 /* vxfs_lookup.c */
 extern struct inode_operations	vxfs_dir_inode_ops;
@@ -69,8 +71,8 @@ extern struct file_operations	vxfs_dir_operations;
 extern int			vxfs_read_olt(struct super_block *, u_long);
 
 /* vxfs_subr.c */
-extern struct page *		vxfs_get_page(struct address_space *, u_long);
-extern void			vxfs_put_page(struct page *);
+extern struct page *		vxfs_get_page(struct inode *, u_long);
+extern __inline__ void		vxfs_put_page(struct page *);
 extern struct buffer_head *	vxfs_bread(struct inode *, int);
 
 #endif /* _VXFS_EXTERN_H_ */

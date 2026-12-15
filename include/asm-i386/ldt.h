@@ -12,7 +12,7 @@
 #define LDT_ENTRY_SIZE	8
 
 #ifndef __ASSEMBLY__
-struct user_desc {
+struct modify_ldt_ldt_s {
 	unsigned int  entry_number;
 	unsigned long base_addr;
 	unsigned int  limit;

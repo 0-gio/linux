@@ -18,13 +18,15 @@
     Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.                */
 /* ------------------------------------------------------------------------- */
 
-/* With some changes from Kyösti Mälkki <kmalkki@cc.hut.fi> and even
+/* With some changes from Ky÷sti M„lkki <kmalkki@cc.hut.fi> and even
    Frodo Looijaard <frodol@dds.nl> */
 
-/* $Id: i2c-algo-bit.h,v 1.10 2003/01/21 08:08:16 kmalkki Exp $ */
+/* $Id: i2c-algo-bit.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 
-#ifndef _LINUX_I2C_ALGO_BIT_H
-#define _LINUX_I2C_ALGO_BIT_H
+#ifndef I2C_ALGO_BIT_H
+#define I2C_ALGO_BIT_H 1
+
+#include <linux/i2c.h>
 
 /* --- Defines for bit-adapters ---------------------------------------	*/
 /*
@@ -40,10 +42,9 @@ struct i2c_algo_bit_data {
 	int  (*getscl) (void *data);
 
 	/* local settings */
-	int udelay;		/* half-clock-cycle time in microsecs */
-				/* i.e. clock is (500 / udelay) KHz */
-	int mdelay;		/* in millisecs, unused */
-	int timeout;		/* in jiffies */
+	int udelay;
+	int mdelay;
+	int timeout;
 };
 
 #define I2C_BIT_ADAP_MAX	16
@@ -51,4 +52,4 @@ struct i2c_algo_bit_data {
 int i2c_bit_add_bus(struct i2c_adapter *);
 int i2c_bit_del_bus(struct i2c_adapter *);
 
-#endif /* _LINUX_I2C_ALGO_BIT_H */
+#endif /* I2C_ALGO_BIT_H */

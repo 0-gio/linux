@@ -40,7 +40,7 @@
 /*
  * This does not append a newline
  */
-static void putstr(const char *s)
+static void puts(const char *s)
 {
 	char c;
 

@@ -17,9 +17,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-ctl.c,v $
- * $Revision: 1.4 $
- * $Date: 1997/11/11 14:37:44 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-ctl.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the non-read/write ftape functions for the
  *      QIC-40/80/3010/3020 floppy-tape driver "ftape" for Linux.
@@ -29,10 +29,15 @@
 #include <linux/errno.h>
 #include <linux/mm.h>
 #include <linux/mman.h>
+#include <linux/wrapper.h>
 
 #include <linux/ftape.h>
 #include <linux/qic117.h>
+#if LINUX_VERSION_CODE >= KERNEL_VER(2,1,6)
 #include <asm/uaccess.h>
+#else
+#include <asm/segment.h>
+#endif
 #include <asm/io.h>
 
 /* ease porting between pre-2.4.x and later kernels */
@@ -111,6 +116,11 @@ const ftape_info *ftape_get_status(void)
 			       *  read only access
 			       */
 #endif
+}
+
+void ftape_set_status(const ftape_info *status)
+{
+	ftape_status = *status;
 }
 
 static int ftape_not_operational(int status)
@@ -205,7 +215,7 @@ static int lookup_vendor_id(unsigned int vendor_id)
 	return i;
 }
 
-static void ftape_detach_drive(void)
+void ftape_detach_drive(void)
 {
 	TRACE_FUN(ft_t_any);
 
@@ -236,7 +246,7 @@ static void clear_history(void)
 		ft_history.rewinds = 0;
 }
 
-static int ftape_activate_drive(vendor_struct * drive_type)
+int ftape_activate_drive(vendor_struct * drive_type)
 {
 	int result = 0;
 	TRACE_FUN(ft_t_flow);
@@ -296,7 +306,7 @@ static int ftape_activate_drive(vendor_struct * drive_type)
 	TRACE_EXIT result;
 }
 
-static int ftape_get_drive_status(void)
+int ftape_get_drive_status(void)
 {
 	int result;
 	int status;
@@ -369,7 +379,7 @@ static int ftape_get_drive_status(void)
 	TRACE_EXIT 0;
 }
 
-static void ftape_log_vendor_id(void)
+void ftape_log_vendor_id(void)
 {
 	int vendor_index;
 	TRACE_FUN(ft_t_flow);
@@ -575,7 +585,7 @@ int ftape_calibrate_data_rate(unsigned int qic_std)
 	TRACE_EXIT 0;
 }
 
-static int ftape_init_drive(void)
+int ftape_init_drive(void)
 {
 	int status;
 	qic_model model;
@@ -721,12 +731,9 @@ int ftape_mmap(struct vm_area_struct *vma)
 		ftape_reset_buffer();
 	}
 	for (i = 0; i < num_buffers; i++) {
-		unsigned long pfn;
-
-		pfn = virt_to_phys(ft_buffer[i]->address) >> PAGE_SHIFT;
-		TRACE_CATCH(remap_pfn_range(vma, vma->vm_start +
+		TRACE_CATCH(remap_page_range(vma->vm_start +
 					     i * FT_BUFF_SIZE,
-					     pfn,
+					     virt_to_phys(ft_buffer[i]->address),
 					     FT_BUFF_SIZE,
 					     vma->vm_page_prot),
 			    _res = -EAGAIN);

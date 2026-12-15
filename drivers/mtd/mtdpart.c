@@ -5,22 +5,18 @@
  *
  * This code is GPL
  *
- * $Id: mtdpart.c,v 1.53 2005/02/08 17:11:13 nico Exp $
- *
- * 	02-21-2002	Thomas Gleixner <gleixner@autronix.de>
- *			added support for read_oob, write_oob
- */	
+ * $Id: mtdpart.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
+ */
 
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/list.h>
-#include <linux/config.h>
-#include <linux/kmod.h>
+
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
-#include <linux/mtd/compatmac.h>
+
 
 /* Our partition linked list */
 static LIST_HEAD(mtd_partitions);
@@ -32,7 +28,6 @@ struct mtd_part {
 	u_int32_t offset;
 	int index;
 	struct list_head list;
-	int registered;
 };
 
 /*
@@ -55,87 +50,8 @@ static int part_read (struct mtd_info *mtd, loff_t from, size_t len,
 		len = 0;
 	else if (from + len > mtd->size)
 		len = mtd->size - from;
-	if (part->master->read_ecc == NULL)	
-		return part->master->read (part->master, from + part->offset, 
+	return part->master->read (part->master, from + part->offset, 
 					len, retlen, buf);
-	else
-		return part->master->read_ecc (part->master, from + part->offset, 
-					len, retlen, buf, NULL, &mtd->oobinfo);
-}
-
-static int part_point (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char **buf)
-{
-	struct mtd_part *part = PART(mtd);
-	if (from >= mtd->size)
-		len = 0;
-	else if (from + len > mtd->size)
-		len = mtd->size - from;
-	return part->master->point (part->master, from + part->offset, 
-				    len, retlen, buf);
-}
-static void part_unpoint (struct mtd_info *mtd, u_char *addr, loff_t from, size_t len)
-{
-	struct mtd_part *part = PART(mtd);
-
-	part->master->unpoint (part->master, addr, from + part->offset, len);
-}
-
-
-static int part_read_ecc (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char *buf, u_char *eccbuf, struct nand_oobinfo *oobsel)
-{
-	struct mtd_part *part = PART(mtd);
-	if (oobsel == NULL)
-		oobsel = &mtd->oobinfo;
-	if (from >= mtd->size)
-		len = 0;
-	else if (from + len > mtd->size)
-		len = mtd->size - from;
-	return part->master->read_ecc (part->master, from + part->offset, 
-					len, retlen, buf, eccbuf, oobsel);
-}
-
-static int part_read_oob (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char *buf)
-{
-	struct mtd_part *part = PART(mtd);
-	if (from >= mtd->size)
-		len = 0;
-	else if (from + len > mtd->size)
-		len = mtd->size - from;
-	return part->master->read_oob (part->master, from + part->offset, 
-					len, retlen, buf);
-}
-
-static int part_read_user_prot_reg (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char *buf)
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->read_user_prot_reg (part->master, from, 
-					len, retlen, buf);
-}
-
-static int part_get_user_prot_info (struct mtd_info *mtd,
-				    struct otp_info *buf, size_t len)
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->get_user_prot_info (part->master, buf, len);
-}
-
-static int part_read_fact_prot_reg (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char *buf)
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->read_fact_prot_reg (part->master, from, 
-					len, retlen, buf);
-}
-
-static int part_get_fact_prot_info (struct mtd_info *mtd,
-				    struct otp_info *buf, size_t len)
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->get_fact_prot_info (part->master, buf, len);
 }
 
 static int part_write (struct mtd_info *mtd, loff_t to, size_t len,
@@ -148,140 +64,38 @@ static int part_write (struct mtd_info *mtd, loff_t to, size_t len,
 		len = 0;
 	else if (to + len > mtd->size)
 		len = mtd->size - to;
-	if (part->master->write_ecc == NULL)	
-		return part->master->write (part->master, to + part->offset, 
-					len, retlen, buf);
-	else
-		return part->master->write_ecc (part->master, to + part->offset, 
-					len, retlen, buf, NULL, &mtd->oobinfo);
-							
-}
-
-static int part_write_ecc (struct mtd_info *mtd, loff_t to, size_t len,
-			size_t *retlen, const u_char *buf,
-			 u_char *eccbuf, struct nand_oobinfo *oobsel)
-{
-	struct mtd_part *part = PART(mtd);
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (oobsel == NULL)
-		oobsel = &mtd->oobinfo;
-	if (to >= mtd->size)
-		len = 0;
-	else if (to + len > mtd->size)
-		len = mtd->size - to;
-	return part->master->write_ecc (part->master, to + part->offset, 
-					len, retlen, buf, eccbuf, oobsel);
-}
-
-static int part_write_oob (struct mtd_info *mtd, loff_t to, size_t len,
-			size_t *retlen, const u_char *buf)
-{
-	struct mtd_part *part = PART(mtd);
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (to >= mtd->size)
-		len = 0;
-	else if (to + len > mtd->size)
-		len = mtd->size - to;
-	return part->master->write_oob (part->master, to + part->offset, 
+	return part->master->write (part->master, to + part->offset, 
 					len, retlen, buf);
 }
 
-static int part_write_user_prot_reg (struct mtd_info *mtd, loff_t from, size_t len, 
-			size_t *retlen, u_char *buf)
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->write_user_prot_reg (part->master, from, 
-					len, retlen, buf);
-}
-
-static int part_lock_user_prot_reg (struct mtd_info *mtd, loff_t from, size_t len) 
-{
-	struct mtd_part *part = PART(mtd);
-	return part->master->lock_user_prot_reg (part->master, from, len);
-}
-
-static int part_writev (struct mtd_info *mtd,  const struct kvec *vecs,
+static int part_writev (struct mtd_info *mtd,  const struct iovec *vecs,
 			 unsigned long count, loff_t to, size_t *retlen)
 {
 	struct mtd_part *part = PART(mtd);
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
-	if (part->master->writev_ecc == NULL)	
-		return part->master->writev (part->master, vecs, count,
+	return part->master->writev (part->master, vecs, count,
 					to + part->offset, retlen);
-	else
-		return part->master->writev_ecc (part->master, vecs, count,
-					to + part->offset, retlen,
-					NULL, &mtd->oobinfo);
 }
 
-static int part_readv (struct mtd_info *mtd,  struct kvec *vecs,
+static int part_readv (struct mtd_info *mtd,  struct iovec *vecs,
 			 unsigned long count, loff_t from, size_t *retlen)
 {
 	struct mtd_part *part = PART(mtd);
-	if (part->master->readv_ecc == NULL)	
-		return part->master->readv (part->master, vecs, count,
+	return part->master->readv (part->master, vecs, count,
 					from + part->offset, retlen);
-	else
-		return part->master->readv_ecc (part->master, vecs, count,
-					from + part->offset, retlen, 
-					NULL, &mtd->oobinfo);
-}
-
-static int part_writev_ecc (struct mtd_info *mtd,  const struct kvec *vecs,
-			 unsigned long count, loff_t to, size_t *retlen,
-			 u_char *eccbuf,  struct nand_oobinfo *oobsel)
-{
-	struct mtd_part *part = PART(mtd);
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (oobsel == NULL)
-		oobsel = &mtd->oobinfo;
-	return part->master->writev_ecc (part->master, vecs, count,
-					to + part->offset, retlen,
-					eccbuf, oobsel);
-}
-
-static int part_readv_ecc (struct mtd_info *mtd,  struct kvec *vecs,
-			 unsigned long count, loff_t from, size_t *retlen,
-			 u_char *eccbuf,  struct nand_oobinfo *oobsel)
-{
-	struct mtd_part *part = PART(mtd);
-	if (oobsel == NULL)
-		oobsel = &mtd->oobinfo;
-	return part->master->readv_ecc (part->master, vecs, count,
-					from + part->offset, retlen, 
-					eccbuf, oobsel);
 }
 
 static int part_erase (struct mtd_info *mtd, struct erase_info *instr)
 {
 	struct mtd_part *part = PART(mtd);
-	int ret;
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
 	if (instr->addr >= mtd->size)
 		return -EINVAL;
 	instr->addr += part->offset;
-	ret = part->master->erase(part->master, instr);
-	return ret;
+	return part->master->erase(part->master, instr);
 }
-
-void mtd_erase_callback(struct erase_info *instr)
-{
-	if (instr->mtd->erase == part_erase) {
-		struct mtd_part *part = PART(instr->mtd);
-
-		if (instr->fail_addr != 0xffffffff)
-			instr->fail_addr -= part->offset;
-		instr->addr -= part->offset;
-	}
-	if (instr->callback)
-		instr->callback(instr);
-}
-EXPORT_SYMBOL_GPL(mtd_erase_callback);
 
 static int part_lock (struct mtd_info *mtd, loff_t ofs, size_t len)
 {
@@ -317,26 +131,6 @@ static void part_resume(struct mtd_info *mtd)
 	part->master->resume(part->master);
 }
 
-static int part_block_isbad (struct mtd_info *mtd, loff_t ofs)
-{
-	struct mtd_part *part = PART(mtd);
-	if (ofs >= mtd->size)
-		return -EINVAL;
-	ofs += part->offset;
-	return part->master->block_isbad(part->master, ofs);
-}
-
-static int part_block_markbad (struct mtd_info *mtd, loff_t ofs)
-{
-	struct mtd_part *part = PART(mtd);
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (ofs >= mtd->size)
-		return -EINVAL;
-	ofs += part->offset;
-	return part->master->block_markbad(part->master, ofs);
-}
-
 /* 
  * This function unregisters and destroy all slave MTD objects which are 
  * attached to the given master MTD object.
@@ -354,8 +148,7 @@ int del_mtd_partitions(struct mtd_info *master)
 		if (slave->master == master) {
 			struct list_head *prev = node->prev;
 			__list_del(prev, node->next);
-			if(slave->registered)
-				del_mtd_device(&slave->mtd);
+			del_mtd_device(&slave->mtd);
 			kfree(slave);
 			node = prev;
 		}
@@ -372,7 +165,7 @@ int del_mtd_partitions(struct mtd_info *master)
  */
 
 int add_mtd_partitions(struct mtd_info *master, 
-		       const struct mtd_partition *parts,
+		       struct mtd_partition *parts,
 		       int nbparts)
 {
 	struct mtd_part *slave;
@@ -402,61 +195,32 @@ int add_mtd_partitions(struct mtd_info *master,
 		slave->mtd.oobsize = master->oobsize;
 		slave->mtd.ecctype = master->ecctype;
 		slave->mtd.eccsize = master->eccsize;
+		slave->mtd.read_user_prot_reg = master->read_user_prot_reg;
+		slave->mtd.read_fact_prot_reg = master->read_fact_prot_reg;
+		slave->mtd.write_user_prot_reg = master->write_user_prot_reg;
 
 		slave->mtd.name = parts[i].name;
 		slave->mtd.bank_size = master->bank_size;
-		slave->mtd.owner = master->owner;
+
+		slave->mtd.module = master->module;
 
 		slave->mtd.read = part_read;
 		slave->mtd.write = part_write;
-
-		if(master->point && master->unpoint){
-			slave->mtd.point = part_point;
-			slave->mtd.unpoint = part_unpoint;
-		}
-		
-		if (master->read_ecc)
-			slave->mtd.read_ecc = part_read_ecc;
-		if (master->write_ecc)
-			slave->mtd.write_ecc = part_write_ecc;
-		if (master->read_oob)
-			slave->mtd.read_oob = part_read_oob;
-		if (master->write_oob)
-			slave->mtd.write_oob = part_write_oob;
-		if(master->read_user_prot_reg)
-			slave->mtd.read_user_prot_reg = part_read_user_prot_reg;
-		if(master->read_fact_prot_reg)
-			slave->mtd.read_fact_prot_reg = part_read_fact_prot_reg;
-		if(master->write_user_prot_reg)
-			slave->mtd.write_user_prot_reg = part_write_user_prot_reg;
-		if(master->lock_user_prot_reg)
-			slave->mtd.lock_user_prot_reg = part_lock_user_prot_reg;
-		if(master->get_user_prot_info)
-			slave->mtd.get_user_prot_info = part_get_user_prot_info;
-		if(master->get_fact_prot_info)
-			slave->mtd.get_fact_prot_info = part_get_fact_prot_info;
 		if (master->sync)
 			slave->mtd.sync = part_sync;
 		if (!i && master->suspend && master->resume) {
 				slave->mtd.suspend = part_suspend;
 				slave->mtd.resume = part_resume;
 		}
+
 		if (master->writev)
 			slave->mtd.writev = part_writev;
 		if (master->readv)
 			slave->mtd.readv = part_readv;
-		if (master->writev_ecc)
-			slave->mtd.writev_ecc = part_writev_ecc;
-		if (master->readv_ecc)
-			slave->mtd.readv_ecc = part_readv_ecc;
 		if (master->lock)
 			slave->mtd.lock = part_lock;
 		if (master->unlock)
 			slave->mtd.unlock = part_unlock;
-		if (master->block_isbad)
-			slave->mtd.block_isbad = part_block_isbad;
-		if (master->block_markbad)
-			slave->mtd.block_markbad = part_block_markbad;
 		slave->mtd.erase = part_erase;
 		slave->master = master;
 		slave->offset = parts[i].offset;
@@ -479,19 +243,6 @@ int add_mtd_partitions(struct mtd_info *master,
 	
 		printk (KERN_NOTICE "0x%08x-0x%08x : \"%s\"\n", slave->offset, 
 			slave->offset + slave->mtd.size, slave->mtd.name);
-		printk (KERN_NOTICE "%s%s%s%s%s%s%s%s%s%s%s",
-			(slave->mtd.flags & MTD_WRITEABLE) == MTD_WRITEABLE ? "\t'writeable'\n" : "",
-			(slave->mtd.flags & MTD_CAP_NORFLASH) == MTD_CAP_NORFLASH ? "\t'nor-flash'\n" : "",
-
-			slave->mtd.flags & MTD_CLEAR_BITS ? "\t'Bits can be cleared (flash)'\n" : "",
-			slave->mtd.flags & MTD_SET_BITS ? "\t'Bits can be set'\n" : "",
-			slave->mtd.flags & MTD_ERASEABLE ? "\t'Has an erase function'\n" : "",
-			slave->mtd.flags & MTD_WRITEB_WRITEABLE ? "\t'Direct IO is possible'\n" : "",
-			slave->mtd.flags & MTD_VOLATILE ? "\t'Set for RAMs'\n" : "",
-			slave->mtd.flags & MTD_XIP	 ? "\t'eXecute-In-Place possible'\n" : "",
-			slave->mtd.flags & MTD_OOB	 ? "\t'Out-of-band data (NAND flash)'\n" : "",
-			slave->mtd.flags & MTD_ECC	 ? "\t'Device capable of automatic ECC'\n" : "",
-			slave->mtd.flags & MTD_NO_VIRTBLOCKS ? "\t'Virtual blocks not allowed'\n" : "");
 
 		/* let's do some sanity checks */
 		if (slave->offset >= master->size) {
@@ -540,20 +291,8 @@ int add_mtd_partitions(struct mtd_info *master,
 				parts[i].name);
 		}
 
-		/* copy oobinfo from master */ 
-		memcpy(&slave->mtd.oobinfo, &master->oobinfo, sizeof(slave->mtd.oobinfo));
-
-		if(parts[i].mtdp)
-		{	/* store the object pointer (caller may or may not register it */
-			*parts[i].mtdp = &slave->mtd;
-			slave->registered = 0;
-		}
-		else
-		{
-			/* register our partition */
-			add_mtd_device(&slave->mtd);
-			slave->registered = 1;
-		}
+		/* register our partition */
+		add_mtd_device(&slave->mtd);
 	}
 
 	return 0;
@@ -562,75 +301,6 @@ int add_mtd_partitions(struct mtd_info *master,
 EXPORT_SYMBOL(add_mtd_partitions);
 EXPORT_SYMBOL(del_mtd_partitions);
 
-static DEFINE_SPINLOCK(part_parser_lock);
-static LIST_HEAD(part_parsers);
-
-static struct mtd_part_parser *get_partition_parser(const char *name)
-{
-	struct list_head *this;
-	void *ret = NULL;
-	spin_lock(&part_parser_lock);
-
-	list_for_each(this, &part_parsers) {
-		struct mtd_part_parser *p = list_entry(this, struct mtd_part_parser, list);
-
-		if (!strcmp(p->name, name) && try_module_get(p->owner)) {
-			ret = p;
-			break;
-		}
-	}
-	spin_unlock(&part_parser_lock);
-
-	return ret;
-}
-
-int register_mtd_parser(struct mtd_part_parser *p)
-{
-	spin_lock(&part_parser_lock);
-	list_add(&p->list, &part_parsers);
-	spin_unlock(&part_parser_lock);
-
-	return 0;
-}
-
-int deregister_mtd_parser(struct mtd_part_parser *p)
-{
-	spin_lock(&part_parser_lock);
-	list_del(&p->list);
-	spin_unlock(&part_parser_lock);
-	return 0;
-}
-
-int parse_mtd_partitions(struct mtd_info *master, const char **types, 
-			 struct mtd_partition **pparts, unsigned long origin)
-{
-	struct mtd_part_parser *parser;
-	int ret = 0;
-		
-	for ( ; ret <= 0 && *types; types++) {
-		parser = get_partition_parser(*types);
-#ifdef CONFIG_KMOD
-		if (!parser && !request_module("%s", *types))
-				parser = get_partition_parser(*types);
-#endif
-		if (!parser) {
-			printk(KERN_NOTICE "%s partition parsing not available\n",
-			       *types);
-			continue;
-		}
-		ret = (*parser->parse_fn)(master, pparts, origin);
-		if (ret > 0) {
-			printk(KERN_NOTICE "%d %s partitions found on MTD device %s\n", 
-			       ret, parser->name, master->name);
-		}
-		put_partition_parser(parser);
-	}
-	return ret;
-}
-
-EXPORT_SYMBOL_GPL(parse_mtd_partitions);
-EXPORT_SYMBOL_GPL(register_mtd_parser);
-EXPORT_SYMBOL_GPL(deregister_mtd_parser);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Nicolas Pitre <nico@cam.org>");

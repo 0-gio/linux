@@ -16,7 +16,7 @@
  *     published by the Free Software Foundation; either version 2 of 
  *     the License, or (at your option) any later version.
  *  
- *     Neither Dag Brattli nor University of Tromsø admit liability nor
+ *     Neither Dag Brattli nor University of Troms° admit liability nor
  *     provide warranty for any of this software. This material is 
  *     provided "AS-IS" and at no charge.
  *     
@@ -25,10 +25,13 @@
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/tty.h>
+#include <linux/sched.h>
 #include <linux/init.h>
 
 #include <net/irda/irda.h>
+#include <net/irda/irmod.h>
 #include <net/irda/irda_device.h>
+#include <net/irda/irtty.h>
 
 static int  girbil_reset(struct irda_task *task);
 static void girbil_open(dongle_t *self, struct qos_info *qos);
@@ -63,20 +66,20 @@ static int  girbil_change_speed(struct irda_task *task);
 #define GIRBIL_LOAD    0x51 /* Load the new baud rate value */
 
 static struct dongle_reg dongle = {
-	.type = IRDA_GIRBIL_DONGLE,
-	.open = girbil_open,
-	.close = girbil_close,
-	.reset = girbil_reset,
-	.change_speed = girbil_change_speed,
-	.owner = THIS_MODULE,
+	Q_NULL,
+	IRDA_GIRBIL_DONGLE,
+	girbil_open,
+	girbil_close,
+	girbil_reset,
+	girbil_change_speed,
 };
 
-static int __init girbil_init(void)
+int __init girbil_init(void)
 {
 	return irda_device_register_dongle(&dongle);
 }
 
-static void __exit girbil_cleanup(void)
+void girbil_cleanup(void)
 {
 	irda_device_unregister_dongle(&dongle);
 }
@@ -85,12 +88,16 @@ static void girbil_open(dongle_t *self, struct qos_info *qos)
 {
 	qos->baud_rate.bits &= IR_9600|IR_19200|IR_38400|IR_57600|IR_115200;
 	qos->min_turn_time.bits = 0x03;
+
+	MOD_INC_USE_COUNT;
 }
 
 static void girbil_close(dongle_t *self)
 {
 	/* Power off dongle */
 	self->set_dtr_rts(self->dev, FALSE, FALSE);
+
+	MOD_DEC_USE_COUNT;
 }
 
 /*
@@ -119,12 +126,11 @@ static int girbil_change_speed(struct irda_task *task)
 			irda_task_next_state(task, IRDA_TASK_CHILD_WAIT);
 
 			/* Give reset 1 sec to finish */
-			ret = msecs_to_jiffies(1000);
+			ret = MSECS_TO_JIFFIES(1000);
 		}
 		break;
 	case IRDA_TASK_CHILD_WAIT:
-		IRDA_WARNING("%s(), resetting dongle timed out!\n",
-			     __FUNCTION__);
+		WARNING(__FUNCTION__ "(), resetting dongle timed out!\n");
 		ret = -1;
 		break;
 	case IRDA_TASK_CHILD_DONE:
@@ -154,7 +160,7 @@ static int girbil_change_speed(struct irda_task *task)
 		/* Write control bytes */
 		self->write(self->dev, control, 2);
 		irda_task_next_state(task, IRDA_TASK_WAIT);
-		ret = msecs_to_jiffies(100);
+		ret = MSECS_TO_JIFFIES(100);
 		break;
 	case IRDA_TASK_WAIT:
 		/* Go back to normal mode */
@@ -163,8 +169,7 @@ static int girbil_change_speed(struct irda_task *task)
 		self->speed_task = NULL;
 		break;
 	default:
-		IRDA_ERROR("%s(), unknown state %d\n",
-			   __FUNCTION__, task->state);
+		ERROR(__FUNCTION__ "(), unknown state %d\n", task->state);
 		irda_task_next_state(task, IRDA_TASK_DONE);
 		self->speed_task = NULL;
 		ret = -1;
@@ -196,19 +201,19 @@ static int girbil_reset(struct irda_task *task)
 		self->set_dtr_rts(self->dev, TRUE, FALSE);
 		irda_task_next_state(task, IRDA_TASK_WAIT1);
 		/* Sleep at least 5 ms */
-		ret = msecs_to_jiffies(20);
+		ret = MSECS_TO_JIFFIES(20);
 		break;
 	case IRDA_TASK_WAIT1:
 		/* Set DTR and clear RTS to enter command mode */
 		self->set_dtr_rts(self->dev, FALSE, TRUE);
 		irda_task_next_state(task, IRDA_TASK_WAIT2);
-		ret = msecs_to_jiffies(20);
+		ret = MSECS_TO_JIFFIES(20);
 		break;
 	case IRDA_TASK_WAIT2:
 		/* Write control byte */
 		self->write(self->dev, &control, 1);
 		irda_task_next_state(task, IRDA_TASK_WAIT3);
-		ret = msecs_to_jiffies(20);
+		ret = MSECS_TO_JIFFIES(20);
 		break;
 	case IRDA_TASK_WAIT3:
 		/* Go back to normal mode */
@@ -217,8 +222,7 @@ static int girbil_reset(struct irda_task *task)
 		self->reset_task = NULL;
 		break;
 	default:
-		IRDA_ERROR("%s(), unknown state %d\n",
-			   __FUNCTION__, task->state);
+		ERROR(__FUNCTION__ "(), unknown state %d\n", task->state);
 		irda_task_next_state(task, IRDA_TASK_DONE);
 		self->reset_task = NULL;
 		ret = -1;
@@ -227,10 +231,11 @@ static int girbil_reset(struct irda_task *task)
 	return ret;
 }
 
+#ifdef MODULE
 MODULE_AUTHOR("Dag Brattli <dagb@cs.uit.no>");
 MODULE_DESCRIPTION("Greenwich GIrBIL dongle driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("irda-dongle-4"); /* IRDA_GIRBIL_DONGLE */
+
 	
 /*
  * Function init_module (void)
@@ -238,7 +243,10 @@ MODULE_ALIAS("irda-dongle-4"); /* IRDA_GIRBIL_DONGLE */
  *    Initialize Girbil module
  *
  */
-module_init(girbil_init);
+int init_module(void)
+{
+	return girbil_init();
+}
 
 /*
  * Function cleanup_module (void)
@@ -246,5 +254,8 @@ module_init(girbil_init);
  *    Cleanup Girbil module
  *
  */
-module_exit(girbil_cleanup);
-
+void cleanup_module(void)
+{
+        girbil_cleanup();
+}
+#endif /* MODULE */

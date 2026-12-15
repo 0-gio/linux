@@ -16,9 +16,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-proc.c,v $
- * $Revision: 1.11 $
- * $Date: 1997/10/24 14:47:37 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-proc.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the procfs interface for the
  *      QIC-40/80/3010/3020 floppy-tape driver "ftape" for Linux.
@@ -174,8 +174,8 @@ static size_t get_history_info(char *buf)
 	return len;
 }
 
-static int ftape_read_proc(char *page, char **start, off_t off,
-			   int count, int *eof, void *data)
+int ftape_read_proc(char *page, char **start, off_t off,
+		    int count, int *eof, void *data)
 {
 	char *ptr = page;
 	size_t len;
@@ -192,7 +192,7 @@ static int ftape_read_proc(char *page, char **start, off_t off,
 	ptr += get_history_info(ptr);
 
 	len = strlen(page);
-	*start = NULL;
+	*start = 0;
 	if (off+count >= len) {
 		*eof = 1;
 	} else {
@@ -207,9 +207,11 @@ int __init ftape_proc_init(void)
 		ftape_read_proc, NULL) != NULL;
 }
 
+#ifdef MODULE
 void ftape_proc_destroy(void)
 {
 	remove_proc_entry("ftape", &proc_root);
 }
+#endif
 
 #endif /* defined(CONFIG_PROC_FS) && defined(CONFIG_FT_PROC_FS) */

@@ -55,21 +55,31 @@
 
 #include <linux/module.h>
 
+#include <linux/sched.h>
+#include <linux/fs.h>
+#include <linux/fcntl.h>
+#include <linux/kernel.h>
+#include <linux/timer.h>
 #include <linux/fd.h>
 #include <linux/hdreg.h>
+#include <linux/errno.h>
+#include <linux/types.h>
 #include <linux/delay.h>
+#include <linux/string.h>
+#include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/amifdreg.h>
 #include <linux/amifd.h>
-#include <linux/buffer_head.h>
-#include <linux/blkdev.h>
-#include <linux/elevator.h>
+#include <linux/ioport.h>
 
 #include <asm/setup.h>
 #include <asm/uaccess.h>
 #include <asm/amigahw.h>
 #include <asm/amigaints.h>
 #include <asm/irq.h>
+
+#define MAJOR_NR FLOPPY_MAJOR
+#include <linux/blk.h>
 
 #undef DEBUG /* print _LOTS_ of infos */
 
@@ -105,14 +115,10 @@
 #define FD_HD_3 	0x55555555  /* high-density 3.5" (1760K) drive */
 #define FD_DD_5 	0xaaaaaaaa  /* double-density 5.25" (440K) drive */
 
-static unsigned long int fd_def_df0 = FD_DD_3;     /* default for df0 if it doesn't identify */
+static long int fd_def_df0 = FD_DD_3;     /* default for df0 if it doesn't identify */
 
-module_param(fd_def_df0, ulong, 0);
+MODULE_PARM(fd_def_df0,"l");
 MODULE_LICENSE("GPL");
-
-static struct request_queue *floppy_queue;
-#define QUEUE (floppy_queue)
-#define CURRENT elv_next_request(floppy_queue)
 
 /*
  *  Macros
@@ -132,6 +138,11 @@ static struct fd_drive_type drive_types[] = {
 { FD_NODRIVE, "No Drive", 0, 0,     0,     0, 0,  0,  0,  0,  0, 0}
 };
 static int num_dr_types = sizeof(drive_types) / sizeof(drive_types[0]);
+
+/* defaults for 3 1/2" HD-Disks */
+static int floppy_sizes[256]={880,880,880,880,720,720,720,720,};
+static int floppy_blocksizes[256];
+/* hardsector size assumed to be 512 */
 
 static int amiga_read(int), dos_read(int);
 static void amiga_write(int), dos_write(int);
@@ -162,8 +173,6 @@ static volatile int selected = -1;	/* currently selected drive */
 static int writepending;
 static int writefromint;
 static char *raw_buf;
-
-static DEFINE_SPINLOCK(amiflop_lock);
 
 #define RAW_BUF_SIZE 30000  /* size of raw disk data */
 
@@ -196,7 +205,18 @@ static DECLARE_WAIT_QUEUE_HEAD(ms_wait);
 
 /* Prevent "aliased" accesses. */
 static int fd_ref[4] = { 0,0,0,0 };
-static int fd_device[4] = { 0, 0, 0, 0 };
+static int fd_device[4] = { 0,0,0,0 };
+
+/*
+ * Current device number. Taken either from the block header or from the
+ * format request descriptor.
+ */
+#define CURRENT_DEVICE (CURRENT->rq_dev)
+
+/* Current error count. */
+#define CURRENT_ERRORS (CURRENT->errors)
+
+
 
 /*
  * Here come the actual hardware access and helper functions.
@@ -206,11 +226,10 @@ static int fd_device[4] = { 0, 0, 0, 0 };
 
 /* Milliseconds timer */
 
-static irqreturn_t ms_isr(int irq, void *dummy, struct pt_regs *fp)
+static void ms_isr(int irq, void *dummy, struct pt_regs *fp)
 {
 	ms_busy = -1;
 	wake_up(&ms_wait);
-	return IRQ_HANDLED;
 }
 
 /* all waits are queued up 
@@ -220,11 +239,12 @@ static void ms_delay(int ms)
 	unsigned long flags;
 	int ticks;
 	if (ms > 0) {
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 		while (ms_busy == 0)
 			sleep_on(&ms_wait);
 		ms_busy = 0;
-		local_irq_restore(flags);
+		restore_flags(flags);
 		ticks = MS_TICKS*ms-1;
 		ciaa.tblo=ticks%256;
 		ciaa.tbhi=ticks/256;
@@ -250,12 +270,13 @@ static void get_fdc(int drive)
 #ifdef DEBUG
 	printk("get_fdc: drive %d  fdc_busy %d  fdc_nested %d\n",drive,fdc_busy,fdc_nested);
 #endif
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	while (!try_fdc(drive))
 		sleep_on(&fdc_wait);
 	fdc_busy = drive;
 	fdc_nested++;
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 static inline void rel_fdc(void)
@@ -311,7 +332,8 @@ static void fd_deselect (int drive)
 	}
 
 	get_fdc(drive);
-	local_irq_save(flags);
+	save_flags (flags);
+	sti();
 
 	selected = -1;
 
@@ -319,7 +341,7 @@ static void fd_deselect (int drive)
 	prb |= (SELMASK(0)|SELMASK(1)|SELMASK(2)|SELMASK(3));
 	ciab.prb = prb;
 
-	local_irq_restore (flags);
+	restore_flags (flags);
 	rel_fdc();
 
 }
@@ -344,8 +366,10 @@ static int fd_motor_on(int nr)
 		unit[nr].motor = 1;
 		fd_select(nr);
 
+		del_timer(&motor_on_timer);
 		motor_on_timer.data = nr;
-		mod_timer(&motor_on_timer, jiffies + HZ/2);
+		motor_on_timer.expires = jiffies + HZ/2;
+		add_timer(&motor_on_timer);
 
 		on_attempts = 10;
 		sleep_on (&motor_wait);
@@ -386,6 +410,16 @@ static void fd_motor_off(unsigned long drive)
 	fd_select(drive);
 	udelay (1);
 	fd_deselect(drive);
+
+#ifdef MODULE
+/*
+  this is the last interrupt for any drive access, happens after
+  release (from floppy_off). So we have to wait until now to decrease
+  the use count.
+*/
+	if (decusecount)
+		MOD_DEC_USE_COUNT;
+#endif
 }
 
 static void floppy_off (unsigned int nr)
@@ -393,9 +427,11 @@ static void floppy_off (unsigned int nr)
 	int drive;
 
 	drive = nr & 3;
+	del_timer(motor_off_timer + drive);
+	motor_off_timer[drive].expires = jiffies + 3*HZ;
 	/* called this way it is always from interrupt */
 	motor_off_timer[drive].data = nr | 0x80000000;
-	mod_timer(motor_off_timer + drive, jiffies + 3*HZ);
+	add_timer(motor_off_timer + nr);
 }
 
 static int fd_calibrate(int drive)
@@ -557,7 +593,7 @@ static unsigned long fd_get_drive_id(int drive)
 	return (id);
 }
 
-static irqreturn_t fd_block_done(int irq, void *dummy, struct pt_regs *fp)
+static void fd_block_done(int irq, void *dummy, struct pt_regs *fp)
 {
 	if (block_flag)
 		custom.dsklen = 0x4000;
@@ -572,7 +608,6 @@ static irqreturn_t fd_block_done(int irq, void *dummy, struct pt_regs *fp)
 		block_flag = 0;
 		wake_up (&wait_fd_block);
 	}
-	return IRQ_HANDLED;
 }
 
 static void raw_read(int drive)
@@ -1281,9 +1316,10 @@ static int non_int_flush_track (unsigned long nr)
 		rel_fdc();
 		return 0;
 	}
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	if (writepending != 2) {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		(*unit[nr].dtype->write_fkt)(nr);
 		if (!raw_write(nr)) {
 			printk (KERN_NOTICE "floppy disk write protected "
@@ -1295,7 +1331,7 @@ static int non_int_flush_track (unsigned long nr)
 			sleep_on (&wait_fd_block);
 	}
 	else {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		ms_delay(2); /* 2 ms post_write delay */
 		post_write(nr);
 	}
@@ -1341,19 +1377,41 @@ static int get_track(int drive, int track)
 static void redo_fd_request(void)
 {
 	unsigned int cnt, block, track, sector;
-	int drive;
+	int device, drive;
 	struct amiga_floppy_struct *floppy;
 	char *data;
 	unsigned long flags;
 
+	if (!QUEUE_EMPTY && CURRENT->rq_status == RQ_INACTIVE){
+		return;
+	}
+
  repeat:
-	if (!CURRENT) {
+	if (QUEUE_EMPTY) {
 		/* Nothing left to do */
 		return;
 	}
 
-	floppy = CURRENT->rq_disk->private_data;
-	drive = floppy - unit;
+	if (MAJOR(CURRENT->rq_dev) != MAJOR_NR)
+		panic(DEVICE_NAME ": request list destroyed");
+
+	if (CURRENT->bh && !buffer_locked(CURRENT->bh))
+		panic(DEVICE_NAME ": block not locked");
+
+	device = MINOR(CURRENT_DEVICE);
+	if (device < 8) {
+		/* manual selection */
+		drive = device & 3;
+		floppy = unit + drive;
+	} else {
+		/* Auto-detection */
+#ifdef DEBUG
+		printk("redo_fd_request: can't handle auto detect\n");
+		printk("redo_fd_request: default to normal\n");
+#endif
+		drive = device & 3;
+		floppy = unit + drive;
+	}
 
 	/* Here someone could investigate to be more efficient */
 	for (cnt = 0; cnt < CURRENT->current_nr_sectors; cnt++) { 
@@ -1364,7 +1422,7 @@ static void redo_fd_request(void)
 #endif
 		block = CURRENT->sector + cnt;
 		if ((int)block > floppy->blocks) {
-			end_request(CURRENT, 0);
+			end_request(0);
 			goto repeat;
 		}
 
@@ -1376,46 +1434,50 @@ static void redo_fd_request(void)
 		       "0x%08lx\n", track, sector, data);
 #endif
 
-		if ((rq_data_dir(CURRENT) != READ) && (rq_data_dir(CURRENT) != WRITE)) {
+		if ((CURRENT->cmd != READ) && (CURRENT->cmd != WRITE)) {
 			printk(KERN_WARNING "do_fd_request: unknown command\n");
-			end_request(CURRENT, 0);
+			end_request(0);
 			goto repeat;
 		}
 		if (get_track(drive, track) == -1) {
-			end_request(CURRENT, 0);
+			end_request(0);
 			goto repeat;
 		}
 
-		switch (rq_data_dir(CURRENT)) {
+		switch (CURRENT->cmd) {
 		case READ:
-			memcpy(data, floppy->trackbuf + sector * 512, 512);
+			memcpy(data, unit[drive].trackbuf + sector * 512, 512);
 			break;
 
 		case WRITE:
-			memcpy(floppy->trackbuf + sector * 512, data, 512);
+			memcpy(unit[drive].trackbuf + sector * 512, data, 512);
 
 			/* keep the drive spinning while writes are scheduled */
 			if (!fd_motor_on(drive)) {
-				end_request(CURRENT, 0);
+				end_request(0);
 				goto repeat;
 			}
 			/*
 			 * setup a callback to write the track buffer
 			 * after a short (1 tick) delay.
 			 */
-			local_irq_save(flags);
+			save_flags (flags);
+			cli();
 
-			floppy->dirty = 1;
+			unit[drive].dirty = 1;
 		        /* reset the timer */
-			mod_timer (flush_track_timer + drive, jiffies + 1);
-			local_irq_restore(flags);
+		        del_timer (flush_track_timer + drive);
+			    
+			flush_track_timer[drive].expires = jiffies + 1;
+			add_timer (flush_track_timer + drive);
+			restore_flags (flags);
 			break;
 		}
 	}
 	CURRENT->nr_sectors -= CURRENT->current_nr_sectors;
 	CURRENT->sector += CURRENT->current_nr_sectors;
 
-	end_request(CURRENT, 1);
+	end_request(1);
 	goto repeat;
 }
 
@@ -1427,8 +1489,9 @@ static void do_fd_request(request_queue_t * q)
 static int fd_ioctl(struct inode *inode, struct file *filp,
 		    unsigned int cmd, unsigned long param)
 {
-	int drive = iminor(inode) & 3;
+	int drive = inode->i_rdev & 3;
 	static struct floppy_struct getprm;
+	struct super_block * sb;
 
 	switch(cmd){
 	case HDIO_GETGEO:
@@ -1449,7 +1512,7 @@ static int fd_ioctl(struct inode *inode, struct file *filp,
 			rel_fdc();
 			return -EBUSY;
 		}
-		fsync_bdev(inode->i_bdev);
+		fsync_dev(inode->i_rdev);
 		if (fd_motor_on(drive) == 0) {
 			rel_fdc();
 			return -ENODEV;
@@ -1478,7 +1541,7 @@ static int fd_ioctl(struct inode *inode, struct file *filp,
 		break;
 	case FDFMTEND:
 		floppy_off(drive);
-		invalidate_bdev(inode->i_bdev, 0);
+		invalidate_device(inode->i_rdev, 0);
 		break;
 	case FDGETPRM:
 		memset((void *)&getprm, 0, sizeof (getprm));
@@ -1490,6 +1553,12 @@ static int fd_ioctl(struct inode *inode, struct file *filp,
 				 (void *)&getprm,
 				 sizeof(struct floppy_struct)))
 			return -EFAULT;
+		break;
+	case BLKGETSIZE:
+		return put_user(unit[drive].blocks,(unsigned long *)param);
+		break;
+	case BLKGETSIZE64:
+		return put_user((u64)unit[drive].blocks << 9, (u64 *)param);
 		break;
 	case FDSETPRM:
 	case FDDEFPRM:
@@ -1551,18 +1620,23 @@ static void fd_probe(int dev)
  */
 static int floppy_open(struct inode *inode, struct file *filp)
 {
-	int drive = iminor(inode) & 3;
-	int system =  (iminor(inode) & 4) >> 2;
+	int drive;
 	int old_dev;
+	int system;
 	unsigned long flags;
 
+	drive = MINOR(inode->i_rdev) & 3;
 	old_dev = fd_device[drive];
 
-	if (fd_ref[drive] && old_dev != system)
-		return -EBUSY;
+	if (fd_ref[drive])
+		if (old_dev != inode->i_rdev)
+			return -EBUSY;
+
+	if (unit[drive].type->code == FD_NODRIVE)
+		return -ENODEV;
 
 	if (filp && filp->f_mode & 3) {
-		check_disk_change(inode->i_bdev);
+		check_disk_change(inode->i_rdev);
 		if (filp->f_mode & 2 ) {
 			int wrprot;
 
@@ -1577,15 +1651,24 @@ static int floppy_open(struct inode *inode, struct file *filp)
 		}
 	}
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	fd_ref[drive]++;
-	fd_device[drive] = system;
-	local_irq_restore(flags);
+	fd_device[drive] = inode->i_rdev;
+#ifdef MODULE
+	if (unit[drive].motor == 0)
+		MOD_INC_USE_COUNT;
+#endif
+	restore_flags(flags);
 
+	if (old_dev && old_dev != inode->i_rdev)
+		invalidate_buffers(old_dev);
+
+	system=(inode->i_rdev & 4)>>2;
 	unit[drive].dtype=&data_types[system];
 	unit[drive].blocks=unit[drive].type->heads*unit[drive].type->tracks*
 		data_types[system].sects*unit[drive].type->sect_mult;
-	set_capacity(unit[drive].gendisk, unit[drive].blocks);
+	floppy_sizes[MINOR(inode->i_rdev)] = unit[drive].blocks >> 1;
 
 	printk(KERN_INFO "fd%d: accessing %s-disk with %s-layout\n",drive,
 	       unit[drive].type->name, data_types[system].name);
@@ -1595,7 +1678,10 @@ static int floppy_open(struct inode *inode, struct file *filp)
 
 static int floppy_release(struct inode * inode, struct file * filp)
 {
-	int drive = iminor(inode) & 3;
+#ifdef DEBUG
+	struct super_block * sb;
+#endif
+	int drive = MINOR(inode->i_rdev) & 3;
 
 	if (unit[drive].dirty == 1) {
 		del_timer (flush_track_timer + drive);
@@ -1619,12 +1705,16 @@ static int floppy_release(struct inode * inode, struct file * filp)
  * to the desired drive, but it will probably not survive the sleep if
  * several floppies are used at the same time: thus the loop.
  */
-static int amiga_floppy_change(struct gendisk *disk)
+static int amiga_floppy_change(kdev_t dev)
 {
-	struct amiga_floppy_struct *p = disk->private_data;
-	int drive = p - unit;
+	int drive = MINOR(dev) & 3;
 	int changed;
 	static int first_time = 1;
+
+	if (MAJOR(dev) != MAJOR_NR) {
+		printk(KERN_CRIT "floppy_change: not a floppy\n");
+		return 0;
+	}
 
 	if (first_time)
 		changed = first_time--;
@@ -1638,8 +1728,8 @@ static int amiga_floppy_change(struct gendisk *disk)
 
 	if (changed) {
 		fd_probe(drive);
-		p->track = -1;
-		p->dirty = 0;
+		unit[drive].track = -1;
+		unit[drive].dirty = 0;
 		writepending = 0; /* if this was true before, too bad! */
 		writefromint = 0;
 		return 1;
@@ -1648,11 +1738,11 @@ static int amiga_floppy_change(struct gendisk *disk)
 }
 
 static struct block_device_operations floppy_fops = {
-	.owner		= THIS_MODULE,
-	.open		= floppy_open,
-	.release	= floppy_release,
-	.ioctl		= fd_ioctl,
-	.media_changed	= amiga_floppy_change,
+	owner:			THIS_MODULE,
+	open:			floppy_open,
+	release:		floppy_release,
+	ioctl:			fd_ioctl,
+	check_media_change:	amiga_floppy_change,
 };
 
 void __init amiga_floppy_setup (char *str, int *ints)
@@ -1669,32 +1759,17 @@ static int __init fd_probe_drives(void)
 	drives=0;
 	nomem=0;
 	for(drive=0;drive<FD_MAX_UNITS;drive++) {
-		struct gendisk *disk;
 		fd_probe(drive);
-		if (unit[drive].type->code == FD_NODRIVE)
-			continue;
-		disk = alloc_disk(1);
-		if (!disk) {
-			unit[drive].type->code = FD_NODRIVE;
-			continue;
+		if (unit[drive].type->code != FD_NODRIVE) {
+			drives++;
+			if ((unit[drive].trackbuf = kmalloc(FLOPPY_MAX_SECTORS * 512, GFP_KERNEL)) == NULL) {
+				printk("no mem for ");
+				unit[drive].type = &drive_types[num_dr_types - 1]; /* FD_NODRIVE */
+				drives--;
+				nomem = 1;
+			}
+			printk("fd%d ",drive);
 		}
-		unit[drive].gendisk = disk;
-		drives++;
-		if ((unit[drive].trackbuf = kmalloc(FLOPPY_MAX_SECTORS * 512, GFP_KERNEL)) == NULL) {
-			printk("no mem for ");
-			unit[drive].type = &drive_types[num_dr_types - 1]; /* FD_NODRIVE */
-			drives--;
-			nomem = 1;
-		}
-		printk("fd%d ",drive);
-		disk->major = FLOPPY_MAJOR;
-		disk->first_minor = drive;
-		disk->fops = &floppy_fops;
-		sprintf(disk->disk_name, "fd%d", drive);
-		disk->private_data = &unit[drive];
-		disk->queue = floppy_queue;
-		set_capacity(disk, 880*2);
-		add_disk(disk);
 	}
 	if ((drives > 0) || (nomem == 0)) {
 		if (drives == 0)
@@ -1705,65 +1780,57 @@ static int __init fd_probe_drives(void)
 	printk("\n");
 	return -ENOMEM;
 }
- 
-static struct kobject *floppy_find(dev_t dev, int *part, void *data)
-{
-	int drive = *part & 3;
-	if (unit[drive].type->code == FD_NODRIVE)
-		return NULL;
-	*part = 0;
-	return get_disk(unit[drive].gendisk);
-}
 
 int __init amiga_floppy_init(void)
 {
-	int i, ret;
+	int i;
 
 	if (!AMIGAHW_PRESENT(AMI_FLOPPY))
 		return -ENXIO;
 
-	if (register_blkdev(FLOPPY_MAJOR,"fd"))
+	if (register_blkdev(MAJOR_NR,"fd",&floppy_fops)) {
+		printk("fd: Unable to get major %d for floppy\n",MAJOR_NR);
 		return -EBUSY;
-
+	}
 	/*
 	 *  We request DSKPTR, DSKLEN and DSKDATA only, because the other
 	 *  floppy registers are too spreaded over the custom register space
 	 */
-	ret = -EBUSY;
 	if (!request_mem_region(CUSTOM_PHYSADDR+0x20, 8, "amiflop [Paula]")) {
 		printk("fd: cannot get floppy registers\n");
-		goto out_blkdev;
+		unregister_blkdev(MAJOR_NR,"fd");
+		return -EBUSY;
 	}
-
-	ret = -ENOMEM;
 	if ((raw_buf = (char *)amiga_chip_alloc (RAW_BUF_SIZE, "Floppy")) ==
 	    NULL) {
 		printk("fd: cannot get chip mem buffer\n");
-		goto out_memregion;
+		release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
+		unregister_blkdev(MAJOR_NR,"fd");
+		return -ENOMEM;
 	}
-
-	ret = -EBUSY;
 	if (request_irq(IRQ_AMIGA_DSKBLK, fd_block_done, 0, "floppy_dma", NULL)) {
 		printk("fd: cannot get irq for dma\n");
-		goto out_irq;
+		amiga_chip_free(raw_buf);
+		release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
+		unregister_blkdev(MAJOR_NR,"fd");
+		return -EBUSY;
 	}
-
 	if (request_irq(IRQ_AMIGA_CIAA_TB, ms_isr, 0, "floppy_timer", NULL)) {
 		printk("fd: cannot get irq for timer\n");
-		goto out_irq2;
+		free_irq(IRQ_AMIGA_DSKBLK, NULL);
+		amiga_chip_free(raw_buf);
+		release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
+		unregister_blkdev(MAJOR_NR,"fd");
+		return -EBUSY;
 	}
-
-	ret = -ENOMEM;
-	floppy_queue = blk_init_queue(do_fd_request, &amiflop_lock);
-	if (!floppy_queue)
-		goto out_queue;
-
-	ret = -ENXIO;
-	if (fd_probe_drives() < 1) /* No usable drives */
-		goto out_probe;
-
-	blk_register_region(MKDEV(FLOPPY_MAJOR, 0), 256, THIS_MODULE,
-				floppy_find, NULL, NULL);
+	if (fd_probe_drives() < 1) { /* No usable drives */
+		free_irq(IRQ_AMIGA_CIAA_TB, NULL);
+		free_irq(IRQ_AMIGA_DSKBLK, NULL);
+		amiga_chip_free(raw_buf);
+		release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
+		unregister_blkdev(MAJOR_NR,"fd");
+		return -ENXIO;
+	}
 
 	/* initialize variables */
 	init_timer(&motor_on_timer);
@@ -1788,6 +1855,10 @@ int __init amiga_floppy_init(void)
 	post_write_timer.data = 0;
 	post_write_timer.function = post_write;
   
+	blk_init_queue(BLK_DEFAULT_QUEUE(MAJOR_NR), DEVICE_REQUEST);
+	blksize_size[MAJOR_NR] = floppy_blocksizes;
+	blk_size[MAJOR_NR] = floppy_sizes;
+
 	for (i = 0; i < 128; i++)
 		mfmdecode[i]=255;
 	for (i = 0; i < 16; i++)
@@ -1798,21 +1869,9 @@ int __init amiga_floppy_init(void)
 
 	/* init ms timer */
 	ciaa.crb = 8; /* one-shot, stop */
-	return 0;
 
-out_probe:
-	blk_cleanup_queue(floppy_queue);
-out_queue:
-	free_irq(IRQ_AMIGA_CIAA_TB, NULL);
-out_irq2:
-	free_irq(IRQ_AMIGA_DSKBLK, NULL);
-out_irq:
-	amiga_chip_free(raw_buf);
-out_memregion:
-	release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
-out_blkdev:
-	unregister_blkdev(FLOPPY_MAJOR,"fd");
-	return ret;
+	(void)do_floppy; /* avoid warning about unused variable */
+	return 0;
 }
 
 #ifdef MODULE
@@ -1825,26 +1884,21 @@ int init_module(void)
 	return amiga_floppy_init();
 }
 
-#if 0 /* not safe to unload */
 void cleanup_module(void)
 {
 	int i;
 
-	for( i = 0; i < FD_MAX_UNITS; i++) {
-		if (unit[i].type->code != FD_NODRIVE) {
-			del_gendisk(unit[i].gendisk);
-			put_disk(unit[i].gendisk);
+	for( i = 0; i < FD_MAX_UNITS; i++)
+		if (unit[i].type->code != FD_NODRIVE)
 			kfree(unit[i].trackbuf);
-		}
-	}
-	blk_unregister_region(MKDEV(FLOPPY_MAJOR, 0), 256);
 	free_irq(IRQ_AMIGA_CIAA_TB, NULL);
 	free_irq(IRQ_AMIGA_DSKBLK, NULL);
 	custom.dmacon = DMAF_DISK; /* disable DMA */
 	amiga_chip_free(raw_buf);
-	blk_cleanup_queue(floppy_queue);
+	blk_size[MAJOR_NR] = NULL;
+	blksize_size[MAJOR_NR] = NULL;
+	blk_cleanup_queue(BLK_DEFAULT_QUEUE(MAJOR_NR));
 	release_mem_region(CUSTOM_PHYSADDR+0x20, 8);
-	unregister_blkdev(FLOPPY_MAJOR, "fd");
+	unregister_blkdev(MAJOR_NR, "fd");
 }
-#endif
 #endif

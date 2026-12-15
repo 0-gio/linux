@@ -2,55 +2,37 @@
 /******************************************************************************
  *
  * Module Name: exoparg6 - AML execution - opcodes with 6 arguments
+ *              $Revision: 1.1.1.1 $
  *
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2005, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
 
-#include <acpi/acpi.h>
-#include <acpi/acinterp.h>
-#include <acpi/acparser.h>
-#include <acpi/amlcode.h>
+#include "acpi.h"
+#include "acinterp.h"
+#include "acparser.h"
+#include "amlcode.h"
 
 
 #define _COMPONENT          ACPI_EXECUTER
-	 ACPI_MODULE_NAME    ("exoparg6")
+	 MODULE_NAME         ("exoparg6")
 
 
 /*!
@@ -75,141 +57,89 @@
  * fully resolved operands.
 !*/
 
-/* Local prototypes */
-
-static u8
-acpi_ex_do_match (
-	u32                             match_op,
-	union acpi_operand_object       *package_obj,
-	union acpi_operand_object       *match_obj);
-
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_do_match
+ * FUNCTION:    Acpi_ex_do_match
  *
- * PARAMETERS:  match_op        - The AML match operand
- *              package_obj     - Object from the target package
- *              match_obj       - Object to be matched
+ * PARAMETERS:  Match_op        - The AML match operand
+ *              Package_value   - Value from the target package
+ *              Match_value     - Value to be matched
  *
  * RETURN:      TRUE if the match is successful, FALSE otherwise
  *
- * DESCRIPTION: Implements the low-level match for the ASL Match operator.
- *              Package elements will be implicitly converted to the type of
- *              the match object (Integer/Buffer/String).
+ * DESCRIPTION: Implements the low-level match for the ASL Match operator
  *
  ******************************************************************************/
 
-static u8
+u8
 acpi_ex_do_match (
-	u32                             match_op,
-	union acpi_operand_object       *package_obj,
-	union acpi_operand_object       *match_obj)
+	u32                     match_op,
+	acpi_integer            package_value,
+	acpi_integer            match_value)
 {
-	u8                              logical_result = TRUE;
-	acpi_status                     status;
 
-
-	/*
-	 * Note: Since the package_obj/match_obj ordering is opposite to that of
-	 * the standard logical operators, we have to reverse them when we call
-	 * do_logical_op in order to make the implicit conversion rules work
-	 * correctly. However, this means we have to flip the entire equation
-	 * also. A bit ugly perhaps, but overall, better than fussing the
-	 * parameters around at runtime, over and over again.
-	 *
-	 * Below, P[i] refers to the package element, M refers to the Match object.
-	 */
 	switch (match_op) {
-	case MATCH_MTR:
-
-		/* Always true */
+	case MATCH_MTR:   /* always true */
 
 		break;
 
-	case MATCH_MEQ:
 
-		/*
-		 * True if equal: (P[i] == M)
-		 * Change to:     (M == P[i])
-		 */
-		status = acpi_ex_do_logical_op (AML_LEQUAL_OP, match_obj, package_obj,
-				 &logical_result);
-		if (ACPI_FAILURE (status)) {
+	case MATCH_MEQ:   /* true if equal   */
+
+		if (package_value != match_value) {
 			return (FALSE);
 		}
 		break;
 
-	case MATCH_MLE:
 
-		/*
-		 * True if less than or equal: (P[i] <= M) (P[i] not_greater than M)
-		 * Change to:                  (M >= P[i]) (M not_less than P[i])
-		 */
-		status = acpi_ex_do_logical_op (AML_LLESS_OP, match_obj, package_obj,
-				 &logical_result);
-		if (ACPI_FAILURE (status)) {
-			return (FALSE);
-		}
-		logical_result = (u8) !logical_result;
-		break;
+	case MATCH_MLE:   /* true if less than or equal  */
 
-	case MATCH_MLT:
-
-		/*
-		 * True if less than: (P[i] < M)
-		 * Change to:         (M > P[i])
-		 */
-		status = acpi_ex_do_logical_op (AML_LGREATER_OP, match_obj, package_obj,
-				 &logical_result);
-		if (ACPI_FAILURE (status)) {
+		if (package_value > match_value) {
 			return (FALSE);
 		}
 		break;
 
-	case MATCH_MGE:
 
-		/*
-		 * True if greater than or equal: (P[i] >= M) (P[i] not_less than M)
-		 * Change to:                     (M <= P[i]) (M not_greater than P[i])
-		 */
-		status = acpi_ex_do_logical_op (AML_LGREATER_OP, match_obj, package_obj,
-				 &logical_result);
-		if (ACPI_FAILURE (status)) {
-			return (FALSE);
-		}
-		logical_result = (u8)!logical_result;
-		break;
+	case MATCH_MLT:   /* true if less than   */
 
-	case MATCH_MGT:
-
-		/*
-		 * True if greater than: (P[i] > M)
-		 * Change to:            (M < P[i])
-		 */
-		status = acpi_ex_do_logical_op (AML_LLESS_OP, match_obj, package_obj,
-				 &logical_result);
-		if (ACPI_FAILURE (status)) {
+		if (package_value >= match_value) {
 			return (FALSE);
 		}
 		break;
 
-	default:
 
-		/* Undefined */
+	case MATCH_MGE:   /* true if greater than or equal   */
+
+		if (package_value < match_value) {
+			return (FALSE);
+		}
+		break;
+
+
+	case MATCH_MGT:   /* true if greater than    */
+
+		if (package_value <= match_value) {
+			return (FALSE);
+		}
+		break;
+
+
+	default:    /* undefined   */
 
 		return (FALSE);
 	}
 
-	return logical_result;
+
+	return TRUE;
 }
 
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_opcode_6A_0T_1R
+ * FUNCTION:    Acpi_ex_opcode_6A_0T_1R
  *
- * PARAMETERS:  walk_state          - Current walk state
+ * PARAMETERS:  Walk_state          - Current walk state
  *
  * RETURN:      Status
  *
@@ -219,47 +149,40 @@ acpi_ex_do_match (
 
 acpi_status
 acpi_ex_opcode_6A_0T_1R (
-	struct acpi_walk_state          *walk_state)
+	acpi_walk_state         *walk_state)
 {
-	union acpi_operand_object       **operand = &walk_state->operands[0];
-	union acpi_operand_object       *return_desc = NULL;
-	acpi_status                     status = AE_OK;
-	acpi_integer                    index;
-	union acpi_operand_object       *this_element;
+	acpi_operand_object     **operand = &walk_state->operands[0];
+	acpi_operand_object     *return_desc = NULL;
+	acpi_status             status = AE_OK;
+	u32                     index;
+	acpi_operand_object     *this_element;
 
 
-	ACPI_FUNCTION_TRACE_STR ("ex_opcode_6A_0T_1R",
-		acpi_ps_get_opcode_name (walk_state->opcode));
+	FUNCTION_TRACE_STR ("Ex_opcode_6A_0T_1R", acpi_ps_get_opcode_name (walk_state->opcode));
 
 
 	switch (walk_state->opcode) {
 	case AML_MATCH_OP:
 		/*
-		 * Match (search_pkg[0], match_op1[1], match_obj1[2],
-		 *                      match_op2[3], match_obj2[4], start_index[5])
+		 * Match (Search_package[0], Match_op1[1], Match_object1[2],
+		 *                          Match_op2[3], Match_object2[4], Start_index[5])
 		 */
 
-		/* Validate both Match Term Operators (MTR, MEQ, etc.) */
+		/* Validate match comparison sub-opcodes */
 
 		if ((operand[1]->integer.value > MAX_MATCH_OPERATOR) ||
 			(operand[3]->integer.value > MAX_MATCH_OPERATOR)) {
-			ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "Match operator out of range\n"));
+			ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "operation encoding out of range\n"));
 			status = AE_AML_OPERAND_VALUE;
 			goto cleanup;
 		}
 
-		/* Get the package start_index, validate against the package length */
-
-		index = operand[5]->integer.value;
-		if (index >= operand[0]->package.count) {
-			ACPI_DEBUG_PRINT ((ACPI_DB_ERROR,
-				"Index (%X%8.8X) beyond package end (%X)\n",
-				ACPI_FORMAT_UINT64 (index), operand[0]->package.count));
+		index = (u32) operand[5]->integer.value;
+		if (index >= (u32) operand[0]->package.count) {
+			ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "Index beyond package end\n"));
 			status = AE_AML_PACKAGE_LIMIT;
 			goto cleanup;
 		}
-
-		/* Create an integer for the return value */
 
 		return_desc = acpi_ut_create_internal_object (ACPI_TYPE_INTEGER);
 		if (!return_desc) {
@@ -273,39 +196,42 @@ acpi_ex_opcode_6A_0T_1R (
 		return_desc->integer.value = ACPI_INTEGER_MAX;
 
 		/*
-		 * Examine each element until a match is found. Both match conditions
-		 * must be satisfied for a match to occur. Within the loop,
+		 * Examine each element until a match is found.  Within the loop,
 		 * "continue" signifies that the current element does not match
 		 * and the next should be examined.
-		 *
 		 * Upon finding a match, the loop will terminate via "break" at
-		 * the bottom.  If it terminates "normally", match_value will be
-		 * ACPI_INTEGER_MAX (Ones) (its initial value) indicating that no
-		 * match was found.
+		 * the bottom.  If it terminates "normally", Match_value will be -1
+		 * (its initial value) indicating that no match was found.  When
+		 * returned as a Number, this will produce the Ones value as specified.
 		 */
 		for ( ; index < operand[0]->package.count; index++) {
-			/* Get the current package element */
-
 			this_element = operand[0]->package.elements[index];
 
-			/* Treat any uninitialized (NULL) elements as non-matching */
-
-			if (!this_element) {
+			/*
+			 * Treat any NULL or non-numeric elements as non-matching.
+			 * TBD [Unhandled] - if an element is a Name,
+			 *      should we examine its value?
+			 */
+			if (!this_element ||
+				this_element->common.type != ACPI_TYPE_INTEGER) {
 				continue;
 			}
+
 
 			/*
-			 * Both match conditions must be satisfied. Execution of a continue
-			 * (proceed to next iteration of enclosing for loop) signifies a
-			 * non-match.
+			 * Within these switch statements:
+			 *      "break" (exit from the switch) signifies a match;
+			 *      "continue" (proceed to next iteration of enclosing
+			 *          "for" loop) signifies a non-match.
 			 */
 			if (!acpi_ex_do_match ((u32) operand[1]->integer.value,
-					   this_element, operand[2])) {
+					   this_element->integer.value, operand[2]->integer.value)) {
 				continue;
 			}
 
+
 			if (!acpi_ex_do_match ((u32) operand[3]->integer.value,
-					   this_element, operand[4])) {
+					   this_element->integer.value, operand[4]->integer.value)) {
 				continue;
 			}
 
@@ -314,22 +240,26 @@ acpi_ex_opcode_6A_0T_1R (
 			return_desc->integer.value = index;
 			break;
 		}
+
 		break;
 
 
 	case AML_LOAD_TABLE_OP:
 
-		status = acpi_ex_load_table_op (walk_state, &return_desc);
+		status = AE_NOT_IMPLEMENTED;
+		goto cleanup;
 		break;
 
 
 	default:
 
-		ACPI_REPORT_ERROR (("acpi_ex_opcode_6A_0T_1R: Unknown opcode %X\n",
+		REPORT_ERROR (("Acpi_ex_opcode_3A_0T_0R: Unknown opcode %X\n",
 				walk_state->opcode));
 		status = AE_AML_BAD_OPCODE;
 		goto cleanup;
+		break;
 	}
+
 
 	walk_state->result_obj = return_desc;
 

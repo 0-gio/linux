@@ -1,8 +1,6 @@
-#
-# Makefile for the Linux hpfs filesystem routines.
-#
+O_TARGET := hpfs.o
 
-obj-$(CONFIG_HPFS_FS) += hpfs.o
+obj-y := alloc.o anode.o buffer.o dentry.o dir.o dnode.o ea.o file.o inode.o map.o name.o namei.o super.o
+obj-m := $(O_TARGET)
 
-hpfs-objs := alloc.o anode.o buffer.o dentry.o dir.o dnode.o ea.o file.o \
-	     inode.o map.o name.o namei.o super.o
+include $(TOPDIR)/Rules.make

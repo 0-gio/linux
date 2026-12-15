@@ -6,9 +6,14 @@
  * Copyright (C) 1996 David S. Miller (dm@sgi.com)
  * Compability with board caches, Ulf Carlsson
  */
+#include <linux/config.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <asm/sgialib.h>
 #include <asm/bcache.h>
+#include <linux/console.h>
+#include <linux/kdev_t.h>
+#include <linux/major.h>
 
 /*
  * IP22 boardcache is not compatible with board caches.  Thus we disable it
@@ -22,42 +27,44 @@
 
 void prom_putchar(char c)
 {
-	ULONG cnt;
-	CHAR it = c;
+	long cnt;
+	char it = c;
 
 	bc_disable();
-	ArcWrite(1, &it, 1, &cnt);
+	romvec->write(1, &it, 1, &cnt);
 	bc_enable();
 }
 
-char prom_getchar(void)
+char __init prom_getchar(void)
 {
-	ULONG cnt;
-	CHAR c;
+	long cnt;
+	char c;
 
 	bc_disable();
-	ArcRead(0, &c, 1, &cnt);
+	romvec->read(0, &c, 1, &cnt);
 	bc_enable();
 
 	return c;
 }
 
+static char ppbuf[1024];
+
 void prom_printf(char *fmt, ...)
 {
 	va_list args;
-	char ppbuf[1024];
-	char *bptr;
+	char ch, *bptr;
+	int i;
 
 	va_start(args, fmt);
-	vsprintf(ppbuf, fmt, args);
+	i = vsprintf(ppbuf, fmt, args);
 
 	bptr = ppbuf;
 
-	while (*bptr != 0) {
-		if (*bptr == '\n')
+	while ((ch = *(bptr++)) != 0) {
+		if (ch == '\n')
 			prom_putchar('\r');
 
-		prom_putchar(*bptr++);
+		prom_putchar(ch);
 	}
 	va_end(args);
 }

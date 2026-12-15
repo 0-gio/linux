@@ -36,6 +36,9 @@
 
 /*
  * $Log: t128.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:34  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifndef T128_H
@@ -43,7 +46,6 @@
 
 #define T128_PUBLIC_RELEASE 3
 
-#define TDEBUG		0
 #define TDEBUG_INIT	0x1
 #define TDEBUG_TRANSFER 0x2
 
@@ -92,12 +94,17 @@
 #define T_DATA_REG_OFFSET	0x1e00	/* rw 512 bytes long */
 
 #ifndef ASM
-static int t128_abort(Scsi_Cmnd *);
-static int t128_biosparam(struct scsi_device *, struct block_device *,
-			  sector_t, int*);
-static int t128_detect(Scsi_Host_Template *);
-static int t128_queue_command(Scsi_Cmnd *, void (*done)(Scsi_Cmnd *));
-static int t128_bus_reset(Scsi_Cmnd *);
+int t128_abort(Scsi_Cmnd *);
+int t128_biosparam(Disk *, kdev_t, int*);
+int t128_detect(Scsi_Host_Template *);
+int t128_queue_command(Scsi_Cmnd *, void (*done)(Scsi_Cmnd *));
+int t128_reset(Scsi_Cmnd *, unsigned int reset_flags);
+int t128_proc_info (char *buffer, char **start, off_t offset,
+		   int length, int hostno, int inout);
+
+#ifndef NULL
+#define NULL 0
+#endif
 
 #ifndef CMD_PER_LUN
 #define CMD_PER_LUN 2
@@ -107,31 +114,50 @@ static int t128_bus_reset(Scsi_Cmnd *);
 #define CAN_QUEUE 32 
 #endif
 
+/* 
+ * I hadn't thought of this with the earlier drivers - but to prevent
+ * macro definition conflicts, we shouldn't define all of the internal
+ * macros when this is being used solely for the host stub.
+ */
+
+#define TRANTOR_T128 {					\
+	name:           "Trantor T128/T128F/T228",	\
+	detect:         t128_detect,			\
+	queuecommand:   t128_queue_command,		\
+	abort:          t128_abort,			\
+	reset:          t128_reset,			\
+	bios_param:     t128_biosparam,			\
+	can_queue:      CAN_QUEUE,			\
+        this_id:        7,				\
+	sg_tablesize:   SG_ALL,				\
+	cmd_per_lun:    CMD_PER_LUN,			\
+	use_clustering: DISABLE_CLUSTERING}
+
 #ifndef HOSTS_C
 
 #define NCR5380_implementation_fields \
-    void __iomem *base
+    unsigned long base
 
 #define NCR5380_local_declare() \
-    void __iomem *base
+    unsigned long base
 
 #define NCR5380_setup(instance) \
-    base = ((struct NCR5380_hostdata *)(instance->hostdata))->base
+    base = (instance)->base
 
 #define T128_address(reg) (base + T_5380_OFFSET + ((reg) * 0x20))
 
 #if !(TDEBUG & TDEBUG_TRANSFER) 
-#define NCR5380_read(reg) readb(T128_address(reg))
-#define NCR5380_write(reg, value) writeb((value),(T128_address(reg)))
+#define NCR5380_read(reg) isa_readb(T128_address(reg))
+#define NCR5380_write(reg, value) isa_writeb((value),(T128_address(reg)))
 #else
 #define NCR5380_read(reg)						\
     (((unsigned char) printk("scsi%d : read register %d at address %08x\n"\
-    , instance->hostno, (reg), T128_address(reg))), readb(T128_address(reg)))
+    , instance->hostno, (reg), T128_address(reg))), isa_readb(T128_address(reg)))
 
 #define NCR5380_write(reg, value) {					\
     printk("scsi%d : write %02x to register %d at address %08x\n", 	\
 	    instance->hostno, (value), (reg), T128_address(reg));	\
-    writeb((value), (T128_address(reg)));				\
+    isa_writeb((value), (T128_address(reg)));				\
 }
 #endif
 
@@ -139,7 +165,7 @@ static int t128_bus_reset(Scsi_Cmnd *);
 #define do_NCR5380_intr do_t128_intr
 #define NCR5380_queue_command t128_queue_command
 #define NCR5380_abort t128_abort
-#define NCR5380_bus_reset t128_bus_reset
+#define NCR5380_reset t128_reset
 #define NCR5380_proc_info t128_proc_info
 
 /* 15 14 12 10 7 5 3 

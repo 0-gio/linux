@@ -1,3 +1,7 @@
+/*
+ * BK Id: SCCS/s.i8259.h 1.9 11/04/01 21:07:38 paulus
+ */
+
 #ifndef _PPC_KERNEL_i8259_H
 #define _PPC_KERNEL_i8259_H
 
@@ -5,7 +9,7 @@
 
 extern struct hw_interrupt_type i8259_pic;
 
-extern void i8259_init(long intack_addr);
-extern int i8259_irq(struct pt_regs *regs);
+void i8259_init(void);
+int i8259_irq(int);
 
 #endif /* _PPC_KERNEL_i8259_H */

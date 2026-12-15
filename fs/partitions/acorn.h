@@ -7,8 +7,22 @@
  *  format, and everyone stick to it?
  */
 
-int adfspart_check_CUMANA(struct parsed_partitions *state, struct block_device *bdev);
-int adfspart_check_ADFS(struct parsed_partitions *state, struct block_device *bdev);
-int adfspart_check_ICS(struct parsed_partitions *state, struct block_device *bdev);
-int adfspart_check_POWERTEC(struct parsed_partitions *state, struct block_device *bdev);
-int adfspart_check_EESOX(struct parsed_partitions *state, struct block_device *bdev);
+int
+adfspart_check_CUMANA(struct gendisk *hd, struct block_device *bdev,
+		      unsigned long first_sector, int minor);
+
+int
+adfspart_check_ADFS(struct gendisk *hd, struct block_device *bdev,
+		   unsigned long first_sector, int minor);
+
+int
+adfspart_check_ICS(struct gendisk *hd, struct block_device *bdev,
+		   unsigned long first_sector, int minor);
+
+int
+adfspart_check_POWERTEC(struct gendisk *hd, struct block_device *bdev,
+			unsigned long first_sector, int minor);
+
+int
+adfspart_check_EESOX(struct gendisk *hd, struct block_device *bdev,
+		     unsigned long first_sector, int minor);

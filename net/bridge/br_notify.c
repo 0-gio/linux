@@ -5,7 +5,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br_notify.c,v 1.2 2000/02/21 15:51:34 davem Exp $
+ *	$Id: br_notify.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -14,83 +14,62 @@
  */
 
 #include <linux/kernel.h>
-
+#include <linux/if_bridge.h>
 #include "br_private.h"
 
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr);
 
-struct notifier_block br_device_notifier = {
-	.notifier_call = br_device_event
+struct notifier_block br_device_notifier =
+{
+	br_device_event,
+	NULL,
+	0
 };
 
-/*
- * Handle changes in state of network devices enslaved to a bridge.
- * 
- * Note: don't care about up/down if bridge itself is down, because
- *     port state is checked when bridge is brought up.
- */
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
-	struct net_device *dev = ptr;
-	struct net_bridge_port *p = dev->br_port;
-	struct net_bridge *br;
+	struct net_device *dev;
+	struct net_bridge_port *p;
 
-	/* not a port of a bridge */
+	dev = ptr;
+	p = dev->br_port;
+
 	if (p == NULL)
 		return NOTIFY_DONE;
 
-	br = p->br;
-
-	spin_lock_bh(&br->lock);
-	switch (event) {
-	case NETDEV_CHANGEMTU:
-		dev_set_mtu(br->dev, br_min_mtu(br));
-		break;
-
+	switch (event)
+	{
 	case NETDEV_CHANGEADDR:
+		read_lock(&p->br->lock);
 		br_fdb_changeaddr(p, dev->dev_addr);
-		 if (!p->br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
+		br_stp_recalculate_bridge_id(p->br);
+		read_unlock(&p->br->lock);
 		break;
 
-	case NETDEV_CHANGE:	/* device is up but carrier changed */
-			if (!(br->dev->flags & IFF_UP))
-			break;
-
-		if (netif_carrier_ok(dev)) {
-			if (p->state == BR_STATE_DISABLED)
-				br_stp_enable_port(p);
-		} else {
-			if (p->state != BR_STATE_DISABLED)
-				br_stp_disable_port(p);
-		}
-		break;
-
-	case NETDEV_FEAT_CHANGE:
-		if (br->dev->flags & IFF_UP) 
-			br_features_recompute(br);
-
-		/* could do recursive feature change notification
-		 * but who would care?? 
-		 */
+	case NETDEV_GOING_DOWN:
+		/* extend the protocol to send some kind of notification? */
 		break;
 
 	case NETDEV_DOWN:
-		if (br->dev->flags & IFF_UP)
-			br_stp_disable_port(p);
+		if (p->br->dev.flags & IFF_UP) {
+			read_lock(&p->br->lock);
+			br_stp_disable_port(dev->br_port);
+			read_unlock(&p->br->lock);
+		}
 		break;
 
 	case NETDEV_UP:
-		if (netif_carrier_ok(dev) && (br->dev->flags & IFF_UP)) 
-			br_stp_enable_port(p);
+		if (p->br->dev.flags & IFF_UP) {
+			read_lock(&p->br->lock);
+			br_stp_enable_port(dev->br_port);
+			read_unlock(&p->br->lock);
+		}
 		break;
 
 	case NETDEV_UNREGISTER:
-		spin_unlock_bh(&br->lock);
-		br_del_if(br, dev);
-		goto done;
-	} 
-	spin_unlock_bh(&br->lock);
+		br_del_if(dev->br_port->br, dev);
+		break;
+	}
 
- done:
 	return NOTIFY_DONE;
 }

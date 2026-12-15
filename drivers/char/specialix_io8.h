@@ -93,11 +93,9 @@ struct specialix_board {
 	unsigned long   flags;
 	unsigned short	base;
 	unsigned char 	irq;
-	//signed   char	count;
-	int count;
+	signed   char	count;
 	unsigned char	DTR;
         int reg;
-	spinlock_t lock;
 };
 
 #define SX_BOARD_PRESENT	0x00000001
@@ -112,18 +110,22 @@ struct specialix_port {
 	struct tty_struct 	* tty;
 	int			count;
 	int			blocked_open;
-	ulong			event;
+	int			event;
 	int			timeout;
 	int			close_delay;
+	long			session;
+	long			pgrp;
 	unsigned char 		* xmit_buf;
 	int			custom_divisor;
 	int			xmit_head;
 	int			xmit_tail;
 	int			xmit_cnt;
+	struct termios          normal_termios;
+	struct termios		callout_termios;
 	wait_queue_head_t	open_wait;
 	wait_queue_head_t	close_wait;
-	struct work_struct	tqueue;
-	struct work_struct	tqueue_hangup;
+	struct tq_struct	tqueue;
+	struct tq_struct	tqueue_hangup;
 	short			wakeup_chars;
 	short			break_length;
 	unsigned short		closing_wait;
@@ -131,9 +133,12 @@ struct specialix_port {
 	unsigned char		IER;
 	unsigned char		MSVR;
 	unsigned char		COR2;
+#ifdef SX_REPORT_OVERRUN
 	unsigned long		overrun;
+#endif	
+#ifdef SX_REPORT_FIFO
 	unsigned long		hits[10];
-	spinlock_t lock;
+#endif
 };
 
 #endif /* __KERNEL__ */

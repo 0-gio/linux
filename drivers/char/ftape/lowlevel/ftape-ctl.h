@@ -20,9 +20,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-ctl.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:09 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-ctl.h,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the non-standard IOCTL related definitions
  *      for the QIC-40/80/3010/3020 floppy-tape driver "ftape" for
@@ -158,5 +158,6 @@ extern void ftape_calc_timeouts(unsigned int qic_std,
 				 unsigned int data_rate,
 				 unsigned int tape_len);
 extern int  ftape_calibrate_data_rate(unsigned int qic_std);
+extern int  ftape_init_drive(void);
 extern const ftape_info *ftape_get_status(void);
 #endif

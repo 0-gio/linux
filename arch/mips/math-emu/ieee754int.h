@@ -1,10 +1,10 @@
-/*
+/* 
  * IEEE754 floating point
  * common internal header file
  */
 /*
  * MIPS floating point support
- * Copyright (C) 1994-2000 Algorithmics Ltd.
+ * Copyright (C) 1994-2000 Algorithmics Ltd.  All rights reserved.
  * http://www.algor.co.uk
  *
  * ########################################################################
@@ -38,11 +38,11 @@
 #define SP_EMAX		127
 #define SP_MBITS	23
 
-#define DP_MBIT(x)	((u64)1 << (x))
+#define DP_MBIT(x)	((unsigned long long)1 << (x))
 #define DP_HIDDEN_BIT	DP_MBIT(DP_MBITS)
 #define DP_SIGN_BIT	DP_MBIT(63)
 
-#define SP_MBIT(x)	((u32)1 << (x))
+#define SP_MBIT(x)	((unsigned long)1 << (x))
 #define SP_HIDDEN_BIT	SP_MBIT(SP_MBITS)
 #define SP_SIGN_BIT	SP_MBIT(31)
 
@@ -61,10 +61,7 @@
   (ieee754_csr.cx = 0)
 
 #define SETCX(x) \
-  (ieee754_csr.cx |= (x),ieee754_csr.sx |= (x))
-
-#define SETANDTESTCX(x) \
-  (SETCX(x),ieee754_csr.mx & (x))
+  (ieee754_csr.cx |= (x),ieee754_csr.sx |= (x),ieee754_csr.mx & (x))
 
 #define TSTX()	\
 	(ieee754_csr.cx & ieee754_csr.mx)
@@ -105,10 +102,10 @@
 
 
 #define COMPXDP \
-u64 xm; int xe; int xs; int xc
+unsigned long long xm; int xe; int xs; int xc
 
 #define COMPYDP \
-u64 ym; int ye; int ys; int yc
+unsigned long long ym; int ye; int ys; int yc
 
 #define EXPLODEDP(v,vc,vs,ve,vm) \
 {\

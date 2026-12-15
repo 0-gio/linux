@@ -30,7 +30,7 @@
 #include <linux/types.h>
 #include <linux/param.h>
 #include <linux/slab.h>
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/utsname.h>
 #include <linux/errno.h>
@@ -41,82 +41,52 @@
 #include <linux/nfs.h>
 #include <linux/nfs2.h>
 #include <linux/nfs_fs.h>
-#include <linux/nfs_page.h>
-#include <linux/lockd/bind.h>
-#include <linux/smp_lock.h>
 
 #define NFSDBG_FACILITY		NFSDBG_PROC
-
-extern struct rpc_procinfo nfs_procedures[];
 
 /*
  * Bare-bones access to getattr: this is for nfs_read_super.
  */
 static int
 nfs_proc_get_root(struct nfs_server *server, struct nfs_fh *fhandle,
-		  struct nfs_fsinfo *info)
+		  struct nfs_fattr *fattr)
 {
-	struct nfs_fattr *fattr = info->fattr;
-	struct nfs2_fsstat fsinfo;
-	int status;
+	int		status;
 
-	dprintk("%s: call getattr\n", __FUNCTION__);
+	dprintk("NFS call  getroot\n");
 	fattr->valid = 0;
-	status = rpc_call(server->client_sys, NFSPROC_GETATTR, fhandle, fattr, 0);
-	dprintk("%s: reply getattr: %d\n", __FUNCTION__, status);
-	if (status)
-		return status;
-	dprintk("%s: call statfs\n", __FUNCTION__);
-	status = rpc_call(server->client_sys, NFSPROC_STATFS, fhandle, &fsinfo, 0);
-	dprintk("%s: reply statfs: %d\n", __FUNCTION__, status);
-	if (status)
-		return status;
-	info->rtmax  = NFS_MAXDATA;
-	info->rtpref = fsinfo.tsize;
-	info->rtmult = fsinfo.bsize;
-	info->wtmax  = NFS_MAXDATA;
-	info->wtpref = fsinfo.tsize;
-	info->wtmult = fsinfo.bsize;
-	info->dtpref = fsinfo.tsize;
-	info->maxfilesize = 0x7FFFFFFF;
-	info->lease_time = 0;
-	return 0;
+	status = rpc_call(server->client, NFSPROC_GETATTR, fhandle, fattr, 0);
+	dprintk("NFS reply getroot\n");
+	return status;
 }
 
 /*
  * One function for each procedure in the NFS protocol.
  */
 static int
-nfs_proc_getattr(struct nfs_server *server, struct nfs_fh *fhandle,
-		struct nfs_fattr *fattr)
+nfs_proc_getattr(struct inode *inode, struct nfs_fattr *fattr)
 {
 	int	status;
 
 	dprintk("NFS call  getattr\n");
 	fattr->valid = 0;
-	status = rpc_call(server->client, NFSPROC_GETATTR,
-				fhandle, fattr, 0);
-	dprintk("NFS reply getattr: %d\n", status);
+	status = rpc_call(NFS_CLIENT(inode), NFSPROC_GETATTR,
+				NFS_FH(inode), fattr, 0);
+	dprintk("NFS reply getattr\n");
 	return status;
 }
 
 static int
-nfs_proc_setattr(struct dentry *dentry, struct nfs_fattr *fattr,
+nfs_proc_setattr(struct inode *inode, struct nfs_fattr *fattr,
 		 struct iattr *sattr)
 {
-	struct inode *inode = dentry->d_inode;
-	struct nfs_sattrargs	arg = { 
-		.fh	= NFS_FH(inode),
-		.sattr	= sattr
-	};
+	struct nfs_sattrargs	arg = { NFS_FH(inode), sattr };
 	int	status;
 
 	dprintk("NFS call  setattr\n");
 	fattr->valid = 0;
 	status = rpc_call(NFS_CLIENT(inode), NFSPROC_SETATTR, &arg, fattr, 0);
-	if (status == 0)
-		nfs_setattr_update_inode(inode, sattr);
-	dprintk("NFS reply setattr: %d\n", status);
+	dprintk("NFS reply setattr\n");
 	return status;
 }
 
@@ -124,15 +94,8 @@ static int
 nfs_proc_lookup(struct inode *dir, struct qstr *name,
 		struct nfs_fh *fhandle, struct nfs_fattr *fattr)
 {
-	struct nfs_diropargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= name->name,
-		.len		= name->len
-	};
-	struct nfs_diropok	res = {
-		.fh		= fhandle,
-		.fattr		= fattr
-	};
+	struct nfs_diropargs	arg = { NFS_FH(dir), name->name, name->len };
+	struct nfs_diropok	res = { fhandle, fattr };
 	int			status;
 
 	dprintk("NFS call  lookup %s\n", name->name);
@@ -142,101 +105,78 @@ nfs_proc_lookup(struct inode *dir, struct qstr *name,
 	return status;
 }
 
-static int nfs_proc_readlink(struct inode *inode, struct page *page,
-		unsigned int pgbase, unsigned int pglen)
+static int
+nfs_proc_readlink(struct inode *inode, void *buffer, unsigned int bufsiz)
 {
-	struct nfs_readlinkargs	args = {
-		.fh		= NFS_FH(inode),
-		.pgbase		= pgbase,
-		.pglen		= pglen,
-		.pages		= &page
-	};
+	struct nfs_readlinkargs	args = { NFS_FH(inode), buffer, bufsiz };
+	struct nfs_readlinkres	res = { buffer, bufsiz };
 	int			status;
 
 	dprintk("NFS call  readlink\n");
-	status = rpc_call(NFS_CLIENT(inode), NFSPROC_READLINK, &args, NULL, 0);
+	status = rpc_call(NFS_CLIENT(inode), NFSPROC_READLINK,
+					&args, &res, 0);
 	dprintk("NFS reply readlink: %d\n", status);
 	return status;
 }
 
-static int nfs_proc_read(struct nfs_read_data *rdata)
+static int
+nfs_proc_read(struct inode *inode, struct rpc_cred *cred,
+	      struct nfs_fattr *fattr, int flags,
+	      loff_t offset, unsigned int count, void *buffer, int *eofp)
 {
-	int			flags = rdata->flags;
-	struct inode *		inode = rdata->inode;
-	struct nfs_fattr *	fattr = rdata->res.fattr;
-	struct rpc_message	msg = {
-		.rpc_proc	= &nfs_procedures[NFSPROC_READ],
-		.rpc_argp	= &rdata->args,
-		.rpc_resp	= &rdata->res,
-		.rpc_cred	= rdata->cred,
-	};
+	struct nfs_readargs	arg = { NFS_FH(inode), offset, count, 1,
+				       {{ buffer, count }, {0,0}, {0,0}, {0,0},
+					{0,0}, {0,0}, {0,0}, {0,0}} };
+	struct nfs_readres	res = { fattr, count, 0};
+	struct rpc_message	msg = { NFSPROC_READ, &arg, &res, cred };
 	int			status;
 
-	dprintk("NFS call  read %d @ %Ld\n", rdata->args.count,
-			(long long) rdata->args.offset);
+	dprintk("NFS call  read %d @ %Ld\n", count, (long long)offset);
 	fattr->valid = 0;
 	status = rpc_call_sync(NFS_CLIENT(inode), &msg, flags);
-	if (status >= 0) {
-		nfs_refresh_inode(inode, fattr);
-		/* Emulate the eof flag, which isn't normally needed in NFSv2
-		 * as it is guaranteed to always return the file attributes
-		 */
-		if (rdata->args.offset + rdata->args.count >= fattr->size)
-			rdata->res.eof = 1;
-	}
+
 	dprintk("NFS reply read: %d\n", status);
+	*eofp = res.eof;
 	return status;
 }
 
-static int nfs_proc_write(struct nfs_write_data *wdata)
+static int
+nfs_proc_write(struct inode *inode, struct rpc_cred *cred,
+	       struct nfs_fattr *fattr, int how,
+	       loff_t offset, unsigned int count,
+	       void *buffer, struct nfs_writeverf *verf)
 {
-	int			flags = wdata->flags;
-	struct inode *		inode = wdata->inode;
-	struct nfs_fattr *	fattr = wdata->res.fattr;
-	struct rpc_message	msg = {
-		.rpc_proc	= &nfs_procedures[NFSPROC_WRITE],
-		.rpc_argp	= &wdata->args,
-		.rpc_resp	= &wdata->res,
-		.rpc_cred	= wdata->cred,
-	};
-	int			status;
+	struct nfs_writeargs	arg = {NFS_FH(inode), offset, count,
+					NFS_FILE_SYNC, 1,
+					{{buffer, count}, {0,0}, {0,0}, {0,0},
+					 {0,0}, {0,0}, {0,0}, {0,0}}};
+	struct nfs_writeres     res = {fattr, verf, count};
+	struct rpc_message	msg = { NFSPROC_WRITE, &arg, &res, cred };
+	int			status, flags = 0;
 
-	dprintk("NFS call  write %d @ %Ld\n", wdata->args.count,
-			(long long) wdata->args.offset);
+	dprintk("NFS call  write %d @ %Ld\n", count, (long long)offset);
 	fattr->valid = 0;
+	if (how & NFS_RW_SWAP)
+		flags |= NFS_RPC_SWAPFLAGS;
 	status = rpc_call_sync(NFS_CLIENT(inode), &msg, flags);
-	if (status >= 0) {
-		nfs_refresh_inode(inode, fattr);
-		wdata->res.count = wdata->args.count;
-		wdata->verf.committed = NFS_FILE_SYNC;
-	}
+
 	dprintk("NFS reply write: %d\n", status);
-	return status < 0? status : wdata->res.count;
+	verf->committed = NFS_FILE_SYNC;      /* NFSv2 always syncs data */
+	return status < 0? status : count;
 }
 
 static int
-nfs_proc_create(struct inode *dir, struct dentry *dentry, struct iattr *sattr,
-		int flags)
+nfs_proc_create(struct inode *dir, struct qstr *name, struct iattr *sattr,
+		int flags, struct nfs_fh *fhandle, struct nfs_fattr *fattr)
 {
-	struct nfs_fh		fhandle;
-	struct nfs_fattr	fattr;
-	struct nfs_createargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= dentry->d_name.name,
-		.len		= dentry->d_name.len,
-		.sattr		= sattr
-	};
-	struct nfs_diropok	res = {
-		.fh		= &fhandle,
-		.fattr		= &fattr
-	};
+	struct nfs_createargs	arg = { NFS_FH(dir), name->name,
+					name->len, sattr };
+	struct nfs_diropok	res = { fhandle, fattr };
 	int			status;
 
-	fattr.valid = 0;
-	dprintk("NFS call  create %s\n", dentry->d_name.name);
+	fattr->valid = 0;
+	dprintk("NFS call  create %s\n", name->name);
 	status = rpc_call(NFS_CLIENT(dir), NFSPROC_CREATE, &arg, &res, 0);
-	if (status == 0)
-		status = nfs_instantiate(dentry, &fhandle, &fattr);
 	dprintk("NFS reply create: %d\n", status);
 	return status;
 }
@@ -245,24 +185,15 @@ nfs_proc_create(struct inode *dir, struct dentry *dentry, struct iattr *sattr,
  * In NFSv2, mknod is grafted onto the create call.
  */
 static int
-nfs_proc_mknod(struct inode *dir, struct dentry *dentry, struct iattr *sattr,
-	       dev_t rdev)
+nfs_proc_mknod(struct inode *dir, struct qstr *name, struct iattr *sattr,
+	       dev_t rdev, struct nfs_fh *fhandle, struct nfs_fattr *fattr)
 {
-	struct nfs_fh fhandle;
-	struct nfs_fattr fattr;
-	struct nfs_createargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= dentry->d_name.name,
-		.len		= dentry->d_name.len,
-		.sattr		= sattr
-	};
-	struct nfs_diropok	res = {
-		.fh		= &fhandle,
-		.fattr		= &fattr
-	};
-	int status, mode;
+	struct nfs_createargs	arg = { NFS_FH(dir), name->name,
+						     name->len, sattr };
+	struct nfs_diropok	res = { fhandle, fattr };
+	int			status, mode;
 
-	dprintk("NFS call  mknod %s\n", dentry->d_name.name);
+	dprintk("NFS call  mknod %s\n", name->name);
 
 	mode = sattr->ia_mode;
 	if (S_ISFIFO(mode)) {
@@ -270,19 +201,17 @@ nfs_proc_mknod(struct inode *dir, struct dentry *dentry, struct iattr *sattr,
 		sattr->ia_valid &= ~ATTR_SIZE;
 	} else if (S_ISCHR(mode) || S_ISBLK(mode)) {
 		sattr->ia_valid |= ATTR_SIZE;
-		sattr->ia_size = new_encode_dev(rdev);/* get out your barf bag */
+		sattr->ia_size   = rdev;	/* get out your barf bag */
 	}
 
-	fattr.valid = 0;
+	fattr->valid = 0;
 	status = rpc_call(NFS_CLIENT(dir), NFSPROC_CREATE, &arg, &res, 0);
 
 	if (status == -EINVAL && S_ISFIFO(mode)) {
 		sattr->ia_mode = mode;
-		fattr.valid = 0;
+		fattr->valid = 0;
 		status = rpc_call(NFS_CLIENT(dir), NFSPROC_CREATE, &arg, &res, 0);
 	}
-	if (status == 0)
-		status = nfs_instantiate(dentry, &fhandle, &fattr);
 	dprintk("NFS reply mknod: %d\n", status);
 	return status;
 }
@@ -290,17 +219,8 @@ nfs_proc_mknod(struct inode *dir, struct dentry *dentry, struct iattr *sattr,
 static int
 nfs_proc_remove(struct inode *dir, struct qstr *name)
 {
-	struct nfs_diropargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= name->name,
-		.len		= name->len
-	};
-	struct rpc_message	msg = { 
-		.rpc_proc	= &nfs_procedures[NFSPROC_REMOVE],
-		.rpc_argp	= &arg,
-		.rpc_resp	= NULL,
-		.rpc_cred	= NULL
-	};
+	struct nfs_diropargs	arg = { NFS_FH(dir), name->name, name->len };
+	struct rpc_message	msg = { NFSPROC_REMOVE, &arg, NULL, NULL };
 	int			status;
 
 	dprintk("NFS call  remove %s\n", name->name);
@@ -321,33 +241,28 @@ nfs_proc_unlink_setup(struct rpc_message *msg, struct dentry *dir, struct qstr *
 	arg->fh = NFS_FH(dir->d_inode);
 	arg->name = name->name;
 	arg->len = name->len;
-	msg->rpc_proc = &nfs_procedures[NFSPROC_REMOVE];
+	msg->rpc_proc = NFSPROC_REMOVE;
 	msg->rpc_argp = arg;
 	return 0;
 }
 
-static int
-nfs_proc_unlink_done(struct dentry *dir, struct rpc_task *task)
+static void
+nfs_proc_unlink_done(struct dentry *dir, struct rpc_message *msg)
 {
-	struct rpc_message *msg = &task->tk_msg;
-	
-	if (msg->rpc_argp)
+	if (msg->rpc_argp) {
+		NFS_CACHEINV(dir->d_inode);
 		kfree(msg->rpc_argp);
-	return 0;
+	}
 }
 
 static int
 nfs_proc_rename(struct inode *old_dir, struct qstr *old_name,
 		struct inode *new_dir, struct qstr *new_name)
 {
-	struct nfs_renameargs	arg = {
-		.fromfh		= NFS_FH(old_dir),
-		.fromname	= old_name->name,
-		.fromlen	= old_name->len,
-		.tofh		= NFS_FH(new_dir),
-		.toname		= new_name->name,
-		.tolen		= new_name->len
-	};
+	struct nfs_renameargs	arg = { NFS_FH(old_dir), old_name->name,
+					old_name->len,
+					NFS_FH(new_dir), new_name->name,
+					new_name->len};
 	int			status;
 
 	dprintk("NFS call  rename %s -> %s\n", old_name->name, new_name->name);
@@ -359,12 +274,8 @@ nfs_proc_rename(struct inode *old_dir, struct qstr *old_name,
 static int
 nfs_proc_link(struct inode *inode, struct inode *dir, struct qstr *name)
 {
-	struct nfs_linkargs	arg = {
-		.fromfh		= NFS_FH(inode),
-		.tofh		= NFS_FH(dir),
-		.toname		= name->name,
-		.tolen		= name->len
-	};
+	struct nfs_linkargs	arg = { NFS_FH(inode), NFS_FH(dir),
+					name->name, name->len };
 	int			status;
 
 	dprintk("NFS call  link %s\n", name->name);
@@ -378,48 +289,29 @@ nfs_proc_symlink(struct inode *dir, struct qstr *name, struct qstr *path,
 		 struct iattr *sattr, struct nfs_fh *fhandle,
 		 struct nfs_fattr *fattr)
 {
-	struct nfs_symlinkargs	arg = {
-		.fromfh		= NFS_FH(dir),
-		.fromname	= name->name,
-		.fromlen	= name->len,
-		.topath		= path->name,
-		.tolen		= path->len,
-		.sattr		= sattr
-	};
+	struct nfs_symlinkargs	arg = { NFS_FH(dir), name->name, name->len,
+					path->name, path->len, sattr };
 	int			status;
 
-	if (path->len > NFS2_MAXPATHLEN)
-		return -ENAMETOOLONG;
 	dprintk("NFS call  symlink %s -> %s\n", name->name, path->name);
 	fattr->valid = 0;
-	fhandle->size = 0;
 	status = rpc_call(NFS_CLIENT(dir), NFSPROC_SYMLINK, &arg, NULL, 0);
 	dprintk("NFS reply symlink: %d\n", status);
 	return status;
 }
 
 static int
-nfs_proc_mkdir(struct inode *dir, struct dentry *dentry, struct iattr *sattr)
+nfs_proc_mkdir(struct inode *dir, struct qstr *name, struct iattr *sattr,
+	       struct nfs_fh *fhandle, struct nfs_fattr *fattr)
 {
-	struct nfs_fh fhandle;
-	struct nfs_fattr fattr;
-	struct nfs_createargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= dentry->d_name.name,
-		.len		= dentry->d_name.len,
-		.sattr		= sattr
-	};
-	struct nfs_diropok	res = {
-		.fh		= &fhandle,
-		.fattr		= &fattr
-	};
+	struct nfs_createargs	arg = { NFS_FH(dir), name->name, name->len,
+					sattr };
+	struct nfs_diropok	res = { fhandle, fattr };
 	int			status;
 
-	dprintk("NFS call  mkdir %s\n", dentry->d_name.name);
-	fattr.valid = 0;
+	dprintk("NFS call  mkdir %s\n", name->name);
+	fattr->valid = 0;
 	status = rpc_call(NFS_CLIENT(dir), NFSPROC_MKDIR, &arg, &res, 0);
-	if (status == 0)
-		status = nfs_instantiate(dentry, &fhandle, &fattr);
 	dprintk("NFS reply mkdir: %d\n", status);
 	return status;
 }
@@ -427,11 +319,7 @@ nfs_proc_mkdir(struct inode *dir, struct dentry *dentry, struct iattr *sattr)
 static int
 nfs_proc_rmdir(struct inode *dir, struct qstr *name)
 {
-	struct nfs_diropargs	arg = {
-		.fh		= NFS_FH(dir),
-		.name		= name->name,
-		.len		= name->len
-	};
+	struct nfs_diropargs	arg = { NFS_FH(dir), name->name, name->len };
 	int			status;
 
 	dprintk("NFS call  rmdir %s\n", name->name);
@@ -448,211 +336,66 @@ nfs_proc_rmdir(struct inode *dir, struct qstr *name)
  * from nfs_readdir by calling the decode_entry function directly.
  */
 static int
-nfs_proc_readdir(struct dentry *dentry, struct rpc_cred *cred,
-		 u64 cookie, struct page *page, unsigned int count, int plus)
+nfs_proc_readdir(struct inode *dir, struct rpc_cred *cred,
+		 __u64 cookie, void *entry, 
+		 unsigned int size, int plus)
 {
-	struct inode		*dir = dentry->d_inode;
-	struct nfs_readdirargs	arg = {
-		.fh		= NFS_FH(dir),
-		.cookie		= cookie,
-		.count		= count,
-		.pages		= &page
-	};
-	struct rpc_message	msg = {
-		.rpc_proc	= &nfs_procedures[NFSPROC_READDIR],
-		.rpc_argp	= &arg,
-		.rpc_resp	= NULL,
-		.rpc_cred	= cred
-	};
+	struct nfs_readdirargs	arg;
+	struct nfs_readdirres	res;
+	struct rpc_message	msg = { NFSPROC_READDIR, &arg, &res, cred };
 	int			status;
 
-	lock_kernel();
+	arg.fh = NFS_FH(dir);
+	arg.cookie = cookie;
+	arg.buffer = entry;
+	arg.bufsiz = size;
+	res.buffer = entry;
+	res.bufsiz = size;
 
 	dprintk("NFS call  readdir %d\n", (unsigned int)cookie);
 	status = rpc_call_sync(NFS_CLIENT(dir), &msg, 0);
 
 	dprintk("NFS reply readdir: %d\n", status);
-	unlock_kernel();
 	return status;
 }
 
 static int
 nfs_proc_statfs(struct nfs_server *server, struct nfs_fh *fhandle,
-			struct nfs_fsstat *stat)
+			struct nfs_fsinfo *info)
 {
-	struct nfs2_fsstat fsinfo;
 	int	status;
 
 	dprintk("NFS call  statfs\n");
-	stat->fattr->valid = 0;
-	status = rpc_call(server->client, NFSPROC_STATFS, fhandle, &fsinfo, 0);
+	memset((char *)info, 0, sizeof(*info));
+	status = rpc_call(server->client, NFSPROC_STATFS, fhandle, info, 0);
 	dprintk("NFS reply statfs: %d\n", status);
-	if (status)
-		goto out;
-	stat->tbytes = (u64)fsinfo.blocks * fsinfo.bsize;
-	stat->fbytes = (u64)fsinfo.bfree  * fsinfo.bsize;
-	stat->abytes = (u64)fsinfo.bavail * fsinfo.bsize;
-	stat->tfiles = 0;
-	stat->ffiles = 0;
-	stat->afiles = 0;
-out:
 	return status;
-}
-
-static int
-nfs_proc_fsinfo(struct nfs_server *server, struct nfs_fh *fhandle,
-			struct nfs_fsinfo *info)
-{
-	struct nfs2_fsstat fsinfo;
-	int	status;
-
-	dprintk("NFS call  fsinfo\n");
-	info->fattr->valid = 0;
-	status = rpc_call(server->client, NFSPROC_STATFS, fhandle, &fsinfo, 0);
-	dprintk("NFS reply fsinfo: %d\n", status);
-	if (status)
-		goto out;
-	info->rtmax  = NFS_MAXDATA;
-	info->rtpref = fsinfo.tsize;
-	info->rtmult = fsinfo.bsize;
-	info->wtmax  = NFS_MAXDATA;
-	info->wtpref = fsinfo.tsize;
-	info->wtmult = fsinfo.bsize;
-	info->dtpref = fsinfo.tsize;
-	info->maxfilesize = 0x7FFFFFFF;
-	info->lease_time = 0;
-out:
-	return status;
-}
-
-static int
-nfs_proc_pathconf(struct nfs_server *server, struct nfs_fh *fhandle,
-		  struct nfs_pathconf *info)
-{
-	info->max_link = 0;
-	info->max_namelen = NFS2_MAXNAMLEN;
-	return 0;
 }
 
 extern u32 * nfs_decode_dirent(u32 *, struct nfs_entry *, int);
 
-static void
-nfs_read_done(struct rpc_task *task)
-{
-	struct nfs_read_data *data = (struct nfs_read_data *) task->tk_calldata;
-
-	if (task->tk_status >= 0) {
-		nfs_refresh_inode(data->inode, data->res.fattr);
-		/* Emulate the eof flag, which isn't normally needed in NFSv2
-		 * as it is guaranteed to always return the file attributes
-		 */
-		if (data->args.offset + data->args.count >= data->res.fattr->size)
-			data->res.eof = 1;
-	}
-	nfs_readpage_result(task);
-}
-
-static void
-nfs_proc_read_setup(struct nfs_read_data *data)
-{
-	struct rpc_task		*task = &data->task;
-	struct inode		*inode = data->inode;
-	int			flags;
-	struct rpc_message	msg = {
-		.rpc_proc	= &nfs_procedures[NFSPROC_READ],
-		.rpc_argp	= &data->args,
-		.rpc_resp	= &data->res,
-		.rpc_cred	= data->cred,
-	};
-
-	/* N.B. Do we need to test? Never called for swapfile inode */
-	flags = RPC_TASK_ASYNC | (IS_SWAPFILE(inode)? NFS_RPC_SWAPFLAGS : 0);
-
-	/* Finalize the task. */
-	rpc_init_task(task, NFS_CLIENT(inode), nfs_read_done, flags);
-	rpc_call_setup(task, &msg, 0);
-}
-
-static void
-nfs_write_done(struct rpc_task *task)
-{
-	struct nfs_write_data *data = (struct nfs_write_data *) task->tk_calldata;
-
-	if (task->tk_status >= 0)
-		nfs_refresh_inode(data->inode, data->res.fattr);
-	nfs_writeback_done(task);
-}
-
-static void
-nfs_proc_write_setup(struct nfs_write_data *data, int how)
-{
-	struct rpc_task		*task = &data->task;
-	struct inode		*inode = data->inode;
-	int			flags;
-	struct rpc_message	msg = {
-		.rpc_proc	= &nfs_procedures[NFSPROC_WRITE],
-		.rpc_argp	= &data->args,
-		.rpc_resp	= &data->res,
-		.rpc_cred	= data->cred,
-	};
-
-	/* Note: NFSv2 ignores @stable and always uses NFS_FILE_SYNC */
-	data->args.stable = NFS_FILE_SYNC;
-
-	/* Set the initial flags for the task.  */
-	flags = (how & FLUSH_SYNC) ? 0 : RPC_TASK_ASYNC;
-
-	/* Finalize the task. */
-	rpc_init_task(task, NFS_CLIENT(inode), nfs_write_done, flags);
-	rpc_call_setup(task, &msg, 0);
-}
-
-static void
-nfs_proc_commit_setup(struct nfs_write_data *data, int how)
-{
-	BUG();
-}
-
-static int
-nfs_proc_lock(struct file *filp, int cmd, struct file_lock *fl)
-{
-	return nlmclnt_proc(filp->f_dentry->d_inode, cmd, fl);
-}
-
-
-struct nfs_rpc_ops	nfs_v2_clientops = {
-	.version	= 2,		       /* protocol version */
-	.dentry_ops	= &nfs_dentry_operations,
-	.dir_inode_ops	= &nfs_dir_inode_operations,
-	.file_inode_ops	= &nfs_file_inode_operations,
-	.getroot	= nfs_proc_get_root,
-	.getattr	= nfs_proc_getattr,
-	.setattr	= nfs_proc_setattr,
-	.lookup		= nfs_proc_lookup,
-	.access		= NULL,		       /* access */
-	.readlink	= nfs_proc_readlink,
-	.read		= nfs_proc_read,
-	.write		= nfs_proc_write,
-	.commit		= NULL,		       /* commit */
-	.create		= nfs_proc_create,
-	.remove		= nfs_proc_remove,
-	.unlink_setup	= nfs_proc_unlink_setup,
-	.unlink_done	= nfs_proc_unlink_done,
-	.rename		= nfs_proc_rename,
-	.link		= nfs_proc_link,
-	.symlink	= nfs_proc_symlink,
-	.mkdir		= nfs_proc_mkdir,
-	.rmdir		= nfs_proc_rmdir,
-	.readdir	= nfs_proc_readdir,
-	.mknod		= nfs_proc_mknod,
-	.statfs		= nfs_proc_statfs,
-	.fsinfo		= nfs_proc_fsinfo,
-	.pathconf	= nfs_proc_pathconf,
-	.decode_dirent	= nfs_decode_dirent,
-	.read_setup	= nfs_proc_read_setup,
-	.write_setup	= nfs_proc_write_setup,
-	.commit_setup	= nfs_proc_commit_setup,
-	.file_open	= nfs_open,
-	.file_release	= nfs_release,
-	.lock		= nfs_proc_lock,
+struct nfs_rpc_ops     nfs_v2_clientops = {
+       2,		       /* protocol version */
+       nfs_proc_get_root,
+       nfs_proc_getattr,
+       nfs_proc_setattr,
+       nfs_proc_lookup,
+       NULL,		       /* access */
+       nfs_proc_readlink,
+       nfs_proc_read,
+       nfs_proc_write,
+       NULL,		       /* commit */
+       nfs_proc_create,
+       nfs_proc_remove,
+       nfs_proc_unlink_setup,
+       nfs_proc_unlink_done,
+       nfs_proc_rename,
+       nfs_proc_link,
+       nfs_proc_symlink,
+       nfs_proc_mkdir,
+       nfs_proc_rmdir,
+       nfs_proc_readdir,
+       nfs_proc_mknod,
+       nfs_proc_statfs,
+       nfs_decode_dirent,
 };

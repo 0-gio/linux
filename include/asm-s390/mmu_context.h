@@ -14,41 +14,33 @@
  */
 #define init_new_context(tsk,mm)        0
 
-#define destroy_context(mm)             do { } while (0)
+#define destroy_context(mm)             flush_tlb_mm(mm)
 
 static inline void enter_lazy_tlb(struct mm_struct *mm,
-                                  struct task_struct *tsk)
+                                  struct task_struct *tsk, unsigned cpu)
 {
 }
 
 static inline void switch_mm(struct mm_struct *prev, struct mm_struct *next,
-                             struct task_struct *tsk)
+                             struct task_struct *tsk, unsigned cpu)
 {
-        if (prev != next) {
-#ifndef __s390x__
-	        S390_lowcore.user_asce = (__pa(next->pgd)&PAGE_MASK) |
-                      (_SEGMENT_TABLE|USER_STD_MASK);
-                /* Load home space page table origin. */
-                asm volatile("lctl  13,13,%0"
-			     : : "m" (S390_lowcore.user_asce) );
-#else /* __s390x__ */
-                S390_lowcore.user_asce = (__pa(next->pgd) & PAGE_MASK) |
-			(_REGION_TABLE|USER_STD_MASK);
-		/* Load home space page table origin. */
-		asm volatile("lctlg  13,13,%0"
-			     : : "m" (S390_lowcore.user_asce) );
-#endif /* __s390x__ */
-        }
-	cpu_set(smp_processor_id(), next->cpu_vm_mask);
-}
+        unsigned long pgd;
 
-#define deactivate_mm(tsk,mm)	do { } while (0)
+        if (prev != next) {
+	        pgd = (__pa(next->pgd)&PAGE_MASK) | 
+                      (_SEGMENT_TABLE|USER_STD_MASK);
+                /* Load page tables */
+                asm volatile("    lctl  7,7,%0\n"   /* secondary space */
+                             "    lctl  13,13,%0\n" /* home space */
+                             : : "m" (pgd) );
+        }
+	set_bit(cpu, &next->cpu_vm_mask);
+}
 
 extern inline void activate_mm(struct mm_struct *prev,
                                struct mm_struct *next)
 {
-        switch_mm(prev, next, current);
-	set_fs(current->thread.mm_segment);
+        switch_mm(prev, next, current, smp_processor_id());
 }
 
 #endif

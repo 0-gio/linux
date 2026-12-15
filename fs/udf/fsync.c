@@ -15,7 +15,7 @@
  *      ftp://prep.ai.mit.edu/pub/gnu/GPL
  *  Each contributing author retains all rights to their own work.
  *
- *  (C) 1999-2001 Ben Fennema
+ *  (C) 1999-2000 Ben Fennema
  *  (C) 1999-2000 Stelias Computing Inc
  *
  * HISTORY
@@ -26,9 +26,8 @@
 #include "udfdecl.h"
 
 #include <linux/fs.h>
+#include <linux/locks.h>
 #include <linux/smp_lock.h>
-
-static int udf_fsync_inode(struct inode *, int);
 
 /*
  *	File may be NULL when we are called. Perhaps we shouldn't
@@ -41,11 +40,12 @@ int udf_fsync_file(struct file * file, struct dentry *dentry, int datasync)
 	return udf_fsync_inode(inode, datasync);
 }
 
-static int udf_fsync_inode(struct inode *inode, int datasync)
+int udf_fsync_inode(struct inode *inode, int datasync)
 {
 	int err;
 
-	err = sync_mapping_buffers(inode->i_mapping);
+	err = fsync_inode_buffers(inode);
+	err |= fsync_inode_data_buffers(inode);
 	if (!(inode->i_state & I_DIRTY))
 		return err;
 	if (datasync && !(inode->i_state & I_DIRTY_DATASYNC))

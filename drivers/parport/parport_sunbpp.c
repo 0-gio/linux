@@ -1,10 +1,10 @@
-/* $Id: parport_sunbpp.c,v 1.12 2001/05/26 03:01:42 davem Exp $
+/* $Id: parport_sunbpp.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $
  * Parallel-port routines for Sun architecture
  * 
  * Author: Derrick J. Brashear <shadow@dementia.org>
  *
  * based on work by:
- *          Phil Blundell <philb@gnu.org>
+ *          Phil Blundell <Philip.Blundell@pobox.com>
  *          Tim Waugh <tim@cyberelk.demon.co.uk>
  *	    Jose Renau <renau@acm.org>
  *          David Campbell <campbell@tirian.che.curtin.edu.au>
@@ -44,15 +44,14 @@
 #define dprintk(x)
 #endif
 
-static irqreturn_t parport_sunbpp_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+static void parport_sunbpp_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	parport_generic_irq(irq, (struct parport *) dev_id, regs);
-	return IRQ_HANDLED;
 }
 
 static void parport_sunbpp_disable_irq(struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	u32 tmp;
 
 	tmp = sbus_readl(&regs->p_csr);
@@ -62,7 +61,7 @@ static void parport_sunbpp_disable_irq(struct parport *p)
 
 static void parport_sunbpp_enable_irq(struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	u32 tmp;
 
 	tmp = sbus_readl(&regs->p_csr);
@@ -72,7 +71,7 @@ static void parport_sunbpp_enable_irq(struct parport *p)
 
 static void parport_sunbpp_write_data(struct parport *p, unsigned char d)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 
 	sbus_writeb(d, &regs->p_dr);
 	dprintk((KERN_DEBUG "wrote 0x%x\n", d));
@@ -80,7 +79,7 @@ static void parport_sunbpp_write_data(struct parport *p, unsigned char d)
 
 static unsigned char parport_sunbpp_read_data(struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 
 	return sbus_readb(&regs->p_dr);
 }
@@ -88,7 +87,7 @@ static unsigned char parport_sunbpp_read_data(struct parport *p)
 #if 0
 static void control_pc_to_sunbpp(struct parport *p, unsigned char status)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	unsigned char value_tcr = sbus_readb(&regs->p_tcr);
 	unsigned char value_or = sbus_readb(&regs->p_or);
 
@@ -108,7 +107,7 @@ static void control_pc_to_sunbpp(struct parport *p, unsigned char status)
 
 static unsigned char status_sunbpp_to_pc(struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	unsigned char bits = 0;
 	unsigned char value_tcr = sbus_readb(&regs->p_tcr);
 	unsigned char value_ir = sbus_readb(&regs->p_ir);
@@ -131,7 +130,7 @@ static unsigned char status_sunbpp_to_pc(struct parport *p)
 
 static unsigned char control_sunbpp_to_pc(struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	unsigned char bits = 0;
 	unsigned char value_tcr = sbus_readb(&regs->p_tcr);
 	unsigned char value_or = sbus_readb(&regs->p_or);
@@ -159,7 +158,7 @@ static unsigned char parport_sunbpp_frob_control(struct parport *p,
 						 unsigned char mask,
 						 unsigned char val)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	unsigned char value_tcr = sbus_readb(&regs->p_tcr);
 	unsigned char value_or = sbus_readb(&regs->p_or);
 
@@ -216,7 +215,7 @@ static unsigned char parport_sunbpp_read_status(struct parport *p)
 
 static void parport_sunbpp_data_forward (struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	unsigned char value_tcr = sbus_readb(&regs->p_tcr);
 
 	dprintk((KERN_DEBUG "forward\n"));
@@ -226,7 +225,7 @@ static void parport_sunbpp_data_forward (struct parport *p)
 
 static void parport_sunbpp_data_reverse (struct parport *p)
 {
-	struct bpp_regs __iomem *regs = (struct bpp_regs __iomem *)p->base;
+	struct bpp_regs *regs = (struct bpp_regs *)p->base;
 	u8 val = sbus_readb(&regs->p_tcr);
 
 	dprintk((KERN_DEBUG "reverse\n"));
@@ -250,86 +249,91 @@ static void parport_sunbpp_restore_state(struct parport *p, struct parport_state
 	parport_sunbpp_write_control(p, s->u.pc.ctr);
 }
 
+static void parport_sunbpp_inc_use_count(void)
+{
+#ifdef MODULE
+	MOD_INC_USE_COUNT;
+#endif
+}
+
+static void parport_sunbpp_dec_use_count(void)
+{
+#ifdef MODULE
+	MOD_DEC_USE_COUNT;
+#endif
+}
+
 static struct parport_operations parport_sunbpp_ops = 
 {
-	.write_data	= parport_sunbpp_write_data,
-	.read_data	= parport_sunbpp_read_data,
+	parport_sunbpp_write_data,
+	parport_sunbpp_read_data,
 
-	.write_control	= parport_sunbpp_write_control,
-	.read_control	= parport_sunbpp_read_control,
-	.frob_control	= parport_sunbpp_frob_control,
+	parport_sunbpp_write_control,
+	parport_sunbpp_read_control,
+	parport_sunbpp_frob_control,
 
-	.read_status	= parport_sunbpp_read_status,
+	parport_sunbpp_read_status,
 
-	.enable_irq	= parport_sunbpp_enable_irq,
-	.disable_irq	= parport_sunbpp_disable_irq,
+	parport_sunbpp_enable_irq,
+        parport_sunbpp_disable_irq,
 
-	.data_forward	= parport_sunbpp_data_forward,
-	.data_reverse	= parport_sunbpp_data_reverse,
+        parport_sunbpp_data_forward,
+        parport_sunbpp_data_reverse,
 
-	.init_state	= parport_sunbpp_init_state,
-	.save_state	= parport_sunbpp_save_state,
-	.restore_state	= parport_sunbpp_restore_state,
+        parport_sunbpp_init_state,
+        parport_sunbpp_save_state,
+        parport_sunbpp_restore_state,
 
-	.epp_write_data	= parport_ieee1284_epp_write_data,
-	.epp_read_data	= parport_ieee1284_epp_read_data,
-	.epp_write_addr	= parport_ieee1284_epp_write_addr,
-	.epp_read_addr	= parport_ieee1284_epp_read_addr,
+        parport_sunbpp_inc_use_count,
+        parport_sunbpp_dec_use_count,
 
-	.ecp_write_data	= parport_ieee1284_ecp_write_data,
-	.ecp_read_data	= parport_ieee1284_ecp_read_data,
-	.ecp_write_addr	= parport_ieee1284_ecp_write_addr,
+        parport_ieee1284_epp_write_data,
+        parport_ieee1284_epp_read_data,
+        parport_ieee1284_epp_write_addr,
+        parport_ieee1284_epp_read_addr,
 
-	.compat_write_data	= parport_ieee1284_write_compat,
-	.nibble_read_data	= parport_ieee1284_read_nibble,
-	.byte_read_data		= parport_ieee1284_read_byte,
+        parport_ieee1284_ecp_write_data,
+        parport_ieee1284_ecp_read_data,
+        parport_ieee1284_ecp_write_addr,
 
-	.owner		= THIS_MODULE,
+        parport_ieee1284_write_compat,
+        parport_ieee1284_read_nibble,
+        parport_ieee1284_read_byte,
 };
-
-typedef struct {
-	struct list_head list;
-	struct parport *port;
-} Node;
-/* no locks, everything's serialized */
-static LIST_HEAD(port_list);
 
 static int __init init_one_port(struct sbus_dev *sdev)
 {
 	struct parport *p;
 	/* at least in theory there may be a "we don't dma" case */
 	struct parport_operations *ops;
-	void __iomem *base;
-	int irq, dma, err = 0, size;
-	struct bpp_regs __iomem *regs;
+	unsigned long base;
+	int irq, dma, err, size;
+	struct bpp_regs *regs;
 	unsigned char value_tcr;
-	Node *node;
 
 	dprintk((KERN_DEBUG "init_one_port(%p): ranges, alloc_io, ", sdev));
-	node = kmalloc(sizeof(Node), GFP_KERNEL);
-	if (!node)
-		goto out0;
-
 	irq = sdev->irqs[0];
 	base = sbus_ioremap(&sdev->resource[0], 0,
 			    sdev->reg_addrs[0].reg_size, 
 			    "sunbpp");
-	if (!base)
-		goto out1;
-
 	size = sdev->reg_addrs[0].reg_size;
 	dma = PARPORT_DMA_NONE;
 
 	dprintk(("alloc(ppops), "));
 	ops = kmalloc (sizeof (struct parport_operations), GFP_KERNEL);
-        if (!ops)
-		goto out2;
+        if (!ops) {
+		sbus_iounmap(base, size);
+		return 0;
+        }
 
         memcpy (ops, &parport_sunbpp_ops, sizeof (struct parport_operations));
 
 	dprintk(("register_port\n"));
-	if (!(p = parport_register_port((unsigned long)base, irq, dma, ops)))
-		goto out3;
+	if (!(p = parport_register_port(base, irq, dma, ops))) {
+		kfree(ops);
+		sbus_iounmap(base, size);
+		return 0;
+	}
 
 	p->size = size;
 
@@ -338,37 +342,35 @@ static int __init init_one_port(struct sbus_dev *sdev)
 	if ((err = request_irq(p->irq, parport_sunbpp_interrupt,
 			       SA_SHIRQ, p->name, p)) != 0) {
 		dprintk(("ERROR %d\n", err));
-		goto out4;
+		parport_unregister_port(p);
+		kfree(ops);
+		sbus_iounmap(base, size);
+		return err;
+	} else {
+		dprintk(("OK\n"));
+		parport_sunbpp_enable_irq(p);
 	}
-	dprintk(("OK\n"));
-	parport_sunbpp_enable_irq(p);
 
-	regs = (struct bpp_regs __iomem *)p->base;
+	regs = (struct bpp_regs *)p->base;
 	dprintk((KERN_DEBUG "forward\n"));
 	value_tcr = sbus_readb(&regs->p_tcr);
 	value_tcr &= ~P_TCR_DIR;
 	sbus_writeb(value_tcr, &regs->p_tcr);
 
 	printk(KERN_INFO "%s: sunbpp at 0x%lx\n", p->name, p->base);
-	node->port = p;
-	list_add(&node->list, &port_list);
+	parport_proc_register(p);
 	parport_announce_port (p);
 
 	return 1;
-
-out4:
-	parport_put_port(p);
-out3:
-	kfree(ops);
-out2:
-	sbus_iounmap(base, size);
-out1:
-	kfree(node);
-out0:
-	return err;
 }
 
-static int __init parport_sunbpp_init(void)
+EXPORT_NO_SYMBOLS;
+
+#ifdef MODULE
+int init_module(void)
+#else
+int __init parport_sunbpp_init(void)
+#endif
 {
         struct sbus_bus *sbus;
         struct sbus_dev *sdev;
@@ -383,30 +385,32 @@ static int __init parport_sunbpp_init(void)
 	return count ? 0 : -ENODEV;
 }
 
-static void __exit parport_sunbpp_exit(void)
-{
-	while (!list_empty(&port_list)) {
-		Node *node = list_entry(port_list.next, Node, list);
-		struct parport *p = node->port;
-		struct parport_operations *ops = p->ops;
-		parport_remove_port(p);
-
-		if (p->irq != PARPORT_IRQ_NONE) {
-			parport_sunbpp_disable_irq(p);
-			free_irq(p->irq, p);
-		}
-		sbus_iounmap((void __iomem *)p->base, p->size);
-		parport_put_port(p);
-		kfree (ops);
-		list_del(&node->list);
-		kfree (node);
-	}
-}
-
+#ifdef MODULE
 MODULE_AUTHOR("Derrick J Brashear");
 MODULE_DESCRIPTION("Parport Driver for Sparc bidirectional Port");
 MODULE_SUPPORTED_DEVICE("Sparc Bidirectional Parallel Port");
-MODULE_LICENSE("GPL");
 
-module_init(parport_sunbpp_init)
-module_exit(parport_sunbpp_exit)
+void
+cleanup_module(void)
+{
+	struct parport *p = parport_enumerate();
+
+	while (p) {
+		struct parport *next = p->next;
+
+		if (1/*p->modes & PARPORT_MODE_PCSPP*/) { 
+			struct parport_operations *ops = p->ops;
+
+			if (p->irq != PARPORT_IRQ_NONE) {
+				parport_sunbpp_disable_irq(p);
+				free_irq(p->irq, p);
+			}
+			sbus_iounmap(p->base, p->size);
+			parport_proc_unregister(p);
+			parport_unregister_port(p);
+			kfree (ops);
+		}
+		p = next;
+	}
+}
+#endif

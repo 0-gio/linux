@@ -2,6 +2,13 @@
 # Makefile for the SiS framebuffer device driver
 #
 
-obj-$(CONFIG_FB_SIS) += sisfb.o
+O_TARGET := sisfb.o
 
-sisfb-objs := sis_main.o sis_accel.o init.o init301.o
+export-objs := sis_main.o
+
+obj-y  := sis_main.o init.o init301.o
+obj-m  := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make
+
+

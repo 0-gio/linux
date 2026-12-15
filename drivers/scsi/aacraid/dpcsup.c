@@ -29,6 +29,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/types.h>
@@ -37,8 +38,10 @@
 #include <linux/spinlock.h>
 #include <linux/slab.h>
 #include <linux/completion.h>
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <asm/semaphore.h>
+#include "scsi.h"
+#include "hosts.h"
 
 #include "aacraid.h"
 
@@ -56,12 +59,13 @@ unsigned int aac_response_normal(struct aac_queue * q)
 {
 	struct aac_dev * dev = q->dev;
 	struct aac_entry *entry;
-	struct hw_fib * hwfib;
-	struct fib * fib;
+	struct hw_fib * fib;
+	struct fib * fibctx;
 	int consumed = 0;
 	unsigned long flags;
 
 	spin_lock_irqsave(q->lock, flags);	
+
 	/*
 	 *	Keep pulling response QEs off the response queue and waking
 	 *	up the waiters until there are no more QEs. We then return
@@ -71,26 +75,24 @@ unsigned int aac_response_normal(struct aac_queue * q)
 	while(aac_consumer_get(dev, q, &entry))
 	{
 		int fast;
-		u32 index = le32_to_cpu(entry->addr);
-		fast = index & 0x01;
-		fib = &dev->fibs[index >> 1];
-		hwfib = fib->hw_fib;
-		
+
+		fast = (int) (entry->addr & 0x01);
+		fib = (struct hw_fib *) (entry->addr & ~0x01);
 		aac_consumer_free(dev, q, HostNormRespQueue);
+		fibctx = (struct fib *)fib->header.SenderData;
 		/*
-		 *	Remove this fib from the Outstanding I/O queue.
+		 *	Remove this fibctx from the Outstanding I/O queue.
 		 *	But only if it has not already been timed out.
 		 *
 		 *	If the fib has been timed out already, then just 
 		 *	continue. The caller has already been notified that
 		 *	the fib timed out.
 		 */
-		if (!(fib->flags & FIB_CONTEXT_FLAG_TIMED_OUT)) {
-			list_del(&fib->queue);
+		if (!(fibctx->flags & FIB_CONTEXT_FLAG_TIMED_OUT)) {
+			list_del(&fibctx->queue);
 			dev->queues->queue[AdapNormCmdQueue].numpending--;
 		} else {
-			printk(KERN_WARNING "aacraid: FIB timeout (%x).\n", fib->flags);
-			printk(KERN_DEBUG"aacraid: hwfib=%p fib index=%i fib=%p\n",hwfib, hwfib->header.SenderData,fib);
+			printk(KERN_WARNING "aacraid: FIB timeout.\n");
 			continue;
 		}
 		spin_unlock_irqrestore(q->lock, flags);
@@ -99,35 +101,35 @@ unsigned int aac_response_normal(struct aac_queue * q)
 			/*
 			 *	Doctor the fib
 			 */
-			*(__le32 *)hwfib->data = cpu_to_le32(ST_OK);
-			hwfib->header.XferState |= cpu_to_le32(AdapterProcessed);
+			*(u32 *)fib->data = cpu_to_le32(ST_OK);
+			fib->header.XferState |= cpu_to_le32(AdapterProcessed);
 		}
 
 		FIB_COUNTER_INCREMENT(aac_config.FibRecved);
 
-		if (hwfib->header.Command == cpu_to_le16(NuFileSystem))
+		if (fib->header.Command == cpu_to_le16(NuFileSystem))
 		{
-			__le32 *pstatus = (__le32 *)hwfib->data;
+			u32 *pstatus = (u32 *)fib->data;
 			if (*pstatus & cpu_to_le32(0xffff0000))
 				*pstatus = cpu_to_le32(ST_OK);
 		}
-		if (hwfib->header.XferState & cpu_to_le32(NoResponseExpected | Async)) 
+		if (fib->header.XferState & cpu_to_le32(NoResponseExpected | Async)) 
 		{
-	        	if (hwfib->header.XferState & cpu_to_le32(NoResponseExpected))
+	        	if (fib->header.XferState & cpu_to_le32(NoResponseExpected))
 				FIB_COUNTER_INCREMENT(aac_config.NoResponseRecved);
 			else 
 				FIB_COUNTER_INCREMENT(aac_config.AsyncRecved);
 			/*
-			 *	NOTE:  we cannot touch the fib after this
+			 *	NOTE:  we cannot touch the fibctx after this
 			 *	    call, because it may have been deallocated.
 			 */
-			fib->callback(fib->callback_data, fib);
+			fibctx->callback(fibctx->callback_data, fibctx);
 		} else {
 			unsigned long flagv;
-			spin_lock_irqsave(&fib->event_lock, flagv);
-			fib->done = 1;
-			up(&fib->event_wait);
-			spin_unlock_irqrestore(&fib->event_lock, flagv);
+			spin_lock_irqsave(&fibctx->event_lock, flagv);
+			fibctx->done = 1;
+			up(&fibctx->event_wait);
+			spin_unlock_irqrestore(&fibctx->event_lock, flagv);
 			FIB_COUNTER_INCREMENT(aac_config.NormalRecved);
 		}
 		consumed++;
@@ -169,44 +171,28 @@ unsigned int aac_command_normal(struct aac_queue *q)
 	 */
 	while(aac_consumer_get(dev, q, &entry))
 	{
-		struct fib fibctx;
-		struct hw_fib * hw_fib;
-		u32 index;
-		struct fib *fib = &fibctx;
-		
-		index = le32_to_cpu(entry->addr) / sizeof(struct hw_fib);
-		hw_fib = &dev->aif_base_va[index];
-		
-		/*
-		 *	Allocate a FIB at all costs. For non queued stuff
-		 *	we can just use the stack so we are happy. We need
-		 *	a fib object in order to manage the linked lists
-		 */
-		if (dev->aif_thread)
-			if((fib = kmalloc(sizeof(struct fib), GFP_ATOMIC)) == NULL)
-				fib = &fibctx;
-		
-		memset(fib, 0, sizeof(struct fib));
-		INIT_LIST_HEAD(&fib->fiblink);
-		fib->type = FSAFS_NTC_FIB_CONTEXT;
-		fib->size = sizeof(struct fib);
-		fib->hw_fib = hw_fib;
-		fib->data = hw_fib->data;
-		fib->dev = dev;
-		
-				
-		if (dev->aif_thread && fib != &fibctx) {
-		        list_add_tail(&fib->fiblink, &q->cmdq);
+		struct hw_fib * fib;
+		fib = (struct hw_fib *)entry->addr;
+
+		if (dev->aif_thread) {
+		        list_add_tail(&fib->header.FibLinks, &q->cmdq);
 	 	        aac_consumer_free(dev, q, HostNormCmdQueue);
 		        wake_up_interruptible(&q->cmdready);
 		} else {
+			struct fib fibctx;
 	 	        aac_consumer_free(dev, q, HostNormCmdQueue);
 			spin_unlock_irqrestore(q->lock, flags);
+			memset(&fibctx, 0, sizeof(struct fib));
+			fibctx.type = FSAFS_NTC_FIB_CONTEXT;
+			fibctx.size = sizeof(struct fib);
+			fibctx.fib = fib;
+			fibctx.data = fib->data;
+			fibctx.dev = dev;
 			/*
 			 *	Set the status of this FIB
 			 */
-			*(__le32 *)hw_fib->data = cpu_to_le32(ST_OK);
-			fib_adapter_complete(fib, sizeof(u32));
+			*(u32 *)fib->data = cpu_to_le32(ST_OK);
+			fib_adapter_complete(&fibctx, sizeof(u32));
 			spin_lock_irqsave(q->lock, flags);
 		}		
 	}

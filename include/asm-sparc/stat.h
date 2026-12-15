@@ -1,4 +1,4 @@
-/* $Id: stat.h,v 1.12 2000/08/04 05:35:55 davem Exp $ */
+/* $Id: stat.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _SPARC_STAT_H
 #define _SPARC_STAT_H
 
@@ -28,22 +28,21 @@ struct stat {
 	unsigned short	st_rdev;
 	long		st_size;
 	long		st_atime;
-	unsigned long	st_atime_nsec;
+	unsigned long	__unused1;
 	long		st_mtime;
-	unsigned long	st_mtime_nsec;
+	unsigned long	__unused2;
 	long		st_ctime;
-	unsigned long	st_ctime_nsec;
+	unsigned long	__unused3;
 	long		st_blksize;
 	long		st_blocks;
 	unsigned long	__unused4[2];
 };
 
-#define STAT_HAVE_NSEC 1
-
 struct stat64 {
-	unsigned long long st_dev;
+	unsigned char	__pad0[6];
+	unsigned short	st_dev;
 
-	unsigned long long st_ino;
+	unsigned long long	st_ino;
 
 	unsigned int	st_mode;
 	unsigned int	st_nlink;
@@ -51,7 +50,8 @@ struct stat64 {
 	unsigned int	st_uid;
 	unsigned int	st_gid;
 
-	unsigned long long st_rdev;
+	unsigned char	__pad2[6];
+	unsigned short	st_rdev;
 
 	unsigned char	__pad3[8];
 
@@ -62,13 +62,13 @@ struct stat64 {
 	unsigned int	st_blocks;
 
 	unsigned int	st_atime;
-	unsigned int	st_atime_nsec;
+	unsigned int	__unused1;
 
 	unsigned int	st_mtime;
-	unsigned int	st_mtime_nsec;
+	unsigned int	__unused2;
 
 	unsigned int	st_ctime;
-	unsigned int	st_ctime_nsec;
+	unsigned int	__unused3;
 
 	unsigned int	__unused4;
 	unsigned int	__unused5;

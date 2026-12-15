@@ -5,7 +5,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br_fdb.c,v 1.6 2002/01/17 00:57:07 davem Exp $
+ *	$Id: br_fdb.c,v 1.1.1.1 2002/03/18 15:12:19 jharrell Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -14,378 +14,320 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/init.h>
 #include <linux/spinlock.h>
-#include <linux/times.h>
-#include <linux/netdevice.h>
-#include <linux/etherdevice.h>
-#include <linux/jhash.h>
+#include <linux/if_bridge.h>
 #include <asm/atomic.h>
+#include <asm/uaccess.h>
 #include "br_private.h"
 
-static kmem_cache_t *br_fdb_cache __read_mostly;
-static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
-		      const unsigned char *addr);
-
-void __init br_fdb_init(void)
+static __inline__ unsigned long __timeout(struct net_bridge *br)
 {
-	br_fdb_cache = kmem_cache_create("bridge_fdb_cache",
-					 sizeof(struct net_bridge_fdb_entry),
-					 0,
-					 SLAB_HWCACHE_ALIGN, NULL, NULL);
+	unsigned long timeout;
+
+	timeout = jiffies - br->ageing_time;
+	if (br->topology_change)
+		timeout = jiffies - br->forward_delay;
+
+	return timeout;
 }
 
-void __exit br_fdb_fini(void)
+static __inline__ int has_expired(struct net_bridge *br,
+				  struct net_bridge_fdb_entry *fdb)
 {
-	kmem_cache_destroy(br_fdb_cache);
+	if (!fdb->is_static &&
+	    time_before_eq(fdb->ageing_timer, __timeout(br)))
+		return 1;
+
+	return 0;
+}
+
+static __inline__ void copy_fdb(struct __fdb_entry *ent, struct net_bridge_fdb_entry *f)
+{
+	memset(ent, 0, sizeof(struct __fdb_entry));
+	memcpy(ent->mac_addr, f->addr.addr, ETH_ALEN);
+	ent->port_no = f->dst?f->dst->port_no:0;
+	ent->is_local = f->is_local;
+	ent->ageing_timer_value = 0;
+	if (!f->is_static)
+		ent->ageing_timer_value = jiffies - f->ageing_timer;
+}
+
+static __inline__ int br_mac_hash(unsigned char *mac)
+{
+	unsigned long x;
+
+#ifdef AVM_FAST_HASH
+	u16 *p = (u16 *)mac;
+	x = *p + *(p+1) + *(p+2);
+	x = x + (x >> 8);
+#else
+	x = mac[0];
+	x = (x << 2) ^ mac[1];
+	x = (x << 2) ^ mac[2];
+	x = (x << 2) ^ mac[3];
+	x = (x << 2) ^ mac[4];
+	x = (x << 2) ^ mac[5];
+
+	x ^= x >> 8;
+#endif
+
+	return x & (BR_HASH_SIZE - 1);
+}
+
+static __inline__ void __hash_link(struct net_bridge *br,
+				   struct net_bridge_fdb_entry *ent,
+				   int hash)
+{
+	ent->next_hash = br->hash[hash];
+	if (ent->next_hash != NULL)
+		ent->next_hash->pprev_hash = &ent->next_hash;
+	br->hash[hash] = ent;
+	ent->pprev_hash = &br->hash[hash];
+}
+
+static __inline__ void __hash_unlink(struct net_bridge_fdb_entry *ent)
+{
+	*(ent->pprev_hash) = ent->next_hash;
+	if (ent->next_hash != NULL)
+		ent->next_hash->pprev_hash = ent->pprev_hash;
+	ent->next_hash = NULL;
+	ent->pprev_hash = NULL;
 }
 
 
-/* if topology_changing then use forward_delay (default 15 sec)
- * otherwise keep longer (default 5 minutes)
- */
-static __inline__ unsigned long hold_time(const struct net_bridge *br)
+
+void br_fdb_changeaddr(struct net_bridge_port *p, unsigned char *newaddr)
 {
-	return br->topology_change ? br->forward_delay : br->ageing_time;
-}
-
-static __inline__ int has_expired(const struct net_bridge *br,
-				  const struct net_bridge_fdb_entry *fdb)
-{
-	return !fdb->is_static 
-		&& time_before_eq(fdb->ageing_timer + hold_time(br), jiffies);
-}
-
-static __inline__ int br_mac_hash(const unsigned char *mac)
-{
-	return jhash(mac, ETH_ALEN, 0) & (BR_HASH_SIZE - 1);
-}
-
-static __inline__ void fdb_delete(struct net_bridge_fdb_entry *f)
-{
-	hlist_del_rcu(&f->hlist);
-	br_fdb_put(f);
-}
-
-void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
-{
-	struct net_bridge *br = p->br;
-	int i;
-	
-	spin_lock_bh(&br->hash_lock);
-
-	/* Search all chains since old address/hash is unknown */
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		struct hlist_node *h;
-		hlist_for_each(h, &br->hash[i]) {
-			struct net_bridge_fdb_entry *f;
-
-			f = hlist_entry(h, struct net_bridge_fdb_entry, hlist);
-			if (f->dst == p && f->is_local) {
-				/* maybe another port has same hw addr? */
-				struct net_bridge_port *op;
-				list_for_each_entry(op, &br->port_list, list) {
-					if (op != p && 
-					    !compare_ether_addr(op->dev->dev_addr,
-								f->addr.addr)) {
-						f->dst = op;
-						goto insert;
-					}
-				}
-
-				/* delete old one */
-				fdb_delete(f);
-				goto insert;
-			}
-		}
-	}
- insert:
-	/* insert new address,  may fail if invalid address or dup. */
-	fdb_insert(br, p, newaddr);
-
-	spin_unlock_bh(&br->hash_lock);
-}
-
-void br_fdb_cleanup(unsigned long _data)
-{
-	struct net_bridge *br = (struct net_bridge *)_data;
-	unsigned long delay = hold_time(br);
+	struct net_bridge *br;
 	int i;
 
-	spin_lock_bh(&br->hash_lock);
-	for (i = 0; i < BR_HASH_SIZE; i++) {
+	br = p->br;
+	write_lock_bh(&br->hash_lock);
+	for (i=0;i<BR_HASH_SIZE;i++) {
 		struct net_bridge_fdb_entry *f;
-		struct hlist_node *h, *n;
 
-		hlist_for_each_entry_safe(f, h, n, &br->hash[i], hlist) {
-			if (!f->is_static && 
-			    time_before_eq(f->ageing_timer + delay, jiffies)) 
-				fdb_delete(f);
+		f = br->hash[i];
+		while (f != NULL) {
+			if (f->dst == p && f->is_local) {
+				__hash_unlink(f);
+				memcpy(f->addr.addr, newaddr, ETH_ALEN);
+				__hash_link(br, f, br_mac_hash(newaddr));
+				write_unlock_bh(&br->hash_lock);
+				return;
+			}
+			f = f->next_hash;
 		}
 	}
-	spin_unlock_bh(&br->hash_lock);
+	write_unlock_bh(&br->hash_lock);
+}
 
-	mod_timer(&br->gc_timer, jiffies + HZ/10);
+void br_fdb_cleanup(struct net_bridge *br)
+{
+	int i;
+	unsigned long timeout;
+
+	timeout = __timeout(br);
+
+	write_lock_bh(&br->hash_lock);
+	for (i=0;i<BR_HASH_SIZE;i++) {
+		struct net_bridge_fdb_entry *f;
+
+		f = br->hash[i];
+		while (f != NULL) {
+			struct net_bridge_fdb_entry *g;
+
+			g = f->next_hash;
+			if (!f->is_static &&
+			    time_before_eq(f->ageing_timer, timeout)) {
+				__hash_unlink(f);
+				br_fdb_put(f);
+			}
+			f = g;
+		}
+	}
+	write_unlock_bh(&br->hash_lock);
 }
 
 void br_fdb_delete_by_port(struct net_bridge *br, struct net_bridge_port *p)
 {
 	int i;
 
-	spin_lock_bh(&br->hash_lock);
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		struct hlist_node *h, *g;
-		
-		hlist_for_each_safe(h, g, &br->hash[i]) {
-			struct net_bridge_fdb_entry *f
-				= hlist_entry(h, struct net_bridge_fdb_entry, hlist);
-			if (f->dst != p) 
-				continue;
+	write_lock_bh(&br->hash_lock);
+	for (i=0;i<BR_HASH_SIZE;i++) {
+		struct net_bridge_fdb_entry *f;
 
-			/*
-			 * if multiple ports all have the same device address
-			 * then when one port is deleted, assign
-			 * the local entry to other port
-			 */
-			if (f->is_local) {
-				struct net_bridge_port *op;
-				list_for_each_entry(op, &br->port_list, list) {
-					if (op != p && 
-					    !compare_ether_addr(op->dev->dev_addr,
-								f->addr.addr)) {
-						f->dst = op;
-						goto skip_delete;
-					}
-				}
+		f = br->hash[i];
+		while (f != NULL) {
+			struct net_bridge_fdb_entry *g;
+
+			g = f->next_hash;
+			if (f->dst == p) {
+				__hash_unlink(f);
+				br_fdb_put(f);
 			}
-
-			fdb_delete(f);
-		skip_delete: ;
+			f = g;
 		}
 	}
-	spin_unlock_bh(&br->hash_lock);
+	write_unlock_bh(&br->hash_lock);
 }
 
-void br_fdb_delete_by_mac_if_local_without_port(struct net_bridge *br, unsigned char *addr)
+struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br, unsigned char *addr)
 {
-	int i;
-
-	spin_lock_bh(&br->hash_lock);
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		struct hlist_node *h, *g;
-		
-		hlist_for_each_safe(h, g, &br->hash[i]) {
-			struct net_bridge_fdb_entry *f
-				= hlist_entry(h, struct net_bridge_fdb_entry, hlist);
-			if (0 == f->dst && f->is_local && !compare_ether_addr(f->addr.addr,	addr)) {
-				fdb_delete(f);
-				goto end;
-			}
-		}
-	}
-end:
-	spin_unlock_bh(&br->hash_lock);
-}
-
-
-
-/* No locking or refcounting, assumes caller has no preempt (rcu_read_lock) */
-struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
-					  const unsigned char *addr)
-{
-	struct hlist_node *h;
 	struct net_bridge_fdb_entry *fdb;
 
-	hlist_for_each_entry_rcu(fdb, h, &br->hash[br_mac_hash(addr)], hlist) {
-		if (!compare_ether_addr(fdb->addr.addr, addr)) {
-			if (unlikely(has_expired(br, fdb)))
-				break;
-			return fdb;
+	read_lock_bh(&br->hash_lock);
+	fdb = br->hash[br_mac_hash(addr)];
+	while (fdb != NULL) {
+
+#if defined (CONFIG_MIPS_AVALANCHE_FAST_BRIDGE)
+
+		if (  (*((short *)fdb->addr.addr) ==  *((short *)addr)) && ((*(short  *)(((char *)fdb->addr.addr + 2))) == (*(short  *)(addr + 2))) 
+			&& ((*(short  *)(((char *)fdb->addr.addr + 4))) == (*(short  *)(addr + 4)))  )   {
+#else
+		if (!memcmp(fdb->addr.addr, addr, ETH_ALEN)) {
+#endif
+			if (!has_expired(br, fdb)) {
+				atomic_inc(&fdb->use_count);
+				read_unlock_bh(&br->hash_lock);
+				return fdb;
+			}
+
+			read_unlock_bh(&br->hash_lock);
+			return NULL;
 		}
+
+		fdb = fdb->next_hash;
 	}
 
+	read_unlock_bh(&br->hash_lock);
 	return NULL;
 }
 
-/* Interface used by ATM hook that keeps a ref count */
-struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br, 
-					unsigned char *addr)
-{
-	struct net_bridge_fdb_entry *fdb;
-
-	rcu_read_lock();
-	fdb = __br_fdb_get(br, addr);
-	if (fdb) 
-		atomic_inc(&fdb->use_count);
-	rcu_read_unlock();
-	return fdb;
-}
-
-static void fdb_rcu_free(struct rcu_head *head)
-{
-	struct net_bridge_fdb_entry *ent
-		= container_of(head, struct net_bridge_fdb_entry, rcu);
-	kmem_cache_free(br_fdb_cache, ent);
-}
-
-/* Set entry up for deletion with RCU  */
 void br_fdb_put(struct net_bridge_fdb_entry *ent)
 {
 	if (atomic_dec_and_test(&ent->use_count))
-		call_rcu(&ent->rcu, fdb_rcu_free);
+		kfree(ent);
 }
 
-/*
- * Fill buffer with forwarding table records in 
- * the API format.
- */
-int br_fdb_fillbuf(struct net_bridge *br, void *buf,
-		   unsigned long maxnum, unsigned long skip)
+int br_fdb_get_entries(struct net_bridge *br,
+		       unsigned char *_buf,
+		       int maxnum,
+		       int offset)
 {
-	struct __fdb_entry *fe = buf;
-	int i, num = 0;
-	struct hlist_node *h;
-	struct net_bridge_fdb_entry *f;
+	int i;
+	int num;
+	struct __fdb_entry *walk;
 
-	memset(buf, 0, maxnum*sizeof(struct __fdb_entry));
+	num = 0;
+	walk = (struct __fdb_entry *)_buf;
 
-	rcu_read_lock();
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		hlist_for_each_entry_rcu(f, h, &br->hash[i], hlist) {
-			if (num >= maxnum)
-				goto out;
+	read_lock_bh(&br->hash_lock);
+	for (i=0;i<BR_HASH_SIZE;i++) {
+		struct net_bridge_fdb_entry *f;
 
-			if (has_expired(br, f)) 
-				continue;
+		f = br->hash[i];
+		while (f != NULL && num < maxnum) {
+			struct __fdb_entry ent;
+			int err;
+			struct net_bridge_fdb_entry *g;
+			struct net_bridge_fdb_entry **pp; 
 
-			if (skip) {
-				--skip;
+			if (has_expired(br, f)) {
+				f = f->next_hash;
 				continue;
 			}
 
-			/* convert from internal format to API */
-			memcpy(fe->mac_addr, f->addr.addr, ETH_ALEN);
-			fe->port_no = f->dst->port_no;
-			fe->is_local = f->is_local;
-			if (!f->is_static)
-				fe->ageing_timer_value = jiffies_to_clock_t(jiffies - f->ageing_timer);
-			++fe;
-			++num;
+			if (offset) {
+				offset--;
+				f = f->next_hash;
+				continue;
+			}
+
+			copy_fdb(&ent, f);
+
+			atomic_inc(&f->use_count);
+			read_unlock_bh(&br->hash_lock);
+			err = copy_to_user(walk, &ent, sizeof(struct __fdb_entry));
+			read_lock_bh(&br->hash_lock);
+
+			g = f->next_hash;
+			pp = f->pprev_hash;
+			br_fdb_put(f);
+
+			if (err)
+				goto out_fault;
+
+			if (g == NULL && pp == NULL)
+				goto out_disappeared;
+
+			num++;
+			walk++;
+
+			f = g;
 		}
 	}
 
  out:
-	rcu_read_unlock();
-
+	read_unlock_bh(&br->hash_lock);
 	return num;
+
+ out_disappeared:
+	num = -EAGAIN;
+	goto out;
+
+ out_fault:
+	num = -EFAULT;
+	goto out;
 }
 
-static inline struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
-						    const unsigned char *addr)
+static __inline__ void __fdb_possibly_replace(struct net_bridge_fdb_entry *fdb,
+					      struct net_bridge_port *source,
+					      int is_local)
 {
-	struct hlist_node *h;
-	struct net_bridge_fdb_entry *fdb;
-
-	hlist_for_each_entry_rcu(fdb, h, head, hlist) {
-		if (!compare_ether_addr(fdb->addr.addr, addr))
-			return fdb;
-	}
-	return NULL;
-}
-
-static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
-					       struct net_bridge_port *source,
-					       const unsigned char *addr, 
-					       int is_local)
-{
-	struct net_bridge_fdb_entry *fdb;
-
-	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
-	if (fdb) {
-		memcpy(fdb->addr.addr, addr, ETH_ALEN);
-		atomic_set(&fdb->use_count, 1);
-		hlist_add_head_rcu(&fdb->hlist, head);
-
-		fdb->dst = source; /* AVM: note that source may be 0 if is_local */
+	if (!fdb->is_static || is_local) {
+		fdb->dst = source;
 		fdb->is_local = is_local;
 		fdb->is_static = is_local;
 		fdb->ageing_timer = jiffies;
 	}
-	return fdb;
 }
 
-static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
-		  const unsigned char *addr)
+void br_fdb_insert(struct net_bridge *br,
+		   struct net_bridge_port *source,
+		   unsigned char *addr,
+		   int is_local)
 {
-	struct hlist_head *head = &br->hash[br_mac_hash(addr)];
 	struct net_bridge_fdb_entry *fdb;
+	int hash;
 
-	if (!is_valid_ether_addr(addr))
-		return -EINVAL;
+	hash = br_mac_hash(addr);
 
-	fdb = fdb_find(head, addr);
-	if (fdb) {
-		/* it is okay to have multiple ports with same 
-		 * address, just use the first one.
-		 */
-		if (fdb->is_local) 
-			return 0;
-
-		printk(KERN_WARNING "%s adding interface with same address "
-		       "as a received packet\n",
-			   source ? source->dev->name : "<null>");
-		fdb_delete(fdb);
- 	}
-
-	if (!fdb_create(head, source, addr, 1))
-		return -ENOMEM;
-
-	return 0;
-}
-
-int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
-		  const unsigned char *addr)
-{
-	int ret;
-
-	spin_lock_bh(&br->hash_lock);
-	ret = fdb_insert(br, source, addr);
-	spin_unlock_bh(&br->hash_lock);
-	return ret;
-}
-
-void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
-		   const unsigned char *addr)
-{
-	struct hlist_head *head = &br->hash[br_mac_hash(addr)];
-	struct net_bridge_fdb_entry *fdb;
-
-	/* some users want to always flood. */
-	if (hold_time(br) == 0)
-		return;
-
-	rcu_read_lock();
-	fdb = fdb_find(head, addr);
-	if (likely(fdb)) {
-		/* attempt to update an entry for a local interface */
-		if (unlikely(fdb->is_local)) {
-			if (net_ratelimit()) 
-				printk(KERN_WARNING "%s: received packet with "
-				       " own address as source address\n",
-				       source->dev->name);
-		} else {
-			/* fastpath: update of existing entry */
-			fdb->dst = source;
-			fdb->ageing_timer = jiffies;
+	write_lock_bh(&br->hash_lock);
+	fdb = br->hash[hash];
+	while (fdb != NULL) {
+		if (!memcmp(fdb->addr.addr, addr, ETH_ALEN)) {
+			__fdb_possibly_replace(fdb, source, is_local);
+			write_unlock_bh(&br->hash_lock);
+			return;
 		}
-	} else {
-		spin_lock_bh(&br->hash_lock);
-		if (!fdb_find(head, addr))
-			fdb_create(head, source, addr, 0);
-		/* else  we lose race and someone else inserts
-		 * it first, don't bother updating
-		 */
-		spin_unlock_bh(&br->hash_lock);
+
+		fdb = fdb->next_hash;
 	}
-	rcu_read_unlock();
+
+	fdb = kmalloc(sizeof(*fdb), GFP_ATOMIC);
+	if (fdb == NULL) {
+		write_unlock_bh(&br->hash_lock);
+		return;
+	}
+
+	memcpy(fdb->addr.addr, addr, ETH_ALEN);
+	atomic_set(&fdb->use_count, 1);
+	fdb->dst = source;
+	fdb->is_local = is_local;
+	fdb->is_static = is_local;
+	fdb->ageing_timer = jiffies;
+
+	__hash_link(br, fdb, hash);
+
+	write_unlock_bh(&br->hash_lock);
 }

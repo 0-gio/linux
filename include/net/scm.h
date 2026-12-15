@@ -1,9 +1,6 @@
 #ifndef __LINUX_NET_SCM_H
 #define __LINUX_NET_SCM_H
 
-#include <linux/limits.h>
-#include <linux/net.h>
-
 /* Well, we should have at least one descriptor open
  * to accept passed FDs 8)
  */
@@ -23,7 +20,6 @@ struct scm_cookie
 };
 
 extern void scm_detach_fds(struct msghdr *msg, struct scm_cookie *scm);
-extern void scm_detach_fds_compat(struct msghdr *msg, struct scm_cookie *scm);
 extern int __scm_send(struct socket *sock, struct msghdr *msg, struct scm_cookie *scm);
 extern void __scm_destroy(struct scm_cookie *scm);
 extern struct scm_fp_list * scm_fp_dup(struct scm_fp_list *fpl);
@@ -40,7 +36,7 @@ static __inline__ int scm_send(struct socket *sock, struct msghdr *msg,
 	memset(scm, 0, sizeof(*scm));
 	scm->creds.uid = current->uid;
 	scm->creds.gid = current->gid;
-	scm->creds.pid = current->tgid;
+	scm->creds.pid = current->pid;
 	if (msg->msg_controllen <= 0)
 		return 0;
 	return __scm_send(sock, msg, scm);
@@ -51,13 +47,13 @@ static __inline__ void scm_recv(struct socket *sock, struct msghdr *msg,
 {
 	if (!msg->msg_control)
 	{
-		if (test_bit(SOCK_PASSCRED, &sock->flags) || scm->fp)
+		if (sock->passcred || scm->fp)
 			msg->msg_flags |= MSG_CTRUNC;
 		scm_destroy(scm);
 		return;
 	}
 
-	if (test_bit(SOCK_PASSCRED, &sock->flags))
+	if (sock->passcred)
 		put_cmsg(msg, SOL_SOCKET, SCM_CREDENTIALS, sizeof(scm->creds), &scm->creds);
 
 	if (!scm->fp)

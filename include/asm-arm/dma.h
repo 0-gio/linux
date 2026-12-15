@@ -5,7 +5,9 @@ typedef unsigned int dmach_t;
 
 #include <linux/config.h>
 #include <linux/spinlock.h>
+#include <linux/sched.h>
 #include <asm/system.h>
+#include <asm/memory.h>
 #include <asm/scatterlist.h>
 #include <asm/arch/dma.h>
 
@@ -73,10 +75,6 @@ extern void enable_dma(dmach_t channel);
  */
 extern void disable_dma(dmach_t channel);
 
-/* Test whether the specified channel has an active DMA transfer
- */
-extern int dma_channel_active(dmach_t channel);
-
 /* Set the DMA scatter gather list for this channel
  *
  * This should not be called if a DMA channel is enabled,
@@ -130,6 +128,10 @@ extern int  get_dma_residue(dmach_t channel);
 extern int isa_dma_bridge_buggy;
 #else
 #define isa_dma_bridge_buggy    (0)
+#endif
+
+#ifndef arch_adjust_zones
+#define arch_adjust_zones(node,size,holes)
 #endif
 
 #endif /* _ARM_DMA_H */

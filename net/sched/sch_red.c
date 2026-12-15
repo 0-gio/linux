@@ -18,7 +18,7 @@
 #include <linux/module.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -40,7 +40,9 @@
 #include <net/sock.h>
 #include <net/pkt_sched.h>
 #include <net/inet_ecn.h>
-#include <net/dsfield.h>
+
+#define RED_ECN_ECT  0x02
+#define RED_ECN_CE   0x01
 
 
 /*	Random Early Detection (RED) algorithm.
@@ -59,7 +61,7 @@ Short description.
 
 	avg = (1-W)*avg + W*current_queue_len,
 
-	W is the filter time constant (chosen as 2^(-Wlog)), it controls
+	W is the filter time constant (choosen as 2^(-Wlog)), it controls
 	the inertia of the algorithm. To allow larger bursts, W should be
 	decreased.
 
@@ -163,15 +165,28 @@ static int red_ecn_mark(struct sk_buff *skb)
 
 	switch (skb->protocol) {
 	case __constant_htons(ETH_P_IP):
-		if (INET_ECN_is_not_ect(skb->nh.iph->tos))
+	{
+		u8 tos = skb->nh.iph->tos;
+
+		if (!(tos & RED_ECN_ECT))
 			return 0;
-		IP_ECN_set_ce(skb->nh.iph);
+
+		if (!(tos & RED_ECN_CE))
+			IP_ECN_set_ce(skb->nh.iph);
+
 		return 1;
+	}
+
 	case __constant_htons(ETH_P_IPV6):
-		if (INET_ECN_is_not_ect(ipv6_get_dsfield(skb->nh.ipv6h)))
+	{
+		u32 label = *(u32*)skb->nh.raw;
+
+		if (!(label & __constant_htonl(RED_ECN_ECT<<20)))
 			return 0;
-		IP6_ECN_set_ce(skb->nh.ipv6h);
+		label |= __constant_htonl(RED_ECN_CE<<20);
 		return 1;
+	}
+
 	default:
 		return 0;
 	}
@@ -180,7 +195,7 @@ static int red_ecn_mark(struct sk_buff *skb)
 static int
 red_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 
 	psched_time_t now;
 
@@ -189,7 +204,7 @@ red_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 		int  shift;
 
 		PSCHED_GET_TIME(now);
-		us_idle = PSCHED_TDIFF_SAFE(now, q->qidlestart, q->Scell_max);
+		us_idle = PSCHED_TDIFF_SAFE(now, q->qidlestart, q->Scell_max, 0);
 		PSCHED_SET_PASTPERFECT(q->qidlestart);
 
 /*
@@ -228,13 +243,13 @@ red_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 				q->qave >>= 1;
 		}
 	} else {
-		q->qave += sch->qstats.backlog - (q->qave >> q->Wlog);
+		q->qave += sch->stats.backlog - (q->qave >> q->Wlog);
 		/* NOTE:
 		   q->qave is fixed point number with point at Wlog.
 		   The formulae above is equvalent to floating point
 		   version:
 
-		   qave = qave*(1-W) + sch->qstats.backlog*W;
+		   qave = qave*(1-W) + sch->stats.backlog*W;
 		                                           --ANK (980924)
 		 */
 	}
@@ -242,22 +257,22 @@ red_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 	if (q->qave < q->qth_min) {
 		q->qcount = -1;
 enqueue:
-		if (sch->qstats.backlog + skb->len <= q->limit) {
+		if (sch->stats.backlog <= q->limit) {
 			__skb_queue_tail(&sch->q, skb);
-			sch->qstats.backlog += skb->len;
-			sch->bstats.bytes += skb->len;
-			sch->bstats.packets++;
+			sch->stats.backlog += skb->len;
+			sch->stats.bytes += skb->len;
+			sch->stats.packets++;
 			return NET_XMIT_SUCCESS;
 		} else {
 			q->st.pdrop++;
 		}
 		kfree_skb(skb);
-		sch->qstats.drops++;
+		sch->stats.drops++;
 		return NET_XMIT_DROP;
 	}
 	if (q->qave >= q->qth_max) {
 		q->qcount = -1;
-		sch->qstats.overlimits++;
+		sch->stats.overlimits++;
 mark:
 		if  (!(q->flags&TC_RED_ECN) || !red_ecn_mark(skb)) {
 			q->st.early++;
@@ -288,7 +303,7 @@ mark:
 			goto enqueue;
 		q->qcount = 0;
 		q->qR = net_random()&q->Rmask;
-		sch->qstats.overlimits++;
+		sch->stats.overlimits++;
 		goto mark;
 	}
 	q->qR = net_random()&q->Rmask;
@@ -296,20 +311,19 @@ mark:
 
 drop:
 	kfree_skb(skb);
-	sch->qstats.drops++;
+	sch->stats.drops++;
 	return NET_XMIT_CN;
 }
 
 static int
 red_requeue(struct sk_buff *skb, struct Qdisc* sch)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 
 	PSCHED_SET_PASTPERFECT(q->qidlestart);
 
 	__skb_queue_head(&sch->q, skb);
-	sch->qstats.backlog += skb->len;
-	sch->qstats.requeues++;
+	sch->stats.backlog += skb->len;
 	return 0;
 }
 
@@ -317,30 +331,30 @@ static struct sk_buff *
 red_dequeue(struct Qdisc* sch)
 {
 	struct sk_buff *skb;
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 
 	skb = __skb_dequeue(&sch->q);
 	if (skb) {
-		sch->qstats.backlog -= skb->len;
+		sch->stats.backlog -= skb->len;
 		return skb;
 	}
 	PSCHED_GET_TIME(q->qidlestart);
 	return NULL;
 }
 
-static unsigned int red_drop(struct Qdisc* sch)
+static int
+red_drop(struct Qdisc* sch)
 {
 	struct sk_buff *skb;
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 
 	skb = __skb_dequeue_tail(&sch->q);
 	if (skb) {
-		unsigned int len = skb->len;
-		sch->qstats.backlog -= len;
-		sch->qstats.drops++;
+		sch->stats.backlog -= skb->len;
+		sch->stats.drops++;
 		q->st.other++;
 		kfree_skb(skb);
-		return len;
+		return 1;
 	}
 	PSCHED_GET_TIME(q->qidlestart);
 	return 0;
@@ -348,10 +362,10 @@ static unsigned int red_drop(struct Qdisc* sch)
 
 static void red_reset(struct Qdisc* sch)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 
 	__skb_queue_purge(&sch->q);
-	sch->qstats.backlog = 0;
+	sch->stats.backlog = 0;
 	PSCHED_SET_PASTPERFECT(q->qidlestart);
 	q->qave = 0;
 	q->qcount = -1;
@@ -359,12 +373,12 @@ static void red_reset(struct Qdisc* sch)
 
 static int red_change(struct Qdisc *sch, struct rtattr *opt)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 	struct rtattr *tb[TCA_RED_STAB];
 	struct tc_red_qopt *ctl;
 
 	if (opt == NULL ||
-	    rtattr_parse_nested(tb, TCA_RED_STAB, opt) ||
+	    rtattr_parse(tb, TCA_RED_STAB, RTA_DATA(opt), RTA_PAYLOAD(opt)) ||
 	    tb[TCA_RED_PARMS-1] == 0 || tb[TCA_RED_STAB-1] == 0 ||
 	    RTA_PAYLOAD(tb[TCA_RED_PARMS-1]) < sizeof(*ctl) ||
 	    RTA_PAYLOAD(tb[TCA_RED_STAB-1]) < 256)
@@ -385,7 +399,7 @@ static int red_change(struct Qdisc *sch, struct rtattr *opt)
 	memcpy(q->Stab, RTA_DATA(tb[TCA_RED_STAB-1]), 256);
 
 	q->qcount = -1;
-	if (skb_queue_empty(&sch->q))
+	if (skb_queue_len(&sch->q) == 0)
 		PSCHED_SET_PASTPERFECT(q->qidlestart);
 	sch_tree_unlock(sch);
 	return 0;
@@ -393,12 +407,29 @@ static int red_change(struct Qdisc *sch, struct rtattr *opt)
 
 static int red_init(struct Qdisc* sch, struct rtattr *opt)
 {
-	return red_change(sch, opt);
+	int err;
+
+	MOD_INC_USE_COUNT;
+
+	if ((err = red_change(sch, opt)) != 0) {
+		MOD_DEC_USE_COUNT;
+	}
+	return err;
+}
+
+
+int red_copy_xstats(struct sk_buff *skb, struct tc_red_xstats *st)
+{
+        RTA_PUT(skb, TCA_XSTATS, sizeof(*st), st);
+        return 0;
+
+rtattr_failure:
+        return 1;
 }
 
 static int red_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
+	struct red_sched_data *q = (struct red_sched_data *)sch->data;
 	unsigned char	 *b = skb->tail;
 	struct rtattr *rta;
 	struct tc_red_qopt opt;
@@ -415,6 +446,9 @@ static int red_dump(struct Qdisc *sch, struct sk_buff *skb)
 	RTA_PUT(skb, TCA_RED_PARMS, sizeof(opt), &opt);
 	rta->rta_len = skb->tail - b;
 
+	if (red_copy_xstats(skb, &q->st))
+		goto rtattr_failure;
+
 	return skb->len;
 
 rtattr_failure:
@@ -422,38 +456,41 @@ rtattr_failure:
 	return -1;
 }
 
-static int red_dump_stats(struct Qdisc *sch, struct gnet_dump *d)
+static void red_destroy(struct Qdisc *sch)
 {
-	struct red_sched_data *q = qdisc_priv(sch);
-
-	return gnet_stats_copy_app(d, &q->st, sizeof(q->st));
+	MOD_DEC_USE_COUNT;
 }
 
-static struct Qdisc_ops red_qdisc_ops = {
-	.next		=	NULL,
-	.cl_ops		=	NULL,
-	.id		=	"red",
-	.priv_size	=	sizeof(struct red_sched_data),
-	.enqueue	=	red_enqueue,
-	.dequeue	=	red_dequeue,
-	.requeue	=	red_requeue,
-	.drop		=	red_drop,
-	.init		=	red_init,
-	.reset		=	red_reset,
-	.change		=	red_change,
-	.dump		=	red_dump,
-	.dump_stats	=	red_dump_stats,
-	.owner		=	THIS_MODULE,
+struct Qdisc_ops red_qdisc_ops =
+{
+	NULL,
+	NULL,
+	"red",
+	sizeof(struct red_sched_data),
+
+	red_enqueue,
+	red_dequeue,
+	red_requeue,
+	red_drop,
+
+	red_init,
+	red_reset,
+	red_destroy,
+	red_change,
+
+	red_dump,
 };
 
-static int __init red_module_init(void)
+
+#ifdef MODULE
+int init_module(void)
 {
 	return register_qdisc(&red_qdisc_ops);
 }
-static void __exit red_module_exit(void) 
+
+void cleanup_module(void) 
 {
 	unregister_qdisc(&red_qdisc_ops);
 }
-module_init(red_module_init)
-module_exit(red_module_exit)
+#endif
 MODULE_LICENSE("GPL");

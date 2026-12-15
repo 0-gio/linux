@@ -1,6 +1,6 @@
 /* drivers/char/ser_a2232.h */
 
-/* $Id: ser_a2232.h,v 0.4 2000/01/25 12:00:00 ehaase Exp $ */
+/* $Id: ser_a2232.h,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $ */
 
 /* Linux serial driver for the Amiga A2232 board */
 
@@ -48,6 +48,10 @@
 
 /* Some magic is always good - Who knows :) */
 #define A2232_MAGIC 0x000a2232
+
+/* for the tty_struct subtype field */
+#define A2232_TTY_SUBTYPE_NORMAL	1
+#define A2232_TTY_SUBTYPE_CALLOUT	2
 
 /* A2232 port structure to keep track of the
    status of every single line used */

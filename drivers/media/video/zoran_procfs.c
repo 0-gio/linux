@@ -1,63 +1,6 @@
-/*
- * Zoran zr36057/zr36067 PCI controller driver, for the
- * Pinnacle/Miro DC10/DC10+/DC30/DC30+, Iomega Buz, Linux
- * Media Labs LML33/LML33R10.
- *
- * This part handles the procFS entries (/proc/ZORAN[%d])
- * 
- * Copyright (C) 2000 Serguei Miridonov <mirsev@cicese.mx>
- *
- * Currently maintained by:
- *   Ronald Bultje    <rbultje@ronald.bitfreak.net>
- *   Laurent Pinchart <laurent.pinchart@skynet.be>
- *   Mailinglist      <mjpeg-users@lists.sf.net>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- */
-
 #include <linux/config.h>
-#include <linux/types.h>
-#include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/vmalloc.h>
-
-#include <linux/proc_fs.h>
-#include <linux/pci.h>
-#include <linux/i2c.h>
-#include <linux/i2c-algo-bit.h>
-#include <linux/videodev.h>
-#include <linux/spinlock.h>
-#include <linux/sem.h>
-#include <linux/seq_file.h>
-
 #include <linux/ctype.h>
-#include <asm/io.h>
 
-#include "videocodec.h"
-#include "zoran.h"
-#include "zoran_procfs.h"
-
-extern int *zr_debug;
-
-#define dprintk(num, format, args...) \
-	do { \
-		if (*zr_debug >= num) \
-			printk(format, ##args); \
-	} while (0)
-
-#ifdef CONFIG_PROC_FS
 struct procfs_params_zr36067 {
 	char *name;
 	short reg;
@@ -65,7 +8,7 @@ struct procfs_params_zr36067 {
 	short bit;
 };
 
-static const struct procfs_params_zr36067 zr67[] = {
+static struct procfs_params_zr36067 zr67[] = {
 	{"HSPol", 0x000, 1, 30},
 	{"HStart", 0x000, 0x3ff, 10},
 	{"HEnd", 0x000, 0x3ff, 0},
@@ -88,19 +31,15 @@ static const struct procfs_params_zr36067 zr67[] = {
 
 	{"NAY", 0x114, 0xffff, 16},
 	{"PAY", 0x114, 0xffff, 0},
-
-	/* {"",,,}, */
+/*    {"",,,}, */
 
 	{NULL, 0, 0, 0},
 };
 
-static void
-setparam (struct zoran *zr,
-	  char         *name,
-	  char         *sval)
+static void setparam(struct zoran *zr, char *name, char *sval)
 {
-	int i = 0, reg0, reg, val;
-
+	int i, reg0, reg, val;
+	i = 0;
 	while (zr67[i].name != NULL) {
 		if (!strncmp(name, zr67[i].name, strlen(zr67[i].name))) {
 			reg = reg0 = btread(zr67[i].reg);
@@ -111,11 +50,8 @@ setparam (struct zoran *zr,
 			if ((val & ~zr67[i].mask))
 				break;
 			reg |= (val & zr67[i].mask) << zr67[i].bit;
-			dprintk(4,
-				KERN_INFO
-				"%s: setparam: setting ZR36067 register 0x%03x: 0x%08x=>0x%08x %s=%d\n",
-				ZR_DEVNAME(zr), zr67[i].reg, reg0, reg,
-				zr67[i].name, val);
+			printk(KERN_INFO "%s: setparam: setting ZR36067 register 0x%03x: 0x%08x=>0x%08x %s=%d\n",
+			       zr->name, zr67[i].reg, reg0, reg, zr67[i].name, val);
 			btwrite(reg, zr67[i].reg);
 			break;
 		}
@@ -123,49 +59,66 @@ setparam (struct zoran *zr,
 	}
 }
 
-static int zoran_show(struct seq_file *p, void *v)
-{
-	struct zoran *zr = p->private;
-	int i;
+/* This macro was stolen from /usr/src/drivers/char/nvram.c and modified */
+#define	PRINT_PROC(args...)					\
+	do {							\
+		if (begin + len > offset + size) {		\
+			*eof = 0;                               \
+                        break;				        \
+		}                                               \
+                len += sprintf( buffer+len, ##args );	        \
+		if (begin + len < offset) {			\
+			begin += len;				\
+			len = 0;				\
+		}						\
+	} while(0)
 
-	seq_printf(p, "ZR36067 registers:\n");
-	for (i = 0; i < 0x130; i += 16)
-		seq_printf(p, "%03X %08X  %08X  %08X  %08X \n", i,
-			   btread(i), btread(i+4), btread(i+8), btread(i+12));
+static int zoran_read_proc(char *buffer, char **start, off_t offset, int size, int *eof, void *data)
+{
+#ifdef CONFIG_PROC_FS
+	int len = 0;
+	off_t begin = 0;
+
+	int i;
+	struct zoran *zr;
+
+	zr = (struct zoran *) data;
+	DEBUG2(printk(KERN_INFO "%s: read_proc: buffer=%x, offset=%d, size=%d, data=%x\n", zr->name, (int) buffer, (int) offset, size, (int) data));
+	*eof = 1;
+	PRINT_PROC("ZR36067 registers:");
+	for (i = 0; i < 0x130; i += 4) {
+		if (!(i % 16)) {
+			PRINT_PROC("\n%03X", i);
+		}
+		PRINT_PROC(" %08X ", btread(i));
+	}
+	PRINT_PROC("\n");
+	if (offset >= len + begin) {
+		return 0;
+	}
+	*start = buffer + begin - offset;
+	return ((size < begin + len - offset) ? size : begin + len - offset);
+#endif
 	return 0;
 }
 
-static int zoran_open(struct inode *inode, struct file *file)
+static int zoran_write_proc(struct file *file, const char *buffer, unsigned long count, void *data)
 {
-	struct zoran *data = PDE(inode)->data;
-	return single_open(file, zoran_show, data);
-}
-
-static ssize_t zoran_write(struct file *file, const char __user *buffer,
-			size_t count, loff_t *ppos)
-{
-	struct zoran *zr = PDE(file->f_dentry->d_inode)->data;
+#ifdef CONFIG_PROC_FS
 	char *string, *sp;
 	char *line, *ldelim, *varname, *svar, *tdelim;
+	struct zoran *zr;
 
-	if (count > 32768)	/* Stupidity filter */
-		return -EINVAL;
+	zr = (struct zoran *) data;
 
 	string = sp = vmalloc(count + 1);
 	if (!string) {
-		dprintk(1,
-			KERN_ERR
-			"%s: write_proc: can not allocate memory\n",
-			ZR_DEVNAME(zr));
+		printk(KERN_ERR "%s: write_proc: can not allocate memory\n", zr->name);
 		return -ENOMEM;
 	}
-	if (copy_from_user(string, buffer, count)) {
-		vfree (string);
-		return -EFAULT;
-	}
+	memcpy(string, buffer, count);
 	string[count] = 0;
-	dprintk(4, KERN_INFO "%s: write_proc: name=%s count=%zu zr=%p\n",
-		ZR_DEVNAME(zr), file->f_dentry->d_name.name, count, zr);
+	DEBUG2(printk(KERN_INFO "%s: write_proc: name=%s count=%lu data=%x\n", zr->name, file->f_dentry->d_name.name, count, (int) data));
 	ldelim = " \t\n";
 	tdelim = "=";
 	line = strpbrk(sp, ldelim);
@@ -182,52 +135,36 @@ static ssize_t zoran_write(struct file *file, const char __user *buffer,
 		line = strpbrk(sp, ldelim);
 	}
 	vfree(string);
-
+#endif
 	return count;
 }
 
-static struct file_operations zoran_operations = {
-	.open		= zoran_open,
-	.read		= seq_read,
-	.write		= zoran_write,
-	.llseek		= seq_lseek,
-	.release	= single_release,
-};
-#endif
-
-int
-zoran_proc_init (struct zoran *zr)
+static int zoran_proc_init(int i)
 {
 #ifdef CONFIG_PROC_FS
 	char name[8];
-
-	snprintf(name, 7, "zoran%d", zr->id);
-	if ((zr->zoran_proc = create_proc_entry(name, 0, NULL))) {
-		zr->zoran_proc->data = zr;
-		zr->zoran_proc->owner = THIS_MODULE;
-		zr->zoran_proc->proc_fops = &zoran_operations;
-		dprintk(2,
-			KERN_INFO
-			"%s: procfs entry /proc/%s allocated. data=%p\n",
-			ZR_DEVNAME(zr), name, zr->zoran_proc->data);
+	sprintf(name, "zoran%d", i);
+	if ((zoran[i].zoran_proc = create_proc_entry(name, 0, 0))) {
+		zoran[i].zoran_proc->read_proc = zoran_read_proc;
+		zoran[i].zoran_proc->write_proc = zoran_write_proc;
+		zoran[i].zoran_proc->data = &zoran[i];
+		printk(KERN_INFO "%s: procfs entry /proc/%s allocated. data=%x\n", zoran[i].name, name, (int) zoran[i].zoran_proc->data);
 	} else {
-		dprintk(1, KERN_ERR "%s: Unable to initialise /proc/%s\n",
-			ZR_DEVNAME(zr), name);
+		printk(KERN_ERR "%s: Unable to initialise /proc/%s\n", zoran[i].name, name);
 		return 1;
 	}
 #endif
 	return 0;
 }
 
-void
-zoran_proc_cleanup (struct zoran *zr)
+static void zoran_proc_cleanup(int i)
 {
 #ifdef CONFIG_PROC_FS
 	char name[8];
-
-	snprintf(name, 7, "zoran%d", zr->id);
-	if (zr->zoran_proc)
-		remove_proc_entry(name, NULL);
-	zr->zoran_proc = NULL;
+	sprintf(name, "zoran%d", i);
+	if (zoran[i].zoran_proc) {
+		remove_proc_entry(name, 0);
+	}
+	zoran[i].zoran_proc = NULL;
 #endif
 }

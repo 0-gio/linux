@@ -2,6 +2,9 @@
 # Makefile for the Linux Bluetooth CMTP layer
 #
 
-obj-$(CONFIG_BT_CMTP) += cmtp.o
+O_TARGET := cmtp.o
 
-cmtp-objs := core.o sock.o capi.o
+obj-y	:= core.o sock.o capi.o
+obj-m	+= $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

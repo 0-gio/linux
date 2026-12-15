@@ -13,12 +13,6 @@
  * L. Haag
  *
  * $Log: n_r3964.c,v $
- * Revision 1.10  2001/03/18 13:02:24  dwmw2
- * Fix timer usage, use spinlocks properly.
- *
- * Revision 1.9  2001/03/18 12:52:14  dwmw2
- * Merge changes in 2.4.2
- *
  * Revision 1.8  2000/03/23 14:14:54  dwmw2
  * Fix race in sleeping in r3964_read()
  *
@@ -116,6 +110,8 @@
 #define TRACE_Q(fmt, arg...) /**/
 #endif
 
+static void on_timer_1(void*);
+static void on_timer_2(void*);
 static void add_tx_queue(struct r3964_info *, struct r3964_block_header *);
 static void remove_from_tx_queue(struct r3964_info *pInfo, int error_code);
 static void put_char(struct r3964_info *pInfo, unsigned char ch);
@@ -124,9 +120,9 @@ static void retry_transmit(struct r3964_info *pInfo);
 static void transmit_block(struct r3964_info *pInfo);
 static void receive_char(struct r3964_info *pInfo, const unsigned char c);
 static void receive_error(struct r3964_info *pInfo, const char flag);
-static void on_timeout(unsigned long priv);
+static void on_timeout(struct r3964_info *pInfo);
 static int enable_signals(struct r3964_info *pInfo, pid_t pid, int arg);
-static int read_telegram(struct r3964_info *pInfo, pid_t pid, unsigned char __user *buf);
+static int read_telegram(struct r3964_info *pInfo, pid_t pid, unsigned char *buf);
 static void add_msg(struct r3964_client_info *pClient, int msg_id, int arg,
              int error_code, struct r3964_block_header *pBlock);
 static struct r3964_message* remove_msg(struct r3964_info *pInfo, 
@@ -137,7 +133,7 @@ static void remove_client_block(struct r3964_info *pInfo,
 static int  r3964_open(struct tty_struct *tty);
 static void r3964_close(struct tty_struct *tty);
 static ssize_t r3964_read(struct tty_struct *tty, struct file *file,
-                     unsigned char __user *buf, size_t nr);
+                     unsigned char *buf, size_t nr);
 static ssize_t r3964_write(struct tty_struct * tty, struct file * file,
                       const unsigned char * buf, size_t nr);
 static int r3964_ioctl(struct tty_struct * tty, struct file * file,
@@ -150,18 +146,22 @@ static void r3964_receive_buf(struct tty_struct *tty, const unsigned char *cp,
 static int  r3964_receive_room(struct tty_struct *tty);
 
 static struct tty_ldisc tty_ldisc_N_R3964 = {
-	.owner	 = THIS_MODULE,
-	.magic	= TTY_LDISC_MAGIC, 
-	.name	= "R3964",
-	.open	= r3964_open,
-	.close	= r3964_close,
-	.read	= r3964_read,
-	.write	= r3964_write,
-	.ioctl	= r3964_ioctl,
-	.set_termios = r3964_set_termios,
-	.poll	= r3964_poll,            
-	.receive_buf = r3964_receive_buf,
-	.receive_room = r3964_receive_room,
+        TTY_LDISC_MAGIC,       /* magic */
+	"R3964",               /* name */
+        0,                     /* num */
+        0,                     /* flags */
+        r3964_open,            /* open */
+        r3964_close,           /* close */
+        0,                     /* flush_buffer */
+        0,                     /* chars_in_buffer */
+        r3964_read,            /* read */
+        r3964_write,           /* write */
+        r3964_ioctl,           /* ioctl */
+        r3964_set_termios,     /* set_termios */
+        r3964_poll,            /* poll */            
+        r3964_receive_buf,     /* receive_buf */
+        r3964_receive_room,    /* receive_room */
+        0                      /* write_wakeup */
 };
 
 
@@ -200,7 +200,7 @@ static void __exit r3964_exit(void)
    
    TRACE_M ("cleanup_module()");
 
-   status=tty_unregister_ldisc(N_R3964);
+   status=tty_register_ldisc(N_R3964, NULL);
    
    if(status!=0)
    {
@@ -217,7 +217,7 @@ static int __init r3964_init(void)
 {
    int status;
    
-   printk ("r3964: Philips r3964 Driver $Revision: 1.10 $\n");
+   printk ("r3964: Philips r3964 Driver $Revision: 1.8 $\n");
 
    /*
     * Register the tty line discipline
@@ -247,11 +247,40 @@ module_exit(r3964_exit);
  * Protocol implementation routines
  *************************************************************/
 
+static void on_timer_1(void *arg)
+{
+   struct r3964_info *pInfo = (struct r3964_info *)arg;
+  
+   if(pInfo->count_down)
+   {
+      if(!--pInfo->count_down)
+      {
+         on_timeout(pInfo);
+      }
+   }
+   queue_task(&pInfo->bh_2, &tq_timer);
+}
+
+static void on_timer_2(void *arg)
+{
+   struct r3964_info *pInfo = (struct r3964_info *)arg;
+  
+   if(pInfo->count_down)
+   {
+      if(!--pInfo->count_down)
+      {
+         on_timeout(pInfo);
+      }
+   }
+   queue_task(&pInfo->bh_1, &tq_timer);
+}
+
 static void add_tx_queue(struct r3964_info *pInfo, struct r3964_block_header *pHeader)
 {
    unsigned long flags;
    
-   spin_lock_irqsave(&pInfo->lock, flags);
+   save_flags(flags);
+   cli();
 
    pHeader->next = NULL;
 
@@ -265,7 +294,7 @@ static void add_tx_queue(struct r3964_info *pInfo, struct r3964_block_header *pH
       pInfo->tx_last = pHeader;
    }
    
-   spin_unlock_irqrestore(&pInfo->lock, flags);
+   restore_flags(flags);
 
    TRACE_Q("add_tx_queue %x, length %d, tx_first = %x", 
           (int)pHeader, pHeader->length, (int)pInfo->tx_first );
@@ -308,7 +337,8 @@ static void remove_from_tx_queue(struct r3964_info *pInfo, int error_code)
       wake_up_interruptible (&pInfo->read_wait);
    }
 
-   spin_lock_irqsave(&pInfo->lock, flags);
+   save_flags(flags);
+   cli();
 
    pInfo->tx_first = pHeader->next;
    if(pInfo->tx_first==NULL)
@@ -316,7 +346,7 @@ static void remove_from_tx_queue(struct r3964_info *pInfo, int error_code)
       pInfo->tx_last = NULL;
    }
 
-   spin_unlock_irqrestore(&pInfo->lock, flags);
+   restore_flags(flags);
 
    kfree(pHeader);
    TRACE_M("remove_from_tx_queue - kfree %x",(int)pHeader);
@@ -329,7 +359,8 @@ static void add_rx_queue(struct r3964_info *pInfo, struct r3964_block_header *pH
 {
    unsigned long flags;
    
-   spin_lock_irqsave(&pInfo->lock, flags);
+   save_flags(flags);
+   cli();
 
    pHeader->next = NULL;
 
@@ -344,7 +375,7 @@ static void add_rx_queue(struct r3964_info *pInfo, struct r3964_block_header *pH
    }
    pInfo->blocks_in_rx_queue++;
    
-   spin_unlock_irqrestore(&pInfo->lock, flags);
+   restore_flags(flags);
 
    TRACE_Q("add_rx_queue: %x, length = %d, rx_first = %x, count = %d",
           (int)pHeader, pHeader->length,
@@ -365,7 +396,8 @@ static void remove_from_rx_queue(struct r3964_info *pInfo,
    TRACE_Q("remove_from_rx_queue: %x, length %d",
           (int)pHeader, (int)pHeader->length );
 
-   spin_lock_irqsave(&pInfo->lock, flags);
+   save_flags(flags);
+   cli();
 
    if(pInfo->rx_first == pHeader)
    {
@@ -398,7 +430,7 @@ static void remove_from_rx_queue(struct r3964_info *pInfo,
       }
    }
 
-   spin_unlock_irqrestore(&pInfo->lock, flags);
+   restore_flags(flags);
 
    kfree(pHeader);
    TRACE_M("remove_from_rx_queue - kfree %x",(int)pHeader);
@@ -414,9 +446,9 @@ static void put_char(struct r3964_info *pInfo, unsigned char ch)
    if(tty==NULL)
       return;
 
-   if(tty->driver->put_char)
+   if(tty->driver.put_char)
    {
-      tty->driver->put_char(tty, ch);
+      tty->driver.put_char(tty, ch);
    }
    pInfo->bcc ^= ch;
 }
@@ -428,9 +460,9 @@ static void flush(struct r3964_info *pInfo)
    if(tty==NULL)
       return;
 
-   if(tty->driver->flush_chars)
+   if(tty->driver.flush_chars)
    {
-      tty->driver->flush_chars(tty);
+      tty->driver.flush_chars(tty);
    }
 }
 
@@ -439,16 +471,17 @@ static void trigger_transmit(struct r3964_info *pInfo)
    unsigned long flags;
    
 
-   spin_lock_irqsave(&pInfo->lock, flags);
+   save_flags(flags);
+   cli();
 
    if((pInfo->state == R3964_IDLE) && (pInfo->tx_first!=NULL))
    {
       pInfo->state = R3964_TX_REQUEST;
+      pInfo->count_down = R3964_TO_QVZ;
       pInfo->nRetry=0;
       pInfo->flags &= ~R3964_ERROR;
-      mod_timer(&pInfo->tmr, jiffies + R3964_TO_QVZ);
-
-      spin_unlock_irqrestore(&pInfo->lock, flags);
+      
+      restore_flags(flags);
 
       TRACE_PS("trigger_transmit - sent STX");
 
@@ -459,7 +492,7 @@ static void trigger_transmit(struct r3964_info *pInfo)
    }
    else
    {
-      spin_unlock_irqrestore(&pInfo->lock, flags);
+      restore_flags(flags);
    }
 }
 
@@ -473,8 +506,8 @@ static void retry_transmit(struct r3964_info *pInfo)
       put_char(pInfo, STX);
       flush(pInfo);
       pInfo->state = R3964_TX_REQUEST;
+      pInfo->count_down = R3964_TO_QVZ;
       pInfo->nRetry++;
-      mod_timer(&pInfo->tmr, jiffies + R3964_TO_QVZ);
    }
    else
    {
@@ -503,8 +536,8 @@ static void transmit_block(struct r3964_info *pInfo)
       return;
    }
 
-   if(tty->driver->write_room)
-      room=tty->driver->write_room(tty);
+   if(tty->driver.write_room)
+      room=tty->driver.write_room(tty);
 
    TRACE_PS("transmit_block %x, room %d, length %d", 
           (int)pBlock, room, pBlock->length);
@@ -533,7 +566,7 @@ static void transmit_block(struct r3964_info *pInfo)
          put_char(pInfo, pInfo->bcc);
       }
       pInfo->state = R3964_WAIT_FOR_TX_ACK;
-      mod_timer(&pInfo->tmr, jiffies + R3964_TO_QVZ);
+      pInfo->count_down = R3964_TO_QVZ;
    }
    flush(pInfo);
 }
@@ -568,8 +601,8 @@ static void on_receive_block(struct r3964_info *pInfo)
       if(pInfo->nRetry<R3964_MAX_RETRIES)
       {
          pInfo->state=R3964_WAIT_FOR_RX_REPEAT;
+         pInfo->count_down = R3964_TO_RX_PANIC;
          pInfo->nRetry++;
-	 mod_timer(&pInfo->tmr, jiffies + R3964_TO_RX_PANIC);
       }
       else
       {
@@ -583,7 +616,7 @@ static void on_receive_block(struct r3964_info *pInfo)
    /* received block; submit DLE: */
    put_char(pInfo, DLE);
    flush(pInfo);
-   del_timer_sync(&pInfo->tmr);
+   pInfo->count_down=0;
    TRACE_PS(" rx success: got %d chars", length);
 
    /* prepare struct r3964_block_header: */
@@ -665,10 +698,10 @@ static void receive_char(struct r3964_info *pInfo, const unsigned char c)
          }
          else
          {
-            TRACE_PE("TRANSMITTING - got invalid char");
+            TRACE_PE("TRANSMITTING - got illegal char");
  
             pInfo->state = R3964_WAIT_ZVZ_BEFORE_TX_RETRY;
-	    mod_timer(&pInfo->tmr, jiffies + R3964_TO_ZVZ);
+            pInfo->count_down = R3964_TO_ZVZ;
          }
          break;
       case R3964_WAIT_FOR_TX_ACK:
@@ -695,7 +728,7 @@ static void receive_char(struct r3964_info *pInfo, const unsigned char c)
             {
                TRACE_PE("IDLE - got STX but no space in rx_queue!");
                pInfo->state=R3964_WAIT_FOR_RX_BUF;
-	       mod_timer(&pInfo->tmr, R3964_TO_NO_BUF);
+               pInfo->count_down = R3964_TO_NO_BUF;
                break;
             }
 start_receiving:
@@ -705,8 +738,8 @@ start_receiving:
             pInfo->last_rx = 0;
             pInfo->flags &= ~R3964_ERROR;
             pInfo->state=R3964_RECEIVING;
-	    mod_timer(&pInfo->tmr, R3964_TO_ZVZ);
-	    pInfo->nRetry = 0;
+            pInfo->count_down = R3964_TO_ZVZ;
+            pInfo->nRetry = 0;
             put_char(pInfo, DLE);
             flush(pInfo);
             pInfo->bcc = 0;
@@ -732,7 +765,7 @@ start_receiving:
                if(pInfo->flags & R3964_BCC)
                {
                   pInfo->state = R3964_WAIT_FOR_BCC;
-		  mod_timer(&pInfo->tmr, R3964_TO_ZVZ);
+                  pInfo->count_down = R3964_TO_ZVZ;
                }
                else 
                {
@@ -744,7 +777,7 @@ start_receiving:
                pInfo->last_rx = c;
 char_to_buf:
                pInfo->rx_buf[pInfo->rx_position++] = c;
-	       mod_timer(&pInfo->tmr, R3964_TO_ZVZ);
+               pInfo->count_down = R3964_TO_ZVZ;
             }
          }
         /* else: overflow-msg? BUF_SIZE>MTU; should not happen? */ 
@@ -785,10 +818,8 @@ static void receive_error(struct r3964_info *pInfo, const char flag)
     }
 }
 
-static void on_timeout(unsigned long priv)
+static void on_timeout(struct r3964_info *pInfo)
 {
-   struct r3964_info *pInfo = (void *)priv;
-
    switch(pInfo->state)
    {
       case R3964_TX_REQUEST:
@@ -895,7 +926,6 @@ static int enable_signals(struct r3964_info *pInfo, pid_t pid, int arg)
             return -ENOMEM;
 
          TRACE_PS("add client %d to client list", pid);
-	 spin_lock_init(&pClient->lock);
          pClient->sig_flags=arg;
          pClient->pid = pid;
          pClient->next=pInfo->firstClient;
@@ -910,7 +940,7 @@ static int enable_signals(struct r3964_info *pInfo, pid_t pid, int arg)
    return 0;
 }
 
-static int read_telegram(struct r3964_info *pInfo, pid_t pid, unsigned char __user *buf)
+static int read_telegram(struct r3964_info *pInfo, pid_t pid, unsigned char *buf)
 {
     struct r3964_client_info *pClient;
     struct r3964_block_header *block;
@@ -959,7 +989,8 @@ queue_the_message:
          return;
       }
 
-      spin_lock_irqsave(&pClient->lock, flags);
+      save_flags(flags);
+      cli();
 
       pMsg->msg_id = msg_id;
       pMsg->arg    = arg;
@@ -983,7 +1014,7 @@ queue_the_message:
       {
          pBlock->locks++;
       }
-      spin_unlock_irqrestore(&pClient->lock, flags);
+      restore_flags(flags);
    }
    else
    {
@@ -1018,7 +1049,8 @@ static struct r3964_message *remove_msg(struct r3964_info *pInfo,
 
    if(pClient->first_msg)
    {
-      spin_lock_irqsave(&pClient->lock, flags);
+      save_flags(flags);
+      cli();
 
       pMsg = pClient->first_msg;
       pClient->first_msg = pMsg->next;
@@ -1033,7 +1065,7 @@ static struct r3964_message *remove_msg(struct r3964_info *pInfo,
         remove_client_block(pInfo, pClient);
         pClient->next_block_to_read = pMsg->block;
       }
-      spin_unlock_irqrestore(&pClient->lock, flags);
+      restore_flags(flags);
    }
    return pMsg;
 }
@@ -1066,6 +1098,8 @@ static int r3964_open(struct tty_struct *tty)
 {
    struct r3964_info *pInfo;
    
+   MOD_INC_USE_COUNT;
+
    TRACE_L("open");
    TRACE_L("tty=%x, PID=%d, disc_data=%x", 
           (int)tty, current->pid, (int)tty->disc_data);
@@ -1103,7 +1137,6 @@ static int r3964_open(struct tty_struct *tty)
       return -ENOMEM;
    }
 
-   spin_lock_init(&pInfo->lock);
    pInfo->tty = tty;
    init_waitqueue_head (&pInfo->read_wait);
    pInfo->priority = R3964_MASTER;
@@ -1116,13 +1149,26 @@ static int r3964_open(struct tty_struct *tty)
    pInfo->firstClient=NULL;
    pInfo->state=R3964_IDLE;
    pInfo->flags = R3964_DEBUG;
+   pInfo->count_down = 0;
    pInfo->nRetry = 0;
    
    tty->disc_data = pInfo;
 
-   init_timer(&pInfo->tmr);
-   pInfo->tmr.data = (unsigned long)pInfo;
-   pInfo->tmr.function = on_timeout;
+   /*
+    * Add 'on_timer' to timer task queue
+    * (will be called from timer bh)
+    */
+   INIT_LIST_HEAD(&pInfo->bh_1.list);
+   pInfo->bh_1.sync = 0;
+   pInfo->bh_1.routine = &on_timer_1;
+   pInfo->bh_1.data = pInfo;
+   
+   INIT_LIST_HEAD(&pInfo->bh_2.list);
+   pInfo->bh_2.sync = 0;
+   pInfo->bh_2.routine = &on_timer_2;
+   pInfo->bh_2.data = pInfo;
+
+   queue_task(&pInfo->bh_1, &tq_timer);
 
    return 0;
 }
@@ -1141,7 +1187,12 @@ static void r3964_close(struct tty_struct *tty)
      * Make sure that our task queue isn't activated.  If it
      * is, take it out of the linked list.
      */
-    del_timer_sync(&pInfo->tmr);
+    spin_lock_irqsave(&tqueue_lock, flags);
+    if (pInfo->bh_1.sync)
+    	list_del(&pInfo->bh_1.list);
+    if (pInfo->bh_2.sync)
+    	list_del(&pInfo->bh_2.list);
+    spin_unlock_irqrestore(&tqueue_lock, flags);
 
    /* Remove client-structs and message queues: */
     pClient=pInfo->firstClient;
@@ -1162,10 +1213,11 @@ static void r3964_close(struct tty_struct *tty)
        pClient=pNext;
     }
     /* Remove jobs from tx_queue: */
-        spin_lock_irqsave(&pInfo->lock, flags);
+	save_flags(flags);
+        cli();
 	pHeader=pInfo->tx_first;
 	pInfo->tx_first=pInfo->tx_last=NULL;
-	spin_unlock_irqrestore(&pInfo->lock, flags);
+	restore_flags(flags);
 	
     while(pHeader)
 	{
@@ -1182,10 +1234,12 @@ static void r3964_close(struct tty_struct *tty)
     TRACE_M("r3964_close - tx_buf kfree %x",(int)pInfo->tx_buf);
     kfree(pInfo);
     TRACE_M("r3964_close - info kfree %x",(int)pInfo);
+
+    MOD_DEC_USE_COUNT;
 }
 
 static ssize_t r3964_read(struct tty_struct *tty, struct file *file,
-			  unsigned char __user *buf, size_t nr)
+			  unsigned char *buf, size_t nr)
 {
    struct r3964_info *pInfo=(struct r3964_info*)tty->disc_data;
    struct r3964_client_info *pClient;
@@ -1252,6 +1306,7 @@ static ssize_t r3964_write(struct tty_struct * tty, struct file * file,
    struct r3964_block_header *pHeader;
    struct r3964_client_info *pClient;
    unsigned char *new_data;
+   int status;
    int pid;
    
    TRACE_L("write request, %d characters", count);
@@ -1261,6 +1316,12 @@ static ssize_t r3964_write(struct tty_struct * tty, struct file * file,
 
    if(!pInfo)
       return -EIO;
+
+   status = verify_area (VERIFY_READ, data, count);
+   if (status != 0) 
+   {
+      return status;
+   }
 
 /*
  * Ensure that the caller does not wish to send too much.
@@ -1276,7 +1337,7 @@ static ssize_t r3964_write(struct tty_struct * tty, struct file * file,
       count = R3964_MTU;
    }
 /*
- * Allocate a buffer for the data and copy it from the buffer with header prepended
+ * Allocate a buffer for the data and fetch it from the user space.
  */
    new_data = kmalloc (count+sizeof(struct r3964_block_header), GFP_KERNEL);
    TRACE_M("r3964_write - kmalloc %x",(int)new_data);
@@ -1303,7 +1364,7 @@ static ssize_t r3964_write(struct tty_struct * tty, struct file * file,
       pHeader->owner = pClient;
    }
 
-   memcpy(pHeader->data, data, count); /* We already verified this */
+   copy_from_user (pHeader->data, data, count); /* We already verified this */
 
    if(pInfo->flags & R3964_DEBUG)
    {
@@ -1341,7 +1402,7 @@ static int r3964_ioctl(struct tty_struct * tty, struct file * file,
             pInfo->flags &= ~R3964_BCC;
          return 0;
       case R3964_READ_TELEGRAM:
-         return read_telegram(pInfo, current->pid, (unsigned char __user *)arg);
+         return read_telegram(pInfo, current->pid, (unsigned char *)arg);
       default:
          return -ENOIOCTLCMD;
    }
@@ -1369,9 +1430,10 @@ static unsigned int r3964_poll(struct tty_struct * tty, struct file * file,
    if(pClient)
      {
        poll_wait(file, &pInfo->read_wait, wait);
-       spin_lock_irqsave(&pInfo->lock, flags);
+       save_flags(flags);
+       cli();
        pMsg=pClient->first_msg;
-       spin_unlock_irqrestore(&pInfo->lock, flags);
+       restore_flags(flags);
        if(pMsg)
 	   result |= POLLIN | POLLRDNORM;
      }
@@ -1413,4 +1475,5 @@ static int r3964_receive_room(struct tty_struct *tty)
 
 
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_LDISC(N_R3964);
+
+EXPORT_NO_SYMBOLS;

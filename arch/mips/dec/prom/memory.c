@@ -2,22 +2,37 @@
  * memory.c: memory initialisation code.
  *
  * Copyright (C) 1998 Harald Koerfgen, Frieder Streffer and Paul M. Antoine
- * Copyright (C) 2000, 2002  Maciej W. Rozycki
+ * Copyright (C) 2000 Maciej W. Rozycki
+ *
+ * $Id: memory.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  */
-#include <linux/config.h>
 #include <linux/init.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/bootmem.h>
-#include <linux/types.h>
 
 #include <asm/addrspace.h>
-#include <asm/bootinfo.h>
-#include <asm/dec/machtype.h>
-#include <asm/dec/prom.h>
 #include <asm/page.h>
-#include <asm/sections.h>
 
+#include <asm/bootinfo.h>
+
+#include <asm/dec/machtype.h>
+
+#include "prom.h"
+
+typedef struct {
+	int pagesize;
+	unsigned char bitmap[0];
+} memmap;
+
+extern int (*rex_getbitmap)(memmap *);
+
+#undef PROM_DEBUG
+
+#ifdef PROM_DEBUG
+extern int (*prom_printf)(char *, ...);
+#endif
 
 volatile unsigned long mem_err = 0;	/* So we know an error occurred */
 
@@ -28,10 +43,10 @@ volatile unsigned long mem_err = 0;	/* So we know an error occurred */
 
 #define CHUNK_SIZE 0x400000
 
-static inline void pmax_setup_memory_region(void)
+static void __init pmax_setup_memory_region(void)
 {
 	volatile unsigned char *memory_page, dummy;
-	char old_handler[0x80];
+	char	old_handler[0x80];
 	extern char genexcept_early;
 
 	/* Install exception handler */
@@ -58,14 +73,14 @@ static inline void pmax_setup_memory_region(void)
  * Use the REX prom calls to get hold of the memory bitmap, and thence
  * determine memory size.
  */
-static inline void rex_setup_memory_region(void)
+static void __init rex_setup_memory_region(void)
 {
 	int i, bitmap_size;
 	unsigned long mem_start = 0, mem_size = 0;
 	memmap *bm;
 
 	/* some free 64k */
-	bm = (memmap *)KSEG0ADDR(0x28000);
+	bm = (memmap *) 0x80028000;
 
 	bitmap_size = rex_getbitmap(bm);
 
@@ -85,24 +100,25 @@ static inline void rex_setup_memory_region(void)
 		add_memory_region(mem_start, mem_size, BOOT_MEM_RAM);
 }
 
-void __init prom_meminit(u32 magic)
+void __init prom_meminit(unsigned int magic)
 {
-	if (!prom_is_rex(magic))
+	if (magic != REX_PROM_MAGIC)
 		pmax_setup_memory_region();
 	else
 		rex_setup_memory_region();
 }
 
-unsigned long __init prom_free_prom_memory(void)
+void __init prom_free_prom_memory (void)
 {
 	unsigned long addr, end;
+	extern char _ftext;
 
 	/*
 	 * Free everything below the kernel itself but leave
 	 * the first page reserved for the exception handlers.
 	 */
 
-#if defined(CONFIG_DECLANCE) || defined(CONFIG_DECLANCE_MODULE)
+#ifdef CONFIG_DECLANCE
 	/*
 	 * Leave 128 KB reserved for Lance memory for
 	 * IOASIC DECstations.
@@ -110,10 +126,10 @@ unsigned long __init prom_free_prom_memory(void)
 	 * XXX: save this address for use in dec_lance.c?
 	 */
 	if (IOASIC)
-		end = __pa(&_text) - 0x00020000;
+		end = __pa(&_ftext) - 0x00020000;
 	else
 #endif
-		end = __pa(&_text);
+		end = __pa(&_ftext);
 
 	addr = PAGE_SIZE;
 	while (addr < end) {
@@ -125,6 +141,4 @@ unsigned long __init prom_free_prom_memory(void)
 
 	printk("Freeing unused PROM memory: %ldk freed\n",
 	       (end - PAGE_SIZE) >> 10);
-
-	return end - PAGE_SIZE;
 }

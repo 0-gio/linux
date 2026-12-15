@@ -1,4 +1,4 @@
-/* $Id: icn.c,v 1.65.6.8 2001/09/23 22:24:55 kai Exp $
+/* $Id: icn.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * ISDN low-level module for the ICN active ISDN-Card.
  *
@@ -21,13 +21,13 @@ static char *icn_id2 = "\0";
 MODULE_DESCRIPTION("ISDN4Linux: Driver for ICN active ISDN card");
 MODULE_AUTHOR("Fritz Elfert");
 MODULE_LICENSE("GPL");
-module_param(portbase, int, 0);
+MODULE_PARM(portbase, "i");
 MODULE_PARM_DESC(portbase, "Port address of first card");
-module_param(membase, ulong, 0);
+MODULE_PARM(membase, "l");
 MODULE_PARM_DESC(membase, "Shared memory address of all cards");
-module_param(icn_id, charp, 0);
+MODULE_PARM(icn_id, "s");
 MODULE_PARM_DESC(icn_id, "ID-String of first card");
-module_param(icn_id2, charp, 0);
+MODULE_PARM(icn_id2, "s");
 MODULE_PARM_DESC(icn_id2, "ID-String of first card, second S0 (4B only)");
 
 /*
@@ -41,7 +41,7 @@ MODULE_PARM_DESC(icn_id2, "ID-String of first card, second S0 (4B only)");
 #undef MAP_DEBUG
 
 static char
-*revision = "$Revision: 1.65.6.8 $";
+*revision = "$Revision: 1.1.1.1 $";
 
 static int icn_addcard(int, char *, char *);
 
@@ -56,14 +56,19 @@ icn_free_queue(icn_card * card, int channel)
 {
 	struct sk_buff_head *queue = &card->spqueue[channel];
 	struct sk_buff *skb;
+	unsigned long flags;
 
 	skb_queue_purge(queue);
+	save_flags(flags);
+	cli();
 	card->xlen[channel] = 0;
 	card->sndcount[channel] = 0;
 	if ((skb = card->xskb[channel])) {
 		card->xskb[channel] = NULL;
+		restore_flags(flags);
 		dev_kfree_skb(skb);
-	}
+	} else
+		restore_flags(flags);
 }
 
 /* Put a value into a shift-register, highest bit first.
@@ -107,8 +112,6 @@ icn_enable_ram(icn_card * card)
 
 /*
  * Map a cards channel0 (Bank0/Bank8) or channel1 (Bank4/Bank12)
- *
- * must called with holding the devlock
  */
 static inline void
 icn_map_channel(icn_card * card, int channel)
@@ -133,17 +136,18 @@ icn_map_channel(icn_card * card, int channel)
  * Lock a cards channel.
  * Return 0 if requested card/channel is unmapped (failure).
  * Return 1 on success.
- *
- * must called with holding the devlock
  */
 static inline int
 icn_lock_channel(icn_card * card, int channel)
 {
 	register int retval;
+	ulong flags;
 
 #ifdef MAP_DEBUG
 	printk(KERN_DEBUG "icn_lock_channel %d\n", channel);
 #endif
+	save_flags(flags);
+	cli();
 	if ((dev.channel == channel) && (card == dev.mcard)) {
 		dev.chanlock++;
 		retval = 1;
@@ -156,22 +160,8 @@ icn_lock_channel(icn_card * card, int channel)
 		printk(KERN_DEBUG "icn_lock_channel %d FAILED, dc=%d\n", channel, dev.channel);
 #endif
 	}
+	restore_flags(flags);
 	return retval;
-}
-
-/*
- * Release current card/channel lock
- *
- * must called with holding the devlock
- */
-static inline void
-__icn_release_channel(void)
-{
-#ifdef MAP_DEBUG
-	printk(KERN_DEBUG "icn_release_channel l=%d\n", dev.chanlock);
-#endif
-	if (dev.chanlock > 0)
-		dev.chanlock--;
 }
 
 /*
@@ -182,9 +172,14 @@ icn_release_channel(void)
 {
 	ulong flags;
 
-	spin_lock_irqsave(&dev.devlock, flags);
-	__icn_release_channel();
-	spin_unlock_irqrestore(&dev.devlock, flags);
+#ifdef MAP_DEBUG
+	printk(KERN_DEBUG "icn_release_channel l=%d\n", dev.chanlock);
+#endif
+	save_flags(flags);
+	cli();
+	if (dev.chanlock > 0)
+		dev.chanlock--;
+	restore_flags(flags);
 }
 
 /*
@@ -200,18 +195,19 @@ icn_trymaplock_channel(icn_card * card, int channel)
 	printk(KERN_DEBUG "trymaplock c=%d dc=%d l=%d\n", channel, dev.channel,
 	       dev.chanlock);
 #endif
-	spin_lock_irqsave(&dev.devlock, flags);
+	save_flags(flags);
+	cli();
 	if ((!dev.chanlock) ||
 	    ((dev.channel == channel) && (dev.mcard == card))) {
 		dev.chanlock++;
 		icn_map_channel(card, channel);
-		spin_unlock_irqrestore(&dev.devlock, flags);
+		restore_flags(flags);
 #ifdef MAP_DEBUG
 		printk(KERN_DEBUG "trymaplock %d OK\n", channel);
 #endif
 		return 1;
 	}
-	spin_unlock_irqrestore(&dev.devlock, flags);
+	restore_flags(flags);
 #ifdef MAP_DEBUG
 	printk(KERN_DEBUG "trymaplock %d FAILED\n", channel);
 #endif
@@ -230,12 +226,13 @@ icn_maprelease_channel(icn_card * card, int channel)
 #ifdef MAP_DEBUG
 	printk(KERN_DEBUG "map_release c=%d l=%d\n", channel, dev.chanlock);
 #endif
-	spin_lock_irqsave(&dev.devlock, flags);
+	save_flags(flags);
+	cli();
 	if (dev.chanlock > 0)
 		dev.chanlock--;
 	if (!dev.chanlock)
 		icn_map_channel(card, channel);
-	spin_unlock_irqrestore(&dev.devlock, flags);
+	restore_flags(flags);
 }
 
 /* Get Data from the B-Channel, assemble fragmented packets and put them
@@ -304,20 +301,21 @@ icn_pollbchan_send(int channel, icn_card * card)
 	isdn_ctrl cmd;
 
 	if (!(card->sndcount[channel] || card->xskb[channel] ||
-	      !skb_queue_empty(&card->spqueue[channel])))
+	      skb_queue_len(&card->spqueue[channel])))
 		return;
 	if (icn_trymaplock_channel(card, mch)) {
 		while (sbfree && 
 		       (card->sndcount[channel] ||
-			!skb_queue_empty(&card->spqueue[channel]) ||
+			skb_queue_len(&card->spqueue[channel]) ||
 			card->xskb[channel])) {
-			spin_lock_irqsave(&card->lock, flags);
+			save_flags(flags);
+			cli();
 			if (card->xmit_lock[channel]) {
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
 				break;
 			}
 			card->xmit_lock[channel]++;
-			spin_unlock_irqrestore(&card->lock, flags);
+			restore_flags(flags);
 			skb = card->xskb[channel];
 			if (!skb) {
 				skb = skb_dequeue(&card->spqueue[channel]);
@@ -343,15 +341,15 @@ icn_pollbchan_send(int channel, icn_card * card)
 			writeb(cnt, &sbuf_l);
 			memcpy_toio(&sbuf_d, skb->data, cnt);
 			skb_pull(skb, cnt);
+			card->sndcount[channel] -= cnt;
 			sbnext; /* switch to next buffer        */
 			icn_maprelease_channel(card, mch & 2);
-			spin_lock_irqsave(&card->lock, flags);
-			card->sndcount[channel] -= cnt;
 			if (!skb->len) {
+				save_flags(flags);
+				cli();
 				if (card->xskb[channel])
 					card->xskb[channel] = NULL;
-				card->xmit_lock[channel] = 0;
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
 				dev_kfree_skb(skb);
 				if (card->xlen[channel]) {
 					cmd.command = ISDN_STAT_BSENT;
@@ -361,10 +359,12 @@ icn_pollbchan_send(int channel, icn_card * card)
 					card->interface.statcallb(&cmd);
 				}
 			} else {
+				save_flags(flags);
+				cli();
 				card->xskb[channel] = skb;
-				card->xmit_lock[channel] = 0;
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
 			}
+			card->xmit_lock[channel] = 0;
 			if (!icn_trymaplock_channel(card, mch))
 				break;
 		}
@@ -393,10 +393,11 @@ icn_pollbchan(unsigned long data)
 	}
 	if (card->flags & (ICN_FLAGS_B1ACTIVE | ICN_FLAGS_B2ACTIVE)) {
 		/* schedule b-channel polling again */
-		spin_lock_irqsave(&card->lock, flags);
+		save_flags(flags);
+		cli();
 		mod_timer(&card->rb_timer, jiffies+ICN_TIMER_BCREAD);
 		card->flags |= ICN_FLAGS_RBTIMER;
-		spin_unlock_irqrestore(&card->lock, flags);
+		restore_flags(flags);
 	} else
 		card->flags &= ~ICN_FLAGS_RBTIMER;
 }
@@ -423,6 +424,7 @@ static icn_stat icn_stat_table[] =
 	{"AOC",            ISDN_STAT_CINF,  6},	/* Charge-info, DSS1-type     */
 	{"CAU",            ISDN_STAT_CAUSE, 7},	/* Cause code                 */
 	{"TEI OK",         ISDN_STAT_RUN,   0},	/* Card connected to wallplug */
+	{"NO D-CHAN",      ISDN_STAT_NODCH, 0},	/* No D-channel available     */
 	{"E_L1: ACT FAIL", ISDN_STAT_BHUP,  8},	/* Layer-1 activation failed  */
 	{"E_L2: DATA LIN", ISDN_STAT_BHUP,  8},	/* Layer-2 data link lost     */
 	{"E_L1: ACTIVATION FAILED",
@@ -463,8 +465,9 @@ icn_parse_status(u_char * status, int channel, icn_card * card)
 	cmd.driver = card->myid;
 	cmd.arg = channel;
 	switch (action) {
-		case 11:
-			spin_lock_irqsave(&card->lock, flags);
+	case 11:
+			save_flags(flags);
+			cli();
 			icn_free_queue(card,channel);
 			card->rcvidx[channel] = 0;
 
@@ -481,49 +484,49 @@ icn_parse_status(u_char * status, int channel, icn_card * card)
 				ncmd.driver = card->myid;
 				ncmd.arg = channel;
 				ncmd.command = ISDN_STAT_BHUP;
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
 				card->interface.statcallb(&cmd);
 			} else
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
+			
 			break;
 		case 1:
-			spin_lock_irqsave(&card->lock, flags);
 			icn_free_queue(card,channel);
 			card->flags |= (channel) ?
 			    ICN_FLAGS_B2ACTIVE : ICN_FLAGS_B1ACTIVE;
-			spin_unlock_irqrestore(&card->lock, flags);
 			break;
 		case 2:
-			spin_lock_irqsave(&card->lock, flags);
 			card->flags &= ~((channel) ?
 				ICN_FLAGS_B2ACTIVE : ICN_FLAGS_B1ACTIVE);
 			icn_free_queue(card, channel);
+			save_flags(flags);
+			cli();
 			card->rcvidx[channel] = 0;
-			spin_unlock_irqrestore(&card->lock, flags);
+			restore_flags(flags);
 			break;
 		case 3:
 			{
 				char *t = status + 6;
-				char *s = strchr(t, ',');
+				char *s = strpbrk(t, ",");
 
 				*s++ = '\0';
-				strlcpy(cmd.parm.setup.phone, t,
+				strncpy(cmd.parm.setup.phone, t,
 					sizeof(cmd.parm.setup.phone));
-				s = strchr(t = s, ',');
+				s = strpbrk(t = s, ",");
 				*s++ = '\0';
 				if (!strlen(t))
 					cmd.parm.setup.si1 = 0;
 				else
 					cmd.parm.setup.si1 =
 					    simple_strtoul(t, NULL, 10);
-				s = strchr(t = s, ',');
+				s = strpbrk(t = s, ",");
 				*s++ = '\0';
 				if (!strlen(t))
 					cmd.parm.setup.si2 = 0;
 				else
 					cmd.parm.setup.si2 =
 					    simple_strtoul(t, NULL, 10);
-				strlcpy(cmd.parm.setup.eazmsn, s,
+				strncpy(cmd.parm.setup.eazmsn, s,
 					sizeof(cmd.parm.setup.eazmsn));
 			}
 			cmd.parm.setup.plan = 0;
@@ -538,26 +541,27 @@ icn_parse_status(u_char * status, int channel, icn_card * card)
 			cmd.parm.setup.screen = 0;
 			break;
 		case 5:
-			strlcpy(cmd.parm.num, status + 3, sizeof(cmd.parm.num));
+			strncpy(cmd.parm.num, status + 3, sizeof(cmd.parm.num) - 1);
 			break;
 		case 6:
-			snprintf(cmd.parm.num, sizeof(cmd.parm.num), "%d",
+			sprintf(cmd.parm.num, "%d",
 			     (int) simple_strtoul(status + 7, NULL, 16));
 			break;
 		case 7:
 			status += 3;
 			if (strlen(status) == 4)
-				snprintf(cmd.parm.num, sizeof(cmd.parm.num), "%s%c%c",
+				sprintf(cmd.parm.num, "%s%c%c",
 				     status + 2, *status, *(status + 1));
 			else
-				strlcpy(cmd.parm.num, status + 1, sizeof(cmd.parm.num));
+				strncpy(cmd.parm.num, status + 1, sizeof(cmd.parm.num) - 1);
 			break;
 		case 8:
-			spin_lock_irqsave(&card->lock, flags);
 			card->flags &= ~ICN_FLAGS_B1ACTIVE;
 			icn_free_queue(card, 0);
+			save_flags(flags);
+			cli();
 			card->rcvidx[0] = 0;
-			spin_unlock_irqrestore(&card->lock, flags);
+			restore_flags(flags);
 			cmd.arg = 0;
 			cmd.driver = card->myid;
 			card->interface.statcallb(&cmd);
@@ -566,11 +570,12 @@ icn_parse_status(u_char * status, int channel, icn_card * card)
 			cmd.driver = card->myid;
 			card->interface.statcallb(&cmd);
 			cmd.command = ISDN_STAT_BHUP;
-			spin_lock_irqsave(&card->lock, flags);
 			card->flags &= ~ICN_FLAGS_B2ACTIVE;
 			icn_free_queue(card, 1);
+			save_flags(flags);
+			cli();
 			card->rcvidx[1] = 0;
-			spin_unlock_irqrestore(&card->lock, flags);
+			restore_flags(flags);
 			cmd.arg = 1;
 			cmd.driver = card->myid;
 			card->interface.statcallb(&cmd);
@@ -588,7 +593,8 @@ icn_putmsg(icn_card * card, unsigned char c)
 {
 	ulong flags;
 
-	spin_lock_irqsave(&card->lock, flags);
+	save_flags(flags);
+	cli();
 	*card->msg_buf_write++ = (c == 0xff) ? '\n' : c;
 	if (card->msg_buf_write == card->msg_buf_read) {
 		if (++card->msg_buf_read > card->msg_buf_end)
@@ -596,7 +602,7 @@ icn_putmsg(icn_card * card, unsigned char c)
 	}
 	if (card->msg_buf_write > card->msg_buf_end)
 		card->msg_buf_write = card->msg_buf;
-	spin_unlock_irqrestore(&card->lock, flags);
+	restore_flags(flags);
 }
 
 static void
@@ -674,20 +680,24 @@ icn_polldchan(unsigned long data)
 		cmd.arg = avail;
 		card->interface.statcallb(&cmd);
 	}
-	spin_lock_irqsave(&card->lock, flags);
 	if (card->flags & (ICN_FLAGS_B1ACTIVE | ICN_FLAGS_B2ACTIVE))
 		if (!(card->flags & ICN_FLAGS_RBTIMER)) {
 			/* schedule b-channel polling */
 			card->flags |= ICN_FLAGS_RBTIMER;
+			save_flags(flags);
+			cli();
 			del_timer(&card->rb_timer);
 			card->rb_timer.function = icn_pollbchan;
 			card->rb_timer.data = (unsigned long) card;
 			card->rb_timer.expires = jiffies + ICN_TIMER_BCREAD;
 			add_timer(&card->rb_timer);
+			restore_flags(flags);
 		}
 	/* schedule again */
+	save_flags(flags);
+	cli();
 	mod_timer(&card->st_timer, jiffies+ICN_TIMER_DCREAD);
-	spin_unlock_irqrestore(&card->lock, flags);
+	restore_flags(flags);
 }
 
 /* Append a packet to the transmit buffer-queue.
@@ -716,7 +726,8 @@ icn_sendbuf(int channel, int ack, struct sk_buff *skb, icn_card * card)
 			return 0;
 		if (card->sndcount[channel] > ICN_MAX_SQUEUE)
 			return 0;
-		#warning TODO test headroom or use skb->nb to flag ACK
+		save_flags(flags);
+		cli();
 		nskb = skb_clone(skb, GFP_ATOMIC);
 		if (nskb) {
 			/* Push ACK flag as one
@@ -727,9 +738,8 @@ icn_sendbuf(int channel, int ack, struct sk_buff *skb, icn_card * card)
 			dev_kfree_skb(skb);
 		} else
 			len = 0;
-		spin_lock_irqsave(&card->lock, flags);
 		card->sndcount[channel] += len;
-		spin_unlock_irqrestore(&card->lock, flags);
+		restore_flags(flags);
 	}
 	return len;
 }
@@ -762,7 +772,8 @@ icn_check_loader(int cardnumber)
 #ifdef BOOT_DEBUG
 			printk(KERN_DEBUG "Loader %d TO?\n", cardnumber);
 #endif
-			msleep_interruptible(ICN_BOOT_TIMEOUT1);
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(ICN_BOOT_TIMEOUT1);
 		} else {
 #ifdef BOOT_DEBUG
 			printk(KERN_DEBUG "Loader %d OK\n", cardnumber);
@@ -787,7 +798,8 @@ icn_check_loader(int cardnumber)
 int slsec = sec; \
   printk(KERN_DEBUG "SLEEP(%d)\n",slsec); \
   while (slsec) { \
-    msleep_interruptible(1000); \
+    current->state = TASK_INTERRUPTIBLE; \
+    schedule_timeout(HZ); \
     slsec--; \
   } \
 }
@@ -796,7 +808,7 @@ int slsec = sec; \
 #endif
 
 static int
-icn_loadboot(u_char __user * buffer, icn_card * card)
+icn_loadboot(u_char * buffer, icn_card * card)
 {
 	int ret;
 	u_char *codebuf;
@@ -807,34 +819,34 @@ icn_loadboot(u_char __user * buffer, icn_card * card)
 #endif
 	if (!(codebuf = kmalloc(ICN_CODE_STAGE1, GFP_KERNEL))) {
 		printk(KERN_WARNING "icn: Could not allocate code buffer\n");
-		ret = -ENOMEM;
-		goto out;
+		return -ENOMEM;
 	}
-	if (copy_from_user(codebuf, buffer, ICN_CODE_STAGE1)) {
-		ret = -EFAULT;
-		goto out_kfree;
+	if ((ret = copy_from_user(codebuf, buffer, ICN_CODE_STAGE1))) {
+		kfree(codebuf);
+		return ret;
 	}
 	if (!card->rvalid) {
-		if (!request_region(card->port, ICN_PORTLEN, card->regname)) {
+		if (check_region(card->port, ICN_PORTLEN)) {
 			printk(KERN_WARNING
 			       "icn: (%s) ports 0x%03x-0x%03x in use.\n",
 			       CID,
 			       card->port,
 			       card->port + ICN_PORTLEN);
-			ret = -EBUSY;
-			goto out_kfree;
+			kfree(codebuf);
+			return -EBUSY;
 		}
+		request_region(card->port, ICN_PORTLEN, card->regname);
 		card->rvalid = 1;
 		if (card->doubleS0)
 			card->other->rvalid = 1;
 	}
 	if (!dev.mvalid) {
-		if (!request_mem_region(dev.memaddr, 0x4000, "icn-isdn (all cards)")) {
+		if (check_mem_region(dev.memaddr, 0x4000)) {
 			printk(KERN_WARNING
 			       "icn: memory at 0x%08lx in use.\n", dev.memaddr);
-			ret = -EBUSY;
-			goto out_kfree;
+			return -EBUSY;
 		}
+		request_mem_region(dev.memaddr, 0x4000, "icn-isdn (all cards)");
 		dev.shmem = ioremap(dev.memaddr, 0x4000);
 		dev.mvalid = 1;
 	}
@@ -849,10 +861,11 @@ icn_loadboot(u_char __user * buffer, icn_card * card)
 #ifdef BOOT_DEBUG
 	printk(KERN_DEBUG "Map Bank 0\n");
 #endif
-	spin_lock_irqsave(&dev.devlock, flags);
+	save_flags(flags);
+	cli();
 	icn_map_channel(card, 0);	/* Select Bank 0    */
 	icn_lock_channel(card, 0);	/* Lock Bank 0      */
-	spin_unlock_irqrestore(&dev.devlock, flags);
+	restore_flags(flags);
 	SLEEP(1);
 	memcpy_toio(dev.shmem, codebuf, ICN_CODE_STAGE1);	/* Copy code        */
 #ifdef BOOT_DEBUG
@@ -863,60 +876,57 @@ icn_loadboot(u_char __user * buffer, icn_card * card)
 #ifdef BOOT_DEBUG
 		printk(KERN_DEBUG "Map Bank 8\n");
 #endif
-		spin_lock_irqsave(&dev.devlock, flags);
-		__icn_release_channel();
+		save_flags(flags);
+		cli();
+		icn_release_channel();
 		icn_map_channel(card, 2);	/* Select Bank 8   */
 		icn_lock_channel(card, 2);	/* Lock Bank 8     */
-		spin_unlock_irqrestore(&dev.devlock, flags);
+		restore_flags(flags);
 		SLEEP(1);
 		memcpy_toio(dev.shmem, codebuf, ICN_CODE_STAGE1);	/* Copy code        */
 #ifdef BOOT_DEBUG
 		printk(KERN_DEBUG "Bootloader transferred\n");
 #endif
 	}
+	kfree(codebuf);
 	SLEEP(1);
 	OUTB_P(0xff, ICN_RUN);  /* Start Boot-Code */
-	if ((ret = icn_check_loader(card->doubleS0 ? 2 : 1))) {
-		goto out_kfree;
-	}
-	if (!card->doubleS0) {
-		ret = 0;
-		goto out_kfree;
-	}
+	if ((ret = icn_check_loader(card->doubleS0 ? 2 : 1)))
+		return ret;
+	if (!card->doubleS0)
+		return 0;
 	/* reached only, if we have a Double-S0-Card */
 #ifdef BOOT_DEBUG
 	printk(KERN_DEBUG "Map Bank 0\n");
 #endif
-	spin_lock_irqsave(&dev.devlock, flags);
+	save_flags(flags);
+	cli();
 	icn_map_channel(card, 0);	/* Select Bank 0   */
 	icn_lock_channel(card, 0);	/* Lock Bank 0     */
-	spin_unlock_irqrestore(&dev.devlock, flags);
+	restore_flags(flags);
 	SLEEP(1);
-	ret = (icn_check_loader(1));
-
- out_kfree:
-	kfree(codebuf);
- out:
-	return ret;
+	return (icn_check_loader(1));
 }
 
 static int
-icn_loadproto(u_char __user * buffer, icn_card * card)
+icn_loadproto(u_char * buffer, icn_card * card)
 {
-	register u_char __user *p = buffer;
+	register u_char *p = buffer;
 	u_char codebuf[256];
 	uint left = ICN_CODE_STAGE2;
 	uint cnt;
 	int timer;
+	int ret;
 	unsigned long flags;
 
 #ifdef BOOT_DEBUG
 	printk(KERN_DEBUG "icn_loadproto called\n");
 #endif
-	if (!access_ok(VERIFY_READ, buffer, ICN_CODE_STAGE2))
-		return -EFAULT;
+	if ((ret = verify_area(VERIFY_READ, (void *) buffer, ICN_CODE_STAGE2)))
+		return ret;
 	timer = 0;
-	spin_lock_irqsave(&dev.devlock, flags);
+	save_flags(flags);
+	cli();
 	if (card->secondhalf) {
 		icn_map_channel(card, 2);
 		icn_lock_channel(card, 2);
@@ -924,7 +934,7 @@ icn_loadproto(u_char __user * buffer, icn_card * card)
 		icn_map_channel(card, 0);
 		icn_lock_channel(card, 0);
 	}
-	spin_unlock_irqrestore(&dev.devlock, flags);
+	restore_flags(flags);
 	while (left) {
 		if (sbfree) {   /* If there is a free buffer...  */
 			cnt = left;
@@ -947,7 +957,7 @@ icn_loadproto(u_char __user * buffer, icn_card * card)
 				icn_maprelease_channel(card, 0);
 				return -EIO;
 			}
-			set_current_state(TASK_INTERRUPTIBLE);
+			current->state = TASK_INTERRUPTIBLE;
 			schedule_timeout(10);
 		}
 	}
@@ -971,14 +981,16 @@ icn_loadproto(u_char __user * buffer, icn_card * card)
 #ifdef BOOT_DEBUG
 			printk(KERN_DEBUG "Proto TO?\n");
 #endif
-			msleep_interruptible(ICN_BOOT_TIMEOUT1);
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(ICN_BOOT_TIMEOUT1);
 		} else {
 			if ((card->secondhalf) || (!card->doubleS0)) {
 #ifdef BOOT_DEBUG
 				printk(KERN_DEBUG "Proto loaded, install poll-timer %d\n",
 				       card->secondhalf);
 #endif
-				spin_lock_irqsave(&card->lock, flags);
+				save_flags(flags);
+				cli();
 				init_timer(&card->st_timer);
 				card->st_timer.expires = jiffies + ICN_TIMER_DCREAD;
 				card->st_timer.function = icn_polldchan;
@@ -993,7 +1005,7 @@ icn_loadproto(u_char __user * buffer, icn_card * card)
 					add_timer(&card->other->st_timer);
 					card->other->flags |= ICN_FLAGS_RUNNING;
 				}
-				spin_unlock_irqrestore(&card->lock, flags);
+				restore_flags(flags);
 			}
 			icn_maprelease_channel(card, 0);
 			return 0;
@@ -1003,15 +1015,18 @@ icn_loadproto(u_char __user * buffer, icn_card * card)
 
 /* Read the Status-replies from the Interface */
 static int
-icn_readstatus(u_char __user *buf, int len, icn_card * card)
+icn_readstatus(u_char * buf, int len, int user, icn_card * card)
 {
 	int count;
-	u_char __user *p;
+	u_char *p;
 
 	for (p = buf, count = 0; count < len; p++, count++) {
 		if (card->msg_buf_read == card->msg_buf_write)
 			return count;
-		put_user(*card->msg_buf_read++, p);
+		if (user)
+			put_user(*card->msg_buf_read++, p);
+		else
+			*p = *card->msg_buf_read++;
 		if (card->msg_buf_read > card->msg_buf_end)
 			card->msg_buf_read = card->msg_buf;
 	}
@@ -1042,13 +1057,13 @@ icn_writecmd(const u_char * buf, int len, int user, icn_card * card)
 		count = cmd_free;
 		if (count > len)
 			count = len;
-		if (user) {
-			if (copy_from_user(msg, buf, count))
-				return -EFAULT;
-		} else
+		if (user)
+			copy_from_user(msg, buf, count);
+		else
 			memcpy(msg, buf, count);
 
-		spin_lock_irqsave(&dev.devlock, flags);
+		save_flags(flags);
+		cli();
 		lastmap_card = dev.mcard;
 		lastmap_channel = dev.channel;
 		icn_map_channel(card, mch);
@@ -1070,7 +1085,7 @@ icn_writecmd(const u_char * buf, int len, int user, icn_card * card)
 		writeb((readb(&cmd_i) + count) & 0xff, &cmd_i);
 		if (lastmap_card)
 			icn_map_channel(lastmap_card, lastmap_channel);
-		spin_unlock_irqrestore(&dev.devlock, flags);
+		restore_flags(flags);
 		if (len) {
 			mdelay(1);
 			if (loop++ > 20)
@@ -1096,19 +1111,19 @@ icn_stopcard(icn_card * card)
 	unsigned long flags;
 	isdn_ctrl cmd;
 
-	spin_lock_irqsave(&card->lock, flags);
+	save_flags(flags);
+	cli();
 	if (card->flags & ICN_FLAGS_RUNNING) {
 		card->flags &= ~ICN_FLAGS_RUNNING;
 		del_timer(&card->st_timer);
 		del_timer(&card->rb_timer);
-		spin_unlock_irqrestore(&card->lock, flags);
 		cmd.command = ISDN_STAT_STOP;
 		cmd.driver = card->myid;
 		card->interface.statcallb(&cmd);
 		if (card->doubleS0)
 			icn_stopcard(card->other);
-	} else
-		spin_unlock_irqrestore(&card->lock, flags);
+	}
+	restore_flags(flags);
 }
 
 static void
@@ -1132,7 +1147,7 @@ icn_disable_cards(void)
 	icn_card *card = cards;
 
 	while (card) {
-		if (!request_region(card->port, ICN_PORTLEN, "icn-isdn")) {
+		if (check_region(card->port, ICN_PORTLEN)) {
 			printk(KERN_WARNING
 			       "icn: (%s) ports 0x%03x-0x%03x in use.\n",
 			       CID,
@@ -1141,7 +1156,6 @@ icn_disable_cards(void)
 		} else {
 			OUTB_P(0, ICN_RUN);	/* Reset Controller     */
 			OUTB_P(0, ICN_MAPRAM);	/* Disable RAM          */
-			release_region(card->port, ICN_PORTLEN);
 		}
 		card = card->next;
 	}
@@ -1156,31 +1170,29 @@ icn_command(isdn_ctrl * c, icn_card * card)
 	char cbuf[60];
 	isdn_ctrl cmd;
 	icn_cdef cdef;
-	char __user *arg;
 
 	switch (c->command) {
 		case ISDN_CMD_IOCTL:
 			memcpy(&a, c->parm.num, sizeof(ulong));
-			arg = (char __user *)a;
 			switch (c->arg) {
 				case ICN_IOCTL_SETMMIO:
 					if (dev.memaddr != (a & 0x0ffc000)) {
-						if (!request_mem_region(a & 0x0ffc000, 0x4000, "icn-isdn (all cards)")) {
+						if (check_mem_region(a & 0x0ffc000, 0x4000)) {
 							printk(KERN_WARNING
 							       "icn: memory at 0x%08lx in use.\n",
 							       a & 0x0ffc000);
 							return -EINVAL;
 						}
-						release_mem_region(a & 0x0ffc000, 0x4000);
 						icn_stopallcards();
-						spin_lock_irqsave(&card->lock, flags);
+						save_flags(flags);
+						cli();
 						if (dev.mvalid) {
 							iounmap(dev.shmem);
 							release_mem_region(dev.memaddr, 0x4000);
 						}
 						dev.mvalid = 0;
 						dev.memaddr = a & 0x0ffc000;
-						spin_unlock_irqrestore(&card->lock, flags);
+						restore_flags(flags);
 						printk(KERN_INFO
 						       "icn: (%s) mmio set to 0x%08lx\n",
 						       CID,
@@ -1195,15 +1207,15 @@ icn_command(isdn_ctrl * c, icn_card * card)
 					    a == 0x308 || a == 0x318 || a == 0x328 || a == 0x338
 					    || a == 0x348 || a == 0x358 || a == 0x368) {
 						if (card->port != (unsigned short) a) {
-							if (!request_region((unsigned short) a, ICN_PORTLEN, "icn-isdn")) {
+							if (check_region((unsigned short) a, ICN_PORTLEN)) {
 								printk(KERN_WARNING
 								       "icn: (%s) ports 0x%03x-0x%03x in use.\n",
 								       CID, (int) a, (int) a + ICN_PORTLEN);
 								return -EINVAL;
 							}
-							release_region((unsigned short) a, ICN_PORTLEN);
 							icn_stopcard(card);
-							spin_lock_irqsave(&card->lock, flags);
+							save_flags(flags);
+							cli();
 							if (card->rvalid)
 								release_region(card->port, ICN_PORTLEN);
 							card->port = (unsigned short) a;
@@ -1212,7 +1224,7 @@ icn_command(isdn_ctrl * c, icn_card * card)
 								card->other->port = (unsigned short) a;
 								card->other->rvalid = 0;
 							}
-							spin_unlock_irqrestore(&card->lock, flags);
+							restore_flags(flags);
 							printk(KERN_INFO
 							       "icn: (%s) port set to 0x%03x\n",
 							CID, card->port);
@@ -1225,17 +1237,15 @@ icn_command(isdn_ctrl * c, icn_card * card)
 				case ICN_IOCTL_GETDOUBLE:
 					return (int) card->doubleS0;
 				case ICN_IOCTL_DEBUGVAR:
-					if (copy_to_user(arg,
-							 &card,
-							 sizeof(ulong)))
-						return -EFAULT;
+					if ((i = copy_to_user((char *) a,
+					  (char *) &card, sizeof(ulong))))
+						return i;
 					a += sizeof(ulong);
 					{
 						ulong l = (ulong) & dev;
-						if (copy_to_user(arg,
-								 &l,
-								 sizeof(ulong)))
-							return -EFAULT;
+						if ((i = copy_to_user((char *) a,
+							     (char *) &l, sizeof(ulong))))
+							return i;
 					}
 					return 0;
 				case ICN_IOCTL_LOADBOOT:
@@ -1244,22 +1254,20 @@ icn_command(isdn_ctrl * c, icn_card * card)
 						dev.firstload = 0;
 					}
 					icn_stopcard(card);
-					return (icn_loadboot(arg, card));
+					return (icn_loadboot((u_char *) a, card));
 				case ICN_IOCTL_LOADPROTO:
 					icn_stopcard(card);
-					if ((i = (icn_loadproto(arg, card))))
+					if ((i = (icn_loadproto((u_char *) a, card))))
 						return i;
 					if (card->doubleS0)
-						i = icn_loadproto(arg + ICN_CODE_STAGE2, card->other);
+						i = icn_loadproto((u_char *) (a + ICN_CODE_STAGE2), card->other);
 					return i;
 					break;
 				case ICN_IOCTL_ADDCARD:
 					if (!dev.firstload)
 						return -EBUSY;
-					if (copy_from_user(&cdef,
-							   arg,
-							   sizeof(cdef)))
-						return -EFAULT;
+					if ((i = copy_from_user((char *) &cdef, (char *) a, sizeof(cdef))))
+						return i;
 					return (icn_addcard(cdef.port, cdef.id1, cdef.id2));
 					break;
 				case ICN_IOCTL_LEASEDCFG:
@@ -1267,9 +1275,9 @@ icn_command(isdn_ctrl * c, icn_card * card)
 						if (!card->leased) {
 							card->leased = 1;
 							while (card->ptype == ISDN_PTYPE_UNKNOWN) {
-								msleep_interruptible(ICN_BOOT_TIMEOUT1);
+								schedule_timeout(ICN_BOOT_TIMEOUT1);
 							}
-							msleep_interruptible(ICN_BOOT_TIMEOUT1);
+							schedule_timeout(ICN_BOOT_TIMEOUT1);
 							sprintf(cbuf, "00;FV2ON\n01;EAZ%c\n02;EAZ%c\n",
 								(a & 1)?'1':'C', (a & 2)?'2':'C');
 							i = icn_writecmd(cbuf, strlen(cbuf), 0, card);
@@ -1422,10 +1430,42 @@ icn_command(isdn_ctrl * c, icn_card * card)
 				card->l2_proto[a & 255] = (a >> 8);
 			}
 			break;
+		case ISDN_CMD_GETL2:
+			if (!card->flags & ICN_FLAGS_RUNNING)
+				return -ENODEV;
+			if ((c->arg & 255) < ICN_BCH)
+				return card->l2_proto[c->arg & 255];
+			else
+				return -ENODEV;
 		case ISDN_CMD_SETL3:
 			if (!card->flags & ICN_FLAGS_RUNNING)
 				return -ENODEV;
 			return 0;
+		case ISDN_CMD_GETL3:
+			if (!card->flags & ICN_FLAGS_RUNNING)
+				return -ENODEV;
+			if ((c->arg & 255) < ICN_BCH)
+				return ISDN_PROTO_L3_TRANS;
+			else
+				return -ENODEV;
+		case ISDN_CMD_GETEAZ:
+			if (!card->flags & ICN_FLAGS_RUNNING)
+				return -ENODEV;
+			break;
+		case ISDN_CMD_SETSIL:
+			if (!card->flags & ICN_FLAGS_RUNNING)
+				return -ENODEV;
+			break;
+		case ISDN_CMD_GETSIL:
+			if (!card->flags & ICN_FLAGS_RUNNING)
+				return -ENODEV;
+			break;
+		case ISDN_CMD_LOCK:
+			MOD_INC_USE_COUNT;
+			break;
+		case ISDN_CMD_UNLOCK:
+			MOD_DEC_USE_COUNT;
+			break;
 		default:
 			return -EINVAL;
 	}
@@ -1465,14 +1505,14 @@ if_command(isdn_ctrl * c)
 }
 
 static int
-if_writecmd(const u_char __user *buf, int len, int id, int channel)
+if_writecmd(const u_char * buf, int len, int user, int id, int channel)
 {
 	icn_card *card = icn_findcard(id);
 
 	if (card) {
 		if (!card->flags & ICN_FLAGS_RUNNING)
 			return -ENODEV;
-		return (icn_writecmd(buf, len, 1, card));
+		return (icn_writecmd(buf, len, user, card));
 	}
 	printk(KERN_ERR
 	       "icn: if_writecmd called with invalid driverId!\n");
@@ -1480,14 +1520,14 @@ if_writecmd(const u_char __user *buf, int len, int id, int channel)
 }
 
 static int
-if_readstatus(u_char __user *buf, int len, int id, int channel)
+if_readstatus(u_char * buf, int len, int user, int id, int channel)
 {
 	icn_card *card = icn_findcard(id);
 
 	if (card) {
 		if (!card->flags & ICN_FLAGS_RUNNING)
 			return -ENODEV;
-		return (icn_readstatus(buf, len, card));
+		return (icn_readstatus(buf, len, user, card));
 	}
 	printk(KERN_ERR
 	       "icn: if_readstatus called with invalid driverId!\n");
@@ -1525,9 +1565,7 @@ icn_initcard(int port, char *id)
 		return (icn_card *) 0;
 	}
 	memset((char *) card, 0, sizeof(icn_card));
-	spin_lock_init(&card->lock);
 	card->port = port;
-	card->interface.owner = THIS_MODULE;
 	card->interface.hl_hdrlen = 1;
 	card->interface.channels = ICN_BCH;
 	card->interface.maxbufsize = 4000;
@@ -1540,7 +1578,7 @@ icn_initcard(int port, char *id)
 	    ISDN_FEATURE_L3_TRANS |
 	    ISDN_FEATURE_P_UNKNOWN;
 	card->ptype = ISDN_PTYPE_UNKNOWN;
-	strlcpy(card->interface.id, id, sizeof(card->interface.id));
+	strncpy(card->interface.id, id, sizeof(card->interface.id) - 1);
 	card->msg_buf_write = card->msg_buf;
 	card->msg_buf_read = card->msg_buf;
 	card->msg_buf_end = &card->msg_buf[sizeof(card->msg_buf) - 1];
@@ -1633,7 +1671,6 @@ static int __init icn_init(void)
 	dev.channel = -1;
 	dev.mcard = NULL;
 	dev.firstload = 1;
-	spin_lock_init(&dev.devlock);
 
 	if ((p = strchr(revision, ':'))) {
 		strcpy(rev, p + 1);
@@ -1650,16 +1687,14 @@ static void __exit icn_exit(void)
 {
 	isdn_ctrl cmd;
 	icn_card *card = cards;
-	icn_card *last, *tmpcard;
+	icn_card *last;
 	int i;
-	unsigned long flags;
 
 	icn_stopallcards();
 	while (card) {
 		cmd.command = ISDN_STAT_UNLOAD;
 		cmd.driver = card->myid;
 		card->interface.statcallb(&cmd);
-		spin_lock_irqsave(&card->lock, flags);
 		if (card->rvalid) {
 			OUTB_P(0, ICN_RUN);	/* Reset Controller     */
 			OUTB_P(0, ICN_MAPRAM);	/* Disable RAM          */
@@ -1670,12 +1705,9 @@ static void __exit icn_exit(void)
 			for (i = 0; i < ICN_BCH; i++)
 				icn_free_queue(card, i);
 		}
-		tmpcard = card->next;
-		spin_unlock_irqrestore(&card->lock, flags);
-		card = tmpcard;
+		card = card->next;
 	}
 	card = cards;
-	cards = NULL;
 	while (card) {
 		last = card;
 		card = card->next;

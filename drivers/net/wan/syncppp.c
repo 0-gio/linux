@@ -33,7 +33,7 @@
  *
  * Version 1.9, Wed Oct  4 18:58:15 MSK 1995
  *
- * $Id: syncppp.c,v 1.18 2000/04/11 05:25:31 asj Exp $
+ * $Id: syncppp.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $
  */
 #undef DEBUG
 
@@ -41,6 +41,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/sched.h>
 #include <linux/init.h>
 #include <linux/if_arp.h>
 #include <linux/skbuff.h>
@@ -49,13 +50,10 @@
 #include <linux/inetdevice.h>
 #include <linux/random.h>
 #include <linux/pkt_sched.h>
-#include <linux/spinlock.h>
-#include <linux/rcupdate.h>
-
-#include <net/syncppp.h>
-
 #include <asm/byteorder.h>
 #include <asm/uaccess.h>
+#include <linux/spinlock.h>
+#include <net/syncppp.h>
 
 #define MAXALIVECNT     6               /* max. alive packets */
 
@@ -131,10 +129,7 @@ struct cisco_packet {
 
 static struct sppp *spppq;
 static struct timer_list sppp_keepalive_timer;
-static DEFINE_SPINLOCK(spppq_lock);
-
-/* global xmit queue for sending packets while spinlock is held */
-static struct sk_buff_head tx_queue;
+static spinlock_t spppq_lock = SPIN_LOCK_UNLOCKED;
 
 static void sppp_keepalive (unsigned long dummy);
 static void sppp_cp_send (struct sppp *sp, u16 proto, u8 type,
@@ -154,20 +149,6 @@ static void sppp_print_bytes (u8 *p, u16 len);
 
 static int debug;
 
-/* Flush global outgoing packet queue to dev_queue_xmit().
- *
- * dev_queue_xmit() must be called with interrupts enabled
- * which means it can't be called with spinlocks held.
- * If a packet needs to be sent while a spinlock is held,
- * then put the packet into tx_queue, and call sppp_flush_xmit()
- * after spinlock is released.
- */
-static void sppp_flush_xmit(void)
-{
-	struct sk_buff *skb;
-	while ((skb = skb_dequeue(&tx_queue)) != NULL)
-		dev_queue_xmit(skb);
-}
 
 /*
  *	Interface down stub
@@ -225,8 +206,7 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 {
 	struct ppp_header *h;
 	struct sppp *sp = (struct sppp *)sppp_of(dev);
-	unsigned long flags;
-
+	
 	skb->dev=dev;
 	skb->mac.raw=skb->data;
 
@@ -237,12 +217,12 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 		sp->ipkts++;
 	}
 
-	if (!pskb_may_pull(skb, PPP_HEADER_LEN)) {
+	if (skb->len <= PPP_HEADER_LEN) {
 		/* Too small packet, drop it. */
 		if (sp->pp_flags & PP_DEBUG)
 			printk (KERN_DEBUG "%s: input packet is too small, %d bytes\n",
 				dev->name, skb->len);
-		kfree_skb(skb);
+drop:           kfree_skb(skb);
 		return;
 	}
 
@@ -250,11 +230,13 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 	h = (struct ppp_header *)skb->data;
 	skb_pull(skb,sizeof(struct ppp_header));
 
-	spin_lock_irqsave(&sp->lock, flags);
-	
 	switch (h->address) {
 	default:        /* Invalid PPP packet. */
-		goto invalid;
+invalid:        if (sp->pp_flags & PP_DEBUG)
+			printk (KERN_WARNING "%s: invalid input packet <0x%x 0x%x 0x%x>\n",
+				dev->name,
+				h->address, h->control, ntohs (h->protocol));
+		goto drop;
 	case PPP_ALLSTATIONS:
 		if (h->control != PPP_UI)
 			goto invalid;
@@ -278,21 +260,22 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 			goto drop;
 		case PPP_LCP:
 			sppp_lcp_input (sp, skb);
-			goto drop;
+			kfree_skb(skb);
+			return;
 		case PPP_IPCP:
 			if (sp->lcp.state == LCP_STATE_OPENED)
 				sppp_ipcp_input (sp, skb);
 			else
 				printk(KERN_DEBUG "IPCP when still waiting LCP finish.\n");
-			goto drop;
+			kfree_skb(skb);
+			return;
 		case PPP_IP:
 			if (sp->ipcp.state == IPCP_STATE_OPENED) {
 				if(sp->pp_flags&PP_DEBUG)
 					printk(KERN_DEBUG "Yow an IP frame.\n");
 				skb->protocol=htons(ETH_P_IP);
 				netif_rx(skb);
-				dev->last_rx = jiffies;
-				goto done;
+				return;
 			}
 			break;
 #ifdef IPX
@@ -301,8 +284,7 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 			if (sp->lcp.state == LCP_STATE_OPENED) {
 				skb->protocol=htons(ETH_P_IPX);
 				netif_rx(skb);
-				dev->last_rx = jiffies;
-				goto done;
+				return;
 			}
 			break;
 #endif
@@ -323,36 +305,24 @@ void sppp_input (struct net_device *dev, struct sk_buff *skb)
 			goto invalid;
 		case CISCO_KEEPALIVE:
 			sppp_cisco_input (sp, skb);
-			goto drop;
+			kfree_skb(skb);
+			return;
 #ifdef CONFIG_INET
 		case ETH_P_IP:
 			skb->protocol=htons(ETH_P_IP);
 			netif_rx(skb);
-			dev->last_rx = jiffies;
-			goto done;
+			return;
 #endif
 #ifdef CONFIG_IPX
 		case ETH_P_IPX:
 			skb->protocol=htons(ETH_P_IPX);
 			netif_rx(skb);
-			dev->last_rx = jiffies;
-			goto done;
+			return;
 #endif
 		}
 		break;
 	}
-	goto drop;
-
-invalid:
-	if (sp->pp_flags & PP_DEBUG)
-		printk (KERN_WARNING "%s: invalid input packet <0x%x 0x%x 0x%x>\n",
-			dev->name, h->address, h->control, ntohs (h->protocol));
-drop:
 	kfree_skb(skb);
-done:
-	spin_unlock_irqrestore(&sp->lock, flags);
-	sppp_flush_xmit();
-	return;
 }
 
 EXPORT_SYMBOL(sppp_input);
@@ -419,14 +389,10 @@ static void sppp_keepalive (unsigned long dummy)
 		    ! (dev->flags & IFF_UP))
 			continue;
 
-		spin_lock(&sp->lock);
-
 		/* No keepalive in PPP mode if LCP not opened yet. */
 		if (! (sp->pp_flags & PP_CISCO) &&
-		    sp->lcp.state != LCP_STATE_OPENED) {
-			spin_unlock(&sp->lock);
+		    sp->lcp.state != LCP_STATE_OPENED)
 			continue;
-		}
 
 		if (sp->pp_alivecnt == MAXALIVECNT) {
 			/* No keepalive packets got.  Stop the interface. */
@@ -453,11 +419,8 @@ static void sppp_keepalive (unsigned long dummy)
 			sppp_cp_send (sp, PPP_LCP, LCP_ECHO_REQ,
 				sp->lcp.echoid, 4, &nmagic);
 		}
-
-		spin_unlock(&sp->lock);
 	}
 	spin_unlock_irqrestore(&spppq_lock, flags);
-	sppp_flush_xmit();
 	sppp_keepalive_timer.expires=jiffies+10*HZ;
 	add_timer(&sppp_keepalive_timer);
 }
@@ -474,7 +437,7 @@ static void sppp_lcp_input (struct sppp *sp, struct sk_buff *skb)
 	u8 *p, opt[6];
 	u32 rmagic;
 
-	if (!pskb_may_pull(skb, sizeof(struct lcp_header))) {
+	if (len < 4) {
 		if (sp->pp_flags & PP_DEBUG)
 			printk (KERN_WARNING "%s: invalid lcp packet length: %d bytes\n",
 				dev->name, len);
@@ -644,7 +607,7 @@ badreq:
 	case LCP_TERM_REQ:
 		sppp_clear_timeout (sp);
 		/* Send Terminate-Ack packet. */
-		sppp_cp_send (sp, PPP_LCP, LCP_TERM_ACK, h->ident, 0, NULL);
+		sppp_cp_send (sp, PPP_LCP, LCP_TERM_ACK, h->ident, 0, 0);
 		/* Go to closed state. */
 		sp->lcp.state = LCP_STATE_CLOSED;
 		sp->ipcp.state = IPCP_STATE_CLOSED;
@@ -708,9 +671,7 @@ static void sppp_cisco_input (struct sppp *sp, struct sk_buff *skb)
 	struct cisco_packet *h;
 	struct net_device *dev = sp->pp_if;
 
-	if (!pskb_may_pull(skb, sizeof(struct cisco_packet))
-	    || (skb->len != CISCO_PACKET_LEN
-		&& skb->len != CISCO_BIG_PACKET_LEN)) {
+	if (skb->len != CISCO_PACKET_LEN && skb->len != CISCO_BIG_PACKET_LEN) {
 		if (sp->pp_flags & PP_DEBUG)
 			printk (KERN_WARNING "%s: invalid cisco packet length: %d bytes\n",
 				dev->name,  skb->len);
@@ -768,9 +729,9 @@ static void sppp_cisco_input (struct sppp *sp, struct sk_buff *skb)
 		struct in_ifaddr *ifa;
 		u32 addr = 0, mask = ~0; /* FIXME: is the mask correct? */
 #ifdef CONFIG_INET
-		rcu_read_lock();
-		if ((in_dev = __in_dev_get(dev)) != NULL)
+		if ((in_dev=in_dev_get(dev)) != NULL)
 		{
+			read_lock(&in_dev->lock);
 			for (ifa=in_dev->ifa_list; ifa != NULL;
 				ifa=ifa->ifa_next) {
 				if (strcmp(dev->name, ifa->ifa_label) == 0) 
@@ -780,8 +741,9 @@ static void sppp_cisco_input (struct sppp *sp, struct sk_buff *skb)
 					break;
 				}
 			}
+			read_unlock(&in_dev->lock);
+			in_dev_put(in_dev);
 		}
-		rcu_read_unlock();
 #endif		
 		/* I hope both addr and mask are in the net order */
 		sppp_cisco_send (sp, CISCO_ADDR_REPLY, addr, mask);
@@ -789,7 +751,6 @@ static void sppp_cisco_input (struct sppp *sp, struct sk_buff *skb)
 		}
 	}
 }
-
 
 /*
  * Send PPP LCP packet.
@@ -835,10 +796,10 @@ static void sppp_cp_send (struct sppp *sp, u16 proto, u8 type,
 		printk (">\n");
 	}
 	sp->obytes += skb->len;
-	/* Control is high priority so it doesn't get queued behind data */
+	/* Control is high priority so it doesnt get queued behind data */
 	skb->priority=TC_PRIO_CONTROL;
 	skb->dev = dev;
-	skb_queue_tail(&tx_queue, skb);
+	dev_queue_xmit(skb);
 }
 
 /*
@@ -880,7 +841,7 @@ static void sppp_cisco_send (struct sppp *sp, int type, long par1, long par2)
 	sp->obytes += skb->len;
 	skb->priority=TC_PRIO_CONTROL;
 	skb->dev = dev;
-	skb_queue_tail(&tx_queue, skb);
+	dev_queue_xmit(skb);
 }
 
 /**
@@ -895,15 +856,10 @@ static void sppp_cisco_send (struct sppp *sp, int type, long par1, long par2)
 int sppp_close (struct net_device *dev)
 {
 	struct sppp *sp = (struct sppp *)sppp_of(dev);
-	unsigned long flags;
-
-	spin_lock_irqsave(&sp->lock, flags);
 	sp->pp_link_state = SPPP_LINK_DOWN;
 	sp->lcp.state = LCP_STATE_CLOSED;
 	sp->ipcp.state = IPCP_STATE_CLOSED;
 	sppp_clear_timeout (sp);
-	spin_unlock_irqrestore(&sp->lock, flags);
-
 	return 0;
 }
 
@@ -922,18 +878,11 @@ EXPORT_SYMBOL(sppp_close);
 int sppp_open (struct net_device *dev)
 {
 	struct sppp *sp = (struct sppp *)sppp_of(dev);
-	unsigned long flags;
-
 	sppp_close(dev);
-
-	spin_lock_irqsave(&sp->lock, flags);
 	if (!(sp->pp_flags & PP_CISCO)) {
 		sppp_lcp_open (sp);
 	}
 	sp->pp_link_state = SPPP_LINK_DOWN;
-	spin_unlock_irqrestore(&sp->lock, flags);
-	sppp_flush_xmit();
-
 	return 0;
 }
 
@@ -958,11 +907,7 @@ EXPORT_SYMBOL(sppp_open);
 int sppp_reopen (struct net_device *dev)
 {
 	struct sppp *sp = (struct sppp *)sppp_of(dev);
-	unsigned long flags;
-
 	sppp_close(dev);
-
-	spin_lock_irqsave(&sp->lock, flags);
 	if (!(sp->pp_flags & PP_CISCO))
 	{
 		sp->lcp.magic = jiffies;
@@ -973,8 +918,6 @@ int sppp_reopen (struct net_device *dev)
 		sppp_set_timeout (sp, 1);
 	} 
 	sp->pp_link_state=SPPP_LINK_DOWN;
-	spin_unlock_irqrestore(&sp->lock, flags);
-
 	return 0;
 }
 
@@ -1069,9 +1012,6 @@ void sppp_attach(struct ppp_device *pd)
 	struct sppp *sp = &pd->sppp;
 	unsigned long flags;
 
-	/* Make sure embedding is safe for sppp_of */
-	BUG_ON(sppp_of(dev) != sp);
-
 	spin_lock_irqsave(&spppq_lock, flags);
 	/* Initialize keepalive handler. */
 	if (! spppq)
@@ -1095,7 +1035,6 @@ void sppp_attach(struct ppp_device *pd)
 	sp->lcp.state = LCP_STATE_CLOSED;
 	sp->ipcp.state = IPCP_STATE_CLOSED;
 	sp->pp_if = dev;
-	spin_lock_init(&sp->lock);
 	
 	/* 
 	 *	Device specific setup. All but interrupt handler and
@@ -1216,7 +1155,8 @@ static void sppp_ipcp_input (struct sppp *sp, struct sk_buff *skb)
 	struct net_device *dev = sp->pp_if;
 	int len = skb->len;
 
-	if (!pskb_may_pull(skb, sizeof(struct lcp_header))) {
+	if (len < 4) 
+	{
 		if (sp->pp_flags & PP_DEBUG)
 			printk (KERN_WARNING "%s: invalid ipcp packet length: %d bytes\n",
 				dev->name,  len);
@@ -1262,7 +1202,7 @@ static void sppp_ipcp_input (struct sppp *sp, struct sk_buff *skb)
 		} else {
 			/* Send Configure-Ack packet. */
 			sppp_cp_send (sp, PPP_IPCP, IPCP_CONF_ACK, h->ident,
-				0, NULL);
+				0, 0);
 			/* Change the state. */
 			if (sp->ipcp.state == IPCP_STATE_ACK_RCVD)
 				sp->ipcp.state = IPCP_STATE_OPENED;
@@ -1297,7 +1237,7 @@ static void sppp_ipcp_input (struct sppp *sp, struct sk_buff *skb)
 		break;
 	case IPCP_TERM_REQ:
 		/* Send Terminate-Ack packet. */
-		sppp_cp_send (sp, PPP_IPCP, IPCP_TERM_ACK, h->ident, 0, NULL);
+		sppp_cp_send (sp, PPP_IPCP, IPCP_TERM_ACK, h->ident, 0, 0);
 		/* Go to closed state. */
 		sp->ipcp.state = IPCP_STATE_CLOSED;
 		/* Initiate renegotiation. */
@@ -1332,7 +1272,7 @@ static void sppp_lcp_open (struct sppp *sp)
 static void sppp_ipcp_open (struct sppp *sp)
 {
 	sp->ipcp.confid = ++sp->pp_seq;
-	sppp_cp_send (sp, PPP_IPCP, IPCP_CONF_REQ, sp->ipcp.confid, 0, NULL);
+	sppp_cp_send (sp, PPP_IPCP, IPCP_CONF_REQ, sp->ipcp.confid, 0, 0);
 	sppp_set_timeout (sp, 2);
 }
 
@@ -1344,12 +1284,12 @@ static void sppp_cp_timeout (unsigned long arg)
 {
 	struct sppp *sp = (struct sppp*) arg;
 	unsigned long flags;
-
-	spin_lock_irqsave(&sp->lock, flags);
+	save_flags(flags);
+	cli();
 
 	sp->pp_flags &= ~PP_TIMO;
 	if (! (sp->pp_if->flags & IFF_UP) || (sp->pp_flags & PP_CISCO)) {
-		spin_unlock_irqrestore(&sp->lock, flags);
+		restore_flags(flags);
 		return;
 	}
 	switch (sp->lcp.state) {
@@ -1388,8 +1328,7 @@ static void sppp_cp_timeout (unsigned long arg)
 		}
 		break;
 	}
-	spin_unlock_irqrestore(&sp->lock, flags);
-	sppp_flush_xmit();
+	restore_flags(flags);
 }
 
 static char *sppp_lcp_type_name (u8 type)
@@ -1449,15 +1388,13 @@ static void sppp_print_bytes (u_char *p, u16 len)
 
 static int sppp_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *p)
 {
-	if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL)
-		return NET_RX_DROP;
 	sppp_input(dev,skb);
 	return 0;
 }
 
 struct packet_type sppp_packet_type = {
-	.type	= __constant_htons(ETH_P_WAN_PPP),
-	.func	= sppp_rcv,
+	type:	__constant_htons(ETH_P_WAN_PPP),
+	func:	sppp_rcv,
 };
 
 static char banner[] __initdata = 
@@ -1470,7 +1407,6 @@ static int __init sync_ppp_init(void)
 	if(debug)
 		debug=PP_DEBUG;
 	printk(banner);
-	skb_queue_head_init(&tx_queue);
 	dev_add_pack(&sppp_packet_type);
 	return 0;
 }
@@ -1483,6 +1419,6 @@ static void __exit sync_ppp_cleanup(void)
 
 module_init(sync_ppp_init);
 module_exit(sync_ppp_cleanup);
-module_param(debug, int, 0);
+MODULE_PARM(debug,"1i");
 MODULE_LICENSE("GPL");
 

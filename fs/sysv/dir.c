@@ -13,17 +13,16 @@
  *  SystemV/Coherent directory handling functions
  */
 
+#include <linux/fs.h>
+#include <linux/sysv_fs.h>
 #include <linux/pagemap.h>
-#include <linux/highmem.h>
-#include <linux/smp_lock.h>
-#include "sysv.h"
 
 static int sysv_readdir(struct file *, void *, filldir_t);
 
 struct file_operations sysv_dir_operations = {
-	.read		= generic_read_dir,
-	.readdir	= sysv_readdir,
-	.fsync		= sysv_sync_file,
+	read:		generic_read_dir,
+	readdir:	sysv_readdir,
+	fsync:		sysv_sync_file,
 };
 
 static inline void dir_put_page(struct page *page)
@@ -42,11 +41,10 @@ static int dir_commit_chunk(struct page *page, unsigned from, unsigned to)
 	struct inode *dir = (struct inode *)page->mapping->host;
 	int err = 0;
 
+	dir->i_version = ++event;
 	page->mapping->a_ops->commit_write(NULL, page, from, to);
-	if (IS_DIRSYNC(dir))
-		err = write_one_page(page, 1);
-	else
-		unlock_page(page);
+	if (IS_SYNC(dir))
+		err = waitfor_one_page(page);
 	return err;
 }
 
@@ -56,9 +54,9 @@ static struct page * dir_get_page(struct inode *dir, unsigned long n)
 	struct page *page = read_cache_page(mapping, n,
 				(filler_t*)mapping->a_ops->readpage, NULL);
 	if (!IS_ERR(page)) {
-		wait_on_page_locked(page);
+		wait_on_page(page);
 		kmap(page);
-		if (!PageUptodate(page))
+		if (!Page_Uptodate(page))
 			goto fail;
 	}
 	return page;
@@ -76,8 +74,6 @@ static int sysv_readdir(struct file * filp, void * dirent, filldir_t filldir)
 	unsigned offset = pos & ~PAGE_CACHE_MASK;
 	unsigned long n = pos >> PAGE_CACHE_SHIFT;
 	unsigned long npages = dir_pages(inode);
-
-	lock_kernel();
 
 	pos = (pos + SYSV_DIRSIZE-1) & ~(SYSV_DIRSIZE-1);
 	if (pos >= inode->i_size)
@@ -104,8 +100,7 @@ static int sysv_readdir(struct file * filp, void * dirent, filldir_t filldir)
 
 			over = filldir(dirent, name, strnlen(name,SYSV_NAMELEN),
 					(n<<PAGE_CACHE_SHIFT) | offset,
-					fs16_to_cpu(SYSV_SB(sb), de->inode),
-					DT_UNKNOWN);
+					fs16_to_cpu(sb, de->inode), DT_UNKNOWN);
 			if (over) {
 				dir_put_page(page);
 				goto done;
@@ -116,7 +111,8 @@ static int sysv_readdir(struct file * filp, void * dirent, filldir_t filldir)
 
 done:
 	filp->f_pos = (n << PAGE_CACHE_SHIFT) | offset;
-	unlock_kernel();
+	filp->f_version = inode->i_version;
+	UPDATE_ATIME(inode);
 	return 0;
 }
 
@@ -151,7 +147,7 @@ struct sysv_dir_entry *sysv_find_entry(struct dentry *dentry, struct page **res_
 
 	*res_page = NULL;
 
-	start = SYSV_I(dir)->i_dir_start_lookup;
+	start = dir->u.sysv_i.i_dir_start_lookup;
 	if (start >= npages)
 		start = 0;
 	n = start;
@@ -180,7 +176,7 @@ struct sysv_dir_entry *sysv_find_entry(struct dentry *dentry, struct page **res_
 	return NULL;
 
 found:
-	SYSV_I(dir)->i_dir_start_lookup = n;
+	dir->u.sysv_i.i_dir_start_lookup = n;
 	*res_page = page;
 	return de;
 }
@@ -229,17 +225,16 @@ got_it:
 		goto out_unlock;
 	memcpy (de->name, name, namelen);
 	memset (de->name + namelen, 0, SYSV_DIRSIZE - namelen - 2);
-	de->inode = cpu_to_fs16(SYSV_SB(inode->i_sb), inode->i_ino);
+	de->inode = cpu_to_fs16(inode->i_sb, inode->i_ino);
 	err = dir_commit_chunk(page, from, to);
-	dir->i_mtime = dir->i_ctime = CURRENT_TIME_SEC;
+	dir->i_mtime = dir->i_ctime = CURRENT_TIME;
 	mark_inode_dirty(dir);
+out_unlock:
+	UnlockPage(page);
 out_page:
 	dir_put_page(page);
 out:
 	return err;
-out_unlock:
-	unlock_page(page);
-	goto out_page;
 }
 
 int sysv_delete_entry(struct sysv_dir_entry *de, struct page *page)
@@ -257,8 +252,9 @@ int sysv_delete_entry(struct sysv_dir_entry *de, struct page *page)
 		BUG();
 	de->inode = 0;
 	err = dir_commit_chunk(page, from, to);
+	UnlockPage(page);
 	dir_put_page(page);
-	inode->i_ctime = inode->i_mtime = CURRENT_TIME_SEC;
+	inode->i_ctime = inode->i_mtime = CURRENT_TIME;
 	mark_inode_dirty(inode);
 	return err;
 }
@@ -273,26 +269,23 @@ int sysv_make_empty(struct inode *inode, struct inode *dir)
 
 	if (!page)
 		return -ENOMEM;
-	kmap(page);
 	err = mapping->a_ops->prepare_write(NULL, page, 0, 2 * SYSV_DIRSIZE);
-	if (err) {
-		unlock_page(page);
+	if (err)
 		goto fail;
-	}
 
 	base = (char*)page_address(page);
 	memset(base, 0, PAGE_CACHE_SIZE);
 
 	de = (struct sysv_dir_entry *) base;
-	de->inode = cpu_to_fs16(SYSV_SB(inode->i_sb), inode->i_ino);
+	de->inode = cpu_to_fs16(inode->i_sb, inode->i_ino);
 	strcpy(de->name,".");
 	de++;
-	de->inode = cpu_to_fs16(SYSV_SB(inode->i_sb), dir->i_ino);
+	de->inode = cpu_to_fs16(inode->i_sb, dir->i_ino);
 	strcpy(de->name,"..");
 
 	err = dir_commit_chunk(page, 0, 2 * SYSV_DIRSIZE);
 fail:
-	kunmap(page);
+	UnlockPage(page);
 	page_cache_release(page);
 	return err;
 }
@@ -325,8 +318,7 @@ int sysv_empty_dir(struct inode * inode)
 			if (de->name[0] != '.')
 				goto not_empty;
 			if (!de->name[1]) {
-				if (de->inode == cpu_to_fs16(SYSV_SB(sb),
-							inode->i_ino))
+				if (de->inode == cpu_to_fs16(sb, inode->i_ino))
 					continue;
 				goto not_empty;
 			}
@@ -355,10 +347,11 @@ void sysv_set_link(struct sysv_dir_entry *de, struct page *page,
 	err = page->mapping->a_ops->prepare_write(NULL, page, from, to);
 	if (err)
 		BUG();
-	de->inode = cpu_to_fs16(SYSV_SB(inode->i_sb), inode->i_ino);
+	de->inode = cpu_to_fs16(inode->i_sb, inode->i_ino);
 	err = dir_commit_chunk(page, from, to);
+	UnlockPage(page);
 	dir_put_page(page);
-	dir->i_mtime = dir->i_ctime = CURRENT_TIME_SEC;
+	dir->i_mtime = dir->i_ctime = CURRENT_TIME;
 	mark_inode_dirty(dir);
 }
 
@@ -381,7 +374,7 @@ ino_t sysv_inode_by_name(struct dentry *dentry)
 	ino_t res = 0;
 	
 	if (de) {
-		res = fs16_to_cpu(SYSV_SB(dentry->d_sb), de->inode);
+		res = fs16_to_cpu(dentry->d_sb, de->inode);
 		dir_put_page(page);
 	}
 	return res;

@@ -6,30 +6,31 @@
  * for more details.
  *
  * Copyright (c) 1998 Harald Koerfgen
- * Copyright (C) 2002 Maciej W. Rozycki
+ *
+ * $Id: wbflush.h,v 1.1.1.1 2003/06/23 22:18:41 jharrell Exp $
  */
-#ifndef _ASM_WBFLUSH_H
-#define _ASM_WBFLUSH_H
+#ifndef __ASM_MIPS_WBFLUSH_H
+#define __ASM_MIPS_WBFLUSH_H
 
 #include <linux/config.h>
 
-#ifdef CONFIG_CPU_HAS_WB
+#if defined(CONFIG_CPU_HAS_WB)
+/*
+ * R2000 or R3000
+ */
+extern void (*__wbflush) (void);
 
-extern void (*__wbflush)(void);
+#define wbflush() __wbflush()
+
+#else
+/*
+ * we don't need no stinkin' wbflush
+ */
+
+#define wbflush()  do { } while(0)
+
+#endif
+
 extern void wbflush_setup(void);
 
-#define wbflush()			\
-	do {				\
-		__sync();		\
-		__wbflush();		\
-	} while (0)
-
-#else /* !CONFIG_CPU_HAS_WB */
-
-#define wbflush_setup() do { } while (0)
-
-#define wbflush() fast_iob()
-
-#endif /* !CONFIG_CPU_HAS_WB */
-
-#endif /* _ASM_WBFLUSH_H */
+#endif /* __ASM_MIPS_WBFLUSH_H */

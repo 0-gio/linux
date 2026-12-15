@@ -1,4 +1,7 @@
 /*
+ * BK Id: SCCS/s.amigaints.h 1.8 11/01/01 16:51:35 trini
+ */
+/*
 ** amigaints.h -- Amiga Linux interrupt handling structs and prototypes
 **
 ** Copyright 1992 by Greg Harp

@@ -31,37 +31,43 @@
 
 #define LinuxVersionCode(v, p, s) (((v)<<16)+((p)<<8)+(s))
 
-#include <linux/config.h>  
-#include <linux/interrupt.h>  
-#include <linux/module.h>
-#include <linux/version.h> 
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/delay.h>
 #include <linux/timer.h>
-#include <linux/init.h>
 #include <linux/ioport.h>  // request_region() prototype
+#include <linux/vmalloc.h> // ioremap()
+#if LINUX_VERSION_CODE >= LinuxVersionCode(2,4,7)
 #include <linux/completion.h>
-
+#endif
+#ifdef __alpha__
+#define __KERNEL_SYSCALLS__
+#endif
+#include <asm/unistd.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>   // ioctl related
 #include <asm/irq.h>
 #include <linux/spinlock.h>
-#include "scsi.h"
-#include <scsi/scsi_host.h>
+#include "sd.h"
 #include <scsi/scsi_ioctl.h>
+#include "hosts.h"
 #include "cpqfcTSchip.h"
 #include "cpqfcTSstructs.h"
 #include "cpqfcTStrigger.h"
 
 #include "cpqfcTS.h"
 
+#include <linux/config.h>  
+#include <linux/module.h>
+#include <linux/version.h> 
+
 /* Embedded module documentation macros - see module.h */
 MODULE_AUTHOR("Compaq Computer Corporation");
-MODULE_DESCRIPTION("Driver for Compaq 64-bit/66Mhz PCI Fibre Channel HBA v. 2.5.4");
+MODULE_DESCRIPTION("Driver for Compaq 64-bit/66Mhz PCI Fibre Channel HBA v. 2.1.1");
 MODULE_LICENSE("GPL");
   
 int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev, unsigned int reset_flags);
@@ -98,16 +104,15 @@ static struct proc_dir_entry proc_scsi_cpqfcTS =
 #  define CPQFC_WAIT_FOR_COMPLETION(x) down(x)
 #endif
 
-static int cpqfc_alloc_private_data_pool(CPQFCHBA *hba);
-
 /* local function to load our per-HBA (local) data for chip
    registers, FC link state, all FC exchanges, etc.
 
    We allocate space and compute address offsets for the
    most frequently accessed addresses; others (like World Wide
    Name) are not necessary.
+   
 */
-static void Cpqfc_initHBAdata(CPQFCHBA *cpqfcHBAdata, struct pci_dev *PciDev )
+static void Cpqfc_initHBAdata( CPQFCHBA *cpqfcHBAdata, struct pci_dev *PciDev )
 {
              
   cpqfcHBAdata->PciDev = PciDev; // copy PCI info ptr
@@ -183,7 +188,7 @@ static void Cpqfc_initHBAdata(CPQFCHBA *cpqfcHBAdata, struct pci_dev *PciDev )
   DEBUG_PCI(printk("    IOBaseU = %x\n", 
     cpqfcHBAdata->fcChip.Registers.IOBaseU));
   
-  /* printk(" ioremap'd Membase: %p\n", cpqfcHBAdata->fcChip.Registers.ReMapMemBase); */
+  printk(" ioremap'd Membase: %p\n", cpqfcHBAdata->fcChip.Registers.ReMapMemBase);
   
   DEBUG_PCI(printk("    SFQconsumerIndex.address = %p\n", 
     cpqfcHBAdata->fcChip.Registers.SFQconsumerIndex.address));
@@ -216,15 +221,12 @@ static void Cpqfc_initHBAdata(CPQFCHBA *cpqfcHBAdata, struct pci_dev *PciDev )
   cpqfcHBAdata->fcChip.InitializeTachyon = CpqTsInitializeTachLite;  
   cpqfcHBAdata->fcChip.LaserControl = CpqTsLaserControl;  
   cpqfcHBAdata->fcChip.ProcessIMQEntry = CpqTsProcessIMQEntry;
-  cpqfcHBAdata->fcChip.InitializeFrameManager = CpqTsInitializeFrameManager;
+  cpqfcHBAdata->fcChip.InitializeFrameManager = CpqTsInitializeFrameManager;;  
   cpqfcHBAdata->fcChip.ReadWriteWWN = CpqTsReadWriteWWN;
   cpqfcHBAdata->fcChip.ReadWriteNVRAM = CpqTsReadWriteNVRAM;
 
-      if (cpqfc_alloc_private_data_pool(cpqfcHBAdata) != 0) {
-		printk(KERN_WARNING 
-			"cpqfc: unable to allocate pool for passthru ioctls.  "
-			"Passthru ioctls disabled.\n");
-      }
+ 
+
 }
 
 
@@ -240,7 +242,7 @@ static void launch_FCworker_thread(struct Scsi_Host *HostAdapter)
   cpqfcHBAdata->notify_wt = &sem;
 
   /* must unlock before kernel_thread(), for it may cause a reschedule. */
-  spin_unlock_irq(HostAdapter->host_lock);
+  spin_unlock_irq(&io_request_lock);
   kernel_thread((int (*)(void *))cpqfcTSWorkerThread, 
                           (void *) HostAdapter, 0);
   /*
@@ -248,7 +250,7 @@ static void launch_FCworker_thread(struct Scsi_Host *HostAdapter)
 
    */
   down (&sem);
-  spin_lock_irq(HostAdapter->host_lock);
+  spin_lock_irq(&io_request_lock);
   cpqfcHBAdata->notify_wt = NULL;
 
   LEAVE("launch_FC_worker_thread");
@@ -259,22 +261,10 @@ static void launch_FCworker_thread(struct Scsi_Host *HostAdapter)
 /* "Entry" point to discover if any supported PCI 
    bus adapter can be found
 */
-/* We're supporting:
- * Compaq 64-bit, 66MHz HBA with Tachyon TS
- * Agilent XL2 
- * HP Tachyon
- */
-#define HBA_TYPES 3
-
-#ifndef PCI_DEVICE_ID_COMPAQ_
-#define PCI_DEVICE_ID_COMPAQ_TACHYON	0xa0fc
-#endif
-
-static struct SupportedPCIcards cpqfc_boards[] __initdata = {
-	{PCI_VENDOR_ID_COMPAQ, PCI_DEVICE_ID_COMPAQ_TACHYON},
-	{PCI_VENDOR_ID_HP, PCI_DEVICE_ID_HP_TACHLITE},
-	{PCI_VENDOR_ID_HP, PCI_DEVICE_ID_HP_TACHYON},
-};
+// We're supporting:
+// Compaq 64-bit, 66MHz HBA with Tachyon TS
+// Agilent XL2 
+#define HBA_TYPES 2
 
 
 int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
@@ -284,47 +274,51 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
   struct Scsi_Host *HostAdapter = NULL;
   CPQFCHBA *cpqfcHBAdata = NULL; 
   struct timer_list *cpqfcTStimer = NULL;
+  SupportedPCIcards PCIids[HBA_TYPES];
   int i;
-
+  
   ENTER("cpqfcTS_detect");
-
+  
 #if LINUX_VERSION_CODE < LinuxVersionCode(2,3,27)
   ScsiHostTemplate->proc_dir = &proc_scsi_cpqfcTS;
 #else
   ScsiHostTemplate->proc_name = "cpqfcTS";
 #endif
+  
+  if( pci_present() == 0) // no PCI busses?
+  {
+    printk( "  no PCI bus?@#!\n");
+    return NumberOfAdapters;
+  }
+
+  // what HBA adapters are we supporting?
+  PCIids[0].vendor_id = PCI_VENDOR_ID_COMPAQ;
+  PCIids[0].device_id = CPQ_DEVICE_ID;
+  PCIids[1].vendor_id = PCI_VENDOR_ID_HP; // i.e. 103Ch (Agilent == HP for now)
+  PCIids[1].device_id = AGILENT_XL2_ID;   // i.e. 1029h
 
   for( i=0; i < HBA_TYPES; i++)
   {
     // look for all HBAs of each type
 
-    while((PciDev = pci_find_device(cpqfc_boards[i].vendor_id,
-				    cpqfc_boards[i].device_id, PciDev)))
+    while( (PciDev =
+      pci_find_device( PCIids[i].vendor_id, PCIids[i].device_id, PciDev) ))
     {
-
-      if (pci_enable_device(PciDev)) {
-	printk(KERN_ERR
-		"cpqfc: can't enable PCI device at %s\n", pci_name(PciDev));
-	goto err_continue;
-      }
 
       if (pci_set_dma_mask(PciDev, CPQFCTS_DMA_MASK) != 0) {
 	printk(KERN_WARNING 
 		"cpqfc: HBA cannot support required DMA mask, skipping.\n");
-	goto err_disable_dev;
+	continue;
       }
 
       // NOTE: (kernel 2.2.12-32) limits allocation to 128k bytes...
-      /* printk(" scsi_register allocating %d bytes for FC HBA\n",
-		      (ULONG)sizeof(CPQFCHBA)); */
+      printk(" scsi_register allocating %d bytes for FC HBA\n",
+		      (ULONG)sizeof(CPQFCHBA));
 
       HostAdapter = scsi_register( ScsiHostTemplate, sizeof( CPQFCHBA ) );
       
-      if(HostAdapter == NULL) {
-	printk(KERN_WARNING
-		"cpqfc: can't register SCSI HBA, skipping.\n");
-      	goto err_disable_dev;
-      }
+      if(HostAdapter == NULL)
+      	continue;
       DEBUG_PCI( printk("  HBA found!\n"));
       DEBUG_PCI( printk("  HostAdapter->PciDev->irq = %u\n", PciDev->irq) );
       DEBUG_PCI(printk("  PciDev->baseaddress[0]= %lx\n", 
@@ -336,6 +330,7 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
       DEBUG_PCI(printk("  PciDev->baseaddress[3]= %lx\n", 
 				PciDev->resource[3].start));
 
+      scsi_set_pci_device(HostAdapter, PciDev);      
       HostAdapter->irq = PciDev->irq;  // copy for Scsi layers
       
       // HP Tachlite uses two (255-byte) ranges of Port I/O (lower & upper),
@@ -366,7 +361,7 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
       Cpqfc_initHBAdata( cpqfcHBAdata, PciDev ); // fill MOST fields
      
       cpqfcHBAdata->HBAnum = NumberOfAdapters;
-      spin_lock_init(&cpqfcHBAdata->hba_spinlock);
+      cpqfcHBAdata->hba_spinlock = SPIN_LOCK_UNLOCKED;
 
       // request necessary resources and check for conflicts
       if( request_irq( HostAdapter->irq,
@@ -375,39 +370,42 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
 	               DEV_NAME,
 		       HostAdapter) )
       {
-	printk(KERN_WARNING "cpqfc: IRQ %u already used\n", HostAdapter->irq);
-	goto err_unregister;
+	printk(" IRQ %u already used\n", HostAdapter->irq);
+        scsi_unregister( HostAdapter);
+	continue;
       }
 
       // Since we have two 256-byte I/O port ranges (upper
       // and lower), check them both
-      if( !request_region( cpqfcHBAdata->fcChip.Registers.IOBaseU,
-      	                   0xff, DEV_NAME ) )
+      if( check_region( cpqfcHBAdata->fcChip.Registers.IOBaseU, 0xff) )
       {
-	printk(KERN_WARNING "cpqfc: address in use: %x\n",
+	printk("  cpqfcTS address in use: %x\n", 
 			cpqfcHBAdata->fcChip.Registers.IOBaseU);
-	goto err_free_irq;
+	free_irq( HostAdapter->irq, HostAdapter);
+        scsi_unregister( HostAdapter);
+	continue;
       }	
       
-      if( !request_region( cpqfcHBAdata->fcChip.Registers.IOBaseL,
-      			   0xff, DEV_NAME ) )
+      if( check_region( cpqfcHBAdata->fcChip.Registers.IOBaseL, 0xff) )
       {
-  	printk(KERN_WARNING "cpqfc: address in use: %x\n",
+  	printk("  cpqfcTS address in use: %x\n", 
 	      			cpqfcHBAdata->fcChip.Registers.IOBaseL);
-	goto err_release_region_U;
+	free_irq( HostAdapter->irq, HostAdapter);
+        scsi_unregister( HostAdapter);
+	continue;
       }	
       
-      // OK, we have grabbed everything we need now.
-      DEBUG_PCI(printk("  Reserved 255 I/O addresses @ %x\n",
+      // OK, we should be able to grab everything we need now.
+      request_region( cpqfcHBAdata->fcChip.Registers.IOBaseL, 0xff, DEV_NAME);
+      request_region( cpqfcHBAdata->fcChip.Registers.IOBaseU, 0xff, DEV_NAME);
+      DEBUG_PCI(printk("  Requesting 255 I/O addresses @ %x\n",
         cpqfcHBAdata->fcChip.Registers.IOBaseL ));
-      DEBUG_PCI(printk("  Reserved 255 I/O addresses @ %x\n",
+      DEBUG_PCI(printk("  Requesting 255 I/O addresses @ %x\n",
         cpqfcHBAdata->fcChip.Registers.IOBaseU ));
 
-     
- 
+      
       // start our kernel worker thread
 
-      spin_lock_irq(HostAdapter->host_lock);
       launch_FCworker_thread(HostAdapter);
 
 
@@ -426,7 +424,7 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
       // now initialize our hardware...
       if (cpqfcHBAdata->fcChip.InitializeTachyon( cpqfcHBAdata, 1,1)) {
 	printk(KERN_WARNING "cpqfc: initialization of HBA hardware failed.\n");
-	goto err_release_region_L;
+	// FIXME: might want to do something better than nothing here.
       }
 
       cpqfcHBAdata->fcStatsTime = jiffies;  // (for FC Statistics delta)
@@ -447,31 +445,15 @@ int cpqfcTS_detect(Scsi_Host_Template *ScsiHostTemplate)
 	
 	unsigned long stop_time;
 
-	spin_unlock_irq(HostAdapter->host_lock);
+        spin_unlock_irq(&io_request_lock);
 	stop_time = jiffies + 4*HZ;
         while ( time_before(jiffies, stop_time) ) 
 	  	schedule();  // (our worker task needs to run)
 
+	spin_lock_irq(&io_request_lock);
       }
       
-      spin_lock_irq(HostAdapter->host_lock);
       NumberOfAdapters++; 
-      spin_unlock_irq(HostAdapter->host_lock);
-
-      continue;
-
-err_release_region_L:
-      release_region( cpqfcHBAdata->fcChip.Registers.IOBaseL, 0xff );
-err_release_region_U:
-      release_region( cpqfcHBAdata->fcChip.Registers.IOBaseU, 0xff );
-err_free_irq:
-      free_irq( HostAdapter->irq, HostAdapter);
-err_unregister:
-      scsi_unregister( HostAdapter);
-err_disable_dev:
-      pci_disable_device( PciDev );
-err_continue:
-      continue;
     } // end of while()
   }
 
@@ -480,108 +462,54 @@ err_continue:
   return NumberOfAdapters;
 }
 
-#ifdef SUPPORT_RESET
 static void my_ioctl_done (Scsi_Cmnd * SCpnt)
 {
     struct request * req;
     
-    req = SCpnt->request;
+    req = &SCpnt->request;
     req->rq_status = RQ_SCSI_DONE; /* Busy, but indicate request done */
   
     if (req->CPQFC_WAITING != NULL)
 	CPQFC_COMPLETE(req->CPQFC_WAITING);
 }   
-#endif
 
-static int cpqfc_alloc_private_data_pool(CPQFCHBA *hba)
-{
-	hba->private_data_bits = NULL;
-	hba->private_data_pool = NULL;
-	hba->private_data_bits = 
-		kmalloc(((CPQFC_MAX_PASSTHRU_CMDS+BITS_PER_LONG-1) /
-				BITS_PER_LONG)*sizeof(unsigned long), 
-				GFP_KERNEL);
-	if (hba->private_data_bits == NULL)
-		return -1;
-	memset(hba->private_data_bits, 0,
-		((CPQFC_MAX_PASSTHRU_CMDS+BITS_PER_LONG-1) /
-				BITS_PER_LONG)*sizeof(unsigned long));
-	hba->private_data_pool = kmalloc(sizeof(cpqfc_passthru_private_t) *
-			CPQFC_MAX_PASSTHRU_CMDS, GFP_KERNEL);
-	if (hba->private_data_pool == NULL) {
-		kfree(hba->private_data_bits);
-		hba->private_data_bits = NULL;
-		return -1;
-	}
-	return 0;
-}
 
-static void cpqfc_free_private_data_pool(CPQFCHBA *hba)
-{
-	kfree(hba->private_data_bits);
-	kfree(hba->private_data_pool);
-}
 
-int is_private_data_of_cpqfc(CPQFCHBA *hba, void *pointer)
-{
-	/* Is pointer within our private data pool?
-	   We use Scsi_Request->upper_private_data (normally
-	   reserved for upper layer drivers, e.g. the sg driver)
-	   We check to see if the pointer is ours by looking at
-	   its address.  Is this ok?   Hmm, it occurs to me that
-	   a user app might do something bad by using sg to send
-	   a cpqfc passthrough ioctl with upper_data_private
-	   forged to be somewhere in our pool..., though they'd
-	   normally have to be root already to do this.  */
-
-	return (pointer != NULL && 
-		pointer >= (void *) hba->private_data_pool && 
-		pointer < (void *) hba->private_data_pool + 
-			sizeof(*hba->private_data_pool) * 
-				CPQFC_MAX_PASSTHRU_CMDS);
-}
-
-cpqfc_passthru_private_t *cpqfc_alloc_private_data(CPQFCHBA *hba)
-{
-	int i;
-
-	do {
-		i = find_first_zero_bit(hba->private_data_bits, 
-			CPQFC_MAX_PASSTHRU_CMDS);
-		if (i == CPQFC_MAX_PASSTHRU_CMDS)
-			return NULL;
-	} while ( test_and_set_bit(i & (BITS_PER_LONG - 1), 
-			hba->private_data_bits+(i/BITS_PER_LONG)) != 0);
-	return &hba->private_data_pool[i];
-}
-
-void cpqfc_free_private_data(CPQFCHBA *hba, cpqfc_passthru_private_t *data)
-{
-	int i;
-	i = data - hba->private_data_pool;
-	clear_bit(i&(BITS_PER_LONG-1), 
-			hba->private_data_bits+(i/BITS_PER_LONG));
-}
-
-int cpqfcTS_ioctl( struct scsi_device *ScsiDev, int Cmnd, void *arg)
+int cpqfcTS_ioctl( Scsi_Device *ScsiDev, int Cmnd, void *arg)
 {
   int result = 0;
   struct Scsi_Host *HostAdapter = ScsiDev->host;
   CPQFCHBA *cpqfcHBAdata = (CPQFCHBA *)HostAdapter->hostdata;
   PTACHYON fcChip = &cpqfcHBAdata->fcChip;
-  PFC_LOGGEDIN_PORT pLoggedInPort = NULL;
-  struct scsi_cmnd *DumCmnd;
+  PFC_LOGGEDIN_PORT pLoggedInPort;
+  Scsi_Cmnd DumCmnd;
   int i, j;
   VENDOR_IOCTL_REQ ioc;
   cpqfc_passthru_t *vendor_cmd;
   Scsi_Device *SDpnt;
-  Scsi_Request *ScsiPassThruReq;
-  cpqfc_passthru_private_t *privatedata;
+  Scsi_Cmnd *ScsiPassThruCmnd;
 
   ENTER("cpqfcTS_ioctl ");
-
-    // printk("ioctl CMND %d", Cmnd);
-    switch (Cmnd) {
+  
+  // can we find an FC device mapping to this SCSI target?
+  DumCmnd.channel = ScsiDev->channel;		// For searching
+  DumCmnd.target  = ScsiDev->id;
+  pLoggedInPort = fcFindLoggedInPort( fcChip,
+    &DumCmnd, // search Scsi Nexus
+    0,        // DON'T search linked list for FC port id
+    NULL,     // DON'T search linked list for FC WWN
+    NULL);    // DON'T care about end of list
+ 
+  if( pLoggedInPort == NULL )      // not found!
+  {
+    result = -ENXIO;
+  }
+ 
+  else  // we know what FC device to operate on...
+  {
+	// printk("ioctl CMND %d", Cmnd);
+    switch (Cmnd) 
+    {
       // Passthrough provides a mechanism to bypass the RAID
       // or other controller and talk directly to the devices
       // (e.g. physical disk drive)
@@ -590,17 +518,13 @@ int cpqfcTS_ioctl( struct scsi_device *ScsiDev, int Cmnd, void *arg)
       case CPQFCTS_SCSI_PASSTHRU:
       {
 	void *buf = NULL; // for kernel space buffer for user data
-
-	/* Check that our pool got allocated ok. */
-	if (cpqfcHBAdata->private_data_pool == NULL)
-		return -ENOMEM;
 	
 	if( !arg)
 	  return -EINVAL;
 
 	// must be super user to send stuff directly to the
 	// controller and/or physical drives...
-	if( !capable(CAP_SYS_RAWIO) )
+	if( !suser() )
 	  return -EPERM;
 
 	// copy the caller's struct to our space.
@@ -616,80 +540,94 @@ int cpqfcTS_ioctl( struct scsi_device *ScsiDev, int Cmnd, void *arg)
 	  if( !buf)
 	    return -ENOMEM;
 	}
-        // Now build a Scsi_Request to pass down...
-        ScsiPassThruReq = scsi_allocate_request(ScsiDev, GFP_KERNEL);
-	if (ScsiPassThruReq == NULL) {
-		kfree(buf);
-		return -ENOMEM;
-	}
-	ScsiPassThruReq->upper_private_data = 
-			cpqfc_alloc_private_data(cpqfcHBAdata);
-	if (ScsiPassThruReq->upper_private_data == NULL) {
-		kfree(buf);
-		scsi_release_request(ScsiPassThruReq); // "de-allocate"
-		return -ENOMEM;
-	}
 
-	if (vendor_cmd->rw_flag == VENDOR_WRITE_OPCODE) {
-		if (vendor_cmd->len) { // Need data from user?
-        		if (copy_from_user(buf, vendor_cmd->bufp, 
-						vendor_cmd->len)) {
-				kfree(buf);
-				cpqfc_free_private_data(cpqfcHBAdata, 
-					ScsiPassThruReq->upper_private_data);
-				scsi_release_request(ScsiPassThruReq);
-				return( -EFAULT);
-			}
-		}
-		ScsiPassThruReq->sr_data_direction = DMA_TO_DEVICE; 
-	} else if (vendor_cmd->rw_flag == VENDOR_READ_OPCODE) {
-		ScsiPassThruReq->sr_data_direction = DMA_FROM_DEVICE;
-	} else
-		// maybe this means a bug in the user app
-		ScsiPassThruReq->sr_data_direction = DMA_BIDIRECTIONAL;
+        // Now build a SCSI_CMND to pass down...
+	// This function allocates and sets Scsi_Cmnd ptrs such as
+	//  ->channel, ->target, ->host
+        ScsiPassThruCmnd = scsi_allocate_device(ScsiDev, 1, 1);
+
+        // Need data from user?
+	// make sure caller's buffer is in kernel space.
+	if( (vendor_cmd->rw_flag == VENDOR_WRITE_OPCODE) &&
+	    vendor_cmd->len)
+        if(  copy_from_user( buf, vendor_cmd->bufp, vendor_cmd->len))
+		return( -EFAULT);
 	    
-	ScsiPassThruReq->sr_cmd_len = 0; // set correctly by scsi_do_req()
-	ScsiPassThruReq->sr_sense_buffer[0] = 0;
-	ScsiPassThruReq->sr_sense_buffer[2] = 0;
+	// copy the CDB (if/when MAX_COMMAND_SIZE is 16, remove copy below)
+        memcpy( &ScsiPassThruCmnd->cmnd[0], 
+		&vendor_cmd->cdb[0], 
+		MAX_COMMAND_SIZE);  
+        // we want to copy all 16 bytes into the FCP-SCSI CDB,
+	// although the actual passthru only uses up to the
+	// first 12.
+	
+	ScsiPassThruCmnd->cmd_len = 16; // sizeof FCP-SCSI CDB
 
-        // We copy the scheme used by sd.c:spinup_disk() to submit commands
+	// Unfortunately, the SCSI command cmnd[] field has only
+	// 12 bytes.  Ideally the MAX_COMMAND_SIZE should be increased
+	// to 16 for newer Fibre Channel and SCSI-3 larger CDBs.
+	// However, to avoid a mandatory kernel rebuild, we use the SCp
+	// spare field to store the extra 4 bytes ( ugly :-(
+
+	if( MAX_COMMAND_SIZE < 16)
+	{
+          memcpy( &ScsiPassThruCmnd->SCp.buffers_residual,
+		  &vendor_cmd->cdb[12], 4);
+	}	  
+                  
+	
+        ScsiPassThruCmnd->SCp.sent_command = 1; // PASSTHRU!
+	                                        // suppress LUN masking
+	                                        // and VSA logic
+
+	// Use spare fields to copy FCP-SCSI LUN address info...
+        ScsiPassThruCmnd->SCp.phase = vendor_cmd->bus;
+	ScsiPassThruCmnd->SCp.have_data_in = vendor_cmd->pdrive;
+
+        // We copy the scheme used by scsi.c to submit commands
 	// to our own HBA.  We do this in order to stall the
 	// thread calling the IOCTL until it completes, and use
 	// the same "_quecommand" function for synchronizing
 	// FC Link events with our "worker thread".
 
-	privatedata = ScsiPassThruReq->upper_private_data;
-	privatedata->bus = vendor_cmd->bus;
-	privatedata->pdrive = vendor_cmd->pdrive;
+        {
+          CPQFC_DECLARE_COMPLETION(wait);
+          ScsiPassThruCmnd->request.CPQFC_WAITING = &wait;
+          // eventually gets us to our own _quecommand routine
+          scsi_do_cmd( ScsiPassThruCmnd, &vendor_cmd->cdb[0], 
+	       buf, 
+	       vendor_cmd->len, 
+	       my_ioctl_done, 
+	       10*HZ, 1);// timeout,retries
+          // Other I/Os can now resume; we wait for our ioctl
+	  // command to complete
+	  CPQFC_WAIT_FOR_COMPLETION(&wait);
+          ScsiPassThruCmnd->request.CPQFC_WAITING = NULL;
+        }
 	
-        // eventually gets us to our own _quecommand routine
-	scsi_wait_req(ScsiPassThruReq, 
-		&vendor_cmd->cdb[0], buf, vendor_cmd->len, 
-		10*HZ,  // timeout
-		1);	// retries
-        result = ScsiPassThruReq->sr_result;
+        result = ScsiPassThruCmnd->result;
 
         // copy any sense data back to caller
         if( result != 0 )
 	{
 	  memcpy( vendor_cmd->sense_data, // see struct def - size=40
-		  ScsiPassThruReq->sr_sense_buffer, 
-		  sizeof(ScsiPassThruReq->sr_sense_buffer) <
-                  sizeof(vendor_cmd->sense_data)           ?
-                  sizeof(ScsiPassThruReq->sr_sense_buffer) :
-                  sizeof(vendor_cmd->sense_data)
-                ); 
+		  ScsiPassThruCmnd->sense_buffer, 
+		  sizeof(ScsiPassThruCmnd->sense_buffer)); 
 	}
-        SDpnt = ScsiPassThruReq->sr_device;
-	/* upper_private_data is already freed in call_scsi_done() */
-        scsi_release_request(ScsiPassThruReq); // "de-allocate"
-        ScsiPassThruReq = NULL;
+        SDpnt = ScsiPassThruCmnd->device;
+        scsi_release_command(ScsiPassThruCmnd); // "de-allocate"
+        ScsiPassThruCmnd = NULL;
+
+        // if (!SDpnt->was_reset && SDpnt->scsi_request_fn)
+        //  (*SDpnt->scsi_request_fn)();
+
+        wake_up(&SDpnt->scpnt_wait);
 
 	// need to pass data back to user (space)?
 	if( (vendor_cmd->rw_flag == VENDOR_READ_OPCODE) &&
 	     vendor_cmd->len )
         if(  copy_to_user( vendor_cmd->bufp, buf, vendor_cmd->len))
-		result = -EFAULT;
+		return( -EFAULT);
 
         if( buf) 
 	  kfree( buf);
@@ -732,27 +670,10 @@ int cpqfcTS_ioctl( struct scsi_device *ScsiDev, int Cmnd, void *arg)
 
 
       case CPQFC_IOCTL_FC_TARGET_ADDRESS:
-	// can we find an FC device mapping to this SCSI target?
-/* 	DumCmnd.channel = ScsiDev->channel; */		// For searching
-/* 	DumCmnd.target  = ScsiDev->id; */
-/* 	DumCmnd.lun     = ScsiDev->lun; */
-
-	DumCmnd = scsi_get_command (ScsiDev, GFP_KERNEL);
-	if (!DumCmnd)
-		return -ENOMEM;
-	
-	pLoggedInPort = fcFindLoggedInPort( fcChip,
-		DumCmnd, // search Scsi Nexus
-		0,        // DON'T search linked list for FC port id
-		NULL,     // DON'T search linked list for FC WWN
-		NULL);    // DON'T care about end of list
-	scsi_put_command (DumCmnd);
-	if (pLoggedInPort == NULL) {
-		result = -ENXIO;
-		break;
-	}
-	result = access_ok(VERIFY_WRITE, arg, sizeof(Scsi_FCTargAddress)) ? 0 : -EFAULT;
-	if (result) break;
+      result = 
+        verify_area(VERIFY_WRITE, arg, sizeof(Scsi_FCTargAddress));
+      if (result) 
+	break;
  
       put_user(pLoggedInPort->port_id,
 		&((Scsi_FCTargAddress *) arg)->host_port_id);
@@ -779,6 +700,7 @@ int cpqfcTS_ioctl( struct scsi_device *ScsiDev, int Cmnd, void *arg)
       result = -EINVAL;
       break;
     }
+  }
 
   LEAVE("cpqfcTS_ioctl");
   return result;
@@ -816,7 +738,6 @@ int cpqfcTS_release(struct Scsi_Host *HostAdapter)
     
   }
 
-  cpqfc_free_private_data_pool(cpqfcHBAdata);
   // free Linux resources
   DEBUG_PCI( printk(" cpqfcTS: freeing resources...\n"));
   free_irq( HostAdapter->irq, HostAdapter);
@@ -828,7 +749,6 @@ int cpqfcTS_release(struct Scsi_Host *HostAdapter)
       cpqfcHBAdata->fcChip.Registers.ReMapMemBase)
     vfree( cpqfcHBAdata->fcChip.Registers.ReMapMemBase);
 */
-  pci_disable_device( cpqfcHBAdata->PciDev);
 
   LEAVE("cpqfcTS_release");
   return 0;
@@ -933,17 +853,24 @@ static int copy_info(struct info_str *info, char *fmt, ...)
 
 // Routine to get data for /proc RAM filesystem
 //
-int cpqfcTS_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t offset, int length, 
-		       int inout)
+int cpqfcTS_proc_info (char *buffer, char **start, off_t offset, int length, 
+		       int hostno, int inout)
 {
-  struct scsi_cmnd *DumCmnd;
-  struct scsi_device *ScsiDev;
+  struct Scsi_Host *host;
+  Scsi_Cmnd DumCmnd;
   int Chan, Targ, i;
   struct info_str info;
   CPQFCHBA *cpqfcHBA;
   PTACHYON fcChip;
   PFC_LOGGEDIN_PORT pLoggedInPort;
   char buf[81];
+
+  // Search the Scsi host list for our controller
+  for (host=scsi_hostlist; host; host=host->next)
+    if (host->host_no == hostno)
+      break;
+
+  if (!host) return -ESRCH;
 
   if (inout) return -EINVAL;
 
@@ -965,26 +892,18 @@ int cpqfcTS_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t
 
 #define DISPLAY_WWN_INFO
 #ifdef DISPLAY_WWN_INFO
-  ScsiDev = scsi_get_host_dev (host);
-  if (!ScsiDev) 
-    return -ENOMEM;
-  DumCmnd = scsi_get_command (ScsiDev, GFP_KERNEL);
-  if (!DumCmnd) {
-    scsi_free_host_dev (ScsiDev);
-    return -ENOMEM;
-  }
   copy_info(&info, "WWN database: (\"port_id: 000000\" means disconnected)\n");
   for ( Chan=0; Chan <= host->max_channel; Chan++) {
-    DumCmnd->device->channel = Chan;
+    DumCmnd.channel = Chan;
     for (Targ=0; Targ <= host->max_id; Targ++) {
-      DumCmnd->device->id = Targ;
+      DumCmnd.target = Targ;
       if ((pLoggedInPort = fcFindLoggedInPort( fcChip,
-	    			DumCmnd,  // search Scsi Nexus
+	    			&DumCmnd, // search Scsi Nexus
     				0,        // DON'T search list for FC port id
     				NULL,     // DON'T search list for FC WWN
     				NULL))){   // DON'T care about end of list
 	copy_info(&info, "Host: scsi%d Channel: %02d TargetId: %02d -> WWN: ",
-			   host->host_no, Chan, Targ);
+			   hostno, Chan, Targ);
         for( i=3; i>=0; i--)        // copy the LOGIN port's WWN
           copy_info(&info, "%02X", pLoggedInPort->u.ucWWN[i]);
         for( i=7; i>3; i--)             // copy the LOGIN port's WWN
@@ -993,9 +912,6 @@ int cpqfcTS_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t
       }
     }
   }
-
-  scsi_put_command (DumCmnd);
-  scsi_free_host_dev (ScsiDev);
 #endif
 
 
@@ -1284,7 +1200,7 @@ static void QueLinkDownCmnd( CPQFCHBA *cpqfcHBAdata, Scsi_Cmnd *Cmnd)
 
 
 
-// The file <scsi/scsi_host.h> says not to call scsi_done from
+// The file "hosts.h" says not to call scsi_done from
 // inside _queuecommand, so we'll do it from the heartbeat timer
 // (clarification: Turns out it's ok to call scsi_done from queuecommand 
 // for cases that don't go to the hardware like scsi cmds destined
@@ -1313,7 +1229,7 @@ static void QueBadTargetCmnd( CPQFCHBA *cpqfcHBAdata, Scsi_Cmnd *Cmnd)
 
 int cpqfcTS_queuecommand(Scsi_Cmnd *Cmnd, void (* done)(Scsi_Cmnd *))
 {
-  struct Scsi_Host *HostAdapter = Cmnd->device->host;
+  struct Scsi_Host *HostAdapter = Cmnd->host;
   CPQFCHBA *cpqfcHBAdata = (CPQFCHBA *)HostAdapter->hostdata;
   PTACHYON fcChip = &cpqfcHBAdata->fcChip;
   TachFCHDR_GCMND fchs;  // only use for FC destination id field  
@@ -1369,9 +1285,9 @@ int cpqfcTS_queuecommand(Scsi_Cmnd *Cmnd, void (* done)(Scsi_Cmnd *))
 //    printk(" @Q bad targ cmnd %p@ ", Cmnd);
       QueBadTargetCmnd( cpqfcHBAdata, Cmnd);
     }
-    else if (Cmnd->device->lun >= CPQFCTS_MAX_LUN)
+    else if (Cmnd->lun >= CPQFCTS_MAX_LUN)
     {
-      printk(KERN_WARNING "cpqfc: Invalid LUN: %d\n", Cmnd->device->lun);
+      printk(KERN_WARNING "cpqfc: Invalid LUN: %d\n", Cmnd->lun);
       QueBadTargetCmnd( cpqfcHBAdata, Cmnd);
     } 
 
@@ -1491,7 +1407,7 @@ int cpqfcTS_abort(Scsi_Cmnd *Cmnd)
 int cpqfcTS_eh_abort(Scsi_Cmnd *Cmnd)
 {
 
-  struct Scsi_Host *HostAdapter = Cmnd->device->host;
+  struct Scsi_Host *HostAdapter = Cmnd->host;
   // get the pointer to our Scsi layer HBA buffer  
   CPQFCHBA *cpqfcHBAdata = (CPQFCHBA *)HostAdapter->hostdata;
   PTACHYON fcChip = &cpqfcHBAdata->fcChip;
@@ -1527,7 +1443,7 @@ int cpqfcTS_eh_abort(Scsi_Cmnd *Cmnd)
       Exchanges->fcExchange[i].timeOut = 10; // seconds default (changed later)
 
       // Since we need to immediately return the aborted Cmnd to Scsi 
-      // upper layers, we can't make future reference to any of its 
+      // upper layers, we can't make future reference to any of it's 
       // fields (e.g the Nexus).
 
       cpqfcTSPutLinkQue( cpqfcHBAdata, BLS_ABTS, &i);
@@ -1592,8 +1508,6 @@ Done:
 // See dpANS Fibre Channel Protocol for SCSI
 // X3.269-199X revision 12, pg 25
 
-#ifdef SUPPORT_RESET
-
 int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev, 
                                unsigned int reset_flags)
 {
@@ -1604,11 +1518,6 @@ int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev,
   Scsi_Cmnd * SCpnt;
   Scsi_Device * SDpnt;
 
-// FIXME, cpqfcTS_TargetDeviceReset needs to be fixed 
-// similarly to how the passthrough ioctl was fixed 
-// around the 2.5.30 kernel.  Scsi_Cmnd replaced with 
-// Scsi_Request, etc.
-// For now, so people don't fall into a hole...
 
   // printk("   ENTERING cpqfcTS_TargetDeviceReset() - flag=%d \n",reset_flags);
 
@@ -1618,20 +1527,20 @@ int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev,
 
   scsi_cdb[0] = RELEASE;
 
-  SCpnt = scsi_get_command(ScsiDev, GFP_KERNEL);
+  // allocate with wait = true, interruptible = false 
+  SCpnt = scsi_allocate_device(ScsiDev, 1, 0);
   {
     CPQFC_DECLARE_COMPLETION(wait);
-    
+        
     SCpnt->SCp.buffers_residual = FCP_TARGET_RESET;
 
-	// FIXME: this would panic, SCpnt->request would be NULL.
-	SCpnt->request->CPQFC_WAITING = &wait;
+	SCpnt->request.CPQFC_WAITING = &wait;
 	scsi_do_cmd(SCpnt,  scsi_cdb, NULL,  0, my_ioctl_done,  timeout, retries);
 	CPQFC_WAIT_FOR_COMPLETION(&wait);
-	SCpnt->request->CPQFC_WAITING = NULL;
+	SCpnt->request.CPQFC_WAITING = NULL;
   }
     
-
+/*
       if(driver_byte(SCpnt->result) != 0)
 	  switch(SCpnt->sense_buffer[2] & 0xf) {
 	case ILLEGAL_REQUEST:
@@ -1663,33 +1572,30 @@ int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev,
 		   SCpnt->sense_buffer[2] & 0xf);
 	    
       };
+*/    
   result = SCpnt->result;
 
   SDpnt = SCpnt->device;
-  scsi_put_command(SCpnt);
+  scsi_release_command(SCpnt);
   SCpnt = NULL;
 
+  // if (!SDpnt->was_reset && SDpnt->scsi_request_fn)
+  // 	(*SDpnt->scsi_request_fn)();
+
+  wake_up(&SDpnt->scpnt_wait);
   // printk("   LEAVING cpqfcTS_TargetDeviceReset() - return SUCCESS \n");
   return SUCCESS;
 }
 
-#else
-int cpqfcTS_TargetDeviceReset( Scsi_Device *ScsiDev, 
-                               unsigned int reset_flags)
-{
-	return -ENOTSUPP;
-}
-
-#endif /* SUPPORT_RESET */
 
 int cpqfcTS_eh_device_reset(Scsi_Cmnd *Cmnd)
 {
   int retval;
   Scsi_Device *SDpnt = Cmnd->device;
   // printk("   ENTERING cpqfcTS_eh_device_reset() \n");
-  spin_unlock_irq(Cmnd->device->host->host_lock);
+  spin_unlock_irq(&io_request_lock);
   retval = cpqfcTS_TargetDeviceReset( SDpnt, 0);
-  spin_lock_irq(Cmnd->device->host->host_lock);
+  spin_lock_irq(&io_request_lock);
   return retval;
 }
 
@@ -1710,10 +1616,9 @@ int cpqfcTS_reset(Scsi_Cmnd *Cmnd, unsigned int reset_flags)
    (from hosts.h)
 */
 
-int cpqfcTS_biosparam(struct scsi_device *sdev, struct block_device *n,
-		sector_t capacity, int ip[])
+int cpqfcTS_biosparam(Disk *disk, kdev_t n, int ip[])
 {
-  int size = capacity;
+  int size = disk->capacity;
   
   ENTER("cpqfcTS_biosparam");
   ip[0] = 64;
@@ -1733,7 +1638,7 @@ int cpqfcTS_biosparam(struct scsi_device *sdev, struct block_device *n,
 
 
 
-irqreturn_t cpqfcTS_intr_handler( int irq, 
+void cpqfcTS_intr_handler( int irq, 
 		void *dev_id, 
 		struct pt_regs *regs)
 {
@@ -1743,10 +1648,10 @@ irqreturn_t cpqfcTS_intr_handler( int irq,
   CPQFCHBA *cpqfcHBA = (CPQFCHBA *)HostAdapter->hostdata;
   int MoreMessages = 1; // assume we have something to do
   UCHAR IntPending;
-  int handled = 0;
-
+  
   ENTER("intr_handler");
-  spin_lock_irqsave( HostAdapter->host_lock, flags);
+
+  spin_lock_irqsave( &io_request_lock, flags);
   // is this our INT?
   IntPending = readb( cpqfcHBA->fcChip.Registers.INTPEND.address);
 
@@ -1755,7 +1660,7 @@ irqreturn_t cpqfcTS_intr_handler( int irq,
 #define INFINITE_IMQ_BREAK 10000
   if( IntPending )
   {
-    handled = 1;
+    
     // mask our HBA interrupts until we handle it...
     writeb( 0, cpqfcHBA->fcChip.Registers.INTEN.address);
 
@@ -1788,18 +1693,6 @@ irqreturn_t cpqfcTS_intr_handler( int irq,
   	UCHAR IntStat;
   	printk(" cpqfcTS adapter PCI error detected\n");
   	IntStat = readb( cpqfcHBA->fcChip.Registers.INTSTAT.address);
-	printk("cpqfc: ISR = 0x%02x\n", IntStat);
-	if (IntStat & 0x1) {
-		__u16 pcistat;
-		/* read the pci status register */
-		pci_read_config_word(cpqfcHBA->PciDev, 0x06, &pcistat);
-		printk("PCI status register is 0x%04x\n", pcistat);
-		if (pcistat & 0x8000) printk("Parity Error Detected.\n");
-		if (pcistat & 0x4000) printk("Signalled System Error\n");
-		if (pcistat & 0x2000) printk("Received Master Abort\n");
-		if (pcistat & 0x1000) printk("Received Target Abort\n");
-		if (pcistat & 0x0800) printk("Signalled Target Abort\n");
-	}
 	if (IntStat & 0x4) printk("(INT)\n");
 	if (IntStat & 0x8) 
 		printk("CRS: PCI master address crossed 46 bit bouandary\n");
@@ -1807,9 +1700,8 @@ irqreturn_t cpqfcTS_intr_handler( int irq,
       }
     }      
   }
-  spin_unlock_irqrestore( HostAdapter->host_lock, flags);
+  spin_unlock_irqrestore( &io_request_lock, flags);
   LEAVE("intr_handler");
-  return IRQ_RETVAL(handled);
 }
 
 
@@ -2077,21 +1969,7 @@ void* fcMemManager( struct pci_dev *pdev, ALIGNED_MEM *dynamic_mem,
 }
 
 
-static Scsi_Host_Template driver_template = {
-	.detect                 = cpqfcTS_detect,
-	.release                = cpqfcTS_release,
-	.info                   = cpqfcTS_info,
-	.proc_info              = cpqfcTS_proc_info,
-	.ioctl                  = cpqfcTS_ioctl,
-	.queuecommand           = cpqfcTS_queuecommand,
-	.eh_device_reset_handler   = cpqfcTS_eh_device_reset,
-	.eh_abort_handler       = cpqfcTS_eh_abort, 
-	.bios_param             = cpqfcTS_biosparam, 
-	.can_queue              = CPQFCTS_REQ_QUEUE_LEN,
-	.this_id                = -1, 
-	.sg_tablesize           = SG_ALL, 
-	.cmd_per_lun            = CPQFCTS_CMD_PER_LUN,
-	.use_clustering         = ENABLE_CLUSTERING,
-};
+static Scsi_Host_Template driver_template = CPQFCTS;
+
 #include "scsi_module.c"
 

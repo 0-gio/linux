@@ -1,12 +1,16 @@
 /*
+ * BK Id: SCCS/s.mpc8260.h 1.13 11/28/01 10:22:04 paulus
+ */
+
+/* This is the single file included by all MPC8260 build options.
  * Since there are many different boards and no standard configuration,
  * we have a unique include file for each.  Rather than change every
  * file that has to include MPC8260 configuration, they all include
  * this one and the configuration switching is done here.
  */
 #ifdef __KERNEL__
-#ifndef __ASM_PPC_MPC8260_H__
-#define __ASM_PPC_MPC8260_H__
+#ifndef __CONFIG_8260_DEFS
+#define __CONFIG_8260_DEFS
 
 #include <linux/config.h>
 
@@ -16,16 +20,16 @@
 #include <platforms/est8260.h>
 #endif
 
-#ifdef CONFIG_SBC82xx
-#include <platforms/sbc82xx.h>
-#endif
-
 #ifdef CONFIG_SBS8260
 #include <platforms/sbs8260.h>
 #endif
 
-#ifdef CONFIG_RPX8260
-#include <platforms/rpx8260.h>
+#ifdef CONFIG_RPX6
+#include <platforms/rpxsuper.h>
+#endif
+
+#ifdef CONFIG_ADS8260
+#include <platforms/ads8260.h>
 #endif
 
 #ifdef CONFIG_WILLOW
@@ -36,44 +40,24 @@
 #include <platforms/tqm8260.h>
 #endif
 
-#if defined(CONFIG_PQ2ADS) || defined (CONFIG_PQ2FADS)
-#include <platforms/pq2ads.h>
-#endif
-
-#ifdef CONFIG_PCI_8260
-#include <syslib/m82xx_pci.h>
-#endif
-
-/* Make sure the memory translation stuff is there if PCI not used.
+/* I don't yet have the ISA or PCI stuff done....no 8260 with
+ * such thing.....
  */
-#ifndef _IO_BASE
 #define _IO_BASE        0
-#endif
-
-#ifndef _ISA_MEM_BASE
 #define _ISA_MEM_BASE   0
-#endif
-
-#ifndef PCI_DRAM_OFFSET
 #define PCI_DRAM_OFFSET 0
-#endif
 
-/* Map 256MB I/O region
- */
-#ifndef IO_PHYS_ADDR
-#define IO_PHYS_ADDR	0xe0000000
-#endif
-#ifndef IO_VIRT_ADDR
-#define IO_VIRT_ADDR	IO_PHYS_ADDR
-#endif
-
-#ifndef __ASSEMBLY__
 /* The "residual" data board information structure the boot loader
  * hands to us.
  */
 extern unsigned char __res[];
-#endif
+
+/* I need this to get pt_regs.......
+*/
+#include <asm/ptrace.h>
+
+#define request_8xxirq request_irq
 
 #endif /* CONFIG_8260 */
-#endif /* !__ASM_PPC_MPC8260_H__ */
+#endif /* !__CONFIG_8260_DEFS */
 #endif /* __KERNEL__ */

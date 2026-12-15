@@ -5,9 +5,9 @@
  * PPPoE --- PPP over Ethernet (RFC 2516)
  *
  *
- * Version:	0.5.2
+ * Version:	0.5.1
  *
- * Author:	Michal Ostrowski <mostrows@speakeasy.net>
+ * Author:	Michal Ostrowski <mostrows@styx.uwaterloo.ca>
  *
  * 051000 :	Initialization cleanup
  *
@@ -21,46 +21,55 @@
 
 #include <linux/string.h>
 #include <linux/module.h>
+
+#include <asm/uaccess.h>
+
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/errno.h>
+
 #include <linux/netdevice.h>
 #include <linux/net.h>
 #include <linux/init.h>
 #include <linux/if_pppox.h>
+#include <net/sock.h>
 #include <linux/ppp_defs.h>
 #include <linux/if_ppp.h>
 #include <linux/ppp_channel.h>
 
-#include <net/sock.h>
-
-#include <asm/uaccess.h>
-
-static struct pppox_proto *pppox_protos[PX_MAX_PROTO + 1];
+static struct pppox_proto *proto[PX_MAX_PROTO+1];
 
 int register_pppox_proto(int proto_num, struct pppox_proto *pp)
 {
-	if (proto_num < 0 || proto_num > PX_MAX_PROTO)
+	if (proto_num < 0 || proto_num > PX_MAX_PROTO) {
 		return -EINVAL;
-	if (pppox_protos[proto_num])
+	}
+
+	if (proto[proto_num])
 		return -EALREADY;
-	pppox_protos[proto_num] = pp;
+
+	MOD_INC_USE_COUNT;
+
+	proto[proto_num] = pp;
 	return 0;
 }
 
 void unregister_pppox_proto(int proto_num)
 {
-	if (proto_num >= 0 && proto_num <= PX_MAX_PROTO)
-		pppox_protos[proto_num] = NULL;
+	if (proto_num >= 0 && proto_num <= PX_MAX_PROTO) {
+	    proto[proto_num] = NULL;
+	    MOD_DEC_USE_COUNT;
+	}
 }
 
 void pppox_unbind_sock(struct sock *sk)
 {
 	/* Clear connection to ppp device, if attached. */
 
-	if (sk->sk_state & (PPPOX_BOUND | PPPOX_ZOMBIE)) {
-		ppp_unregister_channel(&pppox_sk(sk)->chan);
-		sk->sk_state = PPPOX_DEAD;
+	if (sk->state & PPPOX_BOUND) {
+		ppp_unregister_channel(&sk->protinfo.pppox->chan);
+		sk->state &= ~PPPOX_BOUND;
 	}
 }
 
@@ -68,76 +77,78 @@ EXPORT_SYMBOL(register_pppox_proto);
 EXPORT_SYMBOL(unregister_pppox_proto);
 EXPORT_SYMBOL(pppox_unbind_sock);
 
-static int pppox_ioctl(struct socket* sock, unsigned int cmd, 
+static int pppox_ioctl(struct socket* sock, unsigned int cmd,
 		       unsigned long arg)
 {
 	struct sock *sk = sock->sk;
-	struct pppox_sock *po = pppox_sk(sk);
-	int rc = 0;
+	struct pppox_opt *po;
+	int err = 0;
+
+	po = sk->protinfo.pppox;
 
 	lock_sock(sk);
 
 	switch (cmd) {
-	case PPPIOCGCHAN: {
+	case PPPIOCGCHAN:{
 		int index;
-		rc = -ENOTCONN;
-		if (!(sk->sk_state & PPPOX_CONNECTED))
+		err = -ENOTCONN;
+		if (!(sk->state & PPPOX_CONNECTED))
 			break;
 
-		rc = -EINVAL;
+		err = -EINVAL;
 		index = ppp_channel_index(&po->chan);
-		if (put_user(index , (int __user *) arg))
+		if (put_user(index , (int *) arg))
 			break;
 
-		rc = 0;
-		sk->sk_state |= PPPOX_BOUND;
+		err = 0;
+		sk->state |= PPPOX_BOUND;
 		break;
 	}
 	default:
-		if (pppox_protos[sk->sk_protocol]->ioctl)
-			rc = pppox_protos[sk->sk_protocol]->ioctl(sock, cmd,
-								  arg);
+		if (proto[sk->protocol]->ioctl)
+			err = (*proto[sk->protocol]->ioctl)(sock, cmd, arg);
 
 		break;
 	};
 
 	release_sock(sk);
-	return rc;
+	return err;
 }
 
 
 static int pppox_create(struct socket *sock, int protocol)
 {
-	int rc = -EPROTOTYPE;
+	int err = 0;
 
 	if (protocol < 0 || protocol > PX_MAX_PROTO)
-		goto out;
+	    return -EPROTOTYPE;
 
-	rc = -EPROTONOSUPPORT;
-	if (!pppox_protos[protocol] ||
-	    !try_module_get(pppox_protos[protocol]->owner))
-		goto out;
+	if (proto[protocol] == NULL)
+	    return -EPROTONOSUPPORT;
 
-	rc = pppox_protos[protocol]->create(sock);
-	if (!rc) {
+	err = (*proto[protocol]->create)(sock);
+
+	if (err == 0) {
 		/* We get to set the ioctl handler. */
 		/* For everything else, pppox is just a shell. */
 		sock->ops->ioctl = pppox_ioctl;
 	}
-	module_put(pppox_protos[protocol]->owner);
-out:
-	return rc;
+
+	return err;
 }
 
 static struct net_proto_family pppox_proto_family = {
-	.family	= PF_PPPOX,
-	.create	= pppox_create,
-	.owner	= THIS_MODULE,
+	PF_PPPOX,
+	pppox_create
 };
 
 static int __init pppox_init(void)
 {
-	return sock_register(&pppox_proto_family);
+	int err = 0;
+
+	err = sock_register(&pppox_proto_family);
+
+	return err;
 }
 
 static void __exit pppox_exit(void)

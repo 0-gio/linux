@@ -26,6 +26,7 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
@@ -36,14 +37,12 @@
 #include <linux/file.h>
 #include <net/sock.h>
 
-#include <linux/isdn/capilli.h>
-
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
 #include "cmtp.h"
 
-#ifndef CONFIG_BT_CMTP_DEBUG
+#ifndef CONFIG_BLUEZ_CMTP_DEBUG
 #undef  BT_DBG
 #define BT_DBG(D...)
 #endif
@@ -60,6 +59,7 @@ static int cmtp_sock_release(struct socket *sock)
 	sock_orphan(sk);
 	sock_put(sk);
 
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
 
@@ -70,7 +70,6 @@ static int cmtp_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long 
 	struct cmtp_connlist_req cl;
 	struct cmtp_conninfo ci;
 	struct socket *nsock;
-	void __user *argp = (void __user *)arg;
 	int err;
 
 	BT_DBG("cmd %x arg %lx", cmd, arg);
@@ -80,21 +79,21 @@ static int cmtp_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long 
 		if (!capable(CAP_NET_ADMIN))
 			return -EACCES;
 
-		if (copy_from_user(&ca, argp, sizeof(ca)))
+		if (copy_from_user(&ca, (void *) arg, sizeof(ca)))
 			return -EFAULT;
 
 		nsock = sockfd_lookup(ca.sock, &err);
 		if (!nsock)
 			return err;
 
-		if (nsock->sk->sk_state != BT_CONNECTED) {
+		if (nsock->sk->state != BT_CONNECTED) {
 			fput(nsock->file);
 			return -EBADFD;
 		}
 
 		err = cmtp_add_connection(&ca, nsock);
 		if (!err) {
-			if (copy_to_user(argp, &ca, sizeof(ca)))
+			if (copy_to_user((void *) arg, &ca, sizeof(ca)))
 				err = -EFAULT;
 		} else
 			fput(nsock->file);
@@ -105,30 +104,30 @@ static int cmtp_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long 
 		if (!capable(CAP_NET_ADMIN))
 			return -EACCES;
 
-		if (copy_from_user(&cd, argp, sizeof(cd)))
+		if (copy_from_user(&cd, (void *) arg, sizeof(cd)))
 			return -EFAULT;
 
 		return cmtp_del_connection(&cd);
 
 	case CMTPGETCONNLIST:
-		if (copy_from_user(&cl, argp, sizeof(cl)))
+		if (copy_from_user(&cl, (void *) arg, sizeof(cl)))
 			return -EFAULT;
 
 		if (cl.cnum <= 0)
 			return -EINVAL;
 
 		err = cmtp_get_connlist(&cl);
-		if (!err && copy_to_user(argp, &cl, sizeof(cl)))
+		if (!err && copy_to_user((void *) arg, &cl, sizeof(cl)))
 			return -EFAULT;
 
 		return err;
 
 	case CMTPGETCONNINFO:
-		if (copy_from_user(&ci, argp, sizeof(ci)))
+		if (copy_from_user(&ci, (void *) arg, sizeof(ci)))
 			return -EFAULT;
 
 		err = cmtp_get_conninfo(&ci);
-		if (!err && copy_to_user(argp, &ci, sizeof(ci)))
+		if (!err && copy_to_user((void *) arg, &ci, sizeof(ci)))
 			return -EFAULT;
 
 		return err;
@@ -138,29 +137,22 @@ static int cmtp_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long 
 }
 
 static struct proto_ops cmtp_sock_ops = {
-	.family		= PF_BLUETOOTH,
-	.owner		= THIS_MODULE,
-	.release	= cmtp_sock_release,
-	.ioctl		= cmtp_sock_ioctl,
-	.bind		= sock_no_bind,
-	.getname	= sock_no_getname,
-	.sendmsg	= sock_no_sendmsg,
-	.recvmsg	= sock_no_recvmsg,
-	.poll		= sock_no_poll,
-	.listen		= sock_no_listen,
-	.shutdown	= sock_no_shutdown,
-	.setsockopt	= sock_no_setsockopt,
-	.getsockopt	= sock_no_getsockopt,
-	.connect	= sock_no_connect,
-	.socketpair	= sock_no_socketpair,
-	.accept		= sock_no_accept,
-	.mmap		= sock_no_mmap
-};
-
-static struct proto cmtp_proto = {
-	.name		= "CMTP",
-	.owner		= THIS_MODULE,
-	.obj_size	= sizeof(struct bt_sock)
+	family:		PF_BLUETOOTH,
+	release:	cmtp_sock_release,
+	ioctl:		cmtp_sock_ioctl,
+	bind:		sock_no_bind,
+	getname:	sock_no_getname,
+	sendmsg:	sock_no_sendmsg,
+	recvmsg:	sock_no_recvmsg,
+	poll:		sock_no_poll,
+	listen:		sock_no_listen,
+	shutdown:	sock_no_shutdown,
+	setsockopt:	sock_no_setsockopt,
+	getsockopt:	sock_no_getsockopt,
+	connect:	sock_no_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		sock_no_accept,
+	mmap:		sock_no_mmap
 };
 
 static int cmtp_sock_create(struct socket *sock, int protocol)
@@ -172,54 +164,45 @@ static int cmtp_sock_create(struct socket *sock, int protocol)
 	if (sock->type != SOCK_RAW)
 		return -ESOCKTNOSUPPORT;
 
-	sk = sk_alloc(PF_BLUETOOTH, GFP_KERNEL, &cmtp_proto, 1);
-	if (!sk)
-		return -ENOMEM;
-
-	sock_init_data(sock, sk);
-
 	sock->ops = &cmtp_sock_ops;
 
+	if (!(sk = sk_alloc(PF_BLUETOOTH, GFP_KERNEL, 1)))
+		return -ENOMEM;
+
+	MOD_INC_USE_COUNT;
+
 	sock->state = SS_UNCONNECTED;
+	sock_init_data(sock, sk);
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
-
-	sk->sk_protocol = protocol;
-	sk->sk_state    = BT_OPEN;
+	sk->destruct = NULL;
+	sk->protocol = protocol;
 
 	return 0;
 }
 
 static struct net_proto_family cmtp_sock_family_ops = {
-	.family	= PF_BLUETOOTH,
-	.owner	= THIS_MODULE,
-	.create	= cmtp_sock_create
+	family:		PF_BLUETOOTH,
+	create:		cmtp_sock_create
 };
 
 int cmtp_init_sockets(void)
 {
 	int err;
 
-	err = proto_register(&cmtp_proto, 0);
-	if (err < 0)
+	if ((err = bluez_sock_register(BTPROTO_CMTP, &cmtp_sock_family_ops))) {
+		BT_ERR("Can't register CMTP socket layer (%d)", err);
 		return err;
-
-	err = bt_sock_register(BTPROTO_CMTP, &cmtp_sock_family_ops);
-	if (err < 0)
-		goto error;
+	}
 
 	return 0;
-
-error:
-	BT_ERR("Can't register CMTP socket");
-	proto_unregister(&cmtp_proto);
-	return err;
 }
 
 void cmtp_cleanup_sockets(void)
 {
-	if (bt_sock_unregister(BTPROTO_CMTP) < 0)
-		BT_ERR("Can't unregister CMTP socket");
+	int err;
 
-	proto_unregister(&cmtp_proto);
+	if ((err = bluez_sock_unregister(BTPROTO_CMTP)))
+		BT_ERR("Can't unregister CMTP socket layer (%d)", err);
+
+	return;
 }

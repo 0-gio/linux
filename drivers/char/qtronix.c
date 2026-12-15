@@ -69,6 +69,7 @@
 #include <linux/init.h>
 #include <linux/kbd_ll.h>
 #include <linux/delay.h>
+#include <linux/random.h>
 #include <linux/poll.h>
 #include <linux/miscdevice.h>
 #include <linux/slab.h>
@@ -78,7 +79,7 @@
 #include <linux/pc_keyb.h>
 
 #include <asm/keyboard.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
 #include <asm/uaccess.h>
 #include <asm/irq.h>
 #include <asm/system.h>
@@ -205,7 +206,7 @@ static void kbd_int_handler(int irq, void *dev_id, struct pt_regs *regs)
 	unsigned char int_status;
 
 	cir = (struct cir_port *)dev_id;
-	int_status = get_int_status(cir);
+	int_status = get_int_status(cir);;
 	if (int_status & 0x4) {
 		clear_fifo(cir);
 		return;
@@ -349,7 +350,7 @@ static int handle_data(unsigned char *p_data)
 }
 
 
-DEFINE_SPINLOCK(kbd_controller_lock);
+spinlock_t kbd_controller_lock = SPIN_LOCK_UNLOCKED;
 static unsigned char handle_kbd_event(void);
 
 
@@ -441,6 +442,7 @@ static inline void handle_mouse_event(unsigned char scancode)
 		return;
 	}
 
+	add_mouse_randomness(scancode);
 	if (aux_count) {
 		int head = queue->head;
 
@@ -491,8 +493,10 @@ static int fasync_aux(int fd, struct file *filp, int on)
 
 static int release_aux(struct inode * inode, struct file * file)
 {
+	lock_kernel();
 	fasync_aux(-1, file, 0);
 	aux_count--;
+	unlock_kernel();
 	return 0;
 }
 
@@ -535,8 +539,7 @@ repeat:
 		i--;
 	}
 	if (count-i) {
-		struct inode *inode = file->f_dentry->d_inode;
-		inode->i_atime = current_fs_time(inode->i_sb);
+		file->f_dentry->d_inode->i_atime = CURRENT_TIME;
 		return count-i;
 	}
 	if (signal_pending(current))
@@ -567,12 +570,12 @@ static unsigned int aux_poll(struct file *file, poll_table * wait)
 }
 
 struct file_operations psaux_fops = {
-	.read		= read_aux,
-	.write		= write_aux,
-	.poll		= aux_poll,
-	.open		= open_aux,
-	.release	= release_aux,
-	.fasync		= fasync_aux,
+	read:		read_aux,
+	write:		write_aux,
+	poll:		aux_poll,
+	open:		open_aux,
+	release:	release_aux,
+	fasync:		fasync_aux,
 };
 
 /*
@@ -584,12 +587,7 @@ static struct miscdevice psaux_mouse = {
 
 static int __init psaux_init(void)
 {
-	int retval;
-
-	retval = misc_register(&psaux_mouse);
-	if(retval < 0)
-		return retval;
-
+	misc_register(&psaux_mouse);
 	queue = (struct aux_queue *) kmalloc(sizeof(*queue), GFP_KERNEL);
 	memset(queue, 0, sizeof(*queue));
 	queue->head = queue->tail = 0;
