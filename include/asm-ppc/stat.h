@@ -1,3 +1,6 @@
+/*
+ * BK Id: SCCS/s.stat.h 1.5 05/17/01 18:14:26 cort
+ */
 #ifndef _PPC_STAT_H
 #define _PPC_STAT_H
 
@@ -19,25 +22,23 @@ struct __old_kernel_stat {
 	unsigned long  st_ctime;
 };
 
-#define STAT_HAVE_NSEC 1
-
 struct stat {
-	unsigned	st_dev;
+	dev_t		st_dev;
 	ino_t		st_ino;
 	mode_t		st_mode;
 	nlink_t		st_nlink;
 	uid_t 		st_uid;
 	gid_t 		st_gid;
-	unsigned	st_rdev;
+	dev_t		st_rdev;
 	off_t		st_size;
 	unsigned long  	st_blksize;
 	unsigned long  	st_blocks;
 	unsigned long  	st_atime;
-	unsigned long  	st_atime_nsec;
+	unsigned long  	__unused1;
 	unsigned long  	st_mtime;
-	unsigned long  	st_mtime_nsec;
+	unsigned long  	__unused2;
 	unsigned long  	st_ctime;
-	unsigned long  	st_ctime_nsec;
+	unsigned long  	__unused3;
 	unsigned long  	__unused4;
 	unsigned long  	__unused5;
 };
@@ -58,11 +59,11 @@ struct stat64 {
 
 	long long st_blocks;		/* Number 512-byte blocks allocated. */
 	long st_atime;			/* Time of last access.  */
-	unsigned long st_atime_nsec;
+	unsigned long int __unused1;
 	long st_mtime;			/* Time of last modification.  */
-	unsigned long int st_mtime_nsec;
+	unsigned long int __unused2;
 	long st_ctime;			/* Time of last status change.  */
-	unsigned long int st_ctime_nsec;
+	unsigned long int __unused3;
 	unsigned long int __unused4;
 	unsigned long int __unused5;
 };

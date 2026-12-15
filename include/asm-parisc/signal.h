@@ -42,7 +42,7 @@
 
 /* These should not be considered constants from userland.  */
 #define SIGRTMIN	37
-#define SIGRTMAX	_NSIG /* it's 44 under HP/UX */
+#define SIGRTMAX	(_NSIG-1) /* it's 44 under HP/UX */
 
 /*
  * SA_FLAGS values:
@@ -64,7 +64,7 @@
 #define SA_SIGINFO	0x00000010
 #define SA_NODEFER	0x00000020
 #define SA_RESTART	0x00000040
-#define SA_NOCLDWAIT	0x00000080
+#define SA_NOCLDWAIT	0x00000080 /* not supported yet */
 #define _SA_SIGGFAULT	0x00000100 /* HPUX */
 
 #define SA_NOMASK	SA_NODEFER
@@ -89,6 +89,17 @@
 #define _NSIG_BPW	BITS_PER_LONG
 #define _NSIG_WORDS	(_NSIG / _NSIG_BPW)
 
+/*
+ * These values of sa_flags are used only by the kernel as part of the
+ * irq handling routines.
+ *
+ * SA_INTERRUPT is also used by the irq handling routines.
+ * SA_SHIRQ is for shared interrupt support on PCI and EISA.
+ */
+#define SA_PROBE		SA_ONESHOT
+#define SA_SAMPLE_RANDOM	SA_RESTART
+#define SA_SHIRQ		0x04000000
+
 #endif /* __KERNEL__ */
 
 #define SIG_BLOCK          0	/* for blocking signals */
@@ -112,14 +123,13 @@ struct siginfo;
  * compiler doesn't support code which changes or tests the address of
  * the function in the little struct.  This is really ugly -PB
  */
-typedef char __user *__sighandler_t;
+typedef __kernel_caddr_t __sighandler_t;
 #else
-typedef void __signalfn_t(int);
-typedef __signalfn_t __user *__sighandler_t;
+typedef void (*__sighandler_t)(int);
 #endif
 
 typedef struct sigaltstack {
-	void __user *ss_sp;
+	void *ss_sp;
 	int ss_flags;
 	size_t ss_size;
 } stack_t;
@@ -145,8 +155,6 @@ struct sigaction {
 struct k_sigaction {
 	struct sigaction sa;
 };
-
-#define ptrace_signal_deliver(regs, cookie) do { } while (0)
 
 #include <asm/sigcontext.h>
 

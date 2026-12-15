@@ -22,7 +22,11 @@
    SOFTWARE IS DISCLAIMED.
 */
 
-/* Bluetooth HCI sockets. */
+/*
+ * BlueZ HCI socket layer.
+ *
+ * $Id: hci_sock.c,v 1.5 2002/07/22 20:32:54 maxk Exp $
+ */
 
 #include <linux/config.h>
 #include <linux/module.h>
@@ -30,13 +34,14 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
 #include <linux/fcntl.h>
 #include <linux/init.h>
 #include <linux/skbuff.h>
-#include <linux/workqueue.h>
+#include <linux/tqueue.h>
 #include <linux/interrupt.h>
 #include <linux/socket.h>
 #include <linux/ioctl.h>
@@ -49,17 +54,12 @@
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
 
-#ifndef CONFIG_BT_HCI_SOCK_DEBUG
+#ifndef HCI_SOCK_DEBUG
 #undef  BT_DBG
-#define BT_DBG(D...)
+#define BT_DBG( A... )
 #endif
 
 /* ----- HCI socket interface ----- */
-
-static inline int hci_test_bit(int nr, void *addr)
-{
-	return *((__u32 *) addr + (nr >> 5)) & ((__u32) 1 << (nr & 31));
-}
 
 /* Security filter */
 static struct hci_sec_filter hci_sec_filter = {
@@ -83,24 +83,23 @@ static struct hci_sec_filter hci_sec_filter = {
 	}
 };
 
-static struct bt_sock_list hci_sk_list = {
-	.lock = RW_LOCK_UNLOCKED
+static struct bluez_sock_list hci_sk_list = {
+	lock: RW_LOCK_UNLOCKED
 };
 
 /* Send frame to RAW socket */
 void hci_send_to_sock(struct hci_dev *hdev, struct sk_buff *skb)
 {
-	struct sock *sk;
-	struct hlist_node *node;
+	struct sock * sk;
 
 	BT_DBG("hdev %p len %d", hdev, skb->len);
 
 	read_lock(&hci_sk_list.lock);
-	sk_for_each(sk, node, &hci_sk_list.head) {
+	for (sk = hci_sk_list.head; sk; sk = sk->next) {
 		struct hci_filter *flt;
 		struct sk_buff *nskb;
 
-		if (sk->sk_state != BT_BOUND || hci_pi(sk)->hdev != hdev)
+		if (sk->state != BT_BOUND || hci_pi(sk)->hdev != hdev)
 			continue;
 
 		/* Don't send frame to the socket it came from */
@@ -110,19 +109,18 @@ void hci_send_to_sock(struct hci_dev *hdev, struct sk_buff *skb)
 		/* Apply filter */
 		flt = &hci_pi(sk)->filter;
 
-		if (!test_bit((skb->pkt_type == HCI_VENDOR_PKT) ?
-				0 : (skb->pkt_type & HCI_FLT_TYPE_BITS), &flt->type_mask))
+		if (!hci_test_bit((skb->pkt_type & HCI_FLT_TYPE_BITS), &flt->type_mask))
 			continue;
 
 		if (skb->pkt_type == HCI_EVENT_PKT) {
 			register int evt = (*(__u8 *)skb->data & HCI_FLT_EVENT_BITS);
-
+			
 			if (!hci_test_bit(evt, &flt->event_mask))
 				continue;
 
-			if (flt->opcode && ((evt == HCI_EV_CMD_COMPLETE && 
+			if (flt->opcode && ((evt == EVT_CMD_COMPLETE && 
 					flt->opcode != *(__u16 *)(skb->data + 3)) ||
-					(evt == HCI_EV_CMD_STATUS && 
+					(evt == EVT_CMD_STATUS && 
 					flt->opcode != *(__u16 *)(skb->data + 4))))
 				continue;
 		}
@@ -149,7 +147,7 @@ static int hci_sock_release(struct socket *sock)
 	if (!sk)
 		return 0;
 
-	bt_sock_unlink(&hci_sk_list, sk);
+	bluez_sock_unlink(&hci_sk_list, sk);
 
 	if (hdev) {
 		atomic_dec(&hdev->promisc);
@@ -158,10 +156,12 @@ static int hci_sock_release(struct socket *sock)
 
 	sock_orphan(sk);
 
-	skb_queue_purge(&sk->sk_receive_queue);
-	skb_queue_purge(&sk->sk_write_queue);
+	skb_queue_purge(&sk->receive_queue);
+	skb_queue_purge(&sk->write_queue);
 
 	sock_put(sk);
+
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
 
@@ -178,9 +178,6 @@ static inline int hci_sock_bound_ioctl(struct sock *sk, unsigned int cmd, unsign
 		if (!capable(CAP_NET_ADMIN))
 			return -EACCES;
 
-		if (test_bit(HCI_QUIRK_RAW_DEVICE, &hdev->quirks))
-			return -EPERM;
-
 		if (arg)
 			set_bit(HCI_RAW, &hdev->flags);
 		else
@@ -188,19 +185,8 @@ static inline int hci_sock_bound_ioctl(struct sock *sk, unsigned int cmd, unsign
 
 		return 0;
 
-	case HCISETSECMGR:
-		if (!capable(CAP_NET_ADMIN))
-			return -EACCES;
-
-		if (arg)
-			set_bit(HCI_SECMGR, &hdev->flags);
-		else
-			clear_bit(HCI_SECMGR, &hdev->flags);
-
-		return 0;
-
 	case HCIGETCONNINFO:
-		return hci_get_conn_info(hdev, (void __user *)arg);
+		return hci_get_conn_info(hdev, arg);
 
 	default:
 		if (hdev->ioctl)
@@ -212,20 +198,19 @@ static inline int hci_sock_bound_ioctl(struct sock *sk, unsigned int cmd, unsign
 static int hci_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 {
 	struct sock *sk = sock->sk;
-	void __user *argp = (void __user *)arg;
 	int err;
 
 	BT_DBG("cmd %x arg %lx", cmd, arg);
 
 	switch (cmd) {
 	case HCIGETDEVLIST:
-		return hci_get_dev_list(argp);
+		return hci_get_dev_list(arg);
 
 	case HCIGETDEVINFO:
-		return hci_get_dev_info(argp);
+		return hci_get_dev_info(arg);
 
 	case HCIGETCONNLIST:
-		return hci_get_conn_list(argp);
+		return hci_get_conn_list(arg);
 
 	case HCIDEVUP:
 		if (!capable(CAP_NET_ADMIN))
@@ -257,17 +242,17 @@ static int hci_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long a
 	case HCISETSCOMTU:
 		if (!capable(CAP_NET_ADMIN))
 			return -EACCES;
-		return hci_dev_cmd(cmd, argp);
+		return hci_dev_cmd(cmd, arg);
 
 	case HCIINQUIRY:
-		return hci_inquiry(argp);
+		return hci_inquiry(arg);
 
 	default:
 		lock_sock(sk);
 		err = hci_sock_bound_ioctl(sk, cmd, arg);
 		release_sock(sk);
 		return err;
-	}
+	};
 }
 
 static int hci_sock_bind(struct socket *sock, struct sockaddr *addr, int addr_len)
@@ -299,7 +284,7 @@ static int hci_sock_bind(struct socket *sock, struct sockaddr *addr, int addr_le
 	}
 
 	hci_pi(sk)->hdev = hdev;
-	sk->sk_state = BT_BOUND;
+	sk->state = BT_BOUND;
 
 done:
 	release_sock(sk);
@@ -328,14 +313,13 @@ static inline void hci_sock_cmsg(struct sock *sk, struct msghdr *msg, struct sk_
 	__u32 mask = hci_pi(sk)->cmsg_mask;
 
 	if (mask & HCI_CMSG_DIR)
-		put_cmsg(msg, SOL_HCI, HCI_CMSG_DIR, sizeof(int), &bt_cb(skb)->incoming);
+        	put_cmsg(msg, SOL_HCI, HCI_CMSG_DIR, sizeof(int), &bluez_cb(skb)->incomming);
 
 	if (mask & HCI_CMSG_TSTAMP)
-		put_cmsg(msg, SOL_HCI, HCI_CMSG_TSTAMP, sizeof(skb->stamp), &skb->stamp);
+        	put_cmsg(msg, SOL_HCI, HCI_CMSG_TSTAMP, sizeof(skb->stamp), &skb->stamp);
 }
  
-static int hci_sock_recvmsg(struct kiocb *iocb, struct socket *sock, 
-				struct msghdr *msg, size_t len, int flags)
+static int hci_sock_recvmsg(struct socket *sock, struct msghdr *msg, int len, int flags, struct scm_cookie *scm)
 {
 	int noblock = flags & MSG_DONTWAIT;
 	struct sock *sk = sock->sk;
@@ -347,7 +331,7 @@ static int hci_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
 	if (flags & (MSG_OOB))
 		return -EOPNOTSUPP;
 
-	if (sk->sk_state == BT_CLOSED)
+	if (sk->state == BT_CLOSED)
 		return 0;
 
 	if (!(skb = skb_recv_datagram(sk, flags, noblock, &err)))
@@ -365,14 +349,14 @@ static int hci_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
 	err = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copied);
 
 	hci_sock_cmsg(sk, msg, skb);
-
+	
 	skb_free_datagram(sk, skb);
 
 	return err ? : copied;
 }
 
-static int hci_sock_sendmsg(struct kiocb *iocb, struct socket *sock, 
-			    struct msghdr *msg, size_t len)
+static int hci_sock_sendmsg(struct socket *sock, struct msghdr *msg, int len,
+                            struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct hci_dev *hdev;
@@ -387,9 +371,9 @@ static int hci_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
 	if (msg->msg_flags & ~(MSG_DONTWAIT|MSG_NOSIGNAL|MSG_ERRQUEUE))
 		return -EINVAL;
 
-	if (len < 4 || len > HCI_MAX_FRAME_SIZE)
+	if (len < 4)
 		return -EINVAL;
-
+	
 	lock_sock(sk);
 
 	if (!(hdev = hci_pi(sk)->hdev)) {
@@ -397,7 +381,7 @@ static int hci_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
 		goto done;
 	}
 
-	if (!(skb = bt_skb_send_alloc(sk, len, msg->msg_flags & MSG_DONTWAIT, &err)))
+	if (!(skb = bluez_skb_send_alloc(sk, len, msg->msg_flags & MSG_DONTWAIT, &err)))
 		goto done;
 
 	if (memcpy_fromiovec(skb_put(skb, len), msg->msg_iov, len)) {
@@ -411,12 +395,12 @@ static int hci_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
 
 	if (skb->pkt_type == HCI_COMMAND_PKT) {
 		u16 opcode = __le16_to_cpu(get_unaligned((u16 *)skb->data));
-		u16 ogf = hci_opcode_ogf(opcode);
-		u16 ocf = hci_opcode_ocf(opcode);
+		u16 ogf = cmd_opcode_ogf(opcode);
+		u16 ocf = cmd_opcode_ocf(opcode);
 
-		if (((ogf > HCI_SFLT_MAX_OGF) ||
+		if (((ogf > HCI_SFLT_MAX_OGF) || 
 				!hci_test_bit(ocf & HCI_FLT_OCF_BITS, &hci_sec_filter.ocf_mask[ogf])) &&
-					!capable(CAP_NET_RAW)) {
+		    			!capable(CAP_NET_RAW)) {
 			err = -EPERM;
 			goto drop;
 		}
@@ -449,10 +433,10 @@ drop:
 	goto done;
 }
 
-static int hci_sock_setsockopt(struct socket *sock, int level, int optname, char __user *optval, int len)
+int hci_sock_setsockopt(struct socket *sock, int level, int optname, char *optval, int len)
 {
-	struct hci_ufilter uf = { .opcode = 0 };
 	struct sock *sk = sock->sk;
+	struct hci_filter flt = { opcode: 0 };
 	int err = 0, opt = 0;
 
 	BT_DBG("sk %p, opt %d", sk, optname);
@@ -461,7 +445,7 @@ static int hci_sock_setsockopt(struct socket *sock, int level, int optname, char
 
 	switch (optname) {
 	case HCI_DATA_DIR:
-		if (get_user(opt, (int __user *)optval)) {
+		if (get_user(opt, (int *)optval)) {
 			err = -EFAULT;
 			break;
 		}
@@ -473,7 +457,7 @@ static int hci_sock_setsockopt(struct socket *sock, int level, int optname, char
 		break;
 
 	case HCI_TIME_STAMP:
-		if (get_user(opt, (int __user *)optval)) {
+		if (get_user(opt, (int *)optval)) {
 			err = -EFAULT;
 			break;
 		}
@@ -485,40 +469,32 @@ static int hci_sock_setsockopt(struct socket *sock, int level, int optname, char
 		break;
 
 	case HCI_FILTER:
-		len = min_t(unsigned int, len, sizeof(uf));
-		if (copy_from_user(&uf, optval, len)) {
+		len = MIN(len, sizeof(struct hci_filter));
+		if (copy_from_user(&flt, optval, len)) {
 			err = -EFAULT;
 			break;
 		}
 
 		if (!capable(CAP_NET_RAW)) {
-			uf.type_mask &= hci_sec_filter.type_mask;
-			uf.event_mask[0] &= *((u32 *) hci_sec_filter.event_mask + 0);
-			uf.event_mask[1] &= *((u32 *) hci_sec_filter.event_mask + 1);
+			flt.type_mask     &= hci_sec_filter.type_mask;
+			flt.event_mask[0] &= hci_sec_filter.event_mask[0];
+			flt.event_mask[1] &= hci_sec_filter.event_mask[1];
 		}
-
-		{
-			struct hci_filter *f = &hci_pi(sk)->filter;
-
-			f->type_mask = uf.type_mask;
-			f->opcode    = uf.opcode;
-			*((u32 *) f->event_mask + 0) = uf.event_mask[0];
-			*((u32 *) f->event_mask + 1) = uf.event_mask[1];
-		}
-		break; 
+		
+		memcpy(&hci_pi(sk)->filter, &flt, len);
+		break;
 
 	default:
 		err = -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	release_sock(sk);
 	return err;
 }
 
-static int hci_sock_getsockopt(struct socket *sock, int level, int optname, char __user *optval, int __user *optlen)
+int hci_sock_getsockopt(struct socket *sock, int level, int optname, char *optval, int *optlen)
 {
-	struct hci_ufilter uf;
 	struct sock *sk = sock->sk;
 	int len, opt; 
 
@@ -547,52 +523,36 @@ static int hci_sock_getsockopt(struct socket *sock, int level, int optname, char
 		break;
 
 	case HCI_FILTER:
-		{
-			struct hci_filter *f = &hci_pi(sk)->filter;
-
-			uf.type_mask = f->type_mask;
-			uf.opcode    = f->opcode;
-			uf.event_mask[0] = *((u32 *) f->event_mask + 0);
-			uf.event_mask[1] = *((u32 *) f->event_mask + 1);
-		}
-
-		len = min_t(unsigned int, len, sizeof(uf));
-		if (copy_to_user(optval, &uf, len))
+		len = MIN(len, sizeof(struct hci_filter));
+		if (copy_to_user(optval, &hci_pi(sk)->filter, len))
 			return -EFAULT;
 		break;
 
 	default:
 		return -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	return 0;
 }
 
-static struct proto_ops hci_sock_ops = {
-	.family		= PF_BLUETOOTH,
-	.owner		= THIS_MODULE,
-	.release	= hci_sock_release,
-	.bind		= hci_sock_bind,
-	.getname	= hci_sock_getname,
-	.sendmsg	= hci_sock_sendmsg,
-	.recvmsg	= hci_sock_recvmsg,
-	.ioctl		= hci_sock_ioctl,
-	.poll		= datagram_poll,
-	.listen		= sock_no_listen,
-	.shutdown	= sock_no_shutdown,
-	.setsockopt	= hci_sock_setsockopt,
-	.getsockopt	= hci_sock_getsockopt,
-	.connect	= sock_no_connect,
-	.socketpair	= sock_no_socketpair,
-	.accept		= sock_no_accept,
-	.mmap		= sock_no_mmap
-};
-
-static struct proto hci_sk_proto = {
-	.name		= "HCI",
-	.owner		= THIS_MODULE,
-	.obj_size	= sizeof(struct hci_pinfo)
+struct proto_ops hci_sock_ops = {
+	family:		PF_BLUETOOTH,
+	release:	hci_sock_release,
+	bind:		hci_sock_bind,
+	getname:	hci_sock_getname,
+	sendmsg:	hci_sock_sendmsg,
+	recvmsg:	hci_sock_recvmsg,
+	ioctl:		hci_sock_ioctl,
+	poll:		datagram_poll,
+	listen:		sock_no_listen,
+	shutdown:	sock_no_shutdown,
+	setsockopt:	hci_sock_setsockopt,
+	getsockopt:	hci_sock_getsockopt,
+	connect:	sock_no_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		sock_no_accept,
+	mmap:		sock_no_mmap
 };
 
 static int hci_sock_create(struct socket *sock, int protocol)
@@ -606,48 +566,47 @@ static int hci_sock_create(struct socket *sock, int protocol)
 
 	sock->ops = &hci_sock_ops;
 
-	sk = sk_alloc(PF_BLUETOOTH, GFP_KERNEL, &hci_sk_proto, 1);
-	if (!sk)
+	if (!(sk = sk_alloc(PF_BLUETOOTH, GFP_KERNEL, 1)))
 		return -ENOMEM;
 
+	sock->state = SS_UNCONNECTED;
 	sock_init_data(sock, sk);
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
+	memset(&sk->protinfo, 0, sizeof(struct hci_pinfo));
+	sk->destruct = NULL;
+	sk->protocol = protocol;
+	sk->state    = BT_OPEN;
 
-	sk->sk_protocol = protocol;
+	bluez_sock_link(&hci_sk_list, sk);
 
-	sock->state = SS_UNCONNECTED;
-	sk->sk_state = BT_OPEN;
-
-	bt_sock_link(&hci_sk_list, sk);
+	MOD_INC_USE_COUNT;
 	return 0;
 }
 
 static int hci_sock_dev_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
 	struct hci_dev *hdev = (struct hci_dev *) ptr;
-	struct hci_ev_si_device ev;
-
+	evt_si_device sd;
+	
 	BT_DBG("hdev %s event %ld", hdev->name, event);
 
 	/* Send event to sockets */
-	ev.event  = event;
-	ev.dev_id = hdev->id;
-	hci_si_event(NULL, HCI_EV_SI_DEVICE, sizeof(ev), &ev);
-
+	sd.event  = event;
+	sd.dev_id = hdev->id;
+	hci_si_event(NULL, EVT_SI_DEVICE, EVT_SI_DEVICE_SIZE, &sd);
+	
 	if (event == HCI_DEV_UNREG) {
 		struct sock *sk;
-		struct hlist_node *node;
 
 		/* Detach sockets from device */
 		read_lock(&hci_sk_list.lock);
-		sk_for_each(sk, node, &hci_sk_list.head) {
+		for (sk = hci_sk_list.head; sk; sk = sk->next) {
 			bh_lock_sock(sk);
 			if (hci_pi(sk)->hdev == hdev) {
 				hci_pi(sk)->hdev = NULL;
-				sk->sk_err = EPIPE;
-				sk->sk_state = BT_OPEN;
-				sk->sk_state_change(sk);
+				sk->err = EPIPE;
+				sk->state = BT_OPEN;
+				sk->state_change(sk);
 
 				hci_dev_put(hdev);
 			}
@@ -659,48 +618,31 @@ static int hci_sock_dev_event(struct notifier_block *this, unsigned long event, 
 	return NOTIFY_DONE;
 }
 
-static struct net_proto_family hci_sock_family_ops = {
-	.family	= PF_BLUETOOTH,
-	.owner	= THIS_MODULE,
-	.create	= hci_sock_create,
+struct net_proto_family hci_sock_family_ops = {
+	family: PF_BLUETOOTH,
+	create: hci_sock_create
 };
 
-static struct notifier_block hci_sock_nblock = {
-	.notifier_call = hci_sock_dev_event
+struct notifier_block hci_sock_nblock = {
+	notifier_call: hci_sock_dev_event
 };
 
-int __init hci_sock_init(void)
+int hci_sock_init(void)
 {
-	int err;
-
-	err = proto_register(&hci_sk_proto, 0);
-	if (err < 0)
-		return err;
-
-	err = bt_sock_register(BTPROTO_HCI, &hci_sock_family_ops);
-	if (err < 0)
-		goto error;
+	if (bluez_sock_register(BTPROTO_HCI, &hci_sock_family_ops)) {
+		BT_ERR("Can't register HCI socket");
+		return -EPROTO;
+	}
 
 	hci_register_notifier(&hci_sock_nblock);
-
-	BT_INFO("HCI socket layer initialized");
-
 	return 0;
-
-error:
-	BT_ERR("HCI socket registration failed");
-	proto_unregister(&hci_sk_proto);
-	return err;
 }
 
-int __exit hci_sock_cleanup(void)
+int hci_sock_cleanup(void)
 {
-	if (bt_sock_unregister(BTPROTO_HCI) < 0)
-		BT_ERR("HCI socket unregistration failed");
+	if (bluez_sock_unregister(BTPROTO_HCI))
+		BT_ERR("Can't unregister HCI socket");
 
 	hci_unregister_notifier(&hci_sock_nblock);
-
-	proto_unregister(&hci_sk_proto);
-
 	return 0;
 }

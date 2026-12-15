@@ -30,6 +30,8 @@
 #ifndef _VXFS_SUPER_H_
 #define _VXFS_SUPER_H_
 
+#ident "$Id: vxfs.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - superblock structure.
  *
@@ -258,6 +260,6 @@ enum {
  * Get filesystem private data from VFS superblock.
  */
 #define VXFS_SBI(sbp) \
-	((struct vxfs_sb_info *)(sbp)->s_fs_info)
+	((struct vxfs_sb_info *)(sbp)->u.generic_sbp)
 
 #endif /* _VXFS_SUPER_H_ */

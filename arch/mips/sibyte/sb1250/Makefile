@@ -1,8 +1,14 @@
-obj-y := setup.o irq.o irq_handler.o time.o
+.S.s:
+	$(CPP) $(AFLAGS) $< -o $@
+.S.o:
+	$(CC) $(AFLAGS) -c $< -o $@
 
-obj-$(CONFIG_SMP)			+= smp.o
-obj-$(CONFIG_SIBYTE_TBPROF)		+= bcm1250_tbprof.o
-obj-$(CONFIG_SIBYTE_STANDALONE)		+= prom.o
-obj-$(CONFIG_SIBYTE_BUS_WATCHER)	+= bus_watcher.o
+O_TARGET := sb1250.o
 
-EXTRA_AFLAGS := $(CFLAGS)
+obj-y := setup.o irq.o irq_handler.o time.o lib_hssubr.o
+
+obj-$(CONFIG_PCI) += pci.o
+obj-$(CONFIG_SMP) += smp.o
+obj-$(CONFIG_BCM1250_TBPROF) += bcm1250_tbprof.o
+
+include $(TOPDIR)/Rules.make

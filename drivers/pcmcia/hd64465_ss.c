@@ -1,5 +1,5 @@
 /*
- * $Id: hd64465_ss.c,v 1.7 2003/07/06 14:42:50 lethal Exp $
+ * $Id: hd64465_ss.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  *
  * Device driver for the PCMCIA controller module of the
  * Hitachi HD64465 handheld companion chip.
@@ -24,6 +24,7 @@
  *
  * by Greg Banks <gbanks@pocketpenguins.com>
  * (c) 2000 PocketPenguins Inc
+ *
  */
 
 #include <linux/types.h>
@@ -36,24 +37,25 @@
 #include <linux/vmalloc.h>
 #include <asm/errno.h>
 #include <linux/irq.h>
-#include <linux/interrupt.h>
-#include <linux/device.h>
 
 #include <asm/io.h>
-#include <asm/hd64465/hd64465.h>
-#include <asm/hd64465/io.h>
+#include <asm/hd64465.h>
 
+#include <pcmcia/version.h>
 #include <pcmcia/cs_types.h>
 #include <pcmcia/cs.h>
-#include <pcmcia/cistpl.h>
-#include <pcmcia/ds.h>
 #include <pcmcia/ss.h>
 #include <pcmcia/bulkmem.h>
+#include <pcmcia/cistpl.h>
 #include "cs_internal.h"
 
 #define MODNAME "hd64465_ss"
 
 /* #define HD64465_DEBUG 1 */
+
+#ifndef HD64465_DEBUG
+#define HD64465_DEBUG 0
+#endif
 
 #if HD64465_DEBUG
 #define DPRINTK(args...)	printk(MODNAME ": " args)
@@ -62,8 +64,7 @@
 #endif
 
 extern int hd64465_io_debug;
-extern void * p3_ioremap(unsigned long phys_addr, unsigned long size, unsigned long flags);
-extern void p3_iounmap(void *addr);
+
 
 /*============================================================*/
 
@@ -71,22 +72,37 @@ extern void p3_iounmap(void *addr);
 
 typedef struct hs_socket_t
 {
-    unsigned int	number;
     u_int   	    	irq;
     u_long  	    	mem_base;
-    void		*io_base;
     u_long  	    	mem_length;
+    void	    	(*handler)(void *info, u_int events);
+    void    	    	*handler_info;
+    u_int   	    	pending_events;
     u_int   	    	ctrl_base;
     socket_state_t  	state;
     pccard_io_map     	io_maps[MAX_IO_WIN];
     pccard_mem_map  	mem_maps[MAX_WIN];
-    struct pcmcia_socket	socket;
+    struct vm_struct	*io_vma;    /* allocated kernel vm for mapping IO space */
 } hs_socket_t;
-
-
 
 #define HS_MAX_SOCKETS 2
 static hs_socket_t hs_sockets[HS_MAX_SOCKETS];
+static spinlock_t hs_pending_event_lock = SPIN_LOCK_UNLOCKED;
+
+/* Calculate socket number from ptr into hs_sockets[] */
+#define hs_sockno(sp) 	(sp - hs_sockets)
+
+static socket_cap_t hs_socket_cap =
+{
+    SS_CAP_PCCARD   	    /* support 16 bit cards */
+    |SS_CAP_STATIC_MAP      /* mappings are fixed in host memory */
+    ,
+    0xffde/*0xffff*/, 	    /* IRQs mapped in s/w so can do any, really */
+    HD64465_PCC_WINDOW,     /* 16MB fixed window size */
+    0,	    	    	    /* no PCI support */
+    0,	    	    	    /* no CardBus support */
+    0	    	    	    /* no bus operations needed */
+};
 
 #define hs_in(sp, r)	    inb((sp)->ctrl_base + (r))
 #define hs_out(sp, v, r)    outb(v, (sp)->ctrl_base + (r))
@@ -161,7 +177,7 @@ static void hs_socket_enable_ireq(hs_socket_t *sp)
 {
     	unsigned short cscier;
 	
-    	DPRINTK("hs_socket_enable_ireq(sock=%d)\n", sp->number);
+    	DPRINTK("hs_socket_enable_ireq(sock=%d)\n", hs_sockno(sp));
 
     	cscier = hs_in(sp, CSCIER);
 	cscier &= ~HD64465_PCCCSCIER_PIREQE_MASK;
@@ -173,7 +189,7 @@ static void hs_socket_disable_ireq(hs_socket_t *sp)
 {
     	unsigned short cscier;
 	
-    	DPRINTK("hs_socket_disable_ireq(sock=%d)\n", sp->number);
+    	DPRINTK("hs_socket_disable_ireq(sock=%d)\n", hs_sockno(sp));
 	
     	cscier = hs_in(sp, CSCIER);
 	cscier &= ~HD64465_PCCCSCIER_PIREQE_MASK;
@@ -223,13 +239,13 @@ static void hs_end_irq(unsigned int irq)
 
 
 static struct hw_interrupt_type hd64465_ss_irq_type = {
-	.typename	= "PCMCIA-IRQ",
-	.startup	= hs_startup_irq,
-	.shutdown	= hs_shutdown_irq,
-	.enable		= hs_enable_irq,
-	.disable	= hs_disable_irq,
-	.ack		= hs_mask_and_ack_irq,
-	.end		= hs_end_irq
+	typename:	"PCMCIA-IRQ",
+	startup:	hs_startup_irq,
+	shutdown:	hs_shutdown_irq,
+	enable:		hs_enable_irq,
+	disable:	hs_disable_irq,
+	ack:		hs_mask_and_ack_irq,
+	end:		hs_end_irq
 };
 
 /* 
@@ -237,7 +253,7 @@ static struct hw_interrupt_type hd64465_ss_irq_type = {
  */
 static void hs_map_irq(hs_socket_t *sp, unsigned int irq)
 {
-    	DPRINTK("hs_map_irq(sock=%d irq=%d)\n", sp->number, irq);
+    	DPRINTK("hs_map_irq(sock=%d irq=%d)\n", hs_sockno(sp), irq);
 	
 	if (irq >= HS_NUM_MAPPED_IRQS)
 	    return;
@@ -254,7 +270,7 @@ static void hs_map_irq(hs_socket_t *sp, unsigned int irq)
  */
 static void hs_unmap_irq(hs_socket_t *sp, unsigned int irq)
 {
-    	DPRINTK("hs_unmap_irq(sock=%d irq=%d)\n", sp->number, irq);
+    	DPRINTK("hs_unmap_irq(sock=%d irq=%d)\n", hs_sockno(sp), irq);
 	
 	if (irq >= HS_NUM_MAPPED_IRQS)
 	    return;
@@ -283,7 +299,7 @@ static int hs_set_voltages(hs_socket_t *sp, int Vcc, int Vpp)
 {
     	u_int psr;
 	u_int vcci = 0;
-	u_int sock = sp->number;
+	u_int sock = hs_sockno(sp);
 	
     	DPRINTK("hs_set_voltage(%d, %d, %d)\n", sock, Vcc, Vpp);
 
@@ -341,21 +357,64 @@ static void hs_reset_socket(hs_socket_t *sp, int on)
 
 /*============================================================*/
 
-static int hs_init(struct pcmcia_socket *s)
+static int hs_init(unsigned int sock)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	hs_socket_t *sp = &hs_sockets[sock];
 	
-    	DPRINTK("hs_init(%d)\n", sp->number);
-
+    	DPRINTK("hs_init(%d)\n", sock);
+	
+	sp->pending_events = 0;
+	sp->state.Vcc = 0;
+	sp->state.Vpp = 0;
+	hs_set_voltages(sp, 0, 0);
+	
 	return 0;
 }
 
 /*============================================================*/
 
-
-static int hs_get_status(struct pcmcia_socket *s, u_int *value)
+static int hs_suspend(unsigned int sock)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	DPRINTK("hs_suspend(%d)\n", sock);
+
+    	/* TODO */
+	
+	return 0;
+}
+
+/*============================================================*/
+
+static int hs_register_callback(unsigned int sock,
+    	    void (*handler)(void *, unsigned int), void * info)
+{
+    	hs_socket_t *sp = &hs_sockets[sock];
+	
+    	DPRINTK("hs_register_callback(%d)\n", sock);
+	sp->handler = handler;
+	sp->handler_info = info;
+	if (handler == 0) {
+	    MOD_DEC_USE_COUNT;
+	} else {
+	    MOD_INC_USE_COUNT;
+	}
+	return 0;
+}
+
+/*============================================================*/
+
+static int hs_inquire_socket(unsigned int sock, socket_cap_t *cap)
+{
+    	DPRINTK("hs_inquire_socket(%d)\n", sock);
+
+	*cap = hs_socket_cap;
+	return 0;
+}
+
+/*============================================================*/
+
+static int hs_get_status(unsigned int sock, u_int *value)
+{
+    	hs_socket_t *sp = &hs_sockets[sock];
     	unsigned int isr;
 	u_int status = 0;
 	
@@ -417,9 +476,9 @@ static int hs_get_status(struct pcmcia_socket *s, u_int *value)
 
 /*============================================================*/
 
-static int hs_get_socket(struct pcmcia_socket *s, socket_state_t *state)
+static int hs_get_socket(unsigned int sock, socket_state_t *state)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	hs_socket_t *sp = &hs_sockets[sock];
 
     	DPRINTK("hs_get_socket(%d)\n", sock);
 	
@@ -429,9 +488,9 @@ static int hs_get_socket(struct pcmcia_socket *s, socket_state_t *state)
 
 /*============================================================*/
 
-static int hs_set_socket(struct pcmcia_socket *s, socket_state_t *state)
+static int hs_set_socket(unsigned int sock, socket_state_t *state)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	hs_socket_t *sp = &hs_sockets[sock];
     	u_long flags;
 	u_int changed;
 	unsigned short cscier;
@@ -439,12 +498,12 @@ static int hs_set_socket(struct pcmcia_socket *s, socket_state_t *state)
     	DPRINTK("hs_set_socket(sock=%d, flags=%x, csc_mask=%x, Vcc=%d, Vpp=%d, io_irq=%d)\n",
 	    sock, state->flags, state->csc_mask, state->Vcc, state->Vpp, state->io_irq);
 	
-	local_irq_save(flags);	/* Don't want interrupts happening here */
+	save_and_cli(flags);	/* Don't want interrupts happening here */
 
 	if (state->Vpp != sp->state.Vpp ||
 	    state->Vcc != sp->state.Vcc) {
 	    if (!hs_set_voltages(sp, state->Vcc, state->Vpp)) {
-	    	local_irq_restore(flags);
+	    	restore_flags(flags);
 	    	return -EINVAL;
 	    }
 	}
@@ -532,7 +591,7 @@ static int hs_set_socket(struct pcmcia_socket *s, socket_state_t *state)
 /*    	hd64465_io_debug = 0; */
 	sp->state = *state;
 	    
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 #if HD64465_DEBUG > 10
 	if (state->flags & SS_OUTPUT_ENA)   
@@ -543,15 +602,29 @@ static int hs_set_socket(struct pcmcia_socket *s, socket_state_t *state)
 
 /*============================================================*/
 
-static int hs_set_io_map(struct pcmcia_socket *s, struct pccard_io_map *io)
+static int hs_get_io_map(unsigned int sock, struct pccard_io_map *io)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	hs_socket_t *sp = &hs_sockets[sock];
 	int map = io->map;
-	int sock = sp->number;
+
+    	DPRINTK("hs_get_io_map(%d, %d)\n", sock, map);
+	if (map >= MAX_IO_WIN)
+	    return -EINVAL;
+	
+	*io = sp->io_maps[map];
+	return 0;
+}
+
+/*============================================================*/
+
+static int hs_set_io_map(unsigned int sock, struct pccard_io_map *io)
+{
+    	hs_socket_t *sp = &hs_sockets[sock];
+	int map = io->map;
 	struct pccard_io_map *sio;
 	pgprot_t prot;
 
-    	DPRINTK("hs_set_io_map(sock=%d, map=%d, flags=0x%x, speed=%dns, start=%#lx, stop=%#lx)\n",
+    	DPRINTK("hs_set_io_map(sock=%d, map=%d, flags=0x%x, speed=%dns, start=0x%04x, stop=0x%04x)\n",
 	    sock, map, io->flags, io->speed, io->start, io->stop);
 	if (map >= MAX_IO_WIN)
 	    return -EINVAL;
@@ -584,9 +657,10 @@ static int hs_set_io_map(struct pcmcia_socket *s, struct pccard_io_map *io)
 	    printk(KERN_INFO MODNAME ": MAP_0WS unimplemented\n");
 
 	if (io->flags & MAP_ACTIVE) {
-	    unsigned long pstart, psize, paddrbase;
+	    unsigned long pstart, psize, paddrbase, vaddrbase;
 	    
 	    paddrbase = virt_to_phys((void*)(sp->mem_base + 2 * HD64465_PCC_WINDOW));
+	    vaddrbase = (unsigned long)sp->io_vma->addr;
 	    pstart = io->start & PAGE_MASK;
 	    psize = ((io->stop + PAGE_SIZE) & PAGE_MASK) - pstart;
 
@@ -597,17 +671,22 @@ static int hs_set_io_map(struct pcmcia_socket *s, struct pccard_io_map *io)
 	     * page will be mapped.  But the code allows for weird cards
 	     * that might want IO ports > 4K.
 	     */
-	    sp->io_base = p3_ioremap(paddrbase + pstart, psize, pgprot_val(prot));
+	    DPRINTK("remap_page_range(vaddr=0x%08lx, paddr=0x%08lx, size=0x%08lxx)\n",
+	    	vaddrbase + pstart, paddrbase + pstart, psize);
+	    remap_page_range(vaddrbase + pstart, paddrbase + pstart, psize, prot);
 	    
 	    /*
 	     * Change the mapping used by inb() outb() etc
 	     */
-	    hd64465_port_map(io->start,
+	    hd64465_port_map(
+	    	io->start,
 		io->stop - io->start + 1,
-	    	(unsigned long)sp->io_base + io->start, 0);
+	    	vaddrbase + io->start,0);
 	} else {
-	    hd64465_port_unmap(sio->start, sio->stop - sio->start + 1);
-	    p3_iounmap(sp->io_base);
+	    hd64465_port_unmap(
+	    	sio->start,
+		sio->stop - sio->start + 1);
+	    /* TODO: remap_page_range() to mark pages not present ? */
 	}
 	
 	*sio = *io;
@@ -616,21 +695,38 @@ static int hs_set_io_map(struct pcmcia_socket *s, struct pccard_io_map *io)
 
 /*============================================================*/
 
-static int hs_set_mem_map(struct pcmcia_socket *s, struct pccard_mem_map *mem)
+static int hs_get_mem_map(unsigned int sock, struct pccard_mem_map *mem)
 {
-    	hs_socket_t *sp = container_of(s, struct hs_socket_t, socket);
+    	hs_socket_t *sp = &hs_sockets[sock];
+	int map = mem->map;
+
+    	DPRINTK("hs_get_mem_map(%d, %d)\n", sock, map);
+	if (map >= MAX_WIN)
+	    return -EINVAL;
+	
+	*mem = sp->mem_maps[map];
+	return 0;
+}
+
+/*============================================================*/
+
+static int hs_set_mem_map(unsigned int sock, struct pccard_mem_map *mem)
+{
+    	hs_socket_t *sp = &hs_sockets[sock];
 	struct pccard_mem_map *smem;
 	int map = mem->map;
-	unsigned long paddr;
+	unsigned long paddr, size;
 
 #if 0
-    	DPRINTK("hs_set_mem_map(sock=%d, map=%d, flags=0x%x, card_start=0x%08x)\n",
-	    sock, map, mem->flags, mem->card_start);
+    	DPRINTK("hs_set_mem_map(sock=%d, map=%d, flags=0x%x, sys_start=0x%08lx, sys_end=0x%08lx, card_start=0x%08x)\n",
+	    sock, map, mem->flags, mem->sys_start, mem->sys_stop, mem->card_start);
 #endif
 
 	if (map >= MAX_WIN)
 	    return -EINVAL;
 	smem = &sp->mem_maps[map];
+	
+	size = mem->sys_stop - mem->sys_start + 1;
 	
 	paddr = sp->mem_base;	    	    /* base of Attribute mapping */
 	if (!(mem->flags & MAP_ATTRIB))
@@ -643,7 +739,8 @@ static int hs_set_mem_map(struct pcmcia_socket *s, struct pccard_mem_map *mem)
 	 * queries our fixed mapping.  I wish this fact had been
 	 * documented - Greg Banks.
 	 */
-    	mem->static_start = paddr;
+    	mem->sys_start = paddr;
+	mem->sys_stop = paddr + size - 1;
 	
 	*smem = *mem;
 	
@@ -651,6 +748,13 @@ static int hs_set_mem_map(struct pcmcia_socket *s, struct pccard_mem_map *mem)
 }
 
 /* TODO: do we need to use the MMU to access Common memory ??? */
+
+/*============================================================*/
+
+static void hs_proc_setup(unsigned int sock, struct proc_dir_entry *base)
+{
+    	DPRINTK("hs_proc_setup(%d)\n", sock);
+}
 
 /*============================================================*/
 
@@ -681,9 +785,37 @@ static int hs_irq_demux(int irq, void *dev)
 
 /*
  * Interrupt handling routine.
+ *
+ * This uses the schedule_task() technique to cause reportable events
+ * such as card insertion and removal to be handled in keventd's
+ * process context.
  */
  
-static irqreturn_t hs_interrupt(int irq, void *dev, struct pt_regs *regs)
+
+static void hs_events_bh(void *dummy)
+{
+	hs_socket_t *sp;
+	u_int events;
+	int i;
+
+	for (i=0; i<HS_MAX_SOCKETS; i++) {
+	    sp = &hs_sockets[i];
+
+	    spin_lock_irq(&hs_pending_event_lock);
+	    events = sp->pending_events;
+	    sp->pending_events = 0;
+	    spin_unlock_irq(&hs_pending_event_lock);
+	    
+	    if (sp->handler)
+		sp->handler(sp->handler_info, events);
+	}
+}
+
+static struct tq_struct hs_events_task = {
+	routine:	hs_events_bh
+};
+
+static void hs_interrupt(int irq, void *dev, struct pt_regs *regs)
 {
     	hs_socket_t *sp = (hs_socket_t *)dev;
 	u_int events = 0;
@@ -700,7 +832,7 @@ static irqreturn_t hs_interrupt(int irq, void *dev, struct pt_regs *regs)
 	    if ((hs_in(sp, ISR) & HD64465_PCCISR_PCD_MASK) != 0) {
 	    	printk(KERN_NOTICE MODNAME
 		    ": socket %d, card not a supported card type or not inserted correctly\n",
-		    sp->number);
+		    hs_sockno(sp));
 		/* Don't do the rest unless a card is present */
 		cscr &= ~(HD64465_PCCCSCR_PCDC|
 		    	  HD64465_PCCCSCR_PRC|
@@ -738,21 +870,35 @@ static irqreturn_t hs_interrupt(int irq, void *dev, struct pt_regs *regs)
 
 	hs_out(sp, cscr, CSCR);
 
-	if (events)
-		pcmcia_parse_events(&sp->socket, events);
-
-	return IRQ_HANDLED;
+	if (events) {
+	    /*
+    	     * Arrange for events to be reported to the registered
+	     * event handler function (from CardServices) in a process
+	     * context (keventd) "soon".
+	     */
+	    spin_lock(&hs_pending_event_lock);
+	    sp->pending_events |= events;
+	    spin_unlock(&hs_pending_event_lock);
+	    
+	    schedule_task(&hs_events_task);
+	}
 }
 
 /*============================================================*/
 
 static struct pccard_operations hs_operations = {
-	.init			= hs_init,
-	.get_status		= hs_get_status,
-	.get_socket		= hs_get_socket,
-	.set_socket		= hs_set_socket,
-	.set_io_map		= hs_set_io_map,
-	.set_mem_map		= hs_set_mem_map,
+	hs_init,
+	hs_suspend,
+	hs_register_callback,
+	hs_inquire_socket,
+	hs_get_status,
+	hs_get_socket,
+	hs_set_socket,
+	hs_get_io_map,
+	hs_set_io_map,
+	hs_get_mem_map,
+	hs_set_mem_map,
+	hs_proc_setup
 };
 
 static int hs_init_socket(hs_socket_t *sp, int irq, unsigned long mem_base,
@@ -772,6 +918,9 @@ static int hs_init_socket(hs_socket_t *sp, int irq, unsigned long mem_base,
 	for (i=0 ; i<MAX_WIN ; i++)
 	    sp->mem_maps[i].map = i;
 	
+	if ((sp->io_vma = get_vm_area(HS_IO_MAP_SIZE, VM_IOREMAP)) == 0)
+	    return -ENOMEM;
+
 	hd64465_register_irq_demux(sp->irq, hs_irq_demux, sp);
 	
     	if ((err = request_irq(sp->irq, hs_interrupt, SA_INTERRUPT, MODNAME, sp)) < 0)
@@ -808,19 +957,13 @@ static int hs_init_socket(hs_socket_t *sp, int irq, unsigned long mem_base,
 	
 	hs_reset_socket(sp, 1);
 
-	printk(KERN_INFO "HD64465 PCMCIA bridge socket %d at 0x%08lx irq %d\n",
-	    	i, sp->mem_base, sp->irq);
-
     	return 0;
 }
 
 static void hs_exit_socket(hs_socket_t *sp)
 {
     	unsigned short cscier, gcr;
-	unsigned long flags;
 	
-	local_irq_save(flags);
-
 	/* turn off interrupts in hardware */
     	cscier = hs_in(sp, CSCIER);
 	cscier = (cscier & IER_MASK) | IER_OFF;
@@ -840,46 +983,27 @@ static void hs_exit_socket(hs_socket_t *sp)
 	    free_irq(sp->irq, hs_interrupt);
     	    hd64465_unregister_irq_demux(sp->irq);
 	}
-
-	local_irq_restore(flags);
+	if (sp->io_vma != 0)
+	    vfree(sp->io_vma->addr);
 }
 
-static int hd64465_suspend(struct device *dev, pm_message_t state, u32 level)
-{
-	int ret = 0;
-	if (level == SUSPEND_SAVE_STATE)
-		ret = pcmcia_socket_dev_suspend(dev, state);
-	return ret;
-}
-
-static int hd64465_resume(struct device *dev, u32 level)
-{
-	int ret = 0;
-	if (level == RESUME_RESTORE_STATE)
-		ret = pcmcia_socket_dev_resume(dev);
-	return ret;
-}
-
-static struct device_driver hd64465_driver = {
-	.name = "hd64465-pcmcia",
-	.bus = &platform_bus_type,
-	.suspend = hd64465_suspend,
-	.resume = hd64465_resume,
-};
-
-static struct platform_device hd64465_device = {
-	.name = "hd64465-pcmcia",
-	.id = 0,
-};
 
 static int __init init_hs(void)
 {
+	servinfo_t serv;
 	int i;
 	unsigned short v;
 
+    	/*
+	 * Check API version
+	 */
+	pcmcia_get_card_services_info(&serv);
+	if (serv.Revision != CS_RELEASE_CODE) {
+	    printk(KERN_NOTICE MODNAME ": Card Services release does not match!\n");
+	    return -ENODEV;
+	}
+
 /*	hd64465_io_debug = 1; */
-	if (driver_register(&hd64465_driver))
-		return -EINVAL;
 	
 	/* Wake both sockets out of STANDBY mode */
 	/* TODO: wait 15ms */
@@ -897,51 +1021,43 @@ static int __init init_hs(void)
 	v |= HD64465_PCCCSCR_PSWSEL;
 	outb(v, HD64465_REG_PCC0CSCR);
 
+    	hs_set_voltages(&hs_sockets[0], 0, 0);
+    	hs_set_voltages(&hs_sockets[1], 0, 0);
+	
 	/*
 	 * Setup hs_sockets[] structures and request system resources.
 	 * TODO: on memory allocation failure, power down the socket
 	 *       before quitting.
 	 */
-	for (i=0; i<HS_MAX_SOCKETS; i++) {
-		hs_set_voltages(&hs_sockets[i], 0, 0);
-
-		hs_sockets[i].socket.features |=  SS_CAP_PCCARD | SS_CAP_STATIC_MAP;      /* mappings are fixed in host memory */
-		hs_sockets[i].socket.resource_ops = &pccard_static_ops;
-		hs_sockets[i].socket.irq_mask =  0xffde;/*0xffff*/	    /* IRQs mapped in s/w so can do any, really */
-		hs_sockets[i].socket.map_size = HD64465_PCC_WINDOW;     /* 16MB fixed window size */
-
-		hs_sockets[i].socket.owner = THIS_MODULE;
-		hs_sockets[i].socket.ss_entry = &hs_operations;
-	}
-
 	i = hs_init_socket(&hs_sockets[0],
 	    HD64465_IRQ_PCMCIA0,
 	    HD64465_PCC0_BASE,
 	    HD64465_REG_PCC0ISR);
-	if (i < 0) {
-		unregister_driver(&hd64465_driver);
-		return i;
-	}
+	if (i < 0)
+	    return i;
 	i = hs_init_socket(&hs_sockets[1],
 	    HD64465_IRQ_PCMCIA1,
 	    HD64465_PCC1_BASE,
 	    HD64465_REG_PCC1ISR);
-	if (i < 0) {
-		unregister_driver(&hd64465_driver);
-		return i;
-	}
+	if (i < 0)
+	    return i;
 
 /*	hd64465_io_debug = 0; */
+	    
 
-	platform_device_register(&hd64465_device);
+	if (register_ss_entry(HS_MAX_SOCKETS, &hs_operations) != 0) {
+	    for (i=0 ; i<HS_MAX_SOCKETS ; i++)
+		hs_exit_socket(&hs_sockets[i]);
+    	    return -ENODEV;
+	}
 
-	for (i=0; i<HS_MAX_SOCKETS; i++) {
-		unsigned int ret;
-		hs_sockets[i].socket.dev.dev = &hd64465_device.dev;		
-		hs_sockets[i].number = i;
-		ret = pcmcia_register_socket(&hs_sockets[i].socket);
-		if (ret && i)
-			pcmcia_unregister_socket(&hs_sockets[0].socket);
+	printk(KERN_INFO "HD64465 PCMCIA bridge:\n");
+	for (i=0 ; i<HS_MAX_SOCKETS ; i++) {
+	    hs_socket_t *sp = &hs_sockets[i];
+	    
+	    printk(KERN_INFO "  socket %d at 0x%08lx irq %d io window %ldK@0x%08lx\n",
+	    	i, sp->mem_base, sp->irq,
+		sp->io_vma->size>>10, (unsigned long)sp->io_vma->addr);
 	}
 
     	return 0;
@@ -949,15 +1065,19 @@ static int __init init_hs(void)
 
 static void __exit exit_hs(void)
 {
+    	u_long flags;
 	int i;
+	
+	save_and_cli(flags);
 
-	for (i=0 ; i<HS_MAX_SOCKETS ; i++) {
-		pcmcia_unregister_socket(&hs_sockets[i].socket);
-		hs_exit_socket(&hs_sockets[i]);
-	}
-
-	platform_device_unregister(&hd64465_device);
-	unregister_driver(&hd64465_driver);
+    	/*
+	 * Release kernel resources
+	 */
+	for (i=0 ; i<HS_MAX_SOCKETS ; i++)
+	    hs_exit_socket(&hs_sockets[i]);
+	unregister_ss_entry(&hs_operations);
+	
+	restore_flags(flags);
 }
 
 module_init(init_hs);

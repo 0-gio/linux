@@ -6,11 +6,10 @@
  * Microgate and SyncLink are registered trademarks of Microgate Corporation
  *
  * Adapted from ppp.c, written by Michael Callahan <callahan@maths.ox.ac.uk>,
- *	Al Longyear <longyear@netcom.com>,
- *	Paul Mackerras <Paul.Mackerras@cs.anu.edu.au>
+ *	Al Longyear <longyear@netcom.com>, Paul Mackerras <Paul.Mackerras@cs.anu.edu.au>
  *
  * Original release 01/11/99
- * $Id: n_hdlc.c,v 4.8 2003/05/06 21:18:51 paulkf Exp $
+ * $Id: n_hdlc.c,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $
  *
  * This code is released under the GNU General Public License (GPL)
  *
@@ -36,7 +35,7 @@
  *    callback directly to avoid fragmenting or concatenating
  *    multiple frames into a single receive callback.
  *
- *    The HDLC line discipline queues the receive frames in separate
+ *    The HDLC line discipline queues the receive frames in seperate
  *    buffers so complete receive frames can be returned by the
  *    tty read calls.
  *
@@ -79,8 +78,9 @@
  */
 
 #define HDLC_MAGIC 0x239e
-#define HDLC_VERSION "$Revision: 4.8 $"
+#define HDLC_VERSION "$Revision: 1.1.1.1 $"
 
+#include <linux/version.h>
 #include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -96,18 +96,32 @@
 
 #include <linux/poll.h>
 #include <linux/in.h>
-#include <linux/ioctl.h>
 #include <linux/slab.h>
 #include <linux/tty.h>
 #include <linux/errno.h>
 #include <linux/string.h>	/* used in new tty drivers */
 #include <linux/signal.h>	/* used in new tty drivers */
-#include <linux/if.h>
-#include <linux/bitops.h>
-
 #include <asm/system.h>
+#include <asm/bitops.h>
 #include <asm/termios.h>
+#include <linux/if.h>
+
+#include <linux/ioctl.h>
+
+#ifdef CONFIG_KERNELD
+#include <linux/kerneld.h>
+#endif
+
+#include <asm/segment.h>
+#define GET_USER(error,value,addr) error = get_user(value,addr)
+#define COPY_FROM_USER(error,dest,src,size) error = copy_from_user(dest,src,size) ? -EFAULT : 0
+#define PUT_USER(error,value,addr) error = put_user(value,addr)
+#define COPY_TO_USER(error,dest,src,size) error = copy_to_user(dest,src,size) ? -EFAULT : 0
+
 #include <asm/uaccess.h>
+
+typedef ssize_t		rw_ret_t;
+typedef size_t		rw_count_t;
 
 /*
  * Buffers for individual HDLC frames
@@ -117,113 +131,100 @@
 #define MAX_RX_BUF_COUNT 60
 #define DEFAULT_TX_BUF_COUNT 1
 
-struct n_hdlc_buf {
-	struct n_hdlc_buf *link;
-	int		  count;
-	char		  buf[1];
-};
 
-#define	N_HDLC_BUF_SIZE	(sizeof(struct n_hdlc_buf) + maxframe)
+typedef struct _n_hdlc_buf
+{
+	struct _n_hdlc_buf *link;
+	int count;
+	char buf[1];
+} N_HDLC_BUF;
 
-struct n_hdlc_buf_list {
-	struct n_hdlc_buf *head;
-	struct n_hdlc_buf *tail;
-	int		  count;
-	spinlock_t	  spinlock;
-};
+#define	N_HDLC_BUF_SIZE	(sizeof(N_HDLC_BUF)+maxframe)
 
-/**
- * struct n_hdlc - per device instance data structure
- * @magic - magic value for structure
- * @flags - miscellaneous control flags
- * @tty - ptr to TTY structure
- * @backup_tty - TTY to use if tty gets closed
- * @tbusy - reentrancy flag for tx wakeup code
- * @woke_up - FIXME: describe this field
- * @tbuf - currently transmitting tx buffer
- * @tx_buf_list - list of pending transmit frame buffers
- * @rx_buf_list - list of received frame buffers
- * @tx_free_buf_list - list unused transmit frame buffers
- * @rx_free_buf_list - list unused received frame buffers
+typedef struct _n_hdlc_buf_list
+{
+	N_HDLC_BUF *head;
+	N_HDLC_BUF *tail;
+	int count;
+	spinlock_t spinlock;
+	
+} N_HDLC_BUF_LIST;
+
+/*
+ * Per device instance data structure
  */
 struct n_hdlc {
-	int			magic;
-	__u32			flags;
-	struct tty_struct	*tty;
-	struct tty_struct	*backup_tty;
-	int			tbusy;
-	int			woke_up;
-	struct n_hdlc_buf	*tbuf;
-	struct n_hdlc_buf_list	tx_buf_list;
-	struct n_hdlc_buf_list	rx_buf_list;
-	struct n_hdlc_buf_list	tx_free_buf_list;
-	struct n_hdlc_buf_list	rx_free_buf_list;
+	int		magic;		/* magic value for structure	*/
+	__u32		flags;		/* miscellaneous control flags	*/
+	
+	struct tty_struct *tty;		/* ptr to TTY structure	*/
+	struct tty_struct *backup_tty;	/* TTY to use if tty gets closed */
+	
+	int		tbusy;		/* reentrancy flag for tx wakeup code */
+	int		woke_up;
+	N_HDLC_BUF	*tbuf;		/* currently transmitting tx buffer */
+	N_HDLC_BUF_LIST tx_buf_list;	/* list of pending transmit frame buffers */	
+	N_HDLC_BUF_LIST	rx_buf_list;	/* list of received frame buffers */
+	N_HDLC_BUF_LIST tx_free_buf_list;	/* list unused transmit frame buffers */	
+	N_HDLC_BUF_LIST	rx_free_buf_list;	/* list unused received frame buffers */
 };
 
 /*
  * HDLC buffer list manipulation functions
  */
-static void n_hdlc_buf_list_init(struct n_hdlc_buf_list *list);
-static void n_hdlc_buf_put(struct n_hdlc_buf_list *list,
-			   struct n_hdlc_buf *buf);
-static struct n_hdlc_buf *n_hdlc_buf_get(struct n_hdlc_buf_list *list);
+void n_hdlc_buf_list_init(N_HDLC_BUF_LIST *list);
+void n_hdlc_buf_put(N_HDLC_BUF_LIST *list,N_HDLC_BUF *buf);
+N_HDLC_BUF* n_hdlc_buf_get(N_HDLC_BUF_LIST *list);
 
 /* Local functions */
 
 static struct n_hdlc *n_hdlc_alloc (void);
 
+MODULE_PARM(debuglevel, "i");
+MODULE_PARM(maxframe, "i");
+
+
 /* debug level can be set by insmod for debugging purposes */
 #define DEBUG_LEVEL_INFO	1
-static int debuglevel;
+int debuglevel=0;
 
 /* max frame size for memory allocations */
-static int maxframe = 4096;
+ssize_t	maxframe=4096;
 
 /* TTY callbacks */
 
-static ssize_t n_hdlc_tty_read(struct tty_struct *tty, struct file *file,
-			   __u8 __user *buf, size_t nr);
-static ssize_t n_hdlc_tty_write(struct tty_struct *tty, struct file *file,
-			    const unsigned char *buf, size_t nr);
-static int n_hdlc_tty_ioctl(struct tty_struct *tty, struct file *file,
-			    unsigned int cmd, unsigned long arg);
-static unsigned int n_hdlc_tty_poll(struct tty_struct *tty, struct file *filp,
-				    poll_table *wait);
-static int n_hdlc_tty_open(struct tty_struct *tty);
-static void n_hdlc_tty_close(struct tty_struct *tty);
-static int n_hdlc_tty_room(struct tty_struct *tty);
-static void n_hdlc_tty_receive(struct tty_struct *tty, const __u8 *cp,
-			       char *fp, int count);
-static void n_hdlc_tty_wakeup(struct tty_struct *tty);
+static rw_ret_t n_hdlc_tty_read(struct tty_struct *,
+	struct file *, __u8 *, rw_count_t);
+static rw_ret_t n_hdlc_tty_write(struct tty_struct *,
+	struct file *, const __u8 *, rw_count_t);
+static int n_hdlc_tty_ioctl(struct tty_struct *,
+	struct file *, unsigned int, unsigned long);
+static unsigned int n_hdlc_tty_poll (struct tty_struct *tty, struct file *filp,
+				  poll_table * wait);
+static int n_hdlc_tty_open (struct tty_struct *);
+static void n_hdlc_tty_close (struct tty_struct *);
+static int n_hdlc_tty_room (struct tty_struct *tty);
+static void n_hdlc_tty_receive (struct tty_struct *tty,
+	const __u8 * cp, char *fp, int count);
+static void n_hdlc_tty_wakeup (struct tty_struct *tty);
 
 #define bset(p,b)	((p)[(b) >> 5] |= (1 << ((b) & 0x1f)))
 
 #define tty2n_hdlc(tty)	((struct n_hdlc *) ((tty)->disc_data))
 #define n_hdlc2tty(n_hdlc)	((n_hdlc)->tty)
 
-static struct tty_ldisc n_hdlc_ldisc = {
-	.owner		= THIS_MODULE,
-	.magic		= TTY_LDISC_MAGIC,
-	.name		= "hdlc",
-	.open		= n_hdlc_tty_open,
-	.close		= n_hdlc_tty_close,
-	.read		= n_hdlc_tty_read,
-	.write		= n_hdlc_tty_write,
-	.ioctl		= n_hdlc_tty_ioctl,
-	.poll		= n_hdlc_tty_poll,
-	.receive_buf	= n_hdlc_tty_receive,
-	.receive_room	= n_hdlc_tty_room,
-	.write_wakeup	= n_hdlc_tty_wakeup,
-};
+/* Define this string only once for all macro invocations */
+static char szVersion[] = HDLC_VERSION;
 
-/**
- * n_hdlc_release - release an n_hdlc per device line discipline info structure
- * @n_hdlc - per device line discipline info structure
+/* n_hdlc_release()
+ *
+ *	release an n_hdlc per device line discipline info structure
+ *
  */
-static void n_hdlc_release(struct n_hdlc *n_hdlc)
+static void n_hdlc_release (struct n_hdlc *n_hdlc)
 {
 	struct tty_struct *tty = n_hdlc2tty (n_hdlc);
-	struct n_hdlc_buf *buf;
+	N_HDLC_BUF *buf;
 	
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_release() called\n",__FILE__,__LINE__);
@@ -264,18 +265,15 @@ static void n_hdlc_release(struct n_hdlc *n_hdlc)
 		} else
 			break;
 	}
-	if (n_hdlc->tbuf)
-		kfree(n_hdlc->tbuf);
+	
 	kfree(n_hdlc);
 	
 }	/* end of n_hdlc_release() */
 
-/**
- * n_hdlc_tty_close - line discipline close
- * @tty - pointer to tty info structure
+/* n_hdlc_tty_close()
  *
- * Called when the line discipline is changed to something
- * else, the tty is closed, or the tty detects a hangup.
+ *	Called when the line discipline is changed to something
+ *	else, the tty is closed, or the tty detects a hangup.
  */
 static void n_hdlc_tty_close(struct tty_struct *tty)
 {
@@ -294,13 +292,14 @@ static void n_hdlc_tty_close(struct tty_struct *tty)
 #endif
 		tty->disc_data = NULL;
 		if (tty == n_hdlc->backup_tty)
-			n_hdlc->backup_tty = NULL;
+			n_hdlc->backup_tty = 0;
 		if (tty != n_hdlc->tty)
 			return;
 		if (n_hdlc->backup_tty) {
 			n_hdlc->tty = n_hdlc->backup_tty;
 		} else {
 			n_hdlc_release (n_hdlc);
+			MOD_DEC_USE_COUNT;
 		}
 	}
 	
@@ -309,20 +308,21 @@ static void n_hdlc_tty_close(struct tty_struct *tty)
 		
 }	/* end of n_hdlc_tty_close() */
 
-/**
- * n_hdlc_tty_open - called when line discipline changed to n_hdlc
- * @tty - pointer to tty info structure
- *
- * Returns 0 if success, otherwise error code
+/* n_hdlc_tty_open
+ * 
+ * 	called when line discipline changed to n_hdlc
+ * 	
+ * Arguments:	tty	pointer to tty info structure
+ * Return Value:	0 if success, otherwise error code
  */
 static int n_hdlc_tty_open (struct tty_struct *tty)
 {
 	struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
-		printk("%s(%d)n_hdlc_tty_open() called (device=%s)\n",
+		printk("%s(%d)n_hdlc_tty_open() called (major=%u,minor=%u)\n",
 		__FILE__,__LINE__,
-		tty->name);
+		MAJOR(tty->device), MINOR(tty->device));
 		
 	/* There should not be an existing table for this slot. */
 	if (n_hdlc) {
@@ -339,6 +339,8 @@ static int n_hdlc_tty_open (struct tty_struct *tty)
 	tty->disc_data = n_hdlc;
 	n_hdlc->tty    = tty;
 	
+	MOD_INC_USE_COUNT;
+	
 #if defined(TTY_NO_WRITE_SPLIT)
 	/* change tty_io write() to not split large writes into 8K chunks */
 	set_bit(TTY_NO_WRITE_SPLIT,&tty->flags);
@@ -349,8 +351,8 @@ static int n_hdlc_tty_open (struct tty_struct *tty)
 	if (tty->ldisc.flush_buffer)
 		tty->ldisc.flush_buffer (tty);
 
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer (tty);
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer (tty);
 		
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_tty_open() success\n",__FILE__,__LINE__);
@@ -359,34 +361,37 @@ static int n_hdlc_tty_open (struct tty_struct *tty)
 	
 }	/* end of n_tty_hdlc_open() */
 
-/**
- * n_hdlc_send_frames - send frames on pending send buffer list
- * @n_hdlc - pointer to ldisc instance data
- * @tty - pointer to tty instance data
- *
- * Send frames on pending send buffer list until the driver does not accept a
- * frame (busy) this function is called after adding a frame to the send buffer
- * list and by the tty wakeup callback.
+/* n_hdlc_send_frames()
+ * 
+ * 	send frames on pending send buffer list until the
+ * 	driver does not accept a frame (busy)
+ * 	this function is called after adding a frame to the
+ * 	send buffer list and by the tty wakeup callback
+ * 	
+ * Arguments:		n_hdlc		pointer to ldisc instance data
+ * 			tty		pointer to tty instance data
+ * Return Value:	None
  */
-static void n_hdlc_send_frames(struct n_hdlc *n_hdlc, struct tty_struct *tty)
+static void n_hdlc_send_frames (struct n_hdlc *n_hdlc, struct tty_struct *tty)
 {
 	register int actual;
 	unsigned long flags;
-	struct n_hdlc_buf *tbuf;
+	N_HDLC_BUF *tbuf;
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_send_frames() called\n",__FILE__,__LINE__);
  check_again:
 		
- 	spin_lock_irqsave(&n_hdlc->tx_buf_list.spinlock, flags);
+	save_flags(flags);
+	cli ();
 	if (n_hdlc->tbusy) {
 		n_hdlc->woke_up = 1;
- 		spin_unlock_irqrestore(&n_hdlc->tx_buf_list.spinlock, flags);
+		restore_flags(flags);
 		return;
 	}
 	n_hdlc->tbusy = 1;
 	n_hdlc->woke_up = 0;
-	spin_unlock_irqrestore(&n_hdlc->tx_buf_list.spinlock, flags);
+	restore_flags(flags);
 
 	/* get current transmit buffer or get new transmit */
 	/* buffer from list of pending transmit buffers */
@@ -402,7 +407,7 @@ static void n_hdlc_send_frames(struct n_hdlc *n_hdlc, struct tty_struct *tty)
 			
 		/* Send the next block of data to device */
 		tty->flags |= (1 << TTY_DO_WRITE_WAKEUP);
-		actual = tty->driver->write(tty, tbuf->buf, tbuf->count);
+		actual = tty->driver.write(tty, 0, tbuf->buf, tbuf->count);
 		    
 		/* if transmit error, throw frame away by */
 		/* pretending it was accepted by driver */
@@ -415,7 +420,7 @@ static void n_hdlc_send_frames(struct n_hdlc *n_hdlc, struct tty_struct *tty)
 					__FILE__,__LINE__,tbuf);
 					
 			/* free current transmit buffer */
-			n_hdlc_buf_put(&n_hdlc->tx_free_buf_list, tbuf);
+			n_hdlc_buf_put(&n_hdlc->tx_free_buf_list,tbuf);
 			
 			/* this tx buffer is done */
 			n_hdlc->tbuf = NULL;
@@ -441,9 +446,10 @@ static void n_hdlc_send_frames(struct n_hdlc *n_hdlc, struct tty_struct *tty)
 		tty->flags  &= ~(1 << TTY_DO_WRITE_WAKEUP);
 	
 	/* Clear the re-entry flag */
-	spin_lock_irqsave(&n_hdlc->tx_buf_list.spinlock, flags);
+	save_flags(flags);
+	cli ();
 	n_hdlc->tbusy = 0;
-	spin_unlock_irqrestore(&n_hdlc->tx_buf_list.spinlock, flags); 
+	restore_flags(flags);
 	
         if (n_hdlc->woke_up)
 	  goto check_again;
@@ -453,15 +459,17 @@ static void n_hdlc_send_frames(struct n_hdlc *n_hdlc, struct tty_struct *tty)
 		
 }	/* end of n_hdlc_send_frames() */
 
-/**
- * n_hdlc_tty_wakeup - Callback for transmit wakeup
- * @tty	- pointer to associated tty instance data
+/* n_hdlc_tty_wakeup()
  *
- * Called when low level device driver can accept more send data.
+ *	Callback for transmit wakeup. Called when low level
+ *	device driver can accept more send data.
+ *
+ * Arguments:		tty	pointer to associated tty instance data
+ * Return Value:	None
  */
-static void n_hdlc_tty_wakeup(struct tty_struct *tty)
+static void n_hdlc_tty_wakeup (struct tty_struct *tty)
 {
-	struct n_hdlc *n_hdlc = tty2n_hdlc(tty);
+	struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_tty_wakeup() called\n",__FILE__,__LINE__);
@@ -478,14 +486,16 @@ static void n_hdlc_tty_wakeup(struct tty_struct *tty)
 		
 }	/* end of n_hdlc_tty_wakeup() */
 
-/**
- * n_hdlc_tty_room - Return the amount of space left in the receiver's buffer
- * @tty	- pointer to associated tty instance data
+/* n_hdlc_tty_room()
+ * 
+ *	Callback function from tty driver. Return the amount of 
+ *	space left in the receiver's buffer to decide if remote
+ *	transmitter is to be throttled.
  *
- * Callback function from tty driver. Return the amount of space left in the
- * receiver's buffer to decide if remote transmitter is to be throttled.
+ * Arguments:		tty	pointer to associated tty instance data
+ * Return Value:	number of bytes left in receive buffer
  */
-static int n_hdlc_tty_room(struct tty_struct *tty)
+static int n_hdlc_tty_room (struct tty_struct *tty)
 {
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_tty_room() called\n",__FILE__,__LINE__);
@@ -494,21 +504,23 @@ static int n_hdlc_tty_room(struct tty_struct *tty)
 	return 65536;
 }	/* end of n_hdlc_tty_root() */
 
-/**
- * n_hdlc_tty_receive - Called by tty driver when receive data is available
- * @tty	- pointer to tty instance data
- * @data - pointer to received data
- * @flags - pointer to flags for data
- * @count - count of received data in bytes
- *
- * Called by tty low level driver when receive data is available. Data is
- * interpreted as one HDLC frame.
+/* n_hdlc_tty_receive()
+ * 
+ * 	Called by tty low level driver when receive data is
+ * 	available. Data is interpreted as one HDLC frame.
+ * 	
+ * Arguments:	 	tty		pointer to tty isntance data
+ * 			data		pointer to received data
+ * 			flags		pointer to flags for data
+ * 			count		count of received data in bytes
+ * 	
+ * Return Value:	None
  */
-static void n_hdlc_tty_receive(struct tty_struct *tty, const __u8 *data,
-			       char *flags, int count)
+static void n_hdlc_tty_receive(struct tty_struct *tty,
+	const __u8 * data, char *flags, int count)
 {
 	register struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
-	register struct n_hdlc_buf *buf;
+	register N_HDLC_BUF *buf;
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_tty_receive() called count=%d\n",
@@ -538,7 +550,7 @@ static void n_hdlc_tty_receive(struct tty_struct *tty, const __u8 *data,
 		/* no buffers in free list, attempt to allocate another rx buffer */
 		/* unless the maximum count has been reached */
 		if (n_hdlc->rx_buf_list.count < MAX_RX_BUF_COUNT)
-			buf = kmalloc(N_HDLC_BUF_SIZE, GFP_ATOMIC);
+			buf = (N_HDLC_BUF*)kmalloc(N_HDLC_BUF_SIZE,GFP_ATOMIC);
 	}
 	
 	if (!buf) {
@@ -553,7 +565,7 @@ static void n_hdlc_tty_receive(struct tty_struct *tty, const __u8 *data,
 	buf->count=count;
 
 	/* add HDLC buffer to list of received frames */
-	n_hdlc_buf_put(&n_hdlc->rx_buf_list, buf);
+	n_hdlc_buf_put(&n_hdlc->rx_buf_list,buf);
 	
 	/* wake up any blocked reads and perform async signalling */
 	wake_up_interruptible (&tty->read_wait);
@@ -562,21 +574,28 @@ static void n_hdlc_tty_receive(struct tty_struct *tty, const __u8 *data,
 
 }	/* end of n_hdlc_tty_receive() */
 
-/**
- * n_hdlc_tty_read - Called to retreive one frame of data (if available)
- * @tty - pointer to tty instance data
- * @file - pointer to open file object
- * @buf - pointer to returned data buffer
- * @nr - size of returned data buffer
+/* n_hdlc_tty_read()
+ * 
+ * 	Called to retreive one frame of data (if available)
  * 	
- * Returns the number of bytes returned or error code.
+ * Arguments:
+ * 
+ * 	tty		pointer to tty instance data
+ * 	file		pointer to open file object
+ * 	buf		pointer to returned data buffer
+ * 	nr		size of returned data buffer
+ * 	
+ * Return Value:
+ * 
+ * 	Number of bytes returned or error code
  */
-static ssize_t n_hdlc_tty_read(struct tty_struct *tty, struct file *file,
-			   __u8 __user *buf, size_t nr)
+static rw_ret_t n_hdlc_tty_read (struct tty_struct *tty,
+	struct file *file, __u8 * buf, rw_count_t nr)
 {
 	struct n_hdlc *n_hdlc = tty2n_hdlc(tty);
-	int ret;
-	struct n_hdlc_buf *rbuf;
+	int error;
+	rw_ret_t ret;
+	N_HDLC_BUF *rbuf;
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
 		printk("%s(%d)n_hdlc_tty_read() called\n",__FILE__,__LINE__);
@@ -586,10 +605,11 @@ static ssize_t n_hdlc_tty_read(struct tty_struct *tty, struct file *file,
 		return -EIO;
 
 	/* verify user access to buffer */
-	if (!access_ok(VERIFY_WRITE, buf, nr)) {
-		printk(KERN_WARNING "%s(%d) n_hdlc_tty_read() can't verify user "
-		"buffer\n", __FILE__, __LINE__);
-		return -EFAULT;
+	error = verify_area (VERIFY_WRITE, buf, nr);
+	if (error != 0) {
+		printk(KERN_WARNING"%s(%d) n_hdlc_tty_read() can't verify user "
+		"buffer\n",__FILE__,__LINE__);
+		return (error);
 	}
 
 	for (;;) {
@@ -614,15 +634,16 @@ static ssize_t n_hdlc_tty_read(struct tty_struct *tty, struct file *file,
 			return -EINTR;
 	}
 		
-	if (rbuf->count > nr)
+	if (rbuf->count > nr) {
 		/* frame too large for caller's buffer (discard frame) */
-		ret = -EOVERFLOW;
-	else {
+		ret = (rw_ret_t)-EOVERFLOW;
+	} else {
 		/* Copy the data to the caller's buffer */
-		if (copy_to_user(buf, rbuf->buf, rbuf->count))
-			ret = -EFAULT;
+		COPY_TO_USER(error,buf,rbuf->buf,rbuf->count);
+		if (error)
+			ret = (rw_ret_t)error;
 		else
-			ret = rbuf->count;
+			ret = (rw_ret_t)rbuf->count;
 	}
 	
 	/* return HDLC buffer to free list unless the free list */
@@ -637,25 +658,27 @@ static ssize_t n_hdlc_tty_read(struct tty_struct *tty, struct file *file,
 	
 }	/* end of n_hdlc_tty_read() */
 
-/**
- * n_hdlc_tty_write - write a single frame of data to device
- * @tty	- pointer to associated tty device instance data
- * @file - pointer to file object data
- * @data - pointer to transmit data (one frame)
- * @count - size of transmit frame in bytes
+/* n_hdlc_tty_write()
+ * 
+ * 	write a single frame of data to device
+ * 	
+ * Arguments:	tty	pointer to associated tty device instance data
+ * 		file	pointer to file object data
+ * 		data	pointer to transmit data (one frame)
+ * 		count	size of transmit frame in bytes
  * 		
- * Returns the number of bytes written (or error code).
+ * Return Value:	number of bytes written (or error code)
  */
-static ssize_t n_hdlc_tty_write(struct tty_struct *tty, struct file *file,
-			    const unsigned char *data, size_t count)
+static rw_ret_t n_hdlc_tty_write (struct tty_struct *tty, struct file *file,
+	const __u8 * data, rw_count_t count)
 {
 	struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
 	int error = 0;
 	DECLARE_WAITQUEUE(wait, current);
-	struct n_hdlc_buf *tbuf;
+	N_HDLC_BUF *tbuf;
 
 	if (debuglevel >= DEBUG_LEVEL_INFO)	
-		printk("%s(%d)n_hdlc_tty_write() called count=%Zd\n",
+		printk("%s(%d)n_hdlc_tty_write() called count=%d\n",
 			__FILE__,__LINE__,count);
 		
 	/* Verify pointers */
@@ -702,29 +725,37 @@ static ssize_t n_hdlc_tty_write(struct tty_struct *tty, struct file *file,
 
 	if (!error) {		
 		/* Retrieve the user's buffer */
-		memcpy(tbuf->buf, data, count);
-
-		/* Send the data */
-		tbuf->count = error = count;
-		n_hdlc_buf_put(&n_hdlc->tx_buf_list,tbuf);
-		n_hdlc_send_frames(n_hdlc,tty);
+		COPY_FROM_USER (error, tbuf->buf, data, count);
+		if (error) {
+			/* return tx buffer to free list */
+			n_hdlc_buf_put(&n_hdlc->tx_free_buf_list,tbuf);
+		} else {
+			/* Send the data */
+			tbuf->count = error = count;
+			n_hdlc_buf_put(&n_hdlc->tx_buf_list,tbuf);
+			n_hdlc_send_frames(n_hdlc,tty);
+		}
 	}
 
 	return error;
 	
 }	/* end of n_hdlc_tty_write() */
 
-/**
- * n_hdlc_tty_ioctl - process IOCTL system call for the tty device.
- * @tty - pointer to tty instance data
- * @file - pointer to open file object for device
- * @cmd - IOCTL command code
- * @arg - argument for IOCTL call (cmd dependent)
+/* n_hdlc_tty_ioctl()
  *
- * Returns command dependent result.
+ *	Process IOCTL system call for the tty device.
+ *
+ * Arguments:
+ *
+ *	tty		pointer to tty instance data
+ *	file		pointer to open file object for device
+ *	cmd		IOCTL command code
+ *	arg		argument for IOCTL call (cmd dependent)
+ *
+ * Return Value:	Command dependent
  */
-static int n_hdlc_tty_ioctl(struct tty_struct *tty, struct file *file,
-			    unsigned int cmd, unsigned long arg)
+static int n_hdlc_tty_ioctl (struct tty_struct *tty, struct file * file,
+               unsigned int cmd, unsigned long arg)
 {
 	struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
 	int error = 0;
@@ -749,19 +780,19 @@ static int n_hdlc_tty_ioctl(struct tty_struct *tty, struct file *file,
 		else
 			count = 0;
 		spin_unlock_irqrestore(&n_hdlc->rx_buf_list.spinlock,flags);
-		error = put_user(count, (int __user *)arg);
+		PUT_USER (error, count, (int *) arg);
 		break;
 
 	case TIOCOUTQ:
 		/* get the pending tx byte count in the driver */
-		count = tty->driver->chars_in_buffer ?
-				tty->driver->chars_in_buffer(tty) : 0;
+		count = tty->driver.chars_in_buffer ?
+				tty->driver.chars_in_buffer(tty) : 0;
 		/* add size of next output frame in queue */
 		spin_lock_irqsave(&n_hdlc->tx_buf_list.spinlock,flags);
 		if (n_hdlc->tx_buf_list.head)
 			count += n_hdlc->tx_buf_list.head->count;
 		spin_unlock_irqrestore(&n_hdlc->tx_buf_list.spinlock,flags);
-		error = put_user(count, (int __user *)arg);
+		PUT_USER (error, count, (int*)arg);
 		break;
 
 	default:
@@ -772,18 +803,24 @@ static int n_hdlc_tty_ioctl(struct tty_struct *tty, struct file *file,
 	
 }	/* end of n_hdlc_tty_ioctl() */
 
-/**
- * n_hdlc_tty_poll - TTY callback for poll system call
- * @tty - pointer to tty instance data
- * @filp - pointer to open file object for device
- * @poll_table - wait queue for operations
+/* n_hdlc_tty_poll()
  * 
- * Determine which operations (read/write) will not block and return info
- * to caller.
- * Returns a bit mask containing info on which ops will not block.
+ * 	TTY callback for poll system call. Determine which 
+ * 	operations (read/write) will not block and return
+ * 	info to caller.
+ * 	
+ * Arguments:
+ * 
+ * 	tty		pointer to tty instance data
+ * 	filp		pointer to open file object for device
+ * 	poll_table	wait queue for operations
+ * 
+ * Return Value:
+ * 
+ * 	bit mask containing info on which ops will not block
  */
-static unsigned int n_hdlc_tty_poll(struct tty_struct *tty, struct file *filp,
-				    poll_table *wait)
+static unsigned int n_hdlc_tty_poll (struct tty_struct *tty,
+	 struct file *filp, poll_table * wait)
 {
 	struct n_hdlc *n_hdlc = tty2n_hdlc (tty);
 	unsigned int mask = 0;
@@ -798,7 +835,7 @@ static unsigned int n_hdlc_tty_poll(struct tty_struct *tty, struct file *filp,
 		poll_wait(filp, &tty->read_wait, wait);
 		poll_wait(filp, &tty->write_wait, wait);
 
-		/* set bits for operations that won't block */
+		/* set bits for operations that wont block */
 		if(n_hdlc->rx_buf_list.head)
 			mask |= POLLIN | POLLRDNORM;	/* readable */
 		if (test_bit(TTY_OTHER_CLOSED, &tty->flags))
@@ -811,19 +848,22 @@ static unsigned int n_hdlc_tty_poll(struct tty_struct *tty, struct file *filp,
 	return mask;
 }	/* end of n_hdlc_tty_poll() */
 
-/**
- * n_hdlc_alloc - allocate an n_hdlc instance data structure
+/* n_hdlc_alloc()
+ * 
+ * 	Allocate an n_hdlc instance data structure
  *
- * Returns a pointer to newly created structure if success, otherwise %NULL
+ * Arguments:		None
+ * Return Value:	pointer to structure if success, otherwise 0	
  */
-static struct n_hdlc *n_hdlc_alloc(void)
+static struct n_hdlc *n_hdlc_alloc (void)
 {
-	struct n_hdlc_buf *buf;
-	int i;
-	struct n_hdlc *n_hdlc = kmalloc(sizeof(*n_hdlc), GFP_KERNEL);
-
+	struct n_hdlc	*n_hdlc;
+	N_HDLC_BUF	*buf;
+	int		i;
+	
+	n_hdlc = (struct n_hdlc *)kmalloc(sizeof(struct n_hdlc), GFP_KERNEL);
 	if (!n_hdlc)
-		return NULL;
+		return 0;
 
 	memset(n_hdlc, 0, sizeof(*n_hdlc));
 
@@ -834,7 +874,7 @@ static struct n_hdlc *n_hdlc_alloc(void)
 	
 	/* allocate free rx buffer list */
 	for(i=0;i<DEFAULT_RX_BUF_COUNT;i++) {
-		buf = kmalloc(N_HDLC_BUF_SIZE, GFP_KERNEL);
+		buf = (N_HDLC_BUF*)kmalloc(N_HDLC_BUF_SIZE,GFP_KERNEL);
 		if (buf)
 			n_hdlc_buf_put(&n_hdlc->rx_free_buf_list,buf);
 		else if (debuglevel >= DEBUG_LEVEL_INFO)	
@@ -843,7 +883,7 @@ static struct n_hdlc *n_hdlc_alloc(void)
 	
 	/* allocate free tx buffer list */
 	for(i=0;i<DEFAULT_TX_BUF_COUNT;i++) {
-		buf = kmalloc(N_HDLC_BUF_SIZE, GFP_KERNEL);
+		buf = (N_HDLC_BUF*)kmalloc(N_HDLC_BUF_SIZE,GFP_KERNEL);
 		if (buf)
 			n_hdlc_buf_put(&n_hdlc->tx_free_buf_list,buf);
 		else if (debuglevel >= DEBUG_LEVEL_INFO)	
@@ -858,23 +898,31 @@ static struct n_hdlc *n_hdlc_alloc(void)
 	
 }	/* end of n_hdlc_alloc() */
 
-/**
- * n_hdlc_buf_list_init - initialize specified HDLC buffer list
- * @list - pointer to buffer list
+/* n_hdlc_buf_list_init()
+ * 
+ * 	initialize specified HDLC buffer list
+ * 	
+ * Arguments:	 	list	pointer to buffer list
+ * Return Value:	None	
  */
-static void n_hdlc_buf_list_init(struct n_hdlc_buf_list *list)
+void n_hdlc_buf_list_init(N_HDLC_BUF_LIST *list)
 {
-	memset(list, 0, sizeof(*list));
+	memset(list,0,sizeof(N_HDLC_BUF_LIST));
 	spin_lock_init(&list->spinlock);
 }	/* end of n_hdlc_buf_list_init() */
 
-/**
- * n_hdlc_buf_put - add specified HDLC buffer to tail of specified list
- * @list - pointer to buffer list
- * @buf	- pointer to buffer
+/* n_hdlc_buf_put()
+ * 
+ * 	add specified HDLC buffer to tail of specified list
+ * 	
+ * Arguments:
+ * 
+ * 	list	pointer to buffer list
+ * 	buf	pointer to buffer
+ * 
+ * Return Value:	None	
  */
-static void n_hdlc_buf_put(struct n_hdlc_buf_list *list,
-			   struct n_hdlc_buf *buf)
+void n_hdlc_buf_put(N_HDLC_BUF_LIST *list,N_HDLC_BUF *buf)
 {
 	unsigned long flags;
 	spin_lock_irqsave(&list->spinlock,flags);
@@ -891,18 +939,23 @@ static void n_hdlc_buf_put(struct n_hdlc_buf_list *list,
 	
 }	/* end of n_hdlc_buf_put() */
 
-/**
- * n_hdlc_buf_get - remove and return an HDLC buffer from list
- * @list - pointer to HDLC buffer list
+/* n_hdlc_buf_get()
  * 
- * Remove and return an HDLC buffer from the head of the specified HDLC buffer
- * list.
- * Returns a pointer to HDLC buffer if available, otherwise %NULL.
+ * 	remove and return an HDLC buffer from the
+ * 	head of the specified HDLC buffer list
+ * 	
+ * Arguments:
+ * 
+ * 	list	pointer to HDLC buffer list
+ * 	
+ * Return Value:
+ * 
+ * 	pointer to HDLC buffer if available, otherwise NULL
  */
-static struct n_hdlc_buf* n_hdlc_buf_get(struct n_hdlc_buf_list *list)
+N_HDLC_BUF* n_hdlc_buf_get(N_HDLC_BUF_LIST *list)
 {
 	unsigned long flags;
-	struct n_hdlc_buf *buf;
+	N_HDLC_BUF *buf;
 	spin_lock_irqsave(&list->spinlock,flags);
 	
 	buf = list->head;
@@ -918,61 +971,59 @@ static struct n_hdlc_buf* n_hdlc_buf_get(struct n_hdlc_buf_list *list)
 	
 }	/* end of n_hdlc_buf_get() */
 
-static char hdlc_banner[] __initdata =
-	KERN_INFO "HDLC line discipline: version " HDLC_VERSION
-	", maxframe=%u\n";
-static char hdlc_register_ok[] __initdata =
-	KERN_INFO "N_HDLC line discipline registered.\n";
-static char hdlc_register_fail[] __initdata =
-	KERN_ERR "error registering line discipline: %d\n";
-static char hdlc_init_fail[] __initdata =
-	KERN_INFO "N_HDLC: init failure %d\n";
-
 static int __init n_hdlc_init(void)
 {
-	int status;
+	static struct tty_ldisc	n_hdlc_ldisc;
+	int    status;
 
 	/* range check maxframe arg */
-	if (maxframe < 4096)
-		maxframe = 4096;
-	else if (maxframe > 65535)
-		maxframe = 65535;
+	if ( maxframe<4096)
+		maxframe=4096;
+	else if ( maxframe>65535)
+		maxframe=65535;
 
-	printk(hdlc_banner, maxframe);
+	printk("HDLC line discipline: version %s, maxframe=%u\n", 
+		szVersion, maxframe);
+
+	/* Register the tty discipline */
+	
+	memset(&n_hdlc_ldisc, 0, sizeof (n_hdlc_ldisc));
+	n_hdlc_ldisc.magic		= TTY_LDISC_MAGIC;
+	n_hdlc_ldisc.name          	= "hdlc";
+	n_hdlc_ldisc.open		= n_hdlc_tty_open;
+	n_hdlc_ldisc.close		= n_hdlc_tty_close;
+	n_hdlc_ldisc.read		= n_hdlc_tty_read;
+	n_hdlc_ldisc.write		= n_hdlc_tty_write;
+	n_hdlc_ldisc.ioctl		= n_hdlc_tty_ioctl;
+	n_hdlc_ldisc.poll		= n_hdlc_tty_poll;
+	n_hdlc_ldisc.receive_room	= n_hdlc_tty_room;
+	n_hdlc_ldisc.receive_buf	= n_hdlc_tty_receive;
+	n_hdlc_ldisc.write_wakeup	= n_hdlc_tty_wakeup;
 
 	status = tty_register_ldisc(N_HDLC, &n_hdlc_ldisc);
 	if (!status)
-		printk(hdlc_register_ok);
+		printk (KERN_INFO"N_HDLC line discipline registered.\n");
 	else
-		printk(hdlc_register_fail, status);
+		printk (KERN_ERR"error registering line discipline: %d\n",status);
 
 	if (status)
-		printk(hdlc_init_fail, status);
-	return status;
+		printk(KERN_INFO"N_HDLC: init failure %d\n", status);
+	return (status);
 	
 }	/* end of init_module() */
 
-static char hdlc_unregister_ok[] __exitdata =
-	KERN_INFO "N_HDLC: line discipline unregistered\n";
-static char hdlc_unregister_fail[] __exitdata =
-	KERN_ERR "N_HDLC: can't unregister line discipline (err = %d)\n";
-
 static void __exit n_hdlc_exit(void)
 {
+	int status;
 	/* Release tty registration of line discipline */
-	int status = tty_unregister_ldisc(N_HDLC);
-
-	if (status)
-		printk(hdlc_unregister_fail, status);
+	if ((status = tty_register_ldisc(N_HDLC, NULL)))
+		printk("N_HDLC: can't unregister line discipline (err = %d)\n", status);
 	else
-		printk(hdlc_unregister_ok);
+		printk("N_HDLC: line discipline unregistered\n");
 }
 
 module_init(n_hdlc_init);
 module_exit(n_hdlc_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Paul Fulghum paulkf@microgate.com");
-module_param(debuglevel, int, 0);
-module_param(maxframe, int, 0);
-MODULE_ALIAS_LDISC(N_HDLC);
+EXPORT_NO_SYMBOLS;

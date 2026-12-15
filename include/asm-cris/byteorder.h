@@ -1,9 +1,30 @@
+/* $Id: byteorder.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $ */
+
 #ifndef _CRIS_BYTEORDER_H
 #define _CRIS_BYTEORDER_H
 
+#include <asm/types.h>
+
 #ifdef __GNUC__
 
-#include <asm/arch/byteorder.h>
+/* we just define these two (as we can do the swap in a single
+ * asm instruction in CRIS) and the arch-independent files will put
+ * them together into ntohl etc.
+ */
+
+static __inline__ __const__ __u32 ___arch__swab32(__u32 x)
+{
+	__asm__ ("swapwb %0" : "=r" (x) : "0" (x));
+  
+	return(x);
+}
+
+static __inline__ __const__ __u16 ___arch__swab16(__u16 x)
+{
+	__asm__ ("swapb %0" : "=r" (x) : "0" (x));
+	
+	return(x);
+}
 
 /* defines are necessary because the other files detect the presence
  * of a defined __arch_swab32, not an inline

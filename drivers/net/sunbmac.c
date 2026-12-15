@@ -1,54 +1,45 @@
-/* $Id: sunbmac.c,v 1.30 2002/01/15 06:48:55 davem Exp $
+/* $Id: sunbmac.c,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  * sunbmac.c: Driver for Sparc BigMAC 100baseT ethernet adapters.
  *
- * Copyright (C) 1997, 1998, 1999, 2003 David S. Miller (davem@redhat.com)
+ * Copyright (C) 1997, 1998, 1999 David S. Miller (davem@redhat.com)
  */
 
 #include <linux/module.h>
 
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
+#include <linux/ptrace.h>
 #include <linux/ioport.h>
 #include <linux/in.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/delay.h>
 #include <linux/init.h>
-#include <linux/crc32.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
+#include <asm/io.h>
+#include <asm/dma.h>
 #include <linux/errno.h>
-#include <linux/ethtool.h>
+#include <asm/byteorder.h>
+
+#include <asm/idprom.h>
+#include <asm/sbus.h>
+#include <asm/openprom.h>
+#include <asm/oplib.h>
+#include <asm/auxio.h>
+#include <asm/pgtable.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
-#include <linux/bitops.h>
-
-#include <asm/auxio.h>
-#include <asm/byteorder.h>
-#include <asm/dma.h>
-#include <asm/idprom.h>
-#include <asm/io.h>
-#include <asm/openprom.h>
-#include <asm/oplib.h>
-#include <asm/pgtable.h>
-#include <asm/sbus.h>
-#include <asm/system.h>
 
 #include "sunbmac.h"
 
-#define DRV_NAME	"sunbmac"
-#define DRV_VERSION	"2.0"
-#define DRV_RELDATE	"11/24/03"
-#define DRV_AUTHOR	"David S. Miller (davem@redhat.com)"
-
 static char version[] __initdata =
-	DRV_NAME ".c:v" DRV_VERSION " " DRV_RELDATE " " DRV_AUTHOR "\n";
-
-MODULE_VERSION(DRV_VERSION);
-MODULE_AUTHOR(DRV_AUTHOR);
-MODULE_DESCRIPTION("Sun BigMAC 100baseT ethernet driver");
-MODULE_LICENSE("GPL");
+        "sunbmac.c:v1.9 11/Sep/99 David S. Miller (davem@redhat.com)\n";
 
 #undef DEBUG_PROBE
 #undef DEBUG_TX
@@ -78,7 +69,7 @@ static struct bigmac *root_bigmac_dev;
 
 #define QEC_RESET_TRIES 200
 
-static int qec_global_reset(void __iomem *gregs)
+static int qec_global_reset(unsigned long gregs)
 {
 	int tries = QEC_RESET_TRIES;
 
@@ -98,7 +89,7 @@ static int qec_global_reset(void __iomem *gregs)
 
 static void qec_init(struct bigmac *bp)
 {
-	void __iomem *gregs = bp->gregs;
+	unsigned long gregs = bp->gregs;
 	struct sbus_dev *qec_sdev = bp->qec_sdev;
 	u8 bsizes = bp->bigmac_bursts;
 	u32 regval;
@@ -127,7 +118,7 @@ static void qec_init(struct bigmac *bp)
 #define TX_RESET_TRIES     32
 #define RX_RESET_TRIES     32
 
-static void bigmac_tx_reset(void __iomem *bregs)
+static void bigmac_tx_reset(unsigned long bregs)
 {
 	int tries = TX_RESET_TRIES;
 
@@ -147,7 +138,7 @@ static void bigmac_tx_reset(void __iomem *bregs)
 	}
 }
 
-static void bigmac_rx_reset(void __iomem *bregs)
+static void bigmac_rx_reset(unsigned long bregs)
 {
 	int tries = RX_RESET_TRIES;
 
@@ -169,7 +160,7 @@ static void bigmac_stop(struct bigmac *bp)
 	bigmac_rx_reset(bp->bregs);
 }
 
-static void bigmac_get_counters(struct bigmac *bp, void __iomem *bregs)
+static void bigmac_get_counters(struct bigmac *bp, unsigned long bregs)
 {
 	struct net_device_stats *stats = &bp->enet_stats;
 
@@ -254,7 +245,7 @@ static void bigmac_init_rings(struct bigmac *bp, int from_irq)
 #define MGMT_CLKON  (MGMT_PAL_INT_MDIO|MGMT_PAL_EXT_MDIO|MGMT_PAL_OENAB|MGMT_PAL_DCLOCK)
 #define MGMT_CLKOFF (MGMT_PAL_INT_MDIO|MGMT_PAL_EXT_MDIO|MGMT_PAL_OENAB)
 
-static void idle_transceiver(void __iomem *tregs)
+static void idle_transceiver(unsigned long tregs)
 {
 	int i = 20;
 
@@ -266,7 +257,7 @@ static void idle_transceiver(void __iomem *tregs)
 	}
 }
 
-static void write_tcvr_bit(struct bigmac *bp, void __iomem *tregs, int bit)
+static void write_tcvr_bit(struct bigmac *bp, unsigned long tregs, int bit)
 {
 	if (bp->tcvr_type == internal) {
 		bit = (bit & 1) << 3;
@@ -289,7 +280,7 @@ static void write_tcvr_bit(struct bigmac *bp, void __iomem *tregs, int bit)
 	}
 }
 
-static int read_tcvr_bit(struct bigmac *bp, void __iomem *tregs)
+static int read_tcvr_bit(struct bigmac *bp, unsigned long tregs)
 {
 	int retval = 0;
 
@@ -312,7 +303,7 @@ static int read_tcvr_bit(struct bigmac *bp, void __iomem *tregs)
 	return retval;
 }
 
-static int read_tcvr_bit2(struct bigmac *bp, void __iomem *tregs)
+static int read_tcvr_bit2(struct bigmac *bp, unsigned long tregs)
 {
 	int retval = 0;
 
@@ -335,7 +326,7 @@ static int read_tcvr_bit2(struct bigmac *bp, void __iomem *tregs)
 }
 
 static void put_tcvr_byte(struct bigmac *bp,
-			  void __iomem *tregs,
+			  unsigned long tregs,
 			  unsigned int byte)
 {
 	int shift = 4;
@@ -346,7 +337,7 @@ static void put_tcvr_byte(struct bigmac *bp,
 	} while (shift >= 0);
 }
 
-static void bigmac_tcvr_write(struct bigmac *bp, void __iomem *tregs,
+static void bigmac_tcvr_write(struct bigmac *bp, unsigned long tregs,
 			      int reg, unsigned short val)
 {
 	int shift;
@@ -386,7 +377,7 @@ static void bigmac_tcvr_write(struct bigmac *bp, void __iomem *tregs,
 }
 
 static unsigned short bigmac_tcvr_read(struct bigmac *bp,
-				       void __iomem *tregs,
+				       unsigned long tregs,
 				       int reg)
 {
 	unsigned short retval = 0;
@@ -454,7 +445,7 @@ static unsigned short bigmac_tcvr_read(struct bigmac *bp,
 
 static void bigmac_tcvr_init(struct bigmac *bp)
 {
-	void __iomem *tregs = bp->tregs;
+	unsigned long tregs = bp->tregs;
 	u32 mpal;
 
 	idle_transceiver(tregs);
@@ -492,7 +483,7 @@ static void bigmac_tcvr_init(struct bigmac *bp)
 
 static int bigmac_init(struct bigmac *, int);
 
-static int try_next_permutation(struct bigmac *bp, void __iomem *tregs)
+static int try_next_permutation(struct bigmac *bp, unsigned long tregs)
 {
 	if (bp->sw_bmcr & BMCR_SPEED100) {
 		int timeout;
@@ -528,7 +519,7 @@ static int try_next_permutation(struct bigmac *bp, void __iomem *tregs)
 static void bigmac_timer(unsigned long data)
 {
 	struct bigmac *bp = (struct bigmac *) data;
-	void __iomem *tregs = bp->tregs;
+	unsigned long tregs = bp->tregs;
 	int restart_timer = 0;
 
 	bp->timer_ticks++;
@@ -583,7 +574,7 @@ static void bigmac_timer(unsigned long data)
  */
 static void bigmac_begin_auto_negotiation(struct bigmac *bp)
 {
-	void __iomem *tregs = bp->tregs;
+	unsigned long tregs = bp->tregs;
 	int timeout;
 
 	/* Grab new software copies of PHY registers. */
@@ -622,9 +613,9 @@ static void bigmac_begin_auto_negotiation(struct bigmac *bp)
 
 static int bigmac_init(struct bigmac *bp, int from_irq)
 {
-	void __iomem *gregs        = bp->gregs;
-	void __iomem *cregs        = bp->creg;
-	void __iomem *bregs        = bp->bregs;
+	unsigned long gregs        = bp->gregs;
+	unsigned long cregs        = bp->creg;
+	unsigned long bregs        = bp->bregs;
 	unsigned char *e = &bp->dev->dev_addr[0];
 
 	/* Latch current counters into statistics. */
@@ -859,13 +850,9 @@ static void bigmac_rx(struct bigmac *bp)
 			copy_skb->dev = bp->dev;
 			skb_reserve(copy_skb, 2);
 			skb_put(copy_skb, len);
-			sbus_dma_sync_single_for_cpu(bp->bigmac_sdev,
-						     this->rx_addr, len,
-						     SBUS_DMA_FROMDEVICE);
+			sbus_dma_sync_single(bp->bigmac_sdev,
+					     this->rx_addr, len, SBUS_DMA_FROMDEVICE);
 			eth_copy_and_sum(copy_skb, (unsigned char *)skb->data, len, 0);
-			sbus_dma_sync_single_for_device(bp->bigmac_sdev,
-							this->rx_addr, len,
-							SBUS_DMA_FROMDEVICE);
 
 			/* Reuse original ring buffer. */
 			this->rx_flags =
@@ -889,7 +876,7 @@ static void bigmac_rx(struct bigmac *bp)
 		printk(KERN_NOTICE "%s: Memory squeeze, deferring packet.\n", bp->dev->name);
 }
 
-static irqreturn_t bigmac_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+static void bigmac_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct bigmac *bp = (struct bigmac *) dev_id;
 	u32 qec_status, bmac_status;
@@ -910,8 +897,6 @@ static irqreturn_t bigmac_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 
 	if (bmac_status & CREG_STAT_RXIRQ)
 		bigmac_rx(bp);
-
-	return IRQ_HANDLED;
 }
 
 static int bigmac_open(struct net_device *dev)
@@ -994,14 +979,17 @@ static struct net_device_stats *bigmac_get_stats(struct net_device *dev)
 	return &bp->enet_stats;
 }
 
+#define CRC_POLYNOMIAL_BE 0x04c11db7UL  /* Ethernet CRC, big endian */
+#define CRC_POLYNOMIAL_LE 0xedb88320UL  /* Ethernet CRC, little endian */
+
 static void bigmac_set_multicast(struct net_device *dev)
 {
 	struct bigmac *bp = (struct bigmac *) dev->priv;
-	void __iomem *bregs = bp->bregs;
+	unsigned long bregs = bp->bregs;
 	struct dev_mc_list *dmi = dev->mc_list;
 	char *addrs;
-	int i;
-	u32 tmp, crc;
+	int i, j, bit, byte;
+	u32 tmp, crc, poly = CRC_POLYNOMIAL_LE;
 
 	/* Disable the receiver.  The bit self-clears when
 	 * the operation is complete.
@@ -1034,7 +1022,17 @@ static void bigmac_set_multicast(struct net_device *dev)
 			if (!(*addrs & 1))
 				continue;
 
-			crc = ether_crc_le(6, addrs);
+			crc = 0xffffffffU;
+			for (byte = 0; byte < 6; byte++) {
+				for (bit = *addrs++, j = 0; j < 8; j++, bit >>= 1) {
+					int test;
+
+					test = ((bit ^ crc) & 0x01);
+					crc >>= 1;
+					if (test)
+						crc = crc ^ poly;
+				}
+			}
 			crc >>= 26;
 			hash_table[crc >> 4] |= 1 << (crc & 0xf);
 		}
@@ -1050,43 +1048,15 @@ static void bigmac_set_multicast(struct net_device *dev)
 	sbus_writel(tmp, bregs + BMAC_RXCFG);
 }
 
-/* Ethtool support... */
-static void bigmac_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info)
+static int __init bigmac_ether_init(struct net_device *dev, struct sbus_dev *qec_sdev)
 {
-	struct bigmac *bp = dev->priv;
-
-	strcpy(info->driver, "sunbmac");
-	strcpy(info->version, "2.0");
-	sprintf(info->bus_info, "SBUS:%d",
-		bp->qec_sdev->slot);
-}
-
-static u32 bigmac_get_link(struct net_device *dev)
-{
-	struct bigmac *bp = dev->priv;
-
-	spin_lock_irq(&bp->lock);
-	bp->sw_bmsr = bigmac_tcvr_read(bp, bp->tregs, BIGMAC_BMSR);
-	spin_unlock_irq(&bp->lock);
-
-	return (bp->sw_bmsr & BMSR_LSTATUS);
-}
-
-static struct ethtool_ops bigmac_ethtool_ops = {
-	.get_drvinfo		= bigmac_get_drvinfo,
-	.get_link		= bigmac_get_link,
-};
-
-static int __init bigmac_ether_init(struct sbus_dev *qec_sdev)
-{
-	struct net_device *dev;
 	static int version_printed;
 	struct bigmac *bp;
 	u8 bsizes, bsizes_more;
 	int i;
 
 	/* Get a new device struct for this interface. */
-	dev = alloc_etherdev(sizeof(struct bigmac));
+	dev = init_etherdev(NULL, sizeof(struct bigmac));
 	if (!dev)
 		return -ENOMEM;
 	SET_MODULE_OWNER(dev);
@@ -1094,9 +1064,16 @@ static int __init bigmac_ether_init(struct sbus_dev *qec_sdev)
 	if (version_printed++ == 0)
 		printk(KERN_INFO "%s", version);
 
+	if (!dev)
+		return -ENOMEM;
+
+	/* Report what we have found to the user. */
+	printk(KERN_INFO "%s: BigMAC 100baseT Ethernet ", dev->name);
 	dev->base_addr = (long) qec_sdev;
 	for (i = 0; i < 6; i++)
-		dev->dev_addr[i] = idprom->id_ethaddr[i];
+		printk("%2.2x%c", dev->dev_addr[i] = idprom->id_ethaddr[i],
+		       i == 5 ? ' ' : ':');
+	printk("\n");
 
 	/* Setup softc, with backpointers to QEC and BigMAC SBUS device structs. */
 	bp = dev->priv;
@@ -1207,7 +1184,6 @@ static int __init bigmac_ether_init(struct sbus_dev *qec_sdev)
 	dev->open = &bigmac_open;
 	dev->stop = &bigmac_close;
 	dev->hard_start_xmit = &bigmac_start_xmit;
-	dev->ethtool_ops = &bigmac_ethtool_ops;
 
 	/* Set links to BigMAC statistic and multi-cast loading code. */
 	dev->get_stats = &bigmac_get_stats;
@@ -1219,23 +1195,13 @@ static int __init bigmac_ether_init(struct sbus_dev *qec_sdev)
 	/* Finish net device registration. */
 	dev->irq = bp->bigmac_sdev->irqs[0];
 	dev->dma = 0;
-
-	if (register_netdev(dev)) {
-		printk(KERN_ERR "BIGMAC: Cannot register device.\n");
-		goto fail_and_cleanup;
-	}
+	ether_setup(dev);
 
 	/* Put us into the list of instances attached for later driver
 	 * exit.
 	 */
 	bp->next_module = root_bigmac_dev;
 	root_bigmac_dev = bp;
-
-	printk(KERN_INFO "%s: BigMAC 100baseT Ethernet ", dev->name);
-	for (i = 0; i < 6; i++)
-		printk("%2.2x%c", dev->dev_addr[i],
-		       i == 5 ? ' ' : ':');
-	printk("\n");
 
 	return 0;
 
@@ -1257,8 +1223,8 @@ fail_and_cleanup:
 				     bp->bmac_block,
 				     bp->bblock_dvma);
 
-	/* This also frees the co-located 'dev->priv' */
-	free_netdev(dev);
+	unregister_netdev(dev);
+	kfree(dev);
 	return -ENODEV;
 }
 
@@ -1283,8 +1249,9 @@ static int __init bigmac_match(struct sbus_dev *sdev)
 
 static int __init bigmac_probe(void)
 {
+	struct net_device *dev = NULL;
 	struct sbus_bus *sbus;
-	struct sbus_dev *sdev = NULL;
+	struct sbus_dev *sdev = 0;
 	static int called;
 	int cards = 0, v;
 
@@ -1296,9 +1263,12 @@ static int __init bigmac_probe(void)
 
 	for_each_sbus(sbus) {
 		for_each_sbusdev(sdev, sbus) {
+			if (cards)
+				dev = NULL;
+
 			if (bigmac_match(sdev)) {
 				cards++;
-				if ((v = bigmac_ether_init(sdev)))
+				if ((v = bigmac_ether_init(dev, sdev)))
 					return v;
 			}
 		}
@@ -1324,10 +1294,11 @@ static void __exit bigmac_cleanup(void)
 				     bp->bblock_dvma);
 
 		unregister_netdev(bp->dev);
-		free_netdev(bp->dev);
+		kfree(bp->dev);
 		root_bigmac_dev = bp_nxt;
 	}
 }
 
 module_init(bigmac_probe);
 module_exit(bigmac_cleanup);
+MODULE_LICENSE("GPL");

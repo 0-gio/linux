@@ -1,6 +1,6 @@
 /*
  *   I use these routines just to decide when I have to fake a 
- *   volume-table to preserve compatibility to original ftape.
+ *   volume-table to preserve compatability to original ftape.
  */
 /*
  *      Copyright (C) 1994-1995 Bas Laarhoven.
@@ -21,9 +21,9 @@
  along with this program; see the file COPYING.  If not, write to
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
- * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-eof.c,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:19:02 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/zftape/zftape-eof.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the eof mark handling code
  *      for the QIC-40/80 floppy-tape driver for Linux.
@@ -123,7 +123,7 @@ static __u8 * find_end_of_eof_list(__u8 * ptr, __u8 * limit)
 	while (ptr + 3 < limit) {
 
 		if (get_unaligned((__u32*)ptr)) {
-			ptr += sizeof(__u32);
+			++(__u32*)ptr;
 		} else {
 			return ptr;
 		}

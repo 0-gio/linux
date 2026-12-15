@@ -1,7 +1,7 @@
 #ifndef _LMC_VAR_H_
 #define _LMC_VAR_H_
 
-/* $Id: lmc_var.h,v 1.17 2000/04/06 12:16:47 asj Exp $ */
+/* $Id: lmc_var.h,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $ */
 
  /*
   * Copyright (c) 1997-2000 LAN Media Corporation (LMC)
@@ -48,6 +48,9 @@ typedef struct lmc___ctl lmc_ctl_t;
 #define u_int16_t	u16
 #define u_int8_t	u8
 #define tulip_uint32_t	u32
+#if LINUX_VERSION_CODE < 0x20155
+#define u_int32_t	u32
+#endif
 
 #define LMC_REG_RANGE 0x80
 
@@ -84,7 +87,7 @@ typedef struct lmc___ctl lmc_ctl_t;
 		lmc_delay(); \
 		LMC_CSR_WRITE((sc), csr_9, 0x30000); \
                 lmc_delay(); \
-		n--; }} while(0)
+		n--; }} while(0);
 
 struct lmc_regfile_t {
     lmc_csrptr_t csr_busmode;                  /* CSR0 */
@@ -390,7 +393,7 @@ struct lmc___softc {
 	struct timer_list	timer;
 	lmc_ctl_t		ictl;
 	u_int32_t		TxDescriptControlInit;  
-
+	struct net_device		*next_module;   /* Link to the next module  */
 	int                     tx_TimeoutInd; /* additional driver state */
 	int                     tx_TimeoutDisplay;
 	unsigned int		lastlmc_taint_tx;
@@ -407,7 +410,9 @@ struct lmc___softc {
         u32                     last_int;
         u32                     num_int;
 
+#if LINUX_VERSION_CODE >= 0x20200
 	spinlock_t              lmc_lock;
+#endif
         u_int16_t               if_type;       /* PPP or NET */
         struct ppp_device       *pd;
 
@@ -519,7 +524,18 @@ struct lmc___softc {
 #define TULIP_CMD_RECEIVEALL 0x40000000L
 #endif
 
-/* Adapter module number */
+
+/* PCI register values */
+#define CORRECT_VENDOR_ID    0x1011
+#define CORRECT_DEV_ID       9
+
+#define PCI_VENDOR_LMC		0x1376
+#define PCI_PRODUCT_LMC_HSSI	0x0003
+#define PCI_PRODUCT_LMC_DS3	0x0004
+#define PCI_PRODUCT_LMC_SSI	0x0005
+#define PCI_PRODUCT_LMC_T1      0x0006
+
+/* Adapcter module number */
 #define LMC_ADAP_HSSI           2
 #define LMC_ADAP_DS3            3
 #define LMC_ADAP_SSI            4
@@ -533,6 +549,10 @@ struct lmc___softc {
 
 #define LMC_CRC_LEN_16 2  /* 16-bit CRC */
 #define LMC_CRC_LEN_32 4
+
+#if LINUX_VERSION_CODE < 0x20100
+#define test_and_set_bit(val, addr) set_bit(val, addr)
+#endif
 
 #ifdef LMC_HDLC
 /* definition of an hdlc header. */

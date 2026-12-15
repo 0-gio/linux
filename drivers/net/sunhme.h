@@ -1,4 +1,4 @@
-/* $Id: sunhme.h,v 1.33 2001/08/03 06:23:04 davem Exp $
+/* $Id: sunhme.h,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  * sunhme.h: Definitions for Sparc HME/BigMac 10/100baseT ethernet driver.
  *           Also known as the "Happy Meal".
  *
@@ -227,7 +227,7 @@
 #define BIGMAC_RXCFG_PMISC    0x00000040 /* Enable promiscous mode          */
 #define BIGMAC_RXCFG_DERR     0x00000080 /* Disable error checking          */
 #define BIGMAC_RXCFG_DCRCS    0x00000100 /* Disable CRC stripping           */
-#define BIGMAC_RXCFG_REJME    0x00000200 /* Reject packets addressed to me  */
+#define BIGMAC_RXCFG_ME       0x00000200 /* Receive packets addressed to me */
 #define BIGMAC_RXCFG_PGRP     0x00000400 /* Enable promisc group mode       */
 #define BIGMAC_RXCFG_HENABLE  0x00000800 /* Enable the hash filter          */
 #define BIGMAC_RXCFG_AENABLE  0x00001000 /* Enable the address filter       */
@@ -298,7 +298,7 @@
 #define CSCONFIG_NDISABLE       0x8000  /* Disable NRZI                */
 
 /* Happy Meal descriptor rings and such.
- * All descriptor rings must be aligned on a 2K boundary.
+ * All descriptor rings must be aligned on a 2K boundry.
  * All receive buffers must be 64 byte aligned.
  * Always write the address first before setting the ownership
  * bits to avoid races with the hardware scanning the ring.
@@ -397,7 +397,7 @@ struct quattro;
 
 /* Happy happy, joy joy! */
 struct happy_meal {
-	void __iomem	*gregs;			/* Happy meal global registers       */
+	unsigned long	gregs;			/* Happy meal global registers       */
 	struct hmeal_init_block  *happy_block;	/* RX and TX descriptors (CPU addr)  */
 
 #if defined(CONFIG_SBUS) && defined(CONFIG_PCI)
@@ -406,8 +406,7 @@ struct happy_meal {
 	void (*write_rxd)(struct happy_meal_rxd *, u32, u32);
 	u32 (*dma_map)(void *, void *, long, int);
 	void (*dma_unmap)(void *, u32, long, int);
-	void (*dma_sync_for_cpu)(void *, u32, long, int);
-	void (*dma_sync_for_device)(void *, u32, long, int);
+	void (*dma_sync)(void *, u32, long, int);
 #endif
 
 	/* This is either a sbus_dev or a pci_dev. */
@@ -423,16 +422,16 @@ struct happy_meal {
 	struct net_device_stats	  net_stats;      /* Statistical counters              */
 
 #if defined(CONFIG_SBUS) && defined(CONFIG_PCI)
-	u32 (*read32)(void __iomem *);
-	void (*write32)(void __iomem *, u32);
+	u32 (*read32)(unsigned long);
+	void (*write32)(unsigned long, u32);
 #endif
 
-	void __iomem	*etxregs;        /* External transmitter regs        */
-	void __iomem	*erxregs;        /* External receiver regs           */
-	void __iomem	*bigmacregs;     /* BIGMAC core regs		     */
-	void __iomem	*tcvregs;        /* MIF transceiver regs             */
+	unsigned long	etxregs;        /* External transmitter regs         */
+	unsigned long	erxregs;        /* External receiver regs            */
+	unsigned long	bigmacregs;     /* BIGMAC core regs		     */
+	unsigned long	tcvregs;        /* MIF transceiver regs              */
 
-	dma_addr_t                hblock_dvma;    /* DVMA visible address happy block  */
+	__u32                     hblock_dvma;    /* DVMA visible address happy block  */
 	unsigned int              happy_flags;    /* Driver state flags                */
 	enum happy_transceiver    tcvr_type;      /* Kind of transceiver in use        */
 	unsigned int              happy_bursts;   /* Get your mind out of the gutter   */

@@ -21,11 +21,6 @@
  *
  * SAA9730 ethernet driver.
  *
- * Changes:
- * Angelo Dell'Aera <buffer@antifork.org> : Conversion to the new PCI API (pci_driver).
- *                                          Conversion to spinlocks.
- *                                          Error handling fixes.
- *                                           
  */
 
 #include <linux/init.h>
@@ -35,7 +30,6 @@
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/pci.h>
-#include <linux/spinlock.h>
 
 #include <asm/addrspace.h>
 #include <asm/mips-boards/prom.h>
@@ -48,15 +42,6 @@ int lan_saa9730_debug = LAN_SAA9730_DEBUG;
 int lan_saa9730_debug;
 #endif
 
-#define DRV_MODULE_NAME "saa9730"
-
-static struct pci_device_id saa9730_pci_tbl[] = {
-	{ PCI_VENDOR_ID_PHILIPS, PCI_DEVICE_ID_PHILIPS_SAA9370,
-          PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0UL },
-	{ 0, }
-};
-
-MODULE_DEVICE_TABLE(pci, saa9730_pci_tbl);
 
 /* Non-zero only if the current card is a PCI with BIOS-set IRQ. */
 static unsigned int pci_irq_line;
@@ -230,9 +215,6 @@ static int lan_saa9730_allocate_buffers(struct lan_saa9730_private *lp)
 	    LAN_SAA9730_PACKET_SIZE;
 	buffer_start =
 	    (unsigned int) kmalloc(mem_size, GFP_DMA | GFP_KERNEL);
-
-	if (!buffer_start)
-		return -ENOMEM;
 
 	/* 
 	 * Set DMA buffer to kseg1 (uncached).
@@ -703,7 +685,6 @@ static int lan_saa9730_rx(struct net_device *dev)
 						 len, 0);
 				skb->protocol = eth_type_trans(skb, dev);
 				netif_rx(skb);
-				dev->last_rx = jiffies;
 			}
 		} else {
 			/* We got an error packet. */
@@ -763,7 +744,7 @@ static int lan_saa9730_rx(struct net_device *dev)
 	return 0;
 }
 
-static irqreturn_t lan_saa9730_interrupt(const int irq, void *dev_id,
+static void lan_saa9730_interrupt(const int irq, void *dev_id,
 				  struct pt_regs *regs)
 {
 	struct net_device *dev = (struct net_device *) dev_id;
@@ -791,7 +772,7 @@ static irqreturn_t lan_saa9730_interrupt(const int irq, void *dev_id,
 	/* Enable the EVM LAN interrupt. */
 	evm_saa9730_unblock_lan_int(lp);
 
-	return IRQ_HANDLED;
+	return;
 }
 
 static int lan_saa9730_open_fail(struct net_device *dev)
@@ -905,14 +886,13 @@ static int lan_saa9730_start_xmit(struct sk_buff *skb,
 		printk("Send packet: skb=%08x\n", (unsigned int) skb);
 
 	skblen = skb->len;
-
-	spin_lock_irqsave(&lp->lock, flags);
-
+	save_and_cli(flags);
 	len = (skblen <= ETH_ZLEN) ? ETH_ZLEN : skblen;
 
 	if (lan_saa9730_write(lp, skb, skblen)) {
-		spin_unlock_irqrestore(&lp->lock, flags);
-		printk("Error when writing packet to controller: skb=%08x\n",
+		restore_flags(flags);
+		printk
+		    ("Error when writing packet to controller: skb=%08x\n",
 		     (unsigned int) skb);
 		netif_stop_queue(dev);
 		return -1;
@@ -925,7 +905,7 @@ static int lan_saa9730_start_xmit(struct sk_buff *skb,
 	netif_start_queue(dev);
 	dev_kfree_skb(skb);
 
-	spin_unlock_irqrestore(&lp->lock, flags);
+	restore_flags(flags);
 
 	return 0;
 }
@@ -990,54 +970,29 @@ static void lan_saa9730_set_multicast(struct net_device *dev)
 	lan_saa9730_restart(lp);
 }
 
-
-static void __devexit saa9730_remove_one(struct pci_dev *pdev)
-{
-        struct net_device *dev = pci_get_drvdata(pdev);
-
-        if (dev) {
-                unregister_netdev(dev);
-
-		if (dev->priv)
-			kfree(dev->priv);
-
-                free_netdev(dev);
-                pci_release_regions(pdev);
-                pci_disable_device(pdev);
-                pci_set_drvdata(pdev, NULL);
-        }
-}
-
-
 static int lan_saa9730_init(struct net_device *dev, int ioaddr, int irq)
 {
 	struct lan_saa9730_private *lp;
 	unsigned char ethernet_addr[6];
-	int ret = 0;
+
+	dev = init_etherdev(dev, 0);
 
 	dev->open = lan_saa9730_open_fail;
-
 	if (get_ethernet_addr(ethernet_addr))
-		return -ENODEV;
-	
+		return -1;
+
 	memcpy(dev->dev_addr, ethernet_addr, 6);
 	dev->base_addr = ioaddr;
 	dev->irq = irq;
-	
+
 	/* 
 	 * Make certain the data structures used by the controller are aligned 
 	 * and DMAble. 
-	 */
-	/*
-	 *  XXX: that is obviously broken - kfree() won't be happy with us.
 	 */
 	lp = (struct lan_saa9730_private *) (((unsigned long)
 					      kmalloc(sizeof(*lp) + 7,
 						      GFP_DMA | GFP_KERNEL)
 					      + 7) & ~7);
-
-	if (!lp)
-		return -ENOMEM;
 
 	dev->priv = lp;
 	memset(lp, 0, sizeof(*lp));
@@ -1051,36 +1006,33 @@ static int lan_saa9730_init(struct net_device *dev, int ioaddr, int irq)
 							 SAA9730_EVM_REGS_ADDR);
 
 	/* Allocate LAN RX/TX frame buffer space. */
-	/* FIXME: a leak */
-	if ((ret = lan_saa9730_allocate_buffers(lp)))
-		goto out;
+	if (lan_saa9730_allocate_buffers(lp))
+		return -1;
 
 	/* Stop LAN controller. */
-	if ((ret = lan_saa9730_stop(lp))) 
-		goto out;
-	
+	if (lan_saa9730_stop(lp))
+		return -1;
+
 	/* Initialize CAM registers. */
-	if ((ret = lan_saa9730_cam_init(dev)))
-		goto out;
+	if (lan_saa9730_cam_init(dev))
+		return -1;
 
 	/* Initialize MII registers. */
-	if ((ret = lan_saa9730_mii_init(lp)))
-		goto out;
+	if (lan_saa9730_mii_init(lp))
+		return -1;
 
 	/* Initialize control registers. */
-	if ((ret = lan_saa9730_control_init(lp))) 
-		goto out;
-        
+	if (lan_saa9730_control_init(lp))
+		return -1;
+
 	/* Load CAM registers. */
-	if ((ret = lan_saa9730_cam_load(lp))) 
-		goto out;
-	
+	if (lan_saa9730_cam_load(lp))
+		return -1;
+
 	/* Initialize DMA context registers. */
-	if ((ret = lan_saa9730_dma_init(lp)))
-		goto out;
-	
-	spin_lock_init(&lp->lock);
-		
+	if (lan_saa9730_dma_init(lp))
+		return -1;
+
 	dev->open = lan_saa9730_open;
 	dev->hard_start_xmit = lan_saa9730_start_xmit;
 	dev->stop = lan_saa9730_close;
@@ -1089,96 +1041,43 @@ static int lan_saa9730_init(struct net_device *dev, int ioaddr, int irq)
 	dev->tx_timeout = lan_saa9730_tx_timeout;
 	dev->watchdog_timeo = (HZ >> 1);
 	dev->dma = 0;
-	
-	ret = register_netdev(dev);
-	if (ret)
-		goto out;
-	return 0;
 
- out:
-	if (dev->priv)
-		kfree(dev->priv);
-	return ret;
+	return 0;
 }
 
 
-static int __devinit saa9730_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
+static int __init saa9730_probe(void)
 {
-	struct net_device *dev;
-	unsigned int pci_ioaddr;
-	int err;
+	struct net_device *dev = NULL;
 
-	if (lan_saa9730_debug > 1)
-		printk("saa9730.c: PCI bios is present, checking for devices...\n");
+	if (pci_present()) {
+		struct pci_dev *pdev = NULL;
+		if (lan_saa9730_debug > 1)
+			printk
+			    ("saa9730.c: PCI bios is present, checking for devices...\n");
 
-	err = -ENOMEM;
-	dev = alloc_etherdev(0);
-	if (!dev)
-		goto out;
+		while ((pdev = pci_find_device(PCI_VENDOR_ID_PHILIPS,
+					       PCI_DEVICE_ID_PHILIPS_SAA9730,
+					       pdev))) {
+			unsigned int pci_ioaddr;
 
-	SET_MODULE_OWNER(dev);
+			pci_irq_line = pdev->irq;
+			/* LAN base address in located at BAR 1. */
 
-	err = pci_enable_device(pdev);
-        if (err) {
-                printk(KERN_ERR "Cannot enable PCI device, aborting.\n");
-                goto out1;
-        }
+			pci_ioaddr = pci_resource_start(pdev, 1);
+			pci_set_master(pdev);
 
-	err = pci_request_regions(pdev, DRV_MODULE_NAME);
-	if (err) {
-		printk(KERN_ERR "Cannot obtain PCI resources, aborting.\n");
-		goto out2;
+			printk("Found SAA9730 (PCI) at %#x, irq %d.\n",
+			       pci_ioaddr, pci_irq_line);
+			if (!lan_saa9730_init
+			    (dev, pci_ioaddr, pci_irq_line)) return 0;
+			else
+				printk("Lan init failed.\n");
+		}
 	}
 
-	pci_irq_line = pdev->irq;
-	/* LAN base address in located at BAR 1. */
-
-	pci_ioaddr = pci_resource_start(pdev, 1);
-	pci_set_master(pdev);
-
-	printk("Found SAA9730 (PCI) at %#x, irq %d.\n",
-	       pci_ioaddr, pci_irq_line);
-
-	err = lan_saa9730_init(dev, pci_ioaddr, pci_irq_line);
-	if (err) {
-		printk("Lan init failed");
-		goto out2;
-	}
-
-	pci_set_drvdata(pdev, dev);
-	SET_NETDEV_DEV(dev, &pdev->dev);
-	return 0;
-	
-out2:
-	pci_disable_device(pdev);
-out1:
-	free_netdev(dev);
-out:
-	return err;
+	return -ENODEV;
 }
 
-
-static struct pci_driver saa9730_driver = {
-	.name           = DRV_MODULE_NAME,
-	.id_table       = saa9730_pci_tbl,
-	.probe          = saa9730_init_one,
-	.remove         = __devexit_p(saa9730_remove_one),
-};
-
-
-static int __init saa9730_init(void)
-{
-        return pci_module_init(&saa9730_driver);
-}
-
-static void __exit saa9730_cleanup(void)
-{
-        pci_unregister_driver(&saa9730_driver);
-}
-
-module_init(saa9730_init);
-module_exit(saa9730_cleanup);
-
-
-
+module_init(saa9730_probe);
 MODULE_LICENSE("GPL");

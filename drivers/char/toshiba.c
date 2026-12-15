@@ -57,6 +57,7 @@
 #define TOSH_DEBUG 0
 
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/types.h>
@@ -73,28 +74,27 @@
 
 #define TOSH_MINOR_DEV 181
 
+static int tosh_id = 0x0000;
+static int tosh_bios = 0x0000;
+static int tosh_date = 0x0000;
+static int tosh_sci = 0x0000;
+static int tosh_fan = 0;
+
+static int tosh_fn = 0;
+
+MODULE_PARM(tosh_fn, "i");
+
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Jonathan Buzzard <jonathan@buzzard.org.uk>");
-MODULE_DESCRIPTION("Toshiba laptop SMM driver");
-MODULE_SUPPORTED_DEVICE("toshiba");
 
-static int tosh_fn;
-module_param_named(fn, tosh_fn, int, 0);
-MODULE_PARM_DESC(fn, "User specified Fn key detection port");
 
-static int tosh_id;
-static int tosh_bios;
-static int tosh_date;
-static int tosh_sci;
-static int tosh_fan;
-
+static int tosh_get_info(char *, char **, off_t, int);
 static int tosh_ioctl(struct inode *, struct file *, unsigned int,
 	unsigned long);
 
 
 static struct file_operations tosh_fops = {
-	.owner		= THIS_MODULE,
-	.ioctl		= tosh_ioctl,
+	owner:		THIS_MODULE,
+	ioctl:		tosh_ioctl,
 };
 
 static struct miscdevice tosh_device = {
@@ -106,7 +106,6 @@ static struct miscdevice tosh_device = {
 /*
  * Read the Fn key status
  */
-#ifdef CONFIG_PROC_FS
 static int tosh_fn_status(void)
 {
         unsigned char scan;
@@ -115,15 +114,15 @@ static int tosh_fn_status(void)
 	if (tosh_fn!=0) {
 		scan = inb(tosh_fn);
 	} else {
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 		outb(0x8e, 0xe4);
 		scan = inb(0xe5);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 
         return (int) scan;
 }
-#endif
 
 
 /*
@@ -142,32 +141,35 @@ static int tosh_emulate_fan(SMMRegisters *regs)
 	if (tosh_id==0xfccb) {
 		if (eax==0xfe00) {
 			/* fan status */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xbe, 0xe4);
 			al = inb(0xe5);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = (unsigned int) (al & 0x01);
 		}
 		if ((eax==0xff00) && (ecx==0x0000)) {
 			/* fan off */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xbe, 0xe4);
 			al = inb(0xe5);
 			outb(0xbe, 0xe4);
 			outb (al | 0x01, 0xe5);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = 0x00;
 		}
 		if ((eax==0xff00) && (ecx==0x0001)) {
 			/* fan on */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xbe, 0xe4);
 			al = inb(0xe5);
 			outb(0xbe, 0xe4);
 			outb(al & 0xfe, 0xe5);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = 0x01;
 		}
@@ -178,30 +180,33 @@ static int tosh_emulate_fan(SMMRegisters *regs)
 	if (tosh_id==0xfccc) {
 		if (eax==0xfe00) {
 			/* fan status */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xe0, 0xe4);
 			al = inb(0xe5);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = al & 0x01;
 		}
 		if ((eax==0xff00) && (ecx==0x0000)) {
 			/* fan off */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xe0, 0xe4);
 			al = inb(0xe5);
 			outw(0xe0 | ((al & 0xfe) << 8), 0xe4);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = 0x00;
 		}
 		if ((eax==0xff00) && (ecx==0x0001)) {
 			/* fan on */
-			local_irq_save(flags);
+			save_flags(flags);
+			cli();
 			outb(0xe0, 0xe4);
 			al = inb(0xe5);
 			outw(0xe0 | ((al | 0x01) << 8), 0xe4);
-			local_irq_restore(flags);
+			restore_flags(flags);
 			regs->eax = 0x00;
 			regs->ecx = 0x01;
 		}
@@ -214,7 +219,7 @@ static int tosh_emulate_fan(SMMRegisters *regs)
 /*
  * Put the laptop into System Management Mode
  */
-int tosh_smm(SMMRegisters *regs)
+static int tosh_smm(SMMRegisters *regs)
 {
 	int eax;
 
@@ -255,14 +260,13 @@ static int tosh_ioctl(struct inode *ip, struct file *fp, unsigned int cmd,
 	unsigned long arg)
 {
 	SMMRegisters regs;
-	SMMRegisters __user *argp = (SMMRegisters __user *)arg;
 	unsigned short ax,bx;
 	int err;
 
-	if (!argp)
+	if (!arg)
 		return -EINVAL;
 
-	if (copy_from_user(&regs, argp, sizeof(SMMRegisters)))
+	if (copy_from_user(&regs, (SMMRegisters *) arg, sizeof(SMMRegisters)))
 		return -EFAULT;
 
 	switch (cmd) {
@@ -286,7 +290,7 @@ static int tosh_ioctl(struct inode *ip, struct file *fp, unsigned int cmd,
 			return -EINVAL;
 	}
 
-        if (copy_to_user(argp, &regs, sizeof(SMMRegisters)))
+        if (copy_to_user((SMMRegisters *) arg, &regs, sizeof(SMMRegisters)))
         	return -EFAULT;
 
 	return (err==0) ? 0:-EINVAL;
@@ -296,8 +300,7 @@ static int tosh_ioctl(struct inode *ip, struct file *fp, unsigned int cmd,
 /*
  * Print the information for /proc/toshiba
  */
-#ifdef CONFIG_PROC_FS
-static int tosh_get_info(char *buffer, char **start, off_t fpos, int length)
+int tosh_get_info(char *buffer, char **start, off_t fpos, int length)
 {
 	char *temp;
 	int key;
@@ -325,7 +328,6 @@ static int tosh_get_info(char *buffer, char **start, off_t fpos, int length)
 
 	return temp-buffer;
 }
-#endif
 
 
 /*
@@ -363,7 +365,7 @@ static int tosh_get_machine_id(void)
 	unsigned long address;
 
 	id = (0x100*(int) isa_readb(0xffffe))+((int) isa_readb(0xffffa));
-
+	
 	/* do we have a SCTTable machine identication number on our hands */
 
 	if (id==0xfc2f) {
@@ -411,7 +413,7 @@ static int tosh_get_machine_id(void)
  *   laptop, otherwise zero and determines the Machine ID, BIOS version and
  *   date, and SCI version.
  */
-static int tosh_probe(void)
+int tosh_probe(void)
 {
 	int i,major,minor,day,year,month,flag;
 	unsigned char signature[7] = { 0x54,0x4f,0x53,0x48,0x49,0x42,0x41 };
@@ -428,7 +430,7 @@ static int tosh_probe(void)
 	}
 
 	/* call the Toshiba SCI support check routine */
-
+	
 	regs.eax = 0xf0f0;
 	regs.ebx = 0x0000;
 	regs.ecx = 0x0000;
@@ -444,7 +446,7 @@ static int tosh_probe(void)
 	/* if we get this far then we are running on a Toshiba (probably)! */
 
 	tosh_sci = regs.edx & 0xffff;
-
+	
 	/* next get the machine ID of the current laptop */
 
 	tosh_id = tosh_get_machine_id();
@@ -479,42 +481,46 @@ static int tosh_probe(void)
 	return 0;
 }
 
-static int __init toshiba_init(void)
+int __init tosh_init(void)
 {
-	int retval;
 	/* are we running on a Toshiba laptop */
 
-	if (tosh_probe())
-		return -ENODEV;
+	if (tosh_probe()!=0)
+		return -EIO;
 
-	printk(KERN_INFO "Toshiba System Managment Mode driver v" TOSH_VERSION "\n");
+	printk(KERN_INFO "Toshiba System Managment Mode driver v"
+		TOSH_VERSION"\n");
 
 	/* set the port to use for Fn status if not specified as a parameter */
+
 	if (tosh_fn==0x00)
 		tosh_set_fn_port();
 
 	/* register the device file */
-	retval = misc_register(&tosh_device);
-	if (retval < 0)
-		return retval;
 
-#ifdef CONFIG_PROC_FS
+	misc_register(&tosh_device);
+
 	/* register the proc entry */
-	if (create_proc_info_entry("toshiba", 0, NULL, tosh_get_info) == NULL) {
-		misc_deregister(&tosh_device);
-		return -ENOMEM;
-	}
-#endif
+
+	create_proc_info_entry("toshiba", 0, NULL, tosh_get_info);
 
 	return 0;
 }
 
-static void __exit toshiba_exit(void)
+#ifdef MODULE
+int init_module(void)
 {
-	remove_proc_entry("toshiba", NULL);
-	misc_deregister(&tosh_device);
+	return tosh_init();
 }
 
-module_init(toshiba_init);
-module_exit(toshiba_exit);
+void cleanup_module(void)
+{
+	/* remove the proc entry */
 
+	remove_proc_entry("toshiba", NULL);
+
+	/* unregister the device file */
+
+	misc_deregister(&tosh_device);
+}
+#endif

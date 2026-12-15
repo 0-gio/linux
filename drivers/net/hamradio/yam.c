@@ -34,7 +34,7 @@
  *   0.5 F6FBB 01.08.98  Shared IRQs, /proc/net and network statistics
  *   0.6 F6FBB 25.08.98  Added 1200Bds format
  *   0.7 F6FBB 12.09.98  Added to the kernel configuration
- *   0.8 F6FBB 14.10.98  Fixed slottime/persistence timing bug
+ *   0.8 F6FBB 14.10.98  Fixed slottime/persistance timing bug
  *       OK1ZIA 2.09.01  Fixed "kfree_skb on hard IRQ" 
  *                       using dev_kfree_skb_any(). (important in 2.4 kernel)
  *   
@@ -50,7 +50,7 @@
 #include <linux/if.h>
 #include <linux/slab.h>
 #include <linux/errno.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/system.h>
 #include <linux/interrupt.h>
@@ -72,8 +72,8 @@
 
 #include <linux/kernel.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 
+#include <linux/version.h>
 #include <asm/uaccess.h>
 #include <linux/init.h>
 
@@ -120,7 +120,7 @@ struct yam_port {
 	int irq;
 	int dupmode;
 
-	struct net_device *dev;
+	struct net_device dev;
 
 	/* Stats section */
 
@@ -161,7 +161,7 @@ struct yam_mcs {
 	struct yam_mcs *next;
 };
 
-static struct net_device *yam_devs[NR_PORTS];
+static struct yam_port yam_ports[NR_PORTS];
 
 static struct yam_mcs *yam_data;
 
@@ -170,7 +170,7 @@ static char ax25_bcast[7] =
 static char ax25_test[7] =
 {'L' << 1, 'I' << 1, 'N' << 1, 'U' << 1, 'X' << 1, ' ' << 1, '1' << 1};
 
-static struct timer_list yam_timer = TIMER_INITIALIZER(NULL, 0, 0);
+static struct timer_list yam_timer;
 
 /* --------------------------------------------------------------------- */
 
@@ -308,8 +308,7 @@ static const unsigned char chktabh[256] =
 static void delay(int ms)
 {
 	unsigned long timeout = jiffies + ((ms * HZ) / 1000);
-	while (time_before(jiffies, timeout))
-		cpu_relax();
+	while (jiffies < timeout);
 }
 
 /*
@@ -350,7 +349,7 @@ static int fpga_write(int iobase, unsigned char wrd)
 		wrd <<= 1;
 		outb(0xfc, THR(iobase));
 		while ((inb(LSR(iobase)) & LSR_TSRE) == 0)
-			if (time_after(jiffies, timeout))
+			if (jiffies > timeout)
 				return -1;
 	}
 
@@ -442,7 +441,7 @@ static int fpga_download(int iobase, int bitrate)
 
 static void yam_set_uart(struct net_device *dev)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = (struct yam_port *) dev->priv;
 	int divisor = 115200 / yp->baudrate;
 
 	outb(0, IER(dev->base_addr));
@@ -522,12 +521,13 @@ static inline void yam_rx_flag(struct net_device *dev, struct yam_port *yp)
 				++yp->stats.rx_dropped;
 			} else {
 				unsigned char *cp;
+				skb->dev = dev;
 				cp = skb_put(skb, pkt_len);
 				*cp++ = 0;		/* KISS kludge */
 				memcpy(cp, yp->rx_buf, pkt_len - 1);
-				skb->protocol = ax25_type_trans(skb, dev);
+				skb->protocol = htons(ETH_P_AX25);
+				skb->mac.raw = skb->data;
 				netif_rx(skb);
-				dev->last_rx = jiffies;
 				++yp->stats.rx_packets;
 			}
 		}
@@ -563,7 +563,7 @@ static void ptt_off(struct net_device *dev)
 
 static int yam_send_packet(struct sk_buff *skb, struct net_device *dev)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = dev->priv;
 
 	skb_queue_tail(&yp->send_queue, skb);
 	dev->trans_start = jiffies;
@@ -590,11 +590,12 @@ static inline unsigned short random_num(void)
 
 static void yam_arbitrate(struct net_device *dev)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = dev->priv;
 
-	if (yp->magic != YAM_MAGIC || yp->tx_state != TX_OFF ||
-	    skb_queue_empty(&yp->send_queue))
+	if (!yp || yp->magic != YAM_MAGIC
+		|| yp->tx_state != TX_OFF || skb_queue_empty(&yp->send_queue)) {
 		return;
+	}
 	/* tx_state is TX_OFF and there is data to send */
 
 	if (yp->dupmode) {
@@ -625,8 +626,8 @@ static void yam_dotimer(unsigned long dummy)
 	int i;
 
 	for (i = 0; i < NR_PORTS; i++) {
-		struct net_device *dev = yam_devs[i];
-		if (dev && netif_running(dev))
+		struct net_device *dev = &yam_ports[i].dev;
+		if (netif_running(dev))
 			yam_arbitrate(dev);
 	}
 	yam_timer.expires = jiffies + HZ / 100;
@@ -711,18 +712,19 @@ static void yam_tx_byte(struct net_device *dev, struct yam_port *yp)
 * ISR routine
 ************************************************************************************/
 
-static irqreturn_t yam_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+static void yam_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev;
 	struct yam_port *yp;
 	unsigned char iir;
 	int counter = 100;
 	int i;
-	int handled = 0;
+
+	sti();
 
 	for (i = 0; i < NR_PORTS; i++) {
-		dev = yam_devs[i];
-		yp = netdev_priv(dev);
+		yp = &yam_ports[i];
+		dev = &yp->dev;
 
 		if (!netif_running(dev))
 			continue;
@@ -732,17 +734,14 @@ static irqreturn_t yam_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 			unsigned char lsr = inb(LSR(dev->base_addr));
 			unsigned char rxb;
 
-			handled = 1;
-
 			if (lsr & LSR_OE)
 				++yp->stats.rx_fifo_errors;
 
 			yp->dcd = (msr & RX_DCD) ? 1 : 0;
 
 			if (--counter <= 0) {
-				printk(KERN_ERR "%s: too many irq iir=%d\n",
-						dev->name, iir);
-				goto out;
+				printk(KERN_ERR "%s: too many irq iir=%d\n", dev->name, iir);
+				return;
 			}
 			if (msr & TX_RDY) {
 				++yp->nb_mdint;
@@ -758,76 +757,60 @@ static irqreturn_t yam_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 			}
 		}
 	}
-out:
-	return IRQ_RETVAL(handled);
 }
 
-#ifdef CONFIG_PROC_FS
-
-static void *yam_seq_start(struct seq_file *seq, loff_t *pos)
+static int yam_net_get_info(char *buffer, char **start, off_t offset, int length)
 {
-	return (*pos < NR_PORTS) ? yam_devs[*pos] : NULL;
+	int len = 0;
+	int i;
+	off_t pos = 0;
+	off_t begin = 0;
+
+	cli();
+
+	for (i = 0; i < NR_PORTS; i++) {
+		if (yam_ports[i].iobase == 0 || yam_ports[i].irq == 0)
+			continue;
+		len += sprintf(buffer + len, "Device yam%d\n", i);
+		len += sprintf(buffer + len, "  Up       %d\n", netif_running(&yam_ports[i].dev));
+		len += sprintf(buffer + len, "  Speed    %u\n", yam_ports[i].bitrate);
+		len += sprintf(buffer + len, "  IoBase   0x%x\n", yam_ports[i].iobase);
+		len += sprintf(buffer + len, "  BaudRate %u\n", yam_ports[i].baudrate);
+		len += sprintf(buffer + len, "  IRQ      %u\n", yam_ports[i].irq);
+		len += sprintf(buffer + len, "  TxState  %u\n", yam_ports[i].tx_state);
+		len += sprintf(buffer + len, "  Duplex   %u\n", yam_ports[i].dupmode);
+		len += sprintf(buffer + len, "  HoldDly  %u\n", yam_ports[i].holdd);
+		len += sprintf(buffer + len, "  TxDelay  %u\n", yam_ports[i].txd);
+		len += sprintf(buffer + len, "  TxTail   %u\n", yam_ports[i].txtail);
+		len += sprintf(buffer + len, "  SlotTime %u\n", yam_ports[i].slot);
+		len += sprintf(buffer + len, "  Persist  %u\n", yam_ports[i].pers);
+		len += sprintf(buffer + len, "  TxFrames %lu\n", yam_ports[i].stats.tx_packets);
+		len += sprintf(buffer + len, "  RxFrames %lu\n", yam_ports[i].stats.rx_packets);
+		len += sprintf(buffer + len, "  TxInt    %u\n", yam_ports[i].nb_mdint);
+		len += sprintf(buffer + len, "  RxInt    %u\n", yam_ports[i].nb_rxint);
+		len += sprintf(buffer + len, "  RxOver   %lu\n", yam_ports[i].stats.rx_fifo_errors);
+		len += sprintf(buffer + len, "\n");
+
+		pos = begin + len;
+
+		if (pos < offset) {
+			len = 0;
+			begin = pos;
+		}
+		if (pos > offset + length)
+			break;
+	}
+
+	sti();
+
+	*start = buffer + (offset - begin);
+	len -= (offset - begin);
+
+	if (len > length)
+		len = length;
+
+	return len;
 }
-
-static void *yam_seq_next(struct seq_file *seq, void *v, loff_t *pos)
-{
-	++*pos;
-	return (*pos < NR_PORTS) ? yam_devs[*pos] : NULL;
-}
-
-static void yam_seq_stop(struct seq_file *seq, void *v)
-{
-}
-
-static int yam_seq_show(struct seq_file *seq, void *v)
-{
-	struct net_device *dev = v;
-	const struct yam_port *yp = netdev_priv(dev);
-
-	seq_printf(seq, "Device %s\n", dev->name);
-	seq_printf(seq, "  Up       %d\n", netif_running(dev));
-	seq_printf(seq, "  Speed    %u\n", yp->bitrate);
-	seq_printf(seq, "  IoBase   0x%x\n", yp->iobase);
-	seq_printf(seq, "  BaudRate %u\n", yp->baudrate);
-	seq_printf(seq, "  IRQ      %u\n", yp->irq);
-	seq_printf(seq, "  TxState  %u\n", yp->tx_state);
-	seq_printf(seq, "  Duplex   %u\n", yp->dupmode);
-	seq_printf(seq, "  HoldDly  %u\n", yp->holdd);
-	seq_printf(seq, "  TxDelay  %u\n", yp->txd);
-	seq_printf(seq, "  TxTail   %u\n", yp->txtail);
-	seq_printf(seq, "  SlotTime %u\n", yp->slot);
-	seq_printf(seq, "  Persist  %u\n", yp->pers);
-	seq_printf(seq, "  TxFrames %lu\n", yp->stats.tx_packets);
-	seq_printf(seq, "  RxFrames %lu\n", yp->stats.rx_packets);
-	seq_printf(seq, "  TxInt    %u\n", yp->nb_mdint);
-	seq_printf(seq, "  RxInt    %u\n", yp->nb_rxint);
-	seq_printf(seq, "  RxOver   %lu\n", yp->stats.rx_fifo_errors);
-	seq_printf(seq, "\n");
-	return 0;
-}
-
-static struct seq_operations yam_seqops = {
-	.start = yam_seq_start,
-	.next = yam_seq_next,
-	.stop = yam_seq_stop,
-	.show = yam_seq_show,
-};
-
-static int yam_info_open(struct inode *inode, struct file *file)
-{
-	return seq_open(file, &yam_seqops);
-}
-
-static struct file_operations yam_info_fops = {
-	.owner = THIS_MODULE,
-	.open = yam_info_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-};
-
-#endif
-
 
 /* --------------------------------------------------------------------- */
 
@@ -835,10 +818,10 @@ static struct net_device_stats *yam_get_stats(struct net_device *dev)
 {
 	struct yam_port *yp;
 
-	if (!dev)
+	if (!dev || !dev->priv)
 		return NULL;
 
-	yp = netdev_priv(dev);
+	yp = (struct yam_port *) dev->priv;
 	if (yp->magic != YAM_MAGIC)
 		return NULL;
 
@@ -853,40 +836,36 @@ static struct net_device_stats *yam_get_stats(struct net_device *dev)
 
 static int yam_open(struct net_device *dev)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = (struct yam_port *) dev->priv;
 	enum uart u;
 	int i;
-	int ret=0;
 
 	printk(KERN_INFO "Trying %s at iobase 0x%lx irq %u\n", dev->name, dev->base_addr, dev->irq);
 
-	if (!dev || !yp->bitrate)
+	if (!dev || !yp || !yp->bitrate)
 		return -ENXIO;
 	if (!dev->base_addr || dev->base_addr > 0x1000 - YAM_EXTENT ||
 		dev->irq < 2 || dev->irq > 15) {
 		return -ENXIO;
 	}
-	if (!request_region(dev->base_addr, YAM_EXTENT, dev->name))
-	{
+	if (check_region(dev->base_addr, YAM_EXTENT)) {
 		printk(KERN_ERR "%s: cannot 0x%lx busy\n", dev->name, dev->base_addr);
 		return -EACCES;
 	}
 	if ((u = yam_check_uart(dev->base_addr)) == c_uart_unknown) {
 		printk(KERN_ERR "%s: cannot find uart type\n", dev->name);
-		ret = -EIO;
-		goto out_release_base;
+		return -EIO;
 	}
 	if (fpga_download(dev->base_addr, yp->bitrate)) {
 		printk(KERN_ERR "%s: cannot init FPGA\n", dev->name);
-		ret = -EIO;
-		goto out_release_base;
+		return -EIO;
 	}
 	outb(0, IER(dev->base_addr));
 	if (request_irq(dev->irq, yam_interrupt, SA_INTERRUPT | SA_SHIRQ, dev->name, dev)) {
 		printk(KERN_ERR "%s: irq %d busy\n", dev->name, dev->irq);
-		ret = -EBUSY;
-		goto out_release_base;
+		return -EBUSY;
 	}
+	request_region(dev->base_addr, YAM_EXTENT, dev->name);
 
 	yam_set_uart(dev);
 
@@ -896,19 +875,13 @@ static int yam_open(struct net_device *dev)
 
 	/* Reset overruns for all ports - FPGA programming makes overruns */
 	for (i = 0; i < NR_PORTS; i++) {
-		struct net_device *dev = yam_devs[i];
-		struct yam_port *yp = netdev_priv(dev);
-		inb(LSR(dev->base_addr));
-		yp->stats.rx_fifo_errors = 0;
+		inb(LSR(yam_ports[i].dev.base_addr));
+		yam_ports[i].stats.rx_fifo_errors = 0;
 	}
 
 	printk(KERN_INFO "%s at iobase 0x%lx irq %u uart %s\n", dev->name, dev->base_addr, dev->irq,
 		   uart_str[u]);
 	return 0;
-
-out_release_base:
-	release_region(dev->base_addr, YAM_EXTENT);
-	return ret;
 }
 
 /* --------------------------------------------------------------------- */
@@ -916,11 +889,10 @@ out_release_base:
 static int yam_close(struct net_device *dev)
 {
 	struct sk_buff *skb;
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = (struct yam_port *) dev->priv;
 
-	if (!dev)
+	if (!dev || !yp)
 		return -EINVAL;
-
 	/*
 	 * disable interrupts
 	 */
@@ -942,7 +914,7 @@ static int yam_close(struct net_device *dev)
 
 static int yam_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp = (struct yam_port *) dev->priv;
 	struct yamdrv_ioctl_cfg yi;
 	struct yamdrv_ioctl_mcs *ym;
 	int ioctl_cmd;
@@ -950,7 +922,7 @@ static int yam_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	if (copy_from_user(&ioctl_cmd, ifr->ifr_data, sizeof(int)))
 		 return -EFAULT;
 
-	if (yp->magic != YAM_MAGIC)
+	if (yp == NULL || yp->magic != YAM_MAGIC)
 		return -EINVAL;
 
 	if (!capable(CAP_NET_ADMIN))
@@ -1087,26 +1059,14 @@ static int yam_set_mac_address(struct net_device *dev, void *addr)
 
 /* --------------------------------------------------------------------- */
 
-static void yam_setup(struct net_device *dev)
+static int yam_probe(struct net_device *dev)
 {
-	struct yam_port *yp = netdev_priv(dev);
+	struct yam_port *yp;
 
-	yp->magic = YAM_MAGIC;
-	yp->bitrate = DEFAULT_BITRATE;
-	yp->baudrate = DEFAULT_BITRATE * 2;
-	yp->iobase = 0;
-	yp->irq = 0;
-	yp->dupmode = 0;
-	yp->holdd = DEFAULT_HOLDD;
-	yp->txd = DEFAULT_TXD;
-	yp->txtail = DEFAULT_TXTAIL;
-	yp->slot = DEFAULT_SLOT;
-	yp->pers = DEFAULT_PERS;
-	yp->dev = dev;
+	if (!dev)
+		return -ENXIO;
 
-	dev->base_addr = yp->iobase;
-	dev->irq = yp->irq;
-	SET_MODULE_OWNER(dev);
+	yp = (struct yam_port *) dev->priv;
 
 	dev->open = yam_open;
 	dev->stop = yam_close;
@@ -1133,49 +1093,58 @@ static void yam_setup(struct net_device *dev)
 	memcpy(dev->broadcast, ax25_bcast, 7);
 	memcpy(dev->dev_addr, ax25_test, 7);
 
+	/* New style flags */
+	dev->flags = 0;
+
+	return 0;
 }
+
+/* --------------------------------------------------------------------- */
 
 static int __init yam_init_driver(void)
 {
 	struct net_device *dev;
-	int i, err;
-	char name[IFNAMSIZ];
+	int i;
 
 	printk(yam_drvinfo);
 
 	for (i = 0; i < NR_PORTS; i++) {
-		sprintf(name, "yam%d", i);
-		
-		dev = alloc_netdev(sizeof(struct yam_port), name,
-				   yam_setup);
-		if (!dev) {
-			printk(KERN_ERR "yam: cannot allocate net device %s\n",
-			       dev->name);
-			err = -ENOMEM;
-			goto error;
-		}
-		
-		err = register_netdev(dev);
-		if (err) {
-			printk(KERN_WARNING "yam: cannot register net device %s\n", dev->name);
-			goto error;
-		}
-		yam_devs[i] = dev;
+		sprintf(yam_ports[i].dev.name, "yam%d", i);
+		yam_ports[i].magic = YAM_MAGIC;
+		yam_ports[i].bitrate = DEFAULT_BITRATE;
+		yam_ports[i].baudrate = DEFAULT_BITRATE * 2;
+		yam_ports[i].iobase = 0;
+		yam_ports[i].irq = 0;
+		yam_ports[i].dupmode = 0;
+		yam_ports[i].holdd = DEFAULT_HOLDD;
+		yam_ports[i].txd = DEFAULT_TXD;
+		yam_ports[i].txtail = DEFAULT_TXTAIL;
+		yam_ports[i].slot = DEFAULT_SLOT;
+		yam_ports[i].pers = DEFAULT_PERS;
 
+		dev = &yam_ports[i].dev;
+
+		dev->priv = &yam_ports[i];
+		dev->base_addr = yam_ports[i].iobase;
+		dev->irq = yam_ports[i].irq;
+		dev->init = yam_probe;
+		dev->if_port = 0;
+
+		if (register_netdev(dev)) {
+			printk(KERN_WARNING "yam: cannot register net device %s\n", dev->name);
+			dev->priv = NULL;
+			return -ENXIO;
+		}
+
+		SET_MODULE_OWNER(dev);
 	}
 
 	yam_timer.function = yam_dotimer;
 	yam_timer.expires = jiffies + HZ / 100;
 	add_timer(&yam_timer);
 
-	proc_net_fops_create("yam", S_IRUGO, &yam_info_fops);
+	proc_net_create("yam", 0, yam_net_get_info);
 	return 0;
- error:
-	while (--i >= 0) {
-		unregister_netdev(yam_devs[i]);
-		free_netdev(yam_devs[i]);
-	}
-	return err;
 }
 
 /* --------------------------------------------------------------------- */
@@ -1187,11 +1156,12 @@ static void __exit yam_cleanup_driver(void)
 
 	del_timer(&yam_timer);
 	for (i = 0; i < NR_PORTS; i++) {
-		struct net_device *dev = yam_devs[i];
-		if (dev) {
-			unregister_netdev(dev);
-			free_netdev(dev);
-		}
+		struct net_device *dev = &yam_ports[i].dev;
+		if (!dev->priv)
+			continue;
+		if (netif_running(dev))
+			yam_close(dev);
+		unregister_netdev(dev);
 	}
 
 	while (yam_data) {
@@ -1207,7 +1177,6 @@ static void __exit yam_cleanup_driver(void)
 
 MODULE_AUTHOR("Frederic Rible F1OAT frible@teaser.fr");
 MODULE_DESCRIPTION("Yam amateur radio modem driver");
-MODULE_LICENSE("GPL");
 
 module_init(yam_init_driver);
 module_exit(yam_cleanup_driver);

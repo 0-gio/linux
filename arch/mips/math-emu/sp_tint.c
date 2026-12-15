@@ -3,7 +3,7 @@
  */
 /*
  * MIPS floating point support
- * Copyright (C) 1994-2000 Algorithmics Ltd.
+ * Copyright (C) 1994-2000 Algorithmics Ltd.  All rights reserved.
  * http://www.algor.co.uk
  *
  * ########################################################################
@@ -52,7 +52,7 @@ int ieee754sp_tint(ieee754sp x)
 	if (xe >= 31) {
 		/* look for valid corner case */
 		if (xe == 31 && xs && xm == SP_HIDDEN_BIT)
-			return -0x80000000;
+			return -2147483648;
 		/* Set invalid. We will only use overflow for floating
 		   point overflow */
 		SETCX(IEEE754_INVALID_OPERATION);
@@ -62,7 +62,7 @@ int ieee754sp_tint(ieee754sp x)
 	if (xe > SP_MBITS) {
 		xm <<= xe - SP_MBITS;
 	} else {
-		u32 residue;
+		unsigned long residue;
 		int round;
 		int sticky;
 		int odd;
@@ -74,11 +74,7 @@ int ieee754sp_tint(ieee754sp x)
 			xm = 0;
 		}
 		else {
-			/* Shifting a u32 32 times does not work,
-			* so we do it in two steps. Be aware that xe
-			* may be -1 */
-			residue = xm << (xe + 1);
-			residue <<= 31 - SP_MBITS;
+			residue = xm << (32 - SP_MBITS + xe);
 			round = (residue >> 31) != 0;
 			sticky = (residue << 1) != 0;
 			xm >>= SP_MBITS - xe;

@@ -19,7 +19,6 @@
 #include <linux/rtc.h>
 #include <linux/i2c.h>
 #include <linux/i2c-algo-bit.h>
-#include <linux/fs.h>
 
 #include <asm/hardware.h>
 #include <asm/io.h>
@@ -34,14 +33,7 @@ extern int (*set_rtc)(void);
 static struct i2c_client *rtc_client;
 static const unsigned char days_in_mon[] = 
 	{ 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-
-#define CMOS_CHECKSUM	(63)
-
-/*
- * Acorn machines store the year in the static RAM at
- * location 128.
- */
-#define CMOS_YEAR	(64 + 128)
+static unsigned int rtc_epoch = 1900;
 
 static inline int rtc_command(int cmd, void *data)
 {
@@ -54,89 +46,56 @@ static inline int rtc_command(int cmd, void *data)
 }
 
 /*
- * Update the century + year bytes in the CMOS RAM, ensuring
- * that the check byte is correctly adjusted for the change.
- */
-static int rtc_update_year(unsigned int new_year)
-{
-	unsigned char yr[2], chk;
-	struct mem cmos_year  = { CMOS_YEAR, sizeof(yr), yr };
-	struct mem cmos_check = { CMOS_CHECKSUM, 1, &chk };
-	int ret;
-
-	ret = rtc_command(MEM_READ, &cmos_check);
-	if (ret)
-		goto out;
-	ret = rtc_command(MEM_READ, &cmos_year);
-	if (ret)
-		goto out;
-
-	chk -= yr[1] + yr[0];
-
-	yr[1] = new_year / 100;
-	yr[0] = new_year % 100;
-
-	chk += yr[1] + yr[0];
-
-	ret = rtc_command(MEM_WRITE, &cmos_year);
-	if (ret == 0)
-		ret = rtc_command(MEM_WRITE, &cmos_check);
- out:
-	return ret;
-}
-
-/*
  * Read the current RTC time and date, and update xtime.
  */
 static void get_rtc_time(struct rtc_tm *rtctm, unsigned int *year)
 {
-	unsigned char ctrl, yr[2];
-	struct mem rtcmem = { CMOS_YEAR, sizeof(yr), yr };
-	int real_year, year_offset;
+	unsigned char ctrl, yr;
+	struct mem rtcmem = { 0xc0, 1, &yr };
 
 	/*
 	 * Ensure that the RTC is running.
 	 */
 	rtc_command(RTC_GETCTRL, &ctrl);
 	if (ctrl & 0xc0) {
-		unsigned char new_ctrl = ctrl & ~0xc0;
+		unsigned char new_ctrl;
 
-		printk(KERN_WARNING "RTC: resetting control %02x -> %02x\n",
+		new_ctrl = ctrl & ~0xc0;
+
+		printk("RTC: resetting control %02X -> %02X\n",
 		       ctrl, new_ctrl);
 
 		rtc_command(RTC_SETCTRL, &new_ctrl);
 	}
 
-	if (rtc_command(RTC_GETDATETIME, rtctm) ||
-	    rtc_command(MEM_READ, &rtcmem))
+	/*
+	 * Acorn machines store the year in
+	 * the static RAM at location 192.
+	 */
+	if (rtc_command(MEM_READ, &rtcmem))
 		return;
 
-	real_year = yr[0];
+	if (rtc_command(RTC_GETDATETIME, rtctm))
+		return;
 
-	/*
-	 * The RTC year holds the LSB two bits of the current
-	 * year, which should reflect the LSB two bits of the
-	 * CMOS copy of the year.  Any difference indicates
-	 * that we have to correct the CMOS version.
-	 */
-	year_offset = rtctm->year_off - (real_year & 3);
-	if (year_offset < 0)
-		/*
-		 * RTC year wrapped.  Adjust it appropriately.
-		 */
-		year_offset += 4;
+	if (yr < 70)
+		yr += 100;
 
-	*year = real_year + year_offset + yr[1] * 100;
+	*year = yr + rtc_epoch;
 }
 
 static int set_rtc_time(struct rtc_tm *rtctm, unsigned int year)
 {
-	unsigned char leap;
+	unsigned char yr, leap;
+	struct mem rtcmem = { 0xc0, 1, &yr };
 	int ret;
+
+	if (year < 1970)
+		return -EINVAL;
 
 	leap = (!(year % 4) && (year % 100)) || !(year % 400);
 
-	if (rtctm->mon > 12 || rtctm->mon == 0 || rtctm->mday == 0)
+	if (rtctm->mon > 12 || rtctm->mday == 0)
 		return -EINVAL;
 
 	if (rtctm->mday > (days_in_mon[rtctm->mon] + (rtctm->mon == 2 && leap)))
@@ -145,16 +104,13 @@ static int set_rtc_time(struct rtc_tm *rtctm, unsigned int year)
 	if (rtctm->hours >= 24 || rtctm->mins >= 60 || rtctm->secs >= 60)
 		return -EINVAL;
 
-	/*
-	 * The RTC's own 2-bit year must reflect the least
-	 * significant two bits of the CMOS year.
-	 */
-	rtctm->year_off = (year % 100) & 3;
-
 	ret = rtc_command(RTC_SETDATETIME, rtctm);
-	if (ret == 0)
-		ret = rtc_update_year(year);
-
+	if (ret == 0) {
+		yr = year - rtc_epoch;
+		if (yr > 100)
+			yr -= 100;
+		ret = rtc_command(MEM_WRITE, &rtcmem);
+	}
 	return ret;
 }
 
@@ -170,7 +126,7 @@ static int k_set_rtc_time(void)
 	if (rtc_command(RTC_GETDATETIME, &old_rtctm))
 		return 0;
 
-	new_rtctm.cs    = xtime.tv_nsec / 10000000;
+	new_rtctm.cs    = xtime.tv_usec / 10000;
 	new_rtctm.secs  = nowtime % 60;	nowtime /= 60;
 	new_rtctm.mins  = nowtime % 60;	nowtime /= 60;
 	new_rtctm.hours = nowtime % 24;
@@ -204,7 +160,6 @@ static int rtc_ioctl(struct inode *inode, struct file *file,
 		break;
 
 	case RTC_RD_TIME:
-		memset(&rtctm, 0, sizeof(struct rtc_time));
 		get_rtc_time(&rtc_raw, &year);
 		rtctm.tm_sec  = rtc_raw.secs;
 		rtctm.tm_min  = rtc_raw.mins;
@@ -226,25 +181,26 @@ static int rtc_ioctl(struct inode *inode, struct file *file,
 		rtc_raw.hours    = rtctm.tm_hour;
 		rtc_raw.mday     = rtctm.tm_mday;
 		rtc_raw.mon      = rtctm.tm_mon + 1;
+		rtc_raw.year_off = 0;
 		year             = rtctm.tm_year + 1900;
 		return set_rtc_time(&rtc_raw, year);
 		break;
 
 	case RTC_EPOCH_READ:
-		return put_user(1900, (unsigned long *)arg);
+		return put_user(rtc_epoch, (unsigned long *)arg);
 
 	}
 	return -EINVAL;
 }
 
 static struct file_operations rtc_fops = {
-	.ioctl	= rtc_ioctl,
+	ioctl:	rtc_ioctl,
 };
 
 static struct miscdevice rtc_dev = {
-	.minor	= RTC_MINOR,
-	.name	= "rtc",
-	.fops	= &rtc_fops,
+	minor:	RTC_MINOR,
+	name:	"rtc",
+	fops:	&rtc_fops,
 };
 
 /* IOC / IOMD i2c driver */
@@ -302,30 +258,28 @@ static int ioc_getsda(void *data)
 }
 
 static struct i2c_algo_bit_data ioc_data = {
-	.setsda		= ioc_setsda,
-	.setscl		= ioc_setscl,
-	.getsda		= ioc_getsda,
-	.getscl		= ioc_getscl,
-	.udelay		= 80,
-	.mdelay		= 80,
-	.timeout	= 100
+	setsda:		ioc_setsda,
+	setscl:		ioc_setscl,
+	getsda:		ioc_getsda,
+	getscl:		ioc_getscl,
+	udelay:		 80,
+	mdelay:		 80,
+	timeout:	100
 };
 
 static int ioc_client_reg(struct i2c_client *client)
 {
-	if (client->driver->id == I2C_DRIVERID_PCF8583 &&
+	if (client->id == I2C_DRIVERID_PCF8583 &&
 	    client->addr == 0x50) {
 		struct rtc_tm rtctm;
 		unsigned int year;
-		struct timespec tv;
 
 		rtc_client = client;
 		get_rtc_time(&rtctm, &year);
 
-		tv.tv_nsec = rtctm.cs * 10000000;
-		tv.tv_sec  = mktime(year, rtctm.mon, rtctm.mday,
-				    rtctm.hours, rtctm.mins, rtctm.secs);
-		do_settimeofday(&tv);
+		xtime.tv_usec = rtctm.cs * 10000;
+		xtime.tv_sec  = mktime(year, rtctm.mon, rtctm.mday,
+				       rtctm.hours, rtctm.mins, rtctm.secs);
 		set_rtc = k_set_rtc_time;
 	}
 
@@ -343,10 +297,11 @@ static int ioc_client_unreg(struct i2c_client *client)
 }
 
 static struct i2c_adapter ioc_ops = {
-	.id			= I2C_HW_B_IOC,
-	.algo_data		= &ioc_data,
-	.client_register	= ioc_client_reg,
-	.client_unregister	= ioc_client_unreg,
+	name:			"IOC/IOMD",
+	id:			I2C_HW_B_IOC,
+	algo_data:		&ioc_data,
+	client_register:	ioc_client_reg,
+	client_unregister:	ioc_client_unreg
 };
 
 static int __init i2c_ioc_init(void)
@@ -357,11 +312,8 @@ static int __init i2c_ioc_init(void)
 
 	ret = i2c_bit_add_bus(&ioc_ops);
 
-	if (ret >= 0){
-		ret = misc_register(&rtc_dev);
-		if(ret < 0)
-			i2c_bit_del_bus(&ioc_ops);
-	}
+	if (ret >= 0)
+		misc_register(&rtc_dev);
 
 	return ret;
 }

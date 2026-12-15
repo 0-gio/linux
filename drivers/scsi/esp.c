@@ -1,4 +1,4 @@
-/* $Id: esp.c,v 1.101 2002/01/15 06:48:55 davem Exp $
+/* $Id: esp.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  * esp.c:  EnhancedScsiProcessor Sun SCSI driver code.
  *
  * Copyright (C) 1995, 1998 David S. Miller (davem@caip.rutgers.edu)
@@ -19,14 +19,14 @@
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/slab.h>
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <linux/proc_fs.h>
 #include <linux/stat.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
-#include <linux/interrupt.h>
-#include <linux/module.h>
 
+#include "scsi.h"
+#include "hosts.h"
 #include "esp.h"
 
 #include <asm/sbus.h>
@@ -37,19 +37,13 @@
 #include <asm/oplib.h>
 #include <asm/io.h>
 #include <asm/irq.h>
+
 #ifndef __sparc_v9__
 #include <asm/machines.h>
 #include <asm/idprom.h>
 #endif
 
-#include <scsi/scsi.h>
-#include <scsi/scsi_cmnd.h>
-#include <scsi/scsi_device.h>
-#include <scsi/scsi_eh.h>
-#include <scsi/scsi_host.h>
-#include <scsi/scsi_tcq.h>
-
-#define DRV_VERSION "1.101"
+#include <linux/module.h>
 
 #define DEBUG_ESP
 /* #define DEBUG_ESP_HME */
@@ -187,11 +181,11 @@ enum {
 
 /* The master ring of all esp hosts we are managing in this driver. */
 static struct esp *espchain;
-static DEFINE_SPINLOCK(espchain_lock);
+static spinlock_t espchain_lock = SPIN_LOCK_UNLOCKED;
 static int esps_running = 0;
 
 /* Forward declarations. */
-static irqreturn_t esp_intr(int irq, void *dev_id, struct pt_regs *pregs);
+static void esp_intr(int irq, void *dev_id, struct pt_regs *pregs);
 
 /* Debugging routines */
 struct esp_cmdstrings {
@@ -371,7 +365,7 @@ static char *phase_string(int phase)
 }
 
 #ifdef DEBUG_STATE_MACHINE
-static inline void esp_advance_phase(struct scsi_cmnd *s, int newphase)
+static inline void esp_advance_phase(Scsi_Cmnd *s, int newphase)
 {
 	ESPLOG(("<%s>", phase_string(newphase)));
 	s->SCp.sent_command = s->SCp.phase;
@@ -384,7 +378,7 @@ static inline void esp_advance_phase(struct scsi_cmnd *s, int newphase)
 #endif
 
 #ifdef DEBUG_ESP_CMDS
-static inline void esp_cmd(struct esp *esp, u8 cmd)
+extern inline void esp_cmd(struct esp *esp, u8 cmd)
 {
 	esp->espcmdlog[esp->espcmdent] = cmd;
 	esp->espcmdent = (esp->espcmdent + 1) & 31;
@@ -424,48 +418,48 @@ static inline void esp_cmd(struct esp *esp, u8 cmd)
  * Note that these are per-ESP queues, not global queues like
  * the aha152x driver uses.
  */
-static inline void append_SC(struct scsi_cmnd **SC, struct scsi_cmnd *new_SC)
+static inline void append_SC(Scsi_Cmnd **SC, Scsi_Cmnd *new_SC)
 {
-	struct scsi_cmnd *end;
+	Scsi_Cmnd *end;
 
 	new_SC->host_scribble = (unsigned char *) NULL;
 	if (!*SC)
 		*SC = new_SC;
 	else {
-		for (end=*SC;end->host_scribble;end=(struct scsi_cmnd *)end->host_scribble)
+		for (end=*SC;end->host_scribble;end=(Scsi_Cmnd *)end->host_scribble)
 			;
 		end->host_scribble = (unsigned char *) new_SC;
 	}
 }
 
-static inline void prepend_SC(struct scsi_cmnd **SC, struct scsi_cmnd *new_SC)
+static inline void prepend_SC(Scsi_Cmnd **SC, Scsi_Cmnd *new_SC)
 {
 	new_SC->host_scribble = (unsigned char *) *SC;
 	*SC = new_SC;
 }
 
-static inline struct scsi_cmnd *remove_first_SC(struct scsi_cmnd **SC)
+static inline Scsi_Cmnd *remove_first_SC(Scsi_Cmnd **SC)
 {
-	struct scsi_cmnd *ptr;
+	Scsi_Cmnd *ptr;
 	ptr = *SC;
 	if (ptr)
-		*SC = (struct scsi_cmnd *) (*SC)->host_scribble;
+		*SC = (Scsi_Cmnd *) (*SC)->host_scribble;
 	return ptr;
 }
 
-static inline struct scsi_cmnd *remove_SC(struct scsi_cmnd **SC, int target, int lun)
+static inline Scsi_Cmnd *remove_SC(Scsi_Cmnd **SC, int target, int lun)
 {
-	struct scsi_cmnd *ptr, *prev;
+	Scsi_Cmnd *ptr, *prev;
 
 	for (ptr = *SC, prev = NULL;
-	     ptr && ((ptr->device->id != target) || (ptr->device->lun != lun));
-	     prev = ptr, ptr = (struct scsi_cmnd *) ptr->host_scribble)
+	     ptr && ((ptr->target != target) || (ptr->lun != lun));
+	     prev = ptr, ptr = (Scsi_Cmnd *) ptr->host_scribble)
 		;
 	if (ptr) {
 		if (prev)
 			prev->host_scribble=ptr->host_scribble;
 		else
-			*SC=(struct scsi_cmnd *)ptr->host_scribble;
+			*SC=(Scsi_Cmnd *)ptr->host_scribble;
 	}
 	return ptr;
 }
@@ -473,6 +467,7 @@ static inline struct scsi_cmnd *remove_SC(struct scsi_cmnd **SC, int target, int
 /* Resetting various pieces of the ESP scsi driver chipset/buses. */
 static void esp_reset_dma(struct esp *esp)
 {
+	unsigned long flags;
 	int can_do_burst16, can_do_burst32, can_do_burst64;
 	int can_do_sbus64;
 	u32 tmp;
@@ -495,6 +490,8 @@ static void esp_reset_dma(struct esp *esp)
 	switch (esp->dma->revision) {
 	case dvmahme:
 		/* This is the HME DVMA gate array. */
+
+		save_flags(flags); cli(); /* I really hate this chip. */
 
 		sbus_writel(DMA_RESET_FAS366, esp->dregs + DMA_CSR);
 		sbus_writel(DMA_RST_SCSI, esp->dregs + DMA_CSR);
@@ -524,6 +521,7 @@ static void esp_reset_dma(struct esp *esp)
 		 */
 		sbus_writel(0, esp->dregs + DMA_ADDR);
 
+		restore_flags(flags);
 		break;
 	case dvmarev2:
 		/* This is the gate array found in the sun4m
@@ -1037,6 +1035,9 @@ static void __init esp_init_swstate(struct esp *esp)
 {
 	int i;
 
+	/* Driver spinlock... */
+	spin_lock_init(&esp->lock);
+
 	/* Command queues... */
 	esp->current_SC = NULL;
 	esp->disconnected_SC = NULL;
@@ -1046,8 +1047,6 @@ static void __init esp_init_swstate(struct esp *esp)
 	esp->targets_present = 0;
 	esp->resetting_bus = 0;
 	esp->snip = 0;
-
-	init_waitqueue_head(&esp->reset_queue);
 
 	/* Debugging... */
 	for(i = 0; i < 32; i++)
@@ -1067,7 +1066,7 @@ static void __init esp_init_swstate(struct esp *esp)
 	esp->prev_hme_dmacsr = 0xffffffff;
 }
 
-static int __init detect_one_esp(struct scsi_host_template *tpnt, struct sbus_dev *esp_dev,
+static int __init detect_one_esp(Scsi_Host_Template *tpnt, struct sbus_dev *esp_dev,
 				 struct sbus_dev *espdma, struct sbus_bus *sbus,
 				 int id, int hme)
 {
@@ -1142,12 +1141,12 @@ fail_unlink:
 
 #include <asm/sun4paddr.h>
 
-static int __init esp_detect(struct scsi_host_template *tpnt)
+int __init esp_detect(Scsi_Host_Template *tpnt)
 {
 	static struct sbus_dev esp_dev;
 	int esps_in_use = 0;
 
-	espchain = NULL;
+	espchain = 0;
 
 	if (sun4_esp_physaddr) {
 		memset (&esp_dev, 0, sizeof(esp_dev));
@@ -1167,7 +1166,7 @@ static int __init esp_detect(struct scsi_host_template *tpnt)
 
 #else /* !CONFIG_SUN4 */
 
-static int __init esp_detect(struct scsi_host_template *tpnt)
+int __init esp_detect(Scsi_Host_Template *tpnt)
 {
 	struct sbus_bus *sbus;
 	struct sbus_dev *esp_dev, *sbdev_iter;
@@ -1220,33 +1219,11 @@ static int __init esp_detect(struct scsi_host_template *tpnt)
 
 #endif /* !CONFIG_SUN4 */
 
-/*
- */
-static int esp_release(struct Scsi_Host *host)
-{
-	struct esp *esp = (struct esp *) host->hostdata;
-
-	ESP_INTSOFF(esp->dregs);
-#if 0
-	esp_reset_dma(esp);
-	esp_reset_esp(esp);
-#endif
-
-	free_irq(esp->ehost->irq, esp);
-	sbus_free_consistent(esp->sdev, 16,
-			     (void *) esp->esp_command, esp->esp_command_dvma);
-	sbus_iounmap(esp->eregs, ESP_REG_SIZE);
-	esp->dma->allocated = 0;
-	esp_chain_del(esp);
-
-        return 0;
-}
-
 /* The info function will return whatever useful
  * information the developer sees fit.  If not provided, then
  * the name field will be used instead.
  */
-static const char *esp_info(struct Scsi_Host *host)
+const char *esp_info(struct Scsi_Host *host)
 {
 	struct esp *esp;
 
@@ -1314,7 +1291,6 @@ static int copy_info(struct info_str *info, char *fmt, ...)
 
 static int esp_host_info(struct esp *esp, char *ptr, off_t offset, int len)
 {
-	struct scsi_device *sdev;
 	struct info_str info;
 	int i;
 
@@ -1390,30 +1366,30 @@ static int esp_host_info(struct esp *esp, char *ptr, off_t offset, int len)
 	
 	/* Now describe the state of each existing target. */
 	copy_info(&info, "Target #\tconfig3\t\tSync Capabilities\tDisconnect\tWide\n");
+	for (i = 0; i < 15; i++) {
+		if (esp->targets_present & (1 << i)) {
+			Scsi_Device *SDptr = esp->ehost->host_queue;
 
-	shost_for_each_device(sdev, esp->ehost) {
-		struct esp_device *esp_dev = sdev->hostdata;
-		uint id = sdev->id;
+			while ((SDptr->host != esp->ehost) &&
+			       (SDptr->id != i) &&
+			       (SDptr->next))
+				SDptr = SDptr->next;
 
-		if (!(esp->targets_present & (1 << id)))
-			continue;
-
-		copy_info(&info, "%d\t\t", id);
-		copy_info(&info, "%08lx\t", esp->config3[id]);
-		copy_info(&info, "[%02lx,%02lx]\t\t\t",
-			esp_dev->sync_max_offset,
-			esp_dev->sync_min_period);
-		copy_info(&info, "%s\t\t",
-			esp_dev->disconnect ? "yes" : "no");
-		copy_info(&info, "%s\n",
-			(esp->config3[id] & ESP_CONFIG3_EWIDE) ? "yes" : "no");
+			copy_info(&info, "%d\t\t", i);
+			copy_info(&info, "%08lx\t", esp->config3[i]);
+			copy_info(&info, "[%02lx,%02lx]\t\t\t", SDptr->sync_max_offset,
+				  SDptr->sync_min_period);
+			copy_info(&info, "%s\t\t", SDptr->disconnect ? "yes" : "no");
+			copy_info(&info, "%s\n",
+				  (esp->config3[i] & ESP_CONFIG3_EWIDE) ? "yes" : "no");
+		}
 	}
 	return info.pos > info.offset? info.pos - info.offset : 0;
 }
 
 /* ESP proc filesystem code. */
-static int esp_proc_info(struct Scsi_Host *host, char *buffer, char **start, off_t offset,
-			 int length, int inout)
+int esp_proc_info(char *buffer, char **start, off_t offset, int length,
+		  int hostno, int inout)
 {
 	struct esp *esp;
 
@@ -1421,7 +1397,7 @@ static int esp_proc_info(struct Scsi_Host *host, char *buffer, char **start, off
 		return -EINVAL; /* not yet */
 
 	for_each_esp(esp) {
-		if (esp->ehost == host)
+		if (esp->ehost->host_no == hostno)
 			break;
 	}
 	if (!esp)
@@ -1433,7 +1409,7 @@ static int esp_proc_info(struct Scsi_Host *host, char *buffer, char **start, off
 	return esp_host_info(esp, buffer, offset, length);
 }
 
-static void esp_get_dmabufs(struct esp *esp, struct scsi_cmnd *sp)
+static void esp_get_dmabufs(struct esp *esp, Scsi_Cmnd *sp)
 {
 	if (sp->use_sg == 0) {
 		sp->SCp.this_residual = sp->request_bufflen;
@@ -1442,7 +1418,7 @@ static void esp_get_dmabufs(struct esp *esp, struct scsi_cmnd *sp)
 		if (sp->request_bufflen) {
 			sp->SCp.have_data_in = sbus_map_single(esp->sdev, sp->SCp.buffer,
 							       sp->SCp.this_residual,
-							       sp->sc_data_direction);
+							       scsi_to_sbus_dma_dir(sp->sc_data_direction));
 			sp->SCp.ptr = (char *) ((unsigned long)sp->SCp.have_data_in);
 		} else {
 			sp->SCp.ptr = NULL;
@@ -1452,28 +1428,28 @@ static void esp_get_dmabufs(struct esp *esp, struct scsi_cmnd *sp)
 		sp->SCp.buffers_residual = sbus_map_sg(esp->sdev,
 						       sp->SCp.buffer,
 						       sp->use_sg,
-						       sp->sc_data_direction);
+						       scsi_to_sbus_dma_dir(sp->sc_data_direction));
 		sp->SCp.this_residual = sg_dma_len(sp->SCp.buffer);
 		sp->SCp.ptr = (char *) ((unsigned long)sg_dma_address(sp->SCp.buffer));
 	}
 }
 
-static void esp_release_dmabufs(struct esp *esp, struct scsi_cmnd *sp)
+static void esp_release_dmabufs(struct esp *esp, Scsi_Cmnd *sp)
 {
 	if (sp->use_sg) {
 		sbus_unmap_sg(esp->sdev, sp->buffer, sp->use_sg,
-			      sp->sc_data_direction);
+			      scsi_to_sbus_dma_dir(sp->sc_data_direction));
 	} else if (sp->request_bufflen) {
 		sbus_unmap_single(esp->sdev,
 				  sp->SCp.have_data_in,
 				  sp->request_bufflen,
-				  sp->sc_data_direction);
+				  scsi_to_sbus_dma_dir(sp->sc_data_direction));
 	}
 }
 
-static void esp_restore_pointers(struct esp *esp, struct scsi_cmnd *sp)
+static void esp_restore_pointers(struct esp *esp, Scsi_Cmnd *sp)
 {
-	struct esp_pointers *ep = &esp->data_pointers[sp->device->id];
+	struct esp_pointers *ep = &esp->data_pointers[sp->target];
 
 	sp->SCp.ptr = ep->saved_ptr;
 	sp->SCp.buffer = ep->saved_buffer;
@@ -1481,9 +1457,9 @@ static void esp_restore_pointers(struct esp *esp, struct scsi_cmnd *sp)
 	sp->SCp.buffers_residual = ep->saved_buffers_residual;
 }
 
-static void esp_save_pointers(struct esp *esp, struct scsi_cmnd *sp)
+static void esp_save_pointers(struct esp *esp, Scsi_Cmnd *sp)
 {
-	struct esp_pointers *ep = &esp->data_pointers[sp->device->id];
+	struct esp_pointers *ep = &esp->data_pointers[sp->target];
 
 	ep->saved_ptr = sp->SCp.ptr;
 	ep->saved_buffer = sp->SCp.buffer;
@@ -1511,7 +1487,7 @@ static void esp_save_pointers(struct esp *esp, struct scsi_cmnd *sp)
  * case where we could see an interrupt is where we have disconnected
  * commands active and they are trying to reselect us.
  */
-static inline void esp_check_cmd(struct esp *esp, struct scsi_cmnd *sp)
+static inline void esp_check_cmd(struct esp *esp, Scsi_Cmnd *sp)
 {
 	switch (sp->cmd_len) {
 	case 6:
@@ -1562,9 +1538,8 @@ static inline void build_wide_nego_msg(struct esp *esp, int size)
 
 static void esp_exec_cmd(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr;
-	struct scsi_device *SDptr;
-	struct esp_device *esp_dev;
+	Scsi_Cmnd *SCptr;
+	Scsi_Device *SDptr;
 	volatile u8 *cmdp = esp->esp_command;
 	u8 the_esp_command;
 	int lun, target;
@@ -1584,9 +1559,8 @@ static void esp_exec_cmd(struct esp *esp)
 		panic("esp: esp_exec_cmd and issue queue is NULL");
 
 	SDptr = SCptr->device;
-	esp_dev = SDptr->hostdata;
-	lun = SCptr->device->lun;
-	target = SCptr->device->id;
+	lun = SCptr->lun;
+	target = SCptr->target;
 
 	esp->snip = 0;
 	esp->msgout_len = 0;
@@ -1623,12 +1597,12 @@ static void esp_exec_cmd(struct esp *esp)
 	 * selections should not confuse SCSI-1 we hope.
 	 */
 
-	if (esp_dev->sync) {
+	if (SDptr->sync) {
 		/* this targets sync is known */
 #ifndef __sparc_v9__
 do_sync_known:
 #endif
-		if (esp_dev->disconnect)
+		if (SDptr->disconnect)
 			*cmdp++ = IDENTIFY(1, lun);
 		else
 			*cmdp++ = IDENTIFY(0, lun);
@@ -1640,16 +1614,16 @@ do_sync_known:
 			the_esp_command = (ESP_CMD_SELA | ESP_CMD_DMA);
 			esp_advance_phase(SCptr, in_slct_norm);
 		}
-	} else if (!(esp->targets_present & (1<<target)) || !(esp_dev->disconnect)) {
+	} else if (!(esp->targets_present & (1<<target)) || !(SDptr->disconnect)) {
 		/* After the bootup SCSI code sends both the
 		 * TEST_UNIT_READY and INQUIRY commands we want
 		 * to at least attempt allowing the device to
 		 * disconnect.
 		 */
 		ESPMISC(("esp: Selecting device for first time. target=%d "
-			 "lun=%d\n", target, SCptr->device->lun));
-		if (!SDptr->borken && !esp_dev->disconnect)
-			esp_dev->disconnect = 1;
+			 "lun=%d\n", target, SCptr->lun));
+		if (!SDptr->borken && !SDptr->disconnect)
+			SDptr->disconnect = 1;
 
 		*cmdp++ = IDENTIFY(0, lun);
 		esp->prevmsgout = NOP;
@@ -1657,8 +1631,8 @@ do_sync_known:
 		the_esp_command = (ESP_CMD_SELA | ESP_CMD_DMA);
 
 		/* Take no chances... */
-		esp_dev->sync_max_offset = 0;
-		esp_dev->sync_min_period = 0;
+		SDptr->sync_max_offset = 0;
+		SDptr->sync_min_period = 0;
 	} else {
 		/* Sorry, I have had way too many problems with
 		 * various CDROM devices on ESP. -DaveM
@@ -1677,12 +1651,12 @@ do_sync_known:
 			 */
 			if(SDptr->type == TYPE_TAPE ||
 			   (SDptr->type != TYPE_ROM && SDptr->removable))
-				esp_dev->disconnect = 1;
+				SDptr->disconnect = 1;
 			else
-				esp_dev->disconnect = 0;
-			esp_dev->sync_max_offset = 0;
-			esp_dev->sync_min_period = 0;
-			esp_dev->sync = 1;
+				SDptr->disconnect = 0;
+			SDptr->sync_max_offset = 0;
+			SDptr->sync_min_period = 0;
+			SDptr->sync = 1;
 			esp->snip = 0;
 			goto do_sync_known;
 		}
@@ -1693,16 +1667,16 @@ do_sync_known:
 		 * need to attempt WIDE first, before
 		 * sync nego, as per SCSI 2 standard.
 		 */
-		if (esp->erev == fashme && !esp_dev->wide) {
+		if (esp->erev == fashme && !SDptr->wide) {
 			if (!SDptr->borken &&
 			   SDptr->type != TYPE_ROM &&
 			   SDptr->removable == 0) {
 				build_wide_nego_msg(esp, 16);
-				esp_dev->wide = 1;
+				SDptr->wide = 1;
 				esp->wnip = 1;
 				goto after_nego_msg_built;
 			} else {
-				esp_dev->wide = 1;
+				SDptr->wide = 1;
 				/* Fall through and try sync. */
 			}
 		}
@@ -1725,7 +1699,7 @@ do_sync_known:
 		} else {
 			build_sync_nego_msg(esp, 0, 0);
 		}
-		esp_dev->sync = 1;
+		SDptr->sync = 1;
 		esp->snip = 1;
 
 after_nego_msg_built:
@@ -1746,7 +1720,7 @@ after_nego_msg_built:
 		 *           ID bit on the data bus even though the ESP is
 		 *           at ID 7 and is the obvious winner for any
 		 *           arbitration.  The ESP is a poor sport and refuses
-		 *           to lose arbitration, it will continue indefinitely
+		 *           to lose arbitration, it will continue indefinately
 		 *           trying to arbitrate for the bus and can only be
 		 *           stopped via a chip reset or SCSI bus reset.
 		 *           Therefore _no_ disconnects for SCSI1 targets
@@ -1757,8 +1731,8 @@ after_nego_msg_built:
 		    SDptr->removable == 0) ||
 		    cdrom_hwbug_wkaround || SDptr->borken) {
 			ESPMISC((KERN_INFO "esp%d: Disabling DISCONNECT for target %d "
-				 "lun %d\n", esp->esp_id, SCptr->device->id, SCptr->device->lun));
-			esp_dev->disconnect = 0;
+				 "lun %d\n", esp->esp_id, SCptr->target, SCptr->lun));
+			SDptr->disconnect = 0;
 			*cmdp++ = IDENTIFY(0, lun);
 		} else {
 			*cmdp++ = IDENTIFY(1, lun);
@@ -1785,12 +1759,12 @@ after_nego_msg_built:
 			    esp->eregs + ESP_BUSID);
 	else
 		sbus_writeb(target & 7, esp->eregs + ESP_BUSID);
-	if (esp->prev_soff != esp_dev->sync_max_offset ||
-	    esp->prev_stp  != esp_dev->sync_min_period ||
+	if (esp->prev_soff != SDptr->sync_max_offset ||
+	    esp->prev_stp  != SDptr->sync_min_period ||
 	    (esp->erev > esp100a &&
 	     esp->prev_cfg3 != esp->config3[target])) {
-		esp->prev_soff = esp_dev->sync_max_offset;
-		esp->prev_stp = esp_dev->sync_min_period;
+		esp->prev_soff = SDptr->sync_max_offset;
+		esp->prev_stp = SDptr->sync_min_period;
 		sbus_writeb(esp->prev_soff, esp->eregs + ESP_SOFF);
 		sbus_writeb(esp->prev_stp, esp->eregs + ESP_STP);
 		if (esp->erev > esp100a) {
@@ -1839,25 +1813,28 @@ after_nego_msg_built:
 }
 
 /* Queue a SCSI command delivered from the mid-level Linux SCSI code. */
-static int esp_queue(struct scsi_cmnd *SCpnt, void (*done)(struct scsi_cmnd *))
+int esp_queue(Scsi_Cmnd *SCpnt, void (*done)(Scsi_Cmnd *))
 {
 	struct esp *esp;
+	unsigned long flags;
 
 	/* Set up func ptr and initial driver cmd-phase. */
 	SCpnt->scsi_done = done;
 	SCpnt->SCp.phase = not_issued;
 
 	/* We use the scratch area. */
-	ESPQUEUE(("esp_queue: target=%d lun=%d ", SCpnt->device->id, SCpnt->device->lun));
-	ESPDISC(("N<%02x,%02x>", SCpnt->device->id, SCpnt->device->lun));
+	ESPQUEUE(("esp_queue: target=%d lun=%d ", SCpnt->target, SCpnt->lun));
+	ESPDISC(("N<%02x,%02x>", SCpnt->target, SCpnt->lun));
 
-	esp = (struct esp *) SCpnt->device->host->hostdata;
+	esp = (struct esp *) SCpnt->host->hostdata;
 	esp_get_dmabufs(esp, SCpnt);
 	esp_save_pointers(esp, SCpnt); /* FIXME for tag queueing */
 
 	SCpnt->SCp.Status           = CHECK_CONDITION;
 	SCpnt->SCp.Message          = 0xff;
 	SCpnt->SCp.sent_command     = 0;
+
+	spin_lock_irqsave(&esp->lock, flags);
 
 	/* Place into our queue. */
 	if (SCpnt->cmnd[0] == REQUEST_SENSE) {
@@ -1872,22 +1849,33 @@ static int esp_queue(struct scsi_cmnd *SCpnt, void (*done)(struct scsi_cmnd *))
 	if (!esp->current_SC && !esp->resetting_bus)
 		esp_exec_cmd(esp);
 
+	spin_unlock_irqrestore(&esp->lock, flags);
+
 	return 0;
 }
 
+/* Only queuing supported in this ESP driver. */
+int esp_command(Scsi_Cmnd *SCpnt)
+{
+	struct esp *esp = (struct esp *) SCpnt->host->hostdata;
+
+	ESPLOG(("esp%d: esp_command() called...\n", esp->esp_id));
+	return -1;
+}
+
 /* Dump driver state. */
-static void esp_dump_cmd(struct scsi_cmnd *SCptr)
+static void esp_dump_cmd(Scsi_Cmnd *SCptr)
 {
 	ESPLOG(("[tgt<%02x> lun<%02x> "
 		"pphase<%s> cphase<%s>]",
-		SCptr->device->id, SCptr->device->lun,
+		SCptr->target, SCptr->lun,
 		phase_string(SCptr->SCp.sent_command),
 		phase_string(SCptr->SCp.phase)));
 }
 
 static void esp_dump_state(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 #ifdef DEBUG_ESP_CMDS
 	int i;
 #endif
@@ -1926,16 +1914,19 @@ static void esp_dump_state(struct esp *esp)
 	ESPLOG(("esp%d: disconnected ", esp->esp_id));
 	while (SCptr) {
 		esp_dump_cmd(SCptr);
-		SCptr = (struct scsi_cmnd *) SCptr->host_scribble;
+		SCptr = (Scsi_Cmnd *) SCptr->host_scribble;
 	}
 	ESPLOG(("\n"));
 }
 
-/* Abort a command.  The host_lock is acquired by caller. */
-static int esp_abort(struct scsi_cmnd *SCptr)
+/* Abort a command. */
+int esp_abort(Scsi_Cmnd *SCptr)
 {
-	struct esp *esp = (struct esp *) SCptr->device->host->hostdata;
+	struct esp *esp = (struct esp *) SCptr->host->hostdata;
+	unsigned long flags;
 	int don;
+
+	spin_lock_irqsave(&esp->lock, flags);
 
 	ESPLOG(("esp%d: Aborting command\n", esp->esp_id));
 	esp_dump_state(esp);
@@ -1951,7 +1942,8 @@ static int esp_abort(struct scsi_cmnd *SCptr)
 		esp->msgout_len = 1;
 		esp->msgout_ctr = 0;
 		esp_cmd(esp, ESP_CMD_SATN);
-		return SUCCESS;
+		spin_unlock_irqrestore(&esp->lock, flags);
+		return SCSI_ABORT_PENDING;
 	}
 
 	/* If it is still in the issue queue then we can safely
@@ -1962,24 +1954,25 @@ static int esp_abort(struct scsi_cmnd *SCptr)
 		ESP_INTSOFF(esp->dregs);
 	}
 	if (esp->issue_SC) {
-		struct scsi_cmnd **prev, *this;
+		Scsi_Cmnd **prev, *this;
 		for (prev = (&esp->issue_SC), this = esp->issue_SC;
 		     this != NULL;
-		     prev = (struct scsi_cmnd **) &(this->host_scribble),
-			     this = (struct scsi_cmnd *) this->host_scribble) {
+		     prev = (Scsi_Cmnd **) &(this->host_scribble),
+			     this = (Scsi_Cmnd *) this->host_scribble) {
 
 			if (this == SCptr) {
-				*prev = (struct scsi_cmnd *) this->host_scribble;
+				*prev = (Scsi_Cmnd *) this->host_scribble;
 				this->host_scribble = NULL;
+
+				spin_unlock_irqrestore(&esp->lock, flags);
 
 				esp_release_dmabufs(esp, this);
 				this->result = DID_ABORT << 16;
 				this->scsi_done(this);
-
 				if (don)
 					ESP_INTSON(esp->dregs);
 
-				return SUCCESS;
+				return SCSI_ABORT_SUCCESS;
 			}
 		}
 	}
@@ -1992,20 +1985,21 @@ static int esp_abort(struct scsi_cmnd *SCptr)
 	if (esp->current_SC) {
 		if (don)
 			ESP_INTSON(esp->dregs);
-		return FAILED;
+		spin_unlock_irqrestore(&esp->lock, flags);
+		return SCSI_ABORT_BUSY;
 	}
 
 	/* It's disconnected, we have to reconnect to re-establish
 	 * the nexus and tell the device to abort.  However, we really
-	 * cannot 'reconnect' per se.  Don't try to be fancy, just
-	 * indicate failure, which causes our caller to reset the whole
-	 * bus.
+	 * cannot 'reconnect' per se, therefore we tell the upper layer
+	 * the safest thing we can.  This is, wait a bit, if nothing
+	 * happens, we are really hung so reset the bus.
 	 */
 
 	if (don)
 		ESP_INTSON(esp->dregs);
-
-	return FAILED;
+	spin_unlock_irqrestore(&esp->lock, flags);
+	return SCSI_ABORT_SNOOZE;
 }
 
 /* We've sent ESP_CMD_RS to the ESP, the interrupt had just
@@ -2015,16 +2009,21 @@ static int esp_abort(struct scsi_cmnd *SCptr)
  */
 static int esp_finish_reset(struct esp *esp)
 {
-	struct scsi_cmnd *sp = esp->current_SC;
+	Scsi_Cmnd *sp = esp->current_SC;
 
 	/* Clean up currently executing command, if any. */
 	if (sp != NULL) {
 		esp->current_SC = NULL;
+		spin_unlock(&esp->lock);
 
 		esp_release_dmabufs(esp, sp);
 		sp->result = (DID_RESET << 16);
 
+		spin_lock(&io_request_lock);
 		sp->scsi_done(sp);
+		spin_unlock(&io_request_lock);
+
+		spin_lock(&esp->lock);
 	}
 
 	/* Clean up disconnected queue, they have been invalidated
@@ -2032,16 +2031,21 @@ static int esp_finish_reset(struct esp *esp)
 	 */
 	if (esp->disconnected_SC) {
 		while ((sp = remove_first_SC(&esp->disconnected_SC)) != NULL) {
+			spin_unlock(&esp->lock);
+
 			esp_release_dmabufs(esp, sp);
 			sp->result = (DID_RESET << 16);
 
+			spin_lock(&io_request_lock);
 			sp->scsi_done(sp);
+			spin_unlock(&io_request_lock);
+
+			spin_lock(&esp->lock);
 		}
 	}
 
 	/* SCSI bus reset is complete. */
 	esp->resetting_bus = 0;
-	wake_up(&esp->reset_queue);
 
 	/* Ok, now it is safe to get commands going once more. */
 	if (esp->issue_SC)
@@ -2061,37 +2065,36 @@ static int esp_do_resetbus(struct esp *esp)
 
 /* Reset ESP chip, reset hanging bus, then kill active and
  * disconnected commands for targets without soft reset.
- *
- * The host_lock is acquired by caller.
  */
-static int esp_reset(struct scsi_cmnd *SCptr)
+int esp_reset(Scsi_Cmnd *SCptr, unsigned int how)
 {
-	struct esp *esp = (struct esp *) SCptr->device->host->hostdata;
+	struct esp *esp = (struct esp *) SCptr->host->hostdata;
+	unsigned long flags;
 
+	spin_lock_irqsave(&esp->lock, flags);
 	(void) esp_do_resetbus(esp);
+	spin_unlock_irqrestore(&esp->lock, flags);
 
-	spin_unlock_irq(esp->ehost->host_lock);
-
-	wait_event(esp->reset_queue, (esp->resetting_bus == 0));
-
-	spin_lock_irq(esp->ehost->host_lock);
-
-	return SUCCESS;
+	return SCSI_RESET_PENDING;
 }
 
 /* Internal ESP done function. */
 static void esp_done(struct esp *esp, int error)
 {
-	struct scsi_cmnd *done_SC = esp->current_SC;
+	Scsi_Cmnd *done_SC = esp->current_SC;
 
 	esp->current_SC = NULL;
 
+	spin_unlock(&esp->lock);
 	esp_release_dmabufs(esp, done_SC);
 	done_SC->result = error;
 
+	spin_lock(&io_request_lock);
 	done_SC->scsi_done(done_SC);
+	spin_unlock(&io_request_lock);
 
 	/* Bus is free, issue any commands in the queue. */
+	spin_lock(&esp->lock);
 	if (esp->issue_SC && !esp->current_SC)
 		esp_exec_cmd(esp);
 
@@ -2173,7 +2176,7 @@ static inline void hme_fifo_push(struct esp *esp, u8 *bytes, u8 count)
 /* We try to avoid some interrupts by jumping ahead and see if the ESP
  * has gotten far enough yet.  Hence the following.
  */
-static inline int skipahead1(struct esp *esp, struct scsi_cmnd *scp,
+static inline int skipahead1(struct esp *esp, Scsi_Cmnd *scp,
 			     int prev_phase, int new_phase)
 {
 	if (scp->SCp.sent_command != prev_phase)
@@ -2207,7 +2210,7 @@ static inline int skipahead1(struct esp *esp, struct scsi_cmnd *scp,
 	return do_intr_end;
 }
 
-static inline int skipahead2(struct esp *esp, struct scsi_cmnd *scp,
+static inline int skipahead2(struct esp *esp, Scsi_Cmnd *scp,
 			     int prev_phase1, int prev_phase2, int new_phase)
 {
 	if (scp->SCp.sent_command != prev_phase1 &&
@@ -2323,7 +2326,7 @@ static inline void dma_flashclear(struct esp *esp)
 	dma_invalidate(esp);
 }
 
-static int dma_can_transfer(struct esp *esp, struct scsi_cmnd *sp)
+static int dma_can_transfer(struct esp *esp, Scsi_Cmnd *sp)
 {
 	__u32 base, end, sz;
 
@@ -2384,7 +2387,7 @@ static int dma_can_transfer(struct esp *esp, struct scsi_cmnd *sp)
  * tell the ESP to eat the extraneous byte so that we can proceed
  * to the next phase.
  */
-static int esp100_sync_hwbug(struct esp *esp, struct scsi_cmnd *sp, int fifocnt)
+static int esp100_sync_hwbug(struct esp *esp, Scsi_Cmnd *sp, int fifocnt)
 {
 	/* Do not touch this piece of code. */
 	if ((!(esp->erev == esp100)) ||
@@ -2484,20 +2487,20 @@ static inline int reconnect_lun(struct esp *esp)
 /* This puts the driver in a state where it can revitalize a command that
  * is being continued due to reselection.
  */
-static inline void esp_connect(struct esp *esp, struct scsi_cmnd *sp)
+static inline void esp_connect(struct esp *esp, Scsi_Cmnd *sp)
 {
-	struct esp_device *esp_dev = sp->device->hostdata;
+	Scsi_Device *dp = sp->device;
 
-	if (esp->prev_soff  != esp_dev->sync_max_offset ||
-	    esp->prev_stp   != esp_dev->sync_min_period ||
+	if (esp->prev_soff  != dp->sync_max_offset ||
+	    esp->prev_stp   != dp->sync_min_period ||
 	    (esp->erev > esp100a &&
-	     esp->prev_cfg3 != esp->config3[sp->device->id])) {
-		esp->prev_soff = esp_dev->sync_max_offset;
-		esp->prev_stp = esp_dev->sync_min_period;
+	     esp->prev_cfg3 != esp->config3[sp->target])) {
+		esp->prev_soff = dp->sync_max_offset;
+		esp->prev_stp = dp->sync_min_period;
 		sbus_writeb(esp->prev_soff, esp->eregs + ESP_SOFF);
 		sbus_writeb(esp->prev_stp, esp->eregs + ESP_STP);
 		if (esp->erev > esp100a) {
-			esp->prev_cfg3 = esp->config3[sp->device->id];
+			esp->prev_cfg3 = esp->config3[sp->target];
 			sbus_writeb(esp->prev_cfg3, esp->eregs + ESP_CFG3);
 		}
 	}
@@ -2507,13 +2510,13 @@ static inline void esp_connect(struct esp *esp, struct scsi_cmnd *sp)
 /* This will place the current working command back into the issue queue
  * if we are to receive a reselection amidst a selection attempt.
  */
-static inline void esp_reconnect(struct esp *esp, struct scsi_cmnd *sp)
+static inline void esp_reconnect(struct esp *esp, Scsi_Cmnd *sp)
 {
 	if (!esp->disconnected_SC)
 		ESPLOG(("esp%d: Weird, being reselected but disconnected "
 			"command queue is empty.\n", esp->esp_id));
 	esp->snip = 0;
-	esp->current_SC = NULL;
+	esp->current_SC = 0;
 	sp->SCp.phase = not_issued;
 	append_SC(&esp->issue_SC, sp);
 }
@@ -2545,7 +2548,7 @@ static inline int esp_bytes_sent(struct esp *esp, int fifo_count)
 	return rval - fifo_count;
 }
 
-static inline void advance_sg(struct scsi_cmnd *sp)
+static inline void advance_sg(Scsi_Cmnd *sp)
 {
 	++sp->SCp.buffer;
 	--sp->SCp.buffers_residual;
@@ -2573,7 +2576,7 @@ static inline void advance_sg(struct scsi_cmnd *sp)
  */
 static int esp_do_data(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	int thisphase, hmuch;
 
 	ESPDATA(("esp_do_data: "));
@@ -2624,8 +2627,7 @@ static int esp_do_data(struct esp *esp)
 /* See how successful the data transfer was. */
 static int esp_do_data_finale(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
-	struct esp_device *esp_dev = SCptr->device->hostdata;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	int bogus_data = 0, bytes_sent = 0, fifocnt, ecount = 0;
 
 	ESPDATA(("esp_do_data_finale: "));
@@ -2719,14 +2721,14 @@ static int esp_do_data_finale(struct esp *esp)
 
 	/* If we were in synchronous mode, check for peculiarities. */
 	if (esp->erev == fashme) {
-		if (esp_dev->sync_max_offset) {
+		if (SCptr->device->sync_max_offset) {
 			if (SCptr->SCp.phase == in_dataout)
 				esp_cmd(esp, ESP_CMD_FLUSH);
 		} else {
 			esp_cmd(esp, ESP_CMD_FLUSH);
 		}
 	} else {
-		if (esp_dev->sync_max_offset)
+		if (SCptr->device->sync_max_offset)
 			bogus_data = esp100_sync_hwbug(esp, SCptr, fifocnt);
 		else
 			esp_cmd(esp, ESP_CMD_FLUSH);
@@ -2753,9 +2755,9 @@ static int esp_do_data_finale(struct esp *esp)
 			esp->esp_id,
 			SCptr->use_sg, SCptr->SCp.ptr, SCptr->SCp.this_residual));
 		ESPLOG(("esp%d: Forcing async for target %d\n", esp->esp_id, 
-			SCptr->device->id));
+			SCptr->target));
 		SCptr->device->borken = 1;
-		esp_dev->sync = 0;
+		SCptr->device->sync = 0;
 		bytes_sent = 0;
 	}
 
@@ -2805,7 +2807,7 @@ static int esp_do_data_finale(struct esp *esp)
  * a tape, we don't want to go into a loop re-negotiating
  * synchronous capabilities over and over.
  */
-static int esp_should_clear_sync(struct scsi_cmnd *sp)
+static int esp_should_clear_sync(Scsi_Cmnd *sp)
 {
 	u8 cmd1 = sp->cmnd[0];
 	u8 cmd2 = sp->data_cmnd[0];
@@ -2839,8 +2841,7 @@ static int esp_should_clear_sync(struct scsi_cmnd *sp)
  */
 static int esp_do_freebus(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
-	struct esp_device *esp_dev = SCptr->device->hostdata;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	int rval;
 
 	rval = skipahead2(esp, SCptr, in_status, in_msgindone, in_freeing);
@@ -2859,9 +2860,9 @@ static int esp_do_freebus(struct esp *esp)
 
 		if (SCptr->SCp.Status != GOOD &&
 		    SCptr->SCp.Status != CONDITION_GOOD &&
-		    ((1<<SCptr->device->id) & esp->targets_present) &&
-		    esp_dev->sync &&
-		    esp_dev->sync_max_offset) {
+		    ((1<<SCptr->target) & esp->targets_present) &&
+		    SCptr->device->sync &&
+		    SCptr->device->sync_max_offset) {
 			/* SCSI standard says that the synchronous capabilities
 			 * should be renegotiated at this point.  Most likely
 			 * we are about to request sense from this target
@@ -2870,7 +2871,7 @@ static int esp_do_freebus(struct esp *esp)
 			 * state.
 			 */
 			ESPMISC(("esp: Status <%d> for target %d lun %d\n",
-				 SCptr->SCp.Status, SCptr->device->id, SCptr->device->lun));
+				 SCptr->SCp.Status, SCptr->target, SCptr->lun));
 
 			/* But don't do this when spinning up a disk at
 			 * boot time while we poll for completion as it
@@ -2879,16 +2880,16 @@ static int esp_do_freebus(struct esp *esp)
 			 * loading up a tape.
 			 */
 			if (esp_should_clear_sync(SCptr) != 0)
-				esp_dev->sync = 0;
+				SCptr->device->sync = 0;
 		}
-		ESPDISC(("F<%02x,%02x>", SCptr->device->id, SCptr->device->lun));
+		ESPDISC(("F<%02x,%02x>", SCptr->target, SCptr->lun));
 		esp_done(esp, ((SCptr->SCp.Status & 0xff) |
 			       ((SCptr->SCp.Message & 0xff)<<8) |
 			       (DID_OK << 16)));
 	} else if (esp->prevmsgin == DISCONNECT) {
 		/* Normal disconnect. */
 		esp_cmd(esp, ESP_CMD_ESEL);
-		ESPDISC(("D<%02x,%02x>", SCptr->device->id, SCptr->device->lun));
+		ESPDISC(("D<%02x,%02x>", SCptr->target, SCptr->lun));
 		append_SC(&esp->disconnected_SC, SCptr);
 		esp->current_SC = NULL;
 		if (esp->issue_SC)
@@ -2910,7 +2911,7 @@ static int esp_do_freebus(struct esp *esp)
  */
 static int esp_bad_reconnect(struct esp *esp)
 {
-	struct scsi_cmnd *sp;
+	Scsi_Cmnd *sp;
 
 	ESPLOG(("esp%d: Eieeee, reconnecting unknown command!\n",
 		esp->esp_id));
@@ -2918,22 +2919,22 @@ static int esp_bad_reconnect(struct esp *esp)
 	sp = esp->issue_SC;
 	ESPLOG(("esp%d: issue_SC[", esp->esp_id));
 	while (sp) {
-		ESPLOG(("<%02x,%02x>", sp->device->id, sp->device->lun));
-		sp = (struct scsi_cmnd *) sp->host_scribble;
+		ESPLOG(("<%02x,%02x>", sp->target, sp->lun));
+		sp = (Scsi_Cmnd *) sp->host_scribble;
 	}
 	ESPLOG(("]\n"));
 	sp = esp->current_SC;
 	ESPLOG(("esp%d: current_SC[", esp->esp_id));
 	if (sp)
-		ESPLOG(("<%02x,%02x>", sp->device->id, sp->device->lun));
+		ESPLOG(("<%02x,%02x>", sp->target, sp->lun));
 	else
 		ESPLOG(("<NULL>"));
 	ESPLOG(("]\n"));
 	sp = esp->disconnected_SC;
 	ESPLOG(("esp%d: disconnected_SC[", esp->esp_id));
 	while (sp) {
-		ESPLOG(("<%02x,%02x>", sp->device->id, sp->device->lun));
-		sp = (struct scsi_cmnd *) sp->host_scribble;
+		ESPLOG(("<%02x,%02x>", sp->target, sp->lun));
+		sp = (Scsi_Cmnd *) sp->host_scribble;
 	}
 	ESPLOG(("]\n"));
 	return do_reset_bus;
@@ -2943,7 +2944,7 @@ static int esp_bad_reconnect(struct esp *esp)
 static int esp_do_reconnect(struct esp *esp)
 {
 	int lun, target;
-	struct scsi_cmnd *SCptr;
+	Scsi_Cmnd *SCptr;
 
 	/* Check for all bogus conditions first. */
 	target = reconnect_target(esp);
@@ -2976,7 +2977,7 @@ static int esp_do_reconnect(struct esp *esp)
 	esp_cmd(esp, ESP_CMD_MOK);
 
 	if (esp->erev == fashme)
-		sbus_writeb(((SCptr->device->id & 0xf) |
+		sbus_writeb(((SCptr->target & 0xf) |
 			     (ESP_BUSID_RESELID | ESP_BUSID_CTR32BIT)),
 			    esp->eregs + ESP_BUSID);
 
@@ -2993,7 +2994,7 @@ static int esp_do_reconnect(struct esp *esp)
  */
 static int esp_do_status(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	int intr, rval;
 
 	rval = skipahead1(esp, SCptr, in_the_dark, in_status);
@@ -3138,8 +3139,8 @@ static int esp_enter_status(struct esp *esp)
 
 static int esp_disconnect_amidst_phases(struct esp *esp)
 {
-	struct scsi_cmnd *sp = esp->current_SC;
-	struct esp_device *esp_dev = sp->device->hostdata;
+	Scsi_Cmnd *sp = esp->current_SC;
+	Scsi_Device *dp = sp->device;
 
 	/* This means real problems if we see this
 	 * here.  Unless we were actually trying
@@ -3163,9 +3164,9 @@ static int esp_disconnect_amidst_phases(struct esp *esp)
 
 	case BUS_DEVICE_RESET:
 		ESPLOG(("device reset successful\n"));
-		esp_dev->sync_max_offset = 0;
-		esp_dev->sync_min_period = 0;
-		esp_dev->sync = 0;
+		dp->sync_max_offset = 0;
+		dp->sync_min_period = 0;
+		dp->sync = 0;
 		esp_advance_phase(sp, in_resetdev);
 		esp_done(esp, (DID_RESET << 16));
 		break;
@@ -3231,8 +3232,8 @@ static int esp_do_phase_determine(struct esp *esp)
 /* First interrupt after exec'ing a cmd comes here. */
 static int esp_select_complete(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
-	struct esp_device *esp_dev = SCptr->device->hostdata;
+	Scsi_Cmnd *SCptr = esp->current_SC;
+	Scsi_Device *SDptr = SCptr->device;
 	int cmd_bytes_sent, fcnt;
 
 	if (esp->erev != fashme)
@@ -3263,11 +3264,11 @@ static int esp_select_complete(struct esp *esp)
 	 */
 	if (esp->ireg == (ESP_INTR_FDONE | ESP_INTR_BSERV)) {
 		/* target speaks... */
-		esp->targets_present |= (1<<SCptr->device->id);
+		esp->targets_present |= (1<<SCptr->target);
 
 		/* What if the target ignores the sdtr? */
 		if (esp->snip)
-			esp_dev->sync = 1;
+			SDptr->sync = 1;
 
 		/* See how far, if at all, we got in getting
 		 * the information out to the target.
@@ -3292,7 +3293,7 @@ static int esp_select_complete(struct esp *esp)
 			 * XXX for synchronous transfers.
 			 */
 			ESPLOG(("esp%d: STEP_ASEL for tgt %d\n",
-				esp->esp_id, SCptr->device->id));
+				esp->esp_id, SCptr->target));
 
 		case ESP_STEP_SID:
 			/* Arbitration won, target selected, went
@@ -3359,7 +3360,7 @@ static int esp_select_complete(struct esp *esp)
 		if ((esp->erev != fashme) && /* not a Happy Meal and... */
 		    !fcnt && /* Fifo is empty and... */
 		    /* either we are not doing synchronous transfers or... */
-		    (!esp_dev->sync_max_offset ||
+		    (!SDptr->sync_max_offset ||
 		     /* We are not going into data in phase. */
 		     ((esp->sreg & ESP_STAT_PMASK) != ESP_DIP)))
 			esp_cmd(esp, ESP_CMD_FLUSH); /* flush is safe */
@@ -3412,7 +3413,7 @@ static int esp_select_complete(struct esp *esp)
 		if (esp->disconnected_SC)
 			esp_cmd(esp, ESP_CMD_ESEL);
 
-		if (((1<<SCptr->device->id) & esp->targets_present) &&
+		if (((1<<SCptr->target) & esp->targets_present) &&
 		    esp->seqreg != 0 &&
 		    (esp->cur_msgout[0] == EXTENDED_MESSAGE) &&
 		    (SCptr->SCp.phase == in_slct_msg ||
@@ -3420,10 +3421,10 @@ static int esp_select_complete(struct esp *esp)
 			/* shit */
 			esp->snip = 0;
 			ESPLOG(("esp%d: Failed synchronous negotiation for target %d "
-				"lun %d\n", esp->esp_id, SCptr->device->id, SCptr->device->lun));
-			esp_dev->sync_max_offset = 0;
-			esp_dev->sync_min_period = 0;
-			esp_dev->sync = 1; /* so we don't negotiate again */
+				"lun %d\n", esp->esp_id, SCptr->target, SCptr->lun));
+			SDptr->sync_max_offset = 0;
+			SDptr->sync_min_period = 0;
+			SDptr->sync = 1; /* so we don't negotiate again */
 
 			/* Run the command again, this time though we
 			 * won't try to negotiate for synchronous transfers.
@@ -3446,9 +3447,9 @@ static int esp_select_complete(struct esp *esp)
 		 * or whenever when we are scanning the bus for targets.
 		 * But first make sure that is really what is happening.
 		 */
-		if (((1<<SCptr->device->id) & esp->targets_present)) {
+		if (((1<<SCptr->target) & esp->targets_present)) {
 			ESPLOG(("esp%d: Warning, live target %d not responding to "
-				"selection.\n", esp->esp_id, SCptr->device->id));
+				"selection.\n", esp->esp_id, SCptr->target));
 
 			/* This _CAN_ happen.  The SCSI standard states that
 			 * the target is to _not_ respond to selection if
@@ -3461,7 +3462,7 @@ static int esp_select_complete(struct esp *esp)
 			/* Else, there really isn't anyone there. */
 			ESPMISC(("esp: selection failure, maybe nobody there?\n"));
 			ESPMISC(("esp: target %d lun %d\n",
-				 SCptr->device->id, SCptr->device->lun));
+				 SCptr->target, SCptr->lun));
 			esp_done(esp, (DID_BAD_TARGET << 16));
 		}
 		return do_intr_end;
@@ -3534,7 +3535,7 @@ static int check_singlebyte_msg(struct esp *esp)
 
 	case NOP:
 		ESPLOG(("esp%d: target %d sends a nop\n", esp->esp_id,
-			esp->current_SC->device->id));
+			esp->current_SC->target));
 		return 0;
 
 	case RESTORE_POINTERS:
@@ -3563,16 +3564,16 @@ static int check_singlebyte_msg(struct esp *esp)
 	case MESSAGE_REJECT:
 		ESPMISC(("msg reject, "));
 		if (esp->prevmsgout == EXTENDED_MESSAGE) {
-			struct esp_device *esp_dev = esp->current_SC->device->hostdata;
+			Scsi_Device *SDptr = esp->current_SC->device;
 
 			/* Doesn't look like this target can
 			 * do synchronous or WIDE transfers.
 			 */
 			ESPSDTR(("got reject, was trying nego, clearing sync/WIDE\n"));
-			esp_dev->sync = 1;
-			esp_dev->wide = 1;
-			esp_dev->sync_min_period = 0;
-			esp_dev->sync_max_offset = 0;
+			SDptr->sync = 1;
+			SDptr->wide = 1;
+			SDptr->sync_min_period = 0;
+			SDptr->sync_max_offset = 0;
 			return 0;
 		} else {
 			ESPMISC(("not sync nego, sending ABORT\n"));
@@ -3584,17 +3585,17 @@ static int check_singlebyte_msg(struct esp *esp)
 /* Target negotiates for synchronous transfers before we do, this
  * is legal although very strange.  What is even funnier is that
  * the SCSI2 standard specifically recommends against targets doing
- * this because so many initiators cannot cope with this occurring.
+ * this because so many initiators cannot cope with this occuring.
  */
 static int target_with_ants_in_pants(struct esp *esp,
-				     struct scsi_cmnd *SCptr,
-				     struct esp_device *esp_dev)
+				     Scsi_Cmnd *SCptr,
+				     Scsi_Device *SDptr)
 {
-	if (esp_dev->sync || SCptr->device->borken) {
+	if (SDptr->sync || SDptr->borken) {
 		/* sorry, no can do */
 		ESPSDTR(("forcing to async, "));
 		build_sync_nego_msg(esp, 0, 0);
-		esp_dev->sync = 1;
+		SDptr->sync = 1;
 		esp->snip = 1;
 		ESPLOG(("esp%d: hoping for msgout\n", esp->esp_id));
 		esp_advance_phase(SCptr, in_the_dark);
@@ -3617,7 +3618,7 @@ static void sync_report(struct esp *esp)
 		int integer = hz / 1000000;
 		int fraction = (hz - (integer * 1000000)) / 10000;
 		if ((esp->erev == fashme) &&
-		    (esp->config3[esp->current_SC->device->id] & ESP_CONFIG3_EWIDE)) {
+		    (esp->config3[esp->current_SC->target] & ESP_CONFIG3_EWIDE)) {
 			type = "FAST-WIDE";
 			integer <<= 1;
 			fraction <<= 1;
@@ -3632,7 +3633,7 @@ static void sync_report(struct esp *esp)
 		 * sibling call optimization.  -DaveM
 		 */
 		ESPLOG((KERN_INFO "esp%d: target %d ",
-			esp->esp_id, esp->current_SC->device->id));
+			esp->esp_id, esp->current_SC->target));
 		ESPLOG(("[period %dns offset %d %d.%02dMHz ",
 			(int) msg3 * 4, (int) msg4,
 			integer, fraction));
@@ -3640,14 +3641,14 @@ static void sync_report(struct esp *esp)
 			(((msg3 * 4) < 200) ? "-II" : "")));
 	} else {
 		ESPLOG((KERN_INFO "esp%d: target %d asynchronous\n",
-			esp->esp_id, esp->current_SC->device->id));
+			esp->esp_id, esp->current_SC->target));
 	}
 }
 
 static int check_multibyte_msg(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
-	struct esp_device *esp_dev = SCptr->device->hostdata;
+	Scsi_Cmnd *SCptr = esp->current_SC;
+	Scsi_Device *SDptr = SCptr->device;
 	u8 regval = 0;
 	int message_out = 0;
 
@@ -3663,7 +3664,7 @@ static int check_multibyte_msg(struct esp *esp)
 			/* Target negotiates first! */
 			ESPSDTR(("target jumps the gun, "));
 			message_out = EXTENDED_MESSAGE; /* we must respond */
-			rval = target_with_ants_in_pants(esp, SCptr, esp_dev);
+			rval = target_with_ants_in_pants(esp, SCptr, SDptr);
 			if (rval)
 				return rval;
 		}
@@ -3710,8 +3711,8 @@ static int check_multibyte_msg(struct esp *esp)
 		if (offset) {
 			u8 bit;
 
-			esp_dev->sync_min_period = (regval & 0x1f);
-			esp_dev->sync_max_offset = (offset | esp->radelay);
+			SDptr->sync_min_period = (regval & 0x1f);
+			SDptr->sync_max_offset = (offset | esp->radelay);
 			if (esp->erev == fas100a || esp->erev == fas236 || esp->erev == fashme) {
 				if ((esp->erev == fas100a) || (esp->erev == fashme))
 					bit = ESP_CONFIG3_FAST;
@@ -3723,31 +3724,31 @@ static int check_multibyte_msg(struct esp *esp)
 					 * control bits are clear.
 					 */
 					if (esp->erev == fashme)
-						esp_dev->sync_max_offset &= ~esp->radelay;
-					esp->config3[SCptr->device->id] |= bit;
+						SDptr->sync_max_offset &= ~esp->radelay;
+					esp->config3[SCptr->target] |= bit;
 				} else {
-					esp->config3[SCptr->device->id] &= ~bit;
+					esp->config3[SCptr->target] &= ~bit;
 				}
-				esp->prev_cfg3 = esp->config3[SCptr->device->id];
+				esp->prev_cfg3 = esp->config3[SCptr->target];
 				sbus_writeb(esp->prev_cfg3, esp->eregs + ESP_CFG3);
 			}
-			esp->prev_soff = esp_dev->sync_max_offset;
-			esp->prev_stp = esp_dev->sync_min_period;
+			esp->prev_soff = SDptr->sync_max_offset;
+			esp->prev_stp = SDptr->sync_min_period;
 			sbus_writeb(esp->prev_soff, esp->eregs + ESP_SOFF);
 			sbus_writeb(esp->prev_stp, esp->eregs + ESP_STP);
 			ESPSDTR(("soff=%2x stp=%2x cfg3=%2x\n",
-				 esp_dev->sync_max_offset,
-				 esp_dev->sync_min_period,
-				 esp->config3[SCptr->device->id]));
+				 SDptr->sync_max_offset,
+				 SDptr->sync_min_period,
+				 esp->config3[SCptr->target]));
 
 			esp->snip = 0;
-		} else if (esp_dev->sync_max_offset) {
+		} else if (SDptr->sync_max_offset) {
 			u8 bit;
 
 			/* back to async mode */
 			ESPSDTR(("unaccaptable sync nego, forcing async\n"));
-			esp_dev->sync_max_offset = 0;
-			esp_dev->sync_min_period = 0;
+			SDptr->sync_max_offset = 0;
+			SDptr->sync_min_period = 0;
 			esp->prev_soff = 0;
 			esp->prev_stp = 0;
 			sbus_writeb(esp->prev_soff, esp->eregs + ESP_SOFF);
@@ -3757,8 +3758,8 @@ static int check_multibyte_msg(struct esp *esp)
 					bit = ESP_CONFIG3_FAST;
 				else
 					bit = ESP_CONFIG3_FSCSI;
-				esp->config3[SCptr->device->id] &= ~bit;
-				esp->prev_cfg3 = esp->config3[SCptr->device->id];
+				esp->config3[SCptr->target] &= ~bit;
+				esp->prev_cfg3 = esp->config3[SCptr->target];
 				sbus_writeb(esp->prev_cfg3, esp->eregs + ESP_CFG3);
 			}
 		}
@@ -3766,7 +3767,7 @@ static int check_multibyte_msg(struct esp *esp)
 		sync_report(esp);
 
 		ESPSDTR(("chk multibyte msg: sync is known, "));
-		esp_dev->sync = 1;
+		SDptr->sync = 1;
 
 		if (message_out) {
 			ESPLOG(("esp%d: sending sdtr back, hoping for msgout\n",
@@ -3795,7 +3796,7 @@ static int check_multibyte_msg(struct esp *esp)
 			/* Things look good; let's see what we got. */
 			if (size == 16) {
 				/* Set config 3 register for this target. */
-				esp->config3[SCptr->device->id] |= ESP_CONFIG3_EWIDE;
+				esp->config3[SCptr->target] |= ESP_CONFIG3_EWIDE;
 			} else {
 				/* Just make sure it was one byte sized. */
 				if (size != 8) {
@@ -3805,14 +3806,14 @@ static int check_multibyte_msg(struct esp *esp)
 					goto finish;
 				}
 				/* Pure paranoia. */
-				esp->config3[SCptr->device->id] &= ~(ESP_CONFIG3_EWIDE);
+				esp->config3[SCptr->target] &= ~(ESP_CONFIG3_EWIDE);
 			}
-			esp->prev_cfg3 = esp->config3[SCptr->device->id];
+			esp->prev_cfg3 = esp->config3[SCptr->target];
 			sbus_writeb(esp->prev_cfg3, esp->eregs + ESP_CFG3);
 
 			/* Regardless, next try for sync transfers. */
 			build_sync_nego_msg(esp, esp->sync_defp, 15);
-			esp_dev->sync = 1;
+			SDptr->sync = 1;
 			esp->snip = 1;
 			message_out = EXTENDED_MESSAGE;
 		}
@@ -3827,7 +3828,7 @@ finish:
 
 static int esp_do_msgindone(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	int message_out = 0, it = 0, rval;
 
 	rval = skipahead1(esp, SCptr, in_msgin, in_msgindone);
@@ -3909,7 +3910,7 @@ static int esp_do_msgindone(struct esp *esp)
 
 static int esp_do_cmdbegin(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 
 	esp_advance_phase(SCptr, in_cmdend);
 	if (esp->erev == fashme) {
@@ -4077,7 +4078,7 @@ static int esp_do_msgoutdone(struct esp *esp)
 			/* Happy Meal fifo is touchy... */
 			if ((esp->erev != fashme) &&
 			    !fcount(esp) &&
-			    !(((struct esp_device *)esp->current_SC->device->hostdata)->sync_max_offset))
+			    !(esp->current_SC->device->sync_max_offset))
 				esp_cmd(esp, ESP_CMD_FLUSH);
 			break;
 
@@ -4130,7 +4131,7 @@ static espfunc_t bus_vector[] = {
 /* This is the second tier in our dual-level SCSI state machine. */
 static int esp_work_bus(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr = esp->current_SC;
+	Scsi_Cmnd *SCptr = esp->current_SC;
 	unsigned int phase;
 
 	ESPBUS(("esp_work_bus: "));
@@ -4148,7 +4149,7 @@ static int esp_work_bus(struct esp *esp)
 }
 
 static espfunc_t isvc_vector[] = {
-	NULL,
+	0,
 	esp_do_phase_determine,
 	esp_do_resetbus,
 	esp_finish_reset,
@@ -4158,7 +4159,7 @@ static espfunc_t isvc_vector[] = {
 /* Main interrupt handler for an esp adapter. */
 static void esp_handle(struct esp *esp)
 {
-	struct scsi_cmnd *SCptr;
+	Scsi_Cmnd *SCptr;
 	int what_next = do_intr_end;
 
 	SCptr = esp->current_SC;
@@ -4260,7 +4261,7 @@ static void esp_handle(struct esp *esp)
 		 * for reselection.  See esp100_reconnect_hwbug()
 		 * to see how we try very hard to avoid this.
 		 */
-		ESPLOG(("esp%d: invalid command\n", esp->esp_id));
+		ESPLOG(("esp%d: illegal command\n", esp->esp_id));
 
 		esp_dump_state(esp);
 
@@ -4275,7 +4276,7 @@ static void esp_handle(struct esp *esp)
 			 * a nexus is alive on the bus.
 			 */
 			ESPLOG(("esp%d: Forcing async and disabling disconnect for "
-				"target %d\n", esp->esp_id, SCptr->device->id));
+				"target %d\n", esp->esp_id, SCptr->target));
 			SCptr->device->borken = 1; /* foo on you */
 		}
 
@@ -4338,12 +4339,12 @@ state_machine:
 }
 
 /* Service only the ESP described by dev_id. */
-static irqreturn_t esp_intr(int irq, void *dev_id, struct pt_regs *pregs)
+static void esp_intr(int irq, void *dev_id, struct pt_regs *pregs)
 {
 	struct esp *esp = dev_id;
 	unsigned long flags;
 
-	spin_lock_irqsave(esp->ehost->host_lock, flags);
+	spin_lock_irqsave(&esp->lock, flags);
 	if (ESP_IRQ_P(esp->dregs)) {
 		ESP_INTSOFF(esp->dregs);
 
@@ -4353,55 +4354,18 @@ static irqreturn_t esp_intr(int irq, void *dev_id, struct pt_regs *pregs)
 
 		ESP_INTSON(esp->dregs);
 	}
-	spin_unlock_irqrestore(esp->ehost->host_lock, flags);
-
-	return IRQ_HANDLED;
+	spin_unlock_irqrestore(&esp->lock, flags);
 }
 
-static int esp_slave_alloc(struct scsi_device *SDptr)
+int esp_revoke(Scsi_Device* SDptr)
 {
-	struct esp_device *esp_dev =
-		kmalloc(sizeof(struct esp_device), GFP_ATOMIC);
-
-	if (!esp_dev)
-		return -ENOMEM;
-	memset(esp_dev, 0, sizeof(struct esp_device));
-	SDptr->hostdata = esp_dev;
+	struct esp *esp = (struct esp *) SDptr->host->hostdata;
+	esp->targets_present &= ~(1 << SDptr->id);
 	return 0;
 }
 
-static void esp_slave_destroy(struct scsi_device *SDptr)
-{
-	struct esp *esp = (struct esp *) SDptr->host->hostdata;
-
-	esp->targets_present &= ~(1 << SDptr->id);
-	kfree(SDptr->hostdata);
-	SDptr->hostdata = NULL;
-}
-
-static struct scsi_host_template driver_template = {
-	.proc_name		= "esp",
-	.proc_info		= esp_proc_info,
-	.name			= "Sun ESP 100/100a/200",
-	.detect			= esp_detect,
-	.slave_alloc		= esp_slave_alloc,
-	.slave_destroy		= esp_slave_destroy,
-	.release		= esp_release,
-	.info			= esp_info,
-	.queuecommand		= esp_queue,
-	.eh_abort_handler	= esp_abort,
-	.eh_bus_reset_handler	= esp_reset,
-	.can_queue		= 7,
-	.this_id		= 7,
-	.sg_tablesize		= SG_ALL,
-	.cmd_per_lun		= 1,
-	.use_clustering		= ENABLE_CLUSTERING,
-};
+static Scsi_Host_Template driver_template = SCSI_SPARC_ESP;
 
 #include "scsi_module.c"
 
-MODULE_DESCRIPTION("EnhancedScsiProcessor Sun SCSI driver");
-MODULE_AUTHOR("David S. Miller (davem@redhat.com)");
-MODULE_LICENSE("GPL");
-MODULE_VERSION(DRV_VERSION);
-
+EXPORT_NO_SYMBOLS;

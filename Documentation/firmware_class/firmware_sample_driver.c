@@ -12,7 +12,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/device.h>
+#include <linux/string.h>
 
 #include "linux/firmware.h"
 
@@ -21,11 +21,7 @@
 char __init inkernel_firmware[] = "let's say that this is firmware\n";
 #endif
 
-static struct device ghost_device = {
-	.name      = "Ghost Device",
-	.bus_id    = "ghost0",
-};
-
+static char ghost_device[] = "ghost0";
 
 static void sample_firmware_load(char *firmware, int size)
 {
@@ -41,7 +37,7 @@ static void sample_probe_default(void)
         const struct firmware *fw_entry;
 	printk("firmware_sample_driver: a ghost device got inserted :)\n");
 
-        if(request_firmware(&fw_entry, "sample_driver_fw", &ghost_device)!=0)
+        if(request_firmware(&fw_entry, "sample_driver_fw", ghost_device)!=0)
 	{
 		printk(KERN_ERR
 		       "firmware_sample_driver: Firmware not available\n");
@@ -63,7 +59,7 @@ static void sample_probe_specific(void)
 
 	printk("firmware_sample_driver: a ghost device got inserted :)\n");
 
-        if(request_firmware(NULL, "sample_driver_fw", &ghost_device)!=0)
+        if(request_firmware(NULL, "sample_driver_fw", ghost_device)!=0)
 	{
 		printk(KERN_ERR
 		       "firmware_sample_driver: Firmware load failed\n");
@@ -92,7 +88,7 @@ static void sample_probe_async(void)
 	/* Let's say that I can't sleep */
 	int error;
 	error = request_firmware_nowait (THIS_MODULE,
-					 "sample_driver_fw", &ghost_device,
+					 "sample_driver_fw", ghost_device,
 					 "my device pointer",
 					 sample_probe_async_cont);
 	if(error){
@@ -108,7 +104,6 @@ static int sample_init(void)
 	register_firmware("sample_driver_fw", inkernel_firmware,
 			  sizeof(inkernel_firmware));
 #endif
-	device_initialize(&ghost_device);
 	/* since there is no real hardware insertion I just call the
 	 * sample probe functions here */
 	sample_probe_specific();

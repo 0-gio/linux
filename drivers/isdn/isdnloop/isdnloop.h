@@ -1,4 +1,4 @@
-/* $Id: isdnloop.h,v 1.5.6.3 2001/09/23 22:24:56 kai Exp $
+/* $Id: isdnloop.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Loopback lowlevel module for testing of linklevel.
  *
@@ -37,6 +37,7 @@ typedef struct isdnloop_sdef {
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/major.h>
+#include <asm/segment.h>
 #include <asm/io.h>
 #include <linux/kernel.h>
 #include <linux/signal.h>

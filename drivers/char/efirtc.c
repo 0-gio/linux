@@ -6,13 +6,13 @@
  *
  * Based on skeleton from the drivers/char/rtc.c driver by P. Gortmaker
  *
- * This code provides an architected & portable interface to the real time
+ * This code provides a architected & portable interface to the real time 
  * clock by using EFI instead of direct bit fiddling. The functionalities are 
  * quite different from the rtc.c driver. The only way to talk to the device 
  * is by using ioctl(). There is a /proc interface which provides the raw 
  * information.
  *
- * Please note that we have kept the API as close as possible to the
+ * Please note that we have kept the API as close as possible from the 
  * legacy RTC. The standard /sbin/hwclock program should work normally 
  * when used to get/set the time.
  *
@@ -35,12 +35,12 @@
 #include <linux/init.h>
 #include <linux/rtc.h>
 #include <linux/proc_fs.h>
-#include <linux/efi.h>
 
+#include <asm/efi.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
 
-#define EFI_RTC_VERSION		"0.4"
+#define EFI_RTC_VERSION		"0.2"
 
 #define EFI_ISDST (EFI_TIME_ADJUST_DAYLIGHT|EFI_TIME_IN_DAYLIGHT)
 /*
@@ -48,7 +48,7 @@
  */
 #define EFI_RTC_EPOCH		1998
 
-static DEFINE_SPINLOCK(efi_rtc_lock);
+static spinlock_t efi_rtc_lock = SPIN_LOCK_UNLOCKED;
 
 static int efi_rtc_ioctl(struct inode *inode, struct file *file,
 		     unsigned int cmd, unsigned long arg);
@@ -118,7 +118,6 @@ convert_to_efi_time(struct rtc_time *wtime, efi_time_t *eft)
 static void
 convert_from_efi_time(efi_time_t *eft, struct rtc_time *wtime)
 {
-	memset(wtime, 0, sizeof(*wtime));
 	wtime->tm_sec  = eft->second;
 	wtime->tm_min  = eft->minute;
 	wtime->tm_hour = eft->hour;
@@ -155,7 +154,7 @@ efi_rtc_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 	efi_time_t	eft;
 	efi_time_cap_t	cap;
 	struct rtc_time	wtime;
-	struct rtc_wkalrm __user *ewp;
+	struct rtc_wkalrm *ewp;
 	unsigned char	enabled, pending;
 
 	switch (cmd) {
@@ -189,15 +188,13 @@ efi_rtc_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 
 			convert_from_efi_time(&eft, &wtime);
 
- 			return copy_to_user((void __user *)arg, &wtime,
-					    sizeof (struct rtc_time)) ? - EFAULT : 0;
+ 			return copy_to_user((void *)arg, &wtime, sizeof (struct rtc_time)) ? - EFAULT : 0;
 
 		case RTC_SET_TIME:
 
 			if (!capable(CAP_SYS_TIME)) return -EACCES;
 
-			if (copy_from_user(&wtime, (struct rtc_time __user *)arg,
-					   sizeof(struct rtc_time)) )
+			if (copy_from_user(&wtime, (struct rtc_time *)arg, sizeof(struct rtc_time)) )
 				return -EFAULT;
 
 			convert_to_efi_time(&wtime, &eft);
@@ -214,19 +211,19 @@ efi_rtc_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 
 			if (!capable(CAP_SYS_TIME)) return -EACCES;
 
-			ewp = (struct rtc_wkalrm __user *)arg;
+			ewp = (struct rtc_wkalrm *)arg;
 
 			if (  get_user(enabled, &ewp->enabled)
 			   || copy_from_user(&wtime, &ewp->time, sizeof(struct rtc_time)) )
 				return -EFAULT;
 
 			convert_to_efi_time(&wtime, &eft);
-
+			
 			spin_lock_irqsave(&efi_rtc_lock, flags);
 			/*
 			 * XXX Fixme:
 			 * As of EFI 0.92 with the firmware I have on my
-			 * machine this call does not seem to work quite
+			 * machine this call does not seem to work quite 
 			 * right
 			 */
 			status = efi.set_wakeup_time((efi_bool_t)enabled, &eft);
@@ -245,15 +242,14 @@ efi_rtc_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 
 			if (status != EFI_SUCCESS) return -EINVAL;
 
-			ewp = (struct rtc_wkalrm __user *)arg;
+			ewp = (struct rtc_wkalrm *)arg;
 
 			if (  put_user(enabled, &ewp->enabled)
 			   || put_user(pending, &ewp->pending)) return -EFAULT;
 
 			convert_from_efi_time(&eft, &wtime);
 
-			return copy_to_user(&ewp->time, &wtime,
-					    sizeof(struct rtc_time)) ? -EFAULT : 0;
+			return copy_to_user((void *)&ewp->time, &wtime, sizeof(struct rtc_time)) ? -EFAULT : 0;
 	}
 	return -EINVAL;
 }
@@ -286,10 +282,10 @@ efi_rtc_close(struct inode *inode, struct file *file)
  */
 
 static struct file_operations efi_rtc_fops = {
-	.owner		= THIS_MODULE,
-	.ioctl		= efi_rtc_ioctl,
-	.open		= efi_rtc_open,
-	.release	= efi_rtc_close,
+	owner:		THIS_MODULE,
+	ioctl:		efi_rtc_ioctl,
+	open:		efi_rtc_open,
+	release:	efi_rtc_close,
 };
 
 static struct miscdevice efi_rtc_dev=
@@ -300,7 +296,7 @@ static struct miscdevice efi_rtc_dev=
 };
 
 /*
- *	We export RAW EFI information to /proc/driver/efirtc
+ *	We export RAW EFI information to /proc/efirtc
  */
 static int
 efi_rtc_get_status(char *buf)
@@ -311,10 +307,6 @@ efi_rtc_get_status(char *buf)
 	efi_bool_t	enabled, pending;	
 	unsigned long	flags;
 
-	memset(&eft, 0, sizeof(eft));
-	memset(&alm, 0, sizeof(alm));
-	memset(&cap, 0, sizeof(cap));
-
 	spin_lock_irqsave(&efi_rtc_lock, flags);
 
 	efi.get_time(&eft, &cap);
@@ -323,45 +315,56 @@ efi_rtc_get_status(char *buf)
 	spin_unlock_irqrestore(&efi_rtc_lock,flags);
 
 	p += sprintf(p,
-		     "Time           : %u:%u:%u.%09u\n"
-		     "Date           : %u-%u-%u\n"
-		     "Daylight       : %u\n",
-		     eft.hour, eft.minute, eft.second, eft.nanosecond, 
-		     eft.year, eft.month, eft.day,
-		     eft.daylight);
+		     "Time      :\n"
+		     "Year      : %u\n"
+		     "Month     : %u\n"
+		     "Day       : %u\n"
+		     "Hour      : %u\n"
+		     "Minute    : %u\n"
+		     "Second    : %u\n"
+		     "Nanosecond: %u\n"
+		     "Daylight  : %u\n",
+		     eft.year, eft.month, eft.day, eft.hour, eft.minute,
+		     eft.second, eft.nanosecond, eft.daylight);
 
-	if (eft.timezone == EFI_UNSPECIFIED_TIMEZONE)
-		p += sprintf(p, "Timezone       : unspecified\n");
+	if ( eft.timezone == EFI_UNSPECIFIED_TIMEZONE)
+		p += sprintf(p, "Timezone  : unspecified\n");
 	else
 		/* XXX fixme: convert to string? */
-		p += sprintf(p, "Timezone       : %u\n", eft.timezone);
+		p += sprintf(p, "Timezone  : %u\n", eft.timezone);
 		
 
 	p += sprintf(p,
-		     "Alarm Time     : %u:%u:%u.%09u\n"
-		     "Alarm Date     : %u-%u-%u\n"
-		     "Alarm Daylight : %u\n"
-		     "Enabled        : %s\n"
-		     "Pending        : %s\n",
-		     alm.hour, alm.minute, alm.second, alm.nanosecond, 
-		     alm.year, alm.month, alm.day, 
-		     alm.daylight,
-		     enabled == 1 ? "yes" : "no",
-		     pending == 1 ? "yes" : "no");
+		     "\nWakeup Alm:\n"
+		     "Enabled   : %s\n"
+		     "Pending   : %s\n"
+		     "Year      : %u\n"
+		     "Month     : %u\n"
+		     "Day       : %u\n"
+		     "Hour      : %u\n"
+		     "Minute    : %u\n"
+		     "Second    : %u\n"
+		     "Nanosecond: %u\n"
+		     "Daylight  : %u\n",
+		     enabled == 1 ? "Yes" : "No",
+		     pending == 1 ? "Yes" : "No",
+		     alm.year, alm.month, alm.day, alm.hour, alm.minute,
+		     alm.second, alm.nanosecond, alm.daylight);
 
-	if (eft.timezone == EFI_UNSPECIFIED_TIMEZONE)
-		p += sprintf(p, "Timezone       : unspecified\n");
+	if ( eft.timezone == EFI_UNSPECIFIED_TIMEZONE)
+		p += sprintf(p, "Timezone  : unspecified\n");
 	else
 		/* XXX fixme: convert to string? */
-		p += sprintf(p, "Timezone       : %u\n", alm.timezone);
+		p += sprintf(p, "Timezone  : %u\n", eft.timezone);
 
 	/*
 	 * now prints the capabilities
 	 */
 	p += sprintf(p,
-		     "Resolution     : %u\n"
-		     "Accuracy       : %u\n"
-		     "SetstoZero     : %u\n",
+		     "\nClock Cap :\n"
+		     "Resolution: %u\n"
+		     "Accuracy  : %u\n"
+		     "SetstoZero: %u\n",
 		      cap.resolution, cap.accuracy, cap.sets_to_zero);
 
 	return  p - buf;
@@ -383,25 +386,12 @@ efi_rtc_read_proc(char *page, char **start, off_t off,
 static int __init 
 efi_rtc_init(void)
 {
-	int ret;
-	struct proc_dir_entry *dir;
-
 	printk(KERN_INFO "EFI Time Services Driver v%s\n", EFI_RTC_VERSION);
 
-	ret = misc_register(&efi_rtc_dev);
-	if (ret) {
-		printk(KERN_ERR "efirtc: can't misc_register on minor=%d\n",
-				EFI_RTC_MINOR);
-		return ret;
-	}
+	misc_register(&efi_rtc_dev);
 
-	dir = create_proc_read_entry ("driver/efirtc", 0, NULL,
-			              efi_rtc_read_proc, NULL);
-	if (dir == NULL) {
-		printk(KERN_ERR "efirtc: can't create /proc/driver/efirtc.\n");
-		misc_deregister(&efi_rtc_dev);
-		return -1;
-	}
+	create_proc_read_entry ("efirtc", 0, NULL, efi_rtc_read_proc, NULL);
+
 	return 0;
 }
 

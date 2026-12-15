@@ -29,22 +29,28 @@ struct stat {
 	unsigned long  st_blksize;
 	unsigned long  st_blocks;
 	unsigned long  st_atime;
-	unsigned long  st_atime_nsec;
+	unsigned long  __unused1;
 	unsigned long  st_mtime;
-	unsigned long  st_mtime_nsec;
+	unsigned long  __unused2;
 	unsigned long  st_ctime;
-	unsigned long  st_ctime_nsec;
+	unsigned long  __unused3;
 	unsigned long  __unused4;
 	unsigned long  __unused5;
 };
-
-#define STAT_HAVE_NSEC 1
 
 /* This matches struct stat64 in glibc2.1, hence the absolutely
  * insane amounts of padding around dev_t's.
  */
 struct stat64 {
-	unsigned long long	st_dev;
+#if defined(__BIG_ENDIAN__)
+	unsigned char   __pad0b[6];
+	unsigned short	st_dev;
+#elif defined(__LITTLE_ENDIAN__)
+	unsigned short	st_dev;
+	unsigned char	__pad0b[6];
+#else
+#error Must know endian to build stat64 structure!
+#endif
 	unsigned char	__pad0[4];
 
 	unsigned long	st_ino;
@@ -54,7 +60,13 @@ struct stat64 {
 	unsigned long	st_uid;
 	unsigned long	st_gid;
 
-	unsigned long long	st_rdev;
+#if defined(__BIG_ENDIAN__)
+	unsigned char	__pad3b[6];
+	unsigned short	st_rdev;
+#else /* Must be little */
+	unsigned short	st_rdev;
+	unsigned char	__pad3b[6];
+#endif
 	unsigned char	__pad3[4];
 
 	long long	st_size;
@@ -69,13 +81,13 @@ struct stat64 {
 #endif
 
 	unsigned long	st_atime;
-	unsigned long	st_atime_nsec;
+	unsigned long	__pad5;
 
 	unsigned long	st_mtime;
-	unsigned long	st_mtime_nsec;
+	unsigned long	__pad6;
 
 	unsigned long	st_ctime;
-	unsigned long	st_ctime_nsec; 
+	unsigned long	__pad7;		/* will be high 32 bits of ctime someday */
 
 	unsigned long	__unused1;
 	unsigned long	__unused2;

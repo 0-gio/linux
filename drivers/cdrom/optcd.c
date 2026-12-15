@@ -1,5 +1,5 @@
 /*	linux/drivers/cdrom/optcd.c - Optics Storage 8000 AT CDROM driver
-	$Id: optcd.c,v 1.11 1997/01/26 07:13:00 davem Exp $
+	$Id: optcd.c,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $
 
 	Copyright (C) 1995 Leo Spiekman (spiekman@dutette.et.tudelft.nl)
 
@@ -71,18 +71,17 @@
 #include <linux/mm.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
+#include <linux/devfs_fs_kernel.h>
 
 #include <asm/io.h>
-#include <linux/blkdev.h>
+
+#define MAJOR_NR OPTICS_CDROM_MAJOR
+#include <linux/blk.h>
 
 #include <linux/cdrom.h>
 #include "optcd.h"
 
 #include <asm/uaccess.h>
-
-#define MAJOR_NR OPTICS_CDROM_MAJOR
-#define QUEUE (opt_queue)
-#define CURRENT elv_next_request(opt_queue)
 
 
 /* Debug support */
@@ -109,6 +108,9 @@ static void debug(int debug_this, const char* fmt, ...)
 #define DEBUG(x)
 #endif
 
+static int blksize = 2048;
+static int hsecsize = 2048;
+
 
 /* Drive hardware/firmware characteristics
    Identifiers in accordance with Optics Storage documentation */
@@ -116,7 +118,7 @@ static void debug(int debug_this, const char* fmt, ...)
 
 #define optcd_port optcd			/* Needed for the modutils. */
 static short optcd_port = OPTCD_PORTBASE;	/* I/O base of drive. */
-module_param(optcd_port, short, 0);
+MODULE_PARM(optcd_port, "h");
 /* Drive registers, read */
 #define DATA_PORT	optcd_port	/* Read data/status */
 #define STATUS_PORT	optcd_port+1	/* Indicate data/status availability */
@@ -245,7 +247,7 @@ module_param(optcd_port, short, 0);
 
 
 /* Busy wait until FLAG goes low. Return 0 on timeout. */
-static inline int flag_low(int flag, unsigned long timeout)
+inline static int flag_low(int flag, unsigned long timeout)
 {
 	int flag_high;
 	unsigned long count = 0;
@@ -264,9 +266,8 @@ static inline int flag_low(int flag, unsigned long timeout)
 static int sleep_timeout;	/* max # of ticks to sleep */
 static DECLARE_WAIT_QUEUE_HEAD(waitq);
 static void sleep_timer(unsigned long data);
-static struct timer_list delay_timer = TIMER_INITIALIZER(sleep_timer, 0, 0);
-static DEFINE_SPINLOCK(optcd_lock);
-static struct request_queue *opt_queue;
+static struct timer_list delay_timer = {function: sleep_timer};
+
 
 /* Timer routine: wake up when desired flag goes low,
    or when timeout expires. */
@@ -381,7 +382,7 @@ static int send_seek_params(struct cdrom_msf *params)
 
 /* Wait for command execution status. Choice between busy waiting
    and sleeping. Return value <0 indicates timeout. */
-static inline int get_exec_status(int busy_waiting)
+inline static int get_exec_status(int busy_waiting)
 {
 	unsigned char exec_status;
 
@@ -398,7 +399,7 @@ static inline int get_exec_status(int busy_waiting)
 
 /* Wait busy for extra byte of data that a command returns.
    Return value <0 indicates timeout. */
-static inline int get_data(int short_timeout)
+inline static int get_data(int short_timeout)
 {
 	unsigned char data;
 
@@ -441,14 +442,14 @@ static int reset_drive(void)
 /* Facilities for asynchronous operation */
 
 /* Read status/data availability flags FL_STEN and FL_DTEN */
-static inline int stdt_flags(void)
+inline static int stdt_flags(void)
 {
 	return inb(STATUS_PORT) & FL_STDT;
 }
 
 
 /* Fetch status that has previously been waited for. <0 means not available */
-static inline int fetch_status(void)
+inline static int fetch_status(void)
 {
 	unsigned char status;
 
@@ -462,7 +463,7 @@ static inline int fetch_status(void)
 
 
 /* Fetch data that has previously been waited for. */
-static inline void fetch_data(char *buf, int n)
+inline static void fetch_data(char *buf, int n)
 {
 	insb(DATA_PORT, buf, n);
 	DEBUG((DEBUG_DRIVE_IF, "fetched 0x%x bytes", n));
@@ -470,7 +471,7 @@ static inline void fetch_data(char *buf, int n)
 
 
 /* Flush status and data fifos */
-static inline void flush_data(void)
+inline static void flush_data(void)
 {
 	while ((inb(STATUS_PORT) & FL_STDT) != FL_STDT)
 		inb(DATA_PORT);
@@ -482,7 +483,7 @@ static inline void flush_data(void)
 
 /* Send a simple command and wait for response. Command codes < COMFETCH
    are quick response commands */
-static inline int exec_cmd(int cmd)
+inline static int exec_cmd(int cmd)
 {
 	int ack = send_cmd(cmd);
 	if (ack < 0)
@@ -493,7 +494,7 @@ static inline int exec_cmd(int cmd)
 
 /* Send a command with parameters. Don't wait for the response,
  * which consists of data blocks read from the CD. */
-static inline int exec_read_cmd(int cmd, struct cdrom_msf *params)
+inline static int exec_read_cmd(int cmd, struct cdrom_msf *params)
 {
 	int ack = send_cmd(cmd);
 	if (ack < 0)
@@ -503,7 +504,7 @@ static inline int exec_read_cmd(int cmd, struct cdrom_msf *params)
 
 
 /* Send a seek command with parameters and wait for response */
-static inline int exec_seek_cmd(int cmd, struct cdrom_msf *params)
+inline static int exec_seek_cmd(int cmd, struct cdrom_msf *params)
 {
 	int ack = send_cmd(cmd);
 	if (ack < 0)
@@ -516,7 +517,7 @@ static inline int exec_seek_cmd(int cmd, struct cdrom_msf *params)
 
 
 /* Send a command with parameters and wait for response */
-static inline int exec_long_cmd(int cmd, struct cdrom_msf *params)
+inline static int exec_long_cmd(int cmd, struct cdrom_msf *params)
 {
 	int ack = exec_read_cmd(cmd, params);
 	if (ack < 0)
@@ -528,7 +529,7 @@ static inline int exec_long_cmd(int cmd, struct cdrom_msf *params)
 
 
 /* Binary to BCD (2 digits) */
-static inline void single_bin2bcd(u_char *p)
+inline static void single_bin2bcd(u_char *p)
 {
 	DEBUG((DEBUG_CONV, "bin2bcd %02d", *p));
 	*p = (*p % 10) | ((*p / 10) << 4);
@@ -565,7 +566,7 @@ static void lba2msf(int lba, struct cdrom_msf *msf)
 
 
 /* Two BCD digits to binary */
-static inline u_char bcd2bin(u_char bcd)
+inline static u_char bcd2bin(u_char bcd)
 {
 	DEBUG((DEBUG_CONV, "bcd2bin %x%02x", bcd));
 	return (bcd >> 4) * 10 + (bcd & 0x0f);
@@ -742,7 +743,7 @@ static struct cdrom_subchnl toc[MAX_TRACKS];
 
 
 #if DEBUG_TOC
-static void toc_debug_info(int i)
+void toc_debug_info(int i)
 {
 	printk(KERN_DEBUG "#%3d ctl %1x, adr %1x, track %2d index %3d"
 		"  %2d:%02d.%02d %2d:%02d.%02d\n",
@@ -964,7 +965,7 @@ static int update_toc(void)
 #endif /* MULTISESSION */
 	if (disk_info.multi)
 		printk(KERN_WARNING "optcd: Multisession support experimental, "
-			"see Documentation/cdrom/optcd\n");
+			"see linux/Documentation/cdrom/optcd\n");
 
 	DEBUG((DEBUG_TOC, "exiting update_toc"));
 
@@ -974,12 +975,11 @@ static int update_toc(void)
 
 /* Request handling */
 
-static int current_valid(void)
-{
-        return CURRENT &&
-		CURRENT->cmd == READ &&
-		CURRENT->sector != -1;
-}
+
+#define CURRENT_VALID \
+	(!QUEUE_EMPTY && MAJOR(CURRENT -> rq_dev) == MAJOR_NR \
+	 && CURRENT -> cmd == READ && CURRENT -> sector != -1)
+
 
 /* Buffers for block size conversion. */
 #define NOBUF		-1
@@ -988,7 +988,7 @@ static char buf[CD_FRAMESIZE * N_BUFS];
 static volatile int buf_bn[N_BUFS], next_bn;
 static volatile int buf_in = 0, buf_out = NOBUF;
 
-static inline void opt_invalidate_buffers(void)
+inline static void opt_invalidate_buffers(void)
 {
 	int i;
 
@@ -1008,7 +1008,7 @@ static void transfer(void)
 	printk(KERN_DEBUG "optcd: executing transfer\n");
 #endif
 
-	if (!current_valid())
+	if (!CURRENT_VALID)
 		return;
 	while (CURRENT -> nr_sectors) {
 		int bn = CURRENT -> sector / 4;
@@ -1075,7 +1075,7 @@ static int tries;		/* ibid?? */
 static int timeout = 0;
 
 static void poll(unsigned long data);
-static struct timer_list req_timer = {.function = poll};
+static struct timer_list req_timer = {function: poll};
 
 
 static void poll(unsigned long data)
@@ -1094,8 +1094,8 @@ static void poll(unsigned long data)
 				" Giving up\n", next_bn);
 			if (transfer_is_active)
 				loop_again = 0;
-			if (current_valid())
-				end_request(CURRENT, 0);
+			if (CURRENT_VALID)
+				end_request(0);
 			tries = 5;
 		}
 		error = 0;
@@ -1128,8 +1128,8 @@ static void poll(unsigned long data)
 				break;
 			if (send_cmd(COMDRVST)) {
 				state = S_IDLE;
-				while (current_valid())
-					end_request(CURRENT, 0);
+				while (CURRENT_VALID)
+					end_request(0);
 				return;
 			}
 			state = S_READ;
@@ -1155,11 +1155,11 @@ static void poll(unsigned long data)
 					? "door open"
 					: "disk removed");
 				state = S_IDLE;
-				while (current_valid())
-					end_request(CURRENT, 0);
+				while (CURRENT_VALID)
+					end_request(0);
 				return;
 			}
-			if (!current_valid()) {
+			if (!CURRENT_VALID) {
 				state = S_STOP;
 				loop_again = 1;
 				break;
@@ -1210,8 +1210,8 @@ static void poll(unsigned long data)
 						tries = 0;
 						break;
 					}
-					if (current_valid())
-						end_request(CURRENT, 0);
+					if (CURRENT_VALID)
+						end_request(0);
 					tries = 5;
 				}
 				state = S_START;
@@ -1221,7 +1221,7 @@ static void poll(unsigned long data)
 				break;
 			default:	/* DTEN low */
 				tries = 5;
-				if (!current_valid() && buf_in == buf_out) {
+				if (!CURRENT_VALID && buf_in == buf_out) {
 					state = S_STOP;
 					loop_again = 1;
 					break;
@@ -1247,7 +1247,7 @@ static void poll(unsigned long data)
 						read_count = 0;
 						state = S_STOP;
 						loop_again = 1;
-						end_request(CURRENT, 0);
+						end_request(0);
 						break;
 					}
 					fetch_data(buf+
@@ -1274,16 +1274,16 @@ static void poll(unsigned long data)
 						N_BUFS ? 0 : buf_in + 1;
 				}
 				if (!transfer_is_active) {
-					while (current_valid()) {
+					while (CURRENT_VALID) {
 						transfer();
 						if (CURRENT -> nr_sectors == 0)
-							end_request(CURRENT, 1);
+							end_request(1);
 						else
 							break;
 					}
 				}
 
-				if (current_valid()
+				if (CURRENT_VALID
 				    && (CURRENT -> sector / 4 < next_bn ||
 				    CURRENT -> sector / 4 >
 				     next_bn + N_BUFS)) {
@@ -1307,8 +1307,8 @@ static void poll(unsigned long data)
 			flush_data();
 			if (send_cmd(COMDRVST)) {
 				state = S_IDLE;
-				while (current_valid())
-					end_request(CURRENT, 0);
+				while (CURRENT_VALID)
+					end_request(0);
 				return;
 			}
 			state = S_STOPPING;
@@ -1322,7 +1322,7 @@ static void poll(unsigned long data)
 				toc_uptodate = 0;
 				opt_invalidate_buffers();
 			}
-			if (current_valid()) {
+			if (CURRENT_VALID) {
 				if (status >= 0) {
 					state = S_READ;
 					loop_again = 1;
@@ -1348,8 +1348,8 @@ static void poll(unsigned long data)
 		state = S_STOP;
 		if (exec_cmd(COMSTOP) < 0) {
 			state = S_IDLE;
-			while (current_valid())
-				end_request(CURRENT, 0);
+			while (CURRENT_VALID)
+				end_request(0);
 			return;
 		}
 	}
@@ -1365,22 +1365,26 @@ static void do_optcd_request(request_queue_t * q)
 
 	if (disk_info.audio) {
 		printk(KERN_WARNING "optcd: tried to mount an Audio CD\n");
-		end_request(CURRENT, 0);
+		end_request(0);
 		return;
 	}
 
 	transfer_is_active = 1;
-	while (current_valid()) {
+	while (CURRENT_VALID) {
+		if (CURRENT->bh) {
+			if (!buffer_locked(CURRENT->bh))
+				panic(DEVICE_NAME ": block not locked");
+		}
 		transfer();	/* First try to transfer block from buffers */
 		if (CURRENT -> nr_sectors == 0) {
-			end_request(CURRENT, 1);
+			end_request(1);
 		} else {	/* Want to read a block not in buffer */
 			buf_out = NOBUF;
 			if (state == S_IDLE) {
 				/* %% Should this block the request queue?? */
 				if (update_toc() < 0) {
-					while (current_valid())
-						end_request(CURRENT, 0);
+					while (CURRENT_VALID)
+						end_request(0);
 					break;
 				}
 				/* Start state machine */
@@ -1440,13 +1444,15 @@ static int cdromresume(void)
 }
 
 
-static int cdromplaymsf(void __user *arg)
+static int cdromplaymsf(unsigned long arg)
 {
 	int status;
 	struct cdrom_msf msf;
 
-	if (copy_from_user(&msf, arg, sizeof msf))
-		return -EFAULT;
+	status = verify_area(VERIFY_READ, (void *) arg, sizeof msf);
+	if (status)
+		return status;
+	copy_from_user(&msf, (void *) arg, sizeof msf);
 
 	bin2bcd(&msf);
 	status = exec_long_cmd(COMPLAY, &msf);
@@ -1461,14 +1467,16 @@ static int cdromplaymsf(void __user *arg)
 }
 
 
-static int cdromplaytrkind(void __user *arg)
+static int cdromplaytrkind(unsigned long arg)
 {
 	int status;
 	struct cdrom_ti ti;
 	struct cdrom_msf msf;
 
-	if (copy_from_user(&ti, arg, sizeof ti))
-		return -EFAULT;
+	status = verify_area(VERIFY_READ, (void *) arg, sizeof ti);
+	if (status)
+		return status;
+	copy_from_user(&ti, (void *) arg, sizeof ti);
 
 	if (ti.cdti_trk0 < disk_info.first
 	    || ti.cdti_trk0 > disk_info.last
@@ -1505,24 +1513,33 @@ static int cdromplaytrkind(void __user *arg)
 }
 
 
-static int cdromreadtochdr(void __user *arg)
+static int cdromreadtochdr(unsigned long arg)
 {
+	int status;
 	struct cdrom_tochdr tochdr;
+
+	status = verify_area(VERIFY_WRITE, (void *) arg, sizeof tochdr);
+	if (status)
+		return status;
 
 	tochdr.cdth_trk0 = disk_info.first;
 	tochdr.cdth_trk1 = disk_info.last;
 
-	return copy_to_user(arg, &tochdr, sizeof tochdr) ? -EFAULT : 0;
+	copy_to_user((void *) arg, &tochdr, sizeof tochdr);
+	return 0;
 }
 
 
-static int cdromreadtocentry(void __user *arg)
+static int cdromreadtocentry(unsigned long arg)
 {
+	int status;
 	struct cdrom_tocentry entry;
 	struct cdrom_subchnl *tocptr;
 
-	if (copy_from_user(&entry, arg, sizeof entry))
-		return -EFAULT;
+	status = verify_area(VERIFY_WRITE, (void *) arg, sizeof entry);
+	if (status)
+		return status;
+	copy_from_user(&entry, (void *) arg, sizeof entry);
 
 	if (entry.cdte_track == CDROM_LEADOUT)
 		tocptr = &toc[disk_info.last + 1];
@@ -1544,18 +1561,21 @@ static int cdromreadtocentry(void __user *arg)
 	else if (entry.cdte_format != CDROM_MSF)
 		return -EINVAL;
 
-	return copy_to_user(arg, &entry, sizeof entry) ? -EFAULT : 0;
+	copy_to_user((void *) arg, &entry, sizeof entry);
+	return 0;
 }
 
 
-static int cdromvolctrl(void __user *arg)
+static int cdromvolctrl(unsigned long arg)
 {
 	int status;
 	struct cdrom_volctrl volctrl;
 	struct cdrom_msf msf;
 
-	if (copy_from_user(&volctrl, arg, sizeof volctrl))
-		return -EFAULT;
+	status = verify_area(VERIFY_READ, (void *) arg, sizeof volctrl);
+	if (status)
+		return status;
+	copy_from_user(&volctrl, (char *) arg, sizeof volctrl);
 
 	msf.cdmsf_min0 = 0x10;
 	msf.cdmsf_sec0 = 0x32;
@@ -1573,13 +1593,15 @@ static int cdromvolctrl(void __user *arg)
 }
 
 
-static int cdromsubchnl(void __user *arg)
+static int cdromsubchnl(unsigned long arg)
 {
 	int status;
 	struct cdrom_subchnl subchnl;
 
-	if (copy_from_user(&subchnl, arg, sizeof subchnl))
-		return -EFAULT;
+	status = verify_area(VERIFY_WRITE, (void *) arg, sizeof subchnl);
+	if (status)
+		return status;
+	copy_from_user(&subchnl, (void *) arg, sizeof subchnl);
 
 	if (subchnl.cdsc_format != CDROM_LBA
 	    && subchnl.cdsc_format != CDROM_MSF)
@@ -1591,22 +1613,21 @@ static int cdromsubchnl(void __user *arg)
 		return -EIO;
 	}
 
-	if (copy_to_user(arg, &subchnl, sizeof subchnl))
-		return -EFAULT;
+	copy_to_user((void *) arg, &subchnl, sizeof subchnl);
 	return 0;
 }
 
 
-static struct gendisk *optcd_disk;
-
-
-static int cdromread(void __user *arg, int blocksize, int cmd)
+static int cdromread(unsigned long arg, int blocksize, int cmd)
 {
 	int status;
 	struct cdrom_msf msf;
+	char buf[CD_FRAMESIZE_RAWER];
 
-	if (copy_from_user(&msf, arg, sizeof msf))
-		return -EFAULT;
+	status = verify_area(VERIFY_WRITE, (void *) arg, blocksize);
+	if (status)
+		return status;
+	copy_from_user(&msf, (void *) arg, sizeof msf);
 
 	bin2bcd(&msf);
 	msf.cdmsf_min1 = 0;
@@ -1618,23 +1639,22 @@ static int cdromread(void __user *arg, int blocksize, int cmd)
 
 	if (!sleep_flag_low(FL_DTEN, SLEEP_TIMEOUT))
 		return -EIO;
+	fetch_data(buf, blocksize);
 
-	fetch_data(optcd_disk->private_data, blocksize);
-
-	if (copy_to_user(arg, optcd_disk->private_data, blocksize))
-		return -EFAULT;
-
+	copy_to_user((void *) arg, &buf, blocksize);
 	return 0;
 }
 
 
-static int cdromseek(void __user *arg)
+static int cdromseek(unsigned long arg)
 {
 	int status;
 	struct cdrom_msf msf;
 
-	if (copy_from_user(&msf, arg, sizeof msf))
-		return -EFAULT;
+	status = verify_area(VERIFY_READ, (void *) arg, sizeof msf);
+	if (status)
+		return status;
+	copy_from_user(&msf, (void *) arg, sizeof msf);
 
 	bin2bcd(&msf);
 	status = exec_seek_cmd(COMSEEK, &msf);
@@ -1648,12 +1668,15 @@ static int cdromseek(void __user *arg)
 
 
 #ifdef MULTISESSION
-static int cdrommultisession(void __user *arg)
+static int cdrommultisession(unsigned long arg)
 {
+	int status;
 	struct cdrom_multisession ms;
 
-	if (copy_from_user(&ms, arg, sizeof ms))
-		return -EFAULT;
+	status = verify_area(VERIFY_WRITE, (void*) arg, sizeof ms);
+	if (status)
+		return status;
+	copy_from_user(&ms, (void*) arg, sizeof ms);
 
 	ms.addr.msf.minute = disk_info.last_session.minute;
 	ms.addr.msf.second = disk_info.last_session.second;
@@ -1667,8 +1690,8 @@ static int cdrommultisession(void __user *arg)
 
 	ms.xa_flag = disk_info.xa;
 
-  	if (copy_to_user(arg, &ms, sizeof(struct cdrom_multisession)))
-		return -EFAULT;
+  	copy_to_user((void*) arg, &ms,
+		sizeof(struct cdrom_multisession));
 
 #if DEBUG_MULTIS
  	if (ms.addr_format == CDROM_MSF)
@@ -1717,7 +1740,6 @@ static int opt_ioctl(struct inode *ip, struct file *fp,
                      unsigned int cmd, unsigned long arg)
 {
 	int status, err, retval = 0;
-	void __user *argp = (void __user *)arg;
 
 	DEBUG((DEBUG_VFS, "starting opt_ioctl"));
 
@@ -1768,10 +1790,10 @@ static int opt_ioctl(struct inode *ip, struct file *fp,
 	switch (cmd) {
 	case CDROMPAUSE:	retval = cdrompause(); break;
 	case CDROMRESUME:	retval = cdromresume(); break;
-	case CDROMPLAYMSF:	retval = cdromplaymsf(argp); break;
-	case CDROMPLAYTRKIND:	retval = cdromplaytrkind(argp); break;
-	case CDROMREADTOCHDR:	retval = cdromreadtochdr(argp); break;
-	case CDROMREADTOCENTRY:	retval = cdromreadtocentry(argp); break;
+	case CDROMPLAYMSF:	retval = cdromplaymsf(arg); break;
+	case CDROMPLAYTRKIND:	retval = cdromplaytrkind(arg); break;
+	case CDROMREADTOCHDR:	retval = cdromreadtochdr(arg); break;
+	case CDROMREADTOCENTRY:	retval = cdromreadtocentry(arg); break;
 
 	case CDROMSTOP:		err = exec_cmd(COMSTOP);
 				if (err < 0) {
@@ -1800,8 +1822,8 @@ static int opt_ioctl(struct inode *ip, struct file *fp,
 				}
 				break;
 
-	case CDROMVOLCTRL:	retval = cdromvolctrl(argp); break;
-	case CDROMSUBCHNL:	retval = cdromsubchnl(argp); break;
+	case CDROMVOLCTRL:	retval = cdromvolctrl(arg); break;
+	case CDROMSUBCHNL:	retval = cdromsubchnl(arg); break;
 
 	/* The drive detects the mode and automatically delivers the
 	   correct 2048 bytes, so we don't need these IOCTLs */
@@ -1815,7 +1837,7 @@ static int opt_ioctl(struct inode *ip, struct file *fp,
 				break;
 
 #ifdef MULTISESSION
-	case CDROMMULTISESSION:	retval = cdrommultisession(argp); break;
+	case CDROMMULTISESSION:	retval = cdrommultisession(arg); break;
 #endif
 
 	case CDROM_GET_MCN:	retval = -EINVAL; break; /* not implemented */
@@ -1823,16 +1845,16 @@ static int opt_ioctl(struct inode *ip, struct file *fp,
 
 	case CDROMREADRAW:
 			/* this drive delivers 2340 bytes in raw mode */
-			retval = cdromread(argp, CD_FRAMESIZE_RAW1, COMREADRAW);
+			retval = cdromread(arg, CD_FRAMESIZE_RAW1, COMREADRAW);
 			break;
 	case CDROMREADCOOKED:
-			retval = cdromread(argp, CD_FRAMESIZE, COMREAD);
+			retval = cdromread(arg, CD_FRAMESIZE, COMREAD);
 			break;
 	case CDROMREADALL:
-			retval = cdromread(argp, CD_FRAMESIZE_RAWER, COMREADALL);
+			retval = cdromread(arg, CD_FRAMESIZE_RAWER, COMREADALL);
 			break;
 
-	case CDROMSEEK:		retval = cdromseek(argp); break;
+	case CDROMSEEK:		retval = cdromseek(arg); break;
 	case CDROMPLAYBLK:	retval = -EINVAL; break; /* not implemented */
 	case CDROMCLOSETRAY:	break;	/* The action was taken earlier */
 	default:		retval = -EINVAL;
@@ -1851,14 +1873,6 @@ static int opt_open(struct inode *ip, struct file *fp)
 
 	if (!open_count && state == S_IDLE) {
 		int status;
-		char *buf;
-
-		buf = kmalloc(CD_FRAMESIZE_RAWER, GFP_KERNEL);
-		if (!buf) {
-			printk(KERN_INFO "optcd: cannot allocate read buffer\n");
-			return -ENOMEM;
-		}
-		optcd_disk->private_data = buf;		/* save read buffer */
 
 		toc_uptodate = 0;
 		opt_invalidate_buffers();
@@ -1910,8 +1924,8 @@ static int opt_release(struct inode *ip, struct file *fp)
 	int status;
 
 	DEBUG((DEBUG_VFS, "executing opt_release"));
-	DEBUG((DEBUG_VFS, "inode: %p, device: %s, file: %p\n",
-		ip, ip->i_bdev->bd_disk->disk_name, fp));
+	DEBUG((DEBUG_VFS, "inode: %p, inode -> i_rdev: 0x%x, file: %p\n",
+		ip, ip -> i_rdev, fp));
 
 	if (!--open_count) {
 		toc_uptodate = 0;
@@ -1924,7 +1938,6 @@ static int opt_release(struct inode *ip, struct file *fp)
 			status = exec_cmd(COMOPEN);
 			DEBUG((DEBUG_VFS, "exec_cmd COMOPEN: %02x", -status));
 		}
-		kfree(optcd_disk->private_data);
 		del_timer(&delay_timer);
 		del_timer(&req_timer);
 	}
@@ -1933,11 +1946,10 @@ static int opt_release(struct inode *ip, struct file *fp)
 
 
 /* Check if disk has been changed */
-static int opt_media_change(struct gendisk *disk)
+static int opt_media_change(kdev_t dev)
 {
 	DEBUG((DEBUG_VFS, "executing opt_media_change"));
-	DEBUG((DEBUG_VFS, "dev: %s; disk_changed = %d\n",
-			disk->disk_name, disk_changed));
+	DEBUG((DEBUG_VFS, "dev: 0x%x; disk_changed = %d\n", dev, disk_changed));
 
 	if (disk_changed) {
 		disk_changed = 0;
@@ -1989,11 +2001,11 @@ static int __init version_ok(void)
 
 
 static struct block_device_operations opt_fops = {
-	.owner		= THIS_MODULE,
-	.open		= opt_open,
-	.release	= opt_release,
-	.ioctl		= opt_ioctl,
-	.media_changed	= opt_media_change,
+	owner:			THIS_MODULE,
+	open:			opt_open,
+	release:		opt_release,
+	ioctl:			opt_ioctl,
+	check_media_change:	opt_media_change,
 };
 
 #ifndef MODULE
@@ -2015,7 +2027,7 @@ __setup("optcd=", optcd_setup);
 
 /* Test for presence of drive and initialize it. Called at boot time
    or during module initialisation. */
-static int __init optcd_init(void)
+int __init optcd_init(void)
 {
 	int status;
 
@@ -2024,83 +2036,62 @@ static int __init optcd_init(void)
 			"optcd: no Optics Storage CDROM Initialization\n");
 		return -EIO;
 	}
-	optcd_disk = alloc_disk(1);
-	if (!optcd_disk) {
-		printk(KERN_ERR "optcd: can't allocate disk\n");
-		return -ENOMEM;
-	}
-	optcd_disk->major = MAJOR_NR;
-	optcd_disk->first_minor = 0;
-	optcd_disk->fops = &opt_fops;
-	sprintf(optcd_disk->disk_name, "optcd");
-	sprintf(optcd_disk->devfs_name, "optcd");
-
-	if (!request_region(optcd_port, 4, "optcd")) {
+	if (check_region(optcd_port, 4)) {
 		printk(KERN_ERR "optcd: conflict, I/O port 0x%x already used\n",
 			optcd_port);
-		put_disk(optcd_disk);
 		return -EIO;
 	}
 
 	if (!reset_drive()) {
 		printk(KERN_ERR "optcd: drive at 0x%x not ready\n", optcd_port);
-		release_region(optcd_port, 4);
-		put_disk(optcd_disk);
 		return -EIO;
 	}
 	if (!version_ok()) {
 		printk(KERN_ERR "optcd: unknown drive detected; aborting\n");
-		release_region(optcd_port, 4);
-		put_disk(optcd_disk);
 		return -EIO;
 	}
 	status = exec_cmd(COMINITDOUBLE);
 	if (status < 0) {
 		printk(KERN_ERR "optcd: cannot init double speed mode\n");
-		release_region(optcd_port, 4);
 		DEBUG((DEBUG_VFS, "exec_cmd COMINITDOUBLE: %02x", -status));
-		put_disk(optcd_disk);
 		return -EIO;
 	}
-	if (register_blkdev(MAJOR_NR, "optcd")) {
-		release_region(optcd_port, 4);
-		put_disk(optcd_disk);
+	if (devfs_register_blkdev(MAJOR_NR, "optcd", &opt_fops) != 0)
+	{
+		printk(KERN_ERR "optcd: unable to get major %d\n", MAJOR_NR);
 		return -EIO;
 	}
-
-
-	opt_queue = blk_init_queue(do_optcd_request, &optcd_lock);
-	if (!opt_queue) {
-		unregister_blkdev(MAJOR_NR, "optcd");
-		release_region(optcd_port, 4);
-		put_disk(optcd_disk);
-		return -ENOMEM;
-	}
-
-	blk_queue_hardsect_size(opt_queue, 2048);
-	optcd_disk->queue = opt_queue;
-	add_disk(optcd_disk);
+	devfs_register (NULL, "optcd", DEVFS_FL_DEFAULT, MAJOR_NR, 0,
+			S_IFBLK | S_IRUGO | S_IWUGO, &opt_fops, NULL);
+	hardsect_size[MAJOR_NR] = &hsecsize;
+	blksize_size[MAJOR_NR] = &blksize;
+	blk_init_queue(BLK_DEFAULT_QUEUE(MAJOR_NR), DEVICE_REQUEST);
+	read_ahead[MAJOR_NR] = 4;
+	request_region(optcd_port, 4, "optcd");
+	register_disk(NULL, MKDEV(MAJOR_NR,0), 1, &opt_fops, 0);
 
 	printk(KERN_INFO "optcd: DOLPHIN 8000 AT CDROM at 0x%x\n", optcd_port);
 	return 0;
 }
 
 
-static void __exit optcd_exit(void)
+void __exit optcd_exit(void)
 {
-	del_gendisk(optcd_disk);
-	put_disk(optcd_disk);
-	if (unregister_blkdev(MAJOR_NR, "optcd") == -EINVAL) {
+	devfs_unregister(devfs_find_handle(NULL, "optcd", 0, 0,
+					   DEVFS_SPECIAL_BLK, 0));
+	if (devfs_unregister_blkdev(MAJOR_NR, "optcd") == -EINVAL) {
 		printk(KERN_ERR "optcd: what's that: can't unregister\n");
 		return;
 	}
-	blk_cleanup_queue(opt_queue);
+	blk_cleanup_queue(BLK_DEFAULT_QUEUE(MAJOR_NR));
 	release_region(optcd_port, 4);
 	printk(KERN_INFO "optcd: module released.\n");
 }
 
+#ifdef MODULE
 module_init(optcd_init);
+#endif
 module_exit(optcd_exit);
 
+
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_BLOCKDEV_MAJOR(OPTICS_CDROM_MAJOR);

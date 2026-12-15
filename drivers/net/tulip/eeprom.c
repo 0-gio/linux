@@ -1,20 +1,19 @@
 /*
 	drivers/net/tulip/eeprom.c
 
-	Maintained by Jeff Garzik <jgarzik@pobox.com>
+	Maintained by Jeff Garzik <jgarzik@mandrakesoft.com>
 	Copyright 2000,2001  The Linux Kernel Team
 	Written/copyright 1994-2001 by Donald Becker.
 
 	This software may be used and distributed according to the terms
 	of the GNU General Public License, incorporated herein by reference.
 
-	Please refer to Documentation/DocBook/tulip-user.{pdf,ps,html}
+	Please refer to Documentation/DocBook/tulip.{pdf,ps,html}
 	for more information on this driver, or visit the project
 	Web page at http://sourceforge.net/projects/tulip/
 
 */
 
-#include <linux/pci.h>
 #include "tulip.h"
 #include <linux/init.h>
 #include <asm/unaligned.h>
@@ -63,23 +62,7 @@ static struct eeprom_fixup eeprom_fixups[] __devinitdata = {
 	 */
 	{ 0x1e00, 0x0000, 0x000b, 0x8f01, 0x0103, 0x0300, 0x0821, 0x000, 0x0001, 0x0000, 0x01e1 }
   },
-  {"Cobalt Microserver", 0, 0x10, 0xE0, {0x1e00, /* 0 == controller #, 1e == offset	*/
-					 0x0000, /* 0 == high offset, 0 == gap		*/
-					 0x0800, /* Default Autoselect			*/
-					 0x8001, /* 1 leaf, extended type, bogus len	*/
-					 0x0003, /* Type 3 (MII), PHY #0		*/
-					 0x0400, /* 0 init instr, 4 reset instr		*/
-					 0x0801, /* Set control mode, GP0 output	*/
-					 0x0000, /* Drive GP0 Low (RST is active low)	*/
-					 0x0800, /* control mode, GP0 input (undriven)	*/
-					 0x0000, /* clear control mode			*/
-					 0x7800, /* 100TX FDX + HDX, 10bT FDX + HDX	*/
-					 0x01e0, /* Advertise all above			*/
-					 0x5000, /* FDX all above			*/
-					 0x1800, /* Set fast TTM in 100bt modes		*/
-					 0x0000, /* PHY cannot be unplugged		*/
-  }},
-  {NULL}};
+  {0, 0, 0, 0, {}}};
 
 
 static const char *block_name[] __devinitdata = {
@@ -92,68 +75,17 @@ static const char *block_name[] __devinitdata = {
 };
 
 
-/**
- * tulip_build_fake_mediatable - Build a fake mediatable entry.
- * @tp: Ptr to the tulip private data.
- *
- * Some cards like the 3x5 HSC cards (J3514A) do not have a standard 
- * srom and can not be handled under the fixup routine.  These cards
- * still need a valid mediatable entry for correct csr12 setup and 
- * mii handling.
- * 
- * Since this is currently a parisc-linux specific function, the
- * #ifdef __hppa__ should completely optimize this function away for
- * non-parisc hardware.
- */
-static void __devinit tulip_build_fake_mediatable(struct tulip_private *tp)
-{
-#ifdef CONFIG_GSC
-	if (tp->flags & NEEDS_FAKE_MEDIA_TABLE) {
-		static unsigned char leafdata[] =
-			{ 0x01,       /* phy number */
-			  0x02,       /* gpr setup sequence length */
-			  0x02, 0x00, /* gpr setup sequence */
-			  0x02,       /* phy reset sequence length */
-			  0x01, 0x00, /* phy reset sequence */
-			  0x00, 0x78, /* media capabilities */
-			  0x00, 0xe0, /* nway advertisment */
-			  0x00, 0x05, /* fdx bit map */
-			  0x00, 0x06  /* ttm bit map */
-			};
-
-		tp->mtable = (struct mediatable *)
-			kmalloc(sizeof(struct mediatable) + sizeof(struct medialeaf), GFP_KERNEL);
-
-		if (tp->mtable == NULL)
-			return; /* Horrible, impossible failure. */
-
-		tp->mtable->defaultmedia = 0x800;
-		tp->mtable->leafcount = 1;
-		tp->mtable->csr12dir = 0x3f; /* inputs on bit7 for hsc-pci, bit6 for pci-fx */
-		tp->mtable->has_nonmii = 0;
-		tp->mtable->has_reset = 0;
-		tp->mtable->has_mii = 1;
-		tp->mtable->csr15dir = tp->mtable->csr15val = 0;
-		tp->mtable->mleaf[0].type = 1;
-		tp->mtable->mleaf[0].media = 11;
-		tp->mtable->mleaf[0].leafdata = &leafdata[0];
-		tp->flags |= HAS_PHY_IRQ;
-		tp->csr12_shadow = -1;
-	}
-#endif 
-}
-
 void __devinit tulip_parse_eeprom(struct net_device *dev)
 {
 	/* The last media info list parsed, for multiport boards.  */
 	static struct mediatable *last_mediatable;
 	static unsigned char *last_ee_data;
 	static int controller_index;
-	struct tulip_private *tp = netdev_priv(dev);
+	struct tulip_private *tp = (struct tulip_private *)dev->priv;
 	unsigned char *ee_data = tp->eeprom;
 	int i;
 
-	tp->mtable = NULL;
+	tp->mtable = 0;
 	/* Detect an old-style (SA only) EEPROM layout:
 	   memcmp(eedata, eedata+16, 8). */
 	for (i = 0; i < 8; i ++)
@@ -204,7 +136,23 @@ void __devinit tulip_parse_eeprom(struct net_device *dev)
 subsequent_board:
 
 	if (ee_data[27] == 0) {		/* No valid media table. */
-		tulip_build_fake_mediatable(tp);
+	} else if (tp->chip_id == DC21041) {
+		unsigned char *p = (void *)ee_data + ee_data[27 + controller_index*3];
+		int media = get_u16(p);
+		int count = p[2];
+		p += 3;
+
+		printk(KERN_INFO "%s: 21041 Media table, default media %4.4x (%s).\n",
+			   dev->name, media,
+			   media & 0x0800 ? "Autosense" : medianame[media & MEDIA_MASK]);
+		for (i = 0; i < count; i++) {
+			unsigned char media_block = *p++;
+			int media_code = media_block & MEDIA_MASK;
+			if (media_block & 0x40)
+				p += 6;
+			printk(KERN_INFO "%s:  21041 media #%d, %s.\n",
+				   dev->name, media_code, medianame[media_code]);
+		}
 	} else {
 		unsigned char *p = (void *)ee_data + ee_data[27];
 		unsigned char csr12dir = 0;
@@ -319,55 +267,54 @@ subsequent_board:
 
 /*  EEPROM_Ctrl bits. */
 #define EE_SHIFT_CLK	0x02	/* EEPROM shift clock. */
-#define EE_CS		0x01	/* EEPROM chip select. */
+#define EE_CS			0x01	/* EEPROM chip select. */
 #define EE_DATA_WRITE	0x04	/* Data from the Tulip to EEPROM. */
-#define EE_WRITE_0	0x01
-#define EE_WRITE_1	0x05
+#define EE_WRITE_0		0x01
+#define EE_WRITE_1		0x05
 #define EE_DATA_READ	0x08	/* Data from the EEPROM chip. */
-#define EE_ENB		(0x4800 | EE_CS)
+#define EE_ENB			(0x4800 | EE_CS)
 
 /* Delay between EEPROM clock transitions.
    Even at 33Mhz current PCI implementations don't overrun the EEPROM clock.
    We add a bus turn-around to insure that this remains true. */
-#define eeprom_delay()	ioread32(ee_addr)
+#define eeprom_delay()	inl(ee_addr)
 
 /* The EEPROM commands include the alway-set leading bit. */
 #define EE_READ_CMD		(6)
 
 /* Note: this routine returns extra data bits for size detection. */
-int __devinit tulip_read_eeprom(struct net_device *dev, int location, int addr_len)
+int __devinit tulip_read_eeprom(long ioaddr, int location, int addr_len)
 {
 	int i;
 	unsigned retval = 0;
-	struct tulip_private *tp = dev->priv;
-	void __iomem *ee_addr = tp->base_addr + CSR9;
+	long ee_addr = ioaddr + CSR9;
 	int read_cmd = location | (EE_READ_CMD << addr_len);
 
-	iowrite32(EE_ENB & ~EE_CS, ee_addr);
-	iowrite32(EE_ENB, ee_addr);
+	outl(EE_ENB & ~EE_CS, ee_addr);
+	outl(EE_ENB, ee_addr);
 
 	/* Shift the read command bits out. */
 	for (i = 4 + addr_len; i >= 0; i--) {
 		short dataval = (read_cmd & (1 << i)) ? EE_DATA_WRITE : 0;
-		iowrite32(EE_ENB | dataval, ee_addr);
+		outl(EE_ENB | dataval, ee_addr);
 		eeprom_delay();
-		iowrite32(EE_ENB | dataval | EE_SHIFT_CLK, ee_addr);
+		outl(EE_ENB | dataval | EE_SHIFT_CLK, ee_addr);
 		eeprom_delay();
-		retval = (retval << 1) | ((ioread32(ee_addr) & EE_DATA_READ) ? 1 : 0);
+		retval = (retval << 1) | ((inl(ee_addr) & EE_DATA_READ) ? 1 : 0);
 	}
-	iowrite32(EE_ENB, ee_addr);
+	outl(EE_ENB, ee_addr);
 	eeprom_delay();
 
 	for (i = 16; i > 0; i--) {
-		iowrite32(EE_ENB | EE_SHIFT_CLK, ee_addr);
+		outl(EE_ENB | EE_SHIFT_CLK, ee_addr);
 		eeprom_delay();
-		retval = (retval << 1) | ((ioread32(ee_addr) & EE_DATA_READ) ? 1 : 0);
-		iowrite32(EE_ENB, ee_addr);
+		retval = (retval << 1) | ((inl(ee_addr) & EE_DATA_READ) ? 1 : 0);
+		outl(EE_ENB, ee_addr);
 		eeprom_delay();
 	}
 
 	/* Terminate the EEPROM access. */
-	iowrite32(EE_ENB & ~EE_CS, ee_addr);
-	return (tp->flags & HAS_SWAPPED_SEEPROM) ? swab16(retval) : retval;
+	outl(EE_ENB & ~EE_CS, ee_addr);
+	return retval;
 }
 

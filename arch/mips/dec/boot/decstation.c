@@ -1,6 +1,7 @@
 /*
  * arch/mips/dec/decstation.c
  */
+#include <linux/config.h>
 
 #define RELOC
 #define INITRD
@@ -25,6 +26,7 @@
 #define INITRD_SIZE (*(unsigned long *) (PARAM+0x21c))
 
 extern int _ftext, _end;		/* begin and end of kernel image */
+extern void *__rd_start, *__rd_end;	/* begin and end of ramdisk image */
 extern void kernel_entry(int, char **, unsigned long, int *);
 
 void * memcpy(void * dest, const void *src, unsigned int count)
@@ -68,7 +70,7 @@ void dec_entry(int argc, char **argv,
 
 #ifdef RELOC
 	/*
-	 * Now copy kernel image to its destination.
+	 * Now copy kernel image to it's destination.
 	 */
 	len = ((unsigned long) (&_end) - k_start);
 	memcpy((void *)k_start, &_ftext, len);
@@ -78,6 +80,12 @@ void dec_entry(int argc, char **argv,
 		rex_clear_cache = (void (*)(void)) * (prom_vec + REX_PROM_CLEARCACHE);
 		rex_clear_cache();
 	}
+
+#ifdef CONFIG_BLK_DEV_INITRD
+	LOADER_TYPE = 1;
+	INITRD_START = (long)&__rd_start;
+	INITRD_SIZE = (long)&__rd_end - (long)&__rd_start;
+#endif
 
 	kernel_entry(argc, argv, magic, prom_vec);
 }

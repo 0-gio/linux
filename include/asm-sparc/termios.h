@@ -1,4 +1,4 @@
-/* $Id: termios.h,v 1.32 2001/06/01 08:12:11 davem Exp $ */
+/* $Id: termios.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _SPARC_TERMIOS_H
 #define _SPARC_TERMIOS_H
 
@@ -73,7 +73,6 @@ struct winsize {
 #define N_HCI		15  /* Bluetooth HCI UART */
 
 #ifdef __KERNEL__
-#include <linux/module.h>
 
 /*
  * c_cc characters in the termio structure.  Oh, how I love being
@@ -93,7 +92,7 @@ struct winsize {
 	reprint=^R	discard=^U	werase=^W	lnext=^V
 	vmin=\1         vtime=\0
 */
-#define INIT_C_CC "\003\034\177\025\004\000\000\000\021\023\032\031\022\025\027\026\001"
+#define INIT_C_CC "\003\034\177\025\004\000\000\000\021\023\032\031\022\025\027\026\001\000"
 
 /*
  * Translate a "termio" structure into a "termios". Ugh.

@@ -28,19 +28,20 @@
 
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/pci.h>
 #include <linux/init.h>
-#include <linux/netdevice.h>
-#include <linux/trdevice.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
 #include <asm/irq.h>
 
+#include <linux/netdevice.h>
+#include <linux/trdevice.h>
 #include "tms380tr.h"
 
-static char version[] __devinitdata =
+static char version[] __initdata =
 "tmspci.c: v1.02 23/11/2000 by Adam Fritzler\n";
 
 #define TMS_PCI_IO_EXTENT 32
@@ -57,7 +58,7 @@ static struct card_info card_info_table[] = {
 	{ {0x03, 0x01}, "3Com Token Link Velocity"},
 };
 
-static struct pci_device_id tmspci_pci_tbl[] = {
+static struct pci_device_id tmspci_pci_tbl[] __initdata = {
 	{ PCI_VENDOR_ID_COMPAQ, PCI_DEVICE_ID_COMPAQ_TOKENRING, PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0 },
 	{ PCI_VENDOR_ID_SYSKONNECT, PCI_DEVICE_ID_SYSKONNECT_TR, PCI_ANY_ID, PCI_ANY_ID, 0, 0, 1 },
 	{ PCI_VENDOR_ID_TCONRAD, PCI_DEVICE_ID_TCONRAD_TOKENRING, PCI_ANY_ID, PCI_ANY_ID, 0, 0, 2 },
@@ -91,7 +92,7 @@ static void tms_pci_sifwritew(struct net_device *dev, unsigned short val, unsign
 	outw(val, dev->base_addr + reg);
 }
 
-static int __devinit tms_pci_attach(struct pci_dev *pdev, const struct pci_device_id *ent)
+static int __init tms_pci_attach(struct pci_dev *pdev, const struct pci_device_id *ent)
 {	
 	static int versionprinted;
 	struct net_device *dev;
@@ -112,11 +113,11 @@ static int __devinit tms_pci_attach(struct pci_dev *pdev, const struct pci_devic
 	pci_ioaddr = pci_resource_start (pdev, 0);
 
 	/* At this point we have found a valid card. */
-	dev = alloc_trdev(sizeof(struct net_local));
+	dev = init_trdev(NULL, 0);
 	if (!dev)
 		return -ENOMEM;
 	SET_MODULE_OWNER(dev);
-
+		
 	if (!request_region(pci_ioaddr, TMS_PCI_IO_EXTENT, dev->name)) {
 		ret = -EBUSY;
 		goto err_out_trdev;
@@ -163,24 +164,23 @@ static int __devinit tms_pci_attach(struct pci_dev *pdev, const struct pci_devic
 
 	dev->open = tms380tr_open;
 	dev->stop = tms380tr_close;
-	pci_set_drvdata(pdev, dev);
-	SET_NETDEV_DEV(dev, &pdev->dev);
 
-	ret = register_netdev(dev);
+	ret = register_trdev(dev);
 	if (ret)
 		goto err_out_tmsdev;
 	
+	pci_set_drvdata(pdev, dev);
 	return 0;
 
 err_out_tmsdev:
-	pci_set_drvdata(pdev, NULL);
 	tmsdev_term(dev);
 err_out_irq:
 	free_irq(pdev->irq, dev);
 err_out_region:
 	release_region(pci_ioaddr, TMS_PCI_IO_EXTENT);
 err_out_trdev:
-	free_netdev(dev);
+	unregister_netdev(dev);
+	kfree(dev);
 	return ret;
 }
 
@@ -191,7 +191,7 @@ err_out_trdev:
  * Calling this on a board that does not support it can be a very
  * dangerous thing.  The Madge board, for instance, will lock your
  * machine hard when this is called.  Luckily, its supported in a
- * separate driver.  --ASF
+ * seperate driver.  --ASF
  */
 static void tms_pci_read_eeprom(struct net_device *dev)
 {
@@ -220,7 +220,7 @@ static unsigned short tms_pci_setnselout_pins(struct net_device *dev)
 	return val;
 }
 
-static void __devexit tms_pci_detach (struct pci_dev *pdev)
+static void __exit tms_pci_detach (struct pci_dev *pdev)
 {
 	struct net_device *dev = pci_get_drvdata(pdev);
 
@@ -230,20 +230,27 @@ static void __devexit tms_pci_detach (struct pci_dev *pdev)
 	release_region(dev->base_addr, TMS_PCI_IO_EXTENT);
 	free_irq(dev->irq, dev);
 	tmsdev_term(dev);
-	free_netdev(dev);
+	kfree(dev);
 	pci_set_drvdata(pdev, NULL);
 }
 
 static struct pci_driver tms_pci_driver = {
-	.name		= "tmspci",
-	.id_table	= tmspci_pci_tbl,
-	.probe		= tms_pci_attach,
-	.remove		= __devexit_p(tms_pci_detach),
+	name:		"tmspci",
+	id_table:	tmspci_pci_tbl,
+	probe:		tms_pci_attach,
+	remove:		tms_pci_detach,
 };
 
 static int __init tms_pci_init (void)
 {
-	return pci_register_driver(&tms_pci_driver);
+	int rc = pci_register_driver (&tms_pci_driver);
+	if (rc < 0)
+		return rc;
+	if (rc == 0) {
+		pci_unregister_driver (&tms_pci_driver);
+		return -ENODEV;
+	}
+	return 0;
 }
 
 static void __exit tms_pci_rmmod (void)
@@ -254,3 +261,14 @@ static void __exit tms_pci_rmmod (void)
 module_init(tms_pci_init);
 module_exit(tms_pci_rmmod);
 
+
+/*
+ * Local variables:
+ *  compile-command: "gcc -DMODVERSIONS  -DMODULE -D__KERNEL__ -Wall -Wstrict-prototypes -O6 -fomit-frame-pointer -I/usr/src/linux/drivers/net/tokenring/ -c tmspci.c"
+ *  alt-compile-command: "gcc -DMODULE -D__KERNEL__ -Wall -Wstrict-prototypes -O6 -fomit-frame-pointer -I/usr/src/linux/drivers/net/tokenring/ -c tmspci.c"
+ *  c-set-style "K&R"
+ *  c-indent-level: 8
+ *  c-basic-offset: 8
+ *  tab-width: 8
+ * End:
+ */

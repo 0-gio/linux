@@ -5,8 +5,8 @@
  *
  * Copyright (C) 1996, 1997, 1998, 2000, 2001 by Ralf Baechle
  */
-#ifndef _ASM_WATCH_H
-#define _ASM_WATCH_H
+#ifndef __ASM_WATCH_H
+#define __ASM_WATCH_H
 
 #include <linux/linkage.h>
 
@@ -18,18 +18,20 @@ enum wref_type {
 	wr_load = 2
 };
 
+extern char watch_available;
+
 extern asmlinkage void __watch_set(unsigned long addr, enum wref_type ref);
 extern asmlinkage void __watch_clear(void);
 extern asmlinkage void __watch_reenable(void);
 
 #define watch_set(addr, ref)					\
-	if (cpu_has_watch)					\
+	if (watch_available)					\
 		__watch_set(addr, ref)
 #define watch_clear()						\
-	if (cpu_has_watch)					\
+	if (watch_available)					\
 		__watch_clear()
 #define watch_reenable()					\
-	if (cpu_has_watch)					\
+	if (watch_available)					\
 		__watch_reenable()
 
-#endif /* _ASM_WATCH_H */
+#endif /* __ASM_WATCH_H */

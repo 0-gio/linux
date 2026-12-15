@@ -1,6 +1,6 @@
 /* -*- linux-c -*-
  *
- *	$Id: sysrq.c,v 1.15 1998/08/23 14:56:41 mj Exp $
+ *	$Id: sysrq.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *	Linux Magic System Request Key Hacks
  *
@@ -26,26 +26,49 @@
 #include <linux/kbd_kern.h>
 #include <linux/quotaops.h>
 #include <linux/smp_lock.h>
-#include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/suspend.h>
-#include <linux/writeback.h>
-#include <linux/buffer_head.h>		/* for fsync_bdev() */
-#include <linux/swap.h>
+
 #include <linux/spinlock.h>
-#include <linux/vt_kern.h>
-#include <linux/workqueue.h>
-#include <linux/kexec.h>
 
 #include <asm/ptrace.h>
+#ifdef CONFIG_KGDB_SYSRQ
+#include <asm/kgdb.h>
+#define  GDB_OP &kgdb_op
+static struct sysrq_key_op kgdb_op={
+	handler:	(void*)breakpoint,
+	help_msg:	"kGdb ",
+	action_msg:	"Debug breakpoint\n",
+};
+
+#else
+#define  GDB_OP NULL
+#endif
+static void kill_current(int key, struct pt_regs *pt_regs,
+		struct kbd_struct *kbd, struct tty_struct *tty)
+{
+        printk("%-8s\n",current->comm);
+	force_sig(SIGKILL, current);
+	return;
+}
+static struct sysrq_key_op kill_current_op={
+	handler:	kill_current,
+	help_msg:	"kill_Current",
+	action_msg:	"Kill ",
+};
+
+
+extern void reset_vc(unsigned int);
+extern struct list_head super_blocks;
 
 /* Whether we react on sysrq keys or just ignore them */
 int sysrq_enabled = 1;
 
+/* Machine specific power off function */
+void (*sysrq_power_off)(void);
+
 /* Loglevel sysrq handler */
 static void sysrq_handle_loglevel(int key, struct pt_regs *pt_regs,
-				  struct tty_struct *tty) 
-{
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	int i;
 	i = key - '0';
 	console_loglevel = 7;
@@ -53,102 +76,192 @@ static void sysrq_handle_loglevel(int key, struct pt_regs *pt_regs,
 	console_loglevel = i;
 }	
 static struct sysrq_key_op sysrq_loglevel_op = {
-	.handler	= sysrq_handle_loglevel,
-	.help_msg	= "loglevel0-8",
-	.action_msg	= "Changing Loglevel",
-	.enable_mask	= SYSRQ_ENABLE_LOG,
+	handler:	sysrq_handle_loglevel,
+	help_msg:	"loglevel0-8",
+	action_msg:	"Changing Loglevel",
 };
 
 
 /* SAK sysrq handler */
 #ifdef CONFIG_VT
 static void sysrq_handle_SAK(int key, struct pt_regs *pt_regs,
-			     struct tty_struct *tty) 
-{
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	if (tty)
 		do_SAK(tty);
-	reset_vc(vc_cons[fg_console].d);
+	reset_vc(fg_console);
 }
 static struct sysrq_key_op sysrq_SAK_op = {
-	.handler	= sysrq_handle_SAK,
-	.help_msg	= "saK",
-	.action_msg	= "SAK",
-	.enable_mask	= SYSRQ_ENABLE_KEYBOARD,
+	handler:	sysrq_handle_SAK,
+	help_msg:	"saK",
+	action_msg:	"SAK",
 };
 #endif
 
-#ifdef CONFIG_VT
+
 /* unraw sysrq handler */
 static void sysrq_handle_unraw(int key, struct pt_regs *pt_regs,
-			       struct tty_struct *tty) 
-{
-	struct kbd_struct *kbd = &kbd_table[fg_console];
-
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	if (kbd)
 		kbd->kbdmode = VC_XLATE;
 }
 static struct sysrq_key_op sysrq_unraw_op = {
-	.handler	= sysrq_handle_unraw,
-	.help_msg	= "unRaw",
-	.action_msg	= "Keyboard mode set to XLATE",
-	.enable_mask	= SYSRQ_ENABLE_KEYBOARD,
+	handler:	sysrq_handle_unraw,
+	help_msg:	"unRaw",
+	action_msg:	"Keyboard mode set to XLATE",
 };
-#endif /* CONFIG_VT */
 
-#ifdef CONFIG_KEXEC
-/* crashdump sysrq handler */
-static void sysrq_handle_crashdump(int key, struct pt_regs *pt_regs,
-				struct tty_struct *tty)
-{
-	crash_kexec(pt_regs);
-}
-static struct sysrq_key_op sysrq_crashdump_op = {
-	.handler	= sysrq_handle_crashdump,
-	.help_msg	= "Crashdump",
-	.action_msg	= "Trigger a crashdump",
-	.enable_mask	= SYSRQ_ENABLE_DUMP,
-};
-#endif
 
 /* reboot sysrq handler */
 static void sysrq_handle_reboot(int key, struct pt_regs *pt_regs,
-				struct tty_struct *tty) 
-{
-	local_irq_enable();
-	emergency_restart();
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	machine_restart(NULL);
 }
-
 static struct sysrq_key_op sysrq_reboot_op = {
-	.handler	= sysrq_handle_reboot,
-	.help_msg	= "reBoot",
-	.action_msg	= "Resetting",
-	.enable_mask	= SYSRQ_ENABLE_BOOT,
+	handler:	sysrq_handle_reboot,
+	help_msg:	"reBoot",
+	action_msg:	"Resetting",
 };
 
-static void sysrq_handle_sync(int key, struct pt_regs *pt_regs,
-			      struct tty_struct *tty) 
-{
-	emergency_sync();
+
+
+/* SYNC SYSRQ HANDLERS BLOCK */
+
+/* do_emergency_sync helper function */
+/* Guesses if the device is a local hard drive */
+static int is_local_disk(kdev_t dev) {
+	unsigned int major;
+	major = MAJOR(dev);
+
+	switch (major) {
+	case IDE0_MAJOR:
+	case IDE1_MAJOR:
+	case IDE2_MAJOR:
+	case IDE3_MAJOR:
+	case IDE4_MAJOR:
+	case IDE5_MAJOR:
+	case IDE6_MAJOR:
+	case IDE7_MAJOR:
+	case IDE8_MAJOR:
+	case IDE9_MAJOR:
+	case SCSI_DISK0_MAJOR:
+	case SCSI_DISK1_MAJOR:
+	case SCSI_DISK2_MAJOR:
+	case SCSI_DISK3_MAJOR:
+	case SCSI_DISK4_MAJOR:
+	case SCSI_DISK5_MAJOR:
+	case SCSI_DISK6_MAJOR:
+	case SCSI_DISK7_MAJOR:
+	case XT_DISK_MAJOR:
+		return 1;
+	default:
+		return 0;
+	}
 }
 
+/* do_emergency_sync helper function */
+static void go_sync(struct super_block *sb, int remount_flag)
+{
+	int orig_loglevel;
+	orig_loglevel = console_loglevel;
+	console_loglevel = 7;
+	printk(KERN_INFO "%sing device %s ... ",
+	       remount_flag ? "Remount" : "Sync",
+	       kdevname(sb->s_dev));
+
+	if (remount_flag) { /* Remount R/O */
+		int ret, flags;
+		struct list_head *p;
+
+		if (sb->s_flags & MS_RDONLY) {
+			printk("R/O\n");
+			return;
+		}
+
+		file_list_lock();
+		for (p = sb->s_files.next; p != &sb->s_files; p = p->next) {
+			struct file *file = list_entry(p, struct file, f_list);
+			if (file->f_dentry && file_count(file)
+				&& S_ISREG(file->f_dentry->d_inode->i_mode))
+				file->f_mode &= ~2;
+		}
+		file_list_unlock();
+		DQUOT_OFF(sb);
+		fsync_dev(sb->s_dev);
+		flags = MS_RDONLY;
+		if (sb->s_op && sb->s_op->remount_fs) {
+			ret = sb->s_op->remount_fs(sb, &flags, NULL);
+			if (ret)
+				printk("error %d\n", ret);
+			else {
+				sb->s_flags = (sb->s_flags & ~MS_RMT_MASK) | (flags & MS_RMT_MASK);
+				printk("OK\n");
+			}
+		} else
+			printk("nothing to do\n");
+	} else { /* Sync only */
+		fsync_dev(sb->s_dev);
+		printk("OK\n");
+	}
+	console_loglevel = orig_loglevel;
+}
+/*
+ * Emergency Sync or Unmount. We cannot do it directly, so we set a special
+ * flag and wake up the bdflush kernel thread which immediately calls this function.
+ * We process all mounted hard drives first to recover from crashed experimental
+ * block devices and malfunctional network filesystems.
+ */
+
+int emergency_sync_scheduled;
+
+void do_emergency_sync(void) {
+	struct super_block *sb;
+	int remount_flag;
+	int orig_loglevel;
+
+	lock_kernel();
+	remount_flag = (emergency_sync_scheduled == EMERG_REMOUNT);
+	emergency_sync_scheduled = 0;
+
+	for (sb = sb_entry(super_blocks.next);
+	     sb != sb_entry(&super_blocks); 
+	     sb = sb_entry(sb->s_list.next))
+		if (is_local_disk(sb->s_dev))
+			go_sync(sb, remount_flag);
+
+	for (sb = sb_entry(super_blocks.next);
+	     sb != sb_entry(&super_blocks); 
+	     sb = sb_entry(sb->s_list.next))
+		if (!is_local_disk(sb->s_dev) && MAJOR(sb->s_dev))
+			go_sync(sb, remount_flag);
+
+	unlock_kernel();
+
+	orig_loglevel = console_loglevel;
+	console_loglevel = 7;
+	printk(KERN_INFO "Done.\n");
+	console_loglevel = orig_loglevel;
+}
+
+static void sysrq_handle_sync(int key, struct pt_regs *pt_regs,
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	emergency_sync_scheduled = EMERG_SYNC;
+	wakeup_bdflush();
+}
 static struct sysrq_key_op sysrq_sync_op = {
-	.handler	= sysrq_handle_sync,
-	.help_msg	= "Sync",
-	.action_msg	= "Emergency Sync",
-	.enable_mask	= SYSRQ_ENABLE_SYNC,
+	handler:	sysrq_handle_sync,
+	help_msg:	"Sync",
+	action_msg:	"Emergency Sync",
 };
 
 static void sysrq_handle_mountro(int key, struct pt_regs *pt_regs,
-				 struct tty_struct *tty) 
-{
-	emergency_remount();
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	emergency_sync_scheduled = EMERG_REMOUNT;
+	wakeup_bdflush();
 }
-
 static struct sysrq_key_op sysrq_mountro_op = {
-	.handler	= sysrq_handle_mountro,
-	.help_msg	= "Unmount",
-	.action_msg	= "Emergency Remount R/O",
-	.enable_mask	= SYSRQ_ENABLE_REMOUNT,
+	handler:	sysrq_handle_mountro,
+	help_msg:	"Unmount",
+	action_msg:	"Emergency Remount R/O",
 };
 
 /* END SYNC SYSRQ HANDLERS BLOCK */
@@ -157,42 +270,36 @@ static struct sysrq_key_op sysrq_mountro_op = {
 /* SHOW SYSRQ HANDLERS BLOCK */
 
 static void sysrq_handle_showregs(int key, struct pt_regs *pt_regs,
-				  struct tty_struct *tty) 
-{
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	if (pt_regs)
 		show_regs(pt_regs);
 }
 static struct sysrq_key_op sysrq_showregs_op = {
-	.handler	= sysrq_handle_showregs,
-	.help_msg	= "showPc",
-	.action_msg	= "Show Regs",
-	.enable_mask	= SYSRQ_ENABLE_DUMP,
+	handler:	sysrq_handle_showregs,
+	help_msg:	"showPc",
+	action_msg:	"Show Regs",
 };
 
 
 static void sysrq_handle_showstate(int key, struct pt_regs *pt_regs,
-				   struct tty_struct *tty) 
-{
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	show_state();
 }
 static struct sysrq_key_op sysrq_showstate_op = {
-	.handler	= sysrq_handle_showstate,
-	.help_msg	= "showTasks",
-	.action_msg	= "Show State",
-	.enable_mask	= SYSRQ_ENABLE_DUMP,
+	handler:	sysrq_handle_showstate,
+	help_msg:	"showTasks",
+	action_msg:	"Show State",
 };
 
 
 static void sysrq_handle_showmem(int key, struct pt_regs *pt_regs,
-				 struct tty_struct *tty) 
-{
+		struct kbd_struct *kbd, struct tty_struct *tty) {
 	show_mem();
 }
 static struct sysrq_key_op sysrq_showmem_op = {
-	.handler	= sysrq_handle_showmem,
-	.help_msg	= "showMem",
-	.action_msg	= "Show Memory",
-	.enable_mask	= SYSRQ_ENABLE_DUMP,
+	handler:	sysrq_handle_showmem,
+	help_msg:	"showMem",
+	action_msg:	"Show Memory",
 };
 
 /* SHOW SYSRQ HANDLERS BLOCK */
@@ -202,77 +309,59 @@ static struct sysrq_key_op sysrq_showmem_op = {
 
 /* signal sysrq helper function
  * Sends a signal to all user processes */
-static void send_sig_all(int sig)
+static void send_sig_all(int sig, int even_init)
 {
 	struct task_struct *p;
 
-	for_each_process(p) {
-		if (p->mm && p->pid != 1)
-			/* Not swapper, init nor kernel thread */
-			force_sig(sig, p);
+	for_each_task(p) {
+		if (p->mm) { /* Not swapper nor kernel thread */
+			if (p->pid == 1 && even_init)
+				/* Ugly hack to kill init */
+				p->pid = 0x8000;
+			if (p->pid != 1)
+				force_sig(sig, p);
+		}
 	}
 }
 
 static void sysrq_handle_term(int key, struct pt_regs *pt_regs,
-			      struct tty_struct *tty) 
-{
-	send_sig_all(SIGTERM);
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	send_sig_all(SIGTERM, 0);
 	console_loglevel = 8;
 }
 static struct sysrq_key_op sysrq_term_op = {
-	.handler	= sysrq_handle_term,
-	.help_msg	= "tErm",
-	.action_msg	= "Terminate All Tasks",
-	.enable_mask	= SYSRQ_ENABLE_SIGNAL,
-};
-
-static void moom_callback(void *ignored)
-{
-	out_of_memory(GFP_KERNEL, 0);
-}
-
-static DECLARE_WORK(moom_work, moom_callback, NULL);
-
-static void sysrq_handle_moom(int key, struct pt_regs *pt_regs,
-			      struct tty_struct *tty)
-{
-	schedule_work(&moom_work);
-}
-static struct sysrq_key_op sysrq_moom_op = {
-	.handler	= sysrq_handle_moom,
-	.help_msg	= "Full",
-	.action_msg	= "Manual OOM execution",
+	handler:	sysrq_handle_term,
+	help_msg:	"tErm",
+	action_msg:	"Terminate All Tasks",
 };
 
 static void sysrq_handle_kill(int key, struct pt_regs *pt_regs,
-			      struct tty_struct *tty) 
-{
-	send_sig_all(SIGKILL);
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	send_sig_all(SIGKILL, 0);
 	console_loglevel = 8;
 }
 static struct sysrq_key_op sysrq_kill_op = {
-	.handler	= sysrq_handle_kill,
-	.help_msg	= "kIll",
-	.action_msg	= "Kill All Tasks",
-	.enable_mask	= SYSRQ_ENABLE_SIGNAL,
+	handler:	sysrq_handle_kill,
+	help_msg:	"kIll",
+	action_msg:	"Kill All Tasks",
+};
+
+static void sysrq_handle_killall(int key, struct pt_regs *pt_regs,
+		struct kbd_struct *kbd, struct tty_struct *tty) {
+	send_sig_all(SIGKILL, 1);
+	console_loglevel = 8;
+}
+static struct sysrq_key_op sysrq_killall_op = {
+	handler:	sysrq_handle_killall,
+	help_msg:	"killalL",
+	action_msg:	"Kill All Tasks (even init)",
 };
 
 /* END SIGNAL SYSRQ HANDLERS BLOCK */
 
-static void sysrq_handle_unrt(int key, struct pt_regs *pt_regs,
-				struct tty_struct *tty)
-{
-	normalize_rt_tasks();
-}
-static struct sysrq_key_op sysrq_unrt_op = {
-	.handler	= sysrq_handle_unrt,
-	.help_msg	= "Nice",
-	.action_msg	= "Nice All RT Tasks",
-	.enable_mask	= SYSRQ_ENABLE_RTNICE,
-};
 
 /* Key Operations table and lock */
-static DEFINE_SPINLOCK(sysrq_key_table_lock);
+static spinlock_t sysrq_key_table_lock = SPIN_LOCK_UNLOCKED;
 #define SYSRQ_KEY_TABLE_LENGTH 36
 static struct sysrq_key_op *sysrq_key_table[SYSRQ_KEY_TABLE_LENGTH] = {
 /* 0 */	&sysrq_loglevel_op,
@@ -286,18 +375,14 @@ static struct sysrq_key_op *sysrq_key_table[SYSRQ_KEY_TABLE_LENGTH] = {
 /* 8 */	&sysrq_loglevel_op,
 /* 9 */	&sysrq_loglevel_op,
 /* a */	NULL, /* Don't use for system provided sysrqs,
-		 it is handled specially on the sparc
-		 and will never arrive */
+		 it is handled specially on the spark
+		 and will never arive */
 /* b */	&sysrq_reboot_op,
-#ifdef CONFIG_KEXEC
-/* c */ &sysrq_crashdump_op,
-#else
-/* c */	NULL,
-#endif
-/* d */ NULL,
+/* c */	&kill_current_op,
+/* d */	NULL,
 /* e */	&sysrq_term_op,
-/* f */	&sysrq_moom_op,
-/* g */	NULL,
+/* f */	NULL,
+/* g */	GDB_OP,
 /* h */	NULL,
 /* i */	&sysrq_kill_op,
 /* j */	NULL,
@@ -306,40 +391,44 @@ static struct sysrq_key_op *sysrq_key_table[SYSRQ_KEY_TABLE_LENGTH] = {
 #else
 /* k */	NULL,
 #endif
-/* l */	NULL,
+/* l */	&sysrq_killall_op,
 /* m */	&sysrq_showmem_op,
-/* n */	&sysrq_unrt_op,
+/* n */	NULL,
 /* o */	NULL, /* This will often be registered
 		 as 'Off' at init time */
 /* p */	&sysrq_showregs_op,
 /* q */	NULL,
-#ifdef CONFIG_VT
 /* r */	&sysrq_unraw_op,
-#else
-/* r */ NULL,
-#endif
 /* s */	&sysrq_sync_op,
 /* t */	&sysrq_showstate_op,
 /* u */	&sysrq_mountro_op,
-/* v */	NULL, /* May be assigned at init time by SMP VOYAGER */
+/* v */	NULL,
 /* w */	NULL,
 /* x */	NULL,
-/* y */	NULL,
+/* w */	NULL,
 /* z */	NULL
 };
 
 /* key2index calculation, -1 on invalid index */
-static int sysrq_key_table_key2index(int key) {
+static __inline__ int sysrq_key_table_key2index(int key) {
 	int retval;
-	if ((key >= '0') && (key <= '9')) {
+	if ((key >= '0') & (key <= '9')) {
 		retval = key - '0';
-	} else if ((key >= 'a') && (key <= 'z')) {
+	} else if ((key >= 'a') & (key <= 'z')) {
 		retval = key + 10 - 'a';
 	} else {
 		retval = -1;
 	}
 	return retval;
 }
+
+/*
+ * table lock and unlocking functions, exposed to modules
+ */
+
+void __sysrq_lock_table (void) { spin_lock(&sysrq_key_table_lock); }
+
+void __sysrq_unlock_table (void) { spin_unlock(&sysrq_key_table_lock); }
 
 /*
  * get and put functions for the table, exposed to modules.
@@ -363,35 +452,44 @@ void __sysrq_put_key_op (int key, struct sysrq_key_op *op_p) {
 }
 
 /*
+ * This function is called by the keyboard handler when SysRq is pressed
+ * and any other keycode arrives.
+ */
+
+void handle_sysrq(int key, struct pt_regs *pt_regs,
+		  struct kbd_struct *kbd, struct tty_struct *tty) {
+	if (!sysrq_enabled)
+		return;
+
+	__sysrq_lock_table();
+	__handle_sysrq_nolock(key, pt_regs, kbd, tty);
+	__sysrq_unlock_table();
+}
+
+/*
  * This is the non-locking version of handle_sysrq
  * It must/can only be called by sysrq key handlers,
  * as they are inside of the lock
  */
 
-void __handle_sysrq(int key, struct pt_regs *pt_regs, struct tty_struct *tty, int check_mask)
-{
+void __handle_sysrq_nolock(int key, struct pt_regs *pt_regs,
+		  struct kbd_struct *kbd, struct tty_struct *tty) {
 	struct sysrq_key_op *op_p;
 	int orig_log_level;
 	int i, j;
-	unsigned long flags;
+	
+	if (!sysrq_enabled)
+		return;
 
-	spin_lock_irqsave(&sysrq_key_table_lock, flags);
 	orig_log_level = console_loglevel;
 	console_loglevel = 7;
 	printk(KERN_INFO "SysRq : ");
 
         op_p = __sysrq_get_key_op(key);
         if (op_p) {
-		/* Should we check for enabled operations (/proc/sysrq-trigger should not)
-		 * and is the invoked operation enabled? */
-		if (!check_mask || sysrq_enabled == 1 ||
-		    (sysrq_enabled & op_p->enable_mask)) {
-			printk ("%s\n", op_p->action_msg);
-			console_loglevel = orig_log_level;
-			op_p->handler(key, pt_regs, tty);
-		}
-		else
-			printk("This sysrq operation is disabled.\n");
+		printk ("%s\n", op_p->action_msg);
+		console_loglevel = orig_log_level;
+		op_p->handler(key, pt_regs, kbd, tty);
 	} else {
 		printk("HELP : ");
 		/* Only print the help msg once per handler */
@@ -404,49 +502,11 @@ void __handle_sysrq(int key, struct pt_regs *pt_regs, struct tty_struct *tty, in
 		printk ("\n");
 		console_loglevel = orig_log_level;
 	}
-	spin_unlock_irqrestore(&sysrq_key_table_lock, flags);
-}
-
-/*
- * This function is called by the keyboard handler when SysRq is pressed
- * and any other keycode arrives.
- */
-
-void handle_sysrq(int key, struct pt_regs *pt_regs, struct tty_struct *tty)
-{
-	if (!sysrq_enabled)
-		return;
-	__handle_sysrq(key, pt_regs, tty, 1);
-}
-
-int __sysrq_swap_key_ops(int key, struct sysrq_key_op *insert_op_p,
-                                struct sysrq_key_op *remove_op_p) {
-
-	int retval;
-	unsigned long flags;
-
-	spin_lock_irqsave(&sysrq_key_table_lock, flags);
-	if (__sysrq_get_key_op(key) == remove_op_p) {
-		__sysrq_put_key_op(key, insert_op_p);
-		retval = 0;
-	} else {
-		retval = -1;
-	}
-	spin_unlock_irqrestore(&sysrq_key_table_lock, flags);
-
-	return retval;
-}
-
-int register_sysrq_key(int key, struct sysrq_key_op *op_p)
-{
-	return __sysrq_swap_key_ops(key, op_p, NULL);
-}
-
-int unregister_sysrq_key(int key, struct sysrq_key_op *op_p)
-{
-	return __sysrq_swap_key_ops(key, NULL, op_p);
 }
 
 EXPORT_SYMBOL(handle_sysrq);
-EXPORT_SYMBOL(register_sysrq_key);
-EXPORT_SYMBOL(unregister_sysrq_key);
+EXPORT_SYMBOL(__handle_sysrq_nolock);
+EXPORT_SYMBOL(__sysrq_lock_table);
+EXPORT_SYMBOL(__sysrq_unlock_table);
+EXPORT_SYMBOL(__sysrq_get_key_op);
+EXPORT_SYMBOL(__sysrq_put_key_op);

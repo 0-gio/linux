@@ -1,8 +1,11 @@
 /*
+ * BK Id: SCCS/s.atomic.h 1.21 11/28/01 13:29:57 paulus
+ */
+/*
  * PowerPC atomic operations
  */
 
-#ifndef _ASM_PPC_ATOMIC_H_
+#ifndef _ASM_PPC_ATOMIC_H_ 
 #define _ASM_PPC_ATOMIC_H_
 
 typedef struct { volatile int counter; } atomic_t;
@@ -12,15 +15,12 @@ typedef struct { volatile int counter; } atomic_t;
 #define ATOMIC_INIT(i)	{ (i) }
 
 #define atomic_read(v)		((v)->counter)
-#define atomic_set(v,i)		(((v)->counter) = (i))
 
 extern void atomic_clear_mask(unsigned long mask, unsigned long *addr);
 
 #ifdef CONFIG_SMP
-#define SMP_SYNC	"sync"
 #define SMP_ISYNC	"\n\tisync"
 #else
-#define SMP_SYNC	""
 #define SMP_ISYNC
 #endif
 
@@ -32,6 +32,8 @@ extern void atomic_clear_mask(unsigned long mask, unsigned long *addr);
 #else
 #define PPC405_ERR77(ra,rb)
 #endif
+
+#define atomic_set(v,i)		(((v)->counter) = (i))
 
 static __inline__ void atomic_add(int a, atomic_t *v)
 {
@@ -65,8 +67,6 @@ static __inline__ int atomic_add_return(int a, atomic_t *v)
 
 	return t;
 }
-
-#define atomic_add_negative(a, v)	(atomic_add_return((a), (v)) < 0)
 
 static __inline__ void atomic_sub(int a, atomic_t *v)
 {
@@ -134,16 +134,6 @@ static __inline__ int atomic_inc_return(atomic_t *v)
 	return t;
 }
 
-/*
- * atomic_inc_and_test - increment and test
- * @v: pointer of type atomic_t
- *
- * Atomically increments @v by 1
- * and returns true if the result is zero, or false for all
- * other cases.
- */
-#define atomic_inc_and_test(v) (atomic_inc_return(v) == 0)
-
 static __inline__ void atomic_dec(atomic_t *v)
 {
 	int t;
@@ -204,11 +194,10 @@ static __inline__ int atomic_dec_if_positive(atomic_t *v)
 	return t;
 }
 
-#define __MB	__asm__ __volatile__ (SMP_SYNC : : : "memory")
-#define smp_mb__before_atomic_dec()	__MB
-#define smp_mb__after_atomic_dec()	__MB
-#define smp_mb__before_atomic_inc()	__MB
-#define smp_mb__after_atomic_inc()	__MB
+#define smp_mb__before_atomic_dec()	smp_mb()
+#define smp_mb__after_atomic_dec()	smp_mb()
+#define smp_mb__before_atomic_inc()	smp_mb()
+#define smp_mb__after_atomic_inc()	smp_mb()
 
 #endif /* __KERNEL__ */
 #endif /* _ASM_PPC_ATOMIC_H_ */

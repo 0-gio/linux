@@ -1,4 +1,4 @@
-/* $Id: capi.h,v 1.6.6.2 2001/09/23 22:24:32 kai Exp $
+/* $Id: capi.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * ISDN lowlevel-module for the IBM ISDN-S0 Active 2000.
  *
@@ -138,7 +138,7 @@ typedef struct actcapi_ncpd {
 
 typedef struct actcapi_msg {
 	actcapi_msghdr hdr;
-	union {
+	union msg {
 		__u16 manuf_msg;
 		struct manufacturer_req_net {
 			__u16 manuf_msg;
@@ -336,11 +336,12 @@ actcapi_nextsmsg(act2000_card *card)
 	unsigned long flags;
 	unsigned short n;
 
-	spin_lock_irqsave(&card->mnlock, flags);
+	save_flags(flags);
+	cli();
 	n = card->msgnum;
 	card->msgnum++;
 	card->msgnum &= 0x7fff;
-	spin_unlock_irqrestore(&card->mnlock, flags);
+	restore_flags(flags);
 	return n;
 }
 #define DEBUG_MSG
@@ -350,6 +351,7 @@ actcapi_nextsmsg(act2000_card *card)
 extern int actcapi_chkhdr(act2000_card *, actcapi_msghdr *);
 extern int actcapi_listen_req(act2000_card *);
 extern int actcapi_manufacturer_req_net(act2000_card *);
+extern int actcapi_manufacturer_req_v42(act2000_card *, ulong);
 extern int actcapi_manufacturer_req_errh(act2000_card *);
 extern int actcapi_manufacturer_req_msn(act2000_card *);
 extern int actcapi_connect_req(act2000_card *, act2000_chan *, char *, char, int, int);

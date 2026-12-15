@@ -15,18 +15,19 @@
  */
 
 /* What ever you think about the ACI, version 0x07 is not very well!
- * I can't get frequency, 'tuner status', 'tuner flags' or mute/mono
+ * I cant get frequency, 'tuner status', 'tuner flags' or mute/mono
  * conditions...                Robert 
  */
 
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/videodev.h>
-#include "../../../sound/oss/aci.h"
+#include "../../sound/aci.h"
 #include "miropcm20-rds-core.h"
 
+static int users = 0;
 static int radio_nr = -1;
-module_param(radio_nr, int, 0);
+MODULE_PARM(radio_nr, "i");
 
 struct pcm20_device {
 	unsigned long freq;
@@ -61,7 +62,7 @@ static int pcm20_setfreq(struct pcm20_device *dev, unsigned long freq)
 	freql = freq & 0xff;
 	freqh = freq >> 8;
 
-	aci_rds_cmd(RDS_RESET, NULL, 0);
+	aci_rds_cmd(RDS_RESET, 0, 0);
 	pcm20_stereo(dev, 1);
 
 	return aci_rw_cmd(ACI_WRITE_TUNE, freql, freqh);
@@ -75,7 +76,9 @@ static int pcm20_getflags(struct pcm20_device *dev, __u32 *flags, __u16 *signal)
 
 	if ((i=aci_rw_cmd(ACI_READ_TUNERSTATION, -1, -1))<0)
 		return i;
-	pr_debug("check_sig: 0x%x\n", i);
+#if DEBUG
+	printk("check_sig: 0x%x\n", i);
+#endif
 	if (i & 0x80) {
 		/* no signal from tuner */
 		*flags=0;
@@ -91,7 +94,7 @@ static int pcm20_getflags(struct pcm20_device *dev, __u32 *flags, __u16 *signal)
 	} else {
 		/* stereo */
 		*flags=VIDEO_TUNER_STEREO_ON;
-		/* I can't see stereo, when forced to mono */
+		/* I cant see stereo, when forced to mono */
 		dev->stereo=1;
 	}
 
@@ -105,7 +108,9 @@ static int pcm20_getflags(struct pcm20_device *dev, __u32 *flags, __u16 *signal)
 
 	if ((i=aci_rds_cmd(RDS_RXVALUE, &buf, 1))<0)
 		return i;
-	pr_debug("rds-signal: %d\n", buf);
+#if DEBUG
+	printk("rds-signal: %d\n", buf);
+#endif
 	if (buf > 15) {
 		printk("miropcm20-radio: RX strengths unexpected high...\n");
 		buf=15;
@@ -117,84 +122,96 @@ static int pcm20_getflags(struct pcm20_device *dev, __u32 *flags, __u16 *signal)
 	return 0;
 }
 
-static int pcm20_do_ioctl(struct inode *inode, struct file *file,
-			  unsigned int cmd, void *arg)
+static int pcm20_ioctl(struct video_device *dev, unsigned int cmd, void *arg)
 {
-	struct video_device *dev = video_devdata(file);
-	struct pcm20_device *pcm20 = dev->priv;
+	struct pcm20_device *pcm20=dev->priv;
 	int i;
 	
 	switch(cmd)
 	{
 		case VIDIOCGCAP:
 		{
-			struct video_capability *v = arg;
-			memset(v,0,sizeof(*v));
-			v->type=VID_TYPE_TUNER;
-			strcpy(v->name, "Miro PCM20");
-			v->channels=1;
-			v->audios=1;
+			struct video_capability v;
+			v.type=VID_TYPE_TUNER;
+			strcpy(v.name, "Miro PCM20");
+			v.channels=1;
+			v.audios=1;
+			/* No we don't do pictures */
+			v.maxwidth=0;
+			v.maxheight=0;
+			v.minwidth=0;
+			v.minheight=0;
+			if(copy_to_user(arg,&v,sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCGTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner)	/* Only 1 tuner */ 
+			struct video_tuner v;
+			if(copy_from_user(&v, arg,sizeof(v))!=0) 
+				return -EFAULT;
+			if(v.tuner)	/* Only 1 tuner */ 
 				return -EINVAL;
-			v->rangelow=87*16000;
-			v->rangehigh=108*16000;
-			pcm20_getflags(pcm20, &v->flags, &v->signal);
-			v->flags|=VIDEO_TUNER_LOW;
-			v->mode=VIDEO_MODE_AUTO;
-			strcpy(v->name, "FM");
+			v.rangelow=87*16000;
+			v.rangehigh=108*16000;
+			pcm20_getflags(pcm20, &v.flags, &v.signal);
+			v.flags|=VIDEO_TUNER_LOW;
+			v.mode=VIDEO_MODE_AUTO;
+			strcpy(v.name, "FM");
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCSTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner!=0)
+			struct video_tuner v;
+			if(copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if(v.tuner!=0)
 				return -EINVAL;
 			/* Only 1 tuner so no setting needed ! */
 			return 0;
 		}
 		case VIDIOCGFREQ:
-		{
-			unsigned long *freq = arg;
-			*freq = pcm20->freq;
+			if(copy_to_user(arg, &pcm20->freq, sizeof(pcm20->freq)))
+				return -EFAULT;
 			return 0;
-		}
 		case VIDIOCSFREQ:
-		{
-			unsigned long *freq = arg;
-			pcm20->freq = *freq;
+			if(copy_from_user(&pcm20->freq, arg, sizeof(pcm20->freq)))
+				return -EFAULT;
 			i=pcm20_setfreq(pcm20, pcm20->freq);
-			pr_debug("First view (setfreq): 0x%x\n", i);
+#if DEBUG
+			printk("First view (setfreq): 0x%x\n", i);
+#endif
 			return i;
-		}
 		case VIDIOCGAUDIO:
 		{	
-			struct video_audio *v = arg;
-			memset(v,0, sizeof(*v));
-			v->flags=VIDEO_AUDIO_MUTABLE;
+			struct video_audio v;
+			memset(&v,0, sizeof(v));
+			v.flags=VIDEO_AUDIO_MUTABLE;
 			if (pcm20->muted)
-				v->flags|=VIDEO_AUDIO_MUTE;
-			v->mode=VIDEO_SOUND_STEREO;
+				v.flags|=VIDEO_AUDIO_MUTE;
+			v.mode=VIDEO_SOUND_STEREO;
 			if (pcm20->stereo)
-				v->mode|=VIDEO_SOUND_MONO;
-			/* v->step=2048; */
-			strcpy(v->name, "Radio");
+				v.mode|=VIDEO_SOUND_MONO;
+			/* v.step=2048; */
+			strcpy(v.name, "Radio");
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
 			return 0;			
 		}
 		case VIDIOCSAUDIO:
 		{
-			struct video_audio *v = arg;
-			if(v->audio) 
+			struct video_audio v;
+			if(copy_from_user(&v, arg, sizeof(v))) 
+				return -EFAULT;
+			if(v.audio) 
 				return -EINVAL;
 
-			pcm20_mute(pcm20, !!(v->flags&VIDEO_AUDIO_MUTE));
-			if(v->flags&VIDEO_SOUND_MONO)
+			pcm20_mute(pcm20, !!(v.flags&VIDEO_AUDIO_MUTE));
+			if(v.flags&VIDEO_SOUND_MONO)
 				pcm20_stereo(pcm20, 0);
-			if(v->flags&VIDEO_SOUND_STEREO)
+			if(v.flags&VIDEO_SOUND_STEREO)
 				pcm20_stereo(pcm20, 1);
 
 			return 0;
@@ -204,32 +221,36 @@ static int pcm20_do_ioctl(struct inode *inode, struct file *file,
 	}
 }
 
-static int pcm20_ioctl(struct inode *inode, struct file *file,
-		       unsigned int cmd, unsigned long arg)
+static int pcm20_open(struct video_device *dev, int flags)
 {
-	return video_usercopy(inode, file, cmd, arg, pcm20_do_ioctl);
+	if(users)
+		return -EBUSY;
+	users++;
+	MOD_INC_USE_COUNT;
+	return 0;
+}
+
+static void pcm20_close(struct video_device *dev)
+{
+	users--;
+	MOD_DEC_USE_COUNT;
 }
 
 static struct pcm20_device pcm20_unit = {
-	.freq   = 87*16000,
-	.muted  = 1,
-};
-
-static struct file_operations pcm20_fops = {
-	.owner		= THIS_MODULE,
-	.open           = video_exclusive_open,
-	.release        = video_exclusive_release,
-	.ioctl		= pcm20_ioctl,
-	.llseek         = no_llseek,
+	freq:   87*16000,
+	muted:  1,
+	stereo: 0
 };
 
 static struct video_device pcm20_radio = {
-	.owner		= THIS_MODULE,
-	.name		= "Miro PCM 20 radio",
-	.type		= VID_TYPE_TUNER,
-	.hardware	= VID_HARDWARE_RTRACK,
-	.fops           = &pcm20_fops,
-	.priv		= &pcm20_unit
+	owner:		THIS_MODULE,
+	name:		"Miro PCM 20 radio",
+	type:		VID_TYPE_TUNER,
+	hardware:	VID_HARDWARE_RTRACK,
+	open:		pcm20_open,
+	close:		pcm20_close,
+	ioctl:		pcm20_ioctl,
+	priv:		&pcm20_unit
 };
 
 static int __init pcm20_init(void)
@@ -253,6 +274,8 @@ static int __init pcm20_init(void)
 MODULE_AUTHOR("Ruurd Reitsma");
 MODULE_DESCRIPTION("A driver for the Miro PCM20 radio card.");
 MODULE_LICENSE("GPL");
+
+EXPORT_NO_SYMBOLS;
 
 static void __exit pcm20_cleanup(void)
 {

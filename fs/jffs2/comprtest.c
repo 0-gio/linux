@@ -1,4 +1,4 @@
-/* $Id: comprtest.c,v 1.5 2002/01/03 15:20:44 dwmw2 Exp $ */
+/* $Id: comprtest.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $ */
 
 #include <linux/kernel.h>
 #include <linux/string.h>

@@ -6,10 +6,8 @@
  * Portions derived from work (c) 1995,1996 Christian Vogelgsang.
  */
 
-#include <linux/buffer_head.h>
 #include <linux/string.h>
 #include <linux/efs_fs.h>
-#include <linux/smp_lock.h>
 
 static efs_ino_t efs_find_entry(struct inode *inode, const char *name, int len) {
 	struct buffer_head *bh;
@@ -26,7 +24,7 @@ static efs_ino_t efs_find_entry(struct inode *inode, const char *name, int len) 
 
 	for(block = 0; block < inode->i_blocks; block++) {
 
-		bh = sb_bread(inode->i_sb, efs_bmap(inode, block));
+		bh = bread(inode->i_dev, efs_bmap(inode, block), EFS_DIRBSIZE);
 		if (!bh) {
 			printk(KERN_ERR "EFS: find_entry(): failed to read dir block %d\n", block);
 			return 0;
@@ -57,54 +55,22 @@ static efs_ino_t efs_find_entry(struct inode *inode, const char *name, int len) 
 	return(0);
 }
 
-struct dentry *efs_lookup(struct inode *dir, struct dentry *dentry, struct nameidata *nd) {
+struct dentry *efs_lookup(struct inode *dir, struct dentry *dentry) {
 	efs_ino_t inodenum;
-	struct inode * inode = NULL;
+	struct inode * inode;
 
-	lock_kernel();
+	if (!dir || !S_ISDIR(dir->i_mode))
+		return ERR_PTR(-ENOENT);
+
+	inode = NULL;
+
 	inodenum = efs_find_entry(dir, dentry->d_name.name, dentry->d_name.len);
 	if (inodenum) {
-		if (!(inode = iget(dir->i_sb, inodenum))) {
-			unlock_kernel();
+		if (!(inode = iget(dir->i_sb, inodenum)))
 			return ERR_PTR(-EACCES);
-		}
 	}
-	unlock_kernel();
 
 	d_add(dentry, inode);
 	return NULL;
 }
 
-struct dentry *efs_get_parent(struct dentry *child)
-{
-	struct dentry *parent;
-	struct inode *inode;
-	efs_ino_t ino;
-	int error;
-
-	lock_kernel();
-
-	error = -ENOENT;
-	ino = efs_find_entry(child->d_inode, "..", 2);
-	if (!ino)
-		goto fail;
-
-	error = -EACCES;
-	inode = iget(child->d_inode->i_sb, ino);
-	if (!inode)
-		goto fail;
-
-	error = -ENOMEM;
-	parent = d_alloc_anon(inode);
-	if (!parent)
-		goto fail_iput;
-
-	unlock_kernel();
-	return parent;
-
- fail_iput:
-	iput(inode);
- fail:
-	unlock_kernel();
-	return ERR_PTR(error);
-}

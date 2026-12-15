@@ -1,4 +1,7 @@
 /*
+ * BK Id: SCCS/s.mediabay.h 1.9 12/03/01 10:00:02 trini
+ */
+/*
  * mediabay.h: definitions for using the media bay
  * on PowerBook 3400 and similar computers.
  *
@@ -17,6 +20,7 @@
 #define MB_POWER	6	/* media bay contains a Power device (???) */
 #define MB_NO		7	/* media bay contains nothing */
 
+void media_bay_init(void);
 int check_media_bay(struct device_node *which_bay, int what);
 int check_media_bay_by_base(unsigned long base, int what);
 

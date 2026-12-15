@@ -1,4 +1,4 @@
-/* lanai.c -- Copyright 1999-2003 by Mitchell Blank Jr <mitch@sfgoth.com>
+/* lanai.c -- Copyright 1999 by Mitchell Blank Jr <mitch@sfgoth.com>
  *
  *  This program is free software; you can redistribute it and/or
  *  modify it under the terms of the GNU General Public License
@@ -14,6 +14,12 @@
  * documentation, and by answering my questions.
  *
  * Things not working yet:
+ *
+ * o  We're only set up to compile as a module currently.  i.e.
+ *    you should put the source in drivers/atm/lanai.c and then
+ *    just do "make drivers/atm/lanai.o" from the main
+ *    source directory.  This will produce a drivers/atm/lanai.o
+ *    file suitable for insmod'ing
  *
  * o  We don't support the Speedstream 3060 yet - this card has
  *    an on-board DSL modem chip by Alcatel and the driver will
@@ -49,7 +55,6 @@
  */
 
 /* Version history:
- *   v.1.00 -- 26-JUL-2003 -- PCI/DMA updates
  *   v.0.02 -- 11-JAN-2000 -- Endian fixes
  *   v.0.01 -- 30-NOV-1999 -- Initial release
  */
@@ -61,11 +66,15 @@
 #include <asm/byteorder.h>
 #include <linux/spinlock.h>
 #include <linux/pci.h>
-#include <linux/dma-mapping.h>
 #include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/dma-mapping.h>
+
+#ifndef PCI_VENDOR_ID_EF_ATM_LANAI2
+/* These need to eventually go into <linux/pci.h> - they're here for now */
+#define PCI_VENDOR_ID_EF_ATM_LANAI2	0x0003
+#define PCI_VENDOR_ID_EF_ATM_LANAIHB	0x0005
+#endif
 
 /* -------------------- TUNABLE PARAMATERS: */
 
@@ -169,7 +178,7 @@
 	printk(KERN_DEBUG DEV_LABEL ": " format, ##args)
 #define APRINTK(truth, format, args...) \
 	do { \
-		if (unlikely(!(truth))) \
+		if (!(truth)) \
 			printk(KERN_ERR DEV_LABEL ": " format, ##args); \
 	} while (0)
 
@@ -193,14 +202,20 @@
 #define LANAI_EEPROM_SIZE	(128)
 
 typedef int vci_t;
-typedef void __iomem *bus_addr_t;
+typedef unsigned long bus_addr_t;
+
+/* A bitfield large enough for NUM_VCI */
+#define VCI_BITFIELD_NELEM  ((NUM_VCI + BITS_PER_LONG - 1) / BITS_PER_LONG)
+typedef struct {
+	unsigned long ul[VCI_BITFIELD_NELEM];
+} vci_bitfield;
 
 /* DMA buffer in host memory for TX, RX, or service list. */
 struct lanai_buffer {
 	u32 *start;	/* From get_free_pages */
 	u32 *end;	/* One past last byte */
 	u32 *ptr;	/* Pointer to current host location */
-	dma_addr_t dmaaddr;
+	int order;	/* log2(size/PAGE_SIZE) */
 };
 
 struct lanai_vcc_stats {
@@ -241,6 +256,9 @@ struct lanai_vcc {
 		struct atm_vcc *atmvcc;	/* atm_vcc who is transmitter */
 		int endptr;		/* last endptr from service entry */
 		struct sk_buff_head backlog;
+		struct sk_buff *inprogress;	/* We're streaming this PDU */
+		unsigned char *pptr;		/* Where we are in above */
+		int inprogleft;		/* Bytes left to send "inprogress" */
 		void (*unqueue)(struct lanai_dev *, struct lanai_vcc *, int);
 	} tx;
 };
@@ -261,6 +279,8 @@ struct lanai_dev_stats {
 	unsigned pcierr_m_target_abort;
 	unsigned pcierr_s_target_abort;
 	unsigned pcierr_master_parity;
+	unsigned service_novcc_rx;
+	unsigned service_novcc_tx;
 	unsigned service_notx;
 	unsigned service_norx;
 	unsigned service_rxnotaal5;
@@ -281,14 +301,14 @@ struct lanai_dev {
 	u8 eeprom[LANAI_EEPROM_SIZE];
 	u32 serialno, magicno;
 	struct pci_dev *pci;
-	DECLARE_BITMAP(backlog_vccs, NUM_VCI);   /* VCCs with tx backlog */
-	DECLARE_BITMAP(transmit_ready, NUM_VCI); /* VCCs with transmit space */
+	vci_bitfield backlog_vccs;	/* VCCs that are backlogged */
+	vci_bitfield transmit_ready;	/* VCCs that have transmit space */
 	struct timer_list timer;
 	int naal0;
 	struct lanai_buffer aal0buf;	/* AAL0 RX buffers */
 	u32 conf1, conf2;		/* CONFIG[12] registers */
 	u32 status;			/* STATUS register */
-	spinlock_t endtxlock;
+	spinlock_t txlock;
 	spinlock_t servicelock;
 	struct atm_vcc *cbrvcc;
 	int number;
@@ -299,96 +319,170 @@ struct lanai_dev {
 /* TODO - organize above in some rational fashion (see <asm/cache.h>) */
 };
 
+/* -------------------- VCI_BITFIELD UTILITIES: */
+
 /*
- * Each device has two bitmaps for each VCC (baclog_vccs and transmit_ready)
- * This function iterates one of these, calling a given function for each
- * vci with their bit set
+ * These functions assume that BITS_PER_LONG is a power of two, which
+ * should be safe
  */
-static void vci_bitfield_iterate(struct lanai_dev *lanai,
-	/*const*/ unsigned long *lp,
-	void (*func)(struct lanai_dev *,vci_t vci))
+#if (BITS_PER_LONG & (BITS_PER_LONG - 1))
+#error lanai driver requires type long to have a power of two number of bits
+#endif
+
+/*
+ * In vci_bitfield_{set,clear} we do the operation in three
+ * parts to ensure that gcc doesn't cast anything down to
+ * 32 bits (and then sign extend them later) on 64-bit
+ * platforms like the alpha
+ */
+static inline void vci_bitfield_set(vci_bitfield *bf, vci_t vci)
 {
-	vci_t vci = find_first_bit(lp, NUM_VCI);
-	while (vci < NUM_VCI) {
-		func(lanai, vci);
-		vci = find_next_bit(lp, NUM_VCI, vci + 1);
-	}
+	unsigned long bit = 1;
+	bit <<= (unsigned long) (vci & (BITS_PER_LONG - 1));
+	bf->ul[vci / BITS_PER_LONG] |= bit;
+}
+
+static inline void vci_bitfield_clear(vci_bitfield *bf, vci_t vci)
+{
+	unsigned long bit = 1;
+	bit <<= (unsigned long) (vci & (BITS_PER_LONG - 1));
+	bf->ul[vci / BITS_PER_LONG] &= ~bit;
+}
+
+static inline void vci_bitfield_init(vci_bitfield *bf)
+{
+	memset(bf, 0, sizeof(*bf));
+}
+
+static void vci_bitfield_iterate(struct lanai_dev *lanai,
+	const vci_bitfield *bf, void (*func)(struct lanai_dev *,vci_t vci))
+{
+	vci_t vci;
+	unsigned long mask;
+	const unsigned long *lp = &(bf->ul[0]);
+	for (vci = 0; vci < NUM_VCI; lp++)
+		if (*lp == 0)
+			vci += BITS_PER_LONG;
+		else
+			for (mask = 1; mask != 0; mask <<= 1, vci++)
+				if (*lp & mask)
+					func(lanai, vci);
 }
 
 /* -------------------- BUFFER  UTILITIES: */
 
 /*
  * Lanai needs DMA buffers aligned to 256 bytes of at least 1024 bytes -
- * usually any page allocation will do.  Just to be safe in case
- * PAGE_SIZE is insanely tiny, though...
+ * we assume that any page allocation will do.  I'm sure this is
+ * never going to be a problem, but it's good to document assumtions
  */
-#define LANAI_PAGE_SIZE   ((PAGE_SIZE >= 1024) ? PAGE_SIZE : 1024)
+#if PAGE_SIZE < 1024
+#error PAGE_SIZE too small to support LANAI chipset
+#endif
+/*
+ * We also assume that the maximum buffer size will be some number
+ * of whole pages, although that wouldn't be too hard to fix
+ */
+#if PAGE_SIZE > (128 * 1024)
+#error PAGE_SIZE too large to support LANAI chipset
+#endif
+
+/* Convert a size to "order" for __get_free_pages */
+static int bytes_to_order(int bytes)
+{
+	int order = 0;
+	if (bytes > (128 * 1024))
+		bytes = 128 * 1024;	/* Max buffer size for lanai */
+	while ((PAGE_SIZE << order) < bytes)
+		order++;
+	return order;
+}
 
 /*
  * Allocate a buffer in host RAM for service list, RX, or TX
- * Returns buf->start==NULL if no memory
- * Note that the size will be rounded up 2^n bytes, and
+ * Returns buf->order<0 if no memory
+ * Note that the size will be rounded up to an "order" of pages, and
  * if we can't allocate that we'll settle for something smaller
  * until minbytes
+ *
+ * NOTE: buffer must be 32-bit DMA capable - when linux can
+ *	 make distinction, this will need tweaking for this
+ *	 to work on BIG memory machines.
  */
 static void lanai_buf_allocate(struct lanai_buffer *buf,
-	size_t bytes, size_t minbytes, struct pci_dev *pci)
+	int bytes, int minbytes)
 {
-	int size;
-
-	if (bytes > (128 * 1024))	/* max lanai buffer size */
-		bytes = 128 * 1024;
-	for (size = LANAI_PAGE_SIZE; size < bytes; size *= 2)
-		;
-	if (minbytes < LANAI_PAGE_SIZE)
-		minbytes = LANAI_PAGE_SIZE;
+	unsigned long address;
+	int order = bytes_to_order(bytes);
 	do {
-		/*
-		 * Technically we could use non-consistent mappings for
-		 * everything, but the way the lanai uses DMA memory would
-		 * make that a terrific pain.  This is much simpler.
-		 */
-		buf->start = pci_alloc_consistent(pci, size, &buf->dmaaddr);
-		if (buf->start != NULL) {	/* Success */
-			/* Lanai requires 256-byte alignment of DMA bufs */
-			APRINTK((buf->dmaaddr & ~0xFFFFFF00) == 0,
-			    "bad dmaaddr: 0x%lx\n",
-			    (unsigned long) buf->dmaaddr);
-			buf->ptr = buf->start;
-			buf->end = (u32 *)
-			    (&((unsigned char *) buf->start)[size]);
-			memset(buf->start, 0, size);
+		address = __get_free_pages(GFP_KERNEL, order);
+		if (address != 0) {	/* Success */
+			bytes = PAGE_SIZE << order;
+			buf->start = buf->ptr = (u32 *) address;
+			buf->end = (u32 *) (address + bytes);
+			memset((void *) address, 0, bytes);
 			break;
 		}
-		size /= 2;
-	} while (size >= minbytes);
+		if ((PAGE_SIZE << --order) < minbytes)
+			order = -1;	/* Too small - give up */
+	} while (order >= 0);
+	buf->order = order;
+}
+
+static inline void lanai_buf_deallocate(struct lanai_buffer *buf)
+{
+	if (buf->order >= 0) {
+		APRINTK(buf->start != 0, "lanai_buf_deallocate: start==0!\n");
+		free_pages((unsigned long) buf->start, buf->order);
+		buf->start = buf->end = buf->ptr = 0;
+	}
 }
 
 /* size of buffer in bytes */
-static inline size_t lanai_buf_size(const struct lanai_buffer *buf)
+static inline int lanai_buf_size(const struct lanai_buffer *buf)
 {
 	return ((unsigned long) buf->end) - ((unsigned long) buf->start);
 }
 
-static void lanai_buf_deallocate(struct lanai_buffer *buf,
-	struct pci_dev *pci)
+/* size of buffer as "card order" (0=1k .. 7=128k) */
+static inline int lanai_buf_size_cardorder(const struct lanai_buffer *buf)
 {
-	if (buf->start != NULL) {
-		pci_free_consistent(pci, lanai_buf_size(buf),
-		    buf->start, buf->dmaaddr);
-		buf->start = buf->end = buf->ptr = NULL;
-	}
+	return buf->order + PAGE_SHIFT - 10;
 }
 
-/* size of buffer as "card order" (0=1k .. 7=128k) */
-static int lanai_buf_size_cardorder(const struct lanai_buffer *buf)
+/* DMA-able address for this buffer */
+static unsigned long lanai_buf_dmaaddr(const struct lanai_buffer *buf)
 {
-	int order = get_order(lanai_buf_size(buf)) + (PAGE_SHIFT - 10);
+	unsigned long r = virt_to_bus(buf->start);
+	APRINTK((r & ~0xFFFFFF00) == 0, "bad dmaaddr: 0x%lx\n", (long) r);
+	return r;
+}
 
-	/* This can only happen if PAGE_SIZE is gigantic, but just in case */
-	if (order > 7)
-		order = 7;
-	return order;
+/* -------------------- HANDLE BACKLOG_VCCS BITFIELD: */
+
+static inline void vcc_mark_backlogged(struct lanai_dev *lanai,
+	const struct lanai_vcc *lvcc)
+{
+	APRINTK(lvcc->vbase != 0, "vcc_mark_backlogged: zero vbase!\n");
+	vci_bitfield_set(&lanai->backlog_vccs, lvcc->vci);
+}
+
+static inline void vcc_unmark_backlogged(struct lanai_dev *lanai,
+	const struct lanai_vcc *lvcc)
+{
+	APRINTK(lvcc->vbase != 0, "vcc_unmark_backlogged: zero vbase!\n");
+	vci_bitfield_clear(&lanai->backlog_vccs, lvcc->vci);
+}
+
+static inline void vcc_backlog_init(struct lanai_dev *lanai)
+{
+	vci_bitfield_init(&lanai->backlog_vccs);
+}
+
+static inline int vcc_is_backlogged(/*const*/ struct lanai_vcc *lvcc)
+{
+	return lvcc->tx.inprogress != NULL ||
+	    !skb_queue_empty(&lvcc->tx.backlog);
 }
 
 /* -------------------- PORT I/O UTILITIES: */
@@ -398,7 +492,7 @@ enum lanai_register {
 	Reset_Reg		= 0x00,	/* Reset; read for chip type; bits: */
 #define   RESET_GET_BOARD_REV(x)    (((x)>> 0)&0x03)	/* Board revision */
 #define   RESET_GET_BOARD_ID(x)	    (((x)>> 2)&0x03)	/* Board ID */
-#define     BOARD_ID_LANAI256		(0)	/* 25.6M adapter card */
+#define     BOARD_ID_LANAI256		(0)	/* 25.6M adaptor card */
 	Endian_Reg		= 0x04,	/* Endian setting */
 	IntStatus_Reg		= 0x08,	/* Interrupt status */
 	IntStatusMasked_Reg	= 0x0C,	/* Interrupt status (masked) */
@@ -473,8 +567,9 @@ enum lanai_register {
 static inline bus_addr_t reg_addr(const struct lanai_dev *lanai,
 	enum lanai_register reg)
 {
-	return lanai->base + reg;
+	return lanai->base + (bus_addr_t) reg;
 }
+
 
 static inline u32 reg_read(const struct lanai_dev *lanai,
 	enum lanai_register reg)
@@ -492,6 +587,7 @@ static inline void reg_write(const struct lanai_dev *lanai, u32 val,
 	RWDEBUG("W [0x%08X] 0x%02X < 0x%08X\n", (unsigned int) lanai->base,
 	    (int) reg, val);
 	writel(val, reg_addr(lanai, reg));
+	mdelay(1);
 }
 
 static inline void conf1_write(const struct lanai_dev *lanai)
@@ -502,16 +598,6 @@ static inline void conf1_write(const struct lanai_dev *lanai)
 static inline void conf2_write(const struct lanai_dev *lanai)
 {
 	reg_write(lanai, lanai->conf2, Config2_Reg);
-}
-
-/* Same as conf2_write(), but defers I/O if we're powered down */
-static inline void conf2_write_if_powerup(const struct lanai_dev *lanai)
-{
-#ifdef USE_POWERDOWN
-	if (unlikely((lanai->conf1 & CONFIG1_POWERDOWN) != 0))
-		return;
-#endif /* USE_POWERDOWN */
-	conf2_write(lanai);
 }
 
 static inline void reset_board(const struct lanai_dev *lanai)
@@ -526,6 +612,63 @@ static inline void reset_board(const struct lanai_dev *lanai)
 	 */
 	udelay(5);
 }
+
+/* -------------------- VCC LIST LOCK: */
+
+/*
+ * The linux-atm code disables local IRQs while managing the list of
+ * VCCs on a card.  This is good, but it doesn't save us against
+ * SMP.  Unfortunately, fixing this will require changes in the
+ * API which will have to wait a little bit.  It's a hard race to
+ * trigger accidentally, so it isn't TOO horrible so far.
+ *
+ * One possible solution would be to have an rwlock which is
+ * always grabbed _irq-style on writing.  This would automatically
+ * be grabbed (for writing) by the higher layers on things that
+ * would result in a change in the vcc list (_open, _close,
+ * probably _change_qos) - thus it would also protect the
+ * higher-level list of vccs on each device (atm_dev->vccs).
+ * The driver would be responsible for grabbing it as a read_lock
+ * anytime it wants to consult its table of vccs - for instance
+ * when handling an incoming PDU.  This also explains why we would
+ * probably want the write_lock while in _change_qos - to prevent
+ * handling of PDUs while possibly in an inconsistant state.
+ * Also, _send would grab the lock for reading.
+ *
+ * One problem with this is that _open and _close could no longer
+ * do anything that might provoke a schedule.  First, it would
+ * force us to use GFP_ATOMIC memory (which is bad), but also
+ * some devices pretty much require scheduling due to long
+ * delays (see lanai_close for an example).  So in this case
+ * we need a way to schedule without losing the spinlock.
+ * The cleanest way to do this is probably have a way to mark a
+ * VCC as "in progress" so that the interrupt handler can
+ * still disregard any traffic for it while _open or _close
+ * are sleeping on it.  Then it will need to be _open and
+ * _close's job to relinquish the write_lock.  Thus, the
+ * lock could be dropped around the times that scheduling
+ * might occur.  Perhaps the _READY flag can be used for
+ * this purpose.
+ *
+ * One short note about this "upper layer grabs, driver
+ * relinquishes" write lock - since this needs to be
+ * an _irq lock we're going to have problem saving
+ * and restoring flags (_irqsave/_irqrestore).  This
+ * shouldn't be a problem, however - we must just
+ * require that those syscalls are never called with
+ * interrupts disabled so we can use the non-flags-saving
+ * versions.
+ *
+ * Anyway, all of the above is vaporware currently - fixing
+ * this right will require changes in the API and all of
+ * the drivers - this will wait until 2.5.x most likely.
+ * The following NOP macros are just here to mark where
+ * the locks will be needed in the future.
+ */
+#define vcclist_read_lock()	do {} while (0)
+#define vcclist_read_unlock()	do {} while (0)
+#define vcclist_write_lock()	do {} while (0)
+#define vcclist_write_unlock()	do {} while (0)
 
 /* -------------------- CARD SRAM UTILITIES: */
 
@@ -559,16 +702,15 @@ static int __init sram_test_word(
 	u32 readback;
 	sram_write(lanai, pattern, offset);
 	readback = sram_read(lanai, offset);
-	if (likely(readback == pattern))
+	if (readback == pattern)
 		return 0;
 	printk(KERN_ERR DEV_LABEL
 	    "(itf %d): SRAM word at %d bad: wrote 0x%X, read 0x%X\n",
-	    lanai->number, offset,
-	    (unsigned int) pattern, (unsigned int) readback);
+	    lanai->number, offset, pattern, readback);
 	return -EIO;
 }
 
-static int __devinit sram_test_pass(const struct lanai_dev *lanai, u32 pattern)
+static int __init sram_test_pass(const struct lanai_dev *lanai, u32 pattern)
 {
 	int offset, result = 0;
 	for (offset = 0; offset < SRAM_BYTES && result == 0; offset += 4)
@@ -576,7 +718,7 @@ static int __devinit sram_test_pass(const struct lanai_dev *lanai, u32 pattern)
 	return result;
 }
 
-static int __devinit sram_test_and_clear(const struct lanai_dev *lanai)
+static int __init sram_test_and_clear(const struct lanai_dev *lanai)
 {
 #ifdef FULL_MEMORY_TEST
 	int result;
@@ -652,8 +794,8 @@ static inline u32 cardvcc_read(const struct lanai_vcc *lvcc,
 	enum lanai_vcc_offset offset)
 {
 	u32 val;
-	APRINTK(lvcc->vbase != NULL, "cardvcc_read: unbound vcc!\n");
-	val= readl(lvcc->vbase + offset);
+	APRINTK(lvcc->vbase != 0, "cardvcc_read: unbound vcc!\n");
+	val= readl(lvcc->vbase + (bus_addr_t) offset);
 	RWDEBUG("VR vci=%04d 0x%02X = 0x%08X\n",
 	    lvcc->vci, (int) offset, val);
 	return val;
@@ -662,13 +804,13 @@ static inline u32 cardvcc_read(const struct lanai_vcc *lvcc,
 static inline void cardvcc_write(const struct lanai_vcc *lvcc,
 	u32 val, enum lanai_vcc_offset offset)
 {
-	APRINTK(lvcc->vbase != NULL, "cardvcc_write: unbound vcc!\n");
+	APRINTK(lvcc->vbase != 0, "cardvcc_write: unbound vcc!\n");
 	APRINTK((val & ~0xFFFF) == 0,
 	    "cardvcc_write: bad val 0x%X (vci=%d, addr=0x%02X)\n",
-	    (unsigned int) val, lvcc->vci, (unsigned int) offset);
+	    val, lvcc->vci, (int) offset);
 	RWDEBUG("VW vci=%04d 0x%02X > 0x%08X\n",
-	    lvcc->vci, (unsigned int) offset, (unsigned int) val);
-	writel(val, lvcc->vbase + offset);
+	    lvcc->vci, (int) offset, val);
+	writel(val, lvcc->vbase + (bus_addr_t) offset);
 }
 
 /* -------------------- COMPUTE SIZE OF AN AAL5 PDU: */
@@ -708,7 +850,7 @@ static void host_vcc_start_rx(const struct lanai_vcc *lvcc)
 {
 	u32 addr1;
 	if (lvcc->rx.atmvcc->qos.aal == ATM_AAL5) {
-		dma_addr_t dmaaddr = lvcc->rx.buf.dmaaddr;
+		unsigned long dmaaddr = lanai_buf_dmaaddr(&lvcc->rx.buf);
 		cardvcc_write(lvcc, 0xFFFF, vcc_rxcrc1);
 		cardvcc_write(lvcc, 0xFFFF, vcc_rxcrc2);
 		cardvcc_write(lvcc, 0, vcc_rxwriteptr);
@@ -730,7 +872,7 @@ static void host_vcc_start_rx(const struct lanai_vcc *lvcc)
 
 static void host_vcc_start_tx(const struct lanai_vcc *lvcc)
 {
-	dma_addr_t dmaaddr = lvcc->tx.buf.dmaaddr;
+	unsigned long dmaaddr = lanai_buf_dmaaddr(&lvcc->tx.buf);
 	cardvcc_write(lvcc, 0, vcc_txicg);
 	cardvcc_write(lvcc, 0xFFFF, vcc_txcrc1);
 	cardvcc_write(lvcc, 0xFFFF, vcc_txcrc2);
@@ -750,7 +892,7 @@ static void host_vcc_start_tx(const struct lanai_vcc *lvcc)
 /* Shutdown receiving on card */
 static void lanai_shutdown_rx_vci(const struct lanai_vcc *lvcc)
 {
-	if (lvcc->vbase == NULL)	/* We were never bound to a VCI */
+	if (lvcc->vbase == 0)		/* We were never bound to a VCI */
 		return;
 	/* 15.1.1 - set to trashing, wait one cell time (15us) */
 	cardvcc_write(lvcc,
@@ -781,42 +923,39 @@ static void lanai_shutdown_tx_vci(struct lanai_dev *lanai,
 	int read, write, lastread = -1;
 	APRINTK(!in_interrupt(),
 	    "lanai_shutdown_tx_vci called w/o process context!\n");
-	if (lvcc->vbase == NULL)	/* We were never bound to a VCI */
+	if (lvcc->vbase == 0)		/* We were never bound to a VCI */
 		return;
 	/* 15.2.1 - wait for queue to drain */
+	spin_lock_irqsave(&lanai->txlock, flags);
+	if (lvcc->tx.inprogress != NULL) {
+		lanai_free_skb(lvcc->tx.atmvcc, lvcc->tx.inprogress);
+		lvcc->tx.inprogress = NULL;
+	}
 	while ((skb = skb_dequeue(&lvcc->tx.backlog)) != NULL)
 		lanai_free_skb(lvcc->tx.atmvcc, skb);
-	read_lock_irqsave(&vcc_sklist_lock, flags);
-	__clear_bit(lvcc->vci, lanai->backlog_vccs);
-	read_unlock_irqrestore(&vcc_sklist_lock, flags);
-	/*
-	 * We need to wait for the VCC to drain but don't wait forever.  We
-	 * give each 1K of buffer size 1/128th of a second to clear out.
-	 * TODO: maybe disable CBR if we're about to timeout?
-	 */
-	timeout = jiffies +
-	    (((lanai_buf_size(&lvcc->tx.buf) / 1024) * HZ) >> 7);
+	vcc_unmark_backlogged(lanai, lvcc);
+	spin_unlock_irqrestore(&lanai->txlock, flags);
+	timeout = jiffies + ((lanai_buf_size(&lvcc->tx.buf) * HZ) >> 17);
 	write = TXWRITEPTR_GET_PTR(cardvcc_read(lvcc, vcc_txwriteptr));
-	for (;;) {
+	goto start;
+	while (time_before_eq(jiffies, timeout)) {
+		schedule_timeout(HZ / 25);
+	    start:
 		read = TXREADPTR_GET_PTR(cardvcc_read(lvcc, vcc_txreadptr));
 		if (read == write &&	   /* Is TX buffer empty? */
 		    (lvcc->tx.atmvcc->qos.txtp.traffic_class != ATM_CBR ||
 		    (cardvcc_read(lvcc, vcc_txcbr_next) &
 		    TXCBR_NEXT_BOZO) == 0))
-			break;
+			goto done;
 		if (read != lastread) {	   /* Has there been any progress? */
 			lastread = read;
 			timeout += HZ / 10;
 		}
-		if (unlikely(time_after(jiffies, timeout))) {
-			printk(KERN_ERR DEV_LABEL "(itf %d): Timed out on "
-			    "backlog closing vci %d\n",
-			    lvcc->tx.atmvcc->dev->number, lvcc->vci);
-			DPRINTK("read, write = %d, %d\n", read, write);
-			break;
-		}
-		msleep(40);
 	}
+	printk(KERN_ERR DEV_LABEL "(itf %d): Timed out on backlog closing "
+	    "vci %d\n", lvcc->tx.atmvcc->dev->number, lvcc->vci);
+	DPRINTK("read, write = %d, %d\n", read, write);
+    done:
 	/* 15.2.2 - clear out all tx registers */
 	cardvcc_write(lvcc, 0, vcc_txreadptr);
 	cardvcc_write(lvcc, 0, vcc_txwriteptr);
@@ -832,15 +971,14 @@ static void lanai_shutdown_tx_vci(struct lanai_dev *lanai,
 static inline int aal0_buffer_allocate(struct lanai_dev *lanai)
 {
 	DPRINTK("aal0_buffer_allocate: allocating AAL0 RX buffer\n");
-	lanai_buf_allocate(&lanai->aal0buf, AAL0_RX_BUFFER_SIZE, 80,
-			   lanai->pci);
-	return (lanai->aal0buf.start == NULL) ? -ENOMEM : 0;
+	lanai_buf_allocate(&lanai->aal0buf, AAL0_RX_BUFFER_SIZE, 80);
+	return (lanai->aal0buf.order < 0) ? -ENOMEM : 0;
 }
 
 static inline void aal0_buffer_free(struct lanai_dev *lanai)
 {
 	DPRINTK("aal0_buffer_allocate: freeing AAL0 RX buffer\n");
-	lanai_buf_deallocate(&lanai->aal0buf, lanai->pci);
+	lanai_buf_deallocate(&lanai->aal0buf);
 }
 
 /* -------------------- EEPROM UTILITIES: */
@@ -862,7 +1000,7 @@ static inline void aal0_buffer_free(struct lanai_dev *lanai)
 #ifndef READ_EEPROM
 
 /* Stub functions to use if EEPROM reading is disabled */
-static int __devinit eeprom_read(struct lanai_dev *lanai)
+static int __init eeprom_read(struct lanai_dev *lanai)
 {
 	printk(KERN_INFO DEV_LABEL "(itf %d): *NOT* reading EEPROM\n",
 	    lanai->number);
@@ -870,7 +1008,7 @@ static int __devinit eeprom_read(struct lanai_dev *lanai)
 	return 0;
 }
 
-static int __devinit eeprom_validate(struct lanai_dev *lanai)
+static int __init eeprom_validate(struct lanai_dev *lanai)
 {
 	lanai->serialno = 0;
 	lanai->magicno = EEPROM_MAGIC_VALUE;
@@ -879,7 +1017,7 @@ static int __devinit eeprom_validate(struct lanai_dev *lanai)
 
 #else /* READ_EEPROM */
 
-static int __devinit eeprom_read(struct lanai_dev *lanai)
+static int __init eeprom_read(struct lanai_dev *lanai)
 {
 	int i, address;
 	u8 data;
@@ -928,8 +1066,7 @@ static int __devinit eeprom_read(struct lanai_dev *lanai)
 		clock_l(); udelay(5);
 		send_stop();
 		lanai->eeprom[address] = data;
-		DPRINTK("EEPROM 0x%04X %02X\n",
-		    (unsigned int) address, (unsigned int) data);
+		DPRINTK("EEPROM 0x%04X %02X\n", address, data);
 	}
 	return 0;
     error:
@@ -955,7 +1092,7 @@ static inline u32 eeprom_be4(const struct lanai_dev *lanai, int address)
 }
 
 /* Checksum/validate EEPROM contents */
-static int __devinit eeprom_validate(struct lanai_dev *lanai)
+static int __init eeprom_validate(struct lanai_dev *lanai)
 {
 	int i, s;
 	u32 v;
@@ -980,14 +1117,14 @@ static int __devinit eeprom_validate(struct lanai_dev *lanai)
 	if (s != e[EEPROM_CHECKSUM]) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): EEPROM checksum bad "
 		    "(wanted 0x%02X, got 0x%02X)\n", lanai->number,
-		    (unsigned int) s, (unsigned int) e[EEPROM_CHECKSUM]);
+		    s, e[EEPROM_CHECKSUM]);
 		return -EIO;
 	}
 	s ^= 0xFF;
 	if (s != e[EEPROM_CHECKSUM_REV]) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): EEPROM inverse checksum "
 		    "bad (wanted 0x%02X, got 0x%02X)\n", lanai->number,
-		    (unsigned int) s, (unsigned int) e[EEPROM_CHECKSUM_REV]);
+		    s, e[EEPROM_CHECKSUM_REV]);
 		return -EIO;
 	}
 	/* Verify MAC address */
@@ -996,8 +1133,7 @@ static int __devinit eeprom_validate(struct lanai_dev *lanai)
 			printk(KERN_ERR DEV_LABEL
 			    "(itf %d) : EEPROM MAC addresses don't match "
 			    "(0x%02X, inverse 0x%02X)\n", lanai->number,
-			    (unsigned int) e[EEPROM_MAC + i],
-			    (unsigned int) e[EEPROM_MAC_REV + i]);
+			    e[EEPROM_MAC + i], e[EEPROM_MAC_REV + i]);
 			return -EIO;
 		}
 	DPRINTK("eeprom: MAC address = %02X:%02X:%02X:%02X:%02X:%02X\n",
@@ -1009,10 +1145,10 @@ static int __devinit eeprom_validate(struct lanai_dev *lanai)
 	if ((lanai->serialno ^ v) != 0xFFFFFFFF) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): EEPROM serial numbers "
 		    "don't match (0x%08X, inverse 0x%08X)\n", lanai->number,
-		    (unsigned int) lanai->serialno, (unsigned int) v);
+		    lanai->serialno, v);
 		return -EIO;
 	}
-	DPRINTK("eeprom: Serial number = %d\n", (unsigned int) lanai->serialno);
+	DPRINTK("eeprom: Serial number = %d\n", lanai->serialno);
 	/* Verify magic number */
 	lanai->magicno = eeprom_be4(lanai, EEPROM_MAGIC);
 	v = eeprom_be4(lanai, EEPROM_MAGIC_REV);
@@ -1026,8 +1162,7 @@ static int __devinit eeprom_validate(struct lanai_dev *lanai)
 	if (lanai->magicno != EEPROM_MAGIC_VALUE)
 		printk(KERN_WARNING DEV_LABEL "(itf %d): warning - EEPROM "
 		    "magic not what expected (got 0x%08X, not 0x%08X)\n",
-		    lanai->number, (unsigned int) lanai->magicno,
-		    (unsigned int) EEPROM_MAGIC_VALUE);
+		    lanai->number, lanai->magicno, EEPROM_MAGIC_VALUE);
 	return 0;
 }
 
@@ -1159,19 +1294,13 @@ static inline int vcc_tx_space(const struct lanai_vcc *lvcc, int endptr)
 	return r;
 }
 
-/* test if VCC is currently backlogged */
-static inline int vcc_is_backlogged(/*const*/ struct lanai_vcc *lvcc)
-{
-	return !skb_queue_empty(&lvcc->tx.backlog);
-}
-
 /* Bit fields in the segmentation buffer descriptor */
 #define DESCRIPTOR_MAGIC	(0xD0000000)
 #define DESCRIPTOR_AAL5		(0x00008000)
 #define DESCRIPTOR_AAL5_STREAM	(0x00004000)
 #define DESCRIPTOR_CLP		(0x00002000)
 
-/* Add 32-bit descriptor with its padding */
+/* Add 32-bit descriptor with it's padding */
 static inline void vcc_tx_add_aal5_descriptor(struct lanai_vcc *lvcc,
 	u32 flags, int len)
 {
@@ -1199,11 +1328,11 @@ static inline void vcc_tx_add_aal5_descriptor(struct lanai_vcc *lvcc,
 }
 
 /* Add 32-bit AAL5 trailer and leave room for its CRC */
-static inline void vcc_tx_add_aal5_trailer(struct lanai_vcc *lvcc,
+static inline void vcc_tx_add_aal5trailer(struct lanai_vcc *lvcc,
 	int len, int cpi, int uu)
 {
 	APRINTK((((unsigned long) lvcc->tx.buf.ptr) & 15) == 8,
-	    "vcc_tx_add_aal5_trailer: bad ptr=%p\n", lvcc->tx.buf.ptr);
+	    "vcc_tx_add_aal5_descriptor: bad ptr=%p\n", lvcc->tx.buf.ptr);
 	lvcc->tx.buf.ptr += 2;
 	lvcc->tx.buf.ptr[-2] = cpu_to_be32((uu << 24) | (cpi << 16) | len);
 	if (lvcc->tx.buf.ptr >= lvcc->tx.buf.end)
@@ -1246,7 +1375,7 @@ static inline void vcc_tx_memzero(struct lanai_vcc *lvcc, int n)
 }
 
 /* Update "butt" register to specify new WritePtr */
-static inline void lanai_endtx(struct lanai_dev *lanai,
+static inline void lanai_endtx(const struct lanai_dev *lanai,
 	const struct lanai_vcc *lvcc)
 {
 	int i, ptr = ((unsigned char *) lvcc->tx.buf.ptr) -
@@ -1255,14 +1384,6 @@ static inline void lanai_endtx(struct lanai_dev *lanai,
 	    "lanai_endtx: bad ptr (%d), vci=%d, start,ptr,end=%p,%p,%p\n",
 	    ptr, lvcc->vci, lvcc->tx.buf.start, lvcc->tx.buf.ptr,
 	    lvcc->tx.buf.end);
-
-	/*
-	 * Since the "butt register" is a shared resounce on the card we
-	 * serialize all accesses to it through this spinlock.  This is
-	 * mostly just paranoia sicne the register is rarely "busy" anyway
-	 * but is needed for correctness.
-	 */
-	spin_lock(&lanai->endtxlock);
 	/*
 	 * We need to check if the "butt busy" bit is set before
 	 * updating the butt register.  In theory this should
@@ -1270,93 +1391,138 @@ static inline void lanai_endtx(struct lanai_dev *lanai,
 	 * updating the register.  Still, we should make sure
 	 */
 	for (i = 0; reg_read(lanai, Status_Reg) & STATUS_BUTTBUSY; i++) {
-		if (unlikely(i > 50)) {
+		if (i > 50) {
 			printk(KERN_ERR DEV_LABEL "(itf %d): butt register "
 			    "always busy!\n", lanai->number);
 			break;
 		}
 		udelay(5);
 	}
-	/*
-	 * Before we tall the card to start work we need to be sure 100% of
-	 * the info in the service buffer has been written before we tell
-	 * the card about it
-	 */
-	wmb();
 	reg_write(lanai, (ptr << 12) | lvcc->vci, Butt_Reg);
-	spin_unlock(&lanai->endtxlock);
-}
-
-/*
- * Add one AAL5 PDU to lvcc's transmit buffer.  Caller garauntees there's
- * space available.  "pdusize" is the number of bytes the PDU will take
- */
-static void lanai_send_one_aal5(struct lanai_dev *lanai,
-	struct lanai_vcc *lvcc, struct sk_buff *skb, int pdusize)
-{
-	int pad;
-	APRINTK(pdusize == aal5_size(skb->len),
-	    "lanai_send_one_aal5: wrong size packet (%d != %d)\n",
-	    pdusize, aal5_size(skb->len));
-	vcc_tx_add_aal5_descriptor(lvcc, 0, pdusize);
-	pad = pdusize - skb->len - 8;
-	APRINTK(pad >= 0, "pad is negative (%d)\n", pad);
-	APRINTK(pad < 48, "pad is too big (%d)\n", pad);
-	vcc_tx_memcpy(lvcc, skb->data, skb->len);
-	vcc_tx_memzero(lvcc, pad);
-	vcc_tx_add_aal5_trailer(lvcc, skb->len, 0, 0);
-	lanai_endtx(lanai, lvcc);
-	lanai_free_skb(lvcc->tx.atmvcc, skb);
-	atomic_inc(&lvcc->tx.atmvcc->stats->tx);
 }
 
 /* Try to fill the buffer - don't call unless there is backlog */
 static void vcc_tx_unqueue_aal5(struct lanai_dev *lanai,
 	struct lanai_vcc *lvcc, int endptr)
 {
-	int n;
+	int pad, n;
 	struct sk_buff *skb;
 	int space = vcc_tx_space(lvcc, endptr);
 	APRINTK(vcc_is_backlogged(lvcc),
 	    "vcc_tx_unqueue() called with empty backlog (vci=%d)\n",
 	    lvcc->vci);
-	while (space >= 64) {
-		skb = skb_dequeue(&lvcc->tx.backlog);
-		if (skb == NULL)
-			goto no_backlog;
-		n = aal5_size(skb->len);
-		if (n + 16 > space) {
-			/* No room for this packet - put it back on queue */
-			skb_queue_head(&lvcc->tx.backlog, skb);
-			return;
+	if (space < 64)
+		return;		/* No space for even 1 cell+descriptor */
+	if (lvcc->tx.inprogress != NULL) {
+		APRINTK((lvcc->tx.inprogleft % 48) == 0,
+		    "vcc_tx_unqueue_aal5: bad progleft=%d\n",
+		    lvcc->tx.inprogleft);
+		if (lvcc->tx.inprogleft + 16 > space) {	/* Can't send all? */
+			n = aal5_spacefor(space - 16);	/* Bytes to send */
+			vcc_tx_add_aal5_descriptor(lvcc,
+			    DESCRIPTOR_AAL5_STREAM, n);
+			pad = lvcc->tx.pptr + n - lvcc->tx.inprogress->tail;
+			if (pad < 0)
+				pad = 0;
+			vcc_tx_memcpy(lvcc, lvcc->tx.pptr, n - pad);
+			vcc_tx_memzero(lvcc, pad);
+			lvcc->tx.pptr += n;
+			lvcc->tx.inprogleft -= n;
+			goto end;		/* Buffer is now full */
 		}
-		lanai_send_one_aal5(lanai, lvcc, skb, n);
+		/* OK, there's at least space for all of "inprogress" skb */
+		vcc_tx_add_aal5_descriptor(lvcc, 0,
+		    lvcc->tx.inprogleft);
+		pad = lvcc->tx.pptr + lvcc->tx.inprogleft -
+		    lvcc->tx.inprogress->tail;
+		if (pad >= lvcc->tx.inprogleft) { /* Nothing but pad left */
+			APRINTK(lvcc->tx.inprogleft == 48,
+			    "vcc_tx_unqueue_aal5: bad pure-pad=%d\n",
+			    lvcc->tx.inprogleft);
+			pad = 48;
+		} else
+			vcc_tx_memcpy(lvcc, lvcc->tx.pptr,
+			    lvcc->tx.inprogleft - pad);
+		vcc_tx_memzero(lvcc, pad - 8);
+		vcc_tx_add_aal5trailer(lvcc, lvcc->tx.inprogress->len, 0, 0);
+		lanai_free_skb(lvcc->tx.atmvcc, lvcc->tx.inprogress);
+		lvcc->tx.inprogress = NULL;
+		space -= lvcc->tx.inprogleft + 16;
+		atomic_inc(&lvcc->tx.atmvcc->stats->tx);
+	}
+	while (space >= 64) {
+		if ((skb = skb_dequeue(&lvcc->tx.backlog)) == NULL)
+			break;
+		n = aal5_size(skb->len);
+		if (n + 16 > space) {	/* Can only send part */
+			int m = aal5_spacefor(space - 16); /* Bytes to send */
+			vcc_tx_add_aal5_descriptor(lvcc,
+			    DESCRIPTOR_AAL5_STREAM, m);
+			lvcc->tx.pptr = skb->data + m;
+			pad = lvcc->tx.pptr - skb->tail;
+			if (pad < 0)
+				pad = 0;
+			vcc_tx_memcpy(lvcc, skb->data, m - pad);
+			vcc_tx_memzero(lvcc, pad);
+			lvcc->tx.inprogleft = n - m;
+			lvcc->tx.inprogress = skb;
+			goto end;
+		}
+		vcc_tx_add_aal5_descriptor(lvcc, 0, n);
+		pad = n - skb->len - 8;
+		vcc_tx_memcpy(lvcc, skb->data, skb->len);
+		vcc_tx_memzero(lvcc, pad);
+		lanai_free_skb(lvcc->tx.atmvcc, skb);
+		vcc_tx_add_aal5trailer(lvcc, skb->len, 0, 0);
 		space -= n + 16;
+		atomic_inc(&lvcc->tx.atmvcc->stats->tx);
 	}
-	if (!vcc_is_backlogged(lvcc)) {
-	    no_backlog:
-		__clear_bit(lvcc->vci, lanai->backlog_vccs);
-	}
+	if (skb_queue_empty(&lvcc->tx.backlog))
+		vcc_unmark_backlogged(lanai, lvcc);
+    end:
+	lanai_endtx(lanai, lvcc);
 }
 
 /* Given an skb that we want to transmit either send it now or queue */
 static void vcc_tx_aal5(struct lanai_dev *lanai, struct lanai_vcc *lvcc,
 	struct sk_buff *skb)
 {
-	int space, n;
+	int space, n, pad;
 	if (vcc_is_backlogged(lvcc))		/* Already backlogged */
 		goto queue_it;
-	space = vcc_tx_space(lvcc,
-		    TXREADPTR_GET_PTR(cardvcc_read(lvcc, vcc_txreadptr)));
-	n = aal5_size(skb->len);
-	APRINTK(n + 16 >= 64, "vcc_tx_aal5: n too small (%d)\n", n);
-	if (space < n + 16) {			/* No space for this PDU */
-		__set_bit(lvcc->vci, lanai->backlog_vccs);
-	    queue_it:
-		skb_queue_tail(&lvcc->tx.backlog, skb);
-		return;
+	space = vcc_tx_space(lvcc, TXREADPTR_GET_PTR(cardvcc_read(lvcc,
+	    vcc_txreadptr)));
+	if (space < 64) {
+		vcc_mark_backlogged(lanai, lvcc);	/* No space */
+		goto queue_it;
 	}
-	lanai_send_one_aal5(lanai, lvcc, skb, n);
+	if (space >= 16 + (n = aal5_size(skb->len))) {
+		/* We can send the whole thing now */
+		vcc_tx_add_aal5_descriptor(lvcc, 0, n);
+		pad = n - skb->len;
+		vcc_tx_memcpy(lvcc, skb->data, skb->len);
+		vcc_tx_memzero(lvcc, pad - 8);
+		vcc_tx_add_aal5trailer(lvcc, skb->len, 0, 0);
+		lanai_free_skb(lvcc->tx.atmvcc, skb);
+		atomic_inc(&lvcc->tx.atmvcc->stats->tx);
+	} else {	/* Space for only part of skb */
+		int bytes = aal5_spacefor(space - 16);	/* Bytes to send */
+		vcc_tx_add_aal5_descriptor(lvcc,
+			DESCRIPTOR_AAL5_STREAM, bytes);
+		pad = bytes - skb->len;
+		if (pad < 0)
+			pad = 0;
+		vcc_tx_memcpy(lvcc, skb->data, bytes - pad);
+		vcc_tx_memzero(lvcc, pad);
+		lvcc->tx.inprogress = skb;
+		lvcc->tx.inprogleft = n - bytes;
+		lvcc->tx.pptr = skb->data + bytes;
+		vcc_mark_backlogged(lanai, lvcc);
+	}
+	lanai_endtx(lanai, lvcc);
+	return;
+    queue_it:
+	skb_queue_tail(&lvcc->tx.backlog, skb);
 }
 
 static void vcc_tx_unqueue_aal0(struct lanai_dev *lanai,
@@ -1374,6 +1540,28 @@ static void vcc_tx_aal0(struct lanai_dev *lanai, struct lanai_vcc *lvcc,
 	lanai_free_skb(lvcc->tx.atmvcc, skb);
 }
 
+/* Try to undequeue 1 backlogged vcc */
+static void iter_dequeue(struct lanai_dev *lanai, vci_t vci)
+{
+	struct lanai_vcc *lvcc = lanai->vccs[vci];
+	int endptr;
+	if (lvcc == NULL || !vcc_is_backlogged(lvcc)) {
+		vci_bitfield_clear(&lanai->backlog_vccs, vci);
+		return;
+	}
+	endptr = TXREADPTR_GET_PTR(cardvcc_read(lvcc, vcc_txreadptr));
+	lvcc->tx.unqueue(lanai, lvcc, endptr);
+}
+
+/* Try a dequeue on all backlogged connections */
+static inline void vcc_tx_dequeue_all(struct lanai_dev *lanai)
+{
+	unsigned long flags;
+	spin_lock_irqsave(&lanai->txlock, flags);
+	vci_bitfield_iterate(lanai, &lanai->backlog_vccs, iter_dequeue);
+	spin_unlock_irqrestore(&lanai->txlock, flags);
+}
+
 /* -------------------- VCC RX BUFFER UTILITIES: */
 
 /* unlike the _tx_ cousins, this doesn't update ptr */
@@ -1386,8 +1574,6 @@ static inline void vcc_rx_memcpy(unsigned char *dest,
 		m = 0;
 	memcpy(dest, lvcc->rx.buf.ptr, n - m);
 	memcpy(dest + n - m, lvcc->rx.buf.start, m);
-	/* Make sure that these copies don't get reordered */
-	barrier();
 }
 
 /* Receive AAL5 data on a VCC with a particular endptr */
@@ -1400,19 +1586,13 @@ static void vcc_rx_aal5(struct lanai_vcc *lvcc, int endptr)
 	if (n < 0)
 		n += lanai_buf_size(&lvcc->rx.buf);
 	APRINTK(n >= 0 && n < lanai_buf_size(&lvcc->rx.buf) && !(n & 15),
-	    "vcc_rx_aal5: n out of range (%d/%Zu)\n",
+	    "vcc_rx_aal5: n out of range (%d/%d)\n",
 	    n, lanai_buf_size(&lvcc->rx.buf));
 	/* Recover the second-to-last word to get true pdu length */
 	if ((x = &end[-2]) < lvcc->rx.buf.start)
 		x = &lvcc->rx.buf.end[-2];
-	/*
-	 * Before we actually read from the buffer, make sure the memory
-	 * changes have arrived
-	 */
-	rmb();
 	size = be32_to_cpup(x) & 0xffff;
-	if (unlikely(n != aal5_size(size))) {
-		/* Make sure size matches padding */
+	if (n != aal5_size(size)) {	/* Make sure size matches padding */
 		printk(KERN_INFO DEV_LABEL "(itf %d): Got bad AAL5 length "
 		    "on vci=%d - size=%d n=%d\n",
 		    lvcc->rx.atmvcc->dev->number, lvcc->vci, size, n);
@@ -1420,14 +1600,14 @@ static void vcc_rx_aal5(struct lanai_vcc *lvcc, int endptr)
 		goto out;
 	}
 	skb = atm_alloc_charge(lvcc->rx.atmvcc, size, GFP_ATOMIC);
-	if (unlikely(skb == NULL)) {
+	if (skb == NULL) {
 		lvcc->stats.rx_nomem++;
 		goto out;
 	}
 	skb_put(skb, size);
-	vcc_rx_memcpy(skb->data, lvcc, size);
 	ATM_SKB(skb)->vcc = lvcc->rx.atmvcc;
-	do_gettimeofday(&skb->stamp);
+	skb->stamp = xtime;
+	vcc_rx_memcpy(skb->data, lvcc, size);
 	lvcc->rx.atmvcc->push(lvcc->rx.atmvcc, skb);
 	atomic_inc(&lvcc->rx.atmvcc->stats->rx);
     out:
@@ -1438,30 +1618,30 @@ static void vcc_rx_aal5(struct lanai_vcc *lvcc, int endptr)
 static void vcc_rx_aal0(struct lanai_dev *lanai)
 {
 	printk(KERN_INFO DEV_LABEL ": vcc_rx_aal0: not implemented\n");
-	/* Remember to get read_lock(&vcc_sklist_lock) while looking up VC */
+	/* Remember to get vcclist_read_lock while looking up VC */
 	/* Remember to increment lvcc->rx.atmvcc->stats->rx */
 }
 
 /* -------------------- MANAGING HOST-BASED VCC TABLE: */
 
-/* Decide whether to use vmalloc or get_zeroed_page for VCC table */
+/* Decide whether to use vmalloc or get_free_page for VCC table */
 #if (NUM_VCI * BITS_PER_LONG) <= PAGE_SIZE
 #define VCCTABLE_GETFREEPAGE
 #else
 #include <linux/vmalloc.h>
 #endif
 
-static int __devinit vcc_table_allocate(struct lanai_dev *lanai)
+static int __init vcc_table_allocate(struct lanai_dev *lanai)
 {
 #ifdef VCCTABLE_GETFREEPAGE
 	APRINTK((lanai->num_vci) * sizeof(struct lanai_vcc *) <= PAGE_SIZE,
 	    "vcc table > PAGE_SIZE!");
-	lanai->vccs = (struct lanai_vcc **) get_zeroed_page(GFP_KERNEL);
+	lanai->vccs = (struct lanai_vcc **) get_free_page(GFP_KERNEL);
 	return (lanai->vccs == NULL) ? -ENOMEM : 0;
 #else
 	int bytes = (lanai->num_vci) * sizeof(struct lanai_vcc *);
 	lanai->vccs = (struct lanai_vcc **) vmalloc(bytes);
-	if (unlikely(lanai->vccs == NULL))
+	if (lanai->vccs == NULL)
 		return -ENOMEM;
 	memset(lanai->vccs, 0, bytes);
 	return 0;
@@ -1482,13 +1662,14 @@ static inline struct lanai_vcc *new_lanai_vcc(void)
 {
 	struct lanai_vcc *lvcc;
 	lvcc = (struct lanai_vcc *) kmalloc(sizeof(*lvcc), GFP_KERNEL);
-	if (likely(lvcc != NULL)) {
-		lvcc->vbase = NULL;
+	if (lvcc != NULL) {
+		lvcc->vbase = 0;
 		lvcc->rx.atmvcc = lvcc->tx.atmvcc = NULL;
 		lvcc->nref = 0;
 		memset(&lvcc->stats, 0, sizeof lvcc->stats);
 		lvcc->rx.buf.start = lvcc->tx.buf.start = NULL;
 		skb_queue_head_init(&lvcc->tx.backlog);
+		lvcc->tx.inprogress = NULL;
 #ifdef DEBUG
 		lvcc->tx.unqueue = NULL;
 		lvcc->vci = -1;
@@ -1497,36 +1678,36 @@ static inline struct lanai_vcc *new_lanai_vcc(void)
 	return lvcc;
 }
 
-static int lanai_get_sized_buffer(struct lanai_dev *lanai,
-	struct lanai_buffer *buf, int max_sdu, int multiplier,
-	const char *name)
+static int lanai_get_sized_buffer(int number, struct lanai_buffer *buf,
+	int max_sdu, int multiplier, int min, const char *name)
 {
 	int size;
-	if (unlikely(max_sdu < 1))
+	if (max_sdu < 1)
 		max_sdu = 1;
 	max_sdu = aal5_size(max_sdu);
 	size = (max_sdu + 16) * multiplier + 16;
-	lanai_buf_allocate(buf, size, max_sdu + 32, lanai->pci);
-	if (unlikely(buf->start == NULL))
+	lanai_buf_allocate(buf, size, min);
+	if (buf->order < 0)
 		return -ENOMEM;
-	if (unlikely(lanai_buf_size(buf) < size))
+	if (lanai_buf_size(buf) < size)
 		printk(KERN_WARNING DEV_LABEL "(itf %d): wanted %d bytes "
-		    "for %s buffer, got only %Zu\n", lanai->number, size,
-		    name, lanai_buf_size(buf));
-	DPRINTK("Allocated %Zu byte %s buffer\n", lanai_buf_size(buf), name);
+		    "for %s buffer, got only %d\n", number, size, name,
+		    lanai_buf_size(buf));
+	DPRINTK("Allocated %d byte %s buffer\n", lanai_buf_size(buf), name);
 	return 0;
 }
 
 /* Setup a RX buffer for a currently unbound AAL5 vci */
-static inline int lanai_setup_rx_vci_aal5(struct lanai_dev *lanai,
-	struct lanai_vcc *lvcc, const struct atm_qos *qos)
+static inline int lanai_setup_rx_vci_aal5(int number, struct lanai_vcc *lvcc,
+	const struct atm_qos *qos)
 {
-	return lanai_get_sized_buffer(lanai, &lvcc->rx.buf,
-	    qos->rxtp.max_sdu, AAL5_RX_MULTIPLIER, "RX");
+	return lanai_get_sized_buffer(number, &lvcc->rx.buf,
+	    qos->rxtp.max_sdu, AAL5_RX_MULTIPLIER, qos->rxtp.max_sdu + 32,
+	    "RX");
 }
 
 /* Setup a TX buffer for a currently unbound AAL5 vci */
-static int lanai_setup_tx_vci(struct lanai_dev *lanai, struct lanai_vcc *lvcc,
+static int lanai_setup_tx_vci(int number, struct lanai_vcc *lvcc,
 	const struct atm_qos *qos)
 {
 	int max_sdu, multiplier;
@@ -1539,14 +1720,14 @@ static int lanai_setup_tx_vci(struct lanai_dev *lanai, struct lanai_vcc *lvcc,
 		max_sdu = qos->txtp.max_sdu;
 		multiplier = AAL5_TX_MULTIPLIER;
 	}
-	return lanai_get_sized_buffer(lanai, &lvcc->tx.buf, max_sdu,
-	    multiplier, "TX");
+	return lanai_get_sized_buffer(number, &lvcc->tx.buf, max_sdu,
+	    multiplier, 80, "TX");
 }
 
 static inline void host_vcc_bind(struct lanai_dev *lanai,
 	struct lanai_vcc *lvcc, vci_t vci)
 {
-	if (lvcc->vbase != NULL)
+	if (lvcc->vbase != 0)
 		return;    /* We already were bound in the other direction */
 	DPRINTK("Binding vci %d\n", vci);
 #ifdef USE_POWERDOWN
@@ -1564,10 +1745,10 @@ static inline void host_vcc_bind(struct lanai_dev *lanai,
 static inline void host_vcc_unbind(struct lanai_dev *lanai,
 	struct lanai_vcc *lvcc)
 {
-	if (lvcc->vbase == NULL)
+	if (lvcc->vbase == 0)
 		return;	/* This vcc was never bound */
 	DPRINTK("Unbinding vci %d\n", lvcc->vci);
-	lvcc->vbase = NULL;
+	lvcc->vbase = 0;
 	lanai->vccs[lvcc->vci] = NULL;
 #ifdef USE_POWERDOWN
 	if (--lanai->nbound == 0) {
@@ -1598,13 +1779,12 @@ static void lanai_reset(struct lanai_dev *lanai)
 /*
  * Allocate service buffer and tell card about it
  */
-static int __devinit service_buffer_allocate(struct lanai_dev *lanai)
+static int __init service_buffer_allocate(struct lanai_dev *lanai)
 {
-	lanai_buf_allocate(&lanai->service, SERVICE_ENTRIES * 4, 8,
-	    lanai->pci);
-	if (unlikely(lanai->service.start == NULL))
+	lanai_buf_allocate(&lanai->service, SERVICE_ENTRIES * 4, 0);
+	if (lanai->service.order < 0)
 		return -ENOMEM;
-	DPRINTK("allocated service buffer at 0x%08lX, size %Zu(%d)\n",
+	DPRINTK("allocated service buffer at 0x%08lX, size %d(%d)\n",
 	    (unsigned long) lanai->service.start,
 	    lanai_buf_size(&lanai->service),
 	    lanai_buf_size_cardorder(&lanai->service));
@@ -1613,14 +1793,14 @@ static int __devinit service_buffer_allocate(struct lanai_dev *lanai)
 	/* ServiceStuff register contains size and address of buffer */
 	reg_write(lanai,
 	    SSTUFF_SET_SIZE(lanai_buf_size_cardorder(&lanai->service)) |
-	    SSTUFF_SET_ADDR(lanai->service.dmaaddr),
+	    SSTUFF_SET_ADDR(lanai_buf_dmaaddr(&lanai->service)),
 	    ServiceStuff_Reg);
 	return 0;
 }
 
 static inline void service_buffer_deallocate(struct lanai_dev *lanai)
 {
-	lanai_buf_deallocate(&lanai->service, lanai->pci);
+	lanai_buf_deallocate(&lanai->service);
 }
 
 /* Bitfields in service list */
@@ -1640,54 +1820,54 @@ static int handle_service(struct lanai_dev *lanai, u32 s)
 {
 	vci_t vci = SERVICE_GET_VCI(s);
 	struct lanai_vcc *lvcc;
-	read_lock(&vcc_sklist_lock);
+	vcclist_read_lock();
 	lvcc = lanai->vccs[vci];
-	if (unlikely(lvcc == NULL)) {
-		read_unlock(&vcc_sklist_lock);
+	if (lvcc == NULL) {
+		vcclist_read_unlock();
 		DPRINTK("(itf %d) got service entry 0x%X for nonexistent "
-		    "vcc %d\n", lanai->number, (unsigned int) s, vci);
+		    "vcc %d\n", lanai->number, s, vci);
 		if (s & SERVICE_TX)
-			lanai->stats.service_notx++;
+			lanai->stats.service_novcc_tx++;
 		else
-			lanai->stats.service_norx++;
+			lanai->stats.service_novcc_rx++;
 		return 0;
 	}
 	if (s & SERVICE_TX) {			/* segmentation interrupt */
-		if (unlikely(lvcc->tx.atmvcc == NULL)) {
-			read_unlock(&vcc_sklist_lock);
+		if (lvcc->tx.atmvcc == NULL) {
+			vcclist_read_unlock();
 			DPRINTK("(itf %d) got service entry 0x%X for non-TX "
-			    "vcc %d\n", lanai->number, (unsigned int) s, vci);
+			    "vcc %d\n", lanai->number, s, vci);
 			lanai->stats.service_notx++;
 			return 0;
 		}
-		__set_bit(vci, lanai->transmit_ready);
+		vci_bitfield_set(&lanai->transmit_ready, vci);
 		lvcc->tx.endptr = SERVICE_GET_END(s);
-		read_unlock(&vcc_sklist_lock);
+		vcclist_read_unlock();
 		return 1;
 	}
-	if (unlikely(lvcc->rx.atmvcc == NULL)) {
-		read_unlock(&vcc_sklist_lock);
+	if (lvcc->rx.atmvcc == NULL) {
+		vcclist_read_unlock();
 		DPRINTK("(itf %d) got service entry 0x%X for non-RX "
-		    "vcc %d\n", lanai->number, (unsigned int) s, vci);
+		    "vcc %d\n", lanai->number, s, vci);
 		lanai->stats.service_norx++;
 		return 0;
 	}
-	if (unlikely(lvcc->rx.atmvcc->qos.aal != ATM_AAL5)) {
-		read_unlock(&vcc_sklist_lock);
+	if (lvcc->rx.atmvcc->qos.aal != ATM_AAL5) {
+		vcclist_read_unlock();
 		DPRINTK("(itf %d) got RX service entry 0x%X for non-AAL5 "
-		    "vcc %d\n", lanai->number, (unsigned int) s, vci);
+		    "vcc %d\n", lanai->number, s, vci);
 		lanai->stats.service_rxnotaal5++;
 		atomic_inc(&lvcc->rx.atmvcc->stats->rx_err);
 		return 0;
 	}
-	if (likely(!(s & (SERVICE_TRASH | SERVICE_STREAM | SERVICE_CRCERR)))) {
+	if ((s & (SERVICE_TRASH | SERVICE_STREAM | SERVICE_CRCERR)) == 0) {
 		vcc_rx_aal5(lvcc, SERVICE_GET_END(s));
-		read_unlock(&vcc_sklist_lock);
+		vcclist_read_unlock();
 		return 0;
 	}
 	if (s & SERVICE_TRASH) {
 		int bytes;
-		read_unlock(&vcc_sklist_lock);
+		vcclist_read_unlock();
 		DPRINTK("got trashed rx pdu on vci %d\n", vci);
 		atomic_inc(&lvcc->rx.atmvcc->stats->rx_err);
 		lvcc->stats.x.aal5.service_trash++;
@@ -1700,7 +1880,7 @@ static int handle_service(struct lanai_dev *lanai, u32 s)
 		return 0;
 	}
 	if (s & SERVICE_STREAM) {
-		read_unlock(&vcc_sklist_lock);
+		vcclist_read_unlock();
 		atomic_inc(&lvcc->rx.atmvcc->stats->rx_err);
 		lvcc->stats.x.aal5.service_stream++;
 		printk(KERN_ERR DEV_LABEL "(itf %d): Got AAL5 stream "
@@ -1713,7 +1893,7 @@ static int handle_service(struct lanai_dev *lanai, u32 s)
 	lvcc->stats.x.aal5.service_rxcrc++;
 	lvcc->rx.buf.ptr = &lvcc->rx.buf.start[SERVICE_GET_END(s) * 4];
 	cardvcc_write(lvcc, SERVICE_GET_END(s), vcc_rxreadptr);
-	read_unlock(&vcc_sklist_lock);
+	vcclist_read_unlock();
 	return 0;
 }
 
@@ -1721,8 +1901,9 @@ static int handle_service(struct lanai_dev *lanai, u32 s)
 static void iter_transmit(struct lanai_dev *lanai, vci_t vci)
 {
 	struct lanai_vcc *lvcc = lanai->vccs[vci];
-	if (vcc_is_backlogged(lvcc))
-		lvcc->tx.unqueue(lanai, lvcc, lvcc->tx.endptr);
+	if (!vcc_is_backlogged(lvcc))
+		return;
+	lvcc->tx.unqueue(lanai, lvcc, lvcc->tx.endptr);
 }
 
 /* Run service queue -- called from interrupt context or with
@@ -1742,11 +1923,13 @@ static void run_service(struct lanai_dev *lanai)
 	}
 	reg_write(lanai, wreg, ServRead_Reg);
 	if (ntx != 0) {
-		read_lock(&vcc_sklist_lock);
-		vci_bitfield_iterate(lanai, lanai->transmit_ready,
+		spin_lock(&lanai->txlock);
+		vcclist_read_lock();
+		vci_bitfield_iterate(lanai, &lanai->transmit_ready,
 		    iter_transmit);
-		bitmap_zero(lanai->transmit_ready, NUM_VCI);
-		read_unlock(&vcc_sklist_lock);
+		vci_bitfield_init(&lanai->transmit_ready);
+		vcclist_read_unlock();
+		spin_unlock(&lanai->txlock);
 	}
 }
 
@@ -1763,47 +1946,22 @@ static void get_statistics(struct lanai_dev *lanai)
 
 /* -------------------- POLLING TIMER: */
 
-#ifndef DEBUG_RW
-/* Try to undequeue 1 backlogged vcc */
-static void iter_dequeue(struct lanai_dev *lanai, vci_t vci)
-{
-	struct lanai_vcc *lvcc = lanai->vccs[vci];
-	int endptr;
-	if (lvcc == NULL || lvcc->tx.atmvcc == NULL ||
-	    !vcc_is_backlogged(lvcc)) {
-		__clear_bit(vci, lanai->backlog_vccs);
-		return;
-	}
-	endptr = TXREADPTR_GET_PTR(cardvcc_read(lvcc, vcc_txreadptr));
-	lvcc->tx.unqueue(lanai, lvcc, endptr);
-}
-#endif /* !DEBUG_RW */
-
 static void lanai_timed_poll(unsigned long arg)
 {
-	struct lanai_dev *lanai = (struct lanai_dev *) arg;
 #ifndef DEBUG_RW
+	struct lanai_dev *lanai = (struct lanai_dev *) arg;
 	unsigned long flags;
 #ifdef USE_POWERDOWN
 	if (lanai->conf1 & CONFIG1_POWERDOWN)
 		return;
-#endif /* USE_POWERDOWN */
-	local_irq_save(flags);
-	/* If we can grab the spinlock, check if any services need to be run */
-	if (spin_trylock(&lanai->servicelock)) {
-		run_service(lanai);
-		spin_unlock(&lanai->servicelock);
-	}
-	/* ...and see if any backlogged VCs can make progress */
-	/* unfortunately linux has no read_trylock() currently */
-	read_lock(&vcc_sklist_lock);
-	vci_bitfield_iterate(lanai, lanai->backlog_vccs, iter_dequeue);
-	read_unlock(&vcc_sklist_lock);
-	local_irq_restore(flags);
-
+#endif
+	spin_lock_irqsave(&lanai->servicelock, flags);
+	run_service(lanai);
+	spin_unlock_irqrestore(&lanai->servicelock, flags);
+	vcc_tx_dequeue_all(lanai);
 	get_statistics(lanai);
-#endif /* !DEBUG_RW */
 	mod_timer(&lanai->timer, jiffies + LANAI_POLL_PERIOD);
+#endif /* DEBUG_RW */
 }
 
 static inline void lanai_timed_poll_start(struct lanai_dev *lanai)
@@ -1817,7 +1975,7 @@ static inline void lanai_timed_poll_start(struct lanai_dev *lanai)
 
 static inline void lanai_timed_poll_stop(struct lanai_dev *lanai)
 {
-	del_timer_sync(&lanai->timer);
+	del_timer(&lanai->timer);
 }
 
 /* -------------------- INTERRUPT SERVICE: */
@@ -1835,9 +1993,6 @@ static inline void lanai_int_1(struct lanai_dev *lanai, u32 reason)
 		ack |= reason & (INT_AAL0_STR | INT_AAL0);
 		vcc_rx_aal0(lanai);
 	}
-	/* The rest of the interrupts are pretty rare */
-	if (ack == reason)
-		goto done;
 	if (reason & INT_STATS) {
 		reason &= ~INT_STATS;	/* No need to ack */
 		get_statistics(lanai);
@@ -1846,11 +2001,11 @@ static inline void lanai_int_1(struct lanai_dev *lanai, u32 reason)
 		ack |= reason & INT_STATUS;
 		lanai_check_status(lanai);
 	}
-	if (unlikely(reason & INT_DMASHUT)) {
+	if (reason & INT_DMASHUT) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): driver error - DMA "
 		    "shutdown, reason=0x%08X, address=0x%08X\n",
-		    lanai->number, (unsigned int) (reason & INT_DMASHUT),
-		    (unsigned int) reg_read(lanai, DMA_Addr_Reg));
+		    lanai->number, reason & INT_DMASHUT,
+		    reg_read(lanai, DMA_Addr_Reg));
 		if (reason & INT_TABORTBM) {
 			lanai_reset(lanai);
 			return;
@@ -1862,68 +2017,53 @@ static inline void lanai_int_1(struct lanai_dev *lanai, u32 reason)
 		lanai->stats.dma_reenable++;
 		pcistatus_check(lanai, 0);
 	}
-	if (unlikely(reason & INT_TABORTSENT)) {
+	if (reason & INT_TABORTSENT) {
 		ack |= (reason & INT_TABORTSENT);
 		printk(KERN_ERR DEV_LABEL "(itf %d): sent PCI target abort\n",
 		    lanai->number);
 		pcistatus_check(lanai, 0);
 	}
-	if (unlikely(reason & INT_SEGSHUT)) {
+	if (reason & INT_SEGSHUT) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): driver error - "
 		    "segmentation shutdown, reason=0x%08X\n", lanai->number,
-		    (unsigned int) (reason & INT_SEGSHUT));
+		    reason & INT_SEGSHUT);
 		lanai_reset(lanai);
 		return;
 	}
-	if (unlikely(reason & (INT_PING | INT_WAKE))) {
+	if (reason & (INT_PING | INT_WAKE)) {
 		printk(KERN_ERR DEV_LABEL "(itf %d): driver error - "
 		    "unexpected interrupt 0x%08X, resetting\n",
-		    lanai->number,
-		    (unsigned int) (reason & (INT_PING | INT_WAKE)));
+		    lanai->number, reason & (INT_PING | INT_WAKE));
 		lanai_reset(lanai);
 		return;
 	}
 #ifdef DEBUG
-	if (unlikely(ack != reason)) {
-		DPRINTK("unacked ints: 0x%08X\n",
-		    (unsigned int) (reason & ~ack));
+	if (ack != reason) {
+		DPRINTK("unacked ints: 0x%08X\n", reason & ~ack);
 		ack = reason;
 	}
 #endif
-   done:
 	if (ack != 0)
 		reg_write(lanai, ack, IntAck_Reg);
 }
 
-static irqreturn_t lanai_int(int irq, void *devid, struct pt_regs *regs)
+static void lanai_int(int irq, void *devid, struct pt_regs *regs)
 {
 	struct lanai_dev *lanai = (struct lanai_dev *) devid;
 	u32 reason;
-
 	(void) irq; (void) regs;	/* unused variables */
-
 #ifdef USE_POWERDOWN
-	/*
-	 * If we're powered down we shouldn't be generating any interrupts -
-	 * so assume that this is a shared interrupt line and it's for someone
-	 * else
-	 */
-	if (unlikely(lanai->conf1 & CONFIG1_POWERDOWN))
-		return IRQ_NONE;
+	if (lanai->conf1 & CONFIG1_POWERDOWN) {
+		lanai->conf1 &= ~CONFIG1_POWERDOWN;
+		conf1_write(lanai);
+		printk(KERN_WARNING DEV_LABEL "(itf %d): Got interrupt "
+		    "0x%08X while in POWERDOWN, powering up\n", lanai->conf1,
+		    intr_pending(lanai));
+		conf2_write(lanai);
+	}
 #endif
-
-	reason = intr_pending(lanai);
-	if (reason == 0)
-		return IRQ_NONE;	/* Must be for someone else */
-
-	do {
-		if (unlikely(reason == 0xFFFFFFFF))
-			break;		/* Maybe we've been unplugged? */
+	while ((reason = intr_pending(lanai)) != 0)
 		lanai_int_1(lanai, reason);
-		reason = intr_pending(lanai);
-	} while (reason != 0);
-
-	return IRQ_HANDLED;
 }
 
 /* TODO - it would be nice if we could use the "delayed interrupt" system
@@ -1940,11 +2080,10 @@ static irqreturn_t lanai_int(int irq, void *devid, struct pt_regs *regs)
 static int check_board_id_and_rev(const char *name, u32 val, int *revp)
 {
 	DPRINTK("%s says board_id=%d, board_rev=%d\n", name,
-		(int) RESET_GET_BOARD_ID(val),
-		(int) RESET_GET_BOARD_REV(val));
+		RESET_GET_BOARD_ID(val), RESET_GET_BOARD_REV(val));
 	if (RESET_GET_BOARD_ID(val) != BOARD_ID_LANAI256) {
 		printk(KERN_ERR DEV_LABEL ": Found %s board-id %d -- not a "
-		    "Lanai 25.6\n", name, (int) RESET_GET_BOARD_ID(val));
+		    "Lanai 25.6\n", name, RESET_GET_BOARD_ID(val));
 		return -ENODEV;
 	}
 	if (revp != NULL)
@@ -1954,28 +2093,11 @@ static int check_board_id_and_rev(const char *name, u32 val, int *revp)
 
 /* -------------------- PCI INITIALIZATION/SHUTDOWN: */
 
-static int __devinit lanai_pci_start(struct lanai_dev *lanai)
+static inline int __init lanai_pci_start(struct lanai_dev *lanai)
 {
 	struct pci_dev *pci = lanai->pci;
 	int result;
 	u16 w;
-
-	if (pci_enable_device(pci) != 0) {
-		printk(KERN_ERR DEV_LABEL "(itf %d): can't enable "
-		    "PCI device", lanai->number);
-		return -ENXIO;
-	}
-	pci_set_master(pci);
-	if (pci_set_dma_mask(pci, DMA_32BIT_MASK) != 0) {
-		printk(KERN_WARNING DEV_LABEL
-		    "(itf %d): No suitable DMA available.\n", lanai->number);
-		return -EBUSY;
-	}
-	if (pci_set_consistent_dma_mask(pci, 0xFFFFFFFF) != 0) {
-		printk(KERN_WARNING DEV_LABEL
-		    "(itf %d): No suitable DMA available.\n", lanai->number);
-		return -EBUSY;
-	}
 	/* Get the pci revision byte */
 	result = pci_read_config_byte(pci, PCI_REVISION_ID,
 	    &lanai->pci_revision);
@@ -1986,12 +2108,11 @@ static int __devinit lanai_pci_start(struct lanai_dev *lanai)
 	}
 	result = pci_read_config_word(pci, PCI_SUBSYSTEM_ID, &w);
 	if (result != PCIBIOS_SUCCESSFUL) {
-		printk(KERN_ERR DEV_LABEL "(itf %d): can't read "
-		    "PCI_SUBSYSTEM_ID: %d\n", lanai->number, result);
+		printk(KERN_ERR DEV_LABEL "(itf %d): can't read ""
+		    PCI_SUBSYSTEM_ID: %d\n", lanai->number, result);
 		return -EINVAL;
 	}
-	result = check_board_id_and_rev("PCI", w, NULL);
-	if (result != 0)
+	if ((result = check_board_id_and_rev("PCI", w, NULL)) != 0)
 		return result;
 	/* Set latency timer to zero as per lanai docs */
 	result = pci_write_config_byte(pci, PCI_LATENCY_TIMER, 0);
@@ -2000,9 +2121,41 @@ static int __devinit lanai_pci_start(struct lanai_dev *lanai)
 		    "PCI_LATENCY_TIMER: %d\n", lanai->number, result);
 		return -EINVAL;
 	}
+	result = pci_read_config_word(pci, PCI_COMMAND, &w);
+	if (result != PCIBIOS_SUCCESSFUL) {
+		printk(KERN_ERR DEV_LABEL "(itf %d): can't read "
+		    "PCI_COMMAND: %d\n", lanai->number, result);
+		return -EINVAL;
+	}
+	w |= (PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER | PCI_COMMAND_SERR |
+	    PCI_COMMAND_PARITY);
+	result = pci_write_config_word(pci, PCI_COMMAND, w);
+	if (result != PCIBIOS_SUCCESSFUL) {
+		printk(KERN_ERR DEV_LABEL "(itf %d): can't "
+			"write PCI_COMMAND: %d\n", lanai->number, result);
+		return -EINVAL;
+	}
 	pcistatus_check(lanai, 1);
 	pcistatus_check(lanai, 0);
 	return 0;
+}
+
+static void lanai_pci_stop(struct lanai_dev *lanai)
+{
+	struct pci_dev *pci = lanai->pci;
+	int result;
+	u16 pci_command;
+	result = pci_read_config_word(pci, PCI_COMMAND, &pci_command);
+	if (result != PCIBIOS_SUCCESSFUL) {
+		printk(KERN_ERR DEV_LABEL "(itf %d): can't "
+			"read PCI_COMMAND: %d\n", lanai->number, result);
+		return;
+	}
+	pci_command &= ~(PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+	result = pci_write_config_word(pci, PCI_COMMAND, pci_command);
+	if (result != PCIBIOS_SUCCESSFUL)
+		printk(KERN_ERR DEV_LABEL "(itf %d): can't "
+			"write PCI_COMMAND: %d\n", lanai->number, result);
 }
 
 /* -------------------- VPI/VCI ALLOCATION: */
@@ -2022,7 +2175,10 @@ static inline int vci0_is_ok(struct lanai_dev *lanai,
 		if (lanai->naal0 != 0)
 			return 0;
 		lanai->conf2 |= CONFIG2_VCI0_NORMAL;
-		conf2_write_if_powerup(lanai);
+#ifdef USE_POWERDOWN
+		if ((lanai->conf1 & CONFIG1_POWERDOWN) == 0)
+#endif
+			conf2_write(lanai);
 	}
 	return 1;
 }
@@ -2037,7 +2193,7 @@ static int vci_is_ok(struct lanai_dev *lanai, vci_t vci,
 	const struct lanai_vcc *lvcc = lanai->vccs[vci];
 	if (vci == 0 && !vci0_is_ok(lanai, qos))
 		return 0;
-	if (unlikely(lvcc != NULL)) {
+	if (lvcc != NULL) {
 		if (qos->rxtp.traffic_class != ATM_NONE &&
 		    lvcc->rx.atmvcc != NULL && lvcc->rx.atmvcc != atmvcc)
 			return 0;
@@ -2054,7 +2210,10 @@ static int vci_is_ok(struct lanai_dev *lanai, vci_t vci,
 		if (vci0 != NULL && vci0->rx.atmvcc != NULL)
 			return 0;
 		lanai->conf2 &= ~CONFIG2_VCI0_NORMAL;
-		conf2_write_if_powerup(lanai);
+#ifdef USE_POWERDOWN
+		if ((lanai->conf1 & CONFIG1_POWERDOWN) == 0)
+#endif
+			conf2_write(lanai);
 	}
 	return 1;
 }
@@ -2150,7 +2309,7 @@ static inline void lanai_cbr_shutdown(struct lanai_dev *lanai)
 /* -------------------- OPERATIONS: */
 
 /* setup a newly detected device */
-static int __devinit lanai_dev_open(struct atm_dev *atmdev)
+static int __init lanai_dev_open(struct atm_dev *atmdev)
 {
 	struct lanai_dev *lanai = (struct lanai_dev *) atmdev->dev_data;
 	unsigned long raw_base;
@@ -2160,28 +2319,28 @@ static int __devinit lanai_dev_open(struct atm_dev *atmdev)
 	/* Basic device fields */
 	lanai->number = atmdev->number;
 	lanai->num_vci = NUM_VCI;
-	bitmap_zero(lanai->backlog_vccs, NUM_VCI);
-	bitmap_zero(lanai->transmit_ready, NUM_VCI);
+	vci_bitfield_init(&lanai->backlog_vccs);
+	vci_bitfield_init(&lanai->transmit_ready);
 	lanai->naal0 = 0;
 #ifdef USE_POWERDOWN
 	lanai->nbound = 0;
 #endif
 	lanai->cbrvcc = NULL;
 	memset(&lanai->stats, 0, sizeof lanai->stats);
-	spin_lock_init(&lanai->endtxlock);
+	spin_lock_init(&lanai->txlock);
 	spin_lock_init(&lanai->servicelock);
 	atmdev->ci_range.vpi_bits = 0;
 	atmdev->ci_range.vci_bits = 0;
 	while (1 << atmdev->ci_range.vci_bits < lanai->num_vci)
 		atmdev->ci_range.vci_bits++;
-	atmdev->link_rate = ATM_25_PCR;
+	atmdev->link_rate = ((25600000 / 8 - 8000) / 54);
 
 	/* 3.2: PCI initialization */
 	if ((result = lanai_pci_start(lanai)) != 0)
 		goto error;
-	raw_base = lanai->pci->resource[0].start;
+	raw_base = (bus_addr_t) lanai->pci->resource[0].start;
 	lanai->base = (bus_addr_t) ioremap(raw_base, LANAI_MAPPING_SIZE);
-	if (lanai->base == NULL) {
+	if (lanai->base == 0) {
 		printk(KERN_ERR DEV_LABEL ": couldn't remap I/O space\n");
 		goto error_pci;
 	}
@@ -2240,11 +2399,11 @@ static int __devinit lanai_dev_open(struct atm_dev *atmdev)
 	reg_write(lanai, TX_FIFO_DEPTH, TxDepth_Reg);
 	reg_write(lanai, 0, CBR_ICG_Reg);	/* CBR defaults to no limit */
 	if ((result = request_irq(lanai->pci->irq, lanai_int, SA_SHIRQ,
-	    DEV_LABEL, lanai)) != 0) {
+	    "lanai", lanai)) != 0) {
 		printk(KERN_ERR DEV_LABEL ": can't allocate interrupt\n");
 		goto error_vcctable;
 	}
-	mb();				/* Make sure that all that made it */
+	MOD_INC_USE_COUNT;		/* At this point we can't fail */
 	intr_enable(lanai, INT_ALL & ~(INT_PING | INT_WAKE));
 	/* 3.11: initialize loop mode (i.e. turn looping off) */
 	lanai->conf1 = (lanai->conf1 & ~CONFIG1_MASK_LOOPMODE) |
@@ -2259,16 +2418,15 @@ static int __devinit lanai_dev_open(struct atm_dev *atmdev)
 #endif
 	memcpy(atmdev->esi, eeprom_mac(lanai), ESI_LEN);
 	lanai_timed_poll_start(lanai);
-	printk(KERN_NOTICE DEV_LABEL "(itf %d): rev.%d, base=0x%lx, irq=%u "
+	printk(KERN_NOTICE DEV_LABEL "(itf %d): rev.%d, base=0x%lx, irq=%d "
 	    "(%02X-%02X-%02X-%02X-%02X-%02X)\n", lanai->number,
-	    (int) lanai->pci_revision, (unsigned long) lanai->base,
-	    lanai->pci->irq,
+	    lanai->pci_revision, (long) lanai->base, lanai->pci->irq,
 	    atmdev->esi[0], atmdev->esi[1], atmdev->esi[2],
 	    atmdev->esi[3], atmdev->esi[4], atmdev->esi[5]);
-	printk(KERN_NOTICE DEV_LABEL "(itf %d): LANAI%s, serialno=%u(0x%X), "
+	printk(KERN_NOTICE DEV_LABEL "(itf %d): LANAI%s, serialno=%d(0x%X), "
 	    "board_rev=%d\n", lanai->number,
-	    lanai->type==lanai2 ? "2" : "HB", (unsigned int) lanai->serialno,
-	    (unsigned int) lanai->serialno, lanai->board_rev);
+	    lanai->type==lanai2 ? "2" : "HB", lanai->serialno,
+	    lanai->serialno, lanai->board_rev);
 	return 0;
 
     error_vcctable:
@@ -2281,9 +2439,9 @@ static int __devinit lanai_dev_open(struct atm_dev *atmdev)
 	lanai->conf1 = reg_read(lanai, Config1_Reg) | CONFIG1_POWERDOWN;
 	conf1_write(lanai);
 #endif
-	iounmap(lanai->base);
+	iounmap((void *) lanai->base);
     error_pci:
-	pci_disable_device(lanai->pci);
+	lanai_pci_stop(lanai);
     error:
 	return result;
 }
@@ -2308,11 +2466,12 @@ static void lanai_dev_close(struct atm_dev *atmdev)
 	lanai->conf1 |= CONFIG1_POWERDOWN;
 	conf1_write(lanai);
 #endif
-	pci_disable_device(lanai->pci);
+	lanai_pci_stop(lanai);
 	vcc_table_deallocate(lanai);
 	service_buffer_deallocate(lanai);
-	iounmap(lanai->base);
+	iounmap((void *) lanai->base);
 	kfree(lanai);
+	MOD_DEC_USE_COUNT;
 }
 
 /* close a vcc */
@@ -2330,17 +2489,17 @@ static void lanai_close(struct atm_vcc *atmvcc)
 			if (--lanai->naal0 <= 0)
 				aal0_buffer_free(lanai);
 		} else
-			lanai_buf_deallocate(&lvcc->rx.buf, lanai->pci);
+			lanai_buf_deallocate(&lvcc->rx.buf);
 		lvcc->rx.atmvcc = NULL;
 	}
 	if (lvcc->tx.atmvcc == atmvcc) {
 		if (atmvcc == lanai->cbrvcc) {
-			if (lvcc->vbase != NULL)
+			if (lvcc->vbase != 0)
 				lanai_cbr_shutdown(lanai);
 			lanai->cbrvcc = NULL;
 		}
 		lanai_shutdown_tx_vci(lanai, lvcc);
-		lanai_buf_deallocate(&lvcc->tx.buf, lanai->pci);
+		lanai_buf_deallocate(&lvcc->tx.buf);
 		lvcc->tx.atmvcc = NULL;
 	}
 	if (--lvcc->nref == 0) {
@@ -2352,33 +2511,33 @@ static void lanai_close(struct atm_vcc *atmvcc)
 }
 
 /* open a vcc on the card to vpi/vci */
-static int lanai_open(struct atm_vcc *atmvcc)
+static int lanai_open(struct atm_vcc *atmvcc, short vpi, int vci)
 {
 	struct lanai_dev *lanai;
 	struct lanai_vcc *lvcc;
 	int result = 0;
-	int vci = atmvcc->vci;
-	short vpi = atmvcc->vpi;
 	/* we don't support partial open - it's not really useful anyway */
 	if ((test_bit(ATM_VF_PARTIAL, &atmvcc->flags)) ||
 	    (vpi == ATM_VPI_UNSPEC) || (vci == ATM_VCI_UNSPEC))
 		return -EINVAL;
 	lanai = (struct lanai_dev *) atmvcc->dev->dev_data;
-	result = lanai_normalize_ci(lanai, atmvcc, &vpi, &vci);
-	if (unlikely(result != 0))
+	if ((result = lanai_normalize_ci(lanai, atmvcc, &vpi, &vci)) != 0)
 		goto out;
+	atmvcc->vpi = vpi;
+	atmvcc->vci = vci;
 	set_bit(ATM_VF_ADDR, &atmvcc->flags);
+	lvcc = lanai->vccs[vci];
 	if (atmvcc->qos.aal != ATM_AAL0 && atmvcc->qos.aal != ATM_AAL5)
 		return -EINVAL;
-	DPRINTK(DEV_LABEL "(itf %d): open %d.%d\n", lanai->number,
-	    (int) vpi, vci);
-	lvcc = lanai->vccs[vci];
-	if (lvcc == NULL) {
-		lvcc = new_lanai_vcc();
-		if (unlikely(lvcc == NULL))
-			return -ENOMEM;
-		atmvcc->dev_data = lvcc;
-	}
+#if 0
+	DPRINTK(DEV_LABEL "(itf %d): open %d.%d flags=0x%X\n",
+	    lanai->number, vpi, vci, (unsigned long) atmvcc->flags);
+#else
+	DPRINTK(DEV_LABEL "(itf %d): open %d.%d\n", lanai->number, vpi, vci);
+#endif
+	if (lvcc == NULL && (lvcc = new_lanai_vcc()) == NULL)
+		return -ENOMEM;
+	atmvcc->dev_data = lvcc;
 	lvcc->nref++;
 	if (atmvcc->qos.rxtp.traffic_class != ATM_NONE) {
 		APRINTK(lvcc->rx.atmvcc == NULL, "rx.atmvcc!=NULL, vci=%d\n",
@@ -2388,8 +2547,8 @@ static int lanai_open(struct atm_vcc *atmvcc)
 				result = aal0_buffer_allocate(lanai);
 		} else
 			result = lanai_setup_rx_vci_aal5(
-			    lanai, lvcc, &atmvcc->qos);
-		if (unlikely(result != 0))
+			    lanai->number, lvcc, &atmvcc->qos);
+		if (result != 0)
 			goto out_free;
 		lvcc->rx.atmvcc = atmvcc;
 		lvcc->stats.rx_nomem = 0;
@@ -2403,8 +2562,8 @@ static int lanai_open(struct atm_vcc *atmvcc)
 	if (atmvcc->qos.txtp.traffic_class != ATM_NONE) {
 		APRINTK(lvcc->tx.atmvcc == NULL, "tx.atmvcc!=NULL, vci=%d\n",
 		    vci);
-		result = lanai_setup_tx_vci(lanai, lvcc, &atmvcc->qos);
-		if (unlikely(result != 0))
+		result = lanai_setup_tx_vci(lanai->number, lvcc, &atmvcc->qos);
+		if (result != 0)
 			goto out_free;
 		lvcc->tx.atmvcc = atmvcc;
 		if (atmvcc->qos.txtp.traffic_class == ATM_CBR) {
@@ -2414,11 +2573,6 @@ static int lanai_open(struct atm_vcc *atmvcc)
 		}
 	}
 	host_vcc_bind(lanai, lvcc, vci);
-	/*
-	 * Make sure everything made it to RAM before we tell the card about
-	 * the VCC
-	 */
-	wmb();
 	if (atmvcc == lvcc->rx.atmvcc)
 		host_vcc_start_rx(lvcc);
 	if (atmvcc == lvcc->tx.atmvcc) {
@@ -2434,10 +2588,9 @@ static int lanai_open(struct atm_vcc *atmvcc)
 	return result;
 }
 
-#if 0
 /* ioctl operations for card */
 /* NOTE: these are all DEBUGGING ONLY currently */
-static int lanai_ioctl(struct atm_dev *atmdev, unsigned int cmd, void __user *arg)
+static int lanai_ioctl(struct atm_dev *atmdev, unsigned int cmd, void *arg)
 {
 	int result = 0;
 	struct lanai_dev *lanai = (struct lanai_dev *) atmdev->dev_data;
@@ -2451,17 +2604,20 @@ static int lanai_ioctl(struct atm_dev *atmdev, unsigned int cmd, void __user *ar
 			run_service(lanai);
 			spin_unlock_irqrestore(&lanai->servicelock, flags);
 			return 0; }
+		case 2200001:
+			vcc_tx_dequeue_all(lanai);
+			return 0;
 		case 2200002:
 			get_statistics(lanai);
 			return 0;
 		case 2200003: {
-			unsigned int i;
+			int i;
 			for (i = 0; i <= 0x5C ; i += 4) {
 				if (i==0x48) /* Write-only butt reg */
 					continue;
 				printk(KERN_CRIT DEV_LABEL "  0x%02X: "
 				    "0x%08X\n", i,
-				    (unsigned int) readl(lanai->base + i));
+				    (u32) readl(lanai->base + i));
 				barrier(); mb();
 				pcistatus_check(lanai, 0);
 				barrier(); mb();
@@ -2473,37 +2629,36 @@ static int lanai_ioctl(struct atm_dev *atmdev, unsigned int cmd, void __user *ar
 			u32 dw;
 			struct pci_dev *pci = lanai->pci;
 			(void) pci_read_config_word(pci, PCI_VENDOR_ID, &w);
-			DPRINTK("vendor = 0x%X\n", (unsigned int) w);
+			DPRINTK("vendor = 0x%X\n", w);
 			(void) pci_read_config_word(pci, PCI_DEVICE_ID, &w);
-			DPRINTK("device = 0x%X\n", (unsigned int) w);
+			DPRINTK("device = 0x%X\n", w);
 			(void) pci_read_config_word(pci, PCI_COMMAND, &w);
-			DPRINTK("command = 0x%X\n", (unsigned int) w);
+			DPRINTK("command = 0x%X\n", w);
 			(void) pci_read_config_word(pci, PCI_STATUS, &w);
-			DPRINTK("status = 0x%X\n", (unsigned int) w);
+			DPRINTK("status = 0x%X\n", w);
 			(void) pci_read_config_dword(pci,
 			    PCI_CLASS_REVISION, &dw);
-			DPRINTK("class/revision = 0x%X\n", (unsigned int) dw);
+			DPRINTK("class/revision = 0x%X\n", dw);
 			(void) pci_read_config_byte(pci,
 			    PCI_CACHE_LINE_SIZE, &b);
-			DPRINTK("cache line size = 0x%X\n", (unsigned int) b);
+			DPRINTK("cache line size = 0x%X\n", b);
 			(void) pci_read_config_byte(pci, PCI_LATENCY_TIMER, &b);
-			DPRINTK("latency = %d (0x%X)\n",
-			    (int) b, (unsigned int) b);
+			DPRINTK("latency = %d (0x%X)\n", b, b);
 			(void) pci_read_config_byte(pci, PCI_HEADER_TYPE, &b);
-			DPRINTK("header type = 0x%X\n", (unsigned int) b);
+			DPRINTK("header type = 0x%X\n", b);
 			(void) pci_read_config_byte(pci, PCI_BIST, &b);
-			DPRINTK("bist = 0x%X\n", (unsigned int) b);
+			DPRINTK("bist = 0x%X\n", b);
 			/* skipping a few here */
 			(void) pci_read_config_byte(pci,
 			    PCI_INTERRUPT_LINE, &b);
-			DPRINTK("pci_int_line = 0x%X\n", (unsigned int) b);
+			DPRINTK("pci_int_line = 0x%X\n", b);
 			(void) pci_read_config_byte(pci,
 			    PCI_INTERRUPT_PIN, &b);
-			DPRINTK("pci_int_pin = 0x%X\n", (unsigned int) b);
+			DPRINTK("pci_int_pin = 0x%X\n", b);
 			(void) pci_read_config_byte(pci, PCI_MIN_GNT, &b);
-			DPRINTK("min_gnt = 0x%X\n", (unsigned int) b);
+			DPRINTK("min_gnt = 0x%X\n", b);
 			(void) pci_read_config_byte(pci, PCI_MAX_LAT, &b);
-			DPRINTK("max_lat = 0x%X\n", (unsigned int) b); }
+			DPRINTK("max_lat = 0x%X\n", b); }
 			return 0;
 #ifdef USE_POWERDOWN
 		case 2200005:
@@ -2513,28 +2668,24 @@ static int lanai_ioctl(struct atm_dev *atmdev, unsigned int cmd, void __user *ar
 			return 0;
 #endif
 		default:
-			result = -ENOIOCTLCMD;
+			result = -EINVAL;
 	}
 	return result;
 }
-#else /* !0 */
-#define lanai_ioctl NULL
-#endif /* 0 */
 
 static int lanai_send(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
 	struct lanai_vcc *lvcc = (struct lanai_vcc *) atmvcc->dev_data;
 	struct lanai_dev *lanai = (struct lanai_dev *) atmvcc->dev->dev_data;
 	unsigned long flags;
-	if (unlikely(lvcc == NULL || lvcc->vbase == NULL ||
-	      lvcc->tx.atmvcc != atmvcc))
+	if (lvcc == NULL || lvcc->vbase == 0 || lvcc->tx.atmvcc != atmvcc)
 		goto einval;
 #ifdef DEBUG
-	if (unlikely(skb == NULL)) {
+	if (skb == NULL) {
 		DPRINTK("lanai_send: skb==NULL for vci=%d\n", atmvcc->vci);
 		goto einval;
 	}
-	if (unlikely(lanai == NULL)) {
+	if (lanai == NULL) {
 		DPRINTK("lanai_send: lanai==NULL for vci=%d\n", atmvcc->vci);
 		goto einval;
 	}
@@ -2542,21 +2693,21 @@ static int lanai_send(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	ATM_SKB(skb)->vcc = atmvcc;
 	switch (atmvcc->qos.aal) {
 		case ATM_AAL5:
-			read_lock_irqsave(&vcc_sklist_lock, flags);
+			spin_lock_irqsave(&lanai->txlock, flags);
 			vcc_tx_aal5(lanai, lvcc, skb);
-			read_unlock_irqrestore(&vcc_sklist_lock, flags);
+			spin_unlock_irqrestore(&lanai->txlock, flags);
 			return 0;
 		case ATM_AAL0:
-			if (unlikely(skb->len != ATM_CELL_SIZE-1))
+			if (skb->len != ATM_CELL_SIZE-1)
 				goto einval;
   /* NOTE - this next line is technically invalid - we haven't unshared skb */
 			cpu_to_be32s((u32 *) skb->data);
-			read_lock_irqsave(&vcc_sklist_lock, flags);
+			spin_lock_irqsave(&lanai->txlock, flags);
 			vcc_tx_aal0(lanai, lvcc, skb);
-			read_unlock_irqrestore(&vcc_sklist_lock, flags);
+			spin_unlock_irqrestore(&lanai->txlock, flags);
 			return 0;
 	}
-	DPRINTK("lanai_send: bad aal=%d on vci=%d\n", (int) atmvcc->qos.aal,
+	DPRINTK("lanai_send: bad aal=%d on vci=%d\n", atmvcc->qos.aal,
 	    atmvcc->vci);
     einval:
 	lanai_free_skb(atmvcc, skb);
@@ -2579,13 +2730,12 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 	struct lanai_vcc *lvcc;
 	if (left-- == 0)
 		return sprintf(page, DEV_LABEL "(itf %d): chip=LANAI%s, "
-		    "serial=%u, magic=0x%08X, num_vci=%d\n",
+		    "serial=%d, magic=0x%08X, num_vci=%d\n",
 		    atmdev->number, lanai->type==lanai2 ? "2" : "HB",
-		    (unsigned int) lanai->serialno,
-		    (unsigned int) lanai->magicno, lanai->num_vci);
+		    lanai->serialno, lanai->magicno, lanai->num_vci);
 	if (left-- == 0)
 		return sprintf(page, "revision: board=%d, pci_if=%d\n",
-		    lanai->board_rev, (int) lanai->pci_revision);
+		    lanai->board_rev, lanai->pci_revision);
 	if (left-- == 0)
 		return sprintf(page, "EEPROM ESI: "
 		    "%02X:%02X:%02X:%02X:%02X:%02X\n",
@@ -2602,36 +2752,40 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 		    (lanai->status & STATUS_LED) ? 1 : 0,
 		    (lanai->status & STATUS_GPIN) ? 1 : 0);
 	if (left-- == 0)
-		return sprintf(page, "global buffer sizes: service=%Zu, "
-		    "aal0_rx=%Zu\n", lanai_buf_size(&lanai->service),
+		return sprintf(page, "global buffer sizes: service=%d, "
+		    "aal0_rx=%d\n", lanai_buf_size(&lanai->service),
 		    lanai->naal0 ? lanai_buf_size(&lanai->aal0buf) : 0);
 	if (left-- == 0) {
 		get_statistics(lanai);
-		return sprintf(page, "cells in error: overflow=%u, "
-		    "closed_vci=%u, bad_HEC=%u, rx_fifo=%u\n",
+		return sprintf(page, "cells in error: overflow=%d, "
+		    "closed_vci=%d, bad_HEC=%d, rx_fifo=%d\n",
 		    lanai->stats.ovfl_trash, lanai->stats.vci_trash,
 		    lanai->stats.hec_err, lanai->stats.atm_ovfl);
 	}
 	if (left-- == 0)
-		return sprintf(page, "PCI errors: parity_detect=%u, "
-		    "master_abort=%u, master_target_abort=%u,\n",
+		return sprintf(page, "PCI errors: parity_detect=%d, "
+		    "master_abort=%d, master_target_abort=%d,\n",
 		    lanai->stats.pcierr_parity_detect,
 		    lanai->stats.pcierr_serr_set,
 		    lanai->stats.pcierr_m_target_abort);
 	if (left-- == 0)
-		return sprintf(page, "            slave_target_abort=%u, "
-		    "master_parity=%u\n", lanai->stats.pcierr_s_target_abort,
+		return sprintf(page, "            slave_target_abort=%d, "
+		    "master_parity=%d\n", lanai->stats.pcierr_s_target_abort,
 		    lanai->stats.pcierr_master_parity);
 	if (left-- == 0)
-		return sprintf(page, "                     no_tx=%u, "
-		    "no_rx=%u, bad_rx_aal=%u\n", lanai->stats.service_norx,
+		return sprintf(page, "service list errors: no_vcc_rx=%d, "
+		    "no_vcc_tx=%d,\n", lanai->stats.service_novcc_rx,
+		    lanai->stats.service_novcc_tx);
+	if (left-- == 0)
+		return sprintf(page, "                     no_tx=%d, "
+		    "no_rx=%d, bad_rx_aal=%d\n", lanai->stats.service_norx,
 		    lanai->stats.service_notx,
 		    lanai->stats.service_rxnotaal5);
 	if (left-- == 0)
-		return sprintf(page, "resets: dma=%u, card=%u\n",
+		return sprintf(page, "resets: dma=%d, card=%d\n",
 		    lanai->stats.dma_reenable, lanai->stats.card_reset);
 	/* At this point, "left" should be the VCI we're looking for */
-	read_lock(&vcc_sklist_lock);
+	vcclist_read_lock();
 	for (; ; left++) {
 		if (left >= NUM_VCI) {
 			left = 0;
@@ -2642,15 +2796,15 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 		(*pos)++;
 	}
 	/* Note that we re-use "left" here since we're done with it */
-	left = sprintf(page, "VCI %4d: nref=%d, rx_nomem=%u",  (vci_t) left,
+	left = sprintf(page, "VCI %4d: nref=%d, rx_nomem=%d",  (vci_t) left,
 	    lvcc->nref, lvcc->stats.rx_nomem);
 	if (lvcc->rx.atmvcc != NULL) {
 		left += sprintf(&page[left], ",\n          rx_AAL=%d",
 		    lvcc->rx.atmvcc->qos.aal == ATM_AAL5 ? 5 : 0);
 		if (lvcc->rx.atmvcc->qos.aal == ATM_AAL5)
-			left += sprintf(&page[left], ", rx_buf_size=%Zu, "
-			    "rx_bad_len=%u,\n          rx_service_trash=%u, "
-			    "rx_service_stream=%u, rx_bad_crc=%u",
+			left += sprintf(&page[left], ", rx_buf_size=%d, "
+			    "rx_bad_len=%d,\n          rx_service_trash=%d, "
+			    "rx_service_stream=%d, rx_bad_crc=%d",
 			    lanai_buf_size(&lvcc->rx.buf),
 			    lvcc->stats.x.aal5.rx_badlen,
 			    lvcc->stats.x.aal5.service_trash,
@@ -2659,7 +2813,7 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 	}
 	if (lvcc->tx.atmvcc != NULL)
 		left += sprintf(&page[left], ",\n          tx_AAL=%d, "
-		    "tx_buf_size=%Zu, tx_qos=%cBR, tx_backlogged=%c",
+		    "tx_buf_size=%d, tx_qos=%cBR, tx_backlogged=%c",
 		    lvcc->tx.atmvcc->qos.aal == ATM_AAL5 ? 5 : 0,
 		    lanai_buf_size(&lvcc->tx.buf),
 		    lvcc->tx.atmvcc == lanai->cbrvcc ? 'C' : 'U',
@@ -2667,7 +2821,7 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 	page[left++] = '\n';
 	page[left] = '\0';
     out:
-	read_unlock(&vcc_sklist_lock);
+	vcclist_read_unlock();
 	return left;
 }
 #endif /* CONFIG_PROC_FS */
@@ -2675,86 +2829,80 @@ static int lanai_proc_read(struct atm_dev *atmdev, loff_t *pos, char *page)
 /* -------------------- HOOKS: */
 
 static const struct atmdev_ops ops = {
-	.dev_close	= lanai_dev_close,
-	.open		= lanai_open,
-	.close		= lanai_close,
-	.ioctl		= lanai_ioctl,
-	.getsockopt	= NULL,
-	.setsockopt	= NULL,
-	.send		= lanai_send,
-	.phy_put	= NULL,
-	.phy_get	= NULL,
-	.change_qos	= lanai_change_qos,
-	.proc_read	= lanai_proc_read,
-	.owner		= THIS_MODULE
+	dev_close:	lanai_dev_close,
+	open:		lanai_open,
+	close:		lanai_close,
+	ioctl:		lanai_ioctl,
+	getsockopt:	NULL,
+	setsockopt:	NULL,
+	send:		lanai_send,
+	sg_send:	NULL,		/* no scatter-gather on card */
+	send_oam:	NULL,		/* OAM support not in linux yet */
+	phy_put:	NULL,
+	phy_get:	NULL,
+	feedback:	NULL,
+	change_qos:	lanai_change_qos,
+	free_rx_skb:	NULL,
+	proc_read:	lanai_proc_read
 };
 
-/* initialize one probed card */
-static int __devinit lanai_init_one(struct pci_dev *pci,
-				    const struct pci_device_id *ident)
+/* detect one type of card LANAI2 or LANAIHB */
+static int __init lanai_detect_1(unsigned int vendor, unsigned int device)
 {
+	struct pci_dev *pci = NULL;
 	struct lanai_dev *lanai;
 	struct atm_dev *atmdev;
-	int result;
-
-	lanai = (struct lanai_dev *) kmalloc(sizeof(*lanai), GFP_KERNEL);
-	if (lanai == NULL) {
-		printk(KERN_ERR DEV_LABEL
-		       ": couldn't allocate dev_data structure!\n");
-		return -ENOMEM;
+	int count = 0, result;
+	while ((pci = pci_find_device(vendor, device, pci)) != NULL) {
+		lanai = (struct lanai_dev *)
+		    kmalloc(sizeof *lanai, GFP_KERNEL);
+		if (lanai == NULL) {
+			printk(KERN_ERR DEV_LABEL ": couldn't allocate "
+			    "dev_data structure!\n");
+			break;
+		}
+		atmdev = atm_dev_register(DEV_LABEL, &ops, -1, 0);
+		if (atmdev == NULL) {
+			printk(KERN_ERR DEV_LABEL ": couldn't register "
+			    "atm device!\n");
+			kfree(lanai);
+			break;
+		}
+		atmdev->dev_data = lanai;
+		lanai->pci = pci;
+		lanai->type = (enum lanai_type) device;
+		if ((result = lanai_dev_open(atmdev)) != 0) {
+			DPRINTK("lanai_start() failed, err=%d\n", -result);
+			atm_dev_deregister(atmdev);
+			kfree(lanai);
+			continue;
+		}
+		count++;
 	}
-
-	atmdev = atm_dev_register(DEV_LABEL, &ops, -1, NULL);
-	if (atmdev == NULL) {
-		printk(KERN_ERR DEV_LABEL
-		    ": couldn't register atm device!\n");
-		kfree(lanai);
-		return -EBUSY;
-	}
-
-	atmdev->dev_data = lanai;
-	lanai->pci = pci;
-	lanai->type = (enum lanai_type) ident->device;
-
-	result = lanai_dev_open(atmdev);
-	if (result != 0) {
-		DPRINTK("lanai_start() failed, err=%d\n", -result);
-		atm_dev_deregister(atmdev);
-		kfree(lanai);
-	}
-	return result;
+	return count;
 }
 
-static struct pci_device_id lanai_pci_tbl[] = {
-	{
-		PCI_VENDOR_ID_EF, PCI_VENDOR_ID_EF_ATM_LANAI2,
-		PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0
-	},
-	{
-		PCI_VENDOR_ID_EF, PCI_VENDOR_ID_EF_ATM_LANAIHB,
-		PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0
-	},
-	{ 0, }	/* terminal entry */
-};
-MODULE_DEVICE_TABLE(pci, lanai_pci_tbl);
-
-static struct pci_driver lanai_driver = {
-	.name     = DEV_LABEL,
-	.id_table = lanai_pci_tbl,
-	.probe    = lanai_init_one,
-};
-
-static int __init lanai_module_init(void)
+#ifdef MODULE
+static
+#endif
+int __init lanai_detect(void)
 {
-	int x;
-
-	x = pci_register_driver(&lanai_driver);
-	if (x != 0)
-		printk(KERN_ERR DEV_LABEL ": no adapter found\n");
-	return x;
+	return lanai_detect_1(PCI_VENDOR_ID_EF, PCI_VENDOR_ID_EF_ATM_LANAI2) +
+	       lanai_detect_1(PCI_VENDOR_ID_EF, PCI_VENDOR_ID_EF_ATM_LANAIHB);
 }
 
-static void __exit lanai_module_exit(void)
+#ifdef MODULE
+
+int init_module(void)
+{
+	if (lanai_detect() == 0) {
+		printk(KERN_ERR DEV_LABEL ": no adaptor found\n");
+		return -ENODEV;
+	}
+	return 0;
+}
+
+void cleanup_module(void)
 {
 	/* We'll only get called when all the interfaces are already
 	 * gone, so there isn't much to do
@@ -2762,9 +2910,8 @@ static void __exit lanai_module_exit(void)
 	DPRINTK("cleanup_module()\n");
 }
 
-module_init(lanai_module_init);
-module_exit(lanai_module_exit);
-
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("Efficient Networks Speedstream 3010 driver");
 MODULE_LICENSE("GPL");
+
+#endif /* MODULE */

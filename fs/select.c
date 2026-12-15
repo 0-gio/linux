@@ -14,14 +14,13 @@
  *     of fds to overcome nfds < 16390 descriptors limit (Tigran Aivazian).
  */
 
-#include <linux/syscalls.h>
-#include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/smp_lock.h>
 #include <linux/poll.h>
 #include <linux/personality.h> /* for STICKY_TIMEOUTS */
 #include <linux/file.h>
-#include <linux/fs.h>
+
+#include <linux/trace.h>
 
 #include <asm/uaccess.h>
 
@@ -55,21 +54,10 @@ struct poll_table_page {
  * as all select/poll functions have to call it to add an entry to the
  * poll table.
  */
-static void __pollwait(struct file *filp, wait_queue_head_t *wait_address,
-		       poll_table *p);
 
-void poll_initwait(struct poll_wqueues *pwq)
+void poll_freewait(poll_table* pt)
 {
-	init_poll_funcptr(&pwq->pt, __pollwait);
-	pwq->error = 0;
-	pwq->table = NULL;
-}
-
-EXPORT_SYMBOL(poll_initwait);
-
-void poll_freewait(struct poll_wqueues *pwq)
-{
-	struct poll_table_page * p = pwq->table;
+	struct poll_table_page * p = pt->table;
 	while (p) {
 		struct poll_table_entry * entry;
 		struct poll_table_page *old;
@@ -86,12 +74,8 @@ void poll_freewait(struct poll_wqueues *pwq)
 	}
 }
 
-EXPORT_SYMBOL(poll_freewait);
-
-static void __pollwait(struct file *filp, wait_queue_head_t *wait_address,
-		       poll_table *_p)
+void __pollwait(struct file * filp, wait_queue_head_t * wait_address, poll_table *p)
 {
-	struct poll_wqueues *p = container_of(_p, struct poll_wqueues, pt);
 	struct poll_table_page *table = p->table;
 
 	if (!table || POLL_TABLE_FULL(table)) {
@@ -121,11 +105,14 @@ static void __pollwait(struct file *filp, wait_queue_head_t *wait_address,
 	}
 }
 
-#define FDS_IN(fds, n)		(fds->in + n)
-#define FDS_OUT(fds, n)		(fds->out + n)
-#define FDS_EX(fds, n)		(fds->ex + n)
+#define __IN(fds, n)		(fds->in + n)
+#define __OUT(fds, n)		(fds->out + n)
+#define __EX(fds, n)		(fds->ex + n)
+#define __RES_IN(fds, n)	(fds->res_in + n)
+#define __RES_OUT(fds, n)	(fds->res_out + n)
+#define __RES_EX(fds, n)	(fds->res_ex + n)
 
-#define BITS(fds, n)	(*FDS_IN(fds, n)|*FDS_OUT(fds, n)|*FDS_EX(fds, n))
+#define BITS(fds, n)		(*__IN(fds, n)|*__OUT(fds, n)|*__EX(fds, n))
 
 static int max_select_fd(unsigned long n, fd_set_bits *fds)
 {
@@ -178,78 +165,60 @@ get_max:
 
 int do_select(int n, fd_set_bits *fds, long *timeout)
 {
-	struct poll_wqueues table;
-	poll_table *wait;
-	int retval, i;
+	poll_table table, *wait;
+	int retval, i, off;
 	long __timeout = *timeout;
 
- 	spin_lock(&current->files->file_lock);
+ 	read_lock(&current->files->file_lock);
 	retval = max_select_fd(n, fds);
-	spin_unlock(&current->files->file_lock);
+	read_unlock(&current->files->file_lock);
 
 	if (retval < 0)
 		return retval;
 	n = retval;
 
 	poll_initwait(&table);
-	wait = &table.pt;
+	wait = &table;
 	if (!__timeout)
 		wait = NULL;
 	retval = 0;
 	for (;;) {
-		unsigned long *rinp, *routp, *rexp, *inp, *outp, *exp;
-
 		set_current_state(TASK_INTERRUPTIBLE);
+		for (i = 0 ; i < n; i++) {
+			unsigned long bit = BIT(i);
+			unsigned long mask;
+			struct file *file;
 
-		inp = fds->in; outp = fds->out; exp = fds->ex;
-		rinp = fds->res_in; routp = fds->res_out; rexp = fds->res_ex;
-
-		for (i = 0; i < n; ++rinp, ++routp, ++rexp) {
-			unsigned long in, out, ex, all_bits, bit = 1, mask, j;
-			unsigned long res_in = 0, res_out = 0, res_ex = 0;
-			struct file_operations *f_op = NULL;
-			struct file *file = NULL;
-
-			in = *inp++; out = *outp++; ex = *exp++;
-			all_bits = in | out | ex;
-			if (all_bits == 0) {
-				i += __NFDBITS;
+			off = i / __NFDBITS;
+			if (!(bit & BITS(fds, off)))
 				continue;
+			file = fget(i);
+			mask = POLLNVAL;
+			if (file) {
+				TRACE_FILE_SYSTEM(TRACE_EV_FILE_SYSTEM_SELECT,
+						  i /*  The fd*/,
+						  __timeout,
+						  NULL);
+				mask = DEFAULT_POLLMASK;
+				if (file->f_op && file->f_op->poll)
+					mask = file->f_op->poll(file, wait);
+				fput(file);
 			}
-
-			for (j = 0; j < __NFDBITS; ++j, ++i, bit <<= 1) {
-				if (i >= n)
-					break;
-				if (!(bit & all_bits))
-					continue;
-				file = fget(i);
-				if (file) {
-					f_op = file->f_op;
-					mask = DEFAULT_POLLMASK;
-					if (f_op && f_op->poll)
-						mask = (*f_op->poll)(file, retval ? NULL : wait);
-					fput(file);
-					if ((mask & POLLIN_SET) && (in & bit)) {
-						res_in |= bit;
-						retval++;
-					}
-					if ((mask & POLLOUT_SET) && (out & bit)) {
-						res_out |= bit;
-						retval++;
-					}
-					if ((mask & POLLEX_SET) && (ex & bit)) {
-						res_ex |= bit;
-						retval++;
-					}
-				}
-				cond_resched();
+			if ((mask & POLLIN_SET) && ISSET(bit, __IN(fds,off))) {
+				SET(bit, __RES_IN(fds,off));
+				retval++;
+				wait = NULL;
 			}
-			if (res_in)
-				*rinp = res_in;
-			if (res_out)
-				*routp = res_out;
-			if (res_ex)
-				*rexp = res_ex;
+			if ((mask & POLLOUT_SET) && ISSET(bit, __OUT(fds,off))) {
+				SET(bit, __RES_OUT(fds,off));
+				retval++;
+				wait = NULL;
+			}
+			if ((mask & POLLEX_SET) && ISSET(bit, __EX(fds,off))) {
+				SET(bit, __RES_EX(fds,off));
+				retval++;
+				wait = NULL;
+			}
 		}
 		wait = NULL;
 		if (retval || !__timeout || signal_pending(current))
@@ -260,7 +229,7 @@ int do_select(int n, fd_set_bits *fds, long *timeout)
 		}
 		__timeout = schedule_timeout(__timeout);
 	}
-	__set_current_state(TASK_RUNNING);
+	current->state = TASK_RUNNING;
 
 	poll_freewait(&table);
 
@@ -293,7 +262,7 @@ static void select_bits_free(void *bits, int size)
 	((unsigned long) (MAX_SCHEDULE_TIMEOUT / HZ)-1)
 
 asmlinkage long
-sys_select(int n, fd_set __user *inp, fd_set __user *outp, fd_set __user *exp, struct timeval __user *tvp)
+sys_select(int n, fd_set *inp, fd_set *outp, fd_set *exp, struct timeval *tvp)
 {
 	fd_set_bits fds;
 	char *bits;
@@ -304,12 +273,10 @@ sys_select(int n, fd_set __user *inp, fd_set __user *outp, fd_set __user *exp, s
 	if (tvp) {
 		time_t sec, usec;
 
-		if (!access_ok(VERIFY_READ, tvp, sizeof(*tvp))
-		    || __get_user(sec, &tvp->tv_sec)
-		    || __get_user(usec, &tvp->tv_usec)) {
-			ret = -EFAULT;
+		if ((ret = verify_area(VERIFY_READ, tvp, sizeof(*tvp)))
+		    || (ret = __get_user(sec, &tvp->tv_sec))
+		    || (ret = __get_user(usec, &tvp->tv_usec)))
 			goto out_nofds;
-		}
 
 		ret = -EINVAL;
 		if (sec < 0 || usec < 0)
@@ -377,10 +344,9 @@ sys_select(int n, fd_set __user *inp, fd_set __user *outp, fd_set __user *exp, s
 		ret = 0;
 	}
 
-	if (set_fd_set(n, inp, fds.res_in) ||
-	    set_fd_set(n, outp, fds.res_out) ||
-	    set_fd_set(n, exp, fds.res_ex))
-		ret = -EFAULT;
+	set_fd_set(n, inp, fds.res_in);
+	set_fd_set(n, outp, fds.res_out);
+	set_fd_set(n, exp, fds.res_ex);
 
 out:
 	select_bits_free(bits, size);
@@ -388,13 +354,7 @@ out_nofds:
 	return ret;
 }
 
-struct poll_list {
-	struct poll_list *next;
-	int len;
-	struct pollfd entries[0];
-};
-
-#define POLLFD_PER_PAGE  ((PAGE_SIZE-sizeof(struct poll_list)) / sizeof(struct pollfd))
+#define POLLFD_PER_PAGE  ((PAGE_SIZE) / sizeof(struct pollfd))
 
 static void do_pollfd(unsigned int num, struct pollfd * fdpage,
 	poll_table ** pwait, int *count)
@@ -413,6 +373,10 @@ static void do_pollfd(unsigned int num, struct pollfd * fdpage,
 			struct file * file = fget(fd);
 			mask = POLLNVAL;
 			if (file != NULL) {
+			        TRACE_FILE_SYSTEM(TRACE_EV_FILE_SYSTEM_POLL,
+						  fd,
+						  0,
+						  NULL);
 				mask = DEFAULT_POLLMASK;
 				if (file->f_op && file->f_op->poll)
 					mask = file->f_op->poll(file, *pwait);
@@ -428,23 +392,21 @@ static void do_pollfd(unsigned int num, struct pollfd * fdpage,
 	}
 }
 
-static int do_poll(unsigned int nfds,  struct poll_list *list,
-			struct poll_wqueues *wait, long timeout)
+static int do_poll(unsigned int nfds, unsigned int nchunks, unsigned int nleft, 
+	struct pollfd *fds[], poll_table *wait, long timeout)
 {
-	int count = 0;
-	poll_table* pt = &wait->pt;
+	int count;
+	poll_table* pt = wait;
 
-	if (!timeout)
-		pt = NULL;
- 
 	for (;;) {
-		struct poll_list *walk;
+		unsigned int i;
+
 		set_current_state(TASK_INTERRUPTIBLE);
-		walk = list;
-		while(walk != NULL) {
-			do_pollfd( walk->len, walk->entries, &pt, &count);
-			walk = walk->next;
-		}
+		count = 0;
+		for (i=0; i < nchunks; i++)
+			do_pollfd(POLLFD_PER_PAGE, fds[i], &pt, &count);
+		if (nleft)
+			do_pollfd(nleft, fds[nchunks], &pt, &count);
 		pt = NULL;
 		if (count || !timeout || signal_pending(current))
 			break;
@@ -453,20 +415,19 @@ static int do_poll(unsigned int nfds,  struct poll_list *list,
 			break;
 		timeout = schedule_timeout(timeout);
 	}
-	__set_current_state(TASK_RUNNING);
+	current->state = TASK_RUNNING;
 	return count;
 }
 
-asmlinkage long sys_poll(struct pollfd __user * ufds, unsigned int nfds, long timeout)
+asmlinkage long sys_poll(struct pollfd * ufds, unsigned int nfds, long timeout)
 {
-	struct poll_wqueues table;
- 	int fdcount, err;
- 	unsigned int i;
-	struct poll_list *head;
- 	struct poll_list *walk;
+	int i, j, fdcount, err;
+	struct pollfd **fds;
+	poll_table table, *wait;
+	int nchunks, nleft;
 
 	/* Do a sanity check on nfds ... */
-	if (nfds > current->files->max_fdset && nfds > OPEN_MAX)
+	if (nfds > NR_OPEN)
 		return -EINVAL;
 
 	if (timeout) {
@@ -478,59 +439,68 @@ asmlinkage long sys_poll(struct pollfd __user * ufds, unsigned int nfds, long ti
 	}
 
 	poll_initwait(&table);
+	wait = &table;
+	if (!timeout)
+		wait = NULL;
 
-	head = NULL;
-	walk = NULL;
-	i = nfds;
 	err = -ENOMEM;
-	while(i!=0) {
-		struct poll_list *pp;
-		pp = kmalloc(sizeof(struct poll_list)+
-				sizeof(struct pollfd)*
-				(i>POLLFD_PER_PAGE?POLLFD_PER_PAGE:i),
-					GFP_KERNEL);
-		if(pp==NULL)
-			goto out_fds;
-		pp->next=NULL;
-		pp->len = (i>POLLFD_PER_PAGE?POLLFD_PER_PAGE:i);
-		if (head == NULL)
-			head = pp;
-		else
-			walk->next = pp;
-
-		walk = pp;
-		if (copy_from_user(pp->entries, ufds + nfds-i, 
-				sizeof(struct pollfd)*pp->len)) {
-			err = -EFAULT;
-			goto out_fds;
-		}
-		i -= pp->len;
+	fds = NULL;
+	if (nfds != 0) {
+		fds = (struct pollfd **)kmalloc(
+			(1 + (nfds - 1) / POLLFD_PER_PAGE) * sizeof(struct pollfd *),
+			GFP_KERNEL);
+		if (fds == NULL)
+			goto out;
 	}
-	fdcount = do_poll(nfds, head, &table, timeout);
+
+	nchunks = 0;
+	nleft = nfds;
+	while (nleft > POLLFD_PER_PAGE) { /* allocate complete PAGE_SIZE chunks */
+		fds[nchunks] = (struct pollfd *)__get_free_page(GFP_KERNEL);
+		if (fds[nchunks] == NULL)
+			goto out_fds;
+		nchunks++;
+		nleft -= POLLFD_PER_PAGE;
+	}
+	if (nleft) { /* allocate last PAGE_SIZE chunk, only nleft elements used */
+		fds[nchunks] = (struct pollfd *)__get_free_page(GFP_KERNEL);
+		if (fds[nchunks] == NULL)
+			goto out_fds;
+	}
+
+	err = -EFAULT;
+	for (i=0; i < nchunks; i++)
+		if (copy_from_user(fds[i], ufds + i*POLLFD_PER_PAGE, PAGE_SIZE))
+			goto out_fds1;
+	if (nleft) {
+		if (copy_from_user(fds[nchunks], ufds + nchunks*POLLFD_PER_PAGE, 
+				nleft * sizeof(struct pollfd)))
+			goto out_fds1;
+	}
+
+	fdcount = do_poll(nfds, nchunks, nleft, fds, wait, timeout);
 
 	/* OK, now copy the revents fields back to user space. */
-	walk = head;
-	err = -EFAULT;
-	while(walk != NULL) {
-		struct pollfd *fds = walk->entries;
-		int j;
+	for(i=0; i < nchunks; i++)
+		for (j=0; j < POLLFD_PER_PAGE; j++, ufds++)
+			__put_user((fds[i] + j)->revents, &ufds->revents);
+	if (nleft)
+		for (j=0; j < nleft; j++, ufds++)
+			__put_user((fds[nchunks] + j)->revents, &ufds->revents);
 
-		for (j=0; j < walk->len; j++, ufds++) {
-			if(__put_user(fds[j].revents, &ufds->revents))
-				goto out_fds;
-		}
-		walk = walk->next;
-  	}
 	err = fdcount;
 	if (!fdcount && signal_pending(current))
 		err = -EINTR;
+
+out_fds1:
+	if (nleft)
+		free_page((unsigned long)(fds[nchunks]));
 out_fds:
-	walk = head;
-	while(walk!=NULL) {
-		struct poll_list *pp = walk->next;
-		kfree(walk);
-		walk = pp;
-	}
+	for (i=0; i < nchunks; i++)
+		free_page((unsigned long)(fds[i]));
+	if (nfds != 0)
+		kfree(fds);
+out:
 	poll_freewait(&table);
 	return err;
 }

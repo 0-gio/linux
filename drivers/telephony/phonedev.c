@@ -14,10 +14,11 @@
  *              phone_register_device now works with unit!=PHONE_UNIT_ANY
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <linux/fs.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/string.h>
 #include <linux/errno.h>
@@ -28,7 +29,7 @@
 
 #include <linux/kmod.h>
 #include <linux/sem.h>
-#include <linux/devfs_fs_kernel.h>
+
 
 #define PHONE_NUM_DEVICES	256
 
@@ -45,7 +46,7 @@ static DECLARE_MUTEX(phone_lock);
 
 static int phone_open(struct inode *inode, struct file *file)
 {
-	unsigned int minor = iminor(inode);
+	unsigned int minor = MINOR(inode->i_rdev);
 	int err = 0;
 	struct phone_device *p;
 	struct file_operations *old_fops, *new_fops = NULL;
@@ -58,8 +59,11 @@ static int phone_open(struct inode *inode, struct file *file)
 	if (p)
 		new_fops = fops_get(p->f_op);
 	if (!new_fops) {
+		char modname[32];
+
 		up(&phone_lock);
-		request_module("char-major-%d-%d", PHONE_MAJOR, minor);
+		sprintf(modname, "char-major-%d-%d", PHONE_MAJOR, minor);
+		request_module(modname);
 		down(&phone_lock);
 		p = phone_device[minor];
 		if (p == NULL || (new_fops = fops_get(p->f_op)) == NULL)
@@ -105,8 +109,7 @@ int phone_register_device(struct phone_device *p, int unit)
 		if (phone_device[i] == NULL) {
 			phone_device[i] = p;
 			p->minor = i;
-			devfs_mk_cdev(MKDEV(PHONE_MAJOR,i),
-				S_IFCHR|S_IRUSR|S_IWUSR, "phone/%d", i);
+			MOD_INC_USE_COUNT;
 			up(&phone_lock);
 			return 0;
 		}
@@ -124,16 +127,16 @@ void phone_unregister_device(struct phone_device *pfd)
 	down(&phone_lock);
 	if (phone_device[pfd->minor] != pfd)
 		panic("phone: bad unregister");
-	devfs_remove("phone/%d", pfd->minor);
 	phone_device[pfd->minor] = NULL;
 	up(&phone_lock);
+	MOD_DEC_USE_COUNT;
 }
 
 
 static struct file_operations phone_fops =
 {
-	.owner		= THIS_MODULE,
-	.open		= phone_open,
+	owner:		THIS_MODULE,
+	open:		phone_open,
 };
 
 /*

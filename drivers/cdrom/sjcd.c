@@ -70,19 +70,17 @@
 #include <linux/string.h>
 #include <linux/major.h>
 #include <linux/init.h>
+#include <linux/devfs_fs_kernel.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <linux/blkdev.h>
+
+#define MAJOR_NR SANYO_CDROM_MAJOR
+#include <linux/blk.h>
 #include "sjcd.h"
 
 static int sjcd_present = 0;
-static struct request_queue *sjcd_queue;
-
-#define MAJOR_NR SANYO_CDROM_MAJOR
-#define QUEUE (sjcd_queue)
-#define CURRENT elv_next_request(sjcd_queue)
 
 #define SJCD_BUF_SIZ 32		/* cdr-h94a has internal 64K buffer */
 
@@ -107,7 +105,6 @@ static volatile unsigned char sjcd_completion_status = 0;
 static volatile unsigned char sjcd_completion_error = 0;
 static unsigned short sjcd_command_is_in_progress = 0;
 static unsigned short sjcd_error_reported = 0;
-static DEFINE_SPINLOCK(sjcd_lock);
 
 static int sjcd_open_count;
 
@@ -116,7 +113,7 @@ static struct sjcd_play_msf sjcd_playing;
 
 static int sjcd_base = SJCD_BASE_ADDR;
 
-module_param(sjcd_base, int, 0);
+MODULE_PARM(sjcd_base, "i");
 
 static DECLARE_WAIT_QUEUE_HEAD(sjcd_waitq);
 
@@ -151,7 +148,7 @@ static struct sjcd_stat statistic;
 /*
  * Timer.
  */
-static struct timer_list sjcd_delay_timer = TIMER_INITIALIZER(NULL, 0, 0);
+static struct timer_list sjcd_delay_timer;
 
 #define SJCD_SET_TIMER( func, tmout )           \
     ( sjcd_delay_timer.expires = jiffies+tmout,         \
@@ -159,6 +156,8 @@ static struct timer_list sjcd_delay_timer = TIMER_INITIALIZER(NULL, 0, 0);
       add_timer( &sjcd_delay_timer ) )
 
 #define CLEAR_TIMER del_timer( &sjcd_delay_timer )
+
+static int sjcd_cleanup(void);
 
 /*
  * Set up device, i.e., use command line data to set
@@ -454,11 +453,15 @@ static void sjcd_get_status(void)
 /*
  * Check the drive if the disk is changed. Should be revised.
  */
-static int sjcd_disk_change(struct gendisk *disk)
+static int sjcd_disk_change(kdev_t full_dev)
 {
 #if 0
-	printk("SJCD: sjcd_disk_change(%s)\n", disk->disk_name);
+	printk("SJCD: sjcd_disk_change( 0x%x )\n", full_dev);
 #endif
+	if (MINOR(full_dev) > 0) {
+		printk("SJCD: request error: invalid device minor.\n");
+		return 0;
+	}
 	if (!sjcd_command_is_in_progress)
 		sjcd_get_status();
 	return (sjcd_status_valid ? sjcd_media_is_changed : 0);
@@ -716,10 +719,12 @@ static int sjcd_tray_open(void)
 static int sjcd_ioctl(struct inode *ip, struct file *fp,
 		      unsigned int cmd, unsigned long arg)
 {
-	void __user *argp = (void __user *)arg;
 #if defined( SJCD_TRACE )
 	printk("SJCD:ioctl\n");
 #endif
+
+	if (ip == NULL)
+		return (-EINVAL);
 
 	sjcd_get_status();
 	if (!sjcd_status_valid)
@@ -789,12 +794,16 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 
 	case CDROMPLAYTRKIND:{
 			struct cdrom_ti ti;
-			int s = -EFAULT;
+			int s;
 #if defined( SJCD_TRACE )
 			printk("SJCD: ioctl: playtrkind\n");
 #endif
-			if (!copy_from_user(&ti, argp, sizeof(ti))) {
-				s = 0;
+			if ((s =
+			     verify_area(VERIFY_READ, (void *) arg,
+					 sizeof(ti))) == 0) {
+				copy_from_user(&ti, (void *) arg,
+					       sizeof(ti));
+
 				if (ti.cdti_trk0 < sjcd_first_track_no)
 					return (-EINVAL);
 				if (ti.cdti_trk1 > sjcd_last_track_no)
@@ -831,8 +840,8 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 			printk("SJCD: ioctl: playmsf\n");
 #endif
 			if ((s =
-			     access_ok(VERIFY_READ, argp, sizeof(sjcd_msf))
-			     		? 0 : -EFAULT) == 0) {
+			     verify_area(VERIFY_READ, (void *) arg,
+					 sizeof(sjcd_msf))) == 0) {
 				if (sjcd_audio_status == CDROM_AUDIO_PLAY) {
 					sjcd_send_cmd(SCMD_PAUSE);
 					(void) sjcd_receive_status();
@@ -840,9 +849,8 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 					    CDROM_AUDIO_NO_STATUS;
 				}
 
-				if (copy_from_user(&sjcd_msf, argp,
-					       sizeof(sjcd_msf)))
-					return (-EFAULT);
+				copy_from_user(&sjcd_msf, (void *) arg,
+					       sizeof(sjcd_msf));
 
 				sjcd_playing.start.min =
 				    bin2bcd(sjcd_msf.cdmsf_min0);
@@ -870,15 +878,19 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 
 	case CDROMREADTOCHDR:{
 			struct cdrom_tochdr toc_header;
+			int s;
 #if defined (SJCD_TRACE )
 			printk("SJCD: ioctl: readtocheader\n");
 #endif
-			toc_header.cdth_trk0 = sjcd_first_track_no;
-			toc_header.cdth_trk1 = sjcd_last_track_no;
-			if (copy_to_user(argp, &toc_header,
-					 sizeof(toc_header)))
-				return -EFAULT;
-			return 0;
+			if ((s =
+			     verify_area(VERIFY_WRITE, (void *) arg,
+					 sizeof(toc_header))) == 0) {
+				toc_header.cdth_trk0 = sjcd_first_track_no;
+				toc_header.cdth_trk1 = sjcd_last_track_no;
+				copy_to_user((void *) arg, &toc_header,
+					     sizeof(toc_header));
+			}
+			return (s);
 		}
 
 	case CDROMREADTOCENTRY:{
@@ -888,13 +900,13 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 			printk("SJCD: ioctl: readtocentry\n");
 #endif
 			if ((s =
-			     access_ok(VERIFY_WRITE, argp, sizeof(toc_entry))
-			     		? 0 : -EFAULT) == 0) {
+			     verify_area(VERIFY_WRITE, (void *) arg,
+					 sizeof(toc_entry))) == 0) {
 				struct sjcd_hw_disk_info *tp;
 
-				if (copy_from_user(&toc_entry, argp,
-					       sizeof(toc_entry)))
-					return (-EFAULT);
+				copy_from_user(&toc_entry, (void *) arg,
+					       sizeof(toc_entry));
+
 				if (toc_entry.cdte_track == CDROM_LEADOUT)
 					tp = &sjcd_table_of_contents[0];
 				else if (toc_entry.cdte_track <
@@ -929,9 +941,8 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 				default:
 					return (-EINVAL);
 				}
-				if (copy_to_user(argp, &toc_entry,
-						 sizeof(toc_entry)))
-					s = -EFAULT;
+				copy_to_user((void *) arg, &toc_entry,
+					     sizeof(toc_entry));
 			}
 			return (s);
 		}
@@ -943,14 +954,12 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 			printk("SJCD: ioctl: subchnl\n");
 #endif
 			if ((s =
-			     access_ok(VERIFY_WRITE, argp, sizeof(subchnl))
-			     		? 0 : -EFAULT) == 0) {
+			     verify_area(VERIFY_WRITE, (void *) arg,
+					 sizeof(subchnl))) == 0) {
 				struct sjcd_hw_qinfo q_info;
 
-				if (copy_from_user(&subchnl, argp,
-					       sizeof(subchnl)))
-					return (-EFAULT);
-
+				copy_from_user(&subchnl, (void *) arg,
+					       sizeof(subchnl));
 				if (sjcd_get_q_info(&q_info) < 0)
 					return (-EIO);
 
@@ -988,9 +997,8 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 				default:
 					return (-EINVAL);
 				}
-				if (copy_to_user(argp, &subchnl,
-					         sizeof(subchnl)))
-					s = -EFAULT;
+				copy_to_user((void *) arg, &subchnl,
+					     sizeof(subchnl));
 			}
 			return (s);
 		}
@@ -1002,13 +1010,12 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 			printk("SJCD: ioctl: volctrl\n");
 #endif
 			if ((s =
-			     access_ok(VERIFY_READ, argp, sizeof(vol_ctrl))
-			     		? 0 : -EFAULT) == 0) {
+			     verify_area(VERIFY_READ, (void *) arg,
+					 sizeof(vol_ctrl))) == 0) {
 				unsigned char dummy[4];
 
-				if (copy_from_user(&vol_ctrl, argp,
-					       sizeof(vol_ctrl)))
-					return (-EFAULT);
+				copy_from_user(&vol_ctrl, (void *) arg,
+					       sizeof(vol_ctrl));
 				sjcd_send_4_cmd(SCMD_SET_VOLUME,
 						vol_ctrl.channel0, 0xFF,
 						vol_ctrl.channel1, 0xFF);
@@ -1033,12 +1040,16 @@ static int sjcd_ioctl(struct inode *ip, struct file *fp,
 
 #if defined( SJCD_GATHER_STAT )
 	case 0xABCD:{
+			int s;
 #if defined( SJCD_TRACE )
 			printk("SJCD: ioctl: statistic\n");
 #endif
-			if (copy_to_user(argp, &statistic, sizeof(statistic)))
-				return -EFAULT;
-			return 0;
+			if ((s =
+			     verify_area(VERIFY_WRITE, (void *) arg,
+					 sizeof(statistic))) == 0)
+				copy_to_user((void *) arg, &statistic,
+					     sizeof(statistic));
+			return (s);
 		}
 #endif
 
@@ -1062,19 +1073,16 @@ static void sjcd_invalidate_buffers(void)
  * When Linux gets variable block sizes this will probably go away.
  */
 
-static int current_valid(void)
-{
-        return CURRENT &&
-		CURRENT->cmd == READ &&
-		CURRENT->sector != -1;
-}
+#define CURRENT_IS_VALID                                      \
+    ( !QUEUE_EMPTY && MAJOR( CURRENT->rq_dev ) == MAJOR_NR && \
+      CURRENT->cmd == READ && CURRENT->sector != -1 )
 
 static void sjcd_transfer(void)
 {
 #if defined( SJCD_TRACE )
 	printk("SJCD: transfer:\n");
 #endif
-	if (current_valid()) {
+	if (CURRENT_IS_VALID) {
 		while (CURRENT->nr_sectors) {
 			int i, bn = CURRENT->sector / 4;
 			for (i = 0;
@@ -1230,7 +1238,7 @@ static void sjcd_poll(void)
 					}
 				}
 
-				if (current_valid()) {
+				if (CURRENT_IS_VALID) {
 					struct sjcd_play_msf msf;
 
 					sjcd_next_bn = CURRENT->sector / 4;
@@ -1298,8 +1306,8 @@ static void sjcd_poll(void)
 					    ("SJCD: read block %d failed, maybe audio disk? Giving up\n",
 					     sjcd_next_bn);
 #endif
-					if (current_valid())
-						end_request(CURRENT, 0);
+					if (CURRENT_IS_VALID)
+						end_request(0);
 #if defined( SJCD_TRACE )
 					printk
 					    ("SJCD_S_DATA: pre-cmd failed: go to SJCD_S_STOP mode\n");
@@ -1323,7 +1331,7 @@ static void sjcd_poll(void)
 				 * Otherwise cdrom hangs up. Check to see if we have something to copy
 				 * to.
 				 */
-				if (!current_valid()
+				if (!CURRENT_IS_VALID
 				    && sjcd_buf_in == sjcd_buf_out) {
 #if defined( SJCD_TRACE )
 					printk
@@ -1364,7 +1372,7 @@ static void sjcd_poll(void)
 					 * OK, request seems to be precessed. Continue transferring...
 					 */
 					if (!sjcd_transfer_is_active) {
-						while (current_valid()) {
+						while (CURRENT_IS_VALID) {
 							/*
 							 * Continue transferring.
 							 */
@@ -1373,12 +1381,12 @@ static void sjcd_poll(void)
 							    nr_sectors ==
 							    0)
 								end_request
-								    (CURRENT, 1);
+								    (1);
 							else
 								break;
 						}
 					}
-					if (current_valid() &&
+					if (CURRENT_IS_VALID &&
 					    (CURRENT->sector / 4 <
 					     sjcd_next_bn
 					     || CURRENT->sector / 4 >
@@ -1441,7 +1449,7 @@ static void sjcd_poll(void)
 					sjcd_toc_uptodate = 0;
 					sjcd_invalidate_buffers();
 				}
-				if (current_valid()) {
+				if (CURRENT_IS_VALID) {
 					if (sjcd_status_valid)
 						sjcd_transfer_state =
 						    SJCD_S_READ;
@@ -1467,8 +1475,8 @@ static void sjcd_poll(void)
 
 	if (--sjcd_transfer_timeout == 0) {
 		printk("SJCD: timeout in state %d\n", sjcd_transfer_state);
-		while (current_valid())
-			end_request(CURRENT, 0);
+		while (CURRENT_IS_VALID)
+			end_request(0);
 		sjcd_send_cmd(SCMD_STOP);
 		sjcd_transfer_state = SJCD_S_IDLE;
 		goto ReSwitch;
@@ -1488,10 +1496,16 @@ static void do_sjcd_request(request_queue_t * q)
 	       CURRENT->sector, CURRENT->nr_sectors);
 #endif
 	sjcd_transfer_is_active = 1;
-	while (current_valid()) {
+	while (CURRENT_IS_VALID) {
+		/*
+		 * Who of us are paranoiac?
+		 */
+		if (CURRENT->bh && !buffer_locked(CURRENT->bh))
+			panic(DEVICE_NAME ": block not locked");
+
 		sjcd_transfer();
 		if (CURRENT->nr_sectors == 0)
-			end_request(CURRENT, 1);
+			end_request(1);
 		else {
 			sjcd_buf_out = -1;	/* Want to read a block not in buffer */
 			if (sjcd_transfer_state == SJCD_S_IDLE) {
@@ -1499,8 +1513,8 @@ static void do_sjcd_request(request_queue_t * q)
 					if (sjcd_update_toc() < 0) {
 						printk
 						    ("SJCD: transfer: discard\n");
-						while (current_valid())
-							end_request(CURRENT, 0);
+						while (CURRENT_IS_VALID)
+							end_request(0);
 						break;
 					}
 				}
@@ -1523,7 +1537,7 @@ static void do_sjcd_request(request_queue_t * q)
 /*
  * Open the device special file. Check disk is in.
  */
-static int sjcd_open(struct inode *ip, struct file *fp)
+int sjcd_open(struct inode *ip, struct file *fp)
 {
 	/*
 	 * Check the presence of device.
@@ -1642,12 +1656,15 @@ static int sjcd_release(struct inode *inode, struct file *file)
  * A list of file operations allowed for this cdrom.
  */
 static struct block_device_operations sjcd_fops = {
-	.owner		= THIS_MODULE,
-	.open		= sjcd_open,
-	.release	= sjcd_release,
-	.ioctl		= sjcd_ioctl,
-	.media_changed	= sjcd_disk_change,
+	owner:THIS_MODULE,
+	open:sjcd_open,
+	release:sjcd_release,
+	ioctl:sjcd_ioctl,
+	check_media_change:sjcd_disk_change,
 };
+
+static int blksize = 2048;
+static int secsize = 2048;
 
 /*
  * Following stuff is intended for initialization of the cdrom. It
@@ -1659,13 +1676,11 @@ static struct {
 	unsigned char major, minor;
 } sjcd_version;
 
-static struct gendisk *sjcd_disk;
-
 /*
  * Test for presence of drive and initialize it. Called at boot time.
  * Probe cdrom, find out version and status.
  */
-static int __init sjcd_init(void)
+int __init sjcd_init(void)
 {
 	int i;
 
@@ -1677,31 +1692,25 @@ static int __init sjcd_init(void)
 	printk("SJCD: sjcd=0x%x: ", sjcd_base);
 #endif
 
-	if (register_blkdev(MAJOR_NR, "sjcd"))
-		return -EIO;
+	hardsect_size[MAJOR_NR] = &secsize;
+	blksize_size[MAJOR_NR] = &blksize;
 
-	sjcd_queue = blk_init_queue(do_sjcd_request, &sjcd_lock);
-	if (!sjcd_queue)
-		goto out0;
-
-	blk_queue_hardsect_size(sjcd_queue, 2048);
-
-	sjcd_disk = alloc_disk(1);
-	if (!sjcd_disk) {
-		printk(KERN_ERR "SJCD: can't allocate disk");
-		goto out1;
+	if (devfs_register_blkdev(MAJOR_NR, "sjcd", &sjcd_fops) != 0) {
+		printk("SJCD: Unable to get major %d for Sanyo CD-ROM\n",
+		       MAJOR_NR);
+		return (-EIO);
 	}
-	sjcd_disk->major = MAJOR_NR,
-	sjcd_disk->first_minor = 0,
-	sjcd_disk->fops = &sjcd_fops,
-	sprintf(sjcd_disk->disk_name, "sjcd");
-	sprintf(sjcd_disk->devfs_name, "sjcd");
 
-	if (!request_region(sjcd_base, 4,"sjcd")) {
+	blk_init_queue(BLK_DEFAULT_QUEUE(MAJOR_NR), DEVICE_REQUEST);
+	read_ahead[MAJOR_NR] = 4;
+	register_disk(NULL, MKDEV(MAJOR_NR, 0), 1, &sjcd_fops, 0);
+
+	if (check_region(sjcd_base, 4)) {
 		printk
 		    ("SJCD: Init failed, I/O port (%X) is already in use\n",
 		     sjcd_base);
-		goto out2;
+		sjcd_cleanup();
+		return (-EIO);
 	}
 
 	/*
@@ -1723,7 +1732,8 @@ static int __init sjcd_init(void)
 	}
 	if (i == 0 || sjcd_command_failed) {
 		printk(" reset failed, no drive found.\n");
-		goto out3;
+		sjcd_cleanup();
+		return (-EIO);
 	} else
 		printk("\n");
 
@@ -1745,7 +1755,8 @@ static int __init sjcd_init(void)
 	}
 	if (i == 0 || sjcd_command_failed) {
 		printk(" get version failed, no drive found.\n");
-		goto out3;
+		sjcd_cleanup();
+		return (-EIO);
 	}
 
 	if (sjcd_load_response(&sjcd_version, sizeof(sjcd_version)) == 0) {
@@ -1753,7 +1764,8 @@ static int __init sjcd_init(void)
 		       (int) sjcd_version.minor);
 	} else {
 		printk(" read version failed, no drive found.\n");
-		goto out3;
+		sjcd_cleanup();
+		return (-EIO);
 	}
 
 	/*
@@ -1776,42 +1788,47 @@ static int __init sjcd_init(void)
 		}
 		if (i == 0 || sjcd_command_failed) {
 			printk(" get status failed, no drive found.\n");
-			goto out3;
+			sjcd_cleanup();
+			return (-EIO);
 		} else
 			printk("\n");
 	}
 
 	printk(KERN_INFO "SJCD: Status: port=0x%x.\n", sjcd_base);
-	sjcd_disk->queue = sjcd_queue;
-	add_disk(sjcd_disk);
+	devfs_register(NULL, "sjcd", DEVFS_FL_DEFAULT, MAJOR_NR, 0,
+		       S_IFBLK | S_IRUGO | S_IWUGO, &sjcd_fops, NULL);
 
 	sjcd_present++;
 	return (0);
-out3:
-	release_region(sjcd_base, 4);
-out2:
-	put_disk(sjcd_disk);
-out1:
-	blk_cleanup_queue(sjcd_queue);
-out0:
-	if ((unregister_blkdev(MAJOR_NR, "sjcd") == -EINVAL))
-		printk("SJCD: cannot unregister device.\n");
-	return (-EIO);
 }
 
-static void __exit sjcd_exit(void)
+static int sjcd_cleanup(void)
 {
-	del_gendisk(sjcd_disk);
-	put_disk(sjcd_disk);
-	release_region(sjcd_base, 4);
-	blk_cleanup_queue(sjcd_queue);
-	if ((unregister_blkdev(MAJOR_NR, "sjcd") == -EINVAL))
+	if ((devfs_unregister_blkdev(MAJOR_NR, "sjcd") == -EINVAL))
 		printk("SJCD: cannot unregister device.\n");
-	printk(KERN_INFO "SJCD: module: removed.\n");
+	else {
+		release_region(sjcd_base, 4);
+		blk_cleanup_queue(BLK_DEFAULT_QUEUE(MAJOR_NR));
+	}
+
+	return (0);
 }
 
+
+void __exit sjcd_exit(void)
+{
+	devfs_unregister(devfs_find_handle
+			 (NULL, "sjcd", 0, 0, DEVFS_SPECIAL_BLK, 0));
+	if (sjcd_cleanup())
+		printk("SJCD: module: cannot be removed.\n");
+	else
+		printk(KERN_INFO "SJCD: module: removed.\n");
+}
+
+#ifdef MODULE
 module_init(sjcd_init);
+#endif
 module_exit(sjcd_exit);
 
+
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_BLOCKDEV_MAJOR(SANYO_CDROM_MAJOR);

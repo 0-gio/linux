@@ -54,10 +54,10 @@
 
 
 /* TEA5757 pin mappings */
-static const int clk = 1, data = 2, wren = 4, mo_st = 8, power = 16 ;
+const int clk = 1, data = 2, wren = 4, mo_st = 8, power = 16 ;
 
 static int radio_nr = -1;
-module_param(radio_nr, int, 0);
+MODULE_PARM(radio_nr, "i");
 
 
 #define FREQ_LO		 50*16000
@@ -72,23 +72,19 @@ module_param(radio_nr, int, 0);
 #define BITS2FREQ(x)	((x) * FREQ_STEP - FREQ_IF)
 
 
-static int radio_ioctl(struct inode *inode, struct file *file,
-		       unsigned int cmd, unsigned long arg);
+static int radio_open(struct video_device *, int);
+static int radio_ioctl(struct video_device *, unsigned int, void *);
+static void radio_close(struct video_device *);
 
-static struct file_operations maxiradio_fops = {
-	.owner		= THIS_MODULE,
-	.open           = video_exclusive_open,
-	.release        = video_exclusive_release,
-	.ioctl	        = radio_ioctl,
-	.llseek         = no_llseek,
-};
-static struct video_device maxiradio_radio =
+static struct video_device maxiradio_radio=
 {
-	.owner		= THIS_MODULE,
-	.name		= "Maxi Radio FM2000 radio",
-	.type		= VID_TYPE_TUNER,
-	.hardware	= VID_HARDWARE_SF16MI,
-	.fops           = &maxiradio_fops,
+	owner:		THIS_MODULE,
+	name:		"Maxi Radio FM2000 radio",
+	type:		VID_TYPE_TUNER,
+	hardware:	VID_HARDWARE_SF16MI,
+	open:		radio_open,
+	close:		radio_close,
+	ioctl:		radio_ioctl,
 };
 
 static struct radio_device
@@ -102,6 +98,13 @@ static struct radio_device
 	
 	struct  semaphore lock;
 } radio_unit = {0, 0, 0, 0, };
+
+
+static void sleep_125ms(void)
+{
+	current->state = TASK_INTERRUPTIBLE;
+	schedule_timeout(HZ >> 3);
+}
 
 
 static void outbit(unsigned long bit, __u16 io)
@@ -166,116 +169,157 @@ static int get_tune(__u16 io)
 }
 
 
-static inline int radio_function(struct inode *inode, struct file *file,
+inline static int radio_function(struct video_device *dev, 
 				 unsigned int cmd, void *arg)
 {
-	struct video_device *dev = video_devdata(file);
 	struct radio_device *card=dev->priv;
-
 	switch(cmd) {
 		case VIDIOCGCAP: {
-			struct video_capability *v = arg;
+			struct video_capability v;
 			
-			memset(v,0,sizeof(*v));
-			strcpy(v->name, "Maxi Radio FM2000 radio");
-			v->type=VID_TYPE_TUNER;
-			v->channels=v->audios=1;
+			strcpy(v.name, "Maxi Radio FM2000 radio");
+			v.type=VID_TYPE_TUNER;
+			v.channels=v.audios=1;
+			v.maxwidth=v.maxheight=v.minwidth=v.minheight=0;
+			
+			if(copy_to_user(arg,&v,sizeof(v)))
+				return -EFAULT;
+				
 			return 0;
 		}
 		case VIDIOCGTUNER: {
-			struct video_tuner *v = arg;
+			struct video_tuner v;
 			
-			if(v->tuner)
+			if(copy_from_user(&v, arg,sizeof(v))!=0)
+				return -EFAULT;
+				
+			if(v.tuner)
 				return -EINVAL;
 				
 			card->stereo = 0xffff * get_stereo(card->io);
 			card->tuned = 0xffff * get_tune(card->io);
 			
-			v->flags = VIDEO_TUNER_LOW | card->stereo;
-			v->signal = card->tuned;
+			v.flags = VIDEO_TUNER_LOW | card->stereo;
+			v.signal = card->tuned;
 			
-			strcpy(v->name, "FM");
+			strcpy(v.name, "FM");
 			
-			v->rangelow = FREQ_LO;
-			v->rangehigh = FREQ_HI;
-			v->mode = VIDEO_MODE_AUTO;
+			v.rangelow = FREQ_LO;
+			v.rangehigh = FREQ_HI;
+			v.mode = VIDEO_MODE_AUTO;
 			
-			return 0;
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
+				
+		  return 0;
 		}
 		case VIDIOCSTUNER: {
-			struct video_tuner *v = arg;
-			if(v->tuner!=0)
+			struct video_tuner v;
+			
+			if(copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+				
+			if(v.tuner!=0)
 				return -EINVAL;
+				
 			return 0;
 		}
 		case VIDIOCGFREQ: {
-			unsigned long *freq = arg;
+			unsigned long tmp=card->freq;
 			
-			*freq = card->freq;
+			if(copy_to_user(arg, &tmp, sizeof(tmp)))
+				return -EFAULT;
+				
 			return 0;
 		}
+		
 		case VIDIOCSFREQ: {
-			unsigned long *freq = arg;
+			unsigned long tmp;
 			
-			if (*freq < FREQ_LO || *freq > FREQ_HI)
+			if(copy_from_user(&tmp, arg, sizeof(tmp)))
+				return -EFAULT;
+				
+			if ( tmp<FREQ_LO || tmp>FREQ_HI )
 				return -EINVAL;
-			card->freq = *freq;
+				
+			card->freq = tmp;
+			
 			set_freq(card->io, FREQ2BITS(card->freq));
-			msleep(125);
+			sleep_125ms();
+
 			return 0;
 		}
 		case VIDIOCGAUDIO: {	
-			struct video_audio *v = arg;
-			memset(v,0,sizeof(*v));
-			strcpy(v->name, "Radio");
-			v->flags=VIDEO_AUDIO_MUTABLE | card->muted;
-			v->mode=VIDEO_SOUND_STEREO;
+			struct video_audio v;
+			strcpy(v.name, "Radio");
+			v.audio=v.volume=v.bass=v.treble=v.balance=v.step=0;
+			v.flags=VIDEO_AUDIO_MUTABLE | card->muted;
+			v.mode=VIDEO_SOUND_STEREO;
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
 			return 0;		
 		}
 		
 		case VIDIOCSAUDIO: {
-			struct video_audio *v = arg;
+			struct video_audio v;
 			
-			if(v->audio)
+			if(copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+				
+			if(v.audio)
 				return -EINVAL;
-			card->muted = v->flags & VIDEO_AUDIO_MUTE;
+				
+			
+			card->muted = v.flags & VIDEO_AUDIO_MUTE;
+				
 			if(card->muted)
 				turn_power(card->io, 0);
 			else
 				set_freq(card->io, FREQ2BITS(card->freq));
+				
 			return 0;
 		}
+		
 		case VIDIOCGUNIT: {
-			struct video_unit *v = arg;
-			
-			v->video=VIDEO_NO_UNIT;
-			v->vbi=VIDEO_NO_UNIT;
-			v->radio=dev->minor;
-			v->audio=0;
-			v->teletext=VIDEO_NO_UNIT;
+			struct video_unit v;
+			v.video=VIDEO_NO_UNIT;
+			v.vbi=VIDEO_NO_UNIT;
+			v.radio=dev->minor;
+			v.audio=0;
+			v.teletext=VIDEO_NO_UNIT;
+			if(copy_to_user(arg, &v, sizeof(v)))
+				return -EFAULT;
 			return 0;		
 		}
 		default: return -ENOIOCTLCMD;
 	}
 }
 
-static int radio_ioctl(struct inode *inode, struct file *file,
-		       unsigned int cmd, unsigned long arg)
+static int radio_ioctl(struct video_device *dev, unsigned int cmd, void *arg)
 {
-	struct video_device *dev = video_devdata(file);
 	struct radio_device *card=dev->priv;
 	int ret;
-	
 	down(&card->lock);
-	ret = video_usercopy(inode, file, cmd, arg, radio_function);
+	ret = radio_function(dev, cmd, arg);
 	up(&card->lock);
 	return ret;
+}
+
+static int radio_open(struct video_device *dev, int flags)
+{
+	return 0;
+}
+
+static void radio_close(struct video_device *dev)
+{
 }
 
 MODULE_AUTHOR("Dimitromanolakis Apostolos, apdim@grecian.net");
 MODULE_DESCRIPTION("Radio driver for the Guillemot Maxi Radio FM2000 radio.");
 MODULE_LICENSE("GPL");
 
+
+EXPORT_NO_SYMBOLS;
 
 static int __devinit maxiradio_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
 {
@@ -320,7 +364,7 @@ static void __devexit maxiradio_remove_one(struct pci_dev *pdev)
 	release_region(pci_resource_start(pdev, 0), pci_resource_len(pdev, 0));
 }
 
-static struct pci_device_id maxiradio_pci_tbl[] = {
+static struct pci_device_id maxiradio_pci_tbl[] __devinitdata = {
 	{ PCI_VENDOR_ID_GUILLEMOT, PCI_DEVICE_ID_GUILLEMOT_MAXIRADIO,
 		PCI_ANY_ID, PCI_ANY_ID, },
 	{ 0,}
@@ -329,18 +373,18 @@ static struct pci_device_id maxiradio_pci_tbl[] = {
 MODULE_DEVICE_TABLE(pci, maxiradio_pci_tbl);
 
 static struct pci_driver maxiradio_driver = {
-	.name		= "radio-maxiradio",
-	.id_table	= maxiradio_pci_tbl,
-	.probe		= maxiradio_init_one,
-	.remove		= __devexit_p(maxiradio_remove_one),
+	name:		"radio-maxiradio",
+	id_table:	maxiradio_pci_tbl,
+	probe:		maxiradio_init_one,
+	remove:		__devexit_p(maxiradio_remove_one),
 };
 
-static int __init maxiradio_radio_init(void)
+int __init maxiradio_radio_init(void)
 {
 	return pci_module_init(&maxiradio_driver);
 }
 
-static void __exit maxiradio_radio_exit(void)
+void __exit maxiradio_radio_exit(void)
 {
 	pci_unregister_driver(&maxiradio_driver);
 }

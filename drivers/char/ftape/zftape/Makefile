@@ -15,9 +15,9 @@
 # along with this program; see the file COPYING.  If not, write to
 # the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 #
-# $Source: /homes/cvs/ftape-stacked/ftape/zftape/Makefile,v $
-# $Revision: 1.4 $
-# $Date: 1997/10/05 19:18:58 $
+# $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/zftape/Makefile,v $
+# $Revision: 1.1.1.1 $
+# $Date: 2003/06/23 22:18:26 $
 #
 #      Makefile for the QIC-40/80/3010/3020 zftape interface VFS to
 #      ftape
@@ -27,10 +27,17 @@
 # ZFT_OBSOLETE - enable the MTIOC_ZFTAPE_GETBLKSZ ioctl. You should
 #                leave this enabled for compatibility with taper.
 
-obj-$(CONFIG_ZFTAPE) += zftape.o
-
-zftape-objs := zftape-rw.o zftape-ctl.o zftape-read.o \
-	       zftape-write.o zftape-vtbl.o zftape-eof.o \
-	       zftape-init.o zftape-buffers.o zftape_syms.o
-
 EXTRA_CFLAGS := -DZFT_OBSOLETE
+
+O_TARGET := zftape.o
+
+export-objs := zftape_syms.o
+
+obj-y    := zftape-rw.o zftape-ctl.o zftape-read.o \
+	    zftape-write.o zftape-vtbl.o zftape-eof.o \
+	    zftape-init.o zftape-buffers.o zftape_syms.o
+
+obj-m    := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make
+

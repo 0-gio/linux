@@ -3,14 +3,16 @@
  * Author(s)......: Holger Smolinski <Holger.Smolinski@de.ibm.com>
  * Bugreports.to..: <Linux390@de.ibm.com>
  * (C) IBM Corporation, IBM Deutschland Entwicklung GmbH, 2000
- *
- * $Revision: 1.9 $
  */
 
-#define PRINTK_HEADER "dasd_erp(3370)"
+#include <asm/ccwcache.h>
 
 #include "dasd_int.h"
-
+#include "dasd_3370_erp.h"
+#ifdef PRINTK_HEADER
+#undef PRINTK_HEADER
+#define PRINTK_HEADER "dasd_erp(3370)"
+#endif				/* PRINTK_HEADER */
 
 /*
  * DASD_3370_ERP_EXAMINE 
@@ -24,19 +26,19 @@
  *   'Chapter 7. 3370 Sense Data'.
  *
  * RETURN VALUES
- *   dasd_era_none	no error 
- *   dasd_era_fatal	for all fatal (unrecoverable errors)
- *   dasd_era_recover	for all others.
+ *   dasd_era_none      no error 
+ *   dasd_era_fatal     for all fatal (unrecoverable errors)
+ *   dasd_era_recover   for all others.
  */
-dasd_era_t
-dasd_3370_erp_examine(struct dasd_ccw_req * cqr, struct irb * irb)
+dasd_era_t 
+dasd_3370_erp_examine (ccw_req_t * cqr, devstat_t * stat)
 {
-	char *sense = irb->ecw;
+	char *sense = stat->ii.sense.data;
 
 	/* check for successful execution first */
-	if (irb->scsw.cstat == 0x00 &&
-	    irb->scsw.dstat == (DEV_STAT_CHN_END | DEV_STAT_DEV_END))
-		return dasd_era_none;
+	if (stat->cstat == 0x00 &&
+	    stat->dstat == (DEV_STAT_CHN_END | DEV_STAT_DEV_END))
+		    return dasd_era_none;
 	if (sense[0] & 0x80) {	/* CMD reject */
 		return dasd_era_fatal;
 	}
@@ -98,7 +100,7 @@ dasd_3370_erp_examine(struct dasd_ccw_req * cqr, struct irb * irb)
  * c-label-offset: -4
  * c-continued-statement-offset: 4
  * c-continued-brace-offset: 0
- * indent-tabs-mode: 1
+ * indent-tabs-mode: nil
  * tab-width: 8
  * End:
  */

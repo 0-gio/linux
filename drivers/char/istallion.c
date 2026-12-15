@@ -3,7 +3,7 @@
 /*
  *	istallion.c  -- stallion intelligent multiport serial driver.
  *
- *	Copyright (C) 1996-1999  Stallion Technologies
+ *	Copyright (C) 1996-1999  Stallion Technologies (support@stallion.oz.au).
  *	Copyright (C) 1994-1996  Greg Ungerer.
  *
  *	This code is loosely based on the Linux serial driver, written by
@@ -35,13 +35,12 @@
 #include <linux/serial.h>
 #include <linux/cdk.h>
 #include <linux/comstats.h>
+#include <linux/version.h>
 #include <linux/istallion.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/devfs_fs_kernel.h>
-#include <linux/device.h>
-#include <linux/wait.h>
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
@@ -144,6 +143,8 @@ static int	stli_nrbrds = sizeof(stli_brdconf) / sizeof(stlconf_t);
  */
 #define	STLI_EISAPROBE	0
 
+static devfs_handle_t devfs_handle;
+
 /*****************************************************************************/
 
 /*
@@ -160,6 +161,9 @@ static int	stli_nrbrds = sizeof(stli_brdconf) / sizeof(stlconf_t);
 #define	STL_CALLOUTMAJOR	25
 #endif
 
+#define	STL_DRVTYPSERIAL	1
+#define	STL_DRVTYPCALLOUT	2
+
 /*****************************************************************************/
 
 /*
@@ -170,8 +174,14 @@ static char	*stli_drvtitle = "Stallion Intelligent Multiport Serial Driver";
 static char	*stli_drvname = "istallion";
 static char	*stli_drvversion = "5.6.0";
 static char	*stli_serialname = "ttyE";
+static char	*stli_calloutname = "cue";
 
-static struct tty_driver	*stli_serial;
+static struct tty_driver	stli_serial;
+static struct tty_driver	stli_callout;
+static struct tty_struct	*stli_ttys[STL_MAXDEVS];
+static struct termios		*stli_termios[STL_MAXDEVS];
+static struct termios		*stli_termioslocked[STL_MAXDEVS];
+static int			stli_refcount;
 
 /*
  *	We will need to allocate a temporary write buffer for chars that
@@ -203,8 +213,8 @@ static struct tty_struct	*stli_txcooktty;
  *	at 9600 baud, 8 data bits, no parity, 1 stop bit.
  */
 static struct termios		stli_deftermios = {
-	.c_cflag	= (B9600 | CS8 | CREAD | HUPCL | CLOCAL),
-	.c_cc		= INIT_C_CC,
+	c_cflag:	(B9600 | CS8 | CREAD | HUPCL | CLOCAL),
+	c_cc:		INIT_C_CC,
 };
 
 /*
@@ -407,6 +417,7 @@ static unsigned long	stli_eisamemprobeaddrs[] = {
 };
 
 static int	stli_eisamempsize = sizeof(stli_eisamemprobeaddrs) / sizeof(unsigned long);
+int		stli_eisaprobe = STLI_EISAPROBE;
 
 /*
  *	Define the Stallion PCI vendor and device IDs.
@@ -418,14 +429,13 @@ static int	stli_eisamempsize = sizeof(stli_eisamemprobeaddrs) / sizeof(unsigned 
 #ifndef PCI_DEVICE_ID_ECRA
 #define	PCI_DEVICE_ID_ECRA		0x0004
 #endif
+#endif
 
 static struct pci_device_id istallion_pci_tbl[] = {
 	{ PCI_VENDOR_ID_STALLION, PCI_DEVICE_ID_ECRA, PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0 },
 	{ 0 }
 };
 MODULE_DEVICE_TABLE(pci, istallion_pci_tbl);
-
-#endif /* CONFIG_PCI */
 
 /*****************************************************************************/
 
@@ -651,6 +661,8 @@ static unsigned int	stli_baudrates[] = {
  */
 
 #ifdef MODULE
+int		init_module(void);
+void		cleanup_module(void);
 static void	stli_argbrds(void);
 static int	stli_parsebrd(stlconf_t *confp, char **argp);
 
@@ -660,7 +672,7 @@ static unsigned long	stli_atol(char *str);
 int		stli_init(void);
 static int	stli_open(struct tty_struct *tty, struct file *filp);
 static void	stli_close(struct tty_struct *tty, struct file *filp);
-static int	stli_write(struct tty_struct *tty, const unsigned char *buf, int count);
+static int	stli_write(struct tty_struct *tty, int from_user, const unsigned char *buf, int count);
 static void	stli_putchar(struct tty_struct *tty, unsigned char ch);
 static void	stli_flushchars(struct tty_struct *tty);
 static int	stli_writeroom(struct tty_struct *tty);
@@ -680,8 +692,8 @@ static int	stli_portinfo(stlibrd_t *brdp, stliport_t *portp, int portnr, char *p
 
 static int	stli_brdinit(stlibrd_t *brdp);
 static int	stli_startbrd(stlibrd_t *brdp);
-static ssize_t	stli_memread(struct file *fp, char __user *buf, size_t count, loff_t *offp);
-static ssize_t	stli_memwrite(struct file *fp, const char __user *buf, size_t count, loff_t *offp);
+static ssize_t	stli_memread(struct file *fp, char *buf, size_t count, loff_t *offp);
+static ssize_t	stli_memwrite(struct file *fp, const char *buf, size_t count, loff_t *offp);
 static int	stli_memioctl(struct inode *ip, struct file *fp, unsigned int cmd, unsigned long arg);
 static void	stli_brdpoll(stlibrd_t *brdp, volatile cdkhdr_t *hdrp);
 static void	stli_poll(unsigned long arg);
@@ -691,6 +703,7 @@ static int	stli_rawopen(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, i
 static int	stli_rawclose(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, int wait);
 static int	stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *filp);
 static void	stli_dohangup(void *arg);
+static void	stli_delay(int len);
 static int	stli_setport(stliport_t *portp);
 static int	stli_cmdwait(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, void *arg, int size, int copyback);
 static void	stli_sendcmd(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, void *arg, int size, int copyback);
@@ -699,14 +712,14 @@ static void	stli_mkasyport(stliport_t *portp, asyport_t *pp, struct termios *tio
 static void	stli_mkasysigs(asysigs_t *sp, int dtr, int rts);
 static long	stli_mktiocm(unsigned long sigvalue);
 static void	stli_read(stlibrd_t *brdp, stliport_t *portp);
-static int	stli_getserial(stliport_t *portp, struct serial_struct __user *sp);
-static int	stli_setserial(stliport_t *portp, struct serial_struct __user *sp);
-static int	stli_getbrdstats(combrd_t __user *bp);
-static int	stli_getportstats(stliport_t *portp, comstats_t __user *cp);
+static void	stli_getserial(stliport_t *portp, struct serial_struct *sp);
+static int	stli_setserial(stliport_t *portp, struct serial_struct *sp);
+static int	stli_getbrdstats(combrd_t *bp);
+static int	stli_getportstats(stliport_t *portp, comstats_t *cp);
 static int	stli_portcmdstats(stliport_t *portp);
-static int	stli_clrportstats(stliport_t *portp, comstats_t __user *cp);
-static int	stli_getportstruct(stliport_t __user *arg);
-static int	stli_getbrdstruct(stlibrd_t __user *arg);
+static int	stli_clrportstats(stliport_t *portp, comstats_t *cp);
+static int	stli_getportstruct(unsigned long arg);
+static int	stli_getbrdstruct(unsigned long arg);
 static void	*stli_memalloc(int len);
 static stlibrd_t *stli_allocbrd(void);
 
@@ -748,13 +761,17 @@ static void	stli_stalreset(stlibrd_t *brdp);
 
 static stliport_t *stli_getport(int brdnr, int panelnr, int portnr);
 
-static int	stli_initecp(stlibrd_t *brdp);
-static int	stli_initonb(stlibrd_t *brdp);
-static int	stli_eisamemprobe(stlibrd_t *brdp);
-static int	stli_initports(stlibrd_t *brdp);
+static inline int	stli_initbrds(void);
+static inline int	stli_initecp(stlibrd_t *brdp);
+static inline int	stli_initonb(stlibrd_t *brdp);
+static inline int	stli_findeisabrds(void);
+static inline int	stli_eisamemprobe(stlibrd_t *brdp);
+static inline int	stli_initports(stlibrd_t *brdp);
+static inline int	stli_getbrdnr(void);
 
 #ifdef	CONFIG_PCI
-static int	stli_initpcibrd(int brdtype, struct pci_dev *devp);
+static inline int	stli_findpcibrds(void);
+static inline int	stli_initpcibrd(int brdtype, struct pci_dev *devp);
 #endif
 
 /*****************************************************************************/
@@ -766,10 +783,10 @@ static int	stli_initpcibrd(int brdtype, struct pci_dev *devp);
  *	board. This is also a very useful debugging tool.
  */
 static struct file_operations	stli_fsiomem = {
-	.owner		= THIS_MODULE,
-	.read		= stli_memread,
-	.write		= stli_memwrite,
-	.ioctl		= stli_memioctl,
+	owner:		THIS_MODULE,
+	read:		stli_memread,
+	write:		stli_memwrite,
+	ioctl:		stli_memioctl,
 };
 
 /*****************************************************************************/
@@ -780,7 +797,9 @@ static struct file_operations	stli_fsiomem = {
  *	much cheaper on host cpu than using interrupts. It turns out to
  *	not increase character latency by much either...
  */
-static struct timer_list stli_timerlist = TIMER_INITIALIZER(stli_poll, 0, 0);
+static struct timer_list	stli_timerlist = {
+	function: stli_poll
+};
 
 static int	stli_timeron;
 
@@ -791,19 +810,17 @@ static int	stli_timeron;
 
 /*****************************************************************************/
 
-static struct class *istallion_class;
-
 #ifdef MODULE
 
 /*
  *	Loadable module initialization stuff.
  */
 
-static int __init istallion_module_init(void)
+int init_module()
 {
 	unsigned long	flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("init_module()\n");
 #endif
 
@@ -817,14 +834,14 @@ static int __init istallion_module_init(void)
 
 /*****************************************************************************/
 
-static void __exit istallion_module_exit(void)
+void cleanup_module()
 {
 	stlibrd_t	*brdp;
 	stliport_t	*portp;
 	unsigned long	flags;
 	int		i, j;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("cleanup_module()\n");
 #endif
 
@@ -843,21 +860,16 @@ static void __exit istallion_module_exit(void)
 		del_timer(&stli_timerlist);
 	}
 
-	i = tty_unregister_driver(stli_serial);
-	if (i) {
+	i = tty_unregister_driver(&stli_serial);
+	j = tty_unregister_driver(&stli_callout);
+	if (i || j) {
 		printk("STALLION: failed to un-register tty driver, "
-			"errno=%d\n", -i);
+			"errno=%d,%d\n", -i, -j);
 		restore_flags(flags);
 		return;
 	}
-	put_tty_driver(stli_serial);
-	for (i = 0; i < 4; i++) {
-		devfs_remove("staliomem/%d", i);
-		class_device_destroy(istallion_class, MKDEV(STL_SIOMEMMAJOR, i));
-	}
-	devfs_remove("staliomem");
-	class_destroy(istallion_class);
-	if ((i = unregister_chrdev(STL_SIOMEMMAJOR, "staliomem")))
+	devfs_unregister (devfs_handle);
+	if ((i = devfs_unregister_chrdev(STL_SIOMEMMAJOR, "staliomem")))
 		printk("STALLION: failed to un-register serial memory device, "
 			"errno=%d\n", -i);
 	if (stli_tmpwritebuf != (char *) NULL)
@@ -887,22 +899,19 @@ static void __exit istallion_module_exit(void)
 	restore_flags(flags);
 }
 
-module_init(istallion_module_init);
-module_exit(istallion_module_exit);
-
 /*****************************************************************************/
 
 /*
  *	Check for any arguments passed in on the module load command line.
  */
 
-static void stli_argbrds(void)
+static void stli_argbrds()
 {
 	stlconf_t	conf;
 	stlibrd_t	*brdp;
 	int		nrargs, i;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_argbrds()\n");
 #endif
 
@@ -970,7 +979,7 @@ static int stli_parsebrd(stlconf_t *confp, char **argp)
 	char	*sp;
 	int	nrbrdnames, i;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_parsebrd(confp=%x,argp=%x)\n", (int) confp, (int) argp);
 #endif
 
@@ -1020,12 +1029,12 @@ static int stli_open(struct tty_struct *tty, struct file *filp)
 	unsigned int	minordev;
 	int		brdnr, portnr, rc;
 
-#ifdef DEBUG
-	printk("stli_open(tty=%x,filp=%x): device=%s\n", (int) tty,
-		(int) filp, tty->name);
+#if DEBUG
+	printk("stli_open(tty=%x,filp=%x): device=%x\n", (int) tty,
+		(int) filp, tty->device);
 #endif
 
-	minordev = tty->index;
+	minordev = MINOR(tty->device);
 	brdnr = MINOR2BRD(minordev);
 	if (brdnr >= stli_nrbrds)
 		return(-ENODEV);
@@ -1044,6 +1053,7 @@ static int stli_open(struct tty_struct *tty, struct file *filp)
 	if (portp->devnr < 1)
 		return(-ENODEV);
 
+	MOD_INC_USE_COUNT;
 
 /*
  *	Check if this port is in the middle of closing. If so then wait
@@ -1068,10 +1078,11 @@ static int stli_open(struct tty_struct *tty, struct file *filp)
 	tty->driver_data = portp;
 	portp->refcount++;
 
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_INITIALIZING, &portp->state));
-	if (signal_pending(current))
-		return(-ERESTARTSYS);
+	while (test_bit(ST_INITIALIZING, &portp->state)) {
+		if (signal_pending(current))
+			return(-ERESTARTSYS);
+		interruptible_sleep_on(&portp->raw_wait);
+	}
 
 	if ((portp->flags & ASYNC_INITIALIZED) == 0) {
 		set_bit(ST_INITIALIZING, &portp->state);
@@ -1103,11 +1114,39 @@ static int stli_open(struct tty_struct *tty, struct file *filp)
  *	previous opens still in effect. If we are a normal serial device
  *	then also we might have to wait for carrier.
  */
-	if (!(filp->f_flags & O_NONBLOCK)) {
-		if ((rc = stli_waitcarrier(brdp, portp, filp)) != 0)
-			return(rc);
+	if (tty->driver.subtype == STL_DRVTYPCALLOUT) {
+		if (portp->flags & ASYNC_NORMAL_ACTIVE)
+			return(-EBUSY);
+		if (portp->flags & ASYNC_CALLOUT_ACTIVE) {
+			if ((portp->flags & ASYNC_SESSION_LOCKOUT) &&
+			    (portp->session != current->session))
+				return(-EBUSY);
+			if ((portp->flags & ASYNC_PGRP_LOCKOUT) &&
+			    (portp->pgrp != current->pgrp))
+				return(-EBUSY);
+		}
+		portp->flags |= ASYNC_CALLOUT_ACTIVE;
+	} else {
+		if (filp->f_flags & O_NONBLOCK) {
+			if (portp->flags & ASYNC_CALLOUT_ACTIVE)
+				return(-EBUSY);
+		} else {
+			if ((rc = stli_waitcarrier(brdp, portp, filp)) != 0)
+				return(rc);
+		}
+		portp->flags |= ASYNC_NORMAL_ACTIVE;
 	}
-	portp->flags |= ASYNC_NORMAL_ACTIVE;
+
+	if ((portp->refcount == 1) && (portp->flags & ASYNC_SPLIT_TERMIOS)) {
+		if (tty->driver.subtype == STL_DRVTYPSERIAL)
+			*tty->termios = portp->normaltermios;
+		else
+			*tty->termios = portp->callouttermios;
+		stli_setport(portp);
+	}
+
+	portp->session = current->session;
+	portp->pgrp = current->pgrp;
 	return(0);
 }
 
@@ -1119,7 +1158,7 @@ static void stli_close(struct tty_struct *tty, struct file *filp)
 	stliport_t	*portp;
 	unsigned long	flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_close(tty=%x,filp=%x)\n", (int) tty, (int) filp);
 #endif
 
@@ -1130,17 +1169,24 @@ static void stli_close(struct tty_struct *tty, struct file *filp)
 	save_flags(flags);
 	cli();
 	if (tty_hung_up_p(filp)) {
+		MOD_DEC_USE_COUNT;
 		restore_flags(flags);
 		return;
 	}
 	if ((tty->count == 1) && (portp->refcount != 1))
 		portp->refcount = 1;
 	if (portp->refcount-- > 1) {
+		MOD_DEC_USE_COUNT;
 		restore_flags(flags);
 		return;
 	}
 
 	portp->flags |= ASYNC_CLOSING;
+
+	if (portp->flags & ASYNC_NORMAL_ACTIVE)
+		portp->normaltermios = *tty->termios;
+	if (portp->flags & ASYNC_CALLOUT_ACTIVE)
+		portp->callouttermios = *tty->termios;
 
 /*
  *	May want to wait for data to drain before closing. The BUSY flag
@@ -1178,12 +1224,14 @@ static void stli_close(struct tty_struct *tty, struct file *filp)
 
 	if (portp->openwaitcnt) {
 		if (portp->close_delay)
-			msleep_interruptible(jiffies_to_msecs(portp->close_delay));
+			stli_delay(portp->close_delay);
 		wake_up_interruptible(&portp->open_wait);
 	}
 
-	portp->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING);
+	portp->flags &= ~(ASYNC_CALLOUT_ACTIVE | ASYNC_NORMAL_ACTIVE |
+		ASYNC_CLOSING);
 	wake_up_interruptible(&portp->close_wait);
+	MOD_DEC_USE_COUNT;
 	restore_flags(flags);
 }
 
@@ -1204,7 +1252,7 @@ static int stli_initopen(stlibrd_t *brdp, stliport_t *portp)
 	asyport_t		aport;
 	int			rc;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_initopen(brdp=%x,portp=%x)\n", (int) brdp, (int) portp);
 #endif
 
@@ -1257,7 +1305,7 @@ static int stli_rawopen(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, i
 	unsigned long		flags;
 	int			rc;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_rawopen(brdp=%x,portp=%x,arg=%x,wait=%d)\n",
 		(int) brdp, (int) portp, (int) arg, wait);
 #endif
@@ -1274,11 +1322,12 @@ static int stli_rawopen(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, i
  *	order of opens and closes may not be preserved across shared
  *	memory, so we must wait until it is complete.
  */
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_CLOSING, &portp->state));
-	if (signal_pending(current)) {
-		restore_flags(flags);
-		return -ERESTARTSYS;
+	while (test_bit(ST_CLOSING, &portp->state)) {
+		if (signal_pending(current)) {
+			restore_flags(flags);
+			return(-ERESTARTSYS);
+		}
+		interruptible_sleep_on(&portp->raw_wait);
 	}
 
 /*
@@ -1307,10 +1356,13 @@ static int stli_rawopen(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, i
  */
 	rc = 0;
 	set_bit(ST_OPENING, &portp->state);
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_OPENING, &portp->state));
-	if (signal_pending(current))
-		rc = -ERESTARTSYS;
+	while (test_bit(ST_OPENING, &portp->state)) {
+		if (signal_pending(current)) {
+			rc = -ERESTARTSYS;
+			break;
+		}
+		interruptible_sleep_on(&portp->raw_wait);
+	}
 	restore_flags(flags);
 
 	if ((rc == 0) && (portp->rc != 0))
@@ -1334,7 +1386,7 @@ static int stli_rawclose(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, 
 	unsigned long		flags;
 	int			rc;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_rawclose(brdp=%x,portp=%x,arg=%x,wait=%d)\n",
 		(int) brdp, (int) portp, (int) arg, wait);
 #endif
@@ -1347,11 +1399,12 @@ static int stli_rawclose(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, 
  *	occurs on this port.
  */
 	if (wait) {
-		wait_event_interruptible(portp->raw_wait,
-				!test_bit(ST_CLOSING, &portp->state));
-		if (signal_pending(current)) {
-			restore_flags(flags);
-			return -ERESTARTSYS;
+		while (test_bit(ST_CLOSING, &portp->state)) {
+			if (signal_pending(current)) {
+				restore_flags(flags);
+				return(-ERESTARTSYS);
+			}
+			interruptible_sleep_on(&portp->raw_wait);
 		}
 	}
 
@@ -1379,10 +1432,13 @@ static int stli_rawclose(stlibrd_t *brdp, stliport_t *portp, unsigned long arg, 
  *	to come back.
  */
 	rc = 0;
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_CLOSING, &portp->state));
-	if (signal_pending(current))
-		rc = -ERESTARTSYS;
+	while (test_bit(ST_CLOSING, &portp->state)) {
+		if (signal_pending(current)) {
+			rc = -ERESTARTSYS;
+			break;
+		}
+		interruptible_sleep_on(&portp->raw_wait);
+	}
 	restore_flags(flags);
 
 	if ((rc == 0) && (portp->rc != 0))
@@ -1403,7 +1459,7 @@ static int stli_cmdwait(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, v
 {
 	unsigned long	flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_cmdwait(brdp=%x,portp=%x,cmd=%x,arg=%x,size=%d,"
 		"copyback=%d)\n", (int) brdp, (int) portp, (int) cmd,
 		(int) arg, size, copyback);
@@ -1411,20 +1467,22 @@ static int stli_cmdwait(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, v
 
 	save_flags(flags);
 	cli();
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_CMDING, &portp->state));
-	if (signal_pending(current)) {
-		restore_flags(flags);
-		return -ERESTARTSYS;
+	while (test_bit(ST_CMDING, &portp->state)) {
+		if (signal_pending(current)) {
+			restore_flags(flags);
+			return(-ERESTARTSYS);
+		}
+		interruptible_sleep_on(&portp->raw_wait);
 	}
 
 	stli_sendcmd(brdp, portp, cmd, arg, size, copyback);
 
-	wait_event_interruptible(portp->raw_wait,
-			!test_bit(ST_CMDING, &portp->state));
-	if (signal_pending(current)) {
-		restore_flags(flags);
-		return -ERESTARTSYS;
+	while (test_bit(ST_CMDING, &portp->state)) {
+		if (signal_pending(current)) {
+			restore_flags(flags);
+			return(-ERESTARTSYS);
+		}
+		interruptible_sleep_on(&portp->raw_wait);
 	}
 	restore_flags(flags);
 
@@ -1445,7 +1503,7 @@ static int stli_setport(stliport_t *portp)
 	stlibrd_t	*brdp;
 	asyport_t	aport;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_setport(portp=%x)\n", (int) portp);
 #endif
 
@@ -1466,6 +1524,26 @@ static int stli_setport(stliport_t *portp)
 /*****************************************************************************/
 
 /*
+ *	Wait for a specified delay period, this is not a busy-loop. It will
+ *	give up the processor while waiting. Unfortunately this has some
+ *	rather intimate knowledge of the process management stuff.
+ */
+
+static void stli_delay(int len)
+{
+#if DEBUG
+	printk("stli_delay(len=%d)\n", len);
+#endif
+	if (len > 0) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		schedule_timeout(len);
+		set_current_state(TASK_RUNNING);
+	}
+}
+
+/*****************************************************************************/
+
+/*
  *	Possibly need to wait for carrier (DCD signal) to come high. Say
  *	maybe because if we are clocal then we don't need to wait...
  */
@@ -1475,7 +1553,7 @@ static int stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *fil
 	unsigned long	flags;
 	int		rc, doclocal;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_waitcarrier(brdp=%x,portp=%x,filp=%x)\n",
 		(int) brdp, (int) portp, (int) filp);
 #endif
@@ -1483,8 +1561,13 @@ static int stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *fil
 	rc = 0;
 	doclocal = 0;
 
-	if (portp->tty->termios->c_cflag & CLOCAL)
-		doclocal++;
+	if (portp->flags & ASYNC_CALLOUT_ACTIVE) {
+		if (portp->normaltermios.c_cflag & CLOCAL)
+			doclocal++;
+	} else {
+		if (portp->tty->termios->c_cflag & CLOCAL)
+			doclocal++;
+	}
 
 	save_flags(flags);
 	cli();
@@ -1493,10 +1576,12 @@ static int stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *fil
 		portp->refcount--;
 
 	for (;;) {
-		stli_mkasysigs(&portp->asig, 1, 1);
-		if ((rc = stli_cmdwait(brdp, portp, A_SETSIGNALS,
-		    &portp->asig, sizeof(asysigs_t), 0)) < 0)
-			break;
+		if ((portp->flags & ASYNC_CALLOUT_ACTIVE) == 0) {
+			stli_mkasysigs(&portp->asig, 1, 1);
+			if ((rc = stli_cmdwait(brdp, portp, A_SETSIGNALS,
+			    &portp->asig, sizeof(asysigs_t), 0)) < 0)
+				break;
+		}
 		if (tty_hung_up_p(filp) ||
 		    ((portp->flags & ASYNC_INITIALIZED) == 0)) {
 			if (portp->flags & ASYNC_HUP_NOTIFY)
@@ -1505,7 +1590,8 @@ static int stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *fil
 				rc = -ERESTARTSYS;
 			break;
 		}
-		if (((portp->flags & ASYNC_CLOSING) == 0) &&
+		if (((portp->flags & ASYNC_CALLOUT_ACTIVE) == 0) &&
+		    ((portp->flags & ASYNC_CLOSING) == 0) &&
 		    (doclocal || (portp->sigs & TIOCM_CD))) {
 			break;
 		}
@@ -1532,7 +1618,7 @@ static int stli_waitcarrier(stlibrd_t *brdp, stliport_t *portp, struct file *fil
  *	service bits for this port.
  */
 
-static int stli_write(struct tty_struct *tty, const unsigned char *buf, int count)
+static int stli_write(struct tty_struct *tty, int from_user, const unsigned char *buf, int count)
 {
 	volatile cdkasy_t	*ap;
 	volatile cdkhdr_t	*hdrp;
@@ -1543,9 +1629,9 @@ static int stli_write(struct tty_struct *tty, const unsigned char *buf, int coun
 	unsigned int		len, stlen, head, tail, size;
 	unsigned long		flags;
 
-#ifdef DEBUG
-	printk("stli_write(tty=%x,buf=%x,count=%d)\n",
-		(int) tty, (int) buf, count);
+#if DEBUG
+	printk("stli_write(tty=%x,from_user=%d,buf=%x,count=%d)\n",
+		(int) tty, from_user, (int) buf, count);
 #endif
 
 	if ((tty == (struct tty_struct *) NULL) ||
@@ -1562,6 +1648,37 @@ static int stli_write(struct tty_struct *tty, const unsigned char *buf, int coun
 	if (brdp == (stlibrd_t *) NULL)
 		return(0);
 	chbuf = (unsigned char *) buf;
+
+/*
+ *	If copying direct from user space we need to be able to handle page
+ *	faults while we are copying. To do this copy as much as we can now
+ *	into a kernel buffer. From there we copy it into shared memory. The
+ *	big problem is that we do not want shared memory enabled when we are
+ *	sleeping (other boards may be serviced while asleep). Something else
+ *	to note here is the reading of the tail twice. Since the boards
+ *	shared memory can be on an 8-bit bus then we need to be very careful
+ *	reading 16 bit quantities - since both the board (slave) and host
+ *	could be writing and reading at the same time.
+ */
+	if (from_user) {
+		save_flags(flags);
+		cli();
+		EBRDENABLE(brdp);
+		ap = (volatile cdkasy_t *) EBRDGETMEMPTR(brdp, portp->addr);
+		head = (unsigned int) ap->txq.head;
+		tail = (unsigned int) ap->txq.tail;
+		if (tail != ((unsigned int) ap->txq.tail))
+			tail = (unsigned int) ap->txq.tail;
+		len = (head >= tail) ? (portp->txsize - (head - tail) - 1) :
+			(tail - head - 1);
+		count = MIN(len, count);
+		EBRDDISABLE(brdp);
+		restore_flags(flags);
+
+		down(&stli_tmpwritesem);
+		copy_from_user(stli_tmpwritebuf, chbuf, count);
+		chbuf = &stli_tmpwritebuf[0];
+	}
 
 /*
  *	All data is now local, shove as much as possible into shared memory.
@@ -1613,6 +1730,8 @@ static int stli_write(struct tty_struct *tty, const unsigned char *buf, int coun
 	set_bit(ST_TXBUSY, &portp->state);
 	EBRDDISABLE(brdp);
 
+	if (from_user)
+		up(&stli_tmpwritesem);
 	restore_flags(flags);
 
 	return(count);
@@ -1630,7 +1749,7 @@ static int stli_write(struct tty_struct *tty, const unsigned char *buf, int coun
 
 static void stli_putchar(struct tty_struct *tty, unsigned char ch)
 {
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_putchar(tty=%x,ch=%x)\n", (int) tty, (int) ch);
 #endif
 
@@ -1667,7 +1786,7 @@ static void stli_flushchars(struct tty_struct *tty)
 	unsigned char		*buf, *shbuf;
 	unsigned long		flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_flushchars(tty=%x)\n", (int) tty);
 #endif
 
@@ -1758,7 +1877,7 @@ static int stli_writeroom(struct tty_struct *tty)
 	unsigned int		head, tail, len;
 	unsigned long		flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_writeroom(tty=%x)\n", (int) tty);
 #endif
 
@@ -1818,7 +1937,7 @@ static int stli_charsinbuffer(struct tty_struct *tty)
 	unsigned int		head, tail, len;
 	unsigned long		flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_charsinbuffer(tty=%x)\n", (int) tty);
 #endif
 
@@ -1858,12 +1977,12 @@ static int stli_charsinbuffer(struct tty_struct *tty)
  *	Generate the serial struct info.
  */
 
-static int stli_getserial(stliport_t *portp, struct serial_struct __user *sp)
+static void stli_getserial(stliport_t *portp, struct serial_struct *sp)
 {
 	struct serial_struct	sio;
 	stlibrd_t		*brdp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_getserial(portp=%x,sp=%x)\n", (int) portp, (int) sp);
 #endif
 
@@ -1883,8 +2002,7 @@ static int stli_getserial(stliport_t *portp, struct serial_struct __user *sp)
 	if (brdp != (stlibrd_t *) NULL)
 		sio.port = brdp->iobase;
 		
-	return copy_to_user(sp, &sio, sizeof(struct serial_struct)) ?
-			-EFAULT : 0;
+	copy_to_user(sp, &sio, sizeof(struct serial_struct));
 }
 
 /*****************************************************************************/
@@ -1895,17 +2013,16 @@ static int stli_getserial(stliport_t *portp, struct serial_struct __user *sp)
  *	just quietly ignore any requests to change irq, etc.
  */
 
-static int stli_setserial(stliport_t *portp, struct serial_struct __user *sp)
+static int stli_setserial(stliport_t *portp, struct serial_struct *sp)
 {
 	struct serial_struct	sio;
 	int			rc;
 
-#ifdef DEBUG
-	printk("stli_setserial(portp=%p,sp=%p)\n", portp, sp);
+#if DEBUG
+	printk("stli_setserial(portp=%x,sp=%x)\n", (int) portp, (int) sp);
 #endif
 
-	if (copy_from_user(&sio, sp, sizeof(struct serial_struct)))
-		return -EFAULT;
+	copy_from_user(&sio, sp, sizeof(struct serial_struct));
 	if (!capable(CAP_SYS_ADMIN)) {
 		if ((sio.baud_base != portp->baud_base) ||
 		    (sio.close_delay != portp->close_delay) ||
@@ -1928,70 +2045,15 @@ static int stli_setserial(stliport_t *portp, struct serial_struct __user *sp)
 
 /*****************************************************************************/
 
-static int stli_tiocmget(struct tty_struct *tty, struct file *file)
-{
-	stliport_t *portp = tty->driver_data;
-	stlibrd_t *brdp;
-	int rc;
-
-	if (portp == (stliport_t *) NULL)
-		return(-ENODEV);
-	if ((portp->brdnr < 0) || (portp->brdnr >= stli_nrbrds))
-		return(0);
-	brdp = stli_brds[portp->brdnr];
-	if (brdp == (stlibrd_t *) NULL)
-		return(0);
-	if (tty->flags & (1 << TTY_IO_ERROR))
-		return(-EIO);
-
-	if ((rc = stli_cmdwait(brdp, portp, A_GETSIGNALS,
-			       &portp->asig, sizeof(asysigs_t), 1)) < 0)
-		return(rc);
-
-	return stli_mktiocm(portp->asig.sigvalue);
-}
-
-static int stli_tiocmset(struct tty_struct *tty, struct file *file,
-			 unsigned int set, unsigned int clear)
-{
-	stliport_t *portp = tty->driver_data;
-	stlibrd_t *brdp;
-	int rts = -1, dtr = -1;
-
-	if (portp == (stliport_t *) NULL)
-		return(-ENODEV);
-	if ((portp->brdnr < 0) || (portp->brdnr >= stli_nrbrds))
-		return(0);
-	brdp = stli_brds[portp->brdnr];
-	if (brdp == (stlibrd_t *) NULL)
-		return(0);
-	if (tty->flags & (1 << TTY_IO_ERROR))
-		return(-EIO);
-
-	if (set & TIOCM_RTS)
-		rts = 1;
-	if (set & TIOCM_DTR)
-		dtr = 1;
-	if (clear & TIOCM_RTS)
-		rts = 0;
-	if (clear & TIOCM_DTR)
-		dtr = 0;
-
-	stli_mkasysigs(&portp->asig, dtr, rts);
-
-	return stli_cmdwait(brdp, portp, A_SETSIGNALS, &portp->asig,
-			    sizeof(asysigs_t), 0);
-}
-
 static int stli_ioctl(struct tty_struct *tty, struct file *file, unsigned int cmd, unsigned long arg)
 {
 	stliport_t	*portp;
 	stlibrd_t	*brdp;
+	unsigned long	lval;
 	unsigned int	ival;
 	int		rc;
-	void __user *argp = (void __user *)arg;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_ioctl(tty=%x,file=%x,cmd=%x,arg=%x)\n",
 		(int) tty, (int) file, cmd, (int) arg);
 #endif
@@ -2018,32 +2080,77 @@ static int stli_ioctl(struct tty_struct *tty, struct file *file, unsigned int cm
 	switch (cmd) {
 	case TIOCGSOFTCAR:
 		rc = put_user(((tty->termios->c_cflag & CLOCAL) ? 1 : 0),
-			(unsigned __user *) arg);
+			(unsigned int *) arg);
 		break;
 	case TIOCSSOFTCAR:
-		if ((rc = get_user(ival, (unsigned __user *) arg)) == 0)
+		if ((rc = get_user(ival, (unsigned int *) arg)) == 0)
 			tty->termios->c_cflag =
 				(tty->termios->c_cflag & ~CLOCAL) |
 				(ival ? CLOCAL : 0);
 		break;
+	case TIOCMGET:
+		if ((rc = verify_area(VERIFY_WRITE, (void *) arg,
+		    sizeof(unsigned int))) == 0) {
+			if ((rc = stli_cmdwait(brdp, portp, A_GETSIGNALS,
+			    &portp->asig, sizeof(asysigs_t), 1)) < 0)
+				return(rc);
+			lval = stli_mktiocm(portp->asig.sigvalue);
+			put_user(lval, (unsigned int *) arg);
+		}
+		break;
+	case TIOCMBIS:
+		if ((rc = get_user(ival, (unsigned int *) arg)) == 0) {
+			stli_mkasysigs(&portp->asig,
+				((ival & TIOCM_DTR) ? 1 : -1),
+				((ival & TIOCM_RTS) ? 1 : -1));
+			rc = stli_cmdwait(brdp, portp, A_SETSIGNALS,
+				&portp->asig, sizeof(asysigs_t), 0);
+		}
+		break;
+	case TIOCMBIC:
+		if ((rc = get_user(ival, (unsigned int *) arg)) == 0) {
+			stli_mkasysigs(&portp->asig,
+				((ival & TIOCM_DTR) ? 0 : -1),
+				((ival & TIOCM_RTS) ? 0 : -1));
+			rc = stli_cmdwait(brdp, portp, A_SETSIGNALS,
+				&portp->asig, sizeof(asysigs_t), 0);
+		}
+		break;
+	case TIOCMSET:
+		if ((rc = get_user(ival, (unsigned int *) arg)) == 0) {
+			stli_mkasysigs(&portp->asig,
+				((ival & TIOCM_DTR) ? 1 : 0),
+				((ival & TIOCM_RTS) ? 1 : 0));
+			rc = stli_cmdwait(brdp, portp, A_SETSIGNALS,
+				&portp->asig, sizeof(asysigs_t), 0);
+		}
+		break;
 	case TIOCGSERIAL:
-		rc = stli_getserial(portp, argp);
+		if ((rc = verify_area(VERIFY_WRITE, (void *) arg,
+		    sizeof(struct serial_struct))) == 0)
+			stli_getserial(portp, (struct serial_struct *) arg);
 		break;
 	case TIOCSSERIAL:
-		rc = stli_setserial(portp, argp);
+		if ((rc = verify_area(VERIFY_READ, (void *) arg,
+		    sizeof(struct serial_struct))) == 0)
+			rc = stli_setserial(portp, (struct serial_struct *)arg);
 		break;
 	case STL_GETPFLAG:
-		rc = put_user(portp->pflag, (unsigned __user *)argp);
+		rc = put_user(portp->pflag, (unsigned int *) arg);
 		break;
 	case STL_SETPFLAG:
-		if ((rc = get_user(portp->pflag, (unsigned __user *)argp)) == 0)
+		if ((rc = get_user(portp->pflag, (unsigned int *) arg)) == 0)
 			stli_setport(portp);
 		break;
 	case COM_GETPORTSTATS:
-		rc = stli_getportstats(portp, argp);
+		if ((rc = verify_area(VERIFY_WRITE, (void *) arg,
+		    sizeof(comstats_t))) == 0)
+			rc = stli_getportstats(portp, (comstats_t *) arg);
 		break;
 	case COM_CLRPORTSTATS:
-		rc = stli_clrportstats(portp, argp);
+		if ((rc = verify_area(VERIFY_WRITE, (void *) arg,
+		    sizeof(comstats_t))) == 0)
+			rc = stli_clrportstats(portp, (comstats_t *) arg);
 		break;
 	case TIOCSERCONFIG:
 	case TIOCSERGWILD:
@@ -2074,7 +2181,7 @@ static void stli_settermios(struct tty_struct *tty, struct termios *old)
 	struct termios	*tiosp;
 	asyport_t	aport;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_settermios(tty=%x,old=%x)\n", (int) tty, (int) old);
 #endif
 
@@ -2121,7 +2228,7 @@ static void stli_throttle(struct tty_struct *tty)
 {
 	stliport_t	*portp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_throttle(tty=%x)\n", (int) tty);
 #endif
 
@@ -2146,7 +2253,7 @@ static void stli_unthrottle(struct tty_struct *tty)
 {
 	stliport_t	*portp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_unthrottle(tty=%x)\n", (int) tty);
 #endif
 
@@ -2172,7 +2279,7 @@ static void stli_stop(struct tty_struct *tty)
 	stliport_t	*portp;
 	asyctrl_t	actrl;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_stop(tty=%x)\n", (int) tty);
 #endif
 
@@ -2206,7 +2313,7 @@ static void stli_start(struct tty_struct *tty)
 	stlibrd_t	*brdp;
 	asyctrl_t	actrl;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_start(tty=%x)\n", (int) tty);
 #endif
 
@@ -2243,13 +2350,13 @@ static void stli_dohangup(void *arg)
 {
 	stliport_t	*portp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_dohangup(portp=%x)\n", (int) arg);
 #endif
 
 	/*
 	 * FIXME: There's a module removal race here: tty_hangup
-	 * calls schedule_work which will call into this
+	 * calls schedule_task which will call into this
 	 * driver later.
 	 */
 	portp = (stliport_t *) arg;
@@ -2258,6 +2365,7 @@ static void stli_dohangup(void *arg)
 			tty_hangup(portp->tty);
 		}
 	}
+	MOD_DEC_USE_COUNT;
 }
 
 /*****************************************************************************/
@@ -2275,7 +2383,7 @@ static void stli_hangup(struct tty_struct *tty)
 	stlibrd_t	*brdp;
 	unsigned long	flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_hangup(tty=%x)\n", (int) tty);
 #endif
 
@@ -2313,7 +2421,7 @@ static void stli_hangup(struct tty_struct *tty)
 	clear_bit(ST_RXSTOP, &portp->state);
 	set_bit(TTY_IO_ERROR, &tty->flags);
 	portp->tty = (struct tty_struct *) NULL;
-	portp->flags &= ~ASYNC_NORMAL_ACTIVE;
+	portp->flags &= ~(ASYNC_NORMAL_ACTIVE | ASYNC_CALLOUT_ACTIVE);
 	portp->refcount = 0;
 	wake_up_interruptible(&portp->open_wait);
 }
@@ -2333,7 +2441,7 @@ static void stli_flushbuffer(struct tty_struct *tty)
 	stlibrd_t	*brdp;
 	unsigned long	ftype, flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_flushbuffer(tty=%x)\n", (int) tty);
 #endif
 
@@ -2383,7 +2491,7 @@ static void stli_breakctl(struct tty_struct *tty, int state)
 	long		arg;
 	/* long savestate, savetime; */
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_breakctl(tty=%x,state=%d)\n", (int) tty, state);
 #endif
 
@@ -2422,7 +2530,7 @@ static void stli_waituntilsent(struct tty_struct *tty, int timeout)
 	stliport_t	*portp;
 	unsigned long	tend;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_waituntilsent(tty=%x,timeout=%x)\n", (int) tty, timeout);
 #endif
 
@@ -2439,7 +2547,7 @@ static void stli_waituntilsent(struct tty_struct *tty, int timeout)
 	while (test_bit(ST_TXBUSY, &portp->state)) {
 		if (signal_pending(current))
 			break;
-		msleep_interruptible(20);
+		stli_delay(2);
 		if (time_after_eq(jiffies, tend))
 			break;
 	}
@@ -2453,7 +2561,7 @@ static void stli_sendxchar(struct tty_struct *tty, char ch)
 	stliport_t	*portp;
 	asyctrl_t	actrl;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_sendxchar(tty=%x,ch=%x)\n", (int) tty, ch);
 #endif
 
@@ -2560,7 +2668,7 @@ static int stli_readproc(char *page, char **start, off_t off, int count, int *eo
 	int		curoff, maxoff;
 	char		*pos;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_readproc(page=%x,start=%x,off=%x,count=%d,eof=%x,"
 		"data=%x\n", (int) page, (int) start, (int) off, count,
 		(int) eof, (int) data);
@@ -2636,7 +2744,7 @@ static void stli_sendcmd(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, 
 	volatile unsigned char	*bits;
 	unsigned long		flags;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_sendcmd(brdp=%x,portp=%x,cmd=%x,arg=%x,size=%d,"
 		"copyback=%d)\n", (int) brdp, (int) portp, (int) cmd,
 		(int) arg, size, copyback);
@@ -2682,7 +2790,7 @@ static void stli_sendcmd(stlibrd_t *brdp, stliport_t *portp, unsigned long cmd, 
  *	more chars to unload.
  */
 
-static void stli_read(stlibrd_t *brdp, stliport_t *portp)
+static inline void stli_read(stlibrd_t *brdp, stliport_t *portp)
 {
 	volatile cdkasyrq_t	*rp;
 	volatile char		*shbuf;
@@ -2690,7 +2798,7 @@ static void stli_read(stlibrd_t *brdp, stliport_t *portp)
 	unsigned int		head, tail, size;
 	unsigned int		len, stlen;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_read(brdp=%x,portp=%d)\n",
 			(int) brdp, (int) portp);
 #endif
@@ -2750,7 +2858,7 @@ static void stli_read(stlibrd_t *brdp, stliport_t *portp)
  *	difficult to deal with them here.
  */
 
-static void stli_dodelaycmd(stliport_t *portp, volatile cdkctrl_t *cp)
+static inline void stli_dodelaycmd(stliport_t *portp, volatile cdkctrl_t *cp)
 {
 	int	cmd;
 
@@ -2798,7 +2906,7 @@ static void stli_dodelaycmd(stliport_t *portp, volatile cdkctrl_t *cp)
  *	then port is still busy, otherwise no longer busy.
  */
 
-static int stli_hostcmd(stlibrd_t *brdp, stliport_t *portp)
+static inline int stli_hostcmd(stlibrd_t *brdp, stliport_t *portp)
 {
 	volatile cdkasy_t	*ap;
 	volatile cdkctrl_t	*cp;
@@ -2807,7 +2915,7 @@ static int stli_hostcmd(stlibrd_t *brdp, stliport_t *portp)
 	unsigned long		oldsigs;
 	int			rc, donerx;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_hostcmd(brdp=%x,channr=%d)\n",
 			(int) brdp, channr);
 #endif
@@ -2889,8 +2997,14 @@ static int stli_hostcmd(stlibrd_t *brdp, stliport_t *portp)
 			if ((oldsigs & TIOCM_CD) &&
 			    ((portp->sigs & TIOCM_CD) == 0)) {
 				if (portp->flags & ASYNC_CHECK_CD) {
-					if (tty)
-						schedule_work(&portp->tqhangup);
+					if (! ((portp->flags & ASYNC_CALLOUT_ACTIVE) &&
+					    (portp->flags & ASYNC_CALLOUT_NOHUP))) {
+						if (tty != (struct tty_struct *) NULL) {
+							MOD_INC_USE_COUNT;
+							if (schedule_task(&portp->tqhangup) == 0)
+								MOD_DEC_USE_COUNT;
+						}
+					}
 				}
 			}
 		}
@@ -2957,7 +3071,7 @@ static int stli_hostcmd(stlibrd_t *brdp, stliport_t *portp)
  *	at the cdk header structure.
  */
 
-static void stli_brdpoll(stlibrd_t *brdp, volatile cdkhdr_t *hdrp)
+static inline void stli_brdpoll(stlibrd_t *brdp, volatile cdkhdr_t *hdrp)
 {
 	stliport_t	*portp;
 	unsigned char	hostbits[(STL_MAXCHANS / 8) + 1];
@@ -3059,7 +3173,7 @@ static void stli_poll(unsigned long arg)
 
 static void stli_mkasyport(stliport_t *portp, asyport_t *pp, struct termios *tiosp)
 {
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_mkasyport(portp=%x,pp=%x,tiosp=%d)\n",
 		(int) portp, (int) pp, (int) tiosp);
 #endif
@@ -3182,7 +3296,7 @@ static void stli_mkasyport(stliport_t *portp, asyport_t *pp, struct termios *tio
 
 static void stli_mkasysigs(asysigs_t *sp, int dtr, int rts)
 {
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_mkasysigs(sp=%x,dtr=%d,rts=%d)\n",
 			(int) sp, dtr, rts);
 #endif
@@ -3209,7 +3323,7 @@ static long stli_mktiocm(unsigned long sigvalue)
 {
 	long	tiocm;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_mktiocm(sigvalue=%x)\n", (int) sigvalue);
 #endif
 
@@ -3230,12 +3344,12 @@ static long stli_mktiocm(unsigned long sigvalue)
  *	we need to do here is set up the appropriate per port data structures.
  */
 
-static int stli_initports(stlibrd_t *brdp)
+static inline int stli_initports(stlibrd_t *brdp)
 {
 	stliport_t	*portp;
 	int		i, panelnr, panelport;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_initports(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3254,10 +3368,13 @@ static int stli_initports(stlibrd_t *brdp)
 		portp->baud_base = STL_BAUDBASE;
 		portp->close_delay = STL_CLOSEDELAY;
 		portp->closing_wait = 30 * HZ;
-		INIT_WORK(&portp->tqhangup, stli_dohangup, portp);
+		portp->tqhangup.routine = stli_dohangup;
+		portp->tqhangup.data = portp;
 		init_waitqueue_head(&portp->open_wait);
 		init_waitqueue_head(&portp->close_wait);
 		init_waitqueue_head(&portp->raw_wait);
+		portp->normaltermios = stli_deftermios;
+		portp->callouttermios = stli_deftermios;
 		panelport++;
 		if (panelport >= brdp->panels[panelnr]) {
 			panelport = 0;
@@ -3279,7 +3396,7 @@ static void stli_ecpinit(stlibrd_t *brdp)
 {
 	unsigned long	memconf;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpinit(brdp=%d)\n", (int) brdp);
 #endif
 
@@ -3296,7 +3413,7 @@ static void stli_ecpinit(stlibrd_t *brdp)
 
 static void stli_ecpenable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpenable(brdp=%x)\n", (int) brdp);
 #endif
 	outb(ECP_ATENABLE, (brdp->iobase + ECP_ATCONFR));
@@ -3306,7 +3423,7 @@ static void stli_ecpenable(stlibrd_t *brdp)
 
 static void stli_ecpdisable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpdisable(brdp=%x)\n", (int) brdp);
 #endif
 	outb(ECP_ATDISABLE, (brdp->iobase + ECP_ATCONFR));
@@ -3319,7 +3436,7 @@ static char *stli_ecpgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 	void		*ptr;
 	unsigned char	val;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpgetmemptr(brdp=%x,offset=%x)\n", (int) brdp,
 		(int) offset);
 #endif
@@ -3328,7 +3445,7 @@ static char *stli_ecpgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 			(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % ECP_ATPAGESIZE);
@@ -3342,7 +3459,7 @@ static char *stli_ecpgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 
 static void stli_ecpreset(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpreset(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3356,7 +3473,7 @@ static void stli_ecpreset(stlibrd_t *brdp)
 
 static void stli_ecpintr(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpintr(brdp=%x)\n", (int) brdp);
 #endif
 	outb(0x1, brdp->iobase);
@@ -3372,7 +3489,7 @@ static void stli_ecpeiinit(stlibrd_t *brdp)
 {
 	unsigned long	memconf;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpeiinit(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3409,7 +3526,7 @@ static char *stli_ecpeigetmemptr(stlibrd_t *brdp, unsigned long offset, int line
 	void		*ptr;
 	unsigned char	val;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecpeigetmemptr(brdp=%x,offset=%x,line=%d)\n",
 		(int) brdp, (int) offset, line);
 #endif
@@ -3418,7 +3535,7 @@ static char *stli_ecpeigetmemptr(stlibrd_t *brdp, unsigned long offset, int line
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 			(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % ECP_EIPAGESIZE);
@@ -3470,7 +3587,7 @@ static char *stli_ecpmcgetmemptr(stlibrd_t *brdp, unsigned long offset, int line
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 			(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % ECP_MCPAGESIZE);
@@ -3498,7 +3615,7 @@ static void stli_ecpmcreset(stlibrd_t *brdp)
 
 static void stli_ecppciinit(stlibrd_t *brdp)
 {
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecppciinit(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3515,7 +3632,7 @@ static char *stli_ecppcigetmemptr(stlibrd_t *brdp, unsigned long offset, int lin
 	void		*ptr;
 	unsigned char	val;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_ecppcigetmemptr(brdp=%x,offset=%x,line=%d)\n",
 		(int) brdp, (int) offset, line);
 #endif
@@ -3524,7 +3641,7 @@ static char *stli_ecppcigetmemptr(stlibrd_t *brdp, unsigned long offset, int lin
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), board=%d\n",
 				(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % ECP_PCIPAGESIZE);
@@ -3554,7 +3671,7 @@ static void stli_onbinit(stlibrd_t *brdp)
 {
 	unsigned long	memconf;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbinit(brdp=%d)\n", (int) brdp);
 #endif
 
@@ -3573,7 +3690,7 @@ static void stli_onbinit(stlibrd_t *brdp)
 
 static void stli_onbenable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbenable(brdp=%x)\n", (int) brdp);
 #endif
 	outb((brdp->enabval | ONB_ATENABLE), (brdp->iobase + ONB_ATCONFR));
@@ -3583,7 +3700,7 @@ static void stli_onbenable(stlibrd_t *brdp)
 
 static void stli_onbdisable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbdisable(brdp=%x)\n", (int) brdp);
 #endif
 	outb((brdp->enabval | ONB_ATDISABLE), (brdp->iobase + ONB_ATCONFR));
@@ -3595,7 +3712,7 @@ static char *stli_onbgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 {	
 	void	*ptr;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbgetmemptr(brdp=%x,offset=%x)\n", (int) brdp,
 		(int) offset);
 #endif
@@ -3604,7 +3721,7 @@ static char *stli_onbgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 				(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 	} else {
 		ptr = brdp->membase + (offset % ONB_ATPAGESIZE);
 	}
@@ -3616,7 +3733,7 @@ static char *stli_onbgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 static void stli_onbreset(stlibrd_t *brdp)
 {	
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbreset(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3636,7 +3753,7 @@ static void stli_onbeinit(stlibrd_t *brdp)
 {
 	unsigned long	memconf;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbeinit(brdp=%d)\n", (int) brdp);
 #endif
 
@@ -3658,7 +3775,7 @@ static void stli_onbeinit(stlibrd_t *brdp)
 
 static void stli_onbeenable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbeenable(brdp=%x)\n", (int) brdp);
 #endif
 	outb(ONB_EIENABLE, (brdp->iobase + ONB_EICONFR));
@@ -3668,7 +3785,7 @@ static void stli_onbeenable(stlibrd_t *brdp)
 
 static void stli_onbedisable(stlibrd_t *brdp)
 {	
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbedisable(brdp=%x)\n", (int) brdp);
 #endif
 	outb(ONB_EIDISABLE, (brdp->iobase + ONB_EICONFR));
@@ -3681,7 +3798,7 @@ static char *stli_onbegetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 	void		*ptr;
 	unsigned char	val;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_onbegetmemptr(brdp=%x,offset=%x,line=%d)\n",
 		(int) brdp, (int) offset, line);
 #endif
@@ -3690,7 +3807,7 @@ static char *stli_onbegetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 			(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % ONB_EIPAGESIZE);
@@ -3708,7 +3825,7 @@ static char *stli_onbegetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 static void stli_onbereset(stlibrd_t *brdp)
 {	
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_ERR "stli_onbereset(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3727,7 +3844,7 @@ static void stli_onbereset(stlibrd_t *brdp)
 static void stli_bbyinit(stlibrd_t *brdp)
 {
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_ERR "stli_bbyinit(brdp=%d)\n", (int) brdp);
 #endif
 
@@ -3746,7 +3863,7 @@ static char *stli_bbygetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 	void		*ptr;
 	unsigned char	val;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_ERR "stli_bbygetmemptr(brdp=%x,offset=%x)\n", (int) brdp,
 		(int) offset);
 #endif
@@ -3755,7 +3872,7 @@ static char *stli_bbygetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 				(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 		val = 0;
 	} else {
 		ptr = brdp->membase + (offset % BBY_PAGESIZE);
@@ -3770,7 +3887,7 @@ static char *stli_bbygetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 static void stli_bbyreset(stlibrd_t *brdp)
 {	
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_bbyreset(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3789,7 +3906,7 @@ static void stli_bbyreset(stlibrd_t *brdp)
 static void stli_stalinit(stlibrd_t *brdp)
 {
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_stalinit(brdp=%d)\n", (int) brdp);
 #endif
 
@@ -3803,7 +3920,7 @@ static char *stli_stalgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 {	
 	void	*ptr;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_stalgetmemptr(brdp=%x,offset=%x)\n", (int) brdp,
 		(int) offset);
 #endif
@@ -3812,7 +3929,7 @@ static char *stli_stalgetmemptr(stlibrd_t *brdp, unsigned long offset, int line)
 		printk(KERN_ERR "STALLION: shared memory pointer=%x out of "
 				"range at line=%d(%d), brd=%d\n",
 				(int) offset, line, __LINE__, brdp->brdnr);
-		ptr = NULL;
+		ptr = 0;
 	} else {
 		ptr = brdp->membase + (offset % STAL_PAGESIZE);
 	}
@@ -3825,7 +3942,7 @@ static void stli_stalreset(stlibrd_t *brdp)
 {	
 	volatile unsigned long	*vecp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_stalreset(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -3842,7 +3959,7 @@ static void stli_stalreset(stlibrd_t *brdp)
  *	board types.
  */
 
-static int stli_initecp(stlibrd_t *brdp)
+static inline int stli_initecp(stlibrd_t *brdp)
 {
 	cdkecpsig_t	sig;
 	cdkecpsig_t	*sigsp;
@@ -3850,20 +3967,21 @@ static int stli_initecp(stlibrd_t *brdp)
 	char		*name;
 	int		panelnr, nrports;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_initecp(brdp=%x)\n", (int) brdp);
 #endif
 
-	if (!request_region(brdp->iobase, brdp->iosize, "istallion"))
-		return -EIO;
-	
+/*
+ *	Do a basic sanity check on the IO and memory addresses.
+ */
 	if ((brdp->iobase == 0) || (brdp->memaddr == 0))
-	{
-		release_region(brdp->iobase, brdp->iosize);
 		return(-ENODEV);
-	}
 
 	brdp->iosize = ECP_IOSIZE;
+	if (check_region(brdp->iobase, brdp->iosize))
+		printk(KERN_ERR "STALLION: Warning, board %d I/O address %x "
+				"conflicts with another device\n",
+				brdp->brdnr, brdp->iobase);
 
 /*
  *	Based on the specific board type setup the common vars to access
@@ -3928,7 +4046,6 @@ static int stli_initecp(stlibrd_t *brdp)
 		break;
 
 	default:
-		release_region(brdp->iobase, brdp->iosize);
 		return(-EINVAL);
 	}
 
@@ -3942,10 +4059,7 @@ static int stli_initecp(stlibrd_t *brdp)
 
 	brdp->membase = ioremap(brdp->memaddr, brdp->memsize);
 	if (brdp->membase == (void *) NULL)
-	{
-		release_region(brdp->iobase, brdp->iosize);
 		return(-ENOMEM);
-	}
 
 /*
  *	Now that all specific code is set up, enable the shared memory and
@@ -3967,10 +4081,7 @@ static int stli_initecp(stlibrd_t *brdp)
 #endif
 
 	if (sig.magic != ECP_MAGIC)
-	{
-		release_region(brdp->iobase, brdp->iosize);
 		return(-ENODEV);
-	}
 
 /*
  *	Scan through the signature looking at the panels connected to the
@@ -3991,7 +4102,7 @@ static int stli_initecp(stlibrd_t *brdp)
 		brdp->nrpanels++;
 	}
 
-
+	request_region(brdp->iobase, brdp->iosize, name);
 	brdp->state |= BST_FOUND;
 	return(0);
 }
@@ -4003,14 +4114,14 @@ static int stli_initecp(stlibrd_t *brdp)
  *	This handles only these board types.
  */
 
-static int stli_initonb(stlibrd_t *brdp)
+static inline int stli_initonb(stlibrd_t *brdp)
 {
 	cdkonbsig_t	sig;
 	cdkonbsig_t	*sigsp;
 	char		*name;
 	int		i;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_initonb(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -4021,9 +4132,10 @@ static int stli_initonb(stlibrd_t *brdp)
 		return(-ENODEV);
 
 	brdp->iosize = ONB_IOSIZE;
-	
-	if (!request_region(brdp->iobase, brdp->iosize, "istallion"))
-		return -EIO;
+	if (check_region(brdp->iobase, brdp->iosize))
+		printk(KERN_ERR "STALLION: Warning, board %d I/O address %x "
+				"conflicts with another device\n",
+				brdp->brdnr, brdp->iobase);
 
 /*
  *	Based on the specific board type setup the common vars to access
@@ -4098,7 +4210,6 @@ static int stli_initonb(stlibrd_t *brdp)
 		break;
 
 	default:
-		release_region(brdp->iobase, brdp->iosize);
 		return(-EINVAL);
 	}
 
@@ -4112,10 +4223,7 @@ static int stli_initonb(stlibrd_t *brdp)
 
 	brdp->membase = ioremap(brdp->memaddr, brdp->memsize);
 	if (brdp->membase == (void *) NULL)
-	{
-		release_region(brdp->iobase, brdp->iosize);
 		return(-ENOMEM);
-	}
 
 /*
  *	Now that all specific code is set up, enable the shared memory and
@@ -4135,10 +4243,7 @@ static int stli_initonb(stlibrd_t *brdp)
 
 	if ((sig.magic0 != ONB_MAGIC0) || (sig.magic1 != ONB_MAGIC1) ||
 	    (sig.magic2 != ONB_MAGIC2) || (sig.magic3 != ONB_MAGIC3))
-	{
-		release_region(brdp->iobase, brdp->iosize);
 		return(-ENODEV);
-	}
 
 /*
  *	Scan through the signature alive mask and calculate how many ports
@@ -4156,7 +4261,7 @@ static int stli_initonb(stlibrd_t *brdp)
 	}
 	brdp->panels[0] = brdp->nrports;
 
-
+	request_region(brdp->iobase, brdp->iosize, name);
 	brdp->state |= BST_FOUND;
 	return(0);
 }
@@ -4178,7 +4283,7 @@ static int stli_startbrd(stlibrd_t *brdp)
 	stliport_t		*portp;
 	int			portnr, nrdevs, i, rc;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_startbrd(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -4284,7 +4389,7 @@ stli_donestartup:
 
 static int __init stli_brdinit(stlibrd_t *brdp)
 {
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_brdinit(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -4345,13 +4450,13 @@ static int __init stli_brdinit(stlibrd_t *brdp)
  *	might be. This is a bit if hack, but it is the best we can do.
  */
 
-static int stli_eisamemprobe(stlibrd_t *brdp)
+static inline int stli_eisamemprobe(stlibrd_t *brdp)
 {
 	cdkecpsig_t	ecpsig, *ecpsigp;
 	cdkonbsig_t	onbsig, *onbsigp;
 	int		i, foundit;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_eisamemprobe(brdp=%x)\n", (int) brdp);
 #endif
 
@@ -4428,27 +4533,13 @@ static int stli_eisamemprobe(stlibrd_t *brdp)
 
 	if (! foundit) {
 		brdp->memaddr = 0;
-		brdp->membase = NULL;
+		brdp->membase = 0;
 		printk(KERN_ERR "STALLION: failed to probe shared memory "
 				"region for %s in EISA slot=%d\n",
 			stli_brdnames[brdp->brdtype], (brdp->iobase >> 12));
 		return(-ENODEV);
 	}
 	return(0);
-}
-
-static int stli_getbrdnr(void)
-{
-	int i;
-
-	for (i = 0; i < STL_MAXBRDS; i++) {
-		if (!stli_brds[i]) {
-			if (i >= stli_nrbrds)
-				stli_nrbrds = i + 1;
-			return i;
-		}
-	}
-	return -1;
 }
 
 /*****************************************************************************/
@@ -4463,13 +4554,13 @@ static int stli_getbrdnr(void)
  *	do is go probing around in the usual places hoping we can find it.
  */
 
-static int stli_findeisabrds(void)
+static inline int stli_findeisabrds()
 {
 	stlibrd_t	*brdp;
 	unsigned int	iobase, eid;
 	int		i;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_findeisabrds()\n");
 #endif
 
@@ -4537,6 +4628,20 @@ static int stli_findeisabrds(void)
  *	Find the next available board number that is free.
  */
 
+static inline int stli_getbrdnr()
+{
+	int	i;
+
+	for (i = 0; (i < STL_MAXBRDS); i++) {
+		if (stli_brds[i] == (stlibrd_t *) NULL) {
+			if (i >= stli_nrbrds)
+				stli_nrbrds = i + 1;
+			return(i);
+		}
+	}
+	return(-1);
+}
+
 /*****************************************************************************/
 
 #ifdef	CONFIG_PCI
@@ -4547,11 +4652,11 @@ static int stli_findeisabrds(void)
  *	configuration space.
  */
 
-static int stli_initpcibrd(int brdtype, struct pci_dev *devp)
+static inline int stli_initpcibrd(int brdtype, struct pci_dev *devp)
 {
 	stlibrd_t	*brdp;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_initpcibrd(brdtype=%d,busnr=%x,devnr=%x)\n",
 		brdtype, dev->bus->number, dev->devfn);
 #endif
@@ -4567,7 +4672,7 @@ static int stli_initpcibrd(int brdtype, struct pci_dev *devp)
 	}
 	brdp->brdtype = brdtype;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "%s(%d): BAR[]=%lx,%lx,%lx,%lx\n", __FILE__, __LINE__,
 		pci_resource_start(devp, 0),
 		pci_resource_start(devp, 1),
@@ -4593,14 +4698,17 @@ static int stli_initpcibrd(int brdtype, struct pci_dev *devp)
  *	one as it is found.
  */
 
-static int stli_findpcibrds(void)
+static inline int stli_findpcibrds()
 {
 	struct pci_dev	*dev = NULL;
 	int		rc;
 
-#ifdef DEBUG
+#if DEBUG
 	printk("stli_findpcibrds()\n");
 #endif
+
+	if (! pci_present())
+		return(0);
 
 	while ((dev = pci_find_device(PCI_VENDOR_ID_STALLION,
 	    PCI_DEVICE_ID_ECRA, dev))) {
@@ -4619,7 +4727,7 @@ static int stli_findpcibrds(void)
  *	Allocate a new board structure. Fill out the basic info in it.
  */
 
-static stlibrd_t *stli_allocbrd(void)
+static stlibrd_t *stli_allocbrd()
 {
 	stlibrd_t	*brdp;
 
@@ -4642,13 +4750,13 @@ static stlibrd_t *stli_allocbrd(void)
  *	can find.
  */
 
-static int stli_initbrds(void)
+static inline int stli_initbrds()
 {
 	stlibrd_t	*brdp, *nxtbrdp;
 	stlconf_t	*confp;
 	int		i, j;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_initbrds()\n");
 #endif
 
@@ -4684,7 +4792,7 @@ static int stli_initbrds(void)
 #ifdef MODULE
 	stli_argbrds();
 #endif
-	if (STLI_EISAPROBE)
+	if (stli_eisaprobe)
 		stli_findeisabrds();
 #ifdef CONFIG_PCI
 	stli_findpcibrds();
@@ -4739,19 +4847,19 @@ static int stli_initbrds(void)
  *	the slave image (and debugging :-)
  */
 
-static ssize_t stli_memread(struct file *fp, char __user *buf, size_t count, loff_t *offp)
+static ssize_t stli_memread(struct file *fp, char *buf, size_t count, loff_t *offp)
 {
 	unsigned long	flags;
 	void		*memptr;
 	stlibrd_t	*brdp;
 	int		brdnr, size, n;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_memread(fp=%x,buf=%x,count=%x,offp=%x)\n",
 			(int) fp, (int) buf, count, (int) offp);
 #endif
 
-	brdnr = iminor(fp->f_dentry->d_inode);
+	brdnr = MINOR(fp->f_dentry->d_inode->i_rdev);
 	if (brdnr >= stli_nrbrds)
 		return(-ENODEV);
 	brdp = stli_brds[brdnr];
@@ -4770,15 +4878,11 @@ static ssize_t stli_memread(struct file *fp, char __user *buf, size_t count, lof
 	while (size > 0) {
 		memptr = (void *) EBRDGETMEMPTR(brdp, fp->f_pos);
 		n = MIN(size, (brdp->pagesize - (((unsigned long) fp->f_pos) % brdp->pagesize)));
-		if (copy_to_user(buf, memptr, n)) {
-			count = -EFAULT;
-			goto out;
-		}
+		copy_to_user(buf, memptr, n);
 		fp->f_pos += n;
 		buf += n;
 		size -= n;
 	}
-out:
 	EBRDDISABLE(brdp);
 	restore_flags(flags);
 
@@ -4793,20 +4897,20 @@ out:
  *	the slave image (and debugging :-)
  */
 
-static ssize_t stli_memwrite(struct file *fp, const char __user *buf, size_t count, loff_t *offp)
+static ssize_t stli_memwrite(struct file *fp, const char *buf, size_t count, loff_t *offp)
 {
 	unsigned long	flags;
 	void		*memptr;
 	stlibrd_t	*brdp;
-	char		__user *chbuf;
+	char		*chbuf;
 	int		brdnr, size, n;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_memwrite(fp=%x,buf=%x,count=%x,offp=%x)\n",
 			(int) fp, (int) buf, count, (int) offp);
 #endif
 
-	brdnr = iminor(fp->f_dentry->d_inode);
+	brdnr = MINOR(fp->f_dentry->d_inode->i_rdev);
 	if (brdnr >= stli_nrbrds)
 		return(-ENODEV);
 	brdp = stli_brds[brdnr];
@@ -4817,7 +4921,7 @@ static ssize_t stli_memwrite(struct file *fp, const char __user *buf, size_t cou
 	if (fp->f_pos >= brdp->memsize)
 		return(0);
 
-	chbuf = (char __user *) buf;
+	chbuf = (char *) buf;
 	size = MIN(count, (brdp->memsize - fp->f_pos));
 
 	save_flags(flags);
@@ -4826,15 +4930,11 @@ static ssize_t stli_memwrite(struct file *fp, const char __user *buf, size_t cou
 	while (size > 0) {
 		memptr = (void *) EBRDGETMEMPTR(brdp, fp->f_pos);
 		n = MIN(size, (brdp->pagesize - (((unsigned long) fp->f_pos) % brdp->pagesize)));
-		if (copy_from_user(memptr, chbuf, n)) {
-			count = -EFAULT;
-			goto out;
-		}
+		copy_from_user(memptr, chbuf, n);
 		fp->f_pos += n;
 		chbuf += n;
 		size -= n;
 	}
-out:
 	EBRDDISABLE(brdp);
 	restore_flags(flags);
 
@@ -4847,7 +4947,7 @@ out:
  *	Return the board stats structure to user app.
  */
 
-static int stli_getbrdstats(combrd_t __user *bp)
+static int stli_getbrdstats(combrd_t *bp)
 {
 	stlibrd_t	*brdp;
 	int		i;
@@ -4986,26 +5086,26 @@ static int stli_portcmdstats(stliport_t *portp)
  *	what port to get stats for (used through board control device).
  */
 
-static int stli_getportstats(stliport_t *portp, comstats_t __user *cp)
+static int stli_getportstats(stliport_t *portp, comstats_t *cp)
 {
 	stlibrd_t	*brdp;
 	int		rc;
 
-	if (!portp) {
+	if (portp == (stliport_t *) NULL) {
 		if (copy_from_user(&stli_comstats, cp, sizeof(comstats_t)))
 			return -EFAULT;
 		portp = stli_getport(stli_comstats.brd, stli_comstats.panel,
 			stli_comstats.port);
-		if (!portp)
-			return -ENODEV;
+		if (portp == (stliport_t *) NULL)
+			return(-ENODEV);
 	}
 
 	brdp = stli_brds[portp->brdnr];
-	if (!brdp)
-		return -ENODEV;
+	if (brdp == (stlibrd_t *) NULL)
+		return(-ENODEV);
 
 	if ((rc = stli_portcmdstats(portp)) < 0)
-		return rc;
+		return(rc);
 
 	return copy_to_user(cp, &stli_comstats, sizeof(comstats_t)) ?
 			-EFAULT : 0;
@@ -5017,27 +5117,27 @@ static int stli_getportstats(stliport_t *portp, comstats_t __user *cp)
  *	Clear the port stats structure. We also return it zeroed out...
  */
 
-static int stli_clrportstats(stliport_t *portp, comstats_t __user *cp)
+static int stli_clrportstats(stliport_t *portp, comstats_t *cp)
 {
 	stlibrd_t	*brdp;
 	int		rc;
 
-	if (!portp) {
+	if (portp == (stliport_t *) NULL) {
 		if (copy_from_user(&stli_comstats, cp, sizeof(comstats_t)))
 			return -EFAULT;
 		portp = stli_getport(stli_comstats.brd, stli_comstats.panel,
 			stli_comstats.port);
-		if (!portp)
-			return -ENODEV;
+		if (portp == (stliport_t *) NULL)
+			return(-ENODEV);
 	}
 
 	brdp = stli_brds[portp->brdnr];
-	if (!brdp)
-		return -ENODEV;
+	if (brdp == (stlibrd_t *) NULL)
+		return(-ENODEV);
 
 	if (brdp->state & BST_STARTED) {
-		if ((rc = stli_cmdwait(brdp, portp, A_CLEARSTATS, NULL, 0, 0)) < 0)
-			return rc;
+		if ((rc = stli_cmdwait(brdp, portp, A_CLEARSTATS, 0, 0, 0)) < 0)
+			return(rc);
 	}
 
 	memset(&stli_comstats, 0, sizeof(comstats_t));
@@ -5047,7 +5147,7 @@ static int stli_clrportstats(stliport_t *portp, comstats_t __user *cp)
 
 	if (copy_to_user(cp, &stli_comstats, sizeof(comstats_t)))
 		return -EFAULT;
-	return 0;
+	return(0);
 }
 
 /*****************************************************************************/
@@ -5056,19 +5156,19 @@ static int stli_clrportstats(stliport_t *portp, comstats_t __user *cp)
  *	Return the entire driver ports structure to a user app.
  */
 
-static int stli_getportstruct(stliport_t __user *arg)
+static int stli_getportstruct(unsigned long arg)
 {
 	stliport_t	*portp;
 
-	if (copy_from_user(&stli_dummyport, arg, sizeof(stliport_t)))
+	if (copy_from_user(&stli_dummyport, (void *)arg, sizeof(stliport_t)))
 		return -EFAULT;
 	portp = stli_getport(stli_dummyport.brdnr, stli_dummyport.panelnr,
 		 stli_dummyport.portnr);
-	if (!portp)
-		return -ENODEV;
-	if (copy_to_user(arg, portp, sizeof(stliport_t)))
+	if (portp == (stliport_t *) NULL)
+		return(-ENODEV);
+	if (copy_to_user((void *) arg, portp, sizeof(stliport_t)))
 		return -EFAULT;
-	return 0;
+	return(0);
 }
 
 /*****************************************************************************/
@@ -5077,20 +5177,20 @@ static int stli_getportstruct(stliport_t __user *arg)
  *	Return the entire driver board structure to a user app.
  */
 
-static int stli_getbrdstruct(stlibrd_t __user *arg)
+static int stli_getbrdstruct(unsigned long arg)
 {
 	stlibrd_t	*brdp;
 
-	if (copy_from_user(&stli_dummybrd, arg, sizeof(stlibrd_t)))
+	if (copy_from_user(&stli_dummybrd, (void *)arg, sizeof(stlibrd_t)))
 		return -EFAULT;
 	if ((stli_dummybrd.brdnr < 0) || (stli_dummybrd.brdnr >= STL_MAXBRDS))
-		return -ENODEV;
+		return(-ENODEV);
 	brdp = stli_brds[stli_dummybrd.brdnr];
-	if (!brdp)
-		return -ENODEV;
-	if (copy_to_user(arg, brdp, sizeof(stlibrd_t)))
+	if (brdp == (stlibrd_t *) NULL)
+		return(-ENODEV);
+	if (copy_to_user((void *) arg, brdp, sizeof(stlibrd_t)))
 		return -EFAULT;
-	return 0;
+	return(0);
 }
 
 /*****************************************************************************/
@@ -5105,9 +5205,8 @@ static int stli_memioctl(struct inode *ip, struct file *fp, unsigned int cmd, un
 {
 	stlibrd_t	*brdp;
 	int		brdnr, rc, done;
-	void __user *argp = (void __user *)arg;
 
-#ifdef DEBUG
+#if DEBUG
 	printk(KERN_DEBUG "stli_memioctl(ip=%x,fp=%x,cmd=%x,arg=%x)\n",
 			(int) ip, (int) fp, cmd, (int) arg);
 #endif
@@ -5120,23 +5219,23 @@ static int stli_memioctl(struct inode *ip, struct file *fp, unsigned int cmd, un
 
 	switch (cmd) {
 	case COM_GETPORTSTATS:
-		rc = stli_getportstats(NULL, argp);
+		rc = stli_getportstats((stliport_t *)NULL, (comstats_t *)arg);
 		done++;
 		break;
 	case COM_CLRPORTSTATS:
-		rc = stli_clrportstats(NULL, argp);
+		rc = stli_clrportstats((stliport_t *)NULL, (comstats_t *)arg);
 		done++;
 		break;
 	case COM_GETBRDSTATS:
-		rc = stli_getbrdstats(argp);
+		rc = stli_getbrdstats((combrd_t *) arg);
 		done++;
 		break;
 	case COM_READPORT:
-		rc = stli_getportstruct(argp);
+		rc = stli_getportstruct(arg);
 		done++;
 		break;
 	case COM_READBOARD:
-		rc = stli_getbrdstruct(argp);
+		rc = stli_getbrdstruct(arg);
 		done++;
 		break;
 	}
@@ -5148,11 +5247,11 @@ static int stli_memioctl(struct inode *ip, struct file *fp, unsigned int cmd, un
  *	Now handle the board specific ioctls. These all depend on the
  *	minor number of the device they were called from.
  */
-	brdnr = iminor(ip);
+	brdnr = MINOR(ip->i_rdev);
 	if (brdnr >= STL_MAXBRDS)
 		return(-ENODEV);
 	brdp = stli_brds[brdnr];
-	if (!brdp)
+	if (brdp == (stlibrd_t *) NULL)
 		return(-ENODEV);
 	if (brdp->state == 0)
 		return(-ENODEV);
@@ -5183,42 +5282,13 @@ static int stli_memioctl(struct inode *ip, struct file *fp, unsigned int cmd, un
 	return(rc);
 }
 
-static struct tty_operations stli_ops = {
-	.open = stli_open,
-	.close = stli_close,
-	.write = stli_write,
-	.put_char = stli_putchar,
-	.flush_chars = stli_flushchars,
-	.write_room = stli_writeroom,
-	.chars_in_buffer = stli_charsinbuffer,
-	.ioctl = stli_ioctl,
-	.set_termios = stli_settermios,
-	.throttle = stli_throttle,
-	.unthrottle = stli_unthrottle,
-	.stop = stli_stop,
-	.start = stli_start,
-	.hangup = stli_hangup,
-	.flush_buffer = stli_flushbuffer,
-	.break_ctl = stli_breakctl,
-	.wait_until_sent = stli_waituntilsent,
-	.send_xchar = stli_sendxchar,
-	.read_proc = stli_readproc,
-	.tiocmget = stli_tiocmget,
-	.tiocmset = stli_tiocmset,
-};
-
 /*****************************************************************************/
 
 int __init stli_init(void)
 {
-	int i;
 	printk(KERN_INFO "%s: version %s\n", stli_drvtitle, stli_drvversion);
 
 	stli_initbrds();
-
-	stli_serial = alloc_tty_driver(STL_MAXBRDS * STL_MAXPORTS);
-	if (!stli_serial)
-		return -ENOMEM;
 
 /*
  *	Allocate a temporary write buffer.
@@ -5236,39 +5306,67 @@ int __init stli_init(void)
  *	Set up a character driver for the shared memory region. We need this
  *	to down load the slave code image. Also it is a useful debugging tool.
  */
-	if (register_chrdev(STL_SIOMEMMAJOR, "staliomem", &stli_fsiomem))
+	if (devfs_register_chrdev(STL_SIOMEMMAJOR, "staliomem", &stli_fsiomem))
 		printk(KERN_ERR "STALLION: failed to register serial memory "
 				"device\n");
 
-	devfs_mk_dir("staliomem");
-	istallion_class = class_create(THIS_MODULE, "staliomem");
-	for (i = 0; i < 4; i++) {
-		devfs_mk_cdev(MKDEV(STL_SIOMEMMAJOR, i),
+	devfs_handle = devfs_mk_dir (NULL, "staliomem", NULL);
+	devfs_register_series (devfs_handle, "%u", 4, DEVFS_FL_DEFAULT,
+			       STL_SIOMEMMAJOR, 0,
 			       S_IFCHR | S_IRUSR | S_IWUSR,
-			       "staliomem/%d", i);
-		class_device_create(istallion_class, MKDEV(STL_SIOMEMMAJOR, i),
-				NULL, "staliomem%d", i);
-	}
+			       &stli_fsiomem, NULL);
 
 /*
  *	Set up the tty driver structure and register us as a driver.
+ *	Also setup the callout tty device.
  */
-	stli_serial->owner = THIS_MODULE;
-	stli_serial->driver_name = stli_drvname;
-	stli_serial->name = stli_serialname;
-	stli_serial->major = STL_SERIALMAJOR;
-	stli_serial->minor_start = 0;
-	stli_serial->type = TTY_DRIVER_TYPE_SERIAL;
-	stli_serial->subtype = SERIAL_TYPE_NORMAL;
-	stli_serial->init_termios = stli_deftermios;
-	stli_serial->flags = TTY_DRIVER_REAL_RAW;
-	tty_set_operations(stli_serial, &stli_ops);
+	memset(&stli_serial, 0, sizeof(struct tty_driver));
+	stli_serial.magic = TTY_DRIVER_MAGIC;
+	stli_serial.driver_name = stli_drvname;
+	stli_serial.name = stli_serialname;
+	stli_serial.major = STL_SERIALMAJOR;
+	stli_serial.minor_start = 0;
+	stli_serial.num = STL_MAXBRDS * STL_MAXPORTS;
+	stli_serial.type = TTY_DRIVER_TYPE_SERIAL;
+	stli_serial.subtype = STL_DRVTYPSERIAL;
+	stli_serial.init_termios = stli_deftermios;
+	stli_serial.flags = TTY_DRIVER_REAL_RAW;
+	stli_serial.refcount = &stli_refcount;
+	stli_serial.table = stli_ttys;
+	stli_serial.termios = stli_termios;
+	stli_serial.termios_locked = stli_termioslocked;
+	
+	stli_serial.open = stli_open;
+	stli_serial.close = stli_close;
+	stli_serial.write = stli_write;
+	stli_serial.put_char = stli_putchar;
+	stli_serial.flush_chars = stli_flushchars;
+	stli_serial.write_room = stli_writeroom;
+	stli_serial.chars_in_buffer = stli_charsinbuffer;
+	stli_serial.ioctl = stli_ioctl;
+	stli_serial.set_termios = stli_settermios;
+	stli_serial.throttle = stli_throttle;
+	stli_serial.unthrottle = stli_unthrottle;
+	stli_serial.stop = stli_stop;
+	stli_serial.start = stli_start;
+	stli_serial.hangup = stli_hangup;
+	stli_serial.flush_buffer = stli_flushbuffer;
+	stli_serial.break_ctl = stli_breakctl;
+	stli_serial.wait_until_sent = stli_waituntilsent;
+	stli_serial.send_xchar = stli_sendxchar;
+	stli_serial.read_proc = stli_readproc;
 
-	if (tty_register_driver(stli_serial)) {
-		put_tty_driver(stli_serial);
+	stli_callout = stli_serial;
+	stli_callout.name = stli_calloutname;
+	stli_callout.major = STL_CALLOUTMAJOR;
+	stli_callout.subtype = STL_DRVTYPCALLOUT;
+	stli_callout.read_proc = 0;
+
+	if (tty_register_driver(&stli_serial))
 		printk(KERN_ERR "STALLION: failed to register serial driver\n");
-		return -EBUSY;
-	}
+	if (tty_register_driver(&stli_callout))
+		printk(KERN_ERR "STALLION: failed to register callout driver\n");
+
 	return(0);
 }
 

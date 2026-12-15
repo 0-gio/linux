@@ -60,6 +60,7 @@
 
 #ifdef CONFIG_INET
 /* Entire module is for IP only */
+#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/socket.h>
 #include <linux/sockios.h>
@@ -95,6 +96,7 @@ slhc_init(int rslots, int tslots)
 	register struct cstate *ts;
 	struct slcompress *comp;
 
+	MOD_INC_USE_COUNT;
 	comp = (struct slcompress *)kmalloc(sizeof(struct slcompress),
 					    GFP_KERNEL);
 	if (! comp)
@@ -146,6 +148,7 @@ out_free2:
 out_free:
 	kfree((unsigned char *)comp);
 out_fail:
+	MOD_DEC_USE_COUNT;
 	return NULL;
 }
 
@@ -164,6 +167,7 @@ slhc_free(struct slcompress *comp)
 		kfree( comp->rstate );
 
 	kfree( comp );
+	MOD_DEC_USE_COUNT;
 }
 
 
@@ -265,7 +269,7 @@ slhc_compress(struct slcompress *comp, unsigned char *icp, int isize,
 
 	/*  Bail if the TCP packet isn't `compressible' (i.e., ACK isn't set or
 	 *  some other control bit is set). Also uncompressible if
-	 *  it's a runt.
+	 *  its a runt.
 	 */
 	if(hlen > isize || th->syn || th->fin || th->rst ||
 	    ! (th->ack)){
@@ -682,6 +686,7 @@ slhc_remember(struct slcompress *comp, unsigned char *icp, int isize)
 	return isize;
 }
 
+
 int
 slhc_toss(struct slcompress *comp)
 {
@@ -693,6 +698,33 @@ slhc_toss(struct slcompress *comp)
 }
 
 
+void slhc_i_status(struct slcompress *comp)
+{
+	if (comp != NULLSLCOMPR) {
+		printk("\t%d Cmp, %d Uncmp, %d Bad, %d Tossed\n",
+			comp->sls_i_compressed,
+			comp->sls_i_uncompressed,
+			comp->sls_i_error,
+			comp->sls_i_tossed);
+	}
+}
+
+
+void slhc_o_status(struct slcompress *comp)
+{
+	if (comp != NULLSLCOMPR) {
+		printk("\t%d Cmp, %d Uncmp, %d AsIs, %d NotTCP\n",
+			comp->sls_o_compressed,
+			comp->sls_o_uncompressed,
+			comp->sls_o_tcp,
+			comp->sls_o_nontcp);
+		printk("\t%10d Searches, %10d Misses\n",
+			comp->sls_o_searches,
+			comp->sls_o_misses);
+	}
+}
+
+/* Should this be surrounded with "#ifdef CONFIG_MODULES" ? */
 /* VJ header compression */
 EXPORT_SYMBOL(slhc_init);
 EXPORT_SYMBOL(slhc_free);

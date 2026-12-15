@@ -5,13 +5,13 @@
 
 struct RigidDiskBlock {
 	u32	rdb_ID;
-	__be32	rdb_SummedLongs;
+	u32	rdb_SummedLongs;
 	s32	rdb_ChkSum;
 	u32	rdb_HostID;
-	__be32	rdb_BlockBytes;
+	u32	rdb_BlockBytes;
 	u32	rdb_Flags;
 	u32	rdb_BadBlockList;
-	__be32	rdb_PartitionList;
+	u32	rdb_PartitionList;
 	u32	rdb_FileSysHeaderList;
 	u32	rdb_DriveInit;
 	u32	rdb_Reserved1[6];
@@ -45,17 +45,17 @@ struct RigidDiskBlock {
 #define	IDNAME_RIGIDDISK	0x5244534B	/* "RDSK" */
 
 struct PartitionBlock {
-	__be32	pb_ID;
-	__be32	pb_SummedLongs;
+	u32	pb_ID;
+	u32	pb_SummedLongs;
 	s32	pb_ChkSum;
 	u32	pb_HostID;
-	__be32	pb_Next;
+	u32	pb_Next;
 	u32	pb_Flags;
 	u32	pb_Reserved1[2];
 	u32	pb_DevFlags;
 	u8	pb_DriveName[32];
 	u32	pb_Reserved2[15];
-	__be32	pb_Environment[17];
+	u32	pb_Environment[17];
 	u32	pb_EReserved[15];
 };
 

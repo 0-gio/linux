@@ -3,304 +3,254 @@
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1994 - 1999, 2000 by Ralf Baechle and others.
- * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
- * Copyright (C) 2004 Thiemo Seufer
+ * Copyright (C) 1994 - 2000 by Ralf Baechle and others.
+ * Copyright (C) 1999 Silicon Graphics, Inc.
  */
 #include <linux/config.h>
 #include <linux/errno.h>
-#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/stddef.h>
 #include <linux/unistd.h>
+#include <linux/personality.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/mman.h>
-#include <linux/personality.h>
 #include <linux/sys.h>
 #include <linux/user.h>
 #include <linux/a.out.h>
-#include <linux/init.h>
-#include <linux/completion.h>
 
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
-#include <asm/fpu.h>
 #include <asm/pgtable.h>
 #include <asm/system.h>
 #include <asm/mipsregs.h>
 #include <asm/processor.h>
+#include <asm/stackframe.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
 #include <asm/elf.h>
 #include <asm/isadep.h>
-#include <asm/inst.h>
 
-/*
- * We use this if we don't have any better idle routine..
- * (This to kill: kernel/platform.c.
- */
-void default_idle (void)
-{
-}
+#include <linux/interrupt.h>
 
-/*
- * The idle thread. There's no useful work to be done, so just try to conserve
- * power and have a low exit latency (ie sit in a loop waiting for somebody to
- * say that they'd like to reschedule)
- */
-ATTRIB_NORET void cpu_idle(void)
+void cpu_idle(void)
 {
 	/* endless idle loop with no priority at all */
+	current->nice = 20;
+	current->counter = -100;
+	init_idle();
+
 	while (1) {
-		while (!need_resched())
+#if 0
+{                                     
+    int cpu = smp_processor_id();     
+    if(softirq_pending(cpu))          
+        do_softirq();                 
+}                                     
+#endif
+		while (!current->need_resched)
 			if (cpu_wait)
 				(*cpu_wait)();
 		schedule();
+		check_pgt_cache();
 	}
 }
 
+struct task_struct *last_task_used_math = NULL;
+
 asmlinkage void ret_from_fork(void);
-
-void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
-{
-	unsigned long status;
-
-	/* New thread loses kernel privileges. */
-	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|KU_MASK);
-#ifdef CONFIG_MIPS64
-	status &= ~ST0_FR;
-	status |= (current->thread.mflags & MF_32BIT_REGS) ? 0 : ST0_FR;
-#endif
-	status |= KU_USER;
-	regs->cp0_status = status;
-	clear_used_math();
-	lose_fpu();
-	regs->cp0_epc = pc;
-	regs->regs[29] = sp;
-	current_thread_info()->addr_limit = USER_DS;
-}
 
 void exit_thread(void)
 {
+	/* Forget lazy fpu state */
+	if (last_task_used_math == current && mips_cpu.options & MIPS_CPU_FPU) {
+		__enable_fpu();
+		__asm__ __volatile__("cfc1\t$0,$31");
+		last_task_used_math = NULL;
+	}
 }
 
 void flush_thread(void)
 {
+	/* Forget lazy fpu state */
+	if (last_task_used_math == current && mips_cpu.options & MIPS_CPU_FPU) {
+		__enable_fpu();
+		__asm__ __volatile__("cfc1\t$0,$31");
+		last_task_used_math = NULL;
+	}
 }
 
 int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
-	unsigned long unused, struct task_struct *p, struct pt_regs *regs)
+		 unsigned long unused,
+                 struct task_struct * p, struct pt_regs * regs)
 {
-	struct thread_info *ti = p->thread_info;
-	struct pt_regs *childregs;
+	struct pt_regs * childregs;
 	long childksp;
+	extern void save_fp(void*);
 
-	childksp = (unsigned long)ti + THREAD_SIZE - 32;
+	childksp = (unsigned long)p + KERNEL_STACK_SIZE - 32;
 
-	preempt_disable();
-
-	if (is_fpu_owner()) {
-		save_fp(p);
-	}
-
-	preempt_enable();
-
+	if (last_task_used_math == current)
+		if (mips_cpu.options & MIPS_CPU_FPU) {
+			__enable_fpu();
+			save_fp(p);
+		}
 	/* set up new TSS. */
 	childregs = (struct pt_regs *) childksp - 1;
 	*childregs = *regs;
 	childregs->regs[7] = 0;	/* Clear error flag */
-
-#if defined(CONFIG_BINFMT_IRIX)
-	if (current->personality != PER_LINUX) {
+	if(current->personality == PER_LINUX) {
+		childregs->regs[2] = 0;	/* Child gets zero as return value */
+		regs->regs[2] = p->pid;
+	} else {
 		/* Under IRIX things are a little different. */
+		childregs->regs[2] = 0;
 		childregs->regs[3] = 1;
+		regs->regs[2] = p->pid;
 		regs->regs[3] = 0;
 	}
-#endif
-	childregs->regs[2] = 0;	/* Child gets zero as return value */
-	regs->regs[2] = p->pid;
-
 	if (childregs->cp0_status & ST0_CU0) {
-		childregs->regs[28] = (unsigned long) ti;
+		childregs->regs[28] = (unsigned long) p;
 		childregs->regs[29] = childksp;
-		ti->addr_limit = KERNEL_DS;
+		p->thread.current_ds = KERNEL_DS;
 	} else {
 		childregs->regs[29] = usp;
-		ti->addr_limit = USER_DS;
+		p->thread.current_ds = USER_DS;
 	}
 	p->thread.reg29 = (unsigned long) childregs;
 	p->thread.reg31 = (unsigned long) ret_from_fork;
 
 	/*
-	 * New tasks lose permission to use the fpu. This accelerates context
+	 * New tasks loose permission to use the fpu. This accelerates context
 	 * switching for most programs since they don't use the fpu.
 	 */
-	p->thread.cp0_status = read_c0_status() & ~(ST0_CU2|ST0_CU1);
+	p->thread.cp0_status = read_32bit_cp0_register(CP0_STATUS) &
+                            ~(ST0_CU2|ST0_CU1|KU_MASK);
 	childregs->cp0_status &= ~(ST0_CU2|ST0_CU1);
-	clear_tsk_thread_flag(p, TIF_USEDFPU);
 
 	return 0;
+}
+
+extern struct pt_regs *get_task_registers (struct task_struct *task);
+extern void save_fp(struct task_struct *);
+int dump_task_fpu(struct pt_regs *regs, struct task_struct *task, elf_fpregset_t *r)
+{
+	unsigned long long *fregs;
+	int i;
+	unsigned long tmp;
+
+	if (!task->used_math)
+		return 0;
+	if(!(mips_cpu.options & MIPS_CPU_FPU)) {
+		fregs = (unsigned long long *)
+			task->thread.fpu.soft.regs;
+	} else {
+		fregs = (unsigned long long *)
+			&task->thread.fpu.hard.fp_regs[0];
+		if (last_task_used_math == task) {
+			__enable_fpu();
+			save_fp (task);
+			__disable_fpu();
+			last_task_used_math = NULL;
+			regs->cp0_status &= ~ST0_CU1;
+		}
+	}
+	/*
+	 * The odd registers are actually the high
+	 * order bits of the values stored in the even
+	 * registers - unless we're using r2k_switch.S.
+	 */
+	for (i = 0; i < 32; i++)
+	{
+#ifdef CONFIG_CPU_R3000
+		if (mips_cpu.options & MIPS_CPU_FPU)
+			tmp = *(unsigned long *)(fregs + i);
+		else
+#endif
+		if (i & 1)
+			tmp = (unsigned long) (fregs[(i & ~1)] >> 32);
+		else
+			tmp = (unsigned long) (fregs[i] & 0xffffffff);
+
+		*(unsigned long *)(&(*r)[i]) = tmp;
+	}
+
+	if (mips_cpu.options & MIPS_CPU_FPU)
+		tmp = task->thread.fpu.hard.control;
+	else
+		tmp = task->thread.fpu.soft.sr;
+	*(unsigned long *)(&(*r)[32]) = tmp;
+	return 1;
 }
 
 /* Fill in the fpu structure for a core dump.. */
 int dump_fpu(struct pt_regs *regs, elf_fpregset_t *r)
 {
-	memcpy(r, &current->thread.fpu, sizeof(current->thread.fpu));
-
-	return 1;
+	return dump_task_fpu (regs, current, r);
 }
 
-void dump_regs(elf_greg_t *gp, struct pt_regs *regs)
+/* Fill in the user structure for a core dump.. */
+void dump_thread(struct pt_regs *regs, struct user *dump)
 {
-	int i;
-
-	for (i = 0; i < EF_R0; i++)
-		gp[i] = 0;
-	gp[EF_R0] = 0;
-	for (i = 1; i <= 31; i++)
-		gp[EF_R0 + i] = regs->regs[i];
-	gp[EF_R26] = 0;
-	gp[EF_R27] = 0;
-	gp[EF_LO] = regs->lo;
-	gp[EF_HI] = regs->hi;
-	gp[EF_CP0_EPC] = regs->cp0_epc;
-	gp[EF_CP0_BADVADDR] = regs->cp0_badvaddr;
-	gp[EF_CP0_STATUS] = regs->cp0_status;
-	gp[EF_CP0_CAUSE] = regs->cp0_cause;
-#ifdef EF_UNUSED0
-	gp[EF_UNUSED0] = 0;
-#endif
-}
-
-int dump_task_fpu (struct task_struct *t, elf_fpregset_t *fpr)
-{
-	memcpy(fpr, &t->thread.fpu, sizeof(current->thread.fpu));
-
-	return 1;
+	dump->magic = CMAGIC;
+	dump->start_code  = current->mm->start_code;
+	dump->start_data  = current->mm->start_data;
+	dump->start_stack = regs->regs[29] & ~(PAGE_SIZE - 1);
+	dump->u_tsize = (current->mm->end_code - dump->start_code) >> PAGE_SHIFT;
+	dump->u_dsize = (current->mm->brk + (PAGE_SIZE - 1) - dump->start_data) >> PAGE_SHIFT;
+	dump->u_ssize =
+		(current->mm->start_stack - dump->start_stack + PAGE_SIZE - 1) >> PAGE_SHIFT;
+	memcpy(&dump->regs[0], regs, sizeof(struct pt_regs));
+	memcpy(&dump->regs[EF_SIZE/4], &current->thread.fpu, sizeof(current->thread.fpu));
 }
 
 /*
  * Create a kernel thread
  */
-ATTRIB_NORET void kernel_thread_helper(void *arg, int (*fn)(void *))
+int kernel_thread(int (*fn)(void *), void * arg, unsigned long flags)
 {
-	do_exit(fn(arg));
+	long retval;
+
+	__asm__ __volatile__(
+		".set noreorder               \n"
+		"    move    $6,$sp           \n"
+		"    move    $4,%5            \n"
+		"    li      $2,%1            \n"
+		"    syscall                  \n"
+		"    beq     $6,$sp,1f        \n"
+		"    subu    $sp,32           \n"	/* delay slot */
+		"    jalr    %4               \n"
+		"    move    $4,%3            \n"	/* delay slot */
+		"    move    $4,$2            \n"
+		"    li      $2,%2            \n"
+		"    syscall                  \n"
+		"1:  addiu   $sp,32           \n"
+		"    move    %0,$2            \n"
+		".set reorder"
+		: "=r" (retval)
+		: "i" (__NR_clone), "i" (__NR_exit), "r" (arg), "r" (fn),
+		  "r" (flags | CLONE_VM)
+		 /*
+		  * The called subroutine might have destroyed any of the
+		  * at, result, argument or temporary registers ...
+		  */
+		: "$2", "$3", "$4", "$5", "$6", "$7", "$8",
+		  "$9","$10","$11","$12","$13","$14","$15","$24","$25");
+
+	return retval;
 }
-
-long kernel_thread(int (*fn)(void *), void *arg, unsigned long flags)
-{
-	struct pt_regs regs;
-
-	memset(&regs, 0, sizeof(regs));
-
-	regs.regs[4] = (unsigned long) arg;
-	regs.regs[5] = (unsigned long) fn;
-	regs.cp0_epc = (unsigned long) kernel_thread_helper;
-	regs.cp0_status = read_c0_status();
-#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
-	regs.cp0_status &= ~(ST0_KUP | ST0_IEC);
-	regs.cp0_status |= ST0_IEP;
-#else
-	regs.cp0_status |= ST0_EXL;
-#endif
-
-	/* Ok, create the new process.. */
-	return do_fork(flags | CLONE_VM | CLONE_UNTRACED, 0, &regs, 0, NULL, NULL);
-}
-
-struct mips_frame_info {
-	int frame_offset;
-	int pc_offset;
-};
-static struct mips_frame_info schedule_frame;
-static struct mips_frame_info schedule_timeout_frame;
-static struct mips_frame_info sleep_on_frame;
-static struct mips_frame_info sleep_on_timeout_frame;
-static struct mips_frame_info wait_for_completion_frame;
-static int mips_frame_info_initialized;
-static int __init get_frame_info(struct mips_frame_info *info, void *func)
-{
-	int i;
-	union mips_instruction *ip = (union mips_instruction *)func;
-	info->pc_offset = -1;
-	info->frame_offset = -1;
-	for (i = 0; i < 128; i++, ip++) {
-		/* if jal, jalr, jr, stop. */
-		if (ip->j_format.opcode == jal_op ||
-		    (ip->r_format.opcode == spec_op &&
-		     (ip->r_format.func == jalr_op ||
-		      ip->r_format.func == jr_op)))
-			break;
-
-		if (
-#ifdef CONFIG_MIPS32
-		    ip->i_format.opcode == sw_op &&
-#endif
-#ifdef CONFIG_MIPS64
-		    ip->i_format.opcode == sd_op &&
-#endif
-		    ip->i_format.rs == 29)
-		{
-			/* sw / sd $ra, offset($sp) */
-			if (ip->i_format.rt == 31) {
-				if (info->pc_offset != -1)
-					break;
-				info->pc_offset =
-					ip->i_format.simmediate / sizeof(long);
-			}
-			/* sw / sd $s8, offset($sp) */
-			if (ip->i_format.rt == 30) {
-				if (info->frame_offset != -1)
-					break;
-				info->frame_offset =
-					ip->i_format.simmediate / sizeof(long);
-			}
-		}
-	}
-	if (info->pc_offset == -1 || info->frame_offset == -1) {
-		printk("Can't analyze prologue code at %p\n", func);
-		info->pc_offset = -1;
-		info->frame_offset = -1;
-		return -1;
-	}
-
-	return 0;
-}
-
-static int __init frame_info_init(void)
-{
-	mips_frame_info_initialized =
-		!get_frame_info(&schedule_frame, schedule) &&
-		!get_frame_info(&schedule_timeout_frame, schedule_timeout) &&
-		!get_frame_info(&sleep_on_frame, sleep_on) &&
-		!get_frame_info(&sleep_on_timeout_frame, sleep_on_timeout) &&
-		!get_frame_info(&wait_for_completion_frame, wait_for_completion);
-
-	return 0;
-}
-
-arch_initcall(frame_info_init);
 
 /*
- * Return saved PC of a blocked thread.
+ * These bracket the sleeping functions..
  */
-unsigned long thread_saved_pc(struct task_struct *tsk)
-{
-	struct thread_struct *t = &tsk->thread;
+extern void scheduling_functions_start_here(void);
+extern void scheduling_functions_end_here(void);
+#define first_sched	((unsigned long) scheduling_functions_start_here)
+#define last_sched	((unsigned long) scheduling_functions_end_here)
 
-	/* New born processes are a special case */
-	if (t->reg31 == (unsigned long) ret_from_fork)
-		return t->reg31;
-
-	if (schedule_frame.pc_offset < 0)
-		return 0;
-	return ((unsigned long *)t->reg29)[schedule_frame.pc_offset];
-}
-
-/* get_wchan - a maintenance nightmare^W^Wpain in the ass ...  */
+/* get_wchan - a maintenance nightmare ...  */
 unsigned long get_wchan(struct task_struct *p)
 {
 	unsigned long frame, pc;
@@ -308,11 +258,10 @@ unsigned long get_wchan(struct task_struct *p)
 	if (!p || p == current || p->state == TASK_RUNNING)
 		return 0;
 
-	if (!mips_frame_info_initialized)
-		return 0;
-	pc = thread_saved_pc(p);
-	if (!in_sched_functions(pc))
-		goto out;
+	pc = thread_saved_pc(&p->thread);
+	if (pc < first_sched || pc >= last_sched) {
+		return pc;
+	}
 
 	if (pc >= (unsigned long) sleep_on_timeout)
 		goto schedule_timeout_caller;
@@ -322,43 +271,27 @@ unsigned long get_wchan(struct task_struct *p)
 		goto schedule_timeout_caller;
 	if (pc >= (unsigned long)interruptible_sleep_on)
 		goto schedule_caller;
-	if (pc >= (unsigned long)wait_for_completion)
-		goto schedule_caller;
 	goto schedule_timeout_caller;
 
 schedule_caller:
-	frame = ((unsigned long *)p->thread.reg30)[schedule_frame.frame_offset];
-	if (pc >= (unsigned long) sleep_on)
-		pc = ((unsigned long *)frame)[sleep_on_frame.pc_offset];
-	else
-		pc = ((unsigned long *)frame)[wait_for_completion_frame.pc_offset];
-	goto out;
+	frame = ((unsigned long *)p->thread.reg30)[9];
+	pc    = ((unsigned long *)frame)[11];
+	return pc;
 
 schedule_timeout_caller:
-	/*
-	 * The schedule_timeout frame
-	 */
-	frame = ((unsigned long *)p->thread.reg30)[schedule_frame.frame_offset];
+	/* Must be schedule_timeout ...  */
+	pc    = ((unsigned long *)p->thread.reg30)[10];
+	frame = ((unsigned long *)p->thread.reg30)[9];
 
-	/*
-	 * frame now points to sleep_on_timeout's frame
-	 */
-	pc    = ((unsigned long *)frame)[schedule_timeout_frame.pc_offset];
+	/* The schedule_timeout frame ...  */
+	pc    = ((unsigned long *)frame)[14];
+	frame = ((unsigned long *)frame)[13];
 
-	if (in_sched_functions(pc)) {
-		/* schedule_timeout called by [interruptible_]sleep_on_timeout */
-		frame = ((unsigned long *)frame)[schedule_timeout_frame.frame_offset];
-		pc    = ((unsigned long *)frame)[sleep_on_timeout_frame.pc_offset];
+	if (pc >= first_sched && pc < last_sched) {
+		/* schedule_timeout called by interruptible_sleep_on_timeout */
+		pc    = ((unsigned long *)frame)[11];
+		frame = ((unsigned long *)frame)[10];
 	}
-
-out:
-
-#ifdef CONFIG_MIPS64
-	if (current->thread.mflags & MF_32BIT_REGS) /* Kludge for 32-bit ps  */
-		pc &= 0xffffffffUL;
-#endif
 
 	return pc;
 }
-
-EXPORT_SYMBOL(get_wchan);

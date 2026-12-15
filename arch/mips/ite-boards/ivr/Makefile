@@ -6,5 +6,22 @@
 # Makefile for the Globespan IVR board,
 # board-specific files.
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
 
-obj-y		+= init.o
+.S.s:
+	$(CPP) $(CFLAGS) $< -o $*.s
+.S.o:
+	$(CC) $(CFLAGS) -c $< -o $*.o
+
+all: ivr.o
+
+O_TARGET := ivr.o
+
+obj-y := init.o 
+
+obj-$(CONFIG_PCI) += pci_fixup.o 
+
+include $(TOPDIR)/Rules.make

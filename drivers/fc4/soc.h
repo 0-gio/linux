@@ -81,29 +81,29 @@ do {	(s)->imask = (i); \
  * That's why here are the following inline functions...
  */
  
-typedef void __iomem *xram_p;
+typedef unsigned long xram_p;
 
 /* Get 32bit number from XRAM */
-static inline u32 xram_get_32(xram_p x)
+static inline u32 xram_get_32 (xram_p x)
 {
 	return ((sbus_readw(x + 0x00UL) << 16) |
 		(sbus_readw(x + 0x02UL)));
 }
 
 /* Like the above, but when we don't care about the high 16 bits */
-static inline u32 xram_get_32low(xram_p x)
+static inline u32 xram_get_32low (xram_p x)
 {
 	return (u32) sbus_readw(x + 0x02UL);
 }
 
-static inline u16 xram_get_16(xram_p x)
+static inline u16 xram_get_16 (xram_p x)
 {
 	return sbus_readw(x);
 }
 
-static inline u8 xram_get_8(xram_p x)
+static inline u8 xram_get_8 (xram_p x)
 {
-	if ((unsigned long)x & 0x1UL) {
+	if (x & (xram_p)0x1) {
 		x = x - 1;
 		return (u8) sbus_readw(x);
 	} else {
@@ -111,31 +111,27 @@ static inline u8 xram_get_8(xram_p x)
 	}
 }
 
-static inline void xram_copy_from(void *p, xram_p x, int len)
+static inline void xram_copy_from (void *p, xram_p x, int len)
 {
 	for (len >>= 2; len > 0; len--, x += sizeof(u32)) {
-		u32 val, *p32 = p;
+		u32 val;
 
 		val = ((sbus_readw(x + 0x00UL) << 16) |
 		       (sbus_readw(x + 0x02UL)));
-		*p32++ = val;
-		p = p32;
+		*((u32 *)p)++ = val;
 	}
 }
 
-static inline void xram_copy_to(xram_p x, void *p, int len)
+static inline void xram_copy_to (xram_p x, void *p, int len)
 {
 	for (len >>= 2; len > 0; len--, x += sizeof(u32)) {
-		u32 tmp, *p32 = p;
-
-		tmp = *p32++;
-		p = p32;
+		u32 tmp = *((u32 *)p)++;
 		sbus_writew(tmp >> 16, x + 0x00UL);
 		sbus_writew(tmp, x + 0x02UL);
 	}
 }
 
-static inline void xram_bzero(xram_p x, int len)
+static inline void xram_bzero (xram_p x, int len)
 {
 	for (len >>= 1; len > 0; len--, x += sizeof(u16))
 		sbus_writew(0, x);
@@ -260,30 +256,20 @@ typedef struct {
 } soc_port; 
 
 typedef struct {
-	soc_hw_cq		__iomem *hw_cq;	/* Related XRAM cq */
-	soc_req			__iomem *pool;
-	u8			in;
-	u8			out;
-	u8			last;
-	u8			seqno;
-} soc_cq_rsp;
-
-typedef struct {
-	soc_hw_cq		__iomem *hw_cq;	/* Related XRAM cq */
+	soc_hw_cq		*hw_cq;	/* Related XRAM cq */
 	soc_req			*pool;
 	u8			in;
 	u8			out;
 	u8			last;
 	u8			seqno;
-} soc_cq_req;
+} soc_cq;
 
 struct soc {
-	spinlock_t		lock;
 	soc_port		port[2]; /* Every SOC has one or two FC ports */
-	soc_cq_req		req[2]; /* Request CQs */
-	soc_cq_rsp		rsp[2]; /* Response CQs */
+	soc_cq			req[2]; /* Request CQs */
+	soc_cq			rsp[2]; /* Response CQs */
 	int			soc_no;
-	void __iomem		*regs;
+	unsigned long		regs;
 	xram_p			xram;
 	fc_wwn			wwn;
 	u32			imask;	/* Our copy of regs->imask */

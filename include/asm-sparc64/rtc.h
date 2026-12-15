@@ -1,4 +1,4 @@
-/* $Id: rtc.h,v 1.1 1996/12/26 14:22:35 davem Exp $
+/* $Id: rtc.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  *
  * rtc.h: Definitions for access to the Mostek real time clock
  *

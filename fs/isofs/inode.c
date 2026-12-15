@@ -7,26 +7,44 @@
  *      1995  Mark Dobie - allow mounting of some weird VideoCDs and PhotoCDs.
  *	1997  Gordon Chaffee - Joliet CDs
  *	1998  Eric Lammerts - ISO 9660 Level 3
- *	2004  Paul Serice - Inode Support pushed out from 4GB to 128GB
- *	2004  Paul Serice - NFS Export Operations
  */
 
 #include <linux/config.h>
-#include <linux/init.h>
 #include <linux/module.h>
 
+#include <linux/stat.h>
+#include <linux/sched.h>
+#include <linux/iso_fs.h>
+#include <linux/kernel.h>
+#include <linux/major.h>
+#include <linux/mm.h>
+#include <linux/string.h>
+#include <linux/locks.h>
 #include <linux/slab.h>
+#include <linux/errno.h>
+#include <linux/cdrom.h>
+#include <linux/init.h>
 #include <linux/nls.h>
 #include <linux/ctype.h>
 #include <linux/smp_lock.h>
-#include <linux/statfs.h>
-#include <linux/cdrom.h>
-#include <linux/parser.h>
+#include <linux/blkdev.h>
 
-#include "isofs.h"
+#include <asm/system.h>
+#include <asm/uaccess.h>
+
 #include "zisofs.h"
 
+/*
+ * We have no support for "multi volume" CDs, but more and more disks carry
+ * wrong information within the volume descriptors.
+ */
+#define IGNORE_WRONG_MULTI_VOLUME_SPECS
 #define BEQUIET
+
+#ifdef LEAK_CHECK
+static int check_malloc = 0;
+static int check_bread = 0;
+#endif
 
 static int isofs_hashi(struct dentry *parent, struct qstr *qstr);
 static int isofs_hash(struct dentry *parent, struct qstr *qstr);
@@ -42,100 +60,48 @@ static int isofs_dentry_cmp_ms(struct dentry *dentry, struct qstr *a, struct qst
 
 static void isofs_put_super(struct super_block *sb)
 {
-	struct isofs_sb_info *sbi = ISOFS_SB(sb);
 #ifdef CONFIG_JOLIET
-	if (sbi->s_nls_iocharset) {
-		unload_nls(sbi->s_nls_iocharset);
-		sbi->s_nls_iocharset = NULL;
+	if (sb->u.isofs_sb.s_nls_iocharset) {
+		unload_nls(sb->u.isofs_sb.s_nls_iocharset);
+		sb->u.isofs_sb.s_nls_iocharset = NULL;
 	}
 #endif
 
-	kfree(sbi);
-	sb->s_fs_info = NULL;
+#ifdef LEAK_CHECK
+	printk("Outstanding mallocs:%d, outstanding buffers: %d\n",
+	       check_malloc, check_bread);
+#endif
+
 	return;
 }
 
 static void isofs_read_inode(struct inode *);
-static int isofs_statfs (struct super_block *, struct kstatfs *);
-
-static kmem_cache_t *isofs_inode_cachep;
-
-static struct inode *isofs_alloc_inode(struct super_block *sb)
-{
-	struct iso_inode_info *ei;
-	ei = kmem_cache_alloc(isofs_inode_cachep, SLAB_KERNEL);
-	if (!ei)
-		return NULL;
-	return &ei->vfs_inode;
-}
-
-static void isofs_destroy_inode(struct inode *inode)
-{
-	kmem_cache_free(isofs_inode_cachep, ISOFS_I(inode));
-}
-
-static void init_once(void *foo, kmem_cache_t * cachep, unsigned long flags)
-{
-	struct iso_inode_info *ei = foo;
-
-	if ((flags & (SLAB_CTOR_VERIFY|SLAB_CTOR_CONSTRUCTOR)) ==
-	    SLAB_CTOR_CONSTRUCTOR)
-		inode_init_once(&ei->vfs_inode);
-}
- 
-static int init_inodecache(void)
-{
-	isofs_inode_cachep = kmem_cache_create("isofs_inode_cache",
-					     sizeof(struct iso_inode_info),
-					     0, SLAB_RECLAIM_ACCOUNT,
-					     init_once, NULL);
-	if (isofs_inode_cachep == NULL)
-		return -ENOMEM;
-	return 0;
-}
-
-static void destroy_inodecache(void)
-{
-	if (kmem_cache_destroy(isofs_inode_cachep))
-		printk(KERN_INFO "iso_inode_cache: not all structures were "
-					"freed\n");
-}
-
-static int isofs_remount(struct super_block *sb, int *flags, char *data)
-{
-	/* we probably want a lot more here */
-	*flags |= MS_RDONLY;
-	return 0;
-}
+static int isofs_statfs (struct super_block *, struct statfs *);
 
 static struct super_operations isofs_sops = {
-	.alloc_inode	= isofs_alloc_inode,
-	.destroy_inode	= isofs_destroy_inode,
-	.read_inode	= isofs_read_inode,
-	.put_super	= isofs_put_super,
-	.statfs		= isofs_statfs,
-	.remount_fs	= isofs_remount,
+	read_inode:	isofs_read_inode,
+	put_super:	isofs_put_super,
+	statfs:		isofs_statfs,
 };
-
 
 static struct dentry_operations isofs_dentry_ops[] = {
 	{
-		.d_hash		= isofs_hash,
-		.d_compare	= isofs_dentry_cmp,
+		d_hash:		isofs_hash,
+		d_compare:	isofs_dentry_cmp,
 	},
 	{
-		.d_hash		= isofs_hashi,
-		.d_compare	= isofs_dentry_cmpi,
+		d_hash:		isofs_hashi,
+		d_compare:	isofs_dentry_cmpi,
 	},
 #ifdef CONFIG_JOLIET
 	{
-		.d_hash		= isofs_hash_ms,
-		.d_compare	= isofs_dentry_cmp_ms,
+		d_hash:		isofs_hash_ms,
+		d_compare:	isofs_dentry_cmp_ms,
 	},
 	{
-		.d_hash		= isofs_hashi_ms,
-		.d_compare	= isofs_dentry_cmpi_ms,
-	},
+		d_hash:		isofs_hashi_ms,
+		d_compare:	isofs_dentry_cmpi_ms,
+	}
 #endif
 };
 
@@ -144,8 +110,7 @@ struct iso9660_options{
 	char rock;
 	char joliet;
 	char cruft;
-	char hide;
-	char showassoc;
+	char unhide;
 	char nocompress;
 	unsigned char check;
 	unsigned int blocksize;
@@ -211,8 +176,8 @@ isofs_hashi_common(struct dentry *dentry, struct qstr *qstr, int ms)
 /*
  * Case insensitive compare of two isofs names.
  */
-static int isofs_dentry_cmpi_common(struct dentry *dentry, struct qstr *a,
-				struct qstr *b, int ms)
+static int
+isofs_dentry_cmpi_common(struct dentry *dentry,struct qstr *a,struct qstr *b,int ms)
 {
 	int alen, blen;
 
@@ -235,8 +200,8 @@ static int isofs_dentry_cmpi_common(struct dentry *dentry, struct qstr *a,
 /*
  * Case sensitive compare of two isofs names.
  */
-static int isofs_dentry_cmp_common(struct dentry *dentry, struct qstr *a,
-					struct qstr *b, int ms)
+static int
+isofs_dentry_cmp_common(struct dentry *dentry,struct qstr *a,struct qstr *b,int ms)
 {
 	int alen, blen;
 
@@ -306,61 +271,15 @@ isofs_dentry_cmpi_ms(struct dentry *dentry,struct qstr *a,struct qstr *b)
 }
 #endif
 
-enum {
-	Opt_block, Opt_check_r, Opt_check_s, Opt_cruft, Opt_gid, Opt_ignore,
-	Opt_iocharset, Opt_map_a, Opt_map_n, Opt_map_o, Opt_mode, Opt_nojoliet,
-	Opt_norock, Opt_sb, Opt_session, Opt_uid, Opt_unhide, Opt_utf8, Opt_err,
-	Opt_nocompress, Opt_hide, Opt_showassoc,
-};
-
-static match_table_t tokens = {
-	{Opt_norock, "norock"},
-	{Opt_nojoliet, "nojoliet"},
-	{Opt_unhide, "unhide"},
-	{Opt_hide, "hide"},
-	{Opt_showassoc, "showassoc"},
-	{Opt_cruft, "cruft"},
-	{Opt_utf8, "utf8"},
-	{Opt_iocharset, "iocharset=%s"},
-	{Opt_map_a, "map=acorn"},
-	{Opt_map_a, "map=a"},
-	{Opt_map_n, "map=normal"},
-	{Opt_map_n, "map=n"},
-	{Opt_map_o, "map=off"},
-	{Opt_map_o, "map=o"},
-	{Opt_session, "session=%u"},
-	{Opt_sb, "sbsector=%u"},
-	{Opt_check_r, "check=relaxed"},
-	{Opt_check_r, "check=r"},
-	{Opt_check_s, "check=strict"},
-	{Opt_check_s, "check=s"},
-	{Opt_uid, "uid=%u"},
-	{Opt_gid, "gid=%u"},
-	{Opt_mode, "mode=%u"},
-	{Opt_block, "block=%u"},
-	{Opt_ignore, "conv=binary"},
-	{Opt_ignore, "conv=b"},
-	{Opt_ignore, "conv=text"},
-	{Opt_ignore, "conv=t"},
-	{Opt_ignore, "conv=mtext"},
-	{Opt_ignore, "conv=m"},
-	{Opt_ignore, "conv=auto"},
-	{Opt_ignore, "conv=a"},
-	{Opt_nocompress, "nocompress"},
-	{Opt_err, NULL}
-};
-
-static int parse_options(char *options, struct iso9660_options *popt)
+static int parse_options(char *options, struct iso9660_options * popt)
 {
-	char *p;
-	int option;
+	char *this_char,*value;
 
 	popt->map = 'n';
 	popt->rock = 'y';
 	popt->joliet = 'y';
 	popt->cruft = 'n';
-	popt->hide = 'n';
-	popt->showassoc = 'n';
+	popt->unhide = 'n';
 	popt->check = 'u';		/* unset */
 	popt->nocompress = 0;
 	popt->blocksize = 1024;
@@ -374,102 +293,110 @@ static int parse_options(char *options, struct iso9660_options *popt)
 	popt->utf8 = 0;
 	popt->session=-1;
 	popt->sbsector=-1;
-	if (!options)
-		return 1;
-
-	while ((p = strsep(&options, ",")) != NULL) {
-		int token;
-		substring_t args[MAX_OPT_ARGS];
-		unsigned n;
-
-		if (!*p)
-			continue;
-
-		token = match_token(p, tokens, args);
-		switch (token) {
-		case Opt_norock:
-			popt->rock = 'n';
-			break;
-		case Opt_nojoliet:
-			popt->joliet = 'n';
-			break;
-		case Opt_hide:
-			popt->hide = 'y';
-			break;
-		case Opt_unhide:
-		case Opt_showassoc:
-			popt->showassoc = 'y';
-			break;
-		case Opt_cruft:
-			popt->cruft = 'y';
-			break;
-		case Opt_utf8:
-			popt->utf8 = 1;
-			break;
-#ifdef CONFIG_JOLIET
-		case Opt_iocharset:
-			popt->iocharset = match_strdup(&args[0]);
-			break;
-#endif
-		case Opt_map_a:
-			popt->map = 'a';
-			break;
-		case Opt_map_o:
-			popt->map = 'o';
-			break;
-		case Opt_map_n:
-			popt->map = 'n';
-			break;
-		case Opt_session:
-			if (match_int(&args[0], &option))
-				return 0;
-			n = option;
-			if (n > 99)
-				return 0;
-			popt->session = n + 1;
-			break;
-		case Opt_sb:
-			if (match_int(&args[0], &option))
-				return 0;
-			popt->sbsector = option;
-			break;
-		case Opt_check_r:
-			popt->check = 'r';
-			break;
-		case Opt_check_s:
-			popt->check = 's';
-			break;
-		case Opt_ignore:
-			break;
-		case Opt_uid:
-			if (match_int(&args[0], &option))
-				return 0;
-			popt->uid = option;
-			break;
-		case Opt_gid:
-			if (match_int(&args[0], &option))
-				return 0;
-			popt->gid = option;
-			break;
-		case Opt_mode:
-			if (match_int(&args[0], &option))
-				return 0;
-			popt->mode = option;
-			break;
-		case Opt_block:
-			if (match_int(&args[0], &option))
-				return 0;
-			n = option;
-			if (n != 512 && n != 1024 && n != 2048)
-				return 0;
-			popt->blocksize = n;
-			break;
-		case Opt_nocompress:
-			popt->nocompress = 1;
-			break;
-		default:
-			return 0;
+	if (!options) return 1;
+	for (this_char = strtok(options,","); this_char; this_char = strtok(NULL,",")) {
+	        if (strncmp(this_char,"norock",6) == 0) {
+		  popt->rock = 'n';
+		  continue;
 		}
+	        if (strncmp(this_char,"nojoliet",8) == 0) {
+		  popt->joliet = 'n';
+		  continue;
+		}
+	        if (strncmp(this_char,"unhide",6) == 0) {
+		  popt->unhide = 'y';
+		  continue;
+		}
+	        if (strncmp(this_char,"cruft",5) == 0) {
+		  popt->cruft = 'y';
+		  continue;
+		}
+	        if (strncmp(this_char,"utf8",4) == 0) {
+		  popt->utf8 = 1;
+		  continue;
+		}
+	        if (strncmp(this_char,"nocompress",10) == 0) {
+		  popt->nocompress = 1;
+		  continue;
+		}
+		if ((value = strchr(this_char,'=')) != NULL)
+			*value++ = 0;
+
+#ifdef CONFIG_JOLIET
+		if (!strcmp(this_char,"iocharset") && value) {
+			popt->iocharset = value;
+			while (*value && *value != ',')
+				value++;
+			if (value == popt->iocharset)
+				return 0;
+			*value = 0;
+		} else
+#endif
+		if (!strcmp(this_char,"map") && value) {
+			if (value[0] && !value[1] && strchr("ano",*value))
+				popt->map = *value;
+			else if (!strcmp(value,"off")) popt->map = 'o';
+			else if (!strcmp(value,"normal")) popt->map = 'n';
+			else if (!strcmp(value,"acorn")) popt->map = 'a';
+			else return 0;
+		}
+		if (!strcmp(this_char,"session") && value) {
+			char * vpnt = value;
+			unsigned int ivalue = simple_strtoul(vpnt, &vpnt, 0);
+			if(ivalue < 0 || ivalue >99) return 0;
+			popt->session=ivalue+1;
+		}
+		if (!strcmp(this_char,"sbsector") && value) {
+			char * vpnt = value;
+			unsigned int ivalue = simple_strtoul(vpnt, &vpnt, 0);
+			if(ivalue < 0 || ivalue >660*512) return 0;
+			popt->sbsector=ivalue;
+		}
+		else if (!strcmp(this_char,"check") && value) {
+			if (value[0] && !value[1] && strchr("rs",*value))
+				popt->check = *value;
+			else if (!strcmp(value,"relaxed")) popt->check = 'r';
+			else if (!strcmp(value,"strict")) popt->check = 's';
+			else return 0;
+		}
+		else if (!strcmp(this_char,"conv") && value) {
+			/* no conversion is done anymore;
+			   we still accept the same mount options,
+			   but ignore them */
+			if (value[0] && !value[1] && strchr("btma",*value)) ;
+			else if (!strcmp(value,"binary")) ;
+			else if (!strcmp(value,"text")) ;
+			else if (!strcmp(value,"mtext")) ;
+			else if (!strcmp(value,"auto")) ;
+			else return 0;
+		}
+		else if (value &&
+			 (!strcmp(this_char,"block") ||
+			  !strcmp(this_char,"mode") ||
+			  !strcmp(this_char,"uid") ||
+			  !strcmp(this_char,"gid"))) {
+		  char * vpnt = value;
+		  unsigned int ivalue = simple_strtoul(vpnt, &vpnt, 0);
+		  if (*vpnt) return 0;
+		  switch(*this_char) {
+		  case 'b':
+		    if (   ivalue != 512
+			&& ivalue != 1024
+			&& ivalue != 2048) return 0;
+		    popt->blocksize = ivalue;
+		    break;
+		  case 'u':
+		    popt->uid = ivalue;
+		    break;
+		  case 'g':
+		    popt->gid = ivalue;
+		    break;
+		  case 'm':
+		    popt->mode = ivalue;
+		    break;
+		  }
+		}
+		else return 1;
 	}
 	return 1;
 }
@@ -492,7 +419,7 @@ static int parse_options(char *options, struct iso9660_options *popt)
  */
 #define WE_OBEY_THE_WRITTEN_STANDARDS 1
 
-static unsigned int isofs_get_last_session(struct super_block *sb, s32 session)
+static unsigned int isofs_get_last_session(struct super_block *sb,s32 session )
 {
 	struct cdrom_multisession ms_info;
 	unsigned int vol_desc_start;
@@ -517,8 +444,7 @@ static unsigned int isofs_get_last_session(struct super_block *sb, s32 session)
 		printk(KERN_ERR "Invalid session number or type of track\n");
 	}
 	i = ioctl_by_bdev(bdev, CDROMMULTISESSION, (unsigned long) &ms_info);
-	if (session > 0)
-		printk(KERN_ERR "Invalid session number\n");
+	if(session > 0) printk(KERN_ERR "Invalid session number\n");
 #if 0
 	printk("isofs.inode: CDROMMULTISESSION: rc=%d\n",i);
 	if (i==0) {
@@ -540,31 +466,41 @@ static unsigned int isofs_get_last_session(struct super_block *sb, s32 session)
  * Note: a check_disk_change() has been done immediately prior
  * to this call, so we don't need to check again.
  */
-static int isofs_fill_super(struct super_block *s, void *data, int silent)
+static struct super_block *isofs_read_super(struct super_block *s, void *data,
+					    int silent)
 {
+	kdev_t				dev = s->s_dev;
 	struct buffer_head	      * bh = NULL, *pri_bh = NULL;
 	struct hs_primary_descriptor  * h_pri = NULL;
 	struct iso_primary_descriptor * pri = NULL;
 	struct iso_supplementary_descriptor *sec = NULL;
 	struct iso_directory_record   * rootp;
 	int				joliet_level = 0;
+	int				high_sierra;
 	int				iso_blknum, block;
 	int				orig_zonesize;
 	int				table;
+	unsigned int			blocksize, blocksize_bits;
 	unsigned int			vol_desc_start;
 	unsigned long			first_data_zone;
 	struct inode		      * inode;
 	struct iso9660_options		opt;
-	struct isofs_sb_info	      * sbi;
 
-	sbi = kmalloc(sizeof(*sbi), GFP_KERNEL);
-	if (!sbi)
-		return -ENOMEM;
-	s->s_fs_info = sbi;
-	memset(sbi, 0, sizeof(*sbi));
+	if (!parse_options((char *) data, &opt))
+		goto out_unlock;
 
-	if (!parse_options((char *)data, &opt))
-		goto out_freesbi;
+#if 0
+	printk("map = %c\n", opt.map);
+	printk("rock = %c\n", opt.rock);
+	printk("joliet = %c\n", opt.joliet);
+	printk("check = %c\n", opt.check);
+	printk("cruft = %c\n", opt.cruft);
+	printk("unhide = %c\n", opt.unhide);
+	printk("blocksize = %d\n", opt.blocksize);
+	printk("gid = %d\n", opt.gid);
+	printk("uid = %d\n", opt.uid);
+	printk("iocharset = %s\n", opt.iocharset);
+#endif
 
 	/*
 	 * First of all, get the hardware blocksize for this device.
@@ -572,12 +508,27 @@ static int isofs_fill_super(struct super_block *s, void *data, int silent)
 	 * larger than the blocksize the user specified, then use
 	 * that value.
 	 */
-	/*
-	 * What if bugger tells us to go beyond page size?
-	 */
-	opt.blocksize = sb_min_blocksize(s, opt.blocksize);
+	blocksize = get_hardsect_size(dev);
+	if(blocksize > opt.blocksize) {
+	    /*
+	     * Force the blocksize we are going to use to be the
+	     * hardware blocksize.
+	     */
+	    opt.blocksize = blocksize;
+	}
 
-	sbi->s_high_sierra = 0; /* default is iso9660 */
+	blocksize_bits = 0;
+	{
+	  int i = opt.blocksize;
+	  while (i != 1){
+	    blocksize_bits++;
+	    i >>=1;
+	  }
+	}
+
+	set_blocksize(dev, opt.blocksize);
+
+	s->u.isofs_sb.s_high_sierra = high_sierra = 0; /* default is iso9660 */
 
 	vol_desc_start = (opt.sbsector != -1) ?
 		opt.sbsector : isofs_get_last_session(s,opt.session);
@@ -588,9 +539,9 @@ static int isofs_fill_super(struct super_block *s, void *data, int silent)
 	    struct hs_volume_descriptor   * hdp;
 	    struct iso_volume_descriptor  * vdp;
 
-	    block = iso_blknum << (ISOFS_BLOCK_BITS - s->s_blocksize_bits);
-	    if (!(bh = sb_bread(s, block)))
-		goto out_no_read;
+	    block = iso_blknum << (ISOFS_BLOCK_BITS-blocksize_bits);
+	    if (!(bh = bread(dev, block, opt.blocksize)))
+		goto out_no_read;		
 
 	    vdp = (struct iso_volume_descriptor *)bh->b_data;
 	    hdp = (struct hs_volume_descriptor *)bh->b_data;
@@ -637,7 +588,8 @@ static int isofs_fill_super(struct super_block *s, void *data, int silent)
 		    if (isonum_711 (hdp->type) != ISO_VD_PRIMARY)
 		        goto out_freebh;
 		
-		    sbi->s_high_sierra = 1;
+		    s->u.isofs_sb.s_high_sierra = 1;
+		    high_sierra = 1;
 		    opt.rock = 'n';
 		    h_pri = (struct hs_primary_descriptor *)vdp;
 		    goto root_found;
@@ -668,23 +620,29 @@ root_found:
 	    pri = (struct iso_primary_descriptor *) sec;
 	}
 
-	if(sbi->s_high_sierra){
+	if(high_sierra){
 	  rootp = (struct iso_directory_record *) h_pri->root_directory_record;
-	  sbi->s_nzones = isonum_733 (h_pri->volume_space_size);
-	  sbi->s_log_zone_size = isonum_723 (h_pri->logical_block_size);
-	  sbi->s_max_size = isonum_733(h_pri->volume_space_size);
+#ifndef IGNORE_WRONG_MULTI_VOLUME_SPECS
+	  if (isonum_723 (h_pri->volume_set_size) != 1)
+		goto out_no_support;
+#endif /* IGNORE_WRONG_MULTI_VOLUME_SPECS */
+	  s->u.isofs_sb.s_nzones = isonum_733 (h_pri->volume_space_size);
+	  s->u.isofs_sb.s_log_zone_size = isonum_723 (h_pri->logical_block_size);
+	  s->u.isofs_sb.s_max_size = isonum_733(h_pri->volume_space_size);
 	} else {
-	  if (!pri)
-	    goto out_freebh;
 	  rootp = (struct iso_directory_record *) pri->root_directory_record;
-	  sbi->s_nzones = isonum_733 (pri->volume_space_size);
-	  sbi->s_log_zone_size = isonum_723 (pri->logical_block_size);
-	  sbi->s_max_size = isonum_733(pri->volume_space_size);
+#ifndef IGNORE_WRONG_MULTI_VOLUME_SPECS
+	  if (isonum_723 (pri->volume_set_size) != 1)
+		goto out_no_support;
+#endif /* IGNORE_WRONG_MULTI_VOLUME_SPECS */
+	  s->u.isofs_sb.s_nzones = isonum_733 (pri->volume_space_size);
+	  s->u.isofs_sb.s_log_zone_size = isonum_723 (pri->logical_block_size);
+	  s->u.isofs_sb.s_max_size = isonum_733(pri->volume_space_size);
 	}
 
-	sbi->s_ninodes = 0; /* No way to figure this out easily */
+	s->u.isofs_sb.s_ninodes = 0; /* No way to figure this out easily */
 
-	orig_zonesize = sbi->s_log_zone_size;
+	orig_zonesize = s -> u.isofs_sb.s_log_zone_size;
 	/*
 	 * If the zone size is smaller than the hardware sector size,
 	 * this is a fatal error.  This would occur if the disc drive
@@ -692,21 +650,20 @@ root_found:
 	 * blocks that were 512 bytes (which should only very rarely
 	 * happen.)
 	 */
-	if(orig_zonesize < opt.blocksize)
+	if(blocksize != 0 && orig_zonesize < blocksize)
 		goto out_bad_size;
 
 	/* RDE: convert log zone size to bit shift */
-	switch (sbi->s_log_zone_size)
-	  { case  512: sbi->s_log_zone_size =  9; break;
-	    case 1024: sbi->s_log_zone_size = 10; break;
-	    case 2048: sbi->s_log_zone_size = 11; break;
+	switch (s -> u.isofs_sb.s_log_zone_size)
+	  { case  512: s -> u.isofs_sb.s_log_zone_size =  9; break;
+	    case 1024: s -> u.isofs_sb.s_log_zone_size = 10; break;
+	    case 2048: s -> u.isofs_sb.s_log_zone_size = 11; break;
 
 	    default:
 		goto out_bad_zone_size;
 	  }
 
 	s->s_magic = ISOFS_SUPER_MAGIC;
-	s->s_maxbytes = 0xffffffff; /* We can handle files up to 4 GB */
 
 	/* The CDROM is read-only, has no nodes (devices) on it, and since
 	   all of the files appear to be owned by root, we really do not want
@@ -718,15 +675,20 @@ root_found:
 	/* Set this for reference. Its not currently used except on write
 	   which we don't have .. */
 	   
-	first_data_zone = isonum_733 (rootp->extent) +
-			  isonum_711 (rootp->ext_attr_length);
-	sbi->s_firstdatazone = first_data_zone;
+	/* RDE: data zone now byte offset! */
+
+	first_data_zone = ((isonum_733 (rootp->extent) +
+			  isonum_711 (rootp->ext_attr_length))
+			 << s -> u.isofs_sb.s_log_zone_size);
+	s->u.isofs_sb.s_firstdatazone = first_data_zone;
 #ifndef BEQUIET
 	printk(KERN_DEBUG "Max size:%ld   Log zone size:%ld\n",
-	       sbi->s_max_size,
-	       1UL << sbi->s_log_zone_size);
-	printk(KERN_DEBUG "First datazone:%ld\n", sbi->s_firstdatazone);
-	if(sbi->s_high_sierra)
+	       s->u.isofs_sb.s_max_size,
+	       1UL << s->u.isofs_sb.s_log_zone_size);
+	printk(KERN_DEBUG "First datazone:%ld   Root inode number:%ld\n",
+	       s->u.isofs_sb.s_firstdatazone >> s -> u.isofs_sb.s_log_zone_size,
+	       s->u.isofs_sb.s_firstdatazone);
+	if(high_sierra)
 		printk(KERN_DEBUG "Disc in High Sierra format.\n");
 #endif
 
@@ -742,8 +704,9 @@ root_found:
 		pri = (struct iso_primary_descriptor *) sec;
 		rootp = (struct iso_directory_record *)
 			pri->root_directory_record;
-		first_data_zone = isonum_733 (rootp->extent) +
-			  	isonum_711 (rootp->ext_attr_length);
+		first_data_zone = ((isonum_733 (rootp->extent) +
+			  	isonum_711 (rootp->ext_attr_length))
+				 << s -> u.isofs_sb.s_log_zone_size);
 	}
 
 	/*
@@ -770,47 +733,53 @@ root_found:
 	 * entries.  By forcing the blocksize in this way, we ensure
 	 * that we will never be required to do this.
 	 */
-	sb_set_blocksize(s, orig_zonesize);
+	if ( orig_zonesize != opt.blocksize ) {
+		set_blocksize(dev, orig_zonesize);
+#ifndef BEQUIET
+		printk(KERN_DEBUG 
+			"ISOFS: Forcing new log zone size:%d\n", orig_zonesize);
+#endif
+	}
+	s->s_blocksize = orig_zonesize;
+	s->s_blocksize_bits = s -> u.isofs_sb.s_log_zone_size;
 
-	sbi->s_nls_iocharset = NULL;
+	s->u.isofs_sb.s_nls_iocharset = NULL;
 
 #ifdef CONFIG_JOLIET
 	if (joliet_level && opt.utf8 == 0) {
-		char * p = opt.iocharset ? opt.iocharset : CONFIG_NLS_DEFAULT;
-		sbi->s_nls_iocharset = load_nls(p);
-		if (! sbi->s_nls_iocharset) {
+		char * p = opt.iocharset ? opt.iocharset : "iso8859-1";
+		s->u.isofs_sb.s_nls_iocharset = load_nls(p);
+		if (! s->u.isofs_sb.s_nls_iocharset) {
 			/* Fail only if explicit charset specified */
 			if (opt.iocharset)
-				goto out_freesbi;
-			sbi->s_nls_iocharset = load_nls_default();
+				goto out_unlock;
+			s->u.isofs_sb.s_nls_iocharset = load_nls_default();
 		}
 	}
 #endif
 	s->s_op = &isofs_sops;
-	s->s_export_op = &isofs_export_ops;
-	sbi->s_mapping = opt.map;
-	sbi->s_rock = (opt.rock == 'y' ? 2 : 0);
-	sbi->s_rock_offset = -1; /* initial offset, will guess until SP is found*/
-	sbi->s_cruft = opt.cruft;
-	sbi->s_hide = opt.hide;
-	sbi->s_showassoc = opt.showassoc;
-	sbi->s_uid = opt.uid;
-	sbi->s_gid = opt.gid;
-	sbi->s_utf8 = opt.utf8;
-	sbi->s_nocompress = opt.nocompress;
+	s->u.isofs_sb.s_mapping = opt.map;
+	s->u.isofs_sb.s_rock = (opt.rock == 'y' ? 2 : 0);
+	s->u.isofs_sb.s_rock_offset = -1; /* initial offset, will guess until SP is found*/
+	s->u.isofs_sb.s_cruft = opt.cruft;
+	s->u.isofs_sb.s_unhide = opt.unhide;
+	s->u.isofs_sb.s_uid = opt.uid;
+	s->u.isofs_sb.s_gid = opt.gid;
+	s->u.isofs_sb.s_utf8 = opt.utf8;
+	s->u.isofs_sb.s_nocompress = opt.nocompress;
 	/*
 	 * It would be incredibly stupid to allow people to mark every file
 	 * on the disk as suid, so we merely allow them to set the default
 	 * permissions.
 	 */
-	sbi->s_mode = opt.mode & 0777;
+	s->u.isofs_sb.s_mode = opt.mode & 0777;
 
 	/*
 	 * Read the root inode, which _may_ result in changing
 	 * the s_rock flag. Once we have the final s_rock value,
 	 * we then decide whether to use the Joliet descriptor.
 	 */
-	inode = isofs_iget(s, sbi->s_firstdatazone, 0);
+	inode = iget(s, s->u.isofs_sb.s_firstdatazone);
 
 	/*
 	 * If this disk has both Rock Ridge and Joliet on it, then we
@@ -820,16 +789,16 @@ root_found:
 	 * CD with Unicode names.  Until someone sees such a beast, it
 	 * will not be supported.
 	 */
-	if (sbi->s_rock == 1) {
+	if (s->u.isofs_sb.s_rock == 1) {
 		joliet_level = 0;
 	} else if (joliet_level) {
-		sbi->s_rock = 0;
-		if (sbi->s_firstdatazone != first_data_zone) {
-			sbi->s_firstdatazone = first_data_zone;
+		s->u.isofs_sb.s_rock = 0;
+		if (s->u.isofs_sb.s_firstdatazone != first_data_zone) {
+			s->u.isofs_sb.s_firstdatazone = first_data_zone;
 			printk(KERN_DEBUG 
 				"ISOFS: changing to secondary root\n");
 			iput(inode);
-			inode = isofs_iget(s, sbi->s_firstdatazone, 0);
+			inode = iget(s, s->u.isofs_sb.s_firstdatazone);
 		}
 	}
 
@@ -838,7 +807,7 @@ root_found:
 		if (joliet_level) opt.check = 'r';
 		else opt.check = 's';
 	}
-	sbi->s_joliet_level = joliet_level;
+	s->u.isofs_sb.s_joliet_level = joliet_level;
 
 	/* check the root inode */
 	if (!inode)
@@ -855,62 +824,60 @@ root_found:
 	if (opt.check == 'r') table++;
 	s->s_root->d_op = &isofs_dentry_ops[table];
 
-	if (opt.iocharset)
-		kfree(opt.iocharset);
-
-	return 0;
+	return s;
 
 	/*
 	 * Display error messages and free resources.
 	 */
 out_bad_root:
-	printk(KERN_WARNING "isofs_fill_super: root inode not initialized\n");
+	printk(KERN_WARNING "isofs_read_super: root inode not initialized\n");
 	goto out_iput;
 out_no_root:
-	printk(KERN_WARNING "isofs_fill_super: get root inode failed\n");
+	printk(KERN_WARNING "isofs_read_super: get root inode failed\n");
 out_iput:
 	iput(inode);
 #ifdef CONFIG_JOLIET
-	if (sbi->s_nls_iocharset)
-		unload_nls(sbi->s_nls_iocharset);
+	if (s->u.isofs_sb.s_nls_iocharset)
+		unload_nls(s->u.isofs_sb.s_nls_iocharset);
 #endif
-	goto out_freesbi;
+	goto out_unlock;
 out_no_read:
-	printk(KERN_WARNING "isofs_fill_super: "
+	printk(KERN_WARNING "isofs_read_super: "
 		"bread failed, dev=%s, iso_blknum=%d, block=%d\n",
-		s->s_id, iso_blknum, block);
-	goto out_freesbi;
+		kdevname(dev), iso_blknum, block);
+	goto out_unlock;
 out_bad_zone_size:
 	printk(KERN_WARNING "Bad logical zone size %ld\n",
-		sbi->s_log_zone_size);
+		s->u.isofs_sb.s_log_zone_size);
 	goto out_freebh;
 out_bad_size:
 	printk(KERN_WARNING "Logical zone size(%d) < hardware blocksize(%u)\n",
-		orig_zonesize, opt.blocksize);
+		orig_zonesize, blocksize);
 	goto out_freebh;
+#ifndef IGNORE_WRONG_MULTI_VOLUME_SPECS
+out_no_support:
+	printk(KERN_WARNING "Multi-volume disks not supported.\n");
+	goto out_freebh;
+#endif
 out_unknown_format:
 	if (!silent)
 		printk(KERN_WARNING "Unable to identify CD-ROM format.\n");
 
 out_freebh:
 	brelse(bh);
-out_freesbi:
-	if (opt.iocharset)
-		kfree(opt.iocharset);
-	kfree(sbi);
-	s->s_fs_info = NULL;
-	return -EINVAL;
+out_unlock:
+	return NULL;
 }
 
-static int isofs_statfs (struct super_block *sb, struct kstatfs *buf)
+static int isofs_statfs (struct super_block *sb, struct statfs *buf)
 {
 	buf->f_type = ISOFS_SUPER_MAGIC;
 	buf->f_bsize = sb->s_blocksize;
-	buf->f_blocks = (ISOFS_SB(sb)->s_nzones
-                  << (ISOFS_SB(sb)->s_log_zone_size - sb->s_blocksize_bits));
+	buf->f_blocks = (sb->u.isofs_sb.s_nzones
+                  << (sb->u.isofs_sb.s_log_zone_size - sb->s_blocksize_bits));
 	buf->f_bfree = 0;
 	buf->f_bavail = 0;
-	buf->f_files = ISOFS_SB(sb)->s_ninodes;
+	buf->f_files = sb->u.isofs_sb.s_ninodes;
 	buf->f_ffree = 0;
 	buf->f_namelen = NAME_MAX;
 	return 0;
@@ -921,32 +888,30 @@ static int isofs_statfs (struct super_block *sb, struct kstatfs *buf)
  * or getblk() if they are not.  Returns the number of blocks inserted
  * (0 == error.)
  */
-int isofs_get_blocks(struct inode *inode, sector_t iblock_s,
-		     struct buffer_head **bh, unsigned long nblocks)
+int isofs_get_blocks(struct inode *inode, long iblock,
+		     struct buffer_head **bh_result, unsigned long nblocks)
 {
 	unsigned long b_off;
 	unsigned offset, sect_size;
 	unsigned int firstext;
-	unsigned long nextblk, nextoff;
-	long iblock = (long)iblock_s;
+	unsigned long nextino;
 	int section, rv;
-	struct iso_inode_info *ei = ISOFS_I(inode);
+	unsigned int blocksize = inode->i_sb->s_blocksize;
 
 	lock_kernel();
 
 	rv = 0;
-	if (iblock < 0 || iblock != iblock_s) {
-		printk("isofs_get_blocks: block number too large\n");
+	if (iblock < 0) {
+		printk("isofs_get_blocks: block < 0\n");
 		goto abort;
 	}
 
 	b_off = iblock;
 	
 	offset    = 0;
-	firstext  = ei->i_first_extent;
-	sect_size = ei->i_section_size >> ISOFS_BUFFER_BITS(inode);
-	nextblk   = ei->i_next_section_block;
-	nextoff   = ei->i_next_section_offset;
+	firstext  = inode->u.isofs_i.i_first_extent;
+	sect_size = inode->u.isofs_i.i_section_size >> ISOFS_BUFFER_BITS(inode);
+	nextino   = inode->u.isofs_i.i_next_section_ino;
 	section   = 0;
 
 	while ( nblocks ) {
@@ -963,45 +928,45 @@ int isofs_get_blocks(struct inode *inode, sector_t iblock_s,
 			goto abort;
 		}
 		
-		if (nextblk) {
+		if (nextino) {
 			while (b_off >= (offset + sect_size)) {
 				struct inode *ninode;
 				
 				offset += sect_size;
-				if (nextblk == 0)
+				if (nextino == 0)
 					goto abort;
-				ninode = isofs_iget(inode->i_sb, nextblk, nextoff);
+				ninode = iget(inode->i_sb, nextino);
 				if (!ninode)
 					goto abort;
-				firstext  = ISOFS_I(ninode)->i_first_extent;
-				sect_size = ISOFS_I(ninode)->i_section_size >> ISOFS_BUFFER_BITS(ninode);
-				nextblk   = ISOFS_I(ninode)->i_next_section_block;
-				nextoff   = ISOFS_I(ninode)->i_next_section_offset;
+				firstext  = ninode->u.isofs_i.i_first_extent;
+				sect_size = ninode->u.isofs_i.i_section_size;
+				nextino   = ninode->u.isofs_i.i_next_section_ino;
 				iput(ninode);
 				
 				if (++section > 100) {
 					printk("isofs_get_blocks: More than 100 file sections ?!?, aborting...\n");
-					printk("isofs_get_blocks: block=%ld firstext=%u sect_size=%u "
-					       "nextblk=%lu nextoff=%lu\n",
-					       iblock, firstext, (unsigned) sect_size,
-					       nextblk, nextoff);
+					printk("isofs_get_blocks: ino=%lu block=%ld firstext=%u sect_size=%u nextino=%lu\n",
+					       inode->i_ino, iblock, firstext, (unsigned) sect_size, nextino);
 					goto abort;
 				}
 			}
 		}
 		
-		if ( *bh ) {
-			map_bh(*bh, inode->i_sb, firstext + b_off - offset);
+		if ( *bh_result ) {
+			(*bh_result)->b_dev      = inode->i_dev;
+			(*bh_result)->b_blocknr  = firstext + b_off - offset;
+			(*bh_result)->b_state   |= (1UL << BH_Mapped);
 		} else {
-			*bh = sb_getblk(inode->i_sb, firstext+b_off-offset);
-			if ( !*bh )
+			*bh_result = getblk(inode->i_dev, firstext+b_off-offset, blocksize);
+			if ( !*bh_result )
 				goto abort;
 		}
-		bh++;	/* Next buffer head */
+		bh_result++;	/* Next buffer head */
 		b_off++;	/* Next buffer offset */
 		nblocks--;
 		rv++;
 	}
+
 
 abort:
 	unlock_kernel();
@@ -1011,10 +976,10 @@ abort:
 /*
  * Used by the standard interfaces.
  */
-static int isofs_get_block(struct inode *inode, sector_t iblock,
+static int isofs_get_block(struct inode *inode, long iblock,
 		    struct buffer_head *bh_result, int create)
 {
-	if (create) {
+	if ( create ) {
 		printk("isofs_get_block: Kernel tries to allocate a block\n");
 		return -EROFS;
 	}
@@ -1022,7 +987,7 @@ static int isofs_get_block(struct inode *inode, sector_t iblock,
 	return isofs_get_blocks(inode, iblock, &bh_result, 1) ? 0 : -EIO;
 }
 
-static int isofs_bmap(struct inode *inode, sector_t block)
+static int isofs_bmap(struct inode *inode, int block)
 {
 	struct buffer_head dummy;
 	int error;
@@ -1035,12 +1000,12 @@ static int isofs_bmap(struct inode *inode, sector_t block)
 	return 0;
 }
 
-struct buffer_head *isofs_bread(struct inode *inode, sector_t block)
+struct buffer_head *isofs_bread(struct inode *inode, unsigned int bufsize, unsigned int block)
 {
-	sector_t blknr = isofs_bmap(inode, block);
+	unsigned int blknr = isofs_bmap(inode, block);
 	if (!blknr)
 		return NULL;
-	return sb_bread(inode->i_sb, blknr);
+	return bread(inode->i_dev, blknr, bufsize);
 }
 
 static int isofs_readpage(struct file *file, struct page *page)
@@ -1048,57 +1013,54 @@ static int isofs_readpage(struct file *file, struct page *page)
 	return block_read_full_page(page,isofs_get_block);
 }
 
-static sector_t _isofs_bmap(struct address_space *mapping, sector_t block)
+static int _isofs_bmap(struct address_space *mapping, long block)
 {
 	return generic_block_bmap(mapping,block,isofs_get_block);
 }
 
 static struct address_space_operations isofs_aops = {
-	.readpage = isofs_readpage,
-	.sync_page = block_sync_page,
-	.bmap = _isofs_bmap
+	readpage: isofs_readpage,
+	sync_page: block_sync_page,
+	bmap: _isofs_bmap
 };
 
 static inline void test_and_set_uid(uid_t *p, uid_t value)
 {
-	if (value)
+	if(value) {
 		*p = value;
+	}
 }
 
 static inline void test_and_set_gid(gid_t *p, gid_t value)
 {
-        if (value)
+        if(value) {
                 *p = value;
+        }
 }
 
-static int isofs_read_level3_size(struct inode *inode)
+static int isofs_read_level3_size(struct inode * inode)
 {
+	unsigned long f_pos = inode->i_ino;
 	unsigned long bufsize = ISOFS_BUFFER_SIZE(inode);
-	int high_sierra = ISOFS_SB(inode->i_sb)->s_high_sierra;
+	int high_sierra = inode->i_sb->u.isofs_sb.s_high_sierra;
 	struct buffer_head * bh = NULL;
-	unsigned long block, offset, block_saved, offset_saved;
+	unsigned long block, offset;
 	int i = 0;
 	int more_entries = 0;
 	struct iso_directory_record * tmpde = NULL;
-	struct iso_inode_info *ei = ISOFS_I(inode);
 
 	inode->i_size = 0;
+	inode->u.isofs_i.i_next_section_ino = 0;
 
-	/* The first 16 blocks are reserved as the System Area.  Thus,
-	 * no inodes can appear in block 0.  We use this to flag that
-	 * this is the last section. */
-	ei->i_next_section_block = 0;
-	ei->i_next_section_offset = 0;
-
-	block = ei->i_iget5_block;
-	offset = ei->i_iget5_offset;
+	block = f_pos >> ISOFS_BUFFER_BITS(inode);
+	offset = f_pos & (bufsize-1);
 
 	do {
 		struct iso_directory_record * de;
 		unsigned int de_len;
 
 		if (!bh) {
-			bh = sb_bread(inode->i_sb, block);
+			bh = bread(inode->i_dev, block, bufsize);
 			if (!bh)
 				goto out_noread;
 		}
@@ -1108,13 +1070,12 @@ static int isofs_read_level3_size(struct inode *inode)
 		if (de_len == 0) {
 			brelse(bh);
 			bh = NULL;
-			++block;
+			f_pos = (f_pos + ISOFS_BLOCK_SIZE) & ~(ISOFS_BLOCK_SIZE - 1);
+			block = f_pos >> ISOFS_BUFFER_BITS(inode);
 			offset = 0;
 			continue;
 		}
 
-		block_saved = block;
-		offset_saved = offset;
 		offset += de_len;
 
 		/* Make sure we have a full directory entry */
@@ -1131,28 +1092,28 @@ static int isofs_read_level3_size(struct inode *inode)
 			brelse(bh);
 			bh = NULL;
 			if (offset) {
-				bh = sb_bread(inode->i_sb, block);
+				bh = bread(inode->i_dev, block, bufsize);
 				if (!bh)
 					goto out_noread;
-				memcpy((void *)tmpde+slop, bh->b_data, offset);
+				memcpy((void *) tmpde + slop, bh->b_data, offset);
 			}
 			de = tmpde;
 		}
 
 		inode->i_size += isonum_733(de->size);
-		if (i == 1) {
-			ei->i_next_section_block = block_saved;
-			ei->i_next_section_offset = offset_saved;
-		}
+		if (i == 1)
+			inode->u.isofs_i.i_next_section_ino = f_pos;
 
 		more_entries = de->flags[-high_sierra] & 0x80;
 
+		f_pos += de_len;
 		i++;
-		if (i > 100)
+		if(i > 100)
 			goto out_toomany;
-	} while (more_entries);
+	} while(more_entries);
 out:
-	kfree(tmpde);
+	if (tmpde)
+		kfree(tmpde);
 	if (bh)
 		brelse(bh);
 	return 0;
@@ -1171,32 +1132,29 @@ out_noread:
 out_toomany:
 	printk(KERN_INFO "isofs_read_level3_size: "
 		"More than 100 file sections ?!?, aborting...\n"
-	  	"isofs_read_level3_size: inode=%lu\n",
-		inode->i_ino);
+	  	"isofs_read_level3_size: inode=%lu ino=%lu\n",
+		inode->i_ino, f_pos);
 	goto out;
 }
 
-static void isofs_read_inode(struct inode *inode)
+static void isofs_read_inode(struct inode * inode)
 {
 	struct super_block *sb = inode->i_sb;
-	struct isofs_sb_info *sbi = ISOFS_SB(sb);
 	unsigned long bufsize = ISOFS_BUFFER_SIZE(inode);
-	unsigned long block;
-	int high_sierra = sbi->s_high_sierra;
+	int block = inode->i_ino >> ISOFS_BUFFER_BITS(inode);
+	int high_sierra = sb->u.isofs_sb.s_high_sierra;
 	struct buffer_head * bh = NULL;
 	struct iso_directory_record * de;
 	struct iso_directory_record * tmpde = NULL;
 	unsigned int de_len;
 	unsigned long offset;
-	struct iso_inode_info *ei = ISOFS_I(inode);
+	int volume_seq_no, i;
 
-	block = ei->i_iget5_block;
-	bh = sb_bread(inode->i_sb, block);
+	bh = bread(inode->i_dev, block, bufsize);
 	if (!bh)
 		goto out_badread;
 
-	offset = ei->i_iget5_offset;
-
+	offset = (inode->i_ino & (bufsize - 1));
 	de = (struct iso_directory_record *) (bh->b_data + offset);
 	de_len = *(unsigned char *) de;
 
@@ -1210,19 +1168,15 @@ static void isofs_read_inode(struct inode *inode)
 		}
 		memcpy(tmpde, bh->b_data + offset, frag1);
 		brelse(bh);
-		bh = sb_bread(inode->i_sb, ++block);
+		bh = bread(inode->i_dev, ++block, bufsize);
 		if (!bh)
 			goto out_badread;
 		memcpy((char *)tmpde+frag1, bh->b_data, de_len - frag1);
 		de = tmpde;
 	}
 
-	inode->i_ino = isofs_get_ino(ei->i_iget5_block,
-				     ei->i_iget5_offset,
-				     ISOFS_BUFFER_BITS(inode));
-
 	/* Assume it is a normal-format file unless told otherwise */
-	ei->i_file_format = isofs_file_normal;
+	inode->u.isofs_i.i_file_format = isofs_file_normal;
 
 	if (de->flags[-high_sierra] & 2) {
 		inode->i_mode = S_IRUGO | S_IXUGO | S_IFDIR;
@@ -1233,35 +1187,55 @@ static void isofs_read_inode(struct inode *inode)
 				       do it the hard way. */
 	} else {
  		/* Everybody gets to read the file. */
-		inode->i_mode = sbi->s_mode;
+		inode->i_mode = inode->i_sb->u.isofs_sb.s_mode;
 		inode->i_nlink = 1;
 	        inode->i_mode |= S_IFREG;
+		/* If there are no periods in the name,
+		 * then set the execute permission bit
+		 */
+		for(i=0; i< de->name_len[0]; i++)
+			if(de->name[i]=='.' || de->name[i]==';')
+				break;
+		if(i == de->name_len[0] || de->name[i] == ';')
+			inode->i_mode |= S_IXUGO; /* execute permission */
 	}
-	inode->i_uid = sbi->s_uid;
-	inode->i_gid = sbi->s_gid;
+	inode->i_uid = inode->i_sb->u.isofs_sb.s_uid;
+	inode->i_gid = inode->i_sb->u.isofs_sb.s_gid;
 	inode->i_blocks = inode->i_blksize = 0;
 
-	ei->i_format_parm[0] = 0;
-	ei->i_format_parm[1] = 0;
-	ei->i_format_parm[2] = 0;
 
-	ei->i_section_size = isonum_733 (de->size);
-	if (de->flags[-high_sierra] & 0x80) {
+	inode->u.isofs_i.i_section_size = isonum_733 (de->size);
+	if(de->flags[-high_sierra] & 0x80) {
 		if(isofs_read_level3_size(inode)) goto fail;
 	} else {
-		ei->i_next_section_block = 0;
-		ei->i_next_section_offset = 0;
 		inode->i_size = isonum_733 (de->size);
 	}
 
 	/*
+	 * The ISO-9660 filesystem only stores 32 bits for file size.
+	 * mkisofs handles files up to 2GB-2 = 2147483646 = 0x7FFFFFFE bytes
+	 * in size. This is according to the large file summit paper from 1996.
+	 * WARNING: ISO-9660 filesystems > 1 GB and even > 2 GB are fully
+	 *	    legal. Do not prevent to use DVD's schilling@fokus.gmd.de
+	 */
+	if ((inode->i_size < 0 || inode->i_size > 0x7FFFFFFE) &&
+	    inode->i_sb->u.isofs_sb.s_cruft == 'n') {
+		printk(KERN_WARNING "Warning: defective CD-ROM.  "
+		       "Enabling \"cruft\" mount option.\n");
+		inode->i_sb->u.isofs_sb.s_cruft = 'y';
+	}
+
+	/*
 	 * Some dipshit decided to store some other bit of information
-	 * in the high byte of the file length.  Truncate size in case
-	 * this CDROM was mounted with the cruft option.
+	 * in the high byte of the file length.  Catch this and holler.
+	 * WARNING: this will make it impossible for a file to be > 16MB
+	 * on the CDROM.
 	 */
 
-	if (sbi->s_cruft == 'y')
+	if (inode->i_sb->u.isofs_sb.s_cruft == 'y' &&
+	    inode->i_size & 0xff000000) {
 		inode->i_size &= 0x00ffffff;
+	}
 
 	if (de->interleave[0]) {
 		printk("Interleaved files not (yet) supported.\n");
@@ -1284,15 +1258,11 @@ static void isofs_read_inode(struct inode *inode)
 	}
 #endif
 
-	inode->i_mtime.tv_sec =
-	inode->i_atime.tv_sec =
-	inode->i_ctime.tv_sec = iso_date(de->date, high_sierra);
-	inode->i_mtime.tv_nsec =
-	inode->i_atime.tv_nsec =
-	inode->i_ctime.tv_nsec = 0;
+	inode->i_mtime = inode->i_atime = inode->i_ctime =
+		iso_date(de->date, high_sierra);
 
-	ei->i_first_extent = (isonum_733 (de->extent) +
-			      isonum_711 (de->ext_attr_length));
+	inode->u.isofs_i.i_first_extent = (isonum_733 (de->extent) +
+					   isonum_711 (de->ext_attr_length));
 
 	/* Set the number of blocks for stat() - should be done before RR */
 	inode->i_blksize = PAGE_CACHE_SIZE; /* For stat() only */
@@ -1306,138 +1276,114 @@ static void isofs_read_inode(struct inode *inode)
 	if (!high_sierra) {
 		parse_rock_ridge_inode(de, inode);
 		/* if we want uid/gid set, override the rock ridge setting */
-		test_and_set_uid(&inode->i_uid, sbi->s_uid);
-		test_and_set_gid(&inode->i_gid, sbi->s_gid);
+		test_and_set_uid(&inode->i_uid, inode->i_sb->u.isofs_sb.s_uid);
+		test_and_set_gid(&inode->i_gid, inode->i_sb->u.isofs_sb.s_gid);
+	}
+
+	/* get the volume sequence number */
+	volume_seq_no = isonum_723 (de->volume_sequence_number) ;
+
+	/*
+	 * Disable checking if we see any volume number other than 0 or 1.
+	 * We could use the cruft option, but that has multiple purposes, one
+	 * of which is limiting the file size to 16Mb.  Thus we silently allow
+	 * volume numbers of 0 to go through without complaining.
+	 */
+	if (inode->i_sb->u.isofs_sb.s_cruft == 'n' &&
+	    (volume_seq_no != 0) && (volume_seq_no != 1)) {
+		printk(KERN_WARNING "Warning: defective CD-ROM "
+		       "(volume sequence number %d). "
+		       "Enabling \"cruft\" mount option.\n", volume_seq_no);
+		inode->i_sb->u.isofs_sb.s_cruft = 'y';
 	}
 
 	/* Install the inode operations vector */
-	if (S_ISREG(inode->i_mode)) {
-		inode->i_fop = &generic_ro_fops;
-		switch ( ei->i_file_format ) {
-#ifdef CONFIG_ZISOFS
-		case isofs_file_compressed:
-			inode->i_data.a_ops = &zisofs_aops;
-			break;
-#endif
-		default:
-			inode->i_data.a_ops = &isofs_aops;
-			break;
-		}
-	} else if (S_ISDIR(inode->i_mode)) {
-		inode->i_op = &isofs_dir_inode_operations;
-		inode->i_fop = &isofs_dir_operations;
-	} else if (S_ISLNK(inode->i_mode)) {
-		inode->i_op = &page_symlink_inode_operations;
-		inode->i_data.a_ops = &isofs_symlink_aops;
+#ifndef IGNORE_WRONG_MULTI_VOLUME_SPECS
+	if (inode->i_sb->u.isofs_sb.s_cruft != 'y' &&
+	    (volume_seq_no != 0) && (volume_seq_no != 1)) {
+		printk(KERN_WARNING "Multi-volume CD somehow got mounted.\n");
 	} else
-		/* XXX - parse_rock_ridge_inode() had already set i_rdev. */
-		init_special_inode(inode, inode->i_mode, inode->i_rdev);
-
-out:
+#endif /*IGNORE_WRONG_MULTI_VOLUME_SPECS */
+	{
+		if (S_ISREG(inode->i_mode)) {
+			inode->i_fop = &generic_ro_fops;
+			switch ( inode->u.isofs_i.i_file_format ) {
+#ifdef CONFIG_ZISOFS
+			case isofs_file_compressed:
+				inode->i_data.a_ops = &zisofs_aops;
+				break;
+#endif
+			default:
+				inode->i_data.a_ops = &isofs_aops;
+				break;
+			}
+		} else if (S_ISDIR(inode->i_mode)) {
+			inode->i_op = &isofs_dir_inode_operations;
+			inode->i_fop = &isofs_dir_operations;
+		} else if (S_ISLNK(inode->i_mode)) {
+			inode->i_op = &page_symlink_inode_operations;
+			inode->i_data.a_ops = &isofs_symlink_aops;
+		} else
+			/* XXX - parse_rock_ridge_inode() had already set i_rdev. */
+			init_special_inode(inode, inode->i_mode,
+					   kdev_t_to_nr(inode->i_rdev));
+	}
+ out:
 	if (tmpde)
 		kfree(tmpde);
 	if (bh)
 		brelse(bh);
 	return;
 
-out_badread:
+ out_badread:
 	printk(KERN_WARNING "ISOFS: unable to read i-node block\n");
-fail:
+ fail:
 	make_bad_inode(inode);
 	goto out;
 }
 
-struct isofs_iget5_callback_data {
-	unsigned long block;
-	unsigned long offset;
-};
+#ifdef LEAK_CHECK
+#undef malloc
+#undef free_s
+#undef bread
+#undef brelse
 
-static int isofs_iget5_test(struct inode *ino, void *data)
-{
-	struct iso_inode_info *i = ISOFS_I(ino);
-	struct isofs_iget5_callback_data *d =
-		(struct isofs_iget5_callback_data*)data;
-	return (i->i_iget5_block == d->block)
-	       && (i->i_iget5_offset == d->offset);
+void * leak_check_malloc(unsigned int size){
+  void * tmp;
+  check_malloc++;
+  tmp = kmalloc(size, GFP_KERNEL);
+  return tmp;
 }
 
-static int isofs_iget5_set(struct inode *ino, void *data)
-{
-	struct iso_inode_info *i = ISOFS_I(ino);
-	struct isofs_iget5_callback_data *d =
-		(struct isofs_iget5_callback_data*)data;
-	i->i_iget5_block = d->block;
-	i->i_iget5_offset = d->offset;
-	return 0;
+void leak_check_free_s(void * obj, int size){
+  check_malloc--;
+  return kfree(obj);
 }
 
-/* Store, in the inode's containing structure, the block and block
- * offset that point to the underlying meta-data for the inode.  The
- * code below is otherwise similar to the iget() code in
- * include/linux/fs.h */
-struct inode *isofs_iget(struct super_block *sb,
-			 unsigned long block,
-			 unsigned long offset)
-{
-	unsigned long hashval;
-	struct inode *inode;
-	struct isofs_iget5_callback_data data;
-
-	if (offset >= 1ul << sb->s_blocksize_bits)
-		return NULL;
-
-	data.block = block;
-	data.offset = offset;
-
-	hashval = (block << sb->s_blocksize_bits) | offset;
-
-	inode = iget5_locked(sb, hashval, &isofs_iget5_test,
-			     &isofs_iget5_set, &data);
-
-	if (inode && (inode->i_state & I_NEW)) {
-		sb->s_op->read_inode(inode);
-		unlock_new_inode(inode);
-	}
-
-	return inode;
+struct buffer_head * leak_check_bread(int dev, int block, int size){
+  check_bread++;
+  return bread(dev, block, size);
 }
 
-static struct super_block *isofs_get_sb(struct file_system_type *fs_type,
-	int flags, const char *dev_name, void *data)
-{
-	return get_sb_bdev(fs_type, flags, dev_name, data, isofs_fill_super);
+void leak_check_brelse(struct buffer_head * bh){
+  check_bread--;
+  return brelse(bh);
 }
 
-static struct file_system_type iso9660_fs_type = {
-	.owner		= THIS_MODULE,
-	.name		= "iso9660",
-	.get_sb		= isofs_get_sb,
-	.kill_sb	= kill_block_super,
-	.fs_flags	= FS_REQUIRES_DEV,
-};
+#endif
+
+static DECLARE_FSTYPE_DEV(iso9660_fs_type, "iso9660", isofs_read_super);
 
 static int __init init_iso9660_fs(void)
 {
-	int err = init_inodecache();
-	if (err)
-		goto out;
 #ifdef CONFIG_ZISOFS
+	int err;
+
 	err = zisofs_init();
-	if (err)
-		goto out1;
+	if ( err )
+		return err;
 #endif
-	err = register_filesystem(&iso9660_fs_type);
-	if (err)
-		goto out2;
-	return 0;
-out2:
-#ifdef CONFIG_ZISOFS
-	zisofs_cleanup();
-out1:
-#endif
-	destroy_inodecache();
-out:
-	return err;
+        return register_filesystem(&iso9660_fs_type);
 }
 
 static void __exit exit_iso9660_fs(void)
@@ -1446,11 +1392,11 @@ static void __exit exit_iso9660_fs(void)
 #ifdef CONFIG_ZISOFS
 	zisofs_cleanup();
 #endif
-	destroy_inodecache();
 }
+
+EXPORT_NO_SYMBOLS;
 
 module_init(init_iso9660_fs)
 module_exit(exit_iso9660_fs)
 MODULE_LICENSE("GPL");
-/* Actual filesystem name is iso9660, as requested in filesystems.c */
-MODULE_ALIAS("iso9660");
+

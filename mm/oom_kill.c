@@ -1,4 +1,4 @@
-/*
+ /*
  *  linux/mm/oom_kill.c
  * 
  *  Copyright (C)  1998,2000  Rik van Riel
@@ -15,19 +15,31 @@
  *  kernel subsystems and hints as to where to find out what things do.
  */
 
-#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
 #include <linux/swap.h>
+#include <linux/swapctl.h>
 #include <linux/timex.h>
-#include <linux/jiffies.h>
 
 /* #define DEBUG */
 
 /**
+ * int_sqrt - oom_kill.c internal function, rough approximation to sqrt
+ * @x: integer of which to calculate the sqrt
+ * 
+ * A very rough approximation to the sqrt() function.
+ */
+static unsigned int int_sqrt(unsigned int x)
+{
+	unsigned int out = x;
+	while (x & ~(unsigned int)1) x >>=2, out >>=1;
+	if (x) out -= out >> 2;
+	return (out ? out : 1);
+}	
+
+/**
  * oom_badness - calculate a numeric value for how bad this task has been
  * @p: task struct of which task we should calculate
- * @p: current uptime in seconds
  *
  * The formula used is relatively simple and documented inline in the
  * function. The main rationale is that we want to select a good task
@@ -39,62 +51,38 @@
  * 3) we don't kill anything innocent of eating tons of memory
  * 4) we want to kill the minimum amount of processes (one)
  * 5) we try to kill the process the user expects us to kill, this
- *    algorithm has been meticulously tuned to meet the principle
+ *    algorithm has been meticulously tuned to meet the priniciple
  *    of least surprise ... (be careful when you change it)
  */
-#if !defined(CONFIG_DISABLE_OOM_KILLER)
 
-unsigned long badness(struct task_struct *p, unsigned long uptime)
+static int badness(struct task_struct *p)
 {
-	unsigned long points, cpu_time, run_time, s;
-	struct list_head *tsk;
+	int points, cpu_time, run_time;
 
 	if (!p->mm)
 		return 0;
-
 	/*
 	 * The memory size of the process is the basis for the badness.
 	 */
 	points = p->mm->total_vm;
 
 	/*
-	 * Processes which fork a lot of child processes are likely
-	 * a good choice. We add the vmsize of the childs if they
-	 * have an own mm. This prevents forking servers to flood the
-	 * machine with an endless amount of childs
+	 * CPU time is in seconds and run time is in minutes. There is no
+	 * particular reason for this other than that it turned out to work
+	 * very well in practice. This is not safe against jiffie wraps
+	 * but we don't care _that_ much...
 	 */
-	list_for_each(tsk, &p->children) {
-		struct task_struct *chld;
-		chld = list_entry(tsk, struct task_struct, sibling);
-		if (chld->mm != p->mm && chld->mm)
-			points += chld->mm->total_vm;
-	}
+	cpu_time = (p->times.tms_utime + p->times.tms_stime) >> (SHIFT_HZ + 3);
+	run_time = (jiffies - p->start_time) >> (SHIFT_HZ + 10);
 
-	/*
-	 * CPU time is in tens of seconds and run time is in thousands
-         * of seconds. There is no particular reason for this other than
-         * that it turned out to work very well in practice.
-	 */
-	cpu_time = (cputime_to_jiffies(p->utime) + cputime_to_jiffies(p->stime))
-		>> (SHIFT_HZ + 3);
-
-	if (uptime >= p->start_time.tv_sec)
-		run_time = (uptime - p->start_time.tv_sec) >> 10;
-	else
-		run_time = 0;
-
-	s = int_sqrt(cpu_time);
-	if (s)
-		points /= s;
-	s = int_sqrt(int_sqrt(run_time));
-	if (s)
-		points /= s;
+	points /= int_sqrt(cpu_time);
+	points /= int_sqrt(int_sqrt(run_time));
 
 	/*
 	 * Niced processes are most likely less important, so double
 	 * their badness points.
 	 */
-	if (task_nice(p) > 0)
+	if (p->nice > 0)
 		points *= 2;
 
 	/*
@@ -113,17 +101,6 @@ unsigned long badness(struct task_struct *p, unsigned long uptime)
 	 */
 	if (cap_t(p->cap_effective) & CAP_TO_MASK(CAP_SYS_RAWIO))
 		points /= 4;
-
-	/*
-	 * Adjust the score by oomkilladj.
-	 */
-	if (p->oomkilladj) {
-		if (p->oomkilladj > 0)
-			points <<= p->oomkilladj;
-		else
-			points >>= -(p->oomkilladj);
-	}
-
 #ifdef DEBUG
 	printk(KERN_DEBUG "OOMkill: task %d (%s) got %d points\n",
 	p->pid, p->comm, points);
@@ -133,40 +110,28 @@ unsigned long badness(struct task_struct *p, unsigned long uptime)
 
 /*
  * Simple selection loop. We chose the process with the highest
- * number of 'points'. We expect the caller will lock the tasklist.
+ * number of 'points'. We need the locks to make sure that the
+ * list of task structs doesn't change while we look the other way.
  *
  * (not docbooked, we don't want this one cluttering up the manual)
  */
 static struct task_struct * select_bad_process(void)
 {
-	unsigned long maxpoints = 0;
-	struct task_struct *g, *p;
+	int maxpoints = 0;
+	struct task_struct *p = NULL;
 	struct task_struct *chosen = NULL;
-	struct timespec uptime;
 
-	do_posix_clock_monotonic_gettime(&uptime);
-	do_each_thread(g, p)
-		/* skip the init task with pid == 1 */
-		if (p->pid > 1 && p->oomkilladj != OOM_DISABLE) {
-			unsigned long points;
-
-			/*
-			 * This is in the process of releasing memory so wait it
-			 * to finish before killing some other task by mistake.
-			 */
-			if ((unlikely(test_tsk_thread_flag(p, TIF_MEMDIE)) || (p->flags & PF_EXITING)) &&
-			    !(p->flags & PF_DEAD))
-				return ERR_PTR(-1UL);
-			if (p->flags & PF_SWAPOFF)
-				return p;
-
-			points = badness(p, uptime.tv_sec);
-			if (points > maxpoints || !chosen) {
+	read_lock(&tasklist_lock);
+	for_each_task(p) {
+		if (p->pid) {
+			int points = badness(p);
+			if (points > maxpoints) {
 				chosen = p;
 				maxpoints = points;
 			}
 		}
-	while_each_thread(g, p);
+	}
+	read_unlock(&tasklist_lock);
 	return chosen;
 }
 
@@ -175,22 +140,8 @@ static struct task_struct * select_bad_process(void)
  * CAP_SYS_RAW_IO set, send SIGTERM instead (but it's unlikely that
  * we select a process with CAP_SYS_RAW_IO set).
  */
-static void __oom_kill_task(task_t *p)
+void oom_kill_task(struct task_struct *p)
 {
-	if (p->pid == 1) {
-		WARN_ON(1);
-		printk(KERN_WARNING "tried to kill init!\n");
-		return;
-	}
-
-	task_lock(p);
-	if (!p->mm || p->mm == &init_mm) {
-		WARN_ON(1);
-		printk(KERN_WARNING "tried to kill an mm-less task!\n");
-		task_unlock(p);
-		return;
-	}
-	task_unlock(p);
 	printk(KERN_ERR "Out of Memory: Killed process %d (%s).\n", p->pid, p->comm);
 
 	/*
@@ -198,53 +149,15 @@ static void __oom_kill_task(task_t *p)
 	 * all the memory it needs. That way it should be able to
 	 * exit() and clear out its resources quickly...
 	 */
-	p->time_slice = HZ;
-	set_tsk_thread_flag(p, TIF_MEMDIE);
+	p->counter = 5 * HZ;
+	p->flags |= PF_MEMALLOC | PF_MEMDIE;
 
-	force_sig(SIGKILL, p);
-}
-
-static struct mm_struct *oom_kill_task(task_t *p)
-{
-	struct mm_struct *mm = get_task_mm(p);
-	task_t * g, * q;
-
-	if (!mm)
-		return NULL;
-	if (mm == &init_mm) {
-		mmput(mm);
-		return NULL;
+	/* This process has hardware access, be more careful. */
+	if (cap_t(p->cap_effective) & CAP_TO_MASK(CAP_SYS_RAWIO)) {
+		force_sig(SIGTERM, p);
+	} else {
+		force_sig(SIGKILL, p);
 	}
-
-	__oom_kill_task(p);
-	/*
-	 * kill all processes that share the ->mm (i.e. all threads),
-	 * but are in a different thread group
-	 */
-	do_each_thread(g, q)
-		if (q->mm == mm && q->tgid != p->tgid)
-			__oom_kill_task(q);
-	while_each_thread(g, q);
-
-	return mm;
-}
-
-static struct mm_struct *oom_kill_process(struct task_struct *p)
-{
- 	struct mm_struct *mm;
-	struct task_struct *c;
-	struct list_head *tsk;
-
-	/* Try to kill a child first */
-	list_for_each(tsk, &p->children) {
-		c = list_entry(tsk, struct task_struct, sibling);
-		if (c->mm == p->mm)
-			continue;
-		mm = oom_kill_task(c);
-		if (mm)
-			return mm;
-	}
-	return oom_kill_task(p);
 }
 
 /**
@@ -255,54 +168,90 @@ static struct mm_struct *oom_kill_process(struct task_struct *p)
  * OR try to be smart about which process to kill. Note that we
  * don't have to be perfect here, we just have to be good.
  */
-void out_of_memory(unsigned int __nocast gfp_mask, int order)
+static void oom_kill(void)
 {
-	struct mm_struct *mm = NULL;
-	task_t * p;
-
-	if (printk_ratelimit()) {
-		printk("oom-killer: gfp_mask=0x%x, order=%d\n",
-			gfp_mask, order);
-		show_mem();
-	}
-
-	read_lock(&tasklist_lock);
-retry:
-	p = select_bad_process();
-
-	if (PTR_ERR(p) == -1UL)
-		goto out;
+	struct task_struct *p = select_bad_process(), *q;
 
 	/* Found nothing?!?! Either we hang forever, or we panic. */
-	if (!p) {
-		read_unlock(&tasklist_lock);
+	if (p == NULL)
 		panic("Out of memory and no killable processes...\n");
+
+	/* kill all processes that share the ->mm (i.e. all threads) */
+	read_lock(&tasklist_lock);
+	for_each_task(q) {
+		if(q->mm == p->mm) oom_kill_task(q);
 	}
-
-	mm = oom_kill_process(p);
-	if (!mm)
-		goto retry;
-
- out:
 	read_unlock(&tasklist_lock);
-	if (mm)
-		mmput(mm);
 
 	/*
-	 * Give "p" a good chance of killing itself before we
-	 * retry to allocate memory.
+	 * Make kswapd go out of the way, so "p" has a good chance of
+	 * killing itself before someone else gets the chance to ask
+	 * for more memory.
 	 */
-	__set_current_state(TASK_INTERRUPTIBLE);
-	schedule_timeout(1);
-}
-#else /*--- #if !defined(CONFIG_DISABLE_OOM_KILLER) ---*/
-
-void out_of_memory(unsigned int __nocast gfp_mask, int order) {
-    panic("[out_of_memory]\n");
+	current->policy |= SCHED_YIELD;
+	schedule();
+	return;
 }
 
-unsigned long badness(struct task_struct *p, unsigned long uptime) {
-    return 0UL;
-}
+/**
+ * out_of_memory - is the system out of memory?
+ */
+void out_of_memory(void)
+{
+	static unsigned long first, last, count;
+	unsigned long now, since;
 
-#endif /*--- #else ---*/ /*--- #if !defined(CONFIG_DISABLE_OOM_KILLER) ---*/
+	/*
+	 * This is a trade off for embedded systems that typically
+	 * have no swap devices.  By just returning here we run
+	 * the risk of getblk looping forever and hanging the system. . .
+	 * having your embedded application killed doesn't quite work,
+	 * but neither does hanging the system.  If the apps don't
+	 * completely exhaust memory they'll keep running forever, as our
+	 * QA tests have shown.
+	 */
+#ifdef CONFIG_EMBEDDED_OOM_KILLER
+
+	/*
+	 * Enough swap space left?  Not OOM.
+	 */
+	if (nr_swap_pages > 0)
+		return;
+
+	now = jiffies;
+	since = now - last;
+	last = now;
+
+	/*
+	 * If it's been a long time since last failure,
+	 * we're not oom.
+	 */
+	last = now;
+	if (since > 5*HZ)
+		goto reset;
+
+	/*
+	 * If we haven't tried for at least one second,
+	 * we're not really oom.
+	 */
+	since = now - first;
+	if (since < HZ)
+		return;
+
+	/*
+	 * If we have gotten only a few failures,
+	 * we're not really oom. 
+	 */
+	if (++count < 10)
+		return;
+
+	/*
+	 * Ok, really out of memory. Kill something.
+	 */
+	oom_kill();
+
+reset:
+	first = now;
+	count = 0;
+#endif /* CONFIG_OOM_KILLER */
+}

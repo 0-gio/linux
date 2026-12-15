@@ -1,12 +1,15 @@
 #
 # Makefile for the Linux VLAN layer.
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
+# Note 2! The CFLAGS definition is now in the main makefile...
 
-obj-$(CONFIG_VLAN_8021Q) += 8021q.o
+O_TARGET := 8021q.o
 
-8021q-objs := vlan.o vlan_dev.o
+obj-y := vlan.o vlanproc.o vlan_dev.o
+obj-m := $(O_TARGET)
 
-ifeq ($(CONFIG_PROC_FS),y)
-8021q-objs += vlanproc.o
-endif
-
+include $(TOPDIR)/Rules.make

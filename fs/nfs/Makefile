@@ -1,16 +1,20 @@
 #
 # Makefile for the Linux nfs filesystem routines.
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (not a .c file).
+#
+# Note 2! The CFLAGS definitions are now in the main makefile.
 
-obj-$(CONFIG_NFS_FS) += nfs.o
+O_TARGET := nfs.o
 
-nfs-y 			:= dir.o file.o inode.o nfs2xdr.o pagelist.o \
-			   proc.o read.o symlink.o unlink.o write.o
-nfs-$(CONFIG_ROOT_NFS)	+= nfsroot.o mount_clnt.o      
-nfs-$(CONFIG_NFS_V3)	+= nfs3proc.o nfs3xdr.o
-nfs-$(CONFIG_NFS_V3_ACL)	+= nfs3acl.o
-nfs-$(CONFIG_NFS_V4)	+= nfs4proc.o nfs4xdr.o nfs4state.o nfs4renewd.o \
-			   delegation.o idmap.o \
-			   callback.o callback_xdr.o callback_proc.o
-nfs-$(CONFIG_NFS_DIRECTIO) += direct.o
-nfs-objs		:= $(nfs-y)
+obj-y    := dir.o file.o flushd.o inode.o nfs2xdr.o pagelist.o proc.o \
+	    read.o symlink.o unlink.o write.o
+
+obj-$(CONFIG_ROOT_NFS) += nfsroot.o mount_clnt.o      
+obj-$(CONFIG_NFS_V3) += nfs3proc.o nfs3xdr.o
+
+obj-m   := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

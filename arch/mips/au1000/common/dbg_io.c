@@ -1,15 +1,15 @@
 
 #include <linux/config.h>
 #include <asm/io.h>
-#include <asm/mach-au1x00/au1000.h>
+#include <asm/au1000.h>
 
-#ifdef CONFIG_KGDB
+#ifdef CONFIG_REMOTE_DEBUG
 
 /*
  * FIXME the user should be able to select the
  * uart to be used for debugging.
  */
-#define DEBUG_BASE  UART_DEBUG_BASE
+#define	DEBUG_BASE  UART2_ADDR
 /**/
 
 /* we need uint32 uint8 */
@@ -53,10 +53,10 @@ typedef         unsigned int  uint32;
 #define UART_MOD_CNTRL	0x100	/* Module Control */
 
 /* memory-mapped read/write of the port */
-#define UART16550_READ(y)    (au_readl(DEBUG_BASE + y) & 0xff)
-#define UART16550_WRITE(y,z) (au_writel(z&0xff, DEBUG_BASE + y))
+#define UART16550_READ(y)    (readl(DEBUG_BASE + y) & 0xff)
+#define UART16550_WRITE(y,z) (writel(z&0xff, DEBUG_BASE + y))
 
-extern unsigned long get_au1x00_uart_baud_base(void);
+extern unsigned long get_au1000_uart_baud_base(void);
 extern unsigned long cal_r4koff(void);
 
 void debugInit(uint32 baud, uint8 data, uint8 parity, uint8 stop)
@@ -71,11 +71,11 @@ void debugInit(uint32 baud, uint8 data, uint8 parity, uint8 stop)
 	UART16550_WRITE(UART_IER, 0);
 
 	/* set up baud rate */
-	{
+	{ 
 		uint32 divisor;
 
 		/* set divisor */
-		divisor = get_au1x00_uart_baud_base() / baud;
+		divisor = get_au1000_uart_baud_base() / baud;
 		UART16550_WRITE(UART_CLK, divisor & 0xffff);
 	}
 

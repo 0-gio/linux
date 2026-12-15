@@ -5,7 +5,7 @@
  * Delay routines using a pre-computed "cycles/usec" value.
  *
  * Copyright (C) 1998, 1999 Hewlett-Packard Co
- *	David Mosberger-Tang <davidm@hpl.hp.com>
+ * Copyright (C) 1998, 1999 David Mosberger-Tang <davidm@hpl.hp.com>
  * Copyright (C) 1999 VA Linux Systems
  * Copyright (C) 1999 Walt Drummond <drummond@valinux.com>
  * Copyright (C) 1999 Asit Mallick <asit.k.mallick@intel.com>
@@ -15,16 +15,13 @@
 #include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
-#include <linux/compiler.h>
 
-#include <asm/intrinsics.h>
 #include <asm/processor.h>
 
 static __inline__ void
 ia64_set_itm (unsigned long val)
 {
-	ia64_setreg(_IA64_REG_CR_ITM, val);
-	ia64_srlz_d();
+	__asm__ __volatile__("mov cr.itm=%0;; srlz.d;;" :: "r"(val) : "memory");
 }
 
 static __inline__ unsigned long
@@ -32,29 +29,20 @@ ia64_get_itm (void)
 {
 	unsigned long result;
 
-	result = ia64_getreg(_IA64_REG_CR_ITM);
-	ia64_srlz_d();
+	__asm__ __volatile__("mov %0=cr.itm;; srlz.d;;" : "=r"(result) :: "memory");
 	return result;
 }
 
 static __inline__ void
 ia64_set_itv (unsigned long val)
 {
-	ia64_setreg(_IA64_REG_CR_ITV, val);
-	ia64_srlz_d();
-}
-
-static __inline__ unsigned long
-ia64_get_itv (void)
-{
-	return ia64_getreg(_IA64_REG_CR_ITV);
+	__asm__ __volatile__("mov cr.itv=%0;; srlz.d;;" :: "r"(val) : "memory");
 }
 
 static __inline__ void
 ia64_set_itc (unsigned long val)
 {
-	ia64_setreg(_IA64_REG_AR_ITC, val);
-	ia64_srlz_d();
+	__asm__ __volatile__("mov ar.itc=%0;; srlz.d;;" :: "r"(val) : "memory");
 }
 
 static __inline__ unsigned long
@@ -62,26 +50,26 @@ ia64_get_itc (void)
 {
 	unsigned long result;
 
-	result = ia64_getreg(_IA64_REG_AR_ITC);
-	ia64_barrier();
+	__asm__ __volatile__("mov %0=ar.itc" : "=r"(result) :: "memory");
 #ifdef CONFIG_ITANIUM
-	while (unlikely((__s32) result == -1)) {
-		result = ia64_getreg(_IA64_REG_AR_ITC);
-		ia64_barrier();
-	}
+	while (__builtin_expect ((__s32) result == -1, 0))
+		__asm__ __volatile__("mov %0=ar.itc" : "=r"(result) :: "memory");
 #endif
 	return result;
 }
 
-extern void ia64_delay_loop (unsigned long loops);
-
 static __inline__ void
 __delay (unsigned long loops)
 {
-	if (unlikely(loops < 1))
+        unsigned long saved_ar_lc;
+
+	if (loops < 1)
 		return;
 
-	ia64_delay_loop (loops - 1);
+	__asm__ __volatile__("mov %0=ar.lc;;" : "=r"(saved_ar_lc));
+	__asm__ __volatile__("mov ar.lc=%0;;" :: "r"(loops - 1));
+        __asm__ __volatile__("1:\tbr.cloop.sptk.few 1b;;");
+	__asm__ __volatile__("mov ar.lc=%0" :: "r"(saved_ar_lc));
 }
 
 static __inline__ void
@@ -91,7 +79,7 @@ udelay (unsigned long usecs)
 	unsigned long cycles = usecs*local_cpu_data->cyc_per_usec;
 
 	while (ia64_get_itc() - start < cycles)
-		cpu_relax();
+		/* skip */;
 }
 
 #endif /* _ASM_IA64_DELAY_H */

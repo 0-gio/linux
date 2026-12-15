@@ -38,11 +38,14 @@ struct tc_stats
 	__u32	pps;			/* Current flow packet rate */
 	__u32	qlen;
 	__u32	backlog;
+#ifdef __KERNEL__
+	spinlock_t *lock;
+#endif
 };
 
 struct tc_estimator
 {
-	signed char	interval;
+	char		interval;
 	unsigned char	ewma_log;
 };
 
@@ -100,6 +103,34 @@ struct tc_prio_qopt
 	__u8	priomap[TC_PRIO_MAX+1];	/* Map: logical priority -> PRIO band */
 };
 
+/* CSZ section */
+
+struct tc_csz_qopt
+{
+	int		flows;		/* Maximal number of guaranteed flows */
+	unsigned char	R_log;		/* Fixed point position for round number */
+	unsigned char	delta_log;	/* Log of maximal managed time interval */
+	__u8		priomap[TC_PRIO_MAX+1];	/* Map: logical priority -> CSZ band */
+};
+
+struct tc_csz_copt
+{
+	struct tc_ratespec slice;
+	struct tc_ratespec rate;
+	struct tc_ratespec peakrate;
+	__u32		limit;
+	__u32		buffer;
+	__u32		mtu;
+};
+
+enum
+{
+	TCA_CSZ_UNSPEC,
+	TCA_CSZ_PARMS,
+	TCA_CSZ_RTAB,
+	TCA_CSZ_PTAB,
+};
+
 /* TBF section */
 
 struct tc_tbf_qopt
@@ -117,10 +148,7 @@ enum
 	TCA_TBF_PARMS,
 	TCA_TBF_RTAB,
 	TCA_TBF_PTAB,
-	__TCA_TBF_MAX,
 };
-
-#define TCA_TBF_MAX (__TCA_TBF_MAX - 1)
 
 
 /* TEQL section */
@@ -154,10 +182,7 @@ enum
 	TCA_RED_UNSPEC,
 	TCA_RED_PARMS,
 	TCA_RED_STAB,
-	__TCA_RED_MAX,
 };
-
-#define TCA_RED_MAX (__TCA_RED_MAX - 1)
 
 struct tc_red_qopt
 {
@@ -189,10 +214,7 @@ enum
        TCA_GRED_PARMS,
        TCA_GRED_STAB,
        TCA_GRED_DPS,
-	   __TCA_GRED_MAX,
 };
-
-#define TCA_GRED_MAX (__TCA_GRED_MAX - 1)
 
 #define TCA_SET_OFF TCA_GRED_PARMS
 struct tc_gred_qopt
@@ -221,92 +243,10 @@ struct tc_gred_qopt
 /* gred setup */
 struct tc_gred_sopt
 {
-       __u32		DPs;
-       __u32		def_DP;
-       __u8		grio;
-       __u8		pad1;
-       __u16		pad2;
+       __u32           DPs;
+       __u32           def_DP;
+       __u8            grio;
 };
-
-/* HTB section */
-#define TC_HTB_NUMPRIO		8
-#define TC_HTB_MAXDEPTH		8
-#define TC_HTB_PROTOVER		3 /* the same as HTB and TC's major */
-
-struct tc_htb_opt
-{
-	struct tc_ratespec 	rate;
-	struct tc_ratespec 	ceil;
-	__u32	buffer;
-	__u32	cbuffer;
-	__u32	quantum;
-	__u32	level;		/* out only */
-	__u32	prio;
-};
-struct tc_htb_glob
-{
-	__u32 version;		/* to match HTB/TC */
-    	__u32 rate2quantum;	/* bps->quantum divisor */
-    	__u32 defcls;		/* default class number */
-	__u32 debug;		/* debug flags */
-
-	/* stats */
-	__u32 direct_pkts; /* count of non shapped packets */
-};
-enum
-{
-	TCA_HTB_UNSPEC,
-	TCA_HTB_PARMS,
-	TCA_HTB_INIT,
-	TCA_HTB_CTAB,
-	TCA_HTB_RTAB,
-	__TCA_HTB_MAX,
-};
-
-#define TCA_HTB_MAX (__TCA_HTB_MAX - 1)
-
-struct tc_htb_xstats
-{
-	__u32 lends;
-	__u32 borrows;
-	__u32 giants;	/* too big packets (rate will not be accurate) */
-	__u32 tokens;
-	__u32 ctokens;
-};
-
-/* HFSC section */
-
-struct tc_hfsc_qopt
-{
-	__u16	defcls;		/* default class */
-};
-
-struct tc_service_curve
-{
-	__u32	m1;		/* slope of the first segment in bps */
-	__u32	d;		/* x-projection of the first segment in us */
-	__u32	m2;		/* slope of the second segment in bps */
-};
-
-struct tc_hfsc_stats
-{
-	__u64	work;		/* total work done */
-	__u64	rtwork;		/* work done by real-time criteria */
-	__u32	period;		/* current period */
-	__u32	level;		/* class level in hierarchy */
-};
-
-enum
-{
-	TCA_HFSC_UNSPEC,
-	TCA_HFSC_RSC,
-	TCA_HFSC_FSC,
-	TCA_HFSC_USC,
-	__TCA_HFSC_MAX,
-};
-
-#define TCA_HFSC_MAX (__TCA_HFSC_MAX - 1)
-
 
 /* CBQ section */
 
@@ -353,7 +293,6 @@ struct tc_cbq_ovl
 #define	TC_CBQ_OVL_DROP		3
 #define	TC_CBQ_OVL_RCLASSIC	4
 	unsigned char	priority2;
-	__u16		pad;
 	__u32		penalty;
 };
 
@@ -389,10 +328,9 @@ enum
 	TCA_CBQ_RATE,
 	TCA_CBQ_RTAB,
 	TCA_CBQ_POLICE,
-	__TCA_CBQ_MAX,
 };
 
-#define TCA_CBQ_MAX	(__TCA_CBQ_MAX - 1)
+#define TCA_CBQ_MAX	TCA_CBQ_POLICE
 
 /* dsmark section */
 
@@ -402,11 +340,10 @@ enum {
 	TCA_DSMARK_DEFAULT_INDEX,
 	TCA_DSMARK_SET_TC_INDEX,
 	TCA_DSMARK_MASK,
-	TCA_DSMARK_VALUE,
-	__TCA_DSMARK_MAX,
+	TCA_DSMARK_VALUE
 };
 
-#define TCA_DSMARK_MAX (__TCA_DSMARK_MAX - 1)
+#define TCA_DSMARK_MAX TCA_DSMARK_VALUE
 
 /* ATM  section */
 
@@ -417,76 +354,28 @@ enum {
 	TCA_ATM_HDR,		/* LL header */
 	TCA_ATM_EXCESS,		/* excess traffic class (0 for CLP)  */
 	TCA_ATM_ADDR,		/* PVC address (for output only) */
-	TCA_ATM_STATE,		/* VC state (ATM_VS_*; for output only) */
-	__TCA_ATM_MAX,
+	TCA_ATM_STATE		/* VC state (ATM_VS_*; for output only) */
 };
 
-#define TCA_ATM_MAX	(__TCA_ATM_MAX - 1)
+#define TCA_ATM_MAX	TCA_ATM_STATE
 
-/* Network emulator */
+/* PRIOWRR section */
+#define TCQ_PRIOWRR_BANDS	4
+#define TCQ_MAX_WT			100
+#define TCQ_MAX_ST			((TCQ_MAX_WT*10)/100)
 
 enum
 {
-	TCA_NETEM_UNSPEC,
-	TCA_NETEM_CORR,
-	TCA_NETEM_DELAY_DIST,
-	TCA_NETEM_REORDER,
-	__TCA_NETEM_MAX,
+	PRIOWRR_EFQ1 = 0,
+	PRIOWRR_EFQ2,
+	PRIOWRR_BEQ1,
+	PRIOWRR_BEQ2
 };
 
-#define TCA_NETEM_MAX (__TCA_NETEM_MAX - 1)
-
-struct tc_netem_qopt
+struct tc_priowrr_qopt
 {
-	__u32	latency;	/* added delay (us) */
-	__u32   limit;		/* fifo limit (packets) */
-	__u32	loss;		/* random packet loss (0=none ~0=100%) */
-	__u32	gap;		/* re-ordering gap (0 for none) */
-	__u32   duplicate;	/* random packet dup  (0=none ~0=100%) */
-	__u32	jitter;		/* random jitter in latency (us) */
-};
-
-struct tc_netem_corr
-{
-	__u32	delay_corr;	/* delay correlation */
-	__u32	loss_corr;	/* packet loss correlation */
-	__u32	dup_corr;	/* duplicate correlation  */
-};
-
-struct tc_netem_reorder
-{
-	__u32	probability;
-	__u32	correlation;
-};
-
-#define NETEM_DIST_SCALE	8192
-
-/* LLQ section */
-
-enum {
-	TCA_LLQ_UNSPEC,
-	TCA_LLQ_OPTIONS,
-	__TCA_LLQ_MAX,
-};
-
-#define TCA_LLQ_MAX	(__TCA_LLQ_MAX - 1)
-
-struct tc_llq_copt {
-	__u8 priority;
-	__u8 weight;
-};
-
-struct tc_llq_cinfo {
-	__u8 priority;
-	__u8 weight;
-    long deficit;
-	long quantum;
-};
-
-struct tc_llq_qopt {
-	__s32			       maxq; /* biggest possible quantum in classes */
-	__s32			       minq; /* smallest possible quantum in classes */ 
-	__u32		           defaultclass;
+	__u8 weightmap[TCQ_PRIOWRR_BANDS];
+	__u8 qlenmap[TCQ_PRIOWRR_BANDS];
 };
 
 #endif

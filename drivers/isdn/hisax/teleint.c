@@ -1,4 +1,4 @@
-/* $Id: teleint.c,v 1.16.2.5 2004/01/19 15:31:50 keil Exp $
+/* $Id: teleint.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * low level stuff for TeleInt isdn cards
  *
@@ -10,6 +10,7 @@
  *
  */
 
+#define __NO_VERSION__
 #include <linux/init.h>
 #include "hisax.h"
 #include "isac.h"
@@ -18,7 +19,7 @@
 
 extern const char *CardType[];
 
-static const char *TeleInt_revision = "$Revision: 1.16.2.5 $";
+const char *TeleInt_revision = "$Revision: 1.1.1.1 $";
 
 #define byteout(addr,val) outb(val,addr)
 #define bytein(addr) inb(addr)
@@ -28,16 +29,21 @@ readreg(unsigned int ale, unsigned int adr, u_char off)
 {
 	register u_char ret;
 	int max_delay = 2000;
+	long flags;
 
+	save_flags(flags);
+	cli();
 	byteout(ale, off);
 	ret = HFC_BUSY & bytein(ale);
 	while (ret && --max_delay)
 		ret = HFC_BUSY & bytein(ale);
 	if (!max_delay) {
 		printk(KERN_WARNING "TeleInt Busy not inactive\n");
+		restore_flags(flags);
 		return (0);
 	}
 	ret = bytein(adr);
+	restore_flags(flags);
 	return (ret);
 }
 
@@ -67,16 +73,21 @@ writereg(unsigned int ale, unsigned int adr, u_char off, u_char data)
 {
 	register u_char ret;
 	int max_delay = 2000;
+	long flags;
 
+	save_flags(flags);
+	cli();
 	byteout(ale, off);
 	ret = HFC_BUSY & bytein(ale);
 	while (ret && --max_delay)
 		ret = HFC_BUSY & bytein(ale);
 	if (!max_delay) {
 		printk(KERN_WARNING "TeleInt Busy not inactive\n");
+		restore_flags(flags);
 		return;
 	}
 	byteout(adr, data);
+	restore_flags(flags);
 }
 
 static inline void
@@ -86,6 +97,7 @@ writefifo(unsigned int ale, unsigned int adr, u_char off, u_char * data, int siz
 	register int max_delay = 20000;
 	register int i;
 	
+	/* fifo write without cli because it's allready done  */
 	byteout(ale, off);
 	for (i = 0; i<size; i++) {
 		ret = HFC_BUSY & bytein(ale);
@@ -156,14 +168,16 @@ WriteHFC(struct IsdnCardState *cs, int data, u_char reg, u_char value)
 		debugl1(cs, "hfc W%c %02x %02x", data ? 'D' : 'C', reg, value);
 }
 
-static irqreturn_t
+static void
 TeleInt_interrupt(int intno, void *dev_id, struct pt_regs *regs)
 {
 	struct IsdnCardState *cs = dev_id;
 	u_char val;
-	u_long flags;
 
-	spin_lock_irqsave(&cs->lock, flags);
+	if (!cs) {
+		printk(KERN_WARNING "TeleInt: Spurious interrupt!\n");
+		return;
+	}
 	val = readreg(cs->hw.hfc.addr | 1, cs->hw.hfc.addr, ISAC_ISTA);
       Start_ISAC:
 	if (val)
@@ -176,17 +190,13 @@ TeleInt_interrupt(int intno, void *dev_id, struct pt_regs *regs)
 	}
 	writereg(cs->hw.hfc.addr | 1, cs->hw.hfc.addr, ISAC_MASK, 0xFF);
 	writereg(cs->hw.hfc.addr | 1, cs->hw.hfc.addr, ISAC_MASK, 0x0);
-	spin_unlock_irqrestore(&cs->lock, flags);
-	return IRQ_HANDLED;
 }
 
 static void
 TeleInt_Timer(struct IsdnCardState *cs)
 {
 	int stat = 0;
-	u_long flags;
-	
-	spin_lock_irqsave(&cs->lock, flags);
+
 	if (cs->bcs[0].mode) {
 		stat |= 1;
 		main_irq_hfc(&cs->bcs[0]);
@@ -195,15 +205,11 @@ TeleInt_Timer(struct IsdnCardState *cs)
 		stat |= 2;
 		main_irq_hfc(&cs->bcs[1]);
 	}
-	spin_unlock_irqrestore(&cs->lock, flags);
-	stat = HZ/100;
-	if (!stat)
-		stat = 1;
-	cs->hw.hfc.timer.expires = jiffies + stat;
+	cs->hw.hfc.timer.expires = jiffies + 1;
 	add_timer(&cs->hw.hfc.timer);
 }
 
-static void
+void
 release_io_TeleInt(struct IsdnCardState *cs)
 {
 	del_timer(&cs->hw.hfc.timer);
@@ -215,44 +221,40 @@ release_io_TeleInt(struct IsdnCardState *cs)
 static void
 reset_TeleInt(struct IsdnCardState *cs)
 {
+	long flags;
+
 	printk(KERN_INFO "TeleInt: resetting card\n");
 	cs->hw.hfc.cirm |= HFC_RESET;
 	byteout(cs->hw.hfc.addr | 1, cs->hw.hfc.cirm);	/* Reset On */
-	mdelay(10);
+	save_flags(flags);
+	sti();
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout((30*HZ)/1000);
 	cs->hw.hfc.cirm &= ~HFC_RESET;
 	byteout(cs->hw.hfc.addr | 1, cs->hw.hfc.cirm);	/* Reset Off */
-	mdelay(10);
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout((10*HZ)/1000);
+	restore_flags(flags);
 }
 
 static int
 TeleInt_card_msg(struct IsdnCardState *cs, int mt, void *arg)
 {
-	u_long flags;
-	int delay;
-
 	switch (mt) {
 		case CARD_RESET:
-			spin_lock_irqsave(&cs->lock, flags);
 			reset_TeleInt(cs);
-			spin_unlock_irqrestore(&cs->lock, flags);
 			return(0);
 		case CARD_RELEASE:
 			release_io_TeleInt(cs);
 			return(0);
 		case CARD_INIT:
-			spin_lock_irqsave(&cs->lock, flags);
-			reset_TeleInt(cs);
 			inithfc(cs);
 			clear_pending_isac_ints(cs);
 			initisac(cs);
 			/* Reenable all IRQ */
 			cs->writeisac(cs, ISAC_MASK, 0);
 			cs->writeisac(cs, ISAC_CMDR, 0x41);
-			spin_unlock_irqrestore(&cs->lock, flags);
-			delay = HZ/100;
-			if (!delay)
-				delay = 1;
-			cs->hw.hfc.timer.expires = jiffies + delay;
+			cs->hw.hfc.timer.expires = jiffies + 1;
 			add_timer(&cs->hw.hfc.timer);
 			return(0);
 		case CARD_TEST:
@@ -284,13 +286,15 @@ setup_TeleInt(struct IsdnCard *card)
 	cs->hw.hfc.timer.function = (void *) TeleInt_Timer;
 	cs->hw.hfc.timer.data = (long) cs;
 	init_timer(&cs->hw.hfc.timer);
-	if (!request_region(cs->hw.hfc.addr, 2, "TeleInt isdn")) {
+	if (check_region((cs->hw.hfc.addr), 2)) {
 		printk(KERN_WARNING
 		       "HiSax: %s config port %x-%x already in use\n",
 		       CardType[card->typ],
 		       cs->hw.hfc.addr,
 		       cs->hw.hfc.addr + 2);
 		return (0);
+	} else {
+		request_region(cs->hw.hfc.addr, 2, "TeleInt isdn");
 	}
 	/* HW IO = IO */
 	byteout(cs->hw.hfc.addr, cs->hw.hfc.addr & 0xff);
@@ -322,10 +326,12 @@ setup_TeleInt(struct IsdnCard *card)
 	byteout(cs->hw.hfc.addr | 1, cs->hw.hfc.cirm);
 	byteout(cs->hw.hfc.addr | 1, cs->hw.hfc.ctmt);
 
-	printk(KERN_INFO "TeleInt: defined at 0x%x IRQ %d\n",
-		cs->hw.hfc.addr, cs->irq);
+	printk(KERN_INFO
+	       "TeleInt: defined at 0x%x IRQ %d\n",
+	       cs->hw.hfc.addr,
+	       cs->irq);
 
-	setup_isac(cs);
+	reset_TeleInt(cs);
 	cs->readisac = &ReadISAC;
 	cs->writeisac = &WriteISAC;
 	cs->readisacfifo = &ReadISACfifo;

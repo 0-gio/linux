@@ -1,4 +1,4 @@
-/* $Id: isdnl3.h,v 2.6.6.2 2001/09/23 22:24:49 kai Exp $
+/* $Id: isdnl3.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * This software may be used and distributed according to the terms
  * of the GNU General Public License, incorporated herein by reference.
@@ -20,7 +20,7 @@
 struct stateentry {
 	int state;
 	int primitive;
-	void (*rout) (struct l3_process *, u8, void *);
+	void (*rout) (struct l3_process *, u_char, void *);
 };
 
 #define l3_debug(st, fmt, args...) HiSax_putstatus(st->l1.hardware, "l3 ", fmt, ## args)

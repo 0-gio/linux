@@ -6,9 +6,11 @@
  *  Joliet: Microsoft's Unicode extensions to iso9660
  */
 
-#include <linux/types.h>
+#include <linux/string.h>
 #include <linux/nls.h>
-#include "isofs.h"
+#include <linux/slab.h>
+#include <linux/iso_fs.h>
+#include <asm/unaligned.h>
 
 /*
  * Convert Unicode 16 to UTF8 or ASCII.
@@ -75,8 +77,8 @@ get_joliet_filename(struct iso_directory_record * de, unsigned char *outname, st
 	struct nls_table *nls;
 	unsigned char len = 0;
 
-	utf8 = ISOFS_SB(inode->i_sb)->s_utf8;
-	nls = ISOFS_SB(inode->i_sb)->s_nls_iocharset;
+	utf8 = inode->i_sb->u.isofs_sb.s_utf8;
+	nls = inode->i_sb->u.isofs_sb.s_nls_iocharset;
 
 	if (utf8) {
 		len = wcsntombs_be(outname, de->name,

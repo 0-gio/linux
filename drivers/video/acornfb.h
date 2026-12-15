@@ -47,18 +47,24 @@ union palette {
 };
 
 struct acornfb_par {
-	struct device	*dev;
+	unsigned long	screen_base;
+	unsigned long	screen_base_p;
 	unsigned long	screen_end;
+	unsigned long	screen_size;
 	unsigned int	dram_size;
 	unsigned int	vram_half_sam;
 	unsigned int	palette_size;
 	  signed int	montype;
+	  signed int	currcon;
 	unsigned int	using_vram	: 1;
 	unsigned int	dpms		: 1;
 
 	union palette palette[VIDC_PALETTE_SIZE];
 
-	u32		pseudo_palette[16];
+	union {
+		unsigned short cfb16[16];
+		unsigned long  cfb32[16];
+	} cmap;
 };
 
 struct vidc_timing {

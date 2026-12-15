@@ -1,12 +1,4 @@
 /* This is a module which is used for setting the NFMARK field of an skb. */
-
-/* (C) 1999-2001 Marc Boucher <marc@mbsi.ca>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- */
-
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/ip.h>
@@ -15,14 +7,11 @@
 #include <linux/netfilter_ipv6/ip6_tables.h>
 #include <linux/netfilter_ipv6/ip6t_MARK.h>
 
-MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
-
 static unsigned int
 target(struct sk_buff **pskb,
+       unsigned int hooknum,
        const struct net_device *in,
        const struct net_device *out,
-       unsigned int hooknum,
        const void *targinfo,
        void *userinfo)
 {
@@ -62,7 +51,7 @@ static struct ip6t_target ip6t_mark_reg
 
 static int __init init(void)
 {
-	printk(KERN_DEBUG "registering ipv6 mark target\n");
+	printk(KERN_DEBUG "registreing ipv6 mark target\n");
 	if (ip6t_register_target(&ip6t_mark_reg))
 		return -EINVAL;
 
@@ -76,3 +65,4 @@ static void __exit fini(void)
 
 module_init(init);
 module_exit(fini);
+MODULE_LICENSE("GPL");

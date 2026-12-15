@@ -2,7 +2,7 @@
  *
  *	io_edgeport.h	Edgeport Linux Interface definitions
  *
- *	Copyright (C) 2000 Inside Out Networks, Inc.
+ *	Copyright (c) 2000 Inside Out Networks, Inc.
  *
  *	This program is free software; you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License as published by
@@ -107,11 +107,11 @@ struct edgeport_product_info {
 
 	__u8	BootMajorVersion;		/* Boot Firmware version: xx. */
 	__u8	BootMinorVersion;		/*	   		  yy. */
-	__le16	BootBuildNumber;		/*		      	  zzzz (LE format) */
+	__u16	BootBuildNumber;		/*		      	  zzzz (LE format) */
 
 	__u8	FirmwareMajorVersion;		/* Operational Firmware version:xx. */
 	__u8	FirmwareMinorVersion;		/*				yy. */
-	__le16	FirmwareBuildNumber;		/*				zzzz (LE format) */
+	__u16	FirmwareBuildNumber;		/*				zzzz (LE format) */
 
 	__u8	ManufactureDescDate[3];		/* MM/DD/YY when descriptor template was compiled */
 	__u8	Unused1[1];			/* Available */
@@ -136,6 +136,7 @@ struct string_block {
 	__u16	Strings[1];			/* Start of string block */
 };
 
+typedef struct string_block STRING_BLOCK, *PSTRING_BLOCK;
 
 
 #endif

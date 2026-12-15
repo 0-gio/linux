@@ -1,4 +1,4 @@
-/* $Id: callc.c,v 2.59.2.4 2004/02/11 13:21:32 keil Exp $
+/* $Id: callc.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Author       Karsten Keil
  * Copyright    by Karsten Keil      <keil@isdn4linux.de>
@@ -7,7 +7,7 @@
  * of the GNU General Public License, incorporated herein by reference.
  *
  * For changes and modifications please read
- * Documentation/isdn/HiSax.cert
+ * ../../../Documentation/isdn/HiSax.cert
  *
  * based on the teles driver from Jan den Ouden
  *
@@ -16,15 +16,22 @@
  *
  */
 
+#define __NO_VERSION__
 #include <linux/module.h>
 #include <linux/init.h>
 #include "hisax.h"
-#include <linux/isdn/capicmd.h>
+#include "../avmb1/capicmd.h"  /* this should be moved in a common place */
 
-const char *lli_revision = "$Revision: 2.59.2.4 $";
+#ifdef MODULE
+#define MOD_USE_COUNT ( GET_USE_COUNT (&__this_module))
+#endif	/* MODULE */
+
+const char *lli_revision = "$Revision: 1.1.1.1 $";
 
 extern struct IsdnCard cards[];
 extern int nrcards;
+extern void HiSax_mod_dec_use_count(struct IsdnCardState *cs);
+extern void HiSax_mod_inc_use_count(struct IsdnCardState *cs);
 
 static int init_b_st(struct Channel *chanp, int incoming);
 static void release_b_st(struct Channel *chanp);
@@ -874,7 +881,7 @@ release_b_st(struct Channel *chanp)
 	} 
 }
 
-static struct Channel
+struct Channel
 *selectfreechannel(struct PStack *st, int bch)
 {
 	struct IsdnCardState *cs = st->l1.hardware;
@@ -918,7 +925,7 @@ static void stat_redir_result(struct IsdnCardState *cs, int chan, ulong result)
 	ic.driver = cs->myid;
 	ic.command = ISDN_STAT_REDIR;
 	ic.arg = chan; 
-	ic.parm.num[0] = result;
+	(ulong)(ic.parm.num[0]) = result;
 	cs->iif.statcallb(&ic);
 } /* stat_redir_result */
 
@@ -1065,6 +1072,7 @@ init_d_st(struct Channel *chanp)
 	setstack_isdnl2(st, tmp);
 	setstack_l3dc(st, chanp);
 	st->lli.userdata = chanp;
+	st->lli.l2writewakeup = NULL;
 	st->l3.l3l4 = dchan_l3l4;
 
 	return 0;
@@ -1246,8 +1254,8 @@ lltrans_handler(struct PStack *st, int pr, void *arg)
 	}
 }
 
-void
-lli_writewakeup(struct PStack *st, int len)
+static void
+ll_writewakeup(struct PStack *st, int len)
 {
 	struct Channel *chanp = st->lli.userdata;
 	isdn_ctrl ic;
@@ -1311,8 +1319,8 @@ init_b_st(struct Channel *chanp, int incoming)
 			setstack_l3bc(st, chanp);
 			st->l2.l2l3 = lldata_handler;
 			st->lli.userdata = chanp;
-			test_and_clear_bit(FLG_LLI_L1WAKEUP, &st->lli.flag);
-			test_and_set_bit(FLG_LLI_L2WAKEUP, &st->lli.flag);
+			st->lli.l1writewakeup = NULL;
+			st->lli.l2writewakeup = ll_writewakeup;
 			st->l2.l2m.debug = chanp->debug & 16;
 			st->l2.debug = chanp->debug & 64;
 			break;
@@ -1323,8 +1331,7 @@ init_b_st(struct Channel *chanp, int incoming)
 		case (ISDN_PROTO_L2_FAX):
 			st->l1.l1l2 = lltrans_handler;
 			st->lli.userdata = chanp;
-			test_and_set_bit(FLG_LLI_L1WAKEUP, &st->lli.flag);
-			test_and_clear_bit(FLG_LLI_L2WAKEUP, &st->lli.flag);
+			st->lli.l1writewakeup = ll_writewakeup;
 			setstack_transl2(st);
 			setstack_l3bc(st, chanp);
 			break;
@@ -1429,7 +1436,7 @@ capi_debug(struct Channel *chanp, capi_msg *cm)
 	HiSax_putstatus(chanp->cs, "Ch", "%d CAPIMSG %s", chanp->chan, tmpbuf);
 }
 
-static void
+void
 lli_got_fac_req(struct Channel *chanp, capi_msg *cm) {
 	if ((cm->para[0] != 3) || (cm->para[1] != 0))
 		return;
@@ -1454,7 +1461,7 @@ lli_got_fac_req(struct Channel *chanp, capi_msg *cm) {
 	}
 }
 
-static void
+void
 lli_got_manufacturer(struct Channel *chanp, struct IsdnCardState *cs, capi_msg *cm) {
 	if ((cs->typ == ISDN_CTYPE_ELSA) || (cs->typ == ISDN_CTYPE_ELSA_PNP) ||
 		(cs->typ == ISDN_CTYPE_ELSA_PCI)) {
@@ -1582,6 +1589,22 @@ HiSax_command(isdn_ctrl * ic)
 					break;
 			}
 			break;
+		case (ISDN_CMD_LOCK):
+			HiSax_mod_inc_use_count(csta);
+#ifdef MODULE
+			if (csta->channel[0].debug & 0x400)
+				HiSax_putstatus(csta, "   LOCK ", "modcnt %lx",
+					MOD_USE_COUNT);
+#endif				/* MODULE */
+			break;
+		case (ISDN_CMD_UNLOCK):
+			HiSax_mod_dec_use_count(csta);
+#ifdef MODULE
+			if (csta->channel[0].debug & 0x400)
+				HiSax_putstatus(csta, " UNLOCK ", "modcnt %lx",
+					MOD_USE_COUNT);
+#endif				/* MODULE */
+			break;
 		case (ISDN_CMD_IOCTL):
 			switch (ic->arg) {
 				case (0):
@@ -1604,6 +1627,14 @@ HiSax_command(isdn_ctrl * ic)
 						csta->cardnr + 1, num);
 					printk(KERN_DEBUG "HiSax: delay card %d set to %d ms\n",
 						csta->cardnr + 1, num);
+					break;
+				case (3):
+					for (i = 0; i < *(unsigned int *) ic->parm.num; i++)
+						HiSax_mod_dec_use_count(NULL);
+					break;
+				case (4):
+					for (i = 0; i < *(unsigned int *) ic->parm.num; i++)
+						HiSax_mod_inc_use_count(NULL);
 					break;
 				case (5):	/* set card in leased mode */
 					num = *(unsigned int *) ic->parm.num;
@@ -1670,6 +1701,12 @@ HiSax_command(isdn_ctrl * ic)
 					chanp->d_st->lli.l4l3(chanp->d_st,
 						DL_ESTABLISH | REQUEST, NULL);
 					break;
+#ifdef MODULE
+				case (55):
+					MOD_USE_COUNT = 0;
+					HiSax_mod_inc_use_count(NULL);
+					break;
+#endif				/* MODULE */
 				case (11):
 					num = csta->debug & DEB_DLOG_HEX;
 					csta->debug = *(unsigned int *) ic->parm.num;
@@ -1745,6 +1782,7 @@ HiSax_writebuf_skb(int id, int chan, int ack, struct sk_buff *skb)
 	struct Channel *chanp;
 	struct PStack *st;
 	int len = skb->len;
+	unsigned long flags;
 	struct sk_buff *nskb;
 
 	if (!csta) {
@@ -1774,6 +1812,8 @@ HiSax_writebuf_skb(int id, int chan, int ack, struct sk_buff *skb)
 			return 0;
 		} else if (chanp->debug & 0x800)
 			link_debug(chanp, 1, "writebuf %d/%d/%d", len, chanp->bcs->tx_cnt,MAX_DATA_MEM);
+		save_flags(flags);
+		cli();
 		nskb = skb_clone(skb, GFP_ATOMIC);
 		if (nskb) {
 			nskb->truesize = nskb->len;
@@ -1788,6 +1828,7 @@ HiSax_writebuf_skb(int id, int chan, int ack, struct sk_buff *skb)
 			dev_kfree_skb(skb);
 		} else
 			len = 0;
+		restore_flags(flags);
 	}
 	return (len);
 }

@@ -37,29 +37,24 @@
 static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev);
 static void rx(struct net_device *dev, int bufnum,
 	       struct archdr *pkthdr, int length);
-static int build_header(struct sk_buff *skb, struct net_device *dev,
-			unsigned short type, uint8_t daddr);
+static int build_header(struct sk_buff *skb, unsigned short type,
+			uint8_t daddr);
 static int prepare_tx(struct net_device *dev, struct archdr *pkt, int length,
 		      int bufnum);
 
 
 struct ArcProto rfc1051_proto =
 {
-	.suffix		= 's',
-	.mtu		= XMTU - RFC1051_HDR_SIZE,
-	.is_ip          = 1,
-	.rx		= rx,
-	.build_header	= build_header,
-	.prepare_tx	= prepare_tx,
-	.continue_tx    = NULL,
-	.ack_tx         = NULL
+	's',
+	XMTU - RFC1051_HDR_SIZE,
+	rx,
+	build_header,
+	prepare_tx
 };
 
 
-static int __init arcnet_rfc1051_init(void)
+void __init arcnet_rfc1051_init(void)
 {
-	printk(VERSION);
-
 	arc_proto_map[ARC_P_IP_RFC1051]
 	    = arc_proto_map[ARC_P_ARP_RFC1051]
 	    = &rfc1051_proto;
@@ -68,18 +63,25 @@ static int __init arcnet_rfc1051_init(void)
 	if (arc_bcast_proto == arc_proto_default)
 		arc_bcast_proto = &rfc1051_proto;
 
+}
+
+
+#ifdef MODULE
+
+int __init init_module(void)
+{
+	printk(VERSION);
+	arcnet_rfc1051_init();
 	return 0;
 }
 
-static void __exit arcnet_rfc1051_exit(void)
+void cleanup_module(void)
 {
 	arcnet_unregister_proto(&rfc1051_proto);
 }
 
-module_init(arcnet_rfc1051_init);
-module_exit(arcnet_rfc1051_exit);
+#endif				/* MODULE */
 
-MODULE_LICENSE("GPL");
 
 /*
  * Determine a packet's protocol ID.
@@ -88,7 +90,7 @@ MODULE_LICENSE("GPL");
  */
 static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	struct archdr *pkt = (struct archdr *) skb->data;
 	struct arc_rfc1051 *soft = &pkt->soft.rfc1051;
 	int hdr_size = ARC_HDR_SIZE + RFC1051_HDR_SIZE;
@@ -125,7 +127,7 @@ static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev)
 static void rx(struct net_device *dev, int bufnum,
 	       struct archdr *pkthdr, int length)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	struct sk_buff *skb;
 	struct archdr *pkt = pkthdr;
 	int ofs;
@@ -166,10 +168,11 @@ static void rx(struct net_device *dev, int bufnum,
 /*
  * Create the ARCnet hard/soft headers for RFC1051.
  */
-static int build_header(struct sk_buff *skb, struct net_device *dev,
-			unsigned short type, uint8_t daddr)
+static int build_header(struct sk_buff *skb, unsigned short type,
+			uint8_t daddr)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct net_device *dev = skb->dev;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	int hdr_size = ARC_HDR_SIZE + RFC1051_HDR_SIZE;
 	struct archdr *pkt = (struct archdr *) skb_push(skb, hdr_size);
 	struct arc_rfc1051 *soft = &pkt->soft.rfc1051;
@@ -220,7 +223,7 @@ static int build_header(struct sk_buff *skb, struct net_device *dev,
 static int prepare_tx(struct net_device *dev, struct archdr *pkt, int length,
 		      int bufnum)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	struct arc_hardware *hard = &pkt->hard;
 	int ofs;
 

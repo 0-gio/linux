@@ -10,10 +10,9 @@
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/ioctl.h>
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/highuid.h>
-#include <linux/net.h>
 
 #include <linux/smb_fs.h>
 #include <linux/smb_mount.h>
@@ -31,32 +30,23 @@ smb_ioctl(struct inode *inode, struct file *filp,
 	int result = -EINVAL;
 
 	switch (cmd) {
-		uid16_t uid16;
-		uid_t uid32;
 	case SMB_IOC_GETMOUNTUID:
-		SET_UID(uid16, server->mnt->mounted_uid);
-		result = put_user(uid16, (uid16_t __user *) arg);
+		result = put_user(NEW_TO_OLD_UID(server->mnt->mounted_uid),
+				  (uid16_t *) arg);
 		break;
 	case SMB_IOC_GETMOUNTUID32:
-		SET_UID(uid32, server->mnt->mounted_uid);
-		result = put_user(uid32, (uid_t __user *) arg);
+		result = put_user(server->mnt->mounted_uid, (uid_t *) arg);
 		break;
 
 	case SMB_IOC_NEWCONN:
 		/* arg is smb_conn_opt, or NULL if no connection was made */
 		if (!arg) {
-			result = 0;
-			smb_lock_server(server);
-			server->state = CONN_RETRIED;
-			printk(KERN_ERR "Connection attempt failed!  [%d]\n",
-			       server->conn_error);
-			smbiod_flush(server);
-			smb_unlock_server(server);
+			result = smb_wakeup(server);
 			break;
 		}
 
 		result = -EFAULT;
-		if (!copy_from_user(&opt, (void __user *)arg, sizeof(opt)))
+		if (!copy_from_user(&opt, (void *)arg, sizeof(opt)))
 			result = smb_newconn(server, &opt);
 		break;
 	default:

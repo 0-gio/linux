@@ -1,17 +1,24 @@
-/* $Id: atomic.h,v 1.3 2001/07/25 16:15:19 bjornw Exp $ */
+/* $Id: atomic.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $ */
 
 #ifndef __ASM_CRIS_ATOMIC__
 #define __ASM_CRIS_ATOMIC__
 
 #include <asm/system.h>
-#include <asm/arch/atomic.h>
 
 /*
  * Atomic operations that C can't guarantee us.  Useful for
  * resource counting etc..
  */
 
-typedef struct { volatile int counter; } atomic_t;
+/*
+ * Make sure gcc doesn't try to be clever and move things around
+ * on us. We need to use _exactly_ the address the user gave us,
+ * not some alias that contains the same information.
+ */
+
+#define __atomic_fool_gcc(x) (*(struct { int a[100]; } *)x)
+
+typedef struct { int counter; } atomic_t;
 
 #define ATOMIC_INIT(i)  { (i) }
 
@@ -20,106 +27,115 @@ typedef struct { volatile int counter; } atomic_t;
 
 /* These should be written in asm but we do it in C for now. */
 
-extern __inline__ void atomic_add(int i, volatile atomic_t *v)
+static __inline__ void atomic_add(int i, volatile atomic_t *v)
 {
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	v->counter += i;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 }
 
-extern __inline__ void atomic_sub(int i, volatile atomic_t *v)
+static __inline__ void atomic_sub(int i, volatile atomic_t *v)
 {
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	v->counter -= i;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 }
 
-extern __inline__ int atomic_add_return(int i, volatile atomic_t *v)
+static __inline__ int atomic_add_return(int i, volatile atomic_t *v)
 {
 	unsigned long flags;
 	int retval;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = (v->counter += i);
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 
-#define atomic_add_negative(a, v)	(atomic_add_return((a), (v)) < 0)
-
-extern __inline__ int atomic_sub_return(int i, volatile atomic_t *v)
+static __inline__ int atomic_sub_return(int i, volatile atomic_t *v)
 {
 	unsigned long flags;
 	int retval;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = (v->counter -= i);
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 
-extern __inline__ int atomic_sub_and_test(int i, volatile atomic_t *v)
+static __inline__ int atomic_sub_and_test(int i, volatile atomic_t *v)
 {
 	int retval;
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = (v->counter -= i) == 0;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 
-extern __inline__ void atomic_inc(volatile atomic_t *v)
+static __inline__ void atomic_inc(volatile atomic_t *v)
 {
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	(v->counter)++;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 }
 
-extern __inline__ void atomic_dec(volatile atomic_t *v)
+static __inline__ void atomic_dec(volatile atomic_t *v)
 {
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	(v->counter)--;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 }
 
-extern __inline__ int atomic_inc_return(volatile atomic_t *v)
+static __inline__ int atomic_inc_return(volatile atomic_t *v)
 {
 	unsigned long flags;
 	int retval;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = (v->counter)++;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 
-extern __inline__ int atomic_dec_return(volatile atomic_t *v)
+static __inline__ int atomic_dec_return(volatile atomic_t *v)
 {
 	unsigned long flags;
 	int retval;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = (v->counter)--;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
-extern __inline__ int atomic_dec_and_test(volatile atomic_t *v)
+static __inline__ int atomic_dec_and_test(volatile atomic_t *v)
 {
 	int retval;
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = --(v->counter) == 0;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 
-extern __inline__ int atomic_inc_and_test(volatile atomic_t *v)
+static __inline__ int atomic_inc_and_test(volatile atomic_t *v)
 {
 	int retval;
 	unsigned long flags;
-	cris_atomic_save(v, flags);
+	save_flags(flags);
+	cli();
 	retval = ++(v->counter) == 0;
-	cris_atomic_restore(v, flags);
+	restore_flags(flags);
 	return retval;
 }
 

@@ -21,7 +21,7 @@ static __inline__ void putc(char c)
 /*
  * This does not append a newline
  */
-static void putstr(const char *s)
+static void puts(const char *s)
 {
 	while (*s) {
 		putc(*s);

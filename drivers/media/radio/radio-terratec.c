@@ -51,6 +51,7 @@
 
 static int io = CONFIG_RADIO_TERRATEC_PORT; 
 static int radio_nr = -1;
+static int users = 0;
 static spinlock_t lock;
 
 struct tt_device
@@ -129,7 +130,7 @@ static int tt_setfreq(struct tt_device *dev, unsigned long freq1)
 	long rest;
      
 	unsigned char buffer[25];		/* we have to bit shift 25 registers */
-	freq = freq1/160;			/* convert the freq. to a nice to handle value */
+	freq = freq1/160;			/* convert the freq. to a nice to handel value */
 	for(i=24;i>-1;i--)
 		buffer[i]=0;
 
@@ -175,7 +176,7 @@ static int tt_setfreq(struct tt_device *dev, unsigned long freq1)
   	return 0;
 }
 
-static int tt_getsigstr(struct tt_device *dev)		/* TODO */
+int tt_getsigstr(struct tt_device *dev)		/* TODO */
 {
 	if (inb(io) & 2)	/* bit set = no signal present	*/
 		return 0;
@@ -185,77 +186,89 @@ static int tt_getsigstr(struct tt_device *dev)		/* TODO */
 
 /* implement the video4linux api */
 
-static int tt_do_ioctl(struct inode *inode, struct file *file,
-		       unsigned int cmd, void *arg)
+static int tt_ioctl(struct video_device *dev, unsigned int cmd, void *arg)
 {
-	struct video_device *dev = video_devdata(file);
 	struct tt_device *tt=dev->priv;
 	
 	switch(cmd)
 	{
 		case VIDIOCGCAP:
 		{
-			struct video_capability *v = arg;
-			memset(v,0,sizeof(*v));
-			v->type=VID_TYPE_TUNER;
-			v->channels=1;
-			v->audios=1;
-			strcpy(v->name, "ActiveRadio");
+			struct video_capability v;
+			v.type=VID_TYPE_TUNER;
+			v.channels=1;
+			v.audios=1;
+			/* No we don't do pictures */
+			v.maxwidth=0;
+			v.maxheight=0;
+			v.minwidth=0;
+			v.minheight=0;
+			strcpy(v.name, "ActiveRadio");
+			if(copy_to_user(arg,&v,sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCGTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner)	/* Only 1 tuner */ 
+			struct video_tuner v;
+			if(copy_from_user(&v, arg,sizeof(v))!=0) 
+				return -EFAULT;
+			if(v.tuner)	/* Only 1 tuner */ 
 				return -EINVAL;
-			v->rangelow=(87*16000);
-			v->rangehigh=(108*16000);
-			v->flags=VIDEO_TUNER_LOW;
-			v->mode=VIDEO_MODE_AUTO;
-			strcpy(v->name, "FM");
-			v->signal=0xFFFF*tt_getsigstr(tt);
+			v.rangelow=(87*16000);
+			v.rangehigh=(108*16000);
+			v.flags=VIDEO_TUNER_LOW;
+			v.mode=VIDEO_MODE_AUTO;
+			strcpy(v.name, "FM");
+			v.signal=0xFFFF*tt_getsigstr(tt);
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
 		case VIDIOCSTUNER:
 		{
-			struct video_tuner *v = arg;
-			if(v->tuner!=0)
+			struct video_tuner v;
+			if(copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if(v.tuner!=0)
 				return -EINVAL;
 			/* Only 1 tuner so no setting needed ! */
 			return 0;
 		}
 		case VIDIOCGFREQ:
-		{
-			unsigned long *freq = arg;
-			*freq = tt->curfreq;
+			if(copy_to_user(arg, &tt->curfreq, sizeof(tt->curfreq)))
+				return -EFAULT;
 			return 0;
-		}
 		case VIDIOCSFREQ:
-		{
-			unsigned long *freq = arg;
-			tt->curfreq = *freq;
+			if(copy_from_user(&tt->curfreq, arg,sizeof(tt->curfreq)))
+				return -EFAULT;
 			tt_setfreq(tt, tt->curfreq);
 			return 0;
-		}
 		case VIDIOCGAUDIO:
 		{	
-			struct video_audio *v = arg;
-			memset(v,0, sizeof(*v));
-			v->flags|=VIDEO_AUDIO_MUTABLE|VIDEO_AUDIO_VOLUME;
-			v->volume=tt->curvol * 6554;
-			v->step=6554;
-			strcpy(v->name, "Radio");
+			struct video_audio v;
+			memset(&v,0, sizeof(v));
+			v.flags|=VIDEO_AUDIO_MUTABLE|VIDEO_AUDIO_VOLUME;
+			v.volume=tt->curvol * 6554;
+			v.step=6554;
+			strcpy(v.name, "Radio");
+			if(copy_to_user(arg,&v, sizeof(v)))
+				return -EFAULT;
 			return 0;			
 		}
 		case VIDIOCSAUDIO:
 		{
-			struct video_audio *v = arg;
-			if(v->audio) 
+			struct video_audio v;
+			if(copy_from_user(&v, arg, sizeof(v))) 
+				return -EFAULT;	
+			if(v.audio) 
 				return -EINVAL;
-			if(v->flags&VIDEO_AUDIO_MUTE) 
+
+			if(v.flags&VIDEO_AUDIO_MUTE) 
 				tt_mute(tt);
 			else
-				tt_setvol(tt,v->volume/6554);
+				tt_setvol(tt,v.volume/6554);	
+
 			return 0;
 		}
 		default:
@@ -263,29 +276,30 @@ static int tt_do_ioctl(struct inode *inode, struct file *file,
 	}
 }
 
-static int tt_ioctl(struct inode *inode, struct file *file,
-		    unsigned int cmd, unsigned long arg)
+static int tt_open(struct video_device *dev, int flags)
 {
-	return video_usercopy(inode, file, cmd, arg, tt_do_ioctl);
+	if(users)
+		return -EBUSY;
+	users++;
+	return 0;
+}
+
+static void tt_close(struct video_device *dev)
+{
+	users--;
 }
 
 static struct tt_device terratec_unit;
 
-static struct file_operations terratec_fops = {
-	.owner		= THIS_MODULE,
-	.open           = video_exclusive_open,
-	.release        = video_exclusive_release,
-	.ioctl		= tt_ioctl,
-	.llseek         = no_llseek,
-};
-
 static struct video_device terratec_radio=
 {
-	.owner		= THIS_MODULE,
-	.name		= "TerraTec ActiveRadio",
-	.type		= VID_TYPE_TUNER,
-	.hardware	= VID_HARDWARE_TERRATEC,
-	.fops           = &terratec_fops,
+	owner:		THIS_MODULE,
+	name:		"TerraTec ActiveRadio",
+	type:		VID_TYPE_TUNER,
+	hardware:	VID_HARDWARE_TERRATEC,
+	open:		tt_open,
+	close:		tt_close,
+	ioctl:		tt_ioctl,
 };
 
 static int __init terratec_init(void)
@@ -325,9 +339,11 @@ static int __init terratec_init(void)
 MODULE_AUTHOR("R.OFFERMANNS & others");
 MODULE_DESCRIPTION("A driver for the TerraTec ActiveRadio Standalone radio card.");
 MODULE_LICENSE("GPL");
-module_param(io, int, 0);
+MODULE_PARM(io, "i");
 MODULE_PARM_DESC(io, "I/O address of the TerraTec ActiveRadio card (0x590 or 0x591)");
-module_param(radio_nr, int, 0);
+MODULE_PARM(radio_nr, "i");
+
+EXPORT_NO_SYMBOLS;
 
 static void __exit terratec_cleanup_module(void)
 {

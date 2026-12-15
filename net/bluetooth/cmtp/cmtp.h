@@ -55,7 +55,7 @@ struct cmtp_conninfo {
 
 struct cmtp_connlist_req {
 	__u32  cnum;
-	struct cmtp_conninfo __user *ci;
+	struct cmtp_conninfo *ci;
 };
 
 int cmtp_add_connection(struct cmtp_connadd_req *req, struct socket *sock);
@@ -87,7 +87,7 @@ struct cmtp_session {
 
 	int ncontroller;
 	int num;
-	struct capi_ctr ctrl;
+	struct capi_ctr *ctrl;
 
 	struct list_head applications;
 
@@ -120,16 +120,19 @@ int  cmtp_attach_device(struct cmtp_session *session);
 void cmtp_detach_device(struct cmtp_session *session);
 
 void cmtp_recv_capimsg(struct cmtp_session *session, struct sk_buff *skb);
+void cmtp_send_capimsg(struct cmtp_session *session, struct sk_buff *skb);
 
 static inline void cmtp_schedule(struct cmtp_session *session)
 {
 	struct sock *sk = session->sock->sk;
 
-	wake_up_interruptible(sk->sk_sleep);
+	wake_up_interruptible(sk->sleep);
 }
 
 /* CMTP init defines */
+int cmtp_init_capi(void);
 int cmtp_init_sockets(void);
+void cmtp_cleanup_capi(void);
 void cmtp_cleanup_sockets(void);
 
 #endif /* __CMTP_H */

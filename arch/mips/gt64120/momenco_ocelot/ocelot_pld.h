@@ -1,10 +1,14 @@
 /*
+ * $Id: ocelot_pld.h,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
+ *
  * Ocelot Board Register Definitions
  *
  * (C) 2001 Red Hat, Inc.
  *
  * GPL'd
+ *
  */
+
 #ifndef __MOMENCO_OCELOT_PLD_H__
 #define __MOMENCO_OCELOT_PLD_H__
 

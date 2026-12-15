@@ -20,7 +20,6 @@
 #include <net/dst.h>
 #include <net/flow.h>
 #include <linux/rtnetlink.h>
-#include <linux/spinlock.h>
 
 struct rt6_info;
 
@@ -58,8 +57,6 @@ struct rt6_info
 		struct rt6_info		*next;
 	} u;
 
-	struct inet6_dev		*rt6i_idev;
-
 #define rt6i_dev			u.dst.dev
 #define rt6i_nexthop			u.dst.neighbour
 #define rt6i_expires			u.dst.expires
@@ -70,12 +67,19 @@ struct rt6_info
 	
 	u32				rt6i_flags;
 	u32				rt6i_metric;
+	u8				rt6i_hoplimit;
 	atomic_t			rt6i_ref;
+
+	union {
+		struct flow_rule	*rt6iu_flowr;
+		struct flow_filter	*rt6iu_filter;
+	} flow_u;
+
+#define rt6i_flowr			flow_u.rt6iu_flowr
+#define rt6i_filter			flow_u.rt6iu_filter
 
 	struct rt6key			rt6i_dst;
 	struct rt6key			rt6i_src;
-
-	u8				rt6i_protocol;
 };
 
 struct fib6_walker_t
@@ -114,10 +118,9 @@ static inline void fib6_walker_unlink(struct fib6_walker_t *w)
 struct rt6_statistics {
 	__u32		fib_nodes;
 	__u32		fib_route_nodes;
-	__u32		fib_rt_alloc;		/* permanent routes	*/
+	__u32		fib_rt_alloc;		/* permanet routes	*/
 	__u32		fib_rt_entries;		/* rt entries in table	*/
 	__u32		fib_rt_cache;		/* cache routes		*/
-	__u32		fib_discarded_routes;
 };
 
 #define RTN_TL_ROOT	0x0001
@@ -165,19 +168,11 @@ extern int			fib6_walk(struct fib6_walker_t *w);
 extern int			fib6_walk_continue(struct fib6_walker_t *w);
 
 extern int			fib6_add(struct fib6_node *root,
-					 struct rt6_info *rt,
-					 struct nlmsghdr *nlh,
-					 void *rtattr,
-					 struct netlink_skb_parms *req);
+					 struct rt6_info *rt);
 
-extern int			fib6_del(struct rt6_info *rt,
-					 struct nlmsghdr *nlh,
-					 void *rtattr,
-					 struct netlink_skb_parms *req);
+extern int			fib6_del(struct rt6_info *rt);
 
-extern void			inet6_rt_notify(int event, struct rt6_info *rt,
-						struct nlmsghdr *nlh,
-						struct netlink_skb_parms *req);
+extern void			inet6_rt_notify(int event, struct rt6_info *rt);
 
 extern void			fib6_run_gc(unsigned long dummy);
 

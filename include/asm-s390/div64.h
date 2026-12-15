@@ -1,9 +1,8 @@
 #ifndef __S390_DIV64
 #define __S390_DIV64
 
-#ifndef __s390x__
-
 /* for do_div "base" needs to be smaller than 2^31-1 */
+ 
 #define do_div(n, base) ({                                      \
 	unsigned long long __n = (n);				\
 	unsigned long __r;					\
@@ -36,14 +35,10 @@
 	     "   ahi  1,1\n"					\
 	     "1: st   1,4+%1\n"					\
              "   lr   %0,0"					\
-	     : "=d" (__r), "=m" (__n)				\
-	     : "d" (base), "m" (__n) : "0", "1", "2", "cc" );	\
+	     : "=d" (__r), "+m" (__n)				\
+	     : "d" (base) : "0", "1", "2", "cc" );		\
 	(n) = (__n);						\
         __r;                                                    \
 })
-
-#else /* __s390x__ */
-#include <asm-generic/div64.h>
-#endif /* __s390x__ */
 
 #endif

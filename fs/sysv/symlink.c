@@ -2,19 +2,24 @@
  *  linux/fs/sysv/symlink.c
  *
  *  Handling of System V filesystem fast symlinks extensions.
- *  Aug 2001, Christoph Hellwig (hch@infradead.org)
+ *  Aug 2001, Christoph Hellwig (hch@caldera.de)
  */
 
-#include "sysv.h"
-#include <linux/namei.h>
+#include <linux/fs.h>
 
-static void *sysv_follow_link(struct dentry *dentry, struct nameidata *nd)
+static int sysv_readlink(struct dentry *dentry, char *buffer, int buflen)
 {
-	nd_set_link(nd, (char *)SYSV_I(dentry->d_inode)->i_data);
-	return NULL;
+	char *s = (char *)dentry->d_inode->u.sysv_i.i_data;
+	return vfs_readlink(dentry, buffer, buflen, s);
+}
+
+static int sysv_follow_link(struct dentry *dentry, struct nameidata *nd)
+{
+	char *s = (char *)dentry->d_inode->u.sysv_i.i_data;
+	return vfs_follow_link(nd, s);
 }
 
 struct inode_operations sysv_fast_symlink_inode_operations = {
-	.readlink	= generic_readlink,
-	.follow_link	= sysv_follow_link,
+	readlink:	sysv_readlink,
+	follow_link:	sysv_follow_link,
 };

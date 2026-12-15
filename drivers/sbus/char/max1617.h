@@ -1,4 +1,4 @@
-/* $Id: max1617.h,v 1.1 2001/04/02 09:59:08 davem Exp $ */
+/* $Id: max1617.h,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $ */
 #ifndef _MAX1617_H
 #define _MAX1617_H
 

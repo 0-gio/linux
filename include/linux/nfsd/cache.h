@@ -11,17 +11,17 @@
 #define NFSCACHE_H
 
 #ifdef __KERNEL__
-#include <linux/in.h>
-#include <linux/uio.h>
+#include <linux/sched.h>
 
 /*
  * Representation of a reply cache entry. The first two members *must*
  * be hash_next and hash_prev.
  */
 struct svc_cacherep {
-	struct hlist_node	c_hash;
-	struct list_head	c_lru;
-
+	struct svc_cacherep *	c_hash_next;
+	struct svc_cacherep *	c_hash_prev;
+	struct svc_cacherep *	c_lru_next;
+	struct svc_cacherep *	c_lru_prev;
 	unsigned char		c_state,	/* unused, inprog, done */
 				c_type,		/* status, buffer */
 				c_secure : 1;	/* req came from port < 1024 */
@@ -32,12 +32,12 @@ struct svc_cacherep {
 	u32			c_vers;
 	unsigned long		c_timestamp;
 	union {
-		struct kvec	u_vec;
+		struct svc_buf	u_buffer;
 		u32		u_status;
 	}			c_u;
 };
 
-#define c_replvec		c_u.u_vec
+#define c_replbuf		c_u.u_buffer
 #define c_replstat		c_u.u_status
 
 /* cache entry states */
