@@ -14,10 +14,9 @@
 #include <linux/list.h>
 #include <linux/init.h>
 #include <linux/mtd/mtd.h>
+#include <linux/buffer_head.h>
 #include <linux/mutex.h>
 #include <linux/mount.h>
-#include <linux/slab.h>
-#include <linux/mtd/partitions.h>
 
 #define ERROR(fmt, args...) printk(KERN_ERR "block2mtd: " fmt "\n" , ## args)
 #define INFO(fmt, args...) printk(KERN_INFO "block2mtd: " fmt "\n" , ## args)
@@ -29,8 +28,6 @@ struct block2mtd_dev {
 	struct block_device *blkdev;
 	struct mtd_info mtd;
 	struct mutex write_mutex;
-	rwlock_t bdev_mutex;
-	char devname[0];
 };
 
 
@@ -55,6 +52,8 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 
 	while (pages) {
 		page = page_read(mapping, index);
+		if (!page)
+			return -ENOMEM;
 		if (IS_ERR(page))
 			return PTR_ERR(page);
 
@@ -65,7 +64,6 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 				memset(page_address(page), 0xff, PAGE_SIZE);
 				set_page_dirty(page);
 				unlock_page(page);
-				balance_dirty_pages_ratelimited(mapping);
 				break;
 			}
 
@@ -82,12 +80,6 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	size_t len = instr->len;
 	int err;
 
-	read_lock(&dev->bdev_mutex);
-	if (!dev->blkdev) {
-		err = -EINVAL;
-		goto done;
-	}
-
 	instr->state = MTD_ERASING;
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_erase(dev, from, len);
@@ -98,11 +90,8 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	} else
 		instr->state = MTD_ERASE_DONE;
 
+	instr->state = MTD_ERASE_DONE;
 	mtd_erase_callback(instr);
-
-done:
-	read_unlock(&dev->bdev_mutex);
-
 	return err;
 }
 
@@ -115,13 +104,14 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 	int index = from >> PAGE_SHIFT;
 	int offset = from & (PAGE_SIZE-1);
 	int cpylen;
-	int err = 0;
 
-	read_lock(&dev->bdev_mutex);
-	if (!dev->blkdev || (from > mtd->size)) {
-		err = -EINVAL;
-		goto done;
-	}
+	if (from > mtd->size)
+		return -EINVAL;
+	if (from + len > mtd->size)
+		len = mtd->size - from;
+
+	if (retlen)
+		*retlen = 0;
 
 	while (len) {
 		if ((offset + len) > PAGE_SIZE)
@@ -131,6 +121,8 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		len = len - cpylen;
 
 		page = page_read(dev->blkdev->bd_inode->i_mapping, index);
+		if (!page)
+			return -ENOMEM;
 		if (IS_ERR(page))
 			return PTR_ERR(page);
 
@@ -143,10 +135,7 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		offset = 0;
 		index++;
 	}
-
-done:
-	read_unlock(&dev->bdev_mutex);
-	return err;
+	return 0;
 }
 
 
@@ -160,6 +149,8 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 	int offset = to & ~PAGE_MASK;	// page offset
 	int cpylen;
 
+	if (retlen)
+		*retlen = 0;
 	while (len) {
 		if ((offset+len) > PAGE_SIZE)
 			cpylen = PAGE_SIZE - offset;	// multiple pages
@@ -168,6 +159,8 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 		len = len - cpylen;
 
 		page = page_read(mapping, index);
+		if (!page)
+			return -ENOMEM;
 		if (IS_ERR(page))
 			return PTR_ERR(page);
 
@@ -176,7 +169,6 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 			memcpy(page_address(page) + offset, buf, cpylen);
 			set_page_dirty(page);
 			unlock_page(page);
-			balance_dirty_pages_ratelimited(mapping);
 		}
 		page_cache_release(page);
 
@@ -195,22 +187,20 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
 	struct block2mtd_dev *dev = mtd->priv;
-	int err = 0;
+	int err;
 
-	read_lock(&dev->bdev_mutex);
-	if (!dev->blkdev) {
-		err = -EINVAL;
-		goto done;
-	}
+	if (!len)
+		return 0;
+	if (to >= mtd->size)
+		return -ENOSPC;
+	if (to + len > mtd->size)
+		len = mtd->size - to;
 
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_write(dev, buf, to, len, retlen);
 	mutex_unlock(&dev->write_mutex);
 	if (err > 0)
 		err = 0;
-
-done:
-	read_unlock(&dev->bdev_mutex);
 	return err;
 }
 
@@ -219,13 +209,10 @@ done:
 static void block2mtd_sync(struct mtd_info *mtd)
 {
 	struct block2mtd_dev *dev = mtd->priv;
-	read_lock(&dev->bdev_mutex);
 	sync_blockdev(dev->blkdev);
-	read_unlock(&dev->bdev_mutex);
 	return;
 }
 
-static void block2mtd_free_bdev(struct block2mtd_dev *dev);
 
 static void block2mtd_free_device(struct block2mtd_dev *dev)
 {
@@ -233,77 +220,33 @@ static void block2mtd_free_device(struct block2mtd_dev *dev)
 		return;
 
 	kfree(dev->mtd.name);
-	block2mtd_free_bdev(dev);
-	kfree(dev);
-}
 
-static void block2mtd_free_bdev(struct block2mtd_dev *dev)
-{
 	if (dev->blkdev) {
 		invalidate_mapping_pages(dev->blkdev->bd_inode->i_mapping,
 					0, -1);
-		blkdev_put(dev->blkdev, FMODE_READ|FMODE_WRITE|FMODE_EXCL);
-		dev->blkdev = NULL;
+		close_bdev_exclusive(dev->blkdev, FMODE_READ|FMODE_WRITE);
 	}
+
+	kfree(dev);
 }
-
-#ifdef TODO
-static int block2mtd_refresh(struct mtd_info *mtd)
-{
-	struct block2mtd_dev *dev = mtd->priv;
-	struct block_device *bdev;
-	dev_t devt;
-	int err = 0;
-
-	/* no other mtd function can run at this point */
-	write_lock(&dev->bdev_mutex);
-
-	/* get the device number for the whole disk */
-	devt = MKDEV(MAJOR(dev->blkdev->bd_dev), 0);
-
-	/* close the old block device */
-	block2mtd_free_bdev(dev);
-
-	/* open the whole disk, issue a partition rescan, then */
-	bdev = open_by_devnum(devt, FMODE_WRITE | FMODE_READ);
-	if (!bdev || !bdev->bd_disk)
-		err = -EINVAL;
-#ifndef CONFIG_MTD_BLOCK2MTD_MODULE
-	else
-		err = rescan_partitions(bdev->bd_disk, bdev);
-#endif
-	if (bdev)
-		close_bdev_exclusive(bdev, FMODE_READ|FMODE_WRITE);
-
-	/* try to open the partition block device again */
-	_open_bdev(dev);
-	write_unlock(&dev->bdev_mutex);
-
-	return err;
-}
-#endif /* TODO */
 
 
 /* FIXME: ensure that mtd->size % erase_size == 0 */
-static struct block2mtd_dev *add_device(char *devname, int erase_size, char *mtdname)
+static struct block2mtd_dev *add_device(char *devname, int erase_size)
 {
-	const fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
 	struct block_device *bdev;
 	struct block2mtd_dev *dev;
-	struct mtd_partition *part;
 	char *name;
 
 	if (!devname)
 		return NULL;
 
-	dev = kzalloc(sizeof(struct block2mtd_dev) + strlen(devname) + 1, GFP_KERNEL);
+	dev = kzalloc(sizeof(struct block2mtd_dev), GFP_KERNEL);
 	if (!dev)
 		return NULL;
 
-	strcpy(dev->devname, devname);
-
 	/* Get a handle on the device */
-	bdev = blkdev_get_by_path(devname, mode, dev);
+	bdev = open_bdev_exclusive(devname, FMODE_READ|FMODE_WRITE, NULL);
 #ifndef MODULE
 	if (IS_ERR(bdev)) {
 
@@ -311,11 +254,9 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size, char *mtd
 		   to resolve the device name by other means. */
 
 		dev_t devt = name_to_dev_t(devname);
-
-		wait_for_device_probe();
-
-		if (devt)
-			bdev = blkdev_get_by_dev(devt, mode, dev);
+		if (devt) {
+			bdev = open_by_devnum(devt, FMODE_WRITE | FMODE_READ);
+		}
 	}
 #endif
 
@@ -331,49 +272,34 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size, char *mtd
 	}
 
 	mutex_init(&dev->write_mutex);
-	rwlock_init(&dev->bdev_mutex);
-
-	if (!mtdname)
-		mtdname = devname;
 
 	/* Setup the MTD structure */
 	/* make the name contain the block device in */
-	name = kasprintf(GFP_KERNEL, "block2mtd: %s", mtdname);
+	name = kmalloc(sizeof("block2mtd: ") + strlen(devname) + 1,
+			GFP_KERNEL);
 	if (!name)
 		goto devinit_err;
 
+	sprintf(name, "block2mtd: %s", devname);
 	dev->mtd.name = name;
 
-	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK & ~(erase_size - 1);
+	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK;
 	dev->mtd.erasesize = erase_size;
 	dev->mtd.writesize = 1;
-	dev->mtd.writebufsize = PAGE_SIZE;
 	dev->mtd.type = MTD_RAM;
 	dev->mtd.flags = MTD_CAP_RAM;
-	dev->mtd._erase = block2mtd_erase;
-	dev->mtd._write = block2mtd_write;
-	dev->mtd._sync = block2mtd_sync;
-	dev->mtd._read = block2mtd_read;
+	dev->mtd.erase = block2mtd_erase;
+	dev->mtd.write = block2mtd_write;
+	dev->mtd.writev = default_mtd_writev;
+	dev->mtd.sync = block2mtd_sync;
+	dev->mtd.read = block2mtd_read;
 	dev->mtd.priv = dev;
 	dev->mtd.owner = THIS_MODULE;
 
-#ifdef TODO
-	dev->mtd.refresh_device = block2mtd_refresh;
-#endif /* TODO */
-
-	part = kzalloc(sizeof(struct mtd_partition), GFP_KERNEL);
-	BUG_ON(!part);
-	*part = (struct mtd_partition) {
-		.offset = 0,
-		.size = dev->mtd.size,
-	};
-	strcpy((char *)part->name, dev->mtd.name);
-
-	if (mtd_device_register(&dev->mtd, part, 1)) {
-		/* Device didn't get added, so free the entry */
+	if (add_mtd_device(&dev->mtd)) {
+		/* Device didnt get added, so free the entry */
 		goto devinit_err;
 	}
-
 	list_add(&dev->list, &blkmtd_device_list);
 	INFO("mtd%d: [%s] erase_size = %dKiB [%d]", dev->mtd.index,
 			dev->mtd.name + strlen("block2mtd: "),
@@ -450,9 +376,9 @@ static char block2mtd_paramline[80 + 12]; /* 80 for device, 12 for erase size */
 
 static int block2mtd_setup2(const char *val)
 {
-	char buf[80 + 12 + 80]; /* 80 for device, 12 for erase size, 80 for name */
+	char buf[80 + 12]; /* 80 for device, 12 for erase size */
 	char *str = buf;
-	char *token[3];
+	char *token[2];
 	char *name;
 	size_t erase_size = PAGE_SIZE;
 	int i, ret;
@@ -463,7 +389,7 @@ static int block2mtd_setup2(const char *val)
 	strcpy(str, val);
 	kill_final_newline(str);
 
-	for (i = 0; i < 3; i++)
+	for (i = 0; i < 2; i++)
 		token[i] = strsep(&str, ",");
 
 	if (str)
@@ -482,10 +408,8 @@ static int block2mtd_setup2(const char *val)
 			parse_err("illegal erase size");
 		}
 	}
-	if (token[2] && (strlen(token[2]) + 1 > 80))
-		parse_err("mtd device name too long");
 
-	add_device(name, erase_size, token[2]);
+	add_device(name, erase_size);
 
 	return 0;
 }
@@ -519,7 +443,7 @@ static int block2mtd_setup(const char *val, struct kernel_param *kp)
 
 
 module_param_call(block2mtd, block2mtd_setup, NULL, NULL, 0200);
-MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>[,<name>]]\"");
+MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>]\"");
 
 static int __init block2mtd_init(void)
 {
@@ -535,7 +459,7 @@ static int __init block2mtd_init(void)
 }
 
 
-static void block2mtd_exit(void)
+static void __devexit block2mtd_exit(void)
 {
 	struct list_head *pos, *next;
 
@@ -543,7 +467,7 @@ static void block2mtd_exit(void)
 	list_for_each_safe(pos, next, &blkmtd_device_list) {
 		struct block2mtd_dev *dev = list_entry(pos, typeof(*dev), list);
 		block2mtd_sync(&dev->mtd);
-		mtd_device_unregister(&dev->mtd);
+		del_mtd_device(&dev->mtd);
 		INFO("mtd%d: [%s] removed", dev->mtd.index,
 				dev->mtd.name + strlen("block2mtd: "));
 		list_del(&dev->list);

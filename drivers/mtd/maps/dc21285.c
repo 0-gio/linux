@@ -1,7 +1,7 @@
 /*
  * MTD map driver for flash on the DC21285 (the StrongARM-110 companion chip)
  *
- * (C) 2000  Nicolas Pitre <nico@fluxnic.net>
+ * (C) 2000  Nicolas Pitre <nico@cam.org>
  *
  * This code is GPL
  */
@@ -143,11 +143,20 @@ static struct map_info dc21285_map = {
 	.copy_from = dc21285_copy_from,
 };
 
+
 /* Partition stuff */
-static const char * const probes[] = { "RedBoot", "cmdlinepart", NULL };
+#ifdef CONFIG_MTD_PARTITIONS
+static struct mtd_partition *dc21285_parts;
+static const char *probes[] = { "RedBoot", "cmdlinepart", NULL };
+#endif
 
 static int __init init_dc21285(void)
 {
+
+#ifdef CONFIG_MTD_PARTITIONS
+	int nrparts;
+#endif
+
 	/* Determine bankwidth */
 	switch (*CSR_SA110_CNTL & (3<<14)) {
 		case SA110_CNTL_ROMWIDTH_8:
@@ -195,7 +204,13 @@ static int __init init_dc21285(void)
 
 	dc21285_mtd->owner = THIS_MODULE;
 
-	mtd_device_parse_register(dc21285_mtd, probes, NULL, NULL, 0);
+#ifdef CONFIG_MTD_PARTITIONS
+	nrparts = parse_mtd_partitions(dc21285_mtd, probes, &dc21285_parts, 0);
+	if (nrparts > 0)
+		add_mtd_partitions(dc21285_mtd, dc21285_parts, nrparts);
+	else
+#endif
+		add_mtd_device(dc21285_mtd);
 
 	if(machine_is_ebsa285()) {
 		/*
@@ -217,7 +232,14 @@ static int __init init_dc21285(void)
 
 static void __exit cleanup_dc21285(void)
 {
-	mtd_device_unregister(dc21285_mtd);
+#ifdef CONFIG_MTD_PARTITIONS
+	if (dc21285_parts) {
+		del_mtd_partitions(dc21285_mtd);
+		kfree(dc21285_parts);
+	} else
+#endif
+		del_mtd_device(dc21285_mtd);
+
 	map_destroy(dc21285_mtd);
 	iounmap(dc21285_map.virt);
 }
@@ -227,5 +249,5 @@ module_exit(cleanup_dc21285);
 
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Nicolas Pitre <nico@fluxnic.net>");
+MODULE_AUTHOR("Nicolas Pitre <nico@cam.org>");
 MODULE_DESCRIPTION("MTD map driver for DC21285 boards");

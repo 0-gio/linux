@@ -8,10 +8,7 @@
 
 #ifdef __powerpc64__
 
-extern char __end_interrupts[];
-
-extern char __prom_init_toc_start[];
-extern char __prom_init_toc_end[];
+extern char _end[];
 
 static inline int in_kernel_text(unsigned long addr)
 {
