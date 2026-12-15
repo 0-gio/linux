@@ -127,7 +127,7 @@ void tmu_qdct_read(const u32 qid, u32 *qdc)
 {
 }
 
-char *get_dma_flags_str(u32 epn, char *buf, size_t buf_len)
+char *get_dma_flags_str(u32 epn, char *buf, int buf_len)
 {
 	return NULL;
 }
@@ -694,7 +694,7 @@ static int proc_gsw_port_rmon_dump(struct seq_file *s, int pos)
 	int ret = 0;
 	struct core_ops *gsw_handle;
 	struct rmon_ops *rmon;
-	char flag_buf[TMU_DMA_FLAG_STR_LEN];
+	char flag_buf[20];
 
 	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
@@ -2372,7 +2372,7 @@ static int proc_gsw_pmac_dump(struct seq_file *s, int pos)
 	u8 i = 0, j = 0;
 	struct pmac_ops *pmac_ops;
 	GSW_return_t ret = 0;
-
+	
 	/* Do the GSW-L configuration */
 	gsw_handle = dp_port_prop[0].ops[GSWIP_L];
 	pmac_ops = &gsw_handle->gsw_pmac_ops;

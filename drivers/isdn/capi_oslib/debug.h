@@ -47,6 +47,7 @@ struct _capi_oslib_open_data;
  */
 void capi_oslib_register_open_data(struct _capi_oslib_open_data *open_data);
 void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data);
+int capi_oslib_dump_open_data(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos);
 char *capi_oslib_capi_error_name(int ret);
 void capi_oslib_dump_open_data_list(char *p);
 

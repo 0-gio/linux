@@ -346,7 +346,7 @@ static int nodes_show(struct seq_file *m, void *v)
 
 static int nodes_show_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, nodes_show, pde_data(inode));
+	return single_open(file, nodes_show, PDE_DATA(inode));
 }
 
 static const struct proc_ops nodes_show_ops = {

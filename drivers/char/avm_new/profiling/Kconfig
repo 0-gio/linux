@@ -5,7 +5,7 @@ config AVM_SIMPLE_PROFILING
 	select AVM_PROM_ENVIRONMENT
 	default y
 	help
-	  Use cat /proc/avm/profile/help to get more information.
+      Use cat cat /proc/avm/profile/help to get more information.
 
 if AVM_SIMPLE_PROFILING
 

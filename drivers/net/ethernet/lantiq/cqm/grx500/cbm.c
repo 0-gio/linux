@@ -3403,6 +3403,11 @@ ALLOC_OK:
 		LOGF_KLOG_INFO("%d\n", cbm_qtable[res[0].tmu_q].refcnt);
 		kfree(res);
 	}
+	if (flags & DP_F_FAST_DSL) {
+		struct cbm_qidt_elm elm = { 0, port_id, 0, 1, 1, 1, 0, 0};
+		struct cbm_qidt_mask mask = { 1, 0, 1, 0, 0, 0, 0, 1};
+		cbm_qidt_set(&elm, &mask, 29);
+	}
 RET_PORT:
 	/*Write only valid, else skip*/
 	data->flags |= CBM_PORT_DP_SET | CBM_PORT_DQ_SET;
@@ -3474,47 +3479,6 @@ int get_wlan_umt_pid_grx500(u32 ep_id, u32 *cbm_pid)
 	return CBM_FAILURE;
 }
 
-s32 checksum_dp_enable(u32 port_id, u32 flags, u32 type)
-{
-	int j, queue_number;
-	struct cbm_qidt_elm qidt_set = { 0 };
-	struct cbm_qidt_mask qidt_mask = { 1, 1, 1, 1, 1, 1, 1, 1 };
-	struct cbm_pmac_port_map *local_entry = NULL;
-	u32 lookup_port = type == DP_F_CHECKSUM ? port_id : CBM_PMAC_NOT_APPL;
-
-	qidt_set.ep = port_id;
-	qidt_mask.ep_mask = 0;
-	local_entry = is_dp_allocated(lookup_port, DP_F_CHECKSUM);
-	if (local_entry) {
-		for (j = 0; j < local_entry->qid_num; j++) {
-			if (flags & CBM_PORT_F_DISABLE)
-				queue_number = 255;
-			else
-				queue_number = local_entry->qids[j];
-			/* FID = 00 */
-			qidt_set.flowidl = 0;
-			qidt_mask.flowid_lmask = 0;
-			qidt_set.flowidh = 0;
-			qidt_mask.flowid_lmask = 0;
-			/* MPE2 = 1 */
-			qidt_set.mpe2 = 1;
-			qidt_mask.mpe2_mask = 0;
-			/* MPE1 don't care */
-			qidt_mask.mpe1_mask = 1;
-			/* Dec = 1 */
-			qidt_set.dec = 1;
-			qidt_mask.dec_mask = 0;
-			/* Enc = 1 */
-			qidt_set.enc = 1;
-			qidt_mask.enc_mask = 0;
-			cbm_qidt_set(&qidt_set,
-				     &qidt_mask,
-				     queue_number);
-		}
-	}
-	return CBM_SUCCESS;
-}
-
 s32 direct_dp_enable(u32 port_id, u32 flags, u32 type)
 {
 	int j, queue_number;
@@ -3524,36 +3488,65 @@ s32 direct_dp_enable(u32 port_id, u32 flags, u32 type)
 
 	qidt_set.ep = port_id;
 	qidt_mask.ep_mask = 0;
-	local_entry = is_dp_allocated(CBM_PMAC_NOT_APPL, DP_F_DIRECTPATH_RX);
+	if (type != DP_F_FAST_DSL) {
+		local_entry = is_dp_allocated(CBM_PMAC_NOT_APPL, DP_F_DIRECTPATH_RX);
+		if (local_entry) {
+			/* Enable/Disable by default */
+			if (flags & CBM_PORT_F_DISABLE)
+				cbm_dequeue_dma_port_uninit(DQM_DIRECTPATH_RX, 0);
+			else
+				dequeue_dma_port_init(DQM_DIRECTPATH_RX,
+						      dqm_port_info[DQM_DIRECTPATH_RX].dma_dt_ctrl,
+						      dqm_port_info[DQM_DIRECTPATH_RX].dma_dt_ch, 0);
+
+			for (j = 0; j < local_entry->qid_num; j++) {
+				if (flags & CBM_PORT_F_DISABLE)
+					queue_number = 255;
+				else
+					queue_number = local_entry->qids[j];
+				qidt_set.flowidl = 0;
+				qidt_mask.flowid_lmask = 0;
+				qidt_set.flowidh = 0;
+				qidt_mask.flowid_hmask = 0;
+				qidt_set.mpe2 = 0;
+				qidt_mask.mpe2_mask = 0;
+				qidt_set.mpe1 = 0;
+				qidt_mask.mpe1_mask = 0;
+				qidt_set.dec = 1;
+				qidt_mask.dec_mask = 0;
+				qidt_set.enc = 1;
+				qidt_mask.enc_mask = 0;
+				cbm_qidt_set(&qidt_set,
+					     &qidt_mask,
+					     queue_number);
+			}
+		}
+	}
+
+	local_entry = is_dp_allocated(CBM_PMAC_NOT_APPL, DP_F_CHECKSUM);
 	if (local_entry) {
 		/* Enable/Disable by default */
 		if (flags & CBM_PORT_F_DISABLE)
-			cbm_dequeue_dma_port_uninit(DQM_DIRECTPATH_RX, 0);
+			cbm_dequeue_dma_port_uninit(DQM_CHECKSUM_ID, 0);
 		else
-			dequeue_dma_port_init(DQM_DIRECTPATH_RX,
-					      dqm_port_info[DQM_DIRECTPATH_RX].dma_dt_ctrl,
-					      dqm_port_info[DQM_DIRECTPATH_RX].dma_dt_ch, 0);
+			dequeue_dma_port_init(DQM_CHECKSUM_ID,
+					      dqm_port_info[DQM_CHECKSUM_ID].dma_dt_ctrl,
+					      dqm_port_info[DQM_CHECKSUM_ID].dma_dt_ch, 0);
 
 		for (j = 0; j < local_entry->qid_num; j++) {
 			if (flags & CBM_PORT_F_DISABLE)
 				queue_number = 255;
 			else
 				queue_number = local_entry->qids[j];
-			/* FID = 00 */
 			qidt_set.flowidl = 0;
 			qidt_mask.flowid_lmask = 0;
 			qidt_set.flowidh = 0;
-			qidt_mask.flowid_hmask = 0;
-			/* MPE2 = 0 */
-			qidt_set.mpe2 = 0;
+			qidt_mask.flowid_lmask = 0;
+			qidt_set.mpe2 = 1;
 			qidt_mask.mpe2_mask = 0;
-			/* MPE1 = 0 */
-			qidt_set.mpe1 = 0;
-			qidt_mask.mpe1_mask = 0;
-			/* Dec = 1 */
+			qidt_mask.mpe1_mask = 1;
 			qidt_set.dec = 1;
 			qidt_mask.dec_mask = 0;
-			/* Enc = 1 */
 			qidt_set.enc = 1;
 			qidt_mask.enc_mask = 0;
 			cbm_qidt_set(&qidt_set,
@@ -3561,11 +3554,46 @@ s32 direct_dp_enable(u32 port_id, u32 flags, u32 type)
 				     queue_number);
 		}
 	}
-
-	checksum_dp_enable(port_id, flags, type);
 	return CBM_SUCCESS;
 }
 
+#if IS_ENABLED(CONFIG_LTQ_DATAPATH_ACA_CSUM_WORKAROUND)
+s32 checksum_dp_enable(u32 port_id, u32 flags, u32 type)
+{
+	int j, queue_number;
+	struct cbm_qidt_elm qidt_set = { 0 };
+	struct cbm_qidt_mask qidt_mask = { 1, 1, 1, 1, 1, 1, 1, 1 };
+	struct cbm_pmac_port_map *local_entry = NULL;
+
+	qidt_set.ep = port_id;
+	qidt_mask.ep_mask = 0;
+	local_entry = is_dp_allocated(port_id, DP_F_CHECKSUM);
+	if (local_entry) {
+		for (j = 0; j < local_entry->qid_num; j++) {
+			if (flags & CBM_PORT_F_DISABLE)
+				queue_number = 255;
+			else
+				queue_number = local_entry->qids[j];
+			qidt_set.flowidl = 0;
+			qidt_mask.flowid_lmask = 0;
+			qidt_set.flowidh = 0;
+			qidt_mask.flowid_lmask = 0;
+			qidt_set.mpe2 = 1;
+			qidt_mask.mpe2_mask = 0;
+			qidt_mask.mpe1_mask = 1;
+			qidt_set.dec = 1;
+			qidt_mask.dec_mask = 0;
+			qidt_set.enc = 1;
+			qidt_mask.enc_mask = 0;
+			cbm_qidt_set(&qidt_set,
+				     &qidt_mask,
+				     queue_number);
+		}
+	}
+	return CBM_SUCCESS;
+}
+
+#endif
 void cbm_restore_qmap(int enable)
 {
 	u8 *ptr, *ptr1;
@@ -3737,6 +3765,7 @@ dp_enable(
 	}
 	spin_lock_irqsave(&cbm_qidt_lock, sys_flag);
 	if (local_entry && ((local_entry->egp_type == DP_F_DIRECT) ||
+			    (local_entry->egp_type == DP_F_FAST_DSL) ||
 			    (local_entry->egp_type == DP_F_DIRECTLINK))) {
 		/*cpu 0 ,*/
 		pr_info("egp_type 0x%x\n", local_entry->egp_type);
@@ -3754,8 +3783,6 @@ dp_enable(
 		direct_dp_enable(port_id, flags, local_entry->egp_type);
 		if ((local_entry->egp_type == DP_F_DIRECT) && (flags & CBM_PORT_F_DISABLE))
 			goto UNLOCK;
-	} else if (local_entry && (local_entry->egp_type & DP_F_FAST_DSL)) {
-		checksum_dp_enable(port_id, flags, local_entry->egp_type);
 	}
 #if IS_ENABLED(CONFIG_LTQ_DATAPATH_ACA_CSUM_WORKAROUND)
 	else if (local_entry && (local_entry->egp_type == DP_F_CHECKSUM))
@@ -5814,15 +5841,6 @@ static int cbm_xrx500_probe(struct platform_device *pdev)
 		}
 	}
 #endif
-
-	/* Initialise the HW checksum DMA channel. It might have multiple users.
-	 * If we would enable it only when needed, we would need refcounting.
-	 * Instead simply keep it enabled.
-	 */
-	dequeue_dma_port_init(DQM_CHECKSUM_ID,
-			      dqm_port_info[DQM_CHECKSUM_ID].dma_dt_ctrl,
-			      dqm_port_info[DQM_CHECKSUM_ID].dma_dt_ch, 0);
-
 	debugfs_create_devm_seqfile(&pdev->dev, "cbm_std_buffers", NULL, cbm_track_std_read);
 	debugfs_create_devm_seqfile(&pdev->dev, "cbm_jbo_buffers", NULL, cbm_track_jbo_read);
 	debugfs_create_devm_seqfile(&pdev->dev, "cbm_ownership", NULL, cbm_ownership_stats_read);

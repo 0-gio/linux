@@ -234,7 +234,8 @@ static inline __u64 mylongdiv(__u64 divider, __u32 quotient)
  */
 static inline __u64 _CLK_TO_USEC(__u64 cycles)
 {
-	return div64_ul(cycles, gCycle_per_usec);
+	do_div(cycles, gCycle_per_usec);
+	return cycles;
 }
 
 /**
@@ -383,10 +384,11 @@ profile_activ_cpu_mask(struct _avm_profile_data *pdata, unsigned int *cpu_mask)
 	unsigned int old_cpu_mask = *cpu_mask;
 
 	if ((pdata->type == avm_profile_data_type_code_address_info) &&
-	    (pdata->id == AVM_PROFILE_IDLE_ID))
+	    (pdata->id == AVM_PROFILE_IDLE_ID)) {
 		*cpu_mask &= ~(1 << pdata->cpu_id);
-	else
+	} else {
 		*cpu_mask |= (1 << pdata->cpu_id);
+	}
 	DBG_IDLE("\t%s cpu_mask=%x -> %x\n", __func__, old_cpu_mask, *cpu_mask);
 	return *cpu_mask != old_cpu_mask;
 }
@@ -399,8 +401,9 @@ static inline unsigned int profile_count_cpus(unsigned int cpu_mask)
 	unsigned int cpus = 0;
 
 	while (cpu_mask) {
-		if (cpu_mask & 1)
+		if (cpu_mask & 1) {
 			cpus++;
+		}
 		cpu_mask >>= 1;
 	}
 	return cpus;
@@ -470,8 +473,9 @@ static const char *profile_find_symbol_by_addr(void *addr,
 
 	name = kallsyms_lookup((unsigned long)addr, symbolsize, offset, &module,
 			       namebuf);
-	if (!name || !txtbuf)
+	if ((name == NULL) || (txtbuf == NULL)) {
 		return name;
+	}
 	if (offset && symbolsize) {
 		snprintf(txtbuf, KSYM_NAME_LEN, "%s+0x%lx/0x%lx%s%s%s", name,
 			 *offset, *symbolsize, module ? " [" : "", module ?: "",
@@ -499,8 +503,9 @@ static const char *_profile_find_comm_by_pid(pid_t pid, char *txtbuf,
 	struct task_struct *tsk;
 	struct pid *ppid;
 
-	if (!txtbuf)
+	if (txtbuf == NULL) {
 		return txtbuf;
+	}
 	if (pid == AVM_PROFILE_IDLE_ID) {
 		snprintf(txtbuf, txtbuf_size, "IDLE");
 		return txtbuf;
@@ -544,8 +549,9 @@ static struct _profile_header *alloc_profile_header(void)
 	struct _profile_header *plh;
 	struct page *ptr = alloc_pages(__GFP_NORETRY, 0);
 
-	if (!ptr)
+	if (ptr == NULL) {
 		return NULL;
+	}
 	plh = (struct _profile_header *)lowmem_page_address(ptr);
 	memset(plh, 0, 1 << PAGE_SHIFT);
 	return plh;
@@ -614,8 +620,9 @@ find_maxcodeaddrcallentry(struct _profile_codeaddrcallheader *totalcall_list,
 	}
 	if (max_pce && delete) {
 		max_pce->delete = 1; /*--- mark as deleted ---*/
-		if (lh_last->head.used[0] == last_idx + 1)
+		if (lh_last->head.used[0] == last_idx + 1) {
 			lh_last->head.used[0] = last_idx;
+		}
 	}
 	/*--- DBG_ERR("%p[%d] match id=%u codelength=%u addr=%p(%s)\n", lh_last, last_idx, max_pce->id, max_pce->codelength, max_pce->addr, profile_find_symbol_by_addr(max_pce->addr, txtbuf)); ---*/
 	return max_pce;
@@ -657,7 +664,7 @@ find_codeaddrcall_entry(struct _profile_codeaddrcallheader **anchor,
 			struct _profile_codeaddrcall_entry *pce =
 				&lh_act->list[i];
 
-			if (pce->total_calls == 0) {
+			if ((pce->total_calls == 0)) {
 				lh_act->head.used[0] = i + 1;
 				pce->addr = addr;
 				pce->id = id;
@@ -685,10 +692,12 @@ find_codeaddrcall_entry(struct _profile_codeaddrcallheader **anchor,
 					pce->codelength, pce->id);
 				return pce;
 			}
-			if ((flag & ID_COMPARE) && (pce->id != id))
+			if ((flag & ID_COMPARE) && (pce->id != id)) {
 				continue;
-			if ((flag & ADDR_COMPARE) && (pce->addr != addr))
+			}
+			if ((flag & ADDR_COMPARE) && (pce->addr != addr)) {
 				continue;
+			}
 			DBG_CALL(
 				"%s: found %s: %p[%d] addr=%p(%s) codelength=%u id=%u\n",
 				__func__,
@@ -704,12 +713,14 @@ find_codeaddrcall_entry(struct _profile_codeaddrcallheader **anchor,
 			(struct _profile_codeaddrcallheader *)lh_act->head.next;
 	}
 	new = (struct _profile_codeaddrcallheader *)alloc_profile_header();
-	if (!new)
+	if (new == NULL) {
 		return NULL;
-	if (last)
+	}
+	if (last) {
 		last->head.next = (struct _profile_header *)new;
-	else
+	} else {
 		*anchor = new;
+	}
 	new->head.used[0] = 1;
 	pce = &new->list[0];
 	pce->addr = addr;
@@ -756,8 +767,9 @@ find_profile_entry(struct _profile_listheader **anchor,
 	unsigned int id = pdata->id;
 	struct _profile_listheader *last = NULL, *lh_act = *anchor, *new;
 
-	if (cpu_id >= ARRAY_SIZE(lh_act->list))
+	if (cpu_id >= ARRAY_SIZE(lh_act->list)) {
 		return NULL;
+	}
 	DBG_TRC("%s: addr=%p id=%d flag %x->", __func__, addr, id, flag);
 	while (lh_act) {
 		for (i = 0; i < PROFILE_LIST_ENTRIES; i++) {
@@ -794,10 +806,12 @@ find_profile_entry(struct _profile_listheader **anchor,
 				}
 				return NULL;
 			}
-			if ((flag & ID_COMPARE) && (ple->id != id))
+			if ((flag & ID_COMPARE) && (ple->id != id)) {
 				continue;
-			if ((flag & ADDR_COMPARE) && (ple->addr != addr))
+			}
+			if ((flag & ADDR_COMPARE) && (ple->addr != addr)) {
 				continue;
+			}
 			DBG_CALL(
 				"%s:found %s: %p[%d] addr=%p(%s) id=%u %s total-call=%u last_btime=%llu\n",
 				__func__,
@@ -817,15 +831,18 @@ find_profile_entry(struct _profile_listheader **anchor,
 		last = lh_act;
 		lh_act = (struct _profile_listheader *)lh_act->head.next;
 	}
-	if (!(flag & (BEGIN_ENTRY | CHANGE_ENTRY)))
+	if (!(flag & (BEGIN_ENTRY | CHANGE_ENTRY))) {
 		return NULL;
+	}
 	new = (struct _profile_listheader *)alloc_profile_header();
-	if (!new)
+	if (new == NULL) {
 		return NULL;
-	if (last)
+	}
+	if (last) {
 		last->head.next = (struct _profile_header *)new;
-	else
+	} else {
 		*anchor = new;
+	}
 	new->head.used[cpu_id] = 1;
 	ple = &new->list[cpu_id][0];
 	ple->addr = addr;
@@ -860,10 +877,12 @@ profile_idle(struct _profile_listheader *anchor, unsigned int cpu_id)
 			struct _profile_list_entry *ple =
 				&lh_act->list[cpu_id][i];
 
-			if (ple->last_btime == 0)
+			if (ple->last_btime == 0) {
 				continue;
-			if (ple->id == AVM_PROFILE_IDLE_ID)
+			}
+			if (ple->id == AVM_PROFILE_IDLE_ID) {
 				return ple;
+			}
 		}
 		lh_act = (struct _profile_listheader *)lh_act->head.next;
 	}
@@ -885,8 +904,9 @@ static __u64 profile_consumption(struct _profile_listheader *anchor,
 			struct _profile_list_entry *ple =
 				&lh_act->list[cpu_id][i];
 
-			if (ple->last_btime == 0)
+			if (ple->last_btime == 0) {
 				continue;
+			}
 			sum_consumption += ple->sum_consumption;
 		}
 		lh_act = (struct _profile_listheader *)lh_act->head.next;
@@ -974,8 +994,9 @@ profile_entry_with_max_sum_consumption(struct _profile_listheader *anchor,
 	}
 	if (ple_maxconsumption && delete) {
 		ple_maxconsumption->last_btime = 0; /* invalidiere Eintrag */
-		if (lh_last->head.used[cpu_id] == last_idx + 1)
+		if (lh_last->head.used[cpu_id] == last_idx + 1) {
 			lh_last->head.used[cpu_id] = last_idx;
+		}
 	}
 	return ple_maxconsumption;
 }
@@ -996,10 +1017,11 @@ static void print_timelineheader(unsigned int mode, unsigned int cpu_offset,
 {
 	char *punit = (mode & 0x2) ? "(us)" : "(cyc)";
 
-	if (cpus == 1)
+	if (cpus == 1) {
 		pr_info("Cpu: %x\n", cpu_offset);
-	else
+	} else {
 		pr_info("Cpu's: %x-%x\n", cpu_offset, cpu_offset + cpus - 1);
+	}
 	pr_info("consumption between BEGIN an END of same, or for CODE (exclude interrupts)\n"
 		"triggertime for normal  between BEGIN's of same (not for CODE)\n"
 		"triggertime for trigger also between BEGIN and END of same instead of consumption\n"
@@ -1056,10 +1078,11 @@ static char *cpu_extension(char *txt, int txtlen, unsigned int hr,
 	int len;
 
 	if (tc_id != 0x7) {
-		if (hr)
+		if (hr) {
 			len = snprintf(p, txtlen, "(C%xT%x) ", core_id, tc_id);
-		else
+		} else {
 			len = snprintf(p, txtlen, "%x;%x;", core_id, tc_id);
+		}
 		len = min(txtlen, len);
 		p += len;
 		txtlen -= len;
@@ -1186,13 +1209,16 @@ fill_profilecall_lists(struct _profile_codeaddrcallheader **call_list,
 	for (i = 0; i < len; i++) {
 		line++;
 		pdata = avm_simple_profiling_by_idx(i);
-		if (!pdata)
+		if (pdata == NULL) {
 			break;
-		if ((__u32)pdata->type >= avm_profile_data_type_unknown)
+		}
+		if ((__u32)pdata->type >= avm_profile_data_type_unknown) {
 			continue;
+		}
 		cpu_id = pdata->cpu_id;
-		if ((cpu_id < cpu_offset) || (cpu_id >= (cpus + cpu_offset)))
+		if ((cpu_id < cpu_offset) || (cpu_id >= (cpus + cpu_offset))) {
 			continue;
+		}
 		dtm = &data_type_mapper[pdata->type];
 		if (dtm->profileheader == NULL) {
 			/*--- pr_info("no analyzing for %s(%u)\n", data_type_mapper[pdata->type].name, pdata->type); ---*/
@@ -1277,20 +1303,23 @@ static __u32 set_triggertime(struct _profile_list_entry *ple, __u64 act_time,
 {
 	__u32 triggertime;
 
-	if (ple->last_btime == 0)
+	if (ple->last_btime == 0) {
 		return 0;
+	}
 	triggertime =
 		(__u32)min(act_time - ple->last_btime, (0x1ULL << 32) - 1);
-	if (!set_stat)
+	if (!set_stat) {
 		return triggertime;
+	}
 	if (triggertime > ple->max_triggertime) {
 		/*--- pr_info("%s: %d: triggertime %x -> max_triggertime %x act_time %llu last_btime %llx\n", __func__, i, triggertime, ple->max_triggertime, act_time, ple->last_btime); ---*/
 		ple->max_triggertime = triggertime;
 	}
 	/*--- DBG_TRC("%s: triggertime %x min_triggertime %x\n", __func__, triggertime, ple->min_triggertime); ---*/
 	if ((triggertime < ple->min_triggertime) ||
-	    (ple->min_triggertime == 0))
+	    (ple->min_triggertime == 0)) {
 		ple->min_triggertime = triggertime;
+	}
 	ple->sum_triggertime += triggertime;
 	return triggertime;
 }
@@ -1407,19 +1436,23 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 		last[i].ple_irqdisable = NULL;
 	}
 #if !defined(__KERNEL__)
-	if (timeline)
+	if (timeline) {
 		print_timelineheader(timeline, cpu_offset, cpus);
+	}
 #endif /*--- #if !defined(__KERNEL__) ---*/
 	for (i = 0; i < len; i++) {
 		line++;
 		pdata = avm_simple_profiling_by_idx(i);
-		if (!pdata)
+		if (pdata == NULL) {
 			break;
-		if ((__u32)pdata->type >= avm_profile_data_type_unknown)
+		}
+		if ((__u32)pdata->type >= avm_profile_data_type_unknown) {
 			continue;
+		}
 		cpu_id = pdata->cpu_id;
-		if ((cpu_id < cpu_offset) || (cpu_id >= (cpus + cpu_offset)))
+		if ((cpu_id < cpu_offset) || (cpu_id >= (cpus + cpu_offset))) {
 			continue;
+		}
 		if (!arch_is_linux_cpu(pdata->core_id, pdata->tc_id)) {
 			/*--- keine Vermengung mit Non-Linux-Threads ---*/
 			continue;
@@ -1450,7 +1483,7 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 		} else {
 			ple = find_profile_entry(dtm->profileheader, pdata, dtm->operation);
 		}
-		if (!ple) {
+		if (ple == NULL) {
 			/*--- pr_info("line %u: no entry alloced %s(%u)\n", line, avm_profile_data_short_names[pdata->type], pdata->type); ---*/
 			continue;
 		}
@@ -1484,8 +1517,9 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 					    cpu, cpu_id, &last[cpu], activ_cpus,
 					    act_time, last_act_time,
 					    pdata->total_access,
-					    pdata->total_activate))
+					    pdata->total_activate)) {
 					break;
+				}
 			}
 
 #if !defined(__KERNEL__)
@@ -1673,8 +1707,9 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 			}
 			if ((dtm->operation & IRQ_ENTRY)) {
 				/*--- code interrupted ---*/
-				if (pdata->id != AVM_PROFILE_PAGE_FAULT_ID)
+				if (pdata->id != AVM_PROFILE_PAGE_FAULT_ID) {
 					last[cpu_id].irq_flag++;
+				}
 				ple->recursion++;
 			} else if ((dtm->operation & IRQ_DISABLE))
 				last[cpu_id].ple_irqdisable = ple;
@@ -1694,8 +1729,9 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 					}
 				}
 			}
-			if (ple->recursion)
+			if (ple->recursion) {
 				ple->recursion--;
+			}
 			if (ple->last_btime && (ple->recursion == 0)) {
 				if ((dtm->operation & TRIGGER_ENTRY)) {
 					/*--- der Abschnitt zwischen Begin und End interessiert als Latenz: ---*/
@@ -1876,8 +1912,9 @@ static void free_profilestat_lists(void)
 		struct _profile_list_data_type_mapper *pdtm =
 			&data_type_mapper[i];
 
-		if (pdtm->profileheader == NULL)
+		if (pdtm->profileheader == NULL) {
 			continue;
+		}
 		free_profile_list(
 			(struct _profile_header **)pdtm->profileheader);
 	}
@@ -1890,8 +1927,9 @@ char *print_addr_with_mask(unsigned int addr, unsigned int addrlevel, char *buf)
 	char *end = &buf[8 + 2];
 
 	sprintf(buf, "0x%08x", addr);
-	while (addrlevel-- && (end != &buf[1]))
+	while (addrlevel-- && (end != &buf[1])) {
 		*(--end) = 'X';
+	}
 	return buf;
 }
 
@@ -1918,12 +1956,14 @@ int profilestat_totalcall(char *txtbuf, int txtbuf_len, int core,
 	__u32 total_calls, fbit = 0;
 	__u64 sum_codelength;
 
-	if (weight > 3)
+	if (weight > 3) {
 		weight = 3;
+	}
 	total_calls = fill_profilecall_lists(&totalcall_list, cpu_offset, cpus,
 					     &sum_codelength, weight);
-	if (total_calls == 0)
+	if (total_calls == 0) {
 		return 0;
+	}
 	switch (weight) {
 	case 0:
 		rprint(txtbuf, txtbuf_len, "display top of function calls\n");
@@ -1970,10 +2010,11 @@ int profilestat_totalcall(char *txtbuf, int txtbuf_len, int core,
 
 		pce = find_maxcodeaddrcallentry(totalcall_list, fbit, weight,
 						1);
-		if (!pce)
+		if (pce == NULL) {
 			break;
+		}
 #if defined(__KERNEL__)
-		if (time_after(jiffies, last_jiff + HZ)) {
+		if ((jiffies - last_jiff) > HZ) {
 			/*--- relax kernel ---*/
 			last_jiff = jiffies;
 			schedule();
@@ -1999,8 +2040,9 @@ int profilestat_totalcall(char *txtbuf, int txtbuf_len, int core,
 		} else {
 		   /*--- if(pce->id_is_pid) pr_info("%s: pid=%u: addr=%p ppid=%p\n", __func__, pce->id,  pce->addr, find_vpid(pce->id)); ---*/
 			if ((pce->id_is_pid == 0) ||
-			     get_user_info(txtsymbol, sizeof(txtsymbol), pce->id, (unsigned long)pce->addr))
+			     get_user_info(txtsymbol, sizeof(txtsymbol), pce->id, (unsigned long)pce->addr)) {
 				profile_find_symbol_by_addr(pce->addr, NULL, NULL, txtsymbol);
+			}
 		   /*--- pr_info("%s: pid=%u: addr=%p %s\n", __func__, pce->id,  pce->addr, txtsymbol); ---*/
 		}
 		rprint(txtbuf, txtbuf_len, "%-64s (%08lx/%5d) %-16s %s %8u %6u\n",
@@ -2011,7 +2053,7 @@ int profilestat_totalcall(char *txtbuf, int txtbuf_len, int core,
 		       percent(weight_val, weight_divider, txtpercent),
 		       pce->total_calls,
 		       pce->codelength);
-		/*--- pr_info("%64ph - '%s'\n", txtsymbol, txtsymbol); ---*/
+		/*--- printk(KERN_INFO"%64ph - '%s'\n", txtsymbol, txtsymbol); ---*/
 	}
 	free_profile_list((struct _profile_header **)&totalcall_list);
 	return txtbuf - buf_start;
@@ -2036,8 +2078,9 @@ int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core,
 	unsigned int i, cpu, entries;
 	char txt[2][32];
 
-	if (gCycle_per_usec == 0)
+	if (gCycle_per_usec == 0) {
 		return 0;
+	}
 	if (cpus > 1) {
 		snprintf(cputype, sizeof(cputype), "[CORE%u:CPU %u-%u]", core,
 			 cpu_offset, cpu_offset + cpus - 1);
@@ -2049,8 +2092,9 @@ int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core,
 	rprint(txtbuf, txtbuf_len,
 	       "\n%s Measure time: %s  (cycles=%llu) with %u entries", cputype,
 	       human_time(time, txt[0]), time, entries);
-	if (time == 0)
+	if (time == 0) {
 		return 0;
+	}
 	for (cpu = cpu_offset; cpu < (cpus + cpu_offset); cpu++) {
 		for (i = 0; i < avm_profile_data_type_unknown; i++) {
 			struct _profile_list_data_type_mapper *pdtm =
@@ -2058,8 +2102,9 @@ int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core,
 			__u64 sum_consumption;
 
 			if ((pdtm->profileheader == NULL) ||
-			    (pdtm->name == NULL))
+			    (pdtm->name == NULL)) {
 				continue;
+			}
 #if defined(DEBUG_PROFILE_STAT)
 			print_valid_entries(
 				pdtm->name, *pdtm->profileheader, cpu,
@@ -2081,8 +2126,9 @@ int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core,
 			}
 			sum_consumption =
 				profile_consumption(*pdtm->profileheader, cpu);
-			if (sum_consumption == 0)
+			if (sum_consumption == 0) {
 				continue;
+			}
 			if ((i ==
 			     avm_profile_data_type_code_begin) || /* deprecated */
 			    (i == avm_profile_data_type_sched)) {
@@ -2104,8 +2150,9 @@ int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core,
 					profile_entry_with_max_sum_consumption(
 						*pdtm->profileheader, cpu, 1);
 
-				if (!pmax)
+				if (pmax == NULL) {
 					break;
+				}
 				switch (i) {
 				case avm_profile_data_type_hw_irq_begin:
 					if (pmax->id ==
@@ -2233,8 +2280,9 @@ static const char *profile_find_symbol_by_addr(void *addr,
 	struct _symbols_name *psym;
 	unsigned int _addr = (unsigned long)(addr)&0xFFFFFFFF;
 
-	if (!buf)
+	if (buf == NULL) {
 		buf = tmpbuf;
+	}
 	psym = gSymbolname;
 	DBG_CSV("%s: addr=%x\n", __func__, _addr);
 	while (psym->valid) {
@@ -2282,8 +2330,9 @@ static void profile_add_symbol_by_addr(void *addr, char *txt)
 	unsigned int txtlen, offset = 0, codelength = 0, mseg;
 	unsigned int _addr = (unsigned long)(addr) & 0xFFFFFFFF;
 
-	if (!addr)
+	if (addr == 0) {
 		return;
+	}
 	psym = gSymbolname;
 	while (psym->valid) {
 		if ((_addr >= psym->fn_addr) &&
@@ -2310,8 +2359,9 @@ static void profile_add_symbol_by_addr(void *addr, char *txt)
 			sscanf(txt, "0x%x", &offset);
 			while (*txt && (*txt != '/') && (*txt != ';'))
 				txt++;
-			if (*txt == '/')
+			if (*txt == '/') {
 				sscanf(&txt[1], "0x%x", &codelength);
+			}
 			while (*txt && (*txt != '[') && (*txt != ';'))
 				txt++;
 			txtlen = 0;
@@ -2342,12 +2392,14 @@ static void profile_add_symbol_by_addr(void *addr, char *txt)
 		txtlen = min(sizeof(psym->name), txt - symbol);
 		memcpy(psym->name, symbol, txtlen);
 		psym->name[txtlen] = 0;
-		if (*txt == '+')
+		if (*txt == '+') {
 			sscanf(&txt[1], "0x%x", &offset);
+		}
 		while (*txt && (*txt != '/'))
 			txt++;
-		if (*txt == '/')
+		if (*txt == '/') {
 			sscanf(&txt[1], "0x%x", &codelength);
+		}
 		while (*txt && (*txt != '[') && (*txt != ';'))
 			txt++;
 		txtlen = 0;
@@ -2376,8 +2428,9 @@ static struct _current_name *profile_add_curr(struct _current_name *pcurr,
 					      char *curr, int pid)
 {
 	while (pcurr && (pcurr->valid == 1)) {
-		if ((pcurr->curr_pid == pid) && pcurr->current[0])
+		if ((pcurr->curr_pid == pid) && pcurr->current[0]) {
 			return pcurr;
+		}
 		pcurr++;
 	}
 	DBG_CSV("\t->%s '%s' new entry %d\n", __func__, curr, pid);
@@ -2469,8 +2522,9 @@ static int fill_type_from_csv(char *string, struct _avm_profile_data *pdata,
 			    (i == avm_profile_data_type_backtrace) ||
 			    (i == avm_profile_data_type_code_begin) ||
 			    (i == avm_profile_data_type_code_end ||
-			    (i == avm_profile_data_type_sched)))
+			    (i == avm_profile_data_type_sched))) {
 				profile_add_curr(pcurr, curr, data_id);
+			}
 			return 0;
 		}
 	}
@@ -2527,8 +2581,9 @@ static unsigned int parse_profile_csv(FILE *fp,
 	char txt[1024], *p;
 
 	for (;;) {
-		if (fgets(txt, sizeof(txt), fp) == NULL)
+		if (fgets(txt, sizeof(txt), fp) == NULL) {
 			break;
+		}
 		if (messure_time == 0) {
 			char *p;
 
@@ -2536,8 +2591,9 @@ static unsigned int parse_profile_csv(FILE *fp,
 			if (p) {
 				p += sizeof("measure time ") - 1;
 				sscanf(p, "%u", &messure_time);
-				if (parse_cpu_config(p))
+				if (parse_cpu_config(p)) {
 					return 0;
+				}
 			}
 		}
 		lines++;
@@ -2558,8 +2614,9 @@ static unsigned int parse_profile_csv(FILE *fp,
 
 	for (;;) {
 		p = fgets(txt, sizeof(txt), fp);
-		if (!p)
+		if (p == NULL) {
 			break;
+		}
 		actline++;
 		/*--- DBG_TRC("%8d:   '%s'", actline, p); ---*/
 		if (fill_type_from_csv(p, pdata, psym, pcurr) == 0) {
@@ -2688,7 +2745,7 @@ static int parse_cmdline(int argc, char *argv[])
 		switch (*p) {
 		case '-':
 			pcmd = find_prefix(&p);
-			if (!pcmd) {
+			if (pcmd == NULL) {
 				fprintf(stderr, "%s: unknown option '%s'\n",
 					argv[0], ptmp);
 				return -1;
@@ -2713,10 +2770,11 @@ static int parse_cmdline(int argc, char *argv[])
 				p = argv[idx++];
 				argc--;
 			}
-			if (pcmd->type == string)
+			if (pcmd->type == string) {
 				*((char **)pcmd->value) = p;
-			else
+			} else {
 				sscanf(p, "%d", (unsigned int *)pcmd->value);
+			}
 			break;
 		default:
 			fprintf(stderr, "%s: unknown option '%s'\n", argv[0],
@@ -2747,22 +2805,25 @@ int main(int argc, char *argv[0])
 		fprintf(stderr, "%s: conflict of parameter\n", argv[0]);
 		return -1;
 	}
-	if (gCsvInfile)
+	if (gCsvInfile) {
 		fin = fopen(gCsvInfile, "r");
-	if (!fin) {
+	}
+	if (fin == NULL) {
 		fprintf(stderr, "%s: unable to open input file %s\n", argv[0],
 			gCsvInfile);
 		return -errno;
 	}
-	if (gOutfile)
+	if (gOutfile) {
 		fout = fopen(gOutfile, "w");
-	if (!fout) {
+	}
+	if (fout == NULL) {
 		fprintf(stderr, "%s: unable to open outputfile %s\n", argv[0],
 			gOutfile);
 		return -errno;
 	}
-	if (gFreq)
+	if (gFreq) {
 		gCycle_per_usec = gFreq;
+	}
 	avm_profile_data_entries =
 		parse_profile_csv(fin, &data, &current_name, &maxcpus);
 	printf("entries=%u PROFILE_LIST_ENTRIES=%lu size=%lu last CPU_NR=%d\n",
@@ -2786,8 +2847,9 @@ int main(int argc, char *argv[0])
 			cpu_config[0].vpe_nr = maxcpus;
 		}
 	}
-	if (gKSWeight > 3)
+	if (gKSWeight > 3) {
 		gKSWeight = 3;
+	}
 	if (gKernelstatistic) {
 #if 0
 		i = 0;

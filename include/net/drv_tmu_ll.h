@@ -127,9 +127,6 @@ In order to easy setting, here only use 9K normal frame number
 /** Factory default value for green threshold*/
 #define TMU_GREEN_DEFAULT_THRESHOLD 0x24
 
-/** Max length for stringified DMA flags */
-#define TMU_DMA_FLAG_STR_LEN 30
-
 /**
    This structure is used to set the modes and drop thresholds
    for an egress queue.
@@ -1727,7 +1724,7 @@ extern uint32_t read_write_var_proc_id(uint32_t cmd, uint32_t regid,
 
 extern uint32_t get_enq_counter(uint32_t index);
 extern uint32_t get_deq_counter(uint32_t index);
-extern char *get_dma_flags_str(uint32_t epn, char *buf, size_t buf_len);
+extern char *get_dma_flags_str(uint32_t epn, char *buf, int buf_len);
 
 extern int tmu_ll_stack_init(void);
 extern int tmu_ll_stack_exit(void);

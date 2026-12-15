@@ -402,6 +402,18 @@ l2tp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 }
 static DEFINE_SELECTOR_OPS_SINGLE(l2tp);
 
+
+static int
+lisp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	u16 i_pkttype = sess->ingress.pkttype;
+	u16 o_pkttype = avm_pa_first_egress(sess)->match.pkttype;
+
+	return ((i_pkttype|o_pkttype) & AVM_PA_PKTTYPE_LISP) != 0;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(lisp);
+
+
 static int
 port_selector_setup(struct pa_selector_entry *sel,
 		    int argc, const char **argv,
@@ -896,6 +908,7 @@ static struct pa_selector all_selectors[] = {
 	{ "",          "mapt6to4",       0, &mapt6to4_ops },
 	{ "",          "gre",            0, &gre_ops },
 	{ "",          "l2tp",           0, &l2tp_ops },
+	{ "",          "lisp",           0, &lisp_ops },
 	{ "src",       "port",           1, &port_ops },
 	{ "dst",       "port",           1, &port_ops },
 	{ "",          "port",           1, &port_ops },

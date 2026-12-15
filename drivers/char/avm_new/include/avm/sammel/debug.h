@@ -82,16 +82,8 @@ int avm_debug_release_minor(int minor);
  *		commlen   len of comm (please reserve 10 bytes more than TASK_COMM_LEN)
  * @return == 0 outside else start-pointer
  */
-#if IS_ENABLED(CONFIG_AVM_STACK_USAGE)
 unsigned long get_taskstack_area(unsigned long addr, char *comm,
 				 unsigned int commlen, int only_current);
-#else
-static inline unsigned long get_taskstack_area(unsigned long addr, char *comm,
-						unsigned int commlen, int only_current)
-{
-	return 0;
-}
-#endif
 
 /**
  * avm_logger.c
@@ -162,16 +154,12 @@ static inline void avm_logger_close(void *handle)
  *
  * This is called in an atomic context and possible during panic, so ensure
  * robust handling.
- * For blocking operations, use the blocking variants. Make sure that
- * the operations do not deadlock as this could also happen during a panic.
  *
  * The provided data is a seq_file to output the data. Use sseq_* functions
  * to ensure flushing the output.
  */
 int avm_oom_info_chain_register(struct notifier_block *nb);
 int avm_oom_info_chain_unregister(struct notifier_block *nb);
-int avm_oom_info_chain_blocking_register(struct notifier_block *nb);
-int avm_oom_info_chain_blockling_unregister(struct notifier_block *nb);
 
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)

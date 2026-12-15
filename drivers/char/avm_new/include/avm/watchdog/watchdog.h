@@ -8,7 +8,6 @@ struct notifier_block;
 #define ar7wdt_no_reboot (!ar7wdt_panic_on_timeout)
 
 #if IS_ENABLED(CONFIG_AVM_WATCHDOG)
-#ifdef CONFIG_AVM_WATCHDOG_HW
 extern void AVM_WATCHDOG_emergency_retrigger(void);
 
 /**
@@ -19,19 +18,6 @@ extern void AVM_WATCHDOG_emergency_retrigger(void);
  * periods, in order to avoid watchdog bites.
  */
 extern void AVM_WATCHDOG_local_trigger(void);
-
-#ifdef CONFIG_AVM_WATCHDOG_GRX500
-/**
- * \brief
- * Abschalten des Watchdogs auf der lokalen CPU
- */
-void AVM_WATCHDOG_local_stop(void);
-#endif
-
-#else /* !CONFIG_AVM_WATCHDOG_HW */
-static inline void AVM_WATCHDOG_emergency_retrigger(void) { }
-static inline void AVM_WATCHDOG_local_trigger(void) { }
-#endif
 
 /* An atomic notifier chain, called when the watchdog is about
  * to trigger a reboot */
@@ -62,6 +48,11 @@ extern int AVM_WATCHDOG_Crashlog_notify(void);
  */
 int AVM_WATCHDOG_Crashlog_read_forbidden(void);
 
+/**
+ * \brief
+ * Abschalten des Watchdogs auf der lokalen CPU
+ */
+void AVM_WATCHDOG_local_stop(void);
 
 /**
  */

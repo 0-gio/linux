@@ -19,7 +19,7 @@
 
 typedef unsigned int UINT32;
 typedef int INT32;
-
+#include <asm/mach_avm.h>
 #if defined(CONFIG_MIPS)
 #include <asm/prom.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
@@ -168,7 +168,7 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait)
 	int poll;
 
 	wait_queue = AVM_WATCHDOG_get_wait_queue((int)(size_t)filp->private_data);
-	if (!wait_queue)
+	if (wait_queue == NULL)
 		return 0;
 
 	poll_wait(filp, wait_queue, wait);
@@ -220,11 +220,13 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 
 		ret = AVM_WATCHDOG_read((int)(size_t)filp->private_data, Buffer,
 					sizeof(Buffer));
-		if (ret < 0)
+		if (ret < 0) {
 			break;
+		}
 		len = strlen(Buffer);
-		if (len)
+		if (len) {
 			break;
+		}
 		if (filp->f_flags & O_NONBLOCK) {
 			DBG("%s empty\n", __func__);
 			return -EAGAIN;
@@ -254,14 +256,14 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 			    size_t write_length, loff_t *offp)
 {
 	char Buffer[128];
+	unsigned int copy_count;
 	const struct _ar7wdt_cmd *C = &ar7wdt_cmd[0];
 
-	if (write_length > sizeof(Buffer) - 1)
-		return -E2BIG;
-
-	if (copy_from_user(Buffer, write_buffer, write_length))
+	copy_count = min(write_length, sizeof(Buffer) - 1);
+	if (copy_from_user(Buffer, write_buffer, copy_count)) {
 		return (unsigned int)-EFAULT;
-	Buffer[write_length] = '\0';
+	}
+	Buffer[copy_count] = '\0';
 
 	DBG("%s: hdl=%d '%s'\n", __func__, (int)(size_t)filp->private_data, Buffer);
 	while (C->cmd) {
@@ -283,7 +285,7 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 		}
 		C++;
 	}
-	if (!C->cmd) {
+	if (C->cmd == NULL) {
 		/*--- io error ---*/
 		DBG("%s: no support funktion\n", __func__);
 		return -EBADRQC; /*--- invalid request code ---*/

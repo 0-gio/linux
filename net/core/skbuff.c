@@ -3376,7 +3376,6 @@ normal:
 		tail = nskb;
 
 		__copy_skb_header(nskb, head_skb);
-		avm_pa_copy_gso(nskb, head_skb);
 
 		skb_headers_offset_update(nskb, skb_headroom(nskb) - headroom);
 		skb_reset_mac_len(nskb);

@@ -14,7 +14,6 @@
 #include <linux/version.h>
 
 #include <avm/enh/prom_config.h>
-#include <avm/compat/misc.h>
 #include "prom_config_internal.h"
 
 #define AVM_PROM_DEVICEWAIT_MS 5000
@@ -306,14 +305,26 @@ static int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
 {
 	struct avm_prom_config_device *prom_dev;
 	struct block_device *bdev;
+	char b[BDEVNAME_SIZE];
 	int ret;
 
 	BUG_ON(!prom_bdev || !prom_bdev->bdev || prom_bdev->prom_dev.ops);
 	prom_dev = &prom_bdev->prom_dev;
 	bdev = prom_bdev->bdev;
 
-	ret = PTR_ERR_OR_ZERO(blkdev_get_by_dev(bdev->bd_dev, FMODE_READ, NULL,
-						NULL));
+	/*
+	 * The blkdev API is amazing. blkdev_get does not get a ref to the
+	 * bdev, assuming this has already happened, while blkdev_put drops
+	 * the ref.  Also blkdev_get drops the ref when it encounters an
+	 * error. So, the required sequence for us here is bdgrab ->
+	 * blkdev_get -> blkdev_put.
+	 */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	ret = PTR_ERR_OR_ZERO(blkdev_get_by_dev(bdev->bd_dev, FMODE_READ, NULL));
+#else
+	bdgrab(bdev);
+	ret = blkdev_get(bdev, FMODE_READ, NULL);
+#endif
 	if (ret)
 		return ret;
 
@@ -321,20 +332,16 @@ static int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev)
 
 	ret = avm_prom_config_add_device(prom_dev);
 	if (ret) {
-		blkdev_put(bdev, NULL);
+		blkdev_put(bdev, FMODE_READ);
 		return ret;
 	}
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
-	{
-		char b[BDEVNAME_SIZE];
-
-		pr_debug("Use config blkdev %s (%s)\n",
-		       bdev->bd_part->info->volname, bdevname(bdev, b));
-	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+	pr_debug("Use config blkdev %s (%s)\n",
+	       bdev->bd_meta_info->volname, bdevname(bdev, b));
 #else
-	pr_debug("Use config blkdev %s (%pg)\n",
-		 bdev->bd_meta_info->volname, bdev);
+	pr_debug("Use config blkdev %s (%s)\n",
+	       bdev->bd_part->info->volname, bdevname(bdev, b));
 #endif
 	return 0;
 }
@@ -400,7 +407,7 @@ static struct block_device *blkdev_get_by_name(const char *name)
 	if (!dev)
 		return ERR_PTR(-ENODEV);
 
-	bdev = blkdev_get_by_dev(dev->devt, FMODE_READ, THIS_MODULE, NULL);
+	bdev = blkdev_get_by_dev(dev->devt, FMODE_READ, THIS_MODULE);
 	put_device(dev);
 
 	return bdev;
@@ -452,7 +459,7 @@ retry:
 
 		prom_bdev = kzalloc(sizeof(*prom_bdev), GFP_KERNEL);
 		if (!prom_bdev) {
-			blkdev_put(blk, NULL);
+			blkdev_put(blk, FMODE_READ);
 			return -ENOMEM;
 		}
 
@@ -461,7 +468,7 @@ retry:
 		if (ret)
 			kfree(prom_bdev);
 
-		blkdev_put(blk, NULL);
+		blkdev_put(blk, FMODE_READ);
 
 		return ret;
 	}

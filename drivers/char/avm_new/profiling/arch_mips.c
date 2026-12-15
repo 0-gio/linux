@@ -449,12 +449,13 @@ static char *get_percent(char *txt, int size, unsigned long cnt,
 {
 	unsigned long long val_main, val_remainder;
 
-	if (norm == 0)
+	if (norm == 0) {
 		return "   ?   ";
+	}
 	val_main = (unsigned long long)cnt * 100;
-	val_main = div64_ul(val_main, norm);
+	do_div(val_main, norm);
 	val_remainder = (unsigned long long)cnt * (100 * 100);
-	val_remainder = div64_ul(val_remainder, norm);
+	do_div(val_remainder, norm);
 	snprintf(txt, size, "%3lu.%02lu %%", (unsigned long)val_main,
 		 (unsigned long)val_remainder % 100);
 	return txt;
@@ -467,12 +468,13 @@ static char *get_relation(char *txt, int size, unsigned long cnt,
 {
 	unsigned long long val_main, val_remainder;
 
-	if (norm == 0)
+	if (norm == 0) {
 		return "   ?   %";
+	}
 	val_main = (long long)cnt;
-	val_main = div64_ul(val_main, norm);
+	do_div(val_main, norm);
 	val_remainder = (long long)cnt * 1000;
-	val_remainder = div64_ul(val_remainder, norm);
+	do_div(val_remainder, norm);
 	snprintf(txt, size, "%3lu.%03lu", (unsigned long)val_main,
 		 (unsigned long)val_remainder % 1000);
 	return txt;
@@ -486,11 +488,12 @@ static inline unsigned long norm_per_sec(unsigned long long count,
 {
 	unsigned long long sec = cycle;
 
-	sec = div64_ul(sec, ((gCycle_per_usec * 1000 * 1000) >> SHIFT_FACTOR));
-	if (sec == 0)
+	do_div(sec, ((gCycle_per_usec * 1000 * 1000) >> SHIFT_FACTOR));
+	if (sec == 0) {
 		return 0;
+	}
 	count <<= SHIFT_FACTOR;
-	count = div64_u64(count, sec);
+	do_div(count, sec);
 	return (unsigned long)count;
 }
 
@@ -577,8 +580,9 @@ static void instruction_per_cycle(struct seq_file *seq,
 	unsigned long instruction_norm = norm_per_sec(
 		all_instruction_completed(profile_entry), profile_entry->tsum);
 
-	if (cycle_norm == 0)
+	if (cycle_norm == 0) {
 		return;
+	}
 	seq_printf(
 		seq,
 		"%s %lu MHz: Run: %s Instructions/Cycle %s Stalls/Instruction: %s\n",
@@ -866,8 +870,9 @@ clean_tc_stat(struct _roundrobin_perf_ctrl_tc_stat *roundrobin_tc_stat)
 			table->sum_perf_time[reg] = 0;
 		}
 		table = table->next;
-		if (table == roundrobin_tc_stat)
+		if (table == roundrobin_tc_stat) {
 			break;
+		}
 	}
 }
 
@@ -887,8 +892,9 @@ set_tc_perf_mod(struct _roundrobin_perf_ctrl_tc_stat *roundrobin_tc_stat,
 			table->perf_ctrl[reg] |= (mode & MIPS_PERFORMANCE_MODE_MASK);
 		}
 		table = table->next;
-		if (table == roundrobin_tc_stat)
+		if (table == roundrobin_tc_stat) {
 			break;
+		}
 	}
 }
 #else /*--- #if defined(PROFILING_IN_YIELD) ---*/
@@ -1013,19 +1019,20 @@ static char *print_performance_counter_mode(char *str, int str_len,
 {
 	char txt[32];
 
-	if (mode & MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE)
+	if (mode & MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE) {
 		sprintf(txt, "TC-ID=%u", GET_MIPS_PERFORMANCE_TCID(mode));
-	else if (mode & MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE)
+	} else if (mode & MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE) {
 		sprintf(txt, "VPE-ID=%u", GET_MIPS_PERFORMANCE_VPEID(mode));
-	else
+	} else {
 		txt[0] = 0;
+	}
 	snprintf(str, str_len, "%s%s%s%s%s",
-		 (mode & MIPS_PERFORMANCE_USER_MODE_ENABLE) ? "User " : "",
-		 (mode & MIPS_PERFORMANCE_SUPERVISOR_MODE_ENABLE) ?
+		 (MIPS_PERFORMANCE_USER_MODE_ENABLE & mode) ? "User " : "",
+		 (MIPS_PERFORMANCE_SUPERVISOR_MODE_ENABLE & mode) ?
 			 "Supervisor " :
 			 "",
-		 (mode & MIPS_PERFORMANCE_KERNEL_MODE_ENABLE) ? "Kernel " : "",
-		 (mode & MIPS_PERFORMANCE_EXCEPTION_ENABLE) ? "Exception " : "",
+		 (MIPS_PERFORMANCE_KERNEL_MODE_ENABLE & mode) ? "Kernel " : "",
+		 (MIPS_PERFORMANCE_EXCEPTION_ENABLE & mode) ? "Exception " : "",
 		 txt);
 	return str;
 }
@@ -1040,8 +1047,9 @@ static unsigned int mips_get_performance_counter_nr(void)
 
 	val = read_c0_config1();
 	/*--- pr_err("%s:  config1: %08x\n", __func__, val); ---*/
-	if ((val & (1 << 4)) == 0)
+	if ((val & (1 << 4)) == 0) {
 		return perf_max_registers;
+	}
 	for (;;) {
 		perf_max_registers++;
 		switch (perf_max_registers) {
@@ -1061,8 +1069,9 @@ static unsigned int mips_get_performance_counter_nr(void)
 			val = 0;
 		}
 		/*--- pr_err("%s:  perfctl%u: %08x\n", __func__, perf_max_registers - 1, val); ---*/
-		if (!(val & MIPS_PERFORMANCE_HAS_MORE))
+		if (!(val & MIPS_PERFORMANCE_HAS_MORE)) {
 			break;
+		}
 	}
 #if defined(PROFILING_CPU_HAS_TC)
 	perf_max_registers += 1; /*--- tcschedFeedBack hinzu ---*/
@@ -1121,8 +1130,9 @@ static inline unsigned int set_tcmode(unsigned int tc, unsigned long flags[])
 static inline void restore_tcmode(unsigned long flags[])
 {
 #if defined(PROFILING_CPU_HAS_TC)
-	if (!haltval)
+	if (!haltval) {
 		write_tc_c0_tchalt(0);
+	}
 	settc(old_tc);
 	evpe(vpflags);
 	spin_unlock_irqrestore(&perfcnt_lock, sys_flag);
@@ -1177,8 +1187,9 @@ static unsigned int read_c0_perfctl(unsigned int ctl_reg, unsigned int tc,
 	default:
 		*valid = 0;
 	}
-	if (tc < PROFILING_MAX_COUNT_TCS)
+	if (tc < PROFILING_MAX_COUNT_TCS) {
 		restore_tcmode(flags);
+	}
 	/*--- pr_info("%s: tc=%u reg=%x val=%#08x\n", __func__, tc, ctl_reg, res); ---*/
 	return res;
 }
@@ -1191,8 +1202,9 @@ static void write_c0_perfctl(unsigned int ctl_reg, unsigned int tc,
 	unsigned long flags[4];
 	unsigned int dummy __maybe_unused;
 
-	if (set_tcmode(tc, flags))
+	if (set_tcmode(tc, flags)) {
 		return;
+	}
 	/*--- if(val & MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE) { ---*/
 	/*---    val &= ~MIPS_PERFORMANCE_TCID(0xFF); ---*/
 	/*---    val |= MIPS_PERFORMANCE_TCID(tc); ---*/
@@ -1234,8 +1246,9 @@ static void write_c0_perfcnt(unsigned int count_reg, unsigned int tc,
 {
 	unsigned long flags[4];
 
-	if (set_tcmode(tc, flags))
+	if (set_tcmode(tc, flags)) {
 		return;
+	}
 	switch (count_reg) {
 #if defined(PROFILING_CPU_HAS_TC)
 	case 0:
@@ -1275,8 +1288,9 @@ static unsigned int read_c0_perfcnt(unsigned int count_reg, unsigned int tc)
 	unsigned int res = 0;
 
 	if (tc < PROFILING_MAX_COUNT_TCS) {
-		if (set_tcmode(tc, flags))
+		if (set_tcmode(tc, flags)) {
 			return res;
+		}
 	}
 	switch (count_reg) {
 #if defined(PROFILING_CPU_HAS_TC)
@@ -1304,8 +1318,9 @@ static unsigned int read_c0_perfcnt(unsigned int count_reg, unsigned int tc)
 		break;
 #endif /*--- #else ---*/ /*--- #if defined(PROFILING_CPU_HAS_TC) ---*/
 	}
-	if (tc < PROFILING_MAX_COUNT_TCS)
+	if (tc < PROFILING_MAX_COUNT_TCS) {
 		restore_tcmode(flags);
+	}
 	DBG_PERF("%s: tc=%u count_reg: %x val=0x%x\n", __func__, tc, count_reg,
 		 res);
 	return res;
@@ -1353,18 +1368,21 @@ static void read_perfcounter_per_core(struct _perfctl_param_read *param)
 	max_perf = mips_get_performance_counter_nr();
 
 	for (tc = 0; tc < ntc; tc++) {
-		if (((1 << tc) & param->counting_tc_mask) == 0)
+		if (((1 << tc) & param->counting_tc_mask) == 0) {
 			continue;
+		}
 		for (reg_cnt = 0; reg_cnt < max_perf; reg_cnt++) {
 			unsigned int cnt, ctl;
 
-			if (((1 << reg_cnt) & param->counting_reg_mask) == 0)
+			if (((1 << reg_cnt) & param->counting_reg_mask) == 0) {
 				continue;
+			}
 			cnt = read_c0_perfcnt(reg_cnt, tc);
 			ctl = read_c0_perfctl(reg_cnt, tc, &valid);
-			if (!valid)
+			if (!valid) {
 				continue;
-			if (!str_buf) {
+			}
+			if (str_buf == NULL) {
 				pr_info("[TC=%u] perf%u: cnt=0x%08x ctl=0x%08x \"%s\" (%s)\n",
 					tc, reg_cnt, cnt, ctl,
 					performance_counter_options(
@@ -1391,10 +1409,11 @@ static void read_perfcounter_per_core(struct _perfctl_param_read *param)
 			}
 		}
 	}
-	if (str_buf)
+	if (str_buf) {
 		param->str_len = str_buf - param->str_buf;
-	else
+	} else {
 		param->str_len = 0;
+	}
 }
 /*
  * Setzt perf_ctrl und/oder perf_cnt (Option param->set_val)
@@ -1474,11 +1493,13 @@ static void print_performance_options(unsigned int perf_reg)
 	unsigned int max_perf, i;
 
 	max_perf = mips_get_performance_counter_nr();
-	if (max_perf == 0)
+	if (max_perf == 0) {
 		return;
+	}
 	for (i = 0; i < ARRAY_SIZE(_performance_counter_options[0]); i++) {
-		if (performance_counter_options(perf_reg, i) == NULL)
+		if (performance_counter_options(perf_reg, i) == NULL) {
 			continue;
+		}
 		if (max_perf == 4) {
 			snprintf(txt, sizeof(txt), "%u/%u", perf_reg & 1,
 				 (perf_reg & 1) + 2);
@@ -1697,17 +1718,19 @@ static void set_performance_trace_mode(struct _yield_profiling *yield_profile,
 
 	for (tc = 0; tc < PROFILING_MAX_COUNT_TCS; tc++) {
 		if (tc == yield_profile->profiling_tc) {
-			if (processore_trace == 0)
+			if (processore_trace == 0) {
 				yield_profile->act_roundrobin_tcstat[tc] = NULL;
-			else if (processore_trace != -1)
+			} else if (processore_trace != -1) {
 				yield_profile->act_roundrobin_tcstat[tc] = yield_profile->roundrobin_tc_stat[tc];
+			}
 			clean_tc_stat(yield_profile->act_roundrobin_tcstat[tc]);
 			continue;
 		}
-		if (tc_trace == 0)
+		if (tc_trace == 0) {
 			yield_profile->act_roundrobin_tcstat[tc] = NULL;
-		else if (tc_trace != -1)
+		} else if (tc_trace != -1) {
 			yield_profile->act_roundrobin_tcstat[tc] = yield_profile->roundrobin_tc_stat[tc];
+		}
 		clean_tc_stat(yield_profile->act_roundrobin_tcstat[tc]);
 	}
 }
@@ -1720,10 +1743,11 @@ static char *build_tc_coreinfo_string(char *txt, size_t size, char *prefix,
 	if (size)
 		txt[0] = 0;
 #if defined(PROFILING_CPU_HAS_TC)
-	if (val >= max)
+	if (val >= max) {
 		snprintf(txt, size, "all %ss", prefix);
-	else
+	} else {
 		snprintf(txt, size, "%s: %u", prefix, val);
+	}
 #endif /*--- #if defined(PROFILING_CPU_HAS_TC) ---*/
 	return txt;
 }
@@ -1741,10 +1765,11 @@ static void print_performance_trace_mode_by_core(unsigned int core,
 	char txt[32], tctxt[32], processortxt[32];
 
 	/*--- pr_err("%s: core=%u %d %d\n", __func__, core, tc_trace, processor_trace); ---*/
-	if (tc_trace >= 0)
+	if (tc_trace >= 0) {
 		sprintf(tctxt, "tc's %s", tc_trace == 0 ? "off" : "on");
-	else
+	} else {
 		tctxt[0] = 0;
+	}
 	if (processor_trace >= 0) {
 		sprintf(processortxt, "cpus %s",
 			processor_trace == 0 ? "off" : "on");
@@ -1877,8 +1902,9 @@ static void mips_performance_counter_action(char *p)
 	 *  OLD_34K: had four performance counters, not replicated
 	 */
 	perf_max_registers = mips_get_performance_counter_nr();
-	if (perf_max_registers == 0)
+	if (perf_max_registers == 0) {
 		return;
+	}
 	while (pph->name) {
 		char *p1;
 		unsigned int tmp[2];
@@ -1902,18 +1928,20 @@ static void mips_performance_counter_action(char *p)
 					sscanf(p1, "%u", &tmp[idx]);
 				/* FALLTHRU */
 			case no_param:
-				if (pph->func)
+				if (pph->func) {
 					ret = pph->func(tmp[0], tmp[1]);
-				else if (pph->type == no_param)
+				} else if (pph->type == no_param) {
 					tmp[0] = 1; /*--- als bool-Wert ---*/
+				}
 				if (pph->field_idx < MAX_IDX) {
 					field[pph->field_idx][0] = tmp[0];
 					field[pph->field_idx][1] = tmp[1];
 				}
 				break;
 			}
-			if (ret)
+			if (ret) {
 				return;
+			}
 		}
 		pph++;
 	}
@@ -1945,8 +1973,8 @@ static void mips_performance_counter_action(char *p)
 	perfctl_param.counting_tc_mask = (1 << PROFILING_MAX_COUNT_TCS) - 1;
 #if defined(PROFILING_CPU_HAS_TC)
 	if (field[TC_IDX][0] < PROFILING_MAX_COUNT_TCS) {
-		perf_reg_flags |= MIPS_PERFORMANCE_TCID(field[TC_IDX][0]) |
-				  MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE;
+		perf_reg_flags |= MIPS_PERFORMANCE_TC_SPECIFIC_ENABLE |
+				  MIPS_PERFORMANCE_TCID(field[TC_IDX][0]);
 		perfctl_param.counting_tc_mask = 1 << field[TC_IDX][0];
 	}
 #endif /*--- #if defined(PROFILING_CPU_HAS_TC) ---*/
@@ -2006,8 +2034,9 @@ static void mips_performance_counter_action(char *p)
 		setup_all_perfcounter(&perfctl_param, field[CORE_IDX][0]);
 	}
 #if defined(PROFILING_IN_YIELD)
-	if (field[START_IDX][0] == 1)
+	if (field[START_IDX][0] == 1) {
 		mips_profiling_special_enable(sp_enable_on, 0);
+	}
 #endif /*--- #if defined(PROFILING_IN_YIELD) ---*/
 }
 #if defined(PROFILING_IN_YIELD)
@@ -2104,8 +2133,9 @@ static void get_tcscheds(struct _yield_profiling *profile_entry)
 		} else {
 			reset_tcsched = 0;
 		}
-		if (!haltval)
+		if (!haltval) {
 			write_tc_c0_tchalt(0);
+		}
 		settc(old_tc);
 		evpe(vpflags);
 		/**
@@ -2129,8 +2159,9 @@ static int profiling_yield_handler(int signal, void *ref)
 		     mode, perf_cnt[3], reset_tcsched, sp = 0;
 
 	act_time = avm_get_cycles();
-	if (arch_trigger_valid() == 0)
+	if (arch_trigger_valid() == 0) {
 		return YIELD_HANDLED;
+	}
 	diff_time = act_time - profile_entry->last_time;
 	profile_entry->tsum += (unsigned long long)(diff_time);
 	profile_entry->last_time = act_time;
@@ -2178,8 +2209,9 @@ static int profiling_yield_handler(int signal, void *ref)
 			if (((status >> TCSTATUS_TKSU_SHIFT) & 0x3) == 2) {
 				/*--- wir sind im USER-Mode: Spezialbehandlung fuer gp-Ermittlung (da virtuelle Adressen) ---*/
 				cpu = profile_entry->tc_to_cpu_nr[tc];
-				if (cpu < num_possible_cpus())
+				if (cpu < num_possible_cpus()) {
 					gp = kernelsp[cpu] & ~THREAD_MASK; /*--- kseg0-gp ermitteln ---*/
+				}
 			}
 			pc = read_tc_c0_tcrestart(); /*--- aktueller pc ---*/
 			lr = read_tc_gpr_ra(); /*--- Pointer auf thread_info-Struktur fuer current-task-Ermittlung (falls Linux-OS) ---*/
@@ -2232,8 +2264,9 @@ static int profiling_yield_handler(int signal, void *ref)
 									    ((tc_prio & YIELD_TC_SCHED_GROUP_MASK) == YIELD_TC_SCHED_PRIORITY_MAX) ?  1 : 0);
 			vpflags = dvpe();
 		}
-		if (!haltval)
+		if (!haltval) {
 			write_tc_c0_tchalt(0);
+		}
 		settc(old_tc);
 		evpe(vpflags);
 		/**
@@ -2337,18 +2370,21 @@ static void mips_profiling_special_init(void)
 
 		profile_entry->profiling_tc = YIELD_TC_BY_ID(profile_entry->yield_profile_id);
 		linux_os_cpu = ffs(mips_cpu_config[core].linux_os_mask); /*--- die erste Linux-CPU dieses Cores ermitteln ---*/
-		if (linux_os_cpu)
+		if (linux_os_cpu) {
 			profile_entry->linux_os_cpu = linux_os_cpu - 1 + mips_cpu_config[core].cpu_nr_offset;
-		else
+		} else {
 			profile_entry->linux_os_cpu = num_possible_cpus();
+		}
 		memset(profile_entry->tc_to_cpu_nr, 0xFF,
 		       sizeof(profile_entry->tc_to_cpu_nr));
 		for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
 			/*--- pr_err("%s:cpu=%u: core=%u vs %u - tc=%u\n", __func__, cpu, core, cpu_nr_to_tc_and_core[cpu].core, cpu_nr_to_tc_and_core[cpu].tc); ---*/
-			if (cpu_nr_to_tc_and_core[cpu].core != core)
+			if (cpu_nr_to_tc_and_core[cpu].core != core) {
 				continue;
-			if (cpu_nr_to_tc_and_core[cpu].tc >= ARRAY_SIZE(profile_entry->tc_to_cpu_nr))
+			}
+			if (cpu_nr_to_tc_and_core[cpu].tc >= ARRAY_SIZE(profile_entry->tc_to_cpu_nr)) {
 				continue;
+			}
 			profile_entry->tc_to_cpu_nr[cpu_nr_to_tc_and_core[cpu].tc] = cpu;
 			/*--- pr_err("%s: set: core=%u tc=%u cpu=%d\n", __func__, core, cpu_nr_to_tc_and_core[cpu].tc, cpu); ---*/
 		}
@@ -2390,19 +2426,22 @@ static void simple_performance_statistic(struct _yield_profiling *profile_entry,
 	for (tc = 0; tc < profile_entry->ntc; tc++) {
 		struct _simple_performance_count_tc_stat *psimple_tcstat = &profile_entry->simple_tcstat[tc];
 
-		if (profile_entry->act_roundrobin_tcstat[tc])
+		if (profile_entry->act_roundrobin_tcstat[tc]) {
 			continue;
+		}
 		head = display = 0;
 		for (reg = 0; reg < PROFILING_MAX_PERF_REGISTER; reg++) {
-			if (psimple_tcstat->sum_perf_count[reg])
+			if (psimple_tcstat->sum_perf_count[reg]) {
 				display++;
+			}
 			if (GET_MIPS_PERFORMANCE_EVENT(psimple_tcstat->perf_ctrl[reg]) != last_ctrl[reg]) {
 				last_ctrl[reg] = GET_MIPS_PERFORMANCE_EVENT(psimple_tcstat->perf_ctrl[reg]);
 				head++;
 			}
 		}
-		if (display == 0)
+		if (display == 0) {
 			continue;
+		}
 		snprintf(txt, sizeof(txt), "TC%u:", tc);
 		for (reg = 0; head && reg < PROFILING_MAX_PERF_REGISTER;
 		     reg++) {
@@ -2449,9 +2488,10 @@ roundrobin_performance_statistic_per_tc(struct _yield_profiling *profile_entry,
 	unsigned long cycle_cnt;
 
 	msec = profile_entry->tsum;
-	msec = div64_ul(msec, (gCycle_per_usec * 1000));
-	if (msec == 0)
+	do_div(msec, (gCycle_per_usec * 1000));
+	if (msec == 0) {
 		return;
+	}
 	all_inst_per_sec = norm_per_sec(all_instruction_completed(profile_entry), profile_entry->tsum);
 	inst_per_sec     = norm_per_sec(psimple_tcstat->sum_tc_sched, profile_entry->tsum);
 	if ((inst_per_sec / 1000) == 0) {
@@ -2496,13 +2536,14 @@ roundrobin_performance_statistic_per_tc(struct _yield_profiling *profile_entry,
 		/*--- der Monitor-Thread TC hat nur diesen einen per-TC-Eintrag ---*/
 		return;
 	}
-	if (!profile_entry->act_roundrobin_tcstat[tc])
+	if (profile_entry->act_roundrobin_tcstat[tc] == NULL) {
 		return;
+	}
 	while (table) {
 		nozero_flag = ARRAY_SIZE(table->perf_ctrl);
 		for (reg = 0; reg < ARRAY_SIZE(table->perf_ctrl); reg++) {
 			msec = table->sum_perf_time[reg];
-			msec = div64_ul(msec, (gCycle_per_usec * 1000));
+			do_div(msec, (gCycle_per_usec * 1000));
 			if (msec == 0) {
 				nozero_flag--;
 				continue;
@@ -2536,11 +2577,13 @@ roundrobin_performance_statistic_per_tc(struct _yield_profiling *profile_entry,
 					   human_time((unsigned long)msec, txt));
 			}
 		}
-		if (table->proceed && (format == 2) && nozero_flag)
+		if (table->proceed && (format == 2) && nozero_flag) {
 			table->proceed(seq, profile_entry, table, inst_per_sec);
+		}
 		table = table->next;
-		if (table == start)
+		if (table == start) {
 			break;
+		}
 	}
 }
 /**
@@ -2565,9 +2608,10 @@ static void roundrobin_performance_statistic_processor(
 	unsigned long cycle_cnt;
 
 	msec = profile_entry->tsum;
-	msec = div64_ul(msec, (gCycle_per_usec * 1000));
-	if (msec == 0)
+	do_div(msec, (gCycle_per_usec * 1000));
+	if (msec == 0) {
 		return;
+	}
 	inst_per_sec = norm_per_sec(all_instruction_completed(profile_entry),
 				    profile_entry->tsum);
 	if ((inst_per_sec / 1000) == 0) {
@@ -2597,7 +2641,7 @@ static void roundrobin_performance_statistic_processor(
 		nozero_flag = ARRAY_SIZE(table->perf_ctrl);
 		for (reg = 0; reg < ARRAY_SIZE(table->perf_ctrl); reg++) {
 			msec = table->sum_perf_time[reg];
-			msec = div64_ul(msec, (gCycle_per_usec * 1000));
+			do_div(msec, (gCycle_per_usec * 1000));
 			if (msec == 0) {
 				nozero_flag--;
 				continue;
@@ -2634,11 +2678,13 @@ static void roundrobin_performance_statistic_processor(
 								    human_time((unsigned long)msec, txt));
 			}
 		}
-		if (table->proceed && (format == 2) && nozero_flag)
+		if (table->proceed && (format == 2) && nozero_flag) {
 			table->proceed(seq, profile_entry, table, inst_per_sec);
+		}
 		table = table->next;
-		if (table == start)
+		if (table == start) {
 			break;
+		}
 	}
 }
 
@@ -2659,7 +2705,7 @@ static void mips_profiling_performance_statistic(int core, struct seq_file *seq,
 	profile_entry = &gYieldProfiler[core];
 
 	tsum_msec = profile_entry->tsum;
-	tsum_msec = div64_ul(tsum_msec, (gCycle_per_usec * 1000));
+	do_div(tsum_msec, (gCycle_per_usec * 1000));
 
 	if (tsum_msec == 0) {
 		seq_puts(seq, "\n");
@@ -2667,8 +2713,9 @@ static void mips_profiling_performance_statistic(int core, struct seq_file *seq,
 	}
 	seq_printf(seq, " (Measure-Time %s):\n",
 		   human_time((unsigned long)tsum_msec, txt));
-	if (format == 1)
+	if (format == 1) {
 		simple_performance_statistic(profile_entry, seq);
+	}
 	/*--- die Round-Robin-Statistik: ---*/
 	if (profile_entry->act_roundrobin_tcstat[profile_entry->profiling_tc]) {
 		/*--- Statistik eines Cores ---*/
@@ -2749,8 +2796,9 @@ static void mips_profiling_special_enable(enum _simple_profile_enable_mode on,
 			} else {
 				profile_entry->uart_trace = 0;
 			}
-			if (perfcnt_for_profile)
+			if (perfcnt_for_profile) {
 				mips_performance_counter_action("perform_tc 0");
+			}
 			if (profile_entry->yield_handle >= 0) {
 				disable_yield_handler_on(profile_entry->linux_os_cpu,
 							 profile_entry->profiling_tc,
@@ -2909,18 +2957,22 @@ unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq)
 	unsigned long difftime, time_jiffies, msec;
 	unsigned long long diffinstruction, instructions;
 
-	if (cpufreq == 0)
+	if (cpufreq == 0) {
 		return 0;
-	if (cpu >= ARRAY_SIZE(cpu_nr_to_tc_and_core))
+	}
+	if (cpu >= ARRAY_SIZE(cpu_nr_to_tc_and_core)) {
 		return 0;
+	}
 	core = cpu_nr_to_tc_and_core[cpu].core;
-	if (core >= ARRAY_SIZE(instruction_all))
+	if (core >= ARRAY_SIZE(instruction_all)) {
 		return 0;
+	}
 	time_jiffies = jiffies;
 	difftime = jiffies - instruction_all[core].last_jiffies;
 	msec = jiffies_to_msecs(difftime);
-	if (msec == 0)
+	if (msec == 0) {
 		return instruction_all[core].last_load;
+	}
 	instructions = all_instruction_completed(&gYieldProfiler[core]);
 
 	diffinstruction =
@@ -2929,7 +2981,7 @@ unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq)
 	instruction_all[core].last_instruction_complete = instructions;
 	instruction_all[core].last_jiffies = time_jiffies;
 
-	diffinstruction = div64_ul(diffinstruction, msec);
+	do_div(diffinstruction, msec);
 	/*--- pauschal: 1/3 Verlust durch Stalls ---*/
 	load = min(100U,
 		   (unsigned int)(diffinstruction) / ((cpufreq * 7) / 1000));

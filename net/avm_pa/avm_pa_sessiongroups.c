@@ -716,7 +716,7 @@ static int sessiongroups_show(struct seq_file *m, void *v)
 
 static int sessiongroup_show_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, sessiongroups_show, pde_data(inode));
+	return single_open(file, sessiongroups_show, PDE_DATA(inode));
 }
 
 static const struct proc_ops sessiongroups_show_ops = {
@@ -762,7 +762,7 @@ static int groupclosed_show(struct seq_file *m, void *v)
 
 static int groupclosed_show_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, groupclosed_show, pde_data(inode));
+	return single_open(file, groupclosed_show, PDE_DATA(inode));
 }
 
 static const struct proc_ops groupclosed_show_ops = {
@@ -805,7 +805,7 @@ static int pa_sg_group_show(struct seq_file *m, void *v)
 
 static int pa_sg_group_show_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, pa_sg_group_show, pde_data(inode));
+	return single_open(file, pa_sg_group_show, PDE_DATA(inode));
 }
 
 static const struct proc_ops pa_sg_group_show_ops = {
@@ -848,7 +848,7 @@ static int pa_sg_session_show(struct seq_file *m, void *v)
 
 static int pa_sg_session_show_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, pa_sg_session_show, pde_data(inode));
+	return single_open(file, pa_sg_session_show, PDE_DATA(inode));
 }
 
 static const struct proc_ops pa_sg_session_show_ops = {

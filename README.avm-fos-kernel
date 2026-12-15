@@ -99,7 +99,7 @@ but put several files around that hook into some parts:
 
   holds kbuild related environment variables like ARCH, CC, CROSS_COMPILE etc.
   Some variables might need to be adjusted, e.g. if a different toolchain is
-  used; variables can be overridden via make command line.  .kernelvariables is
+  used; variables can be overidden via make command line.  .kernelvariables is
   sourced by GNUmakefile, see below.
 
 

@@ -4245,11 +4245,6 @@ another_round:
 
 	__this_cpu_inc(softnet_data.processed);
 
-	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
-		ret = NET_RX_SUCCESS;
-		goto out;
-	}
-
 	if (skb->protocol == cpu_to_be16(ETH_P_8021Q) ||
 	    skb->protocol == cpu_to_be16(ETH_P_8021AD)) {
 		skb = skb_vlan_untag(skb);
@@ -4296,6 +4291,15 @@ ncls:
 #endif
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
+
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_funccall(skb, avm_pa_dev_receive);
+#endif
+
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
 
 #ifdef CONFIG_AVM_RECV_HOOKS
 	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {

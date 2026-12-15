@@ -6,7 +6,7 @@
 #if IS_ENABLED(CONFIG_AVM_PAGE_STATISTICS)
 void show_avm_page_statistic(bool complete);
 #else
-static inline void show_avm_page_statistic(bool complete) { (void)complete; }
+static void show_avm_page_statistic(bool complete) { (void)complete; }
 #endif
 
 #endif

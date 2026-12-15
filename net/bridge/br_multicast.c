@@ -745,15 +745,15 @@ static int br_multicast_add_group(struct net_bridge *br,
 	if (unlikely(!p))
 		goto err;
 	rcu_assign_pointer(*pp, p);
+	br_mdb_notify(br->dev, port, group, RTM_NEWMDB, 0);
+
+found:
 	/* Must re-learn multicast sessions because of newly added port group,
 	 * otherwise avm_pa continues to forward only to existing egress ports
 	 * and not this one.
 	 */
 	if (group->proto == htons(ETH_P_IP))
 		avm_pa_flush_multicast_sessions_for_group(group->u.ip4);
-	br_mdb_notify(br->dev, port, group, RTM_NEWMDB, 0);
-
-found:
 	mod_timer(&p->timer, now + br->multicast_membership_interval);
 out:
 	err = 0;

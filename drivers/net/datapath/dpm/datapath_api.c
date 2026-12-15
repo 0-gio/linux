@@ -2015,7 +2015,6 @@ int dp_get_port_subitf_via_dev_private(struct net_device *dev,
 					       port->vap_mask);
 			subif->inst = inst;
 			subif->bport = sif->bp;
-			subif->alloc_flag = get_dp_port_info(inst, i)->alloc_flags;
 			return DP_SUCCESS;
 		}
 	}

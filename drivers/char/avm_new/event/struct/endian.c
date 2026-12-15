@@ -249,29 +249,111 @@ STATIC void write_subLen(sublenFieldDescr_t *descr,
 
 	if (descr->C->bits) {
 		// out is machine format?
-		uint32_t mask = (1 << descr->C->bits) - 1;
-
-		if (func == one_entry_swap_from_machine && isLittleEndian) {
-			uint32_t shift = descr->C->bit_offset;
-
-			// TODO: diese Code ist eigentlich nicht richtig und funktioniert nur zufällig, da das Längenfeld (in Verbindung mit der gedrehten struct-Beschreibung) 16Bit aligned ist
-			*(uint32_t *)descr->out &= ~(mask << shift);
-			*(uint32_t *)descr->out |= __bswap_32(descr->length & mask);
+		if (func == one_entry_swap_from_machine) {
+			if (isLittleEndian) {
+				// TODO: diese Code ist eigentlich nicht richtig und funktioniert nur zufällig, da das Längenfeld (in Verbindung mit der gedrehten struct-Beschreibung) 16Bit aligned ist
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << descr->C->bit_offset)) // Löschen des alten Wertes
+					|
+					(__bswap_32(
+						descr->length &
+						((1 << descr->C->bits) -
+						 1))); // Setzen des neuen Wertes
+			} else {
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << (descr->C->bit_offset -
+					       descr->C->bits))) // Löschen des alten Wertes
+					|
+					((descr->length &
+					  ((1 << descr->C->bits) - 1))
+					 << (descr->C->bit_offset -
+					     descr->C->bits)); // Setzen des neuen Wertes
+			}
+		} else if (func == one_entry_swap_to_machine) {
+			if (isLittleEndian) {
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << (descr->C->bit_offset -
+					       descr->C->bits))) // Löschen des alten Wertes
+					|
+					((descr->length &
+					  ((1 << descr->C->bits) - 1))
+					 << (descr->C->bit_offset -
+					     descr->C->bits)); // Setzen des neuen Wertes
+			} else {
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << (descr->C->bit_offset -
+					       descr->C->bits))) // Löschen des alten Wertes
+					|
+					((descr->length &
+					  ((1 << descr->C->bits) - 1))
+					 << (descr->C->bit_offset -
+					     descr->C->bits)); // Setzen des neuen Wertes
+			}
 		} else {
-			uint32_t shift = descr->C->bit_offset - descr->C->bits;
-
-			*(uint32_t *)descr->out &= ~(mask << shift);
-			*(uint32_t *)descr->out |= (descr->length & mask) << shift;
+			if (isLittleEndian) {
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << (descr->C->bit_offset -
+					       descr->C->bits))) // Löschen des alten Wertes
+					|
+					((descr->length &
+					  ((1 << descr->C->bits) - 1))
+					 << (descr->C->bit_offset -
+					     descr->C->bits)); // Setzen des neuen Wertes
+			} else {
+				*(uint32_t *)descr->out =
+					(*(uint32_t *)descr->out &
+					 ~(((1 << descr->C->bits) - 1)
+					   << (descr->C->bit_offset -
+					       descr->C->bits))) // Löschen des alten Wertes
+					|
+					((descr->length &
+					  ((1 << descr->C->bits) - 1))
+					 << (descr->C->bit_offset -
+					     descr->C->bits)); // Setzen des neuen Wertes
+			}
 		}
 	} else {
 		// out is machine format?
-		const unsigned char *in = (const unsigned char *)&descr->length;
-
-		if (isLittleEndian)
-			in += 4 - descr->C->size;
-		if (func == one_entry_swap_to_machine)
-			func = one_entry_no_swap_just_check;
-		func(in, descr->out, descr->C->size);
+		if (func == one_entry_swap_from_machine) {
+			if (isLittleEndian) {
+				func((((unsigned char *)&descr->length)),
+				     descr->out, descr->C->size);
+			} else {
+				func((((unsigned char *)&descr->length) +
+				      (4 - descr->C->size)),
+				     descr->out, descr->C->size);
+			}
+		} else if (func == one_entry_swap_to_machine) {
+			if (isLittleEndian) {
+				one_entry_no_swap_just_check(
+					(((unsigned char *)&descr->length)),
+					descr->out, descr->C->size);
+			} else {
+				one_entry_no_swap_just_check(
+					(((unsigned char *)&descr->length) +
+					 (4 - descr->C->size)),
+					descr->out, descr->C->size);
+			}
+		} else {
+			if (isLittleEndian) {
+				func((unsigned char *)&descr->length,
+				     descr->out, descr->C->size);
+			} else {
+				func((((unsigned char *)&descr->length) +
+				      (4 - descr->C->size)),
+				     descr->out, descr->C->size);
+			}
+		}
 	}
 
 	//    ALOG_SIMPLE_TRACE("%d: {%s} length=%d, out=0x%x\n", __LINE__, descr->C->name, descr->length, *(uint32_t*)descr->out);
@@ -324,7 +406,7 @@ STATIC sublength_t convert_endian(
 		if (C->ab_version &&
 		    (C->ab_version > version_info.out_version)) {
 #ifdef ENDIAN_DEBUG
-			pr_err(
+			printk(KERN_ERR
 			       "%02u:C(%p len:% 4d ofs:% 4d v:%u.%u %28s) ptr(!! IGNORE !! i:%p o:%p) corr->(i:% 4d o:% 4d) v(i:%u.%u o:%u.%u) toGo:%4u\n",
 			       level, C, C->size, C->offset,
 			       AVM_DIST_EVENT_VERSION__GET_MAJOR(C->ab_version),
@@ -369,8 +451,9 @@ STATIC sublength_t convert_endian(
 					out + C->offset + new_length.outCorr,
 					version_info, level + 1);
 
-				if (sub_length.err == -1)
+				if (sub_length.err == -1) {
 					return errReturn;
+				}
 
 				bytes_to_convert -= sub_length.converted_bytes;
 				new_length.converted_bytes +=
@@ -383,8 +466,9 @@ STATIC sublength_t convert_endian(
 				new_length.outCorr -= C->size;
 			}
 
-			if ((C->flags & ENDIAN_CONVERT_LAST))
+			if ((C->flags & ENDIAN_CONVERT_LAST)) {
 				break;
+			}
 			C++;
 			continue;
 		}
@@ -495,7 +579,7 @@ STATIC sublength_t convert_endian(
 		}
 
 #ifdef ENDIAN_DEBUG
-		pr_err(
+		printk(KERN_ERR
 		       "%02u:C(%p len:% 4d ofs:% 4d v:%u.%u %28s) ptr(v:0x%08x i:%p o:%p) corr->(i:% 4d o:% 4d) v(i:%u.%u o:%u.%u) toGo:%4u\n",
 		       level, C, C->size, C->offset,
 		       AVM_DIST_EVENT_VERSION__GET_MAJOR(C->ab_version),
@@ -522,30 +606,44 @@ STATIC sublength_t convert_endian(
 		// ist es ein Enum? -> range check
 		// Anmerkungen:
 		// 1. unions können auch eine enum-check-Fkt besitzen, aber der zu prüfende Wert ist dann der select_value
+		// 2. IN + OUT-Version testen
 		if (C->enum_check_function &&
 		    C->enum_check_function((C->flags &
 					    ENDIAN_CONVERT_SELECT_ENTRY) ?
 						   select_value :
-						   current_value)) {
+						   current_value,
+					   version_info.in_version)) {
+			//            fprintf(stderr, "[%s] fatal error: select value out of range (%d), thread=%s\n", __FUNCTION__, current_value, netLibMisc_getThreadName());
+			return errReturn;
+		}
+		if (C->enum_check_function &&
+		    C->enum_check_function((C->flags &
+					    ENDIAN_CONVERT_SELECT_ENTRY) ?
+						   select_value :
+						   current_value,
+					   version_info.out_version)) {
 			//            fprintf(stderr, "[%s] fatal error: select value out of range (%d), thread=%s\n", __FUNCTION__, current_value, netLibMisc_getThreadName());
 			return errReturn;
 		}
 
 		// Array-Behandlung
-		if (C->flags & ENDIAN_CONVERT_ARRAY_ELEMENT_SIZE)
+		if (C->flags & ENDIAN_CONVERT_ARRAY_ELEMENT_SIZE) {
 			array_element_size = current_value;
-		if (C->flags & ENDIAN_CONVERT_ARRAY_ELEMENT_ANZAHL)
+		}
+		if (C->flags & ENDIAN_CONVERT_ARRAY_ELEMENT_ANZAHL) {
 			array_element_anzahl = current_value;
+		}
 
 		// Ab in tiefere Ebenen -> substrukturen auswerten
 		{
 			struct _endian_convert *sub = NULL;
 
-			if (C->flags & ENDIAN_CONVERT_SELECT_ENTRY)
+			if (C->flags & ENDIAN_CONVERT_SELECT_ENTRY) {
 				sub = &C->substruct[select_value];
-			else if (C->substruct &&
-				   !(C->flags & ENDIAN_CONVERT_ARRAY_USE))
+			} else if (C->substruct &&
+				   !(C->flags & ENDIAN_CONVERT_ARRAY_USE)) {
 				sub = C->substruct;
+			}
 
 			if (sub) {
 				sub_length = convert_endian(
@@ -623,8 +721,9 @@ STATIC sublength_t convert_endian(
 							version_info,
 							level + 1);
 						if (sub_length.err <
-						    0) /*--- fataler message fehler ---*/
+						    0) { /*--- fataler message fehler ---*/
 							return sub_length;
+						}
 
 						array_element_size =
 							sub_length
@@ -672,8 +771,9 @@ STATIC sublength_t convert_endian(
 					array_element_anzahl_field_C.C = NULL;
 				}
 
-				if ((C->flags & ENDIAN_CONVERT_LAST))
+				if ((C->flags & ENDIAN_CONVERT_LAST)) {
 					break;
+				}
 				C++;
 			} else if (C->flags & ENDIAN_CONVERT_REPEAT) {
 				in += (sub_length.converted_bytes + C->size);
@@ -688,14 +788,16 @@ STATIC sublength_t convert_endian(
 
 					if (array_element_anzahl == 0) {
 						if ((C->flags &
-						     ENDIAN_CONVERT_LAST))
+						     ENDIAN_CONVERT_LAST)) {
 							break;
+						}
 						C++;
 					}
 				}
 			} else {
-				if ((C->flags & ENDIAN_CONVERT_LAST))
+				if ((C->flags & ENDIAN_CONVERT_LAST)) {
 					break;
+				}
 				C++;
 			}
 		}

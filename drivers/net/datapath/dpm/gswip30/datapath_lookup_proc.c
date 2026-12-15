@@ -320,7 +320,7 @@ int find_pattern(int port_id, struct seq_file *s, int qid)
 	int r, i, j, n;
 	int f = 0;
 	char *flag_s;
-	char flag_buf[TMU_DMA_FLAG_STR_LEN];
+	char flag_buf[40];
 	struct tmu_equeue_link equeue_link;
 	int arr[] = { 13, 12, 11, 10, 9, 8, /*7,6,5,4, */ 3, 2, 1, 0 };
 	/*remove port id */

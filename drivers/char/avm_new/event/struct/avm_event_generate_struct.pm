@@ -33,7 +33,7 @@ sub struct_erzeugen {
             next;
         }
         if(not defined($S->{priority})) {
-            print STDERR "WARNING: no priority defined on struct '" . $S->{name} . "'\n";
+            print "WARNING: no priority defined on struct '" . $S->{name} . "'\n";
         }
         $::defines{$S->{name}} = {
             "name" => $S->{name},
@@ -65,7 +65,7 @@ sub struct_erzeugen {
             } else {
                 if(defined($i->{name})) {
                     if(not defined($i->{type})) {
-                        print STDERR "WARNING: no type for field " . $i->{name} . " in 'struct " . $S->{name} . "' !\n";
+                        print "WARNING: no type for field " . $i->{name} . " in 'struct " . $S->{name} . "' !\n";
                         next;
                     }
                     if(defined($i->{pointer} )) {
@@ -86,7 +86,7 @@ sub struct_erzeugen {
                     }
                     $one_entry = $one_entry . ";";
                     if(not defined($::types{$i->{type}})) {
-                        print STDERR "WARNING: type '" . $i->{type} . "' in unknown in 'struct " . $S->{name} . "' !\n";
+                        print "WARNING: type '" . $i->{type} . "' in unknown in 'struct " . $S->{name} . "' !\n";
                     }
                     if(defined($::types{$i->{type}}->{typedef}) and ($::types{$i->{type}}->{typedef} eq "yes")) {
                         if(($::types{$i->{type}}->{type} eq "struct") or ($::types{$i->{type}}->{type} eq "union")) {

@@ -332,7 +332,7 @@ ssize_t tmu_proc_clk_write(struct file *file, const char *buf, size_t count,
 void tmu_proc_clk_dump(struct seq_file *s);
 int tmu_reset_mib(u32 index);
 int find_pattern(int port_id, struct seq_file *s, int qid);
-char *get_dma_flags_str(uint32_t epn, char *buf, size_t buf_len);
+char *get_dma_flags_str(uint32_t epn, char *buf, int buf_len);
 /*! @} */
 
 /*! @} */

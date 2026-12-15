@@ -1943,6 +1943,32 @@ static void ltq_eth_thermal_exit(struct xrx500_hw *hw)
 }
 #endif
 
+static void ltq_pa_dev_transmit(void *arg, struct sk_buff *skb)
+{
+	int rc;
+
+	skb->dev = arg;
+	rc = dev_queue_xmit(skb);
+	if ((rc & NETDEV_TX_MASK) != NETDEV_TX_OK && net_ratelimit()) {
+		pr_err("[%s] pa_dev_transmit(%s) %d",
+		       __func__, ((struct net_device *)arg)->name, rc);
+	}
+}
+
+static int setup_avm_pa_eth_dev(struct net_device *dev)
+{
+	/* register avm_pa pid and set hw info */
+	struct avm_pa_pid_cfg cfg = {0};
+
+	strncpy(cfg.name, dev->name, sizeof(cfg.name));
+	cfg.tx_func = &ltq_pa_dev_transmit;
+	cfg.tx_arg = dev;
+	cfg.default_mtu = 1500;
+	cfg.framing = avm_pa_framing_ether;
+
+	return avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg);
+}
+
 static void
 xrx500_of_port(struct net_device *dev, struct device_node *port)
 {
@@ -2050,7 +2076,7 @@ static int ltq_eth_dev_reg(struct xrx500_hw *hw, u32 xgmac_id_param,
 			       __func__, eth_dev[i], err);
 			return -1;
 		}
-		err = avm_pa_dev_register_ll(eth_dev[i]);
+		err = setup_avm_pa_eth_dev(eth_dev[i]);
 		if (err < 0)
 			pr_err("register avmpa_dev failed: %d\n", err);
 		num++;
@@ -2318,7 +2344,7 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 	if (!register_netdev(hw->devs[hw->num_devs])) {
 		pr_debug("%s: priv->extra_subif = %d interface %s !\n",
 			 __func__, priv->extra_subif, name);
-		ret = avm_pa_dev_register_ll(hw->devs[hw->num_devs]);
+		ret = setup_avm_pa_eth_dev(hw->devs[hw->num_devs]);
 		if (ret < 0)
 			pr_err("register avmpa_dev failed: %d\n", ret);
 	}

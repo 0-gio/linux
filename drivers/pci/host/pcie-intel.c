@@ -23,7 +23,6 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
-#include <linux/device.h>
 
 /* PCIe RC Configuration Register */
 #define PCIE_VDID 0x00
@@ -367,7 +366,6 @@ struct intel_pcie_port {
 	u32 mem_size;
 	struct resource *io;
 	struct resource *mem;
-	struct resource *busnr;
 	struct gpio_desc *reset_gpio;
 	u32 rst_interval;
 	bool inbound_swap;
@@ -2047,158 +2045,6 @@ static void intel_pcie_turn_off(struct intel_pcie_port *lpp)
 	intel_pcie_device_rst_assert(lpp);
 }
 
-static int intel_pcie_configuration(struct intel_pcie_port *lpp, struct list_head *res, struct device *dev)
-{
-	struct pci_bus *bus, *child;
-
-#ifdef CONFIG_PCIE_INTEL_MSI_PIC
-	bus = pci_scan_root_bus_msi(dev, lpp->root_bus_nr,
-				    &intel_pcie_ops, lpp, res,
-				    &intel_msi_chip);
-	intel_msi_chip.dev = dev;
-#else
-	bus = pci_scan_root_bus(dev, lpp->root_bus_nr, &intel_pcie_ops,
-				lpp, res);
-#endif /* CONFIG_PCIE_INTEL_MSI_PIC */
-	if (!bus)
-		return -ENOMEM;
-
-	/* Legacy interrupt */
-	pci_fixup_irqs(pci_common_swizzle, intel_pcie_bios_map_irq);
-
-	pci_assign_unassigned_bus_resources(bus);
-
-	list_for_each_entry(child, &bus->children, node)
-		pcie_bus_configure_settings(child);
-	pci_bus_add_devices(bus);
-	lpp->root_bus = bus;
-	dev_info(dev,
-		 "Intel AXI PCIe Root Complex Port %d Init Done\n", lpp->id);
-
-	return 0;
-
-}
-
-static void intel_remove_pcie(int slot_id)
-{
-	struct list_head *pos, *q;
-	struct intel_pcie_port *lpp;
-
-	if (list_empty(&intel_pcie_list))
-		return;
-
-	pci_lock_rescan_remove();
-	list_for_each_safe(pos, q, &intel_pcie_list) {
-		lpp = list_entry(pos, struct intel_pcie_port, list);
-		if (lpp && lpp->id == slot_id && lpp->root_bus) {
-			pci_stop_root_bus(lpp->root_bus);
-			pci_remove_root_bus(lpp->root_bus);
-			intel_pcie_device_rst_assert(lpp);
-			phy_power_off(lpp->phy);
-
-			lpp->root_bus = NULL;
-		}
-	}
-	pci_unlock_rescan_remove();
-}
-
-static ssize_t slot_remove_store(struct bus_type *bus, const char *buf,
-				 size_t count)
-{
-	unsigned long val;
-
-	if (kstrtoul(buf, 0, &val) < 0)
-		return -EINVAL;
-
-	intel_remove_pcie(val);
-	return count;
-}
-static BUS_ATTR_WO(slot_remove);
-
-static void __intel_pcie_remove(struct intel_pcie_port *lpp);
-
-static int intel_pcie_slot_rescan(struct intel_pcie_port *lpp)
-{
-	int ret;
-	struct device *dev = lpp->dev;
-	LIST_HEAD(res);
-
-	pci_add_resource(&res, lpp->io);
-	pci_add_resource(&res, lpp->mem);
-	pci_add_resource(&res, lpp->busnr);
-
-	/* RC/host related initialization */
-	ret = intel_pcie_host_setup(lpp);
-	if (ret)
-		goto err_host;
-
-	ret = intel_pcie_configuration(lpp, &res, dev);
-	if (ret)
-		goto err_host;
-
-	return 0;
-err_host:
-	__intel_pcie_remove(lpp);
-	pci_free_resource_list(&res);
-	return ret;
-}
-
-static void intel_rescan_pcie(int slot_id)
-{
-	struct list_head *pos, *q;
-	struct intel_pcie_port *lpp;
-
-	if (list_empty(&intel_pcie_list))
-		return;
-
-	pci_lock_rescan_remove();
-
-	list_for_each_safe(pos, q, &intel_pcie_list) {
-		lpp = list_entry(pos, struct intel_pcie_port, list);
-		if (lpp && lpp->id == slot_id && !lpp->root_bus)
-			intel_pcie_slot_rescan(lpp);
-	}
-	pci_unlock_rescan_remove();
-}
-
-static ssize_t slot_rescan_store(struct bus_type *bus, const char *buf,
-				 size_t count)
-{
-	unsigned long val;
-
-	if (kstrtoul(buf, 0, &val) < 0)
-		return -EINVAL;
-
-	intel_rescan_pcie(val);
-
-	return count;
-}
-static BUS_ATTR_WO(slot_rescan);
-
-static bool bus_files_exist;
-
-static void intel_create_slot_sysfs_files(struct device *dev)
-{
-	int ret;
-
-	if (!bus_files_exist) {
-		ret = bus_create_file(&pci_bus_type, &bus_attr_slot_remove);
-		if (ret) {
-			dev_err(dev,
-				"Failed to create sysfs slot_remove file\n");
-			return;
-		}
-		ret = bus_create_file(&pci_bus_type, &bus_attr_slot_rescan);
-		if (ret) {
-			bus_remove_file(&pci_bus_type, &bus_attr_slot_remove);
-			dev_err(dev,
-				"Failed to create sysfs slot_add file\n");
-			return;
-		}
-		bus_files_exist = true;
-	}
-}
-
 static void __intel_pcie_remove(struct intel_pcie_port *lpp)
 {
 	intel_pcie_core_irq_disable(lpp);
@@ -2212,10 +2058,6 @@ static void __intel_pcie_remove(struct intel_pcie_port *lpp)
 
 	intel_pcie_deinit_phy(lpp);
 	intel_pcie_remove_controller(lpp);
-
-	bus_remove_file(&pci_bus_type, &bus_attr_slot_remove);
-	bus_remove_file(&pci_bus_type, &bus_attr_slot_rescan);
-	bus_files_exist = false;
 }
 
 static int intel_pcie_remove(struct platform_device *pdev)
@@ -2295,6 +2137,7 @@ static int intel_pcie_probe(struct platform_device *pdev)
 	int id;
 	struct device *dev = &pdev->dev;
 	struct intel_pcie_port *lpp;
+	struct pci_bus *bus, *child;
 	struct device_node *np = dev->of_node;
 	struct resource_entry *win, *tmp;
 	LIST_HEAD(res);
@@ -2359,7 +2202,6 @@ static int intel_pcie_probe(struct platform_device *pdev)
 			lpp->mem_base = lpp->mem->start;
 			break;
 		case IORESOURCE_BUS:
-			lpp->busnr = win->res;
 			lpp->root_bus_nr = win->res->start;
 			break;
 		}
@@ -2373,13 +2215,31 @@ static int intel_pcie_probe(struct platform_device *pdev)
 		goto err_host;
 
 	intel_pcie_sysfs_init(lpp);
-
-	ret = intel_pcie_configuration(lpp, &res, dev);
-	if (ret)
+#ifdef CONFIG_PCIE_INTEL_MSI_PIC
+	bus = pci_scan_root_bus_msi(dev, lpp->root_bus_nr,
+				    &intel_pcie_ops, lpp, &res,
+				    &intel_msi_chip);
+	intel_msi_chip.dev = dev;
+#else
+	bus = pci_scan_root_bus(dev, lpp->root_bus_nr, &intel_pcie_ops,
+				lpp, &res);
+#endif /* CONFIG_PCIE_INTEL_MSI_PIC */
+	if (!bus) {
+		ret = -ENOMEM;
 		goto err_host;
+	}
 
-	intel_create_slot_sysfs_files(dev);
+	/* Legacy interrupt */
+	pci_fixup_irqs(pci_common_swizzle, intel_pcie_bios_map_irq);
 
+	pci_assign_unassigned_bus_resources(bus);
+
+	list_for_each_entry (child, &bus->children, node)
+		pcie_bus_configure_settings(child);
+	pci_bus_add_devices(bus);
+	lpp->root_bus = bus;
+	dev_info(dev,
+		 "Intel AXI PCIe Root Complex Port %d Init Done\n", lpp->id);
 	return 0;
 err_host:
 	__intel_pcie_remove(lpp);

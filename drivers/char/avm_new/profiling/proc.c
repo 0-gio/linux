@@ -16,7 +16,7 @@
 #include <avm/profile/profile.h>
 #include <avm/sammel/debug.h>
 #include <linux/kallsyms.h>
-#include <avm/enh/prom_env.h>
+#include <linux/env.h>
 #include <asm/uaccess.h>
 
 #include "avm_profile.h"
@@ -92,10 +92,12 @@ int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid,
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 		       VERIFY_READ,
 #endif
-		       addr, sizeof(void *)))
+		       addr, sizeof(void *))) {
 		return ret;
-	if (!pid)
+	}
+	if (!pid) {
 		return ret;
+	}
 	ppid = find_get_pid(pid);
 	if (ppid) {
 		struct task_struct *tsk = get_pid_task(ppid, PIDTYPE_PID);
@@ -164,10 +166,12 @@ static unsigned long arch_align_addr(unsigned long addr)
 static void cpy_symbols(unsigned char *Symbols, unsigned char *LrSymbols,
 			pid_t act_pid, unsigned int addr1, unsigned int addr2)
 {
-	if (get_user_info(Symbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr1)))
+	if (get_user_info(Symbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr1))) {
 		sprint_symbol(Symbols, addr1);
-	if (get_user_info(LrSymbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr2)))
+	}
+	if (get_user_info(LrSymbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr2))) {
 		sprint_symbol(LrSymbols, addr2);
+	}
 }
 
 /**
@@ -181,14 +185,14 @@ static pid_t get_act_pid(char *comm, struct _pid_field act_pid_percpu[],
 
 	if (act_pid != act_pid_percpu[data->cpu_id].pid) {
 		if (act_pid == AVM_PROFILE_IDLE_ID) {
-			strscpy(comm, "IDLE",
+			strlcpy(comm, "IDLE",
 				sizeof(act_pid_percpu[data->cpu_id].comm));
 		} else if (act_pid) {
 			pid = find_get_pid(act_pid);
 			if (pid) {
 				tsk = get_pid_task(pid, PIDTYPE_PID);
 				if (tsk) {
-					strscpy(comm, tsk->comm,
+					strlcpy(comm, tsk->comm,
 						sizeof(act_pid_percpu[data->cpu_id]
 							       .comm));
 					put_task_struct(tsk);
@@ -226,6 +230,7 @@ unsigned int format_profile_line(struct seq_file *seq,
 	unsigned char LrSymbols[KSYM_NAME_LEN];
 	unsigned char traceSymbols1[KSYM_NAME_LEN];
 	unsigned char traceSymbols2[KSYM_NAME_LEN];
+	unsigned int len = 0;
 	unsigned int linux_os;
 	pid_t act_pid = 0;
 	char *comm = NULL;
@@ -235,7 +240,7 @@ unsigned int format_profile_line(struct seq_file *seq,
 		       __func__, data->cpu_id, data->core_id, data->tc_id,
 		       (void *)data->addr, data->type,
 		       avm_profile_data_short_names[data->type]);
-		return 0;
+		return len;
 	}
 	linux_os = arch_is_linux_cpu(data->core_id, data->tc_id);
 	if (linux_os) {
@@ -262,8 +267,9 @@ unsigned int format_profile_line(struct seq_file *seq,
 	case avm_profile_data_type_sched:
 		/* FALLTHRU */
 	case avm_profile_data_type_code_address_info:
-		if (linux_os)
+		if (linux_os) {
 			act_pid = get_act_pid(comm, act_pid_percpu, data);
+		}
 		cpy_symbols(Symbols, LrSymbols, act_pid, data->addr, data->lr);
 		switch (mode) {
 		case 3:
@@ -283,8 +289,9 @@ unsigned int format_profile_line(struct seq_file *seq,
 		}
 		break;
 	case avm_profile_data_type_backtrace:
-		if (linux_os)
+		if (linux_os) {
 			act_pid = get_act_pid(comm, act_pid_percpu, data);
+		}
 		cpy_symbols(Symbols, LrSymbols, act_pid, data->addr, data->lr);
 		cpy_symbols(traceSymbols1, traceSymbols2, act_pid,
 			    data->total_access, data->total_activate);
@@ -342,11 +349,13 @@ unsigned int format_profile_line(struct seq_file *seq,
 		/* FALLTHRU */
 print_work_trace:
 		if (get_user_info(Symbols, sizeof(Symbols), act_pid,
-				  data->addr))
+				  data->addr)) {
 			sprint_symbol(Symbols, data->addr);
+		}
 		if (get_user_info(LrSymbols, sizeof(LrSymbols), act_pid,
-				  data->lr))
+				  data->lr)) {
 			sprint_symbol(LrSymbols, data->lr);
+		}
 		switch (mode) {
 		case 3:
 			seq_printf(
@@ -364,7 +373,7 @@ print_work_trace:
 			break;
 		}
 	}
-	return 0;
+	return len;
 }
 
 /**
@@ -388,7 +397,7 @@ static int update_iter(struct _profile_readcsv *iter, loff_t pos)
 	/* Module symbols can be accessed randomly. */
 	iter->data = avm_simple_profiling_by_idx(pos);
 	iter->pos = pos;
-	if (!iter->data) {
+	if (iter->data == NULL) {
 		pr_cont("[100%%]");
 		avm_simple_profiling_unset_busy();
 		return 0;
@@ -402,8 +411,9 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos)
 {
 	(*pos)++;
 
-	if (!update_iter(m->private, *pos))
+	if (!update_iter(m->private, *pos)) {
 		return NULL;
+	}
 	return p;
 }
 
@@ -411,8 +421,9 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos)
  */
 static void *s_start(struct seq_file *m, loff_t *pos)
 {
-	if (!update_iter(m->private, *pos))
+	if (!update_iter(m->private, *pos)) {
 		return NULL;
+	}
 	return m->private;
 }
 
@@ -429,9 +440,10 @@ static int s_show(struct seq_file *m, void *p)
 {
 	struct _profile_readcsv *iter = m->private;
 
-	if (unlikely(iter->pos == 0))
+	if (unlikely(iter->pos == 0)) {
 		format_profile_header(m, iter->timediff);
-	if (!iter->data) {
+	}
+	if (iter->data == NULL) {
 		avm_simple_profiling_unset_busy();
 		return 0;
 	}
@@ -483,8 +495,9 @@ static int readcsv_open(struct inode *inode, struct file *file)
 	int ret;
 
 	iter = kmalloc(sizeof(*iter), GFP_KERNEL);
-	if (!iter)
+	if (!iter) {
 		return -ENOMEM;
+	}
 	reset_iter(iter, 0);
 
 	ret = seq_open(file, &readcsv_op);
@@ -506,8 +519,9 @@ static const struct proc_ops readcsv_operations = {
 static int profilestat_show(struct seq_file *seq, void *data)
 {
 	/*--- pr_info("%s %p %p\n", __func__, seq->private, data); ---*/
-	if (seq->private)
+	if (seq->private) {
 		seq_printf(seq, "%s", (char *)seq->private);
+	}
 	return 0;
 }
 
@@ -523,8 +537,9 @@ static int profilestat_open(struct inode *inode, struct file *file)
 	char *buf;
 
 	buf = kmalloc(bufsize, GFP_KERNEL);
-	if (!buf)
+	if (buf == NULL) {
 		return -ENOMEM;
+	}
 	buf[0] = 0;
 	filename = file->f_path.dentry ?
 			   (char *)file->f_path.dentry->d_name.name :
@@ -789,8 +804,9 @@ static void lproc_profile_help(struct seq_file *seq, void *priv)
 	seq_puts(seq,
 		 "example: echo bh workitem wrap > /proc/avm/profile/action\n");
 
-	if (arch_profile_ctrl.performance_counter_help)
+	if (arch_profile_ctrl.performance_counter_help) {
 		arch_profile_ctrl.performance_counter_help(seq);
+	}
 }
 
 /**
@@ -799,15 +815,17 @@ static int proc_write_profiler_perform(char *buffer, void *priv)
 {
 	char parsbuf[512];
 
-	strscpy(parsbuf, buffer, sizeof(parsbuf));
+	strlcpy(parsbuf, buffer, sizeof(parsbuf));
 	/*--- pr_info("%s parsbuf='%s'\n", __func__, parsbuf); ---*/
 	if ((strstr(parsbuf, "help"))) {
-		if (arch_profile_ctrl.performance_counter_help)
+		if (arch_profile_ctrl.performance_counter_help) {
 			arch_profile_ctrl.performance_counter_help(NULL);
+		}
 		return 0;
 	}
-	if (arch_profile_ctrl.performance_counter_action)
+	if (arch_profile_ctrl.performance_counter_action) {
 		arch_profile_ctrl.performance_counter_action(parsbuf);
+	}
 	return 0;
 }
 
@@ -819,8 +837,9 @@ static void __proc_read_profiler_perform(struct seq_file *seq,
 	unsigned int core = 0;
 	const struct _cpucore_profile *cpu_profile;
 
-	if (!arch_profile_ctrl.profiling_performance_statistic)
+	if (arch_profile_ctrl.profiling_performance_statistic == NULL) {
 		return;
+	}
 	cpu_profile = arch_profile_ctrl.cpu_profile ?
 			      arch_profile_ctrl.cpu_profile :
 			      cpu_config_default;
@@ -856,38 +875,43 @@ static int proc_write_profiler_action(char *buffer, void *priv)
 	char parsbuf[256], *p;
 	enum _simple_profile_enable_mode mode = sp_enable_off;
 
-	strscpy(parsbuf, buffer, sizeof(parsbuf));
+	strlcpy(parsbuf, buffer, sizeof(parsbuf));
 	/*--- pr_info("%s parsbuf='%s'\n", __func__, parsbuf); ---*/
 	p = strstr(parsbuf, "mbytes=");
 	if (p) {
 		sscanf(p, "mbytes=%u", &mbytes);
-		if (mbytes == 0)
+		if (mbytes == 0) {
 			mbytes = 2;
+		}
 		BlockNeeded = mbytes * (1 << (20 - PAGE_SHIFT));
 		avm_simple_profiling_memresize(BlockNeeded);
 	}
 	while (ph->action) {
 		p = strstr(parsbuf, ph->action);
 		if (p) {
-			if ((ph->mode) > mode)
+			if ((ph->mode) > mode) {
 				mode = ph->mode;
+			}
 			if (mode == sp_enable_uart) {
 				tracemask =
 					ph->tracemask; /*--- nur exklusiv code tracen ---*/
 				break;
 			}
 			if (((p - parsbuf) >= 2) &&
-			    ((p[-2] == 'n') && (p[-1] == 'o')))
+			    ((p[-2] == 'n') && (p[-1] == 'o'))) {
 				tracemask &= ~ph->tracemask;
-			else
+			} else {
 				tracemask |= ph->tracemask;
+			}
 		}
 		ph++;
 	}
-	if (mode >= sp_enable_max)
+	if (mode >= sp_enable_max) {
 		mode = sp_enable_off;
-	if (tracemask & (1 << avm_profile_data_type_backtrace))
+	}
+	if (tracemask & (1 << avm_profile_data_type_backtrace)) {
 		tracemask &= ~(1 << avm_profile_data_type_code_address_info);
+	}
 	if (mode != sp_enable_off) {
 		pr_info("[simple-profiling]trace following hooks: %s\n",
 			name_trace(parsbuf, sizeof(parsbuf), tracemask));
@@ -927,8 +951,9 @@ static int __init avm_profiler_init(void)
 	cpu_config_default_initialize();
 
 	profileprocdir = proc_mkdir(PROC_PROFILEDIR, NULL);
-	if (!profileprocdir)
+	if (profileprocdir == NULL) {
 		return 0;
+	}
 	proc_create("csv", 0440, profileprocdir, &readcsv_operations);
 	proc_create("statistic", 0440, profileprocdir, &profilestat_fops);
 #if defined(CONFIG_KALLSYMS)
@@ -958,22 +983,26 @@ static unsigned int check_keyword(const char *string, const char *keyword)
 	unsigned int mbytes = 0;
 	char *p;
 
-	if (!string)
+	if (!string) {
 		return 0;
+	}
 	p = strstr(string, keyword);
-	if (!p)
+	if (!p) {
 		return 0;
+	}
 	if (p != string) {
 		p--;
-		if ((*p != ' ') && (*p != '\t'))
+		if ((*p != ' ') && (*p != '\t')) {
 			return 0;
+		}
 		p++;
 	}
 	p += strlen(keyword);
-	if (*p == '=')
+	if (*p == '=') {
 		sscanf(p + 1, "%u", &mbytes);
-	else if ((*p == ' ') || (*p == '\t') || (*p == 0))
+	} else if ((*p == ' ') || (*p == '\t') || (*p == 0)) {
 		mbytes = 30;
+	}
 	return mbytes;
 }
 
@@ -1017,8 +1046,9 @@ static int __init boot_profiling_start(void)
 	kernel_args = prom_getenv("kernel_args");
 	boot_profiling = check_keyword(kernel_args, "boot_profiling");
 	if (boot_profiling) {
-		if (boot_profiling > 50)
+		if (boot_profiling > 50) {
 			boot_profiling = 50;
+		}
 		pr_err("----------------- Attention! - boot-profiling active (need %u mbytes) ! -----------------\n",
 		       boot_profiling);
 		avm_simple_profiling_memresize(boot_profiling *

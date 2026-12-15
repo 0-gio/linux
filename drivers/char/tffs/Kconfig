@@ -146,9 +146,6 @@ config TFFS_ENV
 	bool "AVM TFFS Environment support"
 	default y
 
-config TFFS_HAS_CONFIG_FILES
-	def_bool y if !MACH_PUMA7
-
 config TFFS_VERIFY_WRITE
 	depends on TFFS_DEV_LEGACY || TFFS_NAND_V31
 	bool "Verify entry after write"
@@ -165,12 +162,6 @@ config TFFS_PANIC_LOG_ID
 config TFFS_USER_LOG
 	bool "Userlog support"
 	default y
-
-config TFFS_COMPANION_UARTLOG
-	bool "Companion UART log support"
-	help
-	  Expose the tffs entry "uart2" for a companion uart log via procfs.
-	  If unsure, say N.
 
 config TFFS_REMOTE_CRASHLOG_WRITER
 	bool "Support remote system creating additional crashlogs"

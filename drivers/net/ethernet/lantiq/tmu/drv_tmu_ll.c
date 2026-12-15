@@ -2986,7 +2986,7 @@ void tmu_proc_eqt_print(struct seq_file *s, uint32_t index, int flag)
 	struct tmu_equeue_drop_params thx;
 	uint32_t qocc, wq, qrth, qavg, fpth, fpc;
 	struct tmu_egress_port_thr epth;
-	char flag_buf[TMU_DMA_FLAG_STR_LEN];
+	char flag_buf[20];
 	char *flag_s;
 
 	tmu_memset(&epth, 0, sizeof(epth));
@@ -4042,7 +4042,7 @@ struct stat_info {
 #define MAX_PRINT_LEN_PER_LINE 1000
 
 struct tmp_queue1 {
-	unsigned char buf_sb_blk_sep[MAX_PRINT_LEN_PER_LINE];
+	unsigned char buf_sb_blk_start[MAX_PRINT_LEN_PER_LINE];
 	unsigned char buf1[MAX_PRINT_LEN_PER_LINE];
 	unsigned char buf_queue_th[MAX_PRINT_LEN_PER_LINE];
 	unsigned char queueid_buf[MAX_PRINT_LEN_PER_LINE];
@@ -4052,6 +4052,7 @@ struct tmp_queue1 {
 	unsigned char buf_cir[MAX_PRINT_LEN_PER_LINE];
 	unsigned char buf_pbs[MAX_PRINT_LEN_PER_LINE];
 	unsigned char buf_cbs[MAX_PRINT_LEN_PER_LINE];
+	unsigned char buf_sb_blk_last[MAX_PRINT_LEN_PER_LINE];
 	/*int q_buff_num; */
 	/*struct q_link tmp_q_buff[EGRESS_QUEUE_ID_MAX]; */
 };
@@ -4075,52 +4076,36 @@ void replace_ch(char *p, int len, char orig_ch, char new_ch)
 		}
 }
 
-static int update_print_buffer(char **buf, size_t *avail, int ret)
-{
-	if (ret < 0 || ret >= *avail) {
-		*avail = 0;
-		return -1;
-	}
-
-	*buf += ret;
-	*avail -= ret;
-	return 0;
-}
-
-static void fill_first_call(char *buf, size_t avail)
-{
-	int i, ret;
-
-	/* Print title like below format
-	 *  Queue SBID:L    SBID:L    SBID:L    SBID:L    Port
-	 */
-	ret = snprintf(buf, avail, "Queue   ");
-	if (update_print_buffer(&buf, &avail, ret))
-		return;
-
-	for (i = stat.max_lvl; i >= 0; i--) {
-		ret = snprintf(buf, avail, "SBID:L/W                   ");
-		if (update_print_buffer(&buf, &avail, ret))
-			return;
-	}
-
-	snprintf(buf, avail, "Port");
-}
+#define SB_BLOCK_OFFSET 8
+#define SPACE_PER_SB 24
+#define SPACE_PER_BLOCK 3
+#define MINUS_INDET_TM 0
+#define MINUS_RESV_SB_SPACE 1
 
 int print_raw_stat(struct seq_file *s, int epn)
 {
 	int j;
-	int ret;
-	char *buf1 = tmp_stat.buf1;
-	char *tm = tmp_stat.buf_tm;
-	size_t avail_buf1 = sizeof(tmp_stat.buf1);
-	size_t avail_tm = sizeof(tmp_stat.buf_tm);
+	int offset;
 
 	if (epn == 0) {
 		SEQ_PRINTF(s, "qnum=%d, max_lvl=%d\n", stat.qnum,
 			   stat.max_lvl);
-		fill_first_call(tmp_stat.buf1, sizeof(tmp_stat.buf1));
-		SEQ_PRINTF(s, "%s\n", tmp_stat.buf1);
+		/*
+		   Print title like below format
+		   Queue SBID:L    SBID:L    SBID:L    SBID:L    Port
+		 */
+		tmu_memset(tmp_stat.buf1, ' ', sizeof(tmp_stat.buf1) - 2);
+		sprintf(tmp_stat.buf1, "Queue");
+		offset = SB_BLOCK_OFFSET;
+
+		for (j = stat.max_lvl; j >= 0; j--) {
+			sprintf(tmp_stat.buf1 + offset, "SBID:L/W");
+			offset += SPACE_PER_SB;
+		}
+
+		sprintf(tmp_stat.buf1 + offset, "Port\n");
+		dp_replace_ch(tmp_stat.buf1, offset, 0, ' ');
+		SEQ_PRINTF(s, "%s", tmp_stat.buf1);
 	}
 
 	/*print queue info one by one */
@@ -4128,39 +4113,34 @@ int print_raw_stat(struct seq_file *s, int epn)
 		if (!flag_print_disable_q)
 			goto EXIT;
 
-	ret = snprintf(buf1, avail_buf1, "%c%3d    ",
-		       stat.q_info[epn].qe ? '+' : '-', epn);
-	if (update_print_buffer(&buf1, &avail_buf1, ret))
-		goto EXIT;
-
-	ret = snprintf(tm, avail_tm, "        ");
-	if (update_print_buffer(&tm, &avail_tm, ret))
-		goto EXIT;
+	tmu_memset(tmp_stat.buf1, ' ', sizeof(tmp_stat.buf1) - 2);
+	tmu_memset(tmp_stat.buf_tm, ' ', sizeof(tmp_stat.buf1) - 2);
+	sprintf(tmp_stat.buf1, "%c%3d", stat.q_info[epn].qe ? '+' : '-', epn);
+	offset = SB_BLOCK_OFFSET;
 
 	for (j = stat.max_lvl; j >= 0; j--) {
 		if (stat.q_info[epn].sb_info[j].filled) {
-			ret = snprintf(buf1, avail_buf1,
-				       "%4d:%1d/%-4d                ",
-				       stat.q_info[epn].sb_info[j].sbin >> 3,
-				       stat.q_info[epn].sb_info[j].sbin % 8,
-				       stat.q_info[epn].sb_info[j].iwgt);
-			if (update_print_buffer(&buf1, &avail_buf1, ret))
-				goto PRINT;
+			sprintf(tmp_stat.buf1 + offset, "%3d:%1d/%-4d",
+				stat.q_info[epn].sb_info[j].sbin >> 3,
+				stat.q_info[epn].sb_info[j].sbin % 8,
+				stat.q_info[epn].sb_info[j].iwgt);
 
-			if (stat.q_info[epn].sb_info[j].tbe) {
-				ret = snprintf(tm, avail_tm,
-					       "%3d                        ",
-					       stat.q_info[epn].sb_info[j].tbid);
-				if (update_print_buffer(&tm, &avail_tm, ret))
-					break;
-			}
+			if (stat.q_info[epn].sb_info[j].tbe)
+				sprintf(tmp_stat.buf_tm + offset -
+						MINUS_INDET_TM,
+					"%3d",
+					stat.q_info[epn].sb_info[j].tbid);
 		}
+
+		offset += SPACE_PER_SB;
 	}
 
-	snprintf(buf1, avail_buf1, "%4d", stat.q_info[epn].epn);
-PRINT:
-	SEQ_PRINTF(s, "%s\n", tmp_stat.buf1);
-	SEQ_PRINTF(s, "%s\n", tmp_stat.buf_tm);
+	sprintf(tmp_stat.buf1 + offset, "%2d\n", stat.q_info[epn].epn);
+	sprintf(tmp_stat.buf_tm + offset, "\n");
+	dp_replace_ch(tmp_stat.buf1, offset, 0, ' ');
+	dp_replace_ch(tmp_stat.buf_tm, offset, 0, ' ');
+	SEQ_PRINTF(s, "%s", tmp_stat.buf1);
+	SEQ_PRINTF(s, "%s", tmp_stat.buf_tm);
 EXIT:
 	epn++;
 
@@ -4284,17 +4264,14 @@ int marking_queue(void)
 }
 
 #define INVALID_DMA_CH 255
-char *get_dma_flags_str(uint32_t epn, char *buf, size_t buf_len)
+char *get_dma_flags_str(uint32_t epn, char *buf, int buf_len)
 {
-	char tmp[TMU_DMA_FLAG_STR_LEN]; /*must be static */
+	char tmp[30]; /*must be static */
 	uint32_t flags;
 	uint32_t tx_ch, k;
 	u8 f_found;
-	char *next = tmp;
-	int ret;
-	size_t avail = min_t(size_t, sizeof(tmp), buf_len);
 
-	if (!buf || !buf_len)
+	if (!buf || (buf_len < 1))
 		return NULL;
 	tx_ch = 0;
 	flags = 0;
@@ -4303,45 +4280,29 @@ char *get_dma_flags_str(uint32_t epn, char *buf, size_t buf_len)
 	if (cbm_get_egress_port_info(epn, &tx_ch, &flags) != 0)
 		goto EXIT;
 
-	ret = snprintf(next, avail, "--");
-	if (update_print_buffer(&next, &avail, ret))
-		goto EXIT;
-
+	sprintf(tmp, "--");
 	if (tx_ch != INVALID_DMA_CH) {
 		if (!(flags & DP_F_FAST_DSL)) /*DSL upstrem no DMA1/2 TX CHannel */
-			ret = snprintf(next, avail, "CH%02d ", tx_ch);
+			sprintf(tmp + strlen(tmp), "CH%02d ", tx_ch);
 		else
-			ret = snprintf(next, avail, "CHXX ");
+			sprintf(tmp + strlen(tmp), "CHXX ");
 	} else
-		ret = snprintf(next, avail, "CHXX ");
-
-	if (update_print_buffer(&next, &avail, ret))
-		goto EXIT;
-
-	if (tmu_debug_lvl & TMU_DEBUG_MSG) {
-		ret = snprintf(next, avail, "flag=0x%08x ", flags);
-
-		if (update_print_buffer(&next, &avail, ret))
-			goto EXIT;
-	}
+		sprintf(tmp + strlen(tmp), "CHXX ");
+	if (tmu_debug_lvl & TMU_DEBUG_MSG)
+		sprintf(tmp + strlen(tmp), "flag=0x%08x ", flags);
 
 	if (flags == 0) {
 		if (epn < 4)
-			snprintf(next, avail, "CPU");
+			sprintf(tmp + strlen(tmp), "CPU");
 		else
-			snprintf(next, avail, "Flag0");
+			sprintf(tmp + strlen(tmp), "Flag0");
 
 		goto EXIT;
 	}
-
 	for (k = 0; k < get_dp_port_type_str_size(); k++) {
 		if (flags & get_dp_port_flag(k)) {
-			ret = snprintf(next, avail, "%s ",
-				       get_dp_port_type_str(k));
-
-			if (update_print_buffer(&next, &avail, ret))
-				goto EXIT;
-
+			sprintf(tmp + strlen(tmp), "%s ",
+				get_dp_port_type_str(k));
 			f_found = 1;
 		}
 	}
@@ -4359,188 +4320,19 @@ char *get_dma_flags_str(uint32_t epn, char *buf, size_t buf_len)
 			for (j = 0; j < num; j++) {
 				if (res[j].tmu_port != epn) /* not match */
 					continue;
-				ret = snprintf(next, avail, "%d", i);
-
-				if (update_print_buffer(&next, &avail, ret)) {
-					kfree(res);
-					goto EXIT;
-				}
+				sprintf(tmp + strlen(tmp), "%d", i);
 			}
 			kfree(res);
 		}
 	}
 	if (!f_found)
-		snprintf(next, avail, "Unknown[0x%x]\n", flags);
+		sprintf(tmp + strlen(tmp), "Unknown[0x%x]\n", flags);
 
 EXIT:
-	strscpy(buf, tmp, buf_len);
+	strncpy(buf, tmp, buf_len);
 	return buf;
 }
 EXPORT_SYMBOL(get_dma_flags_str);
-
-static void fill_separator(char *buf, size_t avail, int levels)
-{
-	int i, ret;
-	const char dash[] = "----------------------";
-
-	ret = snprintf(buf, avail, "            ");
-	if (update_print_buffer(&buf, &avail, ret))
-		return;
-
-	for (i = 0; i <= levels; i++) {
-		if (i == levels)
-			ret = snprintf(buf, avail, "%s", dash);
-		else
-			ret = snprintf(buf, avail, "%s     ", dash);
-
-		if (update_print_buffer(&buf, &avail, ret))
-			return;
-	}
-}
-
-static int fill_main_buffer(char **buf, size_t *avail, int i, int j)
-{
-	int ret;
-	const char *end = stat.q_info[i].sb_info[j].flag & SB_BLOCK_LINK_LINE ?
-			  "---" : j > 0 ? "   " : "";
-
-	if (!stat.q_info[i].sb_info[j].filled)
-		ret = snprintf(*buf, *avail,
-			       "--------------------------%s",
-			       end);
-	else if ((stat.q_info[i].sb_info[j].flag & SB_BLOCK_START) || i == 0)
-		ret = snprintf(*buf, *avail,
-			       "|%-3d:%1d/%-4d            |%s",
-			       stat.q_info[i].sb_info[j].sbin >> 3,
-			       stat.q_info[i].sb_info[j].sbin % 8,
-			       stat.q_info[i].sb_info[j].iwgt,
-			       end);
-	else if (stat.q_info[i].sb_info[j].qsid !=
-		 stat.q_info[i - 1].sb_info[j].qsid)
-		ret = snprintf(*buf, *avail,
-			       "|---:%1d/%-4d            |%s",
-			       stat.q_info[i].sb_info[j].sbin % 8,
-			       stat.q_info[i].sb_info[j].iwgt,
-			       end);
-	else
-		ret = snprintf(*buf, *avail,
-			       "|                      |%s",
-			       end);
-
-	return update_print_buffer(buf, avail, ret);
-}
-
-static int fill_stat_single(char **buf, size_t *avail, const char *key,
-			    int value, const char *offset)
-{
-	int ret;
-
-	ret = snprintf(*buf, *avail, "%s|   %s= %-14d|", offset, key, value);
-
-	return update_print_buffer(buf, avail, ret);
-}
-
-static int fill_stat_double(char **buf, size_t *avail, const char *key,
-			    int value, int tbe, const char *offset)
-{
-	int ret;
-
-	ret = snprintf(*buf, *avail, "%s|   %s= %-11d%s|",
-		       offset, key, value, tbe ? "   " : "(X)");
-
-	return update_print_buffer(buf, avail, ret);
-}
-
-static int fill_stat_empty(char **buf, size_t *avail, const char *offset)
-{
-	int ret;
-
-	ret = snprintf(*buf, *avail, "%s|                      |", offset);
-
-	return update_print_buffer(buf, avail, ret);
-}
-
-static void fill_queue1_levels(int i, char **buf, size_t *avail,
-			       int *blk_start, int *blk_last, int *blk_line,
-			       int *print)
-{
-	int j, ret;
-	char *tm = tmp_stat.buf_tm;
-	char *pir = tmp_stat.buf_pir;
-	char *cir = tmp_stat.buf_cir;
-	char *pbs = tmp_stat.buf_pbs;
-	char *cbs = tmp_stat.buf_cbs;
-	size_t avail_tm = sizeof(tmp_stat.buf_tm);
-	size_t avail_pir = sizeof(tmp_stat.buf_pir);
-	size_t avail_cir = sizeof(tmp_stat.buf_cir);
-	size_t avail_pbs = sizeof(tmp_stat.buf_pbs);
-	size_t avail_cbs = sizeof(tmp_stat.buf_cbs);
-
-	for (j = stat.max_lvl; j >= 0; j--) {
-		const char *offset = j == stat.max_lvl ? "           " : "   ";
-
-		if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_START)
-			*blk_start = 1;
-
-		if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_END)
-			*blk_last = 1;
-
-		if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_LINK_LINE)
-			/*only keep last valid SB_BLOCK_LINK_LINE flag */
-			*blk_line = 1;
-		else
-			*blk_line = 0;
-
-		ret = fill_main_buffer(buf, avail, i, j);
-
-		if (!stat.q_info[i].sb_info[j].filled && !ret)
-			continue;
-		else if (!stat.q_info[i].sb_info[j].filled && ret)
-			break;
-
-		if (stat.q_info[i].sb_info[j].tbe &&
-		    (stat.q_info[i].sb_info[j].flag & SB_BLOCK_START ||
-		     (stat.q_info[i].sb_info[j].tbid !=
-		      stat.q_info[i - 1].sb_info[j].tbid))) {
-			struct tmu_token_bucket_shaper_params para = { 0 };
-
-			*print = 1;
-			/*change */
-			tmu_token_bucket_shaper_cfg_get(
-				stat.q_info[i].sb_info[j].tbid, &para);
-			/* para.cir *=8; change to bits/s */
-			/* para.pir *=8; change to bits/s */
-			/* para.cbs *=8; change to bits/s */
-			/* para.pbs *=8; change to bits/s */
-			/* TMU_PRINT("queue1
-			 *	read tbs:%u_%u_%u_%u for
-			 *	tbid %u\n", para.pir,
-			 *	para.pbs, para.cir, para.cbs,
-			 *	stat.q_info[i].sb_info[j].tbid);
-			 */
-			ret |= fill_stat_single(&tm, &avail_tm, "tid",
-						stat.q_info[i].sb_info[j].tbid,
-						offset);
-			ret |= fill_stat_double(&pir, &avail_pir, "pir",
-						para.pir, para.tbe1, offset);
-			ret |= fill_stat_double(&cir, &avail_cir, "cir",
-						para.cir, para.tbe0, offset);
-			ret |= fill_stat_single(&pbs, &avail_pbs, "pbs",
-						para.pbs, offset);
-			ret |= fill_stat_single(&cbs, &avail_cbs, "cbs",
-						para.cbs, offset);
-		} else {
-			ret |= fill_stat_empty(&tm, &avail_tm, offset);
-			ret |= fill_stat_empty(&pir, &avail_pir, offset);
-			ret |= fill_stat_empty(&cir, &avail_cir, offset);
-			ret |= fill_stat_empty(&pbs, &avail_pbs, offset);
-			ret |= fill_stat_empty(&cbs, &avail_cbs, offset);
-		}
-
-		if (ret)
-			break;
-	}
-}
 
 int print_queue1(struct seq_file *s, uint8_t b_first)
 {
@@ -4548,8 +4340,9 @@ int print_queue1(struct seq_file *s, uint8_t b_first)
 	int param_print = 0;
 	uint32_t qdc[4] = { 0 }, enq_counter = 0, deq_counter = 0;
 	struct tmu_egress_port_thr epth;
-	int buf_sb_blk_start_print_f = 0, buf_sb_blk_last_print_f = 0;
+	int offset = 0, buf_sb_blk_start_print_f = 0, buf_sb_blk_last_print_f = 0;
 	int buf_sb_blk_link_line_f = 0, buf_queue_th_counter = 0;
+	struct tmu_token_bucket_shaper_params para = { 0 };
 	struct tmu_equeue_drop_params thx = { 0 };
 	struct tmu_eport_link eport_link;
 	tmu_memset(&tmp_stat, 0, sizeof(tmp_stat));
@@ -4586,74 +4379,224 @@ int print_queue1(struct seq_file *s, uint8_t b_first)
 		/*SEQ_PRINTF(s, "qnum=%d, max_lvl=%d\n", stat.qnum,  stat.max_lvl); */
 		tmu_proc_printf(s,
 				"           Qinfo:Col(4 colormap)QT(qth0,mith0~math0,mith1~math1,qth1)ept(epth0,1,2,3)\n");
-		fill_first_call(tmp_stat.buf1, sizeof(tmp_stat.buf1));
-		tmu_proc_printf(s, "%s\n", tmp_stat.buf1);
+		/*Print title like below format
+		   Queue SBID:L    SBID:L    SBID:L    SBID:L    Port
+		 */
+		tmu_memset(tmp_stat.buf1, ' ', sizeof(tmp_stat.buf1) - 2);
+		sprintf(tmp_stat.buf1, "Queue");
+		offset = SB_BLOCK_OFFSET;
+
+		for (j = stat.max_lvl; j >= 0; j--) {
+			sprintf(tmp_stat.buf1 + offset, "SBID:L/W");
+			offset += SPACE_PER_SB + SPACE_PER_BLOCK;
+		}
+
+		sprintf(tmp_stat.buf1 + offset, "Port\n");
+		dp_replace_ch(tmp_stat.buf1, offset, 0, ' ');
+		tmu_proc_printf(s, "%s", tmp_stat.buf1);
 	}
 
 	buf_queue_th_counter = 0;
 
 	/*print queue info one by one */
 	for (i = 0; i < stat.qnum; i++) { /*port loop */
-		int ret;
-		char *buf1 = tmp_stat.buf1;
-		size_t avail_buf1 = sizeof(tmp_stat.buf1);
+#if 0
+		if (!stat.q_info[qid].filled)
+			if (!flag_print_disable_q)
+				continue;
 
+#endif
+		tmu_memset(tmp_stat.buf_sb_blk_start, ' ',
+			   sizeof(tmp_stat.buf_sb_blk_start) - 2);
+		tmu_memset(tmp_stat.buf1, ' ', sizeof(tmp_stat.buf1) - 2);
+		tmu_memset(tmp_stat.buf_tm, ' ', sizeof(tmp_stat.buf_tm) - 2);
+		tmu_memset(tmp_stat.buf_pir, ' ',
+			   sizeof(tmp_stat.buf_pir) - 2);
+		tmu_memset(tmp_stat.buf_cir, ' ',
+			   sizeof(tmp_stat.buf_cir) - 2);
+		tmu_memset(tmp_stat.buf_pbs, ' ',
+			   sizeof(tmp_stat.buf_pbs) - 2);
+		tmu_memset(tmp_stat.buf_cbs, ' ',
+			   sizeof(tmp_stat.buf_cbs) - 2);
+		tmu_memset(tmp_stat.buf_sb_blk_last, ' ',
+			   sizeof(tmp_stat.buf_sb_blk_last) - 2);
 		buf_sb_blk_start_print_f = 0;
 		buf_sb_blk_last_print_f = 0;
 		buf_sb_blk_link_line_f = 0;
-
-		ret = snprintf(buf1, avail_buf1, "%c%3d    ---",
-			       stat.q_info[i].qe ? '+' : '-',
-			       stat.q_info[i].qid);
-		if (update_print_buffer(&buf1, &avail_buf1, ret))
-			goto PRINT;
-
+		sprintf(tmp_stat.buf1, "%c%3d", stat.q_info[i].qe ? '+' : '-',
+			stat.q_info[i].qid);
+		offset = SB_BLOCK_OFFSET;
+		tmu_memset(tmp_stat.buf1 + offset, '-', SPACE_PER_BLOCK);
+		offset += SPACE_PER_BLOCK;
 		*(tmp_stat.queueid_buf + buf_queue_th_counter) =
 			stat.q_info[i].qid;
 		*(tmp_stat.queueid_en + buf_queue_th_counter) = 1;
 		buf_queue_th_counter++;
 
-		fill_queue1_levels(i, &buf1, &avail_buf1,
-				   &buf_sb_blk_start_print_f,
-				   &buf_sb_blk_last_print_f,
-				   &buf_sb_blk_link_line_f,
-				   &param_print);
+		for (j = stat.max_lvl; j >= 0; j--) {
+			if (stat.q_info[i].sb_info[j].filled) {
+				if ((stat.q_info[i].sb_info[j].flag & SB_BLOCK_START) || i == 0)
+					sprintf(tmp_stat.buf1 + offset,
+						"|%-3d:%1d/%-4d",
+						stat.q_info[i].sb_info[j].sbin >> 3,
+						stat.q_info[i].sb_info[j].sbin % 8,
+						stat.q_info[i].sb_info[j].iwgt);
+				/*?? */
+				else if ((stat.q_info[i].sb_info[j].qsid) !=
+					 (stat.q_info[i - 1].sb_info[j].qsid))
+					sprintf(tmp_stat.buf1 + offset,
+						"|---:%1d/%-4d",
+						stat.q_info[i].sb_info[j].sbin % 8,
+						stat.q_info[i].sb_info[j].iwgt);
+				else
+					tmp_stat.buf1[offset] = '|';
 
-		if (buf_sb_blk_link_line_f && avail_buf1 > 0) {
+				tmp_stat.buf1[offset + SPACE_PER_SB -
+					      MINUS_RESV_SB_SPACE] = '|';
+
+				if (stat.q_info[i].sb_info[j].tbe &&
+				    ((stat.q_info[i].sb_info[j].flag & SB_BLOCK_START) || ((stat.q_info[i].sb_info[j].tbid) !=
+											   (stat.q_info[i - 1].sb_info[j].tbid)))) {
+					param_print = 1;
+					tmu_memset(&para, 0, sizeof(para));
+					/*change */
+					tmu_token_bucket_shaper_cfg_get(stat.q_info
+										[i]
+											.sb_info
+												[j]
+											.tbid,
+									&para);
+					/*para.cir *=8; change to bits/s */
+					/*para.pir *=8; change to bits/s */
+					/*para.cbs *=8; change to bits/s */
+					/*para.pbs *=8; change to bits/s */
+					/*TMU_PRINT("queue1
+					   read tbs:%u_%u_%u_%u for
+					   tbid %u\n", para.pir,
+					   para.pbs, para.cir, para.cbs,
+					   stat.q_info[i].sb_info[j].tbid);
+					 */
+					sprintf(tmp_stat.buf_tm + offset,
+						"|   tid= %d",
+						stat.q_info[i].sb_info[j].tbid);
+					sprintf(tmp_stat.buf_pir + offset,
+						"|   pir= %d%s", para.pir,
+						para.tbe1 ? "" : "(X)");
+					sprintf(tmp_stat.buf_cir + offset,
+						"|   cir= %d%s", para.cir,
+						para.tbe0 ? "" : "(X)");
+					sprintf(tmp_stat.buf_pbs + offset,
+						"|   pbs= %d", para.pbs);
+					sprintf(tmp_stat.buf_cbs + offset,
+						"|   cbs= %d", para.cbs);
+				} else
+					tmp_stat.buf_tm[offset] = '|';
+
+				tmp_stat.buf_tm[offset + SPACE_PER_SB -
+						MINUS_RESV_SB_SPACE] = '|';
+				tmp_stat.buf_pir[offset] = '|';
+				tmp_stat.buf_pir[offset + SPACE_PER_SB -
+						 MINUS_RESV_SB_SPACE] = '|';
+				tmp_stat.buf_cir[offset] = '|';
+				tmp_stat.buf_cir[offset + SPACE_PER_SB -
+						 MINUS_RESV_SB_SPACE] = '|';
+				tmp_stat.buf_pbs[offset] = '|';
+				tmp_stat.buf_pbs[offset + SPACE_PER_SB -
+						 MINUS_RESV_SB_SPACE] = '|';
+				tmp_stat.buf_cbs[offset] = '|';
+				tmp_stat.buf_cbs[offset + SPACE_PER_SB -
+						 MINUS_RESV_SB_SPACE] = '|';
+			} else
+				tmu_memset(tmp_stat.buf1 + offset, '-',
+					   SPACE_PER_SB + SPACE_PER_BLOCK);
+
+			if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_START) {
+				tmu_memset(tmp_stat.buf_sb_blk_start +
+						   offset + 1,
+					   '-', SPACE_PER_SB - 2);
+				buf_sb_blk_start_print_f = 1;
+			} else if (stat.q_info[i].sb_info[j].filled) {
+				tmp_stat.buf_sb_blk_start[offset] = '|';
+				tmp_stat.buf_sb_blk_start[offset +
+							  SPACE_PER_SB - 1] =
+					'|';
+			}
+
+			if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_END) {
+				tmu_memset(tmp_stat.buf_sb_blk_last + offset +
+						   1,
+					   '-', SPACE_PER_SB - 2);
+				buf_sb_blk_last_print_f = 1;
+			} else if (stat.q_info[i].sb_info[j].filled) {
+				tmp_stat.buf_sb_blk_last[offset] = '|';
+				tmp_stat.buf_sb_blk_last[offset +
+							 SPACE_PER_SB - 1] =
+					'|';
+			}
+
+			if (stat.q_info[i].sb_info[j].flag & SB_BLOCK_LINK_LINE) {
+				tmu_memset(tmp_stat.buf1 + offset +
+						   SPACE_PER_SB,
+					   '-',
+					   SPACE_PER_BLOCK);
+				/*only keep last valid SB_BLOCK_LINK_LINE flag */
+				buf_sb_blk_link_line_f = 1;
+			} else
+				buf_sb_blk_link_line_f = 0;
+
+			offset += SPACE_PER_SB + SPACE_PER_BLOCK;
+		}
+
+		/*add\n chacter at the end of buffer */
+		sprintf(tmp_stat.buf_sb_blk_start + offset, "\n");
+
+		if (buf_sb_blk_link_line_f) {
 			char *flag_s;
-			char flag_buf[TMU_DMA_FLAG_STR_LEN];
+			char flag_buf[20];
 			tmu_egress_port_link_get(stat.q_info[i].epn,
 						 &eport_link);
 			flag_s =
 				get_dma_flags_str(stat.q_info[i].epn, flag_buf,
 						  sizeof(flag_buf));
-			snprintf(buf1, avail_buf1, "%2d%s%s",
-				 stat.q_info[i].epn,
-				 eport_link.epe ? "" : "(disabled)",
-				 flag_s ? flag_s : "");
-		}
+			sprintf(tmp_stat.buf1 + offset, "%2d%s%s\n",
+				stat.q_info[i].epn,
+				eport_link.epe ? "" : "(disabled)",
+				flag_s ? flag_s : "");
+		} else
+			sprintf(tmp_stat.buf1 + offset, "\n");
 
-		fill_separator(tmp_stat.buf_sb_blk_sep,
-			       sizeof(tmp_stat.buf_sb_blk_sep),
-			       stat.max_lvl);
+		sprintf(tmp_stat.buf_tm + offset, "\n");
+		sprintf(tmp_stat.buf_pir + offset, "\n");
+		sprintf(tmp_stat.buf_cir + offset, "\n");
+		sprintf(tmp_stat.buf_pbs + offset, "\n");
+		sprintf(tmp_stat.buf_cbs + offset, "\n");
+		sprintf(tmp_stat.buf_sb_blk_last + offset, "\n");
+		/*remove \0 in-between of the buffer */
+		dp_replace_ch(tmp_stat.buf_sb_blk_start, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf1, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_tm, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_pir, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_cir, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_pbs, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_cbs, offset, 0, ' ');
+		dp_replace_ch(tmp_stat.buf_sb_blk_last, offset, 0, ' ');
 
-PRINT:
 		/*print the buffer */
 		if (buf_sb_blk_start_print_f)
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_sb_blk_sep);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_sb_blk_start);
 
-		tmu_proc_printf(s, "%s\n", tmp_stat.buf1);
+		tmu_proc_printf(s, "%s", tmp_stat.buf1);
 
 		if (param_print) {
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_tm);
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_pir);
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_cir);
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_pbs);
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_cbs);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_tm);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_pir);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_cir);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_pbs);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_cbs);
 		}
 
 		if (buf_sb_blk_last_print_f)
-			tmu_proc_printf(s, "%s\n", tmp_stat.buf_sb_blk_sep);
+			tmu_proc_printf(s, "%s", tmp_stat.buf_sb_blk_last);
 	}
 
 	if (1) {
@@ -4867,6 +4810,11 @@ int collect_queue_info(struct seq_file *s, uint32_t *q_buff, int num)
 	return i;
 }
 
+#define QUEUE_SB_BLOCK_OFFSET 8
+#define QUEUE_SPACE_PER_SB 24
+#define QUEUE_SPACE_PER_BLOCK 3
+#define QUEUE_MINUS_INDET_TM 0
+#define QUEUE_MINUS_RESV_SB_SPACE 1
 char queue_print_buf[200];
 
 int get_max_sb_lvl(void)
@@ -4896,45 +4844,32 @@ int tmu_queue_dump_start(void)
 	return 0;
 }
 
-static int fill_offset(char **buf, size_t *avail, uint32_t curr_lvl)
-{
-	uint32_t i;
-	int ret;
-
-	ret = snprintf(*buf, *avail, "        ");
-	if (update_print_buffer(buf, avail, ret))
-		return -1;
-
-	for (i = 0; i < curr_lvl; i++) {
-		ret = snprintf(*buf, *avail, "                        ");
-		if (update_print_buffer(buf, avail, ret))
-			return -1;
-	}
-
-	return 0;
-}
-
 void tmu_queue_raw_dump_sb(uint32_t sbid, uint32_t curr_lvl)
 {
-	char *buf = queue_print_buf;
-	size_t avail = sizeof(queue_print_buf);
-
-	if (fill_offset(&buf, &avail, curr_lvl))
-		return;
-
-	snprintf(buf, avail, "|%03u                    |", sbid);
+	int offset, len;
+	tmu_memset(queue_print_buf, ' ', sizeof(queue_print_buf) - 2);
+	queue_print_buf[sizeof(queue_print_buf) - 1] = 0;
+	offset = QUEUE_SB_BLOCK_OFFSET + curr_lvl * QUEUE_SPACE_PER_SB;
+	queue_print_buf[offset] = '|';
+	offset++;
+	len = sprintf(queue_print_buf + offset, "%03u", sbid);
+	queue_print_buf[offset + len] = ' '; /*remove \0 */
+	offset += QUEUE_SPACE_PER_SB - 1;
+	queue_print_buf[offset] = '|';
+	offset++;
+	queue_print_buf[offset] = 0;
 	TMU_PRINT("%s\n", queue_print_buf);
 }
 
 void tmu_queue_raw_print(uint32_t qid, uint32_t curr_lvl)
 {
-	char *buf = queue_print_buf;
-	size_t avail = sizeof(queue_print_buf);
-
-	if (fill_offset(&buf, &avail, curr_lvl))
-		return;
-
-	snprintf(buf, avail, "->%03u", qid);
+	int offset, len;
+	tmu_memset(queue_print_buf, ' ', sizeof(queue_print_buf) - 2);
+	queue_print_buf[sizeof(queue_print_buf) - 1] = 0;
+	offset = QUEUE_SB_BLOCK_OFFSET + curr_lvl * QUEUE_SPACE_PER_SB;
+	len = sprintf(queue_print_buf + offset, "->%03u", qid);
+	offset += QUEUE_SB_BLOCK_OFFSET;
+	queue_print_buf[offset] = 0;
 	TMU_PRINT("%s\n", queue_print_buf);
 }
 

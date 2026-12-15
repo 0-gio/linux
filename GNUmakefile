@@ -24,15 +24,6 @@ export KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_USER
 export KBUILD_BUILD_HOST
 
-# Copy definitions for abs_srctree and objtree from 6.14 kbuild.
-_kgw_this-makefile := $(lastword $(MAKEFILE_LIST))
-_kgw_abs_srctree := $(realpath $(dir $(_kgw_this-makefile)))
-ifeq ($(KBUILD_OUTPUT),)
-    _kgw_objtree := $(_kgw_abs_srctree)
-else
-    _kgw_objtree := $(realpath $(KBUILD_OUTPUT))
-endif
-
 -include scripts/Kbuild.include
 kernelvariables = $(sort $(realpath $(wildcard $(addsuffix /.kernelvariables,$(O) $(KBUILD_OUTPUT) $(CURDIR)))))
 ifneq ($(lastword $(kernelvariables)),$(kernelvariables))
@@ -137,6 +128,14 @@ kmod-move-files-to-dot-dir = \
 	$(foreach kmod-file,$(call filter-out-dirs,$(1)),\
 	  $(call move-to-dot-d-dir,$(kmod-file)) &&) true
 
+# Copy definitions for abs_srctree and objtree from 6.14 kbuild.
+_kgw_this-makefile := $(lastword $(MAKEFILE_LIST))
+_kgw_abs_srctree := $(realpath $(dir $(_kgw_this-makefile)))
+ifeq ($(KBUILD_OUTPUT),)
+    _kgw_objtree := $(_kgw_abs_srctree)
+else
+    _kgw_objtree := $(realpath $(KBUILD_OUTPUT))
+endif
 
 # When building external kmods, add all *.symvers files from other external
 # kmods to KBUILD_EXTRA_SYMBOLS to prevent modpost warnings and errors.  This
@@ -145,9 +144,6 @@ kmod-move-files-to-dot-dir = \
 ifeq ($(origin _kgw_kbuild_extra_symbols),undefined)
 _kgw_kbuild_extra_symbols := $(filter-out $(_kgw_objtree)/Module.symvers, \
 			       $(sort $(wildcard $(_kgw_objtree)/*.symvers)))
-ifneq ($(V)$(KBUILD_VERBOSE),)
-$(warning k/gw: Using $(words $(_kgw_kbuild_extra_symbols)) extra symvers files: $(notdir $(_kgw_kbuild_extra_symbols)))
-endif
 export _kgw_kbuild_extra_symbols
 endif
 _kgw_add_extra_symbols := $(filter-out $(KBUILD_EXTRA_SYMBOLS), $(_kgw_kbuild_extra_symbols))
@@ -179,16 +175,19 @@ kmod-debug-install-staged = $(kmod-debug-install-dir)/.tmp.stage.$(stage-hash)
 
 # Taken from linux/Makefile
 # Read KERNELRELEASE from include/config/kernel.release (if it exists)
-_kernelrelease = $(file <$(addsuffix /,$(firstword $(O) $(KBUILD_OUTPUT)))include/config/kernel.release)
+_kernelrelease = $(shell cat $(addsuffix /,$(firstword $(O) $(KBUILD_OUTPUT)))include/config/kernel.release 2> /dev/null)
 _modlib = $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
 
 ifneq ($(is-oot-kmod),)
 non-default-targets += modules_install.post
 .PHONY: modules_install.post
 modules_install.post: FORCE modules_install
+ifneq ($(GU_PROJECT_NAME),)
+	# modules_install.post: Rename $(MODLIB)/modules.* only for GU-API2 projects
 	$(call kmod-move-files-to-dot-dir,\
 		$(filter-out %/modules.builtin %/modules.builtin.bin,\
 			$(wildcard $(_modlib)/modules.* $(_modlib)/Module.*)))
+endif
 	@echo 'INSTALL oot kmods w/ debug symbols to $(kmod-debug-install-dir:$(INSTALL_MOD_PATH)/%=%)'
 	$(Q)rm -rf $(kmod-debug-install-staged)
 	$(Q)mkdir -p $(kmod-debug-install-staged)
@@ -243,7 +242,7 @@ $(KCONFIG_CONFIG): $(if $(filter kernel%, $(MAKECMDGOALS)), $(wildcard $(AVM_KCO
 	@cat </dev/null $< >$@
 endif
 
-_kernelrelease = $(file <include/config/kernel.release)
+_kernelrelease = $(shell cat include/config/kernel.release 2> /dev/null)
 _modlib	= $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
 
 ifneq ($(is-oot-kmod),)
@@ -251,25 +250,23 @@ ifneq ($(is-oot-kmod),)
 # $(_modlib)/build/$(project)-$(target).symvers where it can be found and used
 # by scripts/add-file-helpers/check-abi-compat.
 
-# Setting SYMVERS_NAME when calling
+# $(GENERIC_NAME) has to be kept as long as there is at least one GU project
+# that requires GU-API 1.x.  Setting SYMVERS_NAME when calling
 # 'modules_install' allows oot kmods to explicitly set a proper basename for
 # their symvers file.
-project = $(or $(SYMVERS_NAME),$(GU_PROJECT_NAME)$(and $(GU_TARGET),-$(GU_TARGET)))
+project = $(or $(SYMVERS_NAME),$(or $(GU_PROJECT_NAME),$(GENERIC_NAME))$(and $(GU_TARGET),-$(GU_TARGET)))
 
-_missing_symvers = $(filter-out $(wildcard $(KBUILD_EXTRA_SYMBOLS)),$(KBUILD_EXTRA_SYMBOLS))
 $(_modlib)/build/$(project).symvers: $(kbuild-extmod)/Module.symvers FORCE
-	$(if $(_missing_symvers),$(warning Missing .symvers file from KBUILD_EXTRA_SYMBOLS: $(_missing_symvers)))
 	$(Q)mkdir -p $(@D)
 	$(Q)set -e; \
-	trap 'rm -f $(dot-target) $(dot-target).syms' EXIT; \
+	trap 'rm -f $(dot-target)' EXIT; \
 	[ -e $@ ] || touch $@; \
 	exec 23>>$@; \
 	flock --exclusive 23; \
-	cat $(wildcard $(KBUILD_EXTRA_SYMBOLS)) /dev/null >$(dot-target).syms; \
 	{ \
-		awk '{print $$3}' <$< | grep -vhFf- $@ | sort -u; \
+		awk '{print $$3}' <$< | sort -u | grep -vhf- $@ || true; \
 		cat $<; \
-	} | grep -vFf $(dot-target).syms | sort -u -k2 >$(dot-target); \
+	} | sort -u -k2 >$(dot-target); \
 	if ! cmp -s $(dot-target) $@ 2>/dev/null; then \
 		echo "  UPD     $< -> $@"; \
 		cat $(dot-target) >$@; \
