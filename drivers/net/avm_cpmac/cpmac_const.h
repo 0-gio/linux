@@ -1,5 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -12,23 +13,16 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
 #ifndef _CPMAC_CONST_H_
 #define _CPMAC_CONST_H_
 
 #define CPMAC_MAX_PHY 2
 #define CPMAC_MAX_LED_HANDLES 4
 
-#define AVM_CPMAC_MAX_HWREV_LENGTH 20
-
-#define CPMAC_TICK_LENGTH         (10 * HZ)
-#define CPMAC_ARL_UPDATE_INTERVAL ( 5 * HZ)
-
-#define CPMAC_TX_TIMEOUT        (10 * HZ)
-
-#define CPMAC_MAX_WORK_ITEMS    4
+/* every 100ms state check */
+#define CPMAC_TICK_PER_SEC      10
 
 #define CPMAC_LINK_OFF          0
 #define CPMAC_LINK_ON           1
@@ -62,34 +56,16 @@
 #define CPMAC_VLAN_TPID_LENGTH                2
 #define CPMAC_VLAN_TPID_END_OFFSET            (CPMAC_VLAN_TPID_START_OFFSET + CPMAC_VLAN_TPID_LENGTH)
 #define CPMAC_VLAN_TCI_END_OFFSET             (CPMAC_VLAN_TCI_START_OFFSET  + CPMAC_VLAN_TCI_LENGTH)
-#define CPMAC_VLAN_IS_802_1Q_FRAME(hdr_byte_ptr)       (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TPID_START_OFFSET)) == CPMAC_VLAN_TPID)
-#define CPMAC_VLAN_IS_0_LEN_FRAME(hdr_byte_ptr)        (   (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TPID_START_OFFSET)) == 0) \
-                                                        || (   CPMAC_VLAN_IS_802_1Q_FRAME(hdr_byte_ptr) \
-                                                            && (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TPID_START_OFFSET + 4)) == 0)))
-#define CPMAC_VLAN_IS_VALID_VLAN_ID(hdr_byte_ptr)      (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)) & 0xfff)
-#define CPMAC_VLAN_GET_CHANNEL(hdr_byte_ptr)           (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)))
+#define CPMAC_VLAN_IS_802_1Q_FRAME(hdr_byte_ptr)   (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TPID_START_OFFSET)) == CPMAC_VLAN_TPID)
+#define CPMAC_VLAN_IS_VALID_VLAN_ID(hdr_byte_ptr)  (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)) & 0xfff)
+#define CPMAC_VLAN_GET_CHANNEL(hdr_byte_ptr)       (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)))
 
 #define CPMAC_VLAN_GET_VLAN_ID(hdr_byte_ptr)         (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)) & 0xfff)
 #define CPMAC_VLAN_GET_VLAN_PRIO(hdr_byte_ptr)       (ntohs(*(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET)) & 0xf000)
 #define CPMAC_VLAN_PUT_VLAN_ID(hdr_byte_ptr, vid)    *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_PRIO(hdr_byte_ptr) | ((vid) & 0xfff))
 #define CPMAC_VLAN_PUT_VLAN_PRIO(hdr_byte_ptr, prio) *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_ID(hdr_byte_ptr) | ((prio) << 12))
 
-#define CPMAC_ADM_PHY_PDN_TO       ((125 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_TO       (( 30 * HZ) / 10)
-#define RODERICK
-#define CPMAC_ADM_PHY_PUP_IDLE_TIME   ((10 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_TEST_100_TO ((45 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_TEST_10_TO  (( 1 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_LINKLOSS_TO ((40 * HZ) / 10)
-
-#define CPMAC_ADM_PHY_PUP_NORMAL_MDIX ((45 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_IDLE_MDI    ((10 * HZ) / 10)
-
-#define CPMAC_ADM_PHY_PUP_MUTE_TO  ((125 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_MDI_TO   (( 10 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_MDIX_TO  (( 10 * HZ) / 10)
-
-#define CPMAC_AR_AGE_TIME 18    /* Time is given in number of 17 second increments */
-#define CPMAC_AR_RESORT_WAIT 10 /* Number of AR accesses beforce list is resorted */
+#define CPMAC_ADM_PHY_PDN_TO 110
+#define CPMAC_ADM_PHY_PUP_TO 25
 
 #endif

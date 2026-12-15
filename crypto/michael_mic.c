@@ -10,12 +10,10 @@
  * published by the Free Software Foundation.
  */
 
-#include <asm/byteorder.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/crypto.h>
-#include <linux/types.h>
 
 
 struct michael_mic_ctx {
@@ -45,18 +43,31 @@ do {				\
 } while (0)
 
 
-static void michael_init(struct crypto_tfm *tfm)
+static inline u32 get_le32(const u8 *p)
 {
-	struct michael_mic_ctx *mctx = crypto_tfm_ctx(tfm);
+	return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
+}
+
+
+static inline void put_le32(u8 *p, u32 v)
+{
+	p[0] = v;
+	p[1] = v >> 8;
+	p[2] = v >> 16;
+	p[3] = v >> 24;
+}
+
+
+static void michael_init(void *ctx)
+{
+	struct michael_mic_ctx *mctx = ctx;
 	mctx->pending_len = 0;
 }
 
 
-static void michael_update(struct crypto_tfm *tfm, const u8 *data,
-			   unsigned int len)
+static void michael_update(void *ctx, const u8 *data, unsigned int len)
 {
-	struct michael_mic_ctx *mctx = crypto_tfm_ctx(tfm);
-	const __le32 *src;
+	struct michael_mic_ctx *mctx = ctx;
 
 	if (mctx->pending_len) {
 		int flen = 4 - mctx->pending_len;
@@ -70,32 +81,29 @@ static void michael_update(struct crypto_tfm *tfm, const u8 *data,
 		if (mctx->pending_len < 4)
 			return;
 
-		src = (const __le32 *)mctx->pending;
-		mctx->l ^= le32_to_cpup(src);
+		mctx->l ^= get_le32(mctx->pending);
 		michael_block(mctx->l, mctx->r);
 		mctx->pending_len = 0;
 	}
 
-	src = (const __le32 *)data;
-
 	while (len >= 4) {
-		mctx->l ^= le32_to_cpup(src++);
+		mctx->l ^= get_le32(data);
 		michael_block(mctx->l, mctx->r);
+		data += 4;
 		len -= 4;
 	}
 
 	if (len > 0) {
 		mctx->pending_len = len;
-		memcpy(mctx->pending, src, len);
+		memcpy(mctx->pending, data, len);
 	}
 }
 
 
-static void michael_final(struct crypto_tfm *tfm, u8 *out)
+static void michael_final(void *ctx, u8 *out)
 {
-	struct michael_mic_ctx *mctx = crypto_tfm_ctx(tfm);
+	struct michael_mic_ctx *mctx = ctx;
 	u8 *data = mctx->pending;
-	__le32 *dst = (__le32 *)out;
 
 	/* Last block and padding (0x5a, 4..7 x 0) */
 	switch (mctx->pending_len) {
@@ -117,24 +125,22 @@ static void michael_final(struct crypto_tfm *tfm, u8 *out)
 	/* l ^= 0; */
 	michael_block(mctx->l, mctx->r);
 
-	dst[0] = cpu_to_le32(mctx->l);
-	dst[1] = cpu_to_le32(mctx->r);
+	put_le32(out, mctx->l);
+	put_le32(out + 4, mctx->r);
 }
 
 
-static int michael_setkey(struct crypto_tfm *tfm, const u8 *key,
-			  unsigned int keylen)
+static int michael_setkey(void *ctx, const u8 *key, unsigned int keylen,
+			  u32 *flags)
 {
-	struct michael_mic_ctx *mctx = crypto_tfm_ctx(tfm);
-	const __le32 *data = (const __le32 *)key;
-
+	struct michael_mic_ctx *mctx = ctx;
 	if (keylen != 8) {
-		tfm->crt_flags |= CRYPTO_TFM_RES_BAD_KEY_LEN;
+		if (flags)
+			*flags = CRYPTO_TFM_RES_BAD_KEY_LEN;
 		return -EINVAL;
 	}
-
-	mctx->l = le32_to_cpu(data[0]);
-	mctx->r = le32_to_cpu(data[1]);
+	mctx->l = get_le32(key);
+	mctx->r = get_le32(key + 4);
 	return 0;
 }
 
@@ -145,7 +151,6 @@ static struct crypto_alg michael_mic_alg = {
 	.cra_blocksize	= 8,
 	.cra_ctxsize	= sizeof(struct michael_mic_ctx),
 	.cra_module	= THIS_MODULE,
-	.cra_alignmask	= 3,
 	.cra_list	= LIST_HEAD_INIT(michael_mic_alg.cra_list),
 	.cra_u		= { .digest = {
 	.dia_digestsize	= 8,

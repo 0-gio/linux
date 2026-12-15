@@ -1,5 +1,5 @@
 /*
- * sound/oss/sb_midi.c
+ * sound/sb_dsp.c
  *
  * The low level driver for the Sound Blaster DS chips.
  *

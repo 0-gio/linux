@@ -28,19 +28,19 @@ void ar7wdt_cleanup(void);
 
 #if !defined(DEBUG_SAMMEL)
 #define DEBUG_SAMMEL
-#if defined(AVM_WATCHDOG_DEBUG)
+#if defined(AR7WDT_DEBUG)
 #define DEB_ERR(args...)     printk(KERN_ERR args)
 #define DEB_WARN(args...)    printk(KERN_WARNING args)
 #define DEB_NOTE(args...)    printk(KERN_NOTICE args)
 #define DEB_INFO(args...)    printk(KERN_INFO args)
 #define DEB_TRACE(args...)   printk(KERN_INFO args)
-#else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#else /*--- #if defined(AR7WDT_DEBUG) ---*/
 #define DEB_ERR(args...)     printk(KERN_ERR args)
 #define DEB_WARN(args...)
 #define DEB_NOTE(args...)
 #define DEB_INFO(args...)
 #define DEB_TRACE(args...)
-#endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AR7WDT_DEBUG) ---*/
 #endif /*--- #if !defined(DEBUG_SAMMEL) ---*/
 
 /*------------------------------------------------------------------------------------------*\

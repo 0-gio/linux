@@ -28,17 +28,10 @@ obj-y						   := ur8_int.o \
 								  ur8_clk.o \
 								  ur8_irq_cpu.o \
 								  ur8_sio.o \
-								  ur8_vbus.o \
 								  ur8_gpio.o \
 								  ur8_reset.o \
 								  ur8_ssi.o \
-								  ur8_power.o \
-								  ur8_mtd.o
+								  ur8_power.o
 
 obj-$(CONFIG_VLYNQ_SUPPORT)    += ur8_vlynq_init.o \
 								  ur8_vlynq_irq.o
-
-obj-$(CONFIG_PCI)    += 					  ur8_pci_irq.o \
-								  ur8_pci_generic.o \
-								  ur8_pci.o
-

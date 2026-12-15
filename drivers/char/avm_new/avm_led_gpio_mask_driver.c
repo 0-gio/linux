@@ -17,6 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
@@ -52,10 +53,7 @@ int avm_led_gpio_mask_driver_init(unsigned int gpio_mask, unsigned int pos, char
         return -ENOMEM;
     }
 
-    memset(context, 0, sizeof(struct _asm_led_gpio_mask_context));
-#if defined(CONFIG_MIPS)
     context->reverse_mask = gpio_mask & ~(1 << 7);
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
     context->gpio_mask    = gpio_mask;
     context->pos          = pos;
 

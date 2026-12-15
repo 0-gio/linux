@@ -37,6 +37,12 @@
 	nop
 	nop
 
-	j	cache_parity_error
+    /*	j	cache_parity_error  */
+    lui k1, cache_parity_error  
+    ori k1,k1,cache_parity_error  
+    jr  k1
+
 	nop
 	END(except_vec2_generic)
+	.global except_vec2_generic_end
+except_vec2_generic_end:

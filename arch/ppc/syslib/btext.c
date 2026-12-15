@@ -3,10 +3,11 @@
  *
  * Benjamin Herrenschmidt <benh@kernel.crashing.org>
  */
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/init.h>
-#include <linux/utsrelease.h>
+#include <linux/version.h>
 
 #include <asm/sections.h>
 #include <asm/bootx.h>
@@ -52,8 +53,8 @@ extern char *klimit;
  * chrp only uses it during early boot.
  */
 #ifdef CONFIG_XMON
-#define BTEXT
-#define BTDATA
+#define BTEXT	__pmac
+#define BTDATA	__pmacdata
 #else
 #define BTEXT	__init
 #define BTDATA	__initdata
@@ -186,7 +187,7 @@ btext_setup_display(int width, int height, int depth, int pitch,
  *    changes.
  */
 
-void
+void __openfirmware
 map_boot_text(void)
 {
 	unsigned long base, offset, size;

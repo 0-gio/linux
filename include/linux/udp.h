@@ -20,10 +20,10 @@
 #include <linux/types.h>
 
 struct udphdr {
-	__be16	source;
-	__be16	dest;
-	__be16	len;
-	__be16	check;
+	__u16	source;
+	__u16	dest;
+	__u16	len;
+	__u16	check;
 };
 
 /* UDP socket options */
@@ -35,9 +35,10 @@ struct udphdr {
 #define UDP_ENCAP_ESPINUDP	2 /* draft-ietf-ipsec-udp-encaps-06 */
 
 #ifdef __KERNEL__
-#include <linux/types.h>
 
-#include <net/inet_sock.h>
+#include <linux/config.h>
+#include <net/sock.h>
+#include <linux/ip.h>
 
 struct udp_sock {
 	/* inet_sock has to be the first member */
@@ -46,7 +47,7 @@ struct udp_sock {
 	unsigned int	 corkflag;	/* Cork is required */
   	__u16		 encap_type;	/* Is this an Encapsulation socket? */
 	/*
-	 * Following member retains the information to create a UDP header
+	 * Following member retains the infomation to create a UDP header
 	 * when the socket is uncorked.
 	 */
 	__u16		 len;		/* total length of pending frames */

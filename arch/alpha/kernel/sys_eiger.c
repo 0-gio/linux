@@ -91,7 +91,7 @@ static struct hw_interrupt_type eiger_irq_type = {
 };
 
 static void
-eiger_device_interrupt(unsigned long vector)
+eiger_device_interrupt(unsigned long vector, struct pt_regs * regs)
 {
 	unsigned intstatus;
 
@@ -118,20 +118,20 @@ eiger_device_interrupt(unsigned long vector)
 		 * despatch an interrupt if it's set.
 		 */
 
-		if (intstatus & 8) handle_irq(16+3);
-		if (intstatus & 4) handle_irq(16+2);
-		if (intstatus & 2) handle_irq(16+1);
-		if (intstatus & 1) handle_irq(16+0);
+		if (intstatus & 8) handle_irq(16+3, regs);
+		if (intstatus & 4) handle_irq(16+2, regs);
+		if (intstatus & 2) handle_irq(16+1, regs);
+		if (intstatus & 1) handle_irq(16+0, regs);
 	} else {
-		isa_device_interrupt(vector);
+		isa_device_interrupt(vector, regs);
 	}
 }
 
 static void
-eiger_srm_device_interrupt(unsigned long vector)
+eiger_srm_device_interrupt(unsigned long vector, struct pt_regs * regs)
 {
 	int irq = (vector - 0x800) >> 4;
-	handle_irq(irq);
+	handle_irq(irq, regs);
 }
 
 static void __init
@@ -154,7 +154,7 @@ eiger_init_irq(void)
 
 	for (i = 16; i < 128; ++i) {
 		irq_desc[i].status = IRQ_DISABLED | IRQ_LEVEL;
-		irq_desc[i].chip = &eiger_irq_type;
+		irq_desc[i].handler = &eiger_irq_type;
 	}
 }
 

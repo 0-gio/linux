@@ -12,6 +12,7 @@
  * 04-07-1998 by Frank Denis : first step for rmdir/unlink.
  */
 
+#include <linux/config.h>
 #include <linux/time.h>
 #include <linux/fs.h>
 #include <linux/qnx4_fs.h>
@@ -186,10 +187,11 @@ int qnx4_rmdir(struct inode *dir, struct dentry *dentry)
 	memset(de->di_fname, 0, sizeof de->di_fname);
 	de->di_mode = 0;
 	mark_buffer_dirty(bh);
-	clear_nlink(inode);
+	inode->i_nlink = 0;
 	mark_inode_dirty(inode);
 	inode->i_ctime = dir->i_ctime = dir->i_mtime = CURRENT_TIME_SEC;
-	inode_dec_link_count(dir);
+	dir->i_nlink--;
+	mark_inode_dirty(dir);
 	retval = 0;
 
       end_rmdir:
@@ -233,8 +235,9 @@ int qnx4_unlink(struct inode *dir, struct dentry *dentry)
 	mark_buffer_dirty(bh);
 	dir->i_ctime = dir->i_mtime = CURRENT_TIME_SEC;
 	mark_inode_dirty(dir);
+	inode->i_nlink--;
 	inode->i_ctime = dir->i_ctime;
-	inode_dec_link_count(inode);
+	mark_inode_dirty(inode);
 	retval = 0;
 
 end_unlink:

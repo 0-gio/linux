@@ -52,10 +52,8 @@ struct mod_arch_specific
 #define MODULE_PROC_FAMILY "CYRIXIII "
 #elif defined CONFIG_MVIAC3_2
 #define MODULE_PROC_FAMILY "VIAC3-2 "
-#elif defined CONFIG_MGEODEGX1
+#elif CONFIG_MGEODEGX1
 #define MODULE_PROC_FAMILY "GEODEGX1 "
-#elif defined CONFIG_MGEODE_LX
-#define MODULE_PROC_FAMILY "GEODE "
 #else
 #error unknown processor family
 #endif
@@ -72,12 +70,6 @@ struct mod_arch_specific
 #define MODULE_STACKSIZE ""
 #endif
 
-#ifdef CONFIG_GRKERNSEC
-#define MODULE_GRSEC "GRSECURITY "
-#else
-#define MODULE_GRSEC ""
-#endif
-
-#define MODULE_ARCH_VERMAGIC MODULE_PROC_FAMILY MODULE_REGPARM MODULE_STACKSIZE MODULE_GRSEC
+#define MODULE_ARCH_VERMAGIC MODULE_PROC_FAMILY MODULE_REGPARM MODULE_STACKSIZE
 
 #endif /* _ASM_I386_MODULE_H */

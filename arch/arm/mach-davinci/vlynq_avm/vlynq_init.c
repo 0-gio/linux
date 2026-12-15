@@ -1,5 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/irq.h>
 #include <asm/irq.h>
@@ -92,7 +93,7 @@ static int wlan_reset_device( void )
 {
 	/* WLAN muss ueber i2c extender aus dem Reset geholt werden */
 
-	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, 0);
+	davinci_i2c_expander_op(0x3A, WLAN_RESET, 0);
 	return 1;
 	
 }
@@ -100,9 +101,9 @@ static int wlan_reset_device( void )
 static int wlan_unreset_device( void )
 {
 	/* Turn Debug_LED on*/
-	//davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, DEBUG_LED, 0);
-	//davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, DEBUG_LED, 1);
-	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, 1);
+	//davinci_i2c_expander_op(0x3A, DEBUG_LED, 0);
+	//davinci_i2c_expander_op(0x3A, DEBUG_LED, 1);
+	davinci_i2c_expander_op(0x3A, WLAN_RESET, 1);
 	return 1;
 }
 
@@ -146,7 +147,7 @@ int vlynq_init(void) {
 		__REG(DAVINCI_SYSTEM_MODULE_BASE)|=((1<<15)|(0x3<<12));
 
 		/*Set BUS-Multiplexer to VLYNQ*/
-		davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, VLYNQ_ON, 0);
+		davinci_i2c_expander_op(0x3A, VLYNQ_ON, 0);
 
 		/* Enable VLYNQ Module */
 		board_set_module_state_psc(DAVINCI_LPSC_VLYNQ, PSC_Enable);

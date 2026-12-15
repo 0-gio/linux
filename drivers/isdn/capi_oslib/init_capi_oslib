@@ -1,4 +1,4 @@
-#!/bin/bash
+#! /bin/sh
 # /*------------------------------------------------------------------------------------------*\
 # *   
 # *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
@@ -32,22 +32,19 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     cp -fv $source $dest
 done
 
-ln -vfs `pwd`/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
-ln -vfs `pwd`/linux_new_capi.h ../../../include/linux/new_capi.h 
-ln -vfs `pwd`/linux_zugriff.h ../../../include/linux/zugriff.h 
+ln -fs `pwd`/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
 # ln -fs `pwd`/linux_avm_led.h ../../../include/linux/avm_led.h 
 # ln -fs `pwd`/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
 # ln -fs `pwd`/linux_avm_profile.h  ../../../include/linux/avm_profile.h 
 
-if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
-     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
-         mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
-     fi
-     cp -vf `pwd`/linux_new_capi.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/new_capi.h 
-     cp -vf `pwd`/linux_zugriff.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/zugriff.h 
+# if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
+#     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
+#         mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
+#     fi
+#     cp -vf `pwd`/linux_avm_event.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_event.h 
 #     cp -vf `pwd`/linux_avm_led.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_led.h 
 #     cp -vf `pwd`/linux_ar7wdt.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/ar7wdt.h  
 #     cp -vf `pwd`/linux_avm_profile.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_profile.h  
- fi
+# fi
 
 exit 0 

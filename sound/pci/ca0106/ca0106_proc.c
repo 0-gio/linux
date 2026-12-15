@@ -77,8 +77,6 @@
 #include "ca0106.h"
 
 
-#ifdef CONFIG_PROC_FS
-
 struct snd_ca0106_category_str {
 	int val;
 	const char *name;
@@ -99,7 +97,7 @@ static struct snd_ca0106_category_str snd_ca0106_con_category[] = {
 };
 
 
-static void snd_ca0106_proc_dump_iec958( struct snd_info_buffer *buffer, u32 value)
+static void snd_ca0106_proc_dump_iec958( snd_info_buffer_t *buffer, u32 value)
 {
 	int i;
 	u32 status[4];
@@ -273,10 +271,10 @@ static void snd_ca0106_proc_dump_iec958( struct snd_info_buffer *buffer, u32 val
 	}
 }
 
-static void snd_ca0106_proc_iec958(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_iec958(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	u32 value;
 
         value = snd_ca0106_ptr_read(emu, SAMPLE_RATE_TRACKER_STATUS, 0);
@@ -295,10 +293,10 @@ static void snd_ca0106_proc_iec958(struct snd_info_entry *entry,
 	snd_iprintf(buffer, "\n");
 }
 
-static void snd_ca0106_proc_reg_write32(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_write32(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	unsigned long flags;
         char line[64];
         u32 reg, val;
@@ -313,10 +311,10 @@ static void snd_ca0106_proc_reg_write32(struct snd_info_entry *entry,
         }
 }
 
-static void snd_ca0106_proc_reg_read32(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_read32(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	unsigned long value;
 	unsigned long flags;
 	int i;
@@ -329,10 +327,10 @@ static void snd_ca0106_proc_reg_read32(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_ca0106_proc_reg_read16(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_read16(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
         unsigned int value;
 	unsigned long flags;
 	int i;
@@ -345,10 +343,10 @@ static void snd_ca0106_proc_reg_read16(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_ca0106_proc_reg_read8(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_read8(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	unsigned int value;
 	unsigned long flags;
 	int i;
@@ -361,10 +359,10 @@ static void snd_ca0106_proc_reg_read8(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_ca0106_proc_reg_read1(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_read1(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	unsigned long value;
 	int i,j;
 
@@ -379,10 +377,10 @@ static void snd_ca0106_proc_reg_read1(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_ca0106_proc_reg_read2(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_read2(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
 	unsigned long value;
 	int i,j;
 
@@ -397,10 +395,10 @@ static void snd_ca0106_proc_reg_read2(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_ca0106_proc_reg_write(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_reg_write(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
         char line[64];
         unsigned int reg, channel_id , val;
         while (!snd_info_get_line(buffer, line, sizeof(line))) {
@@ -411,10 +409,10 @@ static void snd_ca0106_proc_reg_write(struct snd_info_entry *entry,
         }
 }
 
-static void snd_ca0106_proc_i2c_write(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_ca0106_proc_i2c_write(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct snd_ca0106 *emu = entry->private_data;
+	ca0106_t *emu = entry->private_data;
         char line[64];
         unsigned int reg, val;
         while (!snd_info_get_line(buffer, line, sizeof(line))) {
@@ -426,36 +424,38 @@ static void snd_ca0106_proc_i2c_write(struct snd_info_entry *entry,
         }
 }
 
-int __devinit snd_ca0106_proc_init(struct snd_ca0106 * emu)
+int __devinit snd_ca0106_proc_init(ca0106_t * emu)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 	
 	if(! snd_card_proc_new(emu->card, "iec958", &entry))
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_iec958);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_iec958);
 	if(! snd_card_proc_new(emu->card, "ca0106_reg32", &entry)) {
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_reg_read32);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_reg_read32);
+		entry->c.text.write_size = 64;
 		entry->c.text.write = snd_ca0106_proc_reg_write32;
 		entry->mode |= S_IWUSR;
 	}
 	if(! snd_card_proc_new(emu->card, "ca0106_reg16", &entry))
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_reg_read16);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_reg_read16);
 	if(! snd_card_proc_new(emu->card, "ca0106_reg8", &entry))
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_reg_read8);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_reg_read8);
 	if(! snd_card_proc_new(emu->card, "ca0106_regs1", &entry)) {
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_reg_read1);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_reg_read1);
+		entry->c.text.write_size = 64;
 		entry->c.text.write = snd_ca0106_proc_reg_write;
 		entry->mode |= S_IWUSR;
 //		entry->private_data = emu;
 	}
 	if(! snd_card_proc_new(emu->card, "ca0106_i2c", &entry)) {
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_i2c_write);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_i2c_write);
+		entry->c.text.write_size = 64;
 		entry->c.text.write = snd_ca0106_proc_i2c_write;
 		entry->mode |= S_IWUSR;
 //		entry->private_data = emu;
 	}
 	if(! snd_card_proc_new(emu->card, "ca0106_regs2", &entry)) 
-		snd_info_set_text_ops(entry, emu, snd_ca0106_proc_reg_read2);
+		snd_info_set_text_ops(entry, emu, 1024, snd_ca0106_proc_reg_read2);
 	return 0;
 }
 
-#endif /* CONFIG_PROC_FS */

@@ -29,11 +29,11 @@
 /* FIFO */
 
 /* create new fifo */
-struct snd_seq_fifo *snd_seq_fifo_new(int poolsize)
+fifo_t *snd_seq_fifo_new(int poolsize)
 {
-	struct snd_seq_fifo *f;
+	fifo_t *f;
 
-	f = kzalloc(sizeof(*f), GFP_KERNEL);
+	f = kcalloc(1, sizeof(*f), GFP_KERNEL);
 	if (f == NULL) {
 		snd_printd("malloc failed for snd_seq_fifo_new() \n");
 		return NULL;
@@ -62,9 +62,9 @@ struct snd_seq_fifo *snd_seq_fifo_new(int poolsize)
 	return f;
 }
 
-void snd_seq_fifo_delete(struct snd_seq_fifo **fifo)
+void snd_seq_fifo_delete(fifo_t **fifo)
 {
-	struct snd_seq_fifo *f;
+	fifo_t *f;
 
 	snd_assert(fifo != NULL, return);
 	f = *fifo;
@@ -88,12 +88,12 @@ void snd_seq_fifo_delete(struct snd_seq_fifo **fifo)
 	kfree(f);
 }
 
-static struct snd_seq_event_cell *fifo_cell_out(struct snd_seq_fifo *f);
+static snd_seq_event_cell_t *fifo_cell_out(fifo_t *f);
 
 /* clear queue */
-void snd_seq_fifo_clear(struct snd_seq_fifo *f)
+void snd_seq_fifo_clear(fifo_t *f)
 {
-	struct snd_seq_event_cell *cell;
+	snd_seq_event_cell_t *cell;
 	unsigned long flags;
 
 	/* clear overflow flag */
@@ -110,10 +110,9 @@ void snd_seq_fifo_clear(struct snd_seq_fifo *f)
 
 
 /* enqueue event to fifo */
-int snd_seq_fifo_event_in(struct snd_seq_fifo *f,
-			  struct snd_seq_event *event)
+int snd_seq_fifo_event_in(fifo_t *f, snd_seq_event_t *event)
 {
-	struct snd_seq_event_cell *cell;
+	snd_seq_event_cell_t *cell;
 	unsigned long flags;
 	int err;
 
@@ -149,9 +148,9 @@ int snd_seq_fifo_event_in(struct snd_seq_fifo *f,
 }
 
 /* dequeue cell from fifo */
-static struct snd_seq_event_cell *fifo_cell_out(struct snd_seq_fifo *f)
+static snd_seq_event_cell_t *fifo_cell_out(fifo_t *f)
 {
-	struct snd_seq_event_cell *cell;
+	snd_seq_event_cell_t *cell;
 
 	if ((cell = f->head) != NULL) {
 		f->head = cell->next;
@@ -168,10 +167,9 @@ static struct snd_seq_event_cell *fifo_cell_out(struct snd_seq_fifo *f)
 }
 
 /* dequeue cell from fifo and copy on user space */
-int snd_seq_fifo_cell_out(struct snd_seq_fifo *f,
-			  struct snd_seq_event_cell **cellp, int nonblock)
+int snd_seq_fifo_cell_out(fifo_t *f, snd_seq_event_cell_t **cellp, int nonblock)
 {
-	struct snd_seq_event_cell *cell;
+	snd_seq_event_cell_t *cell;
 	unsigned long flags;
 	wait_queue_t wait;
 
@@ -204,8 +202,7 @@ int snd_seq_fifo_cell_out(struct snd_seq_fifo *f,
 }
 
 
-void snd_seq_fifo_cell_putback(struct snd_seq_fifo *f,
-			       struct snd_seq_event_cell *cell)
+void snd_seq_fifo_cell_putback(fifo_t *f, snd_seq_event_cell_t *cell)
 {
 	unsigned long flags;
 
@@ -220,19 +217,18 @@ void snd_seq_fifo_cell_putback(struct snd_seq_fifo *f,
 
 
 /* polling; return non-zero if queue is available */
-int snd_seq_fifo_poll_wait(struct snd_seq_fifo *f, struct file *file,
-			   poll_table *wait)
+int snd_seq_fifo_poll_wait(fifo_t *f, struct file *file, poll_table *wait)
 {
 	poll_wait(file, &f->input_sleep, wait);
 	return (f->cells > 0);
 }
 
 /* change the size of pool; all old events are removed */
-int snd_seq_fifo_resize(struct snd_seq_fifo *f, int poolsize)
+int snd_seq_fifo_resize(fifo_t *f, int poolsize)
 {
 	unsigned long flags;
-	struct snd_seq_pool *newpool, *oldpool;
-	struct snd_seq_event_cell *cell, *next, *oldhead;
+	pool_t *newpool, *oldpool;
+	snd_seq_event_cell_t *cell, *next, *oldhead;
 
 	snd_assert(f != NULL && f->pool != NULL, return -EINVAL);
 

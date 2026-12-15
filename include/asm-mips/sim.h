@@ -9,13 +9,14 @@
 #ifndef _ASM_SIM_H
 #define _ASM_SIM_H
 
+#include <linux/config.h>
 
-#include <asm/asm-offsets.h>
+#include <asm/offset.h>
 
 #define __str2(x) #x
 #define __str(x) __str2(x)
 
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 
 #define save_static_function(symbol)					\
 __asm__ (								\
@@ -41,9 +42,9 @@ __asm__ (								\
 
 #define nabi_no_regargs
 
-#endif /* CONFIG_32BIT */
+#endif /* CONFIG_MIPS32 */
 
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 
 #define save_static_function(symbol)					\
 __asm__ (								\
@@ -77,6 +78,6 @@ __asm__ (								\
 	unsigned long __dummy6,						\
 	unsigned long __dummy7,
 
-#endif /* CONFIG_64BIT */
+#endif /* CONFIG_MIPS64 */
 
 #endif /* _ASM_SIM_H */

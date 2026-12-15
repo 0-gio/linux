@@ -56,12 +56,12 @@ static inline void flush_tlb_range(struct vm_area_struct *vma,
 	BUG ();
 }
 
-static inline void flush_tlb_kernel_page(unsigned long addr)
+extern inline void flush_tlb_kernel_page(unsigned long addr)
 {
 	BUG ();
 }
 
-static inline void flush_tlb_pgtables(struct mm_struct *mm,
+extern inline void flush_tlb_pgtables(struct mm_struct *mm,
 				      unsigned long start, unsigned long end)
 {
 	BUG ();

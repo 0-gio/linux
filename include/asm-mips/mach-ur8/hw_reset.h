@@ -74,29 +74,6 @@
 #define PCI_RESET_OUT_MASK       (1 << 30)
 #define PCI_OUTPUT_EN_MASK       (1 << 31)
 
-/*--------------------------------------------------------------------------------*\
- * Capiterm: SmartCalc
-PRCR_unresetPCIoutbuf=S:31,31
-PRCR_unresetPCIout=S:30,30
-PRCR_unresetMCSP=S:29,29
-PRCR_unresetUSBPHY=S:26,26
-PRCR_unresetDSLSS=S:23,23
-PRCR_unresetMDIO=S:22,22
-PRCR_unresetc55x=S:20,20
-PRCR_unresetUARTDMA=S:18,18
-PRCR_unresetPCI=S:16,16
-PRCR_unresetVLYNQ=S:15,15
-PRCR_unresetTDM=S:10,10
-PRCR_unresetNet=S:9,9
-PRCR_unresetUSBC=S:8,8
-PRCR_unresetDSLSSC=S:7,7
-PRCR_unresetGPIO=S:6,6
-PRCR_unresetTimer1=S:4,4
-PRCR_unresetTimer0=S:3,3
-PRCR_unresetSPI=S:2,2
-PRCR_unresetUartB=S:1,1
-PRCR_unresetUartA=S:0,0
-\*--------------------------------------------------------------------------------*/
 union _hw_non_reset {
     volatile unsigned int Reg;
 #if defined(CONFIG_MIPS_AR7)

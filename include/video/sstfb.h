@@ -68,6 +68,10 @@
 #  define print_var(X,Y...)
 #endif
 
+#define eprintk(X...)	printk(KERN_ERR "sstfb: " X)
+#define iprintk(X...)	printk(KERN_INFO "sstfb: " X)
+#define wprintk(X...)	printk(KERN_WARNING "sstfb: " X)
+
 #define BIT(x)		(1ul<<(x))
 #define POW2(x)		(1ul<<(x))
 
@@ -330,7 +334,6 @@ struct sst_spec {
 };
 
 struct sstfb_par {
-	u32 palette[16];
 	unsigned int yDim;
 	unsigned int hSyncOn;	/* hsync_len */
 	unsigned int hSyncOff;	/* left_margin + xres + right_margin */

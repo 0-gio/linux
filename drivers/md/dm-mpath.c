@@ -21,7 +21,6 @@
 #include <linux/workqueue.h>
 #include <asm/atomic.h>
 
-#define DM_MSG_PREFIX "multipath"
 #define MESG_STR(x) x, sizeof(x)
 
 /* Path properties */
@@ -114,10 +113,12 @@ static void trigger_event(void *data);
 
 static struct pgpath *alloc_pgpath(void)
 {
-	struct pgpath *pgpath = kzalloc(sizeof(*pgpath), GFP_KERNEL);
+	struct pgpath *pgpath = kmalloc(sizeof(*pgpath), GFP_KERNEL);
 
-	if (pgpath)
+	if (pgpath) {
+		memset(pgpath, 0, sizeof(*pgpath));
 		pgpath->path.is_active = 1;
+	}
 
 	return pgpath;
 }
@@ -131,10 +132,12 @@ static struct priority_group *alloc_priority_group(void)
 {
 	struct priority_group *pg;
 
-	pg = kzalloc(sizeof(*pg), GFP_KERNEL);
+	pg = kmalloc(sizeof(*pg), GFP_KERNEL);
+	if (!pg)
+		return NULL;
 
-	if (pg)
-		INIT_LIST_HEAD(&pg->pgpaths);
+	memset(pg, 0, sizeof(*pg));
+	INIT_LIST_HEAD(&pg->pgpaths);
 
 	return pg;
 }
@@ -164,24 +167,24 @@ static void free_priority_group(struct priority_group *pg,
 	kfree(pg);
 }
 
-static struct multipath *alloc_multipath(struct dm_target *ti)
+static struct multipath *alloc_multipath(void)
 {
 	struct multipath *m;
 
-	m = kzalloc(sizeof(*m), GFP_KERNEL);
+	m = kmalloc(sizeof(*m), GFP_KERNEL);
 	if (m) {
+		memset(m, 0, sizeof(*m));
 		INIT_LIST_HEAD(&m->priority_groups);
 		spin_lock_init(&m->lock);
 		m->queue_io = 1;
 		INIT_WORK(&m->process_queued_ios, process_queued_ios, m);
 		INIT_WORK(&m->trigger_event, trigger_event, m);
-		m->mpio_pool = mempool_create_slab_pool(MIN_IOS, _mpio_cache);
+		m->mpio_pool = mempool_create(MIN_IOS, mempool_alloc_slab,
+					      mempool_free_slab, _mpio_cache);
 		if (!m->mpio_pool) {
 			kfree(m);
 			return NULL;
 		}
-		m->ti = ti;
-		ti->private = m;
 	}
 
 	return m;
@@ -326,17 +329,13 @@ static int map_io(struct multipath *m, struct bio *bio, struct mpath_io *mpio,
 /*
  * If we run out of usable paths, should we queue I/O or error it?
  */
-static int queue_if_no_path(struct multipath *m, unsigned queue_if_no_path,
-			    unsigned save_old_value)
+static int queue_if_no_path(struct multipath *m, unsigned queue_if_no_path)
 {
 	unsigned long flags;
 
 	spin_lock_irqsave(&m->lock, flags);
 
-	if (save_old_value)
-		m->saved_queue_if_no_path = m->queue_if_no_path;
-	else
-		m->saved_queue_if_no_path = queue_if_no_path;
+	m->saved_queue_if_no_path = m->queue_if_no_path;
 	m->queue_if_no_path = queue_if_no_path;
 	if (!m->queue_if_no_path && m->queue_size)
 		queue_work(kmultipathd, &m->process_queued_ios);
@@ -444,6 +443,8 @@ struct param {
 	char *error;
 };
 
+#define ESTR(s) ("dm-multipath: " s)
+
 static int read_param(struct param *param, char *str, unsigned *v, char **error)
 {
 	if (!str ||
@@ -491,12 +492,12 @@ static int parse_path_selector(struct arg_set *as, struct priority_group *pg,
 	unsigned ps_argc;
 
 	static struct param _params[] = {
-		{0, 1024, "invalid number of path selector args"},
+		{0, 1024, ESTR("invalid number of path selector args")},
 	};
 
 	pst = dm_get_path_selector(shift(as));
 	if (!pst) {
-		ti->error = "unknown path selector type";
+		ti->error = ESTR("unknown path selector type");
 		return -EINVAL;
 	}
 
@@ -507,7 +508,7 @@ static int parse_path_selector(struct arg_set *as, struct priority_group *pg,
 	r = pst->create(&pg->ps, ps_argc, as->argv);
 	if (r) {
 		dm_put_path_selector(pst);
-		ti->error = "path selector constructor failed";
+		ti->error = ESTR("path selector constructor failed");
 		return r;
 	}
 
@@ -525,7 +526,7 @@ static struct pgpath *parse_path(struct arg_set *as, struct path_selector *ps,
 
 	/* we need at least a path arg */
 	if (as->argc < 1) {
-		ti->error = "no device given";
+		ti->error = ESTR("no device given");
 		return NULL;
 	}
 
@@ -536,7 +537,7 @@ static struct pgpath *parse_path(struct arg_set *as, struct path_selector *ps,
 	r = dm_get_device(ti, shift(as), ti->begin, ti->len,
 			  dm_table_get_mode(ti->table), &p->path.dev);
 	if (r) {
-		ti->error = "error getting device";
+		ti->error = ESTR("error getting device");
 		goto bad;
 	}
 
@@ -554,27 +555,27 @@ static struct pgpath *parse_path(struct arg_set *as, struct path_selector *ps,
 }
 
 static struct priority_group *parse_priority_group(struct arg_set *as,
-						   struct multipath *m)
+						   struct multipath *m,
+						   struct dm_target *ti)
 {
 	static struct param _params[] = {
-		{1, 1024, "invalid number of paths"},
-		{0, 1024, "invalid number of selector args"}
+		{1, 1024, ESTR("invalid number of paths")},
+		{0, 1024, ESTR("invalid number of selector args")}
 	};
 
 	int r;
 	unsigned i, nr_selector_args, nr_params;
 	struct priority_group *pg;
-	struct dm_target *ti = m->ti;
 
 	if (as->argc < 2) {
 		as->argc = 0;
-		ti->error = "not enough priority group aruments";
+		ti->error = ESTR("not enough priority group aruments");
 		return NULL;
 	}
 
 	pg = alloc_priority_group();
 	if (!pg) {
-		ti->error = "couldn't allocate priority group";
+		ti->error = ESTR("couldn't allocate priority group");
 		return NULL;
 	}
 	pg->m = m;
@@ -621,15 +622,15 @@ static struct priority_group *parse_priority_group(struct arg_set *as,
 	return NULL;
 }
 
-static int parse_hw_handler(struct arg_set *as, struct multipath *m)
+static int parse_hw_handler(struct arg_set *as, struct multipath *m,
+			    struct dm_target *ti)
 {
 	int r;
 	struct hw_handler_type *hwht;
 	unsigned hw_argc;
-	struct dm_target *ti = m->ti;
 
 	static struct param _params[] = {
-		{0, 1024, "invalid number of hardware handler args"},
+		{0, 1024, ESTR("invalid number of hardware handler args")},
 	};
 
 	r = read_param(_params, shift(as), &hw_argc, &ti->error);
@@ -641,14 +642,14 @@ static int parse_hw_handler(struct arg_set *as, struct multipath *m)
 
 	hwht = dm_get_hw_handler(shift(as));
 	if (!hwht) {
-		ti->error = "unknown hardware handler type";
+		ti->error = ESTR("unknown hardware handler type");
 		return -EINVAL;
 	}
 
 	r = hwht->create(&m->hw_handler, hw_argc - 1, as->argv);
 	if (r) {
 		dm_put_hw_handler(hwht);
-		ti->error = "hardware handler constructor failed";
+		ti->error = ESTR("hardware handler constructor failed");
 		return r;
 	}
 
@@ -658,14 +659,14 @@ static int parse_hw_handler(struct arg_set *as, struct multipath *m)
 	return 0;
 }
 
-static int parse_features(struct arg_set *as, struct multipath *m)
+static int parse_features(struct arg_set *as, struct multipath *m,
+			  struct dm_target *ti)
 {
 	int r;
 	unsigned argc;
-	struct dm_target *ti = m->ti;
 
 	static struct param _params[] = {
-		{0, 1, "invalid number of feature args"},
+		{0, 1, ESTR("invalid number of feature args")},
 	};
 
 	r = read_param(_params, shift(as), &argc, &ti->error);
@@ -676,7 +677,7 @@ static int parse_features(struct arg_set *as, struct multipath *m)
 		return 0;
 
 	if (!strnicmp(shift(as), MESG_STR("queue_if_no_path")))
-		return queue_if_no_path(m, 1, 0);
+		return queue_if_no_path(m, 1);
 	else {
 		ti->error = "Unrecognised multipath feature request";
 		return -EINVAL;
@@ -688,8 +689,8 @@ static int multipath_ctr(struct dm_target *ti, unsigned int argc,
 {
 	/* target parameters */
 	static struct param _params[] = {
-		{1, 1024, "invalid number of priority groups"},
-		{1, 1024, "invalid initial priority group number"},
+		{1, 1024, ESTR("invalid number of priority groups")},
+		{1, 1024, ESTR("invalid initial priority group number")},
 	};
 
 	int r;
@@ -701,17 +702,17 @@ static int multipath_ctr(struct dm_target *ti, unsigned int argc,
 	as.argc = argc;
 	as.argv = argv;
 
-	m = alloc_multipath(ti);
+	m = alloc_multipath();
 	if (!m) {
-		ti->error = "can't allocate multipath";
+		ti->error = ESTR("can't allocate multipath");
 		return -EINVAL;
 	}
 
-	r = parse_features(&as, m);
+	r = parse_features(&as, m, ti);
 	if (r)
 		goto bad;
 
-	r = parse_hw_handler(&as, m);
+	r = parse_hw_handler(&as, m, ti);
 	if (r)
 		goto bad;
 
@@ -727,7 +728,7 @@ static int multipath_ctr(struct dm_target *ti, unsigned int argc,
 	while (as.argc) {
 		struct priority_group *pg;
 
-		pg = parse_priority_group(&as, m);
+		pg = parse_priority_group(&as, m, ti);
 		if (!pg) {
 			r = -EINVAL;
 			goto bad;
@@ -742,10 +743,13 @@ static int multipath_ctr(struct dm_target *ti, unsigned int argc,
 	}
 
 	if (pg_count != m->nr_priority_groups) {
-		ti->error = "priority group count mismatch";
+		ti->error = ESTR("priority group count mismatch");
 		r = -EINVAL;
 		goto bad;
 	}
+
+	ti->private = m;
+	m->ti = ti;
 
 	return 0;
 
@@ -800,7 +804,7 @@ static int fail_path(struct pgpath *pgpath)
 	if (!pgpath->path.is_active)
 		goto out;
 
-	DMWARN("Failing path %s.", pgpath->path.dev->name);
+	DMWARN("dm-multipath: Failing path %s.", pgpath->path.dev->name);
 
 	pgpath->pg->ps.type->fail_path(&pgpath->pg->ps, &pgpath->path);
 	pgpath->path.is_active = 0;
@@ -992,7 +996,6 @@ static int do_end_io(struct multipath *m, struct bio *bio,
 {
 	struct hw_handler *hwh = &m->hw_handler;
 	unsigned err_flags = MP_FAIL_PATH;	/* Default behavior */
-	unsigned long flags;
 
 	if (!error)
 		return 0;	/* I/O complete */
@@ -1003,17 +1006,17 @@ static int do_end_io(struct multipath *m, struct bio *bio,
 	if (error == -EOPNOTSUPP)
 		return error;
 
-	spin_lock_irqsave(&m->lock, flags);
+	spin_lock(&m->lock);
 	if (!m->nr_valid_paths) {
 		if (!m->queue_if_no_path) {
-			spin_unlock_irqrestore(&m->lock, flags);
+			spin_unlock(&m->lock);
 			return -EIO;
 		} else {
-			spin_unlock_irqrestore(&m->lock, flags);
+			spin_unlock(&m->lock);
 			goto requeue;
 		}
 	}
-	spin_unlock_irqrestore(&m->lock, flags);
+	spin_unlock(&m->lock);
 
 	if (hwh->type && hwh->type->error)
 		err_flags = hwh->type->error(hwh, bio);
@@ -1033,12 +1036,12 @@ static int do_end_io(struct multipath *m, struct bio *bio,
 	dm_bio_restore(&mpio->details, bio);
 
 	/* queue for the daemon to resubmit or fail */
-	spin_lock_irqsave(&m->lock, flags);
+	spin_lock(&m->lock);
 	bio_list_add(&m->queued_ios, bio);
 	m->queue_size++;
 	if (!m->queue_io)
 		queue_work(kmultipathd, &m->process_queued_ios);
-	spin_unlock_irqrestore(&m->lock, flags);
+	spin_unlock(&m->lock);
 
 	return 1;	/* io not complete */
 }
@@ -1074,7 +1077,7 @@ static void multipath_presuspend(struct dm_target *ti)
 {
 	struct multipath *m = (struct multipath *) ti->private;
 
-	queue_if_no_path(m, 0, 1);
+	queue_if_no_path(m, 0);
 }
 
 /*
@@ -1219,9 +1222,9 @@ static int multipath_message(struct dm_target *ti, unsigned argc, char **argv)
 
 	if (argc == 1) {
 		if (!strnicmp(argv[0], MESG_STR("queue_if_no_path")))
-			return queue_if_no_path(m, 1, 0);
+			return queue_if_no_path(m, 1);
 		else if (!strnicmp(argv[0], MESG_STR("fail_if_no_path")))
-			return queue_if_no_path(m, 0, 0);
+			return queue_if_no_path(m, 0);
 	}
 
 	if (argc != 2)
@@ -1243,7 +1246,7 @@ static int multipath_message(struct dm_target *ti, unsigned argc, char **argv)
 	r = dm_get_device(ti, argv[1], ti->begin, ti->len,
 			  dm_table_get_mode(ti->table), &dev);
 	if (r) {
-		DMWARN("message: error getting device %s",
+		DMWARN("dm-multipath message: error getting device %s",
 		       argv[1]);
 		return -EINVAL;
 	}
@@ -1259,47 +1262,12 @@ error:
 	return -EINVAL;
 }
 
-static int multipath_ioctl(struct dm_target *ti, struct inode *inode,
-			   struct file *filp, unsigned int cmd,
-			   unsigned long arg)
-{
-	struct multipath *m = (struct multipath *) ti->private;
-	struct block_device *bdev = NULL;
-	unsigned long flags;
-	struct file fake_file = {};
-	struct dentry fake_dentry = {};
-	int r = 0;
-
-	fake_file.f_dentry = &fake_dentry;
-
-	spin_lock_irqsave(&m->lock, flags);
-
-	if (!m->current_pgpath)
-		__choose_pgpath(m);
-
-	if (m->current_pgpath) {
-		bdev = m->current_pgpath->path.dev->bdev;
-		fake_dentry.d_inode = bdev->bd_inode;
-		fake_file.f_mode = m->current_pgpath->path.dev->mode;
-	}
-
-	if (m->queue_io)
-		r = -EAGAIN;
-	else if (!bdev)
-		r = -EIO;
-
-	spin_unlock_irqrestore(&m->lock, flags);
-
-	return r ? : blkdev_driver_ioctl(bdev->bd_inode, &fake_file,
-					 bdev->bd_disk, cmd, arg);
-}
-
 /*-----------------------------------------------------------------
  * Module setup
  *---------------------------------------------------------------*/
 static struct target_type multipath_target = {
 	.name = "multipath",
-	.version = {1, 0, 5},
+	.version = {1, 0, 4},
 	.module = THIS_MODULE,
 	.ctr = multipath_ctr,
 	.dtr = multipath_dtr,
@@ -1309,7 +1277,6 @@ static struct target_type multipath_target = {
 	.resume = multipath_resume,
 	.status = multipath_status,
 	.message = multipath_message,
-	.ioctl  = multipath_ioctl,
 };
 
 static int __init dm_multipath_init(void)
@@ -1338,7 +1305,7 @@ static int __init dm_multipath_init(void)
 		return -ENOMEM;
 	}
 
-	DMINFO("version %u.%u.%u loaded",
+	DMINFO("dm-multipath version %u.%u.%u loaded",
 	       multipath_target.version[0], multipath_target.version[1],
 	       multipath_target.version[2]);
 

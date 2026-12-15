@@ -27,7 +27,7 @@ avm-objs	:= avm_sammel.o
 
 
 ######################################################################################
-ifeq ($(CONFIG_AVM_LED),y)
+ifneq ($(CONFIG_AVM_LED),n)
 avm-objs	+= avm_led_init.o \
 				   avm_led_file.o \
 				   avm_led_write.o \
@@ -44,60 +44,42 @@ avm-objs     += \
 				   avm_led_gpio_bit_driver.o \
 				   avm_led_gpio_mask_driver.o 
 
-ifeq ($(CONFIG_AVM_LED_BIER_HOLEN),y)
+ifneq ($(CONFIG_AVM_LED_BIER_HOLEN),n)
 avm-objs     += avm_led_shift_register_bier_holen_driver.o  \
  				avm_led_gpio_bier_holen_driver.o 
-endif # ifeq ($(CONFIG_AVM_LED_BIER_HOLEN),y)
+endif
 
 ifeq ($(CONFIG_AVM_LED_OUTPUT_DUAL_GPIO),y)
 avm-objs     += avm_led_gpio_dual_bit_driver.o 
-endif  # ifeq ($(CONFIG_AVM_LED_OUTPUT_DUAL_GPIO),y)
-endif  # ifeq ($(CONFIG_AVM_LED_OUTPUT_GPIO),y)
+endif
+endif
 
 ifeq ($(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER),y)
 avm-objs     += \
 				   avm_led_shift_register_bit_driver.o \
 				   avm_led_shift_register_mask_driver.o 
-endif # ifeq ($(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER),y)
-ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
+endif
+ifeq ($(CONFIG_AVM_MIPS_PROFILING),y)
 avm-objs     += \
 				   avm_led_profile.o 
-endif # ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
-endif # ifeq ($(CONFIG_AVM_LED_OUTPUT_GPIO),y)
+endif
+endif
 
 ######################################################################################
-ifeq ($(CONFIG_AVM_EVENT),y)
+ifneq ($(CONFIG_AVM_EVENT),n)
     avm-objs     += avm_event_main.o \
                     avm_event_file.o \
                     avm_event_alloc.o
 ifeq ($(CONFIG_AVM_PUSH_BUTTON),y)
-ifeq ($(CONFIG_MIPS_FUSIV),y)
-    avm-objs     += ikan_avm_event_push_button.o
-else # ifeq ($(CONFIG_MIPS_FUSIV),y)
     avm-objs     += avm_event_push_button.o
-endif # else # ifeq ($(CONFIG_MIPS_FUSIV),y)
-endif # ifeq ($(CONFIG_AVM_PUSH_BUTTON),y)
-endif # ifeq ($(CONFIG_AVM_EVENT),y)
+endif
+endif
 
 ######################################################################################
-ifeq ($(CONFIG_AVM_WATCHDOG),y)
+ifneq ($(CONFIG_AR7WDT),n)
     avm-objs	 += ar7wdt_main.o \
-                    ar7wdt_file.o 
-ifeq ($(CONFIG_MIPS_UR8),y)
-	avm-objs     += ar7wdt_hw_26.o
-endif
-ifeq ($(CONFIG_FUSIV_VX180),y)
-	avm-objs     += ikan_wdt.o
-endif
-ifeq ($(CONFIG_ARM),y)
-	avm-objs     += davinci_watchdog_hw.o
-endif
-endif
-
-
-######################################################################################
-ifeq ($(CONFIG_AVM_DEBUG),y)
-    avm-objs	 += avm_debug.o
+                    ar7wdt_file.o \
+					ar7wdt_hw_26.o
 endif
 
 ######################################################################################

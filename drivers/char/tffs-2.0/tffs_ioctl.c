@@ -22,10 +22,11 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <linux/devfs_fs_kernel.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
@@ -121,7 +122,6 @@ int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
             kfree(buffer);
             break;
 
-#if 0          /*--- rausgeflogen durch h.schillert 01.03.2007 ---*/ 
         case _TFFS_FORMAT:
             DBG((KERN_DEBUG "%s: tffs_ioctl: format\n", MODULE_NAME));
             if(down_interruptible(&tffs_sema)) {
@@ -131,7 +131,6 @@ int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
             tffs_cmd.status = TFFS_Format(filp->private_data);
             up(&tffs_sema);
             break;
-#endif
 
         case _TFFS_WERKSEINSTELLUNG:
             DBG((KERN_DEBUG "%s: tffs_ioctl: format\n", MODULE_NAME));

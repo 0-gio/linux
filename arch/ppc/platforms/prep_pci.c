@@ -6,6 +6,7 @@
  * The motherboard routes/maps will disappear shortly. -- Cort
  */
 
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
@@ -42,7 +43,7 @@ static unsigned long	*ProcInfo;
 /* Tables for known hardware */
 
 /* Motorola PowerStackII - Utah */
-static char Utah_pci_IRQ_map[23] =
+static char Utah_pci_IRQ_map[23] __prepdata =
 {
         0,   /* Slot 0  - unused */
         0,   /* Slot 1  - unused */
@@ -71,7 +72,7 @@ static char Utah_pci_IRQ_map[23] =
         0,   /* Slot 22 - unused */
 };
 
-static char Utah_pci_IRQ_routes[] =
+static char Utah_pci_IRQ_routes[] __prepdata =
 {
         0,   /* Line 0 - Unused */
         9,   /* Line 1 */
@@ -83,7 +84,7 @@ static char Utah_pci_IRQ_routes[] =
 
 /* Motorola PowerStackII - Omaha */
 /* no integrated SCSI or ethernet */
-static char Omaha_pci_IRQ_map[23] =
+static char Omaha_pci_IRQ_map[23] __prepdata =
 {
         0,   /* Slot 0  - unused */
         0,   /* Slot 1  - unused */
@@ -110,7 +111,7 @@ static char Omaha_pci_IRQ_map[23] =
         0,
 };
 
-static char Omaha_pci_IRQ_routes[] =
+static char Omaha_pci_IRQ_routes[] __prepdata =
 {
         0,   /* Line 0 - Unused */
         9,   /* Line 1 */
@@ -120,7 +121,7 @@ static char Omaha_pci_IRQ_routes[] =
 };
 
 /* Motorola PowerStack */
-static char Blackhawk_pci_IRQ_map[19] =
+static char Blackhawk_pci_IRQ_map[19] __prepdata =
 {
   	0,	/* Slot 0  - unused */
   	0,	/* Slot 1  - unused */
@@ -143,7 +144,7 @@ static char Blackhawk_pci_IRQ_map[19] =
  	3,	/* Slot P5 */
 };
 
-static char Blackhawk_pci_IRQ_routes[] =
+static char Blackhawk_pci_IRQ_routes[] __prepdata =
 {
    	0,	/* Line 0 - Unused */
    	9,	/* Line 1 */
@@ -153,7 +154,7 @@ static char Blackhawk_pci_IRQ_routes[] =
 };
 
 /* Motorola Mesquite */
-static char Mesquite_pci_IRQ_map[23] =
+static char Mesquite_pci_IRQ_map[23] __prepdata =
 {
 	0,	/* Slot 0  - unused */
 	0,	/* Slot 1  - unused */
@@ -181,7 +182,7 @@ static char Mesquite_pci_IRQ_map[23] =
 };
 
 /* Motorola Sitka */
-static char Sitka_pci_IRQ_map[21] =
+static char Sitka_pci_IRQ_map[21] __prepdata =
 {
 	0,      /* Slot 0  - unused */
 	0,      /* Slot 1  - unused */
@@ -207,7 +208,7 @@ static char Sitka_pci_IRQ_map[21] =
 };
 
 /* Motorola MTX */
-static char MTX_pci_IRQ_map[23] =
+static char MTX_pci_IRQ_map[23] __prepdata =
 {
 	0,	/* Slot 0  - unused */
 	0,	/* Slot 1  - unused */
@@ -236,7 +237,7 @@ static char MTX_pci_IRQ_map[23] =
 
 /* Motorola MTX Plus */
 /* Secondary bus interrupt routing is not supported yet */
-static char MTXplus_pci_IRQ_map[23] =
+static char MTXplus_pci_IRQ_map[23] __prepdata =
 {
         0,      /* Slot 0  - unused */
         0,      /* Slot 1  - unused */
@@ -263,13 +264,13 @@ static char MTXplus_pci_IRQ_map[23] =
         0,      /* Slot 22 - unused */
 };
 
-static char Raven_pci_IRQ_routes[] =
+static char Raven_pci_IRQ_routes[] __prepdata =
 {
    	0,	/* This is a dummy structure */
 };
 
 /* Motorola MVME16xx */
-static char Genesis_pci_IRQ_map[16] =
+static char Genesis_pci_IRQ_map[16] __prepdata =
 {
   	0,	/* Slot 0  - unused */
   	0,	/* Slot 1  - unused */
@@ -289,7 +290,7 @@ static char Genesis_pci_IRQ_map[16] =
   	0,	/* Slot 15 - unused */
 };
 
-static char Genesis_pci_IRQ_routes[] =
+static char Genesis_pci_IRQ_routes[] __prepdata =
 {
    	0,	/* Line 0 - Unused */
    	10,	/* Line 1 */
@@ -298,7 +299,7 @@ static char Genesis_pci_IRQ_routes[] =
    	15	/* Line 4 */
 };
 
-static char Genesis2_pci_IRQ_map[23] =
+static char Genesis2_pci_IRQ_map[23] __prepdata =
 {
 	0,	/* Slot 0  - unused */
 	0,	/* Slot 1  - unused */
@@ -326,7 +327,7 @@ static char Genesis2_pci_IRQ_map[23] =
 };
 
 /* Motorola Series-E */
-static char Comet_pci_IRQ_map[23] =
+static char Comet_pci_IRQ_map[23] __prepdata =
 {
   	0,	/* Slot 0  - unused */
   	0,	/* Slot 1  - unused */
@@ -353,7 +354,7 @@ static char Comet_pci_IRQ_map[23] =
 	0,
 };
 
-static char Comet_pci_IRQ_routes[] =
+static char Comet_pci_IRQ_routes[] __prepdata =
 {
    	0,	/* Line 0 - Unused */
    	10,	/* Line 1 */
@@ -363,7 +364,7 @@ static char Comet_pci_IRQ_routes[] =
 };
 
 /* Motorola Series-EX */
-static char Comet2_pci_IRQ_map[23] =
+static char Comet2_pci_IRQ_map[23] __prepdata =
 {
 	0,	/* Slot 0  - unused */
 	0,	/* Slot 1  - unused */
@@ -390,7 +391,7 @@ static char Comet2_pci_IRQ_map[23] =
 	0,
 };
 
-static char Comet2_pci_IRQ_routes[] =
+static char Comet2_pci_IRQ_routes[] __prepdata =
 {
 	0,	/* Line 0 - Unused */
 	10,	/* Line 1 */
@@ -404,7 +405,7 @@ static char Comet2_pci_IRQ_routes[] =
  * This is actually based on the Carolina motherboard
  * -- Cort
  */
-static char ibm8xx_pci_IRQ_map[23] = {
+static char ibm8xx_pci_IRQ_map[23] __prepdata = {
         0, /* Slot 0  - unused */
         0, /* Slot 1  - unused */
         0, /* Slot 2  - unused */
@@ -430,7 +431,7 @@ static char ibm8xx_pci_IRQ_map[23] = {
         2, /* Slot 22 - PCI slot 1 PCIINTx# (See below) */
 };
 
-static char ibm8xx_pci_IRQ_routes[] = {
+static char ibm8xx_pci_IRQ_routes[] __prepdata = {
         0,      /* Line 0 - unused */
         15,     /* Line 1 */
         15,     /* Line 2 */
@@ -442,7 +443,7 @@ static char ibm8xx_pci_IRQ_routes[] = {
  * a 6015 ibm board
  * -- Cort
  */
-static char ibm6015_pci_IRQ_map[23] = {
+static char ibm6015_pci_IRQ_map[23] __prepdata = {
         0, /* Slot 0  - unused */
         0, /* Slot 1  - unused */
         0, /* Slot 2  - unused */
@@ -468,7 +469,7 @@ static char ibm6015_pci_IRQ_map[23] = {
         2, /* Slot 22 -  */
 };
 
-static char ibm6015_pci_IRQ_routes[] = {
+static char ibm6015_pci_IRQ_routes[] __prepdata = {
         0,      /* Line 0 - unused */
         13,     /* Line 1 */
         15,     /* Line 2 */
@@ -478,7 +479,7 @@ static char ibm6015_pci_IRQ_routes[] = {
 
 
 /* IBM Nobis and Thinkpad 850 */
-static char Nobis_pci_IRQ_map[23] ={
+static char Nobis_pci_IRQ_map[23] __prepdata ={
         0, /* Slot 0  - unused */
         0, /* Slot 1  - unused */
         0, /* Slot 2  - unused */
@@ -497,7 +498,7 @@ static char Nobis_pci_IRQ_map[23] ={
         0, /* Slot 15 - unused */
 };
 
-static char Nobis_pci_IRQ_routes[] = {
+static char Nobis_pci_IRQ_routes[] __prepdata = {
         0, /* Line 0 - Unused */
         13, /* Line 1 */
         13, /* Line 2 */
@@ -509,7 +510,7 @@ static char Nobis_pci_IRQ_routes[] = {
  * IBM RS/6000 43p/140  -- paulus
  * XXX we should get all this from the residual data
  */
-static char ibm43p_pci_IRQ_map[23] = {
+static char ibm43p_pci_IRQ_map[23] __prepdata = {
         0, /* Slot 0  - unused */
         0, /* Slot 1  - unused */
         0, /* Slot 2  - unused */
@@ -535,7 +536,7 @@ static char ibm43p_pci_IRQ_map[23] = {
         1, /* Slot 22 - PCI slot 1 PCIINTx# (See below) */
 };
 
-static char ibm43p_pci_IRQ_routes[] = {
+static char ibm43p_pci_IRQ_routes[] __prepdata = {
         0,      /* Line 0 - unused */
         15,     /* Line 1 */
         15,     /* Line 2 */
@@ -558,7 +559,7 @@ struct powerplus_irq_list
  * are routed to OpenPIC inputs 5-8.  These values are offset by
  * 16 in the table to reflect the Linux kernel interrupt value.
  */
-struct powerplus_irq_list Powerplus_pci_IRQ_list =
+struct powerplus_irq_list Powerplus_pci_IRQ_list __prepdata =
 {
 	{25, 26, 27, 28},
 	{21, 22, 23, 24}
@@ -571,7 +572,7 @@ struct powerplus_irq_list Powerplus_pci_IRQ_list =
  * are routed to OpenPIC inputs 12-15. These values are offset by
  * 16 in the table to reflect the Linux kernel interrupt value.
  */
-struct powerplus_irq_list Mesquite_pci_IRQ_list =
+struct powerplus_irq_list Mesquite_pci_IRQ_list __prepdata =
 {
 	{24, 25, 26, 27},
 	{28, 29, 30, 31}
@@ -581,7 +582,7 @@ struct powerplus_irq_list Mesquite_pci_IRQ_list =
  * This table represents the standard PCI swizzle defined in the
  * PCI bus specification.
  */
-static unsigned char prep_pci_intpins[4][4] =
+static unsigned char prep_pci_intpins[4][4] __prepdata =
 {
 	{ 1, 2, 3, 4},  /* Buses 0, 4, 8, ... */
 	{ 2, 3, 4, 1},  /* Buses 1, 5, 9, ... */
@@ -621,7 +622,7 @@ static unsigned char prep_pci_intpins[4][4] =
 #define MIN_DEVNR	11
 #define MAX_DEVNR	22
 
-static int
+static int __prep
 prep_read_config(struct pci_bus *bus, unsigned int devfn, int offset,
 		 int len, u32 *val)
 {
@@ -651,7 +652,7 @@ prep_read_config(struct pci_bus *bus, unsigned int devfn, int offset,
 	return PCIBIOS_SUCCESSFUL;
 }
 
-static int
+static int __prep
 prep_write_config(struct pci_bus *bus, unsigned int devfn, int offset,
 		  int len, u32 val)
 {
@@ -803,7 +804,7 @@ struct mot_info {
 	void            (*map_non0_bus)(struct pci_dev *);      /* For boards with more than bus 0 devices. */
 	struct powerplus_irq_list *pci_irq_list; /* List of PCI MPIC inputs */
 	unsigned char   secondary_bridge_devfn; /* devfn of secondary bus transparent bridge */
-} mot_info[] = {
+} mot_info[] __prepdata = {
 	{0x300, 0x00, 0x00, "MVME 2400",			Genesis2_pci_IRQ_map,	Raven_pci_IRQ_routes, Powerplus_Map_Non0, &Powerplus_pci_IRQ_list, 0xFF},
 	{0x010, 0x00, 0x00, "Genesis",				Genesis_pci_IRQ_map,	Genesis_pci_IRQ_routes, Powerplus_Map_Non0, &Powerplus_pci_IRQ_list, 0x00},
 	{0x020, 0x00, 0x00, "Powerstack (Series E)",		Comet_pci_IRQ_map,	Comet_pci_IRQ_routes, NULL, NULL, 0x00},

@@ -1,5 +1,5 @@
 /*
- * arch/ppc/platforms/lopec.h
+ * include/asm-ppc/lopec_serial.h
  *
  * Definitions for Motorola LoPEC board.
  *

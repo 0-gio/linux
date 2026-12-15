@@ -2,7 +2,7 @@
  * ld script to make SuperH Linux kernel
  * Written by Niibe Yutaka
  */
-#include <asm/thread_info.h>
+#include <linux/config.h>
 #include <asm-generic/vmlinux.lds.h>
 
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
@@ -14,7 +14,7 @@ OUTPUT_ARCH(sh)
 ENTRY(_start)
 SECTIONS
 {
-  . = CONFIG_PAGE_OFFSET + CONFIG_MEMORY_START + CONFIG_ZERO_PAGE_OFFSET;
+  . = 0x80000000 + CONFIG_MEMORY_START + CONFIG_ZERO_PAGE_OFFSET;
   _text = .;			/* Text and read-only data */
   text = .;			/* Text and read-only data */
   .empty_zero_page : {
@@ -41,16 +41,16 @@ SECTIONS
 	*(.data)
 
  	 /* Align the initial ramdisk image (INITRD) on page boundaries. */
- 	 . = ALIGN(PAGE_SIZE);
+ 	 . = ALIGN(4096);
  	 __rd_start = .;
  	 *(.initrd)
- 	 . = ALIGN(PAGE_SIZE);
+ 	 . = ALIGN(4096);
  	 __rd_end = .;
 
 	CONSTRUCTORS
 	}
 
-  . = ALIGN(PAGE_SIZE);
+  . = ALIGN(4096);
   .data.page_aligned : { *(.data.idt) }
 
   . = ALIGN(32);
@@ -61,10 +61,12 @@ SECTIONS
 
   _edata = .;			/* End of data section */
 
-  . = ALIGN(THREAD_SIZE);		/* init_task */
+  . = ALIGN(8192);		/* init_task */
   .data.init_task : { *(.data.init_task) }
+  /* stack */
+  .stack : { stack = .;  _stack = .; }
 
-  . = ALIGN(PAGE_SIZE);		/* Init code and data */
+  . = ALIGN(4096);		/* Init code and data */
   __init_begin = .;
   _sinittext = .;
   .init.text : { *(.init.text) }
@@ -95,7 +97,7 @@ SECTIONS
   __machvec_start = .;
   .init.machvec : { *(.init.machvec) }
   __machvec_end = .;
-  . = ALIGN(PAGE_SIZE);
+  . = ALIGN(4096);
   __init_end = .;
 
   . = ALIGN(4);

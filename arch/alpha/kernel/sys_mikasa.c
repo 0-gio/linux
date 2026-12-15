@@ -8,6 +8,7 @@
  * Code supporting the MIKASA (AlphaServer 1000).
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/mm.h>
@@ -79,7 +80,7 @@ static struct hw_interrupt_type mikasa_irq_type = {
 };
 
 static void 
-mikasa_device_interrupt(unsigned long vector)
+mikasa_device_interrupt(unsigned long vector, struct pt_regs *regs)
 {
 	unsigned long pld;
 	unsigned int i;
@@ -97,9 +98,9 @@ mikasa_device_interrupt(unsigned long vector)
 		i = ffz(~pld);
 		pld &= pld - 1; /* clear least bit set */
 		if (i < 16) {
-			isa_device_interrupt(vector);
+			isa_device_interrupt(vector, regs);
 		} else {
-			handle_irq(i);
+			handle_irq(i, regs);
 		}
 	}
 }
@@ -116,7 +117,7 @@ mikasa_init_irq(void)
 
 	for (i = 16; i < 32; ++i) {
 		irq_desc[i].status = IRQ_DISABLED | IRQ_LEVEL;
-		irq_desc[i].chip = &mikasa_irq_type;
+		irq_desc[i].handler = &mikasa_irq_type;
 	}
 
 	init_i8259a_irqs();
@@ -182,7 +183,8 @@ mikasa_map_irq(struct pci_dev *dev, u8 slot, u8 pin)
 
 #if defined(CONFIG_ALPHA_GENERIC) || !defined(CONFIG_ALPHA_PRIMO)
 static void
-mikasa_apecs_machine_check(unsigned long vector, unsigned long la_ptr)
+mikasa_apecs_machine_check(unsigned long vector, unsigned long la_ptr,
+		           struct pt_regs * regs)
 {
 #define MCHK_NO_DEVSEL 0x205U
 #define MCHK_NO_TABT 0x204U
@@ -201,7 +203,7 @@ mikasa_apecs_machine_check(unsigned long vector, unsigned long la_ptr)
 	mb();
 
 	code = mchk_header->code;
-	process_mcheck_info(vector, la_ptr, "MIKASA APECS",
+	process_mcheck_info(vector, la_ptr, regs, "MIKASA APECS",
 			    (mcheck_expected(0)
 			     && (code == MCHK_NO_DEVSEL
 			         || code == MCHK_NO_TABT)));

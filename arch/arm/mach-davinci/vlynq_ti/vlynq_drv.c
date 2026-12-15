@@ -15,6 +15,7 @@
  *
  * (C) Copyright 2003, Texas Instruments, Inc
  *******************************************************************************/
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/sched.h>
@@ -24,7 +25,6 @@
 #include <linux/proc_fs.h>
 #include <linux/capability.h>
 #include <asm/irq.h>
-#include <asm/arch/hw_control.h>
 #include <linux/interrupt.h>
 #include <asm/io.h>
 
@@ -220,8 +220,6 @@ int vlynq_init_module(void)
     int root_count, root;
     int instance_count = 1;
 
-    gpio_control_hw (non_wlan_reset, 1);
-    
 #ifdef CONFIG_WLAN_VLYNQ_TEST
    	printk("Creating reg_accesss proc entry....\n");
 	ra_init();
@@ -344,8 +342,6 @@ void vlynq_cleanup_module(void)
 
     remove_proc_entry("avalanche/vlynq_link", NULL);
     remove_proc_entry("avalanche/vlynq_ver", NULL);
-
-    gpio_control_hw (non_wlan_reset, 1);
 }
 
 module_init(vlynq_init_module);

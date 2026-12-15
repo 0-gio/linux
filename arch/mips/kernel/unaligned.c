@@ -72,6 +72,7 @@
  *       A store crossing a page boundary might be executed only partially.
  *       Undo the partial store in this case.
  */
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/signal.h>
@@ -91,9 +92,9 @@
 #ifdef CONFIG_PROC_FS
 unsigned long unaligned_instructions;
 #endif
-#ifdef CONFIG_MACH_ADI_FUSIV
+
 static inline int emulate_load_store_insn(struct pt_regs *regs,
-	void __user *addr, unsigned int __user *pc,
+	void *addr, unsigned long pc,
 	unsigned long **regptr, unsigned long *newvalue)
 {
 	union mips_instruction insn;
@@ -106,426 +107,7 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 	/*
 	 * This load never faults.
 	 */
-	__get_user(insn.word, pc);
-	switch (insn.i_format.opcode) {
-	/*
-	 * These are instructions that a compiler doesn't generate.  We
-	 * can assume therefore that the code is MIPS-aware and
-	 * really buggy.  Emulating these instructions would break the
-	 * semantics anyway.
-	 */
-	case ll_op:
-	case lld_op:
-	case sc_op:
-	case scd_op:
-
-	/*
-	 * For these instructions the only way to create an address
-	 * error is an attempted access to kernel/supervisor address
-	 * space.
-	 */
-	case ldl_op:
-	case ldr_op:
-	case lwl_op:
-	case lwr_op:
-	case sdl_op:
-	case sdr_op:
-	case swl_op:
-	case swr_op:
-	case lb_op:
-	case lbu_op:
-	case sb_op:
-		goto sigbus;
-
-	/*
-	 * The remaining opcodes are the ones that are really of interest.
-	 */
-	case lh_op:
-		if (!access_ok(VERIFY_READ, addr, 2))
-			goto sigbus;
-
-		__asm__ __volatile__ (".set\tnoat\n"
-#ifdef __BIG_ENDIAN
-			"1:\tlb\t%0, 0(%2)\n"
-			"2:\tlbu\t$1, 1(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tlb\t%0, 1(%2)\n"
-			"2:\tlbu\t$1, 0(%2)\n\t"
-#endif
-			"sll\t%0, 0x8\n\t"
-			"or\t%0, $1\n\t"
-			"li\t%1, 0\n"
-			"3:\t.set\tat\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		*newvalue = value;
-		*regptr = &regs->regs[insn.i_format.rt];
-		break;
-
-	case lw_op:
-		if (!access_ok(VERIFY_READ, addr, 4))
-			goto sigbus;
-
-		__asm__ __volatile__ (
-			".set\tnoat\n"
-#ifdef __BIG_ENDIAN
-			"\tli\t %1, 1\n\t"
-			"1:\tlbu\t%0, (%2)\n"
-			"2:\tlbu\t$23, 1(%2)\n\t"
-			"5:\tlbu\t$22, 2(%2)\n\t"
-			"6:\tlbu\t$21, 3(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tlwl\t%0, 3(%2)\n"
-			"2:\tlwr\t%0, (%2)\n\t"
-#endif
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$23\n\t"
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$22\n\t"
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$21\n\t"
-			"li\t%1, 0\n"
-			"3:\t.set\tat\n\t"
-			"\t.section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			STR(PTR)"\t5b, 4b\n\t"
-			STR(PTR)"\t6b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT)
-			:"$23","$22","$21");
-		if (res)
-			goto fault;
-		*newvalue = value;
-		*regptr = &regs->regs[insn.i_format.rt];
-		break;
-
-	case lhu_op:
-		if (!access_ok(VERIFY_READ, addr, 2))
-			goto sigbus;
-
-		__asm__ __volatile__ (
-			".set\tnoat\n"
-#ifdef __BIG_ENDIAN
-			"1:\tlbu\t%0, 0(%2)\n"
-			"2:\tlbu\t$1, 1(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tlbu\t%0, 1(%2)\n"
-			"2:\tlbu\t$1, 0(%2)\n\t"
-#endif
-			"sll\t%0, 0x8\n\t"
-			"or\t%0, $1\n\t"
-			"li\t%1, 0\n"
-			"3:\t.set\tat\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		*newvalue = value;
-		*regptr = &regs->regs[insn.i_format.rt];
-		break;
-
-	case lwu_op:
-#ifdef CONFIG_MIPS64
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
-		if (!access_ok(VERIFY_READ, addr, 4))
-			goto sigbus;
-
-		__asm__ __volatile__ (
-#ifdef __BIG_ENDIAN
-			"1:\tlwl\t%0, (%2)\n"
-			"2:\tlwr\t%0, 3(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tlwl\t%0, 3(%2)\n"
-			"2:\tlwr\t%0, (%2)\n\t"
-#endif
-			"dsll\t%0, %0, 32\n\t"
-			"dsrl\t%0, %0, 32\n\t"
-			"li\t%1, 0\n"
-			"3:\t.section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		*newvalue = value;
-		*regptr = &regs->regs[insn.i_format.rt];
-		break;
-#endif /* CONFIG_MIPS64 */
-
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
-
-	case ld_op:
-#ifdef CONFIG_MIPS64
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
-		if (!access_ok(VERIFY_READ, addr, 8))
-			goto sigbus;
-
-		__asm__ __volatile__ (
-#ifdef __BIG_ENDIAN
-			"1:\tldl\t%0, (%2)\n"
-			"2:\tldr\t%0, 7(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tldl\t%0, 7(%2)\n"
-			"2:\tldr\t%0, (%2)\n\t"
-#endif
-			"li\t%1, 0\n"
-			"3:\t.section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		*newvalue = value;
-		*regptr = &regs->regs[insn.i_format.rt];
-		break;
-#endif /* CONFIG_MIPS64 */
-
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
-
-	case sh_op:
-		if (!access_ok(VERIFY_WRITE, addr, 2))
-			goto sigbus;
-
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
-#ifdef __BIG_ENDIAN
-			".set\tnoat\n"
-			"1:\tsb\t%1, 1(%2)\n\t"
-			"srl\t$1, %1, 0x8\n"
-			"2:\tsb\t$1, 0(%2)\n\t"
-			".set\tat\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			".set\tnoat\n"
-			"1:\tsb\t%1, 0(%2)\n\t"
-			"srl\t$1,%1, 0x8\n"
-			"2:\tsb\t$1, 1(%2)\n\t"
-			".set\tat\n\t"
-#endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=r" (res)
-			: "r" (value), "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		break;
-
-	case sw_op:
-		if (!access_ok(VERIFY_WRITE, addr, 4))
-			goto sigbus;
-
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
-#ifdef __BIG_ENDIAN
-			"1:\tsb\t%1,3(%2)\n"
-			"srl\t$23,%1,0x8\n"
-			"2:\tsb\t$23, 2(%2)\n\t"
-			"srl\t$23,%1,0x10\n"
-			"5:\tsb\t$23, 1(%2)\n\t"
-			"srl\t$23,%1,0x18\n"
-			"6:\tsb\t$23, 0(%2)\n\t"
-
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tswl\t%1, 3(%2)\n"
-			"2:\tswr\t%1, (%2)\n\t"
-#endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			STR(PTR)"\t5b, 4b\n\t"
-			STR(PTR)"\t6b, 4b\n\t"
-			".previous"
-		: "=r" (res)
-		: "r" (value), "r" (addr), "i" (-EFAULT)
-		:"$23");
-		if (res)
-			goto fault;
-		break;
-
-	case sd_op:
-#ifdef CONFIG_MIPS64
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
-		if (!access_ok(VERIFY_WRITE, addr, 8))
-			goto sigbus;
-
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
-#ifdef __BIG_ENDIAN
-			"1:\tsdl\t%1,(%2)\n"
-			"2:\tsdr\t%1, 7(%2)\n\t"
-#endif
-#ifdef __LITTLE_ENDIAN
-			"1:\tsdl\t%1, 7(%2)\n"
-			"2:\tsdr\t%1, (%2)\n\t"
-#endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-		: "=r" (res)
-		: "r" (value), "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		break;
-#endif /* CONFIG_MIPS64 */
-
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
-
-	case lwc1_op:
-	case ldc1_op:
-	case swc1_op:
-	case sdc1_op:
-		/*
-		 * I herewith declare: this does not happen.  So send SIGBUS.
-		 */
-		goto sigbus;
-
-	case lwc2_op:
-	case ldc2_op:
-	case swc2_op:
-	case sdc2_op:
-		/*
-		 * These are the coprocessor 2 load/stores.  The current
-		 * implementations don't use cp2 and cp2 should always be
-		 * disabled in c0_status.  So send SIGILL.
-                 * (No longer true: The Sony Praystation uses cp2 for
-                 * 3D matrix operations.  Dunno if that thingy has a MMU ...)
-		 */
-	default:
-		/*
-		 * Pheeee...  We encountered an yet unknown instruction or
-		 * cache coherence problem.  Die sucker, die ...
-		 */
-		goto sigill;
-	}
-
-#ifdef CONFIG_PROC_FS
-	unaligned_instructions++;
-#endif
-
-	return 0;
-
-fault:
-	/* Did we have an exception handler installed? */
-	if (fixup_exception(regs))
-		return 1;
-
-	die_if_kernel ("Unhandled kernel unaligned access", regs);
-	send_sig(SIGSEGV, current, 1);
-
-	return 0;
-
-sigbus:
-	die_if_kernel("Unhandled kernel unaligned access", regs);
-	send_sig(SIGBUS, current, 1);
-
-	return 0;
-
-sigill:
-	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
-	send_sig(SIGILL, current, 1);
-
-	return 0;
-}
-#else
-static inline int emulate_load_store_insn(struct pt_regs *regs,
-	void __user *addr, unsigned int __user *pc,
-	unsigned long **regptr, unsigned long *newvalue)
-{
-	union mips_instruction insn;
-	unsigned long value;
-	unsigned int res;
-
-	regs->regs[0] = 0;
-	*regptr=NULL;
-
-	/*
-	 * This load never faults.
-	 */
-	__get_user(insn.word, pc);
+	__get_user(insn.word, (unsigned int *)pc);
 
 	switch (insn.i_format.opcode) {
 	/*
@@ -658,7 +240,7 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 		break;
 
 	case lwu_op:
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 		/*
 		 * A 32-bit kernel might be running on a 64-bit processor.  But
 		 * if we're on a 32-bit processor and an i-cache incoherency
@@ -696,13 +278,13 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 		*newvalue = value;
 		*regptr = &regs->regs[insn.i_format.rt];
 		break;
-#endif /* CONFIG_64BIT */
+#endif /* CONFIG_MIPS64 */
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;
 
 	case ld_op:
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 		/*
 		 * A 32-bit kernel might be running on a 64-bit processor.  But
 		 * if we're on a 32-bit processor and an i-cache incoherency
@@ -738,7 +320,7 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 		*newvalue = value;
 		*regptr = &regs->regs[insn.i_format.rt];
 		break;
-#endif /* CONFIG_64BIT */
+#endif /* CONFIG_MIPS64 */
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;
@@ -810,7 +392,7 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 		break;
 
 	case sd_op:
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 		/*
 		 * A 32-bit kernel might be running on a 64-bit processor.  But
 		 * if we're on a 32-bit processor and an i-cache incoherency
@@ -846,7 +428,7 @@ static inline int emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		break;
-#endif /* CONFIG_64BIT */
+#endif /* CONFIG_MIPS64 */
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;
@@ -907,15 +489,17 @@ sigill:
 
 	return 0;
 }
-#endif
-
 
 asmlinkage void do_ade(struct pt_regs *regs)
 {
 	unsigned long *regptr, newval;
 	extern int do_dsemulret(struct pt_regs *);
-	unsigned int __user *pc;
 	mm_segment_t seg;
+	unsigned long pc;
+
+	/*Print information about origin of unaligned access ==20060623 SK==*/	
+	/*__print_symbol("[do_ade] %s ", regs->cp0_epc);
+	printk("(%s)\n", current->comm);*/
 
 	/*
 	 * Address errors may be deliberately induced by the FPU emulator to
@@ -935,7 +519,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	if ((regs->cp0_badvaddr == regs->cp0_epc) || (regs->cp0_epc & 0x1))
 		goto sigbus;
 
-	pc = (unsigned int __user *) exception_epc(regs);
+	pc = exception_epc(regs);
 	if ((current->thread.mflags & MF_FIXADE) == 0)
 		goto sigbus;
 
@@ -946,7 +530,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	seg = get_fs();
 	if (!user_mode(regs))
 		set_fs(KERNEL_DS);
-	if (!emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc,
+	if (!emulate_load_store_insn(regs, (void *)regs->cp0_badvaddr, pc,
 	                             &regptr, &newval)) {
 		compute_return_epc(regs);
 		/*

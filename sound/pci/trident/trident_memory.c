@@ -27,8 +27,6 @@
 #include <asm/io.h>
 #include <linux/pci.h>
 #include <linux/time.h>
-#include <linux/mutex.h>
-
 #include <sound/core.h>
 #include <sound/trident.h>
 
@@ -70,14 +68,13 @@
 #define page_to_addr(trident,page)	__tlb_to_addr(trident, (page) << 1)
 
 /* fill TLB entries -- we need to fill two entries */
-static inline void set_tlb_bus(struct snd_trident *trident, int page,
-			       unsigned long ptr, dma_addr_t addr)
+static inline void set_tlb_bus(trident_t *trident, int page, unsigned long ptr, dma_addr_t addr)
 {
 	page <<= 1;
 	__set_tlb_bus(trident, page, ptr, addr);
 	__set_tlb_bus(trident, page+1, ptr + SNDRV_TRIDENT_PAGE_SIZE, addr + SNDRV_TRIDENT_PAGE_SIZE);
 }
-static inline void set_silent_tlb(struct snd_trident *trident, int page)
+static inline void set_silent_tlb(trident_t *trident, int page)
 {
 	page <<= 1;
 	__set_tlb_bus(trident, page, (unsigned long)trident->tlb.silent_page.area, trident->tlb.silent_page.addr);
@@ -100,8 +97,7 @@ static inline void set_silent_tlb(struct snd_trident *trident, int page)
 #define page_to_addr(trident,page)	__tlb_to_addr(trident, (page) * UNIT_PAGES)
 
 /* fill TLB entries -- UNIT_PAGES entries must be filled */
-static inline void set_tlb_bus(struct snd_trident *trident, int page,
-			       unsigned long ptr, dma_addr_t addr)
+static inline void set_tlb_bus(trident_t *trident, int page, unsigned long ptr, dma_addr_t addr)
 {
 	int i;
 	page *= UNIT_PAGES;
@@ -111,7 +107,7 @@ static inline void set_tlb_bus(struct snd_trident *trident, int page,
 		addr += SNDRV_TRIDENT_PAGE_SIZE;
 	}
 }
-static inline void set_silent_tlb(struct snd_trident *trident, int page)
+static inline void set_silent_tlb(trident_t *trident, int page)
 {
 	int i;
 	page *= UNIT_PAGES;
@@ -122,7 +118,7 @@ static inline void set_silent_tlb(struct snd_trident *trident, int page)
 #endif /* PAGE_SIZE */
 
 /* calculate buffer pointer from offset address */
-static inline void *offset_ptr(struct snd_trident *trident, int offset)
+static inline void *offset_ptr(trident_t *trident, int offset)
 {
 	char *ptr;
 	ptr = page_to_ptr(trident, get_aligned_page(offset));
@@ -131,16 +127,16 @@ static inline void *offset_ptr(struct snd_trident *trident, int offset)
 }
 
 /* first and last (aligned) pages of memory block */
-#define firstpg(blk)	(((struct snd_trident_memblk_arg *)snd_util_memblk_argptr(blk))->first_page)
-#define lastpg(blk)	(((struct snd_trident_memblk_arg *)snd_util_memblk_argptr(blk))->last_page)
+#define firstpg(blk)	(((snd_trident_memblk_arg_t*)snd_util_memblk_argptr(blk))->first_page)
+#define lastpg(blk)	(((snd_trident_memblk_arg_t*)snd_util_memblk_argptr(blk))->last_page)
 
 /*
  * search empty pages which may contain given size
  */
-static struct snd_util_memblk *
-search_empty(struct snd_util_memhdr *hdr, int size)
+static snd_util_memblk_t *
+search_empty(snd_util_memhdr_t *hdr, int size)
 {
-	struct snd_util_memblk *blk, *prev;
+	snd_util_memblk_t *blk, *prev;
 	int page, psize;
 	struct list_head *p;
 
@@ -148,7 +144,7 @@ search_empty(struct snd_util_memhdr *hdr, int size)
 	prev = NULL;
 	page = 0;
 	list_for_each(p, &hdr->block) {
-		blk = list_entry(p, struct snd_util_memblk, list);
+		blk = list_entry(p, snd_util_memblk_t, list);
 		if (page + psize <= firstpg(blk))
 			goto __found_pages;
 		page = lastpg(blk) + 1;
@@ -174,11 +170,11 @@ __found_pages:
 static int is_valid_page(unsigned long ptr)
 {
 	if (ptr & ~0x3fffffffUL) {
-		snd_printk(KERN_ERR "max memory size is 1GB!!\n");
+		snd_printk("max memory size is 1GB!!\n");
 		return 0;
 	}
 	if (ptr & (SNDRV_TRIDENT_PAGE_SIZE-1)) {
-		snd_printk(KERN_ERR "page is not aligned\n");
+		snd_printk("page is not aligned\n");
 		return 0;
 	}
 	return 1;
@@ -187,13 +183,12 @@ static int is_valid_page(unsigned long ptr)
 /*
  * page allocation for DMA (Scatter-Gather version)
  */
-static struct snd_util_memblk *
-snd_trident_alloc_sg_pages(struct snd_trident *trident,
-			   struct snd_pcm_substream *substream)
+static snd_util_memblk_t *
+snd_trident_alloc_sg_pages(trident_t *trident, snd_pcm_substream_t *substream)
 {
-	struct snd_util_memhdr *hdr;
-	struct snd_util_memblk *blk;
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_util_memhdr_t *hdr;
+	snd_util_memblk_t *blk;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 	int idx, page;
 	struct snd_sg_buf *sgbuf = snd_pcm_substream_sgbuf(substream);
 
@@ -203,16 +198,16 @@ snd_trident_alloc_sg_pages(struct snd_trident *trident,
 
 	
 
-	mutex_lock(&hdr->block_mutex);
+	down(&hdr->block_mutex);
 	blk = search_empty(hdr, runtime->dma_bytes);
 	if (blk == NULL) {
-		mutex_unlock(&hdr->block_mutex);
+		up(&hdr->block_mutex);
 		return NULL;
 	}
 	if (lastpg(blk) - firstpg(blk) >= sgbuf->pages) {
 		snd_printk(KERN_ERR "page calculation doesn't match: allocated pages = %d, trident = %d/%d\n", sgbuf->pages, firstpg(blk), lastpg(blk));
 		__snd_util_mem_free(hdr, blk);
-		mutex_unlock(&hdr->block_mutex);
+		up(&hdr->block_mutex);
 		return NULL;
 	}
 			   
@@ -223,26 +218,25 @@ snd_trident_alloc_sg_pages(struct snd_trident *trident,
 		unsigned long ptr = (unsigned long)sgbuf->table[idx].buf;
 		if (! is_valid_page(addr)) {
 			__snd_util_mem_free(hdr, blk);
-			mutex_unlock(&hdr->block_mutex);
+			up(&hdr->block_mutex);
 			return NULL;
 		}
 		set_tlb_bus(trident, page, ptr, addr);
 	}
-	mutex_unlock(&hdr->block_mutex);
+	up(&hdr->block_mutex);
 	return blk;
 }
 
 /*
  * page allocation for DMA (contiguous version)
  */
-static struct snd_util_memblk *
-snd_trident_alloc_cont_pages(struct snd_trident *trident,
-			     struct snd_pcm_substream *substream)
+static snd_util_memblk_t *
+snd_trident_alloc_cont_pages(trident_t *trident, snd_pcm_substream_t *substream)
 {
-	struct snd_util_memhdr *hdr;
-	struct snd_util_memblk *blk;
+	snd_util_memhdr_t *hdr;
+	snd_util_memblk_t *blk;
 	int page;
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 	dma_addr_t addr;
 	unsigned long ptr;
 
@@ -250,10 +244,10 @@ snd_trident_alloc_cont_pages(struct snd_trident *trident,
 	hdr = trident->tlb.memhdr;
 	snd_assert(hdr != NULL, return NULL);
 
-	mutex_lock(&hdr->block_mutex);
+	down(&hdr->block_mutex);
 	blk = search_empty(hdr, runtime->dma_bytes);
 	if (blk == NULL) {
-		mutex_unlock(&hdr->block_mutex);
+		up(&hdr->block_mutex);
 		return NULL;
 	}
 			   
@@ -264,21 +258,20 @@ snd_trident_alloc_cont_pages(struct snd_trident *trident,
 	     ptr += SNDRV_TRIDENT_PAGE_SIZE, addr += SNDRV_TRIDENT_PAGE_SIZE) {
 		if (! is_valid_page(addr)) {
 			__snd_util_mem_free(hdr, blk);
-			mutex_unlock(&hdr->block_mutex);
+			up(&hdr->block_mutex);
 			return NULL;
 		}
 		set_tlb_bus(trident, page, ptr, addr);
 	}
-	mutex_unlock(&hdr->block_mutex);
+	up(&hdr->block_mutex);
 	return blk;
 }
 
 /*
  * page allocation for DMA
  */
-struct snd_util_memblk *
-snd_trident_alloc_pages(struct snd_trident *trident,
-			struct snd_pcm_substream *substream)
+snd_util_memblk_t *
+snd_trident_alloc_pages(trident_t *trident, snd_pcm_substream_t *substream)
 {
 	snd_assert(trident != NULL, return NULL);
 	snd_assert(substream != NULL, return NULL);
@@ -292,23 +285,22 @@ snd_trident_alloc_pages(struct snd_trident *trident,
 /*
  * release DMA buffer from page table
  */
-int snd_trident_free_pages(struct snd_trident *trident,
-			   struct snd_util_memblk *blk)
+int snd_trident_free_pages(trident_t *trident, snd_util_memblk_t *blk)
 {
-	struct snd_util_memhdr *hdr;
+	snd_util_memhdr_t *hdr;
 	int page;
 
 	snd_assert(trident != NULL, return -EINVAL);
 	snd_assert(blk != NULL, return -EINVAL);
 
 	hdr = trident->tlb.memhdr;
-	mutex_lock(&hdr->block_mutex);
+	down(&hdr->block_mutex);
 	/* reset TLB entries */
 	for (page = firstpg(blk); page <= lastpg(blk); page++)
 		set_silent_tlb(trident, page);
 	/* free memory block */
 	__snd_util_mem_free(hdr, blk);
-	mutex_unlock(&hdr->block_mutex);
+	up(&hdr->block_mutex);
 	return 0;
 }
 
@@ -322,56 +314,54 @@ int snd_trident_free_pages(struct snd_trident *trident,
 
 /*
  */
-static int synth_alloc_pages(struct snd_trident *hw, struct snd_util_memblk *blk);
-static int synth_free_pages(struct snd_trident *hw, struct snd_util_memblk *blk);
+static int synth_alloc_pages(trident_t *hw, snd_util_memblk_t *blk);
+static int synth_free_pages(trident_t *hw, snd_util_memblk_t *blk);
 
 /*
  * allocate a synth sample area
  */
-struct snd_util_memblk *
-snd_trident_synth_alloc(struct snd_trident *hw, unsigned int size)
+snd_util_memblk_t *
+snd_trident_synth_alloc(trident_t *hw, unsigned int size)
 {
-	struct snd_util_memblk *blk;
-	struct snd_util_memhdr *hdr = hw->tlb.memhdr; 
+	snd_util_memblk_t *blk;
+	snd_util_memhdr_t *hdr = hw->tlb.memhdr; 
 
-	mutex_lock(&hdr->block_mutex);
+	down(&hdr->block_mutex);
 	blk = __snd_util_mem_alloc(hdr, size);
 	if (blk == NULL) {
-		mutex_unlock(&hdr->block_mutex);
+		up(&hdr->block_mutex);
 		return NULL;
 	}
 	if (synth_alloc_pages(hw, blk)) {
 		__snd_util_mem_free(hdr, blk);
-		mutex_unlock(&hdr->block_mutex);
+		up(&hdr->block_mutex);
 		return NULL;
 	}
-	mutex_unlock(&hdr->block_mutex);
+	up(&hdr->block_mutex);
 	return blk;
 }
 
-EXPORT_SYMBOL(snd_trident_synth_alloc);
 
 /*
  * free a synth sample area
  */
 int
-snd_trident_synth_free(struct snd_trident *hw, struct snd_util_memblk *blk)
+snd_trident_synth_free(trident_t *hw, snd_util_memblk_t *blk)
 {
-	struct snd_util_memhdr *hdr = hw->tlb.memhdr; 
+	snd_util_memhdr_t *hdr = hw->tlb.memhdr; 
 
-	mutex_lock(&hdr->block_mutex);
+	down(&hdr->block_mutex);
 	synth_free_pages(hw, blk);
 	 __snd_util_mem_free(hdr, blk);
-	mutex_unlock(&hdr->block_mutex);
+	up(&hdr->block_mutex);
 	return 0;
 }
 
-EXPORT_SYMBOL(snd_trident_synth_free);
 
 /*
  * reset TLB entry and free kernel page
  */
-static void clear_tlb(struct snd_trident *trident, int page)
+static void clear_tlb(trident_t *trident, int page)
 {
 	void *ptr = page_to_ptr(trident, page);
 	dma_addr_t addr = page_to_addr(trident, page);
@@ -388,22 +378,20 @@ static void clear_tlb(struct snd_trident *trident, int page)
 }
 
 /* check new allocation range */
-static void get_single_page_range(struct snd_util_memhdr *hdr,
-				  struct snd_util_memblk *blk,
-				  int *first_page_ret, int *last_page_ret)
+static void get_single_page_range(snd_util_memhdr_t *hdr, snd_util_memblk_t *blk, int *first_page_ret, int *last_page_ret)
 {
 	struct list_head *p;
-	struct snd_util_memblk *q;
+	snd_util_memblk_t *q;
 	int first_page, last_page;
 	first_page = firstpg(blk);
 	if ((p = blk->list.prev) != &hdr->block) {
-		q = list_entry(p, struct snd_util_memblk, list);
+		q = list_entry(p, snd_util_memblk_t, list);
 		if (lastpg(q) == first_page)
 			first_page++;  /* first page was already allocated */
 	}
 	last_page = lastpg(blk);
 	if ((p = blk->list.next) != &hdr->block) {
-		q = list_entry(p, struct snd_util_memblk, list);
+		q = list_entry(p, snd_util_memblk_t, list);
 		if (firstpg(q) == last_page)
 			last_page--; /* last page was already allocated */
 	}
@@ -414,7 +402,7 @@ static void get_single_page_range(struct snd_util_memhdr *hdr,
 /*
  * allocate kernel pages and assign them to TLB
  */
-static int synth_alloc_pages(struct snd_trident *hw, struct snd_util_memblk *blk)
+static int synth_alloc_pages(trident_t *hw, snd_util_memblk_t *blk)
 {
 	int page, first_page, last_page;
 	struct snd_dma_buffer dmab;
@@ -450,7 +438,7 @@ __fail:
 /*
  * free pages
  */
-static int synth_free_pages(struct snd_trident *trident, struct snd_util_memblk *blk)
+static int synth_free_pages(trident_t *trident, snd_util_memblk_t *blk)
 {
 	int page, first_page, last_page;
 
@@ -464,9 +452,7 @@ static int synth_free_pages(struct snd_trident *trident, struct snd_util_memblk 
 /*
  * copy_from_user(blk + offset, data, size)
  */
-int snd_trident_synth_copy_from_user(struct snd_trident *trident,
-				     struct snd_util_memblk *blk,
-				     int offset, const char __user *data, int size)
+int snd_trident_synth_copy_from_user(trident_t *trident, snd_util_memblk_t *blk, int offset, const char __user *data, int size)
 {
 	int page, nextofs, end_offset, temp, temp1;
 
@@ -488,4 +474,3 @@ int snd_trident_synth_copy_from_user(struct snd_trident *trident,
 	return 0;
 }
 
-EXPORT_SYMBOL(snd_trident_synth_copy_from_user);

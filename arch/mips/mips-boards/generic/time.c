@@ -19,7 +19,9 @@
  */
 
 #include <linux/types.h>
+#include <linux/config.h>
 #include <linux/init.h>
+#include <linux/module.h>
 #include <linux/kernel_stat.h>
 #include <linux/sched.h>
 #include <linux/spinlock.h>
@@ -29,15 +31,11 @@
 #include <linux/mc146818rtc.h>
 
 #include <asm/mipsregs.h>
-#include <asm/mipsmtregs.h>
-#include <asm/hardirq.h>
-#include <asm/irq.h>
+#include <asm/ptrace.h>
 #include <asm/div64.h>
 #include <asm/cpu.h>
 #include <asm/time.h>
-#include <asm/bitops.h>
 #include <asm/mc146818-time.h>
-#include <asm/msc01_ic.h>
 
 #include <asm/mips-boards/generic.h>
 #include <asm/mips-boards/prom.h>
@@ -83,54 +81,144 @@ static char display_string[] = "        LINUX ON AR7       ";
 #if defined(CONFIG_MIPS_UR8)
 static char display_string[] = "        LINUX ON UR8       ";
 #endif
-static unsigned int display_count;
+static unsigned int display_count = 0;
 #define MAX_DISPLAY_COUNT (sizeof(display_string) - 8)
 
-#if defined(CONFIG_MIPS_UR8)
-#define MIPS_CPU_TIMER_IRQ 7
-#else
 #define MIPS_CPU_TIMER_IRQ (NR_IRQS-1)
+
+static unsigned int timer_tick_count=0;
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
+#include <linux/avm_profile.h>
+#include <linux/skbuff.h>
+
+#if CONFIG_AVM_PROFILING_TRACE_MODE == 10
+# define PROFILE_BUFFER_LEN (0x80000 / sizeof(struct _avm_profile_data)) /* 512K */
+#else
+# define PROFILE_BUFFER_LEN (HZ*60*2) /* 2 min */
 #endif
 
-#define CPUCTR_IMASKBIT (0x100 << MIPSCPU_INT_CPUCTR)
+struct _simple_profiling {
+    struct _avm_profile_data data[PROFILE_BUFFER_LEN];
+    atomic_t pos;
+    unsigned int len;
+    unsigned int enabled;
+} simple_profiling;
 
-static unsigned int timer_tick_count;
-static int mips_cpu_timer_irq;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ohio_simple_profiling(struct pt_regs *regs) {
+    unsigned int pos, epc;
+    if(simple_profiling.enabled == 0) return;
+    epc = regs->cp0_epc;
 
-#if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH) 
-    static unsigned int mips_time_cpu_frequenz_change(enum _avm_clock_id, unsigned int);
-#endif
-
-extern void smtc_timer_broadcast(int);
-
-#if 0
-static inline void scroll_display_message(void)
-{
-	if ((timer_tick_count++ % HZ) == 0) {
-		mips_display_message(&display_string[display_count++]);
-		if (display_count == MAX_DISPLAY_COUNT)
-			display_count = 0;
-	}
+    switch(epc & 0xE0000000) {
+        case KERNEL_PERFOMANCE_USR_TRACE:
+        case KERNEL_PERFOMANCE_TRACE_SHARE:
+        case KERNEL_PERFOMANCE_TRACE_KERNEL:
+        case KERNEL_PERFOMANCE_TRACE_VM:
+            pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+            if(pos >= simple_profiling.len - 1) {
+                simple_profiling.enabled = 0;
+                printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+            }
+            simple_profiling.data[pos].addr = epc;
+            simple_profiling.data[pos].time = read_c0_count();
+            break;
+        default:
+            break;
+    }
+    return;
 }
-#endif
+EXPORT_SYMBOL(ohio_simple_profiling);
 
-static void mips_timer_dispatch(void)
-{
-	do_IRQ(mips_cpu_timer_irq);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ohio_simple_profiling_log(unsigned int addr, unsigned int id) {
+    unsigned int pos;
+    struct sk_buff *skb;
+    if(simple_profiling.enabled == 0) return;
+    pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+    if(pos >= simple_profiling.len - 1) {
+        simple_profiling.enabled = 0;
+        printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    }
+    switch(id & 0xE0000000) {
+        case KERNEL_PERFOMANCE_TRACE_SKB:
+            skb = (struct sk_buff *)addr;
+            simple_profiling.data[pos].addr = ((skb->uniq_id) & ~0xFF800000) | id;
+            simple_profiling.data[pos].time = read_c0_count();
+            return;
+        case KERNEL_PERFOMANCE_TRACE_SHARE:
+        case KERNEL_PERFOMANCE_TRACE_KERNEL:
+        case KERNEL_PERFOMANCE_TRACE_VM:
+        case KERNEL_PERFOMANCE_USR_TRACE:
+            break;
+        case KERNEL_PERFOMANCE_TRACE_RESERVED1:
+        case KERNEL_PERFOMANCE_TRACE_RESERVED2:
+        case KERNEL_PERFOMANCE_TRACE_RESERVED3:
+            break;
+    }
+}
+EXPORT_SYMBOL(ohio_simple_profiling_log);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CPU_PROFILE_LOG)
+void ohio_simple_profiling_text(const  char *text) {
+    unsigned int pos;
+    if(simple_profiling.enabled == 0) return;
+    pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+    if(pos >= simple_profiling.len - 1) {
+        simple_profiling.enabled = 0;
+        printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    }
+    simple_profiling.data[pos].addr = ((unsigned int)text & ~0xE0000000) | KERNEL_TIMELOG_STRING;
+    simple_profiling.data[pos].time = read_c0_count();
+    return;
+}
+EXPORT_SYMBOL(ohio_simple_profiling_text);
+#endif /*--- #if defined(CPU_PROFILE_LOG) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _avm_profile_data *ohio_simple_profiling_enable(unsigned int on, unsigned int *count) {
+    if(on) {
+        simple_profiling.enabled = 1;
+        atomic_set(&(simple_profiling.pos), 0);
+        if(count) *count = 0;
+        return NULL;
+    }
+    simple_profiling.enabled = 0;
+    if(count) *count = simple_profiling.pos.counter;
+    printk("[simple_profiling] off: %u entries\n", simple_profiling.pos.counter);
+    return simple_profiling.data;
 }
 
-/*
- * Redeclare until I get around mopping the timer code insanity on MIPS.
- */
-extern int null_perf_irq(void);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int ohio_simple_profiling_init(void) {
+    simple_profiling.len = PROFILE_BUFFER_LEN;
+    simple_profiling.enabled = 0;
+    atomic_set(&(simple_profiling.pos), 0);
+    printk("[simple_profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE);
+    return 0;
+}
 
-extern int (*perf_irq)(void);
+module_init(ohio_simple_profiling_init);
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
 
-irqreturn_t mips_timer_interrupt(int irq, void *dev_id)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void mips_timer_interrupt(struct pt_regs *regs)
 {
-    /*--- prom_printf("mips_timer_interrupt\n"); ---*/
-    extern int cpu_wait_end(void);
-    cpu_wait_end();
+    extern void r4k_wait_end(void);
+    r4k_wait_end();
+#if defined(CONFIG_AVM_MIPS_PROFILING) && CONFIG_AVM_PROFILING_TRACE_MODE != 10
+    ohio_simple_profiling(regs);
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
 
 #if defined(CONFIG_MIPS_OHIO)
 	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
@@ -142,25 +230,30 @@ irqreturn_t mips_timer_interrupt(int irq, void *dev_id)
 	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
     ur8_timer_interrupt();
 #endif /*--- #elif ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-	ll_timer_interrupt(MIPS_CPU_TIMER_IRQ);
-	return IRQ_HANDLED;
+	if ((timer_tick_count++ % HZ) == 0) {
+		mips_display_message(&display_string[display_count++]);
+		if (display_count == MAX_DISPLAY_COUNT)
+		        display_count = 0;
+
+	}
+	ll_timer_interrupt(MIPS_CPU_TIMER_IRQ, regs);
 }
 
 /*
- * Estimate CPU frequency.  Sets mips_hpt_frequency as a side-effect
+ * Estimate CPU frequency.  Sets mips_counter_frequency as a side-effect
  */
 static unsigned int __init estimate_cpu_frequency(void)
 {
-	unsigned int prid = read_c0_prid() & 0xffff00;
 	unsigned int count;
 
-#if defined(CONFIG_MIPS_SEAD) || defined(CONFIG_MIPS_SIM)
+#ifdef CONFIG_MIPS_SEAD
+	unsigned int prid = read_c0_prid() & 0xffff00;
 	/*
 	 * The SEAD board doesn't have a real time clock, so we can't
 	 * really calculate the timer frequency
 	 * For now we hardwire the SEAD board frequency to 12MHz.
 	 */
-
+	
 	if ((prid == (PRID_COMP_MIPS | PRID_IMP_20KC)) ||
 	    (prid == (PRID_COMP_MIPS | PRID_IMP_25KF)))
 		count = 12000000;
@@ -190,7 +283,10 @@ static unsigned int __init estimate_cpu_frequency(void)
 #endif
 #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
 #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH) 
+    {
+    static unsigned int mips_time_cpu_frequenz_change(enum _avm_clock_id, unsigned int);
     count = avm_get_clock_notify(avm_clock_id_cpu, mips_time_cpu_frequenz_change);
+    }
 #else /*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH)  ---*/
     count = avm_get_clock(avm_clock_id_cpu);
 #endif /*--- #else  ---*//*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH)  ---*/
@@ -231,7 +327,9 @@ unsigned long __init mips_rtc_get_time(void)
 \*------------------------------------------------------------------------------------------*/
 void __init mips_time_init(void)
 {
-	unsigned int est_freq;
+	unsigned int est_freq, flags;
+
+	local_irq_save(flags);
 
 #if defined(CONFIG_MIPS_ATLAS) || defined(CONFIG_MIPS_MALTA)
         /* Set Data mode - binary. */
@@ -240,35 +338,27 @@ void __init mips_time_init(void)
 
 	est_freq = estimate_cpu_frequency ();
 
-	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000,
-	       (est_freq%1000000)*100/1000000);
+	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000, (est_freq%1000000)*100/1000000);
 
         cpu_khz = est_freq / 1000;
+
+	local_irq_restore(flags);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void __init plat_timer_setup(struct irqaction *irq)
+void __init mips_timer_setup(struct irqaction *irq)
 {
-    prom_printf("plat_timer_setup TIMER IRQ: %d\n", MIPS_CPU_TIMER_IRQ);
-#if 0
-	if (cpu_has_veic) {
-		set_vi_handler (MSC01E_INT_CPUCTR, mips_timer_dispatch);
-		mips_cpu_timer_irq = MSC01E_INT_BASE + MSC01E_INT_CPUCTR;
-	}
-	else {
-		if (cpu_has_vint)
-			set_vi_handler (MIPSCPU_INT_CPUCTR, mips_timer_dispatch);
-		mips_cpu_timer_irq = MIPSCPU_INT_BASE + MIPSCPU_INT_CPUCTR;
-	}
-#endif
-
+    /*--- printk("[mips_timer_setup] 1\n"); ---*/
 	/* we are using the cpu counter for timer interrupts */
 	irq->handler = no_action;     /* we use our own handler */
+    /*--- printk("[mips_timer_setup] 2\n"); ---*/
 	setup_irq(MIPS_CPU_TIMER_IRQ, irq);
-	/*--- setup_irq(mips_cpu_timer_irq, irq); ---*/
 
-    /* to generate the first timer interrupt */
+    /*--- printk("[mips_timer_setup] 3\n"); ---*/
+        /* to generate the first timer interrupt */
 	write_c0_compare (read_c0_count() + mips_hpt_frequency/HZ);
+    /*--- printk("[mips_timer_setup] 4\n"); ---*/
 	set_c0_status(ALLINTS);
+    /*--- printk("[mips_timer_setup] 5\n"); ---*/
 }

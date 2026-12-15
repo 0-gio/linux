@@ -1,4 +1,4 @@
-/* include/asm-m68k/rtc.h
+/* asm-m68k/rtc.h
  *
  * Copyright Richard Zidlicky
  * implementation details for genrtc/q40rtc driver

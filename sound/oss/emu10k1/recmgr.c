@@ -29,7 +29,7 @@
  **********************************************************************
  */
 
-#include <linux/delay.h>
+#include <asm/delay.h>
 #include "8010.h"
 #include "recmgr.h"
 

@@ -17,7 +17,6 @@
 #include "user_util.h"
 #include "user.h"
 #include "os.h"
-#include "um_malloc.h"
 
 #define MAX_PACKET (ETH_MAX_PACKET + ETH_HEADER_OTHER)
 
@@ -99,7 +98,7 @@ static int connect_to_switch(struct daemon_data *pri)
 		printk("daemon_open : control setup request failed, err = %d\n",
 		       -n);
 		err = -ENOTCONN;
-		goto out_free;
+		goto out;		
 	}
 
 	n = os_read_file(pri->control, sun, sizeof(*sun));
@@ -107,14 +106,12 @@ static int connect_to_switch(struct daemon_data *pri)
 		printk("daemon_open : read of data socket failed, err = %d\n",
 		       -n);
 		err = -ENOTCONN;
-		goto out_free;
+		goto out_close;		
 	}
 
 	pri->data_addr = sun;
 	return(fd);
 
- out_free:
-	kfree(sun);
  out_close:
 	os_close_file(fd);
  out:
@@ -159,16 +156,10 @@ static void daemon_remove(void *data)
 	struct daemon_data *pri = data;
 
 	os_close_file(pri->fd);
-	pri->fd = -1;
 	os_close_file(pri->control);
-	pri->control = -1;
-
 	kfree(pri->data_addr);
-	pri->data_addr = NULL;
 	kfree(pri->ctl_addr);
-	pri->ctl_addr = NULL;
 	kfree(pri->local_addr);
-	pri->local_addr = NULL;
 }
 
 int daemon_user_write(int fd, void *buf, int len, struct daemon_data *pri)
@@ -183,7 +174,7 @@ static int daemon_set_mtu(int mtu, void *data)
 	return(mtu);
 }
 
-const struct net_user_info daemon_user_info = {
+struct net_user_info daemon_user_info = {
 	.init		= daemon_user_init,
 	.open		= daemon_open,
 	.close	 	= NULL,

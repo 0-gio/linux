@@ -11,10 +11,12 @@
  */
 struct map_desc {
 	unsigned long virtual;
-	unsigned long pfn;
+	unsigned long physical;
 	unsigned long length;
 	unsigned int type;
 };
+
+struct meminfo;
 
 #define MT_DEVICE		0
 #define MT_CACHECLEAN		1
@@ -24,10 +26,8 @@ struct map_desc {
 #define MT_MEMORY		5
 #define MT_ROM			6
 #define MT_IXP2000_DEVICE	7
-#define MT_NONSHARED_DEVICE	8
 
-#ifdef CONFIG_MMU
+extern void create_memmap_holes(struct meminfo *);
+extern void memtable_init(struct meminfo *);
 extern void iotable_init(struct map_desc *, int);
-#else
-#define iotable_init(map,num)	do { } while (0)
-#endif
+extern void setup_io_desc(void);

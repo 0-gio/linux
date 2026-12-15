@@ -123,7 +123,8 @@ struct dma_chan {
 extern struct dma_chan au1000_dma_table[];
 extern int request_au1000_dma(int dev_id,
 			      const char *dev_str,
-			      irq_handler_t irqhandler,
+			      irqreturn_t (*irqhandler)(int, void *,
+						 struct pt_regs *),
 			      unsigned long irqflags,
 			      void *irq_dev_id);
 extern void free_au1000_dma(unsigned int dmanr);

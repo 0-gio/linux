@@ -134,13 +134,6 @@ struct tag_acorn {
 	u8 adfsdrives;
 };
 
-/* TI OMAP specific information */
-#define ATAG_BOARD       0x414f4d50
-
-struct tag_omap {
-	u8 data[0];
-};
-
 /* footbridge memory clock, see arch/arm/mach-footbridge/arch.c */
 #define ATAG_MEMCLK	0x41000402
 
@@ -166,17 +159,16 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
+
+		/*
+		 * AVM specific
+		 */
         struct tag_envp     envp;
 
 		/*
 		 * Acorn specific
 		 */
 		struct tag_acorn	acorn;
-
-		/*
-		 * OMAP specific
-                 */
-                struct tag_omap         omap;
 
 		/*
 		 * DC21285 specific
@@ -190,7 +182,7 @@ struct tagtable {
 	int (*parse)(const struct tag *);
 };
 
-#define __tag __attribute_used__ __attribute__((__section__(".taglist.init")))
+#define __tag __attribute_used__ __attribute__((__section__(".taglist")))
 #define __tagtable(tag, fn) \
 static struct tagtable __tagtable_##fn __tag = { tag, fn }
 
@@ -213,15 +205,13 @@ static struct tagtable __tagtable_##fn __tag = { tag, fn }
 # define NR_BANKS 8
 #endif
 
-struct membank {
-	unsigned long start;
-	unsigned long size;
-	int           node;
-};
-
 struct meminfo {
 	int nr_banks;
-	struct membank bank[NR_BANKS];
+	struct {
+		unsigned long start;
+		unsigned long size;
+		int           node;
+	} bank[NR_BANKS];
 };
 
 /*
@@ -234,6 +224,6 @@ struct early_params {
 
 #define __early_param(name,fn)					\
 static struct early_params __early_##fn __attribute_used__	\
-__attribute__((__section__(".early_param.init"))) = { name, fn }
+__attribute__((__section__("__early_param"))) = { name, fn }
 
 #endif

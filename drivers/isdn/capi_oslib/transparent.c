@@ -1,3 +1,13 @@
+/*-------------------------------------------------------------------------------------*\
+
+    $Id: transparent.c 1.3 2004/04/26 09:44:29Z strevisany Exp $
+
+    $Log: transparent.c $
+    Revision 1.3  2004/04/26 09:44:29Z  strevisany
+    Revision 1.2  2004/04/26 09:43:08Z  strevisany
+    Revision 1.1  2004/04/21 12:39:03Z  strevisany
+
+\*-------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -12,6 +22,10 @@
 #include <net/sock.h>
 #include <linux/sched.h>
 #include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
+#include <asm/softirq.h>
+#endif
+/*--- #include <asm/system.h> ---*/
 #include <asm/semaphore.h>
 
 #include "transparent.h"
@@ -439,7 +453,6 @@ int Transparent_Init(void (*DataInd)(const unsigned char *, int)) {
 #if defined(TRANSP_DEBUG)
         CA_PRINTF("Transparent_Init(): Error during kernel thread creation = %d\n", pid);
 #endif
-        CAP_DataInd = NULL;
         return 1;
 	}
 	return 0; 
@@ -453,9 +466,6 @@ void Transparent_Deinit(void) {
 #if defined(TRANSP_DEBUG)
 	CA_PRINTF("Transparent_Deinit(): Start \n");
 #endif
-    if(CAP_DataInd == NULL) {
-        return;
-    }
 	close_transp = 1;
 	exit_transp = 1;
 	wake_up_interruptible (&tx_wait);

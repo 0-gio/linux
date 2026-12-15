@@ -19,8 +19,6 @@
  * this code.
  */
 
-#include <linux/compiler.h>
-#include <asm/thread_info.h>
 #include <asm/uaccess.h>
 
 #define hades_dma_ctrl		(*(unsigned char *) 0xffff8717)
@@ -110,7 +108,7 @@ static inline void set_restdata_reg(unsigned char *cur_addr)
 }
 
 /*
- * void hades_dma_emulator(int irq, void *dummy)
+ * void hades_dma_emulator(int irq, void *dummy, struct pt_regs *fp)
  * 
  * This code emulates TT SCSI DMA on the Hades.
  * 
@@ -140,7 +138,7 @@ static inline void set_restdata_reg(unsigned char *cur_addr)
  *    increased with one.
  */
 
-static irqreturn_t hades_dma_emulator(int irq, void *dummy)
+static irqreturn_t hades_dma_emulator(int irq, void *dummy, struct pt_regs *fp)
 {
 	unsigned long dma_base;
 	register unsigned long dma_cnt asm ("d3");

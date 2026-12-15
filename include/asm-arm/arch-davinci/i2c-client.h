@@ -24,10 +24,9 @@ typedef enum {
         VDDIMX_EN = 1,
         VLYNQ_ON = 2,
         CF_RESET = 3,
-        EPHY_RESET = 4,
-        WLAN_RESET = 5,
-        ATA_SEL = 6,
-        CF_SEL = 7
+        WLAN_RESET = 4,
+        ATA_SEL = 5,
+        CF_SEL = 6
 } u35_expander_ops;
 
 int davinci_i2c_expander_op (u16 client_addr, u35_expander_ops pin, u8 val);

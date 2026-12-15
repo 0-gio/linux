@@ -223,7 +223,7 @@ struct catc {
  * Receive routines.
  */
 
-static void catc_rx_done(struct urb *urb)
+static void catc_rx_done(struct urb *urb, struct pt_regs *regs)
 {
 	struct catc *catc = urb->context;
 	u8 *pkt_start = urb->transfer_buffer;
@@ -289,7 +289,7 @@ static void catc_rx_done(struct urb *urb)
 	}
 }
 
-static void catc_irq_done(struct urb *urb)
+static void catc_irq_done(struct urb *urb, struct pt_regs *regs)
 {
 	struct catc *catc = urb->context;
 	u8 *data = urb->transfer_buffer;
@@ -376,13 +376,14 @@ static void catc_tx_run(struct catc *catc)
 	catc->netdev->trans_start = jiffies;
 }
 
-static void catc_tx_done(struct urb *urb)
+static void catc_tx_done(struct urb *urb, struct pt_regs *regs)
 {
 	struct catc *catc = urb->context;
 	unsigned long flags;
 
 	if (urb->status == -ECONNRESET) {
 		dbg("Tx Reset.");
+		urb->transfer_flags &= ~URB_ASYNC_UNLINK;
 		urb->status = 0;
 		catc->netdev->trans_start = jiffies;
 		catc->stats.tx_errors++;
@@ -444,6 +445,7 @@ static void catc_tx_timeout(struct net_device *netdev)
 	struct catc *catc = netdev_priv(netdev);
 
 	warn("Transmit timed out.");
+	catc->tx_urb->transfer_flags |= URB_ASYNC_UNLINK;
 	usb_unlink_urb(catc->tx_urb);
 }
 
@@ -486,7 +488,7 @@ static void catc_ctrl_run(struct catc *catc)
 		err("submit(ctrl_urb) status %d", status);
 }
 
-static void catc_ctrl_done(struct urb *urb)
+static void catc_ctrl_done(struct urb *urb, struct pt_regs *regs)
 {
 	struct catc *catc = urb->context;
 	struct ctrl_queue *q;
@@ -934,6 +936,7 @@ static struct usb_device_id catc_id_table [] = {
 MODULE_DEVICE_TABLE(usb, catc_id_table);
 
 static struct usb_driver catc_driver = {
+	.owner =	THIS_MODULE,
 	.name =		driver_name,
 	.probe =	catc_probe,
 	.disconnect =	catc_disconnect,

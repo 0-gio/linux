@@ -2,7 +2,6 @@
 #include <linux/smp.h>
 #include <linux/time.h>
 #include <linux/errno.h>
-#include <linux/timex.h>
 #include <asm/io.h>
 
 /* IBM Summit (EXA) Cyclone counter code*/
@@ -36,7 +35,7 @@ int __init init_cyclone_clock(void)
 	u32* volatile cyclone_timer;	/* Cyclone MPMC0 register */
 
 	if (!use_cyclone)
-		return 0;
+		return -ENODEV;
 
 	printk(KERN_INFO "Summit chipset: Starting Cyclone Counter.\n");
 

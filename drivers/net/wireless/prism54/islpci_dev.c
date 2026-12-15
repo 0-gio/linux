@@ -19,6 +19,7 @@
  *
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 
 #include <linux/netdevice.h>
@@ -182,7 +183,7 @@ isl_upload_firmware(islpci_private *priv)
 ******************************************************************************/
 
 irqreturn_t
-islpci_interrupt(int irq, void *config)
+islpci_interrupt(int irq, void *config, struct pt_regs *regs)
 {
 	u32 reg;
 	islpci_private *priv = config;
@@ -438,7 +439,8 @@ prism54_bring_down(islpci_private *priv)
 	wmb();
 
 	/* wait a while for the device to reset */
-	schedule_timeout_uninterruptible(msecs_to_jiffies(50));
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout(50*HZ/1000);
 
 	return 0;
 }
@@ -489,7 +491,8 @@ islpci_reset_if(islpci_private *priv)
 		/* The software reset acknowledge needs about 220 msec here.
 		 * Be conservative and wait for up to one second. */
 	
-		remaining = schedule_timeout_uninterruptible(HZ);
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		remaining = schedule_timeout(HZ);
 
 		if(remaining > 0) {
 			result = 0;
@@ -715,7 +718,7 @@ islpci_alloc_memory(islpci_private *priv)
 	}
 
 	prism54_acl_init(&priv->acl);
-	prism54_wpa_bss_ie_init(priv);
+	prism54_wpa_ie_init(priv);
 	if (mgt_init(priv)) 
 		goto out_free;
 
@@ -753,7 +756,8 @@ islpci_free_memory(islpci_private *priv)
 			pci_unmap_single(priv->pdev, buf->pci_addr,
 					 buf->size, PCI_DMA_FROMDEVICE);
 		buf->pci_addr = 0;
-		kfree(buf->mem);
+		if (buf->mem)
+			kfree(buf->mem);
 		buf->size = 0;
 		buf->mem = NULL;
         }
@@ -774,7 +778,7 @@ islpci_free_memory(islpci_private *priv)
 
 	/* Free the acces control list and the WPA list */
 	prism54_acl_clean(&priv->acl);
-	prism54_wpa_bss_ie_clean(priv);
+	prism54_wpa_ie_clean(priv);
 	mgt_clean(priv);
 
 	return 0;
@@ -811,6 +815,7 @@ islpci_setup(struct pci_dev *pdev)
 	ndev->open = &islpci_open;
 	ndev->stop = &islpci_close;
 	ndev->get_stats = &islpci_statistics;
+	ndev->get_wireless_stats = &prism54_get_wireless_stats;
 	ndev->do_ioctl = &prism54_ioctl;
 	ndev->wireless_handlers =
 	    (struct iw_handler_def *) &prism54_handler_def;
@@ -835,9 +840,11 @@ islpci_setup(struct pci_dev *pdev)
 	priv->ndev->type = (priv->iw_mode == IW_MODE_MONITOR) ?
 		priv->monitor_type : ARPHRD_ETHER;
 
+#if WIRELESS_EXT > 16
 	/* Add pointers to enable iwspy support. */
 	priv->wireless_data.spy_data = &priv->spy_data;
 	ndev->wireless_data = &priv->wireless_data;
+#endif /* WIRELESS_EXT > 16 */
 
 	/* save the start and end address of the PCI memory area */
 	ndev->mem_start = (unsigned long) priv->device_base;

@@ -1,5 +1,5 @@
 /*
- * arch/sh64/lib/c-checksum.c
+ * arch/sh/lib/csum_parial.c
  *
  * This file contains network checksum routines that are better done
  * in an architecture-specific manner due to speed..
@@ -7,6 +7,7 @@
 
 #undef DEBUG
 
+#include <linux/config.h>
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>

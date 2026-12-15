@@ -16,13 +16,9 @@ int uml_exitcode = 0;
 static int read_proc_exitcode(char *page, char **start, off_t off,
 			      int count, int *eof, void *data)
 {
-	int len, val;
+	int len;
 
-	/* Save uml_exitcode in a local so that we don't need to guarantee
-	 * that sprintf accesses it atomically.
-	 */
-	val = uml_exitcode;
-	len = sprintf(page, "%d\n", val);
+	len = sprintf(page, "%d\n", uml_exitcode);
 	len -= off;
 	if(len <= off+count) *eof = 1;
 	*start = page + off;

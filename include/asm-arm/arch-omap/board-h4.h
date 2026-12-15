@@ -30,6 +30,6 @@
 #define __ASM_ARCH_OMAP_H4_H
 
 /* Placeholder for H4 specific defines */
-#define OMAP24XX_ETHR_GPIO_IRQ		92
+
 #endif /*  __ASM_ARCH_OMAP_H4_H */
 

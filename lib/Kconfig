@@ -12,14 +12,6 @@ config CRC_CCITT
 	  the kernel tree does. Such modules that use library CRC-CCITT
 	  functions require M here.
 
-config CRC16
-	tristate "CRC16 functions"
-	help
-	  This option is provided for the case where no in-kernel-tree
-	  modules require CRC16 functions, but a module built outside
-	  the kernel tree does. Such modules that use library CRC16
-	  functions require M here.
-
 config CRC32
 	tristate "CRC32 functions"
 	default y
@@ -37,11 +29,6 @@ config LIBCRC32C
 	  kernel tree does. Such modules that use library CRC32c functions
 	  require M here.  See Castagnoli93.
 	  Module will be libcrc32c.
-
-config AUDIT_GENERIC
-	bool
-	depends on AUDIT && !AUDIT_ARCH
-	default y
 
 #
 # compression support is select'ed if needed
@@ -85,16 +72,7 @@ config TEXTSEARCH
 config TEXTSEARCH_KMP
 	tristate
 
-config TEXTSEARCH_BM
-	tristate
-
 config TEXTSEARCH_FSM
 	tristate
-
-#
-# plist support is select#ed if needed
-#
-config PLIST
-	boolean
 
 endmenu

@@ -1,4 +1,6 @@
 /*
+ * arch/ppc/syslib/mpc10x_common.c
+ *
  * Common routines for the Motorola SPS MPC106, MPC107 and MPC8240 Host bridge,
  * Mem ctlr, EPIC, etc.
  *
@@ -138,12 +140,12 @@ struct platform_device ppc_sys_platform_devices[] = {
 	},
 	[MPC10X_UART0] = {
 		.name = "serial8250",
-		.id	= PLAT8250_DEV_PLATFORM,
+		.id	= 0,
 		.dev.platform_data = serial_plat_uart0,
 	},
 	[MPC10X_UART1] = {
 		.name = "serial8250",
-		.id	= PLAT8250_DEV_PLATFORM1,
+		.id	= 1,
 		.dev.platform_data = serial_plat_uart1,
 	},
 

@@ -19,6 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -26,6 +27,7 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -115,18 +117,13 @@ int avm_led_info_event(struct _avm_virt_led *V) {
     E->mode      = V->current_state->mode_index;
     E->param1    = V->current_state->param1;
     E->param2    = V->current_state->param2;
-    if(V->driver && V->driver->show) {
+    if(V->driver && V->driver->show)
         p = (*V->driver->show)(V->driver_handle, &(E->pos));
-    } else {
-        E->pos = 0;
-    }
     E->gpio_driver_type = 0;
     E->gpio             = 0;  /*--- pin or mask, depens on driver type ---*/
-    if(p) {
+    if(p)
         strcpy(E->Name, p);
-    } else {
-        E->Name[0] = 0;
-    }
+
     return avm_event_source_trigger(avm_led.event_handle, avm_event_id_led_info, sizeof(struct _avm_event_led_info), (void *)E);
 }
 

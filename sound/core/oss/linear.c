@@ -21,9 +21,6 @@
  */
 
 #include <sound/driver.h>
-
-#ifdef CONFIG_SND_PCM_OSS_PLUGINS
-
 #include <linux/time.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
@@ -33,19 +30,19 @@
  *  Basic linear conversion plugin
  */
  
-struct linear_priv {
+typedef struct linear_private_data {
 	int conv;
-};
+} linear_t;
 
-static void convert(struct snd_pcm_plugin *plugin,
-		    const struct snd_pcm_plugin_channel *src_channels,
-		    struct snd_pcm_plugin_channel *dst_channels,
+static void convert(snd_pcm_plugin_t *plugin,
+		    const snd_pcm_plugin_channel_t *src_channels,
+		    snd_pcm_plugin_channel_t *dst_channels,
 		    snd_pcm_uframes_t frames)
 {
 #define CONV_LABELS
 #include "plugin_ops.h"
 #undef CONV_LABELS
-	struct linear_priv *data = (struct linear_priv *)plugin->extra_data;
+	linear_t *data = (linear_t *)plugin->extra_data;
 	void *conv = conv_labels[data->conv];
 	int channel;
 	int nchannels = plugin->src_format.channels;
@@ -78,15 +75,15 @@ static void convert(struct snd_pcm_plugin *plugin,
 	}
 }
 
-static snd_pcm_sframes_t linear_transfer(struct snd_pcm_plugin *plugin,
-			       const struct snd_pcm_plugin_channel *src_channels,
-			       struct snd_pcm_plugin_channel *dst_channels,
+static snd_pcm_sframes_t linear_transfer(snd_pcm_plugin_t *plugin,
+			       const snd_pcm_plugin_channel_t *src_channels,
+			       snd_pcm_plugin_channel_t *dst_channels,
 			       snd_pcm_uframes_t frames)
 {
-	struct linear_priv *data;
+	linear_t *data;
 
 	snd_assert(plugin != NULL && src_channels != NULL && dst_channels != NULL, return -ENXIO);
-	data = (struct linear_priv *)plugin->extra_data;
+	data = (linear_t *)plugin->extra_data;
 	if (frames == 0)
 		return 0;
 #ifdef CONFIG_SND_DEBUG
@@ -106,7 +103,7 @@ static snd_pcm_sframes_t linear_transfer(struct snd_pcm_plugin *plugin,
 	return frames;
 }
 
-static int conv_index(int src_format, int dst_format)
+int conv_index(int src_format, int dst_format)
 {
 	int src_endian, dst_endian, sign, src_width, dst_width;
 
@@ -131,14 +128,14 @@ static int conv_index(int src_format, int dst_format)
 	return src_width * 32 + src_endian * 16 + sign * 8 + dst_width * 2 + dst_endian;
 }
 
-int snd_pcm_plugin_build_linear(struct snd_pcm_substream *plug,
-				struct snd_pcm_plugin_format *src_format,
-				struct snd_pcm_plugin_format *dst_format,
-				struct snd_pcm_plugin **r_plugin)
+int snd_pcm_plugin_build_linear(snd_pcm_plug_t *plug,
+				snd_pcm_plugin_format_t *src_format,
+				snd_pcm_plugin_format_t *dst_format,
+				snd_pcm_plugin_t **r_plugin)
 {
 	int err;
-	struct linear_priv *data;
-	struct snd_pcm_plugin *plugin;
+	struct linear_private_data *data;
+	snd_pcm_plugin_t *plugin;
 
 	snd_assert(r_plugin != NULL, return -ENXIO);
 	*r_plugin = NULL;
@@ -150,14 +147,12 @@ int snd_pcm_plugin_build_linear(struct snd_pcm_substream *plug,
 
 	err = snd_pcm_plugin_build(plug, "linear format conversion",
 				   src_format, dst_format,
-				   sizeof(struct linear_priv), &plugin);
+				   sizeof(linear_t), &plugin);
 	if (err < 0)
 		return err;
-	data = (struct linear_priv *)plugin->extra_data;
+	data = (linear_t *)plugin->extra_data;
 	data->conv = conv_index(src_format->format, dst_format->format);
 	plugin->transfer = linear_transfer;
 	*r_plugin = plugin;
 	return 0;
 }
-
-#endif

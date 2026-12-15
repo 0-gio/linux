@@ -7,6 +7,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/config.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
@@ -36,9 +37,7 @@
  * The online bitmask indicates that the CPU is up and running.
  */
 cpumask_t cpu_possible_map;
-EXPORT_SYMBOL(cpu_possible_map);
 cpumask_t cpu_online_map;
-EXPORT_SYMBOL(cpu_online_map);
 
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
@@ -81,23 +80,19 @@ static DEFINE_SPINLOCK(smp_call_function_lock);
 
 int __cpuinit __cpu_up(unsigned int cpu)
 {
-	struct cpuinfo_arm *ci = &per_cpu(cpu_data, cpu);
-	struct task_struct *idle = ci->idle;
+	struct task_struct *idle;
 	pgd_t *pgd;
 	pmd_t *pmd;
 	int ret;
 
 	/*
-	 * Spawn a new process manually, if not already done.
-	 * Grab a pointer to its task struct so we can mess with it
+	 * Spawn a new process manually.  Grab a pointer to
+	 * its task struct so we can mess with it
 	 */
-	if (!idle) {
-		idle = fork_idle(cpu);
-		if (IS_ERR(idle)) {
-			printk(KERN_ERR "CPU%u: fork() failed\n", cpu);
-			return PTR_ERR(idle);
-		}
-		ci->idle = idle;
+	idle = fork_idle(cpu);
+	if (IS_ERR(idle)) {
+		printk(KERN_ERR "CPU%u: fork() failed\n", cpu);
+		return PTR_ERR(idle);
 	}
 
 	/*
@@ -115,7 +110,7 @@ int __cpuinit __cpu_up(unsigned int cpu)
 	 * We need to tell the secondary core where to find
 	 * its stack and the page tables.
 	 */
-	secondary_data.stack = task_stack_page(idle) + THREAD_START_SP;
+	secondary_data.stack = (void *)idle->thread_info + THREAD_SIZE - 8;
 	secondary_data.pgdir = virt_to_phys(pgd);
 	wmb();
 
@@ -143,7 +138,7 @@ int __cpuinit __cpu_up(unsigned int cpu)
 			ret = -EIO;
 	}
 
-	secondary_data.stack = NULL;
+	secondary_data.stack = 0;
 	secondary_data.pgdir = 0;
 
 	*pmd_offset(pgd, PHYS_OFFSET) = __pmd(0);
@@ -159,96 +154,6 @@ int __cpuinit __cpu_up(unsigned int cpu)
 
 	return ret;
 }
-
-#ifdef CONFIG_HOTPLUG_CPU
-/*
- * __cpu_disable runs on the processor to be shutdown.
- */
-int __cpuexit __cpu_disable(void)
-{
-	unsigned int cpu = smp_processor_id();
-	struct task_struct *p;
-	int ret;
-
-	ret = mach_cpu_disable(cpu);
-	if (ret)
-		return ret;
-
-	/*
-	 * Take this CPU offline.  Once we clear this, we can't return,
-	 * and we must not schedule until we're ready to give up the cpu.
-	 */
-	cpu_clear(cpu, cpu_online_map);
-
-	/*
-	 * OK - migrate IRQs away from this CPU
-	 */
-	migrate_irqs();
-
-	/*
-	 * Stop the local timer for this CPU.
-	 */
-	local_timer_stop(cpu);
-
-	/*
-	 * Flush user cache and TLB mappings, and then remove this CPU
-	 * from the vm mask set of all processes.
-	 */
-	flush_cache_all();
-	local_flush_tlb_all();
-
-	read_lock(&tasklist_lock);
-	for_each_process(p) {
-		if (p->mm)
-			cpu_clear(cpu, p->mm->cpu_vm_mask);
-	}
-	read_unlock(&tasklist_lock);
-
-	return 0;
-}
-
-/*
- * called on the thread which is asking for a CPU to be shutdown -
- * waits until shutdown has completed, or it is timed out.
- */
-void __cpuexit __cpu_die(unsigned int cpu)
-{
-	if (!platform_cpu_kill(cpu))
-		printk("CPU%u: unable to kill\n", cpu);
-}
-
-/*
- * Called from the idle thread for the CPU which has been shutdown.
- *
- * Note that we disable IRQs here, but do not re-enable them
- * before returning to the caller. This is also the behaviour
- * of the other hotplug-cpu capable cores, so presumably coming
- * out of idle fixes this.
- */
-void __cpuexit cpu_die(void)
-{
-	unsigned int cpu = smp_processor_id();
-
-	local_irq_disable();
-	idle_task_exit();
-
-	/*
-	 * actual CPU shutdown procedure is at least platform (if not
-	 * CPU) specific
-	 */
-	platform_cpu_die(cpu);
-
-	/*
-	 * Do not return to the idle loop - jump back to the secondary
-	 * cpu initialisation.  There's some initialisation which needs
-	 * to be repeated to undo the effects of taking the CPU offline.
-	 */
-	__asm__("mov	sp, %0\n"
-	"	b	secondary_start_kernel"
-		:
-		: "r" (task_stack_page(current) + THREAD_SIZE - 8));
-}
-#endif /* CONFIG_HOTPLUG_CPU */
 
 /*
  * This is the secondary CPU boot entry.  We're using this CPUs
@@ -274,7 +179,6 @@ asmlinkage void __cpuinit secondary_start_kernel(void)
 	local_flush_tlb_all();
 
 	cpu_init();
-	preempt_disable();
 
 	/*
 	 * Give the platform a chance to do its own initialisation.
@@ -295,11 +199,6 @@ asmlinkage void __cpuinit secondary_start_kernel(void)
 	 * OK, now it's safe to let the boot CPU continue
 	 */
 	cpu_set(cpu, cpu_online_map);
-
-	/*
-	 * Setup local timer for this CPU.
-	 */
-	local_timer_setup(cpu);
 
 	/*
 	 * OK, it's off to the idle thread for us
@@ -337,7 +236,9 @@ void __init smp_prepare_boot_cpu(void)
 {
 	unsigned int cpu = smp_processor_id();
 
-	per_cpu(cpu_data, cpu).idle = current;
+	cpu_set(cpu, cpu_possible_map);
+	cpu_set(cpu, cpu_present_map);
+	cpu_set(cpu, cpu_online_map);
 }
 
 static void send_ipi_message(cpumask_t callmap, enum ipi_msg_type msg)
@@ -367,8 +268,8 @@ static void send_ipi_message(cpumask_t callmap, enum ipi_msg_type msg)
  * You must not call this function with disabled interrupts, from a
  * hardware interrupt handler, nor from a bottom half handler.
  */
-static int smp_call_function_on_cpu(void (*func)(void *info), void *info,
-				    int retry, int wait, cpumask_t callmap)
+int smp_call_function_on_cpu(void (*func)(void *info), void *info, int retry,
+                             int wait, cpumask_t callmap)
 {
 	struct smp_call_struct data;
 	unsigned long timeout;
@@ -408,8 +309,8 @@ static int smp_call_function_on_cpu(void (*func)(void *info), void *info,
 		printk(KERN_CRIT
 		       "CPU%u: smp_call_function timeout for %p(%p)\n"
 		       "      callmap %lx pending %lx, %swait\n",
-		       smp_processor_id(), func, info, *cpus_addr(callmap),
-		       *cpus_addr(data.pending), wait ? "" : "no ");
+		       smp_processor_id(), func, info, callmap, data.pending,
+		       wait ? "" : "no ");
 
 		/*
 		 * TRACE
@@ -462,18 +363,6 @@ void show_ipi_list(struct seq_file *p)
 	seq_putc(p, '\n');
 }
 
-void show_local_irqs(struct seq_file *p)
-{
-	unsigned int cpu;
-
-	seq_printf(p, "LOC: ");
-
-	for_each_present_cpu(cpu)
-		seq_printf(p, "%10u ", irq_stat[cpu].local_timer_irqs);
-
-	seq_putc(p, '\n');
-}
-
 static void ipi_timer(struct pt_regs *regs)
 {
 	int user = user_mode(regs);
@@ -483,18 +372,6 @@ static void ipi_timer(struct pt_regs *regs)
 	update_process_times(user);
 	irq_exit();
 }
-
-#ifdef CONFIG_LOCAL_TIMERS
-asmlinkage void do_local_timer(struct pt_regs *regs)
-{
-	int cpu = smp_processor_id();
-
-	if (local_timer_ack()) {
-		irq_stat[cpu].local_timer_irqs++;
-		ipi_timer(regs);
-	}
-}
-#endif
 
 /*
  * ipi_call_function - handle IPI from smp_call_function()
@@ -547,7 +424,7 @@ static void ipi_cpu_stop(unsigned int cpu)
  *
  *  Bit 0 - Inter-processor function call
  */
-asmlinkage void do_IPI(struct pt_regs *regs)
+void do_IPI(struct pt_regs *regs)
 {
 	unsigned int cpu = smp_processor_id();
 	struct ipi_data *ipi = &per_cpu(ipi_data, cpu);

@@ -12,12 +12,13 @@
 #ifndef _XTENSA_DELAY_H
 #define _XTENSA_DELAY_H
 
+#include <linux/config.h>
 #include <asm/processor.h>
 #include <asm/param.h>
 
 extern unsigned long loops_per_jiffy;
 
-static inline void __delay(unsigned long loops)
+extern __inline__ void __delay(unsigned long loops)
 {
   /* 2 cycles per loop. */
   __asm__ __volatile__ ("1: addi %0, %0, -2; bgeui %0, 2, 1b"
