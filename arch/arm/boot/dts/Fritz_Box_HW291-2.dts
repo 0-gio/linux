@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW291.dts>
+
+/ {
+
+	model = "FRITZ!Box 4690";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "291";
+		subrevision = "2";
+	};
+	avm-portinfo {
+		p1 {
+			description = "rtk_10G_m8";
+		};
+		p2 {
+			description = "rtk_10G_m0";
+		};
+	};
+};
+
+&mdio {
+	/delete-property/ phy-reset-gpio;
+	phy-reset-gpio = <&tlmm 15 GPIO_ACTIVE_LOW	/* MHT Reset */
+	 		  &tlmm 16 GPIO_ACTIVE_LOW>;	/* RTL Reset */
+};

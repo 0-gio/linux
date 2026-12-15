@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW261.dts>
+
+/ {
+	model = "AVM FRITZ!Box 4060";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "261";
+		subrevision = "0";
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+
+		colors {
+			normal = <0x0>, <0xFF>, <0x0>;
+			warn = <0xFF>, <0xFF>, <0x0>;
+			error = <0xFF>, <0x0>, <0x0>;
+		};
+
+		box-connect@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	soc {
+		/* start of pcmlink */
+		tdm@0 {
+			status = "ok";
+		};
+		qca-pcm-tdm@7709000 {
+			status = "ok";
+		};
+		audio: audio@7700000 {
+			status = "ok";
+		};
+		pcm: pcm@7704000 {
+			pinctrl-0 = <&audio_pins &audio_pins_slave>;
+			pinctrl-names = "default";
+			status = "ok";
+		};
+		mbox0: mbox@7708000 {
+			status = "ok";
+		};
+		mbox1: mbox@770a000 {
+			status = "ok";
+		};
+		mbox2: mbox@770c000 {
+			status = "ok";
+		};
+		mbox3: mbox@770e000 {
+			status = "ok";
+		};
+		mbox4: mbox@7706000 {
+			status = "ok";
+		};
+		stereo0: stereo@7709000 {
+			status = "ok";
+		};
+		stereo1: stereo@770b000 {
+			status = "ok";
+		};
+		stereo2: stereo@770d000 {
+			status = "ok";
+		};
+		stereo3: stereo@770f000 {
+			status = "ok";
+		};
+		/* end of pcmlink */
+	};
+};
+
+&spi_0 { /* BLSP1 QUP1 */
+	pinctrl-0 = <&spi_0_pins>;
+	pinctrl-names = "default";
+	cs-select = <0>;
+	status = "okay";
+
+	avm-hui-stm32@0 {
+		compatible = "avm,hui_stm32";
+		spi-max-frequency = <400000>;
+		frame-gpio = <&tlmm 39 GPIO_ACTIVE_LOW>;
+		reg = <0>;
+
+		led-info {
+			brightness-range = <25>, <127>;
+			index = <0>;
+			dimmable;
+		};
+
+		led-box-fon {
+			brightness-range = <25>, <127>;
+			index = <1>;
+			dimmable;
+		};
+
+		led-box-wlan {
+			brightness-range = <25>, <127>;
+			index = <2>;
+			dimmable;
+		};
+
+		led-box-power {
+			brightness-range = <25>, <127>;
+			index = <3>;
+			dimmable;
+		};
+
+		led-connect {
+			brightness-range = <25>, <127>;
+			index = <4>;
+			dimmable;
+		};
+	};
+};
