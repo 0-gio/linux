@@ -22,7 +22,6 @@
 #include <linux/nospec.h>
 #include "core.h"
 #include "rdev-ops.h"
-#include "nl80211.h"
 
 
 const struct ieee80211_rate *
@@ -972,18 +971,10 @@ void cfg80211_process_wdev_events(struct wireless_dev *wdev)
 			__cfg80211_roamed(wdev, &ev->rm);
 			break;
 		case EVENT_DISCONNECTED:
-#ifndef CFG80211_PROP_MULTI_LINK_SUPPORT
 			__cfg80211_disconnected(wdev->netdev,
 						ev->dc.ie, ev->dc.ie_len,
 						ev->dc.reason,
 						!ev->dc.locally_generated);
-#else /* CFG80211_PROP_MULTI_LINK_SUPPORT */
-			__cfg80211_disconnected(wdev->netdev,
-						ev->dc.ie, ev->dc.ie_len,
-						ev->dc.reason,
-						!ev->dc.locally_generated,
-						ev->dc.link_id);
-#endif /* CFG80211_PROP_MULTI_LINK_SUPPORT */
 			break;
 		case EVENT_IBSS_JOINED:
 			__cfg80211_ibss_joined(wdev->netdev, ev->ij.bssid,
@@ -1054,7 +1045,7 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 		switch (otype) {
 		case NL80211_IFTYPE_AP:
 		case NL80211_IFTYPE_P2P_GO:
-			cfg80211_stop_ap(rdev, dev, true, NULL);
+			cfg80211_stop_ap(rdev, dev, true);
 			break;
 		case NL80211_IFTYPE_ADHOC:
 			cfg80211_leave_ibss(rdev, dev, false);
@@ -1719,9 +1710,6 @@ bool ieee80211_chandef_to_operating_class(struct cfg80211_chan_def *chandef,
 	case NL80211_CHAN_WIDTH_10:
 	case NL80211_CHAN_WIDTH_5:
 		return false; /* unsupported for now */
-	case NL80211_CHAN_WIDTH_320:
-		*op_class = 137;
-		return true; /* FIXME */
 	default:
 		vht_opclass = 0;
 		break;
@@ -2294,19 +2282,3 @@ bool cfg80211_iftype_allowed(struct wiphy *wiphy, enum nl80211_iftype iftype,
 	return false;
 }
 EXPORT_SYMBOL(cfg80211_iftype_allowed);
-
-void
-cfg80211_dfs_event_notify(struct wiphy *wiphy,
-			  struct cfg80211_chan_def *chandef,
-			  enum nl80211_radar_event event,
-			  struct net_device *dev,
-			  gfp_t gfp)
-{
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-
-	if (!rdev || !chandef ||!dev)
-		return;
-
-	nl80211_radar_notify(rdev, chandef, event, dev, gfp);
-}
-EXPORT_SYMBOL(cfg80211_dfs_event_notify);

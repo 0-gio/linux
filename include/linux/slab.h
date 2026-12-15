@@ -46,7 +46,7 @@
 #if defined(CONFIG_DEBUG_SLAB)
 #error conflict DEBUG_SLAB versus DEBUG_SLAB_AVM_LITE
 #endif
-#endif
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 /*
  * SLAB_TYPESAFE_BY_RCU - **WARNING** READ THIS!
  *

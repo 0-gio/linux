@@ -531,10 +531,6 @@ config ACPI_VIOT
 
 endif	# ACPI
 
-config ACPI_MXL_LEGACY_BIOS_SUPPORT
-	bool "Support legacy module-level code"
-	default y
-
 config X86_PM_TIMER
 	bool "Power Management Timer Support" if EXPERT
 	depends on X86 && (ACPI || JAILHOUSE_GUEST)

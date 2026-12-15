@@ -8,6 +8,13 @@
  * Derived from include/linux/netfiter_ipv4/ip_conntrack_tuple.h
  */
 
+/*
+* Includes MaxLinear's changes dated: 2021.
+* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
+* Includes Intel Corporation's changes dated: 2017/
+* Changed portions - Copyright 2017, IntelCorporation.
+*/
+
 #ifndef _NF_CONNTRACK_TUPLE_H
 #define _NF_CONNTRACK_TUPLE_H
 

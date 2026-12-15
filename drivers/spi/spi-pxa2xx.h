@@ -68,16 +68,11 @@ struct chip_data {
 	u32 threshold;
 	u16 lpss_rx_threshold;
 	u16 lpss_tx_threshold;
-	u8 chip_select;
 
 	int (*write)(struct driver_data *drv_data);
 	int (*read)(struct driver_data *drv_data);
 
 	void (*cs_control)(u32 command);
-};
-
-struct pxa2xx_spi_acpi_desc {
-	unsigned int cs_num;
 };
 
 static inline u32 pxa2xx_spi_read(const struct driver_data *drv_data, u32 reg)

@@ -6,9 +6,9 @@
  */
 
 /*
-  Includes MaxLinear's changes dated: 2021, 2023.
-  Changed portions - Copyright 2021-2023, MaxLinear, Inc.
-*/
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
 
 #include <linux/err.h>
 #include <linux/export.h>
@@ -37,10 +37,12 @@
 #include <net/addrconf.h>
 #endif
 
-#include <avm/pa/avm_pa.h>
-
 #include "br_private.h"
 #include "br_private_mcast_eht.h"
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
 
 static const struct rhashtable_params br_mdb_rht_params = {
 	.head_offset = offsetof(struct net_bridge_mdb_entry, rhnode),
@@ -266,10 +268,8 @@ static bool br_port_group_equal(struct net_bridge_port_group *p,
 	if (p->key.port != port)
 		return false;
 
-#if !IS_ENABLED(CONFIG_MCAST_HELPER)
 	if (!(port->flags & BR_MULTICAST_TO_UNICAST))
 		return true;
-#endif
 
 	return ether_addr_equal(src, p->eth_addr);
 }
@@ -710,12 +710,6 @@ void br_multicast_del_pg(struct net_bridge_mdb_entry *mp,
 
 	if (!mp->ports && !mp->host_joined && netif_running(br->dev))
 		mod_timer(&mp->timer, jiffies);
-
-	/* Must re-learn multicast sessions because of removed port
-	 * group, otherwise avm_pa continues to forward to that port.
-	 */
-	if (pg->key.addr.proto == htons(ETH_P_IP))
-		avm_pa_flush_multicast_sessions_for_group(pg->key.addr.dst.ip4);
 }
 
 static void br_multicast_find_del_pg(struct net_bridge *br,
@@ -1407,8 +1401,6 @@ __br_multicast_add_group(struct net_bridge_mcast *brmctx,
 	br_mdb_notify(brmctx->br->dev, mp, p, RTM_NEWMDB);
 
 found:
-	if (group->proto == htons(ETH_P_IP))
-		avm_pa_flush_multicast_sessions_for_group(group->dst.ip4);
 	if (igmpv2_mldv1)
 		mod_timer(&p->timer,
 			  now + brmctx->multicast_membership_interval);
@@ -1417,7 +1409,7 @@ out:
 	return p;
 }
 
-int br_multicast_add_group(struct net_bridge_mcast *brmctx,
+static int br_multicast_add_group(struct net_bridge_mcast *brmctx,
 				  struct net_bridge_mcast_port *pmctx,
 				  struct br_ip *group,
 				  const unsigned char *src,
@@ -1456,6 +1448,17 @@ static int br_ip4_multicast_add_group(struct net_bridge_mcast *brmctx,
 	br_group.vid = vid;
 	filter_mode = igmpv2 ? MCAST_EXCLUDE : MCAST_INCLUDE;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (group && pmctx && pmctx->port && pmctx->port->dev)
+	{
+		struct hil_mr_ipaddr hil_ip;
+		hil_ip.type = HIL_MR_IPV4;
+		hil_ip.addr.ip4.s_addr = group;
+		hil_ip.vpid = pmctx->port->dev->vpid_handle;
+		ti_hil_pp_event (MC_SESSION_ADD_MEMBER, (void *)&hil_ip);
+	}
+#endif// CONFIG_TI_PACKET_PROCESSOR
+
 	return br_multicast_add_group(brmctx, pmctx, &br_group, src,
 				      filter_mode, igmpv2);
 }
@@ -1479,6 +1482,17 @@ static int br_ip6_multicast_add_group(struct net_bridge_mcast *brmctx,
 	br_group.proto = htons(ETH_P_IPV6);
 	br_group.vid = vid;
 	filter_mode = mldv1 ? MCAST_EXCLUDE : MCAST_INCLUDE;
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (group && pmctx && pmctx->port && pmctx->port->dev)
+	{
+		struct hil_mr_ipaddr hil_ip;
+		hil_ip.type = HIL_MR_IPV6;
+		memcpy(&(hil_ip.addr.ip6), group, sizeof(struct in6_addr));
+		hil_ip.vpid = pmctx->port->dev->vpid_handle;
+		ti_hil_pp_event (MC_SESSION_ADD_MEMBER, (void *)&hil_ip);
+	}
+#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	return br_multicast_add_group(brmctx, pmctx, &br_group, src,
 				      filter_mode, mldv1);
@@ -3434,7 +3448,8 @@ out:
 }
 #endif
 
-void br_multicast_leave_group(struct net_bridge_mcast *brmctx,
+static void
+br_multicast_leave_group(struct net_bridge_mcast *brmctx,
 			 struct net_bridge_mcast_port *pmctx,
 			 struct br_ip *group,
 			 struct bridge_mcast_other_query *other_query,
@@ -3554,6 +3569,17 @@ static void br_ip4_multicast_leave_group(struct net_bridge_mcast *brmctx,
 	br_group.proto = htons(ETH_P_IP);
 	br_group.vid = vid;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (group && pmctx && pmctx->port && pmctx->port->dev)
+	{
+		struct hil_mr_ipaddr hil_ip;
+		hil_ip.type = HIL_MR_IPV4;
+		hil_ip.addr.ip4.s_addr = group;
+		hil_ip.vpid = pmctx->port->dev->vpid_handle;
+		ti_hil_pp_event (MC_SESSION_DEL_MEMBER, (void *)&hil_ip);
+	}
+#endif// CONFIG_TI_PACKET_PROCESSOR
+
 	br_multicast_leave_group(brmctx, pmctx, &br_group,
 				 &brmctx->ip4_other_query,
 				 own_query, src);
@@ -3578,6 +3604,17 @@ static void br_ip6_multicast_leave_group(struct net_bridge_mcast *brmctx,
 	br_group.dst.ip6 = *group;
 	br_group.proto = htons(ETH_P_IPV6);
 	br_group.vid = vid;
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (group && pmctx && pmctx->port && pmctx->port->dev)
+	{
+		struct hil_mr_ipaddr hil_ip;
+		hil_ip.type = HIL_MR_IPV6;
+		memcpy(&(hil_ip.addr.ip6), group, sizeof(struct in6_addr));
+		hil_ip.vpid = pmctx->port->dev->vpid_handle;
+		ti_hil_pp_event (MC_SESSION_DEL_MEMBER, (void *)&hil_ip);
+	}
+#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	br_multicast_leave_group(brmctx, pmctx, &br_group,
 				 &brmctx->ip6_other_query,
@@ -3658,25 +3695,9 @@ static int br_multicast_ipv4_rcv(struct net_bridge_mcast *brmctx,
 	struct net_bridge_port *p = pmctx ? pmctx->port : NULL;
 	const unsigned char *src;
 	struct igmphdr *ih;
-	struct iphdr *iph;
 	int err;
 
 	err = ip_mc_check_igmp(skb);
-
-	iph = ip_hdr(skb);
-
-	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl))) {
-		/* Dear Apple, Inc.
-		 * Please fix those stupid iPads sending IGMP packets with bad ip
-		 * checksum. The checksum appears to be only calculated across the first
-		 * 20 bytes (without RA option). As of this writing, this applies to
-		 * iOS 9.1. We have this workaround but we'd feel better without.
-		 * TMA 2015/11/25 */
-		if (iph->ihl > 5 && iph->protocol == IPPROTO_IGMP && ip_fast_csum((u8 *)iph, 5) == 0)
-			ip_send_check(iph);
-		else
-			return -EINVAL;
-	}
 
 	if (err == -ENOMSG) {
 		if (!ipv4_is_local_multicast(ip_hdr(skb)->daddr)) {
@@ -3907,7 +3928,7 @@ void br_multicast_ctx_init(struct net_bridge *br,
 	seqcount_spinlock_init(&brmctx->ip4_querier.seq, &br->multicast_lock);
 	brmctx->multicast_igmp_version = 2;
 #if IS_ENABLED(CONFIG_IPV6)
-	brmctx->multicast_mld_version = 1;
+	brmctx->multicast_mld_version = 2;
 	brmctx->ip6_querier.port_ifidx = 0;
 	seqcount_spinlock_init(&brmctx->ip6_querier.seq, &br->multicast_lock);
 #endif
@@ -4220,8 +4241,6 @@ void br_multicast_dev_del(struct net_bridge *br)
 	struct net_bridge_mdb_entry *mp;
 	HLIST_HEAD(deleted_head);
 	struct hlist_node *tmp;
-
-	avm_pa_flush_multicast_sessions();
 
 	spin_lock_bh(&br->multicast_lock);
 	hlist_for_each_entry_safe(mp, tmp, &br->mdb_list, mdb_node)

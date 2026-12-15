@@ -27,8 +27,6 @@
 
 #include "cpuidle.h"
 
-#include <avm/power/power.h>
-
 DEFINE_PER_CPU(struct cpuidle_device *, cpuidle_devices);
 DEFINE_PER_CPU(struct cpuidle_device, cpuidle_dev);
 
@@ -233,7 +231,6 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	trace_cpu_idle(index, dev->cpu);
 	time_start = ns_to_ktime(local_clock());
 
-	avm_cpu_wait_start();
 	stop_critical_timings();
 	if (!(target_state->flags & CPUIDLE_FLAG_RCU_IDLE))
 		rcu_idle_enter();
@@ -241,8 +238,6 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	if (!(target_state->flags & CPUIDLE_FLAG_RCU_IDLE))
 		rcu_idle_exit();
 	start_critical_timings();
-	avm_cpu_wait_end();
-	avm_cpu_wait_info();
 
 	sched_clock_idle_wakeup_event();
 	time_end = ns_to_ktime(local_clock());

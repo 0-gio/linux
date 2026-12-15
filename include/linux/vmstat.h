@@ -85,7 +85,7 @@ extern void all_vm_events(unsigned long *);
 
 #if defined(CONFIG_AVM_POWERMETER)
 extern void __all_vm_events(unsigned long *ret);
-#endif
+#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
 
 extern void vm_events_fold_cpu(int cpu);
 

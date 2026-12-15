@@ -23,10 +23,6 @@
 #include <asm/stacktrace.h>
 #include <asm/unwind.h>
 
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif
-
 int panic_on_unrecovered_nmi;
 int panic_on_io_nmi;
 static int die_counter;
@@ -195,10 +191,6 @@ static void show_trace_log_lvl(struct task_struct *task, struct pt_regs *regs,
 	unsigned long visit_mask = 0;
 	int graph_idx = 0;
 	bool partial = false;
-
-#if defined(CONFIG_AVM_ENHANCED)
-	show_stacktrace_memoryclassifier(regs);
-#endif
 
 	printk("%sCall Trace:\n", log_lvl);
 
@@ -470,17 +462,11 @@ void die_addr(const char *str, struct pt_regs *regs, long err, long gp_addr)
 	oops_end(flags, regs, sig);
 }
 
-void show_task_regs(struct task_struct *task, struct pt_regs *regs)
+void show_regs(struct pt_regs *regs)
 {
 	enum show_regs_mode print_kernel_regs;
 
-	task = task ? : current;
-
-	show_regs_print_info(KERN_DEFAULT, task);
-
-#if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
-#endif
+	show_regs_print_info(KERN_DEFAULT);
 
 	print_kernel_regs = user_mode(regs) ? SHOW_REGS_USER : SHOW_REGS_ALL;
 	__show_regs(regs, print_kernel_regs, KERN_DEFAULT);
@@ -489,10 +475,5 @@ void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 	 * When in-kernel, we also print out the stack at the time of the fault..
 	 */
 	if (!user_mode(regs))
-		show_trace_log_lvl(task, regs, NULL, KERN_DEFAULT);
-}
-
-void show_regs(struct pt_regs *regs)
-{
-	show_task_regs(NULL, regs);
+		show_trace_log_lvl(current, regs, NULL, KERN_DEFAULT);
 }
