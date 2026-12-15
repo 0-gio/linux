@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -44,7 +44,7 @@
 #if defined(AR7WDT_DEBUG)
 #define DBG(...)  printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AR7WDT_DEBUG) ---*/
-#define DBG(...)  
+#define DBG(...)
 #endif /*--- #else ---*/ /*--- #if defined(AR7WDT_DEBUG) ---*/
 
 #include "avm_sammel.h"
@@ -409,7 +409,7 @@ int AR7WDT_trigger(int handle, char *time, int len) {
     AR7WDT_LOCK();
     ar7wdt_data.triggered |=  (1 << handle);
     ar7wdt_data.states    &= ~(1 << handle);
-    /*--- ar7wdt_data.appl[i].default_time ---*/ 
+    /*--- ar7wdt_data.appl[i].default_time ---*/
     /*--- timer neu aufsetzen ---*/
     _AR7WDT_ctrl_timer(AR7WDT_DEL_TIMER | AR7WDT_SET_TIMER, handle);
     AR7WDT_UNLOCK();
@@ -492,16 +492,18 @@ int AR7WDT_reboot(int handle) {
                 __printk(KERN_EMERG "  hdl=%u, name=%s\n", i + 1, ar7wdt_data.appl[i].Name);
             }
         }
-#ifdef CONFIG_SCHEDSTATS
+#if defined(CONFIG_SCHEDSTATS)
         if (ar7wdt_no_reboot == 0) {
             restore_printk();
         }
         show_sched_stats();
 #endif
         show_state();
-#ifdef CONFIG_MIPS_OHIO && CONFIG_SCHEDSTATS
+#if defined(CONFIG_PROC_FS)
+#if defined(CONFIG_MIPS_OHIO) && defined(CONFIG_SCHEDSTATS)
         show_process_eip(ar7wdt_data.appl[handle].Name);
 #endif
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
         if(ar7wdt_no_reboot == 0) {
             panic("ar7wdt_hw_reboot: watchdog expired\n");
         }

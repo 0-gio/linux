@@ -1212,6 +1212,15 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	if (5440 == size && current_slab_break_gfp_order < 2) {
 		current_slab_break_gfp_order = 2;
 	}
+	if (4256+8 == size && current_slab_break_gfp_order < 7) {
+		current_slab_break_gfp_order = 7;
+	}
+	if (1728+8 == size && current_slab_break_gfp_order < 7) {
+		current_slab_break_gfp_order = 7;
+	}
+	if (2208+8 == size && current_slab_break_gfp_order < 5) {
+		current_slab_break_gfp_order = 5;
+	}
 #endif
 	
 
@@ -2500,6 +2509,8 @@ void *__kmalloc(size_t size, unsigned int __nocast flags)
 	 * Then kmalloc uses the uninlined functions instead of the inline
 	 * functions.
 	 */
+    /*--- if(size > 1024) ---*/
+        /*--- printk("[kmalloc:%u]", size); ---*/
 	cachep = __find_general_cachep(size, flags);
 	if (unlikely(cachep == NULL))
 		return NULL;

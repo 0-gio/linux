@@ -86,6 +86,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -230,6 +231,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -378,6 +380,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:

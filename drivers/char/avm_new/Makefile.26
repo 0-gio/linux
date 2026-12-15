@@ -59,7 +59,7 @@ avm-objs     += \
 				   avm_led_shift_register_bit_driver.o \
 				   avm_led_shift_register_mask_driver.o 
 endif
-ifeq ($(CONFIG_AVM_MIPS_PROFILING),y)
+ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
 avm-objs     += \
 				   avm_led_profile.o 
 endif

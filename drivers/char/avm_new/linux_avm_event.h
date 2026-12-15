@@ -76,6 +76,9 @@ enum _avm_event_id {
     avm_event_id_led_status              = 25,
     avm_event_id_led_info                = 26,
 
+    avm_event_id_telefonprofile          = 27,
+    avm_event_id_temperature             = 28,
+
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
 
@@ -391,6 +394,19 @@ struct _avm_event_led_info {
 };
 
 /*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_telefonprofile {
+    struct _avm_event_header      event_header;
+    unsigned int on;  /*--- 1 Telefonie aktiv  ---*/
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_temperature {
+    struct _avm_event_header      event_header;
+    int temperature;   
+};
+
+/*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_pm_info_stat {
@@ -421,6 +437,10 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/
+    signed char     act_temperature;  /*--- aktuelle Temperatur ---*/
+    signed char     min_temperature;  /*--- minimale Temperatur (24 h Fenster) ---*/
+    signed char     max_temperature;  /*--- maximale Temperatur (24 h Fenster) ---*/
+    signed char     avg_temperature;  /*--- Durchschnitts Temperatur (24 h Fenster) ---*/
 };
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

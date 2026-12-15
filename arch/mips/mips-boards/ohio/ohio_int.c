@@ -35,6 +35,10 @@
 #include <asm/mach-ohio/hw_irq.h>
 #include <asm/mach-ohio/hw_emif.h>
 #include <asm/mach-ohio/hw_clock.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <asm-mips/mipsregs.h>
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
 extern asmlinkage void mipsIRQ(void);
 static void __init ohio_init_irq(void);
@@ -42,6 +46,18 @@ static void __init ohio_init_irq(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 asmlinkage void ohio_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    /*--- struct pt_regs lregs; ---*/
+    /*--- regs.cp0_epc = read_c0_epc(); ---*/
+    void DO_IRQ(unsigned int i, struct pt_regs *_regs) {
+        struct irq_desc *desc = irq_desc + i;
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)desc, i);
+        do_IRQ(i, _regs);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)desc, i);
+    }
+#else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#define DO_IRQ(i, r)   do_IRQ(i, r)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
     struct _irq_hw *IRQ = (struct _irq_hw *)OHIO_IRQ_CTRL_BASE;
     unsigned int priority_index_reg = IRQ->priority_index_reg;
@@ -58,17 +74,20 @@ asmlinkage void ohio_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
                 break;
         }
         if(_irq != 32)
-            do_IRQ(_irq, regs);
+            DO_IRQ(_irq, regs);
     }
 #if defined(CONFIG_VLYNQ_SUPPORT)
     else if(irq == OHIOINT_VLYNQ0) {
         unsigned int vlynq_irq = vlynq_get_irq(0) + OHIO_INT_START_VIRTUAL;
         if(vlynq_irq != (unsigned int)-1)
-            do_IRQ(vlynq_irq, regs);
+            DO_IRQ(vlynq_irq, regs);
     }
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 2]++;
-    do_IRQ(irq, regs);
+    DO_IRQ(irq, regs);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling(regs, irq);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 }
 
 /*------------------------------------------------------------------------------------------*\

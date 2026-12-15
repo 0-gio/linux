@@ -402,16 +402,20 @@ static void capi_oslib_socket_get(void* arg)
             int rc;
             struct net_device *dev;
             unsigned left;
-            unsigned done;
+            unsigned data_left;
+            unsigned msg_left;
 
             dev = capi_device();
             if (likely(dev)) {
                 total_msg_len = C->capi_message_header.Length + 1;
                 if (CA_IS_DATA_B3_IND(buffer)) {
                     total_msg_len += C->capi_message_part.data_b3_ind.DataLen;
+                    data_left = C->capi_message_part.data_b3_ind.DataLen;
+                } else {
+                    data_left = 0;
                 }
+                msg_left = C->capi_message_header.Length;
                 left = total_msg_len;
-                done = 0;
                 while (left) {
                     unsigned int thissize;
                     unsigned int tocopy = 0;
@@ -430,22 +434,27 @@ static void capi_oslib_socket_get(void* arg)
                         printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
                         break;
                     } else {
-                        if (left == total_msg_len) {
+                        left -= thissize;
+                        if (msg_left == C->capi_message_header.Length) {
                             *data++ = 1;    /* normal CAPI Message */
+                            thissize -= 1;
                         }
 
-                        if (done < C->capi_message_header.Length) {
+                        if (msg_left) {
                             /* noch Message übrig */
-                            tocopy = min((unsigned int)thissize, (unsigned int)(C->capi_message_header.Length - done));
-                            memcpy(data, buffer, tocopy);
-                            done += tocopy;
+                            tocopy = min((unsigned int)thissize, msg_left);
+                            memcpy(data, &buffer[C->capi_message_header.Length - msg_left], tocopy);
+                            msg_left -= tocopy;
+                            data += tocopy;
+                            thissize -= tocopy;
                         }
                         
                         if (CA_IS_DATA_B3_IND(buffer)) {
-                            if ((done >= C->capi_message_header.Length) && (thissize - tocopy > 0)) {
+                            if ((data_left) && (thissize > 0)) {
                                 /* Message komplett && noch Platz für Daten übrig */
-                                memcpy(&data[tocopy], C->capi_message_part.data_b3_ind.Data, thissize - tocopy);
-                                done += (thissize - tocopy);
+                                tocopy = min((unsigned int)thissize, data_left);
+                                memcpy(data, &C->capi_message_part.data_b3_ind.Data[C->capi_message_part.data_b3_ind.DataLen - data_left], tocopy);
+                                data_left -= tocopy;
                             }
                         }
 
@@ -455,7 +464,6 @@ static void capi_oslib_socket_get(void* arg)
                             printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
                         }
                         conn->send_seqnr++;
-                        left -= thissize;
                     }
                 }
             } else {

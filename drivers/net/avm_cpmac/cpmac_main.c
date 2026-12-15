@@ -26,6 +26,7 @@
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
+#include <asm/mips-boards/prom.h>
 #include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
 #include <linux/avm_led.h>
@@ -37,6 +38,7 @@
 #include "cpphy_const.h"
 #include "cpphy_types.h"        /* for cpphy_global_t */
 #include "cpphy_if.h"           /* for cpphy_if_tx_complete */
+#include "cpphy_adm6996.h"      /* for ADM_GET_TAG_GROUP */
 #include <asm/mach_avm.h>
 
 #include <linux/if_vlan.h>
@@ -207,18 +209,18 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
     if(request_irq(cpmac_priv->intr, cpmac_main_isr, SA_INTERRUPT, "Cpmac Driver", cpmac_priv)) {
         DEB_ERR("cpmac_main_dev_open, failed to register the irq %u for %s\n",
                 cpmac_priv->intr, p_dev->name);
-        return (-1);
+        return -EAGAIN;
     }
 
     if(((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio.cpmac_switch) {
         /* Setup led handles for a switch, if it is accessible */
         if(((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio.Mode & CPPHY_SWITCH_MODE_READ) {
             for(i = 0; i < CPMAC_MAX_LED_HANDLES; i++) {
-                cpmac_priv->led_handle[i] = avm_led_alloc_handle("cpmac", i, cpmac_led_remove);
-                if(IS_ERR((void *) cpmac_priv->led_handle[i])) {
-                    cpmac_priv->led_handle[i] = 0;
+                cpmac_priv->led[i].handle = avm_led_alloc_handle("cpmac", i, cpmac_led_remove);
+                if(IS_ERR((void *) cpmac_priv->led[i].handle)) {
+                    cpmac_priv->led[i].handle = 0;
                 }
-                if(cpmac_priv->led_handle == 0) {
+                if(cpmac_priv->led[i].handle == 0) {
                     DEB_ERR("Error! Could not allocate LED handle %u!\n", i);
                 }
             }
@@ -227,11 +229,11 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
         ((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio.adm_status = 0;
     } else {
         /* Setup led handle for this cpmac instance */
-        cpmac_priv->led_handle[cpmac_priv->inst] = avm_led_alloc_handle("cpmac", cpmac_priv->inst, cpmac_led_remove);
-        if(IS_ERR((void *) cpmac_priv->led_handle[cpmac_priv->inst])) {
-            cpmac_priv->led_handle[cpmac_priv->inst] = 0;
+        cpmac_priv->led[cpmac_priv->inst].handle = avm_led_alloc_handle("cpmac", cpmac_priv->inst, cpmac_led_remove);
+        if(IS_ERR((void *) cpmac_priv->led[cpmac_priv->inst].handle)) {
+            cpmac_priv->led[cpmac_priv->inst].handle = 0;
         }
-        if(cpmac_priv->led_handle[cpmac_priv->inst] == 0) {
+        if(cpmac_priv->led[cpmac_priv->inst].handle == 0) {
             DEB_ERR("Error! Could not allocate LED handle!\n");
         } else {
             cpphy_mdio_event_dataupdate(&((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio);
@@ -243,7 +245,7 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
                                                                       CPMAC_CONTROL_REQ_START_DMA)) != CPMAC_ERR_NOERR) {
         DEB_ERR("cpmac_main_dev_open, failed to start dma, %u\n", ret);
         free_irq(cpmac_priv->intr, cpmac_priv);
-        return (-1);
+        return -EAGAIN;
     }
 
     cpmac_priv->irq_pace_handle = avm_int_ctrl_irq_pacing_register(cpmac_priv->intr);
@@ -285,19 +287,25 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
     unsigned int drop = 0;
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
-    DEB_TRC("cpmac_main_dev_send, init, %u\n", skb->len);
+    DEB_TRC("[cpmac_main_dev_send] init (%u) %:24B ... \n", skb->len, skb->data, skb->len);
+
+	/*
+	 * if prio is out of range, use 0
+	 */
+	if ((unsigned)(skb->uniq_id >> 24) >= CPPHY_PRIO_QUEUES-1)
+       skb->uniq_id &= 0xffffff;
 
     skb_trace(skb, 19);
 
     if(skb->len < CPMAC_VLAN_TCI_END_OFFSET) {
         /* drop frame shorter than 14 bytes */
         drop = 1;
-        DEB_WARN("cpmac_main_dev_send, drop short pkt (%u)\n", skb->len);
+        DEB_WARN("cpmac_main_dev_send, drop short pkt (%u bytes)\n", skb->len);
     } else if(CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)) {
         if(!cpmac_priv->enable_vlan) {
             /* sending a 802.1q frame, when not configured for 802.1q: drop it. */
             drop = 1;
-            DEB_WARN("cpmac_main_dev_send, drop vlan pkt (%u)\n", skb->len);
+            DEB_WARN("cpmac_main_dev_send, drop vlan pkt (%u bytes)\n", skb->len);
         /*--- } else { ---*/
             /*--- unsigned short vid = CPMAC_VLAN_GET_VLAN_ID(skb->data); ---*/
             /*--- DEB_ERR("VLAN packet (ID = 0x%x) from system\n", vid); ---*/
@@ -324,7 +332,7 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
                  */
                 unsigned short vid = CPMAC_VLAN_GET_VLAN_ID(skb->data);
                 (void) mcfw_snoop_send(cpmac_mcfw_netdrv,
-                                       cpmac_priv->map_vid_portset[vid & 0xf],
+                                       cpmac_priv->map_vid_portset[ADM_GET_TAG_GROUP(vid)],
                                        skb);
             } else {
                 /*
@@ -344,7 +352,7 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
         return NETDEV_TX_BUSY;
     }
     if(drop || (ret != CPMAC_ERR_NOERR)) {
-        DEB_TRC("cpmac_main_dev_send, drop, %u, %u\n", drop, ret);
+        DEB_WARN("cpmac_main_dev_send, drop, %u, %u\n", drop, ret);
         cpphy_if_tx_complete(cpmac_priv->cppi, skb, CPMAC_ERR_DROPPED);
     }
     return NETDEV_TX_OK;
@@ -491,10 +499,33 @@ static int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+
+static int is_config_nqos(void)
+{
+	char buf[16];
+	char *s, *p;
+
+	if ((s = prom_getenv("kernel_args")) != 0 && strstr(s, "nqos"))
+	   return 1;
+
+    if ((s = prom_getenv("HWRevision")) == 0)
+	   return 0;
+    strncpy(buf, s, sizeof(buf)-3);
+	buf[sizeof(buf)-1] = 0;
+
+    if ((p = strchr(buf, '.')) == 0)
+	   p = buf + strlen(buf);
+	*p++ = ' ';
+	*p++ = '\0';
+
+    return strstr(AVM_CPMAC_NQOS_HWREV_LIST, buf) != 0;
+}
+
 void cpmac_main_dev_init(struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
-
     memset(cpmac_priv, 0, sizeof(cpmac_priv_t));
+	if (is_config_nqos())
+	   cpmac_priv->config_nqos = 1;
     ether_setup(p_dev);
     p_dev->open = &cpmac_main_dev_open;
     p_dev->stop = &cpmac_main_dev_close;
@@ -509,7 +540,7 @@ void cpmac_main_dev_init(struct net_device *p_dev) {
 #   endif /*--- #if defined(CPMAC_TX_TIMEOUT) ---*/
     p_dev->flags &= ~(IFF_BROADCAST | IFF_MULTICAST);
     p_dev->flags |= cpmac_main_setup_configuration(&cpmac_priv->capabilities);
-    p_dev->tx_queue_len = 256;
+    p_dev->tx_queue_len = cpmac_priv->config_nqos ? 0 : 256;
     netif_carrier_off(p_dev);
 }
 
@@ -618,6 +649,7 @@ static void cpmac_mc_transmit(void *privatedata,
         dev_kfree_skb_any(skb);
         return;
     }
+
     cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     if(cpmac_priv->enable_vlan) {
         unsigned short tag;

@@ -394,8 +394,20 @@ static int mcgroupmember_change(struct mcgroup *grp,
    char buf[128];
 
    for (pp = &grp->members; (p = *pp) != 0;  pp = &p->next) {
-	  if (p->drv == drv && p->port == port && p->ipaddr == ipaddr)
+	  if (p->drv == drv && memcmp(p->ethaddr, ethaddr, ETH_ALEN) == 0) {
+		 if (p->port != port) {
+	        printk(KERN_DEBUG "mcfw: %u.%u.%u.%u now on other port %s:%d->%d\n",
+			                   NIPQUAD(p->ipaddr), drv->name, p->port, port);
+			p->port = port;
+		 }
+		 if (p->ipaddr != ipaddr) {
+	        printk(KERN_DEBUG "mcfw: %u.%u.%u.%u changes ip address to %u.%u.%u.%u (%s:%d)\n",
+			                   NIPQUAD(p->ipaddr), NIPQUAD(ipaddr),
+							   drv->name, p->port);
+		    p->ipaddr = ipaddr;
+		 }
 		 break;
+	  }
    }
 
    if ((p = *pp) == 0) {
@@ -896,11 +908,18 @@ void _mcfw_snoop_recv(struct mcfw_netdriver *drv,
 	  return;
    if ((iph = find_iph(skb)) == 0)
 	  return;
+   len = ((u8 *)iph) - skb->data;
+   if (skb->len < len + sizeof(struct iphdr))
+	  return;
+   iphlen = (iph->ihl<<2);
+   if (iphlen < sizeof(struct iphdr))
+	  return;
+   if (iph->version != 4)
+	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
    if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
 	  return;
-   iphlen = (iph->ihl<<2);
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))
@@ -995,11 +1014,18 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 	  return;
    if ((iph = find_iph(skb)) == 0)
 	  return;
+   len = ((u8 *)iph) - skb->data;
+   if (skb->len < len + sizeof(struct iphdr))
+	  return;
+   iphlen = (iph->ihl<<2);
+   if (iphlen < sizeof(struct iphdr))
+	  return;
+   if (iph->version != 4)
+	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
    if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
 	  return;
-   iphlen = (iph->ihl<<2);
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))

@@ -442,7 +442,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             /*-------------------------------------------------------------------------*\
                 Prüfen ob Filesystem mehr als 75% Voll ist 
             \*-------------------------------------------------------------------------*/
-            {
+            if(level == 0) {  /*--- recursives cleanup vermeiden, level ist im kernel Mode 1 ---*/
                 unsigned int Fuell = (unsigned int)E + Entry.Length; /*--- aktueller Fuellstand ---*/
                 Fuell *= 100;
                 Fuell /= TFFS_mtd->size;

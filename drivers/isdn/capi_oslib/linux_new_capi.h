@@ -1,13 +1,15 @@
 #ifndef _linux_new_capi_h_
 #define _linux_new_capi_h_
 
+#include <linux/wait.h>
+
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 enum _bt20_profile {
     bt20_profile_reserved    = 0,
     bt20_profile_cmtp        = 1,
     bt20_profile_dun         = 2,
-    bt20_profile_pan         = 3,   
+    bt20_profile_pan         = 3,
     bt20_profile_spp         = 4,   /*--- Serial Port Profile ---*/
     bt20_profile_fax         = 5,
     bt20_profile_lan         = 6,
@@ -82,7 +84,7 @@ enum _CapiErrors {
     ERR_RequestNotAllowedInThisState      = 0x3010,
 
     ERR_AnotherApplicationGotCall         = 0x3304,
-    
+
     ERR_L2CAP_No_Error                    = 0x6500,
     ERR_L2CAP_PSM_Not_Supported           = 0x6501,
     ERR_L2CAP_Security_Block              = 0x6502,
@@ -112,7 +114,7 @@ void CAPI_MESSAGE(unsigned int ApplId, unsigned char *Msg, unsigned int MsgLen);
 
 /*-------------------------------------------------------------------------------------*\
     Diese Function wird durch den CAPI Treiber aufgerufen nachdem CAPI vorhanden
-    ist. 
+    ist.
 \*-------------------------------------------------------------------------------------*/
 unsigned int APPLICATION_INIT(unsigned int FirstController);
 
@@ -134,10 +136,10 @@ unsigned int APPLICATION_INIT(unsigned int FirstController);
         ERR_NoError               0x0000
 
 \*-------------------------------------------------------------------------------------*/
-unsigned int CAPI_REGISTER(unsigned int MessageBufferSize, 
-                           unsigned int MaxNCCIs, 
-                           unsigned int WindowSize, 
-                           unsigned int B3BlockSize, 
+unsigned int CAPI_REGISTER(unsigned int MessageBufferSize,
+                           unsigned int MaxNCCIs,
+                           unsigned int WindowSize,
+                           unsigned int B3BlockSize,
                            unsigned int *ApplId);
 #define CAPI_REGISTER_MAJOR_FLAG        (1U << 30)
 #define CAPI_REGISTER_MINOR_FLAG        (1U << 31)
@@ -160,7 +162,7 @@ unsigned int CAPI_RELEASE(unsigned int ApplId);
     CAPI_PUT_MESSAGE:
 
     Voraussetzungen:
-        bei DATA_B3_REQ muß der Daten-Buffer mittels der Funktion 
+        bei DATA_B3_REQ muß der Daten-Buffer mittels der Funktion
         CAPI_NEW_DATA_B3_REQ_BUFFER(ApplId, NCCI) gealloceiert werden.
         (freigegeben wird er durch den Stack)
 
@@ -183,7 +185,7 @@ unsigned int CAPI_PUT_MESSAGE(unsigned int ApplId, unsigned char *CapiMessage);
 
     Voraussetzungen:
         der Buffer auf den pCapiMessage zeigt kann entweder durch die CAPI_GET_MESSAGE
-        funktion alloceiert werden (*pCapiMessage == NULL) oder zuvor selber angelegt 
+        funktion alloceiert werden (*pCapiMessage == NULL) oder zuvor selber angelegt
         werden.(*pCapiMessage != NULL)
 
         Wenn der Buffer durch die CAPI_GET_MESSAGE funktion allozeiert wurde ist dieser
@@ -202,6 +204,8 @@ unsigned int CAPI_PUT_MESSAGE(unsigned int ApplId, unsigned char *CapiMessage);
 
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_GET_MESSAGE(unsigned int ApplId, unsigned char **pCapiMessage, unsigned int Suspend);
+unsigned int CAPI_GET_MESSAGE_WAIT_QUEUE(unsigned int ApplId, wait_queue_head_t *rx_wait_queue,
+                                         wait_queue_head_t *tx_wait_queue);
 
 /*-------------------------------------------------------------------------------------*\
     NEU: CAPI_NEW_DATA_B3_REQ_BUFFER
@@ -211,7 +215,7 @@ unsigned int CAPI_GET_MESSAGE(unsigned int ApplId, unsigned char **pCapiMessage,
 
     Randbedingungen:
         Wenn eine CAPI_Funktion mit ERR_IllegalApplId zurückkehrt darf der Buffer
-        nicht mehr verwendet werden. Das gleichen gild nach dem Senden oder Empfangen eines 
+        nicht mehr verwendet werden. Das gleichen gild nach dem Senden oder Empfangen eines
         B3_DISCONNECT  (NCCI nicht mehr gültig)
 
     Parameter:
@@ -237,9 +241,9 @@ void CAPI_GET_MANUFACTURER(char *Buffer);
 /*-------------------------------------------------------------------------------------*\
     siehe CAPI Spec.
 \*-------------------------------------------------------------------------------------*/
-unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor, 
-                              unsigned int *pCAPIMinor, 
-                              unsigned int *pManufactuererMajor, 
+unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor,
+                              unsigned int *pCAPIMinor,
+                              unsigned int *pManufactuererMajor,
                               unsigned int *pManufactuererMinor);
 
 /*-------------------------------------------------------------------------------------*\

@@ -140,6 +140,7 @@ typedef struct {
     cpphy_cppi_t  cppi;
     cpphy_mdio_t  mdio;
     unsigned int  is_used;
+    unsigned int  is_nqos;
 } cpphy_global_t;
 
 typedef struct {

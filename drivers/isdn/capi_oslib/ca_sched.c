@@ -58,7 +58,11 @@ void capi_oslib_scheduler_timer_stop(void) {
 void capi_oslib_scheduler_timer_start(void) {
     capi_oslib_scheduler_timer.data = 0;
     capi_oslib_scheduler_timer.expires = jiffies + (HZ / 100); /*--- 10 ms ---*/
-    add_timer(&capi_oslib_scheduler_timer);
+    if (timer_pending(&capi_oslib_scheduler_timer)) {
+        mod_timer(&capi_oslib_scheduler_timer, capi_oslib_scheduler_timer.expires);
+    } else {
+        add_timer(&capi_oslib_scheduler_timer);
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\

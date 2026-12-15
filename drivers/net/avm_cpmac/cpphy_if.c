@@ -225,9 +225,9 @@ void cpphy_if_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     /* It does not work to check CB_EOQ_BIT here and restart dma if bit is set: Bug of cpmac? */
 
     if (!cppi->TxDmaActive) {
-      cppi->TxDmaActive = 1;
-      /* write CPPI TX HDP */
-      (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
+        cppi->TxDmaActive = 1;
+        /* write CPPI TX HDP */
+        (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
     }
 }
 
@@ -313,6 +313,8 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     if(CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)) {
         skb_trace(skb, 21);
         dev_kfree_skb_any(skb);
+        cppi->cpmac_priv->local_stats_tx_errors++;
+        DEB_TRC("[cpphy_if_data_to_phy] packet dropped!\n");
         return CPMAC_ERR_NOERR;
     }
 
@@ -504,7 +506,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                             break;
                         case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
                             ret = CPMAC_ERR_NOERR;
-                            /*--- tantos_dump(mdio); ---*/ /* FIXME */
+                            switch_dump(mdio);
                             break;
                         case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
                             ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
@@ -521,6 +523,19 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                             }
                             break;
 #                       endif /*--- #if defined(CPMAC_EXTERNAL_COMMAND_DEBUG) ---*/
+                        case AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG:
+                            ret = CPMAC_ERR_NOERR;
+                            ioctl_struct->u.result = mdio->cpmac_priv->wanport_keeptags;
+                            break;
+                        case AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP:
+                            {
+                                unsigned int port;
+				for(port = 0; port < 4; port++) {
+				    ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port];
+				}
+                                ret = CPMAC_ERR_NOERR;
+			    }
+			    break;
                         default:
                             ret = CPMAC_ERR_ILL_CONTROL;
                             break;

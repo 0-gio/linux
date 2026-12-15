@@ -83,6 +83,7 @@ obj-$(CONFIG_SCx200_GPIO) += scx200_gpio.o
 obj-$(CONFIG_GPIO_VR41XX) += vr41xx_giu.o
 obj-$(CONFIG_TANBAC_TB0219) += tb0219.o
 
+obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
 obj-$(CONFIG_WATCHDOG)	    += watchdog/
 obj-$(CONFIG_MWAVE)         += mwave/
 obj-$(CONFIG_AGP)           += agp/

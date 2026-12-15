@@ -353,26 +353,7 @@ extern unsigned int   skb_find_text(struct sk_buff *skb, unsigned int from,
 				    unsigned int to, struct ts_config *config,
 				    struct ts_state *state);
 
-#if defined(CONFIG_AVM_MIPS_PROFILING) 
-#include "linux/avm_profile.h"
-
-#if CONFIG_AVM_PROFILING_TRACE_MODE == 10
-static inline int skb_cloned(const struct sk_buff *skb);
-
-static inline void skb_trace(struct sk_buff *skb, int where)
-{
-	where = (where & 0x1f) << 1;
-	if (skb_cloned(skb)) where |= 0x1;
-    ohio_simple_profiling_log((unsigned int)skb,
-				KERNEL_PERFOMANCE_TRACE_SKB_ID(where));
-}
-#else
 #define skb_trace(skb, where)	do { } while (0)
-#endif
-
-#else /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/ 
-#define skb_trace(skb, where)	do { } while (0)
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/ 
 
 /* Internal */
 #define skb_shinfo(SKB)		((struct skb_shared_info *)((SKB)->end))

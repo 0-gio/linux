@@ -158,17 +158,13 @@ int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_libr
         return 1;
     }
 
-#if (CONFIG_FBOX_UBIK2 == 0)
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    disable_irq (capi_oslib_init_params->irq_num);
-#endif
     DEB_INFO("[avm_stack_attach] stack_library->cm_activate\n");
     stack_library->cm_activate();
-#if (CONFIG_FBOX_UBIK2 == 0)
 	stack_library->cm_handle_events();
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    enable_irq (capi_oslib_init_params->irq_num);
-#endif
 
     os_enable_scheduler();
     os_trigger_scheduler();

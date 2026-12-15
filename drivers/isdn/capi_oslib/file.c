@@ -557,13 +557,20 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
     unsigned int nr   = _IOC_NR(cmd);
     unsigned int size = _IOC_SIZE(cmd);
 
+    /*--- DEB_ERR("[ioctl] cmd: 0x%04x\n", cmd); ---*/
+    /*--- DEB_ERR("[ioctl] args: %d\n", args); ---*/
+    /*--- DEB_ERR("[ioctl] type: 0x%x\n", type); ---*/
+    /*--- DEB_ERR("[ioctl] nr: 0x%x\n", nr); ---*/
+    /*--- DEB_ERR("[ioctl] size: %d\n", size); ---*/
+
     if(type != 'C') {
-        DEB_ERR("[ioctl] type not 'C', was type %d, nr %d, size %d from %s\n", type, nr, cmd, current->comm);
+        DEB_ERR("[ioctl] type not 'C', was type %d, nr %d, size %d from %s\n", type, nr, size, current->comm);
         return -EFAULT;
     }
 
-    if(size) {
-        copy_from_user(&capi_ioctl_struct, (void *)args, size);
+    if(size > sizeof(capi_ioctl_struct)) {
+        DEB_ERR("[ioctl] size invalid, was %d from %s\n", size, current->comm);
+        return -EFAULT;
     }
 
     switch(nr) {
@@ -580,6 +587,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
                 unsigned char *b3_buffer;
                 short *p_Error = &capi_ioctl_struct.errcode;
 
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 DEB_INFO("[register] size=%u sizeof(capi_register_params)=%u sizeof(struct _extended_register)=%u\n",
                                     size, sizeof(capi_register_params), sizeof(struct _extended_register));
 
@@ -630,6 +643,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x06: /*--- #define	CAPI_GET_MANUFACTURER	_IOWR('C',0x06,int) ---*/	/* broken: wanted size 64 (CAPI_MANUFACTURER_LEN) */
             {
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 char *p_Manufacturer = (char *)&capi_ioctl_struct.manufacturer;
                 CAPI_GET_MANUFACTURER(p_Manufacturer);
                 size = strlen(p_Manufacturer);
@@ -637,6 +656,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x07: /*--- #define CAPI_GET_VERSION	_IOWR('C',0x07,struct capi_version) ---*/
             {
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 capi_version *p_capi_version = &capi_ioctl_struct.version;
                 status = CAPI_GET_VERSION( &p_capi_version->majorversion,
 	                                       &p_capi_version->minorversion,
@@ -652,6 +677,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x08: /*--- #define CAPI_GET_SERIAL		_IOWR('C',0x08,int) ---*/	/* broken: wanted size 8 (CAPI_SERIAL_LEN) */
             {
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 char *p_Serial = (char *)&capi_ioctl_struct.serial;
                 CAPI_GET_SERIAL_NUMBER(capi_ioctl_struct.contr, p_Serial);
                 size = strlen(p_Serial);
@@ -659,6 +690,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x09: /*--- #define CAPI_GET_PROFILE	_IOWR('C',0x09,struct capi_profile) ---*/
             {
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 capi_profile *p_capi_profile = &capi_ioctl_struct.profile;
                 unsigned char Buffer[64];
 
@@ -680,6 +717,7 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
         case 0x20: /*--- #define CAPI_MANUFACTURER_CMD	_IOWR('C',0x20, struct capi_manufacturer_cmd) ---*/
             {
                 /*--- capi_manufacturer_cmd *p_capi_manufacturer_cmd = &capi_ioctl_struct.cmd; ---*/
+                size = 0;
                 open_data->last_error = 0;
                 DEB_ERR("capi_get_version failed status=%d\n", status);
                 return -EIO;
@@ -689,6 +727,12 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
         \*----------------------------------------------------------------------------------*/
         case 0x21: /*--- #define CAPI_GET_ERRCODE	_IOR('C',0x21, __u16) ---*/
             {
+                if (args) {
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
+                } else {
+                    DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
+                    return -EFAULT;
+                }
                 short *p_Error = &capi_ioctl_struct.errcode;
                 *p_Error = open_data->last_error;
                 open_data->last_error = 0;
@@ -700,7 +744,7 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
         \*----------------------------------------------------------------------------------*/
         case 0x22: /*--- #define CAPI_INSTALLED		_IOR('C',0x22, __u16) ---*/
             {
-                short *p_Error = &capi_ioctl_struct.errcode;
+                size = 0;
 #if 0
                 if(capi_ioctl_struct.contr == 0) {
                     unsigned int controller;
@@ -718,10 +762,7 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
                 status = CAPI_INSTALLED(0);
 #endif
 
-                if(status == ERR_NoError) {
-                    *p_Error = status;
-                    size = sizeof(*p_Error);
-                } else {
+                if (status != ERR_NoError) {
                     open_data->last_error = status;
                     DEB_ERR("capi_installed failed status=%d\n", status);
                     return -EIO;

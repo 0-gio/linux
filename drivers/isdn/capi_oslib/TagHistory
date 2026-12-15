@@ -1,6 +1,44 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.19-r116-oslib_ohne_linux_capi_umgebung-capi_segmentierung
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+Profivoip: CAPI Segementierung gefixt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.18-r113-oslib_ohne_linux_capi_umgebung-ioctl_pointer_check
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+Oslib Warning free
+ioctl: Nur copy_from/to_user aufrufen, wenn Pointer != 0
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.17-r109-oslib_ohne_linux_capi_umgebung-ReleaseFix
+| Erzeugt mit SVN-Tagger Version 3.14.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.16-r106-oslib_ohne_linux_capi_umgebung-CAPI_GET_MESSAGE_WAIT_QUEUE
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_LABOR_MINI:
+- rfcntl.ko braucht jetzt CAPI_GET_MESSAGE_WAIT_QUEUE um parallel auf mehrere ApplIDs warten zu können.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.15-r103-oslib_ohne_linux_capi_umgebung-kfree-fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Potentiellen Absturz durch doppelte Freigabe in HOST_RELEASE() gefixt
+GU_RELEASE + LABORE
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.14-r100-oslib_ohne_linux_capi_umgebung-UR8:Ubuntu-7.04-bash-fix
 | Erzeugt mit SVN-Tagger Version 2.27.
 +----------------------------------------------------------------------+

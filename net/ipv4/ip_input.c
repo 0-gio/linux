@@ -346,6 +346,9 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 			if (ip_options_rcv_srr(skb))
 				goto drop;
 		}
+	} else {
+		struct ip_options *opt = &(IPCB(skb)->opt);
+		opt->optlen = 0;
 	}
 
 	return dst_input(skb);
@@ -418,6 +421,9 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 			goto drop;
 		}
 	}
+
+	/* Remove any debris in the socket control block */
+    memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
 
 	return NF_HOOK(PF_INET, NF_IP_PRE_ROUTING, skb, dev, NULL,
 		       ip_rcv_finish);

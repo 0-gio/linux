@@ -19,33 +19,72 @@
 #ifndef _avm_profile_h_
 #define _avm_profile_h_
 
-#if defined(CONFIG_AVM_MIPS_PROFILING)
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
-struct _avm_profile_data {
-    unsigned int addr;  /* obersten 3 bit geben die quelle an */
-#define KERNEL_PERFOMANCE_USR_TRACE         0x00000000
-#define KERNEL_PERFOMANCE_TRACE_SHARE       0x20000000
-#define KERNEL_PERFOMANCE_TRACE_SKB         0x40000000
-    /* pos maximal 4 Bit */
-#define KERNEL_PERFOMANCE_TRACE_SKB_ID(pos) (KERNEL_PERFOMANCE_TRACE_SKB | (pos << (29 - 6)))
-#define KERNEL_PERFOMANCE_TRACE_RESERVED1   0x60000000
-#define KERNEL_PERFOMANCE_TRACE_KERNEL      0x80000000
-#define KERNEL_PERFOMANCE_TRACE_VM          0xC0000000
-#define KERNEL_PERFOMANCE_TRACE_RESERVED2   0xA0000000
-#define KERNEL_PERFOMANCE_TRACE_RESERVED3   0xE0000000
-    unsigned int time;
+enum _avm_profile_data_type {
+    avm_profile_data_type_free,
+    avm_profile_data_type_text,
+    avm_profile_data_type_code_address_info,
+    avm_profile_data_type_data_address_info,
+    avm_profile_data_type_trace_skb,
+    avm_profile_data_type_hw_irq_begin,
+    avm_profile_data_type_hw_irq_end,
+    avm_profile_data_type_sw_irq_begin,
+    avm_profile_data_type_sw_irq_end,
+    avm_profile_data_type_timer_begin,
+    avm_profile_data_type_timer_end,
+    avm_profile_data_type_tasklet_begin,
+    avm_profile_data_type_tasklet_end,
+    avm_profile_data_type_hi_tasklet_begin,
+    avm_profile_data_type_hi_tasklet_end,
+    avm_profile_data_type_workitem_begin,
+    avm_profile_data_type_workitem_end,
+    avm_profile_data_type_cpphytx_begin,
+    avm_profile_data_type_cpphytx_end,
+    avm_profile_data_type_cpphyrx_begin,
+    avm_profile_data_type_cpphyrx_end,
+    avm_profile_data_type_func_begin,
+    avm_profile_data_type_func_end,
+    avm_profile_data_type_unknown
 };
 
-void ohio_simple_profiling_text(const  char *text);
-void ohio_simple_profiling_log(unsigned int addr, unsigned int id);
-void ohio_simple_profiling(struct pt_regs *regs);
-struct _avm_profile_data *ohio_simple_profiling_enable(unsigned int on, unsigned int *count);
+struct _avm_profile_data {
+    enum _avm_profile_data_type type : 16;
+    struct task_struct *curr;
+    unsigned int id : 16;
+    unsigned int addr;  /* obersten 3 bit geben die quelle an */
+    unsigned int time;
+    unsigned int total_access;
+    unsigned int total_activate;
+};
 
-#else /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
-#define ohio_simple_profiling_text(text)
-#define ohio_simple_profiling_log(addr, id)
-#define ohio_simple_profiling(regs)
-#define ohio_simple_profiling_enable(on, count)     NULL;
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
+void avm_simple_profiling_text(const  char *text);
+void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
+unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irqnum);
+struct _avm_profile_data *avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff);
+
+#include <asm/mips-boards/ohio.h>
+#include <asm/mach-ohio/hw_emif.h>
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_profile_sdramacess(void) {
+    struct EMIF_register_memory_map *OHIO_EMIF_register_memory_map = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
+    return OHIO_EMIF_register_memory_map->TotalAccesses; 
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_profile_sdramactivate(void) {
+    struct EMIF_register_memory_map *OHIO_EMIF_register_memory_map = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
+    return OHIO_EMIF_register_memory_map->TotalActivate; 
+}
+#define avm_profile_counter()   read_c0_count()
+
+#else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#define avm_profile_counter()
+#define avm_simple_profiling_text(text)
+#define avm_simple_profiling_log(type, addr, id)
+#define avm_simple_profiling(regs, irqnum)
+#define avm_simple_profiling_enable(on, count, timediff)     NULL;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #endif /*--- #ifndef _avm_profile_h_ ---*/

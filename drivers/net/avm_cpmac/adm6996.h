@@ -83,9 +83,17 @@
 #define REG_ADM_LC_PORT1_PVID   0x29
 #define REG_ADM_LC_PORT2_PVID   0x2a
 #define REG_ADM_LC_PORT34_PVID  0x2b
-#define REG_ADM_LC_PORT5_PVID   0x2c
+#define REG_ADM_LC_RACP         0x2c
+  #define ADM_CONF_RACP_P5VID_11_4         (0xff << 0)
+  #define ADM_CONF_RACP_TAG_SHIFT          (0x07 << 8)
+  #define ADM_CONF_RACP_TAG_SHIFT_SHIFT    8
 #define REG_ADM_LC_PHY_RESET    0x2f
 #define REG_ADM_LC_MISC_CONF    0x30
+  #define ADM_CONF_MISC_MCEB               (1 <<  5)
+  #define ADM_CONF_MISC_B                  (1 <<  7)
+  #define ADM_CONF_MISC_DP                 (1 <<  8)
+  #define ADM_CONF_MISC_DHCOL              (1 <<  9)
+  #define ADM_CONF_MISC_P4                 (1 << 12)
 #define REG_ADM_LC_BNDWDH_CTL0  0x31
 #define REG_ADM_LC_BNDWDH_CTL1  0x32
 #define REG_ADM_LC_BNDWDH_CTL_ENA   0x33

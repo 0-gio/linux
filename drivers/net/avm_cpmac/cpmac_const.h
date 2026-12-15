@@ -68,7 +68,7 @@
 #define CPMAC_VLAN_PUT_VLAN_ID(hdr_byte_ptr, vid)    *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_PRIO(hdr_byte_ptr) | ((vid) & 0xfff))
 #define CPMAC_VLAN_PUT_VLAN_PRIO(hdr_byte_ptr, prio) *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_ID(hdr_byte_ptr) | ((prio) << 12))
 
-#define CPMAC_ADM_PHY_PDN_TO 110
-#define CPMAC_ADM_PHY_PUP_TO 25
+#define CPMAC_ADM_PHY_PDN_TO 125
+#define CPMAC_ADM_PHY_PUP_TO 30
 
 #endif

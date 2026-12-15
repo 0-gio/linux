@@ -367,7 +367,9 @@ static struct file_operations proc_nwss_operations[] = {
 static int __init ioresources_init(void)
 {
 	struct proc_dir_entry *entry;
+#ifdef CONFIG_MIPS_UR8
     int i;
+#endif
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/

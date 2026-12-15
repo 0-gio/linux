@@ -38,11 +38,11 @@
 #define DEB_ERR(a...) printk(KERN_ERR "[cpmac] " a);
 #define DEB_WARN(a...) printk(KERN_WARNING "[cpmac] " a);
 /*--- #define DEB_INFO(a...) printk (KERN_INFO "[cpmac] " a); ---*/
-/*--- #define DEB_INFO(a...) printk (KERN_WARNING "[cpmac] " a); ---*/
+/*--- #define DEB_INFO(a...) printk (KERN_ERR "[cpmac] " a); ---*/
 #define DEB_INFO(a...)
-/*--- #define DEB_TRC(a...) printk(KERN_DEBUG a); ---*/
-/*--- #define DEB_TRC(a...) printk(KERN_INFO "[cpmac] " a); ---*/
+/*--- #define DEB_TRC(a...) printk(KERN_ERR "[cpmac] " a); ---*/
 #define DEB_TRC(a...)
-#define DEB_TEST(a...) DEB_ERR("[test] " a);
+/*--- #define DEB_TEST(a...) DEB_ERR("[test] " a); ---*/
+#define DEB_TEST(a...)
 
 #endif

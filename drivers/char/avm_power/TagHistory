@@ -1,6 +1,119 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.48-r153-trunk-SEMTECH_FIX_SPEEDPORT_701W
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Speedport 701: Semtech-Fix fuer OHIO
+             benoetigt zusaetzlich  kernel mit gleichen Namen.
+             Falls fuer Telekom kein neuer Kernel erlaubt, so muessen die erfolgten Aenderungen in einem 
+             kernel-branch und avm_power-branch eingepflegt werden ...
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.47-r148-trunk-PD_SPEED_ON_SUPPORT_ONLY_SLOWSPEED
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: aufgrund von RAM-Problemen: Profil pd_speed_on ermoeglicht nur noch Runtertakten
+            falls ins Spezialfaellen (Telekom 701) auch Hochtakten erwuenscht/notwendig: Verwendung von pd_speed_onfast
+           (Profile sind auch im Basis-Wiki beschrieben) 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.46-r145-trunk-TEMPERATURE_FOR_CTRLMGR
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+GU_RELEASE: speziell 7270: Temperaturwerte fuer ctrlmgr
+                            (Tag aber auch fuer alle anderen Anlagen verwenden)  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.45-r142-trunk-TEMPERATURE_EVENT_QS1
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: Dateien waren nicht komplett eingecheckt, vorhergehnder Tag ungültig!
+                 Temperatur-Event (hardwaretechnisch allerdings nur für 7270)
+                 Dieser Treiber setzt avm_new-Treiber gleiche Namens voraus
+                 Dieser Treiber ist Vorraussetzung für avm_dect-Treiber: svn-revision >= 438
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.44-r138-trunk-TEMPERATUR_EVENT
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Temperatur-Event (hardwaretechnisch allerdings nur für 7270)
+                  Dieser Treiber setzt avm_new-Treiber gleiche Namens voraus
+                  Dieser Treiber ist Vorraussetzung für avm_dect-Treiber: svn-revision >= 438
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.43-r136-trunk-SYSTEMSTATUS_3_FUER_120_MHZ_7270
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Energiemonitor: dort wurde fuer 7270 faelschlicherweise 125 MHz Systemtakt angezeigt - entsprechenden
+                  Systemstatus erweitert, so dass stattdessen korrekt 120 Mhz angezeigt wird
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.42-r132-trunk-FIX_SANGAM_BOOST_ON
+| Erzeugt mit SVN-Tagger Version 3.15.
++----------------------------------------------------------------------+
+GU_RELEASE: wichtiger Fix: betrifft alle Sangam-Boxen: DSP-BOOST wieder integriert !!!!
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.41-r128-trunk-Telefonprofile-Event_qs1
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: Telefonprofile-Event Fix - trigger fehlte
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.40-r124-trunk-TelefonProfile-Event
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: Telefon-Profile als Event,
+            Achtung! setzt AVM-Event-Treiber ab Tag 
+            svn://EmbeddedVM/home/SVN/drivers/led/tags/1.30-r180-trunk-TelefonProfile-Event
+            voraus!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.39-r121-trunk-UR8_USBPower_4_Generation
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: USB-Power-Support (GPIO-0). Achtung nur für UR8-Karten der 4. Generation (Aufkleber: 4-x) !!!!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.38-r117-trunk-Ur8_Slic1_Slic2_powerdownsupport
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Powerdownsupport fuer SLIC1/SLIC2 (ueber PCM-Register) Usage: siehe BasisWiki
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.37-r112-trunk-Ur8_Support_SlicPowerdown
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+ GU_RELEASE: UR8:  Support von SLIC-Powerdown/up (GPIO-Steuerung 40 V Hilfspannung) (echo MODE=power[down|up]_slics >/dev/avm_power)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.36-r109-trunk-UR8:Ubuntu-7.04-bash-fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.35-r106-trunk-UR8_initial
 | Erzeugt mit SVN-Tagger Version 2.27.
 +----------------------------------------------------------------------+

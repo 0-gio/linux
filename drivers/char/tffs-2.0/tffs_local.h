@@ -71,6 +71,7 @@ extern int tffs_mtd[2];
 struct _tffs_open {
     unsigned int init_flag;
     unsigned int id;
+    unsigned int panic_mode;
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;

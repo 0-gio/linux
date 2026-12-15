@@ -18,6 +18,7 @@
  *  2004-04-02	Scheduler domains code by Nick Piggin
  */
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/nmi.h>

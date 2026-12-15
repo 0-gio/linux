@@ -167,8 +167,8 @@ static void cpphy_mdio_timeout(cpphy_mdio_t *mdio) {
 void cpphy_mdio_event_dataupdate(cpphy_mdio_t *mdio) {
     /* Update LAN-LED-state */
     /* Switch LED control happens in cpphy_adm6996.c */
-    if(!mdio->cpmac_switch && (mdio->cpmac_priv->led_handle[mdio->cpmac_priv->inst] != 0)) {
-        avm_led_action_with_handle(mdio->cpmac_priv->led_handle[mdio->cpmac_priv->inst], 
+    if(!mdio->cpmac_switch && (mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle != 0)) {
+        avm_led_action_with_handle(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle, 
                                    (mdio->state == CPPHY_MDIO_ST_LINKED) ? avm_led_on 
                                                                          : avm_led_off);
     }
@@ -568,7 +568,8 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
 
     mdio->cpmac_priv = cpmac_priv;
     for(port = 0; port < CPMAC_MAX_LED_HANDLES; port++) {
-        mdio->cpmac_priv->led_handle[port] = 0;
+        mdio->cpmac_priv->led[port].handle = 0;
+        mdio->cpmac_priv->led[port].on = 0;
     }
 
     /*  MII not setup, Setup initial condition  */

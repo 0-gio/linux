@@ -134,10 +134,12 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
                 if(A->ApplContextRelease == NULL) {
                     N->RxBuffer[n].Buffer = CA_MALLOC(A->B3BlockSize);
                 }
+#if !defined(NDEBUG)
                 if(N->RxBuffer[n].Buffer == NULL)
                     DEB_WARN("[CA_NEW_NCCI] RxBuffer[%u] = NULL (%s)\n", n, current->comm);
                 else
                     DEB_INFO("[CA_NEW_NCCI] RxBuffer[%u] = 0x%p\n", n, N->RxBuffer[n].Buffer);
+#endif /*--- #if !defined(NDEBUG) ---*/
             }
 
             /*-------------------------------------------------------------------------*\
@@ -155,10 +157,12 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
                 if(A->ApplContextRelease == NULL) {
                     N->TxBuffer[n].Buffer = CA_MALLOC(A->AllocBlockSize);
                 }
+#if !defined(NDEBUG)
                 if(N->TxBuffer[n].Buffer == NULL)
                     DEB_WARN("[CA_NEW_NCCI] TxBuffer[%u] = NULL (%s)\n", n, current->comm);
                 else
                     DEB_INFO("[CA_NEW_NCCI] TxBuffer[%u] = 0x%p\n", n, N->TxBuffer[n].Buffer);
+#endif /*--- #if !defined(NDEBUG) ---*/
             }
             N->InUse      = _entry_in_use_;
             break;
@@ -374,8 +378,10 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
             break;
         }
     }
+#if !defined(NDEBUG)
     if(Index == N->TxWindowSize)
         DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d NCCI %x no free buffer\n", MapperId, NCCI);
+#endif/*--- #if !defined(NDEBUG) ---*/
 
     up(&A->Sema);
     /*--- DEB_INFO("CA_NEW_DATA_B3_REQ: done "); ---*/

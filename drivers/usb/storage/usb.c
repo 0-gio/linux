@@ -927,7 +927,8 @@ static int storage_probe(struct usb_interface *intf,
 	/* Filter out AVM mass storage devices... (copied from 2.4) =OS= 20060904 */
 	static struct { unsigned short vendorId, deviceId; } black_list[] = {
 
-		{ 0x057c, 0x62FF },
+        { 0x057c, 0x62FF }, /* WLAN v 1.1 */
+        { 0x057c, 0x84FF }, /* WLAN N */
 		{ 0x0000, 0x0000 }	/* Terminating entry */
 	} ;
 

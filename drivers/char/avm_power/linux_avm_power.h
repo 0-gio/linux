@@ -33,6 +33,9 @@
  *  2 low  clocks 
  *  0x10 Abfrage ob Piglet unabhängig von Systemfrequenz liefere 1 sonst 0
  *  verodert mit 0x80: Moeglichkeit testen, wenn möglich, so werden die Codecs allerdings auch gleich gestoppt!
+ *  UR8:
+ *  0x100: 40V disable
+ *  0x101: 40V enable
  *  
  *  speedup: 
  * state:
@@ -52,6 +55,13 @@
  * Initial sind Änderungen an der Clock nicht freigeschaltet
  *  ethernet: 
  *  siehe union  _powermanagment_ethernet_state
+ *
+ *  isdn:
+ *  state:  
+ *  0x10        SLIC 1 aus
+ *  0x11        SLIC 1 an
+ *  0x20        SLIC 2 aus
+ *  0x21        SLIC 2 an
 \*-------------------------------------------------------------------------------------*/
 void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentControl)(int state));
 
@@ -94,8 +104,9 @@ enum _powermanagment_device {
     powerdevice_usb_host    = 11,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_usb_client  = 12,       /*--- power_rate 100 % der Maximal-Last ---*/   
     powerdevice_charge      = 13,       /*--- power_rate in Milli-Watt ---*/
-    powerdevice_loadrate    = 14,       /*--- power_rate in (100 - % Idle-Wert) ---*/    
-    powerdevice_maxdevices  = 15        
+    powerdevice_loadrate    = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
+    powerdevice_temperature = 15,       /*--- power_rate in Grad Celcius ---*/    
+    powerdevice_maxdevices  = 16        
 };
 
 /*--------------------------------------------------------------------------------*\
