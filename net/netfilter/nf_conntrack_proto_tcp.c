@@ -10,8 +10,8 @@
 /*
 * Includes MaxLinear's changes dated: 2021.
 * Changed portions - Copyright 2020-2021, MaxLinear, Inc.
-* Includes Intel Corporation's changes dated: 2020.
-* Changed portions - Copyright 2020-2020, IntelCorporation.
+* Includes Intel Corporation's changes dated: 2014, 2018, 2020.
+* Changed portions - Copyright 2014-2020, IntelCorporation.
 */
 
 #include <linux/types.h>
@@ -864,8 +864,8 @@ static int tcp_packet(struct nf_conn *ct,
 		    || (ct->proto.tcp.last_dir == dir
 		        && ct->proto.tcp.last_index == TCP_RST_SET)) {
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-                /* There is no point in accelerating this CONNTRACK since it will be deleted. */
-                ti_hil_pp_event(TI_CT_NETFILTER_DELETE_CONNTRACK_SESSIONS, (void *)ct);
+			/* There is no point in accelerating this CONNTRACK since it will be deleted. */
+			ti_hil_pp_event(TI_CT_NETFILTER_DELETE_CONNTRACK_SESSIONS, (void *)ct);
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 			/* Attempt to reopen a closed/aborted connection.
 			 * Delete this connection and look up again. */
@@ -1052,14 +1052,14 @@ static int tcp_packet(struct nf_conn *ct,
         (list_empty(&ct->tuplehash[IP_CT_DIR_REPLY].pp_session_list_head)))
 #endif
 	{
-		if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
-				   skb, dataoff, th, pf)) {
-			spin_unlock_bh(&ct->lock);
-			return -NF_ACCEPT;
-		}
+	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
+			   skb, dataoff, th, pf)) {
+		spin_unlock_bh(&ct->lock);
+		return -NF_ACCEPT;
+	}
     }
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-	else
+    else
 	{
 		if (ct->tuplehash[dir].rst_tcp_win)
 		{
@@ -1069,7 +1069,7 @@ static int tcp_packet(struct nf_conn *ct,
 		}
 	}
 #endif
-    in_window:
+     in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
 	ct->proto.tcp.last_dir = dir;

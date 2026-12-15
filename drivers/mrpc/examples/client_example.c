@@ -7,7 +7,7 @@
  *
  * GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2016-2018 Intel Corporation.
+ *  Copyright(c) 2016 Intel Corporation.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -46,8 +46,7 @@
 #include <linux/mutex.h>
 #include <linux/workqueue.h>
 #include <linux/random.h>
-#include <linux/mrpc.h>
-#include <linux/platform_device.h>
+#include <linux/mrpc/mrpc.h>
 #include "mrpc_examples.h"
 
 #define MAX_NAME_SIZE   50
@@ -67,7 +66,7 @@ struct client {
 struct clients_database {
     struct list_head clients;
     struct mutex lock;
-    struct platform_device *pdev;
+    struct kobject *kobj;
 };
 
 typedef int (*client_func_t)(struct client *c, __u8 proc_id);
@@ -262,7 +261,7 @@ static client_func_t example_client_functions[] = {
  * Initiate an mrpc_call to proc <num> for all registered clients.
  * 
  * Usage:
- * echo <num> > /sys/device/platform/client_example/call
+ * echo <num> > /sys/mrpc_client_example/call
  * 
  * @param kobj
  * @param attr
@@ -271,8 +270,8 @@ static client_func_t example_client_functions[] = {
  * 
  * @return 0 for successs, error code otherwise
  */
-static ssize_t client_call(struct device *dev,
-                           struct device_attribute *attr,
+static ssize_t client_call(struct kobject *kobj,
+                           struct kobj_attribute *attr,
                            const char *buf, size_t n)
 {
     struct client *c;
@@ -300,7 +299,7 @@ static ssize_t client_call(struct device *dev,
  * all registered clients.
  * 
  * Usage:
- * echo <num> > /sys/device/platform/client_example/call_all
+ * echo <num> > /sys/mrpc_client_example/call_all
  * 
  * @param kobj
  * @param attr
@@ -309,8 +308,8 @@ static ssize_t client_call(struct device *dev,
  * 
  * @return 0 for success, error code otherwise
  */
-static ssize_t client_call_all(struct device *dev,
-                               struct device_attribute *attr,
+static ssize_t client_call_all(struct kobject *kobj,
+                               struct kobj_attribute *attr,
                                const char *buf, size_t n)
 {
     struct client *c;
@@ -335,12 +334,14 @@ static ssize_t client_call_all(struct device *dev,
     return n;
 }
 
-static DEVICE_ATTR(call, S_IWUSR|S_IWGRP, NULL, client_call);
-static DEVICE_ATTR(call_all, S_IWUSR|S_IWGRP, NULL, client_call_all);
+static struct kobj_attribute call_attribute =
+    __ATTR(call, S_IWUGO, NULL, client_call);
+static struct kobj_attribute call_all_attribute =
+    __ATTR(call_all, S_IWUGO, NULL, client_call_all);
 
 static struct attribute *client_attrs[] = {
-    &dev_attr_call.attr,
-    &dev_attr_call_all.attr,
+    &call_attribute.attr,
+    &call_all_attribute.attr,
     NULL
 };
 
@@ -349,13 +350,13 @@ static struct attribute_group client_attrs_group = {
 };
 
 /**
- * client_example_probe
- *
- * Probe the client example driver
- *
+ * client_example_init
+ * 
+ * Initialize the client example driver
+ * 
  * @return 0 for success, error code otherwise
  */
-static int client_example_probe(struct platform_device *pdev)
+static int __init client_example_init(void)
 {
     struct client *c, *tmp;
     int i, ret;
@@ -379,19 +380,24 @@ static int client_example_probe(struct platform_device *pdev)
         }
     }
 
-    dev_set_drvdata(&pdev->dev, &db);
-    db.pdev = pdev;
+    db.kobj = kobject_create_and_add("mrpc_client_example", NULL);
+    if (!db.kobj) {
+        ret = -ENOMEM;
+        goto out_mrpc_unreg;
+    }
 
-    ret = sysfs_create_group(&db.pdev->dev.kobj, &client_attrs_group);
+    ret = sysfs_create_group(db.kobj, &client_attrs_group);
     if (ret) {
         pr_err("sysfs_create_group failed (ret=%d)", ret);
-        return ret;
+        goto out_kobject_put;
     }
 
     return 0;
 
+out_kobject_put:
+    kobject_put(db.kobj);
 out_mrpc_unreg:
-        list_for_each_entry_safe(c, tmp, &db.clients, list) {
+    list_for_each_entry_safe(c, tmp, &db.clients, list) {
         mrpc_client_unregister(c->mrpc);
         list_del(&c->list);
         kfree(c);
@@ -401,87 +407,29 @@ out_mrpc_unreg:
 }
 
 /**
- * client_example_remove
- *
+ * client_example_exit
+ * 
  * Remove the client example driver
- *
- * @return 0
+ * 
+ * @return 0 for success, error code otherwise
  */
-static int client_example_remove(struct platform_device *pdev)
+static void __exit client_example_exit(void)
 {
     struct client *c, *tmp;
-    struct clients_database *priv = platform_get_drvdata(pdev);
 
+    sysfs_remove_group(db.kobj, &client_attrs_group);
+    kobject_put(db.kobj);
     list_for_each_entry_safe(c, tmp, &db.clients, list) {
         mrpc_client_unregister(c->mrpc);
         list_del(&c->list);
         kfree(c);
     }
-
-    sysfs_remove_group(&priv->pdev->dev.kobj, &client_attrs_group);
-
-    return 0;
-}
-
-static struct platform_driver client_example_driver = {
-    .driver = {
-    .name   = "client_example",
-    },
-    .probe = client_example_probe,
-    .remove = client_example_remove,
-};
-
-static struct platform_device *client_example_device;
-
-/**
- * client_example_init
- *
- * Init the client example driver
- *
- * @return 0 for success, error code otherwise
- */
-static int client_example_init(void)
-{
-    int ret;
-
-    ret = platform_driver_register(&client_example_driver);
-    if (ret < 0) {
-        pr_err("Failed to register client example platform driver: %d\n", ret);
-        return ret;
-    }
-
-    pr_debug("client example platform driver is registered");
-
-    client_example_device = platform_device_register_simple("client_example", -1, NULL, 0);
-    if (IS_ERR(client_example_device)) {
-        pr_err("Failed to register client example platform device\n");
-        platform_driver_unregister(&client_example_driver);
-        return PTR_ERR(client_example_device);
-    }
-
-    dev_info(&client_example_device->dev, "platform device is registered\n");
-
-    return 0;
-
-}
-
-/**
- * client_example_exit
- *
- * Remove the client example driver
- *
- * @return none
- */
-static void __exit client_example_exit(void)
-{
-    platform_device_unregister(client_example_device);
-    platform_driver_unregister(&client_example_driver);
 }
 
 /******************************************************/
 /**    Module Declarations                           **/
 /******************************************************/
-static_notifier_module_init(mrpc_ready, client_example_init);
+module_init(client_example_init);
 module_exit(client_example_exit);
 module_param(num_clients, uint, 0644);
 MODULE_PARM_DESC(num_clients, "number of clients");
