@@ -526,7 +526,6 @@ static int fuse_copy_fill(struct fuse_copy_state *cs)
 static int fuse_copy_do(struct fuse_copy_state *cs, void **val, unsigned *size)
 {
 	unsigned ncpy = min(*size, cs->len);
-
 	if (val) {
 		if (cs->write)
 			memcpy(cs->buf, *val, ncpy);
@@ -552,7 +551,6 @@ static int fuse_copy_page(struct fuse_copy_state *cs, struct page *page,
 		memset(mapaddr, 0, PAGE_SIZE);
 		kunmap_atomic(mapaddr, KM_USER1);
 	}
-
 	while (count) {
 		int err;
 		if (!cs->len && (err = fuse_copy_fill(cs)))
@@ -567,7 +565,6 @@ static int fuse_copy_page(struct fuse_copy_state *cs, struct page *page,
 	}
 	if (page && !cs->write)
 		flush_dcache_page(page);
-
 	return 0;
 }
 
@@ -590,7 +587,6 @@ static int fuse_copy_pages(struct fuse_copy_state *cs, unsigned nbytes,
 		count = min(nbytes, (unsigned) PAGE_SIZE);
 		offset = 0;
 	}
-
 	return 0;
 }
 
@@ -772,7 +768,6 @@ static ssize_t fuse_dev_read(struct kiocb *iocb, const struct iovec *iov,
 			queue_interrupt(fc, req);
 		spin_unlock(&fc->lock);
 	}
-
 	return reqsize;
 
  err_unlock:

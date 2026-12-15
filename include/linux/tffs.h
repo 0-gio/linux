@@ -186,7 +186,6 @@ enum _tffs_id {
     FLASH_FS_ID_MAILDXML            = 0xD4,   /* /var/flash/maild.xml */
     FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
-    FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -200,7 +199,6 @@ enum _tffs_id {
     FLASH_FS_PRODUCTID            = 0x0101,
     FLASH_FS_SERIALNUMBER         = 0x0102,
     FLASH_FS_DMC                  = 0x0103,
-    FLASH_FS_HWSUBREVISION        = 0x0104,
 
     /*--- kleiner erster Buchstaben ---*/
     FLASH_FS_AUTOLOAD             = 0x0181,
@@ -410,13 +408,12 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@G" },
+    { FLASH_FS_TABLE_VERSION,     "@10" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
     { FLASH_FS_DMC,               "DMC" },
     { FLASH_FS_HWREVISION,        "HWRevision" },
-    { FLASH_FS_HWSUBREVISION,     "HWSubRevision" },
     { FLASH_FS_PRODUCTID,         "ProductID" },
     { FLASH_FS_SERIALNUMBER,      "SerialNumber" },
 

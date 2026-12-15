@@ -30,11 +30,10 @@
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <linux/device.h>
 
 #define AVM_EVENT_INTERNAL
 #include <linux/avm_event.h>
@@ -48,10 +47,6 @@
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
 #endif 
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define AVM_EVENT_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  *  2.4 Kernel H-Files
@@ -105,12 +100,8 @@ int __init avm_event_init(void) {
     int reason;
 
     DEB_INFO("[avm_event] register_chrdev_region()\n");
-#if defined(AVM_EVENT_UDEV)
-    reason = alloc_chrdev_region(&avm_event.device, 0, 1, "avm_event");
-#else /*--- #if defined(AVM_EVENT_UDEV) ---*/
     avm_event.device = MKDEV(AVM_EVENT_MAJOR, 0);
     reason = register_chrdev_region(avm_event.device, 1, "avm_event");
-#endif
     if(reason) {
         DEB_ERR("[avm_event] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
@@ -151,11 +142,6 @@ int __init avm_event_init(void) {
         DEB_ERR("[avm_event] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
-#if defined(AVM_EVENT_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    avm_event.osclass = class_create(THIS_MODULE, "avm_event");
-    device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
 #else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/ 
     avm_event.minor   = 0;
 	avm_event.devfs_handle = devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT, avm_event.major, avm_event.minor,
@@ -184,10 +170,6 @@ void avm_event_cleanup(void) {
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
-#if defined(AVM_EVENT_UDEV)
-    device_destroy(avm_event.osclass, 1);
-    class_destroy(avm_event.osclass);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
     cdev_del(avm_event.cdev); /* Delete char device */
     avm_event_deinit2();
     unregister_chrdev_region(avm_event.device, 1);
@@ -228,7 +210,7 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_event_open(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_event_open(struct inode *inode, struct file *filp) {
     struct _avm_event_open_data *open_data;
 
     DEB_INFO("[%s]: avm_event_open:\n", "avm_event");
@@ -270,7 +252,7 @@ static int avm_event_open(struct inode *inode __attribute__((unused)), struct fi
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_event_close(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_event_close(struct inode *inode, struct file *filp) {
 
     DEB_INFO("[%s]: avm_event_close:\n", "avm_event");
 
@@ -342,7 +324,7 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos __attribute__((unused))) {
+static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     unsigned int status;
     unsigned char *data;
     unsigned int data_length;

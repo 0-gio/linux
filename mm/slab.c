@@ -884,7 +884,6 @@ static void __slab_error(const char *function, struct kmem_cache *cachep,
 	printk(KERN_ERR "slab error in %s(): cache `%s': %s\n",
 	       function, cachep->name, msg);
 	dump_stack();
-    BUG();
 }
 
 #ifdef CONFIG_NUMA

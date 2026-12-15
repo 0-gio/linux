@@ -100,7 +100,7 @@ arch_initcall(ikf68xx_platform_init);
 /*------------------------------------------------------------------------------------------*\
  * NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND NAND 
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MTD_NAND_DIRECT_AVM) || defined(CONFIG_MTD_NAND_COMPLETE_AVM)
+#ifdef CONFIG_MTD_NAND_DIRECT_AVM
 
 #define SZ_512K             0x00020000
 #define NAND_BLOCK_SIZE     SZ_128K
@@ -108,7 +108,6 @@ arch_initcall(ikf68xx_platform_init);
 static struct mtd_partition direct_avm_nand_partitions[] = {
     {
         .offset = 0,
-#if 0
         .size   = 100 * (1 << 20),
         .name   = "nand-swap"
     },
@@ -120,9 +119,6 @@ static struct mtd_partition direct_avm_nand_partitions[] = {
     {
         .offset = 100 * (1 << 20) + 100 * (1 << 20), /*--- direct_avm_nand_partitions[0].size + direct_avm_nand_partitions[1].size, ---*/
         .size   = DIRECT_NAND_SIZE - (100 * (1 << 20) + 100 * (1 << 20)), /*--- direct_avm_nand_partitions[0].size + direct_avm_nand_partitions[1].size, ---*/
-#else
-        .size   = DIRECT_NAND_SIZE,
-#endif
         .name   = "nand-filesystem"
     }
 };
@@ -137,7 +133,7 @@ static struct direct_avm_nand_platdata direct_avm_nand_platform_data = {
 	.addr_ale = (1 << 15),
 #endif /*--- #if defined(CONFIG_MTD_NAND_DIRECT_AVM_ADDR) ---*/
 	.gpio_rdy0 = CONFIG_MTD_NAND_DIRECT_AVM_READY0,
-#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO) || defined(CONFIG_MTD_NAND_COMPLETE_AVM)
+#if defined(CONFIG_MTD_NAND_DIRECT_AVM_GPIO)
 	.gpio_rdy1 = CONFIG_MTD_NAND_DIRECT_AVM_READY1,
     .gpio_nwp  = CONFIG_MTD_NAND_DIRECT_AVM_NWP,
     .gpio_nce0 = CONFIG_MTD_NAND_DIRECT_AVM_NCE0,

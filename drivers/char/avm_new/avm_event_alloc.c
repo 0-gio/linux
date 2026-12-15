@@ -28,7 +28,7 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -90,7 +90,7 @@ struct _avm_event_queue free_Datas;
 \*------------------------------------------------------------------------------------------*/
 static int atomic_sub_and_test_zero(unsigned int *Addr, unsigned int value) {
     int ret = 0;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
     if(*Addr) {
         *Addr -= value;
@@ -210,7 +210,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_data *avm_event_alloc_data(void) {
     struct _avm_event_data *D;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
 
     if(free_Datas.rx == free_Datas.tx) {
@@ -235,7 +235,7 @@ struct _avm_event_data *avm_event_alloc_data(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_data(struct _avm_event_data *D) {
-    unsigned long flags;
+    int flags;
 
     if(atomic_sub_and_test_zero(&(D->link_count), 1) == 0) {
         return;
@@ -259,7 +259,7 @@ void avm_event_free_data(struct _avm_event_data *D) {
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_item *avm_event_alloc_item(void) {
     struct _avm_event_item *I;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
 
     if(free_Items.rx == free_Items.tx) {
@@ -281,7 +281,7 @@ struct _avm_event_item *avm_event_alloc_item(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_item(struct _avm_event_item *I) {
-    unsigned long flags;
+    int flags;
 
     if(I->data) {
         avm_event_free_data((struct _avm_event_data *) I->data);

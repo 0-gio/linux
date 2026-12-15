@@ -177,7 +177,6 @@ static __inline void direct_avm_nand_address_latch_enable(struct direct_avm_nand
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
 void signal_led(int _signal_led, int on) {
     int index;
     static int once = 1;
@@ -199,7 +198,6 @@ void signal_led(int _signal_led, int on) {
     /*--- printk("[%d] %s\n", index, on ? "high" : "low"); ---*/
     avm_gpio_out_bit(index, on);
 }
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -207,11 +205,6 @@ unsigned int last_cmd = 0xAA;
 
 static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int ctrl) {
 	struct direct_avm_nand *direct_avm_nand = direct_avm_nand_getpriv(mtd);
-    void dummy_read(void) {
-        volatile unsigned char *p_dummy = (volatile unsigned char *)0xBF000000;
-        volatile unsigned char dummy;
-        dummy = *p_dummy;
-    }
 
 	if (ctrl & NAND_CTRL_CHANGE) {
         DBG_DEBUG("[DIRECT_NAND] CHANGE: 0x%x ", ctrl);
@@ -226,7 +219,6 @@ static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int
             DBG_PRINTK("CLE == 1 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_cle, 1);
         } else {
-            dummy_read();
             DBG_PRINTK("CLE == 0 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_cle, 0);
         }
@@ -234,7 +226,6 @@ static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int
             DBG_PRINTK("ALE == 1 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_ale, 1);
         } else {
-            dummy_read();
             DBG_PRINTK("ALE == 0 ");
             avm_gpio_out_bit(direct_avm_nand->plat.gpio_ale, 0);
         }
@@ -245,8 +236,73 @@ static void direct_avm_nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int
 		return;
     }
 
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+#if defined(DIRECT_NAND_USE_READY_SEMA)
+#if 0
+    if((cmd & NAND_CLE) == NAND_CLE) {
+        last_cmd = cmd & 0xFF;
+        switch(cmd & 0xFF) {
+            default:
+            case 0x70:
+                break;
+            case 0xD0:
+                del_timer(&direct_nand_ready_timer);
+                direct_nand_ready_timer.expires = jiffies + HZ;
+                direct_nand_ready_timer.data = (unsigned long)"ERASE";
+                goto use_interrupt;
+
+            case 0x30:
+            case 0x31:
+            case 0x34:
+            case 0xE0:
+                del_timer(&direct_nand_ready_timer);
+                direct_nand_ready_timer.expires = jiffies + 2;
+                direct_nand_ready_timer.data = (unsigned long)"READ";
+                goto use_interrupt;
+
+            case 0x10:
+            case 0x15:
+                del_timer(&direct_nand_ready_timer);
+                direct_nand_ready_timer.expires = jiffies + 2;
+                direct_nand_ready_timer.data = (unsigned long)"WRITE";
+                goto use_interrupt;
+
+            case 0x90:
+                del_timer(&direct_nand_ready_timer);
+                direct_nand_ready_timer.expires = jiffies + 2;
+                direct_nand_ready_timer.data = (unsigned long)"STATUS";
+                goto use_interrupt;
+
+            use_interrupt:
+                {
+                    unsigned int index = direct_avm_nand->plat.current_chip;
+                    if((index != 0) && (index != 1)) {
+                        printk(KERN_ERR "[%s] illegal index %d set to 0\n", __FUNCTION__, index);
+                        index = 0;
+                    }
+signal_led(1,1);
+                    /*--- sema_init(&direct_nand_ready_sema, 0); ---*/
+                    add_timer(&direct_nand_ready_timer);
+                    /*--- ikan_gpio_enable_irq(direct_nand_ready_irq_handle[index]); ---*/
+                    /*--- printk(KERN_ERR "[%s] sema_init (cmd=0x%x)\n", __FUNCTION__, cmd & 0xFF); ---*/
+                    /*--- dump_stack(); ---*/
+                }
+        }
+#if 0
+    } else {
+signal_led(1,1);
+        del_timer(&direct_nand_ready_timer);
+        sema_init(&direct_nand_ready_sema, 0);
+        direct_nand_ready_timer.expires = jiffies + 2;
+        direct_nand_ready_timer.data = (unsigned long)"OTHER";
+        add_timer(&direct_nand_ready_timer);
+#endif
+    }
+#endif /*--- #if defined(DIRECT_NAND_USE_READY_SEMA) ---*/
+#endif
+
     DBG_DEBUG("[DIRECT_NAND] write 1 byte 0x%x to 0x%x\n", cmd & 0xFF, (unsigned int)direct_avm_nand->nand_chip.IO_ADDR_W);
-    /*--- printk(KERN_ERR "[DIRECT_NAND] write 1 byte 0x%x to 0x%x\n", cmd & 0xFF, (unsigned int)direct_avm_nand->nand_chip.IO_ADDR_W); ---*/
 	/*--- writeb(cmd, direct_avm_nand->nand_chip.IO_ADDR_W); ---*/
 	/*--- *((volatile unsigned short * )direct_avm_nand->nand_chip.IO_ADDR_W) = ((cmd & 0xFF) << 8) | (cmd & 0xFF); ---*/
 	*((volatile unsigned short * )direct_avm_nand->nand_chip.IO_ADDR_W) = (cmd & 0xFF);
@@ -322,7 +378,7 @@ static void direct_avm_nand_devready_timer(unsigned long date) {
     else
         text = "unbekannt";
 
-    /*--- printk(KERN_ERR "[%s] up (%s) cmd=0x%x\n", __FUNCTION__, text, last_cmd); ---*/
+    printk(KERN_ERR "[%s] up (%s) cmd=0x%x\n", __FUNCTION__, text, last_cmd);
     del_timer(&direct_nand_ready_timer);
 /*--- signal_led(0,0); ---*/
     up(&direct_nand_ready_sema);
@@ -349,7 +405,7 @@ static int direct_avm_nand_devready_interrupt(unsigned int mask, unsigned int in
     if(value_queue[index].write == value_queue[index].read) {
         printk(KERN_ERR "[%s/%d] queue overflow\n", __FUNCTION__, index);
     }
-/*--- signal_led(1,0); ---*/
+signal_led(1,0);
     up(&direct_nand_ready_sema);
     return mask;
 }
@@ -377,9 +433,9 @@ static int direct_avm_nand_devready(struct mtd_info *mtd) {
     unsigned int index = direct_avm_nand->plat.current_chip;
     /*--- printk(KERN_ERR "[%s] down\n", __FUNCTION__); ---*/
     /*--- dump_stack(); ---*/
-/*--- signal_led(0,1); ---*/
+signal_led(0,1);
     ret = down_interruptible(&direct_nand_ready_sema);
-/*--- signal_led(0,0); ---*/
+signal_led(0,0);
     if(ret != 0) {
         printk(KERN_ERR "[%s] down_interruptable failed ret=%d\n", __FUNCTION__, ret);
         return ret;

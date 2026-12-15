@@ -128,7 +128,7 @@ static unsigned int Write(struct socket *sock, unsigned char* buffer, unsigned l
 /*-------------------------------------------------------------------------------------*\
  * may block while connecting...
 \*-------------------------------------------------------------------------------------*/
-static int E1Tx_Transparent(void *unused __attribute__((unused)))
+static int E1Tx_Transparent(void *unused)
 {
 	
 	int len;
@@ -284,7 +284,7 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 				}
 
 				if (((int)Write(MainSocket, &txbuffer[txout_count], len, 0)) > 0) {
-					if (txout_count >= (int)(sizeof(txbuffer) - len)) txout_count = 0;
+					if (txout_count >= (sizeof(txbuffer) - len)) txout_count = 0;
 					else txout_count += len;
 #if defined(TRANSP_DEBUG)
 					CA_PRINTF("E1Tx_Transparent(): %d bytes sent\n", len);

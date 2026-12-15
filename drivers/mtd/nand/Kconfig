@@ -267,18 +267,14 @@ config MTD_NAND_NANDSIM
 	  MTD nand layer.
 
 config MTD_NAND_DIRECT_AVM
-	tristate "Support for the AVM Direct-NAND low level Interface"
-	depends on MTD_NAND && MTD_PARTITIONS 
+	tristate "Support for the AVM Direct-NAND Interface"
+	depends on MTD_NAND && MTD_PARTITIONS
 	help
         Support for the Direct-NAND Interface by AVM
 
-config MTD_NAND_COMPLETE_AVM
-	tristate "Support for the complete AVM NAND driver"
-	depends on MTD_NAND && MTD_PARTITIONS && !MTD_NAND_DIRECT_AVM
-
 choice 
 	prompt "Type of AVM NAND Interface"
-    depends on MTD_NAND_DIRECT_AVM || MTD_NAND_COMPLETE_AVM
+    depends on MTD_NAND_DIRECT_AVM
 	default MTD_NAND_DIRECT_AVM_ADDR
 
 config MTD_NAND_DIRECT_AVM_ADDR
@@ -291,63 +287,63 @@ endchoice
 
 config MTD_NAND_DIRECT_AVM_DATA
 	hex "Base of the data reagion used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && ( MTD_NAND_DIRECT_AVM || MTD_NAND_COMPLETE_AVM )
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM 
     default 0xBE000000
 	help
         Address used by the AVM Direct-NAND Interface for data access
 
 config MTD_NAND_DIRECT_AVM_CONTROL
 	hex "Base of the control reagion used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_ADDR
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_ADDR
     default 0xBC000000
 	help
         Address used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_READY0
 	int "GPIO number for the ready signal for nand chip 0 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && ( MTD_NAND_DIRECT_AVM_ADDR || MTD_NAND_DIRECT_AVM_GPIO )
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM
     default 7
 	help
         GPIO number for the ready signal for nand chip 0 used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_READY1
 	int "GPIO number for the ready signal for nand chip 1 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS &&  MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM
     default 7
 	help
         GPIO number for the ready signal for nand chip 1 used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_NCE0
 	int "GPIO number for the /CE signal for chip 0 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_GPIO
     default 16
 	help
         GPIO number for the /CE signal for chip 0 used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_NCE1
 	int "GPIO number for the /CE signal for chip 1 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_GPIO
     default 16
 	help
         GPIO number for the /CE signal for chip 1 used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_ALE
 	int "GPIO number for the ALE signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_GPIO
     default 18
 	help
         GPIO number for the ALE signal used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_CLE
 	int "GPIO number for the CLE signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_GPIO
     default 17
 	help
         GPIO number for the CLE signal used by the AVM Direct-NAND Interface for flash control
 
 config MTD_NAND_DIRECT_AVM_NWP
 	int "GPIO number for the /WP signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
+	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM && MTD_NAND_DIRECT_AVM_GPIO
     default 19
 	help
         GPIO number for the /WP signal used by the AVM Direct-NAND Interface for flash control

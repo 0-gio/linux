@@ -88,9 +88,8 @@ static inline struct net_device *capi_device(void)
 #endif
            "cpmac0");
    if (capi_netdev)
-      printk(KERN_NOTICE "capi_oslib: device %s now there.\n", capi_netdev->name);
-   return capi_netdev;
-   return capi_netdev;
+      printk(KERN_NOTICE "capi_oslib: device %s now there.\n",
+             capi_netdev->name);
 }
 
 /*-------------------------------------------------------------------------------------*\
@@ -509,7 +508,7 @@ static void capi_oslib_socket_get
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
-static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt __attribute__((unused)), struct net_device* orig_dev __attribute__((unused)))
+static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device* orig_dev)
 #else
 static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 #endif
@@ -785,7 +784,7 @@ static struct packet_type rcapi_packet_type = {
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static int capi_oslib_netdev_notifier_event(struct notifier_block *notifier __attribute__((unused)),
+static int capi_oslib_netdev_notifier_event(struct notifier_block *notifier,
                                        unsigned long event, void *ptr)
 {
    struct net_device *dev = (struct net_device *) ptr;

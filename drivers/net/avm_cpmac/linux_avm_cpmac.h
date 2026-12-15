@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -59,7 +59,6 @@
 #define AVM_CPMAC_IOCTL_INFO       (SIOCDEVPRIVATE + 0)
 #define AVM_CPMAC_IOCTL_SET_CONFIG_N (SIOCDEVPRIVATE + 5)
 #define AVM_CPMAC_IOCTL_GET_CONFIG_N (SIOCDEVPRIVATE + 6)
-
 
 #define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 3)
 
@@ -159,17 +158,15 @@ typedef struct {
 /*------------------------------------------------------------------------------------------*\
  * Configuration structure for all cpmac related ioctl configuration                        *
  *                                                                                          *
- *   type             - Type of configuration included in this structure                    *
+ *   type            - Type of configuration included in this structure                     *
  *                                                                                          *
- *   switch_mode      - Mode of the switch with information about used VIDs                 *
+ *   switch_mode     - Mode of the switch with information about used VIDs                  *
  *                                                                                          *
- *   switch_config    - Used for special mode, that is freely configurable                  *
+ *   switch_config   - Used for special mode, that is freely configurable                   *
  *                                                                                          *
- *   switch_register  - Direct access to switch registers                                   *
+ *   switch_register - Direct access to switch registers                                    *
  *                                                                                          *
- *   phy_power_setup  - Configuration of the power policy for the switch PHYs               *
- *                                                                                          *
- *   config_port_vlan - Add LAN port to the VLAN of the WAN                                 *
+ *   phy_power_setup - Configuration of the power policy for the switch PHYs                *
  *                                                                                          *
 \*------------------------------------------------------------------------------------------*/
 
@@ -191,8 +188,6 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10
 #define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11
 #define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12
-#define AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN          0x13
-#define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16
 
 
 struct avm_cpmac_ioctl_struct {
@@ -211,10 +206,6 @@ struct avm_cpmac_ioctl_struct {
         unsigned int result;                        /* GET_WAN_KEEPTAG, GET_BYTES_IN_WAN */
         unsigned short port_out_vid_map[4];         /* GET_PORT_OUT_VID_MAP */
         unsigned int value;                         /* GET_SWITCH_REGISTER_DUMP, SET_PPPOA */
-        struct {
-            unsigned char port;
-            unsigned short vid;
-        } config_port_vlan;                         /* ADD_PORT_TO_WAN */
     } u;
 };
 

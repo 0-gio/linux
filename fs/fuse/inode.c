@@ -19,8 +19,6 @@
 #include <linux/random.h>
 #include <linux/sched.h>
 
-
-
 MODULE_AUTHOR("Miklos Szeredi <miklos@szeredi.hu>");
 MODULE_DESCRIPTION("Filesystem in Userspace");
 MODULE_LICENSE("GPL");
@@ -58,8 +56,6 @@ static struct inode *fuse_alloc_inode(struct super_block *sb)
 	fi->i_time = 0;
 	fi->nodeid = 0;
 	fi->nlookup = 0;
-	INIT_LIST_HEAD(&fi->write_files);
-
 	fi->forget_req = fuse_request_alloc();
 	if (!fi->forget_req) {
 		kmem_cache_free(fuse_inode_cachep, inode);
@@ -72,7 +68,6 @@ static struct inode *fuse_alloc_inode(struct super_block *sb)
 static void fuse_destroy_inode(struct inode *inode)
 {
 	struct fuse_inode *fi = get_fuse_inode(inode);
-	//BUG_ON(!list_empty(&fi->write_files));
 	if (fi->forget_req)
 		fuse_request_free(fi->forget_req);
 	kmem_cache_free(fuse_inode_cachep, inode);
@@ -110,9 +105,6 @@ static int fuse_remount_fs(struct super_block *sb, int *flags, char *data)
 {
 	if (*flags & MS_MANDLOCK)
 		return -EINVAL;
-
-	/* Writes are synchronous anyway, also see O_SYNC */
-	*flags &= ~MS_SYNCHRONOUS;
 
 	return 0;
 }
@@ -543,12 +535,8 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 	if (sb->s_flags & MS_MANDLOCK)
 		return -EINVAL;
 
-	/* Writes are synchronous anyway, also see O_SYNC */
-	sb->s_flags &= ~MS_SYNCHRONOUS;
-
 	if (!parse_fuse_opt((char *) data, &d, is_bdev))
 		return -EINVAL;
-
 
 	if (is_bdev) {
 #ifdef CONFIG_BLOCK
@@ -556,10 +544,9 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 			return -EINVAL;
 #endif
 	} else {
-		sb->s_blocksize = PAGE_CACHE_SIZE * FUSE_MAX_PAGES_PER_REQ;  // 4096* 32
-		sb->s_blocksize_bits = 17;  // ilog2(sb->s_blocksize);
+		sb->s_blocksize = PAGE_CACHE_SIZE;
+		sb->s_blocksize_bits = PAGE_CACHE_SHIFT;
 	}
-
 	sb->s_magic = FUSE_SUPER_MAGIC;
 	sb->s_op = &fuse_super_operations;
 	sb->s_maxbytes = MAX_LFS_FILESIZE;
@@ -714,6 +701,7 @@ static void fuse_inode_init_once(void *foo, struct kmem_cache *cachep,
 static int __init fuse_fs_init(void)
 {
 	int err;
+
 	err = register_filesystem(&fuse_fs_type);
 	if (err)
 		goto out;

@@ -159,7 +159,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	kmem_cache_t *cache;
 	struct skb_shared_info *shinfo;
 	struct sk_buff *skb;
-	u8 *data = NULL;
+	u8 *data;
 
 	cache = fclone ? skbuff_fclone_cache : skbuff_head_cache;
 
@@ -170,19 +170,12 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 
 	/* Get the DATA. Size must match skb_add_mtu(). */
 	size = SKB_DATA_ALIGN(size);
-#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
-	if( ap_get_cluster_ptr != NULL )
-		data =  (u8*)(*ap_get_cluster_ptr)(skb,size + sizeof(struct skb_shared_info));
-	if(data == NULL)
-#endif
-	{
-		data = kmalloc_track_caller(size + sizeof(struct skb_shared_info),
-				gfp_mask);
-		if (!data)
-			goto nodata;
+	data = kmalloc_track_caller(size + sizeof(struct skb_shared_info),
+			gfp_mask);
+	if (!data)
+		goto nodata;
 
-		memset(skb, 0, offsetof(struct sk_buff, truesize));
-	}
+	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
 	skb->head = data;
@@ -249,11 +242,18 @@ struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 
 	/* Get the DATA. */
 	size = SKB_DATA_ALIGN(size);
-	data = kmem_cache_alloc(cp, gfp_mask);
-	if (!data)
-		goto nodata;
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+    if( ap_get_cluster_ptr != NULL )
+        data =  (u8*)(*ap_get_cluster_ptr)(skb,size + sizeof(struct skb_shared_info));
+    if(data == NULL)
+#endif
+        {
+	    data = kmem_cache_alloc(cp, gfp_mask);
+        if (!data)
+            goto nodata;
+        memset(skb, 0, offsetof(struct sk_buff, truesize));
+    }
 
-	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
     skb->uniq_id = global_uniq_id++ & 0xffffff;
@@ -336,11 +336,20 @@ static void skb_release_data(struct sk_buff *skb)
 	if (!skb->cloned ||
 	    !atomic_sub_return(skb->nohdr ? (1 << SKB_DATAREF_SHIFT) + 1 : 1,
 			       &skb_shinfo(skb)->dataref)) {
+		if (skb_shinfo(skb)->nr_frags) {
+			int i;
+			for (i = 0; i < skb_shinfo(skb)->nr_frags; i++)
+				put_page(skb_shinfo(skb)->frags[i].page);
+		}
+
+		if (skb_shinfo(skb)->frag_list)
+			skb_drop_fraglist(skb);
+
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
                 /* Below code is to free AP Cluster. We don't want to free
                    the cluster if it is in Tx Path as it will be freed
                    in AP. For Tx , the pointer will have the value 1 */
 
-#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
                 if( (skb->apAllocAddr != NULL) && (skb->apAllocAddr != 0x1)) {
                         if(putCluster_ptr != NULL)
                                 (*putCluster_ptr)(skb->apAllocAddr);
@@ -352,23 +361,8 @@ static void skb_release_data(struct sk_buff *skb)
                         skb->apAllocAddr = NULL;
                 else
 #endif
-		{
-			/* == AVM/SKI 20091015 ==
-			 * Cluster may already be freed by AP. Thus, 'shinfo' is not valid
-			 * any more. Free fragments only if SKB does not contain a cluster.
-			 * Does not work with SKBs which contain a cluster!
-			 */
-			if (skb_shinfo(skb)->nr_frags) {
-				int i;
-				for (i = 0; i < skb_shinfo(skb)->nr_frags; i++)
-					put_page(skb_shinfo(skb)->frags[i].page);
-			}
 
-			if (skb_shinfo(skb)->frag_list)
-				skb_drop_fraglist(skb);
-
-			kfree(skb->head);
-		}
+		kfree(skb->head);
 	}
 }
 
@@ -2092,9 +2086,6 @@ struct sk_buff *skb_segment(struct sk_buff *skb, int features)
 
 		while (pos < offset + len) {
 			BUG_ON(i >= nfrags);
-#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
-			BUG_ON(skb->apAllocAddr);
-#endif
 
 			*frag = skb_shinfo(skb)->frags[i];
 			get_page(frag->page);

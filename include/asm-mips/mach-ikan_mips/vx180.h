@@ -528,7 +528,7 @@ union __vx180_async_bank_ctl_register {
 \*------------------------------------------------------------------------------------------*/
 #define VX180_DDR_MEMORY_BASE             (0x19250000)
 
-#define VX180_DDR_AHB_ARBITER_CTL_BASE    KSEG1ADDR(0x80 + VX180_DDR_MEMORY_BASE)
+#define VX180_DDR_AHB_ARBITER_CTL_BASE    KSEG1ADDR(0x04 + VX180_DDR_MEMORY_BASE)
 union __vx180_ddr_ahb_arbiter_ctl_register {
     struct _vx180_ddr_ahb_arbiter_ctl_register {
         volatile unsigned int ENMsec : 1;              /*--- 31            R/W      Sets 1 milli sec timer in the TTTL counter to 1 micro sec clock instead of 166 Mhz ---*/
@@ -548,8 +548,8 @@ union __vx180_ddr_ahb_arbiter_ctl_register {
 #define VX180_DDR_AHB0_HIGH_PRIO_COUNTER_BASE    KSEG1ADDR(0x84 + VX180_DDR_MEMORY_BASE)
 union __vx180_ddr_ahb0_high_prio_counter {
     struct _vx180_ddr_ahb0_high_prio_counter {
-        unsigned short Reserved;
         unsigned short TimeToLiveZeroPri;
+        unsigned short Reserved;
     } Bits;
     volatile unsigned int Reg;
 };
@@ -557,8 +557,8 @@ union __vx180_ddr_ahb0_high_prio_counter {
 #define VX180_DDR_AHB1_HIGH_PRIO_COUNTER_BASE    KSEG1ADDR(0x88 + VX180_DDR_MEMORY_BASE)
 union __vx180_ddr_ahb1_high_prio_counter {
     struct _vx180_ddr_ahb1_high_prio_counter {
-        unsigned short Reserved;
         unsigned short TimeToLiveZeroPri;
+        unsigned short Reserved;
     } Bits;
     volatile unsigned int Reg;
 };
@@ -566,8 +566,8 @@ union __vx180_ddr_ahb1_high_prio_counter {
 #define VX180_DDR_AHB0_LOW_PRIO_COUNTER_BASE    KSEG1ADDR(0x8C + VX180_DDR_MEMORY_BASE)
 union __vx180_ddr_ahb0_low_prio_counter {
     struct _vx180_ddr_ahb0_low_prio_counter {
-        unsigned short Reserved;
         unsigned short TimeToLiveZeroPri;
+        unsigned short Reserved;
     } Bits;
     volatile unsigned int Reg;
 };
@@ -575,8 +575,8 @@ union __vx180_ddr_ahb0_low_prio_counter {
 #define VX180_DDR_AHB1_LOW_PRIO_COUNTER_BASE    KSEG1ADDR(0x90 + VX180_DDR_MEMORY_BASE)
 union __vx180_ddr_ahb1_low_prio_counter {
     struct _vx180_ddr_ahb1_low_prio_counter {
-        unsigned short Reserved;
         unsigned short TimeToLiveZeroPri;
+        unsigned short Reserved;
     } Bits;
     volatile unsigned int Reg;
 };
@@ -1502,252 +1502,6 @@ union __vx180_dsp_to_cpe_programmable_flag_interrupt_register {
     } Bits;
     volatile unsigned int Reg;
 };
-
-
-/*--------------------------------------------------------------------------------*\
- * ARBITER BUS CONTROL
-\*--------------------------------------------------------------------------------*/
-#define VX180_ARBITER_ARB_3_BASE    0x19130000
-#define VX180_ARBITER_ARB_A_BASE    0x19131000
-#define VX180_ARBITER_ARB_B_BASE    0x19132000
-#define VX180_ARBITER_ARB_C_BASE    0x19133000
-
-
-#define VX180_ARBITER_SBUS_ERROR_ADDR_BASE(BUS_BASE)       KSEG1ADDR(0x08 + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_sbus_error_addr_register {
-    struct _vx180_arbiter_sbus_error_addr_register {
-        volatile unsigned int SBUS_ERR_ADDR : 32;    /*--- 31:0 R/W SBUS bus error address ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_INTR_ENBL_BASE(BUS_BASE)       KSEG1ADDR(0x0C + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_intr_enbl_register {
-    struct _vx180_arbiter_intr_enbl_register {
-        volatile unsigned int Reserved      : 31;    /*--- 31:1 ---*/
-        volatile unsigned int ERR_INTR_ENBL :  1;    /*--- 0 R/W Error response interrupt enable ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_ERROR_MASTER_BASE(BUS_BASE)       KSEG1ADDR(0x10 + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_error_master_register {
-    struct _vx180_arbiter_error_master_register {
-        volatile unsigned int Reserved          : 25;    /*--- 31:7 ---*/
-        volatile unsigned int PCI_RETRY_TIMEOUT :  1;    /*--- 6   R PCI retry timeout ---*/
-        volatile unsigned int ARB_TIMEOUT       :  1;    /*--- 5   R Arbiter timeout ---*/
-        volatile unsigned int SBUS_ERR_MSTR     :  5;    /*--- 4:0 R Master Number of the Master that generates an error address on the Data Bus A. A Write to Error Address Register clears this register also. ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_TIMEOUT_COUNTER_BASE(BUS_BASE)       KSEG1ADDR(0x1C + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_timeout_counter_register {
-    struct _vx180_arbiter_timeout_counter_register {
-        volatile unsigned int Reserved  : 16;    /*--- 31:16---*/
-        volatile unsigned int TO_CNT    : 16;    /*--- 15:0 RW Timeout counter ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_CONTROL_BASE(BUS_BASE)               KSEG1ADDR(0x20 + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_control_register {
-    struct _vx180_arbiter_control_register {
-        volatile unsigned int NO_OF_GR2_GRANTS  : 16;    /*--- 31:16 W Number of group 2 grants ---*/
-        volatile unsigned int ARB_SAMPLE_TIME   : 16;    /*--- 15:0  W Arbitration sample time ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_PERFORMANCE_COUNTER_BASE(BUS_BASE)       KSEG1ADDR(0x28 + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_performance_counter_register {
-    struct _vx180_arbiter_performance_counter_register {
-        volatile unsigned int PERF_COUNT_TIME   : 32;    /*--- 31:0 RW Time window for counting the number of IDLE slots on the bus ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_PERFORMANCE_IDLE_SLOTS_BASE(BUS_BASE)       KSEG1ADDR(0x2C + (BUS_BASE))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_performance_idle_slots_register {
-    struct _vx180_arbiter_performance_idle_slots_register {
-        volatile unsigned int PERF_IDLE_SLOTS   : 32;    /*--- 31:0 R Number of IDLE slots on the bus for a specific window of time. ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_ARB_3_IDMA1_ERROR_STATUS_BASE       KSEG1ADDR(0x14 + VX180_ARBITER_ARB_3_BASE )
-#define VX180_ARBITER_ARB_3_IDMA2_ERROR_STATUS_BASE       KSEG1ADDR(0x30 + VX180_ARBITER_ARB_3_BASE )
-#define VX180_ARBITER_ARB_3_IDMA3_ERROR_STATUS_BASE       KSEG1ADDR(0x3C + VX180_ARBITER_ARB_3_BASE )
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_idma_error_status_register {
-    struct _vx180_arbiter_idma_error_status_register {
-        volatile unsigned int Reserved0         : 15;    /*--- 31:17 ---*/
-        volatile unsigned int IDMA_DM_SIZE_ERR  :  1;    /*--- 16   R IDMA data memory size error ---*/
-        volatile unsigned int Reserved1         :  7;    /*--- 15:9 ---*/
-        volatile unsigned int IDMA_PM_SIZE_ERR  :  1;    /*--- 8    R IDMA program memory size error ---*/
-        volatile unsigned int Reserved2         :  7;    /*--- 7:1 ---*/
-        volatile unsigned int IACK_ERR          :  1;    /*--- 0    R Acknowledge error ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_ARB_3_IDMA1_ERROR_ADDRESS_BASE       KSEG1ADDR(0x18 + VX180_ARBITER_ARB_3_BASE)
-#define VX180_ARBITER_ARB_3_IDMA2_ERROR_ADDRESS_BASE       KSEG1ADDR(0x34 + VX180_ARBITER_ARB_3_BASE)
-#define VX180_ARBITER_ARB_3_IDMA3_ERROR_ADDRESS_BASE       KSEG1ADDR(0x40 + VX180_ARBITER_ARB_3_BASE)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_idma_error_address_register {
-    struct _vx180_arbiter_idma_error_address_register {
-        volatile unsigned int IDMA1_ERR_ADDR    : 32;    /*--- 31:0 R IDMA error address ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_ARBITER_ARB_3_FIXED_PRIORITY_BASE           KSEG1ADDR(0x24 + VX180_ARBITER_ARB_3_BASE)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_arbiter_fixed_priority_register {
-    struct _vx180_arbiter_fixed_priority_register {
-        volatile unsigned int MASTER4   : 8;    /*--- 31:24 RW Master 4 Priority ---*/
-        volatile unsigned int MASTER3   : 8;    /*--- 23:16 RW Master 3 Priority ---*/
-        volatile unsigned int MASTER2   : 8;    /*--- 15:8  RW Master 2 Priority ---*/
-        volatile unsigned int MASTER1   : 8;    /*--- 7:0   RW Master 1 Priority (High Priority in Group 2) ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-/*--------------------------------------------------------------------------------*\
- * PCI BUS CONTROL
-\*--------------------------------------------------------------------------------*/
-#define VX180_PCI_BASE    0x19170000
-
-#define VX180_PCI_ERROR_BASE                KSEG1ADDR(0x1C + VX180_PCI_BASE)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-union __vx180_pci_error_register {
-    struct _vx180_pci_error_register {
-        volatile unsigned int Reserved          : 30; /*--- 31:2 R   Reserved ---*/
-        volatile unsigned int PCI_ERROR_MESSAGE : 2;  /*--- 1:0  RW  Error Message indicating that an error condition occurred on the PCI bus. 00: No Error; 01: Last PCI transaction had fatal error; 10: Last PCI transaction had parity error; 11: Reserved. These bits are write 1 to clear (W1C). ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-#define VX180_PCI_ERROR_ADDR_BASE           KSEG1ADDR(0x20 + VX180_PCI_BASE)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-union __vx180_pci_error_addr_register {
-    struct _vx180_pci_error_addr_register {
-        volatile unsigned int PCI_ERROR_ADDR    : 32; /*--- 31:0 RW  For an error signaled by the bridge, the system looks up the start address of the last PCI transaction with the error. ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-#define VX180_PCI_AHB_ERROR_BASE            KSEG1ADDR(0x24 + VX180_PCI_BASE)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-union __vx180_pci_ahb_error_register {
-    struct _vx180_pci_ahb_error_register {
-        volatile unsigned int Reserved          : 31; /*--- 31:1 R   Reserved ---*/
-        volatile unsigned int AHB_ERROR_MESSAGE : 1;  /*--- 0    RW  Error Message indicating that an error condition occurred on PCI. NOTE: AHB Master receives an error response on AHB side. These bits are write 1 to clear (W1C). ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-#define VX180_PCI_AHB_ERROR_ADDR_BASE       KSEG1ADDR(0x28 + VX180_PCI_BASE)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-union __vx180_pci_ahb_error_addr_register {
-    struct _vx180_pci_ahb_error_addr_register {
-        volatile unsigned int AHB_ERROR_ADDR    : 32; /*--- 31:0 RW  For an error signaled by the bridge, the system looks up the start address of the last AHB transaction with the error. ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
-
-#define VX180_PCI_CONTROL2_BASE             KSEG1ADDR(0x38 + VX180_PCI_BASE)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-union __vx180_pci_control2_register {
-    struct _vx180_pci_control2_register {
-        volatile unsigned int Reserved0       : 2 ; /*--- 31:30 R   Reserved ---*/
-        volatile unsigned int CIS             : 18; /*--- 29:12 R/W These 18 bits form the CIS PTR bits [17:0] in the PCI configuration space. These bits indicate the MBAR that is used to access CIS and address offset. Refer to the PCI configuration space in PCI Local Bus Specification Version 2.2. ---*/
-        volatile unsigned int IPC_INT_EN      : 1 ; /*--- 11    R/W Interrupt from IPC to INTA line enable ---*/
-        volatile unsigned int INTA_TO_PCI     : 1 ; /*--- 10    R/W INTA signal assertion to PCI ---*/
-        volatile unsigned int BDG_IRQ_EN      : 1 ; /*--- 9     R/W Internal bridge interrupt enable for interrupts to IPC ---*/
-        volatile unsigned int SERR_EN         : 1 ; /*--- 8     R/W SERR interrupt enable for interrupts to IPC ---*/
-        volatile unsigned int PME_TO_IPC_EN   : 1 ; /*--- 7     R/W PME interrupt enable ---*/
-        volatile unsigned int Reserved1       : 2 ; /*--- 6:5   R/W Reserved ---*/
-        volatile unsigned int INTA_EN         : 1 ; /*--- 4     R/W PCI_INTA interrupt enable for interrupts to IPC ---*/
-        volatile unsigned int OUTB_END_EN     : 1 ; /*--- 3     R/W Endian conversion enable for outbound transactions. No Endian or all byte lane swap. ---*/
-        volatile unsigned int Reserved2       : 1 ; /*--- 2     R/W Reserved ---*/
-        volatile unsigned int INB_ADR_TR_EN   : 1 ; /*--- 1     R/W Inbound address translation enable. The address that is received is replaced with the register values of the inbound transaction address translation. ---*/
-        volatile unsigned int PCI_EN          : 1 ; /*--- 0     R/W PCI enable. Until this bit is set, the PCI module continues retrying inbound PCI transactions. ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define VX180_PCI_STATUS_BASE               KSEG1ADDR(0x3C + VX180_PCI_BASE)
-union __vx180_pci_status_register {
-    struct _vx180_pci_status_register {
-        volatile unsigned int Reserved0       : 14; /*--- 31:18   Reserved ---*/
-        volatile unsigned int MXMT_FIFO_FULL  : 1 ; /*--- 17    R Indicates FIFO is FULL, for outbound transaction of PCI Master during PCI Write ---*/
-        volatile unsigned int MXMT_FIFO_EMPTY : 1 ; /*--- 16    R Indicates FIFO is EMPTY, for outbound transaction of PCI Master during PCI Write ---*/
-        volatile unsigned int MRCV_FIFO_EMPTY : 1 ; /*--- 15    R Indicates FIFO is EMPTY, for outbound transaction of PCI Master during PCI Read ---*/
-        volatile unsigned int TXMT_FIFO_FULL  : 1 ; /*--- 14    R Indicates FIFO is FULL, for outbound transaction of PCI Target during Memory Read ---*/
-        volatile unsigned int TXMT_FIFO_EMPTY : 1 ; /*--- 13    R Indicates FIFO is EMPTY for outbound transaction of the PCI Target during Memory Read ---*/
-        volatile unsigned int TRCV_FIFO_EMPTY : 1 ; /*--- 12    R Indicates FIFO is EMPTY for inbound transaction of PCI Target during Memory Write ---*/
-        volatile unsigned int Reserved1       : 2 ; /*--- 11:10   Reserved ---*/
-        volatile unsigned int PCI_BDG_INTR    : 1 ; /*--- 9     R Indicates the internal interrupt generated for PERR, error conditions etc. ---*/
-        volatile unsigned int PCI_SERR_STAT   : 1 ; /*--- 8     R Indicates the SERR interrupt ---*/
-        volatile unsigned int PCI_PME_STAT    : 1 ; /*--- 7     R PME status indication. ---*/
-        volatile unsigned int Reserved2       : 2 ; /*--- 6:5     Reserved ---*/
-        volatile unsigned int PCI_INTA_STAT   : 1 ; /*--- 4     R Indicates the state of PCI_INTA input signal ---*/
-        volatile unsigned int Reserved3       : 2 ; /*--- 3:2     Reserved ---*/
-        volatile unsigned int PCI_INT_ARB_SEL : 1 ; /*--- 1     R Indicates the enabled PCI internal arbiter. ---*/
-        volatile unsigned int HOST_DEV_MODE   : 1 ; /*--- 0     R Indicates the following chip modes: PCI Host (central resource) mode, or PCI Device Mode ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-
 
 /*--------------------------------------------------------------------------------*\
  * Interrupt-Numbers

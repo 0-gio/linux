@@ -80,9 +80,6 @@
 #define DBG(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define AVM_WDT_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -145,9 +142,6 @@ static struct _avm_wdt {
 	struct char_device_struct *device_region;
     dev_t                      device;
     struct cdev               *cdev;
-#if defined(AVM_WDT_UDEV)
-    struct class              *osclass;
-#endif
 } avmwdt;
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 /*------------------------------------------------------------------------------------------*\
@@ -213,12 +207,8 @@ int __init ar7wdt_init(void) {
     \*--------------------------------------------------------------------------------------*/
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     DBG(KERN_INFO "[avmwdt] register_chrdev_region()\n");
-#if defined(AVM_WDT_UDEV)
-    reason = alloc_chrdev_region(&avmwdt.device, 0, 1, "watchdog");
-#else /*--- #if defined(AVM_WDT_UDEV) ---*/
     avmwdt.device = MKDEV(WATCHDOG_MAJOR,0);
     reason = register_chrdev_region(avmwdt.device, 1, "watchdog");
-#endif
     if(reason) {
         DBG(KERN_ERR "[avmwdt] register_chrdev_region()\n");
         printk("[avmwdt] register_chrdev_region failed: reason %d!\n", reason);
@@ -242,11 +232,6 @@ int __init ar7wdt_init(void) {
         printk("[avmwdt] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
-#if defined(AVM_WDT_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    avmwdt.osclass = class_create(THIS_MODULE, "watchdog");
-    device_create(avmwdt.osclass, NULL, 1, NULL, "%s%d", "watchdog", 0);
-#endif/*--- #if defined(AVM_WDT_UDEV) ---*/
     /*--------------------------------------------------------------------------------------*\
      * 2.4 Kernel init
     \*--------------------------------------------------------------------------------------*/
@@ -294,10 +279,6 @@ void ar7wdt_cleanup(void) {
     AVM_WATCHDOG_deinit();
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     if(avmwdt.cdev) {
-#if defined(AVM_WDT_UDEV)
-        device_destroy(avmwdt.osclass, 1);
-        class_destroy(avmwdt.osclass);
-#endif/*--- #if defined(AVM_WDT_UDEV) ---*/
         cdev_del(avmwdt.cdev); /* Delete char device */
         unregister_chrdev_region(avmwdt.device, 1);
     }
@@ -348,7 +329,7 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int ar7wdt_open(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int ar7wdt_open(struct inode *inode, struct file *filp) {
     DBG(KERN_INFO "ar7wdt_open: always success\n");
 #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
     MOD_INC_USE_COUNT;
@@ -359,7 +340,7 @@ static int ar7wdt_open(struct inode *inode __attribute__((unused)), struct file 
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int ar7wdt_release(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int ar7wdt_release(struct inode *inode, struct file *filp) {
     DBG(KERN_INFO "ar7wdt_release: always success\n");
 #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
     MOD_DEC_USE_COUNT;
@@ -435,7 +416,7 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer, size_t 
 
     DBG(KERN_INFO "ar7wdt_write: '%s'\n", Buffer);
     while(C->cmd) {
-        if(write_length >= (size_t)C->cmd_len && !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
+        if(write_length >= C->cmd_len && !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
             DBG(KERN_INFO "ar7wdt_write: call funktion for '%s'\n", C->cmd);
             filp->private_data = (void *)C->funktion((int)filp->private_data, Buffer + C->cmd_len, write_length - C->cmd_len);
             if((int)filp->private_data < 0) {

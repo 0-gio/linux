@@ -82,7 +82,7 @@ EXPORT_SYMBOL(os_trigger_scheduler);
 
 /*--------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------*/
-static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((unused))) {
+static void capi_oslib_scheduler_timer_handler(unsigned long nr) {
 	capi_oslib_scheduler_timer_stop();
 	capi_oslib_scheduler_timer_start();
 	capi_oslib_trigger_scheduler();
@@ -193,7 +193,7 @@ EXPORT_SYMBOL(os_disable_scheduler);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
+static void capi_oslib_scheduler (unsigned long data) {
 	static atomic_t		running = ATOMIC_INIT (0);
     if(atomic_inc_return(&running) == 1) {
 		CA_TIMER_POLL();
@@ -207,7 +207,7 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
 static irqreturn_t capi_oslib_irq_handler (int irq, void * args, struct pt_regs * regs) {
 #else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void * args) {
+static irqreturn_t capi_oslib_irq_handler (int irq, void * args) {
 #endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 
 	if (args != NULL) {
@@ -318,7 +318,7 @@ void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_con
     if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
         DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
     }
-    capi_oslib_stack->cm_ctrl_tasklet = (void *)tasklet_control;
+    capi_oslib_stack->cm_ctrl_tasklet = tasklet_control;
     DEB_INFO("capioslib: cm_ctrl_tasklet with %p initialized\n", tasklet_control);
 }
 EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
@@ -345,7 +345,7 @@ EXPORT_SYMBOL(EnterCritical);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void _EnterCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
+void _EnterCritical (char *File, int Line) {
     EnterCritical();
 }
 EXPORT_SYMBOL(_EnterCritical);
@@ -371,7 +371,7 @@ EXPORT_SYMBOL(LeaveCritical);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void _LeaveCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
+void _LeaveCritical (char *File, int Line) {
     LeaveCritical();
 }
 EXPORT_SYMBOL(_LeaveCritical);

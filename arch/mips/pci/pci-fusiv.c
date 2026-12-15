@@ -478,13 +478,6 @@ int __init fusiv_pci_setup(void)
 
 
 	register_pci_controller(&fusiv_pci_controller);
-
-	/* == AVM/SKI 20091112 WLAN Performance == 
-	 * Arbiter prioritisation change to improve WLAN performance.
-	 * Suggested and tested by Ikanos.
-	 */
-	*(volatile unsigned int *)0xb9250080 = (*(volatile unsigned int *)0xb9250080 & ~0x0000c000) | 0x00000c0;
-
         return 0;
 }
 

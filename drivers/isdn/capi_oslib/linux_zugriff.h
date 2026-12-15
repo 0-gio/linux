@@ -3,24 +3,6 @@
 
 #define SET_APPL_ID(msg,a) (*(unsigned short far *)((msg)+2) = (a))
 
-#if defined(__KERNEL__)
-
-#if defined(__BIG_ENDIAN)
-#define ZUGRIFF_HOST_BE
-#else
-#define ZUGRIFF_HOST_LE
-#endif
-
-#else /*--- #if defined(__KERNEL__) ---*/
-
-#if __BYTE_ORDER == __BIG_ENDIAN
-#define ZUGRIFF_HOST_BE
-#else 
-#define ZUGRIFF_HOST_LE
-#endif
-
-#endif /*--- #else  ---*//*--- #if defined(__KERNEL__) ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define ENABLE_OBSOLETE_ADD_FUNCTIONS
@@ -214,10 +196,10 @@ static inline void *set_be_unaligned_qword(void *_dest, unsigned long long sourc
 \*------------------------------------------------------------------------------------------*/
 static inline void *set_le_aligned_qword(void *_dest, unsigned long long source) {
     unsigned char *dest = (unsigned char *)_dest;
-#if defined(ZUGRIFF_HOST_LE)
+#if defined(MIPSEL)
     *(unsigned long long *)_dest = source;
-#endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
-#if defined(ZUGRIFF_HOST_BE)
+#endif /*--- #if defined(MIPSEL) ---*/
+#if defined(MIPSEB)
     dest[0] = (unsigned char)(source >> 0);
 	dest[1] = (unsigned char)(source >> 8);
 	dest[2] = (unsigned char)(source >> 16);
@@ -226,7 +208,7 @@ static inline void *set_le_aligned_qword(void *_dest, unsigned long long source)
 	dest[5] = (unsigned char)(source >> 40);
 	dest[6] = (unsigned char)(source >> 48);
 	dest[7] = (unsigned char)(source >> 56);
-#endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
+#endif /*--- #if defined(MIPSEB) ---*/
     return dest + sizeof(unsigned long long);
 }
 #define copy_qword_to_le_aligned set_le_aligned_qword
@@ -348,15 +330,15 @@ static inline void *set_be_unaligned_dword(void *_dest, unsigned long source) {
 \*------------------------------------------------------------------------------------------*/
 static inline void *set_le_aligned_dword(void *_dest, unsigned long source) {
     unsigned char *dest = (unsigned char *)_dest;
-#if defined(ZUGRIFF_HOST_LE)
+#if defined(MIPSEL)
     *(unsigned long *)_dest = source;
-#endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
-#if defined(ZUGRIFF_HOST_BE)
+#endif /*--- #if defined(MIPSEL) ---*/
+#if defined(MIPSEB)
     dest[0] = (unsigned char)(source >> 0);
 	dest[1] = (unsigned char)(source >> 8);
 	dest[2] = (unsigned char)(source >> 16);
 	dest[3] = (unsigned char)(source >> 24);
-#endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
+#endif /*--- #if defined(MIPSEB) ---*/
     return dest + sizeof(unsigned long);
 }
 #define copy_dword_to_le_aligned set_le_aligned_dword
@@ -460,13 +442,13 @@ static inline void *set_be_unaligned_word(void *_dest, unsigned short source) {
 \*------------------------------------------------------------------------------------------*/
 static inline void *set_le_aligned_word(void *_dest, unsigned short source) {
     unsigned char *dest = (unsigned char *)_dest;
-#if defined(ZUGRIFF_HOST_LE)
+#if defined(MIPSEL)
     *(unsigned short *)_dest = source;
-#endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
-#if defined(ZUGRIFF_HOST_BE)
+#endif /*--- #if defined(MIPSEL) ---*/
+#if defined(MIPSEB)
     dest[0] = (unsigned char)(source >> 0);
 	dest[1] = (unsigned char)(source >> 8);
-#endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
+#endif /*--- #if defined(MIPSEB) ---*/
     return dest + sizeof(unsigned short);
 }
 #define copy_word_to_le_aligned set_le_aligned_word

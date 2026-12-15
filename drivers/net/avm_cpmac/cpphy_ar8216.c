@@ -1124,7 +1124,6 @@ cpmac_err_t ar_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struc
                 mdio->switch_config[config->cpmac_mode].device[device].name,
                 mdio->cpmac_priv,
                 new_vid);
-        mdio->cpmac_priv->wanport_default_vid = new_vid;
         assert(mdio->cpmac_priv->devs[device] != NULL);
         mdio->cpmac_priv->dev_ports[device] = mdio->switch_config[config->cpmac_mode].device[device].target_mask;
     }

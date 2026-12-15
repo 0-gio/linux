@@ -35,10 +35,6 @@
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <linux/cdev.h>
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#include <linux/device.h>
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 
 #include "debug.h"
 #include <linux/capi_oslib.h>
@@ -94,14 +90,14 @@ struct file_operations capi_oslib_fops = {
     fasync:  capi_oslib_fasync,
     poll: capi_oslib_poll,
 };
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define CAPIOSLIB_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init capi_oslib_file_init(void) {
 
     int reason;
+    
+
     DEB_INFO("[capi_oslib_file_init] register_chrdev_region()\n");
     capi_oslib.device = MKDEV(68, 0); /* CAPI !!! */
     reason = register_chrdev_region(capi_oslib.device, 1, "capi_oslib");
@@ -134,11 +130,7 @@ int __init capi_oslib_file_init(void) {
         DEB_ERR("[capi_oslib] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
-#if defined(CAPIOSLIB_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    capi_oslib.osclass = class_create(THIS_MODULE, "capi_oslib");
-    device_create(capi_oslib.osclass, NULL, 1, NULL, "%s%d", "capi", 0);
-#endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
+    DEB_INFO("[capi_oslib_file_init] register_chrdev_region()\n");
     return 0;
 }
 
@@ -151,10 +143,6 @@ void capi_oslib_file_cleanup(void) {
 #if defined(CONFIG_AVM_PUSH_BUTTON)
     capi_oslib_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
-#if defined(CAPIOSLIB_UDEV)
-    device_destroy(capi_oslib.osclass, 1);
-    class_destroy(capi_oslib.osclass);
-#endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     cdev_del(capi_oslib.cdev); /* Delete char device */
@@ -223,7 +211,7 @@ static unsigned int capi_oslib_poll(struct file *filp, poll_table *wait) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int capi_oslib_open(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int capi_oslib_open(struct inode *inode, struct file *filp) {
     struct _capi_oslib_open_data *open_data;
 
     DEB_INFO("capi_oslib_open\n");
@@ -270,7 +258,7 @@ static int capi_oslib_open(struct inode *inode __attribute__((unused)), struct f
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int capi_oslib_close(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int capi_oslib_close(struct inode *inode, struct file *filp) {
 
     DEB_INFO("[%s]: capi_oslib_close:\n", "capi_oslib");
 
@@ -299,7 +287,7 @@ static int capi_oslib_close(struct inode *inode __attribute__((unused)), struct 
 /*------------------------------------------------------------------------------------------*\
  * CapiTrace
 \*------------------------------------------------------------------------------------------*/
-static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos __attribute__((unused))) {
+static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     unsigned int status;
     unsigned char *data;
     /*--- unsigned int data_length; ---*/
@@ -323,7 +311,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
         DEB_ERR("[header] capi header should be %d is %d\n", 8, sizeof(*header));
 
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-    write_length -= copy_from_user(open_data->put_message_buffer, write_buffer, min(write_length, MAX_CAPI_MESSAGE_SIZE));
+    copy_from_user(open_data->put_message_buffer, write_buffer, min(write_length, MAX_CAPI_MESSAGE_SIZE));
     data = open_data->put_message_buffer;
 #else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
     data = (unsigned char *)write_buffer;
@@ -565,7 +553,7 @@ static int capi_oslib_capi_release(struct _capi_oslib_open_data *open_data) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *filp, unsigned int cmd, unsigned long args) {
+int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long args) {
     struct _capi_oslib_open_data *open_data = (struct _capi_oslib_open_data *)filp->private_data;
     int status = 0, ret = 0;
 
@@ -607,10 +595,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
                 short *p_Error = &capi_ioctl_struct.errcode;
 
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -637,7 +622,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
                         Len = capi_oslib_get_data_b3_ind_buffer_size(p_capi_register_params->level3cnt, 
                                                                      p_capi_register_params->datablklen,
                                                                      p_capi_register_params->datablkcnt);
-                        if(Len > (int)b3_buffer_len) {
+                        if(Len > b3_buffer_len) {
                             DEB_ERR("[capi_register] failed user space buffer too small (should be %u is %u)\n", Len, b3_buffer_len);
                             open_data->last_error = ERR_OS_Resource;
                             return -EIO;
@@ -667,10 +652,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
             {
                 char *p_Manufacturer = (char *)&capi_ioctl_struct.manufacturer;
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -683,10 +665,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
             {
                 capi_version *p_capi_version = &capi_ioctl_struct.version;
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -708,10 +687,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
                 char *p_Serial = (char *)&capi_ioctl_struct.serial;
 
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -728,10 +704,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
                 unsigned char Buffer[64];
 
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -768,10 +741,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
             {
                 short *p_Error = &capi_ioctl_struct.errcode;
                 if (args) {
-                    if(copy_from_user(&capi_ioctl_struct, (void *)args, size)) {
-                        DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-                        return -EFAULT;
-                    }
+                    copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
@@ -787,7 +757,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
         case 0x22: /*--- #define CAPI_INSTALLED		_IOR('C',0x22, __u16) ---*/
             {
                 size = 0;
-                DEB_ERR("capi_installed\n");
+                DEB_ERR("capi_installed %d\n", capi_ioctl_struct.contr);
 #if 0
                 if(capi_ioctl_struct.contr == 0) {
                     unsigned int controller;
@@ -823,10 +793,7 @@ int capi_oslib_ioctl(struct inode *inode __attribute__((unused)), struct file *f
             return -EFAULT;
     }
     if(size) {
-        if(copy_to_user((void *)args, &capi_ioctl_struct, size)) {
-            DEB_ERR("[ioctl] %s:%d failed from %s\n", __func__, __LINE__, current->comm);
-            ret =  -EFAULT;
-        }
+        copy_to_user((void *)args, &capi_ioctl_struct, size);
     }
 
     return ret;

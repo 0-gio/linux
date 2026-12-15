@@ -4,8 +4,7 @@
 #
 #####################################################################################
 
-#EXTRA_CFLAGS	+= -g -ggdb -O1
-EXTRA_CFLAGS	+= -Wall -Wextra
+EXTRA_CFLAGS	+= -g -ggdb -O1
 
 obj-$(CONFIG_AVM_POWER) += avm_power.o 
 
@@ -44,8 +43,6 @@ avm_power-objs	+=   \
 endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)
 avm_power-objs	+=   \
-					 wyatt_earp_vx180.o \
-					 dynpll.o \
-					 i2c.o
+					 wyatt_earp_vx180.o 
 endif
 endif

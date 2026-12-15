@@ -367,7 +367,7 @@ static int mtd_write_proc (struct file *file, const char *buf,
             if(s = strstr(ss, "all")) {
                 printk(KERN_ERR "[MTD%d]: erase all blocks.\n", mtd);
                 for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
-                    printk(KERN_INFO "[MTD%d]: erase block %d(0x%x) from %d(0x%x)\n", mtd, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    printk(KERN_ERR "[MTD%d]: erase block %d(0x%x) from %d(0x%x)\n", mtd, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
                     mtd_erase_block(mtd_table[mtd], mtd_erasesize * blocknr, mtd_erasesize);
                 }
             } else {

@@ -86,13 +86,10 @@ ifeq ($(CONFIG_AVM_WATCHDOG),y)
 ifeq ($(CONFIG_MIPS_UR8),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
-ifeq ($(CONFIG_ARCH_PUMA5),y)
-	avm-objs     += ar7wdt_hw_26.o
-endif
 ifeq ($(CONFIG_FUSIV_VX180),y)
 	avm-objs     += ikan_wdt.o
 endif
-ifeq ($(CONFIG_ARCH_DAVINCI),y)
+ifeq ($(CONFIG_ARM),y)
 	avm-objs     += davinci_watchdog_hw.o
 endif
 endif
@@ -106,5 +103,4 @@ endif
 ######################################################################################
 obj-$(CONFIG_AVM_SAMMEL) += avm.o 
 
-EXTRA_CFLAGS	+= -Wall -Wextra
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps

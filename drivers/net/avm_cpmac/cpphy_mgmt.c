@@ -478,25 +478,20 @@ void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
                     case AVM_CPMAC_SWITCH_ADM6996L:
                     case AVM_CPMAC_SWITCH_TANTOS:
                         adm_switch_port_power(mdio, port, turn_on);
-                        mdio->adm_power.port_on[port] = turn_on;
                         break;
                     case AVM_CPMAC_SWITCH_AR8216:
                         if(mdio->global_power == CPPHY_POWER_GLOBAL_ON) {
                             portset |= 1 << port;
                             break;
                         }
-                        /* Setting port 0 would reset all other ports! */
-                        if((port != 0) || turn_on || ((mdio->linked & 0xf) == 0)) {
-                            ar_switch_port_power_orig(mdio, port, turn_on);
-                            mdio->adm_power.port_on[port] = turn_on;
-                        }
+                        ar_switch_port_power_orig(mdio, port, turn_on);
                         break;
                     case AVM_CPMAC_SWITCH_ANY: /* How to do power control should be known */
                     case AVM_CPMAC_SWITCH_NONE:
                     default:
-                        mdio->adm_power.port_on[port] = turn_on;
                         break;
                 }
+                mdio->adm_power.port_on[port] = turn_on;
             }
         }
     }

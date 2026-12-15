@@ -69,10 +69,8 @@ enum _avm_event_id {
     avm_event_id_autoprov                = 7,  
     avm_event_id_usb_status              = 8,
 
-    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in dsl_avm_event.h ---*/
-    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in dsl_avm_event.h ---*/
-    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in dsl_avm_event.h ---*/
-    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in dsl_avm_event.h ---*/
+    avm_event_id_dsl_status              = 16,
+    avm_event_id_dsl_connect_status      = 17,
 
     avm_event_id_push_button             = 19,
     avm_event_id_telefon_wlan_command    = 20,
@@ -87,7 +85,6 @@ enum _avm_event_id {
     avm_event_id_telefonprofile          = 27,
     avm_event_id_temperature             = 28,
     avm_event_id_cpu_idle                = 29,
-    avm_event_id_powermanagment_status   = 30,
 
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
@@ -174,9 +171,6 @@ struct _avm_event {
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     dev_t               device;
     struct cdev        *cdev;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 	devfs_handle_t      devfs_handle;
     unsigned int        major;
@@ -434,26 +428,6 @@ struct _avm_event_temperature {
     struct _avm_event_header      event_header;
     int temperature;   
 };
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _powermanagment_status {
-    dsl_status,
-    /*--- ... fuer weitere substates vorbereitet ---*/
-};
-
-/*--------------------------------------------------------------------------------*\
-    powermanagment_status   
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_powermanagment_status {
-    struct _avm_event_header      event_header;
-    enum  _powermanagment_status substatus;
-    union {
-        unsigned int dsl_status;    /*--- 10 DSL, 1 ATA ---*/
-        /*--- ... fuer weitere substates vorbereitet ---*/
-    } param;
-};
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_cpu_idle {

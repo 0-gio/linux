@@ -206,8 +206,8 @@ static int __devinit cppi_controller_start(struct dma_controller *c)
 	}
 
 	/* enable individual cppi channels */
-	musb_writel(regBase, DAVINCI_TXCPPI_INTENAB_REG,
-			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
+//	musb_writel(regBase, DAVINCI_TXCPPI_INTENAB_REG,
+//			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
 	musb_writel(regBase, DAVINCI_RXCPPI_INTENAB_REG,
 			DAVINCI_DMA_ALL_CHANNELS_ENABLE);
 

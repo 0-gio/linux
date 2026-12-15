@@ -306,7 +306,7 @@ void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *read_buffer, size_t max_read_length, loff_t *read_pos) {
+int capi_oslib_dump_open_data(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
     static struct _capi_oslib_open_data *O = NULL;
     static char Buffer[1024];
     unsigned int len;
@@ -360,7 +360,7 @@ copy_to_user_appl:
     len = strlen(Buffer);
     len = min(max_read_length, len);
 
-    len -= copy_to_user(read_buffer, Buffer, len);
+    copy_to_user(read_buffer, Buffer, len);
 
     *read_pos += (loff_t)len;
 

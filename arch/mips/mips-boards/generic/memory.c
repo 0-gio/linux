@@ -179,7 +179,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
 
 #else /*--- #if CONFIG_MIPS_UR8_C55_MEMORY == 0 ---*/
     /*--------------------------------------------------------------------------------------*\
-     * Der C55 benötigt einen Speicher dessen obergrenze an einer 4 MByte Grenze liegen muss
+     * Der C55 benötigt einen Speicher dessen obergrenze en einer 4 MByte Grenze liegen muss
     \*--------------------------------------------------------------------------------------*/
     {
         unsigned int membase  = CPHYSADDR(PFN_ALIGN(&_text));
@@ -188,7 +188,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
         unsigned int memsegment2  = memsize - (memsize & ~((16 * (1 << 20)) - 1));
 
         prom_printf("[c55] membase = 0x%x memtop = 0x%x memsize = 0x%x\n", membase, memtop, memsize);
-        prom_printf("[c55] memsegment0(size) = %x c55(size) = 0x%x memsegment2(size) = 0x%x\n", memsize - memsegment1 - memsegment2, memsegment1, memsegment2);
+        prom_printf("[c55] memsegment1(size) = 0x%x memsegment2(size) = 0x%x\n", memsegment1, memsegment2);
 
         /*--- kernel ---*/
         mdesc[0].type = yamon_free;

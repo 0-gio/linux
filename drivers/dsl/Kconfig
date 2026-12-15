@@ -51,12 +51,12 @@ config DSL_AVM_DEBUG
     help 
       trivial 
 
-#config DSL_LABOR_TRACE
-#    depends on UR8_DSL
-#    bool "activate AVM DSL Labor Trace(y)? or not(n)?"
-#    default n
-#    help 
-#      trivial 
+config DSL_LABOR_TRACE
+    depends on UR8_DSL
+    bool "activate AVM DSL Labor Trace(y)? or not(n)?"
+    default n
+    help 
+      trivial 
     
 #config CPU_FREQUENCY_AVALANCHE
 #	depends on UR8_DSL
@@ -216,13 +216,13 @@ config DSL_AVM_DEBUG
 config MIPS_AVALANCHE_INTC 
     def_bool UR8_DSL    
 
-#config AVALANCHE_INTC_PACING
-#	depends on MIPS_AVALANCHE_INTC
-#	bool "Avalanche Interrupt Pacing Enable"
-#	default y
-#	help
-#      Choose Y here if you wish to use the interrupt pacing feature of the
-#      Avalanche interrupt controller hardware. If unsure, choose Y.
+config AVALANCHE_INTC_PACING
+	depends on MIPS_AVALANCHE_INTC
+	bool "Avalanche Interrupt Pacing Enable"
+	default y
+	help
+      Choose Y here if you wish to use the interrupt pacing feature of the
+      Avalanche interrupt controller hardware. If unsure, choose Y.
 
 config AVALANCHE_INTC_TYPE
 	depends on MIPS_AVALANCHE_INTC	
