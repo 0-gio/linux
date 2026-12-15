@@ -757,6 +757,66 @@ static struct ctl_table ipv4_table[] = {
 		.proc_handler	= proc_dointvec_minmax,
 		.extra1		= &one
 	},
+	{
+		.procname	= "ip_use_legacy_tos",
+		.data		= &sysctl_ip_use_legacy_tos,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec
+	},
+#ifdef CONFIG_DNI_DNS_HIJACK
+	{
+		.procname       = "dns_hijack",
+		.data           = &sysctl_dns_hijack,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "is_satelite",
+		.data           = &sysctl_is_satelite,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "block_dhcp",
+		.data           = &sysctl_block_dhcp,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+#endif
+#ifdef CONFIG_DNI_CHECK_STAVAP_PACKET
+	{
+		.procname       = "stavap_packet",
+		.data           = &sysctl_stavap_packet,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+#endif
+	{
+		.procname       = "bridge_max_fdb_entry",
+		.data           = &sysctl_bridge_max_fdb_entry,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec
+	},
+	{
+		.procname       = "udp_ssdp_deliver_all",
+		.data           = &sysctl_udp_ssdp_deliver_all,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "ip_option_rr_ssrr_lsrr_pass_through",
+		.data           = &sysctl_ip_option_rr_ssrr_lsrr_pass_through,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
 	{ }
 };
 
@@ -838,6 +898,13 @@ static struct ctl_table ipv4_net_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
+        {
+                .procname       = "arp_attack_protect",
+                .data           = &init_net.ipv4.sysctl_arp_attack_protect,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec
+        },
 	{ }
 };
 
@@ -864,6 +931,9 @@ static __net_init int ipv4_sysctl_init_net(struct net *net)
 	 */
 	net->ipv4.sysctl_ping_group_range[0] = make_kgid(&init_user_ns, 1);
 	net->ipv4.sysctl_ping_group_range[1] = make_kgid(&init_user_ns, 0);
+
+        /* Dos attack: for log arp attack event */
+        net->ipv4.sysctl_arp_attack_protect = 0;
 
 	/*
 	 * Set defaults for local port range

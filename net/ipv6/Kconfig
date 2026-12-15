@@ -230,6 +230,13 @@ config IPV6_SUBTREES
 
 	  If unsure, say N.
 
+config IPV6_PSSTHRGH 
+	bool "IPv6: IPv6 passthrough support"
+	depends on IPV6
+	---help---
+	  support for IPv6 passthrough wan way.
+	  If unsure, say N.
+
 config IPV6_MROUTE
 	bool "IPv6: multicast routing"
 	depends on IPV6

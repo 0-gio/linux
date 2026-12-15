@@ -91,6 +91,54 @@ enum ip_conntrack_status {
 	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
+
+	IPS_SNATP2P_SRC_BIT = 14,
+	IPS_SNATP2P_SRC = (1 << IPS_SNATP2P_SRC_BIT),
+
+	IPS_SNATP2P_DST_BIT = 15,
+	IPS_SNATP2P_DST = (1 << IPS_SNATP2P_DST_BIT),
+
+	/* Both together. */
+	IPS_SNATP2P_MASK = (IPS_SNATP2P_DST | IPS_SNATP2P_SRC),
+
+	IPS_SNATP2P_SRC_DONE_BIT = 16,
+	IPS_SNATP2P_SRC_DONE = (1 << IPS_SNATP2P_SRC_DONE_BIT),
+
+	IPS_SNATP2P_DST_DONE_BIT = 17,
+	IPS_SNATP2P_DST_DONE = (1 << IPS_SNATP2P_DST_DONE_BIT),
+
+	/* Both together. */
+	IPS_SNATP2P_DONE_MASK = (IPS_SNATP2P_DST_DONE | IPS_SNATP2P_SRC_DONE),
+
+	/* Refresh the idle time of ALG data session's master conntrack */
+	IPS_ALG_REFRESH_BIT = 18,
+	IPS_ALG_REFRESH = (1 << IPS_ALG_REFRESH_BIT),
+
+	IPS_CONENAT_BIT = 19,
+	IPS_CONENAT = (1<< IPS_CONENAT_BIT),
+
+	IPS_TRIGGER_BIT = 20,
+	IPS_TRIGGER = (1 << IPS_TRIGGER_BIT),
+
+	IPS_SPI_DoS_BIT = 21,
+	IPS_SPI_DoS = (1 << IPS_SPI_DoS_BIT),
+
+	/*
+	 * In Netgear's unofficial "Home Wireless Router IPv6 Spec"
+	 * (it will be merged into Home Wireless Router Spec V1.10
+	 * according to Netgear), IPv6 SPI Firewall does not have NAT on IPv6,
+	 * and there are two routing filtering modes:
+	 * Secured Mode (default) and Open Mode.
+	 */
+	IPS_IPV6_ROUTING_FILTERING_BIT = 22,
+	IPS_IPV6_ROUTING_FILTERING = (1 << IPS_IPV6_ROUTING_FILTERING_BIT),
+
+	IPS_RANGE_PORT_FULL_BIT = 23,
+	IPS_RANGE_PORT_FULL = (1 << IPS_RANGE_PORT_FULL_BIT),
+
+	/* [NETGEAR SPEC 2.0] 1.10 NAT Session Management */
+	IPS_NAT_STATIC_HIGH_PRIORITY_BIT = 24,
+	IPS_NAT_STATIC_HIGH_PRIORITY = (1 << IPS_NAT_STATIC_HIGH_PRIORITY_BIT),
 };
 
 /* Connection tracking event types */

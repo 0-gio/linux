@@ -52,7 +52,7 @@ union nf_conntrack_expect_proto {
 struct nf_conntrack_helper;
 
 /* Must be kept in sync with the classes defined by helpers */
-#define NF_CT_MAX_EXPECT_CLASSES	4
+#define NF_CT_MAX_EXPECT_CLASSES	5
 
 /* nf_conn feature for connections that have a helper */
 struct nf_conn_help {
@@ -71,6 +71,29 @@ struct nf_conn_help {
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+struct nf_conn_lan
+{
+	__u32 addr;
+
+	int count;
+
+	struct list_head list;
+
+	/* Linked to 'struct nf_conn', as NETGEAR SPEC v2.0 said about high
+	 * priority: its outbound refresh idle time is less than or equal to
+	 * 10 minutes. We ignore this for simple in real world.
+	 * (1). UDP stream expired time is 5min;
+	 * (2). TCP established time is 30min, but it is Send-ACK, its idle
+	 * time should be small.
+	 * (3). GRE is 180s, Other is 10min in our code.
+	 * So our high priority is a static value for Optimization!
+	 */
+	struct list_head low_prio_lru;
+	struct list_head hig_prio;
+};
+#endif
+
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
            plus 1 for any connection(s) we are `master' for */
@@ -84,6 +107,22 @@ struct nf_conn {
 
 	/* Have we seen traffic both ways yet? (bitset) */
 	unsigned long status;
+
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	/* Used for single UDP conntrack for lan-wan sessions */
+	struct hlist_nulls_node sudp_hashnode;
+#endif
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	/* Used for conenat fash searching */
+	struct hlist_nulls_node conenat_hashnode;
+#endif
+#endif
+
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	struct list_head lan_hash;
+	struct nf_conn_lan *lan_nat;
+#endif
 
 	/* If we were expected by an expectation, this will be it */
 	struct nf_conn *master;
@@ -103,6 +142,22 @@ struct nf_conn {
 	struct nf_ct_ext *ext;
 #ifdef CONFIG_NET_NS
 	struct net *ct_net;
+#endif
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
+    defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	struct {
+		/*
+		 * e.g. "http". NULL before decision. "unknown" after decision
+		 * if no match.
+		 */
+		char *app_proto;
+		/*
+		 * application layer data so far. NULL after match decision.
+		 */
+		char *app_data;
+		unsigned int app_data_len;
+	} layer7;
 #endif
 
 	/* Storage reserved for other modules, must be the last member */
@@ -171,6 +226,8 @@ void nf_ct_l3proto_module_put(unsigned short l3proto);
  * or hlist_nulls_head (if nulls == 1)
  */
 void *nf_ct_alloc_hashtable(unsigned int *sizep, int nulls);
+
+extern void do_flush_conntrack_table(void);
 
 void nf_ct_free_hashtable(void *hash, unsigned int size);
 
@@ -285,6 +342,19 @@ extern unsigned int nf_conntrack_hash_rnd;
 void init_nf_conntrack_hash_rnd(void);
 
 void nf_conntrack_tmpl_insert(struct net *net, struct nf_conn *tmpl);
+
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+extern struct hlist_nulls_head *single_udp_ct_hash;
+extern u_int32_t single_udp_hash_conntrack(const struct nf_conntrack_tuple *tuple,
+					   const int nat_filtering_behavior);
+#endif
+
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+extern struct hlist_nulls_head *conenat_ct_hash;
+extern u_int32_t conenat_hash_conntrack(const struct nf_conntrack_tuple *tuple);
+#endif
+#endif
 
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)

@@ -445,6 +445,18 @@ void nf_conntrack_helper_unregister(struct nf_conntrack_helper *me)
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_helper_unregister);
 
+int ip_conntrack_helper_register(struct nf_conntrack_helper *me)
+{
+	return nf_conntrack_helper_register(me);
+}
+EXPORT_SYMBOL(ip_conntrack_helper_register);
+
+void ip_conntrack_helper_unregister(struct nf_conntrack_helper *me)
+{
+	nf_conntrack_helper_unregister(me);
+}
+EXPORT_SYMBOL(ip_conntrack_helper_unregister);
+
 static struct nf_ct_ext_type helper_extend __read_mostly = {
 	.len	= sizeof(struct nf_conn_help),
 	.align	= __alignof__(struct nf_conn_help),

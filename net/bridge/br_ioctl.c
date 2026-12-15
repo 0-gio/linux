@@ -21,19 +21,18 @@
 #include <asm/uaccess.h>
 #include "br_private.h"
 
+/* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
 {
 	struct net_device *dev;
 	int i = 0;
 
-	rcu_read_lock();
-	for_each_netdev_rcu(net, dev) {
+	for_each_netdev(net, dev) {
 		if (i >= num)
 			break;
 		if (dev->priv_flags & IFF_EBRIDGE)
 			indices[i++] = dev->ifindex;
 	}
-	rcu_read_unlock();
 
 	return i;
 }
@@ -248,7 +247,9 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 
+		spin_lock_bh(&br->lock);
 		br_stp_set_bridge_priority(br, args[1]);
+		spin_unlock_bh(&br->lock);
 		return 0;
 
 	case BRCTL_SET_PORT_PRIORITY:
@@ -289,6 +290,41 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_GET_FDB_ENTRIES:
 		return get_fdb_entries(br, (void __user *)args[1],
 				       args[2], args[3]);
+#ifdef CONFIG_BRIDGE_NETGEAR_ACL
+        case BRCTL_SET_ACL_ONOFF:
+                {
+                         br->acl_enabled = args[1];
+                         return 0;
+                }
+
+        case BRCTL_SET_ACL_TYPE:
+                {
+                        br->acl_type = args[1];
+                        return 0;
+                }
+
+        case BRCTL_ADD_ACL_MAC:
+                {
+                        unsigned char addr[6];
+                        if (copy_from_user(addr, (void __user *)args[1], ETH_ALEN))
+                               return -EFAULT;
+
+                        return br_acl_insert(br, addr);
+                }
+
+        case BRCTL_CLR_ACL_MAC_LIST:
+                {
+                        br_acl_cleanup(br);
+                        return 0;
+                }
+
+        case BRCTL_SET_ACL_DEBUG:
+                {
+                        br_acl_debug_onoff(br, args[1]);
+                        return 0;
+                }
+#endif
+
 	}
 
 	return -EOPNOTSUPP;

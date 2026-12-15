@@ -16,7 +16,7 @@
  *  membase is an 'ioremapped' cookie.
  */
 
-#if defined(CONFIG_SERIAL_8250_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
+#if defined(CONFIG_SERIAL_8250_SYSRQ) && defined(CONFIG_MAGIC_SYSRQ)
 #define SUPPORT_SYSRQ
 #endif
 
@@ -57,6 +57,16 @@ static unsigned int share_irqs = SERIAL8250_SHARE_IRQS;
 static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
+
+#ifdef CONFIG_DNI_CONSOLE_REDIRECT_DEBUG
+#define MAX_BUFF_COUNT 4090
+rwlock_t log_rwlock;
+char console_buf[MAX_BUFF_COUNT];
+int console_index = 0;
+static int buf_num = 0;
+static const char *console_id[2] = {"enable", "close" };
+static int console_enable = 0;
+#endif
 
 static int serial_index(struct uart_port *port)
 {
@@ -384,6 +394,59 @@ static void au_serial_dl_write(struct uart_8250_port *up, int value)
 
 #endif
 
+#ifdef CONFIG_DNI_CONSOLE_REDIRECT_DEBUG
+/* sysfs */
+static ssize_t show_console(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int len;
+	int i;
+
+	read_lock(&log_rwlock);
+
+	strcpy(buf, console_buf);
+
+	len =  strlen(console_buf);
+	
+	memset(console_buf, '\0', MAX_BUFF_COUNT);
+	console_index = 0;
+
+	read_unlock(&log_rwlock);
+
+	return len;
+}
+
+static ssize_t set_console(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	char new_id[2];
+
+	memset(new_id, 0, 2);
+
+	if (sscanf(buf, "%s", new_id) != 1)
+		return -EINVAL;
+
+	if (strcmp(new_id, console_id[0]) == 0)
+		console_enable = 1;
+	else if (strcmp(new_id, console_id[1]) == 0)
+		console_enable = 0;
+
+	return count;
+}
+
+static DEVICE_ATTR(console, S_IRUGO | S_IWUSR, show_console, set_console);
+
+static struct attribute *console_sysfs_entries[] = {
+         &dev_attr_console.attr,
+         NULL
+};
+
+static struct attribute_group console_attr_group = {
+         .name = NULL,
+         .attrs = console_sysfs_entries,
+};
+
+#endif
+
+
 static unsigned int hub6_serial_in(struct uart_port *p, int offset)
 {
 	offset = offset << p->regshift;
@@ -412,6 +475,24 @@ static void mem_serial_out(struct uart_port *p, int offset, int value)
 
 static void mem32_serial_out(struct uart_port *p, int offset, int value)
 {
+#ifdef CONFIG_DNI_CONSOLE_REDIRECT_DEBUG
+	if(console_enable == 1){
+		write_lock(&log_rwlock);
+		
+		buf_num = strlen(console_buf);
+		if (buf_num >= (MAX_BUFF_COUNT - 2)) {
+			memset(console_buf, '\0', MAX_BUFF_COUNT);
+			buf_num = 0;
+		}
+
+		/* Skip some special character */	
+		if(!(value == 0x5 || value == 0x7 || value == 0x1B))
+			console_buf[buf_num] = (char)value;
+
+		write_unlock(&log_rwlock);
+	}
+#endif
+
 	offset = offset << p->regshift;
 	writel(value, p->membase + offset);
 }
@@ -686,16 +767,22 @@ static int size_fifo(struct uart_8250_port *up)
  */
 static unsigned int autoconfig_read_divisor_id(struct uart_8250_port *p)
 {
-	unsigned char old_lcr;
-	unsigned int id, old_dl;
+	unsigned char old_dll, old_dlm, old_lcr;
+	unsigned int id;
 
 	old_lcr = serial_in(p, UART_LCR);
 	serial_out(p, UART_LCR, UART_LCR_CONF_MODE_A);
-	old_dl = serial_dl_read(p);
-	serial_dl_write(p, 0);
-	id = serial_dl_read(p);
-	serial_dl_write(p, old_dl);
 
+	old_dll = serial_in(p, UART_DLL);
+	old_dlm = serial_in(p, UART_DLM);
+
+	serial_out(p, UART_DLL, 0);
+	serial_out(p, UART_DLM, 0);
+
+	id = serial_in(p, UART_DLL) | serial_in(p, UART_DLM) << 8;
+
+	serial_out(p, UART_DLL, old_dll);
+	serial_out(p, UART_DLM, old_dlm);
 	serial_out(p, UART_LCR, old_lcr);
 
 	return id;
@@ -3116,6 +3203,18 @@ static int serial8250_probe(struct platform_device *dev)
 				p->irq, ret);
 		}
 	}
+
+#ifdef CONFIG_DNI_CONSOLE_REDIRECT_DEBUG
+	rwlock_init(&log_rwlock);
+	memset(console_buf, '\0', MAX_BUFF_COUNT);
+
+	ret = sysfs_create_group(&dev->dev.kobj, &console_attr_group);
+	if(ret) {
+		printk("Error creating sysfs group\n");
+		return -1;
+        }
+#endif
+
 	return 0;
 }
 
@@ -3132,6 +3231,11 @@ static int serial8250_remove(struct platform_device *dev)
 		if (up->port.dev == &dev->dev)
 			serial8250_unregister_port(i);
 	}
+
+#ifdef CONFIG_DNI_CONSOLE_REDIRECT_DEBUG
+	sysfs_remove_group(&dev->dev.kobj, &console_attr_group);
+#endif
+
 	return 0;
 }
 

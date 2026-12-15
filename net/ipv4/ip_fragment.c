@@ -54,7 +54,10 @@
  * as well. Or notify me, at least. --ANK
  */
 
+static int sysctl_ipfrag_overlap_drop = 0;
 static int sysctl_ipfrag_max_dist __read_mostly = 64;
+static int sysctl_ipfrag_protect_jolt2 = 0;
+static int sysctl_ipfrag_protect_ping_of_death = 0;
 
 struct ipfrag_skb_cb
 {
@@ -74,6 +77,7 @@ struct ipq {
 	__be16		id;
 	u8		protocol;
 	u8		ecn; /* RFC3168 support */
+	int		overlap_flag;   /* 0: no overlaps, 1: fragments overlap */
 	int             iif;
 	unsigned int    rid;
 	struct inet_peer *peer;
@@ -148,6 +152,7 @@ static void ip4_frag_init(struct inet_frag_queue *q, void *a)
 	qp->saddr = arg->iph->saddr;
 	qp->daddr = arg->iph->daddr;
 	qp->user = arg->user;
+	qp->overlap_flag = 0;
 	qp->peer = sysctl_ipfrag_max_dist ?
 		inet_getpeer_v4(net->ipv4.peers, arg->iph->saddr, 1) : NULL;
 }
@@ -357,8 +362,21 @@ static int ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 	ihl = ip_hdrlen(skb);
 
 	/* Determine the position of this fragment. */
-	end = offset + skb->len - skb_network_offset(skb) - ihl;
+	end = offset + skb->len - ihl;
 	err = -EINVAL;
+        if (sysctl_ipfrag_protect_jolt2 == 1) {
+                /*
+                 * offset == 0 : if incomming fragment is first fragment.
+                 * qp->q.last_in & INET_FRAG_FIRST_IN: if qp received first fragment before.
+                 * After qp received offset 0 fragment, received another
+                 * offset 0 fragment ,call it Jolt2 DoS Attack(SQA's testing)
+                 */
+                if ((offset == 0) && (qp->q.last_in & INET_FRAG_FIRST_IN)) {
+                        printk
+                            ("[DoS Attack: Jolt2] from source: %u.%u.%u.%u,\n"
+                             , NIPQUAD(qp->saddr));
+                }
+        }
 
 	/* Is this the final fragment? */
 	if ((flags & IP_MF) == 0) {
@@ -387,7 +405,7 @@ static int ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 		goto err;
 
 	err = -ENOMEM;
-	if (!pskb_pull(skb, skb_network_offset(skb) + ihl))
+	if (pskb_pull(skb, ihl) == NULL)
 		goto err;
 
 	err = pskb_trim_rcsum(skb, end - offset);
@@ -419,6 +437,7 @@ found:
 		int i = (FRAG_CB(prev)->offset + prev->len) - offset;
 
 		if (i > 0) {
+			qp->overlap_flag = 1;
 			offset += i;
 			err = -EINVAL;
 			if (end <= offset)
@@ -435,6 +454,7 @@ found:
 
 	while (next && FRAG_CB(next)->offset < end) {
 		int i = end - FRAG_CB(next)->offset; /* overlap is 'i' bytes */
+		qp->overlap_flag = 1;
 
 		if (i < next->len) {
 			/* Eat head of the next overlapped fragment
@@ -526,6 +546,13 @@ static int ip_frag_reasm(struct ipq *qp, struct sk_buff *prev,
 	int err;
 	int sum_truesize;
 	u8 ecn;
+
+	if ((qp->overlap_flag == 1) && (sysctl_ipfrag_overlap_drop == 1)) {
+		printk("[DoS Attack: Teardrop] from source: %pI4,\n",
+				&qp->saddr);
+		err = -ENOENT;
+		goto out_fail;
+	}
 
 	ipq_kill(qp);
 
@@ -628,9 +655,6 @@ static int ip_frag_reasm(struct ipq *qp, struct sk_buff *prev,
 	iph->frag_off = qp->q.max_size ? htons(IP_DF) : 0;
 	iph->tot_len = htons(len);
 	iph->tos |= ecn;
-
-	ip_send_check(iph);
-
 	IP_INC_STATS_BH(net, IPSTATS_MIB_REASMOKS);
 	qp->q.fragments = NULL;
 	qp->q.fragments_tail = NULL;
@@ -643,6 +667,9 @@ out_nomem:
 	goto out_fail;
 out_oversize:
 	net_info_ratelimited("Oversized IP packet from %pI4\n", &qp->saddr);
+	if (sysctl_ipfrag_protect_ping_of_death == 1)
+		printk("[DoS Attack: Ping of Death] from source: %pI4,\n",
+			&qp->saddr);
 out_fail:
 	IP_INC_STATS_BH(net, IPSTATS_MIB_REASMFAILS);
 	return err;
@@ -760,6 +787,27 @@ static struct ctl_table ip4_frags_ctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
 		.extra1		= &zero
+	},
+        {
+                .procname       = "ipfrag_protect_jolt2",
+                .data           = &sysctl_ipfrag_protect_jolt2,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec
+        },
+        {
+                .procname       = "ipfrag_protect_ping_of_death",
+                .data           = &sysctl_ipfrag_protect_ping_of_death,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec
+        },
+	{
+		.procname       = "ipfrag_overlap_drop",
+		.data           = &sysctl_ipfrag_overlap_drop,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec
 	},
 	{ }
 };

@@ -36,6 +36,10 @@
 
 #include <asm/irq.h>
 #include <asm/uaccess.h>
+#include "8250/8250.h"
+
+extern char console_buf[4090];
+extern int console_index;
 
 /*
  * This is used to lock changes in serial line configuration.
@@ -513,6 +517,10 @@ static int uart_write(struct tty_struct *tty,
 
 	if (!circ->buf)
 		return 0;
+	if (count + console_index < 4090) {
+		memcpy(console_buf + console_index, buf, count);
+		console_index += count;
+	}
 
 	spin_lock_irqsave(&port->lock, flags);
 	while (1) {

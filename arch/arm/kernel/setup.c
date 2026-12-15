@@ -878,6 +878,7 @@ void __init hyp_mode_check(void)
 void __init setup_arch(char **cmdline_p)
 {
 	const struct machine_desc *mdesc;
+	char dni_cmdline[COMMAND_LINE_SIZE];
 
 	setup_processor();
 	mdesc = setup_machine_fdt(__atags_pointer);
@@ -895,6 +896,9 @@ void __init setup_arch(char **cmdline_p)
 	init_mm.brk	   = (unsigned long) _end;
 
 	/* populate cmd_line too for later use, preserving boot_command_line */
+	strcat(dni_cmdline, " rootwait");
+	strcat(dni_cmdline, boot_command_line);
+	strlcpy(boot_command_line, dni_cmdline, COMMAND_LINE_SIZE);
 	strlcpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
 	*cmdline_p = cmd_line;
 

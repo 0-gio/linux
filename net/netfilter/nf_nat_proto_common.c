@@ -44,6 +44,10 @@ void nf_nat_l4proto_unique_tuple(const struct nf_nat_l3proto *l3proto,
 	unsigned int range_size, min, i;
 	__be16 *portptr;
 	u_int16_t off;
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+	unsigned int snatp2p_ports_flag = 0;
+#endif
+
 
 	if (maniptype == NF_NAT_MANIP_SRC)
 		portptr = &tuple->src.u.all;
@@ -66,8 +70,14 @@ void nf_nat_l4proto_unique_tuple(const struct nf_nat_l3proto *l3proto,
 				range_size = 1023 - min + 1;
 			}
 		} else {
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+			min = ntohs(*portptr) & 0x1 ? 49153 : 49152;
+			range_size = 65535 - min + 1;
+			snatp2p_ports_flag = 1;
+#else
 			min = 1024;
 			range_size = 65535 - 1024 + 1;
+#endif
 		}
 	} else {
 		min = ntohs(range->min_proto.all);
@@ -84,6 +94,52 @@ void nf_nat_l4proto_unique_tuple(const struct nf_nat_l3proto *l3proto,
 		off = *rover;
 	}
 
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+	if (snatp2p_ports_flag) {
+		if (sysctl_snatp2p_range_port_full_control && (ct->status & IPS_SNATP2P_MASK)) {
+			if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP) {
+				if (range_udp_tcp_port_status & (min & 0x1
+								 ? NF_NAT_RANGE_UDP_ODD_PORT_FULL
+								 : NF_NAT_RANGE_UDP_EVEN_PORT_FULL)) {
+					set_bit(IPS_RANGE_PORT_FULL_BIT, &ct->status);
+					return;
+				}
+			} else if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) {
+				if (range_udp_tcp_port_status & (min & 0x1
+								 ? NF_NAT_RANGE_TCP_ODD_PORT_FULL
+								 : NF_NAT_RANGE_TCP_EVEN_PORT_FULL)) {
+					set_bit(IPS_RANGE_PORT_FULL_BIT, &ct->status);
+					return;
+				}
+			}
+		}
+
+		for (i = 0; i < range_size; i += 2, off += 2) {
+			if (off >= range_size)
+				off = 0;
+			*portptr = htons(min + off);
+			if (nf_nat_used_tuple(tuple, ct))
+				continue;
+			if (!(range->flags & NF_NAT_RANGE_PROTO_RANDOM_ALL))
+				*rover = off;
+			return;
+		}
+
+		if (sysctl_snatp2p_range_port_full_control && (ct->status & IPS_SNATP2P_MASK)) {
+			if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP) {
+				range_udp_tcp_port_status |= (min & 0x1
+							      ? NF_NAT_RANGE_UDP_ODD_PORT_FULL
+							      : NF_NAT_RANGE_UDP_EVEN_PORT_FULL);
+				set_bit(IPS_RANGE_PORT_FULL_BIT, &ct->status);
+			} else if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) {
+				range_udp_tcp_port_status |= (min & 0x1
+							      ? NF_NAT_RANGE_TCP_ODD_PORT_FULL
+							      : NF_NAT_RANGE_TCP_EVEN_PORT_FULL);
+				set_bit(IPS_RANGE_PORT_FULL_BIT, &ct->status);
+			}
+		}
+	} else {
+#endif
 	for (i = 0; ; ++off) {
 		*portptr = htons(min + off % range_size);
 		if (++i != range_size && nf_nat_used_tuple(tuple, ct))
@@ -92,6 +148,9 @@ void nf_nat_l4proto_unique_tuple(const struct nf_nat_l3proto *l3proto,
 			*rover = off;
 		return;
 	}
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+	}
+#endif
 }
 EXPORT_SYMBOL_GPL(nf_nat_l4proto_unique_tuple);
 

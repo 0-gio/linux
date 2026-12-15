@@ -136,6 +136,13 @@ static inline bool __nf_ct_tuple_dst_equal(const struct nf_conntrack_tuple *t1,
 		t1->dst.protonum == t2->dst.protonum);
 }
 
+static inline bool __nf_ct_tuple_dst_addr_equal(const struct nf_conntrack_tuple *t1,
+						const struct nf_conntrack_tuple *t2)
+{
+	return (nf_inet_addr_cmp(&t1->dst.u3, &t2->dst.u3) &&
+		t1->dst.protonum == t2->dst.protonum);
+}
+
 static inline bool nf_ct_tuple_equal(const struct nf_conntrack_tuple *t1,
 				     const struct nf_conntrack_tuple *t2)
 {

@@ -54,8 +54,32 @@ static unsigned int nf_nat_rule_find(struct sk_buff *skb, unsigned int hooknum,
 
 	ret = ipt_do_table(skb, hooknum, in, out, net->ipv4.nat_table);
 	if (ret == NF_ACCEPT) {
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+		if (!nf_nat_initialized(ct, HOOK2MANIP(hooknum))) {
+			if ((HOOK2MANIP(hooknum) == NF_NAT_MANIP_DST)) {
+				struct nf_conntrack_tuple reply_tuple, new_tuple;
+
+				nf_ct_invert_tuplepr(&reply_tuple,
+						     &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
+				if (find_appropriate_p2p_dst(net, &reply_tuple, &new_tuple)) {
+					struct nf_nat_range range;
+					/* This must be a fresh one. */
+					BUG_ON(ct->status & IPS_NAT_DONE_MASK);
+					ct->status |= IPS_SNATP2P_DST;
+					range.flags = NF_NAT_RANGE_MAP_IPS | NF_NAT_RANGE_PROTO_SPECIFIED;
+					range.min_proto.all = range.max_proto.all = new_tuple.dst.u.all;
+					range.min_addr.ip = range.max_addr.ip = new_tuple.dst.u3.ip;
+					ret = nf_nat_setup_info(ct, &range, NF_NAT_MANIP_DST);
+				}
+			}
+
+			if (!nf_nat_initialized(ct, HOOK2MANIP(hooknum)))
+				ret = alloc_null_binding(ct, hooknum);
+		}
+#else
 		if (!nf_nat_initialized(ct, HOOK2MANIP(hooknum)))
 			ret = alloc_null_binding(ct, hooknum);
+#endif
 	}
 	return ret;
 }

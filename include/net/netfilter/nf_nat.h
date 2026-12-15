@@ -20,9 +20,7 @@ enum nf_nat_manip_type {
 /* per conntrack: nat application helper private data */
 union nf_conntrack_nat_help {
 	/* insert nat helper private data here */
-#if defined(CONFIG_NF_NAT_PPTP) || defined(CONFIG_NF_NAT_PPTP_MODULE)
 	struct nf_nat_pptp nat_pptp_info;
-#endif
 };
 
 struct nf_conn;
@@ -30,6 +28,7 @@ struct nf_conn;
 /* The structure embedded in the conntrack structure. */
 struct nf_conn_nat {
 	struct hlist_node bysource;
+	struct hlist_node by_modified_source;
 	struct nf_conn *ct;
 	union nf_conntrack_nat_help help;
 #if defined(CONFIG_IP_NF_TARGET_MASQUERADE) || \
@@ -51,6 +50,10 @@ extern unsigned int nf_nat_alloc_null_binding(struct nf_conn *ct,
 /* Is this tuple already taken? (not by us)*/
 int nf_nat_used_tuple(const struct nf_conntrack_tuple *tuple,
 		      const struct nf_conn *ignored_conntrack);
+
+extern int find_appropriate_p2p_dst(struct net *net,
+				    const struct nf_conntrack_tuple *tuple,
+				    struct nf_conntrack_tuple *result);
 
 static inline struct nf_conn_nat *nfct_nat(const struct nf_conn *ct)
 {

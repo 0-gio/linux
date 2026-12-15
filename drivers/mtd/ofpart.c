@@ -54,7 +54,7 @@ static int parse_ofpart_partitions(struct mtd_info *master,
 	if (nr_parts == 0)
 		return 0;
 
-	*pparts = kzalloc(nr_parts * sizeof(**pparts), GFP_KERNEL);
+	*pparts = kzalloc(13 * sizeof(**pparts), GFP_KERNEL);
 	if (!*pparts)
 		return -ENOMEM;
 
@@ -100,7 +100,23 @@ static int parse_ofpart_partitions(struct mtd_info *master,
 		return -EINVAL;
 	}
 
-	return nr_parts;
+// Begin fixing up for R6220v2
+	(*pparts)[8].offset = 0x00180000;
+	(*pparts)[8].size = 0x00010000;
+	(*pparts)[8].name = "config";
+	(*pparts)[9].offset = 0x00190000;
+	(*pparts)[9].size = 0x00010000;
+	(*pparts)[9].name = "pot";
+	(*pparts)[10].offset = 0x001a0000;
+	(*pparts)[10].size = 0x01e20000;
+	(*pparts)[10].name = "0:HLOS";
+	(*pparts)[11].offset = 0x00540000;
+	(*pparts)[11].size = 0x01a80000;
+	(*pparts)[11].name = "rootfs";
+	(*pparts)[12].offset = 0x01fc0000;
+	(*pparts)[12].size = 0x00040000;
+	(*pparts)[12].name = "language";
+	return 13;
 }
 
 static struct mtd_part_parser ofpart_parser = {

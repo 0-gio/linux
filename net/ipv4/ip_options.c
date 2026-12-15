@@ -29,6 +29,8 @@
 #include <net/cipso_ipv4.h>
 #include <net/ip_fib.h>
 
+int sysctl_ip_option_rr_ssrr_lsrr_pass_through = 0;
+
 /*
  * Write options to IP header, record destination address to
  * source route option, address of outgoing interface
@@ -300,6 +302,25 @@ int ip_options_compile(struct net *net,
 		switch (*optptr) {
 		case IPOPT_SSRR:
 		case IPOPT_LSRR:
+			/*
+			 *  NETGEAR Home Wireless Router Engineer Spec v1.6
+			 *  1.1 Basic NAT
+			 *    2. For IP options Record Route (7), Strict Source Route (9), and Loose Source Route (3),
+			 *       an implementation SHOULD let the options pass through without changing anything.
+			 */
+
+			/* if (net_ratelimit())
+			   	printk("Found a %s Source Route IP options, pass through!\n",
+			 		*optptr == IPOPT_SSRR ? "Strict" : "Loose"); */
+			/*
+			 * Reset the values, so `ip_options_rcv_srr` and `ip_forward_options` will NOT process it;
+			 * The IP packet is still with some other options ?
+			 */
+			if (sysctl_ip_option_rr_ssrr_lsrr_pass_through != 0) {
+				memset(opt, 0, sizeof(struct ip_options));
+
+				return 0;
+			}
 			if (optlen < 3) {
 				pp_ptr = optptr + 1;
 				goto error;
@@ -326,6 +347,23 @@ int ip_options_compile(struct net *net,
 			opt->srr = optptr - iph;
 			break;
 		case IPOPT_RR:
+			/*
+			 *  NETGEAR Home Wireless Router Engineer Spec v1.6
+			 *  1.1 Basic NAT
+			 *    2. For IP options Record Route (7), Strict Source Route (9), and Loose Source Route (3),
+			 *       an implementation SHOULD let the options pass through without changing anything.
+			 */
+			/* if (net_ratelimit())
+			   	printk("Found a Record Route IP options, pass through!\n"); */
+			/*
+			 * Reset the values, so `ip_forward_options` will NOT process it; The IP packet is still with
+			 * some other options ?
+			 */
+			if (sysctl_ip_option_rr_ssrr_lsrr_pass_through != 0) {
+				memset(opt, 0, sizeof(struct ip_options));
+
+				return 0;
+			}
 			if (opt->rr) {
 				pp_ptr = optptr;
 				goto error;
