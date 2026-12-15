@@ -1,10 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/netpoll.h>
 #include <linux/export.h>
 #include "vlan.h"
+
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+/* Support for ethernet OAM with VLAN */
+#include <avm/net/ltq_eth_oam_handler.h>
+
+struct net_device * (*fp_ltq_eth_oam_dev)(void)=NULL;
+EXPORT_SYMBOL(fp_ltq_eth_oam_dev);
+#endif
 
 bool vlan_do_receive(struct sk_buff **skbp)
 {
@@ -21,12 +28,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	skb = *skbp = skb_share_check(skb, GFP_ATOMIC);
 	if (unlikely(!skb))
 		return false;
-
-	if (unlikely(!(vlan_dev->flags & IFF_UP))) {
-		kfree_skb(skb);
-		*skbp = NULL;
-		return false;
-	}
 
 	skb->dev = vlan_dev;
 	if (unlikely(skb->pkt_type == PACKET_OTHERHOST)) {
@@ -48,8 +49,8 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		 * original position later
 		 */
 		skb_push(skb, offset);
-		skb = *skbp = vlan_insert_inner_tag(skb, skb->vlan_proto,
-						    skb->vlan_tci, skb->mac_len);
+		skb = *skbp = vlan_insert_tag(skb, skb->vlan_proto,
+					      skb->vlan_tci);
 		if (!skb)
 			return false;
 		skb_pull(skb, offset + VLAN_HLEN);
@@ -59,9 +60,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
 	skb->vlan_tci = 0;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-        blog_link( IF_DEVICE, blog_ptr(skb), (void*)vlan_dev, DIR_RX, skb->len );
-#endif
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
 
 	u64_stats_update_begin(&rx_stats->syncp);
@@ -71,8 +69,33 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		rx_stats->rx_multicast++;
 	u64_stats_update_end(&rx_stats->syncp);
 
+#if IS_ENABLED(CONFIG_LTQ_ETH_OAM)
+	if (skb->protocol == ETH_P_CFM && fp_ltq_eth_oam_dev != NULL)
+		skb->dev = fp_ltq_eth_oam_dev();
+#endif
+
 	return true;
 }
+
+/* Update the VLAN device with statistics from network offload engines */
+void __vlan_dev_update_accel_stats(struct net_device *dev,
+				   struct rtnl_link_stats64 *nlstats)
+{
+	struct vlan_pcpu_stats *stats;
+
+	if (!is_vlan_dev(dev))
+		return;
+
+	stats = this_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats);
+
+	u64_stats_update_begin(&stats->syncp);
+	stats->rx_packets += nlstats->rx_packets;
+	stats->rx_bytes += nlstats->rx_bytes;
+	stats->tx_packets += nlstats->tx_packets;
+	stats->tx_bytes += nlstats->tx_bytes;
+	u64_stats_update_end(&stats->syncp);
+}
+EXPORT_SYMBOL(__vlan_dev_update_accel_stats);
 
 /* Must be invoked with rcu_read_lock. */
 struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev,
@@ -111,6 +134,12 @@ struct net_device *vlan_dev_real_dev(const struct net_device *dev)
 	return ret;
 }
 EXPORT_SYMBOL(vlan_dev_real_dev);
+
+struct net_device *vlan_dev_next_dev(const struct net_device *dev)
+{
+	return vlan_dev_priv(dev)->real_dev;
+}
+EXPORT_SYMBOL(vlan_dev_next_dev);
 
 u16 vlan_dev_vlan_id(const struct net_device *dev)
 {
@@ -168,12 +197,13 @@ struct vlan_vid_info {
 	int refcount;
 };
 
-static bool vlan_hw_filter_capable(const struct net_device *dev, __be16 proto)
+static bool vlan_hw_filter_capable(const struct net_device *dev,
+				     const struct vlan_vid_info *vid_info)
 {
-	if (proto == htons(ETH_P_8021Q) &&
+	if (vid_info->proto == htons(ETH_P_8021Q) &&
 	    dev->features & NETIF_F_HW_VLAN_CTAG_FILTER)
 		return true;
-	if (proto == htons(ETH_P_8021AD) &&
+	if (vid_info->proto == htons(ETH_P_8021AD) &&
 	    dev->features & NETIF_F_HW_VLAN_STAG_FILTER)
 		return true;
 	return false;
@@ -204,73 +234,11 @@ static struct vlan_vid_info *vlan_vid_info_alloc(__be16 proto, u16 vid)
 	return vid_info;
 }
 
-static int vlan_add_rx_filter_info(struct net_device *dev, __be16 proto, u16 vid)
-{
-	if (!vlan_hw_filter_capable(dev, proto))
-		return 0;
-
-	if (netif_device_present(dev))
-		return dev->netdev_ops->ndo_vlan_rx_add_vid(dev, proto, vid);
-	else
-		return -ENODEV;
-}
-
-static int vlan_kill_rx_filter_info(struct net_device *dev, __be16 proto, u16 vid)
-{
-	if (!vlan_hw_filter_capable(dev, proto))
-		return 0;
-
-	if (netif_device_present(dev))
-		return dev->netdev_ops->ndo_vlan_rx_kill_vid(dev, proto, vid);
-	else
-		return -ENODEV;
-}
-
-int vlan_filter_push_vids(struct vlan_info *vlan_info, __be16 proto)
-{
-	struct net_device *real_dev = vlan_info->real_dev;
-	struct vlan_vid_info *vlan_vid_info;
-	int err;
-
-	list_for_each_entry(vlan_vid_info, &vlan_info->vid_list, list) {
-		if (vlan_vid_info->proto == proto) {
-			err = vlan_add_rx_filter_info(real_dev, proto,
-						      vlan_vid_info->vid);
-			if (err)
-				goto unwind;
-		}
-	}
-
-	return 0;
-
-unwind:
-	list_for_each_entry_continue_reverse(vlan_vid_info,
-					     &vlan_info->vid_list, list) {
-		if (vlan_vid_info->proto == proto)
-			vlan_kill_rx_filter_info(real_dev, proto,
-						 vlan_vid_info->vid);
-	}
-
-	return err;
-}
-EXPORT_SYMBOL(vlan_filter_push_vids);
-
-void vlan_filter_drop_vids(struct vlan_info *vlan_info, __be16 proto)
-{
-	struct vlan_vid_info *vlan_vid_info;
-
-	list_for_each_entry(vlan_vid_info, &vlan_info->vid_list, list)
-		if (vlan_vid_info->proto == proto)
-			vlan_kill_rx_filter_info(vlan_info->real_dev,
-						 vlan_vid_info->proto,
-						 vlan_vid_info->vid);
-}
-EXPORT_SYMBOL(vlan_filter_drop_vids);
-
 static int __vlan_vid_add(struct vlan_info *vlan_info, __be16 proto, u16 vid,
 			  struct vlan_vid_info **pvid_info)
 {
 	struct net_device *dev = vlan_info->real_dev;
+	const struct net_device_ops *ops = dev->netdev_ops;
 	struct vlan_vid_info *vid_info;
 	int err;
 
@@ -278,12 +246,16 @@ static int __vlan_vid_add(struct vlan_info *vlan_info, __be16 proto, u16 vid,
 	if (!vid_info)
 		return -ENOMEM;
 
-	err = vlan_add_rx_filter_info(dev, proto, vid);
-	if (err) {
-		kfree(vid_info);
-		return err;
+	if (vlan_hw_filter_capable(dev, vid_info)) {
+		if (netif_device_present(dev))
+			err = ops->ndo_vlan_rx_add_vid(dev, proto, vid);
+		else
+			err = -ENODEV;
+		if (err) {
+			kfree(vid_info);
+			return err;
+		}
 	}
-
 	list_add(&vid_info->list, &vlan_info->vid_list);
 	vlan_info->nr_vids++;
 	*pvid_info = vid_info;
@@ -330,15 +302,21 @@ static void __vlan_vid_del(struct vlan_info *vlan_info,
 			   struct vlan_vid_info *vid_info)
 {
 	struct net_device *dev = vlan_info->real_dev;
+	const struct net_device_ops *ops = dev->netdev_ops;
 	__be16 proto = vid_info->proto;
 	u16 vid = vid_info->vid;
 	int err;
 
-	err = vlan_kill_rx_filter_info(dev, proto, vid);
-	if (err)
-		pr_warn("failed to kill vid %04x/%d for device %s\n",
-			proto, vid, dev->name);
-
+	if (vlan_hw_filter_capable(dev, vid_info)) {
+		if (netif_device_present(dev))
+			err = ops->ndo_vlan_rx_kill_vid(dev, proto, vid);
+		else
+			err = -ENODEV;
+		if (err) {
+			pr_warn("failed to kill vid %04x/%d for device %s\n",
+				proto, vid, dev->name);
+		}
+	}
 	list_del(&vid_info->list);
 	kfree(vid_info);
 	vlan_info->nr_vids--;

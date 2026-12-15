@@ -7,7 +7,6 @@ menu "AVM Sammeltreiber"
 config AVM_SAMMEL
 	bool "AVM general support (Event, Watchdog, Debug, Profiling)"
 	default y
-	select RTC_LIB
 	help
 	  This driver provides general functions for AVMs own drivers.
 
@@ -31,32 +30,21 @@ config AVM_DEBUG
 	default y
 
 config AVM_DEBUG_BUF_SHIFT
-	int "debug log buffer size (16 => 64KB, 17 => 128KB)"
-	range 16 25
-	default 19
-	depends on AVM_DEBUG
-	help
-	  Selects the debug buffer size
+    int "debug log buffer size (16 => 64KB, 17 => 128KB)"
+    range 16 25
+    default 19
+    depends on AVM_DEBUG
+    help
+      Selects the debug buffer size
 
 config AVM_LED_EVENTS
 	bool "support for AVM Led event based version"
 	depends on AVM_SAMMEL
 	default n
 
-config AVM_OOM_STATUS
-	bool "Enable AVM out-of-memory status handling"
-	depends on AVM_SAMMEL
-	default y
-	help
-	  Enable AVM-specific out-of-memory (OOM) notifier with detailed
-	  diagnostic output on OOM.  It attempts to show an overview about
-	  current tasks as well as the memory-situation during the OOM.
-
-	  Enabled by default on F!OS platforms.
-
 config AVM_PAGE_STATISTICS
 	bool "Enable AVM memory management page statistics"
-	depends on AVM_OOM_STATUS
+	depends on AVM_SAMMEL
 	default y
 
 config AVM_PAGE_STATISTICS_DEBUG
@@ -88,68 +76,57 @@ config AVM_PAGE_TRACE
 	depends on AVM_SAMMEL
 	default y
 	help
-	  get summary of information about page-using
-
-config AVM_STACK_USAGE
-	bool "Extended AVM stack usage tracking and checking"
-	depends on AVM_SAMMEL
-	default y
-	help
-	  Add stack usage tracking and stack checking used by AVM sammel
-	  reboot-status, oom and watchdog handlers.  And it provides
-	  /proc/avm/stack_usage for interactive system debugging.
-
-	  This is usually enabled on F!OS platforms.
+      get summary of information about page-using
 
 config AVM_NET_EVENT
-	bool "AVM Network Event Source"
+        bool "AVM Network Event Source"
 	depends on AVM_EVENT || AVM_LED_EVENTS || AVM_POWER
 	depends on AVM_KERNEL
-	depends on AVM_PROM_ENV_SAMMEL || AVM_PROM_ENVIRONMENT
+	select AVM_PROM_ENVIRONMENT
 	default n
 	help
-	  generic event source (hardware independent) for AVM_EVENT, AVM_LED and AVM_POWER
-	  generic ethernet port handler for AVM_POWER. This driver relays on ethtool_ops.
+            generic event source (hardware independent) for AVM_EVENT, AVM_LED and AVM_POWER
+            generic ethernet port handler for AVM_POWER. This driver relays on ethtool_ops.
 
 config AVM_KPI
-	bool "KPI Subsystem"
+        bool "KPI Subsystem"
 	depends on AVM_SAMMEL
 	depends on SYSFS
 	default y
 	help
-	  This allows creating key performance indicators from kernel
-	  space. They are exposed at /sys/kernel/kpi. Consult
-	  include/linux/avm_kpi.h for usage information.
+	    This allows creating key performance indicators from kernel
+	    space. They are exposed at /sys/kernel/kpi. Consult
+	    include/linux/avm_kpi.h for usage information.
 
 config AVM_FW_INFO
 	bool "AVM FW Info"
 	default n
 	help
-	  This enables the API to retrieve information about the firmware inside the kernel.
-	  Usually this information contains the firmware version and the required module sizes.
-	  Multiple backends exists to provide this information, currently a legacy embedded and
-	  a devicetree based variant exists.
+	    This enables the API to retrieve information about the firmware inside the kernel.
+	    Usually this information contains the firmware version and the required module sizes.
+	    Multiple backends exists to provide this information, currently a legacy embedded and
+	    a devicetree based variant exists.
 
 config AVM_FW_INFO_EMBED
 	bool "Embedded FW info"
 	depends on AVM_FW_INFO
 	help
-	  Allows to retrieve the firmware information from a patched kernel section.
+	    Allows to retrieve the firmware information from a patched kernel section.
 
-	  A patched kernel contains a special linker section. During the firmware build the
-	  kernel will be relinked with this section provided. The maximum size of this section
-	  must be defined during build time.
+	    A patched kernel contains a special linker section. During the firmware build the
+	    kernel will be relinked with this section provided. The maximum size of this section
+	    must be defined during build time.
 
 config AVM_FW_INFO_EMBED_DTB
 	bool "Embedded FW info may contain DT"
 	depends on AVM_FW_INFO_EMBED
 	default n
 	help
-	  Use the devicetree contained in the firmware info.
+	    Use the devicetree contained in the firmware info.
 
-	  On older platforms the Urlader does not pass the dt directly to the kernel. Instead
-	  it edits the device trees embedded in the kernel and the kernel uses these.
-	  The correct devicetree is always the dt at index 0 regardless of the actual subrev.
+	    On older platforms the Urlader does not pass the dt directly to the kernel. Instead
+	    it edits the device trees embedded in the kernel and the kernel uses these.
+	    The correct devicetree is always the dt at index 0 regardless of the actual subrev.
 
 config AVM_FW_INFO_DT
 	bool "DeviceTree FW info"
@@ -157,63 +134,53 @@ config AVM_FW_INFO_DT
 	depends on OF
 	default n
 	help
-	  Allows to retrieve the firmware information from the device tree.
+	    Allows to retrieve the firmware information from the device tree.
 
-	  Devicetrees may contain a "avm,fw-info" section describing the firmware version and
-	  the required module sizes. It can (obviously) not contain another devicetree. This
-	  is the preferred method for new kernels.
+	    Devicetrees may contain a "avm,fw-info" section describing the firmware version and
+	    the required module sizes. It can (obviously) not contain another devicetree. This
+	    is the preferred method for new kernels.
 
 config AVM_MODULE_MEM
 	bool "AVM Module Memory"
 	select AVM_FW_INFO
 	default n
 	help
-	  Provides an allocator for module memory which avoids fragmentation and is RTE hard.
+	    Provides an allocator for module memory which avoids fragmentation and is RTE hard.
 
-	  On low-end platforms (ram <= 64mb) fragmentation is a big concern and fragmentation
-	  quickly prohibits the allocation of contiguous memory for modules. The subsequent
-	  vmalloc-allocation however has a very negative performance impacts on MIPS platforms.
+	    On low-end platforms (ram <= 64mb) fragmentation is a big concern and fragmentation
+	    quickly prohibits the allocation of contiguous memory for modules. The subsequent
+	    vmalloc-allocation however has a very negative performance impacts on MIPS platforms.
 
-	  Secondly on platforms employing RTE modules are prohibited from generating tlb-misses
-	  and must therefore reside in physical memory and can not be vmapped.
-
-config AVM_SYSTEM_LOAD
-	bool "Log high cpu load to dmesg"
-	default n
-	depends on !AVM_POWER
-	help
-	    Say Y to enable logging of system load information whenever the
-	    percentage spent in idle falls below a certain threshold on one
-	    or more cpus. This threshold can be configured via the module
-	    parameter avm_system_load.idle_percentage_threshold=.
+	    Secondly on platforms employing RTE modules are prohibited from generating tlb-misses
+	    and must therefore reside in physical memory and can not be vmapped.
 
 config AVM_PROMCONFIG_FORCE_WORDALIGNED_ACCESS
 	bool "Word-align all prom config flash access"
 	depends on AVM_SAMMEL
 	help
-	  Force word-alignment for all reads of the prom-config flash area.
-	  You should not need this on new F!Boxen.
+	    Force word-alignment for all reads of the prom-config flash area.
+	    You should not need this on new F!Boxen.
 
 config AVM_COMPANION_PANIC
 	tristate "AVM helper for synchronized panics via GPIOs"
 	depends on GPIOLIB
 	help
-	  Say Y to enable support for the avm,companion-panic platform
-	  device.
+	    Say Y to enable support for the avm,companion-panic platform
+	    device.
 
-	  This driver will notify the companion CPU of a panic via GPIO and
-	  react to panics of the companion CPUs as notified by them by
-	  panicking.
+	    This driver will notify the companion CPU of a panic via GPIO and
+	    react to panics of the companion CPUs as notified by them by
+	    panicking.
 
 config AVM_DT_URLADER_ENV
-	bool "AVM Urlader environment via Device Tree"
-	default n
-	help
-	  This option enables access to the AVM bootloader (Urlader)
-	  environment, which is stored in the device tree, using the usual
-	  "/proc/sys/urlader" path. Enabling this driver at runtime
-	  disables and replaces TFFS, which would otherwise provide
-	  "/proc/sys/urlader"
+       bool "AVM Urlader environment via Device Tree"
+       default n
+       help
+	   This option enables access to the AVM bootloader (Urlader)
+           environment, which is stored in the device tree, using the usual
+           "/proc/sys/urlader" path. Enabling this driver at runtime
+           disables and replaces TFFS, which would otherwise provide
+           "/proc/sys/urlader"
 
 config AVM_OF_OVERLAY_CMDLINE
 	bool "Device Tree overlays passed on the kernel cmdline"
@@ -236,48 +203,19 @@ config AVM_OF_OVERLAY_CMDLINE_MAX
 	  Sets the maximum supported overlays on the command line with
 	  avm,fdt-overlay=<phys_addr>,<size>.
 
-config PLATFORM_SUPPORTS_AVM_REBOOT_STATUS
-	bool
-	default y if SOC_GRX500
-	default y if (MACH_PUMA7 && ARCH_AVALANCHE)
-	default y if (MACH_PUMA7 && X86_PUMA7 && HW_MAILBOX_AVM_EXPOSE_PRIVATE_SRAM)
-	default y if AVM_ARCH_BCM
-	default y if (ARCH_QCOM || SOC_QCA955X || SOC_QCA956X)
-	default y if ARCH_ECONET
-	default n
-
-config PLATFORM_SUPPORT_AVM_REBOOT_STATUS_IS_MISSING
-	bool
-	default n if PLATFORM_SUPPORTS_AVM_REBOOT_STATUS
-	default y
-	help
-	  This non-configurable Kconfig symbol is a notification to AVM
-	  platform maintainers that their current platform is not yet supported
-	  by AVM reboot status.
-
 config AVM_REBOOT_STATUS
 	bool "AVM Reboot Status"
 	depends on AVM_SAMMEL
-	depends on PLATFORM_SUPPORTS_AVM_REBOOT_STATUS
+	depends on !X86_PUMA7 || HW_MAILBOX_AVM_EXPOSE_PRIVATE_SRAM
 	default y
 
 config AVM_PLATFORM_RESET_STATUS
 	bool
 	depends on AVM_REBOOT_STATUS
 
-config AVM_PROM_ENV_SAMMEL
-	bool "Access bootloader environment via prom_getenv"
-	depends on AVM_SAMMEL && OF
-	depends on !AVM_PROM_ENVIRONMENT # prom_getenv() still included in the kernel branch
-	default y
-	help
-	  This option enables the reading of the environment via prom_getenv.
-	  This option may be enabled if the environment is passed via the device tree
-	  which is the only supported backend at this time.
-
 config AVM_PROM_CONFIG
 	bool "AVM prom config"
-	depends on AVM_SAMMEL && MTD=y
+	depends on AVM_SAMMEL
 	default y
 	help
 	  Provides an interface to access calibration data from flash.
@@ -286,15 +224,15 @@ config AVM_OF_OVERLAY_EXPORT
 	bool "Expose cmdline dtbo to other drivers"
 	depends on AVM_OF_OVERLAY_CMDLINE
 	help
-	  Saves read devicetree overlays and exposes them to other drivers.
+	 Saves read devicetree overlays and exposes them to other drivers.
 
 menuconfig AVM_CORE_DEBUG
 	tristate "AVM kernel debugging interface"
 	depends on AVM_SAMMEL && m
 	default m
 	help
-	  Enables the AVM kernel interface in /proc/avm/simulate, which
-	  can be used to test several kernel failure cases and behaviours.
+	 Enables the AVM kernel interface in /proc/avm/simulate, which
+	 can be used to test several kernel failure cases and behaviours.
 
 if AVM_CORE_DEBUG
 
@@ -302,30 +240,22 @@ config AVM_CORE_DEBUG_WASTE_TIME
 	bool "Enable a debug command to waste CPU time"
 	default y
 	help
-	  Adds the "timer" command to /proc/avm/simulate to waste a
-	  specified amount of CPU time in sw-irq for a specified CPU.
+	 Adds the "timer" command to /proc/avm/simulate to waste a
+	 specified amount of CPU time in sw-irq for a specified CPU.
 
 config AVM_CORE_DEBUG_ALLOC_STRESS
 	bool "Enable a debug command to stress test the allocator"
 	default y
 	help
-	  Adds the "alloc" command to /proc/avm/simulate to stress test
-	  the allocator.
+	 Adds the "alloc" command to /proc/avm/simulate to stress test
+	 the allocator.
 
 config AVM_CORE_DEBUG_FIQ_COMMANDS
 	bool "Enable debug commands to test rte/fiq related functionality"
 	depends on AVM_FASTIRQ_TZ
 	default y
 	help
-	  Adds the "bug_on_firq", "kcrash_firq", "panic_firq" and "deadlock"
-	  commands to /proc/avm/simulate.
-
-config AVM_CORE_DEBUG_PSEUDO_NMI_COMMANDS
-	bool "Enable debug commands to test rte/pnmi related functionality"
-	depends on AVM_RTE && ARM64_PSEUDO_NMI
-	default y
-	help
-	 Adds the "bug_on_pnmi", "kcrash_pnmi", "panic_pnmi" and "deadlock"
+	 Adds the "bug_on_firq", "kcrash_firq", "panic_firq" and "deadlock"
 	 commands to /proc/avm/simulate.
 
 endif

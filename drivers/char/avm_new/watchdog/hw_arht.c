@@ -21,24 +21,21 @@
 #include "ar7wdt_private.h"
 
 /**
- * WDT_BITE_TIME - The maximum bite time on a 7581 is 28 seconds (SYS_HCLK=300).
- * This is determined by the factor "SYS_HCLK * 500 * TIMERTICKS_1S", which is
+ * WDT_BITE_TIME - The maximum bite time on a 7581 is 28 seconds. This is
+ * determined by the factor "SYS_HCLK * 500 * TIMERTICKS_1S", which is
  * multiplied with the bite time. The time must respect the 32-Bit
  * limitation of the register.
- * It's implemented in hardware as countdown timer.
- * The 7553/7583 models use a slower SYS_HCLK=100.
  */
-#define WDT_BITE_TIME (28)
+#define WDT_BITE_TIME (25)
 
 /**
- * WDT_BARK_THRESHOLD - The WDT_DEFAULT_TIME defines the rate at which the
+ * WDT_BARK_TIME - The WDT_DEFAULT_TIME defines the rate at which the
  * round robin method is used to kick the watchdog. Right now the bark
  * time of the watchdog is thrice of that rate. The bark time should stay
  * between the rate of round robin kicks and the bite time to leave
  * enough time for crash handling.
- *
  */
-#define WDT_BARK_THRESHOLD (WDT_BITE_TIME - (WDT_DEFAULT_TIME * 3))
+#define WDT_BARK_TIME (WDT_DEFAULT_TIME * 3)
 
 /**
  * wd_lock - Lock for watchdog resource accesses.
@@ -78,10 +75,7 @@ static void arht_wdog_start(void)
 
 	__raw_rte_spin_lock_irqsave(&wd_lock, flags);
 
-	pr_debug("%s: WDT_BARK_THRESHOLD=%u s TIMERTICKS_1S=%u SYS_HCLK=%u\n", __func__,
-		 WDT_BARK_THRESHOLD, TIMERTICKS_1S, SYS_HCLK);
-	/* We have to set the point at which the countdown-timer triggers the barking. */
-	set_wdogTimer_threshold(WDT_BARK_THRESHOLD * TIMERTICKS_1S * SYS_HCLK * 500);
+	set_wdogTimer_threshold(WDT_BARK_TIME * TIMERTICKS_1S * SYS_HCLK * 500);
 	timerSet(3, WDT_BITE_TIME * TIMERTICKS_1S,
 		 ENABLE, TIMER_HALTDISABLE);
 	timer_WatchDogConfigure(ENABLE, ENABLE);

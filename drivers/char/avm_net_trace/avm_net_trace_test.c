@@ -15,8 +15,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <getopt.h>
-#include <sys/ioctl.h>
-#include <avm/net_trace/ioctl.h>
+#include "avm_net_trace_ioctl.h"
 
 /* undef stupid and useless defines */
 #undef u_buf

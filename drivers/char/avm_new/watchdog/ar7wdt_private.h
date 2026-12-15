@@ -37,18 +37,10 @@ extern int AVM_WATCHDOG_wait_event_interruptible(int handle);
 
 /**
  */
-#ifdef CONFIG_AVM_WATCHDOG_HW
 void ar7wdt_hw_trigger(void);
 void ar7wdt_hw_deinit(void);
 void ar7wdt_hw_init(void);
-#ifdef CONFIG_AVM_WATCHDOG_FIQ_GENERIC
 int ar7wdt_hw_initialized(void);
-#endif
-#else /* !CONFIG_AVM_WATCHDOG_HW */
-static inline void ar7wdt_hw_trigger(void) { }
-static inline void ar7wdt_hw_deinit(void) { }
-static inline void ar7wdt_hw_init(void) { }
-#endif /* !CONFIG_AVM_WATCHDOG_HW */
 
 #ifdef CONFIG_AVM_WATCHDOG_STARTED_BY_FW
 void ar7wdt_hw_disable_noinit(void);

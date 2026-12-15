@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifdef CONFIG_PPC64
 #define PROVIDE32(x)	PROVIDE(__unused__##x)
 #else
@@ -8,12 +7,6 @@
 #include <asm-generic/vmlinux.lds.h>
 #include <asm/cache.h>
 #include <asm/thread_info.h>
-
-#if defined(CONFIG_STRICT_KERNEL_RWX) && !defined(CONFIG_PPC32)
-#define STRICT_ALIGN_SIZE	(1 << 24)
-#else
-#define STRICT_ALIGN_SIZE	PAGE_SIZE
-#endif
 
 ENTRY(_stext)
 
@@ -51,71 +44,17 @@ SECTIONS
  * Text, read only data and other permanent read-only sections
  */
 
-	_text = .;
-	_stext = .;
-
-	/*
-	 * Head text.
-	 * This needs to be in its own output section to avoid ld placing
-	 * branch trampoline stubs randomly throughout the fixed sections,
-	 * which it will do (even if the branch comes from another section)
-	 * in order to optimize stub generation.
-	 */
-	.head.text : AT(ADDR(.head.text) - LOAD_OFFSET) {
-#ifdef CONFIG_PPC64
-		KEEP(*(.head.text.first_256B));
-#ifdef CONFIG_PPC_BOOK3E
-#else
-		KEEP(*(.head.text.real_vectors));
-		*(.head.text.real_trampolines);
-		KEEP(*(.head.text.virt_vectors));
-		*(.head.text.virt_trampolines);
-# if defined(CONFIG_PPC_PSERIES) || defined(CONFIG_PPC_POWERNV)
-		KEEP(*(.head.data.fwnmi_page));
-# endif
-#endif
-#else /* !CONFIG_PPC64 */
-		HEAD_TEXT
-#endif
-	} :kernel
-
-	__head_end = .;
-
-#ifdef CONFIG_PPC64
-	/*
-	 * BLOCK(0) overrides the default output section alignment because
-	 * this needs to start right after .head.text in order for fixed
-	 * section placement to work.
-	 */
-	.text BLOCK(0) : AT(ADDR(.text) - LOAD_OFFSET) {
-#ifdef CONFIG_LD_HEAD_STUB_CATCH
-		KEEP(*(.linker_stub_catch));
-		. = . ;
-#endif
-
-#else
+	/* Text and gots */
 	.text : AT(ADDR(.text) - LOAD_OFFSET) {
 		ALIGN_FUNCTION();
-#endif
+		HEAD_TEXT
+		_text = .;
 		/* careful! __ftr_alt_* sections need to be close to .text */
-		*(.text.hot TEXT_MAIN .text.fixup .text.unlikely .fixup __ftr_alt_* .ref.text);
-		NOINSTR_TEXT
+		*(.text .fixup __ftr_alt_* .ref.text)
 		SCHED_TEXT
-		CPUIDLE_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
 		IRQENTRY_TEXT
-		SOFTIRQENTRY_TEXT
-		/*
-		 * -Os builds call FP save/restore functions. The powerpc64
-		 * linker generates those on demand in the .sfpr section.
-		 * .sfpr gets placed at the beginning of a group of input
-		 * sections, which can break start-of-text offset if it is
-		 * included with the main text sections, so put it by itself.
-		 */
-		*(.sfpr);
-		MEM_KEEP(init.text)
-		MEM_KEEP(exit.text)
 
 #ifdef CONFIG_PPC32
 		*(.got1)
@@ -131,7 +70,7 @@ SECTIONS
 	PROVIDE32 (etext = .);
 
 	/* Read-only data */
-	RO_DATA(PAGE_SIZE)
+	RODATA
 
 #ifdef CONFIG_PPC64
 	. = ALIGN(8);
@@ -202,7 +141,7 @@ SECTIONS
 /*
  * Init sections discarded at runtime
  */
-	. = ALIGN(STRICT_ALIGN_SIZE);
+	. = ALIGN(PAGE_SIZE);
 	__init_begin = .;
 	INIT_TEXT_SECTION(PAGE_SIZE) :kernel
 
@@ -216,10 +155,10 @@ SECTIONS
 	.init.data : AT(ADDR(.init.data) - LOAD_OFFSET) {
 		INIT_DATA
 		__vtop_table_begin = .;
-		KEEP(*(.vtop_fixup));
+		*(.vtop_fixup);
 		__vtop_table_end = .;
 		__ptov_table_begin = .;
-		KEEP(*(.ptov_fixup));
+		*(.ptov_fixup);
 		__ptov_table_end = .;
 	}
 
@@ -240,26 +179,26 @@ SECTIONS
 	. = ALIGN(8);
 	__ftr_fixup : AT(ADDR(__ftr_fixup) - LOAD_OFFSET) {
 		__start___ftr_fixup = .;
-		KEEP(*(__ftr_fixup))
+		*(__ftr_fixup)
 		__stop___ftr_fixup = .;
 	}
 	. = ALIGN(8);
 	__mmu_ftr_fixup : AT(ADDR(__mmu_ftr_fixup) - LOAD_OFFSET) {
 		__start___mmu_ftr_fixup = .;
-		KEEP(*(__mmu_ftr_fixup))
+		*(__mmu_ftr_fixup)
 		__stop___mmu_ftr_fixup = .;
 	}
 	. = ALIGN(8);
 	__lwsync_fixup : AT(ADDR(__lwsync_fixup) - LOAD_OFFSET) {
 		__start___lwsync_fixup = .;
-		KEEP(*(__lwsync_fixup))
+		*(__lwsync_fixup)
 		__stop___lwsync_fixup = .;
 	}
 #ifdef CONFIG_PPC64
 	. = ALIGN(8);
 	__fw_ftr_fixup : AT(ADDR(__fw_ftr_fixup) - LOAD_OFFSET) {
 		__start___fw_ftr_fixup = .;
-		KEEP(*(__fw_ftr_fixup))
+		*(__fw_ftr_fixup)
 		__stop___fw_ftr_fixup = .;
 	}
 #endif
@@ -272,14 +211,14 @@ SECTIONS
 	. = ALIGN(8);
 	.machine.desc : AT(ADDR(.machine.desc) - LOAD_OFFSET) {
 		__machine_desc_start = . ;
-		KEEP(*(.machine.desc))
+		*(.machine.desc)
 		__machine_desc_end = . ;
 	}
 #ifdef CONFIG_RELOCATABLE
 	. = ALIGN(8);
 	.dynsym : AT(ADDR(.dynsym) - LOAD_OFFSET)
 	{
-#ifdef CONFIG_PPC32
+#ifdef CONFIG_RELOCATABLE_PPC32
 		__dynamic_symtab = .;
 #endif
 		*(.dynsym)
@@ -319,15 +258,8 @@ SECTIONS
 #ifdef CONFIG_PPC32
 	.data : AT(ADDR(.data) - LOAD_OFFSET) {
 		DATA_DATA
-#ifdef CONFIG_UBSAN
-		*(.data..Lubsan_data*)
-		*(.data..Lubsan_type*)
-#endif
-		*(.data.rel*)
-		*(SDATA_MAIN)
-		*(.sdata2)
+		*(.sdata)
 		*(.got.plt) *(.got)
-		*(.plt)
 	}
 #else
 	.data : AT(ADDR(.data) - LOAD_OFFSET) {
@@ -344,9 +276,7 @@ SECTIONS
 #endif
 
 	.opd : AT(ADDR(.opd) - LOAD_OFFSET) {
-		__start_opd = .;
-		KEEP(*(.opd))
-		__end_opd = .;
+		*(.opd)
 	}
 
 	. = ALIGN(256);
@@ -382,8 +312,6 @@ SECTIONS
 		NOSAVE_DATA
 	}
 
-	BUG_TABLE
-
 	. = ALIGN(PAGE_SIZE);
 	_edata  =  .;
 	PROVIDE32 (edata = .);
@@ -398,16 +326,6 @@ SECTIONS
 	_end = . ;
 	PROVIDE32 (end = .);
 
-	STABS_DEBUG
-
-	DWARF_DEBUG
-
+	/* Sections to be discarded. */
 	DISCARDS
-	/DISCARD/ : {
-		*(*.EMB.apuinfo)
-		*(.glink .iplt .plt .rela* .comment)
-		*(.gnu.version*)
-		*(.gnu.attributes)
-		*(.eh_frame)
-	}
 }

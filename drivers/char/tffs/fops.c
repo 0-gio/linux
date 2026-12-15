@@ -412,6 +412,7 @@ int tffs_release_kern(struct tffs_fops_handle *handle)
 		return -EBADF;
 	}
 
+	status = 0;
 	result = 0;
 	if (handle->z_Buffer != NULL) {
 		if (handle->core_handle->mode != tffs3_mode_read) {
@@ -714,6 +715,7 @@ static ssize_t tffs_write_iter(struct kiocb *iocb, struct iov_iter *from)
 
 	result		   = 0;
 	written		   = 0;
+	local_write_buffer = NULL;
 
 	if (write_length == 0) {
 		return 0;

@@ -49,16 +49,6 @@ static void *get_dataptr_from_msg(unsigned char *Msg)
 	return (unsigned char *)(unsigned long)copy_qword_from_le_unaligned(Msg + CAPI_MSG_DATA64_POS);
 }
 
-
-static inline int check_mapper_id(const char *prefix, unsigned int MapperId)
-{
-	if ((MapperId == 0) || (MapperId > MaxApplData)) {
-		DEB_ERR("%s: invalid MapperId %d\n", prefix, MapperId);
-		return -EINVAL;
-	}
-	return 0;
-}
-
 #if !defined(NO_BCHANNEL)
 unsigned int CA_DATA_B3_IND_DATA_LENGTH(unsigned char *Msg)
 {
@@ -111,8 +101,12 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 	unsigned int      n;
 
 	/*--- DEB_INFO("%s: MapperId=%u NCCI=%x WindowSize=%u BlockSize=%d (unused): start\n", __func__, MapperId, NCCI, WindowSize, BlockSize); ---*/
-	if (check_mapper_id(__func__, MapperId))
-		return 0;
+
+	if (MapperId == 0) {
+		DEB_ERR("%s: MapperId == %u invalid\n", __func__, MapperId);
+		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
+	}
+
 	A = &ApplData[MapperId - 1];
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -182,7 +176,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
 	}
 	/*--- DEB_INFO("%s: done\n", __func__); ---*/
-	return 1; /*--- ACHTUNG hier gilt 1 als success ---*/
+	return 1; /*--- ACHTUNG hier gilt 1 als succes ---*/
 }
 EXPORT_SYMBOL(CA_NEW_NCCI);
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
@@ -199,8 +193,11 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI)
 
 	DEB_INFO("%s: start NCCI=%x ", __func__, NCCI);
 
-	if (check_mapper_id(__func__, MapperId))
+	if (MapperId == 0) {
+		DEB_WARN("%s: MapperId == %u invalid\n", __func__, MapperId);
 		return;
+	}
+
 	A = &ApplData[MapperId - 1];
 	/*--- wenn es sich um ein release handelt ist A->* anschließend nicht mehr gültig ----*/
 	ApplId     = A->ApplId;
@@ -254,8 +251,6 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI)
 {
 	struct _ApplData *A;
 
-	if (check_mapper_id(__func__, MapperId))
-		return;
 	A = &ApplData[MapperId - 1];
 	if (A->InUse == _entry_not_used_) {
 		DEB_WARN("%s: MapperId %d not registered\n", __func__, MapperId);
@@ -282,8 +277,12 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
 	unsigned char    *Buffer;
 
 	/*--- DEB_INFO("%s: start\n", __func__); ---*/
-	if (check_mapper_id(__func__, MapperId))
+
+	if (MapperId == 0) {
+		DEB_WARN("%s: MapperId == 0 invalid\n", __func__);
 		return NULL;
+	}
+
 	A = &ApplData[MapperId - 1];
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -326,8 +325,12 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI)
 	unsigned int      Index;
 
 	/*--- DEB_INFO("%s: start\n", __func__); ---*/
-	if (check_mapper_id(__func__, MapperId))
+
+	if (MapperId == 0) {
+		DEB_WARN("%s: MapperId == %u invalid\n", __func__, MapperId);
 		return NULL;
+	}
+
 	A = &ApplData[MapperId - 1];
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -428,8 +431,12 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data)
 	unsigned int      n;
 
 	/*--- DEB_INFO("CA_FREE_DATA_B3_REQ: start\n"); ---*/
-	if (check_mapper_id(__func__, MapperId))
+
+	if (MapperId == 0) {
+		DEB_ERR("%s: MapperId == %u invalid\n", __func__, MapperId);
 		return;
+	}
+
 	A = &ApplData[MapperId - 1];
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -495,8 +502,6 @@ void CA_PUT_MESSAGE(unsigned char *Msg)
 	struct _ApplData *A;
 
 	MapperId = Msg[2] | (Msg[3] << 8);
-	if (check_mapper_id(__func__, MapperId))
-		return;
 	A = &ApplData[MapperId - 1];
 	if (A->InUse == _entry_not_used_) {
 		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
@@ -558,8 +563,11 @@ unsigned int CA_BLOCKSIZE(unsigned int MapperId)
 
 	MapperId &= 0xFFFF;
 
-	if (check_mapper_id(__func__, MapperId))
+	if (MapperId == 0) {
+		DEB_ERR("%s: MapperId == %u invalid\n", __func__, MapperId);
 		return 0;
+	}
+
 	A = &ApplData[MapperId - 1];
 	if (A->InUse == _entry_not_used_) {
 		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
@@ -610,8 +618,11 @@ unsigned int CA_WINDOWSIZE(unsigned int MapperId)
 
 	MapperId &= 0xFFFF;
 
-	if (check_mapper_id(__func__, MapperId))
+	if (MapperId == 0) {
+		DEB_ERR("%s: MapperId == 0 invalid\n", __func__);
 		return 0;
+	}
+
 	A = &ApplData[MapperId - 1];
 	if (A->InUse == _entry_not_used_) {
 		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
@@ -638,8 +649,12 @@ void *CA_APPLDATA(unsigned int MapperId)
 	struct _ApplData *A;
 
 	MapperId &= 0xFFFF;
-	if (check_mapper_id(__func__, MapperId))
+
+	if (MapperId == 0) {
+		DEB_ERR("%s: MapperId == 0 invalid\n", __func__);
 		return NULL;
+	}
+
 	A = &ApplData[MapperId - 1];
 	if (A->InUse == _entry_not_used_) {
 		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);

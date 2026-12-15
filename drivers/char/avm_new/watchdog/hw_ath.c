@@ -33,8 +33,8 @@
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
 
 #if defined(AVM_WATCHDOG_DEBUG)
-#define DBG_ERR(...) pr_err(__VA_ARGS__)
-#define DBG_INFO(...) pr_info(__VA_ARGS__)
+#define DBG_ERR(...) printk(KERN_ERR __VA_ARGS__)
+#define DBG_INFO(...) printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 #define DBG_ERR(...) no_printk(KERN_ERR __VA_ARGS__)
 #define DBG_INFO(...) no_printk(KERN_INFO __VA_ARGS__)
@@ -123,15 +123,17 @@ void ar7wdt_hw_init(void)
 		wmb();
 		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ath_watchdog_mode);
 		wmb();
-		if (ath_watchdog_mode == ATH_WD_ACT_NMI)
+		if (ath_watchdog_mode == ATH_WD_ACT_NMI) {
 			pr_err("[ath:watchdog] activate nmi-mode\n");
+		}
 	}
 	DBG_ERR("[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u Hz)\n",
 		ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL),
 		TIME_OUT_SECS * get_ath_wdt_freq(), TIME_OUT_SECS,
 		get_ath_wdt_freq());
-	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++)
+	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
+	}
 	return;
 }
 /*-----------------------------------------------------------------------------------------------*\

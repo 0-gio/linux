@@ -322,7 +322,7 @@ field##_show(struct device *dev,					\
 {									\
 	struct rpmsg_device *rpdev = to_rpmsg_device(dev);		\
 									\
-	return sprintf(buf, format_string, rpdev->path);		\
+	return snprintf(buf, PAGE_SIZE, format_string, rpdev->path);	\
 }									\
 static DEVICE_ATTR_RO(field);
 
@@ -359,7 +359,7 @@ field##_show(struct device *dev,					\
 {									\
 	struct rpmsg_device *rpdev = to_rpmsg_device(dev);		\
 									\
-	return sprintf(buf, "%s\n", rpdev->member);			\
+	return snprintf(buf, PAGE_SIZE, "%s\n", rpdev->member);		\
 }									\
 static DEVICE_ATTR_RW(field)
 
@@ -376,11 +376,12 @@ static ssize_t modalias_show(struct device *dev,
 	struct rpmsg_device *rpdev = to_rpmsg_device(dev);
 	ssize_t len;
 
-	len = of_device_modalias(dev, buf, PAGE_SIZE);
+	len = of_device_get_modalias(dev, buf, PAGE_SIZE - 2);
 	if (len != -ENODEV)
 		return len;
 
-	return sprintf(buf, RPMSG_DEVICE_MODALIAS_FMT "\n", rpdev->id.name);
+	return snprintf(buf, PAGE_SIZE, RPMSG_DEVICE_MODALIAS_FMT "\n",
+								rpdev->id.name);
 }
 static DEVICE_ATTR_RO(modalias);
 
@@ -452,10 +453,10 @@ static int rpmsg_dev_probe(struct device *dev)
 
 	err = dev_pm_domain_attach(dev, true);
 	if (err)
-		goto out;
+		pr_info("No pm domain\n");
 
 	if (rpdrv->callback) {
-		strncpy(chinfo.name, rpdev->id.name, RPMSG_NAME_SIZE);
+		strlcpy(chinfo.name, rpdev->id.name, RPMSG_NAME_SIZE);
 		chinfo.src = rpdev->src;
 		chinfo.dst = RPMSG_ADDR_ANY;
 

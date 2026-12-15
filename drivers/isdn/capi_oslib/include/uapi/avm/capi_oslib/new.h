@@ -585,9 +585,9 @@ extern void CapiTrace(unsigned char *Msg);
 /**
  */
 typedef struct capi_register_params {	/* CAPI_REGISTER */
-	__u32 level3cnt;		/* No. of simultaneous user data connections */
-	__u32 datablkcnt;		/* No. of buffered data messages */
-	__u32 datablklen;		/* Size of buffered data messages */
+	__u32 level3cnt;	/* No. of simulatneous user data connections */
+	__u32 datablkcnt;	/* No. of buffered data messages */
+	__u32 datablklen;	/* Size of buffered data messages */
 } capi_register_params;
 
 #define	CAPI_REGISTER_IOCTL         0x01   /*--- _IOW('C',0x01,struct capi_register_params) ---*/

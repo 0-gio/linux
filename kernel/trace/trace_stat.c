@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Infrastructure for statistic tracing (histogram output).
  *
@@ -278,22 +277,19 @@ static int tracing_stat_init(void)
 
 	d_tracing = tracing_init_dentry();
 	if (IS_ERR(d_tracing))
-		return -ENODEV;
+		return 0;
 
 	stat_dir = tracefs_create_dir("trace_stat", d_tracing);
-	if (!stat_dir) {
-		pr_warn("Could not create tracefs 'trace_stat' entry\n");
-		return -ENOMEM;
-	}
+	if (!stat_dir)
+		pr_warning("Could not create tracefs "
+			   "'trace_stat' entry\n");
 	return 0;
 }
 
 static int init_stat_file(struct stat_session *session)
 {
-	int ret;
-
-	if (!stat_dir && (ret = tracing_stat_init()))
-		return ret;
+	if (!stat_dir && tracing_stat_init())
+		return -ENODEV;
 
 	session->file = tracefs_create_file(session->ts->name, 0644,
 					    stat_dir,

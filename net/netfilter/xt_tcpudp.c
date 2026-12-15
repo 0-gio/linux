@@ -83,6 +83,8 @@ static bool tcp_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		return false;
 	}
 
+#define FWINVTCP(bool, invflg) ((bool) ^ !!(tcpinfo->invflags & (invflg)))
+
 	th = skb_header_pointer(skb, par->thoff, sizeof(_tcph), &_tcph);
 	if (th == NULL) {
 		/* We've been asked to examine this packet, and we
@@ -100,8 +102,9 @@ static bool tcp_mt(const struct sk_buff *skb, struct xt_action_param *par)
 			ntohs(th->dest),
 			!!(tcpinfo->invflags & XT_TCP_INV_DSTPT)))
 		return false;
-	if (!NF_INVF(tcpinfo, XT_TCP_INV_FLAGS,
-		     (((unsigned char *)th)[13] & tcpinfo->flg_mask) == tcpinfo->flg_cmp))
+	if (!FWINVTCP((((unsigned char *)th)[13] & tcpinfo->flg_mask)
+		      == tcpinfo->flg_cmp,
+		      XT_TCP_INV_FLAGS))
 		return false;
 	if (tcpinfo->option) {
 		if (th->doff * 4 < sizeof(_tcph)) {
@@ -114,30 +117,6 @@ static bool tcp_mt(const struct sk_buff *skb, struct xt_action_param *par)
 				     &par->hotdrop))
 			return false;
 	}
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	if (tcpinfo->pure_ack) {
-		__u32 payload_len = 0xFFFFFFFF;
-		if (par->state->pf == NFPROTO_IPV4) {
-			const struct iphdr *ih = (struct iphdr *)skb_network_header(skb);
-			struct iphdr _iph;
-			if (!ih || ih->version != 4 || ((ih->ihl * 4) < sizeof(_iph))) {
-				par->hotdrop = true;
-				return false;
-			}
-			payload_len = ntohs(ih->tot_len) - (ih->ihl * 4) - (th->doff * 4);
-		} else if (par->state->pf == NFPROTO_IPV6) {
-			const struct ipv6hdr *i6h = (struct ipv6hdr *)skb_network_header(skb);
-			if (!i6h || i6h->version != 6) {
-				par->hotdrop = true;
-				return false;
-			}
-			payload_len = ntohs(i6h->payload_len) - (th->doff * 4);
-		} else {
-			return false;
-		}
-		return NF_INVF(tcpinfo, XT_TCP_INV_FLAGS, !payload_len);
-	}
-#endif
 	return true;
 }
 

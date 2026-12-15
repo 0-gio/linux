@@ -72,8 +72,9 @@ static void avm_event_checkpoint_remote_sink(void *private,
 
 	/* search list of known nodes for matching ID */
 	list_for_each_entry(node, &source_list, list) {
-		if (node->node_id == event.node_id)
+		if (node->node_id == event.node_id) {
 			break;
+		}
 	}
 
 	/* if no node with matching ID is found, allocate new node and append it
@@ -84,17 +85,18 @@ static void avm_event_checkpoint_remote_sink(void *private,
 	 */
 	if (&node->list == &source_list) {
 		node = kzalloc(sizeof(*node), GFP_KERNEL);
-		if (node) {
+		if (node != NULL) {
 			INIT_LIST_HEAD(&node->list);
 			node->node_id = event.node_id;
 
 			name = &node_names[0];
-			while (name->name &&
-			       name->node_id != event.node_id)
+			while (name->name != NULL &&
+			       name->node_id != event.node_id) {
 				++name;
+			}
 
-			if (name->name) {
-				strscpy(node->name, name->name,
+			if (name->name != NULL) {
+				strlcpy(node->name, name->name,
 					sizeof(node->name));
 			} else {
 				scnprintf(node->name, sizeof(node->name),
@@ -106,7 +108,7 @@ static void avm_event_checkpoint_remote_sink(void *private,
 	}
 
 	/* add new checkpoints to node */
-	if (node) {
+	if (node != NULL) {
 		node->checkpoints |= event.checkpoints;
 		smp_wmb();
 	}
@@ -142,7 +144,7 @@ static int checkpoint_write(char *buffer, void *priv)
 	int result;
 
 	/* copy and parse string written to procfs */
-	strscpy(parsbuf, buffer, sizeof(parsbuf));
+	strlcpy(parsbuf, buffer, sizeof(parsbuf));
 
 	result = sscanf(parsbuf, "CHECKPOINT_%d", &chkpnt);
 	if (result != 1 || chkpnt >= (sizeof(event->checkpoints) * 8)) {
@@ -152,8 +154,9 @@ static int checkpoint_write(char *buffer, void *priv)
 
 	/* update local node checkpoints */
 	result = down_interruptible(&source_sema);
-	if (result != 0)
+	if (result != 0) {
 		goto err_out;
+	}
 
 	smp_rmb();
 	local_node.checkpoints |= (0x1ULL << chkpnt);
@@ -163,7 +166,7 @@ static int checkpoint_write(char *buffer, void *priv)
 
 	/* generate checkpoint event for remote nodes */
 	event = kzalloc(sizeof(*event), GFP_KERNEL);
-	if (!event) {
+	if (event == NULL) {
 		pr_err("[%s] unable to alloc event\n", __func__);
 		result = -ENOMEM;
 		goto err_out;
@@ -175,8 +178,9 @@ static int checkpoint_write(char *buffer, void *priv)
 	result = avm_event_remote_source_trigger(remote_event_source_handle,
 						 avm_event_id_checkpoint,
 						 sizeof(*event), event);
-	if (result >= 0)
+	if (result >= 0) {
 		result = 0;
+	}
 
 	kfree(event);
 
@@ -198,7 +202,7 @@ static void checkpoint_node_established(void *private,
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
 		avm_event_remote_notify, NULL);
 
-	if (!remote_event_source_handle) {
+	if (remote_event_source_handle == NULL) {
 		pr_err("%s not registered\n", __func__);
 		goto err_out;
 	}
@@ -207,8 +211,9 @@ static void checkpoint_node_established(void *private,
 		"avm_event_checkpoint_sink",
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
 		avm_event_checkpoint_remote_sink, NULL);
-	if (!remote_event_sink_handle)
+	if (remote_event_sink_handle == NULL) {
 		pr_err("%s not registered\n", __func__);
+	}
 
 err_out:
 	return;
@@ -226,10 +231,10 @@ void avm_checkpoint_init(void)
 
 #if defined(CONFIG_ARCH_AVALANCHE)
 	local_node.node_id = AVM_EVENT_CHKPNT_ID_ARM;
-	strscpy(local_node.name, "NODE_ARM", sizeof(local_node.name));
+	strlcpy(local_node.name, "NODE_ARM", sizeof(local_node.name));
 #else
 	local_node.node_id = AVM_EVENT_CHKPNT_ID_ATOM;
-	strscpy(local_node.name, "NODE_ATOM", sizeof(local_node.name));
+	strlcpy(local_node.name, "NODE_ATOM", sizeof(local_node.name));
 #endif
 	INIT_LIST_HEAD(&local_node.list);
 	list_add_tail(&local_node.list, &source_list);

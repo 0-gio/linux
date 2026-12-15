@@ -34,7 +34,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct net_bridge_port *p;
 	struct net_bridge *br;
-	bool notified = false;
 	bool changed_addr;
 	int err;
 
@@ -68,7 +67,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_CHANGE:
-		br_port_carrier_check(p, &notified);
+		br_port_carrier_check(p);
 		break;
 
 	case NETDEV_FEAT_CHANGE:
@@ -77,10 +76,8 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 
 	case NETDEV_DOWN:
 		spin_lock_bh(&br->lock);
-		if (br->dev->flags & IFF_UP) {
+		if (br->dev->flags & IFF_UP)
 			br_stp_disable_port(p);
-			notified = true;
-		}
 		spin_unlock_bh(&br->lock);
 		break;
 
@@ -88,7 +85,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		if (netif_running(br->dev) && netif_oper_up(dev)) {
 			spin_lock_bh(&br->lock);
 			br_stp_enable_port(p);
-			notified = true;
 			spin_unlock_bh(&br->lock);
 		}
 		break;
@@ -114,9 +110,9 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	}
 
 	/* Events that may cause spanning tree to refresh */
-	if (!notified && (event == NETDEV_CHANGEADDR || event == NETDEV_UP ||
-			  event == NETDEV_CHANGE || event == NETDEV_DOWN))
-		br_ifinfo_notify(RTM_NEWLINK, NULL, p);
+	if (event == NETDEV_CHANGEADDR || event == NETDEV_UP ||
+	    event == NETDEV_CHANGE || event == NETDEV_DOWN)
+		br_ifinfo_notify(RTM_NEWLINK, p);
 
 	return NOTIFY_DONE;
 }
@@ -125,7 +121,7 @@ static struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
-/* called with RTNL or RCU */
+/* called with RTNL */
 static int br_switchdev_event(struct notifier_block *unused,
 			      unsigned long event, void *ptr)
 {
@@ -135,35 +131,26 @@ static int br_switchdev_event(struct notifier_block *unused,
 	struct switchdev_notifier_fdb_info *fdb_info;
 	int err = NOTIFY_DONE;
 
-	p = br_port_get_rtnl_rcu(dev);
+	p = br_port_get_rtnl(dev);
 	if (!p)
 		goto out;
 
 	br = p->br;
 
 	switch (event) {
-	case SWITCHDEV_FDB_ADD_TO_BRIDGE:
+	case SWITCHDEV_FDB_ADD:
 		fdb_info = ptr;
 		err = br_fdb_external_learn_add(br, p, fdb_info->addr,
-						fdb_info->vid, false);
-		if (err) {
-			err = notifier_from_errno(err);
-			break;
-		}
-		br_fdb_offloaded_set(br, p, fdb_info->addr,
-				     fdb_info->vid);
-		break;
-	case SWITCHDEV_FDB_DEL_TO_BRIDGE:
-		fdb_info = ptr;
-		err = br_fdb_external_learn_del(br, p, fdb_info->addr,
-						fdb_info->vid, false);
+						fdb_info->vid);
 		if (err)
 			err = notifier_from_errno(err);
 		break;
-	case SWITCHDEV_FDB_OFFLOADED:
+	case SWITCHDEV_FDB_DEL:
 		fdb_info = ptr;
-		br_fdb_offloaded_set(br, p, fdb_info->addr,
-				     fdb_info->vid);
+		err = br_fdb_external_learn_del(br, p, fdb_info->addr,
+						fdb_info->vid);
+		if (err)
+			err = notifier_from_errno(err);
 		break;
 	}
 
@@ -244,11 +231,9 @@ static int __init br_init(void)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
-#if IS_MODULE(CONFIG_BRIDGE_NETFILTER)
-	pr_info("bridge: filtering via arp/ip/ip6tables is no longer available "
-		"by default. Update your scripts to load br_netfilter if you "
+	pr_info("bridge: automatic filtering via arp/ip/ip6tables has been "
+		"deprecated. Update your scripts to load br_netfilter if you "
 		"need this.\n");
-#endif
 
 	return 0;
 
@@ -287,6 +272,10 @@ static void __exit br_deinit(void)
 #endif
 	br_fdb_fini();
 }
+
+/* Hook for bridge event notifications */
+br_notify_hook_t __rcu *br_notify_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_notify_hook);
 
 module_init(br_init)
 module_exit(br_deinit)

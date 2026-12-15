@@ -115,6 +115,9 @@ void *avm_urlader_build_name_table(size_t *size)
 		ntbl = &TFFS_Name_Table[i];
 		saved_ntbl = buffer + len;
 
+		if (!ntbl->id)
+			break;
+
 		namesiz = strlen(ntbl->Name) + 1;
 		entrysiz = struct_size(saved_ntbl, name, namesiz);
 

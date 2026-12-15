@@ -16,21 +16,30 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
-#ifndef CONFIG_THREAD_SIZE_ORDER
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
-#ifdef CONFIG_KASAN
-#define THREAD_SIZE_ORDER	2
+/* AVM: Changed to 16k kernel stack size. - AMY */
+#include <asm/page.h>
+#if 0
+#ifndef CONFIG_KASAN
+#define THREAD_SIZE_ORDER       1
 #else
-#define THREAD_SIZE_ORDER	1
+#define THREAD_SIZE_ORDER       2
 #endif
+#define THREAD_SIZE             (PAGE_SIZE << THREAD_SIZE_ORDER)
+#define THREAD_START_SP         (THREAD_SIZE - 8)
 #else
-#define THREAD_SIZE_ORDER	1
-#endif
+/* PAGE_SIZE is 4k; shift 2 is 16k */
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER       CONFIG_THREAD_SIZE_ORDER
 #else
-#define THREAD_SIZE_ORDER	CONFIG_THREAD_SIZE_ORDER
+#ifndef CONFIG_KASAN
+#define THREAD_SIZE_ORDER       1
+#else
+#define THREAD_SIZE_ORDER       2
 #endif
-#define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
-#define THREAD_START_SP		(THREAD_SIZE - 8)
+#endif
+#define THREAD_SIZE             (PAGE_SIZE << THREAD_SIZE_ORDER)
+#define THREAD_START_SP         (THREAD_SIZE - 8)
+#endif
 
 #ifndef __ASSEMBLY__
 
@@ -86,6 +95,9 @@ struct thread_info {
 	.preempt_count	= INIT_PREEMPT_COUNT,				\
 	.addr_limit	= KERNEL_DS,					\
 }
+
+#define init_thread_info	(init_thread_union.thread_info)
+#define init_stack		(init_thread_union.stack)
 
 /*
  * how to get the current stack pointer in C

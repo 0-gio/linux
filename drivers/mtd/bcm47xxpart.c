@@ -9,7 +9,6 @@
  *
  */
 
-#include <linux/bcm47xx_nvram.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
@@ -39,12 +38,12 @@
 #define NVRAM_HEADER			0x48534C46	/* FLSH */
 #define POT_MAGIC1			0x54544f50	/* POTT */
 #define POT_MAGIC2			0x504f		/* OP */
+#define T_METER_MAGIC			0x4D540000	/* MT */
 #define ML_MAGIC1			0x39685a42
 #define ML_MAGIC2			0x26594131
 #define TRX_MAGIC			0x30524448
 #define SHSQ_MAGIC			0x71736873	/* shsq (weird ZTE H218N endianness) */
-
-static const char * const trx_types[] = { "trx", NULL };
+#define UBI_EC_MAGIC			0x23494255	/* UBI# */
 
 struct trx_header {
 	uint32_t magic;
@@ -63,32 +62,58 @@ static void bcm47xxpart_add_part(struct mtd_partition *part, const char *name,
 	part->mask_flags = mask_flags;
 }
 
-/**
- * bcm47xxpart_bootpartition - gets index of TRX partition used by bootloader
- *
- * Some devices may have more than one TRX partition. In such case one of them
- * is the main one and another a failsafe one. Bootloader may fallback to the
- * failsafe firmware if it detects corruption of the main image.
- *
- * This function provides info about currently used TRX partition. It's the one
- * containing kernel started by the bootloader.
+/*
+ * Calculate real end offset (address) for a given amount of data. It checks
+ * all blocks skipping bad ones.
  */
-static int bcm47xxpart_bootpartition(void)
+static size_t bcm47xxpart_real_offset(struct mtd_info *master, size_t offset,
+				      size_t bytes)
 {
-	char buf[4];
-	int bootpartition;
+	size_t real_offset = offset;
 
-	/* Check CFE environment variable */
-	if (bcm47xx_nvram_getenv("bootpartition", buf, sizeof(buf)) > 0) {
-		if (!kstrtoint(buf, 0, &bootpartition))
-			return bootpartition;
+	if (mtd_block_isbad(master, real_offset))
+		pr_warn("Base offset shouldn't be at bad block");
+
+	while (bytes >= master->erasesize) {
+		bytes -= master->erasesize;
+		real_offset += master->erasesize;
+		while (mtd_block_isbad(master, real_offset)) {
+			real_offset += master->erasesize;
+
+			if (real_offset >= master->size)
+				return real_offset - master->erasesize;
+		}
 	}
 
-	return 0;
+	real_offset += bytes;
+
+	return real_offset;
+}
+
+static const char *bcm47xxpart_trx_data_part_name(struct mtd_info *master,
+						  size_t offset)
+{
+	uint32_t buf;
+	size_t bytes_read;
+	int err;
+
+	err  = mtd_read(master, offset, sizeof(buf), &bytes_read,
+			(uint8_t *)&buf);
+	if (err && !mtd_is_bitflip(err)) {
+		pr_err("mtd_read error while parsing (offset: 0x%X): %d\n",
+			offset, err);
+		goto out_default;
+	}
+
+	if (buf == UBI_EC_MAGIC)
+		return "ubi";
+
+out_default:
+	return "rootfs";
 }
 
 static int bcm47xxpart_parse(struct mtd_info *master,
-			     const struct mtd_partition **pparts,
+			     struct mtd_partition **pparts,
 			     struct mtd_part_parser_data *data)
 {
 	struct mtd_partition *parts;
@@ -97,8 +122,9 @@ static int bcm47xxpart_parse(struct mtd_info *master,
 	size_t bytes_read;
 	uint32_t offset;
 	uint32_t blocksize = master->erasesize;
-	int trx_parts[2]; /* Array with indexes of TRX partitions */
-	int trx_num = 0; /* Number of found TRX partitions */
+	struct trx_header *trx;
+	int trx_part = -1;
+	int last_trx_part = -1;
 	int possible_nvram_sizes[] = { 0x8000, 0xF000, 0x10000, };
 	int err;
 
@@ -110,7 +136,7 @@ static int bcm47xxpart_parse(struct mtd_info *master,
 		blocksize = 0x1000;
 
 	/* Alloc */
-	parts = kcalloc(BCM47XXPART_MAX_PARTS, sizeof(struct mtd_partition),
+	parts = kzalloc(sizeof(struct mtd_partition) * BCM47XXPART_MAX_PARTS,
 			GFP_KERNEL);
 	if (!parts)
 		return -ENOMEM;
@@ -125,7 +151,7 @@ static int bcm47xxpart_parse(struct mtd_info *master,
 	for (offset = 0; offset <= master->size - blocksize;
 	     offset += blocksize) {
 		/* Nothing more in higher memory on BCM47XX (MIPS) */
-		if (IS_ENABLED(CONFIG_BCM47XX) && offset >= 0x2000000)
+		if (config_enabled(CONFIG_BCM47XX) && offset >= 0x2000000)
 			break;
 
 		if (curr_part >= BCM47XXPART_MAX_PARTS) {
@@ -183,37 +209,70 @@ static int bcm47xxpart_parse(struct mtd_info *master,
 			continue;
 		}
 
+		/* T_Meter */
+		if ((le32_to_cpu(buf[0x000 / 4]) & 0xFFFF0000) == T_METER_MAGIC &&
+		    (le32_to_cpu(buf[0x030 / 4]) & 0xFFFF0000) == T_METER_MAGIC &&
+		    (le32_to_cpu(buf[0x060 / 4]) & 0xFFFF0000) == T_METER_MAGIC) {
+			bcm47xxpart_add_part(&parts[curr_part++], "T_Meter", offset,
+					     MTD_WRITEABLE);
+			continue;
+		}
+
 		/* TRX */
 		if (buf[0x000 / 4] == TRX_MAGIC) {
-			struct trx_header *trx;
-			uint32_t last_subpart;
-			uint32_t trx_size;
+			uint32_t tmp;
 
-			if (trx_num >= ARRAY_SIZE(trx_parts))
-				pr_warn("No enough space to store another TRX found at 0x%X\n",
-					offset);
-			else
-				trx_parts[trx_num++] = curr_part;
+			if (BCM47XXPART_MAX_PARTS - curr_part < 4) {
+				pr_warn("Not enough partitions left to register trx, scanning stopped!\n");
+				break;
+			}
+
+			trx = (struct trx_header *)buf;
+
+			trx_part = curr_part;
 			bcm47xxpart_add_part(&parts[curr_part++], "firmware",
 					     offset, 0);
 
-			/*
-			 * Try to find TRX size. The "length" field isn't fully
-			 * reliable as it could be decreased to make CRC32 cover
-			 * only part of TRX data. It's commonly used as checksum
-			 * can't cover e.g. ever-changing rootfs partition.
-			 * Use offsets as helpers for assuming min TRX size.
-			 */
-			trx = (struct trx_header *)buf;
-			last_subpart = max3(trx->offset[0], trx->offset[1],
-					    trx->offset[2]);
-			trx_size = max(trx->length, last_subpart + blocksize);
+			i = 0;
+			/* We have LZMA loader if offset[2] points to sth */
+			if (trx->offset[2]) {
+				tmp = bcm47xxpart_real_offset(master, offset,
+							      trx->offset[i]);
+				bcm47xxpart_add_part(&parts[curr_part++],
+						     "loader", tmp, 0);
+				i++;
+			}
+
+			if (trx->offset[i]) {
+				tmp = bcm47xxpart_real_offset(master, offset,
+							      trx->offset[i]);
+				bcm47xxpart_add_part(&parts[curr_part++],
+						     "linux", tmp, 0);
+				i++;
+			}
 
 			/*
-			 * Skip the TRX data. Decrease offset by block size as
-			 * the next loop iteration will increase it.
+			 * Pure rootfs size is known and can be calculated as:
+			 * trx->length - trx->offset[i]. We don't fill it as
+			 * we want to have jffs2 (overlay) in the same mtd.
 			 */
-			offset += roundup(trx_size, blocksize) - blocksize;
+			if (trx->offset[i]) {
+				const char *name;
+
+				tmp = bcm47xxpart_real_offset(master, offset,
+							      trx->offset[i]);
+				name = bcm47xxpart_trx_data_part_name(master, tmp);
+				bcm47xxpart_add_part(&parts[curr_part++],
+						     name, tmp, 0);
+				i++;
+			}
+
+			last_trx_part = curr_part - 1;
+
+			/* Jump to the end of TRX */
+			offset = roundup(offset + trx->length, blocksize);
+			/* Next loop iteration will increase the offset */
+			offset -= blocksize;
 			continue;
 		}
 
@@ -288,34 +347,34 @@ static int bcm47xxpart_parse(struct mtd_info *master,
 				       parts[i + 1].offset : master->size;
 
 		parts[i].size = next_part_offset - parts[i].offset;
-	}
-
-	/* If there was TRX parse it now */
-	for (i = 0; i < trx_num; i++) {
-		struct mtd_partition *trx = &parts[trx_parts[i]];
-
-		if (i == bcm47xxpart_bootpartition())
-			trx->types = trx_types;
-		else
-			trx->name = "failsafe";
+		if (i == last_trx_part && trx_part >= 0)
+			parts[trx_part].size = next_part_offset -
+					       parts[trx_part].offset;
 	}
 
 	*pparts = parts;
 	return curr_part;
 };
 
-static const struct of_device_id bcm47xxpart_of_match_table[] = {
-	{ .compatible = "brcm,bcm947xx-cfe-partitions" },
-	{},
-};
-MODULE_DEVICE_TABLE(of, bcm47xxpart_of_match_table);
-
 static struct mtd_part_parser bcm47xxpart_mtd_parser = {
+	.owner = THIS_MODULE,
 	.parse_fn = bcm47xxpart_parse,
 	.name = "bcm47xxpart",
-	.of_match_table = bcm47xxpart_of_match_table,
 };
-module_mtd_part_parser(bcm47xxpart_mtd_parser);
+
+static int __init bcm47xxpart_init(void)
+{
+	register_mtd_parser(&bcm47xxpart_mtd_parser);
+	return 0;
+}
+
+static void __exit bcm47xxpart_exit(void)
+{
+	deregister_mtd_parser(&bcm47xxpart_mtd_parser);
+}
+
+module_init(bcm47xxpart_init);
+module_exit(bcm47xxpart_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MTD partitioning for BCM47XX flash memories");

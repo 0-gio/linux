@@ -50,16 +50,22 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 		return -EINVAL;
 
 	pr_debug("%s: write %s to %s\n", __func__, str, filename);
-
 	fp = filp_open(filename, O_WRONLY, 00);
-	if (IS_ERR(fp))
-		return PTR_ERR(fp);
 
+	if (IS_ERR(fp) || (fp->f_op == 0))
+		return -EIO;
+
+	/* Schreibzugriff auf File(system) erlaubt? */
+	if (fp->f_op->write == NULL) {
+		pr_err("[avm_power]speedstep failed: write %s\n", filename);
+		filp_close(fp, NULL);
+		return -EPERM;
+	}
 	ret = avm_kernel_write(fp, str, len, &pos);
 	if (ret > 0)
 		ret = 0;
 
-	filp_close(fp, NULL);
+	filp_close(fp, NULL); /* Close the file */
 	return ret;
 }
 EXPORT_SYMBOL(avm_write_to_file);
@@ -76,21 +82,13 @@ ssize_t time_to_ascii(time64_t local_time, char *buf, int len)
 {
 	static const char * const month[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 	static const char * const day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-	struct rtc_time tm = {0}; /* ... is an invalid tm */
+	struct rtc_time tm;
 
-	/*
-	 * A negative time can result in a negative tm_wday.
-	 * The potential problem is only fixed from kernel version v6.12.33 onwards.
-	 */
-	if (local_time >= 0)
-		rtc_time64_to_tm(local_time, &tm);
+	rtc_time64_to_tm(local_time, &tm);
 
-	if (rtc_valid_tm(&tm) == 0)
-		return scnprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC",
-			 day[tm.tm_wday], month[tm.tm_mon],
-			 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
-
-	return scnprintf(buf, len, "invalid time: %lld s UTC", local_time);
+	return scnprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC",
+		 day[tm.tm_wday], month[tm.tm_mon],
+		 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
 }
 
 int request_irq_on(int cpu, unsigned int irq,

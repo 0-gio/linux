@@ -4,9 +4,13 @@ endif
 if MIPS
 source "drivers/platform/mips/Kconfig"
 endif
-
+if GOLDFISH
 source "drivers/platform/goldfish/Kconfig"
+endif
 
 source "drivers/platform/chrome/Kconfig"
+source "drivers/platform/msm/Kconfig"
 
-source "drivers/platform/mellanox/Kconfig"
+if ARCH_QCOM
+source "drivers/platform/ipq/Kconfig"
+endif

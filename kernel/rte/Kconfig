@@ -11,17 +11,3 @@ config AVM_RTE
 	 handlers.  On ARM, these are Fast Interrupts, on MIPS, they execute
 	 as yield threads.
 	 One prominent user of this is the AVM telephony stack.
-
-config AVM_GENERIC_RTE
-	bool "generic RTE implementation"
-	depends on AVM_RTE
-	default n
-	help
-	 Use a generic implementation of the RTE framework instead of a hardware
-	 specific one located in the arch/ directory.
-
-config AVM_TZ_EXTENSIONS
-	bool "proprietary AVM TrustZone extensions"
-	help
-	 If you are using a TrustZone with AVM extensions to get the version
-	 and features, enable this.

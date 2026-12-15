@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * This file contains helper code to handle channel
  * settings and keeping track of what is possible at
@@ -13,6 +12,11 @@
 #include "core.h"
 #include "rdev-ops.h"
 
+static bool cfg80211_valid_60g_freq(u32 freq)
+{
+	return freq >= 58320 && freq <= 70200;
+}
+
 void cfg80211_chandef_create(struct cfg80211_chan_def *chandef,
 			     struct ieee80211_channel *chan,
 			     enum nl80211_channel_type chan_type)
@@ -22,6 +26,8 @@ void cfg80211_chandef_create(struct cfg80211_chan_def *chandef,
 
 	chandef->chan = chan;
 	chandef->center_freq2 = 0;
+	chandef->edmg.bw_config = 0;
+	chandef->edmg.channels = 0;
 
 	switch (chan_type) {
 	case NL80211_CHAN_NO_HT:
@@ -45,6 +51,91 @@ void cfg80211_chandef_create(struct cfg80211_chan_def *chandef,
 	}
 }
 EXPORT_SYMBOL(cfg80211_chandef_create);
+
+static bool cfg80211_edmg_chandef_valid(const struct cfg80211_chan_def *chandef)
+{
+	int max_contiguous = 0;
+	int num_of_enabled = 0;
+	int contiguous = 0;
+	int i;
+
+	if (!chandef->edmg.channels || !chandef->edmg.bw_config)
+		return false;
+
+	if (!cfg80211_valid_60g_freq(chandef->chan->center_freq))
+		return false;
+
+	for (i = 0; i < 6; i++) {
+		if (chandef->edmg.channels & BIT(i)) {
+			contiguous++;
+			num_of_enabled++;
+		} else {
+			contiguous = 0;
+		}
+
+		max_contiguous = max(contiguous, max_contiguous);
+	}
+	/* basic verification of edmg configuration according to
+	 * IEEE P802.11ay/D4.0 section 9.4.2.251
+	 */
+	/* check bw_config against contiguous edmg channels */
+	switch (chandef->edmg.bw_config) {
+	case IEEE80211_EDMG_BW_CONFIG_4:
+	case IEEE80211_EDMG_BW_CONFIG_8:
+	case IEEE80211_EDMG_BW_CONFIG_12:
+		if (max_contiguous < 1)
+			return false;
+		break;
+	case IEEE80211_EDMG_BW_CONFIG_5:
+	case IEEE80211_EDMG_BW_CONFIG_9:
+	case IEEE80211_EDMG_BW_CONFIG_13:
+		if (max_contiguous < 2)
+			return false;
+		break;
+	case IEEE80211_EDMG_BW_CONFIG_6:
+	case IEEE80211_EDMG_BW_CONFIG_10:
+	case IEEE80211_EDMG_BW_CONFIG_14:
+		if (max_contiguous < 3)
+			return false;
+		break;
+	case IEEE80211_EDMG_BW_CONFIG_7:
+	case IEEE80211_EDMG_BW_CONFIG_11:
+	case IEEE80211_EDMG_BW_CONFIG_15:
+		if (max_contiguous < 4)
+			return false;
+		break;
+
+	default:
+		return false;
+	}
+
+	/* check bw_config against aggregated (non contiguous) edmg channels */
+	switch (chandef->edmg.bw_config) {
+	case IEEE80211_EDMG_BW_CONFIG_4:
+	case IEEE80211_EDMG_BW_CONFIG_5:
+	case IEEE80211_EDMG_BW_CONFIG_6:
+	case IEEE80211_EDMG_BW_CONFIG_7:
+		break;
+	case IEEE80211_EDMG_BW_CONFIG_8:
+	case IEEE80211_EDMG_BW_CONFIG_9:
+	case IEEE80211_EDMG_BW_CONFIG_10:
+	case IEEE80211_EDMG_BW_CONFIG_11:
+		if (num_of_enabled < 2)
+			return false;
+		break;
+	case IEEE80211_EDMG_BW_CONFIG_12:
+	case IEEE80211_EDMG_BW_CONFIG_13:
+	case IEEE80211_EDMG_BW_CONFIG_14:
+	case IEEE80211_EDMG_BW_CONFIG_15:
+		if (num_of_enabled < 4 || max_contiguous < 2)
+			return false;
+		break;
+	default:
+		return false;
+	}
+
+	return true;
+}
 
 bool cfg80211_chandef_valid(const struct cfg80211_chan_def *chandef)
 {
@@ -110,6 +201,10 @@ bool cfg80211_chandef_valid(const struct cfg80211_chan_def *chandef)
 	default:
 		return false;
 	}
+
+	if (cfg80211_chandef_is_edmg(chandef) &&
+	    !cfg80211_edmg_chandef_valid(chandef))
+		return false;
 
 	return true;
 }
@@ -373,11 +468,13 @@ int cfg80211_chandef_dfs_required(struct wiphy *wiphy,
 	case NL80211_IFTYPE_AP_VLAN:
 	case NL80211_IFTYPE_WDS:
 	case NL80211_IFTYPE_P2P_DEVICE:
-	case NL80211_IFTYPE_NAN:
 		break;
 	case NL80211_IFTYPE_UNSPECIFIED:
 	case NUM_NL80211_IFTYPES:
 		WARN_ON(1);
+		break;
+	default:
+		break;
 	}
 
 	return 0;
@@ -457,121 +554,6 @@ bool cfg80211_chandef_dfs_usable(struct wiphy *wiphy,
 	return (r1 + r2 > 0);
 }
 
-/*
- * Checks if center frequency of chan falls with in the bandwidth
- * range of chandef.
- */
-bool cfg80211_is_sub_chan(struct cfg80211_chan_def *chandef,
-			  struct ieee80211_channel *chan)
-{
-	int width;
-	u32 freq;
-
-	if (chandef->chan->center_freq == chan->center_freq)
-		return true;
-
-	width = cfg80211_chandef_get_width(chandef);
-	if (width <= 20)
-		return false;
-
-	for (freq = chandef->center_freq1 - width / 2 + 10;
-	     freq <= chandef->center_freq1 + width / 2 - 10; freq += 20) {
-		if (chan->center_freq == freq)
-			return true;
-	}
-
-	if (!chandef->center_freq2)
-		return false;
-
-	for (freq = chandef->center_freq2 - width / 2 + 10;
-	     freq <= chandef->center_freq2 + width / 2 - 10; freq += 20) {
-		if (chan->center_freq == freq)
-			return true;
-	}
-
-	return false;
-}
-
-bool cfg80211_beaconing_iface_active(struct wireless_dev *wdev)
-{
-	bool active = false;
-
-	ASSERT_WDEV_LOCK(wdev);
-
-	if (!wdev->chandef.chan)
-		return false;
-
-	switch (wdev->iftype) {
-	case NL80211_IFTYPE_AP:
-	case NL80211_IFTYPE_P2P_GO:
-		active = wdev->beacon_interval != 0;
-		break;
-	case NL80211_IFTYPE_ADHOC:
-		active = wdev->ssid_len != 0;
-		break;
-	case NL80211_IFTYPE_MESH_POINT:
-		active = wdev->mesh_id_len != 0;
-		break;
-	case NL80211_IFTYPE_STATION:
-	case NL80211_IFTYPE_OCB:
-	case NL80211_IFTYPE_P2P_CLIENT:
-	case NL80211_IFTYPE_MONITOR:
-	case NL80211_IFTYPE_AP_VLAN:
-	case NL80211_IFTYPE_WDS:
-	case NL80211_IFTYPE_P2P_DEVICE:
-	/* Can NAN type be considered as beaconing interface? */
-	case NL80211_IFTYPE_NAN:
-		break;
-	case NL80211_IFTYPE_UNSPECIFIED:
-	case NUM_NL80211_IFTYPES:
-		WARN_ON(1);
-	}
-
-	return active;
-}
-
-static bool cfg80211_is_wiphy_oper_chan(struct wiphy *wiphy,
-					struct ieee80211_channel *chan)
-{
-	struct wireless_dev *wdev;
-
-	list_for_each_entry(wdev, &wiphy->wdev_list, list) {
-		wdev_lock(wdev);
-		if (!cfg80211_beaconing_iface_active(wdev)) {
-			wdev_unlock(wdev);
-			continue;
-		}
-
-		if (cfg80211_is_sub_chan(&wdev->chandef, chan)) {
-			wdev_unlock(wdev);
-			return true;
-		}
-		wdev_unlock(wdev);
-	}
-
-	return false;
-}
-
-bool cfg80211_any_wiphy_oper_chan(struct wiphy *wiphy,
-				  struct ieee80211_channel *chan)
-{
-	struct cfg80211_registered_device *rdev;
-
-	ASSERT_RTNL();
-
-	if (!(chan->flags & IEEE80211_CHAN_RADAR))
-		return false;
-
-	list_for_each_entry(rdev, &cfg80211_rdev_list, list) {
-		if (!reg_dfs_domain_same(wiphy, &rdev->wiphy))
-			continue;
-
-		if (cfg80211_is_wiphy_oper_chan(&rdev->wiphy, chan))
-			return true;
-	}
-
-	return false;
-}
 
 static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 					     u32 center_freq,
@@ -579,10 +561,6 @@ static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 {
 	struct ieee80211_channel *c;
 	u32 freq, start_freq, end_freq;
-	bool dfs_offload;
-
-	dfs_offload = wiphy_ext_feature_isset(wiphy,
-					      NL80211_EXT_FEATURE_DFS_OFFLOAD);
 
 	start_freq = cfg80211_get_start_freq(center_freq, bandwidth);
 	end_freq = cfg80211_get_end_freq(center_freq, bandwidth);
@@ -600,9 +578,8 @@ static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 		if (c->flags & IEEE80211_CHAN_DISABLED)
 			return false;
 
-		if ((c->flags & IEEE80211_CHAN_RADAR) &&
-		    (c->dfs_state != NL80211_DFS_AVAILABLE) &&
-		    !(c->dfs_state == NL80211_DFS_USABLE && dfs_offload))
+		if ((c->flags & IEEE80211_CHAN_RADAR)  &&
+		    (c->dfs_state != NL80211_DFS_AVAILABLE))
 			return false;
 	}
 
@@ -635,7 +612,6 @@ static bool cfg80211_chandef_dfs_available(struct wiphy *wiphy,
 		r = cfg80211_get_chans_dfs_available(wiphy,
 						     chandef->center_freq2,
 						     width);
-		break;
 	default:
 		WARN_ON(chandef->center_freq2);
 		break;
@@ -720,19 +696,156 @@ static bool cfg80211_secondary_chans_ok(struct wiphy *wiphy,
 	return true;
 }
 
+/* check if the operating channels are valid and supported */
+static bool cfg80211_edmg_usable(struct wiphy *wiphy, u8 edmg_channels,
+				 enum ieee80211_edmg_bw_config edmg_bw_config,
+				 int primary_channel,
+				 struct ieee80211_edmg *edmg_cap)
+{
+	struct ieee80211_channel *chan;
+	int i, freq;
+	int channels_counter = 0;
+
+	if (!edmg_channels && !edmg_bw_config)
+		return true;
+
+	if ((!edmg_channels && edmg_bw_config) ||
+	    (edmg_channels && !edmg_bw_config))
+		return false;
+
+	if (!(edmg_channels & BIT(primary_channel - 1)))
+		return false;
+
+	/* 60GHz channels 1..6 */
+	for (i = 0; i < 6; i++) {
+		if (!(edmg_channels & BIT(i)))
+			continue;
+
+		if (!(edmg_cap->channels & BIT(i)))
+			return false;
+
+		channels_counter++;
+
+		freq = ieee80211_channel_to_frequency(i + 1,
+						      NL80211_BAND_60GHZ);
+		chan = ieee80211_get_channel(wiphy, freq);
+		if (!chan || chan->flags & IEEE80211_CHAN_DISABLED)
+			return false;
+	}
+
+	/* IEEE802.11 allows max 4 channels */
+	if (channels_counter > 4)
+		return false;
+
+	/* check bw_config is a subset of what driver supports
+	 * (see IEEE P802.11ay/D4.0 section 9.4.2.251, Table 13)
+	 */
+	if ((edmg_bw_config % 4) > (edmg_cap->bw_config % 4))
+		return false;
+
+	if (edmg_bw_config > edmg_cap->bw_config)
+		return false;
+
+	return true;
+}
+
+static inline bool
+cfg80211_width40_valid(struct ieee80211_sta_ht_cap *ht_cap,
+		       const struct ieee80211_sta_he_cap *he_cap)
+{
+	u8 he_phy_cap_info;
+
+	if (ht_cap->ht_supported) {
+		if ((ht_cap->cap & IEEE80211_HT_CAP_SUP_WIDTH_20_40) &&
+		    !(ht_cap->cap & IEEE80211_HT_CAP_40MHZ_INTOLERANT))
+			return true;
+	} else if (he_cap && he_cap->has_he) {
+		he_phy_cap_info = he_cap->he_cap_elem.phy_cap_info[0];
+		if ((he_phy_cap_info &
+		    IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_IN_2G) ||
+		    (he_phy_cap_info &
+		    IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_80MHZ_IN_5G))
+			return true;
+	}
+
+	return false;
+}
+
+static inline bool
+cfg80211_width80p80_valid(struct ieee80211_sta_vht_cap *vht_cap,
+			  const struct ieee80211_sta_he_cap *he_cap)
+{
+	u8 he_phy_cap_info;
+	u32 cap;
+
+	if (vht_cap->vht_supported) {
+		cap = vht_cap->cap & IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK;
+		if (cap == IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
+			return true;
+	} else if (he_cap && he_cap->has_he) {
+		he_phy_cap_info = he_cap->he_cap_elem.phy_cap_info[0];
+		if (he_phy_cap_info &
+		    IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_80PLUS80_MHZ_IN_5G)
+			return true;
+	}
+
+	return false;
+}
+
+static inline bool
+cfg80211_width160_valid(struct ieee80211_sta_vht_cap *vht_cap,
+			const struct ieee80211_sta_he_cap *he_cap)
+{
+	u8 he_phy_cap_info;
+	u32 cap;
+
+	if (vht_cap->vht_supported) {
+		cap = vht_cap->cap & IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK;
+		if (cap == IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160MHZ ||
+		    cap == IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
+			return true;
+	} else if (he_cap && he_cap->has_he) {
+		he_phy_cap_info = he_cap->he_cap_elem.phy_cap_info[0];
+		if (he_phy_cap_info &
+		    IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_160MHZ_IN_5G)
+			return true;
+	}
+
+	return false;
+}
+
 bool cfg80211_chandef_usable(struct wiphy *wiphy,
 			     const struct cfg80211_chan_def *chandef,
 			     u32 prohibited_flags)
 {
 	struct ieee80211_sta_ht_cap *ht_cap;
 	struct ieee80211_sta_vht_cap *vht_cap;
-	u32 width, control_freq, cap;
+	const struct ieee80211_sta_he_cap *he_cap = NULL;
+	struct ieee80211_edmg *edmg_cap;
+	u32 width, control_freq;
+	u8 he_phy_cap_info;
+	bool has_he = false;
 
 	if (WARN_ON(!cfg80211_chandef_valid(chandef)))
 		return false;
 
 	ht_cap = &wiphy->bands[chandef->chan->band]->ht_cap;
 	vht_cap = &wiphy->bands[chandef->chan->band]->vht_cap;
+	edmg_cap = &wiphy->bands[chandef->chan->band]->edmg_cap;
+
+	if (wiphy->bands[chandef->chan->band]->iftype_data) {
+		he_cap = &wiphy->bands[chandef->chan->band]->iftype_data->he_cap;
+		he_phy_cap_info = he_cap->he_cap_elem.phy_cap_info[0];
+		has_he = he_cap->has_he;
+	}
+
+	if (edmg_cap->channels &&
+	    !cfg80211_edmg_usable(wiphy,
+				  chandef->edmg.channels,
+				  chandef->edmg.bw_config,
+				  chandef->chan->hw_value,
+				  edmg_cap))
+		return false;
 
 	control_freq = chandef->chan->center_freq;
 
@@ -745,12 +858,7 @@ bool cfg80211_chandef_usable(struct wiphy *wiphy,
 		width = 10;
 		break;
 	case NL80211_CHAN_WIDTH_20:
-#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
-		if (!ht_cap->ht_supported)
-#else
-		if (!ht_cap->ht_supported &&
-		    chandef->chan->band != NL80211_BAND_6GHZ)
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
+		if (!(ht_cap->ht_supported || has_he))
 			return false;
 	case NL80211_CHAN_WIDTH_20_NOHT:
 		prohibited_flags |= IEEE80211_CHAN_NO_20MHZ;
@@ -758,14 +866,7 @@ bool cfg80211_chandef_usable(struct wiphy *wiphy,
 		break;
 	case NL80211_CHAN_WIDTH_40:
 		width = 40;
-#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
-		if (chandef->chan->band == NL80211_BAND_6GHZ)
-			break;
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
-		if (!ht_cap->ht_supported)
-			return false;
-		if (!(ht_cap->cap & IEEE80211_HT_CAP_SUP_WIDTH_20_40) ||
-		    ht_cap->cap & IEEE80211_HT_CAP_40MHZ_INTOLERANT)
+		if (!cfg80211_width40_valid(ht_cap, he_cap))
 			return false;
 		if (chandef->center_freq1 < control_freq &&
 		    chandef->chan->flags & IEEE80211_CHAN_NO_HT40MINUS)
@@ -775,45 +876,22 @@ bool cfg80211_chandef_usable(struct wiphy *wiphy,
 			return false;
 		break;
 	case NL80211_CHAN_WIDTH_80P80:
-		cap = vht_cap->cap & IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK;
-#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
-		if (cap != IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
-#else
-		if (chandef->chan->band != NL80211_BAND_6GHZ &&
-			cap != IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
+		if (!cfg80211_width80p80_valid(vht_cap, he_cap))
 			return false;
 	case NL80211_CHAN_WIDTH_80:
-#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
-		if (!vht_cap->vht_supported)
+		if (!(vht_cap->vht_supported ||
+		      (has_he &&
+		       (he_phy_cap_info &
+		   IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_80MHZ_IN_5G))))
 			return false;
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 		prohibited_flags |= IEEE80211_CHAN_NO_80MHZ;
 		width = 80;
-#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
-		if (chandef->chan->band == NL80211_BAND_6GHZ)
-			break;
-		if (!vht_cap->vht_supported)
-			return false;
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 		break;
 	case NL80211_CHAN_WIDTH_160:
-#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+		if (!cfg80211_width160_valid(vht_cap, he_cap))
+			return false;
 		prohibited_flags |= IEEE80211_CHAN_NO_160MHZ;
 		width = 160;
-		if (chandef->chan->band == NL80211_BAND_6GHZ)
-			break;
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
-		if (!vht_cap->vht_supported)
-			return false;
-		cap = vht_cap->cap & IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK;
-		if (cap != IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160MHZ &&
-		    cap != IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
-			return false;
-#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
-		prohibited_flags |= IEEE80211_CHAN_NO_160MHZ;
-		width = 160;
-#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 		break;
 	default:
 		WARN_ON_ONCE(1);
@@ -868,7 +946,7 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 
 	ASSERT_RTNL();
 
-	if (!IS_ENABLED(CONFIG_CFG80211_REG_RELAX_NO_IR) ||
+	if (!config_enabled(CONFIG_CFG80211_REG_RELAX_NO_IR) ||
 	    !(wiphy->regulatory_flags & REGULATORY_ENABLE_RELAX_NO_IR))
 		return false;
 
@@ -892,7 +970,7 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 	 * and thus fail the GO instantiation, consider only the interfaces of
 	 * the current registered device.
 	 */
-	list_for_each_entry(wdev, &rdev->wiphy.wdev_list, list) {
+	list_for_each_entry(wdev, &rdev->wdev_list, list) {
 		struct ieee80211_channel *other_chan = NULL;
 		int r1, r2;
 
@@ -921,7 +999,8 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 		if (chan == other_chan)
 			return true;
 
-		if (chan->band != NL80211_BAND_5GHZ)
+		if (chan->band != IEEE80211_BAND_5GHZ &&
+		    chan->band != IEEE80211_BAND_6GHZ)
 			continue;
 
 		r1 = cfg80211_get_unii(chan->center_freq);
@@ -1098,11 +1177,13 @@ cfg80211_get_chan_state(struct wireless_dev *wdev,
 	case NL80211_IFTYPE_AP_VLAN:
 	case NL80211_IFTYPE_WDS:
 	case NL80211_IFTYPE_P2P_DEVICE:
-	case NL80211_IFTYPE_NAN:
 		/* these interface types don't really have a channel */
 		return;
 	case NL80211_IFTYPE_UNSPECIFIED:
 	case NUM_NL80211_IFTYPES:
 		WARN_ON(1);
+		break;
+	default:
+		break;
 	}
 }

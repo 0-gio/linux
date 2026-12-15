@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __LINUX_USB_H
 #define __LINUX_USB_H
 
@@ -51,7 +50,6 @@ struct ep_device;
  * struct usb_host_endpoint - host-side endpoint descriptor and queue
  * @desc: descriptor for this endpoint, wMaxPacketSize in native byteorder
  * @ss_ep_comp: SuperSpeed companion descriptor for this endpoint
- * @ssp_isoc_ep_comp: SuperSpeedPlus isoc companion descriptor for this endpoint
  * @urb_list: urbs queued to this endpoint; maintained by usbcore
  * @hcpriv: for use by HCD; typically holds hardware dma queue head (QH)
  *	with one or more transfer descriptors (TDs) per urb
@@ -67,7 +65,6 @@ struct ep_device;
 struct usb_host_endpoint {
 	struct usb_endpoint_descriptor		desc;
 	struct usb_ss_ep_comp_descriptor	ss_ep_comp;
-	struct usb_ssp_isoc_ep_comp_descriptor	ssp_isoc_ep_comp;
 	struct list_head		urb_list;
 	void				*hcpriv;
 	struct ep_device		*ep_dev;	/* For sysfs info */
@@ -107,13 +104,6 @@ usb_find_common_endpoints(struct usb_host_interface *alt,
 		struct usb_endpoint_descriptor **int_in,
 		struct usb_endpoint_descriptor **int_out);
 
-int __must_check
-usb_find_common_endpoints_reverse(struct usb_host_interface *alt,
-		struct usb_endpoint_descriptor **bulk_in,
-		struct usb_endpoint_descriptor **bulk_out,
-		struct usb_endpoint_descriptor **int_in,
-		struct usb_endpoint_descriptor **int_out);
-
 static inline int __must_check
 usb_find_bulk_in_endpoint(struct usb_host_interface *alt,
 		struct usb_endpoint_descriptor **bulk_in)
@@ -140,34 +130,6 @@ usb_find_int_out_endpoint(struct usb_host_interface *alt,
 		struct usb_endpoint_descriptor **int_out)
 {
 	return usb_find_common_endpoints(alt, NULL, NULL, NULL, int_out);
-}
-
-static inline int __must_check
-usb_find_last_bulk_in_endpoint(struct usb_host_interface *alt,
-		struct usb_endpoint_descriptor **bulk_in)
-{
-	return usb_find_common_endpoints_reverse(alt, bulk_in, NULL, NULL, NULL);
-}
-
-static inline int __must_check
-usb_find_last_bulk_out_endpoint(struct usb_host_interface *alt,
-		struct usb_endpoint_descriptor **bulk_out)
-{
-	return usb_find_common_endpoints_reverse(alt, NULL, bulk_out, NULL, NULL);
-}
-
-static inline int __must_check
-usb_find_last_int_in_endpoint(struct usb_host_interface *alt,
-		struct usb_endpoint_descriptor **int_in)
-{
-	return usb_find_common_endpoints_reverse(alt, NULL, NULL, int_in, NULL);
-}
-
-static inline int __must_check
-usb_find_last_int_out_endpoint(struct usb_host_interface *alt,
-		struct usb_endpoint_descriptor **int_out)
-{
-	return usb_find_common_endpoints_reverse(alt, NULL, NULL, NULL, int_out);
 }
 
 /**
@@ -317,7 +279,7 @@ void usb_put_intf(struct usb_interface *intf);
  * struct usb_interface (which persists only as long as its configuration
  * is installed).  The altsetting arrays can be accessed through these
  * structures at any time, permitting comparison of configurations and
- * providing support for the /sys/kernel/debug/usb/devices pseudo-file.
+ * providing support for the /proc/bus/usb/devices pseudo-file.
  */
 struct usb_interface_cache {
 	unsigned num_altsetting;	/* number of alternate settings */
@@ -423,7 +385,6 @@ struct usb_devmap {
  */
 struct usb_bus {
 	struct device *controller;	/* host/master side hardware */
-	struct device *sysdev;		/* as seen from firmware or bus */
 	int busnum;			/* Bus number (in order of reg) */
 	const char *bus_name;		/* stable id (PCI slot_name etc) */
 	u8 uses_dma;			/* Does the host controller use DMA? */
@@ -449,6 +410,7 @@ struct usb_bus {
 	struct usb_devmap devmap;	/* device address allocation map */
 	struct usb_device *root_hub;	/* Root hub */
 	struct usb_bus *hs_companion;	/* Companion EHCI bus, if any */
+	struct list_head bus_list;	/* list of busses */
 
 	int bandwidth_allocated;	/* on this bus: how much of the time
 					 * reserved for periodic (intr/iso)
@@ -486,16 +448,6 @@ enum usb_port_connect_type {
 	USB_PORT_CONNECT_TYPE_HARD_WIRED,
 	USB_PORT_NOT_USED,
 };
-
-/*
- * USB port quirks.
- */
-
-/* For the given port, prefer the old (faster) enumeration scheme. */
-#define USB_PORT_QUIRK_OLD_SCHEME	BIT(0)
-
-/* Decrease TRSTRCY to 10ms during device enumeration. */
-#define USB_PORT_QUIRK_FAST_ENUM	BIT(1)
 
 /*
  * USB 2.0 Link Power Management (LPM) parameters.
@@ -559,8 +511,6 @@ struct usb3_lpm_parameters {
  * @route: tree topology hex string for use with xHCI
  * @state: device state: configured, not attached, etc.
  * @speed: device speed: high/full/low (or error)
- * @rx_lanes: number of rx lanes in use, USB 3.2 adds dual-lane support
- * @tx_lanes: number of tx lanes in use, USB 3.2 adds dual-lane support
  * @tt: Transaction Translator info; used with low/full speed dev, highspeed hub
  * @ttport: device port on that tt hub
  * @toggle: one bit for each endpoint, with ([0] = IN, [1] = OUT) endpoints
@@ -593,6 +543,7 @@ struct usb3_lpm_parameters {
  * @usb2_hw_lpm_besl_capable: device can perform USB2 hardware BESL LPM
  * @usb2_hw_lpm_enabled: USB2 hardware LPM is enabled
  * @usb2_hw_lpm_allowed: Userspace allows USB 2.0 LPM to be enabled
+ * @usb3_lpm_enabled: USB3 hardware LPM enabled
  * @usb3_lpm_u1_enabled: USB3 hardware U1 LPM enabled
  * @usb3_lpm_u2_enabled: USB3 hardware U2 LPM enabled
  * @string_langid: language ID for strings
@@ -619,10 +570,6 @@ struct usb3_lpm_parameters {
  *	to keep track of the number of functions that require USB 3.0 Link Power
  *	Management to be disabled for this usb_device.  This count should only
  *	be manipulated by those functions, with the bandwidth_mutex is held.
- * @hub_delay: cached value consisting of:
- *		parent->hub_delay + wHubDelay + tTPTransmissionDelay (40ns)
- *
- *	Will be used as wValue for SetIsochDelay requests.
  *
  * Notes:
  * Usbcore drivers should not set usbdev->state directly.  Instead use
@@ -634,8 +581,6 @@ struct usb_device {
 	u32		route;
 	enum usb_device_state	state;
 	enum usb_device_speed	speed;
-	unsigned int		rx_lanes;
-	unsigned int		tx_lanes;
 
 	struct usb_tt	*tt;
 	int		ttport;
@@ -673,11 +618,11 @@ struct usb_device {
 	unsigned usb2_hw_lpm_besl_capable:1;
 	unsigned usb2_hw_lpm_enabled:1;
 	unsigned usb2_hw_lpm_allowed:1;
+	unsigned usb3_lpm_enabled:1;
 	unsigned usb3_lpm_u1_enabled:1;
 	unsigned usb3_lpm_u2_enabled:1;
 
-#ifdef CONFIG_AVM_KERNEL
-	/* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#if 1 /* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
 	unsigned noprobe:1;
 #endif
 
@@ -699,26 +644,11 @@ struct usb_device {
 
 #ifdef CONFIG_PM
 	unsigned long connect_time;
-#endif
 
-#if defined(CONFIG_PM) || defined(CONFIG_AVM_USB_SUSPEND)
 	unsigned do_remote_wakeup:1;
 	unsigned reset_resume:1;
 	unsigned port_is_suspended:1;
 #endif
-
-#if defined(CONFIG_AVM_USB_SUSPEND)
-	unsigned int avm_usb_suspend_enable;
-	unsigned long avm_usb_suspend_delay; // Delay for autosuspend in jiffies
-	unsigned long avm_usb_suspend_timestamp;
-	unsigned long avm_usb_suspend_last_busy;
-
-	atomic_t avm_use_count;
-
-	struct timer_list	suspend_timer;
-	struct work_struct avm_usb_suspend_ws;	/* for suspend in atomic context */
-#endif
-
 	struct wusb_dev *wusb_dev;
 	int slot_id;
 	enum usb_device_removable removable;
@@ -726,8 +656,6 @@ struct usb_device {
 	struct usb3_lpm_parameters u1_params;
 	struct usb3_lpm_parameters u2_params;
 	unsigned lpm_disable_count;
-
-	u16 hub_delay;
 };
 #define	to_usb_device(d) container_of(d, struct usb_device, dev)
 
@@ -754,10 +682,9 @@ extern struct usb_device *usb_hub_find_child(struct usb_device *hdev,
 		if (!child) continue; else
 
 /* USB device locking */
-#define usb_lock_device(udev)			device_lock(&(udev)->dev)
-#define usb_unlock_device(udev)			device_unlock(&(udev)->dev)
-#define usb_lock_device_interruptible(udev)	device_lock_interruptible(&(udev)->dev)
-#define usb_trylock_device(udev)		device_trylock(&(udev)->dev)
+#define usb_lock_device(udev)		device_lock(&(udev)->dev)
+#define usb_unlock_device(udev)		device_unlock(&(udev)->dev)
+#define usb_trylock_device(udev)	device_trylock(&(udev)->dev)
 extern int usb_lock_device_for_reset(struct usb_device *udev,
 				     const struct usb_interface *iface);
 
@@ -830,7 +757,7 @@ extern void usb_enable_ltm(struct usb_device *udev);
 
 static inline bool usb_device_supports_ltm(struct usb_device *udev)
 {
-	if (udev->speed < USB_SPEED_SUPER || !udev->bos || !udev->bos->ss_cap)
+	if (udev->speed != USB_SPEED_SUPER || !udev->bos || !udev->bos->ss_cap)
 		return false;
 	return udev->bos->ss_cap->bmAttributes & USB_LTM_SUPPORT;
 }
@@ -840,6 +767,7 @@ static inline bool usb_device_no_sg_constraint(struct usb_device *udev)
 	return udev && udev->bus && udev->bus->no_sg_constraint;
 }
 
+extern struct usb_device *usb_find_device_by_name(const char *name);
 
 /*-------------------------------------------------------------------------*/
 
@@ -1271,7 +1199,7 @@ extern struct bus_type usb_bus_type;
  * @minor_base: the start of the minor range for this driver.
  *
  * This structure is used for the usb_register_dev() and
- * usb_deregister_dev() functions, to consolidate a number of the
+ * usb_unregister_dev() functions, to consolidate a number of the
  * parameters used for them.
  */
 struct usb_class_driver {
@@ -1332,6 +1260,7 @@ extern int usb_disabled(void);
 #define URB_ISO_ASAP		0x0002	/* iso-only; use the first unexpired
 					 * slot in the schedule */
 #define URB_NO_TRANSFER_DMA_MAP	0x0004	/* urb->transfer_dma valid on submit */
+#define URB_NO_FSBR		0x0020	/* UHCI-specific */
 #define URB_ZERO_PACKET		0x0040	/* Finish bulk OUT with short packet */
 #define URB_NO_INTERRUPT	0x0080	/* HINT: no non-error interrupt
 					 * needed */
@@ -1678,7 +1607,7 @@ static inline void usb_fill_bulk_urb(struct urb *urb,
  * Initializes a interrupt urb with the proper information needed to submit
  * it to a device.
  *
- * Note that High Speed and SuperSpeed(+) interrupt endpoints use a logarithmic
+ * Note that High Speed and SuperSpeed interrupt endpoints use a logarithmic
  * encoding of the endpoint interval, and express polling intervals in
  * microframes (eight per millisecond) rather than in frames (one per
  * millisecond).
@@ -1704,7 +1633,7 @@ static inline void usb_fill_int_urb(struct urb *urb,
 	urb->complete = complete_fn;
 	urb->context = context;
 
-	if (dev->speed == USB_SPEED_HIGH || dev->speed >= USB_SPEED_SUPER) {
+	if (dev->speed == USB_SPEED_HIGH || dev->speed == USB_SPEED_SUPER) {
 		/* make sure interval is within allowed range */
 		interval = clamp(interval, 1, 16);
 
@@ -1807,21 +1736,7 @@ extern int usb_bulk_msg(struct usb_device *usb_dev, unsigned int pipe,
 extern int usb_get_descriptor(struct usb_device *dev, unsigned char desctype,
 	unsigned char descindex, void *buf, int size);
 extern int usb_get_status(struct usb_device *dev,
-	int recip, int type, int target, void *data);
-
-static inline int usb_get_std_status(struct usb_device *dev,
-	int recip, int target, void *data)
-{
-	return usb_get_status(dev, recip, USB_STATUS_TYPE_STANDARD, target,
-		data);
-}
-
-static inline int usb_get_ptm_status(struct usb_device *dev, void *data)
-{
-	return usb_get_status(dev, USB_RECIP_DEVICE, USB_STATUS_TYPE_PTM,
-		0, data);
-}
-
+	int type, int target, void *data);
 extern int usb_string(struct usb_device *dev, int index,
 	char *buf, size_t size);
 

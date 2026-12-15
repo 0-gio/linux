@@ -40,7 +40,7 @@ void __init avm_factory_reset_init(void)
 		"factory_reset_kernel",
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_push_button),
 		factory_reset_received, NULL);
-	if (!factory_reset_kernel_handle) {
+	if (factory_reset_kernel_handle == NULL) {
 		pr_err("%s factory_reset_kernel event sink not registered\n",
 		       __func__);
 	}

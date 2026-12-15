@@ -5,7 +5,7 @@
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 41
+#define LED_EVENT_SUBVERSION 39
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -352,15 +352,7 @@ enum _led_event {
         event_network_autodetect_done = 485,
         event_outdoor_mode_inactive = 486,
         event_outdoor_mode_active = 487,
-	event_wan_configuration_set = 488,
-	event_wan_configuration_unset = 489,
-	event_uplink_dsl = 490,
-	event_uplink_fiber = 491,
-	event_uplink_docsis = 492,
-	event_uplink_lan = 493,
-	event_uplink_wlan = 494,
-	event_uplink_lte = 495,
-	LastEvent = 496
+	LastEvent = 488
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

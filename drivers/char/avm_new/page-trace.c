@@ -28,8 +28,9 @@ static struct _page_extension *get_page_extension(struct page *page)
 		return NULL;
 	}
 	pgdat = node_extension_table[nid].pgdat;
-	if (unlikely(!pgdat))
+	if (unlikely(pgdat == NULL)) {
 		return NULL;
+	}
 	pfn = page_to_pfn(page) - pgdat->node_start_pfn;
 	if (unlikely(pfn >= pgdat->node_spanned_pages)) {
 		/*--- pr_err("%s: error2 nid=%u pfn=%lu\n", __func__, nid, page_to_pfn(page)); ---*/
@@ -81,8 +82,9 @@ static int __init avm_alloc_page_extension(void)
 			       __func__, pgdat->node_id);
 			continue;
 		}
-		if (node_extension_table[pgdat->node_id].page_ext)
+		if (node_extension_table[pgdat->node_id].page_ext) {
 			continue;
+		}
 		alloc_size = sizeof(struct _page_extension) * pgdat->node_spanned_pages;
 		pg_ext = alloc_pages_exact(alloc_size, GFP_KERNEL | __GFP_ZERO);
 		if (pg_ext) {

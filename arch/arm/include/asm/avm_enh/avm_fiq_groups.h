@@ -1,4 +1,4 @@
-/*------------------------------------------------------------------------------------------*\
+/*
  *
  *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
  *
@@ -15,17 +15,16 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*------------------------------------------------------------------------------------------*/
+ */
 
 #ifndef _AVM_FIQ_GROUPS_H_
 #define _AVM_FIQ_GROUPS_H_
 
-typedef enum ClientFiqPrio_e
-{
-   FIQ_PRIO_USER = 0x40,
-   FIQ_PRIO_PROFILING = 0x20,
-   FIQ_PRIO_WATCHDOG = 0x10,
-   FIQ_PRIO_MONITOR = 0x00
+typedef enum ClientFiqPrio_e {
+	FIQ_PRIO_USER = 0x40,
+	FIQ_PRIO_PROFILING = 0x20,
+	FIQ_PRIO_WATCHDOG = 0x10,
+	FIQ_PRIO_MONITOR = 0x00
 } ClientFiqPrios_t;
 
 #endif // #ifndef _AVM_FIQ_GROUPS_H_

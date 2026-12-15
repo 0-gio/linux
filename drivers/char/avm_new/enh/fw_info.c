@@ -2,18 +2,16 @@
 
 #define pr_fmt(fmt) "[fw-info] " fmt
 
-#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_fdt.h>
-#include <linux/slab.h>
 
 #include <avm/enh/fw_info.h>
-#include <avm/compat/misc.h>
 
 /* copied from module.c */
 # define debug_align(X) ALIGN(X, PAGE_SIZE)
 
+#include <linux/version.h>
 
 struct avm_firmware_build_info *avm_fw_build_info;
 static struct _avm_kernel_module_memory_config *fw_module_sizes;
@@ -62,18 +60,13 @@ struct _avm_kernel_urlader_env *avm_fw_urlader_env(void)
 	return fw_info_embed_get(avm_kernel_config_tags_urlader_env);
 }
 
-__init int avm_fw_info_init(void)
+__init void avm_fw_info_init(void)
 {
-	if (avm_fw_build_info)
-		return 0;
-
 	// First load embedded info to allow DT to override values
 	fw_info_embed_load();
 	fw_info_dt_load();
 	avm_fw_info_print_banner();
-	return 0;
 }
-early_initcall(avm_fw_info_init);
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_EMBED_DTB)
 void *avm_fw_embedded_dtb(void)
@@ -154,9 +147,6 @@ static __init void *early_kzalloc(u64 size)
 {
 	void *ptr;
 
-	if (slab_is_available())
-		return kzalloc(size, GFP_KERNEL);
-
 	ptr = early_init_dt_alloc_memory_arch(size, 4);
 	if (!ptr)
 		return NULL;
@@ -180,11 +170,11 @@ static __init inline void fw_info_dt_load(void)
 		return;
 
 	if (of_property_read_string(node, "version", &str) == 0)
-		strscpy(bi.firmwarestring, str,
+		strlcpy(bi.firmwarestring, str,
 			sizeof(avm_fw_build_info->firmwarestring));
 
 	if (of_property_read_string(node, "buildnumber", &str) == 0)
-		strscpy(bi.buildnumber, str,
+		strlcpy(bi.buildnumber, str,
 			sizeof(bi.buildnumber));
 
 	if (of_property_read_u32(node, "buildtype",  &tmp) == 0)
@@ -212,14 +202,16 @@ static __init inline void fw_info_dt_load(void)
 	i = 0;
 	for_each_child_of_node(module_node, np) {
 		u32 size, num;
-		struct property *prop __maybe_unused;
-		const __be32 *p __maybe_unused;
+		struct property *prop;
+		const __be32 *p;
 		u32 core_size;
 
 		fw_module_sizes[i].name = np->name;
 
-		compat_of_property_for_each_u32(np, "core-size", prop, p, core_size)
+		of_property_for_each_u32(np, "core-size", prop, p, core_size) {
 			fw_module_sizes[i].core_size = debug_align(fw_module_sizes[i].core_size + core_size);
+
+		}
 
 		of_property_read_u32_index(np, "core-symbols", 0, &num);
 		of_property_read_u32_index(np, "core-symbols", 1, &size);

@@ -1,4 +1,10 @@
 /*
+ **************************************************************************
+ * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
+ **************************************************************************
+ */
+
+/*
  *	Userspace interface
  *	Linux ethernet bridge
  *
@@ -22,13 +28,15 @@
 #include <linux/rtnetlink.h>
 #include <linux/if_ether.h>
 #include <linux/slab.h>
-#include <net/dsa.h>
 #include <net/sock.h>
 #include <linux/if_vlan.h>
 #include <net/switchdev.h>
-#include <net/net_namespace.h>
 
 #include "br_private.h"
+
+/* Hook for external forwarding logic */
+br_port_dev_get_hook_t __rcu *br_port_dev_get_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_port_dev_get_hook);
 
 /*
  * Determine initial path cost based on speed.
@@ -38,10 +46,10 @@
  */
 static int port_cost(struct net_device *dev)
 {
-	struct ethtool_link_ksettings ecmd;
+	struct ethtool_cmd ecmd;
 
-	if (!__ethtool_get_link_ksettings(dev, &ecmd)) {
-		switch (ecmd.base.speed) {
+	if (!__ethtool_get_settings(dev, &ecmd)) {
+		switch (ethtool_cmd_speed(&ecmd)) {
 		case SPEED_10000:
 			return 2;
 		case SPEED_1000:
@@ -65,7 +73,7 @@ static int port_cost(struct net_device *dev)
 
 
 /* Check for port carrier transitions. */
-void br_port_carrier_check(struct net_bridge_port *p, bool *notified)
+void br_port_carrier_check(struct net_bridge_port *p)
 {
 	struct net_device *dev = p->dev;
 	struct net_bridge *br = p->br;
@@ -74,21 +82,16 @@ void br_port_carrier_check(struct net_bridge_port *p, bool *notified)
 	    netif_running(dev) && netif_oper_up(dev))
 		p->path_cost = port_cost(dev);
 
-	*notified = false;
 	if (!netif_running(br->dev))
 		return;
 
 	spin_lock_bh(&br->lock);
 	if (netif_running(dev) && netif_oper_up(dev)) {
-		if (p->state == BR_STATE_DISABLED) {
+		if (p->state == BR_STATE_DISABLED)
 			br_stp_enable_port(p);
-			*notified = true;
-		}
 	} else {
-		if (p->state != BR_STATE_DISABLED) {
+		if (p->state != BR_STATE_DISABLED)
 			br_stp_disable_port(p);
-			*notified = true;
-		}
 	}
 	spin_unlock_bh(&br->lock);
 }
@@ -144,7 +147,7 @@ void br_manage_promisc(struct net_bridge *br)
 	/* If vlan filtering is disabled or bridge interface is placed
 	 * into promiscuous mode, place all ports in promiscuous mode.
 	 */
-	if ((br->dev->flags & IFF_PROMISC) || !br_vlan_enabled(br->dev))
+	if ((br->dev->flags & IFF_PROMISC) || !br_vlan_enabled(br))
 		set_all = true;
 
 	list_for_each_entry(p, &br->port_list, list) {
@@ -168,58 +171,6 @@ void br_manage_promisc(struct net_bridge *br)
 				br_port_set_promisc(p);
 		}
 	}
-}
-
-int nbp_backup_change(struct net_bridge_port *p,
-		      struct net_device *backup_dev)
-{
-	struct net_bridge_port *old_backup = rtnl_dereference(p->backup_port);
-	struct net_bridge_port *backup_p = NULL;
-
-	ASSERT_RTNL();
-
-	if (backup_dev) {
-		if (!br_port_exists(backup_dev))
-			return -ENOENT;
-
-		backup_p = br_port_get_rtnl(backup_dev);
-		if (backup_p->br != p->br)
-			return -EINVAL;
-	}
-
-	if (p == backup_p)
-		return -EINVAL;
-
-	if (old_backup == backup_p)
-		return 0;
-
-	/* if the backup link is already set, clear it */
-	if (old_backup)
-		old_backup->backup_redirected_cnt--;
-
-	if (backup_p)
-		backup_p->backup_redirected_cnt++;
-	rcu_assign_pointer(p->backup_port, backup_p);
-
-	return 0;
-}
-
-static void nbp_backup_clear(struct net_bridge_port *p)
-{
-	nbp_backup_change(p, NULL);
-	if (p->backup_redirected_cnt) {
-		struct net_bridge_port *cur_p;
-
-		list_for_each_entry(cur_p, &p->br->port_list, list) {
-			struct net_bridge_port *backup_p;
-
-			backup_p = rtnl_dereference(cur_p->backup_port);
-			if (backup_p == p)
-				nbp_backup_change(cur_p, NULL);
-		}
-	}
-
-	WARN_ON(rcu_access_pointer(p->backup_port) || p->backup_redirected_cnt);
 }
 
 static void nbp_update_port_count(struct net_bridge *br)
@@ -257,19 +208,11 @@ static void release_nbp(struct kobject *kobj)
 	kfree(p);
 }
 
-static void brport_get_ownership(struct kobject *kobj, kuid_t *uid, kgid_t *gid)
-{
-	struct net_bridge_port *p = kobj_to_brport(kobj);
-
-	net_ns_get_ownership(dev_net(p->dev), uid, gid);
-}
-
 static struct kobj_type brport_ktype = {
 #ifdef CONFIG_SYSFS
 	.sysfs_ops = &brport_sysfs_ops,
 #endif
 	.release = release_nbp,
-	.get_ownership = brport_get_ownership,
 };
 
 static void destroy_nbp(struct net_bridge_port *p)
@@ -288,31 +231,6 @@ static void destroy_nbp_rcu(struct rcu_head *head)
 	struct net_bridge_port *p =
 			container_of(head, struct net_bridge_port, rcu);
 	destroy_nbp(p);
-}
-
-static unsigned get_max_headroom(struct net_bridge *br)
-{
-	unsigned max_headroom = 0;
-	struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		unsigned dev_headroom = netdev_get_fwd_headroom(p->dev);
-
-		if (dev_headroom > max_headroom)
-			max_headroom = dev_headroom;
-	}
-
-	return max_headroom;
-}
-
-static void update_headroom(struct net_bridge *br, int new_hr)
-{
-	struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list)
-		netdev_set_rx_headroom(p->dev, new_hr);
-
-	br->dev->needed_headroom = new_hr;
 }
 
 /* Delete port(interface) from bridge is done in two steps.
@@ -334,20 +252,17 @@ static void del_nbp(struct net_bridge_port *p)
 	nbp_delete_promisc(p);
 
 	spin_lock_bh(&br->lock);
+	br_isol_remove_port(p);
 	br_stp_disable_port(p);
 	spin_unlock_bh(&br->lock);
 
-	br_ifinfo_notify(RTM_DELLINK, NULL, p);
+	br_ifinfo_notify(RTM_DELLINK, p);
 
 	list_del_rcu(&p->list);
-	if (netdev_get_fwd_headroom(dev) == br->dev->needed_headroom)
-		update_headroom(br, get_max_headroom(br));
-	netdev_reset_rx_headroom(dev);
 
 	nbp_vlan_flush(p);
 	br_fdb_delete_by_port(br, p, 0, 1);
 	switchdev_deferred_process();
-	nbp_backup_clear(p);
 
 	nbp_update_port_count(br);
 
@@ -377,11 +292,11 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 		del_nbp(p);
 	}
 
-	br_recalculate_neigh_suppress_enabled(br);
-
 	br_fdb_delete_by_port(br, NULL, 0, 1);
 
-	cancel_delayed_work_sync(&br->gc_work);
+	br_vlan_flush(br);
+	br_multicast_dev_del(br);
+	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
 	unregister_netdevice_queue(br->dev, head);
@@ -413,8 +328,8 @@ static int find_portno(struct net_bridge *br)
 static struct net_bridge_port *new_nbp(struct net_bridge *br,
 				       struct net_device *dev)
 {
+	int index;
 	struct net_bridge_port *p;
-	int index, err;
 
 	index = find_portno(br);
 	if (index < 0)
@@ -434,12 +349,7 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	br_init_port(p);
 	br_set_state(p, BR_STATE_DISABLED);
 	br_stp_port_timer_init(p);
-	err = br_multicast_add_port(p);
-	if (err) {
-		dev_put(dev);
-		kfree(p);
-		p = ERR_PTR(err);
-	}
+	br_multicast_add_port(p);
 
 	return p;
 }
@@ -519,20 +429,6 @@ void br_mtu_auto_adjust(struct net_bridge *br)
 	br->mtu_set_by_user = false;
 }
 
-static void br_set_gso_limits(struct net_bridge *br)
-{
-	unsigned int gso_max_size = GSO_MAX_SIZE;
-	u16 gso_max_segs = GSO_MAX_SEGS;
-	const struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		gso_max_size = min(gso_max_size, p->dev->gso_max_size);
-		gso_max_segs = min(gso_max_segs, p->dev->gso_max_segs);
-	}
-	br->dev->gso_max_size = gso_max_size;
-	br->dev->gso_max_segs = gso_max_segs;
-}
-
 /*
  * Recomputes features using slave's features
  */
@@ -558,12 +454,10 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 }
 
 /* called with RTNL */
-int br_add_if(struct net_bridge *br, struct net_device *dev,
-	      struct netlink_ext_ack *extack)
+int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
-	unsigned br_hr, dev_hr;
 	bool changed_addr;
 
 	/* Don't allow bridging non-ethernet like devices, or DSA-enabled
@@ -579,22 +473,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 		return -EINVAL;
 
 	/* No bridging of bridges */
-	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit) {
-		NL_SET_ERR_MSG(extack,
-			       "Can not enslave a bridge to a bridge");
+	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit)
 		return -ELOOP;
-	}
 
 	/* Device has master upper dev */
 	if (netdev_master_upper_dev_get(dev))
 		return -EBUSY;
 
 	/* No bridging devices that dislike that (e.g. wireless) */
-	if (dev->priv_flags & IFF_DONT_BRIDGE) {
-		NL_SET_ERR_MSG(extack,
-			       "Device does not allow enslaving to a bridge");
+	if (dev->priv_flags & IFF_DONT_BRIDGE)
 		return -EOPNOTSUPP;
-	}
 
 	p = new_nbp(br, dev);
 	if (IS_ERR(p))
@@ -627,13 +515,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 
 	dev->priv_flags |= IFF_BRIDGE_PORT;
 
-	err = netdev_master_upper_dev_link(dev, br->dev, NULL, NULL, extack);
+	err = netdev_master_upper_dev_link(dev, br->dev);
 	if (err)
 		goto err5;
-
-	err = nbp_switchdev_mark_set(p);
-	if (err)
-		goto err6;
 
 	dev_disable_lro(dev);
 
@@ -643,12 +527,8 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 
 	netdev_update_features(br->dev);
 
-	br_hr = br->dev->needed_headroom;
-	dev_hr = netdev_get_fwd_headroom(dev);
-	if (br_hr < dev_hr)
-		update_headroom(br, dev_hr);
-	else
-		netdev_set_rx_headroom(dev, br_hr);
+	if (br->dev->needed_headroom < dev->needed_headroom)
+		br->dev->needed_headroom = dev->needed_headroom;
 
 	if (br_fdb_insert(br, p, dev->dev_addr, 0))
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
@@ -656,7 +536,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	err = nbp_vlan_init(p);
 	if (err) {
 		netdev_err(dev, "failed to initialize vlan filtering on this port\n");
-		goto err7;
+		goto err6;
 	}
 
 	spin_lock_bh(&br->lock);
@@ -667,24 +547,24 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 		br_stp_enable_port(p);
 	spin_unlock_bh(&br->lock);
 
-	br_ifinfo_notify(RTM_NEWLINK, NULL, p);
+	br_ifinfo_notify(RTM_NEWLINK, p);
 
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
 	br_mtu_auto_adjust(br);
-	br_set_gso_limits(br);
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
+	call_netdevice_notifiers(NETDEV_BR_JOIN, dev);
 
 	return 0;
 
-err7:
+err6:
 	list_del_rcu(&p->list);
 	br_fdb_delete_by_port(br, p, 0, 1);
 	nbp_update_port_count(br);
-err6:
 	netdev_upper_dev_unlink(dev, br->dev);
+
 err5:
 	dev->priv_flags &= ~IFF_BRIDGE_PORT;
 	netdev_rx_handler_unregister(dev);
@@ -710,6 +590,8 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (!p || p->br != br)
 		return -EINVAL;
 
+	call_netdevice_notifiers(NETDEV_BR_LEAVE, dev);
+
 	/* Since more than one interface can be attached to a bridge,
 	 * there still maybe an alternate path for netconsole to use;
 	 * therefore there is no reason for a NETDEV_RELEASE event.
@@ -717,7 +599,6 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	del_nbp(p);
 
 	br_mtu_auto_adjust(br);
-	br_set_gso_limits(br);
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);
@@ -737,7 +618,98 @@ void br_port_flags_change(struct net_bridge_port *p, unsigned long mask)
 
 	if (mask & BR_AUTO_MASK)
 		nbp_update_port_count(br);
-
-	if (mask & BR_NEIGH_SUPPRESS)
-		br_recalculate_neigh_suppress_enabled(br);
 }
+
+/* br_port_dev_get()
+ *      If a skb is provided, and the br_port_dev_get_hook_t hook exists,
+ *      use that to try and determine the egress port for that skb.
+ *      If not, or no egress port could be determined, use the given addr
+ *      to identify the port to which it is reachable,
+ *	returing a reference to the net device associated with that port.
+ *
+ * NOTE: Return NULL if given dev is not a bridge or the mac has no
+ * associated port.
+ */
+struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
+				   struct sk_buff *skb,
+				   unsigned int cookie)
+{
+	struct net_bridge_fdb_entry *fdbe;
+	struct net_bridge *br;
+	struct net_device *netdev = NULL;
+
+	/* Is this a bridge? */
+	if (!(dev->priv_flags & IFF_EBRIDGE))
+		return NULL;
+
+	rcu_read_lock();
+
+	/* If the hook exists and the skb isn't NULL, try and get the port */
+	if (skb) {
+		br_port_dev_get_hook_t *port_dev_get_hook;
+
+		port_dev_get_hook = rcu_dereference(br_port_dev_get_hook);
+		if (port_dev_get_hook) {
+			struct net_bridge_port *pdst =
+				__br_get(port_dev_get_hook, NULL, dev, skb,
+					 addr, cookie);
+			if (pdst) {
+				dev_hold(pdst->dev);
+				netdev = pdst->dev;
+				goto out;
+			}
+		}
+	}
+
+	/* Either there is no hook, or can't
+	 * determine the port to use - fall back to using FDB
+	 */
+
+	br = netdev_priv(dev);
+
+	/* Lookup the fdb entry and get reference to the port dev */
+	fdbe = __br_fdb_get(br, addr, 0);
+	if (fdbe && fdbe->dst) {
+		netdev = fdbe->dst->dev; /* port device */
+		dev_hold(netdev);
+	}
+out:
+	rcu_read_unlock();
+	return netdev;
+}
+EXPORT_SYMBOL_GPL(br_port_dev_get);
+
+/* Update bridge statistics for bridge packets processed by offload engines */
+void br_dev_update_stats(struct net_device *dev,
+			 struct rtnl_link_stats64 *nlstats)
+{
+	struct net_bridge *br;
+	struct pcpu_sw_netstats *stats;
+
+	/* Is this a bridge? */
+	if (!(dev->priv_flags & IFF_EBRIDGE))
+		return;
+
+	br = netdev_priv(dev);
+	stats = per_cpu_ptr(br->stats, 0);
+
+	u64_stats_update_begin(&stats->syncp);
+	stats->rx_packets += nlstats->rx_packets;
+	stats->rx_bytes += nlstats->rx_bytes;
+	stats->tx_packets += nlstats->tx_packets;
+	stats->tx_bytes += nlstats->tx_bytes;
+	u64_stats_update_end(&stats->syncp);
+}
+EXPORT_SYMBOL_GPL(br_dev_update_stats);
+
+/* API to know if hairpin feature is enabled/disabled on this bridge port */
+bool br_is_hairpin_enabled(struct net_device *dev)
+{
+	struct net_bridge_port *port = br_port_get_check_rcu(dev);
+
+	if (likely(port))
+		return port->flags & BR_HAIRPIN_MODE;
+	return false;
+}
+EXPORT_SYMBOL_GPL(br_is_hairpin_enabled);
+

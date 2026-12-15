@@ -30,18 +30,10 @@
 #include <linux/ioport.h>
 #include <linux/dcache.h>
 #include <linux/cred.h>
-#include <linux/uuid.h>
-#include <linux/of.h>
 #include <net/addrconf.h>
-#include <linux/siphash.h>
-#include <linux/compiler.h>
-#ifdef CONFIG_BLOCK
-#include <linux/blkdev.h>
-#endif
-
-#include "../mm/internal.h"	/* For the trace_print_flags arrays */
 
 #include <asm/page.h>		/* for PAGE_SIZE */
+#include <asm/sections.h>	/* for dereference_function_descriptor() */
 #include <asm/byteorder.h>	/* cpu_to_le16 */
 
 #include <linux/string_helpers.h>
@@ -344,7 +336,7 @@ char *put_dec(char *buf, unsigned long long n)
  *
  * If speed is not important, use snprintf(). It's easy to read the code.
  */
-int num_to_str(char *buf, int size, unsigned long long num, unsigned int width)
+int num_to_str(char *buf, int size, unsigned long long num)
 {
 	/* put_dec requires 2-byte alignment of the buffer. */
 	char tmp[sizeof(num) * 3] __aligned(2);
@@ -358,21 +350,11 @@ int num_to_str(char *buf, int size, unsigned long long num, unsigned int width)
 		len = put_dec(tmp, num) - tmp;
 	}
 
-	if (len > size || width > size)
+	if (len > size)
 		return 0;
-
-	if (width > len) {
-		width = width - len;
-		for (idx = 0; idx < width; idx++)
-			buf[idx] = ' ';
-	} else {
-		width = 0;
-	}
-
 	for (idx = 0; idx < len; ++idx)
-		buf[idx + width] = tmp[len - idx - 1];
-
-	return len + width;
+		buf[idx] = tmp[len - idx - 1];
+	return len;
 }
 
 #define SIGN	1		/* unsigned/signed, must be 1 */
@@ -406,14 +388,13 @@ enum format_type {
 };
 
 struct printf_spec {
-	unsigned int	type:8;		/* format_type enum */
-	signed int	field_width:24;	/* width of output field */
-	unsigned int	flags:8;	/* flags to number() */
-	unsigned int	base:8;		/* number base, 8, 10 or 16 only */
-	signed int	precision:16;	/* # of digits/chars */
-} __packed;
-#define FIELD_WIDTH_MAX ((1 << 23) - 1)
-#define PRECISION_MAX ((1 << 15) - 1)
+	u8	type;		/* format_type enum */
+	u8	flags;		/* flags to number() */
+	u8	base;		/* number base, 8, 10 or 16 only */
+	u8	qualifier;	/* number qualifier, one of 'hHlLtzZ' */
+	s16	field_width;	/* width of output field */
+	s16	precision;	/* # of digits/chars */
+};
 
 static noinline_for_stack
 char *number(char *buf, char *end, unsigned long long num,
@@ -426,10 +407,6 @@ char *number(char *buf, char *end, unsigned long long num,
 	int need_pfx = ((spec.flags & SPECIAL) && spec.base != 10);
 	int i;
 	bool is_zero = num == 0LL;
-	int field_width = spec.field_width;
-	int precision = spec.precision;
-
-	BUILD_BUG_ON(sizeof(struct printf_spec) != 8);
 
 	/* locase = 0 or 0x20. ORing digits or letters with 'locase'
 	 * produces same digits or (maybe lowercased) letters */
@@ -441,20 +418,20 @@ char *number(char *buf, char *end, unsigned long long num,
 		if ((signed long long)num < 0) {
 			sign = '-';
 			num = -(signed long long)num;
-			field_width--;
+			spec.field_width--;
 		} else if (spec.flags & PLUS) {
 			sign = '+';
-			field_width--;
+			spec.field_width--;
 		} else if (spec.flags & SPACE) {
 			sign = ' ';
-			field_width--;
+			spec.field_width--;
 		}
 	}
 	if (need_pfx) {
 		if (spec.base == 16)
-			field_width -= 2;
+			spec.field_width -= 2;
 		else if (!is_zero)
-			field_width--;
+			spec.field_width--;
 	}
 
 	/* generate full string in tmp[], in reverse order */
@@ -476,12 +453,12 @@ char *number(char *buf, char *end, unsigned long long num,
 	}
 
 	/* printing 100 using %2d gives "100", not "00" */
-	if (i > precision)
-		precision = i;
+	if (i > spec.precision)
+		spec.precision = i;
 	/* leading space padding */
-	field_width -= precision;
+	spec.field_width -= spec.precision;
 	if (!(spec.flags & (ZEROPAD | LEFT))) {
-		while (--field_width >= 0) {
+		while (--spec.field_width >= 0) {
 			if (buf < end)
 				*buf = ' ';
 			++buf;
@@ -510,14 +487,14 @@ char *number(char *buf, char *end, unsigned long long num,
 	if (!(spec.flags & LEFT)) {
 		char c = ' ' + (spec.flags & ZEROPAD);
 		BUILD_BUG_ON(' ' + ZEROPAD != '0');
-		while (--field_width >= 0) {
+		while (--spec.field_width >= 0) {
 			if (buf < end)
 				*buf = c;
 			++buf;
 		}
 	}
 	/* hmm even more zero padding? */
-	while (i <= --precision) {
+	while (i <= --spec.precision) {
 		if (buf < end)
 			*buf = '0';
 		++buf;
@@ -529,7 +506,7 @@ char *number(char *buf, char *end, unsigned long long num,
 		++buf;
 	}
 	/* trailing space padding */
-	while (--field_width >= 0) {
+	while (--spec.field_width >= 0) {
 		if (buf < end)
 			*buf = ' ';
 		++buf;
@@ -539,20 +516,37 @@ char *number(char *buf, char *end, unsigned long long num,
 }
 
 static noinline_for_stack
-char *special_hex_number(char *buf, char *end, unsigned long long num, int size)
+char *string(char *buf, char *end, const char *s, struct printf_spec spec)
 {
-	struct printf_spec spec;
+	int len, i;
 
-	spec.type = FORMAT_TYPE_PTR;
-	spec.field_width = 2 + 2 * size;	/* 0x + hex */
-	spec.flags = SPECIAL | SMALL | ZEROPAD;
-	spec.base = 16;
-	spec.precision = -1;
+	if ((unsigned long)s < PAGE_SIZE)
+		s = "(null)";
 
-	return number(buf, end, num, spec);
+	len = strnlen(s, spec.precision);
+
+	if (!(spec.flags & LEFT)) {
+		while (len < spec.field_width--) {
+			if (buf < end)
+				*buf = ' ';
+			++buf;
+		}
+	}
+	for (i = 0; i < len; ++i) {
+		if (buf < end)
+			*buf = *s;
+		++buf; ++s;
+	}
+	while (len < spec.field_width--) {
+		if (buf < end)
+			*buf = ' ';
+		++buf;
+	}
+
+	return buf;
 }
 
-static void move_right(char *buf, char *end, unsigned len, unsigned spaces)
+static void widen(char *buf, char *end, unsigned len, unsigned spaces)
 {
 	size_t size;
 	if (buf >= end)	/* nowhere to put anything */
@@ -568,56 +562,6 @@ static void move_right(char *buf, char *end, unsigned len, unsigned spaces)
 		memmove(buf + spaces, buf, len);
 	}
 	memset(buf, ' ', spaces);
-}
-
-/*
- * Handle field width padding for a string.
- * @buf: current buffer position
- * @n: length of string
- * @end: end of output buffer
- * @spec: for field width and flags
- * Returns: new buffer position after padding.
- */
-static noinline_for_stack
-char *widen_string(char *buf, int n, char *end, struct printf_spec spec)
-{
-	unsigned spaces;
-
-	if (likely(n >= spec.field_width))
-		return buf;
-	/* we want to pad the sucker */
-	spaces = spec.field_width - n;
-	if (!(spec.flags & LEFT)) {
-		move_right(buf - n, end, n, spaces);
-		return buf + spaces;
-	}
-	while (spaces--) {
-		if (buf < end)
-			*buf = ' ';
-		++buf;
-	}
-	return buf;
-}
-
-static noinline_for_stack
-char *string(char *buf, char *end, const char *s, struct printf_spec spec)
-{
-	int len = 0;
-	size_t lim = spec.precision;
-
-	if ((unsigned long)s < PAGE_SIZE)
-		s = "(null)";
-
-	while (lim--) {
-		char c = *s++;
-		if (!c)
-			break;
-		if (buf < end)
-			*buf = c;
-		++buf;
-		++len;
-	}
-	return widen_string(buf, len, end, spec);
 }
 
 static noinline_for_stack
@@ -639,8 +583,8 @@ char *dentry_name(char *buf, char *end, const struct dentry *d, struct printf_sp
 
 	rcu_read_lock();
 	for (i = 0; i < depth; i++, d = p) {
-		p = READ_ONCE(d->d_parent);
-		array[i] = READ_ONCE(d->d_name.name);
+		p = ACCESS_ONCE(d->d_parent);
+		array[i] = ACCESS_ONCE(d->d_name.name);
 		if (p == d) {
 			if (i)
 				array[i] = "";
@@ -661,36 +605,31 @@ char *dentry_name(char *buf, char *end, const struct dentry *d, struct printf_sp
 			*buf = c;
 	}
 	rcu_read_unlock();
-	return widen_string(buf, n, end, spec);
-}
-
-#ifdef CONFIG_BLOCK
-static noinline_for_stack
-char *bdev_name(char *buf, char *end, struct block_device *bdev,
-		struct printf_spec spec, const char *fmt)
-{
-	struct gendisk *hd = bdev->bd_disk;
-	
-	buf = string(buf, end, hd->disk_name, spec);
-	if (bdev->bd_part->partno) {
-		if (isdigit(hd->disk_name[strlen(hd->disk_name)-1])) {
-			if (buf < end)
-				*buf = 'p';
-			buf++;
+	if (n < spec.field_width) {
+		/* we want to pad the sucker */
+		unsigned spaces = spec.field_width - n;
+		if (!(spec.flags & LEFT)) {
+			widen(buf - n, end, n, spaces);
+			return buf + spaces;
 		}
-		buf = number(buf, end, bdev->bd_part->partno, spec);
+		while (spaces--) {
+			if (buf < end)
+				*buf = ' ';
+			++buf;
+		}
 	}
 	return buf;
 }
-#endif
 
 static noinline_for_stack
 char *symbol_string(char *buf, char *end, void *ptr,
 		    struct printf_spec spec, const char *fmt)
 {
 	unsigned long value;
-#ifdef CONFIG_KALLSYMS
 	char sym[KSYM_SYMBOL_LEN];
+#ifndef CONFIG_KALLSYMS
+	struct module *mod;
+	int len;
 #endif
 
 	if (fmt[1] == 'R')
@@ -707,36 +646,21 @@ char *symbol_string(char *buf, char *end, void *ptr,
 		sprint_symbol(sym, value);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
-		kallsyms_lookup(value, NULL, NULL, NULL, sym);
-
-	return string(buf, end, sym, spec);
+		sprint_symbol_no_offset(sym, value);
 #else
 #if defined(CONFIG_AVM_BOOTMEM)
-    if(!IS_ERR(module_alloc_find_module_name)) {
-        char sym[KSYM_SYMBOL_LEN];
-        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
-        return string(buf, end, sym, spec);
-    }
+	module_alloc_find_module_name(sym, sym + sizeof(sym), value);
+#else
+	len = snprintf(sym, sizeof(sym), "0x%lx", value);
+
+	mod = __module_address(value);
+	if (mod)
+		snprintf(sym + len, sizeof(sym) - len, " [%s@%p+0x%x]",
+			 mod->name, mod->module_core, mod->core_size);
 #endif/*--- #if defined(CONFIG_AVM_BOOTMEM)  ---*/
-	return special_hex_number(buf, end, value, sizeof(void *));
 #endif
+	return string(buf, end, sym, spec);
 }
-
-static const struct printf_spec default_str_spec = {
-	.field_width = -1,
-	.precision = -1,
-};
-
-static const struct printf_spec default_flag_spec = {
-	.base = 16,
-	.precision = -1,
-	.flags = SPECIAL | SMALL,
-};
-
-static const struct printf_spec default_dec_spec = {
-	.base = 10,
-	.precision = -1,
-};
 
 static noinline_for_stack
 char *resource_string(char *buf, char *end, struct resource *res,
@@ -767,10 +691,20 @@ char *resource_string(char *buf, char *end, struct resource *res,
 		.precision = -1,
 		.flags = SMALL | ZEROPAD,
 	};
+	static const struct printf_spec dec_spec = {
+		.base = 10,
+		.precision = -1,
+		.flags = 0,
+	};
 	static const struct printf_spec str_spec = {
 		.field_width = -1,
 		.precision = 10,
 		.flags = LEFT,
+	};
+	static const struct printf_spec flag_spec = {
+		.base = 16,
+		.precision = -1,
+		.flags = SPECIAL | SMALL,
 	};
 
 	/* 32-bit res (sizeof==4): 10 chars in dec, 10 in hex ("0x" + 8)
@@ -795,10 +729,10 @@ char *resource_string(char *buf, char *end, struct resource *res,
 		specp = &mem_spec;
 	} else if (res->flags & IORESOURCE_IRQ) {
 		p = string(p, pend, "irq ", str_spec);
-		specp = &default_dec_spec;
+		specp = &dec_spec;
 	} else if (res->flags & IORESOURCE_DMA) {
 		p = string(p, pend, "dma ", str_spec);
-		specp = &default_dec_spec;
+		specp = &dec_spec;
 	} else if (res->flags & IORESOURCE_BUS) {
 		p = string(p, pend, "bus ", str_spec);
 		specp = &bus_spec;
@@ -828,7 +762,7 @@ char *resource_string(char *buf, char *end, struct resource *res,
 			p = string(p, pend, " disabled", str_spec);
 	} else {
 		p = string(p, pend, " flags ", str_spec);
-		p = number(p, pend, res->flags, default_flag_spec);
+		p = number(p, pend, res->flags, flag_spec);
 	}
 	*p++ = ']';
 	*p = '\0';
@@ -938,6 +872,9 @@ char *bitmap_list_string(char *buf, char *end, unsigned long *bitmap,
 	int cur, rbot, rtop;
 	bool first = true;
 
+	/* reused to print numbers */
+	spec = (struct printf_spec){ .base = 10 };
+
 	rbot = cur = find_first_bit(bitmap, nr_bits);
 	while (cur < nr_bits) {
 		rtop = cur;
@@ -952,13 +889,13 @@ char *bitmap_list_string(char *buf, char *end, unsigned long *bitmap,
 		}
 		first = false;
 
-		buf = number(buf, end, rbot, default_dec_spec);
+		buf = number(buf, end, rbot, spec);
 		if (rbot < rtop) {
 			if (buf < end)
 				*buf = '-';
 			buf++;
 
-			buf = number(buf, end, rtop, default_dec_spec);
+			buf = number(buf, end, rtop, spec);
 		}
 
 		rbot = cur;
@@ -1339,17 +1276,19 @@ static noinline_for_stack
 char *uuid_string(char *buf, char *end, const u8 *addr,
 		  struct printf_spec spec, const char *fmt)
 {
-	char uuid[UUID_STRING_LEN + 1];
+	char uuid[sizeof("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")];
 	char *p = uuid;
 	int i;
-	const u8 *index = uuid_index;
+	static const u8 be[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+	static const u8 le[16] = {3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15};
+	const u8 *index = be;
 	bool uc = false;
 
 	switch (*(++fmt)) {
 	case 'L':
 		uc = true;		/* fall-through */
 	case 'l':
-		index = guid_index;
+		index = le;
 		break;
 	case 'B':
 		uc = true;
@@ -1357,10 +1296,7 @@ char *uuid_string(char *buf, char *end, const u8 *addr,
 	}
 
 	for (i = 0; i < 16; i++) {
-		if (uc)
-			p = hex_byte_pack_upper(p, addr[index[i]]);
-		else
-			p = hex_byte_pack(p, addr[index[i]]);
+		p = hex_byte_pack(p, addr[index[i]]);
 		switch (i) {
 		case 3:
 		case 5:
@@ -1373,111 +1309,50 @@ char *uuid_string(char *buf, char *end, const u8 *addr,
 
 	*p = 0;
 
+	if (uc) {
+		p = uuid;
+		do {
+			*p = toupper(*p);
+		} while (*(++p));
+	}
+
 	return string(buf, end, uuid, spec);
 }
 
-static noinline_for_stack
-char *pointer_string(char *buf, char *end, const void *ptr,
-		     struct printf_spec spec)
+static
+char *netdev_feature_string(char *buf, char *end, const u8 *addr,
+		      struct printf_spec spec)
 {
+	spec.flags |= SPECIAL | SMALL | ZEROPAD;
+	if (spec.field_width == -1)
+		spec.field_width = 2 + 2 * sizeof(netdev_features_t);
 	spec.base = 16;
-	spec.flags |= SMALL;
-	if (spec.field_width == -1) {
-		spec.field_width = 2 * sizeof(ptr);
-		spec.flags |= ZEROPAD;
-	}
 
-	return number(buf, end, (unsigned long int)ptr, spec);
-}
-
-int kptr_restrict __read_mostly;
-
-static noinline_for_stack
-char *restricted_pointer(char *buf, char *end, const void *ptr,
-			 struct printf_spec spec)
-{
-	switch (kptr_restrict) {
-	case 0:
-		/* Always print %pK values */
-		break;
-	case 1: {
-		const struct cred *cred;
-
-		/*
-		 * kptr_restrict==1 cannot be used in IRQ context
-		 * because its test for CAP_SYSLOG would be meaningless.
-		 */
-		if (in_irq() || in_serving_softirq() || in_nmi()) {
-			if (spec.field_width == -1)
-				spec.field_width = 2 * sizeof(ptr);
-			return string(buf, end, "pK-error", spec);
-		}
-
-		/*
-		 * Only print the real pointer value if the current
-		 * process has CAP_SYSLOG and is running with the
-		 * same credentials it started with. This is because
-		 * access to files is checked at open() time, but %pK
-		 * checks permission at read() time. We don't want to
-		 * leak pointer values if a binary opens a file using
-		 * %pK and then elevates privileges before reading it.
-		 */
-		cred = current_cred();
-		if (!has_capability_noaudit(current, CAP_SYSLOG) ||
-		    !uid_eq(cred->euid, cred->uid) ||
-		    !gid_eq(cred->egid, cred->gid))
-			ptr = NULL;
-		break;
-	}
-	case 2:
-	default:
-		/* Always print 0's for %pK */
-		ptr = NULL;
-		break;
-	}
-
-	return pointer_string(buf, end, ptr, spec);
+	return number(buf, end, *(const netdev_features_t *)addr, spec);
 }
 
 static noinline_for_stack
-char *netdev_bits(char *buf, char *end, const void *addr, const char *fmt)
+char *address_val(char *buf, char *end, const void *addr,
+		  struct printf_spec spec, const char *fmt)
 {
 	unsigned long long num;
-	int size;
 
-	switch (fmt[1]) {
-	case 'F':
-		num = *(const netdev_features_t *)addr;
-		size = sizeof(netdev_features_t);
-		break;
-	default:
-		num = (unsigned long)addr;
-		size = sizeof(unsigned long);
-		break;
-	}
-
-	return special_hex_number(buf, end, num, size);
-}
-
-static noinline_for_stack
-char *address_val(char *buf, char *end, const void *addr, const char *fmt)
-{
-	unsigned long long num;
-	int size;
+	spec.flags |= SPECIAL | SMALL | ZEROPAD;
+	spec.base = 16;
 
 	switch (fmt[1]) {
 	case 'd':
 		num = *(const dma_addr_t *)addr;
-		size = sizeof(dma_addr_t);
+		spec.field_width = sizeof(dma_addr_t) * 2 + 2;
 		break;
 	case 'p':
 	default:
 		num = *(const phys_addr_t *)addr;
-		size = sizeof(phys_addr_t);
+		spec.field_width = sizeof(phys_addr_t) * 2 + 2;
 		break;
 	}
 
-	return special_hex_number(buf, end, num, size);
+	return number(buf, end, num, spec);
 }
 
 static noinline_for_stack
@@ -1493,285 +1368,27 @@ char *clock(char *buf, char *end, struct clk *clk, struct printf_spec spec,
 #ifdef CONFIG_COMMON_CLK
 		return string(buf, end, __clk_get_name(clk), spec);
 #else
-		return special_hex_number(buf, end, (unsigned long)clk, sizeof(unsigned long));
+		spec.base = 16;
+		spec.field_width = sizeof(unsigned long) * 2 + 2;
+		spec.flags |= SPECIAL | SMALL | ZEROPAD;
+		return number(buf, end, (unsigned long)clk, spec);
 #endif
 	}
 }
 
-static
-char *format_flags(char *buf, char *end, unsigned long flags,
-					const struct trace_print_flags *names)
-{
-	unsigned long mask;
-
-	for ( ; flags && names->name; names++) {
-		mask = names->mask;
-		if ((flags & mask) != mask)
-			continue;
-
-		buf = string(buf, end, names->name, default_str_spec);
-
-		flags &= ~mask;
-		if (flags) {
-			if (buf < end)
-				*buf = '|';
-			buf++;
-		}
-	}
-
-	if (flags)
-		buf = number(buf, end, flags, default_flag_spec);
-
-	return buf;
-}
-
-static noinline_for_stack
-char *flags_string(char *buf, char *end, void *flags_ptr, const char *fmt)
-{
-	unsigned long flags;
-	const struct trace_print_flags *names;
-
-	switch (fmt[1]) {
-	case 'p':
-		flags = *(unsigned long *)flags_ptr;
-		/* Remove zone id */
-		flags &= (1UL << NR_PAGEFLAGS) - 1;
-		names = pageflag_names;
-		break;
-	case 'v':
-		flags = *(unsigned long *)flags_ptr;
-		names = vmaflag_names;
-		break;
-	case 'g':
-		flags = *(gfp_t *)flags_ptr;
-		names = gfpflag_names;
-		break;
-	default:
-		WARN_ONCE(1, "Unsupported flags modifier: %c\n", fmt[1]);
-		return buf;
-	}
-
-	return format_flags(buf, end, flags, names);
-}
-
-static const char *device_node_name_for_depth(const struct device_node *np, int depth)
-{
-	for ( ; np && depth; depth--)
-		np = np->parent;
-
-	return kbasename(np->full_name);
-}
-
-static noinline_for_stack
-char *device_node_gen_full_name(const struct device_node *np, char *buf, char *end)
-{
-	int depth;
-	const struct device_node *parent = np->parent;
-
-	/* special case for root node */
-	if (!parent)
-		return string(buf, end, "/", default_str_spec);
-
-	for (depth = 0; parent->parent; depth++)
-		parent = parent->parent;
-
-	for ( ; depth >= 0; depth--) {
-		buf = string(buf, end, "/", default_str_spec);
-		buf = string(buf, end, device_node_name_for_depth(np, depth),
-			     default_str_spec);
-	}
-	return buf;
-}
-
-static noinline_for_stack
-char *device_node_string(char *buf, char *end, struct device_node *dn,
-			 struct printf_spec spec, const char *fmt)
-{
-	char tbuf[sizeof("xxxx") + 1];
-	const char *p;
-	int ret;
-	char *buf_start = buf;
-	struct property *prop;
-	bool has_mult, pass;
-	static const struct printf_spec num_spec = {
-		.flags = SMALL,
-		.field_width = -1,
-		.precision = -1,
-		.base = 10,
-	};
-
-	struct printf_spec str_spec = spec;
-	str_spec.field_width = -1;
-
-	if (!IS_ENABLED(CONFIG_OF))
-		return string(buf, end, "(!OF)", spec);
-
-	if ((unsigned long)dn < PAGE_SIZE)
-		return string(buf, end, "(null)", spec);
-
-	/* simple case without anything any more format specifiers */
-	fmt++;
-	if (fmt[0] == '\0' || strcspn(fmt,"fnpPFcC") > 0)
-		fmt = "f";
-
-	for (pass = false; strspn(fmt,"fnpPFcC"); fmt++, pass = true) {
-		if (pass) {
-			if (buf < end)
-				*buf = ':';
-			buf++;
-		}
-
-		switch (*fmt) {
-		case 'f':	/* full_name */
-			buf = device_node_gen_full_name(dn, buf, end);
-			break;
-		case 'n':	/* name */
-			buf = string(buf, end, dn->name, str_spec);
-			break;
-		case 'p':	/* phandle */
-			buf = number(buf, end, (unsigned int)dn->phandle, num_spec);
-			break;
-		case 'P':	/* path-spec */
-			p = kbasename(of_node_full_name(dn));
-			if (!p[1])
-				p = "/";
-			buf = string(buf, end, p, str_spec);
-			break;
-		case 'F':	/* flags */
-			tbuf[0] = of_node_check_flag(dn, OF_DYNAMIC) ? 'D' : '-';
-			tbuf[1] = of_node_check_flag(dn, OF_DETACHED) ? 'd' : '-';
-			tbuf[2] = of_node_check_flag(dn, OF_POPULATED) ? 'P' : '-';
-			tbuf[3] = of_node_check_flag(dn, OF_POPULATED_BUS) ? 'B' : '-';
-			tbuf[4] = 0;
-			buf = string(buf, end, tbuf, str_spec);
-			break;
-		case 'c':	/* major compatible string */
-			ret = of_property_read_string(dn, "compatible", &p);
-			if (!ret)
-				buf = string(buf, end, p, str_spec);
-			break;
-		case 'C':	/* full compatible string */
-			has_mult = false;
-			of_property_for_each_string(dn, "compatible", prop, p) {
-				if (has_mult)
-					buf = string(buf, end, ",", str_spec);
-				buf = string(buf, end, "\"", str_spec);
-				buf = string(buf, end, p, str_spec);
-				buf = string(buf, end, "\"", str_spec);
-
-				has_mult = true;
-			}
-			break;
-		default:
-			break;
-		}
-	}
-
-	return widen_string(buf, buf - buf_start, end, spec);
-}
-
-/* Make pointers available for printing early in the boot sequence. */
-static int debug_boot_weak_hash __ro_after_init;
-
-static int __init debug_boot_weak_hash_enable(char *str)
-{
-	debug_boot_weak_hash = 1;
-	pr_info("debug_boot_weak_hash enabled\n");
-	return 0;
-}
-early_param("debug_boot_weak_hash", debug_boot_weak_hash_enable);
-
-static DEFINE_STATIC_KEY_TRUE(not_filled_random_ptr_key);
-static siphash_key_t ptr_key __read_mostly;
-
-static void enable_ptr_key_workfn(struct work_struct *work)
-{
-	get_random_bytes(&ptr_key, sizeof(ptr_key));
-	/* Needs to run from preemptible context */
-	static_branch_disable(&not_filled_random_ptr_key);
-}
-
-static DECLARE_WORK(enable_ptr_key_work, enable_ptr_key_workfn);
-
-static void fill_random_ptr_key(struct random_ready_callback *unused)
-{
-	/* This may be in an interrupt handler. */
-	queue_work(system_unbound_wq, &enable_ptr_key_work);
-}
-
-static struct random_ready_callback random_ready = {
-	.func = fill_random_ptr_key
-};
-
-static int __init initialize_ptr_random(void)
-{
-	int key_size = sizeof(ptr_key);
-	int ret;
-
-	/* Use hw RNG if available. */
-	if (get_random_bytes_arch(&ptr_key, key_size) == key_size) {
-		static_branch_disable(&not_filled_random_ptr_key);
-		return 0;
-	}
-
-	ret = add_random_ready_callback(&random_ready);
-	if (!ret) {
-		return 0;
-	} else if (ret == -EALREADY) {
-		/* This is in preemptible context */
-		enable_ptr_key_workfn(&enable_ptr_key_work);
-		return 0;
-	}
-
-	return ret;
-}
-early_initcall(initialize_ptr_random);
-
-/* Maps a pointer to a 32 bit unique identifier. */
-static char *ptr_to_id(char *buf, char *end, void *ptr, struct printf_spec spec)
-{
-	const char *str = sizeof(ptr) == 8 ? "(____ptrval____)" : "(ptrval)";
-	unsigned long hashval;
-
-	/* When debugging early boot use non-cryptographically secure hash. */
-	if (unlikely(debug_boot_weak_hash)) {
-		hashval = hash_long((unsigned long)ptr, 32);
-		return pointer_string(buf, end, (const void *)hashval, spec);
-	}
-
-	if (static_branch_unlikely(&not_filled_random_ptr_key)) {
-		spec.field_width = 2 * sizeof(ptr);
-		/* string length must be less than default_width */
-		return string(buf, end, str, spec);
-	}
-
-#ifdef CONFIG_64BIT
-	hashval = (unsigned long)siphash_1u64((u64)ptr, &ptr_key);
-	/*
-	 * Mask off the first 32 bits, this makes explicit that we have
-	 * modified the address (and 32 bits is plenty for a unique ID).
-	 */
-	hashval = hashval & 0xffffffff;
-#else
-	hashval = (unsigned long)siphash_1u32((u32)ptr, &ptr_key);
-#endif
-	return pointer_string(buf, end, (const void *)hashval, spec);
-}
+int kptr_restrict __read_mostly;
 
 /*
  * Show a '%p' thing.  A kernel extension is that the '%p' is followed
  * by an extra set of alphanumeric characters that are extended format
  * specifiers.
  *
- * Please update scripts/checkpatch.pl when adding/removing conversion
- * characters.  (Search for "check for vsprintf extension").
- *
  * Right now we handle:
  *
- * - 'S' For symbolic direct pointers (or function descriptors) with offset
- * - 's' For symbolic direct pointers (or function descriptors) without offset
- * - 'F' Same as 'S'
- * - 'f' Same as 's'
+ * - 'F' For symbolic function descriptor pointers with offset
+ * - 'f' For simple symbolic function names without offset
+ * - 'S' For symbolic direct pointers with offset
+ * - 's' For symbolic direct pointers without offset
  * - '[FfSs]R' as above with __builtin_extract_return_addr() translation
  * - 'B' For backtraced symbolic direct pointers with offset
  * - 'R' For decoded struct resource, e.g., [mem 0x0-0x1f 64bit pref]
@@ -1841,35 +1458,17 @@ static char *ptr_to_id(char *buf, char *end, void *ptr, struct printf_spec spec)
  *           (default assumed to be phys_addr_t, passed by reference)
  * - 'd[234]' For a dentry name (optionally 2-4 last components)
  * - 'D[234]' Same as 'd' but for a struct file
- * - 'g' For block_device name (gendisk + partition number)
  * - 'C' For a clock, it prints the name (Common Clock Framework) or address
  *       (legacy clock framework) of the clock
  * - 'Cn' For a clock, it prints the name (Common Clock Framework) or address
  *        (legacy clock framework) of the clock
  * - 'Cr' For a clock, it prints the current rate of the clock
- * - 'G' For flags to be printed as a collection of symbolic strings that would
- *       construct the specific value. Supported flags given by option:
- *       p page flags (see struct page) given as pointer to unsigned long
- *       g gfp flags (GFP_* and __GFP_*) given as pointer to gfp_t
- *       v vma flags (VM_*) given as pointer to unsigned long
- * - 'O' For a kobject based struct. Must be one of the following:
- *       - 'OF[fnpPcCF]'  For a device tree object
- *                        Without any optional arguments prints the full_name
- *                        f device node full_name
- *                        n device node name
- *                        p device node phandle
- *                        P device node path spec (name + @unit)
- *                        F device node flags
- *                        c major compatible string
- *                        C full compatible string
  *
- * - 'x' For printing the address. Equivalent to "%lx".
+ * ** Please update also Documentation/printk-formats.txt when making changes **
  *
- * ** When making changes please also update:
- *	Documentation/core-api/printk-formats.rst
- *
- * Note: The default behaviour (unadorned %p) is to hash the address,
- * rendering it useful as a unique identifier.
+ * Note: The difference between 'S' and 'F' is that on ia64 and ppc64
+ * function pointers are really function descriptors, which contain a
+ * pointer to the real address.
  */
 static noinline_for_stack
 char *pointer(const char *fmt, char *buf, char *end, void *ptr,
@@ -1877,7 +1476,7 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
 {
 	const int default_width = 2 * sizeof(void *);
 
-	if (!ptr && *fmt != 'K' && *fmt != 'x') {
+	if (!ptr && *fmt != 'K') {
 		/*
 		 * Print (null) with the same width as a pointer so it makes
 		 * tabular output look nice.
@@ -1890,10 +1489,10 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
 	switch (*fmt) {
 	case 'F':
 	case 'f':
+		ptr = dereference_function_descriptor(ptr);
+		/* Fallthrough */
 	case 'S':
 	case 's':
-		ptr = dereference_symbol_descriptor(ptr);
-		/* Fallthrough */
 	case 'B':
 		return symbol_string(buf, end, ptr, spec, fmt);
 	case 'R':
@@ -1959,13 +1558,55 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
 			return buf;
 		}
 	case 'K':
-		if (!kptr_restrict)
+		/*
+		 * %pK cannot be used in IRQ context because its test
+		 * for CAP_SYSLOG would be meaningless.
+		 */
+		if (kptr_restrict && (in_irq() || in_serving_softirq() ||
+				      in_nmi())) {
+			if (spec.field_width == -1)
+				spec.field_width = default_width;
+			return string(buf, end, "pK-error", spec);
+		}
+
+		switch (kptr_restrict) {
+		case 0:
+			/* Always print %pK values */
 			break;
-		return restricted_pointer(buf, end, ptr, spec);
+		case 1: {
+			/*
+			 * Only print the real pointer value if the current
+			 * process has CAP_SYSLOG and is running with the
+			 * same credentials it started with. This is because
+			 * access to files is checked at open() time, but %pK
+			 * checks permission at read() time. We don't want to
+			 * leak pointer values if a binary opens a file using
+			 * %pK and then elevates privileges before reading it.
+			 */
+			const struct cred *cred = current_cred();
+
+			if (!has_capability_noaudit(current, CAP_SYSLOG) ||
+			    !uid_eq(cred->euid, cred->uid) ||
+			    !gid_eq(cred->egid, cred->gid))
+				ptr = NULL;
+			break;
+		}
+		case 2:
+		default:
+			/* Always print 0's for %pK */
+			ptr = NULL;
+			break;
+		}
+		break;
+
 	case 'N':
-		return netdev_bits(buf, end, ptr, fmt);
+		switch (fmt[1]) {
+		case 'F':
+			return netdev_feature_string(buf, end, ptr, spec);
+		}
+		break;
 	case 'a':
-		return address_val(buf, end, ptr, fmt);
+		return address_val(buf, end, ptr, spec, fmt);
 	case 'd':
 		return dentry_name(buf, end, ptr, spec, fmt);
 	case 'C':
@@ -1974,30 +1615,15 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
 		return dentry_name(buf, end,
 				   ((const struct file *)ptr)->f_path.dentry,
 				   spec, fmt);
-#ifdef CONFIG_BLOCK
-	case 'g':
-		return bdev_name(buf, end, ptr, spec, fmt);
-#endif
-
-	case 'G':
-		return flags_string(buf, end, ptr, fmt);
-	case 'O':
-		switch (fmt[1]) {
-		case 'F':
-			return device_node_string(buf, end, ptr, spec, fmt + 1);
-		}
-		break;
-	case 'x':
-		return pointer_string(buf, end, ptr, spec);
 	}
-
-	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
-		/* print pointer values unmodified for crv and debugging */
-		return pointer_string(buf, end, ptr, spec);
-	} else {
-		/* default is to _not_ leak addresses, hash before printing */
-		return ptr_to_id(buf, end, ptr, spec);
+	spec.flags |= SMALL;
+	if (spec.field_width == -1) {
+		spec.field_width = default_width;
+		spec.flags |= ZEROPAD;
 	}
+	spec.base = 16;
+
+	return number(buf, end, (unsigned long) ptr, spec);
 }
 
 /*
@@ -2010,7 +1636,6 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
  * 'h', 'l', or 'L' for integer fields
  * 'z' support added 23/7/1999 S.H.
  * 'z' changed to 'Z' --davidm 1/25/99
- * 'Z' changed to 'z' --adobriyan 2017-01-25
  * 't' added for ptrdiff_t
  *
  * @fmt: the format string
@@ -2025,7 +1650,6 @@ static noinline_for_stack
 int format_decode(const char *fmt, struct printf_spec *spec)
 {
 	const char *start = fmt;
-	char qualifier;
 
 	/* we finished early by reading the field width */
 	if (spec->type == FORMAT_TYPE_WIDTH) {
@@ -2108,16 +1732,16 @@ precision:
 
 qualifier:
 	/* get the conversion qualifier */
-	qualifier = 0;
+	spec->qualifier = -1;
 	if (*fmt == 'h' || _tolower(*fmt) == 'l' ||
-	    *fmt == 'z' || *fmt == 't') {
-		qualifier = *fmt++;
-		if (unlikely(qualifier == *fmt)) {
-			if (qualifier == 'l') {
-				qualifier = 'L';
+	    _tolower(*fmt) == 'z' || *fmt == 't') {
+		spec->qualifier = *fmt++;
+		if (unlikely(spec->qualifier == *fmt)) {
+			if (spec->qualifier == 'l') {
+				spec->qualifier = 'L';
 				++fmt;
-			} else if (qualifier == 'h') {
-				qualifier = 'H';
+			} else if (spec->qualifier == 'h') {
+				spec->qualifier = 'H';
 				++fmt;
 			}
 		}
@@ -2149,7 +1773,6 @@ qualifier:
 
 	case 'x':
 		spec->flags |= SMALL;
-		/* fall through */
 
 	case 'X':
 		spec->base = 16;
@@ -2175,19 +1798,19 @@ qualifier:
 		return fmt - start;
 	}
 
-	if (qualifier == 'L')
+	if (spec->qualifier == 'L')
 		spec->type = FORMAT_TYPE_LONG_LONG;
-	else if (qualifier == 'l') {
+	else if (spec->qualifier == 'l') {
 		BUILD_BUG_ON(FORMAT_TYPE_ULONG + SIGN != FORMAT_TYPE_LONG);
 		spec->type = FORMAT_TYPE_ULONG + (spec->flags & SIGN);
-	} else if (qualifier == 'z') {
+	} else if (_tolower(spec->qualifier) == 'z') {
 		spec->type = FORMAT_TYPE_SIZE_T;
-	} else if (qualifier == 't') {
+	} else if (spec->qualifier == 't') {
 		spec->type = FORMAT_TYPE_PTRDIFF;
-	} else if (qualifier == 'H') {
+	} else if (spec->qualifier == 'H') {
 		BUILD_BUG_ON(FORMAT_TYPE_UBYTE + SIGN != FORMAT_TYPE_BYTE);
 		spec->type = FORMAT_TYPE_UBYTE + (spec->flags & SIGN);
-	} else if (qualifier == 'h') {
+	} else if (spec->qualifier == 'h') {
 		BUILD_BUG_ON(FORMAT_TYPE_USHORT + SIGN != FORMAT_TYPE_SHORT);
 		spec->type = FORMAT_TYPE_USHORT + (spec->flags & SIGN);
 	} else {
@@ -2196,24 +1819,6 @@ qualifier:
 	}
 
 	return ++fmt - start;
-}
-
-static void
-set_field_width(struct printf_spec *spec, int width)
-{
-	spec->field_width = width;
-	if (WARN_ONCE(spec->field_width != width, "field width %d too large", width)) {
-		spec->field_width = clamp(width, -FIELD_WIDTH_MAX, FIELD_WIDTH_MAX);
-	}
-}
-
-static void
-set_precision(struct printf_spec *spec, int prec)
-{
-	spec->precision = prec;
-	if (WARN_ONCE(spec->precision != prec, "precision %d too large", prec)) {
-		spec->precision = clamp(prec, 0, PRECISION_MAX);
-	}
 }
 
 /**
@@ -2226,13 +1831,13 @@ set_precision(struct printf_spec *spec, int prec)
  * This function generally follows C99 vsnprintf, but has some
  * extensions and a few limitations:
  *
- *  - ``%n`` is unsupported
- *  - ``%p*`` is handled by pointer()
+ * %n is unsupported
+ * %p* is handled by pointer()
  *
- * See pointer() or Documentation/core-api/printk-formats.rst for more
+ * See pointer() or Documentation/printk-formats.txt for more
  * extensive description.
  *
- * **Please update the documentation in both places when making changes**
+ * ** Please update the documentation in both places when making changes **
  *
  * The return value is the number of characters which would
  * be generated for the given input, excluding the trailing
@@ -2283,11 +1888,11 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 		}
 
 		case FORMAT_TYPE_WIDTH:
-			set_field_width(&spec, va_arg(args, int));
+			spec.field_width = va_arg(args, int);
 			break;
 
 		case FORMAT_TYPE_PRECISION:
-			set_precision(&spec, va_arg(args, int));
+			spec.precision = va_arg(args, int);
 			break;
 
 		case FORMAT_TYPE_CHAR: {
@@ -2551,34 +2156,29 @@ int vbin_printf(u32 *bin_buf, size_t size, const char *fmt, va_list args)
 {
 	struct printf_spec spec = {0};
 	char *str, *end;
-	int width;
 
 	str = (char *)bin_buf;
 	end = (char *)(bin_buf + size);
 
 #define save_arg(type)							\
-({									\
-	unsigned long long value;					\
+do {									\
 	if (sizeof(type) == 8) {					\
-		unsigned long long val8;				\
+		unsigned long long value;				\
 		str = PTR_ALIGN(str, sizeof(u32));			\
-		val8 = va_arg(args, unsigned long long);		\
+		value = va_arg(args, unsigned long long);		\
 		if (str + sizeof(type) <= end) {			\
-			*(u32 *)str = *(u32 *)&val8;			\
-			*(u32 *)(str + 4) = *((u32 *)&val8 + 1);	\
+			*(u32 *)str = *(u32 *)&value;			\
+			*(u32 *)(str + 4) = *((u32 *)&value + 1);	\
 		}							\
-		value = val8;						\
 	} else {							\
-		unsigned int val4;					\
+		unsigned long value;					\
 		str = PTR_ALIGN(str, sizeof(type));			\
-		val4 = va_arg(args, int);				\
+		value = va_arg(args, int);				\
 		if (str + sizeof(type) <= end)				\
-			*(typeof(type) *)str = (type)(long)val4;	\
-		value = (unsigned long long)val4;			\
+			*(typeof(type) *)str = (type)value;		\
 	}								\
 	str += sizeof(type);						\
-	value;								\
-})
+} while (0)
 
 	while (*fmt) {
 		int read = format_decode(fmt, &spec);
@@ -2594,10 +2194,7 @@ int vbin_printf(u32 *bin_buf, size_t size, const char *fmt, va_list args)
 
 		case FORMAT_TYPE_WIDTH:
 		case FORMAT_TYPE_PRECISION:
-			width = (int)save_arg(int);
-			/* Pointers may require the width */
-			if (*fmt == 'p')
-				set_field_width(&spec, width);
+			save_arg(int);
 			break;
 
 		case FORMAT_TYPE_CHAR:
@@ -2619,29 +2216,7 @@ int vbin_printf(u32 *bin_buf, size_t size, const char *fmt, va_list args)
 		}
 
 		case FORMAT_TYPE_PTR:
-			/* Dereferenced pointers must be done now */
-			switch (*fmt) {
-			/* Dereference of functions is still OK */
-			case 'S':
-			case 's':
-			case 'F':
-			case 'f':
-			case 'x':
-			case 'K':
-				save_arg(void *);
-				break;
-			default:
-				if (!isalnum(*fmt)) {
-					save_arg(void *);
-					break;
-				}
-				str = pointer(fmt, str, end, va_arg(args, void *),
-					      spec);
-				if (str + 1 < end)
-					*str++ = '\0';
-				else
-					end[-1] = '\0'; /* Must be nul terminated */
-			}
+			save_arg(void *);
 			/* skip all alphanumeric pointer suffixes */
 			while (isalnum(*fmt))
 				fmt++;
@@ -2757,11 +2332,11 @@ int bstr_printf(char *buf, size_t size, const char *fmt, const u32 *bin_buf)
 		}
 
 		case FORMAT_TYPE_WIDTH:
-			set_field_width(&spec, get_arg(int));
+			spec.field_width = get_arg(int);
 			break;
 
 		case FORMAT_TYPE_PRECISION:
-			set_precision(&spec, get_arg(int));
+			spec.precision = get_arg(int);
 			break;
 
 		case FORMAT_TYPE_CHAR: {
@@ -2793,41 +2368,11 @@ int bstr_printf(char *buf, size_t size, const char *fmt, const u32 *bin_buf)
 			break;
 		}
 
-		case FORMAT_TYPE_PTR: {
-			bool process = false;
-			int copy, len;
-			/* Non function dereferences were already done */
-			switch (*fmt) {
-			case 'S':
-			case 's':
-			case 'F':
-			case 'f':
-			case 'x':
-			case 'K':
-				process = true;
-				break;
-			default:
-				if (!isalnum(*fmt)) {
-					process = true;
-					break;
-				}
-				/* Pointer dereference was already processed */
-				if (str < end) {
-					len = copy = strlen(args);
-					if (copy > end - str)
-						copy = end - str;
-					memcpy(str, args, copy);
-					str += len;
-					args += len + 1;
-				}
-			}
-			if (process)
-				str = pointer(fmt, str, end, get_arg(void *), spec);
-
+		case FORMAT_TYPE_PTR:
+			str = pointer(fmt, str, end, get_arg(void *), spec);
 			while (isalnum(*fmt))
 				fmt++;
 			break;
-		}
 
 		case FORMAT_TYPE_PERCENT_CHAR:
 			if (str < end)
@@ -2968,12 +2513,8 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 		if (*fmt == '*') {
 			if (!*str)
 				break;
-			while (!isspace(*fmt) && *fmt != '%' && *fmt) {
-				/* '%*[' not yet supported, invalid format */
-				if (*fmt == '[')
-					return num;
+			while (!isspace(*fmt) && *fmt != '%' && *fmt)
 				fmt++;
-			}
 			while (!isspace(*str) && *str)
 				str++;
 			continue;
@@ -2990,7 +2531,7 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 		/* get conversion qualifier */
 		qualifier = -1;
 		if (*fmt == 'h' || _tolower(*fmt) == 'l' ||
-		    *fmt == 'z') {
+		    _tolower(*fmt) == 'z') {
 			qualifier = *fmt++;
 			if (unlikely(qualifier == *fmt)) {
 				if (qualifier == 'h') {
@@ -3046,59 +2587,6 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 			num++;
 		}
 		continue;
-		/*
-		 * Warning: This implementation of the '[' conversion specifier
-		 * deviates from its glibc counterpart in the following ways:
-		 * (1) It does NOT support ranges i.e. '-' is NOT a special
-		 *     character
-		 * (2) It cannot match the closing bracket ']' itself
-		 * (3) A field width is required
-		 * (4) '%*[' (discard matching input) is currently not supported
-		 *
-		 * Example usage:
-		 * ret = sscanf("00:0a:95","%2[^:]:%2[^:]:%2[^:]",
-		 *		buf1, buf2, buf3);
-		 * if (ret < 3)
-		 *    // etc..
-		 */
-		case '[':
-		{
-			char *s = (char *)va_arg(args, char *);
-			DECLARE_BITMAP(set, 256) = {0};
-			unsigned int len = 0;
-			bool negate = (*fmt == '^');
-
-			/* field width is required */
-			if (field_width == -1)
-				return num;
-
-			if (negate)
-				++fmt;
-
-			for ( ; *fmt && *fmt != ']'; ++fmt, ++len)
-				set_bit((u8)*fmt, set);
-
-			/* no ']' or no character set found */
-			if (!*fmt || !len)
-				return num;
-			++fmt;
-
-			if (negate) {
-				bitmap_complement(set, set, 256);
-				/* exclude null '\0' byte */
-				clear_bit(0, set);
-			}
-
-			/* match must be non-empty */
-			if (!test_bit((u8)*str, set))
-				return num;
-
-			while (test_bit((u8)*str, set) && field_width--)
-				*s++ = *str++;
-			*s = '\0';
-			++num;
-		}
-		continue;
 		case 'o':
 			base = 8;
 			break;
@@ -3108,10 +2596,8 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 			break;
 		case 'i':
 			base = 0;
-			/* fall through */
 		case 'd':
 			is_sign = true;
-			/* fall through */
 		case 'u':
 			break;
 		case '%':
@@ -3186,6 +2672,7 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 			else
 				*va_arg(args, unsigned long long *) = val.u;
 			break;
+		case 'Z':
 		case 'z':
 			*va_arg(args, size_t *) = val.u;
 			break;

@@ -16,7 +16,7 @@
 
 #include <linux/clk-provider.h>
 #include "clk-regmap.h"
-#include "common.h"
+#include "clk-rcg.h"
 
 struct clk_regmap_mux {
 	u32			reg;

@@ -339,3 +339,86 @@ void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data)
 	}
 /*--- capi_oslib_dump_open_data_list("release done"); ---*/
 }
+
+
+/**
+ */
+int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *read_buffer,
+			      size_t max_read_length, loff_t *read_pos)
+{
+	static struct _capi_oslib_open_data *O;
+	static char Buffer[1024];
+	int len;
+	unsigned int maxlen = sizeof(Buffer);
+	char *p = Buffer;
+
+	if (*read_pos == (loff_t)0) {
+		extern struct capi_pipe CapiReceivePipe;
+
+		O = first_open_data;
+		DEB_INFO("[dump] first (0x%p)\n", O);
+		len = snprintf(p, maxlen, "[Capi] Pipe=%s\n", Capi_Pipe_Status(&CapiReceivePipe));
+		if (len > 0) {
+			p += len, maxlen -= len;
+		}
+		goto copy_to_user_appl;
+	}
+
+	if (O == NULL) {
+		*read_pos = (loff_t)0;
+		DEB_INFO("[dump] last\n");
+		return 0;
+	}
+
+	DEB_INFO("[dump] ApplId %d\n", O->ApplId);
+
+	Buffer[0] = '\0';
+
+	if (O->ApplId == 0) {
+		DEB_ERR("illegal applid 0\n");
+		Buffer[0] = '\0';
+	} else {
+		struct _ApplData *A;
+		unsigned int MapperId = Appl_Find_ApplId(O->mode, O->ApplId);
+
+		len = snprintf(p, maxlen, "O->ApplId %u ---> MapperId %u\n", O->ApplId, MapperId);
+		if (len > 0) {
+			p += len, maxlen -= len;
+		}
+		if (MapperId) {
+			A = &ApplData[MapperId - 1];
+			len = snprintf(p, maxlen, "%s\n", Appl_PrintOneAppl(A));
+			if (len > 0) {
+				p += len, maxlen -= len;
+			}
+		}
+	}
+
+	len = snprintf(p, maxlen,
+			"[ApplId %u] LastErr %s Mode=%s Pipe=%s\n"
+			"B3BlockSize=%u B3WindowSize=%u MaxNCCIs=%u MessageBufferSize=%u\n",
+			O->ApplId,
+			capi_oslib_capi_error_name(O->last_error),
+			capi_source_name[O->mode],
+			O->read_pipe ?  Capi_Pipe_Status(O->read_pipe) : "no pipe",
+			O->B3BlockSize, O->B3WindowSize, O->MaxNCCIs, O->MessageBufferSize);
+	if (len > 0) {
+		p += len, maxlen -= len;
+	}
+	DEB_INFO("O(%p) -> next (%p)\n", O, O->next);
+
+	O = O->next;
+
+copy_to_user_appl:
+
+	len = p - Buffer;
+	len = min_t(size_t, max_read_length, len);
+
+	len -= copy_to_user(read_buffer, Buffer, len);
+
+	*read_pos += (loff_t)len;
+
+	DEB_INFO("[dump] %u bytes\n", len);
+
+	return len;
+}

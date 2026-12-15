@@ -1,9 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0
-OBJECT_FILES_NON_STANDARD := y
-#ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
-.NOTPARALLEL:
-#endif
-
 hostprogs-y	:= modpost mk_elfconfig
 always		:= $(hostprogs-y) empty.o
 

@@ -3,7 +3,11 @@
 #define pr_fmt(fmt) "[fw-info] " fmt
 
 #include <avm/enh/fw_info.h>
-#include <avm/enh/prom_env.h>
+#ifdef CONFIG_AVM_PROM_ENVIRONMENT
+#include <linux/env.h>
+#else
+#define prom_getenv(var) NULL
+#endif
 
 void avm_get_firmware_info(struct avm_firmware_info *fwinfo, unsigned int fwinfo_version)
 {
@@ -18,16 +22,16 @@ void avm_get_firmware_info(struct avm_firmware_info *fwinfo, unsigned int fwinfo
 		return;
 
 	s = avm_fw_version() ?: prom_getenv("firmware_info") ?: "";
-	strscpy(fwinfo->fw_version, s, sizeof(fwinfo->fw_version));
+	strlcpy(fwinfo->fw_version, s, sizeof(fwinfo->fw_version));
 
 	s = prom_getenv("HWRevision") ?: "?";
-	strscpy(fwinfo->hw_revision, s, sizeof(fwinfo->hw_revision));
+	strlcpy(fwinfo->hw_revision, s, sizeof(fwinfo->hw_revision));
 
 	s = prom_getenv("HWSubRevision") ?: "0";
-	strscpy(fwinfo->hw_subrevision, s, sizeof(fwinfo->hw_subrevision));
+	strlcpy(fwinfo->hw_subrevision, s, sizeof(fwinfo->hw_subrevision));
 
 	s = prom_getenv("bootloaderVersion") ?: "0";
-	strscpy(fwinfo->bootloader_version, s, sizeof(fwinfo->bootloader_version));
+	strlcpy(fwinfo->bootloader_version, s, sizeof(fwinfo->bootloader_version));
 
 	fwinfo->build = avm_fw_build_info;
 }
@@ -43,7 +47,7 @@ __init int avm_fw_info_print_banner(void)
 	 * Note, Hochsee parses the fw_info string, so any formatting changes
 	 * need be orchestrated.
 	 */
-	if (!avm_fw_buildnumber())
+	if (avm_fw_buildnumber() == NULL)
 		pr_err("Version %s (no buildnumber found)\n", version);
 	else
 		pr_err("Version %s buildnr=%s buildtype=%d%s%s\n",
@@ -63,7 +67,7 @@ static size_t size_avail(const char *pos, const char *end)
 
 static char *firmware_info_remove_appendix(char *dest, size_t size, const char *src)
 {
-	strscpy(dest, src, size);
+	strlcpy(dest, src, size);
 	return strsep(&dest, "-");
 }
 

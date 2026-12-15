@@ -259,7 +259,7 @@ static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv,
 		}
 	}
 	clk_put(pfpiclk);
-	/*--- pr_err("%s baud=%u *fdv=%u *reload=%u\n", __func__, baudrate, *fdv, *reload); ---*/
+	/*--- printk(KERN_ERR"%s baud=%u *fdv=%u *reload=%u\n", __func__, baudrate, *fdv, *reload); ---*/
 }
 
 /**
@@ -286,7 +286,7 @@ static inline void arch_init_mips_cpu_config(void)
 			linux_os_mask |= 1 << tc;
 		}
 		mips_cpu_config[core].linux_os_mask = linux_os_mask;
-		/*--- pr_info("%s: linux_os_mask %x\n", __func__, linux_os_mask); ---*/
+		/*--- printk(KERN_INFO"%s: linux_os_mask %x\n", __func__, linux_os_mask); ---*/
 	}
 }
 
@@ -353,7 +353,7 @@ static inline int arch_uart_init(unsigned int core, unsigned int baud)
 	asc_reg->asc_mcon |= ASCMCON_FDE; /* set up to use divisor of 2 */
 	/* now we can write the new baudrate into the register */
 	get_fdv_and_reload_value(baud, &fdv, &reload);
-	/*--- pr_info("[simple-profiling]%s baud %d asc_reg %p asc_id=%x fdv=%x reload=%x\n", __func__, baud, asc_reg, asc_reg->asc_id, fdv, reload); ---*/
+	/*--- printk(KERN_INFO"[simple-profiling]%s baud %d asc_reg %p asc_id=%x fdv=%x reload=%x\n", __func__, baud, asc_reg, asc_reg->asc_id, fdv, reload); ---*/
 
 	asc_reg->asc_fdv = fdv;
 	asc_reg->asc_bg = reload;

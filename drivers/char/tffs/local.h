@@ -27,6 +27,12 @@
 #if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_MACH_PUMA7)
 #  define TFFS_ARM_PUMA7
 #endif
+#if defined(CONFIG_X86) && defined(CONFIG_ARCH_GEN3)
+#  define TFFS_X86_PUMA6
+#endif
+#if defined(CONFIG_ARM) && defined(CONFIG_MACH_PUMA6)
+#  define TFFS_ARM_PUMA6
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -73,10 +79,15 @@ enum _tffs3_thread_state {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 struct tffs_cdev {
+	int                          major;
+	int                          minor;
+	int                          count;
 	dev_t                        device;
+	struct cdev                 *cdev;
+	struct cdev                 *cdev_ticfg;
 	wait_queue_head_t            event_wq;
 	volatile unsigned long       pending_events;
-	struct task_struct          *kthread;
+	volatile struct task_struct *kthread;
 	enum _tffs3_thread_state     thread_state;
 	unsigned int                 request_count;
 	struct class                *osclass;

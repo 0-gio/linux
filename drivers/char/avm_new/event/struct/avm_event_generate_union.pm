@@ -72,7 +72,7 @@ sub union_erzeugen {
 					}
 					$buffer = $buffer . ";";
 					if(not defined($::types{$i->{type}})) {
-						print STDERR "WARNING: type '" . $i->{type} . "' in unknown in 'union " . $U->{name} . "' !\n";
+						print "WARNING: type '" . $i->{type} . "' in unknown in 'union " . $U->{name} . "' !\n";
 					}
                     if(defined($::types{$i->{type}}->{typedef}) and ($::types{$i->{type}}->{typedef} eq "yes")) {
                         if(($::types{$i->{type}}->{type} eq "struct") or ($::types{$i->{type}}->{type} eq "union")) {

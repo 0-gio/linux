@@ -174,7 +174,7 @@ static inline void arch_set_next_trigger(unsigned int next_us, int id)
 	if (id < 0) {
 		return;
 	}
-	/*--- pr_info("%s: id=%x -> timerid=%u\n", __func__, id, timerid); ---*/
+	/*--- printk(KERN_INFO"%s: id=%x -> timerid=%u\n", __func__, id, timerid); ---*/
 	timer_clk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_TIMER1);
 	PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 	PAL_sysTimer16SetParams(AVALANCHE_TIMER1_BASE, timer_clk,

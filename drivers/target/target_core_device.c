@@ -33,7 +33,6 @@
 #include <linux/kthread.h>
 #include <linux/in.h>
 #include <linux/export.h>
-#include <linux/t10-pi.h>
 #include <asm/unaligned.h>
 #include <net/sock.h>
 #include <net/tcp.h>
@@ -49,9 +48,8 @@
 #include "target_core_pr.h"
 #include "target_core_ua.h"
 
-static DEFINE_MUTEX(device_mutex);
-static LIST_HEAD(device_list);
-static DEFINE_IDR(devices_idr);
+DEFINE_MUTEX(g_device_mutex);
+LIST_HEAD(g_device_list);
 
 static struct se_hba *lun0_hba;
 /* not static, needed by tpg.c */
@@ -85,14 +83,14 @@ transport_lookup_cmd_lun(struct se_cmd *se_cmd, u64 unpacked_lun)
 			goto out_unlock;
 		}
 
-		se_cmd->se_lun = se_lun;
+		se_cmd->se_lun = rcu_dereference(deve->se_lun);
 		se_cmd->pr_res_key = deve->pr_res_key;
 		se_cmd->orig_fe_lun = unpacked_lun;
 		se_cmd->se_cmd_flags |= SCF_SE_LUN_CMD;
 		se_cmd->lun_ref_active = true;
 
 		if ((se_cmd->data_direction == DMA_TO_DEVICE) &&
-		    deve->lun_access_ro) {
+		    (deve->lun_flags & TRANSPORT_LUNFLAGS_READ_ONLY)) {
 			pr_err("TARGET_CORE[%s]: Detected WRITE_PROTECTED LUN"
 				" Access for 0x%08llx\n",
 				se_cmd->se_tfo->get_fabric_name(),
@@ -169,20 +167,12 @@ int transport_lookup_tmr_lun(struct se_cmd *se_cmd, u64 unpacked_lun)
 	rcu_read_lock();
 	deve = target_nacl_find_deve(nacl, unpacked_lun);
 	if (deve) {
+		se_tmr->tmr_lun = rcu_dereference(deve->se_lun);
+		se_cmd->se_lun = rcu_dereference(deve->se_lun);
 		se_lun = rcu_dereference(deve->se_lun);
-
-		if (!percpu_ref_tryget_live(&se_lun->lun_ref)) {
-			se_lun = NULL;
-			goto out_unlock;
-		}
-
-		se_cmd->se_lun = se_lun;
 		se_cmd->pr_res_key = deve->pr_res_key;
 		se_cmd->orig_fe_lun = unpacked_lun;
-		se_cmd->se_cmd_flags |= SCF_SE_LUN_CMD;
-		se_cmd->lun_ref_active = true;
 	}
-out_unlock:
 	rcu_read_unlock();
 
 	if (!se_lun) {
@@ -192,6 +182,9 @@ out_unlock:
 			unpacked_lun);
 		return -ENODEV;
 	}
+	/*
+	 * XXX: Add percpu se_lun->lun_ref reference count for TMR
+	 */
 	se_cmd->se_dev = rcu_dereference_raw(se_lun->lun_se_dev);
 	se_tmr->tmr_dev = rcu_dereference_raw(se_lun->lun_se_dev);
 
@@ -211,7 +204,7 @@ bool target_lun_is_rdonly(struct se_cmd *cmd)
 
 	rcu_read_lock();
 	deve = target_nacl_find_deve(se_sess->se_node_acl, cmd->orig_fe_lun);
-	ret = deve && deve->lun_access_ro;
+	ret = (deve && deve->lun_flags & TRANSPORT_LUNFLAGS_READ_ONLY);
 	rcu_read_unlock();
 
 	return ret;
@@ -270,15 +263,22 @@ void core_free_device_list_for_node(
 
 void core_update_device_list_access(
 	u64 mapped_lun,
-	bool lun_access_ro,
+	u32 lun_access,
 	struct se_node_acl *nacl)
 {
 	struct se_dev_entry *deve;
 
 	mutex_lock(&nacl->lun_entry_mutex);
 	deve = target_nacl_find_deve(nacl, mapped_lun);
-	if (deve)
-		deve->lun_access_ro = lun_access_ro;
+	if (deve) {
+		if (lun_access & TRANSPORT_LUNFLAGS_READ_WRITE) {
+			deve->lun_flags &= ~TRANSPORT_LUNFLAGS_READ_ONLY;
+			deve->lun_flags |= TRANSPORT_LUNFLAGS_READ_WRITE;
+		} else {
+			deve->lun_flags &= ~TRANSPORT_LUNFLAGS_READ_WRITE;
+			deve->lun_flags |= TRANSPORT_LUNFLAGS_READ_ONLY;
+		}
+	}
 	mutex_unlock(&nacl->lun_entry_mutex);
 }
 
@@ -324,7 +324,7 @@ int core_enable_device_list_for_node(
 	struct se_lun *lun,
 	struct se_lun_acl *lun_acl,
 	u64 mapped_lun,
-	bool lun_access_ro,
+	u32 lun_access,
 	struct se_node_acl *nacl,
 	struct se_portal_group *tpg)
 {
@@ -336,6 +336,7 @@ int core_enable_device_list_for_node(
 		return -ENOMEM;
 	}
 
+	atomic_set(&new->ua_count, 0);
 	spin_lock_init(&new->ua_lock);
 	INIT_LIST_HEAD(&new->ua_list);
 	INIT_LIST_HEAD(&new->lun_link);
@@ -344,7 +345,11 @@ int core_enable_device_list_for_node(
 	kref_init(&new->pr_kref);
 	init_completion(&new->pr_comp);
 
-	new->lun_access_ro = lun_access_ro;
+	if (lun_access & TRANSPORT_LUNFLAGS_READ_WRITE)
+		new->lun_flags |= TRANSPORT_LUNFLAGS_READ_WRITE;
+	else
+		new->lun_flags |= TRANSPORT_LUNFLAGS_READ_ONLY;
+
 	new->creation_time = get_jiffies_64();
 	new->attach_count++;
 
@@ -441,7 +446,7 @@ void core_disable_device_list_for_node(
 
 	hlist_del_rcu(&orig->link);
 	clear_bit(DEF_PR_REG_ACTIVE, &orig->deve_flags);
-	orig->lun_access_ro = false;
+	orig->lun_flags = 0;
 	orig->creation_time = 0;
 	orig->attach_count--;
 	/*
@@ -566,7 +571,8 @@ int core_dev_add_lun(
 {
 	int rc;
 
-	rc = core_tpg_add_lun(tpg, lun, false, dev);
+	rc = core_tpg_add_lun(tpg, lun,
+				TRANSPORT_LUNFLAGS_READ_WRITE, dev);
 	if (rc < 0)
 		return rc;
 
@@ -642,7 +648,7 @@ int core_dev_add_initiator_node_lun_acl(
 	struct se_portal_group *tpg,
 	struct se_lun_acl *lacl,
 	struct se_lun *lun,
-	bool lun_access_ro)
+	u32 lun_access)
 {
 	struct se_node_acl *nacl = lacl->se_lun_nacl;
 	/*
@@ -654,19 +660,20 @@ int core_dev_add_initiator_node_lun_acl(
 	if (!nacl)
 		return -EINVAL;
 
-	if (lun->lun_access_ro)
-		lun_access_ro = true;
+	if ((lun->lun_access & TRANSPORT_LUNFLAGS_READ_ONLY) &&
+	    (lun_access & TRANSPORT_LUNFLAGS_READ_WRITE))
+		lun_access = TRANSPORT_LUNFLAGS_READ_ONLY;
 
 	lacl->se_lun = lun;
 
 	if (core_enable_device_list_for_node(lun, lacl, lacl->mapped_lun,
-			lun_access_ro, nacl, tpg) < 0)
+			lun_access, nacl, tpg) < 0)
 		return -EINVAL;
 
 	pr_debug("%s_TPG[%hu]_LUN[%llu->%llu] - Added %s ACL for "
 		" InitiatorNode: %s\n", tpg->se_tpg_tfo->get_fabric_name(),
 		tpg->se_tpg_tfo->tpg_get_tag(tpg), lun->unpacked_lun, lacl->mapped_lun,
-		lun_access_ro ? "RO" : "RW",
+		(lun_access & TRANSPORT_LUNFLAGS_READ_WRITE) ? "RW" : "RO",
 		nacl->initiatorname);
 	/*
 	 * Check to see if there are any existing persistent reservation APTPL
@@ -762,16 +769,19 @@ struct se_device *target_alloc_device(struct se_hba *hba, const char *name)
 	if (!dev)
 		return NULL;
 
+	dev->dev_link_magic = SE_DEV_LINK_MAGIC;
 	dev->se_hba = hba;
 	dev->transport = hba->backend->ops;
 	dev->prot_length = sizeof(struct t10_pi_tuple);
 	dev->hba_index = hba->hba_index;
 
+	INIT_LIST_HEAD(&dev->dev_list);
 	INIT_LIST_HEAD(&dev->dev_sep_list);
 	INIT_LIST_HEAD(&dev->dev_tmr_list);
 	INIT_LIST_HEAD(&dev->delayed_cmd_list);
 	INIT_LIST_HEAD(&dev->state_list);
 	INIT_LIST_HEAD(&dev->qf_cmd_list);
+	INIT_LIST_HEAD(&dev->g_dev_node);
 	spin_lock_init(&dev->execute_task_lock);
 	spin_lock_init(&dev->delayed_cmd_lock);
 	spin_lock_init(&dev->dev_reservation_lock);
@@ -816,8 +826,6 @@ struct se_device *target_alloc_device(struct se_hba *hba, const char *name)
 	dev->dev_attrib.unmap_granularity = DA_UNMAP_GRANULARITY_DEFAULT;
 	dev->dev_attrib.unmap_granularity_alignment =
 				DA_UNMAP_GRANULARITY_ALIGNMENT_DEFAULT;
-	dev->dev_attrib.unmap_zeroes_data =
-				DA_UNMAP_ZEROES_DATA_DEFAULT;
 	dev->dev_attrib.max_write_same_len = DA_MAX_WRITE_SAME_LEN;
 
 	xcopy_lun = &dev->xcopy_lun;
@@ -854,7 +862,6 @@ bool target_configure_unmap_from_queue(struct se_dev_attrib *attrib,
 	attrib->unmap_granularity = q->limits.discard_granularity / block_size;
 	attrib->unmap_granularity_alignment = q->limits.discard_alignment /
 								block_size;
-	attrib->unmap_zeroes_data = (q->limits.max_write_zeroes_sectors);
 	return true;
 }
 EXPORT_SYMBOL(target_configure_unmap_from_queue);
@@ -878,94 +885,20 @@ sector_t target_to_linux_sector(struct se_device *dev, sector_t lb)
 }
 EXPORT_SYMBOL(target_to_linux_sector);
 
-struct devices_idr_iter {
-	struct config_item *prev_item;
-	int (*fn)(struct se_device *dev, void *data);
-	void *data;
-};
-
-static int target_devices_idr_iter(int id, void *p, void *data)
-	 __must_hold(&device_mutex)
-{
-	struct devices_idr_iter *iter = data;
-	struct se_device *dev = p;
-	int ret;
-
-	config_item_put(iter->prev_item);
-	iter->prev_item = NULL;
-
-	/*
-	 * We add the device early to the idr, so it can be used
-	 * by backend modules during configuration. We do not want
-	 * to allow other callers to access partially setup devices,
-	 * so we skip them here.
-	 */
-	if (!target_dev_configured(dev))
-		return 0;
-
-	iter->prev_item = config_item_get_unless_zero(&dev->dev_group.cg_item);
-	if (!iter->prev_item)
-		return 0;
-	mutex_unlock(&device_mutex);
-
-	ret = iter->fn(dev, iter->data);
-
-	mutex_lock(&device_mutex);
-	return ret;
-}
-
-/**
- * target_for_each_device - iterate over configured devices
- * @fn: iterator function
- * @data: pointer to data that will be passed to fn
- *
- * fn must return 0 to continue looping over devices. non-zero will break
- * from the loop and return that value to the caller.
- */
-int target_for_each_device(int (*fn)(struct se_device *dev, void *data),
-			   void *data)
-{
-	struct devices_idr_iter iter = { .fn = fn, .data = data };
-	int ret;
-
-	mutex_lock(&device_mutex);
-	ret = idr_for_each(&devices_idr, target_devices_idr_iter, &iter);
-	mutex_unlock(&device_mutex);
-	config_item_put(iter.prev_item);
-	return ret;
-}
-
 int target_configure_device(struct se_device *dev)
 {
 	struct se_hba *hba = dev->se_hba;
-	int ret, id;
+	int ret;
 
-	if (target_dev_configured(dev)) {
+	if (dev->dev_flags & DF_CONFIGURED) {
 		pr_err("se_dev->se_dev_ptr already set for storage"
 				" object\n");
 		return -EEXIST;
 	}
 
-	/*
-	 * Add early so modules like tcmu can use during its
-	 * configuration.
-	 */
-	mutex_lock(&device_mutex);
-	/*
-	 * Use cyclic to try and avoid collisions with devices
-	 * that were recently removed.
-	 */
-	id = idr_alloc_cyclic(&devices_idr, dev, 0, INT_MAX, GFP_KERNEL);
-	mutex_unlock(&device_mutex);
-	if (id < 0) {
-		ret = -ENOMEM;
-		goto out;
-	}
-	dev->dev_index = id;
-
 	ret = dev->transport->configure_device(dev);
 	if (ret)
-		goto out_free_index;
+		goto out;
 	/*
 	 * XXX: there is not much point to have two different values here..
 	 */
@@ -980,11 +913,12 @@ int target_configure_device(struct se_device *dev)
 					 dev->dev_attrib.hw_block_size);
 	dev->dev_attrib.optimal_sectors = dev->dev_attrib.hw_max_sectors;
 
+	dev->dev_index = scsi_get_new_index(SCSI_DEVICE_INDEX);
 	dev->creation_time = get_jiffies_64();
 
 	ret = core_setup_alua(dev);
 	if (ret)
-		goto out_destroy_device;
+		goto out;
 
 	/*
 	 * Startup the struct se_device processing thread
@@ -1022,18 +956,16 @@ int target_configure_device(struct se_device *dev)
 	hba->dev_count++;
 	spin_unlock(&hba->device_lock);
 
+	mutex_lock(&g_device_mutex);
+	list_add_tail(&dev->g_dev_node, &g_device_list);
+	mutex_unlock(&g_device_mutex);
+
 	dev->dev_flags |= DF_CONFIGURED;
 
 	return 0;
 
 out_free_alua:
 	core_alua_free_lu_gp_mem(dev);
-out_destroy_device:
-	dev->transport->destroy_device(dev);
-out_free_index:
-	mutex_lock(&device_mutex);
-	idr_remove(&devices_idr, dev->dev_index);
-	mutex_unlock(&device_mutex);
 out:
 	se_release_vpd_for_dev(dev);
 	return ret;
@@ -1045,14 +977,12 @@ void target_free_device(struct se_device *dev)
 
 	WARN_ON(!list_empty(&dev->dev_sep_list));
 
-	if (target_dev_configured(dev)) {
+	if (dev->dev_flags & DF_CONFIGURED) {
 		destroy_workqueue(dev->tmr_wq);
 
-		dev->transport->destroy_device(dev);
-
-		mutex_lock(&device_mutex);
-		idr_remove(&devices_idr, dev->dev_index);
-		mutex_unlock(&device_mutex);
+		mutex_lock(&g_device_mutex);
+		list_del(&dev->g_dev_node);
+		mutex_unlock(&g_device_mutex);
 
 		spin_lock(&hba->device_lock);
 		hba->dev_count--;
@@ -1125,8 +1055,6 @@ passthrough_parse_cdb(struct se_cmd *cmd,
 	sense_reason_t (*exec_cmd)(struct se_cmd *cmd))
 {
 	unsigned char *cdb = cmd->t_task_cdb;
-	struct se_device *dev = cmd->se_dev;
-	unsigned int size;
 
 	/*
 	 * For REPORT LUNS we always need to emulate the response, for everything
@@ -1135,42 +1063,6 @@ passthrough_parse_cdb(struct se_cmd *cmd,
 	if (cdb[0] == REPORT_LUNS) {
 		cmd->execute_cmd = spc_emulate_report_luns;
 		return TCM_NO_SENSE;
-	}
-
-	/*
-	 * For PERSISTENT RESERVE IN/OUT, RELEASE, and RESERVE we need to
-	 * emulate the response, since tcmu does not have the information
-	 * required to process these commands.
-	 */
-	if (!(dev->transport->transport_flags &
-	      TRANSPORT_FLAG_PASSTHROUGH_PGR)) {
-		if (cdb[0] == PERSISTENT_RESERVE_IN) {
-			cmd->execute_cmd = target_scsi3_emulate_pr_in;
-			size = get_unaligned_be16(&cdb[7]);
-			return target_cmd_size_check(cmd, size);
-		}
-		if (cdb[0] == PERSISTENT_RESERVE_OUT) {
-			cmd->execute_cmd = target_scsi3_emulate_pr_out;
-			size = get_unaligned_be32(&cdb[5]);
-			return target_cmd_size_check(cmd, size);
-		}
-
-		if (cdb[0] == RELEASE || cdb[0] == RELEASE_10) {
-			cmd->execute_cmd = target_scsi2_reservation_release;
-			if (cdb[0] == RELEASE_10)
-				size = get_unaligned_be16(&cdb[7]);
-			else
-				size = cmd->data_length;
-			return target_cmd_size_check(cmd, size);
-		}
-		if (cdb[0] == RESERVE || cdb[0] == RESERVE_10) {
-			cmd->execute_cmd = target_scsi2_reservation_reserve;
-			if (cdb[0] == RESERVE_10)
-				size = get_unaligned_be16(&cdb[7]);
-			else
-				size = cmd->data_length;
-			return target_cmd_size_check(cmd, size);
-		}
 	}
 
 	/* Set DATA_CDB flag for ops that should have it */
@@ -1185,7 +1077,7 @@ passthrough_parse_cdb(struct se_cmd *cmd,
 	case WRITE_16:
 	case WRITE_VERIFY:
 	case WRITE_VERIFY_12:
-	case WRITE_VERIFY_16:
+	case 0x8e: /* WRITE_VERIFY_16 */
 	case COMPARE_AND_WRITE:
 	case XDWRITEREAD_10:
 		cmd->se_cmd_flags |= SCF_SCSI_DATA_CDB;
@@ -1194,7 +1086,7 @@ passthrough_parse_cdb(struct se_cmd *cmd,
 		switch (get_unaligned_be16(&cdb[8])) {
 		case READ_32:
 		case WRITE_32:
-		case WRITE_VERIFY_32:
+		case 0x0c: /* WRITE_VERIFY_32 */
 		case XDWRITEREAD_32:
 			cmd->se_cmd_flags |= SCF_SCSI_DATA_CDB;
 			break;

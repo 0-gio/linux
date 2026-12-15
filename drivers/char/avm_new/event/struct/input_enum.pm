@@ -165,7 +165,6 @@ $enum{_avm_event_push_button_key} = {
         { "name" => "avm_event_push_button_lrwpan_pairing", "value" => "115" },
         { "name" => "avm_event_push_button_lrwpan_pairing_off", "value" => "116" },
         { "name" => "avm_event_push_button_connect_methode7", "value" => "117" },
-        { "name" => "avm_event_push_button_connect_methode8", "value" => "118" },
         { "name" => "avm_event_push_button_last" },
     ],
 };

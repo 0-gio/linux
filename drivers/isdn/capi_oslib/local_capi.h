@@ -60,8 +60,6 @@ static inline const char *name_entry_in_use(enum _entry_use use)
 #define CA_IS_DATA_B3_IND(Msg)    ((Msg[4] == 0x86) && (Msg[5] == 0x82))  /*--- nur CAPI 2.0 ---*/
 #define CA_IS_DATA_B3_RESP(Msg)   ((Msg[4] == 0x86) && (Msg[5] == 0x83))  /*--- nur CAPI 2.0 ---*/
 
-#define CAPI_MAX_NCCI_LIMIT 	0xFFFU
-
 /**
  */
 void LOCAL_CAPI_INIT(enum _capi_source capi_source);

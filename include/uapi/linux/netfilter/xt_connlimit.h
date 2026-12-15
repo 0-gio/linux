@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _XT_CONNLIMIT_H
 #define _XT_CONNLIMIT_H
 
@@ -10,9 +9,6 @@ struct xt_connlimit_data;
 enum {
 	XT_CONNLIMIT_INVERT = 1 << 0,
 	XT_CONNLIMIT_DADDR  = 1 << 1,
-#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
-	XT_CONNLIMIT_DADDR_DPORT  = 1 << 2,
-#endif
 };
 
 struct xt_connlimit_info {
@@ -30,7 +26,7 @@ struct xt_connlimit_info {
 	__u32 flags;
 
 	/* Used internally by the kernel */
-	struct nf_conncount_data *data __attribute__((aligned(8)));
+	struct xt_connlimit_data *data __attribute__((aligned(8)));
 };
 
 #endif /* _XT_CONNLIMIT_H */
