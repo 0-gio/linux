@@ -7,6 +7,10 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #include <linux/types.h>
 #include <linux/timer.h>
@@ -33,15 +37,10 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-/* Do not check the TCP window for incoming packets  */
-int nf_ct_tcp_no_window_check __read_mostly = 1;
-EXPORT_SYMBOL_GPL(nf_ct_tcp_no_window_check);
-
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
     If it's non-zero, we mark only out of window RST segments as INVALID. */
-int nf_ct_tcp_be_liberal __read_mostly;
-EXPORT_SYMBOL_GPL(nf_ct_tcp_be_liberal);
+static int nf_ct_tcp_be_liberal __read_mostly = 0;
 
 /* If it is set to zero, we disable picking up already established
    connections. */
@@ -207,7 +206,7 @@ static const u8 tcp_conntracks[2][6][TCP_CONNTRACK_MAX] = {
  *	sES -> sES	:-)
  *	sFW -> sCW	Normal close request answered by ACK.
  *	sCW -> sCW
- *	sLA -> sTW	Last ACK detected (RFC5961 challenged)
+ *	sLA -> sTW	Last ACK detected.
  *	sTW -> sTW	Retransmitted last ACK. Remain in the same state.
  *	sCL -> sCL
  */
@@ -218,7 +217,7 @@ static const u8 tcp_conntracks[2][6][TCP_CONNTRACK_MAX] = {
 	{
 /* REPLY */
 /* 	     sNO, sSS, sSR, sES, sFW, sCW, sLA, sTW, sCL, sS2	*/
-/*syn*/	   { sIV, sS2, sIV, sIV, sIV, sIV, sIV, sSS, sIV, sS2 },
+/*syn*/	   { sIV, sS2, sIV, sIV, sIV, sIV, sIV, sIV, sIV, sS2 },
 /*
  *	sNO -> sIV	Never reached.
  *	sSS -> sS2	Simultaneous open
@@ -228,7 +227,7 @@ static const u8 tcp_conntracks[2][6][TCP_CONNTRACK_MAX] = {
  *	sFW -> sIV
  *	sCW -> sIV
  *	sLA -> sIV
- *	sTW -> sSS	Reopened connection, but server may have switched role
+ *	sTW -> sIV	Reopened connection, but server may not do it.
  *	sCL -> sIV
  */
 /* 	     sNO, sSS, sSR, sES, sFW, sCW, sLA, sTW, sCL, sS2	*/
@@ -266,7 +265,7 @@ static const u8 tcp_conntracks[2][6][TCP_CONNTRACK_MAX] = {
  *	sES -> sES	:-)
  *	sFW -> sCW	Normal close request answered by ACK.
  *	sCW -> sCW
- *	sLA -> sTW	Last ACK detected (RFC5961 challenged)
+ *	sLA -> sTW	Last ACK detected.
  *	sTW -> sTW	Retransmitted last ACK.
  *	sCL -> sCL
  */
@@ -282,7 +281,7 @@ static inline struct nf_tcp_net *tcp_pernet(struct net *net)
 }
 
 static bool tcp_pkt_to_tuple(const struct sk_buff *skb, unsigned int dataoff,
-			     struct net *net, struct nf_conntrack_tuple *tuple)
+			     struct nf_conntrack_tuple *tuple)
 {
 	const struct tcphdr *hp;
 	struct tcphdr _hdr;
@@ -307,16 +306,16 @@ static bool tcp_invert_tuple(struct nf_conntrack_tuple *tuple,
 }
 
 /* Print out the per-protocol part of the tuple. */
-static void tcp_print_tuple(struct seq_file *s,
-			    const struct nf_conntrack_tuple *tuple)
+static int tcp_print_tuple(struct seq_file *s,
+			   const struct nf_conntrack_tuple *tuple)
 {
-	seq_printf(s, "sport=%hu dport=%hu ",
-		   ntohs(tuple->src.u.tcp.port),
-		   ntohs(tuple->dst.u.tcp.port));
+	return seq_printf(s, "sport=%hu dport=%hu ",
+			  ntohs(tuple->src.u.tcp.port),
+			  ntohs(tuple->dst.u.tcp.port));
 }
 
 /* Print out the private part of the conntrack. */
-static void tcp_print_conntrack(struct seq_file *s, struct nf_conn *ct)
+static int tcp_print_conntrack(struct seq_file *s, struct nf_conn *ct)
 {
 	enum tcp_conntrack state;
 
@@ -324,7 +323,7 @@ static void tcp_print_conntrack(struct seq_file *s, struct nf_conn *ct)
 	state = ct->proto.tcp.state;
 	spin_unlock_bh(&ct->lock);
 
-	seq_printf(s, "%s ", tcp_conntrack_names[state]);
+	return seq_printf(s, "%s ", tcp_conntrack_names[state]);
 }
 
 static unsigned int get_conntrack_index(const struct tcphdr *tcph)
@@ -458,7 +457,7 @@ static void tcp_sack(const struct sk_buff *skb, unsigned int dataoff,
 
 	/* Fast path for timestamp-only option */
 	if (length == TCPOLEN_TSTAMP_ALIGNED
-	    && net_hdr_word(ptr) == htonl((TCPOPT_NOP << 24)
+	    && *(__be32 *)ptr == htonl((TCPOPT_NOP << 24)
 				       | (TCPOPT_NOP << 16)
 				       | (TCPOPT_TIMESTAMP << 8)
 				       | TCPOLEN_TIMESTAMP))
@@ -519,9 +518,6 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	__u32 seq, ack, sack, end, win, swin;
 	s32 receiver_offset;
 	bool res, in_recv_win;
-
-	if (nf_ct_tcp_no_window_check)
-		return true;
 
 	/*
 	 * Get the required data from the packet.
@@ -866,6 +862,35 @@ static int tcp_packet(struct nf_conn *ct,
 		     & IP_CT_TCP_FLAG_CLOSE_INIT)
 		    || (ct->proto.tcp.last_dir == dir
 		        && ct->proto.tcp.last_index == TCP_RST_SET)) {
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+                /* Check if the ORIGINAL Tuple is being accelerated? */
+                if ((!IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle)) &&
+                    (1 == ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_sessions_count))
+                {
+                    /* YES. There is no point in accelerating this; since the session will be deleted. */
+#ifdef CONFIG_MACH_PUMA5
+                    if (ti_ppm_delete_session (ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle, NULL) < 0)
+                        printk ("ERROR: Unable to delete the ORIGINAL session\n");
+#else
+                    ti_hil_pp_event(TI_CT_NETFILTER_DELETE_SESSION,
+				    (void *)(uintptr_t)ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle);
+#endif
+                }
+
+                /* Check if the REPLY Tuple is being accelerated? */
+                if ((!IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle)) &&
+                    (1 == ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_sessions_count))
+                {
+                    /* YES. There is no point in accelerating this; since the session will be deleted. */
+#ifdef CONFIG_MACH_PUMA5
+                    if (ti_ppm_delete_session (ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle, NULL) < 0)
+                        printk ("ERROR: Unable to delete the REPLY session\n");
+#else
+                    ti_hil_pp_event(TI_CT_NETFILTER_DELETE_SESSION,
+				    (void *)(uintptr_t)ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle);
+#endif
+                }
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 			/* Attempt to reopen a closed/aborted connection.
 			 * Delete this connection and look up again. */
 			spin_unlock_bh(&ct->lock);
@@ -914,7 +939,6 @@ static int tcp_packet(struct nf_conn *ct,
 					1 : ct->proto.tcp.last_win;
 			ct->proto.tcp.seen[ct->proto.tcp.last_dir].td_scale =
 				ct->proto.tcp.last_wscale;
-			ct->proto.tcp.last_flags &= ~IP_CT_EXP_CHALLENGE_ACK;
 			ct->proto.tcp.seen[ct->proto.tcp.last_dir].flags =
 				ct->proto.tcp.last_flags;
 			memset(&ct->proto.tcp.seen[dir], 0,
@@ -932,9 +956,7 @@ static int tcp_packet(struct nf_conn *ct,
 		 * may be in sync but we are not. In that case, we annotate
 		 * the TCP options and let the packet go through. If it is a
 		 * valid SYN packet, the server will reply with a SYN/ACK, and
-		 * then we'll get in sync. Otherwise, the server potentially
-		 * responds with a challenge ACK if implementing RFC5961.
-		 */
+		 * then we'll get in sync. Otherwise, the server ignores it. */
 		if (index == TCP_SYN_SET && dir == IP_CT_DIR_ORIGINAL) {
 			struct ip_ct_tcp_state seen = {};
 
@@ -950,13 +972,6 @@ static int tcp_packet(struct nf_conn *ct,
 				ct->proto.tcp.last_flags |=
 					IP_CT_TCP_FLAG_SACK_PERM;
 			}
-			/* Mark the potential for RFC5961 challenge ACK,
-			 * this pose a special problem for LAST_ACK state
-			 * as ACK is intrepretated as ACKing last FIN.
-			 */
-			if (old_state == TCP_CONNTRACK_LAST_ACK)
-				ct->proto.tcp.last_flags |=
-					IP_CT_EXP_CHALLENGE_ACK;
 		}
 		spin_unlock_bh(&ct->lock);
 		if (LOG_INVALID(net, IPPROTO_TCP))
@@ -988,25 +1003,6 @@ static int tcp_packet(struct nf_conn *ct,
 			nf_log_packet(net, pf, 0, skb, NULL, NULL, NULL,
 				  "nf_ct_tcp: invalid state ");
 		return -NF_ACCEPT;
-	case TCP_CONNTRACK_TIME_WAIT:
-		/* RFC5961 compliance cause stack to send "challenge-ACK"
-		 * e.g. in response to spurious SYNs.  Conntrack MUST
-		 * not believe this ACK is acking last FIN.
-		 */
-		if (old_state == TCP_CONNTRACK_LAST_ACK &&
-		    index == TCP_ACK_SET &&
-		    ct->proto.tcp.last_dir != dir &&
-		    ct->proto.tcp.last_index == TCP_SYN_SET &&
-		    (ct->proto.tcp.last_flags & IP_CT_EXP_CHALLENGE_ACK)) {
-			/* Detected RFC5961 challenge ACK */
-			ct->proto.tcp.last_flags &= ~IP_CT_EXP_CHALLENGE_ACK;
-			spin_unlock_bh(&ct->lock);
-			if (LOG_INVALID(net, IPPROTO_TCP))
-				nf_log_packet(net, pf, 0, skb, NULL, NULL, NULL,
-				      "nf_ct_tcp: challenge-ACK ignored ");
-			return NF_ACCEPT; /* Don't change state */
-		}
-		break;
 	case TCP_CONNTRACK_CLOSE:
 		if (index == TCP_RST_SET
 		    && (ct->proto.tcp.seen[!dir].flags & IP_CT_TCP_FLAG_MAXACK_SET)
@@ -1041,11 +1037,33 @@ static int tcp_packet(struct nf_conn *ct,
 		break;
 	}
 
-	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
-			   skb, dataoff, th, pf)) {
-		spin_unlock_bh(&ct->lock);
-		return -NF_ACCEPT;
-	}
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* TCP Window tracking does not make sense if the sessions are being accelerated. Thus
+     * we added this check... Maybe a better way is to make the window tracking more resilient. 
+     * Check here to see if both of the sessions are not accelerated and if so be the case do the 
+     * window checking else skip it! */
+
+    if (IS_TI_PP_SESSION_CT_IDLE(ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle) &&
+        IS_TI_PP_SESSION_CT_IDLE(ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle))
+#endif
+	{
+		if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
+				   skb, dataoff, th, pf)) {
+			spin_unlock_bh(&ct->lock);
+			return -NF_ACCEPT;
+		}
+    }
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    else
+    {
+        if (ct->tuplehash[dir].ti_pp_session_handle == TI_PP_SESSION_CT_TCP_UPDATE)
+        {
+            ct->proto.tcp.seen[dir].td_end = 0;   
+            ct->tuplehash[dir].ti_pp_session_handle = TI_PP_SESSION_CT_IDLE;
+            tcp_in_window(ct, &ct->proto.tcp, dir, index,skb, dataoff, th, pf);
+        }
+    }
+#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
@@ -1488,13 +1506,6 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
-	},
-	{
-		.procname       = "nf_conntrack_tcp_no_window_check",
-		.data           = &nf_ct_tcp_no_window_check,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = proc_dointvec,
 	},
 	{ }
 };

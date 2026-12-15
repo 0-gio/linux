@@ -100,8 +100,11 @@ enum {
 
 struct buf {
 	ulong nframesout;
+	ulong resid;
+	ulong bv_resid;
+	sector_t sector;
 	struct bio *bio;
-	struct bvec_iter iter;
+	struct bio_vec *bv;
 	struct request *rq;
 };
 
@@ -117,10 +120,13 @@ struct frame {
 	ulong waited;
 	ulong waited_total;
 	struct aoetgt *t;		/* parent target I belong to */
+	sector_t lba;
 	struct sk_buff *skb;		/* command skb freed on module exit */
 	struct sk_buff *r_skb;		/* response skb for async processing */
 	struct buf *buf;
-	struct bvec_iter iter;
+	struct bio_vec *bv;
+	ulong bcnt;
+	ulong bv_off;
 	char flags;
 };
 

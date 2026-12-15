@@ -24,6 +24,7 @@
 #include <linux/hw_random.h>
 #include <asm/vio.h>
 
+#define MODULE_NAME "pseries-rng"
 
 static int pseries_rng_read(struct hwrng *rng, void *data, size_t max, bool wait)
 {
@@ -57,17 +58,17 @@ static unsigned long pseries_rng_get_desired_dma(struct vio_dev *vdev)
 };
 
 static struct hwrng pseries_rng = {
-	.name		= KBUILD_MODNAME,
+	.name		= MODULE_NAME,
 	.read		= pseries_rng_read,
 };
 
-static int pseries_rng_probe(struct vio_dev *dev,
+static int __init pseries_rng_probe(struct vio_dev *dev,
 		const struct vio_device_id *id)
 {
 	return hwrng_register(&pseries_rng);
 }
 
-static int pseries_rng_remove(struct vio_dev *dev)
+static int __exit pseries_rng_remove(struct vio_dev *dev)
 {
 	hwrng_unregister(&pseries_rng);
 	return 0;
@@ -80,7 +81,7 @@ static struct vio_device_id pseries_rng_driver_ids[] = {
 MODULE_DEVICE_TABLE(vio, pseries_rng_driver_ids);
 
 static struct vio_driver pseries_rng_driver = {
-	.name = KBUILD_MODNAME,
+	.name = MODULE_NAME,
 	.probe = pseries_rng_probe,
 	.remove = pseries_rng_remove,
 	.get_desired_dma = pseries_rng_get_desired_dma,
@@ -89,7 +90,7 @@ static struct vio_driver pseries_rng_driver = {
 
 static int __init rng_init(void)
 {
-	pr_info("Registering IBM pSeries RNG driver\n");
+	printk(KERN_INFO "Registering IBM pSeries RNG driver\n");
 	return vio_register_driver(&pseries_rng_driver);
 }
 

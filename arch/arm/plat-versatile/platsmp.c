@@ -27,7 +27,8 @@ static void write_pen_release(int val)
 {
 	pen_release = val;
 	smp_wmb();
-	sync_cache_w(&pen_release);
+	__cpuc_flush_dcache_area((void *)&pen_release, sizeof(pen_release));
+	outer_clean_range(__pa(&pen_release), __pa(&pen_release + 1));
 }
 
 static DEFINE_SPINLOCK(boot_lock);

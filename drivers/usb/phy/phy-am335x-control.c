@@ -3,8 +3,11 @@
 #include <linux/err.h>
 #include <linux/of.h>
 #include <linux/io.h>
-#include <linux/delay.h>
-#include "am35x-phy-control.h"
+
+struct phy_control {
+	void (*phy_power)(struct phy_control *phy_ctrl, u32 id, bool on);
+	void (*phy_wkup)(struct phy_control *phy_ctrl, u32 id, bool on);
+};
 
 struct am335x_control_usb {
 	struct device *dev;
@@ -22,41 +25,6 @@ struct am335x_control_usb {
 #define USBPHY_OTG_PWRDN	(1 << 1)
 #define USBPHY_OTGVDET_EN	(1 << 19)
 #define USBPHY_OTGSESSEND_EN	(1 << 20)
-
-#define AM335X_PHY0_WK_EN	(1 << 0)
-#define AM335X_PHY1_WK_EN	(1 << 8)
-
-static void am335x_phy_wkup(struct  phy_control *phy_ctrl, u32 id, bool on)
-{
-	struct am335x_control_usb *usb_ctrl;
-	u32 val;
-	u32 reg;
-
-	usb_ctrl = container_of(phy_ctrl, struct am335x_control_usb, phy_ctrl);
-
-	switch (id) {
-	case 0:
-		reg = AM335X_PHY0_WK_EN;
-		break;
-	case 1:
-		reg = AM335X_PHY1_WK_EN;
-		break;
-	default:
-		WARN_ON(1);
-		return;
-	}
-
-	spin_lock(&usb_ctrl->lock);
-	val = readl(usb_ctrl->wkup);
-
-	if (on)
-		val |= reg;
-	else
-		val &= ~reg;
-
-	writel(val, usb_ctrl->wkup);
-	spin_unlock(&usb_ctrl->lock);
-}
 
 static void am335x_phy_power(struct phy_control *phy_ctrl, u32 id, bool on)
 {
@@ -87,19 +55,10 @@ static void am335x_phy_power(struct phy_control *phy_ctrl, u32 id, bool on)
 	}
 
 	writel(val, usb_ctrl->phy_reg + reg);
-
-	/*
-	 * Give the PHY ~1ms to complete the power up operation.
-	 * Tests have shown unstable behaviour if other USB PHY related
-	 * registers are written too shortly after such a transition.
-	 */
-	if (on)
-		mdelay(1);
 }
 
 static const struct phy_control ctrl_am335x = {
 	.phy_power = am335x_phy_power,
-	.phy_wkup = am335x_phy_wkup,
 };
 
 static const struct of_device_id omap_control_usb_id_table[] = {
@@ -127,9 +86,6 @@ struct phy_control *am335x_get_phy_control(struct device *dev)
 
 	dev = bus_find_device(&platform_bus_type, NULL, node, match);
 	of_node_put(node);
-	if (!dev)
-		return NULL;
-
 	ctrl_usb = dev_get_drvdata(dev);
 	put_device(dev);
 	if (!ctrl_usb)
@@ -152,8 +108,10 @@ static int am335x_control_usb_probe(struct platform_device *pdev)
 	phy_ctrl = of_id->data;
 
 	ctrl_usb = devm_kzalloc(&pdev->dev, sizeof(*ctrl_usb), GFP_KERNEL);
-	if (!ctrl_usb)
+	if (!ctrl_usb) {
+		dev_err(&pdev->dev, "unable to alloc memory for control usb\n");
 		return -ENOMEM;
+	}
 
 	ctrl_usb->dev = &pdev->dev;
 
@@ -161,12 +119,6 @@ static int am335x_control_usb_probe(struct platform_device *pdev)
 	ctrl_usb->phy_reg = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(ctrl_usb->phy_reg))
 		return PTR_ERR(ctrl_usb->phy_reg);
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "wakeup");
-	ctrl_usb->wkup = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(ctrl_usb->wkup))
-		return PTR_ERR(ctrl_usb->wkup);
-
 	spin_lock_init(&ctrl_usb->lock);
 	ctrl_usb->phy_ctrl = *phy_ctrl;
 
@@ -178,7 +130,8 @@ static struct platform_driver am335x_control_driver = {
 	.probe		= am335x_control_usb_probe,
 	.driver		= {
 		.name	= "am335x-control-usb",
-		.of_match_table = omap_control_usb_id_table,
+		.owner	= THIS_MODULE,
+		.of_match_table = of_match_ptr(omap_control_usb_id_table),
 	},
 };
 

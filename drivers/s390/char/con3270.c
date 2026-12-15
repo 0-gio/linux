@@ -7,7 +7,6 @@
  *     Copyright IBM Corp. 2003, 2009
  */
 
-#include <linux/module.h>
 #include <linux/console.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -30,9 +29,6 @@
 #define CON3270_STRING_PAGES 4
 
 static struct raw3270_fn con3270_fn;
-
-static bool auto_update = 1;
-module_param(auto_update, bool, 0);
 
 /*
  * Main 3270 console view data structure.
@@ -124,12 +120,7 @@ con3270_create_status(struct con3270 *cp)
 static void
 con3270_update_string(struct con3270 *cp, struct string *s, int nr)
 {
-	if (s->len < 4) {
-		/* This indicates a bug, but printing a warning would
-		 * cause a deadlock. */
-		return;
-	}
-	if (s->string[s->len - 4] != TO_RA)
+	if (s->len >= cp->view.cols - 5)
 		return;
 	raw3270_buffer_address(cp->view.dev, s->string + s->len - 3,
 			       cp->view.cols * (nr + 1));
@@ -213,8 +204,6 @@ con3270_update(struct con3270 *cp)
 	struct string *s, *n;
 	int rc;
 
-	if (!auto_update && !raw3270_view_active(&cp->view))
-		return;
 	if (cp->view.dev)
 		raw3270_activate_view(&cp->view);
 
@@ -466,11 +455,11 @@ con3270_cline_end(struct con3270 *cp)
 		cp->cline->len + 4 : cp->view.cols;
 	s = con3270_alloc_string(cp, size);
 	memcpy(s->string, cp->cline->string, cp->cline->len);
-	if (cp->cline->len < cp->view.cols - 5) {
+	if (s->len < cp->view.cols - 5) {
 		s->string[s->len - 4] = TO_RA;
 		s->string[s->len - 1] = 0;
 	} else {
-		while (--size >= cp->cline->len)
+		while (--size > cp->cline->len)
 			s->string[size] = cp->view.ascebc[' '];
 	}
 	/* Replace cline with allocated line s and reset cline. */
@@ -544,7 +533,6 @@ con3270_flush(void)
 	if (!cp->view.dev)
 		return;
 	raw3270_pm_unfreeze(&cp->view);
-	raw3270_activate_view(&cp->view);
 	spin_lock_irqsave(&cp->view.lock, flags);
 	con3270_wait_write(cp);
 	cp->nr_up = 0;

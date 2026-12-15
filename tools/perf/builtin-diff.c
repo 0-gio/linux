@@ -16,7 +16,6 @@
 #include "util/sort.h"
 #include "util/symbol.h"
 #include "util/util.h"
-#include "util/data.h"
 
 #include <stdlib.h>
 #include <math.h>
@@ -43,7 +42,7 @@ struct diff_hpp_fmt {
 
 struct data__file {
 	struct perf_session	*session;
-	struct perf_data_file	file;
+	const char		*file;
 	int			 idx;
 	struct hists		*hists;
 	struct diff_hpp_fmt	 fmt[PERF_HPP_DIFF__MAX_INDEX];
@@ -60,6 +59,7 @@ static int data__files_cnt;
 #define data__for_each_file(i, d) data__for_each_file_start(i, d, 0)
 #define data__for_each_file_new(i, d) data__for_each_file_start(i, d, 1)
 
+static char diff__default_sort_order[] = "dso,symbol";
 static bool force;
 static bool show_period;
 static bool show_formula;
@@ -219,8 +219,7 @@ static int setup_compute(const struct option *opt, const char *str,
 
 static double period_percent(struct hist_entry *he, u64 period)
 {
-	u64 total = hists__total_period(he->hists);
-
+	u64 total = he->hists->stats.total_period;
 	return (period * 100.0) / total;
 }
 
@@ -259,18 +258,11 @@ static s64 compute_wdiff(struct hist_entry *he, struct hist_entry *pair)
 static int formula_delta(struct hist_entry *he, struct hist_entry *pair,
 			 char *buf, size_t size)
 {
-	u64 he_total = he->hists->stats.total_period;
-	u64 pair_total = pair->hists->stats.total_period;
-
-	if (symbol_conf.filter_relative) {
-		he_total = he->hists->stats.total_non_filtered_period;
-		pair_total = pair->hists->stats.total_non_filtered_period;
-	}
 	return scnprintf(buf, size,
 			 "(%" PRIu64 " * 100 / %" PRIu64 ") - "
 			 "(%" PRIu64 " * 100 / %" PRIu64 ")",
-			 pair->stat.period, pair_total,
-			 he->stat.period, he_total);
+			  pair->stat.period, pair->hists->stats.total_period,
+			  he->stat.period, he->hists->stats.total_period);
 }
 
 static int formula_ratio(struct hist_entry *he, struct hist_entry *pair,
@@ -310,12 +302,11 @@ static int formula_fprintf(struct hist_entry *he, struct hist_entry *pair,
 	return -1;
 }
 
-static int hists__add_entry(struct hists *hists,
+static int hists__add_entry(struct hists *self,
 			    struct addr_location *al, u64 period,
-			    u64 weight, u64 transaction)
+			    u64 weight)
 {
-	if (__hists__add_entry(hists, al, NULL, NULL, NULL, period, weight,
-			       transaction, true) != NULL)
+	if (__hists__add_entry(self, al, NULL, period, weight) != NULL)
 		return 0;
 	return -ENOMEM;
 }
@@ -327,8 +318,6 @@ static int diff__process_sample_event(struct perf_tool *tool __maybe_unused,
 				      struct machine *machine)
 {
 	struct addr_location al;
-	struct hists *hists = evsel__hists(evsel);
-	int ret = -1;
 
 	if (perf_event__preprocess_sample(event, machine, &al, sample) < 0) {
 		pr_warning("problem processing %d event, skipping it.\n",
@@ -336,36 +325,26 @@ static int diff__process_sample_event(struct perf_tool *tool __maybe_unused,
 		return -1;
 	}
 
-	if (hists__add_entry(hists, &al, sample->period,
-			     sample->weight, sample->transaction)) {
+	if (al.filtered)
+		return 0;
+
+	if (hists__add_entry(&evsel->hists, &al, sample->period, sample->weight)) {
 		pr_warning("problem incrementing symbol period, skipping event\n");
-		goto out_put;
+		return -1;
 	}
 
-	/*
-	 * The total_period is updated here before going to the output
-	 * tree since normally only the baseline hists will call
-	 * hists__output_resort() and precompute needs the total
-	 * period in order to sort entries by percentage delta.
-	 */
-	hists->stats.total_period += sample->period;
-	if (!al.filtered)
-		hists->stats.total_non_filtered_period += sample->period;
-	ret = 0;
-out_put:
-	addr_location__put(&al);
-	return ret;
+	evsel->hists.stats.total_period += sample->period;
+	return 0;
 }
 
 static struct perf_tool tool = {
 	.sample	= diff__process_sample_event,
 	.mmap	= perf_event__process_mmap,
-	.mmap2	= perf_event__process_mmap2,
 	.comm	= perf_event__process_comm,
 	.exit	= perf_event__process_exit,
 	.fork	= perf_event__process_fork,
 	.lost	= perf_event__process_lost,
-	.ordered_events = true,
+	.ordered_samples = true,
 	.ordering_requires_timestamps = true,
 };
 
@@ -374,10 +353,9 @@ static struct perf_evsel *evsel_match(struct perf_evsel *evsel,
 {
 	struct perf_evsel *e;
 
-	evlist__for_each(evlist, e) {
+	list_for_each_entry(e, &evlist->entries, node)
 		if (perf_evsel__match2(evsel, e))
 			return e;
-	}
 
 	return NULL;
 }
@@ -386,20 +364,11 @@ static void perf_evlist__collapse_resort(struct perf_evlist *evlist)
 {
 	struct perf_evsel *evsel;
 
-	evlist__for_each(evlist, evsel) {
-		struct hists *hists = evsel__hists(evsel);
+	list_for_each_entry(evsel, &evlist->entries, node) {
+		struct hists *hists = &evsel->hists;
 
-		hists__collapse_resort(hists, NULL);
+		hists__collapse_resort(hists);
 	}
-}
-
-static struct data__file *fmt_to_data_file(struct perf_hpp_fmt *fmt)
-{
-	struct diff_hpp_fmt *dfmt = container_of(fmt, struct diff_hpp_fmt, fmt);
-	void *ptr = dfmt - dfmt->idx;
-	struct data__file *d = container_of(ptr, struct data__file, fmt);
-
-	return d;
 }
 
 static struct hist_entry*
@@ -419,7 +388,8 @@ get_pair_data(struct hist_entry *he, struct data__file *d)
 static struct hist_entry*
 get_pair_fmt(struct hist_entry *he, struct diff_hpp_fmt *dfmt)
 {
-	struct data__file *d = fmt_to_data_file(&dfmt->fmt);
+	void *ptr = dfmt - dfmt->idx;
+	struct data__file *d = container_of(ptr, struct data__file, fmt);
 
 	return get_pair_data(he, d);
 }
@@ -441,7 +411,7 @@ static void hists__baseline_only(struct hists *hists)
 		next = rb_next(&he->rb_node_in);
 		if (!hist_entry__next_pair(he)) {
 			rb_erase(&he->rb_node_in, root);
-			hist_entry__delete(he);
+			hist_entry__free(he);
 		}
 	}
 }
@@ -459,30 +429,26 @@ static void hists__precompute(struct hists *hists)
 	next = rb_first(root);
 	while (next != NULL) {
 		struct hist_entry *he, *pair;
-		struct data__file *d;
-		int i;
 
 		he   = rb_entry(next, struct hist_entry, rb_node_in);
 		next = rb_next(&he->rb_node_in);
 
-		data__for_each_file_new(i, d) {
-			pair = get_pair_data(he, d);
-			if (!pair)
-				continue;
+		pair = get_pair_data(he, &data__files[sort_compute]);
+		if (!pair)
+			continue;
 
-			switch (compute) {
-			case COMPUTE_DELTA:
-				compute_delta(he, pair);
-				break;
-			case COMPUTE_RATIO:
-				compute_ratio(he, pair);
-				break;
-			case COMPUTE_WEIGHTED_DIFF:
-				compute_wdiff(he, pair);
-				break;
-			default:
-				BUG_ON(1);
-			}
+		switch (compute) {
+		case COMPUTE_DELTA:
+			compute_delta(he, pair);
+			break;
+		case COMPUTE_RATIO:
+			compute_ratio(he, pair);
+			break;
+		case COMPUTE_WEIGHTED_DIFF:
+			compute_wdiff(he, pair);
+			break;
+		default:
+			BUG_ON(1);
 		}
 	}
 }
@@ -532,7 +498,7 @@ __hist_entry__cmp_compute(struct hist_entry *left, struct hist_entry *right,
 
 static int64_t
 hist_entry__cmp_compute(struct hist_entry *left, struct hist_entry *right,
-			int c, int sort_idx)
+			int c)
 {
 	bool pairs_left  = hist_entry__has_pairs(left);
 	bool pairs_right = hist_entry__has_pairs(right);
@@ -544,8 +510,8 @@ hist_entry__cmp_compute(struct hist_entry *left, struct hist_entry *right,
 	if (!pairs_left || !pairs_right)
 		return pairs_left ? -1 : 1;
 
-	p_left  = get_pair_data(left,  &data__files[sort_idx]);
-	p_right = get_pair_data(right, &data__files[sort_idx]);
+	p_left  = get_pair_data(left,  &data__files[sort_compute]);
+	p_right = get_pair_data(right, &data__files[sort_compute]);
 
 	if (!p_left && !p_right)
 		return 0;
@@ -560,103 +526,53 @@ hist_entry__cmp_compute(struct hist_entry *left, struct hist_entry *right,
 	return __hist_entry__cmp_compute(p_left, p_right, c);
 }
 
-static int64_t
-hist_entry__cmp_compute_idx(struct hist_entry *left, struct hist_entry *right,
-			    int c, int sort_idx)
+static void insert_hist_entry_by_compute(struct rb_root *root,
+					 struct hist_entry *he,
+					 int c)
 {
-	struct hist_entry *p_right, *p_left;
+	struct rb_node **p = &root->rb_node;
+	struct rb_node *parent = NULL;
+	struct hist_entry *iter;
 
-	p_left  = get_pair_data(left,  &data__files[sort_idx]);
-	p_right = get_pair_data(right, &data__files[sort_idx]);
-
-	if (!p_left && !p_right)
-		return 0;
-
-	if (!p_left || !p_right)
-		return p_left ? -1 : 1;
-
-	if (c != COMPUTE_DELTA) {
-		/*
-		 * The delta can be computed without the baseline, but
-		 * others are not.  Put those entries which have no
-		 * values below.
-		 */
-		if (left->dummy && right->dummy)
-			return 0;
-
-		if (left->dummy || right->dummy)
-			return left->dummy ? 1 : -1;
+	while (*p != NULL) {
+		parent = *p;
+		iter = rb_entry(parent, struct hist_entry, rb_node);
+		if (hist_entry__cmp_compute(he, iter, c) < 0)
+			p = &(*p)->rb_left;
+		else
+			p = &(*p)->rb_right;
 	}
 
-	return __hist_entry__cmp_compute(p_left, p_right, c);
+	rb_link_node(&he->rb_node, parent, p);
+	rb_insert_color(&he->rb_node, root);
 }
 
-static int64_t
-hist_entry__cmp_nop(struct perf_hpp_fmt *fmt __maybe_unused,
-		    struct hist_entry *left __maybe_unused,
-		    struct hist_entry *right __maybe_unused)
+static void hists__compute_resort(struct hists *hists)
 {
-	return 0;
-}
+	struct rb_root *root;
+	struct rb_node *next;
 
-static int64_t
-hist_entry__cmp_baseline(struct perf_hpp_fmt *fmt __maybe_unused,
-			 struct hist_entry *left, struct hist_entry *right)
-{
-	if (left->stat.period == right->stat.period)
-		return 0;
-	return left->stat.period > right->stat.period ? 1 : -1;
-}
+	if (sort__need_collapse)
+		root = &hists->entries_collapsed;
+	else
+		root = hists->entries_in;
 
-static int64_t
-hist_entry__cmp_delta(struct perf_hpp_fmt *fmt,
-		      struct hist_entry *left, struct hist_entry *right)
-{
-	struct data__file *d = fmt_to_data_file(fmt);
+	hists->entries = RB_ROOT;
+	next = rb_first(root);
 
-	return hist_entry__cmp_compute(right, left, COMPUTE_DELTA, d->idx);
-}
+	hists->nr_entries = 0;
+	hists->stats.total_period = 0;
+	hists__reset_col_len(hists);
 
-static int64_t
-hist_entry__cmp_ratio(struct perf_hpp_fmt *fmt,
-		      struct hist_entry *left, struct hist_entry *right)
-{
-	struct data__file *d = fmt_to_data_file(fmt);
+	while (next != NULL) {
+		struct hist_entry *he;
 
-	return hist_entry__cmp_compute(right, left, COMPUTE_RATIO, d->idx);
-}
+		he = rb_entry(next, struct hist_entry, rb_node_in);
+		next = rb_next(&he->rb_node_in);
 
-static int64_t
-hist_entry__cmp_wdiff(struct perf_hpp_fmt *fmt,
-		      struct hist_entry *left, struct hist_entry *right)
-{
-	struct data__file *d = fmt_to_data_file(fmt);
-
-	return hist_entry__cmp_compute(right, left, COMPUTE_WEIGHTED_DIFF, d->idx);
-}
-
-static int64_t
-hist_entry__cmp_delta_idx(struct perf_hpp_fmt *fmt __maybe_unused,
-			  struct hist_entry *left, struct hist_entry *right)
-{
-	return hist_entry__cmp_compute_idx(right, left, COMPUTE_DELTA,
-					   sort_compute);
-}
-
-static int64_t
-hist_entry__cmp_ratio_idx(struct perf_hpp_fmt *fmt __maybe_unused,
-			  struct hist_entry *left, struct hist_entry *right)
-{
-	return hist_entry__cmp_compute_idx(right, left, COMPUTE_RATIO,
-					   sort_compute);
-}
-
-static int64_t
-hist_entry__cmp_wdiff_idx(struct perf_hpp_fmt *fmt __maybe_unused,
-			  struct hist_entry *left, struct hist_entry *right)
-{
-	return hist_entry__cmp_compute_idx(right, left, COMPUTE_WEIGHTED_DIFF,
-					   sort_compute);
+		insert_hist_entry_by_compute(&hists->entries, he, compute);
+		hists__inc_nr_entries(hists, he);
+	}
 }
 
 static void hists__process(struct hists *hists)
@@ -664,8 +580,12 @@ static void hists__process(struct hists *hists)
 	if (show_baseline_only)
 		hists__baseline_only(hists);
 
-	hists__precompute(hists);
-	hists__output_resort(hists, NULL);
+	if (sort_compute) {
+		hists__precompute(hists);
+		hists__compute_resort(hists);
+	} else {
+		hists__output_resort(hists);
+	}
 
 	hists__fprintf(hists, true, 0, 0, 0, stdout);
 }
@@ -679,7 +599,7 @@ static void data__fprintf(void)
 
 	data__for_each_file(i, d)
 		fprintf(stdout, "#  [%d] %s %s\n",
-			d->idx, d->file.path,
+			d->idx, d->file,
 			!d->idx ? "(Baseline)" : "");
 
 	fprintf(stdout, "#\n");
@@ -691,27 +611,25 @@ static void data_process(void)
 	struct perf_evsel *evsel_base;
 	bool first = true;
 
-	evlist__for_each(evlist_base, evsel_base) {
-		struct hists *hists_base = evsel__hists(evsel_base);
+	list_for_each_entry(evsel_base, &evlist_base->entries, node) {
 		struct data__file *d;
 		int i;
 
 		data__for_each_file_new(i, d) {
 			struct perf_evlist *evlist = d->session->evlist;
 			struct perf_evsel *evsel;
-			struct hists *hists;
 
 			evsel = evsel_match(evsel_base, evlist);
 			if (!evsel)
 				continue;
 
-			hists = evsel__hists(evsel);
-			d->hists = hists;
+			d->hists = &evsel->hists;
 
-			hists__match(hists_base, hists);
+			hists__match(&evsel_base->hists, &evsel->hists);
 
 			if (!show_baseline_only)
-				hists__link(hists_base, hists);
+				hists__link(&evsel_base->hists,
+					    &evsel->hists);
 		}
 
 		fprintf(stdout, "%s# Event '%s'\n#\n", first ? "" : "\n",
@@ -722,10 +640,7 @@ static void data_process(void)
 		if (verbose || data__files_cnt > 2)
 			data__fprintf();
 
-		/* Don't sort callchain for perf diff */
-		perf_evsel__reset_sample_bit(evsel_base, CALLCHAIN);
-
-		hists__process(hists_base);
+		hists__process(&evsel_base->hists);
 	}
 }
 
@@ -736,7 +651,7 @@ static void data__free(struct data__file *d)
 	for (col = 0; col < PERF_HPP_DIFF__MAX_INDEX; col++) {
 		struct diff_hpp_fmt *fmt = &d->fmt[col];
 
-		zfree(&fmt->header);
+		free(fmt->header);
 	}
 }
 
@@ -746,16 +661,17 @@ static int __cmd_diff(void)
 	int ret = -EINVAL, i;
 
 	data__for_each_file(i, d) {
-		d->session = perf_session__new(&d->file, false, &tool);
+		d->session = perf_session__new(d->file, O_RDONLY, force,
+					       false, &tool);
 		if (!d->session) {
-			pr_err("Failed to open %s\n", d->file.path);
-			ret = -1;
+			pr_err("Failed to open %s\n", d->file);
+			ret = -ENOMEM;
 			goto out_delete;
 		}
 
-		ret = perf_session__process_events(d->session);
+		ret = perf_session__process_events(d->session, &tool);
 		if (ret) {
-			pr_err("Failed to process %s\n", d->file.path);
+			pr_err("Failed to process %s\n", d->file);
 			goto out_delete;
 		}
 
@@ -797,8 +713,6 @@ static const struct option options[] = {
 	OPT_BOOLEAN('D', "dump-raw-trace", &dump_trace,
 		    "dump raw trace in ASCII"),
 	OPT_BOOLEAN('f', "force", &force, "don't complain, do it"),
-	OPT_STRING(0, "kallsyms", &symbol_conf.kallsyms_name,
-		   "file", "kallsyms pathname"),
 	OPT_BOOLEAN('m', "modules", &symbol_conf.use_modules,
 		    "load module symbols - WARNING: use only with -k and LIVE kernel"),
 	OPT_STRING('d', "dsos", &symbol_conf.dso_list_str, "dso[,dso...]",
@@ -808,24 +722,20 @@ static const struct option options[] = {
 	OPT_STRING('S', "symbols", &symbol_conf.sym_list_str, "symbol[,symbol...]",
 		   "only consider these symbols"),
 	OPT_STRING('s', "sort", &sort_order, "key[,key2...]",
-		   "sort by key(s): pid, comm, dso, symbol, parent, cpu, srcline, ..."
-		   " Please refer the man page for the complete list."),
-	OPT_STRING_NOEMPTY('t', "field-separator", &symbol_conf.field_sep, "separator",
+		   "sort by key(s): pid, comm, dso, symbol, parent"),
+	OPT_STRING('t', "field-separator", &symbol_conf.field_sep, "separator",
 		   "separator for columns, no spaces will be added between "
 		   "columns '.' is reserved."),
 	OPT_STRING(0, "symfs", &symbol_conf.symfs, "directory",
 		    "Look for files with symbols relative to this directory"),
 	OPT_UINTEGER('o', "order", &sort_compute, "Specify compute sorting."),
-	OPT_CALLBACK(0, "percentage", NULL, "relative|absolute",
-		     "How to display percentage of filtered entries", parse_filter_percentage),
 	OPT_END()
 };
 
 static double baseline_percent(struct hist_entry *he)
 {
-	u64 total = hists__total_period(he->hists);
-
-	return 100.0 * he->stat.period / total;
+	struct hists *hists = he->hists;
+	return 100.0 * he->stat.period / hists->stats.total_period;
 }
 
 static int hpp__color_baseline(struct perf_hpp_fmt *fmt,
@@ -857,82 +767,6 @@ static int hpp__entry_baseline(struct hist_entry *he, char *buf, size_t size)
 	return ret;
 }
 
-static int __hpp__color_compare(struct perf_hpp_fmt *fmt,
-				struct perf_hpp *hpp, struct hist_entry *he,
-				int comparison_method)
-{
-	struct diff_hpp_fmt *dfmt =
-		container_of(fmt, struct diff_hpp_fmt, fmt);
-	struct hist_entry *pair = get_pair_fmt(he, dfmt);
-	double diff;
-	s64 wdiff;
-	char pfmt[20] = " ";
-
-	if (!pair)
-		goto no_print;
-
-	switch (comparison_method) {
-	case COMPUTE_DELTA:
-		if (pair->diff.computed)
-			diff = pair->diff.period_ratio_delta;
-		else
-			diff = compute_delta(he, pair);
-
-		scnprintf(pfmt, 20, "%%%+d.2f%%%%", dfmt->header_width - 1);
-		return percent_color_snprintf(hpp->buf, hpp->size,
-					pfmt, diff);
-	case COMPUTE_RATIO:
-		if (he->dummy)
-			goto dummy_print;
-		if (pair->diff.computed)
-			diff = pair->diff.period_ratio;
-		else
-			diff = compute_ratio(he, pair);
-
-		scnprintf(pfmt, 20, "%%%d.6f", dfmt->header_width);
-		return value_color_snprintf(hpp->buf, hpp->size,
-					pfmt, diff);
-	case COMPUTE_WEIGHTED_DIFF:
-		if (he->dummy)
-			goto dummy_print;
-		if (pair->diff.computed)
-			wdiff = pair->diff.wdiff;
-		else
-			wdiff = compute_wdiff(he, pair);
-
-		scnprintf(pfmt, 20, "%%14ld", dfmt->header_width);
-		return color_snprintf(hpp->buf, hpp->size,
-				get_percent_color(wdiff),
-				pfmt, wdiff);
-	default:
-		BUG_ON(1);
-	}
-dummy_print:
-	return scnprintf(hpp->buf, hpp->size, "%*s",
-			dfmt->header_width, "N/A");
-no_print:
-	return scnprintf(hpp->buf, hpp->size, "%*s",
-			dfmt->header_width, pfmt);
-}
-
-static int hpp__color_delta(struct perf_hpp_fmt *fmt,
-			struct perf_hpp *hpp, struct hist_entry *he)
-{
-	return __hpp__color_compare(fmt, hpp, he, COMPUTE_DELTA);
-}
-
-static int hpp__color_ratio(struct perf_hpp_fmt *fmt,
-			struct perf_hpp *hpp, struct hist_entry *he)
-{
-	return __hpp__color_compare(fmt, hpp, he, COMPUTE_RATIO);
-}
-
-static int hpp__color_wdiff(struct perf_hpp_fmt *fmt,
-			struct perf_hpp *hpp, struct hist_entry *he)
-{
-	return __hpp__color_compare(fmt, hpp, he, COMPUTE_WEIGHTED_DIFF);
-}
-
 static void
 hpp__entry_unpair(struct hist_entry *he, int idx, char *buf, size_t size)
 {
@@ -961,15 +795,14 @@ hpp__entry_pair(struct hist_entry *he, struct hist_entry *pair,
 		else
 			diff = compute_delta(he, pair);
 
-		scnprintf(buf, size, "%+4.2F%%", diff);
+		if (fabs(diff) >= 0.01)
+			scnprintf(buf, size, "%+4.2F%%", diff);
 		break;
 
 	case PERF_HPP_DIFF__RATIO:
 		/* No point for ratio number if we are dummy.. */
-		if (he->dummy) {
-			scnprintf(buf, size, "N/A");
+		if (he->dummy)
 			break;
-		}
 
 		if (pair->diff.computed)
 			ratio = pair->diff.period_ratio;
@@ -982,10 +815,8 @@ hpp__entry_pair(struct hist_entry *he, struct hist_entry *pair,
 
 	case PERF_HPP_DIFF__WEIGHTED_DIFF:
 		/* No point for wdiff number if we are dummy.. */
-		if (he->dummy) {
-			scnprintf(buf, size, "N/A");
+		if (he->dummy)
 			break;
-		}
 
 		if (pair->diff.computed)
 			wdiff = pair->diff.wdiff;
@@ -1043,8 +874,8 @@ static int hpp__entry_global(struct perf_hpp_fmt *_fmt, struct perf_hpp *hpp,
 				 dfmt->header_width, buf);
 }
 
-static int hpp__header(struct perf_hpp_fmt *fmt, struct perf_hpp *hpp,
-		       struct perf_evsel *evsel __maybe_unused)
+static int hpp__header(struct perf_hpp_fmt *fmt,
+		       struct perf_hpp *hpp)
 {
 	struct diff_hpp_fmt *dfmt =
 		container_of(fmt, struct diff_hpp_fmt, fmt);
@@ -1054,8 +885,7 @@ static int hpp__header(struct perf_hpp_fmt *fmt, struct perf_hpp *hpp,
 }
 
 static int hpp__width(struct perf_hpp_fmt *fmt,
-		      struct perf_hpp *hpp __maybe_unused,
-		      struct perf_evsel *evsel __maybe_unused)
+		      struct perf_hpp *hpp __maybe_unused)
 {
 	struct diff_hpp_fmt *dfmt =
 		container_of(fmt, struct diff_hpp_fmt, fmt);
@@ -1106,41 +936,18 @@ static void data__hpp_register(struct data__file *d, int idx)
 	fmt->header = hpp__header;
 	fmt->width  = hpp__width;
 	fmt->entry  = hpp__entry_global;
-	fmt->cmp    = hist_entry__cmp_nop;
-	fmt->collapse = hist_entry__cmp_nop;
 
 	/* TODO more colors */
-	switch (idx) {
-	case PERF_HPP_DIFF__BASELINE:
+	if (idx == PERF_HPP_DIFF__BASELINE)
 		fmt->color = hpp__color_baseline;
-		fmt->sort  = hist_entry__cmp_baseline;
-		break;
-	case PERF_HPP_DIFF__DELTA:
-		fmt->color = hpp__color_delta;
-		fmt->sort  = hist_entry__cmp_delta;
-		break;
-	case PERF_HPP_DIFF__RATIO:
-		fmt->color = hpp__color_ratio;
-		fmt->sort  = hist_entry__cmp_ratio;
-		break;
-	case PERF_HPP_DIFF__WEIGHTED_DIFF:
-		fmt->color = hpp__color_wdiff;
-		fmt->sort  = hist_entry__cmp_wdiff;
-		break;
-	default:
-		fmt->sort  = hist_entry__cmp_nop;
-		break;
-	}
 
 	init_header(d, dfmt);
 	perf_hpp__column_register(fmt);
-	perf_hpp__register_sort_field(fmt);
 }
 
-static int ui_init(void)
+static void ui_init(void)
 {
 	struct data__file *d;
-	struct perf_hpp_fmt *fmt;
 	int i;
 
 	data__for_each_file(i, d) {
@@ -1170,46 +977,6 @@ static int ui_init(void)
 			data__hpp_register(d, i ? PERF_HPP_DIFF__PERIOD :
 						  PERF_HPP_DIFF__PERIOD_BASELINE);
 	}
-
-	if (!sort_compute)
-		return 0;
-
-	/*
-	 * Prepend an fmt to sort on columns at 'sort_compute' first.
-	 * This fmt is added only to the sort list but not to the
-	 * output fields list.
-	 *
-	 * Note that this column (data) can be compared twice - one
-	 * for this 'sort_compute' fmt and another for the normal
-	 * diff_hpp_fmt.  But it shouldn't a problem as most entries
-	 * will be sorted out by first try or baseline and comparing
-	 * is not a costly operation.
-	 */
-	fmt = zalloc(sizeof(*fmt));
-	if (fmt == NULL) {
-		pr_err("Memory allocation failed\n");
-		return -1;
-	}
-
-	fmt->cmp      = hist_entry__cmp_nop;
-	fmt->collapse = hist_entry__cmp_nop;
-
-	switch (compute) {
-	case COMPUTE_DELTA:
-		fmt->sort = hist_entry__cmp_delta_idx;
-		break;
-	case COMPUTE_RATIO:
-		fmt->sort = hist_entry__cmp_ratio_idx;
-		break;
-	case COMPUTE_WEIGHTED_DIFF:
-		fmt->sort = hist_entry__cmp_wdiff_idx;
-		break;
-	default:
-		BUG_ON(1);
-	}
-
-	list_add(&fmt->sort_list, &perf_hpp__sort_list);
-	return 0;
 }
 
 static int data_init(int argc, const char **argv)
@@ -1231,7 +998,8 @@ static int data_init(int argc, const char **argv)
 			data__files_cnt = argc;
 			use_default = false;
 		}
-	} else if (perf_guest) {
+	} else if (symbol_conf.default_guest_vmlinux_name ||
+		   symbol_conf.default_guest_kallsyms) {
 		defaults[0] = "perf.data.host";
 		defaults[1] = "perf.data.guest";
 	}
@@ -1246,12 +1014,7 @@ static int data_init(int argc, const char **argv)
 		return -ENOMEM;
 
 	data__for_each_file(i, d) {
-		struct perf_data_file *file = &d->file;
-
-		file->path  = use_default ? defaults[i] : argv[i];
-		file->mode  = PERF_DATA_MODE_READ,
-		file->force = force,
-
+		d->file = use_default ? defaults[i] : argv[i];
 		d->idx  = i;
 	}
 
@@ -1260,25 +1023,16 @@ static int data_init(int argc, const char **argv)
 
 int cmd_diff(int argc, const char **argv, const char *prefix __maybe_unused)
 {
-	int ret = hists__init();
-
-	if (ret < 0)
-		return ret;
-
-	perf_config(perf_default_config, NULL);
-
+	sort_order = diff__default_sort_order;
 	argc = parse_options(argc, argv, options, diff_usage, 0);
 
-	if (symbol__init(NULL) < 0)
+	if (symbol__init() < 0)
 		return -1;
 
 	if (data_init(argc, argv) < 0)
 		return -1;
 
-	if (ui_init() < 0)
-		return -1;
-
-	sort__mode = SORT_MODE__DIFF;
+	ui_init();
 
 	if (setup_sorting() < 0)
 		usage_with_options(diff_usage, options);

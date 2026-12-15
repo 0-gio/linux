@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at build-73181-dirty
-# while generating for Fritz_Box_HW227
+# Auto-generated at build-75421-dirty
+# while generating for Fritz_Box_HW233a
 #
 ARCH = arm
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW227
+ADD_FILE_PID = Fritz_Box_HW233a
 export ADD_FILE_PID
 
-CROSS_COMPILE = arm-buildroot-linux-uclibcgnueabi-
+CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,7 +35,13 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
+export KCONFIG_CONFIG = avm/conf/linux-3.12.armp7
 
-# No variables exported via $(kernelvariables_extra)
+# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
+override DOCSIS_SOC := PUMA7
+export DOCSIS_SOC
+
+# KCFLAGS is exported because it is included in $(kernelvariables_extra)
+override KCFLAGS := -mno-unaligned-access
+export KCFLAGS
 

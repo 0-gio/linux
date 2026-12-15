@@ -143,10 +143,8 @@ static int nspire_keypad_open(struct input_dev *input)
 		return error;
 
 	error = nspire_keypad_chip_init(keypad);
-	if (error) {
-		clk_disable_unprepare(keypad->clk);
+	if (error)
 		return error;
-	}
 
 	return 0;
 }
@@ -268,7 +266,8 @@ MODULE_DEVICE_TABLE(of, nspire_keypad_dt_match);
 static struct platform_driver nspire_keypad_driver = {
 	.driver = {
 		.name = "nspire-keypad",
-		.of_match_table = nspire_keypad_dt_match,
+		.owner = THIS_MODULE,
+		.of_match_table = of_match_ptr(nspire_keypad_dt_match),
 	},
 	.probe = nspire_keypad_probe,
 };

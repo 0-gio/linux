@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
+
 #ifndef __arch_profile_vr9_h__
 #define __arch_profile_vr9_h__
 
@@ -6,28 +8,31 @@
 #include <ifx_gptu.h>
 
 #ifndef YIELD_TC_SCHED_PRIORITY_MAX
-#define YIELD_TC_SCHED_PRIORITY_MAX     3
+#define YIELD_TC_SCHED_PRIORITY_MAX 3
 #endif
 #ifndef YIELD_TC_SCHED_PRIORITY_MED
-#define YIELD_TC_SCHED_PRIORITY_MED     2
+#define YIELD_TC_SCHED_PRIORITY_MED 2
 #endif
 #ifndef YIELD_TC_SCHED_PRIORITY_LOW
-#define YIELD_TC_SCHED_PRIORITY_LOW     1
+#define YIELD_TC_SCHED_PRIORITY_LOW 1
 #endif
 #ifndef YIELD_TC_SCHED_GROUP_MASK
-#define YIELD_TC_SCHED_GROUP_MASK       0x3
+#define YIELD_TC_SCHED_GROUP_MASK 0x3
 #endif
 
 #define PROFILING_IN_YIELD
-#define PROFILING_CORES          1
-#define PROFILING_MAX_COUNT_TCS  4
+#define PROFILING_CORES 1
+#define PROFILING_MAX_COUNT_TCS 4
 #define PROFILING_CPU_HAS_TC
 
 #define PROFILING_MAX_PERF_REGISTER 2 /*--- 2 x Perf-counter ---*/
 
 #if defined(ARCH_MIPS_PROFILE_C)
 static const struct _cpucore_profile mips_cpu_config[1] = {
-	{.cpu_nr_offset = 0, .vpe_nr = 2, .linux_os_mask = (0x1 << 0) | (0x1 << 1), .next_core = NULL},
+	{ .cpu_nr_offset = 0,
+	  .vpe_nr = 2,
+	  .linux_os_mask = (0x1 << 0) | (0x1 << 1),
+	  .next_core = NULL },
 };
 
 static int yield_timer_no = -1;
@@ -59,7 +64,8 @@ int arch_trigger_valid(void)
 
 /**
  */
-static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused, unsigned int next_cnt)
+static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused,
+					     unsigned int next_cnt)
 {
 	arch_set_next_trigger(next_cnt);
 }
@@ -68,22 +74,27 @@ static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused, unsigned in
 #define YIELD_SIGNAL_BY_ID(id)      YIELD_SIGNAL_TIMER1
 #define YIELD_CPU_BY_ID(id)         0			    /*--- dummy ---*/
 #define YIELD_IRQ_BY_ID(id)         0			    /*--- dummy ---*/
-#define YIELD_TC_BY_ID(id)          ((LANTIQ_YIELD_MASK_TC1 & LANTIQ_YIELD_MASK_PROFILING) ? 2 : 3)
+#define YIELD_TC_BY_ID(id)                                                     \
+	((LANTIQ_YIELD_MASK_TC1 & LANTIQ_YIELD_MASK_PROFILING) ? 2 : 3)
 
-#define PROFILING_USEC_TO_TIMER(usec) ((usec) * 250)
+#define PROFILING_USEC_TO_TIMER(usec) ((usec)*250)
 
-#define PROFILING_TRIGGER_SHIFT      18
-#define PROFILING_TRIGGER_MASK       ((1 << PROFILING_TRIGGER_SHIFT) - 1)	   /*--- Range: (1 << 18) / 250  = 1048 us ---*/
+#define PROFILING_TRIGGER_SHIFT 18
+#define PROFILING_TRIGGER_MASK                                                 \
+	((1 << PROFILING_TRIGGER_SHIFT) -                                      \
+	 1) /*--- Range: (1 << 18) / 250  = 1048 us ---*/
 
 /**
  */
 static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused,
 				       unsigned int irq __maybe_unused,
-				       unsigned int mode, unsigned int pin __maybe_unused)
+				       unsigned int mode,
+				       unsigned int pin __maybe_unused)
 {
 	if ((mode == 2) && (yield_timer_no < 0)) {
 		/*--- printk(KERN_ERR "%s: setup timer\n", __func__); ---*/
-		yield_timer_no = ifx_gptu_timer_set(0, 1000, 1, 0, TIMER_FLAG_YIELD_MODE, 0, 0);
+		yield_timer_no = ifx_gptu_timer_set(
+			0, 1000, 1, 0, TIMER_FLAG_YIELD_MODE, 0, 0);
 
 		switch (yield_timer_no) {
 		case TIMER1A:
@@ -105,7 +116,8 @@ static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused,
 			YIELDEN_GPCT_3B(1);
 			break;
 		default:
-			pr_err("%s: could not reserve valid HW Timer: %d\n", __func__, yield_timer_no);
+			pr_err("%s: could not reserve valid HW Timer: %d\n",
+			       __func__, yield_timer_no);
 			return -EBUSY;
 		}
 		ifx_gptu_timer_start(yield_timer_no, 0);
@@ -141,46 +153,56 @@ static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused,
 /**
  * dummy
  */
-static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int baud __maybe_unused)
+static inline int arch_uart_init(unsigned int core __maybe_unused,
+				 unsigned int baud __maybe_unused)
 {
 	return 1;
 }
 
-static inline void arch_uart_send_byte(unsigned int core __maybe_unused, unsigned char value __maybe_unused)
+static inline void arch_uart_send_byte(unsigned int core __maybe_unused,
+				       unsigned char value __maybe_unused)
 {
 }
 
-static inline void arch_uart_send_word(unsigned int core __maybe_unused, unsigned int val32 __maybe_unused)
+static inline void arch_uart_send_word(unsigned int core __maybe_unused,
+				       unsigned int val32 __maybe_unused)
 {
 }
 
 /**
  */
-static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, int (*yield_handler) (int signal, void *ref), void *ref)
+static inline int
+request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused,
+			 int signal,
+			 int (*yield_handler)(int signal, void *ref), void *ref)
 {
 	return request_yield_handler(signal, yield_handler, ref);
 }
 
 /**
  */
-static inline int free_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, void *ref)
+static inline int free_yield_handler_on(int cpu __maybe_unused,
+					int tc __maybe_unused, int signal,
+					void *ref)
 {
 	return free_yield_handler(signal, ref);
 }
 
 /**
  */
-void enable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal)
+void enable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused,
+			     int signal)
 {
 	enable_yield_handler(signal);
 }
 
 /**
  */
-void disable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal)
+void disable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused,
+			      int signal)
 {
 	disable_yield_handler(signal);
 }
-#endif/*--- #if defined(ARCH_MIPS_PROFILE_C) ---*/
+#endif /*--- #if defined(ARCH_MIPS_PROFILE_C) ---*/
 
-#endif/*--- #ifndef __arch_profile_vr9_h__ ---*/
+#endif /*--- #ifndef __arch_profile_vr9_h__ ---*/

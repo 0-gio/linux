@@ -38,13 +38,11 @@
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/bitops.h>
-#include <linux/efi.h>
-#include <linux/ucs2_string.h>
-#include <linux/nls.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
 #include <linux/tffs.h>
+#include <linux/efi.h>
 #include "tffs_local.h"
 #include "tffs_efi.h"
 
@@ -63,61 +61,26 @@ static void send_notification(struct tffs_efi_ctx *ctx,
     }
 }
 
-static noinline int ascii2utf(struct tffs_efi_ctx *ctx, char *ascii, efi_char16_t *utf, size_t len)
-{
-    unsigned int i;
-    int result;
-
-//    pr_err("[%s-%d] Called. ctx: %p nls: %p ascii: %s len: %d\n", __func__, __LINE__, ctx, ctx->nls_tbl, ascii, len);
-    result = 0;
-    i = 0;
-    while(ascii[i] != '\0' && len > 0){
-#if 1
-        result = ctx->nls_tbl->char2uni(&(ascii[i]), 42, &(utf[i]));
-        if(result < 0){
-            goto err_out;
-        }
-#else
-        utf[i] = ascii[i];
-#endif
-        ++i;
-        --len;
-    }
-
-    utf[i] = '\0';
-//    pr_err("[%s-%d] Called. utf: %ls len: %d\n", __func__, __LINE__, utf, len);
-
-err_out:
-    return result;
-}
-
-
 static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_State *state)
 {
-    char *name;
-    int result, status;
     const struct _TFFS_Name_Table *nametable;
+    const char *name;
+    int result;
 
     result = -ENOENT;
     name = NULL;
     switch(state->id){
     case FLASH_FS_NAME_TABLE:
-        name = kstrdup("tffs_nametable", GFP_ATOMIC);
+        name = "tffs_nametable";
         break;
     case 0:
-        name = kstrdup("dummy", GFP_ATOMIC);
+        name = "dummy";
         break;
     default:
         nametable = avm_urlader_get_nametable();
         while(nametable != NULL && nametable->id != 0){
             if(nametable->id == state->id && nametable->Name[0]){
-                name = kmalloc(strlen(nametable->Name) + 1, GFP_KERNEL);
-                if(name == NULL ){
-                    result = -ENOMEM;
-                    goto err_out;
-                }
-                strcpy(name, nametable->Name);
-                result = 0;
+                name = nametable->Name;
                 break;
             }
             ++nametable;
@@ -125,16 +88,11 @@ static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_Stat
 
         break;
     }
-    if(!IS_ERR_OR_NULL(name)){
-        status = ascii2utf(ctx, name, state->entry.var.VariableName, ARRAY_SIZE(state->entry.var.VariableName));
-        result = (status < 0) ? status : 0;
+    if (name) {
+        avm_efivar_resource_attach_var(state->res, name);
+        result = 0;
     } else {
         pr_debug("[%s-%d] avm_urlader_env_get_variable() failed.\n", __func__, __LINE__);
-    }
-
-err_out:
-    if(!IS_ERR_OR_NULL(name)){
-        kfree(name);
     }
 
     return result;
@@ -165,14 +123,18 @@ static void *TFFS3_EFI_Open(struct tffs_module *this, struct tffs_core_handle *c
 
     state = kzalloc(sizeof(*state), GFP_KERNEL);
     if(state == NULL) {
-        pr_debug("[%s] malloc(%u) failed\n", __func__, sizeof(*state));
         result = -ENOMEM;
         goto err_out;
     }
 
     state->offset = 0;
     state->id = core_handle->id;
-    state->entry.var.VendorGuid = EFI_TFFS_TOKENSPACE;
+    state->res = avm_efivar_resource_create();
+    if (IS_ERR(state->res)) {
+        result = PTR_ERR(state->res);
+        state->res = NULL;
+        goto err_out;
+    }
 
     result = TFFS_get_name(ctx, state);
     if(result != 0){
@@ -182,7 +144,9 @@ static void *TFFS3_EFI_Open(struct tffs_module *this, struct tffs_core_handle *c
 
 err_out:
     if(result != 0){
+        pr_debug("[%s] error: %d", __func__, result);
         if(!IS_ERR_OR_NULL(state)){
+            avm_efivar_resource_destroy(state->res);
             kfree(state);
         }
         state = ERR_PTR(result);
@@ -202,6 +166,7 @@ static int TFFS3_EFI_Close(struct tffs_module *this, void *handle)
     ctx = (struct tffs_efi_ctx *) this->priv;
     state = (struct TFFS_EFI_State *) handle;
 
+    avm_efivar_resource_destroy(state->res);
     kfree(state);
 
     return 0;
@@ -244,14 +209,7 @@ static int TFFS3_EFI_Write(struct tffs_module *this, void *handle, uint8_t *writ
         write_length = 0;
     }
 
-    result = efivar_entry_set_safe(state->entry.var.VariableName,
-                                   EFI_TFFS_TOKENSPACE,
-                                   (EFI_VARIABLE_NON_VOLATILE
-                                    | EFI_VARIABLE_RUNTIME_ACCESS
-                                    | EFI_VARIABLE_BOOTSERVICE_ACCESS),
-                                    true,
-                                    write_length,
-                                    write_buffer);
+    result = avm_efivar_set(state->res, NULL, write_buffer, write_length);
 
     /*
      * Entry was written. Send notification for ID
@@ -276,7 +234,7 @@ static int TFFS3_EFI_Read(struct tffs_module *this, void *handle, uint8_t *read_
     struct TFFS_EFI_State *state;
     unsigned int result;
     size_t read_len;
-    struct efivar_entry *entry;
+    uint8_t *efidata;
 
     result = 0;
 
@@ -291,21 +249,20 @@ static int TFFS3_EFI_Read(struct tffs_module *this, void *handle, uint8_t *read_
 
     /* set up handle state information and fill read buffer on first read */
     if(state->offset == 0){
-        entry = &(state->entry);
-        entry->var.DataSize = sizeof(entry->var.Data);
-        result = efivar_entry_get(entry, &(entry->var.Attributes), &(entry->var.DataSize), &(entry->var.Data[0]));
-        if(result != 0){
+        efidata = avm_efivar_get(state->res, NULL, &state->len);
+        if (IS_ERR(efidata)) {
+            result = PTR_ERR(efidata);
             goto err_out;
         }
-        state->len = entry->var.DataSize;
 
-        tffs_write_statistic(state->id, entry->var.DataSize, 0, 0);
+        state->efidata = efidata;
+        tffs_write_statistic(state->id, state->len, 0, 0);
     }
 
     if(state->len > state->offset){
         read_len = min((state->len - state->offset), *read_length);
 
-        memcpy(read_buffer, &(state->entry.var.Data[state->offset]), read_len);
+        memcpy(read_buffer, &state->efidata[state->offset], read_len);
         *read_length = read_len;
         state->offset += read_len;
     } else {
@@ -447,13 +404,6 @@ int TFFS3_EFI_Configure(struct tffs_module *this)
     if(ctx == NULL){
         pr_err("[%s] Out of memory error\n", __func__);
         result = -ENOMEM;
-        goto err_out;
-    }
-
-    ctx->nls_tbl = load_nls("ascii");
-    if(ctx->nls_tbl == NULL){
-        pr_err("[%s] Unable to load NLS table\n", __func__);
-        result = -ENODEV;
         goto err_out;
     }
 

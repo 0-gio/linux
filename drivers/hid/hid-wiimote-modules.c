@@ -203,7 +203,8 @@ static int wiimod_battery_get_property(struct power_supply *psy,
 				       enum power_supply_property psp,
 				       union power_supply_propval *val)
 {
-	struct wiimote_data *wdata = power_supply_get_drvdata(psy);
+	struct wiimote_data *wdata = container_of(psy, struct wiimote_data,
+						  battery);
 	int ret = 0, state;
 	unsigned long flags;
 
@@ -237,46 +238,42 @@ static int wiimod_battery_get_property(struct power_supply *psy,
 static int wiimod_battery_probe(const struct wiimod_ops *ops,
 				struct wiimote_data *wdata)
 {
-	struct power_supply_config psy_cfg = { .drv_data = wdata, };
 	int ret;
 
-	wdata->battery_desc.properties = wiimod_battery_props;
-	wdata->battery_desc.num_properties = ARRAY_SIZE(wiimod_battery_props);
-	wdata->battery_desc.get_property = wiimod_battery_get_property;
-	wdata->battery_desc.type = POWER_SUPPLY_TYPE_BATTERY;
-	wdata->battery_desc.use_for_apm = 0;
-	wdata->battery_desc.name = kasprintf(GFP_KERNEL, "wiimote_battery_%s",
-					     wdata->hdev->uniq);
-	if (!wdata->battery_desc.name)
+	wdata->battery.properties = wiimod_battery_props;
+	wdata->battery.num_properties = ARRAY_SIZE(wiimod_battery_props);
+	wdata->battery.get_property = wiimod_battery_get_property;
+	wdata->battery.type = POWER_SUPPLY_TYPE_BATTERY;
+	wdata->battery.use_for_apm = 0;
+	wdata->battery.name = kasprintf(GFP_KERNEL, "wiimote_battery_%s",
+					wdata->hdev->uniq);
+	if (!wdata->battery.name)
 		return -ENOMEM;
 
-	wdata->battery = power_supply_register(&wdata->hdev->dev,
-					       &wdata->battery_desc,
-					       &psy_cfg);
-	if (IS_ERR(wdata->battery)) {
+	ret = power_supply_register(&wdata->hdev->dev, &wdata->battery);
+	if (ret) {
 		hid_err(wdata->hdev, "cannot register battery device\n");
-		ret = PTR_ERR(wdata->battery);
 		goto err_free;
 	}
 
-	power_supply_powers(wdata->battery, &wdata->hdev->dev);
+	power_supply_powers(&wdata->battery, &wdata->hdev->dev);
 	return 0;
 
 err_free:
-	kfree(wdata->battery_desc.name);
-	wdata->battery_desc.name = NULL;
+	kfree(wdata->battery.name);
+	wdata->battery.name = NULL;
 	return ret;
 }
 
 static void wiimod_battery_remove(const struct wiimod_ops *ops,
 				  struct wiimote_data *wdata)
 {
-	if (!wdata->battery_desc.name)
+	if (!wdata->battery.name)
 		return;
 
-	power_supply_unregister(wdata->battery);
-	kfree(wdata->battery_desc.name);
-	wdata->battery_desc.name = NULL;
+	power_supply_unregister(&wdata->battery);
+	kfree(wdata->battery.name);
+	wdata->battery.name = NULL;
 }
 
 static const struct wiimod_ops wiimod_battery = {
@@ -1658,39 +1655,10 @@ static void wiimod_pro_in_ext(struct wiimote_data *wdata, const __u8 *ext)
 	ly = (ext[4] & 0xff) | ((ext[5] & 0x0f) << 8);
 	ry = (ext[6] & 0xff) | ((ext[7] & 0x0f) << 8);
 
-	/* zero-point offsets */
-	lx -= 0x800;
-	ly = 0x800 - ly;
-	rx -= 0x800;
-	ry = 0x800 - ry;
-
-	/* Trivial automatic calibration. We don't know any calibration data
-	 * in the EEPROM so we must use the first report to calibrate the
-	 * null-position of the analog sticks. Users can retrigger calibration
-	 * via sysfs, or set it explicitly. If data is off more than abs(500),
-	 * we skip calibration as the sticks are likely to be moved already. */
-	if (!(wdata->state.flags & WIIPROTO_FLAG_PRO_CALIB_DONE)) {
-		wdata->state.flags |= WIIPROTO_FLAG_PRO_CALIB_DONE;
-		if (abs(lx) < 500)
-			wdata->state.calib_pro_sticks[0] = -lx;
-		if (abs(ly) < 500)
-			wdata->state.calib_pro_sticks[1] = -ly;
-		if (abs(rx) < 500)
-			wdata->state.calib_pro_sticks[2] = -rx;
-		if (abs(ry) < 500)
-			wdata->state.calib_pro_sticks[3] = -ry;
-	}
-
-	/* apply calibration data */
-	lx += wdata->state.calib_pro_sticks[0];
-	ly += wdata->state.calib_pro_sticks[1];
-	rx += wdata->state.calib_pro_sticks[2];
-	ry += wdata->state.calib_pro_sticks[3];
-
-	input_report_abs(wdata->extension.input, ABS_X, lx);
-	input_report_abs(wdata->extension.input, ABS_Y, ly);
-	input_report_abs(wdata->extension.input, ABS_RX, rx);
-	input_report_abs(wdata->extension.input, ABS_RY, ry);
+	input_report_abs(wdata->extension.input, ABS_X, lx - 0x800);
+	input_report_abs(wdata->extension.input, ABS_Y, 0x800 - ly);
+	input_report_abs(wdata->extension.input, ABS_RX, rx - 0x800);
+	input_report_abs(wdata->extension.input, ABS_RY, 0x800 - ry);
 
 	input_report_key(wdata->extension.input,
 			 wiimod_pro_map[WIIMOD_PRO_KEY_RIGHT],
@@ -1798,70 +1766,12 @@ static int wiimod_pro_play(struct input_dev *dev, void *data,
 	return 0;
 }
 
-static ssize_t wiimod_pro_calib_show(struct device *dev,
-				     struct device_attribute *attr,
-				     char *out)
-{
-	struct wiimote_data *wdata = dev_to_wii(dev);
-	int r;
-
-	r = 0;
-	r += sprintf(&out[r], "%+06hd:", wdata->state.calib_pro_sticks[0]);
-	r += sprintf(&out[r], "%+06hd ", wdata->state.calib_pro_sticks[1]);
-	r += sprintf(&out[r], "%+06hd:", wdata->state.calib_pro_sticks[2]);
-	r += sprintf(&out[r], "%+06hd\n", wdata->state.calib_pro_sticks[3]);
-
-	return r;
-}
-
-static ssize_t wiimod_pro_calib_store(struct device *dev,
-				      struct device_attribute *attr,
-				      const char *buf, size_t count)
-{
-	struct wiimote_data *wdata = dev_to_wii(dev);
-	int r;
-	s16 x1, y1, x2, y2;
-
-	if (!strncmp(buf, "scan\n", 5)) {
-		spin_lock_irq(&wdata->state.lock);
-		wdata->state.flags &= ~WIIPROTO_FLAG_PRO_CALIB_DONE;
-		spin_unlock_irq(&wdata->state.lock);
-	} else {
-		r = sscanf(buf, "%hd:%hd %hd:%hd", &x1, &y1, &x2, &y2);
-		if (r != 4)
-			return -EINVAL;
-
-		spin_lock_irq(&wdata->state.lock);
-		wdata->state.flags |= WIIPROTO_FLAG_PRO_CALIB_DONE;
-		spin_unlock_irq(&wdata->state.lock);
-
-		wdata->state.calib_pro_sticks[0] = x1;
-		wdata->state.calib_pro_sticks[1] = y1;
-		wdata->state.calib_pro_sticks[2] = x2;
-		wdata->state.calib_pro_sticks[3] = y2;
-	}
-
-	return strnlen(buf, PAGE_SIZE);
-}
-
-static DEVICE_ATTR(pro_calib, S_IRUGO|S_IWUSR|S_IWGRP, wiimod_pro_calib_show,
-		   wiimod_pro_calib_store);
-
 static int wiimod_pro_probe(const struct wiimod_ops *ops,
 			    struct wiimote_data *wdata)
 {
 	int ret, i;
-	unsigned long flags;
 
 	INIT_WORK(&wdata->rumble_worker, wiimod_rumble_worker);
-	wdata->state.calib_pro_sticks[0] = 0;
-	wdata->state.calib_pro_sticks[1] = 0;
-	wdata->state.calib_pro_sticks[2] = 0;
-	wdata->state.calib_pro_sticks[3] = 0;
-
-	spin_lock_irqsave(&wdata->state.lock, flags);
-	wdata->state.flags &= ~WIIPROTO_FLAG_PRO_CALIB_DONE;
-	spin_unlock_irqrestore(&wdata->state.lock, flags);
 
 	wdata->extension.input = input_allocate_device();
 	if (!wdata->extension.input)
@@ -1873,13 +1783,6 @@ static int wiimod_pro_probe(const struct wiimod_ops *ops,
 	if (input_ff_create_memless(wdata->extension.input, NULL,
 				    wiimod_pro_play)) {
 		ret = -ENOMEM;
-		goto err_free;
-	}
-
-	ret = device_create_file(&wdata->hdev->dev,
-				 &dev_attr_pro_calib);
-	if (ret) {
-		hid_err(wdata->hdev, "cannot create sysfs attribute\n");
 		goto err_free;
 	}
 
@@ -1903,23 +1806,20 @@ static int wiimod_pro_probe(const struct wiimod_ops *ops,
 	set_bit(ABS_RX, wdata->extension.input->absbit);
 	set_bit(ABS_RY, wdata->extension.input->absbit);
 	input_set_abs_params(wdata->extension.input,
-			     ABS_X, -0x400, 0x400, 4, 100);
+			     ABS_X, -0x800, 0x800, 2, 4);
 	input_set_abs_params(wdata->extension.input,
-			     ABS_Y, -0x400, 0x400, 4, 100);
+			     ABS_Y, -0x800, 0x800, 2, 4);
 	input_set_abs_params(wdata->extension.input,
-			     ABS_RX, -0x400, 0x400, 4, 100);
+			     ABS_RX, -0x800, 0x800, 2, 4);
 	input_set_abs_params(wdata->extension.input,
-			     ABS_RY, -0x400, 0x400, 4, 100);
+			     ABS_RY, -0x800, 0x800, 2, 4);
 
 	ret = input_register_device(wdata->extension.input);
 	if (ret)
-		goto err_file;
+		goto err_free;
 
 	return 0;
 
-err_file:
-	device_remove_file(&wdata->hdev->dev,
-			   &dev_attr_pro_calib);
 err_free:
 	input_free_device(wdata->extension.input);
 	wdata->extension.input = NULL;
@@ -1937,8 +1837,6 @@ static void wiimod_pro_remove(const struct wiimod_ops *ops,
 	input_unregister_device(wdata->extension.input);
 	wdata->extension.input = NULL;
 	cancel_work_sync(&wdata->rumble_worker);
-	device_remove_file(&wdata->hdev->dev,
-			   &dev_attr_pro_calib);
 
 	spin_lock_irqsave(&wdata->state.lock, flags);
 	wiiproto_req_rumble(wdata, 0);
@@ -2053,9 +1951,11 @@ static void wiimod_mp_in_mp(struct wiimote_data *wdata, const __u8 *ext)
 	 *   -----+------------------------------+-----+-----+
 	 * The single bits Yaw, Roll, Pitch in the lower right corner specify
 	 * whether the wiimote is rotating fast (0) or slow (1). Speed for slow
-	 * roation is 440 deg/s and for fast rotation 2000 deg/s. To get a
-	 * linear scale we multiply by 2000/440 = ~4.5454 which is 18 for fast
-	 * and 9 for slow.
+	 * roation is 8192/440 units / deg/s and for fast rotation 8192/2000
+	 * units / deg/s. To get a linear scale for fast rotation we multiply
+	 * by 2000/440 = ~4.5454 and scale both fast and slow by 9 to match the
+	 * previous scale reported by this driver.
+	 * This leaves a linear scale with 8192*9/440 (~167.564) units / deg/s.
 	 * If the wiimote is not rotating the sensor reports 2^13 = 8192.
 	 * Ext specifies whether an extension is connected to the motionp.
 	 * which is parsed by wiimote-core.
@@ -2074,15 +1974,15 @@ static void wiimod_mp_in_mp(struct wiimote_data *wdata, const __u8 *ext)
 	z -= 8192;
 
 	if (!(ext[3] & 0x02))
-		x *= 18;
+		x = (x * 2000 * 9) / 440;
 	else
 		x *= 9;
 	if (!(ext[4] & 0x02))
-		y *= 18;
+		y = (y * 2000 * 9) / 440;
 	else
 		y *= 9;
 	if (!(ext[3] & 0x01))
-		z *= 18;
+		z = (z * 2000 * 9) / 440;
 	else
 		z *= 9;
 

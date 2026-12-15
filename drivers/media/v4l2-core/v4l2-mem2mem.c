@@ -17,7 +17,7 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 
-#include <media/videobuf2-v4l2.h>
+#include <media/videobuf2-core.h>
 #include <media/v4l2-mem2mem.h>
 #include <media/v4l2-dev.h>
 #include <media/v4l2-fh.h>
@@ -41,8 +41,6 @@ module_param(debug, bool, 0644);
 #define TRANS_QUEUED		(1 << 0)
 /* Instance is currently running in hardware */
 #define TRANS_RUNNING		(1 << 1)
-/* Instance is currently aborting */
-#define TRANS_ABORT		(1 << 2)
 
 
 /* Offset base for buffers on the destination queue - used to distinguish
@@ -97,7 +95,7 @@ EXPORT_SYMBOL(v4l2_m2m_get_vq);
  */
 void *v4l2_m2m_next_buf(struct v4l2_m2m_queue_ctx *q_ctx)
 {
-	struct v4l2_m2m_buffer *b;
+	struct v4l2_m2m_buffer *b = NULL;
 	unsigned long flags;
 
 	spin_lock_irqsave(&q_ctx->rdy_spinlock, flags);
@@ -119,7 +117,7 @@ EXPORT_SYMBOL_GPL(v4l2_m2m_next_buf);
  */
 void *v4l2_m2m_buf_remove(struct v4l2_m2m_queue_ctx *q_ctx)
 {
-	struct v4l2_m2m_buffer *b;
+	struct v4l2_m2m_buffer *b = NULL;
 	unsigned long flags;
 
 	spin_lock_irqsave(&q_ctx->rdy_spinlock, flags);
@@ -208,7 +206,7 @@ static void v4l2_m2m_try_run(struct v4l2_m2m_dev *m2m_dev)
  * An example of the above could be an instance that requires more than one
  * src/dst buffer per transaction.
  */
-void v4l2_m2m_try_schedule(struct v4l2_m2m_ctx *m2m_ctx)
+static void v4l2_m2m_try_schedule(struct v4l2_m2m_ctx *m2m_ctx)
 {
 	struct v4l2_m2m_dev *m2m_dev;
 	unsigned long flags_job, flags_out, flags_cap;
@@ -223,14 +221,6 @@ void v4l2_m2m_try_schedule(struct v4l2_m2m_ctx *m2m_ctx)
 	}
 
 	spin_lock_irqsave(&m2m_dev->job_spinlock, flags_job);
-
-	/* If the context is aborted then don't schedule it */
-	if (m2m_ctx->job_flags & TRANS_ABORT) {
-		spin_unlock_irqrestore(&m2m_dev->job_spinlock, flags_job);
-		dprintk("Aborted context\n");
-		return;
-	}
-
 	if (m2m_ctx->job_flags & TRANS_QUEUED) {
 		spin_unlock_irqrestore(&m2m_dev->job_spinlock, flags_job);
 		dprintk("On job queue already\n");
@@ -274,7 +264,6 @@ void v4l2_m2m_try_schedule(struct v4l2_m2m_ctx *m2m_ctx)
 
 	v4l2_m2m_try_run(m2m_dev);
 }
-EXPORT_SYMBOL_GPL(v4l2_m2m_try_schedule);
 
 /**
  * v4l2_m2m_cancel_job() - cancel pending jobs for the context
@@ -291,8 +280,6 @@ static void v4l2_m2m_cancel_job(struct v4l2_m2m_ctx *m2m_ctx)
 
 	m2m_dev = m2m_ctx->m2m_dev;
 	spin_lock_irqsave(&m2m_dev->job_spinlock, flags);
-
-	m2m_ctx->job_flags |= TRANS_ABORT;
 	if (m2m_ctx->job_flags & TRANS_RUNNING) {
 		spin_unlock_irqrestore(&m2m_dev->job_spinlock, flags);
 		m2m_dev->m2m_ops->job_abort(m2m_ctx->priv);
@@ -357,16 +344,9 @@ int v4l2_m2m_reqbufs(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
 		     struct v4l2_requestbuffers *reqbufs)
 {
 	struct vb2_queue *vq;
-	int ret;
 
 	vq = v4l2_m2m_get_vq(m2m_ctx, reqbufs->type);
-	ret = vb2_reqbufs(vq, reqbufs);
-	/* If count == 0, then the owner has released all buffers and he
-	   is no longer owner of the queue. Otherwise we have an owner. */
-	if (ret == 0)
-		vq->owner = reqbufs->count ? file->private_data : NULL;
-
-	return ret;
+	return vb2_reqbufs(vq, reqbufs);
 }
 EXPORT_SYMBOL_GPL(v4l2_m2m_reqbufs);
 
@@ -432,25 +412,6 @@ int v4l2_m2m_dqbuf(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
 	return vb2_dqbuf(vq, buf, file->f_flags & O_NONBLOCK);
 }
 EXPORT_SYMBOL_GPL(v4l2_m2m_dqbuf);
-
-/**
- * v4l2_m2m_prepare_buf() - prepare a source or destination buffer, depending on
- * the type
- */
-int v4l2_m2m_prepare_buf(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
-			 struct v4l2_buffer *buf)
-{
-	struct vb2_queue *vq;
-	int ret;
-
-	vq = v4l2_m2m_get_vq(m2m_ctx, buf->type);
-	ret = vb2_prepare_buf(vq, buf);
-	if (!ret)
-		v4l2_m2m_try_schedule(m2m_ctx);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_prepare_buf);
 
 /**
  * v4l2_m2m_create_bufs() - create a source or destination buffer, depending
@@ -519,15 +480,13 @@ int v4l2_m2m_streamoff(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
 	m2m_dev = m2m_ctx->m2m_dev;
 	spin_lock_irqsave(&m2m_dev->job_spinlock, flags_job);
 	/* We should not be scheduled anymore, since we're dropping a queue. */
-	if (m2m_ctx->job_flags & TRANS_QUEUED)
-		list_del(&m2m_ctx->queue);
+	INIT_LIST_HEAD(&m2m_ctx->queue);
 	m2m_ctx->job_flags = 0;
 
 	spin_lock_irqsave(&q_ctx->rdy_spinlock, flags);
 	/* Drop queue, since streamoff returns device to the same state as after
 	 * calling reqbufs. */
 	INIT_LIST_HEAD(&q_ctx->rdy_queue);
-	q_ctx->num_rdy = 0;
 	spin_unlock_irqrestore(&q_ctx->rdy_spinlock, flags);
 
 	if (m2m_dev->curr_ctx == m2m_ctx) {
@@ -583,25 +542,16 @@ unsigned int v4l2_m2m_poll(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
 		goto end;
 	}
 
-	spin_lock_irqsave(&src_q->done_lock, flags);
+	if (m2m_ctx->m2m_dev->m2m_ops->unlock)
+		m2m_ctx->m2m_dev->m2m_ops->unlock(m2m_ctx->priv);
+
 	if (list_empty(&src_q->done_list))
 		poll_wait(file, &src_q->done_wq, wait);
-	spin_unlock_irqrestore(&src_q->done_lock, flags);
-
-	spin_lock_irqsave(&dst_q->done_lock, flags);
-	if (list_empty(&dst_q->done_list)) {
-		/*
-		 * If the last buffer was dequeued from the capture queue,
-		 * return immediately. DQBUF will return -EPIPE.
-		 */
-		if (dst_q->last_buffer_dequeued) {
-			spin_unlock_irqrestore(&dst_q->done_lock, flags);
-			return rc | POLLIN | POLLRDNORM;
-		}
-
+	if (list_empty(&dst_q->done_list))
 		poll_wait(file, &dst_q->done_wq, wait);
-	}
-	spin_unlock_irqrestore(&dst_q->done_lock, flags);
+
+	if (m2m_ctx->m2m_dev->m2m_ops->lock)
+		m2m_ctx->m2m_dev->m2m_ops->lock(m2m_ctx->priv);
 
 	spin_lock_irqsave(&src_q->done_lock, flags);
 	if (!list_empty(&src_q->done_list))
@@ -729,13 +679,6 @@ struct v4l2_m2m_ctx *v4l2_m2m_ctx_init(struct v4l2_m2m_dev *m2m_dev,
 
 	if (ret)
 		goto err;
-	/*
-	 * If both queues use same mutex assign it as the common buffer
-	 * queues lock to the m2m context. This lock is used in the
-	 * v4l2_m2m_ioctl_* helpers.
-	 */
-	if (out_q_ctx->q.lock == cap_q_ctx->q.lock)
-		m2m_ctx->q_lock = out_q_ctx->q.lock;
 
 	return m2m_ctx;
 err:
@@ -766,15 +709,13 @@ EXPORT_SYMBOL_GPL(v4l2_m2m_ctx_release);
  *
  * Call from buf_queue(), videobuf_queue_ops callback.
  */
-void v4l2_m2m_buf_queue(struct v4l2_m2m_ctx *m2m_ctx,
-		struct vb2_v4l2_buffer *vbuf)
+void v4l2_m2m_buf_queue(struct v4l2_m2m_ctx *m2m_ctx, struct vb2_buffer *vb)
 {
-	struct v4l2_m2m_buffer *b = container_of(vbuf,
-				struct v4l2_m2m_buffer, vb);
+	struct v4l2_m2m_buffer *b = container_of(vb, struct v4l2_m2m_buffer, vb);
 	struct v4l2_m2m_queue_ctx *q_ctx;
 	unsigned long flags;
 
-	q_ctx = get_queue_ctx(m2m_ctx, vbuf->vb2_buf.vb2_queue->type);
+	q_ctx = get_queue_ctx(m2m_ctx, vb->vb2_queue->type);
 	if (!q_ctx)
 		return;
 
@@ -784,118 +725,4 @@ void v4l2_m2m_buf_queue(struct v4l2_m2m_ctx *m2m_ctx,
 	spin_unlock_irqrestore(&q_ctx->rdy_spinlock, flags);
 }
 EXPORT_SYMBOL_GPL(v4l2_m2m_buf_queue);
-
-/* Videobuf2 ioctl helpers */
-
-int v4l2_m2m_ioctl_reqbufs(struct file *file, void *priv,
-				struct v4l2_requestbuffers *rb)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_reqbufs(file, fh->m2m_ctx, rb);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_reqbufs);
-
-int v4l2_m2m_ioctl_create_bufs(struct file *file, void *priv,
-				struct v4l2_create_buffers *create)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_create_bufs(file, fh->m2m_ctx, create);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_create_bufs);
-
-int v4l2_m2m_ioctl_querybuf(struct file *file, void *priv,
-				struct v4l2_buffer *buf)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_querybuf(file, fh->m2m_ctx, buf);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_querybuf);
-
-int v4l2_m2m_ioctl_qbuf(struct file *file, void *priv,
-				struct v4l2_buffer *buf)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_qbuf(file, fh->m2m_ctx, buf);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_qbuf);
-
-int v4l2_m2m_ioctl_dqbuf(struct file *file, void *priv,
-				struct v4l2_buffer *buf)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_dqbuf(file, fh->m2m_ctx, buf);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_dqbuf);
-
-int v4l2_m2m_ioctl_prepare_buf(struct file *file, void *priv,
-			       struct v4l2_buffer *buf)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_prepare_buf(file, fh->m2m_ctx, buf);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_prepare_buf);
-
-int v4l2_m2m_ioctl_expbuf(struct file *file, void *priv,
-				struct v4l2_exportbuffer *eb)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_expbuf(file, fh->m2m_ctx, eb);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_expbuf);
-
-int v4l2_m2m_ioctl_streamon(struct file *file, void *priv,
-				enum v4l2_buf_type type)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_streamon(file, fh->m2m_ctx, type);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_streamon);
-
-int v4l2_m2m_ioctl_streamoff(struct file *file, void *priv,
-				enum v4l2_buf_type type)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_streamoff(file, fh->m2m_ctx, type);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_ioctl_streamoff);
-
-/*
- * v4l2_file_operations helpers. It is assumed here same lock is used
- * for the output and the capture buffer queue.
- */
-
-int v4l2_m2m_fop_mmap(struct file *file, struct vm_area_struct *vma)
-{
-	struct v4l2_fh *fh = file->private_data;
-
-	return v4l2_m2m_mmap(file, fh->m2m_ctx, vma);
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_fop_mmap);
-
-unsigned int v4l2_m2m_fop_poll(struct file *file, poll_table *wait)
-{
-	struct v4l2_fh *fh = file->private_data;
-	struct v4l2_m2m_ctx *m2m_ctx = fh->m2m_ctx;
-	unsigned int ret;
-
-	if (m2m_ctx->q_lock)
-		mutex_lock(m2m_ctx->q_lock);
-
-	ret = v4l2_m2m_poll(file, m2m_ctx, wait);
-
-	if (m2m_ctx->q_lock)
-		mutex_unlock(m2m_ctx->q_lock);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_fop_poll);
 

@@ -30,9 +30,10 @@
 #define XEN_PLATFORM_ERR_PROTOCOL -2
 #define XEN_PLATFORM_ERR_BLACKLIST -3
 
-#ifdef CONFIG_XEN_PVHVM
 /* store the value of xen_emul_unplug after the unplug is done */
-static int xen_platform_pci_unplug;
+int xen_platform_pci_unplug;
+EXPORT_SYMBOL_GPL(xen_platform_pci_unplug);
+#ifdef CONFIG_XEN_PVHVM
 static int xen_emul_unplug;
 
 static int check_platform_magic(void)
@@ -68,7 +69,7 @@ static int check_platform_magic(void)
 	return 0;
 }
 
-bool xen_has_pv_devices(void)
+bool xen_has_pv_devices()
 {
 	if (!xen_domain())
 		return false;

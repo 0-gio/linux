@@ -118,7 +118,7 @@
  *	       7	FPU/R4k timer
  *
  * We handle the IRQ according to _our_ priority (see setup.c),
- * then we just return.  If multiple IRQs are pending then we will
+ * then we just return.	 If multiple IRQs are pending then we will
  * just take another exception, big deal.
  */
 		.align	5
@@ -257,7 +257,7 @@
 		FEXPORT(cpu_all_int)		# HALT, timers, software junk
 		li	a0,DEC_CPU_IRQ_BASE
 		srl	t0,CAUSEB_IP
-		li	t1,CAUSEF_IP>>CAUSEB_IP	# mask
+		li	t1,CAUSEF_IP>>CAUSEB_IP # mask
 		b	1f
 		 li	t2,4			# nr of bits / 2
 
@@ -303,13 +303,8 @@ handle_it:
 
 #ifdef CONFIG_32BIT
 fpu:
-		lw	t0,fpu_kstat_irq
-		nop
-		lw	t1,(t0)
-		nop
-		addu	t1,1
 		j	handle_fpe_int
-		 sw	t1,(t0)
+		 nop
 #endif
 
 spurious:

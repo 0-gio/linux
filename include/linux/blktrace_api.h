@@ -89,7 +89,7 @@ static inline int blk_trace_init_sysfs(struct device *dev)
 #ifdef CONFIG_COMPAT
 
 struct compat_blk_user_trace_setup {
-	char name[BLKTRACE_BDEV_SIZE];
+	char name[32];
 	u16 act_mask;
 	u32 buf_size;
 	u32 buf_nr;

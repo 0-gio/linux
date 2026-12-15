@@ -1,3 +1,7 @@
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 #ifndef _LINUX_LINKAGE_H
 #define _LINUX_LINKAGE_H
 
@@ -6,10 +10,10 @@
 #include <linux/export.h>
 #include <asm/linkage.h>
 
-/* Some toolchains use other characters (e.g. '`') to mark new line in macro */
-#ifndef ASM_NL
-#define ASM_NL		 ;
-#endif
+
+/*
+#define notrace __attribute ((no_instrument_function))
+*/
 
 #ifdef __cplusplus
 #define CPP_ASMLINKAGE extern "C"
@@ -19,6 +23,10 @@
 
 #ifndef asmlinkage
 #define asmlinkage CPP_ASMLINKAGE
+#endif
+
+#ifndef prevent_tail_call
+# define prevent_tail_call(ret) do { } while (0)
 #endif
 
 #ifndef cond_syscall
@@ -80,21 +88,21 @@
 
 #ifndef ENTRY
 #define ENTRY(name) \
-	.globl name ASM_NL \
-	ALIGN ASM_NL \
-	name:
+  .globl name; \
+  ALIGN; \
+  name:
 #endif
 #endif /* LINKER_SCRIPT */
 
 #ifndef WEAK
 #define WEAK(name)	   \
-	.weak name ASM_NL   \
+	.weak name;	   \
 	name:
 #endif
 
 #ifndef END
 #define END(name) \
-	.size name, .-name
+  .size name, .-name
 #endif
 
 /* If symbol 'name' is treated as a subroutine (gets called, and returns)
@@ -103,10 +111,15 @@
  */
 #ifndef ENDPROC
 #define ENDPROC(name) \
-	.type name, @function ASM_NL \
-	END(name)
+  .type name, @function; \
+  END(name)
 #endif
 
+#endif
+
+#ifndef FASTCALL
+#define FASTCALL(x)	x
+#define fastcall
 #endif
 
 #endif

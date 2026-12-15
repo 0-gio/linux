@@ -26,6 +26,8 @@
 #include <linux/regulator/machine.h>
 #include <linux/slab.h>
 
+#include <mach/irqs.h>
+
 #include "core.h"
 #include "sh_pfc.h"
 
@@ -1177,7 +1179,7 @@ static const u16 pinmux_data[] = {
  */
 #define PIN_NUMBER(row, col)		(1000+((row)-1)*34+(col)-1)
 
-static const struct sh_pfc_pin pinmux_pins[] = {
+static struct sh_pfc_pin pinmux_pins[] = {
 	/* Table 25-1 (I/O and Pull U/D) */
 	SH73A0_PIN_I_PD(0),
 	SH73A0_PIN_I_PU(1),
@@ -3136,6 +3138,16 @@ static const struct sh_pfc_function pinmux_functions[] = {
 	SH_PFC_FUNCTION(usb),
 };
 
+#undef PORTCR
+#define PORTCR(nr, reg)							\
+	{								\
+		PINMUX_CFG_REG("PORT" nr "CR", reg, 8, 4) {		\
+			_PCRH(PORT##nr##_IN, 0, 0, PORT##nr##_OUT),	\
+				PORT##nr##_FN0, PORT##nr##_FN1,		\
+				PORT##nr##_FN2, PORT##nr##_FN3,		\
+				PORT##nr##_FN4, PORT##nr##_FN5,		\
+				PORT##nr##_FN6, PORT##nr##_FN7 }	\
+	}
 static const struct pinmux_cfg_reg pinmux_config_regs[] = {
 	PORTCR(0, 0xe6050000), /* PORT0CR */
 	PORTCR(1, 0xe6050001), /* PORT1CR */
@@ -3649,38 +3661,38 @@ static const struct pinmux_data_reg pinmux_data_regs[] = {
 };
 
 static const struct pinmux_irq pinmux_irqs[] = {
-	PINMUX_IRQ(11),		/* IRQ0 */
-	PINMUX_IRQ(10),		/* IRQ1 */
-	PINMUX_IRQ(149),	/* IRQ2 */
-	PINMUX_IRQ(224),	/* IRQ3 */
-	PINMUX_IRQ(159),	/* IRQ4 */
-	PINMUX_IRQ(227),	/* IRQ5 */
-	PINMUX_IRQ(147),	/* IRQ6 */
-	PINMUX_IRQ(150),	/* IRQ7 */
-	PINMUX_IRQ(223),	/* IRQ8 */
-	PINMUX_IRQ(56, 308),	/* IRQ9 */
-	PINMUX_IRQ(54),		/* IRQ10 */
-	PINMUX_IRQ(238),	/* IRQ11 */
-	PINMUX_IRQ(156),	/* IRQ12 */
-	PINMUX_IRQ(239),	/* IRQ13 */
-	PINMUX_IRQ(251),	/* IRQ14 */
-	PINMUX_IRQ(0),		/* IRQ15 */
-	PINMUX_IRQ(249),	/* IRQ16 */
-	PINMUX_IRQ(234),	/* IRQ17 */
-	PINMUX_IRQ(13),		/* IRQ18 */
-	PINMUX_IRQ(9),		/* IRQ19 */
-	PINMUX_IRQ(14),		/* IRQ20 */
-	PINMUX_IRQ(15),		/* IRQ21 */
-	PINMUX_IRQ(40),		/* IRQ22 */
-	PINMUX_IRQ(53),		/* IRQ23 */
-	PINMUX_IRQ(118),	/* IRQ24 */
-	PINMUX_IRQ(164),	/* IRQ25 */
-	PINMUX_IRQ(115),	/* IRQ26 */
-	PINMUX_IRQ(116),	/* IRQ27 */
-	PINMUX_IRQ(117),	/* IRQ28 */
-	PINMUX_IRQ(28),		/* IRQ29 */
-	PINMUX_IRQ(27),		/* IRQ30 */
-	PINMUX_IRQ(26),		/* IRQ31 */
+	PINMUX_IRQ(irq_pin(19), 9),
+	PINMUX_IRQ(irq_pin(1), 10),
+	PINMUX_IRQ(irq_pin(0), 11),
+	PINMUX_IRQ(irq_pin(18), 13),
+	PINMUX_IRQ(irq_pin(20), 14),
+	PINMUX_IRQ(irq_pin(21), 15),
+	PINMUX_IRQ(irq_pin(31), 26),
+	PINMUX_IRQ(irq_pin(30), 27),
+	PINMUX_IRQ(irq_pin(29), 28),
+	PINMUX_IRQ(irq_pin(22), 40),
+	PINMUX_IRQ(irq_pin(23), 53),
+	PINMUX_IRQ(irq_pin(10), 54),
+	PINMUX_IRQ(irq_pin(9), 56),
+	PINMUX_IRQ(irq_pin(26), 115),
+	PINMUX_IRQ(irq_pin(27), 116),
+	PINMUX_IRQ(irq_pin(28), 117),
+	PINMUX_IRQ(irq_pin(24), 118),
+	PINMUX_IRQ(irq_pin(6), 147),
+	PINMUX_IRQ(irq_pin(2), 149),
+	PINMUX_IRQ(irq_pin(7), 150),
+	PINMUX_IRQ(irq_pin(12), 156),
+	PINMUX_IRQ(irq_pin(4), 159),
+	PINMUX_IRQ(irq_pin(25), 164),
+	PINMUX_IRQ(irq_pin(8), 223),
+	PINMUX_IRQ(irq_pin(3), 224),
+	PINMUX_IRQ(irq_pin(5), 227),
+	PINMUX_IRQ(irq_pin(17), 234),
+	PINMUX_IRQ(irq_pin(11), 238),
+	PINMUX_IRQ(irq_pin(13), 239),
+	PINMUX_IRQ(irq_pin(16), 249),
+	PINMUX_IRQ(irq_pin(14), 251),
+	PINMUX_IRQ(irq_pin(9), 308),
 };
 
 /* -----------------------------------------------------------------------------
@@ -3690,7 +3702,7 @@ static const struct pinmux_irq pinmux_irqs[] = {
 static void sh73a0_vccq_mc0_endisable(struct regulator_dev *reg, bool enable)
 {
 	struct sh_pfc *pfc = reg->reg_data;
-	void __iomem *addr = pfc->windows[1].virt + 4;
+	void __iomem *addr = pfc->window[1].virt + 4;
 	unsigned long flags;
 	u32 value;
 
@@ -3723,7 +3735,7 @@ static int sh73a0_vccq_mc0_disable(struct regulator_dev *reg)
 static int sh73a0_vccq_mc0_is_enabled(struct regulator_dev *reg)
 {
 	struct sh_pfc *pfc = reg->reg_data;
-	void __iomem *addr = pfc->windows[1].virt + 4;
+	void __iomem *addr = pfc->window[1].virt + 4;
 	unsigned long flags;
 	u32 value;
 
@@ -3782,7 +3794,7 @@ static const unsigned int sh73a0_portcr_offsets[] = {
 
 static unsigned int sh73a0_pinmux_get_bias(struct sh_pfc *pfc, unsigned int pin)
 {
-	void __iomem *addr = pfc->windows->virt
+	void __iomem *addr = pfc->window->virt
 			   + sh73a0_portcr_offsets[pin >> 5] + pin;
 	u32 value = ioread8(addr) & PORTnCR_PULMD_MASK;
 
@@ -3800,7 +3812,7 @@ static unsigned int sh73a0_pinmux_get_bias(struct sh_pfc *pfc, unsigned int pin)
 static void sh73a0_pinmux_set_bias(struct sh_pfc *pfc, unsigned int pin,
 				   unsigned int bias)
 {
-	void __iomem *addr = pfc->windows->virt
+	void __iomem *addr = pfc->window->virt
 			   + sh73a0_portcr_offsets[pin >> 5] + pin;
 	u32 value = ioread8(addr) & ~PORTnCR_PULMD_MASK;
 
@@ -3820,36 +3832,54 @@ static void sh73a0_pinmux_set_bias(struct sh_pfc *pfc, unsigned int pin,
  * SoC information
  */
 
+struct sh73a0_pinmux_data {
+	struct regulator_dev *vccq_mc0;
+};
+
 static int sh73a0_pinmux_soc_init(struct sh_pfc *pfc)
 {
+	struct sh73a0_pinmux_data *data;
 	struct regulator_config cfg = { };
-	struct regulator_dev *vccq;
 	int ret;
+
+	data = devm_kzalloc(pfc->dev, sizeof(*data), GFP_KERNEL);
+	if (data == NULL)
+		return -ENOMEM;
 
 	cfg.dev = pfc->dev;
 	cfg.init_data = &sh73a0_vccq_mc0_init_data;
 	cfg.driver_data = pfc;
 
-	vccq = devm_regulator_register(pfc->dev, &sh73a0_vccq_mc0_desc, &cfg);
-	if (IS_ERR(vccq)) {
-		ret = PTR_ERR(vccq);
+	data->vccq_mc0 = regulator_register(&sh73a0_vccq_mc0_desc, &cfg);
+	if (IS_ERR(data->vccq_mc0)) {
+		ret = PTR_ERR(data->vccq_mc0);
 		dev_err(pfc->dev, "Failed to register VCCQ MC0 regulator: %d\n",
 			ret);
 		return ret;
 	}
 
+	pfc->soc_data = data;
+
 	return 0;
 }
 
-static const struct sh_pfc_soc_operations sh73a0_pfc_ops = {
+static void sh73a0_pinmux_soc_exit(struct sh_pfc *pfc)
+{
+	struct sh73a0_pinmux_data *data = pfc->soc_data;
+
+	regulator_unregister(data->vccq_mc0);
+}
+
+static const struct sh_pfc_soc_operations sh73a0_pinmux_ops = {
 	.init = sh73a0_pinmux_soc_init,
+	.exit = sh73a0_pinmux_soc_exit,
 	.get_bias = sh73a0_pinmux_get_bias,
 	.set_bias = sh73a0_pinmux_set_bias,
 };
 
 const struct sh_pfc_soc_info sh73a0_pinmux_info = {
 	.name = "sh73a0_pfc",
-	.ops = &sh73a0_pfc_ops,
+	.ops = &sh73a0_pinmux_ops,
 
 	.input = { PINMUX_INPUT_BEGIN, PINMUX_INPUT_END },
 	.output = { PINMUX_OUTPUT_BEGIN, PINMUX_OUTPUT_END },
@@ -3865,8 +3895,8 @@ const struct sh_pfc_soc_info sh73a0_pinmux_info = {
 	.cfg_regs = pinmux_config_regs,
 	.data_regs = pinmux_data_regs,
 
-	.pinmux_data = pinmux_data,
-	.pinmux_data_size = ARRAY_SIZE(pinmux_data),
+	.gpio_data = pinmux_data,
+	.gpio_data_size = ARRAY_SIZE(pinmux_data),
 
 	.gpio_irq = pinmux_irqs,
 	.gpio_irq_size = ARRAY_SIZE(pinmux_irqs),

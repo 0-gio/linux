@@ -21,6 +21,30 @@
 #include <linux/ktime.h>
 #include <linux/trace_clock.h>
 
+extern unsigned long long notrace avalanche_clock_p(void);
+u64 notrace trace_clock_p(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_p();
+	preempt_enable_notrace();
+
+	return clock;
+}
+
+extern unsigned long long notrace avalanche_clock_vp(void);
+u64 notrace trace_clock_vp(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_vp();
+	preempt_enable_notrace();
+
+	return clock;
+}
+
 /*
  * trace_clock_local(): the simplest and least coherent tracing clock.
  *
@@ -56,7 +80,6 @@ u64 notrace trace_clock(void)
 {
 	return local_clock();
 }
-EXPORT_SYMBOL_GPL(trace_clock);
 
 /*
  * trace_jiffy_clock(): Simply use jiffies as a clock counter.
@@ -69,7 +92,6 @@ u64 notrace trace_clock_jiffies(void)
 {
 	return jiffies_64_to_clock_t(jiffies_64 - INITIAL_JIFFIES);
 }
-EXPORT_SYMBOL_GPL(trace_clock_jiffies);
 
 /*
  * trace_clock_global(): special globally coherent trace clock
@@ -125,7 +147,6 @@ u64 notrace trace_clock_global(void)
 
 	return now;
 }
-EXPORT_SYMBOL_GPL(trace_clock_global);
 
 static atomic64_t trace_counter;
 

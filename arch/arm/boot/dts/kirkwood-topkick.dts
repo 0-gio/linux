@@ -14,11 +14,10 @@
 
 	chosen {
 		bootargs = "console=ttyS0,115200n8 earlyprintk";
-		stdout-path = &uart0;
 	};
 
 	ocp@f1000000 {
-		pinctrl: pin-controller@10000 {
+		pinctrl: pinctrl@10000 {
 			/*
 			 * Switch positions
 			 *
@@ -86,7 +85,40 @@
 		};
 
 		serial@12000 {
+			status = "ok";
+			pinctrl-0 = <&pmx_uart0>;
+			pinctrl-names = "default";
+		};
+
+		nand@3000000 {
 			status = "okay";
+			pinctrl-0 = <&pmx_nand>;
+			pinctrl-names = "default";
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x0000000 0x180000>;
+			};
+
+			partition@180000 {
+				label = "u-boot env";
+				reg = <0x0180000 0x20000>;
+			};
+
+			partition@200000 {
+				label = "uImage";
+				reg = <0x0200000 0x600000>;
+			};
+
+			partition@800000 {
+				label = "uInitrd";
+				reg = <0x0800000 0x1000000>;
+			};
+
+			partition@1800000 {
+				label = "rootfs";
+				reg = <0x1800000 0xe800000>;
+			};
 		};
 
 		sata@80000 {
@@ -95,7 +127,9 @@
 		};
 
 		i2c@11000 {
-			status = "okay";
+			status = "ok";
+			pinctrl-0 = <&pmx_twsi0>;
+			pinctrl-names = "default";
 		};
 
 		mvsdio@90000 {
@@ -128,25 +162,25 @@
 
 		disk {
 			label = "topkick:yellow:disk";
-			gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio0 21 1>;
 			linux,default-trigger = "ide-disk";
 		};
 		system2 {
 			label = "topkick:red:system";
-			gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 5 1>;
 		};
 		system {
 			label = "topkick:blue:system";
-			gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 6 1>;
 			default-state = "on";
 		};
 		wifi {
 			label = "topkick:green:wifi";
-			gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 7 1>;
 		};
 		wifi2 {
 			label = "topkick:yellow:wifi";
-			gpios = <&gpio1 16 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 16 1>;
 		};
 	};
 	regulators {
@@ -170,39 +204,11 @@
 	};
 };
 
-&nand {
-	status = "okay";
-
-	partition@0 {
-		label = "u-boot";
-		reg = <0x0000000 0x180000>;
-	};
-
-	partition@180000 {
-		label = "u-boot env";
-		reg = <0x0180000 0x20000>;
-	};
-
-	partition@200000 {
-		label = "uImage";
-		reg = <0x0200000 0x600000>;
-	};
-
-	partition@800000 {
-		label = "uInitrd";
-		reg = <0x0800000 0x1000000>;
-	};
-
-	partition@1800000 {
-		label = "rootfs";
-		reg = <0x1800000 0xe800000>;
-	};
-};
-
 &mdio {
 	status = "okay";
 
 	ethphy0: ethernet-phy@0 {
+		device_type = "ethernet-phy";
 		reg = <0>;
 	};
 };

@@ -8,13 +8,40 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
+
+/* Copyright 2008, Texas Instruments Incorporated
+ *
+ * This program has been modified from its original operation by 
+ * Texas Instruments to do the following:
+ * 
+ * Explanation of modification:
+ *  Increased stack size for lzma support
+ *  
+ *
+ * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
+ * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
+ * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+ * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
+ * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
+ * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+ * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+ * See The GNU General Public License for more details.
+ *
+ * These changes are covered under version 2 of the GNU General Public License,
+ * dated June 1991.
+ */ 
+
 #include <linux/linkage.h>
 #include <asm/assembler.h>
-#include <asm/v7m.h>
 
- AR_CLASS(	.arch	armv7-a	)
- M_CLASS(	.arch	armv7-m	)
+#define ATAG_CORE 0x54410001
+#define ATAG_MEM 0x54410002
 
+	.arch	armv7-a
 /*
  * Debugging stuff
  *
@@ -62,6 +89,11 @@
 #else
 		add	\rb, \rb, #0x00010000	@ Ser1
 #endif
+		.endm
+#elif defined(CONFIG_ARCH_S3C24XX)
+		.macro loadsp, rb, tmp
+		mov	\rb, #0x50000000
+		add	\rb, \rb, #0x4000 * CONFIG_S3C_LOWLEVEL_UART_PORT
 		.endm
 #else
 		.macro	loadsp,	rb, tmp
@@ -117,12 +149,7 @@
  * sort out different calling conventions
  */
 		.align
-		/*
-		 * Always enter in ARM state for CPUs that support the ARM ISA.
-		 * As of today (2014) that's exactly the members of the A and R
-		 * classes.
-		 */
- AR_CLASS(	.arm	)
+		.arm				@ Always enter in ARM state
 start:
 		.type	start,#function
 		.rept	7
@@ -130,25 +157,21 @@ start:
 		.endr
    ARM(		mov	r0, r0		)
    ARM(		b	1f		)
- THUMB(		badr	r12, 1f		)
+ THUMB(		adr	r12, BSYM(1f)	)
  THUMB(		bx	r12		)
 
-		.word	_magic_sig	@ Magic numbers to help the loader
-		.word	_magic_start	@ absolute load/run zImage address
-		.word	_magic_end	@ zImage end address
-		.word	0x04030201	@ endianness flag
-
+		.word	0x016f2818		@ Magic numbers to help the loader
+		.word	start			@ absolute load/run zImage address
+		.word	_edata			@ zImage end address
  THUMB(		.thumb			)
 1:
- ARM_BE8(	setend	be		)	@ go BE8 if compiled for BE8
- AR_CLASS(	mrs	r9, cpsr	)
+		mrs	r9, cpsr
 #ifdef CONFIG_ARM_VIRT_EXT
 		bl	__hyp_stub_install	@ get into SVC mode, reversibly
 #endif
 		mov	r7, r1			@ save architecture ID
 		mov	r8, r2			@ save atags pointer
 
-#ifndef CONFIG_CPU_V7M
 		/*
 		 * Booting from Angel - need to enter SVC mode and disable
 		 * FIQs/IRQs (numeric definitions from angel arm.h source).
@@ -164,7 +187,6 @@ not_angel:
 		safe_svcmode_maskall r0
 		msr	spsr_cxsf, r9		@ Save the CPU boot mode in
 						@ SPSR
-#endif
 		/*
 		 * Note that some cache flushing and other stuff may
 		 * be needed here - is there an Angel SWI call for this?
@@ -178,34 +200,45 @@ not_angel:
 		.text
 
 #ifdef CONFIG_AUTO_ZRELADDR
-		/*
-		 * Find the start of physical memory.  As we are executing
-		 * without the MMU on, we are in the physical address space.
-		 * We just need to get rid of any offset by aligning the
-		 * address.
-		 *
-		 * This alignment is a balance between the requirements of
-		 * different platforms - we have chosen 128MB to allow
-		 * platforms which align the start of their physical memory
-		 * to 128MB to use this feature, while allowing the zImage
-		 * to be placed within the first 128MB of memory on other
-		 * platforms.  Increasing the alignment means we place
-		 * stricter alignment requirements on the start of physical
-		 * memory, but relaxing it means that we break people who
-		 * are already placing their zImage in (eg) the top 64MB
-		 * of this range.
-		 */
-		mov	r4, pc
+		@ determine final kernel image address
+#ifdef CONFIG_ARM_PATCH_PHYS_VIRT
+		@ try get from atags first
+		ldr r0, [r8, #4]
+		ldr r1, =ATAG_CORE
+		cmp r0, r1
+		bne 4f	@ atag_core not found. not a atags list
+		mov r0, r8  @ atags pointer. r0 = current atag pointer
+		mov r1, #-1	@ keeps minimal address from all mem atags
+1:		ldr r2, [r0, #4]	@ atag.hdr.tag
+		cmp r2, #0	@ atag_none
+		beq 3f
+		ldr r3, =ATAG_MEM
+		cmp r2, r3
+		bne 2f
+		ldr r2, [r0, #0xc]	@ mem start (skip hdr + mem.size)
+		cmp r2, r1
+		bhi 2f
+		mov r1, r2
+2:		ldr r3, [r0, #0]	@ atag size
+		mov r3, r3, LSL#2
+		add r0, r0, r3
+		b 1b
+3:		mov r4, r1
+		adds r1, r1, #1	@ check if it's still -1
+		bne 1f
+
+		@ so we have failed to take start mem from atags, try mask
+#endif
+4:		mov	r4, pc
 		and	r4, r4, #0xf8000000
-		/* Determine final kernel image address. */
-		add	r4, r4, #TEXT_OFFSET
+1:		add	r4, r4, #TEXT_OFFSET
 #else
 		ldr	r4, =zreladdr
 #endif
 
 		/*
 		 * Set up a page table only if it won't overwrite ourself.
-		 * That means r4 < pc || r4 - 16k page directory > &_end.
+		 * That means r4 < pc && r4 - 16k page directory > &_end.
 		 * Given that r4 > &_end is most unfrequent, we add a rough
 		 * additional 1MB of room for a possible appended DTB.
 		 */
@@ -290,37 +323,16 @@ restart:	adr	r0, LC0
 		 * OK... Let's do some funky business here.
 		 * If we do have a DTB appended to zImage, and we do have
 		 * an ATAG list around, we want the later to be translated
-		 * and folded into the former here. No GOT fixup has occurred
-		 * yet, but none of the code we're about to call uses any
-		 * global variable.
+		 * and folded into the former here.  To be on the safe side,
+		 * let's temporarily move  the stack away into the malloc
+		 * area.  No GOT fixup has occurred yet, but none of the
+		 * code we're about to call uses any global variable.
 		*/
-
-		/* Get the initial DTB size */
-		ldr	r5, [r6, #4]
-#ifndef __ARMEB__
-		/* convert to little endian */
-		eor	r1, r5, r5, ror #16
-		bic	r1, r1, #0x00ff0000
-		mov	r5, r5, ror #8
-		eor	r5, r5, r1, lsr #8
-#endif
-		/* 50% DTB growth should be good enough */
-		add	r5, r5, r5, lsr #1
-		/* preserve 64-bit alignment */
-		add	r5, r5, #7
-		bic	r5, r5, #7
-		/* clamp to 32KB min and 1MB max */
-		cmp	r5, #(1 << 15)
-		movlo	r5, #(1 << 15)
-		cmp	r5, #(1 << 20)
-		movhi	r5, #(1 << 20)
-		/* temporarily relocate the stack past the DTB work space */
-		add	sp, sp, r5
-
+		add	sp, sp, #0x10000
 		stmfd	sp!, {r0-r3, ip, lr}
 		mov	r0, r8
 		mov	r1, r6
-		mov	r2, r5
+		sub	r2, sp, r6
 		bl	atags_to_fdt
 
 		/*
@@ -333,11 +345,11 @@ restart:	adr	r0, LC0
 		bic	r0, r0, #1
 		add	r0, r0, #0x100
 		mov	r1, r6
-		mov	r2, r5
+		sub	r2, sp, r6
 		bleq	atags_to_fdt
 
 		ldmfd	sp!, {r0-r3, ip, lr}
-		sub	sp, sp, r5
+		sub	sp, sp, #0x10000
 #endif
 
 		mov	r8, r6			@ use the appended device tree
@@ -354,7 +366,7 @@ restart:	adr	r0, LC0
 		subs	r1, r5, r1
 		addhi	r9, r9, r1
 
-		/* Get the current DTB size */
+		/* Get the dtb's size */
 		ldr	r5, [r6, #4]
 #ifndef __ARMEB__
 		/* convert r5 (dtb size) to little endian */
@@ -447,7 +459,7 @@ dtb_check_done:
 
 		bl	cache_clean_flush
 
-		badr	r0, restart
+		adr	r0, BSYM(restart)
 		add	r0, r0, r6
 		mov	pc, r0
 
@@ -744,7 +756,9 @@ __armv4_mmu_cache_on:
 		mrc	p15, 0, r0, c1, c0, 0	@ read control reg
 		orr	r0, r0, #0x5000		@ I-cache enable, RR cache replacement
 		orr	r0, r0, #0x0030
- ARM_BE8(	orr	r0, r0, #1 << 25 )	@ big-endian page tables
+#ifdef CONFIG_CPU_ENDIAN_BE8
+		orr	r0, r0, #1 << 25	@ big-endian page tables
+#endif
 		bl	__common_mmu_cache_on
 		mov	r0, #0
 		mcr	p15, 0, r0, c8, c7, 0	@ flush I,D TLBs
@@ -771,7 +785,9 @@ __armv7_mmu_cache_on:
 		orr	r0, r0, #1 << 22	@ U (v6 unaligned access model)
 						@ (needed for ARM1176)
 #ifdef CONFIG_MMU
- ARM_BE8(	orr	r0, r0, #1 << 25 )	@ big-endian page tables
+#ifdef CONFIG_CPU_ENDIAN_BE8
+		orr	r0, r0, #1 << 25	@ big-endian page tables
+#endif
 		mrcne   p15, 0, r6, c2, c0, 2   @ read ttb control reg
 		orrne	r0, r0, #1		@ MMU enabled
 		movne	r1, #0xfffffffd		@ domain 0 = client
@@ -837,16 +853,6 @@ __common_mmu_cache_on:
 call_cache_fn:	adr	r12, proc_types
 #ifdef CONFIG_CPU_CP15
 		mrc	p15, 0, r9, c0, c0	@ get processor ID
-#elif defined(CONFIG_CPU_V7M)
-		/*
-		 * On v7-M the processor id is located in the V7M_SCB_CPUID
-		 * register, but as cache handling is IMPLEMENTATION DEFINED on
-		 * v7-M (if existant at all) we just return early here.
-		 * If V7M_SCB_CPUID were used the cpu ID functions (i.e.
-		 * __armv7_mmu_cache_{on,off,flush}) would be selected which
-		 * use cp15 registers that are not implemented on v7-M.
-		 */
-		bx	lr
 #else
 		ldr	r9, =CONFIG_PROCESSOR_ID
 #endif
@@ -1347,13 +1353,16 @@ __hyp_reentry_vectors:
 
 __enter_kernel:
 		mov	r0, #0			@ must be 0
- ARM(		mov	pc, r4		)	@ call kernel
- M_CLASS(	add	r4, r4, #1	)	@ enter in Thumb mode for M class
- THUMB(		bx	r4		)	@ entry point is always ARM for A/R classes
+ ARM(		mov	pc, r4	)		@ call kernel
+ THUMB(		bx	r4	)		@ entry point is always ARM
 
 reloc_code_end:
 
 		.align
 		.section ".stack", "aw", %nobits
+#ifndef CONFIG_KERNEL_COMPRESS_7ZIP
 .L_user_stack:	.space	4096
+#else
+.L_user_stack:	.space	8192
+#endif
 .L_user_stack_end:

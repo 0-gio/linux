@@ -16,7 +16,7 @@ void arch_jump_label_transform(struct jump_entry *entry,
 	u32 *insn = (u32 *) (unsigned long) entry->code;
 	u32 val;
 
-	if (type == JUMP_LABEL_JMP) {
+	if (type == JUMP_LABEL_ENABLE) {
 		s32 off = (s32)entry->target - (s32)entry->code;
 		bool use_v9_branch = false;
 

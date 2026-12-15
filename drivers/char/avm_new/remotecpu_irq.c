@@ -1,21 +1,6 @@
-/**
- *
- *   Copyright (C) 2014 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2014-2019 AVM GmbH <fritzbox_info@avm.de> */
+
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -64,16 +49,16 @@
  */
 
 #if defined(CONFIG_X86)
-#define INT_REMOTECPU_TO_HOSTCPU_MASK		BOOTCFG_REG_SW_INT1_ARM11_2_ATOM_MASK
-#define INT_HOSTCPU_TO_REMOTECPU_MASK		BOOTCFG_REG_SW_INT_ATOM_2_ARM11_INTC_MASK
-#define VAL_ENDIAN(val)						cpu_to_be32(val)
-#define VAL_ENDIAN16(val)					cpu_to_be16(val)
+#define INT_REMOTECPU_TO_HOSTCPU_MASK BOOTCFG_REG_SW_INT1_ARM11_2_ATOM_MASK
+#define INT_HOSTCPU_TO_REMOTECPU_MASK BOOTCFG_REG_SW_INT_ATOM_2_ARM11_INTC_MASK
+#define VAL_ENDIAN(val)               cpu_to_be32(val)
+#define VAL_ENDIAN16(val)             cpu_to_be16(val)
 #else /*--- #if defined(CONFIG_X86) ---*/
-#define INT_REMOTECPU_TO_HOSTCPU_MASK		BOOTCFG_REG_SW_INT_ATOM_2_ARM11_INTC_MASK
-#define INT_HOSTCPU_TO_REMOTECPU_MASK		BOOTCFG_REG_SW_INT1_ARM11_2_ATOM_MASK
-#define VAL_ENDIAN(val)					    (val)
-#define VAL_ENDIAN16(val)					(val)
-#endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_X86) ---*/
+#define INT_REMOTECPU_TO_HOSTCPU_MASK BOOTCFG_REG_SW_INT_ATOM_2_ARM11_INTC_MASK
+#define INT_HOSTCPU_TO_REMOTECPU_MASK BOOTCFG_REG_SW_INT1_ARM11_2_ATOM_MASK
+#define VAL_ENDIAN(val)               (val)
+#define VAL_ENDIAN16(val)             (val)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
 
 static DEFINE_SEMAPHORE(remotecpuirq_sema);
 
@@ -93,11 +78,13 @@ static struct _remotecpu_irq {
  * Returncode vom Handler wird NICHT ausgewertet (dient nur zur Komaptibilität mit request_irq())
  * -> gleicher Handler verwendbar
  */
-int request_remotecpu_irqhandler(int irq, int (*remotecpu_handler) (int irq, void *ref), void *ref)
+int request_remotecpu_irqhandler(int irq,
+				 int (*remotecpu_handler)(int irq, void *ref),
+				 void *ref)
 {
 	struct _remotecpu_irq *prcirq;
 
-	   /*---	pr_err("%s: irq=%d\n", __func__, irq); ---*/
+	/*---	pr_err("%s: irq=%d\n", __func__, irq); ---*/
 	if (((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
 		pr_err("%s remote-irq %d exceed range\n", __func__, irq);
 		return -EINVAL;
@@ -201,7 +188,7 @@ unsigned int handle_remotecpuirq(unsigned int cause)
 
 	cause = VAL_ENDIAN(cause);
 	shift = ffs(mask) - 1;
-/*--- pr_err("%s: cause=%x mask=%x shift=%d\n", __func__, cause, INT_REMOTECPU_TO_HOSTCPU_MASK, shift); ---*/
+	/*--- pr_err("%s: cause=%x mask=%x shift=%d\n", __func__, cause, INT_REMOTECPU_TO_HOSTCPU_MASK, shift); ---*/
 	mask >>= shift;
 	cause >>= shift;
 	while (mask && cause) {
@@ -209,12 +196,16 @@ unsigned int handle_remotecpuirq(unsigned int cause)
 			int erg = (mask & cause) & 1;
 
 			if (erg) {
-				struct _remotecpu_irq *prcirq = &remotecpu_irq[irq];
+				struct _remotecpu_irq *prcirq =
+					&remotecpu_irq[irq];
 
 				atomic_set(&prcirq->pending, 1);
-				if (atomic_read(&prcirq->enable) && atomic_read(&prcirq->used) && prcirq->remotecpu_handler) {
+				if (atomic_read(&prcirq->enable) &&
+				    atomic_read(&prcirq->used) &&
+				    prcirq->remotecpu_handler) {
 					/*--- pr_err("%s: irq=%d ref=%p\n", __func__, irq, prcirq->ref); ---*/
-					(void)prcirq->remotecpu_handler(irq, prcirq->ref);
+					(void)prcirq->remotecpu_handler(
+						irq, prcirq->ref);
 				}
 				atomic_set(&prcirq->pending, 0);
 				handled |= 1 << shift;
@@ -225,7 +216,7 @@ unsigned int handle_remotecpuirq(unsigned int cause)
 		cause >>= 1;
 		shift++;
 	}
-/*--- pr_err("%s: done handled=%x\n", __func__, VAL_ENDIAN(handled)); ---*/
+	/*--- pr_err("%s: done handled=%x\n", __func__, VAL_ENDIAN(handled)); ---*/
 	return VAL_ENDIAN(handled);
 }
 EXPORT_SYMBOL(handle_remotecpuirq);
@@ -239,7 +230,8 @@ static volatile unsigned long irq_bits;
 
 /**
  */
-static void trigger_remotecpu_from_wq_context(struct work_struct *wq __maybe_unused)
+static void
+trigger_remotecpu_from_wq_context(struct work_struct *wq __maybe_unused)
 {
 	unsigned int shift, val, irq;
 
@@ -251,17 +243,19 @@ static void trigger_remotecpu_from_wq_context(struct work_struct *wq __maybe_unu
 #if defined(REMOTE_EVENT_PUMA7_X86)
 			//send the irq as normal event-> hw mailbox will take care of irq
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
+			npcpu_appcpu_mbx_send_notification(
+				BOOTCFG_REG_SW_INT_SET, &val);
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
+			arm_atom_mbx_send_notification_over_hw_mbox(
+				BOOTCFG_REG_SW_INT1_SET, &val);
 #endif
 		}
 	}
 }
 
 static DECLARE_WORK(wq_trigger_remotecpu, trigger_remotecpu_from_wq_context);
-#endif/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
+#endif /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
 
 /**
  * Remote-CPU triggern
@@ -290,11 +284,12 @@ void trigger_remotecpuirq(unsigned int irq)
 		return;
 	}
 #if defined(REMOTE_EVENT_PUMA7_X86)
-		/*---pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
+	/*---pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
 	//send the irq as normal event-> hw mailbox will take care of irq
 	npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
-	arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
+	arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET,
+						    &val);
 #endif
 #else
 	spin_lock_irqsave(&trigger_lock, flags);
@@ -309,7 +304,7 @@ void trigger_remotecpuirq(unsigned int irq)
 	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, val);
 #else
 #warning REMOTE_... not defined
-#endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_X86) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
 	spin_unlock_irqrestore(&trigger_lock, flags);
 #endif
 }

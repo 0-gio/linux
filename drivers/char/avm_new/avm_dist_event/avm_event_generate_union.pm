@@ -27,11 +27,11 @@ sub union_erzeugen {
         if(defined($U->{ab_version}) and ($U->{ab_version} > $version)) {
             next;
         }
-        $::defines{$U->{name}} = { 
-            "name" => $U->{name}, 
-            "pos" => 10000, 
-            "basetype" => "union", 
-            "print" => "yes", 
+        $::defines{$U->{name}} = {
+            "name" => $U->{name},
+            "pos" => 10000,
+            "basetype" => "union",
+            "print" => "yes",
             "depend_types" => []
         };
 		if(defined($U->{selecttype})) {

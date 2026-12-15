@@ -1,22 +1,6 @@
-/*
- *
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
-#if defined(CONFIG_AVM_WATCHDOG)
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
+
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -47,21 +31,23 @@
 
 #if defined(AVM_WATCHDOG_DEBUG)
 
-#define DBG_ERR(args...)  pr_err(args)
-#define DBG_INFO(args...)  pr_info(args)
+#define DBG_ERR(args...) pr_err(args)
+#define DBG_INFO(args...) pr_info(args)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG_ERR(args...)  no_printk(args)
-#define DBG_INFO(args...)  no_printk(args)
-#endif	/*--- #else ---*/		 /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#define DBG_ERR(args...) no_printk(args)
+#define DBG_INFO(args...) no_printk(args)
+#endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 static atomic_t nmi_trigger_once;
 static atomic_t wdt_active;
-static int nmi_notify_first(struct notifier_block *self, unsigned long dummy, void *param);
-static int nmi_notify_last(struct notifier_block *self, unsigned long dummy, void *param);
+static int nmi_notify_first(struct notifier_block *self, unsigned long dummy,
+			    void *param);
+static int nmi_notify_last(struct notifier_block *self, unsigned long dummy,
+			   void *param);
 
 static struct notifier_block nmi_nb[2] = {
-	{ .notifier_call = nmi_notify_first, .priority = INT_MAX},
-	{ .notifier_call = nmi_notify_last,  .priority = 0},
+	{ .notifier_call = nmi_notify_first, .priority = INT_MAX },
+	{ .notifier_call = nmi_notify_last, .priority = 0 },
 };
 
 /**
@@ -78,8 +64,8 @@ static void wdt_prewarning_limit(int pwl)
 	wdt_cr = *IFX_WDT_CR;
 	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	wdt_cr &= 0xff00ffff;	//(!IFX_WDT_CR_PW_SET(0xff));
-	wdt_cr &= 0xf3ffffff;	//(!IFX_WDT_CR_PWL_SET(3));
+	wdt_cr &= 0xff00ffff; //(!IFX_WDT_CR_PW_SET(0xff));
+	wdt_cr &= 0xf3ffffff; //(!IFX_WDT_CR_PWL_SET(3));
 	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | IFX_WDT_CR_PWL_SET(pwl));
 
 	/* Set reload value in second password access */
@@ -100,9 +86,10 @@ static void wdt_set_clkdiv(int clkdiv)
 	wdt_cr = *IFX_WDT_CR;
 	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	wdt_cr &= 0xff00ffff;	//(!IFX_WDT_CR_PW_SET(0xff));
-	wdt_cr &= 0xfcffffff;	//(!IFX_WDT_CR_CLKDIV_SET(3));
-	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | IFX_WDT_CR_CLKDIV_SET(clkdiv));
+	wdt_cr &= 0xff00ffff; //(!IFX_WDT_CR_PW_SET(0xff));
+	wdt_cr &= 0xfcffffff; //(!IFX_WDT_CR_CLKDIV_SET(3));
+	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) |
+		   IFX_WDT_CR_CLKDIV_SET(clkdiv));
 
 	/* Set reload value in second password access */
 	*IFX_WDT_CR = wdt_cr;
@@ -158,7 +145,8 @@ static int wdt_enable(unsigned int timeout)
 	if (wdt_reload > 0xFFFF) {
 		DBG_ERR("[ifx:watchdog] timeout too large %d\n", timeout);
 
-		DBG_ERR("[ifx:watchdog] wdt_pwl=0x%x, wdt_clkdiv=%d, ffpi=%d, wdt_reload = 0x%x\n", wdt_pwl, wdt_clkdiv, ffpi, wdt_reload);
+		DBG_ERR("[ifx:watchdog] wdt_pwl=0x%x, wdt_clkdiv=%d, ffpi=%d, wdt_reload = 0x%x\n",
+			wdt_pwl, wdt_clkdiv, ffpi, wdt_reload);
 
 		return -EINVAL;
 	}
@@ -167,9 +155,13 @@ static int wdt_enable(unsigned int timeout)
 	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
 	wdt_cr = *IFX_WDT_CR;
-	wdt_cr &= (!IFX_WDT_CR_PW_SET(0xff) & !IFX_WDT_CR_PWL_SET(0x3) & !IFX_WDT_CR_CLKDIV_SET(0x3) & !IFX_WDT_CR_RELOAD_SET(0xffff));
+	wdt_cr &=
+		(!IFX_WDT_CR_PW_SET(0xff) & !IFX_WDT_CR_PWL_SET(0x3) &
+		 !IFX_WDT_CR_CLKDIV_SET(0x3) & !IFX_WDT_CR_RELOAD_SET(0xffff));
 
-	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | IFX_WDT_CR_PWL_SET(pwl) | IFX_WDT_CR_CLKDIV_SET(clkdiv) | IFX_WDT_CR_RELOAD_SET(wdt_reload) | IFX_WDT_CR_GEN);
+	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | IFX_WDT_CR_PWL_SET(pwl) |
+		   IFX_WDT_CR_CLKDIV_SET(clkdiv) |
+		   IFX_WDT_CR_RELOAD_SET(wdt_reload) | IFX_WDT_CR_GEN);
 
 	/* Set reload value in second password access */
 	*IFX_WDT_CR = wdt_cr;
@@ -187,13 +179,15 @@ void ar7wdt_hw_init(void)
 	atomic_set(&nmi_trigger_once, 0);
 	/*--- Setting first Password part: ---*/
 	DBG_INFO("[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
-	wdt_set_clkdiv(3);	 /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
-	wdt_prewarning_limit(3); /*--- 0x1000 Watchdog-Clock-Ticks => 5.5 Sekunden (bei 750 Hz Clock) ---*/
+	wdt_set_clkdiv(
+		3); /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
+	wdt_prewarning_limit(
+		3); /*--- 0x1000 Watchdog-Clock-Ticks => 5.5 Sekunden (bei 750 Hz Clock) ---*/
 	wdt_enable(WDT_TIMEOUT_SEC);
 	/*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xBE); ---*/
 	/*--- Setting second Password part & configuring: ---*/
 	/*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xDC) | *IFX_WDT_CR  | IFX_WDT_CR_GEN; ---*/
-			 /*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
+	/*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
 	DBG_INFO("[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
 	DBG_ERR("[ifx:watchdog] status: 0x%x ...\n", *IFX_WDT_SR);
 
@@ -250,33 +244,40 @@ void ar7wdt_hw_trigger(void)
 		return;
 	}
 	status = *IFX_WDT_SR;
-	DBG_ERR("[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", status, status & 0xFFFF, status & IFX_WDT_SR_PRW ? "warned " : "",
-		!(status & IFX_WDT_SR_EN) ? "disabled " : "", status & IFX_WDT_SR_EXP ? "overflow" : "");
+	DBG_ERR("[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n",
+		status, status & 0xFFFF,
+		status & IFX_WDT_SR_PRW ? "warned " : "",
+		!(status & IFX_WDT_SR_EN) ? "disabled " : "",
+		status & IFX_WDT_SR_EXP ? "overflow" : "");
 
 	wdt_enable(WDT_TIMEOUT_SEC);
 
 	status = *IFX_WDT_SR;
-	DBG_ERR("[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", status, status & 0xFFFF, status & IFX_WDT_SR_PRW ? "warned " : "",
-		!(status & IFX_WDT_SR_EN) ? "disabled " : "", status & IFX_WDT_SR_EXP ? "overflow" : "");
-
+	DBG_ERR("[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n",
+		status, status & 0xFFFF,
+		status & IFX_WDT_SR_PRW ? "warned " : "",
+		!(status & IFX_WDT_SR_EN) ? "disabled " : "",
+		status & IFX_WDT_SR_EXP ? "overflow" : "");
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
 /**
  */
-static int nmi_notify_first(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, void *param)
+static int nmi_notify_first(struct notifier_block *self __maybe_unused,
+			    unsigned long dummy __maybe_unused, void *param)
 {
 	struct pt_regs *regs = (struct pt_regs *)param;
-	struct task_struct *curr __attribute__ ((unused));
+	struct task_struct *curr __attribute__((unused));
 	unsigned int status;
 
 	if (regs)
-		regs->cp0_epc = read_c0_errorepc();  /*--- damit backtrace vernuenftig funktioniert ---*/
-	*IFX_NMI_CR = (1 << 31);  /*--- clear NMI-IrqStatus ---*/
+		regs->cp0_epc =
+			read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
+	*IFX_NMI_CR = (1 << 31); /*--- clear NMI-IrqStatus ---*/
 	status = read_c0_status();
-	status &= ~(1 << 0);	/* disable all interrupts */
-	status &= ~(1 << 19);	/* reset NMI status */
-	status &= ~(1 << 22);	/* bootstrap bit BEV zurücksetzen */
+	status &= ~(1 << 0); /* disable all interrupts */
+	status &= ~(1 << 19); /* reset NMI status */
+	status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
 	/**
 	 * mbahr:
 	 *   Doku MIPS32 4KE Processor Cores Software User's Manual:
@@ -296,7 +297,9 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused, unsigned
 	 *		....
 	 *		-> NMI setzt EXL!!!!!!
 	 */
-	status &= ~(1 << 1);	/* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher) */
+	status &= ~(
+		1
+		<< 1); /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher) */
 	write_c0_status(status);
 	if (atomic_add_return(1, &nmi_trigger_once) > 1) {
 		for (;;)
@@ -308,7 +311,8 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused, unsigned
 
 /**
  */
-static int nmi_notify_last(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, void *param)
+static int nmi_notify_last(struct notifier_block *self __maybe_unused,
+			   unsigned long dummy __maybe_unused, void *param)
 {
 	struct pt_regs *regs = (struct pt_regs *)param;
 	char str[100];
@@ -317,9 +321,9 @@ static int nmi_notify_last(struct notifier_block *self __maybe_unused, unsigned 
 	console_verbose();
 	avm_stack_check(NULL);
 
-	printk_avm_console_bend(0);	/* force serial-output */
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS", smp_processor_id(), (void *)read_c0_errorepc());
+	printk_avm_console_bend(0); /* force serial-output */
+	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS",
+		 smp_processor_id(), (void *)read_c0_errorepc());
 	die(str, regs);
 	return NOTIFY_STOP;
 }
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/

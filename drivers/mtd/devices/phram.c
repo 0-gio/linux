@@ -14,10 +14,14 @@
  * Example:
  *	phram=swap,64Mi,128Mi phram=test,900Mi,1Mi
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
-#include <linux/io.h>
+#include <asm/io.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
@@ -25,6 +29,10 @@
 #include <linux/moduleparam.h>
 #include <linux/slab.h>
 #include <linux/mtd/mtd.h>
+#include <linux/mtd/partitions.h>
+#include <linux/ctype.h>
+
+#include "../mtdcore.h"
 
 struct phram_mtd_list {
 	struct mtd_info mtd;
@@ -32,6 +40,7 @@ struct phram_mtd_list {
 };
 
 static LIST_HEAD(phram_list);
+static struct mtd_info *curr_mtd = NULL;
 
 static int phram_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -94,7 +103,7 @@ static void unregister_devices(void)
 	}
 }
 
-static int register_device(char *name, phys_addr_t start, size_t len)
+static int register_device(char *name, unsigned long start, unsigned long len)
 {
 	struct phram_mtd_list *new;
 	int ret = -ENOMEM;
@@ -125,10 +134,14 @@ static int register_device(char *name, phys_addr_t start, size_t len)
 	new->mtd.writesize = 1;
 
 	ret = -EAGAIN;
-	if (mtd_device_register(&new->mtd, NULL, 0)) {
-		pr_err("Failed to register new device\n");
+	if (add_mtd_device(&new->mtd))
+	{
+		pr_err("Failed to register new device (add_mtd_device)\n");
 		goto out2;
 	}
+
+    /* Save for later use */
+    curr_mtd = &new->mtd;
 
 	list_add_tail(&new->list, &phram_list);
 	return 0;
@@ -141,35 +154,39 @@ out0:
 	return ret;
 }
 
-static int parse_num64(uint64_t *num64, char *token)
+static int ustrtoul(const char *cp, char **endp, unsigned int base)
 {
-	size_t len;
-	int shift = 0;
-	int ret;
+	unsigned long result = simple_strtoul(cp, endp, base);
 
-	len = strlen(token);
+	switch (**endp) {
+	case 'G':
+		result *= 1024;
+	case 'M':
+		result *= 1024;
+	case 'k':
+		result *= 1024;
 	/* By dwmw2 editorial decree, "ki", "Mi" or "Gi" are to be used. */
-	if (len > 2) {
-		if (token[len - 1] == 'i') {
-			switch (token[len - 2]) {
-			case 'G':
-				shift += 10;
-			case 'M':
-				shift += 10;
-			case 'k':
-				shift += 10;
-				token[len - 2] = 0;
-				break;
-			default:
-				return -EINVAL;
-			}
-		}
+		if ((*endp)[1] == 'i')
+			(*endp) += 2;
 	}
+	return result;
+}
 
-	ret = kstrtou64(token, 0, num64);
-	*num64 <<= shift;
+static int parse_num32(uint32_t *num32, const char *token)
+{
+	char *endp;
+	unsigned long n;
+    int base = 0;
 
-	return ret;
+    if (token[0] == '0' && toupper(token[1]) == 'X')
+        base = 16;
+
+    n = ustrtoul(token, &endp, base);
+	if (*endp)
+		return -EINVAL;
+
+	*num32 = n;
+	return 0;
 }
 
 static int parse_name(char **pname, const char *token)
@@ -181,9 +198,11 @@ static int parse_name(char **pname, const char *token)
 	if (len > 64)
 		return -ENOSPC;
 
-	name = kstrdup(token, GFP_KERNEL);
+	name = kmalloc(len, GFP_KERNEL);
 	if (!name)
 		return -ENOMEM;
+
+	strcpy(name, token);
 
 	*pname = name;
 	return 0;
@@ -193,7 +212,6 @@ static int parse_name(char **pname, const char *token)
 static inline void kill_final_newline(char *str)
 {
 	char *newline = strrchr(str, '\n');
-
 	if (newline && !newline[1])
 		*newline = 0;
 }
@@ -204,27 +222,25 @@ static inline void kill_final_newline(char *str)
 	return 1;		\
 } while (0)
 
-#ifndef MODULE
-static int phram_init_called;
 /*
  * This shall contain the module parameter if any. It is of the form:
  * - phram=<device>,<address>,<size> for module case
  * - phram.phram=<device>,<address>,<size> for built-in case
- * We leave 64 bytes for the device name, 20 for the address and 20 for the
+ * We leave 64 bytes for the device name, 12 for the address and 12 for the
  * size.
  * Example: phram.phram=rootfs,0xa0000000,512Mi
  */
-static char phram_paramline[64 + 20 + 20];
-#endif
+static __initdata char phram_paramline[64+12+12];
 
-static int phram_setup(const char *val)
+static int __init phram_setup(const char *val)
 {
-	char buf[64 + 20 + 20], *str = buf;
+	char buf[64+12+12], *str = buf;
 	char *token[3];
 	char *name;
-	uint64_t start;
-	uint64_t len;
+	uint32_t start;
+	uint32_t len;
 	int i, ret;
+
 
 	if (strnlen(val, sizeof(buf)) >= sizeof(buf))
 		parse_err("parameter too long\n");
@@ -232,7 +248,7 @@ static int phram_setup(const char *val)
 	strcpy(str, val);
 	kill_final_newline(str);
 
-	for (i = 0; i < 3; i++)
+	for (i=0; i<3; i++)
 		token[i] = strsep(&str, ",");
 
 	if (str)
@@ -245,13 +261,13 @@ static int phram_setup(const char *val)
 	if (ret)
 		return ret;
 
-	ret = parse_num64(&start, token[1]);
+	ret = parse_num32(&start, token[1]);
 	if (ret) {
 		kfree(name);
 		parse_err("illegal start address\n");
 	}
 
-	ret = parse_num64(&len, token[2]);
+	ret = parse_num32(&len, token[2]);
 	if (ret) {
 		kfree(name);
 		parse_err("illegal device length\n");
@@ -259,43 +275,51 @@ static int phram_setup(const char *val)
 
 	ret = register_device(name, start, len);
 	if (!ret)
-		pr_info("%s device: %#llx at %#llx\n", name, len, start);
+		pr_info("%s device: %#x at %#x\n", name, len, start);
 	else
 		kfree(name);
+
+	/* Intel code below */
+#ifdef CONFIG_MTD_CMDLINE_PARTS
+	/* Since this is from the command line, check if there are MTD partitions on  */
+	/* this device                                                                */
+	if (curr_mtd != NULL) {
+		int	 nr_parts = 0;
+		struct mtd_partition	*parts = NULL;
+		static const char *part_probes[] = { "cmdlinepart", NULL,};
+		int i;
+
+		nr_parts = parse_mtd_partitions(curr_mtd,part_probes, &parts, 0);
+
+		if (nr_parts > 0) {
+			for (i = 0; i < nr_parts; i++){
+				printk("partitions[%d] = ""{.name = %s, .offset = 0x%.8llx,"
+				".size = 0x%.8llx (%lluK) }\n",i, parts[i].name,
+				parts[i].offset,parts[i].size,
+				parts[i].size / 1024);
+			}
+			add_mtd_partitions(curr_mtd, parts, nr_parts);
+		}
+
+		curr_mtd = NULL;
+	}
+#endif
+
 
 	return ret;
 }
 
-static int phram_param_call(const char *val, struct kernel_param *kp)
+static int __init phram_param_call(const char *val, struct kernel_param *kp)
 {
-#ifdef MODULE
-	return phram_setup(val);
-#else
 	/*
-	 * If more parameters are later passed in via
-	 * /sys/module/phram/parameters/phram
-	 * and init_phram() has already been called,
-	 * we can parse the argument now.
+	 * This function is always called before 'init_phram()', whether
+	 * built-in or module.
 	 */
-
-	if (phram_init_called)
-		return phram_setup(val);
-
-	/*
-	 * During early boot stage, we only save the parameters
-	 * here. We must parse them later: if the param passed
-	 * from kernel boot command line, phram_param_call() is
-	 * called so early that it is not possible to resolve
-	 * the device (even kmalloc() fails). Defer that work to
-	 * phram_setup().
-	 */
-
 	if (strlen(val) >= sizeof(phram_paramline))
 		return -ENOSPC;
 	strcpy(phram_paramline, val);
 
 	return 0;
-#endif
 }
 
 module_param_call(phram, phram_param_call, NULL, NULL, 000);
@@ -304,15 +328,10 @@ MODULE_PARM_DESC(phram, "Memory region to map. \"phram=<name>,<start>,<length>\"
 
 static int __init init_phram(void)
 {
-	int ret = 0;
-
-#ifndef MODULE
 	if (phram_paramline[0])
-		ret = phram_setup(phram_paramline);
-	phram_init_called = 1;
-#endif
+		return phram_setup(phram_paramline);
 
-	return ret;
+	return 0;
 }
 
 static void __exit cleanup_phram(void)

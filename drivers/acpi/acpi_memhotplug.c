@@ -16,6 +16,11 @@
  * NON INFRINGEMENT.  See the GNU General Public License for more
  * details.
  *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
+ *
  * ACPI based HotPlug driver that supports Memory Hotplug
  * This driver fields notifications from firmware for memory add
  * and remove operations and alerts the VM of the affected memory
@@ -39,13 +44,6 @@
 
 ACPI_MODULE_NAME("acpi_memhotplug");
 
-static const struct acpi_device_id memory_device_ids[] = {
-	{ACPI_MEMORY_DEVICE_HID, 0},
-	{"", 0},
-};
-
-#ifdef CONFIG_ACPI_HOTPLUG_MEMORY
-
 /* Memory Device States */
 #define MEMORY_INVALID_STATE	0
 #define MEMORY_POWER_ON_STATE	1
@@ -54,6 +52,11 @@ static const struct acpi_device_id memory_device_ids[] = {
 static int acpi_memory_device_add(struct acpi_device *device,
 				  const struct acpi_device_id *not_used);
 static void acpi_memory_device_remove(struct acpi_device *device);
+
+static const struct acpi_device_id memory_device_ids[] = {
+	{ACPI_MEMORY_DEVICE_HID, 0},
+	{"", 0},
+};
 
 static struct acpi_scan_handler memory_device_handler = {
 	.ids = memory_device_ids,
@@ -96,8 +99,8 @@ acpi_memory_get_resource(struct acpi_resource *resource, void *context)
 		/* Can we combine the resource range information? */
 		if ((info->caching == address64.info.mem.caching) &&
 		    (info->write_protect == address64.info.mem.write_protect) &&
-		    (info->start_addr + info->length == address64.address.minimum)) {
-			info->length += address64.address.address_length;
+		    (info->start_addr + info->length == address64.minimum)) {
+			info->length += address64.address_length;
 			return AE_OK;
 		}
 	}
@@ -109,8 +112,8 @@ acpi_memory_get_resource(struct acpi_resource *resource, void *context)
 	INIT_LIST_HEAD(&new->list);
 	new->caching = address64.info.mem.caching;
 	new->write_protect = address64.info.mem.write_protect;
-	new->start_addr = address64.address.minimum;
-	new->length = address64.address.address_length;
+	new->start_addr = address64.minimum;
+	new->length = address64.address_length;
 	list_add_tail(&new->list, &mem_device->res_list);
 
 	return AE_OK;
@@ -149,9 +152,8 @@ static int acpi_memory_check_device(struct acpi_memory_device *mem_device)
 	unsigned long long current_status;
 
 	/* Get device present/absent information from the _STA */
-	if (ACPI_FAILURE(acpi_evaluate_integer(mem_device->device->handle,
-					       METHOD_NAME__STA, NULL,
-					       &current_status)))
+	if (ACPI_FAILURE(acpi_evaluate_integer(mem_device->device->handle, "_STA",
+					       NULL, &current_status)))
 		return -ENODEV;
 	/*
 	 * Check for device status. Device should be
@@ -177,14 +179,14 @@ static unsigned long acpi_meminfo_end_pfn(struct acpi_memory_info *info)
 
 static int acpi_bind_memblk(struct memory_block *mem, void *arg)
 {
-	return acpi_bind_one(&mem->dev, arg);
+	return acpi_bind_one(&mem->dev, (acpi_handle)arg);
 }
 
 static int acpi_bind_memory_blocks(struct acpi_memory_info *info,
-				   struct acpi_device *adev)
+				   acpi_handle handle)
 {
 	return walk_memory_range(acpi_meminfo_start_pfn(info),
-				 acpi_meminfo_end_pfn(info), adev,
+				 acpi_meminfo_end_pfn(info), (void *)handle,
 				 acpi_bind_memblk);
 }
 
@@ -194,7 +196,8 @@ static int acpi_unbind_memblk(struct memory_block *mem, void *arg)
 	return 0;
 }
 
-static void acpi_unbind_memory_blocks(struct acpi_memory_info *info)
+static void acpi_unbind_memory_blocks(struct acpi_memory_info *info,
+				      acpi_handle handle)
 {
 	walk_memory_range(acpi_meminfo_start_pfn(info),
 			  acpi_meminfo_end_pfn(info), NULL, acpi_unbind_memblk);
@@ -238,9 +241,9 @@ static int acpi_memory_enable_device(struct acpi_memory_device *mem_device)
 		if (result && result != -EEXIST)
 			continue;
 
-		result = acpi_bind_memory_blocks(info, mem_device->device);
+		result = acpi_bind_memory_blocks(info, handle);
 		if (result) {
-			acpi_unbind_memory_blocks(info);
+			acpi_unbind_memory_blocks(info, handle);
 			return -ENODEV;
 		}
 
@@ -278,10 +281,10 @@ static void acpi_memory_remove_memory(struct acpi_memory_device *mem_device)
 		if (!info->enabled)
 			continue;
 
-		if (nid == NUMA_NO_NODE)
+		if (nid < 0)
 			nid = memory_add_physaddr_to_nid(info->start_addr);
 
-		acpi_unbind_memory_blocks(info);
+		acpi_unbind_memory_blocks(info, handle);
 		remove_memory(nid, info->start_addr, info->length);
 		list_del(&info->list);
 		kfree(info);
@@ -361,11 +364,9 @@ static bool __initdata acpi_no_memhotplug;
 
 void __init acpi_memory_hotplug_init(void)
 {
-	if (acpi_no_memhotplug) {
-		memory_device_handler.attach = NULL;
-		acpi_scan_add_handler(&memory_device_handler);
+	if (acpi_no_memhotplug)
 		return;
-	}
+
 	acpi_scan_add_handler_with_hotplug(&memory_device_handler, "memory");
 }
 
@@ -375,16 +376,3 @@ static int __init disable_acpi_memory_hotplug(char *str)
 	return 1;
 }
 __setup("acpi_no_memhotplug", disable_acpi_memory_hotplug);
-
-#else
-
-static struct acpi_scan_handler memory_device_handler = {
-	.ids = memory_device_ids,
-};
-
-void __init acpi_memory_hotplug_init(void)
-{
-	acpi_scan_add_handler(&memory_device_handler);
-}
-
-#endif /* CONFIG_ACPI_HOTPLUG_MEMORY */

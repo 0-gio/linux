@@ -9,7 +9,8 @@
  *   GNU General Public License for more details.
  *
  *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, see <http://www.gnu.org/licenses/>.
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307, USA.
  *
  *   Copyright (C) 2011 John Crispin <blogic@openwrt.org>
  */
@@ -618,8 +619,7 @@ ltq_etop_set_multicast_list(struct net_device *dev)
 }
 
 static u16
-ltq_etop_select_queue(struct net_device *dev, struct sk_buff *skb,
-		      void *accel_priv, select_queue_fallback_t fallback)
+ltq_etop_select_queue(struct net_device *dev, struct sk_buff *skb)
 {
 	/* we are currently only using the first queue */
 	return 0;
@@ -633,6 +633,7 @@ ltq_etop_init(struct net_device *dev)
 	int err;
 	bool random_mac = false;
 
+	ether_setup(dev);
 	dev->watchdog_timeo = 10 * HZ;
 	err = ltq_etop_hw_init(dev);
 	if (err)
@@ -789,6 +790,7 @@ static struct platform_driver ltq_mii_driver = {
 	.remove = ltq_etop_remove,
 	.driver = {
 		.name = "ltq_etop",
+		.owner = THIS_MODULE,
 	},
 };
 

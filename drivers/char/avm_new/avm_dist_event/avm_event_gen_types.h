@@ -29,7 +29,7 @@
 #define MAX_AVM_EVENT_SOURCES 32
 #define MAX_AVM_EVENT_NODES 32
 #define AVM_LED_STATUS_MAX_PARAMLEN 245
-#define AVM_DIST_EVENT_VERSION 0x10016
+#define AVM_DIST_EVENT_VERSION 0x10017
 #define AVM_DIST_EVENT_VERSION__GET_MAJOR(v) ((v >> 16) & 0xffff)
 #define AVM_DIST_EVENT_VERSION__GET_MINOR(v) (v & 0xffff)
 #define AVM_EVENT_ETH_MAXPORTS 7U
@@ -103,8 +103,11 @@ enum _avm_event_ethernet_speed {
 	avm_event_ethernet_speed_10M = 1,
 	avm_event_ethernet_speed_100M = 2,
 	avm_event_ethernet_speed_1G = 3,
-	avm_event_ethernet_speed_error = 4,
-	avm_event_ethernet_speed_items = 5,
+	avm_event_ethernet_speed_2_5G = 4,
+	avm_event_ethernet_speed_5G = 5,
+	avm_event_ethernet_speed_10G = 6,
+	avm_event_ethernet_speed_error = 7,
+	avm_event_ethernet_speed_items = 8,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -113,8 +116,11 @@ struct enumInformation enum_table__avm_event_ethernet_speed[] = {
 	{ .name = "avm_event_ethernet_speed_10M", .value = 1 },
 	{ .name = "avm_event_ethernet_speed_100M", .value = 2 },
 	{ .name = "avm_event_ethernet_speed_1G", .value = 3 },
-	{ .name = "avm_event_ethernet_speed_error", .value = 4 },
-	{ .name = "avm_event_ethernet_speed_items", .value = 5 },
+	{ .name = "avm_event_ethernet_speed_2_5G", .value = 4 },
+	{ .name = "avm_event_ethernet_speed_5G", .value = 5 },
+	{ .name = "avm_event_ethernet_speed_10G", .value = 6 },
+	{ .name = "avm_event_ethernet_speed_error", .value = 7 },
+	{ .name = "avm_event_ethernet_speed_items", .value = 8 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/

@@ -1,21 +1,5 @@
-/**
- *
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
 #include <linux/version.h>
 #include <linux/proc_fs.h>
@@ -42,9 +26,14 @@
 #include <linux/simple_proc.h>
 
 struct _arch_profile_ctrl arch_profile_ctrl;
-static struct _cpucore_profile cpu_config_default = { cpu_nr_offset: 0, vpe_nr: 1, next_core:NULL };
+static struct _cpucore_profile cpu_config_default = {
+	.cpu_nr_offset  = 0,
+	.vpe_nr		= 1,
+	.next_core	= NULL
+};
 
-static void __proc_read_profiler_perform(struct seq_file *seq, unsigned int format);
+static void __proc_read_profiler_perform(struct seq_file *seq,
+					 unsigned int format);
 
 /**
  */
@@ -53,11 +42,18 @@ struct _pid_field {
 	unsigned char comm[TASK_COMM_LEN + 20];
 };
 
-extern char *avm_profile_data_short_names[avm_profile_data_type_unknown + 1];
 
 /**
  */
-int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, unsigned long addr)
+static inline void avm_simple_profiling_unset_busy(void)
+{
+	atomic_set(&simple_profiling.busy, 0);
+}
+
+/**
+ */
+int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm,
+		   unsigned long addr)
 {
 	struct vm_area_struct *vm;
 	unsigned int i = 0;
@@ -69,10 +65,15 @@ int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, uns
 	while (vm) {
 		/*--- pr_info("%s[%x]:%p %x - %x vm_mm %p\n", __func__, addr, vm, vm->vm_start, vm->vm_end, vm->vm_mm); ---*/
 		if ((addr >= vm->vm_start) && (addr < vm->vm_end)) {
-			snprintf(buf, maxbuflen, "seg=%3u of=0x%08lx/0x%lx [%s]", i, addr - (unsigned long)vm->vm_start,
-				 (unsigned long)vm->vm_end - (unsigned long)vm->vm_start,
+			snprintf(buf, maxbuflen,
+				 "seg=%3u of=0x%08lx/0x%lx [%s]", i,
+				 addr - (unsigned long)vm->vm_start,
+				 (unsigned long)vm->vm_end -
+					 (unsigned long)vm->vm_start,
 				 (vm->vm_file && vm->vm_file->f_path.dentry) ?
-				 (char *)vm->vm_file->f_path.dentry->d_name.name : "");
+					 (char *)vm->vm_file->f_path.dentry
+						 ->d_name.name :
+					 "");
 			/*--- pr_info("%s\n", buf); ---*/
 			return 0;
 		}
@@ -84,7 +85,8 @@ int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, uns
 
 /**
  */
-int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long addr)
+int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid,
+		  unsigned long addr)
 {
 	struct pid *ppid;
 	unsigned int ret = 1;
@@ -103,9 +105,11 @@ int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long ad
 
 		if (tsk) {
 			/*--- pr_info("%s: -> %s: addr=%08x active_mm=%p mm=%p\n", __func__, tsk->comm, addr, tsk->active_mm, tsk->mm); ---*/
-			ret = __get_userinfo(buf, maxbuflen, tsk->active_mm, addr);
+			ret = __get_userinfo(buf, maxbuflen, tsk->active_mm,
+					     addr);
 			if (ret) {
-				ret = __get_userinfo(buf, maxbuflen, tsk->mm, addr);
+				ret = __get_userinfo(buf, maxbuflen, tsk->mm,
+						     addr);
 			}
 			put_task_struct(tsk);
 		}
@@ -126,11 +130,13 @@ void format_profile_header(struct seq_file *seq, unsigned long timediff)
 		cores++;
 		cpu_profile = cpu_profile->next_core;
 	}
-	seq_printf(seq, "# measure time %lu msec, real cpu-cores %d", timediff, cores ? cores : 1);
+	seq_printf(seq, "# measure time %lu msec, real cpu-cores %d", timediff,
+		   cores ? cores : 1);
 	cores = 0;
 	cpu_profile = arch_profile_ctrl.cpu_profile;
 	while (cpu_profile) {
-		seq_printf(seq, " [%u] cpu_ofs %u vpes %u", cores, cpu_profile->cpu_nr_offset, cpu_profile->vpe_nr);
+		seq_printf(seq, " [%u] cpu_ofs %u vpes %u", cores,
+			   cpu_profile->cpu_nr_offset, cpu_profile->vpe_nr);
 		cores++;
 		cpu_profile = cpu_profile->next_core;
 	}
@@ -138,30 +144,41 @@ void format_profile_header(struct seq_file *seq, unsigned long timediff)
 	__proc_read_profiler_perform(seq, 1);
 }
 
+#ifndef ALIGN_DOWN /* LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0) */
+#  define ALIGN_DOWN(x, a) ALIGN((x) - ((a)-1), (a))
+#endif
+
+static unsigned long arch_align_addr(unsigned long addr)
+{
+	/* falls mips16/tumb-code: keine Unaligneds provozieren */
+#if defined(CONFIG_MIPS) || defined(CONFIG_ARM)
+	return ALIGN_DOWN(addr, 4);
+#else
+	return addr;
+#endif
+}
+
 /**
  */
-static void cpy_symbols(unsigned char *Symbols, unsigned char *LrSymbols, pid_t act_pid,
-			unsigned int addr1, unsigned int addr2)
+static void cpy_symbols(unsigned char *Symbols, unsigned char *LrSymbols,
+			pid_t act_pid, unsigned int addr1, unsigned int addr2)
 {
-	if (get_user_info(Symbols, sizeof(Symbols), act_pid, addr1
-#if defined(CONFIG_MIPS) || defined(CONFIG_ARM)
-			  & ~0x3 /*--- falls mips16/tumb-code: keine Unaligneds provozieren ---*/
-#endif/*--- #if defined(CONFIG_MIPS) || defined(CONFIG_ARM) ---*/
-	    )) {
+	if (get_user_info(
+		    Symbols, sizeof(Symbols), act_pid,
+		    arch_align_addr(addr1))) {
 		sprint_symbol(Symbols, addr1);
 	}
-	if (get_user_info(LrSymbols, sizeof(LrSymbols), act_pid, addr2
-#if defined(CONFIG_MIPS) || defined(CONFIG_ARM)
-			  & ~0x3 /*--- falls mips16/tumb-code: keine Unaligneds provozieren ---*/
-#endif/*--- #if defined(CONFIG_MIPS) || defined(CONFIG_ARM) ---*/
-	    )) {
+	if (get_user_info(
+		    LrSymbols, sizeof(LrSymbols), act_pid,
+		    arch_align_addr(addr2))) {
 		sprint_symbol(LrSymbols, addr2);
 	}
 }
 
 /**
  */
-static pid_t get_act_pid(char *comm, struct _pid_field act_pid_percpu[], struct _avm_profile_data *data)
+static pid_t get_act_pid(char *comm, struct _pid_field act_pid_percpu[],
+			 struct _avm_profile_data *data)
 {
 	struct task_struct *tsk;
 	struct pid *pid;
@@ -169,23 +186,31 @@ static pid_t get_act_pid(char *comm, struct _pid_field act_pid_percpu[], struct 
 
 	if (act_pid != act_pid_percpu[data->cpu_id].pid) {
 		if (act_pid == AVM_PROFILE_IDLE_ID) {
-			strlcpy(comm, "IDLE", sizeof(act_pid_percpu[data->cpu_id].comm));
+			strlcpy(comm, "IDLE",
+				sizeof(act_pid_percpu[data->cpu_id].comm));
 		} else if (act_pid) {
 			pid = find_get_pid(act_pid);
 			if (pid) {
 				tsk = get_pid_task(pid, PIDTYPE_PID);
 				if (tsk) {
-					strlcpy(comm, tsk->comm, sizeof(act_pid_percpu[data->cpu_id].comm));
+					strlcpy(comm, tsk->comm,
+						sizeof(act_pid_percpu[data->cpu_id]
+							       .comm));
 					put_task_struct(tsk);
 				}
 				put_pid(pid);
 			} else {
-				comm_short_cpy(comm, sizeof(act_pid_percpu[data->cpu_id].comm), data->comm,
-					       sizeof(data->comm), act_pid);
+				comm_short_cpy(
+					comm,
+					sizeof(act_pid_percpu[data->cpu_id]
+						       .comm),
+					data->comm, sizeof(data->comm),
+					act_pid);
 			}
 		} else {
-			comm_short_cpy(comm, sizeof(act_pid_percpu[data->cpu_id].comm), data->comm,
-				       sizeof(data->comm), act_pid);
+			comm_short_cpy(
+				comm, sizeof(act_pid_percpu[data->cpu_id].comm),
+				data->comm, sizeof(data->comm), act_pid);
 		}
 	}
 	act_pid_percpu[data->cpu_id].pid = act_pid;
@@ -194,8 +219,11 @@ static pid_t get_act_pid(char *comm, struct _pid_field act_pid_percpu[], struct 
 
 /**
  */
-unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data *data,
-				 struct _pid_field act_pid_percpu[], unsigned int mode, unsigned int supress_kernel_output)
+unsigned int format_profile_line(struct seq_file *seq,
+				 struct _avm_profile_data *data,
+				 struct _pid_field act_pid_percpu[],
+				 unsigned int mode,
+				 unsigned int supress_kernel_output)
 {
 	char *description = "";
 	char nonlinuxcom[20];
@@ -209,8 +237,9 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 	char *comm = NULL;
 
 	if (data->cpu_id >= num_possible_cpus()) {
-		pr_err("[simple-profiling]%s illegal cpu_id %u core=%x tc=%x addr = %p (type=%u - %s)\n", __func__,
-		       data->cpu_id, data->core_id, data->tc_id, (void *)data->addr, data->type,
+		pr_err("[simple-profiling]%s illegal cpu_id %u core=%x tc=%x addr = %p (type=%u - %s)\n",
+		       __func__, data->cpu_id, data->core_id, data->tc_id,
+		       (void *)data->addr, data->type,
 		       avm_profile_data_short_names[data->type]);
 		return len;
 	}
@@ -226,7 +255,7 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 		memcpy(nonlinuxcom, data->comm, commlen);
 		nonlinuxcom[commlen] = 0;
 		comm = nonlinuxcom;
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
 	switch (data->type) {
 	case avm_profile_data_type_unknown:
@@ -237,7 +266,7 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 	case avm_profile_data_type_code_begin: /* deprecated */
 	case avm_profile_data_type_code_end: /* deprecated */
 	case avm_profile_data_type_sched:
-			/*--- kein break; ---*/
+		/*--- kein break; ---*/
 	case avm_profile_data_type_code_address_info:
 		if (linux_os) {
 			act_pid = get_act_pid(comm, act_pid_percpu, data);
@@ -245,16 +274,16 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 		cpy_symbols(Symbols, LrSymbols, act_pid, data->addr, data->lr);
 		switch (mode) {
 		case 3:
-			seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u\n",
-				   data->cpu_id,
-				   data->core_id,
-				   data->tc_id,
-				   (unsigned long)(THREAD_SIZE - data->stack_pos),
-				   data->time,
-				   data->total_access, data->total_activate,
-				   avm_profile_data_short_names[data->type],
-				   data->addr, Symbols, data->lr, LrSymbols, TASK_COMM_LEN,
-				   comm, data->id);
+			seq_printf(
+				seq,
+				"%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u\n",
+				data->cpu_id, data->core_id, data->tc_id,
+				(unsigned long)(THREAD_SIZE - data->stack_pos),
+				data->time, data->total_access,
+				data->total_activate,
+				avm_profile_data_short_names[data->type],
+				data->addr, Symbols, data->lr, LrSymbols,
+				TASK_COMM_LEN, comm, data->id);
 			if (supress_kernel_output == 0)
 				pr_cont("c");
 			break;
@@ -265,23 +294,23 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 			act_pid = get_act_pid(comm, act_pid_percpu, data);
 		}
 		cpy_symbols(Symbols, LrSymbols, act_pid, data->addr, data->lr);
-		cpy_symbols(traceSymbols1, traceSymbols2, act_pid, data->total_access, data->total_activate);
+		cpy_symbols(traceSymbols1, traceSymbols2, act_pid,
+			    data->total_access, data->total_activate);
 		switch (mode) {
 		case 3:
-			seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08x;0x%08x;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;0x%08x;%s;0x%08x;%s\n",
-				   data->cpu_id,
-				   data->core_id,
-				   data->tc_id,
-				   (unsigned long)(THREAD_SIZE - data->stack_pos),
-				   data->time,
-				   0,	//data->total_access,
-				   0,	//data->total_activate,
-				   avm_profile_data_short_names[data->type],
-				   data->addr, Symbols, data->lr, LrSymbols,
-				   TASK_COMM_LEN,
-				   comm,
-				   data->id,
-				   data->total_access, traceSymbols1, data->total_activate, traceSymbols2);
+			seq_printf(
+				seq,
+				"%x;C%x;T%x;S0x%08lx;0x%08X;0x%08x;0x%08x;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;0x%08x;%s;0x%08x;%s\n",
+				data->cpu_id, data->core_id, data->tc_id,
+				(unsigned long)(THREAD_SIZE - data->stack_pos),
+				data->time,
+				0, //data->total_access,
+				0, //data->total_activate,
+				avm_profile_data_short_names[data->type],
+				data->addr, Symbols, data->lr, LrSymbols,
+				TASK_COMM_LEN, comm, data->id,
+				data->total_access, traceSymbols1,
+				data->total_activate, traceSymbols2);
 
 			if (supress_kernel_output == 0)
 				pr_cont("c");
@@ -297,6 +326,8 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 	case avm_profile_data_type_hw_irq_end:
 		description = "interrupted by irq";
 		goto print_work_trace;
+	case avm_profile_data_type_irq_disable_begin:
+	case avm_profile_data_type_irq_disable_end:
 	case avm_profile_data_type_sw_irq_begin:
 	case avm_profile_data_type_sw_irq_end:
 	case avm_profile_data_type_timer_begin:
@@ -314,32 +345,28 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
 	case avm_profile_data_type_trigger_user_begin:
 	case avm_profile_data_type_trigger_user_end:
 		description = "id:";
-			/*--- kein break ---*/
+		/*--- kein break ---*/
 print_work_trace:
-		if (get_user_info(Symbols, sizeof(Symbols), act_pid, data->addr)) {
+		if (get_user_info(Symbols, sizeof(Symbols), act_pid,
+				  data->addr)) {
 			sprint_symbol(Symbols, data->addr);
 		}
-		if (get_user_info(LrSymbols, sizeof(LrSymbols), act_pid, data->lr)) {
+		if (get_user_info(LrSymbols, sizeof(LrSymbols), act_pid,
+				  data->lr)) {
 			sprint_symbol(LrSymbols, data->lr);
 		}
 		switch (mode) {
 		case 3:
-			seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;\n",
-				   data->cpu_id,
-				   data->core_id,
-				   data->tc_id,
-				   (unsigned long)(THREAD_SIZE - data->stack_pos),
-				   data->time,
-				   data->total_access,
-				   data->total_activate,
-				   avm_profile_data_short_names[data->type],
-				   data->addr,
-				   Symbols,
-				   data->lr,
-				   LrSymbols,
-				   TASK_COMM_LEN,
-				   comm,
-				   data->id);
+			seq_printf(
+				seq,
+				"%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;\n",
+				data->cpu_id, data->core_id, data->tc_id,
+				(unsigned long)(THREAD_SIZE - data->stack_pos),
+				data->time, data->total_access,
+				data->total_activate,
+				avm_profile_data_short_names[data->type],
+				data->addr, Symbols, data->lr, LrSymbols,
+				TASK_COMM_LEN, comm, data->id);
 			if (supress_kernel_output == 0)
 				pr_cont("d");
 			break;
@@ -401,14 +428,15 @@ static void *s_start(struct seq_file *m, loff_t *pos)
 
 /**
  */
-static void s_stop(struct seq_file *m __attribute__ ((unused)), void *p __attribute__ ((unused)))
+static void s_stop(struct seq_file *m __attribute__((unused)),
+		   void *p __attribute__((unused)))
 {
 	avm_simple_profiling_unset_busy();
 }
 
 /**
  */
-static int s_show(struct seq_file *m, void *p __attribute__ ((unused)))
+static int s_show(struct seq_file *m, void *p __attribute__((unused)))
 {
 	struct _profile_readcsv *iter = m->private;
 
@@ -442,7 +470,8 @@ static void reset_iter(struct _profile_readcsv *iter, loff_t new_pos)
 {
 	unsigned int i;
 
-	avm_simple_profiling_enable(sp_enable_off, 0, 0, &iter->entries, &iter->timediff, 1);
+	avm_simple_profiling_enable(sp_enable_off, 0, 0, &iter->entries,
+				    &iter->timediff, 1);
 	iter->pos = new_pos;
 	iter->cnt = 0;
 	iter->percent = 0;
@@ -456,7 +485,8 @@ static void reset_iter(struct _profile_readcsv *iter, loff_t new_pos)
 
 /**
  */
-static int readcsv_open(struct inode *inode __attribute__ ((unused)), struct file *file)
+static int readcsv_open(struct inode *inode __attribute__((unused)),
+			struct file *file)
 {
 	/*
 	 * We keep iterator in m->private, since normal case is to
@@ -487,9 +517,9 @@ static const struct file_operations readcsv_operations = {
 
 /**
  */
-static int profilestat_show(struct seq_file *seq, void *data __attribute__ ((unused)))
+static int profilestat_show(struct seq_file *seq,
+			    void *data __attribute__((unused)))
 {
-
 	/*--- pr_info("%s %p %p\n", __func__, seq->private, data); ---*/
 	if (seq->private) {
 		seq_printf(seq, "%s", (char *)seq->private);
@@ -500,7 +530,8 @@ static int profilestat_show(struct seq_file *seq, void *data __attribute__ ((unu
 #define PROFILE_BUF_SIZE (128 << 10)
 /**
  */
-static int profilestat_open(struct inode *inode __attribute__ ((unused)), struct file *file)
+static int profilestat_open(struct inode *inode __attribute__((unused)),
+			    struct file *file)
 {
 	const struct _cpucore_profile *cpu_profile;
 	unsigned int bufsize = PROFILE_BUF_SIZE;
@@ -513,15 +544,21 @@ static int profilestat_open(struct inode *inode __attribute__ ((unused)), struct
 		return -ENOMEM;
 	}
 	buf[0] = 0;
-	filename = file->f_path.dentry ? (char *)file->f_path.dentry->d_name.name : "";
+	filename = file->f_path.dentry ?
+			   (char *)file->f_path.dentry->d_name.name :
+			   "";
 	if (strcmp(filename, "statistic") == 0) {
 		unsigned char *pbuf = buf;
 		unsigned int cpu_nr = 0;
 
-		cpu_profile = arch_profile_ctrl.cpu_profile ? arch_profile_ctrl.cpu_profile : &cpu_config_default;
+		cpu_profile = arch_profile_ctrl.cpu_profile ?
+				      arch_profile_ctrl.cpu_profile :
+				      &cpu_config_default;
 		while (cpu_profile) {
-			unsigned int txtlen = profilestat_category(pbuf, bufsize, cpu_nr, cpu_profile->cpu_nr_offset,
-								   cpu_profile->vpe_nr, full);
+			unsigned int txtlen =
+				profilestat_category(pbuf, bufsize, cpu_nr,
+						     cpu_profile->cpu_nr_offset,
+						     cpu_profile->vpe_nr, full);
 
 			cpu_nr++;
 			pbuf += txtlen;
@@ -529,9 +566,11 @@ static int profilestat_open(struct inode *inode __attribute__ ((unused)), struct
 			cpu_profile = cpu_profile->next_core;
 		}
 	} else if (strcmp(filename, "totalcall") == 0) {
-		profilestat_totalcall(buf, bufsize, -1, 0, num_possible_cpus(), 0);
+		profilestat_totalcall(buf, bufsize, -1, 0, num_possible_cpus(),
+				      0);
 	} else if (strcmp(filename, "totalweight") == 0) {
-		profilestat_totalcall(buf, bufsize, -1, 0, num_possible_cpus(), 1);
+		profilestat_totalcall(buf, bufsize, -1, 0, num_possible_cpus(),
+				      1);
 	}
 	avm_simple_profiling_unset_busy();
 	/*--- pr_info("%s %p\n", __func__, buf); ---*/
@@ -562,24 +601,26 @@ static const struct file_operations profilestat_fops = {
 };
 /**
  */
-static char *name_trace(char *text, unsigned int txt_len, unsigned int tracemask)
+static char *name_trace(char *text, unsigned int txt_len,
+			unsigned int tracemask)
 {
-	snprintf(text, txt_len, "%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
-			tracemask & (1 << avm_profile_data_type_code_address_info)       ? " CODE" : "",
-			tracemask & (1 << avm_profile_data_type_backtrace)               ? " BACKTRACE" : "",
-			tracemask & (1 << avm_profile_data_type_trace_skb)               ? " SKB" : "",
-			tracemask & (1 << avm_profile_data_type_trace_spinlock)          ? " SLCK" : "",
-			tracemask & (1 << avm_profile_data_type_hw_irq_begin)            ? " HWIRQ" : "",
-			tracemask & (1 << avm_profile_data_type_sw_irq_begin)            ? " SWIRQ" : "",
-			tracemask & (1 << avm_profile_data_type_timer_begin)             ? " TIMER" : "",
-			tracemask & (1 << avm_profile_data_type_tasklet_begin)           ? " TASKLET" : "",
-			tracemask & (1 << avm_profile_data_type_hi_tasklet_begin)        ? " HITSKLT" : "",
-			tracemask & (1 << avm_profile_data_type_workitem_begin)          ? " WORKITEM" : "",
-			tracemask & (1 << avm_profile_data_type_trigger_tasklet_begin)   ? " TRGTSKLT" : "",
-			tracemask & (1 << avm_profile_data_type_trigger_user_begin)      ? " TRGUSER" : "",
-			tracemask & (1 << avm_profile_data_type_code_begin)              ? " SCHED" : "",
-			tracemask & (1 << avm_profile_data_type_exception_begin)         ? " EXCEPTION" : "",
-			tracemask & (1 << avm_profile_data_type_func_begin)              ? " FUNC" : "");
+	snprintf(text, txt_len, "%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
+		 tracemask & (1 << avm_profile_data_type_code_address_info)     ? " CODE" : "",
+		 tracemask & (1 << avm_profile_data_type_backtrace)             ? " BACKTRACE" : "",
+		 tracemask & (1 << avm_profile_data_type_trace_skb)             ? " SKB" : "",
+		 tracemask & (1 << avm_profile_data_type_trace_spinlock)        ? " SLCK" : "",
+		 tracemask & (1 << avm_profile_data_type_hw_irq_begin)          ? " HWIRQ" : "",
+		 tracemask & (1 << avm_profile_data_type_sw_irq_begin)          ? " SWIRQ" : "",
+		 tracemask & (1 << avm_profile_data_type_timer_begin)           ? " TIMER" : "",
+		 tracemask & (1 << avm_profile_data_type_tasklet_begin)         ? " TASKLET" : "",
+		 tracemask & (1 << avm_profile_data_type_hi_tasklet_begin)      ? " HITSKLT" : "",
+		 tracemask & (1 << avm_profile_data_type_workitem_begin)        ? " WORKITEM" : "",
+		 tracemask & (1 << avm_profile_data_type_trigger_tasklet_begin) ? " TRGTSKLT" : "",
+		 tracemask & (1 << avm_profile_data_type_trigger_user_begin)    ? " TRGUSER" : "",
+		 tracemask & (1 << avm_profile_data_type_code_begin)            ? " SCHED" : "",
+		 tracemask & (1 << avm_profile_data_type_exception_begin)       ? " EXCEPTION" : "",
+		 tracemask & (1 << avm_profile_data_type_irq_disable_begin)	? " IRQDISABLE" : "",
+		 tracemask & (1 << avm_profile_data_type_func_begin)            ? " FUNC" : "");
 	return text;
 }
 
@@ -652,6 +693,8 @@ static struct _profile_helper {
 				(1 << avm_profile_data_type_sched) |
 				(1 << avm_profile_data_type_func_begin) |
 				(1 << avm_profile_data_type_func_end) |
+				(1 << avm_profile_data_type_irq_disable_begin) |
+				(1 << avm_profile_data_type_irq_disable_end) |
 				0,
 				.mode = sp_enable_on },
 
@@ -680,6 +723,11 @@ static struct _profile_helper {
 			1 << avm_profile_data_type_hw_irq_begin |
 			1 <<  avm_profile_data_type_hw_irq_end,
 			.mode = sp_enable_on },
+	{ .action = "dirq", .help = "irqs disable",
+			.tracemask =
+			1 << avm_profile_data_type_irq_disable_begin |
+			1 <<  avm_profile_data_type_irq_disable_end,
+			.mode = sp_enable_on },
 	{ .action = "exception",    .help = "user defined function",
 			.tracemask =
 			1 << avm_profile_data_type_exception_begin |
@@ -707,7 +755,7 @@ static struct _profile_helper {
 			1 << avm_profile_data_type_workitem_begin |
 			1 << avm_profile_data_type_workitem_end,
 			.mode = sp_enable_on },
-	{ .action = "trigger", .help = "tasklet-trigger an user-defined trigger",
+	{ .action = "trigger", .help = "tasklet-trigger and user-defined trigger",
 			.tracemask =
 			1 << avm_profile_data_type_trigger_tasklet_begin |
 			1 << avm_profile_data_type_trigger_tasklet_end   |
@@ -737,23 +785,29 @@ static void lproc_profile_help(struct seq_file *seq, void *priv)
 {
 	struct _profile_helper *ph = (struct _profile_helper *)priv;
 
-	seq_puts(seq, "AVM Profiler Version 3.0\n"
-		      "csv          - get raw-profile-list for offline evaluation\n"
-		      "statistic    - get profile statistic (consumption/latency)\n"
+	seq_puts(
+		seq,
+		"AVM Profiler Version 3.0\n"
+		"csv          - get raw-profile-list for offline evaluation\n"
+		"statistic    - get profile statistic (consumption/latency)\n"
 #if defined(CONFIG_KALLSYMS)
-		      "totalcall    - get top of function calls\n"
-		      "totalweight  - get top of function calls weighted with codelength\n"
-		      /*--- "totalweight2 - get top of function calls weighted with square-codelength\n"   ---*/
-#endif/*--- #if defined(CONFIG_KALLSYMS) ---*/
-		      "action       - all, stop, ... mbytes=x (see below)\n\n");
-	seq_puts(seq, "parameter(s) for action (use 'no'-prefix to exclude trace-option):\n");
+		"totalcall    - get top of function calls\n"
+		"totalweight  - get top of function calls weighted with codelength\n"
+	/*--- "totalweight2 - get top of function calls weighted with square-codelength\n"   ---*/
+#endif /*--- #if defined(CONFIG_KALLSYMS) ---*/
+		"action       - all, stop, ... mbytes=x (see below)\n\n");
+	seq_puts(
+		seq,
+		"parameter(s) for action (use 'no'-prefix to exclude trace-option):\n");
 	while (ph->action) {
 		seq_printf(seq, "%-10s - %s\n", ph->action, ph->help);
 		ph++;
 	}
-	seq_printf(seq, "mbytes=<x>: size of profiler-buffer (actual: %u MiB)\n\n",
+	seq_printf(seq,
+		   "mbytes=<x>: size of profiler-buffer (actual: %u MiB)\n\n",
 		   (profile_BlockNeeded * (1 << PAGE_SHIFT)) / (1 << 20));
-	seq_puts(seq, "example: echo bh workitem wrap > /proc/avm/profile/action\n");
+	seq_puts(seq,
+		 "example: echo bh workitem wrap > /proc/avm/profile/action\n");
 
 	if (arch_profile_ctrl.performance_counter_help) {
 		arch_profile_ctrl.performance_counter_help(seq);
@@ -762,7 +816,8 @@ static void lproc_profile_help(struct seq_file *seq, void *priv)
 
 /**
  */
-static int proc_write_profiler_perform(char *buffer, void *priv __attribute__ ((unused)))
+static int proc_write_profiler_perform(char *buffer,
+				       void *priv __attribute__((unused)))
 {
 	char parsbuf[512];
 
@@ -782,7 +837,8 @@ static int proc_write_profiler_perform(char *buffer, void *priv __attribute__ ((
 
 /**
  */
-static void __proc_read_profiler_perform(struct seq_file *seq, unsigned int format)
+static void __proc_read_profiler_perform(struct seq_file *seq,
+					 unsigned int format)
 {
 	unsigned int core = 0;
 	const struct _cpucore_profile *cpu_profile;
@@ -790,10 +846,13 @@ static void __proc_read_profiler_perform(struct seq_file *seq, unsigned int form
 	if (arch_profile_ctrl.profiling_performance_statistic == NULL) {
 		return;
 	}
-	cpu_profile = arch_profile_ctrl.cpu_profile ? arch_profile_ctrl.cpu_profile : &cpu_config_default;
+	cpu_profile = arch_profile_ctrl.cpu_profile ?
+			      arch_profile_ctrl.cpu_profile :
+			      &cpu_config_default;
 	while (cpu_profile) {
 		seq_printf(seq, "Performance-Counter - CORE%u ", core);
-		arch_profile_ctrl.profiling_performance_statistic(core, seq, format);
+		arch_profile_ctrl.profiling_performance_statistic(core, seq,
+								  format);
 		core++;
 		cpu_profile = cpu_profile->next_core;
 	}
@@ -801,14 +860,16 @@ static void __proc_read_profiler_perform(struct seq_file *seq, unsigned int form
 
 /**
  */
-static void proc_read_profiler_perform_human(struct seq_file *seq, void *priv __maybe_unused)
+static void proc_read_profiler_perform_human(struct seq_file *seq,
+					     void *priv __maybe_unused)
 {
 	__proc_read_profiler_perform(seq, 2);
 }
 
 /**
  */
-static void proc_read_profiler_perform_list(struct seq_file *seq, void *priv __maybe_unused)
+static void proc_read_profiler_perform_list(struct seq_file *seq,
+					    void *priv __maybe_unused)
 {
 	__proc_read_profiler_perform(seq, 1);
 }
@@ -840,10 +901,12 @@ static int proc_write_profiler_action(char *buffer, void *priv)
 				mode = ph->mode;
 			}
 			if (mode == sp_enable_uart) {
-				tracemask = ph->tracemask; /*--- nur exklusiv code tracen ---*/
+				tracemask =
+					ph->tracemask; /*--- nur exklusiv code tracen ---*/
 				break;
 			}
-			if (((p - parsbuf) >= 2) && ((p[-2] == 'n') && (p[-1] == 'o'))) {
+			if (((p - parsbuf) >= 2) &&
+			    ((p[-2] == 'n') && (p[-1] == 'o'))) {
 				tracemask &= ~ph->tracemask;
 			} else {
 				tracemask |= ph->tracemask;
@@ -858,7 +921,8 @@ static int proc_write_profiler_action(char *buffer, void *priv)
 		tracemask &= ~(1 << avm_profile_data_type_code_address_info);
 	}
 	if (mode != sp_enable_off) {
-		pr_info("[simple-profiling]trace following hooks: %s\n", name_trace(parsbuf, sizeof(parsbuf), tracemask));
+		pr_info("[simple-profiling]trace following hooks: %s\n",
+			name_trace(parsbuf, sizeof(parsbuf), tracemask));
 	}
 	/*--- pr_info("%s %x %x\n", __func__, mode, tracemask); ---*/
 	avm_simple_profiling_enable(mode, 1, tracemask, NULL, NULL, 0);
@@ -867,7 +931,7 @@ static int proc_write_profiler_action(char *buffer, void *priv)
 
 static struct proc_dir_entry *profileprocdir;
 
-#define PROC_PROFILEDIR   "avm/profile"
+#define PROC_PROFILEDIR "avm/profile"
 /**
  */
 static int __init avm_profiler_init(void)
@@ -883,11 +947,16 @@ static int __init avm_profiler_init(void)
 	proc_create("totalweight", 0440, profileprocdir, &profilestat_fops);
 	/*--- proc_create("totalweight2", 0440, profileprocdir, &profilestat_fops); ---*/
 #endif /*--- #if defined(CONFIG_KALLSYMS) ---*/
-	add_simple_proc_file("avm/profile/help", NULL, lproc_profile_help, profile_helper);
-	add_simple_proc_file("avm/profile/action", proc_write_profiler_action, NULL, profile_helper);
-	add_simple_proc_file("avm/profile/perform", proc_write_profiler_perform, proc_read_profiler_perform_human, profile_helper);
-	add_simple_proc_file("avm/profile/performlist", NULL, proc_read_profiler_perform_list, NULL);
-	pr_info("AVM Simple Profiling enabled Version %u.0\n", AVM_PROFILING_VERSION);
+	add_simple_proc_file("avm/profile/help", NULL, lproc_profile_help,
+			     profile_helper);
+	add_simple_proc_file("avm/profile/action", proc_write_profiler_action,
+			     NULL, profile_helper);
+	add_simple_proc_file("avm/profile/perform", proc_write_profiler_perform,
+			     proc_read_profiler_perform_human, profile_helper);
+	add_simple_proc_file("avm/profile/performlist", NULL,
+			     proc_read_profiler_perform_list, NULL);
+	pr_info("AVM Simple Profiling enabled Version %u.0\n",
+		AVM_PROFILING_VERSION);
 	return 0;
 }
 
@@ -930,33 +999,35 @@ static unsigned int boot_profiling;
 static int __init boot_profiling_start(void)
 {
 	const char *kernel_args;
-	unsigned int tracemask = (1 << avm_profile_data_type_code_address_info) |
-							 (1 << avm_profile_data_type_hw_irq_begin) |
-							 (1 << avm_profile_data_type_hw_irq_end) |
-							 (1 << avm_profile_data_type_exception_begin) |
-							 (1 << avm_profile_data_type_exception_end) |
-							 (1 << avm_profile_data_type_sw_irq_begin) |
-							 (1 << avm_profile_data_type_sw_irq_end) |
-							 (1 << avm_profile_data_type_timer_begin) |
-							 (1 << avm_profile_data_type_timer_end) |
-							 (1 << avm_profile_data_type_tasklet_begin) |
-							 (1 << avm_profile_data_type_tasklet_end) |
-							 (1 << avm_profile_data_type_hi_tasklet_begin) |
-							 (1 << avm_profile_data_type_hi_tasklet_end) |
-							 (1 << avm_profile_data_type_workitem_begin) |
-							 (1 << avm_profile_data_type_workitem_end) |
-							 (1 << avm_profile_data_type_tasklet_end) |
-							 (1 << avm_profile_data_type_hi_tasklet_end) |
-							 (1 << avm_profile_data_type_trigger_tasklet_begin) |
-							 (1 << avm_profile_data_type_trigger_tasklet_end) |
-							 (1 << avm_profile_data_type_trigger_user_begin) |
-							 (1 << avm_profile_data_type_trigger_user_end) |
-							 (1 << avm_profile_data_type_code_begin) | /* deprecated */
-							 (1 << avm_profile_data_type_code_end) | /* deprecated */
-							 (1 << avm_profile_data_type_sched) |
-							 (1 << avm_profile_data_type_func_begin) |
-							 (1 << avm_profile_data_type_func_end) |
-							 0;
+	unsigned int tracemask =
+		(1 << avm_profile_data_type_code_address_info) |
+		(1 << avm_profile_data_type_hw_irq_begin) |
+		(1 << avm_profile_data_type_hw_irq_end) |
+		(1 << avm_profile_data_type_exception_begin) |
+		(1 << avm_profile_data_type_exception_end) |
+		(1 << avm_profile_data_type_sw_irq_begin) |
+		(1 << avm_profile_data_type_sw_irq_end) |
+		(1 << avm_profile_data_type_timer_begin) |
+		(1 << avm_profile_data_type_timer_end) |
+		(1 << avm_profile_data_type_tasklet_begin) |
+		(1 << avm_profile_data_type_tasklet_end) |
+		(1 << avm_profile_data_type_hi_tasklet_begin) |
+		(1 << avm_profile_data_type_hi_tasklet_end) |
+		(1 << avm_profile_data_type_workitem_begin) |
+		(1 << avm_profile_data_type_workitem_end) |
+		(1 << avm_profile_data_type_tasklet_end) |
+		(1 << avm_profile_data_type_hi_tasklet_end) |
+		(1 << avm_profile_data_type_trigger_tasklet_begin) |
+		(1 << avm_profile_data_type_trigger_tasklet_end) |
+		(1 << avm_profile_data_type_trigger_user_begin) |
+		(1 << avm_profile_data_type_trigger_user_end) |
+		(1 << avm_profile_data_type_code_begin) | /* deprecated */
+		(1 << avm_profile_data_type_code_end) | /* deprecated */
+		(1 << avm_profile_data_type_sched) |
+		/*--- (1 << avm_profile_data_type_irq_disable_begin) | ---*/
+		/*--- (1 << avm_profile_data_type_irq_disable_end) | ---*/
+		(1 << avm_profile_data_type_func_begin) |
+		(1 << avm_profile_data_type_func_end) | 0;
 
 	kernel_args = prom_getenv("kernel_args");
 	boot_profiling = check_keyword(kernel_args, "boot_profiling");
@@ -964,9 +1035,12 @@ static int __init boot_profiling_start(void)
 		if (boot_profiling > 50) {
 			boot_profiling = 50;
 		}
-		pr_err("----------------- Attention! - boot-profiling active (need %u mbytes) ! -----------------\n", boot_profiling);
-		avm_simple_profiling_memresize(boot_profiling * (1 << (20 - PAGE_SHIFT)));
-		avm_simple_profiling_enable(sp_enable_on, 1, tracemask, NULL, NULL, 0);
+		pr_err("----------------- Attention! - boot-profiling active (need %u mbytes) ! -----------------\n",
+		       boot_profiling);
+		avm_simple_profiling_memresize(boot_profiling *
+					       (1 << (20 - PAGE_SHIFT)));
+		avm_simple_profiling_enable(sp_enable_on, 1, tracemask, NULL,
+					    NULL, 0);
 	}
 	return 0;
 }
@@ -1006,5 +1080,5 @@ void avm_profiler_exit(void)
 }
 
 module_exit(avm_profiler_exit);
-#endif/*--- #if defined(CONFIG_AVM_DEBUG_MODULE) && (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-#endif/*--- #if defined(CONFIG_PROC_FS) ---*/
+#endif /*--- #if defined(CONFIG_AVM_DEBUG_MODULE) && (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/

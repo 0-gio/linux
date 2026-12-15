@@ -3,7 +3,7 @@
 
 /*
  * User space memory access functions, these should work
- * on any machine that has kernel and user data in the same
+ * on a ny machine that has kernel and user data in the same
  * address space, e.g. all NOMMU machines.
  */
 #include <linux/sched.h>
@@ -163,10 +163,9 @@ static inline __must_check long __copy_to_user(void __user *to,
 
 #define put_user(x, ptr)					\
 ({								\
-	void *__p = (ptr);					\
 	might_fault();						\
-	access_ok(VERIFY_WRITE, __p, sizeof(*ptr)) ?		\
-		__put_user((x), ((__typeof__(*(ptr)) *)__p)) :	\
+	access_ok(VERIFY_WRITE, ptr, sizeof(*ptr)) ?		\
+		__put_user(x, ptr) :				\
 		-EFAULT;					\
 })
 
@@ -226,10 +225,9 @@ extern int __put_user_bad(void) __attribute__((noreturn));
 
 #define get_user(x, ptr)					\
 ({								\
-	const void *__p = (ptr);				\
 	might_fault();						\
-	access_ok(VERIFY_READ, __p, sizeof(*ptr)) ?		\
-		__get_user((x), (__typeof__(*(ptr)) *)__p) :	\
+	access_ok(VERIFY_READ, ptr, sizeof(*ptr)) ?		\
+		__get_user(x, ptr) :				\
 		((x) = (__typeof__(*(ptr)))0,-EFAULT);		\
 })
 

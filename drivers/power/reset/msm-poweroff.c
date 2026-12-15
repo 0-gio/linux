@@ -20,54 +20,22 @@
 #include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/reboot.h>
-#include <linux/pm.h>
-#include <linux/qcom_scm.h>
+
 #include <asm/system_misc.h>
 
 static void __iomem *msm_ps_hold;
-static int secure;
-static int do_msm_restart(struct notifier_block *nb, unsigned long action,
-			   void *data)
-{
 
-	int ret;
-	if (secure) {
-		ret = qcom_scm_pshold();
-		printk("Resetting using secure PSHOLD : returned %d\n", ret);
-	} else {
+static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
+{
 	writel(0, msm_ps_hold);
 	mdelay(10000);
-	}
-
-	return NOTIFY_DONE;
 }
-
-static struct notifier_block restart_nb = {
-	.notifier_call = do_msm_restart,
-	.priority = 128,
-};
 
 static void do_msm_poweroff(void)
 {
 	/* TODO: Add poweroff capability */
-	do_msm_restart(&restart_nb, 0, NULL);
+	do_msm_restart(REBOOT_HARD, NULL);
 }
-
-static void do_arm_pm_restart(enum reboot_mode reboot_mode, const char *cmd) {
-	do_msm_restart(0, 0, 0);
-}
-
-static int do_msm_reboot_notifier(struct notifier_block *nb,
-				unsigned long action, void *data)
-{
-	/* Normal Reboot Enable PS HOLD reset sequence */
-	arm_pm_restart = do_arm_pm_restart;
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block reboot_nb1 = {
-	.notifier_call = do_msm_reboot_notifier,
-};
 
 static int msm_restart_probe(struct platform_device *pdev)
 {
@@ -80,11 +48,7 @@ static int msm_restart_probe(struct platform_device *pdev)
 		return PTR_ERR(msm_ps_hold);
 
 	pm_power_off = do_msm_poweroff;
-
-	secure = of_property_read_bool(pdev->dev.of_node, "qcom,secure");
-
-	register_reboot_notifier(&reboot_nb1);
-
+	arm_pm_restart = do_msm_restart;
 	return 0;
 }
 

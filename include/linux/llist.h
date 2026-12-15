@@ -55,8 +55,8 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <linux/atomic.h>
 #include <linux/kernel.h>
+#include <asm/cmpxchg.h>
 
 struct llist_head {
 	struct llist_node *first;
@@ -194,7 +194,5 @@ static inline struct llist_node *llist_del_all(struct llist_head *head)
 }
 
 extern struct llist_node *llist_del_first(struct llist_head *head);
-
-struct llist_node *llist_reverse_order(struct llist_node *head);
 
 #endif /* LLIST_H */

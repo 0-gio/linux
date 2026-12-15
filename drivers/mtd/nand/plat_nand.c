@@ -9,7 +9,6 @@
  *
  */
 
-#include <linux/err.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -23,6 +22,8 @@ struct plat_nand_data {
 	struct mtd_info		mtd;
 	void __iomem		*io_base;
 };
+
+static const char *part_probe_types[] = { "cmdlinepart", NULL };
 
 /*
  * Probe for the NAND device.
@@ -46,20 +47,35 @@ static int plat_nand_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	/* Allocate memory for the device structure (and zero it) */
-	data = devm_kzalloc(&pdev->dev, sizeof(struct plat_nand_data),
-			    GFP_KERNEL);
-	if (!data)
-		return -ENOMEM;
-
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	data->io_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(data->io_base))
-		return PTR_ERR(data->io_base);
+	if (!res)
+		return -ENXIO;
+
+	/* Allocate memory for the device structure (and zero it) */
+	data = kzalloc(sizeof(struct plat_nand_data), GFP_KERNEL);
+	if (!data) {
+		dev_err(&pdev->dev, "failed to allocate device structure.\n");
+		return -ENOMEM;
+	}
+
+	if (!request_mem_region(res->start, resource_size(res),
+				dev_name(&pdev->dev))) {
+		dev_err(&pdev->dev, "request_mem_region failed\n");
+		err = -EBUSY;
+		goto out_free;
+	}
+
+	data->io_base = ioremap(res->start, resource_size(res));
+	if (data->io_base == NULL) {
+		dev_err(&pdev->dev, "ioremap failed\n");
+		err = -EIO;
+		goto out_release_io;
+	}
 
 	data->chip.priv = &data;
 	data->mtd.priv = &data->chip;
-	data->mtd.dev.parent = &pdev->dev;
+	data->mtd.owner = THIS_MODULE;
+	data->mtd.name = dev_name(&pdev->dev);
 
 	data->chip.IO_ADDR_R = data->io_base;
 	data->chip.IO_ADDR_W = data->io_base;
@@ -87,23 +103,12 @@ static int plat_nand_probe(struct platform_device *pdev)
 	}
 
 	/* Scan to find existence of the device */
-	if (nand_scan_ident(&data->mtd, pdata->chip.nr_chips, NULL)) {
+	if (nand_scan(&data->mtd, pdata->chip.nr_chips)) {
 		err = -ENXIO;
 		goto out;
 	}
 
-	if (pdata->chip.chip_fixup) {
-		err = pdata->chip.chip_fixup(&data->mtd);
-		if (err)
-			goto out;
-	}
-
-	if (nand_scan_tail(&data->mtd)) {
-		err = -ENXIO;
-		goto out;
-	}
-
-	part_types = pdata->chip.part_probe_types;
+	part_types = pdata->chip.part_probe_types ? : part_probe_types;
 
 	ppdata.of_node = pdev->dev.of_node;
 	err = mtd_device_parse_register(&data->mtd, part_types, &ppdata,
@@ -117,6 +122,11 @@ static int plat_nand_probe(struct platform_device *pdev)
 out:
 	if (pdata->ctrl.remove)
 		pdata->ctrl.remove(pdev);
+	iounmap(data->io_base);
+out_release_io:
+	release_mem_region(res->start, resource_size(res));
+out_free:
+	kfree(data);
 	return err;
 }
 
@@ -127,10 +137,16 @@ static int plat_nand_remove(struct platform_device *pdev)
 {
 	struct plat_nand_data *data = platform_get_drvdata(pdev);
 	struct platform_nand_data *pdata = dev_get_platdata(&pdev->dev);
+	struct resource *res;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 
 	nand_release(&data->mtd);
 	if (pdata->ctrl.remove)
 		pdata->ctrl.remove(pdev);
+	iounmap(data->io_base);
+	release_mem_region(res->start, resource_size(res));
+	kfree(data);
 
 	return 0;
 }
@@ -146,6 +162,7 @@ static struct platform_driver plat_nand_driver = {
 	.remove	= plat_nand_remove,
 	.driver	= {
 		.name		= "gen_nand",
+		.owner		= THIS_MODULE,
 		.of_match_table = plat_nand_match,
 	},
 };

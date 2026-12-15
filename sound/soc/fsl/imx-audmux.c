@@ -66,9 +66,12 @@ static ssize_t audmux_read_file(struct file *file, char __user *user_buf,
 				size_t count, loff_t *ppos)
 {
 	ssize_t ret;
-	char *buf;
+	char *buf = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	uintptr_t port = (uintptr_t)file->private_data;
 	u32 pdcr, ptcr;
+
+	if (!buf)
+		return -ENOMEM;
 
 	if (audmux_clk) {
 		ret = clk_prepare_enable(audmux_clk);
@@ -81,10 +84,6 @@ static ssize_t audmux_read_file(struct file *file, char __user *user_buf,
 
 	if (audmux_clk)
 		clk_disable_unprepare(audmux_clk);
-
-	buf = kmalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!buf)
-		return -ENOMEM;
 
 	ret = snprintf(buf, PAGE_SIZE, "PDCR: %08x\nPTCR: %08x\n",
 		       pdcr, ptcr);
@@ -145,7 +144,7 @@ static const struct file_operations audmux_debugfs_fops = {
 	.llseek = default_llseek,
 };
 
-static void audmux_debugfs_init(void)
+static void __init audmux_debugfs_init(void)
 {
 	uintptr_t i;
 	char buf[20];
@@ -184,7 +183,7 @@ static enum imx_audmux_type {
 	IMX31_AUDMUX,
 } audmux_type;
 
-static const struct platform_device_id imx_audmux_ids[] = {
+static struct platform_device_id imx_audmux_ids[] = {
 	{
 		.name = "imx21-audmux",
 		.driver_data = IMX21_AUDMUX,
@@ -356,6 +355,7 @@ static struct platform_driver imx_audmux_driver = {
 	.id_table	= imx_audmux_ids,
 	.driver	= {
 		.name	= DRIVER_NAME,
+		.owner	= THIS_MODULE,
 		.of_match_table = imx_audmux_dt_ids,
 	}
 };

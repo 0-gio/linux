@@ -10,9 +10,13 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+/* 
+ * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
+ * Changed/modified portions - Copyright © [2011], Intel Corporation.
+ */
 #include <linux/kernel.h>
 #include <linux/rculist.h>
-#include <net/switchdev.h>
+#include <linux/ti_hil.h>
 
 #include "br_private.h"
 #include "br_private_stp.h"
@@ -35,22 +39,6 @@ void br_log_state(const struct net_bridge_port *p)
 	br_info(p->br, "port %u(%s) entered %s state\n",
 		(unsigned int) p->port_no, p->dev->name,
 		br_port_state_names[p->state]);
-}
-
-void br_set_state(struct net_bridge_port *p, unsigned int state)
-{
-	struct switchdev_attr attr = {
-		.id = SWITCHDEV_ATTR_ID_PORT_STP_STATE,
-		.flags = SWITCHDEV_F_DEFER,
-		.u.stp_state = state,
-	};
-	int err;
-
-	p->state = state;
-	err = switchdev_port_attr_set(p->dev, &attr);
-	if (err && err != -EOPNOTSUPP)
-		br_warn(p->br, "error setting offload STP state on port %u(%s)\n",
-				(unsigned int) p->port_no, p->dev->name);
 }
 
 /* called under bridge lock */
@@ -124,7 +112,7 @@ static void br_root_port_block(const struct net_bridge *br,
 	br_notice(br, "port %u(%s) tried to become root port (blocked)",
 		  (unsigned int) p->port_no, p->dev->name);
 
-	br_set_state(p, BR_STATE_LISTENING);
+	p->state = BR_STATE_LISTENING;
 	br_log_state(p);
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
@@ -210,9 +198,8 @@ void br_transmit_config(struct net_bridge_port *p)
 		br_send_config_bpdu(p, &bpdu);
 		p->topology_change_ack = 0;
 		p->config_pending = 0;
-		if (p->br->stp_enabled == BR_KERNEL_STP)
-			mod_timer(&p->hold_timer,
-				  round_jiffies(jiffies + BR_HOLD_TIME));
+		mod_timer(&p->hold_timer,
+			  round_jiffies(jiffies + BR_HOLD_TIME));
 	}
 }
 
@@ -405,7 +392,7 @@ static void br_make_blocking(struct net_bridge_port *p)
 		    p->state == BR_STATE_LEARNING)
 			br_topology_change_detection(p->br);
 
-		br_set_state(p, BR_STATE_BLOCKING);
+		p->state = BR_STATE_BLOCKING;
 		br_log_state(p);
 		br_ifinfo_notify(RTM_NEWLINK, p);
 
@@ -422,14 +409,18 @@ static void br_make_forwarding(struct net_bridge_port *p)
 		return;
 
 	if (br->stp_enabled == BR_NO_STP || br->forward_delay == 0) {
-		br_set_state(p, BR_STATE_FORWARDING);
+		p->state = BR_STATE_FORWARDING;
 		br_topology_change_detection(br);
 		del_timer(&p->forward_delay_timer);
+#ifdef CONFIG_TI_PACKET_PROCESSOR	
+		ti_hil_pp_event(TI_BRIDGE_PORT_FORWARD, (void *)p->dev);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 	} else if (br->stp_enabled == BR_KERNEL_STP)
-		br_set_state(p, BR_STATE_LISTENING);
+		p->state = BR_STATE_LISTENING;
 	else
-		br_set_state(p, BR_STATE_LEARNING);
+		p->state = BR_STATE_LEARNING;
 
+	br_multicast_enable_port(p);
 	br_log_state(p);
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
@@ -463,12 +454,6 @@ void br_port_state_selection(struct net_bridge *br)
 			}
 		}
 
-		if (p->state != BR_STATE_BLOCKING)
-			br_multicast_enable_port(p);
-		/* Multicast is not disabled for the port when it goes in
-		 * blocking state because the timers will expire and stop by
-		 * themselves without sending more queries.
-		 */
 		if (p->state == BR_STATE_FORWARDING)
 			++liveports;
 	}
@@ -565,34 +550,6 @@ int br_set_max_age(struct net_bridge *br, unsigned long val)
 	spin_unlock_bh(&br->lock);
 	return 0;
 
-}
-
-/* Set time interval that dynamic forwarding entries live
- * For pure software bridge, allow values outside the 802.1
- * standard specification for special cases:
- *  0 - entry never ages (all permanant)
- *  1 - entry disappears (no persistance)
- *
- * Offloaded switch entries maybe more restrictive
- */
-int br_set_ageing_time(struct net_bridge *br, u32 ageing_time)
-{
-	struct switchdev_attr attr = {
-		.id = SWITCHDEV_ATTR_ID_BRIDGE_AGEING_TIME,
-		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP,
-		.u.ageing_time = ageing_time,
-	};
-	unsigned long t = clock_t_to_jiffies(ageing_time);
-	int err;
-
-	err = switchdev_port_attr_set(br->dev, &attr);
-	if (err && err != -EOPNOTSUPP)
-		return err;
-
-	br->ageing_time = t;
-	mod_timer(&br->gc_timer, jiffies);
-
-	return 0;
 }
 
 void __br_set_forward_delay(struct net_bridge *br, unsigned long t)

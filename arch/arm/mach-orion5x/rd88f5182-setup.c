@@ -108,7 +108,7 @@ static struct platform_device rd88f5182_gpio_leds = {
  * PCI
  ****************************************************************************/
 
-static void __init rd88f5182_pci_preinit(void)
+void __init rd88f5182_pci_preinit(void)
 {
 	int pin;
 

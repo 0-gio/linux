@@ -228,7 +228,7 @@ struct lcd_device *lcd_device_register(const char *name, struct device *parent,
 
 	rc = device_register(&new_ld->dev);
 	if (rc) {
-		put_device(&new_ld->dev);
+		kfree(new_ld);
 		return ERR_PTR(rc);
 	}
 

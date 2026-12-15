@@ -125,12 +125,7 @@
 #define SIOCBRDELIF	0x89a3		/* remove interface from bridge */
 
 /* hardware time stamping: parameters in linux/net_tstamp.h */
-#define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
-#define SIOCGHWTSTAMP	0x89b1		/* get config			*/
-
-/* application mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
-#define SIOCSET_TC_INDEX	0x89d0	/* set tc_index for socket */
-#define SIOCGET_TC_INDEX	0x89d1	/* get tc_index for socket */
+#define SIOCSHWTSTAMP   0x89b0
 
 /* Device private ioctl calls */
 

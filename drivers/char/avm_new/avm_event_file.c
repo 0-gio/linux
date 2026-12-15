@@ -1,21 +1,6 @@
-/**
- *
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
+
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -52,7 +37,7 @@
 
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 #define AVM_EVENT_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+#endif /*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 /**
  *  2.4 Kernel H-Files
@@ -73,12 +58,13 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait);
 
 /*--- #define DEBUG_AVM_EVENT_FILE ---*/
 
-#define DBG_ERR(args...)   pr_err("[avm_event_file]" args)
+#define DBG_ERR(args...) pr_err("[avm_event_file]" args)
 #if defined(DEBUG_AVM_EVENT_FILE)
-#define DBG_TRC(args...)   pr_info("[avm_event_file]" args)
+#define DBG_TRC(args...) pr_info("[avm_event_file]" args)
 /**
  */
-static void dump_data(const char *prefix, const unsigned char *data, unsigned int len)
+static void dump_data(const char *prefix, const unsigned char *data,
+		      unsigned int len)
 {
 	pr_err("%s: data len=%d:", prefix, len);
 	while (len--) {
@@ -86,8 +72,8 @@ static void dump_data(const char *prefix, const unsigned char *data, unsigned in
 	}
 	pr_cont("\n");
 }
-#else/*--- #if defined(DEBUG_AVM_EVENT_FILE) ---*/
-#define DBG_TRC(args...)	no_printk(args)
+#else /*--- #if defined(DEBUG_AVM_EVENT_FILE) ---*/
+#define DBG_TRC(args...) no_printk(args)
 #define dump_data(a, b, c)
 #endif
 struct _avm_event avm_event;
@@ -114,7 +100,6 @@ struct file_operations avm_event_fops = {
  */
 int __init avm_event_init(void)
 {
-
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 	int reason;
 
@@ -126,7 +111,8 @@ int __init avm_event_init(void)
 	reason = register_chrdev_region(avm_event.device, 1, "avm_event");
 #endif
 	if (reason) {
-		DBG_ERR("%s: register_chrdev_region failed: reason %d!\n", __func__, reason);
+		DBG_ERR("%s: register_chrdev_region failed: reason %d!\n",
+			__func__, reason);
 		return -ERESTARTSYS;
 	}
 
@@ -143,12 +129,14 @@ int __init avm_event_init(void)
 	spin_lock_init(&avm_event_lock);
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 	DBG_TRC("%s: register_chrdev()\n", __func__);
-	avm_event.major = register_chrdev(0 /*--- dynamic major ---*/, "avm_event", &avm_event_fops);
+	avm_event.major = register_chrdev(0 /*--- dynamic major ---*/,
+					  "avm_event", &avm_event_fops);
 	if (avm_event.major < 1) {
-		DBG_ERR("%s: register_chrdrv failed: reason %d\n", __func__, avm_event.major);
+		DBG_ERR("%s: register_chrdrv failed: reason %d\n", __func__,
+			avm_event.major);
 		return -ERESTARTSYS;
 	}
-#endif	/*--- #else ---*/		 /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 	sema_init(&avm_event_sema, 1);
 
 	avm_event_init2(512 /* max_items */, 512 /* max_datas */);
@@ -164,22 +152,25 @@ int __init avm_event_init(void)
 	/*--- Geraetedatei anlegen: ---*/
 	avm_event.osclass = class_create(THIS_MODULE, "avm_event");
 	device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
+#endif /*--- #if defined(AVM_EVENT_UDEV) ---*/
 #else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 	avm_event.minor = 0;
-	avm_event.devfs_handle = devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT,
-						avm_event.major, avm_event.minor,
-						S_IFCHR | S_IRUGO | S_IWUSR, &avm_event_fops, NULL);
+	avm_event.devfs_handle =
+		devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT,
+			       avm_event.major, avm_event.minor,
+			       S_IFCHR | S_IRUGO | S_IWUSR, &avm_event_fops,
+			       NULL);
 
 	DBG_TRC("%s: major %d (success)\n", __func__, avm_event.major);
-#endif	/*--- #else ---*/		 /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON)
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) &&                         \
+	defined(CONFIG_AVM_PUSH_BUTTON)
 	avm_event_push_button_init();
 #endif /*--- #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
 	avm_event_proc_init();
-#endif/*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/
+#endif /*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/
 	return 0;
 }
 
@@ -199,15 +190,15 @@ void avm_event_cleanup(void)
 #if defined(AVM_EVENT_UDEV)
 	device_destroy(avm_event.osclass, 1);
 	class_destroy(avm_event.osclass);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
-	cdev_del(avm_event.cdev);	/* Delete char device */
+#endif /*--- #if defined(AVM_EVENT_UDEV) ---*/
+	cdev_del(avm_event.cdev); /* Delete char device */
 	avm_event_deinit2();
 	unregister_chrdev_region(avm_event.device, 1);
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 	if (avm_event.devfs_handle)
 		devfs_unregister(avm_event.devfs_handle);
 	devfs_unregister_chrdev(avm_event.major, "avm_event");
-#endif	/*--- #else ---*/		 /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 }
 
 /*--- module_exit(avm_event_cleanup); ---*/
@@ -217,7 +208,8 @@ void avm_event_cleanup(void)
  */
 static int avm_event_fasync(int fd, struct file *filp, int mode)
 {
-	struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
+	struct _avm_event_open_data *open_data =
+		(struct _avm_event_open_data *)filp->private_data;
 
 	DBG_TRC("%s\n", __func__);
 	return fasync_helper(fd, filp, mode, &(open_data->fasync));
@@ -227,7 +219,8 @@ static int avm_event_fasync(int fd, struct file *filp, int mode)
  */
 static unsigned int avm_event_poll(struct file *filp, poll_table *wait)
 {
-	struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
+	struct _avm_event_open_data *open_data =
+		(struct _avm_event_open_data *)filp->private_data;
 
 	poll_wait(filp, &(open_data->wait_queue), wait);
 
@@ -242,7 +235,8 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait)
 
 /**
  */
-static int avm_event_open(struct inode *inode __attribute__ ((unused)), struct file *filp)
+static int avm_event_open(struct inode *inode __attribute__((unused)),
+			  struct file *filp)
 {
 	struct _avm_event_open_data *open_data;
 
@@ -277,9 +271,9 @@ static int avm_event_open(struct inode *inode __attribute__ ((unused)), struct f
 
 /**
  */
-static int avm_event_close(struct inode *inode __attribute__ ((unused)), struct file *filp)
+static int avm_event_close(struct inode *inode __attribute__((unused)),
+			   struct file *filp)
 {
-
 	DBG_TRC("%s:\n", __func__);
 
 	if (down_interruptible(&avm_event_sema)) {
@@ -289,18 +283,24 @@ static int avm_event_close(struct inode *inode __attribute__ ((unused)), struct 
 	/*--- achtung auf ind wartende "gefreien" und warten bis alle fertig ---*/
 
 	if (filp->private_data) {
-		struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
+		struct _avm_event_open_data *open_data =
+			(struct _avm_event_open_data *)filp->private_data;
 		struct _avm_event_cmd_param_release avm_event_cmd_param_release;
 
 		if (open_data->registered) {
 			if (open_data->event_source_handle)
-				avm_event_source_release(open_data->event_source_handle);
+				avm_event_source_release(
+					open_data->event_source_handle);
 			open_data->event_source_handle = NULL;
 
-			strcpy(avm_event_cmd_param_release.Name, open_data->Name);
-			(void)avm_event_release(open_data, &avm_event_cmd_param_release);
+			strcpy(avm_event_cmd_param_release.Name,
+			       open_data->Name);
+			(void)avm_event_release(open_data,
+						&avm_event_cmd_param_release);
 		}
-		avm_event_fasync(-1, filp, 0);	/*--- remove this file from asynchonously notified filp ---*/
+		avm_event_fasync(
+			-1, filp,
+			0); /*--- remove this file from asynchonously notified filp ---*/
 		kfree(filp->private_data);
 		filp->private_data = NULL;
 	}
@@ -320,10 +320,12 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
 
 	DBG_TRC("[%s]\n", __func__);
 
-	if (check_id_mask_with_id(&O->event_mask_registered, avm_event_id_user_source_notify)) {
+	if (check_id_mask_with_id(&O->event_mask_registered,
+				  avm_event_id_user_source_notify)) {
 		struct _avm_event_user_mode_source_notify *N;
 
-		N = kmalloc(sizeof(struct _avm_event_user_mode_source_notify), GFP_KERNEL);
+		N = kmalloc(sizeof(struct _avm_event_user_mode_source_notify),
+			    GFP_KERNEL);
 		if (N == NULL) {
 			DBG_ERR("[%s]: out of memory\n", __func__);
 			return;
@@ -339,23 +341,27 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
 		N->id = id;
 		atomic_set(&D->link_count, 0);
 		D->data = N;
-		D->data_length = sizeof(struct _avm_event_user_mode_source_notify);
+		D->data_length =
+			sizeof(struct _avm_event_user_mode_source_notify);
 		avm_event_source_trigger_one(O, D);
 	}
 }
 
 /**
  */
-static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size_t write_length,
-			       loff_t *write_pos __attribute__ ((unused)))
+static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
+			       size_t write_length,
+			       loff_t *write_pos __attribute__((unused)))
 {
 	unsigned int status;
 	unsigned char *data;
 	unsigned int data_length;
 	struct _avm_event_cmd Buffer;
-	struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
+	struct _avm_event_open_data *open_data =
+		(struct _avm_event_open_data *)filp->private_data;
 
-	DBG_TRC("%s: write_length = %u *write_pos = 0x%llx\n", __func__, write_length, *write_pos);
+	DBG_TRC("%s: write_length = %u *write_pos = 0x%llx\n", __func__,
+		write_length, *write_pos);
 
 	if (write_length < sizeof(Buffer)) {
 		DBG_ERR("%s: write_lengh < %u\n", __func__, sizeof(Buffer));
@@ -366,7 +372,8 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 		return -EFAULT;
 	}
 	dump_data(__func__, (const char *)&Buffer, sizeof(Buffer));
-	if ((Buffer.cmd != avm_event_cmd_register) && (open_data->registered == 0)) {
+	if ((Buffer.cmd != avm_event_cmd_register) &&
+	    (open_data->registered == 0)) {
 		DBG_ERR("%s: not registered\n", __func__);
 		return -EFAULT;
 	}
@@ -377,34 +384,39 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 	switch (Buffer.cmd) {
 	case avm_event_cmd_register:
 		DBG_TRC("%s: avm_event_cmd_register\n", __func__);
-		status = avm_event_register(open_data, &Buffer.param.avm_event_cmd_param_register);
+		status = avm_event_register(
+			open_data, &Buffer.param.avm_event_cmd_param_register);
 		if (status == 0)
 			open_data->registered = 1;
 		break;
 
 	case avm_event_cmd_release:
 		DBG_TRC("%s: avm_event_cmd_release\n", __func__);
-		status = avm_event_release(open_data, &Buffer.param.avm_event_cmd_param_release);
+		status = avm_event_release(
+			open_data, &Buffer.param.avm_event_cmd_param_release);
 		open_data->registered = 0;
 		break;
 
 	case avm_event_cmd_trigger:
 		DBG_TRC("%s: avm_event_cmd_release\n", __func__);
-		status = avm_event_trigger(open_data, &Buffer.param.avm_event_cmd_param_trigger);
+		status = avm_event_trigger(
+			open_data, &Buffer.param.avm_event_cmd_param_trigger);
 		break;
 
 	case avm_event_cmd_source_register:
-			DBG_TRC("%s: avm_event_cmd_source_register(name='%s' mask[0]=%llx\n", __func__,
-				Buffer.param.avm_event_cmd_param_source_register.Name,
-			Buffer.param.avm_event_cmd_param_source_register.mask.mask[0]);
+		DBG_TRC("%s: avm_event_cmd_source_register(name='%s' mask[0]=%llx\n",
+			__func__,
+			Buffer.param.avm_event_cmd_param_source_register.Name,
+			Buffer.param.avm_event_cmd_param_source_register.mask
+				.mask[0]);
 		if (open_data->event_source_handle) {
 			status = -EACCES;
 			break;
 		}
-			open_data->event_source_handle = avm_event_source_register(
-								Buffer.param.avm_event_cmd_param_source_register.Name,
-								&Buffer.param.avm_event_cmd_param_source_register.mask,
-					      avm_event_source_user_mode_notify, open_data);
+		open_data->event_source_handle = avm_event_source_register(
+			Buffer.param.avm_event_cmd_param_source_register.Name,
+			&Buffer.param.avm_event_cmd_param_source_register.mask,
+			avm_event_source_user_mode_notify, open_data);
 		if (open_data->event_source_handle) {
 			status = 0;
 		} else {
@@ -423,26 +435,33 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 		break;
 
 	case avm_event_cmd_source_trigger:
-			DBG_TRC("%s: avm_event_cmd_source_trigger id=%u data_length=%u\n", __func__,
-					Buffer.param.avm_event_cmd_param_source_trigger.id,
-			Buffer.param.avm_event_cmd_param_source_trigger.data_length);
+		DBG_TRC("%s: avm_event_cmd_source_trigger id=%u data_length=%u\n",
+			__func__,
+			Buffer.param.avm_event_cmd_param_source_trigger.id,
+			Buffer.param.avm_event_cmd_param_source_trigger
+				.data_length);
 		if (open_data->event_source_handle == NULL) {
 			status = -EACCES;
 			break;
 		}
-		data_length = Buffer.param.avm_event_cmd_param_source_trigger.data_length;
+		data_length = Buffer.param.avm_event_cmd_param_source_trigger
+				      .data_length;
 		data = kmalloc(data_length, GFP_KERNEL);
 		if (data == NULL) {
 			status = -ENOMEM;
 			break;
 		}
-		if (copy_from_user(data, write_buffer + sizeof(struct _avm_event_cmd), data_length)) {
+		if (copy_from_user(data,
+				   write_buffer + sizeof(struct _avm_event_cmd),
+				   data_length)) {
 			kfree(data);
 			DBG_ERR("%s: copy_from_user failed\n", __func__);
 			return -EFAULT;
 		}
-		avm_event_source_trigger(open_data->event_source_handle,
-					 Buffer.param.avm_event_cmd_param_source_trigger.id, data_length, data);
+		avm_event_source_trigger(
+			open_data->event_source_handle,
+			Buffer.param.avm_event_cmd_param_source_trigger.id,
+			data_length, data);
 		status = 0;
 		break;
 
@@ -459,14 +478,16 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 
 /**
  */
-static ssize_t avm_event_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos)
+static ssize_t avm_event_read(struct file *filp, char *read_buffer,
+			      size_t max_read_length, loff_t *read_pos)
 {
 	unsigned int event_pos;
 	unsigned int copy_length = 0;
 	unsigned int rx_buffer_length = 0;
 	unsigned char *rx_buffer;
 	unsigned int commit = 0;
-	struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
+	struct _avm_event_open_data *open_data =
+		(struct _avm_event_open_data *)filp->private_data;
 
 	DBG_TRC("%s\n", __func__);
 
@@ -480,8 +501,9 @@ avm_event_read_retry:
 	 * sind ueberhaupt Daten vorhanden
 	 */
 	if (rx_buffer_length) {
-		DBG_TRC("%s: '%s' rx_buffer_length = %u *read_pos = %llu (%s)\n", __func__,
-			open_data->Name, rx_buffer_length, *read_pos, current->comm);
+		DBG_TRC("%s: '%s' rx_buffer_length = %u *read_pos = %llu (%s)\n",
+			__func__, open_data->Name, rx_buffer_length, *read_pos,
+			current->comm);
 		copy_length = rx_buffer_length - *read_pos;
 		if (copy_length <= max_read_length) {
 			commit = 1;
@@ -501,7 +523,8 @@ avm_event_read_retry:
 	} else {
 		up(&avm_event_sema);
 		DBG_TRC("%s: sleep on\n", __func__);
-		if (wait_event_interruptible(open_data->wait_queue, open_data->item)) {
+		if (wait_event_interruptible(open_data->wait_queue,
+					     open_data->item)) {
 			DBG_TRC("%s: handle released\n", __func__);
 			return -ERESTARTSYS;
 		}
@@ -514,9 +537,9 @@ avm_event_read_retry:
 		DBG_ERR("%s: copy_to_user failed\n", __func__);
 		return -EFAULT;
 	}
-	*read_pos += (loff_t) copy_length;
+	*read_pos += (loff_t)copy_length;
 	if (commit) {
-		*read_pos = (loff_t) 0;
+		*read_pos = (loff_t)0;
 		avm_event_commit(open_data, event_pos);
 	}
 	up(&avm_event_sema);

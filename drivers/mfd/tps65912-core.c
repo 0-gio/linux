@@ -15,12 +15,13 @@
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/tps65912.h>
 
-static const struct mfd_cell tps65912s[] = {
+static struct mfd_cell tps65912s[] = {
 	{
 		.name = "tps65912-pmic",
 	},

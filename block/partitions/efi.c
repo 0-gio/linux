@@ -96,22 +96,18 @@
  * - Code works, detects all the partitions.
  *
  ************************************************************/
-#include <linux/kernel.h>
 #include <linux/crc32.h>
 #include <linux/ctype.h>
 #include <linux/math64.h>
 #include <linux/slab.h>
 #include "check.h"
 #include "efi.h"
-#include <linux/root_dev.h>
 
 /* This allows a kernel command line option 'gpt' to override
  * the test for invalid PMBR.  Not __initdata because reloading
  * the partition tables happens after init too.
  */
 static int force_gpt;
-static char saved_rootfs_name[64];
-
 static int __init
 force_gpt_fn(char *str)
 {
@@ -120,17 +116,11 @@ force_gpt_fn(char *str)
 }
 __setup("gpt", force_gpt_fn);
 
-static int __init rootfs_name_setup(char *line)
-{
-	strlcpy(saved_rootfs_name, line, sizeof(saved_rootfs_name));
-	return 1;
-}
-__setup("rootfsname=", rootfs_name_setup);
 
 /**
  * efi_crc32() - EFI version of crc32 function
  * @buf: buffer to calculate crc32 of
- * @len: length of buf
+ * @len - length of buf
  *
  * Description: Returns EFI-style CRC32 value for @buf
  * 
@@ -249,10 +239,10 @@ done:
 
 /**
  * read_lba(): Read bytes from disk, starting at given LBA
- * @state: disk parsed partitions
- * @lba: the Logical Block Address of the partition table
- * @buffer: destination buffer
- * @count: bytes to read
+ * @state
+ * @lba
+ * @buffer
+ * @size_t
  *
  * Description: Reads @count bytes from @state->bdev into @buffer.
  * Returns number of bytes read on success, 0 on error.
@@ -286,8 +276,8 @@ static size_t read_lba(struct parsed_partitions *state,
 
 /**
  * alloc_read_gpt_entries(): reads partition entries from disk
- * @state: disk parsed partitions
- * @gpt: GPT header
+ * @state
+ * @gpt - GPT header
  * 
  * Description: Returns ptes on success,  NULL on error.
  * Allocates space for PTEs based on information found in @gpt.
@@ -321,8 +311,8 @@ static gpt_entry *alloc_read_gpt_entries(struct parsed_partitions *state,
 
 /**
  * alloc_read_gpt_header(): Allocates GPT header, reads into it from disk
- * @state: disk parsed partitions
- * @lba: the Logical Block Address of the partition table
+ * @state
+ * @lba is the Logical Block Address of the partition table
  * 
  * Description: returns GPT header on success, NULL on error.   Allocates
  * and fills a GPT header starting at @ from @state->bdev.
@@ -349,10 +339,10 @@ static gpt_header *alloc_read_gpt_header(struct parsed_partitions *state,
 
 /**
  * is_gpt_valid() - tests one GPT header and PTEs for validity
- * @state: disk parsed partitions
- * @lba: logical block address of the GPT header to test
- * @gpt: GPT header ptr, filled on return.
- * @ptes: PTEs ptr, filled on return.
+ * @state
+ * @lba is the logical block address of the GPT header to test
+ * @gpt is a GPT header ptr, filled on return.
+ * @ptes is a PTEs ptr, filled on return.
  *
  * Description: returns 1 if valid,  0 on error.
  * If valid, returns pointers to newly allocated GPT header and PTEs.
@@ -470,8 +460,8 @@ static int is_gpt_valid(struct parsed_partitions *state, u64 lba,
 
 /**
  * is_pte_valid() - tests one PTE for validity
- * @pte:pte to check
- * @lastlba: last lba of the disk
+ * @pte is the pte to check
+ * @lastlba is last lba of the disk
  *
  * Description: returns 1 if valid,  0 on error.
  */
@@ -487,10 +477,9 @@ is_pte_valid(const gpt_entry *pte, const u64 lastlba)
 
 /**
  * compare_gpts() - Search disk for valid GPT headers and PTEs
- * @pgpt: primary GPT header
- * @agpt: alternate GPT header
- * @lastlba: last LBA number
- *
+ * @pgpt is the primary GPT header
+ * @agpt is the alternate GPT header
+ * @lastlba is the last LBA number
  * Description: Returns nothing.  Sanity checks pgpt and agpt fields
  * and prints warnings on discrepancies.
  * 
@@ -582,10 +571,9 @@ compare_gpts(gpt_header *pgpt, gpt_header *agpt, u64 lastlba)
 
 /**
  * find_valid_gpt() - Search disk for valid GPT headers and PTEs
- * @state: disk parsed partitions
- * @gpt: GPT header ptr, filled on return.
- * @ptes: PTEs ptr, filled on return.
- *
+ * @state
+ * @gpt is a GPT header ptr, filled on return.
+ * @ptes is a PTEs ptr, filled on return.
  * Description: Returns 1 if valid, 0 on error.
  * If valid, returns pointers to newly allocated GPT header and PTEs.
  * Validity depends on PMBR being valid (or being overridden by the
@@ -674,7 +662,7 @@ static int find_valid_gpt(struct parsed_partitions *state, gpt_header **gpt,
 
 /**
  * efi_partition(struct parsed_partitions *state)
- * @state: disk parsed partitions
+ * @state
  *
  * Description: called from check.c, if the disk contains GPT
  * partitions, sets up partition entries in the kernel.
@@ -697,9 +685,6 @@ int efi_partition(struct parsed_partitions *state)
 	gpt_entry *ptes = NULL;
 	u32 i;
 	unsigned ssz = bdev_logical_block_size(state->bdev) / 512;
-
-	if (!saved_rootfs_name[0])
-		strlcpy(saved_rootfs_name, "rootfs", sizeof("rootfs"));
 
 	if (!find_valid_gpt(state, &gpt, &ptes) || !gpt || !ptes) {
 		kfree(gpt);
@@ -727,11 +712,11 @@ int efi_partition(struct parsed_partitions *state)
 			state->parts[i + 1].flags = ADDPART_FLAG_RAID;
 
 		info = &state->parts[i + 1].info;
-		efi_guid_to_str(&ptes[i].unique_partition_guid, info->uuid);
+		efi_guid_unparse(&ptes[i].unique_partition_guid, info->uuid);
 
 		/* Naively convert UTF16-LE to 7 bits. */
-		label_max = min(ARRAY_SIZE(info->volname) - 1,
-				ARRAY_SIZE(ptes[i].partition_name));
+		label_max = min(sizeof(info->volname) - 1,
+				sizeof(ptes[i].partition_name));
 		info->volname[label_max] = 0;
 		while (label_count < label_max) {
 			u8 c = ptes[i].partition_name[label_count] & 0xff;
@@ -739,15 +724,6 @@ int efi_partition(struct parsed_partitions *state)
 				c = '!';
 			info->volname[label_count] = c;
 			label_count++;
-		}
-
-		if (ROOT_DEV == 0 &&
-		    !strcmp(info->volname, saved_rootfs_name) &&
-		    config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
-			ROOT_DEV = MKDEV(MAJOR(state->bdev->bd_dev), i + 1);
-			pr_notice("GPT: device [%d:%d] (%s) set to be root filesystem\n",
-				MAJOR(ROOT_DEV), MINOR(ROOT_DEV),
-				info->volname);
 		}
 		state->parts[i + 1].has_info = true;
 	}

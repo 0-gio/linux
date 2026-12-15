@@ -221,8 +221,7 @@ static struct mtd_part_parser bcm63xx_cfe_parser = {
 
 static int __init bcm63xx_cfe_parser_init(void)
 {
-	register_mtd_parser(&bcm63xx_cfe_parser);
-	return 0;
+	return register_mtd_parser(&bcm63xx_cfe_parser);
 }
 
 static void __exit bcm63xx_cfe_parser_exit(void)

@@ -22,13 +22,11 @@
 #include <linux/rwsem.h>
 #include <linux/xattr.h>
 #include <linux/security.h>
-#include <linux/posix_acl_xattr.h>
 #include "ctree.h"
 #include "btrfs_inode.h"
 #include "transaction.h"
 #include "xattr.h"
 #include "disk-io.h"
-#include "props.h"
 #include "locking.h"
 
 
@@ -111,8 +109,6 @@ static int do_setxattr(struct btrfs_trans_handle *trans,
 					name, name_len, -1);
 		if (!di && (flags & XATTR_REPLACE))
 			ret = -ENODATA;
-		else if (IS_ERR(di))
-			ret = PTR_ERR(di);
 		else if (di)
 			ret = btrfs_delete_one_dir_name(trans, root, path, di);
 		goto out;
@@ -129,12 +125,10 @@ static int do_setxattr(struct btrfs_trans_handle *trans,
 		ASSERT(mutex_is_locked(&inode->i_mutex));
 		di = btrfs_lookup_xattr(NULL, root, path, btrfs_ino(inode),
 					name, name_len, 0);
-		if (!di)
+		if (!di) {
 			ret = -ENODATA;
-		else if (IS_ERR(di))
-			ret = PTR_ERR(di);
-		if (ret)
 			goto out;
+		}
 		btrfs_release_path(path);
 		di = NULL;
 	}
@@ -207,7 +201,7 @@ static int do_setxattr(struct btrfs_trans_handle *trans,
 			btrfs_extend_item(root, path, data_size);
 		}
 
-		item = btrfs_item_nr(slot);
+		item = btrfs_item_nr(NULL, slot);
 		ptr = btrfs_item_ptr(leaf, slot, char);
 		ptr += btrfs_item_size(leaf, item) - data_size;
 		di = (struct btrfs_dir_item *)ptr;
@@ -261,7 +255,7 @@ out:
 ssize_t btrfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
 {
 	struct btrfs_key key, found_key;
-	struct inode *inode = d_inode(dentry);
+	struct inode *inode = dentry->d_inode;
 	struct btrfs_root *root = BTRFS_I(inode)->root;
 	struct btrfs_path *path;
 	struct extent_buffer *leaf;
@@ -277,7 +271,7 @@ ssize_t btrfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
 	 * first xattr that we find and walk forward
 	 */
 	key.objectid = btrfs_ino(inode);
-	key.type = BTRFS_XATTR_ITEM_KEY;
+	btrfs_set_key_type(&key, BTRFS_XATTR_ITEM_KEY);
 	key.offset = 0;
 
 	path = btrfs_alloc_path();
@@ -313,10 +307,8 @@ ssize_t btrfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
 		/* check to make sure this item is what we want */
 		if (found_key.objectid != key.objectid)
 			break;
-		if (found_key.type > BTRFS_XATTR_ITEM_KEY)
+		if (btrfs_key_type(&found_key) != BTRFS_XATTR_ITEM_KEY)
 			break;
-		if (found_key.type < BTRFS_XATTR_ITEM_KEY)
-			goto next;
 
 		di = btrfs_item_ptr(leaf, slot, struct btrfs_dir_item);
 		if (verify_dir_item(root, leaf, di))
@@ -357,8 +349,8 @@ err:
  */
 const struct xattr_handler *btrfs_xattr_handlers[] = {
 #ifdef CONFIG_BTRFS_FS_POSIX_ACL
-	&posix_acl_access_xattr_handler,
-	&posix_acl_default_xattr_handler,
+	&btrfs_xattr_acl_access_handler,
+	&btrfs_xattr_acl_default_handler,
 #endif
 	NULL,
 };
@@ -383,8 +375,6 @@ static int btrfs_is_valid_xattr(const char *name)
 		prefixlen = XATTR_TRUSTED_PREFIX_LEN;
 	else if (!strncmp(name, XATTR_USER_PREFIX, XATTR_USER_PREFIX_LEN))
 		prefixlen = XATTR_USER_PREFIX_LEN;
-	else if (!strncmp(name, XATTR_BTRFS_PREFIX, XATTR_BTRFS_PREFIX_LEN))
-		prefixlen = XATTR_BTRFS_PREFIX_LEN;
 	else
 		return -EOPNOTSUPP;
 
@@ -413,13 +403,13 @@ ssize_t btrfs_getxattr(struct dentry *dentry, const char *name,
 	ret = btrfs_is_valid_xattr(name);
 	if (ret)
 		return ret;
-	return __btrfs_getxattr(d_inode(dentry), name, buffer, size);
+	return __btrfs_getxattr(dentry->d_inode, name, buffer, size);
 }
 
 int btrfs_setxattr(struct dentry *dentry, const char *name, const void *value,
 		   size_t size, int flags)
 {
-	struct btrfs_root *root = BTRFS_I(d_inode(dentry))->root;
+	struct btrfs_root *root = BTRFS_I(dentry->d_inode)->root;
 	int ret;
 
 	/*
@@ -441,20 +431,16 @@ int btrfs_setxattr(struct dentry *dentry, const char *name, const void *value,
 	if (ret)
 		return ret;
 
-	if (!strncmp(name, XATTR_BTRFS_PREFIX, XATTR_BTRFS_PREFIX_LEN))
-		return btrfs_set_prop(d_inode(dentry), name,
-				      value, size, flags);
-
 	if (size == 0)
 		value = "";  /* empty EA, do not remove */
 
-	return __btrfs_setxattr(NULL, d_inode(dentry), name, value, size,
+	return __btrfs_setxattr(NULL, dentry->d_inode, name, value, size,
 				flags);
 }
 
 int btrfs_removexattr(struct dentry *dentry, const char *name)
 {
-	struct btrfs_root *root = BTRFS_I(d_inode(dentry))->root;
+	struct btrfs_root *root = BTRFS_I(dentry->d_inode)->root;
 	int ret;
 
 	/*
@@ -476,11 +462,7 @@ int btrfs_removexattr(struct dentry *dentry, const char *name)
 	if (ret)
 		return ret;
 
-	if (!strncmp(name, XATTR_BTRFS_PREFIX, XATTR_BTRFS_PREFIX_LEN))
-		return btrfs_set_prop(d_inode(dentry), name,
-				      NULL, 0, XATTR_REPLACE);
-
-	return __btrfs_setxattr(NULL, d_inode(dentry), name, NULL, 0,
+	return __btrfs_setxattr(NULL, dentry->d_inode, name, NULL, 0,
 				XATTR_REPLACE);
 }
 

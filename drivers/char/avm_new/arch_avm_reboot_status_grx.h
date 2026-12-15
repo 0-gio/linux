@@ -1,45 +1,58 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
+
 #ifndef __arch_avm_reboot_status_grx_h__
 #define __arch_avm_reboot_status_grx_h__
 
-#define UPDATE_REBOOT_STATUS_TEXT            "(c) AVM 2015, Reboot Status is: Firmware-Update" \
-											 "(c) AVM 2015, Reboot Status is: Firmware-Update" \
-											 "(c) AVM 2015, Reboot Status is: Firmware-Update"
-#define NMI_REBOOT_STATUS_TEXT               "(c) AVM 2015, Reboot Status is: NMI-Watchdog" \
-											 "(c) AVM 2015, Reboot Status is: NMI-Watchdog" \
-											 "(c) AVM 2015, Reboot Status is: NMI-Watchdog"
-#define SOFTWATCHDOG_REBOOT_STATUS_TEXT      "(c) AVM 2015, Reboot Status is: Software-Watchdog" \
-											 "(c) AVM 2015, Reboot Status is: Software-Watchdog" \
-											 "(c) AVM 2015, Reboot Status is: Software-Watchdog"
-#define POWERON_REBOOT_STATUS_TEXT           "(c) AVM 2015, Reboot Status is: Power-On-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Power-On-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Power-On-Reboot"
-#define TEMP_REBOOT_STATUS_TEXT              "(c) AVM 2015, Reboot Status is: Temperature-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Temperature-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Temperature-Reboot"
-#define SOFT_REBOOT_STATUS_TEXT_PANIC        "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot\0(PANIC)"
-#define SOFT_REBOOT_STATUS_TEXT_OOM          "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot\0(OOM)"
-#define SOFT_REBOOT_STATUS_TEXT_OOPS         "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot\0(OOPS)"
-#define SOFT_REBOOT_STATUS_TEXT_UPDATE       "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot\0(REBOOT-FOR-UPDATE)"
+#define UPDATE_REBOOT_STATUS_TEXT                                              \
+	"(c) AVM 2015, Reboot Status is: Firmware-Update"                      \
+	"(c) AVM 2015, Reboot Status is: Firmware-Update"                      \
+	"(c) AVM 2015, Reboot Status is: Firmware-Update"
+#define NMI_REBOOT_STATUS_TEXT                                                 \
+	"(c) AVM 2015, Reboot Status is: NMI-Watchdog"                         \
+	"(c) AVM 2015, Reboot Status is: NMI-Watchdog"                         \
+	"(c) AVM 2015, Reboot Status is: NMI-Watchdog"
+#define SOFTWATCHDOG_REBOOT_STATUS_TEXT                                        \
+	"(c) AVM 2015, Reboot Status is: Software-Watchdog"                    \
+	"(c) AVM 2015, Reboot Status is: Software-Watchdog"                    \
+	"(c) AVM 2015, Reboot Status is: Software-Watchdog"
+#define POWERON_REBOOT_STATUS_TEXT                                             \
+	"(c) AVM 2015, Reboot Status is: Power-On-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Power-On-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Power-On-Reboot"
+#define TEMP_REBOOT_STATUS_TEXT                                                \
+	"(c) AVM 2015, Reboot Status is: Temperature-Reboot"                   \
+	"(c) AVM 2015, Reboot Status is: Temperature-Reboot"                   \
+	"(c) AVM 2015, Reboot Status is: Temperature-Reboot"
+#define SOFT_REBOOT_STATUS_TEXT_PANIC                                          \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(PANIC)"
+#define SOFT_REBOOT_STATUS_TEXT_OOM                                            \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(OOM)"
+#define SOFT_REBOOT_STATUS_TEXT_OOPS                                           \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(OOPS)"
+#define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(REBOOT-FOR-UPDATE)"
 /*--- Achtung! Untermenge von obigen Eintraegen: ---*/
-#define SOFT_REBOOT_STATUS_TEXT              "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot" \
-											 "(c) AVM 2015, Reboot Status is: Software-Reboot"
+#define SOFT_REBOOT_STATUS_TEXT                                                \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"
 
 #include <linux/avm_kernel_config.h>
 #include <asm/reboot.h>
 #include <asm/bootinfo.h>
 
-static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int len __maybe_unused)
+static int arch_flush_mailbox(char *mbox, size_t len)
 {
 	dma_cache_wback((unsigned long)mbox, len);
+	return 0;
 }
 
 /**
@@ -47,19 +60,31 @@ static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int le
 static char *arch_get_mailbox(void)
 {
 	static char *mailbox;
-	const struct boot_mem_map_entry *mailbox_resource;
+	u32 addr = 0;
+	struct device_node *rsvdmem_node, *rebootstr_node;
 
 	if (mailbox) {
 		return mailbox;
 	}
 
-	mailbox_resource = find_reserved_memory("avm_reboot_string");
-	if (mailbox_resource)
-		mailbox = (void *)KSEG1ADDR(mailbox_resource->addr);
+	rsvdmem_node = of_find_node_by_path("/reserved-memory");
+	if (rsvdmem_node) {
+		rebootstr_node = of_get_compatible_child(rsvdmem_node, "avm,reboot_string");
+		if (rebootstr_node) {
+			of_property_read_u32(rebootstr_node, "reg", &addr);
+			of_node_put(rebootstr_node);
+		} else {
+			of_property_read_u32(rsvdmem_node, "avm_reboot_string", &addr);
+		}
+		of_node_put(rsvdmem_node);
+	}
+	if (addr)
+		mailbox = KSEG1ADDR((void *)addr);
 
 	if (!mailbox) {
 		mailbox = (char *)AVM_REBOOT_STRING_LOCATION;
-		pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x\n", (uint32_t) mailbox);
+		pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x\n",
+		       (uint32_t)mailbox);
 	}
 
 	return mailbox;
@@ -67,7 +92,8 @@ static char *arch_get_mailbox(void)
 
 /**
  */
-static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused,
+static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused,
+				 unsigned long cmd __maybe_unused,
 				 void *ptr __maybe_unused)
 {
 	int this_cpu;
@@ -94,9 +120,11 @@ static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused, uns
 		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
 		arch_trigger_all_cpu_backtrace(&cpu_mask);
 
-		avm_oom_show_memstat(0x1); /*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
+		avm_oom_show_memstat(
+			0x1); /*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
 		oops_exit();
-		panic("Fatal exception %s", in_interrupt() ? "in interrupt" : "");
+		panic("Fatal exception %s",
+		      in_interrupt() ? "in interrupt" : "");
 	}
 	return NOTIFY_OK;
 }

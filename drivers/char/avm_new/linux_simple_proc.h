@@ -1,8 +1,12 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
+
 #include <linux/seq_file.h>
 
 #define SP_MAX_INPUT_BUF 8192
 #define SP_MAX_PATH_LEN 4096
-#define sp_debug_print(format, arg...)	// printk(KERN_ERR "[%s/%d] " format, __func__, __LINE__, ##arg)
+#define sp_debug_print(                                                        \
+	format,                                                                \
+	arg...) // printk(KERN_ERR "[%s/%d] " format, __func__, __LINE__, ##arg)
 
 /*
  * add_simple_proc_file creates a simple procfile:
@@ -18,7 +22,8 @@
  */
 int add_simple_proc_file(const char *path,
 			 int (*kernel_input)(char *send, void *private),
-			 void (*kernel_output)(struct seq_file *pseq, void *private),
+			 void (*kernel_output)(struct seq_file *pseq,
+					       void *private),
 			 void *priv_data);
 
 /*
@@ -33,7 +38,8 @@ void remove_simple_proc_file(const char *path);
  * If you want to improve this behavior you can setup output buffers size for the first
  * call of your output function
  */
-void simple_proc_file_setup_expected_output_size(const char *path, size_t expected_output_size);
+void simple_proc_file_setup_expected_output_size(const char *path,
+						 size_t expected_output_size);
 
 /*
  * this struct is used in add_simple_proc_file_array and remove_simple_proc_file_array

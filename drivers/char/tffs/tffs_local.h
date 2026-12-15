@@ -217,6 +217,7 @@ struct tffs3_cfg_funcs {
     int (*remote)(struct tffs_module *this, unsigned int node_id);
     int (*server)(struct tffs_server *this, unsigned int node_id);
     int (*efi)(struct tffs_module *this);
+    int (*efi_sync)(struct tffs_module *backend);
 };
 
 
@@ -276,6 +277,10 @@ extern int TFFS3_LGCY_Configure(struct tffs_module *this, int mtd_num1, int mtd_
 
 #if defined(CONFIG_TFFS_DEV_EFI)
 extern int TFFS3_EFI_Configure(struct tffs_module *this);
+#endif
+
+#if defined(CONFIG_TFFS_EFI_SYNC)
+extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)

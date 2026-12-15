@@ -474,13 +474,13 @@ static int sm_metadata_new_block(struct dm_space_map *sm, dm_block_t *b)
 
 	int r = sm_metadata_new_block_(sm, b);
 	if (r) {
-		DMERR_LIMIT("unable to allocate new metadata block");
+		DMERR("unable to allocate new metadata block");
 		return r;
 	}
 
 	r = sm_metadata_get_nr_free(sm, &count);
 	if (r) {
-		DMERR_LIMIT("couldn't get free block count");
+		DMERR("couldn't get free block count");
 		return r;
 	}
 
@@ -601,9 +601,7 @@ static int sm_bootstrap_get_count(struct dm_space_map *sm, dm_block_t b,
 {
 	struct sm_metadata *smm = container_of(sm, struct sm_metadata, sm);
 
-	*result = (b < smm->begin) ? 1 : 0;
-
-	return 0;
+	return b < smm->begin ? 1 : 0;
 }
 
 static int sm_bootstrap_count_is_more_than_one(struct dm_space_map *sm,
@@ -776,8 +774,6 @@ int dm_sm_metadata_create(struct dm_space_map *sm,
 
 	r = sm_ll_new_metadata(&smm->ll, tm);
 	if (!r) {
-		if (nr_blocks > DM_SM_METADATA_MAX_BLOCKS)
-			nr_blocks = DM_SM_METADATA_MAX_BLOCKS;
 		r = sm_ll_extend(&smm->ll, nr_blocks);
 	}
 	memcpy(&smm->sm, &ops, sizeof(smm->sm));

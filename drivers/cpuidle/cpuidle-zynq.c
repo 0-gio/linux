@@ -26,8 +26,10 @@
  */
 
 #include <linux/init.h>
+#include <linux/cpu_pm.h>
 #include <linux/cpuidle.h>
-#include <linux/platform_device.h>
+#include <linux/of.h>
+#include <asm/proc-fns.h>
 #include <asm/cpuidle.h>
 
 #define ZYNQ_MAX_STATES		2
@@ -36,8 +38,14 @@
 static int zynq_enter_idle(struct cpuidle_device *dev,
 			   struct cpuidle_driver *drv, int index)
 {
+	/* Devices must be stopped here */
+	cpu_pm_enter();
+
 	/* Add code for DDR self refresh start */
 	cpu_do_idle();
+
+	/* Add code for DDR self refresh stop */
+	cpu_pm_exit();
 
 	return index;
 }
@@ -51,6 +59,8 @@ static struct cpuidle_driver zynq_idle_driver = {
 			.enter			= zynq_enter_idle,
 			.exit_latency		= 10,
 			.target_residency	= 10000,
+			.flags			= CPUIDLE_FLAG_TIME_VALID |
+						  CPUIDLE_FLAG_TIMER_STOP,
 			.name			= "RAM_SR",
 			.desc			= "WFI and RAM Self Refresh",
 		},
@@ -60,17 +70,14 @@ static struct cpuidle_driver zynq_idle_driver = {
 };
 
 /* Initialize CPU idle by registering the idle states */
-static int zynq_cpuidle_probe(struct platform_device *pdev)
+static int __init zynq_cpuidle_init(void)
 {
+	if (!of_machine_is_compatible("xlnx,zynq-7000"))
+		return -ENODEV;
+
 	pr_info("Xilinx Zynq CpuIdle Driver started\n");
 
 	return cpuidle_register(&zynq_idle_driver, NULL);
 }
 
-static struct platform_driver zynq_cpuidle_driver = {
-	.driver = {
-		.name = "cpuidle-zynq",
-	},
-	.probe = zynq_cpuidle_probe,
-};
-builtin_platform_driver(zynq_cpuidle_driver);
+device_initcall(zynq_cpuidle_init);

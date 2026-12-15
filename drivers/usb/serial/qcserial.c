@@ -29,15 +29,12 @@ enum qcserial_layouts {
 	QCSERIAL_G2K = 0,	/* Gobi 2000 */
 	QCSERIAL_G1K = 1,	/* Gobi 1000 */
 	QCSERIAL_SWI = 2,	/* Sierra Wireless */
-	QCSERIAL_HWI = 3,	/* Huawei */
 };
 
 #define DEVICE_G1K(v, p) \
 	USB_DEVICE(v, p), .driver_info = QCSERIAL_G1K
 #define DEVICE_SWI(v, p) \
 	USB_DEVICE(v, p), .driver_info = QCSERIAL_SWI
-#define DEVICE_HWI(v, p) \
-	USB_DEVICE(v, p), .driver_info = QCSERIAL_HWI
 
 static const struct usb_device_id id_table[] = {
 	/* Gobi 1000 devices */
@@ -146,7 +143,7 @@ static const struct usb_device_id id_table[] = {
 	{DEVICE_SWI(0x0f3d, 0x68a2)},	/* Sierra Wireless MC7700 */
 	{DEVICE_SWI(0x114f, 0x68a2)},	/* Sierra Wireless MC7750 */
 	{DEVICE_SWI(0x1199, 0x68a2)},	/* Sierra Wireless MC7710 */
-	{DEVICE_SWI(0x1199, 0x68c0)},	/* Sierra Wireless MC7304/MC7354 */
+	{DEVICE_SWI(0x1199, 0x68c0)},	/* Sierra Wireless MC73xx */
 	{DEVICE_SWI(0x1199, 0x901c)},	/* Sierra Wireless EM7700 */
 	{DEVICE_SWI(0x1199, 0x901f)},	/* Sierra Wireless EM7355 */
 	{DEVICE_SWI(0x1199, 0x9040)},	/* Sierra Wireless Modem */
@@ -171,9 +168,6 @@ static const struct usb_device_id id_table[] = {
 	{DEVICE_SWI(0x413c, 0x81b3)},	/* Dell Wireless 5809e Gobi(TM) 4G LTE Mobile Broadband Card (rev3) */
 	{DEVICE_SWI(0x413c, 0x81b5)},	/* Dell Wireless 5811e QDL */
 	{DEVICE_SWI(0x413c, 0x81b6)},	/* Dell Wireless 5811e QDL */
-
-	/* Huawei devices */
-	{DEVICE_HWI(0x03f0, 0x581d)},	/* HP lt4112 LTE/HSPA+ Gobi 4G Modem (Huawei me906e) */
 
 	{ }				/* Terminating entry */
 };
@@ -219,11 +213,6 @@ static int qcprobe(struct usb_serial *serial, const struct usb_device_id *id)
 	__u8 nintf;
 	__u8 ifnum;
 	int altsetting = -1;
-	bool sendsetup = false;
-
-	/* we only support vendor specific functions */
-	if (intf->desc.bInterfaceClass != USB_CLASS_VENDOR_SPEC)
-		goto done;
 
 	nintf = serial->dev->actconfig->desc.bNumInterfaces;
 	dev_dbg(dev, "Num Interfaces = %d\n", nintf);
@@ -250,6 +239,13 @@ static int qcprobe(struct usb_serial *serial, const struct usb_device_id *id)
 		}
 		goto done;
 
+	}
+
+	/* allow any number of interfaces when doing direct interface match */
+	if (id->match_flags & USB_DEVICE_ID_MATCH_INT_NUMBER) {
+		dev_dbg(dev, "Generic Qualcomm serial interface found\n");
+		altsetting = 0;
+		goto done;
 	}
 
 	/* default to enabling interface */
@@ -341,49 +337,11 @@ static int qcprobe(struct usb_serial *serial, const struct usb_device_id *id)
 			break;
 		case 3:
 			dev_dbg(dev, "Modem port found\n");
-			sendsetup = true;
 			break;
 		default:
 			/* don't claim any unsupported interface */
 			altsetting = -1;
 			break;
-		}
-		break;
-	case QCSERIAL_HWI:
-		/*
-		 * Huawei devices map functions by subclass + protocol
-		 * instead of interface numbers. The protocol identify
-		 * a specific function, while the subclass indicate a
-		 * specific firmware source
-		 *
-		 * This is a blacklist of functions known to be
-		 * non-serial.  The rest are assumed to be serial and
-		 * will be handled by this driver
-		 */
-		switch (intf->desc.bInterfaceProtocol) {
-			/* QMI combined (qmi_wwan) */
-		case 0x07:
-		case 0x37:
-		case 0x67:
-			/* QMI data (qmi_wwan) */
-		case 0x08:
-		case 0x38:
-		case 0x68:
-			/* QMI control (qmi_wwan) */
-		case 0x09:
-		case 0x39:
-		case 0x69:
-			/* NCM like (huawei_cdc_ncm) */
-		case 0x16:
-		case 0x46:
-		case 0x76:
-			altsetting = -1;
-			break;
-		default:
-			dev_dbg(dev, "Huawei type serial port found (%02x/%02x/%02x)\n",
-				intf->desc.bInterfaceClass,
-				intf->desc.bInterfaceSubClass,
-				intf->desc.bInterfaceProtocol);
 		}
 		break;
 	default:
@@ -403,24 +361,16 @@ done:
 		}
 	}
 
-	if (!retval)
-		usb_set_serial_data(serial, (void *)(unsigned long)sendsetup);
-
 	return retval;
 }
 
 static int qc_attach(struct usb_serial *serial)
 {
 	struct usb_wwan_intf_private *data;
-	bool sendsetup;
 
 	data = kzalloc(sizeof(*data), GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
-
-	sendsetup = !!(unsigned long)(usb_get_serial_data(serial));
-	if (sendsetup)
-		data->use_send_setup = 1;
 
 	spin_lock_init(&data->susp_lock);
 
@@ -448,7 +398,6 @@ static struct usb_serial_driver qcdevice = {
 	.probe               = qcprobe,
 	.open		     = usb_wwan_open,
 	.close		     = usb_wwan_close,
-	.dtr_rts	     = usb_wwan_dtr_rts,
 	.write		     = usb_wwan_write,
 	.write_room	     = usb_wwan_write_room,
 	.chars_in_buffer     = usb_wwan_chars_in_buffer,

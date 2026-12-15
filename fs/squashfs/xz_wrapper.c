@@ -40,10 +40,8 @@ struct squashfs_xz {
 };
 
 struct disk_comp_opts {
-	__le32 flags;
-	__le16 bit_opts;
-	__le16 fb;
 	__le32 dictionary_size;
+	__le32 flags;
 };
 
 struct comp_opts {
@@ -70,7 +68,7 @@ static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
 			goto out;
 		}
 
-		opts->dict_size = squash_le32_to_cpu(comp_opts->dictionary_size);
+		opts->dict_size = sqsh32_to_cpu(comp_opts->dictionary_size);
 
 		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
 		n = ffs(opts->dict_size) - 1;
@@ -183,7 +181,6 @@ out:
 
 	return -EIO;
 }
-
 const struct squashfs_decompressor squashfs_xz_comp_ops = {
 	.init = squashfs_xz_init,
 	.comp_opts = squashfs_xz_comp_opts,

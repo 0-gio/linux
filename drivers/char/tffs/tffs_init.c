@@ -34,6 +34,7 @@
 #include <linux/tffs.h>
 #include <linux/zlib.h>
 #include <linux/version.h>
+#include <linux/env.h>
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -180,16 +181,13 @@ static void tffs_init_cleanup(void)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-extern void avm_prom_tffs_sync(void);
-#endif
-
 int
 #if defined(CONFIG_TFFS_MODULE)
     __init 
 #endif
            do_tffs_init(void)
 {
+    unsigned int dummy __maybe_unused;
     int reason;
 
     memset(&tffs, 0x0, sizeof(tffs));
@@ -247,8 +245,14 @@ int
     avm_urlader_env_init();
 #endif /* CONFIG_SYSCTL */
 
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-    avm_prom_tffs_sync();
+#if defined(CONFIG_TFFS_EFI_SYNC)
+    /* Check for TFFS marker set by bootloader. If this is found, the *\
+    \* eMMC TFFS is handled there directly, so no sync is needed.     */
+    reason = avm_efivar_get_one("AVM_EVA_TFFS", (uint8_t *)&dummy, sizeof(dummy));
+    if(reason < 0){
+        pr_info("[%s] Eva TFFS marker not found, syncing EFI to TFFS.\n", __func__);
+        avm_prom_tffs_sync();
+    }
 #endif
 
     return 0;

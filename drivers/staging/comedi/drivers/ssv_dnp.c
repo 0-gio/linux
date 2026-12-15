@@ -1,29 +1,28 @@
 /*
- * ssv_dnp.c
- * generic comedi driver for SSV Embedded Systems' DIL/Net-PCs
- * Copyright (C) 2001 Robert Schwebel <robert@schwebel.de>
- *
- * COMEDI - Linux Control and Measurement Device Interface
- * Copyright (C) 2000 David A. Schleef <ds@schleef.org>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- */
+    comedi/drivers/ssv_dnp.c
+    generic comedi driver for SSV Embedded Systems' DIL/Net-PCs
+    Copyright (C) 2001 Robert Schwebel <robert@schwebel.de>
 
+    COMEDI - Linux Control and Measurement Device Interface
+    Copyright (C) 2000 David A. Schleef <ds@schleef.org>
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+*/
 /*
- * Driver: ssv_dnp
- * Description: SSV Embedded Systems DIL/Net-PC
- * Author: Robert Schwebel <robert@schwebel.de>
- * Devices: [SSV Embedded Systems] DIL/Net-PC 1486 (dnp-1486)
- * Status: unknown
- */
+Driver: ssv_dnp
+Description: SSV Embedded Systems DIL/Net-PC
+Author: Robert Schwebel <robert@schwebel.de>
+Devices: [SSV Embedded Systems] DIL/Net-PC 1486 (dnp-1486)
+Status: unknown
+*/
 
 /* include files ----------------------------------------------------------- */
 
@@ -47,43 +46,51 @@
 #define PCMR  0xa3		/* Port C Mode Register                      */
 #define PCDR  0xa7		/* Port C Data Register                      */
 
+/* ------------------------------------------------------------------------- */
+/* The insn_bits interface allows packed reading/writing of DIO channels.    */
+/* The comedi core can convert between insn_bits and insn_read/write, so you */
+/* are able to use these instructions as well.                               */
+/* ------------------------------------------------------------------------- */
+
 static int dnp_dio_insn_bits(struct comedi_device *dev,
 			     struct comedi_subdevice *s,
-			     struct comedi_insn *insn,
-			     unsigned int *data)
+			     struct comedi_insn *insn, unsigned int *data)
 {
-	unsigned int mask;
-	unsigned int val;
+	/* The insn data is a mask in data[0] and the new data in data[1],   */
+	/* each channel cooresponding to a bit.                              */
 
-	/*
-	 * Ports A and B are straight forward: each bit corresponds to an
-	 * output pin with the same order. Port C is different: bits 0...3
-	 * correspond to bits 4...7 of the output register (PCDR).
-	 */
+	/* Ports A and B are straight forward: each bit corresponds to an    */
+	/* output pin with the same order. Port C is different: bits 0...3   */
+	/* correspond to bits 4...7 of the output register (PCDR).           */
 
-	mask = comedi_dio_update_state(s, data);
-	if (mask) {
+	if (data[0]) {
+
 		outb(PADR, CSCIR);
-		outb(s->state & 0xff, CSCDR);
+		outb((inb(CSCDR)
+		      & ~(u8) (data[0] & 0x0000FF))
+		     | (u8) (data[1] & 0x0000FF), CSCDR);
 
 		outb(PBDR, CSCIR);
-		outb((s->state >> 8) & 0xff, CSCDR);
+		outb((inb(CSCDR)
+		      & ~(u8) ((data[0] & 0x00FF00) >> 8))
+		     | (u8) ((data[1] & 0x00FF00) >> 8), CSCDR);
 
 		outb(PCDR, CSCIR);
-		val = inb(CSCDR) & 0x0f;
-		outb(((s->state >> 12) & 0xf0) | val, CSCDR);
+		outb((inb(CSCDR)
+		      & ~(u8) ((data[0] & 0x0F0000) >> 12))
+		     | (u8) ((data[1] & 0x0F0000) >> 12), CSCDR);
 	}
 
+	/* on return, data[1] contains the value of the digital input lines. */
 	outb(PADR, CSCIR);
-	val = inb(CSCDR);
+	data[1] = inb(CSCDR);
 	outb(PBDR, CSCIR);
-	val |= (inb(CSCDR) << 8);
+	data[1] += inb(CSCDR) << 8;
 	outb(PCDR, CSCIR);
-	val |= ((inb(CSCDR) & 0xf0) << 12);
-
-	data[1] = val;
+	data[1] += ((inb(CSCDR) & 0xF0) << 12);
 
 	return insn->n;
+
 }
 
 static int dnp_dio_insn_config(struct comedi_device *dev,
@@ -128,18 +135,13 @@ static int dnp_dio_insn_config(struct comedi_device *dev,
 	outb(val, CSCDR);
 
 	return insn->n;
+
 }
 
 static int dnp_attach(struct comedi_device *dev, struct comedi_devconfig *it)
 {
 	struct comedi_subdevice *s;
 	int ret;
-
-	/*
-	 * We use I/O ports 0x22, 0x23 and 0xa3-0xa9, which are always
-	 * allocated for the primary 8259, so we don't need to allocate
-	 * them ourselves.
-	 */
 
 	ret = comedi_alloc_subdevices(dev, 1);
 	if (ret)
@@ -155,6 +157,10 @@ static int dnp_attach(struct comedi_device *dev, struct comedi_devconfig *it)
 	s->insn_bits = dnp_dio_insn_bits;
 	s->insn_config = dnp_dio_insn_config;
 
+	/* We use the I/O ports 0x22,0x23 and 0xa3-0xa9, which are always
+	 * allocated for the primary 8259, so we don't need to allocate them
+	 * ourselves. */
+
 	/* configure all ports as input (default)                            */
 	outb(PAMR, CSCIR);
 	outb(0x00, CSCDR);
@@ -163,7 +169,8 @@ static int dnp_attach(struct comedi_device *dev, struct comedi_devconfig *it)
 	outb(PCMR, CSCIR);
 	outb((inb(CSCDR) & 0xAA), CSCDR);
 
-	return 0;
+	dev_info(dev->class_dev, "%s: attached\n", dev->board_name);
+	return 1;
 }
 
 static void dnp_detach(struct comedi_device *dev)

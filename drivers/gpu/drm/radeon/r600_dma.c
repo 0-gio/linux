@@ -51,14 +51,7 @@ u32 r600_gpu_check_soft_reset(struct radeon_device *rdev);
 uint32_t r600_dma_get_rptr(struct radeon_device *rdev,
 			   struct radeon_ring *ring)
 {
-	u32 rptr;
-
-	if (rdev->wb.enabled)
-		rptr = rdev->wb.wb[ring->rptr_offs/4];
-	else
-		rptr = RREG32(DMA_RB_RPTR);
-
-	return (rptr & 0x3fffc) >> 2;
+	return (radeon_ring_generic_get_rptr(rdev, ring) & 0x3fffc) >> 2;
 }
 
 /**
@@ -72,7 +65,7 @@ uint32_t r600_dma_get_rptr(struct radeon_device *rdev,
 uint32_t r600_dma_get_wptr(struct radeon_device *rdev,
 			   struct radeon_ring *ring)
 {
-	return (RREG32(DMA_RB_WPTR) & 0x3fffc) >> 2;
+	return (RREG32(ring->wptr_reg) & 0x3fffc) >> 2;
 }
 
 /**
@@ -86,7 +79,7 @@ uint32_t r600_dma_get_wptr(struct radeon_device *rdev,
 void r600_dma_set_wptr(struct radeon_device *rdev,
 		       struct radeon_ring *ring)
 {
-	WREG32(DMA_RB_WPTR, (ring->wptr << 2) & 0x3fffc);
+	WREG32(ring->wptr_reg, (ring->wptr << 2) & 0x3fffc);
 }
 
 /**
@@ -100,8 +93,7 @@ void r600_dma_stop(struct radeon_device *rdev)
 {
 	u32 rb_cntl = RREG32(DMA_RB_CNTL);
 
-	if (rdev->asic->copy.copy_ring_index == R600_RING_TYPE_DMA_INDEX)
-		radeon_ttm_set_active_vram_size(rdev, rdev->mc.visible_vram_size);
+	radeon_ttm_set_active_vram_size(rdev, rdev->mc.visible_vram_size);
 
 	rb_cntl &= ~DMA_RB_ENABLE;
 	WREG32(DMA_RB_CNTL, rb_cntl);
@@ -167,6 +159,8 @@ int r600_dma_resume(struct radeon_device *rdev)
 	ring->wptr = 0;
 	WREG32(DMA_RB_WPTR, ring->wptr << 2);
 
+	ring->rptr = RREG32(DMA_RB_RPTR) >> 2;
+
 	WREG32(DMA_RB_CNTL, rb_cntl | DMA_RB_ENABLE);
 
 	ring->ready = true;
@@ -177,8 +171,7 @@ int r600_dma_resume(struct radeon_device *rdev)
 		return r;
 	}
 
-	if (rdev->asic->copy.copy_ring_index == R600_RING_TYPE_DMA_INDEX)
-		radeon_ttm_set_active_vram_size(rdev, rdev->mc.real_vram_size);
+	radeon_ttm_set_active_vram_size(rdev, rdev->mc.real_vram_size);
 
 	return 0;
 }
@@ -210,9 +203,11 @@ bool r600_dma_is_lockup(struct radeon_device *rdev, struct radeon_ring *ring)
 	u32 reset_mask = r600_gpu_check_soft_reset(rdev);
 
 	if (!(reset_mask & RADEON_RESET_DMA)) {
-		radeon_ring_lockup_update(rdev, ring);
+		radeon_ring_lockup_update(ring);
 		return false;
 	}
+	/* force ring activities */
+	radeon_ring_force_activity(rdev, ring);
 	return radeon_ring_test_lockup(rdev, ring);
 }
 
@@ -232,19 +227,16 @@ int r600_dma_ring_test(struct radeon_device *rdev,
 {
 	unsigned i;
 	int r;
-	unsigned index;
+	void __iomem *ptr = (void *)rdev->vram_scratch.ptr;
 	u32 tmp;
-	u64 gpu_addr;
 
-	if (ring->idx == R600_RING_TYPE_DMA_INDEX)
-		index = R600_WB_DMA_RING_TEST_OFFSET;
-	else
-		index = CAYMAN_WB_DMA1_RING_TEST_OFFSET;
-
-	gpu_addr = rdev->wb.gpu_addr + index;
+	if (!ptr) {
+		DRM_ERROR("invalid vram scratch pointer\n");
+		return -EINVAL;
+	}
 
 	tmp = 0xCAFEDEAD;
-	rdev->wb.wb[index/4] = cpu_to_le32(tmp);
+	writel(tmp, ptr);
 
 	r = radeon_ring_lock(rdev, ring, 4);
 	if (r) {
@@ -252,13 +244,13 @@ int r600_dma_ring_test(struct radeon_device *rdev,
 		return r;
 	}
 	radeon_ring_write(ring, DMA_PACKET(DMA_PACKET_WRITE, 0, 0, 1));
-	radeon_ring_write(ring, lower_32_bits(gpu_addr));
-	radeon_ring_write(ring, upper_32_bits(gpu_addr) & 0xff);
+	radeon_ring_write(ring, rdev->vram_scratch.gpu_addr & 0xfffffffc);
+	radeon_ring_write(ring, upper_32_bits(rdev->vram_scratch.gpu_addr) & 0xff);
 	radeon_ring_write(ring, 0xDEADBEEF);
-	radeon_ring_unlock_commit(rdev, ring, false);
+	radeon_ring_unlock_commit(rdev, ring);
 
 	for (i = 0; i < rdev->usec_timeout; i++) {
-		tmp = le32_to_cpu(rdev->wb.wb[index/4]);
+		tmp = readl(ptr);
 		if (tmp == 0xDEADBEEF)
 			break;
 		DRM_UDELAY(1);
@@ -310,7 +302,7 @@ void r600_dma_fence_ring_emit(struct radeon_device *rdev,
  * Add a DMA semaphore packet to the ring wait on or signal
  * other rings (r6xx-SI).
  */
-bool r600_dma_semaphore_ring_emit(struct radeon_device *rdev,
+void r600_dma_semaphore_ring_emit(struct radeon_device *rdev,
 				  struct radeon_ring *ring,
 				  struct radeon_semaphore *semaphore,
 				  bool emit_wait)
@@ -321,8 +313,6 @@ bool r600_dma_semaphore_ring_emit(struct radeon_device *rdev,
 	radeon_ring_write(ring, DMA_PACKET(DMA_PACKET_SEMAPHORE, 0, s, 0));
 	radeon_ring_write(ring, addr & 0xfffffffc);
 	radeon_ring_write(ring, upper_32_bits(addr) & 0xff);
-
-	return true;
 }
 
 /**
@@ -338,17 +328,17 @@ int r600_dma_ib_test(struct radeon_device *rdev, struct radeon_ring *ring)
 {
 	struct radeon_ib ib;
 	unsigned i;
-	unsigned index;
 	int r;
+	void __iomem *ptr = (void *)rdev->vram_scratch.ptr;
 	u32 tmp = 0;
-	u64 gpu_addr;
 
-	if (ring->idx == R600_RING_TYPE_DMA_INDEX)
-		index = R600_WB_DMA_RING_TEST_OFFSET;
-	else
-		index = CAYMAN_WB_DMA1_RING_TEST_OFFSET;
+	if (!ptr) {
+		DRM_ERROR("invalid vram scratch pointer\n");
+		return -EINVAL;
+	}
 
-	gpu_addr = rdev->wb.gpu_addr + index;
+	tmp = 0xCAFEDEAD;
+	writel(tmp, ptr);
 
 	r = radeon_ib_get(rdev, ring->idx, &ib, NULL, 256);
 	if (r) {
@@ -357,12 +347,12 @@ int r600_dma_ib_test(struct radeon_device *rdev, struct radeon_ring *ring)
 	}
 
 	ib.ptr[0] = DMA_PACKET(DMA_PACKET_WRITE, 0, 0, 1);
-	ib.ptr[1] = lower_32_bits(gpu_addr);
-	ib.ptr[2] = upper_32_bits(gpu_addr) & 0xff;
+	ib.ptr[1] = rdev->vram_scratch.gpu_addr & 0xfffffffc;
+	ib.ptr[2] = upper_32_bits(rdev->vram_scratch.gpu_addr) & 0xff;
 	ib.ptr[3] = 0xDEADBEEF;
 	ib.length_dw = 4;
 
-	r = radeon_ib_schedule(rdev, &ib, NULL, false);
+	r = radeon_ib_schedule(rdev, &ib, NULL);
 	if (r) {
 		radeon_ib_free(rdev, &ib);
 		DRM_ERROR("radeon: failed to schedule ib (%d).\n", r);
@@ -374,7 +364,7 @@ int r600_dma_ib_test(struct radeon_device *rdev, struct radeon_ring *ring)
 		return r;
 	}
 	for (i = 0; i < rdev->usec_timeout; i++) {
-		tmp = le32_to_cpu(rdev->wb.wb[index/4]);
+		tmp = readl(ptr);
 		if (tmp == 0xDEADBEEF)
 			break;
 		DRM_UDELAY(1);
@@ -430,38 +420,46 @@ void r600_dma_ring_ib_execute(struct radeon_device *rdev, struct radeon_ib *ib)
  * @src_offset: src GPU address
  * @dst_offset: dst GPU address
  * @num_gpu_pages: number of GPU pages to xfer
- * @resv: reservation object to sync to
+ * @fence: radeon fence object
  *
  * Copy GPU paging using the DMA engine (r6xx).
  * Used by the radeon ttm implementation to move pages if
  * registered as the asic copy callback.
  */
-struct radeon_fence *r600_copy_dma(struct radeon_device *rdev,
-				   uint64_t src_offset, uint64_t dst_offset,
-				   unsigned num_gpu_pages,
-				   struct reservation_object *resv)
+int r600_copy_dma(struct radeon_device *rdev,
+		  uint64_t src_offset, uint64_t dst_offset,
+		  unsigned num_gpu_pages,
+		  struct radeon_fence **fence)
 {
-	struct radeon_fence *fence;
-	struct radeon_sync sync;
+	struct radeon_semaphore *sem = NULL;
 	int ring_index = rdev->asic->copy.dma_ring_index;
 	struct radeon_ring *ring = &rdev->ring[ring_index];
 	u32 size_in_dw, cur_size_in_dw;
 	int i, num_loops;
 	int r = 0;
 
-	radeon_sync_create(&sync);
+	r = radeon_semaphore_create(rdev, &sem);
+	if (r) {
+		DRM_ERROR("radeon: moving bo (%d).\n", r);
+		return r;
+	}
 
 	size_in_dw = (num_gpu_pages << RADEON_GPU_PAGE_SHIFT) / 4;
 	num_loops = DIV_ROUND_UP(size_in_dw, 0xFFFE);
 	r = radeon_ring_lock(rdev, ring, num_loops * 4 + 8);
 	if (r) {
 		DRM_ERROR("radeon: moving bo (%d).\n", r);
-		radeon_sync_free(rdev, &sync, NULL);
-		return ERR_PTR(r);
+		radeon_semaphore_free(rdev, &sem, NULL);
+		return r;
 	}
 
-	radeon_sync_resv(rdev, &sync, resv, false);
-	radeon_sync_rings(rdev, &sync, ring->idx);
+	if (radeon_fence_need_sync(*fence, ring->idx)) {
+		radeon_semaphore_sync_rings(rdev, sem, (*fence)->ring,
+					    ring->idx);
+		radeon_fence_note_sync(*fence, ring->idx);
+	} else {
+		radeon_semaphore_free(rdev, &sem, NULL);
+	}
 
 	for (i = 0; i < num_loops; i++) {
 		cur_size_in_dw = size_in_dw;
@@ -477,15 +475,14 @@ struct radeon_fence *r600_copy_dma(struct radeon_device *rdev,
 		dst_offset += cur_size_in_dw * 4;
 	}
 
-	r = radeon_fence_emit(rdev, &fence, ring->idx);
+	r = radeon_fence_emit(rdev, fence, ring->idx);
 	if (r) {
 		radeon_ring_unlock_undo(rdev, ring);
-		radeon_sync_free(rdev, &sync, NULL);
-		return ERR_PTR(r);
+		return r;
 	}
 
-	radeon_ring_unlock_commit(rdev, ring, false);
-	radeon_sync_free(rdev, &sync, fence);
+	radeon_ring_unlock_commit(rdev, ring);
+	radeon_semaphore_free(rdev, &sem, *fence);
 
-	return fence;
+	return r;
 }

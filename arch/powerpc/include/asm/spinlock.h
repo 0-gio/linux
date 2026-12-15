@@ -52,15 +52,10 @@
 #define SYNC_IO
 #endif
 
-static __always_inline int arch_spin_value_unlocked(arch_spinlock_t lock)
-{
-	return lock.slock == 0;
-}
-
 static inline int arch_spin_is_locked(arch_spinlock_t *lock)
 {
 	smp_mb();
-	return !arch_spin_value_unlocked(*lock);
+	return lock->slock != 0;
 }
 
 /*

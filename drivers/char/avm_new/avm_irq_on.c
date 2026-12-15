@@ -1,21 +1,6 @@
-/**
- *
- *   Copyright (C) 2010 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- *
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2010-2019 AVM GmbH <fritzbox_info@avm.de> */
+/*
  *   CPU-depend use of request_irq, free_irq, enable_irq, disable_irq
  */
 
@@ -39,7 +24,12 @@
 /**
  */
 struct _generic_irq_on {
-	enum { t_request_irq_on, t_free_irq_on, t_enable_irq_on, t_disable_irq_on } type;
+	enum {
+		t_request_irq_on,
+		t_free_irq_on,
+		t_enable_irq_on,
+		t_disable_irq_on
+	} type;
 
 	union {
 		struct _param_request_irq_on {
@@ -77,57 +67,59 @@ static long irq_on_startup(void *arg)
 
 	switch (pirq_on->type) {
 	case t_request_irq_on:
-			DBG_TRC("[%s request on cpu%d irq: %d %s %p]\n", __func__, cpu,
-							pirq_on->param.param_request_irq_on.irq,
-							pirq_on->param.param_request_irq_on.devname,
-							pirq_on->param.param_request_irq_on.dev_id
-							);
-			retval = request_threaded_irq(  pirq_on->param.param_request_irq_on.irq,
-						pirq_on->param.param_request_irq_on.handler,
-										NULL,
-						pirq_on->param.param_request_irq_on.irqflags,
-						pirq_on->param.param_request_irq_on.devname,
-						pirq_on->param.param_request_irq_on.dev_id
-									);
+		DBG_TRC("[%s request on cpu%d irq: %d %s %p]\n", __func__, cpu,
+			pirq_on->param.param_request_irq_on.irq,
+			pirq_on->param.param_request_irq_on.devname,
+			pirq_on->param.param_request_irq_on.dev_id);
+		retval = request_threaded_irq(
+			pirq_on->param.param_request_irq_on.irq,
+			pirq_on->param.param_request_irq_on.handler, NULL,
+			pirq_on->param.param_request_irq_on.irqflags,
+			pirq_on->param.param_request_irq_on.devname,
+			pirq_on->param.param_request_irq_on.dev_id);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
 		tmask = cpumask_of_cpu(cpu);
 #else
 		cpumask_copy(&tmask, cpumask_of(cpu));
 #endif
-		irq_set_affinity(pirq_on->param.param_request_irq_on.irq, (const struct cpumask *)&tmask);
+		irq_set_affinity(pirq_on->param.param_request_irq_on.irq,
+				 (const struct cpumask *)&tmask);
 		break;
 	case t_free_irq_on:
-			DBG_TRC("[%s free on cpu%d irq: %d %p]\n", __func__,
-					cpu, pirq_on->param.param_free_irq_on.irq,
-					pirq_on->param.param_free_irq_on.dev_id);
-		free_irq(pirq_on->param.param_free_irq_on.irq, pirq_on->param.param_free_irq_on.dev_id);
+		DBG_TRC("[%s free on cpu%d irq: %d %p]\n", __func__, cpu,
+			pirq_on->param.param_free_irq_on.irq,
+			pirq_on->param.param_free_irq_on.dev_id);
+		free_irq(pirq_on->param.param_free_irq_on.irq,
+			 pirq_on->param.param_free_irq_on.dev_id);
 		break;
 	case t_enable_irq_on:
-			DBG_TRC("[%s enable on cpu%d irq: %d]\n", __func__,
-					cpu, pirq_on->param.param_enable_irq_on.irq);
+		DBG_TRC("[%s enable on cpu%d irq: %d]\n", __func__, cpu,
+			pirq_on->param.param_enable_irq_on.irq);
 		enable_irq(pirq_on->param.param_enable_irq_on.irq);
 		break;
 	case t_disable_irq_on:
-			DBG_TRC("[%s disable on cpu%d irq: %d]\n", __func__,
-					cpu, pirq_on->param.param_disable_irq_on.irq);
+		DBG_TRC("[%s disable on cpu%d irq: %d]\n", __func__, cpu,
+			pirq_on->param.param_disable_irq_on.irq);
 		disable_irq(pirq_on->param.param_disable_irq_on.irq);
 		break;
 	}
 	put_cpu();
 	return retval;
 }
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 
 /**
  */
-int request_irq_on(int cpu __maybe_unused, unsigned int irq, irq_handler_t handler, unsigned long irqflags,
+int request_irq_on(int cpu __maybe_unused, unsigned int irq,
+		   irq_handler_t handler, unsigned long irqflags,
 		   const char *devname, void *dev_id)
 {
 #if defined(CONFIG_SMP)
 	struct cpumask tmask;
 	int this_cpu = get_cpu();
 
-	DBG_TRC("[%s(%d %s): %d -> %d %p]\n", __func__, irq, devname, this_cpu, cpu, dev_id);
+	DBG_TRC("[%s(%d %s): %d -> %d %p]\n", __func__, irq, devname, this_cpu,
+		cpu, dev_id);
 	put_cpu();
 	if (cpu != this_cpu) {
 		struct _generic_irq_on irq_on;
@@ -148,7 +140,7 @@ int request_irq_on(int cpu __maybe_unused, unsigned int irq, irq_handler_t handl
 #endif
 	irq_set_affinity(irq, (const struct cpumask *)&tmask);
 
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 	return request_irq(irq, handler, irqflags, devname, dev_id);
 }
 EXPORT_SYMBOL(request_irq_on);
@@ -171,7 +163,7 @@ int free_irq_on(int cpu __maybe_unused, unsigned int irq, void *dev_id)
 
 		return work_on_cpu(cpu, irq_on_startup, &irq_on);
 	}
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 	free_irq(irq, dev_id);
 	return 0;
 }
@@ -195,7 +187,7 @@ void enable_irq_on(int cpu __maybe_unused, unsigned int irq)
 		work_on_cpu(cpu, irq_on_startup, &irq_on);
 		return;
 	}
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 	enable_irq(irq);
 }
 EXPORT_SYMBOL(enable_irq_on);
@@ -218,9 +210,9 @@ void disable_irq_on(int cpu __maybe_unused, unsigned int irq)
 		work_on_cpu(cpu, irq_on_startup, &irq_on);
 		return;
 	}
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 	disable_irq(irq);
 }
 EXPORT_SYMBOL(disable_irq_on);
 
-#endif/*--- #if !defined(CONFIG_AR9) && !defined(CONFIG_VR9) && !defined(CONFIG_AR10) ---*/
+#endif /*--- #if !defined(CONFIG_AR9) && !defined(CONFIG_VR9) && !defined(CONFIG_AR10) ---*/

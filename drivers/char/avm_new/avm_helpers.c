@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0+
+
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -55,8 +57,7 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 
 	/* Schreibzugriff auf File(system) erlaubt? */
 	if (fp->f_op->write == NULL) {
-		pr_err("[avm_power]speedstep failed: write %s\n",
-			   filename);
+		pr_err("[avm_power]speedstep failed: write %s\n", filename);
 		filp_close(fp, NULL);
 		return -EPERM;
 	}

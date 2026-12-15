@@ -28,8 +28,10 @@
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/syscore_ops.h>
-#include <linux/acpi.h>
+#include <acpi/acpi_bus.h>
+#include <acpi/acpi_drivers.h>
 #include <acpi/processor.h>
+
 #include <xen/xen.h>
 #include <xen/interface/platform.h>
 #include <asm/xen/hypercall.h>
@@ -127,7 +129,7 @@ static int push_cxx_to_hypervisor(struct acpi_processor *_pr)
 			pr_debug("     C%d: %s %d uS\n",
 				 cx->type, cx->desc, (u32)cx->latency);
 		}
-	} else if ((ret != -EINVAL) && (ret != -ENOSYS))
+	} else if (ret != -EINVAL)
 		/* EINVAL means the ACPI ID is incorrect - meaning the ACPI
 		 * table is referencing a non-existing CPU - which can happen
 		 * with broken ACPI tables. */
@@ -259,7 +261,7 @@ static int push_pxx_to_hypervisor(struct acpi_processor *_pr)
 			(u32) perf->states[i].power,
 			(u32) perf->states[i].transition_latency);
 		}
-	} else if ((ret != -EINVAL) && (ret != -ENOSYS))
+	} else if (ret != -EINVAL)
 		/* EINVAL means the ACPI ID is incorrect - meaning the ACPI
 		 * table is referencing a non-existing CPU - which can happen
 		 * with broken ACPI tables. */
@@ -466,29 +468,10 @@ static int xen_upload_processor_pm_data(void)
 	return rc;
 }
 
-static void xen_acpi_processor_resume_worker(struct work_struct *dummy)
-{
-	int rc;
-
-	bitmap_zero(acpi_ids_done, nr_acpi_bits);
-
-	rc = xen_upload_processor_pm_data();
-	if (rc != 0)
-		pr_info("ACPI data upload failed, error = %d\n", rc);
-}
-
 static void xen_acpi_processor_resume(void)
 {
-	static DECLARE_WORK(wq, xen_acpi_processor_resume_worker);
-
-	/*
-	 * xen_upload_processor_pm_data() calls non-atomic code.
-	 * However, the context for xen_acpi_processor_resume is syscore
-	 * with only the boot CPU online and in an atomic context.
-	 *
-	 * So defer the upload for some point safer.
-	 */
-	schedule_work(&wq);
+	bitmap_zero(acpi_ids_done, nr_acpi_bits);
+	xen_upload_processor_pm_data();
 }
 
 static struct syscore_ops xap_syscore_ops = {
@@ -549,9 +532,11 @@ static int __init xen_acpi_processor_init(void)
 
 	return 0;
 err_unregister:
-	for_each_possible_cpu(i)
-		acpi_processor_unregister_performance(i);
-
+	for_each_possible_cpu(i) {
+		struct acpi_processor_performance *perf;
+		perf = per_cpu_ptr(acpi_perf_data, i);
+		acpi_processor_unregister_performance(perf, i);
+	}
 err_out:
 	/* Freeing a NULL pointer is OK: alloc_percpu zeroes. */
 	free_acpi_perf_data();
@@ -566,9 +551,11 @@ static void __exit xen_acpi_processor_exit(void)
 	kfree(acpi_ids_done);
 	kfree(acpi_id_present);
 	kfree(acpi_id_cst_present);
-	for_each_possible_cpu(i)
-		acpi_processor_unregister_performance(i);
-
+	for_each_possible_cpu(i) {
+		struct acpi_processor_performance *perf;
+		perf = per_cpu_ptr(acpi_perf_data, i);
+		acpi_processor_unregister_performance(perf, i);
+	}
 	free_acpi_perf_data();
 }
 

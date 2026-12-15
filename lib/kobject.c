@@ -17,25 +17,6 @@
 #include <linux/export.h>
 #include <linux/stat.h>
 #include <linux/slab.h>
-#include <linux/random.h>
-
-/**
- * kobject_namespace - return @kobj's namespace tag
- * @kobj: kobject in question
- *
- * Returns namespace tag of @kobj if its parent has namespace ops enabled
- * and thus @kobj should have a namespace tag associated with it.  Returns
- * %NULL otherwise.
- */
-const void *kobject_namespace(struct kobject *kobj)
-{
-	const struct kobj_ns_type_operations *ns_ops = kobj_ns_ops(kobj);
-
-	if (!ns_ops || ns_ops->type == KOBJ_NS_TYPE_NONE)
-		return NULL;
-
-	return kobj->ktype->namespace(kobj);
-}
 
 /*
  * populate_dir - populate directory with attributes.
@@ -65,39 +46,14 @@ static int populate_dir(struct kobject *kobj)
 
 static int create_dir(struct kobject *kobj)
 {
-	const struct kobj_ns_type_operations *ops;
-	int error;
-
-	error = sysfs_create_dir_ns(kobj, kobject_namespace(kobj));
-	if (error)
-		return error;
-
-	error = populate_dir(kobj);
-	if (error) {
-		sysfs_remove_dir(kobj);
-		return error;
+	int error = 0;
+	error = sysfs_create_dir(kobj);
+	if (!error) {
+		error = populate_dir(kobj);
+		if (error)
+			sysfs_remove_dir(kobj);
 	}
-
-	/*
-	 * @kobj->sd may be deleted by an ancestor going away.  Hold an
-	 * extra reference so that it stays until @kobj is gone.
-	 */
-	sysfs_get(kobj->sd);
-
-	/*
-	 * If @kobj has ns_ops, its children need to be filtered based on
-	 * their namespace tags.  Enable namespace support on @kobj->sd.
-	 */
-	ops = kobj_child_ns_ops(kobj);
-	if (ops) {
-		BUG_ON(ops->type <= KOBJ_NS_TYPE_NONE);
-		BUG_ON(ops->type >= KOBJ_NS_TYPES);
-		BUG_ON(!kobj_ns_type_registered(ops->type));
-
-		sysfs_enable_ns(kobj->sd);
-	}
-
-	return 0;
+	return error;
 }
 
 static int get_kobj_path_length(struct kobject *kobj)
@@ -257,34 +213,21 @@ static int kobject_add_internal(struct kobject *kobj)
 int kobject_set_name_vargs(struct kobject *kobj, const char *fmt,
 				  va_list vargs)
 {
-	const char *s;
+	const char *old_name = kobj->name;
+	char *s;
 
 	if (kobj->name && !fmt)
 		return 0;
 
-	s = kvasprintf_const(GFP_KERNEL, fmt, vargs);
-	if (!s)
+	kobj->name = kvasprintf(GFP_KERNEL, fmt, vargs);
+	if (!kobj->name)
 		return -ENOMEM;
 
-	/*
-	 * ewww... some of these buggers have '/' in the name ... If
-	 * that's the case, we need to make sure we have an actual
-	 * allocated copy to modify, since kvasprintf_const may have
-	 * returned something from .rodata.
-	 */
-	if (strchr(s, '/')) {
-		char *t;
+	/* ewww... some of these buggers have '/' in the name ... */
+	while ((s = strchr(kobj->name, '/')))
+		s[0] = '!';
 
-		t = kstrdup(s, GFP_KERNEL);
-		kfree_const(s);
-		if (!t)
-			return -ENOMEM;
-		strreplace(t, '/', '!');
-		s = t;
-	}
-	kfree_const(kobj->name);
-	kobj->name = s;
-
+	kfree(old_name);
 	return 0;
 }
 
@@ -351,9 +294,8 @@ error:
 }
 EXPORT_SYMBOL(kobject_init);
 
-static __printf(3, 0) int kobject_add_varg(struct kobject *kobj,
-					   struct kobject *parent,
-					   const char *fmt, va_list vargs)
+static int kobject_add_varg(struct kobject *kobj, struct kobject *parent,
+			    const char *fmt, va_list vargs)
 {
 	int retval;
 
@@ -377,7 +319,7 @@ static __printf(3, 0) int kobject_add_varg(struct kobject *kobj,
  *
  * If @parent is set, then the parent of the @kobj will be set to it.
  * If @parent is NULL, then the parent of the @kobj will be set to the
- * kobject associated with the kset assigned to this kobject.  If no kset
+ * kobject associted with the kset assigned to this kobject.  If no kset
  * is assigned to the kobject, then the kobject will be located in the
  * root of the sysfs tree.
  *
@@ -480,13 +422,13 @@ int kobject_rename(struct kobject *kobj, const char *new_name)
 	envp[0] = devpath_string;
 	envp[1] = NULL;
 
-	name = dup_name = kstrdup_const(new_name, GFP_KERNEL);
+	name = dup_name = kstrdup(new_name, GFP_KERNEL);
 	if (!name) {
 		error = -ENOMEM;
 		goto out;
 	}
 
-	error = sysfs_rename_dir_ns(kobj, new_name, kobject_namespace(kobj));
+	error = sysfs_rename_dir(kobj, new_name);
 	if (error)
 		goto out;
 
@@ -500,7 +442,7 @@ int kobject_rename(struct kobject *kobj, const char *new_name)
 	kobject_uevent_env(kobj, KOBJ_MOVE, envp);
 
 out:
-	kfree_const(dup_name);
+	kfree(dup_name);
 	kfree(devpath_string);
 	kfree(devpath);
 	kobject_put(kobj);
@@ -530,7 +472,6 @@ int kobject_move(struct kobject *kobj, struct kobject *new_parent)
 		if (kobj->kset)
 			new_parent = kobject_get(&kobj->kset->kobj);
 	}
-
 	/* old object path */
 	devpath = kobject_get_path(kobj, GFP_KERNEL);
 	if (!devpath) {
@@ -545,7 +486,7 @@ int kobject_move(struct kobject *kobj, struct kobject *new_parent)
 	sprintf(devpath_string, "DEVPATH_OLD=%s", devpath);
 	envp[0] = devpath_string;
 	envp[1] = NULL;
-	error = sysfs_move_dir_ns(kobj, new_parent, kobject_namespace(kobj));
+	error = sysfs_move_dir(kobj, new_parent);
 	if (error)
 		goto out;
 	old_parent = kobj->parent;
@@ -560,7 +501,6 @@ out:
 	kfree(devpath);
 	return error;
 }
-EXPORT_SYMBOL_GPL(kobject_move);
 
 /**
  * kobject_del - unlink kobject from hierarchy.
@@ -568,21 +508,15 @@ EXPORT_SYMBOL_GPL(kobject_move);
  */
 void kobject_del(struct kobject *kobj)
 {
-	struct kernfs_node *sd;
-
 	if (!kobj)
 		return;
 
-	sd = kobj->sd;
 	sysfs_remove_dir(kobj);
-	sysfs_put(sd);
-
 	kobj->state_in_sysfs = 0;
 	kobj_kset_leave(kobj);
 	kobject_put(kobj->parent);
 	kobj->parent = NULL;
 }
-EXPORT_SYMBOL(kobject_del);
 
 /**
  * kobject_get - increment refcount for object.
@@ -590,16 +524,10 @@ EXPORT_SYMBOL(kobject_del);
  */
 struct kobject *kobject_get(struct kobject *kobj)
 {
-	if (kobj) {
-		if (!kobj->state_initialized)
-			WARN(1, KERN_WARNING "kobject: '%s' (%p): is not "
-			       "initialized, yet kobject_get() is being "
-			       "called.\n", kobject_name(kobj), kobj);
+	if (kobj)
 		kref_get(&kobj->kref);
-	}
 	return kobj;
 }
-EXPORT_SYMBOL(kobject_get);
 
 static struct kobject * __must_check kobject_get_unless_zero(struct kobject *kobj)
 {
@@ -648,7 +576,7 @@ static void kobject_cleanup(struct kobject *kobj)
 	/* free name if we allocated it */
 	if (name) {
 		pr_debug("kobject: '%s': free name\n", name);
-		kfree_const(name);
+		kfree(name);
 	}
 }
 
@@ -664,12 +592,10 @@ static void kobject_release(struct kref *kref)
 {
 	struct kobject *kobj = container_of(kref, struct kobject, kref);
 #ifdef CONFIG_DEBUG_KOBJECT_RELEASE
-	unsigned long delay = HZ + HZ * (get_random_int() & 0x3);
-	pr_info("kobject: '%s' (%p): %s, parent %p (delayed %ld)\n",
-		 kobject_name(kobj), kobj, __func__, kobj->parent, delay);
+	pr_info("kobject: '%s' (%p): %s, parent %p (delayed)\n",
+		 kobject_name(kobj), kobj, __func__, kobj->parent);
 	INIT_DELAYED_WORK(&kobj->release, kobject_delayed_cleanup);
-
-	schedule_delayed_work(&kobj->release, delay);
+	schedule_delayed_work(&kobj->release, HZ);
 #else
 	kobject_cleanup(kobj);
 #endif
@@ -691,7 +617,6 @@ void kobject_put(struct kobject *kobj)
 		kref_put(&kobj->kref, kobject_release);
 	}
 }
-EXPORT_SYMBOL(kobject_put);
 
 static void dynamic_kobj_release(struct kobject *kobj)
 {
@@ -800,7 +725,6 @@ const struct sysfs_ops kobj_sysfs_ops = {
 	.show	= kobj_attr_show,
 	.store	= kobj_attr_store,
 };
-EXPORT_SYMBOL_GPL(kobj_sysfs_ops);
 
 /**
  * kset_register - initialize and add a kset.
@@ -820,7 +744,6 @@ int kset_register(struct kset *k)
 	kobject_uevent(&k->kobj, KOBJ_ADD);
 	return 0;
 }
-EXPORT_SYMBOL(kset_register);
 
 /**
  * kset_unregister - remove a kset.
@@ -830,10 +753,8 @@ void kset_unregister(struct kset *k)
 {
 	if (!k)
 		return;
-	kobject_del(&k->kobj);
 	kobject_put(&k->kobj);
 }
-EXPORT_SYMBOL(kset_unregister);
 
 /**
  * kset_find_obj - search for object in kset.
@@ -999,7 +920,7 @@ const struct kobj_ns_type_operations *kobj_child_ns_ops(struct kobject *parent)
 {
 	const struct kobj_ns_type_operations *ops = NULL;
 
-	if (parent && parent->ktype && parent->ktype->child_ns_type)
+	if (parent && parent->ktype->child_ns_type)
 		ops = parent->ktype->child_ns_type(parent);
 
 	return ops;
@@ -1070,3 +991,10 @@ void kobj_ns_drop(enum kobj_ns_type type, void *ns)
 		kobj_ns_ops_tbl[type]->drop_ns(ns);
 	spin_unlock(&kobj_ns_type_lock);
 }
+
+EXPORT_SYMBOL(kobject_get);
+EXPORT_SYMBOL(kobject_put);
+EXPORT_SYMBOL(kobject_del);
+
+EXPORT_SYMBOL(kset_register);
+EXPORT_SYMBOL(kset_unregister);

@@ -44,6 +44,7 @@
 
 #include <trace/events/task.h>
 #include "internal.h"
+#include "coredump.h"
 
 #include <trace/events/sched.h>
 
@@ -74,8 +75,7 @@ static int expand_corename(struct core_name *cn, int size)
 	return 0;
 }
 
-static __printf(2, 0) int cn_vprintf(struct core_name *cn, const char *fmt,
-				     va_list arg)
+static int cn_vprintf(struct core_name *cn, const char *fmt, va_list arg)
 {
 	int free, need;
 	va_list arg_copy;
@@ -98,7 +98,7 @@ again:
 	return -ENOMEM;
 }
 
-static __printf(2, 3) int cn_printf(struct core_name *cn, const char *fmt, ...)
+static int cn_printf(struct core_name *cn, const char *fmt, ...)
 {
 	va_list arg;
 	int ret;
@@ -110,8 +110,7 @@ static __printf(2, 3) int cn_printf(struct core_name *cn, const char *fmt, ...)
 	return ret;
 }
 
-static __printf(2, 3)
-int cn_esc_printf(struct core_name *cn, const char *fmt, ...)
+static int cn_esc_printf(struct core_name *cn, const char *fmt, ...)
 {
 	int cur = cn->used;
 	va_list arg;
@@ -144,7 +143,7 @@ static int cn_print_exe_file(struct core_name *cn)
 		goto put_exe_file;
 	}
 
-	path = file_path(exe_file, pathbuf, PATH_MAX);
+	path = d_path(&exe_file->f_path, pathbuf, PATH_MAX);
 	if (IS_ERR(path)) {
 		ret = PTR_ERR(path);
 		goto free_buf;
@@ -205,25 +204,13 @@ static int format_corename(struct core_name *cn, struct coredump_params *cprm)
 				err = cn_printf(cn, "%d",
 					      task_tgid_nr(current));
 				break;
-			case 'i':
-				err = cn_printf(cn, "%d",
-					      task_pid_vnr(current));
-				break;
-			case 'I':
-				err = cn_printf(cn, "%d",
-					      task_pid_nr(current));
-				break;
 			/* uid */
 			case 'u':
-				err = cn_printf(cn, "%u",
-						from_kuid(&init_user_ns,
-							  cred->uid));
+				err = cn_printf(cn, "%d", cred->uid);
 				break;
 			/* gid */
 			case 'g':
-				err = cn_printf(cn, "%u",
-						from_kgid(&init_user_ns,
-							  cred->gid));
+				err = cn_printf(cn, "%d", cred->gid);
 				break;
 			case 'd':
 				err = cn_printf(cn, "%d",
@@ -231,8 +218,7 @@ static int format_corename(struct core_name *cn, struct coredump_params *cprm)
 				break;
 			/* signal that caused the coredump */
 			case 's':
-				err = cn_printf(cn, "%d",
-						cprm->siginfo->si_signo);
+				err = cn_printf(cn, "%ld", cprm->siginfo->si_signo);
 				break;
 			/* UNIX time of coredump */
 			case 't': {
@@ -284,24 +270,23 @@ out:
 	return ispipe;
 }
 
-static int zap_process(struct task_struct *start, int exit_code, int flags)
+static int zap_process(struct task_struct *start, int exit_code)
 {
 	struct task_struct *t;
 	int nr = 0;
 
-	/* ignore all signals except SIGKILL, see prepare_signal() */
-	start->signal->flags = SIGNAL_GROUP_COREDUMP | flags;
 	start->signal->group_exit_code = exit_code;
 	start->signal->group_stop_count = 0;
 
-	for_each_thread(start, t) {
+	t = start;
+	do {
 		task_clear_jobctl_pending(t, JOBCTL_PENDING_MASK);
 		if (t != current && t->mm) {
 			sigaddset(&t->pending.signal, SIGKILL);
 			signal_wake_up(t, 1);
 			nr++;
 		}
-	}
+	} while_each_thread(start, t);
 
 	return nr;
 }
@@ -316,8 +301,10 @@ static int zap_threads(struct task_struct *tsk, struct mm_struct *mm,
 	spin_lock_irq(&tsk->sighand->siglock);
 	if (!signal_group_exit(tsk->signal)) {
 		mm->core_state = core_state;
+		nr = zap_process(tsk, exit_code);
 		tsk->signal->group_exit_task = tsk;
-		nr = zap_process(tsk, exit_code, 0);
+		/* ignore all signals except SIGKILL, see prepare_signal() */
+		tsk->signal->flags = SIGNAL_GROUP_COREDUMP;
 		clear_tsk_thread_flag(tsk, TIF_SIGPENDING);
 	}
 	spin_unlock_irq(&tsk->sighand->siglock);
@@ -363,18 +350,18 @@ static int zap_threads(struct task_struct *tsk, struct mm_struct *mm,
 			continue;
 		if (g->flags & PF_KTHREAD)
 			continue;
-
-		for_each_thread(g, p) {
-			if (unlikely(!p->mm))
-				continue;
-			if (unlikely(p->mm == mm)) {
-				lock_task_sighand(p, &flags);
-				nr += zap_process(p, exit_code,
-							SIGNAL_GROUP_EXIT);
-				unlock_task_sighand(p, &flags);
+		p = g;
+		do {
+			if (p->mm) {
+				if (unlikely(p->mm == mm)) {
+					lock_task_sighand(p, &flags);
+					nr += zap_process(p, exit_code);
+					p->signal->flags = SIGNAL_GROUP_EXIT;
+					unlock_task_sighand(p, &flags);
+				}
+				break;
 			}
-			break;
-		}
+		} while_each_thread(g, p);
 	}
 	rcu_read_unlock();
 done:
@@ -509,7 +496,7 @@ static int umh_pipe_setup(struct subprocess_info *info, struct cred *new)
 	return err;
 }
 
-void do_coredump(const siginfo_t *siginfo)
+void do_coredump(siginfo_t *siginfo)
 {
 	struct core_state core_state;
 	struct core_name cn;
@@ -583,7 +570,7 @@ void do_coredump(const siginfo_t *siginfo)
 			 *
 			 * Normally core limits are irrelevant to pipes, since
 			 * we're not writing to the file system, but we use
-			 * cprm.limit of 1 here as a special value, this is a
+			 * cprm.limit of 1 here as a speacial value, this is a
 			 * consistent way to catch recursive crashes.
 			 * We can still crash if the core_pattern binary sets
 			 * RLIM_CORE = !1, but it runs as root, and can do
@@ -709,16 +696,12 @@ void do_coredump(const siginfo_t *siginfo)
 		if (!S_ISREG(inode->i_mode))
 			goto close_fail;
 		/*
-		 * Don't dump core if the filesystem changed owner or mode
-		 * of the file during file creation. This is an issue when
-		 * a process dumps core while its cwd is e.g. on a vfat
-		 * filesystem.
+		 * Dont allow local users get cute and trick others to coredump
+		 * into their pre-created files.
 		 */
 		if (!uid_eq(inode->i_uid, current_fsuid()))
 			goto close_fail;
-		if ((inode->i_mode & 0677) != 0600)
-			goto close_fail;
-		if (!(cprm.file->f_mode & FMODE_CAN_WRITE))
+		if (!cprm.file->f_op || !cprm.file->f_op->write)
 			goto close_fail;
 		if (do_truncate(cprm.file->f_path.dentry, 0, 0, cprm.file))
 			goto close_fail;
@@ -758,55 +741,40 @@ fail:
  * do on a core-file: use only these functions to write out all the
  * necessary info.
  */
-int dump_emit(struct coredump_params *cprm, const void *addr, int nr)
+int dump_write(struct file *file, const void *addr, int nr)
 {
-	struct file *file = cprm->file;
-	loff_t pos = file->f_pos;
-	ssize_t n;
-	if (cprm->written + nr > cprm->limit)
-		return 0;
-	while (nr) {
-		if (dump_interrupted())
-			return 0;
-		n = __kernel_write(file, addr, nr, &pos);
-		if (n <= 0)
-			return 0;
-		file->f_pos = pos;
-		cprm->written += n;
-		nr -= n;
-	}
-	return 1;
+	return !dump_interrupted() &&
+		access_ok(VERIFY_READ, addr, nr) &&
+		file->f_op->write(file, addr, nr, &file->f_pos) == nr;
 }
-EXPORT_SYMBOL(dump_emit);
+EXPORT_SYMBOL(dump_write);
 
-int dump_skip(struct coredump_params *cprm, size_t nr)
+int dump_seek(struct file *file, loff_t off)
 {
-	static char zeroes[PAGE_SIZE];
-	struct file *file = cprm->file;
+	int ret = 1;
+
 	if (file->f_op->llseek && file->f_op->llseek != no_llseek) {
-		if (cprm->written + nr > cprm->limit)
-			return 0;
 		if (dump_interrupted() ||
-		    file->f_op->llseek(file, nr, SEEK_CUR) < 0)
+		    file->f_op->llseek(file, off, SEEK_CUR) < 0)
 			return 0;
-		cprm->written += nr;
-		return 1;
 	} else {
-		while (nr > PAGE_SIZE) {
-			if (!dump_emit(cprm, zeroes, PAGE_SIZE))
-				return 0;
-			nr -= PAGE_SIZE;
-		}
-		return dump_emit(cprm, zeroes, nr);
-	}
-}
-EXPORT_SYMBOL(dump_skip);
+		char *buf = (char *)get_zeroed_page(GFP_KERNEL);
 
-int dump_align(struct coredump_params *cprm, int align)
-{
-	unsigned mod = cprm->written & (align - 1);
-	if (align & (align - 1))
-		return 0;
-	return mod ? dump_skip(cprm, align - mod) : 1;
+		if (!buf)
+			return 0;
+		while (off > 0) {
+			unsigned long n = off;
+
+			if (n > PAGE_SIZE)
+				n = PAGE_SIZE;
+			if (!dump_write(file, buf, n)) {
+				ret = 0;
+				break;
+			}
+			off -= n;
+		}
+		free_page((unsigned long)buf);
+	}
+	return ret;
 }
-EXPORT_SYMBOL(dump_align);
+EXPORT_SYMBOL(dump_seek);

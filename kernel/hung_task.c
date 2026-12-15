@@ -16,12 +16,11 @@
 #include <linux/export.h>
 #include <linux/sysctl.h>
 #include <linux/utsname.h>
-#include <trace/events/sched.h>
 
 /*
  * The number of tasks checked:
  */
-int __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
+unsigned long __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
 
 /*
  * Limit number of tasks checked in a batch.
@@ -37,7 +36,7 @@ int __read_mostly sysctl_hung_task_check_count = PID_MAX_LIMIT;
  */
 unsigned long __read_mostly sysctl_hung_task_timeout_secs = CONFIG_DEFAULT_HUNG_TASK_TIMEOUT;
 
-int __read_mostly sysctl_hung_task_warnings = 10;
+unsigned long __read_mostly sysctl_hung_task_warnings = 10;
 
 static int __read_mostly did_panic;
 
@@ -52,10 +51,8 @@ unsigned int __read_mostly sysctl_hung_task_panic =
 
 static int __init hung_task_panic_setup(char *str)
 {
-	int rc = kstrtouint(str, 0, &sysctl_hung_task_panic);
+	sysctl_hung_task_panic = simple_strtoul(str, NULL, 0);
 
-	if (rc)
-		return rc;
 	return 1;
 }
 __setup("hung_task_panic=", hung_task_panic_setup);
@@ -95,14 +92,9 @@ static void check_hung_task(struct task_struct *t, unsigned long timeout)
 		t->last_switch_count = switch_count;
 		return;
 	}
-
-	trace_sched_process_hang(t);
-
 	if (!sysctl_hung_task_warnings)
 		return;
-
-	if (sysctl_hung_task_warnings > 0)
-		sysctl_hung_task_warnings--;
+	sysctl_hung_task_warnings--;
 
 	/*
 	 * Ok, the task did not get scheduled for more than 2 minutes,
@@ -169,7 +161,7 @@ static void check_hung_uninterruptible_tasks(unsigned long timeout)
 		return;
 
 	rcu_read_lock();
-	for_each_process_thread(g, t) {
+	do_each_thread(g, t) {
 		if (!max_count--)
 			goto unlock;
 		if (!--batch_count) {
@@ -180,7 +172,7 @@ static void check_hung_uninterruptible_tasks(unsigned long timeout)
 		/* use "==" to skip the TASK_KILLABLE tasks waiting on NFS */
 		if (t->state == TASK_UNINTERRUPTIBLE)
 			check_hung_task(t, timeout);
-	}
+	} while_each_thread(g, t);
  unlock:
 	rcu_read_unlock();
 }
@@ -211,14 +203,6 @@ int proc_dohung_task_timeout_secs(struct ctl_table *table, int write,
 	return ret;
 }
 
-static atomic_t reset_hung_task = ATOMIC_INIT(0);
-
-void reset_hung_task_detector(void)
-{
-	atomic_set(&reset_hung_task, 1);
-}
-EXPORT_SYMBOL_GPL(reset_hung_task_detector);
-
 /*
  * kthread which checks for tasks stuck in D state
  */
@@ -231,9 +215,6 @@ static int watchdog(void *dummy)
 
 		while (schedule_timeout_interruptible(timeout_jiffies(timeout)))
 			timeout = sysctl_hung_task_timeout_secs;
-
-		if (atomic_xchg(&reset_hung_task, 0))
-			continue;
 
 		check_hung_uninterruptible_tasks(timeout);
 	}
@@ -248,4 +229,5 @@ static int __init hung_task_init(void)
 
 	return 0;
 }
-subsys_initcall(hung_task_init);
+
+module_init(hung_task_init);
