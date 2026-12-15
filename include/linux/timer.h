@@ -154,7 +154,8 @@ extern void init_timer_on_stack_key(struct timer_list *timer,
 				    struct lock_class_key *key);
 extern void destroy_timer_on_stack(struct timer_list *timer);
 #else
-static inline void destroy_timer_on_stack(struct timer_list *timer) { }
+static inline void destroy_timer_on_stack(struct timer_list *timer
+					  __maybe_unused) { }
 static inline void init_timer_on_stack_key(struct timer_list *timer,
 					   const char *name,
 					   struct lock_class_key *key)
@@ -263,11 +264,13 @@ static inline void init_timer_stats(void)
 {
 }
 
-static inline void timer_stats_timer_set_start_info(struct timer_list *timer)
+static inline void timer_stats_timer_set_start_info(struct timer_list *timer
+						    __maybe_unused)
 {
 }
 
-static inline void timer_stats_timer_clear_start_info(struct timer_list *timer)
+static inline void timer_stats_timer_clear_start_info(struct timer_list *timer
+						      __maybe_unused)
 {
 }
 #endif
@@ -276,7 +279,7 @@ extern void add_timer(struct timer_list *timer);
 
 extern int try_to_del_timer_sync(struct timer_list *timer);
 
-#ifdef CONFIG_SMP
+#if defined(CONFIG_SMP) || defined(CONFIG_PREEMPT_RT_FULL)
   extern int del_timer_sync(struct timer_list *timer);
 #else
 # define del_timer_sync(t)		del_timer(t)

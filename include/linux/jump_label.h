@@ -51,7 +51,8 @@
 #include <linux/compiler.h>
 #include <linux/workqueue.h>
 
-#if defined(CC_HAVE_ASM_GOTO) && defined(CONFIG_JUMP_LABEL)
+#if defined(CC_HAVE_ASM_GOTO) && defined(CONFIG_JUMP_LABEL) && \
+	!defined(CONFIG_PREEMPT_BASE)
 
 struct static_key {
 	atomic_t enabled;
@@ -189,7 +190,8 @@ static inline void static_key_slow_dec_deferred(struct static_key_deferred *key)
 	static_key_slow_dec(&key->key);
 }
 
-static inline int jump_label_text_reserved(void *start, void *end)
+static inline int jump_label_text_reserved(void *start __maybe_unused,
+					   void *end __maybe_unused)
 {
 	return 0;
 }
@@ -197,14 +199,14 @@ static inline int jump_label_text_reserved(void *start, void *end)
 static inline void jump_label_lock(void) {}
 static inline void jump_label_unlock(void) {}
 
-static inline int jump_label_apply_nops(struct module *mod)
+static inline int jump_label_apply_nops(struct module *mod __maybe_unused)
 {
 	return 0;
 }
 
 static inline void
-jump_label_rate_limit(struct static_key_deferred *key,
-		unsigned long rl)
+jump_label_rate_limit(struct static_key_deferred *key __maybe_unused,
+		      unsigned long rl __maybe_unused)
 {
 }
 

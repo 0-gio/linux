@@ -253,7 +253,9 @@ done:
 	return res;
 }
 
-static int __init root_dev_setup(char *line)
+/* this isn't static anymore, as we need to have this function available for
+ * mtdram1= param parsing in our mtd code -PHU*/
+int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
 	return 1;

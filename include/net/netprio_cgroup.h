@@ -54,7 +54,7 @@ static inline u32 task_netprioidx(struct task_struct *p)
 
 #elif IS_MODULE(CONFIG_NETPRIO_CGROUP)
 
-static inline u32 task_netprioidx(struct task_struct *p)
+static inline u32 task_netprioidx(struct task_struct *p __maybe_unused)
 {
 	struct cgroup_netprio_state *state;
 	int subsys_id;

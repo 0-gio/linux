@@ -128,7 +128,7 @@ void hw_breakpoint_pmu_read(struct perf_event *bp);
 int hw_breakpoint_slots(int type);
 
 #else
-static inline void clear_ptrace_hw_breakpoint(struct task_struct *tsk) {}
+static inline void clear_ptrace_hw_breakpoint(struct task_struct *tsk __maybe_unused) {}
 
 #endif	/* CONFIG_HAVE_HW_BREAKPOINT */
 #endif	/* __KERNEL__ */

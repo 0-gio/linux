@@ -233,7 +233,7 @@ static inline struct file *proc_ns_fget(int fd)
 
 #if !defined(CONFIG_PROC_KCORE)
 static inline void
-kclist_add(struct kcore_list *new, void *addr, size_t size, int type)
+kclist_add(struct kcore_list *new __maybe_unused, void *addr __maybe_unused, size_t size __maybe_unused, int type __maybe_unused)
 {
 }
 #else

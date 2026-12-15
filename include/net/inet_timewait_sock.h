@@ -216,13 +216,14 @@ extern void inet_twsk_purge(struct inet_hashinfo *hashinfo,
 			    struct inet_timewait_death_row *twdr, int family);
 
 static inline
-struct net *twsk_net(const struct inet_timewait_sock *twsk)
+struct net *twsk_net(const struct inet_timewait_sock *twsk __maybe_unused)
 {
 	return read_pnet(&twsk->tw_net);
 }
 
 static inline
-void twsk_net_set(struct inet_timewait_sock *twsk, struct net *net)
+void twsk_net_set(struct inet_timewait_sock *twsk __maybe_unused,
+		  struct net *net)
 {
 	write_pnet(&twsk->tw_net, net);
 }

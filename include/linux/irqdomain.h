@@ -175,12 +175,12 @@ int irq_domain_xlate_onetwocell(struct irq_domain *d, struct device_node *ctrlr,
 extern void irq_domain_generate_simple(const struct of_device_id *match,
 					u64 phys_base, unsigned int irq_start);
 #else /* CONFIG_OF_IRQ */
-static inline void irq_domain_generate_simple(const struct of_device_id *match,
-					u64 phys_base, unsigned int irq_start) { }
+static inline void irq_domain_generate_simple(const struct of_device_id *match __maybe_unused,
+					u64 phys_base __maybe_unused, unsigned int irq_start __maybe_unused) { }
 #endif /* !CONFIG_OF_IRQ */
 
 #else /* CONFIG_IRQ_DOMAIN */
-static inline void irq_dispose_mapping(unsigned int virq) { }
+static inline void irq_dispose_mapping(unsigned int virq __attribute__((unused))) { }
 #endif /* !CONFIG_IRQ_DOMAIN */
 
 #endif /* _LINUX_IRQDOMAIN_H */

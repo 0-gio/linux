@@ -246,6 +246,12 @@ enum zone_type {
 	 */
 	ZONE_DMA32,
 #endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+	/*
+	 * a specific memory zone allocated for ACP purpose in BCM63xx platform
+	 */
+	ZONE_ACP,
+#endif
 	/*
 	 * Normal addressable memory is in ZONE_NORMAL. DMA operations can be
 	 * performed on pages in ZONE_NORMAL if the DMA devices support
@@ -704,7 +710,9 @@ extern int init_currently_empty_zone(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid, unsigned long start, unsigned long end) {}
+static inline void memory_present(int nid __maybe_unused,
+				  unsigned long start __maybe_unused,
+				  unsigned long end __maybe_unused) {}
 #endif
 
 #ifdef CONFIG_HAVE_MEMORYLESS_NODES
@@ -738,7 +746,7 @@ static inline int zone_movable_is_highmem(void)
 #endif
 }
 
-static inline int is_highmem_idx(enum zone_type idx)
+static inline int is_highmem_idx(enum zone_type idx __maybe_unused)
 {
 #ifdef CONFIG_HIGHMEM
 	return (idx == ZONE_HIGHMEM ||
@@ -759,7 +767,7 @@ static inline int is_normal_idx(enum zone_type idx)
  *              to ZONE_{DMA/NORMAL/HIGHMEM/etc} in general code to a minimum.
  * @zone - pointer to struct zone variable
  */
-static inline int is_highmem(struct zone *zone)
+static inline int is_highmem(struct zone *zone __maybe_unused)
 {
 #ifdef CONFIG_HIGHMEM
 	int zone_off = (char *)zone - (char *)zone->zone_pgdat->node_zones;
@@ -776,7 +784,7 @@ static inline int is_normal(struct zone *zone)
 	return zone == zone->zone_pgdat->node_zones + ZONE_NORMAL;
 }
 
-static inline int is_dma32(struct zone *zone)
+static inline int is_dma32(struct zone *zone __maybe_unused)
 {
 #ifdef CONFIG_ZONE_DMA32
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA32;
@@ -785,7 +793,7 @@ static inline int is_dma32(struct zone *zone)
 #endif
 }
 
-static inline int is_dma(struct zone *zone)
+static inline int is_dma(struct zone *zone __maybe_unused)
 {
 #ifdef CONFIG_ZONE_DMA
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA;
@@ -793,6 +801,12 @@ static inline int is_dma(struct zone *zone)
 	return 0;
 #endif
 }
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+static inline int is_acp(struct zone *zone)
+{
+	return zone == zone->zone_pgdat->node_zones + ZONE_ACP;
+}
+#endif
 
 /* These two functions are used to setup the per zone pages min values */
 struct ctl_table;
@@ -867,7 +881,7 @@ static inline int zonelist_zone_idx(struct zoneref *zoneref)
 	return zoneref->zone_idx;
 }
 
-static inline int zonelist_node_idx(struct zoneref *zoneref)
+static inline int zonelist_node_idx(struct zoneref *zoneref __maybe_unused)
 {
 #ifdef CONFIG_NUMA
 	/* zone_to_nid not available in this context */
@@ -950,7 +964,7 @@ static inline struct zoneref *first_zones_zonelist(struct zonelist *zonelist,
 
 #if !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID) && \
 	!defined(CONFIG_HAVE_MEMBLOCK_NODE_MAP)
-static inline unsigned long early_pfn_to_nid(unsigned long pfn)
+static inline unsigned long early_pfn_to_nid(unsigned long pfn __maybe_unused)
 {
 	return 0;
 }
@@ -1170,8 +1184,9 @@ unsigned long __init node_memmap_size_bytes(int, unsigned long, unsigned long);
 int memmap_valid_within(unsigned long pfn,
 					struct page *page, struct zone *zone);
 #else
-static inline int memmap_valid_within(unsigned long pfn,
-					struct page *page, struct zone *zone)
+static inline int memmap_valid_within(unsigned long pfn __maybe_unused,
+					struct page *page __maybe_unused,
+					struct zone *zone __maybe_unused)
 {
 	return 1;
 }

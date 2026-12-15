@@ -132,6 +132,10 @@
  */
 #define lower_32_bits(n) ((u32)(n))
 
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+extern int printk_with_interrupt_enabled;
+#endif
+
 struct completion;
 struct pt_regs;
 struct user;
@@ -158,8 +162,9 @@ extern int _cond_resched(void);
 # define might_sleep() \
 	do { __might_sleep(__FILE__, __LINE__, 0); might_resched(); } while (0)
 #else
-  static inline void __might_sleep(const char *file, int line,
-				   int preempt_offset) { }
+  static inline void __might_sleep(const char *file __maybe_unused,
+				   int line __maybe_unused,
+				   int preempt_offset __maybe_unused) { }
 # define might_sleep() do { might_resched(); } while (0)
 #endif
 
@@ -374,7 +379,7 @@ extern enum system_states {
 	SYSTEM_HALT,
 	SYSTEM_POWER_OFF,
 	SYSTEM_RESTART,
-	SYSTEM_SUSPEND_DISK,
+	SYSTEM_SUSPEND,
 } system_state;
 
 #define TAINT_PROPRIETARY_MODULE	0
@@ -452,7 +457,7 @@ extern void tracing_stop(void);
 extern void ftrace_off_permanent(void);
 
 static inline __printf(1, 2)
-void ____trace_printk_check_format(const char *fmt, ...)
+void ____trace_printk_check_format(const char *fmt __maybe_unused, ...)
 {
 }
 #define __trace_printk_check_format(fmt, args...)			\
@@ -537,16 +542,16 @@ static inline void tracing_off(void) { }
 static inline int tracing_is_on(void) { return 0; }
 
 static inline int
-trace_printk(const char *fmt, ...)
+trace_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
 static inline int
-ftrace_vprintk(const char *fmt, va_list ap)
+ftrace_vprintk(const char *fmt __maybe_unused, va_list ap __maybe_unused)
 {
 	return 0;
 }
-static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
+static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode __maybe_unused) { }
 #endif /* CONFIG_TRACING */
 
 /*
@@ -705,6 +710,11 @@ static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
 
 extern int do_sysinfo(struct sysinfo *info);
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+/* To identify board information in panic logs, set this */
+extern char *mach_panic_string;
+
+#endif
 #endif /* __KERNEL__ */
 
 #endif

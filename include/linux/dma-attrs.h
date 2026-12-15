@@ -65,11 +65,11 @@ static inline int dma_get_attr(enum dma_attr attr, struct dma_attrs *attrs)
 	return test_bit(attr, attrs->flags);
 }
 #else /* !CONFIG_HAVE_DMA_ATTRS */
-static inline void dma_set_attr(enum dma_attr attr, struct dma_attrs *attrs)
+static inline void dma_set_attr(enum dma_attr attr __maybe_unused, struct dma_attrs *attrs __maybe_unused)
 {
 }
 
-static inline int dma_get_attr(enum dma_attr attr, struct dma_attrs *attrs)
+static inline int dma_get_attr(enum dma_attr attr __maybe_unused, struct dma_attrs *attrs __maybe_unused)
 {
 	return 0;
 }

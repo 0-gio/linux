@@ -22,6 +22,10 @@
  * As such, the enable set/clear, pending set/clear and active bit
  * registers are banked per-cpu for these sources.
  */
+
+#include <mach/avm_fiq_groups.h>
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
+
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/err.h>
@@ -38,12 +42,30 @@
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
 #include <linux/slab.h>
+#include <asm/ptrace.h>
 
 #include <asm/irq.h>
 #include <asm/exception.h>
 #include <asm/smp_plat.h>
 #include <asm/mach/irq.h>
 #include <asm/hardware/gic.h>
+#include <mach/hardware.h>
+#include <plat/ca9mpcore.h>
+
+#if defined(CONFIG_AVM_FASTIRQ)
+
+#include <mach/avm_gic_fiq.h>
+#include <mach/avm_gic.h>
+#include <asm/mach_avm.h>
+
+#include <mach/avm_fiq_os.h>
+#define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+
+#else
+
+#define __BUILD_AVM_CONTEXT_FUNC(func) func
+
+#endif
 
 union gic_base {
 	void __iomem *common_base;
@@ -55,9 +77,11 @@ struct gic_chip_data {
 	union gic_base cpu_base;
 #ifdef CONFIG_CPU_PM
 	u32 saved_spi_enable[DIV_ROUND_UP(1020, 32)];
+        u32 saved_spi_security[DIV_ROUND_UP(1020, 32)];
 	u32 saved_spi_conf[DIV_ROUND_UP(1020, 16)];
 	u32 saved_spi_target[DIV_ROUND_UP(1020, 4)];
 	u32 __percpu *saved_ppi_enable;
+	u32 __percpu *saved_ppi_security;
 	u32 __percpu *saved_ppi_conf;
 #endif
 	struct irq_domain *domain;
@@ -67,7 +91,7 @@ struct gic_chip_data {
 #endif
 };
 
-static DEFINE_RAW_SPINLOCK(irq_controller_lock);
+DEFINE_RAW_SPINLOCK(irq_controller_lock);
 
 /*
  * Supported arch specific GIC irq extension.
@@ -120,6 +144,33 @@ static inline void gic_set_base_accessor(struct gic_chip_data *data,
 #define gic_set_base_accessor(d,f)
 #endif
 
+void __iomem * get_dist_base( unsigned int gic_nr )
+{
+   struct gic_chip_data *gic;
+
+   BUG_ON(gic_nr >= MAX_GIC_NR);
+
+   gic = &gic_data[gic_nr];
+
+   return(gic_data_dist_base(gic));
+}
+
+#define SCU_PHYS_BASE      0x8001e000
+#define DIST_BASE_PHY (SCU_PHYS_BASE + CA9MP_GIC_DIST_OFF)
+
+void __iomem * get_cpu_base( unsigned int gic_nr )
+{
+   struct gic_chip_data *gic;
+
+   BUG_ON(gic_nr >= MAX_GIC_NR);
+
+   gic = &gic_data[gic_nr];
+
+   return(gic_data_cpu_base(gic));
+}
+
+#define CPU_BASE_PHY (SCU_PHYS_BASE + CA9MP_GIC_CPUIF_OFF)
+
 static inline void __iomem *gic_dist_base(struct irq_data *d)
 {
 	struct gic_chip_data *gic_data = irq_data_get_irq_chip_data(d);
@@ -142,39 +193,53 @@ static inline unsigned int gic_irq(struct irq_data *d)
  */
 static void gic_mask_irq(struct irq_data *d)
 {
+        unsigned long flags;
 	u32 mask = 1 << (gic_irq(d) % 32);
 
-	raw_spin_lock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
+#if defined(CONFIG_AVM_FASTIRQ)
+    BUG_ON(avm_gic_fiq_is(gic_irq(d)));
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	writel_relaxed(mask, gic_dist_base(d) + GIC_DIST_ENABLE_CLEAR + (gic_irq(d) / 32) * 4);
 	if (gic_arch_extn.irq_mask)
 		gic_arch_extn.irq_mask(d);
-	raw_spin_unlock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
 }
 
 static void gic_unmask_irq(struct irq_data *d)
 {
+        unsigned long flags;
 	u32 mask = 1 << (gic_irq(d) % 32);
 
-	raw_spin_lock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
 	if (gic_arch_extn.irq_unmask)
 		gic_arch_extn.irq_unmask(d);
 	writel_relaxed(mask, gic_dist_base(d) + GIC_DIST_ENABLE_SET + (gic_irq(d) / 32) * 4);
-	raw_spin_unlock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
 }
 
+#if defined(CONFIG_AVM_FASTIRQ)
+unsigned int avm_secmon_gate(unsigned int wr, unsigned int addr, unsigned int val);
+#endif
 static void gic_eoi_irq(struct irq_data *d)
 {
-	if (gic_arch_extn.irq_eoi) {
-		raw_spin_lock(&irq_controller_lock);
-		gic_arch_extn.irq_eoi(d);
-		raw_spin_unlock(&irq_controller_lock);
-	}
+        unsigned long flags;
 
+	if (gic_arch_extn.irq_eoi) {
+		__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
+		gic_arch_extn.irq_eoi(d);
+		__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
+	}
+#if defined(CONFIG_AVM_FASTIRQ)
+        (void)avm_secmon_gate(1, (CPU_BASE_PHY + GIC_CPU_EOI), gic_irq(d));
+#else
 	writel_relaxed(gic_irq(d), gic_cpu_base(d) + GIC_CPU_EOI);
+#endif
 }
 
 static int gic_set_type(struct irq_data *d, unsigned int type)
 {
+        unsigned long flags;
 	void __iomem *base = gic_dist_base(d);
 	unsigned int gicirq = gic_irq(d);
 	u32 enablemask = 1 << (gicirq % 32);
@@ -191,7 +256,7 @@ static int gic_set_type(struct irq_data *d, unsigned int type)
 	if (type != IRQ_TYPE_LEVEL_HIGH && type != IRQ_TYPE_EDGE_RISING)
 		return -EINVAL;
 
-	raw_spin_lock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
 
 	if (gic_arch_extn.irq_set_type)
 		gic_arch_extn.irq_set_type(d, type);
@@ -216,7 +281,7 @@ static int gic_set_type(struct irq_data *d, unsigned int type)
 	if (enabled)
 		writel_relaxed(enablemask, base + GIC_DIST_ENABLE_SET + enableoff);
 
-	raw_spin_unlock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
 
 	return 0;
 }
@@ -233,6 +298,7 @@ static int gic_retrigger(struct irq_data *d)
 static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 			    bool force)
 {
+        unsigned long flags;
 	void __iomem *reg = gic_dist_base(d) + GIC_DIST_TARGET + (gic_irq(d) & ~3);
 	unsigned int shift = (gic_irq(d) % 4) * 8;
 	unsigned int cpu = cpumask_any_and(mask_val, cpu_online_mask);
@@ -244,10 +310,10 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 	mask = 0xff << shift;
 	bit = 1 << (cpu_logical_map(cpu) + shift);
 
-	raw_spin_lock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
 	val = readl_relaxed(reg) & ~mask;
 	writel_relaxed(val | bit, reg);
-	raw_spin_unlock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
 
 	return IRQ_SET_MASK_OK;
 }
@@ -268,29 +334,120 @@ static int gic_set_wake(struct irq_data *d, unsigned int on)
 #define gic_set_wake	NULL
 #endif
 
+#if 0 //defined(CONFIG_AVM_FASTIRQ)
+/*--------------------------------------------------------------------------------*\
+ * Code, um aus dem IRQ in den FIQ zu wechseln und den FIQ-Handler anzuspringen   *
+\*--------------------------------------------------------------------------------*/
+
+void handle_FIQ(unsigned long flags)
+{
+	unsigned long addr;
+        unsigned long flags_save;
+
+	asm volatile(							\
+			"mrs	%1, cpsr			\n"	\
+			"bic    %1, %1, #0x1f			\n"	\
+			"orr    %1, %1, #0x11			\n"	\
+			"msr	cpsr_fsxc, %1			\n"	\
+			"isb					\n"	\
+			"msr	spsr_fsxc, %2			\n"	\
+			"movw	lr, #:lower16:2f		\n"	\
+   			"movt	lr, #:upper16:2f		\n"	\
+			"ldr	%0, =avm_fiq_handler_begin	\n"	\
+			"bx	%0				\n"	\
+		"1:	 mov	pc, lr				\n"	\
+		"2:						\n"	\
+                    :	"=r" (addr), "=&r" (flags_save)		\
+		    :	"r" (flags)					\
+                    :	"cc"						\
+                    );
+}
+#endif
+
 asmlinkage void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 {
-	u32 irqstat, irqnr;
+	u32 irq_handled, irqstat, irqnr;
 	struct gic_chip_data *gic = &gic_data[0];
-	void __iomem *cpu_base = gic_data_cpu_base(gic);
+#if 0 //defined(CONFIG_AVM_FASTIRQ)
+        void __iomem *cpu_base = gic_data_cpu_base(gic);
+        unsigned long flags;
+#endif
+
+        irq_handled = 0;
 
 	do {
-		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
+        	dsb();
+
+#if defined(CONFIG_AVM_FASTIRQ)
+//              flags = avm_raw_local_fiq_and_iq_disable();
+
+                /* NON-SECURE - Zugriff zum Auslesen des Interrupts ... */
+                irqstat = avm_secmon_gate(0, (CPU_BASE_PHY + GIC_CPU_INTACK), 0);
 		irqnr = irqstat & ~0x1c00;
 
-		if (likely(irqnr > 15 && irqnr < 1021)) {
+//                if (unlikely(irqnr >= 1020))//(unlikely(avm_gic_fiq_is(irqnr)))
+//                {
+//                   irqstat = readl_relaxed(cpu_base + OFFSET_ICCHPIR);
+//                   irqnr = irqstat & 0x3FF;
+//
+//                   if (likely(avm_gic_fiq_is(irqnr)))
+//                   {
+//                      /* SECURE interrupt, passiert ungluecklicherweise ab und zu ... */
+//                      handle_FIQ(flags);	// avm_raw_local_fiq_and_iq_enable(flags) implizit bei Ruecksprung
+//						// mit Modewechsel fuer flags
+//		      break;
+//                   }
+//                   else
+//                   {
+//                      //__this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
+//                      avm_raw_local_fiq_and_iq_enable(flags);
+//
+//                      break;
+//                   }
+//                }
+//
+//                avm_raw_local_fiq_and_iq_enable(flags);
+#else
+		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
+		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
+#endif
+		if (likely(irqnr > 15 && irqnr < 1020)) {
+		/* NON-SECURE interrupt */
 			irqnr = irq_find_mapping(gic->domain, irqnr);
 			handle_IRQ(irqnr, regs);
+                        irq_handled = 1;
 			continue;
 		}
-		if (irqnr < 16) {
+		if ( likely(irqnr < 16)) {
+		/* NON-SECURE IPI */
+#if defined(CONFIG_AVM_FASTIRQ)
+                        (void)avm_secmon_gate(1, (CPU_BASE_PHY + GIC_CPU_EOI), irqstat);
+#else
 			writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
+#endif
+
 #ifdef CONFIG_SMP
+			/*
+			 * Ensure any shared data written by the CPU sending
+			 * the IPI is read after we've read the ACK register
+			 * on the GIC.
+			 *
+			 * Pairs with the write barrier in gic_raise_softirq
+			 */
+			smp_rmb();
 			handle_IPI(irqnr, regs);
 #endif
+                        irq_handled =1;
 			continue;
 		}
+
+		/* Interrupt Nr 1020, 1021, 1022 und Nr > 1023 fuer NON-SECURE nicht definiert, einfach Beenden ... */
+                /* Spurious Interrupts zählen */
+                if(!irq_handled) {
+                   __this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
+                }
 		break;
+
 	} while (1);
 }
 
@@ -300,12 +457,17 @@ static void gic_handle_cascade_irq(unsigned int irq, struct irq_desc *desc)
 	struct irq_chip *chip = irq_get_chip(irq);
 	unsigned int cascade_irq, gic_irq;
 	unsigned long status;
+        unsigned long flags;
 
 	chained_irq_enter(chip, desc);
 
-	raw_spin_lock(&irq_controller_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&irq_controller_lock, flags));
+#if defined(CONFIG_AVM_FASTIRQ)
+        status = avm_secmon_gate(0, (CPU_BASE_PHY + GIC_CPU_INTACK), 0);
+#else
 	status = readl_relaxed(gic_data_cpu_base(chip_data) + GIC_CPU_INTACK);
-	raw_spin_unlock(&irq_controller_lock);
+#endif
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&irq_controller_lock, flags));
 
 	gic_irq = (status & 0x3ff);
 	if (gic_irq == 1023)
@@ -376,13 +538,19 @@ static void __init gic_dist_init(struct gic_chip_data *gic)
 		writel_relaxed(0xa0a0a0a0, base + GIC_DIST_PRI + i * 4 / 4);
 
 	/*
+	 * Set all global interrupts to non-secure.
+	 */
+	for (i = 32; i < gic_irqs; i += 32)
+		writel_relaxed(0xffffffff, base + GIC_DIST_SEC + i * 4 / 32);
+
+	/*
 	 * Disable all interrupts.  Leave the PPI and SGIs alone
 	 * as these enables are banked registers.
 	 */
 	for (i = 32; i < gic_irqs; i += 32)
 		writel_relaxed(0xffffffff, base + GIC_DIST_ENABLE_CLEAR + i * 4 / 32);
 
-	writel_relaxed(1, base + GIC_DIST_CTRL);
+	writel_relaxed(0x03, base + GIC_DIST_CTRL);
 }
 
 static void __cpuinit gic_cpu_init(struct gic_chip_data *gic)
@@ -397,6 +565,7 @@ static void __cpuinit gic_cpu_init(struct gic_chip_data *gic)
 	 */
 	writel_relaxed(0xffff0000, dist_base + GIC_DIST_ENABLE_CLEAR);
 	writel_relaxed(0x0000ffff, dist_base + GIC_DIST_ENABLE_SET);
+	writel_relaxed(0xffffffff, dist_base + GIC_DIST_SEC);
 
 	/*
 	 * Set priority on PPI and SGI interrupts
@@ -405,7 +574,7 @@ static void __cpuinit gic_cpu_init(struct gic_chip_data *gic)
 		writel_relaxed(0xa0a0a0a0, dist_base + GIC_DIST_PRI + i * 4 / 4);
 
 	writel_relaxed(0xf0, base + GIC_CPU_PRIMASK);
-	writel_relaxed(1, base + GIC_CPU_CTRL);
+	writel_relaxed(0x0b, base + GIC_CPU_CTRL);
 }
 
 #ifdef CONFIG_CPU_PM
@@ -437,6 +606,10 @@ static void gic_dist_save(unsigned int gic_nr)
 	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 4); i++)
 		gic_data[gic_nr].saved_spi_target[i] =
 			readl_relaxed(dist_base + GIC_DIST_TARGET + i * 4);
+
+	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
+		gic_data[gic_nr].saved_spi_security[i] =
+			readl_relaxed(dist_base + GIC_DIST_SEC + i * 4);
 
 	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
 		gic_data[gic_nr].saved_spi_enable[i] =
@@ -480,10 +653,14 @@ static void gic_dist_restore(unsigned int gic_nr)
 			dist_base + GIC_DIST_TARGET + i * 4);
 
 	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
+		writel_relaxed(gic_data[gic_nr].saved_spi_security[i],
+			dist_base + GIC_DIST_SEC + i * 4);
+
+	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
 		writel_relaxed(gic_data[gic_nr].saved_spi_enable[i],
 			dist_base + GIC_DIST_ENABLE_SET + i * 4);
 
-	writel_relaxed(1, dist_base + GIC_DIST_CTRL);
+	writel_relaxed(0x03, dist_base + GIC_DIST_CTRL);
 }
 
 static void gic_cpu_save(unsigned int gic_nr)
@@ -505,6 +682,10 @@ static void gic_cpu_save(unsigned int gic_nr)
 	ptr = __this_cpu_ptr(gic_data[gic_nr].saved_ppi_enable);
 	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
 		ptr[i] = readl_relaxed(dist_base + GIC_DIST_ENABLE_SET + i * 4);
+
+	ptr = __this_cpu_ptr(gic_data[gic_nr].saved_ppi_security);
+	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
+		ptr[i] = readl_relaxed(dist_base + GIC_DIST_SEC + i * 4);
 
 	ptr = __this_cpu_ptr(gic_data[gic_nr].saved_ppi_conf);
 	for (i = 0; i < DIV_ROUND_UP(32, 16); i++)
@@ -532,6 +713,10 @@ static void gic_cpu_restore(unsigned int gic_nr)
 	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
 		writel_relaxed(ptr[i], dist_base + GIC_DIST_ENABLE_SET + i * 4);
 
+	ptr = __this_cpu_ptr(gic_data[gic_nr].saved_ppi_security);
+	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
+		writel_relaxed(ptr[i], dist_base + GIC_DIST_SEC + i * 4);
+
 	ptr = __this_cpu_ptr(gic_data[gic_nr].saved_ppi_conf);
 	for (i = 0; i < DIV_ROUND_UP(32, 16); i++)
 		writel_relaxed(ptr[i], dist_base + GIC_DIST_CONFIG + i * 4);
@@ -540,7 +725,7 @@ static void gic_cpu_restore(unsigned int gic_nr)
 		writel_relaxed(0xa0a0a0a0, dist_base + GIC_DIST_PRI + i * 4);
 
 	writel_relaxed(0xf0, cpu_base + GIC_CPU_PRIMASK);
-	writel_relaxed(1, cpu_base + GIC_CPU_CTRL);
+	writel_relaxed(0x0b, cpu_base + GIC_CPU_CTRL);
 }
 
 static int gic_notifier(struct notifier_block *self, unsigned long cmd,	void *v)
@@ -583,6 +768,10 @@ static void __init gic_pm_init(struct gic_chip_data *gic)
 	gic->saved_ppi_enable = __alloc_percpu(DIV_ROUND_UP(32, 32) * 4,
 		sizeof(u32));
 	BUG_ON(!gic->saved_ppi_enable);
+
+	gic->saved_ppi_security = __alloc_percpu(DIV_ROUND_UP(32, 32) * 4,
+		sizeof(u32));
+	BUG_ON(!gic->saved_ppi_security);
 
 	gic->saved_ppi_conf = __alloc_percpu(DIV_ROUND_UP(32, 16) * 4,
 		sizeof(u32));
@@ -743,10 +932,10 @@ void gic_raise_softirq(const struct cpumask *mask, unsigned int irq)
 	 * Ensure that stores to Normal memory are visible to the
 	 * other CPUs before issuing the IPI.
 	 */
-	dsb();
+	dmb(ishst);
 
 	/* this always happens on GIC0 */
-	writel_relaxed(map << 16 | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
+	writel_relaxed( (map << 16) | (1 << 15) | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT );
 }
 #endif
 

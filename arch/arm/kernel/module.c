@@ -16,6 +16,7 @@
 #include <linux/mm.h>
 #include <linux/elf.h>
 #include <linux/vmalloc.h>
+#include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/string.h>
 #include <linux/gfp.h>
@@ -37,12 +38,56 @@
 #endif
 
 #ifdef CONFIG_MMU
+
+#if !defined(CONFIG_AVM_ENHANCED)
 void *module_alloc(unsigned long size)
 {
 	return __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
 				GFP_KERNEL, PAGE_KERNEL_EXEC, -1,
 				__builtin_return_address(0));
 }
+#else /*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type __attribute__ ((unused))) {
+    void *ptr;
+    ptr = (void *)module_alloc_size_list_alloc(size, name, type);
+    if(ptr) {
+        return ptr;
+    }
+    switch(type) {
+        case module_alloc_type_init:
+            ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, -1, 
+                                            __builtin_return_address(0));
+            break;
+        case module_alloc_type_core:
+            /*--- ptr = (void *)module_alloc_size_list_alloc(size, name, type); ---*/
+            /*--- if(ptr == NULL) { ---*/
+                ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, -1, 
+                                            __builtin_return_address(0));
+            /*--- }     ---*/
+            break;
+        default:
+        case module_alloc_type_page:
+            ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, -1, 
+                                            __builtin_return_address(0));
+            break;
+    }
+    /*--- do_memory_check(); ---*/
+    return ptr;
+}
+
+/*--------------------------------------------------------------------------------*\
+  Free memory returned from module_alloc
+\*--------------------------------------------------------------------------------*/
+void module_free(struct module *mod, void *module_region) {
+    if(module_alloc_size_list_free((unsigned long)module_region) == 0) {
+        return;
+    }
+    vfree(module_region);
+    return;
+}
+#endif/*--- #else  ---*//*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
 #endif
 
 int

@@ -94,11 +94,11 @@ static inline void prandom32_seed(struct rnd_state *state, u64 seed)
 #ifdef CONFIG_ARCH_RANDOM
 # include <asm/archrandom.h>
 #else
-static inline int arch_get_random_long(unsigned long *v)
+static inline int arch_get_random_long(unsigned long *v __maybe_unused)
 {
 	return 0;
 }
-static inline int arch_get_random_int(unsigned int *v)
+static inline int arch_get_random_int(unsigned int *v __maybe_unused)
 {
 	return 0;
 }

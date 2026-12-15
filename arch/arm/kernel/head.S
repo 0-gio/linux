@@ -85,6 +85,10 @@
 
 	__HEAD
 ENTRY(stext)
+	b real_entry
+	.long	environment_buffer
+
+real_entry:
 
  THUMB(	adr	r9, BSYM(1f)	)	@ Kernel is always entered in ARM.
  THUMB(	bx	r9		)	@ If this is a Thumb-2 kernel,
@@ -263,6 +267,15 @@ __create_page_tables:
 	add	r3, r4, r3, lsr #(SECTION_SHIFT - PMD_ORDER)
 	orr	r6, r7, r0
 	str	r6, [r3]
+
+__AVM_env_buffer_mapping:
+        /* Identity mapping of low mem and AVM env buffer */
+        sub     r3, r3, #03 << 12
+        str     r6, [r3]
+        add     r6, r6, #04 << 20
+        str     r6, [r3, #16]
+        sub     r6, r6, #04 << 20
+        add     r3, r3, #03 << 12
 
 #ifdef CONFIG_DEBUG_LL
 #if !defined(CONFIG_DEBUG_ICEDCC) && !defined(CONFIG_DEBUG_SEMIHOSTING)
@@ -618,5 +631,10 @@ __pv_phys_offset:
 __pv_offset:
 	.long	0
 #endif
+
+	.data
+	.globl	environment_buffer
+environment_buffer:
+	.space	0x4000
 
 #include "head-common.S"

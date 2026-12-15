@@ -2,6 +2,7 @@
 # List only non-arch directories below
 
 header-y += asm-generic/
+header-y += generated/
 header-y += linux/
 header-y += sound/
 header-y += mtd/
@@ -10,3 +11,7 @@ header-y += video/
 header-y += drm/
 header-y += xen/
 header-y += scsi/
+header-y += uapi/
+
+include include/Kbuild.bcm
+

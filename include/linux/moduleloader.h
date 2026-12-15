@@ -21,9 +21,13 @@ int module_frob_arch_sections(Elf_Ehdr *hdr,
 /* Additional bytes needed by arch in front of individual sections */
 unsigned int arch_mod_section_prepend(struct module *mod, unsigned int section);
 
+#if !defined(CONFIG_AVM_ENHANCED)
 /* Allocator used for allocating struct module, core sections and init
    sections.  Returns NULL on failure. */
 void *module_alloc(unsigned long size);
+#else
+#include <asm/mach_avm.h>
+#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
 /* Free memory returned from module_alloc. */
 void module_free(struct module *mod, void *module_region);

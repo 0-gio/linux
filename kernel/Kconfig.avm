@@ -1,0 +1,17 @@
+menuconfig AVM_KERNEL
+    bool "AVM kernel enhancements"
+if AVM_KERNEL
+
+config AVM_GPIO_ACCESS
+	bool "AVM GPIO access"
+	default y
+	help
+      This switch activates the optimized GPIO access macros for AVM's LED module.
+
+config THREAD_SIZE_ORDER
+	int "THREAD_SIZE_ORDER"
+	default 2
+	help
+      Configures the stack size
+
+endif # AVM_KERNEL

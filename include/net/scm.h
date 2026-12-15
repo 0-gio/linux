@@ -71,9 +71,17 @@ static __inline__ void scm_destroy(struct scm_cookie *scm)
 }
 
 static __inline__ int scm_send(struct socket *sock, struct msghdr *msg,
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 			       struct scm_cookie *scm)
+#else
+			       struct scm_cookie *scm, bool forcecreds)
+#endif
 {
 	memset(scm, 0, sizeof(*scm));
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	if (forcecreds)
+		scm_set_cred(scm, task_tgid(current), current_cred());
+#endif
 	unix_get_peersec_dgram(sock, scm);
 	if (msg->msg_controllen <= 0)
 		return 0;
@@ -102,7 +110,8 @@ static inline void scm_passec(struct socket *sock, struct msghdr *msg, struct sc
 #endif /* CONFIG_SECURITY_NETWORK */
 
 static __inline__ void scm_recv(struct socket *sock, struct msghdr *msg,
-				struct scm_cookie *scm, int flags)
+				struct scm_cookie *scm,
+				int flags __maybe_unused)
 {
 	if (!msg->msg_control) {
 		if (test_bit(SOCK_PASSCRED, &sock->flags) || scm->fp)

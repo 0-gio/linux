@@ -6,6 +6,20 @@ menu "Character devices"
 
 source "drivers/tty/Kconfig"
 
+config DEVMEM
+	bool "Memory device driver"
+	depends on BCM_KF_ANDROID && BCM_ANDROID
+	default y
+	help
+	  The memory driver provides two character devices, mem and kmem, which
+	  provide access to the system's memory. The mem device is a view of
+	  physical memory, and each byte in the device corresponds to the
+	  matching physical address. The kmem device is the same as mem, but
+	  the addresses correspond to the kernel's virtual address space rather
+	  than physical memory. These devices are standard parts of a Linux
+	  system and most users should say Y here. You might say N if very
+	  security conscience or memory is tight.
+
 config DEVKMEM
 	bool "/dev/kmem virtual device support"
 	default y
@@ -583,15 +597,29 @@ config DEVPORT
 	depends on ISA || PCI
 	default y
 
+config DCC_TTY
+	tristate "DCC tty driver"
+	depends on ARM
+	depends on BCM_KF_ANDROID && BCM_ANDROID
+
 source "drivers/s390/char/Kconfig"
 
-config RAMOOPS
-	tristate "Log panic/oops to a RAM buffer"
-	depends on HAS_IOMEM
-	default n
-	help
-	  This enables panic and oops messages to be logged to a circular
-	  buffer in RAM where it can be read back at some later point.
+source "drivers/char/avm_power/Kconfig"
+
+# AVM NET_TRACE Beginn
+source "drivers/char/avm_net_trace/Kconfig"
+# AVM NET_TRACE Ende
+
+# AVM SAMMEL Beginn
+source "drivers/char/avm_new/Kconfig"
+# AVM SAMMEL Ende
+
+# AVM TFFS Beginn
+source "drivers/char/tffs/Kconfig"
+# AVM TFFS Ende
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+
 
 config MSM_SMD_PKT
 	bool "Enable device interface for some SMD packet ports"
@@ -600,6 +628,14 @@ config MSM_SMD_PKT
 	help
 	  Enables userspace clients to read and write to some packet SMD
 	  ports via device interface for MSM chipset.
+
+config RAMOOPS
+	tristate "Log panic/oops to a RAM buffer"
+	depends on HAS_IOMEM
+	default n
+	help
+	  This enables panic and oops messages to be logged to a circular
+	  buffer in RAM where it can be read back at some later point.
 
 config TILE_SROM
 	bool "Character-device access via hypervisor to the Tilera SPI ROM"

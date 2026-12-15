@@ -8,6 +8,13 @@ menu "File systems"
 config DCACHE_WORD_ACCESS
        bool
 
+config AVM_ENHANCED
+        bool "AVM ENHANCED"
+        depends on AVM_SAMMEL
+        default y
+        help
+          Enables DEBUG FS.
+
 if BLOCK
 
 source "fs/ext2/Kconfig"
@@ -203,6 +210,9 @@ source "fs/hfsplus/Kconfig"
 source "fs/befs/Kconfig"
 source "fs/bfs/Kconfig"
 source "fs/efs/Kconfig"
+if BCM_KF_ANDROID
+source "fs/yaffs2/Kconfig"
+endif
 source "fs/jffs2/Kconfig"
 # UBIFS File system configuration
 source "fs/ubifs/Kconfig"
