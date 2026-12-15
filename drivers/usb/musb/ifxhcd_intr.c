@@ -29,8 +29,6 @@
 #error AVM/WK: CONFIG_USB_HOST_IFX_WITH_ISO currently not supported!
 #endif
 
-#define MAX_ERROR_CNT 15
-
 /* Macro used to clear one channel interrupt */
 #define clear_hc_int(_hc_regs_,_intr_) \
 	do { \
@@ -756,7 +754,7 @@ static int32_t chhltd_ctrlbulk_rx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 				_urbd->error_count++;
 			}
 
-			if (_urbd->error_count >= MAX_ERROR_CNT)
+			if (_urbd->error_count >= 3)
 			{
 				_urbd->error_count     =0;
 				_ifxhc->wait_for_sof   =0;
@@ -969,7 +967,7 @@ if(!first&& _ifxhc->ep_type == IFXUSB_EP_TYPE_BULK
 			else
 			{
 				_urbd->error_count ++ ;
-				if (_urbd->error_count >= MAX_ERROR_CNT)
+				if (_urbd->error_count == 3)
 				{
 					disable_hc_int(_hc_regs,ack);
 					disable_hc_int(_hc_regs,nak);
@@ -1221,7 +1219,7 @@ static int32_t chhltd_intr_rx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 				_urbd->error_count++;
 			}
 
-			if(_urbd->error_count >= MAX_ERROR_CNT)
+			if(_urbd->error_count>=3)
 			{
 				_urbd->error_count     =0;
 				_ifxhc->wait_for_sof   =0;
@@ -1396,7 +1394,7 @@ static int32_t chhltd_intr_tx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 				_urbd->error_count++;
 			}
 
-			if(_urbd->error_count >= MAX_ERROR_CNT)
+			if(_urbd->error_count>=3)
 			{
 				_urbd->error_count     =0;
 				_ifxhc->wait_for_sof   =0;
@@ -1489,7 +1487,7 @@ static int32_t chhltd_isoc_rx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 					_ifxhc->xfer_count         = _urbd->urb->actual_length;
 					_ifxhc->data_pid_start = read_data_toggle(_hc_regs);
 					_urbd->error_count++;
-					if(_urbd->error_count >= MAX_ERROR_CNT)
+					if(_urbd->error_count>=3)
 					{
 						_urbd->error_count=0;
 						_ifxhc->wait_for_sof   = 0;
@@ -1584,7 +1582,7 @@ static int32_t chhltd_isoc_tx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 					_ifxhc->xfer_count         = _urbd->urb->actual_length;
 					_ifxhc->data_pid_start = read_data_toggle(_hc_regs);
 					_urbd->error_count++;
-					if(_urbd->error_count >= MAX_ERROR_CNT)
+					if(_urbd->error_count>=3)
 					{
 						_urbd->error_count=0;
 						_ifxhc->wait_for_sof   = 0;
@@ -1609,7 +1607,7 @@ static int32_t chhltd_isoc_tx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 				return 1;
 			}
 			_urbd->error_count++;
-			if(_urbd->error_count >= MAX_ERROR_CNT)
+			if(_urbd->error_count>=3)
 			{
 				_urbd->error_count=0;
 				_ifxhc->wait_for_sof   = 0;
@@ -1671,7 +1669,7 @@ static int32_t chhltd_ctrlbulk_rx_ssplit(ifxhcd_hcd_t      *_ifxhcd,
 	else if (hcint.b.xacterr)
 	{
 		_urbd->error_count++;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof =0;
@@ -1811,7 +1809,7 @@ showint( hcint.d32,hcintmsk.d32,hctsiz.d32);
 	else if(hcint.b.xacterr    )
 	{
 		_urbd->error_count++;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof  =0;
@@ -1912,7 +1910,7 @@ static int32_t chhltd_intr_rx_ssplit(ifxhcd_hcd_t      *_ifxhcd,
 		hcchar_data_t 	hcchar;
 		hcchar.d32 = ifxusb_rreg(&_hc_regs->hcchar);
 		_urbd->error_count=hcchar.b.multicnt;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof   = 0;
@@ -2031,7 +2029,7 @@ showint( hcint.d32,hcintmsk.d32,hctsiz.d32);
 		hcchar_data_t 	hcchar;
 		hcchar.d32 = ifxusb_rreg(&_hc_regs->hcchar);
 		_urbd->error_count=hcchar.b.multicnt;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof =0;
@@ -2255,7 +2253,7 @@ static int32_t chhltd_ctrlbulk_rx_csplit(ifxhcd_hcd_t      *_ifxhcd,
 	else if(hcint.b.xacterr    )
 	{
 		_urbd->error_count++;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof   = 0;
@@ -2400,7 +2398,7 @@ static int first=0;
 	else if(hcint.b.xacterr    )
 	{
 		_urbd->error_count++;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof   = 0;
@@ -2528,7 +2526,7 @@ static int32_t chhltd_intr_rx_csplit(ifxhcd_hcd_t      *_ifxhcd,
 		hcchar_data_t 	hcchar;
 		hcchar.d32 = ifxusb_rreg(&_hc_regs->hcchar);
 		_urbd->error_count=hcchar.b.multicnt;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof   = 0;
@@ -2640,7 +2638,7 @@ static int32_t chhltd_intr_tx_csplit(ifxhcd_hcd_t      *_ifxhcd,
 		hcchar_data_t 	hcchar;
 		hcchar.d32 = ifxusb_rreg(&_hc_regs->hcchar);
 		_urbd->error_count=hcchar.b.multicnt;
-		if(_urbd->error_count >= MAX_ERROR_CNT)
+		if(_urbd->error_count>=3)
 		{
 			_urbd->error_count=0;
 			_ifxhc->wait_for_sof   = 0;

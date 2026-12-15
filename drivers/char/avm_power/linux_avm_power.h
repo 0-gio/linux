@@ -88,15 +88,8 @@ void PowerManagmentRelease(void *Handle);
 /*--------------------------------------------------------------------------------*\
  * Load-Control-Callback-Schnittstelle
  * load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung) 
- * load_reduce: verodert:  LOAD_CONTROL_VOIPCALL
- *                         LOAD_CONTROL_MULTICAST
  * context:     Pointer der in avm_powermanager_load_control_register angegeben wurde
 \*--------------------------------------------------------------------------------*/
-#define LOAD_CONTROL_REDUCEMASK  0xF
-#define LOAD_CONTROL_REDUCE(a)  ((a) & LOAD_CONTROL_REDUCEMASK)
-#define LOAD_CONTROL_VOIPCALL   (0x1 << 8)
-#define LOAD_CONTROL_MULTICAST  (0x1 << 9)
-
 typedef void (*load_control_callback_t)(int load_reduce, void *context);
 /*--------------------------------------------------------------------------------*\
  * Callback registrieren
@@ -109,6 +102,7 @@ void *avm_powermanager_load_control_register(char *name, load_control_callback_t
  * Load-Control-Callback abmelden
 \*--------------------------------------------------------------------------------*/
 void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
+
 
 #define POWERMANAGEMENT_THROTTLE_ETH
 
@@ -165,7 +159,7 @@ enum _powermanagment_device {
     powerdevice_usb_host3     = 18,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_dsp_loadrate  = 19,       /*--- (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_lte           = 21,       /*--- power_rate in Milliwatt ---*/
+    powerdevice_lte           = 21,       /*--- power_rate in Milli-Ampere ---*/
     powerdevice_maxdevices    = 22
 };
 

@@ -269,30 +269,7 @@ static struct _power_managment_dest_entry telefon_profile_on[] =  {
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
     { NULL, 0, 0 }
 };
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry multicast_profile_on[] =  {
-    { "avm_event", AVM_PM_CB_IGNORE, LOAD_CONTROL_MULTICAST | 0x1 },                   /*--- Loadcontrols setzt LOAD_CONTROL_MULTICAST ---*/
-    { NULL, 0, 0 }
-};
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry multicast_profile_off[] =  {
-    { "avm_event", AVM_PM_CB_IGNORE, LOAD_CONTROL_MULTICAST | 0x0 },                   /*--- Loadcontrols ruecksetzen LOAD_CONTROL_MULTICAST ---*/
-    { NULL, 0, 0 }
-};
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry voip_profile_on[] =  {
-    { "avm_event", AVM_PM_CB_IGNORE, LOAD_CONTROL_VOIPCALL | 0x1 },                   /*--- Loadcontrols setzt LOAD_CONTROL_MULTICAST ---*/
-    { NULL, 0, 0 }
-};
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry voip_profile_off[] =  {
-    { "avm_event", AVM_PM_CB_IGNORE, LOAD_CONTROL_VOIPCALL | 0x0 },                   /*--- Loadcontrols ruecksetzen LOAD_CONTROL_MULTICAST ---*/
-    { NULL, 0, 0 }
-};
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry usbcurrentreq_entries[] =  {
@@ -351,13 +328,13 @@ static struct _power_managment_dest_entry powerup_slic2_entries[] =  {
     { "isdn",  AVM_PM_CB_FAILED, 0x21 },         /*--- ueber PCM-Register anschalten ---*/
     { NULL, 0, 0 }
 };
+#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry speedstep_status_entries[] =  {
     { "speedstep",AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x40 },        /*---  Speedstep Status abfragen ! ---*/
     { NULL, 0, 0 }
 };
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry pcmlinkbus_stop_entries[] =  {
@@ -441,14 +418,11 @@ static struct _power_managment power[] = {
     { "ata",                    atamode_entries,        PM_ACESS_ALL},
     { "vdsl",                   vdslmode_entries,       PM_ACESS_ALL},        /*--- im VDSL-Mode DSL auf ATA stellen ---*/
     { "update",                 updatemode_entries,     PM_ACESS_ALL},
+    { "speedstep_status",       speedstepstatus_entries,PM_ACESS_APPL},
     { "speedstep_on",           speedstepon_entries,    PM_ACESS_APPL},
     { "speedstep_off",          speedstepoff_entries,   PM_ACESS_APPL},
     { "telefon_profile_on",     telefon_profile_on,     PM_ACESS_ALL},   /*--- schalte auf normalspeed - niemals runter  ---*/ 
     { "telefon_profile_off",    telefon_profile_off,    PM_ACESS_ALL},   /*--- vorhergehendes Profil ---*/
-    { "multicast_profile_on",   multicast_profile_on,   PM_ACESS_ALL},   /*--- signalisiert das Multicast an ---*/ 
-    { "multicast_profile_off",  multicast_profile_off,  PM_ACESS_ALL},   /*--- signalisiert, dass Multicast aus ---*/
-    { "voip_profile_on",        voip_profile_on,        PM_ACESS_ALL},   /*--- signalisiert das Voip an ---*/ 
-    { "voip_profile_off",       voip_profile_off,       PM_ACESS_ALL},   /*--- signalisiert, dass Voip aus ---*/
 #if defined(CONFIG_MIPS_UR8)
     { "usb_poweron",            usbpoweron_entries,       PM_ACESS_ALL},
     { "usb_poweroff",           usbpoweroff_entries,      PM_ACESS_ALL},
@@ -460,11 +434,9 @@ static struct _power_managment power[] = {
     { "powerup_slic2",          powerup_slic2_entries,    PM_ACESS_ALL},
     { "wlan_booston",           powerup_wlan_entries,     PM_ACESS_ALL},    /*--- anheben der Spannung 7212 auf 1.2V ---*/
     { "wlan_boostoff",          powerdown_wlan_entries,   PM_ACESS_ALL},
-    { "speedstep_status",       speedstep_status_entries, PM_ACESS_ALL},
-#else
-    { "speedstep_status",       speedstepstatus_entries,PM_ACESS_APPL},
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
     { "usb_current_req",        usbcurrentreq_entries,    PM_ACESS_ALL},
+    { "speedstep_status",       speedstep_status_entries, PM_ACESS_ALL},
     { "pcmlink_bus_off",        pcmlinkbus_stop_entries,  PM_ACESS_DRIVER},
     { "pcmlink_bus_on",         pcmlinkbus_start_entries, PM_ACESS_DRIVER},
     { "pots_load",              pots_load_entries,        PM_ACESS_ALL},
@@ -1217,14 +1189,6 @@ static int avm_power_usb_Callback(int state){
 \*--------------------------------------------------------------------------------*/
 static int avm_power_event_Callback(int state){
     /*--- printk("avm_power_event_Callback: %d\n", state); ---*/
-    if(state & LOAD_CONTROL_VOIPCALL) {
-        avm_powermanager_load_control_setflags(state & 0x1 ? LOAD_CONTROL_VOIPCALL : 0 , LOAD_CONTROL_VOIPCALL);
-        return 0;
-    }
-    if(state & LOAD_CONTROL_MULTICAST) {
-        avm_powermanager_load_control_setflags(state & 0x1 ? LOAD_CONTROL_MULTICAST : 0 , LOAD_CONTROL_MULTICAST);
-        return 0;
-    }
     if(telefonevent.on != (unsigned)state) {
         telefonevent.on = state;
 #if defined(DECTSYNC_PATCH) 
@@ -1876,7 +1840,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         }
         pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
-        pm_info->stat.rate_lteact        = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_lte]);                 /*--- aktueller Verbrauch LTE Prozent ---*/
+        pm_info->stat.rate_lteact        = PM_GET_RATE(pm_info->deviceinfo[powerdevice_lte].power_rate);                 /*--- aktueller Verbrauch LTE Prozent ---*/
         avm_power_speedstep_mode();
 #if 0
         printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
@@ -2091,25 +2055,6 @@ static inline unsigned int cpusloadrate_to_powerrate(unsigned int cpuspowerrate)
     }
     return run / NR_CPUS;
 }
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-/**
- * get_avenrun - get the load average array
- * @loads:	pointer to dest load array
- * @offset:	offset to add
- * @shift:	shift count to shift the result left
- *
- * These values are estimates at best, so no need for locking.
- */
-void get_avenrun(unsigned long *loads, unsigned long offset, int shift) {
-	loads[0] = (avenrun[0] + offset) << shift;
-	loads[1] = (avenrun[1] + offset) << shift;
-	loads[2] = (avenrun[2] + offset) << shift;
-}
-#endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/
-
-#define LOAD_INT(x) ((x) >> FSHIFT)
-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
-
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
@@ -2174,24 +2119,14 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 #if defined(DECTSYNC_PATCH)
             if(display_dectsync(pm_ressourceinfo.loadcntrl)) {
 #endif/*--- #else ---*//*--- #if defined(DECTSYNC_PATCH) ---*/
-                unsigned long avnrun[3];
-                get_avenrun(avnrun, FIXED_1/200, 0);
 #if NR_CPUS == 2
-                printk(KERN_ERR"idle: %d/%d %%(%d/%d %%) loadavg %lu.%lu %lu.%lu %lu.%lu loadcntrl 0x%x\n", 
+                printk(KERN_ERR"idle: %d/%d %%(%d/%d %%) loadcntrl %d\n", 
                                        100 - ((cpus_loadrate >> 0) & 0xFF), 100 - ((cpus_loadrate >> 8) & 0xFF), 
                                        (cpus_loadrate >> 0) & 0xFF, (cpus_loadrate >> 8) & 0xFF, 
-                                       LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
-                                       LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
-                                       LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
                                        pm_ressourceinfo.loadcntrl
                                        );
 #else
-                printk(KERN_ERR"[%lu]idle: %d %%(%d %%) loadavg %lu.%lu %lu.%lu %lu.%lu loadcntrl 0x%x\n", jiffies, 
-                                    100 - power_rate, power_rate, 
-                                    LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
-                                    LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
-                                    LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
-                                    pm_ressourceinfo.loadcntrl);
+                printk(KERN_ERR"[%lu]idle: %d %%(%d %%) loadcntrl %d\n", jiffies, 100 - power_rate, power_rate, pm_ressourceinfo.loadcntrl);
 #endif
 
 #if defined(DECTSYNC_PATCH)

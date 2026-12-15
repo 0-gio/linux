@@ -473,7 +473,7 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MAC_BLUETOOTH,     "bluetooth" },
     { FLASH_FS_COUNTRY,           "country" },
     { FLASH_FS_CPUFREQUENCY,      "cpufrequency" },
-    { FLASH_FS_CRASH,             "crash" },        /*--- genutzt fuer panic-log-marker  ---*/
+    { FLASH_FS_CRASH,             "crash" },
     /*--- { FLASH_FS_ETHADDR,           "ethaddr" }, ---*/
     { FLASH_FS_FIRSTFREEADDRESS,  "firstfreeaddress" },
     { FLASH_FS_FIRMWARE_INFO,     "firmware_info" },
