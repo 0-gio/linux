@@ -41,12 +41,6 @@
 #include <asm/stacktrace.h>
 #include <asm/mach/time.h>
 #include <asm/tls.h>
-#if defined(CONFIG_AVM_POWER) 
-#include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_CC_STACKPROTECTOR
 #include <linux/stackprotector.h>
@@ -141,17 +135,10 @@ void (*arm_pm_idle)(void);
 
 static void default_idle(void)
 {
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_start();
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 	if (arm_pm_idle)
 		arm_pm_idle();
 	else
 		cpu_do_idle();
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_end();
-    avm_cpu_wait_info();
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 	local_irq_enable();
 }
 
@@ -268,17 +255,17 @@ void __show_regs(struct pt_regs *regs)
 
 	print_symbol("PC is at %s\n", instruction_pointer(regs));
 	print_symbol("LR is at %s\n", regs->ARM_lr);
-	printk(KERN_ERR"pc : [<%08lx>]    lr : [<%08lx>]    psr: %08lx\n"
+	printk("pc : [<%08lx>]    lr : [<%08lx>]    psr: %08lx\n"
 	       "sp : %08lx  ip : %08lx  fp : %08lx\n",
 		regs->ARM_pc, regs->ARM_lr, regs->ARM_cpsr,
 		regs->ARM_sp, regs->ARM_ip, regs->ARM_fp);
-	printk(KERN_ERR"r10: %08lx  r9 : %08lx  r8 : %08lx\n",
+	printk("r10: %08lx  r9 : %08lx  r8 : %08lx\n",
 		regs->ARM_r10, regs->ARM_r9,
 		regs->ARM_r8);
-	printk(KERN_ERR"r7 : %08lx  r6 : %08lx  r5 : %08lx  r4 : %08lx\n",
+	printk("r7 : %08lx  r6 : %08lx  r5 : %08lx  r4 : %08lx\n",
 		regs->ARM_r7, regs->ARM_r6,
 		regs->ARM_r5, regs->ARM_r4);
-	printk(KERN_ERR"r3 : %08lx  r2 : %08lx  r1 : %08lx  r0 : %08lx\n",
+	printk("r3 : %08lx  r2 : %08lx  r1 : %08lx  r0 : %08lx\n",
 		regs->ARM_r3, regs->ARM_r2,
 		regs->ARM_r1, regs->ARM_r0);
 
@@ -289,7 +276,7 @@ void __show_regs(struct pt_regs *regs)
 	buf[3] = flags & PSR_V_BIT ? 'V' : 'v';
 	buf[4] = '\0';
 
-	printk(KERN_ERR"Flags: %s  IRQs o%s  FIQs o%s  Mode %s  ISA %s  Segment %s\n",
+	printk("Flags: %s  IRQs o%s  FIQs o%s  Mode %s  ISA %s  Segment %s\n",
 		buf, interrupts_enabled(regs) ? "n" : "ff",
 		fast_interrupts_enabled(regs) ? "n" : "ff",
 		processor_modes[processor_mode(regs)],
@@ -312,17 +299,14 @@ void __show_regs(struct pt_regs *regs)
 #endif
 		asm("mrc p15, 0, %0, c1, c0\n" : "=r" (ctrl));
 
-		printk(KERN_ERR"Control: %08x%s\n", ctrl, buf);
+		printk("Control: %08x%s\n", ctrl, buf);
 	}
 #endif
-#if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 void show_regs(struct pt_regs * regs)
 {
-	printk(KERN_ERR"\n");
+	printk("\n");
 	__show_regs(regs);
 	dump_stack();
 }

@@ -10,13 +10,6 @@
  * the Free Software Foundation; either version 2 of the License, or (at
  * your option) any later version.
  */
-
-/* 
- * Includes Intel Corporation's changes/modifications dated: 2017. 
- * Changed/modified portions - Copyright © 2017 , Intel Corporation.   
- */ 
-
-
 #ifndef __SDHCI_HW_H
 #define __SDHCI_HW_H
 
@@ -76,9 +69,11 @@
 #define  SDHCI_SPACE_AVAILABLE	0x00000400
 #define  SDHCI_DATA_AVAILABLE	0x00000800
 #define  SDHCI_CARD_PRESENT	0x00010000
+#define  SDHCI_CARD_IS_STABLE	0x00020000
 #define  SDHCI_WRITE_PROTECT	0x00080000
 #define  SDHCI_DATA_LVL_MASK	0x00F00000
 #define   SDHCI_DATA_LVL_SHIFT	20
+#define  SDHCI_STATE_BUSY_MASK	(SDHCI_CMD_INHIBIT | SDHCI_DATA_INHIBIT)
 
 #define SDHCI_HOST_CONTROL	0x28
 #define  SDHCI_CTRL_LED		0x01
@@ -295,6 +290,7 @@ struct sdhci_ops {
 	unsigned int    (*get_ro)(struct sdhci_host *host);
 	void	(*platform_reset_enter)(struct sdhci_host *host, u8 mask);
 	void	(*platform_reset_exit)(struct sdhci_host *host, u8 mask);
+	int	(*platform_execute_tuning)(struct sdhci_host *host, u32 opcode);
 	int	(*set_uhs_signaling)(struct sdhci_host *host, unsigned int uhs);
 	void	(*hw_reset)(struct sdhci_host *host);
 	void	(*platform_suspend)(struct sdhci_host *host);
@@ -410,11 +406,6 @@ extern void sdhci_enable_irq_wakeups(struct sdhci_host *host);
 #ifdef CONFIG_PM_RUNTIME
 extern int sdhci_runtime_suspend_host(struct sdhci_host *host);
 extern int sdhci_runtime_resume_host(struct sdhci_host *host);
-#endif
-
-
-#ifdef CONFIG_ARCH_GEN3
-extern void sdhci_dump_status(struct sdhci_host *host);
 #endif
 
 #endif /* __SDHCI_HW_H */

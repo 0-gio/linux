@@ -4,10 +4,6 @@
  * Begun April 1, 1996, Mike Shaver.
  * Added /proc/sys/net/ipv4 directory entry (empty =) ). [MS]
  */
-/*
-Includes Intel Corporation's changes/modifications dated: [23/3/2015]. 
-Changed/modified portions - Copyright © [2015], Intel Corporation.   All Rights Reserved
-*/
 
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -436,20 +432,12 @@ static struct ctl_table ipv4_table[] = {
 		.procname	= "tcp_fastopen",
 		.data		= &sysctl_tcp_fastopen,
 		.maxlen		= sizeof(int),
-#ifdef CONFIG_CRYPTO
 		.mode		= 0644,
-#else
-		.mode		= 0444,
-#endif
 		.proc_handler	= proc_dointvec,
 	},
 	{
 		.procname	= "tcp_fastopen_key",
-#ifdef CONFIG_CRYPTO
 		.mode		= 0600,
-#else
-		.mode		= 0400,
-#endif
 		.maxlen		= ((TCP_FASTOPEN_KEY_LENGTH * 2) + 10),
 		.proc_handler	= proc_tcp_fastopen_key,
 	},
@@ -945,7 +933,9 @@ static __net_exit void ipv4_sysctl_exit_net(struct net *net)
 
 	table = net->ipv4.ipv4_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->ipv4.ipv4_hdr);
-	kfree(table);
+
+	if (!net_eq(net, &init_net))
+		kfree(table);
 }
 
 static __net_initdata struct pernet_operations ipv4_sysctl_ops = {

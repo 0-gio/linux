@@ -759,12 +759,10 @@ static const char *trace_options[] = {
 static struct {
 	u64 (*func)(void);
 	const char *name;
-	int in_ns;
+	int in_ns;		/* is this clock in nanoseconds? */
 } trace_clocks[] = {
 	{ trace_clock_local,	"local",	1 },
 	{ trace_clock_global,	"global",	1 },
-	{ trace_clock_p,		"precise",	1 },
-	{ trace_clock_vp,		"very_precise",	1 },
 	{ trace_clock_counter,	"counter",	0 },
 	{ trace_clock_jiffies,	"uptime",	0 },
 	{ trace_clock,		"perf",		1 },

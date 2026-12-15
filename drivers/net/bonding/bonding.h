@@ -217,7 +217,7 @@ struct slave {
 	struct netpoll *np;
 #endif
 
-	struct device_attribute man_linkprop;
+	struct device_attribute man_linkprop; /* For manual link status override */
 
 	int man_speed;
 	int man_duplex;

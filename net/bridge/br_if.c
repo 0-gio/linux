@@ -11,6 +11,11 @@
  *	2 of the License, or (at your option) any later version.
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+ * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation
+ */
+
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -131,7 +136,13 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_port_cleanup(p);
+#endif
+
 	sysfs_remove_link(br->ifobj, p->dev->name);
+
+	br_isol_remove_port(p); /* expects to be called with br->lock held */
 
 	dev_set_promiscuity(dev, -1);
 
@@ -225,6 +236,13 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->port_no = index;
 	p->flags = BR_LEARNING | BR_FLOOD;
 	br_init_port(p);
+
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_port_init(p);
+	spin_lock_init(&p->mghash_lock);
+#endif
+
+	
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 	br_multicast_add_port(p);
@@ -408,6 +426,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		br_ifinfo_notify(RTM_NEWLINK, p);
+#endif
+
 	return 0;
 
 err5:
@@ -451,7 +473,7 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
 	netdev_update_features(br->dev);
-
+	
 	return 0;
 }
 

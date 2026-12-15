@@ -539,3 +539,9 @@ static void twinhead_reserve_killing_zone(struct pci_dev *dev)
         }
 }
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x27B9, twinhead_reserve_killing_zone);
+
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+/* By default enable multi msi support
+   for Wav500 card : pci vendor id = 0x1bef, pci device id = 0x0810 */
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_MTLK_LANTIQ, PCI_DEVICE_ID_WAVE_WAV500, pci_enable_multi_msi_support);
+#endif

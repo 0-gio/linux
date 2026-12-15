@@ -1,0 +1,3 @@
+destination-y := include/linux/
+header-y += ce_mailbox.h
+header-y += hw_mbox_socket.h

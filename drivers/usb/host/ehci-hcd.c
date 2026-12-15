@@ -98,8 +98,12 @@ static unsigned park = 0;
 module_param (park, uint, S_IRUGO);
 MODULE_PARM_DESC (park, "park setting; 1-3 back-to-back async packets");
 
+#ifdef CONFIG_X86_PUMA6
+static bool ignore_oc = 1;
+#else
 /* for flakey hardware, ignore overcurrent indicators */
 static bool ignore_oc = 0;
+#endif
 module_param (ignore_oc, bool, S_IRUGO);
 MODULE_PARM_DESC (ignore_oc, "ignore bogus hardware overcurrent indications");
 

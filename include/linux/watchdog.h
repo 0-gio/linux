@@ -13,6 +13,7 @@
 #include <linux/device.h>
 #include <linux/cdev.h>
 #include <uapi/linux/watchdog.h>
+#include <linux/notifier.h>
 
 struct watchdog_ops;
 struct watchdog_device;
@@ -23,6 +24,8 @@ struct watchdog_device;
  * @start:	The routine for starting the watchdog device.
  * @stop:	The routine for stopping the watchdog device.
  * @ping:	The routine that sends a keepalive ping to the watchdog device.
+ * @avm_hw_ping: The routine that sends a keepalive ping to the watchdog device,
+ *              bypassing all locks and accessing the hw directly.
  * @status:	The routine that shows the status of the watchdog device.
  * @set_timeout:The routine for setting the watchdog devices timeout value.
  * @get_timeleft:The routine that get's the time that's left before a reset.
@@ -42,6 +45,7 @@ struct watchdog_ops {
 	int (*stop)(struct watchdog_device *);
 	/* optional operations */
 	int (*ping)(struct watchdog_device *);
+	int (*avm_hw_ping)(struct watchdog_device *);
 	unsigned int (*status)(struct watchdog_device *);
 	int (*set_timeout)(struct watchdog_device *, unsigned int);
 	unsigned int (*get_timeleft)(struct watchdog_device *);
@@ -136,7 +140,19 @@ static inline void *watchdog_get_drvdata(struct watchdog_device *wdd)
 	return wdd->driver_data;
 }
 
-/* drivers/watchdog/watchdog_core.c */
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
+int watchdog_start(struct watchdog_device *wddev);
+int watchdog_stop(struct watchdog_device *wddev);
+
+int watchdog_register_notifier(struct notifier_block *nb);
+#endif /* CONFIG_AVM_WATCHDOG_SHIM_SUPPORT */
+
+/* AVM: Watchdog notifier events */
+enum watchdog_notifier_action {
+	WATCHDOG_NOTIFY_ADD_DEVICE,
+	WATCHDOG_NOTIFY_DEL_DEVICE,
+};
+
 extern int watchdog_init_timeout(struct watchdog_device *wdd,
 				  unsigned int timeout_parm, struct device *dev);
 extern int watchdog_register_device(struct watchdog_device *);

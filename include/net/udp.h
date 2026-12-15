@@ -19,6 +19,11 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
+/*
+   Includes Intel Corporation's changes/modifications dated: 2018
+   Changed/modified portions - Copyright (C) 2018, Intel Corporation.
+*/
+
 #ifndef _UDP_H
 #define _UDP_H
 
@@ -113,6 +118,10 @@ extern long sysctl_udp_mem[3];
 extern int sysctl_udp_rmem_min;
 extern int sysctl_udp_wmem_min;
 
+/* TOE (Traffic Offload Engine) option to remove the udp4_lib_demux_lookup
+ * socket chain scan limit */
+extern bool toe_udp_early_demux_no_scan_limit;
+
 struct sk_buff;
 
 /*
@@ -175,6 +184,7 @@ extern int udp_lib_get_port(struct sock *sk, unsigned short snum,
 			    unsigned int hash2_nulladdr);
 
 /* net/ipv4/udp.c */
+extern void udp_v4_early_demux(struct sk_buff *skb);
 extern int udp_get_port(struct sock *sk, unsigned short snum,
 			int (*saddr_cmp)(const struct sock *,
 					 const struct sock *));

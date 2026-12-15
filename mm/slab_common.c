@@ -19,19 +19,17 @@
 #include <asm/tlbflush.h>
 #include <asm/page.h>
 #include <linux/memcontrol.h>
+#include <trace/events/kmem.h>
+
+#include "slab.h"
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 #include <linux/proc_fs.h>
 #include <linux/sizes.h>
 #include <linux/simple_proc.h>
 
-unsigned int flag_debug_slab_avm_lite;
+static unsigned int flag_debug_slab_avm_lite;
 static void show_debug_slab_avm_lite(void);
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
-#define CREATE_TRACE_POINTS
-#include <trace/events/kmem.h>
-
-#include "slab.h"
 
 enum slab_state slab_state;
 LIST_HEAD(slab_caches);
@@ -183,6 +181,9 @@ kmem_cache_create_memcg(struct mem_cgroup *memcg, const char *name, size_t size,
 	struct kmem_cache *s = NULL;
 	int err = 0;
 
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+	flags |= flag_debug_slab_avm_lite;
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	get_online_cpus();
 	mutex_lock(&slab_mutex);
 
@@ -723,8 +724,7 @@ void show_slab(void) {
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#endif /* CONFIG_SLABINFO */
+#endif/*--- #ifdef CONFIG_SLABINFO ---*/
 
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 /**

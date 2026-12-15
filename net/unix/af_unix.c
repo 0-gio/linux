@@ -224,8 +224,28 @@ static int unix_mkname(struct sockaddr_un *sunaddr, int len, unsigned int *hashp
 		 * we are guaranteed that it is a valid memory location in our
 		 * kernel address buffer.
 		 */
+		unsigned char value __maybe_unused;
+
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
+			/* mbahr@avm: don't write over struct-boundary! */
+			if (len == sizeof(*sunaddr))
+				len--;
+
+			value = ((unsigned char *)sunaddr)[len];
+		}
+
 		((char *)sunaddr)[len] = 0;
 		len = strlen(sunaddr->sun_path)+1+sizeof(short);
+
+		/* mbahr@avm: check - UNIX_MAX_PATH include zero-termination! */
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
+			if (value && (len == sizeof(*sunaddr))) {
+				pr_err("%s: error sun_path exceeded '%s%c'\n",
+				       __func__, sunaddr->sun_path, value);
+				return -EINVAL;
+			}
+		}
+
 		return len;
 	}
 

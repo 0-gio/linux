@@ -57,6 +57,11 @@ void dwc3_set_mode(struct dwc3 *dwc, u32 mode)
 	dwc3_writel(dwc->regs, DWC3_GCTL, reg);
 }
 
+#define GUSB2PHYCFG0                            0xc200
+#define GUSB2PHYCFG_SUS_PHY                     0x40
+#define GUSB3PIPECTL0                           0xc2c0
+#define GUSB3PIPECTL_SUS_EN                     0x20000
+
 /**
  * dwc3_core_soft_reset - Issues core soft reset and PHY reset
  * @dwc: pointer to our context structure
@@ -100,7 +105,8 @@ static void dwc3_core_soft_reset(struct dwc3 *dwc)
 	reg = dwc3_readl(dwc->regs, DWC3_GCTL);
 	reg &= ~DWC3_GCTL_CORESOFTRESET;
 	dwc3_writel(dwc->regs, DWC3_GCTL, reg);
-}
+
+ }
 
 /**
  * dwc3_free_one_event_buffer - Frees one event buffer
@@ -345,6 +351,82 @@ static void dwc3_core_exit(struct dwc3 *dwc)
 	usb_phy_shutdown(dwc->usb3_phy);
 }
 
+static void dwc3_suspend_phy(struct dwc3 *dwc, bool suspend)
+{
+	u32 data = 0;
+
+	data = dwc3_readl(dwc->regs, GUSB2PHYCFG0);
+	if (suspend)
+		data |= GUSB2PHYCFG_SUS_PHY;
+	else
+		data &= ~GUSB2PHYCFG_SUS_PHY;
+
+	dwc3_writel(dwc->regs, GUSB2PHYCFG0, data);
+
+	data = dwc3_readl(dwc->regs, GUSB3PIPECTL0);
+	if (suspend)
+		data |= GUSB3PIPECTL_SUS_EN;
+	else
+		data &= ~GUSB3PIPECTL_SUS_EN;
+
+	dwc3_writel(dwc->regs, GUSB3PIPECTL0, data);
+}
+
+/*
+ * dwc3_disable_multi_packet - disable reception multi-packet
+ * thresholding in order to support burst size 0 per SYNOPSIS
+ * requirement.
+ */
+static void dwc3_disable_multi_packet(struct dwc3 *dwc)
+{
+	u32			reg;
+
+	reg = dwc3_readl(dwc->regs, DWC3_GRXTHRCFG);
+	if (reg) {
+		reg &= ~DWC3_GRXTHRCFG_USBRXPKTCNTSEL;
+		reg &= ~DWC3_GRXTHRCFG_USBRXPKTCNT_MASK;
+		reg &= ~DWC3_GRXTHRCFG_USBMAXRXBURSTSIZE_MASK;
+
+		dwc3_writel(dwc->regs, DWC3_GRXTHRCFG, reg);
+	}
+}
+
+static int dwc3_handle_otg_notification(struct notifier_block *nb,
+		unsigned long event, void *data)
+{
+	struct dwc3* dwc = container_of(nb, struct dwc3, nb);
+	unsigned long flags;
+	int state = NOTIFY_DONE;
+	static int last_value = -1;
+
+	switch (event) {
+	case USB_EVENT_VBUS:
+		spin_lock_irqsave(&dwc->lock, flags);
+		if (last_value != event) {
+			dev_info(dwc->dev, "DWC3 OTG Notify USB_EVENT_VBUS\n");
+			last_value = event;
+			pm_runtime_get(dwc->dev);
+			state = NOTIFY_OK;
+		}
+		spin_unlock_irqrestore(&dwc->lock, flags);
+		break;
+	case USB_EVENT_NONE:
+		spin_lock_irqsave(&dwc->lock, flags);
+		if (last_value != event) {
+			dev_info(dwc->dev, "DWC3 OTG Notify USB_EVENT_NONE\n");
+			last_value = event;
+			state = NOTIFY_OK;
+		}
+		spin_unlock_irqrestore(&dwc->lock, flags);
+		break;
+	default:
+		dev_dbg(dwc->dev, "DWC3 OTG Notify unknow notify message\n");
+	}
+
+out:
+	return state;
+}
+
 #define DWC3_ALIGN_MASK		(16 - 1)
 
 static int dwc3_probe(struct platform_device *pdev)
@@ -400,6 +482,8 @@ static int dwc3_probe(struct platform_device *pdev)
 
 		dwc->needs_fifo_resize = pdata->tx_fifo_resize;
 		dwc->dr_mode = pdata->dr_mode;
+		dwc->runtime_suspend = pdata->runtime_suspend;
+		dwc->quirks = pdata->quirks;
 	} else {
 		dwc->usb2_phy = devm_usb_get_phy(dev, USB_PHY_TYPE_USB2);
 		dwc->usb3_phy = devm_usb_get_phy(dev, USB_PHY_TYPE_USB3);
@@ -469,6 +553,7 @@ static int dwc3_probe(struct platform_device *pdev)
 	dev->dma_parms	= dev->parent->dma_parms;
 	dma_set_coherent_mask(dev, dev->parent->coherent_dma_mask);
 
+	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 	pm_runtime_get_sync(dev);
 	pm_runtime_forbid(dev);
@@ -544,9 +629,30 @@ static int dwc3_probe(struct platform_device *pdev)
 		goto err3;
 	}
 
+	atomic_set(&dwc->suspend_depth, 0);
+
+	if (dwc->runtime_suspend) {
+		pm_runtime_set_autosuspend_delay(dev, 10000);
+		pm_runtime_use_autosuspend(dev);
+		pm_runtime_mark_last_busy(dev);
+		pm_runtime_put_autosuspend(dev);
+
+		/* Register otg notifier to monitor VBus change events */
+		// FIXME: usb3_phy notification
+		dwc->nb.notifier_call = dwc3_handle_otg_notification;
+		ret = usb_register_notifier(dwc->usb2_phy, &dwc->nb);
+		if (ret) {
+			dev_err(dev, "failed to register otg notifier\n");
+			goto err4;
+		}
+	}
+
 	pm_runtime_allow(dev);
 
 	return 0;
+
+err4:
+	dwc3_debugfs_exit(dwc);
 
 err3:
 	switch (dwc->dr_mode) {
@@ -610,14 +716,32 @@ static int dwc3_remove(struct platform_device *pdev)
 	pm_runtime_put_sync(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 
+	if (dwc->runtime_suspend) {
+		usb_unregister_notifier(dwc->usb2_phy, &dwc->nb);
+	} else {
+		pm_runtime_put_sync(&pdev->dev);
+	}
+
+	pm_runtime_disable(&pdev->dev);
+
 	return 0;
 }
 
+
 #ifdef CONFIG_PM_SLEEP
-static int dwc3_prepare(struct device *dev)
+
+static int dwc3_suspend_common(struct device *dev)
 {
 	struct dwc3	*dwc = dev_get_drvdata(dev);
 	unsigned long	flags;
+
+	if (atomic_inc_return(&dwc->suspend_depth) > 1) {
+		dev_info(dev, "%s: skipping suspend. suspend_depth = %d\n",
+			 __func__, atomic_read(&dwc->suspend_depth));
+		return 0;
+	}
+
+	dev_info(dev, "%s\n", __func__);
 
 	spin_lock_irqsave(&dwc->lock, flags);
 
@@ -625,49 +749,6 @@ static int dwc3_prepare(struct device *dev)
 	case USB_DR_MODE_PERIPHERAL:
 	case USB_DR_MODE_OTG:
 		dwc3_gadget_prepare(dwc);
-		/* FALLTHROUGH */
-	case USB_DR_MODE_HOST:
-	default:
-		dwc3_event_buffers_cleanup(dwc);
-		break;
-	}
-
-	spin_unlock_irqrestore(&dwc->lock, flags);
-
-	return 0;
-}
-
-static void dwc3_complete(struct device *dev)
-{
-	struct dwc3	*dwc = dev_get_drvdata(dev);
-	unsigned long	flags;
-
-	spin_lock_irqsave(&dwc->lock, flags);
-
-	switch (dwc->dr_mode) {
-	case USB_DR_MODE_PERIPHERAL:
-	case USB_DR_MODE_OTG:
-		dwc3_gadget_complete(dwc);
-		/* FALLTHROUGH */
-	case USB_DR_MODE_HOST:
-	default:
-		dwc3_event_buffers_setup(dwc);
-		break;
-	}
-
-	spin_unlock_irqrestore(&dwc->lock, flags);
-}
-
-static int dwc3_suspend(struct device *dev)
-{
-	struct dwc3	*dwc = dev_get_drvdata(dev);
-	unsigned long	flags;
-
-	spin_lock_irqsave(&dwc->lock, flags);
-
-	switch (dwc->dr_mode) {
-	case USB_DR_MODE_PERIPHERAL:
-	case USB_DR_MODE_OTG:
 		dwc3_gadget_suspend(dwc);
 		/* FALLTHROUGH */
 	case USB_DR_MODE_HOST:
@@ -676,7 +757,12 @@ static int dwc3_suspend(struct device *dev)
 		break;
 	}
 
+	dwc3_event_buffers_cleanup(dwc);
+
 	dwc->gctl = dwc3_readl(dwc->regs, DWC3_GCTL);
+
+	dwc3_suspend_phy(dwc, true);
+
 	spin_unlock_irqrestore(&dwc->lock, flags);
 
 	usb_phy_shutdown(dwc->usb3_phy);
@@ -685,23 +771,49 @@ static int dwc3_suspend(struct device *dev)
 	return 0;
 }
 
-static int dwc3_resume(struct device *dev)
+static int dwc3_resume_common(struct device *dev)
 {
 	struct dwc3	*dwc = dev_get_drvdata(dev);
 	unsigned long	flags;
+	u32		reg;
+
+	if (atomic_dec_return(&dwc->suspend_depth) > 0) {
+		dev_info(dev, "%s: skipping resume. suspend_depth = %d\n",
+			 __func__, atomic_read(&dwc->suspend_depth));
+		return 0;
+	}
+
+	dev_info(dev, "%s\n", __func__);
 
 	usb_phy_init(dwc->usb3_phy);
 	usb_phy_init(dwc->usb2_phy);
-	msleep(100);
 
 	spin_lock_irqsave(&dwc->lock, flags);
 
+	dwc3_disable_multi_packet(dwc);
+
+	/* According to a CHT silicon issue,set the bit to 1
+	 * every time controller is resumed back as a workaround
+	 * in order to make sure super speed connection succeed.
+	 */
+	if (dwc->quirks & DWC3_QUIRK_P3P2TRAN_OK) {
+		reg = dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0));
+		reg |= DWC3_GUSB3PIPECTL_P3P2TRANOK;
+		dwc3_writel(dwc->regs, DWC3_GUSB3PIPECTL(0), reg);
+		udelay(500);
+	}
+
+	dwc3_suspend_phy(dwc, false);
+
 	dwc3_writel(dwc->regs, DWC3_GCTL, dwc->gctl);
+
+	dwc3_event_buffers_setup(dwc);
 
 	switch (dwc->dr_mode) {
 	case USB_DR_MODE_PERIPHERAL:
 	case USB_DR_MODE_OTG:
 		dwc3_gadget_resume(dwc);
+		dwc3_gadget_complete(dwc);
 		/* FALLTHROUGH */
 	case USB_DR_MODE_HOST:
 	default:
@@ -711,18 +823,52 @@ static int dwc3_resume(struct device *dev)
 
 	spin_unlock_irqrestore(&dwc->lock, flags);
 
-	pm_runtime_disable(dev);
-	pm_runtime_set_active(dev);
-	pm_runtime_enable(dev);
 
 	return 0;
 }
 
-static const struct dev_pm_ops dwc3_dev_pm_ops = {
-	.prepare	= dwc3_prepare,
-	.complete	= dwc3_complete,
 
+#ifdef CONFIG_PM_RUNTIME
+
+static int dwc3_runtime_suspend(struct device *dev)
+{
+	return dwc3_suspend_common(dev);
+}
+
+static int dwc3_runtime_resume(struct device *dev)
+{
+	return dwc3_resume_common(dev);
+}
+
+#else
+
+#define dwc3_runtime_suspend NULL
+#define dwc3_runtime_resume NULL
+
+#endif
+
+static int dwc3_suspend(struct device *dev)
+{
+	return dwc3_suspend_common(dev);
+}
+
+static int dwc3_resume(struct device *dev)
+{
+	return dwc3_resume_common(dev);
+}
+
+static void dwc3_complete(struct device *dev)
+{
+	/* HACK: in S3->S0 resume process, trigger runtime resume to avoid
+	 * missing events during the time that runtime pm is disabled */
+	pm_runtime_get(dev);
+	pm_runtime_put(dev);
+}
+
+static const struct dev_pm_ops dwc3_dev_pm_ops = {
 	SET_SYSTEM_SLEEP_PM_OPS(dwc3_suspend, dwc3_resume)
+	SET_RUNTIME_PM_OPS(dwc3_runtime_suspend, dwc3_runtime_resume, NULL)
+	.complete = dwc3_complete,
 };
 
 #define DWC3_PM_OPS	&(dwc3_dev_pm_ops)

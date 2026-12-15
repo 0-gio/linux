@@ -1,7 +1,3 @@
- /*
-Includes Intel Corporation's changes/modifications dated: [2/3/2014]. 
-Changed/modified portions - Copyright © [2014], Intel Corporation. 
-*/
 #ifndef _ADDRCONF_H
 #define _ADDRCONF_H
 
@@ -201,8 +197,6 @@ static inline bool ipv6_is_mld(struct sk_buff *skb, int nexthdr, int offset)
 
 void addrconf_prefix_rcv(struct net_device *dev,
 			 u8 *opt, int len, bool sllao);
-void addrconf_prefix_rcv_by_table(struct net_device *dev,
-			 u8 *opt, int len, bool sllao, u32 table_id);
 
 /*
  *	anycast prototypes (anycast.c)

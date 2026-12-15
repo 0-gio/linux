@@ -80,6 +80,9 @@ static void __save_processor_state(struct saved_context *ctxt)
 	 * segment registers
 	 */
 #ifdef CONFIG_X86_32
+#if IS_ENABLED(CONFIG_X86_PUMA6)
+	savesegment(ds, ctxt->ds);
+#endif
 	savesegment(es, ctxt->es);
 	savesegment(fs, ctxt->fs);
 	savesegment(gs, ctxt->gs);
@@ -202,6 +205,9 @@ static void __restore_processor_state(struct saved_context *ctxt)
 	 * segment registers
 	 */
 #ifdef CONFIG_X86_32
+#if IS_ENABLED(CONFIG_X86_PUMA6)
+	loadsegment(ds, ctxt->ds);
+#endif
 	loadsegment(es, ctxt->es);
 	loadsegment(fs, ctxt->fs);
 	loadsegment(gs, ctxt->gs);

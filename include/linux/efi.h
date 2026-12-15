@@ -775,7 +775,7 @@ struct efi_variable {
 	efi_char16_t  VariableName[EFI_VAR_NAME_LEN/sizeof(efi_char16_t)];
 	efi_guid_t    VendorGuid;
 	unsigned long DataSize;
-	__u8          Data[1024];
+	__u8          Data[2048];
 	efi_status_t  Status;
 	__u32         Attributes;
 } __attribute__((packed));
@@ -847,7 +847,7 @@ void efivar_run_worker(void);
 #if defined(CONFIG_EFI_VARS) || defined(CONFIG_EFI_VARS_MODULE)
 int efivars_sysfs_init(void);
 
-#define EFIVARS_DATA_SIZE_MAX 1024
+#define EFIVARS_DATA_SIZE_MAX 2048
 
 #endif /* CONFIG_EFI_VARS */
 

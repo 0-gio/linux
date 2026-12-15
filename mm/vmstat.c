@@ -55,7 +55,7 @@ void all_vm_events(unsigned long *ret)
 }
 EXPORT_SYMBOL_GPL(all_vm_events);
 
-//original author: mbahr
+//original author:mbahr
 #if defined(CONFIG_AVM_POWERMETER)
 /**--------------------------------------------------------------------------------**\
  * unprotected - for bh/irq-context 
@@ -64,6 +64,8 @@ void __all_vm_events(unsigned long *ret) {
 	sum_vm_events(ret);
 }
 #endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
+
+
 /*
  * Fold the foreign cpu events into our own.
  *

@@ -347,6 +347,7 @@ int ti_deregister_egress_hook_handler (struct net_device* dev)
 
 EXPORT_SYMBOL(ti_register_egress_hook_handler); 
 EXPORT_SYMBOL(ti_deregister_egress_hook_handler);
+EXPORT_SYMBOL(ti_egress_hook_handler);
 EXPORT_SYMBOL(ti_protocol_handler); 
 
 #endif /* CONFIG_TI_EGRESS_HOOK */

@@ -9,10 +9,6 @@
  *		Changes to use preallocated sigqueue structures
  *		to allow signals to be sent reliably.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/slab.h>
 #include <linux/export.h>
@@ -1526,14 +1522,6 @@ force_sigsegv(int sig, struct task_struct *p)
 	return 0;
 }
 
-int
-kill_proc(pid_t pid, int sig, int priv)
-{
-        return kill_proc_info(sig, __si_special(priv), pid);
-}
-EXPORT_SYMBOL(kill_proc);
-
-
 int kill_pgrp(struct pid *pid, int sig, int priv)
 {
 	int ret;
@@ -2521,6 +2509,13 @@ EXPORT_SYMBOL(send_sig_info);
 EXPORT_SYMBOL(sigprocmask);
 EXPORT_SYMBOL(block_all_signals);
 EXPORT_SYMBOL(unblock_all_signals);
+
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+#ifdef CONFIG_X86_PUMA6
+EXPORT_SYMBOL(kill_pid_info);   /* Export this symbol for graphic driver */
+#endif
 
 
 /*

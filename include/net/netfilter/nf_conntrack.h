@@ -23,34 +23,27 @@
 #include <linux/netfilter/nf_conntrack_sctp.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
 #include <net/netfilter/ipv6/nf_conntrack_icmpv6.h>
-
 #include <net/netfilter/nf_conntrack_tuple.h>
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
 /* Flag definitions that are carried in the PP status flag in the connection tracking
- * structure. */
+ *  * structure. */
 
 /* Set the flag to indicate that the connection tacking timeout code should execute as
- * such and the entry will be deleted. */
-#define TI_PP_KILL_CONNTRACK          0x1
+ *  * such and the entry will be deleted. */
+#define TI_PP_KILL_CONNTRACK       0x1
 
-/* Set the flag to 1 indicates that all packets flowing through the box matching the 
- * connection will have their BYPASS flag set. */
-#define TI_PP_BYPASS                  0x2
-
-/* Set the flag to PP_APPCPU_KILL_CONNTRACK indicates the conntrack_server module to 
- * inform appcpu to kill the connection tracking record.*/
-#define PP_APPCPU_KILL_CONNTRACK      0x4
+/* Set the flag to 1 indicates that all packets flowing through the box matching the
+ *  * connection will have their BYPASS flag set. */
+#define TI_PP_BYPASS               0x2
 
 /* Set the flag to 1 indicates that this conntrack connection is upstream */
-#define TI_PP_US_CONNECTION           0x8
+#define TI_PP_US_CONNECTION             0x4
 
 /* Set the flag to 1 indicates that all packets flowing through the box matching the
  * connection will have their BYPASS flag set. */
-#define TI_PP_DS_RESPONSE_HASH_VALID  0x10
-#endif /*CONFIG_TI_PACKET_PROCESSOR */
-
+#define TI_PP_DS_RESPONSE_HASH_VALID    0x8
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */ /*CONFIG_TI_PACKET_PROCESSOR */
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
     /* insert conntrack proto private data here */
@@ -129,18 +122,16 @@ struct nf_conn {
 #ifdef CONFIG_NET_NS
     struct net *ct_net;
 #endif
-
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    int             ti_pp_status_flag;
-    int             pp_appcpu_status_flag;
-    u_int16_t       ti_pp_ds_response_hash;
-    u_int16_t       ti_reserved;
+    unsigned int  ti_pp_scb_id;
+    int           ti_pp_status_flag;
+    int           pp_appcpu_status_flag;
+    u_int16_t     ti_pp_ds_response_hash;
 #endif
 #ifdef CONFIG_APPCPU_GW_PP_HANDLE
     /*flag used to indicate ct client mrpc call in progress b/w ATOM/ARM */
     int ct_tuple_arm_sync_wait;
 #endif
-
     /* Storage reserved for other modules, must be the last member */
     union nf_conntrack_proto proto;
 };
@@ -331,7 +322,7 @@ void init_nf_conntrack_hash_rnd(void);
 
 void nf_conntrack_tmpl_insert(struct net *net, struct nf_conn *tmpl);
 
-#define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
+#define NF_CT_STAT_INC(net, count)    __this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)
 
 #define MODULE_ALIAS_NFCT_HELPER(helper) \

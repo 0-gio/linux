@@ -11,11 +11,6 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright © [2011], Intel Corporation.
- */
-
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/rculist.h>
@@ -31,7 +26,6 @@
 #include <asm/unaligned.h>
 #include <linux/if_vlan.h>
 #include "br_private.h"
-
 #ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
 static int fdb_insert_cnt = 0;
 #endif
@@ -92,12 +86,28 @@ static void fdb_rcu_free(struct rcu_head *head)
 	kmem_cache_free(br_fdb_cache, ent);
 }
 
+static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_entry *f)
+{
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+	struct net_bridge_group_recipient *pos;
+	struct hlist_node *temp;
+	/* When deleting the fdb update each net_bridge_group_recipient which
+	 * has it as recipient. Do so in an RCU-safe manner because the recipients
+	 * might be walked concurrently in br_forward_as_unicast(). the pg_list updaters
+	 * operate so under the br->multicast_lock so sync with that*/
+	spin_lock_bh(&br->multicast_lock);
+	hlist_for_each_entry_safe(pos, temp, &f->pg_list, fdb_list)
+		br_multicast_delete_recipient(pos);
+	spin_unlock_bh(&br->multicast_lock);
+#endif
+}
+
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
+	fdb_delete_recipient(br, f);
 	call_rcu(&f->rcu, fdb_rcu_free);
-
 #ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
 	if (fdb_insert_cnt >= 1) {
 		fdb_insert_cnt--;
@@ -204,19 +214,11 @@ void br_fdb_cleanup(unsigned long _data)
 			this_timer = f->updated + delay;
 			if (time_before_eq(this_timer, jiffies))
 			{
-#ifdef CONFIG_TI_PACKET_PROCESSOR			
-                /*  Generate a HIL Packet Processor event indicating that the FDB entry 
-                 *  is being deleted. Notifications are sent only for non-local FDB 
-                 *  entries as local traffic is not accelerated through PP. */
+#ifdef CONFIG_TI_PACKET_PROCESSOR
                 if(!f->is_local)
                     ti_hil_pp_event(TI_BRIDGE_FDB_DELETED, (void*)f);
-
-
-                /*  Check if the PP has a session alive for this FDB entry 
-                 *   ACTIVE     - DONT delete the FDB entry.
-                 *   NOT ACTIVE - Delete the FDB entry. */
                 if (!(f->ti_pp_fdb_status & TI_PP_FDB_ACTIVE))
-		    	    fdb_delete(br, f);
+				fdb_delete(br, f);
 #else
                     fdb_delete(br, f);
 #endif
@@ -429,7 +431,6 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		return 0;
     }
 #endif
-
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
@@ -439,22 +440,16 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->is_static = 0;
 		fdb->updated = fdb->used = jiffies;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-        /* Initialize the Status flag to INACTIVE by default. If 
-         * the event TI_BRIDGE_FDB_CREATED is indeed handled, then 
-         * this flag must be set to TI_PP_FDB_ACTIVE so that it 
-         * can be synced up with PP when FDB entry expires in the 
-         * bridge. If the status flag is not set active, it is assumed 
-         * that the TI_BRIDGE_FDB_* events are not handled and thus 
-         * bridge takes complete control over the fdb entry deletion */
         fdb->ti_pp_fdb_status = TI_PP_FDB_INACTIVE;
+#endif
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+		INIT_HLIST_HEAD(&fdb->pg_list);
 #endif
 		hlist_add_head_rcu(&fdb->hlist, head);
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-        /* Indicate to the HIL layer that a non-local FDB entry has been created. */
         if (!fdb->is_local)
             ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
 #endif
-
 #ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
         fdb_insert_cnt++;
 #endif
@@ -533,7 +528,6 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 			fdb->dst = source;
 			fdb->updated = jiffies;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-            /* Indicate to the HIL layer that an FDB entry has been updated. */
             ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
 #endif
 		}
@@ -838,6 +832,31 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 
 	return err;
 }
+
+#ifdef CONFIG_LTQ_DIRECTCONNECT_DP
+/* named ppa for compatability with UGW, only used in DC_DP*/
+int ppa_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
+{
+	struct net_bridge_port *p;
+	int err;
+
+	if (!dev || !addr) {
+		return -EINVAL;
+	}
+
+	p = br_port_get_rcu(dev);
+	if (!p) {
+		pr_info("bridge: %s not a bridge port\n",
+			dev->name);
+		return -EINVAL;
+	}
+
+	err = __br_fdb_delete(p, addr, 0);
+
+	return err;
+}
+EXPORT_SYMBOL(ppa_br_fdb_delete);
+#endif
 
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],

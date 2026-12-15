@@ -10,15 +10,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*
-         Includes Intel Corporation's changes/modifications dated: [Dec.2013].
-         Changed/modified portions - Copyright © 2013, Intel Corporation
-         1. WARN on NULL pointer in br_handle_frame()
- 
-         Includes Intel Corporation's changes/modifications dated: [May.2014].
-         Changed/modified portions - Copyright © 2014, Intel Corporation
-         2. Skip Link Local spacial proccess for L2VPN packets in br_handle_frame()
-*/
 
 #include <linux/slab.h>
 #include <linux/kernel.h>
@@ -32,12 +23,9 @@
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
 extern int ti_selective_packet_handler (struct sk_buff *skb);
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
 #ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
 extern int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate);
 #endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
-
-
 /* Hook for brouter */
 br_should_route_hook_t __rcu *br_should_route_hook __read_mostly;
 EXPORT_SYMBOL(br_should_route_hook);
@@ -143,8 +131,7 @@ int br_handle_frame_finish(struct sk_buff *skb)
 		unicast = false;
 	} else if (is_multicast_ether_addr(dest)) {
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-        /* If return value is zero indicates fall back to default behavior */
-        if (ti_selective_packet_handler(skb) != 0) {			
+        if (ti_selective_packet_handler(skb) != 0) {
             goto out;
 		}
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
@@ -176,7 +163,6 @@ int br_handle_frame_finish(struct sk_buff *skb)
 			br_forward(dst->dst, skb, skb2);
 		} else {
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-			/* If return value is zero indicates fall back to default behavior */
 			if (ti_selective_packet_handler(skb) != 0)
 				goto out;
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
@@ -220,8 +206,6 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 #ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
         int l2vpnRelated = 0;
 #endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
-
-
 	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
 		return RX_HANDLER_PASS;
 
@@ -232,27 +216,20 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	if (!skb)
 		return RX_HANDLER_CONSUMED;
 
-	/*this cond was added for skb->ti_selective_forward will receive later on the correct vlan device*/
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
 	if(!skb->ti_docsis_input_dev) {
 		skb->ti_docsis_input_dev = skb->dev;
 	}
 #endif
-
 	p = br_port_get_rcu(skb->dev);
 
 	if (WARN(p == NULL, "%s - %d: br_port_get_rcu(skb->dev) returned NULL, dropping packet (dev == %s)", 
 	         __func__, __LINE__, skb->dev ? skb->dev->name : "NULL"))
 	{
-		/* Cannot continue since the following lines require p != NULL */
-		/* What should we do with this packet???? */
 		goto drop;
 	}
-
 	if (unlikely(is_link_local_ether_addr(dest))) {
 #ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
-        /* Check if the packet is L2VPN related. If so, skip link local special proccess. */
-        /* Upstream L2VPN packets will be handle Link Local packets in Docsis Bridge */
         if (!intel_l2vpn_packet_handler(skb, &l2vpnRelated)) 
         {
             if (l2vpnRelated)

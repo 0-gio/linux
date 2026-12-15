@@ -156,7 +156,7 @@
 #define pud_clear(pudp)		do { } while (0)
 #define set_pud(pud,pudp)	do { } while (0)
 
-static inline pmd_t *pmd_offset(pud_t *pud, unsigned long addr __maybe_unused)
+static inline pmd_t *pmd_offset(pud_t *pud, unsigned long addr)
 {
 	return (pmd_t *)pud;
 }

@@ -10,7 +10,7 @@
  */
 #error linux/avm_printk.h has to be included from linux/printk.h
 #endif
- 
+
 /* für printk-Spezialfälle:
  *   printk_linux():
  *	 FORCE_PRINTK_LINUX_FACILITIES_VALUE verodert mit facility-Value in
@@ -34,6 +34,8 @@
 #define FORCE_PRINTK_AVM_FACILITIES_VALUE           0x200
 
 #ifdef CONFIG_PRINTK
+
+extern int force_printk_avm;
 
 asmlinkage __printf(1, 2) __cold
 int printk_linux(const char *fmt, ...);

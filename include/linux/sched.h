@@ -247,6 +247,7 @@ static inline void show_state(void)
 }
 
 extern void show_regs(struct pt_regs *);
+extern void show_task_regs(struct task_struct *, struct pt_regs *);
 
 /*
  * TASK is a pointer to the task whose backtrace we want to see (or NULL for current
@@ -910,7 +911,7 @@ struct io_context;			/* See blkdev.h */
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t) { }
+static inline void prefetch_stack(struct task_struct *t __maybe_unused) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -1431,10 +1432,10 @@ struct task_struct {
 extern void task_numa_fault(int node, int pages, bool migrated);
 extern void set_numabalancing_state(bool enabled);
 #else
-static inline void task_numa_fault(int node, int pages, bool migrated)
+static inline void task_numa_fault(int node __maybe_unused, int pages __maybe_unused, bool migrated __maybe_unused)
 {
 }
-static inline void set_numabalancing_state(bool enabled)
+static inline void set_numabalancing_state(bool enabled __maybe_unused)
 {
 }
 #endif
@@ -2725,11 +2726,11 @@ static inline void inc_syscw(struct task_struct *tsk)
 extern void mm_update_next_owner(struct mm_struct *mm);
 extern void mm_init_owner(struct mm_struct *mm, struct task_struct *p);
 #else
-static inline void mm_update_next_owner(struct mm_struct *mm)
+static inline void mm_update_next_owner(struct mm_struct *mm __maybe_unused)
 {
 }
 
-static inline void mm_init_owner(struct mm_struct *mm, struct task_struct *p)
+static inline void mm_init_owner(struct mm_struct *mm __maybe_unused, struct task_struct *p __maybe_unused)
 {
 }
 #endif /* CONFIG_MM_OWNER */

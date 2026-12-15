@@ -15,6 +15,13 @@ struct _avm_hw_config *avm_get_hw_config_table(void)
 	if (current_config_table)
 		return current_config_table;
 
+	if (avm_hw_config_tables[0].hwrev && !avm_hw_config_tables[1].hwrev) {
+#warning HACK: hard-coded HW-Table
+		pr_alert("*** HACK: %s fix setting of HW-Table %u ***\n",
+			 __func__, avm_hw_config_tables[0].hwrev);
+		return (current_config_table = avm_hw_config_tables[0].table);
+	}
+
 	s = prom_getenv("HWRevision");
 	hwrev = s ? simple_strtoul(s, NULL, 10) : 0;
 

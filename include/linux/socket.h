@@ -180,12 +180,8 @@ struct ucred {
 #define AF_ALG		38	/* Algorithm sockets		*/
 #define AF_NFC		39	/* NFC sockets			*/
 #define AF_VSOCK	40	/* vSockets			*/
-#if PUMA7_SOC_TYPE
 #define AF_HWMBOX	41	/* Intel's HW_MBOX sockets	*/
 #define AF_MAX		42	/* For now.. */
-#else
-#define AF_MAX		41	/* For now.. */
-#endif
 
 /* Protocol families, same as address families. */
 #define PF_UNSPEC	AF_UNSPEC

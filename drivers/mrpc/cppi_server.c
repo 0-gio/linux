@@ -7,7 +7,7 @@
  *
  * GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2017-2018 Intel Corporation.
+ *  Copyright(c) 2016-2017 Intel Corporation.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -49,14 +49,13 @@
 #include <linux/err.h>
 #include <linux/netdevice.h>
 #include <linux/ethtool.h>
-#include <linux/mrpc/mrpc.h>
-#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#include <linux/mrpc.h>
+#include <linux/avalanche/generic/pal_cppi41.h>
+#include <linux/skbuff.h>
+#include <asm/io.h>
 
-extern Int32 avalanche_cppi_init_pp_sanity_dma_channels(PAL_Handle palHandle, Cppi4Queue freeQ,
-                                                         Cppi4BufPool freeBuf);
-extern u32 cppi_get_pp_free_queues_count(void);
-extern u32 cppi_get_pp_free_queue_info(u32 fqueue_idx, FDqueue_t *info);
-extern u32 cppi_get_buffer_pool_bsmon_info(u32 idx, qsmonRal_t *info);
+
+#define DEBUG
 
 #ifdef DEBUG
 #define DBG(fmt, ...) pr_err(fmt, ##__VA_ARGS__)
@@ -70,32 +69,12 @@ struct cppi_private {
     struct mrpc_server *mrpc;       /* mrpc server handle */
 };
 
-struct mrpc_cppi_init_pp_sanity_dma_channels_args {
-    Uint32 freeQMgr;
-    Uint32 freeQNum;
-    Uint32 freeBMgr;
-    Uint32 freeBpool;
+struct mrpc_cppi_init_pp_buffer_pool_args {
+    Uint32 size;
 };
 
-struct mrpc_cppi_pp_get_bpool_info_args {
-    Uint32 bMgr;
-    Uint32 bPool;
-};
-
-struct mrpc_cppi_pp_get_bpool_info_rep {
-    PAL_Result result;
-    Cppi4BufPoolInfo bp_info;
-};
-
-struct mrpc_cppi_set_dma_args {
-    PAL_CPPI_PP_DMA_BLOCKS_e dma_number;
-    Uint32 to_enable;
-};
-
-struct mrpc_cppi_get_dma_state_rep {
-        struct Puma7_cppi_dma_block_state
-                dma_blocks_state[PAL_CPPI41_NUM_DMA_BLOCK];
-        int return_value;
+struct mrpc_cppi_get_skb_shared_info_struct_size_args {
+    Uint32 sizeof_arm_skb_shared_info_struct;
 };
 
 /* p_arglen is assigned the sizof(func_args), therefor each arguments struct name should begin with the function's name */
@@ -108,217 +87,63 @@ struct mrpc_cppi_get_dma_state_rep {
         .p_name   = #func,                            \
 }
 
-#define CPPI_PROC_32_NO_ARGS(proc, func)              \
-[proc] = {                                            \
-        .procid   = proc,                             \
-        .p_func   = func,                             \
-        .p_arglen = 0,                                \
-        .p_replen = sizeof(Uint32),                   \
-        .p_name   = #func,                            \
-}
-
-#define CPPI_PROC_BPOOL_INFO(proc, func)                               \
-[proc] = {                                                             \
-        .procid   = proc,                                              \
-        .p_func   = func,                                              \
-        .p_arglen = sizeof(struct func ## _args),                      \
-        .p_replen = sizeof(struct mrpc_cppi_pp_get_bpool_info_rep),    \
-        .p_name   = #func,                                             \
-}
-
-#define CPPI_PROC_BPOOL_BSMON_INFO(proc, func)                         \
-[proc] = {                                                             \
-        .procid   = proc,                                              \
-        .p_func   = func,                                              \
-        .p_arglen = sizeof(u32),                                       \
-        .p_replen = sizeof(qsmonRal_t),                                \
-        .p_name   = #func,                                             \
-}
-
-#define CPPI_PROC_PP_FREE_QUEUE_INFO(proc, func)                       \
-[proc] = {                                                             \
-        .procid   = proc,                                              \
-        .p_func   = func,                                              \
-        .p_arglen = sizeof(u32),                                       \
-        .p_replen = sizeof(FDqueue_t),                                 \
-        .p_name   = #func,                                             \
-}
-
-#define CPPI_PROC_PP_FREE_QUEUES_COUNT(proc, func)      \
-[proc] = {                                              \
-        .procid   = proc,                               \
-        .p_func   = func,                               \
-        .p_arglen = sizeof(u32),                        \
-        .p_replen = sizeof(u32),                        \
-        .p_name   = #func,                              \
-}
-
-#define CPPI_PROC_SET_DMA_STATE_INFO(proc, func)               \
-[proc] = {                                                     \
-        .procid   = proc,                                      \
-        .p_func   = func,                                      \
-        .p_arglen = sizeof(struct mrpc_cppi_set_dma_args),     \
-        .p_replen = sizeof(u32),                               \
-        .p_name   = #func,                                     \
-}
-
-#define CPPI_PROC_GET_DMA_STATE_INFO(proc, func)                 \
-[proc] = {                                                       \
-        .procid   = proc,                                        \
-        .p_func   = func,                                        \
-        .p_arglen = sizeof(u32),                                 \
-        .p_replen = sizeof(struct mrpc_cppi_get_dma_state_rep),  \
-        .p_name   = #func,                                       \
-}
+typedef enum {
+    SKB_SHARED_INFO_STATUS_OK = 0,
+    SKB_SHARED_INFO_STATUS_NOK,
+} skb_shared_info_status_e;
 
 enum {
-    CPPI_GET_BPOOL_INFO = 0,
-    CPPI_CONFIGURE_SANITY_DMA_CHANNELS,
-    CPPI_GET_BPOOL_BSMON_INFO,
-    CPPI_GET_PP_FREE_QUEUES_COUNT,
-    CPPI_GET_PP_FREE_QUEUE_INFO,
-    CPPI_DISABLE_INGRESS_DMA_CHANNELS,
-    CPPI_RESTORE_INGRESS_DMA_CHANNELS,
-    CPPI_SET_DMA_STATE,
-    CPPI_GET_DMA_STATE,
+    CPPI_INIT_PP_BUFFER_POOL = 0,
+    CPPI_GET_SKB_SHARED_INFO,
 };
 
-static int mrpc_cppi_disable_all_packet_ram_rx_dma_channels(void *arg, ssize_t arglen,
-                          void *rep, ssize_t replen)
+static int mrpc_cppi_init_pp_buffer_pool(void *arg, ssize_t arglen,
+					      void *rep, ssize_t replen)
 {
     Uint32 *p_rep = rep;
+    struct mrpc_cppi_init_pp_buffer_pool_args *p_arg = arg;
+    Uint32 size;
+    Uint32 *buf;
 
-    *p_rep = avalanche_cppi_disable_all_packet_ram_rx_dma_channels();
+    *p_rep = NULL;
+    size = be32_to_cpu(p_arg->size);
+
+    printk(KERN_ERR "MRPC server mrpc_cppi_init_pp_buffer_pool with size: %d\n", size);
+
+    buf = PAL_osMemAllocSizeAligned(size);
+
+    if (NULL != buf)
+    {
+        memset(buf, 0, size);
+        *p_rep = virt_to_phys(buf);
+    }
+
+    DBG("init_pp_buffer_pool: size: %d phys_addr: 0x%x\n", size, *p_rep);
+
     *p_rep = cpu_to_be32(*p_rep);
 
     return 0;
 }
 
-static int mrpc_cppi_restore_all_packet_ram_rx_dma_channels(void *arg, ssize_t arglen,
-                          void *rep, ssize_t replen)
+static int mrpc_cppi_get_skb_shared_info_struct_size(void *arg, ssize_t arglen,
+					      void *rep, ssize_t replen)
 {
     Uint32 *p_rep = rep;
+    struct mrpc_cppi_get_skb_shared_info_struct_size_args *p_arg = arg;
+    Uint32 sizeof_arm_skb_shared_info_struct;
 
-    *p_rep = avalanche_cppi_restore_all_packet_ram_rx_dma_channels();
+    *p_rep = SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+    printk(KERN_ERR "MRPC server mrpc_cppi_get_skb_shared_info_struct_size with skb_shared_info_size (reply): %d\n", *p_rep);
+
     *p_rep = cpu_to_be32(*p_rep);
 
     return 0;
-}
-
-static int mrpc_cppi_set_dma_status(void *arg, ssize_t arglen,
-                          void *rep, ssize_t replen)
-{
-    struct mrpc_cppi_set_dma_args *p_args = (struct mrpc_cppi_set_dma_args*)arg;
-    Uint32 *p_rep = rep;
-
-    avalanche_cppi_set_dma_state(cpu_to_be32(p_args->dma_number), cpu_to_be32(p_args->to_enable));
-    *p_rep = 0;
-
-    return 0;
-}
-
-static int mrpc_cppi_get_dma_state(void *arg, ssize_t arglen,
-                          void *rep, ssize_t replen)
-{
-    struct mrpc_cppi_get_dma_state_rep *p_rep =
-        (struct mrpc_cppi_get_dma_state_rep*)rep;
-
-    p_rep->return_value = avalanche_cppi_get_dma_state(p_rep->dma_blocks_state); 
-
-    return 0;
-}
-
-static int mrpc_cppi_init_pp_sanity_dma_channels(void *arg, ssize_t arglen,
-                          void *rep, ssize_t replen)
-{
-    PAL_Handle handle;
-    Uint32 *p_rep = rep;
-    struct mrpc_cppi_init_pp_sanity_dma_channels_args *p_arg = arg;
-
-    Cppi4Queue freeQ =
-    {
-        .qMgr = ntohl(p_arg->freeQMgr),
-        .qNum = ntohl(p_arg->freeQNum)
-    };
-
-    Cppi4BufPool freeBuf =
-    {
-        .bMgr = ntohl(p_arg->freeBMgr),
-        .bPool = ntohl(p_arg->freeBpool)
-    };
-
-    handle = PAL_cppi4Init(NULL, CPPI41_DOMAIN_PP);
-    if (handle == NULL)
-        return -1;
-    DBG("init_pp_sanity_dma_channels: fQMgr %d fQNum %d fBufMgr %d fBufPool %d\n",
-        freeQ.qMgr, freeQ.qNum, freeBuf.bMgr, freeBuf.bPool);
-
-    *p_rep = avalanche_cppi_init_pp_sanity_dma_channels(handle, freeQ, freeBuf);
-    *p_rep = htonl(*p_rep);
-    return 0;
-}
-
-static int mrpc_cppi_pp_get_bpool_info(void *arg, ssize_t arglen, void *rep, ssize_t replen)
-{
-    PAL_Handle hnd;
-    struct mrpc_cppi_pp_get_bpool_info_args *p_arg = arg;
-    struct mrpc_cppi_pp_get_bpool_info_rep *p_rep = rep;
-
-
-    Cppi4BufPool pool =
-    {
-        .bMgr =  be32_to_cpu(p_arg->bMgr),
-        .bPool = be32_to_cpu(p_arg->bPool)
-    };
-
-    memset(p_rep, 0 , replen);
-
-    hnd = PAL_cppi4Init(NULL, CPPI41_DOMAIN_PP);
-    if (hnd == NULL)
-        return -1;
-
-
-    p_rep->result = PAL_cppi4GetBufferPoolInfo(hnd, pool, &p_rep->bp_info); 
-
-    DBG("cppi_buf_info: bPoolPtr 0x%08x bPoolTopAddr 0x%08x bPoolOffset 0x%08x bPoolName %s\n", p_rep->bp_info.bPoolPhyAddr, p_rep->bp_info.bPoolTopPhyAddr, p_rep->bp_info.bPoolOffset, PalCppiPpbmgrNames[pool.bPool]); 
-
-    p_rep->bp_info.bPoolOffset = cpu_to_be32(p_rep->bp_info.bPoolOffset);
-    p_rep->bp_info.bPoolPhyAddr = cpu_to_be32(p_rep->bp_info.bPoolPhyAddr);
-    p_rep->bp_info.bPoolSize = cpu_to_be32(p_rep->bp_info.bPoolSize);
-    p_rep->bp_info.bPoolTopPhyAddr = cpu_to_be32(p_rep->bp_info.bPoolTopPhyAddr);
-    p_rep->bp_info.bufSize = cpu_to_be32(p_rep->bp_info.bufSize);
-    p_rep->bp_info.numBuf = cpu_to_be32(p_rep->bp_info.numBuf);
-
-    return 0;
-}
-
-static int mrpc_cppi_get_bpool_bsmon_info(void *arg, ssize_t arglen, void *rep, ssize_t replen)
-{
-    return cppi_get_buffer_pool_bsmon_info(*((u32 *) arg), (qsmonRal_t *) rep);
-}
-
-static int mrpc_cppi_get_pp_free_queues_count(void *arg, ssize_t arglen, void *rep, ssize_t replen)
-{
-    u32 *cnt = rep;
-    *cnt = cppi_get_pp_free_queues_count();
-    return 0;
-}
-
-static int mrpc_cppi_get_pp_free_queue_info(void *arg, ssize_t arglen, void *rep, ssize_t replen)
-{
-    return cppi_get_pp_free_queue_info(*((u32 *) arg), (FDqueue_t *) rep);
 }
 
 static struct mrpc_procinfo cppi_server_procs[] = {
-    CPPI_PROC_BPOOL_INFO(CPPI_GET_BPOOL_INFO, mrpc_cppi_pp_get_bpool_info),
-    CPPI_PROC_32(CPPI_CONFIGURE_SANITY_DMA_CHANNELS, mrpc_cppi_init_pp_sanity_dma_channels),
-    CPPI_PROC_BPOOL_BSMON_INFO(CPPI_GET_BPOOL_BSMON_INFO, mrpc_cppi_get_bpool_bsmon_info),
-    CPPI_PROC_PP_FREE_QUEUES_COUNT(CPPI_GET_PP_FREE_QUEUES_COUNT, mrpc_cppi_get_pp_free_queues_count),
-    CPPI_PROC_PP_FREE_QUEUE_INFO(CPPI_GET_PP_FREE_QUEUE_INFO, mrpc_cppi_get_pp_free_queue_info),
-    CPPI_PROC_32_NO_ARGS(CPPI_DISABLE_INGRESS_DMA_CHANNELS, mrpc_cppi_disable_all_packet_ram_rx_dma_channels),
-    CPPI_PROC_32_NO_ARGS(CPPI_RESTORE_INGRESS_DMA_CHANNELS, mrpc_cppi_restore_all_packet_ram_rx_dma_channels),
-    CPPI_PROC_SET_DMA_STATE_INFO(CPPI_SET_DMA_STATE, mrpc_cppi_set_dma_status),
-    CPPI_PROC_GET_DMA_STATE_INFO(CPPI_GET_DMA_STATE, mrpc_cppi_get_dma_state),
+    CPPI_PROC_32(CPPI_INIT_PP_BUFFER_POOL, mrpc_cppi_init_pp_buffer_pool),	
+    CPPI_PROC_32(CPPI_GET_SKB_SHARED_INFO, mrpc_cppi_get_skb_shared_info_struct_size),	
 };
 
 /* sysfs for future use */

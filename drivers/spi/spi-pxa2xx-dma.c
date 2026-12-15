@@ -174,7 +174,9 @@ static struct dma_async_tx_descriptor *
 pxa2xx_spi_dma_prepare_one(struct driver_data *drv_data,
 			   enum dma_transfer_direction dir)
 {
+#ifdef CONFIG_X86_PUMA6
 	struct pxa2xx_spi_master *pdata = drv_data->master_info;
+#endif
 	struct chip_data *chip = drv_data->cur_chip;
 	enum dma_slave_buswidth width;
 	struct dma_slave_config cfg;
@@ -201,8 +203,9 @@ pxa2xx_spi_dma_prepare_one(struct driver_data *drv_data,
 		cfg.dst_addr = drv_data->ssdr_physical;
 		cfg.dst_addr_width = width;
 		cfg.dst_maxburst = chip->dma_burst_size;
+#ifdef CONFIG_X86_PUMA6
 		cfg.slave_id = pdata->tx_slave_id;
-
+#endif
 		sgt = &drv_data->tx_sgt;
 		nents = drv_data->tx_nents;
 		chan = drv_data->tx_chan;
@@ -210,8 +213,9 @@ pxa2xx_spi_dma_prepare_one(struct driver_data *drv_data,
 		cfg.src_addr = drv_data->ssdr_physical;
 		cfg.src_addr_width = width;
 		cfg.src_maxburst = chip->dma_burst_size;
+#ifdef CONFIG_X86_PUMA6
 		cfg.slave_id = pdata->rx_slave_id;
-
+#endif
 		sgt = &drv_data->rx_sgt;
 		nents = drv_data->rx_nents;
 		chan = drv_data->rx_chan;
@@ -227,6 +231,7 @@ pxa2xx_spi_dma_prepare_one(struct driver_data *drv_data,
 				       DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
 }
 
+#ifdef CONFIG_X86_PUMA6
 static bool pxa2xx_spi_dma_filter(struct dma_chan *chan, void *param)
 {
 	const struct pxa2xx_spi_master *pdata = param;
@@ -234,6 +239,7 @@ static bool pxa2xx_spi_dma_filter(struct dma_chan *chan, void *param)
 	return chan->chan_id == pdata->tx_chan_id ||
 	       chan->chan_id == pdata->rx_chan_id;
 }
+#endif
 
 bool pxa2xx_spi_dma_is_possible(size_t len)
 {
@@ -338,12 +344,20 @@ int pxa2xx_spi_dma_setup(struct driver_data *drv_data)
 		return -ENOMEM;
 
 	drv_data->tx_chan = dma_request_slave_channel_compat(mask,
+#ifdef CONFIG_X86_PUMA6
 				pxa2xx_spi_dma_filter, pdata, dev, "tx");
+#else
+				pdata->dma_filter, pdata->tx_param, dev, "tx");
+#endif
 	if (!drv_data->tx_chan)
 		return -ENODEV;
 
 	drv_data->rx_chan = dma_request_slave_channel_compat(mask,
+#ifdef CONFIG_X86_PUMA6
 				pxa2xx_spi_dma_filter, pdata, dev, "rx");
+#else
+				pdata->dma_filter, pdata->rx_param, dev, "rx");
+#endif
 	if (!drv_data->rx_chan) {
 		dma_release_channel(drv_data->tx_chan);
 		drv_data->tx_chan = NULL;

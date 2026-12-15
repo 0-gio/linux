@@ -46,8 +46,8 @@
 #include <linux/types.h>
 #include <linux/mutex.h>
 #include <linux/err.h>
-#include <linux/mrpc/mrpc.h>
-#include <linux/mrpc/handshake_server.h>
+#include <linux/mrpc.h>
+#include <linux/handshake_server.h>
 
 #ifdef DEBUG
 #define DBG(fmt, ...) pr_err(fmt, ##__VA_ARGS__)

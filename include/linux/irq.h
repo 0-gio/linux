@@ -1,7 +1,3 @@
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -400,7 +396,7 @@ extern int no_irq_affinity;
 #ifdef CONFIG_HARDIRQS_SW_RESEND
 int irq_set_parent(int irq, int parent_irq);
 #else
-static inline int irq_set_parent(int irq, int parent_irq)
+static inline int irq_set_parent(int irq __maybe_unused, int parent_irq __maybe_unused)
 {
 	return 0;
 }
@@ -419,9 +415,6 @@ extern void handle_percpu_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_percpu_devid_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_bad_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_nested_irq(unsigned int irq);
-
-#define do_edge_IRQ      handle_edge_irq
-#define do_level_IRQ     handle_level_irq
 
 /* Handling of unhandled and spurious interrupts: */
 extern void note_interrupt(unsigned int irq, struct irq_desc *desc,
@@ -460,8 +453,6 @@ irq_set_handler(unsigned int irq, irq_flow_handler_t handle)
 	__irq_set_handler(irq, handle, 0, NULL);
 }
 
-
-#define set_irq_handler irq_set_handler
 /*
  * Set a highlevel chained flow handler for a given IRQ.
  * (a chained handler is automatically enabled and set to

@@ -292,8 +292,8 @@ static struct net_device *__ip_tunnel_create(struct net *net,
 			err = -E2BIG;
 			goto failed;
 		}
-		strcpy(name, ops->kind);
-		strcat(name, "%d");
+		strlcpy(name, ops->kind, IFNAMSIZ);
+		strncat(name, "%d", 2);
 	}
 
 	ASSERT_RTNL();
@@ -645,7 +645,10 @@ void ip_tunnel_xmit(struct sk_buff *skb, struct net_device *dev,
 
 	df = tnl_params->frag_off;
 	if (skb->protocol == htons(ETH_P_IP))
-		df |= (inner_iph->frag_off&htons(IP_DF));
+        /* change from '|' to '&' to support GREv4 outer packet ipv4
+         fragmentation based on the white paper recommendations
+         http://www.cisco.com/c/en/us/support/docs/ip/generic-routing-encapsulation-gre/25885-pmtud-ipfrag.html */
+		df &= (inner_iph->frag_off&htons(IP_DF));
 
 	max_headroom = LL_RESERVED_SPACE(rt->dst.dev) + sizeof(struct iphdr)
 			+ rt->dst.header_len;

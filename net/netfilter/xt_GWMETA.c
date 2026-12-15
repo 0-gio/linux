@@ -68,17 +68,29 @@
     #define DEBUGP(DEBUG_LEVEL, format, args...)
 #endif
 
+/* Define macros to convert to/from HIL endian-ness */
+/* If HIL is running on Atom, no need to do byte swap */
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+    #define cpu_to_hil32(val) val
+    #define hil_to_cpu32(val) val
+#else
+    #define cpu_to_hil32(val) cpu_to_be32(val)
+    #define hil_to_cpu32(val) be32_to_cpu(val)
+#endif
 
 static unsigned int
 do_target_job(struct sk_buff *skb, const struct xt_action_param *par)
 {
 
     const struct xt_gw_skb_rule_info *info = par->targinfo;
+    unsigned int host_val;
 
     if (info->type == XT_GW_META)
     {
         DEBUGP( DEBUG_LEVEL " %s: mark with i %x \n", __FUNCTION__, info->gwmask);
-        skb->ti_gw_meta |= info->gwmask;
+        host_val = hil_to_cpu32(skb->ti_gw_meta);
+        host_val |= info->gwmask;
+        skb->ti_gw_meta = cpu_to_hil32(host_val);
     }
     else if (info->type == XT_GW_DIS_PP)
     {

@@ -2676,7 +2676,6 @@ module_init(proc_vmalloc_init);
 
 void get_vmalloc_info(struct vmalloc_info *vmi)
 {
-	unsigned long flags __maybe_unused;
 	struct vmap_area *va;
 	unsigned long free_area_size;
 	unsigned long prev_end;
@@ -2686,9 +2685,6 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 	prev_end = VMALLOC_START;
 
-#if defined(CONFIG_AVM_ENHANCED)
-	local_irq_save(flags);
-#endif
 	rcu_read_lock();
 
 	if (list_empty(&vmap_area_list)) {
@@ -2724,9 +2720,6 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 out:
 	rcu_read_unlock();
-#if defined(CONFIG_AVM_ENHANCED)
-	local_irq_restore(flags);
-#endif
 }
 #if defined(CONFIG_AVM_ENHANCED)
 /**

@@ -46,7 +46,7 @@
 #include <linux/mutex.h>
 #include <linux/workqueue.h>
 #include <linux/random.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include "mrpc_examples.h"
 
 #define MAX_NAME_SIZE   50

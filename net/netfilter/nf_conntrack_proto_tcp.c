@@ -7,10 +7,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/types.h>
 #include <linux/timer.h>
@@ -863,6 +859,10 @@ static int tcp_packet(struct nf_conn *ct,
 		    || (ct->proto.tcp.last_dir == dir
 		        && ct->proto.tcp.last_index == TCP_RST_SET)) {
 #ifdef CONFIG_TI_PACKET_PROCESSOR
+#ifdef CONFIG_MACH_PUMA7
+                /* There is no point in accelerating this CONNTRACK since it will be deleted. */
+                ti_hil_pp_event(TI_CT_NETFILTER_DELETE_CONNTRACK_SESSIONS, (void *)ct);
+#else
                 /* Check if the ORIGINAL Tuple is being accelerated? */
                 if ((!IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle)) &&
                     (1 == ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_sessions_count))
@@ -890,6 +890,7 @@ static int tcp_packet(struct nf_conn *ct,
 				    (void *)(uintptr_t)ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle);
 #endif
                 }
+#endif /* CONFIG_MACH_PUMA7 */
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 			/* Attempt to reopen a closed/aborted connection.
 			 * Delete this connection and look up again. */

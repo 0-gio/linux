@@ -662,8 +662,8 @@ extern void flush_bp_all(void);
 extern void update_mmu_cache(struct vm_area_struct *vma, unsigned long addr,
 	pte_t *ptep);
 #else
-static inline void update_mmu_cache(struct vm_area_struct *vma __maybe_unused,
-				    unsigned long addr __maybe_unused, pte_t *ptep __maybe_unused)
+static inline void update_mmu_cache(struct vm_area_struct *vma,
+				    unsigned long addr, pte_t *ptep)
 {
 }
 #endif

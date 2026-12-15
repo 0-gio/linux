@@ -18,6 +18,7 @@
 #include <linux/init.h>
 #include <linux/device.h>
 #include <linux/efi.h>
+#include <linux/env.h> /* AVM prom env */
 
 static struct kobject *efi_kobj;
 static struct kobject *efivars_kobj;
@@ -119,6 +120,8 @@ static int __init efisubsys_init(void)
 		error = -ENOMEM;
 		goto err_remove_group;
 	}
+
+	avm_prom_env_init();
 
 	return 0;
 

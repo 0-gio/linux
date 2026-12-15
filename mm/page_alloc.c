@@ -1462,7 +1462,7 @@ void split_page(struct page *page, unsigned int order)
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 #if defined(CONFIG_AVM_PAGE_TRACE)
-        	avm_set_page_current_pc(page + i,current_pc);
+        	avm_set_page_current_pc(page + i, current_pc);
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
     }
 }
@@ -2829,9 +2829,9 @@ out:
 
 	memcg_kmem_commit_charge(page, memcg, order);
 #if defined(CONFIG_AVM_PAGE_TRACE)
-    if(likely(page)) {
-        avm_set_page_current_pc(page,pc);
-    }
+    	if(likely(page)) {
+        	avm_set_page_current_pc(page,pc);
+    	}
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 	return page;
 }

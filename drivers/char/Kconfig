@@ -595,11 +595,20 @@ config TILE_SROM
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
 
-source "drivers/char/tffs/Kconfig"
+config PUMA7_REBOOT_STATUS
+	depends on (MACH_PUMA7 && X86)
+	bool "Reboot Status for Puma7"
+	default y
+	help
+	  Helfer um TFFS-Änderungen von Kernel-feature-branch abhängig zu machen
 
+source "drivers/char/tffs/Kconfig"
+source "drivers/char/Piglet_noemif/Kconfig"
 source "drivers/char/avm_new/Kconfig"
-source "drivers/char/ubik2/Kconfig"
 source "drivers/char/avm_power/Kconfig"
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
 
 endmenu
 

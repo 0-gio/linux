@@ -285,7 +285,7 @@ err:
 struct page *dma_alloc_from_contiguous(struct device *dev, int count,
 				       unsigned int align)
 {
-	unsigned long mask, pfn, pageno, start = 0;
+	unsigned long mask, pfn, pageno, start = 0, offset = 0;
 	struct cma *cma = dev_get_cma_area(dev);
 	struct page *page = NULL;
 	int ret;
@@ -295,6 +295,9 @@ struct page *dma_alloc_from_contiguous(struct device *dev, int count,
 
 	if (align > CONFIG_CMA_ALIGNMENT)
 		align = CONFIG_CMA_ALIGNMENT;
+
+	if (align > 1)
+		offset = ALIGN(cma->base_pfn, (1UL << align)) - cma->base_pfn;
 
 	pr_debug("%s(cma %p, count %d, align %d)\n", __func__, (void *)cma,
 		 count, align);
@@ -307,8 +310,8 @@ struct page *dma_alloc_from_contiguous(struct device *dev, int count,
 	mutex_lock(&cma_mutex);
 
 	for (;;) {
-		pageno = bitmap_find_next_zero_area(cma->bitmap, cma->count,
-						    start, count, mask);
+		pageno = bitmap_find_next_zero_area_off(cma->bitmap, cma->count, \
+						    start, count, mask, offset);
 		if (pageno >= cma->count)
 			break;
 

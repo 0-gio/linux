@@ -19,6 +19,11 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
+
 #include <linux/bitops.h>
 #include <linux/cpu.h>
 #include <linux/types.h>
@@ -56,6 +61,13 @@ static int get_enabled_bit_count(unsigned long long value)
     return count;
 }
 
+/*
+ * Since skb->ti_selective_fwd_dev_info is 8 bytes (one bit per each interface)
+ * and we increased maximum number of interfaces to 256 (32 bytes) then it
+ * breaks ti_selective_forward() internal logic. So, no one should use this
+ * function until it will be aligned with 256 interfaces.
+ */
+#if 0
 /**************************************************************************
  * FUNCTION NAME : ti_selective_forward
  **************************************************************************
@@ -145,6 +157,7 @@ int ti_selective_forward(struct sk_buff *skb)
 }
 
 EXPORT_SYMBOL(ti_selective_forward);
+#endif
 
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 

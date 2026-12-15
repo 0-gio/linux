@@ -528,6 +528,14 @@ config SRAM
 	  the genalloc API. It is supposed to be used for small on-chip SRAM
 	  areas found on many SoCs.
 
+config  CE_MAILBOX
+        tristate "CE Mailbox support for Intel Puma6/7 platform"
+        depends on (HW_MAILBOX && X86_PUMA7) || (HW_MUTEXES && X86_PUMA6)
+        default y
+        help
+         This is a simple CE mailbox driver support for communication
+         between NPCPU and APPCPU processor. If unsure, say Y.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
@@ -536,5 +544,6 @@ source "drivers/misc/lis3lv02d/Kconfig"
 source "drivers/misc/carma/Kconfig"
 source "drivers/misc/altera-stapl/Kconfig"
 source "drivers/misc/mei/Kconfig"
+source "drivers/misc/heci/Kconfig"
 source "drivers/misc/vmw_vmci/Kconfig"
 endmenu

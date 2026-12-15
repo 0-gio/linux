@@ -40,8 +40,14 @@
 
 #include "watchdog_core.h"	/* For watchdog_dev_register/... */
 
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG)
+#  define WATCHDOG_NAME "linux_watchdog"
+#else
+#  define WATCHDOG_NAME "watchdog"
+#endif
 static DEFINE_IDA(watchdog_ida);
 static struct class *watchdog_class;
+static struct blocking_notifier_head __maybe_unused watchdog_device_notifier;
 
 static void watchdog_check_min_max_timeout(struct watchdog_device *wdd)
 {
@@ -97,6 +103,30 @@ int watchdog_init_timeout(struct watchdog_device *wdd,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(watchdog_init_timeout);
+
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
+int watchdog_register_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&watchdog_device_notifier, nb);
+}
+EXPORT_SYMBOL(watchdog_register_notifier);
+#endif
+
+static int watchdog_device_notifier_call_chain(unsigned long val, void *v)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return NOTIFY_DONE;
+
+	return blocking_notifier_call_chain(&watchdog_device_notifier, val, v);
+}
+
+static void init_watchdog_device_notifier(void)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return;
+
+	BLOCKING_INIT_NOTIFIER_HEAD(&watchdog_device_notifier);
+}
 
 /**
  * watchdog_register_device() - register a watchdog device
@@ -154,13 +184,15 @@ int watchdog_register_device(struct watchdog_device *wdd)
 
 	devno = wdd->cdev.dev;
 	wdd->dev = device_create(watchdog_class, wdd->parent, devno,
-					NULL, "watchdog%d", wdd->id);
+					NULL, WATCHDOG_NAME "%d", wdd->id);
 	if (IS_ERR(wdd->dev)) {
 		watchdog_dev_unregister(wdd);
 		ida_simple_remove(&watchdog_ida, id);
 		ret = PTR_ERR(wdd->dev);
 		return ret;
 	}
+
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_ADD_DEVICE, wdd);
 
 	return 0;
 }
@@ -181,6 +213,8 @@ void watchdog_unregister_device(struct watchdog_device *wdd)
 	if (wdd == NULL)
 		return;
 
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_DEL_DEVICE, wdd);
+
 	devno = wdd->cdev.dev;
 	ret = watchdog_dev_unregister(wdd);
 	if (ret)
@@ -195,7 +229,7 @@ static int __init watchdog_init(void)
 {
 	int err;
 
-	watchdog_class = class_create(THIS_MODULE, "watchdog");
+	watchdog_class = class_create(THIS_MODULE, WATCHDOG_NAME);
 	if (IS_ERR(watchdog_class)) {
 		pr_err("couldn't create class\n");
 		return PTR_ERR(watchdog_class);
@@ -206,6 +240,8 @@ static int __init watchdog_init(void)
 		class_destroy(watchdog_class);
 		return err;
 	}
+
+	init_watchdog_device_notifier();
 
 	return 0;
 }

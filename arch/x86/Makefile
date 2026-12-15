@@ -170,13 +170,20 @@ head-y += arch/x86/kernel/head$(BITS).o
 head-y += arch/x86/kernel/head.o
 
 libs-y  += arch/x86/lib/
+libs-$(CONFIG_AVM_ENHANCED)  += arch/x86/avm_enh/
 
 # See arch/x86/Kbuild for content of core part of the kernel
 core-y += arch/x86/
 
 # drivers-y are linked after core-y
+drivers-y 			 += arch/x86/avalanche_intd/
+drivers-y 			 += arch/x86/pal_cppi41/
 drivers-$(CONFIG_MATH_EMULATION) += arch/x86/math-emu/
 drivers-$(CONFIG_PCI)            += arch/x86/pci/
+drivers-$(CONFIG_NET_SUBSYSTEM)  += arch/x86/NetIP_SubSystem/
+drivers-$(CONFIG_HW_MUTEXES)     += arch/x86/hw_mutex/
+drivers-$(CONFIG_HW_MAILBOX)     += arch/x86/hw_mailbox/
+drivers-$(CONFIG_PP_TX_INIT)     += arch/x86/pp_init/
 
 # must be linked after kernel/
 drivers-$(CONFIG_OPROFILE) += arch/x86/oprofile/

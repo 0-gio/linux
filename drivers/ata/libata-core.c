@@ -6154,6 +6154,18 @@ int ata_port_probe(struct ata_port *ap)
 	return rc;
 }
 
+static bool ata_device_probed(struct ata_port *ap)
+{
+	struct ata_link *link;
+	struct ata_device *dev;
+	
+	ata_for_each_link(link, ap, EDGE) {
+                ata_for_each_dev(dev, link, ENABLED) {
+			return true;
+		}
+	}
+	return false;
+}
 
 static void async_port_probe(void *data, async_cookie_t cookie)
 {
@@ -6173,9 +6185,14 @@ static void async_port_probe(void *data, async_cookie_t cookie)
 
 	/* in order to keep device order, we need to synchronize at this point */
 	async_synchronize_cookie(cookie);
-
-	ata_scsi_scan_host(ap, 1);
+        if(ata_device_probed(ap))
+		ata_scsi_scan_host(ap, 1);
+	else
+	{
+		pm_runtime_idle(&ap->scsi_host->shost_gendev);
+	}
 }
+
 
 /**
  *	ata_host_register - register initialized ATA host
@@ -6470,7 +6487,6 @@ void ata_pci_device_do_suspend(struct pci_dev *pdev, pm_message_t mesg)
 int ata_pci_device_do_resume(struct pci_dev *pdev)
 {
 	int rc;
-
 	pci_set_power_state(pdev, PCI_D0);
 	pci_restore_state(pdev);
 

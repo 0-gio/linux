@@ -1,8 +1,9 @@
-# Includes Intel Corporation's changes/modifications dated: 2014.
-# Changed/modified portions - Copyright © 2014, Intel Corporation.
 #
 # Makefile for the Linux networking core.
 #
+ifeq ($(CONFIG_MACH_PUMA7),y)
+    ccflags-y += -DPUMA7_OR_NEWER_SOC_TYPE
+endif
 
 obj-y := sock.o request_sock.o skbuff.o iovec.o datagram.o stream.o scm.o \
 	 gen_stats.o gen_estimator.o net_namespace.o secure_seq.o flow_dissector.o
@@ -24,3 +25,4 @@ obj-$(CONFIG_TRACEPOINTS) += net-traces.o
 obj-$(CONFIG_NET_DROP_MONITOR) += drop_monitor.o
 obj-$(CONFIG_NETWORK_PHY_TIMESTAMPING) += timestamping.o
 obj-$(CONFIG_NETPRIO_CGROUP) += netprio_cgroup.o
+obj-$(CONFIG_AVM_GENERIC_CONNTRACK) += generic-ct.o

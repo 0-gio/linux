@@ -1289,6 +1289,7 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 	struct slave *new_slave = NULL;
 	struct sockaddr addr;
 	int link_reporting;
+	char *attr_name;
 	int res = 0, i;
 
 	if (!bond->params.use_carrier &&
@@ -1414,8 +1415,13 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 	new_slave->man_link = -1; /* no define for unk */
 
 	sysfs_attr_init(&new_slave->man_linkprop.attr);
-	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
-	sprintf(new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
+	attr_name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
+	if (!attr_name) {
+		res = -ENOMEM;
+		goto err_undo_flags;
+	}
+	sprintf(attr_name, "%s_man_linkprop", slave_dev->name);
+	new_slave->man_linkprop.attr.name = attr_name;
 
 	new_slave->man_linkprop.attr.mode = 0644;
 	new_slave->man_linkprop.show = bonding_show_man_linkprop;

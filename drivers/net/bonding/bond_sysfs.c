@@ -1842,8 +1842,6 @@ ssize_t bonding_show_man_linkprop(struct device *dev, struct device_attribute *a
 {
 	struct slave * slave;
 
-	printk(KERN_ERR"bonding_show_man_linkprop\n");
-
 	slave = container_of(attr, struct slave, man_linkprop);
 
 	return scnprintf(buf, (ssize_t)PAGE_SIZE, "%d %d %d\n", slave->man_link, slave->man_speed, slave->man_duplex);

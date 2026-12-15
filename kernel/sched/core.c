@@ -2336,6 +2336,12 @@ static noinline void __schedule_bug(struct task_struct *prev)
 	if (oops_in_progress)
 		return;
 
+	if (IS_ENABLED(CONFIG_AVM_PRINTK)) {
+		console_verbose();
+		if (IS_ENABLED(CONFIG_PRINTK))
+			printk_avm_console_bend(0); /* force serial-output */
+	}
+
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
 
@@ -2345,6 +2351,14 @@ static noinline void __schedule_bug(struct task_struct *prev)
 		print_irqtrace_events(prev);
 	dump_stack();
 	add_taint(TAINT_WARN, LOCKDEP_STILL_OK);
+
+	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
+		if (IS_ENABLED(CONFIG_SMP))
+			BUG();
+		else
+			panic("BUG: scheduling while atomic: %s/%d/0x%08x\n",
+			      prev->comm, prev->pid, preempt_count());
+	}
 }
 
 /*
@@ -6676,7 +6690,7 @@ void __might_sleep(const char *file, int line, int preempt_offset)
 
 	rcu_sleep_check(); /* WARN_ON_ONCE() by default, no rate limit reqd. */
 	if ((preempt_count_equals(preempt_offset) && !irqs_disabled()) ||
-	    system_state != SYSTEM_RUNNING || oops_in_progress)
+	    system_state != SYSTEM_RUNNING)
 		return;
 	if (time_before(jiffies, prev_jiffy + HZ) && prev_jiffy)
 		return;

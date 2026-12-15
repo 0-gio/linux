@@ -46,7 +46,7 @@
 #include <linux/types.h>
 #include <linux/err.h>
 #include <linux/netdevice.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 
 #ifdef DEBUG
 #define DBG(fmt, ...) pr_err(fmt, ##__VA_ARGS__)

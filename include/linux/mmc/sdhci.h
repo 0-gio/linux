@@ -8,14 +8,6 @@
  * the Free Software Foundation; either version 2 of the License, or (at
  * your option) any later version.
  */
-
-/***************************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 12/2011, 11/2013.
- Changed/modified portions - Copyright(c) 2011-2017, Intel Corporation. 
-
-****************************************************************************/
-
 #ifndef LINUX_MMC_SDHCI_H
 #define LINUX_MMC_SDHCI_H
 
@@ -24,9 +16,8 @@
 #include <linux/types.h>
 #include <linux/io.h>
 #include <linux/mmc/host.h>
-#ifdef CONFIG_ARCH_GEN3
-#include <linux/sched.h>
-#include <asm-arm/arch-avalanche/generic/hw_mutex_ctrl.h>
+#ifdef CONFIG_HW_MUTEXES
+#include <linux/netip_subsystem.h>
 #endif
 
 struct sdhci_host {
@@ -153,11 +144,8 @@ struct sdhci_host {
 #define SDHCI_SDIO_IRQ_ENABLED	(1<<9)	/* SDIO irq enabled */
 #define SDHCI_SDR104_NEEDS_TUNING (1<<10)	/* SDR104/HS200 needs tuning */
 #define SDHCI_USING_RETUNING_TIMER (1<<11)	/* Host is using a retuning timer for the card */
-#ifdef CONFIG_ARCH_GEN3
-/* Two or more processors access the controller, HW Mutex is necessary to avoid confliction*/
-#define SDHCI_DISABLE_REGISTER_WRITE    (1<<16)	/* Disable write on Host Driver - for non-destructive initialization  */
-#endif
-
+#define SDHCI_PANIC_SYNC	(1<<12)	/* AVM: Sync writes on panic */
+#define SDHCI_DISABLE_REGISTER_WRITE  (1<<16)
 	unsigned int version;	/* SDHCI spec. version */
 
 	unsigned int max_clk;	/* Max possible freq (MHz) */
@@ -204,41 +192,23 @@ struct sdhci_host {
 
 	unsigned int		tuning_count;	/* Timer count for re-tuning */
 	unsigned int		tuning_mode;	/* Re-tuning mode supported by host */
+
+#ifdef CONFIG_HW_MUTEXES
+    unsigned int irq_enable_count; /* Count to enable recursive locking */
+#endif
+
 #define SDHCI_TUNING_MODE_1	0
 	struct timer_list	tuning_timer;	/* Timer for tuning */
 
-#ifdef CONFIG_ARCH_GEN3
-    struct task_struct *irq_thread;
-    unsigned int debug_trace;      /* For mmc debug: Store the mmc trace flow */
-    #define SDHCI_DEBUG_TRACE_START_NEW_REQUEST          (1<<0)
-    #define SDHCI_DEBUG_TRACE_START_TIMER                (1<<1)
-    #define SDHCI_DEBUG_TRACE_SEND_CMD_SET_BLOCK_COUNT   (1<<2)
-    #define SDHCI_DEBUG_TRACE_SEND_CMD                   (1<<3)
-    #define SDHCI_DEBUG_TRACE_RCEV_IRQ                   (1<<4)
-    #define SDHCI_DEBUG_TRACE_RCEV_IRQ_CMD               (1<<5)
-    #define SDHCI_DEBUG_TRACE_RCEV_IRQ_CMD_ERROR         (1<<6)
-    #define SDHCI_DEBUG_TRACE_FINISH_CMD23_SEND_CMD      (1<<7)
-    #define SDHCI_DEBUG_TRACE_FINISH_CMD_EARLY_DATA      (1<<8)
-    #define SDHCI_DEBUG_TRACE_FINISH_CMD_SCHED_TASKLET   (1<<9)
-    #define SDHCI_DEBUG_TRACE_FINISH_CMD_WITH_DATA       (1<<10)
-    #define SDHCI_DEBUG_TRACE_RCEV_IRQ_DATA              (1<<11)
-    #define SDHCI_DEBUG_TRACE_FINISH_DATA                (1<<12)
-    #define SDHCI_DEBUG_TRACE_FINISH_DATA_EARLY          (1<<13)
-    #define SDHCI_DEBUG_TRACE_FINISH_DATA_SEND_CMD12     (1<<14)
-    #define SDHCI_DEBUG_TRACE_FINISH_DATA_SCHED_TASKLET  (1<<15)
-    #define SDHCI_DEBUG_TRACE_FINISH_TASKLET_START       (1<<16)
-    #define SDHCI_DEBUG_TRACE_STOP_TIMER                 (1<<17)
-    #define SDHCI_DEBUG_TRACE_REQUEST_DONE               (1<<18)
+#ifdef CONFIG_AVM_MMC_SDHCI_ERRORSTATS
+	atomic_t errcnt[16];
 #endif
-
-
-
 	unsigned long private[0] ____cacheline_aligned;
 };
 
-#ifdef CONFIG_ARCH_GEN3
-
 void sdhci_clock_gating(struct sdhci_host *host, bool enable);
+
+#ifdef CONFIG_HW_MUTEXES
 
 #define SDHCI_HOST_SUPPORTS_HW_MUTEX(sdhci) \
 		((sdhci)->quirks2 & SDHCI_QUIRK2_HW_MUTEX)
@@ -248,12 +218,16 @@ void sdhci_clock_gating(struct sdhci_host *host, bool enable);
 
 #define MMC_LOCK_HW_MUTEX(mmc)                                               \
 do {                                                                         \
-    struct sdhci_host *sdhci = (struct sdhci_host*)mmc->private;             \
-    if (SDHCI_HOST_SUPPORTS_HW_MUTEX(sdhci))                                 \
+  struct sdhci_host *sdhci = (struct sdhci_host*)mmc->private;               \
+  if (SDHCI_HOST_SUPPORTS_HW_MUTEX(sdhci))                                   \
+  {                                                                          \
+    hw_mutex_lock(HW_MUTEX_EMMC);                                            \
+    sdhci_clock_gating(sdhci, 1);                                            \
+    if (sdhci->irq_enable_count == 0)                                        \
     {                                                                        \
-        hw_mutex_lock(HW_MUTEX_EMMC);                                        \
-        sdhci_clock_gating(sdhci, 1);                                        \
-        enable_irq(sdhci->irq);                                              \
+      enable_irq(sdhci->irq);                                                \
+    }                                                                        \
+    sdhci->irq_enable_count++;                                               \
   }                                                                          \
 } while(0)
 
@@ -262,14 +236,17 @@ do{                                                                          \
   struct sdhci_host *sdhci = (struct sdhci_host*)mmc->private;               \
   if (SDHCI_HOST_SUPPORTS_HW_MUTEX(sdhci))                                   \
   {                                                                          \
+    WARN_ON(sdhci->irq_enable_count == 0);                                   \
+    if (sdhci->irq_enable_count == 1)                                        \
+    {                                                                        \
       disable_irq(sdhci->irq);                                               \
-      sdhci_clock_gating(sdhci, 0);                                          \
-      hw_mutex_unlock(HW_MUTEX_EMMC);                                        \
+    }                                                                        \
+    sdhci->irq_enable_count -= (sdhci->irq_enable_count == 0) ? 0 : 1;       \
+    sdhci_clock_gating(sdhci, 0);                                            \
+    hw_mutex_unlock(HW_MUTEX_EMMC);                                          \
   }                                                                          \
 } while(0)
 
-
-
-#endif /* CONFIG_ARCH_GEN3 */
+#endif /* CONFIG_HW_MUTEXES */
 
 #endif /* LINUX_MMC_SDHCI_H */

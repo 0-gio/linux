@@ -4,6 +4,11 @@
 #include <asm/processor-flags.h>
 
 #ifndef __ASSEMBLY__
+
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#include <linux/kernel.h>
+#include <linux/avm_profile.h>
+#endif
 /*
  * Interrupt control:
  */
@@ -69,16 +74,42 @@ static inline notrace unsigned long arch_local_save_flags(void)
 
 static inline notrace void arch_local_irq_restore(unsigned long flags)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
+					  0x1,			   /* old-disable-status */
+					  !(flags & X86_EFLAGS_IF) /* new-disable-status */
+					  );
+here:
+#endif
 	native_restore_fl(flags);
 }
 
 static inline notrace void arch_local_irq_disable(void)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	unsigned long flags = arch_local_save_flags();
+
 	native_irq_disable();
+	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
+					  0x1			     /* new-disable-status */
+					  );
+#else
+	native_irq_disable();
+#endif
 }
 
 static inline notrace void arch_local_irq_enable(void)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	unsigned long flags = arch_local_save_flags();
+
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF), /* old-disable-status */
+					  0x0			    /* new-disable-status */
+					  );
+here:
+#endif
 	native_irq_enable();
 }
 
@@ -106,7 +137,14 @@ static inline void halt(void)
 static inline notrace unsigned long arch_local_irq_save(void)
 {
 	unsigned long flags = arch_local_save_flags();
-	arch_local_irq_disable();
+
+	native_irq_disable();
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
+					  0x1			     /* new-disable-status */
+					  );
+#endif
 	return flags;
 }
 #else

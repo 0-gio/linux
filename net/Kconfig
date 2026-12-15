@@ -22,7 +22,6 @@ menuconfig NET
 	  recommended to read the NET-HOWTO, available from
 	  <http://www.tldp.org/docs.html#howto>.
 
-
 if NET
 
 config WANT_COMPAT_NETLINK_MESSAGES
@@ -47,15 +46,43 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  Stores the lowest-level input device in skb, because iif gets overwritten as
+	  the skb travels through the networking stack
+
+source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
+source "net/lantiq/Kconfig"
+
+config AVM_RECV_HOOKS
+	bool "Module hooks in for received packets (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This option enables the receive and early receive hooks for incoming
+	  packets (in netif_receive_skb()). These are required for kdsldsmod to
+	  do anything useful.
+
+config AVM_NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging (AVM)"
+	depends on AVM_ENHANCED
+	default n
+	help
+	  Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config INET
 	bool "TCP/IP networking"
-	#select CRYPTO
-	#select CRYPTO_AES
+	select CRYPTO
+	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -98,6 +125,17 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
+
+config AVM_GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
+
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -176,7 +214,7 @@ config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default n
+	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -327,6 +365,29 @@ endmenu
 
 endmenu
 
+config APPCPU_GW_PP_HANDLE
+	bool "Enable packet processor handling for GW on ATOM"
+	depends on TI_PACKET_PROCESSOR
+	default n
+
+config INTEL_NF_GWMETA_SUPPORT
+        bool "Intel Gateway Packet Meta Data"
+        default y
+        help
+        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
+
+config INTEL_NF_TRIGGER_SUPPORT
+        bool "Intel Netfilter Port Trigger"
+    default y
+        help
+        This feature allows to use Port Trigger module of iptables/Netfilter
+
+config INTEL_NF_WEBSTR_SUPPORT
+        bool "WEBSTR match support"
+        default y
+        help
+        This option allows to match string in http web header
+
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -338,8 +399,6 @@ config FIB_RULES
 
 # TI Specific Networking Extensions
 source "net/ti.Kconfig"
-
-
 menuconfig WIRELESS
 	bool "Wireless"
 	depends on !S390
@@ -361,7 +420,19 @@ source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
 
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	Skbs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
+
+	Say y
+
 endif   # if NET
+
 
 # Used by archs to tell that they support BPF_JIT
 config HAVE_BPF_JIT

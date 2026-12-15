@@ -16,31 +16,6 @@
  *  membase is an 'ioremapped' cookie.
  */
 
-/* Copyright 2008, Texas Instruments Incorporated
- *
- * This program has been modified from its original operation by Texas Instruments
- * to do the following:
- * 1) Set uartclk in serial8250_resume_port to support arm frequency change in
- * Puma5.
- *
- * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
- * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
- * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
- * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
- * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
- * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
- * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
- * See The GNU General Public License for more details.
- *
- * These changes are covered under version 2 of the GNU General Public License,
- * dated June 1991.
- */
-
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright (c) 2017, Intel Corporation.
-*/
-
 #if defined(CONFIG_SERIAL_8250_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
 #define SUPPORT_SYSRQ
 #endif
@@ -70,21 +45,11 @@ Changed/modified portions - Copyright (c) 2017, Intel Corporation.
 #include <asm/io.h>
 #include <asm/irq.h>
 
+#ifdef CONFIG_GEN3_UART
+#include <linux/pci.h>
+#endif
+
 #include "8250.h"
-
-#include <asm-arm/arch-avalanche/generic/pal.h>
-
-#ifdef CONFIG_MACH_PUMA6
-#include <asm-arm/arch-avalanche/puma6/puma6.h>
-#endif
-
-#ifdef CONFIG_MACH_PUMA7
-#include <asm-arm/arch-avalanche/puma7/puma7.h>
-#endif
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-#include <io_ctrl/puma7_io_ctrl.h>
-#endif
 
 /*
  * Configuration:
@@ -97,16 +62,19 @@ static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
 
+/*
+ * Intel CE2600 have only two UARTS, while previous platform have three UARTS
+*/
+#ifdef CONFIG_GEN3_UART
+#define CE2600_SERIAL_8250_NR_UARTS 2
+#endif
+
 static int serial_index(struct uart_port *port)
 {
 	return (serial8250_reg.minor - 64) + port->line;
 }
 
 static unsigned int skip_txen_test; /* force skip of txen test at init time */
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-static int serial_sysfs_create_uart_enable_ctrl(void);
-#endif
 
 /*
  * Debugging.
@@ -276,10 +244,20 @@ static const struct serial8250_config uart_config[] = {
 		.flags		= UART_CAP_FIFO | UART_NATSEMI,
 	},
 	[PORT_XSCALE] = {
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+#ifdef CONFIG_GEN3_UART
+		.name		= "GEN3_serial",
+		.fifo_size	= 64,
+		.tx_loadsz	= 64,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_DMA_SELECT | UART_FCR_R_TRIG_10,
+#else
 		.name		= "XScale",
 		.fifo_size	= 32,
 		.tx_loadsz	= 32,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+#endif
 		.flags		= UART_CAP_FIFO | UART_CAP_UUE | UART_CAP_RTOIE,
 	},
 	[PORT_OCTEON] = {
@@ -366,54 +344,7 @@ static const struct serial8250_config uart_config[] = {
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
 		.flags		= UART_CAP_FIFO | UART_CAP_AFE,
 	},
-    [PORT_TI_16550A] = {
-		.name		= "TI 16550A",
-		.fifo_size	= 16,
-		.tx_loadsz	= 16,
-		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
-		.flags		= UART_CAP_FIFO | UART_CAP_UUE,
-    },
 };
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-static ssize_t serial_get_attr_enable_ctrl(struct device *dev,
-	struct device_attribute *attr, char *buf)
-{
-	int enable;
-
-	if (IO_CTRL_readDocsisUartCtrl(&enable) != IOCNFG_OK)
-		printk(KERN_ERR "Unable to read DocsisUartCtrl status\n");
-
-	return sprintf(buf, "%d\n", enable);
-}
-
-static ssize_t serial_set_attr_enable_ctrl(struct device *dev, struct device_attribute *attr,
-	const char *buf, size_t count)
-{
-	int enable;
-
-	enable = (int)(buf[0] - '0');
-	if ((enable == 0) || (enable == 1))
-		IO_CTRL_configDocsisUartCtrl(enable);
-	else
-		printk(KERN_ERR "uart_enable_ctrl: 0(disable) / 1(enable) UART\n");
-
-	return count;
-}
-
-/* Initialize device attribute structure */
-static DEVICE_ATTR(uart_enable_ctrl, S_IRUSR | S_IWUSR, serial_get_attr_enable_ctrl, serial_set_attr_enable_ctrl);
-
-static int serial_sysfs_create_uart_enable_ctrl(void)
-{
-	int retval = sysfs_create_file(kernel_kobj, &dev_attr_uart_enable_ctrl.attr);
-
-	if (retval)
-		return -ENOMEM;
-
-	return retval;
-}
-#endif
 
 /* Uart divisor latch read */
 static int default_serial_dl_read(struct uart_8250_port *up)
@@ -1073,15 +1004,6 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 	 * already a 1 and maybe locked there before we even start start.
 	 */
 	iersave = serial_in(up, UART_IER);
-
-    /* TI default UART_IER upper nibble to 0 */
-    if((iersave & 0xF0) == 0) {
-		DEBUG_AUTOCONF("TI 16550A");
-		up->port.type = PORT_TI_16550A;
-		up->capabilities |= UART_CAP_UUE;
-	return;
-    }
-
 	serial_out(up, UART_IER, iersave & ~UART_IER_UUE);
 	if (!(serial_in(up, UART_IER) & UART_IER_UUE)) {
 		/*
@@ -1144,6 +1066,9 @@ static void autoconfig(struct uart_8250_port *up, unsigned int probeflags)
 	struct uart_port *port = &up->port;
 	unsigned long flags;
 	unsigned int old_capabilities;
+#ifdef CONFIG_GEN3_UART
+	unsigned int id;
+#endif
 
 	if (!port->iobase && !port->mapbase && !port->membase)
 		return;
@@ -1158,6 +1083,13 @@ static void autoconfig(struct uart_8250_port *up, unsigned int probeflags)
 	spin_lock_irqsave(&port->lock, flags);
 
 	up->capabilities = 0;
+#ifdef CONFIG_GEN3_UART
+	/* do not enable modem status interrupt for IntelCE uart0 port */
+	intelce_get_soc_info(&id, NULL);
+	if((CE4200_SOC_DEVICE_ID == id) && (0 == serial_index(&up->port)))
+		up->bugs = UART_BUG_NOMSR;
+	else
+#endif
 	up->bugs = 0;
 
 	if (!(port->flags & UPF_BUGGY_UART)) {
@@ -1508,14 +1440,6 @@ serial8250_rx_chars(struct uart_8250_port *up, unsigned char lsr)
 ignore_char:
 		lsr = serial_in(up, UART_LSR);
 	} while ((lsr & (UART_LSR_DR | UART_LSR_BI)) && (max_count-- > 0));
-	if (256 - max_count > 15)
-	{
-		up->port.histogram_RX_stats[15]++;
-	}
-	else
-	{
-		up->port.histogram_RX_stats[256 - max_count]++;
-	}
 	spin_unlock(&port->lock);
 	tty_flip_buffer_push(&port->state->port);
 	spin_lock(&port->lock);
@@ -1968,8 +1892,12 @@ static void wait_for_xmitr(struct uart_8250_port *up, int bits)
 
 		if ((status & bits) == bits)
 			break;
-		if (--tmout == 0)
+		if (--tmout == 0) {
+			dev_err(up->port.dev,
+					"timeout waiting for LSR bits %x\n",
+					bits);
 			break;
+		}
 		udelay(1);
 	}
 
@@ -2015,18 +1943,28 @@ static void serial8250_put_poll_char(struct uart_port *port,
 	 *	First save the IER then disable the interrupts
 	 */
 	ier = serial_port_in(port, UART_IER);
+
+	/*
+	 * The following code is for Intel Media SOC Gen3 base support.
+	*/
+#ifdef CONFIG_GEN3_UART
+	/*
+	 * Should enable UUE (Uart Unit Enable) bit.
+	*/
+		serial_port_out(port, UART_IER, UART_IER_UUE);
+#else
 	if (up->capabilities & UART_CAP_UUE)
 		serial_port_out(port, UART_IER, UART_IER_UUE);
 	else
 		serial_port_out(port, UART_IER, 0);
-
+#endif
 	wait_for_xmitr(up, BOTH_EMPTY);
 	/*
 	 *	Send the character out.
 	 *	If a LF, also do CR...
 	 */
 	serial_port_out(port, UART_TX, c);
-	if (c == 10) {
+	if (c == 10 && !(port->flags & UPF_AVM_POLLING)) {
 		wait_for_xmitr(up, BOTH_EMPTY);
 		serial_port_out(port, UART_TX, 13);
 	}
@@ -2426,17 +2364,6 @@ serial8250_do_set_termios(struct uart_port *port, struct ktermios *termios,
 		if (baud < 2400 || fifo_bug) {
 			fcr &= ~UART_FCR_TRIGGER_MASK;
 			fcr |= UART_FCR_TRIGGER_1;
-		} else {
-#if defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
-            if (up->port.irq == AVALANCHE_UART1_INT) {
-				fcr &= ~UART_FCR_TRIGGER_MASK;
-				fcr |= UART_FCR_TRIGGER_1;
-            }
-			else
-#endif
-            {
-                fcr = uart_config[up->port.type].fcr;
-            }
 		}
 	}
 
@@ -2453,10 +2380,7 @@ serial8250_do_set_termios(struct uart_port *port, struct ktermios *termios,
 		if (termios->c_cflag & CRTSCTS)
 			up->mcr |= UART_MCR_AFE;
 	}
-	if (termios->c_cflag & CRTSCTS)
-	{
-		up->mcr |= UART_MCR_AFE;
-	}
+
 	/*
 	 * Ok, we're now changing the port state.  Do it with
 	 * interrupts disabled.
@@ -2958,7 +2882,7 @@ static void serial8250_console_putchar(struct uart_port *port, int ch)
 	struct uart_8250_port *up =
 		container_of(port, struct uart_8250_port, port);
 
-	wait_for_xmitr(up, BOTH_EMPTY);
+	wait_for_xmitr(up, UART_LSR_THRE);
 	serial_port_out(port, UART_TX, ch);
 }
 
@@ -2969,7 +2893,7 @@ static void serial8250_console_putchar(struct uart_port *port, int ch)
  *	The console_lock must be held when we get here.
  */
 static void
-serial8250_console_write1(struct console *co, const char *s, unsigned int count)
+serial8250_console_write(struct console *co, const char *s, unsigned int count)
 {
 	struct uart_8250_port *up = &serial8250_ports[co->index];
 	struct uart_port *port = &up->port;
@@ -3020,16 +2944,6 @@ serial8250_console_write1(struct console *co, const char *s, unsigned int count)
 	if (locked)
 		spin_unlock(&port->lock);
 	local_irq_restore(flags);
-}
-
-static void
-serial8250_console_write(struct console *co, const char *s, unsigned int count)
-{
-	int i;
-    for (i = 0; i < count; i++)
-    {
-        serial8250_console_write1(co, &s[i], 1);
-    }
 }
 
 static int __init serial8250_console_setup(struct console *co, char *options)
@@ -3171,13 +3085,6 @@ void serial8250_resume_port(int line)
 {
 	struct uart_8250_port *up = &serial8250_ports[line];
 	struct uart_port *port = &up->port;
-#if defined (CONFIG_MACH_PUMA5)
-        extern unsigned int avalanche_get_vbus_freq(void);
-
-        serial8250_ports[line].port.uartclk = avalanche_get_vbus_freq ();
-#else /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
-        serial8250_ports[line].port.uartclk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_UART0);
-#endif
 
 	if (up->capabilities & UART_NATSEMI) {
 		/* Ensure it's still in high speed mode */
@@ -3459,6 +3366,12 @@ static int __init serial8250_init(void)
 {
 	int ret;
 
+#ifdef CONFIG_GEN3_UART
+	unsigned int id;
+	intelce_get_soc_info(&id, NULL);
+	if(CE2600_SOC_DEVICE_ID == id)
+		nr_uarts = CE2600_SERIAL_8250_NR_UARTS;
+#endif
 	serial8250_isa_init_ports();
 
 	printk(KERN_INFO "Serial: 8250/16550 driver, "
@@ -3469,6 +3382,13 @@ static int __init serial8250_init(void)
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
 #else
 	serial8250_reg.nr = UART_NR;
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+	if (uart_sysfs_create_uart_enable_ctrl()) {
+		ret = -ENOMEM;
+		goto out;
+	}
+#endif
 	ret = uart_register_driver(&serial8250_reg);
 #endif
 	if (ret)
@@ -3477,11 +3397,6 @@ static int __init serial8250_init(void)
 	ret = serial8250_pnp_init();
 	if (ret)
 		goto unreg_uart_drv;
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-	if (serial_sysfs_create_uart_enable_ctrl())
-		goto out;
-#endif
 
 	serial8250_isa_devs = platform_device_alloc("serial8250",
 						    PLAT8250_DEV_LEGACY);

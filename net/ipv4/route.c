@@ -61,6 +61,10 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
+ /*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright 2018, Intel Corporation.
+ */
 
 #define pr_fmt(fmt) "IPv4: " fmt
 
@@ -109,6 +113,9 @@
 #include <linux/kmemleak.h>
 #endif
 #include <net/secure_seq.h>
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
 
 #define RT_FL_TOS(oldflp4) \
 	((oldflp4)->flowi4_tos & (IPTOS_RT_MASK | RTO_ONLINK))
@@ -1429,7 +1436,7 @@ static void rt_set_nexthop(struct rtable *rt, __be32 daddr,
 #endif
 }
 
-static struct rtable *rt_dst_alloc(struct net_device *dev,
+struct rtable *rt_dst_alloc(struct net_device *dev,
 				   bool nopolicy, bool noxfrm, bool will_cache)
 {
 	return dst_alloc(&ipv4_dst_ops, dev, 1, DST_OBSOLETE_FORCE_CHK,
@@ -1437,6 +1444,7 @@ static struct rtable *rt_dst_alloc(struct net_device *dev,
 			 (nopolicy ? DST_NOPOLICY : 0) |
 			 (noxfrm ? DST_NOXFRM : 0));
 }
+EXPORT_SYMBOL(rt_dst_alloc);
 
 /* called in rcu_read_lock() section */
 static int ip_route_input_mc(struct sk_buff *skb, __be32 daddr, __be32 saddr,
@@ -1518,6 +1526,10 @@ static void ip_handle_martian_source(struct net_device *dev,
 				     __be32 saddr)
 {
 	RT_CACHE_STAT_INC(in_martian_src);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Create a NULL PP device to drop all dropped martian packets before they reach the host */
+    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev) && net_ratelimit()) {
 		/*
@@ -1855,6 +1867,10 @@ no_route:
 	 */
 martian_destination:
 	RT_CACHE_STAT_INC(in_martian_dst);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Create a NULL PP device, to drop all dropped martian dst packets before they reach the host */
+    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev))
 		net_warn_ratelimited("martian destination %pI4 from %pI4, dev %s\n",
@@ -2741,8 +2757,9 @@ static __net_exit void sysctl_route_net_exit(struct net *net)
 
 	tbl = net->ipv4.route_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->ipv4.route_hdr);
-	BUG_ON(tbl == ipv4_route_flush_table);
-	kfree(tbl);
+
+	if (tbl != ipv4_route_flush_table)
+		kfree(tbl);
 }
 
 static __net_initdata struct pernet_operations sysctl_route_ops = {

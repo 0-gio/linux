@@ -369,4 +369,9 @@ static inline void vlan_set_encap_proto(struct sk_buff *skb,
 		 */
 		skb->protocol = htons(ETH_P_802_2);
 }
+
+// AVM/TKL: AVMNET VLAN extension
+#define AVM_REGISTER_VLAN_DEVICE
+int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev);
+
 #endif /* !(_LINUX_IF_VLAN_H_) */

@@ -25,9 +25,42 @@
 #include <linux/gpio.h>
 #include <linux/pm_runtime.h>
 #include <linux/mmc/sdhci-pci-data.h>
+#include "sdhci.h"
+
+/*
+ * PCI device IDs
+ */
+#define PCI_DEVICE_ID_INTEL_PCH_SDIO0	0x8809
+#define PCI_DEVICE_ID_INTEL_PCH_SDIO1	0x880a
+#define PCI_DEVICE_ID_INTEL_BYT_EMMC	0x0f14
+#define PCI_DEVICE_ID_INTEL_BYT_SDIO	0x0f15
+#define PCI_DEVICE_ID_INTEL_BYT_SD	0x0f16
+#define PCI_DEVICE_ID_INTEL_BYT_EMMC2	0x0f50
+
+/*
+ * PCI registers
+ */
+
+#define PCI_SDHCI_IFPIO			0x00
+#define PCI_SDHCI_IFDMA			0x01
+#define PCI_SDHCI_IFVENDOR		0x02
+
+#define PCI_SLOT_INFO			0x40	/* 8 bits */
+#define  PCI_SLOT_INFO_SLOTS(x)		((x >> 4) & 7)
+#define  PCI_SLOT_INFO_FIRST_BAR_MASK	0x07
+
+#define MAX_SLOTS			8
+
+struct sdhci_pci_chip;
+struct sdhci_pci_slot;
 
 #include "sdhci.h"
 #include "sdhci-pci.h"
+
+#include <linux/hw_mutex.h>
+#if defined(CONFIG_CE_MAILBOX) && defined(CONFIG_X86_PUMA6)
+#include <linux/ce_mailbox.h>
+#endif
 
 /*****************************************************************************\
  *                                                                           *
@@ -1465,7 +1498,24 @@ static struct sdhci_pci_slot *sdhci_pci_probe_slot(
 	host->mmc->slotno = slotno;
 	host->mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
 
+#ifdef CONFIG_HW_MUTEXES
+	/* If there's a HW Mutex controller that exists, then we'll need to use a HW Mutex
+	 * to make sure and use exclusive controller access from different processors */
+
+	/* Lock the HW Mutex (Gain Control) */
+	MMC_LOCK_HW_MUTEX(host->mmc);
+
 	ret = sdhci_add_host(host);
+
+	/* Unlock the HW Mutex (Release Control) */
+	MMC_UNLOCK_HW_MUTEX(host->mmc);
+
+#else
+
+	ret = sdhci_add_host(host);
+
+#endif
+
 	if (ret)
 		goto remove;
 

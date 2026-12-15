@@ -22,10 +22,12 @@
  *
  *		Moved to /usr/include/linux for NET3
  */
+
 /*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
+ */
+
 #ifndef _LINUX_NETDEVICE_H
 #define _LINUX_NETDEVICE_H
 
@@ -66,6 +68,10 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/netdev_features.h>
 #include <linux/neighbour.h>
 #include <uapi/linux/netdevice.h>
+
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 struct netpoll_info;
 struct device;
@@ -177,7 +183,7 @@ static inline bool dev_xmit_complete(int rc)
  * be forwarded. Hence Max Device Index is limited to 64.
  * Do not increment the number.
  */
-#define TI_MAX_DEVICE_INDEX     64
+#define TI_MAX_DEVICE_INDEX     256
 #endif /* CONFIG_TI_DEVICE_INDEX_REUSE */
 
 /*
@@ -601,7 +607,7 @@ struct netdev_queue {
 #endif
 } ____cacheline_aligned_in_smp;
 
-static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
+static inline int netdev_queue_numa_node_read(const struct netdev_queue *q __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	return q->numa_node;
@@ -610,7 +616,7 @@ static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
 #endif
 }
 
-static inline void netdev_queue_numa_node_write(struct netdev_queue *q, int node)
+static inline void netdev_queue_numa_node_write(struct netdev_queue *q __maybe_unused, int node __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	q->numa_node = node;
@@ -1394,6 +1400,15 @@ struct net_device {
 		struct pcpu_dstats __percpu	*dstats; /* dummy stats */
 		struct pcpu_vstats __percpu	*vstats; /* veth stats */
 	};
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info devinfo;
+		u8                     buf[32];
+	} avm_pa;
+#define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
+#endif
+
 	/* GARP */
 	struct garp_port __rcu	*garp_port;
 	/* MRP */
@@ -1428,7 +1443,6 @@ struct net_device {
 #if IS_ENABLED(CONFIG_NETPRIO_CGROUP)
 	struct netprio_map __rcu *priomap;
 #endif
-
 #ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
     int (*packet_handler)(struct sk_buff *skb);
 #endif
@@ -1495,6 +1509,14 @@ struct net_device {
     int (*qos_select_hook)  (struct sk_buff    *skb);
     void (*qos_get_params_hook)  (struct net_device *dev, Uint16 *egressQ, Uint32 *rate, Uint32 *shaper);
     int devInstance;
+#else
+#ifdef CONFIG_PUMA_LITEPATH
+    /* pid handle for network device */
+    unsigned int pid_handle;
+
+    /* virtual pid handle for network device */
+    unsigned int vpid_handle;
+#endif /* CONFIG_PUMA_LITEPATH */
 #endif
 	/* phy device may attach itself for hardware timestamping */
 	struct phy_device *phydev;
@@ -1504,7 +1526,7 @@ struct net_device {
 	/* group the device belongs to */
 	int group;
 
-	struct pm_qos_request	pm_qos_req;
+    struct pm_qos_request   pm_qos_req;
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -1602,7 +1624,7 @@ void dev_net_set(struct net_device *dev, struct net *net)
 #endif
 }
 
-static inline bool netdev_uses_dsa_tags(struct net_device *dev)
+static inline bool netdev_uses_dsa_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_DSA
 	if (dev->dsa_ptr != NULL)
@@ -1612,7 +1634,7 @@ static inline bool netdev_uses_dsa_tags(struct net_device *dev)
 	return 0;
 }
 
-static inline bool netdev_uses_trailer_tags(struct net_device *dev)
+static inline bool netdev_uses_trailer_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_TRAILER
 	if (dev->dsa_ptr != NULL)
@@ -1716,6 +1738,15 @@ struct packet_type {
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
 	void			*af_packet_priv;
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info devinfo;
+		u8                     buf[32];
+	} avm_pa;
+#define AVM_PA_PTYPE_DEVINFO(ptype)	(&(ptype)->avm_pa.devinfo)
+#endif
+
 	struct list_head	list;
 };
 
@@ -2223,7 +2254,7 @@ static inline void netdev_sent_queue(struct net_device *dev, unsigned int bytes)
 }
 
 static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
-					     unsigned int pkts, unsigned int bytes)
+					     unsigned int pkts __maybe_unused, unsigned int bytes)
 {
 #ifdef CONFIG_BQL
 	if (unlikely(!bytes))

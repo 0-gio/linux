@@ -155,18 +155,7 @@ void tiny_panic(int a, ...)
 	kmsg_dump(KMSG_DUMP_PANIC);
 
 #ifdef CONFIG_AVM_DEBUG
-	/*
-	 * Note smp_send_stop is the usual smp shutdown function, which
-	 * unfortunately means it may not be hardened to work in a panic
-	 * situation.
-	 */
 	smp_send_stop();
-
-	/*
-	 * If we have crashed and we have a crash kernel loaded let it handle
-	 * everything else.
-	 * Do we want to call this before we try to display a message?
-	 */
 	crash_kexec(NULL);
 #endif
 
@@ -226,7 +215,7 @@ void tiny_panic(int a, ...)
 		disabled_wait(caller);
 	}
 #endif
-	//local_irq_enable();
+	local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
 		if (i >= i_next) {
