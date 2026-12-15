@@ -42,6 +42,25 @@ typedef int (*wp_handler_func)(void *ref, enum _wp_type status, int deferred, st
 */
 int set_watchpoint(int watch_nr, unsigned long addr, int mask, enum _wp_type type, int cpu_id,
 			wp_handler_func wp_handler, void *ref);
+
+/**
+ * disable watchpoint temporarily on the local CPU
+ * watch_nr: interaptiv 0-3 (0-1 instruction, 2-3 data)
+ */
+void local_wp_off(int watch_nr);
+
+/**
+ * re-enable watchpoint
+ * CAUTION: This method is only to re-enable locally disabled watchpoints that
+ * have been set with set_watchpoint() initially. watch_nr, addr, and type
+ * arguments MUST be identical with the original set_watchpoint call.
+ * watch_nr: interaptiv 0-3 (0-1 instruction, 2-3 data)
+ * addr:     watchpoint-addr (double-word)
+ * type:     interaptiv: 0/1 wp_type_read/wp_type_write
+ *                       3/4 instruction
+ */
+void local_wp_on(int watch_nr, unsigned long addr, enum _wp_type type);
+
 /**
  * use default-watchpointhandler
  * and trigger panic if watchpoint occur
