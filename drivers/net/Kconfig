@@ -62,9 +62,8 @@ config DUMMY
 	  this device is consigned into oblivion) with a configurable IP
 	  address. It is most commonly used in order to make your currently
 	  inactive SLIP address seem like a real address for local programs.
-	  If you use SLIP or PPP, you might want to say Y here. Since this
-	  thing often comes in handy, the default is Y. It won't enlarge your
-	  kernel either. What a deal. Read about it in the Network
+	  If you use SLIP or PPP, you might want to say Y here. It won't
+	  enlarge your kernel. What a deal. Read about it in the Network
 	  Administrator's Guide, available from
 	  <http://www.tldp.org/docs.html#guide>.
 
@@ -150,6 +149,8 @@ config IPVLAN
     tristate "IP-VLAN support"
     depends on INET
     depends on IPV6
+    depends on NETFILTER
+    depends on NET_L3_MASTER_DEV
     ---help---
       This allows one to create virtual devices off of a main interface
       and packets will be delivered based on the dest L3 (IPv6/IPv4 addr)
@@ -192,6 +193,36 @@ config GENEVE
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called geneve.
+
+config GTP
+	tristate "GPRS Tunneling Protocol datapath (GTP-U)"
+	depends on INET && NET_UDP_TUNNEL
+	select NET_IP_TUNNEL
+	---help---
+	  This allows one to create gtp virtual interfaces that provide
+	  the GPRS Tunneling Protocol datapath (GTP-U). This tunneling protocol
+	  is used to prevent subscribers from accessing mobile carrier core
+	  network infrastructure. This driver requires a userspace software that
+	  implements the signaling protocol (GTP-C) to update its PDP context
+	  base, such as OpenGGSN <http://git.osmocom.org/openggsn/). This
+	  tunneling protocol is implemented according to the GSM TS 09.60 and
+	  3GPP TS 29.060 standards.
+
+	  To compile this drivers as a module, choose M here: the module
+	  wil be called gtp.
+
+config MACSEC
+	tristate "IEEE 802.1AE MAC-level encryption (MACsec)"
+	select CRYPTO
+	select CRYPTO_AES
+	select CRYPTO_GCM
+	---help---
+	   MACsec is an encryption standard for Ethernet.
+
+config MACSEC_HW_OFFLOAD
+	bool "Intel MACSec HW Support"
+	---help---
+	   Intel MACSec HW Support.
 
 config NETCONSOLE
 	tristate "Network console logging support"
@@ -428,7 +459,71 @@ config FUJITSU_ES
 
 source "drivers/net/hyperv/Kconfig"
 
-source "drivers/net/avm_cpmac/Kconfig"
-source "drivers/net/avm_coredump/Kconfig"
-
 endif # NETDEVICES
+
+
+# DEBUG API
+config PP_DEBUG_API_PID
+    bool "Enable PP driver PID debug API"
+    default n
+
+config PP_DEBUG_API_VPID
+    bool "Enable PP driver VPID debug API"
+    default n
+
+config PP_DEBUG_API_TEST
+    bool "Enable PP driver Test debug API"
+    default n
+
+config PP_DEBUG_API_PDSP
+    bool "Enable PP driver PDSP debug API"
+    default n
+
+config PP_DEBUG_API_TDOX
+    bool "Enable PP driver TDOX debug API"
+    default n
+
+config PP_DEBUG_API_AQM
+    bool "Enable PP driver AQM debug API"
+    default n
+
+config PP_DEBUG_API_SESSION
+    bool "Enable PP driver Session debug API"
+    default n
+
+config PP_DEBUG_API_WIFI
+    bool "Enable PP driver WiFi debug API"
+    default n
+
+config PP_DEBUG_API_OTHER
+    bool "Enable PP driver Other debug API"
+    default n
+
+config PP_DEBUG_API_QOS
+    bool "Enable PP driver QoS debug API"
+    default n
+
+config PP_DEBUG_API_MOCA
+    bool "Enable PP driver MoCA debug API"
+    default n
+
+config SYNOPSYS_GBE_DEBUG_API
+    bool "Enable Synopsys GBE driver debug API"
+    default n
+
+config CPPI_DEBUG_API
+    bool "Enable CPPI driver debug API"
+    default n
+
+# VAL-DEBUG API
+config PP_VAL_DEBUG_API_OTHER
+    bool "Enable PP driver Other val-debug API"
+    default n
+
+config PP_VAL_DEBUG_API_QOS
+    bool "Enable QoS driver val-debug API"
+    default n
+
+config CPPI_VAL_DEBUG_API
+    bool "Enable CPPI driver val-debug API"
+    default n

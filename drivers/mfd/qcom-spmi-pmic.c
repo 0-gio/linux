@@ -127,7 +127,9 @@ static int pmic_spmi_probe(struct spmi_device *sdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
-	pmic_spmi_show_revid(regmap, &sdev->dev);
+	/* Only the first slave id for a PMIC contains this information */
+	if (sdev->usid % 2 == 0)
+		pmic_spmi_show_revid(regmap, &sdev->dev);
 
 	return of_platform_populate(root, NULL, NULL, &sdev->dev);
 }
@@ -147,18 +149,7 @@ static struct spmi_driver pmic_spmi_driver = {
 		.of_match_table = pmic_spmi_id_table,
 	},
 };
-
-static int __init pmic_spmi_driver_init(void)
-{
-	return spmi_driver_register(&pmic_spmi_driver);
-}
-arch_initcall(pmic_spmi_driver_init);
-
-static void __exit pmic_spmi_driver_exit(void)
-{
-	spmi_driver_unregister(&pmic_spmi_driver);
-}
-module_exit(pmic_spmi_driver_exit);
+module_spmi_driver(pmic_spmi_driver);
 
 MODULE_DESCRIPTION("Qualcomm SPMI PMIC driver");
 MODULE_ALIAS("spmi:spmi-pmic");

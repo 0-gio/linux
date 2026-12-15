@@ -1,3 +1,7 @@
+/*
+Includes Intel Corporation's changes/modifications dated: 2014, 2016, 2017, 2018.
+Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
+*/
 #ifndef _UAPI__LINUX_NETLINK_H
 #define _UAPI__LINUX_NETLINK_H
 
@@ -30,7 +34,15 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
-#define MAX_LINKS 32		
+/*
+*	Added definition for NETLINK_TI_MPEG_ENCAP
+*/
+#define NETLINK_TI_MPEG_ENCAP	22
+
+/* Added definition for netlink socket to notify about defensive states switching. */
+#define NETLINK_DDH_NOTIFICATIONS	23
+
+#define MAX_LINKS		32
 
 struct sockaddr_nl {
 	__kernel_sa_family_t	nl_family;	/* AF_NETLINK	*/
@@ -167,8 +179,8 @@ enum {
  */
 
 struct nlattr {
-	__u16           nla_len;
-	__u16           nla_type;
+    __u16           nla_len;
+    __u16           nla_type;
 };
 
 /*
@@ -181,13 +193,14 @@ struct nlattr {
  *
  * Note: The N and O flag are mutually exclusive.
  */
-#define NLA_F_NESTED		(1 << 15)
-#define NLA_F_NET_BYTEORDER	(1 << 14)
-#define NLA_TYPE_MASK		~(NLA_F_NESTED | NLA_F_NET_BYTEORDER)
+#define NLA_F_NESTED        (1 << 15)
+#define NLA_F_NET_BYTEORDER (1 << 14)
+#define NLA_TYPE_MASK       ~(NLA_F_NESTED | NLA_F_NET_BYTEORDER)
 
-#define NLA_ALIGNTO		4
-#define NLA_ALIGN(len)		(((len) + NLA_ALIGNTO - 1) & ~(NLA_ALIGNTO - 1))
-#define NLA_HDRLEN		((int) NLA_ALIGN(sizeof(struct nlattr)))
+#define NLA_ALIGNTO     4
+#define NLA_ALIGN(len)      (((len) + NLA_ALIGNTO - 1) & ~(NLA_ALIGNTO - 1))
+#define NLA_HDRLEN      ((int) NLA_ALIGN(sizeof(struct nlattr)))
 
 
 #endif /* _UAPI__LINUX_NETLINK_H */
+

@@ -46,22 +46,6 @@ config ATA_VERBOSE_ERROR
 
 	  If unsure, say Y.
 
-config ARCH_WANT_LIBATA_LEDS
-	bool
-
-config ATA_LEDS
-	bool "support ATA port LED triggers"
-	depends on ARCH_WANT_LIBATA_LEDS
-	select NEW_LEDS
-	select LEDS_CLASS
-	select LEDS_TRIGGERS
-	default y
-	help
-	  This option adds a LED trigger for each registered ATA port.
-	  It is used to drive disk activity leds connected via GPIO.
-
-	  If unsure, say N.
-
 config ATA_ACPI
 	bool "ATA ACPI Support"
 	depends on ACPI
@@ -114,12 +98,13 @@ config SATA_AHCI_PLATFORM
 
 	  If unsure, say N.
 
-config AHCI_BRCMSTB
-	tristate "Broadcom STB AHCI SATA support"
-	depends on ARCH_BRCMSTB
+config AHCI_BRCM
+	tristate "Broadcom AHCI SATA support"
+	depends on ARCH_BRCMSTB || BMIPS_GENERIC || ARCH_BCM_NSP || \
+		   ARCH_BCM_63XX
 	help
 	  This option enables support for the AHCI SATA3 controller found on
-	  STB SoC's.
+	  Broadcom SoC's.
 
 	  If unsure, say N.
 
@@ -149,14 +134,6 @@ config AHCI_IMX
 
 	  If unsure, say N.
 
-config AHCI_IPQ
-	tristate "Qualcomm Atheros IPQ806X AHCI SATA support"
-	help
-	  This option enables support for the IPQ806X SoC's
-	  onboard AHCI SATA.
-
-	  If unsure, say N.
-
 config AHCI_CEVA
 	tristate "CEVA AHCI SATA support"
 	depends on OF
@@ -172,6 +149,15 @@ config AHCI_MVEBU
 	help
 	  This option enables support for the Marvebu EBU SoC's
 	  onboard AHCI SATA.
+
+	  If unsure, say N.
+
+config AHCI_OCTEON
+	tristate "Cavium Octeon Soc Serial ATA"
+	depends on SATA_AHCI_PLATFORM && CAVIUM_OCTEON_SOC
+	default y
+	help
+	  This option enables support for Cavium Octeon SoC Serial ATA.
 
 	  If unsure, say N.
 
@@ -216,6 +202,14 @@ config SATA_FSL
 	  It can be found on MPC837x and MPC8315.
 
 	  If unsure, say N.
+
+config SATA_AHCI_SEATTLE
+	tristate "AMD Seattle 6.0Gbps AHCI SATA host controller support"
+	depends on ARCH_SEATTLE
+	help
+	 This option enables support for AMD Seattle SATA host controller.
+
+	 If unsure, say N
 
 config SATA_INIC162X
 	tristate "Initio 162x SATA support (Very Experimental)"
@@ -321,13 +315,22 @@ config ATA_PIIX
 
 config SATA_DWC
 	tristate "DesignWare Cores SATA support"
-	depends on 460EX
-	select DW_DMAC
+	depends on DMADEVICES
+	select GENERIC_PHY
 	help
 	  This option enables support for the on-chip SATA controller of the
 	  AppliedMicro processor 460EX.
 
 	  If unsure, say N.
+
+config SATA_DWC_OLD_DMA
+	bool "Support old device trees"
+	depends on SATA_DWC
+	select DW_DMAC_CORE
+	default y if 460EX
+	help
+	  This option enables support for old device trees without the
+	  "dmas" property.
 
 config SATA_DWC_DEBUG
 	bool "Debugging driver version"
@@ -382,7 +385,7 @@ config SATA_PROMISE
 
 config SATA_RCAR
 	tristate "Renesas R-Car SATA support"
-	depends on ARCH_SHMOBILE || COMPILE_TEST
+	depends on ARCH_RENESAS || COMPILE_TEST
 	help
 	  This option enables support for Renesas R-Car Serial ATA.
 

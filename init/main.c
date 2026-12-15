@@ -9,6 +9,11 @@
  *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
  */
 
+/*
+ * Includes Intel Corporation's changes dated: 2017,2019,2020.
+ * Changed portions - Copyright 2017-2020, Intel Corporation.
+ */
+
 #define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>
@@ -70,7 +75,6 @@
 #include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/perf_event.h>
-#include <linux/file.h>
 #include <linux/ptrace.h>
 #include <linux/blkdev.h>
 #include <linux/elevator.h>
@@ -82,6 +86,7 @@
 #include <linux/proc_ns.h>
 #include <linux/io.h>
 #include <linux/kaiser.h>
+#include <linux/cache.h>
 
 #include <asm/io.h>
 #include <asm/bugs.h>
@@ -89,19 +94,11 @@
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
 
-#ifdef CONFIG_QCA_NMI_RESERVE
-#include <avm_atheros.h>
-#include <asm/tlbmisc.h>
-#endif
-
 static int kernel_init(void *);
 
 extern void init_IRQ(void);
 extern void fork_init(void);
 extern void radix_tree_init(void);
-#ifndef CONFIG_DEBUG_RODATA
-static inline void mark_rodata_ro(void) { }
-#endif
 
 /*
  * Debug helper: via this flag we know that we are in 'early bootup code'
@@ -170,10 +167,10 @@ static const char *panic_later, *panic_param;
 
 extern const struct obs_kernel_param __setup_start[], __setup_end[];
 
-static int __init obsolete_checksetup(char *line)
+static bool __init obsolete_checksetup(char *line)
 {
 	const struct obs_kernel_param *p;
-	int had_early_param = 0;
+	bool had_early_param = false;
 
 	p = __setup_start;
 	do {
@@ -185,13 +182,13 @@ static int __init obsolete_checksetup(char *line)
 				 * Keep iterating, as we can have early
 				 * params and __setups of same names 8( */
 				if (line[n] == '\0' || line[n] == '=')
-					had_early_param = 1;
+					had_early_param = true;
 			} else if (!p->setup_func) {
 				pr_warn("Parameter %s is obsolete, ignored\n",
 					p->str);
-				return 1;
+				return true;
 			} else if (p->setup_func(line + n))
-				return 1;
+				return true;
 		}
 		p++;
 	} while (p < __setup_end);
@@ -361,29 +358,6 @@ static inline void setup_nr_cpu_ids(void) { }
 static inline void smp_prepare_cpus(unsigned int maxcpus) { }
 #endif
 
-#ifdef CONFIG_MANGLE_BOOTARGS
-static void __init mangle_bootargs(char *command_line)
-{
-	char *rootdev;
-	char *rootfs;
-
-	rootdev = strstr(command_line, "root=/dev/mtdblock");
-
-	if (rootdev)
-		strncpy(rootdev, "mangled_rootblock=", 18);
-
-	rootfs = strstr(command_line, "rootfstype");
-
-	if (rootfs)
-		strncpy(rootfs, "mangled_fs", 10);
-
-}
-#else
-static void __init mangle_bootargs(char *command_line)
-{
-}
-#endif
-
 /*
  * We need to store the untouched command line for future reference.
  * We also need to store the touched command line since the parameter
@@ -412,12 +386,11 @@ static void __init setup_command_line(char *command_line)
 
 static __initdata DECLARE_COMPLETION(kthreadd_done);
 
-static noinline void __init_refok rest_init(void)
+static noinline void __ref rest_init(void)
 {
 	int pid;
 
 	rcu_scheduler_starting();
-	smpboot_thread_init();
 	/*
 	 * We need to spawn init first so that it obtains pid 1, however
 	 * the init task will end up wanting to create kthreads, which, if
@@ -481,149 +454,15 @@ void __init parse_early_param(void)
 	done = 1;
 }
 
-/*
- *	Activate the first processor.
- */
-
-static void __init boot_cpu_init(void)
-{
-	int cpu = smp_processor_id();
-	/* Mark the boot cpu "present", "online" etc for SMP and UP case */
-	set_cpu_online(cpu, true);
-	set_cpu_active(cpu, true);
-	set_cpu_present(cpu, true);
-	set_cpu_possible(cpu, true);
-}
-
 void __init __weak smp_setup_processor_id(void)
 {
 }
 
 # if THREAD_SIZE >= PAGE_SIZE
-void __init __weak thread_info_cache_init(void)
+void __init __weak thread_stack_cache_init(void)
 {
 }
 #endif
-
-#ifdef CONFIG_QCA_NMI_RESERVE
-/*
- * WARNING:
- *	This will turn off memory mapped SPI flash access.
- */
-
-#define ENTRY_LO_MASK		(~((1ul << 26) - 1))
-#define ENTRY_LO_V		0x2
-#define ENTRY_LO_G		0x1
-#define ENTRY_LO_C(x)		(((x) & CONF_CM_CMASK) << 2)
-
-extern void local_flush_tlb_all(void);
-extern void except_vec_nmi(void);
-
-static void *nmi_reserve;
-
-static __init bool use_nmi_relocation(void) {
-	int ret;
-	u32 relocation;
-
-	ret = of_property_read_u32(of_root, "nmi-relocation", &relocation);
-
-	if (ret != 0) {
-		return false;
-	}
-
-	return relocation == 1;
-}
-
-static __init int copy_nmi_trampoline(void)
-{
-	mm_segment_t old_fs;
-	extern char except_vec_nmi_end;
-
-	if (!nmi_reserve)
-		return -1;
-
-	memset(nmi_reserve, 0, PAGE_SIZE);
-
-	memcpy(nmi_reserve, except_vec_nmi,
-		&except_vec_nmi_end - (char *)except_vec_nmi);
-
-	old_fs = get_fs();	/* refer load_module() */
-	set_fs(KERNEL_DS);
-
-	/*
-	 * This might not be needed as the region is marked as
-	 * CONF_CM_UNCACHED. Better safe than sorry! (if that gets changed)
-	 */
-	local_flush_icache_range((unsigned long)nmi_reserve, (unsigned long)nmi_reserve + 256);
-	local_flush_data_cache_page(nmi_reserve);
-
-	set_fs(old_fs);
-
-	pr_info("[nmi] %s done\n", __func__);
-
-	return 0;
-}
-
-static __init void nmi_reserve_memory(void)
-{
-	unsigned long pa, lo0;
-
-	nmi_reserve = vmalloc(PAGE_SIZE);
-
-	if (!nmi_reserve) {
-		pr_err("[nmi] %s: ENOMEM\n", __func__);
-		return;
-	}
-
-	if ((u32)nmi_reserve != (u32)VMALLOC_START) {
-		pr_err("[nmi] %s: NMI handler reserve area (%p) != %p\n",
-			__func__, nmi_reserve, (void*)VMALLOC_START);
-		vfree(nmi_reserve);
-		nmi_reserve = NULL;
-		return;
-	}
-
-	/*
-	 * When the CPU receives the NMI, it uses the reset TLB.
-	 * Hence the 'vmalloc' mapping would not be available
-	 * temporarily. Hence, wire that TLB entry
-	 */
-	pa = virt_to_phys(nmi_reserve);
-
-	lo0 = (pa >> 12) << 6;		// PFN
-	lo0 &= ~ENTRY_LO_MASK;
-
-	lo0 |= ENTRY_LO_V | ENTRY_LO_G;
-
-	lo0 |= ENTRY_LO_C(CONF_CM_UNCACHED);	// Caching attributes
-
-	/*
-	 * TLB could already have the mapping for VMALLOC_START. Ideally, only
-	 * that entry should be removed, but don't have the patience to figure
-	 * it out :( And, since this is a one time operation during early boot,
-	 * cleaning everything should be ok.
-	 */
-	local_flush_tlb_all();
-
-	add_wired_entry(lo0, lo0, (unsigned long)nmi_reserve, PM_4K);
-
-	pr_info("[nmi] VA:PA %p:%p wired at entry 0x%x\n",
-		nmi_reserve, (void*)pa, read_c0_wired());
-}
-
-/*
- * Probably should use 'board_nmi_handler_setup', but this works
- */
-late_initcall(copy_nmi_trampoline);
-
-#if !defined(CONFIG_MTD_ATH_FLASH)
-void ath_spi_disable_mm(void) {
-	ath_reg_wr_nf(ATH_SPI_FS, 1);
-}
-#endif
-
-#endif /* CONFIG_QCA_NMI_RESERVE */
-
 
 /*
  * Set up kernel memory allocators
@@ -640,13 +479,6 @@ static void __init mm_init(void)
 	percpu_init_late();
 	pgtable_init();
 	vmalloc_init();
-#ifdef CONFIG_QCA_NMI_RESERVE
-	if (use_nmi_relocation()) {
-		// Enable SPI soft access (and in turn disable memory mapped spi)
-		ath_spi_disable_mm();
-		nmi_reserve_memory();
-	}
-#endif
 	ioremap_huge_init();
 	kaiser_init();
 }
@@ -656,11 +488,6 @@ asmlinkage __visible void __init start_kernel(void)
 	char *command_line;
 	char *after_dashes;
 
-	/*
-	 * Need to run as early as possible, to initialize the
-	 * lockdep hash:
-	 */
-	lockdep_init();
 	set_task_stack_end_magic(&init_task);
 	smp_setup_processor_id();
 	debug_objects_early_init();
@@ -684,13 +511,13 @@ asmlinkage __visible void __init start_kernel(void)
 	pr_notice("%s", linux_banner);
 	setup_arch(&command_line);
 	mm_init_cpumask(&init_mm);
-	mangle_bootargs(command_line);
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
 	setup_per_cpu_areas();
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
+	boot_cpu_hotplug_init();
 
-	build_all_zonelists(NULL, NULL);
+	build_all_zonelists(NULL, NULL, false);
 	page_alloc_init();
 
 	pr_notice("Kernel command line: %s\n", boot_command_line);
@@ -749,6 +576,7 @@ asmlinkage __visible void __init start_kernel(void)
 	timekeeping_init();
 	time_init();
 	sched_clock_postinit();
+	printk_nmi_init();
 	perf_event_init();
 	profile_init();
 	call_function_init();
@@ -788,7 +616,6 @@ asmlinkage __visible void __init start_kernel(void)
 #endif
 	page_ext_init();
 	debug_objects_mem_init();
-	debug_mem_usage_init();
 	kmemleak_init();
 	setup_per_cpu_pageset();
 	numa_policy_init();
@@ -807,7 +634,7 @@ asmlinkage __visible void __init start_kernel(void)
 	/* Should be run before the first non-init thread is created */
 	init_espfix_bsp();
 #endif
-	thread_info_cache_init();
+	thread_stack_cache_init();
 	cred_init();
 	fork_init();
 	proc_caches_init();
@@ -888,24 +715,29 @@ static int __init initcall_blacklist(char *str)
 
 static bool __init_or_module initcall_blacklisted(initcall_t fn)
 {
-	struct list_head *tmp;
 	struct blacklist_entry *entry;
-	char *fn_name;
+	char fn_name[KSYM_SYMBOL_LEN];
+	unsigned long addr;
 
-	fn_name = kasprintf(GFP_KERNEL, "%pf", fn);
-	if (!fn_name)
+	if (list_empty(&blacklisted_initcalls))
 		return false;
 
-	list_for_each(tmp, &blacklisted_initcalls) {
-		entry = list_entry(tmp, struct blacklist_entry, next);
+	addr = (unsigned long) dereference_function_descriptor(fn);
+	sprint_symbol_no_offset(fn_name, addr);
+
+	/*
+	 * fn will be "function_name [module_name]" where [module_name] is not
+	 * displayed for built-in init functions.  Strip off the [module_name].
+	 */
+	strreplace(fn_name, ' ', '\0');
+
+	list_for_each_entry(entry, &blacklisted_initcalls, next) {
 		if (!strcmp(fn_name, entry->buf)) {
 			pr_debug("initcall %s blacklisted\n", fn_name);
-			kfree(fn_name);
 			return true;
 		}
 	}
 
-	kfree(fn_name);
 	return false;
 }
 #else
@@ -966,6 +798,7 @@ int __init_or_module do_one_initcall(initcall_t fn)
 	}
 	WARN(msgbuf[0], "initcall %pF returned with %s\n", fn, msgbuf);
 
+	add_latent_entropy();
 	return ret;
 }
 
@@ -1044,7 +877,6 @@ static void __init do_basic_setup(void)
 	do_ctors();
 	usermodehelper_enable();
 	do_initcalls();
-	random_int_secret_init();
 }
 
 static void __init do_pre_smp_initcalls(void)
@@ -1090,6 +922,30 @@ static int try_to_run_init_process(const char *init_filename)
 
 static noinline void __init kernel_init_freeable(void);
 
+#if defined(CONFIG_DEBUG_RODATA) || defined(CONFIG_DEBUG_SET_MODULE_RONX)
+bool rodata_enabled __ro_after_init = true;
+static int __init set_debug_rodata(char *str)
+{
+	return strtobool(str, &rodata_enabled);
+}
+__setup("rodata=", set_debug_rodata);
+#endif
+
+#ifdef CONFIG_DEBUG_RODATA
+static void mark_readonly(void)
+{
+	if (rodata_enabled)
+		mark_rodata_ro();
+	else
+		pr_info("Kernel memory protection disabled.\n");
+}
+#else
+static inline void mark_readonly(void)
+{
+	pr_warn("This architecture does not have kernel memory protection.\n");
+}
+#endif
+
 static int __ref kernel_init(void *unused)
 {
 	int ret;
@@ -1098,11 +954,11 @@ static int __ref kernel_init(void *unused)
 	/* need to finish all async __init code before freeing the memory */
 	async_synchronize_full();
 	free_initmem();
-	mark_rodata_ro();
+	mark_readonly();
 	system_state = SYSTEM_RUNNING;
 	numa_default_policy();
 
-	flush_delayed_fput();
+	rcu_end_inkernel_boot();
 
 	if (ramdisk_execute_command) {
 		ret = run_init_process(ramdisk_execute_command);
@@ -1125,8 +981,8 @@ static int __ref kernel_init(void *unused)
 		panic("Requested init %s failed (error %d).",
 		      execute_command, ret);
 	}
-	if (!try_to_run_init_process("/etc/preinit") ||
-	    !try_to_run_init_process("/sbin/init") ||
+
+	if (!try_to_run_init_process("/sbin/init") ||
 	    !try_to_run_init_process("/etc/init") ||
 	    !try_to_run_init_process("/bin/init") ||
 	    !try_to_run_init_process("/bin/sh"))
@@ -1155,7 +1011,7 @@ static noinline void __init kernel_init_freeable(void)
 	 */
 	set_cpus_allowed_ptr(current, cpu_all_mask);
 
-	cad_pid = task_pid(current);
+	cad_pid = get_pid(task_pid(current));
 
 	smp_prepare_cpus(setup_max_cpus);
 

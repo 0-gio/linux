@@ -122,11 +122,6 @@ static int ip6mr_rtm_dumproute(struct sk_buff *skb,
 			       struct netlink_callback *cb);
 static void mroute_clean_tables(struct mr6_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
-static struct mfc6_cache *ip6mr_cache_find(struct mr6_table *mrt,
-					   const struct in6_addr *origin,
-					   const struct in6_addr *mcastgrp);
-static ip6mr_mfc_event_offload_callback_t __rcu
-				ip6mr_mfc_event_offload_callback;
 
 #ifdef CONFIG_IPV6_MROUTE_MULTIPLE_TABLES
 #define ip6mr_for_each_table(mrt, net) \
@@ -173,8 +168,6 @@ static int ip6mr_rule_action(struct fib_rule *rule, struct flowi *flp,
 	case FR_ACT_UNREACHABLE:
 		return -ENETUNREACH;
 	case FR_ACT_PROHIBIT:
-		return -EACCES;
-	case FR_ACT_POLICY_FAILED:
 		return -EACCES;
 	case FR_ACT_BLACKHOLE:
 	default:
@@ -347,82 +340,6 @@ static void ip6mr_free_table(struct mr6_table *mrt)
 	kfree(mrt);
 }
 
-/* ip6mr_sync_entry_update()
- * Call the registered offload callback to report an update to a multicast
- * route entry. The callback receives the list of destination interfaces and
- * the interface count
- */
-static void ip6mr_sync_entry_update(struct mr6_table *mrt,
-				    struct mfc6_cache *cache)
-{
-	int vifi, dest_if_count = 0;
-	u32 dest_dev[MAXMIFS];
-	struct in6_addr mc_origin, mc_group;
-	ip6mr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	memset(dest_dev, 0, sizeof(dest_dev));
-
-	read_lock(&mrt_lock);
-
-	for (vifi = 0; vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if (!((cache->mfc_un.res.ttls[vifi] > 0) &&
-		      (cache->mfc_un.res.ttls[vifi] < 255))) {
-			continue;
-		}
-
-		if (dest_if_count == MAXMIFS) {
-			read_unlock(&mrt_lock);
-			return;
-		}
-
-		if (!MIF_EXISTS(mrt, vifi)) {
-			read_unlock(&mrt_lock);
-			return;
-		}
-
-		dest_dev[dest_if_count] = mrt->vif6_table[vifi].dev->ifindex;
-		dest_if_count++;
-	}
-
-	memcpy(&mc_origin, &cache->mf6c_origin, sizeof(struct in6_addr));
-	memcpy(&mc_group, &cache->mf6c_mcastgrp, sizeof(struct in6_addr));
-	read_unlock(&mrt_lock);
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ip6mr_mfc_event_offload_callback);
-
-	if (!offload_update_cb_f) {
-		rcu_read_unlock();
-		return;
-	}
-
-	offload_update_cb_f(&mc_group, &mc_origin, dest_if_count, dest_dev,
-			    IP6MR_MFC_EVENT_UPDATE);
-	rcu_read_unlock();
-}
-
-/* ip6mr_sync_entry_delete()
- * Call the registered offload callback to inform of a multicast route entry
- * delete event
- */
-static void ip6mr_sync_entry_delete(struct in6_addr *mc_origin,
-				    struct in6_addr *mc_group)
-{
-	ip6mr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ip6mr_mfc_event_offload_callback);
-
-	if (!offload_update_cb_f) {
-		rcu_read_unlock();
-		return;
-	}
-
-	offload_update_cb_f(mc_group, mc_origin, 0, NULL,
-			    IP6MR_MFC_EVENT_DELETE);
-	rcu_read_unlock();
-}
-
 #ifdef CONFIG_PROC_FS
 
 struct ipmr_mfc_iter {
@@ -539,7 +456,7 @@ static int ip6mr_vif_seq_show(struct seq_file *seq, void *v)
 		const char *name = vif->dev ? vif->dev->name : "none";
 
 		seq_printf(seq,
-			   "%2td %-10s %8llu %7llu  %8llu %7llu %05X\n",
+			   "%2td %-10s %8ld %7ld  %8ld %7ld %05X\n",
 			   vif - mrt->vif6_table,
 			   name, vif->bytes_in, vif->pkt_in,
 			   vif->bytes_out, vif->pkt_out,
@@ -856,145 +773,6 @@ failure:
 }
 #endif
 
-/* ip6mr_register_mfc_event_offload_callback()
- * Register the IPv6 multicast update callback for offload modules
- */
-bool ip6mr_register_mfc_event_offload_callback(
-		ip6mr_mfc_event_offload_callback_t mfc_offload_cb)
-{
-	ip6mr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ip6mr_mfc_event_offload_callback);
-
-	if (offload_update_cb_f) {
-		rcu_read_unlock();
-		return false;
-	}
-
-	rcu_assign_pointer(ip6mr_mfc_event_offload_callback, mfc_offload_cb);
-	rcu_read_unlock();
-	return true;
-}
-EXPORT_SYMBOL(ip6mr_register_mfc_event_offload_callback);
-
-/* ip6mr_unregister_mfc_event_offload_callback()
- * De-register the IPv6 multicast update callback for offload modules
- */
-void ip6mr_unregister_mfc_event_offload_callback(void)
-{
-	rcu_read_lock();
-	rcu_assign_pointer(ip6mr_mfc_event_offload_callback, NULL);
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL(ip6mr_unregister_mfc_event_offload_callback);
-
-/* ip6mr_find_mfc_entry()
- * Return the destination interface list for a particular multicast flow, and
- * the number of interfaces in the list
- */
-int ip6mr_find_mfc_entry(struct net *net, struct in6_addr *origin,
-			 struct in6_addr *group, u32 max_dest_cnt,
-			 u32 dest_dev[])
-{
-	int vifi, dest_if_count = 0;
-	struct mr6_table *mrt;
-	struct mfc6_cache *cache;
-
-	mrt = ip6mr_get_table(net, RT6_TABLE_DFLT);
-	if (!mrt)
-		return -ENOENT;
-
-	read_lock(&mrt_lock);
-	cache = ip6mr_cache_find(mrt, origin, group);
-	if (!cache) {
-		read_unlock(&mrt_lock);
-		return -ENOENT;
-	}
-
-	for (vifi = 0; vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if (!((cache->mfc_un.res.ttls[vifi] > 0) &&
-		      (cache->mfc_un.res.ttls[vifi] < 255))) {
-			continue;
-		}
-
-		/* We have another valid destination interface entry. Check if
-		 * the number of the destination interfaces for the route is
-		 * exceeding the size of the array given to us
-		 */
-		if (dest_if_count == max_dest_cnt) {
-			read_unlock(&mrt_lock);
-			return -EINVAL;
-		}
-
-		if (!MIF_EXISTS(mrt, vifi)) {
-			read_unlock(&mrt_lock);
-			return -EINVAL;
-		}
-
-		dest_dev[dest_if_count] = mrt->vif6_table[vifi].dev->ifindex;
-		dest_if_count++;
-	}
-	read_unlock(&mrt_lock);
-
-	return dest_if_count;
-}
-EXPORT_SYMBOL(ip6mr_find_mfc_entry);
-
-/* ip6mr_mfc_stats_update()
- * Update the MFC/VIF statistics for offloaded flows
- */
-int ip6mr_mfc_stats_update(struct net *net, struct in6_addr *origin,
-			   struct in6_addr *group, u64 pkts_in,
-			   u64 bytes_in, uint64_t pkts_out,
-			   u64 bytes_out)
-{
-	int vif, vifi;
-	struct mr6_table *mrt;
-	struct mfc6_cache *cache;
-
-	mrt = ip6mr_get_table(net, RT6_TABLE_DFLT);
-
-	if (!mrt)
-		return -ENOENT;
-
-	read_lock(&mrt_lock);
-	cache = ip6mr_cache_find(mrt, origin, group);
-	if (!cache) {
-		read_unlock(&mrt_lock);
-		return -ENOENT;
-	}
-
-	vif = cache->mf6c_parent;
-
-	if (!MIF_EXISTS(mrt, vif)) {
-		read_unlock(&mrt_lock);
-		return -EINVAL;
-	}
-
-	mrt->vif6_table[vif].pkt_in += pkts_in;
-	mrt->vif6_table[vif].bytes_in += bytes_in;
-	cache->mfc_un.res.pkt += pkts_out;
-	cache->mfc_un.res.bytes += bytes_out;
-
-	for (vifi = cache->mfc_un.res.minvif;
-			vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if ((cache->mfc_un.res.ttls[vifi] > 0) &&
-		    (cache->mfc_un.res.ttls[vifi] < 255)) {
-			if (!MIF_EXISTS(mrt, vifi)) {
-				read_unlock(&mrt_lock);
-				return -EINVAL;
-			}
-			mrt->vif6_table[vifi].pkt_out += pkts_out;
-			mrt->vif6_table[vifi].bytes_out += bytes_out;
-		}
-	}
-
-	read_unlock(&mrt_lock);
-	return 0;
-}
-EXPORT_SYMBOL(ip6mr_mfc_stats_update);
-
 /*
  *	Delete a VIF entry
  */
@@ -1147,6 +925,7 @@ static void ip6mr_update_thresholds(struct mr6_table *mrt, struct mfc6_cache *ca
 				cache->mfc_un.res.maxvif = vifi + 1;
 		}
 	}
+	cache->mfc_un.res.lastuse = jiffies;
 }
 
 static int mif6_add(struct net *net, struct mr6_table *mrt,
@@ -1528,7 +1307,6 @@ static int ip6mr_mfc_delete(struct mr6_table *mrt, struct mf6cctl *mfc,
 {
 	int line;
 	struct mfc6_cache *c, *next;
-	struct in6_addr mc_origin, mc_group;
 
 	line = MFC6_HASH(&mfc->mf6cc_mcastgrp.sin6_addr, &mfc->mf6cc_origin.sin6_addr);
 
@@ -1537,20 +1315,12 @@ static int ip6mr_mfc_delete(struct mr6_table *mrt, struct mf6cctl *mfc,
 		    ipv6_addr_equal(&c->mf6c_mcastgrp,
 				    &mfc->mf6cc_mcastgrp.sin6_addr) &&
 		    (parent == -1 || parent == c->mf6c_parent)) {
-			memcpy(&mc_origin, &c->mf6c_origin,
-			       sizeof(struct in6_addr));
-			memcpy(&mc_group, &c->mf6c_mcastgrp,
-			       sizeof(struct in6_addr));
-
 			write_lock_bh(&mrt_lock);
 			list_del(&c->list);
 			write_unlock_bh(&mrt_lock);
 
 			mr6_netlink_event(mrt, c, RTM_DELROUTE);
 			ip6mr_cache_free(c);
-
-			/* Inform offload modules of the delete event */
-			ip6mr_sync_entry_delete(&mc_origin, &mc_group);
 			return 0;
 		}
 	}
@@ -1719,9 +1489,6 @@ static int ip6mr_mfc_add(struct net *net, struct mr6_table *mrt,
 			c->mfc_flags |= MFC_STATIC;
 		write_unlock_bh(&mrt_lock);
 		mr6_netlink_event(mrt, c, RTM_NEWROUTE);
-
-		/* Inform offload modules of the update event */
-		ip6mr_sync_entry_update(mrt, c);
 		return 0;
 	}
 
@@ -1780,7 +1547,6 @@ static void mroute_clean_tables(struct mr6_table *mrt, bool all)
 	int i;
 	LIST_HEAD(list);
 	struct mfc6_cache *c, *next;
-	struct in6_addr mc_origin, mc_group;
 
 	/*
 	 *	Shut down all active vif entries
@@ -1799,19 +1565,12 @@ static void mroute_clean_tables(struct mr6_table *mrt, bool all)
 		list_for_each_entry_safe(c, next, &mrt->mfc6_cache_array[i], list) {
 			if (!all && (c->mfc_flags & MFC_STATIC))
 				continue;
-			memcpy(&mc_origin, &c->mf6c_origin,
-			       sizeof(struct in6_addr));
-			memcpy(&mc_group, &c->mf6c_mcastgrp,
-			       sizeof(struct in6_addr));
 			write_lock_bh(&mrt_lock);
 			list_del(&c->list);
 			write_unlock_bh(&mrt_lock);
 
 			mr6_netlink_event(mrt, c, RTM_DELROUTE);
 			ip6mr_cache_free(c);
-
-			/* Inform offload modules of the delete event */
-			ip6mr_sync_entry_delete(&mc_origin, &mc_group);
 		}
 	}
 
@@ -2344,6 +2103,7 @@ static void ip6_mr_forward(struct net *net, struct mr6_table *mrt,
 	vif = cache->mf6c_parent;
 	cache->mfc_un.res.pkt++;
 	cache->mfc_un.res.bytes += skb->len;
+	cache->mfc_un.res.lastuse = jiffies;
 
 	if (ipv6_addr_any(&cache->mf6c_origin) && true_vifi >= 0) {
 		struct mfc6_cache *cache_proxy;
@@ -2486,10 +2246,11 @@ int ip6_mr_input(struct sk_buff *skb)
 static int __ip6mr_fill_mroute(struct mr6_table *mrt, struct sk_buff *skb,
 			       struct mfc6_cache *c, struct rtmsg *rtm)
 {
-	int ct;
-	struct rtnexthop *nhp;
-	struct nlattr *mp_attr;
 	struct rta_mfc_stats mfcs;
+	struct nlattr *mp_attr;
+	struct rtnexthop *nhp;
+	unsigned long lastuse;
+	int ct;
 
 	/* If cache is unresolved, don't try to parse IIF and OIF */
 	if (c->mf6c_parent >= MAXMIFS)
@@ -2519,10 +2280,15 @@ static int __ip6mr_fill_mroute(struct mr6_table *mrt, struct sk_buff *skb,
 
 	nla_nest_end(skb, mp_attr);
 
+	lastuse = READ_ONCE(c->mfc_un.res.lastuse);
+	lastuse = time_after_eq(jiffies, lastuse) ? jiffies - lastuse : 0;
+
 	mfcs.mfcs_packets = c->mfc_un.res.pkt;
 	mfcs.mfcs_bytes = c->mfc_un.res.bytes;
 	mfcs.mfcs_wrong_if = c->mfc_un.res.wrong_if;
-	if (nla_put(skb, RTA_MFC_STATS, sizeof(mfcs), &mfcs) < 0)
+	if (nla_put_64bit(skb, RTA_MFC_STATS, sizeof(mfcs), &mfcs, RTA_PAD) ||
+	    nla_put_u64_64bit(skb, RTA_EXPIRES, jiffies_to_clock_t(lastuse),
+			      RTA_PAD))
 		return -EMSGSIZE;
 
 	rtm->rtm_type = RTN_MULTICAST;
@@ -2666,7 +2432,7 @@ static int mr6_msgsize(bool unresolved, int maxvif)
 		      + nla_total_size(0)	/* RTA_MULTIPATH */
 		      + maxvif * NLA_ALIGN(sizeof(struct rtnexthop))
 						/* RTA_MFC_STATS */
-		      + nla_total_size(sizeof(struct rta_mfc_stats))
+		      + nla_total_size_64bit(sizeof(struct rta_mfc_stats))
 		;
 
 	return len;
