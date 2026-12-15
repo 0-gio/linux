@@ -21,7 +21,9 @@
 #include <net/ip6_fib.h>
 #include <linux/if_vlan.h>
 #include <linux/rhashtable.h>
-#include <linux/atomic.h>
+#include <linux/export.h>
+#include <linux/netfilter.h>
+#include <asm/atomic.h>
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -47,13 +49,15 @@ typedef struct bridge_id bridge_id;
 typedef struct mac_addr mac_addr;
 typedef __u16 port_id;
 
-struct bridge_id {
-	unsigned char prio[2];
-	unsigned char addr[ETH_ALEN];
+struct bridge_id
+{
+	unsigned char	prio[2];
+	unsigned char	addr[ETH_ALEN];
 };
 
-struct mac_addr {
-	unsigned char addr[ETH_ALEN];
+struct mac_addr
+{
+	unsigned char	addr[ETH_ALEN];
 };
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -74,21 +78,7 @@ struct bridge_mcast_querier {
 	struct br_ip addr;
 	struct net_bridge_port __rcu	*port;
 };
-
-/* IGMP/MLD statistics */
-struct bridge_mcast_stats {
-	struct br_mcast_stats mstats;
-	struct u64_stats_sync syncp;
-};
 #endif
-
-struct br_vlan_stats {
-	u64 rx_bytes;
-	u64 rx_packets;
-	u64 tx_bytes;
-	u64 tx_packets;
-	struct u64_stats_sync syncp;
-};
 
 /**
  * struct net_bridge_vlan - per-vlan entry
@@ -96,7 +86,6 @@ struct br_vlan_stats {
  * @vnode: rhashtable member
  * @vid: VLAN id
  * @flags: bridge vlan flags
- * @stats: per-cpu VLAN statistics
  * @br: if MASTER flag set, this points to a bridge struct
  * @port: if MASTER flag unset, this points to a port struct
  * @refcnt: if MASTER flag set, this is bumped for each port referencing it
@@ -114,7 +103,6 @@ struct net_bridge_vlan {
 	struct rhash_head		vnode;
 	u16				vid;
 	u16				flags;
-	struct br_vlan_stats __percpu	*stats;
 	union {
 		struct net_bridge	*br;
 		struct net_bridge_port	*port;
@@ -154,7 +142,8 @@ enum {
 	BR_FDB_DYNAMIC_LEARNED,
 };
 
-struct net_bridge_fdb_entry {
+struct net_bridge_fdb_entry
+{
 	struct hlist_node		hlist;
 	struct net_bridge_port		*dst;
 
@@ -170,21 +159,19 @@ struct net_bridge_fdb_entry {
 	struct rcu_head			rcu;
 };
 
-#define MDB_PG_FLAGS_PERMANENT	BIT(0)
-#define MDB_PG_FLAGS_OFFLOAD	BIT(1)
-
-struct net_bridge_port_group{
+struct net_bridge_port_group {
 	struct net_bridge_port		*port;
 	struct net_bridge_port_group __rcu *next;
 	struct hlist_node		mglist;
 	struct rcu_head			rcu;
 	struct timer_list		timer;
 	struct br_ip			addr;
-	unsigned char			eth_addr[ETH_ALEN] __attribute__((__aligned__(4)));
-	unsigned char			flags;
+	unsigned char			state;
+	unsigned char			eth_addr[ETH_ALEN];
 };
 
-struct net_bridge_mdb_entry {
+struct net_bridge_mdb_entry
+{
 	struct hlist_node		hlist[2];
 	struct net_bridge		*br;
 	struct net_bridge_port_group __rcu *ports;
@@ -194,7 +181,8 @@ struct net_bridge_mdb_entry {
 	bool				mglist;
 };
 
-struct net_bridge_mdb_htable {
+struct net_bridge_mdb_htable
+{
 	struct hlist_head		*mhash;
 	struct rcu_head			rcu;
 	struct net_bridge_mdb_htable	*old;
@@ -204,65 +192,8 @@ struct net_bridge_mdb_htable {
 	u32				ver;
 };
 
-#ifdef CONFIG_MCAST_SNOOPING
-
-typedef enum {
-	IPV4 = 0,
-	IPV6,
-} ptype_t;
-
-struct ipaddr {
-	ptype_t type;
-	union {
-		struct in_addr ip4;
-		struct in6_addr ip6;
-	} addr;
-};
-
-typedef struct ipaddr ipaddr_t;
-
-enum igmp_ver {
-	IGMPV1 = 1,
-	IGMPV2,
-	IGMPV3,
-};
-
-enum mld_ver {
-	MLDV1 = 1,
-	MLDV2,
-};
-
-/* Set router port ioctl request */
-struct router_port {
-	ptype_t type;
-	u32 if_index; /* interface index */
-	u32 expires; /* expiry time */
-};
-
-/* Multicast group record ioctl request */
-struct br_grp_rec {
-	u32 if_index; /* interface index */
-	ipaddr_t gaddr; /* Group address */
-	u32 filter_mode; /* Filter mode */
-	u32 compat; /* Compatibility mode */
-	u32 nsrc; /* number of sources */
-	ipaddr_t slist[0]; /* source list */
-};
-
-struct net_bridge_mg_entry {
-	struct hlist_node hlist;
-	ipaddr_t gaddr; /* Group ipaddr */
-	u8 filter_mode; /* 0 = EX, 1 = IN */
-	u8 compat_mode; /* 1 = v1, 2 = v2, 3 = v3 */
-	struct net_bridge_port *port;
-	struct rcu_head rcu;
-	u32 saddr_cnt;
-	ipaddr_t saddr[0]; /* Array of src ipaddr */
-};
-
-#endif /* CONFIG_MCAST_SNOOPING */
-
-struct net_bridge_port {
+struct net_bridge_port
+{
 	struct net_bridge		*br;
 	struct net_device		*dev;
 	struct list_head		list;
@@ -279,7 +210,6 @@ struct net_bridge_port {
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
-	int learning_limit;
 	unsigned long			designated_age;
 
 	struct timer_list		forward_delay_timer;
@@ -290,24 +220,12 @@ struct net_bridge_port {
 
 	unsigned long 			flags;
 
-#ifdef CONFIG_MCAST_SNOOPING
-	u32 mghash_secret;
-	u32 mghash_secret6;
-	spinlock_t mghash_lock;
-	struct hlist_head mghash[BR_HASH_SIZE];
-	u8 igmp_router_port;
-	struct timer_list igmp_router_timer;
-	u8 mld_router_port;
-	struct timer_list mld_router_timer;
-#endif /* CONFIG_MCAST_SNOOPING */
-
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	struct bridge_mcast_own_query	ip4_own_query;
 #if IS_ENABLED(CONFIG_IPV6)
 	struct bridge_mcast_own_query	ip6_own_query;
 #endif /* IS_ENABLED(CONFIG_IPV6) */
 	unsigned char			multicast_router;
-	struct bridge_mcast_stats	__percpu *mcast_stats;
 	struct timer_list		multicast_router_timer;
 	struct hlist_head		mglist;
 	struct hlist_node		rlist;
@@ -322,9 +240,6 @@ struct net_bridge_port {
 #endif
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	struct net_bridge_vlan_group	__rcu *vlgrp;
-#endif
-#ifdef CONFIG_NET_SWITCHDEV
-	int				offload_fwd_mark;
 #endif
 };
 
@@ -344,7 +259,8 @@ static inline struct net_bridge_port *br_port_get_rtnl(const struct net_device *
 		rtnl_dereference(dev->rx_handler_data) : NULL;
 }
 
-struct net_bridge {
+struct net_bridge
+{
 	spinlock_t			lock;
 	struct list_head		port_list;
 	struct net_device		*dev;
@@ -402,7 +318,6 @@ struct net_bridge {
 	u8				multicast_querier:1;
 	u8				multicast_query_use_ifaddr:1;
 	u8				has_ipv6_addr:1;
-	u8				multicast_stats_enabled:1;
 
 	u32				hash_elasticity;
 	u32				hash_max;
@@ -425,7 +340,6 @@ struct net_bridge {
 	struct bridge_mcast_other_query	ip4_other_query;
 	struct bridge_mcast_own_query	ip4_own_query;
 	struct bridge_mcast_querier	ip4_querier;
-	struct bridge_mcast_stats	__percpu *mcast_stats;
 #if IS_ENABLED(CONFIG_IPV6)
 	struct bridge_mcast_other_query	ip6_other_query;
 	struct bridge_mcast_own_query	ip6_own_query;
@@ -443,14 +357,9 @@ struct net_bridge {
 	atomic_t			fdb_n_learned;
 	u32				fdb_max_learned;
 
-#ifdef CONFIG_NET_SWITCHDEV
-	int offload_fwd_mark;
-#endif
-
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	struct net_bridge_vlan_group	__rcu *vlgrp;
 	u8				vlan_enabled;
-	u8				vlan_stats_enabled;
 	__be16				vlan_proto;
 	u16				default_pvid;
 #endif
@@ -465,14 +374,9 @@ struct br_input_skb_cb {
 #endif
 
 	bool proxyarp_replied;
-	bool src_port_isolated;
 
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	bool vlan_filtered;
-#endif
-
-#ifdef CONFIG_NET_SWITCHDEV
-	int offload_fwd_mark;
 #endif
 };
 
@@ -589,7 +493,7 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 int br_fdb_add(struct ndmsg *nlh, struct nlattr *tb[], struct net_device *dev,
 	       const unsigned char *addr, u16 vid, u16 nlh_flags);
 int br_fdb_dump(struct sk_buff *skb, struct netlink_callback *cb,
-		struct net_device *dev, struct net_device *fdev, int *idx);
+		struct net_device *dev, struct net_device *fdev, int idx);
 int br_fdb_sync_static(struct net_bridge *br, struct net_bridge_port *p);
 void br_fdb_unsync_static(struct net_bridge *br, struct net_bridge_port *p);
 int br_fdb_external_learn_add(struct net_bridge *br, struct net_bridge_port *p,
@@ -603,20 +507,14 @@ enum br_pkt_type {
 	BR_PKT_MULTICAST,
 	BR_PKT_BROADCAST
 };
+void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb);
 int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb);
-void br_forward(const struct net_bridge_port *to, struct sk_buff *skb,
-		bool local_rcv, bool local_orig);
+void br_forward(const struct net_bridge_port *to,
+		struct sk_buff *skb, struct sk_buff *skb0);
 int br_forward_finish(struct net *net, struct sock *sk, struct sk_buff *skb);
-void br_flood(struct net_bridge *br, struct sk_buff *skb,
-	      enum br_pkt_type pkt_type, bool local_rcv, bool local_orig);
-
-/* return true if both source port and dest port are isolated */
-static inline bool br_skb_isolated(const struct net_bridge_port *to,
-				   const struct sk_buff *skb)
-{
-	return BR_INPUT_SKB_CB(skb)->src_port_isolated &&
-	       (to->flags & BR_ISOLATED);
-}
+void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast);
+void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
+		      struct sk_buff *skb2, bool unicast);
 
 /* br_if.c */
 void br_port_carrier_check(struct net_bridge_port *p);
@@ -631,6 +529,7 @@ void br_port_flags_change(struct net_bridge_port *port, unsigned long mask);
 void br_manage_promisc(struct net_bridge *br);
 
 /* br_input.c */
+int br_pass_frame_up(struct sk_buff *skb);
 int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb);
 rx_handler_result_t br_handle_frame(struct sk_buff **pskb);
 
@@ -656,7 +555,7 @@ int br_multicast_rcv(struct net_bridge *br, struct net_bridge_port *port,
 		     struct sk_buff *skb, u16 vid);
 struct net_bridge_mdb_entry *br_mdb_get(struct net_bridge *br,
 					struct sk_buff *skb, u16 vid);
-int br_multicast_add_port(struct net_bridge_port *port);
+void br_multicast_add_port(struct net_bridge_port *port);
 void br_multicast_del_port(struct net_bridge_port *port);
 void br_multicast_enable_port(struct net_bridge_port *port);
 void br_multicast_disable_port(struct net_bridge_port *port);
@@ -664,8 +563,10 @@ void br_multicast_init(struct net_bridge *br);
 void br_multicast_open(struct net_bridge *br);
 void br_multicast_stop(struct net_bridge *br);
 void br_multicast_dev_del(struct net_bridge *br);
-void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
-			struct sk_buff *skb, bool local_rcv, bool local_orig);
+void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
+			  struct sk_buff *skb);
+void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
+			  struct sk_buff *skb, struct sk_buff *skb2);
 int br_multicast_set_router(struct net_bridge *br, unsigned long val);
 int br_multicast_set_port_router(struct net_bridge_port *p, unsigned long val);
 int br_multicast_toggle(struct net_bridge *br, unsigned long val);
@@ -680,19 +581,13 @@ void br_multicast_free_pg(struct rcu_head *head);
 struct net_bridge_port_group *
 br_multicast_new_port_group(struct net_bridge_port *port, struct br_ip *group,
 			    struct net_bridge_port_group __rcu *next,
-			    unsigned char flags, const unsigned char *src);
+			    unsigned char state, const unsigned char *src);
 void br_mdb_init(void);
 void br_mdb_uninit(void);
 void br_mdb_notify(struct net_device *dev, struct net_bridge_port *port,
-		   struct br_ip *group, int type, u8 flags);
+		   struct br_ip *group, int type, u8 state);
 void br_rtr_notify(struct net_device *dev, struct net_bridge_port *port,
 		   int type);
-void br_multicast_count(struct net_bridge *br, const struct net_bridge_port *p,
-			const struct sk_buff *skb, u8 type, u8 dir);
-int br_multicast_init_stats(struct net_bridge *br);
-void br_multicast_get_stats(const struct net_bridge *br,
-			    const struct net_bridge_port *p,
-			    struct br_mcast_stats *dest);
 
 #define mlock_dereference(X, br) \
 	rcu_dereference_protected(X, lockdep_is_held(&br->multicast_lock))
@@ -740,11 +635,6 @@ static inline bool br_multicast_querier_exists(struct net_bridge *br,
 		return false;
 	}
 }
-
-static inline int br_multicast_igmp_type(const struct sk_buff *skb)
-{
-	return BR_INPUT_SKB_CB(skb)->igmp;
-}
 #else
 static inline int br_multicast_rcv(struct net_bridge *br,
 				   struct net_bridge_port *port,
@@ -760,9 +650,8 @@ static inline struct net_bridge_mdb_entry *br_mdb_get(struct net_bridge *br,
 	return NULL;
 }
 
-static inline int br_multicast_add_port(struct net_bridge_port *port)
+static inline void br_multicast_add_port(struct net_bridge_port *port)
 {
-	return 0;
 }
 
 static inline void br_multicast_del_port(struct net_bridge_port *port)
@@ -793,46 +682,30 @@ static inline void br_multicast_dev_del(struct net_bridge *br)
 {
 }
 
-static inline void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
-				      struct sk_buff *skb,
-				      bool local_rcv, bool local_orig)
+static inline void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
+					struct sk_buff *skb)
 {
 }
 
+static inline void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
+					struct sk_buff *skb,
+					struct sk_buff *skb2)
+{
+}
 static inline bool br_multicast_is_router(struct net_bridge *br)
 {
 	return 0;
 }
-
 static inline bool br_multicast_querier_exists(struct net_bridge *br,
 					       struct ethhdr *eth)
 {
 	return false;
 }
-
 static inline void br_mdb_init(void)
 {
 }
-
 static inline void br_mdb_uninit(void)
 {
-}
-
-static inline void br_multicast_count(struct net_bridge *br,
-				      const struct net_bridge_port *p,
-				      const struct sk_buff *skb,
-				      u8 type, u8 dir)
-{
-}
-
-static inline int br_multicast_init_stats(struct net_bridge *br)
-{
-	return 0;
-}
-
-static inline int br_multicast_igmp_type(const struct sk_buff *skb)
-{
-	return 0;
 }
 #endif
 
@@ -856,7 +729,6 @@ int __br_vlan_filter_toggle(struct net_bridge *br, unsigned long val);
 int br_vlan_filter_toggle(struct net_bridge *br, unsigned long val);
 int __br_vlan_set_proto(struct net_bridge *br, __be16 proto);
 int br_vlan_set_proto(struct net_bridge *br, unsigned long val);
-int br_vlan_set_stats(struct net_bridge *br, unsigned long val);
 int br_vlan_init(struct net_bridge *br);
 int br_vlan_set_default_pvid(struct net_bridge *br, unsigned long val);
 int __br_vlan_set_default_pvid(struct net_bridge *br, u16 pvid);
@@ -865,8 +737,6 @@ int nbp_vlan_delete(struct net_bridge_port *port, u16 vid);
 void nbp_vlan_flush(struct net_bridge_port *port);
 int nbp_vlan_init(struct net_bridge_port *port);
 int nbp_get_num_vlan_infos(struct net_bridge_port *p, u32 filter_mask);
-void br_vlan_get_stats(const struct net_bridge_vlan *v,
-		       struct br_vlan_stats *stats);
 
 static inline struct net_bridge_vlan_group *br_vlan_group(
 					const struct net_bridge *br)
@@ -1049,10 +919,6 @@ static inline struct net_bridge_vlan_group *nbp_vlan_group_rcu(
 	return NULL;
 }
 
-static inline void br_vlan_get_stats(const struct net_bridge_vlan *v,
-				     struct br_vlan_stats *stats)
-{
-}
 #endif
 
 struct nf_br_ops {
@@ -1062,24 +928,36 @@ extern const struct nf_br_ops __rcu *nf_br_ops;
 
 /* br_netfilter.c */
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+extern int brnf_call_ebtables;
 int br_nf_core_init(void);
 void br_nf_core_fini(void);
 void br_netfilter_rtable_init(struct net_bridge *);
+bool br_netfilter_run_hooks(void);
 #else
 static inline int br_nf_core_init(void) { return 0; }
 static inline void br_nf_core_fini(void) {}
 #define br_netfilter_rtable_init(x)
+#define br_netfilter_run_hooks()	false
 #endif
+
+static inline int
+BR_HOOK(uint8_t pf, unsigned int hook, struct net *net, struct sock *sk,
+	struct sk_buff *skb, struct net_device *in, struct net_device *out,
+	int (*okfn)(struct net *, struct sock *, struct sk_buff *))
+{
+	if (!br_netfilter_run_hooks())
+		return okfn(net, sk, skb);
+
+	return NF_HOOK(pf, hook, net, sk, skb, in, out, okfn);
+}
 
 /* br_bcast_rl.c */
 #ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
 int  br_flood_rl_init(void);
 void br_flood_rl_fini(void);
 void br_flood_rl_setup(struct net_bridge *br);
-int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v);
-unsigned int br_flood_rl(struct net_bridge *br,
-			 struct sk_buff *skb,
-			 struct net_device *src_dev);
+ssize_t br_flood_rl_set_credits(struct net_bridge *br, unsigned long v);
+unsigned int br_flood_rl(struct net_bridge *br, struct sk_buff *skb, struct net_device *src_dev);
 #else
 #define br_flood_rl_init()	(0)
 #define br_flood_rl_fini()	do { } while (0)
@@ -1088,6 +966,7 @@ unsigned int br_flood_rl(struct net_bridge *br,
 #endif
 
 /* br_stp.c */
+void br_log_state(const struct net_bridge_port *p);
 void br_set_state(struct net_bridge_port *p, unsigned int state);
 struct net_bridge_port *br_get_port(struct net_bridge *br, u16 port_no);
 void br_init_port(struct net_bridge_port *p);
@@ -1097,7 +976,7 @@ void __br_set_forward_delay(struct net_bridge *br, unsigned long t);
 int br_set_forward_delay(struct net_bridge *br, unsigned long x);
 int br_set_hello_time(struct net_bridge *br, unsigned long x);
 int br_set_max_age(struct net_bridge *br, unsigned long x);
-int br_set_ageing_time(struct net_bridge *br, clock_t ageing_time);
+int br_set_ageing_time(struct net_bridge *br, u32 ageing_time);
 
 
 /* br_stp_if.c */
@@ -1138,20 +1017,6 @@ int br_dellink(struct net_device *dev, struct nlmsghdr *nlmsg, u16 flags);
 int br_getlink(struct sk_buff *skb, u32 pid, u32 seq, struct net_device *dev,
 	       u32 filter_mask, int nlflags);
 
-#ifdef CONFIG_MCAST_SNOOPING
-/* br_mcast_snooping.c */
-extern void br_mcast_port_init(struct net_bridge_port *port);
-extern void br_mcast_port_cleanup(struct net_bridge_port *port);
-extern int br_mg_del_record(struct net_bridge_port *port, ipaddr_t *gaddr);
-extern int br_mg_add_entry(struct net_bridge_port *port, ipaddr_t *gaddr, u8 filter, u8 compat, u32 saddr_cnt, ipaddr_t *saddr);
-extern int br_selective_flood(struct net_bridge_port *p, struct sk_buff *skb);
-extern int bridge_igmp_snooping;
-extern int bridge_mld_snooping;
-extern int bridge_lanserver_hook;
-extern void br_mcast_snoop_init(void);
-extern void br_mcast_snoop_deinit(void);
-#endif
-
 #ifdef CONFIG_SYSFS
 /* br_sysfs_if.c */
 extern const struct sysfs_ops brport_sysfs_ops;
@@ -1168,41 +1033,29 @@ static inline int br_sysfs_addif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_renameif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_addbr(struct net_device *dev) { return 0; }
 static inline void br_sysfs_delbr(struct net_device *dev) { return; }
+static inline void br_isol_remove_port(struct net_bridge_port *p) { return; }
 #endif /* CONFIG_SYSFS */
 
-/* br_switchdev.c */
-#ifdef CONFIG_NET_SWITCHDEV
-int nbp_switchdev_mark_set(struct net_bridge_port *p);
-void nbp_switchdev_frame_mark(const struct net_bridge_port *p,
-			      struct sk_buff *skb);
-bool nbp_switchdev_allowed_egress(const struct net_bridge_port *p,
-				  const struct sk_buff *skb);
-int br_switchdev_set_port_flag(struct net_bridge_port *p,
-			       unsigned long flags,
-			       unsigned long mask);
+#define __br_get(__hook, __default, __args ...) \
+		(__hook ? (__hook(__args)) : (__default))
+
+static inline void __br_notify(int group, int type, const void *data)
+{
+	br_notify_hook_t *notify_hook = rcu_dereference(br_notify_hook);
+
+	if (notify_hook)
+		notify_hook(group, type, data);
+}
+
+
+#ifdef CONFIG_AVM_BRIDGE_ISOLATION
+ssize_t br_isol_show(struct net_bridge_port *p, char *buf);
+int br_isol_store(struct net_bridge_port *p, unsigned long v);
+void br_isol_remove_port(struct net_bridge_port *p);
+unsigned int br_isol_hook(void *priv, struct sk_buff *skb,
+			  const struct nf_hook_state *state);
 #else
-static inline int nbp_switchdev_mark_set(struct net_bridge_port *p)
-{
-	return 0;
-}
-
-static inline void nbp_switchdev_frame_mark(const struct net_bridge_port *p,
-					    struct sk_buff *skb)
-{
-}
-
-static inline bool nbp_switchdev_allowed_egress(const struct net_bridge_port *p,
-						const struct sk_buff *skb)
-{
-	return true;
-}
-
-static inline int br_switchdev_set_port_flag(struct net_bridge_port *p,
-					     unsigned long flags,
-					     unsigned long mask)
-{
-	return 0;
-}
-#endif /* CONFIG_NET_SWITCHDEV */
+static inline void br_isol_remove_port(struct net_bridge_port *p) { return; }
+#endif /* CONFIG_AVM_BRIDGE_ISOLATION */
 
 #endif

@@ -34,7 +34,6 @@ struct ssc_device *ssc_request(unsigned int ssc_num)
 		if (ssc->pdev->dev.of_node) {
 			if (of_alias_get_id(ssc->pdev->dev.of_node, "ssc")
 				== ssc_num) {
-				ssc->pdev->id = ssc_num;
 				ssc_valid = 1;
 				break;
 			}
@@ -190,9 +189,9 @@ static int ssc_probe(struct platform_device *pdev)
 	clk_disable_unprepare(ssc->clk);
 
 	ssc->irq = platform_get_irq(pdev, 0);
-	if (ssc->irq < 0) {
+	if (!ssc->irq) {
 		dev_dbg(&pdev->dev, "could not get irq\n");
-		return ssc->irq;
+		return -ENXIO;
 	}
 
 	mutex_lock(&user_lock);

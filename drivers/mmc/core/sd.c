@@ -74,6 +74,8 @@ void mmc_decode_cid(struct mmc_card *card)
 {
 	u32 *resp = card->raw_cid;
 
+	memset(&card->cid, 0, sizeof(struct mmc_cid));
+
 	/*
 	 * SD doesn't currently have a version field so we will
 	 * have to assume we can parse this.
@@ -237,8 +239,7 @@ static int mmc_decode_scr(struct mmc_card *card)
 static int mmc_read_ssr(struct mmc_card *card)
 {
 	unsigned int au, es, et, eo;
-	u32 *raw_ssr;
-	int i;
+	int err, i;
 
 	if (!(card->csd.cmdclass & CCC_APP_SPEC)) {
 		pr_warn("%s: card lacks mandatory SD Status function\n",
@@ -246,21 +247,16 @@ static int mmc_read_ssr(struct mmc_card *card)
 		return 0;
 	}
 
-	raw_ssr = kmalloc(sizeof(card->raw_ssr), GFP_KERNEL);
-	if (!raw_ssr)
-		return -ENOMEM;
-
-	if (mmc_app_sd_status(card, raw_ssr)) {
+	err = mmc_app_sd_status(card, card->raw_ssr);
+	if (err) {
 		pr_warn("%s: problem reading SD Status register\n",
 			mmc_hostname(card->host));
-		kfree(raw_ssr);
-		return 0;
+		err = 0;
+		goto out;
 	}
 
-	for (i = 0; i < 16; i++)
-		card->raw_ssr[i] = be32_to_cpu(raw_ssr[i]);
-
-	kfree(raw_ssr);
+	for (i = 0; i < ARRAY_SIZE(card->raw_ssr); i++)
+		card->raw_ssr[i] = be32_to_cpu(card->raw_ssr[i]);
 
 	/*
 	 * UNSTUFF_BITS only works with four u32s so we have to offset the
@@ -282,8 +278,8 @@ static int mmc_read_ssr(struct mmc_card *card)
 				mmc_hostname(card->host));
 		}
 	}
-
-	return 0;
+out:
+	return err;
 }
 
 /*
@@ -680,14 +676,6 @@ MMC_DEV_ATTR(cid, "%08x%08x%08x%08x\n", card->raw_cid[0], card->raw_cid[1],
 MMC_DEV_ATTR(csd, "%08x%08x%08x%08x\n", card->raw_csd[0], card->raw_csd[1],
 	card->raw_csd[2], card->raw_csd[3]);
 MMC_DEV_ATTR(scr, "%08x%08x\n", card->raw_scr[0], card->raw_scr[1]);
-MMC_DEV_ATTR(ssr,
-	"%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x\n",
-		card->raw_ssr[0], card->raw_ssr[1], card->raw_ssr[2],
-		card->raw_ssr[3], card->raw_ssr[4], card->raw_ssr[5],
-		card->raw_ssr[6], card->raw_ssr[7], card->raw_ssr[8],
-		card->raw_ssr[9], card->raw_ssr[10], card->raw_ssr[11],
-		card->raw_ssr[12], card->raw_ssr[13], card->raw_ssr[14],
-		card->raw_ssr[15]);
 MMC_DEV_ATTR(date, "%02d/%04d\n", card->cid.month, card->cid.year);
 MMC_DEV_ATTR(erase_size, "%u\n", card->erase_size << 9);
 MMC_DEV_ATTR(preferred_erase_size, "%u\n", card->pref_erase << 9);
@@ -697,30 +685,18 @@ MMC_DEV_ATTR(manfid, "0x%06x\n", card->cid.manfid);
 MMC_DEV_ATTR(name, "%s\n", card->cid.prod_name);
 MMC_DEV_ATTR(oemid, "0x%04x\n", card->cid.oemid);
 MMC_DEV_ATTR(serial, "0x%08x\n", card->cid.serial);
-MMC_DEV_ATTR(ocr, "0x%08x\n", card->ocr);
-
-
-static ssize_t mmc_dsr_show(struct device *dev,
-                           struct device_attribute *attr,
-                           char *buf)
-{
-       struct mmc_card *card = mmc_dev_to_card(dev);
-       struct mmc_host *host = card->host;
-
-       if (card->csd.dsr_imp && host->dsr_req)
-               return sprintf(buf, "0x%x\n", host->dsr);
-       else
-               /* return default DSR value */
-               return sprintf(buf, "0x%x\n", 0x404);
-}
-
-static DEVICE_ATTR(dsr, S_IRUGO, mmc_dsr_show, NULL);
+MMC_DEV_ATTR(ssr,
+	"%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x\n",
+	card->raw_ssr[0], card->raw_ssr[1], card->raw_ssr[2], card->raw_ssr[3],
+	card->raw_ssr[4], card->raw_ssr[5], card->raw_ssr[6], card->raw_ssr[7],
+	card->raw_ssr[8], card->raw_ssr[9], card->raw_ssr[10],
+	card->raw_ssr[11], card->raw_ssr[12], card->raw_ssr[13],
+	card->raw_ssr[14], card->raw_ssr[15]);
 
 static struct attribute *sd_std_attrs[] = {
 	&dev_attr_cid.attr,
 	&dev_attr_csd.attr,
 	&dev_attr_scr.attr,
-	&dev_attr_ssr.attr,
 	&dev_attr_date.attr,
 	&dev_attr_erase_size.attr,
 	&dev_attr_preferred_erase_size.attr,
@@ -730,8 +706,7 @@ static struct attribute *sd_std_attrs[] = {
 	&dev_attr_name.attr,
 	&dev_attr_oemid.attr,
 	&dev_attr_serial.attr,
-	&dev_attr_ocr.attr,
-	&dev_attr_dsr.attr,
+	&dev_attr_ssr.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(sd_std);
@@ -1180,8 +1155,16 @@ out:
  */
 static int mmc_sd_resume(struct mmc_host *host)
 {
+	int err = 0;
+
+	if (!(host->caps & MMC_CAP_RUNTIME_RESUME)) {
+		err = _mmc_sd_resume(host);
+		pm_runtime_set_active(&host->card->dev);
+		pm_runtime_mark_last_busy(&host->card->dev);
+	}
 	pm_runtime_enable(&host->card->dev);
-	return 0;
+
+	return err;
 }
 
 /*
@@ -1209,9 +1192,12 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 {
 	int err;
 
+	if (!(host->caps & (MMC_CAP_AGGRESSIVE_PM | MMC_CAP_RUNTIME_RESUME)))
+		return 0;
+
 	err = _mmc_sd_resume(host);
-	if (err && err != -ENOMEDIUM)
-		pr_err("%s: error %d doing runtime resume\n",
+	if (err)
+		pr_err("%s: error %d doing aggressive resume\n",
 			mmc_hostname(host), err);
 
 	return 0;

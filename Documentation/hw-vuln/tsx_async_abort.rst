@@ -167,11 +167,6 @@ the option "tsx_async_abort=". The valid arguments for this option are:
                 systems which are MDS-affected and deploy MDS mitigation,
                 TAA is also mitigated. Specifying this option on those
                 systems will have no effect.
-
-  full,nosmt    The same as tsx_async_abort=full, with SMT disabled on
-                vulnerable CPUs that have TSX enabled. This is the complete
-                mitigation. When TSX is disabled, SMT is not disabled because
-                CPU is not vulnerable to cross-thread TAA attacks.
   ============  =============================================================
 
 Not specifying this option is equivalent to "tsx_async_abort=full". For
@@ -215,13 +210,10 @@ affected platforms tsx=auto is equivalent to tsx=off and the result will be:
   tsx=on     tsx_async_abort=full         The system will use VERW to clear CPU
                                           buffers. Cross-thread attacks are still
 					  possible on SMT machines.
-  tsx=on     tsx_async_abort=full,nosmt   As above, cross-thread attacks on SMT
-                                          mitigated.
   tsx=on     tsx_async_abort=off          The system is vulnerable.
   tsx=off    tsx_async_abort=full         TSX might be disabled if microcode
                                           provides a TSX control MSR. If so,
 					  system is not vulnerable.
-  tsx=off    tsx_async_abort=full,nosmt   Ditto
   tsx=off    tsx_async_abort=off          ditto
   =========  ==========================   =========================================
 

@@ -37,6 +37,17 @@
 #include <asm/tls.h>
 #include <asm/vdso.h>
 
+#include <linux/threads.h>
+#include <linux/smp.h>
+#include <asm/mach_avm.h>
+
+#include <avm/profile/profile.h>
+#include <avm/power/power.h>
+
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 #ifdef CONFIG_CC_STACKPROTECTOR
 #include <linux/stackprotector.h>
 unsigned long __stack_chk_guard __read_mostly;
@@ -66,10 +77,14 @@ void (*arm_pm_idle)(void);
 
 void arch_cpu_idle(void)
 {
+	avm_cpu_wait_start();
+
 	if (arm_pm_idle)
-		arm_pm_idle();
+	arm_pm_idle();
 	else
-		cpu_do_idle();
+	cpu_do_idle();
+
+	avm_cpu_wait_end();
 	local_irq_enable();
 }
 
@@ -96,23 +111,19 @@ void __show_regs(struct pt_regs *regs)
 	unsigned long flags;
 	char buf[64];
 #ifndef CONFIG_CPU_V7M
-	unsigned int domain, fs;
+	unsigned int domain;
 #ifdef CONFIG_CPU_SW_DOMAIN_PAN
 	/*
 	 * Get the domain register for the parent context. In user
 	 * mode, we don't save the DACR, so lets use what it should
 	 * be. For other modes, we place it after the pt_regs struct.
 	 */
-	if (user_mode(regs)) {
+	if (user_mode(regs))
 		domain = DACR_UACCESS_ENABLE;
-		fs = get_fs();
-	} else {
-		domain = to_svc_pt_regs(regs)->dacr;
-		fs = to_svc_pt_regs(regs)->addr_limit;
-	}
+	else
+		domain = *(unsigned int *)(regs + 1);
 #else
 	domain = get_domain();
-	fs = get_fs();
 #endif
 #endif
 
@@ -148,7 +159,7 @@ void __show_regs(struct pt_regs *regs)
 		if ((domain & domain_mask(DOMAIN_USER)) ==
 		    domain_val(DOMAIN_USER, DOMAIN_NOACCESS))
 			segment = "none";
-		else if (fs == get_ds())
+		else if (get_fs() == get_ds())
 			segment = "kernel";
 		else
 			segment = "user";
@@ -182,6 +193,9 @@ void __show_regs(struct pt_regs *regs)
 		printk("Control: %08x%s\n", ctrl, buf);
 	}
 #endif
+#if defined(CONFIG_AVM_ENHANCED)
+	show_register_memoryclassifier(regs);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 void show_regs(struct pt_regs * regs)
@@ -197,9 +211,9 @@ EXPORT_SYMBOL_GPL(thread_notify_head);
 /*
  * Free current thread data structures etc..
  */
-void exit_thread(struct task_struct *tsk)
+void exit_thread(void)
 {
-	thread_notify(THREAD_NOTIFY_EXIT, task_thread_info(tsk));
+	thread_notify(THREAD_NOTIFY_EXIT, current_thread_info());
 }
 
 void flush_thread(void)
@@ -318,7 +332,8 @@ unsigned long get_wchan(struct task_struct *p)
 
 unsigned long arch_randomize_brk(struct mm_struct *mm)
 {
-	return randomize_page(mm->brk, 0x02000000);
+	unsigned long range_end = mm->brk + 0x02000000;
+	return randomize_range(mm->brk, range_end, 0) ? : mm->brk;
 }
 
 #ifdef CONFIG_MMU
@@ -423,8 +438,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	npages = 1; /* for sigpage */
 	npages += vdso_total_pages;
 
-	if (down_write_killable(&mm->mmap_sem))
-		return -EINTR;
+	down_write(&mm->mmap_sem);
 	hint = sigpage_addr(mm, npages);
 	addr = get_unmapped_area(NULL, hint, npages << PAGE_SHIFT, 0, 0);
 	if (IS_ERR_VALUE(addr)) {
