@@ -2,7 +2,7 @@
 #define __AVM_NET_PHY_WASP_
 
 #include <avmnet_module.h>
-#include <linux_avmnet.h>
+#include <avm/net/net.h>
 
 int avmnet_phy_wasp_init(avmnet_module_t *this);
 int avmnet_phy_wasp_setup(avmnet_module_t *this);

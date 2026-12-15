@@ -21,12 +21,12 @@
 #include <linux/regmap.h>
 #include <linux/remoteproc.h>
 #include <linux/reset.h>
+#include <linux/qcom_scm.h>
 #include <linux/soc/qcom/mdt_loader.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
 
 #include "qcom_common.h"
-#include "qcom_pil_info.h"
 #include "qcom_q6v5.h"
 #include "remoteproc_internal.h"
 
@@ -47,20 +47,15 @@
 #define LPASS_PWR_ON_REG		0x10
 #define LPASS_HALTREQ_REG		0x0
 
-#define QDSP6SS_XO_CBCR		0x38
-#define QDSP6SS_CORE_CBCR	0x20
-#define QDSP6SS_SLEEP_CBCR	0x3c
+#define ADSP_PAS_ID		1
+#define ADSP_RESET_CMD_ID	0x18
+#define DEBUG_ADSP_BREAK_AT_START	1
 
-struct adsp_pil_data {
-	int crash_reason_smem;
-	const char *firmware_name;
-
-	const char *ssr_name;
-	const char *sysmon_name;
-	int ssctl_id;
-
-	const char **clk_ids;
-	int num_clks;
+static int debug_adsp;
+/* list of clocks required by ADSP PIL */
+static const char * const adsp_clk_id[] = {
+	"sway_cbcr", "lpass_aon", "lpass_ahbs_aon_cbcr", "lpass_ahbm_aon_cbcr",
+	"qdsp6ss_xo", "qdsp6ss_sleep", "qdsp6ss_core",
 };
 
 struct qcom_adsp {
@@ -72,18 +67,17 @@ struct qcom_adsp {
 	struct clk *xo;
 
 	int num_clks;
-	struct clk_bulk_data *clks;
+	struct clk *clks[ARRAY_SIZE(adsp_clk_id)];
 
 	void __iomem *qdsp6ss_base;
 
 	struct reset_control *pdc_sync_reset;
-	struct reset_control *restart;
+	struct reset_control *cc_lpass_restart;
 
 	struct regmap *halt_map;
 	unsigned int halt_lpass;
 
 	int crash_reason_smem;
-	const char *info_name;
 
 	struct completion start_done;
 	struct completion stop_done;
@@ -98,6 +92,88 @@ struct qcom_adsp {
 	struct qcom_sysmon *sysmon;
 };
 
+struct adsp_pil_data {
+	int crash_reason_smem;
+	const char *firmware_name;
+
+	const char *ssr_name;
+	const char *sysmon_name;
+	int ssctl_id;
+	int (*init_clock)(struct qcom_adsp *);
+	int (*init_reset)(struct qcom_adsp *);
+	int (*init_mmio)(struct qcom_adsp *, struct platform_device *);
+	void (*handover)(struct qcom_q6v5 *);
+	const struct rproc_ops *adsp_ops;
+};
+
+#ifdef CONFIG_CNSS2
+static int start_q6(const struct subsys_desc *subsys)
+{
+	struct qcom_q6v5 *q6v5 = subsys_to_pdata(subsys);
+	struct rproc *rproc = q6v5->rproc;
+	int ret = 0;
+
+	ret = rproc_boot(rproc);
+	if (ret)
+		pr_err("couldn't boot q6v5: %d\n", ret);
+	else
+		q6v5->running = true;
+
+	return ret;
+}
+
+static int stop_q6(const struct subsys_desc *subsys, bool force_stop)
+{
+	struct qcom_q6v5 *q6v5 = subsys_to_pdata(subsys);
+	struct rproc *rproc = q6v5->rproc;
+	int ret = 0;
+
+	rproc_shutdown(rproc);
+
+	q6v5->running = false;
+	return ret;
+}
+#endif
+
+static void adsp_clk_bulk_disable_unprepare(int count, struct qcom_adsp *adsp)
+{
+	int i;
+
+	for (i = 0; i < count; i++) {
+		clk_disable_unprepare(adsp->clks[i]);
+		devm_clk_put(adsp->dev, adsp->clks[i]);
+	}
+}
+
+static int adsp_clk_bulk_prepare_enable(int count, struct qcom_adsp *adsp)
+{
+	int i, ret;
+
+	for (i = 0; i < count; i++) {
+		adsp->clks[i] = devm_clk_get(adsp->dev, adsp_clk_id[i]);
+		if (IS_ERR(adsp->clks[i])) {
+			pr_err("%s unable to get clk %s\n",
+					__func__, adsp_clk_id[i]);
+			ret = PTR_ERR(adsp->clks[i]);
+			goto disable_clk;
+		}
+		ret = clk_prepare_enable(adsp->clks[i]);
+		if (ret) {
+			pr_err("%s unable to enable clk %s\n",
+					__func__, adsp_clk_id[i]);
+			goto put_disable_clk;
+		}
+	}
+
+	return 0;
+
+put_disable_clk:
+	devm_clk_put(adsp->dev, adsp->clks[i]);
+disable_clk:
+	adsp_clk_bulk_disable_unprepare(i, adsp);
+	return ret;
+}
+
 static int qcom_adsp_shutdown(struct qcom_adsp *adsp)
 {
 	unsigned long timeout;
@@ -109,7 +185,7 @@ static int qcom_adsp_shutdown(struct qcom_adsp *adsp)
 	val |= 0x1;
 	writel(val, adsp->qdsp6ss_base + RET_CFG_REG);
 
-	clk_bulk_disable_unprepare(adsp->num_clks, adsp->clks);
+	adsp_clk_bulk_disable_unprepare(adsp->num_clks, adsp);
 
 	/* QDSP6 master port needs to be explicitly halted */
 	ret = regmap_read(adsp->halt_map,
@@ -146,7 +222,7 @@ reset:
 	/* Assert the LPASS PDC Reset */
 	reset_control_assert(adsp->pdc_sync_reset);
 	/* Place the LPASS processor into reset */
-	reset_control_assert(adsp->restart);
+	reset_control_assert(adsp->cc_lpass_restart);
 	/* wait after asserting subsystem restart from AOSS */
 	usleep_range(200, 300);
 
@@ -156,26 +232,56 @@ reset:
 	/* De-assert the LPASS PDC Reset */
 	reset_control_deassert(adsp->pdc_sync_reset);
 	/* Remove the LPASS reset */
-	reset_control_deassert(adsp->restart);
+	reset_control_deassert(adsp->cc_lpass_restart);
 	/* wait after de-asserting subsystem restart from AOSS */
 	usleep_range(200, 300);
 
 	return 0;
 }
 
-static int adsp_load(struct rproc *rproc, const struct firmware *fw)
+static int ipq6018_adsp_load(struct rproc *rproc, const struct firmware *fw)
 {
 	struct qcom_adsp *adsp = (struct qcom_adsp *)rproc->priv;
 	int ret;
 
-	ret = qcom_mdt_load_no_init(adsp->dev, fw, rproc->firmware, 0,
-				    adsp->mem_region, adsp->mem_phys,
-				    adsp->mem_size, &adsp->mem_reloc);
-	if (ret)
+	ret = qcom_scm_pas_init_image(ADSP_PAS_ID, fw->data, fw->size);
+	if (ret) {
+		dev_err(adsp->dev, "image auth failed\n");
 		return ret;
+	}
 
-	qcom_pil_info_store(adsp->info_name, adsp->mem_phys, adsp->mem_size);
+	return qcom_mdt_load_no_init(adsp->dev, fw, rproc->firmware, 0,
+			     adsp->mem_region, adsp->mem_phys, adsp->mem_size,
+			     &adsp->mem_reloc);
+}
 
+static int adsp_load(struct rproc *rproc, const struct firmware *fw)
+{
+	struct qcom_adsp *adsp = (struct qcom_adsp *)rproc->priv;
+
+	return qcom_mdt_load_no_init(adsp->dev, fw, rproc->firmware, 0,
+			     adsp->mem_region, adsp->mem_phys, adsp->mem_size,
+			     &adsp->mem_reloc);
+}
+
+static int ipq6018_adsp_start(struct rproc *rproc)
+{
+	struct qcom_adsp *adsp = (struct qcom_adsp *)rproc->priv;
+	int ret;
+
+	ret = qcom_scm_pas_auth_and_reset(ADSP_PAS_ID,
+		(debug_adsp & DEBUG_ADSP_BREAK_AT_START),
+			ADSP_RESET_CMD_ID);
+	if (ret) {
+		dev_err(adsp->dev, "q6-adsp reset failed\n");
+		return ret;
+	}
+
+	ret = qcom_q6v5_wait_for_start(&adsp->q6v5, msecs_to_jiffies(5 * HZ));
+	if (ret == -ETIMEDOUT) {
+		dev_err(adsp->dev, "start timed out\n");
+		return ret;
+	}
 	return 0;
 }
 
@@ -191,27 +297,15 @@ static int adsp_start(struct rproc *rproc)
 	if (ret)
 		goto disable_irqs;
 
-	dev_pm_genpd_set_performance_state(adsp->dev, INT_MAX);
 	ret = pm_runtime_get_sync(adsp->dev);
-	if (ret) {
-		pm_runtime_put_noidle(adsp->dev);
+	if (ret)
 		goto disable_xo_clk;
-	}
 
-	ret = clk_bulk_prepare_enable(adsp->num_clks, adsp->clks);
+	ret = adsp_clk_bulk_prepare_enable(adsp->num_clks, adsp);
 	if (ret) {
 		dev_err(adsp->dev, "adsp clk_enable failed\n");
 		goto disable_power_domain;
 	}
-
-	/* Enable the XO clock */
-	writel(1, adsp->qdsp6ss_base + QDSP6SS_XO_CBCR);
-
-	/* Enable the QDSP6SS sleep clock */
-	writel(1, adsp->qdsp6ss_base + QDSP6SS_SLEEP_CBCR);
-
-	/* Enable the QDSP6 core clock */
-	writel(1, adsp->qdsp6ss_base + QDSP6SS_CORE_CBCR);
 
 	/* Program boot address */
 	writel(adsp->mem_phys >> 4, adsp->qdsp6ss_base + RST_EVB_REG);
@@ -239,9 +333,8 @@ static int adsp_start(struct rproc *rproc)
 	return 0;
 
 disable_adsp_clks:
-	clk_bulk_disable_unprepare(adsp->num_clks, adsp->clks);
+	adsp_clk_bulk_disable_unprepare(adsp->num_clks, adsp);
 disable_power_domain:
-	dev_pm_genpd_set_performance_state(adsp->dev, 0);
 	pm_runtime_put(adsp->dev);
 disable_xo_clk:
 	clk_disable_unprepare(adsp->xo);
@@ -256,8 +349,23 @@ static void qcom_adsp_pil_handover(struct qcom_q6v5 *q6v5)
 	struct qcom_adsp *adsp = container_of(q6v5, struct qcom_adsp, q6v5);
 
 	clk_disable_unprepare(adsp->xo);
-	dev_pm_genpd_set_performance_state(adsp->dev, 0);
 	pm_runtime_put(adsp->dev);
+}
+
+static int ipq6018_adsp_stop(struct rproc *rproc)
+{
+	struct qcom_adsp *adsp = (struct qcom_adsp *)rproc->priv;
+	int ret;
+
+	ret = qcom_q6v5_request_stop(&adsp->q6v5);
+	if (ret == -ETIMEDOUT)
+		dev_err(adsp->dev, "timed out on wait\n");
+
+	ret = qcom_scm_pas_shutdown(ADSP_PAS_ID);
+	if (ret)
+		dev_err(adsp->dev, "failed to shutdown adsp%d\n", ret);
+
+	return ret;
 }
 
 static int adsp_stop(struct rproc *rproc)
@@ -266,7 +374,7 @@ static int adsp_stop(struct rproc *rproc)
 	int handover;
 	int ret;
 
-	ret = qcom_q6v5_request_stop(&adsp->q6v5, adsp->sysmon);
+	ret = qcom_q6v5_request_stop(&adsp->q6v5);
 	if (ret == -ETIMEDOUT)
 		dev_err(adsp->dev, "timed out on wait\n");
 
@@ -281,7 +389,7 @@ static int adsp_stop(struct rproc *rproc)
 	return ret;
 }
 
-static void *adsp_da_to_va(struct rproc *rproc, u64 da, size_t len, bool *is_iomem)
+static void *adsp_da_to_va(struct rproc *rproc, u64 da, int len)
 {
 	struct qcom_adsp *adsp = (struct qcom_adsp *)rproc->priv;
 	int offset;
@@ -293,26 +401,25 @@ static void *adsp_da_to_va(struct rproc *rproc, u64 da, size_t len, bool *is_iom
 	return adsp->mem_region + offset;
 }
 
-static unsigned long adsp_panic(struct rproc *rproc)
-{
-	struct qcom_adsp *adsp = rproc->priv;
-
-	return qcom_q6v5_panic(&adsp->q6v5);
-}
-
 static const struct rproc_ops adsp_ops = {
 	.start = adsp_start,
 	.stop = adsp_stop,
 	.da_to_va = adsp_da_to_va,
 	.parse_fw = qcom_register_dump_segments,
 	.load = adsp_load,
-	.panic = adsp_panic,
 };
 
-static int adsp_init_clock(struct qcom_adsp *adsp, const char **clk_ids)
+static const struct rproc_ops ipq6018_adsp_ops = {
+	.start = ipq6018_adsp_start,
+	.stop = ipq6018_adsp_stop,
+	.da_to_va = adsp_da_to_va,
+	.parse_fw = qcom_register_dump_segments,
+	.load = ipq6018_adsp_load,
+};
+
+static int adsp_init_clock(struct qcom_adsp *adsp)
 {
-	int num_clks = 0;
-	int i, ret;
+	int ret;
 
 	adsp->xo = devm_clk_get(adsp->dev, "xo");
 	if (IS_ERR(adsp->xo)) {
@@ -322,39 +429,25 @@ static int adsp_init_clock(struct qcom_adsp *adsp, const char **clk_ids)
 		return ret;
 	}
 
-	for (i = 0; clk_ids[i]; i++)
-		num_clks++;
+	adsp->num_clks = ARRAY_SIZE(adsp_clk_id);
 
-	adsp->num_clks = num_clks;
-	adsp->clks = devm_kcalloc(adsp->dev, adsp->num_clks,
-				sizeof(*adsp->clks), GFP_KERNEL);
-	if (!adsp->clks)
-		return -ENOMEM;
-
-	for (i = 0; i < adsp->num_clks; i++)
-		adsp->clks[i].id = clk_ids[i];
-
-	return devm_clk_bulk_get(adsp->dev, adsp->num_clks, adsp->clks);
+	return 0;
 }
 
 static int adsp_init_reset(struct qcom_adsp *adsp)
 {
-	adsp->pdc_sync_reset = devm_reset_control_get_optional_exclusive(adsp->dev,
+	adsp->pdc_sync_reset = devm_reset_control_get(adsp->dev,
 			"pdc_sync");
 	if (IS_ERR(adsp->pdc_sync_reset)) {
 		dev_err(adsp->dev, "failed to acquire pdc_sync reset\n");
 		return PTR_ERR(adsp->pdc_sync_reset);
 	}
 
-	adsp->restart = devm_reset_control_get_optional_exclusive(adsp->dev, "restart");
-
-	/* Fall back to the  old "cc_lpass" if "restart" is absent */
-	if (!adsp->restart)
-		adsp->restart = devm_reset_control_get_exclusive(adsp->dev, "cc_lpass");
-
-	if (IS_ERR(adsp->restart)) {
-		dev_err(adsp->dev, "failed to acquire restart\n");
-		return PTR_ERR(adsp->restart);
+	adsp->cc_lpass_restart = devm_reset_control_get(adsp->dev,
+			"cc_lpass");
+	if (IS_ERR(adsp->cc_lpass_restart)) {
+		dev_err(adsp->dev, "failed to acquire cc_lpass restart\n");
+		return PTR_ERR(adsp->cc_lpass_restart);
 	}
 
 	return 0;
@@ -364,9 +457,17 @@ static int adsp_init_mmio(struct qcom_adsp *adsp,
 				struct platform_device *pdev)
 {
 	struct device_node *syscon;
+	struct resource *res;
 	int ret;
 
-	adsp->qdsp6ss_base = devm_platform_ioremap_resource(pdev, 0);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (IS_ERR_OR_NULL(res)) {
+		dev_err(adsp->dev, "memory resource not available\n");
+		return -EINVAL;
+	}
+
+	adsp->qdsp6ss_base = devm_ioremap(&pdev->dev, res->start,
+						resource_size(res));
 	if (IS_ERR(adsp->qdsp6ss_base)) {
 		dev_err(adsp->dev, "failed to map QDSP6SS registers\n");
 		return PTR_ERR(adsp->qdsp6ss_base);
@@ -406,7 +507,6 @@ static int adsp_alloc_memory_region(struct qcom_adsp *adsp)
 	}
 
 	ret = of_address_to_resource(node, 0, &r);
-	of_node_put(node);
 	if (ret)
 		return ret;
 
@@ -427,6 +527,7 @@ static int adsp_probe(struct platform_device *pdev)
 {
 	const struct adsp_pil_data *desc;
 	struct qcom_adsp *adsp;
+	struct qcom_q6v5 *q6v5;
 	struct rproc *rproc;
 	int ret;
 
@@ -434,53 +535,80 @@ static int adsp_probe(struct platform_device *pdev)
 	if (!desc)
 		return -EINVAL;
 
-	rproc = rproc_alloc(&pdev->dev, pdev->name, &adsp_ops,
+	rproc = rproc_alloc(&pdev->dev, pdev->name, desc->adsp_ops,
 			    desc->firmware_name, sizeof(*adsp));
 	if (!rproc) {
 		dev_err(&pdev->dev, "unable to allocate remoteproc\n");
 		return -ENOMEM;
 	}
-	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
 
 	adsp = (struct qcom_adsp *)rproc->priv;
 	adsp->dev = &pdev->dev;
 	adsp->rproc = rproc;
-	adsp->info_name = desc->sysmon_name;
 	platform_set_drvdata(pdev, adsp);
 
 	ret = adsp_alloc_memory_region(adsp);
 	if (ret)
 		goto free_rproc;
 
-	ret = adsp_init_clock(adsp, desc->clk_ids);
-	if (ret)
-		goto free_rproc;
+	if (desc->init_clock) {
+		ret = desc->init_clock(adsp);
+		if (ret)
+			goto free_rproc;
+	}
 
 	pm_runtime_enable(adsp->dev);
 
-	ret = adsp_init_reset(adsp);
-	if (ret)
-		goto disable_pm;
-
-	ret = adsp_init_mmio(adsp, pdev);
-	if (ret)
-		goto disable_pm;
-
-	ret = qcom_q6v5_init(&adsp->q6v5, pdev, rproc, desc->crash_reason_smem,
-			     qcom_adsp_pil_handover);
-	if (ret)
-		goto disable_pm;
-
-	qcom_add_glink_subdev(rproc, &adsp->glink_subdev, desc->ssr_name);
-	qcom_add_ssr_subdev(rproc, &adsp->ssr_subdev, desc->ssr_name);
-	adsp->sysmon = qcom_add_sysmon_subdev(rproc,
-					      desc->sysmon_name,
-					      desc->ssctl_id);
-	if (IS_ERR(adsp->sysmon)) {
-		ret = PTR_ERR(adsp->sysmon);
-		goto disable_pm;
+	if (desc->init_reset) {
+		ret = desc->init_reset(adsp);
+		if (ret)
+			goto disable_pm;
 	}
 
+	if (desc->init_mmio) {
+		ret = desc->init_mmio(adsp, pdev);
+		if (ret)
+			goto disable_pm;
+	}
+
+	q6v5 = &adsp->q6v5;
+	ret = qcom_q6v5_init(q6v5, pdev, rproc, desc->crash_reason_smem,
+			     desc->handover);
+	if (ret)
+		goto disable_pm;
+
+	qcom_add_glink_subdev(rproc, &adsp->glink_subdev);
+	qcom_add_ssr_subdev(rproc, &adsp->ssr_subdev, desc->ssr_name);
+
+	if (desc->ssctl_id)
+		adsp->sysmon = qcom_add_sysmon_subdev(rproc,
+						      desc->sysmon_name,
+						      desc->ssctl_id);
+#ifdef CONFIG_CNSS2
+	/*
+	 * subsys-register
+	 */
+	q6v5->subsys_desc.is_not_loadable = 0;
+	q6v5->subsys_desc.name = "q6v6-adsp";
+	q6v5->subsys_desc.dev = &pdev->dev;
+	q6v5->subsys_desc.owner = THIS_MODULE;
+	q6v5->subsys_desc.shutdown = stop_q6;
+	q6v5->subsys_desc.powerup = start_q6;
+	q6v5->subsys_desc.ramdump = NULL;
+	q6v5->subsys_desc.err_fatal_handler = q6v5_fatal_interrupt;
+	q6v5->subsys_desc.stop_ack_handler = q6v5_ready_interrupt;
+	q6v5->subsys_desc.wdog_bite_handler = q6v5_wdog_interrupt;
+
+	q6v5->subsys = subsys_register(&q6v5->subsys_desc);
+	if (IS_ERR(q6v5->subsys)) {
+		dev_err(&pdev->dev, "failed to register with ssr\n");
+		ret = PTR_ERR(q6v5->subsys);
+		goto free_rproc;
+	}
+	dev_info(adsp->dev, "ssr registeration success %s\n",
+					q6v5->subsys_desc.name);
+#endif
+	rproc->auto_boot = false;
 	ret = rproc_add(rproc);
 	if (ret)
 		goto disable_pm;
@@ -499,6 +627,9 @@ static int adsp_remove(struct platform_device *pdev)
 {
 	struct qcom_adsp *adsp = platform_get_drvdata(pdev);
 
+#ifdef CONFIG_CNSS2
+	subsys_unregister(adsp->q6v5.subsys);
+#endif
 	rproc_del(adsp->rproc);
 
 	qcom_remove_glink_subdev(adsp->rproc, &adsp->glink_subdev);
@@ -510,35 +641,29 @@ static int adsp_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static const struct adsp_pil_data adsp_resource_init = {
+static const struct adsp_pil_data sdm845_adsp_resource_init = {
 	.crash_reason_smem = 423,
 	.firmware_name = "adsp.mdt",
 	.ssr_name = "lpass",
 	.sysmon_name = "adsp",
 	.ssctl_id = 0x14,
-	.clk_ids = (const char*[]) {
-		"sway_cbcr", "lpass_ahbs_aon_cbcr", "lpass_ahbm_aon_cbcr",
-		"qdsp6ss_xo", "qdsp6ss_sleep", "qdsp6ss_core", NULL
-	},
-	.num_clks = 7,
+	.init_clock = adsp_init_clock,
+	.init_reset = adsp_init_reset,
+	.init_mmio = adsp_init_mmio,
+	.handover = qcom_adsp_pil_handover,
+	.adsp_ops = &adsp_ops,
 };
 
-static const struct adsp_pil_data cdsp_resource_init = {
-	.crash_reason_smem = 601,
-	.firmware_name = "cdsp.mdt",
-	.ssr_name = "cdsp",
-	.sysmon_name = "cdsp",
-	.ssctl_id = 0x17,
-	.clk_ids = (const char*[]) {
-		"sway", "tbu", "bimc", "ahb_aon", "q6ss_slave", "q6ss_master",
-		"q6_axim", NULL
-	},
-	.num_clks = 7,
+static const struct adsp_pil_data ipq6018_adsp_resource_init = {
+	.crash_reason_smem = 423,
+	.firmware_name = "IPQ6018/adsp.mdt",
+	.ssr_name = "adsp",
+	.adsp_ops = &ipq6018_adsp_ops,
 };
 
 static const struct of_device_id adsp_of_match[] = {
-	{ .compatible = "qcom,qcs404-cdsp-pil", .data = &cdsp_resource_init },
-	{ .compatible = "qcom,sdm845-adsp-pil", .data = &adsp_resource_init },
+	{ .compatible = "qcom,sdm845-adsp-pil", .data = &sdm845_adsp_resource_init },
+	{ .compatible = "qcom,ipq6018-adsp-pil", .data = &ipq6018_adsp_resource_init},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);
@@ -553,5 +678,6 @@ static struct platform_driver adsp_pil_driver = {
 };
 
 module_platform_driver(adsp_pil_driver);
-MODULE_DESCRIPTION("QTI SDM845 ADSP Peripheral Image Loader");
+MODULE_DESCRIPTION("QTI ADSP Peripheral Image Loader");
 MODULE_LICENSE("GPL v2");
+module_param(debug_adsp, int, 0644);

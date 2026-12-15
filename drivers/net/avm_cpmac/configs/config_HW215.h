@@ -34,6 +34,11 @@ avmnet_device_t avmnet_hw215_avm_device_0 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8326_rmon_cnt,
+                        },
 };
 
 avmnet_device_t *avmnet_hw215_avm_devices[] = {

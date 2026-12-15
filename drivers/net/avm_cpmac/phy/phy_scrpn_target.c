@@ -23,14 +23,9 @@
 #include <avmnet_config.h>
 #include "phy_scrpn_target.h"
 
-static void renew_mdio_slave_content(struct avmnet_phy_scrpn_tgt_context * ctxt);
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_scrpn_tgt_init(avmnet_module_t *this)
-{
-    int i, result;
-
+int avmnet_phy_scrpn_tgt_init(avmnet_module_t *this) {
     AVMNET_INFO("[%s] Init on module %s called.\n", __func__, this->name);
     /* We do not need to store additional data */
     this->priv = NULL;
@@ -40,9 +35,8 @@ int avmnet_phy_scrpn_tgt_init(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_scrpn_tgt_setup(avmnet_module_t *this)
-{
-    int i, result;
+int avmnet_phy_scrpn_tgt_setup(avmnet_module_t *this) {
+    int result;
     AVMNET_INFO("[%s] Setup on module %s called.\n", __func__, this->name);
 
     /*
@@ -58,35 +52,29 @@ int avmnet_phy_scrpn_tgt_setup(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_scrpn_tgt_exit(avmnet_module_t *this)
-{
-    int i, result;
-    
+int avmnet_phy_scrpn_tgt_exit(avmnet_module_t *this) {
     AVMNET_INFO("[%s] Init on module %s called.\n", __func__, this->name);
-    
+
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_phy_scrpn_tgt_setup_irq(avmnet_module_t *this __attribute__ ((unused)),
-                                unsigned int on __attribute__ ((unused)))
-{
+                                unsigned int on __attribute__ ((unused))) {
     /* No IRQ available */
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int avmnet_phy_scrpn_tgt_reg_read(avmnet_module_t *this, unsigned int addr, unsigned int reg)
-{
+unsigned int avmnet_phy_scrpn_tgt_reg_read(avmnet_module_t *this, unsigned int addr, unsigned int reg) {
     return this->parent->reg_read(this->parent, addr, reg);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_scrpn_tgt_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val)
-{
+int avmnet_phy_scrpn_tgt_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val) {
     return this->parent->reg_write(this->parent, addr, reg, val);
 }
 
@@ -110,34 +98,31 @@ int avmnet_phy_scrpn_tgt_trylock(avmnet_module_t *this) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_phy_scrpn_tgt_status_changed(avmnet_module_t *this, avmnet_module_t *caller)
-{
+void avmnet_phy_scrpn_tgt_status_changed(avmnet_module_t *this, avmnet_module_t *caller) {
     /* We have no childs */
     return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_scrpn_tgt_poll(avmnet_module_t *this)
-{
+int avmnet_phy_scrpn_tgt_poll(avmnet_module_t *this) {
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_phy_scrpn_tgt_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
-                                avmnet_linkstatus_t status)
-{
+                                avmnet_linkstatus_t status) {
     return this->parent->set_status(this->parent, device_id, status);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_phy_scrpn_tgt_powerdown(avmnet_module_t *this) {
+    avmnet_linkstatus_t status;
 
     AVMNET_INFO("[%s] Powerdown on module %s called.\n", __func__, this->name);
- 
-    avmnet_linkstatus_t status;
+
     status.Status = 0;
     this->parent->set_status(this->parent, this->device_id, status);
 
@@ -147,7 +132,6 @@ int avmnet_phy_scrpn_tgt_powerdown(avmnet_module_t *this) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_phy_scrpn_tgt_powerup(avmnet_module_t *this) {
-
     avmnet_linkstatus_t status;
 
     AVMNET_INFO("[%s] Powerup on module %s called.\n", __func__, this->name);

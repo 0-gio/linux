@@ -2,12 +2,12 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.141.1.9-release_smart24-v1.141.9
-# while generating for atomp7
+# while generating for cortexa9
 #
-ARCH = x86
+ARCH = arm
 export ARCH
 
-CROSS_COMPILE = i686-buildroot-linux-gnu-
+CROSS_COMPILE = arm-buildroot-linux-uclibcgnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -26,7 +26,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.atomp7
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that

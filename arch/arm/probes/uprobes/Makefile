@@ -1,2 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-only
+
+KASAN_SANITIZE := n
 obj-$(CONFIG_UPROBES)		+= core.o actions-arm.o

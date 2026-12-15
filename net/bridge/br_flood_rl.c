@@ -55,9 +55,9 @@
  * After the storm ends, it takes ~8s to fully balance the packet credits.
  */
 
-static void br_flood_rl_timer(struct timer_list *t)
+static void br_flood_rl_timer(unsigned long data)
 {
-	struct net_bridge *br = from_timer(br, t, avm_flood_rl_timer);
+	struct net_bridge *br = (struct net_bridge *) data;
 
 	int curr = atomic_read(&br->avm_flood_credits);
 	int diff = br->avm_flood_credits_max - curr;
@@ -121,8 +121,7 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 	.notifier_call = br_flood_rl_dev_event,
 };
 
-int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v,
-		struct netlink_ext_ack *extack)
+ssize_t br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
 	if (v > INT_MAX)
 		return -EINVAL;
@@ -141,7 +140,9 @@ int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v,
 
 void br_flood_rl_setup(struct net_bridge *br)
 {
-	timer_setup(&br->avm_flood_rl_timer, br_flood_rl_timer, 0);
+	setup_timer(&br->avm_flood_rl_timer, br_flood_rl_timer, (unsigned long) br);
+	/* timer slack as an attempt to coalesce the timers of multiple bridges */
+	set_timer_slack(&br->avm_flood_rl_timer, RECOVER_TICK);
 }
 
 int __init br_flood_rl_init(void)

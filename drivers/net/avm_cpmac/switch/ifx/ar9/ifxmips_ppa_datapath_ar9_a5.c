@@ -90,8 +90,8 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <net/xfrm.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
-#include <linux/avmnet.h>
+#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/net/net.h>
 #include <net/pkt_sched.h>
 
 
@@ -107,10 +107,10 @@
 #include <ifx_led.h>
 #include <ifx_dma_core.h>
 #include <ifx_clk.h>
-#include <net/ifx_ppa_api.h>
-#include <net/ifx_ppa_stack_al.h>
-#include <net/ifx_ppa_api_directpath.h>
-#include <net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_stack_al.h>
+#include <avm/net/ifx_ppa_api_directpath.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
 
 #include "ifxmips_ppa_datapath_fw_ar9_a5.h"
 

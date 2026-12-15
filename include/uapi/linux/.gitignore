@@ -1,8 +1,6 @@
 /avm_event.h
 /avm_net_trace_ioctl.h
 /capi_oslib.h
-/capidef.h
 /import_rtp.h
-/new_capi.h
-/rprot_nettty.h
 /tffs.h
+/rprot_nettty.h

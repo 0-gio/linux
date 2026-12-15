@@ -27,24 +27,15 @@
 
 #include <subdev/fb.h>
 
-bool
-nvkm_engine_chsw_load(struct nvkm_engine *engine)
-{
-	if (engine->func->chsw_load)
-		return engine->func->chsw_load(engine);
-	return false;
-}
-
 void
 nvkm_engine_unref(struct nvkm_engine **pengine)
 {
 	struct nvkm_engine *engine = *pengine;
 	if (engine) {
-		if (refcount_dec_and_mutex_lock(&engine->use.refcount, &engine->use.mutex)) {
+		mutex_lock(&engine->subdev.mutex);
+		if (--engine->usecount == 0)
 			nvkm_subdev_fini(&engine->subdev, false);
-			engine->use.enabled = false;
-			mutex_unlock(&engine->use.mutex);
-		}
+		mutex_unlock(&engine->subdev.mutex);
 		*pengine = NULL;
 	}
 }
@@ -52,21 +43,17 @@ nvkm_engine_unref(struct nvkm_engine **pengine)
 struct nvkm_engine *
 nvkm_engine_ref(struct nvkm_engine *engine)
 {
-	int ret;
 	if (engine) {
-		if (!refcount_inc_not_zero(&engine->use.refcount)) {
-			mutex_lock(&engine->use.mutex);
-			if (!refcount_inc_not_zero(&engine->use.refcount)) {
-				engine->use.enabled = true;
-				if ((ret = nvkm_subdev_init(&engine->subdev))) {
-					engine->use.enabled = false;
-					mutex_unlock(&engine->use.mutex);
-					return ERR_PTR(ret);
-				}
-				refcount_set(&engine->use.refcount, 1);
+		mutex_lock(&engine->subdev.mutex);
+		if (++engine->usecount == 1) {
+			int ret = nvkm_subdev_init(&engine->subdev);
+			if (ret) {
+				engine->usecount--;
+				mutex_unlock(&engine->subdev.mutex);
+				return ERR_PTR(ret);
 			}
-			mutex_unlock(&engine->use.mutex);
 		}
+		mutex_unlock(&engine->subdev.mutex);
 	}
 	return engine;
 }
@@ -88,21 +75,6 @@ nvkm_engine_intr(struct nvkm_subdev *subdev)
 }
 
 static int
-nvkm_engine_info(struct nvkm_subdev *subdev, u64 mthd, u64 *data)
-{
-	struct nvkm_engine *engine = nvkm_engine(subdev);
-	if (engine->func->info) {
-		if (!IS_ERR((engine = nvkm_engine_ref(engine)))) {
-			int ret = engine->func->info(engine, mthd, data);
-			nvkm_engine_unref(&engine);
-			return ret;
-		}
-		return PTR_ERR(engine);
-	}
-	return -ENOSYS;
-}
-
-static int
 nvkm_engine_fini(struct nvkm_subdev *subdev, bool suspend)
 {
 	struct nvkm_engine *engine = nvkm_engine(subdev);
@@ -119,7 +91,7 @@ nvkm_engine_init(struct nvkm_subdev *subdev)
 	int ret = 0, i;
 	s64 time;
 
-	if (!engine->use.enabled) {
+	if (!engine->usecount) {
 		nvkm_trace(subdev, "init skipped, engine has no users\n");
 		return ret;
 	}
@@ -146,45 +118,33 @@ nvkm_engine_init(struct nvkm_subdev *subdev)
 	return ret;
 }
 
-static int
-nvkm_engine_preinit(struct nvkm_subdev *subdev)
-{
-	struct nvkm_engine *engine = nvkm_engine(subdev);
-	if (engine->func->preinit)
-		engine->func->preinit(engine);
-	return 0;
-}
-
 static void *
 nvkm_engine_dtor(struct nvkm_subdev *subdev)
 {
 	struct nvkm_engine *engine = nvkm_engine(subdev);
 	if (engine->func->dtor)
 		return engine->func->dtor(engine);
-	mutex_destroy(&engine->use.mutex);
 	return engine;
 }
 
-const struct nvkm_subdev_func
-nvkm_engine = {
+static const struct nvkm_subdev_func
+nvkm_engine_func = {
 	.dtor = nvkm_engine_dtor,
-	.preinit = nvkm_engine_preinit,
 	.init = nvkm_engine_init,
 	.fini = nvkm_engine_fini,
-	.info = nvkm_engine_info,
 	.intr = nvkm_engine_intr,
 };
 
 int
-nvkm_engine_ctor(const struct nvkm_engine_func *func, struct nvkm_device *device,
-		 enum nvkm_subdev_type type, int inst, bool enable, struct nvkm_engine *engine)
+nvkm_engine_ctor(const struct nvkm_engine_func *func,
+		 struct nvkm_device *device, int index, u32 pmc_enable,
+		 bool enable, struct nvkm_engine *engine)
 {
-	nvkm_subdev_ctor(&nvkm_engine, device, type, inst, &engine->subdev);
+	nvkm_subdev_ctor(&nvkm_engine_func, device, index,
+			 pmc_enable, &engine->subdev);
 	engine->func = func;
-	refcount_set(&engine->use.refcount, 0);
-	mutex_init(&engine->use.mutex);
 
-	if (!nvkm_boolopt(device->cfgopt, engine->subdev.name, enable)) {
+	if (!nvkm_boolopt(device->cfgopt, nvkm_subdev_name[index], enable)) {
 		nvkm_debug(&engine->subdev, "disabled\n");
 		return -ENODEV;
 	}
@@ -194,11 +154,12 @@ nvkm_engine_ctor(const struct nvkm_engine_func *func, struct nvkm_device *device
 }
 
 int
-nvkm_engine_new_(const struct nvkm_engine_func *func, struct nvkm_device *device,
-		 enum nvkm_subdev_type type, int inst, bool enable,
-		 struct nvkm_engine **pengine)
+nvkm_engine_new_(const struct nvkm_engine_func *func,
+		 struct nvkm_device *device, int index, u32 pmc_enable,
+		 bool enable, struct nvkm_engine **pengine)
 {
 	if (!(*pengine = kzalloc(sizeof(**pengine), GFP_KERNEL)))
 		return -ENOMEM;
-	return nvkm_engine_ctor(func, device, type, inst, enable, *pengine);
+	return nvkm_engine_ctor(func, device, index, pmc_enable,
+				enable, *pengine);
 }

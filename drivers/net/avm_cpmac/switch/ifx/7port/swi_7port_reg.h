@@ -120,6 +120,7 @@ inline static unsigned int sw_read_reg32_debug(const char *func __attribute__((u
 /** MAC Frame Length Register */
 #define MAC_FLEN_REG                        VR9_SWIP_MACRO_REG(0x8C5)
 #define MAC_FLEN(arg)                       ( (arg & 0x3FFF))
+#define MAC_FLEN_MAX_SIZE                   (1590)
 
 /** MAC Port Status Register */
 #define MAC_0_PSTAT_REG                     (VR9_SWIP_BASE_ADDR + (0x900 * 4) )
