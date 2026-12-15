@@ -129,6 +129,10 @@ struct sk_buff *br_handle_frame(struct net_bridge_port *p, struct sk_buff *skb)
 	if (!skb)
 		return NULL;
 
+#ifdef CONFIG_ATHRS_HW_NAT
+        skb->ath_hw_nat_fw_flags = 1;
+#endif
+
 	if (unlikely(is_link_local(dest))) {
 		/* Pause frames shouldn't be passed up by driver anyway */
 		if (skb->protocol == htons(ETH_P_PAUSE))

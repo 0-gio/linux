@@ -12,10 +12,17 @@
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <asm/atomic.h>
+#include <linux/compiler.h>
+#include <asm/unaligned.h>
+#include <linux/list.h>
+#include <linux/proc_fs.h>
 
 #include "u_audio.h"
 
-#define OUT_EP_MAX_PACKET_SIZE	200
+#define OUT_EP_MAX_PACKET_SIZE 192
+#define MAX_AUDIO_CHAN (4)
+#define BUF_SIZE_FACTOR 4
+#define AUDIO_FRAME_SIZE ((OUT_EP_MAX_PACKET_SIZE)*4)
 static int req_buf_size = OUT_EP_MAX_PACKET_SIZE;
 module_param(req_buf_size, int, S_IRUGO);
 MODULE_PARM_DESC(req_buf_size, "ISO OUT endpoint request buffer size");
@@ -42,27 +49,56 @@ static int generic_get_cmd(struct usb_audio_control *con, u8 cmd);
  */
 #define F_AUDIO_AC_INTERFACE	0
 #define F_AUDIO_AS_INTERFACE	1
+#if defined(CONFIG_MACH_ATHEROS)
+#define F_AUDIO_NUM_INTERFACES	1
+
+static off_t count_audio_playback;
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 #define F_AUDIO_NUM_INTERFACES	2
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 
 /* B.3.1  Standard AC Interface Descriptor */
 static struct usb_interface_descriptor ac_interface_desc __initdata = {
 	.bLength =		USB_DT_INTERFACE_SIZE,
 	.bDescriptorType =	USB_DT_INTERFACE,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bInterfaceNumber = 	0,
+ 	.bAlternateSetting =	0,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bNumEndpoints =	0,
 	.bInterfaceClass =	USB_CLASS_AUDIO,
 	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOCONTROL,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bInterfaceProtocol = 	0x0,
+ 	.iInterface =		0x0,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 DECLARE_UAC_AC_HEADER_DESCRIPTOR(2);
 
+#if defined(CONFIG_MACH_ATHEROS)
+#define USB_DT_AC_HEADER_LENGTH	USB_DT_AC_HEADER_SIZE(F_AUDIO_NUM_INTERFACES)
+#define UAC_DT_TOTAL_LENGTH (USB_DT_AC_HEADER_LENGTH + \
+	USB_DT_AC_INPUT_TERMINAL_SIZE\
+       + USB_DT_AC_OUTPUT_TERMINAL_SIZE)
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 #define UAC_DT_AC_HEADER_LENGTH	UAC_DT_AC_HEADER_SIZE(F_AUDIO_NUM_INTERFACES)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 /* B.3.2  Class-Specific AC Interface Descriptor */
 static struct uac_ac_header_descriptor_2 ac_header_desc = {
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bLength =		USB_DT_AC_HEADER_LENGTH,
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bLength =		UAC_DT_AC_HEADER_LENGTH,
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bDescriptorType =	USB_DT_CS_INTERFACE,
 	.bDescriptorSubtype =	UAC_HEADER,
 	.bcdADC =		__constant_cpu_to_le16(0x0100),
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.wTotalLength =		__constant_cpu_to_le16(UAC_DT_TOTAL_LENGTH),
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.wTotalLength =		__constant_cpu_to_le16(UAC_DT_AC_HEADER_LENGTH),
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bInCollection =	F_AUDIO_NUM_INTERFACES,
 	.baInterfaceNr = {
 		[0] =		F_AUDIO_AC_INTERFACE,
@@ -71,16 +107,27 @@ static struct uac_ac_header_descriptor_2 ac_header_desc = {
 };
 
 #define INPUT_TERMINAL_ID	1
+#if defined(CONFIG_MACH_ATHEROS)
+#define OUTPUT_TERMINAL_ID	2
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 static struct uac_input_terminal_descriptor input_terminal_desc = {
 	.bLength =		UAC_DT_INPUT_TERMINAL_SIZE,
 	.bDescriptorType =	USB_DT_CS_INTERFACE,
 	.bDescriptorSubtype =	UAC_INPUT_TERMINAL,
 	.bTerminalID =		INPUT_TERMINAL_ID,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.wTerminalType =	__constant_cpu_to_le16(USB_AC_TERMINAL_STREAMING),
+ 	.bAssocTerminal =	OUTPUT_TERMINAL_ID,
+  	.bNrChannels = 			0x8,
+ 	.wChannelConfig =	__constant_cpu_to_le16(0x063F),
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.wTerminalType =	UAC_TERMINAL_STREAMING,
 	.bAssocTerminal =	0,
 	.wChannelConfig =	0x3,
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
+#if defined(FEATURE_UNIT_SUPPORTED) || !defined(CONFIG_MACH_ATHEROS)
 DECLARE_UAC_FEATURE_UNIT_DESCRIPTOR(0);
 
 #define FEATURE_UNIT_ID		2
@@ -120,35 +167,100 @@ static struct usb_audio_control_selector feature_unit = {
 	.desc = (struct usb_descriptor_header *)&feature_unit_desc,
 };
 
+#endif /*--- #if defined(FEATURE_UNIT_SUPPORTED) || !defined(CONFIG_MACH_ATHEROS) ---*/
+#if !defined(CONFIG_MACH_ATHEROS)
 #define OUTPUT_TERMINAL_ID	3
+#endif /*--- #if !defined(CONFIG_MACH_ATHEROS) ---*/
 static struct uac_output_terminal_descriptor output_terminal_desc = {
 	.bLength		= UAC_DT_OUTPUT_TERMINAL_SIZE,
 	.bDescriptorType	= USB_DT_CS_INTERFACE,
 	.bDescriptorSubtype	= UAC_OUTPUT_TERMINAL,
 	.bTerminalID		= OUTPUT_TERMINAL_ID,
 	.wTerminalType		= UAC_OUTPUT_TERMINAL_SPEAKER,
+#if defined(CONFIG_MACH_ATHEROS)
+#ifdef FEATURE_UNIT_SUPPORTED
+     .bAssocTerminal =       FEATURE_UNIT_ID,
+     .bSourceID =            FEATURE_UNIT_ID,
+#else
+     .bAssocTerminal =       INPUT_TERMINAL_ID,
+     .bSourceID =            INPUT_TERMINAL_ID,
+#endif
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bAssocTerminal		= FEATURE_UNIT_ID,
 	.bSourceID		= FEATURE_UNIT_ID,
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 /* B.4.1  Standard AS Interface Descriptor */
 static struct usb_interface_descriptor as_interface_alt_0_desc = {
 	.bLength =		USB_DT_INTERFACE_SIZE,
 	.bDescriptorType =	USB_DT_INTERFACE,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bInterfaceNumber = 	1,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bAlternateSetting =	0,
 	.bNumEndpoints =	0,
 	.bInterfaceClass =	USB_CLASS_AUDIO,
 	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOSTREAMING,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bInterfaceProtocol = 	0x0,
+ 	.iInterface =		    0,
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 static struct usb_interface_descriptor as_interface_alt_1_desc = {
 	.bLength =		USB_DT_INTERFACE_SIZE,
 	.bDescriptorType =	USB_DT_INTERFACE,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bInterfaceNumber = 	1,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bAlternateSetting =	1,
 	.bNumEndpoints =	1,
 	.bInterfaceClass =	USB_CLASS_AUDIO,
 	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOSTREAMING,
 };
+
+#if defined(CONFIG_MACH_ATHEROS)
+static const struct usb_interface_descriptor
+as_interface_alt_2_desc = {
+	.bLength =		        USB_DT_INTERFACE_SIZE,
+	.bDescriptorType =	    USB_DT_INTERFACE,
+	.bInterfaceNumber = 	1,
+	.bAlternateSetting = 	2,
+	.bNumEndpoints =	    1,
+	.bInterfaceClass =	    USB_CLASS_AUDIO,
+	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOSTREAMING,
+	.bInterfaceProtocol = 	0x0,
+	.iInterface =		    0,
+};
+
+
+static const struct usb_interface_descriptor
+as_interface_alt_3_desc = {
+	.bLength =		        USB_DT_INTERFACE_SIZE,
+	.bDescriptorType =	    USB_DT_INTERFACE,
+	.bInterfaceNumber = 	1,
+	.bAlternateSetting = 	3,
+	.bNumEndpoints =	    1,
+	.bInterfaceClass =	    USB_CLASS_AUDIO,
+	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOSTREAMING,	
+	.bInterfaceProtocol = 	0x0,
+	.iInterface =		    0,
+};
+
+static const struct usb_interface_descriptor
+as_interface_alt_4_desc = {
+	.bLength =		        USB_DT_INTERFACE_SIZE,
+	.bDescriptorType =	    USB_DT_INTERFACE,
+	.bInterfaceNumber = 	1,
+	.bAlternateSetting = 	4,
+	.bNumEndpoints =	    1,
+	.bInterfaceClass =	    USB_CLASS_AUDIO,
+	.bInterfaceSubClass =	USB_SUBCLASS_AUDIOSTREAMING,
+	.bInterfaceProtocol = 	0x0,
+	.iInterface =		    0,
+};
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 
 /* B.4.2  Class-Specific AS Interface Descriptor */
 static struct uac_as_header_descriptor as_header_desc = {
@@ -157,30 +269,142 @@ static struct uac_as_header_descriptor as_header_desc = {
 	.bDescriptorSubtype =	UAC_AS_GENERAL,
 	.bTerminalLink =	INPUT_TERMINAL_ID,
 	.bDelay =		1,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.wFormatTag =		__constant_cpu_to_le16(USB_AS_AUDIO_FORMAT_TYPE_I_PCM),
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.wFormatTag =		UAC_FORMAT_TYPE_I_PCM,
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 DECLARE_UAC_FORMAT_TYPE_I_DISCRETE_DESC(1);
 
+#if defined(CONFIG_MACH_ATHEROS)
+static struct usb_as_formate_type_i_discrete_descriptor_1 as_type_i_1_desc = {
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 static struct uac_format_type_i_discrete_descriptor_1 as_type_i_desc = {
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bLength =		UAC_FORMAT_TYPE_I_DISCRETE_DESC_SIZE(1),
 	.bDescriptorType =	USB_DT_CS_INTERFACE,
 	.bDescriptorSubtype =	UAC_FORMAT_TYPE,
 	.bFormatType =		UAC_FORMAT_TYPE_I,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bNrChannels = 		2,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bSubframeSize =	2,
 	.bBitResolution =	16,
 	.bSamFreqType =		1,
+#if defined(CONFIG_MACH_ATHEROS)
+	.tSamFreq = 		    {
+	                        	[0][0]	= 0x80,
+	                        	[0][1]	= 0xBB,
+                        	}
+};
+static struct usb_as_formate_type_i_discrete_descriptor_1
+as_type_i_2_desc= {
+	.bLength = 		    USB_AS_FORMAT_TYPE_I_DISCRETE_DESC_SIZE(1),
+	.bDescriptorType = 	    USB_DT_CS_INTERFACE,
+	.bDescriptorSubtype = 	FORMAT_TYPE,
+
+	.bFormatType = 		    USB_AS_FORMAT_TYPE_I,
+	.bNrChannels = 		    4,
+	.bSubframeSize = 	    2,
+	.bBitResolution = 	    0x10,
+	.bSamFreqType = 	    1,
+	.tSamFreq = 		    {
+	                        	[0][0]	= 0x80,
+	                        	[0][1]	= 0xBB,
+	                        }
+};
+
+static struct usb_as_formate_type_i_discrete_descriptor_1
+as_type_i_3_desc= {
+	.bLength = 		USB_AS_FORMAT_TYPE_I_DISCRETE_DESC_SIZE(1),
+	.bDescriptorType = 	USB_DT_CS_INTERFACE,
+	.bDescriptorSubtype = 	FORMAT_TYPE,
+
+	.bFormatType = 		USB_AS_FORMAT_TYPE_I,
+	.bNrChannels = 		6,
+	.bSubframeSize = 	2,
+	.bBitResolution = 	0x10,
+	.bSamFreqType = 	1,
+	.tSamFreq = 		{
+		[0][0]	= 0x80,
+		[0][1]	= 0xBB,
+	}
+};
+
+static struct usb_as_formate_type_i_discrete_descriptor_1
+as_type_i_4_desc= {
+	.bLength = 		USB_AS_FORMAT_TYPE_I_DISCRETE_DESC_SIZE(1),
+	.bDescriptorType = 	USB_DT_CS_INTERFACE,
+	.bDescriptorSubtype = 	FORMAT_TYPE,
+
+	.bFormatType = 		USB_AS_FORMAT_TYPE_I,
+	.bNrChannels = 		8,
+	.bSubframeSize = 	2,
+	.bBitResolution = 	0x10,
+	.bSamFreqType = 	1,
+	.tSamFreq = 		{
+		[0][0]	= 0x80,
+		[0][1]	= 0xBB,
+	}
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 /* Standard ISO OUT Endpoint Descriptor */
+#if defined(CONFIG_MACH_ATHEROS)
+static struct usb_endpoint_descriptor as_out_ep_alt_1_desc __initdata = {
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 static struct usb_endpoint_descriptor as_out_ep_desc __initdata = {
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bLength =		USB_DT_ENDPOINT_AUDIO_SIZE,
 	.bDescriptorType =	USB_DT_ENDPOINT,
+#if defined(CONFIG_MACH_ATHEROS)
+ 	.bEndpointAddress =	3,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	.bEndpointAddress =	USB_DIR_OUT,
 	.bmAttributes =		USB_ENDPOINT_SYNC_ADAPTIVE
 				| USB_ENDPOINT_XFER_ISOC,
 	.wMaxPacketSize =	__constant_cpu_to_le16(OUT_EP_MAX_PACKET_SIZE),
 	.bInterval =		4,
+#if defined(CONFIG_MACH_ATHEROS)
+	.bRefresh = 		0,
+};
+static struct usb_endpoint_descriptor
+as_out_ep_alt_2_desc = {
+	.bLength =			USB_DT_ENDPOINT_AUDIO_SIZE,
+	.bDescriptorType =	USB_DT_ENDPOINT,
+
+	.bEndpointAddress =	3,
+	.bmAttributes =		USB_AS_ENDPOINT_ADAPTIVE | USB_ENDPOINT_XFER_ISOC,
+    	.wMaxPacketSize =   __constant_cpu_to_le16((2*OUT_EP_MAX_PACKET_SIZE)),
+	.bInterval = 		4,
+	.bRefresh = 		0,
+};
+
+static struct usb_endpoint_descriptor
+as_out_ep_alt_3_desc = {
+	.bLength =			USB_DT_ENDPOINT_AUDIO_SIZE,
+	.bDescriptorType =	USB_DT_ENDPOINT,
+
+	.bEndpointAddress =	3,
+	.bmAttributes =		USB_AS_ENDPOINT_ADAPTIVE | USB_ENDPOINT_XFER_ISOC,
+  	.wMaxPacketSize =  	__constant_cpu_to_le16((3*OUT_EP_MAX_PACKET_SIZE)),
+	.bInterval = 		4,
+	.bRefresh = 		0,
+};
+
+static struct usb_endpoint_descriptor
+as_out_ep_alt_4_desc = {
+	.bLength =			USB_DT_ENDPOINT_AUDIO_SIZE,
+	.bDescriptorType =	USB_DT_ENDPOINT,
+
+	.bEndpointAddress =	3,
+	.bmAttributes =		USB_AS_ENDPOINT_ADAPTIVE | USB_ENDPOINT_XFER_ISOC,
+    .wMaxPacketSize =  	__constant_cpu_to_le16((4*OUT_EP_MAX_PACKET_SIZE)),
+	.bInterval = 		4,
+	.bRefresh = 		0,
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
 /* Class-specific AS ISO OUT Endpoint Descriptor */
@@ -188,12 +412,58 @@ static struct uac_iso_endpoint_descriptor as_iso_out_desc __initdata = {
 	.bLength =		UAC_ISO_ENDPOINT_DESC_SIZE,
 	.bDescriptorType =	USB_DT_CS_ENDPOINT,
 	.bDescriptorSubtype =	UAC_EP_GENERAL,
+#if defined(CONFIG_MACH_ATHEROS)
 	.bmAttributes = 	1,
 	.bLockDelayUnits =	1,
 	.wLockDelay =		__constant_cpu_to_le16(1),
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
+ 	.bmAttributes = 	0,
+ 	.bLockDelayUnits =	0,
+ 	.wLockDelay =		__constant_cpu_to_le16(0),
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 };
 
+#if defined(CONFIG_MACH_ATHEROS)
+#define MULTIPLE_SETTINGS_SUPPORTED
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
+
 static struct usb_descriptor_header *f_audio_desc[] __initdata = {
+#if defined(CONFIG_MACH_ATHEROS)
+    (struct usb_descriptor_header *)&ac_interface_desc,
+    (struct usb_descriptor_header *)&ac_header_desc,
+
+    (struct usb_descriptor_header *)&input_terminal_desc,
+    (struct usb_descriptor_header *)&output_terminal_desc,
+#ifdef FEATURE_UNIT_SUPPORTED
+    (struct usb_descriptor_header *)&feature_unit_desc,
+#endif
+	(struct usb_descriptor_header *) &as_interface_alt_0_desc,
+	(struct usb_descriptor_header *) &as_interface_alt_1_desc,
+	(struct usb_descriptor_header *) &as_header_desc,
+	(struct usb_descriptor_header *) &as_type_i_1_desc,
+	(struct usb_descriptor_header *) &as_out_ep_alt_1_desc,
+	(struct usb_descriptor_header *) &as_iso_out_desc,
+
+#ifdef MULTIPLE_SETTINGS_SUPPORTED
+	(struct usb_descriptor_header *) &as_interface_alt_2_desc,
+	(struct usb_descriptor_header *) &as_header_desc,
+	(struct usb_descriptor_header *) &as_type_i_2_desc,
+	(struct usb_descriptor_header *) &as_out_ep_alt_2_desc,
+	(struct usb_descriptor_header *) &as_iso_out_desc,
+
+	(struct usb_descriptor_header *) &as_interface_alt_3_desc,
+	(struct usb_descriptor_header *) &as_header_desc,
+	(struct usb_descriptor_header *) &as_type_i_3_desc,
+	(struct usb_descriptor_header *) &as_out_ep_alt_3_desc,
+	(struct usb_descriptor_header *) &as_iso_out_desc,
+
+	(struct usb_descriptor_header *) &as_interface_alt_4_desc,
+	(struct usb_descriptor_header *) &as_header_desc,
+	(struct usb_descriptor_header *) &as_type_i_4_desc,
+	(struct usb_descriptor_header *) &as_out_ep_alt_4_desc,
+	(struct usb_descriptor_header *) &as_iso_out_desc,
+#endif
+#else /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	(struct usb_descriptor_header *)&ac_interface_desc,
 	(struct usb_descriptor_header *)&ac_header_desc,
 
@@ -209,6 +479,7 @@ static struct usb_descriptor_header *f_audio_desc[] __initdata = {
 
 	(struct usb_descriptor_header *)&as_out_ep_desc,
 	(struct usb_descriptor_header *)&as_iso_out_desc,
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	NULL,
 };
 
@@ -282,9 +553,15 @@ struct f_audio {
 	struct work_struct playback_work;
 	struct list_head play_queue;
 
+    	/*Queue for maintaining request buffers.*/
+	struct list_head req_queue;
 	/* Control Set command */
 	struct list_head cs;
 	u8 set_cmd;
+	u8			interface;
+	u8			altSetting;
+	u8			curAltSetting;
+	unsigned 		urb_created;
 	struct usb_audio_control *set_con;
 };
 
@@ -292,6 +569,69 @@ static inline struct f_audio *func_to_audio(struct usb_function *f)
 {
 	return container_of(f, struct f_audio, card.func);
 }
+
+
+u32 dst[MAX_AUDIO_CHAN][AUDIO_FRAME_SIZE/sizeof(u32)];
+//#define BUFDUMP_ENABLED_WQ 1
+//__attribute_used__ noinline static int audio_playback(struct audio_dev *audio, void *buf, int count)
+static int audio_playback(struct f_audio *audio, void *buf, int count)
+{
+    int i, offset;
+    int altSetting;
+    #ifdef WLAN_AOW_ENEBLED
+    off_t tsf;
+    #endif
+    u32 *src;
+    int cnt, loop_count, extra;
+    altSetting = (int)(audio->altSetting);
+    src = buf;
+    if((altSetting >4) || (altSetting < 1)) {
+    return 0;
+    }
+    if(count < audio_buf_size) {
+	cnt = count/(AUDIO_FRAME_SIZE*altSetting);
+	extra = count%(AUDIO_FRAME_SIZE);
+
+    } else
+    {
+    	cnt = BUF_SIZE_FACTOR/altSetting;
+	    extra = 0;
+    }
+    count_audio_playback++;
+    while (cnt--) {
+  	    for (offset = 0; offset < (AUDIO_FRAME_SIZE/4); offset++) {
+  	    for (i = 0; i < altSetting; i++)
+		    dst[i][offset] = *src++;
+        }
+#ifdef WLAN_AOW_ENEBLED
+       	wlan_get_tsf(&tsf);
+  	    for (i = 0; i < altSetting; i++) {
+        	wlan_aow_tx((char *)&(dst[i][0]), AUDIO_FRAME_SIZE, i, tsf);
+        } 
+#endif
+#ifdef I2S_ENABLED
+	 ar7242_i2s_write(AUDIO_FRAME_SIZE, (char *)&(dst[0][0]), 1);
+#endif
+    }
+
+    if(extra != 0) {
+	cnt = extra/altSetting;
+	loop_count = cnt/4;
+  	for (offset = 0; offset < loop_count; offset++) {
+            for (i = 0; i < altSetting; i++) {
+                dst[i][offset] = *src++;
+            }
+        }
+	
+	#ifdef WLAN_AOW_ENEBLED
+  	for (i = 0; i < altSetting; i++) {
+    		wlan_aow_tx((char *)&(dst[i][0]), cnt, i, tsf);
+    	}
+	#endif
+    }
+    return 0;
+}
+
 
 /*-------------------------------------------------------------------------*/
 
@@ -310,8 +650,11 @@ static void f_audio_playback_work(struct work_struct *data)
 			struct f_audio_buf, list);
 	list_del(&play_buf->list);
 	spin_unlock_irq(&audio->lock);
-
+	
+	audio_playback(audio, play_buf->buf, play_buf->actual);
+#if 0
 	u_audio_playback(&audio->card, play_buf->buf, play_buf->actual);
+#endif
 	f_audio_buffer_free(play_buf);
 
 	return;
@@ -329,11 +672,17 @@ static int f_audio_out_ep_complete(struct usb_ep *ep, struct usb_request *req)
 
 	/* Copy buffer is full, add it to the play_queue */
 	if (audio_buf_size - copy_buf->actual < req->actual) {
+		memcpy(copy_buf->buf + copy_buf->actual, req->buf, (audio_buf_size - copy_buf->actual));
+		copy_buf->actual += (audio_buf_size - copy_buf->actual);
 		list_add_tail(&copy_buf->list, &audio->play_queue);
 		schedule_work(&audio->playback_work);
+		req->actual -= (audio_buf_size - copy_buf->actual);
+		req->buf += (audio_buf_size - copy_buf->actual);
 		copy_buf = f_audio_buffer_alloc(audio_buf_size);
-		if (copy_buf < 0)
+		if (copy_buf < 0 ) {
+            		audio->copy_buf = NULL;
 			return -ENOMEM;
+		}
 	}
 
 	memcpy(copy_buf->buf + copy_buf->actual, req->buf, req->actual);
@@ -489,6 +838,18 @@ f_audio_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 	return value;
 }
 
+static void free_out_ep_reqs(struct f_audio *audio)
+{
+    struct usb_request  *req;
+
+	while (!list_empty(&audio->req_queue)) {
+		req = list_first_entry(&(audio->req_queue), struct usb_request, list);
+		list_del (&req->list);
+		kfree(req->buf);
+		usb_ep_free_request (audio->out_ep, req);
+	}
+}
+
 static int f_audio_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 {
 	struct f_audio		*audio = func_to_audio(f);
@@ -498,12 +859,40 @@ static int f_audio_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 	int i = 0, err = 0;
 
 	DBG(cdev, "intf %d, alt %d\n", intf, alt);
+	ERROR(cdev, "intf %d, alt %d\n", intf, alt);
 
 	if (intf == 1) {
-		if (alt == 1) {
+		if (alt != 0) {
+		    	if(!(audio->copy_buf)) {
+			    audio->copy_buf = f_audio_buffer_alloc(audio_buf_size);
+			}
+	            	if (audio->copy_buf == -ENOMEM) {
+                    	    audio->copy_buf = NULL;
+		            return -ENOMEM;
+                	}
+		    	if((1 != audio->urb_created) || (audio->altSetting != alt)) {
+			    free_out_ep_reqs(audio);
+			    audio->altSetting = (u8)alt;
+			    audio->curAltSetting = (u8)alt;
+        	        switch(alt) {
+                	    case 1:
+                    		audio->out_desc = &as_out_ep_alt_1_desc;
+                    		break;
+	                    case 2:
+                    		audio->out_desc = &as_out_ep_alt_2_desc;
+                    		break;
+                	    case 3:
+                    		audio->out_desc = &as_out_ep_alt_3_desc;
+                    		break;
+                	    case 4:
+                    		audio->out_desc = &as_out_ep_alt_4_desc;
+                    	 	break;
+                	    default:
+                    		ERROR (cdev, "Invalid Alternate Setting: intf %d, alt %d\n", intf, alt);
+                	}
+
 			usb_ep_enable(out_ep, audio->out_desc);
 			out_ep->driver_data = audio;
-			audio->copy_buf = f_audio_buffer_alloc(audio_buf_size);
 
 			/*
 			 * allocate a bunch of read buffers
@@ -529,18 +918,26 @@ static int f_audio_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 						err = -ENOMEM;
 				} else
 					err = -ENOMEM;
+				        list_add_tail(&req->list, &audio->req_queue);
 			}
+			    audio->urb_created = 1;
+		    }
 
 		} else {
 			struct f_audio_buf *copy_buf = audio->copy_buf;
+		    	audio->curAltSetting = alt;
 			if (copy_buf) {
-				list_add_tail(&copy_buf->list,
+                		if (copy_buf->actual != 0) {
+		    			audio->copy_buf = NULL;
+					list_add_tail(&copy_buf->list,
 						&audio->play_queue);
-				schedule_work(&audio->playback_work);
+					schedule_work(&audio->playback_work);
+				}
 			}
 		}
 	}
 
+	ERROR(cdev, "TP4: intf %d, alt %d Err = %d\n", intf, alt, err);
 	return err;
 }
 
@@ -558,13 +955,13 @@ static void f_audio_build_desc(struct f_audio *audio)
 	int rate;
 
 	/* Set channel numbers */
-	input_terminal_desc.bNrChannels = u_audio_get_playback_channels(card);
-	as_type_i_desc.bNrChannels = u_audio_get_playback_channels(card);
+//	input_terminal_desc.bNrChannels = u_audio_get_playback_channels(card);
+//	as_type_i_1_desc.bNrChannels = u_audio_get_playback_channels(card);
 
 	/* Set sample rates */
-	rate = u_audio_get_playback_rate(card);
-	sam_freq = as_type_i_desc.tSamFreq[0];
-	memcpy(sam_freq, &rate, 3);
+//	rate = u_audio_get_playback_rate(card);
+//	sam_freq = as_type_i_1_desc.tSamFreq[0];
+//	memcpy(sam_freq, &rate, 3);
 
 	/* Todo: Set Sample bits and other parameters */
 
@@ -597,7 +994,7 @@ f_audio_bind(struct usb_configuration *c, struct usb_function *f)
 	status = -ENODEV;
 
 	/* allocate instance-specific endpoints */
-	ep = usb_ep_autoconfig(cdev->gadget, &as_out_ep_desc);
+	ep = usb_ep_autoconfig(cdev->gadget, &as_out_ep_alt_1_desc);
 	if (!ep)
 		goto fail;
 	audio->out_ep = ep;
@@ -651,6 +1048,7 @@ static int generic_get_cmd(struct usb_audio_control *con, u8 cmd)
 int __init control_selector_init(struct f_audio *audio)
 {
 	INIT_LIST_HEAD(&audio->cs);
+#if defined(FEATURE_UNIT_SUPPORTED) || !defined(CONFIG_MACH_ATHEROS)
 	list_add(&feature_unit.list, &audio->cs);
 
 	INIT_LIST_HEAD(&feature_unit.control);
@@ -661,9 +1059,21 @@ int __init control_selector_init(struct f_audio *audio)
 	volume_control.data[UAC__MIN] = 0xe3a0;
 	volume_control.data[UAC__MAX] = 0xfff0;
 	volume_control.data[UAC__RES] = 0x0030;
+#endif
 
 	return 0;
 }
+
+#if defined(CONFIG_MACH_ATHEROS)
+static int gaudio_read_procmem(char *buf, char **start, off_t offset,
+                                int count, int *eof, void *data)
+{
+
+    int len = 0;
+    len += sprintf(buf+len,"\nAudio playback count = %li\n", count_audio_playback);
+    return len;
+}
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 
 /**
  * audio_bind_config - add USB audio fucntion to a configuration
@@ -685,13 +1095,16 @@ int __init audio_bind_config(struct usb_configuration *c)
 	audio->card.func.name = "g_audio";
 	audio->card.gadget = c->cdev->gadget;
 
+    	create_proc_read_entry("gaudio", 0, NULL, gaudio_read_procmem, NULL);
 	INIT_LIST_HEAD(&audio->play_queue);
+	INIT_LIST_HEAD(&audio->req_queue);
 	spin_lock_init(&audio->lock);
-
+#ifdef REMOVED_ALSA
 	/* set up ASLA audio devices */
 	status = gaudio_setup(&audio->card);
 	if (status < 0)
 		goto setup_fail;
+#endif
 
 	audio->card.func.strings = audio_strings;
 	audio->card.func.bind = f_audio_bind;
@@ -699,7 +1112,7 @@ int __init audio_bind_config(struct usb_configuration *c)
 	audio->card.func.set_alt = f_audio_set_alt;
 	audio->card.func.setup = f_audio_setup;
 	audio->card.func.disable = f_audio_disable;
-	audio->out_desc = &as_out_ep_desc;
+	audio->out_desc = &as_out_ep_alt_1_desc;
 
 	control_selector_init(audio);
 
