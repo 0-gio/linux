@@ -47,10 +47,6 @@
  *		Paul E. McKenney <paulmck@us.ibm.com>
  *		Patrick McHardy <kaber@trash.net>
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #define VERSION "0.409"
 
@@ -86,7 +82,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <net/sock.h>
 #include <net/ip_fib.h>
 #include <trace/events/fib.h>
-#include <linux/ti_hil.h>
 #include "fib_lookup.h"
 
 static BLOCKING_NOTIFIER_HEAD(fib_chain);
@@ -1269,13 +1264,6 @@ int fib_table_insert(struct net *net, struct fib_table *tb,
 	rt_cache_flush(cfg->fc_nlinfo.nl_net);
 	call_fib_entry_notifiers(net, FIB_EVENT_ENTRY_ADD, key, plen, fi, tos,
 				 cfg->fc_type, tb->tb_id, cfg->fc_nlflags);
-#ifdef CONFIG_TI_PACKET_PROCESSOR   
-    /* Send an event to HIL in PP indicating that a new route is being added. 
-     * The HIL will take the appropriate action, i.e. either selectively flush 
-     * the sessions that are affected by this route addition or just flush all
-     *  sessions to be coherent with the updated routing table. */
-    ti_hil_pp_event(TI_ROUTE_ADDED, (void *)new_fa);
-#endif //CONFIG_TI_PACKET_PROCESSOR
 	rtmsg_fib(RTM_NEWROUTE, htonl(key), new_fa, plen, new_fa->tb_id,
 		  &cfg->fc_nlinfo, nlflags);
 succeeded:
@@ -1578,13 +1566,6 @@ int fib_table_delete(struct net *net, struct fib_table *tb,
 	call_fib_entry_notifiers(net, FIB_EVENT_ENTRY_DEL, key, plen,
 				 fa_to_delete->fa_info, tos, cfg->fc_type,
 				 tb->tb_id, 0);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Send an event to the HIL Packet Processor indicating
-     * that this route is being deleted. The HIL will take
-     * the appropriate action - selectively flush its sessions
-     * which could be affected by this route / flush all sessions */
-    ti_hil_pp_event(TI_ROUTE_DELETED, (void *)fa);
-#endif // CONFIG_TI_PACKET_PROCESSOR	
 	rtmsg_fib(RTM_DELROUTE, htonl(key), fa_to_delete, plen, tb->tb_id,
 		  &cfg->fc_nlinfo, 0);
 
@@ -1845,7 +1826,7 @@ void fib_table_flush_external(struct fib_table *tb)
 }
 
 /* Caller must hold RTNL. */
-int fib_table_flush(struct net *net, struct fib_table *tb, bool flush_all)
+int fib_table_flush(struct net *net, struct fib_table *tb)
 {
 	struct trie *t = (struct trie *)tb->tb_data;
 	struct key_vector *pn = t->kv;
@@ -1893,17 +1874,7 @@ int fib_table_flush(struct net *net, struct fib_table *tb, bool flush_all)
 		hlist_for_each_entry_safe(fa, tmp, &n->leaf, fa_list) {
 			struct fib_info *fi = fa->fa_info;
 
-			if (!fi ||
-			    (!(fi->fib_flags & RTNH_F_DEAD) &&
-			     !fib_props[fa->fa_type].error)) {
-				slen = fa->fa_slen;
-				continue;
-			}
-
-			/* Do not flush error routes if network namespace is
-			 * not being dismantled
-			 */
-			if (!flush_all && fib_props[fa->fa_type].error) {
+			if (!fi || !(fi->fib_flags & RTNH_F_DEAD)) {
 				slen = fa->fa_slen;
 				continue;
 			}

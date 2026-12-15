@@ -459,11 +459,7 @@ nocache:
 	}
 
 found:
-	/*
-	 * Check also calculated address against the vstart,
-	 * because it can be 0 because of big align request.
-	 */
-	if (addr + size > vend || addr < vstart)
+	if (addr + size > vend)
 		goto overflow;
 
 	va->va_start = addr;
@@ -2195,7 +2191,7 @@ int remap_vmalloc_range_partial(struct vm_area_struct *vma, unsigned long uaddr,
 	if (!(area->flags & VM_USERMAP))
 		return -EINVAL;
 
-	if (kaddr + size > area->addr + get_vm_area_size(area))
+	if (kaddr + size > area->addr + area->size)
 		return -EINVAL;
 
 	do {
@@ -2723,60 +2719,5 @@ static int __init proc_vmalloc_init(void)
 }
 module_init(proc_vmalloc_init);
 
-#if defined(CONFIG_AVM_ENHANCED)
-static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr) {
-	struct rb_node *n = vmap_area_root.rb_node;
+#endif
 
-	while (n) {
-		struct vmap_area *va;
-		if(!virt_addr_valid(n)) {
-			return NULL;
-		}
-		va = rb_entry(n, struct vmap_area, rb_node);
-		if(!virt_addr_valid(va)) {
-			return NULL;
-		}
-		if((addr >= va->va_start) && (addr < va->va_end)) {
-			return va;
-		}
-		if (addr < va->va_start)
-			n = n->rb_left;
-		else if (addr > va->va_start)
-			n = n->rb_right;
-	}
-	return NULL;
-}
-/**
- * get vmalloc-area-infos if addr in range 
- * @return va_start (zero if not exist)
- */
-unsigned long get_vmap_area(unsigned long addr, 
-							   unsigned long *caller,
-							   unsigned long *size, 
-							   unsigned long *vm_flags 
-							   ) {
-	unsigned long flags;
-	unsigned long _size = 0, _caller = 0, _va_start = 0, _vm_flags = 0;
-	struct vmap_area *va;
-
-	if(!spin_trylock_irqsave(&vmap_area_lock, flags)) {
-		return 0;
-	}
-	va = __is_addr_in_vmap_area(addr);
-	if(va && (va->flags & VM_VM_AREA)) {
-		if(virt_addr_valid(va->vm)) {
-			_caller	  = (unsigned long)va->vm->caller;
-			_vm_flags = va->vm->flags;
-		}
-		_va_start = va->va_start;
-		_size	  = va->va_end - va->va_start;
-	}
-	spin_unlock_irqrestore(&vmap_area_lock, flags);
-
-	if(caller)	   *caller  = _caller;
-	if(size)	   *size     = _size;
-	if(vm_flags)   *vm_flags = _vm_flags;
-	return _va_start;
-}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#endif/*--- #ifdef CONFIG_PROC_FS ---*/

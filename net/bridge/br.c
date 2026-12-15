@@ -11,11 +11,6 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -27,10 +22,6 @@
 #include <net/switchdev.h>
 
 #include "br_private.h"
-
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 /*
  * Handle changes in state of network devices enslaved to a bridge.
@@ -45,15 +36,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_bridge *br;
 	bool changed_addr;
 	int err;
-
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-    /* Pass control to the unmanaged bridge handler. */
-    if (ti_unmanaged_bridge_handler(dev, event) == 0)
-    {
-        /* The event has been handled by the unmanaged bridge handler. */  
-        return NOTIFY_DONE;
-    }
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* register of bridge completed, add sysfs entries */
 	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {

@@ -7,11 +7,6 @@
  * This file contains driver APIs to the irq subsystem.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2012-2017.
- * Changed/modified portions - Copyright © 2012-2017 , Intel Corporation.
- */
-
 #define pr_fmt(fmt) "genirq: " fmt
 
 #include <linux/irq.h>
@@ -337,10 +332,8 @@ irq_set_affinity_notifier(unsigned int irq, struct irq_affinity_notify *notify)
 	desc->affinity_notify = notify;
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
 
-	if (old_notify) {
-		cancel_work_sync(&old_notify->work);
+	if (old_notify)
 		kref_put(&old_notify->kref, old_notify->release);
-	}
 
 	return 0;
 }
@@ -574,26 +567,6 @@ out:
 	irq_put_desc_busunlock(desc, flags);
 }
 EXPORT_SYMBOL(enable_irq);
-
-/**
- *  ack_irq - ACK handling of an irq
- *  @irq: Interrupt to ACK
- *
- *  ACKs the selected interrupt line.
- *
- */
-void ack_irq(unsigned int irq)
-{
-    struct irq_desc *desc = irq_to_desc(irq);
-
-    if (!desc)
-    {
-        return;
-    }
-
-    irq_ack(desc);
-}
-EXPORT_SYMBOL(ack_irq);
 
 static int set_irq_wake_real(unsigned int irq, unsigned int on)
 {
@@ -905,9 +878,6 @@ irq_forced_thread_fn(struct irq_desc *desc, struct irqaction *action)
 
 	local_bh_disable();
 	ret = action->thread_fn(action->irq, action->dev_id);
-	if (ret == IRQ_HANDLED)
-		atomic_inc(&desc->threads_handled);
-
 	irq_finalize_oneshot(desc, action);
 	local_bh_enable();
 	return ret;
@@ -924,9 +894,6 @@ static irqreturn_t irq_thread_fn(struct irq_desc *desc,
 	irqreturn_t ret;
 
 	ret = action->thread_fn(action->irq, action->dev_id);
-	if (ret == IRQ_HANDLED)
-		atomic_inc(&desc->threads_handled);
-
 	irq_finalize_oneshot(desc, action);
 	return ret;
 }
@@ -1004,6 +971,8 @@ static int irq_thread(void *data)
 		irq_thread_check_affinity(desc, action);
 
 		action_ret = handler_fn(desc, action);
+		if (action_ret == IRQ_HANDLED)
+			atomic_inc(&desc->threads_handled);
 		if (action_ret == IRQ_WAKE_THREAD)
 			irq_wake_secondary(desc, action);
 
@@ -1110,14 +1079,9 @@ static int
 setup_irq_thread(struct irqaction *new, unsigned int irq, bool secondary)
 {
 	struct task_struct *t;
-#ifndef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
 	struct sched_param param = {
 		.sched_priority = MAX_USER_RT_PRIO/2,
 	};
-#else
-    struct irq_desc *desc;
-    struct sched_param param = { 0, };
-#endif
 
 	if (!secondary) {
 		t = kthread_create(irq_thread, new, "irq/%d-%s", irq,
@@ -1131,20 +1095,7 @@ setup_irq_thread(struct irqaction *new, unsigned int irq, bool secondary)
 	if (IS_ERR(t))
 		return PTR_ERR(t);
 
-#ifndef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
 	sched_setscheduler_nocheck(t, SCHED_FIFO, &param);
-#else
-    desc = irq_to_desc(irq);
-	if (desc->policy == SCHED_NORMAL)
-	{
-        set_user_nice(t, desc->sched_priority);
-	}
-	else
-	{
-        param.sched_priority = desc->sched_priority;
-        sched_setscheduler_nocheck(t, desc->policy, &param);
-	}
-#endif
 
 	/*
 	 * We keep the reference to the task struct even if
@@ -1505,59 +1456,6 @@ int setup_irq(unsigned int irq, struct irqaction *act)
 	return retval;
 }
 EXPORT_SYMBOL_GPL(setup_irq);
-
-
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-
-/**
- *	irq_set_sched - set thread priority for an interrupt
- *	@irq:      Interrupt line to set.
- *  @policy:   irq thread policy for the interrupt (SCHED_NORMAL
- *         | SCHED_FIFO)
- *  @priority: irq thread priority for the interrupt
- *  For NORMAL: +19 - -20
- *  For FIFO:     1 -  99.
- *
- * Used to statically set the interrupt thread policy and
- * priority. 
- * 
- *  On failure, it returns MULL.
- *  On success, it return to IRQ thread task structure.
- */
-struct task_struct *irq_set_sched(unsigned int irq, int policy, unsigned int priority)
-{
-    unsigned long flags;
-    struct sched_param param;
-    struct irq_desc *desc = irq_get_desc_buslock(irq, &flags, IRQ_GET_DESC_CHECK_GLOBAL);
-
-    if (!desc)
-        return NULL;
-
-    if (WARN(!desc->irq_data.chip, KERN_ERR "irq_set_sched before setup/request_irq: irq %u\n", irq))
-    {
-        irq_put_desc_busunlock(desc, flags);
-        return NULL;
-    }
-
-    desc->policy = policy;
-    desc->sched_priority = priority;
-
-    if (desc->policy == SCHED_NORMAL)
-    {
-        set_user_nice(desc->action->thread, desc->sched_priority); 
-    }
-    else
-    {
-        param.sched_priority = desc->sched_priority;
-        sched_setscheduler_nocheck(desc->action->thread, desc->policy, &param);
-    }
-
-    irq_put_desc_busunlock(desc, flags);
-
-    return desc->action->thread;
-}
-EXPORT_SYMBOL_GPL(irq_set_sched);
-#endif
 
 /*
  * Internal function to unregister an irqaction - used to free

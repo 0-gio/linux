@@ -1,5 +1,3 @@
-# Includes Intel Corporation's changes/modifications dated: 2014, 2018.
-# Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
 # UAPI Header export list
 header-y += android/
 header-y += byteorder/
@@ -24,7 +22,6 @@ header-y += netfilter_ipv4/
 header-y += netfilter_ipv6/
 header-y += usb/
 header-y += wimax/
-header-y += mmc/
 
 genhdr-y += version.h
 
@@ -420,10 +417,6 @@ header-y += tiocl.h
 header-y += tipc_config.h
 header-y += tipc_netlink.h
 header-y += tipc.h
-header-y += ti_hil.h
-header-y += ti_pp_path.h
-header-y += ti_ppm.h
-#header-y += ti_wilink_st.h
 header-y += toshiba.h
 header-y += tty_flags.h
 header-y += tty.h
@@ -482,31 +475,3 @@ header-y += xilinx-v4l2-controls.h
 header-y += zorro.h
 header-y += zorro_ids.h
 header-y += userfaultfd.h
-
-avm_labile_headers += avm_dect_api.h
-avm_labile_headers += avm_event.h
-avm_labile_headers += avm_kernel_config.h
-avm_labile_headers += avm_led_event.h
-avm_labile_headers += avm_net_trace_ioctl.h
-avm_labile_headers += avm_power.h
-avm_labile_headers += capi_oslib.h
-avm_labile_headers += capidef.h
-avm_labile_headers += codec_dsp.h
-avm_labile_headers += dio_fpapi.h
-avm_labile_headers += import_rtp.h
-avm_labile_headers += new_capi.h
-avm_labile_headers += primitiv.h
-avm_labile_headers += rprot_nettty.h
-avm_labile_headers += tffs.h
-avm_labile_headers += ulpcmlink.h
-avm_labile_headers += zugriff.h
-
-
-# Check existence of avm_labile_headers ('wildcard' functions requires complete
-# path, 'header-y' forbids absolute path names).
-header-y += $(patsubst $(srctree)/include/uapi/linux/%,%,\
-  $(wildcard \
-   $(addprefix $(srctree)/include/uapi/linux/,\
-    $(avm_labile_headers))))
-
--include $(srctree)/avm/make/generated/uapi-compat-headers.make

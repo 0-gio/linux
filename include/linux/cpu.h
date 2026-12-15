@@ -114,21 +114,17 @@ extern void __unregister_cpu_notifier(struct notifier_block *nb);
 #define cpu_notifier(fn, pri)	do { (void)(fn); } while (0)
 #define __cpu_notifier(fn, pri)	do { (void)(fn); } while (0)
 
-#ifndef MODULE
-extern int register_cpu_notifier(struct notifier_block *nb);
-#else
-static inline int register_cpu_notifier(struct notifier_block *nb __maybe_unused)
+static inline int register_cpu_notifier(struct notifier_block *nb)
 {
 	return 0;
 }
-#endif /* #ifndef MODULE */
 
 static inline int __register_cpu_notifier(struct notifier_block *nb)
 {
 	return 0;
 }
 
-static inline void unregister_cpu_notifier(struct notifier_block *nb __maybe_unused)
+static inline void unregister_cpu_notifier(struct notifier_block *nb)
 {
 }
 
@@ -151,7 +147,7 @@ extern void cpu_maps_update_done(void);
 #define cpu_notifier(fn, pri)	do { (void)(fn); } while (0)
 #define __cpu_notifier(fn, pri)	do { (void)(fn); } while (0)
 
-static inline int register_cpu_notifier(struct notifier_block *nb __maybe_unused)
+static inline int register_cpu_notifier(struct notifier_block *nb)
 {
 	return 0;
 }

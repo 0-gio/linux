@@ -300,10 +300,6 @@ static void __iomem * __arm_ioremap_pfn_caller(unsigned long pfn,
 	 * Don't allow RAM to be mapped with mismatched attributes - this
 	 * causes problems with ARMv6+
 	 */
-#if defined(CONFIG_ARM_PUMA_C55_MEMORY) || (CONFIG_ARM_PUMA_C55_MEMORY >= 0)
-     /*--- but access to C55-P-Code should be uncached! ---*/
-    if(mtype != MT_DEVICE)
-#endif/*--- #if !defined(CONFIG_ARM_PUMA_C55_MEMORY) || (CONFIG_ARM_PUMA_C55_MEMORY == 0) ---*/
 	if (WARN_ON(pfn_valid(pfn) && mtype != MT_MEMORY_RW))
 		return NULL;
 
@@ -477,7 +473,7 @@ void pci_ioremap_set_mem_type(int mem_type)
 
 int pci_ioremap_io(unsigned int offset, phys_addr_t phys_addr)
 {
-	BUG_ON(offset + SZ_64K - 1 > IO_SPACE_LIMIT);
+	BUG_ON(offset + SZ_64K > IO_SPACE_LIMIT);
 
 	return ioremap_page_range(PCI_IO_VIRT_BASE + offset,
 				  PCI_IO_VIRT_BASE + offset + SZ_64K,

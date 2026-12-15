@@ -38,10 +38,6 @@
 
 #include "../mm/internal.h"	/* For the trace_print_flags arrays */
 
-#if defined(CONFIG_AVM_ENHANCED)
-#include	<asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 #include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/sections.h>	/* for dereference_function_descriptor() */
 #include <asm/byteorder.h>	/* cpu_to_le16 */
@@ -685,11 +681,7 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	if (*fmt == 'B')
 		sprint_backtrace(sym, value);
 	else if (*fmt != 'f' && *fmt != 's')
-#if defined(CONFIG_AVM_ENHANCED)
-		print_memory_classifier(sym, sizeof(sym), value, 1);
-#else
 		sprint_symbol(sym, value);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
 		sprint_symbol_no_offset(sym, value);
 

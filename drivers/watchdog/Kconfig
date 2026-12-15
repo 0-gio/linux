@@ -2,10 +2,6 @@
 #
 # Watchdog device configuration
 #
-#
-# Includes Intel Corporation's changes/modifications dated: 2017, 2018.
-# Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
-#
 
 menuconfig WATCHDOG
 	bool "Watchdog Timer Support"
@@ -210,13 +206,6 @@ config ZIIRAVE_WATCHDOG
 # ALPHA Architecture
 
 # ARM Architecture
-config ARM_AVALANCHE_WDTIMER
-        tristate "Avalanche Watch Dog Timer support"
-	depends on WATCHDOG && (MACH_PUMA5 || MACH_PUMA6 || MACH_PUMA7)
-        default y
-        help
-      Choose Y here if you wish to use the Avalanche Watch Dog Timer
-      facility. If unsure, choose Y.
 
 config ARM_SP805_WATCHDOG
 	tristate "ARM SP805 Watchdog"

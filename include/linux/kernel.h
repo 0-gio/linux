@@ -1,8 +1,3 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef _LINUX_KERNEL_H
 #define _LINUX_KERNEL_H
 
@@ -60,8 +55,8 @@
 
 #define u64_to_user_ptr(x) (		\
 {					\
-	typecheck(u64, (x));		\
-	(void __user *)(uintptr_t)(x);	\
+	typecheck(u64, x);		\
+	(void __user *)(uintptr_t)x;	\
 }					\
 )
 
@@ -264,13 +259,8 @@ static inline void might_fault(void) { }
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
-#ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...) __noreturn __cold;
-#else
-#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
-void tiny_panic(int a, ...) __noreturn;
-#endif
 void nmi_panic(struct pt_regs *regs, const char *msg);
 extern void oops_enter(void);
 extern void oops_exit(void);
@@ -404,15 +394,6 @@ static inline int __must_check kstrtos32_from_user(const char __user *s, size_t 
 {
 	return kstrtoint_from_user(s, count, base, res);
 }
-
-/* kstrtox_from_user_strip_whitespaces version */
-
-int __must_check kstrtouint_from_user_strip_whitespaces(const char __user *s, size_t count, unsigned int *res);
-int __must_check kstrtoint_from_user_strip_whitespaces(const char __user *s, size_t count, int *res);
-int __must_check kstrtos32_from_user_strip_whitespaces(const char __user *s, size_t count, s32 *res);
-int __must_check kstrtou32_from_user_strip_whitespaces(const char __user *s, size_t count, u32 *res);
-int __must_check kstrtou16_from_user_strip_whitespaces(const char __user *s, size_t count, u16 *res);
-int __must_check kstrtou8_from_user_strip_whitespaces(const char __user *s, size_t count, u8 *res);
 
 /* Obsolete, do not use.  Use kstrto<foo> instead */
 
@@ -592,7 +573,7 @@ extern void tracing_start(void);
 extern void tracing_stop(void);
 
 static inline __printf(1, 2)
-void ____trace_printk_check_format(const char *fmt __maybe_unused, ...)
+void ____trace_printk_check_format(const char *fmt, ...)
 {
 }
 #define __trace_printk_check_format(fmt, args...)			\
@@ -736,7 +717,7 @@ static inline void tracing_snapshot(void) { }
 static inline void tracing_snapshot_alloc(void) { }
 
 static inline __printf(1, 2)
-int trace_printk(const char *fmt __maybe_unused, ...)
+int trace_printk(const char *fmt, ...)
 {
 	return 0;
 }
@@ -745,7 +726,7 @@ ftrace_vprintk(const char *fmt, va_list ap)
 {
 	return 0;
 }
-static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode __maybe_unused) { }
+static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
 #endif /* CONFIG_TRACING */
 
 /*

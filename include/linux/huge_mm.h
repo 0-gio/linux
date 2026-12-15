@@ -22,7 +22,7 @@ extern int mincore_huge_pmd(struct vm_area_struct *vma, pmd_t *pmd,
 			unsigned char *vec);
 extern bool move_huge_pmd(struct vm_area_struct *vma, unsigned long old_addr,
 			 unsigned long new_addr, unsigned long old_end,
-			 pmd_t *old_pmd, pmd_t *new_pmd);
+			 pmd_t *old_pmd, pmd_t *new_pmd, bool *need_flush);
 extern int change_huge_pmd(struct vm_area_struct *vma, pmd_t *pmd,
 			unsigned long addr, pgprot_t newprot,
 			int prot_numa);
@@ -177,11 +177,11 @@ static inline void prep_transhuge_page(struct page *page) {}
 #define thp_get_unmapped_area	NULL
 
 static inline int
-split_huge_page_to_list(struct page *page __maybe_unused, struct list_head *list __maybe_unused)
+split_huge_page_to_list(struct page *page, struct list_head *list)
 {
 	return 0;
 }
-static inline int split_huge_page(struct page *page __maybe_unused)
+static inline int split_huge_page(struct page *page)
 {
 	return 0;
 }
@@ -192,20 +192,20 @@ static inline void deferred_split_huge_page(struct page *page) {}
 static inline void split_huge_pmd_address(struct vm_area_struct *vma,
 		unsigned long address, bool freeze, struct page *page) {}
 
-static inline int hugepage_madvise(struct vm_area_struct *vma __maybe_unused,
-				   unsigned long *vm_flags __maybe_unused, int advice __maybe_unused)
+static inline int hugepage_madvise(struct vm_area_struct *vma,
+				   unsigned long *vm_flags, int advice)
 {
 	BUG();
 	return 0;
 }
-static inline void vma_adjust_trans_huge(struct vm_area_struct *vma __maybe_unused,
-					 unsigned long start __maybe_unused,
-					 unsigned long end __maybe_unused,
-					 long adjust_next __maybe_unused)
+static inline void vma_adjust_trans_huge(struct vm_area_struct *vma,
+					 unsigned long start,
+					 unsigned long end,
+					 long adjust_next)
 {
 }
-static inline spinlock_t *pmd_trans_huge_lock(pmd_t *pmd __maybe_unused,
-		struct vm_area_struct *vma __maybe_unused)
+static inline spinlock_t *pmd_trans_huge_lock(pmd_t *pmd,
+		struct vm_area_struct *vma)
 {
 	return NULL;
 }

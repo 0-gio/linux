@@ -10,11 +10,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/if_ether.h>
@@ -39,10 +34,6 @@
 #endif
 
 #include "br_private.h"
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 static void br_multicast_start_querier(struct net_bridge *br,
 				       struct bridge_mcast_own_query *query);
@@ -750,17 +741,6 @@ static int br_ip4_multicast_add_group(struct net_bridge *br,
 	br_group.proto = htons(ETH_P_IP);
 	br_group.vid = vid;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (group && port && port->dev)
-	{
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = HIL_MR_IPV4;
-		hil_ip.addr.ip4.s_addr = group;
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_ADD_MEMBER, (void *)&hil_ip);
-	}
-#endif// CONFIG_TI_PACKET_PROCESSOR
-
 	return br_multicast_add_group(br, port, &br_group);
 }
 
@@ -778,17 +758,6 @@ static int br_ip6_multicast_add_group(struct net_bridge *br,
 	br_group.u.ip6 = *group;
 	br_group.proto = htons(ETH_P_IPV6);
 	br_group.vid = vid;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (group && port && port->dev)
-	{
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = HIL_MR_IPV6;
-		memcpy(&(hil_ip.addr.ip6), group, sizeof(struct in6_addr));
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_ADD_MEMBER, (void *)&hil_ip);
-	}
-#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	return br_multicast_add_group(br, port, &br_group);
 }
@@ -1609,17 +1578,6 @@ static void br_ip4_multicast_leave_group(struct net_bridge *br,
 	br_group.proto = htons(ETH_P_IP);
 	br_group.vid = vid;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (group && port && port->dev)
-	{
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = HIL_MR_IPV4;
-		hil_ip.addr.ip4.s_addr = group;
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_DEL_MEMBER, (void *)&hil_ip);
-	}
-#endif// CONFIG_TI_PACKET_PROCESSOR
-
 	br_multicast_leave_group(br, port, &br_group, &br->ip4_other_query,
 				 own_query);
 }
@@ -1641,17 +1599,6 @@ static void br_ip6_multicast_leave_group(struct net_bridge *br,
 	br_group.u.ip6 = *group;
 	br_group.proto = htons(ETH_P_IPV6);
 	br_group.vid = vid;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (group && port && port->dev)
-	{
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = HIL_MR_IPV6;
-		memcpy(&(hil_ip.addr.ip6), group, sizeof(struct in6_addr));
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_DEL_MEMBER, (void *)&hil_ip);
-	}
-#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	br_multicast_leave_group(br, port, &br_group, &br->ip6_other_query,
 				 own_query);
@@ -2036,8 +1983,7 @@ static void br_multicast_start_querier(struct net_bridge *br,
 
 	__br_multicast_open(br, query);
 
-	rcu_read_lock();
-	list_for_each_entry_rcu(port, &br->port_list, list) {
+	list_for_each_entry(port, &br->port_list, list) {
 		if (port->state == BR_STATE_DISABLED ||
 		    port->state == BR_STATE_BLOCKING)
 			continue;
@@ -2049,7 +1995,6 @@ static void br_multicast_start_querier(struct net_bridge *br,
 			br_multicast_enable(&port->ip6_own_query);
 #endif
 	}
-	rcu_read_unlock();
 }
 
 int br_multicast_toggle(struct net_bridge *br, unsigned long val)

@@ -314,7 +314,7 @@ extern unsigned int hrtimer_resolution;
 
 static inline void hrtimer_peek_ahead_timers(void) { }
 
-static inline int hrtimer_is_hres_active(struct hrtimer *timer __maybe_unused)
+static inline int hrtimer_is_hres_active(struct hrtimer *timer)
 {
 	return 0;
 }
@@ -373,7 +373,7 @@ static inline void hrtimer_init_on_stack(struct hrtimer *timer,
 {
 	hrtimer_init(timer, which_clock, mode);
 }
-static inline void destroy_hrtimer_on_stack(struct hrtimer *timer __maybe_unused) { }
+static inline void destroy_hrtimer_on_stack(struct hrtimer *timer) { }
 #endif
 
 /* Basic timer operations: */

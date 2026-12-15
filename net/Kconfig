@@ -1,7 +1,3 @@
-# Includes Intel Corporation's changes/modifications dated: 2017, 2018.
-# Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
-#
-
 #
 # Network configuration
 #
@@ -191,7 +187,7 @@ config BRIDGE_NETFILTER
 	depends on BRIDGE
 	depends on NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default n
+	default m
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -377,10 +373,6 @@ source "net/strparser/Kconfig"
 
 config FIB_RULES
 	bool
-
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
-
 
 menuconfig WIRELESS
 	bool "Wireless"

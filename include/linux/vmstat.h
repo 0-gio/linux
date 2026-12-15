@@ -53,10 +53,6 @@ static inline void count_vm_events(enum vm_event_item item, long delta)
 
 extern void all_vm_events(unsigned long *);
 
-#if defined(CONFIG_AVM_POWERMETER)
-extern void __all_vm_events(unsigned long *ret);
-#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
-
 extern void vm_events_fold_cpu(int cpu);
 
 #else
@@ -341,12 +337,12 @@ static inline void refresh_zone_stat_thresholds(void) { }
 static inline void cpu_vm_stats_fold(int cpu) { }
 static inline void quiet_vmstat(void) { }
 
-static inline void drain_zonestat(struct zone *zone __maybe_unused,
-			struct per_cpu_pageset *pset __maybe_unused) { }
+static inline void drain_zonestat(struct zone *zone,
+			struct per_cpu_pageset *pset) { }
 #endif		/* CONFIG_SMP */
 
 static inline void __mod_zone_freepage_state(struct zone *zone, int nr_pages,
-					     int migratetype __maybe_unused)
+					     int migratetype)
 {
 	__mod_zone_page_state(zone, NR_FREE_PAGES, nr_pages);
 	if (is_migrate_cma(migratetype))

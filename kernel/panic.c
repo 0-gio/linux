@@ -5,11 +5,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * This function is used through-out the kernel (including mm and fs)
  * to indicate a major problem.
  */
@@ -18,7 +13,6 @@
 #include <linux/kmsg_dump.h>
 #include <linux/kallsyms.h>
 #include <linux/notifier.h>
-#include <linux/vt_kern.h>
 #include <linux/module.h>
 #include <linux/random.h>
 #include <linux/ftrace.h>
@@ -133,15 +127,10 @@ EXPORT_SYMBOL(nmi_panic);
  *
  *	This function never returns.
  */
-#ifdef CONFIG_FULL_PANIC
 void panic(const char *fmt, ...)
 {
 	static char buf[1024];
 	va_list args;
-#else
-void tiny_panic(int a, ...)
-{
-#endif
 	long i, i_next = 0;
 	int state = 0;
 	int old_cpu, this_cpu;
@@ -178,16 +167,10 @@ void tiny_panic(int a, ...)
 
 	console_verbose();
 	bust_spinlocks(1);
-
-#ifdef CONFIG_FULL_PANIC
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	pr_emerg("Kernel panic - not syncing: %s\n", buf);
-#else
-	pr_emerg("Kernel panic - not syncing\n");
-#endif
-
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 	/*
 	 * Avoid nested stack-dumping if a panic occurs during oops processing
@@ -227,11 +210,7 @@ void tiny_panic(int a, ...)
 	 * Run any panic handlers, including those that might need to
 	 * add information to the kmsg dump output.
 	 */
-#ifdef CONFIG_FULL_PANIC
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
-#else
-	atomic_notifier_call_chain(&panic_notifier_list, 0, "");
-#endif
 
 	/* Call flush even twice. It tries harder with a single online CPU */
 	printk_nmi_flush_on_panic();
@@ -249,10 +228,7 @@ void tiny_panic(int a, ...)
 	if (_crash_kexec_post_notifiers)
 		__crash_kexec(NULL);
 
-#ifdef CONFIG_VT
-	unblank_screen();
-#endif
-	console_unblank();
+	bust_spinlocks(0);
 
 	/*
 	 * We may have ended up stopping the CPU holding the lock (in
@@ -308,12 +284,8 @@ void tiny_panic(int a, ...)
 		disabled_wait(caller);
 	}
 #endif
-#ifdef CONFIG_FULL_PANIC
 	pr_emerg("---[ end Kernel panic - not syncing: %s\n", buf);
-#else
-	pr_emerg("---[ end Kernel panic - not syncing\n");
-#endif
-	//local_irq_enable();
+	local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
 		if (i >= i_next) {
@@ -324,11 +296,8 @@ void tiny_panic(int a, ...)
 	}
 }
 
-#ifdef CONFIG_FULL_PANIC
 EXPORT_SYMBOL(panic);
-#else
-EXPORT_SYMBOL(tiny_panic);
-#endif
+
 
 struct tnt {
 	u8	bit;

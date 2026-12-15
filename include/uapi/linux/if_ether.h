@@ -17,10 +17,6 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #ifndef _UAPI_LINUX_IF_ETHER_H
 #define _UAPI_LINUX_IF_ETHER_H
@@ -36,13 +32,8 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #define ETH_TLEN	2		/* Octets in ethernet type field */
 #define ETH_HLEN	14		/* Total octets in header.	 */
 #define ETH_ZLEN	60		/* Min. octets in frame sans FCS */
-#ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT  // Support 1800 MTU
-#define ETH_DATA_LEN	1800		/* Max. octets in payload	 */
-#define ETH_FRAME_LEN	1814		/* Max. octets in frame sans FCS */
-#else
 #define ETH_DATA_LEN	1500		/* Max. octets in payload	 */
 #define ETH_FRAME_LEN	1514		/* Max. octets in frame sans FCS */
-#endif
 #define ETH_FCS_LEN	4		/* Octets in the FCS		 */
 
 /*
@@ -148,18 +139,11 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
  *	This is an Ethernet frame header.
  */
 
-/* allow libcs like musl to deactivate this, glibc does not implement this. */
-#ifndef __UAPI_DEF_ETHHDR
-#define __UAPI_DEF_ETHHDR		1
-#endif
-
-#if __UAPI_DEF_ETHHDR
 struct ethhdr {
 	unsigned char	h_dest[ETH_ALEN];	/* destination eth addr	*/
 	unsigned char	h_source[ETH_ALEN];	/* source ether addr	*/
 	__be16		h_proto;		/* packet type ID field	*/
 } __attribute__((packed));
-#endif
 
 
 #endif /* _UAPI_LINUX_IF_ETHER_H */

@@ -1,8 +1,3 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __PACKET_INTERNAL_H__
 #define __PACKET_INTERNAL_H__
 
@@ -119,10 +114,7 @@ struct packet_sock {
 				origdev:1,
 				has_vnet_hdr:1,
 				tp_loss:1,
-				tp_tx_has_off:1,
-#ifdef CONFIG_TI_AUXDATA_SOCKOPT
-                ti_auxdata:1;
-#endif
+				tp_tx_has_off:1;
 	int			pressure;
 	int			ifindex;	/* bound device		*/
 	__be16			num;

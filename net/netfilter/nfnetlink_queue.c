@@ -14,10 +14,6 @@
  * published by the Free Software Foundation.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/init.h>
@@ -1078,14 +1074,6 @@ static int nfqnl_recv_verdict_batch(struct net *net, struct sock *ctnl,
 	list_for_each_entry_safe(entry, tmp, &batch_list, list) {
 		if (nfqa[NFQA_MARK])
 			entry->skb->mark = ntohl(nla_get_be32(nfqa[NFQA_MARK]));
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    if (verdict & NF_VERDICT_FLAG_PP_BYPASS) {
-        TI_HIL_ADD_PP_INFO_FLAGS(entry->skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
-        verdict &= ~(NF_VERDICT_FLAG_PP_BYPASS);
-    }
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
-
 		nf_reinject(entry, verdict);
 	}
 	return 0;
@@ -1207,13 +1195,6 @@ static int nfqnl_recv_verdict(struct net *net, struct sock *ctnl,
 
 	if (nfqa[NFQA_MARK])
 		entry->skb->mark = ntohl(nla_get_be32(nfqa[NFQA_MARK]));
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    if (verdict & NF_VERDICT_FLAG_PP_BYPASS) {
-        TI_HIL_ADD_PP_INFO_FLAGS(entry->skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
-        verdict &= ~(NF_VERDICT_FLAG_PP_BYPASS);
-    }
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
 
 	nf_reinject(entry, verdict);
 	return 0;

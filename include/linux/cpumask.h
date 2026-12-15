@@ -115,7 +115,7 @@ extern struct cpumask __cpu_active_mask;
 #endif
 
 /* verify cpu argument to cpumask_* operators */
-static inline unsigned int cpumask_check(unsigned int cpu __maybe_unused)
+static inline unsigned int cpumask_check(unsigned int cpu)
 {
 #ifdef CONFIG_DEBUG_PER_CPU_MAPS
 	WARN_ON_ONCE(cpu >= nr_cpumask_bits);
@@ -125,32 +125,32 @@ static inline unsigned int cpumask_check(unsigned int cpu __maybe_unused)
 
 #if NR_CPUS == 1
 /* Uniprocessor.  Assume all masks are "1". */
-static inline unsigned int cpumask_first(const struct cpumask *srcp __maybe_unused)
+static inline unsigned int cpumask_first(const struct cpumask *srcp)
 {
 	return 0;
 }
 
 /* Valid inputs for n are -1 and 0. */
-static inline unsigned int cpumask_next(int n, const struct cpumask *srcp __maybe_unused)
+static inline unsigned int cpumask_next(int n, const struct cpumask *srcp)
 {
 	return n+1;
 }
 
-static inline unsigned int cpumask_next_zero(int n, const struct cpumask *srcp __maybe_unused)
+static inline unsigned int cpumask_next_zero(int n, const struct cpumask *srcp)
 {
 	return n+1;
 }
 
 static inline unsigned int cpumask_next_and(int n,
-					    const struct cpumask *srcp __maybe_unused,
-					    const struct cpumask *andp __maybe_unused)
+					    const struct cpumask *srcp,
+					    const struct cpumask *andp)
 {
 	return n+1;
 }
 
 /* cpu must be a valid cpu, ie 0, so there's no other choice. */
-static inline unsigned int cpumask_any_but(const struct cpumask *mask __maybe_unused,
-					   unsigned int cpu __maybe_unused)
+static inline unsigned int cpumask_any_but(const struct cpumask *mask,
+					   unsigned int cpu)
 {
 	return 1;
 }
@@ -692,39 +692,39 @@ typedef struct cpumask cpumask_var_t[1];
 
 #define this_cpu_cpumask_var_ptr(x) this_cpu_ptr(x)
 
-static inline bool alloc_cpumask_var(cpumask_var_t *mask __maybe_unused, gfp_t flags __maybe_unused)
+static inline bool alloc_cpumask_var(cpumask_var_t *mask, gfp_t flags)
 {
 	return true;
 }
 
-static inline bool alloc_cpumask_var_node(cpumask_var_t *mask __maybe_unused, gfp_t flags __maybe_unused,
-					  int node __maybe_unused)
+static inline bool alloc_cpumask_var_node(cpumask_var_t *mask, gfp_t flags,
+					  int node)
 {
 	return true;
 }
 
-static inline bool zalloc_cpumask_var(cpumask_var_t *mask, gfp_t flags __maybe_unused)
+static inline bool zalloc_cpumask_var(cpumask_var_t *mask, gfp_t flags)
 {
 	cpumask_clear(*mask);
 	return true;
 }
 
-static inline bool zalloc_cpumask_var_node(cpumask_var_t *mask, gfp_t flags __maybe_unused,
-					  int node __maybe_unused)
+static inline bool zalloc_cpumask_var_node(cpumask_var_t *mask, gfp_t flags,
+					  int node)
 {
 	cpumask_clear(*mask);
 	return true;
 }
 
-static inline void alloc_bootmem_cpumask_var(cpumask_var_t *mask __maybe_unused)
+static inline void alloc_bootmem_cpumask_var(cpumask_var_t *mask)
 {
 }
 
-static inline void free_cpumask_var(cpumask_var_t mask __maybe_unused)
+static inline void free_cpumask_var(cpumask_var_t mask)
 {
 }
 
-static inline void free_bootmem_cpumask_var(cpumask_var_t mask __maybe_unused)
+static inline void free_bootmem_cpumask_var(cpumask_var_t mask)
 {
 }
 
@@ -802,7 +802,7 @@ set_cpu_active(unsigned int cpu, bool active)
 	((struct cpumask *)(1 ? (bitmap)				\
 			    : (void *)sizeof(__check_is_bitmap(bitmap))))
 
-static inline int __check_is_bitmap(const unsigned long *bitmap __maybe_unused)
+static inline int __check_is_bitmap(const unsigned long *bitmap)
 {
 	return 1;
 }

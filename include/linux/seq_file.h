@@ -139,7 +139,7 @@ void *__seq_open_private(struct file *, const struct seq_operations *, int);
 int seq_open_private(struct file *, const struct seq_operations *, int);
 int seq_release_private(struct inode *, struct file *);
 
-static inline struct user_namespace *seq_user_ns(struct seq_file *seq __maybe_unused)
+static inline struct user_namespace *seq_user_ns(struct seq_file *seq)
 {
 #ifdef CONFIG_USER_NS
 	return seq->file->f_cred->user_ns;

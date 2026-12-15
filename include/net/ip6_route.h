@@ -1,8 +1,3 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef _NET_IP6_ROUTE_H
 #define _NET_IP6_ROUTE_H
 
@@ -138,21 +133,13 @@ struct rt6_info *ip6_dst_alloc(struct net *net, struct net_device *dev,
  */
 struct rt6_info *rt6_get_dflt_router(const struct in6_addr *addr,
 				     struct net_device *dev);
-extern struct rt6_info *	rt6_get_dflt_router_by_table(const struct in6_addr *addr,
-						    struct net_device *dev, u32 table_id);
 struct rt6_info *rt6_add_dflt_router(const struct in6_addr *gwaddr,
 				     struct net_device *dev, unsigned int pref);
-extern struct rt6_info *	rt6_add_dflt_router_by_table(const struct in6_addr *gwaddr,
-						    struct net_device *dev,
-						    unsigned int pref, u32 table_id);
 
 void rt6_purge_dflt_routers(struct net *net);
 
 int rt6_route_rcv(struct net_device *dev, u8 *opt, int len,
 		  const struct in6_addr *gwaddr);
-extern int			rt6_route_rcv_by_table(struct net_device *dev,
-					      u8 *opt, int len,
-					      const struct in6_addr *gwaddr, u32 table_id);
 
 void ip6_update_pmtu(struct sk_buff *skb, struct net *net, __be32 mtu, int oif,
 		     u32 mark);

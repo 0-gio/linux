@@ -377,7 +377,7 @@ config XILINX_HWICAP
 
 config R3964
 	tristate "Siemens R3964 line discipline"
-	depends on TTY && BROKEN
+	depends on TTY
 	---help---
 	  This driver allows synchronous communication with devices using the
 	  Siemens R3964 packet protocol. Unless you are dealing with special
@@ -590,12 +590,6 @@ config TILE_SROM
 	  in /dev/srom/.  The Tilera hypervisor makes the flash
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
-
-source "drivers/char/tffs/Kconfig"
-
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/ubik2/Kconfig"
-source "drivers/char/avm_power/Kconfig"
 
 source "drivers/char/xillybus/Kconfig"
 

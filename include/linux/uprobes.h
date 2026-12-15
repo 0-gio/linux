@@ -155,25 +155,25 @@ struct uprobes_state {
 #define uprobe_get_trap_addr(regs)	instruction_pointer(regs)
 
 static inline int
-uprobe_register(struct inode *inode __maybe_unused, loff_t offset __maybe_unused, struct uprobe_consumer *uc __maybe_unused)
+uprobe_register(struct inode *inode, loff_t offset, struct uprobe_consumer *uc)
 {
 	return -ENOSYS;
 }
 static inline int
-uprobe_apply(struct inode *inode __maybe_unused, loff_t offset __maybe_unused, struct uprobe_consumer *uc __maybe_unused, bool add __maybe_unused)
+uprobe_apply(struct inode *inode, loff_t offset, struct uprobe_consumer *uc, bool add)
 {
 	return -ENOSYS;
 }
 static inline void
-uprobe_unregister(struct inode *inode __maybe_unused, loff_t offset __maybe_unused, struct uprobe_consumer *uc __maybe_unused)
+uprobe_unregister(struct inode *inode, loff_t offset, struct uprobe_consumer *uc)
 {
 }
-static inline int uprobe_mmap(struct vm_area_struct *vma __maybe_unused)
+static inline int uprobe_mmap(struct vm_area_struct *vma)
 {
 	return 0;
 }
 static inline void
-uprobe_munmap(struct vm_area_struct *vma __maybe_unused, unsigned long start __maybe_unused, unsigned long end __maybe_unused)
+uprobe_munmap(struct vm_area_struct *vma, unsigned long start, unsigned long end)
 {
 }
 static inline void uprobe_start_dup_mmap(void)
@@ -183,19 +183,15 @@ static inline void uprobe_end_dup_mmap(void)
 {
 }
 static inline void
-uprobe_dup_mmap(struct mm_struct *oldmm __maybe_unused, struct mm_struct *newmm __maybe_unused)
+uprobe_dup_mmap(struct mm_struct *oldmm, struct mm_struct *newmm)
 {
 }
-static inline void uprobe_notify_resume(struct pt_regs *regs __maybe_unused)
+static inline void uprobe_notify_resume(struct pt_regs *regs)
 {
 }
 static inline bool uprobe_deny_signal(void)
 {
 	return false;
-}
-static inline unsigned long uprobe_get_swbp_addr(struct pt_regs *regs __maybe_unused)
-{
-	return 0;
 }
 static inline void uprobe_free_utask(struct task_struct *t)
 {
@@ -203,7 +199,7 @@ static inline void uprobe_free_utask(struct task_struct *t)
 static inline void uprobe_copy_process(struct task_struct *t, unsigned long flags)
 {
 }
-static inline void uprobe_clear_state(struct mm_struct *mm __maybe_unused)
+static inline void uprobe_clear_state(struct mm_struct *mm)
 {
 }
 #endif /* !CONFIG_UPROBES */
