@@ -18,7 +18,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
-#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 
@@ -478,29 +477,22 @@ struct crypto_aead *crypto_alloc_aead(const char *alg_name, u32 type, u32 mask)
 
 		alg = crypto_lookup_aead(alg_name, type, mask);
 		if (IS_ERR(alg)) {
-		    printk("[%s]%d\n", __func__, __LINE__);
 			err = PTR_ERR(alg);
 			goto err;
 		}
 
 		tfm = __crypto_alloc_tfm(alg, type, mask);
-		if (!IS_ERR(tfm)){
-    	    printk("[%s]%d\n", __func__, __LINE__);
+		if (!IS_ERR(tfm))
 			return __crypto_aead_cast(tfm);
-		}
-	    printk("[%s]%d\n", __func__, __LINE__);
 
 		crypto_mod_put(alg);
 		err = PTR_ERR(tfm);
 
 err:
-		if (err != -EAGAIN){
-    	    printk("[%s]%d\n", __func__, __LINE__);
+		if (err != -EAGAIN)
 			break;
-		}
 		if (signal_pending(current)) {
 			err = -EINTR;
-    	    printk("[%s]%d\n", __func__, __LINE__);
 			break;
 		}
 	}

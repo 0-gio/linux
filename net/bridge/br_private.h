@@ -40,15 +40,6 @@ struct bridge_id
 	unsigned char	addr[6];
 };
 
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-struct apBridgeEntryInfo
-{
-	void            *pApBridgeEntry;
-	unsigned short  hashValue;
-	unsigned char   apId;
-};
-#endif
-
 struct mac_addr
 {
 	unsigned char	addr[6];
@@ -56,77 +47,16 @@ struct mac_addr
 
 struct net_bridge_fdb_entry
 {
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	struct apBridgeEntryInfo        apBridgeEntryData;
-#endif
 	struct hlist_node		hlist;
 	struct net_bridge_port		*dst;
 
 	struct rcu_head			rcu;
+	atomic_t			use_count;
 	unsigned long			ageing_timer;
 	mac_addr			addr;
 	unsigned char			is_local;
 	unsigned char			is_static;
 };
-
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-
-typedef enum {
-	IPV4 = 0,
-	IPV6,
-} ptype_t;
-
-struct ipaddr {
-	ptype_t type;
-	union {
-		struct in_addr ip4;
-		struct in6_addr ip6;
-	} addr;
-};
-
-typedef struct ipaddr ipaddr_t;
-
-enum igmp_ver {
-    IGMPV1 = 1,
-    IGMPV2,
-    IGMPV3,
-};
-
-enum mld_ver {
-    MLDV1 = 1,
-    MLDV2,
-};
-
-/* Set router port ioctl request */
-struct router_port {
-	ptype_t type;
-    u32 if_index; /* interface index */
-    u32 expires; /* expiry time */
-};
-
-/* Multicast group record ioctl request */
-struct br_grp_rec {
-    u32 if_index;   /* interface index */
-    ipaddr_t gaddr;          /* Group address */
-    u32 filter_mode;    /* Filter mode */
-    u32 compat;    /* Compatibility mode */
-    u32 nsrc;       /* number of sources */
-    ipaddr_t slist[0];   /* source list */
-};
-
-struct net_bridge_mg_entry
-{
-    struct hlist_node		hlist;
-    ipaddr_t				gaddr;              /* Group ipaddr */
-    u8						filter_mode;        /* 0 = EX, 1 = IN */
-    u8						compat_mode;   /* 1 = v1, 2 = v2, 3 = v3 */
-    struct net_bridge_port	*port;
-    struct rcu_head			rcu;
-    u32						saddr_cnt;
-    ipaddr_t				saddr[0];           /* Array of src ipaddr */
-};
-
-#endif /* CONFIG_IFX_IGMP_SNOOPING */
 
 struct net_bridge_port
 {
@@ -146,26 +76,12 @@ struct net_bridge_port
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
-	unsigned long			designated_age;
 
 	struct timer_list		forward_delay_timer;
 	struct timer_list		hold_timer;
 	struct timer_list		message_age_timer;
 	struct kobject			kobj;
 	struct rcu_head			rcu;
-
-	unsigned long 			flags;
-#define BR_HAIRPIN_MODE		0x00000001
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	u32						mghash_secret;
-	u32						mghash_secret6;
-	spinlock_t				mghash_lock;
-	struct hlist_head		mghash[BR_HASH_SIZE];
-	u8						igmp_router_port;
-	struct timer_list		igmp_router_timer;
-	u8						mld_router_port;
-	struct timer_list		mld_router_timer;
-#endif /* CONFIG_IFX_IGMP_SNOOPING */
 };
 
 struct net_bridge
@@ -177,15 +93,6 @@ struct net_bridge
 	struct hlist_head		hash[BR_HASH_SIZE];
 	struct list_head		age_list;
 	unsigned long			feature_mask;
-
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-	void                            *mfdb;
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
-	char                            in_dev_name[16];
-#endif
-
 #ifdef CONFIG_BRIDGE_NETFILTER
 	struct rtable 			fake_rtable;
 #endif
@@ -221,9 +128,6 @@ struct net_bridge
 	struct timer_list		topology_change_timer;
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
- 
-	int				        automatic_mac_disabled; /* AVM */
- 
 };
 
 extern struct notifier_block br_device_notifier;
@@ -237,8 +141,7 @@ static inline int br_is_root_bridge(const struct net_bridge *br)
 
 /* br_device.c */
 extern void br_dev_setup(struct net_device *dev);
-extern netdev_tx_t br_dev_xmit(struct sk_buff *skb,
-			       struct net_device *dev);
+extern int br_dev_xmit(struct sk_buff *skb, struct net_device *dev);
 
 /* br_fdb.c */
 extern int br_fdb_init(void);
@@ -251,7 +154,9 @@ extern void br_fdb_delete_by_port(struct net_bridge *br,
 				  const struct net_bridge_port *p, int do_all);
 extern struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 						 const unsigned char *addr);
-extern int br_fdb_test_addr(struct net_device *dev, unsigned char *addr);
+extern struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br,
+					       unsigned char *addr);
+extern void br_fdb_put(struct net_bridge_fdb_entry *ent);
 extern int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 			  unsigned long count, unsigned long off);
 extern int br_fdb_insert(struct net_bridge *br,
@@ -260,10 +165,6 @@ extern int br_fdb_insert(struct net_bridge *br,
 extern void br_fdb_update(struct net_bridge *br,
 			  struct net_bridge_port *source,
 			  const unsigned char *addr);
-
-/* AVM */
-extern void br_fdb_delete_by_mac_if_local_without_port(struct net_bridge *br, unsigned char *addr);
-
 
 /* br_forward.c */
 extern void br_deliver(const struct net_bridge_port *to,
@@ -330,11 +231,6 @@ extern void br_stp_set_path_cost(struct net_bridge_port *p,
 				 u32 path_cost);
 extern ssize_t br_show_bridge_id(char *buf, const struct bridge_id *id);
 
-/* AVM */
-extern void br_stp_set_bridge_id(struct net_bridge *br, void *addr);
-
-
-
 /* br_stp_bpdu.c */
 struct stp_proto;
 extern void br_stp_rcv(const struct stp_proto *proto, struct sk_buff *skb,
@@ -346,28 +242,15 @@ extern void br_stp_port_timer_init(struct net_bridge_port *p);
 extern unsigned long br_timer_value(const struct timer_list *timer);
 
 /* br.c */
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-extern int (*br_fdb_test_addr_hook)(struct net_device *dev, unsigned char *addr);
-#endif
+extern struct net_bridge_fdb_entry *(*br_fdb_get_hook)(struct net_bridge *br,
+						       unsigned char *addr);
+extern void (*br_fdb_put_hook)(struct net_bridge_fdb_entry *ent);
+
 
 /* br_netlink.c */
 extern int br_netlink_init(void);
 extern void br_netlink_fini(void);
 extern void br_ifinfo_notify(int event, struct net_bridge_port *port);
-
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-/* br_mcast_snooping.c */
-extern void br_mcast_port_init(struct net_bridge_port *port);
-extern void br_mcast_port_cleanup(struct net_bridge_port *port);
-extern int br_mg_del_record(struct net_bridge_port *port, ipaddr_t *gaddr);
-extern int br_mg_add_entry(struct net_bridge_port *port, ipaddr_t *gaddr, u8 filter, u8 compat, u32 saddr_cnt, ipaddr_t *saddr);
-extern int br_selective_flood(struct net_bridge_port *p, struct sk_buff *skb);
-
-extern int bridge_igmp_snooping;
-extern int bridge_mld_snooping;
-extern void br_mcast_snoop_init(void);
-extern void br_mcast_snoop_deinit(void);
-#endif
 
 #ifdef CONFIG_SYSFS
 /* br_sysfs_if.c */

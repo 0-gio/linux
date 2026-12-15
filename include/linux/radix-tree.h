@@ -62,10 +62,6 @@ struct radix_tree_root {
 	unsigned int		height;
 	gfp_t			gfp_mask;
 	struct radix_tree_node	*rnode;
-#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
-        pgoff_t                 last_reclaim_index; /* to speed up reclaim */
-        unsigned int            count;
-#endif
 };
 
 #define RADIX_TREE_INIT(mask)	{					\
@@ -170,8 +166,6 @@ unsigned int
 radix_tree_gang_lookup_slot(struct radix_tree_root *root, void ***results,
 			unsigned long first_index, unsigned int max_items);
 unsigned long radix_tree_next_hole(struct radix_tree_root *root,
-				unsigned long index, unsigned long max_scan);
-unsigned long radix_tree_prev_hole(struct radix_tree_root *root,
 				unsigned long index, unsigned long max_scan);
 int radix_tree_preload(gfp_t gfp_mask);
 void radix_tree_init(void);

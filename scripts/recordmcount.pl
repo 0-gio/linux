@@ -26,7 +26,7 @@
 # which will also be the location of that section after final link.
 # e.g.
 #
-#  .section ".sched.text", "ax"
+#  .section ".text.sched"
 #  .globl my_func
 #  my_func:
 #        [...]
@@ -39,7 +39,7 @@
 #        [...]
 #
 # Both relocation offsets for the mcounts in the above example will be
-# offset from .sched.text. If we make another file called tmp.s with:
+# offset from .text.sched. If we make another file called tmp.s with:
 #
 #  .section __mcount_loc
 #  .quad  my_func + 0x5
@@ -51,12 +51,13 @@
 # But this gets hard if my_func is not globl (a static function).
 # In such a case we have:
 #
-#  .section ".sched.text", "ax"
+#  .section ".text.sched"
 #  my_func:
 #        [...]
 #        call mcount  (offset: 0x5)
 #        [...]
 #        ret
+#  .globl my_func
 #  other_func:
 #        [...]
 #        call mcount (offset: 0x1b)
@@ -99,13 +100,13 @@ $P =~ s@.*/@@g;
 
 my $V = '0.1';
 
-if ($#ARGV < 8) {
-	print "usage: $P arch endian bits objdump objcopy cc ld nm rm mv is_module inputfile\n";
+if ($#ARGV < 7) {
+	print "usage: $P arch bits objdump objcopy cc ld nm rm mv is_module inputfile\n";
 	print "version: $V\n";
 	exit(1);
 }
 
-my ($arch, $endian, $bits, $objdump, $objcopy, $cc,
+my ($arch, $bits, $objdump, $objcopy, $cc,
     $ld, $nm, $rm, $mv, $is_module, $inputfile) = @ARGV;
 
 # This file refers to mcount and shouldn't be ftraced, so lets' ignore it
@@ -184,19 +185,6 @@ if ($arch eq "x86_64") {
     $objcopy .= " -O elf32-i386";
     $cc .= " -m32";
 
-} elsif ($arch eq "s390" && $bits == 32) {
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):\\s*R_390_32\\s+_mcount\$";
-    $alignment = 4;
-    $ld .= " -m elf_s390";
-    $cc .= " -m31";
-
-} elsif ($arch eq "s390" && $bits == 64) {
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):\\s*R_390_(PC|PLT)32DBL\\s+_mcount\\+0x2\$";
-    $alignment = 8;
-    $type = ".quad";
-    $ld .= " -m elf64_s390";
-    $cc .= " -m64";
-
 } elsif ($arch eq "sh") {
     $alignment = 2;
 
@@ -224,78 +212,6 @@ if ($arch eq "x86_64") {
 
     if ($is_module eq "0") {
         $cc .= " -mconstant-gp";
-    }
-} elsif ($arch eq "sparc64") {
-    # In the objdump output there are giblets like:
-    # 0000000000000000 <igmp_net_exit-0x18>:
-    # As there's some data blobs that get emitted into the
-    # text section before the first instructions and the first
-    # real symbols.  We don't want to match that, so to combat
-    # this we use '\w' so we'll match just plain symbol names,
-    # and not those that also include hex offsets inside of the
-    # '<>' brackets.  Actually the generic function_regex setting
-    # could safely use this too.
-    $function_regex = "^([0-9a-fA-F]+)\\s+<(\\w*?)>:";
-
-    # Sparc64 calls '_mcount' instead of plain 'mcount'.
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s_mcount\$";
-
-    $alignment = 8;
-    $type = ".xword";
-    $ld .= " -m elf64_sparc";
-    $cc .= " -m64";
-    $objcopy .= " -O elf64-sparc";
-} elsif ($arch eq "mips") {
-    # To enable module support, we need to enable the -mlong-calls option
-    # of gcc for module, after using this option, we can not get the real
-    # offset of the calling to _mcount, but the offset of the lui
-    # instruction or the addiu one. herein, we record the address of the
-    # first one, and then we can replace this instruction by a branch
-    # instruction to jump over the profiling function to filter the
-    # indicated functions, or swith back to the lui instruction to trace
-    # them, which means dynamic tracing.
-    #
-    #       c:	3c030000 	lui	v1,0x0
-    #			c: R_MIPS_HI16	_mcount
-    #			c: R_MIPS_NONE	*ABS*
-    #			c: R_MIPS_NONE	*ABS*
-    #      10:	64630000 	daddiu	v1,v1,0
-    #			10: R_MIPS_LO16	_mcount
-    #			10: R_MIPS_NONE	*ABS*
-    #			10: R_MIPS_NONE	*ABS*
-    #      14:	03e0082d 	move	at,ra
-    #      18:	0060f809 	jalr	v1
-    #
-    # for the kernel:
-    #
-    #     10:   03e0082d        move    at,ra
-    #	  14:   0c000000        jal     0 <loongson_halt>
-    #                    14: R_MIPS_26   _mcount
-    #                    14: R_MIPS_NONE *ABS*
-    #                    14: R_MIPS_NONE *ABS*
-    #	 18:   00020021        nop
-    if ($is_module eq "0") {
-	    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s_mcount\$";
-    } else {
-	    $mcount_regex = "^\\s*([0-9a-fA-F]+): R_MIPS_HI16\\s+_mcount\$";
-    }
-    $objdump .= " -Melf-trad".$endian."mips ";
-
-    if ($endian eq "big") {
-	    $endian = " -EB ";
-	    $ld .= " -melf".$bits."btsmip";
-    } else {
-	    $endian = " -EL ";
-	    $ld .= " -melf".$bits."ltsmip";
-    }
-
-    $cc .= " -mno-abicalls -fno-pic -mabi=" . $bits . $endian;
-    $ld .= $endian;
-
-    if ($bits == 64) {
-	    $function_regex =
-		"^([0-9a-fA-F]+)\\s+<(.|[^\$]L.*?|\$[^L].*?|[^\$][^L].*?)>:";
-	    $type = ".dword";
     }
 } else {
     die "Arch $arch is not supported with CONFIG_FTRACE_MCOUNT_RECORD";
@@ -407,10 +323,6 @@ sub update_funcs
 	if (!$use_locals) {
 	    return;
 	}
-	# filter $LXXX tags
-	if ("$ref_func" =~ m/\$L/) {
-		return;
-	}
 	$convert{$ref_func} = 1;
     }
 
@@ -448,7 +360,7 @@ while (<IN>) {
 	    $read_function = 0;
 	}
 	# print out any recorded offsets
-	update_funcs() if (defined($ref_func));
+	update_funcs() if ($text_found);
 
 	# reset all markers and arrays
 	$text_found = 0;
@@ -458,6 +370,7 @@ while (<IN>) {
     # section found, now is this a start of a function?
     } elsif ($read_function && /$function_regex/) {
 	$text_found = 1;
+	$offset = hex $1;
 	$text = $2;
 
 	# if this is either a local function or a weak function
@@ -466,15 +379,10 @@ while (<IN>) {
 	if (!defined($locals{$text}) && !defined($weak{$text})) {
 	    $ref_func = $text;
 	    $read_function = 0;
-	    $offset = hex $1;
 	} else {
 	    # if we already have a function, and this is weak, skip it
-	    if (!defined($ref_func) && !defined($weak{$text}) &&
-		 # PPC64 can have symbols that start with .L and
-		 # gcc considers these special. Don't use them!
-		 $text !~ /^\.L/) {
+	    if (!defined($ref_func) || !defined($weak{$text})) {
 		$ref_func = $text;
-		$offset = hex $1;
 	    }
 	}
     } elsif ($read_headers && /$mcount_section/) {
@@ -499,7 +407,7 @@ while (<IN>) {
 }
 
 # dump out anymore offsets that may have been found
-update_funcs() if (defined($ref_func));
+update_funcs() if ($text_found);
 
 # If we did not find any mcount callers, we are done (do nothing).
 if (!$opened) {

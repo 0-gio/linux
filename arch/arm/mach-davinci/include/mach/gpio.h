@@ -17,7 +17,6 @@
 #include <asm-generic/gpio.h>
 
 #include <mach/irqs.h>
-#include <mach/common.h>
 
 #define DAVINCI_GPIO_BASE 0x01C67000
 
@@ -41,9 +40,6 @@
  * to the DaVinci chip.  For now, they won't be usable as IRQ sources.
  */
 #define	GPIO(X)		(X)		/* 0 <= X <= (DAVINCI_N_GPIO - 1) */
-
-/* Convert GPIO signal to GPIO pin number */
-#define GPIO_TO_PIN(bank, gpio)	(16 * (bank) + (gpio))
 
 struct gpio_controller {
 	u32	dir;
@@ -71,18 +67,15 @@ static inline struct gpio_controller *__iomem
 __gpio_to_controller(unsigned gpio)
 {
 	void *__iomem ptr;
-	void __iomem *base = davinci_soc_info.gpio_base;
 
 	if (gpio < 32 * 1)
-		ptr = base + 0x10;
+		ptr = IO_ADDRESS(DAVINCI_GPIO_BASE + 0x10);
 	else if (gpio < 32 * 2)
-		ptr = base + 0x38;
+		ptr = IO_ADDRESS(DAVINCI_GPIO_BASE + 0x38);
 	else if (gpio < 32 * 3)
-		ptr = base + 0x60;
+		ptr = IO_ADDRESS(DAVINCI_GPIO_BASE + 0x60);
 	else if (gpio < 32 * 4)
-		ptr = base + 0x88;
-	else if (gpio < 32 * 5)
-		ptr = base + 0xb0;
+		ptr = IO_ADDRESS(DAVINCI_GPIO_BASE + 0x88);
 	else
 		ptr = NULL;
 	return ptr;
@@ -147,13 +140,15 @@ static inline int gpio_cansleep(unsigned gpio)
 
 static inline int gpio_to_irq(unsigned gpio)
 {
-	return __gpio_to_irq(gpio);
+	if (gpio >= DAVINCI_N_GPIO)
+		return -EINVAL;
+	return DAVINCI_N_AINTC_IRQ + gpio;
 }
 
 static inline int irq_to_gpio(unsigned irq)
 {
-	/* don't support the reverse mapping */
-	return -ENOSYS;
+	/* caller guarantees gpio_to_irq() succeeded */
+	return irq - DAVINCI_N_AINTC_IRQ;
 }
 
 #endif				/* __DAVINCI_GPIO_H */

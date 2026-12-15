@@ -121,7 +121,7 @@ void ipc_init_ids(struct ipc_ids *ids)
 	init_rwsem(&ids->rw_mutex);
 
 	ids->in_use = 0;
-	ids->seq = 1;
+	ids->seq = 0;
 	{
 		int seq_limit = INT_MAX/SEQ_MULTIPLIER;
 		if (seq_limit > USHORT_MAX)
@@ -279,7 +279,7 @@ int ipc_addid(struct ipc_ids* ids, struct kern_ipc_perm* new, int size)
 
 	new->seq = ids->seq++;
 	if(ids->seq > ids->seq_max)
-		ids->seq = 1;
+		ids->seq = 0;
 
 	new->id = ipc_buildid(id, new->seq);
 	return id;
@@ -942,7 +942,7 @@ static int sysvipc_proc_show(struct seq_file *s, void *it)
 	return iface->show(s, it);
 }
 
-static const struct seq_operations sysvipc_proc_seqops = {
+static struct seq_operations sysvipc_proc_seqops = {
 	.start = sysvipc_proc_start,
 	.stop  = sysvipc_proc_stop,
 	.next  = sysvipc_proc_next,

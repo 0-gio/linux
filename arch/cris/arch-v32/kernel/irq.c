@@ -325,14 +325,12 @@ static void end_crisv32_irq(unsigned int irq)
 {
 }
 
-int set_affinity_crisv32_irq(unsigned int irq, const struct cpumask *dest)
+void set_affinity_crisv32_irq(unsigned int irq, const struct cpumask *dest)
 {
 	unsigned long flags;
 	spin_lock_irqsave(&irq_lock, flags);
 	irq_allocations[irq - FIRST_IRQ].mask = *dest;
 	spin_unlock_irqrestore(&irq_lock, flags);
-
-	return 0;
 }
 
 static struct irq_chip crisv32_irq_type = {
@@ -430,8 +428,8 @@ crisv32_do_multiple(struct pt_regs* regs)
 			 masked[i] &= ~TIMER_MASK;
 			 do_IRQ(TIMER0_INTR_VECT, regs);
 		}
-#endif
 	}
+#endif
 
 #ifdef IGNORE_MASK
 	/* Remove IRQs that can't be handled as multiple. */

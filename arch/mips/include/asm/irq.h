@@ -10,7 +10,6 @@
 #define _ASM_IRQ_H
 
 #include <linux/linkage.h>
-#include <linux/smp.h>
 
 #include <asm/mipsmtregs.h>
 
@@ -41,7 +40,7 @@ static inline void smtc_im_ack_irq(unsigned int irq)
 
 #else
 
-static inline void smtc_im_ack_irq(unsigned int irq __attribute__ ((unused)))
+static inline void smtc_im_ack_irq(unsigned int irq)
 {
 }
 
@@ -50,7 +49,7 @@ static inline void smtc_im_ack_irq(unsigned int irq __attribute__ ((unused)))
 #ifdef CONFIG_MIPS_MT_SMTC_IRQAFF
 #include <linux/cpumask.h>
 
-extern int plat_set_irq_affinity(unsigned int irq,
+extern void plat_set_irq_affinity(unsigned int irq,
 				  const struct cpumask *affinity);
 extern void smtc_forward_irq(unsigned int irq);
 

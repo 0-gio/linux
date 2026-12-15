@@ -16,7 +16,6 @@
 #define _INET_TIMEWAIT_SOCK_
 
 
-#include <linux/kmemcheck.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/timer.h>
@@ -128,13 +127,11 @@ struct inet_timewait_sock {
 	__be32			tw_rcv_saddr;
 	__be16			tw_dport;
 	__u16			tw_num;
-	kmemcheck_bitfield_begin(flags);
 	/* And these are ours. */
-	unsigned int		tw_ipv6only     : 1,
-				tw_transparent  : 1,
-				tw_pad		: 14,	/* 14 bits hole */
-				tw_ipv6_offset  : 16;
-	kmemcheck_bitfield_end(flags);
+	__u8			tw_ipv6only:1,
+				tw_transparent:1;
+	/* 15 bits hole, try to pack */
+	__u16			tw_ipv6_offset;
 	unsigned long		tw_ttd;
 	struct inet_bind_bucket	*tw_tb;
 	struct hlist_node	tw_death_node;
@@ -216,11 +213,7 @@ extern void inet_twsk_purge(struct net *net, struct inet_hashinfo *hashinfo,
 			    struct inet_timewait_death_row *twdr, int family);
 
 static inline
-struct net *twsk_net(const struct inet_timewait_sock *twsk
-#ifndef CONFIG_NET_NS
-        __attribute__((unused))
-#endif
-        )
+struct net *twsk_net(const struct inet_timewait_sock *twsk)
 {
 #ifdef CONFIG_NET_NS
 	return twsk->tw_net;
@@ -230,15 +223,7 @@ struct net *twsk_net(const struct inet_timewait_sock *twsk
 }
 
 static inline
-void twsk_net_set(struct inet_timewait_sock *twsk
-#ifndef CONFIG_NET_NS
-        __attribute__((unused))
-#endif
-        , struct net *net
-#ifndef CONFIG_NET_NS
-        __attribute__((unused))
-#endif
-    )
+void twsk_net_set(struct inet_timewait_sock *twsk, struct net *net)
 {
 #ifdef CONFIG_NET_NS
 	twsk->tw_net = net;
