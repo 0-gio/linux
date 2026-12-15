@@ -788,6 +788,8 @@ static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data,
 		return ERR_ResourceError;
 	}
 	status = LOCAL_CAPI_REGISTER(open_data->mode, MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize, &(open_data->ApplId));
+	if (status != ERR_NoError)
+		return status;
 	open_data->read_pipe = LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(open_data->mode, open_data->ApplId, &(open_data->wait_queue), NULL);
 
 	open_data->B3BlockSize        = B3BlockSize;

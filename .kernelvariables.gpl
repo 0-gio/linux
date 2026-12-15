@@ -29,7 +29,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.miami
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.maple_lowmem
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -37,10 +37,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.miami
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1792748830
+export SOURCE_DATE_EPOCH = 1794575527
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-10-23
+export KBUILD_BUILD_TIMESTAMP = 2026-11-13
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the

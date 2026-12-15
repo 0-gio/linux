@@ -17,6 +17,5 @@ capi_oslib-objs += main.o
 capi_oslib-objs += transparent.o
 capi_oslib-objs += file.o
 capi_oslib-objs += debug.o
-capi_oslib-objs += socket_if.o
 
 obj-$(CONFIG_CAPI_OSLIB) += capi_oslib.o
