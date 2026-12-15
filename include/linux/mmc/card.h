@@ -4,19 +4,12 @@
  *
  *  Card driver specific definitions.
  */
-
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 07/2011.
- Changed/modified portions - Copyright(c) 2011-2014, Intel Corporation. 
-
-******************************************************************/
-
 #ifndef LINUX_MMC_CARD_H
 #define LINUX_MMC_CARD_H
 
 #include <linux/device.h>
 #include <linux/mod_devicetable.h>
+#include <linux/genhd.h>
 
 struct mmc_cid {
 	unsigned int		manfid;
@@ -135,11 +128,6 @@ struct mmc_ext_csd {
 
 	unsigned int            feature_support;
 #define MMC_DISCARD_FEATURE	BIT(0)                  /* CMD38 feature */
-#ifdef CONFIG_ARCH_GEN3
-	unsigned char		boot_size_mult;
-	unsigned char		boot_config;
-	unsigned long		gp_size[4];
-#endif
 };
 
 struct sd_scr {
@@ -363,4 +351,7 @@ bool mmc_card_is_blockaddr(struct mmc_card *card);
 #define mmc_card_sd(c)		((c)->type == MMC_TYPE_SD)
 #define mmc_card_sdio(c)	((c)->type == MMC_TYPE_SDIO)
 
+#ifdef CONFIG_TFFS_PANIC_LOG
+struct mmc_host *mmc_blk_get_host(struct gendisk *disk);
+#endif
 #endif /* LINUX_MMC_CARD_H */

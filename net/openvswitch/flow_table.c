@@ -3,6 +3,17 @@
  * Copyright (c) 2007-2014 Nicira, Inc.
  */
 
+/*
+ * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
+ * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
+ */
+
+/*
+  Includes MaxLinear's changes dated: 2021, 2022.
+  Changed portions - Copyright 2021, 2022 MaxLinear, Inc.
+*/
+
+#include "am_pp.h"
 #include "flow.h"
 #include "datapath.h"
 #include "flow_netlink.h"
@@ -491,6 +502,7 @@ void table_instance_flow_flush(struct flow_table *table,
 
 			table_instance_flow_free(table, ti, ufid_ti,
 						 flow);
+			am_remove_session(flow);
 			ovs_flow_free(flow, true);
 		}
 	}

@@ -576,7 +576,7 @@ void debug_slab_avm_lite_toplist(struct _slab_avm_enh_toplist *ptoplist, const s
 								 unsigned long tresh_jiffiesdiff);
 
 void slab_debug_avm_lite_on(unsigned int on);
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#endif
 
 static inline struct kmem_cache_node *get_node(struct kmem_cache *s, int node)
 {

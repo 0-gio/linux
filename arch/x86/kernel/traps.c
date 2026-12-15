@@ -87,7 +87,7 @@ static inline void cond_local_irq_disable(struct pt_regs *regs)
 
 __always_inline int is_valid_bugaddr(unsigned long addr)
 {
-	if (addr < TASK_SIZE_MAX)
+	if (!__kernel_text_address(addr))
 		return 0;
 
 	/*

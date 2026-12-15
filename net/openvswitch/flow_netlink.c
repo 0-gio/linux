@@ -3,6 +3,16 @@
  * Copyright (c) 2007-2017 Nicira, Inc.
  */
 
+/*
+ * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
+ * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
+ */
+
+/*
+  Includes MaxLinear's changes dated: 2021, 2022, 2023.
+  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
+*/
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include "flow.h"
@@ -62,8 +72,11 @@ static bool actions_may_change_flow(const struct nlattr *actions)
 		case OVS_ACTION_ATTR_RECIRC:
 		case OVS_ACTION_ATTR_TRUNC:
 		case OVS_ACTION_ATTR_USERSPACE:
+		case OVS_ACTION_ATTR_SET_OF_MARK1:
+		case OVS_ACTION_ATTR_SET_OF_MARK2:
+		case OVS_ACTION_ATTR_SKIP_ACC:
 			break;
-
+		case OVS_ACTION_ATTR_MULTICAST_OUTPUT:
 		case OVS_ACTION_ATTR_CT:
 		case OVS_ACTION_ATTR_CT_CLEAR:
 		case OVS_ACTION_ATTR_HASH:
@@ -2366,7 +2379,7 @@ static void ovs_nla_free_nested_actions(const struct nlattr *actions, int len)
 	/* Whenever new actions are added, the need to update this
 	 * function should be considered.
 	 */
-	BUILD_BUG_ON(OVS_ACTION_ATTR_MAX != 23);
+	BUILD_BUG_ON(OVS_ACTION_ATTR_MAX != 27);
 
 	if (!actions)
 		return;
@@ -3145,6 +3158,7 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 		/* Expected argument lengths, (u32)-1 for variable length. */
 		static const u32 action_lens[OVS_ACTION_ATTR_MAX + 1] = {
 			[OVS_ACTION_ATTR_OUTPUT] = sizeof(u32),
+			[OVS_ACTION_ATTR_MULTICAST_OUTPUT] = sizeof(struct ovs_action_mcast_output),
 			[OVS_ACTION_ATTR_RECIRC] = sizeof(u32),
 			[OVS_ACTION_ATTR_USERSPACE] = (u32)-1,
 			[OVS_ACTION_ATTR_PUSH_MPLS] = sizeof(struct ovs_action_push_mpls),
@@ -3165,6 +3179,9 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 			[OVS_ACTION_ATTR_METER] = sizeof(u32),
 			[OVS_ACTION_ATTR_CLONE] = (u32)-1,
 			[OVS_ACTION_ATTR_CHECK_PKT_LEN] = (u32)-1,
+			[OVS_ACTION_ATTR_SET_OF_MARK1] = sizeof(struct ovs_action_set_of_mark),
+			[OVS_ACTION_ATTR_SET_OF_MARK2] = sizeof(struct ovs_action_set_of_mark),
+			[OVS_ACTION_ATTR_SKIP_ACC] = sizeof(struct ovs_action_skip_acc),
 			[OVS_ACTION_ATTR_ADD_MPLS] = sizeof(struct ovs_action_add_mpls),
 			[OVS_ACTION_ATTR_DEC_TTL] = (u32)-1,
 		};
@@ -3182,6 +3199,11 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 		case OVS_ACTION_ATTR_UNSPEC:
 			return -EINVAL;
 
+		case OVS_ACTION_ATTR_SET_OF_MARK1:
+		case OVS_ACTION_ATTR_SET_OF_MARK2:
+		case OVS_ACTION_ATTR_SKIP_ACC:
+			break;
+
 		case OVS_ACTION_ATTR_USERSPACE:
 			err = validate_userspace(a);
 			if (err)
@@ -3193,6 +3215,13 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 				return -EINVAL;
 			break;
 
+		case OVS_ACTION_ATTR_MULTICAST_OUTPUT: {
+			struct ovs_action_mcast_output *mcast_output = nla_data(a);
+			if (mcast_output->out_port >= DP_MAX_PORTS)
+				return -EINVAL;
+
+			break;
+		}
 		case OVS_ACTION_ATTR_TRUNC: {
 			const struct ovs_action_trunc *trunc = nla_data(a);
 
