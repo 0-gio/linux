@@ -22,7 +22,6 @@
 #include <engine/falcon.h>
 
 #include <core/gpuobj.h>
-#include <subdev/mc.h>
 #include <subdev/timer.h>
 #include <engine/fifo.h>
 
@@ -100,7 +99,7 @@ nvkm_falcon_fini(struct nvkm_engine *engine, bool suspend)
 	const u32 base = falcon->addr;
 
 	if (!suspend) {
-		nvkm_memory_unref(&falcon->core);
+		nvkm_memory_del(&falcon->core);
 		if (falcon->external) {
 			vfree(falcon->data.data);
 			vfree(falcon->code.data);
@@ -108,10 +107,8 @@ nvkm_falcon_fini(struct nvkm_engine *engine, bool suspend)
 		}
 	}
 
-	if (nvkm_mc_enabled(device, engine->subdev.type, engine->subdev.inst)) {
-		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
-		nvkm_wr32(device, base + 0x014, 0xffffffff);
-	}
+	nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
+	nvkm_wr32(device, base + 0x014, 0xffffffff);
 	return 0;
 }
 
@@ -335,9 +332,9 @@ nvkm_falcon = {
 };
 
 int
-nvkm_falcon_new_(const struct nvkm_falcon_func *func, struct nvkm_device *device,
-		 enum nvkm_subdev_type type, int inst, bool enable, u32 addr,
-		 struct nvkm_engine **pengine)
+nvkm_falcon_new_(const struct nvkm_falcon_func *func,
+		 struct nvkm_device *device, int index, bool enable,
+		 u32 addr, struct nvkm_engine **pengine)
 {
 	struct nvkm_falcon *falcon;
 
@@ -351,5 +348,6 @@ nvkm_falcon_new_(const struct nvkm_falcon_func *func, struct nvkm_device *device
 	falcon->data.size = func->data.size;
 	*pengine = &falcon->engine;
 
-	return nvkm_engine_ctor(&nvkm_falcon, device, type, inst, enable, &falcon->engine);
+	return nvkm_engine_ctor(&nvkm_falcon, device, index, func->pmc_enable,
+				enable, &falcon->engine);
 }

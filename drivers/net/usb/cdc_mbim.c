@@ -1,10 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012  Smith Micro Software, Inc.
  * Copyright (c) 2012  Bjørn Mork <bjorn@mork.no>
  *
  * This driver is based on and reuse most of cdc_ncm, which is
  * Copyright (C) ST-Ericsson 2010-2012
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
  */
 
 #include <linux/module.h>
@@ -20,10 +23,22 @@
 #include <linux/usb/cdc_ncm.h>
 #include <net/ipv6.h>
 #include <net/addrconf.h>
-#include <net/ipv6_stubs.h>
 
 /* alternative VLAN for IP session 0 if not untagged */
 #define MBIM_IPS0_VID	4094
+
+#define AVM_VLAN_MAC_MAPPING
+
+#ifdef AVM_VLAN_MAC_MAPPING
+
+#define AVM_VLAN_ID_MAX 3
+static unsigned char avm_vlan_mac_addr[AVM_VLAN_ID_MAX+1][ETH_ALEN];
+
+inline bool avm_is_mac_empty(unsigned char mac_addr[ETH_ALEN]) {
+	/* check first two bytes of mac address */
+	return !((uint16_t *)mac_addr)[0];
+}
+#endif
 
 /* driver specific data - must match cdc_ncm usage */
 struct cdc_mbim_state {
@@ -98,7 +113,6 @@ static const struct net_device_ops cdc_mbim_netdev_ops = {
 	.ndo_stop             = usbnet_stop,
 	.ndo_start_xmit       = usbnet_start_xmit,
 	.ndo_tx_timeout       = usbnet_tx_timeout,
-	.ndo_get_stats64      = dev_get_tstats64,
 	.ndo_change_mtu       = cdc_ncm_change_mtu,
 	.ndo_set_mac_address  = eth_mac_addr,
 	.ndo_validate_addr    = eth_validate_addr,
@@ -168,13 +182,17 @@ static int cdc_mbim_bind(struct usbnet *dev, struct usb_interface *intf)
 		subdriver = usb_cdc_wdm_register(ctx->control,
 						 &dev->status->desc,
 						 le16_to_cpu(ctx->mbim_desc->wMaxControlMessage),
-						 WWAN_PORT_MBIM,
 						 cdc_mbim_wdm_manage_power);
 	if (IS_ERR(subdriver)) {
 		ret = PTR_ERR(subdriver);
 		cdc_ncm_unbind(dev, intf);
 		goto err;
 	}
+
+#ifdef AVM_VLAN_MAC_MAPPING
+	/* clear old mapping */
+	memset(avm_vlan_mac_addr, 0, sizeof avm_vlan_mac_addr);
+#endif
 
 	/* can't let usbnet use the interrupt endpoint */
 	dev->status = NULL;
@@ -260,6 +278,13 @@ static struct sk_buff *cdc_mbim_tx_fixup(struct usbnet *dev, struct sk_buff *skb
 				tci = 0;
 		}
 
+#ifdef AVM_VLAN_MAC_MAPPING
+		/* save mac_addr of first incoming VLAN packet */
+		if (tci && (tci <= AVM_VLAN_ID_MAX) && avm_is_mac_empty(avm_vlan_mac_addr[tci])) {
+			memcpy(avm_vlan_mac_addr[tci], eth_hdr(skb)->h_source, ETH_ALEN);
+		}
+#endif
+
 		/* mapping VLANs to MBIM sessions:
 		 *   no tag     => IPS session <0> if !FLAG_IPS0_VLAN
 		 *   1 - 255    => IPS session <vlanid>
@@ -301,8 +326,8 @@ error:
 	return NULL;
 }
 
-/* Some devices are known to send Neighbor Solicitation messages and
- * require Neighbor Advertisement replies.  The IPv6 core will not
+/* Some devices are known to send Neigbor Solicitation messages and
+ * require Neigbor Advertisement replies.  The IPv6 core will not
  * respond since IFF_NOARP is set, so we must handle them ourselves.
  */
 static void do_neigh_solicit(struct usbnet *dev, u8 *buf, u16 tci)
@@ -395,10 +420,15 @@ static struct sk_buff *cdc_mbim_process_dgram(struct usbnet *dev, u8 *buf, size_
 	skb_reset_mac_header(skb);
 	eth_hdr(skb)->h_proto = proto;
 	eth_zero_addr(eth_hdr(skb)->h_source);
+#ifdef AVM_VLAN_MAC_MAPPING
+	if (tci && (tci <= AVM_VLAN_ID_MAX)) {
+		memcpy(eth_hdr(skb)->h_dest, avm_vlan_mac_addr[tci], ETH_ALEN);
+	} else
+#endif
 	memcpy(eth_hdr(skb)->h_dest, dev->net->dev_addr, ETH_ALEN);
 
 	/* add datagram */
-	skb_put_data(skb, buf, len);
+	memcpy(skb_put(skb, len), buf, len);
 
 	/* map MBIM session to VLAN */
 	if (tci)
@@ -589,24 +619,9 @@ static const struct driver_info cdc_mbim_info_zlp = {
  *
  * Note: The current implementation of this feature restricts each NTB
  * to a single NDP, implying that multiplexed sessions cannot share an
- * NTB. This might affect performance for multiplexed sessions.
+ * NTB. This might affect performace for multiplexed sessions.
  */
 static const struct driver_info cdc_mbim_info_ndp_to_end = {
-	.description = "CDC MBIM",
-	.flags = FLAG_NO_SETINT | FLAG_MULTI_PACKET | FLAG_WWAN,
-	.bind = cdc_mbim_bind,
-	.unbind = cdc_mbim_unbind,
-	.manage_power = cdc_mbim_manage_power,
-	.rx_fixup = cdc_mbim_rx_fixup,
-	.tx_fixup = cdc_mbim_tx_fixup,
-	.data = CDC_NCM_FLAG_NDP_TO_END,
-};
-
-/* Some modems (e.g. Telit LE922A6) do not work properly with altsetting
- * toggle done in cdc_ncm_bind_common. CDC_MBIM_FLAG_AVOID_ALTSETTING_TOGGLE
- * flag is used to avoid this procedure.
- */
-static const struct driver_info cdc_mbim_info_avoid_altsetting_toggle = {
 	.description = "CDC MBIM",
 	.flags = FLAG_NO_SETINT | FLAG_MULTI_PACKET | FLAG_WWAN | FLAG_SEND_ZLP,
 	.bind = cdc_mbim_bind,
@@ -614,7 +629,7 @@ static const struct driver_info cdc_mbim_info_avoid_altsetting_toggle = {
 	.manage_power = cdc_mbim_manage_power,
 	.rx_fixup = cdc_mbim_rx_fixup,
 	.tx_fixup = cdc_mbim_tx_fixup,
-	.data = CDC_MBIM_FLAG_AVOID_ALTSETTING_TOGGLE,
+	.data = CDC_NCM_FLAG_NDP_TO_END,
 };
 
 static const struct usb_device_id mbim_devs[] = {
@@ -641,34 +656,6 @@ static const struct usb_device_id mbim_devs[] = {
 	{ USB_VENDOR_AND_INTERFACE_INFO(0x12d1, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
 	  .driver_info = (unsigned long)&cdc_mbim_info_ndp_to_end,
 	},
-
-	/* The HP lt4132 (03f0:a31d) is a rebranded Huawei ME906s-158,
-	 * therefore it too requires the above "NDP to end" quirk.
-	 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x03f0, 0xa31d, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_ndp_to_end,
-	},
-
-	/* Telit LE922A6 in MBIM composition */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1bc7, 0x1041, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_avoid_altsetting_toggle,
-	},
-
-	/* Telit LN920 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1bc7, 0x1061, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_avoid_altsetting_toggle,
-	},
-
-	/* Telit FN990 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1bc7, 0x1071, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_avoid_altsetting_toggle,
-	},
-
-	/* Telit FE990 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1bc7, 0x1081, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_avoid_altsetting_toggle,
-	},
-
 	/* default entry */
 	{ USB_INTERFACE_INFO(USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
 	  .driver_info = (unsigned long)&cdc_mbim_info_zlp,

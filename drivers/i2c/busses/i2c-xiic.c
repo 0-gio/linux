@@ -1,8 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * i2c-xiic.c
  * Copyright (c) 2002-2007 Xilinx Inc.
  * Copyright (c) 2009-2010 Intel Corporation
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
  *
  * This code was implemented by Mocean Laboratories AB when porting linux
  * to the automotive development board Russellville. The copyright holder
@@ -23,13 +32,11 @@
 #include <linux/platform_device.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
-#include <linux/completion.h>
-#include <linux/platform_data/i2c-xiic.h>
+#include <linux/wait.h>
+#include <linux/i2c-xiic.h>
 #include <linux/io.h>
 #include <linux/slab.h>
 #include <linux/of.h>
-#include <linux/clk.h>
-#include <linux/pm_runtime.h>
 
 #define DRIVER_NAME "xiic-i2c"
 
@@ -46,36 +53,30 @@ enum xiic_endian {
 
 /**
  * struct xiic_i2c - Internal representation of the XIIC I2C bus
- * @dev: Pointer to device structure
- * @base: Memory base of the HW registers
- * @completion:	Completion for callers
- * @adap: Kernel adapter representation
- * @tx_msg: Messages from above to be sent
- * @lock: Mutual exclusion
- * @tx_pos: Current pos in TX message
- * @nmsgs: Number of messages in tx_msg
- * @rx_msg: Current RX message
- * @rx_pos: Position within current RX message
+ * @base:	Memory base of the HW registers
+ * @wait:	Wait queue for callers
+ * @adap:	Kernel adapter representation
+ * @tx_msg:	Messages from above to be sent
+ * @lock:	Mutual exclusion
+ * @tx_pos:	Current pos in TX message
+ * @nmsgs:	Number of messages in tx_msg
+ * @state:	See STATE_
+ * @rx_msg:	Current RX message
+ * @rx_pos:	Position within current RX message
  * @endianness: big/little-endian byte order
- * @clk: Pointer to AXI4-lite input clock
- * @state: See STATE_
- * @singlemaster: Indicates bus is single master
  */
 struct xiic_i2c {
-	struct device *dev;
-	void __iomem *base;
-	struct completion completion;
-	struct i2c_adapter adap;
-	struct i2c_msg *tx_msg;
-	struct mutex lock;
-	unsigned int tx_pos;
-	unsigned int nmsgs;
-	struct i2c_msg *rx_msg;
-	int rx_pos;
-	enum xiic_endian endianness;
-	struct clk *clk;
-	enum xilinx_i2c_state state;
-	bool singlemaster;
+	void __iomem		*base;
+	wait_queue_head_t	wait;
+	struct i2c_adapter	adap;
+	struct i2c_msg		*tx_msg;
+	spinlock_t		lock;
+	unsigned int		tx_pos;
+	unsigned int		nmsgs;
+	enum xilinx_i2c_state	state;
+	struct i2c_msg		*rx_msg;
+	int			rx_pos;
+	enum xiic_endian	endianness;
 };
 
 
@@ -138,6 +139,12 @@ struct xiic_i2c {
 
 #define XIIC_TX_RX_INTERRUPTS (XIIC_INTR_RX_FULL_MASK | XIIC_TX_INTERRUPTS)
 
+/* The following constants are used with the following macros to specify the
+ * operation, a read or write operation.
+ */
+#define XIIC_READ_OPERATION  1
+#define XIIC_WRITE_OPERATION 0
+
 /*
  * Tx Fifo upper bit masks.
  */
@@ -157,12 +164,6 @@ struct xiic_i2c {
 
 #define XIIC_RESET_MASK             0xAUL
 
-#define XIIC_PM_TIMEOUT		1000	/* ms */
-/* timeout waiting for the controller to respond */
-#define XIIC_I2C_TIMEOUT	(msecs_to_jiffies(1000))
-/* timeout waiting for the controller finish transfers */
-#define XIIC_XFER_TIMEOUT	(msecs_to_jiffies(10000))
-
 /*
  * The following constant is used for the device global interrupt enable
  * register, to enable all interrupts for the device, this is the only bit
@@ -173,7 +174,7 @@ struct xiic_i2c {
 #define xiic_tx_space(i2c) ((i2c)->tx_msg->len - (i2c)->tx_pos)
 #define xiic_rx_space(i2c) ((i2c)->rx_msg->len - (i2c)->rx_pos)
 
-static int xiic_start_xfer(struct xiic_i2c *i2c, struct i2c_msg *msgs, int num);
+static void xiic_start_xfer(struct xiic_i2c *i2c);
 static void __xiic_start_xfer(struct xiic_i2c *i2c);
 
 /*
@@ -254,29 +255,17 @@ static inline void xiic_irq_clr_en(struct xiic_i2c *i2c, u32 mask)
 	xiic_irq_en(i2c, mask);
 }
 
-static int xiic_clear_rx_fifo(struct xiic_i2c *i2c)
+static void xiic_clear_rx_fifo(struct xiic_i2c *i2c)
 {
 	u8 sr;
-	unsigned long timeout;
-
-	timeout = jiffies + XIIC_I2C_TIMEOUT;
 	for (sr = xiic_getreg8(i2c, XIIC_SR_REG_OFFSET);
 		!(sr & XIIC_SR_RX_FIFO_EMPTY_MASK);
-		sr = xiic_getreg8(i2c, XIIC_SR_REG_OFFSET)) {
+		sr = xiic_getreg8(i2c, XIIC_SR_REG_OFFSET))
 		xiic_getreg8(i2c, XIIC_DRR_REG_OFFSET);
-		if (time_after(jiffies, timeout)) {
-			dev_err(i2c->dev, "Failed to clear rx fifo\n");
-			return -ETIMEDOUT;
-		}
-	}
-
-	return 0;
 }
 
-static int xiic_reinit(struct xiic_i2c *i2c)
+static void xiic_reinit(struct xiic_i2c *i2c)
 {
-	int ret;
-
 	xiic_setreg32(i2c, XIIC_RESETR_OFFSET, XIIC_RESET_MASK);
 
 	/* Set receive Fifo depth to maximum (zero based). */
@@ -289,16 +278,12 @@ static int xiic_reinit(struct xiic_i2c *i2c)
 	xiic_setreg8(i2c, XIIC_CR_REG_OFFSET, XIIC_CR_ENABLE_DEVICE_MASK);
 
 	/* make sure RX fifo is empty */
-	ret = xiic_clear_rx_fifo(i2c);
-	if (ret)
-		return ret;
+	xiic_clear_rx_fifo(i2c);
 
 	/* Enable interrupts */
 	xiic_setreg32(i2c, XIIC_DGIER_OFFSET, XIIC_GINTR_ENABLE_MASK);
 
 	xiic_irq_clr_en(i2c, XIIC_INTR_ARB_LOST_MASK);
-
-	return 0;
 }
 
 static void xiic_deinit(struct xiic_i2c *i2c)
@@ -370,7 +355,7 @@ static void xiic_wakeup(struct xiic_i2c *i2c, int code)
 	i2c->rx_msg = NULL;
 	i2c->nmsgs = 0;
 	i2c->state = code;
-	complete(&i2c->completion);
+	wake_up(&i2c->wait);
 }
 
 static irqreturn_t xiic_process(int irq, void *dev_id)
@@ -378,16 +363,13 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 	struct xiic_i2c *i2c = dev_id;
 	u32 pend, isr, ier;
 	u32 clr = 0;
-	int xfer_more = 0;
-	int wakeup_req = 0;
-	int wakeup_code = 0;
 
 	/* Get the interrupt Status from the IPIF. There is no clearing of
 	 * interrupts in the IPIF. Interrupts must be cleared at the source.
 	 * To find which interrupts are pending; AND interrupts pending with
 	 * interrupts masked.
 	 */
-	mutex_lock(&i2c->lock);
+	spin_lock(&i2c->lock);
 	isr = xiic_getreg32(i2c, XIIC_IISR_OFFSET);
 	ier = xiic_getreg32(i2c, XIIC_IIER_OFFSET);
 	pend = isr & ier;
@@ -417,16 +399,10 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 		 */
 		xiic_reinit(i2c);
 
-		if (i2c->rx_msg) {
-			wakeup_req = 1;
-			wakeup_code = STATE_ERROR;
-		}
-		if (i2c->tx_msg) {
-			wakeup_req = 1;
-			wakeup_code = STATE_ERROR;
-		}
-		/* don't try to handle other events */
-		goto out;
+		if (i2c->rx_msg)
+			xiic_wakeup(i2c, STATE_ERROR);
+		if (i2c->tx_msg)
+			xiic_wakeup(i2c, STATE_ERROR);
 	}
 	if (pend & XIIC_INTR_RX_FULL_MASK) {
 		/* Receive register/FIFO is full */
@@ -434,7 +410,7 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 		clr |= XIIC_INTR_RX_FULL_MASK;
 		if (!i2c->rx_msg) {
 			dev_dbg(i2c->adap.dev.parent,
-				"%s unexpected RX IRQ\n", __func__);
+				"%s unexpexted RX IRQ\n", __func__);
 			xiic_clear_rx_fifo(i2c);
 			goto out;
 		}
@@ -460,7 +436,8 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 				i2c->tx_msg++;
 				dev_dbg(i2c->adap.dev.parent,
 					"%s will start next...\n", __func__);
-				xfer_more = 1;
+
+				__xiic_start_xfer(i2c);
 			}
 		}
 	}
@@ -474,13 +451,11 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 		if (!i2c->tx_msg)
 			goto out;
 
-		wakeup_req = 1;
-
-		if (i2c->nmsgs == 1 && !i2c->rx_msg &&
-		    xiic_tx_space(i2c) == 0)
-			wakeup_code = STATE_DONE;
+		if ((i2c->nmsgs == 1) && !i2c->rx_msg &&
+			xiic_tx_space(i2c) == 0)
+			xiic_wakeup(i2c, STATE_DONE);
 		else
-			wakeup_code = STATE_ERROR;
+			xiic_wakeup(i2c, STATE_ERROR);
 	}
 	if (pend & (XIIC_INTR_TX_EMPTY_MASK | XIIC_INTR_TX_HALF_MASK)) {
 		/* Transmit register/FIFO is empty or ½ empty */
@@ -490,24 +465,21 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 
 		if (!i2c->tx_msg) {
 			dev_dbg(i2c->adap.dev.parent,
-				"%s unexpected TX IRQ\n", __func__);
+				"%s unexpexted TX IRQ\n", __func__);
 			goto out;
 		}
 
-		if (xiic_tx_space(i2c)) {
-			xiic_fill_tx_fifo(i2c);
-		} else {
-			/* current message fully written */
+		xiic_fill_tx_fifo(i2c);
+
+		/* current message sent and there is space in the fifo */
+		if (!xiic_tx_space(i2c) && xiic_tx_fifo_space(i2c) >= 2) {
 			dev_dbg(i2c->adap.dev.parent,
 				"%s end of message sent, nmsgs: %d\n",
 				__func__, i2c->nmsgs);
-			/* Don't move onto the next message until the TX FIFO empties,
-			 * to ensure that a NAK is not missed.
-			 */
-			if (i2c->nmsgs > 1 && (pend & XIIC_INTR_TX_EMPTY_MASK)) {
+			if (i2c->nmsgs > 1) {
 				i2c->nmsgs--;
 				i2c->tx_msg++;
-				xfer_more = 1;
+				__xiic_start_xfer(i2c);
 			} else {
 				xiic_irq_dis(i2c, XIIC_INTR_TX_HALF_MASK);
 
@@ -515,20 +487,17 @@ static irqreturn_t xiic_process(int irq, void *dev_id)
 					"%s Got TX IRQ but no more to do...\n",
 					__func__);
 			}
-		}
+		} else if (!xiic_tx_space(i2c) && (i2c->nmsgs == 1))
+			/* current frame is sent and is last,
+			 * make sure to disable tx half
+			 */
+			xiic_irq_dis(i2c, XIIC_INTR_TX_HALF_MASK);
 	}
 out:
 	dev_dbg(i2c->adap.dev.parent, "%s clr: 0x%x\n", __func__, clr);
 
 	xiic_setreg32(i2c, XIIC_IISR_OFFSET, clr);
-	if (xfer_more)
-		__xiic_start_xfer(i2c);
-	if (wakeup_req)
-		xiic_wakeup(i2c, wakeup_code);
-
-	WARN_ON(xfer_more && wakeup_req);
-
-	mutex_unlock(&i2c->lock);
+	spin_unlock(&i2c->lock);
 	return IRQ_HANDLED;
 }
 
@@ -539,10 +508,13 @@ static int xiic_bus_busy(struct xiic_i2c *i2c)
 	return (sr & XIIC_SR_BUS_BUSY_MASK) ? -EBUSY : 0;
 }
 
-static int xiic_wait_not_busy(struct xiic_i2c *i2c)
+static int xiic_busy(struct xiic_i2c *i2c)
 {
 	int tries = 3;
 	int err;
+
+	if (i2c->tx_msg)
+		return -EBUSY;
 
 	/* for instance if previous transfer was terminated due to TX error
 	 * it might be that the bus is on it's way to become available
@@ -581,7 +553,8 @@ static void xiic_start_recv(struct xiic_i2c *i2c)
 	if (!(msg->flags & I2C_M_NOSTART))
 		/* write the address */
 		xiic_setreg16(i2c, XIIC_DTR_REG_OFFSET,
-			i2c_8bit_addr_from_msg(msg) | XIIC_TX_DYN_START_MASK);
+			(msg->addr << 1) | XIIC_READ_OPERATION |
+			XIIC_TX_DYN_START_MASK);
 
 	xiic_irq_clr_en(i2c, XIIC_INTR_BNB_MASK);
 
@@ -611,7 +584,7 @@ static void xiic_start_send(struct xiic_i2c *i2c)
 
 	if (!(msg->flags & I2C_M_NOSTART)) {
 		/* write the address */
-		u16 data = i2c_8bit_addr_from_msg(msg) |
+		u16 data = ((msg->addr << 1) & 0xfe) | XIIC_WRITE_OPERATION |
 			XIIC_TX_DYN_START_MASK;
 		if ((i2c->nmsgs == 1) && msg->len == 0)
 			/* no data and last message -> add STOP */
@@ -691,55 +664,12 @@ static void __xiic_start_xfer(struct xiic_i2c *i2c)
 
 }
 
-static int xiic_start_xfer(struct xiic_i2c *i2c, struct i2c_msg *msgs, int num)
+static void xiic_start_xfer(struct xiic_i2c *i2c)
 {
-	int ret;
-
-	mutex_lock(&i2c->lock);
-
-	if (i2c->tx_msg || i2c->rx_msg) {
-		dev_err(i2c->adap.dev.parent,
-			"cannot start a transfer while busy\n");
-		ret = -EBUSY;
-		goto out;
-	}
-
-	/* In single master mode bus can only be busy, when in use by this
-	 * driver. If the register indicates bus being busy for some reason we
-	 * should ignore it, since bus will never be released and i2c will be
-	 * stuck forever.
-	 */
-	if (!i2c->singlemaster) {
-		ret = xiic_wait_not_busy(i2c);
-		if (ret) {
-			/* If the bus is stuck in a busy state, such as due to spurious low
-			 * pulses on the bus causing a false start condition to be detected,
-			 * then try to recover by re-initializing the controller and check
-			 * again if the bus is still busy.
-			 */
-			dev_warn(i2c->adap.dev.parent, "I2C bus busy timeout, reinitializing\n");
-			ret = xiic_reinit(i2c);
-			if (ret)
-				goto out;
-			ret = xiic_wait_not_busy(i2c);
-			if (ret)
-				goto out;
-		}
-	}
-
-	i2c->tx_msg = msgs;
-	i2c->rx_msg = NULL;
-	i2c->nmsgs = num;
-	init_completion(&i2c->completion);
-
-	ret = xiic_reinit(i2c);
-	if (!ret)
-		__xiic_start_xfer(i2c);
-
-out:
-	mutex_unlock(&i2c->lock);
-
-	return ret;
+	spin_lock(&i2c->lock);
+	xiic_reinit(i2c);
+	__xiic_start_xfer(i2c);
+	spin_unlock(&i2c->lock);
 }
 
 static int xiic_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
@@ -750,34 +680,24 @@ static int xiic_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	dev_dbg(adap->dev.parent, "%s entry SR: 0x%x\n", __func__,
 		xiic_getreg8(i2c, XIIC_SR_REG_OFFSET));
 
-	err = pm_runtime_resume_and_get(i2c->dev);
-	if (err < 0)
+	err = xiic_busy(i2c);
+	if (err)
 		return err;
 
-	err = xiic_start_xfer(i2c, msgs, num);
-	if (err < 0)
-		goto out;
+	i2c->tx_msg = msgs;
+	i2c->nmsgs = num;
 
-	err = wait_for_completion_timeout(&i2c->completion, XIIC_XFER_TIMEOUT);
-	mutex_lock(&i2c->lock);
-	if (err == 0) {	/* Timeout */
+	xiic_start_xfer(i2c);
+
+	if (wait_event_timeout(i2c->wait, (i2c->state == STATE_ERROR) ||
+		(i2c->state == STATE_DONE), HZ))
+		return (i2c->state == STATE_DONE) ? num : -EIO;
+	else {
 		i2c->tx_msg = NULL;
 		i2c->rx_msg = NULL;
 		i2c->nmsgs = 0;
-		err = -ETIMEDOUT;
-	} else if (err < 0) {	/* Completion error */
-		i2c->tx_msg = NULL;
-		i2c->rx_msg = NULL;
-		i2c->nmsgs = 0;
-	} else {
-		err = (i2c->state == STATE_DONE) ? num : -EIO;
+		return -ETIMEDOUT;
 	}
-	mutex_unlock(&i2c->lock);
-
-out:
-	pm_runtime_mark_last_busy(i2c->dev);
-	pm_runtime_put_autosuspend(i2c->dev);
-	return err;
 }
 
 static u32 xiic_func(struct i2c_adapter *adap)
@@ -790,15 +710,11 @@ static const struct i2c_algorithm xiic_algorithm = {
 	.functionality = xiic_func,
 };
 
-static const struct i2c_adapter_quirks xiic_quirks = {
-	.max_read_len = 255,
-};
-
-static const struct i2c_adapter xiic_adapter = {
+static struct i2c_adapter xiic_adapter = {
 	.owner = THIS_MODULE,
+	.name = DRIVER_NAME,
 	.class = I2C_CLASS_DEPRECATED,
 	.algo = &xiic_algorithm,
-	.quirks = &xiic_quirks,
 };
 
 
@@ -832,32 +748,18 @@ static int xiic_i2c_probe(struct platform_device *pdev)
 	i2c_set_adapdata(&i2c->adap, i2c);
 	i2c->adap.dev.parent = &pdev->dev;
 	i2c->adap.dev.of_node = pdev->dev.of_node;
-	snprintf(i2c->adap.name, sizeof(i2c->adap.name),
-		 DRIVER_NAME " %s", pdev->name);
 
-	mutex_init(&i2c->lock);
+	spin_lock_init(&i2c->lock);
+	init_waitqueue_head(&i2c->wait);
 
-	i2c->clk = devm_clk_get_enabled(&pdev->dev, NULL);
-	if (IS_ERR(i2c->clk))
-		return dev_err_probe(&pdev->dev, PTR_ERR(i2c->clk),
-				     "failed to enable input clock.\n");
-
-	i2c->dev = &pdev->dev;
-	pm_runtime_set_autosuspend_delay(i2c->dev, XIIC_PM_TIMEOUT);
-	pm_runtime_use_autosuspend(i2c->dev);
-	pm_runtime_set_active(i2c->dev);
-	pm_runtime_enable(i2c->dev);
 	ret = devm_request_threaded_irq(&pdev->dev, irq, xiic_isr,
 					xiic_process, IRQF_ONESHOT,
 					pdev->name, i2c);
 
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Cannot claim IRQ\n");
-		goto err_pm_disable;
+		return ret;
 	}
-
-	i2c->singlemaster =
-		of_property_read_bool(pdev->dev.of_node, "single-master");
 
 	/*
 	 * Detect endianness
@@ -871,51 +773,33 @@ static int xiic_i2c_probe(struct platform_device *pdev)
 	if (!(sr & XIIC_SR_TX_FIFO_EMPTY_MASK))
 		i2c->endianness = BIG;
 
-	ret = xiic_reinit(i2c);
-	if (ret < 0) {
-		dev_err(&pdev->dev, "Cannot xiic_reinit\n");
-		goto err_pm_disable;
-	}
+	xiic_reinit(i2c);
 
 	/* add i2c adapter to i2c tree */
 	ret = i2c_add_adapter(&i2c->adap);
 	if (ret) {
+		dev_err(&pdev->dev, "Failed to add adapter\n");
 		xiic_deinit(i2c);
-		goto err_pm_disable;
+		return ret;
 	}
 
 	if (pdata) {
 		/* add in known devices to the bus */
 		for (i = 0; i < pdata->num_devices; i++)
-			i2c_new_client_device(&i2c->adap, pdata->devices + i);
+			i2c_new_device(&i2c->adap, pdata->devices + i);
 	}
 
 	return 0;
-
-err_pm_disable:
-	pm_runtime_disable(&pdev->dev);
-	pm_runtime_set_suspended(&pdev->dev);
-
-	return ret;
 }
 
 static int xiic_i2c_remove(struct platform_device *pdev)
 {
 	struct xiic_i2c *i2c = platform_get_drvdata(pdev);
-	int ret;
 
 	/* remove adapter & data */
 	i2c_del_adapter(&i2c->adap);
 
-	ret = pm_runtime_resume_and_get(i2c->dev);
-	if (ret < 0)
-		return ret;
-
 	xiic_deinit(i2c);
-	pm_runtime_put_sync(i2c->dev);
-	pm_runtime_disable(&pdev->dev);
-	pm_runtime_set_suspended(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 
 	return 0;
 }
@@ -928,46 +812,17 @@ static const struct of_device_id xiic_of_match[] = {
 MODULE_DEVICE_TABLE(of, xiic_of_match);
 #endif
 
-static int __maybe_unused xiic_i2c_runtime_suspend(struct device *dev)
-{
-	struct xiic_i2c *i2c = dev_get_drvdata(dev);
-
-	clk_disable(i2c->clk);
-
-	return 0;
-}
-
-static int __maybe_unused xiic_i2c_runtime_resume(struct device *dev)
-{
-	struct xiic_i2c *i2c = dev_get_drvdata(dev);
-	int ret;
-
-	ret = clk_enable(i2c->clk);
-	if (ret) {
-		dev_err(dev, "Cannot enable clock.\n");
-		return ret;
-	}
-
-	return 0;
-}
-
-static const struct dev_pm_ops xiic_dev_pm_ops = {
-	SET_RUNTIME_PM_OPS(xiic_i2c_runtime_suspend,
-			   xiic_i2c_runtime_resume, NULL)
-};
 static struct platform_driver xiic_i2c_driver = {
 	.probe   = xiic_i2c_probe,
 	.remove  = xiic_i2c_remove,
 	.driver  = {
 		.name = DRIVER_NAME,
 		.of_match_table = of_match_ptr(xiic_of_match),
-		.pm = &xiic_dev_pm_ops,
 	},
 };
 
 module_platform_driver(xiic_i2c_driver);
 
-MODULE_ALIAS("platform:" DRIVER_NAME);
 MODULE_AUTHOR("info@mocean-labs.com");
 MODULE_DESCRIPTION("Xilinx I2C bus driver");
 MODULE_LICENSE("GPL v2");

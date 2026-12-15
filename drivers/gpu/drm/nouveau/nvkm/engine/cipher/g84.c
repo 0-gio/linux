@@ -127,8 +127,9 @@ g84_cipher = {
 };
 
 int
-g84_cipher_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
+g84_cipher_new(struct nvkm_device *device, int index,
 	       struct nvkm_engine **pengine)
 {
-	return nvkm_engine_new_(&g84_cipher, device, type, inst, true, pengine);
+	return nvkm_engine_new_(&g84_cipher, device, index,
+				0x00004000, true, pengine);
 }
