@@ -72,13 +72,15 @@
 
 #define IFX_SSC_VER_MAJOR          2
 #define IFX_SSC_VER_MID            2
-#define IFX_SSC_VER_MINOR          2
+#define IFX_SSC_VER_MINOR          6
 
-/*--- #if defined(CONFIG_AMAZON_SE) ---*/
+/*--- #if defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10) ---*/
 #undef IFX_SSC_DMA_SUPPORT
 /*--- #else ---*/
 /*--- #define IFX_SSC_DMA_SUPPORT ---*/
-/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) */
+/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)  */
+
+#define IFX_SSC_SPLIT_BAUD_RATE   25000000
 
 #ifdef CONFIG_IFX_SPI_DEBUG
 #define INLINE 
@@ -783,7 +785,7 @@ ifx_ssc_sethwopts(struct ifx_ssc_port *port)
         return -EINVAL;
     }
     bits = IFX_SSC_ENCODE_DATA_WIDTH(opts->dataWidth);
-    bits |= IFX_SSC_CON_ENABLE_BYTE_VALID;
+    bits |= IFX_SSC_CON_ENABLE_BYTE_VALID; /* TXB+2, TXB+3 trigger FPI Addr */
 
     if (opts->rxOvErrDetect)
         bits |= IFX_SSC_CON_RX_OFL_CHECK;
@@ -891,6 +893,7 @@ ifx_ssc_cs_high(u32 pin)
         ret = -EINVAL;
     }
     else {
+        //hbl: UGW-Aenderung (noetig??): udelay(1); /* XXX, at least half of cycle of baudrate delay is needed */
         reg = 1 << (pin + IFX_SSC_WHBGPOSTAT_SETOUT0_POS);
         IFX_SSC_SET_FGPO(reg, port);
         smp_wmb(); 
@@ -923,6 +926,7 @@ ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
     unsigned long tmp_val;
     unsigned int rx_valid_cnt;
     unsigned long tx_dummy = 0;
+    ifx_ssc_rxd_t rxd_data;
 
     i = port->actual_tx_len & 0x3;
     /* Number of words waiting in the RX FIFO */
@@ -964,20 +968,28 @@ ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
         port->txrx_len -= 4;
     }
 
-    /* now do the rest as mentioned in STATE.RXBV */
+    /* Now do the rest as mentioned in STATE.RXBV */
     while ((bytes_in_buf > 0) && (fifo_fill_lev > 0)) {
-        rx_valid_cnt = IFX_SSC_RX_VALID_BYTES(port);
-        if (rx_valid_cnt == 0)
-            break;
-        if (rx_valid_cnt > bytes_in_buf) {
-            // ### TO DO: warning message: not block aligned data, other data 
-            // in this entry will be lost
-            rx_valid_cnt = bytes_in_buf;
-        }
-        tmp_val = IFX_SSC_GET_RX_WORD(port);
-        for (i = 0; i < rx_valid_cnt; i++) {
-            if (port->rx_start_position  >= port->actual_tx_len) {
-                *port->rxbuf_ptr = (tmp_val >> (8 * (rx_valid_cnt - i - 1))) & 0xff;
+        /* 
+         * With high baudrate, RXVB always report 4 bytes for incomplete word
+         * For 3 bytes 
+         */
+        if ((port->baudrate > IFX_SSC_SPLIT_BAUD_RATE) && (bytes_in_buf == 3)) {
+            rxd_data.rxd_word = IFX_SSC_GET_RX_WORD(port);
+            for (i = 0; i < 2; i++) {
+                if (port->rx_start_position >= port->actual_tx_len) {
+                    *port->rxbuf_ptr = rxd_data.rxd_byte.byte[2 + i];
+                    port->rxbuf_ptr++;
+                }
+                else {
+                    port->rx_start_position++;
+                }
+                bytes_in_buf--;
+                port->txrx_len--;
+            }
+            rxd_data.rxd_word = IFX_SSC_GET_RX_WORD(port);
+            if (port->rx_start_position >= port->actual_tx_len) {
+                *port->rxbuf_ptr = rxd_data.rxd_byte.byte[3];
                 port->rxbuf_ptr++;
             }
             else {
@@ -985,7 +997,30 @@ ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
             }
             bytes_in_buf--;
             port->txrx_len--;
+            break;
         }
+        else {
+            rx_valid_cnt = IFX_SSC_RX_VALID_BYTES(port);
+            if (rx_valid_cnt == 0)
+                break;
+            if (rx_valid_cnt > bytes_in_buf) {
+                // ### TO DO: warning message: not block aligned data, other data 
+                // in this entry will be lost
+                rx_valid_cnt = bytes_in_buf;
+            }
+            tmp_val = IFX_SSC_GET_RX_WORD(port);
+            for (i = 0; i < rx_valid_cnt; i++) {
+                if (port->rx_start_position >= port->actual_tx_len) {
+                    *port->rxbuf_ptr = (tmp_val >> (8 * (rx_valid_cnt - i - 1))) & 0xff;
+                    port->rxbuf_ptr++;
+                }
+                else {
+                    port->rx_start_position++;
+                }
+                bytes_in_buf--;
+                port->txrx_len--;
+            }
+        }    
     }
     if ((port->opts.modeRxTx == IFX_SSC_MODE_RX) &&
         IFX_SSC_RX_TO_RECEIVED(port) == 0) {
@@ -1133,6 +1168,7 @@ ifx_ssc_rxfifo_prepare(struct ifx_ssc_port *port, char *rxbuf, size_t rxsize)
             ifx_ssc_start_txfifo(port);
         }
         ifx_ssc_start_rxfifo(port);
+
         /* Check if any fatal error occurred */
         if ((IFX_SSC_GET_STATE(port) & (IFX_SSC_STATE_RX_OFL))) {
             spin_unlock_irqrestore(&port->ssc_irq_lock, flags);
@@ -1194,25 +1230,38 @@ ifx_ssc_set_baudrate (struct ifx_ssc_port *port, unsigned int baudrate)
     unsigned int ifx_ssc_clock;
     unsigned int br;
     int enabled;
-    unsigned long flags;
+    /*--- unsigned long flags; ---*/
     
+    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
+    if (ifx_ssc_clock == 0) {
+        return -EINVAL;
+    }
+
     /* Baud rate or kernel clock change needs to calculate the new baud rate */
     if ((port->prev_baudrate == baudrate) && (port->prev_ssc_clk == ifx_ssc_clock)) 
         return 0;
 
-    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
 #ifdef DBG_SET_BAUDRATE
     printk(KERN_ERR "[%d:%s/%d] baudrate=%u, ifx_ssc_clock=%u\n", smp_processor_id(), __FUNCTION__, __LINE__,
             baudrate, ifx_ssc_clock);
 #endif /*--- #ifdef DBG_SET_BAUDRATE ---*/
-    if (ifx_ssc_clock == 0) {
-        return -EINVAL;
-    }
-    
-    /* Have to disable the SSC to set the baudrate */
-    enabled = (IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_ENABLED) ? 1: 0;
+#ifdef CONFIG_VR9
+    if (ifx_is_vr9_a21_chip()) {
+        /* VR9 A21 high baudrate support */
+        u32 reg;
 
-    IFX_SSC_CONFIG_MODE(port);
+        if (baudrate > IFX_SSC_SPLIT_BAUD_RATE) {
+            reg = IFX_REG_R32(IFX_GPHY1_CFG);
+            reg &= ~IFX_SSC_HIGH_BAUD_DELAY_MASK;
+            reg |= IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK;
+            IFX_REG_W32(reg, IFX_GPHY1_CFG);
+        } else {
+            reg = IFX_REG_R32(IFX_GPHY1_CFG);
+            reg &= ~IFX_SSC_HIGH_BAUD_DELAY_MASK;
+            IFX_REG_W32(reg, IFX_GPHY1_CFG);
+        }
+    }
+#endif /* CONFIG_VR9 */
     /* compute divider */
     br = (((ifx_ssc_clock >> 1) + baudrate / 2) / baudrate) - 1;
 #ifdef DBG_SET_BAUDRATE
@@ -1226,7 +1275,11 @@ ifx_ssc_set_baudrate (struct ifx_ssc_port *port, unsigned int baudrate)
         return -EINVAL;
     }    
     IFX_SSC_IRQ_LOCK(port);
+    /* Have to disable the SSC to set the baudrate */
+    enabled = (IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_ENABLED) ? 1: 0;
+
     IFX_SSC_CONFIG_MODE(port);
+
     IFX_SSC_SET_BR(br, port);
     smp_wmb();
     if (enabled) {
@@ -1234,9 +1287,9 @@ ifx_ssc_set_baudrate (struct ifx_ssc_port *port, unsigned int baudrate)
     }
     IFX_SSC_IRQ_UNLOCK(port);
     port->prev_baudrate = baudrate;
+    port->baudrate = baudrate;
     port->prev_ssc_clk = ifx_ssc_clock;
     return 0;
-#undef DBG_SET_BAUDRATE
 }
 
 /**
@@ -1264,6 +1317,7 @@ ifx_ssc_hwinit (struct ifx_ssc_port *port)
         printk(KERN_ERR "%s: setting the hardware options failed\n", __func__);
         return -EINVAL;
     }
+
     if (ifx_ssc_set_baudrate(port, port->baudrate) < 0) {
         printk(KERN_ERR "%s: setting the baud rate failed\n", __func__);
         return -EINVAL;
@@ -1276,8 +1330,13 @@ ifx_ssc_hwinit (struct ifx_ssc_port *port)
     IFX_SSC_TX_FIFO_CTRL(reg, port);
     
     /* RX FIFO filling level, half of FIFO size */
-    reg = SM((port->rx_fifo_size >> 1), IFX_SSC_XFCON_ITL) |
-          IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
+#ifdef IFX_SSC_DMA_SUPPORT
+    /* Change to DMA RX trigger level to 2 to trigger DMA earlier */
+    reg = SM( 2 /*(port->rx_fifo_size - 2)*/, IFX_SSC_XFCON_ITL);
+#else
+    reg = SM((port->rx_fifo_size >> 1), IFX_SSC_XFCON_ITL);
+#endif
+    reg |= IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
     IFX_SSC_RX_FIFO_CTRL(reg, port);
     if (enabled) {
         IFX_SSC_RUN_MODE(port);
@@ -1391,7 +1450,7 @@ static INLINE  int
 ifx_ssc_set_spi_mode(ssc_device_t *dev)
 {
     u32 reg;
-    int val = 0;
+    int val = IFX_SSC_CON_PH;
 
     IFX_SSC_CONFIGURE_t *ssc_cfg;
     struct ifx_ssc_port *port;
@@ -2964,7 +3023,8 @@ ctl_table ssc_sysctl_template[] = {
     { 0 }
 };
 
-#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE */
+#undef CTL_AUTO
+#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE: Warum wird die Scheisse dann hier einfach nochmal definiert??? */
 static void
 ifx_ssc_sysctl_attach(ssc_device_t *dev)
 {
@@ -3283,6 +3343,10 @@ ifx_sscAllocConnection (char *dev_name, IFX_SSC_CONFIGURE_t *connid)
     TAILQ_INSERT_TAIL(&port->ssc_devq, p, dev_entry);
     IFX_SSC_SEM_UNLOCK(port->dev_sem);
 
+    /* Make sure very device CS in default state on registration */
+    if(connid->csset_cb != NULL) {
+        connid->csset_cb(IFX_SSC_CS_OFF, connid->cs_data);
+    }
     IFX_SSC_PRINT(port, SSC_MSG_INIT, 
         "%s: device %s register sucessfully!\n", __func__, p->dev_name);
     return (IFX_SSC_HANDLE)p;

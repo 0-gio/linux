@@ -10,24 +10,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*----------------------------------------------------------------------------
-// Copyright 2007, Texas Instruments Incorporated
-//
-// This program has been modified from its original operation by Texas Instruments
-// to do the following:
-//
-// 1. Unmanaged Bridge Support.
-//
-// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
-// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
-// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
-// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
-// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
-// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
-//
-// These changes are covered as per original license.
-//-----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/rtnetlink.h>
@@ -41,10 +23,6 @@ struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
-
 /*
  * Handle changes in state of network devices enslaved to a bridge.
  *
@@ -56,15 +34,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_device *dev = ptr;
 	struct net_bridge_port *p = dev->br_port;
 	struct net_bridge *br;
-
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-    /* Pass control to the unmanaged bridge handler. */
-    if (ti_unmanaged_bridge_handler(dev, event) == 0)
-    {
-        /* The event has been handled by the unmanaged bridge handler. */  
-        return NOTIFY_DONE;
-    }
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* not a port of a bridge */
 	if (p == NULL)

@@ -42,8 +42,8 @@ typedef struct {
     unsigned char minor_number;
 } IFX_ETHSW_devoneData_t;
 
-IFX_return_t IFX_ETHSW_Drv_Register(IFX_uint32_t *Major);
-IFX_return_t IFX_ETHSW_Drv_UnRegister (IFX_uint32_t *Major);
+IFX_return_t IFX_ETHSW_Drv_Register(IFX_uint32_t Major);
+IFX_return_t IFX_ETHSW_Drv_UnRegister (IFX_uint32_t Major);
 IFX_void_t *IFX_ETHSW_IOCTL_WrapperInit(IFX_ETHSW_IOCTL_wrapperInit_t *pInit);
 IFX_return_t IFX_ETHSW_IOCTL_WrapperDeviceAdd(IFX_ETHSW_IOCTL_WRAPPER_CTX_t *pIoctlDev, IFX_void_t *pCoreDev, IFX_uint8_t nMinorNum);
 IFX_return_t IFX_ETHSW_IOCTL_WrapperCleanUp(IFX_void_t);

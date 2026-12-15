@@ -16,6 +16,7 @@
 
 #include "ifx_types.h"
 #include "ifx_ethsw_flow.h"
+#include "ifx_ethsw_api.h"
 
 /* Definitions */
 #ifndef IFX_DEBUG_PCE
@@ -53,6 +54,77 @@
 #define IFX_PCE_TBL_SIZE 64
 
 #define IFX_FLOW_PCE_MICROCODE_VALUES 64
+#define NUM_OF_PORTS_INCLUDE_CPU_PORT	7
+
+/* Switch API Micro Code V0.3 */
+// parser's microcode output field type
+enum {
+	
+	OUT_MAC0 = 0,
+	OUT_MAC1,
+	OUT_MAC2,
+	OUT_MAC3,
+	OUT_MAC4,
+	OUT_MAC5,
+	OUT_ETHTYP,
+	OUT_VTAG0,
+ 	OUT_VTAG1,
+	OUT_ITAG0,
+	OUT_ITAG1,	/*10 */
+	OUT_ITAG2,
+	OUT_ITAG3,
+	OUT_IP0,
+	OUT_IP1,
+	OUT_IP2,
+	OUT_IP3,
+	OUT_SIP0,
+	OUT_SIP1,
+	OUT_SIP2,
+	OUT_SIP3,	/*20*/
+	OUT_SIP4,
+	OUT_SIP5,
+	OUT_SIP6,
+	OUT_SIP7,
+	OUT_DIP0,
+	OUT_DIP1,
+	OUT_DIP2,
+	OUT_DIP3,
+	OUT_DIP4,
+	OUT_DIP5,	/*30*/
+	OUT_DIP6,
+	OUT_DIP7,
+	OUT_SESID,
+	OUT_PROT,
+	OUT_APP0,
+	OUT_APP1,
+	OUT_IGMP0,
+	OUT_IGMP1,
+	OUT_IPOFF,	/*39*/
+	OUT_NONE =  63
+};
+
+// parser's microcode length type
+#define INSTR   0
+#define IPV6    1
+#define LENACCU 2
+
+// parser's microcode flag type
+enum {
+	FLAG_ITAG =  0,
+	FLAG_VLAN,
+	FLAG_SNAP,
+	FLAG_PPPOE,
+	FLAG_IPV6,
+	FLAG_IPV6FL,
+	FLAG_IPV4,
+	FLAG_IGMP,
+	FLAG_TU,
+	FLAG_HOP,
+	FLAG_NN1,	/*10 */
+	FLAG_NN2,
+	FLAG_END, 
+	FLAG_NO,	/*13*/
+};
 
 typedef struct {
    unsigned short val_3;
@@ -66,26 +138,27 @@ typedef IFX_FLOW_PCE_MICROCODE_ROW IFX_FLOW_PCE_MICROCODE[IFX_FLOW_PCE_MICROCODE
 /** Provides the address of the configured/fetched lookup table. */
 typedef enum
 {
-  /** Parser microcode table */
-  IFX_ETHSW_PCE_PARS_INDEX              = 0x00,
-  IFX_ETHSW_PCE_ACTVLAN_INDEX           = 0x01,
-  IFX_ETHSW_PCE_VLANMAP_INDEX           = 0x02,
-  IFX_ETHSW_PCE_PPPOE_INDEX             = 0x03,
-  IFX_ETHSW_PCE_PROTOCOL_INDEX          = 0x04,
-  IFX_ETHSW_PCE_APPLICATION_INDEX       = 0x05,
-  IFX_ETHSW_PCE_IP_DASA_MSB_INDEX       = 0x06,
-  IFX_ETHSW_PCE_IP_DASA_LSB_INDEX       = 0x07,
-  IFX_ETHSW_PCE_PACKET_INDEX            = 0x08,
-  IFX_ETHSW_PCE_PCP_INDEX               = 0x09,
-  IFX_ETHSW_PCE_DSCP_INDEX              = 0x0A,
-  IFX_ETHSW_PCE_MAC_DASA_INDEX          = 0x0C,
-  IFX_ETHSW_PCE_MULTICAST_SW_INDEX      = 0x0D,
-  IFX_ETHSW_PCE_MULTICAST_HW_INDEX      = 0x0E,
-  IFX_ETHSW_PCE_TFLOW_INDEX             = 0x0F,
-  IFX_ETHSW_PCE_REMARKING_INDEX         = 0x10,
-  IFX_ETHSW_PCE_QUEUE_MAP_INDEX         = 0x11,
-  IFX_ETHSW_PCE_METER_INS_0_INDEX       = 0x12,
-  IFX_ETHSW_PCE_METER_INS_1_INDEX       = 0x13
+	/** Parser microcode table */
+	IFX_ETHSW_PCE_PARS_INDEX		= 0x00,
+	IFX_ETHSW_PCE_ACTVLAN_INDEX		= 0x01,
+	IFX_ETHSW_PCE_VLANMAP_INDEX		= 0x02,
+	IFX_ETHSW_PCE_PPPOE_INDEX		= 0x03,
+	IFX_ETHSW_PCE_PROTOCOL_INDEX	= 0x04,
+	IFX_ETHSW_PCE_APPLICATION_INDEX	= 0x05,
+	IFX_ETHSW_PCE_IP_DASA_MSB_INDEX	= 0x06,
+	IFX_ETHSW_PCE_IP_DASA_LSB_INDEX	= 0x07,
+	IFX_ETHSW_PCE_PACKET_INDEX		= 0x08,
+	IFX_ETHSW_PCE_PCP_INDEX			= 0x09,
+	IFX_ETHSW_PCE_DSCP_INDEX		= 0x0A,
+	IFX_ETHSW_PCE_MAC_BRIDGE_INDEX	= 0x0B,
+	IFX_ETHSW_PCE_MAC_DASA_INDEX	= 0x0C,
+	IFX_ETHSW_PCE_MULTICAST_SW_INDEX= 0x0D,
+	IFX_ETHSW_PCE_MULTICAST_HW_INDEX= 0x0E,
+	IFX_ETHSW_PCE_TFLOW_INDEX		= 0x0F,
+	IFX_ETHSW_PCE_REMARKING_INDEX	= 0x10,
+	IFX_ETHSW_PCE_QUEUE_MAP_INDEX	= 0x11,
+	IFX_ETHSW_PCE_METER_INS_0_INDEX	= 0x12,
+	IFX_ETHSW_PCE_METER_INS_1_INDEX	= 0x13
 }LOOKUP_TABLE_ADDRESS_t;
 
 
@@ -282,19 +355,19 @@ IFX_int32_t ifx_pce_table_init(IFX_PCE_t *pPCEHandle);
 
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PKG_LNG_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_pkg_lng_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_pkg_lng_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PKG_LNG_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_DASA_MAC_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_dasa_mac_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_dasa_mac_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_DASA_MAC_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_appl_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_APPL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_appl_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_appl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_appl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_appl_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_APPL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_MSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_IP_DASA_MSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
@@ -303,15 +376,15 @@ IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_index_search(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PTCL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_ptcl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_ptcl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PTCL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PPPOE_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_pppoe_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_pppoe_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PPPOE_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_vlan_act_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_VLAN_ACT_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_vlan_act_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_vlan_act_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_vlan_act_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_vlan_act_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_VLAN_ACT_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle);
 
@@ -323,6 +396,12 @@ IFX_int32_t ifx_pce_rule_write(IFX_PCE_t *pHandle, IFX_FLOW_PCE_rule_t *pPar);
 IFX_return_t ifx_ethsw_xwayflow_pce_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
 IFX_return_t ifx_ethsw_xwayflow_pce_table_read(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
 IFX_return_t ifx_ethsw_xwayflow_pce_table_cam_write(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
+
+extern IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value);
+extern IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t value);
+
+/* Micro Code Load */
+IFX_return_t IFX_VR9_Switch_PCE_Micro_Code_Int(IFX_void_t);
 
 /* Debug Funtion */
 IFX_int32_t ifx_pce_print_tables(IFX_PCE_t *pHandle);

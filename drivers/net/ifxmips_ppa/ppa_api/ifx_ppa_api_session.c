@@ -63,15 +63,7 @@
  * ####################################
  */
 
-/*
- *  default settings
- */
-#define DEFAULT_TIMEOUT_IN_SEC                  3600    //  1 hour
-#define DEFAULT_BRIDGING_TIMEOUT_IN_SEC         60      //  1 minute
-#define DEFAULT_MTU                             1500    //  IP frame size (including IP header)
-#define DEFAULT_CH_ID                           0
-#define DEFAULT_HIT_POLLING_TIME                60      //  1 minute
-#define DEFAULT_BRIDGING_HIT_POLLING_TIME       2       //  2 seconds
+
 
 /*
  *  hash calculation
@@ -117,9 +109,9 @@ extern int get_netif_qid_with_pkt(struct sk_buff *skb, void *arg, int is_atm_vcc
 
 //  routing session list item operation
 static INLINE void ppa_init_session_list_item(struct session_list_item *);
-static INLINE struct session_list_item *ppa_alloc_session_list_item(void);
-static INLINE void ppa_free_session_list_item(struct session_list_item *);
-static INLINE void ppa_insert_session_item(struct session_list_item *);
+/*static INLINE */struct session_list_item *ppa_alloc_session_list_item(void);
+/*static INLINE*/ void ppa_free_session_list_item(struct session_list_item *);
+/*static INLINE*/ void ppa_insert_session_item(struct session_list_item *);
 static INLINE void ppa_remove_session_item(struct session_list_item *);
 static void ppa_free_session_list(void);
 
@@ -218,7 +210,7 @@ static INLINE void ppa_init_session_list_item(struct session_list_item *p_item)
     p_item->out_vlan_entry  = ~0;
 }
 
-static INLINE struct session_list_item *ppa_alloc_session_list_item(void)
+/*static INLINE */ struct session_list_item *ppa_alloc_session_list_item(void)
 {
     struct session_list_item *p_item;
 
@@ -229,13 +221,13 @@ static INLINE struct session_list_item *ppa_alloc_session_list_item(void)
     return p_item;
 }
 
-static INLINE void ppa_free_session_list_item(struct session_list_item *p_item)
+/*static INLINE */void ppa_free_session_list_item(struct session_list_item *p_item)
 {
     ppa_hw_del_session(p_item);
     ppa_mem_cache_free(p_item, g_session_item_cache);
 }
 
-static INLINE void ppa_insert_session_item(struct session_list_item *p_item)
+/*static INLINE*/void ppa_insert_session_item(struct session_list_item *p_item)
 {
     uint32_t idx;
 
@@ -396,15 +388,24 @@ static void ppa_check_hit_stat(unsigned long dummy)
 {
     struct session_list_item *p_item;
     uint32_t i;
+    uint64_t bytes;
 
     ppa_lock_get(&g_session_list_lock);
     for ( i = 0; i < NUM_ENTITY(g_session_list_hash_table); i++ )
         for ( p_item = g_session_list_hash_table[i]; p_item; p_item = p_item->next )
-            if ( test_and_clear_hit_stat(p_item->routing_entry) )
+            if ( test_and_clear_hit_stat(p_item->routing_entry) )  {
                 p_item->last_hit_time = ppa_get_time_in_sec();
+                bytes = get_routing_entry_bytes(p_item->routing_entry);
+                if( bytes >= p_item->last_bytes ) 
+                    p_item->acc_bytes += bytes - p_item->last_bytes;
+                else
+                    p_item->acc_bytes += bytes + 0xFFFFFFFF - p_item->last_bytes;
+                p_item->last_bytes = bytes;
+            }
     ppa_lock_release(&g_session_list_lock);
 
     ppa_timer_add(&g_hit_stat_timer, g_hit_polling_time);
+    //printk("jiffy=%lu, HZ=%lu, poll_timer=%lu\n", jiffies, HZ, ppa_api_get_session_poll_timer());
 }
 
 /*
@@ -780,6 +781,10 @@ int32_t ppa_add_session(PPA_BUF *ppa_buf, PPA_SESSION *p_session, struct session
     p_item->rx_if         = ppa_get_pkt_src_if(ppa_buf);
     p_item->timeout       = ppa_get_default_session_timeout();
     p_item->last_hit_time = ppa_get_time_in_sec();
+
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        p_item->flags |= SESSION_IS_IPV6;
+    }
 #if defined(SKB_PRIORITY_DEBUG) && SKB_PRIORITY_DEBUG
     p_item->priority      = ppa_get_pkt_priority(ppa_buf);
 #endif
@@ -798,7 +803,7 @@ int32_t ppa_update_session(PPA_BUF *ppa_buf, struct session_list_item *p_item, u
 {
     int32_t ret = IFX_SUCCESS;
     PPA_NETIF *netif;
-	PPA_IPADDR ip;
+    PPA_IPADDR ip;
     uint32_t port;
     uint32_t dscp;
     struct netif_info *rx_ifinfo, *tx_ifinfo;
@@ -1218,6 +1223,14 @@ int32_t ppa_update_session_extra(PPA_SESSION_EXTRA *p_extra, struct session_list
             p_item->flags &= ~SESSION_VALID_OUT_VLAN_RM;
     }
 
+    if ( (flags & PPA_F_ACCEL_MODE) ) //only for hook and ioctl, not for ppe fw and HAL 
+    {
+        if( p_extra->accel_enable )
+            p_item->flags &= ~SESSION_CAN_NOT_ACCEL;
+        else
+            p_item->flags |= SESSION_CAN_NOT_ACCEL;
+    }
+
     return IFX_SUCCESS;
 }
 
@@ -1336,7 +1349,7 @@ void ppa_session_stop_iteration(void)
  *  routing session hardware/firmware operation
  */
 
-int32_t ppa_hw_add_session(struct session_list_item *p_item)
+int32_t ppa_hw_add_session(struct session_list_item *p_item, uint32_t f_test)
 {
     uint8_t mac[PPA_ETH_ALEN];
     uint32_t routing_entry;
@@ -1344,15 +1357,16 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item)
     uint32_t src_mac_ix = ~0, mtu_ix = ~0, pppoe_ix = ~0;
     uint32_t out_vlan_ix = ~0;
     uint32_t new_dscp = 0;
-    uint32_t new_ip = 0;
+    PPA_IPADDR new_ip = {0};
     uint32_t new_port = 0;
     uint32_t dest_list = 0;
+    int ret = IFX_SUCCESS;
 
     //  Only add session in H/w when the called from the post-NAT hook
 
     route_type = (p_item->flags & SESSION_VALID_NAT_IP) ? ((p_item->flags & SESSION_VALID_NAT_PORT) ? IFX_PPA_ROUTE_TYPE_NAPT : IFX_PPA_ROUTE_TYPE_NAT) : IFX_PPA_ROUTE_TYPE_IPV4;
     if ( (p_item->flags & SESSION_VALID_NAT_IP) )
-        new_ip = p_item->nat_ip.ip; //since only IPv4 support NAT, translate it to IPv4 format
+        memcpy( &new_ip, &p_item->nat_ip, sizeof(new_ip) ); //since only IPv4 support NAT, translate it to IPv4 format
     if ( (p_item->flags & SESSION_VALID_NAT_PORT) )
         new_port = p_item->nat_port;
 
@@ -1381,7 +1395,10 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item)
 
     if ( !(p_item->flags & SESSION_TX_ITF_IPOA_PPPOA_MASK) )
     {
-        ppa_get_netif_hwaddr(p_item->tx_if, mac);
+        if( !f_test )
+            ppa_get_netif_hwaddr(p_item->tx_if, mac);
+        else //for testing only: used for ioctl to add a fake routing accleration entry in PPE 
+            ppa_memcpy(mac, p_item->src_mac, sizeof(mac) );
         if ( add_mac_entry(mac, &src_mac_ix) == IFX_SUCCESS )
         {
             p_item->src_mac_entry = src_mac_ix;
@@ -1412,14 +1429,17 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item)
     dest_list = 1 << p_item->dest_ifid;
     dbg("dest_list = %02X", dest_list);
 
-    if ( add_routing_entry(p_item->flags & SESSION_LAN_ENTRY,
-                           p_item->src_ip.ip,
+#if defined(CONFIG_IFX_PPA_IPv6_ENABLE) 
+    if( p_item->flags & SESSION_IS_IPV6 )
+    {
+        if ( (ret = add_ipv6_routing_entry(p_item->flags & SESSION_LAN_ENTRY,
+                           p_item->src_ip.ip6,
                            p_item->src_port,
-                           p_item->dst_ip.ip,
+                           p_item->dst_ip.ip6,
                            p_item->dst_port,
                            p_item->flags & SESSION_IS_TCP,
                            route_type,
-                           new_ip,
+                           new_ip.ip,    //note, new_ip not used at present for IPV6 not support NAT. So here we still use int32_t
                            new_port,
                            p_item->dst_mac,
                            src_mac_ix,
@@ -1436,12 +1456,45 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item)
                            p_item->flags & SESSION_VALID_OUT_VLAN_RM,
                            p_item->dslwan_qid,
                            dest_list,
-                           &routing_entry) == IFX_SUCCESS )
+                           &routing_entry)) == IFX_SUCCESS )
+        {
+            p_item->routing_entry = routing_entry;
+            p_item->flags |= SESSION_ADDED_IN_HW;
+            return IFX_SUCCESS;
+        }
+    }else
+#endif    
+    if ( (ret = add_routing_entry(p_item->flags & SESSION_LAN_ENTRY,
+                           p_item->src_ip.ip,
+                           p_item->src_port,
+                           p_item->dst_ip.ip,
+                           p_item->dst_port,
+                           p_item->flags & SESSION_IS_TCP,
+                           route_type,
+                           new_ip.ip,
+                           new_port,
+                           p_item->dst_mac,
+                           src_mac_ix,
+                           mtu_ix,
+                           p_item->flags & SESSION_VALID_NEW_DSCP,
+                           new_dscp,
+                           p_item->flags & SESSION_VALID_VLAN_INS,
+                           p_item->new_vci,
+                           p_item->flags & SESSION_VALID_VLAN_RM,
+                           p_item->flags & SESSION_VALID_PPPOE,
+                           pppoe_ix,
+                           p_item->flags & SESSION_VALID_OUT_VLAN_INS,
+                           out_vlan_ix,
+                           p_item->flags & SESSION_VALID_OUT_VLAN_RM,
+                           p_item->dslwan_qid,
+                           dest_list,
+                           &routing_entry)) == IFX_SUCCESS )
     {
         p_item->routing_entry = routing_entry;
         p_item->flags |= SESSION_ADDED_IN_HW;
         return IFX_SUCCESS;
     }
+    
 
     //  fail in add_routing_entry
     dbg("fail in add_routing_entry");
@@ -1457,7 +1510,7 @@ MTU_ERROR:
     p_item->pppoe_entry = ~0;
     del_pppoe_entry(pppoe_ix);
 SESSION_VALID_PPPOE_ERROR:
-    return IFX_EAGAIN;
+    return ret;
 }
 
 int32_t ppa_hw_update_session_extra(struct session_list_item *p_item, uint32_t flags)
@@ -1625,26 +1678,37 @@ int32_t ppa_lookup_mc_group(IPADDR ip_mc_group, struct mc_group_list_item **pp_i
     return ret;
 }
 
-int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **pp_item, uint32_t flags)
+/*
+    ppa_mc_group_checking: check whether it is valid acceleration session. the result value :
+    1) if not found any valid downstream interface, includes num_ifs is zero: return IFX_FAILURE
+    2) if downstream interface's VLAN tag not complete same: return IFX_FAILURE
+    3) if p_item is NULL: return IFX_ENOMEM;
+    
+    
+*/
+int32_t ppa_mc_group_checking(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item *p_item, uint32_t flags)
 {
-    struct mc_group_list_item *p_item;
     struct netif_info *p_netif_info;
     uint32_t bit;
     uint32_t idx;
     uint32_t i, bfAccelerate=1, tmp_flag = 0, tmp_out_vlan_tag=0;
     uint16_t tmp_new_vci=0, bfFirst = 1 ;
-
-    p_item = ppa_alloc_mc_group_list_item();
+    
     if ( !p_item )
         return IFX_ENOMEM;
 
+    //before updating p_item, need to clear some previous values, but cannot memset all p_item esp for p_item's next pointer.
+    p_item->dest_ifid = 0;
+    p_item->flags = 0;
+    p_item->if_mask = 0;
+    p_item->new_dscp = 0;
+    
     p_item->bridging_flag = p_mc_group->bridging_flag;
 
     for ( i = 0, bit = 1, idx = 0; i < PPA_MAX_MC_IFS_NUM && idx < p_mc_group->num_ifs; i++, bit <<= 1 )
     {
         if ( p_mc_group->if_mask & bit)
         {
-            dbg("p_mc_group ifname[%d]=%s\n", i, p_mc_group->array_mem_ifs[i].ifname?p_mc_group->array_mem_ifs[i].ifname: "NULL" );
             if ( ppa_netif_lookup(p_mc_group->array_mem_ifs[i].ifname, &p_netif_info) == IFX_SUCCESS )
             {
                 //  dest interface
@@ -1652,7 +1716,7 @@ int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **p
                     || !(p_netif_info->flags & NETIF_PHYS_PORT_GOT) )
                 {
                     ppa_netif_put(p_netif_info);
-                    dbg("Warning: No PHYS found for interface %s", p_mc_group->array_mem_ifs[i].ifname);
+                    ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Warning: No PHYS found for interface %s", p_mc_group->array_mem_ifs[i].ifname);
                     bfAccelerate = 0;
                     break;
                 }
@@ -1668,19 +1732,19 @@ int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **p
                     if ( ( tmp_flag & ( NETIF_VLAN_OUTER | NETIF_VLAN_INNER ) )  != ( p_netif_info->flags & ( NETIF_VLAN_OUTER | NETIF_VLAN_INNER ) ) )
                     {
                         bfAccelerate = 0;
-                        dbg("ppa_add_mc_group not same flag (%0x_%0x)\n", tmp_flag & (NETIF_VLAN_OUTER | NETIF_VLAN_INNER ), p_netif_info->flags & (NETIF_VLAN_OUTER | NETIF_VLAN_INNER) );
+                        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_add_mc_group not same flag (%0x_%0x)\n", tmp_flag & (NETIF_VLAN_OUTER | NETIF_VLAN_INNER ), p_netif_info->flags & (NETIF_VLAN_OUTER | NETIF_VLAN_INNER) );
                         break;
                     }
                     else if ( tmp_out_vlan_tag != p_netif_info->outer_vid )
                     {
                         bfAccelerate = 0;
-                        dbg("ppa_add_mc_group not same out vlan tag (%0x_%0x)\n", tmp_out_vlan_tag, p_netif_info->outer_vid);
+                        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_add_mc_group not same out vlan tag (%0x_%0x)\n", tmp_out_vlan_tag, p_netif_info->outer_vid);
                         break;
                     }
                     else if ( tmp_new_vci != p_netif_info->inner_vid )
                     {
                         bfAccelerate = 0;
-                        dbg("ppa_add_mc_group not same inner vlan (%0x_%0x)\n", tmp_new_vci , p_netif_info->inner_vid);
+                        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_add_mc_group not same inner vlan (%0x_%0x)\n", tmp_new_vci , p_netif_info->inner_vid);
                         break;
                     }
                 }
@@ -1716,15 +1780,14 @@ int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **p
             else
             {
                 bfAccelerate = 0;
-                dbg("ppa_add_mc_group cannot find the interface:%s)\n", p_mc_group->array_mem_ifs[i].ifname);
+                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_add_mc_group cannot find the interface:%s)\n", p_mc_group->array_mem_ifs[i].ifname);
                 break;
             }
         }
     }
 
     if ( bfAccelerate == 0 || idx == 0 || (!p_mc_group->bridging_flag && !(p_item->flags & SESSION_VALID_SRC_MAC)) )
-    {
-        ppa_free_mc_group_list_item(p_item);
+    {        
         return IFX_FAILURE;
     }
 
@@ -1754,7 +1817,6 @@ int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **p
         }
         else  /*not allowed to support non-physical interfaces,like bridge */
         {
-            ppa_free_mc_group_list_item(p_item);
             ppa_netif_put(p_netif_info);
             return IFX_FAILURE;
         }
@@ -1816,6 +1878,23 @@ int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **p
             p_item->new_dscp &= ~SESSION_VALID_NEW_DSCP;
     }
 
+    return IFX_SUCCESS;
+}    
+
+int32_t ppa_add_mc_group(PPA_MC_GROUP *p_mc_group, struct mc_group_list_item **pp_item, uint32_t flags)
+{
+    struct mc_group_list_item *p_item;
+
+    p_item = ppa_alloc_mc_group_list_item();
+    if ( !p_item )
+        return IFX_ENOMEM;
+     
+    if( ppa_mc_group_checking(p_mc_group, p_item, flags ) !=IFX_SUCCESS )
+    {
+        ppa_free_mc_group_list_item(p_item);
+        return IFX_FAILURE;
+    }
+    
     ppa_insert_mc_group_item(p_item);
 
     *pp_item = p_item;
@@ -2094,7 +2173,7 @@ void ppa_hw_del_mc_group(struct mc_group_list_item *p_item)
  *  routing polling timer
  */
 
-void ppa_set_polling_timer(uint32_t polling_time)
+void ppa_set_polling_timer(uint32_t polling_time, uint32_t force)
 {
     if ( polling_time < g_hit_polling_time )
     {
@@ -2106,6 +2185,10 @@ void ppa_set_polling_timer(uint32_t polling_time)
 
         //  check hit stat in case the left time is less then the new timeout
         ppa_check_hit_stat(0);  //  timer is added in this function
+    }
+    else if ( (polling_time > g_hit_polling_time) && force )
+    {
+        g_hit_polling_time = polling_time;
     }
 }
 
@@ -2164,6 +2247,7 @@ int32_t ppa_bridging_add_session(uint8_t *mac, PPA_NETIF *netif, struct bridging
 #if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)  
     if( ifx_ppa_get_ifid_for_netif(netif) > 0 ) return IFX_FAILURE;   // no need to learn and program mac address in ppe/switch if directpath bridging feature is disabled
 #endif
+
     p_item = ppa_bridging_alloc_session_list_item();
     if ( !p_item )
     {
@@ -2184,9 +2268,7 @@ int32_t ppa_bridging_add_session(uint8_t *mac, PPA_NETIF *netif, struct bridging
     /*yixin: VR9 need to add mac address to switch only if the source mac not from switch port  */
     if ( !(ifinfo->flags & NETIF_PHYS_PORT_GOT) )
     {
-        p_item->dest_ifid = get_number_of_phys_port() + 1;
-        //ppa_netif_put(ifinfo);
-        //return IFX_FAILURE;
+        p_item->dest_ifid = get_number_of_phys_port() + 1;   //trick here: it will be used for PPE Driver's HAL     
     }else{
         p_item->dest_ifid = ifinfo->phys_port;
     }
@@ -2496,7 +2578,11 @@ void ppa_api_session_manager_destroy(void)
     ppa_lock_destroy(&g_bridging_session_list_lock);
 }
 
-
+uint32_t ppa_api_get_session_poll_timer(void)
+{
+    return g_hit_polling_time;
+}
+    
 
 EXPORT_SYMBOL(ppa_bridging_session_start_iteration);
 EXPORT_SYMBOL(ppa_bridging_session_iterate_next);
@@ -2507,3 +2593,9 @@ EXPORT_SYMBOL(ppa_session_stop_iteration);
 EXPORT_SYMBOL(ppa_mc_group_start_iteration);
 EXPORT_SYMBOL(ppa_mc_group_iterate_next);
 EXPORT_SYMBOL(ppa_mc_group_stop_iteration);
+EXPORT_SYMBOL(ppa_alloc_session_list_item);
+EXPORT_SYMBOL(ppa_free_session_list_item);
+EXPORT_SYMBOL(ppa_insert_session_item);
+EXPORT_SYMBOL(ppa_api_get_session_poll_timer);
+
+

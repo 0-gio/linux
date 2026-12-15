@@ -577,6 +577,7 @@ int32_t (*ifx_ppa_hook_quick_del_multifield_flow)( int32_t index, uint32_t flag)
 #endif //end of CONFIG_IFX_PPA_MFE
 
 int32_t (*ifx_ppa_hook_get_dsl_mib)(PPA_DSL_QUEUE_MIB *mib, uint32_t flag) = NULL;
+int32_t (*ifx_ppa_hook_get_port_mib)(PPA_PORT_MIB *mib, uint32_t flag) = NULL;
 
 
 EXPORT_SYMBOL(ppa_hook_init_fn);
@@ -652,3 +653,5 @@ EXPORT_SYMBOL(ifx_ppa_hook_reset_qos_wfq);
 #endif // end of CONFIG_IFX_PPA_QOS_WFQ
 #endif //end of CONFIG_IFX_PPA_QOS
 EXPORT_SYMBOL(ifx_ppa_hook_get_dsl_mib);
+EXPORT_SYMBOL(ifx_ppa_hook_get_port_mib);
+

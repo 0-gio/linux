@@ -49,6 +49,7 @@
   \addtogroup IFX_PMON_DEFINITIONS
  */
 /* @{ */
+#ifdef CONFIG_VR9
 /*! \enum  IFX_PMON_EVENT  
     \brief External PMON Event defintion 
  */
@@ -74,6 +75,66 @@ enum IFX_PMON_EVENT {
     IFX_PMON_EVENT_DMA_TX_BLOCK_CNT,/*!< AHB total write cycles */
 #define IFX_PMON_EVENT_MAX   IFX_PMON_EVENT_DMA_TX_BLOCK_CNT
 };
+#elif defined (CONFIG_AR10)
+#define IFX_PMON_EVENT_NONE         0
+#define IFX_PMON_BIU0_READ_EVENT    0x04 /*!< Bus interface Unit0 read */
+#define IFX_PMON_BIU0_WRITE_EVENT   0x05 /*!< Bus interface Unit0 write */
+#define IFX_PMON_BIU1_READ_EVENT    0x06 /*!< Bus interface Unit1 read */
+#define IFX_PMON_BIU1_WRITE_EVENT   0x07 /*!< Bus interface Unit1 write */
+
+#define IFX_PMON_EVENT_MIN          IFX_PMON_BIU0_READ_EVENT
+
+/* DMA */
+#define IFX_PMON_DMA_READ_EVENT     0x0C /*!< DMA read */
+#define IFX_PMON_DMA_WRITE_EVENT    0x0D /*!< DMA write */
+#define IFX_PMON_DMA_RX_EVENT       0x0E /*!< DMA payload rx */
+#define IFX_PMON_DMA_TX_EVENT       0x0F /*!< DMA payload tx */
+
+/* PPE, GPHY, ethernet */
+#define IFX_PMON_FPI1S_READ_EVENT   0x14 /*!< FPI1 Slave bus read */
+#define IFX_PMON_FPI1S_WRITE_EVENT  0x15 /*!< FPI1 Slave bus write */
+
+/* WLAN BB/MAC, CPU DMA */
+#define IFX_PMON_AHB1S_READ_EVENT   0x18 /*!< AHB1 Slave bus read */
+#define IFX_PMON_AHB1S_WRITE_EVENT  0x19 /*!< AHB1 Slave bus write */
+
+/* USB, DSL */
+#define IFX_PMON_AHB2S_READ_EVENT   0x1C /*!< AHB2 Slave bus read */
+#define IFX_PMON_AHB2S_WRITE_EVENT  0x1D /*!< AHB2 Slave bus write */
+
+/* PCIe  */
+#define IFX_PMON_AHB4S_READ_EVENT   0x20 /*!< AHB4 Slave bus read */
+#define IFX_PMON_AHB4S_WRITE_EVENT  0x21 /*!< AHB4 Slave bus Write */
+
+/* DDR  */
+#define IFX_PMON_DDR_READ_EVENT     0x40 /*!< DDR single read */
+#define IFX_PMON_DDR_WRITE_EVENT    0x41 /*!< DDR single write */
+#define IFX_PMON_DDR_CMD_QUEUE_ALMOST_FULL  0x43 /*!< DDR Command Queue Almost Full */
+#define IFX_PMON_DDR_CKE_STAT               0x44 /*!< DDR CKE status */
+#define IFX_PMON_DDR_REFRESH_IN_PROGRESS    0x45 /*!< DDR Refresh in progress */
+#define IFX_PMON_DDR_CONTROLLER_BUSY        0x46 /*!< DDR Controller Busy */
+#define IFX_PMON_DDR_CMD_QUEUE_FULL         0x47 /*!< DDR Command Queue Full */
+
+/* SRAM  */
+#define IFX_PMON_SRAM_READ_EVENT    0x50 /*!< SRAM read */
+#define IFX_PMON_SRAM_WRITE_EVENT   0x51 /*!< SRAM write */
+
+/* FPI2M  */
+#define IFX_PMON_FPI2M_READ_EVENT   0x58 /*!< FPI2 master read */
+#define IFX_PMON_FPI2M_WRITE_EVENT  0x59 /*!< FPI2 master write */
+
+/* FPI3M  */
+#define IFX_PMON_FPI3M_READ_EVENT   0x5C /*!< FPI3 master read */
+#define IFX_PMON_FPI3M_WRITE_EVENT  0x5D /*!< FPI3 master write */
+
+/* AHB3M  */
+#define IFX_PMON_AHB3M_READ_EVENT   0x60 /*!< AHB3 master read */
+#define IFX_PMON_AHB3M_WRITE_EVENT  0x61 /*!< AHB3 master write */
+
+#define IFX_PMON_EVENT_MAX   IFX_PMON_AHB3M_WRITE_EVENT
+#else
+#error "platform not supported"
+#endif
 
 /*! 
  * \def IFX_PMON_PERF_L2WB
@@ -102,6 +163,24 @@ enum IFX_PMON_EVENT {
 #define IFX_PMON_PERF_MIN IFX_PMON_PERF_L2WB
 #define IFX_PMON_PERF_MAX IFX_PMON_PERF_L2DATAMISS
 
+#define IFX_PMON_XTC_COUNTER0  0 
+
+#define IFX_PMON_XTC_COUNTER1  1 
+
+#define IFX_PMON_MAX_PERF_CNT_PER_TC 2
+
+/* @} */
+
+/*! \enum  IFX_MIPS_TC  
+    \brief Multithread Index 
+ */
+enum IFX_MIPS_TC{
+    IFX_MIPS_TC0 = 0, /*!< MT TC 0 */
+    IFX_MIPS_TC1,     /*!< MT TC 1 */
+    IFX_MIPS_TC2,     /*!< MT TC 2 */ 
+    IFX_MIPS_TC3,     /*!< MT TC 3 */
+};
+
 /*!
   \addtogroup IFX_PMON_IOCTL
  */
@@ -120,6 +199,8 @@ struct ifx_pmon_ioctl_version {
  */
 struct ifx_pmon_ioctl_event {
     unsigned int    pmon_event;   /*!< PMON external even id */
+    unsigned int    counter;     /*!< CPU performance counter 0 or 1 */
+    unsigned int    tc;           /*!< MT TC index 0~3*/
     unsigned int    perf_idx;     /*!< CPU performance counter event idx */
 };
 

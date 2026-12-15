@@ -625,4 +625,3 @@ static void ifx_wdt_cleanup_module(void)
 module_init(ifx_wdt_init_module);
 module_exit(ifx_wdt_cleanup_module);
 
-

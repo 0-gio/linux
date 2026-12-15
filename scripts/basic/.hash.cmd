@@ -1,4 +1,4 @@
-cmd_scripts/basic/hash := gcc -Wp,-MD,scripts/basic/.hash.d -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer      -o scripts/basic/hash scripts/basic/hash.c  
+cmd_scripts/basic/hash := gcc -Wp,-MD,scripts/basic/.hash.d -Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer     -o scripts/basic/hash scripts/basic/hash.c  
 
 deps_scripts/basic/hash := \
   scripts/basic/hash.c \

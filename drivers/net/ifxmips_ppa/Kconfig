@@ -65,6 +65,7 @@ config IFX_PPA_DATAPATH
 	tristate "PPA Acceleration Package - Data Path Driver"
 	depends on IFX_PPA
 	default y
+	select IFX_ETH_FRAMEWORK
 	help
 	  PPA Low Level Driver (Data Path)
 
@@ -80,23 +81,30 @@ config IFX_PPA_D4
 	bool "PPA D4 Package <MII0/1>"
 	depends on DANUBE
 
+config IFX_PPA_E4
+	bool "PPA E4 Package <MII0 + PTM>"
+	depends on AMAZON_SE
+
 endchoice
 
 choice
 	prompt "Package Code"
-	depends on IFX_PPA_DATAPATH && (AR9 || VR9)
+	depends on IFX_PPA_DATAPATH && (AR9 || VR9 || AR10)
 	default IFX_PPA_A5
 
 config IFX_PPA_A5
 	bool "PPA A5 Package <MII0/1 + ATM>"
-	depends on AR9 || VR9
 
 config IFX_PPA_D5
 	bool "PPA D5 Package <MII0/1>"
 
 config IFX_PPA_E5
 	bool "PPA E5 Package <MII0/1 + PTM>"
-	depends on VR9
+	depends on AR9 || VR9 || AR10
 
 endchoice
 
+config IFX_PPA_IPv6_ENABLE
+	bool "IPv6 support"
+	depends on IFX_PPA_DATAPATH
+	default n

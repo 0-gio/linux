@@ -31,7 +31,7 @@
 
 #define IFX_LED_VER_MAJOR               1
 #define IFX_LED_VER_MID                 0
-#define IFX_LED_VER_MINOR               15
+#define IFX_LED_VER_MINOR               17
 
 
 
@@ -44,6 +44,7 @@
 /*
  *  Common Head File
  */
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -71,6 +72,26 @@
 #include <ifx_ebu_led.h>
 #include "leds.h"
 #include "ifxmips_led.h"
+
+
+
+/*
+ * ####################################
+ *        Kernel Version Adaption
+ * ####################################
+ */
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+  #define IFX_LED_CLASS_DEVICE_ATTR         CLASS_DEVICE_ATTR
+  #define ifx_led_class_device              class_device
+  #define CLASS_DEVICE_ATTR_FUNC_PARAM
+  #define ifx_led_class_get_devdata         class_get_devdata
+#else
+  #define IFX_LED_CLASS_DEVICE_ATTR         DEVICE_ATTR
+  #define ifx_led_class_device              device
+  #define CLASS_DEVICE_ATTR_FUNC_PARAM      struct device_attribute *attr,
+  #define ifx_led_class_get_devdata         dev_get_drvdata
+#endif
 
 
 
@@ -115,12 +136,12 @@ static INLINE int led_trigger_create(const char *, struct led_trigger **);
 static INLINE void led_trigger_destroy(struct led_trigger *);
 static void led_trig_activate(struct led_classdev *);
 static void led_trig_deactivate(struct led_classdev *);
-static ssize_t led_delay_on_show(struct class_device *, char *);
-static ssize_t led_delay_on_store(struct class_device *, const char *, size_t);
-static ssize_t led_delay_off_show(struct class_device *, char *);
-static ssize_t led_delay_off_store(struct class_device *, const char *, size_t);
-static ssize_t led_delay_timeout_show(struct class_device *, char *);
-static ssize_t led_delay_timeout_store(struct class_device *, const char *, size_t);
+static ssize_t led_delay_on_show(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM char *);
+static ssize_t led_delay_on_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
+static ssize_t led_delay_off_show(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM char *);
+static ssize_t led_delay_off_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
+static ssize_t led_delay_timeout_show(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM char *);
+static ssize_t led_delay_timeout_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
 static void led_blink_timer_function(unsigned long);
 static void led_timeout_timer_function(unsigned long);
 
@@ -169,9 +190,9 @@ static int g_ebu_enabled = 0;
 static DEFINE_RWLOCK(g_trigger_list_lock);
 static LIST_HEAD(g_trigger_list);
 
-static CLASS_DEVICE_ATTR(delay_on, 0644, led_delay_on_show, led_delay_on_store);
-static CLASS_DEVICE_ATTR(delay_off, 0644, led_delay_off_show, led_delay_off_store);
-static CLASS_DEVICE_ATTR(timeout, 0644, led_delay_timeout_show, led_delay_timeout_store);
+static IFX_LED_CLASS_DEVICE_ATTR(delay_on, 0644, led_delay_on_show, led_delay_on_store);
+static IFX_LED_CLASS_DEVICE_ATTR(delay_off, 0644, led_delay_off_show, led_delay_off_store);
+static IFX_LED_CLASS_DEVICE_ATTR(timeout, 0644, led_delay_timeout_show, led_delay_timeout_store);
 
 static struct file_operations g_led_fops = {
     .open    = ifx_led_open,
@@ -526,19 +547,36 @@ static void led_trig_activate(struct led_classdev *led_cdev)
     }
     read_unlock(&g_trigger_list_lock);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     if ( class_device_create_file(led_cdev->class_dev, &class_device_attr_delay_on) != 0 )
         goto DELAY_ON_FAIL;
     if ( class_device_create_file(led_cdev->class_dev, &class_device_attr_delay_off) != 0 )
         goto DELAY_OFF_FAIL;
     if ( class_device_create_file(led_cdev->class_dev, &class_device_attr_timeout) != 0 )
         goto TIMEOUT_FAIL;
+#else
+    if ( device_create_file(led_cdev->dev, &dev_attr_delay_on) != 0 )
+        goto DELAY_ON_FAIL;
+    if ( device_create_file(led_cdev->dev, &dev_attr_delay_off) != 0 )
+        goto DELAY_OFF_FAIL;
+    if ( device_create_file(led_cdev->dev, &dev_attr_timeout) != 0 )
+        goto TIMEOUT_FAIL;
+#endif
 
     return;
 
 TIMEOUT_FAIL:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     class_device_remove_file(led_cdev->class_dev, &class_device_attr_delay_off);
+#else
+    device_remove_file(led_cdev->dev, &dev_attr_delay_off);
+#endif
 DELAY_OFF_FAIL:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     class_device_remove_file(led_cdev->class_dev, &class_device_attr_delay_on);
+#else
+    device_remove_file(led_cdev->dev, &dev_attr_delay_on);
+#endif
 DELAY_ON_FAIL:
     led_cdev->trigger_data = NULL;
     kfree(pdata);
@@ -553,17 +591,23 @@ static void led_trig_deactivate(struct led_classdev *led_cdev)
 
     led_set_brightness(led_cdev, pdata->org_brightness);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     class_device_remove_file(led_cdev->class_dev, &class_device_attr_timeout);
     class_device_remove_file(led_cdev->class_dev, &class_device_attr_delay_off);
     class_device_remove_file(led_cdev->class_dev, &class_device_attr_delay_on);
+#else
+    device_remove_file(led_cdev->dev, &dev_attr_timeout);
+    device_remove_file(led_cdev->dev, &dev_attr_delay_off);
+    device_remove_file(led_cdev->dev, &dev_attr_delay_on);
+#endif
     del_timer_sync(&pdata->timeout_timer);
     del_timer_sync(&pdata->blink_timer);
     kfree(pdata);
 }
 
-static ssize_t led_delay_on_show(struct class_device *dev, char *buf)
+static ssize_t led_delay_on_show(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM char *buf)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int len;
 
@@ -572,9 +616,9 @@ static ssize_t led_delay_on_show(struct class_device *dev, char *buf)
     return len + 1;
 }
 
-static ssize_t led_delay_on_store(struct class_device *dev, const char *buf, size_t size)
+static ssize_t led_delay_on_store(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM const char *buf, size_t size)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int ret = -EINVAL;
     char *after;
@@ -603,9 +647,9 @@ static ssize_t led_delay_on_store(struct class_device *dev, const char *buf, siz
     return ret;
 }
 
-static ssize_t led_delay_off_show(struct class_device *dev, char *buf)
+static ssize_t led_delay_off_show(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM char *buf)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int len;
 
@@ -614,9 +658,9 @@ static ssize_t led_delay_off_show(struct class_device *dev, char *buf)
     return len + 1;
 }
 
-static ssize_t led_delay_off_store(struct class_device *dev, const char *buf, size_t size)
+static ssize_t led_delay_off_store(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM const char *buf, size_t size)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int ret = -EINVAL;
     char *after;
@@ -645,9 +689,9 @@ static ssize_t led_delay_off_store(struct class_device *dev, const char *buf, si
     return ret;
 }
 
-static ssize_t led_delay_timeout_show(struct class_device *dev, char *buf)
+static ssize_t led_delay_timeout_show(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM char *buf)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int len;
 
@@ -656,9 +700,9 @@ static ssize_t led_delay_timeout_show(struct class_device *dev, char *buf)
     return len + 1;
 }
 
-static ssize_t led_delay_timeout_store(struct class_device *dev, const char *buf, size_t size)
+static ssize_t led_delay_timeout_store(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM const char *buf, size_t size)
 {
-    struct led_classdev *led_cdev = class_get_devdata(dev);
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
     struct ifx_led_trigger_data *pdata = led_cdev->trigger_data;
     int ret = -EINVAL;
     char *after;

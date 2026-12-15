@@ -15,6 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 /*------------------------------------------------------------------------------------------*\
  * cpmac port management                                                                    *
  *                                                                                          *
@@ -124,7 +125,8 @@ enum avm_cpmac_switch_type_configurations {
     CPMAC_SWITCH_CONF_PROFIVOIP1   = 4,
     CPMAC_SWITCH_CONF_AR8216       = 5,
     CPMAC_SWITCH_CONF_MAGPIE       = 6,
-    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 7
+    CPMAC_SWITCH_CONF_ARX188       = 7,
+    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 8
 };
 
 struct avm_cpmac_config_struct {
@@ -208,8 +210,6 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_PEEK                     0x14u
 #define AVM_CPMAC_IOCTL_CONFIG_POKE                     0x15u
 #define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16u
-#define AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT              0x17u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD             0x18u
 
 
 struct avm_cpmac_ioctl_struct {
@@ -237,13 +237,6 @@ struct avm_cpmac_ioctl_struct {
             unsigned int  size;
             unsigned int  value;
         } peek;                                     /* PEEK, POKE */
-        struct {
-            unsigned char enable_ingress;
-            unsigned char enable_egress;
-            unsigned char mirror_from_port;
-            unsigned char mirror_to_port;
-        } mirror_port;                              /* MIRROR_PORT */
-        unsigned int igmp_fwd_portmap;              /* SET_IGMP_FWD */
     } u;
 };
 
@@ -252,13 +245,8 @@ struct avm_cpmac_ioctl_struct {
 #if defined(__KERNEL__)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-typedef void (*cpmac_fast_forward_rx_func_ptr)(struct sk_buff *skb);
-void cpmac_register_wan_receive(cpmac_fast_forward_rx_func_ptr wan_receive);
+void cpmac_register_wan_receive(void (*wan_receive)(struct sk_buff *skb));
 void cpmac_unregister_wan_receive(void);
-
-unsigned int cpmac_register_magpie_receive(cpmac_fast_forward_rx_func_ptr magpie_receive);
-void cpmac_unregister_magpie_receive(void);
-
 #define CPMACWAN_SET_WAN_KEEP_TAGGING_AVAILABLE
 void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable);
 
@@ -286,16 +274,6 @@ void cpmac_magpie_mdio_write(unsigned short regadr,
                              unsigned short data);
 unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
                                     unsigned short phyadr);
-
-void avm_cpmac_mirror_port(unsigned char enable_ingress,
-                           unsigned char enable_egress,
-                           unsigned char mirror_from_port,
-                           unsigned char mirror_to_port);
-
-char *cpmac_device_name_get(unsigned int device_number);
-unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number);
-unsigned int cpmac_get_number_of_instances(void);
-
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 #endif /*--- #if !defined(AVM_CPMAC_H) ---*/

@@ -34,10 +34,8 @@
 #include <asm/processor.h>
 #include <asm/system.h>
 #include <asm/thread_notify.h>
+#include <asm/stacktrace.h>
 #include <asm/mach/time.h>
-#ifdef CONFIG_AVM_POWERMETER
-#include <linux/avm_power.h>
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 static const char *processor_modes[] = {
   "USER_26", "FIQ_26" , "IRQ_26" , "SVC_26" , "UK4_26" , "UK5_26" , "UK6_26" , "UK7_26" ,
@@ -85,7 +83,7 @@ static int __init hlt_setup(char *__unused)
 __setup("nohlt", nohlt_setup);
 __setup("hlt", hlt_setup);
 
-void arm_machine_restart(char mode)
+void arm_machine_restart(char mode, const char *cmd)
 {
 	/*
 	 * Clean and disable cache, and turn off interrupts
@@ -102,7 +100,7 @@ void arm_machine_restart(char mode)
 	/*
 	 * Now call the architecture specific reboot code.
 	 */
-	arch_reset(mode);
+	arch_reset(mode, cmd);
 
 	/*
 	 * Whoops - the architecture was unable to reboot.
@@ -116,118 +114,32 @@ void arm_machine_restart(char mode)
 /*
  * Function pointers to optional machine specific functions
  */
-void (*pm_idle)(void);
-EXPORT_SYMBOL(pm_idle);
-
 void (*pm_power_off)(void);
 EXPORT_SYMBOL(pm_power_off);
 
-void (*arm_pm_restart)(char str) = arm_machine_restart;
+void (*arm_pm_restart)(char str, const char *cmd) = arm_machine_restart;
 EXPORT_SYMBOL_GPL(arm_pm_restart);
 
 
-/*--------------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------------*/
-static struct _cpu_idlecount {
-    unsigned int last_value;
-    unsigned long last_value_done;
-    unsigned int wait_count;
-    unsigned int run_count;
-    unsigned int sum_count;
-    unsigned int show;
-    unsigned int fullrun;
-    unsigned int fulldisp_jiffies;
-} cpu_idlecount;
-
-#define COUNT_DIFF(act, last)   ((act) - (last))
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void cpu_wait_start(void) {
-    unsigned int count, tmp;
-    count = get_cycles();
-    if(cpu_idlecount.last_value) {
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.run_count += tmp;
-        cpu_idlecount.sum_count += tmp;
-    }
-    cpu_idlecount.last_value      = count;
-    cpu_idlecount.last_value_done = 0;
-    if(cpu_idlecount.fulldisp_jiffies == 0) {
-        cpu_idlecount.fulldisp_jiffies = jiffies;
-    }
-}
-/*--------------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------------*/
-int cpu_wait_end(void) {
-    if(test_and_set_bit(0, &cpu_idlecount.last_value_done) == 0) {
-        int count, tmp;
-        count = get_cycles();
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.wait_count += tmp;
-        cpu_idlecount.sum_count  += tmp;
-        cpu_idlecount.last_value      = count;
-        return 0;
-    }
-#ifdef CONFIG_AVM_POWERMETER
-    if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 200))) {
-        register int j_diff;
-        cpu_idlecount.last_value       = get_cycles();
-        PowerManagmentRessourceInfo(powerdevice_loadrate, 100); /*--- triggere alle Sekunde ---*/
-        cpu_idlecount.fullrun++;
-        j_diff = COUNT_DIFF(jiffies, cpu_idlecount.fulldisp_jiffies);
-        if(j_diff >= (10 * HZ)) {
-            cpu_idlecount.fulldisp_jiffies = jiffies;
-            if(cpu_idlecount.fullrun >= 10) {
-                printk("system-load 100 %% curr: %s runnable: %ld\n", current->comm, nr_running());
-            } else {
-                printk("system-load %d curr: %s runnable: %ld\n", cpu_idlecount.fullrun, current->comm, nr_running());
-            }
-            cpu_idlecount.fullrun          = 0;
-        }
-        /*--- printk("<R>"); ---*/
-    }
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-    return 1;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void cpu_wait_info(void) {
-    register unsigned int sum_count =  cpu_idlecount.sum_count;
-    if(sum_count > (1 << 29)) {
-        int p_idle = ((cpu_idlecount.wait_count >> 8) * 100) / (cpu_idlecount.sum_count >> 8);
-
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, 100 - p_idle));
-#else
-        int p_run  = ((cpu_idlecount.run_count >> 8) * 100) / (sum_count >> 8);
-        if(cpu_idlecount.show) printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-        cpu_idlecount.sum_count  >>= 8;
-        cpu_idlecount.wait_count >>= 8;
-        cpu_idlecount.run_count  >>= 8;
-    }
-}
 /*
  * This is our default idle handler.  We need to disable
  * interrupts here to ensure we don't miss a wakeup call.
  */
 static void default_idle(void)
 {
-	if (hlt_counter)
-		cpu_relax();
-	else {
-		local_irq_disable();
-		if (!need_resched())
-			arch_idle();
-		local_irq_enable();
-	}
+	if (!need_resched())
+		arch_idle();
+	local_irq_enable();
 }
 
+void (*pm_idle)(void) = default_idle;
+EXPORT_SYMBOL(pm_idle);
+
 /*
- * The idle thread.  We try to conserve power, while trying to keep
- * overall latency low.  The architecture specific idle is passed
- * a value to indicate the level of "idleness" of the system.
+ * The idle thread, has rather strange semantics for calling pm_idle,
+ * but this is what x86 does and we need to do the same, so that
+ * things like cpuidle get called in the same way.  The only difference
+ * is that we always respect 'hlt_counter' to prevent low power idle.
  */
 void cpu_idle(void)
 {
@@ -235,25 +147,31 @@ void cpu_idle(void)
 
 	/* endless idle loop with no priority at all */
 	while (1) {
-		void (*idle)(void) = pm_idle;
-
+		tick_nohz_stop_sched_tick(1);
+		leds_event(led_idle_start);
+		while (!need_resched()) {
 #ifdef CONFIG_HOTPLUG_CPU
-		if (cpu_is_offline(smp_processor_id())) {
-			leds_event(led_idle_start);
-			cpu_die();
-		}
+			if (cpu_is_offline(smp_processor_id()))
+				cpu_die();
 #endif
 
-		if (!idle)
-			idle = default_idle;
-		leds_event(led_idle_start);
-		tick_nohz_stop_sched_tick(1);
-		while (!need_resched()) {
-            cpu_wait_start();
-			idle();
-            cpu_wait_end();
-        }
-        cpu_wait_info();
+			local_irq_disable();
+			if (hlt_counter) {
+				local_irq_enable();
+				cpu_relax();
+			} else {
+				stop_critical_timings();
+				pm_idle();
+				start_critical_timings();
+				/*
+				 * This will eventually be removed - pm_idle
+				 * functions should always return with IRQs
+				 * enabled.
+				 */
+				WARN_ON(irqs_disabled());
+				local_irq_enable();
+			}
+		}
 		leds_event(led_idle_end);
 		tick_nohz_restart_sched_tick();
 		preempt_enable_no_resched();
@@ -283,9 +201,9 @@ void machine_power_off(void)
 		pm_power_off();
 }
 
-void machine_restart(char * __unused)
+void machine_restart(char *cmd)
 {
-	arm_pm_restart(reboot_mode);
+	arm_pm_restart(reboot_mode, cmd);
 }
 
 void __show_regs(struct pt_regs *regs)
@@ -389,7 +307,7 @@ void release_thread(struct task_struct *dead_task)
 asmlinkage void ret_from_fork(void) __asm__("ret_from_fork");
 
 int
-copy_thread(int nr, unsigned long clone_flags, unsigned long stack_start,
+copy_thread(unsigned long clone_flags, unsigned long stack_start,
 	    unsigned long stk_sz, struct task_struct *p, struct pt_regs *regs)
 {
 	struct thread_info *thread = task_thread_info(p);
@@ -407,6 +325,15 @@ copy_thread(int nr, unsigned long clone_flags, unsigned long stack_start,
 		thread->tp_value = regs->ARM_r3;
 
 	return 0;
+}
+
+/*
+ * Fill in the task's elfregs structure for a core dump.
+ */
+int dump_task_regs(struct task_struct *t, elf_gregset_t *elfregs)
+{
+	elf_core_copy_regs(elfregs, task_pt_regs(t));
+	return 1;
 }
 
 /*
@@ -440,6 +367,23 @@ asm(	".section .text\n"
 "	.size	kernel_thread_helper, . - kernel_thread_helper\n"
 "	.previous");
 
+#ifdef CONFIG_ARM_UNWIND
+extern void kernel_thread_exit(long code);
+asm(	".section .text\n"
+"	.align\n"
+"	.type	kernel_thread_exit, #function\n"
+"kernel_thread_exit:\n"
+"	.fnstart\n"
+"	.cantunwind\n"
+"	bl	do_exit\n"
+"	nop\n"
+"	.fnend\n"
+"	.size	kernel_thread_exit, . - kernel_thread_exit\n"
+"	.previous");
+#else
+#define kernel_thread_exit	do_exit
+#endif
+
 /*
  * Create a kernel thread.
  */
@@ -451,9 +395,9 @@ pid_t kernel_thread(int (*fn)(void *), void *arg, unsigned long flags)
 
 	regs.ARM_r1 = (unsigned long)arg;
 	regs.ARM_r2 = (unsigned long)fn;
-	regs.ARM_r3 = (unsigned long)do_exit;
+	regs.ARM_r3 = (unsigned long)kernel_thread_exit;
 	regs.ARM_pc = (unsigned long)kernel_thread_helper;
-	regs.ARM_cpsr = SVC_MODE;
+	regs.ARM_cpsr = SVC_MODE | PSR_ENDSTATE | PSR_ISETSTATE;
 
 	return do_fork(flags|CLONE_VM|CLONE_UNTRACED, 0, &regs, 0, NULL, NULL);
 }
@@ -461,53 +405,21 @@ EXPORT_SYMBOL(kernel_thread);
 
 unsigned long get_wchan(struct task_struct *p)
 {
-	unsigned long fp, lr;
-	unsigned long stack_start, stack_end;
+	struct stackframe frame;
 	int count = 0;
 	if (!p || p == current || p->state == TASK_RUNNING)
 		return 0;
 
-	stack_start = (unsigned long)end_of_stack(p);
-	stack_end = (unsigned long)task_stack_page(p) + THREAD_SIZE;
-
-	fp = thread_saved_fp(p);
+	frame.fp = thread_saved_fp(p);
+	frame.sp = thread_saved_sp(p);
+	frame.lr = 0;			/* recovered from the stack */
+	frame.pc = thread_saved_pc(p);
 	do {
-		if (fp < stack_start || fp > stack_end)
+		int ret = unwind_frame(&frame);
+		if (ret < 0)
 			return 0;
-		lr = ((unsigned long *)fp)[-1];
-		if (!in_sched_functions(lr))
-			return lr;
-		fp = *(unsigned long *) (fp - 12);
+		if (!in_sched_functions(frame.pc))
+			return frame.pc;
 	} while (count ++ < 16);
 	return 0;
-}
-
-static struct kmem_cache *thread_info_cache;
-
-struct thread_info *alloc_thread_info(struct task_struct *tsk)
-{
-	struct thread_info *ti;
-
-	ti = kmem_cache_alloc(thread_info_cache, GFP_KERNEL);
-	if (unlikely(ti == NULL)) {
-		return NULL;
-    }
-    if((unsigned long)ti & (THREAD_SIZE - 1)) {
-        printk("[%s] task struct not aligned 0x%p\n", __FUNCTION__, ti);
-    }
-#ifdef CONFIG_DEBUG_STACK_USAGE
-    memset(ti, 0, THREAD_SIZE);
-#endif
-	return ti;
-}
-
-void free_thread_info(struct thread_info *ti)
-{
-	kmem_cache_free(thread_info_cache, ti);
-}
-
-void thread_info_cache_init(void)
-{
-	thread_info_cache = kmem_cache_create("thread_info", THREAD_SIZE, THREAD_SIZE, 0, NULL);
-	BUG_ON(thread_info_cache == NULL);
 }

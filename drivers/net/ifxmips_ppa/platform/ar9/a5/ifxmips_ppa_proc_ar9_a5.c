@@ -274,6 +274,7 @@ int ifx_ppa_drv_proc_write_hal_mib(struct file *file, const char *buf, unsigned 
     int len, rlen;
     u32 eth_clear;
     int i;
+    volatile struct itf_mib *pmib;
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -318,16 +319,19 @@ int ifx_ppa_drv_proc_write_hal_mib(struct file *file, const char *buf, unsigned 
     {
         if(eth_clear & (1 << i))
         {
-            ppa_memset((void *)ITF_MIB_TBL(i), 0, sizeof(struct itf_mib));
+            pmib = ITF_MIB_TBL(i);
+            ppa_memset((void *)pmib, 0, sizeof(struct itf_mib));
         }
     }
 
 #ifdef CONFIG_IFX_PPA_QOS
     if( eth_clear == 0xFF )
     {
+        volatile struct eth_wan_mib_table *wan_mib;
         for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE; i++ )
         {
-            ppa_memset((void *)ETH_WAN_TX_MIB_TABLE(i), 0, sizeof(struct eth_wan_mib_table));
+            wan_mib = ETH_WAN_TX_MIB_TABLE(i);
+            ppa_memset((void *)wan_mib, 0, sizeof(struct eth_wan_mib_table));
         }
     }
 #endif
@@ -2174,7 +2178,7 @@ int ifx_ppa_drv_proc_read_ipv6_ip(char *page, char **start, off_t off, int count
     int llen;
 
     int i, j, x;
-    volatile char *p;
+    volatile unsigned char *p;
 
     pstr = *start = page;
 
@@ -2609,7 +2613,7 @@ static INLINE int print_route(char *buf, int i, int f_is_lan, struct rout_forwar
     }
     else
         len += sprintf(buf + len,      "      dest qid (dslwan qid): %d\n", pwaction->dest_qid);
-    len += sprintf(buf + len,          "      accl bytes: %d\n", pwaction->bytes);
+    len += sprintf(buf + len,          "      accl bytes: %u\n", pwaction->bytes);
 
     return len;
 }

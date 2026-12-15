@@ -26,12 +26,12 @@
 #ifndef AUTOCONF_INCLUDED
 #include <linux/config.h>
 #endif /* AUTOCONF_INCLUDED */
+#include <linux/version.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/tty.h>
 #include <linux/string.h>
-#include <linux/workqueue.h>
-#include <linux/semaphore.h>
 #include <linux/init.h>
 #include <linux/serial.h>
 #include <linux/console.h>
@@ -48,11 +48,30 @@
 #include <common_routines.h>
 #include <ifx_pmu.h>
 #include <ifx_gpio.h>
+#include <ifx_pmcu.h>
 #include "ifxmips_asc.h"
 
 #define IFX_ASC_VER_MAJOR               1
 #define IFX_ASC_VER_MIDDLE              0
-#define IFX_ASC_VER_MINOR               5
+#define IFX_ASC_VER_MINOR               7
+
+#ifndef PORT_IFX_ASC
+  #define PORT_IFX_ASC                  43
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+  typedef struct uart_state             UART_PORT_STATE;
+  #define UART_PORT_TO_STATE(port)      ((port)->state)
+  #define UART_PORT_TO_TTY(port)        ((port)->state->port.tty)
+  #define UART_PORT_TO_XMIT(port)       (&((port)->state->xmit))
+  #define UART_PORT_TO_MSR(port)        ((port)->state->port.delta_msr_wait)
+#else
+  typedef struct uart_info              UART_PORT_STATE;
+  #define UART_PORT_TO_STATE(port)      ((port)->info)
+  #define UART_PORT_TO_TTY(port)        ((port)->info->tty)
+  #define UART_PORT_TO_XMIT(port)       (&((port)->info->xmit))
+  #define UART_PORT_TO_MSR(port)        ((port)->info->delta_msr_wait)
+#endif
 
 #define SERIAL_IFX_ASC_MAJOR            TTY_MAJOR
 #define SERIAL_IFX_ASC_MINOR            64
@@ -60,12 +79,15 @@
 /* fake flag to indicate CREAD was not set -> throw away all bytes */
 #define UART_DUMMY_UER_RX               1
 
+#define ENABLE_IRQ(n)                   enable_irq((n))
+#define DISABLE_IRQ(n)                  disable_irq_nosync((n))
+
 #if defined(CONFIG_SERIAL_IFX_ASC_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
   #define SUPPORT_SYSRQ                 1
 #endif
 
 static u_int ifx_asc_tx_empty(struct uart_port *);
-static void ifx_asc_stop_tx_protected(struct uart_port *);
+static void ifx_asc_stop_tx(struct uart_port *);
 static void ifx_asc_start_tx(struct uart_port *);
 static void ifx_asc_stop_rx(struct uart_port *);
 static void ifx_asc_enable_ms(struct uart_port *);
@@ -82,8 +104,8 @@ static void ifx_asc_config_port(struct uart_port *, int);
 static int ifx_asc_verify_port(struct uart_port *, struct serial_struct *);
 
 static void ifx_asc_rx_chars(struct uart_port *);
-static int ifx_asc_serial_out(struct uart_port *, char *, int);
-static int ifx_asc_tx_chars(struct uart_port *port);
+static void ifx_asc_serial_out(struct uart_port *, char);
+static void ifx_asc_tx_chars(struct uart_port *port);
 static irqreturn_t ifx_asc_tx_int(int, void *);
 static irqreturn_t ifx_asc_er_int(int, void *);
 static irqreturn_t ifx_asc_rx_int(int, void *);
@@ -119,7 +141,7 @@ static struct uart_ops ifx_asc_pops = {
     .tx_empty       = ifx_asc_tx_empty,
     .set_mctrl      = ifx_asc_set_mctrl,
     .get_mctrl      = ifx_asc_get_mctrl,
-    .stop_tx        = ifx_asc_stop_tx_protected,
+    .stop_tx        = ifx_asc_stop_tx,
     .start_tx       = ifx_asc_start_tx,
     .stop_rx        = ifx_asc_stop_rx,
     .enable_ms      = ifx_asc_enable_ms,
@@ -150,7 +172,7 @@ static struct console ifx_asc_console = {
     .device         = ifx_asc_console_device,
     .setup          = ifx_asc_console_setup,
     .flags          = CON_PRINTBUFFER,
-    .index          = -1,
+    .index          = IFX_ASC_CONSOLE_INDEX,
     .data           = &ifx_asc_drv,
 };
 
@@ -172,101 +194,12 @@ static struct uart_driver ifx_asc_drv = {
 };
 
 static struct proc_dir_entry* g_asc_dir = NULL;
-atomic_t ifxmips_asc_startup;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+static IFX_PMCU_STATE_t g_uart_pwm_state = IFX_PMCU_STATE_D0;
+static int g_clock_changing[UART_NR] = {0};
+static char *g_console_buf[UART_NR] = {0};
+static int g_console_buf_count[UART_NR] = {0};
 
-char is_in_critical_console_section = 0;
-char is_in_critical_tbir_section = 0;
-extern char is_in_critical_console_Section;
-extern char is_in_critical_tbir_section;
-
-#define SET_IS_IN_CONSOLE   is_in_critical_console_section = 1
-#define CLR_IS_IN_CONSOLE   is_in_critical_console_section = 0
-#define SET_IS_IN_TBIR      is_in_critical_tbir_section = 1
-#define CLR_IS_IN_TBIR      is_in_critical_tbir_section = 0
-
-#define CONSOLE_ASYNC_QUEUE_SIZE        1024
-#define CONSOLE_MODE_SYNC               0
-#define CONSOLE_MODE_ASYNC              1
-typedef struct console_async_queue {
-    unsigned int read_ptr;
-    unsigned int write_ptr;
-
-    spinlock_t lock;
-
-    char queue[CONSOLE_ASYNC_QUEUE_SIZE];
-}console_async_queue_t;
-console_async_queue_t console_async_queue = {
-    .read_ptr = 0,
-    .write_ptr = 0,
-    .lock = SPIN_LOCK_UNLOCKED
-};
-char console_mode = CONSOLE_MODE_SYNC;
-
-static inline char console_queue_empty(void) {
-    unsigned long flags;
-    char ret = 0;
-
-    spin_lock_irqsave(&console_async_queue.lock, flags);
-    SET_IS_IN_CONSOLE;
-
-    ret = console_async_queue.read_ptr == console_async_queue.write_ptr;
-
-    spin_unlock_irqrestore(&console_async_queue.lock, flags);
-
-    CLR_IS_IN_CONSOLE;
-    return ret;
-}
-
-static inline char console_queue_dequeue(void) {
-    unsigned long flags;
-    char ch = 0xFF;
-
-    spin_lock_irqsave(&console_async_queue.lock, flags);
-    SET_IS_IN_CONSOLE;
-
-    if(console_async_queue.read_ptr != console_async_queue.write_ptr) {
-        ch = console_async_queue.queue[console_async_queue.read_ptr];
-
-        console_async_queue.read_ptr = (console_async_queue.read_ptr + 1) % CONSOLE_ASYNC_QUEUE_SIZE;
-    }
-
-    CLR_IS_IN_CONSOLE;
-    spin_unlock_irqrestore(&console_async_queue.lock, flags);
-
-    return ch;
-}
-
-static inline char console_queue_enqueue(char ch) {
-    unsigned long flags;
-    char ret = 1;
-
-    spin_lock_irqsave(&console_async_queue.lock, flags);
-    SET_IS_IN_CONSOLE;
-
-    {
-        unsigned int new_write_ptr = (console_async_queue.write_ptr + 1) % CONSOLE_ASYNC_QUEUE_SIZE;
-
-        if(new_write_ptr != console_async_queue.read_ptr) {
-            console_async_queue.write_ptr = new_write_ptr;
-            console_async_queue.queue[new_write_ptr] = ch;
-
-            ret = 0;
-        /*--- } else { ---*/
-            /*--- printk(KERN_ERR "[%d:%s/%d] console queue full\n", smp_processor_id(), __FUNCTION__, __LINE__); ---*/
-        }
-    }
-
-    CLR_IS_IN_CONSOLE;
-    spin_unlock_irqrestore(&console_async_queue.lock, flags);
-
-    return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 /**
  * \fn    unsigned int ifx_asc_tx_empty(struct uart_port *port)
  *
@@ -289,7 +222,7 @@ static unsigned int ifx_asc_tx_empty(struct uart_port *port)
 }
 
 /**
- * \fn    void ifx_asc_stop_tx_protected(struct uart_port *port)
+ * \fn    void ifx_asc_stop_tx(struct uart_port *port)
  * \brief Stop transmission
  *
  * This function stops transmission by disabling the Tx interrupt.
@@ -298,15 +231,15 @@ static unsigned int ifx_asc_tx_empty(struct uart_port *port)
  *
  * \return      NONE
  */
-static void ifx_asc_stop_tx_protected(struct uart_port *port)
+static void ifx_asc_stop_tx(struct uart_port *port)
 {
-    unsigned long flags;
     ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
+    unsigned long flags;
 
     spin_lock_irqsave(&priv->lock, flags);
-    if(priv->tx_irq_on) {
-        priv->base->asc_irnen &= ~IFX_ASC_IRQ_LINE_TBIR;
-        disable_irq_on(0, priv->tbir);
+    if ( priv->tx_irq_on ) {
+        priv->base->asc_irnen &= ~IFX_ASC_IRQ_LINE_TIR;
+        DISABLE_IRQ(priv->tir);
         priv->tx_irq_on = 0;
     }
     spin_unlock_irqrestore(&priv->lock, flags);
@@ -327,18 +260,16 @@ static void ifx_asc_start_tx(struct uart_port *port)
     unsigned long flags;
 
     spin_lock_irqsave(&priv->lock, flags);
-    if(priv->tx_irq_on) {
-        spin_unlock_irqrestore(&priv->lock, flags);
-        return;
+    if ( priv->tx_irq_on == 0 ) {
+        ENABLE_IRQ(priv->tir);
+        priv->base->asc_irnen |= IFX_ASC_IRQ_LINE_TIR;
+        priv->tx_irq_on++;
     }
-
-    if(ifx_asc_tx_chars(port)) {
-        priv->tx_irq_on = 1;
-        priv->base->asc_irnen |= IFX_ASC_IRQ_LINE_TBIR;
-        enable_irq_on(0, priv->tbir);
-    }
-
     spin_unlock_irqrestore(&priv->lock, flags);
+
+    if ( UART_PORT_TO_STATE(port) ) {
+        ifx_asc_tx_chars(port);
+    }
 }
 
 /**
@@ -498,18 +429,16 @@ static void ifx_asc_break_ctl(struct uart_port *port, int break_state)
     return;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int ifx_asc_startup(struct uart_port *port) {
+static int ifx_asc_startup(struct uart_port *port)
+{
     int retval;
     unsigned long flags;
-    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
+    unsigned int line = port->line;
+    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[line];
     ifx_asc_reg_t *asc_reg = priv->base;
 
-    atomic_set(&ifxmips_asc_startup, 1);
-    /*--- printk(KERN_ERR "[%d:%s/%d] start\n", smp_processor_id(), __FUNCTION__, __LINE__); ---*/
 #ifdef CONFIG_IFX_DISABLE_ASC0
-    if ( port->line == 0 )
+    if ( line == 0 )
         return -EIO;
 #endif
 
@@ -517,7 +446,6 @@ static int ifx_asc_startup(struct uart_port *port) {
 
     /* block the IRQs */
     local_irq_save(flags);
-    /*--- spin_lock_irqsave(&priv->lock, flags); ---*/
 
     /*
      * XXX, Need to set the ASC registers here since we unset them in shutdown. Will
@@ -541,39 +469,27 @@ static int ifx_asc_startup(struct uart_port *port) {
 
     local_irq_restore(flags);
 
-    retval = request_irq_on(0, priv->rir, ifx_asc_rx_int, IRQF_DISABLED, priv->rx_irq_name, port);
+    retval = request_irq(priv->rir, ifx_asc_rx_int, IRQF_DISABLED, priv->rx_irq_name, port);
     if ( retval )
         goto REQUEST_RIR_IRQ_FAIL;
-
-    retval = request_irq_on(0, priv->tbir, ifx_asc_tx_int, IRQF_DISABLED, priv->tx_irq_name,   port);
+    retval = request_irq(priv->tir, ifx_asc_tx_int, IRQF_DISABLED, priv->tx_irq_name,   port);
     if ( retval )
         goto REQUEST_TIR_IRQ_FAIL;
-    disable_irq_on(0, priv->tbir);
+    DISABLE_IRQ(priv->tir);
     priv->tx_irq_on = 0;
-
-    retval = request_irq_on(0, priv->eir, ifx_asc_er_int, IRQF_DISABLED, priv->err_irq_name, port);
+    retval = request_irq(priv->eir, ifx_asc_er_int, IRQF_DISABLED, priv->err_irq_name, port);
     if ( retval )
         goto REQUEST_EIR_IRQ_FAIL;
 
     /* enable ASC interrupts in module */
     asc_reg->asc_irnen = IFX_ASC_IRQ_LINE_RIR | IFX_ASC_IRQ_LINE_EIR;
-    asc_reg->asc_irncr = 0xFF;
-    /* disable ASC TBIR interrupts in module */
-    asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_TBIR;
-
-    atomic_set(&ifxmips_asc_startup, 0);
-
-    /*--- print_asc(asc_reg); ---*/
-    /*--- printk(KERN_ERR "[%d:%s/%d] done\n", smp_processor_id(), __FUNCTION__, __LINE__); ---*/
-
-    console_mode = CONSOLE_MODE_SYNC;
 
     return 0;
 
 REQUEST_EIR_IRQ_FAIL:
-    free_irq_on(0, ifx_asc_port_priv[port->line].tbir, port);
+    free_irq(ifx_asc_port_priv[line].tir, port);
 REQUEST_TIR_IRQ_FAIL:
-    free_irq_on(0, ifx_asc_port_priv[port->line].rir, port);
+    free_irq(ifx_asc_port_priv[line].rir, port);
 REQUEST_RIR_IRQ_FAIL:
     return retval;
 }
@@ -586,16 +502,16 @@ static void ifx_asc_shutdown(struct uart_port *port)
     /* disable ASC interrupts in module */
     asc_reg->asc_irnen = IFX_ASC_IRQ_LINE_MASK_ALL;
 
-    disable_irq_on(0, priv->rir);
-    disable_irq_on(0, priv->tbir);
-    disable_irq_on(0, priv->eir);
+    disable_irq(priv->rir);
+    disable_irq(priv->tir);
+    disable_irq(priv->eir);
 
     /*
      * Free the interrupts
      */
-    free_irq_on(0, priv->rir, port);
-    free_irq_on(0, priv->tbir, port);
-    free_irq_on(0, priv->eir, port);
+    free_irq(priv->rir, port);
+    free_irq(priv->tir, port);
+    free_irq(priv->eir, port);
 
     /* turn off baudrate generator */
     asc_reg->asc_mcon &= ~ASCMCON_R;
@@ -629,9 +545,9 @@ static int ifx_asc_request_port(struct uart_port *port)
 /*
  * Configure/autoconfigure the port.
  */
-static void ifx_asc_config_port(struct uart_port *port, int flags) {
-    if ( (flags & UART_CONFIG_TYPE) )
-    {
+static void ifx_asc_config_port(struct uart_port *port, int flags)
+{
+    if ( (flags & UART_CONFIG_TYPE) ) {
         port->type = PORT_IFX_ASC;
         ifx_asc_request_port(port);
     }
@@ -667,8 +583,7 @@ static void ifx_asc_rx_chars(struct uart_port *port)
 {
     ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
     ifx_asc_reg_t *asc_reg = priv->base;
-    struct uart_info *info = port->info;
-    struct tty_struct *tty = info->port.tty;
+    struct tty_struct *tty = UART_PORT_TO_TTY(port);
     unsigned int ch = 0, rsr = 0, fifocnt;
     char flag;
 
@@ -724,36 +639,33 @@ static void ifx_asc_rx_chars(struct uart_port *port)
     return;
 }
 
-static int ifx_asc_serial_out(struct uart_port *port, char *str, int max_tx_count)
+static void ifx_asc_serial_out(struct uart_port *port, char ch)
 {
     int fifocnt;
-    int txcount;
-    unsigned int line = port->line;
-    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[line];
+    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
     ifx_asc_reg_t *asc_reg = priv->base;
+    unsigned long flags;
 
-    fifocnt = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
-    while(fifocnt && !console_queue_empty()) {
-        char ch = console_queue_dequeue();
-        asc_reg->asc_tbuf = ch;
-        fifocnt--;
+    do {
+        fifocnt = asc_reg->asc_fstat & ASCFSTAT_TXFFLMASK;
+    } while ( fifocnt == (IFX_ASC_TXFIFO_FULL << ASCFSTAT_TXFFLOFF) );
+
+    spin_lock_irqsave(&priv->lock, flags);
+    if ( g_clock_changing[port->line] ) {
+        if ( g_console_buf[port->line] && g_console_buf_count[port->line] < PAGE_SIZE )
+            g_console_buf[port->line][g_console_buf_count[port->line]++] = ch;
+        spin_unlock_irqrestore(&priv->lock, flags);
+        return;
     }
-
-    fifocnt = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
-
-    fifocnt = max_tx_count < fifocnt ? max_tx_count : fifocnt ; 
     /* We have either portwidth = 8 or portwidth = 32 */
     if ( priv->portwidth == 8 ) {
-        for( txcount = 0 ; fifocnt-- ; txcount++) {
-            asc_reg->asc_tbuf = *str++;
-        }
-    } else {
-        for( txcount = 0 ; fifocnt-- ; txcount++) {
-            *(((char*)&asc_reg->asc_tbuf) + 3) = *str++;
-        }
+        asc_reg->asc_tbuf = ch;
+    }
+    else {
+        *(((char*)&asc_reg->asc_tbuf) + 3) = ch;
     }
     asm("sync");
-    return txcount;
+    spin_unlock_irqrestore(&priv->lock, flags);
 }
 
 /**
@@ -763,75 +675,46 @@ static int ifx_asc_serial_out(struct uart_port *port, char *str, int max_tx_coun
  *
  * \param info - Info structure for this uart device.
  */
-static int ifx_asc_tx_chars(struct uart_port *port) {
+static void ifx_asc_tx_chars(struct uart_port *port)
+{
     ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
-    int txlen;
-    struct uart_info *info = port->info;
+    UART_PORT_STATE *state = UART_PORT_TO_STATE(port);
 
-    if (info->port.tty->stopped || info->port.tty->hw_stopped) {
-        return 0;
+    if ( state->xmit.head == state->xmit.tail
+      || UART_PORT_TO_TTY(port)->stopped
+      || UART_PORT_TO_TTY(port)->hw_stopped
+      || g_clock_changing[port->line] ) {
+        ifx_asc_stop_tx(port);
+        return;
     }
 
     if ( port->x_char ) {
-        txlen = ifx_asc_serial_out(port, &(port->x_char), 1);
-        port->icount.tx += txlen;
+        ifx_asc_serial_out(port, port->x_char);
+        port->icount.tx++;
         port->x_char = 0;
-        priv->tx_bytes += txlen;
+        priv->tx_bytes++;
+        return;
     }
 
-    if (info->xmit.head == info->xmit.tail) {
-        return 0;
-    }
+    ifx_asc_serial_out(port, state->xmit.buf[state->xmit.tail]);
+    state->xmit.tail = (state->xmit.tail + 1) & (UART_XMIT_SIZE - 1);
+    port->icount.tx++;
+    priv->tx_bytes++;
 
-    if(info->xmit.tail > info->xmit.head) {  /*--- tail = read_pointer,  head = write pointer ---*/
-        int txlen_tmp;
-
-        txlen = UART_XMIT_SIZE - info->xmit.tail - 1;
-        txlen_tmp = ifx_asc_serial_out(port, info->xmit.buf + info->xmit.tail, txlen);
-
-        if(txlen_tmp == txlen) {
-            txlen += ifx_asc_serial_out(port, info->xmit.buf, info->xmit.head);
-        } else {
-            txlen = txlen_tmp;
-        }
-    } else {
-        txlen = info->xmit.head - info->xmit.tail;
-        txlen = ifx_asc_serial_out(port, info->xmit.buf + info->xmit.tail, txlen);
-    }
-
-    info->xmit.tail = (info->xmit.tail + txlen) & (UART_XMIT_SIZE - 1);
-    port->icount.tx += txlen;
-    priv->tx_bytes += txlen;
-    if (info->xmit.head == info->xmit.tail) {
-        return 0;
-    }
-
-    if ( CIRC_CNT(info->xmit.head, info->xmit.tail, UART_XMIT_SIZE) < WAKEUP_CHARS ) {
+    if ( CIRC_CNT(state->xmit.head, state->xmit.tail, UART_XMIT_SIZE) < WAKEUP_CHARS )
         uart_write_wakeup(port);
-    }
-    return 1;
+
+    if ( state->xmit.head == state->xmit.tail )
+        ifx_asc_stop_tx(port);
 }
 
 static irqreturn_t ifx_asc_tx_int(int irq, void *dev_id)
 {
-    unsigned long flags;
     struct uart_port *port = (struct uart_port *)dev_id;
-    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
 
-    if(atomic_read(&ifxmips_asc_startup) == 1) {
-        return IRQ_HANDLED;
-    }
+    /* this interrupt tells us that the TXB is empty - fill it */
+    ifx_asc_tx_chars(port);
 
-    spin_lock_irqsave(&priv->lock, flags);
-
-    if(!ifx_asc_tx_chars(port)) {
-        spin_unlock_irqrestore(&priv->lock, flags);
-        ifx_asc_stop_tx_protected(port);
-    } else {
-        spin_unlock_irqrestore(&priv->lock, flags);
-    }
-
-    /*--- HB ifx_asc_port_priv[port->line].base->asc_irncr = 1 << 3; ---*/
     return IRQ_HANDLED;
 }
 
@@ -842,7 +725,6 @@ static irqreturn_t ifx_asc_er_int(int irq, void *dev_id)
     ifx_asc_port_priv[port->line].base->asc_whbstate = ASCWHBSTATE_CLRPE | ASCWHBSTATE_CLRFE | ASCWHBSTATE_CLRROE
                                                      | ASCWHBSTATE_SETRUE | ASCWHBSTATE_SETTOE | ASCWHBSTATE_SETBE;
 
-    /*--- HB ifx_asc_port_priv[port->line].base->asc_irncr = 1 << 2; ---*/
     return IRQ_HANDLED;
 }
 
@@ -851,7 +733,7 @@ static irqreturn_t ifx_asc_rx_int(int irq, void *dev_id)
     struct uart_port *port = (struct uart_port *)dev_id;
 
     ifx_asc_rx_chars(port);
-    /*--- HB ifx_asc_port_priv[port->line].base->asc_irncr = 1 << 1; ---*/
+
     return IRQ_HANDLED;
 }
 
@@ -863,7 +745,6 @@ static void ifx_asc_port_init(void)
         for ( i = 0; i < NUM_ENTITY(ifx_asc_port); i++ ) {
             spin_lock_init(&ifx_asc_port_priv[i].lock);
 
-            /*--- printk("[%d]%p: id=%lx\n", i, ifx_asc_port_priv[i].base, ifx_asc_port_priv[i].base->asc_id); ---*/
             ifx_asc_port_priv[i].portwidth = (ifx_asc_port_priv[i].base->asc_id & ASCID_TX32) ? 32 : 8;
 
             memset(&ifx_asc_port[i], 0, sizeof(ifx_asc_port[i]));
@@ -933,7 +814,7 @@ static unsigned int cflag_to_baudrate(unsigned int cflag)
     return 0;
 }
 
-void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
+static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
 {
     unsigned int fpi_clk = ifx_get_fpi_hz();
     unsigned int baudrate1 = baudrate * 8192;
@@ -980,7 +861,6 @@ void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned
     prom_printf("%s: fpi_clk = %u, baudrate = %u, fdv = %u, bg = %u, diff = %u.%u\n", __func__, fpi_clk, baudrate, *fdv, *reload, (u32)min_difference / 1000, (u32)min_difference % 1000);
 #endif
 }
-EXPORT_SYMBOL(get_fdv_and_reload_value);
 
 static void ifx_asc_init_hardware(void)
 {
@@ -1042,7 +922,8 @@ static void ifx_asc_init_hardware(void)
 # ifdef used_and_not_const_char_pointer
 static int ifx_asc_console_read(struct uart_port *port, char *s, u_int count)
 {
-    unsigned int flags;
+    unsigned long flags;
+    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
     ifx_asc_reg_t *asc_reg = priv->base;
     int fifocnt;
     int c = 0;
@@ -1075,69 +956,22 @@ static void ifx_asc_console_write(struct console *co, const char *s, u_int count
     if ( !g_asc_console_port )
         return;
 
-    if(!count) {
-        return;
+    /* block the IRQ */
+    local_irq_save(flags);
+
+    /*
+     *  Now, do each character
+     */
+    for ( i = 0; i < count; i++ ) {
+        if ( s[i] == '\n' )
+            ifx_asc_serial_out(g_asc_console_port,'\r');
+        ifx_asc_serial_out(g_asc_console_port, s[i]);
     }
 
-    if(console_mode == CONSOLE_MODE_ASYNC) {
-        ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[g_asc_console_port->line];
+    /* clear any pending interrupts (TIR) is not necessary */
 
-        void console_enable_tbir(ifx_asc_port_priv_t *priv) {
-            spin_lock_irqsave(&priv->lock, flags);
-            SET_IS_IN_TBIR;
-
-            if(!priv->tx_irq_on) {
-                priv->tx_irq_on = 1;
-                priv->base->asc_irnen |= IFX_ASC_IRQ_LINE_TBIR;
-                enable_irq_on(0, priv->tbir);
-            }
-
-            CLR_IS_IN_TBIR;
-            spin_unlock_irqrestore(&priv->lock, flags);
-        }
-
-        /*
-         *  Now, do each character
-         */
-        while(console_queue_enqueue(s[0]));
-        console_enable_tbir(priv);
-        for ( i = 1; i < count; i++ ) {
-
-            if ( s[i] == '\n' ) {
-                char ch = '\r';
-                while(console_queue_enqueue(ch)) {
-                    priv = &ifx_asc_port_priv[g_asc_console_port->line];
-
-                    console_enable_tbir(priv);
-                }
-            }
-
-            while(console_queue_enqueue(s[i])) {
-                priv = &ifx_asc_port_priv[g_asc_console_port->line];
-
-                console_enable_tbir(priv);
-            }
-        }
-    } else {
-        /* block the IRQ */
-        local_irq_save(flags);
-
-        /*
-         *  Now, do each character
-         */
-        for ( i = 0; i < count; i++ ) {
-            if ( s[i] == '\n' ) {
-                char ch = '\r';
-                while(ifx_asc_serial_out(g_asc_console_port, (char *)&ch, 1) == 0);
-            }
-            while(ifx_asc_serial_out(g_asc_console_port, (char *)&s[i], 1) == 0);
-        }
-
-        /* clear any pending interrupts (TIR) is not necessary */
-
-        /* restore the IRQ */
-        local_irq_restore(flags);
-    }
+    /* restore the IRQ */
+    local_irq_restore(flags);
 }
 
 struct tty_driver *ifx_asc_console_device(struct console *co, int *index)
@@ -1255,7 +1089,6 @@ static int __init ifx_asc_console_setup(struct console *co, char *options)
 
 static int __init ifx_asc_console_init(void)
 {
-    /*--- prom_printf("[%s]\n", __FUNCTION__); ---*/
     ifx_asc_port_init();
     ifx_asc_init_hardware();
 
@@ -1310,6 +1143,114 @@ static inline int ifx_asc_version(char *buf)
     return ifx_drv_ver(buf, "ASC (UART)", IFX_ASC_VER_MAJOR, IFX_ASC_VER_MIDDLE, IFX_ASC_VER_MINOR);
 }
 
+static IFX_PMCU_RETURN_t  ifx_uart_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+{
+    unsigned long flags;
+    unsigned int c0_count;
+    unsigned int timeout = ifx_get_cpu_hz() / 2 / 100;
+    int i;
+
+    for ( i = 0; i < UART_NR; i++ ) {
+        spin_lock_irqsave(&ifx_asc_port_priv[i].lock, flags);
+        if ( g_clock_changing[i]++ == 0 ) {
+            g_console_buf_count[i] = 0;
+            g_console_buf[i] = (char *)__get_free_page(GFP_ATOMIC);
+
+            c0_count = read_c0_count();
+            while ( (ifx_asc_port_priv[i].base->asc_fstat & ASCFSTAT_TXFFLMASK) != 0 && read_c0_count() - c0_count < timeout );
+            ifx_asc_port_priv[i].base->asc_txfcon |= ASCTXFCON_TXFFLU;
+        }
+        spin_unlock_irqrestore(&ifx_asc_port_priv[i].lock, flags);
+        if ( (ifx_asc_port_priv[i].base->asc_fstat & ASCFSTAT_TXFFLMASK) != 0 )
+            printk("ASC (pre): ifx_asc_port_priv[i].base->asc_fstat = 0x%08lx\n", ifx_asc_port_priv[i].base->asc_fstat);
+    }
+
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+
+static IFX_PMCU_RETURN_t ifx_uart_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+{
+    unsigned long flags;
+    int fifocnt;
+    ifx_asc_port_priv_t *priv;
+    ifx_asc_reg_t *asc_reg;
+    int i, j;
+
+    for ( i = 0; i < UART_NR; i++ ) {
+        priv = &ifx_asc_port_priv[i];
+        spin_lock_irqsave(&priv->lock, flags);
+        if ( --g_clock_changing[i] == 0 ) {
+            if ( g_console_buf[i] ) {
+                asc_reg = priv->base;
+                asc_reg->asc_txfcon |= ASCTXFCON_TXFFLU;
+                for ( j = 0; j < g_console_buf_count[i]; j++ ) {
+                    do {
+                        fifocnt = asc_reg->asc_fstat & ASCFSTAT_TXFFLMASK;
+                    } while ( fifocnt == (IFX_ASC_TXFIFO_FULL << ASCFSTAT_TXFFLOFF) );
+
+                    /* We have either portwidth = 8 or portwidth = 32 */
+                    if ( priv->portwidth == 8 ) {
+                        asc_reg->asc_tbuf = g_console_buf[i][j];
+                    }
+                    else {
+                        *(((char*)&asc_reg->asc_tbuf) + 3) = g_console_buf[i][j];
+                    }
+                    asm("sync");
+                }
+                free_page((unsigned long)g_console_buf[i]);
+                g_console_buf[i] = NULL;
+            }
+        }
+        spin_unlock_irqrestore(&priv->lock, flags);
+        ifx_asc_start_tx(&ifx_asc_port[i]);
+    }
+
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+
+static IFX_PMCU_RETURN_t ifx_uart_pwm_state_set(IFX_PMCU_STATE_t pmcuState)
+{
+    g_uart_pwm_state = pmcuState;
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+
+static IFX_PMCU_RETURN_t ifx_uart_pwm_state_get(IFX_PMCU_STATE_t *pmcuState)
+{
+    *pmcuState = g_uart_pwm_state;
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+
+static void ifx_asc_pwm_init(void)
+{
+    IFX_PMCU_REGISTER_t pmcuRegister = {0};
+
+    pmcuRegister.pmcuModule    = IFX_PMCU_MODULE_UART;
+    pmcuRegister.pmcuModuleNr  = 0;
+    pmcuRegister.pmcuModuleDep = NULL;
+
+    pmcuRegister.pre                   = ifx_uart_pwm_prechange;
+    pmcuRegister.ifx_pmcu_state_change = ifx_uart_pwm_state_set;
+    pmcuRegister.post                  = ifx_uart_pwm_postchange;
+    pmcuRegister.ifx_pmcu_state_get    = ifx_uart_pwm_state_get;
+
+    if ( ifx_pmcu_register(&pmcuRegister) != IFX_PMCU_RETURN_SUCCESS ) {
+        printk(KERN_ERR "Fail in registering ASC (UART) to PMCU\n");
+    }
+
+    printk(KERN_INFO "Register ASC (UART) to PMCU.\n");
+}
+
+static void ifx_asc_pwm_exit(void)
+{
+    IFX_PMCU_REGISTER_t pmcuRegister = {0};
+
+    pmcuRegister.pmcuModule    = IFX_PMCU_MODULE_UART;
+    pmcuRegister.pmcuModuleNr  = 0;
+    ifx_pmcu_unregister(&pmcuRegister);
+
+    printk(KERN_INFO "Unregister ASC (UART) from PMCU.\n");
+}
+
 void ifx_update_asc_clock_settings(void)
 {
     ifx_asc_reg_t *asc_reg;
@@ -1350,6 +1291,8 @@ static int __init ifx_asc_init(void)
             uart_add_one_port(&ifx_asc_drv, &ifx_asc_port[i]);
     }
 
+    ifx_asc_pwm_init();
+
     proc_file_create();
 
     ifx_asc_version(ver_str);
@@ -1361,6 +1304,8 @@ static int __init ifx_asc_init(void)
 static void __exit ifx_asc_exit(void)
 {
     proc_file_delete();
+
+    ifx_asc_pwm_exit();
 
     uart_unregister_driver(&ifx_asc_drv);
 
