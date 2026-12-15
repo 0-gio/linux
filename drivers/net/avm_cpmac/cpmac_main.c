@@ -102,7 +102,7 @@ static irqreturn_t cpmac_main_isr(int irq __attribute__ ((unused)), void *p_para
 #endif /*--- # else ---*/
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) p_param;
 
-    /*--- DEB_DEBUG("[%s] received irq\n", __FUNCTION__); ---*/
+    DEB_DEBUG("[%s] received irq\n", __FUNCTION__); /* FIXME */
 
     if(cpmac_priv->set_to_close) {
         DEB_INFO("[%s] set to close\n", __FUNCTION__);
@@ -435,7 +435,7 @@ static void cpmac_main_multicast_set(struct net_device *p_dev) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
+int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     int ret = 0;
 
@@ -750,7 +750,6 @@ static int cpmac_mcfw_init(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
 static void cpmac_mcfw_exit(void) {
     if(cpmac_mcfw_netdrv) {
         mcfw_netdriver_unregister(cpmac_mcfw_netdrv);
@@ -760,7 +759,6 @@ static void cpmac_mcfw_exit(void) {
         DEB_INFO("[%s] done\n", __FUNCTION__);
     }
 }
-#endif /*--- #if 0 ---*/
 #endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
 #endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5) ---*/
@@ -785,11 +783,9 @@ void cpmac_main_probe(void) {
 }
 
 
-/* FIXME */
 #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_PUMA5)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
 void cpmac_main_exit(void) {
     struct net_device *dev;
     cpmac_priv_t *cpmac_priv;
@@ -813,7 +809,6 @@ void cpmac_main_exit(void) {
         }
     }
 }
-#endif /*--- #if 0 ---*/
 
 #endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 

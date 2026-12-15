@@ -1,67 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.77-r1354-VID_Verw_neu-Puma_QueueMgmtFix
-| Erzeugt mit SVN-Tagger Version 3.67.
-+----------------------------------------------------------------------+
-- Fix: cpmac_puma_transfer_startstop hat auf die falsche Struktur zugegriffen,
-       um die Sendequeue anzuhalten und neu zu starten.
-       Fehler seit -r1268, also Tag 1.108.1.68 enthalten
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.76-r1351-VID_Verw_neu-AR8226_Powersettings_ohne_HWSubRevision
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Change: Auch ohne HWSubRevision funktionieren jetzt die Powersettings nach
-          dem Boot bei Produkten mit AR8226.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.75-r1342-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros_QS2
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Der AR8226 verhaelt sich natuerlich anders bei der Verwendung von Tags,
-       also auch im ATA-Mode. Jetzt sollten alle erwarteten Modi mit allen
-       Atheros-Switches funktionieren.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.74-r1338-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros_QS
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: ATA mode mit Tags funktionierte seit CPMAC-Tag 1.108.1.73 nicht korrekt.
-       Es wurden alle Tags am CPU-Port eingehend entfernt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.73-r1325-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Tagged-ATA-Mode verschluckte u.U. die voreingestellten VLAN-IDs. Das
-       betraf auch die Funktion add_port_to_wan mit VLAN.
-- Change: add_port_to_wan kann aus Hardwaregruenden nicht beim AR8216
-          funktionieren. Deshalb ist es nur fuer AR8226 und AR8316 zugelassen.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.72-r1317-VID_Verw_neu-AR8226_Fix
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: AR8226 wird nun auch ohne HWSubRevision nachtraeglich erkannt
-- Fix: Zwischen AR8216 und AR8226 sind groessere Unterschiede als anfaenglich
-       kommuniziert wurde. Dadurch funktionierte u.a. der ATA-Mode nicht mehr
-       korrekt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.71-r1311-VID_Verw_neu-SpeedInfo_AR8316_Fix
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Fuer AR8316 falsche Geschwindigkeit bei Gigabit gemeldet
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.70-r1307-VID_Verw_neu-AR8x16_AddPortToWan_und_SpeedInfo
 | Erzeugt mit SVN-Tagger Version 3.64.
 +----------------------------------------------------------------------+

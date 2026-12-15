@@ -149,13 +149,13 @@ static void emulate_load_store_insn(struct pt_regs *regs,
          * DSP instructions
          */
     case spec3_op:
-        printk("[%s] special opcode 3 found\n", __FUNCTION__);
+        /*--- printk("[%s] special opcode 3 found\n", __FUNCTION__); ---*/
 	    switch (insn.sp3_format.sp3_opcode) {
             case lxx_op:
-                printk(KERN_INFO "[%s] opcode group LX found opcode=0x%x base=0x%x index=0x%x rd=0x%x lx_opcode=0x%x sp3_opcode=0x%x\n", 
+                printk(KERN_INFO "[%s] opcode group LX found opcode=0x%x base=%d index=%d rd=%d lx_opcode=0x%x sp3_opcode=0x%x at 0x%x\n", 
                         __FUNCTION__,
                         insn.lx_format.opcode, insn.lx_format.base, insn.lx_format.index, insn.lx_format.rd,
-                        insn.lx_format.lx_opcode, insn.lx_format.sp3_opcode);
+                        insn.lx_format.lx_opcode, insn.lx_format.sp3_opcode, regs->cp0_epc);
 	            switch (insn.lx_format.lx_opcode) {
                     case lwx_op: {
                                      unsigned int dest = 0;
@@ -174,7 +174,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
                                      dest |= base[index + 0] <<  0;
 #endif
                                      regs->regs[insn.lx_format.rd] = dest;
-                                     printk(KERN_INFO "[%s] LWX r%d, r%d ( r%d ) #   0x%lx = *(unsigned int *)(0x%lx + 0x%lx)\n",
+                                     printk(KERN_INFO "[%s] LWX r%d, r%d ( r%d ) #   0x%x = *(unsigned int *)(0x%x + 0x%x)\n",
                                              __FUNCTION__, 
                                              insn.lx_format.rd, insn.lx_format.index, insn.lx_format.base,
                                              regs->regs[insn.lx_format.rd], regs->regs[insn.lx_format.index], 
@@ -195,7 +195,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
                                      dest |= base[index + 0] <<  0;
 #endif
                                      regs->regs[insn.lx_format.rd] = dest;
-                                     printk(KERN_INFO "[%s] LHX r%d, r%d ( r%d ) #   0x%lx = (unsigned int)*(unsigned short *)(0x%lx + 0x%lx)\n",
+                                     printk(KERN_INFO "[%s] LHX r%d, r%d ( r%d ) #   0x%x = (unsigned int)*(unsigned short *)(0x%x + 0x%x)\n",
                                              __FUNCTION__, 
                                              insn.lx_format.rd, insn.lx_format.index, insn.lx_format.base,
                                              regs->regs[insn.lx_format.rd], regs->regs[insn.lx_format.index], 
@@ -206,8 +206,8 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 
                     case lbux_op: /*--- 8 Bit zugriffe können nicht analigned sein ---*/
                     default:
-                        printk(KERN_ERR "[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
-                         goto sigbus;
+                        printk("[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
+                             goto sigbus;
                 }
                 break;
 
@@ -271,26 +271,57 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 
 		__asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			"\tli\t %1, 1\n\t"
+			"1:\tlbu\t%0, (%2)\n"
+			"2:\tlbu\t$23, 1(%2)\n\t"
+			"5:\tlbu\t$22, 2(%2)\n\t"
+			"6:\tlbu\t$21, 3(%2)\n\t"
+#else
 			"1:\tlwl\t%0, (%2)\n"
 			"2:\tlwr\t%0, 3(%2)\n\t"
+#endif
 #endif
 #ifdef __LITTLE_ENDIAN
 			"1:\tlwl\t%0, 3(%2)\n"
 			"2:\tlwr\t%0, (%2)\n\t"
 #endif
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			"sll\t%0,0x8\n\t"
+			"or\t%0,$23\n\t"
+			"sll\t%0,0x8\n\t"
+			"or\t%0,$22\n\t"
+			"sll\t%0,0x8\n\t"
+			"or\t%0,$21\n\t"
+#endif
 			"li\t%1, 0\n"
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			"3:\t.set\tat\n\t"
+			"\t.section\t.fixup,\"ax\"\n\t"
+#else
 			"3:\t.section\t.fixup,\"ax\"\n\t"
+#endif
 			"4:\tli\t%1, %3\n\t"
 			"j\t3b\n\t"
 			".previous\n\t"
 			".section\t__ex_table,\"a\"\n\t"
 			STR(PTR)"\t1b, 4b\n\t"
 			STR(PTR)"\t2b, 4b\n\t"
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			STR(PTR)"\t5b, 4b\n\t"
+			STR(PTR)"\t6b, 4b\n\t"
+#endif
 			".previous"
 			: "=&r" (value), "=r" (res)
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			: "r" (addr), "i" (-EFAULT)
+			:"$23","$22","$21");
+#else
 			: "r" (addr), "i" (-EFAULT));
+#endif
 		if (res)
 			goto fault;
+
 		compute_return_epc(regs);
 		regs->regs[insn.i_format.rt] = value;
 		break;
@@ -459,8 +490,18 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		value = regs->regs[insn.i_format.rt];
 		__asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			"1:\tsb\t%1,3(%2)\n"
+			"srl\t$23,%1,0x8\n"
+			"2:\tsb\t$23, 2(%2)\n\t"
+			"srl\t$23,%1,0x10\n"
+			"5:\tsb\t$23, 1(%2)\n\t"
+			"srl\t$23,%1,0x18\n"
+			"6:\tsb\t$23, 0(%2)\n\t"
+#else
 			"1:\tswl\t%1,(%2)\n"
 			"2:\tswr\t%1, 3(%2)\n\t"
+#endif
 #endif
 #ifdef __LITTLE_ENDIAN
 			"1:\tswl\t%1, 3(%2)\n"
@@ -475,11 +516,21 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 			".section\t__ex_table,\"a\"\n\t"
 			STR(PTR)"\t1b, 4b\n\t"
 			STR(PTR)"\t2b, 4b\n\t"
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+			STR(PTR)"\t5b, 4b\n\t"
+			STR(PTR)"\t6b, 4b\n\t"
+#endif
 			".previous"
 		: "=r" (res)
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+		: "r" (value), "r" (addr), "i" (-EFAULT)
+		: "$23");
+#else
 		: "r" (value), "r" (addr), "i" (-EFAULT));
+#endif
 		if (res)
 			goto fault;
+
 		compute_return_epc(regs);
 		break;
 
@@ -566,19 +617,19 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	force_sig(SIGSEGV, current);
+	send_sig(SIGSEGV, current, 1);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	force_sig(SIGBUS, current);
+	send_sig(SIGBUS, current, 1);
 
 	return;
 
 sigill:
 	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
-	force_sig(SIGILL, current);
+	send_sig(SIGILL, current, 1);
 }
 
 asmlinkage void do_ade(struct pt_regs *regs)

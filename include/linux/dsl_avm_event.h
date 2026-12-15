@@ -6,7 +6,7 @@
 /*General Version Number of the file. Increase after each check-in. It is used to 
  * keep the header synchronised through the kernel versions and to cope with 
  * incompatible changes.*/
-#define DSL_AVM_EVENT_V 3
+#define DSL_AVM_EVENT_V 2
 
 //! This driver version supports the datapump version in ctlmgr interface
 #define SUPPORT_DSL_AVM_EVENT_DATAPUMPVERSION   1
@@ -124,14 +124,6 @@ typedef struct DSL_INVENTORY
 /* TR69: DSL Test Parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET          _IOR(0xA6, 1, DSL_CONFIG_PARAMS)      /* get DSL test parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET_NO_SIZE  _IOC(_IOC_READ, 0xA6, 1, 0)
-
-//FROM DSL_AVM_EVENT_V 3
-/*! Set feature bits for given channel. */
-#define AVM_TIATM_IOCTL_SET_INVENTORY           _IOW(0xA7, 1, DSL_INVENTORY)
-#define AVM_TIATM_IOCTL_SET_INVENTORY_NOSIZE    _IOC(_IOC_WRITE, 0xA7, 1, 0)
-/*! Get current feature bits for given channel. */
-#define AVM_TIATM_IOCTL_GET_INVENTORY           _IOR(0xA7, 2, DSL_INVENTORY)
-#define AVM_TIATM_IOCTL_GET_INVENTORY_NOSIZE    _IOC(_IOC_READ, 0xA7, 2, 0)
 
 enum
 {

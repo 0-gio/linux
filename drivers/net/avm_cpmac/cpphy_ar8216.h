@@ -69,7 +69,6 @@ void ar_config_vlan_group(cpphy_mdio_t   *mdio,
                           unsigned char   port,
                           unsigned char   FID,
                           unsigned char   use_as_default);
-void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port);
 
 #define ATH_GET_TAG_GROUP(x) (((x) - 0x10) & 0xf)
 

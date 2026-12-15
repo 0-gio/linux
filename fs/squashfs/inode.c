@@ -318,7 +318,7 @@ SQSH_EXTERN unsigned int squashfs_read_data(struct super_block *s, char *buffer,
 					/*--- dump_block("LzmaDecode", msblk->stream.next_in, msblk->stream.avail_in); ---*/
 
 					if ((zlib_err != LZMA_RESULT_OK) || !processed_in) { 
-						int ii __attribute__((unused));
+						/*--- int ii; ---*/
 						ERROR("<LzmaDecode returned Error 0x%x>\n", zlib_err);
 						/*--- printk("LZMA: avail_out 0x%x avail_in 0x%x lzma_buffer_len 0x%x c_byte 0x%x\n", msblk->stream.avail_out, msblk->stream.avail_in, lzma_buffer_len, c_byte); ---*/
 						/*--- printk("LZAM: processed: in 0x%x out 0x%x lzma_used %d\n", processed_in, processed_out, lzma_used); ---*/

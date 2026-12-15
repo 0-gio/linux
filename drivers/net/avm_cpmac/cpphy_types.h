@@ -59,7 +59,6 @@ struct avm_switch_struct {
     struct {
         unsigned char  written;           /* Flag, if info is already written */
         unsigned char  keep_tag_outgoing; /* Tag outgoing packets from this port */
-        unsigned char  use_tag_incoming;  /* Tag incoming packets into this port if untagged */
         unsigned short vid;               /* Tag untagged incoming packets with this VID */
         unsigned short port_vlan_mask;    /* Configured ports for port VLAN */
     } port[AVM_CPMAC_MAX_PORTS];
@@ -107,7 +106,6 @@ typedef struct {
     unsigned int   powersaving_on_any_port;
     unsigned int   roundrobin;
     adm_phy_power_setup_t setup;
-    adm_phy_power_setup_t setup_asked_for;
     unsigned short global_portset;
     unsigned char             port_on[AVM_CPMAC_MAX_PORTS];
     unsigned char             port_modes_possible[AVM_CPMAC_MAX_PORTS];
@@ -302,18 +300,15 @@ struct cpmac_funcs_struct {
 };
 
 typedef struct {
-    cpmac_funcs_t   *f;
-    cpmac_priv_t    *cpmac_priv;
-    unsigned char    instance;
-    unsigned char    ports;        /* Number of ports of this PHY/switch */
-    unsigned char    port_offset;  /* This PHY starts at the offset ... in the global portmap */
-    unsigned char    is_used;
-    unsigned char    is_open;
-    unsigned char    is_out_of_reset;
-    unsigned char    init_ran;
-    cpphy_cppi_t     cppi;
-    cpphy_mdio_t     mdio;
-    cpmac_product_config_phy_struct *config;
+    cpmac_funcs_t *f;
+    cpmac_priv_t  *cpmac_priv;
+    unsigned char  instance;
+    unsigned char  is_open;
+    unsigned char  is_out_of_reset;
+    unsigned char  init_ran;
+    cpphy_cppi_t   cppi;
+    cpphy_mdio_t   mdio;
+    unsigned int   is_used;
 } cpphy_global_t;
 
 typedef struct cpmac_device_vlan_change_cb_struct {

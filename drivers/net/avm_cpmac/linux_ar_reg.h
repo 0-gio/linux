@@ -216,13 +216,10 @@
 #  define ATH_PORT_CTRL_PORTSTATE_DISABLE     (0<<0)
 #  define ATH_PORT_CTRL_PORTSTATE_BLOCKING    (1)
 #  define ATH_PORT_CTRL_PORTSTATE_LISTEN      (2)
-#  define ATH_PORT_CTRL_PORTSTATE_LEARNING    (3)
+#  define ATH_PORT_CTRL_PORTSTATE_LERNING     (3)
 #  define ATH_PORT_CTRL_PORTSTATE_FORWARD     (4)
-#  define ATH_PORT_CTRL_LEARN_ONE_LOCK        (1<<7)
+#  define ATH_PORT_CTRL_LERN_ONE_LOCK         (1<<7)
 #  define ATH_PORT_CTRL_EG_VLAN_MODE(x)       ((x)<<8)
-#    define ATH_PORT_CTRL_EG_VLAN_MODE_UNMODIFIED  0
-#    define ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED    1
-#    define ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED      2
 #  define ATH_PORT_CTRL_IGMP_MLD_EN           (1<<10)
 #  define ATH_PORT_CTRL_HEAD_EN               (1<<11)
 #  define ATH_PORT_CTRL_MAC_LOOP_BACK         (1<<12)
@@ -251,23 +248,8 @@
 #    define ATH_PORT_VLAN_8021_QMODE_CHECK    2
 #    define ATH_PORT_VLAN_8021_QMODE_SECURE   3
 
-/*--- PORT-VLAN for AR8226 ---*/
-#  define ATH_PORT_VLAN_CVID_SHIFT             16
-#  define ATH_PORT_VLAN_CVID_MASK              (((1 << 12) - 1) << ATH_PORT_VLAN_CVID_SHIFT)               
-#  define ATH_PORT_VLAN_CVID_VALUE(value)      (((value) << ATH_PORT_VLAN_CVID_SHIFT) & ATH_PORT_VLAN_CVID_MASK)           
-
-/*--- PORT-VLAN2 ---*/
-#define AR8226_PORT_VLAN2_OFFSET           0x0C
-#  define ATH_PORT_VLAN2_VID_MEM_SHIFT         16
-#  define ATH_PORT_VLAN2_VID_MEM_MASK          (((1<<7)-1)<<ATH_PORT_VLAN2_VID_MEM_SHIFT)               
-#  define ATH_PORT_VLAN2_VID_MEM_VALUE(value)  (((value)<<ATH_PORT_VLAN2_VID_MEM_SHIFT)&ATH_PORT_VLAN2_VID_MEM_MASK)           
-#  define ATH_PORT_VLAN2_8021_QMODE_SHIFT      30
-#  define ATH_PORT_VLAN2_8021_QMODE_MASK          (((1<<2)-1)<<ATH_PORT_VLAN2_8021_QMODE_SHIFT)               
-#  define ATH_PORT_VLAN2_8021_QMODE_VALUE(value)  (((value)<<ATH_PORT_VLAN2_8021_QMODE_SHIFT)&ATH_PORT_VLAN2_8021_QMODE_MASK)           
-#    define ATH_PORT_VLAN2_8021_QMODE_DISABLE  0
-#    define ATH_PORT_VLAN2_8021_QMODE_FALLBACK 1
-#    define ATH_PORT_VLAN2_8021_QMODE_CHECK    2
-#    define ATH_PORT_VLAN2_8021_QMODE_SECURE   3
+/*--- PORT-RATE ---*/
+#define AR8216_PORT_RATE_LIMIT_OFFSET      0x0C
 /*--- PORT-PRIORITY ---*/
 #define AR8216_PORT_PRIORITY_OFFSET        0x10
 

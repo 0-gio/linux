@@ -339,8 +339,6 @@ enum _avm_event_push_button_key {
         avm_event_push_button_power_on_off              = 51,
         avm_event_push_button_power_standby             = 52,
 
-        avm_event_push_button_tools_profiling           = 61,
-
 /*--- Alte Push-Button-Namen - nicht mehr verwenden! ---*/
 #define avm_event_push_button_gpio_low    0
 #define avm_event_push_button_gpio_high   1

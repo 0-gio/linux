@@ -28,7 +28,6 @@ unsigned int cpphy_mgmt_check_link_emv(cpphy_mdio_t *mdio);
 unsigned int cpphy_mgmt_check_link_orig(cpphy_mdio_t *mdio);
 unsigned int cpphy_mgmt_check_link(cpphy_mdio_t *mdio);
 void cpphy_mgmt_event_dataupdate(cpphy_mdio_t *mdio);
-void cpphy_mgmt_check_powersave_settings(void);
 void cpphy_mgmt_power(cpphy_mdio_t *mdio);
 cpmac_err_t cpphy_mgmt_work_add(cpphy_mdio_t        *mdio, 
                                 cpmac_work_ident_t   ident,

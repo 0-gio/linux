@@ -16,9 +16,6 @@
 
 unsigned int profile_BlockNeeded = (CONFIG_AVM_PROFILING_TRACE_MODE * 10);
 
-unsigned int profile_current_mask = 0;
-unsigned int profile_current_start_handle = 0;
-
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
 struct _simple_profiling simple_profiling;
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
@@ -131,7 +128,7 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data->type = avm_profile_data_type_trace_skb;
-    data->id   = skb_cloned((const struct sk_buff*)skb);
+    data->id   = skb_cloned(skb);
     data->addr = (unsigned long)__builtin_return_address(0);
     data->time = time;
     data->total_access   = skb->uniq_id & 0xFFFFFF;
@@ -267,10 +264,7 @@ EXPORT_SYMBOL(avm_simple_profiling_text);
 \*------------------------------------------------------------------------------------------*/
 void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int *count, unsigned long *timediff) {
     if(on) {
-        if(mask) {
-            profile_current_mask = mask;
-            profile_current_start_handle = on;
-        }
+
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
         if(simple_profiling.data == NULL) {
             int i;
@@ -342,23 +336,6 @@ void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned in
     }
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void avm_simple_profiling_restart(void) {
-    if(profile_current_start_handle || profile_current_mask) {
-        /*--- printk("[%s] Push-Button triggering profile %d mask=0x%x\nUse:\n" ---*/
-               /*--- "  'echo profiler 0 >/dev/debug' to stop profiling\n" ---*/
-               /*--- "  'echo profiler 2 >/dev/debug' to write results to /var/profile.csv\n", ---*/ 
-               /*--- __FUNCTION__, profile_current_start_handle, profile_current_mask); ---*/
-        avm_simple_profiling_enable(profile_current_start_handle, profile_current_mask, NULL, NULL);
-    }
-    else {
-        printk("[%s] Push-Button for profiling ignored (not initialized)\n", __func__);
-    }
-    return;
-}
-EXPORT_SYMBOL(avm_simple_profiling_restart);
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx) {
@@ -406,4 +383,3 @@ int avm_simple_profiling_init(void) {
 
 module_init(avm_simple_profiling_init);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-

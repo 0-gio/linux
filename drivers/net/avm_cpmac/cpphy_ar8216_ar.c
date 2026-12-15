@@ -458,7 +458,7 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 #   if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT
     struct macportmap *p;
     DEB_SUPPORT("MAC table: %d entries, %d skbs (jiffies now: %lu)\n",

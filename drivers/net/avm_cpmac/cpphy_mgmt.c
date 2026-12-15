@@ -136,7 +136,7 @@ void cpphy_mgmt_power_init(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_mgmt_set_led_state(cpphy_mdio_t *mdio, unsigned char port, unsigned char led_on) {
+void cpphy_mgmt_set_led_state(cpphy_mdio_t *mdio, unsigned char port, unsigned char led_on) {
     if(port < CPMAC_MAX_LED_HANDLES) {
         if(led_on != mdio->cpmac_priv->led[port].on) {
             mdio->cpmac_priv->led[port].on = led_on;
@@ -473,7 +473,7 @@ void cpphy_mgmt_event_dataupdate(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 /*------------------------------------------------------------------------------------------*\
  * Switch port power, assume link status is uptodate
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
+void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
     unsigned int port, from = 0, to = mdio->switch_config.ports - 1;
 
     cpmac_global.power.timeout = CPMAC_TICK_LENGTH;
@@ -554,7 +554,7 @@ static void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
  * Switch port power, assume link status is uptodate
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_mgmt_power_emv(cpphy_mdio_t *mdio) {
+void cpphy_mgmt_power_emv(cpphy_mdio_t *mdio) {
     unsigned char port, from = 0, to;
 
     /* There is no power saving without write access */
@@ -690,9 +690,9 @@ void cpphy_mgmt_check_powersave_settings(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static cpmac_err_t adm_switch_port_power_config_orig(cpphy_mdio_t          *mdio,
-                                                     adm_phy_power_setup_t *setup,
-                                                     unsigned char          set) {
+cpmac_err_t adm_switch_port_power_config_orig(cpphy_mdio_t          *mdio,
+                                              adm_phy_power_setup_t *setup,
+                                              unsigned char          set) {
     unsigned int i;
 
     if(!set) {
@@ -733,9 +733,9 @@ static cpmac_err_t adm_switch_port_power_config_orig(cpphy_mdio_t          *mdio
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static cpmac_err_t adm_switch_port_power_config_emv(cpphy_mdio_t          *mdio,
-                                                    adm_phy_power_setup_t *setup,
-                                                    unsigned char          set) {
+cpmac_err_t adm_switch_port_power_config_emv(cpphy_mdio_t          *mdio,
+                                             adm_phy_power_setup_t *setup,
+                                             unsigned char          set) {
     unsigned int i;
 
     if(!set) {
@@ -775,15 +775,11 @@ static cpmac_err_t adm_switch_port_power_config_emv(cpphy_mdio_t          *mdio,
 cpmac_err_t adm_switch_port_power_config(cpphy_mdio_t          *mdio,
                                          adm_phy_power_setup_t *setup,
                                          unsigned char          set) {
-    cpmac_err_t err;
-
     if(mdio->switch_config.use_EMV) {
-        err = adm_switch_port_power_config_emv(mdio, setup, set);
+        return adm_switch_port_power_config_emv(mdio, setup, set);
     } else {
-        err = adm_switch_port_power_config_orig(mdio, setup, set);
+        return adm_switch_port_power_config_orig(mdio, setup, set);
     }
-    cpmac_global.power.setup_asked_for = cpmac_global.power.setup;
-    return err;
 }
 
 
@@ -806,7 +802,6 @@ int adm_power_config(int state) {
         DEB_ERR("[%s] tried to set an illegal mode %u\n", __FUNCTION__, pstate.Bits.status);
         return -1;
     }
-    cpmac_global.power.setup_asked_for.mode[pstate.Bits.port] = pstate.Bits.status;
     if(!(cpmac_global.power.port_modes_possible[pstate.Bits.port] & (1 << pstate.Bits.status))) {
         DEB_ERR("[%s] tried to set a mode %u that is not possible for this port %u.\n",
                 __FUNCTION__, pstate.Bits.status, pstate.Bits.port);
@@ -884,8 +879,8 @@ static void cpmac_work(struct work_struct *work) {
             if(time_after(next_run, jiffies)) {
                 /*--- DEB_TEST("[%s] Waiting for %lu\n", __FUNCTION__, next_wait); ---*/
                 wait_event_interruptible_timeout(mdio->waitqueue, mdio->work_to_do, next_wait);
-            /*--- } else { ---*/
-                /*--- DEB_TEST("[%s] Not waiting\n", __FUNCTION__); ---*/
+            } else {
+                DEB_TEST("[%s] Not waiting\n", __FUNCTION__);
             }
         }
     } while(1);

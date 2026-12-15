@@ -22,7 +22,7 @@
 #include <linux/ata.h>
 
 #define DRV_NAME	"pata_efar"
-#define DRV_VERSION	"0.4.5"
+#define DRV_VERSION	"0.4.4"
 
 /**
  *	efar_pre_reset	-	Enable bits
@@ -98,17 +98,18 @@ static void efar_set_piomode (struct ata_port *ap, struct ata_device *adev)
 			    { 2, 1 },
 			    { 2, 3 }, };
 
-	if (pio > 1)
-		control |= 1;	/* TIME */
+	if (pio > 2)
+		control |= 1;	/* TIME1 enable */
 	if (ata_pio_need_iordy(adev))	/* PIO 3/4 require IORDY */
-		control |= 2;	/* IE */
-	/* Intel specifies that the prefetch/posting is for disk only */
+		control |= 2;	/* IE enable */
+	/* Intel specifies that the PPE functionality is for disk only */
 	if (adev->class == ATA_DEV_ATA)
-		control |= 4;	/* PPE */
+		control |= 4;	/* PPE enable */
 
 	pci_read_config_word(dev, idetm_port, &idetm_data);
 
-	/* Set PPE, IE, and TIME as appropriate */
+	/* Enable PPE, IE and TIME as appropriate */
+
 	if (adev->devno == 0) {
 		idetm_data &= 0xCCF0;
 		idetm_data |= control;
@@ -128,7 +129,7 @@ static void efar_set_piomode (struct ata_port *ap, struct ata_device *adev)
 		pci_write_config_byte(dev, 0x44, slave_data);
 	}
 
-	idetm_data |= 0x4000;	/* Ensure SITRE is set */
+	idetm_data |= 0x4000;	/* Ensure SITRE is enabled */
 	pci_write_config_word(dev, idetm_port, idetm_data);
 }
 
@@ -250,9 +251,9 @@ static int efar_init_one (struct pci_dev *pdev, const struct pci_device_id *ent)
 	static int printed_version;
 	static const struct ata_port_info info = {
 		.flags		= ATA_FLAG_SLAVE_POSS,
-		.pio_mask	= ATA_PIO4,
-		.mwdma_mask	= ATA_MWDMA2,
-		.udma_mask 	= ATA_UDMA4,
+		.pio_mask	= 0x1f,	/* pio0-4 */
+		.mwdma_mask	= 0x07, /* mwdma1-2 */
+		.udma_mask 	= 0x0f, /* UDMA 66 */
 		.port_ops	= &efar_ops,
 	};
 	const struct ata_port_info *ppi[] = { &info, NULL };

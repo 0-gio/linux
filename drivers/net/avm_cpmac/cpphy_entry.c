@@ -80,6 +80,9 @@ MODULE_LICENSE("GPL");
 cpmac_global_t cpmac_global;
 extern cpmac_product_struct cpmac_products;
 
+static cpmac_product_config_struct *config = NULL;
+
+
 /*------------------------------------------------------------------------------------------*\
  * Global resources                                                                         *
 \*------------------------------------------------------------------------------------------*/
@@ -212,35 +215,36 @@ static unsigned int cpphy_entry_check_for_emv(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void cpphy_entry_set_config(cpphy_global_t              *cpphy, 
+                                   cpmac_product_config_struct *config,
                                    unsigned char                phy) {
     cpphy_mdio_t *mdio = &cpphy->mdio;
     unsigned char mode, device;
 
     mdio->Mode = 0 | CPPHY_SWITCH_MODE_WRITE | CPPHY_SWITCH_MODE_READ; /* 32 Bit, read, write */
     mdio->switch_config.cpu_port = 5;
-    mdio->switch_config.used_portset = cpphy->config->ports;
-    mdio->switch_config.mii_portmask = cpphy->config->mii_portmask;
+    mdio->switch_config.used_portset = config->phy[phy].ports;
+    mdio->switch_config.mii_portmask = config->phy[phy].mii_portmask;
     mdio->mode_pppoa = 0;
-    if(cpphy->config->reset_pin != 0xffff) {
+    if(config->phy[phy].reset_pin != 0xffff) {
         struct resource *resource_ptr;
         if(phy == 0) {
             resource_ptr = &cpmac_resource_reset_gpio_phy0;
         } else {
             resource_ptr = &cpmac_resource_reset_gpio_phy1;
         }
-        resource_ptr->start = resource_ptr->end = cpphy->config->reset_pin;
+        resource_ptr->start = resource_ptr->end = config->phy[phy].reset_pin;
         if(request_resource(&gpio_resource, resource_ptr)) {
-            DEB_ERR("[%s] Error! Could not reserve GPIO %u for reset!\n", __FUNCTION__, cpphy->config->reset_pin);
+            DEB_ERR("[%s] Error! Could not reserve GPIO %u for reset!\n", __FUNCTION__, config->phy[phy].reset_pin);
             return;
         }
 #       if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)
-        mdio->reset_bit = cpphy->config->reset_pin;
+        mdio->reset_bit = config->phy[phy].reset_pin;
         avm_gpio_ctrl(mdio->reset_bit, GPIO_PIN, GPIO_OUTPUT_PIN);
         avm_gpio_out_bit(mdio->reset_bit, 0);
 #       else /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
-        mdio->reset_bit = (unsigned int) avm_register_reset_gpio(cpphy->config->reset_pin, LOW_ACTIVE);
+        mdio->reset_bit = (unsigned int) avm_register_reset_gpio(config->phy[phy].reset_pin, LOW_ACTIVE);
         if(mdio->reset_bit == (unsigned int) -1) {
-            DEB_ERR("[%s] Error! Could not register GPIO %u for reset!\n", __FUNCTION__, cpphy->config->reset_pin);
+            DEB_ERR("[%s] Error! Could not register GPIO %u for reset!\n", __FUNCTION__, config->phy[phy].reset_pin);
             return;
         }
 #       endif /*--- #else ---*/ /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
@@ -248,7 +252,7 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
         cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_OFF);
     }
 
-    switch(cpphy->config->type) {
+    switch(config->phy[phy].type) {
 #       if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
         case CPMAC_PHY_TYPE_ADM6996FC:
             DEB_INFOTRC("[%s] Configure functions for ADM6996xC\n", __FUNCTION__);
@@ -304,10 +308,10 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
 #       endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
         case CPMAC_PHY_TYPE_AR8216:
             DEB_INFOTRC("[%s] Configure functions for AR8216\n", __FUNCTION__);
-#           if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#           if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
             cpphy->f->set_wan_keep_tagging    = adm_set_wan_keep_tagging;
             cpphy->f->switch_wan_keep_tagging = adm_switch_wan_keep_tagging_ar8x16;
-#           endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#           endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
             /*--- cpphy->f->switch_port_power       = ar_switch_port_power_orig; ---*/
             /*--- cpphy->f->power_on_boot           = ar_switch_port_power_on_boot_orig; ---*/
             cpphy->f->check_link              = cpphy->mdio.switch_config.use_EMV ? ar_check_link_emv
@@ -321,11 +325,10 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
             goto generic_atheros;
         case CPMAC_PHY_TYPE_AR8226:
             DEB_INFOTRC("[%s] Configure functions for AR8226\n", __FUNCTION__);
-#           if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#           if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
             cpphy->f->set_wan_keep_tagging    = adm_set_wan_keep_tagging;
             cpphy->f->switch_wan_keep_tagging = adm_switch_wan_keep_tagging_ar8x16;
-#           endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
-            cpphy->f->add_port_to_wan        = adm_add_port_to_wan;
+#           endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
             cpphy->f->check_link             = ar_check_link_orig;
             cpphy->f->init_phy               = ar_ar8226_init;
             cpphy->f->deinit_phy             = ar_ar8226_deinit;
@@ -335,7 +338,6 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
             goto generic_atheros;
         case CPMAC_PHY_TYPE_AR8316:
             DEB_INFOTRC("[%s] Configure functions for AR8316\n", __FUNCTION__);
-            cpphy->f->add_port_to_wan        = adm_add_port_to_wan;
             cpphy->f->check_link             = ar_check_link_orig;
             cpphy->f->dump_counters          = ar8316_dump_counters;
             cpphy->f->init_phy               = ar_ar8316_init;
@@ -351,6 +353,7 @@ generic_atheros:
 #           if !defined(CONFIG_FUSIV_VX180)
             cpphy->f->check_external_tagging = cpphy_if_check_external_tagging;
 #           endif /*--- #if !defined(CONFIG_FUSIV_VX180) ---*/
+            cpphy->f->add_port_to_wan         = adm_add_port_to_wan;
             cpphy->f->ar_work_item            = ar8216_ar_work_item;
             cpphy->f->config_ports            = ar_config_ports;
             cpphy->f->configure_special       = cpphy_switch_configure_special;
@@ -408,7 +411,7 @@ generic_atheros:
             cpphy->mdio.switch_config.external_port_offset = 0;
             break;
     }
-    switch(cpphy->config->config) {
+    switch(config->phy[phy].config) {
         case CPMAC_PHY_MODE_7170:
             mdio->switch_predefined_configs = &(switch_configuration[CPMAC_SWITCH_CONF_7170][0]);
             break;
@@ -475,7 +478,6 @@ generic_atheros:
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpphy_entry_probe(void) {
-    cpmac_product_config_struct *config = NULL;
     char *hwrev, buff[AVM_CPMAC_MAX_HWREV_LENGTH + 1], *p;
     unsigned char instance = 0;
     unsigned char phy;
@@ -548,13 +550,13 @@ static int cpphy_entry_probe(void) {
                         case CPMAC_PHY_TYPE_ADM6996FC:
                         case CPMAC_PHY_TYPE_TANTOS:
                         case CPMAC_PHY_TYPE_AR8316:
-                        case CPMAC_PHY_TYPE_AR8226:
                             port_modes_possible =   (1 << ADM_PHY_POWER_OFF)
                                                   | (1 << ADM_PHY_POWER_ON)
                                                   | (1 << ADM_PHY_POWER_SAVE);
                             ports = 4;
                             break;
                         case CPMAC_PHY_TYPE_AR8216:
+                        case CPMAC_PHY_TYPE_AR8226:
                             if(   (!(strncmp( "144", hwrev, 3)) && (strlen(hwrev) < 4))    /* 7240 with 8226 */
                                || (!(strncmp( "145", hwrev, 3)) && (strlen(hwrev) < 4))) { /* 7270v3 with 8226 */
                                 char *subrevstr = prom_getenv("HWSubRevision");
@@ -661,8 +663,7 @@ static int cpphy_entry_probe(void) {
         if(!(strncmp( "136 ", hwrev, 3))) {
             cpmac_global.cpphy[instance].mdio.switch_config.use_EMV = cpphy_entry_check_for_emv() ? 1 : 0;
         }
-        cpmac_global.cpphy[instance].config = &config->phy[phy];
-        cpphy_entry_set_config(&cpmac_global.cpphy[instance], phy);
+        cpphy_entry_set_config(&cpmac_global.cpphy[instance], config, phy);
         cpmac_global.cpphy[instance].mdio.high_phy = (phy > 0) ? 1 : 0;
         cpmac_global.cpphy[instance].mdio.inst = instance;
         instance++;
@@ -682,7 +683,7 @@ static int cpphy_entry_device_init(void) {
 #   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     unsigned char instance;
     /* Register all instances */
-    for(instance = 0; instance < AVM_CPMAC_MAX_PHYS; instance++) {
+    for(instance = 0; instance < config->phys; instance++) {
         if(cpmac_global.cpphy[instance].is_used) {
             if(CPMAC_ERR_NOERR != cpphy_main_register(&cpmac_global.cpphy[instance])) {
                 DEB_ERR("[%s] Could not register instance %u!\n", __FUNCTION__, instance);

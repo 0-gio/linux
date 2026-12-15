@@ -52,18 +52,17 @@ typedef enum {
 } cpmac_phy_configs;
 
 typedef struct {
-    cpmac_phy_types   type;
-    cpmac_phy_configs config;
-    unsigned short    ports;
-    unsigned short    reset_pin;
-    unsigned short    mii_portmask; /* Switch ports connected via MII that report no link status */
-} cpmac_product_config_phy_struct;
-
-typedef struct {
-    char                            hwrev[AVM_CPMAC_MAX_HWREV_LENGTH];
-    unsigned char                   phys;
-    cpmac_product_config_phy_struct phy[AVM_CPMAC_MAX_PHYS];
+    char hwrev[AVM_CPMAC_MAX_HWREV_LENGTH];
+    unsigned char phys;
+    struct {
+        cpmac_phy_types   type;
+        cpmac_phy_configs config;
+        unsigned short    ports;
+        unsigned short    reset_pin;
+        unsigned short    mii_portmask; /* Switch ports connected via MII that report no link status */
+    } phy[AVM_CPMAC_MAX_PHYS];
 } cpmac_product_config_struct;
+
 
 typedef struct {
     unsigned int number_of_products;

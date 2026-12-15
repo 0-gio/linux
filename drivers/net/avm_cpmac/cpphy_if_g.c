@@ -139,7 +139,13 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-static cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
+void cpphy_if_g_isr_end(cpmac_phy_handle_t phy_handle) {
+    CPMAC_MAC_EOI_VECTOR(((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
+}
+
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
     char *pBuf;
 
     memset(rcb, 0, sizeof(cpphy_rcb_t));
@@ -171,7 +177,7 @@ static cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) 
 /*------------------------------------------------------------------------------------------*\
  * main handler of receive interrupts
 \*------------------------------------------------------------------------------------------*/
-static unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
+unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
     cpphy_rcb_t *rcb;
     cpphy_rcb_t *last_rcb;
 
@@ -225,7 +231,7 @@ static unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
 /*------------------------------------------------------------------------------------------*\
  * Handler for transmit complete interrupts
 \*------------------------------------------------------------------------------------------*/
-static unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
+unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb, *next_tcb;
 
     /* Handle teardown interrupt */

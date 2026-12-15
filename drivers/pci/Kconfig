@@ -32,18 +32,6 @@ config PCI_LEGACY
 	  option serves to include/exclude only a few drivers that are
 	  still using this API.
 
-config PCI_INIT_IN_MONITOR
-	bool "PCI Initialized in bootrom"
-	depends on PCI
-	help
-	  This flag indicates that the PCI bus was initialized in the bootrom
-	  monitor, and that further hardware initialization should not be
-	  performed.  Examples are when u-boot's PCI functions are used to
-	  pre-initialize hardware at bootup time.
-	  
-	  Note that bus scan should still be performed to configure the PCI
-	  devices as required for the Linux system.
-
 config PCI_DEBUG
 	bool "PCI Debugging"
 	depends on PCI && DEBUG_KERNEL
@@ -51,22 +39,6 @@ config PCI_DEBUG
 	  Say Y here if you want the PCI core to produce a bunch of debug
 	  messages to the system log.  Select this if you are having a
 	  problem with PCI support and want to see more of what is going on.
-
-	  When in doubt, say N.
-
-config PCI_STUB
-	tristate "PCI Stub driver"
-	depends on PCI
-	help
-	  Say Y or M here if you want be able to reserve a PCI device
-	  when it is going to be assigned to a guest operating system.
-	  When in doubt, say N.
-
-config PCI_EP
-	tristate "PCI Endpoint driver for Atheros"
-	depends on PCI
-	help
-	  Say Y or M here if you want be able to use Atheros PCI device
 
 	  When in doubt, say N.
 
@@ -79,12 +51,10 @@ config HT_IRQ
 
 	   If unsure say Y.
 
-config PCI_IOV
-	bool "PCI IOV support"
-	depends on PCI
-	help
-	  I/O Virtualization is a PCI feature supported by some devices
-	  which allows them to create virtual devices which share their
-	  physical resources.
 
-	  If unsure, say N.
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/pci/Kconfig.ifx"
+endif
+

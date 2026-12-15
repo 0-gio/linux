@@ -37,7 +37,7 @@ unless(-e "./Makefile.$KERNEL_CLASS") {
     exit 0; # No architecture specific Makefile available
 }
 unlink("./Makefile");
-system("ln -sf ./Makefile.$KERNEL_CLASS ./Makefile");
+system("cp ./Makefile.$KERNEL_CLASS ./Makefile");
 system("ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h");
 system("ln -fs `pwd`/linux_adm_reg.h ../../../include/linux/adm_reg.h");
 system("ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h");
@@ -151,14 +151,11 @@ sub check_configuration {
                 }
                 # External switches/PHYs need a reset pin
                 if($product_data{$hwrev}{"phys"}{$phy}{"type"} ne "internal") { # "none" was skipped already
-                    if(exists $product_data{$hwrev}{"phys"}{$phy}{"rst"}) {
-                        unless($product_data{$hwrev}{"phys"}{$phy}{"rst"} =~ /[[:digit:]]*/) {
-                            $product_data{$hwrev}{"valid"} = 0;
-                            print "init_cpmac.pl: Wrong reset bit configuration given for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
-                            next HWREV;
-                        }
-                    } else {
-                        $product_data{$hwrev}{"phys"}{$phy}{"rst"} = 0xffff;
+                    unless(   (exists $product_data{$hwrev}{"phys"}{$phy}{"rst"})
+                           && ($product_data{$hwrev}{"phys"}{$phy}{"rst"} =~ /[[:digit:]]*/)) {
+                        $product_data{$hwrev}{"valid"} = 0;
+                        print "init_cpmac.pl: Wrong reset bit configuration given for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
+                        next HWREV;
                     }
                 }
             }

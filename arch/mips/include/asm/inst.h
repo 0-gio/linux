@@ -333,7 +333,6 @@ struct lx_format {	/* LX format */
 	unsigned int opcode : 6;
 };
 
-
 struct p_format {	/* Performance counter format (R10000) */
 	unsigned int func : 6;
 	unsigned int re : 5;

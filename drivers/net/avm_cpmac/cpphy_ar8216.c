@@ -257,9 +257,9 @@ void ar8316_dump_counters(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void display_ath_regs(cpphy_mdio_t *mdio, enum ath_display_regs control) {
-    int regs[] = {0, 0x4, 0x8, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38,
-                  0x3c, 0x40, 0x44, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x6C, 0x70, 
-                  0x74, 0x78, 0x80, 0x94, 0x98, 0xb0, 0xb4, 0xb8, 0xbc, -1}; 
+    int regs[] = {0, 0x8, 0x10, 0x14, 0x20, 0x24, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 
+                  0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x6C, 0x70, 0x74, 0x78, 0x80, 
+                  0x94, 0x98, 0xb0, 0xb4, 0xb8, 0xbc, -1}; 
     int i = 0;
     unsigned short port, reg, control_reg;
 #   define LENGTH 256
@@ -340,8 +340,7 @@ void display_ath_regs(cpphy_mdio_t *mdio, enum ath_display_regs control) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
-static void ar8216_read_address_resolution_table(cpphy_mdio_t *mdio) {
+void ar8216_read_address_resolution_table(cpphy_mdio_t *mdio) {
 #   if CPMAC_USE_DEBUG_LEVEL_SUPPORT
     int this;
     int count = -1;
@@ -398,7 +397,6 @@ static void ar8216_read_address_resolution_table(cpphy_mdio_t *mdio) {
     DEB_SUPPORT("\n");
 #   endif /*--- #if CPMAC_USE_DEBUG_LEVEL_SUPPORT ---*/
 }
-#endif /*--- #if 0 ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -414,7 +412,7 @@ static void ar8216_wait_VLAN_table(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ar8316_read_VLAN_table(cpphy_mdio_t *mdio) {
+void ar8316_read_VLAN_table(cpphy_mdio_t *mdio) {
     unsigned short vid = 0;
     unsigned int RegData;
 
@@ -464,7 +462,7 @@ void switch_dump_atheros(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ar8216_softreset(cpphy_mdio_t *mdio) {
+void ar8216_softreset(cpphy_mdio_t *mdio) {
     unsigned int tmp = (1<<31);
 
     DEB_TRC("[%s] softreset switch\n", __FUNCTION__);
@@ -479,8 +477,7 @@ static void ar8216_softreset(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
-static void ar8216_reset_vlans(cpphy_mdio_t *mdio) {
+void ar8216_reset_vlans(cpphy_mdio_t *mdio) {
     unsigned int status;
 
     do {
@@ -501,12 +498,11 @@ static void ar8216_reset_vlans(cpphy_mdio_t *mdio) {
             /*--- | VLAN_TABLE_1_VT_PRI_EN ---*/
             );
 }
-#endif /*--- #if 0 ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void add_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid, unsigned int mem_mask) {
+void add_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid, unsigned int mem_mask) {
     unsigned int status;
 
     do {
@@ -574,37 +570,18 @@ static void ar_generic_init(cpphy_mdio_t *mdio) {
         ar8216_mdio_write32(mdio, 
                             (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
                             ATH_PORT_CTRL_LEARN_EN
-                            | ATH_PORT_CTRL_EG_VLAN_MODE(ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED)
+                            | ATH_PORT_CTRL_EG_VLAN_MODE(1)
                             | ATH_PORT_CTRL_PORTSTATE_FORWARD
                             );
         /* Default VID 1, port member only CPU port */
-        if(cpmac_global.cpphy[mdio->phy_num].config->type == CPMAC_PHY_TYPE_AR8226) {
-            tmp = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
-            tmp &= ~(ATH_PORT_VLAN_VID_MASK | ATH_PORT_VLAN_CVID_MASK);
-            tmp |= ATH_PORT_VLAN_VID_VALUE(1) | ATH_PORT_VLAN_CVID_VALUE(1);
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, tmp);
-
-            tmp = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8226_PORT_VLAN2_OFFSET);
-            tmp &= ~(ATH_PORT_VLAN2_VID_MEM_MASK | ATH_PORT_VLAN2_8021_QMODE_MASK);
-            tmp |=   ATH_PORT_VLAN2_VID_MEM_VALUE(0x3f & ~(1 << port))
-                   | ATH_PORT_VLAN2_8021_QMODE_VALUE(ATH_PORT_VLAN2_8021_QMODE_DISABLE);
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8226_PORT_VLAN2_OFFSET, tmp);
-        } else {
-            tmp = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
-            tmp &= ~(ATH_PORT_VLAN_VID_MASK | ATH_PORT_VLAN_VID_MEM_MASK | ATH_PORT_VLAN_8021_QMODE_MASK);
-            tmp |=   ATH_PORT_VLAN_VID_VALUE(1)
-                   | ATH_PORT_VLAN_VID_MEM_VALUE(0x3f & ~(1 << port))
-                   | ATH_PORT_VLAN_8021_QMODE_VALUE(ATH_PORT_VLAN_8021_QMODE_DISABLE);
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, tmp);
-        }
+        ar8216_mdio_write32(mdio, 
+                            (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, 
+                              ATH_PORT_VLAN_VID_VALUE(1)
+                            | ATH_PORT_VLAN_VID_MEM_VALUE(1)
+                           );
     }
 
-    ar8216_mdio_write32(mdio, 
-                        0x100 + AR8216_PORT_CONTROL_OFFSET,
-                          ATH_PORT_CTRL_LEARN_EN
-                        | ATH_PORT_CTRL_EG_VLAN_MODE(ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED)
-                        | ATH_PORT_CTRL_SINGLE_VLAN_EN
-                        | ATH_PORT_CTRL_PORTSTATE_FORWARD);
+    ar8216_mdio_write32(mdio, 0x104, 0x6004);
 
     /* Disable unused ports as far as possible */
     for(port = 0; port < mdio->switch_config.ports; port++) {
@@ -618,7 +595,6 @@ static void ar_generic_init(cpphy_mdio_t *mdio) {
         ar8216_mdio_write32(mdio, 
                             (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET, 
                             ATH_PORT_CTRL_PORTSTATE_DISABLE);
-        /* TODO The following command seems quite wrong! */
         ar8216_mdio_write32(mdio, 
                             (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, 
                             ATH_PORT_CTRL_PORTSTATE_DISABLE);
@@ -646,34 +622,6 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
     ar8216_softreset(mdio);
 
     tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_DEVICE_ID);
-    if((tmp & 0xffff) == 0x0201) {
-        unsigned char port;
-
-        DEB_WARN("[%s] Recognized AR8226 without HWSubRevision!\n", __FUNCTION__);
-        cpmac_global.cpphy[mdio->phy_num].config->type = CPMAC_PHY_TYPE_AR8226;
-#       if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
-        mdio->f->set_wan_keep_tagging    = adm_set_wan_keep_tagging;
-        mdio->f->switch_wan_keep_tagging = adm_switch_wan_keep_tagging_ar8x16;
-#       endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
-        mdio->f->check_link             = ar_check_link_orig;
-        mdio->f->init_phy               = ar_ar8226_init;
-        mdio->f->deinit_phy             = ar_ar8226_deinit;
-        mdio->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
-        mdio->f->switch_port_power      = ar8316_switch_port_power;
-        mdio->switch_config.max_vid_groups = 16;
-        for(port = 0; port < cpmac_global.ports; port++) {
-            /* Check, whether the port should be used */
-            if(cpmac_global.power.port_modes_possible[port] | (1 << ADM_PHY_POWER_ON)) {
-                cpmac_global.power.port_modes_possible[port] =   (1 << ADM_PHY_POWER_OFF)
-                                                               | (1 << ADM_PHY_POWER_ON)
-                                                               | (1 << ADM_PHY_POWER_SAVE);
-            }
-        }
-        cpmac_global.power.setup = cpmac_global.power.setup_asked_for;
-        cpphy_mgmt_check_powersave_settings();
-        ar_ar8226_init(mdio);
-        return;
-    }
     tmp |= 0x500000;
     ar8216_mdio_write32(mdio, AR8216_GLOBAL_DEVICE_ID, (1 << 24) | tmp);  /*--- change MII-Clockphase by 180 ---*/
 
@@ -737,7 +685,7 @@ void ar_ar8226_init(cpphy_mdio_t *mdio) {
                        );
     ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0x1f0);
 
-    ar8216_mdio_write32(mdio, 0x0,  0x0201);
+    ar8216_mdio_write32(mdio, 0x0,  0x201);
     ar8216_mdio_write32(mdio, 0x04, 0x80000400);
     ar8216_mdio_write32(mdio, 0x10, 0x80061B20);
     ar8216_mdio_write32(mdio, 0x2c, 0xfe7f007f);
@@ -854,8 +802,7 @@ void ar_ar8316_deinit(cpphy_mdio_t *mdio __attribute__ ((unused)))
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ar_switch_test_link(cpphy_mdio_t *mdio, unsigned char port) {
-    unsigned short status = 0, link = 0, old_link;
-    unsigned short speed, old_speed, old_fullduplex;
+    unsigned short status = 0, link = 0;
 
     if(!cpmac_global.power.port_on[port]) {
         /* Without power, the link information would be wrong */
@@ -865,33 +812,22 @@ unsigned int ar_switch_test_link(cpphy_mdio_t *mdio, unsigned char port) {
         status = mdio_read(mdio, port, 0x11);
         link = (status & ATHR_PHY_STATUS_LINK) ? 1 : 0;
     }
-
-    /* Save old state */
-    old_link = cpmac_global.event_data.port[port].link;
-    old_speed = cpmac_global.event_data.port[port].speed;
-    old_fullduplex = cpmac_global.event_data.port[port].fullduplex;
-
-    /* Set new state */
-    cpmac_global.event_data.port[port].link = link;
-    speed = (status & ATHR_PHY_STATUS_SPEED_MASK) >> ATHR_PHY_STATUS_SPEED_SHIFT;
-    cpmac_global.event_data.port[port].speed100 = (speed == 1) ? 1 : 0;
-    cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_no_link;
-    if(link) {
-        switch(speed) { 
-            case 0: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_10M; break;
-            case 1: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_100M; break;
-            case 2: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_1G; break;
-            default: /* Nothing to change */ break;
-        }
-    }
-    cpmac_global.event_data.port[port].fullduplex = (status & ATHR_PHY_STATUS_DUPLEX) ? 1 : 0;
-
-    if(   (cpmac_global.event_data.port[port].link != old_link)
-       || (cpmac_global.event_data.port[port].speed != old_speed)
-       || (cpmac_global.event_data.port[port].fullduplex != old_fullduplex)) {
+    if(cpmac_global.event_data.port[port].link != link) {
         /* Link changed. Update link status */
+        cpmac_global.event_data.port[port].speed100 = (((status & ATHR_PHY_STATUS_SPEED_MASK) >> ATHR_PHY_STATUS_SPEED_SHIFT) == 1) ? 1 : 0;
+        cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_no_link;
+        if(link) {
+            switch((status & ATHR_PHY_STATUS_SPEED_MASK) >> ATHR_PHY_STATUS_SPEED_SHIFT) { 
+                case 0: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_10M; break;
+                case 1: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_100M; break;
+                case 2: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_1G; break;
+                default: /* Nothing to change */ break;
+            }
+        }
+        cpmac_global.event_data.port[port].fullduplex = (status & ATHR_PHY_STATUS_DUPLEX) ? 1 : 0;
         mdio->event_update_needed++;
     }
+    cpmac_global.event_data.port[port].link = link;
 
     return link;
 }
@@ -965,15 +901,13 @@ void ar_switch_port_power_on_boot_orig(cpphy_mdio_t *mdio, unsigned short portse
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
-static unsigned int ar_switch_test_duplex(cpphy_mdio_t *mdio, unsigned char port) {
+unsigned int ar_switch_test_duplex(cpphy_mdio_t *mdio, unsigned char port) {
     unsigned short temp;
 
     /* Check real time duplex resolved information */
     temp = mdio_read(mdio, port, 0x11);
     return (temp & ATHR_PHY_STATUS_SPEED_DUPLEX);
 }
-#endif /*--- #if 0 ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -1187,7 +1121,7 @@ void ar_switch_port_power_emv(cpphy_mdio_t *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ar_vlan_table_wait(cpphy_mdio_t *mdio) {
+void ar_vlan_table_wait(cpphy_mdio_t *mdio) {
     while(VLAN_TABLE_1_VT_BUSY & ar8216_mdio_read32(mdio, AR8216_GLOBAL_VLAN_TABLE_1)) {
         DEB_TRC("[%s] VLAN table busy\n", __FUNCTION__);
         schedule();
@@ -1311,7 +1245,7 @@ void cpphy_ar_set_default_vid(cpphy_mdio_t   *mdio,
         switch_config->port[port].vid = vid;
         first_port = 0;
     }
-    /*--- switch_config->port[switch_config->cpu_port].keep_tag_outgoing = 1; ---*/
+    switch_config->port[switch_config->cpu_port].keep_tag_outgoing = 1;
 }
 
 
@@ -1329,30 +1263,21 @@ void ar_config_ports(cpphy_mdio_t *mdio) {
     for(port = 0; port < switch_config->ports; port++) {
         if(!(switch_config->used_portset & (1 << port)))
             continue;
-        if(port == switch_config->cpu_port) {
-            /* Keep original tagging from input port on the CPU port        *\
-             * Port identification is done via MAC table, so incoming       *
-             * untagged packets can remain untagged. This should circumvent *
-            \* the tagging problem of the AR8216                            */
-            ar8216_mdio_write32(mdio, 
-                                (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
-                                ATH_PORT_CTRL_LEARN_EN
-                                | ATH_PORT_CTRL_EG_VLAN_MODE(ATH_PORT_CTRL_EG_VLAN_MODE_UNMODIFIED)
-                                | ATH_PORT_CTRL_PORTSTATE_FORWARD
-                                );
-        } else {
-            ar8216_mdio_write32(mdio, 
-                                (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
-                                ATH_PORT_CTRL_LEARN_EN
-                                | ATH_PORT_CTRL_EG_VLAN_MODE(  (switch_config->port[port].keep_tag_outgoing) 
-                                                             ? ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED
-                                                             : ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED)
-                                | ATH_PORT_CTRL_PORTSTATE_FORWARD
-                                );
-        }
+        ar8216_mdio_write32(mdio, 
+                            (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
+                            ATH_PORT_CTRL_LEARN_EN
+                            | ATH_PORT_CTRL_EG_VLAN_MODE((switch_config->port[port].keep_tag_outgoing) ? 0 : 1)
+                            | ATH_PORT_CTRL_PORTSTATE_FORWARD
+                            );
         /* Current port should not be in port VLAN mask for Atheros switches */
         /* Stay clear of changing reserved bits! */
         switch_config->port[port].port_vlan_mask &= ~(1 << port);
+        RegData = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
+        RegData &= ~(ATH_PORT_VLAN_VID_MASK | ATH_PORT_VLAN_VID_MEM_MASK | ATH_PORT_VLAN_8021_QMODE_MASK);
+        RegData |=   ATH_PORT_VLAN_VID_VALUE(switch_config->port[port].vid)
+                   | ATH_PORT_VLAN_VID_MEM_VALUE(switch_config->port[port].port_vlan_mask)
+                   | ATH_PORT_VLAN_8021_QMODE_VALUE(ATH_PORT_VLAN_8021_QMODE_FALLBACK);
+        ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, RegData);
         DEB_TRC("[%s] Set port %u: %s tagging, VID %#x (%u), portset %#x\n",
                 __FUNCTION__,
                 port,
@@ -1360,60 +1285,12 @@ void ar_config_ports(cpphy_mdio_t *mdio) {
                 switch_config->port[port].vid,
                 switch_config->port[port].vid,
                 switch_config->port[port].port_vlan_mask);
-        if(cpmac_global.cpphy[mdio->phy_num].config->type == CPMAC_PHY_TYPE_AR8226) {
-            RegData = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
-            RegData &= ~(ATH_PORT_VLAN_VID_MASK | ATH_PORT_VLAN_CVID_MASK);
-            RegData |=   ATH_PORT_VLAN_VID_VALUE(switch_config->port[port].vid)
-                       | ATH_PORT_VLAN_CVID_VALUE(switch_config->port[port].vid);
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, RegData);
-
-            RegData = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8226_PORT_VLAN2_OFFSET);
-            RegData &= ~(ATH_PORT_VLAN2_VID_MEM_MASK | ATH_PORT_VLAN2_8021_QMODE_MASK);
-            RegData |= ATH_PORT_VLAN2_VID_MEM_VALUE(switch_config->port[port].port_vlan_mask);
-            
-            if(   (port == switch_config->cpu_port) /* Default tagging for faster traffic */
-               || (switch_config->port[port].use_tag_incoming) /* Added port to WAN with tagging */
-              ) {
-                RegData |= ATH_PORT_VLAN2_8021_QMODE_VALUE(ATH_PORT_VLAN2_8021_QMODE_FALLBACK);
-            } else {
-                RegData |= ATH_PORT_VLAN2_8021_QMODE_VALUE(ATH_PORT_VLAN2_8021_QMODE_DISABLE);
-            }
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8226_PORT_VLAN2_OFFSET, RegData);
-            DEB_TRC("[%s] Port VLAN register port %u: %#x %#x\n",
-                    __FUNCTION__,
-                    port,
-                    ar8216_mdio_read32(mdio, 
-                                       (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET),
-                    ar8216_mdio_read32(mdio, 
-                                       (port + 1) * 0x100 + AR8226_PORT_VLAN2_OFFSET));
-        } else {
-            RegData = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
-            RegData &= ~(ATH_PORT_VLAN_VID_MASK | ATH_PORT_VLAN_VID_MEM_MASK | ATH_PORT_VLAN_8021_QMODE_MASK);
-            RegData |=   ATH_PORT_VLAN_VID_VALUE(switch_config->port[port].vid)
-                       | ATH_PORT_VLAN_VID_MEM_VALUE(switch_config->port[port].port_vlan_mask)
-                       | ATH_PORT_VLAN_8021_QMODE_VALUE(ATH_PORT_VLAN_8021_QMODE_FALLBACK);
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, RegData);
-            DEB_TRC("[%s] Port VLAN register port %u: %#x\n",
-                    __FUNCTION__,
-                    port,
-                    ar8216_mdio_read32(mdio, 
-                                       (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET));
-        }
+        DEB_TRC("[%s] Port VLAN register port %u: %#x\n",
+                __FUNCTION__,
+                port,
+                ar8216_mdio_read32(mdio, 
+                                   (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET));
     }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port) {
-    unsigned int RegData;
-
-    RegData = ar8216_mdio_read32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET);
-    RegData &= ~(3u << 8); /* Delete VLAN status */
-    RegData |= ATH_PORT_CTRL_EG_VLAN_MODE(  (mdio->switch_status.port[port].keep_tag_outgoing) 
-                                          ? ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED
-                                          : ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED);
-    ar8216_mdio_write32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
 }
 
 

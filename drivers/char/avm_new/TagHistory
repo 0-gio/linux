@@ -1,27 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.26.1.76-r507-2.6.19-Atheros_Watchdog
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-Watchdog Atheros (Virian/Wasp):
-  - Anpassung für Umstellung im Kernel von CONFIG_MACH_7240 auf CONFIG_MACH_724x bzw. CONFIG_MACH_934x
-
-Watchdog allgemein:
-  - Feintuning
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.26.1.75-r502-2.6.19-WATCHDOG_ADDED_INFO
-| Erzeugt mit SVN-Tagger Version 3.65.
-+----------------------------------------------------------------------+
-    add: watchdog info stark erweitert
-    fix: avm_debug postincrement beim write
-    add: Tabellen für Performance Counter aktualisiert, VPE-spezifisches Tracing eingebaut
-
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.26.1.74-r495-2.6.19-ProfileUR8
 | Erzeugt mit SVN-Tagger Version 3.64.
 +----------------------------------------------------------------------+

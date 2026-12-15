@@ -75,11 +75,6 @@ struct rtable
 	/* Miscellaneous cached information */
 	__be32			rt_spec_dst; /* RFC1122 specific destination */
 	struct inet_peer	*peer; /* long-living peer info */
-#ifdef	CONFIG_MAPPING
-	unsigned char		mapping;
-	__u32			src_prefix;
-	__u32			dst_prefix;
-#endif
 };
 
 struct ip_rt_acct
@@ -215,7 +210,7 @@ static inline struct inet_peer *rt_get_peer(struct rtable *rt)
 
 static inline int inet_iif(const struct sk_buff *skb)
 {
-	return skb_rtable(skb)->rt_iif;
+	return skb->rtable->rt_iif;
 }
 
 #endif	/* _ROUTE_H */

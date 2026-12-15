@@ -230,7 +230,7 @@ static void cpphy_mdio_timeout(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_mdio_set_phy_led(cpphy_mdio_t *mdio) {
+void cpphy_mdio_set_phy_led(cpphy_mdio_t *mdio) {
 #   if defined(CONFIG_AVM_LED)
     if(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle != 0) {
         avm_led_action_with_handle(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle,
@@ -475,7 +475,7 @@ static void cpphy_mdio_default_state(cpphy_mdio_t *mdio __attribute__ ((unused))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
+void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
     unsigned int last_state = mdio->state;
 #   if defined(CPU_PROFILE_LOG)
     ohio_simple_profiling_text("cpphy_mdio_phy_tick");

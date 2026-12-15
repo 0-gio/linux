@@ -179,7 +179,6 @@ void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int add
 unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num);
 void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int *count, unsigned long *timediff);
 struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx);
-void avm_simple_profiling_restart(void);
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #define avm_simple_profiling_text(text)

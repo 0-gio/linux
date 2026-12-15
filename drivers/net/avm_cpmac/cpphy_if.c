@@ -235,7 +235,7 @@ inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
+inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     cpphy_tcb_t *tcb;
     unsigned long flags;
 
@@ -550,6 +550,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
         case CPMAC_CONTROL_REQ_TEARDOWN:
             {
                 unsigned int mode;
+                cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
                 va_start(param, control);
                 mode = va_arg(param, unsigned int);
@@ -568,9 +569,13 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             ret = (cpmac_err_t) cpmac_global.ports;
             break;
         case CPMAC_CONTROL_REQ_GENERIC_CONFIG:
-            va_start(param, control);
-            ret = cpphy_switch_ioctl(mdio, va_arg(param, void *));
-            va_end(param);
+            {
+                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
+
+                va_start(param, control);
+                ret = cpphy_switch_ioctl(mdio, va_arg(param, void *));
+                va_end(param);
+            }
             break;
         default:
             DEB_INFO("[%s] unhandled control %u\n", __FUNCTION__, control);

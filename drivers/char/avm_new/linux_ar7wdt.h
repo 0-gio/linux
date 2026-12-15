@@ -51,8 +51,6 @@ struct _ar7wdt_appl_data {
     struct fasync_struct *fasync;
 	wait_queue_head_t wait_queue;
     unsigned long req_jiffies;
-    unsigned long avg_trigger;
-    unsigned long pagefaults;
 };
 
 struct _ar7wdt_data {

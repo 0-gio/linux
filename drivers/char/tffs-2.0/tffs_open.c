@@ -17,6 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -26,8 +27,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
 #include <asm/errno.h>
+#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -47,6 +48,10 @@ void aes_encrypt(struct crypto_tfm *tfm, void *out, const void *in);
 #endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
 
 unsigned int panic_mode = 0;
+
+#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
+unsigned int tffs_spi_init(void);
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -139,6 +144,10 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
+#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
+            if(tffs_spi_init() < 0)
+                printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+#endif
         }
 
 #if defined(CONFIG_TFFS_CRYPT)
@@ -205,6 +214,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
             }
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (write) workspace\n", MODULE_NAME));
+                TFFS_Close(filp->private_data);
                 if(open_data->panic_mode == 0) {
 #if defined(CONFIG_TFFS_CRYPT)
                     if(open_data->z_Buffer)
@@ -213,7 +223,6 @@ int tffs_open(struct inode *inode, struct file *filp) {
                     vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 }
-                TFFS_Close(filp->private_data);
                 if(!panic_mode)up(&tffs_sema);
                 return -ENOMEM;
             } else {
@@ -322,6 +331,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
             open_data->stream.workspace = vmalloc(workspacesize);
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (read) workspace\n", MODULE_NAME));
+                TFFS_Close(filp->private_data);
                 if(open_data->panic_mode == 0) {
 #if defined(CONFIG_TFFS_CRYPT)
                     if(open_data->z_Buffer)
@@ -330,7 +340,6 @@ int tffs_open(struct inode *inode, struct file *filp) {
                     vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 }
-                TFFS_Close(filp->private_data);
                 if(!panic_mode) up(&tffs_sema);
                 return -ENOMEM;
             } else {

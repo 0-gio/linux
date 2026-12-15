@@ -385,7 +385,6 @@ static inline unsigned int check_irq_set(unsigned int irq) {
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
 static unsigned int lclock_notify(enum _avm_clock_id clock_id, unsigned int new_clk) {
     /*--- printk("[dectsync]%s %d\n", __func__, new_clk); ---*/
     if(gdectsync.state == inactive) {
@@ -411,7 +410,6 @@ static unsigned int lclock_notify(enum _avm_clock_id clock_id, unsigned int new_
     }
     return 0;
 }
-#endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 /*--------------------------------------------------------------------------------*\
  * start = 0: nur ignore_run setzen
 \*--------------------------------------------------------------------------------*/
@@ -482,11 +480,7 @@ int idle_dectsynchandler(int inactiv) {
                 hrtimer_init(&gdectsync.hr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
                 gdectsync.hr_timer.function = dectsynchtimer_handler;
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
                 clk = avm_get_clock_notify(avm_clock_id_cpu, lclock_notify);
-#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-                clk = avm_get_clock(avm_clock_id_cpu);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
                 if(cpufreq_init(clk)) {
                     printk("[dectsync]invalid clock %lu -> inactive\n", clk);
                     gdectsync.state = invalid_clk;

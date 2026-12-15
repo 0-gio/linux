@@ -52,7 +52,6 @@ typedef struct {
     /*--- unsigned int   used_vidgroup_mask; ---*/
     struct {
         unsigned char  keep_tag_outgoing; /* Tag outgoing packets from this port */
-        unsigned char  use_tag_incoming;  /* Tag incoming packets into this port if untagged */
         unsigned short vid;               /* Tag untagged incoming packets with this VID */
         unsigned short port_vlan_mask;    /* Configured ports for port VLAN */
     } port[AVM_CPMAC_MAX_PORTS];

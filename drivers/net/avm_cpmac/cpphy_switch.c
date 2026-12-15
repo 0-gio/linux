@@ -48,7 +48,6 @@
 #include "cpmac_debug.h"
 #include "cpphy_types.h"
 #include "cpphy_mdio.h"
-#include "cpphy_if.h"
 #include "cpphy_adm6996.h"
 #include "cpphy_ar8216.h"
 #include "cpphy_mgmt.h"
@@ -328,7 +327,7 @@ static char *switch_config_names[] = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int cpphy_switch_assign_vid(cpphy_mdio_t *mdio, unsigned short vid) {
+unsigned int cpphy_switch_assign_vid(cpphy_mdio_t *mdio, unsigned short vid) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned int i;
 
@@ -489,7 +488,7 @@ static void cpphy_switch_set_device(cpphy_mdio_t   *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
+void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
     if(mdio->f->vlan_clear) {
         mdio->f->vlan_clear(mdio);
     }
@@ -498,7 +497,7 @@ static void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
+cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
     unsigned char device, port;
     unsigned short ps, vid_group, vid_group_count;
     unsigned int i;
@@ -610,7 +609,6 @@ static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_c
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
         switch_config->map_port_to_dev[port] = 0;
         switch_config->port[port].keep_tag_outgoing = 0;
-        switch_config->port[port].use_tag_incoming = 0;
     }
     for(ps = 1; ps <= AVM_CPMAC_MAX_PORTSET; ps++) {
         switch_config->map_portset_out[ps] = 0;
@@ -1483,13 +1481,12 @@ void cpphy_switch_status(cpphy_mdio_t *mdio) {
     DEB_SUPPORT("\n");
     DEB_SUPPORT("    Ports:\n");
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        DEB_SUPPORT("        %u: portvlan %#x, vid %#x (%u), %s %s %s\n",
+        DEB_SUPPORT("        %u: portvlan %#x, vid %#x (%u), %s %s\n",
                     port,
                     switch_config->port[port].port_vlan_mask,
                     switch_config->port[port].vid,
                     switch_config->port[port].vid,
                     switch_config->port[port].keep_tag_outgoing ? "keep tags" : "keep no tags",
-                    switch_config->port[port].use_tag_incoming ? "+ use port VID" : "",
                     (port == switch_config->cpu_port) ? ", is CPU port"
                                                       : (port == switch_config->wanport) ? ", is WAN port"
                                                                                          : "");

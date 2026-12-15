@@ -39,6 +39,7 @@
 #include <linux/pid_namespace.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/marker.h>
 
 #include <asm/io.h>
 #include <asm/mmu_context.h>
@@ -46,8 +47,6 @@
 #include <asm/spu_csa.h>
 #include <asm/spu_priv1.h>
 #include "spufs.h"
-#define CREATE_TRACE_POINTS
-#include "sputrace.h"
 
 struct spu_prio_array {
 	DECLARE_BITMAP(bitmap, MAX_PRIO);
@@ -167,9 +166,9 @@ void spu_update_sched_info(struct spu_context *ctx)
 static int __node_allowed(struct spu_context *ctx, int node)
 {
 	if (nr_cpus_node(node)) {
-		const struct cpumask *mask = cpumask_of_node(node);
+		cpumask_t mask = node_to_cpumask(node);
 
-		if (cpumask_intersects(mask, &ctx->cpus_allowed))
+		if (cpus_intersects(mask, ctx->cpus_allowed))
 			return 1;
 	}
 
@@ -509,7 +508,7 @@ static void __spu_add_to_rq(struct spu_context *ctx)
 		list_add_tail(&ctx->rq, &spu_prio->runq[ctx->prio]);
 		set_bit(ctx->prio, spu_prio->bitmap);
 		if (!spu_prio->nr_waiting++)
-			mod_timer(&spusched_timer, jiffies + SPUSCHED_TICK);
+			__mod_timer(&spusched_timer, jiffies + SPUSCHED_TICK);
 	}
 }
 

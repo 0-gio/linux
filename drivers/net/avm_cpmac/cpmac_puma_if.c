@@ -65,7 +65,7 @@ static struct resource cpmac_resource_mdio_switch_gpio = {
 
 static struct mdio_regs *MDIO = (struct mdio_regs *)&(*(volatile unsigned int *) AVALANCHE_MDIO_BASE);
 cpmac_priv_t puma_cpmac_priv;
-void *puma_phy_dev = NULL;
+void * puma_phy_dev = NULL;
 extern cpmac_global_t cpmac_global;
 
 /*------------------------------------------------------------------------------------------*\
@@ -279,11 +279,11 @@ unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t  *mdio __attribute__ ((unu
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_transfer_startstop(unsigned int start) {
     cpmac_global.cpphy[0].mdio.switch_config.is_being_configured = start ? 0 : 1;
-    if(puma_cpmac_priv.owner) {
+    if(puma_phy_dev) {
         if(start) {
-            netif_start_queue(puma_cpmac_priv.owner);
+            netif_start_queue(puma_phy_dev);
         } else {
-            netif_stop_queue(puma_cpmac_priv.owner);
+            netif_stop_queue(puma_phy_dev);
         }
     }
 }

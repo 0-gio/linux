@@ -176,8 +176,7 @@ unsigned int adm_read_32(cpphy_mdio_t *mdio, unsigned int addr) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
-static unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
+unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
     unsigned int count = 0, first, second;
 
     first = adm_read(mdio, addr);
@@ -197,7 +196,6 @@ static unsigned int adm_safe_read(cpphy_mdio_t *mdio, unsigned short addr) {
     DEB_ERR("Could not read correct value for register %#x\n", addr);
     return 0;
 }
-#endif /*--- #if 0 ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -300,7 +298,7 @@ int adm_write_32(cpphy_mdio_t *mdio, unsigned int addr, unsigned int dat) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short tantos_write(cpphy_mdio_t *mdio, unsigned short *ptr, unsigned short value) {
+unsigned short tantos_write(cpphy_mdio_t *mdio, unsigned short *ptr, unsigned short value) {
     unsigned short addr = (unsigned short) (ptr - (unsigned short *) tantos_switch);
 
     if(addr > sizeof(tantos_switch_memory) / sizeof(unsigned short))
@@ -883,7 +881,7 @@ unsigned long switch_dump(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void adm_generic_init(cpphy_mdio_t *mdio) {
+void adm_generic_init(cpphy_mdio_t *mdio) {
     unsigned int i;
 
     for(i = 0; i < NUMBER_OF_SERIAL_REGISTERS; i++) {
@@ -1273,6 +1271,19 @@ void adm_switch_wan_keep_tagging_adm6996(cpphy_mdio_t *mdio, unsigned char port)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port) {
+    unsigned int RegData;
+
+    RegData = ar8216_mdio_read32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET);
+    RegData &= ~(3u << 8); /* Delete VLAN status */
+    if(!mdio->switch_status.port[port].keep_tag_outgoing)
+        RegData |= ATH_PORT_CTRL_EG_VLAN_MODE(1);
+    ar8216_mdio_write32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
     struct avm_switch_struct *status = &(mdio->switch_status);
     unsigned char port;
@@ -1305,7 +1316,7 @@ unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
+unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
     t_cpphy_switch_config *config = &(mdio->switch_config);
     unsigned char wanport = mdio->switch_predefined_configs[config->user_given_config.cpmac_mode].wanport;
 
@@ -2119,7 +2130,7 @@ void adm_adm6996_config_vlan_group(cpphy_mdio_t   *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination) {
+unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid_group;
 
@@ -2144,9 +2155,9 @@ static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned c
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_adm_get_new_vid_for_group(cpphy_mdio_t   *mdio,
-                                                      unsigned char   device,
-                                                      unsigned short  vid_group) {
+unsigned short cpphy_adm_get_new_vid_for_group(cpphy_mdio_t   *mdio,
+                                               unsigned char   device,
+                                               unsigned short  vid_group) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid, vid_mask, vid_compare;
     unsigned char bitcombination;
@@ -2338,7 +2349,7 @@ void adm_config_ports(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned short cpphy_tantos_get_vid_group(cpphy_mdio_t *mdio) {
+unsigned short cpphy_tantos_get_vid_group(cpphy_mdio_t *mdio) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned short vid_group;
 
@@ -2529,7 +2540,6 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
     t_cpphy_switch_config *switch_config = &mdio->switch_config;
     unsigned char wanport = switch_config->wanport;
     unsigned short tagged_portset;
-    unsigned char use_tag_incoming = (vid == 0) ? 0 : 1;
 
     DEB_INFOTRC("[%s] Asked to add port %u to WAN for VLAN ID %u (%#x)\n",
                 __FUNCTION__, port, vid, vid);
@@ -2619,7 +2629,6 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
     DEB_INFOTRC("[%s] Setting default VID %u for port %u\n", __FUNCTION__, vid, port);
     switch_config->port[port].vid = vid;
     switch_config->port[port].keep_tag_outgoing = 0;
-    switch_config->port[port].use_tag_incoming = use_tag_incoming;
 
     for(port = 0; port < switch_config->ports; port++) {
         unsigned int portset;
