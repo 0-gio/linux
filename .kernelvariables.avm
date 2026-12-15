@@ -25,9 +25,9 @@ export ARCH
 
 # Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
 # overridden via command line.
-CC = armeb-buildroot-linux-gnueabi-gcc
+CC = arm-buildroot-linux-uclibcgnueabi-gcc
 export CC
-CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
+CROSS_COMPILE = arm-buildroot-linux-uclibcgnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -54,11 +54,11 @@ override LOCALVERSION = $()
 export LOCALVERSION
 
 ifeq ($(INSTALL_HDR_PATH),)
-override INSTALL_HDR_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_armp7_build/src/main/filesystem/usr
+override INSTALL_HDR_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_cortexa9_build/src/main/filesystem/usr
 $(call show_info,.kernelvariables: Using cached INSTALL_HDR_PATH=$(INSTALL_HDR_PATH))
 endif
 ifeq ($(INSTALL_MOD_PATH),)
-override INSTALL_MOD_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_armp7_build/src/main/filesystem
+override INSTALL_MOD_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_cortexa9_build/src/main/filesystem
 $(call show_info,.kernelvariables: Using cached INSTALL_MOD_PATH=$(INSTALL_MOD_PATH))
 endif
 override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
@@ -71,7 +71,7 @@ export INSTALL_MOD_STRIP
 CONFIG_DEBUG_SECTION_MISMATCH ?= y
 export CONFIG_DEBUG_SECTION_MISMATCH
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.armp7
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
 
 # Enable diffconfig output by default. Comment the following line in
 # <KGW>/templates/kbuild/kernelvariables to disable.
@@ -79,11 +79,5 @@ kgw_enable_diffconfig_output = y
 
 # Possibly, variables specified in $(kernelvariables_extra) will follow here:
 
-# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
-override DOCSIS_SOC := PUMA7
-export DOCSIS_SOC
-
-# KCFLAGS is exported because it is included in $(kernelvariables_extra)
-override KCFLAGS := -mno-unaligned-access
-export KCFLAGS
+# No variables exported via $(kernelvariables_extra)
 

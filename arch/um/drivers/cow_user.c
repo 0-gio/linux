@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2007 Jeff Dike (jdike@{linux.intel,addtoit}.com)
+ * Licensed under the GPL
  */
 
 /*
@@ -15,15 +15,8 @@
 #include "cow.h"
 #include "cow_sys.h"
 
-/*
- * arch/um/Makefile remaps strrchr to kernel_strrchr; call the kernel
- * name directly to avoid glibc >= 2.43's C23 strrchr macro.
- */
-char *kernel_strrchr(const char *, int);
-
 #define PATH_LEN_V1 256
 
-/* unsigned time_t works until year 2106 */
 typedef __u32 time32_t;
 
 struct cow_header_v1 {
@@ -159,7 +152,7 @@ static int absolutize(char *to, int size, char *from)
 			   errno);
 		return -1;
 	}
-	slash = kernel_strrchr(from, '/');
+	slash = strrchr(from, '/');
 	if (slash != NULL) {
 		*slash = '\0';
 		if (chdir(from)) {
@@ -204,7 +197,7 @@ int write_cow_header(char *cow_file, int fd, char *backing_file,
 		     int sectorsize, int alignment, unsigned long long *size)
 {
 	struct cow_header_v3 *header;
-	long long modtime;
+	unsigned long modtime;
 	int err;
 
 	err = cow_seek_file(fd, 0);
@@ -283,7 +276,7 @@ int file_reader(__u64 offset, char *buf, int len, void *arg)
 
 int read_cow_header(int (*reader)(__u64, char *, int, void *), void *arg,
 		    __u32 *version_out, char **backing_file_out,
-		    long long *mtime_out, unsigned long long *size_out,
+		    time_t *mtime_out, unsigned long long *size_out,
 		    int *sectorsize_out, __u32 *align_out,
 		    int *bitmap_offset_out)
 {
@@ -370,7 +363,7 @@ int read_cow_header(int (*reader)(__u64, char *, int, void *), void *arg,
 
 		/*
 		 * this was used until Dec2005 - 64bits are needed to represent
-		 * 2106+. I.e. we can safely do this truncating cast.
+		 * 2038+. I.e. we can safely do this truncating cast.
 		 *
 		 * Additionally, we must use be32toh() instead of be64toh(), since
 		 * the program used to use the former (tested - I got mtime

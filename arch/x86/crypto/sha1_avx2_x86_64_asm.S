@@ -62,11 +62,11 @@
  *Visit http://software.intel.com/en-us/articles/
  *and refer to improving-the-performance-of-the-secure-hash-algorithm-1/
  *
- *Updates 20-byte SHA-1 record at start of 'state', from 'input', for
- *even number of 'blocks' consecutive 64-byte blocks.
+ *Updates 20-byte SHA-1 record in 'hash' for even number of
+ *'num_blocks' consecutive 64-byte blocks
  *
  *extern "C" void sha1_transform_avx2(
- *	struct sha1_state *state, const u8* input, int blocks );
+ *	int *hash, const char* input, size_t num_blocks );
  */
 
 #include <linux/linkage.h>
@@ -89,7 +89,7 @@
 #define	REG_RE	%rdx
 #define	REG_RTA	%r12
 #define	REG_RTB	%rbx
-#define	REG_T1	%r11d
+#define	REG_T1	%ebp
 #define	xmm_mov	vmovups
 #define	avx2_zeroupper	vzeroupper
 #define	RND_F1	1
@@ -634,9 +634,10 @@ _loop3:
  * param: function's name
  */
 .macro SHA1_VECTOR_ASM  name
-	SYM_FUNC_START(\name)
+	ENTRY(\name)
 
 	push	%rbx
+	push	%rbp
 	push	%r12
 	push	%r13
 	push	%r14
@@ -645,9 +646,9 @@ _loop3:
 	RESERVE_STACK  = (W_SIZE*4 + 8+24)
 
 	/* Align stack */
-	push	%rbp
-	mov	%rsp, %rbp
+	mov	%rsp, %rbx
 	and	$~(0x20-1), %rsp
+	push	%rbx
 	sub	$RESERVE_STACK, %rsp
 
 	avx2_zeroupper
@@ -665,18 +666,19 @@ _loop3:
 
 	avx2_zeroupper
 
-	mov	%rbp, %rsp
-	pop	%rbp
+	add	$RESERVE_STACK, %rsp
+	pop	%rsp
 
 	pop	%r15
 	pop	%r14
 	pop	%r13
 	pop	%r12
+	pop	%rbp
 	pop	%rbx
 
-	RET
+	ret
 
-	SYM_FUNC_END(\name)
+	ENDPROC(\name)
 .endm
 
 .section .rodata
