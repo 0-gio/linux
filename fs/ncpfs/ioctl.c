@@ -15,7 +15,6 @@
 #include <linux/time.h>
 #include <linux/mm.h>
 #include <linux/mount.h>
-#include <linux/slab.h>
 #include <linux/highuid.h>
 #include <linux/smp_lock.h>
 #include <linux/vmalloc.h>
@@ -224,8 +223,10 @@ ncp_set_charsets(struct ncp_server* server, struct ncp_nls_ioctl __user *arg)
 	oldset_io = server->nls_io;
 	server->nls_io = iocharset;
 
-	unload_nls(oldset_cp);
-	unload_nls(oldset_io);
+	if (oldset_cp)
+		unload_nls(oldset_cp);
+	if (oldset_io)
+		unload_nls(oldset_io);
 
 	return 0;
 }
@@ -261,9 +262,9 @@ ncp_get_charsets(struct ncp_server* server, struct ncp_nls_ioctl __user *arg)
 }
 #endif /* CONFIG_NCPFS_NLS */
 
-static long __ncp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static int __ncp_ioctl(struct inode *inode, struct file *filp,
+	      unsigned int cmd, unsigned long arg)
 {
-	struct inode *inode = filp->f_dentry->d_inode;
 	struct ncp_server *server = NCP_SERVER(inode);
 	int result;
 	struct ncp_ioctl_request request;
@@ -441,7 +442,7 @@ static long __ncp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			if (dentry) {
 				struct inode* s_inode = dentry->d_inode;
 				
-				if (s_inode) {
+				if (inode) {
 					NCP_FINFO(s_inode)->volNumber = vnum;
 					NCP_FINFO(s_inode)->dirEntNum = de;
 					NCP_FINFO(s_inode)->DosDirNum = dosde;
@@ -836,16 +837,16 @@ static int ncp_ioctl_need_write(unsigned int cmd)
 	case NCP_IOC_SETROOT:
 		return 0;
 	default:
-		/* unknown IOCTL command, assume write */
+		/* unkown IOCTL command, assume write */
 		return 1;
 	}
 }
 
-long ncp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+int ncp_ioctl(struct inode *inode, struct file *filp,
+	      unsigned int cmd, unsigned long arg)
 {
-	long ret;
+	int ret;
 
-	lock_kernel();
 	if (ncp_ioctl_need_write(cmd)) {
 		/*
 		 * inside the ioctl(), any failures which
@@ -853,28 +854,24 @@ long ncp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		 * -EACCESS, so it seems consistent to keep
 		 *  that here.
 		 */
-		if (mnt_want_write(filp->f_path.mnt)) {
-			ret = -EACCES;
-			goto out;
-		}
+		if (mnt_want_write(filp->f_path.mnt))
+			return -EACCES;
 	}
-	ret = __ncp_ioctl(filp, cmd, arg);
+	ret = __ncp_ioctl(inode, filp, cmd, arg);
 	if (ncp_ioctl_need_write(cmd))
 		mnt_drop_write(filp->f_path.mnt);
-
-out:
-	unlock_kernel();
 	return ret;
 }
 
 #ifdef CONFIG_COMPAT
 long ncp_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	long ret;
+	struct inode *inode = file->f_path.dentry->d_inode;
+	int ret;
 
 	lock_kernel();
 	arg = (unsigned long) compat_ptr(arg);
-	ret = ncp_ioctl(file, cmd, arg);
+	ret = ncp_ioctl(inode, file, cmd, arg);
 	unlock_kernel();
 	return ret;
 }

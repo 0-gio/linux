@@ -12,7 +12,6 @@
 
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/nf_conntrack_tuple_common.h>
-#include <linux/list_nulls.h>
 
 /* A `tuple' is a structure containing the information to uniquely
   identify a connection.  ie. if two packets have the same tuple, they
@@ -26,7 +25,8 @@
 
 /* The protocol-specific manipulable parts of the tuple: always in
    network order! */
-union nf_conntrack_man_proto {
+union nf_conntrack_man_proto
+{
 	/* Add other protocols here. */
 	__be16 all;
 
@@ -51,7 +51,8 @@ union nf_conntrack_man_proto {
 };
 
 /* The manipulable part of the tuple. */
-struct nf_conntrack_man {
+struct nf_conntrack_man
+{
 	union nf_inet_addr u3;
 	union nf_conntrack_man_proto u;
 	/* Layer 3 protocol */
@@ -59,7 +60,8 @@ struct nf_conntrack_man {
 };
 
 /* This contains the information to distinguish a connection. */
-struct nf_conntrack_tuple {
+struct nf_conntrack_tuple
+{
 	struct nf_conntrack_man src;
 
 	/* These are the parts of the tuple which are fixed. */
@@ -97,7 +99,8 @@ struct nf_conntrack_tuple {
 	} dst;
 };
 
-struct nf_conntrack_tuple_mask {
+struct nf_conntrack_tuple_mask
+{
 	struct {
 		union nf_inet_addr u3;
 		union nf_conntrack_man_proto u;

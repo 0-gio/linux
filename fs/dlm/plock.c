@@ -11,7 +11,6 @@
 #include <linux/poll.h>
 #include <linux/dlm.h>
 #include <linux/dlm_plock.h>
-#include <linux/slab.h>
 
 #include "dlm_internal.h"
 #include "lockspace.h"
@@ -83,7 +82,7 @@ int dlm_posix_lock(dlm_lockspace_t *lockspace, u64 number, struct file *file,
 	if (!ls)
 		return -EINVAL;
 
-	xop = kzalloc(sizeof(*xop), GFP_NOFS);
+	xop = kzalloc(sizeof(*xop), GFP_KERNEL);
 	if (!xop) {
 		rv = -ENOMEM;
 		goto out;
@@ -144,7 +143,7 @@ out:
 }
 EXPORT_SYMBOL_GPL(dlm_posix_lock);
 
-/* Returns failure iff a successful lock operation should be canceled */
+/* Returns failure iff a succesful lock operation should be canceled */
 static int dlm_plock_callback(struct plock_op *op)
 {
 	struct file *file;
@@ -212,7 +211,7 @@ int dlm_posix_unlock(dlm_lockspace_t *lockspace, u64 number, struct file *file,
 	if (!ls)
 		return -EINVAL;
 
-	op = kzalloc(sizeof(*op), GFP_NOFS);
+	op = kzalloc(sizeof(*op), GFP_KERNEL);
 	if (!op) {
 		rv = -ENOMEM;
 		goto out;
@@ -267,7 +266,7 @@ int dlm_posix_get(dlm_lockspace_t *lockspace, u64 number, struct file *file,
 	if (!ls)
 		return -EINVAL;
 
-	op = kzalloc(sizeof(*op), GFP_NOFS);
+	op = kzalloc(sizeof(*op), GFP_KERNEL);
 	if (!op) {
 		rv = -ENOMEM;
 		goto out;

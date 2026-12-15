@@ -110,9 +110,7 @@ spufs_setattr(struct dentry *dentry, struct iattr *attr)
 	if ((attr->ia_valid & ATTR_SIZE) &&
 	    (attr->ia_size != inode->i_size))
 		return -EINVAL;
-	setattr_copy(inode, attr);
-	mark_inode_dirty(inode);
-	return 0;
+	return inode_setattr(inode, attr);
 }
 
 
@@ -121,7 +119,7 @@ spufs_new_file(struct super_block *sb, struct dentry *dentry,
 		const struct file_operations *fops, int mode,
 		size_t size, struct spu_context *ctx)
 {
-	static const struct inode_operations spufs_file_iops = {
+	static struct inode_operations spufs_file_iops = {
 		.setattr = spufs_setattr,
 	};
 	struct inode *inode;
@@ -143,14 +141,15 @@ out:
 }
 
 static void
-spufs_evict_inode(struct inode *inode)
+spufs_delete_inode(struct inode *inode)
 {
 	struct spufs_inode_info *ei = SPUFS_I(inode);
-	end_writeback(inode);
+
 	if (ei->i_ctx)
 		put_spu_context(ei->i_ctx);
 	if (ei->i_gang)
 		put_spu_gang(ei->i_gang);
+	clear_inode(inode);
 }
 
 static void spufs_prune_dir(struct dentry *dir)
@@ -252,7 +251,7 @@ const struct file_operations spufs_context_fops = {
 	.llseek		= dcache_dir_lseek,
 	.read		= generic_read_dir,
 	.readdir	= dcache_readdir,
-	.fsync		= noop_fsync,
+	.fsync		= simple_sync_file,
 };
 EXPORT_SYMBOL_GPL(spufs_context_fops);
 
@@ -774,11 +773,12 @@ static int
 spufs_fill_super(struct super_block *sb, void *data, int silent)
 {
 	struct spufs_sb_info *info;
-	static const struct super_operations s_ops = {
+	static struct super_operations s_ops = {
 		.alloc_inode = spufs_alloc_inode,
 		.destroy_inode = spufs_destroy_inode,
 		.statfs = simple_statfs,
-		.evict_inode = spufs_evict_inode,
+		.delete_inode = spufs_delete_inode,
+		.drop_inode = generic_delete_inode,
 		.show_options = generic_show_options,
 	};
 

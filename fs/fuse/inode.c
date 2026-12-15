@@ -14,7 +14,6 @@
 #include <linux/seq_file.h>
 #include <linux/init.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/parser.h>
 #include <linux/statfs.h>
 #include <linux/random.h>
@@ -29,33 +28,9 @@ static struct kmem_cache *fuse_inode_cachep;
 struct list_head fuse_conn_list;
 DEFINE_MUTEX(fuse_mutex);
 
-static int set_global_limit(const char *val, struct kernel_param *kp);
-
-unsigned max_user_bgreq;
-module_param_call(max_user_bgreq, set_global_limit, param_get_uint,
-		  &max_user_bgreq, 0644);
-__MODULE_PARM_TYPE(max_user_bgreq, "uint");
-MODULE_PARM_DESC(max_user_bgreq,
- "Global limit for the maximum number of backgrounded requests an "
- "unprivileged user can set");
-
-unsigned max_user_congthresh;
-module_param_call(max_user_congthresh, set_global_limit, param_get_uint,
-		  &max_user_congthresh, 0644);
-__MODULE_PARM_TYPE(max_user_congthresh, "uint");
-MODULE_PARM_DESC(max_user_congthresh,
- "Global limit for the maximum congestion threshold an "
- "unprivileged user can set");
-
 #define FUSE_SUPER_MAGIC 0x65735546
 
 #define FUSE_DEFAULT_BLKSIZE 512
-
-/** Maximum number of outstanding background requests */
-#define FUSE_DEFAULT_MAX_BACKGROUND 12
-
-/** Congestion starts at 75% of maximum */
-#define FUSE_DEFAULT_CONGESTION_THRESHOLD (FUSE_DEFAULT_MAX_BACKGROUND * 3 / 4)
 
 struct fuse_mount_data {
 	int fd;
@@ -122,10 +97,8 @@ void fuse_send_forget(struct fuse_conn *fc, struct fuse_req *req,
 	fuse_request_send_noreply(fc, req);
 }
 
-static void fuse_evict_inode(struct inode *inode)
+static void fuse_clear_inode(struct inode *inode)
 {
-	truncate_inode_pages(&inode->i_data, 0);
-	end_writeback(inode);
 	if (inode->i_sb->s_flags & MS_ACTIVE) {
 		struct fuse_conn *fc = get_fuse_conn(inode);
 		struct fuse_inode *fi = get_fuse_inode(inode);
@@ -140,6 +113,14 @@ static int fuse_remount_fs(struct super_block *sb, int *flags, char *data)
 		return -EINVAL;
 
 	return 0;
+}
+
+void fuse_truncate(struct address_space *mapping, loff_t offset)
+{
+	/* See vmtruncate() */
+	unmap_mapping_range(mapping, offset + PAGE_SIZE - 1, 0, 1);
+	truncate_inode_pages(mapping, offset);
+	unmap_mapping_range(mapping, offset + PAGE_SIZE - 1, 0, 1);
 }
 
 void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
@@ -199,7 +180,8 @@ void fuse_change_attributes(struct inode *inode, struct fuse_attr *attr,
 	spin_unlock(&fc->lock);
 
 	if (S_ISREG(inode->i_mode) && oldsize != attr->size) {
-		truncate_pagecache(inode, oldsize, attr->size);
+		if (attr->size < oldsize)
+			fuse_truncate(inode->i_mapping, attr->size);
 		invalidate_inode_pages2(inode->i_mapping);
 	}
 }
@@ -535,8 +517,6 @@ void fuse_conn_init(struct fuse_conn *fc)
 	INIT_LIST_HEAD(&fc->bg_queue);
 	INIT_LIST_HEAD(&fc->entry);
 	atomic_set(&fc->num_waiting, 0);
-	fc->max_background = FUSE_DEFAULT_MAX_BACKGROUND;
-	fc->congestion_threshold = FUSE_DEFAULT_CONGESTION_THRESHOLD;
 	fc->khctr = 0;
 	fc->polled_files = RB_ROOT;
 	fc->reqctr = 0;
@@ -738,7 +718,7 @@ static const struct export_operations fuse_export_operations = {
 static const struct super_operations fuse_super_operations = {
 	.alloc_inode    = fuse_alloc_inode,
 	.destroy_inode  = fuse_destroy_inode,
-	.evict_inode	= fuse_evict_inode,
+	.clear_inode	= fuse_clear_inode,
 	.drop_inode	= generic_delete_inode,
 	.remount_fs	= fuse_remount_fs,
 	.put_super	= fuse_put_super,
@@ -746,54 +726,6 @@ static const struct super_operations fuse_super_operations = {
 	.statfs		= fuse_statfs,
 	.show_options	= fuse_show_options,
 };
-
-static void sanitize_global_limit(unsigned *limit)
-{
-	if (*limit == 0)
-		*limit = ((num_physpages << PAGE_SHIFT) >> 13) /
-			 sizeof(struct fuse_req);
-
-	if (*limit >= 1 << 16)
-		*limit = (1 << 16) - 1;
-}
-
-static int set_global_limit(const char *val, struct kernel_param *kp)
-{
-	int rv;
-
-	rv = param_set_uint(val, kp);
-	if (rv)
-		return rv;
-
-	sanitize_global_limit((unsigned *)kp->arg);
-
-	return 0;
-}
-
-static void process_init_limits(struct fuse_conn *fc, struct fuse_init_out *arg)
-{
-	int cap_sys_admin = capable(CAP_SYS_ADMIN);
-
-	if (arg->minor < 13)
-		return;
-
-	sanitize_global_limit(&max_user_bgreq);
-	sanitize_global_limit(&max_user_congthresh);
-
-	if (arg->max_background) {
-		fc->max_background = arg->max_background;
-
-		if (!cap_sys_admin && fc->max_background > max_user_bgreq)
-			fc->max_background = max_user_bgreq;
-	}
-	if (arg->congestion_threshold) {
-		fc->congestion_threshold = arg->congestion_threshold;
-
-		if (!cap_sys_admin &&
-		    fc->congestion_threshold > max_user_congthresh)
-			fc->congestion_threshold = max_user_congthresh;
-	}
-}
 
 static void process_init_reply(struct fuse_conn *fc, struct fuse_req *req)
 {
@@ -803,8 +735,6 @@ static void process_init_reply(struct fuse_conn *fc, struct fuse_req *req)
 		fc->conn_error = 1;
 	else {
 		unsigned long ra_pages;
-
-		process_init_limits(fc, arg);
 
 		if (arg->minor >= 6) {
 			ra_pages = arg->max_readahead / PAGE_CACHE_SIZE;
@@ -852,7 +782,7 @@ static void fuse_send_init(struct fuse_conn *fc, struct fuse_req *req)
 	req->in.args[0].size = sizeof(*arg);
 	req->in.args[0].value = arg;
 	req->out.numargs = 1;
-	/* Variable length argument used for backward compatibility
+	/* Variable length arguement used for backward compatibility
 	   with interface version < 7.5.  Rest of init_out is zeroed
 	   by do_get_request(), so a short reply is not a problem */
 	req->out.argvar = 1;
@@ -871,7 +801,6 @@ static int fuse_bdi_init(struct fuse_conn *fc, struct super_block *sb)
 {
 	int err;
 
-	fc->bdi.name = "fuse";
 	fc->bdi.ra_pages = (VM_MAX_READAHEAD * 1024) / PAGE_CACHE_SIZE;
 	fc->bdi.unplug_io_fn = default_unplug_io_fn;
 	/* fuse does it's own writeback accounting */
@@ -963,8 +892,6 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
 	err = fuse_bdi_init(fc, sb);
 	if (err)
 		goto err_put_conn;
-
-	sb->s_bdi = &fc->bdi;
 
 	/* Handle umasking inside the fuse code */
 	if (sb->s_flags & MS_POSIXACL)
@@ -1219,9 +1146,6 @@ static int __init fuse_init(void)
 	res = fuse_ctl_init();
 	if (res)
 		goto err_sysfs_cleanup;
-
-	sanitize_global_limit(&max_user_bgreq);
-	sanitize_global_limit(&max_user_congthresh);
 
 	return 0;
 

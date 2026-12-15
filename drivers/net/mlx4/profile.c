@@ -32,7 +32,7 @@
  * SOFTWARE.
  */
 
-#include <linux/slab.h>
+#include <linux/init.h>
 
 #include "mlx4.h"
 #include "fw.h"

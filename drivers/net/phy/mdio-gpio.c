@@ -139,7 +139,7 @@ out:
 	return NULL;
 }
 
-static void mdio_gpio_bus_deinit(struct device *dev)
+static void __devinit mdio_gpio_bus_deinit(struct device *dev)
 {
 	struct mii_bus *bus = dev_get_drvdata(dev);
 	struct mdio_gpio_info *bitbang = bus->priv;
@@ -188,7 +188,7 @@ static int __devexit mdio_gpio_remove(struct platform_device *pdev)
 
 #ifdef CONFIG_OF_GPIO
 
-static int __devinit mdio_ofgpio_probe(struct platform_device *ofdev,
+static int __devinit mdio_ofgpio_probe(struct of_device *ofdev,
                                         const struct of_device_id *match)
 {
 	struct mdio_gpio_platform_data *pdata;
@@ -199,21 +199,21 @@ static int __devinit mdio_ofgpio_probe(struct platform_device *ofdev,
 	if (!pdata)
 		return -ENOMEM;
 
-	ret = of_get_gpio(ofdev->dev.of_node, 0);
+	ret = of_get_gpio(ofdev->node, 0);
 	if (ret < 0)
 		goto out_free;
 	pdata->mdc = ret;
 
-	ret = of_get_gpio(ofdev->dev.of_node, 1);
+	ret = of_get_gpio(ofdev->node, 1);
 	if (ret < 0)
 		goto out_free;
 	pdata->mdio = ret;
 
 	new_bus = mdio_gpio_bus_init(&ofdev->dev, pdata, pdata->mdc);
 	if (!new_bus)
-		goto out_free;
+		return -ENODEV;
 
-	ret = of_mdiobus_register(new_bus, ofdev->dev.of_node);
+	ret = of_mdiobus_register(new_bus, ofdev->node);
 	if (ret)
 		mdio_gpio_bus_deinit(&ofdev->dev);
 
@@ -224,7 +224,7 @@ out_free:
 	return -ENODEV;
 }
 
-static int __devexit mdio_ofgpio_remove(struct platform_device *ofdev)
+static int __devexit mdio_ofgpio_remove(struct of_device *ofdev)
 {
 	mdio_gpio_bus_destroy(&ofdev->dev);
 	kfree(ofdev->dev.platform_data);
@@ -238,14 +238,10 @@ static struct of_device_id mdio_ofgpio_match[] = {
 	},
 	{},
 };
-MODULE_DEVICE_TABLE(of, mdio_ofgpio_match);
 
 static struct of_platform_driver mdio_ofgpio_driver = {
-	.driver = {
-		.name = "mdio-gpio",
-		.owner = THIS_MODULE,
-		.of_match_table = mdio_ofgpio_match,
-	},
+	.name = "mdio-gpio",
+	.match_table = mdio_ofgpio_match,
 	.probe = mdio_ofgpio_probe,
 	.remove = __devexit_p(mdio_ofgpio_remove),
 };

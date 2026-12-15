@@ -16,7 +16,6 @@
  */
 
 #include <linux/mISDNif.h>
-#include <linux/slab.h>
 #include "core.h"
 
 static u_int	*debug;
@@ -416,7 +415,7 @@ data_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 }
 
 static int data_sock_setsockopt(struct socket *sock, int level, int optname,
-	char __user *optval, unsigned int len)
+	char __user *optval, int len)
 {
 	struct sock *sk = sock->sk;
 	int err = 0, opt = 0;
@@ -780,7 +779,7 @@ base_sock_create(struct net *net, struct socket *sock, int protocol)
 }
 
 static int
-mISDN_sock_create(struct net *net, struct socket *sock, int proto, int kern)
+mISDN_sock_create(struct net *net, struct socket *sock, int proto)
 {
 	int err = -EPROTONOSUPPORT;
 
@@ -809,7 +808,8 @@ mISDN_sock_create(struct net *net, struct socket *sock, int proto, int kern)
 	return err;
 }
 
-static const struct net_proto_family mISDN_sock_family_ops = {
+static struct
+net_proto_family mISDN_sock_family_ops = {
 	.owner  = THIS_MODULE,
 	.family = PF_ISDN,
 	.create = mISDN_sock_create,

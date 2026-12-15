@@ -34,11 +34,12 @@ static struct pernet_operations br_net_ops = {
 
 static int __init br_init(void)
 {
+#if !defined(CONFIG_HYBRID_BRIDGE_SUPPORT)
 	int err;
 
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
-		pr_err("bridge: can't register sap for STP\n");
+		printk(KERN_ERR "bridge: can't register sap for STP\n");
 		return err;
 	}
 
@@ -63,6 +64,7 @@ static int __init br_init(void)
 		goto err_out4;
 
 	brioctl_set(br_ioctl_deviceless_stub);
+	br_handle_frame_hook = br_handle_frame;
 
 #if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
@@ -80,10 +82,14 @@ err_out1:
 err_out:
 	stp_proto_unregister(&br_stp_proto);
 	return err;
+#else
+    return 0;
+#endif
 }
 
 static void __exit br_deinit(void)
 {
+#if !defined(CONFIG_HYBRID_BRIDGE_SUPPORT)
 	stp_proto_unregister(&br_stp_proto);
 
 	br_netlink_fini();
@@ -99,7 +105,9 @@ static void __exit br_deinit(void)
 	br_fdb_test_addr_hook = NULL;
 #endif
 
+	br_handle_frame_hook = NULL;
 	br_fdb_fini();
+#endif
 }
 
 EXPORT_SYMBOL(br_should_route_hook);

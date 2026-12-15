@@ -1,5 +1,5 @@
 /*
- * Aic94xx SAS/SATA driver hardware registers definitions.
+ * Aic94xx SAS/SATA driver hardware registers defintions.
  *
  * Copyright (C) 2004 Adaptec, Inc.  All rights reserved.
  * Copyright (C) 2004 David Chaw <david_chaw@adaptec.com>
@@ -27,7 +27,7 @@
  * along with the aic94xx driver; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *
- * $Id: //depot/aic94xx/aic94xx_reg_def.h#27 $
+ * $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/scsi/aic94xx/aic94xx_reg_def.h#1 $
  *
  */
 

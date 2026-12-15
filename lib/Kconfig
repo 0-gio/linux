@@ -7,9 +7,6 @@ config BINARY_PRINTF
 
 menu "Library routines"
 
-config RAID6_PQ
-	tristate
-
 config BITREVERSE
 	tristate
 
@@ -106,6 +103,12 @@ config LZO_COMPRESS
 config LZO_DECOMPRESS
 	tristate
 
+config LZMA_COMPRESS
+    tristate
+
+config LZMA_DECOMPRESS
+    tristate
+
 #
 # These all provide a common interface (hence the apparent duplication with
 # ZLIB_INFLATE; DECOMPRESS_GZIP is just a wrapper.)
@@ -118,10 +121,6 @@ config DECOMPRESS_BZIP2
 	tristate
 
 config DECOMPRESS_LZMA
-	tristate
-
-config DECOMPRESS_LZO
-	select LZO_DECOMPRESS
 	tristate
 
 #
@@ -163,9 +162,6 @@ config TEXTSEARCH_BM
 config TEXTSEARCH_FSM
 	tristate
 
-config BTREE
-	boolean
-
 config HAS_IOMEM
 	boolean
 	depends on !NO_IOMEM
@@ -183,6 +179,9 @@ config HAS_DMA
 
 config CHECK_SIGNATURE
 	bool
+
+config HAVE_LMB
+	boolean
 
 config CPUMASK_OFFSTACK
 	bool "Force CPU masks off stack" if DEBUG_PER_CPU_MAPS
@@ -206,8 +205,5 @@ config NLATTR
 #
 config GENERIC_ATOMIC64
        bool
-
-config LRU_CACHE
-	tristate
 
 endmenu

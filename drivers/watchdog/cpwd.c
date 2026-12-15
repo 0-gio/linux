@@ -24,7 +24,6 @@
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/timer.h>
-#include <linux/slab.h>
 #include <linux/smp_lock.h>
 #include <linux/io.h>
 #include <linux/of.h>
@@ -404,7 +403,7 @@ static int cpwd_release(struct inode *inode, struct file *file)
 
 static long cpwd_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	static const struct watchdog_info info = {
+	static struct watchdog_info info = {
 		.options		= WDIOF_SETTIMEOUT,
 		.firmware_version	= 1,
 		.identity		= DRIVER_NAME,
@@ -526,7 +525,7 @@ static const struct file_operations cpwd_fops = {
 	.release =		cpwd_release,
 };
 
-static int __devinit cpwd_probe(struct platform_device *op,
+static int __devinit cpwd_probe(struct of_device *op,
 				const struct of_device_id *match)
 {
 	struct device_node *options;
@@ -545,7 +544,7 @@ static int __devinit cpwd_probe(struct platform_device *op,
 		goto out;
 	}
 
-	p->irq = op->archdata.irqs[0];
+	p->irq = op->irqs[0];
 
 	spin_lock_init(&p->lock);
 
@@ -577,7 +576,7 @@ static int __devinit cpwd_probe(struct platform_device *op,
 	 * interrupt_mask register cannot be written, so no timer
 	 * interrupts can be masked within the PLD.
 	 */
-	str_prop = of_get_property(op->dev.of_node, "model", NULL);
+	str_prop = of_get_property(op->node, "model", NULL);
 	p->broken = (str_prop && !strcmp(str_prop, WD_BADMODEL));
 
 	if (!p->enabled)
@@ -639,7 +638,7 @@ out_free:
 	goto out;
 }
 
-static int __devexit cpwd_remove(struct platform_device *op)
+static int __devexit cpwd_remove(struct of_device *op)
 {
 	struct cpwd *p = dev_get_drvdata(&op->dev);
 	int i;
@@ -677,23 +676,20 @@ static const struct of_device_id cpwd_match[] = {
 MODULE_DEVICE_TABLE(of, cpwd_match);
 
 static struct of_platform_driver cpwd_driver = {
-	.driver = {
-		.name = DRIVER_NAME,
-		.owner = THIS_MODULE,
-		.of_match_table = cpwd_match,
-	},
+	.name		= DRIVER_NAME,
+	.match_table	= cpwd_match,
 	.probe		= cpwd_probe,
 	.remove		= __devexit_p(cpwd_remove),
 };
 
 static int __init cpwd_init(void)
 {
-	return of_register_platform_driver(&cpwd_driver);
+	return of_register_driver(&cpwd_driver, &of_bus_type);
 }
 
 static void __exit cpwd_exit(void)
 {
-	of_unregister_platform_driver(&cpwd_driver);
+	of_unregister_driver(&cpwd_driver);
 }
 
 module_init(cpwd_init);

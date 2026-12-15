@@ -279,7 +279,6 @@
 #include <linux/stat.h>
 #include <linux/delay.h>
 #include <linux/io.h>
-#include <linux/slab.h>
 #include <scsi/scsicam.h>
 
 #include <asm/system.h>
@@ -298,7 +297,7 @@ MODULE_LICENSE("GPL");
 #endif
 
   
-#define VERSION          "$Revision: 5.51 $"
+#define VERSION          "$Revision: #1 $"
 
 /* START OF USER DEFINABLE OPTIONS */
 

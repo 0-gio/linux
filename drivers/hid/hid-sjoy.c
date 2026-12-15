@@ -27,7 +27,6 @@
 /* #define DEBUG */
 
 #include <linux/input.h>
-#include <linux/slab.h>
 #include <linux/usb.h>
 #include <linux/hid.h>
 #include "hid-ids.h"
@@ -164,12 +163,12 @@ static struct hid_driver sjoy_driver = {
 	.probe = sjoy_probe,
 };
 
-static int __init sjoy_init(void)
+static int sjoy_init(void)
 {
 	return hid_register_driver(&sjoy_driver);
 }
 
-static void __exit sjoy_exit(void)
+static void sjoy_exit(void)
 {
 	hid_unregister_driver(&sjoy_driver);
 }

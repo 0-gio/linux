@@ -87,26 +87,19 @@ enum swarm_rtc_type {
 
 enum swarm_rtc_type swarm_rtc_type;
 
-void read_persistent_clock(struct timespec *ts)
+unsigned long read_persistent_clock(void)
 {
-	unsigned long sec;
-
 	switch (swarm_rtc_type) {
 	case RTC_XICOR:
-		sec = xicor_get_time();
-		break;
+		return xicor_get_time();
 
 	case RTC_M4LT81:
-		sec = m41t81_get_time();
-		break;
+		return m41t81_get_time();
 
 	case RTC_NONE:
 	default:
-		sec = mktime(2000, 1, 1, 0, 0, 0);
-		break;
+		return mktime(2000, 1, 1, 0, 0, 0);
 	}
-	ts->tv_sec = sec;
-	ts->tv_nsec = 0;
 }
 
 int rtc_mips_set_time(unsigned long sec)
@@ -145,14 +138,15 @@ void __init plat_mem_setup(void)
 
 #ifdef CONFIG_VT
 	screen_info = (struct screen_info) {
-		.orig_video_page	= 52,
-		.orig_video_mode	= 3,
-		.orig_video_cols	= 80,
-		.flags			= 12,
-		.orig_video_ega_bx	= 3,
-		.orig_video_lines	= 25,
-		.orig_video_isVGA	= 0x22,
-		.orig_video_points	= 16,
+		0, 0,           /* orig-x, orig-y */
+		0,              /* unused */
+		52,             /* orig_video_page */
+		3,              /* orig_video_mode */
+		80,             /* orig_video_cols */
+		4626, 3, 9,     /* unused, ega_bx, unused */
+		25,             /* orig_video_lines */
+		0x22,           /* orig_video_isVGA */
+		16              /* orig_video_points */
        };
        /* XXXKW for CFE, get lines/cols from environment */
 #endif

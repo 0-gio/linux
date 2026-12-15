@@ -1,4 +1,4 @@
-/* $Id: isdnl2.c,v 2.30.2.4 2004/02/11 13:21:34 keil Exp $
+/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/isdnl2.c#1 $
  *
  * Author       Karsten Keil
  *              based on the teles driver from Jan den Ouden
@@ -16,11 +16,10 @@
  */
 
 #include <linux/init.h>
-#include <linux/gfp.h>
 #include "hisax.h"
 #include "isdnl2.h"
 
-const char *l2_revision = "$Revision: 2.30.2.4 $";
+const char *l2_revision = "$Revision: #1 $";
 
 static void l2m_debug(struct FsmInst *fi, char *fmt, ...);
 
@@ -1624,6 +1623,8 @@ static struct FsmNode L2FnList[] __initdata =
 	{ST_L2_8, EV_L1_DEACTIVATE, l2_persistent_da},
 };
 
+#define L2_FN_COUNT (sizeof(L2FnList)/sizeof(struct FsmNode))
+
 static void
 isdnl2_l1l2(struct PStack *st, int pr, void *arg)
 {
@@ -1835,7 +1836,7 @@ Isdnl2New(void)
 	l2fsm.event_count = L2_EVENT_COUNT;
 	l2fsm.strEvent = strL2Event;
 	l2fsm.strState = strL2State;
-	return FsmNew(&l2fsm, L2FnList, ARRAY_SIZE(L2FnList));
+	return FsmNew(&l2fsm, L2FnList, L2_FN_COUNT);
 }
 
 void
