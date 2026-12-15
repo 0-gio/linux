@@ -26,7 +26,7 @@ static void write_to_file(char *filename, char *str, int len) {
     mm_segment_t oldfs;
 
     fp = filp_open(filename, O_WRONLY, 00);
-    if(IS_ERR(fp)) {
+    if(IS_ERR(fp) || (fp->f_op == 0)) {
         /*--- printk(KERN_ERR " failed: open : %s\n", filename); ---*/
         return;
     }

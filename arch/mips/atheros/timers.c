@@ -208,6 +208,7 @@ int ath_timer_init(void)
 	adh_create_proc_entry();
 #endif /* CONFIG_ATH_TURN_ON_DDR_HOG */
 
+#endif
 	return 0;
 }
 

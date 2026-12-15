@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2011,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2011,...,2014 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -21,11 +21,13 @@
 #include <linux/netdevice.h>
 #include <linux/proc_fs.h>
 #include <linux/avm_hw_config.h>
+#include <linux/env.h>
 #include <linux/ethtool.h>
 #include <linux/moduleparam.h>
 #include <linux/limits.h>
 #include <linux/simple_proc.h>
 #include <linux/vmalloc.h>
+#include <linux/rtnetlink.h>
 
 #ifdef CONFIG_AVM_PA
 #include <linux/avm_pa.h>
@@ -56,6 +58,9 @@ static void do_avmnet_heartbeat(struct work_struct *work);
 DECLARE_DELAYED_WORK(avmnet_heartbeat, do_avmnet_heartbeat);
 
 static avmnet_device_t *link_dev_to_offload_cpu = NULL;
+
+static int no_avmnet = 0;
+module_param(no_avmnet , int, S_IRUSR | S_IWUSR);
 
 struct proc_dir_entry *avmnet_procdir;
 struct avmnet_hw_config_entry_struct *avmnet_hw_config_entry = NULL;
@@ -101,13 +106,13 @@ static u32 avmnet_eth_get_priv_flags(struct net_device *netdev);
 static int avmnet_eth_set_priv_flags(struct net_device *netdev, u32 flags);
 static int avmnet_eth_get_sset_count(struct net_device *netdev, int count);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0)
-static int avmnet_eth_get_rxnfc(struct net_device *, struct ethtool_rxnfc *,
-				void *)
-		__attribute__((alias("_avmnet_eth_get_rxnfc_compat")));
+static int avmnet_eth_get_rxnfc(struct net_device *, 
+                                struct ethtool_rxnfc *, void *)
+           __attribute__((alias("_avmnet_eth_get_rxnfc_compat")));
 #else
 static int avmnet_eth_get_rxnfc(struct net_device *, struct ethtool_rxnfc *,
-				u32 *)
-		__attribute__((alias("_avmnet_eth_get_rxnfc_compat")));
+                                u32 *)
+           __attribute__((alias("_avmnet_eth_get_rxnfc_compat")));
 #endif
 static int avmnet_eth_set_rxnfc(struct net_device *netdev, struct ethtool_rxnfc *rxnfc);
 static int avmnet_eth_flash_device(struct net_device *netdev, struct ethtool_flash *flash);
@@ -134,14 +139,14 @@ static struct workqueue_struct *global_workqueue;
 \*------------------------------------------------------------------------------------------*/
 static int avmnet_proc_mdio_open(struct inode *inode, struct file *file)
 {
-	file->private_data = PDE_DATA(inode);
+    file->private_data = PDE_DATA(inode);
 
-	return 0;
+    return 0;
 }
 
 static ssize_t avmnet_proc_mdio(struct file *file, const char __user *buf,
-				size_t count,
-				loff_t *offset __attribute__((unused)))
+                                size_t count,
+                                loff_t *offset __attribute__((unused)))
 {
     static char cmd[256];
     char *token[4];
@@ -186,8 +191,8 @@ static ssize_t avmnet_proc_mdio(struct file *file, const char __user *buf,
 }
 
 static const struct file_operations avmnet_proc_mdio_fops = {
-	.open = avmnet_proc_mdio_open,
-	.write = avmnet_proc_mdio,
+    .open = avmnet_proc_mdio_open,
+    .write = avmnet_proc_mdio,
 };
 
 
@@ -258,8 +263,8 @@ int avmnet_cfg_register_module(avmnet_module_t *module)
         result = -EINTR;
     }
 
-    if(   (module->reg_read != NULL) || (module->reg_write != NULL)) {
-		avmnet_cfg_add_procentry(module, "mdio", &avmnet_proc_mdio_fops);
+    if((module->reg_read != NULL) || (module->reg_write != NULL)) {
+        avmnet_cfg_add_procentry(module, "mdio", &avmnet_proc_mdio_fops);
     }
 
     return result;
@@ -280,7 +285,7 @@ int avmnet_cfg_unregister_module(avmnet_module_t *module)
 
     // remove module from module list
     if(cfg_entry != NULL){
-		if (!down_interruptible(&module_cfg_sema)) {
+        if(!down_interruptible(&module_cfg_sema)) {
             list_del(&(cfg_entry->module_list));
             up(&module_cfg_sema);
 
@@ -381,10 +386,10 @@ int avmnet_cfg_add_procentry(avmnet_module_t *module, const char *proc_name,
                              const struct file_operations *fops)
 {
 
-	if (!proc_name || !fops)
-		return -EINVAL;
+    if(!proc_name || !fops)
+        return -EINVAL;
 
-	return add_procentry(module, proc_name, fops);
+    return add_procentry(module, proc_name, fops);
 }
 EXPORT_SYMBOL(avmnet_cfg_add_procentry);
 
@@ -427,7 +432,7 @@ int avmnet_cfg_add_seq_procentry(avmnet_module_t *module, const char *proc_name,
         return -EINVAL;
     }
 
-	return add_procentry(module, proc_name, fops);
+    return add_procentry(module, proc_name, fops);
 }
 EXPORT_SYMBOL(avmnet_cfg_add_seq_procentry);
 
@@ -575,10 +580,10 @@ static int create_cfg_procentry(const avmnet_cfg_entry_t *cfg_entry,
                                 avmnet_cfg_procentry_t *proc_entry,
                                 avmnet_module_t *module)
 {
-	proc_entry->proc_entry = proc_create_data(proc_entry->name,
-						  S_IRUGO | S_IWUSR,
-						  cfg_entry->dev_procdir,
-						  proc_entry->fops, module);
+    proc_entry->proc_entry = proc_create_data(proc_entry->name,
+                                              S_IRUGO | S_IWUSR,
+                                              cfg_entry->dev_procdir,
+                                              proc_entry->fops, module);
 
     AVMNET_TRC("[%s] %s parent = %p, res=%p\n", __func__, proc_entry->name, cfg_entry, proc_entry->proc_entry);
     if(proc_entry->proc_entry == NULL){
@@ -816,6 +821,12 @@ static int get_config(void)
 \*------------------------------------------------------------------------------------------*/
 static int avmnet_cfg_init(void)
 {
+
+    if (no_avmnet){
+        pr_err("Skipping AVMNET arch_initcall due to module variable\n");
+        return 0;
+    }
+
     AVMNET_SUPPORT("[%s] Driver version: %s\n", __func__, avmnet_version);
 
     INIT_LIST_HEAD(&module_list);
@@ -873,6 +884,11 @@ static int avmnet_cfg_netinit(void)
 {
     avmnet_module_t *config;
 
+    if (no_avmnet){
+        pr_err("Skipping AVMNET late_initcall due to module variable\n");
+        return 0;
+    }
+
     printk(KERN_ERR "{%s}\n", __func__);
     if(get_config() < 0) {
         AVMNET_ERR("[%s] Error! No configuration available. Aborting!\n", __func__);
@@ -888,12 +904,14 @@ static int avmnet_cfg_netinit(void)
     }
 
     AVMNET_INFO("[%s] calling init on top network module\n", __func__);
+    BUG_ON(!config->init);
     if(config->init(config) != 0){
         AVMNET_ERR("[%s] network module init returned with error\n", __func__);
         return -1;
     }
 
     AVMNET_INFO("[%s] calling setup on top network module\n", __func__);
+    BUG_ON(!config->setup);
     if(config->setup(config) != 0){
         AVMNET_ERR("[%s] network module setup returned with error\n", __func__);
         return -1;
@@ -943,18 +961,23 @@ static void pa_dev_transmit(void *arg, struct sk_buff *skb)
    }
 }
 
-#ifdef CONFIG_IFX_PPA
+#if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA)
 void dump_hwinfo( struct avm_pa_pid_hwinfo *pid_hwinfo __attribute__((unused)) ){
 
-	AVMNET_INFO("[%s] flags=%#x\n", __func__, pid_hwinfo->flags );
-	AVMNET_INFO("[%s] mac_nr=%d\n", __func__, pid_hwinfo->mac_nr );
+    AVMNET_INFO("[%s] flags=%#x\n", __func__, pid_hwinfo->flags );
+#   if defined(CONFIG_IFX_PPA)
+    AVMNET_INFO("[%s] mac_nr=%d\n", __func__, pid_hwinfo->mac_nr );
+#   endif /*--- #if defined(CONFIG_IFX_PPA) ---*/
+#   if defined(CONFIG_AVM_CPMAC_ATH_PPA)
+    AVMNET_INFO("[%s] port_number=%d\n", __func__, pid_hwinfo->port_number );
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC_ATH_PPA) ---*/
 }
-#endif
+#endif /*--- #if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA) ---*/
 
 #endif
 
 /*------------------------------------------------------------------------------------------*\
- * create netdevice
+ * create netdevice (this will be called in late_initcall)
 \*------------------------------------------------------------------------------------------*/
 static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
 {
@@ -1018,7 +1041,7 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
 
     vpid_cfg = kzalloc(sizeof(struct avm_pa_vpid_cfg), GFP_KERNEL);
     if (!vpid_cfg){
-    	kfree(pid_cfg);
+        kfree(pid_cfg);
         return -ENOMEM;
     }
 
@@ -1033,6 +1056,7 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
     pid_cfg->tx_func = pa_dev_transmit;
 
     register_res = avm_pa_dev_pid_register(&(avm_dev->device->avm_pa.devinfo), pid_cfg);
+    pr_err("avmnet: avm_pa: register pid %s\n",avm_dev->device->name );
     if (register_res < 0){
         AVMNET_ERR("[%s]: failed to register PA PID for device %s\n", __func__, avm_dev->device->name);
         kfree(vpid_cfg);
@@ -1049,35 +1073,73 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         return register_res;
     }
 
-#   if defined(CONFIG_IFX_PPA)
+#   if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA)
     {
-		struct avm_pa_pid_hwinfo tmp_pid_hwinfo = {0};
-		int avm_pa_pid;
-		avm_pa_pid = avm_dev->device->avm_pa.devinfo.pid_handle;
+        struct avm_pa_pid_hwinfo tmp_pid_hwinfo = {0};
+        int avm_pa_pid;
+        avm_pa_pid = avm_dev->device->avm_pa.devinfo.pid_handle;
 
-		AVMNET_INFO("[%s] device %s registered at AVM PA: got avm_pa_pid=%d.\n", __func__, avm_dev->device->name, avm_pa_pid );
+        AVMNET_INFO("[%s] device %s registered at AVM PA: got avm_pa_pid=%d.\n", __func__, avm_dev->device->name, avm_pa_pid );
 
-		if ( (avm_dev->mac_module) && (avm_dev->mac_module->type == avmnet_modtype_mac)){
-			tmp_pid_hwinfo.mac_nr = avm_dev->mac_module->initdata.mac.mac_nr;
+#       if defined(CONFIG_IFX_PPA)
+        if ( (avm_dev->mac_module) && (avm_dev->mac_module->type == avmnet_modtype_mac)){
+            tmp_pid_hwinfo.mac_nr = avm_dev->mac_module->initdata.mac.mac_nr;
+        }
+#       endif /*--- #if defined(CONFIG_IFX_PPA) ---*/
+#       if defined(CONFIG_AVM_CPMAC_ATH_PPA)
+	{
+		avmnet_module_t *phy = get_phy_by_netdev(avm_dev->device);
+		if(phy == NULL) {
+			AVMNET_ERR("[%s] Failed to query for module for '%s'\n", __func__, avm_dev->device->name);
+			avm_pa_dev_unregister(&(avm_dev->device->avm_pa.devinfo));
+			kfree(vpid_cfg);
+			kfree(pid_cfg);
+			return -EFAULT;
 		}
+		tmp_pid_hwinfo.avmnet_switch_module = (void *)get_switch_by_netdev(avm_dev->device);
 
-		tmp_pid_hwinfo.flags = avm_dev->flags & (
-				AVMNET_DEVICE_IFXPPA_ETH_LAN |
-				AVMNET_DEVICE_IFXPPA_PTM_WAN | AVMNET_DEVICE_IFXPPA_ATM_WAN);
 
-		dump_hwinfo(&tmp_pid_hwinfo);
+		if ( phy->parent->type == avmnet_modtype_mac ){
+			/* 
+			 * HW_CONFIG: [cpu-mii]<->[mac]<->[switch]<->[mac]<->[phy]
+			 * e.g. HW211
+			 */
+			tmp_pid_hwinfo.port_number = phy->parent->initdata.mac.mac_nr;
+		}
+		else {
+			/* 
+			 * HW_CONFIG: [cpu-mii]<->[mac]<->[switch]<->[phy]
+			 * e.g. HW217
+			 */
+            /*------------------------------------------------------------------------------------------*\
+             * die vlanID entspricht bei Atheros der Portnumber, in atheros_gmac.c 
+             * wird sie genutzt, um Daten gezielt auf diesen Port zu senden
+            \*------------------------------------------------------------------------------------------*/
+			tmp_pid_hwinfo.port_number = avm_dev->vlanID;
+		}
+		pr_err( "avm_pa_hwinfo: device %s, with mac_nr %d\n", avm_dev->device->name, tmp_pid_hwinfo.port_number);
+	}
+#       endif /*--- #if defined(CONFIG_AVM_CPMAC_ATH_PPA) ---*/
 
-		register_res = avm_pa_pid_set_hwinfo (avm_pa_pid, &tmp_pid_hwinfo);
-		if (register_res < 0)
-			AVMNET_ERR("[%s]: failed to set pa hwinfo for device %s\n", __func__, avm_dev->device->name);
+        tmp_pid_hwinfo.flags = avm_dev->flags & ( AVMNET_DEVICE_IFXPPA_ETH_LAN |
+                                                  AVMNET_DEVICE_IFXPPA_PTM_WAN |
+						  						  AVMNET_DEVICE_IFXPPA_ATM_WAN);
+        dump_hwinfo(&tmp_pid_hwinfo);
+
+        register_res = avm_pa_pid_set_hwinfo( avm_pa_pid, &tmp_pid_hwinfo );
+        if (register_res < 0)
+            AVMNET_ERR("[%s]: failed to set pa hwinfo for device %s\n", __func__, avm_dev->device->name);
     }
-#   endif /*--- #if defined(CONFIG_IFX_PPA) ---*/
+#   endif /*--- #if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA) --- */
 
     kfree(vpid_cfg);
     kfree(pid_cfg);
-	AVMNET_INFO("[%s] %s hard_header_len after setup %d.\n", __func__, avm_dev->device->name, avm_dev->device->hard_header_len );
+    AVMNET_INFO("[%s] %s hard_header_len after setup %d.\n", __func__, avm_dev->device->name, avm_dev->device->hard_header_len );
 }
 #   endif /*--- #if defined(CONFIG_AVM_PA) ---*/
+
+    if (avm_dev->device_setup_late)
+        avm_dev->device_setup_late(avm_dev);
 
     return 0;
 }
@@ -1187,6 +1249,27 @@ avmnet_module_t *get_phy_by_netdev(const struct net_device *dev)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+avmnet_module_t *get_switch_by_netdev(const struct net_device *dev)
+{
+    avmnet_module_t *phy = NULL;
+    avmnet_module_t *mod = NULL;
+
+    phy = get_phy_by_netdev(dev);
+    mod = phy;
+    BUG_ON(!mod);
+
+    while ( mod->parent ){
+	    mod = mod->parent;
+	    if (mod->type == avmnet_modtype_switch)
+		    return mod;
+    }
+
+    BUG();
+    return NULL;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int avmnet_netdev_open(struct net_device *dev)
 {
     avmnet_device_t *avm_dev;
@@ -1203,8 +1286,10 @@ int avmnet_netdev_open(struct net_device *dev)
     netif_carrier_off(dev);
 
     if(phy != NULL){
-        if(phy->powerup(phy)){
-            AVMNET_WARN("[%s] Powerup of PHY %s failed.\n", __func__, phy->name);
+        if(phy->powerup) {
+            if(phy->powerup(phy)){
+                AVMNET_WARN("[%s] Powerup of PHY %s failed.\n", __func__, phy->name);
+            }
         }
         if(phy->setup_irq){
             if(phy->setup_irq(phy, 1)){
@@ -1215,7 +1300,9 @@ int avmnet_netdev_open(struct net_device *dev)
         AVMNET_WARN("[%s] Unable to find PHY for device %s\n", __func__, avm_dev->device_name);
     }
 
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
     avmnet_mcfw_enable(dev);
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
     netif_start_queue(dev);
 //    napi_enable(&(avm_dev->napi));
@@ -1223,6 +1310,8 @@ int avmnet_netdev_open(struct net_device *dev)
     return 0;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int avmnet_netdev_stop(struct net_device *dev)
 {
     avmnet_device_t *avm_dev;
@@ -2199,8 +2288,8 @@ static int avmnet_eth_get_sset_count(struct net_device *netdev, int count)
 
 
 static int _avmnet_eth_get_rxnfc_compat(struct net_device *netdev,
-					struct ethtool_rxnfc *rxnfc,
-					u32 *data)
+                                        struct ethtool_rxnfc *rxnfc,
+                                        u32 *data)
 {
     avmnet_device_t *avm_dev;
     avmnet_module_t *module;
@@ -2286,19 +2375,19 @@ static int avmnet_eth_flash_device(struct net_device *netdev, struct ethtool_fla
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avmnet_wait_for_link_to_offload_cpu(void){
-	struct net_device *netdev = link_dev_to_offload_cpu->device;
-	while (!(( netdev->flags & IFF_UP )
-			  && test_bit(__LINK_STATE_START, &netdev->state)
-			  && test_bit(__LINK_STATE_PRESENT, &netdev->state)
-			  && ! test_bit(__LINK_STATE_LINKWATCH_PENDING, &netdev->state)
-			  && ! test_bit(__LINK_STATE_NOCARRIER, &netdev->state)
-			  && ! test_bit(__LINK_STATE_DORMANT, &netdev->state))){
+    struct net_device *netdev = link_dev_to_offload_cpu->device;
+    while(!(   ( netdev->flags & IFF_UP )
+            && test_bit(__LINK_STATE_START, &netdev->state)
+            && test_bit(__LINK_STATE_PRESENT, &netdev->state)
+            && ! test_bit(__LINK_STATE_LINKWATCH_PENDING, &netdev->state)
+            && ! test_bit(__LINK_STATE_NOCARRIER, &netdev->state)
+            && ! test_bit(__LINK_STATE_DORMANT, &netdev->state))){
 
-		if(printk_ratelimit()) {
-			pr_err( "Waiting for link to offload device %s, flags=%#x, state=%#lx \n",netdev->name, netdev->flags, netdev->state );
-		}
-		schedule();
-	}
+        if(printk_ratelimit()) {
+            pr_err( "Waiting for link to offload device %s, flags=%#x, state=%#lx \n",netdev->name, netdev->flags, netdev->state );
+        }
+        schedule();
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\

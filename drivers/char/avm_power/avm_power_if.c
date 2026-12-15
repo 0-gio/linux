@@ -678,7 +678,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         DEB_ERR("[avm_power]PowerManagmentRessourceInfo: unknown device: %d\n", device);
         return 0;
     }
-    ready =  pm_ressourceinfo.thread_pid ? 1 : 0;
+    ready =  pm_ressourceinfo.kthread ? 1 : 0;
 #if defined(DECTSYNC_PATCH)
     if(device == powerdevice_dectsync) {
         if(ready == 0) {

@@ -52,7 +52,7 @@ static int avm_power_adsl_event_Callback(int state){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     avm_event_powermanagment_status_notify(&powermanagment_status_event, avm_event_id_powermanagment_status);
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-    if(pm_ressourceinfo.thread_pid) {
+    if(pm_ressourceinfo.kthread) {
         /*--- triggere thread  ---*/
         pm_ressourceinfo.Changes++;
         wake_up_interruptible(&pm_ressourceinfo.wait_queue);
@@ -62,10 +62,11 @@ static int avm_power_adsl_event_Callback(int state){
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int avm_power_dsl_init(void) {
+	struct _avm_event_id_mask id_mask;
     int ret = 0;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    powermanagment_status_event.handle = avm_event_source_register( "powermanagment_status", (
-                                           (((unsigned long long) 1) << avm_event_id_powermanagment_status)),
+    powermanagment_status_event.handle = avm_event_source_register( "powermanagment_status",
+										   avm_event_build_id_mask(&id_mask, 1, avm_event_id_powermanagment_status),
                                            avm_event_powermanagment_status_notify,
                                            &powermanagment_status_event
                                            );

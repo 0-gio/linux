@@ -91,4 +91,11 @@ static inline int mtd_has_cmdlinepart(void) { return 1; }
 static inline int mtd_has_cmdlinepart(void) { return 0; }
 #endif
 
+// AVM/TKL: needed for setting up panic mode
+#ifdef CONFIG_MTD_PARTITIONS
+extern struct mtd_info *get_mtd_part_master(struct mtd_info *mtd);
+#else
+#define get_mtd_part_master(mtd) (NULL)
+#endif
+
 #endif

@@ -136,6 +136,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
     int rate_battcum = 0; 
     int rate_usbhostcum = 0; 
     int rate_ltecum = 0; 
+    int rate_dvbccum = 0;
     int rate_temp = 0;
     signed char min_temp, max_temp; 
 
@@ -163,6 +164,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact, tail_messure);
             pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost,    pm_info->stat.rate_usbhostact,   tail_messure);
             pcum->rate_lte          =  PM_CALC_SUM(pcum->rate_lte,    pm_info->stat.rate_lteact,   tail_messure);
+            pcum->rate_dvbc         =  PM_CALC_SUM(pcum->rate_dvbc,   pm_info->stat.rate_dvbcact,  tail_messure);
             pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp, pm_info->stat.act_temperature,   tail_messure);
 
             if(pcum->min_temp > pm_info->stat.act_temperature){
@@ -202,6 +204,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             rate_battcum    += pcum->rate_battcharge;
             rate_usbhostcum += pcum->rate_usbhost;
             rate_ltecum     += pcum->rate_lte;
+            rate_dvbccum    += pcum->rate_dvbc;
             rate_temp       += pcum->rate_temp;
             if(min_temp > pcum->min_temp){
                 min_temp = pcum->min_temp;
@@ -224,6 +227,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         pm_info->stat.rate_battchargecum = (unsigned char)min(100, rate_battcum    / intervall);  /*--- kumulierter Verbrauch Battery-Charge in Prozent ---*/
         pm_info->stat.rate_usbhostcum    = (unsigned char)min(100, rate_usbhostcum / intervall);  /*--- kumulierter Verbrauch USB-Host in Prozent ---*/
         pm_info->stat.rate_ltecum        = (unsigned char)min(100, rate_ltecum     / intervall);  /*--- kumulierter Verbrauch LTE in Prozent ---*/
+        pm_info->stat.rate_dvbccum       = (unsigned char)min(100, rate_dvbccum    / intervall);  /*--- kumulierter Verbrauch DVB-C in Prozent ---*/
         pm_info->stat.avg_temperature    = rate_temp / intervall;
         pm_info->stat.min_temperature    = min_temp;
         pm_info->stat.max_temperature    = max_temp;
@@ -297,7 +301,6 @@ static int pm_ressourceinfo_thread( void *data ) {
     int init = 1, activ_ethports, i;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     /*--- DEB_ERR("[avm_power]pm_ressourceinfo_thread: start\n"); ---*/
-    allow_signal(SIGTERM ); 
 	while (!kthread_should_stop()) {
         if(wait_event_interruptible( pm_info->wait_queue, pm_info->Changes)){
             break;
@@ -383,6 +386,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
         pm_info->stat.rate_lteact        = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_lte]);                 /*--- aktueller Verbrauch LTE Prozent ---*/
+        pm_info->stat.rate_dvbcact       = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dvbc].power_rate);                 /*--- aktueller Verbrauch LTE Prozent ---*/
         avm_power_speedstep_mode();
 #if 0
         printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
@@ -401,12 +405,14 @@ static int pm_ressourceinfo_thread( void *data ) {
 #endif
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     }
+    pm_ressourceinfo.kthread = NULL;
     DEB_ERR("[avm_power]pm_ressourceinfo_thread: exit\n");
 	return 0;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int pm_ressourceinfo_init(void) {
+	struct _avm_event_id_mask id_mask;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     int i;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
@@ -420,14 +426,14 @@ int pm_ressourceinfo_init(void) {
         pm_ressourceinfo.deviceinfo[powerdevice_systemclock].power_rate = FREQUENZ_TO_PERCENT(STD_SYSTEMCLK, MAX_SYSTEMCLK);
     }
     init_waitqueue_head(&pm_ressourceinfo.wait_queue);
-	pm_ressourceinfo.thread_pid = kthread_run(pm_ressourceinfo_thread, (void *) &pm_ressourceinfo, "pm_info");
-	BUG_ON((pm_ressourceinfo.thread_pid == NULL) || IS_ERR(pm_ressourceinfo.thread_pid));
+	pm_ressourceinfo.kthread = kthread_run(pm_ressourceinfo_thread, (void *) &pm_ressourceinfo, "pm_info");
+	BUG_ON((pm_ressourceinfo.kthread == NULL) || IS_ERR((void *)pm_ressourceinfo.kthread));
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     for(i = 0; i < AVMPOWER_MAX_ETHERNETPORTS; i++) {
         pm_ressourceinfo.eth_status[i] = 2; /*--- auf normal vorinitialisieren ---*/
     }
-    pm_ressourceinfo.event_handle = avm_event_source_register( "pm_info_stat", (
-                                              (((unsigned long long) 1) << avm_event_id_pm_ressourceinfo_status)),
+    pm_ressourceinfo.event_handle = avm_event_source_register( "pm_info_stat", 
+											   avm_event_build_id_mask(&id_mask, 1, avm_event_id_pm_ressourceinfo_status),
                                                pm_ressourceinfo_notify,
 											  &pm_ressourceinfo
 											  );
@@ -442,9 +448,8 @@ int pm_ressourceinfo_init(void) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void pm_ressourceinfo_exit(void) {
-    if(pm_ressourceinfo.thread_pid) {
-        kthread_stop(pm_ressourceinfo.thread_pid);
-        pm_ressourceinfo.thread_pid = NULL;
+    if(pm_ressourceinfo.kthread) {
+        kthread_stop((struct task_struct *)pm_ressourceinfo.kthread);
     }
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     if(pm_ressourceinfo.event_handle) { 

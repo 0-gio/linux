@@ -538,14 +538,16 @@ static DEFINE_SPINLOCK(critical_section);
  * recursion allowed
 \*---------------------------------------------------------------------------*/
 unsigned long  __attribute__((warn_unused_result)) EnterCritical (void) {
-    int cpu = smp_processor_id();
+    int cpu;
     unsigned long flags;
-
+	preempt_disable();
+    cpu = smp_processor_id();
     local_irq_save(flags); /*--- be sure that not interrupted on this cpu ---*/
     if(per_cpu_recursion_level[cpu] == 0) {
         spin_lock(&critical_section); /*--- per-cpu-protect ---*/
     }
     per_cpu_recursion_level[cpu]++;
+	preempt_enable();
     return flags;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -556,6 +558,8 @@ unsigned long __attribute__((warn_unused_result)) _EnterCritical (char *File __a
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
 void LeaveCritical(unsigned long flags) {
+    int cpu;
+	preempt_disable();
     int cpu = smp_processor_id();
     BUG_ON(per_cpu_recursion_level[cpu] <= 0); 
     per_cpu_recursion_level[cpu]--;
@@ -563,6 +567,7 @@ void LeaveCritical(unsigned long flags) {
         spin_unlock(&critical_section);
     }
     local_irq_restore(flags);
+	preempt_enable();
 }
 EXPORT_SYMBOL(LeaveCritical);
 /*------------------------------------------------------------------------------------------*\

@@ -54,6 +54,10 @@
 //#define AVMNET_USE_DEBUG_LEVEL_TEST      1u
 //#define AVMNET_USE_DEBUG_LEVEL_DEBUG     1u
 
+#ifdef DEBUG
+#undef AVMNET_USE_DEBUG_LEVEL_DEBUG
+#define AVMNET_USE_DEBUG_LEVEL_DEBUG 1
+#endif
 
 /* Debug level values */
 #define AVMNET_DEBUG_LEVEL_SUPPORT   0x01u
@@ -84,7 +88,7 @@
 /* My own definition of an assert */
 #if defined(AVMNET_USE_ASSERT)
 #define assert(i) do { \
-                      if(!(i)) { \
+                      if(unlikely(!(i))) { \
                           restore_printk(); \
                           printk(KERN_ERR "Assertion failed in %s: '"#i"' (at %s:%d)\n", __FUNCTION__, __FILE__, __LINE__); \
                           panic("assert failed!"); \
@@ -118,6 +122,9 @@
 #endif
 #if !defined(AVMNET_USE_DEBUG_LEVEL_DEBUG)
 #   define AVMNET_USE_DEBUG_LEVEL_DEBUG 0
+#else
+#undef DEBUG
+#define DEBUG 1
 #endif
 
 #define AVMNET_DEBUG_LEVEL (  0 \
@@ -207,6 +214,13 @@
 #endif
 #if !defined(AVMNET_DEBUG)
 #  define AVMNET_DEBUG(a...)
+#endif
+
+/* Allow compiler optimisable testing of DEBUG set in C/CPP expressions via
+ * IS_ENABLED(DEBUG): */
+#ifdef DEBUG
+#undef DEBUG
+#define DEBUG y
 #endif
 
 #endif /*--- #ifndef _AVMNET_DEBUG_H_ ---*/

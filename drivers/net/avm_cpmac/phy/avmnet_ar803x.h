@@ -37,6 +37,13 @@ struct avmnet_gpio
     unsigned short  queue[AVMNET_GPIO_QUEUELEN];
 };
 
+struct avmnet_bbmdio
+{
+    unsigned int   clk;
+    unsigned int   data;
+    unsigned int   delay;
+};
+
 typedef struct avmnet_work_struct
 {
     struct workqueue_struct *workqueue;
@@ -66,6 +73,7 @@ struct athphy_context {
     unsigned int            powerdown;
     unsigned long           linkdown_delay;
     struct avmnet_gpio      gpio;
+    struct avmnet_bbmdio    bb_mdio;
 };
 
 int avmnet_ar803x_status_poll(avmnet_module_t *this_module);
@@ -83,6 +91,11 @@ void avmnet_ar803x_status_changed(avmnet_module_t *this, avmnet_module_t *child)
 int avmnet_ar803x_suspend(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_ar803x_resume(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_ar803x_reinit(avmnet_module_t *this);
+
+#if defined(CONFIG_ATHRS17_PHY)
+int avmnet_athrs17_setup_phy(avmnet_module_t *this);
+#endif
+int avmnet_4010_setup_phy(avmnet_module_t *this);
 
 int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);
 int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);

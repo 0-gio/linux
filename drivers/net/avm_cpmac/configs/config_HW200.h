@@ -38,7 +38,7 @@ avmnet_device_t *avmnet_hw200_avm_devices[] = {
 avmnet_module_t avmnet_hw200 ____cacheline_aligned =
 {
     .name           = "athmac",
-    .type           = avmnet_modtype_switch,
+    .type           = avmnet_modtype_mac,
     .priv           = NULL,
     .initdata       = { .mac = { .flags = 0 }},
 
@@ -55,10 +55,11 @@ avmnet_module_t avmnet_hw200 ____cacheline_aligned =
 avmnet_module_t hw200_gmac0 ____cacheline_aligned =
 {
     .name           = "gmac0",
-    .type           = avmnet_modtype_switch,
+    .type           = avmnet_modtype_mac,
     .priv           = NULL,
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
+                                 AVMNET_CONFIG_FLAG_SGMII_ENABLE |
                                  AVMNET_CONFIG_FLAG_BASEADDR_MDIO,
                         .base_addr = ATH_GE0_BASE, 
                         .base_mdio = ATH_GE1_BASE,
@@ -78,6 +79,7 @@ avmnet_module_t hw200_gmac0 ____cacheline_aligned =
     .status_changed = athmac_status_changed,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
+    .setup_special_hw = scorpion_setup_hw,
 
     .reinit         = athgmac_reinit,   /*--- wird beim AR8033 für fast_reset bei Linkup genutzt ---*/
 

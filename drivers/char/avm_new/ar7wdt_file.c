@@ -215,8 +215,6 @@ int __init ar7wdt_init(void) {
 #endif/*--- #if defined(AVM_WDT_UDEV) ---*/
 
     AVM_WATCHDOG_init();
-    ar7wdt_hw_init();
-    ar7wdt_hw_trigger();
     return 0;
 }
 

@@ -637,7 +637,6 @@ void __init setup_arch(char **cmdline_p)
 	cpu_probe();
 	prom_init();
 
-
     init_avm_kernel_config();  /* init avm kernel config */
 
 #ifdef CONFIG_EARLY_PRINTK

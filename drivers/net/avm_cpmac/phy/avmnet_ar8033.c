@@ -127,17 +127,17 @@ static void gpio_work_handler(struct work_struct *data)
 
 #if 0
     {
-        unsigned short tmp = MDIO_READ(LED_OVERRIDE - 1);
+        unsigned short tmp = avmnet_mdio_read(this, LED_OVERRIDE - 1);
 
         AVMNET_ERR("(%s) LED_OVERRIDE - 1 0x%x\n", __func__, tmp);
-        MDIO_WRITE(LED_OVERRIDE - 1, tmp & ~(0x1c));
-        AVMNET_ERR("(%s) LED_OVERRIDE - 1 0x%x\n", __func__, MDIO_READ(LED_OVERRIDE - 1));
+        avmnet_mdio_write(this, LED_OVERRIDE - 1, tmp & ~(0x1c));
+        AVMNET_ERR("(%s) LED_OVERRIDE - 1 0x%x\n", __func__, avmnet_mdio_read(this, LED_OVERRIDE - 1));
     }
 #endif
 
     while (phy->gpio.read != phy->gpio.write) {
 
-        value.Register = MDIO_READ(LED_OVERRIDE);
+        value.Register = avmnet_mdio_read(this, LED_OVERRIDE);
         AVMNET_DEBUG("(%s) LED_OVERRIDE 0x%x read %d gpio 0x%x\n", __func__, 
                 value.Register, phy->gpio.read, phy->gpio.queue[phy->gpio.read]);
 
@@ -165,7 +165,7 @@ static void gpio_work_handler(struct work_struct *data)
             }
         }
 
-        MDIO_WRITE(LED_OVERRIDE, value.Register);
+        avmnet_mdio_write(this, LED_OVERRIDE, value.Register);
 
         AVMNET_DEBUG("(%s) LED_OVERRIDE value 0x%x\n", __func__, value.Register);
     }
@@ -212,14 +212,14 @@ static void link_work_handler(struct work_struct *data)
     AVMNET_ERR("[%s] Link changed status 0x%x\n", __func__, ath_reg_rd(SGMII_DEBUG_ADDRESS));
 
     status = ath_reg_rd(SGMII_DEBUG_ADDRESS);
-    if (((status >> 24) & 0xF) == 0x3) {      /*--- sofort reseten ---*/
-        AVMNET_ERR("[%s] Reset SGMII sgmii_status 0x%x 0x%x\n", __func__, ath_reg_rd(SGMII_DEBUG_ADDRESS), status);
+    if (((status >> 24) & 0xF) == 0x3) {
+        /*--- hier im IRQ gibt es erstmal nichts zu tun ---*/
         up(&(phy->mutex));
         return;
     } 
 
     status = (ath_reg_rd(SGMII_DEBUG_ADDRESS) & 0xff);
-    while (!(status == 0xf || status == 0x10)) {
+    while (!(status == 0xf || status == 0x10 || status == 0x14)) {
 
         ath_reg_rmw_set(MR_AN_CONTROL_ADDRESS, MR_AN_CONTROL_PHY_RESET_SET(1));
         udelay(100);
@@ -228,6 +228,7 @@ static void link_work_handler(struct work_struct *data)
             AVMNET_ERR("[%s] Max resets limit reached exiting...\n", __func__);
             break;
         }
+        udelay(100);
         status = (ath_reg_rd(SGMII_DEBUG_ADDRESS) & 0xff);
     }
 
@@ -240,10 +241,7 @@ static irqreturn_t ar8033_link_intr(int irq __attribute__((unused)), void *dev)
 {
     avmnet_module_t *this = (avmnet_module_t *) dev;
     struct athphy_context *phy = (struct athphy_context *) this->priv;
-    unsigned long flags;
     unsigned int irqStatus, status;
-
-    spin_lock_irqsave(&(phy->irq_lock), flags);
 
     irqStatus = ath_reg_rd(SGMII_INTERRUPT_ADDRESS);
 
@@ -259,8 +257,6 @@ static irqreturn_t ar8033_link_intr(int irq __attribute__((unused)), void *dev)
             queue_delayed_work(phy->link_work.workqueue, &(phy->link_work.work), 0);
         }
     }
-
-    spin_unlock_irqrestore(&(phy->irq_lock), flags);
 
     return IRQ_HANDLED;
 }
@@ -306,11 +302,11 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
         AVMNET_ERR("[%s] %s Reset PHY - sgmii_reset_count %d SGMII-Debug 0x%x\n", __func__, this->name, 
                 sgmii_reset_count, ath_reg_rd(SGMII_DEBUG_ADDRESS));
 
-        led_status.Register = MDIO_READ(LED_OVERRIDE);       /*--- remember LED-Status ---*/
+        led_status.Register = avmnet_mdio_read(this, LED_OVERRIDE);       /*--- remember LED-Status ---*/
         if (setup_phy(this)) {
             BUG();      /*--- damit hier ein Fehler nicht unbemerkt bleibt ---*/
         }
-        MDIO_WRITE(LED_OVERRIDE, led_status.Register);
+        avmnet_mdio_write(this, LED_OVERRIDE, led_status.Register);
         sgmii_reset_count = 0;
     }
 
@@ -327,7 +323,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
     /*--- nur testen wenn der PHY nicht im Powersave ist, funktioniert automatisch Stichwort SmartEEE SmartSpeed EEE advertisement ---*/
     if(MR_AN_STATUS_AN_COMPLETE_GET(phyStatus)) {       
         sgmii_status = ath_reg_rd(SGMII_DEBUG_ADDRESS);
-        if ( ! (((sgmii_status & 0xFF) == 0x10) || ((sgmii_status & 0xFF) == 0xF)) ) { 
+        if ( ! (((sgmii_status & 0xFF) == 0x10) || ((sgmii_status & 0xFF) == 0xF) || ((sgmii_status & 0xFF) == 0x14)) ) { 
             if (sgmii_reset_count++ > 8) {          /*--- erst später im Poll reseten, manchmal ist der Wert != 0x10 oder 0xF ---*/
                 AVMNET_ERR("[%s] Reset SGMII sgmii_status 0x%x 0x%x sgmii_reset_count %d\n", __func__, ath_reg_rd(SGMII_DEBUG_ADDRESS), sgmii_status, sgmii_reset_count);
                 sgmii_reset_count = setup_sgmii();
@@ -477,7 +473,7 @@ int avmnet_ar8033_setup(avmnet_module_t *this)
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_MODE_CONF){
         phy->config.supported = this->initdata.phy.mode_conf;
 
-        if((phy->config.supported & (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half)) && phy->gbit == 0)
+        if((phy->config.supported & ADVERTISED_1000baseT_Full) && phy->gbit == 0)
         {
             AVMNET_ERR("[%s] Config error for PHY %s: GBit modes configured on FE PHY.\n", __func__, this->name);
             phy->config.supported &= ~(ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half);
@@ -492,7 +488,7 @@ int avmnet_ar8033_setup(avmnet_module_t *this)
                                 | ADVERTISED_100baseT_Full);
 
         if(phy->gbit){
-            phy->config.supported |= (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half);
+            phy->config.supported |= ADVERTISED_1000baseT_Full;
         } 
     }
 
@@ -530,7 +526,7 @@ int avmnet_ar8033_setup(avmnet_module_t *this)
         phy->config.autoneg = AUTONEG_DISABLE;
     }
 
-    if(phy->config.supported & (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half)){
+    if(phy->config.supported & ADVERTISED_1000baseT_Full){
         phy->config.speed = SPEED_1000;
     }else if(phy->config.supported & (ADVERTISED_100baseT_Full | ADVERTISED_100baseT_Half)){
         phy->config.speed = SPEED_100;
@@ -554,8 +550,6 @@ int avmnet_ar8033_setup(avmnet_module_t *this)
     }else{
         phy->linkdown_delay = phy->linkf_time;
     }
-
-    spin_lock_init(&(phy->irq_lock));
 
     result = setup_phy(this);
 
@@ -694,43 +688,43 @@ static int setup_phy(avmnet_module_t *this)
     reset_phy(this, rst_pulse);
 
     i = 0;
-    while(MDIO_READ(MDIO_PHY_ID1) == 0xFFFF && i < 10){
+    while(avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF && i < 10){
         ++i;
         AVMNET_WARN("[%s] PHY %s hanging, trying to reset it.\n", __func__, this->name);
         reset_phy(this, rst_pulse);
         mdelay(1000);
     }
 
-    AVMNET_DEBUG("{%s} PHY ID 0x%x\n", __func__, MDIO_READ(MDIO_PHY_ID1));
+    AVMNET_DEBUG("{%s} PHY ID 0x%x\n", __func__, avmnet_mdio_read(this, MDIO_PHY_ID1));
 
-    if((i >= 10) || ( ! MDIO_READ(MDIO_PHY_ID1))) {
-        AVMNET_ERR("[%s] Giving up on hanging PHY %s ID 0x%x\n", __func__, this->name, MDIO_READ(MDIO_PHY_ID1));
+    if((i >= 10) || ( ! avmnet_mdio_read(this, MDIO_PHY_ID1))) {
+        AVMNET_ERR("[%s] Giving up on hanging PHY %s ID 0x%x\n", __func__, this->name, avmnet_mdio_read(this, MDIO_PHY_ID1));
         return -EFAULT;
     }
 
     /*--- select CoperPageRegister, Media Copper, SGMII-Interface ---*/
-    MDIO_WRITE(ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BT_BX_REG_SEL | PHY_CHIP_CONFIG_PRIORITY_SEL | PHY_CHIP_CONFIG_BASET_SGMII);
+    avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BT_BX_REG_SEL | PHY_CHIP_CONFIG_PRIORITY_SEL | PHY_CHIP_CONFIG_BASET_SGMII);
     mdelay(100);
-    MDIO_WRITE(ATHR_PHY_CONTROL, PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
+    avmnet_mdio_write(this, ATHR_PHY_CONTROL, PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
 
     { 
         unsigned short dummy;
-        // setup SGMII-TX Outputvoltage to 900mV
-        MDIO_WRITE(MDIO_MMD_CTRL, 0x7);
-        MDIO_WRITE(MDIO_MMD_ADDR, 0x8011);
-        MDIO_WRITE(MDIO_MMD_CTRL, 0x4007);
-        dummy = MDIO_READ(MDIO_MMD_ADDR);
+        // setup SGMII-TX Outputvoltage to 600mV
+        avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x7);
+        avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x8011);
+        avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x4007);
+        dummy = avmnet_mdio_read(this, MDIO_MMD_ADDR);
         AVMNET_DEBUG("[%s] SGMII Drive CTRL: %04x\n", __func__, dummy);
-        MDIO_WRITE(MDIO_MMD_ADDR, (dummy & 0x1FFF) | 1 << 15);
+        avmnet_mdio_write(this, MDIO_MMD_ADDR, (dummy & 0x1FFF) | 1 << 13);
     }
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RX_DELAY){
-        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_ADDRESS, 0);
-        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.rx_delay);
+        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0);
+        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.rx_delay);
     }
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_TX_DELAY){
-        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
-        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.tx_delay);
+        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
+        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.tx_delay);
     }
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_IRQ) {
@@ -759,7 +753,7 @@ int avmnet_ar8033_init(avmnet_module_t *this)
 
     AVMNET_TRC("{%s} Init on module %s called.\n", __func__, this->name);
 
-    phy = (struct athphy_context *)kzalloc(sizeof(struct athphy_context), GFP_KERNEL);
+    phy = kzalloc(sizeof(struct athphy_context), GFP_KERNEL);
     if(phy == NULL){
         AVMNET_ERR("{%s} init of avmnet-module %s failed.\n", __func__, this->name);
         return -ENOMEM;
@@ -880,7 +874,7 @@ int avmnet_ar8033_powerdown(avmnet_module_t *this)
 
     phy->powerdown = 1;
 
-    MDIO_WRITE(MDIO_CONTROL, (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE));
+    avmnet_mdio_write(this, MDIO_CONTROL, (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE));
 
     AVMNET_ERR("[%s] Called for module %s\n", __func__, this->name);
 
@@ -901,7 +895,7 @@ int avmnet_ar8033_powerup(avmnet_module_t *this)
         return -EINTR;
     }
 
-    MDIO_WRITE(MDIO_CONTROL, MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE);
+    avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE);
     msleep(500);
 
     phy->powerdown = 0;
@@ -943,9 +937,9 @@ int avmnet_ar8033_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd
         return -EINTR;
     }
 
-    phyCtrl = MDIO_READ(MDIO_CONTROL);
-    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
-    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
+    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
+    phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
+    phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
 
     up(&(phy->mutex));
 
@@ -1243,33 +1237,33 @@ static int set_config(avmnet_module_t *this)
 
 #if 0
     // disable SmartSpeed
-    MDIO_WRITE(ATHR_PHY_SMARTSPEED, 0);
-    MDIO_WRITE(MDIO_CONTROL, MDIO_CONTROL_RESET);
+    avmnet_mdio_write(this, ATHR_PHY_SMARTSPEED, 0);
+    avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET);
 
     // disable SmartEEE
-    MDIO_WRITE(MDIO_MMD_CTRL, 0x3);
-    MDIO_WRITE(MDIO_MMD_ADDR, 0x805D);
-    MDIO_WRITE(MDIO_MMD_CTRL, 0x4003);
-    dummy = MDIO_READ(MDIO_MMD_ADDR);
-    MDIO_WRITE(MDIO_MMD_ADDR, 0x0);
+    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x3);
+    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x805D);
+    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x4003);
+    dummy = avmnet_mdio_read(this, MDIO_MMD_ADDR);
+    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x0);
     AVMNET_ERR("[%s] SmartEEE CTRL3: %04x\n", __func__, dummy);
 
     // disable EEE advertisement
-    MDIO_WRITE(MDIO_MMD_CTRL, 0x7);
-    MDIO_WRITE(MDIO_MMD_ADDR, 0x3C);
-    MDIO_WRITE(MDIO_MMD_CTRL, 0x4007);
-    dummy = MDIO_READ(MDIO_MMD_ADDR);
-    MDIO_WRITE(MDIO_MMD_ADDR, 0x0);
+    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x7);
+    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x3C);
+    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x4007);
+    dummy = avmnet_mdio_read(this, MDIO_MMD_ADDR);
+    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x0);
     AVMNET_ERR("[%s] EEE Adv: %04x\n", __func__, dummy);
 
     // disable hibernation
-    MDIO_WRITE(ATHR_PHY_DEBUG_PORT_ADDRESS, 0xB);
-    MDIO_WRITE(ATHR_PHY_DEBUG_PORT_DATA, 0);
+    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0xB);
+    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0);
 #endif
 
     phyCtrl = MDIO_CONTROL_ISOLATE;     /*--- RGMII-Interface abschalten ---*/
 
-    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
+    phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
     phyAdv &= ~(MDIO_AUTONEG_ADV_SPEED_MASK | MDIO_AUTONEG_ADV_PAUSE_SYM | MDIO_AUTONEG_ADV_PAUSE_ASYM);
 
     if(phy->config.advertise & ADVERTISED_10baseT_Half){
@@ -1295,7 +1289,7 @@ static int set_config(avmnet_module_t *this)
         phyCtrl |= MDIO_CONTROL_AUTONEG_ENABLE;
     }
 
-    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
+    phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
     phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
 
     if(phy->gbit){
@@ -1334,10 +1328,10 @@ static int set_config(avmnet_module_t *this)
     AVMNET_TRC("[%s] module '%s' phyCtrl: 0x%04x phyAdv: 0x%04x phyGCtrl: 0x%04x\n",
             __func__, this->name, phyCtrl, phyAdv, phyGCtrl);
 
-    MDIO_WRITE(MDIO_AUTONEG_ADV, phyAdv);
-    MDIO_WRITE(MDIO_CONTROL, phyCtrl);
+    avmnet_mdio_write(this, MDIO_AUTONEG_ADV, phyAdv);
+    avmnet_mdio_write(this, MDIO_CONTROL, phyCtrl);
 
-    MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, phyGCtrl);   /*--- set or clear 1GBit Advertisement ---*/
+    avmnet_mdio_write(this, MDIO_MASTER_SLAVE_CTRL, phyGCtrl);   /*--- set or clear 1GBit Advertisement ---*/
 
     return 0;
 }
@@ -1466,7 +1460,7 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
             result = -EINTR;
             break;
         }
-        reg_val = MDIO_READ(mdio_reg);
+        reg_val = avmnet_mdio_read(this, mdio_reg);
         /*
          * link state is latched low in status reg, so . Make sure we don't miss a lost link
          * indicator.
@@ -1519,7 +1513,7 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff, size_t 
             return -EINTR;
         }
 
-        MDIO_WRITE(reg, value);
+        avmnet_mdio_write(this, reg, value);
         up(&(phy->mutex));
     }
 

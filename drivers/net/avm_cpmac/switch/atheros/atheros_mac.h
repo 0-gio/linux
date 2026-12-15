@@ -21,13 +21,16 @@
 #include <linux/interrupt.h>
 #include <linux/if_ether.h>
 #include <linux/workqueue.h>
+#include <linux/version.h>
 #include "avmnet_module.h"
 #include "avmnet_config.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define soc_is_ar934x   is_ar934x
-#define soc_is_qca955x  is_qca955x
 #define soc_is_qca9531  is_qca9531
+#define soc_is_qca953x  is_qca953x
+#define soc_is_qca955x  is_qca955x
+#define soc_is_qca956x  is_qca956x
 #endif
 
 #define GMAC_MAX_ETH_DEVS 6
@@ -93,7 +96,7 @@
         ATHR_FIFO_RX_DV | ATHR_FIFO_LEN_MISMATCH | ATHR_FIFO_OUT_RANGE | \
         ATHR_FIFO_OK | ATHR_FIFO_MULTICAST | ATHR_FIFO_BROADCAST | \
         ATHR_FIFO_CONTROL | ATHR_FIFO_UNSUP | ATHR_FIFO_VLAN | ATHR_FIFO_UNI | \
-        ATHR_FIFO_DROP_SHORT | ATHR_FIFO_BYTE_NIBBLE \
+        ATHR_FIFO_DROP_SHORT \
     )
 
 #define athr_mac_dma_cache_sync(b, c)	                        \
@@ -148,11 +151,11 @@ switch(ac) {                               \
 /*------------------------------------------------------------------------------------------*\
  * ownership of descriptors between DMA and cpu
 \*------------------------------------------------------------------------------------------*/
-#define athr_gmac_rx_owned_by_dma(_ds)     ((_ds)->is_empty == 1)
-#define athr_gmac_rx_give_to_dma(_ds)      ((_ds)->is_empty = 1)
-#define athr_gmac_tx_owned_by_dma(_ds)     ((_ds)->is_empty == 0)
-#define athr_gmac_tx_give_to_dma(_ds)      ((_ds)->is_empty = 0)
-#define athr_gmac_tx_own(_ds)              ((_ds)->is_empty = 1)
+#define athr_gmac_rx_owned_by_dma(_ds)     ((_ds)->packet.Bits.is_empty == 1)
+#define athr_gmac_rx_give_to_dma(_ds)      ((_ds)->packet.Bits.is_empty = 1)
+#define athr_gmac_tx_owned_by_dma(_ds)     ((_ds)->packet.Bits.is_empty == 0)
+#define athr_gmac_tx_give_to_dma(_ds)      ((_ds)->packet.Bits.is_empty = 0)
+#define athr_gmac_tx_own(_ds)              ((_ds)->packet.Bits.is_empty = 1)
 
 /*------------------------------------------------------------------------------------------*\
  * Interrupts 
@@ -165,7 +168,7 @@ switch(ac) {                               \
                                  /*--- | ATHR_GMAC_INTR_TX ---*/ \
                                 )
 
-#define athr_gmac_get_isr(_mac_base)     (athr_gmac_reg_rd(_mac_base, ATHR_GMAC_DMA_INTR) & (0x7FFFFFFF))
+#define athr_gmac_get_isr(_mac_base)     (athr_gmac_reg_rd(_mac_base, ATHR_GMAC_DMA_INTR) & (0xFFFF))
 #define athr_gmac_get_msr(_mac_base)      athr_gmac_reg_rd(_mac_base, ATHR_GMAC_DMA_INTR_MASK)
 #define athr_gmac_int_enable(_mac_base)   athr_gmac_reg_wr(_mac_base, ATHR_GMAC_DMA_INTR_MASK, ATHR_GMAC_INTR_MASK)
 #define athr_gmac_int_disable(_mac_base)  athr_gmac_reg_wr(_mac_base, ATHR_GMAC_DMA_INTR_MASK, 0)
@@ -215,12 +218,6 @@ switch(ac) {                               \
 #define athr_gmac_intr_enable_recv(_mac_base)                                   \
     athr_gmac_reg_rmw_set(_mac_base, ATHR_GMAC_DMA_INTR_MASK, ATHR_GMAC_INTR_RX);
 
-typedef enum {
-    ATHR_GMAC_RX_STATUS_DONE,
-    ATHR_GMAC_RX_STATUS_NOT_DONE,
-    ATHR_GMAC_RX_STATUS_OOM,
-}athr_gmac_rx_status_t;
-
 #if defined(CONFIG_CPU_BIG_ENDIAN)
 #define addr_to_words(addr, w1, w2)  {                                 \
     w1 = (addr[5] << 24) | (addr[4] << 16) | (addr[3] << 8) | addr[2]; \
@@ -235,6 +232,9 @@ typedef enum {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA956x) || \
+    defined(CONFIG_SOC_AR934X)  || defined(CONFIG_SOC_QCA956X)
+    /*--- diesen Header gibt es nur beim internen Switch - ein Header bei RX und TX ---*/
 typedef struct __attribute__ ((packed)) _athr_special_header {
     unsigned short version  : 2;
     unsigned short priority : 2;
@@ -254,24 +254,91 @@ typedef union __attribute__ ((packed)) _athr_mac_packet_header {
     unsigned char buff[2 * ETH_ALEN + sizeof(athr_special_header_t) + sizeof(unsigned short)];
 } athr_mac_packet_header_t ;
 
+typedef struct __attribute__ ((packed)) _athr_special_tx_header {
+    unsigned short version  : 2;
+    unsigned short priority : 2;
+    unsigned short type     : 4;
+    unsigned short from_cpu : 1;
+    unsigned short portnum  : 7;
+} athr_special_tx_header_t ;
+typedef athr_special_tx_header_t *p_athr_special_tx_header_t;
+#else
+/*--- externe Switches - jeweils ein Header bei RX und einer bei TX ---*/
+    /*--- RX aus sich des Switches ---*/
+typedef struct __attribute__ ((packed)) _athr_special_header {
+#if defined(__BIG_ENDIAN_BITFIELD)
+    unsigned short version  : 2;
+    unsigned short priority : 3;
+    unsigned short type     : 3;
+    unsigned short from_cpu : 1;
+    unsigned short portnum  : 7;
+#elif defined(__LITTLE_ENDIAN_BITFIELD)
+    unsigned short portnum  : 7;
+    unsigned short from_cpu : 1;
+    unsigned short type     : 3;
+    unsigned short priority : 3;
+    unsigned short version  : 2;
+#endif
+} athr_special_header_t ;
+typedef athr_special_header_t *p_athr_special_header_t;
+
+typedef union __attribute__ ((packed)) _athr_mac_packet_header {
+    struct __attribute__ ((packed)) __athr_mac_packet_header {
+        unsigned char dest_mac[ETH_ALEN];
+        unsigned char source_mac[ETH_ALEN];
+        athr_special_header_t header;
+        unsigned short data;
+    } s;
+    unsigned char buff[2 * ETH_ALEN + sizeof(athr_special_header_t) + sizeof(unsigned short)];
+} athr_mac_packet_header_t ;
+
+typedef struct __attribute__ ((packed)) _athr_special_tx_header {
+#if defined(__BIG_ENDIAN_BITFIELD)
+    unsigned short version  : 2;
+    unsigned short priority : 3;
+    unsigned short type : 5;
+    unsigned short reserved     : 2;
+    unsigned short frame_with_tag : 1;
+    unsigned short portnum  : 3;
+#elif defined(__LITTLE_ENDIAN_BITFIELD)
+    unsigned short portnum  : 3;
+    unsigned short frame_with_tag : 1;
+    unsigned short reserved     : 2;
+    unsigned short type : 5;
+    unsigned short priority : 3;
+    unsigned short version  : 2;
+#endif
+} athr_special_tx_header_t;
+typedef athr_special_tx_header_t *p_athr_special_tx_header_t;
+#endif
+
 /*------------------------------------------------------------------------------------------*\
  * h/w descriptor
 \*------------------------------------------------------------------------------------------*/
+typedef union _athr_mac_packet_ {
+    uint32_t Register;
+    struct _packet_ {
+        uint32_t    is_empty       :  1;
+        uint32_t    res1           :  6;
+        uint32_t    more           :  1;
+        uint32_t    res2           :  3;
+        uint32_t    ftpp_override  :  5;
+        uint32_t    res3           :  2;
+        uint32_t    pkt_size       : 14;
+    } Bits;
+} athr_mac_packet;
+
+#define ATHR_TX_EMPTY   (1<<31)
+
 typedef struct {
-    uint32_t    pkt_start_addr;
+    uint32_t        pkt_start_addr;
 
-    uint32_t    is_empty       :  1;
-    uint32_t    res1           :  6;
-    uint32_t    more           :  1;
-    uint32_t    res2           :  3;
-    uint32_t    ftpp_override  :  5;
-    uint32_t    res3           :  2;
-    uint32_t    pkt_size       : 14;
+    athr_mac_packet packet;
 
-    uint32_t    next_desc      ;
+    uint32_t        next_desc;
 
-    struct sk_buff    *pskb;       /*--- ptr to skb ---*/
-    uint32_t    pad[4];
+    struct sk_buff  *pskb;       /*--- ptr to skb ---*/
+    uint32_t        pad[4];
 }athr_gmac_desc_t;
 
 /*------------------------------------------------------------------------------------------*\
@@ -290,13 +357,18 @@ typedef struct {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+enum ath_mac_unit {
+    ath_gmac0,
+    ath_gmac1
+};
+
 struct athmac_context {
     avmnet_module_t         *this_module;
     unsigned int            BaseAddress;
     unsigned int            BaseAddressMdio;
     unsigned int            reset;
     unsigned int            irq;
-    unsigned int            mac_unit;
+    enum ath_mac_unit       mac_unit;
 
     struct net_device       *device;
     struct napi_struct      napi;
@@ -304,9 +376,6 @@ struct athmac_context {
     unsigned int            mac_noacs;
     athr_gmac_ring_t        mac_txring[4];
     athr_gmac_ring_t        mac_rxring;
-
-    struct timer_list       mac_oom_timer;
-    struct work_struct      mac_tx_timeout;
 
     unsigned char           txdma_acked;
     unsigned char           dma_stopped;
@@ -318,15 +387,19 @@ struct athmac_context {
     unsigned int            reap_thresh;
     unsigned int            qstart_thresh;
 
-    struct tasklet_struct   txreaptq;    /* tx reap tasklet */
+    struct timer_list       txreaptimer;
+    struct timer_list       mac_oom_timer;
 
     spinlock_t              spinlock;
     struct semaphore        lock;
     avmnet_device_t         *devices_lookup[GMAC_MAX_ETH_DEVS];
+
+    void (*tx_reap)(struct athmac_context *mac, unsigned int sent);
 };
 
 int athmac_init(avmnet_module_t *this_module);
 int athmac_setup(avmnet_module_t *this_module);
+int athmac_setup_hw219(avmnet_module_t *this_module);
 int athmac_exit(avmnet_module_t *this_module);
 
 int athmac_gmac_init(avmnet_module_t *this_module);
@@ -358,4 +431,17 @@ void athr_gmac_tx_timeout(struct net_device *dev);
 void athr_gmac_setup_eth( struct net_device* dev);
 void athr_gmac_setup_eth_priv(avmnet_device_t *avm_device);
 
+#if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) ||\
+    defined(CONFIG_SOC_AR724X)  || defined(CONFIG_SOC_AR934X)
+int wasp_virian_setup_hw(avmnet_module_t *this);
+#endif
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X)
+int scorpion_setup_hw(avmnet_module_t *this);
+#endif
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+int dragonfly_setup_hw(avmnet_module_t *this);
+#endif
+#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)
+int hbee_setup_hw(avmnet_module_t *this);
+#endif
 #endif

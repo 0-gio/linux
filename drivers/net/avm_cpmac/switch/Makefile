@@ -8,4 +8,5 @@ obj-$(CONFIG_AR9)	+= ifx/
 obj-$(CONFIG_AR10)	+= ifx/
 obj-$(CONFIG_ATH79) += atheros/
 obj-$(CONFIG_MACH_ATHEROS) += atheros/
+#obj-$(CONFIG_ARCH_QCOM)	+= akronite/
 

@@ -5,7 +5,12 @@
 #define soc_is_ar934x   is_ar934x
 #define soc_is_qca955x  is_qca955x
 #define soc_is_qca9531  is_qca9531
+#define soc_is_qca956x  is_qca956x
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
+#define MISC_BIT_ENET_LINK RST_MISC_INTERRUPT_STATUS_S27_MAC_INT_LSB
+#else
 #define MISC_BIT_ENET_LINK RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_LSB
+#endif
 #endif
 
 typedef struct ar8326_work_struct {
@@ -199,5 +204,15 @@ int avmnet_ar8326_set_status(avmnet_module_t *this, avmnet_device_t *id, avmnet_
 unsigned int avmnet_s27_rd_phy(avmnet_module_t *this, unsigned int phy_addr, unsigned int reg_addr);
 int avmnet_s27_wr_phy(avmnet_module_t *this, unsigned int phy_addr, unsigned int reg_addr, unsigned int write_data);
 void avmnet_ar8326_status_changed(avmnet_module_t *this, avmnet_module_t *caller);
+
+int avmnet_ar8326_poll_intern(avmnet_module_t *this);
+
+int avmnet_athrs27_lock_wan(avmnet_module_t *this);
+void avmnet_athrs27_unlock_wan(avmnet_module_t *this);
+int avmnet_ar8326_setup_wan(avmnet_module_t *this);
+int avmnet_ar8326_init_wan(avmnet_module_t *this);
+int avmnet_ar8326_exit_wan(avmnet_module_t *this);
+int avmnet_ar8326_poll_intern_wan(avmnet_module_t *this);
+int avmnet_ar8326_poll_hbee_wan(avmnet_module_t *this);
 
 #endif

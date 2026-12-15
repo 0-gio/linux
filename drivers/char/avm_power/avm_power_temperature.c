@@ -113,8 +113,9 @@ static void avmevent_temperature_notify(void *context __attribute__((unused)), e
 \*--------------------------------------------------------------------------------*/
 int avm_power_temperature_init(void){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    temperature_eventhandle =  avm_event_source_register( "temperature", (
-                                                   (((unsigned long long) 1) << avm_event_id_temperature)),
+	struct _avm_event_id_mask id_mask;
+    temperature_eventhandle =  avm_event_source_register( "temperature",
+												   avm_event_build_id_mask(&id_mask, 1, avm_event_id_temperature),
                                                    avmevent_temperature_notify,
                                                    NULL
                                                    );

@@ -1931,8 +1931,8 @@ static int yaffs_setattr(struct dentry *dentry, struct iattr *attr)
 		error = inode_change_ok(inode, attr);
 	if (error == 0) {
 		int result;
-		if (!error) {
-			error = yaffs_vfs_setattr(inode, attr);
+		if (error == 0) {
+			yaffs_vfs_setattr(inode, attr);
 			yaffs_trace(YAFFS_TRACE_OS, "inode_setattr called");
 			if (attr->ia_valid & ATTR_SIZE) {
 				yaffs_vfs_setsize(inode, attr->ia_size);
@@ -2250,7 +2250,6 @@ static int yaffs_bg_thread_fn(void *data)
 	unsigned long expires;
 	unsigned int urgency;
 
-	int gc_result;
 	struct timer_list timer;
 
 	yaffs_trace(YAFFS_TRACE_BACKGROUND,
@@ -2279,22 +2278,22 @@ static int yaffs_bg_thread_fn(void *data)
 		}
 
 		if (time_after(now, next_gc) && yaffs_bg_enable) {
-			if (!dev->is_checkpointed) {
-				urgency = yaffs_bg_gc_urgency(dev);
-				gc_result = yaffs_bg_gc(dev, urgency);
-				if (urgency > 1)
-					next_gc = now + HZ / 20 + 1;
-				else if (urgency > 0)
-					next_gc = now + HZ / 10 + 1;
-				else
-					next_gc = now + HZ * 2;
-			} else	{
-			        /*
-				 * gc not running so set to next_dir_update
-				 * to cut down on wake ups
-				 */
-				next_gc = next_dir_update;
-                        }
+            if (!dev->is_checkpointed) {
+                urgency = yaffs_bg_gc_urgency(dev);
+                yaffs_bg_gc(dev, urgency);
+                if (urgency > 1)
+                    next_gc = now + HZ / 20 + 1;
+                else if (urgency > 0)
+                    next_gc = now + HZ / 10 + 1;
+                else
+                    next_gc = now + HZ * 2;
+            } else	{
+                /*
+                 * gc not running so set to next_dir_update
+                 * to cut down on wake ups
+                 */
+                next_gc = next_dir_update;
+            }
 		}
 		yaffs_gross_unlock(dev);
 #if 1

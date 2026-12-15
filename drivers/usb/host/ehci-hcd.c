@@ -39,7 +39,9 @@
 #include "../core/hcd.h"
 #ifdef CONFIG_MACH_ATHEROS
 #if defined(CONFIG_MACH_AR934x) || \
-    defined(CONFIG_MACH_QCA955x)
+    defined(CONFIG_MACH_QCA955x) || \
+    defined(CONFIG_MACH_QCA953x) || \
+    defined(CONFIG_MACH_QCA956x)
 #include "../gadget/ath_defs.h"
 #else
 #include "../gadget/ar9130_defs.h"
@@ -117,7 +119,7 @@ module_param(DBE_count, uint, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC (DBE_count, "AVM Data Buffer Error count");
 #endif
 
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 static unsigned int fatal_counter = 0;
 module_param (fatal_counter, uint, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC (fatal_counter, "number of fatal errors");
@@ -143,7 +145,9 @@ static struct pci_dev *amd_nb_dev;
 /*-------------------------------------------------------------------------*/
 
 #if defined(CONFIG_MACH_QCA955x) || \
-    defined(CONFIG_MACH_AR934x)
+    defined(CONFIG_MACH_AR934x) || \
+    defined(CONFIG_MACH_QCA953x) || \
+    defined(CONFIG_MACH_QCA956x)
 /*
  * Scorpion and Wasp specific.
  * By Default, the TX-TX IPG violation is seen and IPG happens to be only of 79 Bit Times 
@@ -171,7 +175,7 @@ static inline void ath_usb_set_ipg_val(u32 ath_usb_phy_ctrl_reg)
 static inline void ath_usb_phy_ctrl_sqnce_ovrde(struct usb_hcd *hcd, u32 ath_usb_phy_ctrl_reg) {
 	struct ehci_hcd		*ehci = hcd_to_ehci (hcd);
 
-	if (is_qca955x()) {
+	if (is_qca955x() || is_qca956x()) {
 		ath_reg_wr(ath_usb_phy_ctrl_reg, (ath_reg_rd(ath_usb_phy_ctrl_reg) & (~(1<<29))));
 	}
 
@@ -320,7 +324,7 @@ static int ehci_reset (struct ehci_hcd *ehci)
 	command |= CMD_RESET;
 	dbg_cmd (ehci, "reset", command);
 	ehci_writel(ehci, command, &ehci->regs->command);
-#if defined(CONFIG_MACH_ATHEROS) && !defined(CONFIG_MACH_AR7100)
+#if !defined(CONFIG_MACH_AR7100)
 #if defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_HORNET)
 #define ath_usb_reg_wr		ar9130_reg_wr
 #define ath_usb_reg_rd		ar9130_reg_rd
@@ -328,11 +332,11 @@ static int ehci_reset (struct ehci_hcd *ehci)
 #define ATH_USB_MODE_CM_HOST	AR9130_USBMODE_CM_HOST
 #endif
 	udelay(1000);
-#ifdef CONFIG_MACH_AR934x
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
 	ath_usb_reg_wr(ATH_USB_USB_MODE,
 			(ath_usb_reg_rd(ATH_USB_USB_MODE) | ATH_USB_SET_HOST_MODE));
 
-#elif defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 
 #ifdef CONFIG_USB_EHCI_ATH_HOST1
 
@@ -368,7 +372,11 @@ static int ehci_reset (struct ehci_hcd *ehci)
 	}
 #endif
 
-#ifdef CONFIG_MACH_QCA955x
+#ifdef CONFIG_MACH_QCA953x 
+	 ath_usb_set_ipg_val(ATH_USB_PHY_CTRL5);
+#endif
+ 
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 	/*
 	 * Enable HW fix for TX-TX IPG violation for Scorpion.
 	 */
@@ -913,19 +921,19 @@ static int ehci_run (struct usb_hcd *hcd)
 
 static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 {
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 #define STS_RX_OVERFLOW STS_FATAL
 #endif /* CONFIG_MACH_QCA955x */
 
 	struct ehci_hcd		*ehci = hcd_to_ehci (hcd);
 	u32			status, masked_status, pcd_status = 0, cmd;
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
 	u32			global_interrupt_status;
 #endif
 	int			bh;
 
 	spin_lock (&ehci->lock);
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
 	global_interrupt_status = ath_usb_reg_rd(ATH_GLOBAL_INT_STATUS);
 #endif
 	status = ehci_readl(ehci, &ehci->regs->status);
@@ -947,7 +955,7 @@ static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 	cmd = ehci_readl(ehci, &ehci->regs->command);
 	bh = 0;
 
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 	/* AVM/BC 25.03.2014: Atheros BSP */
 	if (unlikely ((status & STS_RX_OVERFLOW) != 0)) {
 		fatal_counter++;
@@ -1016,7 +1024,7 @@ static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 		}
 #endif /* CONFIG_MACH_AR934x */
 
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
 		/*
 		 * Patch for USB Suspend/Resume in Scorpion
 		 * HOST 1
@@ -1032,7 +1040,7 @@ static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 		if(global_interrupt_status & RST_GLOBAL_INTERRUPT_STATUS_USB2_INT_MASK){
 			ath_usb_phy_ctrl_sqnce_ovrde(hcd, ATH_USB2_PHY_CTRL5);
 		}
-#endif /* CONFIG_MACH_QCA955x */
+#endif /* CONFIG_MACH_QCA955x or CONFIG_MACH_QCA956x*/
 
 		/* resume root hub? */
 		if (!(cmd & CMD_RUN))
@@ -1084,9 +1092,9 @@ dead:
 		usb_hcd_poll_rh_status(hcd);
 	return IRQ_HANDLED;
 
-#ifdef CONFIG_MACH_QCA955x
+#if defined(CONFIG_MACH_QCA955x)||defined(CONFIG_MACH_QCA956x)
 #undef STS_RX_OVERFLOW 
-#endif /* CONFIG_MACH_QCA955x */
+#endif /* CONFIG_MACH_QCA955x or CONFIG_MACH_QCA956x*/
 }
 
 /*-------------------------------------------------------------------------*/
@@ -1480,7 +1488,8 @@ static int __init ehci_hcd_init(void)
 #endif
 
 #ifdef PLATFORM_DRIVER
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) || \
+    defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
 	/*
 	 * From Bootstrap Reg.
 	 * Host mode if 7th bit is off else device mode. 

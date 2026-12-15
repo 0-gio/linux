@@ -6120,10 +6120,245 @@ static INLINE void __free_skb_clear_dataptr(unsigned int dataptr, const char *fu
     return;
 }
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
+#if defined(DATAPATH_7PORT)
+/*
+ * dma u. directpath Routinen unterscheiden sich auf dem AR9 
+ */
 
+static inline int dma_rx_int_handler(struct dma_device_info* dma_dev, int dma_chan_no)
+{
+    unsigned char* buf = NULL;
+    int len = 0;
+    struct sk_buff *skb = NULL;
+    struct softnet_data *queue;
+    unsigned long flags;
 
+    len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
+
+    dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
+
+    if(unlikely(skb == NULL)){
+        err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
+        return 0;
+    }
+
+    get_skb_from_dbg_pool(skb);
+
+    if(unlikely(g_stop_datapath)){
+        dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    if(unlikely((len > (skb->end - skb->data)) || (len < 64))){
+        err( "%s[%d]: Packet is too large/small (%d)!!!\n", __func__,__LINE__,len);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    /* do not remove CRC */
+    // len -= 4;
+    if(unlikely(len > (skb->end - skb->tail))){
+        err( "%s[%d]: len:%d end:%p tail:%p Err!!!\n", __func__, __LINE__, len, skb->end, skb->tail);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    skb_put(skb, len);
+
+    if(buf){
+        dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler", 0, dma_chan_no, 0, 0);
+    }
+
+    local_irq_save(flags);
+    queue = &__get_cpu_var(g_7port_eth_queue);
+
+    if(likely(queue->input_pkt_queue.qlen <= 1000)){
+        if(unlikely(queue->input_pkt_queue.qlen == 0)){
+            napi_schedule(&queue->backlog);
+        }
+
+        __skb_queue_tail(&queue->input_pkt_queue, skb);
+    } else {
+        dev_kfree_skb_any(skb);
+    }
+
+    local_irq_restore(flags);
+
+    return 0;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+static int dma_int_handler(struct dma_device_info *dma_dev, int status, int chan_no) {
+	int ret = 0;
+	unsigned long sys_flag;
+
+	switch (status) {
+	case RCV_INT:
+		ret = dma_rx_int_handler(dma_dev, chan_no);
+		break;
+	case TX_BUF_FULL_INT:
+		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX) {
+			unsigned int dev_nr;
+			dbg("eth0/1 TX buffer full!");
+			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
+
+			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
+				struct net_device *dev = g_eth_net_dev[dev_nr];
+				avmnet_netdev_priv_t *priv = netdev_priv(dev);
+				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
+				avm_dev->flags |= AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
+				netif_stop_queue(dev);
+				AVMNET_DBG_TX_QUEUE_RATE("TX_BUF_FULL_INT stop device %s" ,dev->name);
+			}
+
+			if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]->control == IFX_DMA_CH_ON){
+				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
+					->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
+			}
+			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
+
+		}
+#ifdef CONFIG_AVM_PA
+		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
+			unsigned int i;
+			dbg("directpath TX (CPU->PPE) buffer full!");
+			// hier wird der Spinlock g_directpath_tx_spinlock bereits gehalten
+			//
+			// man kommt immer aus dem Kontext
+			// ppe_directpath_send->eth_xmit->dma_device_write 
+			if (!g_directpath_dma_full) {
+				g_directpath_dma_full = 1;
+				if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]->control == IFX_DMA_CH_ON){
+					g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
+						->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
+				}
+				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
+					if ( ppa_virt_rx_devs[i] )
+						avm_pa_rx_channel_suspend( ppa_virt_rx_devs[i]->pid_handle );
+			}
+		}
+#endif /* CONFIG_AVM_PA */
+		else {
+			err( "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)", chan_no);
+		}
+		break;
+	case TRANSMIT_CPT_INT:
+		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX ) {
+			unsigned int dev_nr;
+			dbg("eth0/1 TX buffer released!");
+			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
+			g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
+				->disable_irq(g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
+
+			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
+				struct net_device *dev = g_eth_net_dev[dev_nr];
+				avmnet_netdev_priv_t *priv = netdev_priv(dev);
+				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
+				avm_dev->flags &= ~AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
+				netif_wake_queue( dev );
+				AVMNET_DBG_TX_QUEUE_RATE("TRANSMIT_CPT_INT wake device %s" ,dev->name);
+			}
+
+			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
+		}
+#ifdef CONFIG_AVM_PA
+		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
+			unsigned int i;
+			dbg("directpath TX (CPU->PPE) buffer released");
+			spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
+			if (g_directpath_dma_full) {
+				g_directpath_dma_full = 0;
+				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
+					->disable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
+				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
+					if ( ppa_virt_rx_devs[i] )
+						avm_pa_rx_channel_resume( ppa_virt_rx_devs[i]->pid_handle );
+			}
+			spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+		}
+#endif /* CONFIG_AVM_PA */
+		else {
+			err(
+			    "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)",
+			    chan_no);
+		}
+		break;
+	default:
+		err("unkown DMA interrupt event - %d", status);
+	}
+
+	return ret;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+#ifdef CONFIG_AVM_PA
+static int ppe_directpath_send(uint32_t off, struct sk_buff *skb,
+		int32_t len __attribute__ ((unused)),
+		uint32_t flags __attribute__ ((unused))) {
+
+    unsigned long sys_flag;
+    uint32_t if_id = PPA_VDEV_ID(off);
+    int res = 0;
+
+    //  Careful, no any safety check here.
+    //  Parameters must be correct.
+
+    dbg_trace_ppa_data("directpath send if:%d", if_id);
+    if ( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )
+    {
+        struct sk_buff *new_skb;
+
+        new_skb = alloc_skb_tx(skb->len + sizeof(struct sw_eg_pkt_header));
+        if ( !new_skb )
+        {
+            dev_kfree_skb_any(skb);
+            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
+            return -1;
+        }
+        else
+        {
+            skb_reserve(new_skb, sizeof(struct sw_eg_pkt_header));
+            skb_put(new_skb, skb->len);
+            memcpy(new_skb->data, skb->data, skb->len);
+            dev_kfree_skb_any(skb);
+            skb = new_skb;
+        }
+    }
+
+    spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
+    if (eth_xmit(skb, if_id /* dummy */, DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE, if_id /* spid */, 0 /* lowest priority */)) {
+        if ( ppa_virt_rx_devs[ off ] ){
+            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
+        }
+        res = -1;
+    } else {
+        res = 0;
+    }
+
+    spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+    return res;
+}
+
+#else/* CONFIG_AVM_PA */
+
+static int ppe_directpath_send(uint32_t off __maybe_unused,
+			        struct sk_buff *skb __maybe_unused,
+				int32_t len __maybe_unused,
+				uint32_t flags __maybe_unused)
+{
+	BUG();
+	return 0;
+}
+#endif /* CONFIG_AVM_PA */
+
+#endif // defined(DATAPATH_7PORT)
 
 #endif // #ifndef _IFXMIPS_PPA_DATAPATH_COMMON

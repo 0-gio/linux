@@ -19,3 +19,5 @@ ifneq ($(VERSION), 2)
 obj-$(CONFIG_PTM_VECTORING)		+= vectoring/
 endif
 
+obj-y		+= eth_oam/
+

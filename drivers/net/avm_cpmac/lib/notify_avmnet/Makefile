@@ -59,30 +59,29 @@ $(obj)/libnotify_avmnet.so: $(obj)/libnotify_avmnet.so.0
 $(obj)/libnotify_avmnet.so.0: $(obj)/libnotify_avmnet.so.0.1
 	$(call if_changed,lns)
 
-extra_install_targets += $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so
-extra_install_targets += $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so.0
-extra_install_targets += $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so.0.1
-extra_install_targets += $(INSTALL_MOD_PATH)/usr/include/notify_avmnet.h
-extra_install_targets += $(INSTALL_MOD_PATH)/sbin/notify_avmnet
-
-define filter_extra_install_targets
-$(filter $(INSTALL_MOD_PATH)/$(1)/%,$(extra_install_targets)): $(INSTALL_MOD_PATH)/$(1)/%
-endef
+extra_install_libs := $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so
+extra_install_libs += $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so.0
+extra_install_libs += $(INSTALL_MOD_PATH)/lib/libnotify_avmnet.so.0.1
+extra_install_headers := $(INSTALL_MOD_PATH)/usr/include/notify_avmnet.h
+extra_install_sbin_binaries := $(INSTALL_MOD_PATH)/sbin/notify_avmnet
 
 # Install and strip libraries (and symlinks)
-$(call filter_extra_install_targets,lib): $(obj)/%
+$(extra_install_libs): $(INSTALL_MOD_PATH)/lib/%: $(obj)/%
 	$(call if_changed,install)
 	$(if $(shell test -L $< || echo not-a-symlink),$(call if_changed,strip))
 	$(if $(shell test -L $< || echo not-a-symlink),@echo "  INFO    $@: strip: $$(stat --printf='%s' $<) -> $$(stat --printf='%s' $@)")
 
 # Install header files
-$(call filter_extra_install_targets,usr/include): $(src)/%
+$(extra_install_headers): $(INSTALL_MOD_PATH)/usr/include/%: $(src)/%
 	$(call if_changed,install)
 
 # Install and strip sbin binaries
-$(call filter_extra_install_targets,sbin): $(obj)/%
+$(extra_install_sbin_binaries): $(INSTALL_MOD_PATH)/sbin/%: $(obj)/%
 	$(call if_changed,install)
 	$(call if_changed,strip)
 
+extra_install_targets := $(extra_install_libs)
+extra_install_targets += $(extra_install_headers)
+extra_install_targets += $(extra_install_sbin_binaries)
 $(obj)/INSTALL_EXTRA_TARGETS: $(extra_install_targets)
 	@true

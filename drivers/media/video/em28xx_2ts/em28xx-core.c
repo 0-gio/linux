@@ -976,24 +976,8 @@ void em28xx_uninit_usb_xfer(struct em28xx *dev, enum em28xx_mode mode, int index
 			else
 				usb_unlink_urb(urb);
 
-			if (usb_bufs->transfer_buffer[i]) {
-				usb_buffer_free(dev->udev,
-					urb->transfer_buffer_length,
-					usb_bufs->transfer_buffer[i],
-					urb->transfer_dma);
-			}
-			usb_free_urb(urb);
-			usb_bufs->urb[i] = NULL;
 		}
-		usb_bufs->transfer_buffer[i] = NULL;
 	}
-
-	kfree(usb_bufs->urb);
-	kfree(usb_bufs->transfer_buffer);
-
-	usb_bufs->urb = NULL;
-	usb_bufs->transfer_buffer = NULL;
-	usb_bufs->num_bufs = 0;
 
 	em28xx_capture_start(dev, 0, index);
 }
@@ -1002,7 +986,7 @@ EXPORT_SYMBOL_GPL(em28xx_uninit_usb_xfer);
 /*
  * Stop URBs
  */
-void em28xx_stop_urbs(struct em28xx *dev, int index)
+void em28xx_stop_urbs(struct em28xx *dev, enum em28xx_mode mode, int index)
 {
 	int i;
 	struct urb *urb;
@@ -1023,8 +1007,59 @@ void em28xx_stop_urbs(struct em28xx *dev, int index)
 	}
 
 	em28xx_capture_start(dev, 0, index);
+
+	/* De-allocates all pending stuff */
+	em28xx_uninit_usb_xfer(dev, mode, index);
+
 }
 EXPORT_SYMBOL_GPL(em28xx_stop_urbs);
+
+int em28xx_free_urbs(struct em28xx *dev, enum em28xx_mode mode, int index)
+{
+	struct urb *urb;
+	struct em28xx_usb_bufs *usb_bufs;
+	int i;
+
+	if (mode == EM28XX_DIGITAL_MODE) {
+		usb_bufs = &dev->usb_ctl[index].digital_bufs;
+	} else {
+		usb_bufs = &dev->usb_ctl[index].analog_bufs;
+	}
+
+	for (i = 0; i < usb_bufs->num_bufs; i++) {
+		urb = usb_bufs->urb[i];
+		if (urb) {
+
+			if (!irqs_disabled())
+				usb_kill_urb(urb);
+			else
+				usb_unlink_urb(urb);
+
+			if (usb_bufs->transfer_buffer[i]) {
+				usb_buffer_free(dev->udev,
+					urb->transfer_buffer_length,
+					usb_bufs->transfer_buffer[i],
+					urb->transfer_dma);
+			}
+			usb_free_urb(urb);
+			usb_bufs->urb[i] = NULL;
+		}
+		usb_bufs->transfer_buffer[i] = NULL;
+	}
+
+	if (usb_bufs->urb)
+		kfree(usb_bufs->urb);
+
+	if (usb_bufs->transfer_buffer)
+		kfree(usb_bufs->transfer_buffer);
+
+	usb_bufs->urb = NULL;
+	usb_bufs->transfer_buffer = NULL;
+	usb_bufs->num_bufs = 0;
+
+	return 0;
+}
+
 
 /*
  * Allocate URBs
@@ -1034,9 +1069,8 @@ int em28xx_alloc_urbs(struct em28xx *dev, enum em28xx_mode mode, int xfer_bulk,
 {
 	struct em28xx_usb_bufs *usb_bufs;
 	int i;
-	int sb_size, pipe;
+	int sb_size;
 	struct urb *urb;
-	int j, k;
 
 	em28xx_isocdbg("em28xx: called em28xx_alloc_urbs in mode %d index %d\n", mode, index);
 
@@ -1063,8 +1097,6 @@ int em28xx_alloc_urbs(struct em28xx *dev, enum em28xx_mode mode, int xfer_bulk,
 		return -EINVAL;
 	}
 
-	/* De-allocates all pending stuff */
-	em28xx_uninit_usb_xfer(dev, mode, index);
 
 	if (mode == EM28XX_DIGITAL_MODE)
 		usb_bufs = &dev->usb_ctl[index].digital_bufs;
@@ -1121,6 +1153,59 @@ int em28xx_alloc_urbs(struct em28xx *dev, enum em28xx_mode mode, int xfer_bulk,
 
 		memset(usb_bufs->transfer_buffer[i], 0, sb_size);
 
+
+		urb->number_of_packets = usb_bufs->num_packets;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(em28xx_alloc_urbs);
+
+/*
+ * Allocate URBs
+ */
+int em28xx_init_urbs(struct em28xx *dev, enum em28xx_mode mode, int xfer_bulk,
+		      int num_bufs, int max_pkt_size, int packet_multiplier, int index)
+{
+	struct em28xx_usb_bufs *usb_bufs;
+	int i;
+	int sb_size, pipe;
+	struct urb *urb;
+	int j, k;
+
+	em28xx_isocdbg("em28xx: called em28xx_alloc_urbs in mode %d index %d\n", mode, index);
+
+	/* Check mode and if we have an endpoint for the selected
+	   transfer type, select buffer				 */
+	if (mode == EM28XX_DIGITAL_MODE) {
+		if ((xfer_bulk && !dev->dvb_ep_bulk[index]) ||
+		    (!xfer_bulk && !dev->dvb_ep_isoc[index])) {
+			em28xx_errdev("no endpoint for DVB mode and transfer type %d\n",
+				      xfer_bulk > 0);
+			return -EINVAL;
+		}
+		usb_bufs = &dev->usb_ctl[index].digital_bufs;
+	} else if (mode == EM28XX_ANALOG_MODE) {
+		if ((xfer_bulk && !dev->analog_ep_bulk) ||
+		    (!xfer_bulk && !dev->analog_ep_isoc)) {
+			em28xx_errdev("no endpoint for analog mode and transfer type %d\n",
+				       xfer_bulk > 0);
+			return -EINVAL;
+		}
+		usb_bufs = &dev->usb_ctl[index].analog_bufs;
+	} else {
+		em28xx_errdev("invalid mode selected\n");
+		return -EINVAL;
+	}
+
+	sb_size = packet_multiplier * usb_bufs->max_pkt_size;
+
+	/* allocate urbs and transfer buffers */
+	for (i = 0; i < usb_bufs->num_bufs; i++) {
+
+		urb = usb_bufs->urb[i];
+
+
 		if (xfer_bulk) { /* bulk */
 			pipe = usb_rcvbulkpipe(dev->udev,
 					       mode == EM28XX_ANALOG_MODE ?
@@ -1152,7 +1237,54 @@ int em28xx_alloc_urbs(struct em28xx *dev, enum em28xx_mode mode, int xfer_bulk,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(em28xx_alloc_urbs);
+EXPORT_SYMBOL_GPL(em28xx_init_urbs);
+
+int em28xx_alloc_device(struct em28xx *dev)
+{
+
+	int dvb_max_packet_size, packet_multiplier, usb_dvb_num_bufs;
+	int i, rc;
+	enum em28xx_mode mode = EM28XX_DIGITAL_MODE;
+
+	for (i = 0; i < EM28XX_DVB_TUNERS; i++) {
+
+		if (dev->dvb_xfer_bulk) {
+			if (!dev->dvb_ep_bulk[0])
+				return -ENODEV;
+			dvb_max_packet_size = 512; /* USB 2.0 spec */
+			packet_multiplier = EM28XX_DVB_BULK_PACKET_MULTIPLIER;
+			usb_dvb_num_bufs = EM28XX_DVB_NUM_BUFS_BULK;
+		} else { /* isoc */
+			if (!dev->dvb_ep_isoc[0])
+				return -ENODEV;
+
+			dvb_max_packet_size = dev->dvb_max_pkt_size_isoc;
+			if (dvb_max_packet_size < 0)
+				return dvb_max_packet_size;
+			packet_multiplier = EM28XX_DVB_NUM_ISOC_PACKETS;
+			usb_dvb_num_bufs = EM28XX_DVB_NUM_BUFS_ISOC;
+		}
+
+		rc = em28xx_alloc_urbs(dev, mode, dev->dvb_xfer_bulk, usb_dvb_num_bufs,
+				       dvb_max_packet_size, packet_multiplier, i);
+	}
+
+	return rc;
+}
+
+int em28xx_free_device(struct em28xx *dev) {
+
+	int i, rc;
+	enum em28xx_mode mode = EM28XX_DIGITAL_MODE;
+
+	for (i = 0; i < EM28XX_DVB_TUNERS; i++) {
+		rc = em28xx_free_urbs(dev, mode, i);
+		if (rc < 0)
+			return rc;
+	}
+
+	return rc;
+}
 
 /*
  * Allocate URBs and start IRQ
@@ -1172,7 +1304,7 @@ int em28xx_init_usb_xfer(struct em28xx *dev, enum em28xx_mode mode,
 	em28xx_isocdbg("em28xx: called em28xx_init_usb_xfer in mode %d\n",
 		       mode);
 
-	rc = em28xx_alloc_urbs(dev, mode, xfer_bulk, num_bufs,
+	rc = em28xx_init_urbs(dev, mode, xfer_bulk, num_bufs,
 			       max_pkt_size, packet_multiplier, index);
 	if (rc)
 		return rc;

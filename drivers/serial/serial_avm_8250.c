@@ -291,7 +291,6 @@ void *uart_avm_8250_base(struct uart_port *port, unsigned int *basesize){
 static unsigned int uart_avm_8250_tx_empty(struct uart_port *port) {
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
-	unsigned long flags;
 	unsigned int lsr;
 	lsr = base_8250->lsr; 
 	return ((lsr & BOTH_EMPTY) == BOTH_EMPTY ) ? 1 : 0;
@@ -350,8 +349,7 @@ void uart_avm_8250_console_putchar(struct uart_port *port, int ch) {
 	} while ((status & UART_LSR_THRE ) != UART_LSR_THRE );
 }
 
-#ifdef CONFIG_CONSOLE_POLL 
-/*--------------------------------------------------------------------------------*\
+#ifdef CONFIG_CONSOLE_POLL /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int uart_avm_8250_get_poll_char(struct uart_port *port) {
 	struct avm_serial_priv *port_priv_data = port->private_data;

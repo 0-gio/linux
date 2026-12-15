@@ -28,20 +28,15 @@
 
 #define IFX_EBU_ENABLE 		1 
 
-#ifdef CONFIG_AR10 
 #if defined (CONFIG_NAND_CS0) 
 #define NAND_PHYS_BASE_CS0          0x10000000 
 #define NAND_BASE_ADDRESS_CS0       (NAND_PHYS_BASE_CS0 | KSEG1) 
 #define NAND_BASE_ADDRESS 	        NAND_BASE_ADDRESS_CS0 
-#elif defined (CONFIG_NAND_CS1) 
+#else
 #define NAND_PHYS_BASE_CS1	        0x14000000	 
 #define NAND_BASE_ADDRESS_CS1       (NAND_PHYS_BASE_CS1 | KSEG1) 
 #define NAND_BASE_ADDRESS	        NAND_BASE_ADDRESS_CS1 
 #endif  /* CONFIG_NAND_CSx */ 
-#else 
-#define NAND_PHYS_BASE              0x14000000 
-#define NAND_BASE_ADDRESS           (NAND_PHYS_BASE | KSEG1) 
-#endif /* CONFIG_AR10 */ 
 
 #define NAND_WRITE(addr, val)     *((volatile u8*)(NAND_BASE_ADDRESS | (addr))) = val; mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0)
 #define NAND_READ(addr, val)      val = *((volatile u8*)(NAND_BASE_ADDRESS | (addr))); mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0) 
@@ -269,6 +264,13 @@ struct nand_bbt_descr factory_default = {
  * in chips can be defined here. 
 */
 
+struct nand_bbt_descr generic_largepage_memorybased = {
+    .options = 0,
+    .offs = 0,
+    .len = 1,
+    .pattern = ifx_hsnand_2048_bbt_pattern
+};
+
 struct nand_bbt_descr generic_bbt_main_descr = {
         .options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE
                 | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_PERCHIP,
@@ -308,7 +310,7 @@ struct nand_ecclayout ifx_oobinfo_2048 = {
     .eccbytes = 12,
     .eccpos = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13},
     .oobavail = 50,
-    .oobfree = {{13, 63}}
+    .oobfree = {{14, 50}}
 };
 
 /* MLC driver ecc layout */ 
@@ -479,8 +481,8 @@ struct nand_ecclayout oobinfo_512_generic  = {
         .eccbytes = 6,
         .eccpos = {0, 1, 2, 3, 6, 7},
         .oobfree = {
-                {.offset = 8,
-                 . length = 8}}
+                { .offset = 8, . length = 8 }
+        }
 };
 
 struct nand_ecclayout oobinfo_2048_generic = {
@@ -491,8 +493,21 @@ struct nand_ecclayout oobinfo_2048_generic = {
                    56, 57, 58, 59, 60, 61, 62, 63},
 	    .oobavail = 38, 
         .oobfree = {
-                {.offset = 2,
-                 .length = 38}}
+                { .offset = 2, .length = 38}
+        }
+};
+
+static struct nand_ecclayout oobinfo_4096_generic = {
+    .eccbytes =  48,
+    .eccpos = {  80,  81,  82,  83,  84,  85,  86,  87,
+		         88,  89,  90,  91,  92,  93,  94,  95,
+		         96,  97,  98,  99, 100, 101, 102, 103, 
+                104, 105, 106, 107, 108, 109, 110, 111,
+		        112, 113, 114, 115, 116, 117, 118, 119, 
+		        120, 121, 122, 123, 124, 125, 126, 127 
+    },
+    .oobavail = 78,
+    .oobfree = {{ .offset = 2, .length = 78 }}
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -523,6 +538,7 @@ struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if 0
 struct nand_extra_info {
     u32 chip_id;
     int addr_cycle;
@@ -540,10 +556,28 @@ struct nand_extra_info chip_extra_info[] = {
     { 0xaddc, 5, NULL, NULL, NULL }, // hynix
     { 0x2c68, 5, NULL, NULL, NULL }, // micron
     { 0x2c88, 5, NULL, NULL, NULL }, // micron
+    { 0x2cdc, 5, &ifx_oobinfo_2048, NULL, NULL }, // micron hw-ecc
+    { 0x2cf1, 5, &ifx_oobinfo_2048, NULL, NULL }, // micron hw-ecc
     { 0xFFFF, 3, &oobinfo_512_generic, &generic_bbt_main_descr, &generic_bbt_mirror_descr },
     { 0xFFFF, 3, &oobinfo_2048_generic, &generic_bbt_main_descr, &generic_bbt_mirror_descr },
+};
+#endif
 
+struct ifx_nand_info {
+    unsigned int chip_id;
+    unsigned int addr_cycle;
+    nand_ecc_modes_t ecc_mode;
+    unsigned int eccsize;
+    unsigned int eccbytes;
+    struct nand_ecclayout *chip_ecclayout;
+};
 
+struct ifx_nand_info ifx_chip_info[] = {
+    { 0x2cf1, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc },   /*--- Micron ---*/
+    { 0x2cdc, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc },   /*--- Micron ---*/
+    { 0x98f1, 5, NAND_ECC_HW,   256, 3, &oobinfo_2048_generic },        /*--- Toshiba ---*/
+    { 0x98dc, 5, NAND_ECC_HW,   256, 3, &oobinfo_4096_generic },        /*--- Toshiba 512MB 4k Page ---*/
+    {      0, 0, NAND_ECC_SOFT, 256, 3, &oobinfo_2048_generic },        /*--- wird als default gesetzt ---*/
 };
 
 #endif /* IFXMIPS_NAND_H */

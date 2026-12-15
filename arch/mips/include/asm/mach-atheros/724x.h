@@ -7,13 +7,15 @@
 /*
  * Address map
  */
-#define ATH_PCI_MEM_BASE(x)		0x10000000	/* 128M */
-#define ATH_APB_BASE			0x18000000	/* 384M */
-#define ATH_GE0_BASE			0x19000000	/* 16M */
-#define ATH_GE1_BASE			0x1a000000	/* 16M */
-#define ATH_USB_OHCI_BASE		0x1b000000
-#define ATH_USB_EHCI_BASE		0x1b000000
-#define ATH_SPI_BASE			0x1f000000
+#define ATH_PCI_MEM_BASE(x)		0x10000000u	/* 128M */
+#define ATH_APB_BASE			0x18000000u	/* 384M */
+#define ATH_GE0_BASE			0x19000000u	/* 16M */
+#define ATH_GE1_BASE			0x1a000000u	/* 16M */
+#define ATH_USB_OHCI_BASE		0x1b000000u
+#define ATH_USB_EHCI_BASE		0x1b000000u
+#define ATH_SPI_BASE			0x1f000000u
+
+#define ATH_NAND_FLASH_BASE 	0x1b800000u     /*--- wird nicht genutzt, ist in der HW nicht vorhanden ---*/
 
 /*
  * Added the PCI LCL RESET register from u-boot

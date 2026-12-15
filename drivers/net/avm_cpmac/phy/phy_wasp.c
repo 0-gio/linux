@@ -319,7 +319,7 @@ void cpmac_magpie_mdio_write(unsigned short regadr,
 {
     avmnet_module_t *this = wasp_module;
 
-    MDIO_WRITE(regadr, data);
+    avmnet_mdio_write(this, regadr, data);
 }
 EXPORT_SYMBOL(cpmac_magpie_mdio_write);
 
@@ -330,10 +330,14 @@ unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
 {
     avmnet_module_t *this = wasp_module;
 
-    return MDIO_READ(regadr);
+    return avmnet_mdio_read(this, regadr);
 }
 EXPORT_SYMBOL(cpmac_magpie_mdio_read);
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void (*cpmac_magpie_reset_cb_hook)(void);
+EXPORT_SYMBOL(cpmac_magpie_reset_cb_hook);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
@@ -394,8 +398,12 @@ void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
         }else{
             ifx_gpio_output_clear(reset_pin, IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET);
         }
-
-        msleep(500);
+		if(cpmac_magpie_reset_cb_hook) {
+			msleep(10);
+			cpmac_magpie_reset_cb_hook();
+		} else {
+			msleep(500);
+		}
         wasp_in_reset = 0;
     }
 
@@ -419,7 +427,7 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
     seq_printf(seq, "dumping regs for phy %s [mdio:%#x]\n", this->name, mdio_addr);
 
     for(mdio_reg = 0; mdio_reg < 0x20; mdio_reg++){
-        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, MDIO_READ(mdio_reg));
+        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, avmnet_mdio_read(this, mdio_reg));
     }
     seq_printf(seq, "----------------------------------------\n");
 

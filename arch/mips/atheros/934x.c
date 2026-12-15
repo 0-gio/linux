@@ -366,8 +366,7 @@ int ath_platform_init(void)
 	ath_uart_data[0].uartclk = ath_uart_freq;
 #endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
 
-	ret = platform_add_devices(ath_platform_devices,
-				ARRAY_SIZE(ath_platform_devices));
+	ret = platform_add_devices(ath_platform_devices, ARRAY_SIZE(ath_platform_devices));
 
 	if (ret < 0) {
 		printk("%s: failed %d\n", __func__, ret);
@@ -391,7 +390,7 @@ int ath_platform_init(void)
         case 207:
             /*--- printk(KERN_ERR "{%s} HWRevision %d\n", __func__, HWRevision); ---*/
             ath_reg_wr(0x18116c40, 0x633c8166);
-            ath_reg_wr(0x18116c44, 0x10000000);     /*--- AR_PHY_PMU2 ---*/
+            ath_reg_wr(0x18116c44, 0x10280000); /* AR_PHY_PMU2 */ /*--- nun doch mit 1.8V 30.09.14 ---*/
 
             break;
         default:
@@ -401,7 +400,6 @@ int ath_platform_init(void)
     /*--- USB in den Reset setzen ---*/
 	ath_reg_rmw_set(ATH_RESET, ATH_RESET_USB_PHY | ATH_RESET_USB_HOST | ATH_RESET_USB_PHY_ANALOG | ATH_RESET_USB_PHY_PLL_PWD_EXT);
 
-#if !defined(CONFIG_PCI)
     printk("[%s] disable PCIe\n", __func__);
     ath_reg_wr(ATH_PCIE_PHY_REG1,    0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
     ath_reg_wr(ATH_PCIE_EP_PHY_REG1, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
@@ -410,7 +408,6 @@ int ath_platform_init(void)
 		PCIE_PLL_CONFIG_REFDIV_SET(1) |
 		PCIE_PLL_CONFIG_BYPASS_SET(1) |
 		PCIE_PLL_CONFIG_PLLPWD_SET(1));
-#endif
 
 	return 0;
 }

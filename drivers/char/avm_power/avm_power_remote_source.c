@@ -29,7 +29,7 @@
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/avm_power.h>
-#include <linux/avm_event.h>
+#include <linux/kthread.h>
 #include "avm_power.h"
 
 /*--- #define DEBUG_AVM_POWER ---*/
@@ -37,8 +37,7 @@
 \*--------------------------------------------------------------------------------*/
 struct _pw_remote_source  {
     unsigned int Changes;
-    struct task_struct *thread_pid;
-    struct completion on_exit;
+    volatile struct task_struct *kthread;
     wait_queue_head_t wait_queue;
     void *remote_event_handle;
 } pw_remote_source;
@@ -66,25 +65,22 @@ static void dump_data(const char *prefix, const unsigned char *data, unsigned in
 static int remote_source_thread(void *data) {
     struct _pw_remote_source *pwrs  = (struct _pw_remote_source *)data;
     /*--- DEB_ERR("[%s]: start\n", __func__); ---*/
-    pwrs->thread_pid = current;
-    daemonize("pm_remote");
-    allow_signal(SIGTERM ); 
-    for(;;) {
+	while (!kthread_should_stop()) {
         if(wait_event_interruptible_timeout( pwrs->wait_queue, pwrs->Changes, 5 * HZ)){
             break;
         }
         pwrs->Changes = 0;
         PowerManagmentRessourceInfo(powerdevice_temperature, avm_power_temperature());
     }
-    pwrs->thread_pid = NULL;
+    pwrs->kthread = NULL;
     /*--- DEB_ERR("[%s]: exit\n", __func__); ---*/
-    complete_and_exit(&pwrs->on_exit, 0 );
+	return 0;
 }
 #if 0
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void remote_source_thread_trigger(void) {
-    if(pw_remote_source.thread_pid) {
+    if(pw_remote_source.kthread) {
         pw_remote_source.Changes++;
         wake_up_interruptible(&pw_remote_source.wait_queue);
     }
@@ -94,19 +90,20 @@ static void remote_source_thread_trigger(void) {
 \*--------------------------------------------------------------------------------*/
 int avm_power_remote_source_init(void) {
 #if defined(CONFIG_AVM_EVENT)
+	struct _avm_event_id_mask id_mask;
     int ret = 0;
     if(pw_remote_source.remote_event_handle) {
         return ret;
     }
     init_waitqueue_head(&pw_remote_source.wait_queue);
-    init_completion(&pw_remote_source.on_exit );
-	kernel_thread(remote_source_thread, (void *) &pw_remote_source, CLONE_SIGHAND);
+	pw_remote_source.kthread = kthread_run(remote_source_thread, (void *) &pw_remote_source, "pm_remote");
+	BUG_ON((pw_remote_source.kthread == NULL) || IS_ERR((void *)pw_remote_source.kthread));
 
-    pw_remote_source.remote_event_handle = avm_event_source_register( "powermanagment_remote", (
-                               (((unsigned long long) 1) << avm_event_id_powermanagment_remote)),
-                               avm_event_powermanagment_remote_notify,
-                               NULL
-                               );
+    pw_remote_source.remote_event_handle = avm_event_source_register( "powermanagment_remote", 
+																	avm_event_build_id_mask(&id_mask, 1, avm_event_id_powermanagment_remote),
+																	avm_event_powermanagment_remote_notify,
+																	NULL
+																    );
     if(pw_remote_source.remote_event_handle == NULL) {
         ret = -1;
         printk(KERN_ERR"[avm_power]%s not registered\n", __func__);
@@ -120,10 +117,8 @@ int avm_power_remote_source_init(void) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void avm_power_remote_source_exit(void) {
-    if(pw_remote_source.thread_pid) {
-		send_sig(SIGTERM, pw_remote_source.thread_pid, 1);
-        pw_remote_source.thread_pid = NULL;
-        wait_for_completion(&pw_remote_source.on_exit);
+    if(pw_remote_source.kthread) {
+        kthread_stop((struct task_struct *)pw_remote_source.kthread);
     }
     if(pw_remote_source.remote_event_handle) {
         avm_event_source_release(pw_remote_source.remote_event_handle);

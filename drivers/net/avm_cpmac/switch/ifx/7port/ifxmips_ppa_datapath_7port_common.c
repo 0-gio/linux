@@ -148,113 +148,9 @@ static inline void init_hw(void);
 
 
 
-/*------------------------------------------------------------------------------------------*\
- * Set the MAC address
-\*------------------------------------------------------------------------------------------*/
-
-int ifx_ppa_eth_set_mac_address(struct net_device *dev, void *p __attribute__ ((unused))) {
-    struct sockaddr addr;
-    unsigned int a[6];
-    char *urlader_name = NULL;
-    int number;
-    char *env;
-#ifdef ROUT_MAC_CFG_TBL
-    u32 addr1, addr2;
-    int i;
-#endif
-
-    if (netif_running(dev)) {
-		dbg("[%s] net device '%s' busy\n", __FUNCTION__, dev->name);
-		return -EBUSY;
-	}dbg( "[%s] %d\n", __FUNCTION__, __LINE__);
-
-	number = get_eth_port(dev);
-	switch (number) {
-	case 0:
-		urlader_name = "maca";
-		env = prom_getenv(urlader_name);
-		if (env == NULL) {
-			return -EINVAL;
-		}
-		break;
-	case 1:
-		urlader_name = "macb";
-		env = prom_getenv(urlader_name);
-		if (env == NULL) {
-			return -EINVAL;
-		}
-		break;
-	case 2:
-		urlader_name = "usb_board_mac";
-		env = prom_getenv(urlader_name);
-		if (env == NULL) {
-			return -EINVAL;
-		}
-		break;
-	case 3:
-		urlader_name = "usb_rndis_mac";
-		env = prom_getenv(urlader_name);
-		if (env == NULL) {
-			return -EINVAL;
-		}
-		break;
-	case 4:
-		// WASP <-> VR9 internal MII
-		env = "00:de:ad:be:ef:ca";
-		break;
-	default:
-		return -EINVAL;
-	}
-
-    sscanf(env, "%x:%x:%x:%x:%x:%x", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
-    addr.sa_data[0] = a[0];
-    addr.sa_data[1] = a[1];
-    addr.sa_data[2] = a[2];
-    addr.sa_data[3] = a[3];
-    addr.sa_data[4] = a[4];
-    addr.sa_data[5] = a[5];
-
-    if (!is_valid_ether_addr(addr.sa_data)) {
-        dbg("[%s] invalid addr %2x:%2x:%2x:%2x:%2x:%2x (%s) for device '%s'\n", __FUNCTION__, 
-                (unsigned int)addr.sa_data[0],
-                (unsigned int)addr.sa_data[1],
-                (unsigned int)addr.sa_data[2],
-                (unsigned int)addr.sa_data[3],
-                (unsigned int)addr.sa_data[4],
-                (unsigned int)addr.sa_data[5],
-                urlader_name, dev->name);
-        return -EINVAL;
-    }
-
-#ifdef ROUT_MAC_CFG_TBL
-    addr1 = (((u32)dev->dev_addr[0] & 0xFF) << 24) | (((u32)dev->dev_addr[1] & 0xFF) << 16) | (((u32)dev->dev_addr[2] & 0xFF) << 8) | ((u32)dev->dev_addr[3] & 0xFF);
-    addr2 = (((u32)dev->dev_addr[4] & 0xFF) << 24) | (((u32)dev->dev_addr[5] & 0xFF) << 16);
-    for ( i = 0; i < 16; i++ ) {
-        if ( ROUT_MAC_CFG_TBL(i)[0] == addr1 && ROUT_MAC_CFG_TBL(i)[1] == addr2 ) {
-            ROUT_MAC_CFG_TBL(i)[0] = (((u32)addr.sa_data[0] & 0xFF) << 24) | (((u32)addr.sa_data[1] & 0xFF) << 16) | (((u32)addr.sa_data[2] & 0xFF) << 8) | ((u32)addr.sa_data[3] & 0xFF);
-            ROUT_MAC_CFG_TBL(i)[1] = (((u32)addr.sa_data[4] & 0xFF) << 24) | (((u32)addr.sa_data[5] & 0xFF) << 16);
-            break;
-        }
-    }
-#endif
-    memcpy(dev->dev_addr, addr.sa_data, dev->addr_len);
-
-    dbg( "[%s] set addr %2x:%2x:%2x:%2x:%2x:%2x (%s) to device '%s'\n", __FUNCTION__, 
-            (unsigned int)addr.sa_data[0],
-            (unsigned int)addr.sa_data[1],
-            (unsigned int)addr.sa_data[2],
-            (unsigned int)addr.sa_data[3],
-            (unsigned int)addr.sa_data[4],
-            (unsigned int)addr.sa_data[5],
-            urlader_name, dev->name);
-    return 0;
-}
-EXPORT_SYMBOL(ifx_ppa_eth_set_mac_address);
-
 int ifx_ppa_eth_init(struct net_device *dev) {
 	dbg( "[%s] %d\n", __FUNCTION__, __LINE__);
 
-	ether_setup(dev); /*  assign some members */
 
 #if 0
 	printk(KERN_ERR "[%s] hard_header_len before: %d\n", __func__, dev->hard_header_len);
@@ -262,7 +158,6 @@ int ifx_ppa_eth_init(struct net_device *dev) {
 	printk(KERN_ERR "[%s] hard_header_len changed: %d\n", __func__, dev->hard_header_len);
 #endif
 
-	ifx_ppa_eth_set_mac_address(dev, NULL);
 	dbg("[%s] %d hard_header_len = %d\n", __FUNCTION__, __LINE__, dev->hard_header_len);
 
 	dbg("Activating DMA rx channels\n");
@@ -281,8 +176,9 @@ int ifx_ppa_eth_init(struct net_device *dev) {
  \*--------------------------------------------------*/
 void ifx_ppa_setup_eth(struct net_device* dev) {
 
-	dbg("[%s] dev=%p (%s) setup_dev_nr=%d\n", __FUNCTION__, dev,
-			dev->name, num_registered_eth_dev);
+	printk(KERN_ERR "[%s] dev=%p (%s) setup_dev_nr=%d\n", __FUNCTION__, dev, dev->name, num_registered_eth_dev);
+
+	ether_setup(dev); /*  assign some members */
 
 	if (num_registered_eth_dev < MAX_ETH_INF) {
 	    //TODO evtl besser ueber eth namen und dafuer in ifx_ppa_setup_priv?!
@@ -299,29 +195,70 @@ void ifx_ppa_setup_eth(struct net_device* dev) {
 * wird von alloc_netdev ausgefuert, dev->name ist zu
  * diesem Zeitpunkt leider noch nicht gesetzt
  \*--------------------------------------------------*/
+int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 void ifx_ppa_setup_priv(avmnet_device_t *avm_dev) {
 
 	avmnet_netdev_priv_t *priv = NULL;
 	struct net_device *dev = avm_dev->device;
 
 	priv = netdev_priv(dev);
-	dbg( "[%s] '%s' priv = %p  avm_dev =%p \n", __FUNCTION__,
-			dev->name, priv, avm_dev);
+	dbg( "[%s] '%s' priv = %p  avm_dev =%p \n", __FUNCTION__, dev->name, priv, avm_dev);
 
-	if (priv){
-		unsigned char i;
-		priv->lantiq_device_index = -1;
+	if (priv) {
 		priv->avm_dev = avm_dev;
-		for (i = 0; i < num_registered_eth_dev; i++)
+		priv->lantiq_device_index = -1;
+    } else {
+        AVMNET_ERR("[%s] ERROR: %s avm_dev = %p\n", __func__, avm_dev->device_name, avm_dev);
+    }
+
+    if ( ! strncmp("eth0", avm_dev->device_name, sizeof("eth0")-1)) {
+        if (avmnet_set_macaddr(0, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+    if ( ! strncmp("eth1", avm_dev->device_name, sizeof("eth1")-1)) {
+        if (avmnet_set_macaddr(1, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+    if ( ! strncmp("eth2", avm_dev->device_name, sizeof("eth2")-1)) {
+        if (avmnet_set_macaddr(2, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+    if ( ! strncmp("eth3", avm_dev->device_name, sizeof("eth3")-1)) {
+        if (avmnet_set_macaddr(3, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+    if ( ! strncmp("wan", avm_dev->device_name, sizeof("wan")-1)) {
+        if (avmnet_set_macaddr(4, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+    if ( ! strncmp("wasp", avm_dev->device_name, sizeof("wasp")-1)) {
+        if (avmnet_set_macaddr(-1, dev)) {
+            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
+            BUG_ON(1);
+        }
+    }
+
+    {
+		unsigned char i;
+		for (i = 0; i < num_registered_eth_dev; i++) {
 			if (g_eth_net_dev[i] == dev)
 				priv->lantiq_device_index = i;
+        }
 
 		dbg( "[%s] priv=%p setup napi \n", __FUNCTION__, priv);
-	    netif_napi_add(dev, &priv->avm_dev->napi, eth_poll, 64);
-	}
-	else {
-		err( "ERROR: priv = %p  avm_dev =%p\n", priv, avm_dev);
-	}
+    }
+    netif_napi_add(dev, &priv->avm_dev->napi, eth_poll, 64);
+
 	return;
 }
 

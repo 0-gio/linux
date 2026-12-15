@@ -688,22 +688,11 @@ else
 load-$(CONFIG_CPU_CAVIUM_OCTEON) 	+= 0xffffffff81100000
 endif
 
-# Atheros Ar7240 (Virian alte Version)
-#
-core-$(CONFIG_MACH_AR7240)	+= arch/mips/ar7240/
-cflags-$(CONFIG_MACH_AR7240)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240 
-load-$(CONFIG_MACH_AR7240)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-
 # Atheros Ar724x (Virian, Python)
 #
 core-$(CONFIG_MACH_AR724x)	+= arch/mips/atheros/
 cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
 load-$(CONFIG_MACH_AR724x)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
 #
 
 # Atheros Ar933x (Hornet)
@@ -711,14 +700,12 @@ load-$(CONFIG_MACH_AR724x)	+= 0xffffffff80002000
 core-$(CONFIG_MACH_AR933x)	+= arch/mips/atheros/
 load-$(CONFIG_MACH_AR933x)	+= 0xffffffff80002000
 cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
 #
 
 # Atheros Ar934x (Wasp)
 #
 core-$(CONFIG_MACH_AR934x)	+= arch/mips/atheros/
 cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
 load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
 #
 
@@ -727,6 +714,20 @@ load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
 core-$(CONFIG_MACH_QCA955x)	+= arch/mips/atheros/
 cflags-$(CONFIG_MACH_QCA955x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
 load-$(CONFIG_MACH_QCA955x)	+= 0xffffffff80002000
+#
+
+# QCA953x (Honeybee)
+#
+core-$(CONFIG_MACH_QCA953x)	+= arch/mips/atheros/
+cflags-$(CONFIG_MACH_QCA953x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
+load-$(CONFIG_MACH_QCA953x)	+= 0xffffffff80002000
+#
+
+# QCA956x (Dragonfly)
+#
+core-$(CONFIG_MACH_QCA956x)	+= arch/mips/atheros/
+cflags-$(CONFIG_MACH_QCA956x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
+load-$(CONFIG_MACH_QCA956x)	+= 0xffffffff80002000
 #
 
 ##Atheros Ar7100 ( Hydra )

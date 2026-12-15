@@ -363,6 +363,13 @@ config AVM_CPMAC_SWITCH
     help
       Code for the ADMtek switch family ADM6996 (L, LC, FC)
 
+config AVM_CPMAC_ATH_PPA
+    bool "Support PPA like functions for Atheros hardware"
+    depends on AVM_CPMAC && ATHRS17_PHY && AVM_PA
+    default n
+    help
+      Supports direct MAC routing in the switch
+
 config AVM_SCATTER_GATHER
     bool "Scatter Gather DMA-TX Support for AVMNET"
     depends on AVM_CPMAC && LANTIQ

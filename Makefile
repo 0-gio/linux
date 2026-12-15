@@ -192,6 +192,7 @@ export KBUILD_BUILDHOST := $(SUBARCH)
 ARCH		?= $(SUBARCH)
 CROSS_COMPILE	?=
 
+-include $(obj)/.kernelvariables
 $(warning use: CROSS_COMPILE=$(CROSS_COMPILE))
 
 # Architecture as present in compile.h
@@ -1254,6 +1255,7 @@ MRPROPER_FILES += .config .config.old include/asm .version .old_version \
                   include/linux/utsrelease.h                            \
                   include/linux/bounds.h include/asm*/asm-offsets.h     \
 		  Module.symvers Module.markers tags TAGS cscope*
+MRPROPER_FILES += $(patsubst %,% %.old,.kernelvariables .kernelshell .kernelshellrc)
 
 # clean - Delete most, but leave enough to build external modules
 #

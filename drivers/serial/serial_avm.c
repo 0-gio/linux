@@ -258,7 +258,7 @@ static struct notifier_block uart_notifier = {
 
 static struct proc_dir_entry *parent_proc_dir = NULL;
 
-static const struct file_operations read_searial_avm_fops =
+static const struct file_operations read_serial_avm_fops =
 {
    .open    = proc_serial_avm_open,
    .read    = seq_read,
@@ -305,9 +305,10 @@ static DEFINE_SPINLOCK(avm_serial_lock);
 \*------------------------------------------------------------------------------------------*/
 
 static int proc_serial_avm_open(struct inode *inode, struct file *file) {
+	struct uart_port *port = PDE(inode)->data;
+	struct avm_serial_priv *port_priv_data = port->private_data;
 
-    struct avm_serial_priv *port_priv_data = PDE(inode)->data;
-    return single_open(file, port_priv_data->proc_serial_avm_show, port_priv_data );
+    return single_open(file, port_priv_data->proc_serial_avm_show, port);
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -708,8 +709,8 @@ static int __init uart_avm_init(void) {
                     snprintf(port_priv_data->proc_file_name, sizeof(port_priv_data->proc_file_name), "port_%d", i);
                     port_priv_data->proc_entry = create_proc_entry(port_priv_data->proc_file_name, S_IRUGO | S_IWUSR, parent_proc_dir);
                     if ( port_priv_data->proc_entry ){
-                        port_priv_data->proc_entry->proc_fops = &read_searial_avm_fops;
-                        port_priv_data->proc_entry->data = uart_avm_port[i].private_data;
+                        port_priv_data->proc_entry->proc_fops = &read_serial_avm_fops;
+                        port_priv_data->proc_entry->data = &uart_avm_port[i];
                     }
                 }
             }

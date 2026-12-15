@@ -49,7 +49,7 @@
 
 #define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
 
-#if defined(CONFIG_MACH_AR934x)
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
 extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
 extern void ath_inval_log_from_ram(void);
 #endif/*--- #if defined(CONFIG_MACH_AR934x) ---*/
@@ -68,6 +68,14 @@ static unsigned int tffs_panic_open_flag;
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_open(void) {
     int ret __attribute__((unused));
+
+    if(tffs2_active() == 0){
+#if defined(CONFIG_TFFS3)
+        tffs3_panic_log_open();
+#endif
+        return;
+    }
+
     if(tffs_panic_open_flag == 1)
         return;
 #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
@@ -89,6 +97,14 @@ static void tffs_panic_log_open(void) {
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_write(char *buffer, unsigned int len) {
     static loff_t off __attribute__((unused));
+
+    if(tffs2_active() == 0){
+#if defined(CONFIG_TFFS3)
+        tffs3_panic_log_write(buffer, len);
+#endif
+        return;
+    }
+
     if(tffs_panic_open_flag == 0)
         return;
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
@@ -408,6 +424,7 @@ void parse_crash_env(const char *crashp, struct _time_checksum checksum[]) {
 				if(count >= 2) {
 					checksum[id].readmask = val2;
 				}
+				/*--- printk(KERN_INFO"%s: %d(count=%d): %x %x %x\n", __func__, id, count, checksum[id].cs, checksum[id].ts,checksum[id].readmask); ---*/
             }
 			SKIP_UNTIL_CHAR(crashp, '[');
         } else {
@@ -514,6 +531,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
 	}
     sprintf(&buf[len], "-----\n(first) sent on: %s\n", timestart);
     set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
+/*--- 	printk(KERN_INFO"%s: '%s'\n", __func__, crashenv); ---*/
     TFFS_Write(NULL, FLASH_FS_CRASH, crashenv, strlen(crashenv) + 1, 0);
 
     return single_open(file, paniclog_show, buf);
@@ -609,6 +627,11 @@ static int __init prepare_log_proc(void) {
     struct proc_dir_entry *dir_entry = NULL;
     const char *lastdir = "";
     unsigned int i;
+
+    if(tffs2_active() == 0){
+        pr_info("[%s] TFFS version 2 not running\n", __func__);
+        return 0;
+    }
 
     /*--- printk(KERN_ERR"%s\n", __FUNCTION__); ---*/
     for(i = 0; i < ARRAY_EL(logproc); i++) {

@@ -109,6 +109,7 @@ obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 obj-$(CONFIG_TFFS)		+= tffs-2.0/
+obj-$(CONFIG_TFFS3)		+= tffs-3.0/
 obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
 # obj-$(CONFIG_AVM_AUDIO)     += audio/
 obj-$(CONFIG_AVM_POWER)     += avm_power/

@@ -413,13 +413,13 @@ config USB_EHCI_ATH
 	  
 config USB_EHCI_ATH_HOST1
 	bool "USB EHCI Host1 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
+	depends on (MACH_QCA953x || MACH_QCA955x || MACH_QCA956x) && USB_EHCI_HCD
 	help
 	  Support for Atheros host1 EHCI controller
 
 config USB_EHCI_ATH_HOST2
 	bool "USB EHCI Host2 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
+	depends on (MACH_QCA953x || MACH_QCA955x || MACH_QCA956x) && USB_EHCI_HCD
 	help
 	  Support for Atheros host2 EHCI controller
 

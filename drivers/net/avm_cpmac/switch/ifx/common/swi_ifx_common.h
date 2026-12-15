@@ -225,6 +225,7 @@ extern struct avm_pa_virt_tx_dev *ppa_virt_tx_devs[MAX_PPA_PUSHTHROUGH_DEVICES];
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
+#ifdef CONFIG_AVM_PA
 extern int ifx_ppa_try_to_accelerate( avm_pid_handle pid_handle, struct sk_buff *skb );
 
 extern int ifx_ppa_alloc_virtual_rx_device( avm_pid_handle pid_handle );
@@ -233,6 +234,9 @@ extern int ifx_ppa_free_virtual_rx_device( avm_pid_handle pid_handle );
 extern int ifx_ppa_free_virtual_tx_device( avm_pid_handle pid_handle );
 
 extern void ifx_ppa_show_virtual_devices(struct seq_file *seq);
+
+#endif /* CONFIG_AVM_PA */
+
 
 extern int (*ppa_pushthrough_hook)(uint32_t, struct sk_buff*, int32_t , uint32_t);
 /*------------------------------------------------------------------------------------------*\

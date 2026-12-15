@@ -2349,6 +2349,9 @@ for WASP -- START */
 
 #define ATH_AR9344_1_2			0x2122
 
+#define ATH_QCA9531_1_0         0x0141
+#define ATH_QCA9531_1_x         0x0140
+
 #undef is_ar934x
 #undef is_wasp
 
@@ -2386,6 +2389,7 @@ for WASP -- START */
 
 #define is_ar934x_13_or_later()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 3)
 #define is_ar934x_11_or_later() ((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 1)
+
 
 #define ATH_WMAC_BASE		ATH_APB_BASE + 0x100000
 #define ATH_WMAC_LEN		0x1ffff /* XXX:Check this */
@@ -3925,17 +3929,15 @@ for WASP -- START */
 #define ATH_PCIE_EP_PHY_REG3     0x18116D08
 
 
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-
 #define	ATH_SRAM_BASE_UNCACHED	0xbd000000
 #define	ATH_SRAM_BASE_CACHED	0x9d000000
-#define	ATH_NMI_VECTOR_ADDR	0x80000380
-#define	ATH_SRAM_SIZE	(1 << 15)
+#define	ATH_NMI_VECTOR_ADDR	    0x80000380
+
+#define	ATH_SRAM_SIZE	        (1 << 15)
+#define	ATH_SRAM_SIZE_HBEE      (1 << 13)
 
 
 #define	ATH_NMI_TRIGGER_USEC		(ATH_NMI_TRIGGER / 40)       /*--- Komaptibiltaet ---*/
-
 #define	ATH_NMI_TRIGGER			160     /*--- 40 MHZ-cycles (1 us == 40)  ---*/
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 #endif /* _934x_H */

@@ -600,8 +600,8 @@ static struct semaphore erase_lock_sema;
 static void mtd_erase_block_done(struct erase_info *self) {
     up(&erase_lock_sema);
 
-    if(self->fail_addr != MTD_FAIL_ADDR_UNKNOWN) {
-        printk("[MTD%d]: callback erase failed\n", self->mtd->index);
+    if (self->state != MTD_ERASE_DONE) {
+        printk("[MTD%d]: callback erase failed on 0x%llu\n", self->mtd->index, self->fail_addr);
     }
 }
 
@@ -618,17 +618,18 @@ static int mtd_erase_block(struct mtd_info *mtd, unsigned int addr, unsigned int
         erase.priv = 1;         /*--- signal force to mtd->erase ---*/
     }
 
-    if(mtd->erase(mtd, &erase)) {
-        printk("[MTD%d]: setup erase failed\n", mtd->index);
-        return -EFAULT;
-    }
-
     if(down_interruptible(&erase_lock_sema)) {
         printk("[MTD%d]: wait for erase failed\n", mtd->index);
         return -EFAULT;
     }
 
-    return erase.fail_addr == MTD_FAIL_ADDR_UNKNOWN ?  -EFAULT : 0;
+    if(mtd->erase(mtd, &erase)) {
+        printk("[MTD%d]: setup erase failed\n", mtd->index);
+        up(&erase_lock_sema);
+        return -EFAULT;
+    }
+
+    return erase.state == MTD_ERASE_DONE ? 0 : -EFAULT;
 }
 
 static void mtd_read_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {

@@ -46,6 +46,10 @@ avmnet_module_t avmnet_HW215 ____cacheline_aligned =
     .setup          = athmac_setup,
     .exit           = athmac_exit,
     
+    .status_changed = athmac_status_changed,
+    .poll           = athmac_poll,
+    .set_status     = athmac_set_status,
+
     .parent         = NULL,
     .num_children   = 1,
     .children       = { &hw215_gmac1 }
@@ -76,6 +80,7 @@ avmnet_module_t hw215_gmac1 ____cacheline_aligned =
     .poll           = athmac_poll,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
+    .setup_special_hw = hbee_setup_hw,
 
     .parent         = &avmnet_HW215,
     .num_children   = 1,
@@ -87,7 +92,7 @@ avmnet_module_t hw215_ath_switch ____cacheline_aligned =
     .name           = "ar8326",
     .type           = avmnet_modtype_switch,
     .priv           = NULL,
-    .initdata       = { .swi = { .flags = AVMNET_CONFIG_FLAG_IRQ, .irq = ATH_MISC_IRQ_ENET_LINK }},
+    /*--- .initdata       = { .swi = { .flags = AVMNET_CONFIG_FLAG_IRQ, .irq = ATH_MISC_IRQ_ENET_LINK }}, ---*/
 
     .init           = avmnet_ar8326_init,
     .setup          = avmnet_ar8326_setup,
@@ -98,7 +103,7 @@ avmnet_module_t hw215_ath_switch ____cacheline_aligned =
     .lock           = avmnet_s27_lock,
     .unlock         = avmnet_s27_unlock,
     .status_changed = avmnet_ar8326_status_changed,
-    .poll           = avmnet_ar8326_status_poll,
+    .poll           = avmnet_ar8326_poll_intern,
     .set_status     = avmnet_ar8326_set_status,
     .setup_irq      = avmnet_ar8326_setup_interrupt,
 

@@ -113,6 +113,7 @@ struct irqaction {
 
 extern irqreturn_t no_action(int cpl, void *dev_id);
 
+
 #ifdef CONFIG_GENERIC_HARDIRQS
 extern int __must_check
 request_threaded_irq(unsigned int irq, irq_handler_t handler,
@@ -123,7 +124,12 @@ static inline int __must_check
 request_irq(unsigned int irq, irq_handler_t handler, unsigned long flags,
 	    const char *name, void *dev)
 {
+#if defined(CONFIG_SMP) && defined(CONFIG_LANTIQ)
+	extern int ifx_request_irq(unsigned int irq, irq_handler_t handler, unsigned long irqflags, const char *devname, void *dev_id);
+	return ifx_request_irq(irq, handler, flags, name, dev);
+#else/*--- #if defined(CONFIG_SMP) && defined(CONFIG_LANTIQ) ---*/
 	return request_threaded_irq(irq, handler, NULL, flags, name, dev);
+#endif/*--- #else ---*//*--- #if defined(CONFIG_SMP) && defined(CONFIG_LANTIQ) ---*/
 }
 
 extern void exit_irq_thread(void);

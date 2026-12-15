@@ -2608,6 +2608,8 @@ static void flush_request_modules(struct em28xx *dev)
 */
 void em28xx_release_resources(struct em28xx *dev)
 {
+	em28xx_free_device(dev);
+
 #ifndef EM28XX_AVM_ONLY
 	if (dev->sbutton_input_dev)
 		em28xx_deregister_snapshot_button(dev);
@@ -3313,6 +3315,12 @@ static int em28xx_usb_probe(struct usb_interface *interface,
 		goto unlock_and_free;
 	}
 #endif
+
+	retval = em28xx_alloc_device(dev);
+	if (retval < 0) {
+		printk(KERN_ERR "cannot alloc buffers: %d", retval);
+		goto unlock_and_free;
+	}
 
 	/* Should be the last thing to do, to avoid newer udev's to
 	   open the device before fully initializing it

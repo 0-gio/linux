@@ -54,7 +54,12 @@ typedef struct _avmnet_module avmnet_module_t;
 #define AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX         (1 << 18) // [flg:p]             default flow control setup: enable rx pause
 #define AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX         (1 << 19) // [flg:p]             default flow control setup: enable tx pause
 #define AVMNET_CONFIG_FLAG_BASEADDR_MDIO            (1 << 20) // [flg:m]             base address of MAC MDIO registers (differs on WASP/SCORPION)
-#define AVMNET_CONFIG_FLAG_NO_WANPORT               (1 << 21) // [flg:m]             on Wasp, connect WAN port PHY to switch
+#define AVMNET_CONFIG_FLAG_NO_WANPORT               (1 << 21) // [flg:m]             on Atheros, connect WAN port PHY to switch
+#define AVMNET_CONFIG_FLAG_OPEN_FIRMWARE            (1 << 22) // [flg:p]??           Read baseaddr, irq, mdio, etc. from device tree
+#define AVMNET_CONFIG_FLAG_SWITCH_WAN               (1 << 23)
+#define AVMNET_CONFIG_FLAG_SWITCH_LAN               (1 << 24)
+#define AVMNET_CONFIG_FLAG_SGMII_ENABLE             (1 << 25) // [flg:m]             on Atheros, enabled SGMII-Link
+#define AVMNET_CONFIG_FLAG_USE_VLAN                 (1 << 26) // [var:s]             VLAN-Config Value
 
 #define NETDEV_NAME_LEN                 32
 
@@ -104,11 +109,24 @@ typedef union _avmnet_linkstatus_
 #define AVMNET_POLARITY_C_SHIFT     (16)
 #define AVMNET_POLARITY_D_SHIFT     (24)
 
+#define MAC_MODE_AUTO       0
+#define MAC_MODE_MII        1
+#define MAC_MODE_RMII       2
+#define MAC_MODE_GMII       3
+#define MAC_MODE_RGMII_100  4
+#define MAC_MODE_RGMII_1000 5
+#define MAC_MODE_SGMII	    6
+
+#define AVMNET_DEVICE_INVALID_EXTERNAL_PORT 255
+
 struct avmnet_initdata_swi
 {
     unsigned int flags;
     int reset;
     int irq;
+	int cpu_mac_port;
+    unsigned int rx_delay;
+    unsigned int tx_delay;
 };
 
 struct avmnet_initdata_mac
@@ -122,6 +140,7 @@ struct avmnet_initdata_mac
     unsigned int tx_delay;
     int reset;
     int irq;
+    const char *of_compatible;
 };
 
 struct avmnet_initdata_phy
@@ -279,6 +298,9 @@ typedef struct _avmnet_device
     void (*device_setup)(struct net_device *);    /* wird waehrend netdev_alloc ausgefuehrt */
     void (*device_setup_priv)(avmnet_device_t *); /* wird nach netdev_alloc ausgefuehrt, Treiber kann
                                                      hier avmnet_device_t in seinen priv-data eintragen */
+    void (*device_setup_late)(avmnet_device_t *);
+        /* wird nach netdev_alloc() und register_netdev() ausgeführt,
+         * net_device und net_device->dev sind ordentlich initialisiert */
 } avmnet_device_t;
 
 typedef struct avmnet_netdev_priv {
@@ -309,12 +331,15 @@ typedef struct _avmnet_module
 
     unsigned int (*reg_read)(avmnet_module_t *, unsigned int addr, unsigned int reg);
     int (*reg_write)(avmnet_module_t *, unsigned int addr, unsigned int reg, unsigned int val);
+    uint32_t (*reg_read32)(avmnet_module_t *, unsigned int addr, unsigned int reg);
+    int (*reg_write32)(avmnet_module_t *, unsigned int addr, unsigned int reg, uint32_t val);
     int (*lock)(avmnet_module_t *);
     void (*unlock)(avmnet_module_t *);
     void (*status_changed)(avmnet_module_t *, avmnet_module_t *);
     int (*set_status)(avmnet_module_t *, avmnet_device_t *id, avmnet_linkstatus_t status);
     int (*poll)(avmnet_module_t *);
     int (*setup_irq)(avmnet_module_t *, unsigned int on);
+    int (*setup_special_hw)(avmnet_module_t *);
 
     int (*powerdown)(avmnet_module_t *);
     int (*powerup)(avmnet_module_t *);

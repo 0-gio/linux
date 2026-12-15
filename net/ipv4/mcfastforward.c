@@ -1,4 +1,6 @@
 /*
+ * vim:set expandtab shiftwidth=3 softtabstop=3 fileencoding=utf-8:
+ *
  * Multicast Fastforward from multicast source to destination ports
  *
  * Copyright (C) 2006 AVM GmbH
@@ -151,12 +153,14 @@ static struct mcfw_glob {
    void (*group_acct_cb)(struct mcgroupacct *p);
    void (*source_acct_cb)(struct mcsourceacct *p);
    int                    debug;
+   int                    enabled;
 } mcfwglob = {
    group_lock: SPIN_LOCK_UNLOCKED,
    robustness: DEFAULT_ROBUSTNESS,
    query_interval: DEFAULT_QUERY_INTERVAL,
    group_interval: DEFAULT_GROUP_INTERVAL,
    debug: 0,
+   enabled: 1,
 };
 
 /* --------------------------------------------------------------------- */
@@ -1683,8 +1687,8 @@ int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
    struct encapdesc *p;
    struct iphdr *iph = 0;
 
-   if (id < 0 || id >= MCFW_MAXSOURCE)
-	  return 0;
+   if (id < 0 || id >= MCFW_MAXSOURCE || !mcfwglob.enabled)
+      return 0;
 
    dp = &mcsourcedata[id];
    for (p = dp->descs; p; p = p->next) {
@@ -1706,7 +1710,7 @@ int mcfw_multicast_forward_ip(int id, struct sk_buff *skb)
    struct iphdr *iph = (struct iphdr *)skb->data;
    struct mcsourcedata *dp;
 
-   if (id < 0 || id >= MCFW_MAXSOURCE)
+   if (id < 0 || id >= MCFW_MAXSOURCE || !mcfwglob.enabled)
 	  return 0;
 
    dp = &mcsourcedata[id];
@@ -1854,10 +1858,10 @@ static int mcfw_write_cmds (struct file *file, const char *buffer, unsigned long
 	if (copy_from_user (&pp_cmd, buffer, count))
 		return -EFAULT;
 
-    ptr_next_tok = &pp_cmd[0];
-	ptr_cmd = strsep(&ptr_next_tok, delimitters);
-    if (ptr_cmd == NULL)
-        return -1;
+   ptr_next_tok = &pp_cmd[0];
+   ptr_cmd = strsep(&ptr_next_tok, delimitters);
+   if (ptr_cmd == NULL)
+      return -EINVAL;
 
 	do
 	{
@@ -1874,14 +1878,22 @@ static int mcfw_write_cmds (struct file *file, const char *buffer, unsigned long
 
 	argc--;
 
-    /* Display Command Handlers */
-    if (strcmp(argv[0], "debug") == 0) {
-	   mcfwglob.debug = 1;
-	   printk(KERN_DEBUG "mcfw: debug on\n");
-    } else if (strcmp(argv[0], "nodebug") == 0) {
-	   mcfwglob.debug = 0;
-	   printk(KERN_DEBUG "mcfw: debug off\n");
-	}
+   /* Display Command Handlers */
+   if (strcmp(argv[0], "debug") == 0) {
+      mcfwglob.debug = 1;
+      printk(KERN_DEBUG "mcfw: debug on\n");
+   } else if (strcmp(argv[0], "nodebug") == 0) {
+      mcfwglob.debug = 0;
+      printk(KERN_DEBUG "mcfw: debug off\n");
+   } else if (strcmp(argv[0], "disable") == 0) {
+      mcfwglob.enabled = 0;
+      printk(KERN_DEBUG "mcfw: disabled\n");
+   } else if (strcmp(argv[0], "enable") == 0) {
+      mcfwglob.enabled = 1;
+      printk(KERN_DEBUG "mcfw: enabled\n");
+   } else {
+      return -EINVAL;
+   }
 
 	return count;
 }

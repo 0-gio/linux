@@ -15,13 +15,17 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/kernel.h>
+#include <linux/version.h>
 #include <linux/list.h>
 #include <linux/string.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/proc_fs.h>
 #include <linux/avm_hw_config.h>
+#include <linux/env.h>
 #include <asm/prom.h>
+#include <avmnet_common.h>
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
@@ -34,7 +38,7 @@ int avmnet_set_macaddr(int device_nr, struct net_device *dev) {
     struct sockaddr addr;
     unsigned int a[6];
     char *p = NULL;
-    char *urlader_name;
+    char *urlader_name = NULL;
 
     switch (device_nr) {
         case 0:
@@ -49,13 +53,21 @@ int avmnet_set_macaddr(int device_nr, struct net_device *dev) {
         case 3:
             urlader_name = "usb_rndis_mac";
             break;
+        case 4:
+            urlader_name = "macdsl";
+            break;
+        case -1:
+		    p = "00:de:ad:be:ef:ca";      /*--- wird nur intern verwendet z.B. 7490 WASP ---*/
+            break;
         default:
             return -EINVAL;
     }
 
-    p = prom_getenv(urlader_name);
-    if (p == NULL) {
-        return -EINVAL;
+    if ( urlader_name ) {
+        p = prom_getenv(urlader_name);
+        if (p == NULL) {
+            return -EINVAL;
+        }
     }
 
     sscanf(p, "%x:%x:%x:%x:%x:%x", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
@@ -78,6 +90,89 @@ int avmnet_set_macaddr(int device_nr, struct net_device *dev) {
 
     return 0;
 
+}
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
+int avmnet_generic_init(avmnet_module_t *this)
+{
+    avmnet_module_t *child;
+    int ret;
+    int i;
+
+    pr_debug("%s: initialising module %s.\n", __func__, this->name);
+
+    for (i = ret = 0; i < this->num_children; i++) {
+        child = this->children[i];
+
+        if (!child->init) {
+            pr_emerg("%s: %s: child %d (%s) has no init function!\n",
+                     __func__, this->name, i, child->name);
+            ret |= ENOSYS;
+            ret |= avmnet_generic_init(child);
+        }
+        ret |= child->init(child);
+    }
+
+    return ret;
+}
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
+int avmnet_generic_setup(avmnet_module_t *this)
+{
+    avmnet_module_t *child;
+    int ret;
+    int i;
+
+    pr_debug("%s: %s, by %pF\n", __func__, this->name, (void *)_RET_IP_);
+
+    for (i = ret = 0; i < this->num_children; i++) {
+        child = this->children[i];
+
+        if (!child->setup) {
+            pr_emerg("%s: %s: child %d (%s) has no setup function!\n",
+                     __func__, this->name, i, child->name);
+            ret |= ENOSYS;
+            ret |= avmnet_generic_setup(child);
+        }
+        ret |= child->setup(child);
+    }
+
+    avmnet_cfg_register_module(this);
+    pr_debug("%s: done - registering new module %s \n", __func__, this->name);
+
+    return ret;
+}
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
+int avmnet_generic_exit(avmnet_module_t *this __maybe_unused)
+{
+    avmnet_module_t *child;
+    int ret;
+    int i;
+
+    for (i = ret = 0; i < this->num_children; i++) {
+        child = this->children[i];
+
+        if (!child->exit) {
+            pr_emerg("%s: %s: child %d (%s) has no exit function!\n",
+                     __func__, this->name, i, child->name);
+            ret |= ENOSYS;
+            ret |= avmnet_generic_exit(child);
+        }
+        ret |= child->exit(child);
+    }
+
+    pr_debug("%s: exiting module %s.\n", __func__, this->name);
+
+    avmnet_cfg_unregister_module(this);
+
+    return ret;
 }
 
 /*------------------------------------------------------------------------------------------*\

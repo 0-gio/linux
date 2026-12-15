@@ -223,7 +223,7 @@ static void add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be
 
 //const static int dest_list_map[] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x00, 0x00, 0x80};
 
-static uint16_t g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES] = {0};
+static uint16_t g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES * 2] = {0};
 static PPE_LOCK g_ipv6_ip_lock;
 
 static uint16_t g_lan_routing_entry_occupation[(MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + 64 + BITSIZEOF_UINT16 - 1) / BITSIZEOF_UINT16] = {0};
@@ -238,7 +238,7 @@ static uint32_t g_wan_mc_entries = 0;
 static PPE_LOCK g_wan_mc_lock;
 
 #if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
-static uint8_t g_capwap_entry_occupation[(MAX_CAPWAP_ENTRIES + BITSIZEOF_UINT8 - 1) / BITSIZEOF_UINT8] = {0};
+/*--- static uint8_t g_capwap_entry_occupation[(MAX_CAPWAP_ENTRIES + BITSIZEOF_UINT8 - 1) / BITSIZEOF_UINT8] = {0}; ---*/
 static uint8_t g_capwap_entries = 5;
 static PPE_LOCK g_capwap_lock;
 #endif
@@ -667,7 +667,8 @@ void get_phys_port_info(uint32_t port,
     }
 
     if ( ifname )
-        strcpy(ifname, str_ifname[port]);
+        strncpy(sizeof(ifname) - 1, ifname, str_ifname[port]);
+
 }
 
 /*!
@@ -1179,7 +1180,7 @@ void del_ipv6_ip_entry(uint32_t entry)
         if ( g_ipv6_ip_counter[entry] && !--g_ipv6_ip_counter[entry] )
             ppa_memset((void *)IPv6_IP_IDX_TBL(x, i), 0, 16);
 
-        for ( i = GEN_MODE_CFG1->ipv6_rout_num - 1; i >= 0; i-- )
+        for ( i = GEN_MODE_CFG1->ipv6_rout_num - 1; i >= 0; i-- ) {
             for ( x = 0; x < MAX_IPV6_IP_ENTRIES_BLOCK; x++ )
             {
                 if ( IPv6_IP_IDX_TBL(x, i)[0] == 0 && IPv6_IP_IDX_TBL(x, i)[1] == 0 && IPv6_IP_IDX_TBL(x, i)[2] == 0 && IPv6_IP_IDX_TBL(x, i)[3] == 0 )
@@ -1188,6 +1189,7 @@ void del_ipv6_ip_entry(uint32_t entry)
                 GEN_MODE_CFG1->ipv6_rout_num = i > 1 ? i + 1 : 2;
                 goto DEL_IPV6_IP_ENTRY_QUIT;
             }
+        }
 
 DEL_IPV6_IP_ENTRY_QUIT:
         ppe_lock_release(&g_ipv6_ip_lock, ppe_lock_flags);
@@ -1702,6 +1704,9 @@ int32_t activate_routing_entry(uint32_t entry){
         }
     }
 
+    if ( ! paction)
+        return IFX_FAILURE;
+
     ppe_lock_get(p_lock, ppe_lock_flags);
     paction->entry_vld = 1;
     ppe_lock_release(p_lock, ppe_lock_flags);
@@ -1756,6 +1761,9 @@ void del_routing_entry(uint32_t entry)
             paction  = ROUT_WAN_HASH_ACT_TBL(entry);
         }
     }
+
+    if ( ! pcompare || ! paction)
+        return;
 
     ppe_lock_get(p_lock, ppe_lock_flags);
     if ( g_ipv6_acc_en != 0 )
@@ -1881,6 +1889,10 @@ int32_t update_routing_entry(uint32_t entry,
         return IFX_EINVAL;
     }
 
+    if ( ! paction) {
+        ppe_lock_release(p_lock, ppe_lock_flags);
+        return IFX_EINVAL;
+    }
     action = *paction;
 
     //  disable this entry
@@ -2214,7 +2226,7 @@ void del_capwap_entry(uint32_t entry)
         p[1] = 0;
         p[0] = 0;
 
-        g_capwap_entry_occupation[entry >> 3] &= ~(1 << (entry & 0x7));
+        /*--- g_capwap_entry_occupation[entry >> 3] &= ~(1 << (entry & 0x7)); ---*/ /*--- kann man sich sparen ---*/
 
         entry = (1 << (entry & 0x7));
         *CAPWAP_CONFIG = ( *CAPWAP_CONFIG & ~(entry  << 3) ); 
@@ -2238,11 +2250,7 @@ void get_capwap_mib(uint32_t entry, uint32_t *ds_mib, uint32_t *us_mib)
     unsigned long ppe_lock_flags;
     if ( entry < g_capwap_entries )
     {
-        volatile uint32_t *p;
-
         ppe_lock_get(&g_capwap_lock, ppe_lock_flags);
-
-        p= (volatile uint32_t *)CAPWAP_CONFIG_TBL(entry);
 
         *ds_mib = CAPWAP_CONFIG_TBL(entry)->ds_mib;
         *us_mib = CAPWAP_CONFIG_TBL(entry)->us_mib;
@@ -2371,9 +2379,10 @@ int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
 
     ppe_lock_get(&g_wan_mc_lock, ppe_lock_flags);
 
-    for ( i = 0; i < entries; i++ )
+    for ( i = 0; i < entries; i++ ) {
         if ( g_wan_mc_entry_occupation[i] != ~0U )
             goto ADD_WAN_MC_ENTRY_GOON;
+    }
     //  no empty entry
     ppe_lock_release(&g_wan_mc_lock, ppe_lock_flags);
     return IFX_EAGAIN;
@@ -2429,15 +2438,18 @@ void del_wan_mc_entry(uint32_t entry)
         *ROUT_WAN_MC_CNT(entry) = 0;
 
         p = (volatile uint32_t *)ROUT_WAN_MC_ACT_TBL(entry);
-        p[1] = 0;
-        p[0] = 0;
+        if ( p ) {
+            p[1] = 0;
+            p[0] = 0;
 
 #if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
-        //Clear RTP MIB
-        p = (volatile uint32_t *)MULTICAST_RTP_MIB_TBL(entry);
-        p[0] = 0;
+            //Clear RTP MIB
+            p = (volatile uint32_t *)MULTICAST_RTP_MIB_TBL(entry);
+            if ( p )
+                p[0] = 0;
 #endif    
-        g_wan_mc_entry_occupation[entry >> 5] &= ~(1 << (entry & 0x1F));
+            g_wan_mc_entry_occupation[entry >> 5] &= ~(1 << (entry & 0x1F));
+        }
 
         ppe_lock_release(&g_wan_mc_lock, ppe_lock_flags);
     }
@@ -3199,14 +3211,12 @@ uint32_t get_routing_entry_bytes(uint32_t entry, uint32_t reset_flag)
     unsigned long ppe_lock_flags;
     PPE_LOCK *p_lock;
     volatile struct rout_forward_action_tbl *paction;
-    uint16_t *p_occupation;
     uint32_t byte_cnt = 0;
 
     if ( (entry & 0x80000000) )
     {
         p_lock = &g_lan_routing_lock;
         entry &= 0x7FFFFFFF;
-        p_occupation = g_lan_routing_entry_occupation;
         if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
         {
             paction  = ROUT_LAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
@@ -3219,7 +3229,6 @@ uint32_t get_routing_entry_bytes(uint32_t entry, uint32_t reset_flag)
     else
     {
         p_lock = &g_wan_routing_lock;
-        p_occupation = g_wan_routing_entry_occupation;
         if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
         {
             paction  = ROUT_WAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
@@ -3229,6 +3238,9 @@ uint32_t get_routing_entry_bytes(uint32_t entry, uint32_t reset_flag)
             paction  = ROUT_WAN_HASH_ACT_TBL(entry);
         }
     }
+
+    if ( ! paction)
+        return IFX_FAILURE;
 
     ppe_lock_get(p_lock, ppe_lock_flags);
     byte_cnt = paction->bytes;
@@ -4011,14 +4023,16 @@ uint32_t test_and_clear_hit_stat(uint32_t entry) {
             }
         }
 
-        ret = *phit;
-        *phit = ret & ~hitbit;
-        ret &= hitbit;
+        if (phit) {
+            ret = *phit;
+            *phit = ret & ~hitbit;
+            ret &= hitbit;
 
-        return ret;
+            return ret;
+        }
     }
-    else
-        return 0;
+    
+    return 0;
 }
 
 /*!
@@ -4034,7 +4048,6 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
     {
         uint32_t ret;
         volatile u32 *phit;
-        u32 hitbit;
 
         if ( (entry & 0x80000000) )
         {
@@ -4043,12 +4056,10 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
             if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
             {
                 phit = ROUT_LAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
             }
             else
             {
                 phit = ROUT_LAN_HASH_HIT_STAT_TBL(entry >> 5);
-                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
             }
         }
         else
@@ -4057,22 +4068,22 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
             if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
             {
                 phit = ROUT_WAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
             }
             else
             {
                 phit = ROUT_WAN_HASH_HIT_STAT_TBL(entry >> 5);
-                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
             }
         }
 
-        ret = *phit;
-        *phit = 0;
+        if (phit) {
+            ret = *phit;
+            *phit = 0;
 
-        return ret;
+            return ret;
+        }
     }
-    else
-        return 0;
+
+    return 0;
 }
 
 uint32_t test_and_clear_mc_hit_stat(uint32_t entry)
@@ -4513,6 +4524,9 @@ int32_t set_qos_rate(uint32_t portid, uint32_t queueid, uint32_t rate,
 
     qos_cfg.r = IFX_PPA_DRV_QOS_RATESHAPE_bitrate_2_R( rate, qos_cfg.t, get_basic_time_tick() );
     qos_cfg.s = burst;
+
+    if ( ! p_qos_cfg)
+        return IFX_FAILURE;
 
     *p_qos_cfg = qos_cfg;
 
@@ -5698,6 +5712,7 @@ static inline void hal_init(void)
     g_lan_collision_routing_entries = LAN_ROUT_TBL_CFG->rout_num;
     g_wan_collision_routing_entries = WAN_ROUT_TBL_CFG->rout_num;
     g_wan_mc_entries = WAN_ROUT_TBL_CFG->wan_rout_mc_num;
+
     g_ipv6_acc_en = GEN_MODE_CFG1->ipv6_acc_en ? 1 : 0;
     g_ipv4_lan_collision_rout_fwdc_table_base = __IPV4_LAN_COLLISION_ROUT_FWDC_TABLE_BASE;
     g_ipv4_wan_collision_rout_fwda_table_base = __IPV4_WAN_COLLISION_ROUT_FWDA_TABLE_BASE;

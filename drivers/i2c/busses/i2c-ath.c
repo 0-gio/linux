@@ -76,14 +76,18 @@ static void ath_i2c_disable(void) {
  * Check if I2C bus is free to start a transaction
 \*------------------------------------------------------------------------------------------*/
 unsigned long I2C_BusBusy(void) {
-	unsigned char   reg_com;
 	unsigned long   rc = _I2C_OK;                                          /* Bus-IDLE */
+	int timeout = 0;
 
 	/* I2C bus status check */
-	reg_com = ath_reg_rd(ATH_I2C_STATUS);
-	if ( (reg_com & ATH_I2C_STAT_ACTIVITY) != 0 ) {
-		rc = -_I2C_ERR_BUSY;                                               /* Bus-BUSY */
+	while((ath_reg_rd(ATH_I2C_STATUS) & ATH_I2C_STAT_ACTIVITY) && (timeout < ATH_I2C_MAX_TIMEOUT)) {
+		timeout++;
 	}
+	
+	if (timeout >= ATH_I2C_MAX_TIMEOUT) {
+		rc = -_I2C_ERR_BUSY;  
+	}
+
 	return rc;
 }
 
@@ -155,7 +159,8 @@ static int ath_xfer(struct i2c_adapter *adap, struct i2c_msg *pmsg, int num) {
 
 	/* Initialization check and Bus-Busy check */
 	if ( _I2C_OK != I2C_BusBusy()) { /* Checks if I2C bus is busy */
-		return -EBUSY;
+		dev_dbg(&adap->dev, "I2C Bus Busy\n");
+		return -EAGAIN;
 	}
 
 	for (i = 0; i < num; i++) {
@@ -279,7 +284,7 @@ static irqreturn_t ath_i2c_intr(int irq __attribute__((unused)), void *dev) {
 \*------------------------------------------------------------------------------------------*/
 void ath_i2c_init_reg(void) {
 
-#define ATH_I2C_DEF_CON (ATH_I2C_CON_MASTER_MODE | ATH_I2C_CON_SPEED_SS | ATH_I2C_CON_RESTART_EN)
+#define ATH_I2C_DEF_CON (ATH_I2C_CON_MASTER_MODE | ATH_I2C_CON_SPEED_FS | ATH_I2C_CON_RESTART_EN)
 
 	unsigned int base_slave_addr = I2C_BASE_SLAVE_ADDR;
 

@@ -4921,17 +4921,17 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							*(u16 *) skb->data = (u16) proto_type;
 							break;
 						case 3: //  IPoA oder RAW-Packet fuer kdsld-probe
-							if ( fheader->ip_inner_offset ) {
-								skb->data += fheader->ip_inner_offset ;
-								skb->len -= fheader->ip_inner_offset ;
+							if ( fheader->ip_outer_offset ) {
+								skb->data += fheader->ip_outer_offset ;
+								skb->len -= fheader->ip_outer_offset ;
 								//skb->tail -= ETH_CRC_LENGTH;
-								//skb->len  -= header->ip_inner_offset + ETH_CRC_LENGTH;
+								//skb->len  -= header->ip_outer_offset + ETH_CRC_LENGTH;
 							} else {
 								int default_raw_offset = 14;
 								skb->data += default_raw_offset;
 								skb->len -= default_raw_offset;
 								ASSERT( (skb->len == fheader->pkt_len - 4), "raw offset does not fit to packet length" );
-								dbg("seems to be raw packet, default_raw_offset=%d (current_ip_inner_offset = %d)", default_raw_offset, fheader->ip_inner_offset);
+								dbg("seems to be raw packet, default_raw_offset=%d (current ip_inner_offset = %d, ip_outer_offset=%d)", default_raw_offset, fheader->ip_inner_offset, fheader->ip_outer_offset);
 							}
 							break;
 						}
@@ -7234,9 +7234,10 @@ static int __init ppe_a5_init(void)
 
     printk("[%s] reached line=%d\n", __FUNCTION__, __LINE__);
     ppa_hook_mpoa_setup = mpoa_setup;
+#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = vcc_map_skb_prio_qos_queue_datapath;
     vcc_set_nr_qos_queues = vcc_set_nr_qos_queues_datapath;
-
+#endif
 
     for ( i = 0; i < ATM_PORT_NUMBER; i++ )
     {
@@ -7443,8 +7444,10 @@ ATM_DEV_REGISTER_FAIL:
     while ( i-- )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
     ppa_hook_mpoa_setup = NULL;
+#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
+#endif
 
     free_dma();
 ALLOC_DMA_FAIL:
@@ -7556,8 +7559,10 @@ static void __exit ppe_a5_exit(void)
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
 
     ppa_hook_mpoa_setup = NULL;
+#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
+#endif
 
 
     free_dma();

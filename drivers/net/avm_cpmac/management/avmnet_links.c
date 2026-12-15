@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2011,...,2015 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -44,19 +44,33 @@ static unsigned int avmnet_links_print_link_state_output(unsigned char *output, 
         if(avmnet_mgmt.event_data.port[port].link) {
             written += snprintf(output + written,
                                 AVMNET_DEBUG_BUFFER_LENGTH - written,
-                                "[%u - %s%s]  ", 
+                                "[%u - %s%s (%s)]  ", 
                                 port,
                                 (avmnet_mgmt.event_data.port[port].speed == avm_event_ethernet_speed_1G) 
-                                ? " 1000" 
+                                ? "1000" 
                                 : ((avmnet_mgmt.event_data.port[port].speed == avm_event_ethernet_speed_100M) 
-                                ? " 100" 
+                                ? "100" 
                                 : ((avmnet_mgmt.event_data.port[port].speed == avm_event_ethernet_speed_10M) 
-                                ? " 10" : " speed?")),
-                                avmnet_mgmt.event_data.port[port].fullduplex ? " FD" : " HD");
+                                ? "10" : "speed?")),
+                                avmnet_mgmt.event_data.port[port].fullduplex ? " FD" : " HD",
+                                (avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_1G) 
+                                ? "1000" 
+                                : ((avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_100M) 
+                                ? "100" 
+                                : ((avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_10M) 
+                                ? "10" : "speed?"))
+                                );
         } else {
             written += snprintf(output + written,
                                 AVMNET_DEBUG_BUFFER_LENGTH - written,
-                                "[%u - down]  ", port);
+                                "[%u - down (%s)]  ", port,
+                                (avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_1G) 
+                                ? "1000" 
+                                : ((avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_100M) 
+                                ? "100" 
+                                : ((avmnet_mgmt.event_data.port[port].maxspeed == avm_event_ethernet_speed_10M) 
+                                ? "10" : "speed?"))
+                                );
         }
     }
     written += snprintf(output + written, AVMNET_DEBUG_BUFFER_LENGTH - written, "\n");
@@ -175,6 +189,20 @@ void avmnet_links_event_deinit(void)
 #endif /* !CONFIG_AVM_EVENT */
 
 
+#if((LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12))
+#   define MAX_LED_EVENT 5
+#else /*--- #if((LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12)) ---*/
+#   define MAX_LED_EVENT 4
+#endif /*--- #else ---*/ /*--- #if((LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12)) ---*/
+static enum _led_event led_event_codes[MAX_LED_EVENT][2] = {
+    { event_lan1_active, event_lan1_inactive, },
+    { event_lan2_active, event_lan2_inactive, },
+    { event_lan3_active, event_lan3_inactive, },
+    { event_lan4_active, event_lan4_inactive, },
+#   if (LED_EVENT_SUBVERSION >= 12)
+    { event_lan5_active, event_lan5_inactive, },
+#   endif /*--- #if (LED_EVENT_SUBVERSION >= 12) ---*/
+};
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avmnet_links_port_update(avmnet_device_t *device_id) {
@@ -213,8 +241,16 @@ void avmnet_links_port_update(avmnet_device_t *device_id) {
         return;
     }
 
-    if(led_event_action) {
-        (*led_event_action)(LEDCTL_VERSION, event_lan1_active + (port << 1) + (link ? 0 : 1), 1);
+    if(led_event_action && (port < MAX_LED_EVENT)) {
+        enum _led_event event_code = led_event_codes[port][link ? 0 : 1];
+
+#       if((LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12))
+        if(device_id->flags & AVMNET_CONFIG_FLAG_SWITCH_WAN) {
+            event_code = link ? event_wan_active : event_wan_inactive;
+        }
+#       endif /*--- #if(LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12)) ---*/
+
+        (*led_event_action)(LEDCTL_VERSION, event_code, 1);
     }
 
     avmnet_mgmt.event_data.port[port].link = link;

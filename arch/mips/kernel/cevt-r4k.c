@@ -180,7 +180,7 @@ int __cpuinit r4k_clockevent_init(void)
 		return -ENXIO;
 
 	if (!c0_compare_int_usable())
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_AR7100)
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_AR7100) || defined(CONFIG_MACH_QCA956x)
 		/*
 		 * The above test seems to randomly fail on Wasp. This
 		 * results in timer isr not getting registered. Later,

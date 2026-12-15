@@ -137,6 +137,7 @@ avmnet_module_t gmac0 ____cacheline_aligned =
     .poll           = athmac_poll,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
+    .setup_special_hw = wasp_virian_setup_hw,
 
     .parent         = &avmnet_6841,
     .num_children   = 1,

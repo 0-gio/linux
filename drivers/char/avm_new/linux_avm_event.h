@@ -98,11 +98,18 @@ enum _avm_event_id {
     avm_event_id_cpu_idle                = 29,
     avm_event_id_powermanagment_status   = 30,
 
-    /*--- avm_event_id_ethernet_status         = 32, ---*/
+    avm_event_id_powerline_status        = 31,
     avm_event_id_ethernet_connect_status = 33,
     avm_event_id_powermanagment_remote   = 34,   /*--- for internal communication between powermanager on many-CPU-Devices ---*/
 
     avm_event_id_pm_ressourceinfo_status = 40,
+    avm_event_id_telephony_missed_call   = 41,
+    avm_event_id_telephony_tam_call      = 42,
+    avm_event_id_telephony_fax_received  = 43,
+    avm_event_id_internet_new_ip         = 44,
+    avm_event_id_firmware_update_available = 45,
+    avm_event_id_smarthome_switch_status = 46,
+    avm_event_id_telephony_incoming_call = 47,
 
     avm_event_id_user_source_notify      = 63,
     avm_event_last                       = 64
@@ -629,4 +636,20 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_dvbccum;      /*--- kumulierter DVB-C-Leistungsverbrauch in Prozent ---*/
 };
 
+/*--------------------------------------------------------------------------------*\
+    avm_event_id_powerline_status        = 31
+\*--------------------------------------------------------------------------------*/
+enum ePLCState {
+	PLCStateRunningNotConnected = 0,		// powerline firmware is up and running, powerline is not connected
+	PLCStateRunningConnected    = 1,		// powerline firmware is up and running, powerline is connected
+	PLCStateNotRunning			= 2         // powerline firmware is not up and running (either chip is down or still in bootloader)
+};
+
+struct _avm_event_powerline_status {
+    struct _avm_event_header event_header; /* Header for the event structure */
+    enum ePLCState status; 
+};
+struct avm_event_powerline_status {
+    enum ePLCState status; 
+};
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

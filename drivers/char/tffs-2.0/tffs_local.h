@@ -145,6 +145,7 @@ int tffs_flush(struct file *filp, fl_owner_t id);
 int tffs_release(struct inode *inode, struct file *filp);
 int tffs_lock(void);
 void tffs_unlock(void);
+int tffs2_active(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

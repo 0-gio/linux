@@ -36,7 +36,7 @@
 #include "avmnet_ar8326.h"
 
 #define MODULE_NAME "AVMNET_AR8326"
-#define AR8326_MAX_PHYS 5
+#define AR8326_MAX_PHYS 6
 
 static struct resource ar8326_gpio = {
     .name  = "ar8326_reset",
@@ -53,6 +53,8 @@ static const struct file_operations read_rmon_all_fops = {
     .release = seq_release,
 };
 
+struct semaphore *global_lock;
+struct semaphore *global_mdio_lock;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -269,6 +271,51 @@ int avmnet_s27_wr_phy(avmnet_module_t *this,
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * der interne Switch im QCA956x hat sich etwas zickig, deshalb wird der Portstatus nicht
+ * aus den PHYs gelesen, sondern aus den PORTSTATUS-Registern
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) \
+ || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)
+int avmnet_ar8326_poll_intern(avmnet_module_t *this) {
+
+    struct aths27_context *ctx;
+    avmnet_linkstatus_t linkstatus;
+    int i;
+    
+    ctx = (struct aths27_context *) this->priv;
+
+    if(down_interruptible(&(ctx->mdio_lock))){
+        AVMNET_WARN("[%s] Interrupted while waiting for lock!\n", __func__);
+        return -EINTR;
+    }
+
+    for (i = 0; i < this->num_children; i++) {
+        union avmnet_module_initdata *initdata = &this->children[i]->initdata;
+        unsigned int port = initdata->phy.mdio_addr + 1;
+        unsigned int status = avmnet_athrs27_reg_read(this, S27_PORT_STATUS_REG(port));
+
+        linkstatus.Status = 0;
+        AVMNET_DEBUG("{%s} port %d status 0x%x\n", __func__, port, status);
+        if (status & S27_PS_LINK)
+            linkstatus.Details.link = 1;
+        if (status & S27_PS_DUPLEX)
+            linkstatus.Details.fullduplex = 1;
+        if (status & S27_PS_TX_FLOW_EN)
+            linkstatus.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_TX;
+        if (status & S27_PS_RX_FLOW_EN)
+            linkstatus.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_RX;
+        linkstatus.Details.speed = status & 0x3;
+
+        this->parent->set_status(this->parent, this->children[i]->device_id, linkstatus);
+    }
+
+    up(&(ctx->mdio_lock));
+
+    return 0;
+}
+#endif
+
+/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar8326_status_poll(avmnet_module_t *this) {
     int              i;
@@ -313,7 +360,9 @@ int avmnet_ar8326_set_status(avmnet_module_t *this,
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar8326_setup_interrupt(avmnet_module_t *this __attribute__((unused)), unsigned int on_off __attribute__((unused))) {
 
-#if !defined(CONFIG_MACH_QCA955x) && !defined(CONFIG_SOC_QCA955X)
+#if !(defined CONFIG_MACH_QCA953x || defined CONFIG_SOC_QCA953X ||  \
+      defined CONFIG_MACH_QCA955x || defined CONFIG_SOC_QCA955X ||  \
+      defined CONFIG_MACH_QCA956x || defined CONFIG_SOC_QCA956X)
     uint32_t    intr_reg_val;
     struct aths27_context *ctx;
 
@@ -338,14 +387,14 @@ int avmnet_ar8326_setup_interrupt(avmnet_module_t *this __attribute__((unused)),
             avmnet_athrs27_reg_write(this, S27_GLOBAL_INTR_MASK_REG, 0);
         }
 
-        ath_reg_rmw_clear(ATH_MISC_INT_STATUS, BIT(MISC_BIT_ENET_LINK)); /*--- also clear INT_STATUS-Register ---*/
+        ath_reg_rmw_clear(RST_MISC_INTERRUPT_STATUS_ADDRESS, BIT(MISC_BIT_ENET_LINK)); /*--- also clear INT_STATUS-Register ---*/
 
         up(&(ctx->mdio_lock));
 
         return 0;
     }
 
-#endif /*--- #if !defined(CONFIG_MACH_QCA955x) ---*/
+#endif /*--- #if !defined(CONFIG_MACH_QCA955x || 953x || 956x) ---*/
     return 1;
 }
 
@@ -390,6 +439,12 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
 
     AVMNET_DEBUG("done i %d ControlRegister 0x%x\n", i, avmnet_athrs27_reg_read(this, S27_MASK_CTL_REG));
 
+    /* disable all ports. PHYs connected to MACs 1 to AR8326_MAX_PHYS */
+    for (i = 1; i <= AR8326_MAX_PHYS; i++) {
+        avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(i), 0);
+        avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 0);
+    }
+
     up(&(ctx->mdio_lock));
 
     this->setup_irq(this, 0);   /*--- irq im Switch ausschalten ---*/
@@ -414,7 +469,7 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
     value = avmnet_athrs27_reg_read(this, S27_OPMODE_REG0);
     avmnet_athrs27_reg_write(this, S27_OPMODE_REG0, value | S27_MAC0_MAC_GMII_EN);  /* Set GMII mode */
 
-    if (soc_is_ar934x() || soc_is_qca9531()) {
+    if (soc_is_ar934x() || soc_is_qca9531() || soc_is_qca956x()) {
         value = avmnet_athrs27_reg_read(this, S27_FLD_MASK_REG);
         // send unknown uni-, broad- and multicast frames to CPU port
         avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, value | ((1<<25) | (1<<16) | 0x1));
@@ -435,13 +490,7 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
         }
     }
 
-    /* disable all external ports. PHYs connected to MACs 1 to AR8326_MAX_PHYS */
-    for (i = 1; i <= AR8326_MAX_PHYS; i++) {
-        avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(i), 0);
-        avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 0);
-    }
-
-    /* config CPU Port */
+    /* config CPU Port - disable Mirroring */
     avmnet_athrs27_reg_write(this, S27_CPU_PORT_REG,
                                    S27_CPU_PORT_REG_ENABLE |
                                    S27_CPU_PORT_REG_MIRROR_MASK(S27_CPU_PORT_REG_MIRROR_MASK_DISABLE)
@@ -476,7 +525,16 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
 
         // port numbers 1 to AR8326_MAX_PHYS are for SW MACs
         if(port > 0 && port <= AR8326_MAX_PHYS){
-            avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(port), S27_PORT_STATUS_DEFAULT);
+
+            AVMNET_DEBUG("{%s} set Port %d  StatusREG 0x%x\n", __func__, port, S27_PORT_STATUS_REG(port));
+
+            if (this->initdata.swi.flags & AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM) {
+                avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(port), S27_PORT_STATUS_DEFAULT | 
+                                                                          S27_PS_RX_FLOW_EN | 
+                                                                          S27_PS_TX_FLOW_EN);
+            } else {
+                avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(port), S27_PORT_STATUS_DEFAULT);
+            }
 
             /*--- enable VLAN ---*/
             avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(port),
@@ -516,8 +574,6 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
     avmnet_athrs27_reg_write(this, S27_TAG_PRI_MAP_REG, S27_TAGPRI_DEFAULT);
 
     /* Enable Broadcast packets to CPU port */
-    /*--- value = avmnet_athrs27_reg_read(this, S27_FLD_MASK_REG); ---*/
-    /*--- avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, value | S27_ENABLE_CPU_BROADCAST | S27_ENABLE_CPU_BCAST_FWD); ---*/
     avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, 
                                     S27_UNI_FLOOD_DP(0x7f) |
                                     S27_IGMP_JOIN_LEAVE_DP(0x7f) |
@@ -705,6 +761,9 @@ int avmnet_ar8326_init(avmnet_module_t *this) {
     sema_init(&ctx->lock, 1);
     sema_init(&ctx->mdio_lock, 1);
 
+    global_lock = &ctx->lock;
+    global_mdio_lock = &ctx->mdio_lock;
+
     AVMNET_INFO("{%s} reset %d irq %d\n", __func__, ctx->reset, ctx->irq);
 
     for(i = 0; i < this->num_children; ++i){
@@ -739,6 +798,12 @@ int avmnet_ar8326_exit(avmnet_module_t *this) {
 
     if (this->initdata.swi.flags & AVMNET_CONFIG_FLAG_IRQ) {
         free_irq(ctx->irq, ar8326_link_intr);
+    }
+
+    if (this->initdata.swi.flags & AVMNET_CONFIG_FLAG_RESET) {
+        if(this->initdata.swi.reset < 100) {
+            release_resource(&ar8326_gpio);
+        }
     }
 
     kfree(this->priv);

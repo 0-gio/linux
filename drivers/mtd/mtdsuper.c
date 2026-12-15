@@ -195,8 +195,6 @@ int get_sb_mtd(struct file_system_type *fs_type, int flags,
 	}
 	DEBUG(1, "MTDSB: lookup_bdev() returned 0\n");
 
-	ret = -EINVAL;
-
 	major = MAJOR(bdev->bd_dev);
 	mtdnr = MINOR(bdev->bd_dev);
 	bdput(bdev);

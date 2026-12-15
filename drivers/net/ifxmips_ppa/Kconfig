@@ -141,3 +141,8 @@ config IFX_VECTOR_TIMER_CHECK
 	bool "Vector Timing Debug"
 	depends on PTM_VECTORING
 	default n
+
+config LTQ_ETH_OAM
+        tristate "Ethernet OAM Handler"
+        default n
+

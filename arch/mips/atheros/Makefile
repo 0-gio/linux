@@ -32,11 +32,14 @@ obj-$(CONFIG_MACH_AR724x) += 724x.o
 obj-$(CONFIG_MACH_AR933x) += 933x.o
 obj-$(CONFIG_MACH_AR934x) += 934x.o
 obj-$(CONFIG_MACH_QCA955x) += 955x.o
+obj-$(CONFIG_MACH_QCA953x) += 953x.o
+obj-$(CONFIG_MACH_QCA956x) += 956x.o
 
 ifndef CONFIG_ATH_EMULATION
 obj-$(CONFIG_MACH_AR934x) += otp.o
 obj-$(CONFIG_MACH_QCA955x) += otp.o
 obj-$(CONFIG_MACH_AR934x) += clksw.o
+obj-$(CONFIG_MACH_QCA953x) += clksw.o
 endif
 
 obj-$(CONFIG_ATH_HWCS) 	  += hwcs.o

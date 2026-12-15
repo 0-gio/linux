@@ -95,6 +95,7 @@ void avm_power_dect_syncmode(unsigned int mode){
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int avm_power_telefon_init(void){
+	struct _avm_event_id_mask id_mask;
     int ret = 0;
 #if defined(DECTSYNC_PATCH)
     if(request_resource(&gpio_resource, &dectsync_gpioressource)) {
@@ -102,8 +103,8 @@ int avm_power_telefon_init(void){
     }
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    telefonevent.handle =  avm_event_source_register( "telefonprofile", (
-                           (((unsigned long long) 1) << avm_event_id_telefonprofile)),
+    telefonevent.handle =  avm_event_source_register( "telefonprofile", 
+                           avm_event_build_id_mask(&id_mask, 1, avm_event_id_telefonprofile),
                            avmevent_telefonprofile_notify,
 						   &telefonevent
 						   );

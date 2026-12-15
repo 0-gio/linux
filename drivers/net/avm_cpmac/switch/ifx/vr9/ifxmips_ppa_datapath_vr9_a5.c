@@ -52,7 +52,6 @@
 #define VER_MID         1
 #define VER_MINOR       4
 
-// #define RESET_AR10_STYLE
 
 #define DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE  3
 #define DMA_CHAN_NR_DEFAULT_CPU_TX         2
@@ -812,7 +811,6 @@ static INLINE void turn_on_dma_rx(int);
 static u8 *dma_buffer_alloc(int, int *, void **);
 static int dma_buffer_free(u8 *, void *);
 static int dma_int_handler(struct dma_device_info *, int, int);
-static INLINE int dma_rx_int_handler(struct dma_device_info *, int);
 static INLINE int handle_skb_a5(struct sk_buff *skb);
 static int process_backlog_a5(struct napi_struct *napi, int quota);
 /*
@@ -898,13 +896,6 @@ static INLINE void dump_init(void);
 #define dump_init()
 #endif
 static int swap_mac(unsigned char *);
-
-/*
- *  Directpath Help Functions
- */
-#if defined(ENABLE_DIRECTPATH_TX_QUEUE) && ENABLE_DIRECTPATH_TX_QUEUE
-static int send_directpath_tx_queue(void);
-#endif
 
 /*
  *  Local MAC Address Tracking Functions
@@ -1021,8 +1012,11 @@ static int g_pmac_ewan = 0;
 /*
  *  variable for directpath
  */
+
+#ifdef CONFIG_AVM_PA
 static int g_directpath_dma_full = 0;
 static DEFINE_SPINLOCK(g_directpath_tx_spinlock);
+#endif
 
 #if defined(ENABLE_CONFIGURABLE_DSL_VLAN) && ENABLE_CONFIGURABLE_DSL_VLAN
 static unsigned short g_dsl_vlan_qid_map[ATM_QUEUE_NUMBER * 2] = { 0 };
@@ -1048,10 +1042,6 @@ static struct net_device *g_mirror_netdev = NULL;
  *  variable for directpath
  */
 #if defined(ENABLE_DIRECTPATH_TX_QUEUE)
-// replaced by common ppa_push_through_data:
-// #define     MAX_DIRECTPATH_NUM      3
-// struct ppe_directpath_data g_ppe_directpath_data[MAX_DIRECTPATH_NUM];    //  port 0 - eth0, 1 - eth1, 2 - cpu, 6 - dsl (PPPoA/IPoA), 7 - dsl (EoA)
-
 #error AVM_CONCEPT doesnet support DIRECTPATH_TX_QUEUE so far
 #endif
 
@@ -1993,71 +1983,6 @@ static void mpoa_setup(struct atm_vcc *vcc, int mpoa_type, int f_llc) { //todo g
 	mpoa_setup_conn(conn, mpoa_type, f_llc);
 }
 
-#if 0
-int ifx_ppa_eth_init(struct net_device *dev) {
-	dbg(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-
-	ether_setup(dev); /*  assign some members */
-
-	ifx_ppa_eth_set_mac_address(dev, NULL);
-	dbg(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-
-	// printk("Activating DMA rx channels\n");
-	 // turn_on_dma_rx(1); dma laueft immer
-
-	dbg(KERN_ERR "[%s] %d done\n", __FUNCTION__, __LINE__);
-	return 0;
-}
-
-static struct net_device_stats *eth_get_stats(struct net_device *dev)
-{
-	int port;
-	struct eth_priv_data *priv = netdev_priv(dev);
-
-	port = get_eth_port(dev);
-	if ( port < 0 )
-	return NULL;
-
-	priv->stats.rx_packets = priv->rx_packets
-	+ ITF_MIB_TBL(port)->ig_fast_brg_pkts
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv4_udp_pkts
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv4_tcp_pkts
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv4_mc_pkts
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv6_udp_pkts
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv6_tcp_pkts;
-
-	priv->stats.rx_bytes = priv->rx_bytes
-	+ ITF_MIB_TBL(port)->ig_fast_brg_bytes
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv4_bytes
-	+ ITF_MIB_TBL(port)->ig_fast_rt_ipv6_bytes;
-	priv->stats.rx_errors = 0;
-	priv->stats.rx_dropped = priv->rx_dropped
-	+ ITF_MIB_TBL(port)->ig_drop_pkts;
-
-	priv->stats.tx_packets = priv->tx_packets + ITF_MIB_TBL(port)->eg_fast_pkts;
-	priv->stats.tx_bytes = priv->tx_bytes;
-	priv->stats.tx_errors = priv->tx_errors;
-	priv->stats.tx_dropped = priv->tx_dropped;
-
-	return &priv->stats;
-}
-#endif
-
-#if 0 && 0 && defined(ENABLE_NAPI) && ENABLE_NAPI
-static int eth_poll(struct napi_struct *napi __attribute__ ((unused)),
-		int work_to_do) {
-	int work_done = 0;
-#if defined(TRACE_RX_PATH)
-	static int once = 5;
-	if (once) {
-		dump_stack();
-		once--;
-	}
-#endif
-	dma_device_poll(g_dma_device_ppe, work_to_do, &work_done);
-	return work_done;
-}
-#endif
 
 int ifx_ppa_eth_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *dev) {
 	int port;
@@ -2074,7 +1999,6 @@ int ifx_ppa_eth_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *dev) 
 }
 
 
-#warning ifx_ppa_eth_qos_hard_start_xmit not adopted to AVM-Concept
 int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *dev) {
     int port;
     int qid;
@@ -3716,97 +3640,6 @@ static int dma_buffer_free(u8 *dataptr __attribute__((unused)), void *opt) {
 	return 0;
 }
 
-static int dma_int_handler(struct dma_device_info *dma_dev, int status, int chan_no) {
-	int ret = 0;
-	unsigned long sys_flag;
-#if !defined(ENABLE_DIRECTPATH_TX_QUEUE) || !ENABLE_DIRECTPATH_TX_QUEUE
-	unsigned int i;
-#endif
-
-	switch (status) {
-	case RCV_INT:
-		ret = dma_rx_int_handler(dma_dev, chan_no);
-		break;
-	case TX_BUF_FULL_INT:
-		if (chan_no == 2) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer full!");
-            spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-
-            /*
-             * TODO vgl. UGW - hier wurden trans_start Zeiten geswapt - warum? -
-             * bei mehr als 2 devices ist das nicht mehr trivial -
-             */
-
-            for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-                struct net_device *dev = g_eth_net_dev[dev_nr];
-                avmnet_netdev_priv_t *priv = netdev_priv(dev);
-            	avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-            	avm_dev->flags |= AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-            	netif_stop_queue(dev);
-            	AVMNET_DBG_TX_QUEUE_RATE("TX_BUF_FULL_INT stop device %s" ,dev->name);
-            }
-
-			if (g_dma_device_ppe->tx_chan[2]->control == IFX_DMA_CH_ON)
-				g_dma_device_ppe->tx_chan[2]->enable_irq(g_dma_device_ppe->tx_chan[2]);
-            spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-		} else if (chan_no == 3) {
-			dbg("directpath TX (CPU->PPE) buffer full!");
-			if (!g_directpath_dma_full) {
-				g_directpath_dma_full = 1;
-				if (g_dma_device_ppe->tx_chan[3]->control == IFX_DMA_CH_ON)
-					g_dma_device_ppe->tx_chan[3]->enable_irq(
-							g_dma_device_ppe->tx_chan[3]);
-#if !defined(ENABLE_DIRECTPATH_TX_QUEUE) || !ENABLE_DIRECTPATH_TX_QUEUE
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-					    avm_pa_rx_channel_suspend( ppa_virt_rx_devs[i]->pid_handle );
-#endif
-			}
-		} else {
-			err( "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)", chan_no);
-		}
-		break;
-	case TRANSMIT_CPT_INT:
-		if (chan_no == 2) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer released!");
-            spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-			g_dma_device_ppe->tx_chan[2]->disable_irq(g_dma_device_ppe->tx_chan[2]);
-
-            for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-                struct net_device *dev = g_eth_net_dev[dev_nr];
-                avmnet_netdev_priv_t *priv = netdev_priv(dev);
-            	avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-            	avm_dev->flags &= ~AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-            	netif_wake_queue( dev );
-            	AVMNET_DBG_TX_QUEUE_RATE("TRANSMIT_CPT_INT wake device %s" ,dev->name);
-            }
-
-            spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-		} else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
-			dbg("directpath TX (CPU->PPE) buffer released");
-            spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-			if (g_directpath_dma_full) {
-				g_directpath_dma_full = 0;
-				g_dma_device_ppe->tx_chan[3]->disable_irq(g_dma_device_ppe->tx_chan[3]);
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-					    avm_pa_rx_channel_resume( ppa_virt_rx_devs[i]->pid_handle );
-			}
-			spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-		} else {
-			err(
-					"incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)",
-					chan_no);
-		}
-		break;
-	default:
-		err("unkown DMA interrupt event - %d", status);
-	}
-
-	return ret;
-}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -3982,77 +3815,6 @@ void ifx_ppa_atm_hard_start_xmit(struct sk_buff *skb,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static INLINE int dma_rx_int_handler(struct dma_device_info* dma_dev, int dma_chan_no)
-{
-    unsigned char* buf = NULL;
-    int len = 0;
-    struct sk_buff *skb = NULL;
-    struct softnet_data *queue;
-    unsigned long flags;
-
-#if defined(TRACE_RX_PATH)
-    static int once = 5;
-    if (once) {
-        dump_stack();
-        once--;
-    }
-#endif
-
-    len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
-
-    dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
-
-    if(unlikely(skb == NULL)){
-        err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
-        return 0;
-    }
-
-    get_skb_from_dbg_pool(skb);
-
-    if(unlikely(g_stop_datapath)){
-        dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    if(unlikely((len > (skb->end - skb->data)) || (len < 64))){
-        err( "%s[%d]: Packet is too large/small (%d)!!!\n", __func__,__LINE__,len);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    /* do not remove CRC */
-    // len -= 4;
-    if(unlikely(len > (skb->end - skb->tail))){
-        err( "%s[%d]: len:%d end:%p tail:%p Err!!!\n", __func__, __LINE__, len, skb->end, skb->tail);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    skb_put(skb, len);
-
-    if(buf){
-        // dbg("rx len:%d\n",len);
-        dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler", 0, dma_chan_no, 0, 0);
-    }
-
-    local_irq_save(flags);
-    queue = &__get_cpu_var(g_7port_eth_queue);
-
-    if(likely(queue->input_pkt_queue.qlen <= 1000)){
-        if(unlikely(queue->input_pkt_queue.qlen == 0)){
-            napi_schedule(&queue->backlog);
-        }
-
-        __skb_queue_tail(&queue->input_pkt_queue, skb);
-    } else {
-        dev_kfree_skb_any(skb);
-    }
-
-    local_irq_restore(flags);
-
-    return 0;
-}
 
 static int process_backlog_a5(struct napi_struct *napi, int quota)
 {
@@ -4090,11 +3852,14 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 {
 	struct flag_header *fheader;
 	struct pmac_header *pheader;
-    /*--- unsigned long flags; ---*/
+	/*--- unsigned long flags; ---*/
 	avmnet_device_t *avm_dev = NULL;
 	int conn;
 	int dump_enforce __attribute__((unused)) = 0;
-	unsigned int exp_len, hw_dev_id;
+	unsigned int exp_len;
+#ifdef CONFIG_AVM_PA
+	unsigned int hw_dev_id;
+#endif
 
 	dbg_trace_ppa_data("[%s] s\n", __FUNCTION__);
 
@@ -4105,31 +3870,31 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 	fheader = (struct flag_header *) skb->data;
 
 	// fetch  pmac_header from skb
-    pheader = (struct pmac_header *) (skb->data + fheader->pl_byteoff);
+	pheader = (struct pmac_header *) (skb->data + fheader->pl_byteoff);
 
-    dump_pmac_header(pheader, __FUNCTION__);
+	dump_pmac_header(pheader, __FUNCTION__);
 
-    /* 
-     * in indirect fast path pheader->len and fheader->len doesn't contain valid packet length, 
-     * so we can do PMAC header check only in unaccelerated packets.
-     */
-    if ( ! fheader->acc_done ) {
-       
-       /*
-        * calculate expected SKB len.
-        * Payload offset from fheader + packet length from PMAC header + 4 bytes for frame crc
-        */
-        exp_len = fheader->pl_byteoff + (pheader->PKT_LEN_HI << 8) + pheader->PKT_LEN_LO + 4u;
+	/* 
+	 * in indirect fast path pheader->len and fheader->len doesn't contain valid packet length, 
+	 * so we can do PMAC header check only in unaccelerated packets.
+	 */
+	if ( ! fheader->acc_done ) {
 
-        if(exp_len != skb->len ){
-            printk(KERN_ERR "[%s] Malformed PMAC header: exp_len=%d, real_len=%d\n", __func__,exp_len,skb->len );
-            dump_skb( skb, DUMP_SKB_LEN, "handle_skb_e5", 0, -1, 0, 1);
-            dev_kfree_skb_any(skb);
-            return 0;
-        }
-    }
-    
-    skb_pull(skb, fheader->pl_byteoff + sizeof(struct pmac_header));
+		/*
+		 * calculate expected SKB len.
+		 * Payload offset from fheader + packet length from PMAC header + 4 bytes for frame crc
+		 */
+		exp_len = fheader->pl_byteoff + (pheader->PKT_LEN_HI << 8) + pheader->PKT_LEN_LO + 4u;
+
+		if(exp_len != skb->len ){
+			printk(KERN_ERR "[%s] Malformed PMAC header: exp_len=%d, real_len=%d\n", __func__,exp_len,skb->len );
+			dump_skb( skb, DUMP_SKB_LEN, "handle_skb_e5", 0, -1, 0, 1);
+			dev_kfree_skb_any(skb);
+			return 0;
+		}
+	}
+
+	skb_pull(skb, fheader->pl_byteoff + sizeof(struct pmac_header));
 
 	ASSERT(skb->len >= 60, "packet is too small: %d", skb->len);
 
@@ -4141,24 +3906,26 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 	dump_skb(skb, DUMP_SKB_LEN, "handle_skb_a5 packet data", fheader->src_itf, -1 , 0, dump_enforce);
 #endif
 
+
+#ifdef CONFIG_AVM_PA
 	//  implement indirect fast path
 	if (fheader->acc_done && fheader->dest_list) //  acc_done == 1 && dest_list != 0
-			{
+	{
 		//  Current implementation send packet to highest priority dest only (0 -> 7, 0 is highest)
 		//  2 is CPU, so we ignore it here
 		if ((fheader->dest_list & (3 << 0))) //  0 - eth0
 		{
- 			int itf = (fheader->dest_list & (1 << 1)) ? 1 : 0;
+			int itf = (fheader->dest_list & (1 << 1)) ? 1 : 0;
 
-            if ( (fheader->dest_list & g_wan_itf) )
-            {
-                skb->cb[13] = 0x5A; //  magic number indicating directpath
-                skb->cb[15] = fheader->qid & 0x07;
-                ifx_ppa_eth_qos_hard_start_xmit_a5(skb, g_eth_net_dev[itf]);
-            }
-            else
-                eth_xmit(skb, itf, DMA_CHAN_NR_DEFAULT_CPU_TX, 2, g_wan_queue_class_map[fheader->qid & 0x07]);
-            return 0;
+			if ( (fheader->dest_list & g_wan_itf) )
+			{
+				skb->cb[13] = 0x5A; //  magic number indicating directpath
+				skb->cb[15] = fheader->qid & 0x07;
+				ifx_ppa_eth_qos_hard_start_xmit_a5(skb, g_eth_net_dev[itf]);
+			}
+			else
+				eth_xmit(skb, itf, DMA_CHAN_NR_DEFAULT_CPU_TX, 2, g_wan_queue_class_map[fheader->qid & 0x07]);
+			return 0;
 		} else if ((fheader->dest_list & (1 << 1))) //  1 - eth1
 		{
 			eth_xmit(skb, 1, DMA_CHAN_NR_DEFAULT_CPU_TX, 2, fheader->qid);
@@ -4178,16 +3945,16 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 					int if_id = HW_DEV_ID(dst_id);
 
 					if ( ifx_lookup_routing_entry && ppa_virt_tx_devs[ if_id ] ){
-					    int rout_index;
-					    avm_session_handle avm_pa_session;
+						int rout_index;
+						avm_session_handle avm_pa_session;
 
 						//TODO ab hier ist mit adsl dazugekommen
 						//  detect ATM port and remove the tag having PVC info
 						if (fheader->src_itf == 7 && fheader->is_udp == 0
-								&& fheader->is_tcp == 0 && skb->data[12] == 0x81
-								&& skb->data[13] == 0x00
-								&& (skb->data[14] & 0x0F) == 0x0F
-								&& (skb->data[15] & 0xF0) == 0xF0) {
+						    && fheader->is_tcp == 0 && skb->data[12] == 0x81
+						    && skb->data[13] == 0x00
+						    && (skb->data[14] & 0x0F) == 0x0F
+						    && (skb->data[15] & 0xF0) == 0xF0) {
 							int i;
 							dbg_trace_ppa_data("remove outer VLAN tag");
 							//  remove outer VLAN tag
@@ -4196,40 +3963,40 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							skb_pull(skb, 4);
 						}
 						//TODO bis hier ist mit adsl dazugekommen
-			            
-    					dbg_trace_ppa_data("ACC-Done: ifid=%d, avm_rout_index=%d, is_mc=%d, is_lan=%d, is_coll=%d",
-    					        if_id,
-    					        fheader->avm_rout_index,
-    					        fheader->avm_is_mc,
-    					        fheader->avm_is_lan,
-    					        fheader->avm_is_coll );
-    					ppa_virt_tx_devs[ if_id ]->hw_pkt_tx ++;
 
-    					rout_index = fheader->avm_rout_index;
-    					if ( fheader->avm_is_coll && !fheader->avm_is_mc){
+						dbg_trace_ppa_data("ACC-Done: ifid=%d, avm_rout_index=%d, is_mc=%d, is_lan=%d, is_coll=%d",
+								   if_id,
+								   fheader->avm_rout_index,
+								   fheader->avm_is_mc,
+								   fheader->avm_is_lan,
+								   fheader->avm_is_coll );
+						ppa_virt_tx_devs[ if_id ]->hw_pkt_tx ++;
 
-    					   /*
-    					    * coll_entry numbers start directly after hash_table numbers
-    					    * the following should be the same as rout_index |= (1 << 7);
-    					    */
-    					   rout_index += (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
+						rout_index = fheader->avm_rout_index;
+						if ( fheader->avm_is_coll && !fheader->avm_is_mc){
 
-    					}
+							/*
+							 * coll_entry numbers start directly after hash_table numbers
+							 * the following should be the same as rout_index |= (1 << 7);
+							 */
+							rout_index += (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
 
-                    	avm_pa_session = ifx_lookup_routing_entry(rout_index, fheader->avm_is_lan, fheader->avm_is_mc);
+						}
 
-                    	if (avm_pa_session != INVALID_SESSION ){
-						    avm_pa_tx_channel_accelerated_packet( ppa_virt_tx_devs[ if_id ]->pid_handle, avm_pa_session, skb );
-                    	}
-                    	else{
-        					ppa_virt_tx_devs[ if_id ]->hw_pkt_tx_session_lookup_failed ++;
-        					if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_VDEV ){
-                        	    // unsigned int src_ip =  (skb->data[26] << 24) | (skb->data[27] << 16) | (skb->data[28] << 8) | (skb->data[29] << 0);
-                                // dump_sessions_with_src_ip( src_ip );
-                        	    dump_skb(skb, unknown_session_dump_len, "unknown session", fheader->src_itf, 0, 0, 1);
-        					}
-                    	    dev_kfree_skb_any(skb);
-                    	}
+						avm_pa_session = ifx_lookup_routing_entry(rout_index, fheader->avm_is_lan, fheader->avm_is_mc);
+
+						if (avm_pa_session != INVALID_SESSION ){
+							avm_pa_tx_channel_accelerated_packet( ppa_virt_tx_devs[ if_id ]->pid_handle, avm_pa_session, skb );
+						}
+						else{
+							ppa_virt_tx_devs[ if_id ]->hw_pkt_tx_session_lookup_failed ++;
+							if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_VDEV ){
+								// unsigned int src_ip =  (skb->data[26] << 24) | (skb->data[27] << 16) | (skb->data[28] << 8) | (skb->data[29] << 0);
+								// dump_sessions_with_src_ip( src_ip );
+								dump_skb(skb, unknown_session_dump_len, "unknown session", fheader->src_itf, 0, 0, 1);
+							}
+							dev_kfree_skb_any(skb);
+						}
 
 						return 0;
 					}
@@ -4239,6 +4006,7 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 			return 0;
 		}
 	}
+#endif /* CONFIG_AVM_PA */
 	switch (fheader->src_itf) {
 	case 0: //  incomming LAN IF ( vom Switch klassifizerit )
 	case 1: //  incomming WAN IF ( vom Switch klassifizerit )
@@ -4252,32 +4020,34 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 			unsigned int keep_len = 0;
 
 			dbg_trace_ppa_data("got receive if: avm_name:%s ifname:%s\n",
-					avm_dev->device_name, avm_dev->device->name);
+					   avm_dev->device_name, avm_dev->device->name);
 			skb->dev = avm_dev->device;
 #           if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-            {
-                avmnet_netdev_priv_t *priv = netdev_priv(avm_dev->device);
+			{
+				avmnet_netdev_priv_t *priv = netdev_priv(avm_dev->device);
 
-                if(priv->mcfw_used) {
-                    mcfw_snoop_recv(&priv->mcfw_netdrv, 0, skb);
-                }
-            }
+				if(priv->mcfw_used) {
+					mcfw_snoop_recv(&priv->mcfw_netdrv, 0, skb);
+				}
+			}
 #           endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 			skb->protocol = eth_type_trans(skb, avm_dev->device);
 
 			if (skb->len > 0) {
 				keep_len = skb->len;
-            } else {
+			} else {
 				dbg_trace_ppa_data(KERN_ERR "[%s] skb->len <= 0: %d", __FUNCTION__, skb->len);
-            }
+			}
 
 			avm_dev->device_stats.rx_packets++;
 			avm_dev->device_stats.rx_bytes += keep_len;
 
+#ifdef CONFIG_AVM_PA
 			if(likely(avm_pa_dev_receive(AVM_PA_DEVINFO(avm_dev->device), skb) == AVM_PA_RX_ACCELERATED)) {
-                avm_dev->device->last_rx = jiffies;
-                return 0;
-            }
+				avm_dev->device->last_rx = jiffies;
+				return 0;
+			}
+#endif
 
 			netif_receive_skb(skb);
 			return 0;
@@ -4293,8 +4063,8 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 			dbg_trace_ppa_data("src_itf = 6; conn = %d", conn);
 		} else {
 			unsigned int i;
-		    int j;
-			
+			int j;
+
 
 			ASSERT(skb->data[12] == 0x81 && skb->data[13] == 0x00, "EoA traffic: no outer VLAN for PVCs differentiation");
 			//  outer VLAN
@@ -4348,11 +4118,11 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 
 						case 0: //  EoA w/o FCS
 							ASSERT(
-									skb_headroom(skb) >= 10,
-									"not enough skb headroom (LLC EoA w/o FCS)");
+							       skb_headroom(skb) >= 10,
+							       "not enough skb headroom (LLC EoA w/o FCS)");
 							ASSERT(
-									((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (LLC EoA w/o FCS)");
+							       ((u32)skb->data & 0x03) == 2,
+							       "not aligned data pointer (LLC EoA w/o FCS)");
 							skb->data -= 10;
 							skb->len += 10;
 							//skb->tail -= ETH_CRC_LENGTH;
@@ -4363,9 +4133,9 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							break;
 						case 1: //  EoA w FCS
 							ASSERT(skb_headroom(skb) >= 10,
-									"not enough skb headroom (LLC EoA w FCS)");
+							       "not enough skb headroom (LLC EoA w FCS)");
 							ASSERT(((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (LLC EoA w FCS)");
+							       "not aligned data pointer (LLC EoA w FCS)");
 							skb->data -= 10;
 							skb->len += 10;
 							((u32 *) skb->data)[0] = 0xAAAA0300;
@@ -4374,7 +4144,7 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							break;
 						case 2: //  PPPoA
 							switch ((proto_type = ntohs(
-									*(u16 *) ( skb->data + 12 )))) {
+										    *(u16 *) ( skb->data + 12 )))) {
 							case 0x0800: // EtherType=IPv4-Tag
 								dbg_trace_ppa_data("proto_type %#x", proto_type);
 								proto_type = 0x0021;
@@ -4386,27 +4156,27 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							}
 							dbg_trace_ppa_data("final proto_type %#x", proto_type);
 							DUBIOUS_ASSERT(
-									fheader->ip_inner_offset - 6 >= 0 || skb_headroom(skb) >= 6 - fheader->ip_inner_offset,
-									"not enough skb headroom (LLC PPPoA)");
+								       fheader->ip_inner_offset - 6 >= 0 || skb_headroom(skb) >= 6 - fheader->ip_inner_offset,
+								       "not enough skb headroom (LLC PPPoA)");
 							skb->data += 0x0E - 6;
 							skb->len -= 0x0E - 6;
 							//skb->tail -= ETH_CRC_LENGTH;
 							//skb->len  -= 0x0E - 6 + ETH_CRC_LENGTH;
 							ASSERT(((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (LLC PPPoA)");
+							       "not aligned data pointer (LLC PPPoA)");
 							((u32 *) skb->data)[0] = 0xFEFE03CF;
 							((u16 *) skb->data)[2] = (u16) proto_type;
 							break;
 						case 3: //  IPoA
 							DUBIOUS_ASSERT(
-									fheader->ip_inner_offset - 8 >= 0 || skb_headroom(skb) >= 8 - fheader->ip_inner_offset,
-									"not enough skb headroom (LLC IPoA)");
+								       fheader->ip_inner_offset - 8 >= 0 || skb_headroom(skb) >= 8 - fheader->ip_inner_offset,
+								       "not enough skb headroom (LLC IPoA)");
 							skb->data += fheader->ip_inner_offset - 8;
 							skb->len -= fheader->ip_inner_offset - 8;
 							//skb->tail -= ETH_CRC_LENGTH;
 							//skb->len  -= header->ip_inner_offset - 8 + ETH_CRC_LENGTH;
 							ASSERT(((u32)skb->data & 0x03) == 0,
-									"not aligned data pointer (LLC IPoA)");
+							       "not aligned data pointer (LLC IPoA)");
 							((u32 *) skb->data)[0] = 0xAAAA0300;
 							//((u32 *)skb->data)[1] = header->is_ipv4 ? 0x00000800 : 0x000086DD;
 							((u16 *) skb->data)[2] = 0x0000;
@@ -4416,15 +4186,15 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 						unsigned int proto_type;
 
 						dbg_trace_ppa_data("no mpoa_mode, type=%d, ip_inner_offset=%d",
-								WRX_QUEUE_CONFIG(conn)->mpoa_type, fheader->ip_inner_offset);
+								   WRX_QUEUE_CONFIG(conn)->mpoa_type, fheader->ip_inner_offset);
 						switch (WRX_QUEUE_CONFIG(conn)->mpoa_type) {
 						case 0: //  EoA w/o FCS
 							ASSERT(
-									skb_headroom(skb) >= 2,
-									"not enough skb headroom (VC-mux EoA w/o FCS)");
+							       skb_headroom(skb) >= 2,
+							       "not enough skb headroom (VC-mux EoA w/o FCS)");
 							ASSERT(
-									((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (VC-mux EoA w/o FCS)");
+							       ((u32)skb->data & 0x03) == 2,
+							       "not aligned data pointer (VC-mux EoA w/o FCS)");
 							skb->data -= 2;
 							skb->len += 2;
 							//skb->tail -= ETH_CRC_LENGTH;
@@ -4433,11 +4203,11 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							break;
 						case 1: //  EoA w FCS
 							ASSERT(
-									skb_headroom(skb) >= 2,
-									"not enough skb headroom (VC-mux EoA w FCS)");
+							       skb_headroom(skb) >= 2,
+							       "not enough skb headroom (VC-mux EoA w FCS)");
 							ASSERT(
-									((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (VC-mux EoA w FCS)");
+							       ((u32)skb->data & 0x03) == 2,
+							       "not aligned data pointer (VC-mux EoA w FCS)");
 							skb->data -= 2;
 							skb->len += 2;
 							*(u16 *) skb->data = 0x0000;
@@ -4445,7 +4215,7 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 						case 2: //  PPPoA
 							dbg_trace_ppa_data("got PPPoA");
 							switch ((proto_type = ntohs(
-									*(u16 *) (skb->data + 12)))) {
+										    *(u16 *) (skb->data + 12)))) {
 							case 0x0800: // EtherType=IPv4-Tag
 								proto_type = 0x0021;
 								break;
@@ -4455,28 +4225,29 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							}
 							dbg_trace_ppa_data("got PPPoA: proto_type=%#x", proto_type);
 							DUBIOUS_ASSERT(
-									fheader->ip_inner_offset - 2 >= 0 || skb_headroom(skb) >= 2 - fheader->ip_inner_offset,
-									"not enough skb headroom (VC-mux PPPoA)");
+								       fheader->ip_inner_offset - 2 >= 0 || skb_headroom(skb) >= 2 - fheader->ip_inner_offset,
+								       "not enough skb headroom (VC-mux PPPoA)");
 							skb->data += 0x0E - 2;
 							skb->len -= 0x0E - 2;
 							// skb->tail -= ETH_CRC_LENGTH;
 							// skb->len  -= 0x0E - 2 + ETH_CRC_LENGTH;
 							ASSERT(((u32)skb->data & 0x03) == 2,
-									"not aligned data pointer (VC-mux PPPoA)");
+							       "not aligned data pointer (VC-mux PPPoA)");
 							*(u16 *) skb->data = (u16) proto_type;
 							break;
 						case 3: //  IPoA oder RAW-Packet fuer kdsld-probe
-							if ( fheader->ip_inner_offset ) {
-								skb->data += fheader->ip_inner_offset ;
-								skb->len -= fheader->ip_inner_offset ;
+							if ( fheader->ip_outer_offset ) {
+								skb->data += fheader->ip_outer_offset ;
+								skb->len -= fheader->ip_outer_offset ;
 								//skb->tail -= ETH_CRC_LENGTH;
-								//skb->len  -= header->ip_inner_offset + ETH_CRC_LENGTH;
+								//skb->len  -= header->ip_outer_offset + ETH_CRC_LENGTH;
 							} else {
 								int default_raw_offset = 14;
 								skb->data += default_raw_offset;
 								skb->len -= default_raw_offset;
 								DUBIOUS_ASSERT( (skb->len == fheader->pkt_len - 4), "raw offset does not fit to packet length" );
-								dbg_trace_ppa_data("seems to be raw packet, default_raw_offset=%d (current_ip_inner_offset = %d)", default_raw_offset, fheader->ip_inner_offset);
+								dbg_trace_ppa_data("seems to be raw packet, default_raw_offset=%d (current_ip inner_offset = %d, outer_offset )",
+										   default_raw_offset, fheader->ip_inner_offset, fheader->ip_outer_offset);
 							}
 							break;
 						}
@@ -4485,7 +4256,7 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 				}
 
 				g_atm_priv_data.connection[conn].access_time =
-						current_kernel_time();
+					current_kernel_time();
 
 				adsl_led_flash();
 
@@ -4498,16 +4269,16 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 
 				UPDATE_VCC_STAT(conn, rx_packets, 1);
 				UPDATE_VCC_STAT(conn, rx_bytes, skb->len);
-				
-                /*--- spin_lock_irqsave(&close_atm_dev_lock, flags); ---*/
+
+				/*--- spin_lock_irqsave(&close_atm_dev_lock, flags); ---*/
 				if (g_atm_priv_data.connection[conn].vcc && g_atm_priv_data.connection[conn].vcc->push) {
-                    dbg_trace_ppa_data("push, %pF", g_atm_priv_data.connection[conn].vcc->push);
-    				g_atm_priv_data.connection[conn].vcc->push(g_atm_priv_data.connection[conn].vcc, skb);
-                } else {
-                    dbg_trace_ppa_data("dropping packet -> vcc seesm to be closed");
-	                dev_kfree_skb_any(skb);
-                }
-                /*--- spin_unlock_irqrestore(&close_atm_dev_lock, flags); ---*/
+					dbg_trace_ppa_data("push, %pF", g_atm_priv_data.connection[conn].vcc->push);
+					g_atm_priv_data.connection[conn].vcc->push(g_atm_priv_data.connection[conn].vcc, skb);
+				} else {
+					dbg_trace_ppa_data("dropping packet -> vcc seesm to be closed");
+					dev_kfree_skb_any(skb);
+				}
+				/*--- spin_unlock_irqrestore(&close_atm_dev_lock, flags); ---*/
 
 				return 0;
 
@@ -4528,16 +4299,22 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 		break;
 	case 3: //  WLAN
 	default: //  other interface receive
-	    hw_dev_id = HW_DEV_ID(fheader->src_itf);
+
+#ifdef CONFIG_AVM_PA
+		hw_dev_id = HW_DEV_ID(fheader->src_itf);
 		if(hw_dev_id < ARRAY_SIZE(ppa_virt_rx_devs) && ppa_virt_rx_devs[hw_dev_id]){
 			dbg_trace_ppa_data("PPE_DIRECTPATH_DATA_RX_ENABLE: src_itf=%d", fheader->src_itf );
 
-            ppa_virt_rx_devs[hw_dev_id]->hw_pkt_slow_cnt ++;
-            avm_pa_rx_channel_packet_not_accelerated(ppa_virt_rx_devs[hw_dev_id]->pid_handle, skb);
+			ppa_virt_rx_devs[hw_dev_id]->hw_pkt_slow_cnt ++;
+			avm_pa_rx_channel_packet_not_accelerated(ppa_virt_rx_devs[hw_dev_id]->pid_handle, skb);
 			return 0;
 		}else {
 			dbg_trace_ppa_data("!PPE_DIRECTPATH_DATA_RX_ENABLE: src_itf=%d", fheader->src_itf );
 		}
+#else
+		BUG();
+#endif /* CONFIG_AVM_PA */
+
 	}
 
 	if (avm_dev)
@@ -4549,98 +4326,6 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(RESET_AR10_STYLE)
-static int pseudo_dma_int_handler(struct dma_device_info *dma_dev, int status, int chan_no) {
-    int ret = 0;
-    struct sk_buff *skb = NULL;
-    u8 *buf;
-
-    switch ( status )
-    {
-    case RCV_INT:
-        dma_device_read(dma_dev, &buf, (void **)&skb, chan_no);
-        if ( skb )
-            dev_kfree_skb_any(skb);
-    }
-
-    return ret;
-}
-
-static INLINE void reset_ppe(void) {
-    struct dma_device_info *dma_device = NULL;
-    unsigned long org_jiffies;
-    unsigned int i;
-
-    //if ( (*DM_RXCFG & 0xFF) == 0x30 )
-    //    return;
-
-    dma_device = dma_device_reserve("PPE");
-    if ( !dma_device )
-    {
-        err("Reserve DMA for PPE failed");
-        return;
-    }
-
-    dma_device->buffer_alloc    = dma_buffer_alloc;
-    dma_device->buffer_free     = dma_buffer_free;
-    dma_device->intr_handler    = pseudo_dma_int_handler;
-    dma_device->tx_burst_len    = 8;
-    dma_device->rx_burst_len    = 8;
-    dma_device->port_packet_drop_enable = 1;
-
-    for ( i = 0; i < dma_device->max_rx_chan_num; i++ )
-    {
-        dma_device->rx_chan[i]->packet_size = DMA_PACKET_SIZE;
-        dma_device->rx_chan[i]->control     = IFX_DMA_CH_ON;
-    }
-    for ( i = 0; i < dma_device->max_tx_chan_num; i++ )
-        dma_device->tx_chan[i]->control     = IFX_DMA_CH_ON;
-
-    dma_device_register(dma_device);
-
-    for ( i = 0; i < dma_device->max_rx_chan_num; i++ )
-        dma_device->rx_chan[i]->open(dma_device->rx_chan[i]);
-
-    org_jiffies = jiffies;
-    while ( (IFX_REG_R32(DM_RXPKTCNT) & 0x0FF) != 0) {
-        if (jiffies - org_jiffies < HZ / 10 + 1 ){
-            printk(KERN_ERR "[%s] dplus is still busy\n", __func__);
-        }
-        schedule();
-    }
-
-    //AVMbk
-    if (!avm_dsl_no_init)
-    {
-        //  reset PPE
-        ifx_rcu_rst(IFX_RCU_DOMAIN_DSLDFE, IFX_RCU_MODULE_PPA);
-        udelay(1000);
-        ifx_rcu_rst(IFX_RCU_DOMAIN_DSLDSP, IFX_RCU_MODULE_PPA);
-        udelay(1000);
-    }
-    //end AVMbk
-
-    ifx_rcu_rst(IFX_RCU_DOMAIN_DSLTC, IFX_RCU_MODULE_PPA);
-    udelay(1000);
-    ifx_rcu_rst(IFX_RCU_DOMAIN_PPE, IFX_RCU_MODULE_PPA);
-    udelay(1000);
-    *PP32_SRST &= ~0x000303CF;
-    udelay(1000);
-    *PP32_SRST |= 0x000303CF;
-    udelay(1000);
-    printk("%#x\n",KSEG1ADDR(88));
-
-    for ( i = 0; i < dma_device->max_rx_chan_num; i++ )
-        dma_device->rx_chan[i]->reset(dma_device->rx_chan[i]);
-
-    dma_device_unregister(dma_device);
-    dma_device_release(dma_device);
-    dma_device = NULL;
-}
-
-
-
-#else
 static INLINE void reset_ppe(void) {
 
     //AVMbk
@@ -4659,7 +4344,6 @@ static INLINE void reset_ppe(void) {
     *PP32_SRST |= 0x000303CF;
     udelay(1000);
 }
-#endif
 
 static INLINE void init_pmu(void) {
 	//   5 - DMA, should be enabled in DMA driver
@@ -4815,33 +4499,6 @@ static INLINE void init_internal_tantos(void) {
 	init_internal_tantos_qos_setting();
 }
 
-#if defined(RESET_AR10_STYLE)
-static INLINE void init_dplus(void) {
-	*DM_RXCFG &= ~0x80000000; //  disable DMRX
-	*DS_RXCFG &= ~0x00008000; //  disable DSRX
-
-	//  reset D+
-// #define RST_DPLUS_BITS  (1 << 4)                //  Slave only
-#define RST_DPLUS_BITS  ((1 << 10) | (1 << 4))  //  Master & Slave
-	*PP32_SRST &= ~RST_DPLUS_BITS;
-	udelay(10);
-	*PP32_SRST |= RST_DPLUS_BITS;
-
-	*DM_RXCFG &= ~0x80000000; //  disable DMRX
-	*DS_RXCFG &= ~0x00008000; //  disable DSRX
-	*DM_RXPGCNT = 0x00002000; //  clear page pointer & counter
-	*DS_RXPGCNT = 0x00004000; //  clear page pointer & counter
-
-	*DM_RXDB = 0x2550;
-	*DM_RXCB = 0x27D0;
-	*DM_RXPGCNT = 0x00002000;
-	*DM_RXPKTCNT = 0x00002000;
-	*DM_RXCFG = 0x00F87014; // seit UGW 5.1.1: hdlen=31
-	                        // vorher in UGW 5.1: 0x00587014; hdlen=19
-
-}
-#else
-
 static INLINE void init_dplus(void)
 {
     *DM_RXCFG &= ~0x80000000;   //  disable DMRX
@@ -4856,7 +4513,6 @@ static INLINE void init_dplus(void)
     *DM_RXPKTCNT= 0x00002000;
     *DM_RXCFG   = 0x00F87014;
 }
-#endif
 
 
 static INLINE void init_pdma(void) {
@@ -4921,10 +4577,6 @@ static INLINE void init_hw(void) {
 	setup_ppe_conf();
 
 	init_pmu();
-
-#if defined(RESET_AR10_STYLE)
-    reset_ppe();
-#endif
 
 	init_internal_tantos();
 
@@ -6135,64 +5787,6 @@ static int atm_showtime_exit(void) {
 }
 // EXPORT_SYMBOL(atm_showtime_exit);
 
-int ppe_directpath_send(uint32_t off, struct sk_buff *skb,
-		int32_t len __attribute__ ((unused)),
-		uint32_t flags __attribute__ ((unused))) {
-
-    unsigned long sys_flag;
-    uint32_t if_id = PPA_VDEV_ID(off);
-
-    //  Careful, no any safety check here.
-    //  Parameters must be correct.
-
-    dbg_trace_ppa_data("directpath send if:%d", if_id);
-    if ( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )
-    {
-        struct sk_buff *new_skb;
-
-        new_skb = alloc_skb_tx(skb->len + sizeof(struct sw_eg_pkt_header));
-        if ( !new_skb )
-        {
-            dev_kfree_skb_any(skb);
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-            return -1;
-        }
-        else
-        {
-            skb_reserve(new_skb, sizeof(struct sw_eg_pkt_header));
-            skb_put(new_skb, skb->len);
-            memcpy(new_skb->data, skb->data, skb->len);
-            dev_kfree_skb_any(skb);
-            skb = new_skb;
-        }
-    }
-
-    spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-    if (eth_xmit(skb, if_id /* dummy */, DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE, if_id /* spid */, 0 /* lowest priority */)) {
-        if ( ppa_virt_rx_devs[ off ] ){
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-        }
-        spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-        return -1;
-    } else {
-        spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-        return 0;
-    }
-
-    spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-
-    return 0;
-}
-
-int ppe_directpath_rx_stop(uint32_t if_id __attribute__ ((unused)), uint32_t flags __attribute__ ((unused))) {
-	return 0;
-}
-
-int ppe_directpath_rx_start(uint32_t if_id __attribute__ ((unused)), uint32_t flags __attribute__ ((unused))) {
-	return 0;
-}
-
-
 static int ppe_clk_change(unsigned int arg, unsigned int flags ) {
 	unsigned long sys_flag;
 	unsigned int ppe_cfg_bit = arg == IFX_PPA_PWM_LEVEL_D0 ? (1 << 16) : (2 << 16);
@@ -6337,9 +5931,7 @@ static int ppe_a5_init(void) {
 	dma_device_release(g_dma_device_ppe);
 	g_dma_device_ppe = NULL;
 
-#if !defined(RESET_AR10_STYLE)
     reset_ppe();
-#endif
 
 	init_local_variables();
 
@@ -6352,8 +5944,11 @@ static int ppe_a5_init(void) {
 		goto ALLOC_DMA_FAIL;
 
 	ppa_hook_mpoa_setup = mpoa_setup;
+
+#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = vcc_map_skb_prio_qos_queue_datapath;
     vcc_set_nr_qos_queues = vcc_set_nr_qos_queues_datapath;
+#endif
 
 	for (i = 0; i < ATM_PORT_NUMBER; i++) {
 		g_atm_priv_data.port[i].dev =
@@ -6520,12 +6115,6 @@ static int ppe_a5_init(void) {
 
 	ppa_pushthrough_hook = ppe_directpath_send;
 
-#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-    ifx_ppa_drv_g_ppe_directpath_data = ppa_pushthrough_data;
-    ifx_ppa_drv_directpath_send_hook = ppe_directpath_send;
-    ifx_ppa_drv_directpath_rx_start_hook = ppe_directpath_rx_start;
-    ifx_ppa_drv_directpath_rx_stop_hook = ppe_directpath_rx_stop;
-#endif //CONFIG_IFX_PPA_API_DIRECTPATH
     ifx_ppa_drv_datapath_generic_hook = ppa_datapath_generic_hook;
 
 #ifdef AVM_DOESNT_USE_IFX_ETHSW_API
@@ -6566,8 +6155,10 @@ static int ppe_a5_init(void) {
         while (i--)
 		    atm_dev_deregister(g_atm_priv_data.port[i].dev);
         ppa_hook_mpoa_setup = NULL;
+#ifdef AVMNET_VCC_QOS
         vcc_map_skb_prio_qos_queue = NULL;
         vcc_set_nr_qos_queues = NULL;
+#endif
 
         stop_7port_dma_gracefully();
 	    free_dma();
@@ -6623,12 +6214,6 @@ static void __exit ppe_a5_exit(void) {
 
 	ppa_pushthrough_hook = NULL;
 
-#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-    ifx_ppa_drv_g_ppe_directpath_data = NULL;
-    ifx_ppa_drv_directpath_send_hook = NULL;
-    ifx_ppa_drv_directpath_rx_start_hook = NULL;
-    ifx_ppa_drv_directpath_rx_stop_hook = NULL;
-#endif //CONFIG_IFX_PPA_API_DIRECTPATH
     ifx_ppa_drv_datapath_generic_hook = NULL;
     ifx_ppa_drv_datapath_mac_entry_setting = NULL;
     //Fix warning message ---end
@@ -6680,8 +6265,10 @@ static void __exit ppe_a5_exit(void) {
 		atm_dev_deregister(g_atm_priv_data.port[i].dev);
 
 	ppa_hook_mpoa_setup = NULL;
+#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
+#endif
 
 	free_dma();
 
@@ -6709,22 +6296,6 @@ static void __exit ppe_a5_exit(void) {
 }
 
 #if defined(CONFIG_IFX_PPA_DATAPATH)
-
-#if !defined(AVM_SETUP_MAC)
-static int __init eth0addr_setup(char *line)
-{
-	ethaddr_setup(0, line);
-
-	return 0;
-}
-
-static int __init eth1addr_setup(char *line)
-{
-	ethaddr_setup(1, line);
-
-	return 0;
-}
-#endif
 
 static int __init wan_mode_setup(char *line)
 {

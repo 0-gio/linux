@@ -4,7 +4,9 @@
 #
 
 subdir-ccflags-y += -Wall -Wextra -Wno-missing-field-initializers
-subdir-ccflags-y += -I$(src)/include
+subdir-ccflags-y += -I$(src)/include -I$(src)
+
+# GCOV_PROFILE := y
 
 obj-y	+= common/ switch/ phy/ management/ 
 subdir-$(CONFIG_AR9)  += lib

@@ -987,7 +987,9 @@ ifx_spi_flash_init (void)
         goto err5;
     }
 #else
-    add_mtd_partitions(mtd, ifx_spi_partitions, IFX_MTD_SPI_PARTS);
+    if(ifx_spi_partitions[0].size > 0){
+        add_mtd_partitions(mtd, ifx_spi_partitions, IFX_MTD_SPI_PARTS);
+    }
 #endif /* CONFIG_MTD_CMDLINE_PARTS */
 
 #endif /* CONFIG_MTD_PARTITIONS */

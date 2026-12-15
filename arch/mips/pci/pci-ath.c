@@ -1,3 +1,21 @@
+/*
+ *  Copyright (c) 2013 Qualcomm Atheros, Inc.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/types.h>
@@ -50,6 +68,11 @@ ath_pci_irq_disable(unsigned int irq)
 
 	ath_reg_rmw_clear(r1[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTAL_MASK);
 	ath_reg_rmw_clear(r2[irq - ATH_PCI_IRQ_BASE], PCIE_INT_STATUS_INTAL_MASK);
+
+#ifdef CONFIG_MACH_QCA956x
+    ath_reg_rmw_clear(r1[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTA_MASK);
+	ath_reg_rmw_clear(r2[irq - ATH_PCI_IRQ_BASE], PCIE_INT_STATUS_INTA_MASK);
+#endif
 }
 
 static unsigned int
@@ -184,11 +207,24 @@ void __init ath_pci_init_board (void){
     mdelay(100);
 #else /*--- #if defined(CONFIG_MACH_AR724x) ---*/
 
-    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_pcie_reset", &gpio_pcie_reset, NULL)) {
-        printk("[%s] <no gpio_avm_pcie_reset found>\n", __func__);
-    }
+    avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_pcie_reset", &gpio_pcie_reset, NULL);
 
 	// common for rc1 and rc2
+#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
+#if defined(CONFIG_MACH_QCA956x)
+    ath_reg_rmw_set(PCIE_PHY_REG_1_ADDRESS, PCIE_PHY_REG_1_S_SET(PCIE_PHY_REG_1_S_RESET));
+#endif
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MAX,
+#if ! defined(CONFIG_MACH_QCA956x)
+		PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_SET(0x1) |
+#endif
+		PCIE_PLL_DITHER_DIV_MAX_USE_MAX_SET(0x1) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_SET(0x17) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(0x3fff));
+
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MIN, PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_SET(0x3f84)|
+            PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_SET(0x17));
+#else
 	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MAX,
 		PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_SET(0x1) |
 		PCIE_PLL_DITHER_DIV_MAX_USE_MAX_SET(0x1) |
@@ -196,6 +232,7 @@ void __init ath_pci_init_board (void){
 		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(0x3ff));
 
 	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MIN, PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_SET(0x14));
+#endif
 
 	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_CONFIG,
 		PCIE_PLL_CONFIG_REFDIV_SET(1) |
