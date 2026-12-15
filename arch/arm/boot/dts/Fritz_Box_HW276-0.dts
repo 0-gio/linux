@@ -30,24 +30,31 @@
 
 	avm-portinfo {
 		p1 {
+			ifname = "wanmodem";
+			case_label = "WAN";
+			wanport;
+			wan-capable;
+			description = "ipq40xx_1G_p5";
+		};
+		p2 {
 			ifname = "eth0";
 			case_label = "LAN1";
 			wan-capable;
 			description = "ipq40xx_1G_p1";
 		};
-		p2 {
+		p3 {
 			ifname = "eth1";
 			case_label = "LAN2";
 			wan-capable;
 			description = "ipq40xx_1G_p2";
 		};
-		p3 {
+		p4 {
 			ifname = "eth2";
 			case_label = "LAN3";
 			wan-capable;
 			description = "ipq40xx_100M_p3";
 		};
-		p4 {
+		p5 {
 			ifname = "eth3";
 			case_label = "LAN4";
 			wan-capable;

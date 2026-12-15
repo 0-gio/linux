@@ -38,10 +38,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1777537384
+export SOURCE_DATE_EPOCH = 1772552133
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-04-30
+export KBUILD_BUILD_TIMESTAMP = 2026-03-03
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the

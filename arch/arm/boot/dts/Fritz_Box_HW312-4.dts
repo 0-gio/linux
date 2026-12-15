@@ -11,14 +11,4 @@
 		revision = "312";
 		subrevision = "4";
 	};
-
-	reserved-memory {
-		#address-cells = <1>;
-		#size-cells = <1>;
-		ranges;
-		mdi_shmem_buffer {
-			compatible = "avm,mdi_driver";
-			size = <0x2000000>;
-		};
-	};
 };
