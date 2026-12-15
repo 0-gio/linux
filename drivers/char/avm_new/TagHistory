@@ -1,6 +1,59 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.85-r548-2.6.19-WASP_NMI_WORKAROUND_WDT
+| Erzeugt mit SVN-Tagger Version 3.85.
++----------------------------------------------------------------------+
+wasp: Integration NMI_ARBITER_WORKARROUND in den Watchdog
+smp: fix: rekursives spinlock raus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.84-r541-2.6.19-WaspWdtNMI
+| Erzeugt mit SVN-Tagger Version 3.85.
++----------------------------------------------------------------------+
+    warnings raus
+    avm_debug: smp-faehig (von beliebigen Kontexten/Cpus aufrufbar)
+    WASP: Anpassungen für Watchdog NMI
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.83-r536-2.6.19-NMI_panic_log
+| Erzeugt mit SVN-Tagger Version 3.81.
++----------------------------------------------------------------------+
+    Ikanos Watchdog: - NMI auslösen anstatt Hardware-Watchdog-Reboot
+                      => für Panic bei Hardware-Watchdog-Reboot
+    Hardwarewatchdog Ikanos
+    ikanos: Watchdog disable wieder aktiviert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.82-r531-2.6.19-avm_debug_read_im_NMI_Kontext
+| Erzeugt mit SVN-Tagger Version 3.81.
++----------------------------------------------------------------------+
+
+    avm_debug_read funktioniert auch im NMI
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.81-r528-2.6.19-EVENT_ETH_MAXPORTS
+| Erzeugt mit SVN-Tagger Version 3.79.
++----------------------------------------------------------------------+
+- Event-Schnittstelle: Anzahl der maximal unterstuetzten eth-Ports als #define
+  zur Verfuegung stellen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.80-r523-2.6.19-avm_event_ethernet_speed_error
+| Erzeugt mit SVN-Tagger Version 3.74.
++----------------------------------------------------------------------+
+
+    add: timestamp fuer printk im Sekundenformat
+    _avm_event_ethernet_speed hat neuen State avm_event_ethernet_speed_error, wenn ungültiger Linkstatus geliefert wird
+
+
++----------------------------------------------------------------------+
 | TAG: svn://embeddedvm/home/SVN/drivers/led/tags/1.26.1.79-r519-2.6.19-eth_maxspeed_QS
 | Erzeugt mit SVN-Tagger Version 3.76.
 +----------------------------------------------------------------------+

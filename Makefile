@@ -342,6 +342,14 @@ LDFLAGS_MODULE  =
 CFLAGS_KERNEL	= # -save-temps # -v -Wl,--verbose 
 AFLAGS_KERNEL	=
 
+# Get GCC Version (using call to Preprocessor)
+KERNEL_GCC_VERSION  :=   $(shell echo $$((`echo -e "(__GNUC__ * 10000) + (__GNUC_MINOR__ * 100) + __GNUC_PATCHLEVEL__" | $(CROSS_COMPILE)gcc -E -P -`)))
+# Test for GCC >= 4.6.0
+KBUILD_CFLAGS_GCC40600_ALLOWED := $(shell [ "$(KERNEL_GCC_VERSION)" -ge "40600" ] && echo 1)
+ifeq ($(KBUILD_CFLAGS_GCC40600_ALLOWED),1)
+# Additional Flags for GCC >= 4.6.0
+KBUILD_CFLAGS_GCC40600 += -Wno-error=unused-but-set-variable
+endif
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
 # Needed to be compatible with the O= option
@@ -359,7 +367,8 @@ endif
 
 KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   		   -fno-strict-aliasing -fno-common \
-	           	   -Werror-implicit-function-declaration 
+	           	   -Werror-implicit-function-declaration \
+		           $(KBUILD_CFLAGS_GCC40600)
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__
 

@@ -362,7 +362,7 @@ const unsigned int PDSPcode_q_srp5_be_0002[] =  {
      0x108181c9,
      0x80e46d89,
      0x110f0707,
-     0x13300707,
+     0x13400707,
      0x5100c907,
      0x1f078787,
      0x80c70dc7,

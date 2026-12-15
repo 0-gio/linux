@@ -55,6 +55,9 @@ void aes_encrypt(struct crypto_tfm *tfm, void *out, const void *in);
 
 unsigned int tffs_panic_mode = 0;
 
+#ifdef DIRECT_NOR_PANIC_LOG
+unsigned int tffs_direct_nor_init(void);
+#endif 
 #ifdef SPI_PANIC_LOG
 unsigned int tffs_spi_init(void);
 #endif
@@ -149,12 +152,18 @@ int tffs_open(struct inode *inode, struct file *filp) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
 #if defined(SPI_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
             if(tffs_spi_init() < 0)
-                printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+                printk(KERN_ERR "[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
 #endif
 #if defined(SPI_PANIC_LOG) && defined(CONFIG_VR9)
             if(tffs_spi_mode) {
                 if(tffs_spi_init() < 0)
-                    printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+                    printk(KERN_ERR "[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+            }
+#endif
+#if defined(DIRECT_NOR_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
+            if(tffs_direct_nor_mode) {
+                if(tffs_direct_nor_init() < 0)
+                    printk(KERN_ERR "[%s] ERROR: reinit of NOR Flash failed\n", __FUNCTION__);
             }
 #endif
         }
@@ -196,6 +205,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         if(open_data->z_Buffer == NULL) {
             DBG((KERN_ERR "%s: tffs_open: no memory for z_buffer\n", MODULE_NAME));
             TFFS_Close(filp->private_data);
+            filp->private_data = NULL;
             if(!tffs_panic_mode) up(&tffs_sema);
             return -ENOMEM;
         }
@@ -219,14 +229,17 @@ int tffs_open(struct inode *inode, struct file *filp) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (write) workspace\n", MODULE_NAME));
                 if(open_data->panic_mode == 0) {
 #if defined(CONFIG_TFFS_CRYPT)
-                    if(!tffs_panic_mode && open_data->z_Buffer)
+                    if(!tffs_panic_mode && open_data->z_Buffer) {
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                     if(!tffs_panic_mode)
+                     if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
+                        open_data->z_Buffer = NULL;
+                     }
                 }
                 TFFS_Close(filp->private_data);
+                filp->private_data = NULL;
                 if(!tffs_panic_mode)up(&tffs_sema);
                 return -ENOMEM;
             } else {
@@ -309,14 +322,17 @@ int tffs_open(struct inode *inode, struct file *filp) {
             if(status) {
                 if(open_data->panic_mode == 0) {
 #if defined(CONFIG_TFFS_CRYPT)
-                    if(!tffs_panic_mode && open_data->z_Buffer)
+                    if(!tffs_panic_mode && open_data->z_Buffer) {
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                    if(!tffs_panic_mode)
+                    if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
+                        open_data->z_Buffer = NULL;
+                    }
                 }
                 TFFS_Close(filp->private_data);
+                filp->private_data = NULL;
                 if(!tffs_panic_mode)up(&tffs_sema);
                 DBG((KERN_INFO "%s: read failed, no file\n", MODULE_NAME));
                 return status;
@@ -333,19 +349,26 @@ int tffs_open(struct inode *inode, struct file *filp) {
             open_data->stream.avail_out = 0;
             open_data->stream.total_out = 0;
 
-            open_data->stream.workspace = vmalloc(workspacesize);
+            if(!tffs_panic_mode)
+                open_data->stream.workspace = vmalloc(workspacesize);
+            else
+                open_data->stream.workspace = NULL;
+
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (read) workspace\n", MODULE_NAME));
                 if(open_data->panic_mode == 0) {
 #if defined(CONFIG_TFFS_CRYPT)
-                    if(!tffs_panic_mode && open_data->z_Buffer)
+                    if(!tffs_panic_mode && open_data->z_Buffer) {
                         vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-                    if(!tffs_panic_mode)
+                    if(!tffs_panic_mode) {
                         vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
+                        open_data->z_Buffer = NULL;
+                    }
                 }
                 TFFS_Close(filp->private_data);
+                filp->private_data = NULL;
                 if(!tffs_panic_mode) up(&tffs_sema);
                 return -ENOMEM;
             } else {
@@ -373,6 +396,8 @@ int tffs_open(struct inode *inode, struct file *filp) {
 int tffs_release(struct inode *inode, struct file *filp) {
     int status = 0;
     struct _tffs_open *open_data = (struct _tffs_open *)filp->private_data;
+
+    if(!open_data) return -EFAULT;
 
     if(open_data->id) {
         if(filp->f_flags & O_WRONLY) {
@@ -449,19 +474,23 @@ int tffs_release(struct inode *inode, struct file *filp) {
             zlib_inflateEnd(&open_data->stream);
         }
         if(!tffs_panic_mode) {
-            if(open_data->stream.workspace)
+            if(open_data->stream.workspace) {
                 vfree(open_data->stream.workspace);
+                open_data->stream.workspace = NULL;
+            }
             if(open_data->z_Buffer) {
 #if defined(CONFIG_TFFS_CRYPT)
                 vfree(open_data->z_Buffer - 4);
 #else /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
+                open_data->z_Buffer = NULL;
             }
         }
     }
 
     TFFS_Close(filp->private_data);
+    filp->private_data = NULL;
     return status;
 }
 

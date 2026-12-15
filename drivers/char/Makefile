@@ -111,7 +111,6 @@ obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
 obj-$(CONFIG_AVM_DECT_IO)    += dect_io/
 obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
 obj-$(CONFIG_AVM_POWER)     += avm_power/
-obj-$(CONFIG_UBIK2)		    += echo_lib_ubik2/
 obj-$(CONFIG_UBIK2)    += ubik2/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o

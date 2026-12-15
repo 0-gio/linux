@@ -189,7 +189,9 @@ int PPP_Init(void)
     }
 
     /* Create procs */
-    pppProc = create_proc_entry("net/ti_pp_path" ,0644, NULL);
+    pppProc = create_proc_entry("ti_pp_path", 
+		  S_IFREG|S_IRUGO|S_IWUSR, init_net.proc_net);
+
     if (pppProc == NULL)
     {
         ELOG("Unable to create the PPP proc entries");
@@ -200,7 +202,9 @@ int PPP_Init(void)
     pppProc->write_proc = PPP_WrProc;
     pppProc->owner   = THIS_MODULE;
 
-    pppProcDbg = create_proc_entry("net/ti_pp_path_dbg" ,0644, NULL);
+    pppProcDbg = create_proc_entry("ti_pp_path_dbg", 
+		  S_IFREG|S_IRUGO|S_IWUSR, init_net.proc_net);
+
     if (pppProcDbg == NULL)
     {
         ELOG("Unable to create the PPP DBG proc entries");
@@ -689,6 +693,12 @@ static int PPP_AddSession(sessionHandle_t sessionHandle, struct sk_buff *skb)
     if (!PPP_IS_LEGAL_SESSION_HANDLE(sessionHandle) || (skb == NULL))
     {
         ELOG("Illegal param: sessionHandler %d, skb %p", sessionHandle, skb);
+        return -1;
+    }
+
+    if ((skb->input_dev == NULL) || (skb->dev == NULL))
+    {
+        ELOG("Missing info in skb: skb->input_dev %p, skb->dev %p", skb->input_dev, skb->dev);
         return -1;
     }
 

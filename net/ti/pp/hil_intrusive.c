@@ -1028,7 +1028,7 @@ static int ti_hil_extract_packet_desc
                           /* means NO data present in this packet.        */
                           /* This packet is a potential TURBO candidate.  */
                           /************************************************/
-                            if (ptr_tcp_options == ptr_data_tail)
+                            if ((ptr_data_tail - ptr_tcp_options) < 200)
                             {
                                 ptr_ses_property->app_specific_data.u.app_desc.raw_app_info2 = ptr_tcphdr->ack_seq;
                                     ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_ENABLED;
@@ -1564,6 +1564,26 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 
         PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 		
+    /************************************************************************/
+    /*  Scale down the priority of the egress queue                         */
+    /************************************************************************/
+    if ((skb->dev->vpid_block.qos_clusters_count) && (0 == global_ti_hil_db.qos_disabled))
+    {
+        if (NULL != skb->dev->qos_select_hook)
+        {
+            skb->dev->qos_select_hook(skb);
+        }
+        else
+        {
+            ptr_session->priority = 0;
+        }
+    }
+    else
+    {
+        ptr_session->cluster  = 0xFF;
+        ptr_session->priority = 0;
+    }
+    /************************************************************************/
     /* Populate the ack suppression */
     if ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) &&
         (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP))
@@ -1597,8 +1617,8 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 							/* This is a first packet - make it expedited in DOCSIS Upstream in order to get response quickly */
 							skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
 						tdox_ID = ti_hil_tdox_alloc_session();
-						ptr_session->egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
 						ptr_session->egress[0].app_specific_data.u.app_desc.u.raw_app_info1_b3 = tdox_ID;
+                        ptr_session->priority = 0;
 					}
 				}
 				else
@@ -1608,6 +1628,9 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 
 					if (tdox_Entry_p)
 					{
+                        skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
+                        ptr_session->priority = 0;
+
 						if (tdox_Entry_p->createTime)
 						{
 							int delta = ( (int)AVALANCHE_PERF_MON_COUNTER_L_GET() - tdox_Entry_p->createTime );
@@ -1620,14 +1643,23 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 								 (MAX_RTT_THRESHOLD == global_ti_hil_db.tdox_RTT_threshold_ms)) &&
 										(ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TDOX_ENABLED))
 									{
-										ti_ppd_session_tdox_change( session_handle, ptr_session->egress[0].app_specific_data.u.app_desc.enables );
 										tdox_Entry_p->createTime = 0;
 									}
 									else
 									{
 										ti_hil_tdox_free_session( session_handle, -1 );
+                                        ptr_session->egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
+                                        ti_ppd_session_tdox_change( session_handle, ptr_session->egress[0].app_specific_data.u.app_desc.enables );
 									}
 						}
+
+                        /* In case any of the packets coming to the host does not match the criteria for TDOX - we unset TDOX and move to low priority queue */
+                       if (!(ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TDOX_ENABLED))
+                       {
+                             ti_hil_tdox_free_session( session_handle, -1 );
+                             ptr_session->egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
+                             ti_ppd_session_tdox_change( session_handle, ptr_session->egress[0].app_specific_data.u.app_desc.enables );
+                       }
 					}
 
 				}
@@ -1640,26 +1672,6 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 		}
 	}
 
-    /************************************************************************/
-    /*  Scale down the priority of the egress queue                         */
-    /************************************************************************/
-    if ((skb->dev->vpid_block.qos_clusters_count) && (0 == global_ti_hil_db.qos_disabled))
-    {
-        if (NULL != skb->dev->qos_select_hook)
-        {
-            skb->dev->qos_select_hook(skb);
-        }
-        else
-        {
-            ptr_session->priority = 0;
-        }
-    }
-    else
-    {
-        ptr_session->cluster  = 0xFF;
-        ptr_session->priority = 0;
-    }
-    /************************************************************************/
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_EXT_SWITCH
     /************************************************************************/

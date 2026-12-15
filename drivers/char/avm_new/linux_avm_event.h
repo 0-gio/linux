@@ -396,10 +396,11 @@ struct cpmac_port {
     enum _avm_event_ethernet_speed maxspeed : 4; /* Maximum possible speed of the port */ 
 };
 
+#define AVM_EVENT_ETH_MAXPORTS 7u
 struct cpmac_event_struct {
-    struct _avm_event_header event_header; /* Header for the event structure */
-    unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[7];  /* Data for the given port */
+    struct _avm_event_header event_header;          /* Header for the event structure */
+    unsigned int ports;                             /* Number of ports */
+    struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS]; /* Data for the given port */
 };
 
 /* Derzeit keine Detailinfos notwendig */

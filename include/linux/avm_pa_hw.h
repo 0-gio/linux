@@ -97,10 +97,19 @@ struct avm_pa_egress {
    unsigned char                   push_l2_len;
    unsigned char                   pppoe_offset;
    unsigned char                   pppoe_hdrlen; /* L2 up to PPPoE payload */
-   u8                              cpmac_prio;
-   u32                             priority;
-   u16                             tc_index;
+   u8                              not_local;
    u16                             mtu;
+   union {
+      struct avm_pa_outputinfo {
+         u8                        cpmac_prio;
+         u16                       tc_index;
+         u32                       priority;
+      } output;
+      struct avm_pa_localinfo {
+         struct net_device        *dev;
+         struct dst_entry         *dst;
+      } local;
+   };
    struct avm_pa_macaddr          *destmac;
    /* statistic */
    u32                             tx_pkts;
@@ -109,6 +118,8 @@ struct avm_pa_egress {
 struct avm_pa_session_lru {
    struct avm_pa_session          *lru_head;
    struct avm_pa_session          *lru_tail;
+   unsigned short                  nsessions;
+   unsigned short                  maxsessions;
 };
 
 struct avm_pa_bsession {
@@ -118,15 +129,26 @@ struct avm_pa_bsession {
    avm_session_handle      session_handle;
 };
 
+#define AVM_PA_LRU_ACTIVE  0
+#define AVM_PA_LRU_DEAD    1
+#define AVM_PA_LRU_FREE    2
+#define AVM_PA_LRU_MAX     3
+
 struct avm_pa_session {
    struct avm_pa_session          *link;
    struct avm_pa_session          *lru_next;
    struct avm_pa_session          *lru_prev;
-   unsigned                        is_on_lru:1,
-                                   is_on_avl:1,
-                                   routed:1,
-                                   in_hw:1;
+   u8                              routed:1,
+                                   hashed:1,
+                                   is_on_lru:1,
+                                   in_hw:1,
+                                   realtime:1;
+   u8                              lru; /* valid if is_on_lru == 1 */
+   u8                              needed_headroom;
    avm_session_handle              session_handle;
+   atomic_t                        transmit_in_progress;
+   atomic_t                        skb_in_tbfqueue;
+   atomic_t                        skb_in_irqqueue;
    unsigned short                  timeout;
    unsigned long                   endtime;
    avm_pid_handle                  ingress_pid_handle;
@@ -136,6 +158,8 @@ struct avm_pa_session {
    struct avm_pa_egress            egress[AVM_PA_MAX_EGRESS];
    unsigned                        negress;
    struct avm_pa_bsession         *bsession;
+   void                           *hw_session; /* only used my harware pa */
+   const char                     *why_killed;
 #ifdef CONFIG_GENERIC_CONNTRACK
    struct generic_ct              *generic_ct;
    enum generic_ct_dir             generic_ct_dir;
@@ -151,7 +175,7 @@ struct avm_hardware_pa {
     unsigned long features;
     int (*add_session)(struct avm_pa_session *avm_session);
     int (*change_session)(struct avm_pa_session *avm_session);
-    int (*remove_session)(avm_session_handle session_id);
+    int (*remove_session)(struct avm_pa_session *avm_session);
 };
 
 void avm_pa_register_hardware_pa(struct avm_hardware_pa *pa_functions);

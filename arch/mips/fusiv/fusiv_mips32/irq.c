@@ -49,6 +49,8 @@
 #include <asm/mipsregs.h>
 #include <asm/system.h>
 #include <ikan6850.h>
+#include <asm/traps.h>
+#include <asm/cacheflush.h>
 
 #include <linux/kernel_stat.h>
 
@@ -68,12 +70,13 @@
  * Please note that timer1 should always be priority 5 since the low
  * level assembly code hardwires CAUSEF_IP7 to go to the timer ISR.
  */
+extern int cpu_wait_end(void);
 
 
 static unsigned char ikan6850_prio[38] = {
         0,      /* DMA = 0 */
         0,      /* ARB1 */
-        0,      /* SCU */
+        6,      /* SCU */
         1,      /* MIPS_TIMER */
         0,      /* GPIO2 */
         3,      /* DBUSA_ARB  */
@@ -141,6 +144,19 @@ static inline void mask_irq(unsigned int irq_nr);
 static inline void mask_ack_irq(unsigned int irq_nr);
 static inline void unmask_irq(unsigned int irq_nr);
 static inline void eoi_irq(unsigned int irq_nr);
+
+void fusiv_set_irq_prio(unsigned int irq_nr, unsigned int prio) {
+    if(irq_nr >= sizeof(ikan6850_prio) / sizeof(ikan6850_prio[0])) 
+        return;
+    ikan6850_prio[irq_nr] = prio;
+    /*--- irq is disabled ---*/
+    if((ipc->cpe_prio[irq_nr >> 2] & (0xff << ((irq_nr & 0x3) * 8))) != (0xff << ((irq_nr & 0x3) * 8)))
+        return;
+    /*--- change prio of enabled irq ---*/
+	ipc->cpe_prio[irq_nr >> 2] &= ~(0xff << ((irq_nr & 0x3) * 8));
+	ipc->cpe_prio[irq_nr >> 2] |= (ikan6850_prio[irq_nr] << 
+					((irq_nr & 0x3) * 8));
+}
 
 static inline void local_enable_irq(unsigned int irq_nr)
 {
@@ -241,6 +257,8 @@ void adi_6843_dispatch_irq(int prio, struct pt_regs *regs) {
 	int irq;
     unsigned long flags;
 
+    cpu_wait_end();
+
 	stat = ipc->cpe_stat[prio].l;
 	if(likely(stat != 0)) {
 	/* Very first thing to check if there is some thing to do */
@@ -297,6 +315,19 @@ void adi_6843_dispatch_irq(int prio, struct pt_regs *regs) {
     }
 }
 
+static void __init mips_nmi_setup(void)
+{
+	void *base;
+	extern char except_vec_nmi;
+
+	base = cpu_has_veic ?
+		(void *)(CAC_BASE + 0xa80) :
+		(void *)(CAC_BASE + 0x380);
+	memcpy(base, &except_vec_nmi, 0x80);
+    printk(KERN_ERR "[%s] setup NMI vector to base 0x%p\n", __FUNCTION__, base);
+	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
+}
+
 void __init fusiv_init_IRQ(void) {
 	int i;
 	unsigned long cp0_status;
@@ -336,5 +367,6 @@ void __init fusiv_init_IRQ(void) {
 	breakpoint();
 #endif
 	
+	board_nmi_handler_setup = mips_nmi_setup;
 	
 }

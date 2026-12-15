@@ -16,7 +16,7 @@
 #endif
 
 
-/*--- #define DEBUG_PROM_INIT ---*/
+#define DEBUG_PROM_INIT
 
 #if defined(CONFIG_ARCH_PUMA5)
 #warning: todo ? prom_getenv in arch/arm/kernel/setup.c ?!

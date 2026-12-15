@@ -149,9 +149,10 @@ typedef Uint8 TI_PP_ses_id_t;
 /* Session start state */
 #define TI_PP_SES_STATE_IDLE            (0x00)
 #define TI_PP_SES_STATE_NEEDSYNC        (0x01)
-#define TI_PP_SES_STATE_QUEUE           (0x02)
-#define TI_PP_SES_STATE_FWD             (0x03)
-#define TI_PP_SES_STATE_DIVERT          (0x04)
+#define TI_PP_SES_STATE_NEEDSYNC_END    (0x02)
+#define TI_PP_SES_STATE_QUEUE           (0x03)
+#define TI_PP_SES_STATE_FWD             (0x04)
+#define TI_PP_SES_STATE_DIVERT          (0x05)
 
 /*
  * Session Commands

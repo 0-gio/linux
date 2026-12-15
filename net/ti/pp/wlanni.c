@@ -1252,7 +1252,8 @@ embddesc_copy_for_tx(wlanid_private_t *priv,
 }
 
 static void setup_tx_packet_info(wlanni_tx_packet_info_t *p,
-						         wlanid_emb_desc_t *bd)
+						         wlanid_emb_desc_t *bd,
+                                 int invalidate_cache)
 {
    unsigned int ti_meta_data;
    int total_len;
@@ -1268,6 +1269,8 @@ static void setup_tx_packet_info(wlanni_tx_packet_info_t *p,
    p->hdr = (unsigned char *)bd->hw.Buf[0].BufPtr;
    p->hlen = buf0len;
    p->accelerated = bd->accelerated;
+   if (invalidate_cache)
+      PAL_CPPI4_CACHE_INVALIDATE(p->hdr, p->hlen);
 }
 
 static void wlanni_check_queue(wlanid_private_t *priv, unsigned ep)
@@ -1281,83 +1284,83 @@ static void wlanni_check_queue(wlanid_private_t *priv, unsigned ep)
 
    while ((bd = embdescqueue_dequeue(priv, ep)) != 0) {
 
-	  setup_tx_packet_info(&txinfo, bd);
+      setup_tx_packet_info(&txinfo, bd, 0);
 
-	  if (unlikely(priv->drv == 0)) {
-		 if (testmode) {
-			embddesc_push_to_queue(priv->eth_output_queue,
-								   (Cppi4EmbdDesc *)bd,
-								   0,
-								   txinfo.pktlen);
-			ep_stats(priv, 0)->tx_packets++;
-			ep_stats(priv, 0)->tx_bytes += txinfo.pktlen;
-			ep_stats(priv, 0)->tx_queued_packets++;
-			if (txinfo.accelerated)
-			   ep_stats(priv, 0)->tx_accelerated_packets++;
-			else
-			   ep_stats(priv, 0)->tx_normal_packets++;
-	     } else {
-		    embddesc_push_to_queue(priv->recycler_queue,
-								   (Cppi4EmbdDesc *)bd,
-								   0,
-								   0);
-		 }
-		 continue;
-	  }
-	  rc = (*priv->drv->may_transmit)(&txinfo);
+      if (unlikely(priv->drv == 0)) {
+         if (testmode) {
+            embddesc_push_to_queue(priv->eth_output_queue,
+                  (Cppi4EmbdDesc *)bd,
+                  0,
+                  txinfo.pktlen);
+            ep_stats(priv, 0)->tx_packets++;
+            ep_stats(priv, 0)->tx_bytes += txinfo.pktlen;
+            ep_stats(priv, 0)->tx_queued_packets++;
+            if (txinfo.accelerated)
+               ep_stats(priv, 0)->tx_accelerated_packets++;
+            else
+               ep_stats(priv, 0)->tx_normal_packets++;
+         } else {
+            embddesc_push_to_queue(priv->recycler_queue,
+                  (Cppi4EmbdDesc *)bd,
+                  0,
+                  0);
+         }
+         continue;
+      }
+      rc = (*priv->drv->may_transmit)(&txinfo);
 
-	  if (unlikely(rc < 0)) {
-		 /* error, drop packet */
-		 embddesc_push_to_queue(priv->recycler_queue,
-								(Cppi4EmbdDesc *)bd,
-								0,
-								0);
-		 ep_stats(priv, ep)->tx_drop++;
-		 continue;
-	  }
+      if (unlikely(rc < 0)) {
+         /* error, drop packet */
+         embddesc_push_to_queue(priv->recycler_queue,
+               (Cppi4EmbdDesc *)bd,
+               0,
+               0);
+         ep_stats(priv, ep)->tx_drop++;
+         continue;
+      }
 
-	  if (unlikely(rc > 0)) {
-		 /* return packet to WLAN driver for queueing */
-		 bd->hw.tagInfo = TI_PP_PID_NO_DST_TAG;
-		 embddesc_push_to_queue(priv->rxProxy_input_queue,
-								(Cppi4EmbdDesc *)bd,
-								0,
-								txinfo.pktlen);
-		 ep_stats(priv, ep)->tx_return++;
-		 continue;
-	  }
+      if (unlikely(rc > 0)) {
+         /* return packet to WLAN driver for queueing */
+         bd->hw.tagInfo = TI_PP_PID_NO_DST_TAG;
+         embddesc_push_to_queue(priv->rxProxy_input_queue,
+               (Cppi4EmbdDesc *)bd,
+               0,
+               txinfo.pktlen);
+         ep_stats(priv, ep)->tx_return++;
+         continue;
+      }
 
-	  rc = (*priv->drv->prepare_transmit)(&txinfo);
+      rc = (*priv->drv->prepare_transmit)(&txinfo);
 
-	  if (rc == 0) {
-		 /* send now */
-		 PAL_CPPI4_CACHE_WRITEBACK((unsigned long)txinfo.hdr, txinfo.hlen);
-		 embddesc_push_to_queue(priv->ep_output_queues[ep],
-								(Cppi4EmbdDesc *)bd,
-								0,
-								txinfo.pktlen);
-		 ep_stats(priv, ep)->tx_packets++;
-		 ep_stats(priv, ep)->tx_bytes += txinfo.pktlen;
-		 if (txinfo.accelerated)
-			ep_stats(priv, ep)->tx_accelerated_packets++;
-		 else
-			ep_stats(priv, ep)->tx_normal_packets++;
-		 continue;
-	  }
+      if (rc == 0) {
+         /* send now */
+         PAL_CPPI4_CACHE_WRITEBACK((unsigned long)txinfo.hdr, txinfo.hlen);
+         embddesc_push_to_queue(priv->ep_output_queues[ep],
+               (Cppi4EmbdDesc *)bd,
+               0,
+               txinfo.pktlen);
+         ep_stats(priv, ep)->tx_packets++;
+         ep_stats(priv, ep)->tx_bytes += txinfo.pktlen;
+         if (txinfo.accelerated)
+            ep_stats(priv, ep)->tx_accelerated_packets++;
+         else
+            ep_stats(priv, ep)->tx_normal_packets++;
+         continue;
+      }
 
-	  if (rc > 0) {
-		 /* requeue packet */
-		 embdescqueue_queue_head(priv, bd, ep);
-		 embdescqueue_stop_queue(priv, ep);
-		 return;
-	  }
+      if (rc > 0) {
+         /* requeue packet */
+         embdescqueue_queue_head(priv, bd, ep);
+         embdescqueue_stop_queue(priv, ep);
+         return;
+      }
 
-	  /* error, drop packet */
-	  embddesc_push_to_queue(priv->recycler_queue,
-							 (Cppi4EmbdDesc *)bd,
-							 0,
-							 0);
-	  ep_stats(priv, ep)->tx_drop++;
+      /* error, drop packet */
+      embddesc_push_to_queue(priv->recycler_queue,
+            (Cppi4EmbdDesc *)bd,
+            0,
+            0);
+      ep_stats(priv, ep)->tx_drop++;
    }
 }
 
@@ -1375,12 +1378,12 @@ static void wlanni_purge_queues(wlanid_private_t *priv)
    unsigned ep;
 
    for (ep = 0; ep < WLANNI_ENDPOINT_MAX; ep++) {
-	  embdescqueue_start_queue(priv, ep);
+      embdescqueue_start_queue(priv, ep);
       while ((bd = embdescqueue_dequeue(priv, ep)) != 0) {
-		 embddesc_push_to_queue(priv->recycler_queue,
-								(Cppi4EmbdDesc *)bd, 0, 0);
-		 ep_stats(priv, ep)->tx_drop++;
-	  }
+         embddesc_push_to_queue(priv->recycler_queue,
+               (Cppi4EmbdDesc *)bd, 0, 0);
+         ep_stats(priv, ep)->tx_drop++;
+      }
    }
 }
 
@@ -1392,8 +1395,8 @@ void wlanni_start_transmit_for_ep(unsigned ep)
    embdescqueue_start_queue(priv, ep);
    if (stopped) {
       if (debug_dotx_flag)
-	     printk(KERN_DEBUG "WLANNI: TX: LOW: wakeup ep %u\n", ep);
-	  ep_stats(priv, ep)->tx_start++;
+         printk(KERN_DEBUG "WLANNI: TX: LOW: wakeup ep %u\n", ep);
+      ep_stats(priv, ep)->tx_start++;
       tasklet_schedule(&priv->tx_tasklet);
    }
 }
@@ -1446,66 +1449,66 @@ static void wlanid_do_tx(unsigned long data)
    int nirqs = 0;
 
    if (debug_txlow_flag)
-	  printk(KERN_DEBUG "WLANNI: TX: LOW: start\n"); 
+      printk(KERN_DEBUG "WLANNI: TX: LOW: start\n"); 
 
    wlanni_check_queues(priv);
 
    while (avalanche_intd_get_interrupt_count
-          (WLAN_INTD_HOST_NUM, WLAN_ACC_TX_CHNUM)) {
+         (WLAN_INTD_HOST_NUM, WLAN_ACC_TX_CHNUM)) {
 
-	  nirqs++;
+      nirqs++;
 #if WLANNI_ACC_USE_QUEUE_FOR_TX
       while ((phybd = (void *)PAL_cppi4QueuePop(priv->tx_queue)))
 #else
-      while ((phybd =
-              (void *) ((unsigned long) *priv->
-                                 tx_list & QMGR_QUEUE_N_REG_D_DESC_ADDR_MASK)))
+         while ((phybd =
+                  (void *) ((unsigned long) *priv->
+                     tx_list & QMGR_QUEUE_N_REG_D_DESC_ADDR_MASK)))
 #endif
-      {
-		 Cppi4EmbdDesc *rbd;
-		 int accelerated = 0;
-		 u32 pktinfo;
-		 unsigned ep;
-		 int lowprio;
-		 int rc;
+         {
+            Cppi4EmbdDesc *rbd;
+            int accelerated = 0;
+            u32 pktinfo;
+            unsigned ep;
+            int lowprio;
+            int rc;
 
-         if ((rbd = (Cppi4EmbdDesc *)IO_PHY2VIRT((Uint32)phybd)) == 0) {
-		    rbd = PAL_CPPI4_PHYS_2_VIRT(phybd);
-		    priv->txcount_low++;
-		 } else {
-		    priv->txcount_accelerated++;
-		    accelerated = 1;
-		 }
-         PAL_CPPI4_CACHE_INVALIDATE(rbd, CPPI4_BD_LENGTH_FOR_CACHE);
+            if ((rbd = (Cppi4EmbdDesc *)IO_PHY2VIRT((Uint32)phybd)) == 0) {
+               rbd = PAL_CPPI4_PHYS_2_VIRT(phybd);
+               priv->txcount_low++;
+            } else {
+               priv->txcount_accelerated++;
+               accelerated = 1;
+            }
+            PAL_CPPI4_CACHE_INVALIDATE(rbd, CPPI4_BD_LENGTH_FOR_CACHE);
 
-         packets_processed++;
+            packets_processed++;
 #if !WLANNI_ACC_USE_QUEUE_FOR_TX
-         priv->tx_list++;
+            priv->tx_list++;
 #endif
 
-		 if (debug_txlow_flag) {
-			printk(KERN_DEBUG "WLANNI: TX: LOW: = 1 =========%s\n",
-			                 accelerated ? " accelerated" : "============");
-			embddesc_show("WLANNI: TX: LOW", rbd);
-		 }
+            if (debug_txlow_flag) {
+               printk(KERN_DEBUG "WLANNI: TX: LOW: = 1 =========%s\n",
+                     accelerated ? " accelerated" : "============");
+               embddesc_show("WLANNI: TX: LOW", rbd);
+            }
 
-		 pktinfo = *((int *)(rbd+1));
-		 ep = wlanni_pktinfo_get_ep(pktinfo);
-         lowprio = !wlanni_pktinfo_get_highprio(pktinfo);
+            pktinfo = *((int *)(rbd+1));
+            ep = wlanni_pktinfo_get_ep(pktinfo);
+            lowprio = !wlanni_pktinfo_get_highprio(pktinfo);
 
-         bd = embddesc_copy_for_tx(priv, rbd, phybd, accelerated, lowprio);
-		 if (bd == 0) {
-            embdescqueue_start_queue(priv, ep);
-            wlanni_check_queue(priv, ep);
-		    goto check_next;
-		 }
+            bd = embddesc_copy_for_tx(priv, rbd, phybd, accelerated, lowprio);
+            if (bd == 0) {
+               embdescqueue_start_queue(priv, ep);
+               wlanni_check_queue(priv, ep);
+               goto check_next;
+            }
 
-		 if (debug_txlow_flag) {
-			printk(KERN_DEBUG "WLANNI: TX: LOW: = 2 =====================\n");
-			wlanid_embdesc_show("WLANNI: TX: LOW", bd);
-		 }
+            if (debug_txlow_flag) {
+               printk(KERN_DEBUG "WLANNI: TX: LOW: = 2 =====================\n");
+               wlanid_embdesc_show("WLANNI: TX: LOW", bd);
+            }
 
-		 setup_tx_packet_info(&txinfo, bd);
+            setup_tx_packet_info(&txinfo, bd, 1);
 		 ep = wlanni_pktinfo_get_ep(txinfo.pktinfo);
 
 		 if (unlikely(priv->drv == 0)) {

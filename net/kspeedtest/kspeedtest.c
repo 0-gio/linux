@@ -369,67 +369,71 @@ static int tcp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 
 static int tcp_handle_data(struct kthread_t *kthread)
 {
-int err, size;
-int bufsize = 1500;
-unsigned char buf[bufsize+1];
+   int err, size;
+   int bufsize = 1500;
+   unsigned char buf[bufsize+1];
 
-switch(kthread->client_state)
-{
-case client_init:
-	break;
-case client_listen:
-	{
+   switch(kthread->client_state)
+   {
+   case client_init:
+	   break;
+   case client_listen:
+	   {
 #ifdef NO_AUTO_RWIN
-		int rwin = 256000;
+		   int rwin = 256000;
 #endif
-		err = sock_create_lite(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &kthread->client);
-		if (err || !kthread->client) {
-			printk(KERN_ERR MODULE_NAME": error creating client socket");
-			return -1;
-		}
+		   err = sock_create_lite(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &kthread->client);
+		   if (err || !kthread->client) {
+			   printk(KERN_ERR MODULE_NAME": error creating client socket");
+			   return -1;
+		   }
 
-		kthread->client->type = kthread->sock->type;
-		kthread->client->ops  = kthread->sock->ops;
+		   kthread->client->type = kthread->sock->type;
+		   kthread->client->ops  = kthread->sock->ops;
 
 
-		err = kthread->sock->ops->accept(kthread->sock, kthread->client, 0);
-		if (err < 0) {
-			sock_release(kthread->client);
-			kthread->client = NULL;
-			printk(KERN_ERR MODULE_NAME": error accepting client connection");
-			return -2;
-		}
-		printk(KERN_INFO MODULE_NAME": client connection accepted \n ");
+		   err = kthread->sock->ops->accept(kthread->sock, kthread->client, 0);
+		   if (err < 0) {
+			   sock_release(kthread->client);
+			   kthread->client = NULL;
+			   printk(KERN_ERR MODULE_NAME": error accepting client connection");
+			   return -2;
+		   }
+		   printk(KERN_INFO MODULE_NAME": client connection accepted \n ");
 #ifdef NO_AUTO_RWIN
-		err = sock_setsockopt(kthread->client, SOL_SOCKET, SO_RCVBUF, 
-			(char *)&rwin, sizeof(rwin)); 
-		printk(KERN_INFO MODULE_NAME": setting rwin %d ret=%d\n", rwin, err);
+		   err = sock_setsockopt(kthread->client, SOL_SOCKET, SO_RCVBUF, 
+			   (char *)&rwin, sizeof(rwin)); 
+		   printk(KERN_INFO MODULE_NAME": setting rwin %d ret=%d\n", rwin, err);
 #endif
-		kthread->client_state = client_connected;
-		kspeedtest.seconds = 0;
-		kspeedtest.total_bytes = 0;
-		kspeedtest.total_packets = 0;
-	}
-	break;
-case client_connected:
-	if (kthread->client->sk->sk_state == TCP_CLOSE_WAIT) {
-		sock_release(kthread->client);
-		kthread->client = NULL;
-		kthread->client_state = client_listen;
-		printk(KERN_INFO MODULE_NAME": client connection closed\n");
-	} else {
-		size = tcp_receive(kthread->client, &kthread->addr, buf, bufsize);
+		   kthread->client_state = client_connected;
+		   kspeedtest.seconds = 0;
+		   kspeedtest.total_bytes = 0;
+		   kspeedtest.total_packets = 0;
+	   }
+	   break;
+   case client_connected:
+	   if (kthread->client->sk->sk_state == TCP_CLOSE_WAIT) {
+		   sock_release(kthread->client);
+		   kthread->client = NULL;
+		   kthread->client_state = client_listen;
+		   printk(KERN_INFO MODULE_NAME": client connection closed\n");
+	   } else {
+		   size = tcp_receive(kthread->client, &kthread->addr, buf, bufsize);
 
-		if (size < 0) {
-			printk(KERN_ERR MODULE_NAME": error getting bytes, sock_recvmsg error = %d\n", size);
-		} else {
-			kspeedtest.bytes += size;
-			kspeedtest.packets++;
-		}
-	}
-	break;
-}
-return 0;
+		   if (size < 0) {
+			   printk(KERN_ERR MODULE_NAME": error getting bytes, sock_recvmsg error = %d\n", size);
+		       sock_release(kthread->client);
+		       kthread->client = NULL;
+		       kthread->client_state = client_listen;
+		       printk(KERN_INFO MODULE_NAME": client connection closed\n");
+		   } else {
+			   kspeedtest.bytes += size;
+			   kspeedtest.packets++;
+		   }
+	   }
+	   break;
+   }
+   return 0;
 }
 
 

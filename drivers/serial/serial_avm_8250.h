@@ -51,7 +51,7 @@ struct avm_8250_regs_dlab {
                                       
 struct avm_8250_priv {
     struct avm_8250_regs *base;      /* Port base address */
-    u8                   is_muted;
+    u8                   is_console;
 #if defined(DEBUG_UART_AVM)
 	u32					 stop_tx_cnt;
 	u32					 start_tx_cnt;

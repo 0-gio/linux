@@ -109,7 +109,12 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 /* called with rcu_read_lock */
 void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 {
-	if (should_deliver(to, skb)) {
+    /*
+     * 'to' may be null, when called from br_dev_xmit with dest mac is local.
+     * this can happen if there is a physical loop between two ports
+     * of the bridge
+     */
+	if (to && should_deliver(to, skb)) {
 		__br_deliver(to, skb);
 		return;
 	}

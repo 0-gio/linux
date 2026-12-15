@@ -11,6 +11,7 @@
 #include <linux/tty.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
+#include <linux/proc_fs.h>
 #include <linux/console.h>
 #include <linux/device.h>
 #include <linux/tty_flip.h>
@@ -21,6 +22,7 @@
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/delay.h>
+#include <asm/uaccess.h>
 
 #if defined (CONFIG_MIPS_UR8)
 	#include <asm/addrspace.h>
@@ -61,13 +63,16 @@
 
 #define BOTH_EMPTY (UART_LSR_TEMT | UART_LSR_THRE)
 
+#define PROCFS_NAME 		"avm_mute"
+static struct proc_dir_entry *uart_proc_file;
 
 #if defined(CONFIG_SERIAL_AVM_8250_CONSOLE_MUTE)
-static unsigned int avm_serial_mute_flag = 1;
+static unsigned int avm_serial_mute_flag = 1;   /*--- Ausgaben deaktivert ---*/
+static unsigned int avm_serial_deaf_flag = 1;   /*--- Eingabe deaktivert ---*/
 #else /*--- #if defined(CONFIG_SERIAL_AVM_8250_CONSOLE_MUTE) ---*/
-static unsigned int avm_serial_mute_flag = 0;
+static unsigned int avm_serial_mute_flag = 0;   /*--- Ausgaben aktivert ---*/
+static unsigned int avm_serial_deaf_flag = 0;   /*--- Eingabe aktivert ---*/
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_SERIAL_AVM_8250_CONSOLE_MUTE) ---*/
-
 
 static const char uart_avm_name[] = "Uart AVM 8250";
 
@@ -76,8 +81,10 @@ int nr_uart_avm_ports = 0;
 int avm_console_uart = 0;
 extern struct uart_port uart_avm_port[]; 
 extern int uart_avm_setup_ports(void);
-/* --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- */ 
 
+int uart_procfile_write(struct file *file, const char *buf, unsigned long count, void *data);
+
+/* --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- */ 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -140,7 +147,7 @@ void uart_avm_rx_chars(struct uart_port *port , unsigned int *lsrp){
 		flag = TTY_NORMAL;
 		port->icount.rx++;
 
-        if (port_priv_data->is_muted)
+        if (port_priv_data->is_console && avm_serial_deaf_flag)
             goto ignore_char;
 
 		/*
@@ -218,7 +225,7 @@ void uart_avm_tx_chars(struct uart_port *port ){
 	 */
 	fifocnt = port->fifosize;
 	while(fifocnt--) {
-        if ( ! port_priv_data->is_muted ) {
+        if ( !port_priv_data->is_console || !avm_serial_mute_flag ) {
     		regs->rbr_thr = xmit->buf[xmit->tail];
         }
 		xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
@@ -525,7 +532,7 @@ static void uart_avm_console_putchar(struct uart_port *port, int ch) {
     struct avm_8250_regs *regs = port_priv_data->base;
 	unsigned int status, tmout = 10000;
 
-    if ( ! port_priv_data->is_muted ) {
+    if ( !port_priv_data->is_console || !avm_serial_mute_flag ) {
 	    regs->rbr_thr = (char)ch;
     }
     ASM_MIPS_ONLY("sync");
@@ -615,6 +622,7 @@ static struct uart_driver uart_avm_driver = {
 	/*--- .nr wird nach uart_avm_setup_ports() aufruf gesetzt ---*/
 };
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int __init uart_avm_init(void) {
@@ -633,6 +641,17 @@ static int __init uart_avm_init(void) {
 			uart_add_one_port(&uart_avm_driver, &uart_avm_port[i]);
 		}
 	}
+
+    uart_proc_file = create_proc_entry(PROCFS_NAME, 0644, NULL);
+	if (uart_proc_file == NULL) {
+		remove_proc_entry(PROCFS_NAME, &proc_root);
+		printk(KERN_ERR "Error: Could not initialize /proc/%s\n", PROCFS_NAME);
+		return -ENOMEM;
+	}
+	uart_proc_file->write_proc = uart_procfile_write;
+	uart_proc_file->owner 	  = THIS_MODULE;
+	uart_proc_file->mode 	  = S_IFREG | S_IWUGO;
+
 	return ret;
 }
 
@@ -654,9 +673,9 @@ void uart_avm_post_setup_ports(void) {
 		if ( uart_avm_port[i].private_data == NULL ) {
 			struct avm_8250_priv *priv_data = &(avm_uarts_priv_data[i]); 
 			priv_data->base				    = (struct avm_8250_regs*)(uart_avm_port[i].membase);
-            priv_data->is_muted = 0;
+            priv_data->is_console = 0;
             if ( i == avm_console_uart ){
-                priv_data->is_muted = avm_serial_mute_flag;
+                priv_data->is_console = 1;
             }
 			uart_avm_port[i].private_data   = (char *)priv_data;
 			UART_PRINTK("[%s] setup membase=%#x for uart%d\n",__FUNCTION__, (unsigned int)priv_data->base, i );
@@ -666,9 +685,9 @@ void uart_avm_post_setup_ports(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
 static void __exit uart_avm_exit(void) {
 	int i;
+    remove_proc_entry(PROCFS_NAME, &proc_root);
 	for ( i = 0; i < nr_uart_avm_ports; i++){
 		uart_remove_one_port(&uart_avm_driver, &uart_avm_port[i]);
 	}
@@ -688,6 +707,37 @@ __setup("mute=", setup_avm_mute_flag);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+int uart_procfile_write(struct file *file, const char *buf, unsigned long count, void *data)
+{
+#define PROCFS_MAX_SIZE		sizeof("output-off")
+    static char uart_procfs_buf[PROCFS_MAX_SIZE];
+
+	if (count > PROCFS_MAX_SIZE ) {
+		count = PROCFS_MAX_SIZE;
+	}
+	
+	if ( copy_from_user(uart_procfs_buf, buf, count) ) {
+        printk(KERN_ERR "[%s] Fehler: copy_from_user\n", __FUNCTION__);
+		return -EFAULT;
+	}
+    uart_procfs_buf[count-1] = '\0'; /*--- proc liefert \n anstatt \0 ---*/
+    
+    if(strcmp(uart_procfs_buf, "input-on") == 0) {
+        avm_serial_deaf_flag = 0;
+    } else if(strcmp(uart_procfs_buf, "input-off") == 0) {
+        avm_serial_deaf_flag = 1;
+    } else if(strcmp(uart_procfs_buf, "output-on") == 0) {
+        avm_serial_mute_flag = 0;
+    } else if(strcmp(uart_procfs_buf, "output-off") == 0) {
+        avm_serial_mute_flag = 1;
+    } else {
+        printk(KERN_ERR "[%s] invalid value '%s'. Available options for serial console:\ninput-on\ninput-off\noutput-on\noutput-off\n", 
+               __FUNCTION__, uart_procfs_buf);
+    }
+
+	return count;
+}
+
 
 
 module_init(uart_avm_init);

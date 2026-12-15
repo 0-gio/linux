@@ -190,6 +190,7 @@ enum _tffs_id {
     FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
     FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
+    FLASH_FS_ID_FEATOVLCFG          = 0xD7,   /* /var/flash/featovl.cfg */
 
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
@@ -607,6 +608,7 @@ extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 void tffs_panic_log_open(void);
 void tffs_panic_log_close(void);
 extern void tffs_panic_log_write(char *buffer, unsigned int len);
+extern unsigned int tffs_panic_log_suppress;
 void tffs_panic_log_register_spi(void);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 

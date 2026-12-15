@@ -38,11 +38,27 @@
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include "tffs_local.h"
 
+#include <asm/delay.h>
+#include <linux/mtd/cfi.h>
+
 unsigned int tffs_spi_mode = 0;
+unsigned int tffs_direct_nor_mode = 0;
 
 static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
 static unsigned int tffs_panic_open_flag;
+
+#if 1
+void my_udelay(unsigned int usec) {
+    udelay(usec);
+}
+EXPORT_SYMBOL(my_udelay);
+
+void my_cfi_udelay(unsigned int usec) {
+    cfi_udelay(usec);
+}
+EXPORT_SYMBOL(my_cfi_udelay);
+#endif
 
 void tffs_panic_log_open(void) {
     int ret;
@@ -78,4 +94,8 @@ void tffs_panic_log_close(void) {
 
 void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;
+}
+
+void tffs_panic_log_register_nor(void) {
+    tffs_direct_nor_mode = 1;
 }

@@ -32,6 +32,7 @@ void avm_DebugCallUnRegister(void *handle);
  * signal: 0 supportdata per pushmail
 \*--------------------------------------------------------------------------------*/
 void avm_DebugSignal(unsigned int signal);
+void avm_DebugSignalLog(unsigned int signal, char *fmt, ...);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

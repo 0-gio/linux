@@ -37,6 +37,10 @@ extern unsigned int tffs_panic_mode;
 #define SPI_PANIC_LOG
 #endif
 
+#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
+#define DIRECT_NOR_PANIC_LOG
+#endif
+
 
 #if defined(TFFS_DEBUG)
 #define DBG(a)       printk a
@@ -86,6 +90,7 @@ extern enum _tffs_thread_state tffs_thread_state;
 extern unsigned int tffs_request_count;
 extern int tffs_mtd[2];
 extern unsigned int tffs_spi_mode;
+extern unsigned int tffs_direct_nor_mode;
 
 #define PANIC_LOG_BUF_SIZE 268000
 extern char *panic_log_buf;

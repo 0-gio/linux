@@ -63,16 +63,6 @@
 #define FUSIV_MTD_JFFS2_MAX_SIZE  16
 #define FUSIV_MTD_SPI_PARTS   0
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _flash_map_enum {
-    MAP_UNKNOWN,
-    MAP_RAM,
-    MAP_NOR_FLASH,
-    MAP_NAND_FLASH,
-    MAP_SPI_FLASH
-};
-
 /*-------------------------------------------------------------------------------------*\
  * Zuerst wird das JFFS2 gesucht, dann das Squash-FS!
 \*-------------------------------------------------------------------------------------*/
@@ -85,6 +75,29 @@ static unsigned int flash_erase_block_size = (1U << 16);
 static unsigned int fusiv_nor_flashsize;
 extern unsigned long g_fusiv_nor_flash_start;
 extern unsigned long g_fusiv_nor_flash_size;
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _nmi_vector_location {
+    unsigned int firmware_length;
+    unsigned int vector_gap;
+    char vector_id[32];
+};
+
+
+struct _nmi_vector_location *nmi_vector_location = (struct _nmi_vector_location *)0xbfc00040;
+extern void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+enum _flash_map_enum {
+    MAP_UNKNOWN,
+    MAP_RAM,
+    MAP_NOR_FLASH,
+    MAP_NAND_FLASH,
+    MAP_SPI_FLASH
+};
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -595,6 +608,7 @@ static int get_partition_index(struct mtd_info *mtd) {
 \*------------------------------------------------------------------------------------------*/
 extern struct mtd_info *mtd_table[MAX_MTD_DEVICES];
 extern int tffs_mtd[2];
+extern int tffs_mtd_offset[2];
 static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info *fusiv_urlader_mtd;
@@ -666,12 +680,60 @@ struct mtd_notifier fusiv_mtd_notifier = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void find_nmi_vector(void) {
+    unsigned int len;
+    if(strcmp(nmi_vector_location->vector_id, "NMI Boot Vector")) {
+        printk(KERN_ERR "[%s] no nmi vector found\n", __FUNCTION__);
+        return;
+    }
+    len  = (nmi_vector_location->firmware_length + flash_erase_block_size) & ~(flash_erase_block_size  - 1);
+    printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (erase block align 0x%x) vector gap size 0x%x bytes.\n", 
+            __FUNCTION__, nmi_vector_location->firmware_length, len, nmi_vector_location->vector_gap);
+    len += fusiv_nor_partitions[2].size;  /*--- urlader size ---*/
+    printk(KERN_ERR "[%s] add '%s' size 0x%x to length\n", __FUNCTION__, fusiv_nor_partitions[2].name, fusiv_nor_partitions[2].size);
+    
+    set_nmi_vetor_gap(0xbfc00000, len, nmi_vector_location->vector_gap);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void find_nmi_vector_gap(unsigned int base, unsigned int end) {
+    unsigned int len;
+    struct _nmi_vector_location *first_loc = (struct _nmi_vector_location *)(base + 0x40);
+    struct _nmi_vector_location *last_loc = (struct _nmi_vector_location *)(base + 0xbe0040);
+    while((unsigned long)first_loc <= (unsigned long)last_loc) {
+        /*--- if(((unsigned long)first_loc > 0x87d95a00UL) && ((unsigned long)first_loc < 0x87d96000UL)) ---*/
+            /*--- printk(KERN_ERR "[NMI] %p => %10pB\n", first_loc, first_loc); ---*/
+        if(!strcmp(first_loc->vector_id, "NMI Boot Vector")) {
+
+            len = end - ((unsigned int)first_loc - 0x40) + first_loc->vector_gap;
+
+            printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (move length 0x%x) vector gap size 0x%x bytes.\n", 
+                __FUNCTION__, first_loc->firmware_length, len, first_loc->vector_gap);
+
+            memmove((void *)((unsigned int)first_loc - 0x40), 
+                    (void *)((unsigned int)first_loc + first_loc->vector_gap - 0x40), 
+                    len);
+            return;
+        }
+        first_loc = (struct _nmi_vector_location *)((unsigned int)first_loc + 256);
+    }
+    printk(KERN_ERR "[%s] no nmi vector found at base %p\n", __FUNCTION__, base);
+}
+
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int __init fusiv_mtd_init(void) {
 
     register_mtd_user(&fusiv_mtd_notifier);
     register_mtd_parser(&fusiv_jffs2_parser);
     register_mtd_parser(&fusiv_squashfs_parser);
     fusiv_init_platform_devices();
+
+    find_nmi_vector();
 
     return 0;
 }
@@ -734,6 +796,7 @@ static int __init mtdram_setup(char *p) {
     fusiv_ram_partitions[0].mask_flags = MTD_ROM;
 
     add_to_platform_device_list(&fusiv_ram_device);
+    find_nmi_vector_gap(fusiv_ram_resource[0].start | 0x80000000, fusiv_ram_resource[0].end | 0x80000000);
     return 0;
 }
 __setup("mtdram1=", mtdram_setup);
@@ -755,6 +818,8 @@ static int __init mtdnand_setup(char *p) {
 }
 __setup("nand_size=", mtdnand_setup);
 
+
+extern void tffs_panic_log_register_nor(void);
 /*------------------------------------------------------------------------------------------*\
      * NOR Parameter parsen
 \*------------------------------------------------------------------------------------------*/
@@ -860,6 +925,15 @@ static int __init mtdnor_setup(char *p) {
     fusiv_nor_flashsize = flashsize_nor;
     g_fusiv_nor_flash_size = flashsize_nor;
     add_to_platform_device_list(&fusiv_nor_device[0]);
+    
+    /*--- MTD-Offsets für Adressierung = MTD-Offset[3/4] - Urlader-Offset ---*/ 
+    tffs_mtd_offset[0] = fusiv_nor_partitions[3].offset - fusiv_nor_partitions[2].offset;
+    tffs_mtd_offset[1] = fusiv_nor_partitions[4].offset - fusiv_nor_partitions[2].offset;
+
+#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
+    tffs_panic_log_register_nor();
+#endif
+
     return 0;
 }
 __setup("nor_size=", mtdnor_setup);

@@ -1,1 +1,1 @@
-../../drivers/isdn/capi_oslib/linux_zugriff.h
+/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/drivers/isdn/capi_oslib/linux_zugriff.h

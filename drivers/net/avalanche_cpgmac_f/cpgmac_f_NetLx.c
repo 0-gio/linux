@@ -2718,8 +2718,7 @@ static int cpmac_dev_init(struct net_device *p_dev)
 
 extern void hw_setup(void);
 
-static int cpmac_dev_open(struct net_device *p_dev)
-{
+static int cpmac_dev_open(struct net_device *p_dev) {
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
     /* clear the setToClose bit. We are getting opened */
@@ -2774,11 +2773,15 @@ static int cpmac_dev_open(struct net_device *p_dev)
     return (0);
 }
 
-static int cpmac_dev_close(struct net_device *p_dev)
-{
-    
-	
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_dev_close(struct net_device *p_dev) {
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
+
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    cpmac_puma_close();
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
 #ifdef CPMAC_POLL_MODE
     dbgPrint("Cpmac: cpmac_dev_close: Stopping txpoll and rxpoll timers...\n");

@@ -1938,6 +1938,10 @@ ppd_ipv6_rec_t* ppd_get_ipv6_rec (TI_PP_IPV6_DESC *ipv6_desc,
     return ipv6_rec; 
 }
 
+#define TDOX_QOS_QUEUE_COUNT                2
+#define TDOX_HIGH_PRIORITY_QOS_QUEUE_INDEX  0
+#define TDOX_LOW_PRIORITY_QOS_QUEUE_INDEX   1
+
 Int32 ti_ppd_session_tdox_change(unsigned char ses_id, Uint32 enableFlags)
 {
     ppd_ses_info_blk_t  *ses    = (ppd_ses_info_blk_t*)(gp_ses_blk + ses_id);
@@ -1946,14 +1950,19 @@ Int32 ti_ppd_session_tdox_change(unsigned char ses_id, Uint32 enableFlags)
     if (enableFlags & TI_PP_SESSION_APP_RAW_INFO1_B3_VALID)
     {
         egress->w1.s.frame_code |= TI_PP_EGR_FRM_TURBODOX_EN;
-
-        egress->w2.s.fwd_q_index -= 1;
-
-
+        if ((egress->w2.s.fwd_q_index & (TDOX_QOS_QUEUE_COUNT - 1)) == TDOX_LOW_PRIORITY_QOS_QUEUE_INDEX)
+        {
+            egress->w2.s.fwd_q_index -= 1; // Move to high priority QoS queue
+        }
     }
     else
     {
         egress->w1.s.frame_code &= ~TI_PP_EGR_FRM_TURBODOX_EN;
+        if ((egress->w2.s.fwd_q_index & (TDOX_QOS_QUEUE_COUNT - 1)) == TDOX_HIGH_PRIORITY_QOS_QUEUE_INDEX)
+        {
+            egress->w2.s.fwd_q_index += 1; // Move to low priority QoS queue
+        }
+
     }
 
     if (enableFlags & TI_PP_SESSION_APP_RAW_INFO1_B3_PLUS_VALID)

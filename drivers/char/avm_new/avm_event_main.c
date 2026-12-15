@@ -432,13 +432,19 @@ void *avm_event_source_register(char *name, unsigned long long id_mask, void (*n
         return NULL;
     }
 
+    if(strlen(name) > MAX_EVENT_SOURCE_NAME_LEN) {
+        DEB_ERR("[%s]: Event name '%s' is too long!\n", __FUNCTION__, name);
+        return NULL;
+    }
+
     S = vmalloc(sizeof(struct _avm_event_source));
     if(S == NULL) {
         DEB_ERR("[avm_event_source_register]: out of memory \n");
         return NULL;
     }
 
-    strcpy(S->Name, name);
+    strncpy(S->Name, name, MAX_EVENT_SOURCE_NAME_LEN);
+    S->Name[MAX_EVENT_SOURCE_NAME_LEN] = 0;
     S->signatur   = AVM_EVENT_SIGNATUR;
     S->notify     = notify;
     S->Context    = Context;

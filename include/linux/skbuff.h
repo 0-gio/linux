@@ -2147,5 +2147,14 @@ bool skb_partial_csum_set(struct sk_buff *skb, u16 start, u16 off);
 
 extern atomic_t skbs_in_use;
 
+#ifdef CONFIG_AVM_PA
+static inline void avm_pa_add_local_session(PKT *pkt, struct sock *sk)
+{
+   struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
+   if (info->ptype_pid_handle && info->is_accelerated == 0)
+      _avm_pa_add_local_session(pkt, sk);
+}
+#endif
+
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

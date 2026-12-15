@@ -1211,10 +1211,41 @@ void ejtag_exception_handler(struct pt_regs *regs)
 /*
  * NMI exception handler.
  */
+#include <asm/current.h>
+#include <linux/sched.h>
 NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
 {
+    struct task_struct *curr;
+    unsigned int status;
+    extern void ar7wdt_hw_trigger(void);
+
+    regs->cp0_epc = read_c0_errorepc();
+
 	bust_spinlocks(1);
-	printk("NMI taken!!!!\n");
+    ar7wdt_hw_trigger();
+	printk("HardwareWatchDog - NMI taken!!!!\n");
+
+    status = read_c0_status();
+    status &= ~(1 << 0);  /* disable all interrupts */
+    status &= ~(1 << 19); /* reset NMI status */
+    status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
+    write_c0_status(status);
+
+#if defined(CONFIG_MACH_FUSIV)
+    curr = get_current();
+    if (curr) {
+	    printk("<current pid %d name %s>\n", curr->pid, curr->comm);
+    } else {
+        printk("<no current found>\n");
+    }
+
+    restore_printk();
+
+	show_stacktrace(curr, &regs);
+
+    panic("HardwareWatchDog");
+#endif
+
 	die("NMI", regs);
 }
 

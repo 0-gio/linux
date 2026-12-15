@@ -51,6 +51,9 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
 
     DBG((KERN_DEBUG "%s: tffs_write(%u bytes)\n", MODULE_NAME, write_length));
 
+    if(write_length == 0) {
+        return (unsigned int)-EFAULT;
+    }
     if(open_data->id == 0) {
         DBG((KERN_ERR "tffs_write: no read supported on minor 0\n"));
         return -EOPNOTSUPP;
@@ -60,6 +63,7 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
     } else {
         local_write_buffer = vmalloc(write_length);
         if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
+            vfree(local_write_buffer);
             return (unsigned int)-EFAULT;
         }
     }

@@ -41,17 +41,28 @@
 
 extern unsigned int tffs_panic_mode;
 
+#ifdef DIRECT_NOR_PANIC_LOG
+int tffs_direct_nor_read(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
+int tffs_direct_nor_write(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
+#define TFFS_DIRECT_READ    tffs_direct_nor_read
+#define TFFS_DIRECT_WRITE   tffs_direct_nor_write
+
+#define DIRECT_PANIC_MODE      (tffs_panic_mode)
+#endif/*--- #ifdef DIRECT_NOR_PANIC_LOG ---*/
+
+
 #ifdef SPI_PANIC_LOG
 int tffs_spi_read(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
 int tffs_spi_write(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
+#define TFFS_DIRECT_READ    tffs_spi_read
+#define TFFS_DIRECT_WRITE   tffs_spi_write
 
 #ifdef CONFIG_ARCH_PUMA5
 void *tffs_spi_mmap[2];
-#define SPI_PANIC_MODE      (tffs_panic_mode)
+#define DIRECT_PANIC_MODE      (tffs_panic_mode)
 #else 
-#define SPI_PANIC_MODE      (tffs_panic_mode && tffs_spi_mode)
+#define DIRECT_PANIC_MODE      (tffs_panic_mode && tffs_spi_mode)
 #endif
-
 #endif /*--- #ifdef(SPI_PANIC_LOG) ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -78,9 +89,9 @@ __inline int MTD_READ(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t
         printk("[MTD_READ] mtd_info->read is NULL\n");
         return -EFAULT;
     }
-#ifdef SPI_PANIC_LOG
-    if(SPI_PANIC_MODE) {
-        *retlen = tffs_spi_read((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
+#if defined(SPI_PANIC_LOG) || defined(DIRECT_NOR_PANIC_LOG)
+    if(DIRECT_PANIC_MODE) {
+        *retlen = TFFS_DIRECT_READ((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
         return 0;
     }
 #endif
@@ -94,9 +105,9 @@ __inline int MTD_WRITE(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_
         printk("[MTD_WRITE] mtd_info->write is NULL\n");
         return -EFAULT;
     }
-#ifdef SPI_PANIC_LOG
-    if(SPI_PANIC_MODE) {
-        *retlen = tffs_spi_write((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
+#if defined(SPI_PANIC_LOG) || defined(DIRECT_NOR_PANIC_LOG)
+    if(DIRECT_PANIC_MODE) {
+        *retlen = TFFS_DIRECT_WRITE((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
         return 0;
     }
 #endif
@@ -454,7 +465,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
          * freie ID gefunden
         \*---------------------------------------------------------------------------------------*/
         if(Entry.ID == FLASH_FS_ID_FREE) { /*---  Freier Eintrag gefunden ----*/
-            DBG((KERN_INFO "freier Eintrag gefunden\n"));
+            DBG((KERN_INFO "freier Eintrag gefunden 0x%x\n", (unsigned int)E));
             if(write_buffer == NULL) {
                 DBG((KERN_INFO "(2) nur loeschen kein neuer Eintrag\n"));
                 up(&tffs_mtd_sema);
@@ -471,7 +482,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                 up(&tffs_mtd_sema);
                 return ret ? ret : (unsigned int)-EIO;
             }
-            DBG((KERN_INFO "header mit id %x geschrieben\n", Id));
+            DBG((KERN_INFO "header mit id 0x%x geschrieben\n", Id));
 
             ret = MTD_WRITE(TFFS_mtd, (unsigned long)E + sizeof(struct _TFFS_Entry), Entry.Length, &retlen, write_buffer);
             if(ret || (retlen != Entry.Length)) {

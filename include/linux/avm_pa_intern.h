@@ -77,7 +77,7 @@ union hdrunion {
    struct ethhdr   ethh;
    struct vlanhdr  vlanh;
    struct pppoehdr pppoeh;
-   u8              ppph[2];
+   u8              ppph[1];
    struct iphdr    iph;
    struct ipv6hdr  ipv6h;
    u16             ports[2];

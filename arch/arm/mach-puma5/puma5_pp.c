@@ -731,7 +731,7 @@ int avalanche_ppd_init(void)
             
             for (bd_cnt = 0; bd_cnt < BDBlk->numDesc; bd_cnt++)
             {
-				memset(currBD, 0, ppEmbBDCfg_g.szDesc);
+				PAL_osMemSet(currBD, 0, ppEmbBDCfg_g.szDesc);
 
 				/* 4 Slots */
 				currBD->descInfo    = CPPI41_EM_DESCINFO_DTYPE_EMBEDDED |

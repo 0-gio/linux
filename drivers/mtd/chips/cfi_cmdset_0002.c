@@ -99,6 +99,8 @@ static inline void cfi_remove_wait_queue(wait_queue_head_t *q, wait_queue_t *wai
 static inline void cfi_schedule(void) {
     if(!tffs_panic_mode)
         schedule();
+    else
+        cfi_udelay(10000);
 }
 
 
@@ -895,6 +897,28 @@ do {  \
 
 #endif
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_FUSIV)
+struct _nmi_vector_gap {
+    unsigned int in_use;
+    unsigned long long start;
+    unsigned long long gap_size;
+    unsigned long long end;
+};
+
+struct _nmi_vector_gap nmi_vector_gap;
+
+void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size) {
+    nmi_vector_gap.start     = (unsigned long long)start & ((16ULL << 20) - 1ULL);   /*--- funktioniert bis zur Flashgröße von 16 MByte ---*/
+    nmi_vector_gap.gap_size  = gap_size;
+    nmi_vector_gap.end       = (unsigned long long)firmware_size; 
+    nmi_vector_gap.in_use    = 1;
+}
+#endif /*--- #if defined(CONFIG_MACH_FUSIV) ---*/
+
+extern unsigned int tffs_spi_mode;
+
 static inline int do_read_onechip(struct map_info *map, struct flchip *chip, loff_t adr, size_t len, u_char *buf)
 {
 	unsigned long cmd_addr;
@@ -906,10 +930,13 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 	/* Ensure cmd read/writes are aligned. */
 	cmd_addr = adr & ~(map_bankwidth(map)-1);
 
-	spin_lock(chip->mutex);
+    if(!tffs_spi_mode)
+	    spin_lock(chip->mutex);
+
 	ret = get_chip(map, chip, cmd_addr, FL_READY);
 	if (ret) {
-		spin_unlock(chip->mutex);
+        if(!tffs_spi_mode)
+            spin_unlock(chip->mutex);
 		return ret;
 	}
 
@@ -918,11 +945,43 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 		chip->state = FL_READY;
 	}
 
+#if defined(CONFIG_MACH_FUSIV)
+
+    /*--- wir sind jenseites/höher als der nmi vector gap aber unterhalb des JFFS ---*/
+    if (nmi_vector_gap.in_use && (adr > nmi_vector_gap.start) && (adr < nmi_vector_gap.end)) {
+        /*--- printk(KERN_ERR "[%s] adr 0x%llx (groesser gap start, kleiner end: %llx)\n", __FUNCTION__, adr, nmi_vector_gap.end); ---*/
+	    map_copy_from(map, buf, adr + nmi_vector_gap.gap_size, len);
+
+    /*--- wir sind unterhalb des nmi vector gaps, die länge kann aber hineinreichen ---*/
+    } else if (nmi_vector_gap.in_use && (adr <= nmi_vector_gap.start)) {
+
+        /*--- eine Aufteilung ist nötig ---*/
+        if(adr + len > nmi_vector_gap.start) {
+            unsigned int len_part = nmi_vector_gap.start - adr;
+            /*--- printk(KERN_ERR "[%s] adr 0x%llx (kleiner gap start, aufteilung noetig, part 0x%x und 0x%x)\n", __FUNCTION__, adr, len_part, len - len_part); ---*/
+            if(len_part)
+	            map_copy_from(map, buf, adr, len_part);
+	        map_copy_from(map, buf + len_part, adr + nmi_vector_gap.gap_size + len_part, len - len_part);
+
+        /*--- eine Aufteilung ist nicht nötig ---*/
+        } else {
+            /*--- printk(KERN_ERR "[%s] adr 0x%llx (kleiner gap start)\n", __FUNCTION__, adr); ---*/
+	        map_copy_from(map, buf, adr, len);
+        }
+    } else {
+        /*--- printk(KERN_ERR "[%s] adr 0x%llx (groesser end 0x%llx)\n", __FUNCTION__, adr, nmi_vector_gap.end); ---*/
+	    map_copy_from(map, buf, adr, len);
+    }
+
+#else
 	map_copy_from(map, buf, adr, len);
+#endif
 
 	put_chip(map, chip, cmd_addr);
 
-	spin_unlock(chip->mutex);
+
+    if(!tffs_spi_mode)
+	    spin_unlock(chip->mutex);
 	return 0;
 }
 
@@ -939,7 +998,6 @@ static int cfi_amdstd_read (struct mtd_info *mtd, loff_t from, size_t len, size_
 
 	chipnum = (from >> cfi->chipshift);
 	ofs = from - (chipnum <<  cfi->chipshift);
-
 
 	*retlen = 0;
 
@@ -1033,7 +1091,6 @@ static int cfi_amdstd_secsi_read (struct mtd_info *mtd, loff_t from, size_t len,
 	/* 8 secsi bytes per chip */
 	chipnum=from>>3;
 	ofs=from & 7;
-
 
 	*retlen = 0;
 

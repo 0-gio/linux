@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,21 +15,27 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPMAC_CONST_H_
 #define _CPMAC_CONST_H_
 
 #include <linux/version.h>
 
-#define CPMAC_MAX_LED_HANDLES 4
+#define CPMAC_MAX_LED_HANDLES 4u
 
-#define AVM_CPMAC_MAX_HWREV_LENGTH 20
-
-#define CPMAC_TICK_LENGTH           ( 2 * HZ)
-#define CPMAC_LINK_TICK_LENGTH      ( 2 * HZ)
-#define CPMAC_LINK_FAST_TICK_LENGTH (     HZ / 10)
+#define CPMAC_TICK_LENGTH         (10 * HZ)
 
 #define CPMAC_TX_TIMEOUT        (10 * HZ)
+
+#define CPMAC_MAX_WORK_ITEMS    4
+
+#define CPMAC_LINK_OFF          0
+#define CPMAC_LINK_ON           1
+#define CPMAC_SPEED_100         2
+#define CPMAC_SPEED_10          3
+#define CPMAC_FULL_DPLX         4
+#define CPMAC_HALF_DPLX         5
+#define CPMAC_TX_ACTIVITY       6
+#define CPMAC_RX_ACTIVITY       7
 
 #define CPMAC_CFG_LONG_FRAMES                0
 #define CPMAC_CFG_SHORT_FRAMES               1
@@ -67,7 +73,7 @@
 #define CPMAC_VLAN_PUT_VLAN_PRIO(hdr_byte_ptr, prio) *(unsigned short*)((hdr_byte_ptr) + CPMAC_VLAN_TCI_START_OFFSET) = htons(CPMAC_VLAN_GET_VLAN_ID(hdr_byte_ptr) | ((prio) << 12))
 
 #define CPMAC_ADM_PHY_PDN_TO       ((165 * HZ) / 10)
-#define CPMAC_ADM_PHY_PUP_TO       (( 60 * HZ) / 10)
+#define CPMAC_ADM_PHY_PUP_TO       (( 40 * HZ) / 10)
 #define RODERICK
 #define CPMAC_ADM_PHY_PUP_IDLE_TIME   ((10 * HZ) / 10)
 #define CPMAC_ADM_PHY_PUP_TEST_100_TO ((45 * HZ) / 10)

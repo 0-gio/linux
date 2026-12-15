@@ -17,6 +17,7 @@
 #include <linux/elf.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
+#include <linux/zugriff.h>
 #include <linux/fs.h>
 #include <linux/string.h>
 
@@ -105,18 +106,34 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 
 		switch (ELF32_R_TYPE(rel->r_info)) {
 		case R_ARM_ABS32:
-			*(u32 *)loc += sym->st_value;
+            if(loc & 0x3) {
+                /*--- supress unaligned trap-handling ---*/
+                u32 tmp = extract_unaligned_dword((u32 *)loc);
+                set_unaligned_dword((u32 *)loc, tmp + sym->st_value);
+            } else {
+                *(u32 *)loc += sym->st_value;
+            }
 			break;
 
 		case R_ARM_REL32:  /*--- neu für GCC 4.4.1 ---*/
 			offset = *(u32 *)loc + sym->st_value - loc;
-			*(u32 *)loc = offset & 0xFFFFFFFF;
+            if(loc & 0x3) {
+                /*--- supress unaligned trap-handling ---*/
+                set_unaligned_dword((u32 *)loc, offset & 0xFFFFFFFF);
+            } else {
+                *(u32 *)loc = offset & 0xFFFFFFFF;
+            }
 			break;
 
 		case R_ARM_PC24:
 		case R_ARM_CALL:
 		case R_ARM_JUMP24:
-			offset = (*(u32 *)loc & 0x00ffffff) << 2;
+            if(loc & 0x3) {
+                /*--- supress unaligned trap-handling ---*/
+                offset = (extract_unaligned_dword((u32 *)loc) & 0x00ffffff) << 2;
+            } else {
+                offset = (*(u32 *)loc & 0x00ffffff) << 2;
+            }
 			if (offset & 0x02000000)
 				offset -= 0x04000000;
 
@@ -133,8 +150,16 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 
 			offset >>= 2;
 
-			*(u32 *)loc &= 0xff000000;
-			*(u32 *)loc |= offset & 0x00ffffff;
+            if(loc & 0x3) {
+                /*--- supress unaligned trap-handling ---*/
+                u32 tmp = extract_unaligned_dword((u32 *)loc);
+                tmp &= 0xff000000;
+                tmp |= offset & 0x00ffffff;
+                set_unaligned_dword((u32 *)loc, tmp);
+            } else {
+                *(u32 *)loc &= 0xff000000;
+                *(u32 *)loc |= offset & 0x00ffffff;
+            }
 			break;
 
 		default:
