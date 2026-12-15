@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW303_base.dtsi"
+
+/ {
+	model = "FRITZ!Box 7632";
+};

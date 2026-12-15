@@ -1,14 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Hypervisor supplied "gpci" ("get performance counter info") performance
  * counter support
  *
  * Author: Cody P Schafer <cody@linux.vnet.ibm.com>
  * Copyright 2014 IBM Corporation.
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version
- * 2 of the License, or (at your option) any later version.
  */
 
 #define pr_fmt(fmt) "hv-gpci: " fmt
@@ -74,7 +70,7 @@ static struct attribute_group format_group = {
 
 static struct attribute_group event_group = {
 	.name  = "events",
-	/* .attrs is set in init */
+	.attrs = hv_gpci_event_attrs,
 };
 
 #define HV_CAPS_ATTR(_name, _format)				\
@@ -232,15 +228,6 @@ static int h_gpci_event_init(struct perf_event *event)
 		return -EINVAL;
 	}
 
-	/* unsupported modes and filters */
-	if (event->attr.exclude_user   ||
-	    event->attr.exclude_kernel ||
-	    event->attr.exclude_hv     ||
-	    event->attr.exclude_idle   ||
-	    event->attr.exclude_host   ||
-	    event->attr.exclude_guest)
-		return -EINVAL;
-
 	/* no branch sampling */
 	if (has_branch_stack(event))
 		return -EOPNOTSUPP;
@@ -285,6 +272,7 @@ static struct pmu h_gpci_pmu = {
 	.start       = h_gpci_event_start,
 	.stop        = h_gpci_event_stop,
 	.read        = h_gpci_event_update,
+	.capabilities = PERF_PMU_CAP_NO_EXCLUDE,
 };
 
 static int hv_gpci_init(void)
@@ -292,7 +280,6 @@ static int hv_gpci_init(void)
 	int r;
 	unsigned long hret;
 	struct hv_perf_caps caps;
-	struct hv_gpci_request_buffer *arg;
 
 	hv_gpci_assert_offsets_correct();
 
@@ -310,36 +297,6 @@ static int hv_gpci_init(void)
 
 	/* sampling not supported */
 	h_gpci_pmu.capabilities |= PERF_PMU_CAP_NO_INTERRUPT;
-
-	arg = (void *)get_cpu_var(hv_gpci_reqb);
-	memset(arg, 0, HGPCI_REQ_BUFFER_SIZE);
-
-	/*
-	 * hcall H_GET_PERF_COUNTER_INFO populates the output
-	 * counter_info_version value based on the system hypervisor.
-	 * Pass the counter request 0x10 corresponds to request type
-	 * 'Dispatch_timebase_by_processor', to get the supported
-	 * counter_info_version.
-	 */
-	arg->params.counter_request = cpu_to_be32(0x10);
-
-	r = plpar_hcall_norets(H_GET_PERF_COUNTER_INFO,
-			virt_to_phys(arg), HGPCI_REQ_BUFFER_SIZE);
-	if (r) {
-		pr_devel("hcall failed, can't get supported counter_info_version: 0x%x\n", r);
-		arg->params.counter_info_version_out = 0x8;
-	}
-
-	/*
-	 * Use counter_info_version_out value to assign
-	 * required hv-gpci event list.
-	 */
-	if (arg->params.counter_info_version_out >= 0x8)
-		event_group.attrs = hv_gpci_event_attrs;
-	else
-		event_group.attrs = hv_gpci_event_attrs_v6;
-
-	put_cpu_var(hv_gpci_reqb);
 
 	r = perf_pmu_register(&h_gpci_pmu, h_gpci_pmu.name, -1);
 	if (r)

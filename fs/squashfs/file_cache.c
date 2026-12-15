@@ -1,9 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013
  * Phillip Lougher <phillip@squashfs.org.uk>
- *
- * This work is licensed under the terms of the GNU GPL, version 2. See
- * the COPYING file in the top-level directory.
  */
 
 #include <linux/fs.h>
@@ -13,6 +11,7 @@
 #include <linux/string.h>
 #include <linux/pagemap.h>
 #include <linux/mutex.h>
+#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -28,7 +27,7 @@ int squashfs_readpage_block(struct page *page, u64 block, int bsize, int expecte
 	int res = buffer->error;
 
 	if (res)
-		ERROR("Unable to read page, block %llx, size %x\n", block,
+		ERROR_RATELIMITED("Unable to read page, block %llx, size %x\n", block,
 			bsize);
 	else
 		squashfs_copy_cache(page, buffer, expected, 0);
