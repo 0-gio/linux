@@ -4,7 +4,6 @@
 #define __arch_profile_pumaX_h__
 
 #include <asm/performance.h>
-#include <linux/cpumask.h>
 
 enum _norm_factor {
 	NORMED_BY_FREQUENCY = 0,
@@ -144,7 +143,7 @@ arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
 
 	irqid = AVALANCHE_TIMER_0_INT + timerid;
 	snprintf(txt, sizeof(txt), "profile/%u", cpu);
-	if (avm_request_fiq_on(cpumask_of(cpu), irqid, lfirqfunc, 0, txt, handle) >= 0) {
+	if (avm_request_fiq_on(cpu, irqid, lfirqfunc, 0, txt, handle) >= 0) {
 		return PROFILE_BUILD_ID(cpu, timerid, irqid);
 	}
 	pr_info("%s: timerid=%u irqid=%u cpu%u\n", __func__, timerid, irqid,

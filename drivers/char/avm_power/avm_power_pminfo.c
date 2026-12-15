@@ -35,7 +35,11 @@
 #include <asm/io.h>
 #include <linux/file.h>
 #include <avm/power/power.h>
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #include <linux/netdevice.h>
 #include <linux/mm.h>
 #include <linux/swap.h>

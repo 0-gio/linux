@@ -46,9 +46,6 @@
 #endif
 #ifdef CONFIG_AVM_PA_GENERIC_CT
 #include <avm/pa/generic_ct.h>
-#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK))
-struct nf_conn;
-#endif
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
@@ -323,7 +320,6 @@ struct avm_pa_pkt_match {
    u32                         hash;
    u8                          hdrcopy[AVM_PA_MAX_HEADER] __aligned(4);
    struct avm_pa_match_info    match[AVM_PA_MAX_MATCH];
-   __be16                      protocol;
    u16                         pkttype;
    unsigned char               hdroff; /* where hdrcopy starts (alignment) */
 #define HDRCOPY(info)   ((info)->hdrcopy+(info)->hdroff)
@@ -337,26 +333,24 @@ struct avm_pa_pkt_match {
    unsigned char               full_hdrlen;  /* hdrlen including bytes not stored in hdrcopy */
    unsigned char               casttype;   /* unicast, multicast, broadcast */
    u16                         vlan_tci;
+#ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
    __be16                      vlan_proto;
+#endif
 };
 
 struct avm_pa_pkt_info {
-   unsigned long               uniq_id;
    avm_pid_handle              ingress_pid_handle;
    avm_vpid_handle             ingress_vpid_handle;
    avm_vpid_handle             egress_vpid_handle;
    avm_pid_handle              egress_pid_handle;
    avm_pid_handle              ptype_pid_handle;
    avm_session_handle          session_handle;
+   struct avm_pa_egress       *forced_egress; /* valid if already_modified == 1 */
    u8                          reset;
    u8                          seen;
    u8                          routed;
    u8                          do_not_accelerate;
    u8                          is_accelerated;
-   u8                          prioack_result;
-#define PRIOACK_UNKOWN 0
-#define PRIOACK_NORMAL 1
-#define PRIOACK_ACK 2
    u8                          already_modified;
    u8                          tcp_nodata;
    /* Use bits field for less used fields to save space */
@@ -371,7 +365,7 @@ struct avm_pa_pkt_info {
    struct cpumask              rps_fallback_mask;
 #endif
    struct avm_pa_pkt_match     match;
-   int                         session_uniq_id;
+   u32                         session_uniq_id;
    unsigned int                hstart;
    /* Internally set if set_pkt_match() must defer l2tp session lookup to softirq
     * context */
@@ -426,12 +420,12 @@ struct avm_pa_mod_rec {
    u8                       hdroff; /* where hdrcopy starts (alignment) */
    u16                      modflags; /* indicates valid fields in v4_mod as well as ttl */
    u16                      pkttype;         /* for pa_show_session */
+   u16                      protocol;
    unsigned char            pull_l2_len;     /* to strip l2 header */
    unsigned char            pull_encap_len;  /* to strip tunnel header */
    unsigned char            ipversion;
-   /* outer ip version if push_encap_len is set, otherwise inner ip version */
-   unsigned char            outer_ipversion;
    unsigned char            push_encap_len;  /* to add tunnel header */
+   unsigned char            push_ipversion;
    unsigned char            push_udpoffset;  /* if lisp */
    unsigned char            push_l2_len;
 };
@@ -442,7 +436,7 @@ struct avm_pa_macaddr {
    struct hlist_node      macaddr_list;
    unsigned long          refcount;
    unsigned char          mac[ETH_ALEN];
-   u16                    vlan_id;
+   u16                    vlan; /* Can be 0 or (VLAN_TAG_PRESENT | vid) */
    avm_pid_handle         pid_handle;
    /* 3 byte pad */
 };
@@ -485,7 +479,9 @@ struct avm_pa_egress {
          u8                        mac_len;
          u16                       txq_id;
          u16                       tc_index;
+         u32                       orig_priority;
          u32                       priority;
+         u32                       tack_priority;
          int                       skb_iif;
          struct dst_entry         *dst;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
@@ -502,6 +498,7 @@ struct avm_pa_egress {
          int                       skb_iif;
       } local;
       struct avm_pa_rtpinfo {
+         struct net_device        *dev;
          int                       skb_iif;
          struct sock              *sk;
          void                    (*transmit)(struct sock *sk,
@@ -556,7 +553,6 @@ struct avm_pa_session {
     * Consider the flags private and always use atomic bitmask APIs for access.
     **/
    unsigned long                   flags;
-   int                             ingress_uniq_id;
    u32                             uniq_id; /* monotonically increasing to detect recycle */
    avm_session_handle              session_handle;
    avm_session_handle              associated_session_handle;
@@ -569,9 +565,6 @@ struct avm_pa_session {
 #if (defined(CONFIG_AVM_GENERIC_CONNTRACK) || defined(CONFIG_AVM_PA_GENERIC_CT))
    struct generic_ct              *generic_ct;
    enum generic_ct_dir             generic_ct_dir;
-#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK))
-   struct nf_conn                 *ct;
-#endif
 #endif
    struct hlist_head               groups; /* session group of session */
    struct avm_pa_session_stats     ingress_last_sw_stats;
@@ -1322,7 +1315,6 @@ void avm_pa_do_not_accelerate(PKT *pkt);
  */
 void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 
-#define AVM_PA_TX_SESSION_BUSY      5  /* temporary resource outage */
 #define AVM_PA_TX_BYPASS            4  /* packet cannot be accelerated */
 #define AVM_PA_TX_SESSION_EXISTS    3  /* session already exists */
 #define AVM_PA_TX_EGRESS_ADDED      2  /* egress in session added */

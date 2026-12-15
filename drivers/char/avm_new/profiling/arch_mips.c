@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/timer.h>
@@ -12,13 +15,18 @@
 #include <asm/uaccess.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
+#pragma GCC pop_options
 
 #include <asm/mach_avm.h>
 #include <avm/profile/profile.h>
 #include <avm/sammel/debug.h>
 
 #if defined(CONFIG_AVM_POWER)
+#if __has_include(<avm/power/power.h>)
 #include <avm/power/power.h>
+#else
+#include <linux/avm_power.h>
+#endif
 #endif
 
 #include "avm_profile.h"

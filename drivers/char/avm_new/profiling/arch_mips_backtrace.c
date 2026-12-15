@@ -3,6 +3,9 @@
 /**
  * Backtrace
  */
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <asm/sections.h>
 #include <asm/inst.h>
 #include <linux/kernel.h>
@@ -12,6 +15,7 @@
 #include <linux/rculist.h>
 #include <linux/moduleloader.h>
 #include <linux/version.h>
+#pragma GCC pop_options
 
 #if defined(CONFIG_KALLSYMS)
 //#include <linux/version.h>

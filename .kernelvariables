@@ -1,13 +1,15 @@
-# SPDX-License-Identifier: GPL-2.0
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.116-v1.116
-# while generating for grx5
+# Auto-generated at 1.106-v1.106
+# while generating for 
 #
-ARCH = mips
+ARCH = arm
 export ARCH
 
-CROSS_COMPILE = mips-buildroot-linux-musl-
+ADD_FILE_PID = 
+export ADD_FILE_PID
+
+CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -24,9 +26,9 @@ override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
 override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
 export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
-EXTRA_CFLAGS = 
+EXTRA_CFLAGS = $(ADD_FILE_PID)
 
-export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.grx5
+export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.armp7
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -34,10 +36,16 @@ export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.grx5
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1670340127
+export SOURCE_DATE_EPOCH = 1651059310
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2022-12-06
+export KBUILD_BUILD_TIMESTAMP = 2022-04-27
 endif
-# No variables exported via $(kernelvariables_extra)
+# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
+override DOCSIS_SOC := PUMA7
+export DOCSIS_SOC
+
+# KCFLAGS is exported because it is included in $(kernelvariables_extra)
+override KCFLAGS := -mno-unaligned-access
+export KCFLAGS
 

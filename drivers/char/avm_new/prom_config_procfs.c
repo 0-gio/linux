@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 #define pr_fmt(fmt) "[avm_prom_config] " fmt
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/vmalloc.h>
 #include <linux/version.h>
@@ -10,6 +12,7 @@
 #include <linux/slab.h>
 #include <linux/debugfs.h>
 #include <linux/compiler.h>
+#pragma GCC pop_options
 
 #include <avm/enh/prom_config.h>
 #include "prom_config_internal.h"

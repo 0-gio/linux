@@ -15,6 +15,11 @@
  *  membase is an 'ioremapped' cookie.
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+ * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
+ */
+
 #if defined(CONFIG_SERIAL_8250_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
 #define SUPPORT_SYSRQ
 #endif
@@ -43,6 +48,14 @@
 #include <asm/irq.h>
 
 #include "8250.h"
+
+#ifdef CONFIG_MACH_PUMA6
+#include <asm-arm/arch-avalanche/puma6/puma6.h>
+#endif
+
+#if CONFIG_MACH_PUMA7
+#include <asm-arm/arch-avalanche/puma7/puma7.h>
+#endif
 
 /*
  * Debugging.
@@ -251,6 +264,13 @@ static const struct serial8250_config uart_config[] = {
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
 		.flags		= UART_CAP_FIFO | UART_CAP_AFE,
 	},
+    [PORT_TI_16550A] = {
+		.name		= "TI 16550A",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO | UART_CAP_UUE,
+    },
 	/*
 	 * tx_loadsz is set to 63-bytes instead of 64-bytes to implement
 	 * workaround of errata A-008006 which states that tx_loadsz should
@@ -1105,6 +1125,15 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 	 * already a 1 and maybe locked there before we even start start.
 	 */
 	iersave = serial_in(up, UART_IER);
+
+    /* TI default UART_IER upper nibble to 0 */
+    if((iersave & 0xF0) == 0) {
+		DEBUG_AUTOCONF("TI 16550A");
+		up->port.type = PORT_TI_16550A;
+		up->capabilities |= UART_CAP_UUE;
+	return;
+    }
+
 	serial_out(up, UART_IER, iersave & ~UART_IER_UUE);
 	if (!(serial_in(up, UART_IER) & UART_IER_UUE)) {
 		/*
@@ -1708,6 +1737,14 @@ unsigned char serial8250_rx_chars(struct uart_8250_port *up, unsigned char lsr)
 			break;
 		lsr = serial_in(up, UART_LSR);
 	} while (lsr & (UART_LSR_DR | UART_LSR_BI));
+	if (256 - max_count > 15)
+	{
+		up->port.histogram_RX_stats[15]++;
+	}
+	else
+	{
+		up->port.histogram_RX_stats[256 - max_count]++;
+	}
 
 	tty_flip_buffer_push(&port->state->port);
 	return lsr;
@@ -1806,6 +1843,7 @@ int serial8250_handle_irq(struct uart_port *port, unsigned int iir)
 	unsigned char status;
 	unsigned long flags;
 	struct uart_8250_port *up = up_to_u8250p(port);
+	bool skip_rx = false;
 
 	if (iir & UART_IIR_NO_INT)
 		return 0;
@@ -1814,7 +1852,20 @@ int serial8250_handle_irq(struct uart_port *port, unsigned int iir)
 
 	status = serial_port_in(port, UART_LSR);
 
-	if (status & (UART_LSR_DR | UART_LSR_BI)) {
+	/*
+	 * If port is stopped and there are no error conditions in the
+	 * FIFO, then don't drain the FIFO, as this may lead to TTY buffer
+	 * overflow. Not servicing, RX FIFO would trigger auto HW flow
+	 * control when FIFO occupancy reaches preset threshold, thus
+	 * halting RX. This only works when auto HW flow control is
+	 * available.
+	 */
+	if (!(status & (UART_LSR_FIFOE | UART_LSR_BRK_ERROR_BITS)) &&
+	    (port->status & (UPSTAT_AUTOCTS | UPSTAT_AUTORTS)) &&
+	    !(port->read_status_mask & UART_LSR_DR))
+		skip_rx = true;
+
+	if (status & (UART_LSR_DR | UART_LSR_BI) && !skip_rx) {
 		if (!up->dma || handle_rx_dma(up, iir))
 			status = serial8250_rx_chars(up, status);
 	}
@@ -2205,6 +2256,10 @@ int serial8250_do_startup(struct uart_port *port)
 
 	if (port->irq) {
 		unsigned char iir1;
+
+		if (port->irqflags & IRQF_SHARED)
+			disable_irq_nosync(port->irq);
+
 		/*
 		 * Test for UARTs that do not reassert THRE when the
 		 * transmitter is idle and the interrupt has already
@@ -2214,8 +2269,6 @@ int serial8250_do_startup(struct uart_port *port)
 		 * allow register changes to become visible.
 		 */
 		spin_lock_irqsave(&port->lock, flags);
-		if (up->port.irqflags & IRQF_SHARED)
-			disable_irq_nosync(port->irq);
 
 		wait_for_xmitr(up, UART_LSR_THRE);
 		serial_port_out_sync(port, UART_IER, UART_IER_THRI);
@@ -2227,9 +2280,10 @@ int serial8250_do_startup(struct uart_port *port)
 		iir = serial_port_in(port, UART_IIR);
 		serial_port_out(port, UART_IER, 0);
 
+		spin_unlock_irqrestore(&port->lock, flags);
+
 		if (port->irqflags & IRQF_SHARED)
 			enable_irq(port->irq);
-		spin_unlock_irqrestore(&port->lock, flags);
 
 		/*
 		 * If the interrupt is not reasserted, or we otherwise
@@ -2581,6 +2635,20 @@ serial8250_do_set_termios(struct uart_port *port, struct ktermios *termios,
 			up->fcr &= ~UART_FCR_TRIGGER_MASK;
 			up->fcr |= UART_FCR_TRIGGER_1;
 		}
+		else
+#if defined (CONFIG_MACH_PUMA6) || defined (CONFIG_MACH_PUMA7)
+		{
+			if (up->port.irq == AVALANCHE_UART1_INT)
+			{
+				up->fcr &= ~UART_FCR_TRIGGER_MASK;
+				up->fcr |= UART_FCR_TRIGGER_1;	
+			}
+			else
+#endif
+			{
+				up->fcr = uart_config[up->port.type].fcr;
+			}
+		}
 	}
 
 	/*
@@ -2593,7 +2661,10 @@ serial8250_do_set_termios(struct uart_port *port, struct ktermios *termios,
 		if (termios->c_cflag & CRTSCTS)
 			up->mcr |= UART_MCR_AFE;
 	}
-
+	if (termios->c_cflag & CRTSCTS)
+	{
+		up->mcr |= UART_MCR_AFE;
+	}
 	/*
 	 * Update the per-port timeout.
 	 */
@@ -3104,7 +3175,7 @@ static void serial8250_console_putchar(struct uart_port *port, int ch)
 {
 	struct uart_8250_port *up = up_to_u8250p(port);
 
-	wait_for_xmitr(up, UART_LSR_THRE);
+	wait_for_xmitr(up, BOTH_EMPTY);
 	serial_port_out(port, UART_TX, ch);
 }
 
@@ -3135,7 +3206,7 @@ static void serial8250_console_restore(struct uart_8250_port *up)
  *
  *	The console_lock must be held when we get here.
  */
-void serial8250_console_write(struct uart_8250_port *up, const char *s,
+static void serial8250_console_write1(struct uart_8250_port *up, const char *s,
 			      unsigned int count)
 {
 	struct uart_port *port = &up->port;
@@ -3192,6 +3263,16 @@ void serial8250_console_write(struct uart_8250_port *up, const char *s,
 	if (locked)
 		spin_unlock_irqrestore(&port->lock, flags);
 	serial8250_rpm_put(up);
+}
+
+void serial8250_console_write(struct uart_8250_port *up, const char *s,
+			      unsigned int count)
+{
+	int i;
+	for (i = 0; i < count; i++)
+	{
+		serial8250_console_write1(up, &s[i], 1);
+	}
 }
 
 static unsigned int probe_baud(struct uart_port *port)

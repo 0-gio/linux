@@ -3,8 +3,6 @@
 #ifndef _linux_ar7wdt_h_
 #define _linux_ar7wdt_h_
 
-struct notifier_block;
-
 #if IS_ENABLED(CONFIG_AVM_WATCHDOG)
 extern void AVM_WATCHDOG_emergency_retrigger(void);
 /* An atomic notifier chain, called when the watchdog is about

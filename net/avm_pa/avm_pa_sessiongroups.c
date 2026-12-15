@@ -401,25 +401,6 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
 
-void avm_pa_skb_sg_reset(struct sk_buff *skb)
-{
-	unsigned long flags __maybe_unused;
-
-	AVM_PA_SG_LOCK(flags);
-	{
-#ifdef AVM_PA_SESSIONGROUPS_WITH_PACKET_PROCESSOR
-		PP_PACKET_INFO_t *ppinfo = SKB_GET_PP_INFO_P(skb);
-
-		ppinfo->assignedGroupCounters.numAssignedGroupCounters = 0;
-#else
-		struct avm_pa_pkt_info *info = AVM_PKT_INFO(skb);
-
-		info->assigned_sessiongroupids.ncounter = 0;
-#endif
-	}
-	AVM_PA_SG_UNLOCK(flags);
-}
-
 void avm_pa_sg_session_link(struct avm_pa_session *session,
 			    struct sk_buff *skb)
 {

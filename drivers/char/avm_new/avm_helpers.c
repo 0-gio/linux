@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0+
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/rtc.h>
 #include <linux/sched.h>
+#pragma GCC pop_options
 #include <avm/sammel/helpers.h>
 
 int avm_read_from_file(const char *filename, char *str, int maxlen)

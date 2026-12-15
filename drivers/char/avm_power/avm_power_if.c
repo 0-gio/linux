@@ -36,13 +36,31 @@
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/loadavg.h>
 #endif
+#if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
+#else
+#include <linux/simple_proc.h>
+#endif
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
 #pragma GCC pop_options
-#include <avm/rte/rte.h>
 
 #include "avm_power.h"
+
+#if defined(CONFIG_AVM_IPI_YIELD)
+#include "asm/yield_context.h"
+#define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
+#elif defined(CONFIG_AVM_FASTIRQ)
+#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#include <asm/avm_enh/avm_fiq_os.h>
+#else
+#include <mach/avm_fiq_os.h>
+#endif
+#define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+#else
+#define __BUILD_AVM_CONTEXT_FUNC(func) func
+#define is_avm_rte()             0
+#endif
 
 static volatile struct _power_managment_clients *PwClientAnker;
 
@@ -364,7 +382,7 @@ static inline int put_pwclient(struct _power_managment_clients *client)
 	}
 	if (atomic_dec_and_test(&client->link)) {
 		/*--- printk(KERN_INFO"%s free\n", __func__); ---*/
-		if (!is_rte_context()) {
+		if (!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte())) {
 			/*--- dirty but should not happens - possible memleak in nonlinux-context ---*/
 			kfree(client);
 		}
@@ -380,17 +398,17 @@ struct _power_managment_clients *get_pwclient_by_name(const char *client_name)
 	struct _power_managment_clients *client;
 	unsigned long flags;
 
-	rte_spin_lock_irqsave(&gpw_client_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&gpw_client_lock, flags);
 	client = (struct _power_managment_clients *)PwClientAnker;
 	while (client) {
 		if (strcmp(client_name, client->client_name) == 0) {
 			atomic_add(1, &client->link);
-			rte_spin_unlock_irqrestore(&gpw_client_lock, flags);
+			__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&gpw_client_lock, flags);
 			return client;
 		}
 		client = client->next;
 	}
-	rte_spin_unlock_irqrestore(&gpw_client_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&gpw_client_lock, flags);
 	return NULL;
 }
 
@@ -510,7 +528,7 @@ static int powermode_action_async(const struct _power_managment_dest_entry *powe
 {
 	struct _async_powermodetab *papmt;
 
-	if (is_rte_context()) {
+	if (__BUILD_AVM_CONTEXT_FUNC(is_avm_rte())) {
 		/*--- not allowed  ---*/
 		return 1;
 	}
@@ -558,7 +576,7 @@ int powermode_action(const struct _power_managment_dest_entry *powermodetab, uns
 			}
 			if ((powermodetab[i].mandatory & AVM_PM_LOCK) && (locked == 0)) {
 				locked = 1;
-				rte_spin_lock_irqsave(&avmpower_lock, flags);
+				__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avmpower_lock, flags));
 			}
 			ret = registered_client->CallBackPowerManagmentControl(powermodetab[i].state);
 			if (ret) {
@@ -579,7 +597,7 @@ int powermode_action(const struct _power_managment_dest_entry *powermodetab, uns
 		i++;
 	}
 	if (locked) {
-		rte_spin_unlock_irqrestore(&avmpower_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&avmpower_lock, flags));
 	}
 	return ret;
 }
@@ -743,7 +761,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 	}
 	pm_ressourceinfo.Changes += changes;
 	if (changes) {
-		rte_wake_up_interruptible(&pm_ressourceinfo.wait_queue);
+		__BUILD_AVM_CONTEXT_FUNC(wake_up_interruptible)(&pm_ressourceinfo.wait_queue);
 	}
 	return 0;
 }

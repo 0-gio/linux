@@ -14,7 +14,11 @@
 #include <linux/sched.h>
 #include <linux/err.h>
 #include <linux/slab.h>
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
 #include <linux/list.h>
@@ -29,63 +33,8 @@
 #if defined(TFFS_ARM_PUMA7)
 #include <asm-arm/arch-avalanche/generic/pal.h>
 #endif
-
 #define MAX_MESSAGE_TRIES 3
 #define MESSAGE_TIMEOUT	  (5 * HZ)
-#define PANIC_BUFF_SIZE   (1 << CONFIG_LOG_BUF_SHIFT)
-
-enum tffs_remote_state {
-	tffs_remote_none,
-	tffs_remote_setup,
-	tffs_remote_wait_node,
-	tffs_remote_wait_server,
-	tffs_remote_running,
-	tffs_remote_shutdown,
-	tffs_remote_error,
-};
-
-struct tffs_server_conn {
-	struct tffs_remote_ctx *ctx;
-	enum _tffs_id id;
-	struct kref refcnt;
-	struct list_head conn_list;
-	struct list_head msg_list;
-	spinlock_t msg_lock;
-	struct semaphore lock;
-	uint64_t clnt_handle;
-	uint64_t srv_handle;
-	uint32_t seq_nr;
-	uint32_t ack;
-	uint32_t max_seg_size;
-	enum avm_event_tffs_open_mode mode;
-	struct tffs_core_handle *loc_handle;
-	enum tffs_conn_state state;
-	struct avm_event_tffs send_msg;
-	unsigned long events;
-	unsigned long timeout;
-	unsigned int tries;
-};
-
-struct tffs_remote_ctx {
-	unsigned int node_id;
-	unsigned int in_panic_mode;
-	struct tffs_server_conn panic_conn;
-	wait_queue_head_t wait_queue;
-	enum tffs_remote_state state;
-	unsigned long events;
-	uint32_t srv_id;
-	uint64_t srv_handle;
-	int64_t mem_offset;
-	uint32_t max_seg_size;
-	uint8_t *panic_buff;
-	void *node_priv;
-	spinlock_t conn_lock;
-	struct list_head conn_list;
-	atomic_t handle_seq;
-	void *notify_priv;
-	tffs3_notify_fn notify_cb;
-};
-
 #if 0
 #include <linux/crypto.h>
 #include <linux/err.h>
@@ -683,7 +632,7 @@ err_out:
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, size_t data_len)
+static int write_paniclog(struct tffs_remote_ctx *ctx, uint8_t *data_buf, size_t data_len)
 {
 	struct tffs_server_conn *conn;
 	struct avm_event_tffs *snd_msg;
@@ -695,8 +644,7 @@ static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, 
 	conn	 = &ctx->panic_conn;
 	snd_msg	 = &conn->send_msg;
 
-	if (ctx->panic_buff == NULL || data_len > PANIC_BUFF_SIZE) {
-		pr_err("[%s] panic log exceeds size limit and cannot be written\n", __func__);
+	if (ctx->panic_buff == NULL || data_len > ctx->max_seg_size) {
 		result = -ENOMEM;
 		goto err_out;
 	}
@@ -738,7 +686,7 @@ err_out:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint8_t *data_buf,
+static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, uint8_t *data_buf,
 			      size_t data_len, size_t *retlen, unsigned int final)
 {
 	struct tffs_remote_ctx *ctx;
@@ -806,13 +754,10 @@ static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint
 	snd_msg = &conn->send_msg;
 	crc	= 0;
 	if (data_buf != NULL && data_len > 0) {
-		void *dma_buf;
-
 		crc = crc32_be(0, data_buf, data_len);
 
-		dma_buf = (void *)data_buf;
-		flush_cache(dma_buf, data_len, flush_write);
-		dma_addr = dma_map_single(NULL, dma_buf, data_len, DMA_TO_DEVICE);
+		flush_cache(data_buf, data_len, flush_write);
+		dma_addr = dma_map_single(NULL, data_buf, data_len, DMA_TO_DEVICE);
 		if (unlikely(dma_mapping_error(NULL, dma_addr))) {
 			pr_err("[%s] mapping data buffer failed!\n", __func__);
 			dma_addr = 0;
@@ -1325,7 +1270,7 @@ static int TFFS3_REMOTE_Setup(struct tffs_module *this)
 	} while (ctx->state == tffs_remote_wait_server);
 
 	if (result == 0) {
-		ctx->panic_buff = kmalloc(PANIC_BUFF_SIZE, GFP_KERNEL);
+		ctx->panic_buff = kmalloc(ctx->max_seg_size, GFP_KERNEL);
 		if (ctx->panic_buff == NULL) {
 			pr_err("[%s] Unable to allocate panic log buffer\n", __func__);
 			result = -ENOMEM;

@@ -20,6 +20,7 @@
 #pragma GCC pop_options
 
 #include <avm/rte/rte.h>
+#include <avm/rte/pcmlink_ul_compat.h>
 #include <avm/capi_oslib/transparent.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0)
@@ -323,6 +324,7 @@ EXPORT_SYMBOL(E1Tx_Transparent);
  */
 unsigned int E1Tx_OpenTransparent(void)
 {
+	pcmlink_ul_assert_on_yield_context();
 	if (close_transp == 0) {
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("%s: Error already open\n", __func__);
@@ -355,6 +357,7 @@ EXPORT_SYMBOL(E1Tx_OpenTransparent);
 unsigned int E1Tx_CloseTransparent(void)
 {
 
+	pcmlink_ul_assert_on_yield_context();
 	if (close_transp == 0) {
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("%s: Start close!\n", __func__);
@@ -377,6 +380,7 @@ unsigned int E1Tx_SendTransparent(unsigned char *Buffer, unsigned int BufferLeng
 {
 	int len;
 
+	pcmlink_ul_assert_on_yield_context();
 	if ((close_transp) || (MainSocket == NULL) || (MainSocket->sk == NULL) || (MainSocket->sk->sk_state != TCP_ESTABLISHED)) {
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("%s: MainSocket == NULL (%u bytes)\n", __func__, BufferLength);

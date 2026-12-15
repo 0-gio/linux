@@ -22,8 +22,6 @@ enum _avm_reset_status {
 	RS_REBOOT_FOR_UPDATE,	/*--- reboot for a clean system - then update ---*/
 	RS_DOCSIS_LOCAL,	/*    Reboot requested by local DOCSIS software  */
 	RS_DOCSIS_OPERATOR,	/*    Reboot requested by DOCSIS operator (provider) */
-	RS_BOXCHANGE,           /*    Reboot after user requested boxchange */
-	RS_OPERATOR,            /*    Reboot requested by (generic) operator */
 };
 
 struct avm_firmware_uptime {

@@ -5,7 +5,11 @@
 
 #ifndef __arch_avm_reboot_status_puma7_h__
 #define __arch_avm_reboot_status_puma7_h__
+#if __has_include(<avm/tffs/tffs.h>)
 #include <avm/tffs/tffs.h>
+#else
+#include <linux/tffs.h>
+#endif
 
 #define _repeat3concat(a, b) a a a b
 
@@ -37,12 +41,6 @@
 #define SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR                                \
         _repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
                        "\0(DOCSIS_OPERATOR)")
-#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
-	_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
-		       "\0(BOXCHANGE)")
-#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
-	_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
-		       "\0(OPERATOR)")
 
 /*--- Achtung! Untermenge von obigen Einträgen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT                                                \
@@ -57,8 +55,6 @@ static bool should_report_reset(enum _avm_reset_status status)
 	case RS_REBOOT_FOR_UPDATE:
 	case RS_DOCSIS_LOCAL:
 	case RS_DOCSIS_OPERATOR:
-	case RS_BOXCHANGE:
-	case RS_OPERATOR:
 		pr_debug("Not reporting next reset status: %d\n", status);
 		return false;
 	default:

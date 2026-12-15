@@ -23,7 +23,11 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/kconfig.h>
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #include <linux/env.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -67,14 +71,14 @@ struct tffs_panic_cb {
 	struct list_head panic_cb_list;
 };
 
-static struct _tffs_device TFFS_device;
+static tffs_device TFFS_device;
 
 #define PANIC_LOCK_BIT 0
 #define PANIC_USE_BIT  1
 #define PANIC_LOCK     (1 << PANIC_LOCK_BIT)
 #define PANIC_USE      (1 << PANIC_USE_BIT)
 
-static int lock_device(struct _tffs_device *device, enum tffs3_handle_mode mode)
+static int lock_device(tffs_device *device, enum tffs3_handle_mode mode)
 {
 	int result;
 
@@ -118,7 +122,7 @@ err_out:
 	return result;
 }
 
-static void unlock_device(struct _tffs_device *device, enum tffs3_handle_mode mode)
+static void unlock_device(tffs_device *device, enum tffs3_handle_mode mode)
 {
 	up(&(device->inner_lock));
 	if (mode != tffs3_mode_panic)
@@ -191,7 +195,6 @@ int TFFS3_Register_NAND(struct mtd_info *mtd)
 
 	return result;
 }
-EXPORT_SYMBOL(TFFS3_Register_NAND);
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -225,7 +228,6 @@ int TFFS3_Register_LGCY(unsigned int mtd0, unsigned int mtd1)
 
 	return result;
 }
-EXPORT_SYMBOL(TFFS3_Register_LGCY);
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -292,7 +294,6 @@ int TFFS3_Register_REMOTE(unsigned int node_id)
 
 	return result;
 }
-EXPORT_SYMBOL(TFFS3_Register_REMOTE);
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -327,7 +328,6 @@ int TFFS3_Register_SERVER(unsigned int node_id)
 
 	return result;
 }
-EXPORT_SYMBOL(TFFS3_Register_SERVER);
 
 int TFFS3_Register_Panic_CB(struct mtd_info *mtd, panic_setup_cb panic_setup_fn)
 {
@@ -635,8 +635,8 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-int TFFS3_Write(struct tffs_core_handle *handle, const uint8_t *write_buffer,
-		size_t write_length, unsigned int final)
+int TFFS3_Write(struct tffs_core_handle *handle, uint8_t *write_buffer, size_t write_length,
+		unsigned int final)
 {
 	size_t written;
 	int result;
@@ -769,3 +769,12 @@ void TFFS3_Panic_Lock(void)
 		}
 	}
 }
+EXPORT_SYMBOL(TFFS3_Register_NAND);
+EXPORT_SYMBOL(TFFS3_Register_LGCY);
+EXPORT_SYMBOL(TFFS3_Register_REMOTE);
+EXPORT_SYMBOL(TFFS3_Register_SERVER);
+EXPORT_SYMBOL(TFFS3_Open);
+EXPORT_SYMBOL(TFFS3_Close);
+EXPORT_SYMBOL(TFFS3_Read);
+EXPORT_SYMBOL(TFFS3_Write);
+EXPORT_SYMBOL(TFFS3_Panic_Lock);

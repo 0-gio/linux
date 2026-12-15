@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/version.h>
@@ -14,6 +17,7 @@
 #include <linux/uaccess.h>
 #include <linux/highmem.h>
 #include <linux/proc_fs.h>
+#pragma GCC pop_options
 
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/debug.h>
@@ -116,7 +120,7 @@ static int oom_notify(struct notifier_block *self,
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 			console_verbose();
 #if !defined(TAINT_ALLOC_FAIL)
-			avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+			avm_oom_show_memstat(0x1 | 0x2);
 #endif
 			/*--- make panic here - because oom-kernel infos obsolete ---*/
 			panic("Out of memory: panic_on_oom is enabled\n");
@@ -130,8 +134,9 @@ static int panic_notify(struct notifier_block *self,
 			unsigned long dummy,
 			void *param)
 {
-	if (test_taint(TAINT_ALLOC_FAIL))
-		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+	if (test_taint(TAINT_ALLOC_FAIL)) {
+		avm_oom_show_memstat(0x1 | 0x2);
+	}
 
 	return NOTIFY_OK;
 }
@@ -456,10 +461,10 @@ void avm_oom_show_memstat(unsigned int force)
 	int low_watermark = 0;
 	unsigned int slab_pages = 0;
 
-	if (atomic_add_return(!!(force & AVM_OOM_MEMSTAT_ONCE), &print_one_time) > 1) {
+	if (atomic_add_return(force & 0x1, &print_one_time) > 1) {
 		return;
 	}
-	if (!(force & AVM_OOM_MEMSTAT_ALL)) {
+	if (!(force & 0x2)) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
 		slab_pages = global_zone_page_state(NR_SLAB_RECLAIMABLE) +
 			     global_zone_page_state(NR_SLAB_UNRECLAIMABLE);

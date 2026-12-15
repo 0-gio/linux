@@ -577,12 +577,11 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 						loff_t first_sect);
 
 static int do_write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
-			 struct TFFS_NAND_Block *blk, const uint8_t *data_buf, size_t data_len,
+			 struct TFFS_NAND_Block *blk, uint8_t *data_buf, size_t data_len,
 			 size_t *retlen)
 {
 	struct _TFFS_NAND_Entry_31 entry_hdr;
-	uint8_t *write_buf, *write_ptr;
-	const uint8_t *data_ptr;
+	uint8_t *write_buf, *write_ptr, *data_ptr;
 	loff_t page_off, entry_start;
 	uint32_t start_sect, end_sect, num_sect;
 	size_t to_write, to_copy, buffer_len, data_written, tmp_retlen;
@@ -732,14 +731,12 @@ err_out:
 }
 
 static int do_write(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
-		    struct TFFS_NAND_Block *blk, const uint8_t *data_buf, size_t data_len,
-		    size_t *retlen)
+		    struct TFFS_NAND_Block *blk, uint8_t *data_buf, size_t data_len, size_t *retlen)
 {
 	struct _TFFS_NAND_OOB oob_hdrs[MAX_SUBPAGE_NUM];
 	struct _TFFS_NAND_Entry entry_hdr;
 	struct mtd_oob_ops oob_ops;
-	uint8_t *write_buf, *write_ptr;
-	const uint8_t *data_ptr;
+	uint8_t *write_buf, *write_ptr, *data_ptr;
 	loff_t page_off, entry_start;
 	uint32_t start_sect, end_sect, num_sect;
 	size_t to_write, to_copy, buffer_len, data_written;
@@ -878,7 +875,7 @@ err_out:
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Write(struct tffs_module *this, void *handle, const uint8_t *data_buf,
+static int TFFS3_NAND_Write(struct tffs_module *this, void *handle, uint8_t *data_buf,
 			    size_t data_len, size_t *retlen, unsigned int final)
 {
 	struct tffs_nand_ctx *ctx;
@@ -2212,10 +2209,10 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 	offset		 = entry_offs + read_len;
 	// Always read to page boundaries.
 	while (offset < end_offs) {
-		read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 		if (bad_page_i < blk->num_bad_pages && offset == blk->bad_pages[bad_page_i]) {
 			offset += read_len;
 			end_offs += ctx->buffer_size;
+			read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 			bad_page_i++;
 			continue;
 		}
@@ -2228,6 +2225,7 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 		}
 		offset += read_len;
 		tmp_crc	 = crc32_be(tmp_crc, ctx->rw_buffer, read_len);
+		read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 	};
 
 	if (result || tmp_crc != hdr_crc) {

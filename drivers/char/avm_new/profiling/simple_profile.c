@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -18,6 +21,7 @@
 #include <asm/mipsmtregs.h>
 #include <asm/bitops.h>
 #endif /*--- #ifdef CONFIG_MIPS ---*/
+#pragma GCC pop_options
 
 #include <asm/mach_avm.h>
 

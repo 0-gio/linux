@@ -31,7 +31,7 @@ quiet_cmd_install = INSTALL $< -> $@
 quiet_cmd_set_executable = CHMOD+x $@
       cmd_set_executable = chmod +x $@
 
-$(INSTALL_MOD_PATH)/bin/supportdata.tffs: $(src)/supportdata.tffs FORCE
+$(INSTALL_MOD_PATH)/bin/supportdata.tffs: $(src)/supportdata.tffs
 	$(call if_changed,install)
 	$(call if_changed,set_executable)
 

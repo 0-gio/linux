@@ -3,6 +3,9 @@
  * den pcmlink-irq behindern
  */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -12,6 +15,7 @@
 #include <linux/pm_qos_params.h>
 #define pm_qos_request pm_qos_request_list
 #endif
+#pragma GCC pop_options
 
 #include <avm/power/power.h>
 #include "avm_power.h"

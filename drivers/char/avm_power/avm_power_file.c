@@ -16,6 +16,9 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -32,12 +35,17 @@
 #include <asm/io.h>
 #include <linux/file.h>
 #include <avm/power/power.h>
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
+#pragma GCC pop_options
 
 #include "avm_power.h"
 

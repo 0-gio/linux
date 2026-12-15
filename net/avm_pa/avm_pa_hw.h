@@ -79,31 +79,6 @@ struct avm_hardware_pa {
 #define AVM_HW_F_NO_BSESSION (1<<0)
 #define AVM_HW_F_ALL         (AVM_HW_F_NO_BSESSION)
    unsigned long flags;
-#define AVM_PA_HARDWARE_PA_HAS_PROBE_SESSION
-   /** Probe if a session is accelerable by hardware or not
-    *
-    * This doesn't add a session but evaluates if it could be added,
-    * thus providing an indication if the session would violate the
-    * hardware constraints.
-    *
-    * This will be called before activating a session. In this context there
-    * may be race conditions w.r.t. to probing the same session concurrently
-    * as the race is decided by activating one of them. In particular, one of
-    * those session might be in add_session() already.
-    *
-    * add_session is likely called following this but it can't be guaruanteed (see
-    * discussion about possibly races above).You may use avm_pa_set_hw_session() to stash
-    * some data to add_session() but care must be taked to not leak resources if
-    * add_session isn't called. If dynamic memory is needed here you may use RCU to free.
-    *
-    * @param session the session to be probed
-    *
-    * @retval AVM_PA_TX_SESSION_ADDED if the session is OK to offload
-    * @retval AVM_PA_TX_SESSION_EXISTS if the session is already offloaded (by race)
-    * @retval AVM_PA_TX_SESSION_BUSY if the session is OK to offload but resource outage doesn't permit
-    * @retval AVM_PA_TX_ERROR_SESSION if the session cannot be offloaded
-    */
-   int (*probe_session)( struct avm_pa_session *avm_session );
    int (*add_session)( struct avm_pa_session *avm_session );
    int (*change_session)( struct avm_pa_session *avm_session );
    int (*remove_session)( struct avm_pa_session *avm_session );

@@ -47,14 +47,6 @@
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(DOCSIS_OPERATOR)"
-#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(BOXCHANGE)"
-#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(OPERATOR)"
 /*--- Achtung! Untermenge von obigen Eintraegen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT                                                \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
@@ -136,10 +128,8 @@ static int arch_grx_die_notifier(struct notifier_block *self,
 		avm_stop_all_other_cpus();
 		arch_trigger_all_cpu_backtrace(&cpu_mask);
 
-		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
-
-		/* oops_exit triggers kmsg_dump() -> last chance to get infos
-		 * for panic-log */
+		avm_oom_show_memstat(
+			0x1); /*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
 		oops_exit();
 		panic("Fatal exception %s",
 		      in_interrupt() ? "in interrupt" : "");

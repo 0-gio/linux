@@ -62,6 +62,9 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
 
@@ -547,9 +550,11 @@ void notrace cpu_init(void)
 	 * In Thumb-2, msr with an immediate value is not allowed.
 	 */
 #ifdef CONFIG_THUMB2_KERNEL
-#define PLC	"r"
+#define PLC_l	"l"
+#define PLC_r	"r"
 #else
-#define PLC	"I"
+#define PLC_l	"I"
+#define PLC_r	"I"
 #endif
 
 	/*
@@ -571,15 +576,15 @@ void notrace cpu_init(void)
 	"msr	cpsr_c, %9"
 	    :
 	    : "r" (stk),
-	      PLC (PSR_F_BIT | PSR_I_BIT | IRQ_MODE),
+	      PLC_r (PSR_F_BIT | PSR_I_BIT | IRQ_MODE),
 	      "I" (offsetof(struct stack, irq[0])),
-	      PLC (PSR_F_BIT | PSR_I_BIT | ABT_MODE),
+	      PLC_r (PSR_F_BIT | PSR_I_BIT | ABT_MODE),
 	      "I" (offsetof(struct stack, abt[0])),
-	      PLC (PSR_F_BIT | PSR_I_BIT | UND_MODE),
+	      PLC_r (PSR_F_BIT | PSR_I_BIT | UND_MODE),
 	      "I" (offsetof(struct stack, und[0])),
-	      PLC (PSR_F_BIT | PSR_I_BIT | FIQ_MODE),
+	      PLC_r (PSR_F_BIT | PSR_I_BIT | FIQ_MODE),
 	      "I" (offsetof(struct stack, fiq[0])),
-	      PLC (PSR_F_BIT | PSR_I_BIT | SVC_MODE)
+	      PLC_l (PSR_F_BIT | PSR_I_BIT | SVC_MODE)
 	    : "r14");
 #endif
 }
@@ -889,6 +894,19 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
+#if defined(CONFIG_AVM_ENHANCED)
+            {
+            struct resource *pc55req;
+            pc55req = puma_alloc_c55_code(res->start, res->end);
+            if(pc55req) {
+                request_resource(res, pc55req);
+                /*--- reserved memory for all time: ---*/
+		if (memblock_reserve(pc55req->start,
+				     pc55req->end - pc55req->start + 1))
+			WARN(1, "Unable to reserve physical pc55 memory region");
+            }
+            }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
 
 	if (mdesc->video_start) {

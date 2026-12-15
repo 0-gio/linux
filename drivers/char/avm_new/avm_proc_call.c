@@ -4,6 +4,9 @@
  * Ueber echo "<func>(arg0, .... arg4) [cpu<x>] [simulate]" >/proc/avm/call
  * eine beliebige Kernelfunktion ausfuehren - nur Entwicklerversion
  */
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/fs.h>
@@ -18,6 +21,7 @@
 #include <linux/kthread.h>
 #include <linux/random.h>
 #include <linux/mm.h>
+#pragma GCC pop_options
 
 #include <avm/event/event.h>
 #include <avm/enh/semi_seq.h>
@@ -279,10 +283,10 @@ static irqreturn_t fiq_call_callback(int irq, void *data)
  */
 static int call_on_fiq(int cpu, struct _call_list *pcall)
 {
-	int pin = DEBUG_FIQ_PIN;
 	int ret;
+	int pin = DEBUG_FIQ_PIN;
 
-	ret = avm_request_fiq_on(cpumask_of(cpu), pin, fiq_call_callback, 0, "call_callback", pcall);
+	ret = avm_request_fiq_on(cpu, pin, fiq_call_callback, 0, "call_callback", pcall);
 	if (ret < 0) {
 		pr_err("can't install fiq on cpu%d ret=%d\n", cpu, ret);
 		return ret;
@@ -1518,6 +1522,14 @@ static int hw_wdog_cmd(char *p)
 }
 
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+static DEFINE_PER_CPU(struct timer_list, trigger_timer);
+
+static void waste_timer_func(unsigned long percent)
+{
+	struct timer_list *pt;
+#else
+
 struct waste_timer {
 	struct timer_list timer;
 	unsigned long percent;
@@ -1529,6 +1541,7 @@ static void waste_timer_func(struct timer_list *pt)
 {
 	struct waste_timer *wt = from_timer(wt, pt, timer);
 	unsigned long percent = wt->percent;
+#endif
 	int cpu;
 	unsigned long ta, te, tdiff;
 
@@ -1536,6 +1549,9 @@ static void waste_timer_func(struct timer_list *pt)
 	tdiff = ((avm_get_cyclefreq() / 10 / 100) * percent);
 
 	cpu = get_cpu();
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+	pt = &per_cpu(trigger_timer, cpu);
+#endif
 	mod_timer(pt, pt->expires + msecs_to_jiffies(100));
 	put_cpu();
 
@@ -1581,8 +1597,13 @@ static int timer_cmd(char *p)
 	       cpu >= (int)num_possible_cpus() ? "all " : "",
 	       cpu >= (int)num_possible_cpus() ? 's' : cpu + '0');
 	for_each_online_cpu(cpu) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+		struct timer_list *pt = &per_cpu(trigger_timer, cpu);
+#else
+
 		struct waste_timer *wt = &per_cpu(trigger_timer, cpu);
 		struct timer_list *pt = &wt->timer;
+#endif
 
 		if (!cpumask_test_cpu(cpu, &cpu_mask)) {
 			continue;
@@ -1594,8 +1615,12 @@ static int timer_cmd(char *p)
 		if (percent == 0) {
 			continue;
 		}
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+		setup_timer(pt, waste_timer_func, percent);
+#else
 		wt->percent = percent;
 		timer_setup(pt, waste_timer_func, 0);
+#endif
 		pt->expires = jiffies + msecs_to_jiffies(100);
 		add_timer_on(pt, cpu);
 	}
@@ -1673,7 +1698,7 @@ static int bug_on_firq_cmd(char *p)
 	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
-	avm_request_fiq_on(cpumask_of(cpu), pin, bug_on_firq_callback, 0, "core_debug_bug_on_test", 0);
+	avm_request_fiq_on(cpu, pin, bug_on_firq_callback, 0, "core_debug_bug_on_test", 0);
 	avm_gic_fiq_raise_irq(pin);
 
 	/* should never be reached, because bug on is triggered inside the firq-callback */
@@ -1693,7 +1718,7 @@ static int kcrash_firq_cmd(char *p)
 	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
-	avm_request_fiq_on(cpumask_of(cpu), pin, kcrash_firq_callback, 0, "core_debug_kcrash_test", 0);
+	avm_request_fiq_on(cpu, pin, kcrash_firq_callback, 0, "core_debug_kcrash_test", 0);
 	avm_gic_fiq_raise_irq(pin);
 
 	/* should never be reached, because crash is triggered inside the firq-callback */
@@ -1713,7 +1738,7 @@ static int panic_firq_cmd(char *p)
 	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
-	avm_request_fiq_on(cpumask_of(cpu), pin, panic_firq_callback, 0, "core_debug_panic_test", 0);
+	avm_request_fiq_on(cpu, pin, panic_firq_callback, 0, "core_debug_panic_test", 0);
 	avm_gic_fiq_raise_irq(pin);
 
 	/* should never be reached, because panic is called inside the firq-callback */
@@ -1739,10 +1764,13 @@ static int stackfail_cmd(char *p __maybe_unused)
 
 	pr_err("%s before: %10ph\n", __func__, test);
 #if __GNUC__ >= 7
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
 #endif
 	/*--- gewolltes Stack-zerschreiben um __stack_chk_fail()-Ausgabe zu testen: ---*/
 	memset(test, 0xEE, 10);
 #if __GNUC__ >= 7
+#pragma GCC pop_options
 #endif
 	pr_err("%s after: %10ph\n", __func__, test);
 	return 0;

@@ -270,11 +270,7 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
  * are available, independent of CONFIG_AVM_RTE.  For use in crash and
  * watchdog handlers, and core code which is called by those.
  */
-#ifdef CONFIG_HAVE_AVM_RTE
-#  define __raw_is_rte_context             ___rte_func(is_avm_rte)
-#else
-#  define __raw_is_rte_context()           0
-#endif
+#define __raw_is_rte_context             ___rte_func(is_avm_rte)
 #define __raw_rte_down_trylock           ___rte_func(down_trylock)
 #define __raw_rte_down                   ___rte_func(down)
 #define __raw_rte_up                     ___rte_func(up)

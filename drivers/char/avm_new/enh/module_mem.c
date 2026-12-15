@@ -12,7 +12,6 @@
 #include <linux/env.h>
 #include <linux/version.h>
 #include <linux/kmemleak.h>
-#include <linux/random.h>
 
 #include <asm-generic/sections.h>
 #include <asm/pgtable.h>
@@ -416,42 +415,10 @@ static __init void free_space(unsigned long base, unsigned long size)
 
 #else
 
-#define MODULE_MEM_ASLR_MAX_TRIES 10
-
-#if IS_ENABLED(CONFIG_RANDOMIZE_BASE) && \
-	IS_ENABLED(CONFIG_MIPS) && CONFIG_RANDOMIZE_BASE_MIN_ADDR
-static __init unsigned long alloc_space(unsigned long size)
-{
-	unsigned int i;
-	unsigned long min_addr, req_base, base = 0;
-
-	min_addr = CONFIG_RANDOMIZE_BASE_MIN_ADDR;
-	for (i = 0; i < MODULE_MEM_ASLR_MAX_TRIES; ++i) {
-		if (base)
-			free_bootmem(base, size);
-
-		req_base = get_random_long();
-
-		req_base &= CONFIG_RANDOMIZE_BASE_MAX_OFFSET - 1;
-		req_base += min_addr;
-		req_base = PAGE_ALIGN(req_base);
-		req_base = CPHYSADDR(req_base);
-
-		base = CPHYSADDR(__alloc_bootmem_nopanic(size, PAGE_SIZE, req_base));
-		if (base == req_base)
-			return base;
-	}
-
-	pr_warn("%s randomized allocation failed, returning a predictable address\n",
-		__func__);
-	return base;
-}
-#else
 static __init unsigned long alloc_space(unsigned long size)
 {
 	return CPHYSADDR(alloc_bootmem_pages(size));
 }
-#endif
 
 static __init void free_space(unsigned long base, unsigned long size)
 {

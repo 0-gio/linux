@@ -33,20 +33,7 @@ static volatile unsigned long panic_handle_use = 0;
 #define STATIC_ZBUFFER_LEN_CRYPT (STATIC_ZBUFFER_LEN + 4)
 static unsigned char static_z_Buffer[STATIC_ZBUFFER_LEN_CRYPT];
 
-#define PANIC_LOG_WRKSPC_SIZE 268000
-static char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct tffs_fops_handle {
-	struct tffs_core_handle *core_handle;
-	unsigned int init_flag;
-	unsigned char *z_Buffer;
-	unsigned int z_length;
-	z_stream stream;
-};
-
-static int write_segment(struct tffs_fops_handle *handle, size_t to_write, unsigned int final)
+int write_segment(struct tffs_fops_handle *handle, size_t to_write, unsigned int final)
 {
 	int result;
 
@@ -292,7 +279,7 @@ err_out:
 	return NULL;
 }
 
-static int tffs_open(struct inode *inode, struct file *filp)
+int tffs_open(struct inode *inode, struct file *filp)
 {
 	struct tffs_fops_handle *handle;
 	int minor = MINOR(inode->i_rdev);
@@ -328,7 +315,7 @@ static int tffs_open(struct inode *inode, struct file *filp)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int tffs_flush(struct file *filp, fl_owner_t id)
+int tffs_flush(struct file *filp, fl_owner_t id)
 {
 	int status, result;
 	struct tffs_fops_handle *handle;
@@ -479,7 +466,7 @@ err_out:
 	return (result != 0) ? result : status;
 }
 
-static int tffs_release(struct inode *inode, struct file *filp)
+int tffs_release(struct inode *inode, struct file *filp)
 {
 	struct tffs_fops_handle *handle;
 	int result;
@@ -565,8 +552,7 @@ err_out:
 	return (result == 0) ? total_read : result;
 }
 
-static ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length,
-			 loff_t *offp)
+ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp)
 {
 	ssize_t total_read;
 	int result;
@@ -684,8 +670,7 @@ err_out:
 	return (result == 0) ? written : result;
 }
 
-static ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length,
-			  loff_t *offp)
+ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp)
 {
 	int result;
 	ssize_t written;
@@ -725,8 +710,7 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
-		      unsigned long argv)
+int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv)
 {
 	struct _tffs_cmd tffs_cmd;
 	unsigned char *buffer;
@@ -892,8 +876,7 @@ err_out:
 	return result;
 }
 
-static long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param,
-				unsigned long argv)
+long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param, unsigned long argv)
 {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 20)
 	return tffs_ioctl(filp->f_dentry->d_inode, filp, ioctl_param, argv);
@@ -901,13 +884,3 @@ static long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param,
 	return tffs_ioctl(filp->f_path.dentry->d_inode, filp, ioctl_param, argv);
 #endif
 }
-
-struct file_operations tffs_fops = {
-	.owner   = THIS_MODULE,
-	.open    = tffs_open,
-	.flush   = tffs_flush,
-	.release = tffs_release,
-	.read    = tffs_read,
-	.write   = tffs_write,
-	.unlocked_ioctl = tffs_unlocked_ioctl,
-};

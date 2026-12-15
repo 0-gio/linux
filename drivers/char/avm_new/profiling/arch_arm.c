@@ -35,8 +35,15 @@
 
 #if defined(PROFILING_PERFORMANCE_COUNTER_SUPPORT)
 
-#if defined(CONFIG_AVM_FASTIRQ) && defined(CONFIG_ARCH_ARM_QCOM)
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+#else
+#ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_tz.h>
+#else
+#include <mach/avm_tz.h>
+#endif
+#endif
 #endif
 
 static void arm_profiling_special_enable(enum _simple_profile_enable_mode on,
@@ -1235,14 +1242,19 @@ arm_profiling_special_enable(enum _simple_profile_enable_mode on,
 					 (smp_call_func_t)arm_profiling_perfcnt_per_cpu,
 					 (void *)on, true);
 	}
-#if defined(CONFIG_AVM_FASTIRQ) && defined(CONFIG_ARCH_ARM_QCOM)
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+#else
 	{
-		if (!(avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ)) {
+		uint32_t version, modified;
+
+		if (avm_get_tz_version(&version, &modified)) {
 			pr_err("[%s] No AVM TZ found, profiling not possible\n",
 			       __func__);
 			return;
 		}
 	}
+#endif
 #endif
 #if defined(PROFILING_IN_FIQ)
 	/*--- ohne Codetrace wird nur Performance-Counter-Statistik getraced - relaxtes triggern ---*/

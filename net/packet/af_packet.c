@@ -52,6 +52,11 @@
  *
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/types.h>
 #include <linux/mm.h>
 #include <linux/capability.h>
@@ -1787,7 +1792,6 @@ static int packet_rcv_spkt(struct sk_buff *skb, struct net_device *dev,
 {
 	struct sock *sk;
 	struct sockaddr_pkt *spkt;
-	struct packet_sock *po;
 
 	/*
 	 *	When we registered the protocol we saved the socket in the data
@@ -1795,7 +1799,6 @@ static int packet_rcv_spkt(struct sk_buff *skb, struct net_device *dev,
 	 */
 
 	sk = pt->af_packet_priv;
-	po = pkt_sk(sk);
 
 	/*
 	 *	Yank back the headers [hope the device set this
@@ -1808,7 +1811,7 @@ static int packet_rcv_spkt(struct sk_buff *skb, struct net_device *dev,
 	 *	so that this procedure is noop.
 	 */
 
-	if (!(po->pkt_type & (1 << skb->pkt_type)))
+	if (skb->pkt_type == PACKET_LOOPBACK)
 		goto out;
 
 	if (!net_eq(dev_net(dev), sock_net(sk)))
@@ -1849,6 +1852,41 @@ out:
 oom:
 	return 0;
 }
+
+/*
+*  Intel Extension:
+*   Pass information received in cmsg to the skb
+*/ 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+static int packet_cmsg_send(struct sk_buff *skb, struct msghdr *msg){
+    struct cmsghdr *cmsg;
+
+    for (cmsg = CMSG_FIRSTHDR(msg); cmsg; cmsg = CMSG_NXTHDR(msg, cmsg)) {
+        if (!CMSG_OK(msg, cmsg))
+                return -EINVAL;
+        if (cmsg->cmsg_level != SOL_PACKET)
+                continue;
+        switch (cmsg->cmsg_type) {
+
+            case TI_AUXDATA:
+            {
+                struct ti_auxdata *ti_aux;
+                if (cmsg->cmsg_len != CMSG_LEN(sizeof(struct ti_auxdata)))
+                        return -EINVAL;
+                ti_aux = (struct ti_auxdata *)CMSG_DATA(cmsg);
+                /* Now copy supported TI auxilliary data to skb */
+#ifdef CONFIG_TI_META_DATA
+                skb->ti_meta_info = ti_aux->ti_meta_info;
+                skb->ti_meta_info2 = ti_aux->ti_meta_info2;
+#endif
+                break;
+            }
+        }
+    }
+
+    return 0;
+}
+#endif
 
 
 /*
@@ -1964,6 +2002,14 @@ retry:
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (pkt_sk(sk)->ti_auxdata) {
+        if((err = packet_cmsg_send(skb, msg))){
+            goto out_unlock;
+        }
+    }
+#endif
+
 	sock_tx_timestamp(sk, sockc.tsflags, &skb_shinfo(skb)->tx_flags);
 
 	if (unlikely(extra_len == 4))
@@ -2046,11 +2092,11 @@ static int packet_rcv(struct sk_buff *skb, struct net_device *dev,
 	unsigned int snaplen, res;
 	bool is_drop_n_account = false;
 
+	if (skb->pkt_type == PACKET_LOOPBACK)
+		goto drop;
+
 	sk = pt->af_packet_priv;
 	po = pkt_sk(sk);
-
-	if (!(po->pkt_type & (1 << skb->pkt_type)))
-		goto drop;
 
 	if (!net_eq(dev_net(dev), sock_net(sk)))
 		goto drop;
@@ -2163,7 +2209,8 @@ static int tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
 	int skb_len = skb->len;
 	unsigned int snaplen, res;
 	unsigned long status = TP_STATUS_USER;
-	unsigned short macoff, netoff, hdrlen;
+	unsigned short macoff, hdrlen;
+	unsigned int netoff;
 	struct sk_buff *copy_skb = NULL;
 	struct timespec ts;
 	__u32 ts_status;
@@ -2177,11 +2224,11 @@ static int tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
 	BUILD_BUG_ON(TPACKET_ALIGN(sizeof(*h.h2)) != 32);
 	BUILD_BUG_ON(TPACKET_ALIGN(sizeof(*h.h3)) != 48);
 
+	if (skb->pkt_type == PACKET_LOOPBACK)
+		goto drop;
+
 	sk = pt->af_packet_priv;
 	po = pkt_sk(sk);
-
-	if (!(po->pkt_type & (1 << skb->pkt_type)))
-		goto drop;
 
 	if (!net_eq(dev_net(dev), sock_net(sk)))
 		goto drop;
@@ -2224,6 +2271,12 @@ static int tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
 			do_vnet = true;
 		}
 		macoff = netoff - maclen;
+	}
+	if (netoff > USHRT_MAX) {
+		spin_lock(&sk->sk_receive_queue.lock);
+		po->stats.stats1.tp_drops++;
+		spin_unlock(&sk->sk_receive_queue.lock);
+		goto drop_n_restore;
 	}
 	if (po->tp_version <= TPACKET_V2) {
 		if (macoff + snaplen > po->rx_ring.frame_size) {
@@ -2669,7 +2722,7 @@ static int tpacket_snd(struct packet_sock *po, struct msghdr *msg)
 	}
 	if (likely(saddr == NULL)) {
 		dev	= packet_cached_dev_get(po);
-		proto	= po->num;
+		proto	= READ_ONCE(po->num);
 	} else {
 		err = -EINVAL;
 		if (msg->msg_namelen < sizeof(struct sockaddr_ll))
@@ -2794,6 +2847,14 @@ tpacket_error:
 		__packet_set_status(po, ph, TP_STATUS_SENDING);
 		packet_inc_pending(&po->tx_ring);
 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+        if (po->ti_auxdata) {
+            if ((err = packet_cmsg_send(skb, msg))) {
+                goto out_status;
+            }
+        }
+#endif
+
 		status = TP_STATUS_SEND_REQUEST;
 		err = po->xmit(skb);
 		if (unlikely(err > 0)) {
@@ -2881,7 +2942,7 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
 
 	if (likely(saddr == NULL)) {
 		dev	= packet_cached_dev_get(po);
-		proto	= po->num;
+		proto	= READ_ONCE(po->num);
 	} else {
 		err = -EINVAL;
 		if (msg->msg_namelen < sizeof(struct sockaddr_ll))
@@ -2995,6 +3056,14 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
 
 	if (unlikely(extra_len == 4))
 		skb->no_fcs = 1;
+
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (po->ti_auxdata) {
+        if ((err = packet_cmsg_send(skb, msg))) {
+            goto out_unlock;
+        }
+    }
+#endif
 
 	err = po->xmit(skb);
 	if (err > 0 && (err = net_xmit_errno(err)) != 0)
@@ -3152,7 +3221,7 @@ static int packet_do_bind(struct sock *sk, const char *name, int ifindex,
 			/* prevents packet_notifier() from calling
 			 * register_prot_hook()
 			 */
-			po->num = 0;
+			WRITE_ONCE(po->num, 0);
 			__unregister_prot_hook(sk, true);
 			rcu_read_lock();
 			dev_curr = po->prot_hook.dev;
@@ -3162,17 +3231,17 @@ static int packet_do_bind(struct sock *sk, const char *name, int ifindex,
 		}
 
 		BUG_ON(po->running);
-		po->num = proto;
+		WRITE_ONCE(po->num, proto);
 		po->prot_hook.type = proto;
 
 		if (unlikely(unlisted)) {
 			dev_put(dev);
 			po->prot_hook.dev = NULL;
-			po->ifindex = -1;
+			WRITE_ONCE(po->ifindex, -1);
 			packet_cached_dev_reset(po);
 		} else {
 			po->prot_hook.dev = dev;
-			po->ifindex = dev ? dev->ifindex : 0;
+			WRITE_ONCE(po->ifindex, dev ? dev->ifindex : 0);
 			packet_cached_dev_assign(po, dev);
 		}
 	}
@@ -3300,7 +3369,6 @@ static int packet_create(struct net *net, struct socket *sock, int protocol,
 	mutex_init(&po->pg_vec_lock);
 	po->rollover = NULL;
 	po->prot_hook.func = packet_rcv;
-	po->pkt_type = PACKET_MASK_ANY & ~(1 << PACKET_LOOPBACK);
 
 	if (sock->type == SOCK_PACKET)
 		po->prot_hook.func = packet_rcv_spkt;
@@ -3464,6 +3532,21 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		put_cmsg(msg, SOL_PACKET, PACKET_AUXDATA, sizeof(aux), &aux);
 	}
 
+/*
+* TI extension - Copy TI metadata and other desired layer 2 info 
+* into a cmsg that userspace can read 
+*/
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (pkt_sk(sk)->ti_auxdata) {
+        struct ti_auxdata ti_aux;
+#ifdef CONFIG_TI_META_DATA
+        ti_aux.ti_meta_info = skb->ti_meta_info;
+        ti_aux.ti_meta_info2 = skb->ti_meta_info2;
+#endif
+        put_cmsg(msg, SOL_PACKET, TI_AUXDATA, sizeof(ti_aux), &ti_aux);
+    }
+#endif
+
 	/*
 	 *	Free or return the buffer as appropriate. Again this
 	 *	hides all the races and re-entrancy issues from us.
@@ -3488,7 +3571,7 @@ static int packet_getname_spkt(struct socket *sock, struct sockaddr *uaddr,
 	uaddr->sa_family = AF_PACKET;
 	memset(uaddr->sa_data, 0, sizeof(uaddr->sa_data));
 	rcu_read_lock();
-	dev = dev_get_by_index_rcu(sock_net(sk), pkt_sk(sk)->ifindex);
+	dev = dev_get_by_index_rcu(sock_net(sk), READ_ONCE(pkt_sk(sk)->ifindex));
 	if (dev)
 		strlcpy(uaddr->sa_data, dev->name, sizeof(uaddr->sa_data));
 	rcu_read_unlock();
@@ -3504,16 +3587,18 @@ static int packet_getname(struct socket *sock, struct sockaddr *uaddr,
 	struct sock *sk = sock->sk;
 	struct packet_sock *po = pkt_sk(sk);
 	DECLARE_SOCKADDR(struct sockaddr_ll *, sll, uaddr);
+	int ifindex;
 
 	if (peer)
 		return -EOPNOTSUPP;
 
+	ifindex = READ_ONCE(po->ifindex);
 	sll->sll_family = AF_PACKET;
-	sll->sll_ifindex = po->ifindex;
-	sll->sll_protocol = po->num;
+	sll->sll_ifindex = ifindex;
+	sll->sll_protocol = READ_ONCE(po->num);
 	sll->sll_pkttype = 0;
 	rcu_read_lock();
-	dev = dev_get_by_index_rcu(sock_net(sk), po->ifindex);
+	dev = dev_get_by_index_rcu(sock_net(sk), ifindex);
 	if (dev) {
 		sll->sll_hatype = dev->type;
 		sll->sll_halen = dev->addr_len;
@@ -3827,6 +3912,20 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 		release_sock(sk);
 		return 0;
 	}
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    case TI_AUXDATA:
+    {
+        int val;
+
+		if (optlen < sizeof(val))
+			return -EINVAL;
+		if (copy_from_user(&val, optval, sizeof(val)))
+			return -EFAULT;
+
+        po->ti_auxdata = !!val;
+        return 0;
+    }
+#endif
 	case PACKET_ORIGDEV:
 	{
 		int val;
@@ -3923,15 +4022,6 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 		po->xmit = val ? packet_direct_xmit : dev_queue_xmit;
 		return 0;
 	}
-	case PACKET_RECV_TYPE: {
-		unsigned int val;
-		if (optlen != sizeof(val))
-			return -EINVAL;
-		if (copy_from_user(&val, optval, sizeof(val)))
-			return -EFAULT;
-		po->pkt_type = val & ~BIT(PACKET_LOOPBACK);
-		return 0;
-	}
 	default:
 		return -ENOPROTOOPT;
 	}
@@ -3978,18 +4068,16 @@ static int packet_getsockopt(struct socket *sock, int level, int optname,
 	case PACKET_AUXDATA:
 		val = po->auxdata;
 		break;
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    case TI_AUXDATA:
+        val = po->ti_auxdata;
+        break;
+#endif
 	case PACKET_ORIGDEV:
 		val = po->origdev;
 		break;
 	case PACKET_VNET_HDR:
 		val = po->has_vnet_hdr;
-		break;
-	case PACKET_RECV_TYPE:
-		if (len > sizeof(unsigned int))
-			len = sizeof(unsigned int);
-		val = po->pkt_type;
-
-		data = &val;
 		break;
 	case PACKET_VERSION:
 		val = po->tp_version;
@@ -4109,7 +4197,7 @@ static int packet_notifier(struct notifier_block *this,
 				}
 				if (msg == NETDEV_UNREGISTER) {
 					packet_cached_dev_reset(po);
-					po->ifindex = -1;
+					WRITE_ONCE(po->ifindex, -1);
 					if (po->prot_hook.dev)
 						dev_put(po->prot_hook.dev);
 					po->prot_hook.dev = NULL;
@@ -4412,7 +4500,7 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
 	was_running = po->running;
 	num = po->num;
 	if (was_running) {
-		po->num = 0;
+		WRITE_ONCE(po->num, 0);
 		__unregister_prot_hook(sk, false);
 	}
 	spin_unlock(&po->bind_lock);
@@ -4445,7 +4533,7 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
 
 	spin_lock(&po->bind_lock);
 	if (was_running) {
-		po->num = num;
+		WRITE_ONCE(po->num, num);
 		register_prot_hook(sk);
 	}
 	spin_unlock(&po->bind_lock);
@@ -4614,8 +4702,8 @@ static int packet_seq_show(struct seq_file *seq, void *v)
 			   s,
 			   atomic_read(&s->sk_refcnt),
 			   s->sk_type,
-			   ntohs(po->num),
-			   po->ifindex,
+			   ntohs(READ_ONCE(po->num)),
+			   READ_ONCE(po->ifindex),
 			   po->running,
 			   atomic_read(&s->sk_rmem_alloc),
 			   from_kuid_munged(seq_user_ns(seq), sock_i_uid(s)),

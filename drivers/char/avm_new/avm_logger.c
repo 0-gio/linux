@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2017-2019 AVM GmbH <fritzbox_info@avm.de> */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/spinlock.h>
@@ -13,6 +16,7 @@
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/clock.h>
 #endif
+#pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
 #include "avm_sammel.h"
@@ -105,15 +109,17 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
 			    plogpriv, (void *)_RET_IP_);
 		return NULL;
 	}
-	rte_spin_lock_irqsave(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&avm_logger_lock, flags);
 	if (plogpriv->magic != LOGGER_MAGIC) {
-		rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
 		pr_err("[avm_logger]%s: invalid handle %p on %pS\n", __func__,
 		       plogpriv, (void *)_RET_IP_);
 		return NULL;
 	}
 	__get_logger_handle(plogpriv);
-	rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+	(&avm_logger_lock, flags);
 	return plogpriv;
 }
 
@@ -153,9 +159,10 @@ static void put_logger_handle(struct _logger_priv *plogpriv)
 {
 	unsigned long flags;
 
-	rte_spin_lock_irqsave(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&avm_logger_lock, flags);
 	if (plogpriv->magic != LOGGER_MAGIC) {
-		rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
 		pr_err("[avm_logger]%s: invalid handle %p\n", __func__,
 		       plogpriv);
 		dump_stack();
@@ -165,15 +172,18 @@ static void put_logger_handle(struct _logger_priv *plogpriv)
 		    atomic_read(&plogpriv->ref_count), (void *)_RET_IP_);
 	/*--- atomic_sub_and_test() returns true if the result is 0, or false for all other ---*/
 	if (atomic_sub_and_test(1, &plogpriv->ref_count) == false) {
-		rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
 		return;
 	}
 	DBG_LOG_TRC("%s(%p) - free all\n", __func__, plogpriv);
 	plogpriv->magic = 0;
 	list_del(&plogpriv->list);
-	rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+	(&avm_logger_lock, flags);
 	/*--- all free's only in kthread-context ---*/
-	rte_schedule_work(&plogpriv->workitem_free_logger);
+	__BUILD_AVM_CONTEXT_FUNC(
+		schedule_work(&plogpriv->workitem_free_logger));
 }
 
 /**
@@ -448,7 +458,7 @@ static int s_show(struct seq_file *m, void *p)
 	unsigned int cpu = 0;
 	unsigned long long ts_nsec = 0;
 
-	rte_spin_lock_irqsave(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
 	if (plogpriv->proc_last_read_pos != plogpriv->proc_read_pos) {
 		lost = 1;
 	}
@@ -456,7 +466,8 @@ static int s_show(struct seq_file *m, void *p)
 					   textbuf, sizeof(textbuf), &cpu,
 					   &ts_nsec, plogpriv->proc_marker);
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
-	rte_spin_unlock_irqrestore(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&plogpriv->lock, flags);
 	if (lost) {
 		seq_puts(
 			m,
@@ -498,7 +509,7 @@ static int proc_logger_open(struct inode *inode, struct file *file)
 		 proc_name);
 	DBG_LOG_TRC("%s: '%s' '%s' -> '%s'\n", __func__, path, proc_name,
 		    fullpath);
-	rte_spin_lock_irqsave(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avm_logger_lock, flags));
 	list_for_each_entry(plogpriv, &avm_logger_list, list) {
 		if (strcmp(plogpriv->log_name, fullpath) == 0) {
 			cr = 0, found = 1;
@@ -516,7 +527,8 @@ static int proc_logger_open(struct inode *inode, struct file *file)
 	if (found) {
 		__get_logger_handle(plogpriv);
 	}
-	rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(
+		spin_unlock_irqrestore(&avm_logger_lock, flags));
 	if (found == 0) {
 		return -ENODEV;
 	}
@@ -525,10 +537,11 @@ static int proc_logger_open(struct inode *inode, struct file *file)
 	}
 	plogpriv->proc_marker = cr;
 	plogpriv->proc_read_eof = 0;
-	rte_spin_lock_irqsave(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
 	plogpriv->proc_read_pos = plogpriv->first_valid_tag;
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
-	rte_spin_unlock_irqrestore(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+				(&plogpriv->lock, flags);
 	/*
 	 * We keep iterator in m->private, since normal case is to
 	 * s_start from where we left off, so we avoid doing
@@ -648,9 +661,10 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name,
 	INIT_WORK(&plogpriv->workitem_free_logger, free_logger_wq);
 	atomic_set(&plogpriv->ref_count, 1);
 
-	rte_spin_lock_irqsave(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avm_logger_lock, flags));
 	list_add(&plogpriv->list, &avm_logger_list);
-	rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(
+		spin_unlock_irqrestore(&avm_logger_lock, flags));
 
 	DBG_LOG_TRC("%s handle=%p done\n", __func__, plogpriv);
 	return plogpriv;
@@ -682,12 +696,12 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv,
 #define nonlinux_context 0
 #endif /*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
-	ts_nsec = rte_local_clock();
+	ts_nsec = local_clock();
 	cpu = get_cpu();
 	if (nonlinux_context) {
 		cpu |= ((nonlinux_context - 1) << 4) | 0x80;
 	}
-	rte_spin_lock_irqsave(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
 	text_len = vscnprintf(plogpriv->textbuf, sizeof(plogpriv->textbuf), fmt,
 			      args);
 	if ((plogpriv->logger_flag & logger_no_printk_trace) == 0) {
@@ -697,7 +711,8 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv,
 	text_len -= text - plogpriv->textbuf;
 
 	append_tag(plogpriv, text, text_len, cpu, ts_nsec);
-	rte_spin_unlock_irqrestore(&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&plogpriv->lock, flags);
 	put_cpu();
 	return text_len;
 }
@@ -731,10 +746,11 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs,
 	 */
 
 #if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
-	if (!rte_spin_trylock_irqsave(&rs->lock, flags))
+	if (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(&rs->lock, flags))
 		return 0;
 #else
-	if (!rte_raw_spin_trylock_irqsave(&rs->lock, flags))
+	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave)(&rs->lock,
+								flags))
 		return 0;
 #endif
 	if (!rs->begin)
@@ -758,9 +774,9 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs,
 		ret = 0;
 	}
 #if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
-	rte_spin_unlock_irqrestore(&rs->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&rs->lock, flags);
 #else
-	rte_raw_spin_unlock_irqrestore(&rs->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&rs->lock, flags);
 #endif
 	return ret;
 }

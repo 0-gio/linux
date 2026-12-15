@@ -5,15 +5,23 @@
  *   description: generic avm_event source for ethernet device drivers
  */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/env.h>
 #include <linux/of.h>
+#pragma GCC pop_options
 
 #if defined(CONFIG_AVM_POWER)
+#if __has_include(<avm/power/power.h>)
 #include <avm/power/power.h>
+#else
+#include <linux/avm_power.h>
+#endif
 #endif
 
 #if defined(CONFIG_AVM_EVENT)

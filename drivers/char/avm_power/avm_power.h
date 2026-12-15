@@ -21,7 +21,11 @@
 #define _AVM_POWER_H_
 
 #if IS_ENABLED(CONFIG_AVM_EVENT)
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #endif/*--- #if IS_ENABLED(CONFIG_AVM_EVENT) ---*/
 
 /*--- #define AVM_POWER_DEBUG ---*/

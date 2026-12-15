@@ -20,7 +20,11 @@
 #define __linux_avm_power_h__
 
 #if defined(CONFIG_AVM_EVENT_20)
+#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
+#else
+#include <linux/avm_event.h>
+#endif
 #endif /*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
 #include <linux/kernel.h>
 #include <linux/smp.h>

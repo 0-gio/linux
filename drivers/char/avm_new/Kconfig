@@ -154,13 +154,4 @@ config AVM_COMPANION_PANIC
 	    react to panics of the companion CPUs as notified by them by
 	    panicking.
 
-config AVM_DT_URLADER_ENV
-       bool "AVM Urlader environment via Device Tree"
-       default n
-       help
-	   This option enables access to the AVM bootloader (Urlader)
-           environment, which is stored in the device tree, using the usual
-           "/proc/sys/urlader" path. Enabling this driver at runtime
-           disables and replaces TFFS, which would otherwise provide
-           "/proc/sys/urlader"
 endmenu

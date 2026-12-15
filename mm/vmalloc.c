@@ -31,6 +31,7 @@
 #include <linux/compiler.h>
 #include <linux/llist.h>
 #include <linux/bitops.h>
+#include <linux/overflow.h>
 
 #include <asm/uaccess.h>
 #include <asm/tlbflush.h>
@@ -1498,7 +1499,7 @@ static void __vunmap(const void *addr, int deallocate_pages)
 			addr))
 		return;
 
-	area = find_vmap_area((unsigned long)addr)->vm;
+	area = find_vm_area(addr);
 	if (unlikely(!area)) {
 		WARN(1, KERN_ERR "Trying to vfree() nonexistent vm area (%p)\n",
 				addr);
@@ -2173,6 +2174,7 @@ finished:
  *	@vma:		vma to cover
  *	@uaddr:		target user address to start at
  *	@kaddr:		virtual address of vmalloc kernel memory
+ *	@pgoff:		offset from @kaddr to start at
  *	@size:		size of map area
  *
  *	Returns:	0 for success, -Exxx on failure
@@ -2185,9 +2187,15 @@ finished:
  *	Similar to remap_pfn_range() (see mm/memory.c)
  */
 int remap_vmalloc_range_partial(struct vm_area_struct *vma, unsigned long uaddr,
-				void *kaddr, unsigned long size)
+				void *kaddr, unsigned long pgoff,
+				unsigned long size)
 {
 	struct vm_struct *area;
+	unsigned long off;
+	unsigned long end_index;
+
+	if (check_shl_overflow(pgoff, PAGE_SHIFT, &off))
+		return -EINVAL;
 
 	size = PAGE_ALIGN(size);
 
@@ -2201,8 +2209,10 @@ int remap_vmalloc_range_partial(struct vm_area_struct *vma, unsigned long uaddr,
 	if (!(area->flags & VM_USERMAP))
 		return -EINVAL;
 
-	if (kaddr + size > area->addr + get_vm_area_size(area))
+	if (check_add_overflow(size, off, &end_index) ||
+	    end_index > get_vm_area_size(area))
 		return -EINVAL;
+	kaddr += off;
 
 	do {
 		struct page *page = vmalloc_to_page(kaddr);
@@ -2241,7 +2251,7 @@ int remap_vmalloc_range(struct vm_area_struct *vma, void *addr,
 						unsigned long pgoff)
 {
 	return remap_vmalloc_range_partial(vma, vma->vm_start,
-					   addr + (pgoff << PAGE_SHIFT),
+					   addr, pgoff,
 					   vma->vm_end - vma->vm_start);
 }
 EXPORT_SYMBOL(remap_vmalloc_range);
@@ -2730,33 +2740,25 @@ static const struct file_operations proc_vmalloc_operations = {
 
 static int __init proc_vmalloc_init(void)
 {
-	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
-		return 0;
 	proc_create("vmallocinfo", S_IRUSR, NULL, &proc_vmalloc_operations);
 	return 0;
 }
 module_init(proc_vmalloc_init);
 
-#endif
-
 #if defined(CONFIG_AVM_ENHANCED)
-/**
- */
-static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr)
-{
+static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr) {
 	struct rb_node *n = vmap_area_root.rb_node;
 
 	while (n) {
 		struct vmap_area *va;
-
-		if (!virt_addr_valid(n)) {
+		if(!virt_addr_valid(n)) {
 			return NULL;
 		}
 		va = rb_entry(n, struct vmap_area, rb_node);
-		if (!virt_addr_valid(va)) {
+		if(!virt_addr_valid(va)) {
 			return NULL;
 		}
-		if ((addr >= va->va_start) && (addr < va->va_end)) {
+		if((addr >= va->va_start) && (addr < va->va_end)) {
 			return va;
 		}
 		if (addr < va->va_start)
@@ -2767,24 +2769,24 @@ static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr)
 	return NULL;
 }
 /**
- * @brief get vmalloc-area-infos if addr in range
+ * get vmalloc-area-infos if addr in range 
  * @return va_start (zero if not exist)
  */
-unsigned long get_vmap_area(unsigned long addr,
-			    unsigned long *caller,
-			    unsigned long *size,
-			    unsigned long *vm_flags)
-{
+unsigned long get_vmap_area(unsigned long addr, 
+							   unsigned long *caller,
+							   unsigned long *size, 
+							   unsigned long *vm_flags 
+							   ) {
 	unsigned long flags;
 	unsigned long _size = 0, _caller = 0, _va_start = 0, _vm_flags = 0;
 	struct vmap_area *va;
 
-	if (!spin_trylock_irqsave(&vmap_area_lock, flags)) {
+	if(!spin_trylock_irqsave(&vmap_area_lock, flags)) {
 		return 0;
 	}
 	va = __is_addr_in_vmap_area(addr);
-	if (va && (va->flags & VM_VM_AREA)) {
-		if (virt_addr_valid(va->vm)) {
+	if(va && (va->flags & VM_VM_AREA)) {
+		if(virt_addr_valid(va->vm)) {
 			_caller	  = (unsigned long)va->vm->caller;
 			_vm_flags = va->vm->flags;
 		}
@@ -2793,38 +2795,10 @@ unsigned long get_vmap_area(unsigned long addr,
 	}
 	spin_unlock_irqrestore(&vmap_area_lock, flags);
 
-	if (caller)
-		*caller  = _caller;
-	if (size)
-		*size     = _size;
-	if (vm_flags)
-		*vm_flags = _vm_flags;
+	if(caller)	   *caller  = _caller;
+	if(size)	   *size     = _size;
+	if(vm_flags)   *vm_flags = _vm_flags;
 	return _va_start;
 }
-/**
- * @brief get vmalloc-used in bytes
- * return: < 0 can't get spinlock
- */
-int get_used_vmalloc_mem(void)
-{
-	int size = 0;
-	unsigned long flags;
-	struct vmap_area *va;
-
-	if (!spin_trylock_irqsave(&vmap_area_lock, flags)) {
-		return -1;
-	}
-	list_for_each_entry(va, &vmap_area_list, list) {
-		if (va && (va->flags & VM_VM_AREA)) {
-			if (virt_addr_valid(va->vm)) {
-				if (va->vm->flags & VM_ALLOC) {
-					size += va->va_end - va->va_start;
-				}
-			}
-		}
-	}
-	spin_unlock_irqrestore(&vmap_area_lock, flags);
-	return size;
-}
 #endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
+#endif/*--- #ifdef CONFIG_PROC_FS ---*/

@@ -7,12 +7,16 @@
  */
 
 #if defined(__KERNEL__)
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/semaphore.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/types.h>
+#pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_mempool.h>
@@ -43,6 +47,7 @@
 #define yield_spin_lock_init(a)
 #define yield_is_avm_rte() 0
 #define yield_panic(args...)
+#define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 #define dump_stack()
 #define max(a, b)                                                              \
 	({                                                                     \
@@ -75,6 +80,8 @@ static void no_printk(const char *format __attribute__((unused)), ...)
  * Offline-Test-Tool - EOF
  */
 #endif /*--- #else ---*/ /*--- #if !defined(__KERNEL__) ---*/
+
+#if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ)
 
 #if defined(__KERNEL__)
 #include "avm_sammel.h"
@@ -383,7 +390,7 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 	unsigned long table_elements = pmp->act_entries + 100;
 
 	check_complete_memory_pool(pmp);
-	if (!is_rte_context()) {
+	if (!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 		pmp_proc = kzalloc(sizeof(struct _memorypool_proc) +
 					   sizeof(struct _memory_list) *
 						   table_elements,
@@ -393,7 +400,7 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 		}
 		memtable = (struct _memory_list *)(pmp_proc + 1);
 	}
-	rte_spin_lock_irqsave(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&pmp->memlock, flags);
 	/*--- im geschuetzten Bereich schnell alle Eintrage uebertragen ---*/
 	memlist = pmp->memlist_anchor;
 	while (memlist) {
@@ -444,7 +451,7 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 		memlist = memlist->u.next;
 		entry_idx++;
 	}
-	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&pmp->memlock, flags);
 
 	if (_pmp_proc) {
 		/**
@@ -682,7 +689,7 @@ static struct _memory_list *get_memory(struct _memory_pool *pmp,
 			memlist->caller = caller;
 #endif /*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
 #if defined(MY_TESTMEMPOOL)
-			if (!is_rte_context()) {
+			if (!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 				snprintf(memlist->comm_name,
 					 sizeof(memlist->comm_name), "[%s]",
 					 current->comm);
@@ -741,7 +748,7 @@ static int put_memory(struct _memory_pool *pmp, struct _memory_list *entry)
 	if (CHECK_MEMORY_ENTRY(use) == 0) {
 		char *name = NULL;
 
-		if (!is_rte_context()) {
+		if (!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 			name = current->comm;
 		}
 		DBG_ERR("%s error: invalid memorypool(%s)-entry %p [%s]\n",
@@ -808,7 +815,7 @@ void *simplemempool_alloc_init(const char *name, unsigned int pool_size)
 	struct _memory_list *anchor;
 	struct _memory_pool *pmp = NULL;
 
-	if (is_rte_context()) {
+	if (__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 		pr_err("\n%s GREAT-ERROR: do not use in Yield-Context\n",
 		       __func__);
 		return NULL;
@@ -826,7 +833,7 @@ void *simplemempool_alloc_init(const char *name, unsigned int pool_size)
 	}
 	pmp->pool_size = pool_size;
 	pmp->poolname = (char *)(pmp + 1);
-	rte_spin_lock_init(&pmp->memlock);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_init)(&pmp->memlock);
 	if (name) {
 		strcpy(pmp->poolname, name);
 	}
@@ -852,7 +859,7 @@ void simplemempool_alloc_exit(void *_pmp)
 	struct _memory_pool *pmp = (struct _memory_pool *)_pmp;
 	int try_cnt = 5;
 
-	if (is_rte_context()) {
+	if (__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 		pr_err("\n%s GREAT-ERROR: do not use in Yield-Context\n",
 		       __func__);
 		return;
@@ -879,7 +886,7 @@ static void simplemempool_dump(void *_pmp)
 {
 	struct _memory_pool *pmp = (struct _memory_pool *)_pmp;
 
-	if (!is_rte_context() && pmp) {
+	if (!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)() && pmp) {
 		dump_memory_pool("Memorypool", pmp, NULL, 0);
 	}
 }
@@ -899,7 +906,7 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 		return NULL;
 	}
 	atomic_add(1, &pmp->linkcount);
-	rte_spin_lock_irqsave(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&pmp->memlock, flags);
 	/*--- best-Match-Suche, wenn Erster nicht frei bzw Erster kleiner als die Haelfte des Pools ---*/
 	best_match =
 		CHECK_MEMORY_USED(atomic_read(&pmp->memlist_anchor->used)) ||
@@ -907,7 +914,7 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 	/*--- best_match = 1; ---*/
 	mementry =
 		get_memory(pmp, pmp->memlist_anchor, size, best_match, caller);
-	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&pmp->memlock, flags);
 	if (mementry == NULL) {
 		char txt[256];
 
@@ -918,7 +925,7 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 		if (pmp->failed++ < 10) {
 			dump_memory_pool(txt, pmp, NULL, 1);
 		} else {
-			rte_panic(txt);
+			__BUILD_AVM_CONTEXT_FUNC(panic)(txt);
 		}
 		atomic_sub(1, &pmp->linkcount);
 		return mementry;
@@ -951,9 +958,9 @@ void simplemempool_free(void *_pmp, const void *ptr, void *caller)
 	}
 	mementry = ((struct _memory_list *)ptr) - 1;
 	DBG_TRC("%s(%p)\n", __func__, mementry);
-	rte_spin_lock_irqsave(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&pmp->memlock, flags);
 	ret = put_memory(pmp, mementry);
-	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&pmp->memlock, flags);
 	if (ret) {
 		int in_pool_area =
 			PTR_IN_AREA(ptr, pmp->memlist_anchor, pmp->pool_size);
@@ -987,14 +994,14 @@ int simplemempool_size(void *_pmp, const void *ptr)
 		return size;
 	}
 	mementry = ((struct _memory_list *)ptr) - 1;
-	rte_spin_lock_irqsave(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&pmp->memlock, flags);
 	use = atomic_read(&mementry->used);
 	if (CHECK_MEMORY_USED(use)) {
 		size = mementry->demand_size;
 	} else {
 		check_memory(__func__, mementry, 1);
 	}
-	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&pmp->memlock, flags);
 	return size;
 }
 EXPORT_SYMBOL(simplemempool_size);
@@ -1041,7 +1048,8 @@ unsigned long get_simplemempool_area(unsigned long addr, unsigned long *caller,
 	if (pmp == NULL) {
 		return 0;
 	}
-	if (!rte_spin_trylock_irqsave(&pmp->memlock, flags)) {
+	if (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(&pmp->memlock,
+							    flags)) {
 		put_mempool(pmp);
 		return 0;
 	}
@@ -1073,7 +1081,8 @@ unsigned long get_simplemempool_area(unsigned long addr, unsigned long *caller,
 			_caller = (unsigned long)memlist->caller;
 #endif /*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
 			/*--- pr_err("%s: %u: addr=%lx freed=%lx size=%lu\n", __func__, __LINE__, addr, _flag, _size); ---*/
-			rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+			__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+				(&pmp->memlock, flags);
 			put_mempool(pmp);
 			if (caller)
 				*caller = _caller;
@@ -1085,7 +1094,7 @@ unsigned long get_simplemempool_area(unsigned long addr, unsigned long *caller,
 		}
 		memlist = memlist->u.next;
 	}
-	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&pmp->memlock, flags);
 	put_mempool(pmp);
 	if (flag)
 		*flag = 1;
@@ -1551,3 +1560,4 @@ int main(int arc, char **argv)
 	return 0;
 }
 #endif /*--- #if !defined(__KERNEL__) ---*/
+#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ) ---*/

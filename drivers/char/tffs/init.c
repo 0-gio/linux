@@ -44,7 +44,18 @@ MODULE_VERSION(TFFS3_MODULE_VERSION);
 \*-----------------------------------------------------------------------------------------------*/
 static void tffs_cleanup(void);
 
+struct file_operations tffs_fops = {
+	owner: THIS_MODULE,
+	open: tffs_open,
+	flush: tffs_flush,
+	release: tffs_release,
+	read: tffs_read,
+	write: tffs_write,
+	unlocked_ioctl: tffs_unlocked_ioctl,
+};
+
 struct tffs_cdev tffs;
+char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/

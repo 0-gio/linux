@@ -130,17 +130,15 @@ static u32 reg_is_indoor_portid;
 
 static void restore_regulatory_settings(bool reset_user);
 
-const struct ieee80211_regdomain *get_cfg80211_regdom(void)
+static const struct ieee80211_regdomain *get_cfg80211_regdom(void)
 {
 	return rtnl_dereference(cfg80211_regdomain);
 }
-EXPORT_SYMBOL(get_cfg80211_regdom);
 
 const struct ieee80211_regdomain *get_wiphy_regdom(struct wiphy *wiphy)
 {
 	return rtnl_dereference(wiphy->regd);
 }
-EXPORT_SYMBOL(get_wiphy_regdom);
 
 static const char *reg_dfs_region_str(enum nl80211_dfs_regions dfs_region)
 {
@@ -1866,9 +1864,8 @@ __reg_process_hint_user(struct regulatory_request *user_request)
 	if (reg_request_cell_base(lr))
 		return REG_REQ_IGNORE;
 
-	/* Don't do intersection between mac80211 and cfg80211 regdom */
 	if (lr->initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE)
-		return REG_REQ_OK;
+		return REG_REQ_INTERSECT;
 	/*
 	 * If the user knows better the user should set the regdom
 	 * to their country before the IE is picked up
@@ -2324,6 +2321,9 @@ int regulatory_hint_user(const char *alpha2,
 	if (WARN_ON(!alpha2))
 		return -EINVAL;
 
+	if (!is_world_regdom(alpha2) && !is_an_alpha2(alpha2))
+		return -EINVAL;
+
 	request = kzalloc(sizeof(struct regulatory_request), GFP_KERNEL);
 	if (!request)
 		return -ENOMEM;
@@ -2759,7 +2759,7 @@ static void print_rd_rules(const struct ieee80211_regdomain *rd)
 		power_rule = &reg_rule->power_rule;
 
 		if (reg_rule->flags & NL80211_RRF_AUTO_BW)
-			snprintf(bw, sizeof(bw), "%d KHz, %d KHz AUTO",
+			snprintf(bw, sizeof(bw), "%d KHz, %u KHz AUTO",
 				 freq_range->max_bandwidth_khz,
 				 reg_get_max_bandwidth(rd, reg_rule));
 		else

@@ -32,11 +32,11 @@ config TFFS_V31_CONVERT
 	default n
 	depends on TFFS_NAND_V31
 	help
-	  Rewrite TFFS3.0 blocks as TFFS3.1 and format new blocks as TFFS3.1.
-	  This is only of use for testing if you want to make a TFFS3.1 from
-	  TFFS3.0.
-	  Say N here to stick to found TFFS3.0 blocks and warn if TFFS3.1 blocks
-	  are found along TFFS3.0 blocks.
+	Rewrite TFFS3.0 blocks as TFFS3.1 and format new blocks as TFFS3.1.
+	This is only of use for testing if you want to make a TFFS3.1 from
+	TFFS3.0.
+	Say N here to stick to found TFFS3.0 blocks and warn if TFFS3.1 blocks
+	are found along TFFS3.0 blocks.
 
 config TFFS_DEV_CACHE
 	bool "Enable support for full TFFS RAM caching module"
@@ -52,9 +52,9 @@ config TFFS_DEV_CACHE_RAMONLY
 	default n
 	depends on TFFS_DEV_CACHE
 	help
-	  If no flash backend is found, simulate it in RAM. Only useful
-	  for bringing up new boards without working flash driver.
-	  Say N unless you really, really need this.
+    	If no flash backend is found, simulate it in RAM. Only useful
+    	for bringing up new boards without working flash driver.
+    	Say N unless you really, really need this.
 
 if AVM_EFIVAR
 choice
@@ -62,8 +62,8 @@ choice
 	optional
 	default TFFS_EFI_SYNC if X86_PUMA7
 	help
-	  Save TFFS environment in EFI variables. This is only required on x86
-	  platforms where the urlader does not save its environment to the TFFS.
+		Save TFFS environment in EFI variables. This is only required on x86
+		platforms where the urlader does not save its environment to the TFFS.
 
 config TFFS_DEV_EFI
 	bool "Store TFFS environment as EFI variables"
@@ -124,7 +124,7 @@ config TFFS_DEV_REMOTE_LIMITED
 	bool "Limit remote write access to bootloader environment"
 	default y
 	depends on TFFS_DEV_REMOTE
-
+    
 config TFFS_MTD_DEVICE_0
 	int "MTD partition used for first TFFS buffer"
 	default 3
@@ -144,40 +144,17 @@ config TFFS_VERIFY_WRITE
 	depends on TFFS_DEV_LEGACY || TFFS_NAND_V31
 	bool "Verify entry after write"
 	default n
-
+	
 config TFFS_PANIC_LOG
 	bool "Enable TFFS Panic Log"
 
-if TFFS_PANIC_LOG
-
 config TFFS_PANIC_LOG_ID
 	int "TFFS ID for TFFS panic log"
-
-config TFFS_USER_LOG
-	bool "Userlog support"
-	default y
-
-config TFFS_REMOTE_CRASHLOG_WRITER
-	bool "Support remote system creating additional crashlogs"
-	depends on TFFS_DEV_REMOTE
-	help
-	  Support a second kernel writing crashlogs through the TFFS remote
-	  mechanism. These crashlogs are made available locally to the crash
-	  reporter.
-
-config TFFS_REMOTE_CRASHLOG_READER
-	bool "Crashlogs are read on a remote system instead of locally"
-	depends on TFFS_DEV_REMOTE
-	help
-	  Support writing crashlogs through the TFFS remote mechanism.
-	  These crashlogs will be read by the crash reporter on the other
-	  system instead of being read locally.
+	depends on TFFS_PANIC_LOG
 
 config TFFS_DUMMY_PANIC_LOG_AFTER_RESET
 	def_bool y
-	depends on AVM_ARCH_NMI_BROKEN
-
-endif
+	depends on TFFS_PANIC_LOG && AVM_ARCH_NMI_BROKEN
 
 config TFFS_DEBUGFS
 	bool "Enable TFFS debugfs interface"

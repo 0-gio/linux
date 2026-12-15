@@ -172,10 +172,10 @@ arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
 		pfirq->firqfunc = lfirqfunc;
 		pfirq->handle = handle;
 #if defined(CONFIG_AVM_FASTIRQ)
-		if (!avm_request_fiq_on(cpumask_of(cpu), pfirq->fiq, pfirq->firqfunc,
+		if (!avm_request_fiq_on(cpu, pfirq->fiq, pfirq->firqfunc,
 					FIQ_EDGE | FIQ_HWIRQ, pfirq->fiq_name,
 					pfirq->handle)) {
-			avm_gic_fiq_setup(pfirq->fiq, cpumask_of(cpu),
+			avm_gic_fiq_setup(pfirq->fiq, 1 << cpu,
 					  FIQ_PRIO_PROFILING, (FIQ_EDGE << 1),
 					  0);
 			/*--- pr_info("%s: %u %pS %p success\n", __func__, cpu, lfirqfunc, handle); ---*/

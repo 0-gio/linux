@@ -38,16 +38,10 @@ static inline u16 calc_frag_size(u16 mtu, u16 len)
 	return frag_size;
 }
 
-/* Some options are not allowed in IP fragments, replace those with
- * NOP. This avoids resizing the IP header.
- *
- * Can't call Linux ip_options_fragment(), that depends on skb->cb.
- */
 static void zero_fragment_options(struct iphdr *iph)
 {
-	unsigned char *s = (unsigned char *) iph;
-	unsigned char *p = (unsigned char *) (iph + 1);
-	unsigned char *e = s + PA_IPHLEN(iph);
+	unsigned char *p = (unsigned char *)(iph+1);
+	unsigned char *e = p + PA_IPHLEN(iph);
 	unsigned char olen;
 
 	while (p < e) {
@@ -56,7 +50,7 @@ static void zero_fragment_options(struct iphdr *iph)
 		} else if (*p == IPOPT_NOP) {
 			p++;
 		} else {
-			olen = p[1];
+			olen = *p;
 			if (olen < 2 || p+olen > e)
 				return;
 			if (!IPOPT_COPIED(*p))
@@ -77,6 +71,7 @@ pa_alloc_fragment(struct sk_buff *src, size_t len, size_t hroom)
 	 */
 	skb = alloc_skb(hroom + len, GFP_ATOMIC);
 	if (skb) {
+		skb->protocol = src->protocol;
 		skb_reserve(skb, hroom);
 		skb_reset_network_header(skb);
 		skb_put(skb, len);
@@ -110,6 +105,9 @@ static struct sk_buff *pa_fragment_ipv4(struct sk_buff *skb, int omtu)
 	data  = start + frag_size;
 	left  = skb->len - iphlen - frag_size;
 	skb->len = iphlen + frag_size;
+	/* fixup first ip header */
+	if (offset == 0)
+		zero_fragment_options(iph);
 	iph->tot_len = htons((u16) skb->len);
 	iph->frag_off |= htons(IP_MF);
 	/* todo: xor */
@@ -131,7 +129,6 @@ static struct sk_buff *pa_fragment_ipv4(struct sk_buff *skb, int omtu)
 		niph->frag_off = htons((offset + (data - start)) >> 3);
 		if (left > len || mf)
 			niph->frag_off |= htons(IP_MF);
-		zero_fragment_options(niph);
 		data += len;
 		left -= len;
 		niph->tot_len = htons(len + iphlen);
@@ -220,64 +217,30 @@ err:
 	return NULL;
 }
 
-static inline u16 get_outer_ipversion(struct avm_pa_egress *egress)
-{
-	u16 version;
-
-	version = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->match.pkttype);
-	if (version == 0)
-		version = AVM_PA_PKTTYPE_IP_VERSION(egress->match.pkttype);
-	return version;
-}
-
-static int prepare_skb(struct sk_buff *skb)
-{
-	if (skb_linearize_cow(skb) < 0)
-		return -ENOMEM;
-
-	/* We're going to create fragments, this cancels GSO.
-	 *
-	 * It would probably be better to not fragment and let GSO handle it,
-	 * which possibly creates (TCP) segments instead of IP fragments.
-	 *
-	 * However we lack a proper mechanism to detect GSO support on egress
-	 * for any type of encapsulation.
-	 *
-	 * On the other hand, we're called only if fragmentation is permitted. Most
-	 * of the time this implies UDP, and here GSO will just create IP fragments
-	 * as well including software checksumming. So for UDP I strongly believe this
-	 * code performs better because we're more specialized.
-	 */
-	skb_shinfo(skb)->gso_size = 0;
-	if (skb->ip_summed == CHECKSUM_PARTIAL)
-		return skb_checksum_help(skb);
-
-	return 0;
-}
 
 struct sk_buff *avm_pa_fragment(struct avm_pa_egress *egress, struct sk_buff *skb)
 {
-	u16 total_len, ip_version;
+	u16 total_len;
 
-	ip_version = get_outer_ipversion(egress);
-
-	/* skb->protocol may not be set yet */
-	if (ip_version == 4) {
+	if (skb->protocol == htons(ETH_P_IP)) {
 		struct iphdr *iph = ip_hdr(skb);
 
 		total_len = ntohs(iph->tot_len);
 		if (total_len > egress->mtu) {
-			if (prepare_skb(skb))
+			/* TODO: instead of linearizing we could use skb_seq_read()
+			 * to read blocks of scattered data
+			 */
+			if (skb_linearize_cow(skb))
 				goto err;
 
 			return pa_fragment_ipv4(skb, egress->mtu);
 		}
-	} else if (ip_version == 6) {
+	} else if (skb->protocol == htons(ETH_P_IPV6)) {
 		struct ipv6hdr *ipv6h = ipv6_hdr(skb);
 
 		total_len = sizeof(*ipv6h) + ntohs(ipv6h->payload_len);
 		if (total_len > egress->mtu) {
-			if (prepare_skb(skb))
+			if (skb_linearize_cow(skb))
 				goto err;
 
 			return pa_fragment_ipv6(skb, egress->mtu);

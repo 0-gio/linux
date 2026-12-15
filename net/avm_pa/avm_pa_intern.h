@@ -391,20 +391,10 @@ enum avm_pa_session_flags {
    PA_S_ROUTED,
    PA_S_REALTIME,
    PA_S_PRIOACK_CHECK,
-   PA_S_PRIOACK_DONE,
-   PA_S_PRIOACK_ACK,
 };
 
 
 /* ------------------------------------------------------------------------ */
-
-/**
- * @internal
- * reset session groups in skb
- *
- * @param skb the paket
- */
-void avm_pa_skb_sg_reset(struct sk_buff *skb);
 
 /**
  * @internal
@@ -471,10 +461,6 @@ int avm_pa_sg_init(void);
  * deinitialisation of sessiongroup management, called by avm_pa.c:avm_pa_exit()
  */
 void avm_pa_sg_exit(void);
-
-/* ------------------------------------------------------------------------ */
-
-int avm_pa_netdev_init(void);
 
 /* ------------------------------------------------------------------------ */
 

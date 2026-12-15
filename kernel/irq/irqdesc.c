@@ -7,6 +7,10 @@
  * Detailed information is available in Documentation/DocBook/genericirq
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 #include <linux/irq.h>
 #include <linux/slab.h>
 #include <linux/export.h>
@@ -16,13 +20,15 @@
 #include <linux/bitmap.h>
 #include <linux/irqdomain.h>
 #include <linux/sysfs.h>
-
-#include "internals.h"
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <avm/profile/profile.h>
+#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
+#include <linux/sched.h>
+#include <linux/sched/rt.h>
 #endif
-
+#include "internals.h"
+#include <avm/profile/profile.h>
+#if defined(CONFIG_AVM_POWER)
+#include <avm/power/power.h>
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
@@ -119,6 +125,10 @@ static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
 	for_each_possible_cpu(cpu)
 		*per_cpu_ptr(desc->kstat_irqs, cpu) = 0;
 	desc_smp_init(desc, node, affinity);
+#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
+	desc->sched_priority = MAX_USER_RT_PRIO/2;
+	desc->policy = SCHED_FIFO;
+#endif
 }
 
 int nr_irqs = NR_IRQS;
@@ -605,14 +615,7 @@ int generic_handle_irq(unsigned int irq)
 
 	if (!desc)
 		return -EINVAL;
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_enter_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	generic_handle_irq_desc(desc);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_leave_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);
@@ -635,6 +638,14 @@ int __handle_domain_irq(struct irq_domain *domain, unsigned int hwirq,
 	int ret = 0;
 
 	irq_enter();
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_end(); /* call it to trigger system load output*/
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
+	if (IS_ENABLED(CONFIG_ARM)) {
+		avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
+		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
+				(unsigned int)irq_to_desc(irq), irq);
+	}
 
 #ifdef CONFIG_IRQ_DOMAIN
 	if (lookup)
@@ -651,6 +662,9 @@ int __handle_domain_irq(struct irq_domain *domain, unsigned int hwirq,
 	} else {
 		generic_handle_irq(irq);
 	}
+
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
+			(unsigned int)irq_to_desc(irq), irq);
 
 	irq_exit();
 	set_irq_regs(old_regs);

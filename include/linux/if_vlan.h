@@ -9,6 +9,11 @@
  *		2 of the License, or (at your option) any later version.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
+
 #ifndef _LINUX_IF_VLAN_H_
 #define _LINUX_IF_VLAN_H_
 
@@ -17,6 +22,8 @@
 #include <linux/rtnetlink.h>
 #include <linux/bug.h>
 #include <uapi/linux/if_vlan.h>
+
+#include <mach/puma.h>
 
 #define VLAN_HLEN	4		/* The additional bytes required by VLAN
 					 * (in addition to the Ethernet header)
@@ -29,6 +36,8 @@
  */
 #define VLAN_ETH_DATA_LEN	1500	/* Max. octets in payload	 */
 #define VLAN_ETH_FRAME_LEN	1518	/* Max. octets in frame sans FCS */
+
+#define VLAN_MAX_DEPTH	8		/* Max. number of nested VLAN tags parsed */
 
 /*
  * 	struct vlan_hdr - vlan header
@@ -169,15 +178,39 @@ static inline struct vlan_dev_priv *vlan_dev_priv(const struct net_device *dev)
 }
 
 static inline u16
-vlan_dev_get_egress_qos_mask(struct net_device *dev, u32 skprio)
+vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 {
+#if defined(PUMA6_OR_NEWER_SOC_TYPE)
+	if (skb->ti_ds_traffic_prio)
+	{
+	    return ((VLAN_PRIO_MASK & (7)) << VLAN_PRIO_SHIFT);
+	}
+	else if (dev->priv_flags & IFF_BONDING)
+	{
+		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
+	}
+	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
+/* TODO: replace the above mapping with the following priority mapping:
+    if (IS_LACP(skb)) {
+	
+	} 
+	else if (skb->ti_ds_traffic_prio) {
+	    return ((VLAN_PRIO_MASK & (4)) << VLAN_PRIO_SHIFT);
+	}
+	else if (dev->priv_flags & IFF_BONDING) {
+		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
+	}
+	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
+*/
+#else
+
 	struct vlan_priority_tci_mapping *mp;
 
 	smp_rmb(); /* coupled with smp_wmb() in vlan_dev_set_egress_priority() */
 
-	mp = vlan_dev_priv(dev)->egress_priority_map[(skprio & 0xF)];
+	mp = vlan_dev_priv(dev)->egress_priority_map[(skb->priority & 0xF)];
 	while (mp) {
-		if (mp->priority == skprio) {
+		if (mp->priority == skb->priority) {
 			return mp->vlan_qos; /* This should already be shifted
 					      * to mask correctly with the
 					      * VLAN's TCI */
@@ -185,6 +218,7 @@ vlan_dev_get_egress_qos_mask(struct net_device *dev, u32 skprio)
 		mp = mp->next;
 	}
 	return 0;
+#endif
 }
 
 extern bool vlan_do_receive(struct sk_buff **skb);
@@ -231,7 +265,7 @@ static inline __be16 vlan_dev_vlan_proto(const struct net_device *dev)
 }
 
 static inline u16 vlan_dev_get_egress_qos_mask(struct net_device *dev,
-					       u32 skprio)
+					       struct sk_buff *skb)
 {
 	return 0;
 }
@@ -495,10 +529,10 @@ static inline int vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
  * Returns the EtherType of the packet, regardless of whether it is
  * vlan encapsulated (normal or hardware accelerated) or not.
  */
-static inline __be16 __vlan_get_protocol(struct sk_buff *skb, __be16 type,
+static inline __be16 __vlan_get_protocol(const struct sk_buff *skb, __be16 type,
 					 int *depth)
 {
-	unsigned int vlan_depth = skb->mac_len;
+	unsigned int vlan_depth = skb->mac_len, parse_depth = VLAN_MAX_DEPTH;
 
 	/* if type is 802.1Q/AD then the header should already be
 	 * present at mac_len - VLAN_HLEN (if mac_len > 0), or at
@@ -513,13 +547,12 @@ static inline __be16 __vlan_get_protocol(struct sk_buff *skb, __be16 type,
 			vlan_depth = ETH_HLEN;
 		}
 		do {
-			struct vlan_hdr *vh;
+			struct vlan_hdr vhdr, *vh;
 
-			if (unlikely(!pskb_may_pull(skb,
-						    vlan_depth + VLAN_HLEN)))
+			vh = skb_header_pointer(skb, vlan_depth, sizeof(vhdr), &vhdr);
+			if (unlikely(!vh || !--parse_depth))
 				return 0;
 
-			vh = (struct vlan_hdr *)(skb->data + vlan_depth);
 			type = vh->h_vlan_encapsulated_proto;
 			vlan_depth += VLAN_HLEN;
 		} while (eth_type_vlan(type));
@@ -538,9 +571,23 @@ static inline __be16 __vlan_get_protocol(struct sk_buff *skb, __be16 type,
  * Returns the EtherType of the packet, regardless of whether it is
  * vlan encapsulated (normal or hardware accelerated) or not.
  */
-static inline __be16 vlan_get_protocol(struct sk_buff *skb)
+static inline __be16 vlan_get_protocol(const struct sk_buff *skb)
 {
 	return __vlan_get_protocol(skb, skb->protocol, NULL);
+}
+
+/* A getter for the SKB protocol field which will handle VLAN tags consistently
+ * whether VLAN acceleration is enabled or not.
+ */
+static inline __be16 skb_protocol(const struct sk_buff *skb, bool skip_vlan)
+{
+	if (!skip_vlan)
+		/* VLAN acceleration strips the VLAN header from the skb and
+		 * moves it to skb->vlan_proto
+		 */
+		return skb_vlan_tag_present(skb) ? skb->vlan_proto : skb->protocol;
+
+	return vlan_get_protocol(skb);
 }
 
 static inline void vlan_set_encap_proto(struct sk_buff *skb,

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/fs.h>
@@ -19,6 +22,7 @@
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/debug.h>
 #include <avm/sammel/helpers.h>
+#pragma GCC pop_options
 
 #include <avm/enh/semi_seq.h>
 

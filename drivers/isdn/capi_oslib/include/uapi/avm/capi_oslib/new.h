@@ -124,7 +124,7 @@ unsigned int APPLICATION_INIT(unsigned int FirstController);
 	CAPI_REGISTER:
 
 	Paramenter:
-		unsigned int MessageBufferSize          groesste Message die empfangen werden kann
+		unsigned int MessageBufferSize          größte Message die empfangen werden kann
 		unsigned int MaxNCCIs                   anzahl der logischen Verbindungen
 		unsigned int WindowSize                 ...
 		unsigned int B3BlockSize
@@ -162,7 +162,7 @@ unsigned int CAPI_RELEASE(unsigned int ApplId);
 	CAPI_PUT_MESSAGE:
 
 	Voraussetzungen:
-		bei DATA_B3_REQ muss der Daten-Buffer mittels der Funktion
+		bei DATA_B3_REQ muß der Daten-Buffer mittels der Funktion
 		CAPI_NEW_DATA_B3_REQ_BUFFER(ApplId, NCCI) gealloceiert werden.
 		(freigegeben wird er durch den Stack)
 
@@ -211,20 +211,20 @@ unsigned int CAPI_GET_MESSAGE_WAIT_QUEUE(unsigned int ApplId, wait_queue_head_t 
 	NEU: CAPI_NEW_DATA_B3_REQ_BUFFER
 
 	Aufgabe:
-		Allozeiert den Datenbuffer fuer DATA_B3_REQUESTS (werden vom Stack freigegeben)
+		Allozeiert den Datenbuffer für DATA_B3_REQUESTS (werden vom Stack freigegeben)
 
 	Randbedingungen:
-		Wenn eine CAPI_Funktion mit ERR_IllegalApplId zurueckkehrt darf der Buffer
+		Wenn eine CAPI_Funktion mit ERR_IllegalApplId zurückkehrt darf der Buffer
 		nicht mehr verwendet werden. Das gleichen gild nach dem Senden oder Empfangen eines
-		B3_DISCONNECT  (NCCI nicht mehr gueltig)
+		B3_DISCONNECT  (NCCI nicht mehr gültig)
 
 	Parameter:
 		unsigned int ApplId         ApplId
-		unsigned int NCCI           gueltiger NCCI
+		unsigned int NCCI           gültiger NCCI
 
 	Returwert:
 		NULL        keine Buffer vorhanden
-		!NULL       gueltiger Buffer
+		!NULL       gültiger Buffer
 
 \*-------------------------------------------------------------------------------------*/
 unsigned char *CAPI_NEW_DATA_B3_REQ_BUFFER(unsigned int ApplId, unsigned int NCCI);
@@ -247,7 +247,7 @@ unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor,
 							  unsigned int *pManufactuererMinor);
 
 /*-------------------------------------------------------------------------------------*\
-	siehe CAPI Spec.  (zusaetzllich Controller)
+	siehe CAPI Spec.  (zusätzllich Controller)
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_GET_SERIAL_NUMBER(unsigned int Controller, char *Buffer);
 
@@ -261,14 +261,14 @@ unsigned int CAPI_GET_PROFILE(unsigned char *Buffer, unsigned int Controller);
 unsigned char *CAPI_GET_BUFFER(unsigned int ApplId, unsigned int Size);
 
 /*-------------------------------------------------------------------------------------*\
-	siehe CAPI Spec.  (zusaetzllich Controller)
-	fuer welchen Controller CAPI installiert ist haengt von der Konfiguration im Host
+	siehe CAPI Spec.  (zusätzllich Controller)
+	für welchen Controller CAPI installiert ist hängt von der Konfiguration im Host
 	Rechner ab. (z.B 1. C4:  1-4 zweite C4 5-8)
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_INSTALLED(unsigned int Controller);
 
 /*-------------------------------------------------------------------------------------*\
-	gilt nur fuer dword align messages
+	gilt nur für dword align messages
 \*-------------------------------------------------------------------------------------*/
 #pragma pack(1)
 
@@ -285,7 +285,7 @@ struct __attribute__ ((packed)) _capi_message {
 			struct __attribute__ ((packed)) _interoperability_request {
 			unsigned short selector;
 			unsigned char  interoperability_request_parameter_len;
-#ifdef NOCH_NICHT /*--- short und int align fuer BLKFN ---*/
+#ifdef NOCH_NICHT /*--- short und int align für BLKFN ---*/
 				struct __attribute__ ((packed)) _interoperability_request_parameter {
 				unsigned short function;
 				unsigned char bluetooth_interoperability_request_parameter_len;
@@ -299,7 +299,7 @@ struct __attribute__ ((packed)) _capi_message {
 			unsigned char  interoperability_conf_parameter_len;
 			unsigned char function_low;  /*--- aus struct _interoperability_conf_parameter herausgezogen ---*/
 			unsigned char function_high; /*--- aus struct _interoperability_conf_parameter herausgezogen ---*/
-#ifdef NOCH_NICHT /*--- short und int align fuer BLKFN ---*/
+#ifdef NOCH_NICHT /*--- short und int align für BLKFN ---*/
 				struct __attribute__ ((packed)) _interoperability_conf_parameter {
 				unsigned short function;
 				unsigned char bluetooth_interoperability_conf_parameter_len;
@@ -330,7 +330,7 @@ struct __attribute__ ((packed)) _capi_message {
 			unsigned int NCCI;
 			unsigned short Handle;
 		} data_b3_resp;
-#ifdef NOCH_NICHT /*--- short und int align fuer BLKFN ---*/
+#ifdef NOCH_NICHT /*--- short und int align für BLKFN ---*/
 			struct __attribute__ ((packed)) _alert_req {
 			unsigned int kommt_noch; /*--- parameter noch einzugeben ---*/
 		} alert_req;

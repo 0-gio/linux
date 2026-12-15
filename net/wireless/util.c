@@ -421,7 +421,8 @@ unsigned int ieee80211_get_mesh_hdrlen(struct ieee80211s_hdr *meshhdr)
 EXPORT_SYMBOL(ieee80211_get_mesh_hdrlen);
 
 int ieee80211_data_to_8023_exthdr(struct sk_buff *skb, struct ethhdr *ehdr,
-				  const u8 *addr, enum nl80211_iftype iftype)
+				  const u8 *addr, enum nl80211_iftype iftype,
+				  bool is_amsdu)
 {
 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *) skb->data;
 	struct {
@@ -509,7 +510,7 @@ int ieee80211_data_to_8023_exthdr(struct sk_buff *skb, struct ethhdr *ehdr,
 	skb_copy_bits(skb, hdrlen, &payload, sizeof(payload));
 	tmp.h_proto = payload.proto;
 
-	if (likely((ether_addr_equal(payload.hdr, rfc1042_header) &&
+	if (likely((!is_amsdu && ether_addr_equal(payload.hdr, rfc1042_header) &&
 		    tmp.h_proto != htons(ETH_P_AARP) &&
 		    tmp.h_proto != htons(ETH_P_IPX)) ||
 		   ether_addr_equal(payload.hdr, bridge_tunnel_header)))
@@ -767,6 +768,9 @@ void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
 		/* the last MSDU has no padding */
 		remaining = skb->len - offset;
 		if (subframe_len > remaining)
+			goto purge;
+		/* mitigate A-MSDU aggregation injection attacks */
+		if (ether_addr_equal(eth.h_dest, rfc1042_header))
 			goto purge;
 
 		offset += sizeof(struct ethhdr);
@@ -1045,6 +1049,9 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 			break;
 		case NL80211_IFTYPE_MESH_POINT:
 			/* mesh should be handled? */
+			break;
+		case NL80211_IFTYPE_OCB:
+			cfg80211_leave_ocb(rdev, dev);
 			break;
 		default:
 			break;
@@ -1638,29 +1645,20 @@ int cfg80211_iter_combinations(struct wiphy *wiphy,
 			}
 		}
 
-		if (radar_detect != (c->radar_detect_widths & radar_detect)) {
-			pr_debug("combination %u, radar detect_widths 0x%02x",
-				 i, c->radar_detect_widths);
+		if (radar_detect != (c->radar_detect_widths & radar_detect))
 			goto cont;
-		}
 
 		if (radar_detect && c->radar_detect_regions &&
-		    !(c->radar_detect_regions & BIT(region))) {
-			pr_debug("radar_detect_regions 0x%x, region %d)",
-				 c->radar_detect_regions, region);
+		    !(c->radar_detect_regions & BIT(region)))
 			goto cont;
-		}
 
 		/* Finally check that all iftypes that we're currently
 		 * using are actually part of this combination. If they
 		 * aren't then we can't use this combination and have
 		 * to continue to the next.
 		 */
-		if ((all_iftypes & used_iftypes) != used_iftypes) {
-			pr_debug("all_iftypes 0x%02x, used_iftypes 0x%02x",
-				 all_iftypes, used_iftypes);
+		if ((all_iftypes & used_iftypes) != used_iftypes)
 			goto cont;
-		}
 
 		/* This combination covered all interface types and
 		 * supported the requested numbers, so we're good.
@@ -1695,10 +1693,8 @@ int cfg80211_check_combinations(struct wiphy *wiphy,
 					 cfg80211_iter_sum_ifcombs, &num);
 	if (err)
 		return err;
-	if (num == 0) {
-		pr_debug("No suitable interface combination found\n");
+	if (num == 0)
 		return -EBUSY;
-	}
 
 	return 0;
 }

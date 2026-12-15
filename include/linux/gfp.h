@@ -449,9 +449,9 @@ struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
 		       struct zonelist *zonelist, nodemask_t *nodemask
 #if defined(CONFIG_AVM_PAGE_TRACE)
-		       , unsigned long pc
-#endif
-		      );
+            , unsigned long pc
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+               );
 
 static inline struct page *
 __alloc_pages(gfp_t gfp_mask, unsigned int order,
@@ -459,9 +459,9 @@ __alloc_pages(gfp_t gfp_mask, unsigned int order,
 {
 	return __alloc_pages_nodemask(gfp_mask, order, zonelist, NULL
 #if defined(CONFIG_AVM_PAGE_TRACE)
-				      , _RET_IP_
-#endif
-				     );
+            , _RET_IP_
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+            );
 }
 
 /*
