@@ -1690,7 +1690,7 @@ static void athmac_gmac_setup_mii(struct athmac_context *mac) {
     }
 
 #if ! defined(CONFIG_MACH_AR724x) && ! defined(CONFIG_SOC_AR724X)
-    if (soc_is_ar934x() || soc_is_qca955x()) {
+    if (soc_is_ar934x() || soc_is_qca955x() || soc_is_qca9531()) {
         ath_reg_rmw_set(SWITCH_CLOCK_SPARE_ADDRESS, (1 << 6));      /*--- MDIO_CLK = 100MHz ---*/
     }
 #endif

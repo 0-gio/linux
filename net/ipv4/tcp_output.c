@@ -983,9 +983,6 @@ int tcp_mtu_to_mss(struct sock *sk, int pmtu)
 	/* Now subtract TCP options size, not including SACKs */
 	mss_now -= tp->tcp_header_len - sizeof(struct tcphdr);
 
-	/* CVE-2019-11479: set mss to 536 minimum */
-	mss_now = max(mss_now, 536);
-
 	return mss_now;
 }
 

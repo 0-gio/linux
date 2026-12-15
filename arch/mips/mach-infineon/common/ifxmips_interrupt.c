@@ -1187,14 +1187,8 @@ int bus_error_handler(struct pt_regs *regs, int is_fixup)
     if (is_fixup) {
         return MIPS_BE_FIXUP;
     } else {
-#ifdef CONFIG_IFX_PCI
-        printk(KERN_ERR "[%s] addr=%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, (void *)regs->cp0_epc);
-        printk(KERN_INFO "Ignored Bus Error!\n");
-        return MIPS_BE_DISCARD;
-#else
         printk(KERN_INFO "Fatal Bus Error!\n");
         return MIPS_BE_FATAL;
-#endif
     }
 }
 

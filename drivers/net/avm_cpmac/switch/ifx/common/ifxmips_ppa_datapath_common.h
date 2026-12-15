@@ -184,11 +184,26 @@ static int avm_get_atm_qid(struct atm_vcc *vcc, unsigned int prio);
 /*
  *  Buffer Management
  */
-static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *);
+static struct sk_buff* skb_break_away_from_protocol_avm(struct sk_buff *);
+
 static INLINE void __get_skb_from_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define get_skb_from_dbg_pool(skb)  __get_skb_from_dbg_pool(skb, __FUNCTION__, __LINE__)
-static INLINE struct sk_buff *__get_skb_pointer(unsigned int, const char *, unsigned int);
-#define get_skb_pointer(dataptr)    __get_skb_pointer(dataptr, __FUNCTION__, __LINE__)
+
+static INLINE void __free_skb_clear_dataptr( unsigned int dataptr, const char *func_name, unsigned int line_num);
+
+#define free_skb_clear_dataptr(descr)   \
+	do { \
+		smp_mb(); \
+		__free_skb_clear_dataptr((descr)->dataptr, __FUNCTION__, __LINE__); \
+	} while(0)
+
+#define free_skb_clear_dataptr_shift(descr, shift)    \
+	do { \
+		smp_mb(); \
+		__free_skb_clear_dataptr((((descr)->dataptr) << (shift)), __FUNCTION__, __LINE__); \
+	} while(0)
+
+
 static INLINE void __put_skb_to_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define put_skb_to_dbg_pool(skb)    __put_skb_to_dbg_pool(skb, __FUNCTION__, __LINE__)
 
@@ -3686,8 +3701,7 @@ static int ppe_send_cell(int conn, void *cell) {
 	ASSERT((reg_desc.dataptr & (DMA_TX_ALIGNMENT - 1)) == 0,
 			"reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned",
 			reg_desc.dataptr);
-	skb_to_free = get_skb_pointer(reg_desc.dataptr);
-	dev_kfree_skb_any(skb_to_free);
+	free_skb_clear_dataptr(&reg_desc);
 	put_skb_to_dbg_pool(skb);
 
 	/*  setup descriptor    */
@@ -5999,39 +6013,25 @@ static int avm_get_eth_qid(unsigned int mac_nr __maybe_unused,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *skb) {
-	struct sk_buff *new_skb;
+static struct sk_buff* skb_break_away_from_protocol_avm(struct sk_buff *skb) {
+	skb = skb_share_check(skb, GFP_ATOMIC);
+	if (skb == NULL)
+		return NULL;
 
-	if (skb_shared(skb)) {
-		// destructor is NULL after skb_clone
-		new_skb = skb_clone(skb, GFP_ATOMIC);
-		if (new_skb == NULL)
-			return NULL;
-	} else
-		new_skb = skb_get(skb);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-	dst_release(new_skb->dst);
-	new_skb->dst = NULL;
-#else
-	skb_dst_drop(new_skb);
-#endif
+	skb_dst_drop(skb);
 #ifdef CONFIG_XFRM
-	secpath_put(new_skb->sp);
-	new_skb->sp = NULL;
+	secpath_put(skb->sp);
+	skb->sp = NULL;
 #endif
 	/*
-	 *  ccb: why does lantiq not use skb_orphan?
+	 *  ccb: use orphan instead of lantiq concept
 	 */
-    if ( new_skb->destructor )
-    {
-        WARN_ON(in_irq());
-        new_skb->destructor(new_skb);
-        new_skb->destructor = NULL;
-    }
-	return new_skb;
+	skb_orphan(skb);
+	return skb;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static INLINE void __get_skb_from_dbg_pool(
 		struct sk_buff *skb __attribute__((unused)),
 		const char *func_name __attribute__((unused)),
@@ -6050,34 +6050,8 @@ static INLINE void __get_skb_from_dbg_pool(
 #endif
 }
 
-static INLINE struct sk_buff *__get_skb_pointer(unsigned int dataptr, const char *func_name, unsigned int line_num)
-{
-    unsigned int skb_dataptr;
-    struct sk_buff *skb;
-
-    //  usually, CPE memory is less than 256M bytes
-    //  so NULL means invalid pointer
-    if ( dataptr == 0 ) {
-        dbg("dataptr is 0, it's supposed to be invalid pointer");
-        return NULL;
-    }
-
-    skb_dataptr = (dataptr - 4) | KSEG1;
-    skb = *(struct sk_buff **)skb_dataptr;
-
-    __get_skb_from_dbg_pool(skb, func_name, line_num);
-
-	ASSERT((unsigned int)skb >= KSEG0, "%s:%d: invalid skb - skb = %#08x, dataptr = %#08x", func_name, line_num, (unsigned int)skb, dataptr);
-	ASSERT( (((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_RX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1) ||
-			(((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_TX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1),
-			"%s:%d: invalid skb - skb = %#08x, skb->data = %#08x, dataptr = %#08x",
-			func_name, line_num, (unsigned int)skb, (unsigned int)skb->data, dataptr
-			);
-
-    return skb;
-}
-
-
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static INLINE void __put_skb_to_dbg_pool(struct sk_buff *skb __attribute__((unused)),
 		const char *func_name __attribute__((unused)), unsigned int line_num __attribute__((unused))) {
 #if defined(DEBUG_SKB_SWAP) && DEBUG_SKB_SWAP
@@ -6092,5 +6066,64 @@ static INLINE void __put_skb_to_dbg_pool(struct sk_buff *skb __attribute__((unus
 	g_dbg_skb_swap_pool[i] = skb;
 #endif
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+
+static INLINE struct sk_buff **dmadataptr_to_skbptr(unsigned int dataptr){
+    unsigned int skb_dataptr;
+
+    skb_dataptr = (dataptr - 4) | KSEG1;
+    return (struct sk_buff **)skb_dataptr;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+
+static INLINE void __free_skb_clear_dataptr(unsigned int dataptr, const char *func_name, unsigned int line_num) {
+    struct sk_buff **skbp;
+    struct sk_buff *skb;
+
+
+    /*
+     * usually, CPE memory is less than 256M bytes
+     * so NULL means invalid pointer
+     */
+    if ( dataptr == 0 ) {
+        DBG_SKB_FREE("dataptr is 0, caller=%s at line %d\n", func_name, line_num);
+        return;
+    }
+
+    skbp = dmadataptr_to_skbptr( dataptr );
+    skb = *skbp;
+    if (!skb){
+        DBG_SKB_FREE("implicit skb at dma dataptr %#x is 0, caller=%s at line %d\n", dataptr, func_name, line_num);
+    	return;
+    }
+    *skbp = NULL;
+
+    dev_kfree_skb_any(skb);
+
+    __get_skb_from_dbg_pool(skb, func_name, line_num);
+
+	ASSERT((unsigned int)skb >= KSEG0, "%s:%d: invalid skb - skb = %#08x, dataptr = %#08x", func_name, line_num, (unsigned int)skb, dataptr);
+	ASSERT( (((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_RX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1) ||
+			(((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_TX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1),
+			"%s:%d: invalid skb - skb = %#08x, skb->data = %#08x, dataptr = %#08x",
+			func_name, line_num, (unsigned int)skb, (unsigned int)skb->data, dataptr
+			);
+
+	smp_mb();
+
+    return;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+
+
 
 #endif // #ifndef _IFXMIPS_PPA_DATAPATH_COMMON

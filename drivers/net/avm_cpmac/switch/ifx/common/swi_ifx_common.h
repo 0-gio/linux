@@ -37,6 +37,8 @@
 
 #define INIT_HW                                 1
 
+#define ENABLE_DBG_SKB_FREE						1
+
 #if defined(CONFIG_AVMNET_DEBUG) 
 #define DEBUG_DUMP_INIT                         0
 #define DEBUG_DUMP_SKB                          1
@@ -73,6 +75,12 @@
 
 #else
   #define ENABLE_DBG_PROC                       0
+#endif
+
+#if defined(ENABLE_DBG_SKB_FREE) && ENABLE_DBG_SKB_FREE
+#define DBG_SKB_FREE(format, arg...)                     do { printk(KERN_ERR format "\n", ##arg); } while ( 0 )
+#else
+#define DBG_SKB_FREE(format, arg...)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC

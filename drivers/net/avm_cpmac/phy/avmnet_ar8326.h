@@ -4,6 +4,7 @@
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define soc_is_ar934x   is_ar934x
 #define soc_is_qca955x  is_qca955x
+#define soc_is_qca9531  is_qca9531
 #define MISC_BIT_ENET_LINK RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_LSB
 #endif
 

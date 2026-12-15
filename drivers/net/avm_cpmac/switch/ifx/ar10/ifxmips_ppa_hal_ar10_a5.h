@@ -314,7 +314,9 @@
 /*
  *  Helper Macro
  */
-#define NUM_ENTITY(x)                           (sizeof(x) / sizeof(*(x)))
+#ifndef NUM_ENTITY
+#define NUM_ENTITY ARRAY_SIZE
+#endif
 #define BITSIZEOF_UINT32                        (sizeof(uint32_t) * 8)
 #define BITSIZEOF_UINT16                        (sizeof(uint16_t) * 8)
 
