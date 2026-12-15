@@ -1174,34 +1174,23 @@ static struct platform_driver cmos_platform_driver = {
 	}
 };
 
-#ifdef CONFIG_PNP
-static bool pnp_driver_registered;
-#endif
-static bool platform_driver_registered;
-
 static int __init cmos_init(void)
 {
 	int retval = 0;
 
 #ifdef	CONFIG_PNP
-	retval = pnp_register_driver(&cmos_pnp_driver);
-	if (retval == 0)
-		pnp_driver_registered = true;
+	pnp_register_driver(&cmos_pnp_driver);
 #endif
 
-	if (!cmos_rtc.dev) {
+	if (!cmos_rtc.dev)
 		retval = platform_driver_probe(&cmos_platform_driver,
 					       cmos_platform_probe);
-		if (retval == 0)
-			platform_driver_registered = true;
-	}
 
 	if (retval == 0)
 		return 0;
 
 #ifdef	CONFIG_PNP
-	if (pnp_driver_registered)
-		pnp_unregister_driver(&cmos_pnp_driver);
+	pnp_unregister_driver(&cmos_pnp_driver);
 #endif
 	return retval;
 }
@@ -1210,11 +1199,9 @@ module_init(cmos_init);
 static void __exit cmos_exit(void)
 {
 #ifdef	CONFIG_PNP
-	if (pnp_driver_registered)
-		pnp_unregister_driver(&cmos_pnp_driver);
+	pnp_unregister_driver(&cmos_pnp_driver);
 #endif
-	if (platform_driver_registered)
-		platform_driver_unregister(&cmos_platform_driver);
+	platform_driver_unregister(&cmos_platform_driver);
 }
 module_exit(cmos_exit);
 

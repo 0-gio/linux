@@ -58,7 +58,6 @@
 #include <linux/ioport.h>
 #include <linux/in.h>
 #include <linux/slab.h>
-#include <linux/smp_lock.h>
 #include <linux/tty.h>
 #include <linux/errno.h>
 #include <linux/string.h>	/* used in new tty drivers */
@@ -200,7 +199,7 @@ static int __init r3964_init(void)
 {
 	int status;
 
-	printk("r3964: Philips r3964 Driver $Revision: #1 $\n");
+	printk("r3964: Philips r3964 Driver $Revision: 1.10 $\n");
 
 	/*
 	 * Register the tty line discipline

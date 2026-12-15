@@ -51,9 +51,9 @@
 
                 $RCSfile: EplFrame.h,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.5 $  $Date: 2008/06/23 14:56:33 $
 
                 $State: Exp $
 

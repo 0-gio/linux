@@ -6,7 +6,6 @@
 #include <asm-generic/vmlinux.lds.h>
 #include <asm/thread_info.h>
 #include <asm/memory.h>
-#include <asm/page.h>
 	
 OUTPUT_ARCH(arm)
 ENTRY(stext)
@@ -64,7 +63,7 @@ SECTIONS
 			usr/built-in.o(.init.ramfs)
 		__initramfs_end = .;
 #endif
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__per_cpu_load = .;
 		__per_cpu_start = .;
 			*(.data.percpu.page_aligned)
@@ -74,7 +73,7 @@ SECTIONS
 #ifndef CONFIG_XIP_KERNEL
 		__init_begin = _stext;
 		INIT_DATA
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__init_end = .;
 #endif
 	}
@@ -85,14 +84,6 @@ SECTIONS
 		*(.exitcall.exit)
 		*(.ARM.exidx.exit.text)
 		*(.ARM.extab.exit.text)
-#ifndef CONFIG_HOTPLUG_CPU
-		*(.ARM.exidx.cpuexit.text)
-		*(.ARM.extab.cpuexit.text)
-#endif
-#ifndef CONFIG_HOTPLUG
-		*(.ARM.exidx.devexit.text)
-		*(.ARM.extab.devexit.text)
-#endif
 #ifndef CONFIG_MMU
 		*(.fixup)
 		*(__ex_table)
@@ -119,7 +110,7 @@ SECTIONS
 		*(.got)			/* Global offset table		*/
 	}
 
-	RO_DATA(PAGE_SIZE)
+	RODATA
 
 	_etext = .;			/* End of text and rodata section */
 
@@ -150,7 +141,6 @@ SECTIONS
 
 	.data : AT(__data_loc) {
 		_data = .;		/* address in memory */
-		_sdata = .;
 
 		/*
 		 * first, the init task union, aligned
@@ -159,17 +149,17 @@ SECTIONS
 		*(.data.init_task)
 
 #ifdef CONFIG_XIP_KERNEL
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__init_begin = .;
 		INIT_DATA
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__init_end = .;
 #endif
 
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__nosave_begin = .;
 		*(.data.nosave)
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4096);
 		__nosave_end = .;
 
 		/*
@@ -202,7 +192,6 @@ SECTIONS
 		__bss_start = .;	/* BSS				*/
 		*(.bss)
 		*(COMMON)
-		__bss_stop = .;
 		_end = .;
 	}
 					/* Stabs debugging sections.	*/

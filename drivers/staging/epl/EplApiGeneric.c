@@ -51,9 +51,9 @@
 
                 $RCSfile: EplApiGeneric.c,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.21 $  $Date: 2008/11/21 09:00:38 $
 
                 $State: Exp $
 

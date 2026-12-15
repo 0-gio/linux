@@ -48,9 +48,7 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
-
-#cflags-y := -ffunction-sections
-
+cflags-y := -ffunction-sections
 cflags-y += $(call cc-option, -mno-check-zero-division)
 
 ifdef CONFIG_32BIT
@@ -125,13 +123,8 @@ cflags-$(CONFIG_CPU_TX49XX)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_LOONGSON2)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R1)	+= $(call cc-option,-march=mips32,-mips32 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32 -Wa,--trap
-ifndef  CONFIG_MIPS_74K_KERNEL_OPTIMIZATION
 cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=mips32r2,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32r2 -Wa,--trap
-else
-cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=74kc, -mtune=74kc, -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=74kc -Wa,--trap
-endif
 cflags-$(CONFIG_CPU_MIPS64_R1)	+= $(call cc-option,-march=mips64,-mips64 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
 			-Wa,-mips64 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R2)	+= $(call cc-option,-march=mips64r2,-mips64r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
@@ -174,17 +167,11 @@ libs-$(CONFIG_ARC)		+= arch/mips/fw/arc/
 libs-$(CONFIG_CFE)		+= arch/mips/fw/cfe/
 libs-$(CONFIG_SNIPROM)		+= arch/mips/fw/sni/
 libs-y				+= arch/mips/fw/lib/
+libs-$(CONFIG_SIBYTE_CFE)	+= arch/mips/sibyte/cfe/
 
 #
 # Board-dependent options and extra files
 #
-
-#
-# Texas Instruments AR7
-#
-core-$(CONFIG_AR7)		+= arch/mips/ar7/
-cflags-$(CONFIG_AR7)		+= -I$(srctree)/arch/mips/include/asm/mach-ar7
-load-$(CONFIG_AR7)		+= 0xffffffff94100000
 
 #
 # Acer PICA 61, Mips Magnum 4000 and Olivetti M700.
@@ -197,6 +184,7 @@ load-$(CONFIG_MACH_JAZZ)	+= 0xffffffff80080000
 # Common Alchemy Au1x00 stuff
 #
 core-$(CONFIG_SOC_AU1X00)	+= arch/mips/alchemy/common/
+cflags-$(CONFIG_SOC_AU1X00)	+= -I$(srctree)/arch/mips/include/asm/mach-au1x00
 
 #
 # AMD Alchemy Pb1000 eval board
@@ -293,10 +281,6 @@ load-$(CONFIG_MIPS_MTX1)	+= 0xffffffff80100000
 #
 libs-$(CONFIG_MIPS_XXS1500)	+= arch/mips/alchemy/xxs1500/
 load-$(CONFIG_MIPS_XXS1500)	+= 0xffffffff80100000
-
-# must be last for Alchemy systems for GPIO to work properly
-cflags-$(CONFIG_SOC_AU1X00)	+= -I$(srctree)/arch/mips/include/asm/mach-au1x00
-
 
 #
 # Cobalt Server
@@ -619,57 +603,7 @@ else
 load-$(CONFIG_CPU_CAVIUM_OCTEON) 	+= 0xffffffff81100000
 endif
 
-#Atheros Ar7240
-#
-core-$(CONFIG_MACH_AR7240)		+=	arch/mips/ar7240/
-cflags-$(CONFIG_MACH_AR7240)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-load-$(CONFIG_MACH_AR7240)		+=	0xffffffff80002000
-#load-$(CONFIG_MACH_AR7240)		+=	0xffffffffa0002000
-#
-
-#Atheros Ar9330(Hornet)
-#
-core-$(CONFIG_MACH_HORNET)		+=	arch/mips/ar7240/
-load-$(CONFIG_MACH_HORNET)		+=	0xffffffff80002000
-cflags-$(CONFIG_MACH_HORNET)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-
-# Atheros Ar724x (Virian, Python)
-#
-core-$(CONFIG_MACH_AR724x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-load-$(CONFIG_MACH_AR724x)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-# Atheros Ar933x (Hornet)
-#
-core-$(CONFIG_MACH_AR933x)	+= arch/mips/atheros/
-load-$(CONFIG_MACH_AR933x)	+= 0xffffffff80002000
-cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-#
-
-# Atheros Ar934x (Wasp)
-#
-core-$(CONFIG_MACH_AR934x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
-#
-
-# QCA955x (Scorpion)
-#
-core-$(CONFIG_MACH_QCA955x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_QCA955x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros -mdspr2
-load-$(CONFIG_MACH_QCA955x)	+= 0xffffffff80002000
-#
-
-##Atheros Ar7100 ( Hydra )
-#
-core-$(CONFIG_MACH_AR7100)    += arch/mips/ar7100/
-load-$(CONFIG_MACH_AR7100)    += 0x80002000
-cflags-$(CONFIG_MACH_AR7100)  += -I$(srctree)/arch/mips/include/asm/mach-ar7100
-
 cflags-y			+= -I$(srctree)/arch/mips/include/asm/mach-generic
-
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
 
 ifdef CONFIG_32BIT
@@ -740,9 +674,6 @@ libs-y			+= arch/mips/lib/
 core-y			+= arch/mips/kernel/ arch/mips/mm/ arch/mips/math-emu/
 
 drivers-$(CONFIG_OPROFILE)	+= arch/mips/oprofile/
-
-# suspend and hibernation support
-drivers-$(CONFIG_PM)	+= arch/mips/power/
 
 ifdef CONFIG_LASAT
 rom.bin rom.sw: vmlinux

@@ -90,7 +90,11 @@ static int check_est_cpu(unsigned int cpuid)
 {
 	struct cpuinfo_x86 *cpu = &cpu_data(cpuid);
 
-	return cpu_has(cpu, X86_FEATURE_EST);
+	if (cpu->x86_vendor != X86_VENDOR_INTEL ||
+	    !cpu_has(cpu, X86_FEATURE_EST))
+		return 0;
+
+	return 1;
 }
 
 static unsigned extract_io(u32 value, struct acpi_cpufreq_data *data)

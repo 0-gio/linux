@@ -940,10 +940,10 @@ int pep_write(struct sock *sk, struct sk_buff *skb)
 	rskb->truesize += rskb->len;
 
 	/* Avoid nested fragments */
-	skb_walk_frags(skb, fs)
+	for (fs = skb_shinfo(skb)->frag_list; fs; fs = fs->next)
 		flen += fs->len;
 	skb->next = skb_shinfo(skb)->frag_list;
-	skb_frag_list_init(skb);
+	skb_shinfo(skb)->frag_list = NULL;
 	skb->len -= flen;
 	skb->data_len -= flen;
 	skb->truesize -= flen;

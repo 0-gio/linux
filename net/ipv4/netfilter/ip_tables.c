@@ -8,7 +8,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-#include <linux/autoconf.h>
 #include <linux/cache.h>
 #include <linux/capability.h>
 #include <linux/skbuff.h>
@@ -60,13 +59,6 @@ do {								\
 #define IP_NF_ASSERT(x)
 #endif
 
-#ifdef CONFIG_ATHRS_HW_ACL
-
-athr_nf_acl_ops_t *athr_acl_sw_ops;
-EXPORT_SYMBOL(athr_acl_sw_ops);
-
-#endif
-
 #if 0
 /* All the better to debug you with... */
 #define static
@@ -94,9 +86,6 @@ ip_packet_match(const struct iphdr *ip,
 	unsigned long ret;
 
 #define FWINV(bool, invflg) ((bool) ^ !!(ipinfo->invflags & (invflg)))
-
-	if (ipinfo->flags & IPT_F_NO_DEF_MATCH)
-		return true;
 
 	if (FWINV((ip->saddr&ipinfo->smsk.s_addr) != ipinfo->src.s_addr,
 		  IPT_INV_SRCIP)
@@ -148,35 +137,13 @@ ip_packet_match(const struct iphdr *ip,
 		return false;
 	}
 
-#undef FWINV
 	return true;
 }
 
 static bool
-ip_checkentry(struct ipt_ip *ip)
+ip_checkentry(const struct ipt_ip *ip)
 {
-#define FWINV(bool, invflg) ((bool) || (ip->invflags & (invflg)))
-
-	if (FWINV(ip->smsk.s_addr, IPT_INV_SRCIP) ||
-		FWINV(ip->dmsk.s_addr, IPT_INV_DSTIP))
-		goto has_match_rules;
-
-	if (FWINV(!!((const unsigned long *)ip->iniface_mask)[0],
-		IPT_INV_VIA_IN) ||
-	    FWINV(!!((const unsigned long *)ip->outiface_mask)[0],
-		IPT_INV_VIA_OUT))
-		goto has_match_rules;
-
-	if (FWINV(ip->proto, IPT_INV_PROTO))
-		goto has_match_rules;
-
-	if (FWINV(ip->flags&IPT_F_FRAG, IPT_INV_FRAG))
-		goto has_match_rules;
-
-	ip->flags |= IPT_F_NO_DEF_MATCH;
-
-has_match_rules:
-	if (ip->flags & ~(IPT_F_MASK|IPT_F_NO_DEF_MATCH)) {
+	if (ip->flags & ~IPT_F_MASK) {
 		duprintf("Unknown flag bits set: %08X\n",
 			 ip->flags & ~IPT_F_MASK);
 		return false;
@@ -186,8 +153,6 @@ has_match_rules:
 			 ip->invflags & ~IPT_INV_MASK);
 		return false;
 	}
-
-#undef FWINV
 	return true;
 }
 
@@ -235,6 +200,7 @@ unconditional(const struct ipt_ip *ip)
 			return 0;
 
 	return 1;
+#undef FWINV
 }
 
 #if defined(CONFIG_NETFILTER_XT_TARGET_TRACE) || \
@@ -272,8 +238,8 @@ static struct nf_loginfo trace_loginfo = {
 /* Mildly perf critical (only if packet tracing is on) */
 static inline int
 get_chainname_rulenum(struct ipt_entry *s, struct ipt_entry *e,
-		      const char *hookname, const char **chainname,
-		      const char **comment, unsigned int *rulenum)
+		      char *hookname, char **chainname,
+		      char **comment, unsigned int *rulenum)
 {
 	struct ipt_standard_target *t = (void *)ipt_get_target(s);
 
@@ -291,8 +257,8 @@ get_chainname_rulenum(struct ipt_entry *s, struct ipt_entry *e,
 		   && unconditional(&s->ip)) {
 			/* Tail of chains: STANDARD target (return/policy) */
 			*comment = *chainname == hookname
-				? comments[NF_IP_TRACE_COMMENT_POLICY]
-				: comments[NF_IP_TRACE_COMMENT_RETURN];
+				? (char *)comments[NF_IP_TRACE_COMMENT_POLICY]
+				: (char *)comments[NF_IP_TRACE_COMMENT_RETURN];
 		}
 		return 1;
 	} else
@@ -311,14 +277,14 @@ static void trace_packet(struct sk_buff *skb,
 {
 	void *table_base;
 	const struct ipt_entry *root;
-	const char *hookname, *chainname, *comment;
+	char *hookname, *chainname, *comment;
 	unsigned int rulenum = 0;
 
-	table_base = private->entries[smp_processor_id()];
+	table_base = (void *)private->entries[smp_processor_id()];
 	root = get_entry(table_base, private->hook_entry[hook]);
 
-	hookname = chainname = hooknames[hook];
-	comment = comments[NF_IP_TRACE_COMMENT_RULE];
+	hookname = chainname = (char *)hooknames[hook];
+	comment = (char *)comments[NF_IP_TRACE_COMMENT_RULE];
 
 	IPT_ENTRY_ITERATE(root,
 			  private->size - private->hook_entry[hook],
@@ -331,12 +297,6 @@ static void trace_packet(struct sk_buff *skb,
 }
 #endif
 
-static inline __pure
-struct ipt_entry *ipt_next_entry(const struct ipt_entry *entry)
-{
-	return (void *)entry + entry->next_offset;
-}
-
 /* Returns one of the generic firewall policies, like NF_ACCEPT. */
 unsigned int
 ipt_do_table(struct sk_buff *skb,
@@ -345,8 +305,6 @@ ipt_do_table(struct sk_buff *skb,
 	     const struct net_device *out,
 	     struct xt_table *table)
 {
-#define tb_comefrom ((struct ipt_entry *)table_base)->comefrom
-
 	static const char nulldevname[IFNAMSIZ] __attribute__((aligned(sizeof(long))));
 	const struct iphdr *ip;
 	u_int16_t datalen;
@@ -360,49 +318,8 @@ ipt_do_table(struct sk_buff *skb,
 	struct xt_match_param mtpar;
 	struct xt_target_param tgpar;
 
-        /*
-         * To bypass netfilter nat processing, a check is already done in the nat
-         * netfilter hooks, so the check below is only for netfilter firewall.
-         * ipt_do_table is called from all three NF modules (NF_FILTER, NF_MANGLE, NF_RAW)
-         * In case if s/w mangle is allowed, then this check should be
-         * move to firewall/raw netfilter hook functions.
-         */
-#ifdef CONFIG_ATHRS_HW_NAT
-        if ((skb->ath_hw_nat_fw_flags == 2 ||
-            skb->ath_hw_nat_fw_flags == 3) &&
-            (0 == strncmp(table->name,"nat",3))) {
-                return NF_ACCEPT;
-        }
-#endif
-#ifdef CONFIG_ATHRS_HW_ACL
-        if (skb->ath_hw_nat_fw_flags == 3 &&
-            (0 == strncmp(table->name,"filter",6))) {
-                return NF_ACCEPT;
-        }
-#endif
-
-	ip = ip_hdr(skb);
-
-	IP_NF_ASSERT(table->valid_hooks & (1 << hook));
-	xt_info_rdlock_bh();
-	private = table->private;
-	table_base = private->entries[smp_processor_id()];
-	e = get_entry(table_base, private->hook_entry[hook]);
-
-	if (e->target_offset <= sizeof(struct ipt_entry) &&
-		(e->ip.flags & IPT_F_NO_DEF_MATCH)) {
-			struct ipt_entry_target *t = ipt_get_target(e);
-			if (!t->u.kernel.target->target) {
-				int v = ((struct ipt_standard_target *)t)->verdict;
-				if ((v < 0) && (v != IPT_RETURN)) {
-					ADD_COUNTER(e->counters, ntohs(ip->tot_len), 1);
-					xt_info_rdunlock_bh();
-					return (unsigned)(-v) - 1;
-				}
-			}
-	}
-
 	/* Initialization */
+	ip = ip_hdr(skb);
 	datalen = skb->len - ip->ihl * 4;
 	indev = in ? in->name : nulldevname;
 	outdev = out ? out->name : nulldevname;
@@ -418,90 +335,105 @@ ipt_do_table(struct sk_buff *skb,
 	mtpar.in      = tgpar.in  = in;
 	mtpar.out     = tgpar.out = out;
 	mtpar.family  = tgpar.family = NFPROTO_IPV4;
-	mtpar.hooknum = tgpar.hooknum = hook;
+	tgpar.hooknum = hook;
+
+	IP_NF_ASSERT(table->valid_hooks & (1 << hook));
+	xt_info_rdlock_bh();
+	private = table->private;
+	table_base = private->entries[smp_processor_id()];
+
+	e = get_entry(table_base, private->hook_entry[hook]);
 
 	/* For return from builtin chain */
 	back = get_entry(table_base, private->underflow[hook]);
 
 	do {
-		struct ipt_entry_target *t;
-
 		IP_NF_ASSERT(e);
 		IP_NF_ASSERT(back);
-		if (!ip_packet_match(ip, indev, outdev,
-		    &e->ip, mtpar.fragoff) ||
-		    IPT_MATCH_ITERATE(e, do_match, skb, &mtpar) != 0) {
-			e = ipt_next_entry(e);
-			continue;
-		}
+		if (ip_packet_match(ip, indev, outdev,
+		    &e->ip, mtpar.fragoff)) {
+			struct ipt_entry_target *t;
 
-		ADD_COUNTER(e->counters, ntohs(ip->tot_len), 1);
+			if (IPT_MATCH_ITERATE(e, do_match, skb, &mtpar) != 0)
+				goto no_match;
 
-		t = ipt_get_target(e);
-		IP_NF_ASSERT(t->u.kernel.target);
+			ADD_COUNTER(e->counters, ntohs(ip->tot_len), 1);
+
+			t = ipt_get_target(e);
+			IP_NF_ASSERT(t->u.kernel.target);
 
 #if defined(CONFIG_NETFILTER_XT_TARGET_TRACE) || \
     defined(CONFIG_NETFILTER_XT_TARGET_TRACE_MODULE)
-		/* The packet is traced: log it */
-		if (unlikely(skb->nf_trace))
-			trace_packet(skb, hook, in, out,
-				     table->name, private, e);
+			/* The packet is traced: log it */
+			if (unlikely(skb->nf_trace))
+				trace_packet(skb, hook, in, out,
+					     table->name, private, e);
 #endif
-		/* Standard target? */
-		if (!t->u.kernel.target->target) {
-			int v;
+			/* Standard target? */
+			if (!t->u.kernel.target->target) {
+				int v;
 
-			v = ((struct ipt_standard_target *)t)->verdict;
-			if (v < 0) {
-				/* Pop from stack? */
-				if (v != IPT_RETURN) {
-					verdict = (unsigned)(-v) - 1;
-					break;
+				v = ((struct ipt_standard_target *)t)->verdict;
+				if (v < 0) {
+					/* Pop from stack? */
+					if (v != IPT_RETURN) {
+						verdict = (unsigned)(-v) - 1;
+						break;
+					}
+					e = back;
+					back = get_entry(table_base,
+							 back->comefrom);
+					continue;
 				}
-				e = back;
-				back = get_entry(table_base, back->comefrom);
-				continue;
-			}
-			if (table_base + v != ipt_next_entry(e)
-			    && !(e->ip.flags & IPT_F_GOTO)) {
-				/* Save old back ptr in next entry */
-				struct ipt_entry *next = ipt_next_entry(e);
-				next->comefrom = (void *)back - table_base;
-				/* set back pointer to next entry */
-				back = next;
-			}
+				if (table_base + v != (void *)e + e->next_offset
+				    && !(e->ip.flags & IPT_F_GOTO)) {
+					/* Save old back ptr in next entry */
+					struct ipt_entry *next
+						= (void *)e + e->next_offset;
+					next->comefrom
+						= (void *)back - table_base;
+					/* set back pointer to next entry */
+					back = next;
+				}
 
-			e = get_entry(table_base, v);
-			continue;
-		}
-
-		/* Targets which reenter must return
-		   abs. verdicts */
-		tgpar.target   = t->u.kernel.target;
-		tgpar.targinfo = t->data;
-
-
+				e = get_entry(table_base, v);
+			} else {
+				/* Targets which reenter must return
+				   abs. verdicts */
+				tgpar.target   = t->u.kernel.target;
+				tgpar.targinfo = t->data;
 #ifdef CONFIG_NETFILTER_DEBUG
-		tb_comefrom = 0xeeeeeeec;
+				((struct ipt_entry *)table_base)->comefrom
+					= 0xeeeeeeec;
 #endif
-		verdict = t->u.kernel.target->target(skb, &tgpar);
+				verdict = t->u.kernel.target->target(skb,
+								     &tgpar);
 #ifdef CONFIG_NETFILTER_DEBUG
-		if (tb_comefrom != 0xeeeeeeec && verdict == IPT_CONTINUE) {
-			printk("Target %s reentered!\n",
-			       t->u.kernel.target->name);
-			verdict = NF_DROP;
-		}
-		tb_comefrom = 0x57acc001;
+				if (((struct ipt_entry *)table_base)->comefrom
+				    != 0xeeeeeeec
+				    && verdict == IPT_CONTINUE) {
+					printk("Target %s reentered!\n",
+					       t->u.kernel.target->name);
+					verdict = NF_DROP;
+				}
+				((struct ipt_entry *)table_base)->comefrom
+					= 0x57acc001;
 #endif
-		/* Target might have changed stuff. */
-		ip = ip_hdr(skb);
-		datalen = skb->len - ip->ihl * 4;
+				/* Target might have changed stuff. */
+				ip = ip_hdr(skb);
+				datalen = skb->len - ip->ihl * 4;
 
-		if (verdict == IPT_CONTINUE)
-			e = ipt_next_entry(e);
-		else
-			/* Verdict */
-			break;
+				if (verdict == IPT_CONTINUE)
+					e = (void *)e + e->next_offset;
+				else
+					/* Verdict */
+					break;
+			}
+		} else {
+
+		no_match:
+			e = (void *)e + e->next_offset;
+		}
 	} while (!hotdrop);
 	xt_info_rdunlock_bh();
 
@@ -512,8 +444,6 @@ ipt_do_table(struct sk_buff *skb,
 		return NF_DROP;
 	else return verdict;
 #endif
-
-#undef tb_comefrom
 }
 
 /* Figures out from what hook each rule can be called: returns 0 if
@@ -774,6 +704,7 @@ find_check_entry(struct ipt_entry *e, const char *name, unsigned int size,
 	ret = check_target(e, name);
 	if (ret)
 		goto err;
+
 	(*i)++;
 	return 0;
  err:
@@ -848,7 +779,6 @@ cleanup_entry(struct ipt_entry *e, unsigned int *i)
 	return 0;
 }
 
-
 /* Checks and translates the user-supplied table segment (held in
    newinfo) */
 static int
@@ -863,9 +793,6 @@ translate_table(const char *name,
 {
 	unsigned int i;
 	int ret;
-#ifdef CONFIG_ATHRS_HW_ACL
-        void (*athr_parse_iptables)(void *, unsigned int, char *);
-#endif
 
 	newinfo->size = size;
 	newinfo->number = number;
@@ -930,14 +857,6 @@ translate_table(const char *name,
 		if (newinfo->entries[i] && newinfo->entries[i] != entry0)
 			memcpy(newinfo->entries[i], entry0, newinfo->size);
 	}
-
-#ifdef CONFIG_ATHRS_HW_ACL
-        if (athr_acl_sw_ops) {
-                athr_parse_iptables = rcu_dereference(athr_acl_sw_ops->nf_parse_tables);
-                if (athr_parse_iptables)
-                        athr_parse_iptables(entry0, newinfo->size, (char *)name);
-        }
-#endif
 
 	return ret;
 }
@@ -1036,7 +955,6 @@ copy_entries_to_user(unsigned int total_size,
 	const struct xt_table_info *private = table->private;
 	int ret = 0;
 	const void *loc_cpu_entry;
-        u8 flags;
 
 	counters = alloc_counters(table);
 	if (IS_ERR(counters))
@@ -1064,14 +982,6 @@ copy_entries_to_user(unsigned int total_size,
 				 + offsetof(struct ipt_entry, counters),
 				 &counters[num],
 				 sizeof(counters[num])) != 0) {
-			ret = -EFAULT;
-			goto free_counters;
-		}
-
-		flags = e->ip.flags & ~IPT_F_NO_DEF_MATCH;
-		if (copy_to_user(userptr + off
-				 + offsetof(struct ipt_entry, ip.flags),
-				 &flags, sizeof(flags)) != 0) {
 			ret = -EFAULT;
 			goto free_counters;
 		}
@@ -2248,7 +2158,7 @@ static bool icmp_checkentry(const struct xt_mtchk_param *par)
 static struct xt_target ipt_standard_target __read_mostly = {
 	.name		= IPT_STANDARD_TARGET,
 	.targetsize	= sizeof(int),
-	.family		= NFPROTO_IPV4,
+	.family		= AF_INET,
 #ifdef CONFIG_COMPAT
 	.compatsize	= sizeof(compat_int_t),
 	.compat_from_user = compat_standard_from_user,
@@ -2260,7 +2170,7 @@ static struct xt_target ipt_error_target __read_mostly = {
 	.name		= IPT_ERROR_TARGET,
 	.target		= ipt_error,
 	.targetsize	= IPT_FUNCTION_MAXNAMELEN,
-	.family		= NFPROTO_IPV4,
+	.family		= AF_INET,
 };
 
 static struct nf_sockopt_ops ipt_sockopts = {
@@ -2286,17 +2196,17 @@ static struct xt_match icmp_matchstruct __read_mostly = {
 	.matchsize	= sizeof(struct ipt_icmp),
 	.checkentry	= icmp_checkentry,
 	.proto		= IPPROTO_ICMP,
-	.family		= NFPROTO_IPV4,
+	.family		= AF_INET,
 };
 
 static int __net_init ip_tables_net_init(struct net *net)
 {
-	return xt_proto_init(net, NFPROTO_IPV4);
+	return xt_proto_init(net, AF_INET);
 }
 
 static void __net_exit ip_tables_net_exit(struct net *net)
 {
-	xt_proto_fini(net, NFPROTO_IPV4);
+	xt_proto_fini(net, AF_INET);
 }
 
 static struct pernet_operations ip_tables_net_ops = {
