@@ -111,11 +111,4 @@ static inline int is_hpet_enabled(void) { return 0; }
 #define default_setup_hpet_msi	NULL
 
 #endif
-
-#if IS_ENABLED(CONFIG_AVM_NMI_WATCHDOG)
-extern int avm_nmi_timer_start(int seconds, const cpumask_t *mask);
-extern void avm_nmi_timer_stop(void);
-extern void avm_nmi_timer_update(void);
-extern bool avm_nmi_timer_expired(void);
-#endif /* IS_ENABLED(CONFIG_AVM_NMI_WATCHDOG) */
 #endif /* _ASM_X86_HPET_H */

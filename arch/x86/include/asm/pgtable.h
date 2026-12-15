@@ -840,13 +840,13 @@ static inline pmd_t native_local_pmdp_get_and_clear(pmd_t *pmdp)
 	return res;
 }
 
-static inline void native_set_pte_at(struct mm_struct *mm __maybe_unused, unsigned long addr __maybe_unused,
+static inline void native_set_pte_at(struct mm_struct *mm, unsigned long addr,
 				     pte_t *ptep , pte_t pte)
 {
 	native_set_pte(ptep, pte);
 }
 
-static inline void native_set_pmd_at(struct mm_struct *mm __maybe_unused, unsigned long addr __maybe_unused,
+static inline void native_set_pmd_at(struct mm_struct *mm, unsigned long addr,
 				     pmd_t *pmdp , pmd_t pmd)
 {
 	native_set_pmd(pmdp, pmd);
@@ -888,7 +888,7 @@ extern int ptep_clear_flush_young(struct vm_area_struct *vma,
 				  unsigned long address, pte_t *ptep);
 
 #define __HAVE_ARCH_PTEP_GET_AND_CLEAR
-static inline pte_t ptep_get_and_clear(struct mm_struct *mm __maybe_unused, unsigned long addr __maybe_unused,
+static inline pte_t ptep_get_and_clear(struct mm_struct *mm, unsigned long addr,
 				       pte_t *ptep)
 {
 	pte_t pte = native_ptep_get_and_clear(ptep);
@@ -915,8 +915,8 @@ static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
 }
 
 #define __HAVE_ARCH_PTEP_SET_WRPROTECT
-static inline void ptep_set_wrprotect(struct mm_struct *mm __maybe_unused,
-				      unsigned long addr __maybe_unused, pte_t *ptep)
+static inline void ptep_set_wrprotect(struct mm_struct *mm,
+				      unsigned long addr, pte_t *ptep)
 {
 	clear_bit(_PAGE_BIT_RW, (unsigned long *)&ptep->pte);
 	pte_update(mm, addr, ptep);
@@ -947,16 +947,15 @@ static inline int pmd_write(pmd_t pmd)
 }
 
 #define __HAVE_ARCH_PMDP_HUGE_GET_AND_CLEAR
-static inline pmd_t pmdp_huge_get_and_clear(struct mm_struct *mm __maybe_unused,
-				       unsigned long addr __maybe_unused,
+static inline pmd_t pmdp_huge_get_and_clear(struct mm_struct *mm, unsigned long addr,
 				       pmd_t *pmdp)
 {
 	return native_pmdp_get_and_clear(pmdp);
 }
 
 #define __HAVE_ARCH_PMDP_SET_WRPROTECT
-static inline void pmdp_set_wrprotect(struct mm_struct *mm __maybe_unused,
-				      unsigned long addr __maybe_unused, pmd_t *pmdp)
+static inline void pmdp_set_wrprotect(struct mm_struct *mm,
+				      unsigned long addr, pmd_t *pmdp)
 {
 	clear_bit(_PAGE_BIT_RW, (unsigned long *)pmdp);
 }
@@ -1002,12 +1001,12 @@ static inline unsigned long page_level_mask(enum pg_level level)
  * The x86 doesn't have any external MMU info: the kernel page
  * tables contain all the necessary information.
  */
-static inline void update_mmu_cache(struct vm_area_struct *vma __maybe_unused,
-		unsigned long addr __maybe_unused, pte_t *ptep __maybe_unused)
+static inline void update_mmu_cache(struct vm_area_struct *vma,
+		unsigned long addr, pte_t *ptep)
 {
 }
-static inline void update_mmu_cache_pmd(struct vm_area_struct *vma __maybe_unused,
-		unsigned long addr __maybe_unused, pmd_t *pmd __maybe_unused)
+static inline void update_mmu_cache_pmd(struct vm_area_struct *vma,
+		unsigned long addr, pmd_t *pmd)
 {
 }
 

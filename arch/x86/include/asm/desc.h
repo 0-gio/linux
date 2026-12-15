@@ -69,7 +69,7 @@ static inline void pack_gate(gate_desc *gate, unsigned type, unsigned long func,
 
 #else
 static inline void pack_gate(gate_desc *gate, unsigned char type,
-			     unsigned long base, unsigned dpl, unsigned flags __maybe_unused,
+			     unsigned long base, unsigned dpl, unsigned flags,
 			     unsigned short seg)
 {
 	gate->a = (seg << 16) | (base & 0xffff);
@@ -105,11 +105,11 @@ static inline int desc_empty(const void *ptr)
 #define write_gdt_entry(dt, entry, desc, type)	native_write_gdt_entry(dt, entry, desc, type)
 #define write_idt_entry(dt, entry, g)		native_write_idt_entry(dt, entry, g)
 
-static inline void paravirt_alloc_ldt(struct desc_struct *ldt __maybe_unused, unsigned entries __maybe_unused)
+static inline void paravirt_alloc_ldt(struct desc_struct *ldt, unsigned entries)
 {
 }
 
-static inline void paravirt_free_ldt(struct desc_struct *ldt __maybe_unused, unsigned entries __maybe_unused)
+static inline void paravirt_free_ldt(struct desc_struct *ldt, unsigned entries)
 {
 }
 #endif	/* CONFIG_PARAVIRT */

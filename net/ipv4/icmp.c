@@ -61,6 +61,10 @@
  *	  This would also greatly simply some upper layer error handlers. --AK
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -411,7 +415,8 @@ static void icmp_reply(struct icmp_bxm *icmp_param, struct sk_buff *skb)
 	sk->sk_mark = mark;
 	daddr = ipc.addr = ip_hdr(skb)->saddr;
 #ifdef CONFIG_TI_META_DATA
-	ipc.ti_meta_info = 0;
+    /* Initialize the meta-information. */
+    ipc.ti_meta_info = 0;
 #endif
 	saddr = fib_compute_spec_dst(skb);
 	ipc.opt = NULL;
@@ -428,16 +433,13 @@ static void icmp_reply(struct icmp_bxm *icmp_param, struct sk_buff *skb)
 	fl4.daddr = daddr;
 	fl4.saddr = saddr;
 	fl4.flowi4_mark = mark;
-	fl4.flowi4_uid = sock_net_uid(net, NULL);
 	fl4.flowi4_tos = RT_TOS(ip_hdr(skb)->tos);
 	fl4.flowi4_proto = IPPROTO_ICMP;
 	fl4.flowi4_oif = l3mdev_master_ifindex(skb->dev);
-
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
 	if(skb->docsis_icmp_iif)
-		fl4.flowi4_oif = skb->docsis_icmp_iif;
+		fl4.flowi4_oif = skb->docsis_icmp_iif,
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
 	security_skb_classify_flow(skb, flowi4_to_flowi(&fl4));
 	rt = ip_route_output_key(net, &fl4);
 	if (IS_ERR(rt))
@@ -483,7 +485,6 @@ static struct rtable *icmp_route_lookup(struct net *net,
 		      param->replyopts.opt.opt.faddr : iph->saddr);
 	fl4->saddr = saddr;
 	fl4->flowi4_mark = mark;
-	fl4->flowi4_uid = sock_net_uid(net, NULL);
 	fl4->flowi4_tos = RT_TOS(tos);
 	fl4->flowi4_proto = IPPROTO_ICMP;
 	fl4->fl4_icmp_type = type;
@@ -714,8 +715,10 @@ void __icmp_send(struct sk_buff *skb_in, int type, int code, __be32 info,
 	ipc.tos = -1;
 
 #ifdef CONFIG_TI_META_DATA
-	ipc.ti_meta_info = 0;
+    /* Initialize the meta-information. */
+    ipc.ti_meta_info = 0;
 #endif
+
 	rt = icmp_route_lookup(net, &fl4, skb_in, iph, saddr, tos, mark,
 			       type, code, icmp_param);
 	if (IS_ERR(rt))

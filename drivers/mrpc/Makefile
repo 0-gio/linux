@@ -1,6 +1,7 @@
+#
 #  GPL LICENSE SUMMARY
 #
-#  Copyright(c) 2016-2018 Intel Corporation.
+#  Copyright(c) 2016-2018 Intel Corporation. All rights reserved.
 #
 #  This program is free software; you can redistribute it and/or modify
 #  it under the terms of version 2 of the GNU General Public License as
@@ -22,20 +23,20 @@
 #    2200 Mission College Blvd.
 #    Santa Clara, CA  97052
 #
+#
 
 ccflags-y += -Werror
 
-obj-$(CONFIG_MRPC)		 		+= core/
-obj-$(CONFIG_MRPC_EXAMPLES)	 		+= examples/
-obj-$(CONFIG_MRPC_MODPHY_CLIENT)		+= modphy_client.o
-obj-$(CONFIG_MRPC_HANDSHAKE)			+= handshake_client.o handshake_server.o
-obj-$(CONFIG_MRPC_CPPI_SERVER)			+= cppi_server.o
-obj-$(CONFIG_MRPC_CPPI_CLIENT)			+= cppi_client.o
-obj-$(CONFIG_MRPC_SGC_SERVER)			+= sgc_server.o
-obj-$(CONFIG_MRPC_REMOTE_CONFIG_SERVER)		+= remote_config_server.o
-obj-$(CONFIG_MRPC_HIL_EVENTS_SERVER)		+= hil_events_server.o
-obj-$(CONFIG_MRPC_GPIO_CLIENT)			+= gpio_client.o
-obj-$(CONFIG_MRPC_PMU_CLIENT)			+= pmu_client.o
-obj-$(CONFIG_MRPC_WIFI_PROXY_CLIENT)		+= wifi_proxy_client.o
-obj-$(CONFIG_MRPC_AVMCFG_SERVER)		+= avmcfg_server.o
-obj-$(CONFIG_MRPC_AVMCFG_CLIENT)		+= avmcfg_client.o
+obj-$(CONFIG_MRPC) += core/
+obj-$(CONFIG_MRPC_EXAMPLES) += examples/
+obj-$(CONFIG_MRPC_MODPHY_SERVER) += modphy_server.o
+obj-$(CONFIG_MRPC_HANDSHAKE_SERVER) += handshake_server.o
+obj-$(CONFIG_MRPC_HANDSHAKE_CLIENT) += handshake_client.o
+obj-$(CONFIG_MRPC_CPPI_SERVER) += cppi_server.o
+obj-$(CONFIG_MRPC_CPPI_CLIENT)	        += cppi_client.o
+obj-$(CONFIG_MRPC_SGC_CLIENT) += sgc_client.o
+obj-$(CONFIG_MRPC_REMOTE_CONFIG_CLIENT) += remote_config_client.o
+obj-$(CONFIG_MRPC_GPIO_SERVER) += gpio_server.o
+obj-$(CONFIG_MRPC_PMU_SERVER) += pmu_server.o
+obj-$(CONFIG_MRPC_AVMCFG_SERVER) += avmcfg_server.o
+obj-$(CONFIG_MRPC_AVMCFG_CLIENT) += avmcfg_client.o

@@ -1,3 +1,8 @@
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2012-2017.
+ * Changed/modified portions - Copyright © 2012-2017 , Intel Corporation.
+ */
+
 /* interrupt.h */
 #ifndef _LINUX_INTERRUPT_H
 #define _LINUX_INTERRUPT_H
@@ -207,10 +212,15 @@ extern void enable_irq(unsigned int irq);
 extern void enable_percpu_irq(unsigned int irq, unsigned int type);
 extern bool irq_percpu_is_enabled(unsigned int irq);
 extern void irq_wake_thread(unsigned int irq, void *dev_id);
+extern void ack_irq(unsigned int irq);
 
 /* The following three functions are for the core kernel use only. */
 extern void suspend_device_irqs(void);
 extern void resume_device_irqs(void);
+
+#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
+    struct task_struct *irq_set_sched(unsigned int irq, int policy, unsigned int priority);
+#endif
 
 /**
  * struct irq_affinity_notify - context for notification of IRQ affinity changes
@@ -283,7 +293,7 @@ int irq_calc_affinity_vectors(const struct cpumask *affinity, int maxvec);
 
 #else /* CONFIG_SMP */
 
-static inline int irq_set_affinity(unsigned int irq, const struct cpumask *m)
+static inline int irq_set_affinity(unsigned int irq __maybe_unused, const struct cpumask *m __maybe_unused)
 {
 	return -EINVAL;
 }
@@ -293,15 +303,15 @@ static inline int irq_force_affinity(unsigned int irq, const struct cpumask *cpu
 	return 0;
 }
 
-static inline int irq_can_set_affinity(unsigned int irq)
+static inline int irq_can_set_affinity(unsigned int irq __maybe_unused)
 {
 	return 0;
 }
 
-static inline int irq_select_affinity(unsigned int irq)  { return 0; }
+static inline int irq_select_affinity(unsigned int irq __maybe_unused)  { return 0; }
 
-static inline int irq_set_affinity_hint(unsigned int irq,
-					const struct cpumask *m)
+static inline int irq_set_affinity_hint(unsigned int irq __maybe_unused,
+					const struct cpumask *m __maybe_unused)
 {
 	return -EINVAL;
 }

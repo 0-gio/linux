@@ -846,9 +846,6 @@ struct sk_buff *sk_stream_alloc_skb(struct sock *sk, int size, gfp_t gfp,
 	return NULL;
 }
 
-/* Aus Commit 605ad7f184b60cfaacbc038aa6c55ee68dee3c89 uebernommen.
- * Dadurch keine dauerhaften Geschwindigkeitseinbrueche auf 10MB/s mehr.
- */
 static unsigned int tcp_xmit_size_goal(struct sock *sk, u32 mss_now,
 				       int large_allowed)
 {
@@ -951,18 +948,8 @@ new_segment:
 			get_page(page);
 			skb_fill_page_desc(skb, i, page, offset, copy);
 		}
-#ifndef CONFIG_AVM_ENHANCED
-		/* Das folgende Flag sorgt dafür dass alle fragmentierten SKBs vor dem Berechnen
-		 * der Pruefsumme kopiert werden. Dieses Feature wurde in Kernel-Commit
-		 * cef401de7be8c4e und c9af6db4c11ccc6c3e7f19bbc15d54023956f97c hinzugefuegt.
-		 * Begruendung dafuer ist, dass die Daten theoretisch zwischen Berechnen der
-		 * Pruefsumme und dem Absenden vom User veraendert werden koennen, was fuer
-		 * ungueltige Pakete sorgt.
-		 * Dies verlangsamt aber auch die Uebertragungsgeschwindigkeit um etwa
-		 * 2,5MB/s ist deshalb bei AVM kernels deaktiviert.
-		 */
 		skb_shinfo(skb)->tx_flags |= SKBTX_SHARED_FRAG;
-#endif
+
 		skb->len += copy;
 		skb->data_len += copy;
 		skb->truesize += copy;

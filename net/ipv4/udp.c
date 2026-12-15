@@ -77,8 +77,8 @@
  *		2 of the License, or (at your option) any later version.
  */
 /*
-   Includes Intel Corporation's changes/modifications dated: 2018
-   Changed/modified portions - Copyright (C) 2018, Intel Corporation.
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
 */
 
 #define pr_fmt(fmt) "UDP: " fmt
@@ -134,9 +134,6 @@ EXPORT_SYMBOL(sysctl_udp_wmem_min);
 
 atomic_long_t udp_memory_allocated;
 EXPORT_SYMBOL(udp_memory_allocated);
-
-bool toe_udp_early_demux_no_scan_limit = false;
-EXPORT_SYMBOL(toe_udp_early_demux_no_scan_limit);
 
 #define MAX_UDP_PORTS 65536
 #define PORTS_PER_CHAIN (MAX_UDP_PORTS / UDP_HTABLE_SIZE_MIN)
@@ -566,13 +563,11 @@ static inline struct sock *__udp4_lib_lookup_skb(struct sk_buff *skb,
 						 __be16 sport, __be16 dport,
 						 struct udp_table *udptable)
 {
-	struct sock *sk;
 	const struct iphdr *iph = ip_hdr(skb);
 
-	sk = __udp4_lib_lookup(dev_net(skb->dev), iph->saddr, sport,
+	return __udp4_lib_lookup(dev_net(skb->dev), iph->saddr, sport,
 				 iph->daddr, dport, inet_iif(skb),
 				 udptable, skb);
-	return sk;
 }
 
 struct sock *udp4_lib_lookup_skb(struct sk_buff *skb,
@@ -965,8 +960,9 @@ int udp_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 	ipc.sockc.tsflags = sk->sk_tsflags;
 	ipc.addr = inet->inet_saddr;
 #ifdef CONFIG_TI_META_DATA
-	ipc.ti_meta_info = 0;
-#endif
+    /* Initialize the meta-data field */
+    ipc.ti_meta_info = 0;
+#endif 
 	ipc.oif = sk->sk_bound_dev_if;
 
 	if (msg->msg_controllen) {
@@ -1034,8 +1030,7 @@ int udp_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 		flowi4_init_output(fl4, ipc.oif, sk->sk_mark, tos,
 				   RT_SCOPE_UNIVERSE, sk->sk_protocol,
 				   flow_flags,
-				   faddr, saddr, dport, inet->inet_sport,
-				   sk->sk_uid);
+				   faddr, saddr, dport, inet->inet_sport);
 
 		security_sk_classify_flow(sk, flowi4_to_flowi(fl4));
 		rt = ip_route_output_flow(net, fl4, sk);
@@ -1527,11 +1522,6 @@ int udp_queue_rcv_skb(struct sock *sk, struct sk_buff *skb)
 	 */
 	if (!xfrm4_policy_check(sk, XFRM_POLICY_IN, skb))
 		goto drop;
-
-#ifdef CONFIG_AVM_PA
-	avm_pa_add_local_session(skb, sk);
-#endif
-
 	nf_reset(skb);
 
 	if (static_key_false(&udp_encap_needed) && up->encap_type) {
@@ -1688,7 +1678,6 @@ start_lookup:
 
 		if (!first) {
 			first = sk;
-
 			continue;
 		}
 		nskb = skb_clone(skb, GFP_ATOMIC);
@@ -1938,15 +1927,13 @@ static struct sock *__udp4_lib_demux_lookup(struct net *net,
 	INET_ADDR_COOKIE(acookie, rmt_addr, loc_addr);
 	const __portpair ports = INET_COMBINED_PORTS(rmt_port, hnum);
 	struct sock *sk;
-	bool scan_limit = !toe_udp_early_demux_no_scan_limit;
 
 	udp_portaddr_for_each_entry_rcu(sk, &hslot2->head) {
 		if (INET_MATCH(sk, net, acookie, rmt_addr,
 			       loc_addr, ports, dif))
 			return sk;
-		if (scan_limit)
-			/* Only check first socket in chain */
-			break;
+		/* Only check first socket in chain */
+		break;
 	}
 	return NULL;
 }

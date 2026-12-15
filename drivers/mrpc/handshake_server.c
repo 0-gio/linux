@@ -7,7 +7,7 @@
  *
  * GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2016-2018 Intel Corporation.
+ *  Copyright(c) 2016 Intel Corporation.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -46,8 +46,8 @@
 #include <linux/types.h>
 #include <linux/mutex.h>
 #include <linux/err.h>
-#include <linux/mrpc.h>
-#include <linux/handshake_server.h>
+#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc/handshake_server.h>
 
 #ifdef DEBUG
 #define DBG(fmt, ...) pr_err(fmt, ##__VA_ARGS__)
@@ -192,7 +192,7 @@ static int handshake_probe(struct platform_device *pdev)
 
 out_remove_group:
     sysfs_remove_group(&priv->pdev->dev.kobj, &handshake_attrs_group);
-    return ret;
+    return 0;
 }
 
 /**
@@ -225,7 +225,7 @@ static struct platform_driver handshake_driver = {
 
 static struct platform_device *handshake_device;
 
-static int handshake_server_init(void)
+static int __init handshake_server_init(void)
 {
     int ret;
 
@@ -235,16 +235,12 @@ static int handshake_server_init(void)
         return ret;
     }
 
-    pr_debug("handshake server platform driver is registered");
-
     handshake_device = platform_device_register_simple(HANDSHAKE_SERVER_NAME, -1, NULL, 0);
     if (IS_ERR(handshake_device)) {
         pr_err("Failed to register handshake platform device\n");
         platform_driver_unregister(&handshake_driver);
         return PTR_ERR(handshake_device);
     }
-
-    dev_info(&handshake_device->dev, "platform device is registered\n");
 
     return 0;
 }
@@ -258,7 +254,7 @@ static void __exit handshake_server_exit(void)
 /******************************************************/
 /**    Module Declarations                           **/
 /******************************************************/
-static_notifier_module_init(mrpc_ready, handshake_server_init);
+module_init(handshake_server_init);
 module_exit(handshake_server_exit);
 
 MODULE_AUTHOR("Intel Corporation");

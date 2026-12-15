@@ -28,11 +28,6 @@
  *	Skip non-WB memory and ignore empty memory ranges.
  */
 
- /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
@@ -758,13 +753,8 @@ static bool should_map_region(efi_memory_desc_t *md)
 	 * 32-bit EFI doesn't suffer from the bug that requires us to
 	 * reserve boot services regions, and mixed mode support
 	 * doesn't exist for 32-bit kernels.
-	 *
-	 * Intel:
-	 *  Skip this logic for Puma7.
-	 *  This will allow to free memory regions reserved previously
-	 *  by efi_reserve_boot_services().
 	 */
-	if (IS_ENABLED(CONFIG_X86_32) && !IS_ENABLED(CONFIG_X86_PUMA7))
+	if (IS_ENABLED(CONFIG_X86_32))
 		return false;
 
 	/*
