@@ -4,12 +4,6 @@
  * Copyright (c) 2004-2006 Herbert Xu <herbert@gondor.apana.org.au>
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -18,14 +12,6 @@
 #include <net/dst.h>
 #include <net/ip.h>
 #include <net/xfrm.h>
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if CONFIG_IPSEC_AP_SUPPORT
-extern int (*ap2apIPsecUpdateFlowData_ptr)(struct sk_buff *skb, struct xfrm_state *xfrm,int direction);
-#else
-int (*ap2apL2tpOverIpsecUpdateFlowData_ptr)(struct sk_buff *skb, int direction) = NULL;
-#endif
-#endif
 
 /* Add encapsulation header.
  *
@@ -37,25 +23,6 @@ static int xfrm4_transport_output(struct xfrm_state *x, struct sk_buff *skb)
 	struct iphdr *iph = ip_hdr(skb);
 	int ihl = iph->ihl * 4;
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if CONFIG_IPSEC_AP_SUPPORT
-        /* The ESP processing will be done at security AP. Therefore nothing
-           to do here. */
-
-        if(ap2apIPsecUpdateFlowData_ptr)
-        {
-            if(!ap2apIPsecUpdateFlowData_ptr(skb,x,PROCESS_ESP_ENCAP))
-                    return 0;
-        }
-#else
-#ifdef CONFIG_L2TP_AP_SUPPORT
-       if(ap2apL2tpOverIpsecUpdateFlowData_ptr)
-       {
-           ap2apL2tpOverIpsecUpdateFlowData_ptr(skb, PROCESS_L2TP_ENCAP);
-       }
-#endif
-#endif
-#endif
 	skb_set_network_header(skb, -x->props.header_len);
 	skb->mac_header = skb->network_header +
 			  offsetof(struct iphdr, protocol);
@@ -111,8 +78,3 @@ module_init(xfrm4_transport_init);
 module_exit(xfrm4_transport_exit);
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_XFRM_MODE(AF_INET, XFRM_MODE_TRANSPORT);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifndef CONFIG_IPSEC_AP_SUPPORT
-EXPORT_SYMBOL(ap2apL2tpOverIpsecUpdateFlowData_ptr);
-#endif
-#endif

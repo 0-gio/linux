@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
-# while generating for vr9
+# while generating for x86
 #
-ARCH = mips
+ARCH = x86
 export ARCH
 
-ADD_FILE_PID = vr9
+ADD_FILE_PID = x86
 export ADD_FILE_PID
 
-CROSS_COMPILE = mips-buildroot-linux-uclibc-
+CROSS_COMPILE = i686-buildroot-linux-uclibc-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,7 +35,9 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-3.10.vr9
+export AVM_KCONFIG_CONFIG = avm/conf/linux-2.6.x86
 
-# No variables exported via $(kernelvariables_extra)
+# KCONFIG_NOTIMESTAMP is exported because it is included in $(kernelvariables_extra)
+override KCONFIG_NOTIMESTAMP := yes
+export KCONFIG_NOTIMESTAMP
 

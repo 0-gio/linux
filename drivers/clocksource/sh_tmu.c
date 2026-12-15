@@ -31,9 +31,6 @@
 #include <linux/clockchips.h>
 #include <linux/sh_timer.h>
 #include <linux/slab.h>
-#include <linux/module.h>
-#include <linux/pm_domain.h>
-#include <linux/pm_runtime.h>
 
 struct sh_tmu_priv {
 	void __iomem *mapbase;
@@ -44,11 +41,9 @@ struct sh_tmu_priv {
 	unsigned long periodic;
 	struct clock_event_device ced;
 	struct clocksource cs;
-	bool cs_enabled;
-	unsigned int enable_count;
 };
 
-static DEFINE_RAW_SPINLOCK(sh_tmu_lock);
+static DEFINE_SPINLOCK(sh_tmu_lock);
 
 #define TSTR -1 /* shared register */
 #define TCOR  0 /* channel register */
@@ -98,7 +93,7 @@ static void sh_tmu_start_stop_ch(struct sh_tmu_priv *p, int start)
 	unsigned long flags, value;
 
 	/* start stop register shared by multiple timer channels */
-	raw_spin_lock_irqsave(&sh_tmu_lock, flags);
+	spin_lock_irqsave(&sh_tmu_lock, flags);
 	value = sh_tmu_read(p, TSTR);
 
 	if (start)
@@ -107,10 +102,10 @@ static void sh_tmu_start_stop_ch(struct sh_tmu_priv *p, int start)
 		value &= ~(1 << cfg->timer_bit);
 
 	sh_tmu_write(p, TSTR, value);
-	raw_spin_unlock_irqrestore(&sh_tmu_lock, flags);
+	spin_unlock_irqrestore(&sh_tmu_lock, flags);
 }
 
-static int __sh_tmu_enable(struct sh_tmu_priv *p)
+static int sh_tmu_enable(struct sh_tmu_priv *p)
 {
 	int ret;
 
@@ -138,18 +133,7 @@ static int __sh_tmu_enable(struct sh_tmu_priv *p)
 	return 0;
 }
 
-static int sh_tmu_enable(struct sh_tmu_priv *p)
-{
-	if (p->enable_count++ > 0)
-		return 0;
-
-	pm_runtime_get_sync(&p->pdev->dev);
-	dev_pm_syscore_device(&p->pdev->dev, true);
-
-	return __sh_tmu_enable(p);
-}
-
-static void __sh_tmu_disable(struct sh_tmu_priv *p)
+static void sh_tmu_disable(struct sh_tmu_priv *p)
 {
 	/* disable channel */
 	sh_tmu_start_stop_ch(p, 0);
@@ -159,20 +143,6 @@ static void __sh_tmu_disable(struct sh_tmu_priv *p)
 
 	/* stop clock */
 	clk_disable(p->clk);
-}
-
-static void sh_tmu_disable(struct sh_tmu_priv *p)
-{
-	if (WARN_ON(p->enable_count == 0))
-		return;
-
-	if (--p->enable_count > 0)
-		return;
-
-	__sh_tmu_disable(p);
-
-	dev_pm_syscore_device(&p->pdev->dev, false);
-	pm_runtime_put(&p->pdev->dev);
 }
 
 static void sh_tmu_set_next(struct sh_tmu_priv *p, unsigned long delta,
@@ -229,55 +199,13 @@ static cycle_t sh_tmu_clocksource_read(struct clocksource *cs)
 static int sh_tmu_clocksource_enable(struct clocksource *cs)
 {
 	struct sh_tmu_priv *p = cs_to_sh_tmu(cs);
-	int ret;
 
-	if (WARN_ON(p->cs_enabled))
-		return 0;
-
-	ret = sh_tmu_enable(p);
-	if (!ret) {
-		__clocksource_updatefreq_hz(cs, p->rate);
-		p->cs_enabled = true;
-	}
-
-	return ret;
+	return sh_tmu_enable(p);
 }
 
 static void sh_tmu_clocksource_disable(struct clocksource *cs)
 {
-	struct sh_tmu_priv *p = cs_to_sh_tmu(cs);
-
-	if (WARN_ON(!p->cs_enabled))
-		return;
-
-	sh_tmu_disable(p);
-	p->cs_enabled = false;
-}
-
-static void sh_tmu_clocksource_suspend(struct clocksource *cs)
-{
-	struct sh_tmu_priv *p = cs_to_sh_tmu(cs);
-
-	if (!p->cs_enabled)
-		return;
-
-	if (--p->enable_count == 0) {
-		__sh_tmu_disable(p);
-		pm_genpd_syscore_poweroff(&p->pdev->dev);
-	}
-}
-
-static void sh_tmu_clocksource_resume(struct clocksource *cs)
-{
-	struct sh_tmu_priv *p = cs_to_sh_tmu(cs);
-
-	if (!p->cs_enabled)
-		return;
-
-	if (p->enable_count++ == 0) {
-		pm_genpd_syscore_poweron(&p->pdev->dev);
-		__sh_tmu_enable(p);
-	}
+	sh_tmu_disable(cs_to_sh_tmu(cs));
 }
 
 static int sh_tmu_register_clocksource(struct sh_tmu_priv *p,
@@ -290,15 +218,20 @@ static int sh_tmu_register_clocksource(struct sh_tmu_priv *p,
 	cs->read = sh_tmu_clocksource_read;
 	cs->enable = sh_tmu_clocksource_enable;
 	cs->disable = sh_tmu_clocksource_disable;
-	cs->suspend = sh_tmu_clocksource_suspend;
-	cs->resume = sh_tmu_clocksource_resume;
 	cs->mask = CLOCKSOURCE_MASK(32);
 	cs->flags = CLOCK_SOURCE_IS_CONTINUOUS;
 
-	dev_info(&p->pdev->dev, "used as clock source\n");
+	/* clk_get_rate() needs an enabled clock */
+	clk_enable(p->clk);
+	/* channel will be configured at parent clock / 4 */
+	p->rate = clk_get_rate(p->clk) / 4;
+	clk_disable(p->clk);
+	/* TODO: calculate good shift from rate and counter bit width */
+	cs->shift = 10;
+	cs->mult = clocksource_hz2mult(p->rate, cs->shift);
 
-	/* Register with dummy 1 Hz value, gets updated in ->enable() */
-	clocksource_register_hz(cs, 1);
+	dev_info(&p->pdev->dev, "used as clock source\n");
+	clocksource_register(cs);
 	return 0;
 }
 
@@ -313,7 +246,12 @@ static void sh_tmu_clock_event_start(struct sh_tmu_priv *p, int periodic)
 
 	sh_tmu_enable(p);
 
-	clockevents_config(ced, p->rate);
+	/* TODO: calculate good shift from rate and counter bit width */
+
+	ced->shift = 32;
+	ced->mult = div_sc(p->rate, NSEC_PER_SEC, ced->shift);
+	ced->max_delta_ns = clockevent_delta2ns(0xffffffff, ced);
+	ced->min_delta_ns = 5000;
 
 	if (periodic) {
 		p->periodic = (p->rate + HZ/2) / HZ;
@@ -369,16 +307,6 @@ static int sh_tmu_clock_event_next(unsigned long delta,
 	return 0;
 }
 
-static void sh_tmu_clock_event_suspend(struct clock_event_device *ced)
-{
-	pm_genpd_syscore_poweroff(&ced_to_sh_tmu(ced)->pdev->dev);
-}
-
-static void sh_tmu_clock_event_resume(struct clock_event_device *ced)
-{
-	pm_genpd_syscore_poweron(&ced_to_sh_tmu(ced)->pdev->dev);
-}
-
 static void sh_tmu_register_clockevent(struct sh_tmu_priv *p,
 				       char *name, unsigned long rating)
 {
@@ -394,12 +322,9 @@ static void sh_tmu_register_clockevent(struct sh_tmu_priv *p,
 	ced->cpumask = cpumask_of(0);
 	ced->set_next_event = sh_tmu_clock_event_next;
 	ced->set_mode = sh_tmu_clock_event_mode;
-	ced->suspend = sh_tmu_clock_event_suspend;
-	ced->resume = sh_tmu_clock_event_resume;
 
 	dev_info(&p->pdev->dev, "used for clock events\n");
-
-	clockevents_config_and_register(ced, 1, 0x300, 0xffffffff);
+	clockevents_register_device(ced);
 
 	ret = setup_irq(p->irqaction.irq, &p->irqaction);
 	if (ret) {
@@ -472,8 +397,6 @@ static int sh_tmu_setup(struct sh_tmu_priv *p, struct platform_device *pdev)
 		ret = PTR_ERR(p->clk);
 		goto err1;
 	}
-	p->cs_enabled = false;
-	p->enable_count = 0;
 
 	return sh_tmu_register(p, (char *)dev_name(&p->pdev->dev),
 			       cfg->clockevent_rating,
@@ -484,20 +407,14 @@ static int sh_tmu_setup(struct sh_tmu_priv *p, struct platform_device *pdev)
 	return ret;
 }
 
-static int sh_tmu_probe(struct platform_device *pdev)
+static int __devinit sh_tmu_probe(struct platform_device *pdev)
 {
 	struct sh_tmu_priv *p = platform_get_drvdata(pdev);
-	struct sh_timer_config *cfg = pdev->dev.platform_data;
 	int ret;
-
-	if (!is_early_platform_device(pdev)) {
-		pm_runtime_set_active(&pdev->dev);
-		pm_runtime_enable(&pdev->dev);
-	}
 
 	if (p) {
 		dev_info(&pdev->dev, "kept as earlytimer\n");
-		goto out;
+		return 0;
 	}
 
 	p = kmalloc(sizeof(*p), GFP_KERNEL);
@@ -510,29 +427,18 @@ static int sh_tmu_probe(struct platform_device *pdev)
 	if (ret) {
 		kfree(p);
 		platform_set_drvdata(pdev, NULL);
-		pm_runtime_idle(&pdev->dev);
-		return ret;
 	}
-	if (is_early_platform_device(pdev))
-		return 0;
-
- out:
-	if (cfg->clockevent_rating || cfg->clocksource_rating)
-		pm_runtime_irq_safe(&pdev->dev);
-	else
-		pm_runtime_idle(&pdev->dev);
-
-	return 0;
+	return ret;
 }
 
-static int sh_tmu_remove(struct platform_device *pdev)
+static int __devexit sh_tmu_remove(struct platform_device *pdev)
 {
 	return -EBUSY; /* cannot unregister clockevent and clocksource */
 }
 
 static struct platform_driver sh_tmu_device_driver = {
 	.probe		= sh_tmu_probe,
-	.remove		= sh_tmu_remove,
+	.remove		= __devexit_p(sh_tmu_remove),
 	.driver		= {
 		.name	= "sh_tmu",
 	}
@@ -549,7 +455,7 @@ static void __exit sh_tmu_exit(void)
 }
 
 early_platform_init("earlytimer", &sh_tmu_device_driver);
-subsys_initcall(sh_tmu_init);
+module_init(sh_tmu_init);
 module_exit(sh_tmu_exit);
 
 MODULE_AUTHOR("Magnus Damm");

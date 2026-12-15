@@ -26,7 +26,6 @@
 
 #include <linux/fsnotify_backend.h>
 #include "fsnotify.h"
-#include "../mount.h"
 
 #ifndef CONFIG_TRACE_FSNOTIFY_EVENTS
 #  define NOTRACE
@@ -49,7 +48,8 @@ void __fsnotify_vfsmount_delete(struct vfsmount *mnt)
 }
 
 #if defined(CONFIG_FSNOTIFY_RECURSIVE)
-static void __fsnotify_update_child_dentry_flags_recursivly(struct dentry *dentry)
+static void
+__fsnotify_update_child_dentry_flags_recursivly(struct dentry *dentry)
 {
 	struct dentry *child;
 	int watched_recursivly = 0;
@@ -57,15 +57,17 @@ static void __fsnotify_update_child_dentry_flags_recursivly(struct dentry *dentr
 	if (dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY)
 		watched_recursivly = 1;
 
-	list_for_each_entry(child, &dentry->d_subdirs, d_child) {
+	list_for_each_entry (child, &dentry->d_subdirs, d_u.d_child) {
 		if (!child->d_inode)
 			continue;
 
 		spin_lock_nested(&child->d_lock, DENTRY_D_LOCK_NESTED);
 		if (watched_recursivly)
-			child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+			child->d_flags |=
+				DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 		else
-			child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+			child->d_flags &=
+				~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 
 		__fsnotify_update_child_dentry_flags_recursivly(child);
 		spin_unlock(&child->d_lock);
@@ -100,7 +102,7 @@ void __fsnotify_update_child_dentry_flags(struct inode *inode)
 	spin_lock(&inode->i_lock);
 	/* run all of the dentries associated with this inode.  Since this is a
 	 * directory, there damn well better only be one item on this list */
-	hlist_for_each_entry(alias, &inode->i_dentry, d_u.d_alias) {
+	list_for_each_entry(alias, &inode->i_dentry, d_alias) {
 		struct dentry *child;
 
 #if defined(CONFIG_FSNOTIFY_RECURSIVE)
@@ -112,7 +114,7 @@ void __fsnotify_update_child_dentry_flags(struct inode *inode)
 		 * d_flags to indicate parental interest (their parent is the
 		 * original inode) */
 		spin_lock(&alias->d_lock);
-		list_for_each_entry(child, &alias->d_subdirs, d_child) {
+		list_for_each_entry(child, &alias->d_subdirs, d_u.d_child) {
 			if (!child->d_inode)
 				continue;
 
@@ -124,9 +126,11 @@ void __fsnotify_update_child_dentry_flags(struct inode *inode)
 
 #if defined(CONFIG_FSNOTIFY_RECURSIVE)
 			if (watched_recursivly)
-				child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+				child->d_flags |=
+					DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 			else
-				child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+				child->d_flags &=
+					~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 
 			__fsnotify_update_child_dentry_flags_recursivly(child);
 #endif /* CONFIG_FSNOTIFY_RECURSIVE */
@@ -434,7 +438,7 @@ err_dput:
 EXPORT_SYMBOL_GPL(__fsnotify_parent_recursive);
 #endif /* CONFIG_FSNOTIFY_RECURSIVE */
 
-static int send_to_group(struct inode *to_tell,
+static int send_to_group(struct inode *to_tell, struct vfsmount *mnt,
 			 struct fsnotify_mark *inode_mark,
 			 struct fsnotify_mark *vfsmount_mark,
 			 __u32 mask, void *data,
@@ -479,10 +483,10 @@ static int send_to_group(struct inode *to_tell,
 			vfsmount_test_mask &= ~inode_mark->ignored_mask;
 	}
 
-	pr_debug("%s: group=%p to_tell=%p mask=%x inode_mark=%p"
+	pr_debug("%s: group=%p to_tell=%p mnt=%p mask=%x inode_mark=%p"
 		 " inode_test_mask=%x vfsmount_mark=%p vfsmount_test_mask=%x"
 		 " data=%p data_is=%d cookie=%d event=%p\n",
-		 __func__, group, to_tell, mask, inode_mark,
+		 __func__, group, to_tell, mnt, mask, inode_mark,
 		 inode_test_mask, vfsmount_mark, vfsmount_test_mask, data,
 		 data_is, cookie, *event);
 
@@ -517,13 +521,13 @@ int fsnotify(struct inode *to_tell, __u32 mask, void *data, int data_is,
 	struct fsnotify_mark *inode_mark = NULL, *vfsmount_mark = NULL;
 	struct fsnotify_group *inode_group, *vfsmount_group;
 	struct fsnotify_event *event = NULL;
-	struct mount *mnt;
+	struct vfsmount *mnt;
 	int idx, ret = 0;
 	/* global tests shouldn't care about events on child only the specific event */
 	__u32 test_mask = (mask & ~FS_EVENT_ON_CHILD);
 
 	if (data_is == FSNOTIFY_EVENT_PATH)
-		mnt = real_mount(((struct path *)data)->mnt);
+		mnt = ((struct path *)data)->mnt;
 	else
 		mnt = NULL;
 
@@ -571,16 +575,16 @@ int fsnotify(struct inode *to_tell, __u32 mask, void *data, int data_is,
 
 		if (inode_group > vfsmount_group) {
 			/* handle inode */
-			ret = send_to_group(to_tell, inode_mark, NULL, mask, data,
+			ret = send_to_group(to_tell, NULL, inode_mark, NULL, mask, data,
 					    data_is, cookie, file_name, &event);
 			/* we didn't use the vfsmount_mark */
 			vfsmount_group = NULL;
 		} else if (vfsmount_group > inode_group) {
-			ret = send_to_group(to_tell, NULL, vfsmount_mark, mask, data,
+			ret = send_to_group(to_tell, mnt, NULL, vfsmount_mark, mask, data,
 					    data_is, cookie, file_name, &event);
 			inode_group = NULL;
 		} else {
-			ret = send_to_group(to_tell, inode_mark, vfsmount_mark,
+			ret = send_to_group(to_tell, mnt, inode_mark, vfsmount_mark,
 					    mask, data, data_is, cookie, file_name,
 					    &event);
 		}

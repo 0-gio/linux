@@ -18,7 +18,6 @@
 #include <linux/percpu.h>
 #include <linux/profile.h>
 #include <linux/sched.h>
-#include <linux/module.h>
 
 #include <asm/irq_regs.h>
 
@@ -64,13 +63,13 @@ int tick_is_oneshot_available(void)
 static void tick_periodic(int cpu)
 {
 	if (tick_do_timer_cpu == cpu) {
-		write_seqlock(&jiffies_lock);
+		write_seqlock(&xtime_lock);
 
 		/* Keep track of the next tick event */
 		tick_next_period = ktime_add(tick_next_period, tick_period);
 
 		do_timer(1);
-		write_sequnlock(&jiffies_lock);
+		write_sequnlock(&xtime_lock);
 	}
 
 	update_process_times(user_mode(get_irq_regs()));
@@ -95,7 +94,7 @@ void tick_handle_periodic(struct clock_event_device *dev)
 	 */
 	next = ktime_add(dev->next_event, tick_period);
 	for (;;) {
-		if (!clockevents_program_event(dev, next, false))
+		if (!clockevents_program_event(dev, next, ktime_get()))
 			return;
 		/*
 		 * Have to be careful here. If we're in oneshot mode,
@@ -131,14 +130,14 @@ void tick_setup_periodic(struct clock_event_device *dev, int broadcast)
 		ktime_t next;
 
 		do {
-			seq = read_seqbegin(&jiffies_lock);
+			seq = read_seqbegin(&xtime_lock);
 			next = tick_next_period;
-		} while (read_seqretry(&jiffies_lock, seq));
+		} while (read_seqretry(&xtime_lock, seq));
 
 		clockevents_set_mode(dev, CLOCK_EVT_MODE_ONESHOT);
 
 		for (;;) {
-			if (!clockevents_program_event(dev, next, false))
+			if (!clockevents_program_event(dev, next, ktime_get()))
 				return;
 			next = ktime_add(next, tick_period);
 		}
@@ -164,10 +163,7 @@ static void tick_setup_device(struct tick_device *td,
 		 * this cpu:
 		 */
 		if (tick_do_timer_cpu == TICK_DO_TIMER_BOOT) {
-			if (!tick_nohz_full_cpu(cpu))
-				tick_do_timer_cpu = cpu;
-			else
-				tick_do_timer_cpu = TICK_DO_TIMER_NONE;
+			tick_do_timer_cpu = cpu;
 			tick_next_period = ktime_get();
 			tick_period = ktime_set(0, NSEC_PER_SEC / HZ);
 		}
@@ -195,8 +191,7 @@ static void tick_setup_device(struct tick_device *td,
 	 * When global broadcasting is active, check if the current
 	 * device is registered as a placeholder for broadcast mode.
 	 * This allows us to handle this x86 misfeature in a generic
-	 * way. This function also returns !=0 when we keep the
-	 * current active broadcast state for this CPU.
+	 * way.
 	 */
 	if (tick_device_uses_broadcast(newdev, cpu))
 		return;
@@ -207,50 +202,14 @@ static void tick_setup_device(struct tick_device *td,
 		tick_setup_oneshot(newdev, handler, next_event);
 }
 
-static bool tick_check_percpu(struct clock_event_device *curdev,
-			      struct clock_event_device *newdev, int cpu)
-{
-	if (!cpumask_test_cpu(cpu, newdev->cpumask))
-		return false;
-	if (cpumask_equal(newdev->cpumask, cpumask_of(cpu)))
-		return true;
-	/* Check if irq affinity can be set */
-	if (newdev->irq >= 0 && !irq_can_set_affinity(newdev->irq))
-		return false;
-	/* Prefer an existing cpu local device */
-	if (curdev && cpumask_equal(curdev->cpumask, cpumask_of(cpu)))
-		return false;
-	return true;
-}
-
-static bool tick_check_preferred(struct clock_event_device *curdev,
-				 struct clock_event_device *newdev)
-{
-	/* Prefer oneshot capable device */
-	if (!(newdev->features & CLOCK_EVT_FEAT_ONESHOT)) {
-		if (curdev && (curdev->features & CLOCK_EVT_FEAT_ONESHOT))
-			return false;
-		if (tick_oneshot_mode_active())
-			return false;
-	}
-
-	/*
-	 * Use the higher rated one, but prefer a CPU local device with a lower
-	 * rating than a non-CPU local device
-	 */
-	return !curdev ||
-		newdev->rating > curdev->rating ||
-	       !cpumask_equal(curdev->cpumask, newdev->cpumask);
-}
-
 /*
  * Check, if the new registered device should be used.
  */
-void tick_check_new_device(struct clock_event_device *newdev)
+static int tick_check_new_device(struct clock_event_device *newdev)
 {
 	struct clock_event_device *curdev;
 	struct tick_device *td;
-	int cpu;
+	int cpu, ret = NOTIFY_OK;
 	unsigned long flags;
 
 	raw_spin_lock_irqsave(&tick_device_lock, flags);
@@ -263,15 +222,40 @@ void tick_check_new_device(struct clock_event_device *newdev)
 	curdev = td->evtdev;
 
 	/* cpu local device ? */
-	if (!tick_check_percpu(curdev, newdev, cpu))
-		goto out_bc;
+	if (!cpumask_equal(newdev->cpumask, cpumask_of(cpu))) {
 
-	/* Preference decision */
-	if (!tick_check_preferred(curdev, newdev))
-		goto out_bc;
+		/*
+		 * If the cpu affinity of the device interrupt can not
+		 * be set, ignore it.
+		 */
+		if (!irq_can_set_affinity(newdev->irq))
+			goto out_bc;
 
-	if (!try_module_get(newdev->owner))
-		return;
+		/*
+		 * If we have a cpu local device already, do not replace it
+		 * by a non cpu local device
+		 */
+		if (curdev && cpumask_equal(curdev->cpumask, cpumask_of(cpu)))
+			goto out_bc;
+	}
+
+	/*
+	 * If we have an active device, then check the rating and the oneshot
+	 * feature.
+	 */
+	if (curdev) {
+		/*
+		 * Prefer one shot capable devices !
+		 */
+		if ((curdev->features & CLOCK_EVT_FEAT_ONESHOT) &&
+		    !(newdev->features & CLOCK_EVT_FEAT_ONESHOT))
+			goto out_bc;
+		/*
+		 * Check the rating
+		 */
+		if (curdev->rating >= newdev->rating)
+			goto out_bc;
+	}
 
 	/*
 	 * Replace the eventually existing device by the new
@@ -288,14 +272,18 @@ void tick_check_new_device(struct clock_event_device *newdev)
 		tick_oneshot_notify();
 
 	raw_spin_unlock_irqrestore(&tick_device_lock, flags);
-	return;
+	return NOTIFY_STOP;
 
 out_bc:
 	/*
 	 * Can the new device be used as a broadcast device ?
 	 */
-	tick_install_broadcast_device(newdev);
+	if (tick_check_broadcast_device(newdev))
+		ret = NOTIFY_STOP;
+
 	raw_spin_unlock_irqrestore(&tick_device_lock, flags);
+
+	return ret;
 }
 
 /*
@@ -335,7 +323,6 @@ static void tick_shutdown(unsigned int *cpup)
 		 */
 		dev->mode = CLOCK_EVT_MODE_UNUSED;
 		clockevents_exchange_device(dev, NULL);
-		dev->event_handler = clockevents_handle_noop;
 		td->evtdev = NULL;
 	}
 	raw_spin_unlock_irqrestore(&tick_device_lock, flags);
@@ -369,9 +356,16 @@ static void tick_resume(void)
 	raw_spin_unlock_irqrestore(&tick_device_lock, flags);
 }
 
-void tick_notify(unsigned long reason, void *dev)
+/*
+ * Notification about clock event devices
+ */
+static int tick_notify(struct notifier_block *nb, unsigned long reason,
+			       void *dev)
 {
 	switch (reason) {
+
+	case CLOCK_EVT_NOTIFY_ADD:
+		return tick_check_new_device(dev);
 
 	case CLOCK_EVT_NOTIFY_BROADCAST_ON:
 	case CLOCK_EVT_NOTIFY_BROADCAST_OFF:
@@ -406,12 +400,20 @@ void tick_notify(unsigned long reason, void *dev)
 	default:
 		break;
 	}
+
+	return NOTIFY_OK;
 }
+
+static struct notifier_block tick_notifier = {
+	.notifier_call = tick_notify,
+};
 
 /**
  * tick_init - initialize the tick control
+ *
+ * Register the notifier with the clockevents framework
  */
 void __init tick_init(void)
 {
-	tick_broadcast_init();
+	clockevents_register_notifier(&tick_notifier);
 }

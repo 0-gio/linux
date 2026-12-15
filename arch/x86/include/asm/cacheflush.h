@@ -3,7 +3,6 @@
 
 /* Caches aren't brain-dead on the intel. */
 #include <asm-generic/cacheflush.h>
-#include <asm/special_insns.h>
 
 #ifdef CONFIG_X86_PAT
 /*
@@ -60,8 +59,8 @@ static inline void set_page_memtype(struct page *pg, unsigned long memtype)
 	} while (cmpxchg(&pg->flags, old_flags, new_flags) != old_flags);
 }
 #else
-static inline unsigned long get_page_memtype(struct page *pg) { return -1; }
-static inline void set_page_memtype(struct page *pg, unsigned long memtype) { }
+static inline unsigned long get_page_memtype(struct page *pg  __attribute__((unused))) { return -1; }
+static inline void set_page_memtype(struct page *pg __attribute__((unused)), unsigned long memtype __attribute__((unused))) { }
 #endif
 
 /*

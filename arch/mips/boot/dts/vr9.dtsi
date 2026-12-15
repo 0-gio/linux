@@ -1,7 +1,0 @@
-/dts-v1/;
-/ {
-	compatible = "lantiq,xway", "lantiq,vr9";
-	chosen {
-		bootargs = "";
-	};
-};

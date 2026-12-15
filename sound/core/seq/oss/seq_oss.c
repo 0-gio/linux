@@ -21,7 +21,7 @@
  */
 
 #include <linux/init.h>
-#include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <sound/core.h>
 #include <sound/minors.h>
@@ -149,6 +149,8 @@ odev_release(struct inode *inode, struct file *file)
 
 	if ((dp = file->private_data) == NULL)
 		return 0;
+
+	snd_seq_oss_drain_write(dp);
 
 	mutex_lock(&register_mutex);
 	snd_seq_oss_release(dp);

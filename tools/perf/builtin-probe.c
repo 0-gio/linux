@@ -20,6 +20,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  *
  */
+#define _GNU_SOURCE
 #include <sys/utsname.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -30,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#undef _GNU_SOURCE
 #include "perf.h"
 #include "builtin.h"
 #include "util/util.h"
@@ -37,13 +39,14 @@
 #include "util/strfilter.h"
 #include "util/symbol.h"
 #include "util/debug.h"
-#include <lk/debugfs.h>
+#include "util/debugfs.h"
 #include "util/parse-options.h"
 #include "util/probe-finder.h"
 #include "util/probe-event.h"
 
 #define DEFAULT_VAR_FILTER "!__k???tab_* & !__crc_*"
 #define DEFAULT_FUNC_FILTER "!_*"
+#define MAX_PATH_LEN 256
 
 /* Session management structure */
 static struct {
@@ -54,12 +57,11 @@ static struct {
 	bool show_ext_vars;
 	bool show_funcs;
 	bool mod_events;
-	bool uprobes;
 	int nevents;
 	struct perf_probe_event events[MAX_PROBES];
 	struct strlist *dellist;
 	struct line_range line_range;
-	const char *target;
+	const char *target_module;
 	int max_probe_points;
 	struct strfilter *filter;
 } params;
@@ -76,8 +78,6 @@ static int parse_probe_event(const char *str)
 		return -1;
 	}
 
-	pev->uprobes = params.uprobes;
-
 	/* Parse a perf-probe command into event */
 	ret = parse_perf_probe_command(str, pev);
 	pr_debug("%d arguments\n", pev->nargs);
@@ -85,66 +85,29 @@ static int parse_probe_event(const char *str)
 	return ret;
 }
 
-static int set_target(const char *ptr)
-{
-	int found = 0;
-	const char *buf;
-
-	/*
-	 * The first argument after options can be an absolute path
-	 * to an executable / library or kernel module.
-	 *
-	 * TODO: Support relative path, and $PATH, $LD_LIBRARY_PATH,
-	 * short module name.
-	 */
-	if (!params.target && ptr && *ptr == '/') {
-		params.target = ptr;
-		found = 1;
-		buf = ptr + (strlen(ptr) - 3);
-
-		if (strcmp(buf, ".ko"))
-			params.uprobes = true;
-
-	}
-
-	return found;
-}
-
 static int parse_probe_event_argv(int argc, const char **argv)
 {
-	int i, len, ret, found_target;
+	int i, len, ret;
 	char *buf;
-
-	found_target = set_target(argv[0]);
-	if (found_target && argc == 1)
-		return 0;
 
 	/* Bind up rest arguments */
 	len = 0;
-	for (i = 0; i < argc; i++) {
-		if (i == 0 && found_target)
-			continue;
-
+	for (i = 0; i < argc; i++)
 		len += strlen(argv[i]) + 1;
-	}
 	buf = zalloc(len + 1);
 	if (buf == NULL)
 		return -ENOMEM;
 	len = 0;
-	for (i = 0; i < argc; i++) {
-		if (i == 0 && found_target)
-			continue;
-
+	for (i = 0; i < argc; i++)
 		len += sprintf(&buf[len], "%s ", argv[i]);
-	}
 	params.mod_events = true;
 	ret = parse_probe_event(buf);
 	free(buf);
 	return ret;
 }
 
-static int opt_add_probe_event(const struct option *opt __maybe_unused,
-			      const char *str, int unset __maybe_unused)
+static int opt_add_probe_event(const struct option *opt __used,
+			      const char *str, int unset __used)
 {
 	if (str) {
 		params.mod_events = true;
@@ -153,8 +116,8 @@ static int opt_add_probe_event(const struct option *opt __maybe_unused,
 		return 0;
 }
 
-static int opt_del_probe_event(const struct option *opt __maybe_unused,
-			       const char *str, int unset __maybe_unused)
+static int opt_del_probe_event(const struct option *opt __used,
+			       const char *str, int unset __used)
 {
 	if (str) {
 		params.mod_events = true;
@@ -165,52 +128,22 @@ static int opt_del_probe_event(const struct option *opt __maybe_unused,
 	return 0;
 }
 
-static int opt_set_target(const struct option *opt, const char *str,
-			int unset __maybe_unused)
-{
-	int ret = -ENOENT;
-
-	if  (str && !params.target) {
-		if (!strcmp(opt->long_name, "exec"))
-			params.uprobes = true;
 #ifdef DWARF_SUPPORT
-		else if (!strcmp(opt->long_name, "module"))
-			params.uprobes = false;
-#endif
-		else
-			return ret;
-
-		params.target = str;
-		ret = 0;
-	}
-
-	return ret;
-}
-
-#ifdef DWARF_SUPPORT
-static int opt_show_lines(const struct option *opt __maybe_unused,
-			  const char *str, int unset __maybe_unused)
+static int opt_show_lines(const struct option *opt __used,
+			  const char *str, int unset __used)
 {
 	int ret = 0;
 
-	if (!str)
-		return 0;
-
-	if (params.show_lines) {
-		pr_warning("Warning: more than one --line options are"
-			   " detected. Only the first one is valid.\n");
-		return 0;
-	}
-
-	params.show_lines = true;
-	ret = parse_line_range_desc(str, &params.line_range);
+	if (str)
+		ret = parse_line_range_desc(str, &params.line_range);
 	INIT_LIST_HEAD(&params.line_range.line_list);
+	params.show_lines = true;
 
 	return ret;
 }
 
-static int opt_show_vars(const struct option *opt __maybe_unused,
-			 const char *str, int unset __maybe_unused)
+static int opt_show_vars(const struct option *opt __used,
+			 const char *str, int unset __used)
 {
 	struct perf_probe_event *pev = &params.events[params.nevents];
 	int ret;
@@ -229,8 +162,8 @@ static int opt_show_vars(const struct option *opt __maybe_unused,
 }
 #endif
 
-static int opt_set_filter(const struct option *opt __maybe_unused,
-			  const char *str, int unset __maybe_unused)
+static int opt_set_filter(const struct option *opt __used,
+			  const char *str, int unset __used)
 {
 	const char *err;
 
@@ -250,20 +183,19 @@ static int opt_set_filter(const struct option *opt __maybe_unused,
 	return 0;
 }
 
-int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
-{
-	const char * const probe_usage[] = {
-		"perf probe [<options>] 'PROBEDEF' ['PROBEDEF' ...]",
-		"perf probe [<options>] --add 'PROBEDEF' [--add 'PROBEDEF' ...]",
-		"perf probe [<options>] --del '[GROUP:]EVENT' ...",
-		"perf probe --list",
+static const char * const probe_usage[] = {
+	"perf probe [<options>] 'PROBEDEF' ['PROBEDEF' ...]",
+	"perf probe [<options>] --add 'PROBEDEF' [--add 'PROBEDEF' ...]",
+	"perf probe [<options>] --del '[GROUP:]EVENT' ...",
+	"perf probe --list",
 #ifdef DWARF_SUPPORT
-		"perf probe [<options>] --line 'LINEDESC'",
-		"perf probe [<options>] --vars 'PROBEPOINT'",
+	"perf probe [<options>] --line 'LINEDESC'",
+	"perf probe [<options>] --vars 'PROBEPOINT'",
 #endif
-		NULL
+	NULL
 };
-	const struct option options[] = {
+
+static const struct option options[] = {
 	OPT_INCR('v', "verbose", &verbose,
 		    "be more verbose (show parsed arguments, etc)"),
 	OPT_BOOLEAN('l', "list", &params.list_events,
@@ -309,9 +241,8 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 		   "file", "vmlinux pathname"),
 	OPT_STRING('s', "source", &symbol_conf.source_prefix,
 		   "directory", "path to kernel source"),
-	OPT_CALLBACK('m', "module", NULL, "modname|path",
-		"target module name (for online) or path (for offline)",
-		opt_set_target),
+	OPT_STRING('m', "module", &params.target_module,
+		   "modname", "target module name"),
 #endif
 	OPT__DRY_RUN(&probe_event_dry_run),
 	OPT_INTEGER('\0', "max-probes", &params.max_probe_points,
@@ -323,10 +254,11 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 		     "\t\t\t(default: \"" DEFAULT_VAR_FILTER "\" for --vars,\n"
 		     "\t\t\t \"" DEFAULT_FUNC_FILTER "\" for --funcs)",
 		     opt_set_filter),
-	OPT_CALLBACK('x', "exec", NULL, "executable|path",
-			"target executable name or path", opt_set_target),
 	OPT_END()
-	};
+};
+
+int cmd_probe(int argc, const char **argv, const char *prefix __used)
+{
 	int ret;
 
 	argc = parse_options(argc, argv, options, probe_usage,
@@ -372,10 +304,6 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 			pr_err("  Error: Don't use --list with --funcs.\n");
 			usage_with_options(probe_usage, options);
 		}
-		if (params.uprobes) {
-			pr_warning("  Error: Don't use --list with --exec.\n");
-			usage_with_options(probe_usage, options);
-		}
 		ret = show_perf_probe_events();
 		if (ret < 0)
 			pr_err("  Error: Failed to show event list. (%d)\n",
@@ -399,8 +327,8 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 		if (!params.filter)
 			params.filter = strfilter__new(DEFAULT_FUNC_FILTER,
 						       NULL);
-		ret = show_available_funcs(params.target, params.filter,
-					params.uprobes);
+		ret = show_available_funcs(params.target_module,
+					   params.filter);
 		strfilter__delete(params.filter);
 		if (ret < 0)
 			pr_err("  Error: Failed to show functions."
@@ -409,7 +337,7 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 	}
 
 #ifdef DWARF_SUPPORT
-	if (params.show_lines && !params.uprobes) {
+	if (params.show_lines) {
 		if (params.mod_events) {
 			pr_err("  Error: Don't use --line with"
 			       " --add/--del.\n");
@@ -420,7 +348,7 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 			usage_with_options(probe_usage, options);
 		}
 
-		ret = show_line_range(&params.line_range, params.target);
+		ret = show_line_range(&params.line_range, params.target_module);
 		if (ret < 0)
 			pr_err("  Error: Failed to show lines. (%d)\n", ret);
 		return ret;
@@ -437,7 +365,7 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 
 		ret = show_available_vars(params.events, params.nevents,
 					  params.max_probe_points,
-					  params.target,
+					  params.target_module,
 					  params.filter,
 					  params.show_ext_vars);
 		strfilter__delete(params.filter);
@@ -459,7 +387,7 @@ int cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 	if (params.nevents) {
 		ret = add_perf_probe_events(params.events, params.nevents,
 					    params.max_probe_points,
-					    params.target,
+					    params.target_module,
 					    params.force_add);
 		if (ret < 0) {
 			pr_err("  Error: Failed to add events. (%d)\n", ret);

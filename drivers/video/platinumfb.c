@@ -313,8 +313,7 @@ static void platinum_set_hardware(struct fb_info_platinum *pinfo)
 /*
  * Set misc info vars for this driver
  */
-static void platinum_init_info(struct fb_info *info,
-			       struct fb_info_platinum *pinfo)
+static void __devinit platinum_init_info(struct fb_info *info, struct fb_info_platinum *pinfo)
 {
 	/* Fill fb_info */
 	info->fbops = &platinumfb_ops;
@@ -339,7 +338,7 @@ static void platinum_init_info(struct fb_info *info,
 }
 
 
-static int platinum_init_fb(struct fb_info *info)
+static int __devinit platinum_init_fb(struct fb_info *info)
 {
 	struct fb_info_platinum *pinfo = info->par;
 	struct fb_var_screeninfo var;
@@ -491,7 +490,7 @@ static int platinum_var_to_par(struct fb_var_screeninfo *var,
 
 
 /* 
- * Parse user specified options (`video=platinumfb:')
+ * Parse user speficied options (`video=platinumfb:')
  */
 static int __init platinumfb_setup(char *options)
 {
@@ -534,7 +533,7 @@ static int __init platinumfb_setup(char *options)
 #define invalidate_cache(addr)
 #endif
 
-static int platinumfb_probe(struct platform_device* odev)
+static int __devinit platinumfb_probe(struct platform_device* odev)
 {
 	struct device_node	*dp = odev->dev.of_node;
 	struct fb_info		*info;
@@ -568,7 +567,7 @@ static int platinumfb_probe(struct platform_device* odev)
 	 * northbridge and that can fail. Only request framebuffer
 	 */
 	if (!request_mem_region(pinfo->rsrc_fb.start,
-				resource_size(&pinfo->rsrc_fb),
+				pinfo->rsrc_fb.end - pinfo->rsrc_fb.start + 1,
 				"platinumfb framebuffer")) {
 		printk(KERN_ERR "platinumfb: Can't request framebuffer !\n");
 		framebuffer_release(info);
@@ -646,7 +645,7 @@ static int platinumfb_probe(struct platform_device* odev)
 	return rc;
 }
 
-static int platinumfb_remove(struct platform_device* odev)
+static int __devexit platinumfb_remove(struct platform_device* odev)
 {
 	struct fb_info		*info = dev_get_drvdata(&odev->dev);
 	struct fb_info_platinum	*pinfo = info->par;
@@ -659,7 +658,8 @@ static int platinumfb_remove(struct platform_device* odev)
 	iounmap(pinfo->cmap_regs);
 
 	release_mem_region(pinfo->rsrc_fb.start,
-			   resource_size(&pinfo->rsrc_fb));
+			   pinfo->rsrc_fb.end -
+			   pinfo->rsrc_fb.start + 1);
 
 	release_mem_region(pinfo->cmap_regs_phys, 0x1000);
 

@@ -542,13 +542,11 @@ struct avm_pa_global {
    int                       hw_ppa_disabled;
    struct completion        *hw_pa_flush_completion;
    struct kref               hw_pa_ref;
-   int                       hw_max_bulk_sessions;
 
 #ifdef CONFIG_PROC_FS
    int filter_enabled;
    struct list_head          accel_filter; /* empty to accelerate all sessions (if filter_enabled == 1) */
    struct list_head          show_filter;  /* empty to show all sessions (default) */
-   struct list_head          prio_filter;
 #endif
 } pa_glob = {
    .disabled = 1,
@@ -583,7 +581,6 @@ struct avm_pa_global {
    .cputime_ewma_log = AVM_PA_CPUTIME_EST_DEFAULT_EWMA_LOG,
    .prioack_thresh_packets = AVM_PA_PRIOACK_THRESH_PKTS,
    .prioack_ratio = AVM_PA_PRIOACK_RATIO,
-   .hw_max_bulk_sessions = CONFIG_AVM_PA_MAX_SESSION,
    .filter_enabled = 1,
 #ifdef CONFIG_AVM_PA_RPS
    .rps_enabled = 1,
@@ -3034,6 +3031,10 @@ pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, bool is_
    }
 
 out:
+   /* Don't record pid_handle for multicast:
+    * 1) multicast address may not appear as source (so no relation to a pid)
+    * 2) one multicast address is usually transmitted on multiple egress pids
+    */
    p->pid_handle = pid_handle;
    p->vlan = vlan_id;
    p->refcount++;
@@ -3042,33 +3043,11 @@ out:
    return p;
 }
 
-static struct avm_pa_macaddr *
-pa_macaddr_find_pvid(const char mac[ETH_ALEN])
+static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_macaddr *p;
    u32 hash;
-
-   hash = macaddr_hash(mac) % AVM_PA_MAX_MACADDR;
-
-   hlist_for_each_entry_rcu(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
-      if (ether_addr_equal(p->mac, mac)) {
-         if (PA_MACADDR_IS_PVID(p))
-            return p;
-         /* There is no pvid macaddr if this isn't one as pvid macaddrs are
-          * always inserted at head.
-          */
-         break;
-      }
-   }
-
-   return NULL;
-}
-
-
-static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
-{
-   struct avm_pa_global *ctx = &pa_glob;
 
    spin_lock(&avm_pa_lock);
 
@@ -3076,40 +3055,38 @@ static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
    if (PA_MACADDR_REFCOUNT(destmac) > 0)
       goto unlock;
 
-   if (!PA_MACADDR_IS_PVID(destmac)) {
-      /* This is a non-pvid macaddr that isn't referenced by sessions anymore.
-       *
-       * As long as there is a pvid macaddr we keep this non-pvid macaddr
-       * in a floating state where it can be used to a) prevent
-       * extraneous "pid change" events and b) can be looked
-       * up by pa_macaddr_link() in case of new sessions.
-       */
-      if (pa_macaddr_find_pvid(destmac->mac) != NULL)
-         goto unlock;
-
-      /* Clear non-refcount bits and allow pa_macaddr_link() re-use this macaddr.
-       * No memset()! destmac might be currently used in an RCU read side.
-       */
-      destmac->refcount = 0;
+   hash = macaddr_hash(destmac->mac) % AVM_PA_MAX_MACADDR;
+   /* This is a non-pvid macaddr that isn't referenced by sessions anymore.
+    * Unlink only if there is no corresponding pvid macaddr.
+    * If it's not unlinked, then the macaddr remains valid for lookup,
+    * and will prevent erroneous "pid change" events when the same
+    * address+vlan id pair appears on ingress again.
+    */
+   if (PA_MACADDR_IS_PVID(destmac)) {
+      hlist_for_each_entry_rcu(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
+         if (ether_addr_equal(p->mac, destmac->mac)) {
+            if (!PA_MACADDR_IS_PVID(destmac)) {
+               /* Found a non-pvid macaddr, keep destmac alive with zero references. */
+               goto unlock;
+            }
+            /* There is no pvid macaddrs if this isn't one (pvid macaddrs always
+             * come first in the list). We may proceed with unlinking.
+             * Prevent lookup but don't clear other fields, destmac might be
+             * currently used in an RCU read side.
+             */
+            p->refcount = 0;
+            break;
+         }
+      }
    } else {
-      /* This is a pvid macaddr that isn't referenced by sessions anymore.
-       *
-       * The above code puts non-pvid macaddrs in a floating state in the
-       * presence of pvid macaddrs. So when we unlink the pvid macaddr we
-       * must garbage-collect those floating non-pvid macaddrs now.
-       *
-       * The refcount must be checked! Floating macaddrs could be
-       * referenced by new sessions in the meantime (i.e. not floating anymore).
+      /* Because pvid macaddrs are kept alive in presence of non-pvid macaddrs,
+       * we need to unlink them now (unless they are now referenced by new sessions)
+       * or they would live indefinitely.
        */
-      struct avm_pa_macaddr *p = destmac;
+      p = destmac;
       hlist_for_each_entry_continue_rcu(p, macaddr_list) {
          if (ether_addr_equal(p->mac, destmac->mac)) {
-            if (PA_MACADDR_IS_PVID(p)) {
-               /* cannot happen and indicates a problem in the code */
-               pr_warn_ratelimited("duplicated pvid macaddr\n");
-               continue;
-            }
-            if (PA_MACADDR_REFCOUNT(p) == 0) {
+            if (PA_MACADDR_IS_PVID(destmac)) {
                p->refcount = 0;
                hlist_del_rcu(&p->macaddr_list);
                /* Because of the _rcu semantics of the traversal we can delete
@@ -3119,14 +3096,14 @@ static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
          }
       }
    }
-   hlist_del_rcu(&destmac->macaddr_list);
 
-unlock:
    if (ctx->dbgsession) {
       pa_printk(KERN_DEBUG, "\navm_pa: delete macaddr:\n");
       pa_show_macaddr(destmac, pa_printk, KERN_DEBUG);
    }
+   hlist_del_rcu(&destmac->macaddr_list);
 
+unlock:
    spin_unlock(&avm_pa_lock);
 }
 
@@ -3185,6 +3162,8 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
       }
    }
 
+   rcu_read_unlock();
+
    if (pid_changed || !vlan_found) {
       int old = ctx->stats.sess_flushed;
 
@@ -3208,8 +3187,6 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
 
       ctx->stats.sess_pidchanged += ctx->stats.sess_flushed - old;
    }
-
-   rcu_read_unlock();
 }
 
 /* ------------------------------------------------------------------------ */
@@ -4510,12 +4487,6 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
       } else {
          session->no_hw = 0; /* revert sch_tack decision */
          egress->output.priority = egress->output.orig_priority;
-      }
-
-      if ((atomic_read(&ctx->hw_pa_ref.refcount) - (ctx->hardware_pa.add_session ? 1 : 0)) > ctx->hw_max_bulk_sessions) {
-         if (ctx->filter_enabled && !avm_pa_session_is_selected(&ctx->prio_filter, session)) {
-            session->no_hw = 1;
-         }
       }
 
       add_session = rcu_dereference(ctx->hardware_pa.add_session);
@@ -6129,12 +6100,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          }
       }
 
-      if ((atomic_read(&ctx->hw_pa_ref.refcount) - (ctx->hardware_pa.add_session ? 1 : 0)) > ctx->hw_max_bulk_sessions) {
-         if (ctx->filter_enabled && !avm_pa_session_is_selected(&ctx->prio_filter, session)) {
-            session->no_hw = 1;
-         }
-      }
-
       /*
        * Add session to hardware is done after activate the session to not confuse hardware pa
        * with multiple, equal sessions (in case of race condition with another CPU).
@@ -7249,8 +7214,6 @@ static void pa_show_num_sessions(pa_fprintf fprintffunc, void *arg, int right_al
                        atomic_read(&ctx->hw_pa_ref.refcount) - (ctx->hardware_pa.add_session ? 1 : 0));
    (*fprintffunc)(arg, "Max Sessions   : %*hu\n", right_align,
                        ctx->sess_list[AVM_PA_LIST_ACTIVE].maxsessions);
-   (*fprintffunc)(arg, "Max Bulk HW Ses: %u\n",
-                       (unsigned long)ctx->hw_max_bulk_sessions);
    (*fprintffunc)(arg, "Sessions (dead): %*hu\n", right_align,
                        ctx->sess_list[AVM_PA_LIST_DEAD].nsessions);
    (*fprintffunc)(arg, "Sessions (free): %*hu\n", right_align,
@@ -9301,11 +9264,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          ctx->hw_ppa_disabled = 1;
          avm_pa_flush_hw_sessions();
          pr_debug("avm_pa: hw disabled\n");
-      } else if (strcmp(argv[0], "hw_max_bulk_sessions") == 0) {
-         if (argc > 1 && argv[1])
-            ctx->hw_max_bulk_sessions = simple_strtoul(argv[1], 0, 10);
-         else
-            ctx->hw_max_bulk_sessions = CONFIG_AVM_PA_MAX_SESSION;
       } else if (strcmp(argv[0], "filter") == 0) {
          int old = ctx->filter_enabled;
          if (argc > 1)
@@ -9899,7 +9857,6 @@ static void __init avm_pa_proc_init(void)
    proc_create("sessions", S_IRUGO, dir_entry, &sess_show_fops);
    proc_create_data("filter", S_IRUGO|S_IWUSR, dir_entry, &selector_fops, &ctx->accel_filter);
    proc_create_data("xsession", S_IRUGO|S_IWUSR, dir_entry, &selector_fops, &ctx->show_filter);
-   proc_create_data("prio", S_IRUGO|S_IWUSR, dir_entry, &selector_fops, &ctx->prio_filter);
    proc_create("bsessions", S_IRUGO, dir_entry, &bsess_show_fops);
    proc_create("macaddrs", S_IRUGO, dir_entry, &macaddr_show_fops);
 #if AVM_PA_TOKSTATS
@@ -9928,7 +9885,6 @@ static void __exit avm_pa_proc_exit(void)
    remove_proc_entry("sessions", dir_entry);
    remove_proc_entry("filter", dir_entry);
    remove_proc_entry("xsession", dir_entry);
-   remove_proc_entry("prio", dir_entry);
    remove_proc_entry("bsessions", dir_entry);
    remove_proc_entry("macaddrs", dir_entry);
 #if AVM_PA_TOKSTATS
@@ -10092,7 +10048,6 @@ int __init avm_pa_init(void)
 #ifdef CONFIG_PROC_FS
    INIT_LIST_HEAD(&ctx->accel_filter);
    INIT_LIST_HEAD(&ctx->show_filter);
-   INIT_LIST_HEAD(&ctx->prio_filter);
 
    avm_pa_proc_init();
 #endif
@@ -10137,7 +10092,6 @@ void __exit avm_pa_exit(void)
 
    avm_pa_selector_free(&ctx->show_filter);
    avm_pa_selector_free(&ctx->accel_filter);
-   avm_pa_selector_free(&ctx->prio_filter);
 #endif
    misc_deregister(&avm_pa_misc_dev);
    avm_pa_reset_stats();
