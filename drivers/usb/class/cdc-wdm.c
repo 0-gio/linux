@@ -101,7 +101,6 @@ struct wdm_device {
 	struct work_struct	rxwork;
 	int			werr;
 	int			rerr;
-	int                     resp_count;
 
 	struct list_head	device_list;
 	int			(*manage_power)(struct usb_interface *, int);
@@ -254,10 +253,6 @@ static void wdm_int_callback(struct urb *urb)
 			"NOTIFY_NETWORK_CONNECTION %s network",
 			dr->wValue ? "connected to" : "disconnected from");
 		goto exit;
-	case USB_CDC_NOTIFY_SPEED_CHANGE:
-		dev_dbg(&desc->intf->dev, "SPEED_CHANGE received (len %u)",
-			urb->actual_length);
-		goto exit;
 	default:
 		clear_bit(WDM_POLL_RUNNING, &desc->flags);
 		dev_err(&desc->intf->dev,
@@ -269,9 +264,9 @@ static void wdm_int_callback(struct urb *urb)
 	}
 
 	spin_lock(&desc->iuspin);
+	clear_bit(WDM_READ, &desc->flags);
 	responding = test_and_set_bit(WDM_RESPONDING, &desc->flags);
-	if (!desc->resp_count++ && !responding
-		&& !test_bit(WDM_DISCONNECTING, &desc->flags)
+	if (!responding && !test_bit(WDM_DISCONNECTING, &desc->flags)
 		&& !test_bit(WDM_SUSPENDING, &desc->flags)) {
 		rv = usb_submit_urb(desc->response, GFP_ATOMIC);
 		dev_dbg(&desc->intf->dev, "%s: usb_submit_urb %d",
@@ -341,7 +336,7 @@ static ssize_t wdm_write
 	desc->werr = 0;
 	spin_unlock_irq(&desc->iuspin);
 	if (we < 0)
-		return usb_translate_errors(we);
+		return -EIO;
 
 	buf = kmalloc(count, GFP_KERNEL);
 	if (!buf) {
@@ -351,25 +346,30 @@ static ssize_t wdm_write
 
 	r = copy_from_user(buf, buffer, count);
 	if (r > 0) {
+		kfree(buf);
 		rv = -EFAULT;
-		goto out_free_mem;
+		goto outnl;
 	}
 
 	/* concurrent writes and disconnect */
 	r = mutex_lock_interruptible(&desc->wlock);
 	rv = -ERESTARTSYS;
-	if (r)
-		goto out_free_mem;
+	if (r) {
+		kfree(buf);
+		goto outnl;
+	}
 
 	if (test_bit(WDM_DISCONNECTING, &desc->flags)) {
+		kfree(buf);
 		rv = -ENODEV;
-		goto out_free_mem_lock;
+		goto outnp;
 	}
 
 	r = usb_autopm_get_interface(desc->intf);
 	if (r < 0) {
+		kfree(buf);
 		rv = usb_translate_errors(r);
-		goto out_free_mem_lock;
+		goto outnp;
 	}
 
 	if (!(file->f_flags & O_NONBLOCK))
@@ -383,8 +383,9 @@ static ssize_t wdm_write
 		r = -EIO;
 
 	if (r < 0) {
+		kfree(buf);
 		rv = r;
-		goto out_free_mem_pm;
+		goto out;
 	}
 
 	req = desc->orq;
@@ -411,60 +412,21 @@ static ssize_t wdm_write
 
 	rv = usb_submit_urb(desc->command, GFP_KERNEL);
 	if (rv < 0) {
+		kfree(buf);
 		desc->outbuf = NULL;
 		clear_bit(WDM_IN_USE, &desc->flags);
 		dev_err(&desc->intf->dev, "Tx URB error: %d\n", rv);
 		rv = usb_translate_errors(rv);
-		goto out_free_mem_pm;
 	} else {
 		dev_dbg(&desc->intf->dev, "Tx URB has been submitted index=%d",
 			le16_to_cpu(req->wIndex));
 	}
-
+out:
 	usb_autopm_put_interface(desc->intf);
+outnp:
 	mutex_unlock(&desc->wlock);
 outnl:
 	return rv < 0 ? rv : count;
-
-out_free_mem_pm:
-	usb_autopm_put_interface(desc->intf);
-out_free_mem_lock:
-	mutex_unlock(&desc->wlock);
-out_free_mem:
-	kfree(buf);
-	return rv;
-}
-
-/*
- * clear WDM_READ flag and possibly submit the read urb if resp_count
- * is non-zero.
- *
- * Called with desc->iuspin locked
- */
-static int clear_wdm_read_flag(struct wdm_device *desc)
-{
-	int rv = 0;
-
-	clear_bit(WDM_READ, &desc->flags);
-
-	/* submit read urb only if the device is waiting for it */
-	if (!desc->resp_count || !--desc->resp_count)
-		goto out;
-
-	set_bit(WDM_RESPONDING, &desc->flags);
-	spin_unlock_irq(&desc->iuspin);
-	rv = usb_submit_urb(desc->response, GFP_KERNEL);
-	spin_lock_irq(&desc->iuspin);
-	if (rv) {
-		dev_err(&desc->intf->dev,
-			"usb_submit_urb failed with result %d\n", rv);
-
-		/* make sure the next notification trigger a submit */
-		clear_bit(WDM_RESPONDING, &desc->flags);
-		desc->resp_count = 0;
-	}
-out:
-	return rv;
 }
 
 static ssize_t wdm_read
@@ -522,9 +484,9 @@ retry:
 		spin_lock_irq(&desc->iuspin);
 
 		if (desc->rerr) { /* read completed, error happened */
-			rv = usb_translate_errors(desc->rerr);
 			desc->rerr = 0;
 			spin_unlock_irq(&desc->iuspin);
+			rv = -EIO;
 			goto err;
 		}
 		/*
@@ -538,10 +500,8 @@ retry:
 
 		if (!desc->reslength) { /* zero length read */
 			dev_dbg(&desc->intf->dev, "%s: zero length - clearing WDM_READ\n", __func__);
-			rv = clear_wdm_read_flag(desc);
+			clear_bit(WDM_READ, &desc->flags);
 			spin_unlock_irq(&desc->iuspin);
-			if (rv < 0)
-				goto err;
 			goto retry;
 		}
 		cntr = desc->length;
@@ -564,8 +524,10 @@ retry:
 	desc->length -= cntr;
 	/* in case we had outstanding data */
 	if (!desc->length)
-		clear_wdm_read_flag(desc);
+		clear_bit(WDM_READ, &desc->flags);
+
 	spin_unlock_irq(&desc->iuspin);
+
 	rv = cntr;
 
 err:
@@ -675,9 +637,6 @@ static int wdm_release(struct inode *inode, struct file *file)
 		if (!test_bit(WDM_DISCONNECTING, &desc->flags)) {
 			dev_dbg(&desc->intf->dev, "wdm_release: cleanup");
 			kill_urbs(desc);
-			spin_lock_irq(&desc->iuspin);
-			desc->resp_count = 0;
-			spin_unlock_irq(&desc->iuspin);
 			desc->manage_power(desc->intf, 0);
 		} else {
 			/* must avoid dev_printk here as desc->intf is invalid */
@@ -882,7 +841,9 @@ static int wdm_probe(struct usb_interface *intf, const struct usb_device_id *id)
 
 	if (!buffer)
 		goto err;
-	while (buflen > 2) {
+
+	/* == 20180119 AVM/WKR cdc parse security ported from cdc_ncm driver ==*/
+	while ((buflen > 0) && (buffer[0] > 2) && (buffer[0] <= buflen)) {
 		if (buffer[1] != USB_DT_CS_INTERFACE) {
 			dev_err(&intf->dev, "skipping garbage\n");
 			goto next_desc;

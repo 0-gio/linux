@@ -35,7 +35,6 @@ void __init fw_init_cmdline(void)
 	else
 		_fw_envp = (int *)fw_arg2;
 
-	arcs_cmdline[0] = '\0';
 	for (i = 1; i < fw_argc; i++) {
 		strlcat(arcs_cmdline, fw_argv(i), COMMAND_LINE_SIZE);
 		if (i < (fw_argc - 1))
@@ -69,7 +68,7 @@ char *fw_getenv(char *envname)
 					result = fw_envp(index + 1);
 					break;
 				} else if (fw_envp(index)[i] == '=') {
-					result = fw_envp(index) + i + 1;
+					result = (fw_envp(index + 1) + i);
 					break;
 				}
 			}
@@ -89,13 +88,13 @@ unsigned long fw_getenvl(char *envname)
 {
 	unsigned long envl = 0UL;
 	char *str;
+	long val;
 	int tmp;
 
 	str = fw_getenv(envname);
 	if (str) {
-		tmp = kstrtoul(str, 0, &envl);
-		if (tmp)
-			envl = 0;
+		tmp = kstrtol(str, 0, &val);
+		envl = (unsigned long)val;
 	}
 
 	return envl;

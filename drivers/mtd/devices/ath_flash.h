@@ -24,14 +24,10 @@
 
 #define ATH_SPI_CMD_WRITE_SR		0x01
 #define ATH_SPI_CMD_WREN		    0x06
-#define ATH_SPI_CMD_WRDI		    0x04
 #define ATH_SPI_CMD_RD_STATUS		0x05
 #define ATH_SPI_CMD_FAST_READ		0x0b
-#define ATH_SPI_CMD_FAST_READ_4B    0x0c
 #define ATH_SPI_CMD_PAGE_PROG		0x02
-#define ATH_SPI_CMD_PAGE_PROG_4B	0x12
 #define ATH_SPI_CMD_SECTOR_ERASE	0xd8
-#define ATH_SPI_CMD_SECTOR_ERASE_4B	0xdc
 
 /*
  * primitives
@@ -60,5 +56,6 @@
 } while(0);
 
 #define ath_spi_delay_8()	ath_spi_bit_banger(0)
+#define ath_spi_done()  { do ath_reg_wr(ATH_SPI_FS, 0); while(ath_reg_rd(ATH_SPI_FS) == 1); } /*--- mbahr: workaround: seems sometimes unreliable ---*/
 
 #endif /*_ATH_FLASH_H*/

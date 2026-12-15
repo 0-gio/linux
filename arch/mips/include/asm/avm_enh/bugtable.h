@@ -8,6 +8,7 @@
 
 #ifdef CONFIG_BUG
 #include <asm/break.h>
+#include <asm/ptrace.h>
 
 struct bug_debug_table_entry {
     unsigned long addr;
@@ -20,7 +21,6 @@ struct bug_debug_table_entry {
 extern void register_bug_debug_table(char *name, unsigned long start, unsigned long end) __attribute__ ((weak));
 extern void release_bug_debug_table(char *name) __attribute__ ((weak));
 
-struct pt_regs;
 /*--------------------------------------------------------------------------------*\
  * display bug by bugtable
 \*--------------------------------------------------------------------------------*/

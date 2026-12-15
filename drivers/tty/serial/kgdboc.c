@@ -45,7 +45,7 @@ static int kgdboc_reset_connect(struct input_handler *handler,
 {
 	input_reset_device(dev);
 
-	/* Return an error - we do not want to bind, just to reset */
+	/* Retrun an error - we do not want to bind, just to reset */
 	return -ENODEV;
 }
 
@@ -179,8 +179,10 @@ static int configure_kgdboc(void)
 		goto do_register;
 
 	p = tty_find_polling_driver(cptr, &tty_line);
-	if (!p)
+	if (!p) {
+		printk(KERN_ERR "kgdboc: no valid polling driver\n");
 		goto noconfig;
+	}
 
 	cons = console_drivers;
 	while (cons) {
@@ -198,8 +200,10 @@ static int configure_kgdboc(void)
 
 do_register:
 	err = kgdb_register_io_module(&kgdboc_io_ops);
-	if (err)
+	if (err) {
+		printk(KERN_ERR "kgdboc: register io failed\n");
 		goto noconfig;
+	}
 
 	err = kgdb_register_nmi_console();
 	if (err)

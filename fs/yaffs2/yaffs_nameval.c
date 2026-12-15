@@ -37,8 +37,7 @@ static int nval_find(const char *xb, int xb_size, const YCHAR *name,
 
 	memcpy(&size, xb, sizeof(int));
 	while (size > 0 && (size < xb_size) && (pos + size < xb_size)) {
-		if (!strncmp((YCHAR *) (xb + pos + sizeof(int)),
-				name, size)) {
+		if (!strncmp((YCHAR *) (xb + pos + sizeof(int)), name, size)) {
 			if (exist_size)
 				*exist_size = size;
 			return pos;
@@ -146,12 +145,6 @@ int nval_get(const char *xb, int xb_size, const YCHAR * name, char *buf,
 		/*Advance over NUL */
 		pos++;
 		size--;
-
-		/* If bsize is zero then this is a size query.
-		 * Return the size, but don't copy.
-		 */
-		if (!bsize)
-			return size;
 
 		if (size <= bsize) {
 			memcpy(buf, xb + pos, size);

@@ -7,12 +7,16 @@
 /*--------------------------------------------------------------------------------*\
  * bthelper.c
 \*--------------------------------------------------------------------------------*/
+void print_cp0_status(unsigned int cp0_status);
 bool arch_trigger_all_cpu_backtrace(cpumask_t *cpu_mask);
-char *get_user_symbol(char *txt, unsigned int maxttxlen, unsigned long gp, unsigned long addr);
 void show_code_position_by_epc(char *prefix, struct pt_regs *regs);
 int show_unaligned_position(struct pt_regs *regs);
 #define __get_last_unaligned_info
 const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last_pc, int user);
+char *get_user_symbol(char *txt, unsigned int maxttxlen, unsigned long gp, unsigned long addr);
+int mips_mt_prepare_frametrace(unsigned int tc, struct pt_regs *regs);
+#define arch_trigger_all_cpu_backtrace arch_trigger_all_cpu_backtrace
+#define avm_trigger_all_cpu_backtrace(dummy, cpumask) arch_trigger_all_cpu_backtrace(cpumask)
 
 char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix);
 #define print_memory_classifier arch_print_memory_classifier
@@ -22,10 +26,28 @@ void arch_show_register_memoryclassifier(const struct pt_regs *pregs);
 void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs);
 #define show_stacktrace_memoryclassifier arch_show_stacktrace_memoryclassifier
 
+/*--------------------------------------------------------------------------------*\
+ * kseg0_module.c
+\*--------------------------------------------------------------------------------*/
+enum _module_alloc_type_ {
+    module_alloc_type_init,
+    module_alloc_type_core,
+    module_alloc_type_page,
+    module_alloc_type_unknown
+};
+struct resource;
+void __init module_alloc_bootmem_init(struct resource *res);
+void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type);
+unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum _module_alloc_type_ type);
+int module_alloc_size_list_free(unsigned long addr);
+char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr);
+int is_kernel_module_addr(unsigned long addr);
+
 /**
  * vmalloc.c
  */
 unsigned long get_vmap_area(unsigned long addr, unsigned long *caller, unsigned long *size, unsigned long *vmflags);
+unsigned int get_used_vmalloc_mem(void);
 
 /**
  * slab.c

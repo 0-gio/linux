@@ -17,10 +17,10 @@
 #include <linux/of_address.h>
 #include <linux/smp.h>
 #include <linux/io.h>
-#include <linux/qcom_scm.h>
 
 #include <asm/smp_plat.h>
 
+#include "scm-boot.h"
 
 #define VDD_SC1_ARRAY_CLAMP_GFS_CTL	0x35a0
 #define SCSS_CPU1CORE_RESET		0x2d80
@@ -44,12 +44,12 @@
 #define APCS_SAW2_VCTL		0x14
 #define APCS_SAW2_2_VCTL	0x1c
 
-extern void secondary_startup_arm(void);
+extern void secondary_startup(void);
 
 static DEFINE_SPINLOCK(boot_lock);
 
 #ifdef CONFIG_HOTPLUG_CPU
-static void qcom_cpu_die(unsigned int cpu)
+static void __ref qcom_cpu_die(unsigned int cpu)
 {
 	wfi();
 }
@@ -62,91 +62,6 @@ static void qcom_secondary_init(unsigned int cpu)
 	 */
 	spin_lock(&boot_lock);
 	spin_unlock(&boot_lock);
-}
-
-static inline void a53ss_unclamp_cpu(void __iomem *reg)
-{
-	/* Deassert CPU in sleep state */
-	writel_relaxed(0x00000033, reg + APCS_CPU_PWR_CTL);
-	mb();
-
-	/* Program skew between en_few and en_rest to 16 XO clk cycles,
-	   close Core logic head switch*/
-	writel_relaxed(0x10000001, reg + APC_PWR_GATE_CTL);
-	mb();
-	udelay(2);
-
-	/* De-assert coremem clamp */
-	writel_relaxed(0x00000031, reg + APCS_CPU_PWR_CTL);
-	mb();
-
-	/* De-assert Core memory slp_nret_n */
-	writel_relaxed(0x00000039, reg + APCS_CPU_PWR_CTL);
-	mb();
-	udelay(2);
-
-	/* De-assert Core memory slp_ret_n */
-	writel_relaxed(0x00000239, reg + APCS_CPU_PWR_CTL);
-	mb();
-	udelay(2);
-
-	/* Assert WL_EN_CLK */
-	writel_relaxed(0x00004239, reg + APCS_CPU_PWR_CTL);
-	mb();
-	udelay(2);
-
-	/* De-assert WL_EN_CLK */
-	writel_relaxed(0x00000239, reg + APCS_CPU_PWR_CTL);
-	mb();
-
-	/* Deassert Clamp */
-	writel_relaxed(0x00000238, reg + APCS_CPU_PWR_CTL);
-	mb();
-	udelay(2);
-
-	/* Deassert Core-n reset */
-	writel_relaxed(0x00000208, reg + APCS_CPU_PWR_CTL);
-	mb();
-
-	/* Assert PWRDUP; */
-	writel_relaxed(0x00000288, reg + APCS_CPU_PWR_CTL);
-	mb();
-}
-
-static int a53ss_release_secondary(unsigned int cpu)
-{
-	int ret = 0;
-	struct device_node *cpu_node, *acc_node;
-	void __iomem *reg;
-
-	cpu_node = of_get_cpu_node(cpu, NULL);
-	if (!cpu_node)
-		return -ENODEV;
-
-	acc_node = of_parse_phandle(cpu_node, "qcom,acc", 0);
-	if (!acc_node) {
-		ret = -ENODEV;
-		goto out_acc;
-	}
-
-	reg = of_iomap(acc_node, 0);
-	if (!reg) {
-		ret = -ENOMEM;
-		goto out_acc_reg;
-	}
-
-	a53ss_unclamp_cpu(reg);
-
-	/* Secondary CPU-N is now alive */
-	iounmap(reg);
-
-out_acc_reg:
-	of_node_put(acc_node);
-out_acc:
-	of_node_put(cpu_node);
-
-	return ret;
-
 }
 
 static int scss_release_secondary(unsigned int cpu)
@@ -171,53 +86,6 @@ static int scss_release_secondary(unsigned int cpu)
 	mb();
 	iounmap(base);
 
-	return 0;
-}
-
-static int a7ss_release_secondary(unsigned int cpu)
-{
-	struct device_node *node;
-	void __iomem *base;
-	struct resource res;
-
-	node = of_find_compatible_node(NULL, NULL, "qcom,arm-cortex-a7acc");
-	if (!node) {
-		pr_err("%s: can't find node\n", __func__);
-		return -ENXIO;
-	}
-
-	if (of_address_to_resource(node, 0, &res)) {
-		of_node_put(node);
-		return -ENXIO;
-	}
-
-	res.start += cpu * 0x10000;
-
-	base = ioremap(res.start, 0x1000);
-	of_node_put(node);
-
-	if (!base)
-		return -ENOMEM;
-
-	/* Enable Clamp signal and assert core reset */
-	writel_relaxed(0x00000033, base + 0x04);
-	mb(); /* barrier */
-
-	/* Set GDHS and delay counter */
-	writel_relaxed(0x20000001, base + 0x14);
-	mb(); /* barrier */
-
-	udelay(2);
-
-	/* Enable Core memory HS */
-	writel_relaxed(0x00020008, base + 0x04);
-	mb(); /* barrier */
-
-	/* Report that the CPU is powered up */
-	writel_relaxed(0x00020088, base + 0x04);
-	mb(); /* barrier */
-
-	iounmap(base);
 	return 0;
 }
 
@@ -353,7 +221,7 @@ static int kpssv2_release_secondary(unsigned int cpu)
 	reg_val |= 0x3f << BHS_SEG_SHIFT;
 	writel_relaxed(reg_val, reg + APC_PWR_GATE_CTL);
 	mb();
-	/* wait for the BHS to settle */
+	 /* wait for the BHS to settle */
 	udelay(1);
 
 	/* Finally turn on the bypass so that BHS supplies power */
@@ -434,19 +302,9 @@ static int qcom_boot_secondary(unsigned int cpu, int (*func)(unsigned int))
 	return ret;
 }
 
-static int a53ss_boot_secondary(unsigned int cpu, struct task_struct *idle)
-{
-	return qcom_boot_secondary(cpu, a53ss_release_secondary);
-}
-
 static int msm8660_boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
 	return qcom_boot_secondary(cpu, scss_release_secondary);
-}
-
-static int a7ss_boot_secondary(unsigned int cpu, struct task_struct *idle)
-{
-	return qcom_boot_secondary(cpu, a7ss_release_secondary);
 }
 
 static int kpssv1_boot_secondary(unsigned int cpu, struct task_struct *idle)
@@ -461,10 +319,25 @@ static int kpssv2_boot_secondary(unsigned int cpu, struct task_struct *idle)
 
 static void __init qcom_smp_prepare_cpus(unsigned int max_cpus)
 {
-	int cpu;
+	int cpu, map;
+	unsigned int flags = 0;
+	static const int cold_boot_flags[] = {
+		0,
+		SCM_FLAG_COLDBOOT_CPU1,
+		SCM_FLAG_COLDBOOT_CPU2,
+		SCM_FLAG_COLDBOOT_CPU3,
+	};
 
-	if (qcom_scm_set_cold_boot_addr(secondary_startup_arm,
-					cpu_present_mask)) {
+	for_each_present_cpu(cpu) {
+		map = cpu_logical_map(cpu);
+		if (WARN_ON(map >= ARRAY_SIZE(cold_boot_flags))) {
+			set_cpu_present(cpu, false);
+			continue;
+		}
+		flags |= cold_boot_flags[map];
+	}
+
+	if (scm_set_boot_addr(virt_to_phys(secondary_startup), flags)) {
 		for_each_present_cpu(cpu) {
 			if (cpu == smp_processor_id())
 				continue;
@@ -473,16 +346,6 @@ static void __init qcom_smp_prepare_cpus(unsigned int max_cpus)
 		pr_warn("Failed to set CPU boot address, disabling SMP\n");
 	}
 }
-
-static struct smp_operations smp_a53ss_ops __initdata = {
-	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
-	.smp_secondary_init	= qcom_secondary_init,
-	.smp_boot_secondary	= a53ss_boot_secondary,
-#ifdef CONFIG_HOTPLUG_CPU
-	.cpu_die		= qcom_cpu_die,
-#endif
-};
-CPU_METHOD_OF_DECLARE(qcom_smp_a53ss, "qcom,arm-cortex-acc", &smp_a53ss_ops);
 
 static struct smp_operations smp_msm8660_ops __initdata = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
@@ -494,7 +357,11 @@ static struct smp_operations smp_msm8660_ops __initdata = {
 };
 CPU_METHOD_OF_DECLARE(qcom_smp, "qcom,gcc-msm8660", &smp_msm8660_ops);
 
-static struct smp_operations qcom_smp_kpssv1_ops __initdata = {
+#if IS_ENABLED(CONFIG_ARCH_IPQ806X_DT)
+#else
+static
+#endif
+struct smp_operations qcom_smp_kpssv1_ops __initdata = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
 	.smp_secondary_init	= qcom_secondary_init,
 	.smp_boot_secondary	= kpssv1_boot_secondary,
@@ -513,13 +380,3 @@ static struct smp_operations qcom_smp_kpssv2_ops __initdata = {
 #endif
 };
 CPU_METHOD_OF_DECLARE(qcom_smp_kpssv2, "qcom,kpss-acc-v2", &qcom_smp_kpssv2_ops);
-
-static struct smp_operations qcom_smp_a7ss_ops __initdata = {
-	.smp_prepare_cpus       = qcom_smp_prepare_cpus,
-	.smp_secondary_init     = qcom_secondary_init,
-	.smp_boot_secondary     = a7ss_boot_secondary,
-#ifdef CONFIG_HOTPLUG_CPU
-	.cpu_die                = qcom_cpu_die,
-#endif
-};
-CPU_METHOD_OF_DECLARE(qcom_smp_a7ss, "qcom,arm-cortex-a7acc", &qcom_smp_a7ss_ops);
