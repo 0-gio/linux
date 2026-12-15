@@ -61,12 +61,59 @@ const unsigned int ar7_lan_xtal = default_ar7_lan_xtal;
 const unsigned int ar7_dsp_xtal = default_ar7_dsp_xtal;
 
 #if defined(CONFIG_AR7_CLOCK_SWITCH)
+struct _ar7_clk_notify_system_clock_change {
+    struct _ar7_clk_notify_system_clock_change *next;
+    enum _avm_clock_id clock_id;
+    unsigned int (*notify)(enum _avm_clock_id, unsigned int);
+};
 static spinlock_t ar7_clock_switch_spinlock;
 static struct _ar7_clk_notify_system_clock_change *ar7_system_clock_notify_first;
 static struct proc_dir_entry *ar7_change_clock_entry;
+
+#define MAX_CLK_LISTENTRY       10
+static struct _clk_listentry  {
+    volatile unsigned int locked;
+    struct _ar7_clk_notify_system_clock_change entry;
+} clk_listentry[MAX_CLK_LISTENTRY];
+
+/*--------------------------------------------------------------------------------*\
+ * kmalloc darf hier nicht verwendet werden (zu frueh!)
+\*--------------------------------------------------------------------------------*/
+static struct _ar7_clk_notify_system_clock_change *alloc_clk_listentry(void) {
+    unsigned int i;
+    long flags;
+    spin_lock_irqsave(&ar7_clock_spinlock, flags);
+    for(i = 0; i < MAX_CLK_LISTENTRY; i++) {
+        if(clk_listentry[i].locked == 0) {
+            clk_listentry[i].locked = 1;
+            spin_unlock_irqrestore(&ar7_clock_spinlock, flags);
+            /*--- printk("[clk]alloc_clk_listentry: %d\n", i); ---*/
+            return &clk_listentry[i].entry;
+        }
+    }
+    spin_unlock_irqrestore(&ar7_clock_spinlock, flags);
+    printk("[clk]alloc_clk_listentry: failed!\n");
+    return NULL;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void free_clk_listentry(struct _ar7_clk_notify_system_clock_change *entry) {
+    unsigned int i;
+    long flags;
+    spin_lock_irqsave(&ar7_clock_spinlock, flags);
+    for(i = 0; i < MAX_CLK_LISTENTRY; i++) {
+        if(clk_listentry[i].locked && (&clk_listentry[i].entry == entry)) {
+            clk_listentry[i].locked = 0;
+            /*--- printk("[clk]free_clk_listentry: %d\n", i); ---*/
+            spin_unlock_irqrestore(&ar7_clock_spinlock, flags);
+            return;
+        }
+    }
+    spin_unlock_irqrestore(&ar7_clock_spinlock, flags);
+    printk("[clk]free_clk_listentry: failed!\n");
+    return;
+}
 #endif /*--- #if defined(CONFIG_AR7_CLOCK_SWITCH) ---*/
-
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -99,7 +146,7 @@ struct _valid_clk valid_system_clk[] = {
     { freq: 75000000, pre_div: 1, mult:  6, post_div: 2, clk_sel: 1 },
     { freq: 62500000, pre_div: 1, mult: 10, post_div: 4, clk_sel: 1 },
     { freq:100000000, pre_div: 1, mult:  8, post_div: 2, clk_sel: 1 },
-    { startup: 1, freq:125000000, pre_div: 1, mult: 10, post_div: 2, clk_sel: 1 },
+    { startup: 1, freq:125000000, pre_div: 1, mult: 5, post_div: 1, clk_sel: 1 },
     { 0, 0, 0, 0 }
 };
 #if 0
@@ -205,7 +252,7 @@ union EMIF_SDRAMTimingReg ar7_SDRAM_config[3] = {
 \*------------------------------------------------------------------------------------------*/
 #else
     { 
-        /*--- 125 MHz CS2 ---*/
+        /*--- 125 MHz CS3 ---*/
 #define EMIF_SDRAM_TIMING_125MHZ    0
         Bits: {
             t_rfc: 10 - 1,
@@ -219,7 +266,7 @@ union EMIF_SDRAMTimingReg ar7_SDRAM_config[3] = {
     },
 #define EMIF_SDRAM_TIMING_137MHZ    1
     {
-        /*--- 137,5 MHz CS2 ---*/
+        /*--- 137,5 MHz CS3 ---*/
         Bits: {
             t_rfc: 11 - 1,
             t_rrd: 2  - 1,
@@ -232,7 +279,7 @@ union EMIF_SDRAMTimingReg ar7_SDRAM_config[3] = {
     },
 #define EMIF_SDRAM_TIMING_150MHZ    2
     {
-        /*--- 150 MHz CS2 ---*/
+        /*--- 150 MHz CS3 ---*/
         Bits: {
             t_rfc: 12 - 1,
             t_rrd: 3  - 1,
@@ -419,11 +466,10 @@ static void ar7_clk_set_pll(enum _avm_clock_id id, struct _hw_clock *hw_clock,
         for(temp =0; temp < DIVIDER_LOCK_TIME; temp++);
         while (CLKPLLCR->Bits.status);          /*--- wait for divider output to stabilise ---*/ 
 #if 0
-        FIXME
         /*write to PLL clock register*/
-        if(clk_id == CLKC_VBUS) {
-            /* but before writing put DRAM to hold mode */
-            REG32_DATA(AVALANCHE_EMIF_SDRAM_CFG) |= 0x80000000;
+        if(id == avm_clock_id_system) {
+            /* Bring DRAM out of hold */
+            EMIF->SDRAMBankCR.Bits.sr = 1; 
         }
 #endif
 
@@ -433,10 +479,10 @@ static void ar7_clk_set_pll(enum _avm_clock_id id, struct _hw_clock *hw_clock,
         for(temp =0; temp < DIVIDER_LOCK_TIME; temp++);
         while (!CLKPLLCR->Bits.status);         /*--- wait for divider output to stabilise ---*/
 #if 0
-        FIXME
-        if(clk_id == CLKC_VBUS) {
+        /* Bring DRAM out of hold */
+        if(id == avm_clock_id_system) {
             /* Bring DRAM out of hold */
-            REG32_DATA(AVALANCHE_EMIF_SDRAM_CFG) &= ~0x80000000;
+            EMIF->SDRAMBankCR.Bits.sr = 0; 
         }
 #endif
     } else {
@@ -449,13 +495,6 @@ static void ar7_clk_set_pll(enum _avm_clock_id id, struct _hw_clock *hw_clock,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_AR7_CLOCK_SWITCH)
-struct _ar7_clk_notify_system_clock_change {
-    struct _ar7_clk_notify_system_clock_change *next;
-    enum _avm_clock_id clock_id;
-    unsigned int (*notify)(enum _avm_clock_id, unsigned int);
-};
-
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ar7_change_clock_read(char* buf, char **start, off_t offset, int count, int *eof, void *data) {
@@ -604,7 +643,7 @@ unsigned int ar7_set_clock_notify(enum _avm_clock_id clock_id, unsigned int (*no
     /*--- __print_symbol("0x%x\n", (unsigned long) notify); ---*/
 
     if(set_function) {
-        N = vmalloc(sizeof(struct _ar7_clk_notify_system_clock_change));
+        N = alloc_clk_listentry();
         if(N == NULL)
             return -1;
 
@@ -639,7 +678,7 @@ unsigned int ar7_set_clock_notify(enum _avm_clock_id clock_id, unsigned int (*no
             N = ar7_system_clock_notify_first;
             ar7_system_clock_notify_first = ar7_system_clock_notify_first->next;
             spin_unlock_irqrestore(&ar7_clock_switch_spinlock, flags);
-            vfree((void *)N);
+            free_clk_listentry(N);
             return 0;
         }
 
@@ -651,7 +690,7 @@ unsigned int ar7_set_clock_notify(enum _avm_clock_id clock_id, unsigned int (*no
                 N = aktuell->next;
                 aktuell->next = aktuell->next->next;
                 spin_unlock_irqrestore(&ar7_clock_switch_spinlock, flags);
-                vfree((void *)N);
+                free_clk_listentry(N);
                 return 0;
             }
             aktuell = aktuell->next;

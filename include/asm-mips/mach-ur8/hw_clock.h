@@ -96,8 +96,8 @@ union _ur8_clock_cfg {
         unsigned int pci_mux_sel : 1;
         unsigned int pci_div_sel : 5;
         unsigned int pci_clk_dir : 1;
-        unsigned int ephy_div_sel : 3;
-        unsigned int vlynq_div_sel : 5;
+        unsigned int ephy_div_sel : 5;
+        unsigned int vlynq_div_sel : 3;
         unsigned int freeze_div_by : 1;
         unsigned int reserved0 : 1;
         unsigned int c55ss_div_sel : 5;

@@ -33,6 +33,7 @@
 #include <asm/arch/irqs.h>
 #include <asm/errno.h>
 #include <asm/hrtime.h> /* for cycles-to-nsec macros */
+#include <linux/hrtime.h>
 
 enum {
 	T0_BOT = 0, T0_TOP, T1_BOT, T1_TOP, NUM_TIMERS,
@@ -104,6 +105,7 @@ static int davinci_timer32_config(davinci_timer_t *t) {
 	u32 enamode_shift, reset_shift;
 	int ret = 0;
 
+
 	if (IS_TIMER_BOT(t->id)) {
 		regs->prd12 = t->period;
 		enamode_shift = 6;
@@ -158,6 +160,7 @@ static unsigned long davinci_timer32_last = 0;
 static irqreturn_t system_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	unsigned long now, latency;
+
 
 	write_seqlock(&xtime_lock);
 	now = davinci_timer32_read(&davinci_timers[TID_FREERUN]);
@@ -304,6 +307,7 @@ void __init davinci_timer_init(void)
 	volatile davinci_timer_regs_t *t1 = davinci_timer_base(T1_BOT);
 	int i;
 
+
 	/* Disabled, Internal clock source */
 	t0->tcr = 0x0;
 	t1->tcr = 0x0;
@@ -339,6 +343,17 @@ void __init davinci_timer_init(void)
 			davinci_timer32_config(&davinci_timers[i]);
 		}
 	}
+#if 0
+    debug_show_timer(0);
+    debug_show_timer(1);
+    debug_show_irq();
+    /*--- debug_show_psc(); ---*/
+    debug_print_mmu();
+    { unsigned int data_to_u35;
+	  davinci_i2c_read(1, &data_to_u35, 0x3A);
+      printk("[i2c_expander] 0x%x\n", data_to_u35);
+    }
+#endif
 }
 
 struct sys_timer davinci_timer = {
@@ -351,10 +366,11 @@ void davinci_watchdog_reset(void) {
 	volatile davinci_timer_regs_t *davinci_wdt = 
 		(volatile davinci_timer_regs_t *)IO_ADDRESS(DAVINCI_WDOG_BASE);
 
+    printk("[davinci_watchdog_reset]\n");
 	davinci_wdt->tcr = 0x0;		/* disable timer */
 	davinci_wdt->tgcr = 0x0;	/* reset timer */
-        davinci_wdt->tgcr = 0x8;	/* configure timer2 as 64-bit */
-        davinci_wdt->tgcr |= 0x3;	/* release timer from reset */
+    davinci_wdt->tgcr = 0x8;	/* configure timer2 as 64-bit */
+    davinci_wdt->tgcr |= 0x3;	/* release timer from reset */
 	davinci_wdt->tim12 = 0;		/* clear counter and period regs */
 	davinci_wdt->tim34 = 0;
 	davinci_wdt->prd12 =  0;
@@ -370,6 +386,8 @@ void davinci_watchdog_reset(void) {
 	/* write an invalid value to the WDKEY field to trigger 
 	 * a watchdog reset */
 	davinci_wdt->wdtcr = 0x00004000;
+
+    while (1);
 }
 
 u32 davinci_timer_read(int clock_id) {

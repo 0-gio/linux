@@ -5,17 +5,43 @@
 #
 # Prompt user for primary drivers.
 config SOUND_DAVINCI
-	tristate "DAVINCI Sound Driver"
+	tristate "DaVinci Sound Driver"
 	depends on ARCH_DAVINCI && SOUND_PRIME!=n && SOUND
-	select SENSORS_TLV320AIC33
+	select DAVINCI_MCBSP
 	---help---
-	DAVINCI Audio driver
+	DaVinci Sound driver
+
+config SOUND_DAVINCI_TLV320AIC33
+       tristate "TLV320AIC33 Stereo Codec"
+       depends on SOUND_DAVINCI
+       select SENSORS_TLV320AIC33
+       ---help---
+         If you say yes here you get support for the I2C control
+         interface for Texas Instruments TLV320AIC33 audio codec.
+
+menu "DaVinci Audio Options"
+	depends on SOUND_DAVINCI
+
+choice
+	prompt "Mono/Stereo Jack Support"
+	default MONOSTEREO_SAMEJACK
+
+config MONOSTEREO_DIFFJACK
+	bool "Mono and Stereo on different jacks"
+
+config MONOSTEREO_SAMEJACK
+	bool "Mono and Stereo on same jacks"
+
+endchoice
+
+endmenu
 
 config SOUND_OMAP
 	tristate "OMAP Sound Driver"
 	depends on SOUND_PRIME!=n && SOUND && ARCH_OMAP
 	---help---
 	  OMAP Audio driver
+
 
 config SOUND_OMAP_TSC2101
 	tristate "TSC2101 Stereo Codec"

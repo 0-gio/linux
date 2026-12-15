@@ -1238,10 +1238,10 @@ serial8250_handle_port(struct uart_8250_port *up, struct pt_regs *regs)
 
 	if (status & UART_LSR_DR)
 		receive_chars(up, &status, regs);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
     if (status & UART_LSR_BI)
 		receive_chars(up, &status, regs);
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 
 	check_modem_status(up);
 	if (status & UART_LSR_THRE)
@@ -1742,10 +1742,10 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 		cval |= UART_LCR_SPAR;
 #endif
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)  
     /*--- es wird kein autoconfig verwendet! ---*/
 	up->capabilities = uart_config[up->port.type].flags;
-#endif/*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 	/*
 	 * Ask the core to calculate the divisor for us.
 	 */

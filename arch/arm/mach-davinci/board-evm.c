@@ -146,6 +146,8 @@ static void board_init(void)
 	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_GPIO, 1);
 
 	/* Turn on WatchDog timer LPSC.  Needed for RESET to work */
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER0, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER1, 1);
 	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER2, 1);
 	davinci_serial_init();
 
@@ -157,23 +159,34 @@ static void board_init(void)
  * DaVinci IO Mapping
  */
 static struct map_desc davinci_io_desc[] __initdata = {
- { IO_VIRT,      	IO_PHYS,             IO_SIZE,        	   MT_DEVICE },
- { DAVINCI_IRAM_VIRT,   DAVINCI_IRAM_BASE,   SZ_16K,               MT_DEVICE },
+ { IO_VIRT,      	    IO_PHYS,             IO_SIZE,    MT_DEVICE },
+ { IO_VIRT_EMIF,    	IO_PHYS_EMIF,        EMIF_SIZE,  MT_DEVICE },
+ { IRAM_VIRT,           IRAM_PHYS,           IRAM_SIZE,  MT_DEVICE },
 };
 
-static void __init
-davinci_map_io(void)
+static void __init davinci_map_io(void)
 {
+    extern int debug_init(unsigned int io_virt, unsigned int io_phys);
+
+#if 0
+    for(i = 0 ; i < ARRAY_SIZE(davinci_io_desc) ; i++)
+        printk("[davinci_map_io] %u virt: 0x%x phys: 0x%x len: 0x%x\n", 
+            i, davinci_io_desc[i].virtual, davinci_io_desc[i].physical, davinci_io_desc[i].length);
+#endif
+
 	iotable_init(davinci_io_desc, ARRAY_SIZE(davinci_io_desc));
+    debug_init((unsigned int)IO_VIRT, (unsigned int)IO_PHYS);
 
 	/* Initialize the DaVinci EVM board settigs */
 	board_init ();
 }
 
+#if 0
 static __init void evm_init(void)
 {
         setup_usb();
 }
+#endif
 
 
 extern void davinci_irq_init(void);
@@ -196,13 +209,14 @@ MACHINE_START(DAVINCI_EVM, "DaVinci EVM")
 //    MAINTAINER("TI, PSP Team")
 //    BOOT_MEM(DAVINCI_DDR_BASE, IO_PHYS, IO_VIRT)
 
-    .phys_ram	 = DAVINCI_DDR_BASE,
-    .phys_io	 = IO_PHYS,
-    .io_pg_offst = ((IO_VIRT)>>18)&0xfffc,
+    .phys_ram	  = DAVINCI_DDR_BASE,
+    .phys_io	  = IO_PHYS,
+    .io_pg_offst  = ((IO_VIRT)>>18)&0xfffc,
 
-    .boot_params = 0x80000100,
-    .map_io      = davinci_map_io,
-    .init_irq    = davinci_irq_init,
-    .timer       = &davinci_timer,
+    .boot_params  = 0x80000100,
+    .map_io       = davinci_map_io,
+    .init_irq     = davinci_irq_init,
+    .timer        = &davinci_timer,
+    /*--- .init_machine = &evm_init, ---*/
 MACHINE_END
 

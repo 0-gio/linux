@@ -1,6 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -13,21 +12,28 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
+
 #ifndef _CPPHY_CONST_H_
 #define _CPPHY_CONST_H_
 
 #define CPPHY_MAX_CHAN 1
 #define CPPHY_MAX_QUEUE 1
 #define CPPHY_MAX_TX_BUFFERS 256
+#define CPPHY_MAX_TX_PRIO_QUEUE_SIZE 32      /* Max size of biggest tx priority queue */
+#define CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR 3 /* Factor, that the DMA queue is bigger than the corresponding priority queue */
+
 /*--- #define CPPHY_MAX_RX_BUFFERS 256 ---*/ /* 256 needed for Multicast-Streams */
 #define CPPHY_MAX_RX_BUFFERS    CONFIG_AVM_CPMAC_NUM_RX_BUFFERS
 #define CPPHY_MAX_NEEDS CPPHY_MAX_RX_BUFFERS
 #define CPPHY_MAX_RX_BUFFER_SIZE (1518 + (CPMAC_VLAN_TCI_LENGTH + CPMAC_VLAN_TPID_LENGTH))
 #define CPPHY_MAX_RX_SERVICE (CPPHY_MAX_TX_BUFFERS / 3)
 /* "2+" is needed to align the headers for 32 bit. performance++ */
-#define CPPHY_TOTAL_RX_RESERVED (2 + CPMAC_VLAN_TCI_LENGTH + CPMAC_VLAN_TPID_LENGTH)
+/* 32 should be enough even for WLAN header */
+/* IPSEC with PPPoE + VLAN needs: 20 (IPIP) + 16 (ESP front) + 6 (PPPoE) + 2 (PPP) + 4 (VLAN) = 48 */
+#define CPPHY_SKB_HEADER_RESERVED 48
+#define CPPHY_TOTAL_RX_RESERVED (2 + CPPHY_SKB_HEADER_RESERVED)
 #define CPPHY_TOTAL_RX_BUFFER_SIZE (CPPHY_MAX_RX_BUFFER_SIZE + CPPHY_TOTAL_RX_RESERVED)
 #define CPPHY_MAX_RX_FRAGMENTS 2
 #define CPPHY_MAX_TX_SERVICE (CPPHY_MAX_TX_BUFFERS / 3)
@@ -57,7 +63,7 @@
 #define CPPHY_MDIX_TO 274
 
 /* milli-seconds*/
-#define CPPHY_AUTOMDIX_DELAY_MIN  80  
+#define CPPHY_AUTOMDIX_DELAY_MIN  80
 
 /* additionally to cpmac NWAY defines */
 #define NWAY_AUTOMDIX (1 << 16)
@@ -66,10 +72,17 @@
 #define CPPHY_CPMAC_HIGH_PORT_ID 1
 
 /* address conversion handling */
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 #define CPPHY_VIRT_TO_PHYS(a) (((int)a)&~0xe0000000)
 #define CPPHY_VIRT_TO_VIRT_NO_CACHE(a) ((void*)((CPPHY_VIRT_TO_PHYS(a))|0xa0000000))
 #define CPPHY_VIRT_TO_VIRT_CACHE(a) ((void*)((CPPHY_VIRT_TO_PHYS(a))|0x80000000))
 #define CPPHY_PHYS_TO_VIRT_NO_CACHE(a) ((void*)(((int)a)|0xa0000000))
 #define CPPHY_PHYS_TO_VIRT_CACHE(a) ((void*)(((int)a)|0x80000000))
+#elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#define CPPHY_VIRT_TO_PHYS(addr) CPHYSADDR((addr))
+#define CPPHY_PHYS_TO_VIRT_NO_CACHE(addr) KSEG1ADDR((addr))
+#define CPPHY_PHYS_TO_VIRT_CACHE(addr) KSEG0ADDR((addr))
+#endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
 #endif
+

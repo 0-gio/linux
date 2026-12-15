@@ -533,11 +533,13 @@ request_standard_resources(struct meminfo *mi, struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
+        printk("[request_standard_resources] bank %x: start=%lx end=%lx\n", i, res->start, res->end);
 	}
 
 	if (mdesc->video_start) {
 		video_ram.start = mdesc->video_start;
 		video_ram.end   = mdesc->video_end;
+        printk("[request_standard_resources] video:  start=%x end=%x\n", mdesc->video_start, mdesc->video_end);
 		request_resource(&iomem_resource, &video_ram);
 	}
 
@@ -746,6 +748,8 @@ static int __init customize_machine(void)
 }
 arch_initcall(customize_machine);
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void __init setup_arch(char **cmdline_p)
 {
 	struct tag *tags = (struct tag *)&init_tags;
@@ -773,8 +777,11 @@ void __init setup_arch(char **cmdline_p)
     printk("[setup_arch] search tags 0x%p\n", tags);
 	if (tags->hdr.tag != ATAG_CORE)
 		convert_to_tag_list(tags);
-	if (tags->hdr.tag != ATAG_CORE)
+
+	if (tags->hdr.tag != ATAG_CORE) {
+        printk ("[setup_arch] invalid tags in boot_params\n");
 		tags = (struct tag *)&init_tags;
+    }
 
 	if (mdesc->fixup)
 		mdesc->fixup(mdesc, tags, &from, &meminfo);
@@ -795,10 +802,6 @@ void __init setup_arch(char **cmdline_p)
     printk("[setup_arch] saved_command_line %s\n", saved_command_line);
 	parse_cmdline(cmdline_p, from);
 
-    printk("(meminfo) meminfo.bank[meminfo.nr_banks].start 0x%lx\n", meminfo.bank[0].start);
-    printk("(meminfo) meminfo.bank[meminfo.nr_banks].size 0x%lx\n", meminfo.bank[0].size);
-    printk("(meminfo) meminfo.bank[meminfo.nr_banks].node 0x%x\n", meminfo.bank[0].node);
-    
 	paging_init(&meminfo, mdesc);
 	request_standard_resources(&meminfo, mdesc);
 

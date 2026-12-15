@@ -67,7 +67,7 @@ config ISDN_DRV_AVMB1_C4
 #
 
 config ISDN_CAPI_FCCLASSIC
-    tristate "AVM ISDN TE driver (based on fcclassic)"
+    tristate "AVM ISDN TE driver (Old F!Box Fon / F!Box Fon WLAN)"
     depends on CAPI_AVM
     select FCCLASSIC_BLK
     select FCCLASSIC_E1
@@ -136,7 +136,7 @@ config FCCLASSIC_FRITZX
 #
 
 config ISDN_CAPI_ISDN_NT
-    tristate "AVM ISDN NT driver (ubik based)"
+    tristate "AVM ISDN NT driver (5050, 7050)"
     depends on CAPI_AVM
     select ISDN_NT_BLK
     select ISDN_NT_E1
@@ -205,12 +205,13 @@ config ISDN_NT_FRITZX
 #
 
 config ISDN_CAPI_ISDN_MICRO
-    tristate "AVM ISDN MICRO driver (5010)"
+    tristate "AVM ISDN MICRO driver (5010, W501V, 7113)"
     depends on CAPI_AVM
     select ISDN_MICRO_BLK
     select ISDN_MICRO_E1
     select ISDN_MICRO_STACK
     select ISDN_MICRO_ISDN_AB
+    select ISDN_MICRO_KILL_NT
 
 config ISDN_MICRO_BLK
     tristate "AVM ISDN MICRO driver (hardware interfacing part)"
@@ -230,6 +231,10 @@ config ISDN_MICRO_ISDN_AB
     
 config ISDN_MICRO_DEBUG
     bool "AVM ISDN MICRO driver debug"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_KILL_NT
+    bool "AVM ISDN MICRO driver always without NT-Mode"
     depends on ISDN_CAPI_ISDN_MICRO
     
 config ISDN_MICRO_NO_BCHANNEL
@@ -274,7 +279,7 @@ config ISDN_MICRO_FRITZX
 #
 
 config ISDN_CAPI_ISDN_NT_MICRO
-    tristate "AVM ISDN NT MICRO driver"
+    tristate "AVM ISDN NT MICRO driver (5012, 5140, 7170)"
     depends on CAPI_AVM
     select ISDN_NT_MICRO_BLK
     select ISDN_NT_MICRO_E1
@@ -299,6 +304,10 @@ config ISDN_NT_MICRO_ISDN_AB
     
 config ISDN_NT_MICRO_DEBUG
     bool "AVM ISDN NT MICRO driver debug"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_KILL_NT
+    bool "AVM ISDN NT MICRO driver always without NT-Mode"
     depends on ISDN_CAPI_ISDN_NT_MICRO
     
 config ISDN_NT_MICRO_NO_BCHANNEL
@@ -407,6 +416,70 @@ config ISDN_NT_DECT_FRITZX
     bool "AVM ISDN NT DECT driver with FRITZX controller support"
     depends on ISDN_CAPI_ISDN_NT_DECT
     
+#
+# UR8 ISDN-PCMLINK driver 
+#
+
+config ISDN_CAPI_ISDN_NT_PCMLINK
+    tristate "AVM ISDN NT PCMLINK driver (7270)"
+    depends on CAPI_AVM
+    select ISDN_NT_PCMLINK_BLK
+    select ISDN_NT_PCMLINK_E1
+    select ISDN_NT_PCMLINK_STACK
+    select ISDN_NT_PCMLINK_ISDN_AB
+
+config ISDN_NT_PCMLINK_BLK
+    tristate "AVM ISDN NT PCMLINK driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_E1
+    tristate "AVM ISDN NT PCMLINK driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_STACK
+    tristate "AVM ISDN NT PCMLINK driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_ISDN_AB
+    tristate "AVM ISDN NT PCMLINK driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_DEBUG
+    bool "AVM ISDN NT PCMLINK driver debug"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_NO_BCHANNEL
+    bool "AVM ISDN NT PCMLINK driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_FAX
+    bool "AVM ISDN NT PCMLINK driver with FAX support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK && !ISDN_NT_PCMLINK_NO_BCHANNEL
+    
+config ISDN_NT_PCMLINK_COMPRESS
+    bool "AVM ISDN NT PCMLINK driver with Compression support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK && !ISDN_NT_PCMLINK_NO_BCHANNEL
+    
+config ISDN_NT_PCMLINK_MODEM
+    bool "AVM ISDN NT PCMLINK driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK && !ISDN_NT_PCMLINK_NO_BCHANNEL
+    
+config ISDN_NT_PCMLINK_DTMF
+    bool "AVM ISDN NT PCMLINK driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK && !ISDN_NT_PCMLINK_NO_BCHANNEL
+    
+config ISDN_NT_PCMLINK_VCTRLS
+    bool "AVM ISDN NT PCMLINK driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
+    
+config ISDN_NT_PCMLINK_VCTRLS_NUMBER
+    int "AVM ISDN NT PCMLINK driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK && ISDN_NT_PCMLINK_VCTRLS
+    default 1
+
+config ISDN_NT_PCMLINK_FRITZX
+    bool "AVM ISDN NT PCMLINK driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_NT_PCMLINK
 #
 # AR7 ISDN-NT-MICRO driver 
 #

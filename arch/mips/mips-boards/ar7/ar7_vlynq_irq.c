@@ -13,7 +13,7 @@
 #include <asm/mips-boards/ar7int.h>
 #include <asm/mips-boards/ar7_vlynq.h>
 
-#if DEBUGVLYNQ
+#ifdef DEBUGVLYNQ
 #define DEBUG_VLYNQ(args...) printk(KERN_INFO "[VLYNQ-IRQ]: " args)
 #else
 #define DEBUG_VLYNQ(args...) /* args */
@@ -22,11 +22,27 @@
 \*------------------------------------------------------------------------------------------*/
 unsigned int vlynq_get_irq(unsigned int instance) {
 
+    /* ==20070508 SK==
+     * Interrupt Priority Register seems not to work on ar7 (sangam).
+     * Return value is always zero.
+     * For this reason all irq map vectors of devices (wlan, tiusbhost) and vlynq status
+     * are zero, too. So this routine works by accident.
+     * Possible fix: Read interrupt mask in Interrupt Status Register and map to virtual irq.
+     * Disadvantage: Priority is getting lost.
+     */
+
+    /* ==20070511 WK==
+       optimized: return zero, hardware returns zero anyway (due to HW bug)
+    */
+#if 0
     if((instance >= MAX_VLYNQ_DEVICES) || (vlynq_config[instance] == NULL))
         return (unsigned int)-1;
     if(vlynq_config[instance]->vlynq->local.Interrupt_Priority.Bits.nointpend)
         return (unsigned int)-2;
     return vlynq_config[instance]->vlynq->local.Interrupt_Priority.Bits.intstat;
+#endif
+
+    return 0;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -58,18 +74,22 @@ unsigned int vlynq_irq_ack(unsigned int instance, unsigned int irq) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int vlynq_irq_to_vector(unsigned int instance, unsigned int irq) {
-
-    if ((irq < AR7_INT_START_VIRTUAL) && (irq > MAX_VLYNQ_INT_VECTORS) && (instance >= MAX_VLYNQ_DEVICES))
+    unsigned int vector;
+    if ((irq < AR7_INT_START_VIRTUAL) || (instance >= MAX_VLYNQ_DEVICES))
+        return (unsigned int)-1;
+    
+    vector = irq - AR7_INT_START_VIRTUAL - (instance * 32);
+    if (vector >= MAX_VLYNQ_INT_VECTORS)
         return (unsigned int)-1;
 
-    return irq - AR7_INT_START_VIRTUAL - (instance * 32);
+    return vector;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int vlynq_vector_to_irq(unsigned int instance, unsigned int vector) {
     
-    if ((vector > MAX_VLYNQ_INT_VECTORS) && (instance >= MAX_VLYNQ_DEVICES))
+    if ((vector >= MAX_VLYNQ_INT_VECTORS) || (instance >= MAX_VLYNQ_DEVICES))
         return (unsigned int)-1;
 
     return AR7_INT_START_VIRTUAL + (instance * 32) + vector;
@@ -87,7 +107,7 @@ unsigned int vlynq_irq_vector_setup(unsigned int instance, unsigned int irq, uns
     unsigned int value;
     unsigned int vector;
     
-    DEBUG_VLYNQ("%s(%d, %d, %d, %d, %d)\n",__FUNCTION__, instance, irq, map_vector, dev_type, type, polarity);
+    DEBUG_VLYNQ("%s(%d, %d, %d, %d, %d, %d)\n",__FUNCTION__, instance, irq, map_vector, dev_type, type, polarity);
     
     if((instance >= MAX_VLYNQ_DEVICES) || (vlynq_config[instance] == NULL) || map_vector >= VLYNQ_NUM_INT_BITS)
         return (unsigned int)-1;
@@ -200,8 +220,16 @@ unsigned int vlynq_irq_disable(unsigned int instance,  enum _vlynq_interrupt_typ
 \*------------------------------------------------------------------------------------------*/
 irqreturn_t vlynq_interrupt(int irq, void *dev_id, struct pt_regs *regs) {
 
+    /* ==20070805 SK==
+     * Nothing to be done here.
+     * We need this fake routine in order to get Vlynq irqs cleared during system irq handling.
+     */
+#if 0
+    struct _vlynq_context *vlynq_config = (struct _vlynq_context *)dev_id;
+
     /*--- Status-Register löschen ---*/
-    vlynq_irq_ack(0, irq);
+    vlynq_irq_ack(vlynq_config->instance, irq);
+#endif
 
     return IRQ_HANDLED;
 }

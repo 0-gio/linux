@@ -13,7 +13,7 @@
 #include <asm/mips-boards/ohioint.h>
 #include <asm/mips-boards/ohio_vlynq.h>
 
-#if DEBUGVLYNQ
+#ifdef DEBUGVLYNQ
 #define DEBUG_VLYNQ(args...) printk(KERN_INFO "[VLYNQ-IRQ]: " args)
 #else
 #define DEBUG_VLYNQ(args...) /* args */

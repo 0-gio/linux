@@ -392,10 +392,15 @@ set_format_error:
                     }
 
                     V->event_ptr->header.id = avm_event_id_led_status;
+#if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE)
                     V->event_ptr->led = avalanche_led_get_old_id_from_handle(handle);
                     if(V->event_ptr->led == 0) {
                         V->event_ptr->led = avalanche_led_get_new_id_from_handle(handle);
                     }
+#else/*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
+                    printk(KERN_ERR"[avm_led] fixme avalanche modell ???\n");
+                    V->event_ptr->led = 0;
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
                     V->event_ptr->state = state;
                     V->event_ptr->param_len = event_len;
                     if(filp == NULL) {

@@ -32,6 +32,11 @@
 #if defined(CONFIG_VLYNQ_SUPPORT)
 #include <asm/mips-boards/ur8_vlynq.h>
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
+
+#if defined(CONFIG_PCI)
+//#include <asm/mips-boards/ur8_pci.h>
+#endif /*--- #if defined(CONFIG_PCI) ---*/
+
 #include <asm/mach-ur8/hw_irq.h>
 
 extern asmlinkage void mipsIRQ(void);
@@ -48,7 +53,7 @@ asmlinkage void ur8_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
     r4k_wait_end();
 
     irq += MIPS_EXCEPTION_OFFSET;
-    /*--- printk("[ur8_hw0_irqdispatch] irq=%u chan_nr=%u\n", irq, chan_nr); ---*/
+    //printk("[ur8_hw0_irqdispatch] irq=%u\n", irq); 
     if(irq == MIPS_EXCEPTION_OFFSET) {
         unsigned int _irq;
         for(_irq = 0 ; _irq < 32 ; _irq++) {
@@ -65,7 +70,15 @@ asmlinkage void ur8_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
             do_IRQ(vlynq_irq, regs);
     }
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
-	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 2]++;
+#if defined(CONFIG_PCI)
+    else if(irq == UR8INT_PCI) {
+        unsigned int pci_irq = pci_get_irq(0) + UR8_INT_PCI_BEGIN;
+//	printk("[ur8_hw0_irqdispatch-pci] irq=%u, pci_irq=%u\n", irq,pci_irq); 
+        if(pci_irq != (unsigned int)-1)
+            do_IRQ(pci_irq, regs);
+    }
+#endif /*--- #if defined(CONFIG_PCI) ---*/
+    kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 2]++;
     do_IRQ(irq, regs);
 }
 
@@ -154,6 +167,12 @@ irqreturn_t dummy_system_irq_2(int irq, void *context, struct pt_regs *regs) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+irqreturn_t ur8_exception_irq_0(int irq, void *context, struct pt_regs *regs) {
+    return IRQ_HANDLED;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int __init ur8_install_dummy_irq_functions(void) {
     request_irq(MIPS_EXCEPTION_OFFSET - 7, dummy_timer_irq, 0, "system timer", NULL);
     request_irq(MIPS_EXCEPTION_OFFSET - 2, dummy_system_irq_2, 0, "UR8 primary", NULL);
@@ -187,14 +206,24 @@ static void __init ur8_init_irq(void) {
     /*--- IRQ->pacing_map_reg             = ---*/
     /*--- IRQ->pacing_max_reg             = ---*/
 
-    IRQ->polarity_reg[0] = 0;
+    IRQ->priority_mask_index_reg    = 40;
+    // bk: DSLSS to MIPS interrupt is Active Low. (Active High = 0 ; Active Low = 1)
+    IRQ->polarity_reg[0] = 0 | (1 << 28);
     IRQ->polarity_reg[1] = 0;
     IRQ->type_reg[0]     = 0
                            | (1 << 7)
                            | (1 << 8)
+                           | (1 << 9)
+                           | (1 << 10)
+                           | (1 << 11)
+                           | (1 << 12)
+                           | (1 << 13)
+                           | (1 << 14)
+                           | (1 << 21)
                            | (1 << 22)
                            | (1 << 23)
                            | (1 << 24)
+            			   | (1 << 25)
                            | (1 << 28)
                            | (1 << 29)
                            ;
@@ -204,6 +233,8 @@ static void __init ur8_init_irq(void) {
         IRQ->channel_number_reg[irq] = irq;
     }
 
+    /*--- request_irq(MIPS_EXCEPTION_OFFSET, ur8_exception_irq_0, 0, "exception", NULL); ---*/
+    
     /*--- printk("[ur8_init_irq] ebase = 0x%x\n", read_c0_ebase()); ---*/
 }
 

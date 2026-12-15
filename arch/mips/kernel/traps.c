@@ -13,6 +13,7 @@
  */
 #include <linux/config.h>
 #include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/sched.h>
@@ -371,6 +372,9 @@ asmlinkage void do_be(struct pt_regs *regs)
 	/*
 	 * Assume it would be too dangerous to continue ...
 	 */
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	printk(KERN_ALERT "%s bus error, epc == %0*lx, ra == %0*lx\n",
 	       data ? "Data" : "Instruction",
 	       field, regs->cp0_epc, field, regs->regs[31]);
@@ -595,6 +599,9 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	unsigned int opcode, bcode;
 	siginfo_t info;
 
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Break instruction in kernel code", regs);
 
 	if (get_insn_opcode(regs, &opcode))
@@ -638,6 +645,9 @@ asmlinkage void do_tr(struct pt_regs *regs)
 	unsigned int opcode, tcode = 0;
 	siginfo_t info;
 
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Trap instruction in kernel code", regs);
 
 	if (get_insn_opcode(regs, &opcode))
@@ -672,6 +682,9 @@ asmlinkage void do_tr(struct pt_regs *regs)
 
 asmlinkage void do_ri(struct pt_regs *regs)
 {
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Reserved instruction in kernel code", regs);
 
 	if (!cpu_has_llsc)
@@ -685,6 +698,9 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 {
 	unsigned int cpid;
 
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("do_cpu invoked from kernel context!", regs);
 
 	cpid = (regs->cp0_cause >> CAUSEB_CE) & 3;
@@ -876,6 +892,7 @@ void ejtag_exception_handler(struct pt_regs *regs)
  */
 void nmi_exception_handler(struct pt_regs *regs)
 {
+    restore_printk();   /*--- standard-printk ---*/
 	printk("NMI taken!!!!\n");
 	die("NMI", regs);
 	while(1) ;

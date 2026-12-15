@@ -89,8 +89,11 @@ extern unsigned long long ur8_nsec_timer(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#define LNXINTNUM(x)((x) + MIPS_EXCEPTION_OFFSET)
+
+#define MAX_VLYNQ_DEVICES       	1
 #define MIPS_EXCEPTION_OFFSET           8
-#define UR8_MAX_INT_PRIMARY            32
+#define UR8_MAX_INT_PRIMARY            40
 #define UR8_MAX_INT_SECONDARY          32
 
 #define UR8_INT_END_PRIMARY            (UR8_MAX_INT_PRIMARY + MIPS_EXCEPTION_OFFSET)
@@ -103,6 +106,22 @@ extern unsigned long long ur8_nsec_timer(void);
 #define UR8_INT_END_VIRTUAL            (UR8_MAX_INT_VIRTUAL + UR8_INT_END_SECONDARY)
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 
+#if defined(CONFIG_PCI )
+#define UR8_INT_PCI_BEGIN		( UR8_INT_END_VIRTUAL )
+#define UR8_INT_PCI_END		    	( UR8_INT_PCI_BEGIN + 4 * MAX_PCI_DEVICES)
+#define UR8_INT_END			UR8_INT_PCI_END
+
+#define UR8_PCI_INTA_SWIRQ		( UR8_INT_PCI_BEGIN + 0 )
+#define UR8_PCI_INTB_SWIRQ		( UR8_INT_PCI_BEGIN + 1 )
+#define UR8_PCI_INTC_SWIRQ		( UR8_INT_PCI_BEGIN + 2 )
+#define UR8_PCI_INTD_SWIRQ		( UR8_INT_PCI_BEGIN + 3 ) 
+
+
+/* fuer spaeter...
+#define UR8_PCI_INTA_SWIRQ(slot)		( UR8_INT_PCI_BEGIN + 0 + 4 * (slot))
+*/
+#endif /*--- #if defined(CONFIG_PCI ) ---*/
+
 /*------------------------------------------------------------------------------------------*\
  * Primary Interrupts
 \*------------------------------------------------------------------------------------------*/
@@ -111,8 +130,15 @@ extern unsigned long long ur8_nsec_timer(void);
 /* Line#  3 to 4 are reserved                            */
 #define UR8INT_TIMER_0                     (MIPS_EXCEPTION_OFFSET + 5)
 #define UR8INT_TIMER_1                     (MIPS_EXCEPTION_OFFSET + 6)
+
+#ifdef CONFIG_UR8_EVM
+#define UR8INT_UART1                       (MIPS_EXCEPTION_OFFSET + 7)
+#define UR8INT_UART0                       (MIPS_EXCEPTION_OFFSET + 8)
+#else
 #define UR8INT_UART0                       (MIPS_EXCEPTION_OFFSET + 7)
 #define UR8INT_UART1                       (MIPS_EXCEPTION_OFFSET + 8)
+#endif
+
 #define UR8INT_TDM_TxDMA                   (MIPS_EXCEPTION_OFFSET + 9)
 #define UR8INT_TDM_RxDMA                   (MIPS_EXCEPTION_OFFSET + 10)
 #define UR8INT_MCSP_TxDMA                  (MIPS_EXCEPTION_OFFSET + 11)

@@ -18,7 +18,23 @@ config MACH_DAVINCI_EVM
 	  Configure this option to specify the whether the board used
 	  for development is a DaVinci EVM
 
-config DAVINCI_I2C_EXPANDER
+config MACH_DAVINCI_VLYNQ_AVM
+    bool "AVM VLYNQ for Davinci VF"
+    default n
+    depends on MACH_DAVINCI_EVM
+    help
+      Configure this option to activate the AVM driver implementation
+      for the VLYNQ Bus at the VideoFritz.
+
+config MACH_DAVINCI_VLYNQ_TI
+    bool "TI VLYNQ for Davinci VF"
+    default y
+    depends on MACH_DAVINCI_EVM
+    help
+      Configure this option to activate the TI driver implementation
+      for the VLYNQ bus at the VideoFritz.
+
+config MACH_DAVINCI_I2C
 	bool "TI DaVinci I2C Expander"
 	default y
 	depends on ARCH_DAVINCI644x

@@ -24,7 +24,8 @@
 	 */
 		ldr \base, =IO_ADDRESS(DAVINCI_ARM_INTC_BASE)
 		ldr \tmp, [\base, #0x14]
-		ldr  \irqstat, =DAVINCI_IRAM_VIRT
+//		ldr  \irqstat, =DAVINCI_IRAM_VIRT
+		ldr  \irqstat, =IRAM_VIRT
 		add  \tmp, \irqstat, \tmp
 		ldr  \irqnr, [\tmp]
 		ldr  \irqstat, =0xFFFFFFFF

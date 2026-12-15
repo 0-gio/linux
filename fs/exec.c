@@ -19,7 +19,7 @@
  * current->executable is only used by the procfs.  This allows a dispatch
  * table to check for several different types  of binary formats.  We keep
  * trying until we recognize the file or we run out of supported binary
- * formats. 
+ * formats.
  */
 
 #include <linux/config.h>
@@ -85,7 +85,7 @@ int register_binfmt(struct linux_binfmt * fmt)
 	fmt->next = formats;
 	formats = fmt;
 	write_unlock(&binfmt_lock);
-	return 0;	
+	return 0;
 }
 
 EXPORT_SYMBOL(register_binfmt);
@@ -466,7 +466,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 		stack_base += PAGE_SIZE;
 	}
 	up_write(&mm->mmap_sem);
-	
+
 	return 0;
 }
 
@@ -674,7 +674,9 @@ static inline int de_thread(struct task_struct *tsk)
 	 */
 	if (!thread_group_leader(current)) {
 		struct task_struct *leader = current->group_leader, *parent;
+#if defined(CONFIG_PROC_FS)
 		struct dentry *proc_dentry1, *proc_dentry2;
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 		unsigned long exit_state, ptrace;
 
 		/*
@@ -687,8 +689,10 @@ static inline int de_thread(struct task_struct *tsk)
 
 		spin_lock(&leader->proc_lock);
 		spin_lock(&current->proc_lock);
+#if defined(CONFIG_PROC_FS)
 		proc_dentry1 = proc_pid_unhash(current);
 		proc_dentry2 = proc_pid_unhash(leader);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 		write_lock_irq(&tasklist_lock);
 
 		BUG_ON(leader->tgid != current->tgid);
@@ -737,8 +741,10 @@ static inline int de_thread(struct task_struct *tsk)
 		write_unlock_irq(&tasklist_lock);
 		spin_unlock(&leader->proc_lock);
 		spin_unlock(&current->proc_lock);
+#if defined(CONFIG_PROC_FS)
 		proc_pid_flush(proc_dentry1);
 		proc_pid_flush(proc_dentry2);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 		BUG_ON(exit_state != EXIT_ZOMBIE);
 		release_task(leader);
@@ -789,7 +795,7 @@ no_thread_group:
 	BUG_ON(!thread_group_leader(current));
 	return 0;
 }
-	
+
 /*
  * These functions flushes out all traces of the currently running executable
  * so that a new one can be started
@@ -898,7 +904,7 @@ int flush_old_exec(struct linux_binprm * bprm)
 	current->flags &= ~PF_RANDOMIZE;
 	flush_thread();
 
-	if (bprm->e_uid != current->euid || bprm->e_gid != current->egid || 
+	if (bprm->e_uid != current->euid || bprm->e_gid != current->egid ||
 	    permission(bprm->file->f_dentry->d_inode,MAY_READ, NULL) ||
 	    (bprm->interp_flags & BINPRM_FLAGS_ENFORCE_NONDUMP)) {
 		suid_keys(current);
@@ -909,7 +915,7 @@ int flush_old_exec(struct linux_binprm * bprm)
 	   group */
 
 	current->self_exec_id++;
-			
+
 	flush_signal_handlers(current, 0);
 	flush_old_files(current->files);
 
@@ -924,8 +930,8 @@ out:
 
 EXPORT_SYMBOL(flush_old_exec);
 
-/* 
- * Fill the binprm structure from the inode. 
+/*
+ * Fill the binprm structure from the inode.
  * Check permissions, then read the first 128 (BINPRM_BUF_SIZE) bytes
  */
 int prepare_binprm(struct linux_binprm *bprm)
@@ -1072,7 +1078,7 @@ int search_binary_handler(struct linux_binprm *bprm,struct pt_regs *regs)
 		bprm->file = file;
 		bprm->loader = loader;
 		retval = prepare_binprm(bprm);
-		if (retval<0) 
+		if (retval<0)
 			return retval;
 		/* should call search_binary_handler recursively here,
 		   but it does not matter */
@@ -1156,7 +1162,7 @@ int do_execve(char * filename,
 
 	file = open_exec(filename);
 	retval = PTR_ERR(file);
-	if (IS_ERR(file)) 
+	if (IS_ERR(file))
 		goto out_kfree;
 
 	sched_exec();
@@ -1168,40 +1174,40 @@ int do_execve(char * filename,
 	bprm->interp = filename;
 	bprm->mm = mm_alloc();
 	retval = -ENOMEM;
-	if (!bprm->mm) 
+	if (!bprm->mm)
 		goto out_file;
 
 	retval = init_new_context(current, bprm->mm);
-	if (retval < 0) 
+	if (retval < 0)
 		goto out_mm;
 
 	bprm->argc = count(argv, bprm->p / sizeof(void *));
-	if ((retval = bprm->argc) < 0) 
+	if ((retval = bprm->argc) < 0)
 		goto out_mm;
 
 	bprm->envc = count(envp, bprm->p / sizeof(void *));
-	if ((retval = bprm->envc) < 0) 
+	if ((retval = bprm->envc) < 0)
 		goto out_mm;
 
 	retval = security_bprm_alloc(bprm);
-	if (retval) 
+	if (retval)
 		goto out;
 
 	retval = prepare_binprm(bprm);
-	if (retval < 0) 
+	if (retval < 0)
 		goto out;
 
 	retval = copy_strings_kernel(1, &bprm->filename, bprm);
-	if (retval < 0) 
+	if (retval < 0)
 		goto out;
 
 	bprm->exec = bprm->p;
 	retval = copy_strings(bprm->envc, envp, bprm);
-	if (retval < 0) 
+	if (retval < 0)
 		goto out;
 
 	retval = copy_strings(bprm->argc, argv, bprm);
-	if (retval < 0) 
+	if (retval < 0)
 		goto out;
 
 	retval = search_binary_handler(bprm,regs);

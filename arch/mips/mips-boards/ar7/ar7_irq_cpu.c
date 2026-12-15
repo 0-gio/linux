@@ -116,7 +116,12 @@ static inline void unmask_mips_irq(unsigned int irq) {
 #if defined(CONFIG_MIPS_VIRTUAL_IRQ)
     } else if(irq < AR7_INT_END_VIRTUAL) {
         irq -= AR7_INT_END_SECONDARY;
-        vlynq_irq_enable(0, irq);
+	if (irq >= 32) {
+		irq -= 32;
+	        vlynq_irq_enable(1, irq);
+	} else {
+        	vlynq_irq_enable(0, irq);
+	}
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
     }
     {
@@ -161,7 +166,12 @@ static inline void mask_mips_irq(unsigned int irq) {
 #if defined(CONFIG_MIPS_VIRTUAL_IRQ)
     } else if(irq < AR7_INT_END_VIRTUAL) {
         irq -= AR7_INT_END_SECONDARY;
-        vlynq_irq_disable(0, irq);
+	if (irq >= 32) {
+		irq -= 32;
+	        vlynq_irq_disable(1, irq);
+	} else {
+        	vlynq_irq_disable(0, irq);
+	}
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
     }
     {
@@ -457,7 +467,12 @@ static void mips_cpu_irq_ack(unsigned int irq) {
 #if defined(CONFIG_VLYNQ_SUPPORT)
     } else if(irq < AR7_INT_END_VIRTUAL) {
         irq -= AR7_INT_END_SECONDARY;
-        vlynq_irq_ack(0, irq);
+	if (irq >= 32) {
+		irq -= 32;
+	        vlynq_irq_ack(1, irq);
+	} else {
+        	vlynq_irq_ack(0, irq);
+	}
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
     }
 

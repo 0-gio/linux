@@ -360,9 +360,9 @@ static void __init bootmem_init(struct meminfo *mi)
 	bootmap_pfn   = find_bootmap_pfn(0, mi, bootmap_pages);
 	initrd_node   = check_initrd(mi);
 
-    printk("[bootmem_init] bootmap_pages %d\n", bootmap_pages);
-    printk("[bootmem_init] bootmap_pfn %d\n", bootmap_pfn);
-    printk("[bootmem_init] initrd_node %d\n", initrd_node);
+    /*--- printk("[bootmem_init] bootmap_pages %d\n", bootmap_pages); ---*/
+    /*--- printk("[bootmem_init] bootmap_pfn %d\n", bootmap_pfn); ---*/
+    /*--- printk("[bootmem_init] initrd_node %d\n", initrd_node); ---*/
 
 	map_pg = bootmap_pfn;
 
@@ -434,9 +434,9 @@ void __init paging_init(struct meminfo *mi, struct machine_desc *mdesc)
 {
 	void *zero_page;
 	int node;
-    int i;
+    /*--- int i; ---*/
 
-    printk("[paging_init] mi 0x%p mdesc 0x%p\n", mi, mdesc);
+    /*--- printk("[paging_init] mi 0x%p mdesc 0x%p\n", mi, mdesc); ---*/
 	bootmem_init(mi);
 
 	memcpy(&meminfo, mi, sizeof(meminfo));
@@ -450,11 +450,11 @@ void __init paging_init(struct meminfo *mi, struct machine_desc *mdesc)
 	 * initialise the page tables.
 	 */    
     
-    for (i=0;i<meminfo.nr_banks;i++) {
-        printk("[paging_init] meminfo.bank[%d].start 0x%lx\n", i, meminfo.bank[i].start);
-        printk("[paging_init] meminfo.bank[%d].size 0x%lx\n", i, meminfo.bank[i].size);
-        printk("[paging_init] meminfo.bank[%d].node 0x%x\n", i, meminfo.bank[i].node);
-    }
+    /*--- for (i=0;i<meminfo.nr_banks;i++) { ---*/
+        /*--- printk("[paging_init] meminfo.bank[%d].start 0x%lx\n", i, meminfo.bank[i].start); ---*/
+        /*--- printk("[paging_init] meminfo.bank[%d].size 0x%lx\n", i, meminfo.bank[i].size); ---*/
+        /*--- printk("[paging_init] meminfo.bank[%d].node 0x%x\n", i, meminfo.bank[i].node); ---*/
+    /*--- } ---*/
  
 	memtable_init(mi);
 	if (mdesc->map_io)
@@ -513,10 +513,16 @@ void __init paging_init(struct meminfo *mi, struct machine_desc *mdesc)
 		 * Adjust the sizes according to any special
 		 * requirements for this machine type.
 		 */
-        printk("[paging_init] node 0x%x, zone_size 0x%p, zhole_size 0x%p\n", node, zone_size, zhole_size);
+        /*--- printk("[paging_init] node 0x%x, zone_size 0x%p, zhole_size 0x%p\n", node, zone_size, zhole_size); ---*/
+		/*--- for (i = 0; i < MAX_NR_ZONES; i++) { ---*/
+            /*--- printk("zone_size[%u] = 0x%x; zhole_size[%u] = 0x%x\n", i, zone_size[i], i, zhole_size[i]); ---*/
+		/*--- } ---*/
 		arch_adjust_zones(node, zone_size, zhole_size);
+		/*--- for (i = 0; i < MAX_NR_ZONES; i++) { ---*/
+            /*--- printk("zone_size[%u] = 0x%x; zhole_size[%u] = 0x%x\n", i, zone_size[i], i, zhole_size[i]); ---*/
+		/*--- } ---*/
 
-        printk("[paging_init] node 0x%x, zone_size 0x%p, bdata->node_boot_start 0x%lx\n", node, zone_size, bdata->node_boot_start );
+        /*--- printk("[paging_init] node 0x%x, zone_size 0x%p, bdata->node_boot_start 0x%lx\n", node, zone_size, bdata->node_boot_start ); ---*/
 		free_area_init_node(node, pgdat, zone_size, bdata->node_boot_start >> PAGE_SHIFT, zhole_size);
 	}
 
@@ -527,6 +533,7 @@ void __init paging_init(struct meminfo *mi, struct machine_desc *mdesc)
 	memzero(zero_page, PAGE_SIZE);
 	empty_zero_page = virt_to_page(zero_page);
 	flush_dcache_page(empty_zero_page);
+
 }
 
 static inline void free_area(unsigned long addr, unsigned long end, char *s)

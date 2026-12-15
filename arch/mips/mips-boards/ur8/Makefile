@@ -35,3 +35,8 @@ obj-y						   := ur8_int.o \
 
 obj-$(CONFIG_VLYNQ_SUPPORT)    += ur8_vlynq_init.o \
 								  ur8_vlynq_irq.o
+
+obj-$(CONFIG_PCI)    += 					  ur8_pci_irq.o \
+								  ur8_pci_generic.o \
+								  ur8_pci.o
+

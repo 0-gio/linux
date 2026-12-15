@@ -185,18 +185,18 @@ union _hw_gpio_bits {
 #if defined(CONFIG_MIPS_UR8)
 union _hw_gpio2_bits {
     struct __hw_gpio2_bits {
-        /*--- Bit  0 ----*/ unsigned int mii2tclk : 1;
-        /*--- Bit  1 ----*/ unsigned int mii2col : 1;
-        /*--- Bit  2 ----*/ unsigned int mii2crs : 1;
-        /*--- Bit  3 ----*/ unsigned int mii2rdv : 1;
-        /*--- Bit  4 ----*/ unsigned int mii2rer : 1;
-        /*--- Bit  5 ----*/ unsigned int eint : 1;
-        /*--- Bit  6 ----*/ unsigned int preq1 : 1;
-        /*--- Bit  7 ----*/ unsigned int preq2 : 1;
-        /*--- Bit  8 ----*/ unsigned int mii2td0 : 1;
-        /*--- Bit  9 ----*/ unsigned int mii2td1 : 1;
-        /*--- Bit 10 ----*/ unsigned int mii2rd0 : 1;
-        /*--- Bit 11 ----*/ unsigned int mii2rd1 : 1;
+        /*--- Bit  0 ----*/ unsigned int mii2tclk : 1; // 32
+        /*--- Bit  1 ----*/ unsigned int mii2col : 1; // 33
+        /*--- Bit  2 ----*/ unsigned int mii2crs : 1; // 34
+        /*--- Bit  3 ----*/ unsigned int mii2rdv : 1; // 35
+        /*--- Bit  4 ----*/ unsigned int mii2rer : 1; // 36
+        /*--- Bit  5 ----*/ unsigned int eint : 1; // 37
+        /*--- Bit  6 ----*/ unsigned int preq1 : 1; // 38
+        /*--- Bit  7 ----*/ unsigned int preq2 : 1; // 39
+        /*--- Bit  8 ----*/ unsigned int mii2td0 : 1; // 40
+        /*--- Bit  9 ----*/ unsigned int mii2td1 : 1; // 41
+        /*--- Bit 10 ----*/ unsigned int mii2rd0 : 1; // 42
+        /*--- Bit 11 ----*/ unsigned int mii2rd1 : 1; // 43
     } Bits;
     volatile unsigned int Register;
 };

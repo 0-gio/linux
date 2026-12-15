@@ -13,6 +13,15 @@
 #include <linux/mtd/cfi.h>
 #include <linux/mtd/gen_probe.h>
 
+/*--- #define DEBUG_GEN_PROBE ---*/ 
+
+#if defined(DEBUG_GEN_PROBE)
+#define DBG_GEN_PROBE(...)      printk(KERN_NOTICE __VA_ARGS__)
+#else
+#define DBG_GEN_PROBE(...)  
+#endif
+
+
 static struct mtd_info *check_cmd_set(struct map_info *, int);
 static struct cfi_private *genprobe_ident_chips(struct map_info *map,
 						struct chip_probe *cp);
@@ -24,7 +33,7 @@ struct mtd_info *mtd_do_chip_probe(struct map_info *map, struct chip_probe *cp)
 	struct mtd_info *mtd = NULL;
 	struct cfi_private *cfi;
 
-    printk("[mtd_do_chip_probe] map %p\n", map);
+    DBG_GEN_PROBE("[mtd_do_chip_probe] map %p\n", map);
 	/* First probe the map to see if we have CFI stuff there. */
 	cfi = genprobe_ident_chips(map, cp);
 	
@@ -34,7 +43,7 @@ struct mtd_info *mtd_do_chip_probe(struct map_info *map, struct chip_probe *cp)
 	map->fldrv_priv = cfi;
 	/* OK we liked it. Now find a driver for the command set it talks */
 
-    printk("[mtd_do_chip_probe] check_cmd_set\n");
+    DBG_GEN_PROBE("[mtd_do_chip_probe] check_cmd_set\n");
 	mtd = check_cmd_set(map, 1); /* First the primary cmdset */
 	if (!mtd)
 		mtd = check_cmd_set(map, 0); /* Then the secondary */
@@ -62,7 +71,7 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 
 	memset(&cfi, 0, sizeof(cfi));
 
-    printk("[genprobe_ident_chips] map name %s\n", map->name);
+    DBG_GEN_PROBE("[genprobe_ident_chips] map name %s\n", map->name);
 	/* Call the probetype-specific code with all permutations of 
 	   interleave and device type, etc. */
 	if (!genprobe_new_chip(map, cp, &cfi)) {
@@ -82,7 +91,7 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 		return NULL;
 	}
 #endif
-    printk("[genprobe_ident_chips] cfi.cfiq->DevSize %d\n", cfi.cfiq->DevSize);
+    DBG_GEN_PROBE("[genprobe_ident_chips] cfi.cfiq->DevSize %d\n", cfi.cfiq->DevSize);
 
 	cfi.chipshift = cfi.cfiq->DevSize;
 
@@ -130,7 +139,7 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	 */
 
 	for (i = 1; i < max_chips; i++) {
-        printk("[genprobe_ident_chips] 2\n");
+        DBG_GEN_PROBE("[genprobe_ident_chips] 2\n");
 		cp->probe_chip(map, i << cfi.chipshift, chip_map, &cfi);
 	}
 
@@ -151,7 +160,7 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	memcpy(retcfi, &cfi, sizeof(cfi));
 	memset(&retcfi->chips[0], 0, sizeof(struct flchip) * cfi.numchips);
 
-    printk("[genprobe_ident_chips] 3 cfi.numchips %d max_chips %d\n", cfi.numchips, max_chips);
+    DBG_GEN_PROBE("[genprobe_ident_chips] 3 cfi.numchips %d max_chips %d\n", cfi.numchips, max_chips);
 	for (i = 0, j = 0; (j < cfi.numchips) && (i < max_chips); i++) {
         printk("[genprobe_ident_chips] 4 i %d j %d\n", i, j);
 		if(test_bit(i, chip_map)) {
@@ -178,25 +187,25 @@ static int genprobe_new_chip(struct map_info *map, struct chip_probe *cp,
 	int max_chips = map_bankwidth(map); /* And minimum 1 */
 	int nr_chips, type;
 
-    printk("[genprobe_new_chip] map 0x%p map->size 0x%lx map->name %s\n", map, map->size, map->name);
-    printk("[genprobe_new_chip] min_chips %d max_chips %d\n", min_chips, max_chips);
+    DBG_GEN_PROBE("[genprobe_new_chip] map 0x%p map->size 0x%lx map->name %s\n", map, map->size, map->name);
+    DBG_GEN_PROBE("[genprobe_new_chip] min_chips %d max_chips %d\n", min_chips, max_chips);
 	for (nr_chips = max_chips; nr_chips >= min_chips; nr_chips >>= 1) {
 
 		if (!cfi_interleave_supported(nr_chips))
 		    continue;
 
 		cfi->interleave = nr_chips;
-        printk("[genprobe_new_chip] cfi->interleave %d\n", cfi->interleave);
+        DBG_GEN_PROBE("[genprobe_new_chip] cfi->interleave %d\n", cfi->interleave);
 
 		/* Minimum device size. Don't look for one 8-bit device
 		   in a 16-bit bus, etc. */
 		type = map_bankwidth(map) / nr_chips;
-        printk("[genprobe_new_chip] map_bankwidth %d type %d\n", map_bankwidth(map), type);
+        DBG_GEN_PROBE("[genprobe_new_chip] map_bankwidth %d type %d\n", map_bankwidth(map), type);
 
 		for (; type <= CFI_DEVICETYPE_X32; type<<=1) {
 			cfi->device_type = type;
 
-            printk("[genprobe_new_chip] call probe_chip\n");
+            DBG_GEN_PROBE("[genprobe_new_chip] call probe_chip\n");
 			if (cp->probe_chip(map, 0, NULL, cfi))
 				return 1;
 		}

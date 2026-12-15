@@ -293,8 +293,8 @@ struct _ohio_clock_pll {
     } PLL_stat;
     union _ohio_clock_pll_cmd_en {  /*--- offset: 0xC0, 0x140, 0x1C0 ---*/
         struct __ohio_clock_pll_cmd_en {
-            unsigned int goset : 1;
-            unsigned int reserved1 : 31;
+            unsigned int goset : 2;     /*--- 2 bit nur bei System-PLL ---*/
+            unsigned int reserved1 : 30;
         } Bits;
         volatile unsigned int Register;
     } PLL_cmd_en;

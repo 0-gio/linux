@@ -61,13 +61,14 @@
 #include "avm_sammel.h"
 #include "avm_led.h"
 #include "avm_event.h"
+#include "avm_debug.h"
 #include "ar7wdt.h"
 
 #define LOCAL_ENABLE_LED
 
 #define MODULE_NAME     "avm"
 MODULE_DESCRIPTION("AR7 Watchdog Timer + LED Driver + AVM Central Event distribution");
-MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004, 2005, AVM");
+MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004, 2005, 2006, 2007 AVM");
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -121,6 +122,9 @@ int __init avm_sammel_init(void) {
 #endif
 #ifdef CONFIG_AVM_EVENT
             "event"
+#endif
+#ifdef CONFIG_AVM_DEBUG
+            "debug"
 #endif
 #ifdef CONFIG_AVM_EVENT_MODULE
             "event (module) "
@@ -178,6 +182,13 @@ int __init avm_sammel_init(void) {
         return ret;
     }
 #endif /*--- #if (CONFIG_AVM_EVENT == 1) || (CONFIG_AVM_EVENT_MODULE == 1) ---*/
+#if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE)
+    ret = avm_debug_init();
+    if(ret) {
+        printk("[avm]: avm_event_init: failed\n");
+        return ret;
+    }
+#endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
     return 0;
 }
 
@@ -199,6 +210,12 @@ int avm_sammel_deinit(void) {
 #if (CONFIG_AVM_EVENT_MODULE == 1)
     avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
+#if (CONFIG_AVM_EVENT_MODULE == 1)
+    avm_event_cleanup();
+#endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
+#if (CONFIG_AVM_DEBUG_MODULE == 1)
+    avm_debug_cleanup();
+#endif /*--- #if (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
     return 0;
 }
 

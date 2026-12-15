@@ -161,15 +161,16 @@ static inline int mcfw_snoop_send(struct mcfw_netdriver *drv,
 int  mcfw_multicast_forward_alloc_id(char *name);
 void mcfw_multicast_forward_free_id(int id);
 
-int mcfw_multicast_forward_ethernet(int sourceid, struct sk_buff *skb);
-
 /* kdsld */
 
-void mcfw_multicast_forward_disable(void);
-void mcfw_multicast_forward_ethernet_enable(unsigned char mac[ETH_ALEN],
-                                            unsigned short vlanid,
-											unsigned short pppsid);
+int mcfw_multicast_forward_ethernet_del(int sourceid, 
+                                        unsigned char mac[ETH_ALEN]);
+int mcfw_multicast_forward_ethernet_add(int sourceid,
+                                        unsigned char mac[ETH_ALEN],
+                                        unsigned short vlanid,
+									    unsigned short pppoesid);
 
+int mcfw_multicast_forward_ethernet(int sourceid, struct sk_buff *skb);
 int mcfw_multicast_forward_ip(int sourceid, struct sk_buff *skb);
 
 struct mcfw_statistic {

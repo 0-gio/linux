@@ -472,18 +472,27 @@ fault:
 	if (fixup_exception(regs))
 		return 1;
 
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel ("Unhandled kernel unaligned access", regs);
 	send_sig(SIGSEGV, current, 1);
 
 	return 0;
 
 sigbus:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Unhandled kernel unaligned access", regs);
 	send_sig(SIGBUS, current, 1);
 
 	return 0;
 
 sigill:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
 	send_sig(SIGILL, current, 1);
 
@@ -545,6 +554,9 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	return;
 
 sigbus:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Kernel unaligned instruction access", regs);
 	force_sig(SIGBUS, current);
 

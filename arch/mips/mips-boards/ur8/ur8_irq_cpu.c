@@ -39,6 +39,7 @@
 #include <asm/mips-boards/ur8int.h>
 #include <asm/mach-ur8/hw_irq.h>
 #include <asm/mips-boards/ur8_vlynq.h>
+#include <asm/mips-boards/ur8_pci.h>
 
 /*------------------------------------------------------------------------------------------*\
  * Aufbau des Interrupt Systems
@@ -59,18 +60,20 @@
  *           8 - 47   Primary Interrupts   (Avalanche)
  *           48- 79   Secondary Interrupts (Avalanche)
  *           80- 111  Low Vlynq Interrupts (Vlynq)
- *          112- 143  High Vlynq Interrupts(Vlynq)
+ *          112- 143  PCI Interrupts
  *
 \*------------------------------------------------------------------------------------------*/
 
-/*--- #define DEBUG_UR8_IRQ ---*/
+//#define DEBUG_UR8_IRQ
+
 #ifndef DEBUG_UR8_IRQ
 #define DEBUG_PRINTK(...)       
 #else
 #define DEBUG_PRINTK(...)       printk(__VA_ARGS__)
 #endif
 
-/*--- #define FIND_FUNNY_IRQS ---*/
+//#define FIND_FUNNY_IRQS
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -118,7 +121,14 @@ static inline void unmask_mips_irq(unsigned int irq) {
         irq -= UR8_INT_END_SECONDARY;
         vlynq_irq_enable(0, irq);
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
-    }
+
+#if defined(CONFIG_PCI)
+    } else if(irq < UR8_INT_PCI_END) {
+        irq -= UR8_INT_END_VIRTUAL;
+        pci_irq_enable(0, irq);
+#endif /*--- #if defined(CONFIG_PCI) ---*/
+    } 
+
     {
 #ifdef DEBUG_UR8_IRQ
         struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
@@ -163,7 +173,14 @@ static inline void mask_mips_irq(unsigned int irq) {
         irq -= UR8_INT_END_SECONDARY;
         vlynq_irq_disable(0, irq);
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
+#if defined(CONFIG_PCI)
+    } else if(irq < UR8_INT_PCI_END) {
+        irq -= UR8_INT_END_VIRTUAL;
+        pci_irq_disable(0, irq);
+#endif /*--- #if defined(CONFIG_PCI) ---*/
     }
+
+
     {
 #ifdef DEBUG_UR8_IRQ
         struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
@@ -459,6 +476,11 @@ static void mips_cpu_irq_ack(unsigned int irq) {
         irq -= UR8_INT_END_SECONDARY;
         vlynq_irq_ack(0, irq);
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
+#if defined(CONFIG_PCI)
+    } else if(irq < UR8_INT_PCI_END) {
+	irq -= UR8_INT_END_VIRTUAL;
+        pci_irq_ack(0, irq);
+#endif /*--- #if defined(CONFIG_PCI) ---*/
     }
 
 }
@@ -540,6 +562,20 @@ static hw_irq_controller mips_cpu_irq_controller_vlynq = {
 };
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 
+#if defined(CONFIG_PCI)
+static hw_irq_controller mips_cpu_irq_controller_pci = {
+	"UR8 pci",
+	mips_cpu_irq_startup,
+	mips_cpu_irq_shutdown,
+	mips_cpu_irq_enable,
+	mips_cpu_irq_disable,
+	mips_cpu_irq_ack,
+	mips_cpu_irq_end,
+	NULL			// no affinity stuff for UP 
+};
+#endif /*--- #if defined(CONFIG_PCI) ---*/
+
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init mips_cpu_irq_init(int irq_base) {
@@ -559,7 +595,7 @@ void __init mips_cpu_irq_init(int irq_base) {
 		irq_desc[i].handler = &mips_cpu_irq_controller_system;
 	}
 	for ( ; i < irq_base + UR8_INT_END_PRIMARY ; i++) {
-		irq_desc[i].status = IRQ_DISABLED;
+        irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
 		irq_desc[i].handler = &mips_cpu_irq_controller_primary;
@@ -578,6 +614,16 @@ void __init mips_cpu_irq_init(int irq_base) {
 		irq_desc[i].handler = &mips_cpu_irq_controller_vlynq;
 	}
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
+
+#if defined(CONFIG_PCI)
+	for ( ; i < irq_base + UR8_INT_PCI_END ; i++) {
+		irq_desc[i].status = IRQ_DISABLED;
+		irq_desc[i].action = NULL;
+		irq_desc[i].depth = 1;
+		irq_desc[i].handler = &mips_cpu_irq_controller_pci;
+	}
+#endif /*--- #if defined(CONFIG_PCI) ---*/
+
 	mips_cpu_irq_base = irq_base;
 
     ur8int_ctrl_irq_pacing_setup((4 * ur8_get_clock(avm_clock_id_vbus)) / 1000000);

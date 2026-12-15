@@ -77,10 +77,12 @@
 #define AR7_DEVICE_CONFIG_BASE KERNEL_ADDR(0x08611A00)
 #define AR7_MII_SEL_REG        KERNEL_ADDR(0x08611A08)
 #define AR7_MDIO_BASE          KERNEL_ADDR(0x08611E00)
+#define AR7_VLYNQ1_CTRL_BASE   KERNEL_ADDR(0x08611C00)
 #define AR7_WDT_BASE           KERNEL_ADDR(0x08611F00)
 #define AR7_IRQ_CTRL_BASE      KERNEL_ADDR(0x08612400)
-/* ar7 hat zwar nur einen cpmac; Sangam hat jedoch zwei, die einheitlich angesteuert werden sollen */
+/* Ohio hat zwar nur einen cpmac; Sangam hat jedoch zwei, die einheitlich angesteuert werden sollen */
 #define AR7_CPMAC1_BASE        KERNEL_ADDR(0x08612800)
+#define AR7_VLYNQ1_BASE        KERNEL_ADDR(0x0C000000)
 #define AR7_CS0_BASE           KERNEL_ADDR(0x10000000)
 #define AR7_CS1_BASE           KERNEL_ADDR(0x14000000)
 #define AR7_CS2_BASE           KERNEL_ADDR(0x18000000)

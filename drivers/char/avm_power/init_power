@@ -1,4 +1,4 @@
-#! /bin/sh
+#!/bin/bash
 
 KERNEL_CLASS=$1
 DRIVER_NAME=$2

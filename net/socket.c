@@ -833,6 +833,7 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 	struct socket *sock;
 	void __user *argp = (void __user *)arg;
 	int pid, err;
+	unsigned long tc_index;
 
 	sock = SOCKET_I(file->f_dentry->d_inode);
 	if (cmd >= SIOCDEVPRIVATE && cmd <= (SIOCDEVPRIVATE + 15)) {
@@ -896,6 +897,19 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 				up(&dlci_ioctl_mutex);
 			}
 			break;
+
+		case SIOCSET_TC_INDEX:
+			err = -EFAULT;
+			if (get_user(tc_index, (unsigned long __user *)argp))
+				break;
+			sock->sk->sk_tc_index = tc_index;
+			err = 0;
+			break;
+
+		case SIOCGET_TC_INDEX:
+			err = put_user(sock->sk->sk_tc_index, (unsigned long __user *)argp);
+			break;
+
 		default:
 			err = sock->ops->ioctl(sock, cmd, arg);
 			break;

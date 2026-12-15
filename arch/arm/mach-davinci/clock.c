@@ -150,7 +150,7 @@ void board_setup_psc(unsigned int domain, unsigned int id, char enable)
 	}
 }
 
-static int board_setup_peripheral(unsigned int id)
+static void board_setup_peripheral(unsigned int id)
 {
 	switch (id) {
 	case DAVINCI_LPSC_ATA:
@@ -174,6 +174,7 @@ static int board_setup_peripheral(unsigned int id)
 		break;
 	}
 }
+
 struct clk *clk_get(struct device *dev, const char *id)
 {
 	struct clk *p, *clk = ERR_PTR(-ENOENT);

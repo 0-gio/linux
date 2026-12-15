@@ -315,7 +315,13 @@ config MIPS_AR7
 
 config MIPS_UR8
 	bool "Support for the AVM Board family using the UR8 CPU"
+	select HW_HAS_PCI
 	select DMA_NONCOHERENT
+
+config UR8_EVM
+	bool "Support for the TI UR8 EVM Board"
+	depends on MIPS_UR8
+	default n
 
 config MIPS_OHIO_PHY_MEMSTART
     hex "Ohio physical ram start"
@@ -342,26 +348,20 @@ config AR7_CLOCK_SWITCH
 	depends on MIPS_AR7
 	default y
 
-config AVM_MIPS_PROFILING
+config AVM_SIMPLE_PROFILING
     bool "Enable support simple kernel profiling"
     depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
+
+config AVM_PROFILING_TRACE_MODE
+    int "AVM Simple Profiling mode"
+    depends on AVM_SIMPLE_PROFILING
+    help
+        1024 * AVM_PROFILING_TRACE_MODE samples
 
 config DISABLE_OOM_KILLER
     depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
     bool "disable out of memory killer"
     default y
-
-config AVM_PROFILING_TRACE_MODE
-	int "Support simple kernel profiling (value in min trace time)"
-	depends on AVM_MIPS_PROFILING
-	help
-	  Kernel profiling
-	  0: HZ= 100
-	  1: HZ= 250
-	  2: HZ=1000
-	  SKB profiling
-	  10 (HZ=100)
-	default 0
 
 config UR8_CLOCK_SWITCH
 	bool "Support Clock switching for UR8"
@@ -1032,7 +1032,7 @@ config LIMITED_DMA
 
 config MIPS_BONITO64
 	bool
-	depends on MIPS_ATLAS || MIPS_MALTA
+	depends on MIPS_ATLAS || MIPS_MALTA 
 	default y
 
 config MIPS_MSC

@@ -305,14 +305,10 @@
 #define __NR_keyctl			(__NR_Linux + 282)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_INOTIFY
 #define __NR_inotify_init	    (__NR_Linux + 283)
 #define __NR_inotify_add_watch	(__NR_Linux + 284)
 #define __NR_inotify_rm_watch	(__NR_Linux + 285)
 #define __NR_Linux_syscalls		285
-#else
-#define __NR_Linux_syscalls		282
-#endif /*--- #ifdef CONFIG_INOTIFY ---*/
 
 /*
  * Offset of the last Linux o32 flavoured syscall
@@ -321,11 +317,7 @@
 #endif /* _MIPS_SIM == _MIPS_SIM_ABI32 */
 
 #define __NR_O32_Linux			4000
-#ifdef CONFIG_INOTIFY
 #define __NR_O32_Linux_syscalls		285
-#else
-#define __NR_O32_Linux_syscalls		282
-#endif
 
 #if _MIPS_SIM == _MIPS_SIM_ABI64
 

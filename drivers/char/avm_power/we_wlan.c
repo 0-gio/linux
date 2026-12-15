@@ -19,7 +19,8 @@
 
 #define WLAN_ADAPTOR_VERSION WLAN_ADAPTOR_VERSION_1130  /*--- Fixme ---*/
 
-#include <linux/config.h>
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/version.h>
 #include <asm/addrspace.h>
 #include <asm/uaccess.h>
@@ -131,3 +132,4 @@ int SuspendVLYNC(int state){
 #endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

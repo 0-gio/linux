@@ -1002,6 +1002,12 @@ config MMTIMER
 
 source "drivers/char/tpm/Kconfig"
 
+config AVM_NET_TRACE
+	bool "AVM net trace"
+	default y
+	help
+	  This driver provides tracing of network packets in pcap format.
+
 config AVM_POWER
 	tristate "AVM power managment support"
 	default y
@@ -1018,6 +1024,13 @@ config AVM_POWERMETER
 	help
 	  This driver provides power managment ressource info function for AVMs own drivers.
 
+config AVM_SEMTECHFIX
+	bool "Semtech Fix for W701"
+    depends on AVM_POWER
+	default n
+	help
+	  This fix an hardwarebug for dsl
+
 config AVM_DECT_IO
 	tristate "AVM dect IO managment support"
 	default y
@@ -1028,7 +1041,7 @@ config AVM_DECT_IO
 	  will be called avm.
 
 config AVM_SAMMEL
-	tristate "AVM general support"
+	tristate "AVM general support (LED, Event, Watchdog)"
 	default y
 	help
 	  This driver provides general functions for AVMs own drivers.
@@ -1050,9 +1063,19 @@ config AVM_PUSH_BUTTON
 	help
 	  This driver provides push button support.
 
+config AVM_PUSH_BUTTON_TIME_1
+    int "Time to start push button event 2 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 2000
+
+config AVM_PUSH_BUTTON_TIME_2
+    int "Time to start push button event 3 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 6000
+
 config AVM_PUSH_BUTTON_GPIO 
 	int "Push button GPIO"
-    depends on AVM_EVENT || AVM_PUSH_BUTTON
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
 	default 8
 	help
 	  This is the GPIO for avm event push button support
@@ -1066,7 +1089,7 @@ config AVM_PUSH_BUTTON2
 
 config AVM_PUSH_BUTTON2_GPIO 
 	int "second Push button GPIO"
-    depends on AVM_EVENT || AVM_PUSH_BUTTON2
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON2
 	default 6
 	help
 	  This is the GPIO for avm event push button support
@@ -1076,6 +1099,37 @@ config AVM_PIGLET
 	default n
 	help
 	  This driver provides the piglet load support.
+
+config AVM_PIGLET_NOEMIF
+	tristate "AVM Piglet load support (No Emif)"
+	default n
+	help
+	  This driver provides the piglet load support (without Emif).
+
+config AVM_PIGLET_NOEMIF_PROG
+    int "GPIO pin used for PROG"
+    depends on AVM_PIGLET_NOEMIF
+    default 2
+
+config AVM_PIGLET_NOEMIF_DONE
+    int "GPIO pin used for DONE"
+    depends on AVM_PIGLET_NOEMIF
+    default 16
+
+config AVM_PIGLET_NOEMIF_DATA
+    int "GPIO pin used for DATA"
+    depends on AVM_PIGLET_NOEMIF
+    default 5
+
+config AVM_PIGLET_NOEMIF_CLK
+    int "GPIO pin used for CLK"
+    depends on AVM_PIGLET_NOEMIF
+    default 4
+
+config AVM_PIGLET_NOEMIF_FPGAOK
+    int "GPIO pin used for FPGAOK"
+    depends on AVM_PIGLET_NOEMIF
+    default 3
 
 config AVM_AUDIO
 	tristate "AVM audio support"
@@ -1111,7 +1165,12 @@ config AVM_I2C
 
 config AVM_LED
 	tristate "support for AVM Led new model"
-    depends on MIPS_OHIO || MIPS_AR7
+    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8
+	default y
+
+config AVM_DEBUG
+	tristate "support for AVM Debug (instead UBIK2 Debug)"
+    depends on MIPS_UR8
 	default y
 
 config AVM_LED_OUTPUT_SHIFT_REGISTER
@@ -1155,8 +1214,13 @@ config AVM_LED_OUTPUT_DUAL_GPIO
 	default n
 
 config UBIK2
-	tristate "UBIK2 Driver Support for Ar7/Ohio (AVM)"
-    depends on MIPS_OHIO || MIPS_AR7
+	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8 (AVM)"
+    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8
+	default n
+
+config PCMROUTE_ONLY
+	bool "only PCMROUTER for UBIK2 (minimize space)"
+    depends on UBIK2
 	default n
 
 config AVM_FLASH_UPDATE
@@ -1191,6 +1255,23 @@ config TFFS_MTD_DEVICE_1
     default 4
     help
       Twin buffer for mtd 1
+
+config TFFS_PANIC_LOG
+    bool "Enable TFFS Panic Log"
+    depends on TFFS2
+
+config TFFS_PANIC_LOG_ID
+    int "TFFS ID for TFFS panic log"
+    depends on TFFS_PANIC_LOG
+
+config AVM_RCAPI
+	tristate "AVM remote CAPI support"
+	default y
+	help
+	  This driver provides remote CAPI support (local side)
+	  
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
 
 endmenu
 

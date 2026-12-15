@@ -40,7 +40,7 @@ static int avm_idle_timestamp;
 #define TIME_DIFF(t1, t2) (((t2) > (t1)) ? (t2 - t1) : (t1 - t2))
 #define TIME_SLOWPOWER      (60 * HZ)      /*--- in Sekunden ---*/
 #define TIME_SPEEDPOWER     (10 * HZ)      /*--- in Sekunden ---*/
-#define LOW_SPEED_IDLE        75
+#define LOW_SPEED_IDLE        50
 #define NORMAL_SPEED_IDLE     25
 #define HIGH_SPEED_IDLE       10
 
@@ -232,6 +232,8 @@ static void r4k_wait_idle(void) {
  *  0x40x Abfrage ob diese entsprechende Speedup erlaubt     
  *  0x801 kein speedup/down       (USB-Treiber)
  *  0x800 speed-down entlocken
+ *  0x1001 kein speedup/down       (ATM-Treiber)
+ *  0x1000 speed-down entlocken
  * Initial sind Änderungen an der Clock nicht freigeschaltet
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_AVM_POWER
@@ -250,15 +252,38 @@ int speedup_CallBackPowerManagmentControl (int state) {
         return 0;
     }
     if(state & 0x800) {
-        avm_idle_timestamp     = jiffies;
-        avm_idle_lock_speedup2 = state & 1; /*--- speed-up/down verboten ---*/
+        avm_idle_timestamp      = jiffies;
+        if(state & 1) {
+            avm_idle_lock_speedup2 |= 0x800; /*--- speed-up/down verboten ---*/
+        } else {
+            avm_idle_lock_speedup2 &= ~0x800; /*--- speed-up/down an ---*/
+        }
+        return 0;
+    }
+    if(state & 0x1000) {
+        avm_idle_timestamp      = jiffies;
+        if(state & 1) {
+            avm_idle_lock_speedup2 |= 0x1000; /*--- speed-up/down verboten ---*/
+        } else {
+            avm_idle_lock_speedup2 &= ~0x1000; /*--- speed-up/down an ---*/
+        }
         return 0;
     }
     if(state & 0x100) {
         avm_idle_supported_speedup = (state & ~0x100);
+        if(state & 0x80) {
+            /*--- jetzt idle-unabhaengig aber alten state merken ---*/
+            avm_idle_mode_speedup |= 0x80;
+        } else {
+            /*--- letzten State reseten ---*/
+            avm_idle_mode_speedup &= ~0x80;
+        }
         return 0;
     }
-    if(!(avm_idle_supported_speedup & 0x80)) {
+    if(avm_idle_supported_speedup & 0x80) {
+        /*--- keine idle-Abhängigkeit aber state merken ---*/
+        avm_idle_mode_speedup = state | 0x80;
+    } else {
         /*--- idle-Abhaengigkeit ---*/
         avm_idle_mode_speedup = state;
     }
@@ -740,6 +765,10 @@ static inline void cpu_probe_mips(struct cpuinfo_mips *c)
 		c->cputype = CPU_4KEC;
 		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
+	case PRID_IMP_4KECR2:
+        c->cputype = CPU_4KEC;
+		c->isa_level = MIPS_CPU_ISA_M32;
+        break;
 	case PRID_IMP_4KSC:
 		c->cputype = CPU_4KSC;
 		c->isa_level = MIPS_CPU_ISA_M32;

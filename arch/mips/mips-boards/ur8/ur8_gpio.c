@@ -42,20 +42,31 @@ void ur8_gpio_init(void) {
 \*------------------------------------------------------------------------------------------*/
 int ur8_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir) {
     unsigned int flags;
+    union _hw_gpio_bits *p_gpio_dir;
+    union _hw_gpio_bits *p_gpio_enable;
 
-    if(gpio_pin >= 32)
+    if(gpio_pin > 44)
         return(-1);
+
+    if(gpio_pin > 31) {
+        p_gpio_dir = (union _hw_gpio_bits *)&UR8_hw_gpio->Direction2;
+        p_gpio_enable = (union _hw_gpio_bits *)&UR8_hw_gpio->Enable2;
+        gpio_pin -= 32;
+    } else {
+        p_gpio_dir = &UR8_hw_gpio->Direction;
+        p_gpio_enable = &UR8_hw_gpio->Direction;
+    }
 
     spin_lock_irqsave(&ur8_gpio_spinlock, flags);
     if(pin_mode == GPIO_PIN) {
-        UR8_hw_gpio->Enable.Register |= (1 << gpio_pin);
+        p_gpio_enable->Register |= (1 << gpio_pin);
         if (pin_dir == GPIO_INPUT_PIN)
-            UR8_hw_gpio->Direction.Register |= (1 << gpio_pin);
+            p_gpio_dir->Register |= (1 << gpio_pin);
         else
-            UR8_hw_gpio->Direction.Register &= ~(1 << gpio_pin);
+            p_gpio_dir->Register &= ~(1 << gpio_pin);
 
     } else { /* FUNCTIONAL PIN */
-        UR8_hw_gpio->Enable.Register &= ~(1 << gpio_pin);
+        p_gpio_enable->Register &= ~(1 << gpio_pin);
     }
     spin_unlock_irqrestore(&ur8_gpio_spinlock, flags);
     return (0);
@@ -65,15 +76,23 @@ int ur8_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _
 \*------------------------------------------------------------------------------------------*/
 int ur8_gpio_out_bit(unsigned int gpio_pin, int value) {
     unsigned int flags;
+    union _hw_gpio_bits *p_gpio_out;
 
-    if(gpio_pin >= 32)
+    if(gpio_pin > 44)
         return(-1);
-    
+
+    if(gpio_pin > 31) {
+        p_gpio_out = (union _hw_gpio_bits *)&UR8_hw_gpio->OutputData2;
+        gpio_pin -= 32;
+    } else {
+        p_gpio_out = &UR8_hw_gpio->OutputData;
+    }
+
     spin_lock_irqsave(&ur8_gpio_spinlock, flags);
     if(value == 1)
-        UR8_hw_gpio->OutputData.Register |= 1 << gpio_pin;
+        p_gpio_out->Register |= 1 << gpio_pin;
     else
-        UR8_hw_gpio->OutputData.Register &= ~(1 << gpio_pin);
+        p_gpio_out->Register &= ~(1 << gpio_pin);
     spin_unlock_irqrestore(&ur8_gpio_spinlock, flags);
 
     return(0);
@@ -82,10 +101,15 @@ int ur8_gpio_out_bit(unsigned int gpio_pin, int value) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ur8_gpio_in_bit(unsigned int gpio_pin) {
-    if(gpio_pin >= 32)
+    if(gpio_pin >= 44)
         return(-1);
     
-    return (UR8_hw_gpio->InputData.Register & (1 << gpio_pin));
+    if(gpio_pin > 31) {
+        gpio_pin -= 32;
+        return (UR8_hw_gpio->InputData2.Register & (1 << gpio_pin));
+    } else {
+        return (UR8_hw_gpio->InputData.Register & (1 << gpio_pin));
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\

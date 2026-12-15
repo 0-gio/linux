@@ -21,7 +21,8 @@ enum _avm_clock_id {
     avm_clock_id_usb        = 0x04,
     avm_clock_id_dsp        = 0x08,
     avm_clock_id_vbus       = 0x10,
-    avm_clock_id_peripheral = 0x20
+    avm_clock_id_peripheral = 0x20,
+    avm_clock_id_vlynq      = 0x40
 };
 
 #include <asm/mips-boards/ohio_clk.h>
@@ -65,6 +66,8 @@ int avm_urlader_env_defrag(void);
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
+#define RCAPI_MAJOR             225
+/*--- kdsld_traffic = 226 ---*/
 #define AVM_DECT_IO_MAJOR	    227
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
@@ -84,6 +87,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -149,7 +153,6 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
  * AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_MIPS_AR7
 
 /*------------------------------------------------------------------------------------------*\
@@ -229,6 +232,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -294,7 +298,6 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
  * UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_MIPS_UR8
 
 /*------------------------------------------------------------------------------------------*\
@@ -378,6 +381,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:

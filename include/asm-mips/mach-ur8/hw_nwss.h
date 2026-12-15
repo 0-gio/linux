@@ -22,15 +22,15 @@ struct __nwss_channel_cfg {
     } tx_A;
     union _tx_B {
         struct __tx_B {
-            volatile unsigned int cq_index    : 3;
-            volatile unsigned int reserved0   : 5;
-            volatile unsigned int packet_type : 4;
-            volatile unsigned int reserved1   : 1;
-            volatile unsigned int reserved2   : 3;
-            volatile unsigned int tx_endian   : 1;
-            volatile unsigned int reserved3   : 13;
-            volatile unsigned int teardown    : 1;
-            volatile unsigned int enable      : 1;
+            volatile unsigned int cq_index     : 3;
+            volatile unsigned int reserved0    : 5;
+            volatile unsigned int packet_type  : 4;
+            volatile unsigned int channel_mode : 1;
+            volatile unsigned int reserved2    : 3;
+            volatile unsigned int tx_endian    : 1;
+            volatile unsigned int reserved3    : 13;
+            volatile unsigned int teardown     : 1;
+            volatile unsigned int enable       : 1;
         } Bits;
         volatile unsigned int Register;
     } tx_B;
@@ -49,16 +49,16 @@ struct __nwss_channel_cfg {
     } rx_A;
     union _rx_B {
         struct __rx_B {
-            volatile unsigned int rq_index   : 12;
-            volatile unsigned int reserved0  : 1;
-            volatile unsigned int reserved1  : 3;
-            volatile unsigned int sop_offset : 8;
+            volatile unsigned int rq_index       : 12;
+            volatile unsigned int fdp_index      : 1;
+            volatile unsigned int reserved0      : 3;
+            volatile unsigned int sop_offset     : 8;
             volatile unsigned int error_handling : 1;
-            volatile unsigned int reserved2  : 1;
-            volatile unsigned int rx_endian  : 1;
-            volatile unsigned int reserved3  : 3;
-            volatile unsigned int teardown   : 1;
-            volatile unsigned int enable     : 1;
+            volatile unsigned int channel_mode   : 1;
+            volatile unsigned int rx_endian      : 1;
+            volatile unsigned int reserved1      : 3;
+            volatile unsigned int teardown       : 1;
+            volatile unsigned int enable         : 1;
         } Bits;
         volatile unsigned int Register;
     } rx_B;
@@ -108,7 +108,8 @@ struct __free_buffer_pool {
 
 struct __free_descr_buffer_queue {
     volatile unsigned int pointer; 
-    volatile unsigned int reserved; 
+    volatile unsigned short reserved; 
+    volatile unsigned short size; 
 };
 
 union tx_compl_queue_int_mask {
@@ -155,6 +156,17 @@ union rx_free_buffer_starvation {
     volatile unsigned int Register;
 };
 
+union revision_field {
+    struct __revision {
+        volatile unsigned int reserved  :  2;
+        volatile unsigned int modId     : 14;
+        volatile unsigned int revrtl    :  5;
+        volatile unsigned int revmaj    :  3;
+        volatile unsigned int revmin    :  8;
+    } Bits;
+    volatile unsigned int Register;
+};
+
 struct __queue_manager_ctrl {
     union tx_compl_queue_int_mask   tx_int_enable_set;
     union tx_compl_queue_int_mask   tx_int_enable_clear;
@@ -165,7 +177,8 @@ struct __queue_manager_ctrl {
     union compl_queue_end_int       rx_int_end;
     volatile unsigned int           reserved1[(0x9050-0x904C)/sizeof(unsigned int)];
     union rx_free_buffer_starvation queue_starvation_count;
-    volatile unsigned int           reserved2[(0x907C-0x9054)/sizeof(unsigned int)];
+    volatile unsigned int           reserved2[(0x9078-0x9054)/sizeof(unsigned int)];
+    union revision_field            revision;
     volatile unsigned int           soft_reset;
 };
 
@@ -193,7 +206,7 @@ struct __rx_prio {
  * Queue Manager alle zusammen auf 0x03068000
 \*------------------------------------------------------------------------------------------*/
 struct ur8_queue_manager {
-    volatile unsigned int               reserved0[4];
+    volatile unsigned int               reserved0[(0x8010-0x8000)/sizeof(unsigned int)];
     volatile unsigned int               descriptor_reclamation;
     volatile unsigned int               reserved1[(0x8020-0x8014)/sizeof(unsigned int)];
     volatile unsigned int               buffer_reclamation;
@@ -214,7 +227,8 @@ struct ur8_queue_manager {
     union compl_queue_end_int           rx_int_end;
     volatile unsigned int               reserved6[(0x9050-0x904C)/sizeof(unsigned int)];
     union rx_free_buffer_starvation     queue_starvation_count;
-    volatile unsigned int               reserved7[(0x907C-0x9054)/sizeof(unsigned int)];
+    volatile unsigned int               reserved7[(0x9078-0x9054)/sizeof(unsigned int)];
+    union revision_field                revision;
     volatile unsigned int               soft_reset;
     volatile unsigned int               reserved8[(0xD000-0x9080)/sizeof(unsigned int)];
     /*--- tx-Queues ---*/
@@ -226,7 +240,7 @@ struct ur8_queue_manager {
     volatile unsigned int               tx_completion_queue[4]; 
     volatile unsigned int               reserved10[(0xF800-0xF010)/sizeof(unsigned int)];
     /*--- rx-Queues ---*/
-    struct __rx_prio                    rx_queue[32];    /*--- 8*4 Queues ---*/
+    struct __rx_prio                    rx_queue[8];
 };
 
 

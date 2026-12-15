@@ -11,8 +11,6 @@
 #include <asm/mips-boards/prom.h>
 #define EMIF_ADDRESS
 #define phys_to_virt        /*--- ist nur beim DAVINCI notwendig ---*/
-#else
-#define EMIF_ADDRESS
 #endif
 
 /*--- #define DEBUG_PROM_INIT ---*/
@@ -33,6 +31,7 @@ void __init env_init(int *fw_arg2)
     if(once)
         return;
     once = 1;
+
 
 	_prom_envp = fw_arg2;
 

@@ -47,9 +47,10 @@ void intcInit(void);
 #define EXCNUM                      ( 8 - 1 )
 #define INTC_NUM_INTS_ONE_REGISTER  32
 
-#define INTC_CLEAR_INTERRUPTS       0xFFFFFFFF
-#define INTC_IDT_BASE			DAVINCI_IRAM_VIRT
-#define INTC_DISABLE_WHEN_CLEARED_MODE   0x4
+#define INTC_CLEAR_INTERRUPTS           0xFFFFFFFF
+/*--- #define INTC_IDT_BASE			DAVINCI_IRAM_VIRT ---*/
+#define INTC_IDT_BASE			        IRAM_VIRT      
+#define INTC_DISABLE_WHEN_CLEARED_MODE  0x4
 #define INTC_IRQ_ENTRY_RAW				0x2
 #define INTC_FIQ_ENTRY_RAW				0x1
 #define INTC_VECT_OFFSET				0x100
@@ -150,6 +151,7 @@ void davinci_intcinit(void)
 	/* Set vector table base address
 	 * last two bits are zero which means 4 byte entry */
 	pintc->eabase = (unsigned int)INTC_VECT_OFFSET;
+
 
 	/* Clear all interrupt requests - write 1 to clear the interrupt */
 	pintc->fiq0 = pintc->irq0 = INTC_CLEAR_INTERRUPTS;

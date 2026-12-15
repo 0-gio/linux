@@ -1,22 +1,20 @@
 /*---------------------------------------------------------------------------*\
 
- * $Id: cm.h 1.1 2004/01/26 14:36:07Z mpommerenke Exp $
+ * $Id: cm.h 1.4 2002/11/15 12:17:30Z mpommerenke Exp $
 
  * $Log: cm.h $
- * Revision 1.1  2004/01/26 14:36:07Z  mpommerenke
+ * Revision 1.4  2002/11/15 12:17:30Z  mpommerenke
+ * - MaPom: Anpassungen f¸r DSL_2AB
+ * Revision 1.3  2001/12/05 13:59:52Z  strevisany
+ * Revision 1.2  2001/07/10 07:53:01Z  MPommerenke
+ * Revision 1.1  2001/07/04 15:34:13Z  MPommerenke
  * Initial revision
- * Revision 1.19  2002/11/14 16:11:29Z  mpommerenke
- * - MaPom: Apassungen f¸r DSL_2AB (BlackFin)
- * Revision 1.18  2001/08/30 15:55:07Z  Strevisany
- * - ST: Anpassung an ARM/Aladin3
- * Revision 1.17  2001/06/07 07:41:10Z  HJOrtmann
- * - HJO/MP: ATM 2 Interfaces
- * Revision 1.16  2001/05/31 11:41:14Z  mplein
- * -MP/NP: 2 Controller f¸r ATM
- * Revision 1.15  2000/12/13 10:22:22Z  Strevisany
- * - ST: keine WakeupControl bei FRITZX
- * Revision 1.14  2000/12/01 10:39:24Z  HJOrtmann
- * - OS/HJO: linux-freundliche Variante
+ * Revision 1.1  2001/07/04 11:05:14Z  MPommerenke
+ * Initial revision
+ * Revision 1.1  2001/06/11 12:47:59Z  MPommerenke
+ * Initial revision
+ * Revision 1.4  2000/10/25 12:25:52Z  MPommerenke
+ * - MaPom: link Erweiterung f¸r Power down
  * Revision 1.13  2000/10/25 10:17:19Z  HJOrtmann
  * Revision 1.12  2000/10/25 09:42:36Z  HJOrtmann
  * Revision 1.11  2000/07/27 12:00:16Z  HJOrtmann
@@ -51,27 +49,24 @@ extern "C" {
 #endif
 
 /*---------------------------------------------------------------------------*\
- * Startup passiv 
 \*---------------------------------------------------------------------------*/
-#if defined (C_PASSIV) || defined(__linux__)
+#if defined (C_PASSIV)
 extern unsigned	CM_Start (void);
 extern char	*CM_Init (unsigned BaseAdr, unsigned IRQ);
 /*---------------------------------------------------------------------------*\
- * Startup B1/T1
 \*---------------------------------------------------------------------------*/
 #elif defined (_transputer)
 #include <chan.h>
-extern unsigned CM_Start (void);
-extern BYTE     *CM_Init (CHAN *Irq, unsigned char *Stack, unsigned Size);
-extern void     CM_Switch_Led(unsigned LedON, unsigned Led);
-extern char     PATCH_FAXPOLL2[12];
+extern unsigned	CM_Start (void);
+extern unsigned char	*CM_Init (CHAN *Irq, unsigned char *Stack, unsigned Size);
+extern void	CM_Switch_Led(unsigned LedON, unsigned Led);
+extern char 	PATCH_FAXPOLL2[12];	
 extern unsigned T1T_LedExitCause;
 /*---------------------------------------------------------------------------*\
- * Startup Cx
 \*---------------------------------------------------------------------------*/
-#elif defined (C4) || defined(ARM) || defined(BLKFN)
-extern unsigned CM_Start (void);
-extern BYTE     *CM_Init (void);
+#elif defined (C4) || defined (ARM) || defined(BLKFN)
+extern unsigned	CM_Start (void);
+extern unsigned char	*CM_Init (void);
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
 #else
@@ -82,7 +77,7 @@ extern BYTE     *CM_Init (void);
 \*---------------------------------------------------------------------------*/
 #if defined(RTOS)
 #include <sema.h>
-extern SEMA     SemaSched[1];
+extern SEMA	SemaSched[1];
 #endif
 
 /*---------------------------------------------------------------------------*\
@@ -103,7 +98,7 @@ int CM_Schedule (void);
 /*---------------------------------------------------------------------------*\
   CM_HandleEvent - IRQ-Handler-Aufruf
 \*---------------------------------------------------------------------------*/
-#if defined (C_PASSIV) && !defined(__linux__)
+#if defined (C_PASSIV)
 unsigned __cdecl CM_HandleEvents(void);
 #else
 unsigned CM_HandleEvents(void);
@@ -114,40 +109,34 @@ unsigned CM_HandleEvents(void);
 \*---------------------------------------------------------------------------*/
 unsigned CM_BufSize (void);
 
+#if !defined(FRITZX) && !defined(BT_ACCESS)
 /*---------------------------------------------------------------------------*\
-        Steuerung eines Timer-Interrupt durch die OS-Umgebung
+	Steuerung eines Timer-Interrupt durch die OS-Umgebung
 
-        U: Wird erst nach CM_Activate, dann aber aus beliebigen Kontext auch
-           ggf. mehrfach aufgerufen.
+	U: Wird erst nach CM_Activate, dann aber aus beliebigen Kontext auch 
+	   ggf. mehrfach aufgerufen.
 \*---------------------------------------------------------------------------*/
 void CM_TimerIrqControl (unsigned bEnable);
 
 /*---------------------------------------------------------------------------*\
-        Ist es ¸berhaupt sinnvoll wakeup zu unterst¸tzen, wird f¸r User-Control
-        genutzt. Wakeup macht z.B. keinen Sinn bei D2_ON
+	Ist es ¸berhaupt sinnvoll wakeup zu unterst¸tzen, wird f¸r User-Control
+	genutzt. Wakeup macht z.B. keinen Sinn bei D2_ON
 
-        A: CM_WakeupSupportable () == TRUE --> es gibt mind. eine Situtation in der
-           CM_PowerControl (x, TRUE, y) == TRUE liefern kann
-        U: Wird erst nach CM_Activate () aufgerufen
+	A: CM_WakeupSupportable () == TRUE --> es gibt mind. eine Situtation in der 
+	   CM_PowerControl (x, TRUE, y) == TRUE liefern kann
+	U: Wird erst nach CM_Activate () aufgerufen
 \*---------------------------------------------------------------------------*/
 unsigned CM_WakeupSupportable (void);
 
-#if !defined(C_PASSIV)
 /*---------------------------------------------------------------------------*\
- * Aufwecken des Hosts
-\*---------------------------------------------------------------------------*/
-void CM_Wakeup(void);
-#endif
+	PowerManagement Control
 
-/*---------------------------------------------------------------------------*\
-        PowerManagement Control
-
-        bPowerDown == TRUE: Device soll runtergefahren werden
-            bForce == TRUE:     unbedingt, ohne Mˆglichkeit zur Ablehnung
-                                in diesem Fall bWakeupControl ohne Bedeutung
-            bForce == FALSE:    Ablehnung, wenn nicht mˆglich/sinnvoll
-                bWakeupControl == TRUE:         wenn keine IRQs/Aktivit‰ten mehr
-                bWakeupControl == FALSE: wenn keine Anwendung im LISTEN o.‰.
+	bPowerDown == TRUE: Device soll runtergefahren werden
+	    bForce == TRUE:	unbedingt, ohne Mˆglichkeit zur Ablehnung
+				in diesem Fall bWakeupControl ohne Bedeutung
+	    bForce == FALSE:	Ablehnung, wenn nicht mˆglich/sinnvoll
+		bWakeupControl == TRUE:	wenn keine IRQs/Aktivit‰ten mehr 
+		bWakeupControl == FALSE: wenn keine Anwendung im LISTEN o.‰.
 
         --- nur aktive Karten: ---
             pStackData : Daten des Stacks f¸r sp‰teres Aufwecken
@@ -156,22 +145,22 @@ void CM_Wakeup(void);
         --- nur aktive Karten ---
 
 
-        bPowerDown == FALSE:Aufwecken nach erfolgtem Powerdown
-            bForce == TRUE:     HW komplett neu aufsetzen
-            bForce == FALSE:    HW ist in altem Zustand
-            bWakeupControl == TRUE: Powerup wegen Wakeup (aus der E1)
-            bWakeupControll == FALSE: PowerUp wegen Useraktivit‰t (z.B. CAPIMessage)
+	bPowerDown == FALSE:Aufwecken nach erfolgtem Powerdown
+	    bForce == TRUE:	HW komplett neu aufsetzen
+	    bForce == FALSE:	HW ist in altem Zustand
+	    bWakeupControl == TRUE: Powerup wegen Wakeup (aus der E1)
+	    bWakeupControll == FALSE: PowerUp wegen Useraktivit‰t (z.B. CAPIMessage)
 
         --- nur aktive Karten: ---
             pStackData : Daten des Stacks vom fr¸heren PowerDown
             pStackDataLen : StackDatalen
         --- nur aktive Karten: ---
 
-        Returnwert:
-            0: Anforderung abgelehnt, sollte nur bei (BPowerDown && !bForce) auftreten
-            ansonsten: ok
-
-        U: Wird erst nach CM_Activate () aufgerufen
+	Returnwert:
+	    0: Anforderung abgelehnt, sollte nur bei (BPowerDown && !bForce) auftreten
+	    ansonsten: ok
+	    
+	U: Wird erst nach CM_Activate () aufgerufen
 \*---------------------------------------------------------------------------*/
 #if defined(C_PASSIV)
 unsigned CM_PowerControl (unsigned bPowerDown, unsigned bWakeupEnabled, unsigned bForce);
@@ -181,62 +170,49 @@ unsigned CM_PowerControl (unsigned bPowerDown, unsigned bWakeupEnabled, unsigned
 #endif
 
 /*---------------------------------------------------------------------------*\
-        Power-Management Wakeup Control
-
-        E: CA_WakeupControl (TRUE) -- Remote Wakeup erw¸nscht
-           CA_WakeupControl (FALSE) -- Remote Wakeup nicht sinnvoll
-
-        U: darf erst nach CM_Activate () aufgerufen werden
+	Power-Management Wakeup Control
+	
+	E: CA_WakeupControl (TRUE) -- Remote Wakeup erw¸nscht
+	   CA_WakeupControl (FALSE) -- Remote Wakeup nicht sinnvoll
+	
+	U: darf erst nach CM_Activate () aufgerufen werden
 \*---------------------------------------------------------------------------*/
 typedef void (*PCA_WakeupControl) (unsigned bEnable);
 
 /*---------------------------------------------------------------------------*\
-        Scheduler Control
+	Scheduler Control
+	
+	CA_SchedulerControl (FALSE) --> Scheduler muﬂ nicht mehr aufgerufen werden bis
+	n‰chste CAPI-Message bzw. CM_HandleEvents () auftritt;
+	Powerdown jetzt sinnvoll, es laufen keine CAPI Timer mehr
 
-        CA_SchedulerControl (FALSE) --> Scheduler muﬂ nicht mehr aufgerufen werden bis
-        n‰chste CAPI-Message bzw. CM_HandleEvents () auftritt;
-        Powerdown jetzt sinnvoll, es laufen keine CAPI Timer mehr
-
-        CA_SchedulerControl (TRUE) --> Scheduler muﬂ weiterhin aufgerufen werden
-        Powerdown jetzt nicht erlaubt, es laufen CAPI Aktivit‰ten
+	CA_SchedulerControl (TRUE) --> Scheduler muﬂ weiterhin aufgerufen werden
+	Powerdown jetzt nicht erlaubt, es laufen CAPI Aktivit‰ten
 \*---------------------------------------------------------------------------*/
 typedef void (*PCA_SchedulerControl) (unsigned bEnable);
 
 /*---------------------------------------------------------------------------*\
-        Indicate Version
-
-        Innerhalb von CM_Init wird CA_IndicateVersion genau einmal fÅr jeden
-        virtuellen CAPI-Controller aufgerufen. Die Aufrufe geschehen in der
-        Reihenfolge aufsteigender CAPI-Controllernummern.
-
-        E: pVersion != 0 enhÑlt den Versionsstring
-        U: CA_IndicateVersion darf nur innerhalb von CM_Init aufgerufen werden
-
-        CM_Init beendet mit dem Wert 0 (keine Fehler), wenn alle Versionsstrings
-        mittels CA_IndicateVersion an die OS-Lib Åbergeben worden sind. Tritt ein
-        Fehler auf wird != 0 returniert.
-\*---------------------------------------------------------------------------*/
-typedef void (*PCA_IndicateVersion) (char *pVersion);
-
-/*---------------------------------------------------------------------------*\
-        never change the order of functions, add new functons only to the end
+	never change the order of functions, add new functons only to the end
 \*---------------------------------------------------------------------------*/
 typedef struct _DynamicCAFunctions{
-        unsigned                        NoOfFunctions;
-        PCA_SchedulerControl            SchedulerControl;
-        PCA_WakeupControl               WakeupControl;
-        PCA_IndicateVersion             IndicateVersion;
+	unsigned			NoOfFunctions;
+	PCA_SchedulerControl		SchedulerControl;	
+	PCA_WakeupControl		WakeupControl;
 } DynamicCAFunctions, *PDynamicCAFunctions;
 
 /*---------------------------------------------------------------------------*\
-        Register dynamic CA_Functions ()
-        Wird VOR dem CM_Start aufgerufen
+	Register dynamic CA_Functions ()
+	Wird VOR dem CM_Start aufgerufen
 \*---------------------------------------------------------------------------*/
-extern PCA_SchedulerControl             pfCA_SchedulerControl;
-extern PCA_WakeupControl                pfCA_WakeupControl;
-extern PCA_IndicateVersion              pfCA_IndicateVersion;
+extern PCA_SchedulerControl		pfCA_SchedulerControl;	
+extern PCA_WakeupControl		pfCA_WakeupControl;
 
 void CM_RegisterDynamicCAFunctions (PDynamicCAFunctions pFunctions);
+
+#else /*--- #if !defined(FRITZX) && !defined(BT_ACCESS) ---*/
+#define pfCA_SchedulerControl	NULL
+#define pfCA_WakeupControl	NULL
+#endif /*--- #else ---*/ /*--- #if !defined(FRITZX) && !defined(BT_ACCESS) ---*/
 
 
 #ifdef __cplusplus
