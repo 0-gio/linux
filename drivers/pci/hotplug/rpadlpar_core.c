@@ -18,7 +18,6 @@
 #undef DEBUG
 
 #include <linux/init.h>
-#include <linux/module.h>
 #include <linux/pci.h>
 #include <linux/string.h>
 #include <linux/vmalloc.h>
@@ -159,7 +158,7 @@ static void dlpar_pci_add_bus(struct device_node *dn)
 	/* Scan below the new bridge */
 	if (dev->hdr_type == PCI_HEADER_TYPE_BRIDGE ||
 	    dev->hdr_type == PCI_HEADER_TYPE_CARDBUS)
-		of_scan_pci_bridge(dev);
+		of_scan_pci_bridge(dn, dev);
 
 	/* Map IO space for child bus, which may or may not succeed */
 	pcibios_map_io_space(dev->subordinate);
@@ -259,13 +258,8 @@ static int dlpar_add_phb(char *drc_name, struct device_node *dn)
 
 static int dlpar_add_vio_slot(char *drc_name, struct device_node *dn)
 {
-	struct vio_dev *vio_dev;
-
-	vio_dev = vio_find_node(dn);
-	if (vio_dev) {
-		put_device(&vio_dev->dev);
+	if (vio_find_node(dn))
 		return -EINVAL;
-	}
 
 	if (!vio_register_device_node(dn)) {
 		printk(KERN_ERR
@@ -341,9 +335,6 @@ static int dlpar_remove_vio_slot(char *drc_name, struct device_node *dn)
 		return -EINVAL;
 
 	vio_unregister_device(vio_dev);
-
-	put_device(&vio_dev->dev);
-
 	return 0;
 }
 
@@ -396,8 +387,8 @@ int dlpar_remove_pci_slot(char *drc_name, struct device_node *dn)
 	/* Remove the EADS bridge device itself */
 	BUG_ON(!bus->self);
 	pr_debug("PCI: Now removing bridge device %s\n", pci_name(bus->self));
-	eeh_remove_bus_device(bus->self, true);
-	pci_stop_and_remove_bus_device(bus->self);
+	eeh_remove_bus_device(bus->self);
+	pci_remove_bus_device(bus->self);
 
 	return 0;
 }

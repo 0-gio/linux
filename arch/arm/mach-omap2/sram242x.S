@@ -29,13 +29,12 @@
  * These crashes may be intermittent.
  */
 #include <linux/linkage.h>
-
 #include <asm/assembler.h>
+#include <mach/io.h>
+#include <mach/hardware.h>
 
-#include "soc.h"
-#include "iomap.h"
-#include "prm2xxx.h"
-#include "cm2xxx.h"
+#include "prm2xxx_3xxx.h"
+#include "cm2xxx_3xxx.h"
 #include "sdrc.h"
 
 	.text

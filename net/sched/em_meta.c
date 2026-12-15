@@ -176,12 +176,11 @@ META_COLLECTOR(int_vlan_tag)
 {
 	unsigned short tag;
 
-	if (vlan_tx_tag_present(skb))
-		dst->value = vlan_tx_tag_get(skb);
-	else if (!__vlan_get_tag(skb, &tag))
-		dst->value = tag;
-	else
+	tag = vlan_tx_tag_get(skb);
+	if (!tag && __vlan_get_tag(skb, &tag))
 		*err = -1;
+	else
+		dst->value = tag;
 }
 
 
@@ -265,7 +264,7 @@ META_COLLECTOR(int_rtiif)
 	if (unlikely(skb_rtable(skb) == NULL))
 		*err = -1;
 	else
-		dst->value = inet_iif(skb);
+		dst->value = skb_rtable(skb)->rt_iif;
 }
 
 /**************************************************************************
@@ -405,6 +404,12 @@ META_COLLECTOR(int_sk_alloc)
 	dst->value = (__force int) skb->sk->sk_allocation;
 }
 
+META_COLLECTOR(int_sk_route_caps)
+{
+	SKIP_NONLOCAL(skb);
+	dst->value = skb->sk->sk_route_caps;
+}
+
 META_COLLECTOR(int_sk_hash)
 {
 	SKIP_NONLOCAL(skb);
@@ -462,7 +467,7 @@ META_COLLECTOR(int_sk_sndtimeo)
 META_COLLECTOR(int_sk_sendmsg_off)
 {
 	SKIP_NONLOCAL(skb);
-	dst->value = skb->sk->sk_frag.offset;
+	dst->value = skb->sk->sk_sndmsg_off;
 }
 
 META_COLLECTOR(int_sk_write_pend)
@@ -525,6 +530,7 @@ static struct meta_ops __meta_ops[TCF_META_TYPE_MAX + 1][TCF_META_ID_MAX + 1] = 
 		[META_ID(SK_ERR_QLEN)]		= META_FUNC(int_sk_err_qlen),
 		[META_ID(SK_FORWARD_ALLOCS)]	= META_FUNC(int_sk_fwd_alloc),
 		[META_ID(SK_ALLOCS)]		= META_FUNC(int_sk_alloc),
+		[META_ID(SK_ROUTE_CAPS)]	= META_FUNC(int_sk_route_caps),
 		[META_ID(SK_HASH)]		= META_FUNC(int_sk_hash),
 		[META_ID(SK_LINGERTIME)]	= META_FUNC(int_sk_lingertime),
 		[META_ID(SK_ACK_BACKLOG)]	= META_FUNC(int_sk_ack_bl),
@@ -586,9 +592,8 @@ static void meta_var_apply_extras(struct meta_value *v,
 
 static int meta_var_dump(struct sk_buff *skb, struct meta_value *v, int tlv)
 {
-	if (v->val && v->len &&
-	    nla_put(skb, tlv, v->len, (void *) v->val))
-		goto nla_put_failure;
+	if (v->val && v->len)
+		NLA_PUT(skb, tlv, v->len, (void *) v->val);
 	return 0;
 
 nla_put_failure:
@@ -638,13 +643,10 @@ static void meta_int_apply_extras(struct meta_value *v,
 
 static int meta_int_dump(struct sk_buff *skb, struct meta_value *v, int tlv)
 {
-	if (v->len == sizeof(unsigned long)) {
-		if (nla_put(skb, tlv, sizeof(unsigned long), &v->val))
-			goto nla_put_failure;
-	} else if (v->len == sizeof(u32)) {
-		if (nla_put_u32(skb, tlv, v->val))
-			goto nla_put_failure;
-	}
+	if (v->len == sizeof(unsigned long))
+		NLA_PUT(skb, tlv, sizeof(unsigned long), &v->val);
+	else if (v->len == sizeof(u32))
+		NLA_PUT_U32(skb, tlv, v->val);
 
 	return 0;
 
@@ -836,8 +838,7 @@ static int em_meta_dump(struct sk_buff *skb, struct tcf_ematch *em)
 	memcpy(&hdr.left, &meta->lvalue.hdr, sizeof(hdr.left));
 	memcpy(&hdr.right, &meta->rvalue.hdr, sizeof(hdr.right));
 
-	if (nla_put(skb, TCA_EM_META_HDR, sizeof(hdr), &hdr))
-		goto nla_put_failure;
+	NLA_PUT(skb, TCA_EM_META_HDR, sizeof(hdr), &hdr);
 
 	ops = meta_type_ops(&meta->lvalue);
 	if (ops->dump(skb, &meta->lvalue, TCA_EM_META_LVALUE) < 0 ||

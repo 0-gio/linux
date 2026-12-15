@@ -2,7 +2,7 @@
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008
- * Phillip Lougher <phillip@squashfs.org.uk>
+ * Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -83,7 +83,7 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 	long long root_inode;
 	unsigned short flags;
 	unsigned int fragments;
-	u64 lookup_table_start, xattr_id_table_start, next_table;
+	u64 lookup_table_start, xattr_id_table_start;
 	int err;
 
 	TRACE("Entered squashfs_fill_superblock\n");
@@ -95,7 +95,13 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 	}
 	msblk = sb->s_fs_info;
 
-	msblk->devblksize = sb_min_blocksize(sb, SQUASHFS_DEVBLK_SIZE);
+	sblk = kzalloc(sizeof(*sblk), GFP_KERNEL);
+	if (sblk == NULL) {
+		ERROR("Failed to allocate squashfs_super_block\n");
+		goto failure;
+	}
+
+	msblk->devblksize = sb_min_blocksize(sb, BLOCK_SIZE);
 	msblk->devblksize_log2 = ffz(~msblk->devblksize);
 
 	mutex_init(&msblk->read_data_mutex);
@@ -108,21 +114,19 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 	 * of bytes_used) we need to set it to an initial sensible dummy value
 	 */
 	msblk->bytes_used = sizeof(*sblk);
-	sblk = squashfs_read_table(sb, SQUASHFS_START, sizeof(*sblk));
+	err = squashfs_read_table(sb, sblk, SQUASHFS_START, sizeof(*sblk));
 
-	if (IS_ERR(sblk)) {
+	if (err < 0) {
 		ERROR("unable to read squashfs_super_block\n");
-		/*--- err = PTR_ERR(sblk); ---*//*--- JZ-27891 mit err = -EIO wird kein anderes FS mehr gemountet ---*/
-        err = -EINVAL;
-		sblk = NULL;
 		goto failed_mount;
 	}
 
 	err = -EINVAL;
 
 	/* Check it is a SQUASHFS superblock */
-	sb->s_magic = squash_le32_to_cpu(sblk->s_magic);
+	sb->s_magic = sqsh32_to_cpu(sblk->s_magic);
 	if (sb->s_magic != SQUASHFS_MAGIC) {
+		if (!silent)
 			ERROR("Can't find a SQUASHFS superblock on %s\n",
 						bdevname(sb->s_bdev, b));
 		goto failed_mount;
@@ -130,21 +134,21 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 
 	/* Check the MAJOR & MINOR versions and lookup compression type */
 	msblk->decompressor = supported_squashfs_filesystem(
-			squash_le16_to_cpu(sblk->s_major),
-			squash_le16_to_cpu(sblk->s_minor),
-			squash_le16_to_cpu(sblk->compression));
+			sqsh16_to_cpu(sblk->s_major),
+			sqsh16_to_cpu(sblk->s_minor),
+			sqsh16_to_cpu(sblk->compression));
 	if (msblk->decompressor == NULL)
 		goto failed_mount;
 
 	/* Check the filesystem does not extend beyond the end of the
 	   block device */
-	msblk->bytes_used = squash_le64_to_cpu(sblk->bytes_used);
+	msblk->bytes_used = sqsh64_to_cpu(sblk->bytes_used);
 	if (msblk->bytes_used < 0 || msblk->bytes_used >
 			i_size_read(sb->s_bdev->bd_inode))
 		goto failed_mount;
 
 	/* Check block size for sanity */
-	msblk->block_size = squash_le32_to_cpu(sblk->block_size);
+	msblk->block_size = sqsh32_to_cpu(sblk->block_size);
 	if (msblk->block_size > SQUASHFS_FILE_MAX_SIZE)
 		goto failed_mount;
 
@@ -158,37 +162,36 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 		goto failed_mount;
 	}
 
-	/* Check block log for sanity */
-	msblk->block_log = squash_le16_to_cpu(sblk->block_log);
+	msblk->block_log = sqsh16_to_cpu(sblk->block_log);
 	if (msblk->block_log > SQUASHFS_FILE_MAX_LOG)
 		goto failed_mount;
 
-	/* Check that block_size and block_log match */
-	if (msblk->block_size != (1 << msblk->block_log))
-		goto failed_mount;
-
 	/* Check the root inode for sanity */
-	root_inode = squash_le64_to_cpu(sblk->root_inode);
+	root_inode = sqsh64_to_cpu(sblk->root_inode);
 	if (SQUASHFS_INODE_OFFSET(root_inode) > SQUASHFS_METADATA_SIZE)
 		goto failed_mount;
 
-	msblk->inode_table = squash_le64_to_cpu(sblk->inode_table_start);
-	msblk->directory_table = squash_le64_to_cpu(sblk->directory_table_start);
-	msblk->inodes = squash_le32_to_cpu(sblk->inodes);
-	flags = squash_le16_to_cpu(sblk->flags);
+	msblk->inode_table = sqsh64_to_cpu(sblk->inode_table_start);
+	msblk->directory_table = sqsh64_to_cpu(sblk->directory_table_start);
+	msblk->inodes = sqsh32_to_cpu(sblk->inodes);
+	flags = sqsh16_to_cpu(sblk->flags);
 
 	TRACE("Found valid superblock on %s\n", bdevname(sb->s_bdev, b));
-	TRACE("Inodes are %scompressed\n", SQUASHFS_UNCOMPRESSED_INODES(flags) ? "un" : "");
-	TRACE("Data is %scompressed\n", SQUASHFS_UNCOMPRESSED_DATA(flags) ? "un" : "");
+	TRACE("Inodes are %scompressed\n", SQUASHFS_UNCOMPRESSED_INODES(flags)
+				? "un" : "");
+	TRACE("Data is %scompressed\n", SQUASHFS_UNCOMPRESSED_DATA(flags)
+				? "un" : "");
 	TRACE("Filesystem size %lld bytes\n", msblk->bytes_used);
 	TRACE("Block size %d\n", msblk->block_size);
 	TRACE("Number of inodes %d\n", msblk->inodes);
-	TRACE("Number of fragments %d\n", squash_le32_to_cpu(sblk->fragments));
-	TRACE("Number of ids %d\n", squash_le16_to_cpu(sblk->no_ids));
+	TRACE("Number of fragments %d\n", sqsh32_to_cpu(sblk->fragments));
+	TRACE("Number of ids %d\n", sqsh16_to_cpu(sblk->no_ids));
 	TRACE("sblk->inode_table_start %llx\n", msblk->inode_table);
 	TRACE("sblk->directory_table_start %llx\n", msblk->directory_table);
-	TRACE("sblk->fragment_table_start %llx\n", (u64) squash_le64_to_cpu(sblk->fragment_table_start));
-	TRACE("sblk->id_table_start %llx\n", (u64) squash_le64_to_cpu(sblk->id_table_start));
+	TRACE("sblk->fragment_table_start %llx\n",
+		(u64) sqsh64_to_cpu(sblk->fragment_table_start));
+	TRACE("sblk->id_table_start %llx\n",
+		(u64) sqsh64_to_cpu(sblk->id_table_start));
 
 	sb->s_maxbytes = MAX_LFS_FILESIZE;
 	sb->s_flags |= MS_RDONLY;
@@ -196,7 +199,8 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 
 	err = -ENOMEM;
 
-	msblk->block_cache = squashfs_cache_init("metadata", SQUASHFS_CACHED_BLKS, SQUASHFS_METADATA_SIZE);
+	msblk->block_cache = squashfs_cache_init("metadata",
+			SQUASHFS_CACHED_BLKS, SQUASHFS_METADATA_SIZE);
 	if (msblk->block_cache == NULL)
 		goto failed_mount;
 
@@ -214,61 +218,18 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 		goto failed_mount;
 	}
 
-	/* Handle xattrs */
-	sb->s_xattr = squashfs_xattr_handlers;
-	xattr_id_table_start = squash_le64_to_cpu(sblk->xattr_id_table_start);
-	if (xattr_id_table_start == SQUASHFS_INVALID_BLK) {
-		next_table = msblk->bytes_used;
-		goto allocate_id_index_table;
-	}
-
-	/* Allocate and read xattr id lookup table */
-	msblk->xattr_id_table = squashfs_read_xattr_id_table(sb,
-		xattr_id_table_start, &msblk->xattr_table, &msblk->xattr_ids);
-	if (IS_ERR(msblk->xattr_id_table)) {
-		ERROR("unable to read xattr id index table\n");
-		err = PTR_ERR(msblk->xattr_id_table);
-		msblk->xattr_id_table = NULL;
-		if (err != -ENOTSUPP)
-			goto failed_mount;
-	}
-	next_table = msblk->xattr_table;
-
-allocate_id_index_table:
 	/* Allocate and read id index table */
 	msblk->id_table = squashfs_read_id_index_table(sb,
-		squash_le64_to_cpu(sblk->id_table_start), next_table,
-		squash_le16_to_cpu(sblk->no_ids));
+		sqsh64_to_cpu(sblk->id_table_start), sqsh16_to_cpu(sblk->no_ids));
 	if (IS_ERR(msblk->id_table)) {
-		ERROR("unable to read id index table\n");
 		err = PTR_ERR(msblk->id_table);
 		msblk->id_table = NULL;
 		goto failed_mount;
 	}
-	next_table = squash_le64_to_cpu(msblk->id_table[0]);
 
-	/* Handle inode lookup table */
-	lookup_table_start = squash_le64_to_cpu(sblk->lookup_table_start);
-	if (lookup_table_start == SQUASHFS_INVALID_BLK)
-		goto handle_fragments;
-
-	/* Allocate and read inode lookup table */
-	msblk->inode_lookup_table = squashfs_read_inode_lookup_table(sb,
-		lookup_table_start, next_table, msblk->inodes);
-	if (IS_ERR(msblk->inode_lookup_table)) {
-		ERROR("unable to read inode lookup table\n");
-		err = PTR_ERR(msblk->inode_lookup_table);
-		msblk->inode_lookup_table = NULL;
-		goto failed_mount;
-	}
-	next_table = squash_le64_to_cpu(msblk->inode_lookup_table[0]);
-
-	sb->s_export_op = &squashfs_export_ops;
-
-handle_fragments:
-	fragments = squash_le32_to_cpu(sblk->fragments);
+	fragments = sqsh32_to_cpu(sblk->fragments);
 	if (fragments == 0)
-		goto check_directory_table;
+		goto allocate_lookup_table;
 
 	msblk->fragment_cache = squashfs_cache_init("fragment",
 		SQUASHFS_CACHED_FRAGMENTS, msblk->block_size);
@@ -279,29 +240,45 @@ handle_fragments:
 
 	/* Allocate and read fragment index table */
 	msblk->fragment_index = squashfs_read_fragment_index_table(sb,
-		squash_le64_to_cpu(sblk->fragment_table_start), next_table, fragments);
+		sqsh64_to_cpu(sblk->fragment_table_start), fragments);
 	if (IS_ERR(msblk->fragment_index)) {
-		ERROR("unable to read fragment index table\n");
 		err = PTR_ERR(msblk->fragment_index);
 		msblk->fragment_index = NULL;
 		goto failed_mount;
 	}
-	next_table = squash_le64_to_cpu(msblk->fragment_index[0]);
 
-check_directory_table:
-	/* Sanity check directory_table */
-	if (msblk->directory_table > next_table) {
-		err = -EINVAL;
+allocate_lookup_table:
+	lookup_table_start = sqsh64_to_cpu(sblk->lookup_table_start);
+	if (lookup_table_start == SQUASHFS_INVALID_BLK)
+		goto allocate_xattr_table;
+
+	/* Allocate and read inode lookup table */
+	msblk->inode_lookup_table = squashfs_read_inode_lookup_table(sb,
+		lookup_table_start, msblk->inodes);
+	if (IS_ERR(msblk->inode_lookup_table)) {
+		err = PTR_ERR(msblk->inode_lookup_table);
+		msblk->inode_lookup_table = NULL;
 		goto failed_mount;
 	}
 
-	/* Sanity check inode_table */
-	if (msblk->inode_table >= msblk->directory_table) {
-		err = -EINVAL;
-		goto failed_mount;
-	}
+	sb->s_export_op = &squashfs_export_ops;
 
-	/* allocate root */
+allocate_xattr_table:
+	sb->s_xattr = squashfs_xattr_handlers;
+	xattr_id_table_start = sqsh64_to_cpu(sblk->xattr_id_table_start);
+	if (xattr_id_table_start == SQUASHFS_INVALID_BLK)
+		goto allocate_root;
+
+	/* Allocate and read xattr id lookup table */
+	msblk->xattr_id_table = squashfs_read_xattr_id_table(sb,
+		xattr_id_table_start, &msblk->xattr_table, &msblk->xattr_ids);
+	if (IS_ERR(msblk->xattr_id_table)) {
+		err = PTR_ERR(msblk->xattr_id_table);
+		msblk->xattr_id_table = NULL;
+		if (err != -ENOTSUPP)
+			goto failed_mount;
+	}
+allocate_root:
 	root = new_inode(sb);
 	if (!root) {
 		err = -ENOMEM;
@@ -316,10 +293,11 @@ check_directory_table:
 	}
 	insert_inode_hash(root);
 
-	sb->s_root = d_make_root(root);
+	sb->s_root = d_alloc_root(root);
 	if (sb->s_root == NULL) {
 		ERROR("Root inode create failed\n");
 		err = -ENOMEM;
+		iput(root);
 		goto failed_mount;
 	}
 
@@ -340,6 +318,11 @@ failed_mount:
 	sb->s_fs_info = NULL;
 	kfree(sblk);
 	return err;
+
+failure:
+	kfree(sb->s_fs_info);
+	sb->s_fs_info = NULL;
+	return -ENOMEM;
 }
 
 
@@ -420,11 +403,6 @@ static int __init init_inodecache(void)
 
 static void destroy_inodecache(void)
 {
-	/*
-	 * Make sure all delayed rcu free inodes are flushed before we
-	 * destroy cache.
-	 */
-	rcu_barrier();
 	kmem_cache_destroy(squashfs_inode_cachep);
 }
 
@@ -468,6 +446,7 @@ static struct inode *squashfs_alloc_inode(struct super_block *sb)
 static void squashfs_i_callback(struct rcu_head *head)
 {
 	struct inode *inode = container_of(head, struct inode, i_rcu);
+	INIT_LIST_HEAD(&inode->i_dentry);
 	kmem_cache_free(squashfs_inode_cachep, squashfs_i(inode));
 }
 
@@ -484,7 +463,6 @@ static struct file_system_type squashfs_fs_type = {
 	.kill_sb = kill_block_super,
 	.fs_flags = FS_REQUIRES_DEV
 };
-MODULE_ALIAS_FS("squashfs");
 
 static const struct super_operations squashfs_super_ops = {
 	.alloc_inode = squashfs_alloc_inode,
@@ -497,5 +475,5 @@ static const struct super_operations squashfs_super_ops = {
 module_init(init_squashfs_fs);
 module_exit(exit_squashfs_fs);
 MODULE_DESCRIPTION("squashfs 4.0, a compressed read-only filesystem");
-MODULE_AUTHOR("Phillip Lougher <phillip@squashfs.org.uk>");
+MODULE_AUTHOR("Phillip Lougher <phillip@lougher.demon.co.uk>");
 MODULE_LICENSE("GPL");
