@@ -1,13 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (C) 2007 Lemote Inc. & Institute of Computing Technology
  * Author: Fuxin Zhang, zhangfx@lemote.com
- *
- *  This program is free software; you can redistribute	 it and/or modify it
- *  under  the terms of	 the GNU General  Public License as published by the
- *  Free Software Foundation;  either version 2 of the	License, or (at your
- *  option) any later version.
  */
-#include <linux/module.h>
+#include <linux/export.h>
+#include <linux/init.h>
 
 #include <asm/wbflush.h>
 #include <asm/bootinfo.h>
@@ -23,7 +20,7 @@ static void wbflush_loongson(void)
 {
 	asm(".set\tpush\n\t"
 	    ".set\tnoreorder\n\t"
-	    ".set mips32r2\n\t"
+	    ".set mips3\n\t"
 	    "sync\n\t"
 	    "nop\n\t"
 	    ".set\tpop\n\t"
