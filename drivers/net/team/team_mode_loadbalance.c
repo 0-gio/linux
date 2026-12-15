@@ -1,11 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * drivers/net/team/team_mode_loadbalance.c - Load-balancing mode for team
  * Copyright (c) 2012 Jiri Pirko <jpirko@redhat.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
  */
 
 #include <linux/kernel.h>
@@ -53,6 +49,9 @@ struct lb_stats_info {
 	struct lb_stats stats;
 	struct lb_stats last_stats;
 	struct team_option_inst_info *opt_inst_info;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct lb_stats base_stats;
+#endif
 };
 
 struct lb_port_mapping {
@@ -137,7 +136,13 @@ static struct team_port *lb_htpm_select_tx_port(struct team *team,
 						struct sk_buff *skb,
 						unsigned char hash)
 {
-	return rcu_dereference_bh(LB_HTPM_PORT_BY_HASH(lb_priv, hash));
+	struct team_port *port;
+
+	port = rcu_dereference_bh(LB_HTPM_PORT_BY_HASH(lb_priv, hash));
+	if (likely(port))
+		return port;
+	/* If no valid port in the table, fall back to simple hash */
+	return lb_hash_select_tx_port(team, lb_priv, skb, hash);
 }
 
 struct lb_select_tx_port {
@@ -195,7 +200,7 @@ static unsigned int lb_get_skb_hash(struct lb_priv *lb_priv,
 	fp = rcu_dereference_bh(lb_priv->fp);
 	if (unlikely(!fp))
 		return 0;
-	lhash = BPF_PROG_RUN(fp, skb);
+	lhash = bpf_prog_run(fp, skb);
 	c = (char *) &lhash;
 	return c[0] ^ c[1] ^ c[2] ^ c[3];
 }
@@ -226,6 +231,12 @@ static bool lb_transmit(struct team *team, struct sk_buff *skb)
 	unsigned int tx_bytes = skb->len;
 
 	hash = lb_get_skb_hash(lb_priv, skb);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (skb->blog_p)
+		blog_set_lag_hash(blog_ptr(skb), hash);
+#endif
+
 	select_tx_port_func = rcu_dereference_bh(lb_priv->select_tx_port_func);
 	port = select_tx_port_func(team, lb_priv, skb, hash);
 	if (unlikely(!port))
@@ -393,6 +404,11 @@ static int lb_tx_hash_to_port_mapping_set(struct team *team,
 		    team_port_enabled(port)) {
 			rcu_assign_pointer(LB_HTPM_PORT_BY_HASH(lb_priv, hash),
 					   port);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+			/* Update flow-cache that egress device was changed */
+			blog_update_lag_hash_port((void *)port->dev, hash);
+			netdev_dbg(port->dev, "LAG hash %d updated egress device\n", hash);
+#endif
 			return 0;
 		}
 	}
@@ -424,6 +440,12 @@ static int lb_port_stats_init(struct team *team,
 {
 	struct team_port *port = info->port;
 	struct lb_port_priv *lb_port_priv = get_lb_port_priv(port);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct rtnl_link_stats64 temp;
+
+	dev_get_stats(port->dev, &temp);
+	lb_port_priv->stats_info.base_stats.tx_bytes = temp.tx_bytes;
+#endif
 
 	lb_port_priv->stats_info.opt_inst_info = info;
 	return 0;
@@ -482,6 +504,11 @@ static void lb_stats_refresh(struct work_struct *work)
 	bool changed = false;
 	int i;
 	int j;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	u64 fc_tx_bytes = 0;
+	struct rtnl_link_stats64 *port_dev_stats;
+	struct rtnl_link_stats64 temp;
+#endif
 
 	lb_priv_ex = container_of(work, struct lb_priv_ex,
 				  stats.refresh_dw.work);
@@ -503,6 +530,11 @@ static void lb_stats_refresh(struct work_struct *work)
 			__lb_one_cpu_stats_add(&s_info->stats, stats,
 					       &pcpu_stats->syncp);
 		}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		blog_get_dev_lag_hash_stats(team->dev, &fc_tx_bytes, j);
+		s_info->stats.tx_bytes += fc_tx_bytes;
+#endif
+
 		changed |= __lb_stats_info_refresh_check(s_info, team);
 	}
 
@@ -517,6 +549,12 @@ static void lb_stats_refresh(struct work_struct *work)
 			__lb_one_cpu_stats_add(&s_info->stats, stats,
 					       &pcpu_stats->syncp);
 		}
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		port_dev_stats = dev_get_stats(port->dev, &temp);
+		s_info->stats.tx_bytes =
+			port_dev_stats->tx_bytes - s_info->base_stats.tx_bytes;
+#endif
 		changed |= __lb_stats_info_refresh_check(s_info, team);
 	}
 
@@ -710,4 +748,4 @@ module_exit(lb_cleanup_module);
 MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("Jiri Pirko <jpirko@redhat.com>");
 MODULE_DESCRIPTION("Load-balancing mode for team");
-MODULE_ALIAS("team-mode-loadbalance");
+MODULE_ALIAS_TEAM_MODE("loadbalance");

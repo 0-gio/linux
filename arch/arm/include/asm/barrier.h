@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __ASM_BARRIER_H
 #define __ASM_BARRIER_H
 
@@ -60,11 +61,19 @@ extern void arm_heavy_mb(void);
 #endif
 
 #if defined(CONFIG_ARM_DMA_MEM_BUFFERABLE) || defined(CONFIG_SMP)
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
+#define mb()		__arm_heavy_mb()
+#define rmb()		dsb()
+#define wmb()		__arm_heavy_mb()
+#define dma_rmb()	dmb(osh)
+#define dma_wmb()	__arm_heavy_mb()
+#else
 #define mb()		__arm_heavy_mb()
 #define rmb()		dsb()
 #define wmb()		__arm_heavy_mb(st)
 #define dma_rmb()	dmb(osh)
 #define dma_wmb()	dmb(oshst)
+#endif
 #else
 #define mb()		barrier()
 #define rmb()		barrier()
@@ -73,9 +82,15 @@ extern void arm_heavy_mb(void);
 #define dma_wmb()	barrier()
 #endif
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
+#define __smp_mb()	__arm_heavy_mb()
+#define __smp_rmb()	__smp_mb()
+#define __smp_wmb()	__smp_mb()
+#else
 #define __smp_mb()	dmb(ish)
 #define __smp_rmb()	__smp_mb()
 #define __smp_wmb()	dmb(ishst)
+#endif
 
 #ifdef CONFIG_CPU_SPECTRE
 static inline unsigned long array_index_mask_nospec(unsigned long idx,

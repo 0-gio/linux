@@ -1,0 +1,441 @@
+#### BSP KFs listed below
+
+config BCM_KF_MISC_MAKEFILE
+	bool
+	default y
+	help
+	 Miscellaneous changes to kernel makefiles.
+	 This includes passing of extra command-line parameters up, making warnings fatal,
+	 build-time debug printouts, allow changes to KFLAGS, changing compile directories, and compile orders.
+
+config BCM_KF_ARM_BCM963XX
+	bool
+	default y
+	help
+	 Generic support for Broacom 963XX series of chips
+
+config BCM_KF_ARM64_BCM963XX
+	bool
+	default y
+	help
+	 Generic support for Broacom 963XX series of chips
+
+config BCM_KF_SPI
+	bool
+	default y
+	help
+	 Support for Broadcom specific SPI controllers
+
+config BCM_KF_MTD_BCMNAND
+	bool
+	default y
+	help
+	 Broadcom NAND controller/driver
+
+config BCM_KF_MTD_BCMSPINAND
+	bool
+	default y
+	help
+	 Broadcom SPI NAND device/driver
+
+config BCM_KF_UBI
+	bool
+	default y
+	help
+	 Broadcom changes to the UBI layer
+
+config BCM_KF_EMMC
+	bool
+	default y
+	help
+	 Enable Broadcom eMMC driver
+
+config BCM_KF_EXTRA_DEBUG
+	bool
+	default y
+	help
+	 Some additional information/fixes for debugging the kernel.
+	 In print_ip_sym, a kernel debug tool was crashing at a null pointer.
+	 Fixing to be more resiliant.  Printing more module information
+
+config BCM_KF_WDT
+	bool
+	default y
+	help
+	 Watchdog timer support for Bcm963xxx  devices
+
+config BCM_KF_L2CACHE_OPTIMIZATION
+	bool
+	default y
+	help
+	 l2cache optimization required for 963138 that uses non-standard dma apis
+
+config BCM_KF_CHAR_SYSRQ
+	bool
+	default y
+	help
+	 Enable Broadcom added a and y commands.  Makes all commands case insensitive
+
+config BCM_KF_GLB_COHERENCY
+	bool
+	default y
+	help
+	 Support Global Cache Coherency on ARM CCI platforms
+
+config BCM_KF_CPU_AFFINITY_HINT
+	bool
+	default y
+	help
+	 Allow IRQs and processes to recover their CPU affinity masks when feasible
+
+config BCM_KF_POWER_SAVE
+	bool
+	default y
+	help
+	 Broadcom specific changes for powersave
+
+config BCM_KF_OPTEE
+	bool
+	default y
+	help
+	 Support OPTEE kernel driver
+
+config BCM_KF_ATF
+	bool
+	default y
+	help
+	 Support ATF kernel driver
+
+config BCM_KF_HWRNG
+	bool
+	default y
+	help
+	 Enable iproc-rng2000 HWRNG driver for use with Broadcom gateways
+
+config BCM_KF_USB_HOSTS
+	bool
+	default y
+	help
+	 USB host changes for BCM
+
+config BCM_KF_PRINTK_INT_ENABLED
+	bool
+	default y
+	help
+	 Enabled interrupt while doing printk, allow high priority task to preempt printk
+
+config BCM_KF_MISC_BACKPORTS
+	bool
+	default y
+	help
+	 Misc backported kernel bug fixes
+
+config BCM_KF_FAIL_CONFIG_ON_EOF
+	bool
+	default y
+	help
+	 Cause the kernel config to exit if not using stdin and
+	 a prompt is made for a configuration option (used for automated builds) 
+
+config BCM_KF_DM_CREATE_BACKPORT
+	bool
+	default y
+	help
+	 Backport dm-create feature from mainline to support rootfs encrption
+
+config BCM_KF_MMC_OOPS
+	bool
+	default y
+	help
+	 Log panic/oops to a MMC buffer
+
+config BCM_KF_TINY_KCORE_SUPPORT
+	bool
+	default y
+	help
+	 Use tiny kernel coredump calls in kernel exception handling
+
+config BCM_KF_FDT_ADDRESS
+	bool
+	default y
+	help
+	 Flatten Device Tree address API enhancements
+
+config BCM_KF_ARM32_16K_STACK
+	bool
+	default y
+	help
+	 Set kernel stack size to 16K
+
+config BCM_KF_ARMV8_ARCHEXT_RESTRICT
+	bool
+	default y
+	help
+	 Disable kernel features which are tied to armv8 architecture extension armv8.3 and above
+
+config BCM_KF_DYING_GASP
+	bool
+	default y
+	help
+	 Enable changes in kernel to support Dying Gasp functionality
+
+config BCM_KF_HW_RANDOM_BCMBCA_TRNG
+	bool
+	default y
+	help
+ 	 Enable support for BCMBCA True Random Number Generator driver
+
+config BCM_KF_INA236
+	bool
+	default y
+	help
+	 Driver support for Texas Instruments INA236 power monitor chip
+
+
+#### non BSP KFs listed below
+
+config BCM_KF_NBUFF
+	bool
+	default n
+	help
+	 Nbuff implementation:  An nbuff is basically a parent class to the sk_buff / fk_buff classes.
+	 This feature involves all of the changes made to the sk_buff class, and code which supports it.
+
+config BCM_KF_BLOG
+	bool
+	default n
+	help
+	 BLOG is an attachment you make to a packet as it passes through the system.
+	 Blog keeps track of where the packet has been, and any routing information. Before the packet is transmitted,
+	 BLOG will call a registered callback to a packet accelerator, so the accelerator can create a flow based on the current packet
+
+config BCM_KF_KBONDING
+	bool
+	default n
+	help
+	 Kernel Bonding Driver BCM specific updates including different link speed support
+
+config BCM_KF_NF_REGARDLESS_DROP
+	bool
+	default n
+	help
+	  When conntrack table is full try to drop an existing connection based on LRU and acceleartion to allow new connection 
+
+config BCM_KF_NETFILTER
+	bool
+	default n
+	help
+	 Catch all for Broadcom netfilter changes
+
+config BCM_KF_EXTSTATS
+	bool
+	default n
+	help
+	 Broadcom specific extended statistics. 
+	 Supplements packet statistics by reporting multicast byte counts and
+	 multicast, unicast, and broadcast packet counts to /proc/net/dev_extstats.
+
+config BCM_KF_SKB_EXT
+	bool
+	default n
+	help
+	 Kernel modifications related to skbuff structure.
+
+config BCM_KF_NETDEV_EXT
+	bool
+	default n
+	help
+	 Kernel modifications related to netdevice structure.
+
+config BCM_KF_BR_HOOKS
+	bool
+	default n
+	help
+	 Kernel modifications related to bridge
+
+config BCM_KF_MAP
+	bool
+	default n
+	help
+	 Support MAP topology
+
+config BCM_KF_WL_HOSTAPD
+	bool
+	default n
+	help
+	 Hostapd support for router
+
+config BCM_KF_USBNET
+	bool
+	default n
+	help
+	 "Broadcom specific changes to Enhance USBNET/LTE performance" 
+
+config BCM_KF_NETFILTER_SIP
+	bool
+	default n
+	help
+	 Broadcom SIP ALG enhancement for CDRouter testing failures and Iqos
+
+config BCM_KF_NDI
+	bool
+	default n
+	help
+	 Network Device Identification, allowing hostname, IP, etc. detection for LAN-side devices.
+
+config BCM_KF_DPI
+	bool
+	default n
+	help
+	 Support for Deep Packet Inspection
+
+config BCM_KF_SGS
+	bool
+	default n
+	help
+	 Symantec Gateway Suite
+
+config BCM_KF_IPV6
+	bool
+	default n
+	help
+	 Kernel modifications to the ip stack.  Modifications to ip input/output,  prevent ULA address forwarding etc
+
+config BCM_KF_TCP_NO_TSQ
+	bool
+	default n
+	help
+	 Disable TCP TSQ as it's not compatible with delayed skb recycling 
+
+config BCM_KF_NL80211_6G_BAND_SUPPORT
+	bool
+	default n
+	help
+	 6GHz support for hostapd/cfg80211
+
+config BCM_KF_NL80211_HE_6G_CAP_SUPPORT
+	bool
+	default n
+	help
+	 support wlan driver reporting HE 6GHz capability info
+
+config BCM_KF_BUZZZ
+	bool
+	default n
+	help
+	 Support for BUZZZ - Function call tracing and Kernel event tracing tool
+
+config BCM_KF_PPP
+	bool
+	default n
+	help
+	 Broadcom specific changes to PPP:  a timestamp was introduced within the SKB,  the ppp numbering is done differently
+
+config BCM_KF_PROTO_IPSEC
+	bool
+	default n
+	help
+	 Broadcom IPSEC ALG and NAT
+
+config BCM_KF_PROTO_ESP
+	bool
+	default n
+	help
+	 Broadcom ESP ALG and NAT
+
+config BCM_KF_MACSEC_BACKPORT
+	bool
+	default n
+	help
+	 Backport MACsec HW offload and XPN features from 5.10.11
+
+config BCM_KF_ENHANCED_TC
+	bool
+	default n
+	help
+	 Traffic control features for OMCI
+
+config BCM_KF_PPP_TUNNEL_GSO
+	bool
+	default n
+	help
+	 GSO/TSO for PPP interface
+
+config BCM_KF_PFKEY_EXT
+	bool
+	default n
+	help
+	 Support PFKEY extension
+
+config BCM_KF_NL80211_EXTAUTH_MLD_ADDR
+	bool
+	default n
+	help
+	 Add MLD address as an external auth parameter structure
+
+config BCM_KF_WL_SPC_V2
+	bool
+	default n
+	help
+	 sk_buff and skb_shinfo support changes for the WL SPC feature
+
+config BCM_KF_TC
+	bool
+	default n
+	help
+	 Convert tc trap action to an extended action with an integer reason parameter.
+	 A reason maps to Runner network processor trap_reason. 
+	 And enables configuring reason parameter.
+	 A reason maps to Runner network processor trap_reason.
+	 And enables configuring A reason maps to Runner network processor trap_reason.
+	 And enables configuring it using tc.
+
+config BCM_KF_QDISC_PON
+	bool
+	default n
+	help
+	 qdisc to facilitate interface for PON (Passive Optical Network) configurations.
+
+config BCM_KF_QDISC_ENC
+	bool
+	default n
+	help
+	 qdisc egress enhancements for broadcom devices.
+
+config BCM_KF_QDISC_DUALPI2
+	bool
+	default n
+	help
+	 qdisc to facilitate interface for DUALPI2 AQM qdisc  (Dual-Queue Coupled Active Queue Management) configurations.
+
+config BCM_KF_OVS
+	bool
+	default n
+	help
+	 Broadcom changes to openvswitch
+
+config BCM_KF_PLX_FIX
+	bool
+	default n
+	help
+	 Add fix for some PLX PCI hotplug bridges.
+
+config BCM_KF_PRPL_FEEDS
+	bool
+	default n
+	help
+	 Broadcom changes to prpl feeds
+
+config BCM_KF_FCC7G_DEMO
+	bool
+	default n
+	help
+	 Enable the use of 6GHz primary channels up to and including 253
+
+config BCM_KF_LOOPDETECT
+	bool
+	default n
+	help
+	 Enable changes in kernel to support processing loop detection packets
+
+

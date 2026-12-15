@@ -1,0 +1,10 @@
+compatible = "brcm,bcm96xxx-wdt", "brcm,bcm6345-wdt";
+reg = <WATCHDOG_OFFSET WATCHDOG_SIZE>;
+timeout-sec = <WATCHDOG_TIMEOUT>;
+clocks = <&WATCHDOG_CLK_LABEL>;
+status = "disabled";
+
+#undef WATCHDOG_OFFSET
+#undef WATCHDOG_SIZE
+#undef WATCHDOG_TIMEOUT
+#undef WATCHDOG_CLK_LABEL

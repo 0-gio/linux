@@ -1,0 +1,6 @@
+compatible = "brcm,mpm";
+reg = <MPM_REG_OFFSET MPM_REG_SIZE>;
+
+#undef MPM_REG_OFFSET
+#undef MPM_REG_SIZE
+

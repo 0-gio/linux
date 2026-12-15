@@ -1,0 +1,9 @@
+#include "Fritz_Box_HW256-0.dts"
+
+/ {
+	avm-hw-revision{
+		subrevision = "1";
+	};
+
+
+};
