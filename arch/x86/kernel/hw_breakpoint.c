@@ -463,7 +463,6 @@ int hw_breakpoint_arch_parse(struct perf_event *bp,
 	return 0;
 }
 
-#ifdef CONFIG_HAVE_HW_BREAKPOINT
 /*
  * Release the user breakpoints used by ptrace
  */
@@ -480,7 +479,6 @@ void flush_ptrace_hw_breakpoint(struct task_struct *tsk)
 	t->virtual_dr6 = 0;
 	t->ptrace_dr7 = 0;
 }
-#endif
 
 void hw_breakpoint_restore(void)
 {
@@ -511,7 +509,6 @@ EXPORT_SYMBOL_GPL(hw_breakpoint_restore);
  */
 static int hw_breakpoint_handler(struct die_args *args)
 {
-#ifdef CONFIG_PERF_EVENTS
 	int i, rc = NOTIFY_STOP;
 	struct perf_event *bp;
 	unsigned long *dr6_p;
@@ -575,9 +572,6 @@ static int hw_breakpoint_handler(struct die_args *args)
 		rc = NOTIFY_DONE;
 
 	return rc;
-#else
-	return 0;
-#endif
 }
 
 /*

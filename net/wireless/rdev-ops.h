@@ -171,7 +171,6 @@ static inline int rdev_change_beacon(struct cfg80211_registered_device *rdev,
 	return ret;
 }
 
-#ifndef CFG80211_PROP_MULTI_LINK_SUPPORT
 static inline int rdev_stop_ap(struct cfg80211_registered_device *rdev,
 			       struct net_device *dev)
 {
@@ -181,19 +180,6 @@ static inline int rdev_stop_ap(struct cfg80211_registered_device *rdev,
 	trace_rdev_return_int(&rdev->wiphy, ret);
 	return ret;
 }
-#else /* CFG80211_PROP_MULTI_LINK_SUPPORT */
-static inline int rdev_stop_ap(struct cfg80211_registered_device *rdev,
-			       struct net_device *dev,
-			       struct cfg80211_ap_settings *settings)
-{
-	int ret;
-
-	trace_rdev_stop_ap(&rdev->wiphy, dev);
-	ret = rdev->ops->stop_ap(&rdev->wiphy, dev, settings);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-#endif /* CFG80211_PROP_MULTI_LINK_SUPPORT */
 
 static inline int rdev_add_station(struct cfg80211_registered_device *rdev,
 				   struct net_device *dev, u8 *mac,
@@ -1392,35 +1378,6 @@ static inline int rdev_color_change(struct cfg80211_registered_device *rdev,
 	ret = rdev->ops->color_change(&rdev->wiphy, dev, params);
 	trace_rdev_return_int(&rdev->wiphy, ret);
 
-	return ret;
-}
-
-static inline int
-rdev_set_fils_aad(struct cfg80211_registered_device *rdev,
-		  struct net_device *dev, struct cfg80211_fils_aad *fils_aad)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_set_fils_aad(&rdev->wiphy, dev, fils_aad);
-	if (rdev->ops->set_fils_aad)
-		ret = rdev->ops->set_fils_aad(&rdev->wiphy, dev, fils_aad);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-
-	return ret;
-}
-
-static inline int
-rdev_add_link_station(struct cfg80211_registered_device *rdev,
-		      struct net_device *dev,
-		      struct link_station_parameters *params)
-{
-	int ret;
-
-	if (!rdev->ops->add_link_station)
-		return -EOPNOTSUPP;
-	trace_rdev_add_link_station(&rdev->wiphy, dev, params);
-	ret = rdev->ops->add_link_station(&rdev->wiphy, dev, params);
-	trace_rdev_return_int(&rdev->wiphy, ret);
 	return ret;
 }
 

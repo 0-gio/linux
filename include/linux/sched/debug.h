@@ -24,7 +24,6 @@ static inline void show_state(void)
 struct pt_regs;
 
 extern void show_regs(struct pt_regs *);
-extern void show_task_regs(struct task_struct *, struct pt_regs *);
 
 /*
  * TASK is a pointer to the task whose backtrace we want to see (or NULL for current

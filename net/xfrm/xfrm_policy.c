@@ -2849,7 +2849,7 @@ static void xfrm_policy_queue_process(struct timer_list *t)
 			continue;
 		}
 
-		nf_reset_no_generic_ct(skb);
+		nf_reset_ct(skb);
 		skb_dst_drop(skb);
 		skb_dst_set(skb, dst);
 
@@ -4201,7 +4201,6 @@ void __init xfrm_init(void)
 	register_pernet_subsys(&xfrm_net_ops);
 	xfrm_dev_init();
 	xfrm_input_init();
-	xfrm_output_init();
 
 #ifdef CONFIG_XFRM_ESPINTCP
 	espintcp_init();

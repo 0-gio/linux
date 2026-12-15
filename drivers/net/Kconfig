@@ -581,26 +581,6 @@ config USB4_NET
 	  To compile this driver a module, choose M here. The module will be
 	  called thunderbolt-net.
 
-config LTQ_PPA_API_DIRECTPATH
-	bool "Enables Litepath API"
-	depends on PUMA_LITEPATH
-	default n
-	help
-	  Configures API support for partial offload. This symbol
-	  enables the WiFi Access Point driver to make use of
-	  the Directpath API exposed by LitePath for Partial
-	  Offload.
-
-config LTQ_PPA_API_DIRECTPATH_HAS_NEW_API
-	bool "Enables Litepath Extended API"
-	depends on PUMA_LITEPATH
-	default n
-	help
-	  Configures new API support for partial offload. This
-	  symbol enables the WiFi Access Point driver to make use
-	  of the Directpath extended API that make use of PUMA7
-	  Partial Offload feature.
-
 source "drivers/net/hyperv/Kconfig"
 
 config NETDEVSIM
@@ -639,6 +619,7 @@ config NETDEV_LEGACY_INIT
 
 endif # NETDEVICES
 
+
 # DEBUG API
 config PP_DEBUG_API_PID
     bool "Enable PP driver PID debug API"
@@ -676,12 +657,12 @@ config PP_DEBUG_API_OTHER
     bool "Enable PP driver Other debug API"
     default n
 
-config PP_DEBUG_API_MOCA
-    bool "Enable PP driver MoCA debug API"
-    default n
-
 config PP_DEBUG_API_QOS
     bool "Enable PP driver QoS debug API"
+    default n
+
+config PP_DEBUG_API_MOCA
+    bool "Enable PP driver MoCA debug API"
     default n
 
 config SYNOPSYS_GBE_DEBUG_API

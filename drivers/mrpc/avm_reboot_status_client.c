@@ -2,7 +2,7 @@
 /* Copyright (C) 2024 AVM GmbH <fritzbox_info@avm.de> */
 
 #define pr_fmt(fmt) "mrpc reboot_status client: " fmt
-#include <linux/mrpc.h>
+#include <linux/mrpc/mrpc.h>
 #include <avm/enh/reboot_status.h>
 #include <asm/byteorder.h>
 #include <linux/workqueue.h>

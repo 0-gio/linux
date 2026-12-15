@@ -1,21 +1,21 @@
 /* 
   GPL LICENSE SUMMARY
 
-  Copyright(c) 2014-2017 Intel Corporation.
+  Copyright(c) 2014-2020 Intel Corporation.
 
-  This program is free software; you can redistribute it and/or modify 
+  This program is free software; you can redistribute it and/or modify
   it under the terms of version 2 of the GNU General Public License as
   published by the Free Software Foundation.
 
-  This program is distributed in the hope that it will be useful, but 
-  WITHOUT ANY WARRANTY; without even the implied warranty of 
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU 
+  This program is distributed in the hope that it will be useful, but
+  WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
   General Public License for more details.
 
-  You should have received a copy of the GNU General Public License 
-  along with this program; if not, write to the Free Software 
+  You should have received a copy of the GNU General Public License
+  along with this program; if not, write to the Free Software
   Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
-  The full GNU General Public License is included in this distribution 
+  The full GNU General Public License is included in this distribution
   in the file called LICENSE.GPL.
 
   Contact Information:
@@ -52,33 +52,40 @@
  *  0   -   No packet handler. invoke default behavior 
  *  ret -   Returns the return code passed by the registered functions
  ***************************************************************************/
-int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
+int intel_l2vpn_packet_handler(struct sk_buff *skb, int *l2vpnRelate)
 {
 
-	struct net_bridge       *br;
-	struct net_bridge_port  *p;
-//    struct l2_sph       *handle;
- 
-    int                 ret = 0;
-	/* Get bridge port. */ 
-    if ((p = br_port_get_rcu(skb->dev)) == NULL) 
-    {       
-        return -1;
-    }
-    
-    /* Get  bridge is valid. */ 
-    if ((br = p->br) == NULL) 
-    {        
-        return -1;
-    }
-    if (br->l2vpn_packet_handler  == NULL)
-    {
-        return -1;
+    struct net_bridge       *br;
+    struct net_bridge_port  *p;
+    int ret;
 
+    rcu_read_lock();
+
+    /* Get bridge port. */
+    if ((p = br_port_get_rcu(skb->dev)) == NULL)
+    {
+        ret = -1;
+        goto unlock;
     }
-    ret = br->l2vpn_packet_handler(skb, l2vpnRelate); 
+
+    /* Get bridge is valid. */
+    if ((br = p->br) == NULL)
+    {
+        ret = -1;
+        goto unlock;
+    }
+
+    if (br->l2vpn_packet_handler == NULL)
+    {
+        ret = -1;
+        goto unlock;
+    }
+
+    ret = br->l2vpn_packet_handler(skb, l2vpnRelate);
+
+unlock:
+    rcu_read_unlock();
     return ret;
-    
 }
 
 /**************************************************************************
@@ -91,11 +98,12 @@ int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
  *  0   -   Success
  *  <0  -   Error
  ***************************************************************************/
-int intel_register_l2vpn_packet_handler (char *br_name, int (*packet_handler)(struct sk_buff *skb, int *l2vpnRelate))
+int intel_register_l2vpn_packet_handler(char *br_name, int (*packet_handler)(struct sk_buff *skb, int *l2vpnRelate))
 {
     struct net_bridge       *br;
-	struct net_device       *dev;
-	struct net_bridge_port  *p;
+    struct net_device       *dev;
+    struct net_bridge_port  *p;
+    int ret = 0;
 
     /* Check if device is valid. */ 
     if ((dev = dev_get_by_name (&init_net, br_name)) == NULL)
@@ -104,33 +112,38 @@ int intel_register_l2vpn_packet_handler (char *br_name, int (*packet_handler)(st
         return -1;
     }
 
-    /* Check if bridge port. */ 
-    if ((p = br_port_get_rcu(dev)) == NULL) 
+    rcu_read_lock();
+
+    /* Check if bridge port. */
+    if ((p = br_port_get_rcu(dev)) == NULL)
     {
         printk ("Error: Bridge port %s does not exist\n", br_name);
-        return -1;
-    }
-    
-    /* Check if bridge is valid. */     
-    if ((br = p->br) == NULL) 
-    {
-        printk ("Error: Bridge %s does not exist\n", br_name);
-        return -1;
+        ret = -1;
+        goto unlock;
     }
 
-    br->l2vpn_packet_handler = packet_handler; 
+    /* Check if bridge is valid. */
+    if ((br = p->br) == NULL)
+    {
+        printk ("Error: Bridge %s does not exist\n", br_name);
+        ret = -1;
+        goto unlock;
+    }
+
+    br->l2vpn_packet_handler = packet_handler;
 
     if (packet_handler)
     {
-        printk ("DEBUG: Register l2vpn packet handler successful\n"); 
+        printk ("DEBUG: Register l2vpn packet handler successful\n");
     }
     else
     {
-        printk ("DEBUG: Unregister l2vpn packet handler successful\n"); 
+        printk ("DEBUG: Unregister l2vpn packet handler successful\n");
     }
 
-
-    return 0;
+unlock:
+    rcu_read_unlock();
+    return ret;
 }
 
 EXPORT_SYMBOL(intel_register_l2vpn_packet_handler); 

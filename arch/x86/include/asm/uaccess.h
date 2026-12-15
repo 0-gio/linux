@@ -7,9 +7,7 @@
 #include <linux/compiler.h>
 #include <linux/kasan-checks.h>
 #include <linux/string.h>
-#include <linux/preempt.h>
 #include <asm/asm.h>
-#include <asm/bug.h>
 #include <asm/page.h>
 #include <asm/smap.h>
 #include <asm/extable.h>

@@ -44,6 +44,10 @@
  *	Alexey Kuznetsov		allow both IPv4 and IPv6 sockets to bind
  *					a single port at the same time.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: [23/3/2015]. 
+Changed/modified portions - Copyright © [2015], Intel Corporation. 
+*/
 
 #define pr_fmt(fmt) "TCP: " fmt
 
@@ -82,8 +86,6 @@
 #include <linux/scatterlist.h>
 
 #include <trace/events/tcp.h>
-
-#include <avm/pa/avm_pa.h>
 
 #ifdef CONFIG_TCP_MD5SIG
 static int tcp_v4_md5_hash_hdr(char *md5_hash, const struct tcp_md5sig_key *key,
@@ -2037,8 +2039,6 @@ lookup:
 		goto no_tcp_socket;
 
 process:
-	avm_pa_add_local_session(AVM_PA_NET_IP_DEVINFO(net), skb, sk);
-
 	if (sk->sk_state == TCP_TIME_WAIT)
 		goto do_time_wait;
 

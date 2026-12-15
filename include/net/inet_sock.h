@@ -9,6 +9,10 @@
  * Authors:	Many, reorganised here by
  * 		Arnaldo Carvalho de Melo <acme@mandriva.com>
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2019.
+Changed/modified portions - Copyright © 2019, Intel Corporation.
+*/
 #ifndef _INET_SOCK_H
 #define _INET_SOCK_H
 
@@ -264,9 +268,9 @@ struct inet_sock {
 #define IP_CMSG_ORIGDSTADDR	BIT(6)
 #define IP_CMSG_CHECKSUM	BIT(7)
 #define IP_CMSG_RECVFRAGSIZE	BIT(8)
-
 #ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#define TI_IP_CMSG_PKTINFO	BIT(9)
+/* TI Extension for packet info */
+#define TI_IP_CMSG_PKTINFO	BIT(15)
 #endif
 
 static inline bool sk_is_inet(struct sock *sk)
