@@ -996,10 +996,10 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 
 	rcu_read_lock();
 	for_each_process(g) {
-		spin_lock_bh(&ar7_wdt_lock);
+		spin_lock(&ar7_wdt_lock);
 		handle = task_to_handle(g);
 		if (handle == 0) {
-			spin_unlock_bh(&ar7_wdt_lock);
+			spin_unlock(&ar7_wdt_lock);
 			continue;
 		}
 
@@ -1007,7 +1007,7 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 		set_bit(idx, handle_mask);
 
 		watchdog_dump_task_state(seq, prefix, idx, g);
-		spin_unlock_bh(&ar7_wdt_lock);
+		spin_unlock(&ar7_wdt_lock);
 
 		if (hung_task && notrigger_idx == idx) {
 			if (!*hung_task) {
@@ -1023,10 +1023,10 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 	rcu_read_unlock();
 
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
-		spin_lock_bh(&ar7_wdt_lock);
+		spin_lock(&ar7_wdt_lock);
 		if (test_bit(idx, ar7wdt_data.mask) && !test_bit(idx, handle_mask))
 			watchdog_dump_task_state(seq, prefix, idx, NULL);
-		spin_unlock_bh(&ar7_wdt_lock);
+		spin_unlock(&ar7_wdt_lock);
 	}
 }
 

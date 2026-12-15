@@ -1,15 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015, Sony Mobile Communications AB.
- * Copyright (c) 2012-2013, 2017, 2020 The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/hwspinlock.h>
@@ -18,11 +10,9 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/soc/qcom/smem.h>
-#include <linux/kernel.h>
-
-#include <soc/qcom/socinfo.h>
 
 /*
  * The Qualcomm shared memory system is a allocate only heap structure that
@@ -94,7 +84,7 @@
 #define SMEM_GLOBAL_HOST	0xfffe
 
 /* Max number of processors/hosts in a system */
-#define SMEM_HOST_COUNT		9
+#define SMEM_HOST_COUNT		14
 
 /**
   * struct smem_proc_comm - proc_comm communication struct (legacy)
@@ -132,7 +122,7 @@ struct smem_global_entry {
  * @free_offset:	index of the first unallocated byte in smem
  * @available:		number of bytes available for allocation
  * @reserved:		reserved field, must be 0
- * toc:			array of references to items
+ * @toc:		array of references to items
  */
 struct smem_header {
 	struct smem_proc_comm proc_comm[4];
@@ -262,11 +252,10 @@ struct smem_region {
  * @global_partition:	pointer to global partition when in use
  * @global_cacheline:	cacheline size for global partition
  * @partitions:	list of pointers to partitions affecting the current
- * @ptable_entries: list of pointers to partitions table entry of current
  *		processor/host
- * @global_entry: Pointer to global partition table entry
  * @cacheline:	list of cacheline sizes for each host
  * @item_count: max accepted item number
+ * @socinfo:	platform device pointer
  * @num_regions: number of @regions
  * @regions:	list of the memory regions defining the shared memory
  */
@@ -275,168 +264,18 @@ struct qcom_smem {
 
 	struct hwspinlock *hwlock;
 
-	struct smem_ptable_entry *global_partition_entry;
-	struct smem_ptable_entry *ptable_entries[SMEM_HOST_COUNT];
+	struct smem_partition_header *global_partition;
+	size_t global_cacheline;
+	struct smem_partition_header *partitions[SMEM_HOST_COUNT];
+	size_t cacheline[SMEM_HOST_COUNT];
 	u32 item_count;
+	struct platform_device *socinfo;
 
 	unsigned num_regions;
-	struct smem_region regions[0];
+	struct smem_region regions[];
 };
 
-#define CPU_NAME_MAX_SIZE 16
-
-static int __init print_soc_version_info(void)
-{
-	uint32_t minor_number = UINT_MAX;
-	uint32_t major_number = UINT_MAX;
-	uint32_t cpu_type = UINT_MAX;
-	char cpu_type_name[CPU_NAME_MAX_SIZE];
-
-	major_number = read_ipq_soc_version_major();
-	if (major_number <= 0)
-		pr_err("Read of property:soc_version_major from node failed\n");
-
-	minor_number = read_ipq_soc_version_minor();
-	if (minor_number <= 0)
-		pr_err("Read of property:soc_version_minor from node failed\n");
-
-	cpu_type = read_ipq_cpu_type();
-	if (cpu_type <= 0)
-		pr_err("Read of property:cpu_type from node failed\n");
-
-	switch (cpu_type) {
-	case 272:
-		strlcpy(cpu_type_name, "IPQ4018", CPU_NAME_MAX_SIZE);
-		break;
-	case 273:
-		strlcpy(cpu_type_name, "IPQ4019", CPU_NAME_MAX_SIZE);
-		break;
-	case 287:
-		strlcpy(cpu_type_name, "IPQ4028", CPU_NAME_MAX_SIZE);
-		break;
-	case 288:
-		strlcpy(cpu_type_name, "IPQ4029", CPU_NAME_MAX_SIZE);
-		break;
-	case 201:
-		strlcpy(cpu_type_name, "IPQ8062", CPU_NAME_MAX_SIZE);
-		break;
-	case 202:
-		strlcpy(cpu_type_name, "IPQ8064", CPU_NAME_MAX_SIZE);
-		break;
-	case 203:
-		strlcpy(cpu_type_name, "IPQ8066", CPU_NAME_MAX_SIZE);
-		break;
-	case 204:
-		strlcpy(cpu_type_name, "IPQ8068", CPU_NAME_MAX_SIZE);
-		break;
-	case 280:
-		strlcpy(cpu_type_name, "IPQ8065", CPU_NAME_MAX_SIZE);
-		break;
-	case 281:
-		strlcpy(cpu_type_name, "IPQ8069", CPU_NAME_MAX_SIZE);
-		break;
-	case 323:
-		strlcpy(cpu_type_name, "IPQ8074", CPU_NAME_MAX_SIZE);
-		break;
-	case 342:
-		strlcpy(cpu_type_name, "IPQ8072", CPU_NAME_MAX_SIZE);
-		break;
-	case 343:
-		strlcpy(cpu_type_name, "IPQ8076", CPU_NAME_MAX_SIZE);
-		break;
-	case 344:
-		strlcpy(cpu_type_name, "IPQ8078", CPU_NAME_MAX_SIZE);
-		break;
-	case 375:
-		strlcpy(cpu_type_name, "IPQ8070", CPU_NAME_MAX_SIZE);
-		break;
-	case 376:
-		strlcpy(cpu_type_name, "IPQ8071", CPU_NAME_MAX_SIZE);
-		break;
-	case 389:
-		strlcpy(cpu_type_name, "IPQ8072A", CPU_NAME_MAX_SIZE);
-		break;
-	case 390:
-		strlcpy(cpu_type_name, "IPQ8074A", CPU_NAME_MAX_SIZE);
-		break;
-	case 391:
-		strlcpy(cpu_type_name, "IPQ8076A", CPU_NAME_MAX_SIZE);
-		break;
-	case 392:
-		strlcpy(cpu_type_name, "IPQ8078A", CPU_NAME_MAX_SIZE);
-		break;
-	case 395:
-		strlcpy(cpu_type_name, "IPQ8070A", CPU_NAME_MAX_SIZE);
-		break;
-	case 396:
-		strlcpy(cpu_type_name, "IPQ8071A", CPU_NAME_MAX_SIZE);
-		break;
-	case 397:
-		strlcpy(cpu_type_name, "IPQ8172", CPU_NAME_MAX_SIZE);
-		break;
-	case 398:
-		strlcpy(cpu_type_name, "IPQ8173", CPU_NAME_MAX_SIZE);
-		break;
-	case 399:
-		strlcpy(cpu_type_name, "IPQ8174", CPU_NAME_MAX_SIZE);
-		break;
-	case 402:
-		strlcpy(cpu_type_name, "IPQ6018", CPU_NAME_MAX_SIZE);
-		break;
-	case 403:
-		strlcpy(cpu_type_name, "IPQ6028", CPU_NAME_MAX_SIZE);
-		break;
-	case 421:
-		strlcpy(cpu_type_name, "IPQ6000", CPU_NAME_MAX_SIZE);
-		break;
-	case 422:
-		strlcpy(cpu_type_name, "IPQ6010", CPU_NAME_MAX_SIZE);
-		break;
-	case 453:
-		strlcpy(cpu_type_name, "IPQ6005", CPU_NAME_MAX_SIZE);
-		break;
-	case 446:
-		strlcpy(cpu_type_name, "IPQ5010", CPU_NAME_MAX_SIZE);
-		break;
-	case 447:
-		strlcpy(cpu_type_name, "IPQ5018", CPU_NAME_MAX_SIZE);
-		break;
-	case 448:
-		strlcpy(cpu_type_name, "IPQ5028", CPU_NAME_MAX_SIZE);
-		break;
-	case 503:
-		strlcpy(cpu_type_name, "IPQ5000", CPU_NAME_MAX_SIZE);
-		break;
-	case 504:
-		strlcpy(cpu_type_name, "IPQ0509", CPU_NAME_MAX_SIZE);
-		break;
-	case 505:
-		strlcpy(cpu_type_name, "IPQ0518", CPU_NAME_MAX_SIZE);
-		break;
-	default:
-		strlcpy(cpu_type_name, "unavail", CPU_NAME_MAX_SIZE);
-		break;
-	}
-
-	pr_info("CPU: %s, SoC Version: %u.%u\n", cpu_type_name,
-		major_number, minor_number);
-
-	return 0;
-}
-
-/* Pointer to the one and only smem handle */
-static struct qcom_smem *__smem;
-
-/* Timeout (ms) for the trylock of remote spinlocks */
-#define HWSPINLOCK_TIMEOUT	1000
-
-static struct smem_partition_header *
-ptable_entry_to_phdr(struct smem_ptable_entry *entry)
-{
-	return __smem->regions[0].virt_base + le32_to_cpu(entry->offset);
-}
-
-static struct smem_private_entry *
+static void *
 phdr_to_last_uncached_entry(struct smem_partition_header *phdr)
 {
 	void *p = phdr;
@@ -444,15 +283,18 @@ phdr_to_last_uncached_entry(struct smem_partition_header *phdr)
 	return p + le32_to_cpu(phdr->offset_free_uncached);
 }
 
-static void *phdr_to_first_cached_entry(struct smem_partition_header *phdr,
+static struct smem_private_entry *
+phdr_to_first_cached_entry(struct smem_partition_header *phdr,
 					size_t cacheline)
 {
 	void *p = phdr;
+	struct smem_private_entry *e;
 
-	return p + le32_to_cpu(phdr->size) - ALIGN(sizeof(*phdr), cacheline);
+	return p + le32_to_cpu(phdr->size) - ALIGN(sizeof(*e), cacheline);
 }
 
-static void *phdr_to_last_cached_entry(struct smem_partition_header *phdr)
+static void *
+phdr_to_last_cached_entry(struct smem_partition_header *phdr)
 {
 	void *p = phdr;
 
@@ -498,46 +340,37 @@ static void *cached_entry_to_item(struct smem_private_entry *e)
 	return p - le32_to_cpu(e->size);
 }
 
+/* Pointer to the one and only smem handle */
+static struct qcom_smem *__smem;
+
+/* Timeout (ms) for the trylock of remote spinlocks */
+#define HWSPINLOCK_TIMEOUT	1000
+
 static int qcom_smem_alloc_private(struct qcom_smem *smem,
-				   struct smem_ptable_entry *entry,
+				   struct smem_partition_header *phdr,
 				   unsigned item,
 				   size_t size)
 {
 	struct smem_private_entry *hdr, *end;
-	struct smem_partition_header *phdr;
 	size_t alloc_size;
 	void *cached;
-	void *p_end;
-
-	phdr = ptable_entry_to_phdr(entry);
-	p_end = (void *)phdr + le32_to_cpu(entry->size);
 
 	hdr = phdr_to_first_uncached_entry(phdr);
 	end = phdr_to_last_uncached_entry(phdr);
 	cached = phdr_to_last_cached_entry(phdr);
 
-	if (WARN_ON((void *)end > p_end || (void *)cached > p_end))
-		return -EINVAL;
-
 	while (hdr < end) {
-		if (hdr->canary != SMEM_PRIVATE_CANARY) {
-			dev_err(smem->dev,
-				"Found invalid canary in host %d:%d partition\n",
-				phdr->host0, phdr->host1);
-			return -EINVAL;
-		}
-
+		if (hdr->canary != SMEM_PRIVATE_CANARY)
+			goto bad_canary;
 		if (le16_to_cpu(hdr->item) == item)
 			return -EEXIST;
 
 		hdr = uncached_entry_next(hdr);
 	}
-	if (WARN_ON((void *)hdr > p_end))
-		return -EINVAL;
 
 	/* Check that we don't grow into the cached region */
 	alloc_size = sizeof(*hdr) + ALIGN(size, 8);
-	if ((void *)hdr + alloc_size >= cached) {
+	if ((void *)hdr + alloc_size > cached) {
 		dev_err(smem->dev, "Out of memory\n");
 		return -ENOSPC;
 	}
@@ -557,6 +390,11 @@ static int qcom_smem_alloc_private(struct qcom_smem *smem,
 	le32_add_cpu(&phdr->offset_free_uncached, alloc_size);
 
 	return 0;
+bad_canary:
+	dev_err(smem->dev, "Found invalid canary in hosts %hu:%hu partition\n",
+		le16_to_cpu(phdr->host0), le16_to_cpu(phdr->host1));
+
+	return -EINVAL;
 }
 
 static int qcom_smem_alloc_global(struct qcom_smem *smem,
@@ -603,7 +441,7 @@ static int qcom_smem_alloc_global(struct qcom_smem *smem,
  */
 int qcom_smem_alloc(unsigned host, unsigned item, size_t size)
 {
-	struct smem_ptable_entry *entry;
+	struct smem_partition_header *phdr;
 	unsigned long flags;
 	int ret;
 
@@ -625,12 +463,12 @@ int qcom_smem_alloc(unsigned host, unsigned item, size_t size)
 	if (ret)
 		return ret;
 
-	if (host < SMEM_HOST_COUNT && __smem->ptable_entries[host]) {
-		entry = __smem->ptable_entries[host];
-		ret = qcom_smem_alloc_private(__smem, entry, item, size);
-	} else if (__smem->global_partition_entry) {
-		entry = __smem->global_partition_entry;
-		ret = qcom_smem_alloc_private(__smem, entry, item, size);
+	if (host < SMEM_HOST_COUNT && __smem->partitions[host]) {
+		phdr = __smem->partitions[host];
+		ret = qcom_smem_alloc_private(__smem, phdr, item, size);
+	} else if (__smem->global_partition) {
+		phdr = __smem->global_partition;
+		ret = qcom_smem_alloc_private(__smem, phdr, item, size);
 	} else {
 		ret = qcom_smem_alloc_global(__smem, item, size);
 	}
@@ -645,11 +483,9 @@ static void *qcom_smem_get_global(struct qcom_smem *smem,
 				  unsigned item,
 				  size_t *size)
 {
-	struct smem_global_entry *entry;
 	struct smem_header *header;
-	struct smem_region *area;
-	u64 entry_offset;
-	u32 e_size;
+	struct smem_region *region;
+	struct smem_global_entry *entry;
 	u32 aux_base;
 	unsigned i;
 
@@ -661,19 +497,12 @@ static void *qcom_smem_get_global(struct qcom_smem *smem,
 	aux_base = le32_to_cpu(entry->aux_base) & AUX_BASE_MASK;
 
 	for (i = 0; i < smem->num_regions; i++) {
-		area = &smem->regions[i];
+		region = &smem->regions[i];
 
-		if (area->aux_base == aux_base || !aux_base) {
-			e_size = le32_to_cpu(entry->size);
-			entry_offset = le32_to_cpu(entry->offset);
-
-			if (WARN_ON(e_size + entry_offset > area->size))
-				return ERR_PTR(-EINVAL);
-
+		if (region->aux_base == aux_base || !aux_base) {
 			if (size != NULL)
-				*size = e_size;
-
-			return area->virt_base + entry_offset;
+				*size = le32_to_cpu(entry->size);
+			return region->virt_base + le32_to_cpu(entry->offset);
 		}
 	}
 
@@ -681,48 +510,26 @@ static void *qcom_smem_get_global(struct qcom_smem *smem,
 }
 
 static void *qcom_smem_get_private(struct qcom_smem *smem,
-				   struct smem_ptable_entry *entry,
+				   struct smem_partition_header *phdr,
+				   size_t cacheline,
 				   unsigned item,
 				   size_t *size)
 {
-	struct smem_partition_header *phdr;
 	struct smem_private_entry *e, *end;
-	void *item_ptr, *p_end;
-	u32 partition_size;
-	size_t cacheline;
-	u32 padding_data;
-	u32 e_size;
-
-	phdr = ptable_entry_to_phdr(entry);
-	partition_size = le32_to_cpu(entry->size);
-	p_end = (void *)phdr + partition_size;
-	cacheline = le32_to_cpu(entry->cacheline);
 
 	e = phdr_to_first_uncached_entry(phdr);
 	end = phdr_to_last_uncached_entry(phdr);
-
-	if (WARN_ON((void *)end > p_end))
-		return ERR_PTR(-EINVAL);
 
 	while (e < end) {
 		if (e->canary != SMEM_PRIVATE_CANARY)
 			goto invalid_canary;
 
 		if (le16_to_cpu(e->item) == item) {
-			if (size != NULL) {
-				 e_size = le32_to_cpu(e->size);
-				 padding_data = le16_to_cpu(e->padding_data);
-				if (e_size < partition_size
-						&& padding_data < e_size)
-					*size = e_size - padding_data;
-				else
-					return ERR_PTR(-EINVAL);
-			}
-			item_ptr = uncached_entry_to_item(e);
-			if (WARN_ON(item_ptr > p_end))
-				return ERR_PTR(-EINVAL);
+			if (size != NULL)
+				*size = le32_to_cpu(e->size) -
+					le16_to_cpu(e->padding_data);
 
-			return item_ptr;
+			return uncached_entry_to_item(e);
 		}
 
 		e = uncached_entry_next(e);
@@ -738,34 +545,21 @@ static void *qcom_smem_get_private(struct qcom_smem *smem,
 			goto invalid_canary;
 
 		if (le16_to_cpu(e->item) == item) {
-			if (size != NULL) {
-				e_size = le32_to_cpu(e->size);
-				padding_data = le16_to_cpu(e->padding_data);
+			if (size != NULL)
+				*size = le32_to_cpu(e->size) -
+					le16_to_cpu(e->padding_data);
 
-				if (e_size < partition_size
-				    && padding_data < e_size)
-					*size = e_size - padding_data;
-				else
-					return ERR_PTR(-EINVAL);
-			}
-
-			item_ptr = cached_entry_to_item(e);
-			if (WARN_ON(item_ptr > p_end))
-				return ERR_PTR(-EINVAL);
-
-			return item_ptr;
+			return cached_entry_to_item(e);
 		}
 
 		e = cached_entry_next(e, cacheline);
 	}
-	if (WARN_ON((void *)e > p_end))
-		return ERR_PTR(-EINVAL);
 
 	return ERR_PTR(-ENOENT);
 
 invalid_canary:
-	dev_err(smem->dev, "Found invalid canary in hosts %d:%d partition\n",
-			phdr->host0, phdr->host1);
+	dev_err(smem->dev, "Found invalid canary in hosts %hu:%hu partition\n",
+			le16_to_cpu(phdr->host0), le16_to_cpu(phdr->host1));
 
 	return ERR_PTR(-EINVAL);
 }
@@ -781,8 +575,9 @@ invalid_canary:
  */
 void *qcom_smem_get(unsigned host, unsigned item, size_t *size)
 {
-	struct smem_ptable_entry *entry;
+	struct smem_partition_header *phdr;
 	unsigned long flags;
+	size_t cacheln;
 	int ret;
 	void *ptr = ERR_PTR(-EPROBE_DEFER);
 
@@ -798,15 +593,18 @@ void *qcom_smem_get(unsigned host, unsigned item, size_t *size)
 	if (ret)
 		return ERR_PTR(ret);
 
-	if (host < SMEM_HOST_COUNT && __smem->ptable_entries[host]) {
-		entry = __smem->ptable_entries[host];
-		ptr = qcom_smem_get_private(__smem, entry, item, size);
-	} else if (__smem->global_partition_entry) {
-		entry = __smem->global_partition_entry;
-		ptr = qcom_smem_get_private(__smem, entry, item, size);
+	if (host < SMEM_HOST_COUNT && __smem->partitions[host]) {
+		phdr = __smem->partitions[host];
+		cacheln = __smem->cacheline[host];
+		ptr = qcom_smem_get_private(__smem, phdr, cacheln, item, size);
+	} else if (__smem->global_partition) {
+		phdr = __smem->global_partition;
+		cacheln = __smem->global_cacheline;
+		ptr = qcom_smem_get_private(__smem, phdr, cacheln, item, size);
 	} else {
 		ptr = qcom_smem_get_global(__smem, item, size);
 	}
+
 	hwspin_unlock_irqrestore(__smem->hwlock, &flags);
 
 	return ptr;
@@ -824,36 +622,23 @@ EXPORT_SYMBOL(qcom_smem_get);
 int qcom_smem_get_free_space(unsigned host)
 {
 	struct smem_partition_header *phdr;
-	struct smem_ptable_entry *entry;
 	struct smem_header *header;
 	unsigned ret;
 
 	if (!__smem)
 		return -EPROBE_DEFER;
 
-	if (host < SMEM_HOST_COUNT && __smem->ptable_entries[host]) {
-		entry = __smem->ptable_entries[host];
-		phdr = ptable_entry_to_phdr(entry);
-
+	if (host < SMEM_HOST_COUNT && __smem->partitions[host]) {
+		phdr = __smem->partitions[host];
 		ret = le32_to_cpu(phdr->offset_free_cached) -
 		      le32_to_cpu(phdr->offset_free_uncached);
-
-		if (ret > le32_to_cpu(entry->size))
-			return -EINVAL;
-	} else if (__smem->global_partition_entry) {
-		entry = __smem->global_partition_entry;
-		phdr = ptable_entry_to_phdr(entry);
-
+	} else if (__smem->global_partition) {
+		phdr = __smem->global_partition;
 		ret = le32_to_cpu(phdr->offset_free_cached) -
-			le32_to_cpu(phdr->offset_free_uncached);
-		if (ret > le32_to_cpu(entry->size))
-			return -EINVAL;
+		      le32_to_cpu(phdr->offset_free_uncached);
 	} else {
 		header = __smem->regions[0].virt_base;
 		ret = le32_to_cpu(header->available);
-
-		if (ret > __smem->regions[0].size)
-			return -EINVAL;
 	}
 
 	return ret;
@@ -905,7 +690,7 @@ static struct smem_ptable *qcom_smem_get_ptable(struct qcom_smem *smem)
 
 	ptable = smem->regions[0].virt_base + smem->regions[0].size - SZ_4K;
 	if (memcmp(ptable->magic, SMEM_PTABLE_MAGIC, sizeof(ptable->magic)))
-		return NULL;
+		return ERR_PTR(-ENOENT);
 
 	version = le32_to_cpu(ptable->version);
 	if (version != 1) {
@@ -916,7 +701,7 @@ static struct smem_ptable *qcom_smem_get_ptable(struct qcom_smem *smem)
 	return ptable;
 }
 
-static u32 qcom_smem_get_dynamic_item(struct qcom_smem *smem)
+static u32 qcom_smem_get_item_count(struct qcom_smem *smem)
 {
 	struct smem_ptable *ptable;
 	struct smem_info *info;
@@ -932,156 +717,147 @@ static u32 qcom_smem_get_dynamic_item(struct qcom_smem *smem)
 	return le16_to_cpu(info->num_items);
 }
 
+/*
+ * Validate the partition header for a partition whose partition
+ * table entry is supplied.  Returns a pointer to its header if
+ * valid, or a null pointer otherwise.
+ */
+static struct smem_partition_header *
+qcom_smem_partition_header(struct qcom_smem *smem,
+		struct smem_ptable_entry *entry, u16 host0, u16 host1)
+{
+	struct smem_partition_header *header;
+	u32 size;
+
+	header = smem->regions[0].virt_base + le32_to_cpu(entry->offset);
+
+	if (memcmp(header->magic, SMEM_PART_MAGIC, sizeof(header->magic))) {
+		dev_err(smem->dev, "bad partition magic %4ph\n", header->magic);
+		return NULL;
+	}
+
+	if (host0 != le16_to_cpu(header->host0)) {
+		dev_err(smem->dev, "bad host0 (%hu != %hu)\n",
+				host0, le16_to_cpu(header->host0));
+		return NULL;
+	}
+	if (host1 != le16_to_cpu(header->host1)) {
+		dev_err(smem->dev, "bad host1 (%hu != %hu)\n",
+				host1, le16_to_cpu(header->host1));
+		return NULL;
+	}
+
+	size = le32_to_cpu(header->size);
+	if (size != le32_to_cpu(entry->size)) {
+		dev_err(smem->dev, "bad partition size (%u != %u)\n",
+			size, le32_to_cpu(entry->size));
+		return NULL;
+	}
+
+	if (le32_to_cpu(header->offset_free_uncached) > size) {
+		dev_err(smem->dev, "bad partition free uncached (%u > %u)\n",
+			le32_to_cpu(header->offset_free_uncached), size);
+		return NULL;
+	}
+
+	return header;
+}
+
 static int qcom_smem_set_global_partition(struct qcom_smem *smem)
 {
 	struct smem_partition_header *header;
-	struct smem_ptable_entry *entry = NULL;
+	struct smem_ptable_entry *entry;
 	struct smem_ptable *ptable;
-	u32 host0, host1, size;
+	bool found = false;
 	int i;
 
-	ptable = qcom_smem_get_ptable(smem);
-	if (IS_ERR_OR_NULL(ptable))
-		return -EINVAL;
-
-	for (i = 0; i < le32_to_cpu(ptable->num_entries); i++) {
-		entry = &ptable->entry[i];
-		host0 = le16_to_cpu(entry->host0);
-		host1 = le16_to_cpu(entry->host1);
-
-		if (host0 == SMEM_GLOBAL_HOST && host0 == host1)
-			break;
-	}
-
-	if (!entry) {
-		dev_err(smem->dev, "Missing entry for global partition\n");
-		return -EINVAL;
-	}
-
-	if (!le32_to_cpu(entry->offset) || !le32_to_cpu(entry->size)) {
-		dev_err(smem->dev, "Invalid entry for global partition\n");
-		return -EINVAL;
-	}
-
-	if (smem->global_partition_entry) {
+	if (smem->global_partition) {
 		dev_err(smem->dev, "Already found the global partition\n");
 		return -EINVAL;
 	}
 
-	header = smem->regions[0].virt_base + le32_to_cpu(entry->offset);
-	host0 = le16_to_cpu(header->host0);
-	host1 = le16_to_cpu(header->host1);
+	ptable = qcom_smem_get_ptable(smem);
+	if (IS_ERR(ptable))
+		return PTR_ERR(ptable);
 
-	if (memcmp(header->magic, SMEM_PART_MAGIC, sizeof(header->magic))) {
-		dev_err(smem->dev, "Global partition has invalid magic\n");
+	for (i = 0; i < le32_to_cpu(ptable->num_entries); i++) {
+		entry = &ptable->entry[i];
+		if (!le32_to_cpu(entry->offset))
+			continue;
+		if (!le32_to_cpu(entry->size))
+			continue;
+
+		if (le16_to_cpu(entry->host0) != SMEM_GLOBAL_HOST)
+			continue;
+
+		if (le16_to_cpu(entry->host1) == SMEM_GLOBAL_HOST) {
+			found = true;
+			break;
+		}
+	}
+
+	if (!found) {
+		dev_err(smem->dev, "Missing entry for global partition\n");
 		return -EINVAL;
 	}
 
-	if (host0 != SMEM_GLOBAL_HOST && host1 != SMEM_GLOBAL_HOST) {
-		dev_err(smem->dev, "Global partition hosts are invalid\n");
+	header = qcom_smem_partition_header(smem, entry,
+				SMEM_GLOBAL_HOST, SMEM_GLOBAL_HOST);
+	if (!header)
 		return -EINVAL;
-	}
 
-	if (le32_to_cpu(header->size) != le32_to_cpu(entry->size)) {
-		dev_err(smem->dev, "Global partition has invalid size\n");
-		return -EINVAL;
-	}
-
-	size = le32_to_cpu(header->offset_free_uncached);
-	if (size > le32_to_cpu(header->size)) {
-		dev_err(smem->dev,
-			"Global partition has invalid free pointer\n");
-		return -EINVAL;
-	}
-
-	smem->global_partition_entry = entry;
+	smem->global_partition = header;
+	smem->global_cacheline = le32_to_cpu(entry->cacheline);
 
 	return 0;
 }
 
-static int qcom_smem_enumerate_partitions(struct qcom_smem *smem,
-					  unsigned int local_host)
+static int
+qcom_smem_enumerate_partitions(struct qcom_smem *smem, u16 local_host)
 {
 	struct smem_partition_header *header;
 	struct smem_ptable_entry *entry;
 	struct smem_ptable *ptable;
 	unsigned int remote_host;
-	u32 host0, host1;
+	u16 host0, host1;
 	int i;
 
 	ptable = qcom_smem_get_ptable(smem);
-	if (IS_ERR_OR_NULL(ptable))
+	if (IS_ERR(ptable))
 		return PTR_ERR(ptable);
 
 	for (i = 0; i < le32_to_cpu(ptable->num_entries); i++) {
 		entry = &ptable->entry[i];
-		host0 = le16_to_cpu(entry->host0);
-		host1 = le16_to_cpu(entry->host1);
-
-		if (host0 != local_host && host1 != local_host)
-			continue;
-
 		if (!le32_to_cpu(entry->offset))
 			continue;
-
 		if (!le32_to_cpu(entry->size))
 			continue;
 
+		host0 = le16_to_cpu(entry->host0);
+		host1 = le16_to_cpu(entry->host1);
 		if (host0 == local_host)
 			remote_host = host1;
-		else
+		else if (host1 == local_host)
 			remote_host = host0;
+		else
+			continue;
 
 		if (remote_host >= SMEM_HOST_COUNT) {
-			dev_err(smem->dev,
-				"Invalid remote host %d\n",
-				remote_host);
+			dev_err(smem->dev, "bad host %hu\n", remote_host);
 			return -EINVAL;
 		}
 
-		if (smem->ptable_entries[remote_host]) {
-			dev_err(smem->dev,
-				"Already found a partition for host %d\n",
-				remote_host);
+		if (smem->partitions[remote_host]) {
+			dev_err(smem->dev, "duplicate host %hu\n", remote_host);
 			return -EINVAL;
 		}
 
-		header = smem->regions[0].virt_base + le32_to_cpu(entry->offset);
-		host0 = le16_to_cpu(header->host0);
-		host1 = le16_to_cpu(header->host1);
-
-		if (memcmp(header->magic, SMEM_PART_MAGIC,
-			    sizeof(header->magic))) {
-			dev_err(smem->dev,
-				"Partition %d has invalid magic\n", i);
+		header = qcom_smem_partition_header(smem, entry, host0, host1);
+		if (!header)
 			return -EINVAL;
-		}
 
-		if (host0 != local_host && host1 != local_host) {
-			dev_err(smem->dev,
-				"Partition %d hosts are invalid\n", i);
-			return -EINVAL;
-		}
-
-		if (host0 != remote_host && host1 != remote_host) {
-			dev_err(smem->dev,
-				"Partition %d hosts are invalid\n", i);
-			return -EINVAL;
-		}
-
-		if (le32_to_cpu(header->size) != le32_to_cpu(entry->size)) {
-			dev_err(smem->dev,
-				"Partition %d has invalid size\n", i);
-			return -EINVAL;
-		}
-
-		if (le32_to_cpu(header->offset_free_uncached) > le32_to_cpu(header->size)) {
-			dev_err(smem->dev,
-				"Partition %d has invalid free pointer\n", i);
-			return -EINVAL;
-		}
-
-		smem->ptable_entries[remote_host] = entry;
+		smem->partitions[remote_host] = header;
+		smem->cacheline[remote_host] = le32_to_cpu(entry->cacheline);
 	}
 
 	return 0;
@@ -1092,6 +868,7 @@ static int qcom_smem_map_memory(struct qcom_smem *smem, struct device *dev,
 {
 	struct device_node *np;
 	struct resource r;
+	resource_size_t size;
 	int ret;
 
 	np = of_parse_phandle(dev->of_node, name, 0);
@@ -1104,13 +881,13 @@ static int qcom_smem_map_memory(struct qcom_smem *smem, struct device *dev,
 	of_node_put(np);
 	if (ret)
 		return ret;
+	size = resource_size(&r);
 
-	smem->regions[i].aux_base = (u32)r.start;
-	smem->regions[i].size = resource_size(&r);
-	smem->regions[i].virt_base = devm_ioremap_nocache(dev, r.start,
-							  resource_size(&r));
+	smem->regions[i].virt_base = devm_ioremap_wc(dev, r.start, size);
 	if (!smem->regions[i].virt_base)
 		return -ENOMEM;
+	smem->regions[i].aux_base = (u32)r.start;
+	smem->regions[i].size = size;
 
 	return 0;
 }
@@ -1124,10 +901,6 @@ static int qcom_smem_probe(struct platform_device *pdev)
 	int hwlock_id;
 	u32 version;
 	int ret;
-
-	hwlock_id = of_hwspin_lock_get_id(pdev->dev.of_node, 0);
-	if (hwlock_id < 0)
-		return -EPROBE_DEFER;
 
 	num_regions = 1;
 	if (of_find_property(pdev->dev.of_node, "qcom,rpm-msg-ram", NULL))
@@ -1162,7 +935,7 @@ static int qcom_smem_probe(struct platform_device *pdev)
 		ret = qcom_smem_set_global_partition(smem);
 		if (ret < 0)
 			return ret;
-		smem->item_count = qcom_smem_get_dynamic_item(smem);
+		smem->item_count = qcom_smem_get_item_count(smem);
 		break;
 	case SMEM_GLOBAL_HEAP_VERSION:
 		smem->item_count = SMEM_ITEM_COUNT;
@@ -1172,9 +945,17 @@ static int qcom_smem_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
+	BUILD_BUG_ON(SMEM_HOST_APPS >= SMEM_HOST_COUNT);
 	ret = qcom_smem_enumerate_partitions(smem, SMEM_HOST_APPS);
-	if (ret < 0)
+	if (ret < 0 && ret != -ENOENT)
 		return ret;
+
+	hwlock_id = of_hwspin_lock_get_id(pdev->dev.of_node, 0);
+	if (hwlock_id < 0) {
+		if (hwlock_id != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "failed to retrieve hwlock\n");
+		return hwlock_id;
+	}
 
 	smem->hwlock = hwspin_lock_request_specific(hwlock_id);
 	if (!smem->hwlock)
@@ -1182,11 +963,19 @@ static int qcom_smem_probe(struct platform_device *pdev)
 
 	__smem = smem;
 
+	smem->socinfo = platform_device_register_data(&pdev->dev, "qcom-socinfo",
+						      PLATFORM_DEVID_NONE, NULL,
+						      0);
+	if (IS_ERR(smem->socinfo))
+		dev_dbg(&pdev->dev, "failed to register socinfo device\n");
+
 	return 0;
 }
 
 static int qcom_smem_remove(struct platform_device *pdev)
 {
+	platform_device_unregister(__smem->socinfo);
+
 	hwspin_lock_free(__smem->hwlock);
 	__smem = NULL;
 
@@ -1211,7 +1000,6 @@ static struct platform_driver qcom_smem_driver = {
 
 static int __init qcom_smem_init(void)
 {
-	print_soc_version_info();
 	return platform_driver_register(&qcom_smem_driver);
 }
 arch_initcall(qcom_smem_init);

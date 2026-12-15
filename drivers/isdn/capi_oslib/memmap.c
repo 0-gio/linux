@@ -25,22 +25,19 @@
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0) && \
 	LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 168)
-#	define get_user_pages(start, len, gup_flags, pages) \
+#	define get_user_pages(start, len, gup_flags, pages, vmas) \
 		get_user_pages(current, current->mm, start, len, \
-				gup_flags, pages, NULL)
+				gup_flags, pages, vmas)
 #elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
-#	define get_user_pages(start, len, gup_flags, pages) \
+#	define get_user_pages(start, len, gup_flags, pages, vmas) \
 		get_user_pages(current, current->mm, start, len, \
 				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, NULL)
+				!!(gup_flags & FOLL_FORCE), pages, vmas)
 #elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
-#	define get_user_pages(start, len, gup_flags, pages) \
+#	define get_user_pages(start, len, gup_flags, pages, vmas) \
 		get_user_pages(start, len, \
 				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, NULL)
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
-#	define get_user_pages(start, len, gup_flags, pages) \
-		get_user_pages(start, len, gup_flags, pages, NULL)
+				!!(gup_flags & FOLL_FORCE), pages, vmas)
 #endif
 
 
@@ -127,7 +124,8 @@ static int capi_oslib_map_register_block(struct _adr_map *map)
 				(unsigned long)user_address, /*--- unsigned long start, ---*/
 				size, /*--- int len, ---*/
 				FOLL_WRITE, /*--- unsigned int gup_flags ---*/
-				P /*--- struct page **pages, ---*/
+				P, /*--- struct page **pages, ---*/
+				NULL /*--- struct vm_area_struct **vmas); ---*/
 				);
 	mmap_read_unlock(current->mm);
 
