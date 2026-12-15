@@ -61,20 +61,15 @@ void selinux_secmark_refcount_inc(void);
  *     existing SECMARK targets has been removed/flushed.
  */
 void selinux_secmark_refcount_dec(void);
-
-/**
- * selinux_is_enabled - is SELinux enabled?
- */
-bool selinux_is_enabled(void);
 #else
 
-static inline int selinux_string_to_sid(const char *str __attribute__ ((unused)), u32 *sid)
+static inline int selinux_string_to_sid(const char *str, u32 *sid)
 {
        *sid = 0;
        return 0;
 }
 
-static inline int selinux_secmark_relabel_packet_permission(u32 sid __attribute__ ((unused)))
+static inline int selinux_secmark_relabel_packet_permission(u32 sid)
 {
 	return 0;
 }
@@ -89,10 +84,6 @@ static inline void selinux_secmark_refcount_dec(void)
 	return;
 }
 
-static inline bool selinux_is_enabled(void)
-{
-	return false;
-}
 #endif	/* CONFIG_SECURITY_SELINUX */
 
 #endif /* _LINUX_SELINUX_H */

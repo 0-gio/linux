@@ -14,17 +14,6 @@
 
 KBUILD_DEFCONFIG := ip22_defconfig
 
-ifndef CONFIG_FUNCTION_TRACER
-cflags-y := \
- 			-freorder-blocks-and-partition \
-            -ffunction-sections \
-            -falign-functions=32 \
-            -falign-loops=32 \
-            -falign-jumps=32
-endif
-
-cflags-y += -fstrict-volatile-bitfields
-
 #
 # Select the object file format to substitute into the linker script.
 #
@@ -59,16 +48,7 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
-ifndef CONFIG_FUNCTION_TRACER
-ifndef CONFIG_MACH_AR7240
-### für GDB auskommentiert ###
-# cflags-y := -ffunction-sections
-endif
-ifndef CONFIG_PROFILING
-### für GDB auskommentiert ###
-# cflags-y := -ffunction-sections
-endif
-endif # CONFIG_FUNCTION_TRACER
+cflags-y := -ffunction-sections
 cflags-y += $(call cc-option, -mno-check-zero-division)
 
 ifdef CONFIG_32BIT
@@ -133,34 +113,18 @@ cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
 #
 # CPU-dependent compiler/assembler options for optimization.
 #
-
-# Compilation flags for Fusiv MIPS1 LX4189 architecture
-ifdef CONFIG_MACH_FUSIV_MIPS1
-cflags-$(CONFIG_CPU_R3000)	+= $(call cc-option,-march=lx4189,-mcpu=mips1)
-else
 cflags-$(CONFIG_CPU_R3000)	+= -march=r3000
-endif
 cflags-$(CONFIG_CPU_TX39XX)	+= -march=r3900
 cflags-$(CONFIG_CPU_R6000)	+= -march=r6000 -Wa,--trap
 cflags-$(CONFIG_CPU_R4300)	+= -march=r4300 -Wa,--trap
 cflags-$(CONFIG_CPU_VR41XX)	+= -march=r4100 -Wa,--trap
 cflags-$(CONFIG_CPU_R4X00)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_TX49XX)	+= -march=r4600 -Wa,--trap
-# only gcc >= 4.4 have the loongson-specific support
-cflags-$(CONFIG_CPU_LOONGSON2)	+= -Wa,--trap
-cflags-$(CONFIG_CPU_LOONGSON2E) += \
-	$(call cc-option,-march=loongson2e,-march=r4600)
-
+cflags-$(CONFIG_CPU_LOONGSON2)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R1)	+= $(call cc-option,-march=mips32,-mips32 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=mips32r2,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_24K)	+= $(call cc-option,-march=24kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=24kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_34K)	+= $(call cc-option,-march=34kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=34kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_74K)	+= $(call cc-option,-march=74kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=74kc -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R1)	+= $(call cc-option,-march=mips64,-mips64 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
 			-Wa,-mips64 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R2)	+= $(call cc-option,-march=mips64r2,-mips64r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
@@ -203,45 +167,11 @@ libs-$(CONFIG_ARC)		+= arch/mips/fw/arc/
 libs-$(CONFIG_CFE)		+= arch/mips/fw/cfe/
 libs-$(CONFIG_SNIPROM)		+= arch/mips/fw/sni/
 libs-y				+= arch/mips/fw/lib/
+libs-$(CONFIG_SIBYTE_CFE)	+= arch/mips/sibyte/cfe/
 
 #
 # Board-dependent options and extra files
 #
-
-#
-# Fusiv MIPS32 core
-#
-core-$(CONFIG_MACH_FUSIV_MIPS32)	+= arch/mips/fusiv/fusiv_mips32/
-cflags-$(CONFIG_MACH_FUSIV_MIPS32)	+= -I$(srctree)/arch/mips/include/asm/mach-fusiv
-load-$(CONFIG_MACH_FUSIV_MIPS32)	+= 0xffffffff80010000
-ifdef CONFIG_MACH_FUSIV_MIPS32
-adiimage: vmlinux
-	$(Q)$(MAKE) $(build)=arch/mips/fusiv/fusiv_mips32/bootimg $@
-endif
-
-#
-# Fusiv MIPS1 LX4189 core
-#
-# core-$(CONFIG_MACH_FUSIV_MIPS1)		+= arch/mips/fusiv/fusiv_mips1_lexra/
-# cflags-$(CONFIG_MACH_FUSIV_MIPS1)	+= -I$(srctree)/arch/mips/include/asm/mach-fusiv
-# load-$(CONFIG_MACH_FUSIV_MIPS1)		+= 0xffffffff80010000
-# ifdef CONFIG_MACH_FUSIV_MIPS1
-# adiimage: vmlinux
-# 	$(Q)$(MAKE) $(build)=arch/mips/fusiv/fusiv_mips1_lexra/bootimg $@
-# endif
-
-# Texas Instruments AR7
-#
-core-$(CONFIG_AR7)		+= arch/mips/ar7/
-cflags-$(CONFIG_AR7)		+= -I$(srctree)/arch/mips/include/asm/mach-ar7
-load-$(CONFIG_AR7)		+= 0xffffffff94100000
-
-#
-# Texas Instruments UR8
-#
-core-$(CONFIG_MIPS_UR8)		+= arch/mips/ur8/
-cflags-$(CONFIG_MIPS_UR8)	+= -I$(srctree)/arch/mips/include/asm/mach-ur8
-load-$(CONFIG_MIPS_UR8)		+= 0xffffffff94100000
 
 #
 # Acer PICA 61, Mips Magnum 4000 and Olivetti M700.
@@ -254,6 +184,7 @@ load-$(CONFIG_MACH_JAZZ)	+= 0xffffffff80080000
 # Common Alchemy Au1x00 stuff
 #
 core-$(CONFIG_SOC_AU1X00)	+= arch/mips/alchemy/common/
+cflags-$(CONFIG_SOC_AU1X00)	+= -I$(srctree)/arch/mips/include/asm/mach-au1x00
 
 #
 # AMD Alchemy Pb1000 eval board
@@ -351,10 +282,6 @@ load-$(CONFIG_MIPS_MTX1)	+= 0xffffffff80100000
 libs-$(CONFIG_MIPS_XXS1500)	+= arch/mips/alchemy/xxs1500/
 load-$(CONFIG_MIPS_XXS1500)	+= 0xffffffff80100000
 
-# must be last for Alchemy systems for GPIO to work properly
-cflags-$(CONFIG_SOC_AU1X00)	+= -I$(srctree)/arch/mips/include/asm/mach-au1x00
-
-
 #
 # Cobalt Server
 #
@@ -378,12 +305,11 @@ cflags-$(CONFIG_WR_PPMC)		+= -I$(srctree)/arch/mips/include/asm/mach-wrppmc
 load-$(CONFIG_WR_PPMC)		+= 0xffffffff80100000
 
 #
-# Loongson family
+# lemote fulong mini-PC board
 #
-core-$(CONFIG_MACH_LOONGSON) +=arch/mips/loongson/
-cflags-$(CONFIG_MACH_LOONGSON) += -I$(srctree)/arch/mips/include/asm/mach-loongson \
-                    -mno-branch-likely
-load-$(CONFIG_LEMOTE_FULOONG2E) +=0xffffffff80100000
+core-$(CONFIG_LEMOTE_FULONG) +=arch/mips/lemote/lm2e/
+load-$(CONFIG_LEMOTE_FULONG) +=0xffffffff80100000
+cflags-$(CONFIG_LEMOTE_FULONG) += -I$(srctree)/arch/mips/include/asm/mach-lemote
 
 #
 # MIPS Malta board
@@ -392,10 +318,6 @@ core-$(CONFIG_MIPS_MALTA)	+= arch/mips/mti-malta/
 cflags-$(CONFIG_MIPS_MALTA)	+= -I$(srctree)/arch/mips/include/asm/mach-malta
 load-$(CONFIG_MIPS_MALTA)	+= 0xffffffff80100000
 all-$(CONFIG_MIPS_MALTA)	:= vmlinux.bin
-
-ifeq ($(CONFIG_LANTIQ),y)
--include $(srctree)/arch/mips/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)
 
 #
 # MIPS SIM
@@ -629,13 +551,6 @@ cflags-$(CONFIG_BCM47XX)	+= -I$(srctree)/arch/mips/include/asm/mach-bcm47xx
 load-$(CONFIG_BCM47XX)		:= 0xffffffff80001000
 
 #
-# Broadcom BCM63XX boards
-#
-core-$(CONFIG_BCM63XX)		+= arch/mips/bcm63xx/
-cflags-$(CONFIG_BCM63XX)	+= -I$(srctree)/arch/mips/include/asm/mach-bcm63xx/
-load-$(CONFIG_BCM63XX)		:= 0xffffffff80010000
-
-#
 # SNI RM
 #
 core-$(CONFIG_SNI_RM)		+= arch/mips/sni/
@@ -688,56 +603,18 @@ else
 load-$(CONFIG_CPU_CAVIUM_OCTEON) 	+= 0xffffffff81100000
 endif
 
-# Atheros Ar7240 (Virian alte Version)
-#
-core-$(CONFIG_MACH_AR7240)	+= arch/mips/ar7240/
-cflags-$(CONFIG_MACH_AR7240)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240 
-load-$(CONFIG_MACH_AR7240)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-
-# Atheros Ar724x (Virian, Python)
-#
-core-$(CONFIG_MACH_AR724x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-load-$(CONFIG_MACH_AR724x)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-# Atheros Ar933x (Hornet)
-#
-core-$(CONFIG_MACH_AR933x)	+= arch/mips/atheros/
-load-$(CONFIG_MACH_AR933x)	+= 0xffffffff80002000
-cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-#
-
-# Atheros Ar934x (Wasp)
-#
-core-$(CONFIG_MACH_AR934x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
-#
-
-# QCA955x (Scorpion)
-#
-core-$(CONFIG_MACH_QCA955x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_QCA955x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-load-$(CONFIG_MACH_QCA955x)	+= 0xffffffff80002000
-#
-
-##Atheros Ar7100 ( Hydra )
-#
-core-$(CONFIG_MACH_AR7100)    += arch/mips/ar7100/
-load-$(CONFIG_MACH_AR7100)    += 0x80002000
-cflags-$(CONFIG_MACH_AR7100)  += -I$(srctree)/arch/mips/include/asm/mach-ar7100
-
 cflags-y			+= -I$(srctree)/arch/mips/include/asm/mach-generic
-
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
+
+ifdef CONFIG_32BIT
+ifdef CONFIG_CPU_LITTLE_ENDIAN
+JIFFIES			= jiffies_64
+else
+JIFFIES			= jiffies_64 + 4
+endif
+else
+JIFFIES			= jiffies_64
+endif
 
 #
 # Automatically detect the build format. By default we choose
@@ -762,9 +639,8 @@ ifdef CONFIG_64BIT
 endif
 
 KBUILD_AFLAGS	+= $(cflags-y)
-KBUILD_CFLAGS	+= $(cflags-y)
-KBUILD_CPPFLAGS += -D"VMLINUX_LOAD_ADDRESS=$(load-y)"
-KBUILD_CPPFLAGS += -D"DATAOFFSET=$(if $(dataoffset-y),$(dataoffset-y),0)"
+KBUILD_CFLAGS	+= $(cflags-y) \
+			-D"VMLINUX_LOAD_ADDRESS=$(load-y)"
 
 LDFLAGS			+= -m $(ld-emul)
 
@@ -779,6 +655,18 @@ endif
 
 OBJCOPYFLAGS		+= --remove-section=.reginfo
 
+#
+# Choosing incompatible machines durings configuration will result in
+# error messages during linking.  Select a default linkscript if
+# none has been choosen above.
+#
+
+CPPFLAGS_vmlinux.lds := \
+	$(KBUILD_CFLAGS) \
+	-D"LOADADDR=$(load-y)" \
+	-D"JIFFIES=$(JIFFIES)" \
+	-D"DATAOFFSET=$(if $(dataoffset-y),$(dataoffset-y),0)"
+
 head-y := arch/mips/kernel/head.o arch/mips/kernel/init_task.o
 
 libs-y			+= arch/mips/lib/
@@ -786,9 +674,6 @@ libs-y			+= arch/mips/lib/
 core-y			+= arch/mips/kernel/ arch/mips/mm/ arch/mips/math-emu/
 
 drivers-$(CONFIG_OPROFILE)	+= arch/mips/oprofile/
-
-# suspend and hibernation support
-drivers-$(CONFIG_PM)	+= arch/mips/power/
 
 ifdef CONFIG_LASAT
 rom.bin rom.sw: vmlinux
@@ -822,15 +707,6 @@ vmlinux.ecoff: $(vmlinux-32)
 
 vmlinux.srec: $(vmlinux-32)
 	+@$(call makeboot,$@)
-
-uImage.lzma: $(vmlinux-32)
-	+@$(call makeboot,LOADADDR=$(load-y) $@)
-
-uImage.bzip2: $(vmlinux-32)
-	+@$(call makeboot,LOADADDR=$(load-y) $@)
-
-uImage.gzip: $(vmlinux-32)
-	+@$(call makeboot,LOADADDR=$(load-y) $@)
 
 CLEAN_FILES += vmlinux.ecoff \
 	       vmlinux.srec
