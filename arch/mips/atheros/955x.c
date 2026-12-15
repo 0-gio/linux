@@ -405,6 +405,8 @@ int ath_platform_init(void)
 		return ret;
 	}
 
+	ath_reg_rmw_set(ATH_RESET, ATH_RESET_USB_PHY | ATH_RESET_USB_HOST | ATH_RESET_USB_PHY_ANALOG | ATH_RESET_USB_PHY_PLL_PWD_EXT);
+
 	return 0;
 }
 

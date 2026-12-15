@@ -72,6 +72,10 @@
 #define MAX_LEN                                 12
 #define MAX_READ_COUNT                          10
 
+/* Timeouts */
+#define ATH_I2C_MAX_TIMEOUT                     500
+#define ATH_I2C_WAITQUEUE_TIMEOUT_MS            5000
+
 /*RX/TX Data Buffer and Command Register*/
 #define ATH_I2C_CMD_READ                        (0x1 << 8)
 #define ATH_I2C_DAT_MASK                        0xff

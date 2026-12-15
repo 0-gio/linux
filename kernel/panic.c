@@ -31,8 +31,6 @@
 
 #ifdef CONFIG_TFFS_PANIC_LOG
 #include <linux/tffs.h>
-unsigned int tffs_panic_log_suppress = 0;
-EXPORT_SYMBOL(tffs_panic_log_suppress);
 #endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 int panic_on_oops = 1;
 static unsigned long tainted_mask;
@@ -109,36 +107,7 @@ NORET_TYPE void panic(const char * fmt, ...)
 	smp_send_stop();
 
 #ifdef CONFIG_TFFS_PANIC_LOG
-    if(tffs_panic_log_suppress == 0) {
-        unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
-        char *buf;
-        unsigned long end;
-        unsigned long anzahl;
-        unsigned long len = printk_get_buffer(&buf, &end, &anzahl);
-        struct timespec uptime;
-        static char time_stamp_buf[sizeof("UPTIME: \n") + 10 + sizeof("PANIC LOG VERSION 2.0\n")];
-        unsigned long time_stamp_buf_len;
-
-        tffs_panic_log_suppress = 1;
-        tffs_panic_log_open();
-        do_posix_clock_monotonic_gettime(&uptime);
-        monotonic_to_bootbased(&uptime);
-        time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\nPANIC LOG VERSION 2.0\n", (unsigned long) uptime.tv_sec);
-        tffs_panic_log_write(time_stamp_buf, time_stamp_buf_len + 1);
-#if defined(CONFIG_AVM_WATCHDOG)
-        AVM_WATCHDOG_emergency_retrigger();
-#endif
-        if(anzahl < len) {  /*--- alles im Buffer ---*/
-            tffs_panic_log_write(buf, anzahl);
-        } else {
-            tffs_panic_log_write(buf + end, len - end);
-#if defined(CONFIG_AVM_WATCHDOG)
-            AVM_WATCHDOG_emergency_retrigger();
-#endif
-            tffs_panic_log_write(buf, end);
-        }
-        tffs_panic_log_close();
-    }
+	tffs_panic_log_printkbuf();
 #endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
 

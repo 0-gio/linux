@@ -10,7 +10,10 @@ choice
 	  Select ifx pci express phy clock mode by default.
 	config IFX_PCIE_PHY_36MHZ_MODE
 	    bool "36MHz"
-	
+	    
+	config IFX_PCIE_PHY_36MHZ_SSC_MODE
+	    bool "36MHz SSC mode"
+
 	config IFX_PCIE_PHY_25MHZ_MODE
 	    bool "25MHz"
 
@@ -19,23 +22,23 @@ choice
 endchoice
 
 config IFX_PCIE_1ST_CORE
-	bool "IFX PCIE CORE 0 Support"
+	bool "IFX PCIE Core 0 Support"
 	depends on IFX_PCIE
 	default y
 
 config IFX_PCIE_HW_SWAP
-	bool "IFX PCIE Core 0 CFG/IO/MEM Hardware Swap Support"
+	bool "IFX PCIE Core 0 Outbound Hardware Swap Support"
 	depends on IFX_PCIE_1ST_CORE
 	default y
 	---help---
-	  This will enable PCIe Core 0 configuration, io/memory space swap. EP register read/write must swap
+	  This will enable PCIe Core 0 Outbound hardware swap. It should be enabled together with PCI
 
 config IFX_PCIE_INBOUND_NO_HW_SWAP
 	bool "IFX PCIE Core 0 Inbound Hardware Swap disabled"
 	depends on IFX_PCIE_1ST_CORE
 	default n
 	---help---
-	  This will disable PCIe Core 0 Inbound Hardware Swap. It should be only used together with VRX218
+	  This will disable PCIe Core 0 Inbound Hardware Swap. It should be only used together with VRX318
 
 
 config IFX_PCIE_VR9_A11_HRST
@@ -54,15 +57,37 @@ config IFX_PCIE_2ND_CORE
 	  This will enable 2nd PCIe RC support
 
 config IFX_PCIE1_HW_SWAP
-	bool "IFX PCIE Core 1 CFG/IO/MEM Hardware Swap Support"
+	bool "IFX PCIE Core 1 Outbound Hardware Swap Support"
 	depends on IFX_PCIE_2ND_CORE
 	default n
 	---help---
-	  This will enable PCIe Core 1 configuration, io/memory space swap. EP register read/write must swap
+	  This will enable PCIe Core 1 Outbound data swap. It should be enabled together with PCI
 
 config IFX_PCIE1_INBOUND_NO_HW_SWAP
 	bool "IFX PCIE Core 1 Inbound Hardware Swap Disabled"
 	depends on IFX_PCIE_2ND_CORE
 	default n
 	---help---
-	  This will disable PCIe Core 1 Inbound Hardware Swap. It should be only used together with VRX218
+	  This will disable PCIe Core 1 Inbound Hardware Swap. It should be only used together with VRX318
+
+
+config IFX_PCIE_3RD_CORE
+	bool "IFX PCIE Core 2 Support"
+	depends on IFX_PCIE && AR10
+	default n
+	---help---
+	  This will enable 3nd PCIe RC support
+
+config IFX_PCIE2_HW_SWAP
+	bool "IFX PCIE Core 2 Outbound Hardware Swap Support"
+	depends on IFX_PCIE_3RD_CORE
+	default n
+	---help---
+	  This will enable PCIe Core 2 Outbound data swap. EP register read/write must swap
+
+config IFX_PCIE2_INBOUND_NO_HW_SWAP
+	bool "IFX PCIE Core 2 Inbound Hardware Swap Disabled"
+	depends on IFX_PCIE_3RD_CORE
+	default n
+	---help---
+	  This will disable PCIe Core 2 Inbound Hardware Swap. It should be only used together with VRX218

@@ -256,9 +256,13 @@ void yaffs_handle_chunk_error(struct yaffs_dev *dev,
 		bi->gc_prioritise = 1;
 		dev->has_pending_prioritised_gc = 1;
 
+#if 0
         if(ecc_result == YAFFS_ECC_RESULT_UNFIXED) {
             bi->chunk_error_strikes++;
         }
+#else
+        bi->chunk_error_strikes++;
+#endif
 
 		if (bi->chunk_error_strikes > 3) {
 			bi->needs_retiring = 1;	/* Too many stikes, so retire */

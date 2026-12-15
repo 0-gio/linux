@@ -258,11 +258,12 @@ late_initcall(ifx_system_gpio_setup);
 unsigned int ifx_reboot_status;
 
 int get_reboot_status(void) {
-    static char Buffer[512];
+    char Buffer[512];
     volatile unsigned char *mailbox = (volatile unsigned char *)(0xA1000000 - 512);
     memcpy(Buffer, (void *)mailbox, 512);
     Buffer[511] = '\0';
-    printk("Reboot Status: %s\n", Buffer);
+    
+    /*--- printk("Reboot Status: '%s'\n", filter_buf(Buffer)); ---*/
 
     if(!strcmp(Buffer, UPDATE_REBOOT_STATUS_TEXT)) {
         printk("Reboot Status is: FW-Update\n");

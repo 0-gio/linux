@@ -27,8 +27,15 @@ struct _infineon_irq_index {
     [INT_NUM_IM0_IRL8   ] = { .cpu_used = 1, .name = "MPS Global", .second = 0, .func = NULL, .cpu_mask = 2 },
     [INT_NUM_IM0_IRL9   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM0_IRL10  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
+
+#if defined(CONFIG_SMP)
+    [INT_NUM_IM0_IRL11  ] = { .cpu_used = 1, .name = "USB0-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
+    [INT_NUM_IM0_IRL12  ] = { .cpu_used = 1, .name = "USB1-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
+#else    
     [INT_NUM_IM0_IRL11  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM0_IRL12  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
+#endif
+
     [INT_NUM_IM0_IRL13  ] = { .cpu_used = 1, .name = "DMA FCC", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL14  ] = { .cpu_used = 1, .name = "SPI Rx", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL15  ] = { .cpu_used = 1, .name = "SPI Tx", .second = 0, .func = NULL, .cpu_mask = 3 },

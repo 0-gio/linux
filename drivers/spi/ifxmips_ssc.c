@@ -146,11 +146,12 @@ typedef struct {
     void (*free) (unsigned int irq, void *dev_id);
 } ifx_ssc_int_wrapper_t;
 
-
+#if defined(CONFIG_AR9)
 static ifx_ssc_int_wrapper_t ifx_ssc_int_wrapper = {
     .request  = request_irq,
     .free     = free_irq,
 };
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 
 /**
  * \fn static INLINE void ifx_ssc_raise_fake_irq(struct ifx_ssc_port *port, unsigned int irq)
@@ -161,6 +162,7 @@ static ifx_ssc_int_wrapper_t ifx_ssc_int_wrapper = {
  * \return  none
  * \ingroup IFX_SSC_INTERNAL
  */
+#if defined(CONFIG_AR9)
 static INLINE void 
 ifx_ssc_raise_fake_irq(struct ifx_ssc_port *port, unsigned int irq)
 {
@@ -173,6 +175,7 @@ ifx_ssc_raise_fake_irq(struct ifx_ssc_port *port, unsigned int irq)
     ifx_icu_irsr_set(irq);
     spin_unlock_irqrestore(&port->ssc_irq_lock, flags);
 }
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 
 /**
  * \fn static void  ifx_ssc_start_tasklet(struct ifx_ssc_port *port)
@@ -208,10 +211,16 @@ ifx_ssc_start_tasklet(struct ifx_ssc_port *port)
             IFX_SSC_PRINT(port, SSC_MSG_TASKLET, "%s should never happen\n", __func__);
         }
     }
+#if defined(CONFIG_AR9)
     else { /* Process  context */
         IFX_SSC_PRINT(port, SSC_MSG_THREAD, "%s process schedule\n", __func__);
         ifx_ssc_raise_fake_irq(port, port->ssc_fake_irq);
     }
+#else
+    else { /* Process  context */
+        printk(KERN_ERR "{%s} no IRQ to continue process context\n", __func__);
+    }
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 }
 
 /**
@@ -224,6 +233,7 @@ ifx_ssc_start_tasklet(struct ifx_ssc_port *port)
  * \return  IRQ_HANDLED irq has been handled.
  * \ingroup IFX_SSC_INTERNAL
  */
+#if defined(CONFIG_AR9)
 static irqreturn_t
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,19)
 ifx_ssc_fake_isr (int irq, void *dev_id)
@@ -238,6 +248,7 @@ ifx_ssc_fake_isr (int irq, void *dev_id, struct pt_regs *regs)
     ifx_ssc_start_tasklet(port);
     return IRQ_HANDLED;
 }
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 
 #ifdef CONFIG_IFX_SPI_DEBUG
 /**
@@ -3911,12 +3922,14 @@ ifx_ssc_init(void)
         IFX_SSC_SET_CLC(reg, port);
         
         port->ssc_fake_irq = IFX_SSC_FAKE_IRQ_NO;
+#if defined(CONFIG_AR9)
         ret_val = ifx_ssc_int_wrapper.request(port->ssc_fake_irq, ifx_ssc_fake_isr,
                       IRQF_DISABLED, "ifx_ssc_tx", port);
         if (ret_val) {
             printk(KERN_ERR "%s: unable to get irq %d\n", __func__, port->ssc_fake_irq);
             goto errout5;
         }   
+#endif /*--- #if defined(CONFIG_AR9) ---*/
         /* Disable SSC module level real hardware interrupts */
         IFX_SSC_SET_IRN_EN(0, port);
         
@@ -3942,8 +3955,10 @@ ifx_ssc_init(void)
     return 0;
 
 errout6:
+#if defined(CONFIG_AR9)
     ifx_ssc_int_wrapper.free(port->ssc_fake_irq, port);
 errout5:
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 #ifdef IFX_SSC_DMA_SUPPORT
     kfree(port->dma_orig_rxbuf);
 errout4:
@@ -3989,7 +4004,9 @@ ifx_ssc_exit (void)
             return;
         }
         IFX_SSC_SEM_UNLOCK(port->dev_sem);
+#if defined(CONFIG_AR9)
         ifx_ssc_int_wrapper.free(port->ssc_fake_irq, port);
+#endif /*--- #if defined(CONFIG_AR9) ---*/
     #ifdef CONFIG_IFX_SPI_ASYNCHRONOUS
         tasklet_kill(&port->ssc_txrxq);
     #else

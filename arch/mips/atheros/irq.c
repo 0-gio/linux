@@ -31,6 +31,9 @@
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#if defined(CONFIG_AVM_POWER) 
+#include <linux/avm_power.h>
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 /*
  * dummy irqaction, so that interrupt controller cascading can work. Basically
  * when one IC is connected to another, this will be used to enable to Parent
@@ -200,7 +203,6 @@ static void ath_dispatch_gpio_intr(void)
 	ath_misc_irq_enable(ATH_MISC_IRQ_GPIO);
 }
 
-extern int cpu_wait_end(void);
 /*------------------------------------------------------------------------------------------*\
  * Dispatch interrupts.
  * XXX: This currently does not prioritize except in calling order. Eventually
@@ -217,7 +219,9 @@ asmlinkage void plat_irq_dispatch(void)
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
-    cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
     ath_workaround_nmi_check_cpugrant();   
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
@@ -231,7 +235,7 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         unsigned int irq = ATH_CPU_IRQ_TIMER;
         if(first) {
-            avm_simple_profiling(&regs, irq);
+            avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
             first = 0;
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
@@ -247,7 +251,7 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         unsigned int irq = ATH_CPU_IRQ_WLAN;
         if(first) {
-            avm_simple_profiling(&regs, irq);
+            avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
             first = 0;
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
@@ -262,7 +266,7 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         unsigned int irq = ATH_CPU_IRQ_GE0;
         if(first) {
-            avm_simple_profiling(&regs, irq);
+            avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
             first = 0;
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
@@ -276,7 +280,7 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         unsigned int irq = ATH_CPU_IRQ_GE1;
         if(first) {
-            avm_simple_profiling(&regs, irq);
+            avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
             first = 0;
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
@@ -290,7 +294,7 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         unsigned int irq = ATH_CPU_IRQ_USB;
         if(first) {
-            avm_simple_profiling(&regs, irq);
+            avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
             first = 0;
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);

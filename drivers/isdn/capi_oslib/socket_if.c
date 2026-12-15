@@ -74,7 +74,7 @@ static void capi_oslib_socket_get(void* arg);
 #else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 static void capi_oslib_socket_get(struct work_struct *work);
 #endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-
+static unsigned int capi_oslib_init_done; 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static inline struct net_device *capi_device(void)
@@ -220,12 +220,12 @@ static void capi_oslib_socket_put
                 /*--- printk(KERN_DEBUG "capi_oslib_socket_put: got RCAPI_TYPE_APPL_END\n"); ---*/
                 skb_pull(skb, sizeof(struct rcapihdr)); /* strip headers */
                 /*--- printk(KERN_DEBUG "capi_oslib: appending to recombine buffer\n"); ---*/
-                if (conn->recombine_len + rhdr->len < RCAPI_SEND_BUFSIZ) {
+                if (conn->recombine_buffer && (conn->recombine_len + rhdr->len < RCAPI_SEND_BUFSIZ)) {
                     memcpy(&conn->recombine_buffer[conn->recombine_len], skb->data, rhdr->len);
                     conn->recombine_len = 0;
                     buffer = conn->recombine_buffer;
                 } else {
-                    __printk(KERN_ERR "capi_oslib: recombine_buffer too small!\n");
+                    printk(KERN_ERR "capi_oslib: recombine_buffer too small!\n");
                     conn->recombine_len = 0;
                     break;
                 }
@@ -857,18 +857,23 @@ void capi_oslib_socket_init(void)
     dev_add_pack(&rcapi_packet_type);
     /*--- kernel_thread(capi_oslib_socket_accept_thread, NULL, 0); ---*/
     capi_remote_put_workqueue = create_workqueue("capi_remote_put");
+    capi_oslib_init_done = 1;
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void capi_oslib_socket_release(void)
 {
+    if(capi_oslib_init_done == 0) {
+        return;
+    }
+    capi_oslib_init_done = 0;
 #if 0
     if (capi_socket) {
         sock_release(capi_socket);
         capi_socket = NULL;
     }
 #endif
-    unregister_netdevice_notifier(&capi_oslib_netdev_notifier);
     dev_remove_pack(&rcapi_packet_type);
+    unregister_netdevice_notifier(&capi_oslib_netdev_notifier);
 }

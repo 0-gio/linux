@@ -59,6 +59,7 @@
 #elif defined(CONFIG_AR10)
 #define GFS_ADD1                                                      (VR9_RCU_BASE_ADDR + 0x58)
 #define GFS_ADD2                                                      (VR9_RCU_BASE_ADDR + 0xAC)
+#define GFS_ADD3                                                      (VR9_RCU_BASE_ADDR + 0x264)
 #endif
 
 #define VR9_PMU_BASE_ADDR                   (0xBF102000)

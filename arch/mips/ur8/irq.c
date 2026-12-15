@@ -31,6 +31,9 @@
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#if defined(CONFIG_AVM_POWER) 
+#include <linux/avm_power.h>
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #define EXCEPT_OFFSET	0x80
 #define PACE_OFFSET	0xA0
@@ -313,18 +316,21 @@ static void ur8_cascade(void) {
  * Wenn wie hier nun geloest C55-Irq hoehere Prio, kann erst ein Lock > 8 msec zum Verlust von C55-Irqs
  * fuehren!
 \*------------------------------------------------------------------------------------------*/
-extern int cpu_wait_end(void);
 asmlinkage void plat_irq_dispatch(void) {
 	unsigned int pending = read_c0_status() & read_c0_cause() & ST0_IM;
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     struct pt_regs regs;
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-    cpu_wait_end();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_enter_irqcontext((unsigned int)regs.cp0_epc);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
     if(pending & STATUSF_IP2) {		/* int0 hardware line */
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         int irq = 2;
-        avm_simple_profiling(&regs, irq);
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		ur8_cascade();
@@ -334,7 +340,6 @@ asmlinkage void plat_irq_dispatch(void) {
     } else if (pending & STATUSF_IP7) {		/* cpu timer */
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         int irq = 7;
-        avm_simple_profiling(&regs, irq);
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		do_IRQ(7);

@@ -925,7 +925,7 @@ static unsigned long isolate_lru_pages(unsigned long nr_to_scan,
 		unsigned long page_pfn;
 		int zone_id;
 
-		page = lru_to_page(src);    
+		page = lru_to_page(src);
 #if 0
         if(prev_page && (prev_page + 1 == page)) {
             printk(KERN_ERR "[in order]\n");
@@ -1062,12 +1062,12 @@ static unsigned long isolate_pages_global(unsigned long nr,
     printk(KERN_ERR "[%s/%pF] %s\n",
 
             __FUNCTION__, __builtin_return_address(0),
-	lru == LRU_INACTIVE_ANON  ? "LRU_INACTIVE_ANON" : 
-	lru == LRU_ACTIVE_ANON  ? "LRU_ACTIVE_ANON" : 
-	lru == LRU_INACTIVE_FILE  ? "LRU_INACTIVE_FILE" : 
-	lru == LRU_ACTIVE_FILE  ? "LRU_ACTIVE_FILE" : 
-	lru == LRU_UNEVICTABLE  ? "LRU_UNEVICTABLE" : 
-	lru == NR_LRU_LISTS  ? "NR_LRU_LISTS" : "unknown");
+    lru == LRU_INACTIVE_ANON  ? "LRU_INACTIVE_ANON" : 
+    lru == LRU_ACTIVE_ANON  ? "LRU_ACTIVE_ANON" : 
+    lru == LRU_INACTIVE_FILE  ? "LRU_INACTIVE_FILE" : 
+    lru == LRU_ACTIVE_FILE  ? "LRU_ACTIVE_FILE" : 
+    lru == LRU_UNEVICTABLE  ? "LRU_UNEVICTABLE" : 
+    lru == NR_LRU_LISTS  ? "NR_LRU_LISTS" : "unknown");
 #endif
 
 	return isolate_lru_pages(nr, &z->lru[lru].list, dst, scanned, order,
@@ -1565,7 +1565,7 @@ static int inactive_file_is_low_global(struct zone *zone)
      * nicht 1:1 sondern 1:2 gehalten.
     \*--------------------------------------------------------------------------------------*/
     /*--- printk(KERN_ERR "[%s] is %slow\n", __FUNCTION__, ((active >> 1) > inactive) ? "" : "not "); ---*/
-	return ((active >> 1) > inactive);
+    return ((active >> 1) > inactive);
 #else
 	return (active > inactive);
 #endif
@@ -2337,6 +2337,8 @@ static int kswapd(void *p)
 			balance_pgdat(pgdat, order);
 		}
 	}
+
+	current->reclaim_state = NULL;
 	return 0;
 }
 

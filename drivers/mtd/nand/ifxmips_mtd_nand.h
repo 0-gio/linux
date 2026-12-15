@@ -43,28 +43,24 @@
 #define NAND_BASE_ADDRESS           (NAND_PHYS_BASE | KSEG1) 
 #endif /* CONFIG_AR10 */ 
 
-#define NAND_CON_CE         (1<<20) 
-#define NAND_CON_ALE	    (1<<18)
-
-#define NAND_WRITE(addr, val)     *((volatile u8*)(NAND_BASE_ADDRESS | (addr))) = val; mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0);
-#if defined(CONFIG_AR10)
+#define NAND_WRITE(addr, val)     *((volatile u8*)(NAND_BASE_ADDRESS | (addr))) = val; mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0)
 #define NAND_READ(addr, val)      val = *((volatile u8*)(NAND_BASE_ADDRESS | (addr))); mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0) 
-#else
-#define NAND_READ(addr, val)      val = *((volatile u8*)(NAND_BASE_ADDRESS | (addr)))
-#endif
-//#define NAND_CE_SET     IFX_REG_W32_MASK(0,NAND_CON_CE,IFX_EBU_NAND_CON);
-//#define NAND_CE_CLEAR   IFX_REG_W32_MASK(NAND_CON_CE,0,IFX_EBU_NAND_CON);
-#define NAND_READY        ((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_RD) == IFX_EBU_NAND_WAIT_RD)
-#define NAND_READY_CLEAR  IFX_REG_W32(0,IFX_EBU_NAND_WAIT);
-//#define NAND_ALE_SET       IFX_REG_W32_MASK(0, NAND_CON_ALE, IFX_EBU_NAND_CON);
-//#define NAND_ALE_CLEAR     IFX_REG_W32_MASK(NAND_CON_ALE, 0, IFX_EBU_NAND_CON);
 
-#define NAND_CE_SET         IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | (1<<20), IFX_EBU_NAND_CON); mb()
-#define NAND_CE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~(1<<20), IFX_EBU_NAND_CON); mb()
-#define NAND_ALE_SET        IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | (1<<18), IFX_EBU_NAND_CON); mb()
-#define NAND_ALE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~(1<<18), IFX_EBU_NAND_CON); mb()
-#define NAND_CLE_SET        IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | (1<<19), IFX_EBU_NAND_CON); mb()
-#define NAND_CLE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~(1<<19), IFX_EBU_NAND_CON); mb()
+#define WRITE_NAND_COMMAND(d)   NAND_WRITE(NAND_WRITE_CMD,  (d))
+#define WRITE_NAND_ADDRESS(d)   NAND_WRITE(NAND_WRITE_ADDR, (d))
+#define WRITE_NAND(d)           NAND_WRITE(NAND_WRITE_DATA, (d))
+#define READ_NAND()             *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA)))
+
+#define RESET_CHIP()            { \
+                                    NAND_READY_CLEAR; \
+                                    WRITE_NAND_COMMAND(NAND_CMD_RESET); \
+                                    while( ! (*IFX_EBU_NAND_WAIT & IFX_EBU_NAND_WAIT_BY_E)); \
+                                }
+
+#define NAND_READY        ((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_RD) == IFX_EBU_NAND_WAIT_RD)
+#define NAND_READY_BY_E   (IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_BY_E)
+#define NAND_READY_RD_E   (IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_RD_E)
+#define NAND_READY_CLEAR  IFX_REG_W32(0,IFX_EBU_NAND_WAIT);
 
 /*
  * In NAND_CON register, bit18~bit23 is related to the following cmd
@@ -84,12 +80,25 @@
 #define NAND_CMD_NCLE       (0<<3)
 #define NAND_CMD_CS         (1<<4)
 
+#define NAND_CON_LATCH_ALE	(1<<18)
+#define NAND_CON_LATCH_CLE  (1<<19)
+#define NAND_CON_LATCH_CE   (1<<20) 
+
 #define NAND_WRITE_CMD       (NAND_CMD_CS | NAND_CMD_CLE)
 #define NAND_WRITE_CMD_LNAND (NAND_CMD_CS | NAND_CMD_NCLE) 
 #define NAND_WRITE_ADDR      (NAND_CMD_CS | NAND_CMD_ALE)
 #define NAND_WRITE_DATA      (NAND_CMD_CS)
 #define NAND_READ_DATA       (NAND_CMD_CS)
-#define NAND_WRITE_CMD_RESET    0xff
+
+#define NAND_CE_SET         IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | NAND_CON_LATCH_CE, IFX_EBU_NAND_CON); mb()
+#define NAND_CE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~NAND_CON_LATCH_CE, IFX_EBU_NAND_CON); mb()
+#define NAND_ALE_SET        IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | NAND_CON_LATCH_ALE, IFX_EBU_NAND_CON); mb()
+#define NAND_ALE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~NAND_CON_LATCH_ALE, IFX_EBU_NAND_CON); mb()
+#define NAND_CLE_SET        IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) | NAND_CON_LATCH_CLE, IFX_EBU_NAND_CON); mb()
+#define NAND_CLE_CLEAR	    IFX_REG_W32(IFX_REG_R32(IFX_EBU_NAND_CON) & ~NAND_CON_LATCH_CLE, IFX_EBU_NAND_CON); mb()
+
+#define IFX_START_HSDMA_TX  (1<<0)
+#define IFX_START_HSDMA_RX  (1<<1)
 
 #define IFX_ATC_NAND        0xc176
 #define IFX_BTC_NAND        0xc166
@@ -486,6 +495,34 @@ struct nand_ecclayout oobinfo_2048_generic = {
                  .length = 38}}
 };
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct nand_ecclayout nand_oob_64_NANDwithHWEcc_FAILURE = {
+    .eccbytes = 32,
+    .eccpos = {
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+        0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+        0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f},
+    .oobfree = {
+        {.offset = 0x04, .length = 4},
+        {.offset = 0x14, .length = 4},
+        {.offset = 0x24, .length = 4},
+        {.offset = 0x34, .length = 4}
+    }
+};
+
+struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
+    .oobfree = {
+        {.offset = 0x04, .length = 4},
+        {.offset = 0x14, .length = 4},
+        {.offset = 0x24, .length = 4},
+        {.offset = 0x34, .length = 4}
+    }
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 struct nand_extra_info {
     u32 chip_id;
     int addr_cycle;

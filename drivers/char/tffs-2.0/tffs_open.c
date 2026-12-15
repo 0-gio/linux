@@ -55,7 +55,7 @@ void aes_encrypt(struct crypto_tfm *tfm, void *out, const void *in);
 unsigned int tffs_panic_mode = 0;
 
 #ifdef SPI_PANIC_LOG
-unsigned int tffs_spi_init(void);
+int tffs_spi_init(void);
 #endif
 
 extern struct semaphore tffs_mtd_sema;
@@ -511,7 +511,9 @@ int tffs_release(struct inode *inode, struct file *filp) {
         }
     }
 
-    TFFS_Close(filp->private_data);
+    if(!tffs_panic_mode) {
+		TFFS_Close(filp->private_data);
+	}
     filp->private_data = NULL;
     return status;
 }

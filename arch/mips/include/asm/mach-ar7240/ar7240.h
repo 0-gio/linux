@@ -1191,7 +1191,7 @@ void ap_usb_led_off(void);
 
 
 
-#include "ar7270_map.h"
+#include "ar7240_map.h"
 
 
 #endif

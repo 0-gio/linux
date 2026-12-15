@@ -35,11 +35,11 @@
 #endif
 
 
-
+#if 0
 static ifx_asc_port_priv_t ifx_asc_port_priv[UART_NR] = {
-    {(ifx_asc_reg_t*)IFX_ASC1,  8, IFX_ASC1_TIR, IFX_ASC1_TBIR, IFX_ASC1_RIR, IFX_ASC1_EIR, "asc1_tx", "asc1_rx", "asc1_err", 0, 0, 0, 0, 0, 0}
+    {(ifx_asc_reg_t*)IFX_ASC1,  8, IFX_ASC1_TIR, IFX_ASC1_TBIR, IFX_ASC1_RIR, IFX_ASC1_EIR, "asc1_tx", "asc1_rx", "asc1_err", 0, 0, 0, 0, 0, 0, 0, 0}
 };
-
+#endif
 
 
 #endif	//	IFX_ASC_VR9_H
