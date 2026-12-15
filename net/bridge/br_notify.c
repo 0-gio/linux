@@ -23,10 +23,6 @@ struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
-
 /*
  * Handle changes in state of network devices enslaved to a bridge.
  *
@@ -38,16 +34,14 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_device *dev = ptr;
 	struct net_bridge_port *p;
 	struct net_bridge *br;
+	bool changed_addr;
 	int err;
 
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-    /* Pass control to the unmanaged bridge handler. */
-    if (ti_unmanaged_bridge_handler(dev, event) == 0)
-    {
-        /* The event has been handled by the unmanaged bridge handler. */  
-        return NOTIFY_DONE;
-    }
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
+	/* register of bridge completed, add sysfs entries */
+	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
+		br_sysfs_addbr(dev);
+		return NOTIFY_DONE;
+	}
 
 	/* not a port of a bridge */
 	p = br_port_get_rtnl(dev);
@@ -64,9 +58,12 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_CHANGEADDR:
 		spin_lock_bh(&br->lock);
 		br_fdb_changeaddr(p, dev->dev_addr);
-		if (!p->br->automatic_mac_disabled)
-			br_stp_recalculate_bridge_id(br);
+		changed_addr = br_stp_recalculate_bridge_id(br);
 		spin_unlock_bh(&br->lock);
+
+		if (changed_addr)
+			call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
+
 		break;
 
 	case NETDEV_CHANGE:
@@ -74,10 +71,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_FEAT_CHANGE:
-		spin_lock_bh(&br->lock);
-		if (netif_running(br->dev))
-			br_features_recompute(br);
-		spin_unlock_bh(&br->lock);
+		netdev_update_features(br->dev);
 		break;
 
 	case NETDEV_DOWN:
@@ -88,7 +82,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_UP:
-		if (netif_carrier_ok(dev) && (br->dev->flags & IFF_UP)) {
+		if (netif_running(br->dev) && netif_oper_up(dev)) {
 			spin_lock_bh(&br->lock);
 			br_stp_enable_port(p);
 			spin_unlock_bh(&br->lock);

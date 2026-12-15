@@ -1,5 +1,5 @@
 /*
- * spidev.c -- simple synchronous userspace interface to SPI devices
+ * Simple synchronous userspace interface to SPI devices
  *
  * Copyright (C) 2006 SWAPP
  *	Andrea Paterniani <a.paterniani@swapp-eng.it>
@@ -31,6 +31,8 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/compat.h>
+#include <linux/of.h>
+#include <linux/of_device.h>
 
 #include <linux/spi/spi.h>
 #include <linux/spi/spidev.h>
@@ -84,15 +86,9 @@ struct spidev_data {
 	unsigned		users;
 	u8			*buffer;
 };
-#ifdef CONFIG_GEN3_SPI
-LIST_HEAD(device_list);
-DEFINE_MUTEX(device_list_lock);
-EXPORT_SYMBOL(device_list);
-EXPORT_SYMBOL(device_list_lock);
-#else
+
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
-#endif
 
 static unsigned bufsiz = 4096;
 module_param(bufsiz, uint, S_IRUGO);
@@ -108,13 +104,9 @@ static void spidev_complete(void *arg)
 {
 	complete(arg);
 }
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync(struct spidev_data *spidev, struct spi_message *message)
-#else
+
 static ssize_t
 spidev_sync(struct spidev_data *spidev, struct spi_message *message)
-#endif
 {
 	DECLARE_COMPLETION_ONSTACK(done);
 	int status;
@@ -137,17 +129,9 @@ spidev_sync(struct spidev_data *spidev, struct spi_message *message)
 	}
 	return status;
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync);
-#endif
 
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync_write(struct spidev_data *spidev, size_t len)
-#else
 static inline ssize_t
 spidev_sync_write(struct spidev_data *spidev, size_t len)
-#endif
 {
 	struct spi_transfer	t = {
 			.tx_buf		= spidev->buffer,
@@ -159,17 +143,9 @@ spidev_sync_write(struct spidev_data *spidev, size_t len)
 	spi_message_add_tail(&t, &m);
 	return spidev_sync(spidev, &m);
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync_write);
-#endif
 
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync_read(struct spidev_data *spidev, size_t len)
-#else
 static inline ssize_t
 spidev_sync_read(struct spidev_data *spidev, size_t len)
-#endif
 {
 	struct spi_transfer	t = {
 			.rx_buf		= spidev->buffer,
@@ -181,9 +157,6 @@ spidev_sync_read(struct spidev_data *spidev, size_t len)
 	spi_message_add_tail(&t, &m);
 	return spidev_sync(spidev, &m);
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync_read);
-#endif
 
 /*-------------------------------------------------------------------------*/
 
@@ -295,12 +268,6 @@ static int spidev_message(struct spidev_data *spidev,
 		k_tmp->bits_per_word = u_tmp->bits_per_word;
 		k_tmp->delay_usecs = u_tmp->delay_usecs;
 		k_tmp->speed_hz = u_tmp->speed_hz;
-
-		if ((k_tmp->len*8) < k_tmp->bits_per_word) {
-		  printk(KERN_ERR "error :transfer data lenth < bits_per_word\n");
-		  status = -EMSGSIZE;
-		  goto done;
-		}
 #ifdef VERBOSE
 		dev_dbg(&spidev->spi->dev,
 			"  xfer len %zd %s%s%s%dbits %u usec %uHz\n",
@@ -537,8 +504,6 @@ static int spidev_open(struct inode *inode, struct file *filp)
 				dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
 				status = -ENOMEM;
 			}
-            if (spidev->spi->master->using_slave)
-                spidev->spi->master->setup(spidev->spi);
 		}
 		if (status == 0) {
 			spidev->users++;
@@ -569,8 +534,6 @@ static int spidev_release(struct inode *inode, struct file *filp)
 		kfree(spidev->buffer);
 		spidev->buffer = NULL;
 
-        if (spidev->spi->master->using_slave)
-            spidev->spi->master->cleanup(spidev->spi);
 		/* ... after we unbound from the underlying device? */
 		spin_lock_irq(&spidev->spi_lock);
 		dofree = (spidev->spi == NULL);
@@ -610,7 +573,7 @@ static struct class *spidev_class;
 
 /*-------------------------------------------------------------------------*/
 
-static int __devinit spidev_probe(struct spi_device *spi)
+static int spidev_probe(struct spi_device *spi)
 {
 	struct spidev_data	*spidev;
 	int			status;
@@ -640,7 +603,7 @@ static int __devinit spidev_probe(struct spi_device *spi)
 		dev = device_create(spidev_class, &spi->dev, spidev->devt,
 				    spidev, "spidev%d.%d",
 				    spi->master->bus_num, spi->chip_select);
-		status = IS_ERR(dev) ? PTR_ERR(dev) : 0;
+		status = PTR_RET(dev);
 	} else {
 		dev_dbg(&spi->dev, "no minor number available!\n");
 		status = -ENODEV;
@@ -659,7 +622,7 @@ static int __devinit spidev_probe(struct spi_device *spi)
 	return status;
 }
 
-static int __devexit spidev_remove(struct spi_device *spi)
+static int spidev_remove(struct spi_device *spi)
 {
 	struct spidev_data	*spidev = spi_get_drvdata(spi);
 
@@ -681,13 +644,21 @@ static int __devexit spidev_remove(struct spi_device *spi)
 	return 0;
 }
 
+static const struct of_device_id spidev_dt_ids[] = {
+	{ .compatible = "rohm,dh2228fv" },
+	{},
+};
+
+MODULE_DEVICE_TABLE(of, spidev_dt_ids);
+
 static struct spi_driver spidev_spi_driver = {
 	.driver = {
 		.name =		"spidev",
 		.owner =	THIS_MODULE,
+		.of_match_table = of_match_ptr(spidev_dt_ids),
 	},
 	.probe =	spidev_probe,
-	.remove =	__devexit_p(spidev_remove),
+	.remove =	spidev_remove,
 
 	/* NOTE:  suspend/resume methods are not necessary here.
 	 * We don't do anything except pass the requests to/from

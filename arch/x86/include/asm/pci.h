@@ -14,6 +14,9 @@
 struct pci_sysdata {
 	int		domain;		/* PCI domain */
 	int		node;		/* NUMA node */
+#ifdef CONFIG_ACPI
+	void		*acpi;		/* ACPI-specific data */
+#endif
 #ifdef CONFIG_X86_64
 	void		*iommu;		/* IOMMU private data */
 #endif
@@ -83,7 +86,7 @@ extern int pci_mmap_page_range(struct pci_dev *dev, struct vm_area_struct *vma,
 
 #ifdef CONFIG_PCI
 extern void early_quirks(void);
-static inline void pci_dma_burst_advice(struct pci_dev *pdev __attribute__((unused)),
+static inline void pci_dma_burst_advice(struct pci_dev *pdev,
 					enum pci_dma_burst_strategy *strat,
 					unsigned long *strategy_parameter)
 {
@@ -112,19 +115,31 @@ static inline void x86_teardown_msi_irq(unsigned int irq)
 {
 	x86_msi.teardown_msi_irq(irq);
 }
+static inline void x86_restore_msi_irqs(struct pci_dev *dev, int irq)
+{
+	x86_msi.restore_msi_irqs(dev, irq);
+}
 #define arch_setup_msi_irqs x86_setup_msi_irqs
 #define arch_teardown_msi_irqs x86_teardown_msi_irqs
 #define arch_teardown_msi_irq x86_teardown_msi_irq
+#define arch_restore_msi_irqs x86_restore_msi_irqs
 /* implemented in arch/x86/kernel/apic/io_apic. */
+struct msi_desc;
 int native_setup_msi_irqs(struct pci_dev *dev, int nvec, int type);
 void native_teardown_msi_irq(unsigned int irq);
+void native_restore_msi_irqs(struct pci_dev *dev, int irq);
+int setup_msi_irq(struct pci_dev *dev, struct msi_desc *msidesc,
+		  unsigned int irq_base, unsigned int irq_offset);
 /* default to the implementation in drivers/lib/msi.c */
 #define HAVE_DEFAULT_MSI_TEARDOWN_IRQS
+#define HAVE_DEFAULT_MSI_RESTORE_IRQS
 void default_teardown_msi_irqs(struct pci_dev *dev);
+void default_restore_msi_irqs(struct pci_dev *dev, int irq);
 #else
 #define native_setup_msi_irqs		NULL
 #define native_teardown_msi_irq		NULL
 #define default_teardown_msi_irqs	NULL
+#define default_restore_msi_irqs	NULL
 #endif
 
 #define PCI_DMA_BUS_IS_PHYS (dma_ops->is_phys)
@@ -132,10 +147,8 @@ void default_teardown_msi_irqs(struct pci_dev *dev);
 #endif  /* __KERNEL__ */
 
 #ifdef CONFIG_X86_64
-#include "pci_64.h"
+#include <asm/pci_64.h>
 #endif
-
-void dma32_reserve_bootmem(void);
 
 /* implement the pci_ DMA API in terms of the generic device dma_ one */
 #include <asm-generic/pci-dma-compat.h>
@@ -164,71 +177,16 @@ cpumask_of_pcibus(const struct pci_bus *bus)
 }
 #endif
 
-#ifdef CONFIG_ARCH_GEN3
-
-
-#define INTELCE_EMMC_PCI_DEVICE_ID       0x070b
-#define INTELCE_SFLASH_PCI_DEVICE_ID     0x08a0
-#define INTELCE_HWMUTEX_PCI_DEVICE_ID    0x0949
-#define INTELCE_GPIO_PCI_DEVICE_ID       0x2e67
-#define INTELCE_CP_TOP_PCI_DEVICE_ID     0x2e52
-#define INTELCE_DOCSIS_PCI_DEVICE_ID     0x0946
-#define INTELCE_DOCSIS_DMA_PCI_DEVICE_ID     0x0948
-#define INTELCE_L2_SWITCH_PCI_DEVICE_ID      0x0947
-
-
-#define CE3100_SOC_DEVICE_ID 0x2E50
-#define CE4100_SOC_DEVICE_ID 0x0708
-#define CE4200_SOC_DEVICE_ID 0x0709
-#define CE5300_SOC_DEVICE_ID 0x0C40
-#define CE2600_SOC_DEVICE_ID 0x0931
-
-int intelce_get_soc_info(unsigned int *id, unsigned int *rev);
-
-int intelce_set_board_type(unsigned int board_type);
-int intelce_get_board_type(unsigned int *board_type);
-int intelce_set_board_rev(unsigned int board_rev);
-int intelce_get_board_rev(unsigned int *board_rev);
-void intelce_set_flash_layout_table(struct setup_data *sdata);
-int intelce_get_flash_layout_table(unsigned char **table, int *len);
-
-/** This enum defines the board types that can have CE2600 
- * These values should be exactly same what defined in CEFDK */
-typedef enum ce2600_board_type {
-   HP_BOARD_TYPE = 0,
-   HP_MG_BOARD_TYPE,
-   FM_BOARD_TYPE,
-   CAT_ISLAND_BOARD_TYPE,
-   GS_BOARD_TYPE,
-   CR_BOARD_TYPE,
-   BL_BOARD_TYPE
-}ce2600_board_type_t;
-
-/** This enum defines the intelce board revisions.
- * These values should be exactly same what defined in CEFDK */
-typedef enum intelce_board_revision {
-   BOARD_REVISION_0_0 = 0,
-   BOARD_REVISION_0_1 = 1,
-   BOARD_REVISION_0_2 = 2,
-   BOARD_REVISION_1_0 = 10,
-   BOARD_REVISION_1_1 = 11,
-   BOARD_REVISION_1_2 = 12,
-   BOARD_REVISION_2_0 = 20,
-   BOARD_REVISION_2_1 = 21,
-   BOARD_REVISION_2_2 = 22,
-   BOARD_REVISION_3_0 = 30,
-   BOARD_REVISION_3_1 = 31,
-   BOARD_REVISION_3_2 = 32,
-   BOARD_REVISION_4_0 = 40,
-   BOARD_REVISION_4_1 = 41,
-   BOARD_REVISION_4_2 = 42,
-   BOARD_REVISION_5_0 = 50,
-   BOARD_REVISION_5_1 = 51,
-   BOARD_REVISION_5_2 = 52,
-
-   BOARD_REVISION_UNKNOWN = 1000
-}intelce_board_revision_t;
-
-#endif
+struct pci_setup_rom {
+	struct setup_data data;
+	uint16_t vendor;
+	uint16_t devid;
+	uint64_t pcilen;
+	unsigned long segment;
+	unsigned long bus;
+	unsigned long device;
+	unsigned long function;
+	uint8_t romdata[0];
+};
 
 #endif /* _ASM_X86_PCI_H */
