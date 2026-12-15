@@ -29,7 +29,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.miami
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.alder
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
