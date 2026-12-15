@@ -1,13 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0+
 #ifndef __IPQ_AVM_H__
 #define __IPQ_AVM_H__
 
 /* Backport defines used in linux-3.14 */
 #define ADSS_AUDIO_PLL_CONFIG_REG		0x38
 #define AUDIO_PLL_CONFIG_REFDIV(x)		(x << 0)
-#define AUDIO_PLL_CONFIG_REFDIV_MASK		(0x7 << 0)
+#define AUDIO_PLL_CONFIG_REFDIV_MASK	(0x7 << 0)
 #define AUDIO_PLL_CONFIG_PLLPWD			(1 << 5)
-#define AUDIO_PLL_CONFIG_POSTPLLDIV(x)		(x << 7)
+#define AUDIO_PLL_CONFIG_POSTPLLDIV(x)	(x << 7)
 #define AUDIO_PLL_CONFIG_POSTPLLDIV_MASK	(0x7 << 7)
 
 #define ADSS_AUDIO_PLL_MODULATION_REG		0x3C
@@ -46,6 +45,7 @@
  */
 
 int is_IPQ807x(void);
+int is_IPQ4019(void);
 
 void tdm_if_adss_print_status(const char *prefix, char *txt, unsigned int txt_size);
 
@@ -69,13 +69,12 @@ void tdm_if_adss_dma_irqcnt(unsigned long *rx_irqcnt, unsigned long *tx_irqcnt);
 void tdm_if_adss_dma_irqcnt_reset(void);
 void tdm_if_adss_dma_exit(void);
 
-struct gpio_chip *tdm_if_adss_get_gpio_chip(void);
 
 /**
  * ipq-lpass-avm.c
  */
 
-int is_IPQ5018_or_IPQ9574(void);
+int is_IPQ5018(void);
 
 void tdm_if_lpass_print_status(const char *prefix, char *txt, unsigned int txt_size);
 
@@ -99,8 +98,6 @@ void tdm_if_lpass_dma_stop(void);
 void tdm_if_lpass_dma_irqcnt(unsigned long *rx_irqcnt, unsigned long *tx_irqcnt);
 void tdm_if_lpass_dma_irqcnt_reset(void);
 void tdm_if_lpass_dma_exit(void);
-
-struct gpio_chip *tdm_if_lpass_get_gpio_chip(void);
 
 /**
  * ipq-avm-common.c
@@ -139,4 +136,3 @@ unsigned char debugcmd_get_param(const struct _debugcmd_profile *pcmd_table,
 	} while (0)
 #endif /* __IPQ_AVM_H__ */
 
-int measure_tdmclkfs(struct gpio_chip *pgpio_chip, const char *prefix, char *txt, size_t txt_size);

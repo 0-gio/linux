@@ -1,10 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/kernel/setup.c
  *
  *  Copyright (C) 1995-2001 Russell King
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
-#include <linux/efi.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/stddef.h>
@@ -13,12 +15,13 @@
 #include <linux/utsname.h>
 #include <linux/initrd.h>
 #include <linux/console.h>
+#include <linux/bootmem.h>
 #include <linux/seq_file.h>
 #include <linux/screen_info.h>
+#include <linux/of_iommu.h>
 #include <linux/of_platform.h>
 #include <linux/init.h>
 #include <linux/kexec.h>
-#include <linux/libfdt.h>
 #include <linux/of_fdt.h>
 #include <linux/cpu.h>
 #include <linux/interrupt.h>
@@ -34,9 +37,7 @@
 #include <asm/cp15.h>
 #include <asm/cpu.h>
 #include <asm/cputype.h>
-#include <asm/efi.h>
 #include <asm/elf.h>
-#include <asm/early_ioremap.h>
 #include <asm/fixmap.h>
 #include <asm/procinfo.h>
 #include <asm/psci.h>
@@ -59,17 +60,17 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
-#include <asm/kasan.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/mach_avm.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
 
-#if defined(CONFIG_AVM_ENHANCED)
+
+#include <linux/cpufreq.h>
+
 #include <avm/enh/fw_info.h>
 #include <avm/enh/module_mem.h>
-#endif
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
 char fpe_type[8];
@@ -85,8 +86,8 @@ __setup("fpe=", fpe_setup);
 
 extern void init_default_cache_policy(unsigned long);
 extern void paging_init(const struct machine_desc *desc);
-extern void early_mm_init(const struct machine_desc *);
-extern void adjust_lowmem_bounds(void);
+extern void early_paging_init(const struct machine_desc *);
+extern void sanity_check_meminfo(void);
 extern enum reboot_mode reboot_mode;
 extern void setup_dma_zone(const struct machine_desc *desc);
 
@@ -118,8 +119,10 @@ unsigned int elf_hwcap2 __read_mostly;
 EXPORT_SYMBOL(elf_hwcap2);
 
 
+char* (*arch_read_hardware_id)(void);
+EXPORT_SYMBOL(arch_read_hardware_id);
 #ifdef MULTI_CPU
-struct processor processor __ro_after_init;
+struct processor processor __read_mostly;
 #if defined(CONFIG_BIG_LITTLE) && defined(CONFIG_HARDEN_BRANCH_PREDICTOR)
 struct processor *cpu_vtable[NR_CPUS] = {
 	[0] = &processor,
@@ -127,16 +130,16 @@ struct processor *cpu_vtable[NR_CPUS] = {
 #endif
 #endif
 #ifdef MULTI_TLB
-struct cpu_tlb_fns cpu_tlb __ro_after_init;
+struct cpu_tlb_fns cpu_tlb __read_mostly;
 #endif
 #ifdef MULTI_USER
-struct cpu_user_fns cpu_user __ro_after_init;
+struct cpu_user_fns cpu_user __read_mostly;
 #endif
 #ifdef MULTI_CACHE
-struct cpu_cache_fns cpu_cache __ro_after_init;
+struct cpu_cache_fns cpu_cache __read_mostly;
 #endif
 #ifdef CONFIG_OUTER_CACHE
-struct outer_cache_fns outer_cache __ro_after_init;
+struct outer_cache_fns outer_cache __read_mostly;
 EXPORT_SYMBOL(outer_cache);
 #endif
 
@@ -185,13 +188,13 @@ static struct resource mem_res[] = {
 		.name = "Kernel code",
 		.start = 0,
 		.end = 0,
-		.flags = IORESOURCE_SYSTEM_RAM
+		.flags = IORESOURCE_MEM
 	},
 	{
 		.name = "Kernel data",
 		.start = 0,
 		.end = 0,
-		.flags = IORESOURCE_SYSTEM_RAM
+		.flags = IORESOURCE_MEM
 	}
 };
 
@@ -300,9 +303,12 @@ static int cpu_has_aliasing_icache(unsigned int arch)
 	/* arch specifies the register format */
 	switch (arch) {
 	case CPU_ARCH_ARMv7:
-		set_csselr(CSSELR_ICACHE | CSSELR_L1);
+		asm("mcr	p15, 2, %0, c0, c0, 0 @ set CSSELR"
+		    : /* No output operands */
+		    : "r" (1));
 		isb();
-		id_reg = read_ccsidr();
+		asm("mrc	p15, 1, %0, c0, c0, 0 @ read CCSIDR"
+		    : "=r" (id_reg));
 		line_size = 4 << ((id_reg & 0x7) + 2);
 		num_sets = ((id_reg >> 13) & 0x7fff) + 1;
 		aliasing_icache = (line_size * num_sets) > PAGE_SIZE;
@@ -322,12 +328,11 @@ static void __init cacheid_init(void)
 {
 	unsigned int arch = cpu_architecture();
 
-	if (arch >= CPU_ARCH_ARMv6) {
+	if (arch == CPU_ARCH_ARMv7M) {
+		cacheid = 0;
+	} else if (arch >= CPU_ARCH_ARMv6) {
 		unsigned int cachetype = read_cpuid_cachetype();
-
-		if ((arch == CPU_ARCH_ARMv7M) && !(cachetype & 0xf000f)) {
-			cacheid = 0;
-		} else if ((cachetype & (7 << 29)) == 4 << 29) {
+		if ((cachetype & (7 << 29)) == 4 << 29) {
 			/* ARMv7 register format */
 			arch = CPU_ARCH_ARMv7;
 			cacheid = CACHEID_VIPT_NONALIASING;
@@ -384,74 +389,6 @@ void __init early_print(const char *str, ...)
 #endif
 	printk("%s", buf);
 }
-
-#ifdef CONFIG_ARM_PATCH_IDIV
-
-static inline u32 __attribute_const__ sdiv_instruction(void)
-{
-	if (IS_ENABLED(CONFIG_THUMB2_KERNEL)) {
-		/* "sdiv r0, r0, r1" */
-		u32 insn = __opcode_thumb32_compose(0xfb90, 0xf0f1);
-		return __opcode_to_mem_thumb32(insn);
-	}
-
-	/* "sdiv r0, r0, r1" */
-	return __opcode_to_mem_arm(0xe710f110);
-}
-
-static inline u32 __attribute_const__ udiv_instruction(void)
-{
-	if (IS_ENABLED(CONFIG_THUMB2_KERNEL)) {
-		/* "udiv r0, r0, r1" */
-		u32 insn = __opcode_thumb32_compose(0xfbb0, 0xf0f1);
-		return __opcode_to_mem_thumb32(insn);
-	}
-
-	/* "udiv r0, r0, r1" */
-	return __opcode_to_mem_arm(0xe730f110);
-}
-
-static inline u32 __attribute_const__ bx_lr_instruction(void)
-{
-	if (IS_ENABLED(CONFIG_THUMB2_KERNEL)) {
-		/* "bx lr; nop" */
-		u32 insn = __opcode_thumb32_compose(0x4770, 0x46c0);
-		return __opcode_to_mem_thumb32(insn);
-	}
-
-	/* "bx lr" */
-	return __opcode_to_mem_arm(0xe12fff1e);
-}
-
-static void __init patch_aeabi_idiv(void)
-{
-	extern void __aeabi_uidiv(void);
-	extern void __aeabi_idiv(void);
-	uintptr_t fn_addr;
-	unsigned int mask;
-
-	mask = IS_ENABLED(CONFIG_THUMB2_KERNEL) ? HWCAP_IDIVT : HWCAP_IDIVA;
-	if (!(elf_hwcap & mask))
-		return;
-
-	pr_info("CPU: div instructions available: patching division code\n");
-
-	fn_addr = ((uintptr_t)&__aeabi_uidiv) & ~1;
-	asm ("" : "+g" (fn_addr));
-	((u32 *)fn_addr)[0] = udiv_instruction();
-	((u32 *)fn_addr)[1] = bx_lr_instruction();
-	flush_icache_range(fn_addr, fn_addr + 8);
-
-	fn_addr = ((uintptr_t)&__aeabi_idiv) & ~1;
-	asm ("" : "+g" (fn_addr));
-	((u32 *)fn_addr)[0] = sdiv_instruction();
-	((u32 *)fn_addr)[1] = bx_lr_instruction();
-	flush_icache_range(fn_addr, fn_addr + 8);
-}
-
-#else
-static inline void patch_aeabi_idiv(void) { }
-#endif
 
 static void __init cpuid_init_hwcaps(void)
 {
@@ -519,7 +456,7 @@ static void __init elf_hwcap_fixup(void)
 	 */
 	if (cpuid_feature_extract(CPUID_EXT_ISAR3, 12) > 1 ||
 	    (cpuid_feature_extract(CPUID_EXT_ISAR3, 12) == 1 &&
-	     cpuid_feature_extract(CPUID_EXT_ISAR4, 20) >= 3))
+	     cpuid_feature_extract(CPUID_EXT_ISAR3, 20) >= 3))
 		elf_hwcap &= ~HWCAP_SWP;
 }
 
@@ -552,11 +489,9 @@ void notrace cpu_init(void)
 	 * In Thumb-2, msr with an immediate value is not allowed.
 	 */
 #ifdef CONFIG_THUMB2_KERNEL
-#define PLC_l	"l"
-#define PLC_r	"r"
+#define PLC	"r"
 #else
-#define PLC_l	"I"
-#define PLC_r	"I"
+#define PLC	"I"
 #endif
 
 	/*
@@ -578,15 +513,15 @@ void notrace cpu_init(void)
 	"msr	cpsr_c, %9"
 	    :
 	    : "r" (stk),
-	      PLC_r (PSR_F_BIT | PSR_I_BIT | IRQ_MODE),
+	      PLC (PSR_F_BIT | PSR_I_BIT | IRQ_MODE),
 	      "I" (offsetof(struct stack, irq[0])),
-	      PLC_r (PSR_F_BIT | PSR_I_BIT | ABT_MODE),
+	      PLC (PSR_F_BIT | PSR_I_BIT | ABT_MODE),
 	      "I" (offsetof(struct stack, abt[0])),
-	      PLC_r (PSR_F_BIT | PSR_I_BIT | UND_MODE),
+	      PLC (PSR_F_BIT | PSR_I_BIT | UND_MODE),
 	      "I" (offsetof(struct stack, und[0])),
-	      PLC_r (PSR_F_BIT | PSR_I_BIT | FIQ_MODE),
+	      PLC (PSR_F_BIT | PSR_I_BIT | FIQ_MODE),
 	      "I" (offsetof(struct stack, fiq[0])),
-	      PLC_l (PSR_F_BIT | PSR_I_BIT | SVC_MODE)
+	      PLC (PSR_F_BIT | PSR_I_BIT | SVC_MODE)
 	    : "r14");
 #endif
 }
@@ -727,7 +662,6 @@ static void __init setup_processor(void)
 	elf_hwcap = list->elf_hwcap;
 
 	cpuid_init_hwcaps();
-	patch_aeabi_idiv();
 
 #ifndef CONFIG_ARM_THUMB
 	elf_hwcap &= ~(HWCAP_THUMB | HWCAP_IDIVT);
@@ -771,7 +705,7 @@ int __init arm_add_memory(u64 start, u64 size)
 	else
 		size -= aligned_start - start;
 
-#ifndef CONFIG_PHYS_ADDR_T_64BIT
+#ifndef CONFIG_ARCH_PHYS_ADDR_T_64BIT
 	if (aligned_start > ULONG_MAX) {
 		pr_crit("Ignoring memory at 0x%08llx outside 32-bit physical address space\n",
 			(long long)start);
@@ -858,41 +792,16 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 	struct resource *res;
 
 	kernel_code.start   = virt_to_phys(_text);
-	kernel_code.end     = virt_to_phys(__init_begin - 1);
+	kernel_code.end     = virt_to_phys(_etext - 1);
 	kernel_data.start   = virt_to_phys(_sdata);
 	kernel_data.end     = virt_to_phys(_end - 1);
 
 	for_each_memblock(memory, region) {
-		phys_addr_t start = __pfn_to_phys(memblock_region_memory_base_pfn(region));
-		phys_addr_t end = __pfn_to_phys(memblock_region_memory_end_pfn(region)) - 1;
-		unsigned long boot_alias_start;
-
-		/*
-		 * Some systems have a special memory alias which is only
-		 * used for booting.  We need to advertise this region to
-		 * kexec-tools so they know where bootable RAM is located.
-		 */
-		boot_alias_start = phys_to_idmap(start);
-		if (arm_has_idmap_alias() && boot_alias_start != IDMAP_INVALID_ADDR) {
-			res = memblock_alloc(sizeof(*res), SMP_CACHE_BYTES);
-			if (!res)
-				panic("%s: Failed to allocate %zu bytes\n",
-				      __func__, sizeof(*res));
-			res->name = "System RAM (boot alias)";
-			res->start = boot_alias_start;
-			res->end = phys_to_idmap(end);
-			res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
-			request_resource(&iomem_resource, res);
-		}
-
-		res = memblock_alloc(sizeof(*res), SMP_CACHE_BYTES);
-		if (!res)
-			panic("%s: Failed to allocate %zu bytes\n", __func__,
-			      sizeof(*res));
+		res = memblock_virt_alloc(sizeof(*res), 0);
 		res->name  = "System RAM";
-		res->start = start;
-		res->end = end;
-		res->flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
+		res->start = __pfn_to_phys(memblock_region_memory_base_pfn(region));
+		res->end = __pfn_to_phys(memblock_region_memory_end_pfn(region)) - 1;
+		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 
 		request_resource(&iomem_resource, res);
 
@@ -922,8 +831,7 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		request_resource(&ioport_resource, &lp2);
 }
 
-#if defined(CONFIG_VGA_CONSOLE) || defined(CONFIG_DUMMY_CONSOLE) || \
-    defined(CONFIG_EFI)
+#if defined(CONFIG_VGA_CONSOLE) || defined(CONFIG_DUMMY_CONSOLE)
 struct screen_info screen_info = {
  .orig_video_lines	= 30,
  .orig_video_cols	= 80,
@@ -942,9 +850,14 @@ static int __init customize_machine(void)
 	 * machine from the device tree, if no callback is provided,
 	 * otherwise we would always need an init_machine callback.
 	 */
+	of_iommu_init();
 	if (machine_desc->init_machine)
 		machine_desc->init_machine();
-
+#ifdef CONFIG_OF
+	else
+		of_platform_populate(NULL, of_default_bus_match_table,
+					NULL, NULL);
+#endif
 	return 0;
 }
 arch_initcall(customize_machine);
@@ -975,12 +888,6 @@ static int __init init_machine_late(void)
 late_initcall(init_machine_late);
 
 #ifdef CONFIG_KEXEC
-/*
- * The crash region must be aligned to 128MB to avoid
- * zImage relocating below the reserved region.
- */
-#define CRASH_ALIGN	(128 << 20)
-
 static inline unsigned long long get_total_mem(void)
 {
 	unsigned long total;
@@ -1008,29 +915,6 @@ static void __init reserve_crashkernel(void)
 	if (ret)
 		return;
 
-	if (crash_base <= 0) {
-		unsigned long long crash_max = idmap_to_phys((u32)~0);
-		unsigned long long lowmem_max = __pa(high_memory - 1) + 1;
-		if (crash_max > lowmem_max)
-			crash_max = lowmem_max;
-		crash_base = memblock_find_in_range(CRASH_ALIGN, crash_max,
-						    crash_size, CRASH_ALIGN);
-		if (!crash_base) {
-			pr_err("crashkernel reservation failed - No suitable area found.\n");
-			return;
-		}
-	} else {
-		unsigned long long start;
-
-		start = memblock_find_in_range(crash_base,
-					       crash_base + crash_size,
-					       crash_size, SECTION_SIZE);
-		if (start != crash_base) {
-			pr_err("crashkernel reservation failed - memory is in use.\n");
-			return;
-		}
-	}
-
 	ret = memblock_reserve(crash_base, crash_size);
 	if (ret < 0) {
 		pr_warn("crashkernel reservation failed - memory is in use (0x%lx)\n",
@@ -1043,25 +927,9 @@ static void __init reserve_crashkernel(void)
 		(unsigned long)(crash_base >> 20),
 		(unsigned long)(total_mem >> 20));
 
-	/* The crashk resource must always be located in normal mem */
 	crashk_res.start = crash_base;
 	crashk_res.end = crash_base + crash_size - 1;
 	insert_resource(&iomem_resource, &crashk_res);
-
-	if (arm_has_idmap_alias()) {
-		/*
-		 * If we have a special RAM alias for use at boot, we
-		 * need to advertise to kexec tools where the alias is.
-		 */
-		static struct resource crashk_boot_res = {
-			.name = "Crash kernel (boot alias)",
-			.flags = IORESOURCE_BUSY | IORESOURCE_MEM,
-		};
-
-		crashk_boot_res.start = phys_to_idmap(crash_base);
-		crashk_boot_res.end = crashk_boot_res.start + crash_size - 1;
-		insert_resource(&iomem_resource, &crashk_boot_res);
-	}
 }
 #else
 static inline void reserve_crashkernel(void) {}
@@ -1086,30 +954,12 @@ void __init hyp_mode_check(void)
 
 void __init setup_arch(char **cmdline_p)
 {
-	const struct machine_desc *mdesc = NULL;
-	void *atags_vaddr = NULL;
-
-	if (__atags_pointer)
-		atags_vaddr = FDT_VIRT_BASE(__atags_pointer);
+	const struct machine_desc *mdesc;
 
 	setup_processor();
-	if (atags_vaddr) {
-		mdesc = setup_machine_fdt(atags_vaddr);
-		if (mdesc)
-			memblock_reserve(__atags_pointer,
-					 fdt_totalsize(atags_vaddr));
-	}
+	mdesc = setup_machine_fdt(__atags_pointer);
 	if (!mdesc)
-		mdesc = setup_machine_tags(atags_vaddr, __machine_arch_type);
-	if (!mdesc) {
-		early_print("\nError: invalid dtb and unrecognized/unsupported machine ID\n");
-		early_print("  r1=0x%08x, r2=0x%08x\n", __machine_arch_type,
-			    __atags_pointer);
-		if (__atags_pointer)
-			early_print("  r2[]=%*ph\n", 16, atags_vaddr);
-		dump_machine_table();
-	}
-
+		mdesc = setup_machine_tags(__atags_pointer, __machine_arch_type);
 	machine_desc = mdesc;
 	machine_name = mdesc->name;
 	dump_stack_set_arch_desc("%s", mdesc->name);
@@ -1126,44 +976,32 @@ void __init setup_arch(char **cmdline_p)
 	strlcpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
 	*cmdline_p = cmd_line;
 
-	early_fixmap_init();
-	early_ioremap_init();
+	if (IS_ENABLED(CONFIG_FIX_EARLYCON_MEM))
+		early_fixmap_init();
 
 	parse_early_param();
 
 #ifdef CONFIG_MMU
-	early_mm_init(mdesc);
+	early_paging_init(mdesc);
 #endif
 	setup_dma_zone(mdesc);
-	xen_early_init();
-	efi_init();
-	/*
-	 * Make sure the calculation for lowmem/highmem is set appropriately
-	 * before reserving/allocating any mmeory
-	 */
-	adjust_lowmem_bounds();
+	sanity_check_meminfo();
 	arm_memblock_init(mdesc);
-	/* Memory may have been removed so recalculate the bounds. */
-	adjust_lowmem_bounds();
-
-	early_ioremap_reset();
 
 	paging_init(mdesc);
-	kasan_init();
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)
 		arm_pm_restart = mdesc->restart;
 
-	unflatten_and_copy_device_tree();
+	unflatten_device_tree();
 
-#if defined(CONFIG_AVM_ENHANCED)
 	avm_fw_info_init();
 	avm_module_mem_init();
-#endif
 
 	arm_dt_init_cpu_maps();
 	psci_dt_init();
+	xen_early_init();
 #ifdef CONFIG_SMP
 	if (is_smp()) {
 		if (!mdesc->smp_init || !mdesc->smp_init()) {
@@ -1182,7 +1020,7 @@ void __init setup_arch(char **cmdline_p)
 
 	reserve_crashkernel();
 
-#ifdef CONFIG_GENERIC_IRQ_MULTI_HANDLER
+#ifdef CONFIG_MULTI_IRQ_HANDLER
 	handle_arch_irq = mdesc->handle_irq;
 #endif
 
@@ -1264,6 +1102,7 @@ static const char *hwcap2_str[] = {
 static int c_show(struct seq_file *m, void *v)
 {
 	int i, j;
+	int tmp;
 	u32 cpuid;
 
 	for_each_online_cpu(i) {
@@ -1276,6 +1115,8 @@ static int c_show(struct seq_file *m, void *v)
 		cpuid = is_smp() ? per_cpu(cpu_data, i).cpuid : read_cpuid_id();
 		seq_printf(m, "model name\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+		tmp = cpufreq_quick_get(i);
+		seq_printf(m, "cpu MHz\t: %u.%03u\n", tmp / 1000, tmp % 1000);
 
 #if defined(CONFIG_SMP)
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
@@ -1320,7 +1161,10 @@ static int c_show(struct seq_file *m, void *v)
 		seq_printf(m, "CPU revision\t: %d\n\n", cpuid & 15);
 	}
 
-	seq_printf(m, "Hardware\t: %s\n", machine_name);
+	if (!arch_read_hardware_id)
+		seq_printf(m, "Hardware\t: %s\n", machine_name);
+	else
+		seq_printf(m, "Hardware\t: %s\n", arch_read_hardware_id());
 	seq_printf(m, "Revision\t: %04x\n", system_rev);
 	seq_printf(m, "Serial\t\t: %s\n", system_serial);
 

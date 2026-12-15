@@ -14,8 +14,8 @@
  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
-#include "ipq8074.dtsi"
-#include "ipq8074-audio.dtsi"
+#include "qcom-ipq807x-soc.dtsi"
+#include "qcom-ipq807x-audio.dtsi"
 
 / {
 	#address-cells = <0x2>;
@@ -59,8 +59,6 @@
 		};
 	};
 };
-
-/delete-node/ &hsuart_pins;
 
 &tlmm {
 	mdio_pins: mdio_pinmux {

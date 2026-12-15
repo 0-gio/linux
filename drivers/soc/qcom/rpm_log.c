@@ -1,4 +1,4 @@
-/* Copyright (c) 2010-2011, 2013-2014, 2016, 2020 The Linux Foundation.
+/* Copyright (c) 2010-2011, 2013-2014, 2016. The Linux Foundation.
  * All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -234,7 +234,7 @@ static ssize_t msm_rpm_log_file_read(struct file *file, char __user *bufu,
 		return -ENOMEM;
 	if (!bufu || count == 0)
 		return -EINVAL;
-	if (!access_ok(bufu, count))
+	if (!access_ok(VERIFY_WRITE, bufu, count))
 		return -EFAULT;
 
 	mutex_lock(&buf->mutex);
@@ -400,7 +400,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 		 * offset-page-indices: At this offset header contains
 		 * the index for writer. */
 
-		key = "qti,offset-version";
+		key = "qcom,offset-version";
 		ret = of_property_read_u32(node, key, &val);
 		if (ret) {
 			pr_err("%s: Error in name %s key %s\n",
@@ -411,7 +411,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 
 		pdata->version = readl_relaxed(pdata->reg_base + val);
 		if (pdata->version == VERSION_8974) {
-			key = "qti,rpm-addr-phys";
+			key = "qcom,rpm-addr-phys";
 			ret = of_property_read_u32(node, key, &val);
 			if (ret) {
 				pr_err("%s: Error in name %s key %s\n",
@@ -422,7 +422,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 
 			rpm_addr_phys = val;
 
-			key = "qti,offset-page-buffer-addr";
+			key = "qcom,offset-page-buffer-addr";
 			ret = of_property_read_u32(node, key, &val);
 			if (ret) {
 				pr_err("%s: Error in name %s key %s\n",
@@ -436,7 +436,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 			pdata->reg_offsets[MSM_RPM_LOG_PAGE_BUFFER] =
 				page_buffer_address - pdata->phys_addr_base;
 
-			key = "qti,offset-log-len";
+			key = "qcom,offset-log-len";
 			ret = of_property_read_u32(node, key, &val);
 			if (ret) {
 				pr_err("%s: Error in name %s key %s\n",
@@ -455,7 +455,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 				goto fail;
 			}
 
-			key = "qti,offset-log-len-mask";
+			key = "qcom,offset-log-len-mask";
 			ret = of_property_read_u32(node, key, &val);
 			if (ret) {
 				pr_err("%s: Error in name %s key %s\n",
@@ -466,7 +466,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 			pdata->log_len_mask = readl_relaxed(pdata->reg_base
 					+ val);
 
-			key = "qti,offset-page-indices";
+			key = "qcom,offset-page-indices";
 			ret = of_property_read_u32(node, key, &val);
 			if (ret) {
 				pr_err("%s: Error in name %s key %s\n",
@@ -477,7 +477,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 			pdata->reg_offsets[MSM_RPM_LOG_PAGE_INDICES] =
 						val;
 		} else{
-			key = "qti,reg-offsets";
+			key = "qcom,reg-offsets";
 			ret = of_property_read_u32_array(node, key,
 					pdata->reg_offsets,
 					MSM_RPM_LOG_PAGE_COUNT);
@@ -488,7 +488,7 @@ static int msm_rpm_log_probe(struct platform_device *pdev)
 				goto fail;
 			}
 
-			key = "qti,rpm-log-len";
+			key = "qcom,rpm-log-len";
 			ret = of_property_read_u32(node, key,
 				&pdata->log_len);
 			if (ret) {
@@ -554,7 +554,7 @@ static int msm_rpm_log_remove(struct platform_device *pdev)
 }
 
 static struct of_device_id rpm_log_table[] = {
-	       {.compatible = "qti,rpm-log"},
+	       {.compatible = "qcom,rpm-log"},
 	       {},
 };
 

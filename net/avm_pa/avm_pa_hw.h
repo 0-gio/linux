@@ -191,7 +191,8 @@ struct avm_hardware_pa {
     * 
     * @retval AVM_HW_UNBIND_OK session unbound successfully
     * @retval AVM_HW_UNBIND_STATS session unbound but statistics are dated (call session_stats)
-    * @retval AVM_HW_UNBIND_ASYNC indicate that actual unbind is done in the background (assume success)
+    * @retval AVM_HW_UNBIND_ASYNC indicate that actual unbind is done in the background (assume success),
+    *                             avm_pa_hw_async_unbind_complete() must be called.
     * @retval AVM_HW_UNBIND_ERR session not unbound, retry
     */
    int (*unbind_session)(struct avm_pa_session *s);
@@ -214,10 +215,14 @@ struct avm_hardware_pa {
     *
     * @retval AVM_HW_CHANGE_OK on success (egress added)
     * @retval AVM_HW_CHANGE_ERR egress not added, session now unbound (no retry!)
+    * @retval AVM_HW_CHANGE_ERR_ASYNC egress not added, session now unbound (no retry!)
+    *                                 (actual unbind is done in the background and
+    *                                  avm_pa_hw_async_unbind_complete() must be called).
     */
    int (*change_session)(struct avm_pa_session *s, struct sk_buff *skb);
 #define AVM_HW_CHANGE_OK          0
 #define AVM_HW_CHANGE_ERR        -1
+#define AVM_HW_CHANGE_ERR_ASYNC  -2
 
    /** Remove a session from the hardware_pa supervision.
     *
