@@ -28,7 +28,6 @@
 #include "avmnet_debug.h"
 #include "avmnet_config.h"
 #include "avmnet_module.h"
-#include "avmnet_common.h"
 #include "avmnet_ar803x.h"
 #include "athrs_phy_ctrl.h"
 #include "mdio_reg.h"
@@ -50,17 +49,6 @@
 #define AR803x_PHY_ID2 0xD072
 #define AR8326_PHY_ID2 0xD042
 
-#define SUSPEND_PARENT(this) do{ \
-                                 if(this->parent->suspend){ \
-                                     this->parent->suspend(this->parent, this); \
-                                 } \
-                             }while(0);
-
-#define RESUME_PARENT(this) do{ \
-                                if(this->parent->resume){ \
-                                    this->parent->resume(this->parent, this); \
-                                } \
-                            }while(0);
 #if defined(CONFIG_MACH_ATHEROS)
 static struct resource ar803x_gpio ={.name = "ar803x_reset",
                                      .flags = IORESOURCE_IO,
@@ -199,7 +187,9 @@ static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
             /*
              * ask parent to resume sending us frames
              */
-            RESUME_PARENT(this);
+            if(this->parent->resume){
+                this->parent->resume(this->parent, this);
+            }
         }
 
 
@@ -312,8 +302,10 @@ static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
         /*
          * if we are going to reset the phy, ask parent to stop sending us frames
          */
-        if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL){
-            SUSPEND_PARENT(this);
+        if((this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL)
+           && this->parent->suspend)
+        {
+            this->parent->suspend(this->parent, this);
         }
 
         if(phy->thrash_count == 0){
@@ -356,23 +348,23 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
-    uint16_t phyStatus, phyHwStatus, phyControl, phySpecific;
+    uint16_t phyStatus, phyHwStatus, phyControl;
     unsigned long flags;
 
     status.Status = 0;
 
-    if(phy->powerdown){
+    if(down_interruptible(&(phy->mutex))){
         return status;
     }
 
-    if(down_interruptible(&(phy->mutex))){
+    if(phy->powerdown){
+        up(&(phy->mutex));
         return status;
     }
 
     phyControl = MDIO_READ(MDIO_CONTROL);
     phyStatus = MDIO_READ(MDIO_STATUS);
     phyHwStatus = MDIO_READ(ATHR_PHY_SPEC_STATUS);
-    phySpecific = MDIO_READ(MDIO_PHY_SPECIFIC);
 
     // first check that  phy is not in power-down mode
     if(!(phyControl & MDIO_CONTROL_POWERDOWN)){
@@ -395,17 +387,6 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                 status.Details.mdix = AVMNET_LINKSTATUS_MDI_MDIX;
             }else{
                 status.Details.mdix = AVMNET_LINKSTATUS_MDI_MDI;
-            }
-
-            if(phySpecific & MDIO_PHY_SPECIFIC_FC_RX){
-                status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_RX;
-            }
-
-            if( (phySpecific & MDIO_PHY_SPECIFIC_FC_TX ) && ( phy->config.pause_setup != avmnet_pause_rx) ){
-
-                // TX pause: there is no way to advertise RX-Only, so we advertise
-                // symetric and asymetric RX, and disable TX pause frames here
-                status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_TX;
             }
         }
 
@@ -538,6 +519,8 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     }else{
         phy->config.supported = ( ADVERTISED_TP
                                 | ADVERTISED_Autoneg
+                                | ADVERTISED_Pause
+                                | ADVERTISED_Asym_Pause
                                 | ADVERTISED_10baseT_Half
                                 | ADVERTISED_10baseT_Full
                                 | ADVERTISED_100baseT_Half
@@ -548,34 +531,6 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
         }
 
     }
-
-    // setup default ethtool flocwcontrol, based on pyh initdata
-    if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX ){
-        if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-            phy->config.pause_setup = avmnet_pause_rx_tx;
-        }
-        else {
-            // most reasonable default config for ethernet switches:
-            // receive pause frames, but not to send pause frames
-            phy->config.pause_setup = avmnet_pause_rx;
-        }
-    }
-    else if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-        phy->config.pause_setup = avmnet_pause_tx;
-    }
-    else {
-        phy->config.pause_setup = avmnet_pause_none;
-    }
-
-    // what kind of flow control is supported by the MAC, we are attached to?
-    phy->config.supported |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            phy->config.pause_setup );
-
-    AVMNET_INFO("[%s] default pause config is %d, asym_pause_adv=%d, sym_pause_adv=%d.\n", __func__,phy->config.pause_setup,
-            (phy->config.supported  &  ADVERTISED_Asym_Pause),
-            (phy->config.supported  &  ADVERTISED_Pause));
 
     if(phy->config.supported & ADVERTISED_Autoneg){
         phy->config.autoneg = AUTONEG_ENABLE;
@@ -957,22 +912,9 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
 
     phy->powerdown = 0;
 
-    result = 0;
-    /*
-     * On broken PHYs, do a full reset on power-up. Otherwise just restore its
-     * configuration
-     */
-    if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL){
-        SUSPEND_PARENT(this);
+    set_config(this);
 
-        result = setup_phy(this);
-
-        RESUME_PARENT(this);
-    } else {
-        result = set_config(this);
-        phy->state = LINK_DOWN;
-    }
-
+    phy->state = LINK_FAILED;
 
     up(&(phy->mutex));
 
@@ -983,7 +925,7 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
         }
     }
 
-    return result;
+    return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1216,11 +1158,11 @@ void avmnet_ar803x_ethtool_get_pauseparam(avmnet_module_t *this,
         param->autoneg = AUTONEG_DISABLE;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_RX){
+    if(status.Details.flowcontrol & 0x1){
         param->rx_pause = 1;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX){
+    if(status.Details.flowcontrol & 0x2){
         param->tx_pause = 1;
     }
 }
@@ -1232,7 +1174,6 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     u32 new_adv;
-    enum avmnet_pause_setup orig_pause_setup;
 
     if(!param->autoneg && (param->rx_pause || param->tx_pause)){
         AVMNET_ERR("[%s] ethtool request to force set flow control parameters, but can only be auto-negotiated\n", __func__);
@@ -1241,45 +1182,36 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 
     down(&(phy->mutex));
 
-    orig_pause_setup = phy->config.pause_setup;
     new_adv = phy->config.advertise;
     new_adv &= ~(ADVERTISED_Asym_Pause | ADVERTISED_Pause);
     if(param->autoneg){
 
-        phy->config.pause_setup = avmnet_pause_none;
-
-        // does our MAC support ASYM_PAUSE?
-        if (this->parent->initdata.mac.flags & AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM){
-
-            if(!param->rx_pause && param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_tx;
+        if(param->tx_pause && !param->rx_pause){
+            // only send pause frames, don't receive
+            if(phy->config.supported & ADVERTISED_Asym_Pause){
+                new_adv |= ADVERTISED_Asym_Pause;
+            }else{
+                AVMNET_ERR("[%s] Phy %s: Asym_Pause not supported\n", __func__, this->name);
+                up(&(phy->mutex));
+                return -EINVAL;
             }
-            if(param->rx_pause && !param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_rx;
+        }else if(param->rx_pause){
+            // accept pause frames and send them if negotiated with partner
+            if((phy->config.supported & (ADVERTISED_Asym_Pause | ADVERTISED_Pause))
+                    == (ADVERTISED_Asym_Pause | ADVERTISED_Pause))
+            {
+                new_adv |= (ADVERTISED_Asym_Pause | ADVERTISED_Pause);
+            }else{
+                AVMNET_ERR("[%s] Phy %s: Pause not supported\n", __func__, this->name);
+                up(&(phy->mutex));
+                return -EINVAL;
             }
         }
 
-        // does our MAC support any PAUSE?
-        if (this->parent->initdata.mac.flags & (AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM | AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM)){
-
-            if(param->rx_pause && param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_rx_tx;
-            }
+        if(phy->config.advertise != new_adv){
+            phy->config.advertise = new_adv;
+            set_config(this);
         }
-
-        // calculate our current advertisement
-        new_adv |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            phy->config.pause_setup );
-
-        if((phy->config.advertise == new_adv) && (orig_pause_setup == phy->config.pause_setup)){
-            up(&(phy->mutex));
-            return -EINVAL;
-        }
-
-        phy->config.advertise = new_adv;
-        set_config(this);
     }
 
     up(&(phy->mutex));

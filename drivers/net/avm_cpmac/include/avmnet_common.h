@@ -3,7 +3,7 @@
 #define __AVM_NET_COMMON_
 
 #include <linux/netdevice.h>
-#include <avmnet_module.h>
+#include "avmnet_module.h"
 
 int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 
@@ -15,5 +15,4 @@ unsigned int avmnet_tokenize(char          *str,
                              unsigned int   max_tokens,
                              char         **tokens);
 
-unsigned int calc_advertise_pause_param( unsigned int mac_support_sym, unsigned int mac_support_asym, enum avmnet_pause_setup pause_setup );
 #endif

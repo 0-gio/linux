@@ -37,6 +37,15 @@ int avmnet_phy_11G_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_
 
 u32 avmnet_phy_11G_ethtool_get_link(avmnet_module_t *this);
 
+struct avmnet_phy_11G_config
+{
+    unsigned int advertise;
+    unsigned int autoneg;
+    unsigned int speed;
+    unsigned int duplex;
+    unsigned int port;
+    unsigned int mdi;
+};
 
 enum pol_state {
     POL_STATE_INIT = 0,      // new link, no correction configured yet
@@ -45,18 +54,6 @@ enum pol_state {
     POL_STATE_UP,            // link established without corrections
     POL_STATE_UP_COR,        // link re-established with corrections
 };
-
-struct avmnet_phy_11G_config
-{
-    unsigned int advertise;
-    unsigned int autoneg;
-    enum avmnet_pause_setup pause_setup;
-    unsigned int speed;
-    unsigned int duplex;
-    unsigned int port;
-    unsigned int mdi;
-};
-
 
 #define POL_TIMEOUT    (10 * HZ) // number jiffies to wait for certain link state changes
 #define POL_PD_TIME     (3 * HZ) // number of jiffies to keep the link in PD after correction

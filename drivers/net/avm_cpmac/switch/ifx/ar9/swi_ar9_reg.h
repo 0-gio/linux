@@ -143,9 +143,6 @@ typedef union {
 #define GCTL1_DIIP              (0x1 << 16)
 #define GCTL1_DIS               (0x1 << 15)
 
-#define IFX_AR9_ETH_P0_INCTL_REG      (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x20)
-#define IFX_AR9_ETH_P1_INCTL_REG      (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x24)
-#define IFX_AR9_ETH_P2_INCTL_REG      (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x28)
 
 /** Default Portmap register */
 #define IFX_AR9_ETH_DF_PORTMAP_REG      (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x02C)
@@ -309,9 +306,6 @@ typedef union {
 #define P_PRT_1PPQ7_Q1			0x00004000	/*Switch Queue 1 --> Priority Queue 7 */
 #define P_PRT_1PPQ7_Q2			0x00008000	/*Switch Queue 2 --> Priority Queue 7 */
 #define P_PRT_1PPQ7_Q3			0x0000C000	/*Switch Queue 3 --> Priority Queue 7 */
-#define IFX_AR9_ETH_PAUSE_ON_WM  (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x080)
-#define IFX_AR9_ETH_PAUSE_OFF_WM (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x084)
-#define IFX_AR9_ETH_BF_TH_REG    (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x088)
 
 #define IFX_AR9_ETH_PMAC_HD_CTL (volatile unsigned int*) (IFX_AR9_ETH_REG_BASE + 0x08C)   
 #define PMAC_HD_CTL_ADD         0x00000001	/* Add ethernet header to packets from DMA to PMAC */

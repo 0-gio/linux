@@ -77,7 +77,6 @@ avmnet_module_t hw189_avmnet_mac_ar9_0 =
     .initdata.mac       = { 
                             .mac_nr = 0,
                             .mac_mode = MAC_MODE_RMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_AR9_STDFUNCS,
@@ -103,8 +102,6 @@ avmnet_module_t hw189_avmnet_phy_ar803x_0 =
                                      | AVMNET_CONFIG_FLAG_IRQ_ON
                                      | AVMNET_CONFIG_FLAG_RX_DELAY
                                      | AVMNET_CONFIG_FLAG_TX_DELAY
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
                                      ),
                             .rx_delay = 0x82ee,
                             .tx_delay = 0x2d47,

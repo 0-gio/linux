@@ -181,8 +181,6 @@ avmnet_module_t hw181_avmnet_mac_vr9_0 =
                             //.flags = AVMNET_CONFIG_FLAG_MDIOPOLLING,
                             .mac_nr = 0,
                             .mac_mode = MAC_MODE_RMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -201,8 +199,6 @@ avmnet_module_t hw181_avmnet_mac_vr9_1 =
                             //.flags = AVMNET_CONFIG_FLAG_MDIOPOLLING,
                             .mac_nr = 1,
                             .mac_mode = MAC_MODE_RMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -221,8 +217,6 @@ avmnet_module_t hw181_avmnet_mac_vr9_2 =
                             // .flags = AVMNET_CONFIG_FLAG_MDIOPOLLING,
                             .mac_nr = 2,
                             .mac_mode = MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -241,8 +235,6 @@ avmnet_module_t hw181_avmnet_mac_vr9_4 =
                             //.flags = AVMNET_CONFIG_FLAG_MDIOPOLLING,
                             .mac_nr = 4,
                             .mac_mode =  MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -265,7 +257,6 @@ avmnet_module_t hw181_avmnet_phy_ar803x_0 =
                                      | AVMNET_CONFIG_FLAG_LINKFAIL_TIME
                                      | AVMNET_CONFIG_FLAG_IRQ
                                      | AVMNET_CONFIG_FLAG_IRQ_ON
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .mdio_addr = 0x00,
                             .reset = 37,
@@ -295,7 +286,6 @@ avmnet_module_t hw181_avmnet_phy_ar803x_1 =
                                      | AVMNET_CONFIG_FLAG_LINKFAIL_TIME
                                      | AVMNET_CONFIG_FLAG_IRQ
                                      | AVMNET_CONFIG_FLAG_IRQ_ON
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .mdio_addr = 0x01,
                             .reset = 44,
@@ -322,7 +312,6 @@ avmnet_module_t hw181_avmnet_phy_11G_0 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_INTERNAL
                                      |AVMNET_CONFIG_FLAG_POLARITY
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .mdio_addr = 0x13,
                             .polarity =
@@ -354,7 +343,6 @@ avmnet_module_t hw181_avmnet_phy_11G_1 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_INTERNAL
                                      |AVMNET_CONFIG_FLAG_POLARITY
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .mdio_addr = 0x11,
                             .polarity =

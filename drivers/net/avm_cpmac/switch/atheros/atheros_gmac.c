@@ -1065,7 +1065,7 @@ static void athr_gmac_tx_timeout_task(struct work_struct *ws) {
 
     struct athmac_context *mac = (struct athmac_context *)container_of(ws, struct athmac_context, mac_tx_timeout);
 
-    AVMNET_INFO("[%s]\n", __func__);
+    AVMNET_WARN("[%s]\n", __func__);
 
     /*--- panic("athr_gmac_tx_timeout\n"); ---*/
     if (mac->ops->check_dma_st)
@@ -1499,7 +1499,7 @@ process_pkts:
     if (mac->dma_check) {
         mac->dma_check = 0;
     } else if ((status & ATHR_GMAC_RX_STATUS_PKT_RCVD) == 0) {
-        AVMNET_DEBUG("[%s] exit ATHR_GMAC_RX_STATUS_PKT_RCVD == 0\n", __FUNCTION__);
+        printk(KERN_ERR "[%s] exit ATHR_GMAC_RX_STATUS_PKT_RCVD == 0\n", __FUNCTION__);
         goto done;
     }
 

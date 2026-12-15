@@ -12,7 +12,6 @@ struct athphy_config
     unsigned int duplex;
     unsigned int port;
     unsigned int mdi;
-    enum avmnet_pause_setup pause_setup;
 };
 
 enum link_state

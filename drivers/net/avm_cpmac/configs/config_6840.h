@@ -178,8 +178,6 @@ avmnet_module_t hw177_avmnet_mac_vr9_0 =
     .initdata.mac       = { 
                             .mac_nr = 0,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -197,8 +195,6 @@ avmnet_module_t hw177_avmnet_mac_vr9_1 =
     .initdata.mac       = { 
                             .mac_nr = 1,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -216,8 +212,6 @@ avmnet_module_t hw177_avmnet_mac_vr9_2 =
     .initdata.mac       = { 
                             .mac_nr = 2,
                             .mac_mode = MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -235,8 +229,6 @@ avmnet_module_t hw177_avmnet_mac_vr9_4 =
     .initdata.mac       = { 
                             .mac_nr = 4,
                             .mac_mode =  MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -257,7 +249,6 @@ avmnet_module_t hw177_avmnet_phy_11G_0 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_INTERNAL
                                      |AVMNET_CONFIG_FLAG_POLARITY
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .polarity =
                                     (AVMNET_POLARITY_MDIX
@@ -289,7 +280,6 @@ avmnet_module_t hw177_avmnet_phy_11G_1 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_INTERNAL
                                      |AVMNET_CONFIG_FLAG_POLARITY
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .polarity =
                                     (AVMNET_POLARITY_MDIX
@@ -321,7 +311,6 @@ avmnet_module_t hw177_avmnet_phy_11G_2 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_POLARITY
                                      |AVMNET_CONFIG_FLAG_RESET
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .polarity =
                                     (AVMNET_POLARITY_MDIX
@@ -354,7 +343,6 @@ avmnet_module_t hw177_avmnet_phy_11G_3 =
                                      |AVMNET_CONFIG_FLAG_MDIOADDR
                                      |AVMNET_CONFIG_FLAG_POLARITY
                                      |AVMNET_CONFIG_FLAG_RESET
-                                     |AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
                                      ),
                             .polarity =
                                     (AVMNET_POLARITY_MDIX

@@ -101,26 +101,21 @@ static void show_raw_backtrace(unsigned long reg29)
 	unsigned long *sp = (unsigned long *)(reg29 & ~3);
 	unsigned long addr;
 
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
-	printk(KERN_ERR "Call Trace:\n");
+	printk("Call Trace:");
+#ifdef CONFIG_KALLSYMS
+	printk("\n");
+#endif
 	while (!kstack_end(sp)) {
 		unsigned long __user *p =
 			(unsigned long __user *)(unsigned long)sp++;
 		if (__get_user(addr, p)) {
-			printk("\n");
-			printk(KERN_ERR " (Bad stack address)");
+			printk(" (Bad stack address)");
 			break;
 		}
-		if (__kernel_text_address(addr)) {
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
-            /*--- printk(KERN_ERR); ---*/
-            printk(KERN_ERR "[<%p>] %pS\n", (void *)addr, (void *)addr);
-			/*--- print_ip_sym(addr); ---*/
-        }
-			/*--- printk("\n"); ---*/
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
+		if (__kernel_text_address(addr))
+			print_ip_sym(addr);
 	}
-	/*--- printk("\n"); ---*/
+	printk("\n");
 }
 
 #ifdef CONFIG_KALLSYMS
@@ -210,7 +205,6 @@ void show_stack(struct task_struct *task, unsigned long *sp)
 void dump_stack(void)
 {
 	struct pt_regs regs;
-    restore_printk();
 
 	prepare_frametrace(&regs);
 	show_backtrace(current, &regs);

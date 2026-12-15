@@ -25,7 +25,6 @@
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
-#include <linux/ethtool.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -219,54 +218,6 @@ unsigned int avmnet_tokenize(char          *str,
 
     return number_of_tokens;
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-unsigned int calc_advertise_pause_param( unsigned int mac_support_sym, unsigned int mac_support_asym, enum avmnet_pause_setup pause_setup){
-    unsigned int advertise  = 0;
-
-
-    switch(pause_setup){
-        case avmnet_pause_rx:
-            if ( mac_support_asym ){
-                /*
-                 * there is no way to advertise rx-pause only
-                 * we have to advertise both and disable tx later on
-                */
-                advertise  |= ADVERTISED_Pause;
-                advertise  |= ADVERTISED_Asym_Pause;
-            }
-            break;
-
-        case avmnet_pause_tx:
-            if ( mac_support_asym ){
-                advertise  |= ADVERTISED_Asym_Pause;
-            }
-            break;
-
-        case avmnet_pause_rx_tx:
-            if ( mac_support_asym ){
-                advertise  |= ADVERTISED_Pause;
-                advertise  |= ADVERTISED_Asym_Pause;
-            }
-            else if ( mac_support_sym ){
-               advertise |= ADVERTISED_Pause;
-            }
-
-            break;
-
-        case avmnet_pause_none:
-        default:
-            advertise = 0;
-            break;
-
-    }
-    return advertise;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
 
 
 

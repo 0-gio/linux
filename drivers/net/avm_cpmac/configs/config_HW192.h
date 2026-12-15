@@ -181,8 +181,6 @@ avmnet_module_t hw192_avmnet_mac_vr9_1 =
                             .mac_nr = 1,
                             .mac_mode = MAC_MODE_GMII,
 //                            .mac_mode = MAC_MODE_AUTO,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -201,8 +199,6 @@ avmnet_module_t hw192_avmnet_mac_vr9_4 =
                             .mac_nr = 4,
                             .mac_mode = MAC_MODE_GMII,
 //                            .mac_mode = MAC_MODE_AUTO,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -221,8 +217,6 @@ avmnet_module_t hw192_avmnet_mac_vr9_3 =
                             .mac_nr = 3,
                             .mac_mode = MAC_MODE_MII,
 //                            .mac_mode =  MAC_MODE_AUTO,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
     
      MAC_VR9_STDFUNCS,
@@ -241,8 +235,6 @@ avmnet_module_t hw192_avmnet_mac_vr9_2 =
                             .mac_nr = 2,
                             .mac_mode = MAC_MODE_MII,
 //                            .mac_mode =  MAC_MODE_AUTO,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -260,8 +252,7 @@ avmnet_module_t hw192_avmnet_phy_11G_0 =
     .priv               = NULL,
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_PHY_GBIT |
-                                     AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                     AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x01,
                           },
 
@@ -282,8 +273,7 @@ avmnet_module_t hw192_avmnet_phy_11G_1 =
     .priv               = NULL,
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_PHY_GBIT |
-                                     AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                     AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x04,
                           },
 
@@ -303,8 +293,7 @@ avmnet_module_t hw192_avmnet_phy_22F_2 =
     .type               = avmnet_modtype_phy,
     .priv               = NULL,
     .initdata.phy       = {
-                            .flags = AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                            .flags = AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x02,
                           },
 
@@ -324,8 +313,7 @@ avmnet_module_t hw192_avmnet_phy_22F_3 =
     .type               = avmnet_modtype_phy,
     .priv               = NULL,
     .initdata.phy       = {
-                            .flags = AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                            .flags = AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x03,
                           },
 

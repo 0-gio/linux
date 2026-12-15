@@ -34,25 +34,21 @@
 
 #define AVM_SETUP_MAC							1
 
-#define INIT_HW                                 1
+#define ENABLE_DEBUG                            1
 
-#define ENABLE_DEBUG                            0
+#define DEBUG_DUMP_INIT                         1
 
-#if defined(ENABLE_DEBUG) && ENABLE_DEBUG
-#define DEBUG_DUMP_INIT                         0
 #define DEBUG_DUMP_SKB                          1
+
 #define DEBUG_DUMP_FLAG_HEADER                  1
+
 #define DEBUG_DUMP_PMAC_HEADER                  1
+
+#define INIT_HW		                            1
+
 #define ENABLE_ASSERT                           1
-#define DEBUG_PP32_PROC                         1
-#else
-#define DEBUG_DUMP_INIT                         0
-#define DEBUG_DUMP_SKB                          0
-#define DEBUG_DUMP_FLAG_HEADER                  0
-#define DEBUG_DUMP_PMAC_HEADER                  0
-#define ENABLE_ASSERT                           0
-#define DEBUG_PP32_PROC                         0
-#endif
+
+#define DEBUG_PP32_PROC 						1
 
 /*
  *  Debug Framework

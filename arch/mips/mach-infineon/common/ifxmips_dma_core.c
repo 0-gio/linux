@@ -515,29 +515,6 @@ static void rx_chan_intr_handler(int chan_no) {
     _dma_channel_info* pCh = &dma_chan[chan_no];
     struct rx_desc* rx_desc_p;
 
-    /*
-     * just acknowledge all IRQs if channel is no_cpu_data
-     */
-    if(unlikely(pCh->no_cpu_data)){
-        pCh->weight--;
-
-        DMA_IRQ_SPIN_LOCK(&dummy_chan);
-
-        tmp = IFX_REG_R32(IFX_DMA_CS_REG);
-        IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
-
-        cis = IFX_REG_R32(IFX_DMA_CIS_REG);
-        IFX_REG_W32((cis & DMA_CIS_ALL), IFX_DMA_CIS_REG);
-        IFX_REG_W32(tmp, IFX_DMA_CS_REG);
-
-        g_dma_int_status &= ~(1 << chan_no);
-        IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
-
-        DMA_IRQ_SPIN_UNLOCK(&dummy_chan);
-
-        return;
-    }
-
     /* Handle command complete interrupt */
     rx_desc_p = (struct rx_desc*)pCh->desc_base + pCh->curr_desc;
     if (rx_desc_p->status.field.OWN == IFX_CPU_OWN  && rx_desc_p->status.field.C) {
@@ -815,8 +792,7 @@ static irqreturn_t dma_interrupt(int irq, void *dev_id) {
 
     DMA_IRQ_SPIN_UNLOCK(&dummy_chan);
 
-
-#if defined(CONFIG_NAPI_ENABLED) && !defined(CONFIG_AR9)
+#ifdef CONFIG_NAPI_ENABLED
     if (pCh->dir == IFX_DMA_RX_CH) {
         _dma_device_info* pDev = (_dma_device_info*)pCh->dma_dev;
         if (pDev->activate_poll) {
@@ -833,10 +809,8 @@ static irqreturn_t dma_interrupt(int irq, void *dev_id) {
             return IRQ_HANDLED;
         }
     }
-#else
-#if !defined(CONFIG_AR9)
+#else 
 #error WIR WOLLEN NAPI
-#endif
 #endif /* CONFIG_NAPI_ENABLED */
 
     /* if not in process, then invoke the tasklet */
@@ -2135,9 +2109,7 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
         for(i = 0; i < dma_dev->max_rx_chan_num; ++i){
             chan_no = dma_dev->rx_chan[i] - dma_chan;
             if(unlikely(polled_dma_chans & (1 << chan_no))){
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
                 mod_timer(&(dma_fix_timer[chan_no]), jiffies + 5);
-#endif
             }
         }
         ret = 0;
@@ -2516,7 +2488,7 @@ static int proc_read_dma_register(IFX_char_t *buf, IFX_char_t **start, off_t off
             	char *dirstr = NULL;
             	u32 cctrl;
                 _dma_channel_info* pCh = &dma_chan[i];
-                if (len + 500 > limit) {
+                if (len + 300 > limit) {
                     channel_no = i;
                     blockcount = 1;
                     return len;
@@ -2544,9 +2516,7 @@ static int proc_read_dma_register(IFX_char_t *buf, IFX_char_t **start, off_t off
                 len += sprintf(buf + len, "DMA_CIE=    %08x\n", IFX_REG_R32(IFX_DMA_CIE_REG));
                 len += sprintf(buf + len, "DMA_CIS=    %08x\n", IFX_REG_R32(IFX_DMA_CIS_REG));
                 len += sprintf(buf + len, "DMA_CDLEN=  %08x\n", IFX_REG_R32(IFX_DMA_CDLEN_REG));
-#ifndef CONFIG_AR9
                 len += sprintf(buf + len, "DMA_CDPNRD= %08x\n", IFX_REG_R32(IFX_DMA_CDPTNRD_REG));
-#endif
 
             }
             blockcount = 2;
@@ -2866,13 +2836,11 @@ static int __init ifx_dma_init_module(void) {
         dma_fix_timer[i].data = i;
     }
 
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
     init_timer(&dma_parachute_timer);
     dma_parachute_timer.function = do_dma_parachute_timer;
     dma_parachute_timer.data = 42;
 
     mod_timer(&dma_parachute_timer, jiffies + HZ);
-#endif
 
     return 0;
 }

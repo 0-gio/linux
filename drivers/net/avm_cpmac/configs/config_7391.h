@@ -201,8 +201,6 @@ avmnet_module_t hw185_avmnet_mac_vr9_0 =
     .initdata.mac       = { 
                             .mac_nr = 0,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -220,8 +218,6 @@ avmnet_module_t hw185_avmnet_mac_vr9_1 =
     .initdata.mac       = { 
                             .mac_nr = 1,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_VR9_STDFUNCS,
@@ -239,8 +235,6 @@ avmnet_module_t hw185_avmnet_mac_vr9_2 =
     .initdata.mac       = { 
                             .mac_nr = 2,
                             .mac_mode = MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
     
      MAC_VR9_STDFUNCS,
@@ -258,8 +252,6 @@ avmnet_module_t hw185_avmnet_mac_vr9_4 =
     .initdata.mac       = { 
                             .mac_nr = 4,
                             .mac_mode =  MAC_MODE_GMII,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
     
      MAC_VR9_STDFUNCS,
@@ -275,9 +267,7 @@ avmnet_module_t hw185_avmnet_mac_vr9_5 =
     .type               = avmnet_modtype_mac,
     .priv               = NULL,
     .initdata.mac       = {
-                            .flags = AVMNET_CONFIG_FLAG_TX_DELAY |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
+                            .flags = AVMNET_CONFIG_FLAG_TX_DELAY,
                             .mac_nr = 5,
                             .mac_mode =  MAC_MODE_RGMII_1000,
                             .rx_delay = 0,
@@ -300,8 +290,7 @@ avmnet_module_t hw185_avmnet_phy_ar803x_0 =
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_MDIOADDR
                                         | AVMNET_CONFIG_FLAG_RESET
-                                        | AVMNET_CONFIG_FLAG_PHY_GBIT 
-                                        | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                        | AVMNET_CONFIG_FLAG_PHY_GBIT,
                             .mdio_addr = 0x00,
                             .reset = 32
                           },
@@ -324,8 +313,7 @@ avmnet_module_t hw185_avmnet_phy_ar803x_1 =
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_MDIOADDR
                                         | AVMNET_CONFIG_FLAG_RESET
-                                        | AVMNET_CONFIG_FLAG_PHY_GBIT
-                                        | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                        | AVMNET_CONFIG_FLAG_PHY_GBIT,
                             .mdio_addr = 0x01,
                             .reset = 44
                           },
@@ -347,8 +335,7 @@ avmnet_module_t hw185_avmnet_phy_11G_0 =
     .priv               = NULL,
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_PHY_GBIT |
-                                     AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                     AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x13,
                           },
 
@@ -369,8 +356,7 @@ avmnet_module_t hw185_avmnet_phy_11G_1 =
     .priv               = NULL,
     .initdata.phy       = {
                             .flags = AVMNET_CONFIG_FLAG_PHY_GBIT |
-                                     AVMNET_CONFIG_FLAG_INTERNAL |
-                                     AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX,
+                                     AVMNET_CONFIG_FLAG_INTERNAL,
                             .mdio_addr = 0x11,
                           },
 

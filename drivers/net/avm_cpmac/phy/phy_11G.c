@@ -21,7 +21,6 @@
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
-#include <avmnet_common.h>
 #include <mdio_reg.h>
 #include <switch_api/ifxmips_sw_reg.h>
 
@@ -124,7 +123,7 @@ int avmnet_phy_11G_init(avmnet_module_t *this)
 #endif
 
     // put PHY into reset
-//    AVMNET_INFO("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
+//    AVMNET_WARN("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
     reset_phy(this, rst_on);
 
     for(i = 0; i < this->num_children; ++i){
@@ -156,40 +155,12 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
     // default configuration
     ctx->config.advertise = (ADVERTISED_TP
                              | ADVERTISED_Autoneg
+                             | ADVERTISED_Pause
+                             | ADVERTISED_Asym_Pause
                              | ADVERTISED_10baseT_Half
                              | ADVERTISED_10baseT_Full
                              | ADVERTISED_100baseT_Half
                              | ADVERTISED_100baseT_Full);
-
-
-
-    // setup default ethtool flocwcontrol, based on pyh initdata
-    if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX ){
-        if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-            ctx->config.pause_setup = avmnet_pause_rx_tx;
-        }
-        else {
-            // most reasonable default config for ethernet switches:
-            // receive pause frames, but not to send pause frames
-            ctx->config.pause_setup = avmnet_pause_rx;
-        }
-    }
-    else if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-        ctx->config.pause_setup = avmnet_pause_tx;
-    }
-    else {
-        ctx->config.pause_setup = avmnet_pause_none;
-    }
-
-    // what kind of flow control is supported by the MAC, we are attached to?
-    ctx->config.advertise |= calc_advertise_pause_param(
-        (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-        (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-        ctx->config.pause_setup );
-
-    AVMNET_INFO("[%s] default pause config is %d, asym_pause_adv=%d, sym_pause_adv=%d.\n", __func__,ctx->config.pause_setup,
-        (ctx->config.advertise  &  ADVERTISED_Asym_Pause),
-        (ctx->config.advertise  &  ADVERTISED_Pause));
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT){
         ctx->config.advertise |= (ADVERTISED_1000baseT_Half
@@ -236,7 +207,7 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
 
     mdelay(200);
 
-    AVMNET_INFO("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
+    AVMNET_WARN("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
 
     /*
      * check for hanging PHY.
@@ -579,16 +550,11 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
              * 2        Resolved Energy efficient mode: 0 off, 1 on
              * 1-0      Speed: 0 10MBit, 1 100MBit, 2 1000MBit, 3 undefined/reserved 
              */
-            if(phy_speed & PHY11G_MIISTAT_RX){
+            if(phy_speed & PHY11G_MIISTAT_RX)
                 status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_RX;
-            }
 
-            if( (phy_speed & PHY11G_MIISTAT_TX) && ( ctx->config.pause_setup != avmnet_pause_rx) ){
-
-                // TX pause: there is no way to advertise RX-Only, so we advertise 
-                // symetric and asymetric RX, and disable TX pause frames here
+            if(phy_speed & PHY11G_MIISTAT_TX)
                 status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_TX;
-            }
 
             status.Details.fullduplex = (phy_speed & PHY11G_MIISTAT_DPX) ? 1 : 0;
             status.Details.speed = phy_speed & PHY11G_MIISTAT_SPEED;
@@ -1059,9 +1025,6 @@ int avmnet_phy_11G_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cm
         ctx->config.duplex = cmd->duplex;
         ctx->config.autoneg = AUTONEG_DISABLE;
     }
-    AVMNET_INFO("[%s] set advertisement: (pause is done vial special func) pause=%d, asym_pause=%d\n", __func__,
-            (ctx->config.advertise & ADVERTISED_Pause),
-            (ctx->config.advertise & ADVERTISED_Asym_Pause) );
 
     up(&(ctx->mutex));
 
@@ -1196,11 +1159,11 @@ void avmnet_phy_11G_ethtool_get_pauseparam(avmnet_module_t *this, struct ethtool
         param->autoneg = AUTONEG_DISABLE;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_RX){
+    if(status.Details.flowcontrol & 0x1){
         param->rx_pause = 1;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX){
+    if(status.Details.flowcontrol & 0x2){
         param->tx_pause = 1;
     }
 }
@@ -1211,7 +1174,6 @@ int avmnet_phy_11G_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_
 {
     struct avmnet_phy_11G_context *ctx;
     __u32 orig_adv, need_setting;
-    enum avmnet_pause_setup orig_pause_setup;
 
     ctx = (struct avmnet_phy_11G_context *) this->priv;
 
@@ -1223,45 +1185,20 @@ int avmnet_phy_11G_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_
     down(&(ctx->mutex));
 
     orig_adv = ctx->config.advertise;
-    orig_pause_setup = ctx->config.pause_setup;
     ctx->config.advertise &= ~(ADVERTISED_Asym_Pause | ADVERTISED_Pause);
     need_setting = 0;
     if(param->autoneg){
 
-        ctx->config.pause_setup = avmnet_pause_none;
-
-        // does our MAC support ASYM_PAUSE?
-        if (this->parent->initdata.mac.flags & AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM){
-
-            if(!param->rx_pause && param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_tx;
-            }
-        
-            if(param->rx_pause && !param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_rx;
-            }
+        if(param->tx_pause && !param->rx_pause){
+            // only send pause frames, don't receive
+            ctx->config.advertise |= ADVERTISED_Asym_Pause;
+        } else if(param->rx_pause){
+            // accept pause frames and send them if negotiated with partner
+            ctx->config.advertise |= (ADVERTISED_Asym_Pause | ADVERTISED_Pause);
         }
 
-        // does our MAC support any PAUSE?
-        if (this->parent->initdata.mac.flags & (AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM | AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM)){
-
-            if(param->rx_pause && param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_rx_tx;
-            }
-        }
-
-        // calculate our current advertisement
-        ctx->config.advertise |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            ctx->config.pause_setup );
-
-
-        if((ctx->config.advertise != orig_adv) || ( ctx->config.pause_setup != orig_pause_setup )){
+        if(ctx->config.advertise != orig_adv){
             need_setting = 1;
-
-            AVMNET_INFO("[%s] setup new pause advertisement: ethtool_param->rx_pause=%d, ethtool_param->tx_pause=%d, adv_pause=%d, adv_asym_pause=%d , pause_setup =%d\n",
-                    __func__, param->rx_pause,param->tx_pause, (ctx->config.advertise & ADVERTISED_Pause), (ctx->config.advertise & ADVERTISED_Asym_Pause), ctx->config.pause_setup );
         }
     }
 
@@ -1604,13 +1541,13 @@ static void reset_phy(avmnet_module_t *this, enum rst_type type){
 
     if(type == rst_on || type == rst_pulse){
         ifx_gpio_output_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        AVMNET_INFO( "ifx_gpio_output_clear (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
+        AVMNET_WARN( "ifx_gpio_output_clear (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         mdelay(100);
     }
 
     if(type == rst_off || type == rst_pulse){
         ifx_gpio_output_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        AVMNET_INFO( "ifx_gpio_output_set (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
+        AVMNET_WARN( "ifx_gpio_output_set (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         mdelay(100);
     }
 }
