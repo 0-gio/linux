@@ -32,13 +32,7 @@ typedef unsigned short umode_t;
  */
 #ifdef __KERNEL__
 
-#if defined(BITS_PER_LONG)
-    #if BITS_PER_LONG != _MIPS_SZLONG
-        #error "BITS_PER_LONG is not the same as _MIPS_SZLONG. Configuration error..."
-    #endif /*--- #if BITS_PER_LONG != _MIPS_SZLONG ---*/
-#else /*--- #if defined(BITS_PER_LONG) ---*/
-    #define BITS_PER_LONG _MIPS_SZLONG
-#endif /*--- #else ---*/ /*--- #if defined(BITS_PER_LONG) ---*/
+#define BITS_PER_LONG _MIPS_SZLONG
 
 #ifndef __ASSEMBLY__
 

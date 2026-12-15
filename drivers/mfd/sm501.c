@@ -367,8 +367,7 @@ int sm501_unit_power(struct device *dev, unsigned int unit, unsigned int to)
 		break;
 
 	default:
-		gate = -1;
-		goto already;
+		return -1;
 	}
 
 	writel(mode, sm->regs + SM501_POWER_MODE_CONTROL);

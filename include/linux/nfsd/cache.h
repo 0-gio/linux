@@ -14,7 +14,8 @@
 #include <linux/uio.h>
 
 /*
- * Representation of a reply cache entry.
+ * Representation of a reply cache entry. The first two members *must*
+ * be hash_next and hash_prev.
  */
 struct svc_cacherep {
 	struct hlist_node	c_hash;

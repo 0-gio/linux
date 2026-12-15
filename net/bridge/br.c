@@ -65,13 +65,8 @@ static int __init br_init(void)
 	brioctl_set(br_ioctl_deviceless_stub);
 	br_handle_frame_hook = br_handle_frame;
 
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_test_addr_hook = br_fdb_test_addr;
-#endif
-
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_mcast_snoop_init();
-#endif
+	br_fdb_get_hook = br_fdb_get;
+	br_fdb_put_hook = br_fdb_put;
 
 	return 0;
 err_out4:
@@ -97,19 +92,14 @@ static void __exit br_deinit(void)
 
 	unregister_pernet_subsys(&br_net_ops);
 
-	rcu_barrier(); /* Wait for completion of call_rcu()'s */
+	synchronize_net();
 
 	br_netfilter_fini();
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_test_addr_hook = NULL;
-#endif
+	br_fdb_get_hook = NULL;
+	br_fdb_put_hook = NULL;
 
 	br_handle_frame_hook = NULL;
 	br_fdb_fini();
-
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_mcast_snoop_deinit();
-#endif
 }
 
 EXPORT_SYMBOL(br_should_route_hook);

@@ -94,7 +94,7 @@ struct execute_work {
 /*
  * initialize all of a work item in one go
  *
- * NOTE! No point in using "atomic_long_set()": using a direct
+ * NOTE! No point in using "atomic_long_set()": useing a direct
  * assignment of the work data initializer allows the compiler
  * to generate better code.
  */
@@ -207,7 +207,6 @@ extern int queue_delayed_work_on(int cpu, struct workqueue_struct *wq,
 
 extern void flush_workqueue(struct workqueue_struct *wq);
 extern void flush_scheduled_work(void);
-extern void flush_delayed_work(struct delayed_work *work);
 
 extern int schedule_work(struct work_struct *work);
 extern int schedule_work_on(int cpu, struct work_struct *work);
@@ -241,26 +240,11 @@ static inline int cancel_delayed_work(struct delayed_work *work)
 	return ret;
 }
 
-/*
- * Like above, but uses del_timer() instead of del_timer_sync(). This means,
- * if it returns 0 the timer function may be running and the queueing is in
- * progress.
- */
-static inline int __cancel_delayed_work(struct delayed_work *work)
-{
-	int ret;
-
-	ret = del_timer(&work->timer);
-	if (ret)
-		work_clear_pending(&work->work);
-	return ret;
-}
-
 extern int cancel_delayed_work_sync(struct delayed_work *work);
 
 /* Obsolete. use cancel_delayed_work_sync() */
 static inline
-void cancel_rearming_delayed_workqueue(struct workqueue_struct *wq __attribute__ ((unused)),
+void cancel_rearming_delayed_workqueue(struct workqueue_struct *wq,
 					struct delayed_work *work)
 {
 	cancel_delayed_work_sync(work);
@@ -274,7 +258,7 @@ void cancel_rearming_delayed_work(struct delayed_work *work)
 }
 
 #ifndef CONFIG_SMP
-static inline long work_on_cpu(unsigned int cpu __attribute__ ((unused)), long (*fn)(void *), void *arg)
+static inline long work_on_cpu(unsigned int cpu, long (*fn)(void *), void *arg)
 {
 	return fn(arg);
 }

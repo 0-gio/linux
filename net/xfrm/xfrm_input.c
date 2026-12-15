@@ -251,7 +251,8 @@ resume:
 	nf_reset(skb);
 
 	if (decaps) {
-		skb_dst_drop(skb);
+		dst_release(skb->dst);
+		skb->dst = NULL;
 		netif_rx(skb);
 		return 0;
 	} else {
