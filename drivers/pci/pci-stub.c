@@ -28,7 +28,7 @@ MODULE_PARM_DESC(ids, "Initial PCI IDs to add to the stub driver, format is "
 
 static int pci_stub_probe(struct pci_dev *dev, const struct pci_device_id *id)
 {
-	dev_printk(KERN_INFO, &dev->dev, "claimed by stub\n");
+	dev_info(&dev->dev, "claimed by stub\n");
 	return 0;
 }
 
@@ -46,6 +46,10 @@ static int __init pci_stub_init(void)
 	rc = pci_register_driver(&stub_driver);
 	if (rc)
 		return rc;
+
+	/* no ids passed actually */
+	if (ids[0] == '\0')
+		return 0;
 
 	/* add ids specified in the module parameter */
 	p = ids;

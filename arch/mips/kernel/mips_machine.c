@@ -1,5 +1,5 @@
 /*
- *  Copyright (C) 2008-2009 Gabor Juhos <juhosg@openwrt.org>
+ *  Copyright (C) 2008-2010 Gabor Juhos <juhosg@openwrt.org>
  *
  *  This program is free software; you can redistribute it and/or modify it
  *  under the terms of the GNU General Public License version 2 as published
@@ -7,68 +7,60 @@
  *
  */
 #include <linux/mm.h>
+#include <linux/string.h>
+#include <linux/slab.h>
 
 #include <asm/mips_machine.h>
-#include <asm/bootinfo.h>
+#include <asm/prom.h>
 
-static struct list_head mips_machines __initdata =
-		LIST_HEAD_INIT(mips_machines);
+static struct mips_machine *mips_machine __initdata;
 
-char *mips_machine_name = "Unknown";
+#define for_each_machine(mach) \
+	for ((mach) = (struct mips_machine *)&__mips_machines_start; \
+	     (mach) && \
+	     (unsigned long)(mach) < (unsigned long)&__mips_machines_end; \
+	     (mach)++)
 
-static struct mips_machine * __init mips_machine_find(unsigned long machtype)
-{
-	struct list_head *this;
-
-	list_for_each(this, &mips_machines) {
-		struct mips_machine *mach;
-
-		mach = list_entry(this, struct mips_machine, list);
-		if (mach->mach_type == machtype)
-			return mach;
-	}
-
-	return NULL;
-}
-
-void __init mips_machine_register(struct mips_machine *mach)
-{
-	list_add_tail(&mach->list, &mips_machines);
-}
-
-void __init mips_machine_set_name(char *name)
-{
-	unsigned int len;
-	char *p;
-
-	if (name == NULL)
-		return;
-
-	len = strlen(name);
-	p = kmalloc(len + 1, GFP_KERNEL);
-	if (p) {
-		strncpy(p, name, len);
-		p[len] = '\0';
-		mips_machine_name = p;
-	} else {
-		printk(KERN_WARNING "MIPS: no memory for machine_name\n");
-	}
-}
-
-void __init mips_machine_setup(unsigned long machtype)
+__init int mips_machtype_setup(char *id)
 {
 	struct mips_machine *mach;
 
-	mach = mips_machine_find(machtype);
-	if (!mach) {
-		printk(KERN_ALERT "MIPS: no machine registered for "
-			"machtype %lu\n", machtype);
-		return;
+	for_each_machine(mach) {
+		if (mach->mach_id == NULL)
+			continue;
+
+		if (strcmp(mach->mach_id, id) == 0) {
+			mips_machtype = mach->mach_type;
+			return 0;
+		}
 	}
 
-	mips_machine_set_name(mach->mach_name);
-	printk(KERN_INFO "MIPS: machine is %s\n", mips_machine_name);
+	pr_err("MIPS: no machine found for id '%s', supported machines:\n", id);
+	pr_err("%-24s %s\n", "id", "name");
+	for_each_machine(mach)
+		pr_err("%-24s %s\n", mach->mach_id, mach->mach_name);
 
-	if (mach->mach_setup)
-		mach->mach_setup();
+	return 1;
+}
+
+__setup("machtype=", mips_machtype_setup);
+
+__init void mips_machine_setup(void)
+{
+	struct mips_machine *mach;
+
+	for_each_machine(mach) {
+		if (mips_machtype == mach->mach_type) {
+			mips_machine = mach;
+			break;
+		}
+	}
+
+	if (!mips_machine)
+		return;
+
+	mips_set_machine_name(mips_machine->mach_name);
+
+	if (mips_machine->mach_setup)
+		mips_machine->mach_setup();
 }
