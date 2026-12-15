@@ -1,8 +1,9 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * OF helpers for the MDIO (Ethernet PHY) API
  *
  * Copyright (c) 2009 Secret Lab Technologies, Ltd.
+ *
+ * This file is released under the GPLv2
  */
 
 #ifndef __LINUX_OF_MDIO_H
@@ -101,7 +102,6 @@ static inline int of_mdio_parse_addr(struct device *dev,
 {
 	return -ENOSYS;
 }
-
 static inline int of_phy_register_fixed_link(struct device_node *np)
 {
 	return -ENOSYS;

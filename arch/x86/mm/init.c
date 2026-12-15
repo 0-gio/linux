@@ -3,12 +3,13 @@
 #include <linux/ioport.h>
 #include <linux/swap.h>
 #include <linux/memblock.h>
+#include <linux/bootmem.h>	/* for max_low_pfn */
 #include <linux/swapfile.h>
 #include <linux/swapops.h>
 #include <linux/kmemleak.h>
-#include <linux/sched/task.h>
 
 #include <asm/set_memory.h>
+#include <asm/cpu_device_id.h>
 #include <asm/e820/api.h>
 #include <asm/init.h>
 #include <asm/page.h>
@@ -24,7 +25,6 @@
 #include <asm/hypervisor.h>
 #include <asm/cpufeature.h>
 #include <asm/pti.h>
-#include <asm/text-patching.h>
 
 /*
  * We need to define the tracepoints somewhere, and tlb.c
@@ -208,6 +208,24 @@ static void __init probe_page_size_mask(void)
 	}
 }
 
+#define INTEL_MATCH(_model) { .vendor  = X86_VENDOR_INTEL,	\
+			      .family  = 6,			\
+			      .model = _model,			\
+			    }
+/*
+ * INVLPG may not properly flush Global entries
+ * on these CPUs when PCIDs are enabled.
+ */
+static const struct x86_cpu_id invlpg_miss_ids[] = {
+	INTEL_MATCH(INTEL_FAM6_ALDERLAKE   ),
+	INTEL_MATCH(INTEL_FAM6_ALDERLAKE_L ),
+	INTEL_MATCH(INTEL_FAM6_ALDERLAKE_N ),
+	INTEL_MATCH(INTEL_FAM6_RAPTORLAKE  ),
+	INTEL_MATCH(INTEL_FAM6_RAPTORLAKE_P),
+	INTEL_MATCH(INTEL_FAM6_RAPTORLAKE_S),
+	{}
+};
+
 static void setup_pcid(void)
 {
 	if (!IS_ENABLED(CONFIG_X86_64))
@@ -215,6 +233,12 @@ static void setup_pcid(void)
 
 	if (!boot_cpu_has(X86_FEATURE_PCID))
 		return;
+
+	if (x86_match_cpu(invlpg_miss_ids)) {
+		pr_info("Incomplete global flushes, disabling PCID");
+		setup_clear_cpu_cap(X86_FEATURE_PCID);
+		return;
+	}
 
 	if (boot_cpu_has(X86_FEATURE_PGE)) {
 		/*
@@ -702,41 +726,6 @@ void __init init_mem_mapping(void)
 }
 
 /*
- * Initialize an mm_struct to be used during poking and a pointer to be used
- * during patching.
- */
-void __init poking_init(void)
-{
-	spinlock_t *ptl;
-	pte_t *ptep;
-
-	poking_mm = copy_init_mm();
-	BUG_ON(!poking_mm);
-
-	/*
-	 * Randomize the poking address, but make sure that the following page
-	 * will be mapped at the same PMD. We need 2 pages, so find space for 3,
-	 * and adjust the address if the PMD ends after the first one.
-	 */
-	poking_addr = TASK_UNMAPPED_BASE;
-	if (IS_ENABLED(CONFIG_RANDOMIZE_BASE))
-		poking_addr += (kaslr_get_random_long("Poking") & PAGE_MASK) %
-			(TASK_SIZE - TASK_UNMAPPED_BASE - 3 * PAGE_SIZE);
-
-	if (((poking_addr + PAGE_SIZE) & ~PMD_MASK) == 0)
-		poking_addr += PAGE_SIZE;
-
-	/*
-	 * We need to trigger the allocation of the page-tables that will be
-	 * needed for poking now. Later, poking may be performed in an atomic
-	 * section, which might cause allocation to fail.
-	 */
-	ptep = get_locked_pte(poking_mm, poking_addr, &ptl);
-	BUG_ON(!ptep);
-	pte_unmap_unlock(ptep, ptl);
-}
-
-/*
  * devmem_is_allowed() checks to see if /dev/mem access to a certain address
  * is valid. The argument is a physical page number.
  *
@@ -778,7 +767,7 @@ int devmem_is_allowed(unsigned long pagenr)
 	return 1;
 }
 
-void free_init_pages(const char *what, unsigned long begin, unsigned long end)
+void free_init_pages(char *what, unsigned long begin, unsigned long end)
 {
 	unsigned long begin_aligned, end_aligned;
 

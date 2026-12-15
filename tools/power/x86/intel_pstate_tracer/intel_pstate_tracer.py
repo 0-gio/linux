@@ -1,5 +1,4 @@
-#!/usr/bin/env python
-# SPDX-License-Identifier: GPL-2.0-only
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 #
 """ This utility can be used to debug and tune the performance of the

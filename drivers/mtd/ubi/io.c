@@ -1,7 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (c) International Business Machines Corp., 2006
  * Copyright (c) Nokia Corporation, 2006, 2007
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+ * the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  * Author: Artem Bityutskiy (Битюцкий Артём)
  */
@@ -76,7 +89,6 @@
 #include <linux/crc32.h>
 #include <linux/err.h>
 #include <linux/slab.h>
-#include <linux/reboot.h>
 #include "ubi.h"
 
 static int self_check_not_bad(const struct ubi_device *ubi, int pnum);
@@ -117,7 +129,6 @@ int ubi_io_read(const struct ubi_device *ubi, void *buf, int pnum, int offset,
 	int err, retries = 0;
 	size_t read;
 	loff_t addr;
-	bool device_suspend = false;
 
 	dbg_io("read %d bytes from PEB %d:%d", len, pnum, offset);
 
@@ -171,23 +182,17 @@ retry:
 			ubi_assert(len == read);
 			return UBI_IO_BITFLIPS;
 		}
-#ifdef CONFIG_KASAN
-	device_suspend = nand_device_suspended;
-#endif
-		if (!device_suspend) {
-			if (retries++ < UBI_IO_RETRIES) {
-				ubi_warn(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read only %zd bytes, retry",
-					 err, errstr, len, pnum, offset, read);
-				yield();
-				goto retry;
-			}
 
-			ubi_err(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read %zd bytes",
-				err, errstr, len, pnum, offset, read);
-			dump_stack();
-		} else {
-			return 0;
+		if (retries++ < UBI_IO_RETRIES) {
+			ubi_warn(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read only %zd bytes, retry",
+				 err, errstr, len, pnum, offset, read);
+			yield();
+			goto retry;
 		}
+
+		ubi_err(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read %zd bytes",
+			err, errstr, len, pnum, offset, read);
+		dump_stack();
 
 		/*
 		 * The driver should never return -EBADMSG if it failed to read

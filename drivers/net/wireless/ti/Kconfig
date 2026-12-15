@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-only
 config WLAN_VENDOR_TI
 	bool "Texas Instrument devices"
 	default y
@@ -20,7 +19,7 @@ source "drivers/net/wireless/ti/wlcore/Kconfig"
 
 config WILINK_PLATFORM_DATA
 	bool "TI WiLink platform data"
-	depends on WLCORE_SDIO || WL1251_SDIO || ARCH_OMAP2PLUS
+	depends on WLCORE_SDIO || WL1251_SDIO
 	default y
 	---help---
 	Small platform data bit needed to pass data to the sdio modules.

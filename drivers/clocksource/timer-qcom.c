@@ -1,8 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *
  * Copyright (C) 2007 Google, Inc.
  * Copyright (c) 2009-2012,2014, The Linux Foundation. All rights reserved.
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
  */
 
 #include <linux/clocksource.h>
@@ -18,7 +27,6 @@
 #include <linux/sched_clock.h>
 
 #include <asm/delay.h>
-#include <linux/delay.h>
 
 #define TIMER_MATCH_VAL			0x0000
 #define TIMER_COUNT_VAL			0x0004
@@ -93,24 +101,6 @@ static struct clocksource msm_clocksource = {
 	.mask	= CLOCKSOURCE_MASK(32),
 	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
 };
-
-#if defined(CONFIG_AVM_ENHANCED)
-static struct delay_timer msm_delay_timer;
-/*--------------------------------------------------------------------------------*\
- * hschillert: aktuell (ipq4019): ??? 25 MHz (40 ns - 25 counts/us)
-\*--------------------------------------------------------------------------------*/
-unsigned long msm_get_timer_count(void){
-    return msm_read_timer_count(source_base);
-}
-EXPORT_SYMBOL(msm_get_timer_count);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-unsigned long msm_get_timer_freq(void){
-	return msm_delay_timer.freq;
-}
-EXPORT_SYMBOL(msm_get_timer_freq);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 
 static int msm_timer_irq;
 static int msm_timer_has_ppi;
@@ -207,17 +197,8 @@ err:
 	if (res)
 		pr_err("clocksource_register failed\n");
 	sched_clock_register(msm_sched_clock_read, sched_bits, dgt_hz);
-
-#if defined(CONFIG_AVM_ENHANCED)
-	/*--------------------------------------------------------------------------------*\
-	 * an accurate timer necessary for Bogo-Mips calibration, that calculates loops_per_jiffies), 
-	 * (initial cpufreq not on maximum value)
-	 * (mdelay/udelay() based on loops_per_jiffies)
-	\*--------------------------------------------------------------------------------*/
 	msm_delay_timer.freq = dgt_hz;
-	msm_delay_timer.read_current_timer = msm_get_timer_count;
 	register_current_timer_delay(&msm_delay_timer);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	return res;
 }
@@ -230,8 +211,6 @@ static int __init msm_dt_timer_init(struct device_node *np)
 	u32 percpu_offset;
 	void __iomem *base;
 	void __iomem *cpu0_base;
-
-    	pr_err("{%s}\n", __func__);
 
 	base = of_iomap(np, 0);
 	if (!base) {

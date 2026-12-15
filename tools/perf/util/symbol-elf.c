@@ -2,53 +2,24 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <errno.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <inttypes.h>
 
-#include "dso.h"
-#include "map.h"
-#include "map_groups.h"
 #include "symbol.h"
-#include "symsrc.h"
 #include "demangle-java.h"
 #include "demangle-rust.h"
 #include "machine.h"
 #include "vdso.h"
 #include "debug.h"
-#include "util/copyfile.h"
-#include <linux/ctype.h>
-#include <linux/kernel.h>
-#include <linux/zalloc.h>
+#include "sane_ctype.h"
 #include <symbol/kallsyms.h>
-#include <internal/lib.h>
 
 #ifndef EM_AARCH64
 #define EM_AARCH64	183  /* ARM 64 bit */
 #endif
 
-#ifndef ELF32_ST_VISIBILITY
-#define ELF32_ST_VISIBILITY(o)	((o) & 0x03)
-#endif
-
-/* For ELF64 the definitions are the same.  */
-#ifndef ELF64_ST_VISIBILITY
-#define ELF64_ST_VISIBILITY(o)	ELF32_ST_VISIBILITY (o)
-#endif
-
-/* How to extract information held in the st_other field.  */
-#ifndef GELF_ST_VISIBILITY
-#define GELF_ST_VISIBILITY(val)	ELF64_ST_VISIBILITY (val)
-#endif
-
 typedef Elf64_Nhdr GElf_Nhdr;
-
-#ifndef DMGL_PARAMS
-#define DMGL_NO_OPTS     0              /* For readability... */
-#define DMGL_PARAMS      (1 << 0)       /* Include function args */
-#define DMGL_ANSI        (1 << 1)       /* Include const, volatile, etc */
-#endif
 
 #ifdef HAVE_CPLUS_DEMANGLE_SUPPORT
 extern char *cplus_demangle(const char *, int);
@@ -546,7 +517,7 @@ static int elf_read_build_id(Elf *elf, void *bf, size_t size)
 				size_t sz = min(size, descsz);
 				memcpy(bf, ptr, sz);
 				memset(bf + sz, 0, size - sz);
-				err = descsz;
+				err = sz;
 				break;
 			}
 		}
@@ -739,6 +710,7 @@ bool __weak elf__needs_adjust_symbols(GElf_Ehdr ehdr)
 int symsrc__init(struct symsrc *ss, struct dso *dso, const char *name,
 		 enum dso_binary_type type)
 {
+	int err = -1;
 	GElf_Ehdr ehdr;
 	Elf *elf;
 	int fd;
@@ -832,7 +804,7 @@ out_elf_end:
 	elf_end(elf);
 out_close:
 	close(fd);
-	return -1;
+	return err;
 }
 
 /**
@@ -1157,31 +1129,18 @@ int dso__load_sym(struct dso *dso, struct map *map, struct symsrc *syms_ss,
 			   (!used_opd && syms_ss->adjust_symbols)) {
 			GElf_Phdr phdr;
 
-			if (elf_read_program_header(syms_ss->elf,
+			if (elf_read_program_header(runtime_ss->elf,
 						    (u64)sym.st_value, &phdr)) {
-				pr_debug4("%s: failed to find program header for "
+				pr_warning("%s: failed to find program header for "
 					   "symbol: %s st_value: %#" PRIx64 "\n",
 					   __func__, elf_name, (u64)sym.st_value);
-				pr_debug4("%s: adjusting symbol: st_value: %#" PRIx64 " "
-					"sh_addr: %#" PRIx64 " sh_offset: %#" PRIx64 "\n",
-					__func__, (u64)sym.st_value, (u64)shdr.sh_addr,
-					(u64)shdr.sh_offset);
-				/*
-				 * Fail to find program header, let's rollback
-				 * to use shdr.sh_addr and shdr.sh_offset to
-				 * calibrate symbol's file address, though this
-				 * is not necessary for normal C ELF file, we
-				 * still need to handle java JIT symbols in this
-				 * case.
-				 */
-				sym.st_value -= shdr.sh_addr - shdr.sh_offset;
-			} else {
-				pr_debug4("%s: adjusting symbol: st_value: %#" PRIx64 " "
-					"p_vaddr: %#" PRIx64 " p_offset: %#" PRIx64 "\n",
-					__func__, (u64)sym.st_value, (u64)phdr.p_vaddr,
-					(u64)phdr.p_offset);
-				sym.st_value -= phdr.p_vaddr - phdr.p_offset;
+				continue;
 			}
+			pr_debug4("%s: adjusting symbol: st_value: %#" PRIx64 " "
+				  "p_vaddr: %#" PRIx64 " p_offset: %#" PRIx64 "\n",
+				  __func__, (u64)sym.st_value, (u64)phdr.p_vaddr,
+				  (u64)phdr.p_offset);
+			sym.st_value -= phdr.p_vaddr - phdr.p_offset;
 		}
 
 		demangled = demangle_sym(dso, kmodule, elf_name);
@@ -1539,7 +1498,7 @@ static void kcore_copy__free_phdrs(struct kcore_copy_info *kci)
 	struct phdr_data *p, *tmp;
 
 	list_for_each_entry_safe(p, tmp, &kci->phdrs, node) {
-		list_del_init(&p->node);
+		list_del(&p->node);
 		free(p);
 	}
 }
@@ -1562,7 +1521,7 @@ static void kcore_copy__free_syms(struct kcore_copy_info *kci)
 	struct sym_data *s, *tmp;
 
 	list_for_each_entry_safe(s, tmp, &kci->syms, node) {
-		list_del_init(&s->node);
+		list_del(&s->node);
 		free(s);
 	}
 }
@@ -1912,8 +1871,8 @@ static int kcore_copy__compare_file(const char *from_dir, const char *to_dir,
  * unusual.  One significant peculiarity is that the mapping (start -> pgoff)
  * is not the same for the kernel map and the modules map.  That happens because
  * the data is copied adjacently whereas the original kcore has gaps.  Finally,
- * kallsyms and modules files are compared with their copies to check that
- * modules have not been loaded or unloaded while the copies were taking place.
+ * kallsyms file is compared with its copy to check that modules have not been
+ * loaded or unloaded while the copies were taking place.
  *
  * Return: %0 on success, %-1 on failure.
  */
@@ -1975,9 +1934,6 @@ int kcore_copy(const char *from_dir, const char *to_dir)
 		if (copy_bytes(kcore.fd, p->offset, extract.fd, offs, p->len))
 			goto out_extract_close;
 	}
-
-	if (kcore_copy__compare_file(from_dir, to_dir, "modules"))
-		goto out_extract_close;
 
 	if (kcore_copy__compare_file(from_dir, to_dir, "kallsyms"))
 		goto out_extract_close;
@@ -2049,34 +2005,6 @@ void kcore_extract__delete(struct kcore_extract *kce)
 }
 
 #ifdef HAVE_GELF_GETNOTE_SUPPORT
-
-static void sdt_adjust_loc(struct sdt_note *tmp, GElf_Addr base_off)
-{
-	if (!base_off)
-		return;
-
-	if (tmp->bit32)
-		tmp->addr.a32[SDT_NOTE_IDX_LOC] =
-			tmp->addr.a32[SDT_NOTE_IDX_LOC] + base_off -
-			tmp->addr.a32[SDT_NOTE_IDX_BASE];
-	else
-		tmp->addr.a64[SDT_NOTE_IDX_LOC] =
-			tmp->addr.a64[SDT_NOTE_IDX_LOC] + base_off -
-			tmp->addr.a64[SDT_NOTE_IDX_BASE];
-}
-
-static void sdt_adjust_refctr(struct sdt_note *tmp, GElf_Addr base_addr,
-			      GElf_Addr base_off)
-{
-	if (!base_off)
-		return;
-
-	if (tmp->bit32 && tmp->addr.a32[SDT_NOTE_IDX_REFCTR])
-		tmp->addr.a32[SDT_NOTE_IDX_REFCTR] -= (base_addr - base_off);
-	else if (tmp->addr.a64[SDT_NOTE_IDX_REFCTR])
-		tmp->addr.a64[SDT_NOTE_IDX_REFCTR] -= (base_addr - base_off);
-}
-
 /**
  * populate_sdt_note : Parse raw data and identify SDT note
  * @elf: elf of the opened file
@@ -2094,6 +2022,7 @@ static int populate_sdt_note(Elf **elf, const char *data, size_t len,
 	const char *provider, *name, *args;
 	struct sdt_note *tmp = NULL;
 	GElf_Ehdr ehdr;
+	GElf_Addr base_off = 0;
 	GElf_Shdr shdr;
 	int ret = -EINVAL;
 
@@ -2189,22 +2118,27 @@ static int populate_sdt_note(Elf **elf, const char *data, size_t len,
 	 * base address in the description of the SDT note. If its different,
 	 * then accordingly, adjust the note location.
 	 */
-	if (elf_section_by_name(*elf, &ehdr, &shdr, SDT_BASE_SCN, NULL))
-		sdt_adjust_loc(tmp, shdr.sh_offset);
-
-	/* Adjust reference counter offset */
-	if (elf_section_by_name(*elf, &ehdr, &shdr, SDT_PROBES_SCN, NULL))
-		sdt_adjust_refctr(tmp, shdr.sh_addr, shdr.sh_offset);
+	if (elf_section_by_name(*elf, &ehdr, &shdr, SDT_BASE_SCN, NULL)) {
+		base_off = shdr.sh_offset;
+		if (base_off) {
+			if (tmp->bit32)
+				tmp->addr.a32[0] = tmp->addr.a32[0] + base_off -
+					tmp->addr.a32[1];
+			else
+				tmp->addr.a64[0] = tmp->addr.a64[0] + base_off -
+					tmp->addr.a64[1];
+		}
+	}
 
 	list_add_tail(&tmp->note_list, sdt_notes);
 	return 0;
 
 out_free_args:
-	zfree(&tmp->args);
+	free(tmp->args);
 out_free_name:
-	zfree(&tmp->name);
+	free(tmp->name);
 out_free_prov:
-	zfree(&tmp->provider);
+	free(tmp->provider);
 out_free_note:
 	free(tmp);
 out_err:
@@ -2319,9 +2253,9 @@ int cleanup_sdt_note_list(struct list_head *sdt_notes)
 	int nr_free = 0;
 
 	list_for_each_entry_safe(pos, tmp, sdt_notes, note_list) {
-		list_del_init(&pos->note_list);
-		zfree(&pos->name);
-		zfree(&pos->provider);
+		list_del(&pos->note_list);
+		free(pos->name);
+		free(pos->provider);
 		free(pos);
 		nr_free++;
 	}

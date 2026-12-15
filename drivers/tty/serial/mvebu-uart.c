@@ -73,7 +73,6 @@
 
 #define UART_OSAMP		0x14
 #define  OSAMP_DEFAULT_DIVISOR	16
-#define  OSAMP_DIVISORS_MASK	0x3F3F3F3F
 
 #define MVEBU_NR_UARTS		2
 
@@ -456,10 +455,11 @@ static void mvebu_uart_shutdown(struct uart_port *port)
 
 static unsigned int mvebu_uart_baud_rate_set(struct uart_port *port, unsigned int baud)
 {
+	struct mvebu_uart *mvuart = to_mvuart(port);
 	unsigned int d_divisor, m_divisor;
-	u32 brdv, osamp;
+	u32 brdv;
 
-	if (!port->uartclk)
+	if (IS_ERR(mvuart->clk))
 		return 0;
 
 	/*
@@ -479,10 +479,6 @@ static unsigned int mvebu_uart_baud_rate_set(struct uart_port *port, unsigned in
 	brdv &= ~BRDV_BAUD_MASK;
 	brdv |= d_divisor;
 	writel(brdv, port->membase + UART_BRDV);
-
-	osamp = readl(port->membase + UART_OSAMP);
-	osamp &= ~OSAMP_DIVISORS_MASK;
-	writel(osamp, port->membase + UART_OSAMP);
 
 	return DIV_ROUND_CLOSEST(port->uartclk, d_divisor * m_divisor);
 }
@@ -905,8 +901,10 @@ static int mvebu_uart_probe(struct platform_device *pdev)
 	if (platform_irq_count(pdev) == 1) {
 		/* Old bindings: no name on the single unamed UART0 IRQ */
 		irq = platform_get_irq(pdev, 0);
-		if (irq < 0)
+		if (irq < 0) {
+			dev_err(&pdev->dev, "unable to get UART IRQ\n");
 			return irq;
+		}
 
 		mvuart->irq[UART_IRQ_SUM] = irq;
 	} else {
@@ -916,14 +914,18 @@ static int mvebu_uart_probe(struct platform_device *pdev)
 		 * uart-sum of UART0 port.
 		 */
 		irq = platform_get_irq_byname(pdev, "uart-rx");
-		if (irq < 0)
+		if (irq < 0) {
+			dev_err(&pdev->dev, "unable to get 'uart-rx' IRQ\n");
 			return irq;
+		}
 
 		mvuart->irq[UART_RX_IRQ] = irq;
 
 		irq = platform_get_irq_byname(pdev, "uart-tx");
-		if (irq < 0)
+		if (irq < 0) {
+			dev_err(&pdev->dev, "unable to get 'uart-tx' IRQ\n");
 			return irq;
+		}
 
 		mvuart->irq[UART_TX_IRQ] = irq;
 	}

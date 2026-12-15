@@ -25,8 +25,6 @@
 
 	aliases {
 		csis0 = &csis0;
-		dmc0 = &dmc0;
-		dmc1 = &dmc1;
 		fimc0 = &fimc0;
 		fimc1 = &fimc1;
 		fimc2 = &fimc2;
@@ -52,27 +50,35 @@
 		};
 	};
 
-	xxti: oscillator-0 {
-		compatible = "fixed-clock";
-		clock-frequency = <0>;
-		clock-output-names = "xxti";
-		#clock-cells = <0>;
-	};
-
-	xusbxti: oscillator-1 {
-		compatible = "fixed-clock";
-		clock-frequency = <0>;
-		clock-output-names = "xusbxti";
-		#clock-cells = <0>;
-	};
-
 	soc {
 		compatible = "simple-bus";
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
 
-		onenand: onenand@b0600000 {
+		external-clocks {
+			compatible = "simple-bus";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			xxti: oscillator@0 {
+				compatible = "fixed-clock";
+				reg = <0>;
+				clock-frequency = <0>;
+				clock-output-names = "xxti";
+				#clock-cells = <0>;
+			};
+
+			xusbxti: oscillator@1 {
+				compatible = "fixed-clock";
+				reg = <1>;
+				clock-frequency = <0>;
+				clock-output-names = "xusbxti";
+				#clock-cells = <0>;
+			};
+		};
+
+		onenand: onenand@b0000000 {
 			compatible = "samsung,s5pv210-onenand";
 			reg = <0xb0600000 0x2000>,
 				<0xb0000000 0x20000>,
@@ -111,7 +117,7 @@
 			interrupts = <30>;
 
 			wakeup-interrupt-controller {
-				compatible = "samsung,s5pv210-wakeup-eint";
+				compatible = "samsung,exynos4210-wakeup-eint";
 				interrupts = <16>;
 				interrupt-parent = <&vic0>;
 			};
@@ -488,7 +494,7 @@
 		};
 
 		fimd: fimd@f8000000 {
-			compatible = "samsung,s5pv210-fimd";
+			compatible = "samsung,exynos4210-fimd";
 			interrupt-parent = <&vic2>;
 			reg = <0xf8000000 0x20000>;
 			interrupt-names = "fifo", "vsync", "lcd_sys";
@@ -496,16 +502,6 @@
 			clocks = <&clocks SCLK_FIMD>, <&clocks CLK_FIMD>;
 			clock-names = "sclk_fimd", "fimd";
 			status = "disabled";
-		};
-
-		dmc0: dmc@f0000000 {
-			compatible = "samsung,s5pv210-dmc";
-			reg = <0xf0000000 0x1000>;
-		};
-
-		dmc1: dmc@f1400000 {
-			compatible = "samsung,s5pv210-dmc";
-			reg = <0xf1400000 0x1000>;
 		};
 
 		g2d: g2d@fa000000 {
@@ -527,15 +523,6 @@
 			#dma-cells = <1>;
 			#dma-channels = <8>;
 			#dma-requests = <1>;
-		};
-
-		rotator: rotator@fa300000 {
-			compatible = "samsung,s5pv210-rotator";
-			reg = <0xfa300000 0x1000>;
-			interrupt-parent = <&vic2>;
-			interrupts = <4>;
-			clocks = <&clocks CLK_ROTATOR>;
-			clock-names = "rotator";
 		};
 
 		i2c1: i2c@fab00000 {
@@ -560,9 +547,11 @@
 			clock-names = "sclk_cam0", "sclk_cam1";
 			#address-cells = <1>;
 			#size-cells = <1>;
-			#clock-cells = <1>;
-			clock-output-names = "cam_a_clkout", "cam_b_clkout";
 			ranges;
+
+			clock_cam: clock-controller {
+				#clock-cells = <1>;
+			};
 
 			csis0: csis@fa600000 {
 				compatible = "samsung,s5pv210-csis";
@@ -571,7 +560,7 @@
 				interrupts = <29>;
 				clocks = <&clocks CLK_CSIS>,
 						<&clocks SCLK_CSIS>;
-				clock-names = "clk_csis",
+				clock-names = "csis",
 						"sclk_csis";
 				bus-width = <4>;
 				status = "disabled";
@@ -620,15 +609,6 @@
 				samsung,mainscaler-ext;
 				samsung,lcd-wb;
 			};
-		};
-
-		jpeg_codec: jpeg-codec@fb600000 {
-			compatible = "samsung,s5pv210-jpeg";
-			reg = <0xfb600000 0x1000>;
-			interrupt-parent = <&vic2>;
-			interrupts = <8>;
-			clocks = <&clocks CLK_JPEG>;
-			clock-names = "jpeg";
 		};
 	};
 };

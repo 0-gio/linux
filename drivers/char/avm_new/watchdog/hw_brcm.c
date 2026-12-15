@@ -164,6 +164,69 @@ static void wd_timer_function(struct timer_list *t)
 }
 
 /**
+ * Mode-Umschaltung
+ */
+#define AVM_CHANGE_MODE(_mode)                                          \
+        do {                                                            \
+                asm volatile(                                           \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "isb                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "mrs    r0, cpsr                        \n"     \
+                        "bic    r0, r0, #0x1F                   \n"     \
+                        "orr    r0, r0, %[mode]                 \n"     \
+                        "bic    r0, r0, #0x1C0                  \n"     \
+                        "orr    r0, r0, #0xC0                   \n"     \
+                        "msr    cpsr_c, r0                      \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "isb                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        :                                               \
+                        : [mode] "n"(_mode)                             \
+                        : "memory", "cc", "r0"                          \
+                );                                                      \
+        } while (0)
+
+/**
+ */
+static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
+{
+#if defined(CONFIG_AVM_FASTIRQ)
+	static char *priv_str;
+	static struct pt_regs *priv_regs;
+	static int priv_err;
+
+	priv_str = (char *)str;
+	priv_regs = regs;
+	priv_err = err;
+
+	dsb(0b1111);
+
+	barrier();
+
+	/* Mode-Umschaltung, um Memory-Classifier Auflösung zu ermöglichen. Im FIQ würden wir dabei abstürzen ... */
+	AVM_CHANGE_MODE(SVC_MODE);
+
+	barrier();
+
+	local_fiq_enable();
+#else
+#define priv_str str
+#define priv_regs regs
+#define priv_err err
+#endif
+	die(priv_str, priv_regs, priv_err);
+}
+
+/**
  * \brief: jede CPU per roundrobin triggern
  */
 unsigned int cancelled;
@@ -208,6 +271,7 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 	unsigned int cpu = raw_smp_processor_id();
 
+	console_verbose();
 	pr_err("[%s]\n", __func__);
 	if (!__raw_rte_spin_trylock(&wd_lock)) {
 		int wd_counter = 0;
@@ -294,11 +358,8 @@ irqreturn_t wdt_isr(int irq, void *arg)
 			bust_spinlocks(1);
 
 			avm_set_reset_status(RS_NMIWATCHDOG);
-			avm_stack_check(NULL);
-			raw_notifier_call_chain(&nmi_chain, 0, pregs);
 
-			flush_cache_all();
-			die("HardwareWatchDog - NMI taken", pregs, 0);
+			die_with_mode_switch("HardwareWatchDog - NMI taken", pregs, 0);
 
 			// Zur Sicherheit, wir kehren nicht zurueck, Reset wird durch WD gezogen ...
 			while (1) {

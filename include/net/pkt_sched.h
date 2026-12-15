@@ -124,12 +124,14 @@ static inline void qdisc_run(struct Qdisc *q)
 	}
 }
 
+extern const struct nla_policy rtm_tca_policy[TCA_MAX + 1];
+
 /* Calculate maximal size of packet seen by hard_start_xmit
    routine of this device.
  */
 static inline unsigned int psched_mtu(const struct net_device *dev)
 {
-	return dev->mtu + dev->hard_header_len;
+	return READ_ONCE(dev->mtu) + dev->hard_header_len;
 }
 
 static inline struct net *qdisc_net(struct Qdisc *q)
@@ -150,28 +152,5 @@ struct tc_etf_qopt_offload {
 	u8 enable;
 	s32 queue;
 };
-
-struct tc_taprio_sched_entry {
-	u8 command; /* TC_TAPRIO_CMD_* */
-
-	/* The gate_mask in the offloading side refers to traffic classes */
-	u32 gate_mask;
-	u32 interval;
-};
-
-struct tc_taprio_qopt_offload {
-	u8 enable;
-	ktime_t base_time;
-	u64 cycle_time;
-	u64 cycle_time_extension;
-
-	size_t num_entries;
-	struct tc_taprio_sched_entry entries[0];
-};
-
-/* Reference counting */
-struct tc_taprio_qopt_offload *taprio_offload_get(struct tc_taprio_qopt_offload
-						  *offload);
-void taprio_offload_free(struct tc_taprio_qopt_offload *offload);
 
 #endif

@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014-2017, The Linux Foundation. All rights reserved.
  * Copyright (c) 2017, Linaro Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/completion.h>
@@ -9,7 +17,6 @@
 #include <linux/notifier.h>
 #include <linux/rpmsg.h>
 #include <linux/remoteproc/qcom_rproc.h>
-#include <linux/slab.h>
 
 /**
  * struct do_cleanup_msg - The data structure for an SSR do_cleanup message
@@ -88,21 +95,7 @@ static int qcom_glink_ssr_notify(struct notifier_block *nb, unsigned long event,
 	struct glink_ssr *ssr = container_of(nb, struct glink_ssr, nb);
 	struct do_cleanup_msg msg;
 	char *ssr_name = data;
-	int ret, num_subdev = 0, tmp;
-	char **ssr_subdev_name;
-
-	ssr_subdev_name = qcom_get_ssr_subdev_name(ssr->dev->parent,
-							&num_subdev);
-	if (!ssr_subdev_name)
-		return NOTIFY_DONE;
-
-	for (tmp = 0; tmp < num_subdev; tmp++) {
-		if (!strcmp(ssr_name, ssr_subdev_name[tmp]))
-			break;
-	}
-	kfree(ssr_subdev_name);
-	if (tmp == num_subdev)
-		return NOTIFY_DONE;
+	int ret;
 
 	ssr->seq_num++;
 	reinit_completion(&ssr->completion);

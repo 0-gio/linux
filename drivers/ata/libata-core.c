@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  libata-core.c - helper library for ATA
  *
@@ -8,6 +7,22 @@
  *
  *  Copyright 2003-2004 Red Hat, Inc.  All rights reserved.
  *  Copyright 2003-2004 Jeff Garzik
+ *
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2, or (at your option)
+ *  any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; see the file COPYING.  If not, write to
+ *  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
  *
  *  libata documentation is available via 'make {ps|pdf}docs',
  *  as Documentation/driver-api/libata.rst
@@ -22,6 +37,7 @@
  *	http://www.compactflash.org (CF)
  *	http://www.qic.org (QIC157 - Tape and DSC)
  *	http://www.ce-ata.org (CE-ATA: not supported)
+ *
  */
 
 #include <linux/kernel.h>
@@ -713,19 +729,6 @@ u64 ata_tf_read_block(const struct ata_taskfile *tf, struct ata_device *dev)
 
 	return block;
 }
-
-#ifdef CONFIG_ATA_LEDS
-#define LIBATA_BLINK_DELAY 20 /* ms */
-static inline void ata_led_act(struct ata_port *ap)
-{
-	unsigned long led_delay = LIBATA_BLINK_DELAY;
-
-	if (unlikely(!ap->ledtrig))
-		return;
-
-	led_trigger_blink_oneshot(ap->ledtrig, &led_delay, &led_delay, 0);
-}
-#endif
 
 /**
  *	ata_build_rw_tf - Build ATA taskfile for given read/write request
@@ -3109,7 +3112,7 @@ int sata_down_spd_limit(struct ata_link *link, u32 spd_limit)
 	 */
 	if (spd > 1)
 		mask &= (1 << (spd - 1)) - 1;
-	else
+	else if (link->sata_spd)
 		return -EINVAL;
 
 	/* were we already at the bottom? */
@@ -4502,7 +4505,9 @@ static const struct ata_blacklist_entry ata_device_blacklist [] = {
 
 	/* drives which fail FPDMA_AA activation (some may freeze afterwards)
 	   the ST disks also have LPM issues */
-	{ "ST1000LM024 HN-M101MBB", NULL,	ATA_HORKAGE_BROKEN_FPDMA_AA |
+	{ "ST1000LM024 HN-M101MBB", "2AR10001",	ATA_HORKAGE_BROKEN_FPDMA_AA |
+						ATA_HORKAGE_NOLPM, },
+	{ "ST1000LM024 HN-M101MBB", "2BA30001",	ATA_HORKAGE_BROKEN_FPDMA_AA |
 						ATA_HORKAGE_NOLPM, },
 	{ "VB0250EAVER",	"HPG7",		ATA_HORKAGE_BROKEN_FPDMA_AA },
 
@@ -4554,6 +4559,10 @@ static const struct ata_blacklist_entry ata_device_blacklist [] = {
 	{ "PIONEER DVD-RW  DVR-215",	NULL,	ATA_HORKAGE_NOSETXFER },
 	{ "PIONEER DVD-RW  DVR-212D",	NULL,	ATA_HORKAGE_NOSETXFER },
 	{ "PIONEER DVD-RW  DVR-216D",	NULL,	ATA_HORKAGE_NOSETXFER },
+
+	/* These specific Pioneer models have LPM issues */
+	{ "PIONEER BD-RW   BDR-207M",	NULL,	ATA_HORKAGE_NOLPM },
+	{ "PIONEER BD-RW   BDR-205",	NULL,	ATA_HORKAGE_NOLPM },
 
 	/* Crucial BX100 SSD 500GB has broken LPM support */
 	{ "CT500BX100SSD1",		NULL,	ATA_HORKAGE_NOLPM },
@@ -5168,9 +5177,6 @@ struct ata_queued_cmd *ata_qc_new_init(struct ata_device *dev, int tag)
 		if (tag < 0)
 			return NULL;
 	}
-#ifdef CONFIG_ATA_LEDS
-	ata_led_act(ap);
-#endif
 
 	qc = __ata_qc_from_tag(ap, tag);
 	qc->tag = qc->hw_tag = tag;
@@ -6107,9 +6113,6 @@ struct ata_port *ata_port_alloc(struct ata_host *host)
 	ap->stats.unhandled_irq = 1;
 	ap->stats.idle_irq = 1;
 #endif
-#ifdef CONFIG_ATA_LEDS
-	ap->ledtrig = kzalloc(sizeof(struct led_trigger), GFP_KERNEL);
-#endif
 	ata_sff_port_init(ap);
 
 	return ap;
@@ -6145,12 +6148,6 @@ static void ata_host_release(struct kref *kref)
 
 		kfree(ap->pmp_link);
 		kfree(ap->slave_link);
-#ifdef CONFIG_ATA_LEDS
-		if (ap->ledtrig) {
-			led_trigger_unregister(ap->ledtrig);
-			kfree(ap->ledtrig);
-		};
-#endif
 		kfree(ap);
 		host->ports[i] = NULL;
 	}
@@ -6614,23 +6611,7 @@ int ata_host_register(struct ata_host *host, struct scsi_host_template *sht)
 		host->ports[i]->print_id = atomic_inc_return(&ata_print_id);
 		host->ports[i]->local_port_no = i + 1;
 	}
-#ifdef CONFIG_ATA_LEDS
-	for (i = 0; i < host->n_ports; i++) {
-		if (unlikely(!host->ports[i]->ledtrig))
-			continue;
 
-		snprintf(host->ports[i]->ledtrig_name,
-			sizeof(host->ports[i]->ledtrig_name), "ata%u",
-			host->ports[i]->print_id);
-
-		host->ports[i]->ledtrig->name = host->ports[i]->ledtrig_name;
-
-		if (led_trigger_register(host->ports[i]->ledtrig)) {
-			kfree(host->ports[i]->ledtrig);
-			host->ports[i]->ledtrig = NULL;
-		}
-	}
-#endif
 	/* Create associated sysfs transport objects  */
 	for (i = 0; i < host->n_ports; i++) {
 		rc = ata_tport_add(host->dev,host->ports[i]);

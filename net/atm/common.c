@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /* net/atm/common.c - ATM sockets (common part for PVC and SVC) */
 
 /* Written 1995-2000 by Werner Almesberger, EPFL LRC/ICA */
@@ -136,12 +135,6 @@ static struct proto vcc_proto = {
 	.obj_size = sizeof(struct atm_vcc),
 	.release_cb = vcc_release_cb,
 };
-
-#if IS_ENABLED(CONFIG_ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
-void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *) = NULL;
-EXPORT_SYMBOL(atm_hook_mpoa_setup);
-#endif
-
 
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family, int kern)
 {

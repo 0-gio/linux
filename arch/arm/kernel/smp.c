@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/kernel/smp.c
  *
  *  Copyright (C) 2002 ARM Limited, All Rights Reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/module.h>
 #include <linux/delay.h>
@@ -26,6 +29,9 @@
 #include <linux/completion.h>
 #include <linux/cpufreq.h>
 #include <linux/irq_work.h>
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+#include <linux/tiny_kcore.h>
+#endif
 
 #include <linux/atomic.h>
 #include <asm/bugs.h>
@@ -52,18 +58,18 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
 
-#if defined(CONFIG_AVM_FASTIRQ)
-/* necessary for avm_trigger_all_cpu_backtrace */
-#include <asm/avm_enh/avm_fiq.h>
-#include <avm/rte/ipi.h>
-#endif
-
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
  * so we need some other way of telling a new secondary core
  * where to place its SVC stack
  */
 struct secondary_data secondary_data;
+
+/*
+ * control for which core is the next to come out of the secondary
+ * boot "holding pen"
+ */
+volatile int pen_release = -1;
 
 enum ipi_msg_type {
 	IPI_WAKEUP,
@@ -246,10 +252,6 @@ int __cpu_disable(void)
 	if (ret)
 		return ret;
 
-#ifdef CONFIG_GENERIC_ARCH_TOPOLOGY
-	remove_cpu_topology(cpu);
-#endif
-
 	/*
 	 * Take this CPU offline.  Once we clear this, we can't return,
 	 * and we must not schedule until we're ready to give up the cpu.
@@ -274,13 +276,15 @@ int __cpu_disable(void)
 	return 0;
 }
 
+static DECLARE_COMPLETION(cpu_died);
+
 /*
  * called on the thread which is asking for a CPU to be shutdown -
  * waits until shutdown has completed, or it is timed out.
  */
 void __cpu_die(unsigned int cpu)
 {
-	if (!cpu_wait_death(cpu, 5)) {
+	if (!wait_for_completion_timeout(&cpu_died, msecs_to_jiffies(5000))) {
 		pr_err("CPU%u: cpu didn't die\n", cpu);
 		return;
 	}
@@ -327,7 +331,7 @@ void arch_cpu_idle_dead(void)
 	 * this returns, power and/or clocks can be removed at any point
 	 * from this CPU and its cache by platform_cpu_kill().
 	 */
-	(void)cpu_report_death();
+	complete(&cpu_died);
 
 	/*
 	 * Ensure that the cache lines associated with that completion are
@@ -380,7 +384,6 @@ static void smp_store_cpu_info(unsigned int cpuid)
 	cpu_info->cpuid = read_cpuid_id();
 
 	store_cpu_topology(cpuid);
-	check_cpu_icache_size(cpuid);
 }
 
 /*
@@ -546,9 +549,6 @@ void show_ipi_list(struct seq_file *p, int prec)
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
-#if defined(CONFIG_AVM_FASTIRQ)
-	avm_rte_ipi_show_list(p, prec, false);
-#endif
 }
 
 u64 smp_irq_stat_cpu(unsigned int cpu)
@@ -608,6 +608,9 @@ static void ipi_cpu_stop(unsigned int cpu)
 
 	set_cpu_online(cpu, false);
 
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+	tkcore_save_cpu_state(get_irq_regs(), cpu);
+#endif
 	local_fiq_disable();
 	local_irq_disable();
 
@@ -699,14 +702,8 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 		break;
 
 	default:
-#if defined(CONFIG_AVM_FASTIRQ)
-		if (avm_rte_ipi_handle(ipinr, regs) != IRQ_HANDLED)
-			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-					cpu, ipinr);
-#else
 		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-			cpu, ipinr);
-#endif
+		        cpu, ipinr);
 		break;
 	}
 
@@ -773,20 +770,15 @@ static int cpufreq_callback(struct notifier_block *nb,
 					unsigned long val, void *data)
 {
 	struct cpufreq_freqs *freq = data;
-	struct cpumask *cpus = freq->policy->cpus;
-	int cpu, first = cpumask_first(cpus);
-	unsigned int lpj;
+	int cpu = freq->cpu;
 
 	if (freq->flags & CPUFREQ_CONST_LOOPS)
 		return NOTIFY_OK;
 
-	if (!per_cpu(l_p_j_ref, first)) {
-		for_each_cpu(cpu, cpus) {
-			per_cpu(l_p_j_ref, cpu) =
-				per_cpu(cpu_data, cpu).loops_per_jiffy;
-			per_cpu(l_p_j_ref_freq, cpu) = freq->old;
-		}
-
+	if (!per_cpu(l_p_j_ref, cpu)) {
+		per_cpu(l_p_j_ref, cpu) =
+			per_cpu(cpu_data, cpu).loops_per_jiffy;
+		per_cpu(l_p_j_ref_freq, cpu) = freq->old;
 		if (!global_l_p_j_ref) {
 			global_l_p_j_ref = loops_per_jiffy;
 			global_l_p_j_ref_freq = freq->old;
@@ -798,11 +790,10 @@ static int cpufreq_callback(struct notifier_block *nb,
 		loops_per_jiffy = cpufreq_scale(global_l_p_j_ref,
 						global_l_p_j_ref_freq,
 						freq->new);
-
-		lpj = cpufreq_scale(per_cpu(l_p_j_ref, first),
-				    per_cpu(l_p_j_ref_freq, first), freq->new);
-		for_each_cpu(cpu, cpus)
-			per_cpu(cpu_data, cpu).loops_per_jiffy = lpj;
+		per_cpu(cpu_data, cpu).loops_per_jiffy =
+			cpufreq_scale(per_cpu(l_p_j_ref, cpu),
+					per_cpu(l_p_j_ref_freq, cpu),
+					freq->new);
 	}
 	return NOTIFY_OK;
 }
@@ -820,18 +811,12 @@ core_initcall(register_cpufreq_notifier);
 
 #endif
 
-#if !defined(CONFIG_AVM_FASTIRQ)
 static void raise_nmi(cpumask_t *mask)
 {
 	__smp_cross_call(mask, IPI_CPU_BACKTRACE);
 }
-#endif
 
 void arch_trigger_cpumask_backtrace(const cpumask_t *mask, bool exclude_self)
 {
-#if defined(CONFIG_AVM_FASTIRQ)
-	(void)avm_trigger_all_cpu_backtrace(NULL, NULL);
-#else
 	nmi_trigger_cpumask_backtrace(mask, exclude_self, raise_nmi);
-#endif
 }

@@ -14,9 +14,6 @@
 #include <linux/soc/qcom/smem_state.h>
 #include <linux/remoteproc.h>
 #include "qcom_q6v5.h"
-#include <linux/delay.h>
-
-#define STOP_ACK_TIMEOUT_MS 5000
 
 /**
  * qcom_q6v5_prepare() - reinitialize the qcom_q6v5 context before start
@@ -64,7 +61,7 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 		return IRQ_HANDLED;
 	}
 
-	msg = qcom_smem_get(q6v5->remote_id, q6v5->crash_reason, &len);
+	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, q6v5->crash_reason, &len);
 	if (!IS_ERR(msg) && len > 0 && msg[0])
 		dev_err(q6v5->dev, "watchdog received: %s\n", msg);
 	else
@@ -75,13 +72,13 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
+static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 {
 	struct qcom_q6v5 *q6v5 = data;
 	size_t len;
 	char *msg;
 
-	msg = qcom_smem_get(q6v5->remote_id, q6v5->crash_reason, &len);
+	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, q6v5->crash_reason, &len);
 	if (!IS_ERR(msg) && len > 0 && msg[0])
 		dev_err(q6v5->dev, "fatal error received: %s\n", msg);
 	else
@@ -93,11 +90,9 @@ irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-irqreturn_t q6v5_ready_interrupt(int irq, void *data)
+static irqreturn_t q6v5_ready_interrupt(int irq, void *data)
 {
 	struct qcom_q6v5 *q6v5 = data;
-
-	pr_info("Subsystem error monitoring/handling services are up\n");
 
 	complete(&q6v5->start_done);
 
@@ -137,16 +132,7 @@ static irqreturn_t q6v5_handover_interrupt(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-irqreturn_t q6v5_spawn_interrupt(int irq, void *data)
-{
-	struct qcom_q6v5 *q6v5 = data;
-
-	complete(&q6v5->spawn_done);
-
-	return IRQ_HANDLED;
-}
-
-irqreturn_t q6v5_stop_interrupt(int irq, void *data)
+static irqreturn_t q6v5_stop_interrupt(int irq, void *data)
 {
 	struct qcom_q6v5 *q6v5 = data;
 
@@ -168,55 +154,15 @@ int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5)
 	q6v5->running = false;
 
 	qcom_smem_state_update_bits(q6v5->state,
-			BIT(q6v5->stop_bit), BIT(q6v5->stop_bit));
+				    BIT(q6v5->stop_bit), BIT(q6v5->stop_bit));
 
-	ret = wait_for_completion_timeout(&q6v5->stop_done,
-						msecs_to_jiffies(10000));
+	ret = wait_for_completion_timeout(&q6v5->stop_done, 5 * HZ);
 
 	qcom_smem_state_update_bits(q6v5->state, BIT(q6v5->stop_bit), 0);
 
 	return ret == 0 ? -ETIMEDOUT : 0;
 }
 EXPORT_SYMBOL_GPL(qcom_q6v5_request_stop);
-
-/**
- * qcom_q6v5_request_spawn() - request the remote processor to spawn
- * @q6v5:      reference to qcom_q6v5 context
- *
- * Return: 0 on success, negative errno on failure
- */
-int qcom_q6v5_request_spawn(struct qcom_q6v5 *q6v5)
-{
-	int ret;
-
-	ret = qcom_smem_state_update_bits(q6v5->spawn_state,
-			BIT(q6v5->spawn_bit), BIT(q6v5->spawn_bit));
-
-	ret = wait_for_completion_timeout(&q6v5->spawn_done,
-						msecs_to_jiffies(10000));
-
-	qcom_smem_state_update_bits(q6v5->spawn_state,
-						BIT(q6v5->spawn_bit), 0);
-
-	return ret == 0 ? -ETIMEDOUT : 0;
-}
-EXPORT_SYMBOL_GPL(qcom_q6v5_request_spawn);
-
-/**
- * qcom_q6v5_panic_handler() - stop remote processor on panic
- * @q6v5:	reference to qcom_q6v5 context
- *
- */
-void qcom_q6v5_panic_handler(struct qcom_q6v5 *q6v5)
-{
-	q6v5->running = false;
-
-	smem_panic_handler();
-	qcom_smem_state_update_bits(q6v5->shutdown_state,
-			BIT(q6v5->shutdown_bit), BIT(q6v5->shutdown_bit));
-	mdelay(STOP_ACK_TIMEOUT_MS);
-}
-EXPORT_SYMBOL_GPL(qcom_q6v5_panic_handler);
 
 /**
  * qcom_q6v5_init() - initializer of the q6v5 common struct
@@ -229,7 +175,7 @@ EXPORT_SYMBOL_GPL(qcom_q6v5_panic_handler);
  * Return: 0 on success, negative errno on failure
  */
 int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
-		   struct rproc *rproc, int remote_id, int crash_reason,
+		   struct rproc *rproc, int crash_reason,
 		   void (*handover)(struct qcom_q6v5 *q6v5))
 {
 	int ret;
@@ -238,14 +184,18 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	q6v5->dev = &pdev->dev;
 	q6v5->crash_reason = crash_reason;
 	q6v5->handover = handover;
-	q6v5->remote_id = remote_id;
 
 	init_completion(&q6v5->start_done);
 	init_completion(&q6v5->stop_done);
 
 	q6v5->wdog_irq = platform_get_irq_byname(pdev, "wdog");
-	if (q6v5->wdog_irq < 0)
+	if (q6v5->wdog_irq < 0) {
+		if (q6v5->wdog_irq != -EPROBE_DEFER)
+			dev_err(&pdev->dev,
+				"failed to retrieve wdog IRQ: %d\n",
+				q6v5->wdog_irq);
 		return q6v5->wdog_irq;
+	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, q6v5->wdog_irq,
 					NULL, q6v5_wdog_interrupt,
@@ -257,8 +207,13 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	}
 
 	q6v5->fatal_irq = platform_get_irq_byname(pdev, "fatal");
-	if (q6v5->fatal_irq < 0)
+	if (q6v5->fatal_irq < 0) {
+		if (q6v5->fatal_irq != -EPROBE_DEFER)
+			dev_err(&pdev->dev,
+				"failed to retrieve fatal IRQ: %d\n",
+				q6v5->fatal_irq);
 		return q6v5->fatal_irq;
+	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, q6v5->fatal_irq,
 					NULL, q6v5_fatal_interrupt,
@@ -270,8 +225,13 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	}
 
 	q6v5->ready_irq = platform_get_irq_byname(pdev, "ready");
-	if (q6v5->ready_irq < 0)
+	if (q6v5->ready_irq < 0) {
+		if (q6v5->ready_irq != -EPROBE_DEFER)
+			dev_err(&pdev->dev,
+				"failed to retrieve ready IRQ: %d\n",
+				q6v5->ready_irq);
 		return q6v5->ready_irq;
+	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, q6v5->ready_irq,
 					NULL, q6v5_ready_interrupt,
@@ -283,8 +243,13 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	}
 
 	q6v5->handover_irq = platform_get_irq_byname(pdev, "handover");
-	if (q6v5->handover_irq < 0)
+	if (q6v5->handover_irq < 0) {
+		if (q6v5->handover_irq != -EPROBE_DEFER)
+			dev_err(&pdev->dev,
+				"failed to retrieve handover IRQ: %d\n",
+				q6v5->handover_irq);
 		return q6v5->handover_irq;
+	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, q6v5->handover_irq,
 					NULL, q6v5_handover_interrupt,
@@ -297,8 +262,13 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	disable_irq(q6v5->handover_irq);
 
 	q6v5->stop_irq = platform_get_irq_byname(pdev, "stop-ack");
-	if (q6v5->stop_irq < 0)
+	if (q6v5->stop_irq < 0) {
+		if (q6v5->stop_irq != -EPROBE_DEFER)
+			dev_err(&pdev->dev,
+				"failed to retrieve stop-ack IRQ: %d\n",
+				q6v5->stop_irq);
 		return q6v5->stop_irq;
+	}
 
 	ret = devm_request_threaded_irq(&pdev->dev, q6v5->stop_irq,
 					NULL, q6v5_stop_interrupt,
@@ -313,12 +283,6 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	if (IS_ERR(q6v5->state)) {
 		dev_err(&pdev->dev, "failed to acquire stop state\n");
 		return PTR_ERR(q6v5->state);
-	}
-
-	q6v5->shutdown_state = qcom_smem_state_get(&pdev->dev, "shutdown", &q6v5->shutdown_bit);
-	if (IS_ERR(q6v5->shutdown_state)) {
-		dev_err(&pdev->dev, "failed to acquire shutdown state\n");
-		return PTR_ERR(q6v5->shutdown_state);
 	}
 
 	return 0;

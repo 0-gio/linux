@@ -1,9 +1,13 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  *	Linux INET6 implementation
  *
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
  */
 
 #ifndef _NET_IPV6_H
@@ -13,7 +17,6 @@
 #include <linux/hardirq.h>
 #include <linux/jhash.h>
 #include <linux/refcount.h>
-#include <linux/jump_label_ratelimit.h>
 #include <net/if_inet6.h>
 #include <net/ndisc.h>
 #include <net/flow.h>
@@ -151,49 +154,6 @@ struct frag_hdr {
 #define	IP6_MF		0x0001
 #define	IP6_OFFSET	0xFFF8
 
-struct ip6_fraglist_iter {
-	struct ipv6hdr	*tmp_hdr;
-	struct sk_buff	*frag;
-	int		offset;
-	unsigned int	hlen;
-	__be32		frag_id;
-	u8		nexthdr;
-};
-
-int ip6_fraglist_init(struct sk_buff *skb, unsigned int hlen, u8 *prevhdr,
-		      u8 nexthdr, __be32 frag_id,
-		      struct ip6_fraglist_iter *iter);
-void ip6_fraglist_prepare(struct sk_buff *skb, struct ip6_fraglist_iter *iter);
-
-static inline struct sk_buff *ip6_fraglist_next(struct ip6_fraglist_iter *iter)
-{
-	struct sk_buff *skb = iter->frag;
-
-	iter->frag = skb->next;
-	skb_mark_not_on_list(skb);
-
-	return skb;
-}
-
-struct ip6_frag_state {
-	u8		*prevhdr;
-	unsigned int	hlen;
-	unsigned int	mtu;
-	unsigned int	left;
-	int		offset;
-	int		ptr;
-	int		hroom;
-	int		troom;
-	__be32		frag_id;
-	u8		nexthdr;
-};
-
-void ip6_frag_init(struct sk_buff *skb, unsigned int hlen, unsigned int mtu,
-		   unsigned short needed_tailroom, int hdr_room, u8 *prevhdr,
-		   u8 nexthdr, __be32 frag_id, struct ip6_frag_state *state);
-struct sk_buff *ip6_frag_next(struct sk_buff *skb,
-			      struct ip6_frag_state *state);
-
 #define IP6_REPLY_MARK(net, mark) \
 	((net)->ipv6.sysctl.fwmark_reflect ? (mark) : 0)
 
@@ -302,13 +262,6 @@ struct ipv6_txoptions {
 	/* Option buffer, as read by IPV6_PKTOPTIONS, starts here. */
 };
 
-/* flowlabel_reflect sysctl values */
-enum flowlabel_reflect {
-	FLOWLABEL_REFLECT_ESTABLISHED		= 1,
-	FLOWLABEL_REFLECT_TCP_RESET		= 2,
-	FLOWLABEL_REFLECT_ICMPV6_ECHO_REPLIES	= 4,
-};
-
 struct ip6_flowlabel {
 	struct ip6_flowlabel __rcu *next;
 	__be32			label;
@@ -390,18 +343,7 @@ static inline void txopt_put(struct ipv6_txoptions *opt)
 		kfree_rcu(opt, rcu);
 }
 
-struct ip6_flowlabel *__fl6_sock_lookup(struct sock *sk, __be32 label);
-
-extern struct static_key_false_deferred ipv6_flowlabel_exclusive;
-static inline struct ip6_flowlabel *fl6_sock_lookup(struct sock *sk,
-						    __be32 label)
-{
-	if (static_branch_unlikely(&ipv6_flowlabel_exclusive.key))
-		return __fl6_sock_lookup(sk, label) ? : ERR_PTR(-ENOENT);
-
-	return NULL;
-}
-
+struct ip6_flowlabel *fl6_sock_lookup(struct sock *sk, __be32 label);
 struct ipv6_txoptions *fl6_merge_options(struct ipv6_txoptions *opt_space,
 					 struct ip6_flowlabel *fl,
 					 struct ipv6_txoptions *fopt);
@@ -660,12 +602,8 @@ static inline u32 ipv6_addr_hash(const struct in6_addr *a)
 /* more secured version of ipv6_addr_hash() */
 static inline u32 __ipv6_addr_jhash(const struct in6_addr *a, const u32 initval)
 {
-	u32 v = (__force u32)a->s6_addr32[0] ^ (__force u32)a->s6_addr32[1];
-
-	return jhash_3words(v,
-			    (__force u32)a->s6_addr32[2],
-			    (__force u32)a->s6_addr32[3],
-			    initval);
+	return jhash2((__force const u32 *)a->s6_addr32,
+		      ARRAY_SIZE(a->s6_addr32), initval);
 }
 
 static inline bool ipv6_addr_loopback(const struct in6_addr *a)
@@ -981,7 +919,7 @@ int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb);
  *	upper-layer output functions
  */
 int ip6_xmit(const struct sock *sk, struct sk_buff *skb, struct flowi6 *fl6,
-	     __u32 mark, struct ipv6_txoptions *opt, int tclass, u32 priority);
+	     __u32 mark, struct ipv6_txoptions *opt, int tclass);
 
 int ip6_find_1stfragopt(struct sk_buff *skb, u8 **nexthdr);
 
@@ -1034,8 +972,6 @@ int ip6_output(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip6_forward(struct sk_buff *skb);
 int ip6_input(struct sk_buff *skb);
 int ip6_mc_input(struct sk_buff *skb);
-void ip6_protocol_deliver_rcu(struct net *net, struct sk_buff *skb, int nexthdr,
-			      bool have_final);
 
 int __ip6_local_out(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip6_local_out(struct net *net, struct sock *sk, struct sk_buff *skb);
@@ -1101,6 +1037,8 @@ void ipv6_icmp_error(struct sock *sk, struct sk_buff *skb, int err, __be16 port,
 void ipv6_local_error(struct sock *sk, int err, struct flowi6 *fl6, u32 info);
 void ipv6_local_rxpmtu(struct sock *sk, struct flowi6 *fl6, u32 mtu);
 
+void inet6_cleanup_sock(struct sock *sk);
+void inet6_sock_destruct(struct sock *sk);
 int inet6_release(struct socket *sock);
 int inet6_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len);
 int inet6_getname(struct socket *sock, struct sockaddr *uaddr,
@@ -1150,6 +1088,8 @@ static inline int snmp6_unregister_dev(struct inet6_dev *idev) { return 0; }
 #endif
 
 #ifdef CONFIG_SYSCTL
+extern struct ctl_table ipv6_route_table_template[];
+
 struct ctl_table *ipv6_icmp_sysctl_init(struct net *net);
 struct ctl_table *ipv6_route_sysctl_init(struct net *net);
 int ipv6_sysctl_register(void);

@@ -11,7 +11,7 @@
 
 static const struct flag_info flag_array[] = {
 	{
-		.mask	= _PAGE_SH,
+		.mask	= _PAGE_PRIVILEGED,
 		.val	= 0,
 		.set	= "user",
 		.clear	= "    ",

@@ -1,7 +1,8 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2008 Intel Corporation
  * Author: Matthew Wilcox <willy@linux.intel.com>
+ *
+ * Distributed under the terms of the GNU GPL, version 2
  *
  * Please see kernel/locking/semaphore.c for documentation of these functions
  */
@@ -42,8 +43,6 @@ extern int __must_check down_trylock(struct semaphore *sem);
 extern int __must_check down_timeout(struct semaphore *sem, long jiffies);
 extern void up(struct semaphore *sem);
 
-#ifdef CONFIG_AVM_FASTIRQ
 struct task_struct *__rte_sem_partial_wake(struct semaphore *sem);
-#endif
 
 #endif /* __LINUX_SEMAPHORE_H */

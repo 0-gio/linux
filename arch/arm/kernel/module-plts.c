@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2014-2017 Linaro Ltd. <ard.biesheuvel@linaro.org>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/elf.h>
@@ -86,10 +89,7 @@ u32 get_module_plt(struct module *mod, unsigned long loc, Elf32_Addr val)
 	}
 
 	pltsec->plt_count++;
-
-	if (!avm_module_is_allowed(mod->name)) {
-		BUG_ON(pltsec->plt_count * PLT_ENT_SIZE > pltsec->plt->sh_size);
-	}
+	BUG_ON(pltsec->plt_count * PLT_ENT_SIZE > pltsec->plt->sh_size);
 
 	if (!idx)
 		/* Populate a new set of entries */
@@ -269,7 +269,7 @@ int module_frob_arch_sections(Elf_Ehdr *ehdr, Elf_Shdr *sechdrs,
 	}
 
 	if (avm_module_is_allowed(mod->name)) {
-		pr_debug("[%s] no plts needed for core of module %s\n", __func__, mod->name);
+		pr_err("[%s] no plts needed for module %s\n", __func__, mod->name);
 		core_plts = 0;
 	}
 

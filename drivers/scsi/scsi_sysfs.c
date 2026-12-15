@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * scsi_sysfs.c
  *
@@ -368,6 +367,7 @@ store_shost_eh_deadline(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR(eh_deadline, S_IRUGO | S_IWUSR, show_shost_eh_deadline, store_shost_eh_deadline);
 
+shost_rd_attr(use_blk_mq, "%d\n");
 shost_rd_attr(unique_id, "%u\n");
 shost_rd_attr(cmd_per_lun, "%hd\n");
 shost_rd_attr(can_queue, "%hd\n");
@@ -385,13 +385,6 @@ show_host_busy(struct device *dev, struct device_attribute *attr, char *buf)
 	return snprintf(buf, 20, "%d\n", scsi_host_busy(shost));
 }
 static DEVICE_ATTR(host_busy, S_IRUGO, show_host_busy, NULL);
-
-static ssize_t
-show_use_blk_mq(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	return sprintf(buf, "1\n");
-}
-static DEVICE_ATTR(use_blk_mq, S_IRUGO, show_use_blk_mq, NULL);
 
 static struct attribute *scsi_sysfs_shost_attrs[] = {
 	&dev_attr_use_blk_mq.attr,
@@ -437,7 +430,6 @@ static void scsi_device_dev_release_usercontext(struct work_struct *work)
 	struct device *parent;
 	struct list_head *this, *tmp;
 	struct scsi_vpd *vpd_pg80 = NULL, *vpd_pg83 = NULL;
-	struct scsi_vpd *vpd_pg0 = NULL, *vpd_pg89 = NULL;
 	unsigned long flags;
 	struct module *mod;
 
@@ -470,24 +462,16 @@ static void scsi_device_dev_release_usercontext(struct work_struct *work)
 	sdev->request_queue = NULL;
 
 	mutex_lock(&sdev->inquiry_mutex);
-	rcu_swap_protected(sdev->vpd_pg0, vpd_pg0,
-			   lockdep_is_held(&sdev->inquiry_mutex));
 	rcu_swap_protected(sdev->vpd_pg80, vpd_pg80,
 			   lockdep_is_held(&sdev->inquiry_mutex));
 	rcu_swap_protected(sdev->vpd_pg83, vpd_pg83,
 			   lockdep_is_held(&sdev->inquiry_mutex));
-	rcu_swap_protected(sdev->vpd_pg89, vpd_pg89,
-			   lockdep_is_held(&sdev->inquiry_mutex));
 	mutex_unlock(&sdev->inquiry_mutex);
 
-	if (vpd_pg0)
-		kfree_rcu(vpd_pg0, rcu);
 	if (vpd_pg83)
 		kfree_rcu(vpd_pg83, rcu);
 	if (vpd_pg80)
 		kfree_rcu(vpd_pg80, rcu);
-	if (vpd_pg89)
-		kfree_rcu(vpd_pg89, rcu);
 	kfree(sdev->inquiry);
 	kfree(sdev);
 
@@ -785,7 +769,6 @@ store_state_field(struct device *dev, struct device_attribute *attr,
 	int i, ret;
 	struct scsi_device *sdev = to_scsi_device(dev);
 	enum scsi_device_state state = 0;
-	bool rescan_dev = false;
 
 	for (i = 0; i < ARRAY_SIZE(sdev_states); i++) {
 		const int len = strlen(sdev_states[i].name);
@@ -795,36 +778,12 @@ store_state_field(struct device *dev, struct device_attribute *attr,
 			break;
 		}
 	}
-	switch (state) {
-	case SDEV_RUNNING:
-	case SDEV_OFFLINE:
-		break;
-	default:
+	if (!state)
 		return -EINVAL;
-	}
 
 	mutex_lock(&sdev->state_mutex);
-	if (sdev->sdev_state == SDEV_RUNNING && state == SDEV_RUNNING) {
-		ret = 0;
-	} else {
-		ret = scsi_device_set_state(sdev, state);
-		if (ret == 0 && state == SDEV_RUNNING)
-			rescan_dev = true;
-	}
+	ret = scsi_device_set_state(sdev, state);
 	mutex_unlock(&sdev->state_mutex);
-
-	if (rescan_dev) {
-		/*
-		 * If the device state changes to SDEV_RUNNING, we need to
-		 * run the queue to avoid I/O hang, and rescan the device
-		 * to revalidate it. Running the queue first is necessary
-		 * because another thread may be waiting inside
-		 * blk_mq_freeze_queue_wait() and because that call may be
-		 * waiting for pending I/O to finish.
-		 */
-		blk_mq_run_hw_queues(sdev->request_queue, true);
-		scsi_rescan_device(dev);
-	}
 
 	return ret == 0 ? count : -EINVAL;
 }
@@ -900,8 +859,6 @@ static struct bin_attribute dev_attr_vpd_##_page = {		\
 
 sdev_vpd_pg_attr(pg83);
 sdev_vpd_pg_attr(pg80);
-sdev_vpd_pg_attr(pg89);
-sdev_vpd_pg_attr(pg0);
 
 static ssize_t show_inquiry(struct file *filep, struct kobject *kobj,
 			    struct bin_attribute *bin_attr,
@@ -1234,16 +1191,10 @@ static umode_t scsi_sdev_bin_attr_is_visible(struct kobject *kobj,
 	struct scsi_device *sdev = to_scsi_device(dev);
 
 
-	if (attr == &dev_attr_vpd_pg0 && !sdev->vpd_pg0)
-		return 0;
-
 	if (attr == &dev_attr_vpd_pg80 && !sdev->vpd_pg80)
 		return 0;
 
 	if (attr == &dev_attr_vpd_pg83 && !sdev->vpd_pg83)
-		return 0;
-
-	if (attr == &dev_attr_vpd_pg89 && !sdev->vpd_pg89)
 		return 0;
 
 	return S_IRUGO;
@@ -1288,10 +1239,8 @@ static struct attribute *scsi_sdev_attrs[] = {
 };
 
 static struct bin_attribute *scsi_sdev_bin_attrs[] = {
-	&dev_attr_vpd_pg0,
 	&dev_attr_vpd_pg83,
 	&dev_attr_vpd_pg80,
-	&dev_attr_vpd_pg89,
 	&dev_attr_inquiry,
 	NULL
 };

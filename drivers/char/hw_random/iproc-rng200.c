@@ -36,6 +36,11 @@
 #define RBG_SOFT_RESET_OFFSET				0x08
 #define RBG_SOFT_RESET					0x00000001
 
+#if defined(CONFIG_BCM_KF_HWRNG)
+#define RNG_REVID_OFFSET				0x14
+#define RNG_REVID_WRAPPER_REV_MASK			0x00FF0000
+#define RNG_REVID_REV_MASK				0x0000000F
+#endif
 #define RNG_INT_STATUS_OFFSET				0x18
 #define RNG_INT_STATUS_MASTER_FAIL_LOCKOUT_IRQ_MASK	0x80000000
 #define RNG_INT_STATUS_STARTUP_TRANSITIONS_MET_IRQ_MASK	0x00020000
@@ -143,9 +148,12 @@ static int iproc_rng200_read(struct hwrng *rng, void *buf, size_t max,
 			if (!wait)
 				/* Cannot wait, return immediately */
 				return max - num_remaining;
-
+#if defined(CONFIG_BCM_KF_HWRNG)
+			udelay(20);
+#else			
 			/* Can wait, give others chance to run */
 			usleep_range(min(num_remaining * 10, 500U), 500);
+#endif			
 		}
 	}
 
@@ -157,8 +165,19 @@ static int iproc_rng200_init(struct hwrng *rng)
 	struct iproc_rng200_dev *priv = to_rng_priv(rng);
 	uint32_t val;
 
+#if defined(CONFIG_BCM_KF_HWRNG)
+	/* Check if we have revid populated */
+	val = ioread32(priv->base + RNG_REVID_OFFSET);
+	if (!(val & (RNG_REVID_WRAPPER_REV_MASK|RNG_REVID_REV_MASK)))
+		return -EFAULT;
+#endif
 	/* Setup RNG. */
 	val = ioread32(priv->base + RNG_CTRL_OFFSET);
+#if defined(CONFIG_BCM_KF_HWRNG)
+	/* Check if RNG CTRL is corrupted */
+	if ((val & RNG_CTRL_RNG_RBGEN_MASK) & ~RNG_CTRL_RNG_RBGEN_ENABLE)
+		return -EFAULT;
+#endif
 	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
 	val |= RNG_CTRL_RNG_RBGEN_ENABLE;
 	iowrite32(val, priv->base + RNG_CTRL_OFFSET);
@@ -206,7 +225,6 @@ static int iproc_rng200_probe(struct platform_device *pdev)
 	priv->rng.read = iproc_rng200_read,
 	priv->rng.init = iproc_rng200_init,
 	priv->rng.cleanup = iproc_rng200_cleanup,
-
 	/* Register driver */
 	ret = devm_hwrng_register(dev, &priv->rng);
 	if (ret) {
@@ -220,7 +238,6 @@ static int iproc_rng200_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id iproc_rng200_of_match[] = {
-	{ .compatible = "brcm,bcm7211-rng200", },
 	{ .compatible = "brcm,bcm7278-rng200", },
 	{ .compatible = "brcm,iproc-rng200", },
 	{},

@@ -8,9 +8,6 @@ Required properties:
                             IPQ4019 SoC and it uses BAM DMA
     * "qcom,ipq8074-nand" - for QPIC NAND controller v1.5.0 being used in
                             IPQ8074 SoC and it uses BAM DMA
-    * "qcom,ipq5018-nand" - for QPIC NAND controller v2.1.1 being used in
-                            IPQ5018 SoC and it uses BAM DMA and QSPI serial
-                            nand interface.
 
 - reg:			MMIO address range
 - clocks:		must contain core clock and always on clock
@@ -50,8 +47,8 @@ Required properties:
 - #size-cells:		see partition.txt
 
 Optional properties:
-- nand-bus-width:	see nand-controller.yaml
-- nand-ecc-strength:	see nand-controller.yaml. If not specified, then ECC strength will
+- nand-bus-width:	see nand.txt
+- nand-ecc-strength:	see nand.txt. If not specified, then ECC strength will
 			be used according to chip requirement and available
 			OOB size.
 

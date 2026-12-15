@@ -1062,8 +1062,9 @@ long vt_compat_ioctl(struct tty_struct *tty,
 {
 	struct vc_data *vc = tty->driver_data;
 	struct console_font_op op;	/* used in multiple places here */
-	void __user *up = compat_ptr(arg);
+	void __user *up = (void __user *)arg;
 	int perm;
+	int ret = 0;
 
 	/*
 	 * To have permissions to do most of the vt ioctls, we either have
@@ -1077,13 +1078,14 @@ long vt_compat_ioctl(struct tty_struct *tty,
 	/*
 	 * these need special handlers for incompatible data structures
 	 */
-
 	case KDFONTOP:
-		return compat_kdfontop_ioctl(up, perm, &op, vc);
+		ret = compat_kdfontop_ioctl(up, perm, &op, vc);
+		break;
 
 	case PIO_UNIMAP:
 	case GIO_UNIMAP:
-		return compat_unimap_ioctl(cmd, up, perm, vc);
+		ret = compat_unimap_ioctl(cmd, up, perm, vc);
+		break;
 
 	/*
 	 * all these treat 'arg' as an integer
@@ -1108,15 +1110,21 @@ long vt_compat_ioctl(struct tty_struct *tty,
 	case VT_DISALLOCATE:
 	case VT_RESIZE:
 	case VT_RESIZEX:
-		return vt_ioctl(tty, cmd, arg);
+		goto fallback;
 
 	/*
 	 * the rest has a compatible data structure behind arg,
 	 * but we have to convert it to a proper 64 bit pointer.
 	 */
 	default:
-		return vt_ioctl(tty, cmd, (unsigned long)up);
+		arg = (unsigned long)compat_ptr(arg);
+		goto fallback;
 	}
+
+	return ret;
+
+fallback:
+	return vt_ioctl(tty, cmd, arg);
 }
 
 

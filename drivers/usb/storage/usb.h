@@ -144,7 +144,7 @@ struct us_data {
 	pm_hook			suspend_resume_hook;
 #endif
 
-#ifdef CONFIG_AVM_USB_PM
+#ifdef CONFIG_AVM_USB_SUSPEND
 	unsigned long		resume_start;
 	unsigned int		max_spinup_ms;
 #endif

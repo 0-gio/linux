@@ -158,53 +158,6 @@ exit:
 }
 
 /**
- * @brief reads and fills a page with the content from a file
- *
- * @param _data	    struct that keeps the needed info's for reading
- * @param page	    the page to be filled with the content of a file
- *
- * @return alwas 0
- *
- * antfs_readpages_fill is reading the content of the file which is specified
- * by its corresponding inode's held in @_data from the disk and writes it into
- * @page. The ntfs inode's size is adjusted if the file's size in the vfs inode
- * is denominated smaller than it is in reality. The page is set as uptodate if
- * the data was successfully read from the disk and transcribed into the page.
- * Otherwise the page is set erroneous, so that .readpage() can be used to try
- * again.
- * TODO: this is the slow path we have when we read compressed files. This needs
- *	 to be improved!
- */
-static int antfs_readpages_fill(void *_data, struct page *page)
-{
-	struct antfs_fill_data *data = _data;
-	struct ntfs_inode *ni = data->ni;
-	int err;
-	char *buf;
-
-	/* Ganze page lesen antfs_send_readpages) */
-	buf = kmap(page);
-	if (mutex_lock_interruptible_nested(&ni->ni_lock, NI_MUTEX_NORMAL))
-		return -ERESTARTSYS;
-
-	err = antfs_read(ni, buf, PAGE_SIZE, page_offset(page));
-	mutex_unlock(&ni->ni_lock);
-	kunmap(page);
-
-	get_page(page);
-	data->nr_pages--;
-
-	if (err > 0)
-		SetPageUptodate(page);
-	else
-		SetPageError(page);
-	unlock_page(page);
-	put_page(page);
-
-	return 0;
-}
-
-/**
  * @brief Map a buffer head to a physical block on disk
  *
  * @param inode	    vfs inode of a file to get block for
@@ -585,6 +538,53 @@ static void antfs_readahead(struct readahead_control *rac)
 }
 
 #else
+/**
+ * @brief reads and fills a page with the content from a file
+ *
+ * @param _data	    struct that keeps the needed info's for reading
+ * @param page	    the page to be filled with the content of a file
+ *
+ * @return alwas 0
+ *
+ * antfs_readpages_fill is reading the content of the file which is specified
+ * by its corresponding inode's held in @_data from the disk and writes it into
+ * @page. The ntfs inode's size is adjusted if the file's size in the vfs inode
+ * is denominated smaller than it is in reality. The page is set as uptodate if
+ * the data was successfully read from the disk and transcribed into the page.
+ * Otherwise the page is set erroneous, so that .readpage() can be used to try
+ * again.
+ * TODO: this is the slow path we have when we read compressed files. This needs
+ *	 to be improved!
+ */
+static int antfs_readpages_fill(void *_data, struct page *page)
+{
+	struct antfs_fill_data *data = _data;
+	struct ntfs_inode *ni = data->ni;
+	int err;
+	char *buf;
+
+	/* Ganze page lesen antfs_send_readpages) */
+	buf = kmap(page);
+	if (mutex_lock_interruptible_nested(&ni->ni_lock, NI_MUTEX_NORMAL))
+		return -ERESTARTSYS;
+
+	err = antfs_read(ni, buf, PAGE_SIZE, page_offset(page));
+	mutex_unlock(&ni->ni_lock);
+	kunmap(page);
+
+	get_page(page);
+	data->nr_pages--;
+
+	if (err > 0)
+		SetPageUptodate(page);
+	else
+		SetPageError(page);
+	unlock_page(page);
+	put_page(page);
+
+	return 0;
+}
+
 /**
  * @brief reads multiple pages from the disk
  *

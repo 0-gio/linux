@@ -166,7 +166,7 @@ struct qmi_ops {
 struct qmi_txn {
 	struct qmi_handle *qmi;
 
-	u16 id;
+	int id;
 
 	struct mutex lock;
 	struct completion completion;
@@ -234,9 +234,6 @@ struct qmi_handle {
 	struct mutex txn_lock;
 
 	const struct qmi_msg_handler *handlers;
-	struct list_head data_list;
-	struct completion complete;
-	atomic_t cnt, async_cnt, async_rsp, async_req, pass, fail;
 };
 
 int qmi_add_lookup(struct qmi_handle *qmi, unsigned int service,

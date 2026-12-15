@@ -1,7 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2015 - ARM Ltd
  * Author: Marc Zyngier <marc.zyngier@arm.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include <linux/jump_label.h>
 
@@ -66,7 +77,7 @@ static void __hyp_text __deactivate_traps(struct kvm_vcpu *vcpu)
 static void __hyp_text __activate_vm(struct kvm_vcpu *vcpu)
 {
 	struct kvm *kvm = kern_hyp_va(vcpu->kvm);
-	write_sysreg(kvm_get_vttbr(kvm), VTTBR);
+	write_sysreg(kvm->arch.vttbr, VTTBR);
 	write_sysreg(vcpu->arch.midr, VPIDR);
 }
 
@@ -123,12 +134,21 @@ static bool __hyp_text __populate_fault_info(struct kvm_vcpu *vcpu)
 	if (!(hsr & HSR_DABT_S1PTW) && (hsr & HSR_FSC_TYPE) == FSC_PERM) {
 		u64 par, tmp;
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+		par = read_sysreg(PAR_64);
+#else
 		par = read_sysreg(PAR);
+#endif
 		write_sysreg(far, ATS1CPR);
 		isb();
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+		tmp = read_sysreg(PAR_64);
+		write_sysreg(par, PAR_64);
+#else
 		tmp = read_sysreg(PAR);
 		write_sysreg(par, PAR);
+#endif
 
 		if (unlikely(tmp & 1))
 			return false; /* Translation failed, back to guest */

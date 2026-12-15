@@ -12,8 +12,10 @@ ccflags-y += -DDISABLE_BRANCH_PROFILING
 
 ldflags-$(CONFIG_CPU_ENDIAN_BE8) := --be8
 ldflags-y := -Bsymbolic --no-undefined -soname=linux-vdso.so.1 \
-	    -z max-page-size=4096 -nostdlib -shared $(ldflags-y) \
-	    --hash-style=sysv --build-id \
+	    -z max-page-size=4096 -z common-page-size=4096 \
+	    -nostdlib -shared $(ldflags-y) \
+	    $(call ld-option, --hash-style=sysv) \
+	    $(call ld-option, --build-id) \
 	    -T
 
 obj-$(CONFIG_VDSO) += vdso.o
@@ -32,8 +34,10 @@ GCOV_PROFILE := n
 # Prevents link failures: __sanitizer_cov_trace_pc() is not linked in.
 KCOV_INSTRUMENT := n
 
+ifeq ($(CONFIG_BCM_KF_ARM_KASAN),y)
 KASAN_SANITIZE := n
 
+endif
 # Force dependency
 $(obj)/vdso.o : $(obj)/vdso.so
 

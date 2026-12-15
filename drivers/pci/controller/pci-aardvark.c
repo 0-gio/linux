@@ -22,22 +22,19 @@
 #include <linux/of_pci.h>
 
 #include "../pci.h"
-#include "../pci-bridge-emul.h"
 
 /* PCIe core registers */
-#define PCIE_CORE_DEV_ID_REG					0x0
 #define PCIE_CORE_CMD_STATUS_REG				0x4
-#define PCIE_CORE_DEV_REV_REG					0x8
+#define     PCIE_CORE_CMD_IO_ACCESS_EN				BIT(0)
+#define     PCIE_CORE_CMD_MEM_ACCESS_EN				BIT(1)
+#define     PCIE_CORE_CMD_MEM_IO_REQ_EN				BIT(2)
 #define PCIE_CORE_PCIEXP_CAP					0xc0
 #define PCIE_CORE_ERR_CAPCTL_REG				0x118
 #define     PCIE_CORE_ERR_CAPCTL_ECRC_CHK_TX			BIT(5)
 #define     PCIE_CORE_ERR_CAPCTL_ECRC_CHK_TX_EN			BIT(6)
 #define     PCIE_CORE_ERR_CAPCTL_ECRC_CHCK			BIT(7)
 #define     PCIE_CORE_ERR_CAPCTL_ECRC_CHCK_RCV			BIT(8)
-#define     PCIE_CORE_INT_A_ASSERT_ENABLE			1
-#define     PCIE_CORE_INT_B_ASSERT_ENABLE			2
-#define     PCIE_CORE_INT_C_ASSERT_ENABLE			3
-#define     PCIE_CORE_INT_D_ASSERT_ENABLE			4
+
 /* PIO registers base address and register offsets */
 #define PIO_BASE_ADDR				0x4000
 #define PIO_CTRL				(PIO_BASE_ADDR + 0x0)
@@ -90,9 +87,7 @@
 #define     PCIE_CORE_CTRL2_STRICT_ORDER_ENABLE	BIT(5)
 #define     PCIE_CORE_CTRL2_OB_WIN_ENABLE	BIT(6)
 #define     PCIE_CORE_CTRL2_MSI_ENABLE		BIT(10)
-#define PCIE_MSG_LOG_REG			(CONTROL_BASE_ADDR + 0x30)
 #define PCIE_ISR0_REG				(CONTROL_BASE_ADDR + 0x40)
-#define PCIE_MSG_PM_PME_MASK			BIT(7)
 #define PCIE_ISR0_MASK_REG			(CONTROL_BASE_ADDR + 0x44)
 #define     PCIE_ISR0_MSI_INT_PENDING		BIT(24)
 #define     PCIE_ISR0_INTX_ASSERT(val)		BIT(16 + (val))
@@ -201,8 +196,6 @@ enum {
 	LTSSM_RECOVERY_EQUALIZATION_PHASE3	= 0x2b,
 };
 
-#define VENDOR_ID_REG				(LMI_BASE_ADDR + 0x44)
-
 /* PCIe core controller registers */
 #define CTRL_CORE_BASE_ADDR			0x18000
 #define CTRL_CONFIG_REG				(CTRL_CORE_BASE_ADDR + 0x0)
@@ -256,12 +249,8 @@ enum {
 #define LINK_WAIT_MAX_RETRIES		10
 #define LINK_WAIT_USLEEP_MIN		90000
 #define LINK_WAIT_USLEEP_MAX		100000
-#define RETRAIN_WAIT_MAX_RETRIES	10
-#define RETRAIN_WAIT_USLEEP_US		2000
 
 #define MSI_IRQ_NUM			32
-
-#define CFG_RD_CRS_VAL			0xffff0001
 
 struct advk_pcie {
 	struct platform_device *pdev;
@@ -287,7 +276,6 @@ struct advk_pcie {
 	u16 msi_msg;
 	int root_bus_nr;
 	int link_gen;
-	struct pci_bridge_emul bridge;
 	struct gpio_desc *reset_gpio;
 };
 
@@ -318,32 +306,18 @@ static inline bool advk_pcie_link_up(struct advk_pcie *pcie)
 	return ltssm_state >= LTSSM_L0 && ltssm_state < LTSSM_DISABLED;
 }
 
-static inline bool advk_pcie_link_active(struct advk_pcie *pcie)
-{
-	/*
-	 * According to PCIe Base specification 3.0, Table 4-14: Link
-	 * Status Mapped to the LTSSM, and 4.2.6.3.6 Configuration.Idle
-	 * is Link Up mapped to LTSSM Configuration.Idle, Recovery, L0,
-	 * L0s, L1 and L2 states. And according to 3.2.1. Data Link
-	 * Control and Management State Machine Rules is DL Up status
-	 * reported in DL Active state.
-	 */
-	u8 ltssm_state = advk_pcie_ltssm_state(pcie);
-	return ltssm_state >= LTSSM_CONFIG_IDLE && ltssm_state < LTSSM_DISABLED;
-}
-
 static inline bool advk_pcie_link_training(struct advk_pcie *pcie)
 {
 	/*
-	 * According to PCIe Base specification 3.0, Table 4-14: Link
-	 * Status Mapped to the LTSSM is Link Training mapped to LTSSM
-	 * Configuration and Recovery states.
-	 */
+	  * According to PCIe Base specification 3.0, Table 4-14: Link
+	  * Status Mapped to the LTSSM is Link Training mapped to LTSSM
+	  * Configuration and Recovery states.
+	  */
 	u8 ltssm_state = advk_pcie_ltssm_state(pcie);
 	return ((ltssm_state >= LTSSM_CONFIG_LINKWIDTH_START &&
-		 ltssm_state < LTSSM_L0) ||
+		  ltssm_state < LTSSM_L0) ||
 		(ltssm_state >= LTSSM_RECOVERY_EQUALIZATION_PHASE0 &&
-		 ltssm_state <= LTSSM_RECOVERY_EQUALIZATION_PHASE3));
+		  ltssm_state <= LTSSM_RECOVERY_EQUALIZATION_PHASE3));
 }
 
 static int advk_pcie_wait_for_link(struct advk_pcie *pcie)
@@ -359,17 +333,6 @@ static int advk_pcie_wait_for_link(struct advk_pcie *pcie)
 	}
 
 	return -ETIMEDOUT;
-}
-
-static void advk_pcie_wait_for_retrain(struct advk_pcie *pcie)
-{
-	size_t retries;
-
-	for (retries = 0; retries < RETRAIN_WAIT_MAX_RETRIES; ++retries) {
-		if (advk_pcie_link_training(pcie))
-			break;
-		udelay(RETRAIN_WAIT_USLEEP_US);
-	}
 }
 
 static void advk_pcie_issue_perst(struct advk_pcie *pcie)
@@ -493,41 +456,6 @@ static void advk_pcie_setup_hw(struct advk_pcie *pcie)
 	reg |= (IS_RC_MSK << IS_RC_SHIFT);
 	advk_writel(pcie, reg, PCIE_CORE_CTRL0_REG);
 
-	/*
-	 * Replace incorrect PCI vendor id value 0x1b4b by correct value 0x11ab.
-	 * VENDOR_ID_REG contains vendor id in low 16 bits and subsystem vendor
-	 * id in high 16 bits. Updating this register changes readback value of
-	 * read-only vendor id bits in PCIE_CORE_DEV_ID_REG register. Workaround
-	 * for erratum 4.1: "The value of device and vendor ID is incorrect".
-	 */
-	reg = (PCI_VENDOR_ID_MARVELL << 16) | PCI_VENDOR_ID_MARVELL;
-	advk_writel(pcie, reg, VENDOR_ID_REG);
-
-	/*
-	 * Change Class Code of PCI Bridge device to PCI Bridge (0x600400),
-	 * because the default value is Mass storage controller (0x010400).
-	 *
-	 * Note that this Aardvark PCI Bridge does not have compliant Type 1
-	 * Configuration Space and it even cannot be accessed via Aardvark's
-	 * PCI config space access method. Something like config space is
-	 * available in internal Aardvark registers starting at offset 0x0
-	 * and is reported as Type 0. In range 0x10 - 0x34 it has totally
-	 * different registers.
-	 *
-	 * Therefore driver uses emulation of PCI Bridge which emulates
-	 * access to configuration space via internal Aardvark registers or
-	 * emulated configuration buffer.
-	 */
-	reg = advk_readl(pcie, PCIE_CORE_DEV_REV_REG);
-	reg &= ~0xffffff00;
-	reg |= (PCI_CLASS_BRIDGE_PCI << 8) << 8;
-	advk_writel(pcie, reg, PCIE_CORE_DEV_REV_REG);
-
-	/* Disable Root Bridge I/O space, memory space and bus mastering */
-	reg = advk_readl(pcie, PCIE_CORE_CMD_STATUS_REG);
-	reg &= ~(PCI_COMMAND_IO | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
-	advk_writel(pcie, reg, PCIE_CORE_CMD_STATUS_REG);
-
 	/* Set Advanced Error Capabilities and Control PF0 register */
 	reg = PCIE_CORE_ERR_CAPCTL_ECRC_CHK_TX |
 		PCIE_CORE_ERR_CAPCTL_ECRC_CHK_TX_EN |
@@ -574,7 +502,7 @@ static void advk_pcie_setup_hw(struct advk_pcie *pcie)
 
 	advk_writel(pcie, PCIE_ISR1_ALL_MASK, PCIE_ISR1_MASK_REG);
 
-	/* Unmask all MSIs */
+	/* Unmask all MSI's */
 	advk_writel(pcie, ~(u32)PCIE_MSI_ALL_MASK, PCIE_MSI_MASK_REG);
 
 	/* Enable summary interrupt for GIC SPI source */
@@ -627,15 +555,20 @@ static void advk_pcie_setup_hw(struct advk_pcie *pcie)
 		advk_pcie_disable_ob_win(pcie, i);
 
 	advk_pcie_train_link(pcie);
+
+	reg = advk_readl(pcie, PCIE_CORE_CMD_STATUS_REG);
+	reg |= PCIE_CORE_CMD_MEM_ACCESS_EN |
+		PCIE_CORE_CMD_IO_ACCESS_EN |
+		PCIE_CORE_CMD_MEM_IO_REQ_EN;
+	advk_writel(pcie, reg, PCIE_CORE_CMD_STATUS_REG);
 }
 
-static int advk_pcie_check_pio_status(struct advk_pcie *pcie, bool allow_crs, u32 *val)
+static int advk_pcie_check_pio_status(struct advk_pcie *pcie, u32 *val)
 {
 	struct device *dev = &pcie->pdev->dev;
 	u32 reg;
 	unsigned int status;
 	char *strcomp_status, *str_posted;
-	int ret;
 
 	reg = advk_readl(pcie, PIO_STAT);
 	status = (reg & PIO_COMPLETION_STATUS_MASK) >>
@@ -660,7 +593,6 @@ static int advk_pcie_check_pio_status(struct advk_pcie *pcie, bool allow_crs, u3
 	case PIO_COMPLETION_STATUS_OK:
 		if (reg & PIO_ERR_STATUS) {
 			strcomp_status = "COMP_ERR";
-			ret = -EFAULT;
 			break;
 		}
 		/* Get the read result */
@@ -668,62 +600,35 @@ static int advk_pcie_check_pio_status(struct advk_pcie *pcie, bool allow_crs, u3
 			*val = advk_readl(pcie, PIO_RD_DATA);
 		/* No error */
 		strcomp_status = NULL;
-		ret = 0;
 		break;
 	case PIO_COMPLETION_STATUS_UR:
 		strcomp_status = "UR";
-		ret = -EOPNOTSUPP;
 		break;
 	case PIO_COMPLETION_STATUS_CRS:
-		if (allow_crs && val) {
-			/* PCIe r4.0, sec 2.3.2, says:
-			 * If CRS Software Visibility is enabled:
-			 * For a Configuration Read Request that includes both
-			 * bytes of the Vendor ID field of a device Function's
-			 * Configuration Space Header, the Root Complex must
-			 * complete the Request to the host by returning a
-			 * read-data value of 0001h for the Vendor ID field and
-			 * all '1's for any additional bytes included in the
-			 * request.
-			 *
-			 * So CRS in this case is not an error status.
-			 */
-			*val = CFG_RD_CRS_VAL;
-			strcomp_status = NULL;
-			ret = 0;
-			break;
-		}
 		/* PCIe r4.0, sec 2.3.2, says:
 		 * If CRS Software Visibility is not enabled, the Root Complex
 		 * must re-issue the Configuration Request as a new Request.
-		 * If CRS Software Visibility is enabled: For a Configuration
-		 * Write Request or for any other Configuration Read Request,
-		 * the Root Complex must re-issue the Configuration Request as
-		 * a new Request.
 		 * A Root Complex implementation may choose to limit the number
 		 * of Configuration Request/CRS Completion Status loops before
 		 * determining that something is wrong with the target of the
 		 * Request and taking appropriate action, e.g., complete the
 		 * Request to the host as a failed transaction.
 		 *
-		 * So return -EAGAIN and caller (pci-aardvark.c driver) will
-		 * re-issue request again up to the PIO_RETRY_CNT retries.
+		 * To simplify implementation do not re-issue the Configuration
+		 * Request and complete the Request as a failed transaction.
 		 */
 		strcomp_status = "CRS";
-		ret = -EAGAIN;
 		break;
 	case PIO_COMPLETION_STATUS_CA:
 		strcomp_status = "CA";
-		ret = -ECANCELED;
 		break;
 	default:
 		strcomp_status = "Unknown";
-		ret = -EINVAL;
 		break;
 	}
 
 	if (!strcomp_status)
-		return ret;
+		return 0;
 
 	if (reg & PIO_NON_POSTED_REQ)
 		str_posted = "Non-posted";
@@ -733,7 +638,7 @@ static int advk_pcie_check_pio_status(struct advk_pcie *pcie, bool allow_crs, u3
 	dev_dbg(dev, "%s PIO Response Status: %s, %#x @ %#x\n",
 		str_posted, strcomp_status, reg, advk_readl(pcie, PIO_ADDR_LS));
 
-	return ret;
+	return -EFAULT;
 }
 
 static int advk_pcie_wait_pio(struct advk_pcie *pcie)
@@ -741,223 +646,18 @@ static int advk_pcie_wait_pio(struct advk_pcie *pcie)
 	struct device *dev = &pcie->pdev->dev;
 	int i;
 
-	for (i = 1; i <= PIO_RETRY_CNT; i++) {
+	for (i = 0; i < PIO_RETRY_CNT; i++) {
 		u32 start, isr;
 
 		start = advk_readl(pcie, PIO_START);
 		isr = advk_readl(pcie, PIO_ISR);
 		if (!start && isr)
-			return i;
+			return 0;
 		udelay(PIO_RETRY_DELAY);
 	}
 
 	dev_err(dev, "PIO read/write transfer time out\n");
 	return -ETIMEDOUT;
-}
-
-static pci_bridge_emul_read_status_t
-advk_pci_bridge_emul_base_conf_read(struct pci_bridge_emul *bridge,
-				    int reg, u32 *value)
-{
-	struct advk_pcie *pcie = bridge->data;
-
-	switch (reg) {
-	case PCI_COMMAND:
-		*value = advk_readl(pcie, PCIE_CORE_CMD_STATUS_REG);
-		return PCI_BRIDGE_EMUL_HANDLED;
-
-	case PCI_INTERRUPT_LINE: {
-		/*
-		 * From the whole 32bit register we support reading from HW only
-		 * one bit: PCI_BRIDGE_CTL_BUS_RESET.
-		 * Other bits are retrieved only from emulated config buffer.
-		 */
-		__le32 *cfgspace = (__le32 *)&bridge->conf;
-		u32 val = le32_to_cpu(cfgspace[PCI_INTERRUPT_LINE / 4]);
-		if (advk_readl(pcie, PCIE_CORE_CTRL1_REG) & HOT_RESET_GEN)
-			val |= PCI_BRIDGE_CTL_BUS_RESET << 16;
-		else
-			val &= ~(PCI_BRIDGE_CTL_BUS_RESET << 16);
-		*value = val;
-		return PCI_BRIDGE_EMUL_HANDLED;
-	}
-
-	default:
-		return PCI_BRIDGE_EMUL_NOT_HANDLED;
-	}
-}
-
-static void
-advk_pci_bridge_emul_base_conf_write(struct pci_bridge_emul *bridge,
-				     int reg, u32 old, u32 new, u32 mask)
-{
-	struct advk_pcie *pcie = bridge->data;
-
-	switch (reg) {
-	case PCI_COMMAND:
-		advk_writel(pcie, new, PCIE_CORE_CMD_STATUS_REG);
-		break;
-
-	case PCI_INTERRUPT_LINE:
-		if (mask & (PCI_BRIDGE_CTL_BUS_RESET << 16)) {
-			u32 val = advk_readl(pcie, PCIE_CORE_CTRL1_REG);
-			if (new & (PCI_BRIDGE_CTL_BUS_RESET << 16))
-				val |= HOT_RESET_GEN;
-			else
-				val &= ~HOT_RESET_GEN;
-			advk_writel(pcie, val, PCIE_CORE_CTRL1_REG);
-		}
-		break;
-
-	default:
-		break;
-	}
-}
-
-static pci_bridge_emul_read_status_t
-advk_pci_bridge_emul_pcie_conf_read(struct pci_bridge_emul *bridge,
-				    int reg, u32 *value)
-{
-	struct advk_pcie *pcie = bridge->data;
-
-
-	switch (reg) {
-	case PCI_EXP_SLTCTL:
-		*value = PCI_EXP_SLTSTA_PDS << 16;
-		return PCI_BRIDGE_EMUL_HANDLED;
-
-	case PCI_EXP_RTCTL: {
-		u32 val = advk_readl(pcie, PCIE_ISR0_MASK_REG);
-		*value = (val & PCIE_MSG_PM_PME_MASK) ? 0 : PCI_EXP_RTCTL_PMEIE;
-		*value |= le16_to_cpu(bridge->pcie_conf.rootctl) & PCI_EXP_RTCTL_CRSSVE;
-		*value |= PCI_EXP_RTCAP_CRSVIS << 16;
-		return PCI_BRIDGE_EMUL_HANDLED;
-	}
-
-	case PCI_EXP_RTSTA: {
-		u32 isr0 = advk_readl(pcie, PCIE_ISR0_REG);
-		u32 msglog = advk_readl(pcie, PCIE_MSG_LOG_REG);
-		*value = msglog >> 16;
-		if (isr0 & PCIE_MSG_PM_PME_MASK)
-			*value |= PCI_EXP_RTSTA_PME;
-		return PCI_BRIDGE_EMUL_HANDLED;
-	}
-
-	case PCI_EXP_LNKCAP: {
-		u32 val = advk_readl(pcie, PCIE_CORE_PCIEXP_CAP + reg);
-		/*
-		 * PCI_EXP_LNKCAP_DLLLARC bit is hardwired in aardvark HW to 0.
-		 * But support for PCI_EXP_LNKSTA_DLLLA is emulated via ltssm
-		 * state so explicitly enable PCI_EXP_LNKCAP_DLLLARC flag.
-		 */
-		val |= PCI_EXP_LNKCAP_DLLLARC;
-		*value = val;
-		return PCI_BRIDGE_EMUL_HANDLED;
-	}
-
-	case PCI_EXP_LNKCTL: {
-		/* u32 contains both PCI_EXP_LNKCTL and PCI_EXP_LNKSTA */
-		u32 val = advk_readl(pcie, PCIE_CORE_PCIEXP_CAP + reg) &
-			~(PCI_EXP_LNKSTA_LT << 16);
-		if (advk_pcie_link_training(pcie))
-			val |= (PCI_EXP_LNKSTA_LT << 16);
-		if (advk_pcie_link_active(pcie))
-			val |= (PCI_EXP_LNKSTA_DLLLA << 16);
-		*value = val;
-		return PCI_BRIDGE_EMUL_HANDLED;
-	}
-
-	case PCI_EXP_DEVCAP:
-	case PCI_EXP_DEVCTL:
-		*value = advk_readl(pcie, PCIE_CORE_PCIEXP_CAP + reg);
-		return PCI_BRIDGE_EMUL_HANDLED;
-	default:
-		return PCI_BRIDGE_EMUL_NOT_HANDLED;
-	}
-
-}
-
-static void
-advk_pci_bridge_emul_pcie_conf_write(struct pci_bridge_emul *bridge,
-				     int reg, u32 old, u32 new, u32 mask)
-{
-	struct advk_pcie *pcie = bridge->data;
-
-	switch (reg) {
-	case PCI_EXP_DEVCTL:
-		advk_writel(pcie, new, PCIE_CORE_PCIEXP_CAP + reg);
-		break;
-
-	case PCI_EXP_LNKCTL:
-		advk_writel(pcie, new, PCIE_CORE_PCIEXP_CAP + reg);
-		if (new & PCI_EXP_LNKCTL_RL)
-			advk_pcie_wait_for_retrain(pcie);
-		break;
-
-	case PCI_EXP_RTCTL: {
-		/* Only mask/unmask PME interrupt */
-		u32 val = advk_readl(pcie, PCIE_ISR0_MASK_REG) &
-			~PCIE_MSG_PM_PME_MASK;
-		if ((new & PCI_EXP_RTCTL_PMEIE) == 0)
-			val |= PCIE_MSG_PM_PME_MASK;
-		advk_writel(pcie, val, PCIE_ISR0_MASK_REG);
-		break;
-	}
-
-	case PCI_EXP_RTSTA:
-		new = (new & PCI_EXP_RTSTA_PME) >> 9;
-		advk_writel(pcie, new, PCIE_ISR0_REG);
-		break;
-
-	default:
-		break;
-	}
-}
-
-static struct pci_bridge_emul_ops advk_pci_bridge_emul_ops = {
-	.read_base = advk_pci_bridge_emul_base_conf_read,
-	.write_base = advk_pci_bridge_emul_base_conf_write,
-	.read_pcie = advk_pci_bridge_emul_pcie_conf_read,
-	.write_pcie = advk_pci_bridge_emul_pcie_conf_write,
-};
-
-/*
- * Initialize the configuration space of the PCI-to-PCI bridge
- * associated with the given PCIe interface.
- */
-static int advk_sw_pci_bridge_init(struct advk_pcie *pcie)
-{
-	struct pci_bridge_emul *bridge = &pcie->bridge;
-
-	bridge->conf.vendor =
-		cpu_to_le16(advk_readl(pcie, PCIE_CORE_DEV_ID_REG) & 0xffff);
-	bridge->conf.device =
-		cpu_to_le16(advk_readl(pcie, PCIE_CORE_DEV_ID_REG) >> 16);
-	bridge->conf.class_revision =
-		cpu_to_le32(advk_readl(pcie, PCIE_CORE_DEV_REV_REG) & 0xff);
-
-	/* Support 32 bits I/O addressing */
-	bridge->conf.iobase = PCI_IO_RANGE_TYPE_32;
-	bridge->conf.iolimit = PCI_IO_RANGE_TYPE_32;
-
-	/* Support 64 bits memory pref */
-	bridge->conf.pref_mem_base = cpu_to_le16(PCI_PREF_RANGE_TYPE_64);
-	bridge->conf.pref_mem_limit = cpu_to_le16(PCI_PREF_RANGE_TYPE_64);
-
-	/* Support interrupt A for MSI feature */
-	bridge->conf.intpin = PCIE_CORE_INT_A_ASSERT_ENABLE;
-
-	/* Aardvark HW provides PCIe Capability structure in version 2 */
-	bridge->pcie_conf.cap = cpu_to_le16(2);
-
-	/* Indicates supports for Completion Retry Status */
-	bridge->pcie_conf.rootcap = cpu_to_le16(PCI_EXP_RTCAP_CRSVIS);
-
-	bridge->has_pcie = true;
-	bridge->data = pcie;
-	bridge->ops = &advk_pci_bridge_emul_ops;
-
-	return pci_bridge_emul_init(bridge, 0);
 }
 
 static bool advk_pcie_valid_device(struct advk_pcie *pcie, struct pci_bus *bus,
@@ -1009,8 +709,6 @@ static int advk_pcie_rd_conf(struct pci_bus *bus, u32 devfn,
 			     int where, int size, u32 *val)
 {
 	struct advk_pcie *pcie = bus->sysdata;
-	int retry_count;
-	bool allow_crs;
 	u32 reg;
 	int ret;
 
@@ -1019,26 +717,15 @@ static int advk_pcie_rd_conf(struct pci_bus *bus, u32 devfn,
 		return PCIBIOS_DEVICE_NOT_FOUND;
 	}
 
-	if (bus->number == pcie->root_bus_nr)
-		return pci_bridge_emul_conf_read(&pcie->bridge, where,
-						 size, val);
-
-	/*
-	 * Completion Retry Status is possible to return only when reading all
-	 * 4 bytes from PCI_VENDOR_ID and PCI_DEVICE_ID registers at once and
-	 * CRSSVE flag on Root Bridge is enabled.
-	 */
-	allow_crs = (where == PCI_VENDOR_ID) && (size == 4) &&
-		    (le16_to_cpu(pcie->bridge.pcie_conf.rootctl) &
-		     PCI_EXP_RTCTL_CRSSVE);
-
-	if (advk_pcie_pio_is_running(pcie))
-		goto try_crs;
+	if (advk_pcie_pio_is_running(pcie)) {
+		*val = 0xffffffff;
+		return PCIBIOS_SET_FAILED;
+	}
 
 	/* Program the control register */
 	reg = advk_readl(pcie, PIO_CTRL);
 	reg &= ~PIO_CTRL_TYPE_MASK;
-	if (bus->primary ==  pcie->root_bus_nr)
+	if (bus->number ==  pcie->root_bus_nr)
 		reg |= PCIE_CONFIG_RD_TYPE0;
 	else
 		reg |= PCIE_CONFIG_RD_TYPE1;
@@ -1052,24 +739,22 @@ static int advk_pcie_rd_conf(struct pci_bus *bus, u32 devfn,
 	/* Program the data strobe */
 	advk_writel(pcie, 0xf, PIO_WR_DATA_STRB);
 
-	retry_count = 0;
-	do {
-		/* Clear PIO DONE ISR and start the transfer */
-		advk_writel(pcie, 1, PIO_ISR);
-		advk_writel(pcie, 1, PIO_START);
+	/* Clear PIO DONE ISR and start the transfer */
+	advk_writel(pcie, 1, PIO_ISR);
+	advk_writel(pcie, 1, PIO_START);
 
-		ret = advk_pcie_wait_pio(pcie);
-		if (ret < 0)
-			goto try_crs;
+	ret = advk_pcie_wait_pio(pcie);
+	if (ret < 0) {
+		*val = 0xffffffff;
+		return PCIBIOS_SET_FAILED;
+	}
 
-		retry_count += ret;
-
-		/* Check PIO status and get the read result */
-		ret = advk_pcie_check_pio_status(pcie, allow_crs, val);
-	} while (ret == -EAGAIN && retry_count < PIO_RETRY_CNT);
-
-	if (ret < 0)
-		goto fail;
+	/* Check PIO status and get the read result */
+	ret = advk_pcie_check_pio_status(pcie, val);
+	if (ret < 0) {
+		*val = 0xffffffff;
+		return PCIBIOS_SET_FAILED;
+	}
 
 	if (size == 1)
 		*val = (*val >> (8 * (where & 3))) & 0xff;
@@ -1077,20 +762,6 @@ static int advk_pcie_rd_conf(struct pci_bus *bus, u32 devfn,
 		*val = (*val >> (8 * (where & 3))) & 0xffff;
 
 	return PCIBIOS_SUCCESSFUL;
-
-try_crs:
-	/*
-	 * If it is possible, return Completion Retry Status so that caller
-	 * tries to issue the request again instead of failing.
-	 */
-	if (allow_crs) {
-		*val = CFG_RD_CRS_VAL;
-		return PCIBIOS_SUCCESSFUL;
-	}
-
-fail:
-	*val = 0xffffffff;
-	return PCIBIOS_SET_FAILED;
 }
 
 static int advk_pcie_wr_conf(struct pci_bus *bus, u32 devfn,
@@ -1099,16 +770,11 @@ static int advk_pcie_wr_conf(struct pci_bus *bus, u32 devfn,
 	struct advk_pcie *pcie = bus->sysdata;
 	u32 reg;
 	u32 data_strobe = 0x0;
-	int retry_count;
 	int offset;
 	int ret;
 
 	if (!advk_pcie_valid_device(pcie, bus, devfn))
 		return PCIBIOS_DEVICE_NOT_FOUND;
-
-	if (bus->number == pcie->root_bus_nr)
-		return pci_bridge_emul_conf_write(&pcie->bridge, where,
-						  size, val);
 
 	if (where % size)
 		return PCIBIOS_SET_FAILED;
@@ -1119,7 +785,7 @@ static int advk_pcie_wr_conf(struct pci_bus *bus, u32 devfn,
 	/* Program the control register */
 	reg = advk_readl(pcie, PIO_CTRL);
 	reg &= ~PIO_CTRL_TYPE_MASK;
-	if (bus->primary == pcie->root_bus_nr)
+	if (bus->number == pcie->root_bus_nr)
 		reg |= PCIE_CONFIG_WR_TYPE0;
 	else
 		reg |= PCIE_CONFIG_WR_TYPE1;
@@ -1141,22 +807,19 @@ static int advk_pcie_wr_conf(struct pci_bus *bus, u32 devfn,
 	/* Program the data strobe */
 	advk_writel(pcie, data_strobe, PIO_WR_DATA_STRB);
 
-	retry_count = 0;
-	do {
-		/* Clear PIO DONE ISR and start the transfer */
-		advk_writel(pcie, 1, PIO_ISR);
-		advk_writel(pcie, 1, PIO_START);
+	/* Clear PIO DONE ISR and start the transfer */
+	advk_writel(pcie, 1, PIO_ISR);
+	advk_writel(pcie, 1, PIO_START);
 
-		ret = advk_pcie_wait_pio(pcie);
-		if (ret < 0)
-			return PCIBIOS_SET_FAILED;
+	ret = advk_pcie_wait_pio(pcie);
+	if (ret < 0)
+		return PCIBIOS_SET_FAILED;
 
-		retry_count += ret;
+	ret = advk_pcie_check_pio_status(pcie, NULL);
+	if (ret < 0)
+		return PCIBIOS_SET_FAILED;
 
-		ret = advk_pcie_check_pio_status(pcie, false, NULL);
-	} while (ret == -EAGAIN && retry_count < PIO_RETRY_CNT);
-
-	return ret < 0 ? PCIBIOS_SET_FAILED : PCIBIOS_SUCCESSFUL;
+	return PCIBIOS_SUCCESSFUL;
 }
 
 static struct pci_ops advk_pcie_ops = {
@@ -1624,12 +1287,6 @@ static int advk_pcie_probe(struct platform_device *pdev)
 		pcie->link_gen = ret;
 
 	advk_pcie_setup_hw(pcie);
-
-	ret = advk_sw_pci_bridge_init(pcie);
-	if (ret) {
-		dev_err(dev, "Failed to register emulated root PCI bridge\n");
-		return ret;
-	}
 
 	ret = advk_pcie_init_irq_domain(pcie);
 	if (ret) {

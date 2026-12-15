@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * L2TP core.
  *
@@ -13,6 +12,10 @@
  *		Michal Ostrowski <mostrows@speakeasy.net>
  *		Arnaldo Carvalho de Melo <acme@xconectiva.com.br>
  *		David S. Miller (davem@redhat.com)
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -354,30 +357,6 @@ err_tlock:
 	return err;
 }
 EXPORT_SYMBOL_GPL(l2tp_session_register);
-
-void l2tp_stats_update(struct l2tp_tunnel *tunnel,
-		       struct l2tp_session *session,
-		       struct l2tp_stats *stats)
-{
-	atomic_long_add(atomic_long_read(&stats->rx_packets),
-			&tunnel->stats.rx_packets);
-	atomic_long_add(atomic_long_read(&stats->rx_bytes),
-			&tunnel->stats.rx_bytes);
-	atomic_long_add(atomic_long_read(&stats->tx_packets),
-			&tunnel->stats.tx_packets);
-	atomic_long_add(atomic_long_read(&stats->tx_bytes),
-			&tunnel->stats.tx_bytes);
-
-	atomic_long_add(atomic_long_read(&stats->rx_packets),
-			&session->stats.rx_packets);
-	atomic_long_add(atomic_long_read(&stats->rx_bytes),
-			&session->stats.rx_bytes);
-	atomic_long_add(atomic_long_read(&stats->tx_packets),
-			&session->stats.tx_packets);
-	atomic_long_add(atomic_long_read(&stats->tx_bytes),
-			&session->stats.tx_bytes);
-}
-EXPORT_SYMBOL_GPL(l2tp_stats_update);
 
 /*****************************************************************************
  * Receive data handling

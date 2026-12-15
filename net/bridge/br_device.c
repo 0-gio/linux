@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Device handling code
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/kernel.h>
@@ -14,10 +18,6 @@
 #include <linux/ethtool.h>
 #include <linux/list.h>
 #include <linux/netfilter_bridge.h>
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-#include <linux/netfilter.h>
-#include <net/netfilter/nf_flow_table.h>
-#endif
 
 #include <linux/uaccess.h>
 #include "br_private.h"
@@ -27,6 +27,8 @@
 
 const struct nf_br_ops __rcu *nf_br_ops __read_mostly;
 EXPORT_SYMBOL_GPL(nf_br_ops);
+
+static struct lock_class_key bridge_netdev_addr_lock_key;
 
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -38,8 +40,8 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	const struct nf_br_ops *nf_ops;
 	const unsigned char *dest;
 	u16 vid = 0;
-	struct net_bridge_port *pdst;
-	br_get_dst_hook_t *get_dst_hook;
+
+	memset(skb->cb, 0, sizeof(struct br_input_skb_cb));
 
 	rcu_read_lock();
 	nf_ops = rcu_dereference(nf_br_ops);
@@ -55,7 +57,6 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	br_switchdev_frame_unmark(skb);
 	BR_INPUT_SKB_CB(skb)->brdev = dev;
-	BR_INPUT_SKB_CB(skb)->frag_max_size = 0;
 
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
@@ -66,11 +67,11 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (IS_ENABLED(CONFIG_INET) &&
 	    (eth_hdr(skb)->h_proto == htons(ETH_P_ARP) ||
 	     eth_hdr(skb)->h_proto == htons(ETH_P_RARP)) &&
-	    br_opt_get(br, BROPT_NEIGH_SUPPRESS_ENABLED)) {
+	    br->neigh_suppress_enabled) {
 		br_do_proxy_suppress_arp(skb, br, vid, NULL);
 	} else if (IS_ENABLED(CONFIG_IPV6) &&
 		   skb->protocol == htons(ETH_P_IPV6) &&
-		   br_opt_get(br, BROPT_NEIGH_SUPPRESS_ENABLED) &&
+		   br->neigh_suppress_enabled &&
 		   pskb_may_pull(skb, sizeof(struct ipv6hdr) +
 				 sizeof(struct nd_msg)) &&
 		   ipv6_hdr(skb)->nexthdr == IPPROTO_ICMPV6) {
@@ -81,17 +82,10 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 				br_do_suppress_nd(skb, br, vid, NULL, msg);
 	}
 
-	get_dst_hook = rcu_dereference(br_get_dst_hook);
-
 	dest = eth_hdr(skb)->h_dest;
 	if (is_broadcast_ether_addr(dest)) {
 		br_flood(br, skb, BR_PKT_BROADCAST, false, true);
 	} else if (is_multicast_ether_addr(dest)) {
-		br_multicast_handle_hook_t *multicast_handle_hook =
-			rcu_dereference(br_multicast_handle_hook);
-		if (!__br_get(multicast_handle_hook, true, NULL, skb))
-			goto out;
-
 		if (unlikely(netpoll_tx_running(dev))) {
 			br_flood(br, skb, BR_PKT_MULTICAST, false, true);
 			goto out;
@@ -107,24 +101,19 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			br_multicast_flood(mdst, skb, false, true);
 		else
 			br_flood(br, skb, BR_PKT_MULTICAST, false, true);
+	} else if ((dst = br_fdb_find_rcu(br, dest, vid)) != NULL) {
+		br_forward(dst->dst, skb, false, true);
 	} else {
-		pdst = __br_get(get_dst_hook, NULL, NULL, &skb);
-		if (pdst) {
-			if (!skb)
-				goto out;
-			br_forward(pdst, skb, false, true);
-		} else {
-			dst = br_fdb_find_rcu(br, dest, vid);
-			if (dst)
-				br_forward(dst->dst, skb, false, true);
-			else
-				br_flood(br, skb, BR_PKT_UNICAST, false, true);
-		}
+		br_flood(br, skb, BR_PKT_UNICAST, false, true);
 	}
-
 out:
 	rcu_read_unlock();
 	return NETDEV_TX_OK;
+}
+
+static void br_set_lockdep_class(struct net_device *dev)
+{
+	lockdep_set_class(&dev->addr_list_lock, &bridge_netdev_addr_lock_key);
 }
 
 static int br_dev_init(struct net_device *dev)
@@ -142,17 +131,9 @@ static int br_dev_init(struct net_device *dev)
 		return err;
 	}
 
-	err = br_mdb_hash_init(br);
-	if (err) {
-		free_percpu(br->stats);
-		br_fdb_hash_fini(br);
-		return err;
-	}
-
 	err = br_vlan_init(br);
 	if (err) {
 		free_percpu(br->stats);
-		br_mdb_hash_fini(br);
 		br_fdb_hash_fini(br);
 		return err;
 	}
@@ -161,9 +142,9 @@ static int br_dev_init(struct net_device *dev)
 	if (err) {
 		free_percpu(br->stats);
 		br_vlan_flush(br);
-		br_mdb_hash_fini(br);
 		br_fdb_hash_fini(br);
 	}
+	br_set_lockdep_class(dev);
 
 	return err;
 }
@@ -175,7 +156,6 @@ static void br_dev_uninit(struct net_device *dev)
 	br_multicast_dev_del(br);
 	br_multicast_uninit_stats(br);
 	br_vlan_flush(br);
-	br_mdb_hash_fini(br);
 	br_fdb_hash_fini(br);
 	free_percpu(br->stats);
 }
@@ -188,9 +168,6 @@ static int br_dev_open(struct net_device *dev)
 	netif_start_queue(dev);
 	br_stp_enable_bridge(br);
 	br_multicast_open(br);
-
-	if (br_opt_get(br, BROPT_MULTICAST_ENABLED))
-		br_multicast_join_snoopers(br);
 
 	return 0;
 }
@@ -211,9 +188,6 @@ static int br_dev_stop(struct net_device *dev)
 
 	br_stp_disable_bridge(br);
 	br_multicast_stop(br);
-
-	if (br_opt_get(br, BROPT_MULTICAST_ENABLED))
-		br_multicast_leave_snoopers(br);
 
 	netif_stop_queue(dev);
 
@@ -255,7 +229,7 @@ static int br_change_mtu(struct net_device *dev, int new_mtu)
 	dev->mtu = new_mtu;
 
 	/* this flag will be cleared if the MTU was automatically adjusted */
-	br_opt_toggle(br, BROPT_MTU_SET_BY_USER, true);
+	br->mtu_set_by_user = true;
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	/* remember the MTU in the rtable for PMTU */
 	dst_metric_set(&br->fake_rtable.dst, RTAX_MTU, new_mtu);
@@ -377,7 +351,7 @@ void br_netpoll_disable(struct net_bridge_port *p)
 
 	p->np = NULL;
 
-	__netpoll_free(np);
+	__netpoll_free_async(np);
 }
 
 #endif
@@ -403,28 +377,6 @@ static const struct ethtool_ops br_ethtool_ops = {
 	.get_link	= ethtool_op_get_link,
 };
 
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-static int br_flow_offload_check(struct flow_offload_hw_path *path)
-{
-	struct net_device *dev = path->dev;
-	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_fdb_entry *dst;
-
-	if (!(path->flags & FLOW_OFFLOAD_PATH_ETHERNET))
-		return -EINVAL;
-
-	dst = br_fdb_find_rcu(br, path->eth_dest, path->vlan_id);
-	if (!dst || !dst->dst)
-		return -ENOENT;
-
-	path->dev = dst->dst->dev;
-	if (path->dev->netdev_ops->ndo_flow_offload_check)
-		return path->dev->netdev_ops->ndo_flow_offload_check(path);
-
-	return 0;
-}
-#endif /* CONFIG_NF_FLOW_TABLE */
-
 static const struct net_device_ops br_netdev_ops = {
 	.ndo_open		 = br_dev_open,
 	.ndo_stop		 = br_dev_stop,
@@ -448,14 +400,10 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_fdb_add		 = br_fdb_add,
 	.ndo_fdb_del		 = br_fdb_delete,
 	.ndo_fdb_dump		 = br_fdb_dump,
-	.ndo_fdb_get		 = br_fdb_get,
 	.ndo_bridge_getlink	 = br_getlink,
 	.ndo_bridge_setlink	 = br_setlink,
 	.ndo_bridge_dellink	 = br_dellink,
 	.ndo_features_check	 = passthru_features_check,
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-	.ndo_flow_offload_check	 = br_flow_offload_check,
-#endif
 };
 
 static struct device_type br_type = {
@@ -508,5 +456,6 @@ void br_dev_setup(struct net_device *dev)
 	br_netfilter_rtable_init(br);
 	br_stp_timer_init(br);
 	br_multicast_init(br);
+	br_flood_rl_setup(br);
 	INIT_DELAYED_WORK(&br->gc_work, br_fdb_cleanup);
 }

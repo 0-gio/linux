@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 #define pr_fmt(fmt) "IPsec: " fmt
 
 #include <crypto/algapi.h>
@@ -14,6 +13,10 @@
 #include <linux/scatterlist.h>
 #include <net/icmp.h>
 #include <net/protocol.h>
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
 
 struct ah_skb_cb {
 	struct xfrm_skb_cb xfrm;
@@ -161,6 +164,10 @@ static int ah_output(struct xfrm_state *x, struct sk_buff *skb)
 	__be32 *seqhi;
 	int sglists = 0;
 	struct scatterlist *seqhisg;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_skip(skb, blog_skip_reason_unknown_proto_ah4);
+#endif
 
 	ahp = x->data;
 	ahash = ahp->ahash;
@@ -321,6 +328,9 @@ static int ah_input(struct xfrm_state *x, struct sk_buff *skb)
 	int sglists = 0;
 	struct scatterlist *seqhisg;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_skip(skb, blog_skip_reason_unknown_proto_ah4);
+#endif
 	if (!pskb_may_pull(skb, sizeof(*ah)))
 		goto out;
 
@@ -462,9 +472,9 @@ static int ah4_err(struct sk_buff *skb, u32 info)
 		return 0;
 
 	if (icmp_hdr(skb)->type == ICMP_DEST_UNREACH)
-		ipv4_update_pmtu(skb, net, info, 0, IPPROTO_AH);
+		ipv4_update_pmtu(skb, net, info, 0, 0, IPPROTO_AH, 0);
 	else
-		ipv4_redirect(skb, net, 0, IPPROTO_AH);
+		ipv4_redirect(skb, net, 0, 0, IPPROTO_AH, 0);
 	xfrm_state_put(x);
 
 	return 0;
@@ -590,7 +600,8 @@ static void __exit ah4_fini(void)
 {
 	if (xfrm4_protocol_deregister(&ah4_protocol, IPPROTO_AH) < 0)
 		pr_info("%s: can't remove protocol\n", __func__);
-	xfrm_unregister_type(&ah_type, AF_INET);
+	if (xfrm_unregister_type(&ah_type, AF_INET) < 0)
+		pr_info("%s: can't remove xfrm type\n", __func__);
 }
 
 module_init(ah4_init);

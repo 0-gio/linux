@@ -1,6 +1,5 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-
 if AVM_KERNEL
 
 config AVM_ENHANCED
@@ -35,66 +34,40 @@ config OF_AVM_DT
 	  the device tree and generation of AVM device tree blobs.
 
 config OF_AVM_DT_ENV
-   	bool "prom_getenv reads environment from the chosen node of the device tree"
-	depends on OF_AVM_DT 
-	default n   	
+	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT
+	default n
 	help
-     	  This option enables the reading of the environment via prom_getenv from the 
+	  This option enables the reading of the environment via prom_getenv from the
 	  device tree. This option may only be enabled if the environment is passed via
 	  the device tree. (e.g. 4080)
 
-config AVM_RTNETLINK_ENHANCEMENT
-	bool "Enable AVM rtnetlink enhancement"
-	help
-	  This enables functions like: rtnl_offload_read_lock,
-	  rtnl_offload_read_unlock, rtnl_offload_write_lock,
-	  rtnl_offload_write_unlock, wait_for_link_to_offload_cpu.
-
-config AVM_SIMPLE_PROFILING
-	bool "Enable AVM Simple Profiling"
-	depends on AVM_ENHANCED
-	default n
-
-config AVM_WIRELESS_REQUIREMENTS
-	bool "Enable requirements for AVM wireless support"
-	select WIRELESS_EXT
-	select WEXT_PRIV
-
 config HAVE_NO_AVM_GPIO
-	bool
-
-config GPIOLIB_AVM_EXTENSION
-	bool
-
-source "kernel/rte/Kconfig"
-endif
-
-config AVM_WAR_FIT_PHYS_OFS
-	hex "WAR FIT PHYS OFS"
-	default 0x00000000
-	help
-	 Simple workaround to adjust FIT addresses. Try not to use this.
-config SHOW_NOTIFIER_IF_OOPS
-	bool "Show all called notifiers at panic/die"
+	bool "don't use AVM proprietary gpio config functions"
 	default y
 
-config QCA_NSS_AVM_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with NSS"
-	default n
-	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having NSS
-	  inside.
+config AVM_WAR_FIT_PHYS_OFS
+        hex "WAR FIT PHYS OFS"
+        default 0xc0000000
+        help
+         Simple workaround to adjust FIT addresses. Try not to use this.
 
-config QCA_PPE_AVM_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with PPE"
+config AVM_WP
+	bool "AVM Watchpoint Handler"
 	default n
 	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having PPE
-	  inside.
+	  Simple interface to configure ARM watchpoints
 
-config QCA_PPE_AVM_QCA838X_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with PPE and QCA838X"
-	default n
+source "kernel/rte/Kconfig"
+
+endif # AVM_KERNEL
+
+config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
+	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
+	range 0 NR_CPUS
+	default 1
 	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having PPE
-	  inside and an external QCA838X switch.
+	  Specify the CPU to be used by the ISDN-Stack of ubik2.  Note that the
+	  range maximum specified here is one too big, due to kconfig
+	  constraints, and must not be given here as value for
+	  PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU.

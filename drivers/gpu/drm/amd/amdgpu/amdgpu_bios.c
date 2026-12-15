@@ -25,11 +25,10 @@
  *          Alex Deucher
  *          Jerome Glisse
  */
-
+#include <drm/drmP.h>
 #include "amdgpu.h"
 #include "atom.h"
 
-#include <linux/pci.h>
 #include <linux/slab.h>
 #include <linux/acpi.h>
 /*
@@ -313,6 +312,7 @@ static bool amdgpu_atrm_get_bios(struct amdgpu_device *adev)
 
 	if (!found)
 		return false;
+	pci_dev_put(pdev);
 
 	adev->bios = kmalloc(size, GFP_KERNEL);
 	if (!adev->bios) {

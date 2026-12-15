@@ -116,13 +116,11 @@
 			cooling-maps {
 				map0 {
 					/* Corresponds to 500MHz */
-					cooling-device = <&cpu0 5 5>,
-							 <&cpu1 5 5>;
+					cooling-device = <&cpu0 5 5>;
 				};
 				map1 {
 					/* Corresponds to 200MHz */
-					cooling-device = <&cpu0 8 8>,
-							 <&cpu1 8 8>;
+					cooling-device = <&cpu0 8 8>;
 				};
 			};
 		};
@@ -239,14 +237,9 @@
 	i80-if-timings {
 		cs-setup = <0>;
 		wr-setup = <0>;
-		wr-act = <1>;
+		wr-active = <1>;
 		wr-hold = <0>;
 	};
-};
-
-&gpu {
-	mali-supply = <&buck3_reg>;
-	status = "okay";
 };
 
 &i2c_0 {

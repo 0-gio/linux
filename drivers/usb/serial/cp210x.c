@@ -61,6 +61,7 @@ static const struct usb_device_id id_table[] = {
 	{ USB_DEVICE(0x0846, 0x1100) }, /* NetGear Managed Switch M4100 series, M5300 series, M7100 series */
 	{ USB_DEVICE(0x08e6, 0x5501) }, /* Gemalto Prox-PU/CU contactless smartcard reader */
 	{ USB_DEVICE(0x08FD, 0x000A) }, /* Digianswer A/S , ZigBee/802.15.4 MAC Device */
+	{ USB_DEVICE(0x0908, 0x0070) }, /* Siemens SCALANCE LPE-9000 USB Serial Console */
 	{ USB_DEVICE(0x0908, 0x01FF) }, /* Siemens RUGGEDCOM USB Serial Console */
 	{ USB_DEVICE(0x0988, 0x0578) }, /* Teraoka AD2000 */
 	{ USB_DEVICE(0x0B00, 0x3070) }, /* Ingenico 3070 */
@@ -120,6 +121,7 @@ static const struct usb_device_id id_table[] = {
 	{ USB_DEVICE(0x10C4, 0x826B) }, /* Cygnal Integrated Products, Inc., Fasttrax GPS demonstration module */
 	{ USB_DEVICE(0x10C4, 0x8281) }, /* Nanotec Plug & Drive */
 	{ USB_DEVICE(0x10C4, 0x8293) }, /* Telegesis ETRX2USB */
+	{ USB_DEVICE(0x10C4, 0x82AA) }, /* Silicon Labs IFS-USB-DATACABLE used with Quint UPS */
 	{ USB_DEVICE(0x10C4, 0x82EF) }, /* CESINEL FALCO 6105 AC Power Supply */
 	{ USB_DEVICE(0x10C4, 0x82F1) }, /* CESINEL MEDCAL EFD Earth Fault Detector */
 	{ USB_DEVICE(0x10C4, 0x82F2) }, /* CESINEL MEDCAL ST Network Analyzer */
@@ -196,6 +198,8 @@ static const struct usb_device_id id_table[] = {
 	{ USB_DEVICE(0x16DC, 0x0015) }, /* W-IE-NE-R Plein & Baus GmbH CML Control, Monitoring and Data Logger */
 	{ USB_DEVICE(0x17A8, 0x0001) }, /* Kamstrup Optical Eye/3-wire */
 	{ USB_DEVICE(0x17A8, 0x0005) }, /* Kamstrup M-Bus Master MultiPort 250D */
+	{ USB_DEVICE(0x17A8, 0x0011) }, /* Kamstrup 444 MHz RF sniffer */
+	{ USB_DEVICE(0x17A8, 0x0013) }, /* Kamstrup 870 MHz RF sniffer */
 	{ USB_DEVICE(0x17A8, 0x0101) }, /* Kamstrup 868 MHz wM-Bus C-Mode Meter Reader (Int Ant) */
 	{ USB_DEVICE(0x17A8, 0x0102) }, /* Kamstrup 868 MHz wM-Bus C-Mode Meter Reader (Ext Ant) */
 	{ USB_DEVICE(0x17F4, 0xAAAA) }, /* Wavesense Jazz blood glucose meter */
@@ -260,7 +264,6 @@ struct cp210x_serial_private {
 	u8			gpio_input;
 #endif
 	u8			partnum;
-	speed_t			min_speed;
 	speed_t			max_speed;
 	bool			use_actual_rate;
 };
@@ -461,10 +464,10 @@ struct cp210x_pin_mode {
 #define CP210X_PIN_MODE_GPIO		BIT(0)
 
 /*
- * CP210X_VENDOR_SPECIFIC, CP210X_GET_PORTCONFIG call reads these 0xf bytes
- * on a CP2105 chip. Structure needs padding due to unused/unspecified bytes.
+ * CP210X_VENDOR_SPECIFIC, CP210X_GET_PORTCONFIG call reads these 0xf bytes.
+ * Structure needs padding due to unused/unspecified bytes.
  */
-struct cp210x_dual_port_config {
+struct cp210x_config {
 	__le16	gpio_mode;
 	u8	__pad0[2];
 	__le16	reset_state;
@@ -475,19 +478,6 @@ struct cp210x_dual_port_config {
 	u8	device_cfg;
 } __packed;
 
-/*
- * CP210X_VENDOR_SPECIFIC, CP210X_GET_PORTCONFIG call reads these 0xd bytes
- * on a CP2104 chip. Structure needs padding due to unused/unspecified bytes.
- */
-struct cp210x_single_port_config {
-	__le16	gpio_mode;
-	u8	__pad0[2];
-	__le16	reset_state;
-	u8	__pad1[4];
-	__le16	suspend_state;
-	u8	device_cfg;
-} __packed;
-
 /* GPIO modes */
 #define CP210X_SCI_GPIO_MODE_OFFSET	9
 #define CP210X_SCI_GPIO_MODE_MASK	GENMASK(11, 9)
@@ -495,18 +485,10 @@ struct cp210x_single_port_config {
 #define CP210X_ECI_GPIO_MODE_OFFSET	2
 #define CP210X_ECI_GPIO_MODE_MASK	GENMASK(3, 2)
 
-#define CP210X_GPIO_MODE_OFFSET		8
-#define CP210X_GPIO_MODE_MASK		GENMASK(11, 8)
-
 /* CP2105 port configuration values */
 #define CP2105_GPIO0_TXLED_MODE		BIT(0)
 #define CP2105_GPIO1_RXLED_MODE		BIT(1)
 #define CP2105_GPIO1_RS485_MODE		BIT(2)
-
-/* CP2104 port configuration values */
-#define CP2104_GPIO0_TXLED_MODE		BIT(0)
-#define CP2104_GPIO1_RXLED_MODE		BIT(1)
-#define CP2104_GPIO2_RS485_MODE		BIT(2)
 
 /* CP2102N configuration array indices */
 #define CP210X_2NCONFIG_CONFIG_VERSION_IDX	2
@@ -1113,10 +1095,13 @@ static speed_t cp210x_get_an205_rate(speed_t baud)
 	return cp210x_an205_table1[i].rate;
 }
 
-static speed_t cp210x_get_actual_rate(speed_t baud)
+static speed_t cp210x_get_actual_rate(struct usb_serial *serial, speed_t baud)
 {
+	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
 	unsigned int prescale = 1;
 	unsigned int div;
+
+	baud = clamp(baud, 300u, priv->max_speed);
 
 	if (baud <= 365)
 		prescale = 4;
@@ -1160,18 +1145,20 @@ static void cp210x_change_speed(struct tty_struct *tty,
 	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
 	u32 baud;
 
+	baud = tty->termios.c_ospeed;
+
 	/*
 	 * This maps the requested rate to the actual rate, a valid rate on
 	 * cp2102 or cp2103, or to an arbitrary rate in [1M, max_speed].
 	 *
 	 * NOTE: B0 is not implemented.
 	 */
-	baud = clamp(tty->termios.c_ospeed, priv->min_speed, priv->max_speed);
-
 	if (priv->use_actual_rate)
-		baud = cp210x_get_actual_rate(baud);
+		baud = cp210x_get_actual_rate(serial, baud);
 	else if (baud < 1000000)
 		baud = cp210x_get_an205_rate(baud);
+	else if (baud > priv->max_speed)
+		baud = priv->max_speed;
 
 	dev_dbg(&port->dev, "%s - setting baud rate to %u\n", __func__, baud);
 	if (cp210x_write_u32_reg(port, CP210X_SET_BAUDRATE, baud)) {
@@ -1538,7 +1525,7 @@ static int cp2105_gpioconf_init(struct usb_serial *serial)
 {
 	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
 	struct cp210x_pin_mode mode;
-	struct cp210x_dual_port_config config;
+	struct cp210x_config config;
 	u8 intf_num = cp210x_interface_num(serial);
 	u8 iface_config;
 	int result;
@@ -1599,56 +1586,6 @@ static int cp2105_gpioconf_init(struct usb_serial *serial)
 	return 0;
 }
 
-static int cp2104_gpioconf_init(struct usb_serial *serial)
-{
-	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
-	struct cp210x_single_port_config config;
-	u8 iface_config;
-	u8 gpio_latch;
-	int result;
-	u8 i;
-
-	result = cp210x_read_vendor_block(serial, REQTYPE_DEVICE_TO_HOST,
-					  CP210X_GET_PORTCONFIG, &config,
-					  sizeof(config));
-	if (result < 0)
-		return result;
-
-	priv->gc.ngpio = 4;
-
-	iface_config = config.device_cfg;
-	priv->gpio_pushpull = (u8)((le16_to_cpu(config.gpio_mode) &
-					CP210X_GPIO_MODE_MASK) >>
-					CP210X_GPIO_MODE_OFFSET);
-	gpio_latch = (u8)((le16_to_cpu(config.reset_state) &
-					CP210X_GPIO_MODE_MASK) >>
-					CP210X_GPIO_MODE_OFFSET);
-
-	/* mark all pins which are not in GPIO mode */
-	if (iface_config & CP2104_GPIO0_TXLED_MODE)	/* GPIO 0 */
-		priv->gpio_altfunc |= BIT(0);
-	if (iface_config & CP2104_GPIO1_RXLED_MODE)	/* GPIO 1 */
-		priv->gpio_altfunc |= BIT(1);
-	if (iface_config & CP2104_GPIO2_RS485_MODE)	/* GPIO 2 */
-		priv->gpio_altfunc |= BIT(2);
-
-	/*
-	 * Like CP2102N, CP2104 has also no strict input and output pin
-	 * modes.
-	 * Do the same input mode emulation as CP2102N.
-	 */
-	for (i = 0; i < priv->gc.ngpio; ++i) {
-		/*
-		 * Set direction to "input" iff pin is open-drain and reset
-		 * value is 1.
-		 */
-		if (!(priv->gpio_pushpull & BIT(i)) && (gpio_latch & BIT(i)))
-			priv->gpio_input |= BIT(i);
-	}
-
-	return 0;
-}
-
 static int cp2102n_gpioconf_init(struct usb_serial *serial)
 {
 	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
@@ -1694,6 +1631,12 @@ static int cp2102n_gpioconf_init(struct usb_serial *serial)
 	if (config_version != 0x01)
 		return -ENOTSUPP;
 
+	/*
+	 * We only support 4 GPIOs even on the QFN28 package, because
+	 * config locations of GPIOs 4-6 determined using reverse
+	 * engineering revealed conflicting offsets with other
+	 * documented functions. So we'll just play it safe for now.
+	 */
 	priv->gc.ngpio = 4;
 
 	/*
@@ -1718,19 +1661,6 @@ static int cp2102n_gpioconf_init(struct usb_serial *serial)
 			priv->gpio_altfunc |= BIT(3);
 	} else {
 		priv->gpio_altfunc = (gpio_ctrl >> 2) & 0x0f;
-	}
-
-	if (priv->partnum == CP210X_PARTNUM_CP2102N_QFN28) {
-		/*
-		 * For the QFN28 package, GPIO4-6 are controlled by
-		 * the low three bits of the mode/latch fields.
-		 * Contrary to the document linked above, the bits for
-		 * the SUSPEND pins are elsewhere.  No alternate
-		 * function is available for these pins.
-		 */
-		priv->gc.ngpio = 7;
-		gpio_latch |= (gpio_rst_latch & 7) << 4;
-		priv->gpio_pushpull |= (gpio_pushpull & 7) << 4;
 	}
 
 	/*
@@ -1759,9 +1689,6 @@ static int cp210x_gpio_init(struct usb_serial *serial)
 	int result;
 
 	switch (priv->partnum) {
-	case CP210X_PARTNUM_CP2104:
-		result = cp2104_gpioconf_init(serial);
-		break;
 	case CP210X_PARTNUM_CP2105:
 		result = cp2105_gpioconf_init(serial);
 		break;
@@ -1858,7 +1785,6 @@ static void cp210x_init_max_speed(struct usb_serial *serial)
 {
 	struct cp210x_serial_private *priv = usb_get_serial_data(serial);
 	bool use_actual_rate = false;
-	speed_t min = 300;
 	speed_t max;
 
 	switch (priv->partnum) {
@@ -1881,7 +1807,6 @@ static void cp210x_init_max_speed(struct usb_serial *serial)
 			use_actual_rate = true;
 			max = 2000000;	/* ECI */
 		} else {
-			min = 2400;
 			max = 921600;	/* SCI */
 		}
 		break;
@@ -1896,7 +1821,6 @@ static void cp210x_init_max_speed(struct usb_serial *serial)
 		break;
 	}
 
-	priv->min_speed = min;
 	priv->max_speed = max;
 	priv->use_actual_rate = use_actual_rate;
 }

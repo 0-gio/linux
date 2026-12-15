@@ -45,6 +45,7 @@
 #include <linux/cpu.h>
 
 #include <asm/mach/time.h>
+#include <asm/smp_twd.h>
 
 #include "omap_hwmod.h"
 #include "omap_device.h"
@@ -700,6 +701,7 @@ static void __init realtime_counter_init(void)
 	}
 
 	rate = clk_get_rate(sys_clk);
+	clk_put(sys_clk);
 
 	if (soc_is_dra7xx()) {
 		/*

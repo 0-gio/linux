@@ -11,6 +11,7 @@
 #include <asm/system_misc.h>
 
 #ifdef CONFIG_ARM_PSCI
+#define SMCCC_ARCH_WORKAROUND_RET_UNAFFECTED	1
 static int __maybe_unused spectre_v2_get_cpu_fw_mitigation_state(void)
 {
 	struct arm_smccc_res res;

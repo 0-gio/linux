@@ -1,6 +1,11 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Network device features.
+ *
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version
+ * 2 of the License, or (at your option) any later version.
  */
 #ifndef _LINUX_NETDEV_FEATURES_H
 #define _LINUX_NETDEV_FEATURES_H
@@ -80,6 +85,13 @@ enum {
 
 	NETIF_F_GRO_HW_BIT,		/* Hardware Generic receive offload */
 	NETIF_F_HW_TLS_RECORD_BIT,	/* Offload TLS record */
+#if defined(CONFIG_BCM_KF_MACSEC_BACKPORT)		
+	NETIF_F_HW_MACSEC_BIT,		/* Offload MACsec operations */		
+#endif		
+
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	NETIF_F_EXTSTATS_BIT,		/* Support extended statistics */
+#endif
 
 	/*
 	 * Add your fresh new feature above and remember to update
@@ -150,6 +162,13 @@ enum {
 #define NETIF_F_GSO_UDP_L4	__NETIF_F(GSO_UDP_L4)
 #define NETIF_F_HW_TLS_TX	__NETIF_F(HW_TLS_TX)
 #define NETIF_F_HW_TLS_RX	__NETIF_F(HW_TLS_RX)
+#if defined(CONFIG_BCM_KF_MACSEC_BACKPORT)
+#define NETIF_F_HW_MACSEC	__NETIF_F(HW_MACSEC)
+#endif
+
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+#define NETIF_F_EXTSTATS	__NETIF_F(EXTSTATS)
+#endif
 
 /* Finds the next feature with the highest number of the range of start-1 till 0.
  */

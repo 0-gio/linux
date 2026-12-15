@@ -165,40 +165,37 @@ static void set_nat_params(struct adapter *adap, struct filter_entry *f,
 			   unsigned int tid, bool dip, bool sip, bool dp,
 			   bool sp)
 {
-	u8 *nat_lp = (u8 *)&f->fs.nat_lport;
-	u8 *nat_fp = (u8 *)&f->fs.nat_fport;
-
 	if (dip) {
 		if (f->fs.type) {
 			set_tcb_field(adap, f, tid, TCB_SND_UNA_RAW_W,
 				      WORD_MASK, f->fs.nat_lip[15] |
 				      f->fs.nat_lip[14] << 8 |
 				      f->fs.nat_lip[13] << 16 |
-				      (u64)f->fs.nat_lip[12] << 24, 1);
+				      f->fs.nat_lip[12] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_SND_UNA_RAW_W + 1,
 				      WORD_MASK, f->fs.nat_lip[11] |
 				      f->fs.nat_lip[10] << 8 |
 				      f->fs.nat_lip[9] << 16 |
-				      (u64)f->fs.nat_lip[8] << 24, 1);
+				      f->fs.nat_lip[8] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_SND_UNA_RAW_W + 2,
 				      WORD_MASK, f->fs.nat_lip[7] |
 				      f->fs.nat_lip[6] << 8 |
 				      f->fs.nat_lip[5] << 16 |
-				      (u64)f->fs.nat_lip[4] << 24, 1);
+				      f->fs.nat_lip[4] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_SND_UNA_RAW_W + 3,
 				      WORD_MASK, f->fs.nat_lip[3] |
 				      f->fs.nat_lip[2] << 8 |
 				      f->fs.nat_lip[1] << 16 |
-				      (u64)f->fs.nat_lip[0] << 24, 1);
+				      f->fs.nat_lip[0] << 24, 1);
 		} else {
 			set_tcb_field(adap, f, tid, TCB_RX_FRAG3_LEN_RAW_W,
 				      WORD_MASK, f->fs.nat_lip[3] |
 				      f->fs.nat_lip[2] << 8 |
 				      f->fs.nat_lip[1] << 16 |
-				      (u64)f->fs.nat_lip[0] << 24, 1);
+				      f->fs.nat_lip[0] << 24, 1);
 		}
 	}
 
@@ -208,25 +205,25 @@ static void set_nat_params(struct adapter *adap, struct filter_entry *f,
 				      WORD_MASK, f->fs.nat_fip[15] |
 				      f->fs.nat_fip[14] << 8 |
 				      f->fs.nat_fip[13] << 16 |
-				      (u64)f->fs.nat_fip[12] << 24, 1);
+				      f->fs.nat_fip[12] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_RX_FRAG2_PTR_RAW_W + 1,
 				      WORD_MASK, f->fs.nat_fip[11] |
 				      f->fs.nat_fip[10] << 8 |
 				      f->fs.nat_fip[9] << 16 |
-				      (u64)f->fs.nat_fip[8] << 24, 1);
+				      f->fs.nat_fip[8] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_RX_FRAG2_PTR_RAW_W + 2,
 				      WORD_MASK, f->fs.nat_fip[7] |
 				      f->fs.nat_fip[6] << 8 |
 				      f->fs.nat_fip[5] << 16 |
-				      (u64)f->fs.nat_fip[4] << 24, 1);
+				      f->fs.nat_fip[4] << 24, 1);
 
 			set_tcb_field(adap, f, tid, TCB_RX_FRAG2_PTR_RAW_W + 3,
 				      WORD_MASK, f->fs.nat_fip[3] |
 				      f->fs.nat_fip[2] << 8 |
 				      f->fs.nat_fip[1] << 16 |
-				      (u64)f->fs.nat_fip[0] << 24, 1);
+				      f->fs.nat_fip[0] << 24, 1);
 
 		} else {
 			set_tcb_field(adap, f, tid,
@@ -234,14 +231,13 @@ static void set_nat_params(struct adapter *adap, struct filter_entry *f,
 				      WORD_MASK, f->fs.nat_fip[3] |
 				      f->fs.nat_fip[2] << 8 |
 				      f->fs.nat_fip[1] << 16 |
-				      (u64)f->fs.nat_fip[0] << 24, 1);
+				      f->fs.nat_fip[0] << 24, 1);
 		}
 	}
 
 	set_tcb_field(adap, f, tid, TCB_PDU_HDR_LEN_W, WORD_MASK,
-		      (dp ? (nat_lp[1] | nat_lp[0] << 8) : 0) |
-		      (sp ? (nat_fp[1] << 16 | (u64)nat_fp[0] << 24) : 0),
-		      1);
+		      (dp ? f->fs.nat_lport : 0) |
+		      (sp ? f->fs.nat_fport << 16 : 0), 1);
 }
 
 /* Validate filter spec against configuration done on the card. */
@@ -252,9 +248,8 @@ static int validate_filter(struct net_device *dev,
 	u32 fconf, iconf;
 
 	/* Check for unconfigured fields being used. */
+	fconf = adapter->params.tp.vlan_pri_map;
 	iconf = adapter->params.tp.ingress_config;
-	fconf = fs->hash ? adapter->params.tp.filter_mask :
-			   adapter->params.tp.vlan_pri_map;
 
 	if (unsupported(fconf, FCOE_F, fs->val.fcoe, fs->mask.fcoe) ||
 	    unsupported(fconf, PORT_F, fs->val.iport, fs->mask.iport) ||
@@ -529,7 +524,8 @@ static int del_filter_wr(struct adapter *adapter, int fidx)
 		return -ENOMEM;
 
 	fwr = __skb_put(skb, len);
-	t4_mk_filtdelwr(f->tid, fwr, adapter->sge.fw_evtq.abs_id);
+	t4_mk_filtdelwr(f->tid, fwr, (adapter->flags & SHUTTING_DOWN) ? -1
+			: adapter->sge.fw_evtq.abs_id);
 
 	/* Mark the filter as "pending" and ship off the Filter Work Request.
 	 * When we get the Work Request Reply we'll clear the pending status.
@@ -662,9 +658,6 @@ int set_filter_wr(struct adapter *adapter, int fidx)
 	fwr->fpm = htons(f->fs.mask.fport);
 
 	if (adapter->params.filter2_wr_support) {
-		u8 *nat_lp = (u8 *)&f->fs.nat_lport;
-		u8 *nat_fp = (u8 *)&f->fs.nat_fport;
-
 		fwr->natmode_to_ulp_type =
 			FW_FILTER2_WR_ULP_TYPE_V(f->fs.nat_mode ?
 						 ULP_MODE_TCPDDP :
@@ -672,8 +665,8 @@ int set_filter_wr(struct adapter *adapter, int fidx)
 			FW_FILTER2_WR_NATMODE_V(f->fs.nat_mode);
 		memcpy(fwr->newlip, f->fs.nat_lip, sizeof(fwr->newlip));
 		memcpy(fwr->newfip, f->fs.nat_fip, sizeof(fwr->newfip));
-		fwr->newlport = htons(nat_lp[1] | nat_lp[0] << 8);
-		fwr->newfport = htons(nat_fp[1] | nat_fp[0] << 8);
+		fwr->newlport = htons(f->fs.nat_lport);
+		fwr->newfport = htons(f->fs.nat_fport);
 	}
 
 	/* Mark the filter as "pending" and ship off the Filter Work Request.
@@ -736,8 +729,10 @@ void clear_filter(struct adapter *adap, struct filter_entry *f)
 		cxgb4_smt_release(f->smt);
 
 	if (f->fs.val.encap_vld && f->fs.val.ovlan_vld)
-		t4_free_encap_mac_filt(adap, pi->viid,
-				       f->fs.val.ovlan & 0x1ff, 0);
+		if (atomic_dec_and_test(&adap->mps_encap[f->fs.val.ovlan &
+							 0x1ff].refcnt))
+			t4_free_encap_mac_filt(adap, pi->viid,
+					       f->fs.val.ovlan & 0x1ff, 0);
 
 	if ((f->fs.hash || is_t6(adap->params.chip)) && f->fs.type)
 		cxgb4_clip_release(f->dev, (const u32 *)&f->fs.val.lip, 1);
@@ -751,40 +746,16 @@ void clear_filter(struct adapter *adap, struct filter_entry *f)
 
 void clear_all_filters(struct adapter *adapter)
 {
-	struct net_device *dev = adapter->port[0];
 	unsigned int i;
 
 	if (adapter->tids.ftid_tab) {
 		struct filter_entry *f = &adapter->tids.ftid_tab[0];
 		unsigned int max_ftid = adapter->tids.nftids +
 					adapter->tids.nsftids;
-		/* Clear all TCAM filters */
+
 		for (i = 0; i < max_ftid; i++, f++)
 			if (f->valid || f->pending)
-				cxgb4_del_filter(dev, i, &f->fs);
-	}
-
-	/* Clear all hash filters */
-	if (is_hashfilter(adapter) && adapter->tids.tid_tab) {
-		struct filter_entry *f;
-		unsigned int sb;
-
-		for (i = adapter->tids.hash_base;
-		     i <= adapter->tids.ntids; i++) {
-			f = (struct filter_entry *)
-				adapter->tids.tid_tab[i];
-
-			if (f && (f->valid || f->pending))
-				cxgb4_del_filter(dev, i, &f->fs);
-		}
-
-		sb = adapter->tids.stid_base;
-		for (i = 0; i < sb; i++) {
-			f = (struct filter_entry *)adapter->tids.tid_tab[i];
-
-			if (f && (f->valid || f->pending))
-				cxgb4_del_filter(dev, i, &f->fs);
-		}
+				clear_filter(adapter, f);
 	}
 }
 
@@ -1049,7 +1020,7 @@ static void mk_act_open_req6(struct filter_entry *f, struct sk_buff *skb,
 			    RSS_QUEUE_V(f->fs.iq) |
 			    TX_QUEUE_V(f->fs.nat_mode) |
 			    T5_OPT_2_VALID_F |
-			    RX_CHANNEL_V(cxgb4_port_e2cchan(f->dev)) |
+			    RX_CHANNEL_F |
 			    PACE_V((f->fs.maskhash) |
 				   ((f->fs.dirsteerhash) << 1)));
 }
@@ -1086,7 +1057,7 @@ static void mk_act_open_req(struct filter_entry *f, struct sk_buff *skb,
 			    RSS_QUEUE_V(f->fs.iq) |
 			    TX_QUEUE_V(f->fs.nat_mode) |
 			    T5_OPT_2_VALID_F |
-			    RX_CHANNEL_V(cxgb4_port_e2cchan(f->dev)) |
+			    RX_CHANNEL_F |
 			    PACE_V((f->fs.maskhash) |
 				   ((f->fs.dirsteerhash) << 1)));
 }
@@ -1178,6 +1149,7 @@ static int cxgb4_set_hash_filter(struct net_device *dev,
 			if (ret < 0)
 				goto free_atid;
 
+			atomic_inc(&adapter->mps_encap[ret].refcnt);
 			f->fs.val.ovlan = ret;
 			f->fs.mask.ovlan = 0xffff;
 			f->fs.val.ovlan_vld = 1;
@@ -1420,6 +1392,7 @@ int __cxgb4_set_filter(struct net_device *dev, int filter_id,
 			if (ret < 0)
 				goto free_clip;
 
+			atomic_inc(&adapter->mps_encap[ret].refcnt);
 			f->fs.val.ovlan = ret;
 			f->fs.mask.ovlan = 0x1ff;
 			f->fs.val.ovlan_vld = 1;
@@ -1591,8 +1564,9 @@ int cxgb4_del_filter(struct net_device *dev, int filter_id,
 	struct filter_ctx ctx;
 	int ret;
 
-	if (netdev2adap(dev)->flags & CXGB4_SHUTTING_DOWN)
-		return 0;
+	/* If we are shutting down the adapter do not wait for completion */
+	if (netdev2adap(dev)->flags & SHUTTING_DOWN)
+		return __cxgb4_del_filter(dev, filter_id, fs, NULL);
 
 	init_completion(&ctx.completion);
 
@@ -1761,13 +1735,12 @@ void hash_filter_rpl(struct adapter *adap, const struct cpl_act_open_rpl *rpl)
 		break;
 
 	default:
-		if (status != CPL_ERR_TCAM_FULL)
-			dev_err(adap->pdev_dev, "%s: filter creation PROBLEM; status = %u\n",
-				__func__, status);
+		dev_err(adap->pdev_dev, "%s: filter creation PROBLEM; status = %u\n",
+			__func__, status);
 
 		if (ctx) {
 			if (status == CPL_ERR_TCAM_FULL)
-				ctx->result = -ENOSPC;
+				ctx->result = -EAGAIN;
 			else
 				ctx->result = -EINVAL;
 		}
@@ -1839,38 +1812,24 @@ void filter_rpl(struct adapter *adap, const struct cpl_set_tcb_rpl *rpl)
 	}
 }
 
-void init_hash_filter(struct adapter *adap)
+int init_hash_filter(struct adapter *adap)
 {
-	u32 reg;
-
 	/* On T6, verify the necessary register configs and warn the user in
 	 * case of improper config
 	 */
 	if (is_t6(adap->params.chip)) {
-		if (is_offload(adap)) {
-			if (!(t4_read_reg(adap, TP_GLOBAL_CONFIG_A)
-			   & ACTIVEFILTERCOUNTS_F)) {
-				dev_err(adap->pdev_dev, "Invalid hash filter + ofld config\n");
-				return;
-			}
-		} else {
-			reg = t4_read_reg(adap, LE_DB_RSP_CODE_0_A);
-			if (TCAM_ACTV_HIT_G(reg) != 4) {
-				dev_err(adap->pdev_dev, "Invalid hash filter config\n");
-				return;
-			}
+		if (TCAM_ACTV_HIT_G(t4_read_reg(adap, LE_DB_RSP_CODE_0_A)) != 4)
+			goto err;
 
-			reg = t4_read_reg(adap, LE_DB_RSP_CODE_1_A);
-			if (HASH_ACTV_HIT_G(reg) != 4) {
-				dev_err(adap->pdev_dev, "Invalid hash filter config\n");
-				return;
-			}
-		}
-
+		if (HASH_ACTV_HIT_G(t4_read_reg(adap, LE_DB_RSP_CODE_1_A)) != 4)
+			goto err;
 	} else {
 		dev_err(adap->pdev_dev, "Hash filter supported only on T6\n");
-		return;
+		return -EINVAL;
 	}
-
 	adap->params.hash_filter = 1;
+	return 0;
+err:
+	dev_warn(adap->pdev_dev, "Invalid hash filter config!\n");
+	return -EINVAL;
 }

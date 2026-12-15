@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-only
 # ALSA soundcard-configuration
 config SND_TIMER
 	tristate
@@ -17,7 +16,7 @@ config SND_DMAENGINE_PCM
 	tristate
 
 config SND_HWDEP
-	tristate "Sound hardware support"
+	tristate
 
 config SND_SEQ_DEVICE
 	tristate
@@ -27,7 +26,7 @@ config SND_RAWMIDI
 	select SND_SEQ_DEVICE if SND_SEQUENCER != n
 
 config SND_COMPRESS_OFFLOAD
-	tristate "Compression offloading support"
+	tristate
 
 config SND_JACK
 	bool

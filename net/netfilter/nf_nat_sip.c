@@ -1,10 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /* SIP extension for NAT alteration.
  *
  * (C) 2005 by Christian Hentschel <chentschel@arnet.com.ar>
  * based on RR's ip_nat_ftp.c and other modules.
  * (C) 2007 United Security Providers
  * (C) 2007, 2008, 2011, 2012 Patrick McHardy <kaber@trash.net>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/module.h>
@@ -21,15 +24,18 @@
 #include <net/netfilter/nf_conntrack_seqadj.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
 
-#define NAT_HELPER_NAME "sip"
+#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
+#if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
+
+#include <linux/iqos.h>
+#endif
+#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Christian Hentschel <chentschel@arnet.com.ar>");
 MODULE_DESCRIPTION("SIP NAT helper");
-MODULE_ALIAS_NF_NAT_HELPER(NAT_HELPER_NAME);
+MODULE_ALIAS("ip_nat_sip");
 
-static struct nf_conntrack_nat_helper nat_helper_sip =
-	NF_CT_NAT_HELPER_INIT(NAT_HELPER_NAME);
 
 static unsigned int mangle_packet(struct sk_buff *skb, unsigned int protoff,
 				  unsigned int dataoff,
@@ -282,7 +288,7 @@ next:
 	if (dir == IP_CT_DIR_REPLY && ct_sip_info->forced_dport) {
 		struct udphdr *uh;
 
-		if (skb_ensure_writable(skb, skb->len)) {
+		if (!skb_make_writable(skb, skb->len)) {
 			nf_ct_helper_log(skb, ct, "cannot mangle packet");
 			return NF_DROP;
 		}
@@ -368,6 +374,23 @@ static void nf_nat_sip_expected(struct nf_conn *ct,
 	/* Perform SRC manip. */
 	if (range_set_for_snat)
 		nf_nat_setup_info(ct, &range, NF_NAT_MANIP_SRC);
+#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
+#if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
+	/*
+	 * added iqos here
+	 */
+
+	iqos_add_L4port(IPPROTO_UDP,
+			ntohs(ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.udp.port),
+						IQOS_ENT_DYN, IQOS_PRIO_HIGH );
+	iqos_add_L4port( IPPROTO_UDP,
+			ntohs(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.udp.port),
+							 IQOS_ENT_DYN,
+							 IQOS_PRIO_HIGH );
+
+	set_bit(IPS_IQOS_BIT, &ct->status);
+#endif
+#endif
 }
 
 static unsigned int nf_nat_sip_expect(struct sk_buff *skb, unsigned int protoff,
@@ -414,7 +437,7 @@ static unsigned int nf_nat_sip_expect(struct sk_buff *skb, unsigned int protoff,
 		int ret;
 
 		exp->tuple.dst.u.udp.port = htons(port);
-		ret = nf_ct_expect_related(exp, NF_CT_EXP_F_SKIP_MASTER);
+		ret = nf_ct_expect_related(exp);
 		if (ret == 0)
 			break;
 		else if (ret != -EBUSY) {
@@ -454,6 +477,44 @@ static int mangle_content_len(struct sk_buff *skb, unsigned int protoff,
 	char buffer[sizeof("65536")];
 	int buflen, c_len;
 
+#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
+	int c_len_crlfcrlf=-1;
+	const char *start = *dptr+dataoff;
+	const char *limit = *dptr+*datalen;
+	/* 
+	 * Find the location of double CRLF that shoule be followed by the
+	 * message body per RFC 3261:
+	 *
+	 * generic-message  =  start-line
+         *                   *message-header
+         *                   CRLF
+         *                   [ message-body ]
+	 * RFC 3261 section 7:
+	 *  The start-line, each message-header line, and the empty line MUST 
+	 *  be terminated by a carriage-return line-feed sequence (CRLF). 
+	 *  Note that the empty line MUST be present even if the message-body is not.
+	 *
+	 * So, the clause implies that there will be a double CRLF after the last 
+	 * message-header but before the message-body.
+	 */
+	for (; start < limit; start++) {
+
+		if (*start != '\r' && *start != '\n')
+			continue;
+		start += 3;
+		if (start >= limit)
+			break;
+		
+		if (*(start - 1) == '\r' && *start == '\n'  && 
+		    *(start - 3) == '\r' && *(start - 2) == '\n') 
+		{
+			if(++start < limit) 
+				c_len_crlfcrlf = *datalen - (start - *dptr);
+			break;
+
+		} else start-=2;
+	}
+#endif
 	/* Get actual SDP length */
 	if (ct_sip_get_sdp_header(ct, *dptr, 0, *datalen,
 				  SDP_HDR_VERSION, SDP_HDR_UNSPEC,
@@ -466,6 +527,13 @@ static int mangle_content_len(struct sk_buff *skb, unsigned int protoff,
 			      &matchoff, &matchlen) <= 0)
 		return 0;
 
+#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
+	if (c_len_crlfcrlf != -1) {
+		buflen = sprintf(buffer, "%u", c_len_crlfcrlf);
+		pr_debug("Content-length:%s\n", buffer);
+	}
+	else
+#endif
 	buflen = sprintf(buffer, "%u", c_len);
 	return mangle_packet(skb, protoff, dataoff, dptr, datalen,
 			     matchoff, matchlen, buffer, buflen);
@@ -607,8 +675,7 @@ static unsigned int nf_nat_sdp_media(struct sk_buff *skb, unsigned int protoff,
 		int ret;
 
 		rtp_exp->tuple.dst.u.udp.port = htons(port);
-		ret = nf_ct_expect_related(rtp_exp,
-					   NF_CT_EXP_F_SKIP_MASTER);
+		ret = nf_ct_expect_related(rtp_exp);
 		if (ret == -EBUSY)
 			continue;
 		else if (ret < 0) {
@@ -616,8 +683,7 @@ static unsigned int nf_nat_sdp_media(struct sk_buff *skb, unsigned int protoff,
 			break;
 		}
 		rtcp_exp->tuple.dst.u.udp.port = htons(port + 1);
-		ret = nf_ct_expect_related(rtcp_exp,
-					   NF_CT_EXP_F_SKIP_MASTER);
+		ret = nf_ct_expect_related(rtcp_exp);
 		if (ret == 0)
 			break;
 		else if (ret == -EBUSY) {
@@ -659,8 +725,8 @@ static struct nf_ct_helper_expectfn sip_nat = {
 
 static void __exit nf_nat_sip_fini(void)
 {
-	nf_nat_helper_unregister(&nat_helper_sip);
 	RCU_INIT_POINTER(nf_nat_sip_hooks, NULL);
+
 	nf_ct_helper_expectfn_unregister(&sip_nat);
 	synchronize_rcu();
 }
@@ -678,7 +744,6 @@ static const struct nf_nat_sip_hooks sip_hooks = {
 static int __init nf_nat_sip_init(void)
 {
 	BUG_ON(nf_nat_sip_hooks != NULL);
-	nf_nat_helper_register(&nat_helper_sip);
 	RCU_INIT_POINTER(nf_nat_sip_hooks, &sip_hooks);
 	nf_ct_helper_expectfn_register(&sip_nat);
 	return 0;

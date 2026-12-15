@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/kernel/module.c
  *
  *  Copyright (C) 2002 Russell King.
  *  Modified for nommu by Hyok S. Choi
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  *
  * Module allocation method suggested by Andi Kleen.
  */
@@ -44,17 +47,26 @@ void *module_alloc(unsigned long size)
 	if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS))
 		gfp_mask |= __GFP_NOWARN;
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
+	p = __vmalloc_node_range(size, MODULE_ALIGN, MODULES_VADDR, MODULES_END,
+#else
 	p = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
+#endif
 				gfp_mask, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 	if (!IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || p)
 		return p;
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
+	return __vmalloc_node_range(size, PAGE_SIZE,  VMALLOC_START, VMALLOC_END,
+#else
 	return __vmalloc_node_range(size, 1,  VMALLOC_START, VMALLOC_END,
+#endif
 				GFP_KERNEL, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
 #endif
 
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
 bool module_init_section(const char *name)
 {
 	return strstarts(name, ".init") ||
@@ -68,6 +80,7 @@ bool module_exit_section(const char *name)
 		strstarts(name, ".ARM.extab.exit") ||
 		strstarts(name, ".ARM.exidx.exit");
 }
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 
 int
 apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
@@ -99,16 +112,20 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 		sym = ((Elf32_Sym *)symsec->sh_addr) + offset;
 		symname = strtab + sym->st_name;
 
+		if (!sym->st_value) {
+			/* Ignore unresolved weak symbol */
+			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
+				continue;
+			pr_err("%s: Unknown symbol %s\n", module->name, symname);
+			return -ENOENT;
+		}
+
 		if (rel->r_offset < 0 || rel->r_offset > dstsec->sh_size - sizeof(u32)) {
 			pr_err("%s: section %u reloc %u sym '%s': out of bounds relocation, offset %d size %u\n",
 			       module->name, relindex, i, symname,
 			       rel->r_offset, dstsec->sh_size);
 			return -ENOEXEC;
 		}
-
-		if ((IS_ERR_VALUE(sym->st_value) || !sym->st_value) &&
-		    ELF_ST_BIND(sym->st_info) == STB_WEAK)
-			continue;
 
 		loc = dstsec->sh_addr + rel->r_offset;
 
@@ -414,6 +431,7 @@ int module_finalize(const Elf32_Ehdr *hdr, const Elf_Shdr *sechdrs,
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_MISC_BACKPORTS) /* reqd for KASAN: unwind+plts */
 void
 module_arch_cleanup(struct module *mod)
 {
@@ -434,3 +452,16 @@ void __weak module_arch_freeing_init(struct module *mod)
 	mod->arch.unwind[ARM_SEC_INIT] = NULL;
 #endif
 }
+#else /* CONFIG_BCM_KF_MISC_BACKPORTS */
+void
+module_arch_cleanup(struct module *mod)
+{
+#ifdef CONFIG_ARM_UNWIND
+	int i;
+
+	for (i = 0; i < ARM_SEC_MAX; i++)
+		if (mod->arch.unwind[i])
+			unwind_table_del(mod->arch.unwind[i]);
+#endif
+}
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */

@@ -1,10 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * vhost transport for vsock
  *
  * Copyright (C) 2013-2015 Red Hat, Inc.
  * Author: Asias He <asias@redhat.com>
  *         Stefan Hajnoczi <stefanha@redhat.com>
+ *
+ * This work is licensed under the terms of the GNU GPL, version 2.
  */
 #include <linux/miscdevice.h>
 #include <linux/atomic.h>
@@ -34,14 +35,14 @@ enum {
 };
 
 /* Used to track all the vhost_vsock instances on the system. */
-static DEFINE_MUTEX(vhost_vsock_mutex);
+static DEFINE_SPINLOCK(vhost_vsock_lock);
 static DEFINE_READ_MOSTLY_HASHTABLE(vhost_vsock_hash, 8);
 
 struct vhost_vsock {
 	struct vhost_dev dev;
 	struct vhost_virtqueue vqs[2];
 
-	/* Link to global vhost_vsock_hash, writes use vhost_vsock_mutex */
+	/* Link to global vhost_vsock_hash, writes use vhost_vsock_lock */
 	struct hlist_node hash;
 
 	struct vhost_work send_pkt_work;
@@ -58,7 +59,7 @@ static u32 vhost_transport_get_local_cid(void)
 	return VHOST_VSOCK_DEFAULT_HOST_CID;
 }
 
-/* Callers that dereference the return value must hold vhost_vsock_mutex or the
+/* Callers that dereference the return value must hold vhost_vsock_lock or the
  * RCU read lock.
  */
 static struct vhost_vsock *vhost_vsock_get(u32 guest_cid)
@@ -353,13 +354,11 @@ vhost_vsock_alloc_pkt(struct vhost_virtqueue *vq,
 		return NULL;
 	}
 
-	pkt->buf = kmalloc(pkt->len, GFP_KERNEL);
+	pkt->buf = kvmalloc(pkt->len, GFP_KERNEL);
 	if (!pkt->buf) {
 		kfree(pkt);
 		return NULL;
 	}
-
-	pkt->buf_len = pkt->len;
 
 	nbytes = copy_from_iter(pkt->buf, pkt->len, &iov_iter);
 	if (nbytes != pkt->len) {
@@ -684,10 +683,10 @@ static int vhost_vsock_dev_release(struct inode *inode, struct file *file)
 {
 	struct vhost_vsock *vsock = file->private_data;
 
-	mutex_lock(&vhost_vsock_mutex);
+	spin_lock_bh(&vhost_vsock_lock);
 	if (vsock->guest_cid)
 		hash_del_rcu(&vsock->hash);
-	mutex_unlock(&vhost_vsock_mutex);
+	spin_unlock_bh(&vhost_vsock_lock);
 
 	/* Wait for other CPUs to finish using vsock */
 	synchronize_rcu();
@@ -736,10 +735,10 @@ static int vhost_vsock_set_cid(struct vhost_vsock *vsock, u64 guest_cid)
 		return -EINVAL;
 
 	/* Refuse if CID is already in use */
-	mutex_lock(&vhost_vsock_mutex);
+	spin_lock_bh(&vhost_vsock_lock);
 	other = vhost_vsock_get(guest_cid);
 	if (other && other != vsock) {
-		mutex_unlock(&vhost_vsock_mutex);
+		spin_unlock_bh(&vhost_vsock_lock);
 		return -EADDRINUSE;
 	}
 
@@ -748,7 +747,7 @@ static int vhost_vsock_set_cid(struct vhost_vsock *vsock, u64 guest_cid)
 
 	vsock->guest_cid = guest_cid;
 	hash_add_rcu(vhost_vsock_hash, &vsock->hash, vsock->guest_cid);
-	mutex_unlock(&vhost_vsock_mutex);
+	spin_unlock_bh(&vhost_vsock_lock);
 
 	return 0;
 }

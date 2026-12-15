@@ -3,7 +3,18 @@
 #define _UAPI_LINUX_ERRQUEUE_H
 
 #include <linux/types.h>
-#include <linux/time_types.h>
+
+#ifdef __KERNEL__
+    #include <linux/time.h>
+#else
+    #ifndef _STRUCT_TIMESPEC
+    #define _STRUCT_TIMESPEC
+        struct timespec {
+            time_t  tv_sec;         /* seconds */
+            long    tv_nsec;        /* nanoseconds */
+        };
+    #endif
+#endif
 
 struct sock_extended_err {
 	__u32	ee_errno;	
@@ -40,10 +51,6 @@ struct sock_extended_err {
  */
 struct scm_timestamping {
 	struct timespec ts[3];
-};
-
-struct scm_timestamping64 {
-	struct __kernel_timespec ts[3];
 };
 
 /* The type of scm_timestamping, passed in sock_extended_err ee_info.

@@ -38,13 +38,8 @@ static const struct flag_info flag_array[] = {
 	}, {
 		.mask	= _PAGE_PRESENT,
 		.val	= _PAGE_PRESENT,
-		.set	= "valid",
-		.clear	= "     ",
-	}, {
-		.mask	= _PAGE_PRESENT | _PAGE_INVALID,
-		.val	= 0,
-		.set	= "       ",
-		.clear	= "present",
+		.set	= "present",
+		.clear	= "       ",
 	}, {
 		.mask	= H_PAGE_HASHPTE,
 		.val	= H_PAGE_HASHPTE,

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	IPv6 Address [auto]configuration
  *	Linux INET6 implementation
@@ -6,6 +5,11 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>
  *	Alexey Kuznetsov	<kuznet@ms2.inr.ac.ru>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
  */
 
 /*
@@ -138,7 +142,9 @@ static inline void addrconf_sysctl_unregister(struct inet6_dev *idev)
 static void ipv6_regen_rndid(struct inet6_dev *idev);
 static void ipv6_try_regen_rndid(struct inet6_dev *idev, struct in6_addr *tmpaddr);
 
+#if !defined(CONFIG_BCM_KF_IPV6)
 static int ipv6_generate_eui64(u8 *eui, struct net_device *dev);
+#endif
 static int ipv6_count_addresses(const struct inet6_dev *idev);
 static int ipv6_generate_stable_address(struct in6_addr *addr,
 					u8 dad_count,
@@ -169,8 +175,7 @@ static int addrconf_ifdown(struct net_device *dev, int how);
 static struct fib6_info *addrconf_get_prefix_route(const struct in6_addr *pfx,
 						  int plen,
 						  const struct net_device *dev,
-						  u32 flags, u32 noflags,
-						  bool no_gw);
+						  u32 flags, u32 noflags);
 
 static void addrconf_dad_start(struct inet6_ifaddr *ifp);
 static void addrconf_dad_work(struct work_struct *w);
@@ -220,7 +225,11 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
+#if defined(CONFIG_BCM_KF_IPV6)
+	.accept_dad		= 2,
+#else
 	.accept_dad		= 0,
+#endif
 	.suppress_frag_ndisc	= 1,
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
@@ -274,7 +283,11 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
+#if defined(CONFIG_BCM_KF_IPV6)
+	.accept_dad		= 2,
+#else
 	.accept_dad		= 1,
+#endif
 	.suppress_frag_ndisc	= 1,
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
@@ -313,9 +326,8 @@ static void addrconf_del_dad_work(struct inet6_ifaddr *ifp)
 static void addrconf_mod_rs_timer(struct inet6_dev *idev,
 				  unsigned long when)
 {
-	if (!timer_pending(&idev->rs_timer))
+	if (!mod_timer(&idev->rs_timer, jiffies + when))
 		in6_dev_hold(idev);
-	mod_timer(&idev->rs_timer, jiffies + when);
 }
 
 static void addrconf_mod_dad_work(struct inet6_ifaddr *ifp,
@@ -382,6 +394,18 @@ static struct inet6_dev *ipv6_add_dev(struct net_device *dev)
 
 	if (ndev->cnf.stable_secret.initialized)
 		ndev->cnf.addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
+
+#if defined(CONFIG_BCM_KF_IPV6)
+	/* 
+	* At bootup time, there is no interfaces attached to brX. Therefore, DAD of
+	* brX cannot take any effect and we cannot pass IPv6 ReadyLogo. We here
+	* increase DAD period of brX to 4 sec which should be long enough for our
+	* system to attach all interfaces to brX. Thus, DAD of brX can send/receive
+	* packets through attached interfaces.
+	*/
+	if (dev->priv_flags & IFF_EBRIDGE)
+		ndev->cnf.dad_transmits = 4;
+#endif
 
 	ndev->cnf.mtu6 = dev->mtu;
 	ndev->nd_parms = neigh_parms_alloc(dev, &nd_tbl);
@@ -478,7 +502,7 @@ static struct inet6_dev *ipv6_find_idev(struct net_device *dev)
 	if (!idev) {
 		idev = ipv6_add_dev(dev);
 		if (IS_ERR(idev))
-			return idev;
+			return NULL;
 	}
 
 	if (dev->flags&IFF_UP)
@@ -542,7 +566,7 @@ static int inet6_netconf_fill_devconf(struct sk_buff *skb, int ifindex,
 #ifdef CONFIG_IPV6_MROUTE
 	if ((all || type == NETCONFA_MC_FORWARDING) &&
 	    nla_put_s32(skb, NETCONFA_MC_FORWARDING,
-			atomic_read(&devconf->mc_forwarding)) < 0)
+			devconf->mc_forwarding) < 0)
 		goto nla_put_failure;
 #endif
 	if ((all || type == NETCONFA_PROXY_NEIGH) &&
@@ -594,45 +618,6 @@ static const struct nla_policy devconf_ipv6_policy[NETCONFA_MAX+1] = {
 	[NETCONFA_IGNORE_ROUTES_WITH_LINKDOWN]	= { .len = sizeof(int) },
 };
 
-static int inet6_netconf_valid_get_req(struct sk_buff *skb,
-				       const struct nlmsghdr *nlh,
-				       struct nlattr **tb,
-				       struct netlink_ext_ack *extack)
-{
-	int i, err;
-
-	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(struct netconfmsg))) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid header for netconf get request");
-		return -EINVAL;
-	}
-
-	if (!netlink_strict_get_check(skb))
-		return nlmsg_parse_deprecated(nlh, sizeof(struct netconfmsg),
-					      tb, NETCONFA_MAX,
-					      devconf_ipv6_policy, extack);
-
-	err = nlmsg_parse_deprecated_strict(nlh, sizeof(struct netconfmsg),
-					    tb, NETCONFA_MAX,
-					    devconf_ipv6_policy, extack);
-	if (err)
-		return err;
-
-	for (i = 0; i <= NETCONFA_MAX; i++) {
-		if (!tb[i])
-			continue;
-
-		switch (i) {
-		case NETCONFA_IFINDEX:
-			break;
-		default:
-			NL_SET_ERR_MSG_MOD(extack, "Unsupported attribute in netconf get request");
-			return -EINVAL;
-		}
-	}
-
-	return 0;
-}
-
 static int inet6_netconf_get_devconf(struct sk_buff *in_skb,
 				     struct nlmsghdr *nlh,
 				     struct netlink_ext_ack *extack)
@@ -641,12 +626,14 @@ static int inet6_netconf_get_devconf(struct sk_buff *in_skb,
 	struct nlattr *tb[NETCONFA_MAX+1];
 	struct inet6_dev *in6_dev = NULL;
 	struct net_device *dev = NULL;
+	struct netconfmsg *ncm;
 	struct sk_buff *skb;
 	struct ipv6_devconf *devconf;
 	int ifindex;
 	int err;
 
-	err = inet6_netconf_valid_get_req(in_skb, nlh, tb, extack);
+	err = nlmsg_parse(nlh, sizeof(*ncm), tb, NETCONFA_MAX,
+			  devconf_ipv6_policy, extack);
 	if (err < 0)
 		return err;
 
@@ -700,28 +687,12 @@ errout:
 static int inet6_netconf_dump_devconf(struct sk_buff *skb,
 				      struct netlink_callback *cb)
 {
-	const struct nlmsghdr *nlh = cb->nlh;
 	struct net *net = sock_net(skb->sk);
 	int h, s_h;
 	int idx, s_idx;
 	struct net_device *dev;
 	struct inet6_dev *idev;
 	struct hlist_head *head;
-
-	if (cb->strict_check) {
-		struct netlink_ext_ack *extack = cb->extack;
-		struct netconfmsg *ncm;
-
-		if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*ncm))) {
-			NL_SET_ERR_MSG_MOD(extack, "Invalid header for netconf dump request");
-			return -EINVAL;
-		}
-
-		if (nlmsg_attrlen(nlh, sizeof(*ncm))) {
-			NL_SET_ERR_MSG_MOD(extack, "Invalid data after header in netconf dump request");
-			return -EINVAL;
-		}
-	}
 
 	s_h = cb->args[0];
 	s_idx = idx = cb->args[1];
@@ -742,7 +713,7 @@ static int inet6_netconf_dump_devconf(struct sk_buff *skb,
 			if (inet6_netconf_fill_devconf(skb, dev->ifindex,
 						       &idev->cnf,
 						       NETLINK_CB(cb->skb).portid,
-						       nlh->nlmsg_seq,
+						       cb->nlh->nlmsg_seq,
 						       RTM_NEWNETCONF,
 						       NLM_F_MULTI,
 						       NETCONFA_ALL) < 0) {
@@ -759,7 +730,7 @@ cont:
 		if (inet6_netconf_fill_devconf(skb, NETCONFA_IFINDEX_ALL,
 					       net->ipv6.devconf_all,
 					       NETLINK_CB(cb->skb).portid,
-					       nlh->nlmsg_seq,
+					       cb->nlh->nlmsg_seq,
 					       RTM_NEWNETCONF, NLM_F_MULTI,
 					       NETCONFA_ALL) < 0)
 			goto done;
@@ -770,7 +741,7 @@ cont:
 		if (inet6_netconf_fill_devconf(skb, NETCONFA_IFINDEX_DEFAULT,
 					       net->ipv6.devconf_dflt,
 					       NETLINK_CB(cb->skb).portid,
-					       nlh->nlmsg_seq,
+					       cb->nlh->nlmsg_seq,
 					       RTM_NEWNETCONF, NLM_F_MULTI,
 					       NETCONFA_ALL) < 0)
 			goto done;
@@ -978,6 +949,9 @@ void inet6_ifa_finish_destroy(struct inet6_ifaddr *ifp)
 
 	kfree_rcu(ifp, rcu);
 }
+#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
+EXPORT_SYMBOL(inet6_ifa_finish_destroy);
+#endif
 
 static void
 ipv6_link_dev_addr(struct inet6_dev *idev, struct inet6_ifaddr *ifp)
@@ -1059,7 +1033,6 @@ ipv6_add_addr(struct inet6_dev *idev, struct ifa6_config *cfg,
 	    (addr_type & IPV6_ADDR_MULTICAST &&
 	     !(cfg->ifa_flags & IFA_F_MCAUTOJOIN)) ||
 	    (!(idev->dev->flags & IFF_LOOPBACK) &&
-	     !netif_is_l3_master(idev->dev) &&
 	     addr_type & IPV6_ADDR_LOOPBACK))
 		return ERR_PTR(-EADDRNOTAVAIL);
 
@@ -1101,6 +1074,10 @@ ipv6_add_addr(struct inet6_dev *idev, struct ifa6_config *cfg,
 		f6i = NULL;
 		goto out;
 	}
+
+	if (net->ipv6.devconf_all->disable_policy ||
+	    idev->cnf.disable_policy)
+		f6i->dst_nopolicy = true;
 
 	neigh_parms_data_state_setall(idev->nd_parms);
 
@@ -1239,8 +1216,9 @@ cleanup_prefix_route(struct inet6_ifaddr *ifp, unsigned long expires,
 	struct fib6_info *f6i;
 
 	f6i = addrconf_get_prefix_route(del_peer ? &ifp->peer_addr : &ifp->addr,
-					ifp->prefix_len,
-					ifp->idev->dev, 0, RTF_DEFAULT, true);
+				       ifp->prefix_len,
+				       ifp->idev->dev,
+				       0, RTF_GATEWAY | RTF_DEFAULT);
 	if (f6i) {
 		if (del_rt)
 			ip6_del_rt(dev_net(ifp->idev->dev), f6i);
@@ -1255,7 +1233,11 @@ cleanup_prefix_route(struct inet6_ifaddr *ifp, unsigned long expires,
 
 /* This function wants to get referenced ifp and releases it before return */
 
+#if defined(CONFIG_BCM_KF_IPV6)
+void ipv6_del_addr(struct inet6_ifaddr *ifp)
+#else
 static void ipv6_del_addr(struct inet6_ifaddr *ifp)
+#endif
 {
 	int state;
 	enum cleanup_prefix_rt_t action = CLEANUP_PREFIX_RT_NOP;
@@ -2023,35 +2005,6 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 	return result;
 }
 
-/* ipv6_dev_find()
- *	Find (and hold) net device that has the given address.
- *	Or NULL on failure.
- */
-struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
-				 int strict)
-{
-	struct inet6_ifaddr *ifp;
-	struct net_device *dev;
-
-	ifp = ipv6_get_ifaddr(net, addr, NULL, strict);
-	if (!ifp)
-		return NULL;
-
-	if (!ifp->idev) {
-		in6_ifa_put(ifp);
-		return NULL;
-	}
-
-	dev = ifp->idev->dev;
-	if (dev)
-		dev_hold(dev);
-
-	in6_ifa_put(ifp);
-
-	return dev;
-}
-EXPORT_SYMBOL(ipv6_dev_find);
-
 /* Gets referenced address, destroys ifaddr */
 
 static void addrconf_dad_stop(struct inet6_ifaddr *ifp, int dad_failed)
@@ -2317,7 +2270,11 @@ static int addrconf_ifid_ip6tnl(u8 *eui, struct net_device *dev)
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_IPV6)
+int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
+#else
 static int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
+#endif
 {
 	switch (dev->type) {
 	case ARPHRD_ETHER:
@@ -2438,8 +2395,7 @@ addrconf_prefix_route(struct in6_addr *pfx, int plen, u32 metric,
 static struct fib6_info *addrconf_get_prefix_route(const struct in6_addr *pfx,
 						  int plen,
 						  const struct net_device *dev,
-						  u32 flags, u32 noflags,
-						  bool no_gw)
+						  u32 flags, u32 noflags)
 {
 	struct fib6_node *fn;
 	struct fib6_info *rt = NULL;
@@ -2456,13 +2412,7 @@ static struct fib6_info *addrconf_get_prefix_route(const struct in6_addr *pfx,
 		goto out;
 
 	for_each_fib6_node_rt_rcu(fn) {
-		/* prefix routes only use builtin fib6_nh */
-		if (rt->nh)
-			continue;
-
-		if (rt->fib6_nh->fib_nh_dev->ifindex != dev->ifindex)
-			continue;
-		if (no_gw && rt->fib6_nh->fib_nh_gw_family)
+		if (rt->fib6_nh.nh_dev->ifindex != dev->ifindex)
 			continue;
 		if ((rt->fib6_flags & flags) != flags)
 			continue;
@@ -2505,8 +2455,8 @@ static struct inet6_dev *addrconf_add_dev(struct net_device *dev)
 	ASSERT_RTNL();
 
 	idev = ipv6_find_idev(dev);
-	if (IS_ERR(idev))
-		return idev;
+	if (!idev)
+		return ERR_PTR(-ENOBUFS);
 
 	if (idev->cnf.disable_ipv6)
 		return ERR_PTR(-EACCES);
@@ -2571,12 +2521,18 @@ static void manage_tempaddrs(struct inet6_dev *idev,
 			ipv6_ifa_notify(0, ift);
 	}
 
-	if ((create || list_empty(&idev->tempaddr_list)) &&
-	    idev->cnf.use_tempaddr > 0) {
+	/* Also create a temporary address if it's enabled but no temporary
+	 * address currently exists.
+	 * However, we get called with valid_lft == 0, prefered_lft == 0, create == false
+	 * as part of cleanup (ie. deleting the mngtmpaddr).
+	 * We don't want that to result in creating a new temporary ip address.
+	 */
+	if (list_empty(&idev->tempaddr_list) && (valid_lft || prefered_lft))
+		create = true;
+
+	if (create && idev->cnf.use_tempaddr > 0) {
 		/* When a new public address is created as described
 		 * in [ADDRCONF], also create a new temporary address.
-		 * Also create a temporary address if it's enabled but
-		 * no temporary address currently exists.
 		 */
 		read_unlock_bh(&idev->lock);
 		ipv6_create_tempaddr(ifp, NULL, false);
@@ -2761,7 +2717,7 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 					       pinfo->prefix_len,
 					       dev,
 					       RTF_ADDRCONF | RTF_PREFIX_RT,
-					       RTF_DEFAULT, true);
+					       RTF_GATEWAY | RTF_DEFAULT);
 
 		if (rt) {
 			/* Autoconf prefix route */
@@ -2900,7 +2856,7 @@ int addrconf_set_dstaddr(struct net *net, void __user *arg)
 			dev = __dev_get_by_name(net, p.name);
 			if (!dev)
 				goto err_exit;
-			err = dev_open(dev, NULL);
+			err = dev_open(dev);
 		}
 	}
 #endif
@@ -3170,9 +3126,11 @@ static void sit_add_v4_addrs(struct inet6_dev *idev)
 		struct in_device *in_dev = __in_dev_get_rtnl(dev);
 		if (in_dev && (dev->flags & IFF_UP)) {
 			struct in_ifaddr *ifa;
+
 			int flag = scope;
 
-			in_dev_for_each_ifa_rtnl(ifa, in_dev) {
+			for (ifa = in_dev->ifa_list; ifa; ifa = ifa->ifa_next) {
+
 				addr.s6_addr32[3] = ifa->ifa_local;
 
 				if (ifa->ifa_scope == RT_SCOPE_LINK)
@@ -3201,7 +3159,7 @@ static void init_loopback(struct net_device *dev)
 	ASSERT_RTNL();
 
 	idev = ipv6_find_idev(dev);
-	if (IS_ERR(idev)) {
+	if (!idev) {
 		pr_debug("%s: add_dev failed\n", __func__);
 		return;
 	}
@@ -3424,7 +3382,7 @@ static void addrconf_sit_config(struct net_device *dev)
 	 */
 
 	idev = ipv6_find_idev(dev);
-	if (IS_ERR(idev)) {
+	if (!idev) {
 		pr_debug("%s: add_dev failed\n", __func__);
 		return;
 	}
@@ -3449,7 +3407,7 @@ static void addrconf_gre_config(struct net_device *dev)
 	ASSERT_RTNL();
 
 	idev = ipv6_find_idev(dev);
-	if (IS_ERR(idev)) {
+	if (!idev) {
 		pr_debug("%s: add_dev failed\n", __func__);
 		return;
 	}
@@ -3584,8 +3542,8 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 
 			if (!addrconf_link_ready(dev)) {
 				/* device is not ready yet. */
-				pr_debug("ADDRCONF(NETDEV_UP): %s: link is not ready\n",
-					 dev->name);
+				pr_info("ADDRCONF(NETDEV_UP): %s: link is not ready\n",
+					dev->name);
 				break;
 			}
 
@@ -3697,6 +3655,12 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 			}
 		}
 		break;
+
+#if defined(CONFIG_BCM_KF_IPV6)
+	case NETDEV_CHANGEADDR:
+		addrconf_update_lladdr(dev);
+		break;
+#endif
 
 	case NETDEV_PRE_TYPE_CHANGE:
 	case NETDEV_POST_TYPE_CHANGE:
@@ -4614,7 +4578,6 @@ static const struct nla_policy ifa_ipv6_policy[IFA_MAX+1] = {
 	[IFA_CACHEINFO]		= { .len = sizeof(struct ifa_cacheinfo) },
 	[IFA_FLAGS]		= { .len = sizeof(u32) },
 	[IFA_RT_PRIORITY]	= { .len = sizeof(u32) },
-	[IFA_TARGET_NETNSID]	= { .type = NLA_S32 },
 };
 
 static int
@@ -4628,8 +4591,8 @@ inet6_rtm_deladdr(struct sk_buff *skb, struct nlmsghdr *nlh,
 	u32 ifa_flags;
 	int err;
 
-	err = nlmsg_parse_deprecated(nlh, sizeof(*ifm), tb, IFA_MAX,
-				     ifa_ipv6_policy, extack);
+	err = nlmsg_parse(nlh, sizeof(*ifm), tb, IFA_MAX, ifa_ipv6_policy,
+			  extack);
 	if (err < 0)
 		return err;
 
@@ -4656,7 +4619,8 @@ static int modify_prefix_route(struct inet6_ifaddr *ifp,
 
 	f6i = addrconf_get_prefix_route(modify_peer ? &ifp->peer_addr : &ifp->addr,
 					ifp->prefix_len,
-					ifp->idev->dev, 0, RTF_DEFAULT, true);
+					ifp->idev->dev,
+					0, RTF_GATEWAY | RTF_DEFAULT);
 	if (!f6i)
 		return -ENOENT;
 
@@ -4815,8 +4779,8 @@ inet6_rtm_newaddr(struct sk_buff *skb, struct nlmsghdr *nlh,
 	struct ifa6_config cfg;
 	int err;
 
-	err = nlmsg_parse_deprecated(nlh, sizeof(*ifm), tb, IFA_MAX,
-				     ifa_ipv6_policy, extack);
+	err = nlmsg_parse(nlh, sizeof(*ifm), tb, IFA_MAX, ifa_ipv6_policy,
+			  extack);
 	if (err < 0)
 		return err;
 
@@ -4858,8 +4822,8 @@ inet6_rtm_newaddr(struct sk_buff *skb, struct nlmsghdr *nlh,
 			 IFA_F_MCAUTOJOIN | IFA_F_OPTIMISTIC;
 
 	idev = ipv6_find_idev(dev);
-	if (IS_ERR(idev))
-		return PTR_ERR(idev);
+	if (!idev)
+		return -ENOBUFS;
 
 	if (!ipv6_allow_optimistic_dad(net, idev))
 		cfg.ifa_flags &= ~IFA_F_OPTIMISTIC;
@@ -4938,41 +4902,19 @@ static inline int inet6_ifaddr_msgsize(void)
 	       + nla_total_size(4)  /* IFA_RT_PRIORITY */;
 }
 
-enum addr_type_t {
-	UNICAST_ADDR,
-	MULTICAST_ADDR,
-	ANYCAST_ADDR,
-};
-
-struct inet6_fill_args {
-	u32 portid;
-	u32 seq;
-	int event;
-	unsigned int flags;
-	int netnsid;
-	int ifindex;
-	enum addr_type_t type;
-};
-
 static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
-			     struct inet6_fill_args *args)
+			     u32 portid, u32 seq, int event, unsigned int flags)
 {
 	struct nlmsghdr  *nlh;
 	u32 preferred, valid;
 
-	nlh = nlmsg_put(skb, args->portid, args->seq, args->event,
-			sizeof(struct ifaddrmsg), args->flags);
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(struct ifaddrmsg), flags);
 	if (!nlh)
 		return -EMSGSIZE;
 
 	put_ifaddrmsg(nlh, ifa->prefix_len, ifa->flags, rt_scope(ifa->scope),
 		      ifa->idev->dev->ifindex);
 
-	if (args->netnsid >= 0 &&
-	    nla_put_s32(skb, IFA_TARGET_NETNSID, args->netnsid))
-		goto error;
-
-	spin_lock_bh(&ifa->lock);
 	if (!((ifa->flags&IFA_F_PERMANENT) &&
 	      (ifa->prefered_lft == INFINITY_LIFE_TIME))) {
 		preferred = ifa->prefered_lft;
@@ -4994,7 +4936,6 @@ static int inet6_fill_ifaddr(struct sk_buff *skb, struct inet6_ifaddr *ifa,
 		preferred = INFINITY_LIFE_TIME;
 		valid = INFINITY_LIFE_TIME;
 	}
-	spin_unlock_bh(&ifa->lock);
 
 	if (!ipv6_addr_any(&ifa->peer_addr)) {
 		if (nla_put_in6_addr(skb, IFA_LOCAL, &ifa->addr) < 0 ||
@@ -5023,7 +4964,7 @@ error:
 }
 
 static int inet6_fill_ifmcaddr(struct sk_buff *skb, struct ifmcaddr6 *ifmca,
-			       struct inet6_fill_args *args)
+				u32 portid, u32 seq, int event, u16 flags)
 {
 	struct nlmsghdr  *nlh;
 	u8 scope = RT_SCOPE_UNIVERSE;
@@ -5032,16 +4973,9 @@ static int inet6_fill_ifmcaddr(struct sk_buff *skb, struct ifmcaddr6 *ifmca,
 	if (ipv6_addr_scope(&ifmca->mca_addr) & IFA_SITE)
 		scope = RT_SCOPE_SITE;
 
-	nlh = nlmsg_put(skb, args->portid, args->seq, args->event,
-			sizeof(struct ifaddrmsg), args->flags);
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(struct ifaddrmsg), flags);
 	if (!nlh)
 		return -EMSGSIZE;
-
-	if (args->netnsid >= 0 &&
-	    nla_put_s32(skb, IFA_TARGET_NETNSID, args->netnsid)) {
-		nlmsg_cancel(skb, nlh);
-		return -EMSGSIZE;
-	}
 
 	put_ifaddrmsg(nlh, 128, IFA_F_PERMANENT, scope, ifindex);
 	if (nla_put_in6_addr(skb, IFA_MULTICAST, &ifmca->mca_addr) < 0 ||
@@ -5056,7 +4990,7 @@ static int inet6_fill_ifmcaddr(struct sk_buff *skb, struct ifmcaddr6 *ifmca,
 }
 
 static int inet6_fill_ifacaddr(struct sk_buff *skb, struct ifacaddr6 *ifaca,
-			       struct inet6_fill_args *args)
+				u32 portid, u32 seq, int event, unsigned int flags)
 {
 	struct net_device *dev = fib6_info_nh_dev(ifaca->aca_rt);
 	int ifindex = dev ? dev->ifindex : 1;
@@ -5066,16 +5000,9 @@ static int inet6_fill_ifacaddr(struct sk_buff *skb, struct ifacaddr6 *ifaca,
 	if (ipv6_addr_scope(&ifaca->aca_addr) & IFA_SITE)
 		scope = RT_SCOPE_SITE;
 
-	nlh = nlmsg_put(skb, args->portid, args->seq, args->event,
-			sizeof(struct ifaddrmsg), args->flags);
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(struct ifaddrmsg), flags);
 	if (!nlh)
 		return -EMSGSIZE;
-
-	if (args->netnsid >= 0 &&
-	    nla_put_s32(skb, IFA_TARGET_NETNSID, args->netnsid)) {
-		nlmsg_cancel(skb, nlh);
-		return -EMSGSIZE;
-	}
 
 	put_ifaddrmsg(nlh, 128, IFA_F_PERMANENT, scope, ifindex);
 	if (nla_put_in6_addr(skb, IFA_ANYCAST, &ifaca->aca_addr) < 0 ||
@@ -5089,27 +5016,36 @@ static int inet6_fill_ifacaddr(struct sk_buff *skb, struct ifacaddr6 *ifaca,
 	return 0;
 }
 
+enum addr_type_t {
+	UNICAST_ADDR,
+	MULTICAST_ADDR,
+	ANYCAST_ADDR,
+};
+
 /* called with rcu_read_lock() */
 static int in6_dump_addrs(struct inet6_dev *idev, struct sk_buff *skb,
-			  struct netlink_callback *cb, int s_ip_idx,
-			  struct inet6_fill_args *fillargs)
+			  struct netlink_callback *cb, enum addr_type_t type,
+			  int s_ip_idx, int *p_ip_idx)
 {
 	struct ifmcaddr6 *ifmca;
 	struct ifacaddr6 *ifaca;
-	int ip_idx = 0;
 	int err = 1;
+	int ip_idx = *p_ip_idx;
 
 	read_lock_bh(&idev->lock);
-	switch (fillargs->type) {
+	switch (type) {
 	case UNICAST_ADDR: {
 		struct inet6_ifaddr *ifa;
-		fillargs->event = RTM_NEWADDR;
 
 		/* unicast address incl. temp addr */
 		list_for_each_entry(ifa, &idev->addr_list, if_list) {
 			if (ip_idx < s_ip_idx)
 				goto next;
-			err = inet6_fill_ifaddr(skb, ifa, fillargs);
+			err = inet6_fill_ifaddr(skb, ifa,
+						NETLINK_CB(cb->skb).portid,
+						cb->nlh->nlmsg_seq,
+						RTM_NEWADDR,
+						NLM_F_MULTI);
 			if (err < 0)
 				break;
 			nl_dump_check_consistent(cb, nlmsg_hdr(skb));
@@ -5119,26 +5055,31 @@ next:
 		break;
 	}
 	case MULTICAST_ADDR:
-		fillargs->event = RTM_GETMULTICAST;
-
 		/* multicast address */
 		for (ifmca = idev->mc_list; ifmca;
 		     ifmca = ifmca->next, ip_idx++) {
 			if (ip_idx < s_ip_idx)
 				continue;
-			err = inet6_fill_ifmcaddr(skb, ifmca, fillargs);
+			err = inet6_fill_ifmcaddr(skb, ifmca,
+						  NETLINK_CB(cb->skb).portid,
+						  cb->nlh->nlmsg_seq,
+						  RTM_GETMULTICAST,
+						  NLM_F_MULTI);
 			if (err < 0)
 				break;
 		}
 		break;
 	case ANYCAST_ADDR:
-		fillargs->event = RTM_GETANYCAST;
 		/* anycast address */
 		for (ifaca = idev->ac_list; ifaca;
 		     ifaca = ifaca->aca_next, ip_idx++) {
 			if (ip_idx < s_ip_idx)
 				continue;
-			err = inet6_fill_ifacaddr(skb, ifaca, fillargs);
+			err = inet6_fill_ifacaddr(skb, ifaca,
+						  NETLINK_CB(cb->skb).portid,
+						  cb->nlh->nlmsg_seq,
+						  RTM_GETANYCAST,
+						  NLM_F_MULTI);
 			if (err < 0)
 				break;
 		}
@@ -5147,130 +5088,42 @@ next:
 		break;
 	}
 	read_unlock_bh(&idev->lock);
-	cb->args[2] = ip_idx;
+	*p_ip_idx = ip_idx;
 	return err;
-}
-
-static int inet6_valid_dump_ifaddr_req(const struct nlmsghdr *nlh,
-				       struct inet6_fill_args *fillargs,
-				       struct net **tgt_net, struct sock *sk,
-				       struct netlink_callback *cb)
-{
-	struct netlink_ext_ack *extack = cb->extack;
-	struct nlattr *tb[IFA_MAX+1];
-	struct ifaddrmsg *ifm;
-	int err, i;
-
-	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*ifm))) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid header for address dump request");
-		return -EINVAL;
-	}
-
-	ifm = nlmsg_data(nlh);
-	if (ifm->ifa_prefixlen || ifm->ifa_flags || ifm->ifa_scope) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid values in header for address dump request");
-		return -EINVAL;
-	}
-
-	fillargs->ifindex = ifm->ifa_index;
-	if (fillargs->ifindex) {
-		cb->answer_flags |= NLM_F_DUMP_FILTERED;
-		fillargs->flags |= NLM_F_DUMP_FILTERED;
-	}
-
-	err = nlmsg_parse_deprecated_strict(nlh, sizeof(*ifm), tb, IFA_MAX,
-					    ifa_ipv6_policy, extack);
-	if (err < 0)
-		return err;
-
-	for (i = 0; i <= IFA_MAX; ++i) {
-		if (!tb[i])
-			continue;
-
-		if (i == IFA_TARGET_NETNSID) {
-			struct net *net;
-
-			fillargs->netnsid = nla_get_s32(tb[i]);
-			net = rtnl_get_net_ns_capable(sk, fillargs->netnsid);
-			if (IS_ERR(net)) {
-				fillargs->netnsid = -1;
-				NL_SET_ERR_MSG_MOD(extack, "Invalid target network namespace id");
-				return PTR_ERR(net);
-			}
-			*tgt_net = net;
-		} else {
-			NL_SET_ERR_MSG_MOD(extack, "Unsupported attribute in dump request");
-			return -EINVAL;
-		}
-	}
-
-	return 0;
 }
 
 static int inet6_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 			   enum addr_type_t type)
 {
-	const struct nlmsghdr *nlh = cb->nlh;
-	struct inet6_fill_args fillargs = {
-		.portid = NETLINK_CB(cb->skb).portid,
-		.seq = cb->nlh->nlmsg_seq,
-		.flags = NLM_F_MULTI,
-		.netnsid = -1,
-		.type = type,
-	};
 	struct net *net = sock_net(skb->sk);
-	struct net *tgt_net = net;
-	int idx, s_idx, s_ip_idx;
 	int h, s_h;
+	int idx, ip_idx;
+	int s_idx, s_ip_idx;
 	struct net_device *dev;
 	struct inet6_dev *idev;
 	struct hlist_head *head;
-	int err = 0;
 
 	s_h = cb->args[0];
 	s_idx = idx = cb->args[1];
-	s_ip_idx = cb->args[2];
-
-	if (cb->strict_check) {
-		err = inet6_valid_dump_ifaddr_req(nlh, &fillargs, &tgt_net,
-						  skb->sk, cb);
-		if (err < 0)
-			goto put_tgt_net;
-
-		err = 0;
-		if (fillargs.ifindex) {
-			dev = __dev_get_by_index(tgt_net, fillargs.ifindex);
-			if (!dev) {
-				err = -ENODEV;
-				goto put_tgt_net;
-			}
-			idev = __in6_dev_get(dev);
-			if (idev) {
-				err = in6_dump_addrs(idev, skb, cb, s_ip_idx,
-						     &fillargs);
-				if (err > 0)
-					err = 0;
-			}
-			goto put_tgt_net;
-		}
-	}
+	s_ip_idx = ip_idx = cb->args[2];
 
 	rcu_read_lock();
-	cb->seq = atomic_read(&tgt_net->ipv6.dev_addr_genid) ^ tgt_net->dev_base_seq;
+	cb->seq = atomic_read(&net->ipv6.dev_addr_genid) ^ net->dev_base_seq;
 	for (h = s_h; h < NETDEV_HASHENTRIES; h++, s_idx = 0) {
 		idx = 0;
-		head = &tgt_net->dev_index_head[h];
+		head = &net->dev_index_head[h];
 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
 			if (idx < s_idx)
 				goto cont;
 			if (h > s_h || idx > s_idx)
 				s_ip_idx = 0;
+			ip_idx = 0;
 			idev = __in6_dev_get(dev);
 			if (!idev)
 				goto cont;
 
-			if (in6_dump_addrs(idev, skb, cb, s_ip_idx,
-					   &fillargs) < 0)
+			if (in6_dump_addrs(idev, skb, cb, type,
+					   s_ip_idx, &ip_idx) < 0)
 				goto done;
 cont:
 			idx++;
@@ -5280,11 +5133,9 @@ done:
 	rcu_read_unlock();
 	cb->args[0] = h;
 	cb->args[1] = idx;
-put_tgt_net:
-	if (fillargs.netnsid >= 0)
-		put_net(tgt_net);
+	cb->args[2] = ip_idx;
 
-	return skb->len ? : err;
+	return skb->len;
 }
 
 static int inet6_dump_ifaddr(struct sk_buff *skb, struct netlink_callback *cb)
@@ -5309,64 +5160,10 @@ static int inet6_dump_ifacaddr(struct sk_buff *skb, struct netlink_callback *cb)
 	return inet6_dump_addr(skb, cb, type);
 }
 
-static int inet6_rtm_valid_getaddr_req(struct sk_buff *skb,
-				       const struct nlmsghdr *nlh,
-				       struct nlattr **tb,
-				       struct netlink_ext_ack *extack)
-{
-	struct ifaddrmsg *ifm;
-	int i, err;
-
-	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*ifm))) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid header for get address request");
-		return -EINVAL;
-	}
-
-	if (!netlink_strict_get_check(skb))
-		return nlmsg_parse_deprecated(nlh, sizeof(*ifm), tb, IFA_MAX,
-					      ifa_ipv6_policy, extack);
-
-	ifm = nlmsg_data(nlh);
-	if (ifm->ifa_prefixlen || ifm->ifa_flags || ifm->ifa_scope) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid values in header for get address request");
-		return -EINVAL;
-	}
-
-	err = nlmsg_parse_deprecated_strict(nlh, sizeof(*ifm), tb, IFA_MAX,
-					    ifa_ipv6_policy, extack);
-	if (err)
-		return err;
-
-	for (i = 0; i <= IFA_MAX; i++) {
-		if (!tb[i])
-			continue;
-
-		switch (i) {
-		case IFA_TARGET_NETNSID:
-		case IFA_ADDRESS:
-		case IFA_LOCAL:
-			break;
-		default:
-			NL_SET_ERR_MSG_MOD(extack, "Unsupported attribute in get address request");
-			return -EINVAL;
-		}
-	}
-
-	return 0;
-}
-
 static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 			     struct netlink_ext_ack *extack)
 {
 	struct net *net = sock_net(in_skb->sk);
-	struct inet6_fill_args fillargs = {
-		.portid = NETLINK_CB(in_skb).portid,
-		.seq = nlh->nlmsg_seq,
-		.event = RTM_NEWADDR,
-		.flags = 0,
-		.netnsid = -1,
-	};
-	struct net *tgt_net = net;
 	struct ifaddrmsg *ifm;
 	struct nlattr *tb[IFA_MAX+1];
 	struct in6_addr *addr = NULL, *peer;
@@ -5375,18 +5172,10 @@ static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 	struct sk_buff *skb;
 	int err;
 
-	err = inet6_rtm_valid_getaddr_req(in_skb, nlh, tb, extack);
+	err = nlmsg_parse(nlh, sizeof(*ifm), tb, IFA_MAX, ifa_ipv6_policy,
+			  extack);
 	if (err < 0)
 		return err;
-
-	if (tb[IFA_TARGET_NETNSID]) {
-		fillargs.netnsid = nla_get_s32(tb[IFA_TARGET_NETNSID]);
-
-		tgt_net = rtnl_get_net_ns_capable(NETLINK_CB(in_skb).sk,
-						  fillargs.netnsid);
-		if (IS_ERR(tgt_net))
-			return PTR_ERR(tgt_net);
-	}
 
 	addr = extract_addr(tb[IFA_ADDRESS], tb[IFA_LOCAL], &peer);
 	if (!addr)
@@ -5394,9 +5183,9 @@ static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 
 	ifm = nlmsg_data(nlh);
 	if (ifm->ifa_index)
-		dev = dev_get_by_index(tgt_net, ifm->ifa_index);
+		dev = dev_get_by_index(net, ifm->ifa_index);
 
-	ifa = ipv6_get_ifaddr(tgt_net, addr, dev, 1);
+	ifa = ipv6_get_ifaddr(net, addr, dev, 1);
 	if (!ifa) {
 		err = -EADDRNOTAVAIL;
 		goto errout;
@@ -5408,22 +5197,20 @@ static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 		goto errout_ifa;
 	}
 
-	err = inet6_fill_ifaddr(skb, ifa, &fillargs);
+	err = inet6_fill_ifaddr(skb, ifa, NETLINK_CB(in_skb).portid,
+				nlh->nlmsg_seq, RTM_NEWADDR, 0);
 	if (err < 0) {
 		/* -EMSGSIZE implies BUG in inet6_ifaddr_msgsize() */
 		WARN_ON(err == -EMSGSIZE);
 		kfree_skb(skb);
 		goto errout_ifa;
 	}
-	err = rtnl_unicast(skb, tgt_net, NETLINK_CB(in_skb).portid);
+	err = rtnl_unicast(skb, net, NETLINK_CB(in_skb).portid);
 errout_ifa:
 	in6_ifa_put(ifa);
 errout:
 	if (dev)
 		dev_put(dev);
-	if (fillargs.netnsid >= 0)
-		put_net(tgt_net);
-
 	return err;
 }
 
@@ -5431,20 +5218,13 @@ static void inet6_ifa_notify(int event, struct inet6_ifaddr *ifa)
 {
 	struct sk_buff *skb;
 	struct net *net = dev_net(ifa->idev->dev);
-	struct inet6_fill_args fillargs = {
-		.portid = 0,
-		.seq = 0,
-		.event = event,
-		.flags = 0,
-		.netnsid = -1,
-	};
 	int err = -ENOBUFS;
 
 	skb = nlmsg_new(inet6_ifaddr_msgsize(), GFP_ATOMIC);
 	if (!skb)
 		goto errout;
 
-	err = inet6_fill_ifaddr(skb, ifa, &fillargs);
+	err = inet6_fill_ifaddr(skb, ifa, 0, 0, event, 0);
 	if (err < 0) {
 		/* -EMSGSIZE implies BUG in inet6_ifaddr_msgsize() */
 		WARN_ON(err == -EMSGSIZE);
@@ -5508,7 +5288,7 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_USE_OPTIMISTIC] = cnf->use_optimistic;
 #endif
 #ifdef CONFIG_IPV6_MROUTE
-	array[DEVCONF_MC_FORWARDING] = atomic_read(&cnf->mc_forwarding);
+	array[DEVCONF_MC_FORWARDING] = cnf->mc_forwarding;
 #endif
 	array[DEVCONF_DISABLE_IPV6] = cnf->disable_ipv6;
 	array[DEVCONF_ACCEPT_DAD] = cnf->accept_dad;
@@ -5751,6 +5531,18 @@ static const struct nla_policy inet6_af_policy[IFLA_INET6_MAX + 1] = {
 	[IFLA_INET6_TOKEN]		= { .len = sizeof(struct in6_addr) },
 };
 
+static int inet6_validate_link_af(const struct net_device *dev,
+				  const struct nlattr *nla)
+{
+	struct nlattr *tb[IFLA_INET6_MAX + 1];
+
+	if (dev && !__in6_dev_get(dev))
+		return -EAFNOSUPPORT;
+
+	return nla_parse_nested(tb, IFLA_INET6_MAX, nla, inet6_af_policy,
+				NULL);
+}
+
 static int check_addr_gen_mode(int mode)
 {
 	if (mode != IN6_ADDR_GEN_MODE_EUI64 &&
@@ -5771,50 +5563,17 @@ static int check_stable_privacy(struct inet6_dev *idev, struct net *net,
 	return 1;
 }
 
-static int inet6_validate_link_af(const struct net_device *dev,
-				  const struct nlattr *nla)
-{
-	struct nlattr *tb[IFLA_INET6_MAX + 1];
-	struct inet6_dev *idev = NULL;
-	int err;
-
-	if (dev) {
-		idev = __in6_dev_get(dev);
-		if (!idev)
-			return -EAFNOSUPPORT;
-	}
-
-	err = nla_parse_nested_deprecated(tb, IFLA_INET6_MAX, nla,
-					  inet6_af_policy, NULL);
-	if (err)
-		return err;
-
-	if (!tb[IFLA_INET6_TOKEN] && !tb[IFLA_INET6_ADDR_GEN_MODE])
-		return -EINVAL;
-
-	if (tb[IFLA_INET6_ADDR_GEN_MODE]) {
-		u8 mode = nla_get_u8(tb[IFLA_INET6_ADDR_GEN_MODE]);
-
-		if (check_addr_gen_mode(mode) < 0)
-			return -EINVAL;
-		if (dev && check_stable_privacy(idev, dev_net(dev), mode) < 0)
-			return -EINVAL;
-	}
-
-	return 0;
-}
-
 static int inet6_set_link_af(struct net_device *dev, const struct nlattr *nla)
 {
+	int err = -EINVAL;
 	struct inet6_dev *idev = __in6_dev_get(dev);
 	struct nlattr *tb[IFLA_INET6_MAX + 1];
-	int err;
 
 	if (!idev)
 		return -EAFNOSUPPORT;
 
-	if (nla_parse_nested_deprecated(tb, IFLA_INET6_MAX, nla, NULL, NULL) < 0)
-		return -EINVAL;
+	if (nla_parse_nested(tb, IFLA_INET6_MAX, nla, NULL, NULL) < 0)
+		BUG();
 
 	if (tb[IFLA_INET6_TOKEN]) {
 		err = inet6_set_iftoken(idev, nla_data(tb[IFLA_INET6_TOKEN]));
@@ -5825,10 +5584,15 @@ static int inet6_set_link_af(struct net_device *dev, const struct nlattr *nla)
 	if (tb[IFLA_INET6_ADDR_GEN_MODE]) {
 		u8 mode = nla_get_u8(tb[IFLA_INET6_ADDR_GEN_MODE]);
 
+		if (check_addr_gen_mode(mode) < 0 ||
+		    check_stable_privacy(idev, dev_net(dev), mode) < 0)
+			return -EINVAL;
+
 		idev->cnf.addr_gen_mode = mode;
+		err = 0;
 	}
 
-	return 0;
+	return err;
 }
 
 static int inet6_fill_ifinfo(struct sk_buff *skb, struct inet6_dev *idev,
@@ -5860,7 +5624,7 @@ static int inet6_fill_ifinfo(struct sk_buff *skb, struct inet6_dev *idev,
 	    nla_put_u8(skb, IFLA_OPERSTATE,
 		       netif_running(dev) ? dev->operstate : IF_OPER_DOWN))
 		goto nla_put_failure;
-	protoinfo = nla_nest_start_noflag(skb, IFLA_PROTINFO);
+	protoinfo = nla_nest_start(skb, IFLA_PROTINFO);
 	if (!protoinfo)
 		goto nla_put_failure;
 
@@ -5876,31 +5640,6 @@ nla_put_failure:
 	return -EMSGSIZE;
 }
 
-static int inet6_valid_dump_ifinfo(const struct nlmsghdr *nlh,
-				   struct netlink_ext_ack *extack)
-{
-	struct ifinfomsg *ifm;
-
-	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*ifm))) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid header for link dump request");
-		return -EINVAL;
-	}
-
-	if (nlmsg_attrlen(nlh, sizeof(*ifm))) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid data after header");
-		return -EINVAL;
-	}
-
-	ifm = nlmsg_data(nlh);
-	if (ifm->__ifi_pad || ifm->ifi_type || ifm->ifi_flags ||
-	    ifm->ifi_change || ifm->ifi_index) {
-		NL_SET_ERR_MSG_MOD(extack, "Invalid values in header for dump request");
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
 static int inet6_dump_ifinfo(struct sk_buff *skb, struct netlink_callback *cb)
 {
 	struct net *net = sock_net(skb->sk);
@@ -5909,16 +5648,6 @@ static int inet6_dump_ifinfo(struct sk_buff *skb, struct netlink_callback *cb)
 	struct net_device *dev;
 	struct inet6_dev *idev;
 	struct hlist_head *head;
-
-	/* only requests using strict checking can pass data to
-	 * influence the dump
-	 */
-	if (cb->strict_check) {
-		int err = inet6_valid_dump_ifinfo(cb->nlh, cb->extack);
-
-		if (err < 0)
-			return err;
-	}
 
 	s_h = cb->args[0];
 	s_idx = cb->args[1];
@@ -6087,8 +5816,7 @@ static void __ipv6_ifa_notify(int event, struct inet6_ifaddr *ifp)
 			struct fib6_info *rt;
 
 			rt = addrconf_get_prefix_route(&ifp->peer_addr, 128,
-						       ifp->idev->dev, 0, 0,
-						       false);
+						       ifp->idev->dev, 0, 0);
 			if (rt)
 				ip6_del_rt(net, rt);
 		}
@@ -6454,17 +6182,16 @@ void addrconf_disable_policy_idev(struct inet6_dev *idev, int val)
 	list_for_each_entry(ifa, &idev->addr_list, if_list) {
 		spin_lock(&ifa->lock);
 		if (ifa->rt) {
-			/* host routes only use builtin fib6_nh */
-			struct fib6_nh *nh = ifa->rt->fib6_nh;
+			struct fib6_info *rt = ifa->rt;
 			int cpu;
 
 			rcu_read_lock();
 			ifa->rt->dst_nopolicy = val ? true : false;
-			if (nh->rt6i_pcpu) {
+			if (rt->rt6i_pcpu) {
 				for_each_possible_cpu(cpu) {
 					struct rt6_info **rtp;
 
-					rtp = per_cpu_ptr(nh->rt6i_pcpu, cpu);
+					rtp = per_cpu_ptr(rt->rt6i_pcpu, cpu);
 					addrconf_set_nopolicy(*rtp, val);
 				}
 			}
@@ -6534,6 +6261,8 @@ int addrconf_sysctl_disable_policy(struct ctl_table *ctl, int write,
 }
 
 static int minus_one = -1;
+static const int zero = 0;
+static const int one = 1;
 static const int two_five_five = 255;
 
 static const struct ctl_table addrconf_sysctl[] = {
@@ -6550,7 +6279,7 @@ static const struct ctl_table addrconf_sysctl[] = {
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= (void *)SYSCTL_ONE,
+		.extra1		= (void *)&one,
 		.extra2		= (void *)&two_five_five,
 	},
 	{
@@ -6909,7 +6638,7 @@ static const struct ctl_table addrconf_sysctl[] = {
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= (void *)SYSCTL_ZERO,
+		.extra1		= (void *)&zero,
 		.extra2		= (void *)&two_five_five,
 	},
 	{
@@ -7019,12 +6748,6 @@ static int __net_init addrconf_init_net(struct net *net)
 	dflt = kmemdup(&ipv6_devconf_dflt, sizeof(ipv6_devconf_dflt), GFP_KERNEL);
 	if (!dflt)
 		goto err_alloc_dflt;
-
-	if (IS_ENABLED(CONFIG_SYSCTL) &&
-	    sysctl_devconf_inherit_init_net == 1 && !net_eq(net, &init_net)) {
-		memcpy(all, init_net.ipv6.devconf_all, sizeof(ipv6_devconf));
-		memcpy(dflt, init_net.ipv6.devconf_dflt, sizeof(ipv6_devconf_dflt));
-	}
 
 	/* these will be inherited by all namespaces */
 	dflt->autoconf = ipv6_defaults.autoconf;

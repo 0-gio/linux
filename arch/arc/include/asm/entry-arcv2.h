@@ -95,8 +95,9 @@
 	lr	r10, [ecr]
 	lr	r11, [erbta]
 	ST2	r10, r11, PT_event
+	mov	r9, r10
 
-	; OUTPUT: r10 has ECR expected by EV_Trap
+	; OUTPUT: r9 has ECR
 .endm
 
 /*------------------------------------------------------------------------
@@ -256,7 +257,7 @@
 
 .macro FAKE_RET_FROM_EXCPN
 	lr      r9, [status32]
-	bic     r9, r9, STATUS_AE_MASK
+	bic     r9, r9, (STATUS_U_MASK|STATUS_DE_MASK|STATUS_AE_MASK)
 	or      r9, r9, STATUS_IE_MASK
 	kflag   r9
 .endm

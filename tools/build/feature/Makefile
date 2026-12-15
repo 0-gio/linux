@@ -20,7 +20,6 @@ FILES=                                          \
          test-libbfd-liberty.bin                \
          test-libbfd-liberty-z.bin              \
          test-cplus-demangle.bin                \
-         test-libcap.bin			\
          test-libelf.bin                        \
          test-libelf-getphdrnum.bin             \
          test-libelf-gelf_getnote.bin           \
@@ -31,7 +30,6 @@ FILES=                                          \
          test-libperl.bin                       \
          test-libpython.bin                     \
          test-libslang.bin                      \
-         test-libslang-include-subdir.bin       \
          test-libcrypto.bin                     \
          test-libunwind.bin                     \
          test-libunwind-debug-frame.bin         \
@@ -57,15 +55,12 @@ FILES=                                          \
          test-cxx.bin                           \
          test-gettid.bin			\
          test-jvmti.bin				\
-         test-jvmti-cmlr.bin			\
          test-sched_getcpu.bin			\
          test-setns.bin				\
          test-libopencsd.bin			\
          test-clang.bin				\
          test-llvm.bin				\
-         test-llvm-version.bin			\
-         test-libaio.bin			\
-         test-libzstd.bin
+         test-llvm-version.bin
 
 FILES := $(addprefix $(OUTPUT),$(FILES))
 
@@ -102,9 +97,6 @@ $(OUTPUT)test-fortify-source.bin:
 
 $(OUTPUT)test-bionic.bin:
 	$(BUILD)
-
-$(OUTPUT)test-libcap.bin:
-	$(BUILD) -lcap
 
 $(OUTPUT)test-libelf.bin:
 	$(BUILD) -lelf
@@ -184,10 +176,7 @@ $(OUTPUT)test-libaudit.bin:
 	$(BUILD) -laudit
 
 $(OUTPUT)test-libslang.bin:
-	$(BUILD) -lslang
-
-$(OUTPUT)test-libslang-include-subdir.bin:
-	$(BUILD) -lslang
+	$(BUILD) -I/usr/include/slang -lslang
 
 $(OUTPUT)test-libcrypto.bin:
 	$(BUILD) -lcrypto
@@ -283,9 +272,6 @@ $(OUTPUT)test-gettid.bin:
 $(OUTPUT)test-jvmti.bin:
 	$(BUILD)
 
-$(OUTPUT)test-jvmti-cmlr.bin:
-	$(BUILD)
-
 $(OUTPUT)test-llvm.bin:
 	$(BUILDXX) -std=gnu++11 				\
 		-I$(shell $(LLVM_CONFIG) --includedir) 		\
@@ -311,12 +297,6 @@ $(OUTPUT)test-clang.bin:
 		> $(@:.bin=.make.output) 2>&1
 
 -include $(OUTPUT)*.d
-
-$(OUTPUT)test-libaio.bin:
-	$(BUILD) -lrt
-
-$(OUTPUT)test-libzstd.bin:
-	$(BUILD) -lzstd
 
 ###############################
 

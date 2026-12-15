@@ -1,9 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Based on arch/arm/include/asm/cacheflush.h
  *
  * Copyright (C) 1999-2002 Russell King.
  * Copyright (C) 2012 ARM Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #ifndef __ASM_CACHEFLUSH_H
 #define __ASM_CACHEFLUSH_H
@@ -115,21 +126,8 @@ static inline void flush_cache_range(struct vm_area_struct *vma,
 extern void __dma_map_area(const void *, size_t, int);
 extern void __dma_unmap_area(const void *, size_t, int);
 extern void __dma_flush_area(const void *, size_t);
-extern void __dma_inv_area(const void *start, size_t size);
-extern void __dma_clean_area(const void *start, size_t size);
-extern void __dma_flush_area_no_dsb(const void *, size_t);
-extern void __dma_inv_area_no_dsb(const void *start, size_t size);
-extern void __dma_clean_area_no_dsb(const void *start, size_t size);
-
-extern void dmac_flush_range(const void *, const void *);
-extern void dmac_inv_range(const void *, const void *);
-extern void dmac_clean_range(const void *, const void *);
-extern void dmac_flush_range_no_dsb(const void *, const void *);
-extern void dmac_inv_range_no_dsb(const void *start, const void *end);
-extern void dmac_clean_range_no_dsb(const void *start, const void *end);
 
 /*
-
  * Copy user data from/to a page which is mapped into a different
  * processes address space.  Really, we want to allow our "user
  * space" model to handle this.
@@ -188,8 +186,5 @@ static inline void flush_cache_vunmap(unsigned long start, unsigned long end)
 }
 
 int set_memory_valid(unsigned long addr, int numpages, int enable);
-
-int set_direct_map_invalid_noflush(struct page *page);
-int set_direct_map_default_noflush(struct page *page);
 
 #endif

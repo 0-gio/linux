@@ -34,7 +34,6 @@
 #include <linux/kdebug.h>
 #include <linux/export.h>
 #include <linux/start_kernel.h>
-#include <uapi/linux/mount.h>
 
 #include <asm/io.h>
 #include <asm/processor.h>
@@ -311,24 +310,25 @@ void __init setup_arch(char **cmdline_p)
 
 	register_console(&prom_early_console);
 
+	printk("ARCH: ");
 	switch(sparc_cpu_model) {
 	case sun4m:
-		pr_info("ARCH: SUN4M\n");
+		printk("SUN4M\n");
 		break;
 	case sun4d:
-		pr_info("ARCH: SUN4D\n");
+		printk("SUN4D\n");
 		break;
 	case sun4e:
-		pr_info("ARCH: SUN4E\n");
+		printk("SUN4E\n");
 		break;
 	case sun4u:
-		pr_info("ARCH: SUN4U\n");
+		printk("SUN4U\n");
 		break;
 	case sparc_leon:
-		pr_info("ARCH: LEON\n");
+		printk("LEON\n");
 		break;
 	default:
-		pr_info("ARCH: UNKNOWN!\n");
+		printk("UNKNOWN!\n");
 		break;
 	}
 
@@ -422,3 +422,10 @@ static int __init topology_init(void)
 }
 
 subsys_initcall(topology_init);
+
+#if defined(CONFIG_SPARC32) && !defined(CONFIG_SMP)
+void __init arch_cpu_finalize_init(void)
+{
+	cpu_data(0).udelay_val = loops_per_jiffy;
+}
+#endif
