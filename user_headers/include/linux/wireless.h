@@ -553,7 +553,7 @@
 #define IW_CUSTOM_MAX		256	/* In bytes */
 
 /* Generic information element */
-#define IW_GENERIC_IE_MAX	1024
+#define IW_GENERIC_IE_MAX	2048
 
 /* MLME requests (SIOCSIWMLME / struct iw_mlme) */
 #define IW_MLME_DEAUTH		0
@@ -1125,4 +1125,4 @@ struct iw_event
 #define IW_EV_QUAL_PK_LEN	(IW_EV_LCP_PK_LEN + sizeof(struct iw_quality))
 #define IW_EV_POINT_PK_LEN	(IW_EV_LCP_PK_LEN + 4)
 
-#endif	/* _LINUX_WIRELESS_H */
+#endif /* _LINUX_WIRELESS_H */

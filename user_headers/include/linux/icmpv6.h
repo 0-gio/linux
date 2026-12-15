@@ -76,7 +76,7 @@ struct icmp6hdr {
 #define icmp6_addrconf_other	icmp6_dataun.u_nd_ra.other
 #define icmp6_rt_lifetime	icmp6_dataun.u_nd_ra.rt_lifetime
 #define icmp6_router_pref	icmp6_dataun.u_nd_ra.router_pref
-};
+} __attribute__((packed, aligned(2)));
 
 
 #define ICMPV6_ROUTER_PREF_LOW		0x3
@@ -97,6 +97,12 @@ struct icmp6hdr {
 #define ICMPV6_MGM_REPORT       	131
 #define ICMPV6_MGM_REDUCTION    	132
 
+#define ICMPV6_NDISC_ROUTER_SOLICITATION  133
+#define ICMPV6_NDISC_ROUTER_ADVERTISEMENT 134
+#define ICMPV6_NDISC_NBR_SOLICITATION     135
+#define ICMPV6_NDISC_NBR_ADVERTISEMENT    136
+#define ICMPV6_NDISC_REDIRECT             137
+
 #define ICMPV6_NI_QUERY			139
 #define ICMPV6_NI_REPLY			140
 
@@ -115,6 +121,10 @@ struct icmp6hdr {
 #define ICMPV6_NOT_NEIGHBOUR		2
 #define ICMPV6_ADDR_UNREACH		3
 #define ICMPV6_PORT_UNREACH		4
+#define ICMPV6_POLICY_FAIL		5
+#define ICMPV6_REJECT_ROUTE		6
+
+#define ICMPV6_FAILED_POLICY		ICMPV6_POLICY_FAIL
 
 /*
  *	Codes for Time Exceeded
@@ -161,4 +171,4 @@ struct icmp6_filter {
 #define MLD2_ALL_MCR_INIT { { { 0xff,0x02,0,0,0,0,0,0,0,0,0,0,0,0,0,0x16 } } }
 
 
-#endif
+#endif /* _LINUX_ICMPV6_H */

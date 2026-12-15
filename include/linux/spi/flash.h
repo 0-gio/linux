@@ -26,7 +26,6 @@ struct flash_platform_data {
 	char		*type;
 	const char	**part_probes;
 
-	size_t		max_read_len;
 	/* we'll likely add more ... use JEDEC IDs, etc */
 };
 

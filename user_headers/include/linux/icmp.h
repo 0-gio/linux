@@ -15,7 +15,7 @@
  *		2 of the License, or (at your option) any later version.
  */
 #ifndef _LINUX_ICMP_H
-#define	_LINUX_ICMP_H
+#define _LINUX_ICMP_H
 
 #include <linux/types.h>
 
@@ -80,7 +80,7 @@ struct icmphdr {
 		__be16	mtu;
 	} frag;
   } un;
-};
+} __attribute__((packed, aligned(2)));
 
 
 /*
@@ -94,4 +94,4 @@ struct icmp_filter {
 };
 
 
-#endif	/* _LINUX_ICMP_H */
+#endif /* _LINUX_ICMP_H */
