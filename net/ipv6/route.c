@@ -730,9 +730,10 @@ restart:
         if ((rt->rt6i_flags & RTF_MAPPING)) {
                if (!ip6_mapping(skb))
                        printk("Mapping6 Failed!\n");
+               dst_hold(&rt->u.dst);
                read_unlock_bh(&table->tb6_lock);
 	       skb_dst_set(skb,NULL);
-               return NULL;
+               return rt;
         }
 #endif
 	BACKTRACK(net, &fl->fl6_src);
@@ -1037,10 +1038,11 @@ out:
 
 int icmp6_dst_gc(void)
 {
-	struct dst_entry *dst, *next, **pprev;
+	/*--- struct dst_entry *dst, *next, **pprev; ---*/
+	struct dst_entry *dst, **pprev;
 	int more = 0;
 
-	next = NULL;
+	/*--- next = NULL; ---*/
 
 	spin_lock_bh(&icmp6_dst_lock);
 	pprev = &icmp6_dst_gc_list;

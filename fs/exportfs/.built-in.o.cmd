@@ -1,1 +1,0 @@
-cmd_fs/exportfs/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o fs/exportfs/built-in.o fs/exportfs/exportfs.o ; scripts/mod/modpost fs/exportfs/built-in.o

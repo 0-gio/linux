@@ -39,6 +39,7 @@
 
 #include <ifx_regs.h>
 #include <ifx_types.h>
+#include <ifx_gpio.h>
 #include <model.h>
 #ifndef USE_BUILTIN_PARAMETER
     #include <linux/env.h>
@@ -130,6 +131,7 @@ static char * chip_env[] =
 
 static struct callvectors *debug_vectors;
 
+void set_gpio_config(void);
 void set_wlan_dect_config_address(unsigned int *pConfig);
 
 /*------------------------------------------------------------------------------------------*\
@@ -241,6 +243,11 @@ void __init prom_init(void)
     envp = (char **)KSEG1ADDR((unsigned long)envp);
     env_init((int*)envp, ENV_LOCATION_PHY_RAM);
 
+#ifdef CONFIG_AR9
+    set_gpio_config();
+    /*--- Configure 25MHz Clk-Out on GPIO3 ---*/
+    ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK);
+#endif
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
 #endif
 #ifdef DEBUG_PROM

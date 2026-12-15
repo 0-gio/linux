@@ -74,13 +74,15 @@ struct _ath_slic_base {
     union _slic_intr {
         struct __slic_intr {
 #ifdef __BIG_ENDIAN
-            unsigned int reserved:                  22;
-            volatile unsigned int status:            5; /*--- 0: No interrupts, 1: unexepted fs received ---*/
-            volatile unsigned int tx_data:           5; /*--- 1: denotes the enabling of all interrupts, 0: denotes an interrupt for unexepted fs received that was masked ---*/ 
+            unsigned int reserved:                  26;
+            volatile unsigned int status:            1; /*--- 0: No interrupts, 1: unexepted fs received ---*/
+            volatile unsigned int reserved1:         4;
+            volatile unsigned int mask:              1; /*--- 0: Indicates the unexpected Framesync interrupt is MASKED 1: Indicates the interrupt is enabled ---*/
 #else/*--- #ifdef __BIG_ENDIAN ---*/
-            volatile unsigned int tx_data:           5; /*--- 1: denotes the enabling of all interrupts, 0: denotes an interrupt for unexepted fs received that was masked ---*/ 
-            volatile unsigned int status:            5; /*--- 0: No interrupts, 1: unexepted fs received ---*/
-            unsigned int reserved:                  22;
+            volatile unsigned int mask:              1; /*--- 0: Indicates the unexpected Framesync interrupt is MASKED 1: Indicates the interrupt is enabled ---*/
+            volatile unsigned int reserved1:         4;
+            volatile unsigned int status:            1; /*--- 0: No interrupts, 1: unexepted fs received ---*/
+            unsigned int reserved:                  26;
 #endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
         } Bits;
         volatile unsigned int Register;

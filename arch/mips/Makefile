@@ -15,10 +15,12 @@
 KBUILD_DEFCONFIG := ip22_defconfig
 
 ifndef CONFIG_FUNCTION_TRACER
-# cflags-y := -ffunction-sections \
-# 			-fprofile-use \
-# 			-freorder-blocks-and-partition 
-
+cflags-y := \
+ 			-freorder-blocks-and-partition \
+            -ffunction-sections \
+            -falign-functions=32 \
+            -falign-loops=32 \
+            -falign-jumps=32
 endif
 
 #

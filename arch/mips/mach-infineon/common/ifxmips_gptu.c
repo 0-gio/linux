@@ -924,14 +924,14 @@ int __init ifx_gptu_init(void)
 	ifx_gptu_disable();
 	if (timer_dev.number_of_timers > MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2)
 		timer_dev.number_of_timers = MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2;
-	printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers);
+	/*--- printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers); ---*/
 
 	ret = misc_register(&gptu_miscdev);
 	if (ret) {
 		printk(KERN_ERR "gptu: can't misc_register, get error %d\n", -ret);
 		return ret;
-	} else {
-		printk(KERN_INFO "gptu: misc_register on minor %d\n", gptu_miscdev.minor);
+	/*--- } else { ---*/
+		/*--- printk(KERN_INFO "gptu: misc_register on minor %d\n", gptu_miscdev.minor); ---*/
 	}
 
 	for (i = 0; i < timer_dev.number_of_timers; i++) {
@@ -945,7 +945,7 @@ int __init ifx_gptu_init(void)
 		} else {
 			timer_dev.timer[i].irq = TIMER_INTERRUPT + i;
 			disable_irq(timer_dev.timer[i].irq);
-			printk(KERN_INFO "gptu: succeeded to request irq %d\n", timer_dev.timer[i].irq);
+			/*--- printk(KERN_INFO "gptu: succeeded to request irq %d\n", timer_dev.timer[i].irq); ---*/
 		}
 	}
 

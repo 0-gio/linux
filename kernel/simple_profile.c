@@ -39,13 +39,17 @@ struct _simple_profiling {
 #endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
 
 /*--------------------------------------------------------------------------------*\
+ * time und pos-Reservierung muessen atomar passieren!
 \*--------------------------------------------------------------------------------*/
-static unsigned int lavm_simple_profiling_incpos(void) {
+static unsigned int lavm_simple_profiling_incpos(unsigned int *time) {
     unsigned int pos = 0;
     unsigned long flags;
     
     if(simple_profiling.enabled == 1) {
-        pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+        spin_lock_irqsave(&simple_profiling.lock, flags);
+        *time = avm_profile_counter();
+         pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+        spin_unlock_irqrestore(&simple_profiling.lock, flags);
         if(pos >= simple_profiling.len - 1) {
             simple_profiling.enabled = 0;
             simple_profiling.end_time = jiffies | 1;
@@ -54,6 +58,7 @@ static unsigned int lavm_simple_profiling_incpos(void) {
         }
     } else if(simple_profiling.enabled == 2) {
         spin_lock_irqsave(&simple_profiling.lock, flags);
+        *time = avm_profile_counter();
         pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
         if(pos >= simple_profiling.len) {        
             printk("[simple_profiling] wraparround: %u entries recorded\n", simple_profiling.len);
@@ -82,9 +87,8 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
 #if defined(CONFIG_MIPS)
     epc = regs->cp0_epc;
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
+    pos  = lavm_simple_profiling_incpos(&time);
 
-    time = avm_profile_counter();
-    pos  = lavm_simple_profiling_incpos();
     if(pos == (unsigned int)-1) return 0;
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
@@ -120,8 +124,7 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
 //     if(simple_profiling.mode != 2) return;
     if(!(simple_profiling.mask & (1 << avm_profile_data_type_trace_skb))) return;
 
-    time = avm_profile_counter();
-    pos  = lavm_simple_profiling_incpos();
+    pos  = lavm_simple_profiling_incpos(&time);
     if(pos == (unsigned int)-1) return;
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
@@ -131,7 +134,7 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data->type = avm_profile_data_type_trace_skb;
-    data->id   = skb_cloned((const struct sk_buff*)skb);
+    data->id   = skb_cloned(skb);
     data->addr = (unsigned long)__builtin_return_address(0);
     data->time = time;
     data->total_access   = skb->uniq_id & 0xFFFFFF;
@@ -149,6 +152,19 @@ EXPORT_SYMBOL(avm_simple_profiling_skb);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void avm_simple_profiling_irq_onoff(unsigned int switch_on, unsigned int addr, unsigned int id) {
+#if defined(CONFIG_AVM_SIMPLE_PROFILING_IRQ_ON_OFF)
+    if(!(simple_profiling.mask & ((1 << avm_profile_data_type_irq_on) | (1 << avm_profile_data_type_irq_off))))
+            return;
+
+    avm_simple_profiling_log(switch_on ? avm_profile_data_type_irq_on : avm_profile_data_type_irq_off, addr, id);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING_IRQ_ON_OFF) ---*/
+}
+EXPORT_SYMBOL(avm_simple_profiling_irq_onoff);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned int avm_simple_profiling_current_pos;
 
 void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
@@ -160,8 +176,7 @@ void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int add
     if(simple_profiling.mode != 1) return;
     if(!(simple_profiling.mask & (1 << type))) return;
 
-    time = avm_profile_counter();
-    pos  = lavm_simple_profiling_incpos();
+    pos  = lavm_simple_profiling_incpos(&time);
     if(pos == (unsigned int)-1) return;
 
 avm_simple_profiling_current_pos = pos;
@@ -235,25 +250,25 @@ EXPORT_SYMBOL(avm_simple_profiling_log);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_simple_profiling_text(const  char *text) {
-    unsigned int pos;
+    unsigned int pos, time;
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     struct _avm_profile_data *data;
 #endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
     if(simple_profiling.enabled == 0) return;
     if(simple_profiling.mode != 1) return;
     if(!(simple_profiling.mask & (1 << avm_profile_data_type_text))) return;
-    pos  = lavm_simple_profiling_incpos();
+    pos  = lavm_simple_profiling_incpos(&time);
     if(pos == (unsigned int)-1) return;
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
     data->type = avm_profile_data_type_text;
-    data->time = avm_profile_counter();
+    data->time = time;
     data->addr = (unsigned int)text;
     data->total_access   = avm_profile_sdramacess();
     data->total_activate = avm_profile_sdramactivate();
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_text;
-    simple_profiling.data[pos].time = avm_profile_counter();
+    simple_profiling.data[pos].time = time;
     simple_profiling.data[pos].addr = (unsigned int)text;
     simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
     simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();

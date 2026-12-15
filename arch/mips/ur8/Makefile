@@ -8,6 +8,7 @@ obj-y := 	prom.o \
 			clock.o \
 			vbus.o \
 			ur8_mtd.o \
+			avm_hw_config.o \
 			ur8_reset.o
 
 obj-$(CONFIG_PCI) +=  ur8_pci.o \

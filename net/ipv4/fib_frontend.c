@@ -448,6 +448,14 @@ static int rtentry_to_fib_config(struct net *net, int cmd, struct rtentry *rt,
 		cfg->fc_mx_len = len;
 	}
 
+#ifdef CONFIG_MAPPING
+	if(rt->rt_flags & RTF_MAPPING)
+	{
+		cfg->fib_config_rtm_mapping = 1;
+		cfg->fib_config_rtm_src_prefix = rt->src_prefix;
+		cfg->fib_config_rtm_dst_prefix = rt->dst_prefix;
+	}
+#endif
 	return 0;
 }
 

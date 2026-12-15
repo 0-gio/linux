@@ -267,7 +267,7 @@ static struct net_device_ops g_ptm_netdev_ops = {
 #endif
 
 static struct net_device *g_net_dev[2] = {0};
-static char *g_net_dev_name[2] = {"ptm0", "ptmfast0"};
+static char *g_net_dev_name[2] = {"ptm_vr9", "ptmfast0"};
 
 #ifdef CONFIG_IFX_PTM_RX_TASKLET
   static struct tasklet_struct g_ptm_tasklet[] = {
@@ -716,17 +716,25 @@ static INLINE int mailbox_rx_irq_handler(unsigned int ch)   //  return: < 0 - de
 
             g_net_dev[ndev]->last_rx = jiffies;
 
+#ifdef CONFIG_AVM_PA
+            if (avm_pa_dev_receive(AVM_PA_DEVINFO(g_net_dev[0]), skb) != AVM_PA_RX_ACCELERATED) {
+#endif
 #if defined(CONFIG_IFX_PTM_RX_NAPI)
-            netif_rx_ret = netif_receive_skb(skb);
+            	netif_rx_ret = netif_receive_skb(skb);
 #else
-            netif_rx_ret = netif_rx(skb);
+            	netif_rx_ret = netif_rx(skb);
 #endif
 
-            if ( netif_rx_ret != NET_RX_DROP ) {
-                g_ptm_priv_data.itf[ndev].stats.rx_packets++;
+            	if ( netif_rx_ret != NET_RX_DROP ) {
+                	g_ptm_priv_data.itf[ndev].stats.rx_packets++;
+                	g_ptm_priv_data.itf[ndev].stats.rx_bytes += reg_desc.datalen;
+            	}
+#ifdef CONFIG_AVM_PA
+			} else {
+				g_ptm_priv_data.itf[ndev].stats.rx_packets++;
                 g_ptm_priv_data.itf[ndev].stats.rx_bytes += reg_desc.datalen;
-            }
-
+			}
+#endif
             reg_desc.dataptr = ((unsigned int)new_skb->data >> 2) & 0x0FFFFFFF;
             reg_desc.byteoff = RX_HEAD_MAC_ADDR_ALIGNMENT;
         }
@@ -999,7 +1007,7 @@ static int proc_read_wanmib(char *page, char **start, off_t off, int count, int 
     int len = 0;
     int i;
     char *title[] = {
-        "ptm0\n",
+        "ptm_vr9\n",
         "ptmfast0\n"
     };
 
@@ -1500,6 +1508,13 @@ static int ptm_showtime_exit(void)
 }
 
 
+#ifdef CONFIG_AVM_PA
+static void pa_dev_transmit(void *arg, struct sk_buff *skb)
+{
+    skb->dev = (struct net_device *) arg; /* wird nicht vom AVM PA gesetzt */
+    dev_queue_xmit(skb);
+}
+#endif
 
 /*
  * ####################################
@@ -1547,6 +1562,21 @@ static int __devinit ifx_ptm_init(void)
         ret = register_netdev(g_net_dev[i]);
         if ( ret != IFX_SUCCESS )
             goto REGISTER_NETDEV_FAIL;
+#ifdef CONFIG_AVM_PA
+        {
+			struct net_device *dev = g_net_dev[i];
+            struct avm_pa_pid_cfg cfg;
+            snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
+            cfg.framing = avm_pa_framing_dev;
+            cfg.default_mtu = 1500;
+            cfg.tx_func = pa_dev_transmit;
+            cfg.tx_arg = dev;
+            if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
+                printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+			else
+                printk(KERN_INFO "%s: registered to AVM PA\n", cfg.name);
+        }
+#endif
     }
 
     /*  register interrupt handler  */

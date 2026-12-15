@@ -59,7 +59,7 @@ int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsig
 
         pte = page_check_address(_page, &init_mm, (unsigned long)virt_addr, &ptl, 1);
         if(pte == NULL) {
-            printk(KERN_ERR"%s: error: no pte for addr %p\n", __func__, virt_addr);
+            printk(KERN_DEBUG"%s: info: no pte for addr %p\n", __func__, virt_addr);
             return 1;
         }
         if(wrprotect) {

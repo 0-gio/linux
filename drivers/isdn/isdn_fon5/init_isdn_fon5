@@ -1,8 +1,2 @@
-#!/bin/bash
-
-if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
-    if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
-        mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
-    fi
-fi
+#! /bin/sh
 exec `dirname $0`/init_isdn $*

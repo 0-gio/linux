@@ -24,7 +24,8 @@ obj-y	+=	prom.o	\
 		setup.o	\
 		misc.o \
 		platform.o \
-		mtd.o
+		mtd.o \
+        avm_hw_config.o
 
 obj-$(CONFIG_MACH_AR724x) += 724x.o
 obj-$(CONFIG_MACH_AR933x) += 933x.o
@@ -47,8 +48,20 @@ endif
 CFLAGS_gpio.o += -DWPS_LED_GPIO=$(WPS_LED_GPIO_PIN)
 CFLAGS_gpio.o += -DJUMPSTART_GPIO=$(JUMPSTART_GPIO)
 
+ifdef CONFIG_I2S
+CFLAGS_gpio.o += -DCONFIG_I2S=$(CONFIG_I2S)
+endif
+
 ifdef AP_USB_LED_GPIO
 CFLAGS_gpio.o += -DAP_USB_LED_GPIO=$(AP_USB_LED_GPIO)
+endif
+
+ifdef POWER_ON_RLED_GPIO
+CFLAGS_gpio.o += -DPOWER_ON_RLED_GPIO=$(POWER_ON_RLED_GPIO)
+endif
+
+ifdef POWER_ON_GLED_GPIO
+CFLAGS_gpio.o += -DPOWER_ON_GLED_GPIO=$(POWER_ON_GLED_GPIO)
 endif
 
 ifeq ($(BUILD_EMU), 24)

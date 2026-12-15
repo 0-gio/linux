@@ -16,7 +16,7 @@
 
 #ifndef _ATHRS_IOCTL_H
 #define _ATHRS_IOCTL_H
-
+#ifndef ETHREG_TOOL_BUILD
 #include <linux/types.h>
 #include <linux/spinlock_types.h>
 #include <linux/workqueue.h>
@@ -25,6 +25,9 @@
 #include <net/inet_ecn.h> /* XXX for TOS */
 #include <linux/if_ether.h>
 #include "athrs_config.h"
+#else
+#include <stdint.h>
+#endif
 #include "athrs_phy_ctrl.h"
 
 #define RD_PHY       (SIOCDEVPRIVATE | 0x1)
@@ -54,6 +57,7 @@
 #define ATHR_JUMBO_FRAME                  ((ATHR_GMAC_CTRL_IOC << 16) | 0x7)                   /* Jumbo packet frame Enable*/
 #define ATHR_FRAME_SIZE_CTL               ((ATHR_GMAC_CTRL_IOC << 16) | 0x8)                   /* Jumbo packet frame size*/
 
+
 /*
  *PHY_CTRL_COMMANDS
  */
@@ -67,7 +71,6 @@
 #define ATHR_FLOW_LINK_EN                  ((ATHR_PHY_CTRL_IOC << 16) | 0x8)
 #define ATHR_PHY_RXFCTL                    ((ATHR_PHY_CTRL_IOC << 16) | 0x9)
 #define ATHR_PHY_TXFCTL                    ((ATHR_PHY_CTRL_IOC << 16) | 0x10)
-
 
 #ifdef CONFIG_ATHR_VLAN_IGMP                                                                  
 
@@ -94,6 +97,11 @@ struct eth_vlan_dev_info {
     unsigned short vlan_id;
 };
 #endif
+
+#define ATHR_S26_RD_PHY                    ((ATHR_VLAN_IGMP_IOC << 16) | 0xd)
+#define ATHR_S26_WR_PHY                    ((ATHR_VLAN_IGMP_IOC << 16) | 0xe)
+#define ATHR_S26_FORCE_PHY                 ((ATHR_VLAN_IGMP_IOC << 16) | 0xf)
+
 struct eth_cfg_params {
     int cmd;
     char ad_name[IFNAMSIZ]; /* if name, e.g. "eth0" */

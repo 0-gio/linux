@@ -60,13 +60,6 @@ config PCI_STUB
 	help
 	  Say Y or M here if you want be able to reserve a PCI device
 	  when it is going to be assigned to a guest operating system.
-	  When in doubt, say N.
-
-config PCI_EP
-	tristate "PCI Endpoint driver for Atheros"
-	depends on PCI
-	help
-	  Say Y or M here if you want be able to use Atheros PCI device
 
 	  When in doubt, say N.
 

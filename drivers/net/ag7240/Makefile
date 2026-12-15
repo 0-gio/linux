@@ -52,11 +52,17 @@ else
 EXTRA_CFLAGS += -DATH_GMAC_TXQUEUELEN=1000
 endif
 
-athrs_gmac-objs				:= $(obj-phy-y) athrs_mac.o athrs_phy.o athrs_mac_timer.o  athrs_phy_ctrl.o athrs_gmac_ctrl.o $(obj-hw-nat-y) $(obj-hw-acl-y)
+athrs_gmac-objs				:= $(obj-phy-y) athrs_mac.o athrs_phy.o athrs_mac_timer.o  athrs_phy_ctrl.o athrs_gmac_ctrl.o athrs_flowmac.o $(obj-hw-nat-y) $(obj-hw-acl-y)
 
 
 EXTRA_CFLAGS += -I ${ENETDIR}/include -I ${ENETDIR}/include/phys -I$(KERNELPATH)/arch/mips/include
 EXTRA_CFLAGS += -Wall -Wextra
+
+ifdef FLOWMACDIR
+EXTRA_CFLAGS+= -I ${FLOWMACDIR}
+endif
+EXTRA_CFLAGS += -I ${KERNELPATH}/../../../drivers/hybrid_bridge/os/linux
+EXTRA_CFLAGS += -I ${KERNELPATH}/../../../drivers/wlan/include/sys
 
 ifndef NO_PUSH_BUTTON
 export NO_PUSH_BUTTON=1
@@ -66,6 +72,28 @@ ifeq ($(strip ${NO_PUSH_BUTTON}), 1)
 EXTRA_CFLAGS+= -DNO_PUSH_BUTTON=1
 else
 EXTRA_CFLAGS+= -DNO_PUSH_BUTTON=0
+endif
+
+ifeq ($(strip ${HYBRID_VLAN_COMMUNICATE}), 1)
+EXTRA_CFLAGS+= -DHYBRID_VLAN_COMMUNICATE=1
+else
+EXTRA_CFLAGS+= -DHYBRID_VLAN_COMMUNICATE=0
+endif
+
+ifeq ($(strip ${HYBRID_PATH_SWITCH}), 1)
+EXTRA_CFLAGS+= -DATH_HY_PATH_SWITCH
+endif
+
+ifeq ($(strip ${HYBRID_LINK_CHANGE_EVENT}), 1)
+EXTRA_CFLAGS+= -DHYBRID_LINK_CHANGE_EVENT=1
+else
+EXTRA_CFLAGS+= -DHYBRID_LINK_CHANGE_EVENT=0
+endif
+
+ifeq ($(strip ${HYBRID_SWITCH_PORT6_USED}), 1)
+EXTRA_CFLAGS+= -DHYBRID_SWITCH_PORT6_USED=1
+else
+EXTRA_CFLAGS+= -DHYBRID_SWITCH_PORT6_USED=0
 endif
 
 clean:

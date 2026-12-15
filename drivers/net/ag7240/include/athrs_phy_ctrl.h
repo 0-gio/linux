@@ -2,8 +2,8 @@
 #define ATHRS_PHY_CTRL_H
 
 
-#define athr_mib(x)    (0x20000 |(x*(0x100)))
-#define athr_mibs17(x) (0x1000  |(x*(0x100)))
+#define athr_mib(x)    (0x20000 |((1+x)*(0x100)))
+#define athr_mibs17(x) (0x1000  |((1+x)*(0x100)))
 #define athr_flctrl17(x) (0x7c  + x*(0x4))
 #define athr_flctrl(x)   (0x100 + x*(0x100))
 

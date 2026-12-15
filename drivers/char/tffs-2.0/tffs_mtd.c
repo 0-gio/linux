@@ -42,14 +42,14 @@
 /*--- #define TFFS_DEBUG ---*/
 #include "tffs_local.h"
 
-extern unsigned int panic_mode;
+extern unsigned int tffs_panic_mode;
 
 #ifdef SPI_PANIC_LOG
 int tffs_spi_read(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
 int tffs_spi_write(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
 
 #if defined(CONFIG_VR9) 
-    #define SPI_PANIC_MODE      (panic_mode && tffs_spi_mode)
+    #define SPI_PANIC_MODE      (tffs_panic_mode && tffs_spi_mode)
 #endif /*--- #if defined(CONFIG_VR9) ---*/
 
 #endif /*--- #ifdef(SPI_PANIC_LOG) ---*/
@@ -82,7 +82,6 @@ static DEFINE_MUTEX(create_index_lock);
 __inline int MTD_READ(struct tffs_info *local_TFFS, loff_t from, size_t len, size_t *retlen, u_char *buf) {
 #ifdef TFFS_BLOCK_MTD
 	mm_segment_t fs;
-    int          ret;
 
     if(local_TFFS->use_bdev) {
         if(!local_TFFS->tffs.file) {
@@ -96,7 +95,7 @@ __inline int MTD_READ(struct tffs_info *local_TFFS, loff_t from, size_t len, siz
             printk(KERN_ERR "[MTD_READ] FAILED =============== llseek %x read %x \n", 
                     (unsigned int)local_TFFS->tffs.file->f_op->llseek, 
                     (unsigned int)local_TFFS->tffs.file->f_op->read);
-        ret = local_TFFS->tffs.file->f_op->llseek(local_TFFS->tffs.file, from, SEEK_SET);
+        local_TFFS->tffs.file->f_op->llseek(local_TFFS->tffs.file, from, SEEK_SET);
         *retlen = local_TFFS->tffs.file->f_op->read(local_TFFS->tffs.file, buf, len, &local_TFFS->tffs.file->f_pos);
         DBG((KERN_INFO "[%s] read 0x%x len 0x%x % *B\n", __FUNCTION__, *retlen, len, *retlen, buf));
 	    set_fs(fs);
@@ -246,7 +245,12 @@ unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
         unsigned int segment[2] = { 0, 0 };
         union _tffs_segment_entry u;
 
+        // TODO: potentieller Lesefehler wird nicht bearbeitet
         ret = MTD_READ(p_local_TFFS, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
+        if(ret) {
+            DBG((KERN_ERR "MTD read failed on [%s:%d] could not read a complete _tffs_segment_entry\n", __func__, __LINE__ - 2));
+        }
+
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[0] = TFFS_GET_SEGMENT_VALUE(&u);
             DBG((KERN_INFO "double_buffer(0): segment value %u\n", segment[0]));
@@ -261,7 +265,12 @@ unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
         }
         current_mtd = TFFS_mtd_number2;
 
+        // TODO: potentieller Lesefehler wird nicht bearbeitet
         ret = MTD_READ(p_local_TFFS, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
+        if(ret) {
+            DBG((KERN_ERR "MTD read failed on [%s:%d] could not read a complete _tffs_segment_entry\n", __func__, __LINE__ - 2));
+        }
+
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[1] = TFFS_GET_SEGMENT_VALUE(&u);
             DBG((KERN_INFO "double_buffer(1): segment value %u\n", segment[1]));
@@ -369,7 +378,7 @@ void TFFS_Close(void *handle) {
     }
     else 
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        if( TFFS_mtd.tffs.mtd->sync ) 
+        if( TFFS_mtd.tffs.mtd && TFFS_mtd.tffs.mtd->sync ) 
             TFFS_mtd.tffs.mtd->sync(TFFS_mtd.tffs.mtd);
     
 

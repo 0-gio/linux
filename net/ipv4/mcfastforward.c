@@ -71,7 +71,7 @@ struct rtphdr {
 
 /* --------------------------------------------------------------------- */
 
-#define MAX_NETDRIVER	    6
+#define MAX_NETDRIVER	   16
 #define MCGROUP_HASHSIZ   256
 #define MCFW_MAXSOURCE     16
 #define MCFW_MAXSOURCENAME 32
@@ -1239,14 +1239,15 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 
    if (igmph->type == IGMP_HOST_MEMBERSHIP_QUERY) {
 	  len = ((u8 *)igmph - skb->data);
-	  if (skb->len == len + sizeof(struct igmphdr)) { /* V1 or V2 */
+	  len = ntohs(iph->tot_len) - iphlen;
+	  if (len == sizeof(struct igmphdr)) { /* V1 or V2 */
 		 if (igmph->code == 0) { /* V1 */
 			maxdelay = 100;
 			group = 0;
 		 } else { /* V2 */
 			maxdelay = igmph->code;
 		 }
-	  } else if (skb->len < len + sizeof(struct igmpv3_query)) {
+	  } else if (len < sizeof(struct igmpv3_query)) {
 		 return; /* illegal packet */
 	  } else { /* V3 */
 	     struct igmpv3_query *igmpv3h = (struct igmpv3_query *)igmph;
@@ -1524,7 +1525,7 @@ static int mcfw_multicast_forward(int sourceid,
    struct mcgroup *grp;
    unsigned long flags;
    struct ethhdr *ethh;
-   int i, size, len;
+   int i, size;
    int count;
 
    if (   iph->protocol != IPPROTO_UDP
@@ -1551,7 +1552,6 @@ static int mcfw_multicast_forward(int sourceid,
 	* prepare skb
 	*/
    size = ((u8 *)iph) - skb->data - sizeof(struct ethhdr);
-   len = skb->len;
 
    if (size) {
 	  if (size > 0) {
@@ -1580,7 +1580,6 @@ static int mcfw_multicast_forward(int sourceid,
    spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
 
    mcsource_check_skb(source, skb);
-
    for (i = 0; count && i < MAX_NETDRIVER; i++) {
 	  struct mcroute *route = &source->routes[i];
 	  struct mcfw_netdriver *drv;
@@ -1740,22 +1739,26 @@ void mcfw_netdriver_unregister(struct mcfw_netdriver *drv)
    }
    spin_lock_irqsave(&mcfwglob.group_lock, flags);
    for (i = 0; i < MCGROUP_HASHSIZ; i++) {
-	  struct mcgroup *grp;
-	  for (grp = mcfwglob.grouphashtab[i]; grp; grp = grp->link) {
+	  struct mcgroup *grp, *next;
+	  grp = mcfwglob.grouphashtab[i];
+      while (grp) {
          struct mcgroupmember *p, **pp = &grp->members;
+         next = grp->link;
 		 pp = &grp->members;
 		 while ((p = *pp) != 0) {
 			if (p->drv == drv) {
 			   *pp = p->next;
                mcgroupmember_free(grp, p, "drv unregister");
-			   if (grp->members == 0)
-				  mcgroup_del(grp->group, 0);
-		       else
-		          calc_routes(grp);
 			} else {
 			   pp = &p->next;
 			}
 		 }
+         if (grp->members == 0) {
+            mcgroup_del(grp->group, 0);
+         } else {
+            calc_routes(grp);
+         }
+         grp = next;
 	  }
    }
    spin_unlock_irqrestore(&mcfwglob.group_lock, flags);

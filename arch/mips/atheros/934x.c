@@ -46,34 +46,25 @@ void ath_spi_raw_output_u8(unsigned char val)
 	int ii;
 	unsigned int cs;
 
-	cs = ath_reg_rd(ATH_SPI_WRITE) & ~(ATH_SPI_D0_HIGH |
-						 ATH_SPI_CLK_HIGH);
+  cs = ath_reg_rd(ATH_SPI_WRITE) & ~(ATH_SPI_D0_HIGH|ATH_SPI_CLK_HIGH);
 	for (ii = 7; ii >= 0; ii--) {
 		unsigned char jj = (val >> ii) & 1;
 		ath_reg_wr_nf(ATH_SPI_WRITE, cs | jj);
-		ath_reg_wr_nf(ATH_SPI_WRITE,
-				 cs | jj | ATH_SPI_CLK_HIGH);
+    ath_reg_wr_nf(ATH_SPI_WRITE, cs | jj | ATH_SPI_CLK_HIGH ); 
 	}
 }
 
 unsigned int ath_spi_raw_input_u8(void)
 {
-	unsigned int i, j;
+  int ii;
+  unsigned int cs;
 
-	for (i = 0; i < 8; i++)	// TRANSMIT DATA
-	{
+  cs = ath_reg_rd(ATH_SPI_WRITE) & ~(ATH_SPI_D0_HIGH|ATH_SPI_CLK_HIGH);
 
-		ath_reg_wr(0xbf000008, 0x50100);	//CS1 = 0 , CLK=1
-		for (j = 0; j < 15; j++) {;
-		};
-
-		ath_reg_wr(0xbf000008, 0x50000);	//CS1 = 0 , CLK=0
-		for (j = 0; j < 15; j++) {;
-		};
+  for (ii = 7; ii>=0 ; ii--) {
+    ath_reg_wr_nf(ATH_SPI_WRITE, cs );
+    ath_reg_wr_nf(ATH_SPI_WRITE, cs | ATH_SPI_CLK_HIGH );
 	}
-	ath_reg_wr(0xbf000008, 0x70000);	//CS1 = 1 , CLK=0
-	for (j = 0; j < 15; j++) {;
-	};
 
 	return ath_reg_rd(ATH_SPI_RD_STATUS) & 0xff;
 }
@@ -257,7 +248,7 @@ static u64 ehci_dmamask = ~(u32) 0;
 
 static struct platform_device ath_usb_ehci_device = {
 	.name = "ath-ehci",
-	.id = -1,
+	.id = 0,
 	.dev = {
 		.dma_mask = &ehci_dmamask,
 		.coherent_dma_mask = 0xffffffff,
@@ -361,9 +352,8 @@ extern void ath_set_wd_timer(uint32_t usec /* micro seconds */);
 extern int ath_set_wd_timer_action(uint32_t val);
 
 void
-ath_aphang_timer_fn(unsigned long data)
+ath_aphang_timer_fn(struct timer_list *timer)
 {
-    struct timer_list *timer = (struct timer_list *)data;
 	ath_set_wd_timer_action(ATH_WD_ACT_NONE);
 	ath_set_wd_timer(2 * USEC_PER_SEC);
 	ath_set_wd_timer_action(ATH_WD_ACT_RESET);

@@ -566,6 +566,11 @@ static ssize_t usb_dev_noprobe_store(struct device *dev,
 		} else {
 			usb_dev->noprobe = 1;
 			usb_set_configuration(usb_dev, -1);
+			/* == 20110923 AVM/WK noprobe: extra value 2 resets device */			
+			if (val == 2) {
+				usb_dev->noprobe = 2;
+				usb_reset_device (usb_dev);
+			}
 		}
 		usb_unlock_device(usb_dev);
 	}
@@ -879,7 +884,7 @@ int usb_create_sysfs_intf_files(struct usb_interface *intf)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
 	struct usb_host_interface *alt = intf->cur_altsetting;
-	int retval;
+	int retval __maybe_unused__;
 
 	if (intf->sysfs_files_created || intf->unregistering)
 		return 0;

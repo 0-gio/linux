@@ -92,6 +92,7 @@ static DECLARE_COMPLETION(tffs_evt_dead);
 
 enum _tffs_thread_state tffs_thread_state;
 unsigned int tffs_request_count = 0;
+char *panic_log_buf = NULL;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -284,6 +285,13 @@ int
 #   ifdef CONFIG_SYSCTL
     avm_urlader_env_init();
 #   endif /* CONFIG_SYSCTL */
+
+
+    panic_log_buf = kmalloc(PANIC_LOG_BUF_SIZE, GFP_ATOMIC);
+    if(panic_log_buf == NULL) {
+        printk("[%s] WARNING - no panic log buffer reserved\n", __FUNCTION__); 
+    }
+
     return 0;
 }
 
@@ -321,6 +329,8 @@ static void tffs_cleanup(void) {
     TFFS_Deinit();
     tffs_init_cleanup();
     up(&tffs_sema);
+    kfree(panic_log_buf);
+    panic_log_buf = NULL;
 #endif /*--- #if defined(MODLE) ---*/
     return;
 }

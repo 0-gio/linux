@@ -131,6 +131,21 @@ static inline void  __init ifx_pmu_usif_eco_fix(void)
     IFX_REG_W32(reg, IFX_PMU_USIF_ECO_FIX);
 }
 
+#define NVEC_INSTALLED	    0x45601CBA
+#define BOOT_NVEC_INSTALL   0xBF2001D8
+#define BOOT_NVEC           0xBF2001C4
+extern void nmi_exception_handler(struct pt_regs *regs);
+void __init setup_nmi(void) {
+
+     volatile ulong *base;
+     base = (ulong *)((ulong)BOOT_NVEC_INSTALL);
+     *base = (ulong)NVEC_INSTALLED;
+
+     base = (ulong *)((ulong)BOOT_NVEC);
+     *base = (ulong)nmi_exception_handler;
+
+}
+
 /*
  *  Chip Specific Variable/Function
  */
@@ -142,6 +157,8 @@ void __init ifx_chip_setup(void)
     ifx_dplus_clean();
     ifx_pmu_disable_all_modules();
     //ifx_pmu_pg_disable_all_domains();
+
+    setup_nmi();
 }
 
 
@@ -166,6 +183,19 @@ unsigned int avm_reset_status(void) {
 
 EXPORT_SYMBOL(avm_reset_status);
 
+int ifx_is_vr9_a21_chip(void)
+{
+    int ret = 0;
+    ifx_chipid_t chipid;
+    
+    ifx_get_chipid(&chipid);
+    if (((chipid.family_id == IFX_FAMILY_xRX200) && 
+        (chipid.family_ver == IFX_FAMILY_xRX200_A2x))
+        || chipid.family_id == IFX_FAMILY_UNKNOWN) {
+        ret = 1;
+    }
+    return ret;
+}
 
 /*
  *  Voice firmware decryt function pointer in Boot Rom

@@ -15,13 +15,4 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     cat $source >>$dest
 done
 
-ln -fs `pwd`/CodecsLib/import_rtp.h  ../../../include/linux/import_rtp.h 
-
-if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
-    if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
-        mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
-    fi
-    cp -vf `pwd`/CodecsLib/import_rtp.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/import_rtp.h 
-fi
-
 exit 0

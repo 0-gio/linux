@@ -80,12 +80,23 @@ enum _hw_gpio_direction {
     GPIO_OUTPUT_PIN = 0,
     GPIO_INPUT_PIN  = 1
 };
-
+/*--------------------------------------------------------------------------------*\
+ * falls das enum FUNCTION_PIN verwendet wird, so wird
+ * die Funktion aus der hw-gpio-table (s.u.: gpio_func_hwxx) verwendet
+ * eine Ausnnahme stellt TDM_FS und TDM_CLK dar, da diese auch im Mastermode
+ * betrieben werden koennen (-> zusaetzliche enums)
+\*--------------------------------------------------------------------------------*/
 enum _hw_gpio_function {
     GPIO_PIN      = 1,
     FUNCTION_PIN  = 0,
+#ifdef CONFIG_MACH_AR724x
     FUNCTION2_PIN = 2,
-    FUNCTION3_PIN = 3
+    FUNCTION3_PIN = 3,
+#elif defined(CONFIG_MACH_AR934x)
+    /*--- mit dem Wasp koennen beliebige Funktionen auf beliebige Pins multiplexed werden ---*/
+    FUNCTION_TDM_FS   = 2,
+    FUNCTION_TDM_CLK  = 3,
+#endif/*--- #elif defined(CONFIG_MACH_AR934x) ---*/
 };
 
 enum _hw_gpio_polarity {
@@ -187,10 +198,10 @@ struct _gpio_function gpio_func_hw180[] = {
     { GPIO_IN_UART0_SIN,   GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT ---*/
     { GPIO_OUT_UART0_SOUT, GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT   ---*/
     { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 11:  /DECT_RSTN  ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC     ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL     ---*/
-    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO      ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI      ---*/
+    { GPIO_IN_SLIC_PCM_FS, GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC (slave) ---*/
+    { GPIO_IN_I2S_MCLK,    GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL (slave) ---*/
+    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO       ---*/
+    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI       ---*/
     { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER ---*/
     { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 17:  /DECT_INT   ---*/
     { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LED1        ---*/
@@ -216,10 +227,10 @@ struct _gpio_function gpio_func_hw184[] = {
     { GPIO_IN_UART0_SIN,   GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT  ---*/
     { GPIO_OUT_UART0_SOUT, GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT    ---*/
     { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 11:  ETHER_INT    ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC      ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL      ---*/
-    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO       ---*/
-    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI       ---*/
+    { GPIO_IN_SLIC_PCM_FS, GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC (slave) ---*/
+    { GPIO_IN_I2S_MCLK,    GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL (slave) ---*/
+    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO       ---*/
+    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI       ---*/
     { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER  ---*/
     { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 17:               ---*/
     { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 18:  /ETHER_RESET ---*/

@@ -489,8 +489,14 @@ static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 	}
 }
 
+
+extern unsigned int tffs_panic_mode;
 static inline void cfi_udelay(int us)
 {
+    if(tffs_panic_mode) {
+		udelay(us);
+        return;
+    }
 	if (us >= 1000) {
 		msleep((us+999)/1000);
 	} else {

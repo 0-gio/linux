@@ -1,5 +1,0 @@
-kernel/drivers/net/mii.ko
-kernel/drivers/net/usb/cdc_ether.ko
-kernel/drivers/net/usb/usbnet.ko
-kernel/drivers/net/nlaudio/ulpcmlink.ko
-kernel/drivers/net/nlaudio/nlaudio.ko

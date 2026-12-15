@@ -85,21 +85,36 @@
 #include <asm/inst_mips16.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
+#include <linux/proc_fs.h>
 
 #define STR(x)  __STR(x)
 #define __STR(x)  #x
 
+static unsigned long ai_user;
+static unsigned long ai_sys;
+static unsigned long ai_skipped;
+static unsigned long ai_word;
+static unsigned long ai_dword;
+
+#define UNALIGNED_WARN  0x1 
 enum {
-	UNALIGNED_ACTION_QUIET,
-	UNALIGNED_ACTION_SIGNAL,
-	UNALIGNED_ACTION_SHOW,
+    UNALIGNED_ACTION_IGNORED        = 0,
+    UNALIGNED_ACTION_IGNORED_WARN   = 1 | UNALIGNED_WARN,  /*-- verodern eigentlich Dummy :-) ---*/
+	UNALIGNED_ACTION_FIXUP          = 2,
+	UNALIGNED_ACTION_FIXUP_WARN     = 3 | UNALIGNED_WARN, /*-- verodern eigentlich Dummy :-) ---*/
+	UNALIGNED_ACTION_SIGNAL         = 4,
+	UNALIGNED_ACTION_SIGNAL_WARN    = 5 | UNALIGNED_WARN, /*-- verodern eigentlich Dummy :-) ---*/
 };
+
+static int ai_usermode = UNALIGNED_ACTION_FIXUP;
+static int ai_kernelmode = 0;
 #ifdef CONFIG_DEBUG_FS
 u32 unaligned_instructions;
 u32 unaligned_action;
 #else
-#define unaligned_action UNALIGNED_ACTION_QUIET
+#define unaligned_action ai_usermode
 #endif
+
 extern void show_registers(struct pt_regs *regs);
 
 static void emulate_load_store_insn(struct pt_regs *regs,
@@ -236,7 +251,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
     case lh_op:
         if (!access_ok(VERIFY_READ, addr, 2))
             goto sigbus;
-
+         ai_word++;
 		__asm__ __volatile__ (".set\tnoat\n"
 #ifdef __BIG_ENDIAN
 			"1:\tlb\t%0, 0(%2)\n"
@@ -269,7 +284,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case lw_op:
 		if (!access_ok(VERIFY_READ, addr, 4))
 			goto sigbus;
-
+         ai_dword++;
 		__asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
 #ifdef CONFIG_MACH_FUSIV_MIPS1
@@ -330,7 +345,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case lhu_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
-
+         ai_word++;
 		__asm__ __volatile__ (
 			".set\tnoat\n"
 #ifdef __BIG_ENDIAN
@@ -450,7 +465,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case sh_op:
 		if (!access_ok(VERIFY_WRITE, addr, 2))
 			goto sigbus;
-
+        ai_word++;
 		value = regs->regs[insn.i_format.rt];
 		__asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
@@ -487,7 +502,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case sw_op:
 		if (!access_ok(VERIFY_WRITE, addr, 4))
 			goto sigbus;
-
+        ai_dword++;
 		value = regs->regs[insn.i_format.rt];
 		__asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
@@ -646,6 +661,7 @@ int print_mem_config(struct mm_struct *mmm, unsigned long addr) {
             if(vm->vm_file) {
                 printk(" Path='%s'", vm->vm_file->f_path.dentry->d_name.name);
             }
+            printk("\n");
             return 0;
         }
         vm = vm->vm_next;
@@ -658,7 +674,6 @@ asmlinkage void do_ade(struct pt_regs *regs)
 {
 	unsigned int __user *pc;
 	mm_segment_t seg;
-    static unsigned int ade_count = 0;
 
 	/*
 	 * Did we catch a fault trying to load an instruction?
@@ -668,21 +683,43 @@ asmlinkage void do_ade(struct pt_regs *regs)
 		goto sigbus;
 
 	pc = (unsigned int __user *) exception_epc(regs);
-
-    if(regs->cp0_epc & 0x1) {
-        printk(KERN_ERR "[unaligned %d] 0x%8p task=%s pid=%d ", ade_count++, pc, current->comm, current->pid);
+    if (!user_mode(regs)) {
+        ai_sys++;
+    }
+    if((regs->cp0_epc & 0x1) || (ai_kernelmode && !user_mode(regs))) {
+        printk(KERN_ERR "[unaligned %lu] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\nCode: %08x <%08x> %08x\n", 
+                      ai_sys, pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+                      regs->regs[31], (void *)regs->regs[31],
+                      *(pc-1), *pc, *(pc+1)
+            );
         if(print_mem_config(current->active_mm, (unsigned long)pc))
             print_mem_config(current->mm, (unsigned long)pc);
-        printk("\n");
     }
-
-	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE))
+	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE)) {
 		goto sigbus;
-	if (unaligned_action == UNALIGNED_ACTION_SIGNAL)
-		goto sigbus;
-	else if (unaligned_action == UNALIGNED_ACTION_SHOW)
-		show_registers(regs);
-
+    }
+    if (user_mode(regs)) {
+        ai_user++;
+        if(unaligned_action & UNALIGNED_WARN) {
+            printk("Alignment trap: %s (%d) PC=0x%p Instr=0x%08x Address=0x%08lx\n", 
+                    current->comm, task_pid_nr(current), pc,  *pc, regs->cp0_badvaddr);
+            if(print_mem_config(current->active_mm, (unsigned long)pc))
+                print_mem_config(current->mm, (unsigned long)pc);
+            /*--- show_registers(regs); ---*/
+        }
+        switch(unaligned_action) {
+            case UNALIGNED_ACTION_IGNORED:
+            case UNALIGNED_ACTION_IGNORED_WARN:
+                ai_skipped++;
+                return;   
+            case UNALIGNED_ACTION_SIGNAL:
+            case UNALIGNED_ACTION_SIGNAL_WARN:
+                goto sigbus;
+            case UNALIGNED_ACTION_FIXUP:
+            case UNALIGNED_ACTION_FIXUP_WARN:
+                 break;
+        }
+    }
 	/*
 	 * Do branch emulation only if we didn't forward the exception.
 	 * This is all so but ugly ...
@@ -690,10 +727,11 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	seg = get_fs();
 	if (!user_mode(regs))
 		set_fs(KERNEL_DS);
-	if (regs->cp0_epc & 0x1)
+	if (regs->cp0_epc & 0x1) {
 	    emulate_load_store_insn_mips16(regs, (void __user *)regs->cp0_badvaddr, pc);
-    else
+    } else {
     	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
+    }
 	set_fs(seg);
 
 	return;
@@ -727,3 +765,80 @@ static int __init debugfs_unaligned(void)
 }
 __initcall(debugfs_unaligned);
 #endif
+
+#ifdef CONFIG_PROC_FS
+static const char *usermode_action[] = {
+	"ignored",
+	"warn",
+	"fixup",
+	"fixup+warn",
+	"signal",
+	"signal+warn"
+};
+
+static int
+proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
+		    void *data)
+{
+	char *p = page;
+	int len;
+
+	p += sprintf(p, "User:\t\t%lu\n", ai_user);
+	p += sprintf(p, "System:\t\t%lu\n", ai_sys);
+	p += sprintf(p, "Skipped:\t%lu\n", ai_skipped);
+	p += sprintf(p, "Word:\t\t%lu\n", ai_word);
+	p += sprintf(p, "DWord:\t\t%lu\n", ai_dword);
+	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode, usermode_action[ai_usermode]);
+	p += sprintf(p, "Kernel faults:\t%i (%s)\n", ai_kernelmode, usermode_action[ai_kernelmode ? 3 : 2]);
+
+	len = (p - page) - off;
+	if (len < 0)
+		len = 0;
+
+	*eof = (len <= count) ? 1 : 0;
+	*start = page + off;
+
+	return len;
+}
+
+static int proc_alignment_write(struct file *file, const char __user *buffer,
+				unsigned long count, void *data)
+{
+	char mode;
+
+	if (count > 0) {
+		if (get_user(mode, buffer))
+			return -EFAULT;
+		if (mode >= '0' && mode <= '5') {
+			ai_usermode = mode - '0';
+        } else if (mode >= '6' && mode <= '7') {
+            ai_kernelmode = mode - '6';
+        }
+	}
+	return count;
+}
+
+/*
+ * This needs to be done after sysctl_init, otherwise sys/ will be
+ * overwritten.  Actually, this shouldn't be in sys/ at all since
+ * it isn't a sysctl, and it doesn't contain sysctl information.
+ * We now locate it in /proc/cpu/alignment instead.
+ */
+static int __init alignment_init(void)
+{
+	struct proc_dir_entry *res;
+	res = proc_mkdir("cpu", NULL);
+	if (!res) {
+		return -ENOMEM;
+    }
+	res = create_proc_entry("alignment", S_IWUSR | S_IRUGO, res);
+	if (!res) {
+		return -ENOMEM;
+    }
+	res->read_proc = proc_alignment_read;
+	res->write_proc = proc_alignment_write;
+
+	return 0;
+}
+__initcall(alignment_init);
+#endif /* CONFIG_PROC_FS */

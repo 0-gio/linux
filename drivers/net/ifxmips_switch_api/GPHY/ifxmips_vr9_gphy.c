@@ -52,6 +52,11 @@
 #define IFX_GPHY_MODE                   "GE Mode"
 #endif /*CONFIG_GE_MODE*/
 
+#if defined(CONFIG_FE_MODE)
+#define IFX_GPHY_DEFAULT_FW             0
+#define IFX_GPHY_MODE                   "FE Mode"
+#endif /*CONFIG_FE_MODE*/
+
 #define IFX_DRV_MODULE_NAME             "ifxmips_vr9_gphy"
 #define IFX_DRV_MODULE_VERSION          "0.7"
 #define IFX_GPHY_INITCLK                "25MHz"
@@ -223,6 +228,8 @@ int gphy_led_status_on[NUM_OF_PORTS] = {0,0,0,0,0,0};
 
 
 #endif
+
+static unsigned int chip_id, dev_id; 
 
 void inline ifxmips_mdelay( int delay){
   int i;
@@ -556,19 +563,35 @@ static int gphy_proc_mode_write(struct file *file, const IFX_char_t *buf, unsign
       return IFX_ERROR;
 
    if (mdio_data->value[0] == 'G') {
-      if (mdio_data->gphyNum[0] == '0')
+      if (mdio_data->gphyNum[0] == '0') {
          /* Load GPHY0 firmware module  */
-         SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data), GFS_ADD0);
-      else
+        if (dev_id == 0) {
+            SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data), GFS_ADD0);
+        } else {
+            SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data_a21), GFS_ADD0);
+        }
+      } else {
          /* Load GPHY1 firmware module  */
-         SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data), GFS_ADD1);
+         if (dev_id == 0) {
+            SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data), GFS_ADD1);
+         } else {
+            SW_WRITE_REG32( virt_to_phys(gphy_ge_fw_data_a21), GFS_ADD1);
+         }
    } else {
-      if (mdio_data->gphyNum[0] == '0')
+      if (mdio_data->gphyNum[0] == '0') {
          /* Load GPHY0 firmware module  */
-         SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data), GFS_ADD0);
-      else
+         if (dev_id == 0) {
+            SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data), GFS_ADD0);
+         } else {
+            SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data_a21), GFS_ADD0);
+         }
+      } else {
          /* Load GPHY1 firmware module  */
-         SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data), GFS_ADD1);
+         if (dev_id == 0) {
+            SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data), GFS_ADD1);
+         } else {
+            SW_WRITE_REG32( virt_to_phys(gphy_fe_fw_data_a21), GFS_ADD1);
+         }
    }
 
    mdio_data->value[len] = '\0';
@@ -746,7 +769,6 @@ int vr9_gphy_firmware_load(void) {
    int i;
    unsigned int value, value2;
    char *ptr;
-
    value = (u32)gphy_fw_dma;
    value2 = (value & 0xFFFF);
 
@@ -760,10 +782,19 @@ int vr9_gphy_firmware_load(void) {
    ptr += value2;
    for(i = 0 ; i < 65536 ; i++)
    {
-       if (IFX_GPHY_DEFAULT_FW == 0)
-           *(ptr+i) = gphy_fe_fw_data[i];
-       else
-           *(ptr+i) = gphy_ge_fw_data[i];
+       if (IFX_GPHY_DEFAULT_FW == 0) {
+           if (dev_id == 0) {
+               *(ptr+i) = gphy_fe_fw_data[i];
+           } else {
+			   *(ptr+i) = gphy_fe_fw_data_a21[i];
+           }
+       } else {
+           if (dev_id == 0) {
+               *(ptr+i) = gphy_ge_fw_data[i];
+           } else {
+			   *(ptr+i) = gphy_ge_fw_data_a21[i];
+           }
+       }
    }
 
    value = (u32)gphy_fw_dma;
@@ -781,7 +812,14 @@ int vr9_gphy_firmware_load(void) {
    }
 #else /*--- #if !defined(GPHY_FW_DIRECT_MAP) ---*/
    {
-       unsigned int value = virt_to_phys( &gphy_ge_fw_data[0] );
+       unsigned int value;
+
+       if (dev_id == 0) {
+            value = virt_to_phys( &gphy_ge_fw_data[0] );
+       } else {
+            value = virt_to_phys( &gphy_ge_fw_data_a21[0] );
+       }
+
        SW_WRITE_REG32(value, GFS_ADD0);
        SW_WRITE_REG32(value, GFS_ADD1);
        printk("GPHY FIRMWARE LOAD SUCCESSFULLY AT ADDR : %x (GFS_ADD0 = %#x, GFS_ADD1 = %#x )\n",value, GFS_ADD0, GFS_ADD1);
@@ -859,139 +897,121 @@ void setup_external_phys (void) {
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * Workaround for Clean-on-Read to external ports
 \*------------------------------------------------------------------------------------------*/
-int vr9_Gphy_hw_Specify_init(void)
+void gphy_COR_configure(int phy_addr)
 {
-   unsigned short mdio_read_value;
+	unsigned short mdio_read_value;
+	
+	vr9_write_mdio(phy_addr, 0xd, 0x1F);
+	vr9_write_mdio(phy_addr, 0xe, 0x1FF);
+	vr9_write_mdio(phy_addr, 0xd, 0x401F);
+	mdio_read_value =  vr9_read_mdio(0x0, 0xe);
+	mdio_read_value |= 1;
+	vr9_write_mdio(phy_addr, 0xd, 0x1F);
+	vr9_write_mdio(phy_addr, 0xe, 0x1FF);
+	vr9_write_mdio(phy_addr, 0xd, 0x401F);
+	vr9_write_mdio(phy_addr, 0xe, mdio_read_value); 
+}
 
-   /* Workaround for Clean-on-Read to external ports*/
-   vr9_write_mdio(0x0, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   mdio_read_value =  vr9_read_mdio(0x0, 0xe);
-   ifxmips_mdelay(10);
-   mdio_read_value |= 1;
-   vr9_write_mdio(0x0, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xd, 0x401F);
-   vr9_write_mdio(0x0, 0xe, mdio_read_value);
-   ifxmips_mdelay(10);   
+/*------------------------------------------------------------------------------------------*\
+ * MDIO auto-polling for T2.12 version
+\*------------------------------------------------------------------------------------------*/
+void gphy_MDIO_AutoPoll_configure(int phy_addr) 
+{
+    if(((vr9_read_mdio(phy_addr, 0x1e)) & 0x7FFF) >= 0x20A) { // Check certain FW version. Only enable compatibility
+        /* MDIO auto-polling for T2.12 version */
+        vr9_write_mdio(phy_addr, 0xd, 0x1F);
+        vr9_write_mdio(phy_addr, 0xe, 0x1FF);
+        ifxmips_mdelay(10);
+        vr9_write_mdio(phy_addr, 0xd, 0x401F);
+        ifxmips_mdelay(10);
+        vr9_write_mdio(phy_addr, 0xe, 0x1);
+        ifxmips_mdelay(10);
+        /* Enable STICKY functionality for internal GPHY */
+        vr9_write_mdio(phy_addr, 0x14, 0x8106);
+        /* Issue GPHY reset */
+        vr9_write_mdio(phy_addr, 0x0, 0x9000);
+        ifxmips_mdelay(30);
+    }
+}
 
-   vr9_write_mdio(0x1, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   mdio_read_value =  vr9_read_mdio(0x1, 0xe);
-   ifxmips_mdelay(10);
-   mdio_read_value |= 1;
-   vr9_write_mdio(0x1, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xd, 0x401F);
-   vr9_write_mdio(0x1, 0xe, mdio_read_value);
-   ifxmips_mdelay(10);
+/*------------------------------------------------------------------------------------------*\
+ * Disable the MDIO interrupt for external GPHY
+\*------------------------------------------------------------------------------------------*/
+void gphy_disable_MDIO_interrupt(int phy_addr) 
+{
+	vr9_write_mdio(phy_addr, 0xd, 0x1F);
+	ifxmips_mdelay(10);
+	vr9_write_mdio(phy_addr, 0xe, 0x0703);
+	ifxmips_mdelay(10);
+	vr9_write_mdio(phy_addr, 0xd, 0x401F);
+	ifxmips_mdelay(10);
+	vr9_write_mdio(phy_addr, 0xe, 0x0002);
+	ifxmips_mdelay(10);
+}
 
-   vr9_write_mdio(0x5, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   mdio_read_value =  vr9_read_mdio(0x5, 0xe);
-   ifxmips_mdelay(10);
-   mdio_read_value |= 1;
-   vr9_write_mdio(0x5, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xd, 0x401F);
-   vr9_write_mdio(0x5, 0xe, mdio_read_value);
-   ifxmips_mdelay(10);
-
-   /* MDIO auto-polling for T2.12 version */
-   vr9_write_mdio(0x11, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x11, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x11, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x11, 0xe, 0x1);
-   ifxmips_mdelay(10);
-   /* Enable STICKY functionality for internal GPHY */
-   vr9_write_mdio(0x11, 0x14, 0x8106);
-
-   /* Issue GPHY reset */
-   vr9_write_mdio(0x11, 0x0, 0x9000);
-   ifxmips_mdelay(30);
-
-   /* MDIO auto-polling for T2.12 version */
-   vr9_write_mdio(0x13, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x13, 0xe, 0x1FF);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x13, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x13, 0xe, 0x1);
-   ifxmips_mdelay(10);
-
-   /* Enable STICKY functionality for internal GPHY */
-   vr9_write_mdio(0x13, 0x14, 0x8106);
-   /* Issue GPHY reset */
-   vr9_write_mdio(0x13, 0x0, 0x9000);
-   ifxmips_mdelay(30);
-
-   /* Disable the MDIO interrupt for external GPHY */
-   vr9_write_mdio(0x0, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xe, 0x0703);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x0, 0xe, 0x0002);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xe, 0x0703);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x1, 0xe, 0x0002);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xd, 0x1F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xe, 0x0703);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xd, 0x401F);
-   ifxmips_mdelay(10);
-   vr9_write_mdio(0x5, 0xe, 0x0002);
-   ifxmips_mdelay(10);
-
-   /* preferred MASTER device */
-   vr9_write_mdio(0x0, 0x9, 0x700);
+/*------------------------------------------------------------------------------------------*\
+ * preferred MASTER device
+\*------------------------------------------------------------------------------------------*/
+void configure_gphy_master_mode(int phy_addr)
+{
+   vr9_write_mdio(phy_addr, 0x9, 0x700);
    ifxmips_mdelay(20);
-   vr9_write_mdio(0x1, 0x9, 0x700);
-   ifxmips_mdelay(20);
-   vr9_write_mdio(0x5, 0x9, 0x700);
-   ifxmips_mdelay(20);
-   vr9_write_mdio(0x11, 0x9, 0x700);
-   ifxmips_mdelay(20);
-   vr9_write_mdio(0x13, 0x9, 0x700);
-   ifxmips_mdelay(20);
-  
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Disabling of the Power-Consumption Scaling for external GPHY (Bit:2)
+\*------------------------------------------------------------------------------------------*/
+void disable_power_scaling_mode(int phy_addr)
+{
+	unsigned short value;
+	value =  vr9_read_mdio(phy_addr, 0x14);
+	value &= ~(1<<2);
+	vr9_write_mdio(phy_addr, 0x14, value);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void vr9_Gphy_hw_Specify_init_external(unsigned int phy_addr) {
+
+    unsigned int phyId = vr9_read_mdio(phy_addr, 2);
+
+    switch (phyId) {
+        case 0x0302:    /*--- Version 1.3 ---*/
+        case 0xD565:    /*--- Version 1.4 ---*/
+	        gphy_MDIO_AutoPoll_configure(phy_addr);
+            gphy_COR_configure(phy_addr);           /* Workaround for Clean-on-Read to external ports*/
+            gphy_disable_MDIO_interrupt(phy_addr);  /* Disable the MDIO interrupt for external GPHY */
+            configure_gphy_master_mode(phy_addr);   /* preferred MASTER device */
+            break;
+        default:
+            if (phyId != 0x004D) {     /*--- Atheros-Phys - keine Ausgabe ---*/
+                printk( KERN_ERR "{%s} keine bekannte PHY-Version erkannt 0x%x\n", __func__, phyId);
+            }
+    }
+
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void vr9_Gphy_hw_Specify_init_internal(void)
+{
+
+    printk("[%s]\n", __FUNCTION__);
+	/* MDIO auto-polling for T2.12 version */
+	gphy_MDIO_AutoPoll_configure(0x11);
+	gphy_MDIO_AutoPoll_configure(0x13);
+
+	configure_gphy_master_mode(0x11);
+	configure_gphy_master_mode(0x13);
+   
    /* Workaround configure need future check if it's still necessary */
 #if 0
-   /* Disable PSCL bit & enable STICKY bit for external GPHY */
-   vr9_write_mdio(0x0, 0x14, 0x8102);
-   vr9_write_mdio(0x1, 0x14, 0x8102);
-   vr9_write_mdio(0x5, 0x14, 0x8102);
+    /* Disable PSCL bit & enable STICKY bit for external GPHY */
+    disable_power_scaling_mode(0x0);
+	disable_power_scaling_mode(0x1);
+	disable_power_scaling_mode(0x5);
 
    /* Issue GPHY reset */
    vr9_write_mdio(0x0, 0x0, 0x9000);
@@ -1027,8 +1047,6 @@ int vr9_Gphy_hw_Specify_init(void)
      ifxmips_mdelay(20);
    }
 #endif
-
-   return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1037,6 +1055,7 @@ int vr9_Gphy_hw_Specify_init(void)
 int ifx_phy_module_init (void) {
   int internal_gphy_numbers;
   char ver_str[128] = {0};
+  unsigned int PHY_ID;
 #ifdef CONFIG_GPHY_TRAFFIC_LED_SW_IMPLEMENTATION
   u32 led_conf;
 #endif /*--- #ifdef CONFIG_GPHY_TRAFFIC_LED_SW_IMPLEMENTATION ---*/
@@ -1044,11 +1063,32 @@ int ifx_phy_module_init (void) {
   internal_gphy_numbers = 0x01 | 0x02;
   printk("[%s]\n ", __FUNCTION__);
 
-  /*--- setup_external_phys(); ---*/
+    /*--- setup_external_phys(); ---*/
+
+	PHY_ID = SW_READ_REG32(MPS_CHIPID);
+	chip_id = ( (PHY_ID & 0xFFF000) >> 12);
+	/* Disable Switch Auto Polling for all ports */
+	SW_WRITE_REG32(0x0, MDC_CFG_0_REG);
+	printk("Switch Auto Polling value = %x\n", SW_READ_REG32(MDC_CFG_0_REG));
+	ifxmips_mdelay(10);
 
 #if defined(CONFIG_VR9)
-   /* RESET GPHY */
 
+	switch ( ( chip_id )) {
+		case 0x1c0:
+		case 0x1c1:
+		case 0x1c2:
+		case 0x1c8:
+		case 0x1c9:
+			dev_id = 0;
+			printk(KERN_ERR "GPHY FW load for A1x !!\n");
+			break;
+		default:
+			printk(KERN_ERR "GPHY FW load for A2x !!\n");
+			dev_id = 1;
+	}
+
+   /* RESET GPHY */
    if(vr9_gphy_reset(internal_gphy_numbers) == 1)
       printk(KERN_ERR "GPHY driver init RESET FAILED !!\n");
 
@@ -1062,9 +1102,21 @@ int ifx_phy_module_init (void) {
    if(vr9_gphy_reset_released_mask(internal_gphy_numbers) == 1)
       printk(KERN_ERR "GPHY driver init RELEASE FAILED !!\n");
 
+	if (dev_id == 0) {
+		vr9_Gphy_hw_Specify_init_internal();
+	}
+
+    vr9_Gphy_hw_Specify_init_external(0);
+    vr9_Gphy_hw_Specify_init_external(1);
+    vr9_Gphy_hw_Specify_init_external(5);
+
    /* take note on PMU register */
    /* HW init of the GPHY */
    vr9_phy_hw_init();
+
+   /* Enable Switch Auto Polling for all ports */
+   SW_WRITE_REG32(0x3f, MDC_CFG_0_REG);
+   ifxmips_mdelay(10);
 
 #ifdef CONFIG_GPHY_TRAFFIC_LED_SW_IMPLEMENTATION
    /* Taking the control of LED from the switch */

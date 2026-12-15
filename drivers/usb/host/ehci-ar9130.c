@@ -277,7 +277,7 @@ static struct platform_driver ehci_hcd_ar9130_driver ={
     .probe  = ehci_drv_ar9130_probe,
     .remove = ehci_drv_ar9130_remove,
     .driver = {
-#if defined (CONFIG_MACH_AR7240) || defined (CONFIG_MACH_HORNET)
+#if defined (CONFIG_MACH_AR7240) || defined (CONFIG_USB_EHCI_AR9130)
         .name   = "ar7240-ehci",
 #else
         .name   = "ar7100-ehci",

@@ -1,1 +1,0 @@
-cmd_drivers/char/avm_power/avm_power.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/char/avm_power/avm_power.o drivers/char/avm_power/avm_power_file.o drivers/char/avm_power/avm_power_loadcontrol.o drivers/char/avm_power/dectsync.o ; scripts/mod/modpost drivers/char/avm_power/avm_power.o

@@ -39,8 +39,13 @@
 #define ATHR_ERR  1
 #define ATHR_FULL 2
 
+#if HYBRID_VLAN_COMMUNICATE
+#define ATHR_MAX_PORT_ID 6 /* lan ports and cpu port, exclude cpu port */
+#define ATHR_MAX_PORTS_ID 63 /* The maxsize is 0x11111 */
+#else
 #define ATHR_MAX_PORT_ID 5 /* lan ports and cpu port, exclude cpu port */
 #define ATHR_MAX_PORTS_ID 31 /* The maxsize is 0x11111 */
+#endif
 
 #define ATHR_PORT_ID_CHECK(port_id) \
 do { \
@@ -275,14 +280,18 @@ uint32_t
 athr_port_default_vid_set(uint32_t port_id, uint32_t vlan_id)
 {
     uint32_t addr, data;
-
     ATHR_PORT_ID_CHECK(port_id);
     ATHR_VLAN_ID_CHECK(vlan_id);
-
     addr = PORT_BASE_VLAN_ADDR(port_id);
     data = phy->read_mac_reg(addr);
+#ifdef CONFIG_SWITCH_S27
+    data &= 0xf000f000;
+    data |= vlan_id << 16;
+    data |= vlan_id;
+#else
     data &= 0xfffff000;
     data |= vlan_id;
+#endif
     phy->write_mac_reg(addr, data);
 
     return ATHR_OK;
@@ -314,7 +323,9 @@ athr_port_egvlanmode_set(uint32_t port_id, port_1q_egmode_t mode)
 
     return ATHR_OK;
 }
-
+#ifdef CONFIG_SWITCH_S27
+#define PORT_BASE2_VLAN_ADDR(port_id) (0x10c + 0x100 * port_id)
+#endif
 /* Don't forget to enable the ports once the driver has completed the startup.*/
 uint32_t
 athr_port_1qmode_set(uint32_t port_id, BOOL enable)
@@ -323,8 +334,11 @@ athr_port_1qmode_set(uint32_t port_id, BOOL enable)
 
     ATHR_PORT_ID_CHECK(port_id);
 
+#ifdef CONFIG_SWITCH_S27
+    addr = PORT_BASE2_VLAN_ADDR(port_id);
+#else
     addr = PORT_BASE_VLAN_ADDR(port_id);
-
+#endif
     data = phy->read_mac_reg(addr);
     data &= 0x3fffffff;
     if (TRUE == enable) {
@@ -546,7 +560,7 @@ athr_fdb_getentry(mac_addr_t addr)
 uint32_t
 athr_ioctl_vlan_addports(uint32_t vlan_id, uint32_t port_id)
 {
-    uint32_t port_bmap, reg0 = 0, reg1 = 0;
+    uint32_t port_bmap=0, reg0 = 0, reg1 = 0;
     uint32_t ret;
 
     ATHR_VLAN_ID_CHECK(vlan_id);
@@ -578,7 +592,7 @@ athr_ioctl_vlan_addports(uint32_t vlan_id, uint32_t port_id)
 uint32_t
 athr_ioctl_vlan_qos(uint32_t vlan_id, uint32_t vlan_pri, uint32_t *port_map)
 {
-    uint32_t port_bmap, reg0 = 0, reg1 = 0;
+    uint32_t port_bmap=0, reg0 = 0, reg1 = 0;
     uint32_t ret;
 
     ATHR_VLAN_ID_CHECK(vlan_id);
@@ -676,7 +690,7 @@ athr_ioctl_enable_vlan(void)
 {
     int i;
     /* Enable ports [0-4](phy0-3 and cpu port0) */
-    for(i=0;i<5;i++)
+    for(i=0;i<ATHR_MAX_PORT_ID;i++)
         athr_port_1qmode_set(i,1);
 
     return ATHR_OK;
@@ -687,7 +701,7 @@ athr_ioctl_disable_vlan(void)
 {
     int i;
     /* Disable ports [0-4](phy0-3 and cpu port0) */
-    for(i=0;i<5;i++)
+    for(i=0;i<ATHR_MAX_PORT_ID;i++)
         athr_port_1qmode_set(i,0);
 
     return ATHR_OK;
@@ -718,6 +732,37 @@ athr_set_vlan_phy_ops(void *arg)
    assert(phy);
 }
 
+int 
+athr_plc_dmac_change(athr_gmac_t *mac, struct sk_buff *skb)
+{
+    int ret = 0;
+    struct ethhdr *eh;
+    unsigned short ethertype;
+    struct net_device *dev;
+    unsigned char dmac[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    unsigned char smac[] = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x01};
+
+    eh = (struct ethhdr *) skb->data;
+                                     
+    if(unlikely(!memcmp(smac, eh->h_source, ETH_ALEN) &&
+                !memcmp(dmac, eh->h_dest, ETH_ALEN))) {
+        /* Check VLAN tag */
+        if(unlikely(skb->data[0x0C] == 0x81 && skb->data[0x0D] == 0x00)) {
+            ethertype = *(unsigned short *)(skb->data + 0x10);
+        } else {
+            ethertype = eh->h_proto;
+        }
+                               
+        if(likely(ethertype == __constant_htons(0x88E1))){
+            printk(KERN_DEBUG "change the PLC broadcast target mac\n");
+            dev = mac->mac_dev;
+            memcpy(eh->h_dest, dev->dev_addr, ETH_ALEN);
+        }
+    }
+out:
+    return ret;
+}
+
 extern int ignore_packet_inspection;
 void 
 athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
@@ -730,7 +775,11 @@ athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
     if (mac_has_flag(mac,ATHR_S26_HEADER) && (mac->mac_unit == 1))
     {
         int offset = 14;
-        if((skb->data[2]==0x33)&&(skb->data[3]==0x33)){ /* multicast mac address */
+
+#if defined(CONFIG_IPV6)
+        if(ignore_packet_inspection)
+        {
+            if(unlikely((skb->data[2]==0x33)&&(skb->data[3]==0x33))){ /* multicast mac address */
             /* 
              * If vlan, calculate the offset of the vlan header. 
              */
@@ -763,8 +812,9 @@ athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
                 }else if(skb->data[offset]==0x3a){ 
                     /* 0x3a for ICMPv6 */
                     offset += 8;
-                    if((skb->data[offset]==0x82)|| (skb->data[offset]==0x8f)){
-                        /* 0x82 Multicast Listener Query Message, 0x8f Multicast Listener Report Message */
+                    if((skb->data[offset]==0x82)|| (skb->data[offset]==0x8f)||(skb->data[offset]==0x83)||(skb->data[offset]==0x84)){
+                        /* 0x82 Multicast Listener Query Message(V2), 0x8f Multicast Listener Report Message(v2) */
+                        /* 0x83 Multicast Listener Report Message(V1), 0x84 Multicast Listener Listen done Message */
                         struct icmp6hdr *igh;
                         igh =(struct icmp6hdr *)(skb->data + offset); 
                         igh->icmp6_cksum = 0x7d50|(skb->data[0] & 0xf);
@@ -772,8 +822,10 @@ athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
                 }
             }
         }
+     }
+#endif
         if(ignore_packet_inspection){
-            if((skb->data[2]==0x01)&&(skb->data[3]==0x00)&&(skb->data[4]==0x5e)){
+            if(unlikely((skb->data[2]==0x01)&&(skb->data[3]==0x00)&&(skb->data[4]==0x5e))){
     
                 /* 
                  * If vlan, calculate the offset of the vlan header. 
@@ -814,6 +866,31 @@ athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
         }
      }
 }
+void 
+athr_add_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb)
+{
+#if defined(CONFIG_IPV6)
+    mac_addr_t addr;
+    if(ignore_packet_inspection)
+    {
+        if ((mac->mac_unit == 1))
+        {
+            if(unlikely((skb->data[0]==0x33)&&(skb->data[1]==0x33)&&(skb->data[2]==0xff))){ /* neighbor solicit mac address */
+                    addr.uc[0] = skb->data[0];
+                    addr.uc[1] = skb->data[1];
+                    addr.uc[2] = skb->data[2];
+                    addr.uc[3] = skb->data[3];
+                    addr.uc[4] = skb->data[4];
+                    addr.uc[5] = skb->data[5];
+                    athr_fdb_add(addr, 0x1f, 0);
+                    printk("athr_add_igmp_pkg::S26_ARL_ADD,mac:[%x.%x.%x.%x.%x.%x] port[%x] drop %d\n",
+                        addr.uc[0],addr.uc[1],addr.uc[2],addr.uc[3],addr.uc[4],addr.uc[5],0x1f,0);
+            }
+        }
+    }
+#endif
+}
+
 int athr_vlan_ctrls(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
     struct eth_cfg_params *ethcfg = (struct eth_cfg_params *) ifr->ifr_data;
@@ -826,9 +903,13 @@ int athr_vlan_ctrls(struct net_device *dev, struct ifreq *ifr, int cmd)
     unsigned int vlan_value = ethcfg->val;
     unsigned short vlan_id = vlan_value >> 16;
     unsigned short mode = vlan_value >> 16;
+#if HYBRID_VLAN_COMMUNICATE
+    unsigned short vlan_port = vlan_value & 0x3f;
+#else
     unsigned short vlan_port = vlan_value & 0x1f;
+#endif
     unsigned int flag = 0;
-
+    uint32_t ar7240_revid;
     cmd = ethcfg->cmd;
 
     switch (cmd) {
@@ -896,28 +977,13 @@ int athr_vlan_ctrls(struct net_device *dev, struct ifreq *ifr, int cmd)
             }
 
             break;
-        case ATHR_LINK_GETSTAT:
-            if (vlan_port > 4) { /* if port=WAN */
+        case ATHR_LINK_GETSTAT: {
                 int fdx, phy_up;
                 athr_phy_speed_t speed;
 
-                athr_gmac_get_link_st(mac0, &phy_up, &fdx, &speed, 4);
+            athr_gmac_get_link_st(mac0, &phy_up, &fdx, &speed, vlan_port);
                 ifr->ifr_ifru.ifru_ivalue = (speed << 16 | fdx << 8 | phy_up);
-
-                printk("athr_gmac::LINK_GETSTAT portno WAN is %x.\n",
-                     ifr->ifr_ifru.ifru_ivalue);
-
-            } else if (vlan_port > 0) {
-                flag = phy->is_alive(vlan_port - 1);
-                ifr->ifr_ifru.ifru_ivalue = flag;
-
-                printk("athr_gmac::LINK_GETSTAT portno %d is %s.\n",
-                     vlan_port, flag ? "up" : "down");
-
-            } else {
-                ifr->ifr_ifru.ifru_ivalue = 1;
             }
-            /* PHY 0-4 <---> port 1-5 in user space. */
             break;
         case ATHR_ARL_ADD:
             ret = athr_fdb_add(arl->mac_addr, arl->port_map, arl->sa_drop);
@@ -943,6 +1009,57 @@ int athr_vlan_ctrls(struct net_device *dev, struct ifreq *ifr, int cmd)
             printk("athr_gmac::_MCAST_CLR --- %s.\n",
                    vlan_value ? "enable Multicast" : "disable Multicast");
             break;
+#ifdef CONFIG_AR7240_S26_VLAN_IGMP            
+        case ATHR_S26_RD_PHY: 
+            ar7240_reg_rd(AR7242_ETH_XMII_CONFIG);
+            if(ethcfg->portnum != 0xf)
+                ethcfg->val = s26_rd_phy(mac->mac_unit,ethcfg->portnum,ethcfg->phy_reg);
+            else
+                ethcfg->val = athrs26_reg_read(ethcfg->phy_reg);
+            break;
+        
+        case ATHR_S26_WR_PHY:
+            if(ethcfg->portnum != 0xf)
+                s26_wr_phy(mac->mac_unit,ethcfg->portnum,ethcfg->phy_reg,ethcfg->val);
+            else
+                athrs26_reg_write(ethcfg->phy_reg,ethcfg->val);
+            break;
+        case ATHR_S26_FORCE_PHY:
+            printk("Duplex %d\n",ethcfg->duplex);
+            if(ethcfg->phy_reg < ATHR_PHY_MAX) {
+                if(ethcfg->val == 10) {
+                    printk("Forcing 10Mbps %s on port:%d \n",
+                         dup_str[ethcfg->duplex],(ethcfg->phy_reg));
+                    athrs26_force_10M(ethcfg->phy_reg,ethcfg->duplex);
+                }else if(ethcfg->val == 100) {
+                    printk("Forcing 100Mbps %s on port:%d \n",
+                         dup_str[ethcfg->duplex],(ethcfg->phy_reg));
+                    athrs26_force_100M(ethcfg->phy_reg,ethcfg->duplex);
+                }else if(ethcfg->val == 0) {
+                    printk("Enabling Auto Neg on port:%d \n",(ethcfg->phy_reg));
+                    ar7240_revid = ar7240_reg_rd(AR7240_REV_ID) & AR7240_REV_ID_MASK;
+
+                    if(ar7240_revid == AR7240_REV_1_0) {
+                        s26_wr_phy(mac->mac_unit,ethcfg->phy_reg,ATHR_DEBUG_PORT_ADDRESS,0x0);
+                        s26_wr_phy(mac->mac_unit,ethcfg->phy_reg,ATHR_DEBUG_PORT_DATA,0x2ee);
+                        s26_wr_phy(mac->mac_unit,ethcfg->phy_reg,ATHR_DEBUG_PORT_ADDRESS,0x3);
+                        s26_wr_phy(mac->mac_unit,ethcfg->phy_reg,ATHR_DEBUG_PORT_DATA,0x3a11);
+                    }
+                    s26_wr_phy(mac->mac_unit,ethcfg->phy_reg,ATHR_PHY_CONTROL,0x9000);
+               }else
+                   return -EINVAL;
+
+               /*if(ATHR_ETHUNIT(ethcfg->phy_reg) == ENET_UNIT_WAN) {
+                   if(mac_has_flag(ag7240_macs[ENET_UNIT_LAN],ETH_SWONLY_MODE))
+                       ag7240_check_link(ag7240_macs[ENET_UNIT_LAN],ethcfg->phy_reg);
+                   else
+                       ag7240_check_link(ag7240_macs[0],ethcfg->phy_reg);
+               }else{ 
+                   ag7240_check_link(ag7240_macs[1],ethcfg->phy_reg);
+               }*/
+            break;
+            }
+#endif
         default:
             break;
     }

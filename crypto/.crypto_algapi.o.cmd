@@ -1,1 +1,0 @@
-cmd_crypto/crypto_algapi.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o crypto/crypto_algapi.o crypto/algapi.o crypto/scatterwalk.o crypto/proc.o ; scripts/mod/modpost crypto/crypto_algapi.o

@@ -1573,7 +1573,7 @@ static inline int skb_network_offset(const struct sk_buff *skb)
  * and wireless, but only for new allocations
  */
 #ifndef NET_SKB_PAD
-#if defined (CONFIG_AR9) || defined (CONFIG_VR9)
+#if defined (CONFIG_AR9) || defined (CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
 #define NET_SKB_PAD     64
 #else
 #define NET_SKB_PAD	32
@@ -2388,6 +2388,15 @@ extern uint32_t (*athrs_hw_nat_get_wan_ip_addr_hook)(void);
 #define ATHR_ENABLE_NF_NAT_FIREWALL(skb, flags)  /* Do nothing */
 
 #endif /* CONFIG_ATHRS_HW_NAT */
+
+#ifdef CONFIG_AVM_PA
+static inline void avm_pa_add_local_session(PKT *pkt, struct sock *sk)
+{
+   struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
+   if (info->ptype_pid_handle && info->is_accelerated == 0)
+      _avm_pa_add_local_session(pkt, sk);
+}
+#endif
 
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

@@ -1,1 +1,0 @@
-cmd_fs/lockd/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o fs/lockd/built-in.o fs/lockd/lockd.o ; scripts/mod/modpost fs/lockd/built-in.o

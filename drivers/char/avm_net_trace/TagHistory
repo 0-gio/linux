@@ -1,6 +1,14 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.5-r29-trunk-ifacename_strlen_increased
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Enh - Stringlaenge des Interfacenamens eines Net Trace Devices auf 32 vergroessert.
+Enh - Minor 0 nur noch fuer die Abfrage der registrierten Net Trace Devices verwenden.
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.4-r25-trunk-prepared_for_new_capture
 | Erzeugt mit SVN-Tagger Version 3.56.
 +----------------------------------------------------------------------+

@@ -1,1 +1,0 @@
-cmd_fs/squashfs/squashfs.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o fs/squashfs/squashfs.o fs/squashfs/inode.o fs/squashfs/squashfs2_0.o fs/squashfs/LzmaDecode.o ; scripts/mod/modpost fs/squashfs/squashfs.o

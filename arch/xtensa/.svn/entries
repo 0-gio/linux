@@ -1,88 +1,0 @@
-10
-
-dir
-5074
-svn://embeddedvm/home/SVN/ar7/kernel-2.6/branches/kernel-2.6.32/kernel/linux-2.6.32/arch/xtensa
-svn://embeddedvm/home/SVN/ar7/kernel-2.6
-
-
-
-2010-09-02T10:10:37.757567Z
-3863
-cbuettner
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-3b6c1873-b600-0410-9f03-974c5df25730
-
-kernel
-dir
-
-Kconfig
-file
-
-
-
-
-2011-01-24T12:15:40.000000Z
-64e24e77e424408cd98e25fb8d57f820
-2010-04-08T11:00:21.808643Z
-3185
-mpommerenke
-
-boot
-dir
-
-include
-dir
-
-Kconfig.debug
-file
-
-
-
-
-2011-01-24T12:15:40.000000Z
-22cba7b5049f9dc34fa757e3d842cca0
-2010-04-08T11:00:21.808643Z
-3185
-mpommerenke
-
-lib
-dir
-
-platforms
-dir
-
-variants
-dir
-
-configs
-dir
-
-mm
-dir
-
-Makefile
-file
-
-
-
-
-2011-01-24T12:15:40.000000Z
-17d14fb90c7f96dbf17d02ced1f21acf
-2010-04-08T11:00:21.808643Z
-3185
-mpommerenke
-

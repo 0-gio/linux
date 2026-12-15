@@ -6,13 +6,31 @@
 union _ath_mbox_fifo_status {
     struct __ath_mbox_fifo_status {
 #ifdef __BIG_ENDIAN
-        unsigned int reserved:            28;
-        volatile unsigned int empty:       2;       /*--- mbox0/mbox1 Tx-Mailbox-Status ---*/
-        volatile unsigned int full:        2;       /*--- mbox0/mbox1 Rx-Mailbox-Status ---*/
+        unsigned int reserved1:           29;
+        volatile unsigned int empty:       1;       /*--- mbox0 Tx-Fifo is empty ---*/
+        volatile unsigned int reserved2:   1;       
+        volatile unsigned int full:        1;       /*--- mbox0 Tx-Fifo is full  ---*/
 #else/*--- #ifdef __BIG_ENDIAN ---*/
-        volatile unsigned int full:        2;       /*--- mbox0/mbox1 Rx-Mailbox-Status ---*/
-        volatile unsigned int empty:       2;       /*--- mbox0/mbox1 Tx-Mailbox-Status ---*/
-        unsigned int reserved:            28;
+        volatile unsigned int full:        1;       /*--- mbox0 Tx-Fifo is full  ---*/
+        volatile unsigned int reserved1:   1;       
+        volatile unsigned int empty:       1;       /*--- mbox0 Tx-Fifo is empty ---*/
+        unsigned int reserved2:           29;
+#endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
+    } Bits;
+    volatile unsigned int Register;
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+union _ath_mbox_slic_fifo_status {
+    struct __ath_mbox_slic_fifo_status {
+#ifdef __BIG_ENDIAN
+        unsigned int reserved:            30;
+        volatile unsigned int empty:       1;       /*--- slic mbox Tx-Fifo is empty ---*/
+        volatile unsigned int full:        1;       /*--- slic mbox Tx-Fifo is full  ---*/
+#else/*--- #ifdef __BIG_ENDIAN ---*/
+        volatile unsigned int full:        1;       /*--- slic mbox Tx-Fifo is full  ---*/
+        volatile unsigned int empty:       1;       /*--- slic mbox Tx-Fifo is empty ---*/
+        unsigned int reserved:            30;
 #endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
     } Bits;
     volatile unsigned int Register;
@@ -22,21 +40,21 @@ union _ath_mbox_fifo_status {
 union _ath_mbox_dma_policy {
     struct __ath_mbox_dma_policy {
 #ifdef __BIG_ENDIAN
-        unsigned int reserved:            20;
-        volatile unsigned int tx_fifo_tresh1:  4;   /*--- treshhold (32 bit) for Tx Chain1 ---*/
-        volatile unsigned int tx_fifo_tresh0:  4;   /*--- treshhold (32 bit) for Tx Chain0 ---*/
-        volatile unsigned int tx_quantum:  1;       /*--- 1: prio choice forcable after completion of every descriptor ---*/
-        volatile unsigned int tx_order:    1;       /*--- 1: strict prio 0: round robin ---*/
-        volatile unsigned int rx_quantum:  1;       /*--- 1: prio choice forcable after completion of every descriptor ---*/
-        volatile unsigned int rx_order:    1;       /*--- 1: strict prio 0: round robin ---*/
+        unsigned int reserved1:              20;
+        volatile unsigned int tx_16bit_swap:  1; /*--- if set, will swap bytes within a 16-bit word in the tx direction ---*/
+        volatile unsigned int rx_16bit_swap:  1; /*--- if set, will swap bytes within a 16-bit word in the rx direction ---*/
+        volatile unsigned int tx_end_swap:    1; /*--- 1: is set, will swap bytes in a 32 bit word in the rx-direction ---*/
+        volatile unsigned int rx_end_swap:    1; /*--- 1: is set, will swap bytes in a 32 bit word in the rx-direction ---*/
+        volatile unsigned int tx_fifo_tresh0: 4; /*--- treshhold (32 Bit) for Tx Chain0 ---*/
+        volatile unsigned int reserved2:      4;      
 #else/*--- #ifdef __BIG_ENDIAN ---*/
-        volatile unsigned int rx_order:    1;       /*--- 1: strict prio 0: round robin ---*/
-        volatile unsigned int rx_quantum:  1;       /*--- 1: prio choice forcable after completion of every descriptor ---*/
-        volatile unsigned int tx_order:    1;       /*--- 1: strict prio 0: round robin ---*/
-        volatile unsigned int tx_quantum:  1;       /*--- 1: prio choice forcable after completion of every descriptor ---*/
-        volatile unsigned int tx_fifo_tresh0:  4;   /*--- treshhold (32 bit) for Tx Chain0 ---*/
-        volatile unsigned int tx_fifo_tresh1:  4;   /*--- treshhold (32 bit) for Tx Chain1 ---*/
-        unsigned int reserved:            20;
+        volatile unsigned int reserved2:      4;      
+        volatile unsigned int tx_fifo_tresh0: 4; /*--- treshhold (32 Bit) for Tx Chain0 ---*/
+        volatile unsigned int rx_end_swap:    1; /*--- if set, will swap bytes in a 32 bit word in the rx-direction ---*/
+        volatile unsigned int tx_end_swap:    1; /*--- if set, will swap bytes in a 32 bit word in the rx-direction ---*/
+        volatile unsigned int rx_16bit_swap:  1; /*--- if set, will swap bytes within a 16-bit word in the rx direction ---*/
+        volatile unsigned int tx_16bit_swap:  1; /*--- if set, will swap bytes within a 16-bit word in the tx direction ---*/
+        unsigned int reserved1:               20;
 #endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
     } Bits;
     volatile unsigned int Register;
@@ -47,15 +65,32 @@ union _ath_mbox_dma_policy {
 union _ath_mbox_frame {
     struct __ath_mbox_frame {
 #ifdef __BIG_ENDIAN
-        unsigned int reserved:            29;
+        unsigned int reserved1:           29;
         volatile unsigned int rx_eom:      1;  /*--- end of message marker ---*/
-        volatile unsigned int reserved2:   1;   
+        unsigned int reserved2:            1;
         volatile unsigned int rx_som:      1;  /*--- start of message marker   ---*/
 #else/*--- #ifdef __BIG_ENDIAN ---*/
         volatile unsigned int rx_som:      1;    
-        volatile unsigned int reserved2:   1;   
+        unsigned int reserved2:            1;
         volatile unsigned int rx_eom:      1;  
-        unsigned int reserved:            29;
+        unsigned int reserved1:           29;
+#endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
+    } Bits;
+    volatile unsigned int Register;
+};
+/*--------------------------------------------------------------------------------*\
+ * Read-only
+\*--------------------------------------------------------------------------------*/
+union _ath_mbox_slic_frame {
+    struct __ath_mbox_slic_frame {
+#ifdef __BIG_ENDIAN
+        unsigned int reserved:            30;
+        volatile unsigned int rx_eom:      1;  /*--- end of message marker ---*/
+        volatile unsigned int rx_som:      1;  /*--- start of message marker   ---*/
+#else/*--- #ifdef __BIG_ENDIAN ---*/
+        volatile unsigned int rx_som:      1;    
+        volatile unsigned int rx_eom:      1;  
+        unsigned int reserved:            30;
 #endif/*--- #else ---*//*--- #ifdef __BIG_ENDIAN ---*/
     } Bits;
     volatile unsigned int Register;
@@ -164,7 +199,7 @@ struct _ath_mbox_base {
     volatile unsigned int fifo_dummy1;
     volatile unsigned int fifo_dummy2;
     union _ath_mbox_fifo_status fifo_status;
-    union _ath_mbox_fifo_status slic_fifo_status;
+    union _ath_mbox_slic_fifo_status slic_fifo_status;
     union _ath_mbox_dma_policy dma_policy;
     union _ath_mbox_dma_policy slic_dma_policy;
     volatile struct _ath_mbox_dma_descriptor *dma_rx_descriptor_base;   /*--- Bit 2-27 ---*/
@@ -176,7 +211,7 @@ struct _ath_mbox_base {
     volatile struct _ath_mbox_dma_descriptor *slic_dma_tx_descriptor_base;   /*--- Bit 2-27 ---*/
     union _ath_mbox_dma_control slic_dma_tx_control;
     union _ath_mbox_frame mbox_frame;
-    union _ath_mbox_frame slic_mbox_frame;
+    union _ath_mbox_slic_frame slic_mbox_frame;
     union _ath_mbox_fifo_timeout {
         struct __ath_mbox_fifo_timeout {
 #ifdef __BIG_ENDIAN
@@ -246,7 +281,7 @@ static inline void print_ath_mbox_register(const char *prefix, unsigned int mask
     if(mask & 0x1) {
         printk("%s\n"
            "FIFO_STATUS(%p)      %08x empty: %x full: %x\n"
-           "DMA_POLICY(%p )      %08x tresh0/1 %x/%x tx/rx_qantum %x/%x tx/rx_order %x/%x\n"
+           "DMA_POLICY(%p )      %08x tresh0 %x tx/rx_end_swap %x/%x tx/rx_16bit_swap %x/%x\n"
            "RX/TX_DESCRIPTOR(%p) %p/%p\n"
            "RX/TX_CONTROL(%p)    %08x/%08x resume %x/%x start %x/%x stop %x/%x\n"
            "MBOX_FRAME(%p)       %08x rx_eom %x rx_som %x\n"     
@@ -254,9 +289,9 @@ static inline void print_ath_mbox_register(const char *prefix, unsigned int mask
            "MBOX_INT_ENABLE(%p)  %08x rx_dma %x tx_dma_eom %x tx_dma %x tx_ovr %x rx_udr %x tx_not_empty %x rx_not_full %x\n"     
                ,prefix ? prefix : "",
                 M_ATH_ADDR(fifo_status), *M_ATH_ADDR(fifo_status), M_ATH_FIELD2(fifo_status, empty, full),
-                M_ATH_ADDR(dma_policy), *M_ATH_ADDR(dma_policy), M_ATH_FIELD2(dma_policy, tx_fifo_tresh0, tx_fifo_tresh1),
-                M_ATH_FIELD2(dma_policy, tx_quantum, rx_quantum),
-                M_ATH_FIELD2(dma_policy, tx_order, rx_order),
+                M_ATH_ADDR(dma_policy), *M_ATH_ADDR(dma_policy), M_ATH_FIELD(dma_policy, tx_fifo_tresh0),
+                M_ATH_FIELD2(dma_policy, tx_end_swap, rx_end_swap),
+                M_ATH_FIELD2(dma_policy, tx_16bit_swap, rx_16bit_swap),
                 &pm->dma_rx_descriptor_base,
                 pm->dma_rx_descriptor_base, pm->dma_tx_descriptor_base,
                 M_ATH_ADDR(dma_rx_control), *M_ATH_ADDR(dma_rx_control), *M_ATH_ADDR(dma_tx_control),
@@ -274,7 +309,7 @@ static inline void print_ath_mbox_register(const char *prefix, unsigned int mask
     if(mask & 0x2) {
         printk("%s\n"
            "SLIC_FIFO_STATUS(%p)     %08x empty: %x full: %x\n"
-           "SLIC_DMA_POLICY(%p)      %08x tresh0/1 %x/%x tx/rx_qantum %x/%x tx/rx_order %x/%x\n"
+           "SLIC_DMA_POLICY(%p)      %08x tresh0 %x tx/rx_end_swap %x/%x tx/rx_16bit_swap %x/%x\n"
            "SLIC_RX/TX_DESCRIPTOR(%p)%p/%p\n"
            "SLIC_RX/TX_CONTROL(%p)   %08x/%08x resume %x/%x start %x/%x stop %x/%x\n"
            "SLIC_MBOX_FRAME(%p)      %08x rx_eom %x rx_som %x\n"     
@@ -283,9 +318,9 @@ static inline void print_ath_mbox_register(const char *prefix, unsigned int mask
                ,prefix ? ((mask & 0x1) ? "" : prefix) : "",
                 M_ATH_ADDR(slic_fifo_status), *M_ATH_ADDR(slic_fifo_status),
                 M_ATH_FIELD2(slic_fifo_status,empty,full),
-                M_ATH_ADDR(slic_dma_policy), *M_ATH_ADDR(slic_dma_policy), M_ATH_FIELD2(slic_dma_policy, tx_fifo_tresh0, tx_fifo_tresh1),
-                M_ATH_FIELD2(slic_dma_policy, tx_quantum, rx_quantum),
-                M_ATH_FIELD2(slic_dma_policy, tx_order, rx_order),
+                M_ATH_ADDR(slic_dma_policy), *M_ATH_ADDR(slic_dma_policy), M_ATH_FIELD(slic_dma_policy, tx_fifo_tresh0),
+                M_ATH_FIELD2(slic_dma_policy, tx_end_swap, rx_end_swap),
+                M_ATH_FIELD2(slic_dma_policy, tx_16bit_swap, rx_16bit_swap),
                 &pm->slic_dma_rx_descriptor_base,
                 pm->slic_dma_rx_descriptor_base, pm->slic_dma_tx_descriptor_base,
                 M_ATH_ADDR(slic_dma_rx_control), *M_ATH_ADDR(slic_dma_rx_control), *M_ATH_ADDR(slic_dma_tx_control),

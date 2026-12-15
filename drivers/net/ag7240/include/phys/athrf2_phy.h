@@ -75,13 +75,14 @@
 #define PHY_LINK_SPEED_CHANGE		     0x4000
 #define PHY_LINK_INTRS			     (PHY_LINK_UP | PHY_LINK_DOWN | PHY_LINK_DUPLEX_CHANGE | PHY_LINK_SPEED_CHANGE)
 
+struct athr_gmac;   /* forward declaration... */
 
 int athr_phy_is_up(int unit);
 int athr_phy_is_fdx(int unit,int phyUnit);
 int athr_phy_speed(int unit,int phyUnit);
-BOOL athr_phy_setup(void  *arg);
+int athr_phy_setup(struct athr_gmac *gmac);
 BOOL athr_phy_is_link_alive(int phyUnit);
-int athrsf2_register_ops(void *arg);
+int athrsf2_register_ops(struct athr_gmac *gmac);
 
 
 #endif

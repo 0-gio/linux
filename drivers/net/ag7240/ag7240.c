@@ -28,13 +28,13 @@ ar7240_set_gmac_caps(void *arg)
 #ifdef CONFIG_ATHEROS_HEADER_EN
     if (mac->mac_unit == 1) {
         if (is_s26())
-           mac_set_flag(mac,ATHR_S26_HEADER);
+           mac_set_flag(mac,ATHR_S26_HEADER | ATHR_HEADER_ENABLED);
         if (is_s27())
-           mac_set_flag(mac,ATHR_S27_HEADER);
+           mac_set_flag(mac,ATHR_S27_HEADER | ATHR_HEADER_ENABLED);
     }
 
     if (is_s16())
-        mac_set_flag(mac,ATHR_S16_HEADER);
+        mac_set_flag(mac,ATHR_S16_HEADER | ATHR_HEADER_ENABLED);
 #endif        
 
 #ifdef CONFIG_ATHR_VLAN_IGMP
@@ -88,26 +88,12 @@ ar7240_set_gmac_caps(void *arg)
 #else
     mac_set_flag(mac,ATHR_RX_POLL);
 #endif
-    mac_set_flag(mac,ETH_LINK_INTERRUPT);
 
     if (mac->mac_unit == 1 && !is_ar7242()) {
        mac_set_flag(mac,ETH_FORCE_SPEED);
        mac->forced_speed = ATHR_PHY_SPEED_1000T;
     }
-    if (mac->mac_unit == 0 && (is_f1e() || 
-           is_ar7242() || is_emu() || is_s16()) )  {
-        mac_set_flag(mac,ETH_LINK_POLL);
-        mac_clear_flag(mac,ETH_LINK_INTERRUPT);
-    }
 
-    if (mac_has_flag(mac,ATHR_S26_HEADER)  || 
-         mac_has_flag(mac,ATHR_S27_HEADER) || 
-         mac_has_flag(mac,ATHR_S16_HEADER)) {
- 
-         mac_set_flag(mac,ATHR_HEADER_ENABLED);
-
-    }
-         
     return 0;
 }
 #ifdef CONFIG_SET_GMAC_PLL

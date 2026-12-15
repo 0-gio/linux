@@ -2,8 +2,8 @@
 
 /* ioctl numbers for i2s driver */
 
-#define NUM_DESC	    4
-#define I2S_BUF_SIZE	192
+#define NUM_DESC	    160
+#define I2S_BUF_SIZE	24
 
 #define I2S_VOLUME      _IOW('N', 0x20, int)
 #define I2S_FREQ        _IOW('N', 0x21, int)

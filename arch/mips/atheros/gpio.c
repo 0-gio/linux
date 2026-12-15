@@ -28,7 +28,8 @@
 
 
 struct _hw_gpio_irqhandle *ath_avm_gpio_first_handle;
-
+static struct _gpio_function *current_gpio_table;
+static unsigned int current_gpio_table_size;
 unsigned int ath_gpio_int_both_edge;
 
 
@@ -55,8 +56,7 @@ void ath_gpio_config_input(int gpio)
 void ath_gpio_out_val(int gpio, int val) {
     if (val & 0x1) {
         ath_reg_rmw_set(ATH_GPIO_OUT, (1 << gpio));
-    }
-    else {
+	} else {
         ath_reg_rmw_clear(ATH_GPIO_OUT, (1 << gpio));
     }
 }
@@ -366,9 +366,8 @@ static inline void ath_avm_gpio_outfunction_set(unsigned int gpio_pin, int func)
 \*------------------------------------------------------------------------------------------*/
 void ath_avm_gpio_init_functions(void)
 {
-    unsigned int hwrev, pin, i, inaddr;
+    unsigned int hwrev, pin, i;
     char *s, *p;
-    struct _gpio_function *gpio_table = NULL;
 
     s = prom_getenv("HWRevision");
     if (s) {
@@ -380,7 +379,8 @@ void ath_avm_gpio_init_functions(void)
 
     for(i = 0; i < sizeof(gpio_func_tables)/sizeof(struct _gpio_func_table); i++) {
         if(gpio_func_tables[i].hwrev == hwrev) {
-            gpio_table = gpio_func_tables[i].table;
+            current_gpio_table      = gpio_func_tables[i].table;
+            current_gpio_table_size = gpio_func_tables[i].size; 
             break;
         }
 
@@ -400,18 +400,18 @@ void ath_avm_gpio_init_functions(void)
     }
 	printk("[%s] Setting gpio functions for HWRevision %d\n", __FUNCTION__, hwrev);
 #endif
-    for(pin = 0; pin < gpio_func_tables[i].size; pin++) {
-        if(gpio_table[pin].func == IGNORE_FUNCTION)
+    for(pin = 0; pin < current_gpio_table_size; pin++) {
+        if(current_gpio_table[pin].func == IGNORE_FUNCTION)
             continue;
 
         if(pin < 4)
             ath_reg_rmw_set(ATH_GPIO_FUNCTIONS, ATH_GPIO_FUNCTION_JTAG_DISABLE);
 
-        if(gpio_table[pin].dir == GPIO_INPUT_PIN) {
-            ath_avm_gpio_infunction_set(pin, gpio_table[pin].func);
+        if(current_gpio_table[pin].dir == GPIO_INPUT_PIN) {
+            ath_avm_gpio_infunction_set(pin, current_gpio_table[pin].func);
             ath_gpio_config_input(pin);
         } else {
-            ath_avm_gpio_outfunction_set(pin, gpio_table[pin].func);
+            ath_avm_gpio_outfunction_set(pin, current_gpio_table[pin].func);
             ath_gpio_config_output(pin);
         }
     }
@@ -426,10 +426,12 @@ int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mo
 #ifdef CONFIG_MACH_AR724x
     unsigned int bits = 0;
     unsigned int bits2 = 0;
+#elif defined(CONFIG_MACH_AR934x)
+    unsigned int function = NO_FUNCTION;
 #endif
 
-	switch (gpio_pin) {
 #ifdef CONFIG_MACH_AR724x
+	switch (gpio_pin) {
 		case 0:
 			/* SPI Chip select on GPIO_0 [Bit 13] */
 			bits |= ATH_GPIO_FUNCTION_SPI_CS_0_EN; 
@@ -496,125 +498,9 @@ int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mo
 			/* Enables I2C LED on GPIO_14 - 16 [FUNC_2 Bit 1] */
             bits2 |= ATH_GPIO_FUNCTION_2_I2S_ON_LED;
 			break;
-#elif defined(CONFIG_MACH_AR934x)
-#if 0
-		case 12: {   
-            /*--- ath_avm_gpio_infunction_set(pin, (pin_dir == GPIO_INPUT_PIN) ? XXX : NO_FUNCTION); ---*/
-            /*--- ath_avm_gpio_outfunction_set(pin, (pin_dir == GPIO_OUTPUT_PIN) ? XXX : NO_FUNCTION); ---*/
-
-            /*--- /infunc ---*/
-            int func4in_val  = ath_reg_rd(ATH_GPIO_IN_ENABLE4) & ~ATH_GPIO_IN_ENABLE4_SLIC_PCM_FS_IN(0xFF) ;
-            int func3out_val = ath_reg_rd(ATH_GPIO_OUT_FUNCTION3) & ~ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_12(0xFF);
-
-            ath_infunction_clear(gpio_pin);
-            if(pin_dir == GPIO_INPUT_PIN)  { /*--- SLIC_FSC (IN) ---*/
-                ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val);  /*--- no output  ---*/
-                ath_reg_wr(ATH_GPIO_IN_ENABLE4, func4in_val | ATH_GPIO_IN_ENABLE4_SLIC_PCM_FS_IN(gpio_pin));
-                ath_gpio_config_input( gpio_pin );
-            } else { /*--- SLIC_FSC (OUT) ---*/
-                ath_reg_wr(ATH_GPIO_IN_ENABLE4, func4in_val);  /* no input */
-                if(pin_mode != GPIO_PIN) {
-                    ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val | ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_12(5));
-                    ath_gpio_config_output( gpio_pin );
-                }
-            }
-            break;
-        }
-		case 13:  {  
-            int func1in_val  = ath_reg_rd(ATH_GPIO_IN_ENABLE1) & ~ATH_GPIO_IN_ENABLE1_SLIC_PCM_DCL(0xFF) ;
-            int func3out_val = ath_reg_rd(ATH_GPIO_OUT_FUNCTION3) & ~ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_13(0xFF);
-
-            ath_infunction_clear(gpio_pin);
-            if(pin_dir == GPIO_INPUT_PIN)  { /*--- SLIC_DCL (IN) ---*/
-                ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val); /*--- no output  ---*/
-                ath_reg_wr(ATH_GPIO_IN_ENABLE1, func1in_val | ATH_GPIO_IN_ENABLE1_SLIC_PCM_DCL(gpio_pin));
-                ath_gpio_config_input( gpio_pin );
-            } else { /*--- SLIC_DCL (OUT) ---*/
-                int func1in_val  = ath_reg_rd(ATH_GPIO_IN_ENABLE1) & ~ATH_GPIO_IN_ENABLE1_SLIC_PCM_DCL(0xFF) ;
-                ath_reg_wr(ATH_GPIO_IN_ENABLE1, func1in_val); /* no input */
-                if(pin_mode != GPIO_PIN) {
-                    ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val | ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_13(6));
-                    ath_gpio_config_output( gpio_pin );
-                }
-            }
-            break;
-        }
-		case 14: {   /*--- SLIC_DO  (OUT)---*/
-            int func3out_val = ath_reg_rd(ATH_GPIO_OUT_FUNCTION3) & ~ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_14(0xFF);
-            ath_infunction_clear(gpio_pin);
-            if(pin_mode != GPIO_PIN) {
-                func3out_val |= ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_14(0x4); /*--- program as SLIC_DATA_OUT ---*/
-                ath_gpio_config_output( gpio_pin );
-            }
-            ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val);
-            break;
-        }
-		case 15: {  
-            int func4in_val  = ath_reg_rd(ATH_GPIO_IN_ENABLE4) & ~ATH_GPIO_IN_ENABLE4_SLIC_DATA_IN(0xFF);
-            int func3out_val = ath_reg_rd(ATH_GPIO_OUT_FUNCTION3) & ~ATH_GPIO_OUT_FUNCTION3_ENABLE_GPIO_15(0xFF);
-
-            ath_infunction_clear(gpio_pin);
-            if(pin_dir == GPIO_INPUT_PIN)  {  /*--- SLIC_DI (IN)---*/
-                ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, func3out_val);  /*--- no output  ---*/
-                ath_reg_wr(ATH_GPIO_IN_ENABLE4, func4in_val | ATH_GPIO_IN_ENABLE4_SLIC_DATA_IN(gpio_pin));
-                ath_gpio_config_input( gpio_pin );
-            } else { /*--- SLIC_DI (OUT)---*/
-                ath_reg_wr(ATH_GPIO_IN_ENABLE4, func4in_val); /* no input */
-                ath_gpio_config_output( gpio_pin );
-            }
-            break;
-       }
-#endif
-            /*--- avm (mbahr): ---*/
-		case 12:
-            if(pin_dir == GPIO_INPUT_PIN) {
-                ath_avm_gpio_infunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                             : GPIO_IN_SLIC_PCM_FS);
-                ath_gpio_config_input( gpio_pin );
-            } else {
-                ath_avm_gpio_outfunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                              : GPIO_OUT_SLIC_PCM_FS);
-                ath_gpio_config_output( gpio_pin );
-            }
-            break;
-		case 13:
-            if(pin_dir == GPIO_INPUT_PIN) {
-                /*--- IN: SLIC_PCM_DCL (Doppelfunktion mit I2S_MCLK) ---*/
-                ath_avm_gpio_infunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                             : GPIO_IN_I2S_MCLK); 
-                ath_gpio_config_input( gpio_pin );
-            } else {
-                ath_avm_gpio_outfunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                              : GPIO_OUT_SLIC_PCM_CLK);
-                ath_gpio_config_output( gpio_pin );
-            }
-            break;
-		case 14:
-            /*--- SLIC_DO  (OUT)---*/
-            if(pin_dir == GPIO_INPUT_PIN) {
-                ath_avm_gpio_infunction_set(gpio_pin, NO_FUNCTION);
-                ath_gpio_config_input( gpio_pin );
-            } else {
-                ath_avm_gpio_outfunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                              : GPIO_OUT_SLIC_DATA_OUT);
-                ath_gpio_config_output( gpio_pin );
-            }
-            break;
-		case 15:
-            if(pin_dir == GPIO_INPUT_PIN) {
-                ath_avm_gpio_infunction_set(gpio_pin, (pin_mode == GPIO_PIN) ? NO_FUNCTION
-                                                                             : GPIO_IN_SLIC_DATA_IN);
-                ath_gpio_config_input( gpio_pin );
-            } else {
-                ath_avm_gpio_outfunction_set(gpio_pin, NO_FUNCTION);
-                ath_gpio_config_output( gpio_pin );
-            }
-            break;
-#endif
 		default:
 			return -1;
 	}
-#ifdef CONFIG_MACH_AR724x
 	if ( pin_mode == GPIO_PIN ) {
         if(bits)
     		ath_reg_rmw_clear(ATH_GPIO_FUNCTIONS, bits);
@@ -626,6 +512,39 @@ int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mo
         if(bits2)
 		    ath_reg_rmw_set(ATH_GPIO_FUNCTION_2, bits2);
 	}
+#elif defined(CONFIG_MACH_AR934x)
+    /*--- die rein generische Loesung:  ---*/
+    switch(pin_mode) {
+        /*--- Sonderfaelle: ---*/
+        case FUNCTION_TDM_FS:  
+            function = (pin_dir == GPIO_INPUT_PIN) ? GPIO_IN_SLIC_PCM_FS : GPIO_OUT_SLIC_PCM_FS;
+            break;
+        case FUNCTION_TDM_CLK: 
+             /*--- IN: SLIC_PCM_DCL (Doppelfunktion mit I2S_MCLK) ---*/
+             function = (pin_dir == GPIO_INPUT_PIN) ? GPIO_IN_I2S_MCLK : GPIO_OUT_SLIC_PCM_CLK; 
+             break;
+        /*--- Funktion aus der hw-gpio-table  ---*/
+        case FUNCTION_PIN: 
+            if((current_gpio_table_size > gpio_pin) &&
+               (current_gpio_table[gpio_pin].func != IGNORE_FUNCTION)) {
+                function =  current_gpio_table[gpio_pin].func;
+            }
+            if(function == NO_FUNCTION) {
+                printk(KERN_ERR "%s: error: no function-mode in gpio_table (%d)\n", __func__, gpio_pin);
+            }
+            break;
+        case GPIO_PIN: break;
+        default:
+            printk(KERN_ERR "%s: error: no configuration exist for pin_mode=%d\n", __func__, pin_mode);
+            break;
+    }
+    if(pin_dir == GPIO_INPUT_PIN) {
+        ath_avm_gpio_infunction_set(gpio_pin, function);
+        ath_gpio_config_input(gpio_pin);
+    } else {
+        ath_avm_gpio_outfunction_set(gpio_pin, function);
+        ath_gpio_config_output(gpio_pin);
+    }
 #endif /*--- #ifdef CONFIG_MACH_AR724x ---*/
 
 	return 0;
@@ -635,8 +554,8 @@ int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mo
 \*------------------------------------------------------------------------------------------*/
 int ath_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir)
 {
-    printk("[%s] gpio=%u as %s direction=%s\n", __FUNCTION__, gpio_pin, 
-            pin_mode == GPIO_PIN       ? "gpio"  : "function",
+    printk("[%s] gpio=%u as %s(%d) direction=%s\n", __FUNCTION__, gpio_pin, 
+            pin_mode == GPIO_PIN       ? "gpio"  : "function", pin_mode,
             pin_dir  == GPIO_INPUT_PIN ? "input" : "output");
 
 	ath_gpio_setup_pin_mode(gpio_pin, pin_mode, pin_dir);

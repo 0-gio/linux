@@ -659,7 +659,7 @@ static int already_uses(struct module *a, struct module *b)
 int use_module(struct module *a, struct module *b)
 {
 	struct module_use *use;
-	int no_warn, err;
+	int no_warn __maybe_unused__, err;
 
 	if (b == NULL || already_uses(a, b)) return 1;
 

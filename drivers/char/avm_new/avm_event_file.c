@@ -330,6 +330,7 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id) {
 
         D = (struct _avm_event_data *)avm_event_alloc_data();
         if(D == NULL) {
+            kfree(N);
             DEB_ERR("[avm_event_source_user_mode_notify]: out of memory\n");
             return;
         }

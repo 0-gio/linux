@@ -346,4 +346,6 @@ void __init parse_early_options(char *cmdline);
 #define __exit_p(x) NULL
 #endif
 
+#define __maybe_unused__    __attribute__((unused))
+
 #endif /* _LINUX_INIT_H */

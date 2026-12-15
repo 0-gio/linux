@@ -2651,8 +2651,18 @@ config AR7240_PLC_FILTER
     bool "Support power line filter"
     depends on AG7240
 
+config FLOWMAC
+    tristate "Atheros Flowcontrol For GigE and Wifi"
+    depends on MACH_AR7240 || MACH_HORNET
+    help
+        This enables the building of Flow control between AG7100 and Wifi.
+
 config AR7240_S26_VLAN_IGMP
 	bool "Support vlan and igmp functions in AR7240-S26 switch"
+	depends on AG7240
+
+config AR7240_S16_VLAN_IGMP
+	bool "Support vlan and igmp functions in AR7240-S16 switch"
 	depends on AG7240
 
 config ATHEROS_HEADER_EN

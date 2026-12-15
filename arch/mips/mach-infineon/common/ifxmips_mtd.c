@@ -51,7 +51,7 @@
 #include <linux/tffs.h>
 #endif
 
-#define IFX_MTD_DEBUG
+/*--- #define IFX_MTD_DEBUG ---*/
 
 #if defined(IFX_MTD_DEBUG)
     #define DEBUG_MTD(fmt, arg...) printk(KERN_ERR "[%d:%s/%d] " fmt "\n", smp_processor_id(), __func__, __LINE__, ##arg);

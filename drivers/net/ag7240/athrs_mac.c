@@ -48,8 +48,10 @@
 
 #include "athrs_trc.h"
 #include "athrs_mac_def.h"
+#include "athrs_flowmac.h"
 
 #if defined(CONFIG_AVM_CPMAC)
+#include "../avm_cpmac/cpmac_interface.h"
 #include "../avm_cpmac/cpmac_virian_if.h"
 #endif /*--- #if defined(CONFIG_AVM_CPMAC) ---*/
 
@@ -79,6 +81,10 @@ int fifo_5 = 0xbefff;
 module_param(fifo_5, int, 0);
 MODULE_PARM_DESC(fifo_5, "fifo cfg 5 settings");
 
+int flowmac_on = 0x0;
+module_param(flowmac_on, int, 0x0);
+MODULE_PARM_DESC(flowmac_on, "lan wlan flowcontrol on");
+
 static char *mii_str[2][4] = {
     {"GMii", "Mii", "RGMii", "RMii"},
     {"GMii","Mii","RGMii", "RMii"}
@@ -86,6 +92,7 @@ static char *mii_str[2][4] = {
 
 int ignore_packet_inspection = 0;
 int frame_sz = 0;	
+struct sk_buff *bogus_skb = NULL;
 
 void set_packet_inspection_flag(int flag)
 {
@@ -217,7 +224,7 @@ athr_gmac_open(struct net_device *dev)
     /*
      * XXX  FIX ME: Enable intterupt only after link is asserted 
      * check if interrupts are enabled by default.
-    */
+     */
     athr_gmac_int_disable(mac);
 
     /*
@@ -705,7 +712,7 @@ athr_gmac_set_mac_from_link(athr_gmac_t *mac, athr_phy_speed_t speed, int fdx)
 
     switch (speed) {
         case ATHR_PHY_SPEED_1000T: 
-            /*--- printk("{%s} ATHR_PHY_SPEED_1000T\n", __func__); ---*/
+            printk("{%s} ATHR_PHY_SPEED_1000T\n", __func__);
             athr_gmac_set_mac_if(mac, 1);
             athr_gmac_reg_rmw_set(mac, ATHR_GMAC_FIFO_CFG_5, (1 << 19));
 
@@ -743,7 +750,7 @@ athr_gmac_set_mac_from_link(athr_gmac_t *mac, athr_phy_speed_t speed, int fdx)
             break;
 
         case ATHR_PHY_SPEED_100T:
-            /*--- printk("{%s} ATHR_PHY_SPEED_100T\n", __func__); ---*/
+            printk("{%s} ATHR_PHY_SPEED_100T\n", __func__);
             athr_gmac_set_mac_if(mac, 0);
             athr_gmac_set_mac_speed(mac, 1);
             athr_gmac_reg_rmw_clear(mac, ATHR_GMAC_FIFO_CFG_5, (1 << 19));
@@ -776,7 +783,7 @@ athr_gmac_set_mac_from_link(athr_gmac_t *mac, athr_phy_speed_t speed, int fdx)
             break;
 
         case ATHR_PHY_SPEED_10T:
-            /*--- printk("{%s} ATHR_PHY_SPEED_10T\n", __func__); ---*/
+            printk("{%s} ATHR_PHY_SPEED_10T\n", __func__);
             athr_gmac_set_mac_if(mac, 0);
             athr_gmac_set_mac_speed(mac, 0);
             athr_gmac_reg_rmw_clear(mac, ATHR_GMAC_FIFO_CFG_5, (1 << 19));
@@ -892,12 +899,22 @@ athr_gmac_get_link_st(athr_gmac_t *mac, int *link, int *fdx, athr_phy_speed_t *s
     athr_phy_ops_t *phy = mac->phy;
 
     if(phy) {
+#if HYBRID_LINK_CHANGE_EVENT
+        {
+            int down = 0;
+            int up = 0;
+            int eth01flag = 0;
+            *link = phy->is_up(mac->mac_unit, &down, &up, &eth01flag);
+            return ((eth01flag << 16) | ((down & 0x1f) << 8) | (up & 0x1f));
+        }
+#else
         *link  = phy->is_up(mac->mac_unit);
+#endif
         *fdx   = phy->is_fdx(mac->mac_unit, phyUnit);
         *speed = phy->speed(mac->mac_unit, phyUnit);
-        /*--- printk("[%s] mac->name %s link %d fdx %d speed %d\n", __FUNCTION__, mac->name, *link, *fdx, *speed); ---*/
-    } else {
-        printk(KERN_ERR "MAC:%d Warning: Phy not found!!!\n",mac->mac_unit);
+    }
+    else {
+        printk("MAC:%d Warning: Phy not found!!!\n",mac->mac_unit);
     }
     return 0;
 }
@@ -907,28 +924,27 @@ athr_gmac_get_link_st(athr_gmac_t *mac, int *link, int *fdx, athr_phy_speed_t *s
  * phy link state management
  */
 int
-athr_gmac_check_link(void *arg,int phyUnit)
+athr_gmac_check_link(athr_gmac_t *mac,int phyUnit)
 {
     athr_phy_speed_t   speed;
-    athr_gmac_t        *mac = (athr_gmac_t *) arg;
     struct net_device  *dev = mac->mac_dev;
     athr_phy_ops_t     *phy = mac->phy;
     int                carrier = netif_carrier_ok(dev);
-    int                fdx, phy_up;
+    int                fdx, linkup;
     int                rc;
 
     assert(mac);
     assert(phy);
 
-    rc = athr_gmac_get_link_st(mac, &phy_up, &fdx, &speed, phyUnit);
+    rc = athr_gmac_get_link_st(mac, &linkup, &fdx, &speed, phyUnit);
 
     if(phy->stab_wr) 
-        phy->stab_wr(phyUnit,phy_up,speed);
+        phy->stab_wr(phyUnit,linkup,speed);
 
     if (rc < 0)
         goto done;
 
-    if (!phy_up)
+    if (!linkup)
     {
         if (carrier)
         {
@@ -1023,6 +1039,14 @@ athr_gmac_check_link(void *arg,int phyUnit)
     }
 
 done:
+#if defined(CONFIG_AVM_CPMAC)
+    cpmac_interface_port_update((unsigned char) mac->mac_unit, linkup,
+                                (speed == ATHR_PHY_SPEED_1000T) ? avm_event_ethernet_speed_1G 
+                                : ((speed == ATHR_PHY_SPEED_100T ) ? avm_event_ethernet_speed_100M 
+                                : avm_event_ethernet_speed_10M), 
+                                (fdx == DUPLEX_FULL) ? 1 : 0);
+#endif /*--- #if defined(CONFIG_AVM_CPMAC) ---*/
+
     return 0;
 }
 
@@ -1188,6 +1212,7 @@ athr_gmac_hard_start(struct sk_buff *skb, struct net_device *dev)
 
     skb->priority = ENET_AC_BE;
 
+    athr_gmac_vlan_igmp_tx(mac,skb);
     athr_gmac_tx_qos(mac,skb);
 
     if (athr_gmac_check_qos_bt(mac,skb))
@@ -1237,7 +1262,10 @@ athr_gmac_hard_start(struct sk_buff *skb, struct net_device *dev)
 
     ds->res2           = 0;
     ds->ftpp_override  = 0;
+
+    if (!is_ar7241_abv())
     ds->res3           = 0;
+
     ds->more           = 0;
 
     athr_gmac_tx_give_to_dma(fds);
@@ -1254,6 +1282,7 @@ athr_gmac_hard_start(struct sk_buff *skb, struct net_device *dev)
     mac->net_tx_bytes += skb->len;
 
     athr_gmac_trc(athr_gmac_reg_rd(mac, ATHR_GMAC_DMA_TX_CTRL),"dma idle");
+
 
     if (mac_has_flag(mac,WAN_QOS_SOFT_CLASS)) {
         athr_gmac_tx_start_qos(mac,skb->priority);
@@ -1386,7 +1415,7 @@ athr_gmac_intr(ATHR_MAC_ISR_ARGS)
          * if we get a previously queued interrupt after reset
          * ignore it.
          */
-        if (mac->dma_check)
+        if (mac->dma_check || (isr == 0x0))
         {
             mac->dma_check = 0;
             return IRQ_HANDLED;
@@ -1529,21 +1558,9 @@ process_pkts:
         ATHR_NAPI_CHECK_STATUS();
     }
 
-#ifdef MEMLAT_OPT
-    head_pre = head;
-    ds_pre[quota & 1] = r->ring_desc[head_pre];
-#endif
     while(quota)
     {
-#ifndef MEMLAT_OPT
         ds    = &r->ring_desc[head];
-#else
-        ds = ds_pre + (quota & 1);
-        if (quota - 1) {
-            athr_gmac_ring_incr(head_pre);
-            ds_pre[(quota & 1) ^ 1] = r->ring_desc[head_pre];
-        }
-#endif
 
         athr_gmac_trc(head,"hd");
         athr_gmac_trc(ds,  "ds");
@@ -1556,8 +1573,17 @@ process_pkts:
         athr_gmac_intr_ack_rx(mac);
 
         bp                  = &r->ring_buffer[head];
-        len                 = ds->pkt_size;
         skb                 = bp->buf_pkt;
+
+        if (mac_has_flag(mac, ATHR_JUMBO_FR) && is_ar7241_abv())
+        {
+           len = ((ds->pkt_size & 0xffff) |
+                     ((ds->res3 & 0x03) << 12));
+        }
+        else
+        {
+            len = ds->pkt_size;
+        }
 
         assert(skb);
         skb_put(skb, len - ETHERNET_FCS_SIZE);
@@ -1567,7 +1593,7 @@ process_pkts:
          *is not synced with non cached region putting temporary fix for 
          *invalidating cache contents Need to find the root cause.
          */
-        
+        if(unlikely(skb->len != 0))  
 	    athr_mac_cache_inv((unsigned long)(skb->data), skb->len);
 
         athr_ssdk_process_arp_header(mac, skb);
@@ -1575,6 +1601,8 @@ process_pkts:
         athr_gmac_rx_qos(mac,skb);
 
         athr_gmac_vlan_igmp(mac,skb);
+        
+        athr_plc_dmac_filter(mac,skb);
 
         mac->net_rx_packets ++;
         mac->net_rx_bytes += skb->len;
@@ -1585,6 +1613,7 @@ process_pkts:
         skb->dev            = dev;
         bp->buf_pkt         = NULL;
         dev->last_rx        = jiffies;
+        ds->pkt_start_addr  = virt_to_phys(bogus_skb->data);
 
         quota--;
 
@@ -1665,12 +1694,13 @@ static struct sk_buff * athr_gmac_buffer_alloc(void) {
     if (unlikely(!skb))
         return NULL;
 
-    off = ((unsigned long) skb->data) % L1_CACHE_BYTES;
+    off = ((unsigned long) skb->data) & (L1_CACHE_BYTES - 1);
     if (off != 0)
         skb_reserve(skb, L1_CACHE_BYTES - off);
 
     skb_reserve(skb, (ATHR_GMAC_RX_RESERVE + 2));
 
+    memset((unsigned char *)skb->data, 0x0, 12);
     /*
      * Return unaligned address for skb data
      * so that header processing will be aligned 
@@ -1718,9 +1748,7 @@ athr_gmac_rx_replenish(athr_gmac_t *mac)
 
         athr_gmac_trc(ds,"ds");
 
-#ifndef MEMLAT_OPT
         assert(!athr_gmac_rx_owned_by_dma(ds));
-#endif
 
         assert(!bf->buf_pkt);
 
@@ -1731,8 +1759,8 @@ athr_gmac_rx_replenish(athr_gmac_t *mac)
             break;
         }
 
-        /* Invalidate cache should be chache aligned */
-        athr_mac_cache_inv((unsigned long)(bf->buf_pkt->data - 2), ATHR_GMAC_RX_BUF_SIZE + frame_sz - ATHR_GMAC_RX_RESERVE);
+        /* Invalidate chache should be chache aligned */
+        athr_mac_cache_inv((unsigned long)(bf->buf_pkt->data - 2), ATHR_GMAC_RX_BUF_SIZE + frame_sz);
 
         ds->pkt_start_addr  = virt_to_phys(bf->buf_pkt->data);
 
@@ -1896,6 +1924,10 @@ athr_gmac_rx_alloc(athr_gmac_t *mac)
 
     athr_gmac_trc(r->ring_desc,"ring_desc");
 
+    bogus_skb = athr_gmac_buffer_alloc();
+    if(!bogus_skb)
+        goto error;
+
     ds = r->ring_desc;
     for(i = 0; i < r->ring_nelem; i++ )
     {
@@ -1912,7 +1944,7 @@ athr_gmac_rx_alloc(athr_gmac_t *mac)
         if (!bf->buf_pkt) 
             goto error;
 
-        athr_mac_cache_inv((unsigned long)(bf->buf_pkt->data - 2), ATHR_GMAC_RX_BUF_SIZE + frame_sz - ATHR_GMAC_RX_RESERVE);
+        athr_mac_cache_inv((unsigned long)(bf->buf_pkt->data - 2), ATHR_GMAC_RX_BUF_SIZE + frame_sz);
 
         ds->pkt_start_addr  = virt_to_phys(bf->buf_pkt->data);
 
@@ -1948,6 +1980,8 @@ athr_gmac_rx_free(athr_gmac_t *mac)
 {
     athr_gmac_ring_release(mac, &mac->mac_rxring);
     athr_gmac_ring_free(&mac->mac_rxring);
+    if(bogus_skb != NULL)
+        athr_gmac_buffer_free(bogus_skb);
 }
 
 static int
@@ -2395,12 +2429,16 @@ athr_gmac_init(void)
         if (mac_has_flag(mac,ETH_LINK_POLL)) {
             mac->link_ts = jiffies;
         }
+        if (flowmac_on) {
+            athr_gmac_flowmac_register(dev);
+        }
         printk(MODULE_NAME ": Max segments per packet :   %d\n", tx_max_desc_per_ds_pkt);
         printk(MODULE_NAME ": Max tx descriptor count :   %d\n", mac->num_tx_desc);
         printk(MODULE_NAME ": Max rx descriptor count :   %d\n", mac->num_rx_desc);
         printk(MODULE_NAME ": Mac capability flags    :   %X\n", mac->mac_flags);
     }
     
+
     athr_register_hwaccels_notifiers(athr_gmacs[0]);
 
     // Register Push button notification handler
@@ -2441,12 +2479,15 @@ athr_gmac_cleanup(void)
             unregister_simple_config_callback(athr_gmacs[0]->mac_dev->name);
         }
 
-        if (mac_has_flag(athr_gmacs[ATHR_GMAC_NMACS - 1],ETH_SWONLY_MODE) && (i == 0)) {
+        if (mac_has_flag(athr_gmacs[1],ETH_SWONLY_MODE) && i == 0) {
             continue;
         }
 
         athr_cleanup_hwaccels(athr_gmacs[i]);
         athr_gmac_timer_del(athr_gmacs[i]); 
+        if (flowmac_on) {
+            athr_gmac_flowmac_un_register(athr_gmacs[i]->mac_dev);
+        }
         unregister_netdev(athr_gmacs[i]->mac_dev);
         printk("%s Freeing at 0x%lx\n",__func__,(unsigned long) athr_gmacs[i]);
         free_netdev(athr_gmacs[i]->mac_dev);

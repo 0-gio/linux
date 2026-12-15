@@ -26,6 +26,7 @@
 #define is_ar934x()	(0)
 #define is_ar934x_1_0() (0)
 #define is_ar934x_1_1() (0)
+#define is_ar934x_1_2() (0)
 #define is_ar9341()	(0)
 #define is_ar9342()	(0)
 #define is_ar9344()	(0)

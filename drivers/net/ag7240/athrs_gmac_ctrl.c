@@ -7,8 +7,8 @@
 #include "athrs_mac.h"
 #define MAX_SIZ  10
 #define MAX_VAL_S26 0x7ff
-static char st_str[][MAX_SIZ] = { "disabled","enabled" };
 extern int frame_sz;
+static char st_str[][MAX_SIZ] = { "disabled","enabled" };
 static void 
 athr_gmac_rx_stats(athr_gmac_t *mac, struct ifreq *ifr)
 {
@@ -221,7 +221,6 @@ athr_gmac_ctrl(struct net_device *dev, struct ifreq *ifr, int cmd)
                     phy->write_mac_reg(0x30, (phy->read_mac_reg(0x30)& ~0x3FFF) | ethcfg->val);
             }
             break;
-             
         default:
              break;
     }

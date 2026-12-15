@@ -7,6 +7,9 @@
 
 #include "../gadget/ath_defs.h"
 
+#include <asm/mach_avm.h>
+#include <linux/avm_hw_config.h>
+
 #ifdef CONFIG_USB_ATH_OTG_MODULE
 #warning "OTG enabled in host"
 #define CONFIG_USB_ATH_OTG
@@ -96,6 +99,25 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 		&ehci->regs->port_status[0]);
 	printk("%s Port Status %x \n", __func__, readl(&ehci->regs->port_status[0]));	// 26thFeb
 #endif
+
+	/* == AVM/BC 20110810 activate internal hub == */
+	{
+		int pin, ret;
+		enum _avm_hw_param param;
+
+		//check if hub reset pin is present
+		ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio-usb_reset", &pin, &param);
+		if(ret == 0) {
+
+			WARN_ON(param != avm_hw_param_gpio_out_active_low);
+
+			if(param == avm_hw_param_gpio_out_active_low) {
+				avm_gpio_out_bit(pin, 1);
+			}
+
+		}
+	}
+
 	return ret;
 }
 

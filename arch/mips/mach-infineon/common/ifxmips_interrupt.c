@@ -459,7 +459,9 @@ inline unsigned int bsp_eiu_startup_irq(u32 irq)
     int i;
 
     /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
-    if ( bsp_eiu_icu_p->eiu_inen == 0 && (i = ifx_irq_to_eiu(irq)) >= 0 ) {
+    i = ifx_irq_to_eiu(irq);
+    if ( i >= 0 ) {
+    /*--- if ( bsp_eiu_icu_p->eiu_inen == 0 && (i = ifx_irq_to_eiu(irq)) >= 0 ) { ---*/
         spin_lock_irqsave(&g_icu_lock, sys_flags);
         if ( bsp_eiu_icu_p->eiu_inen == 0 ) {
             if ( ifx_gpio_register(IFX_GPIO_MODULE_EXIN) != IFX_SUCCESS )
@@ -1180,17 +1182,23 @@ extern int pci_bus_error_flag;
 
 int bus_error_handler(struct pt_regs *regs, int is_fixup)
 {
-#ifdef CONFIG_IFX_PCI
-    if ( pci_bus_error_flag ) {
-        return MIPS_BE_DISCARD;
-    }
-#endif
-    printk(KERN_INFO "Bus Error!\n");
+/*--- #ifdef CONFIG_IFX_PCI ---*/
+    /*--- if ( pci_bus_error_flag ) { ---*/
+        /*--- return MIPS_BE_DISCARD; ---*/
+    /*--- } ---*/
+/*--- #endif ---*/
     if (is_fixup) {
+        printk(KERN_INFO "Fixed Bus Error!\n");
         return MIPS_BE_FIXUP;
-    }
-    else {
+    } else {
+#ifdef CONFIG_IFX_PCI
+        printk(KERN_ERR "[%s] addr=0x%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, regs->cp0_epc);
+        printk(KERN_INFO "Ignored Bus Error!\n");
+        return MIPS_BE_DISCARD;
+#else
+        printk(KERN_INFO "Fatal Bus Error!\n");
         return MIPS_BE_FATAL;
+#endif
     }
 }
 

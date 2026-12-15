@@ -1,1 +1,0 @@
-cmd_drivers/net/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/net/built-in.o drivers/net/Space.o drivers/net/loopback.o drivers/net/tun.o drivers/net/wireless/built-in.o drivers/net/ag7240/built-in.o ; scripts/mod/modpost drivers/net/built-in.o

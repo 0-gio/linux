@@ -452,6 +452,9 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
 
+#ifdef CONFIG_AVM_PA
+    AVM_PKT_INFO(skb)->ptype_pid_handle = AVM_PA_PTYPE_DEVINFO(pt)->pid_handle;
+#endif
 #ifdef CONFIG_LTQ_NETFILTER_PROCFS
        if (!sysctl_netfilter_prerouting_enable)
                return ip_rcv_finish(skb);

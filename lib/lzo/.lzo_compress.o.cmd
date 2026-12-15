@@ -1,1 +1,0 @@
-cmd_lib/lzo/lzo_compress.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o lib/lzo/lzo_compress.o lib/lzo/lzo1x_compress.o ; scripts/mod/modpost lib/lzo/lzo_compress.o

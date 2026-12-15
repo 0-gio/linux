@@ -85,11 +85,9 @@ static void __init ifx_dplus_clean(void)
         prom_printf("%s error: IFX_REG_R32(DMRX_PGCNT) = 0x%08x, IFX_REG_R32(DMRX_PKTCNT) = 0x%08x\n", __func__, IFX_REG_R32(DMRX_PGCNT), IFX_REG_R32(DMRX_PKTCNT));
 }
 
-#include <ifx_gpio.h>
 void __init ifx_chip_setup(void)
 {
     ifx_dplus_clean();
-    ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK);      /*--- disable 25MHz Clk-Out on GPIO3 ---*/
     ifx_pmu_disable_all_modules();
 }
 

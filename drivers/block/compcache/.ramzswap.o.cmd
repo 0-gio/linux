@@ -1,1 +1,0 @@
-cmd_drivers/block/compcache/ramzswap.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/block/compcache/ramzswap.o drivers/block/compcache/ramzswap_drv.o drivers/block/compcache/xvmalloc.o ; scripts/mod/modpost drivers/block/compcache/ramzswap.o

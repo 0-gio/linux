@@ -154,7 +154,13 @@ extern int athrs_config_qos(struct eth_cfg_params *ethcfg, int cmd);
  * Plus Reserve extra head room for wmac
  */
 #define ETHERNET_FCS_SIZE            4
+
+#ifdef ATH_HY_PATH_SWITCH
+#define ATHR_GMAC_RX_RESERVE           (64+16)
+#else
 #define ATHR_GMAC_RX_RESERVE           (64)
+#endif
+
 #define ATHR_GMAC_RX_BUF_SIZE      \
     (ATHR_GMAC_RX_RESERVE + ETH_HLEN + ETH_FRAME_LEN + ETHERNET_FCS_SIZE)
 
@@ -336,8 +342,8 @@ typedef struct {
     uint32_t    more           :  1;
     uint32_t    res2           :  3;
     uint32_t    ftpp_override  :  5;
-    uint32_t    res3           :  2;
-    uint32_t    pkt_size       : 14;
+    uint32_t    res3           :  4;
+    uint32_t    pkt_size       : 12;
 
     uint32_t    next_desc      ;
 }athr_gmac_desc_t;
@@ -449,15 +455,16 @@ LED_BLINK_RATES BlinkRateTable_10M[] = {
 /* 
  * Mac opertations structure
  */
+struct athr_gmac;   /* forward declaration... */
 
 typedef struct {
     int  (*check_dma_st)        (void *arg,int ac);
-    int  (*set_pll)             (void *arg,athr_phy_speed_t speed);
+    int  (*set_pll)             (void *arg, athr_phy_speed_t speed);
     int  (*set_caps)            (void *arg);
     int  (*soft_led)            (void *arg);
-    int  (*check_link)          (void *arg,int phyUnit);
+    int  (*check_link)          (struct athr_gmac *mac, int phyUnit);
 
-}athr_gmac_ops_t;
+} athr_gmac_ops_t;
 
 
 /*
@@ -465,7 +472,7 @@ typedef struct {
  */
 
 
-typedef struct {
+typedef struct athr_gmac {
     struct net_device      *mac_dev;
     uint32_t                mac_unit;
     uint32_t                mac_base;
@@ -490,7 +497,7 @@ typedef struct {
     uint8_t		            rx_dma_check;
     struct ath_qops         *qos;
     athr_phy_ops_t          *phy;
-    int                     (*phy_register_device)(void *);
+    int                     (*phy_register_device)(struct athr_gmac *mac);
     athr_gmac_ops_t         *ops;
     ath_led_ctrl_t          ledctrl;
 #ifdef __linux__
@@ -516,12 +523,19 @@ typedef struct {
 #ifdef CONFIG_ATHRS_HW_ACCELS
     athr_hw_accels_t        *hw_accels;
 #endif
+#if defined(CONFIG_FLOWMAC) || defined(CONFIG_FLOWMAC_MODULE)
+    void                *flow_mac_handle;
+#endif
     char                    *name;
 } athr_gmac_t;
 
+#if HYBRID_VLAN_COMMUNICATE
+extern int athr_plc_dmac_change(athr_gmac_t *mac, struct sk_buff *skb);
+#endif
 
 #if defined(CONFIG_ATHR_VLAN_IGMP)
 extern void athr_filter_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb);
+extern void athr_add_igmp_pkg(athr_gmac_t *mac, struct sk_buff *skb);
 #endif
 
 #define net_rx_packets      mac_net_stats.rx_packets
@@ -648,11 +662,29 @@ athr_register_vlan_igmp(void *mac __attribute__ ((unused)))
 }
 
 static inline int 
+athr_plc_dmac_filter(athr_gmac_t *mac __attribute__ ((unused)),
+                     struct sk_buff *skb __attribute__ ((unused)))
+{
+#if HYBRID_VLAN_COMMUNICATE
+    athr_plc_dmac_change(mac, skb);
+#endif
+    return 0;
+}
+
+static inline int 
 athr_vlan_igmp_filter(athr_gmac_t *mac __attribute__ ((unused)),
                       struct sk_buff *skb __attribute__ ((unused)))
 {
 #if defined(CONFIG_ATHR_VLAN_IGMP)
     athr_filter_igmp_pkg(mac, skb);
+#endif
+    return 0;
+}
+static inline int 
+athr_vlan_igmp_add(athr_gmac_t *mac __maybe_unused__, struct sk_buff *skb __maybe_unused__)
+{
+#if defined(CONFIG_ATHR_VLAN_IGMP)
+    athr_add_igmp_pkg(mac, skb);
 #endif
     return 0;
 }

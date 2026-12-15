@@ -1,1 +1,0 @@
-cmd_drivers/scsi/sd_mod.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/scsi/sd_mod.o drivers/scsi/sd.o ; scripts/mod/modpost drivers/scsi/sd_mod.o

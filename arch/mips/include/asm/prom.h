@@ -28,7 +28,6 @@ extern void mips_display_message(const char *str);
 extern void mips_display_word(unsigned int num);
 extern void mips_scroll_message(void);
 extern int get_ethernet_addr(char *ethernet_addr);
-extern unsigned int fritz_box_hw_revision;
 
 /* Memory descriptor management. */
 #define PROM_MAX_PMEMBLOCKS    32
@@ -40,7 +39,7 @@ struct prom_pmemblock {
 /*------------------------------------------------------------------------------------------*\
  * Header WLAN - DECT - Config
 \*------------------------------------------------------------------------------------------*/
-#define UR8_MAX_CONFIG_ENTRIES  8
+#define UR8_MAX_CONFIG_ENTRIES  4
 #define IKANOS_MAX_CONFIG_ENTRIES  8
 #define XR9_MAX_CONFIG_ENTRIES  8
 
@@ -64,3 +63,4 @@ extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer,
 
 #include <asm/prealloc_memory.h>
 #endif /* __PROM_H__ */
+

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="iso-8859-1"?>
-
-<plugin>
-  <name>Code Coverage</name>
-  <dllFile>$EW_DIR$\common\plugins\CodeCoverage\CodeCoverage.dll</dllFile>
-  <description>Enables code coverage in the debugger.</description>
-  <defaultLoad>yes</defaultLoad>
-  <originator>IAR Systems</originator>
-</plugin>

@@ -13,8 +13,17 @@
 #include <asm/prom.h>
 #define EMIF_ADDRESS
 #define phys_to_virt        /*--- ist nur beim DAVINCI notwendig ---*/
-#endif
 
+#ifdef CONFIG_MIPS_UR8
+#include <asm/setup.h>
+
+char *dst_env[64 * 2] __attribute__ ((section(".init.data")));
+char *dst_config[4] __attribute__ ((section(".init.data")));
+char dst_env_buff[2048] __attribute__((section(".init.data")));
+char *dst_cmdline[COMMAND_LINE_SIZE] __attribute__ ((section(".init.data")));
+char dst_cmdline_buff[64 *1024] __attribute__((section(".init.data")));
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
 
 /*--- #define DEBUG_PROM_INIT ---*/
 
@@ -37,6 +46,28 @@ static char *_local_envp[64 * 2];
 unsigned int fritz_box_hw_revision = 0;
 int *_prom_envp;
 
+#if defined(DEBUG_PROM_INIT)
+void print_env( char **myenv ){
+    int i = 0;
+    PROM_PRINTK( "myenvp=%p\n", myenv );
+    while ( myenv[i] && myenv[i+1] ) {
+        PROM_PRINTK( "(%p)%s : (%p)%s\n", myenv[i], myenv[i], myenv[i+1],myenv[i+1]);
+        i += 2;
+    }
+}
+
+void print_cmdline( int argc, char **argv ){
+    
+    int i = 0;
+    PROM_PRINTK( "argc=%d argv=%p\n", argc, argv );
+    for (i = 0; i < argc; i++) {
+       PROM_PRINTK ( "[%d]: %s \n", i, argv[i]);
+    }
+}
+
+extern unsigned long fw_arg0, fw_arg1;
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+
 void __init env_init(int *fw_arg2, enum _env_location env_location) {
     unsigned int i;
     char *p;
@@ -47,10 +78,20 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
 
     _prom_envp = fw_arg2;
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_MACH_ATHEROS)
+#if defined(DEBUG_PROM_INIT)
+    print_env( (char **)_prom_envp );
+    print_cmdline( fw_arg0, (char**)fw_arg1 );
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MACH_ATHEROS)
     PROM_PRINTK("[prom_init] 0\n");
 #else
-    PROM_PRINTK("[prom_init] 0x%p\n", _prom_envp);
+#if defined(CONFIG_MIPS_UR8)
+    PROM_PRINTK("[prom_init] fw_arg2 0x%p\n", _prom_envp);
+    PROM_PRINTK("[prom_init] dst_env 0x%p\n", dst_env);
+    PROM_PRINTK("[prom_init] fw_arg1 0x%p\n", fw_arg1);
+    PROM_PRINTK("[prom_init] dst_cmdline%p\n", dst_cmdline);
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
     PROM_PRINTK("[prom_init] 0x%p [0]\n", _prom_envp[0]);
     PROM_PRINTK("[prom_init] 0x%p [1]\n", _prom_envp[1]);
     PROM_PRINTK("[prom_init] 0x%p [2]\n", _prom_envp[2]);

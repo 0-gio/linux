@@ -62,23 +62,25 @@ static struct _cpu_idlecount {
     unsigned int show;
     unsigned int fullrun;
     unsigned int fulldisp_jiffies;
-} cpu_idlecount;
+} cpu_idlecount[NR_CPUS];
 
 #define COUNT_DIFF(act, last)   ((act) - (last))
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void cpu_wait_start(void) {
     unsigned int count, tmp;
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[smp_processor_id()];
+
     count = get_cycles();
-    if(cpu_idlecount.last_value) {
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.run_count += tmp;
-        cpu_idlecount.sum_count += tmp;
+    if(pcpuidle->last_value) {
+        tmp = COUNT_DIFF(count, pcpuidle->last_value);
+        pcpuidle->run_count += tmp;
+        pcpuidle->sum_count += tmp;
     }
-    cpu_idlecount.last_value      = count;
-    cpu_idlecount.last_value_done = 0;
-    if(cpu_idlecount.fulldisp_jiffies == 0) {
-        cpu_idlecount.fulldisp_jiffies = jiffies;
+    pcpuidle->last_value      = count;
+    pcpuidle->last_value_done = 0;
+    if(pcpuidle->fulldisp_jiffies == 0) {
+        pcpuidle->fulldisp_jiffies = jiffies;
     }
 }
 #ifdef CONFIG_AVM_POWERMETER
@@ -174,29 +176,42 @@ void accumulate_time(struct _accumulate_output *ao) {
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 int cpu_wait_end(void) {
-    if(test_and_set_bit(0, &cpu_idlecount.last_value_done) == 0) {
+    unsigned int cpu =  smp_processor_id();
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
+
+    if(test_and_set_bit(0, &pcpuidle->last_value_done) == 0) {
         int count, tmp;
         count = get_cycles();
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.wait_count += tmp;
-        cpu_idlecount.sum_count  += tmp;
-        cpu_idlecount.last_value  = count;
+        tmp = COUNT_DIFF(count, pcpuidle->last_value);
+        pcpuidle->wait_count += tmp;
+        pcpuidle->sum_count  += tmp;
+        pcpuidle->last_value  = count;
         return 0;
     }
 #ifdef CONFIG_AVM_POWERMETER
-    //hbl: im 28er Kernel: if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 250))) {
-    if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 180))) {
+    //hbl: im 28er Kernel: if((COUNT_DIFF(get_cycles(), pcpuidle->last_value) > (1000 * 1000 /* usec */ * 250))) {
+    if((COUNT_DIFF(get_cycles(), pcpuidle->last_value) > (1000 * 1000 /* usec */ * 180))) {
         register unsigned long j_diff;
         unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_avg, pg_fault_max; 
-        cpu_idlecount.last_value       = get_cycles();
-        if(cpu_idlecount.fullrun == 0) {
+        pcpuidle->last_value       = get_cycles();
+        if(pcpuidle->fullrun == 0) {
+#if defined(CONFIG_SMP)
+            unsigned int i;
+            int p_idle = 0;
+            for(i = 0; i < NR_CPUS; i++) {
+                struct _cpu_idlecount *pcpuidle = &cpu_idlecount[i];
+                p_idle += ((pcpuidle->wait_count >> 8) * 100) / (pcpuidle->sum_count >> 8);
+            }
+            PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, (100 * NR_CPUS ) - p_idle));
+#else
             PowerManagmentRessourceInfo(powerdevice_loadrate, 100);
+#endif/*--- #else ---*/
         }
-        cpu_idlecount.fullrun++;
-        j_diff = COUNT_DIFF(jiffies, cpu_idlecount.fulldisp_jiffies);
+        pcpuidle->fullrun++;
+        j_diff = COUNT_DIFF(jiffies, pcpuidle->fulldisp_jiffies);
         if(j_diff >= (10 * HZ)) {
             struct _accumulate_output ao;
-            cpu_idlecount.fulldisp_jiffies = jiffies;
+            pcpuidle->fulldisp_jiffies = jiffies;
             accumulate_time(&ao);
             if(ao.sum_time) {
                 /*--- Promillewert im Verhaeltnis zu allen Tasks ---*/
@@ -215,12 +230,13 @@ int cpu_wait_end(void) {
             } else {
                 pg_fault_avg = 0;
             }
-            printk("[%lu]system-load %d %s %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
+            printk("[%lu][%u]system-load %d %s %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
                     ", pgfault %lu/s (max %lu avg %lu.%lu)"
                     "\n", 
                     jiffies,
-                    cpu_idlecount.fullrun >= 10 ? 100 : cpu_idlecount.fullrun,
-                    cpu_idlecount.fullrun >= 10 ? "%" : "",
+                    cpu,
+                    pcpuidle->fullrun >= 10 ? 100 : pcpuidle->fullrun,
+                    pcpuidle->fullrun >= 10 ? "%" : "",
                     ao.tasks,
                     sum_percent,
                     current->comm,
@@ -233,7 +249,7 @@ int cpu_wait_end(void) {
                     pg_fault_max,
                     pg_fault_avg / 10, pg_fault_avg % 10
                     );
-            cpu_idlecount.fullrun = 0;
+            pcpuidle->fullrun = 0;
         }
         /*--- printk("<R>"); ---*/
     }
@@ -243,19 +259,29 @@ int cpu_wait_end(void) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void cpu_wait_info(void) {
-    register unsigned int sum_count =  cpu_idlecount.sum_count;
+    unsigned int cpu =  smp_processor_id();
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
+    register unsigned int sum_count =  pcpuidle->sum_count;
     if(sum_count > (1 << 29)) {
-        int p_idle = ((cpu_idlecount.wait_count >> 8) * 100) / (cpu_idlecount.sum_count >> 8);
-
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, 100 - p_idle));
+#if defined(CONFIG_SMP) && defined(CONFIG_AVM_POWERMETER)
+        unsigned int i;
+        int p_idle = 0;
+        for(i = 0; i < NR_CPUS; i++) {
+            struct _cpu_idlecount *pcpuidle = &cpu_idlecount[i];
+            p_idle += ((pcpuidle->wait_count >> 8) * 100) / (pcpuidle->sum_count >> 8);
+        }
+#else/*--- #endif ---*//*--- #if defined(CONFIG_SMP) ---*/
+        int p_idle = ((pcpuidle->wait_count >> 8) * 100) / (pcpuidle->sum_count >> 8);
+#endif/*--- #else ---*//*--- #endif ---*//*--- #if defined(CONFIG_SMP) ---*/
+#if defined(CONFIG_AVM_POWERMETER)
+        PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, (100 * NR_CPUS) - p_idle));
 #else
-        int p_run  = ((cpu_idlecount.run_count >> 8) * 100) / (sum_count >> 8);
-        if(cpu_idlecount.show) printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
+        int p_run  = ((pcpuidle->run_count >> 8) * 100) / (sum_count >> 8);
+        if(pcpuidle->show) printk("[idle:cpu%u]: %u%% (run %u%%)\n", cpu, p_idle, p_run);
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-        cpu_idlecount.sum_count  >>= 8;
-        cpu_idlecount.wait_count >>= 8;
-        cpu_idlecount.run_count  >>= 8;
+        pcpuidle->sum_count  >>= 8;
+        pcpuidle->wait_count >>= 8;
+        pcpuidle->run_count  >>= 8;
     }
 }
 

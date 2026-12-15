@@ -327,6 +327,21 @@ int athrs16_reg_init(void *arg)
     DPRINTF("S16 PORT_CONTROL_REGISTER4 :%x\n", athrs16_reg_read ( PORT_CONTROL_REGISTER4 ));
 
     athr16_init_flag = 1;
+
+#if HYBRID_VLAN_COMMUNICATE
+    /* Disable learning function, in order to communicate between different vlan through br0. 
+     * This will cause duplicate package.
+     * Because s16 does not support the feature of IVL(Independent VLAN Learning). 
+     * The code will be removed when the new hardware is used.
+     */
+    printk("Disable switch learning function.\n");
+    athrs16_reg_write(PORT_CONTROL_REGISTER0, athrs16_reg_read(PORT_CONTROL_REGISTER0)&(~(0x1<<14)));
+    athrs16_reg_write(PORT_CONTROL_REGISTER1, athrs16_reg_read(PORT_CONTROL_REGISTER1)&(~(0x1<<14)));
+    athrs16_reg_write(PORT_CONTROL_REGISTER2, athrs16_reg_read(PORT_CONTROL_REGISTER2)&(~(0x1<<14)));
+    athrs16_reg_write(PORT_CONTROL_REGISTER3, athrs16_reg_read(PORT_CONTROL_REGISTER3)&(~(0x1<<14)));
+    athrs16_reg_write(PORT_CONTROL_REGISTER4, athrs16_reg_read(PORT_CONTROL_REGISTER4)&(~(0x1<<14)));
+    athrs16_reg_write(PORT_CONTROL_REGISTER5, athrs16_reg_read(PORT_CONTROL_REGISTER5)&(~(0x1<<14)));
+#endif
     printk("athrs16_reg_init complete*\n");
 
 
@@ -638,9 +653,13 @@ athrs16_phy_speed(int ethUnit, int phyUnit)
 * When a PHY is plugged in, phyLinkGained is called.
 * When a PHY is unplugged, phyLinkLost is called.
 */
-
+#if HYBRID_LINK_CHANGE_EVENT
+int 
+athrs16_phy_is_up(int ethUnit, int *down, int *up, int *eth01flag)
+#else
 int
 athrs16_phy_is_up(int ethUnit)
+#endif
 {
     int           phyUnit;
     uint16_t      phyHwStatus, phyHwControl;
@@ -674,6 +693,9 @@ athrs16_phy_is_up(int ethUnit)
                 printk("\nenet%d port%d down\n",
                                               ethUnit, phyUnit);
                 lastStatus->isPhyAlive = FALSE;
+#if HYBRID_LINK_CHANGE_EVENT
+                *down |= 0x1 << phyUnit;
+#endif
             }
         } else { /* last known link status was DEAD */
             /* Check for reset complete */
@@ -695,11 +717,33 @@ athrs16_phy_is_up(int ethUnit)
                                                ethUnit, phyUnit));
                 printk("\nenet%d port%d up\n",ethUnit, phyUnit);
                 lastStatus->isPhyAlive = TRUE;
+#if HYBRID_LINK_CHANGE_EVENT
+                *up |= 0x1 << phyUnit;
+#endif
                 }
             }
         }
     }
-
+#if HYBRID_LINK_CHANGE_EVENT
+    /*
+     * on pb92 board,
+     * phyUnit = 0 is eth0.1024 for PLC,
+     * phyUnit = 1 is eth0.5 for WAN,
+     * phyUnit = 2,3,4 is eth0.1 for LAN
+     * 
+     * CAUTION: the map list for eth0.1 may need to change
+     *          on other board.
+     */ 
+    for (phyUnit=2; phyUnit < ATHR_PHY_MAX; phyUnit++) {
+        if (!ATHR_IS_ETHUNIT(phyUnit, ethUnit)) {
+            continue;
+        }
+        lastStatus = &athrPhyInfo[phyUnit];
+        if(lastStatus->isPhyAlive == TRUE){
+            *eth01flag += 1;
+        }
+    }
+#endif
     return (linkCount);
 
 }

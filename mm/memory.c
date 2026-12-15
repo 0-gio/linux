@@ -235,7 +235,7 @@ void free_pgd_range(struct mmu_gather *tlb,
 {
 	pgd_t *pgd;
 	unsigned long next;
-	unsigned long start;
+	unsigned long start __maybe_unused__;
 
 	/*
 	 * The next few lines have given us lots of grief...

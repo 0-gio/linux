@@ -87,6 +87,7 @@ endif
 
 $(src)/switch_utility: FORCE
 	$(CROSS_COMPILE)gcc $(CFLAGS) -O2 -I$(src)/../../../include -I$(src)/../../../arch/mips/include/asm/mach-infineon/switch_api -I$(src)/../../../arch/mips/include/asm/mach-infineon/ -o $(src)/switch_utility $(src)/switch_utility.c
+	mkdir -p $(INSTALL_MOD_PATH)/sbin/
 	cp $(src)/switch_utility $(INSTALL_MOD_PATH)/sbin/switch_utility
 	mkdir -p $(INSTALL_MOD_PATH)/etc/init.d/
 	cp $(src)/rc.switch_api $(INSTALL_MOD_PATH)/etc/init.d/

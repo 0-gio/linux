@@ -1,5 +1,0 @@
-
-obj-$(CONFIG_AVM_PIGLET)		:= Piglet.o
-
-Piglet-objs	:= \
-			   Piglet_file.o

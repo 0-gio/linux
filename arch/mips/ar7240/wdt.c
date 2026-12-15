@@ -18,6 +18,8 @@
 #include <asm/mach-ar7240/ar7240.h>
 #include <asm/delay.h>
 
+#include <linux/watchdog.h>
+
 #ifdef CONFIG_MACH_HORNET
 #define AR7240_DEFAULT_WD_TMO    (10000000)                          /* 10s */
 #define AR7240_DEFAULT_MOD_TMO   (jiffies + ((1000) * HZ) / 1000)    /*  1s */
@@ -216,7 +218,10 @@ static int
 ar7240wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 		unsigned long arg)
 {
+	void __user *argp = (void __user *)arg;
+	int __user *p = argp;
 	int ret = 0;
+	int value = 0;
 
 	wddbg("%s: called\n", __func__);
 
@@ -239,6 +244,22 @@ ar7240wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 			free_irq(AR7240_MISC_IRQ_WATCHDOG, wdt);
 #endif
 			break;
+
+		case WDIOC_SETOPTIONS:
+		if(get_user(value, p))
+		{
+			return -EFAULT;
+		}
+
+		if(value == WDIOS_ENABLECARD)
+		{
+			ar7240_set_wd_timer_action(AR7240_WD_ACT_RESET);
+		}
+		if(value == WDIOS_DISABLECARD)
+		{
+			ar7240_set_wd_timer_action(AR7240_WD_ACT_NONE);
+		}
+		break;
 
 		default: ret = -EINVAL;
 	}

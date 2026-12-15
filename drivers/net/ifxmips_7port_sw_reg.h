@@ -36,8 +36,8 @@
 /* Local Macros & Definitions    */
 /* ============================= */
 
-#define SW_WRITE_REG32(data,addr)         IFX_REG_W32((data), (volatile unsigned  int *)addr)
-#define SW_READ_REG32(addr)               IFX_REG_R32((volatile unsigned  int *)addr)
+#define SW_WRITE_REG32(data,addr)         IFX_REG_W32((data), (volatile unsigned  int *) (addr))
+#define SW_READ_REG32(addr)               IFX_REG_R32((volatile unsigned  int *) (addr))
 
 /** Registers Description */
 

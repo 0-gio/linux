@@ -32,7 +32,7 @@
 
 #define MAX_ENTRY 80
 
-#define WLAN_DECT_CONFIG_DATA_SPACE 4096
+#define WLAN_DECT_CONFIG_DATA_SPACE 8192
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -126,9 +126,9 @@ static void __init console_config(void)
 \*------------------------------------------------------------------------------------------*/
 void __init prom_init(void) {
 	ur8_init_cmdline(fw_arg0, (char **)fw_arg1);
+    set_wlan_dect_config_address((unsigned int *)fw_arg3);
     env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
 	console_config();
-    set_wlan_dect_config_address((unsigned int *)fw_arg3);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -168,7 +168,7 @@ int prom_putchar(char c) {
 #define PRINTK(args...)
 #endif
 
-static unsigned int wlan_dect_config[UR8_MAX_CONFIG_ENTRIES];
+static unsigned int wlan_dect_config[UR8_MAX_CONFIG_ENTRIES + (UR8_MAX_CONFIG_ENTRIES * sizeof(unsigned char *))];
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -177,14 +177,14 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
     int i;
     struct wlan_dect_config config;
 
-    /*--- PRINTK("[get_wlan_dect_config] buffer 0x%p len %d\n", buffer , len); ---*/
+    PRINTK("[get_wlan_dect_config] buffer 0x%p len %d\n", buffer , len);
 
     for (i=0;i<UR8_MAX_CONFIG_ENTRIES;i++) {
-        /*--- PRINTK("[get_wlan_dect_config] wlan_dect_config[%d] 0x%x\n", i , wlan_dect_config[i]); ---*/
+        PRINTK("[get_wlan_dect_config] wlan_dect_config[%d] 0x%x\n", i , wlan_dect_config[i]);
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             memcpy(&config, (char *)wlan_dect_config[i], sizeof(struct wlan_dect_config));
             switch (config.Version) {
-	        case 1:
+	            case 1:
                 case 2:
                     /*--- PRINTK("[get_wlan_dect_config] Type %d Len 0x%x\n", config.Type, config.Len); ---*/
                     if (Type != config.Type) {
@@ -244,7 +244,7 @@ char **clone_wlan_dect_config( void* (*alloc_func)(size_t, unsigned int) ) {
 	unsigned int i;
 	char **new_pconfig = NULL;
 
-	size_t new_pconfig_size = sizeof(char *) *(UR8_MAX_CONFIG_ENTRIES + 1);
+	size_t new_pconfig_size = sizeof(char *) * (UR8_MAX_CONFIG_ENTRIES + 1);
 	new_pconfig = (*alloc_func)(new_pconfig_size, 1);
 	if (!new_pconfig)
 		return NULL;
@@ -253,6 +253,7 @@ char **clone_wlan_dect_config( void* (*alloc_func)(size_t, unsigned int) ) {
     for (i=0; i < UR8_MAX_CONFIG_ENTRIES; i++) {
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             memcpy(&config, (char *)wlan_dect_config[i], sizeof(struct wlan_dect_config));
+            PRINTK("{%s} config.Len %d\n", __FUNCTION__, config.Len);
 			current_config_len = config.Len + sizeof(struct wlan_dect_config);
 			new_pconfig[i] = (*alloc_func)(current_config_len, 1);
 			if (new_pconfig[i] == NULL )
@@ -266,7 +267,7 @@ char **clone_wlan_dect_config( void* (*alloc_func)(size_t, unsigned int) ) {
 /*------------------------------------------------------------------------------------------*\
  * zu frue fuer bootmem_alloc --> benutze eigenes alloc
 \*------------------------------------------------------------------------------------------*/
-char wlan_dect_config_data[WLAN_DECT_CONFIG_DATA_SPACE];
+unsigned char wlan_dect_config_data[WLAN_DECT_CONFIG_DATA_SPACE];
 
 void __init *alloc_bootmem_wrapper(size_t size, unsigned int dummy){
 	static int next_alloc_pos = 0;
@@ -278,7 +279,7 @@ void __init *alloc_bootmem_wrapper(size_t size, unsigned int dummy){
 		next_alloc_pos += size;
 		return &wlan_dect_config_data[current_alloc_pos];
 	} else {
-		printk("[%s] WLAN_DECT_CONFIG_DATA_SPACE zu klein\n", __FUNCTION__);
+		printk(KERN_ERR "[%s] WLAN_DECT_CONFIG_DATA_SPACE zu klein\n", __FUNCTION__);
 		return NULL;
 	}
 }
@@ -293,12 +294,10 @@ static void __init set_wlan_dect_config_address(unsigned int *pConfig) {
 	/*---------------------------------------------------------------------------*\
 	 * initialisieren der wlan_dect_config pointer 
 	\*---------------------------------------------------------------------------*/
-    while (pConfig[i]) {
+    while (pConfig[i] && (i < UR8_MAX_CONFIG_ENTRIES)) {
         wlan_dect_config[i] = pConfig[i];
 
-#if defined(DEBUG_WLAN_DECT_CONFIG)
-        printk("[set_wlan_dect_config] pConfig[%d] 0x%x\n", i, wlan_dect_config[i]);
-#endif
+        PRINTK("[set_wlan_dect_config] pConfig[%d] 0x%x\n", i, wlan_dect_config[i]);
         i++;
     }
 
@@ -311,23 +310,18 @@ static void __init set_wlan_dect_config_address(unsigned int *pConfig) {
 	 * wlan_dect_config muss in einen von uns alloziierten Bereich kopiert werden: 
 	\*---------------------------------------------------------------------------*/
 	new_pConfig = clone_wlan_dect_config(alloc_bootmem_wrapper);
-#if defined(DEBUG_WLAN_DECT_CONFIG)
-    printk("[%s] new_pConfig=%#x\n", __FUNCTION__, (unsigned int)new_pConfig);
-#endif
+    PRINTK("[%s] new_pConfig=%#x 0x%x\n", __FUNCTION__, (unsigned int)new_pConfig, (unsigned int)wlan_dect_config_data);
 
 	/*---------------------------------------------------------------------------*\
 	 * aktualisieren der wlan_dect_config pointer 
 	\*---------------------------------------------------------------------------*/
 	i = 0;
     while (new_pConfig[i]) {
-#if defined(DEBUG_WLAN_DECT_CONFIG)
-		printk("[%s] new_pConfig[%d]=%#x\n", __FUNCTION__, i, (unsigned int)(new_pConfig[i]));
-#endif
+	    PRINTK("[%s] new_pConfig[%d]=%#x\n", __FUNCTION__, i, (unsigned int)(new_pConfig[i]));
         wlan_dect_config[i] = (unsigned int)new_pConfig[i];
 		i++;
 	}
 }
 
 EXPORT_SYMBOL(clone_wlan_dect_config);
-/*--- EXPORT_SYMBOL(set_wlan_dect_config_address); ---*/
 EXPORT_SYMBOL(get_wlan_dect_config);

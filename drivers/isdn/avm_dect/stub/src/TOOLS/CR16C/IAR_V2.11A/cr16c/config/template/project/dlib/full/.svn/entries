@@ -1,133 +1,0 @@
-10
-
-dir
-2611
-svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.271-r2580-trunk-REP_FIX_PAYLOAD_ARBITRATION/stub/src/TOOLS/CR16C/IAR_V2.11A/cr16c/config/template/project/dlib/full
-svn://embeddedvm/home/SVN/drivers/avm_dect
-
-
-
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-1ca8427c-8330-0410-8482-b037928bd53c
-
-dlcr16cnmf
-dir
-
-dlcr16csmf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-1bea902b972099ed05ec523665bbc580
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cnsf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-65dca7a4b8bf6a28e2814541998d08bc
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cslf
-dir
-
-dlcr16csmf
-dir
-
-dlcr16cnsf
-dir
-
-dlcr16cssf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-d2599c946d428ce0a5d606d4dd6374ac
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cnif.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-de0cfb27fde96459cdadff48e659a336
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cnlf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-17387ce5de12a46518b9f2fc7097484b
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cssf
-dir
-
-dlcr16cnmf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-8196a3a1ebd82117b2492cde4deda98b
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-
-dlcr16cnif
-dir
-
-dlcr16cnlf
-dir
-
-dlcr16cslf.projtempl
-file
-
-
-
-
-2011-01-24T12:17:03.000000Z
-33be8c795815c2883165ad84510f1d04
-2007-11-07T17:32:53.991886Z
-405
-ugillieron
-

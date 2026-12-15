@@ -233,7 +233,9 @@
                                         S17_RXMAC_EN | S17_TX_FLOW_EN | \
                                         S17_RX_FLOW_EN | S17_DUPLEX_FULL | \
                                         S17_TX_HALF_FLOW_EN)
-
+#define S17_PORT6_STATUS_DEFAULT		(S17_SPEED_1000M | S17_TXMAC_EN | \
+                                        S17_RXMAC_EN /* |S17_TX_FLOW_EN*/ | \
+                                        /*S17_RX_FLOW_EN |*/ S17_DUPLEX_FULL)
 
 #define S17_HDRLENGTH_SEL		(1 << 16)
 #define S17_HDR_VALUE			0xAAAA
@@ -256,10 +258,18 @@
 #define S17_BROAD_DP_SHIFT		16
 #define S17_MULTI_FLOOD_DP_SHIFT	8
 #define S17_UNI_FLOOD_DP_SHIFT		0
+
+#if HYBRID_SWITCH_PORT6_USED
+#define S17_IGMP_JOIN_LEAVE_DPALL	(0x7f << S17_IGMP_JOIN_LEAVE_DP_SHIFT)
+#define S17_BROAD_DPALL			(0x7f << S17_BROAD_DP_SHIFT)
+#define S17_MULTI_FLOOD_DPALL		(0x7f << S17_MULTI_FLOOD_DP_SHIFT)
+#define S17_UNI_FLOOD_DPALL		(0x7f << S17_UNI_FLOOD_DP_SHIFT)
+#else
 #define S17_IGMP_JOIN_LEAVE_DPALL	(0x3f << S17_IGMP_JOIN_LEAVE_DP_SHIFT)
 #define S17_BROAD_DPALL			(0x3f << S17_BROAD_DP_SHIFT)
 #define S17_MULTI_FLOOD_DPALL		(0x3f << S17_MULTI_FLOOD_DP_SHIFT)
 #define S17_UNI_FLOOD_DPALL		(0x3f << S17_UNI_FLOOD_DP_SHIFT)
+#endif
 
 #define S17_PWS_CHIP_AR8327             (1 << 30)
 
@@ -333,18 +343,24 @@
 /* dump registers */
 #undef S17_REGISTER_DUMP
 
-int athrs17_reg_init(void *arg);
+struct athr_gmac;   /* forward declaration... */
+
+int athrs17_reg_init(struct athr_gmac *arg);
+#if HYBRID_LINK_CHANGE_EVENT
+int athrs17_phy_is_up(int ethUnit, int *down, int *up, int *eth01flag);
+#else
 int athrs17_phy_is_up(int ethUnit);
+#endif
 int athrs17_phy_is_fdx(int ethUnit, int phyUnit);
 int athrs17_phy_speed(int ethUnit, int phyUnit);
 BOOL athrs17_phy_is_link_alive(int phyUnit);
-int athrs17_phy_setup(void *arg);
+int athrs17_phy_setup(struct athr_gmac *mac);
 unsigned int athrs17_reg_read(unsigned int reg_addr);
 void athrs17_reg_write(unsigned int reg_addr, unsigned int reg_val);
 int athrs17_ioctl(struct net_device *dev, void *args, int cmd);
 
-int athrs17_register_ops(void *arg);
-int athrs17_in_reset(void *arg);
+int athrs17_register_ops(struct athr_gmac *mac);
+int athrs17_in_reset(struct athr_gmac *mac);
 
 #endif
 

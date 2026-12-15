@@ -58,6 +58,9 @@
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_PA)
+#include <linux/avm_pa.h>
+#endif /*--- defined(CONFIG_AVM_PA) ---*/
 
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
@@ -1178,6 +1181,9 @@ static int avm_power_event_Callback(int state){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
         avmevent_telefonprofile_notify(&telefonevent, avm_event_id_telefonprofile);
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
+#if defined(CONFIG_AVM_PA)
+        avm_pa_telefon_state(telefonevent.on);
+#endif /*--- defined(CONFIG_AVM_PA) ---*/
     }
     return 0;
 }
@@ -1749,11 +1755,16 @@ static int pm_ressourceinfo_thread( void *data ) {
         norm_p= ((pm_info->deviceinfo[powerdevice_cpuclock].norm_power_rate)   + 
                  (pm_info->deviceinfo[powerdevice_systemclock].norm_power_rate) + 
                  (pm_info->deviceinfo[powerdevice_loadrate].norm_power_rate));
-
-        rate = ((pm_info->deviceinfo[powerdevice_cpuclock].power_rate)   + 
-                (pm_info->deviceinfo[powerdevice_systemclock].power_rate) + 
-                (pm_info->deviceinfo[powerdevice_loadrate].power_rate));
-
+        rate= 0;
+        if(pm_info->deviceinfo[powerdevice_cpuclock].norm_power_rate) {
+            rate += (pm_info->deviceinfo[powerdevice_cpuclock].power_rate);
+        }
+        if(pm_info->deviceinfo[powerdevice_systemclock].norm_power_rate) {
+            rate += (pm_info->deviceinfo[powerdevice_systemclock].power_rate);
+        }
+        if(pm_info->deviceinfo[powerdevice_loadrate].norm_power_rate) {
+            rate += (pm_info->deviceinfo[powerdevice_loadrate].power_rate);
+        }
 /*--- printk("rate: %d norm_p %d\n", rate, norm_p); ---*/
         pm_info->stat.rate_systemact = (rate * 100) / (norm_p | 1);
         pm_info->stat.system_status = 0xFF;  /*--- unbekannt ---*/
