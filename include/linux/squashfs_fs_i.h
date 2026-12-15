@@ -3,7 +3,7 @@
 /*
  * Squashfs
  *
- * Copyright (c) 2002, 2003, 2004 Phillip Lougher <plougher@users.sourceforge.net>
+ * Copyright (c) 2002, 2003, 2004, 2005 Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -38,5 +38,6 @@ typedef struct squashfs_inode_info {
 			unsigned int	directory_index_count;
 		} s2;
 	} u;
+	struct inode	vfs_inode;
 	} squashfs_inode_info;
 #endif

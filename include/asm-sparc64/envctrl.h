@@ -1,4 +1,4 @@
-/* $Id: envctrl.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: envctrl.h,v 1.3 2000/11/03 00:37:40 davem Exp $
  *
  * envctrl.h: Definitions for access to the i2c environment
  *            monitoring on Ultrasparc systems.

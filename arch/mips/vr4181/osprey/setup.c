@@ -8,6 +8,7 @@
  *
  * Copyright 2001 MontaVista Software Inc.
  * Author: jsun@mvista.com or jsun@junsun.net
+ * Copyright (C) 2005 Ralf Baechle (ralf@linux-mips.org)
  *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive
@@ -15,8 +16,6 @@
  *
  */
 
-#include <linux/config.h>
-#include <linux/console.h>
 #include <linux/ide.h>
 #include <linux/init.h>
 #include <linux/delay.h>
@@ -32,7 +31,7 @@ extern void nec_osprey_power_off(void);
 extern void vr4181_init_serial(void);
 extern void vr4181_init_time(void);
 
-void __init nec_osprey_setup(void)
+static void __init nec_osprey_setup(void)
 {
 	set_io_port_base(VR4181_PORT_BASE);
 	isa_slot_offset = VR4181_ISAMEM_BASE;
@@ -40,10 +39,6 @@ void __init nec_osprey_setup(void)
 	vr4181_init_serial();
 	vr4181_init_time();
 
-#ifdef CONFIG_FB
-	conswitchp = &dummy_con;
-#endif
- 
 	_machine_restart = nec_osprey_restart;
 	_machine_halt = nec_osprey_halt;
 	_machine_power_off = nec_osprey_power_off;
@@ -64,8 +59,10 @@ void __init nec_osprey_setup(void)
 	// *VR4181_GPMD0REG = 0x00c0;
 	// *VR4181_GPINTEN	 = 1<<6;
 
-	/* [jsun] I believe this will get the interrupt type right 
+	/* [jsun] I believe this will get the interrupt type right
 	 * for the ether port.
 	 */
 	*VR4181_GPINTTYPL = 0x3000;
 }
+
+early_initcall(nec_osprey_setup);

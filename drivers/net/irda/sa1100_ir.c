@@ -10,11 +10,17 @@
  *  Infra-red driver for the StrongARM SA1100 embedded microprocessor
  *
  *  Note that we don't have to worry about the SA1111's DMA bugs in here,
- *  so we use the straight forward pci_map_* functions with a null pointer.
- *  IMHO we should really be using our own machine specific set.
+ *  so we use the straight forward dma_map_* functions with a null pointer.
+ *
+ *  This driver takes one kernel command line parameter, sa1100ir=, with
+ *  the following options:
+ *	max_rate:baudrate	- set the maximum baud rate
+ *	power_leve:level	- set the transmitter power level
+ *	tx_lpm:0|1		- set transmit low power mode
  */
 #include <linux/config.h>
 #include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/types.h>
 #include <linux/init.h>
 #include <linux/errno.h>
@@ -23,37 +29,21 @@
 #include <linux/rtnetlink.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
-#include <linux/pci.h>
-#include <linux/pm.h>
+#include <linux/device.h>
+#include <linux/dma-mapping.h>
 
 #include <net/irda/irda.h>
-#include <net/irda/irmod.h>
 #include <net/irda/wrapper.h>
 #include <net/irda/irda_device.h>
 
 #include <asm/irq.h>
 #include <asm/dma.h>
 #include <asm/hardware.h>
-#include <asm/mach-types.h>
-
-#include <asm/arch/assabet.h>
-
-/* Yopy wants fixing */
-#ifndef GPIO_IRDA_FIR
-#define GPIO_IRDA_FIR		(0)
-#endif
-
-#ifndef GPIO_IRDA_POWER
-#define GPIO_IRDA_POWER		(0)
-#endif
+#include <asm/mach/irda.h>
 
 static int power_level = 3;
-static int tx_lpm = 0;
-
-/*
- * Our netdevice.  There is only ever one of these.
- */
-static struct net_device *netdev;
+static int tx_lpm;
+static int max_rate = 4000000;
 
 struct sa1100_irda {
 	unsigned char		hscr0;
@@ -68,12 +58,13 @@ struct sa1100_irda {
 	struct sk_buff		*rxskb;
 	dma_addr_t		txbuf_dma;
 	dma_addr_t		rxbuf_dma;
-	int			txdma;
-	int			rxdma;
+	dma_regs_t		*txdma;
+	dma_regs_t		*rxdma;
 
 	struct net_device_stats	stats;
+	struct device		*dev;
+	struct irda_platform_data *pdata;
 	struct irlap_cb		*irlap;
-	struct pm_dev		*pmdev;
 	struct qos_info		qos;
 
 	iobuff_t		tx_buff;
@@ -105,9 +96,9 @@ static int sa1100_irda_rx_alloc(struct sa1100_irda *si)
 	 */
 	skb_reserve(si->rxskb, 1);
 
-	si->rxbuf_dma = pci_map_single(NULL, si->rxskb->data,
+	si->rxbuf_dma = dma_map_single(si->dev, si->rxskb->data,
 					HPSIR_MAX_RXLEN,
-					PCI_DMA_FROMDEVICE);
+					DMA_FROM_DEVICE);
 	return 0;
 }
 
@@ -128,10 +119,10 @@ static void sa1100_irda_rx_dma_start(struct sa1100_irda *si)
 	Ser2HSCR0 = si->hscr0 | HSCR0_HSSP;
 
 	/*
-	 * Enable the DMA, receiver and recieve interrupt.
+	 * Enable the DMA, receiver and receive interrupt.
 	 */
-	sa1100_dma_flush_all(si->rxdma);
-	sa1100_dma_queue_buffer(si->rxdma, NULL, si->rxbuf_dma, HPSIR_MAX_RXLEN);
+	sa1100_clear_dma(si->rxdma);
+	sa1100_start_dma(si->rxdma, si->rxbuf_dma, HPSIR_MAX_RXLEN);
 	Ser2HSCR0 = si->hscr0 | HSCR0_HSSP | HSCR0_RXE;
 }
 
@@ -152,7 +143,7 @@ static int sa1100_irda_set_speed(struct sa1100_irda *si, int speed)
 		 * Stop the receive DMA.
 		 */
 		if (IS_FIR(si))
-			sa1100_dma_stop(si->rxdma);
+			sa1100_stop_dma(si->rxdma);
 
 		local_irq_save(flags);
 
@@ -168,18 +159,8 @@ static int sa1100_irda_set_speed(struct sa1100_irda *si, int speed)
 		Ser2UTSR0 = UTSR0_REB | UTSR0_RBB | UTSR0_RID;
 		Ser2UTCR3 = UTCR3_RIE | UTCR3_RXE | UTCR3_TXE;
 
-		if (machine_is_assabet())
-			ASSABET_BCR_clear(ASSABET_BCR_IRDA_FSEL);
-#ifdef	CONFIG_SA1100_H3XXX
-		if (machine_is_h3xxx())
-			clr_h3600_egpio(IPAQ_EGPIO_IR_FSEL);
-#endif
-		if (machine_is_yopy())
-			PPSR &= ~GPIO_IRDA_FIR;
-#ifdef CONFIG_SA1100_PFS168
-		if (machine_is_pfs168())
-			PFS168_SYSCTLA_clear(PFS168_SYSCTLA_IRDA_FSEL);
-#endif
+		if (si->pdata->set_speed)
+			si->pdata->set_speed(si->dev, speed);
 
 		si->speed = speed;
 
@@ -188,8 +169,7 @@ static int sa1100_irda_set_speed(struct sa1100_irda *si, int speed)
 		break;
 
 	case 4000000:
-		save_flags(flags);
-		cli();
+		local_irq_save(flags);
 
 		si->hscr0 = 0;
 
@@ -199,23 +179,13 @@ static int sa1100_irda_set_speed(struct sa1100_irda *si, int speed)
 
 		si->speed = speed;
 
-		if (machine_is_assabet())
-			ASSABET_BCR_set(ASSABET_BCR_IRDA_FSEL);
-#ifdef	CONFIG_SA1100_H3XXX
-		if (machine_is_h3xxx())
-			set_h3600_egpio(IPAQ_EGPIO_IR_FSEL);
-#endif
-		if (machine_is_yopy())
-			PPSR |= GPIO_IRDA_FIR;
-#ifdef CONFIG_SA1100_PFS168
-		if (machine_is_pfs168())
-			PFS168_SYSCTLA_set(PFS168_SYSCTLA_IRDA_FSEL);
-#endif
+		if (si->pdata->set_speed)
+			si->pdata->set_speed(si->dev, speed);
 
 		sa1100_irda_rx_alloc(si);
 		sa1100_irda_rx_dma_start(si);
 
-		restore_flags(flags);
+		local_irq_restore(flags);
 
 		break;
 
@@ -225,75 +195,6 @@ static int sa1100_irda_set_speed(struct sa1100_irda *si, int speed)
 
 	return ret;
 }
-
-/*
- * This sets the IRDA power level on the Assabet.
- */
-static inline int
-sa1100_irda_set_power_assabet(struct sa1100_irda *si, unsigned int state)
-{
-	static unsigned int bcr_state[4] = {
-		ASSABET_BCR_IRDA_MD0,
-		ASSABET_BCR_IRDA_MD1|ASSABET_BCR_IRDA_MD0,
-		ASSABET_BCR_IRDA_MD1,
-		0
-	};
-
-	if (state < 4) {
-		state = bcr_state[state];
-		ASSABET_BCR_clear(state ^ (ASSABET_BCR_IRDA_MD1|
-					   ASSABET_BCR_IRDA_MD0));
-		ASSABET_BCR_set(state);
-	}
-	return 0;
-}
-
-#ifdef	CONFIG_SA1100_H3XXX
-/*
- * This turns the IRDA power on or off on the Compaq H3600
- */
-static inline int
-sa1100_irda_set_power_h3600(struct sa1100_irda *si, unsigned int state)
-{
-	assign_h3600_egpio( IPAQ_EGPIO_IR_ON, state );
-	return 0;
-}
-#endif
-
-/*
- * This turns the IRDA power on or off on the Yopy
- */
-static inline int
-sa1100_irda_set_power_yopy(struct sa1100_irda *si, unsigned int state)
-{
-	if (state)
-		PPSR &= ~GPIO_IRDA_POWER;
-	else
-		PPSR |= GPIO_IRDA_POWER;
-	return 0;
-}
-
-/*
- * This sets the IRDA power level on the PFS-168.
- */
-#ifdef CONFIG_SA1100_PFS168
-static inline int
-sa1100_irda_set_power_pfs168(struct sa1100_irda *si, unsigned int state)
-{
-	static unsigned int pfs168_state[4] = {
-		PFS168_SYSCTLB_IRDA_MD0,
-		PFS168_SYSCTLB_IRDA_MD1|PFS168_SYSCTLB_IRDA_MD0,
-		PFS168_SYSCTLB_IRDA_MD1,
-		0 };
-
-	if (state < 4) {
-		state = pfs168_state[state];
-		PFS168_SYSCTLB_clear(state ^ (PFS168_SYSCTLB_IRDA_MD_MASK));
-		PFS168_SYSCTLB_set(state);
-	}
-	return 0;
-}
-#endif
 
 /*
  * Control the power state of the IrDA transmitter.
@@ -309,20 +210,8 @@ static int
 __sa1100_irda_set_power(struct sa1100_irda *si, unsigned int state)
 {
 	int ret = 0;
-
-	if (machine_is_assabet())
-		ret = sa1100_irda_set_power_assabet(si, state);
-#ifdef	CONFIG_SA1100_H3XXX
-	if (machine_is_h3xxx())
-		ret = sa1100_irda_set_power_h3600(si, state);
-#endif
-	if (machine_is_yopy())
-		ret = sa1100_irda_set_power_yopy(si, state);
-#ifdef CONFIG_SA1100_PFS168
-	if (machine_is_pfs168())
-		ret = sa1100_irda_set_power_pfs168(si, state);
-#endif
-
+	if (si->pdata->set_power)
+		ret = si->pdata->set_power(si->dev, state);
 	return ret;
 }
 
@@ -345,11 +234,8 @@ static int sa1100_irda_startup(struct sa1100_irda *si)
 	/*
 	 * Ensure that the ports for this device are setup correctly.
 	 */
-	if (machine_is_yopy()) {
-		PPDR |= GPIO_IRDA_POWER | GPIO_IRDA_FIR;
-		PPSR |= GPIO_IRDA_POWER | GPIO_IRDA_FIR;
-		PSDR |= GPIO_IRDA_POWER | GPIO_IRDA_FIR;
-	}
+	if (si->pdata->startup)
+		si->pdata->startup(si->dev);
 
 	/*
 	 * Configure PPC for IRDA - we want to drive TXD2 low.
@@ -374,10 +260,15 @@ static int sa1100_irda_startup(struct sa1100_irda *si)
 	Ser2UTSR0 = UTSR0_REB | UTSR0_RBB | UTSR0_RID;
 
 	ret = sa1100_irda_set_speed(si, si->speed = 9600);
-	if (ret)
-		return ret;
+	if (ret) {
+		Ser2UTCR3 = 0;
+		Ser2HSCR0 = 0;
 
-	return 0;
+		if (si->pdata->shutdown)
+			si->pdata->shutdown(si->dev);
+	}
+
+	return ret;
 }
 
 static void sa1100_irda_shutdown(struct sa1100_irda *si)
@@ -385,23 +276,31 @@ static void sa1100_irda_shutdown(struct sa1100_irda *si)
 	/*
 	 * Stop all DMA activity.
 	 */
-	sa1100_dma_stop(si->rxdma);
-	sa1100_dma_stop(si->txdma);
+	sa1100_stop_dma(si->rxdma);
+	sa1100_stop_dma(si->txdma);
 
 	/* Disable the port. */
 	Ser2UTCR3 = 0;
 	Ser2HSCR0 = 0;
+
+	if (si->pdata->shutdown)
+		si->pdata->shutdown(si->dev);
 }
 
 #ifdef CONFIG_PM
 /*
  * Suspend the IrDA interface.
  */
-static int sa1100_irda_suspend(struct net_device *dev, int state)
+static int sa1100_irda_suspend(struct device *_dev, pm_message_t state, u32 level)
 {
-	struct sa1100_irda *si = dev->priv;
+	struct net_device *dev = dev_get_drvdata(_dev);
+	struct sa1100_irda *si;
 
-	if (si && si->open) {
+	if (!dev || level != SUSPEND_DISABLE)
+		return 0;
+
+	si = dev->priv;
+	if (si->open) {
 		/*
 		 * Stop the transmit queue
 		 */
@@ -417,11 +316,16 @@ static int sa1100_irda_suspend(struct net_device *dev, int state)
 /*
  * Resume the IrDA interface.
  */
-static int sa1100_irda_resume(struct net_device *dev)
+static int sa1100_irda_resume(struct device *_dev, u32 level)
 {
-	struct sa1100_irda *si = dev->priv;
+	struct net_device *dev = dev_get_drvdata(_dev);
+	struct sa1100_irda *si;
 
-	if (si && si->open) {
+	if (!dev || level != RESUME_ENABLE)
+		return 0;
+
+	si = dev->priv;
+	if (si->open) {
 		/*
 		 * If we missed a speed change, initialise at the new speed
 		 * directly.  It is debatable whether this is actually
@@ -446,31 +350,9 @@ static int sa1100_irda_resume(struct net_device *dev)
 
 	return 0;
 }
-
-static int sa1100_irda_pmproc(struct pm_dev *dev, pm_request_t rqst, void *data)
-{
-	int ret;
-
-	if (!dev->data)
-		return -EINVAL;
-
-	switch (rqst) {
-	case PM_SUSPEND:
-		ret = sa1100_irda_suspend((struct net_device *)dev->data,
-					  (int)data);
-		break;
-
-	case PM_RESUME:
-		ret = sa1100_irda_resume((struct net_device *)dev->data);
-		break;
-
-	default:
-		ret = -EINVAL;
-		break;
-	}
-
-	return ret;
-}
+#else
+#define sa1100_irda_suspend	NULL
+#define sa1100_irda_resume	NULL
 #endif
 
 /*
@@ -587,9 +469,11 @@ static void sa1100_irda_fir_error(struct sa1100_irda *si, struct net_device *dev
 	/*
 	 * Get the current data position.
 	 */
-	sa1100_dma_get_current(si->rxdma, NULL, &dma_addr);
+	dma_addr = sa1100_get_dma_pos(si->rxdma);
 	len = dma_addr - si->rxbuf_dma;
-	pci_unmap_single(NULL, si->rxbuf_dma, len, PCI_DMA_FROMDEVICE);
+	if (len > HPSIR_MAX_RXLEN)
+		len = HPSIR_MAX_RXLEN;
+	dma_unmap_single(si->dev, si->rxbuf_dma, len, DMA_FROM_DEVICE);
 
 	do {
 		/*
@@ -632,13 +516,14 @@ static void sa1100_irda_fir_error(struct sa1100_irda *si, struct net_device *dev
 		sa1100_irda_rx_alloc(si);
 
 		netif_rx(skb);
+		dev->last_rx = jiffies;
 	} else {
 		/*
 		 * Remap the buffer.
 		 */
-		si->rxbuf_dma = pci_map_single(NULL, si->rxskb->data,
+		si->rxbuf_dma = dma_map_single(si->dev, si->rxskb->data,
 						HPSIR_MAX_RXLEN,
-						PCI_DMA_FROMDEVICE);
+						DMA_FROM_DEVICE);
 	}
 }
 
@@ -655,7 +540,7 @@ static void sa1100_irda_fir_irq(struct net_device *dev)
 	/*
 	 * Stop RX DMA
 	 */
-	sa1100_dma_stop(si->rxdma);
+	sa1100_stop_dma(si->rxdma);
 
 	/*
 	 * Framing error - we throw away the packet completely.
@@ -695,19 +580,20 @@ static void sa1100_irda_fir_irq(struct net_device *dev)
 	sa1100_irda_rx_dma_start(si);
 }
 
-static void sa1100_irda_irq(int irq, void *dev_id, struct pt_regs *regs)
+static irqreturn_t sa1100_irda_irq(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev = dev_id;
 	if (IS_FIR(((struct sa1100_irda *)dev->priv)))
 		sa1100_irda_fir_irq(dev);
 	else
 		sa1100_irda_hpsir_irq(dev);
+	return IRQ_HANDLED;
 }
 
 /*
  * TX DMA completion handler.
  */
-static void sa1100_irda_txdma_irq(void *id, int len)
+static void sa1100_irda_txdma_irq(void *id)
 {
 	struct net_device *dev = id;
 	struct sa1100_irda *si = dev->priv;
@@ -749,9 +635,9 @@ static void sa1100_irda_txdma_irq(void *id, int len)
 	 * Account and free the packet.
 	 */
 	if (skb) {
-		pci_unmap_single(NULL, si->txbuf_dma, len, PCI_DMA_TODEVICE);
+		dma_unmap_single(si->dev, si->txbuf_dma, skb->len, DMA_TO_DEVICE);
 		si->stats.tx_packets ++;
-		si->stats.tx_bytes += len;
+		si->stats.tx_bytes += skb->len;
 		dev_kfree_skb_irq(skb);
 	}
 
@@ -815,11 +701,10 @@ static int sa1100_irda_hard_xmit(struct sk_buff *skb, struct net_device *dev)
 		netif_stop_queue(dev);
 
 		si->txskb = skb;
-		si->txbuf_dma = pci_map_single(NULL, skb->data,
-					 skb->len, PCI_DMA_TODEVICE);
+		si->txbuf_dma = dma_map_single(si->dev, skb->data,
+					 skb->len, DMA_TO_DEVICE);
 
-		sa1100_dma_queue_buffer(si->txdma, dev, si->txbuf_dma,
-					skb->len);
+		sa1100_start_dma(si->txdma, si->txbuf_dma, skb->len);
 
 		/*
 		 * If we have a mean turn-around time, impose the specified
@@ -892,19 +777,19 @@ static int sa1100_irda_start(struct net_device *dev)
 	struct sa1100_irda *si = dev->priv;
 	int err;
 
-	MOD_INC_USE_COUNT;
-
 	si->speed = 9600;
 
 	err = request_irq(dev->irq, sa1100_irda_irq, 0, dev->name, dev);
 	if (err)
 		goto err_irq;
 
-	err = sa1100_request_dma(&si->rxdma, "IrDA receive", DMA_Ser2HSSPRd);
+	err = sa1100_request_dma(DMA_Ser2HSSPRd, "IrDA receive",
+				 NULL, NULL, &si->rxdma);
 	if (err)
 		goto err_rx_dma;
 
-	err = sa1100_request_dma(&si->txdma, "IrDA transmit", DMA_Ser2HSSPWr);
+	err = sa1100_request_dma(DMA_Ser2HSSPWr, "IrDA transmit",
+				 sa1100_irda_txdma_irq, dev, &si->txdma);
 	if (err)
 		goto err_tx_dma;
 
@@ -928,8 +813,6 @@ static int sa1100_irda_start(struct net_device *dev)
 	if (!si->irlap)
 		goto err_irlap;
 
-	sa1100_dma_set_callback(si->txdma, sa1100_irda_txdma_irq);
-
 	/*
 	 * Now enable the interrupt and start the queue
 	 */
@@ -949,7 +832,6 @@ err_tx_dma:
 err_rx_dma:
 	free_irq(dev->irq, dev);
 err_irq:
-	MOD_DEC_USE_COUNT;
 	return err;
 }
 
@@ -965,8 +847,8 @@ static int sa1100_irda_stop(struct net_device *dev)
 	 * tidy that up cleanly.
 	 */
 	if (si->rxskb) {
-		pci_unmap_single(NULL, si->rxbuf_dma, HPSIR_MAX_RXLEN,
-				 PCI_DMA_FROMDEVICE);
+		dma_unmap_single(si->dev, si->rxbuf_dma, HPSIR_MAX_RXLEN,
+				 DMA_FROM_DEVICE);
 		dev_kfree_skb(si->rxskb);
 		si->rxskb = NULL;
 	}
@@ -989,8 +871,6 @@ static int sa1100_irda_stop(struct net_device *dev)
 
 	sa1100_set_power(si, 0);
 
-	MOD_DEC_USE_COUNT;
-
 	return 0;
 }
 
@@ -1006,44 +886,68 @@ static int sa1100_irda_init_iobuf(iobuff_t *io, int size)
 	return io->head ? 0 : -ENOMEM;
 }
 
-static int sa1100_irda_net_init(struct net_device *dev)
+static int sa1100_irda_probe(struct device *_dev)
 {
-	struct sa1100_irda *si = dev->priv;
+	struct platform_device *pdev = to_platform_device(_dev);
+	struct net_device *dev;
+	struct sa1100_irda *si;
 	unsigned int baudrate_mask;
-	int err = -ENOMEM;
+	int err;
 
-	si = kmalloc(sizeof(struct sa1100_irda), GFP_KERNEL);
-	if (!si)
-		goto out;
+	if (!pdev->dev.platform_data)
+		return -EINVAL;
 
-	memset(si, 0, sizeof(*si));
+	err = request_mem_region(__PREG(Ser2UTCR0), 0x24, "IrDA") ? 0 : -EBUSY;
+	if (err)
+		goto err_mem_1;
+	err = request_mem_region(__PREG(Ser2HSCR0), 0x1c, "IrDA") ? 0 : -EBUSY;
+	if (err)
+		goto err_mem_2;
+	err = request_mem_region(__PREG(Ser2HSCR2), 0x04, "IrDA") ? 0 : -EBUSY;
+	if (err)
+		goto err_mem_3;
+
+	dev = alloc_irdadev(sizeof(struct sa1100_irda));
+	if (!dev)
+		goto err_mem_4;
+
+	si = dev->priv;
+	si->dev = &pdev->dev;
+	si->pdata = pdev->dev.platform_data;
 
 	/*
 	 * Initialise the HP-SIR buffers
 	 */
 	err = sa1100_irda_init_iobuf(&si->rx_buff, 14384);
 	if (err)
-		goto out;
+		goto err_mem_5;
 	err = sa1100_irda_init_iobuf(&si->tx_buff, 4000);
 	if (err)
-		goto out_free_rx;
+		goto err_mem_5;
 
-	dev->priv = si;
 	dev->hard_start_xmit	= sa1100_irda_hard_xmit;
 	dev->open		= sa1100_irda_start;
 	dev->stop		= sa1100_irda_stop;
 	dev->do_ioctl		= sa1100_irda_ioctl;
 	dev->get_stats		= sa1100_irda_stats;
+	dev->irq		= IRQ_Ser2ICP;
 
-	irda_device_setup(dev);
 	irda_init_max_qos_capabilies(&si->qos);
 
 	/*
 	 * We support original IRDA up to 115k2. (we don't currently
 	 * support 4Mbps).  Min Turn Time set to 1ms or greater.
 	 */
-	baudrate_mask = IR_9600|IR_19200|IR_38400|IR_57600|IR_115200;
-	baudrate_mask |= IR_4000000 << 8;
+	baudrate_mask = IR_9600;
+
+	switch (max_rate) {
+	case 4000000:		baudrate_mask |= IR_4000000 << 8;
+	case 115200:		baudrate_mask |= IR_115200;
+	case 57600:		baudrate_mask |= IR_57600;
+	case 38400:		baudrate_mask |= IR_38400;
+	case 19200:		baudrate_mask |= IR_19200;
+	}
+		
 	si->qos.baud_rate.bits &= baudrate_mask;
 	si->qos.min_turn_time.bits = 7;
 
@@ -1061,57 +965,56 @@ static int sa1100_irda_net_init(struct net_device *dev)
 	Ser2UTCR4 = si->utcr4;
 	Ser2HSCR0 = HSCR0_UART;
 
-#ifdef CONFIG_PM
-	/*
-	 * Power-Management is optional.
-	 */
-	si->pmdev = pm_register(PM_SYS_DEV, PM_SYS_IRDA, sa1100_irda_pmproc);
-	if (si->pmdev)
-		si->pmdev->data = dev;
-#endif
+	err = register_netdev(dev);
+	if (err == 0)
+		dev_set_drvdata(&pdev->dev, dev);
 
-	return 0;
-
-	kfree(si->tx_buff.head);
-out_free_rx:
-	kfree(si->rx_buff.head);
-out:
-	kfree(si);
-
+	if (err) {
+ err_mem_5:
+		kfree(si->tx_buff.head);
+		kfree(si->rx_buff.head);
+		free_netdev(dev);
+ err_mem_4:
+		release_mem_region(__PREG(Ser2HSCR2), 0x04);
+ err_mem_3:
+		release_mem_region(__PREG(Ser2HSCR0), 0x1c);
+ err_mem_2:
+		release_mem_region(__PREG(Ser2UTCR0), 0x24);
+	}
+ err_mem_1:
 	return err;
 }
 
-/*
- * Remove all traces of this driver module from the kernel, so we can't be
- * called.  Note that the device has already been stopped, so we don't have
- * to worry about interrupts or dma.
- */
-static void sa1100_irda_net_uninit(struct net_device *dev)
+static int sa1100_irda_remove(struct device *_dev)
 {
-	struct sa1100_irda *si = dev->priv;
+	struct net_device *dev = dev_get_drvdata(_dev);
 
-	dev->hard_start_xmit	= NULL;
-	dev->open		= NULL;
-	dev->stop		= NULL;
-	dev->do_ioctl		= NULL;
-	dev->get_stats		= NULL;
-	dev->priv		= NULL;
+	if (dev) {
+		struct sa1100_irda *si = dev->priv;
+		unregister_netdev(dev);
+		kfree(si->tx_buff.head);
+		kfree(si->rx_buff.head);
+		free_netdev(dev);
+	}
 
-	pm_unregister(si->pmdev);
+	release_mem_region(__PREG(Ser2HSCR2), 0x04);
+	release_mem_region(__PREG(Ser2HSCR0), 0x1c);
+	release_mem_region(__PREG(Ser2UTCR0), 0x24);
 
-	kfree(si->tx_buff.head);
-	kfree(si->rx_buff.head);
-	kfree(si);
+	return 0;
 }
 
-#ifdef MODULE
-static
-#endif
-int __init sa1100_irda_init(void)
-{
-	struct net_device *dev;
-	int err;
+static struct device_driver sa1100ir_driver = {
+	.name		= "sa11x0-ir",
+	.bus		= &platform_bus_type,
+	.probe		= sa1100_irda_probe,
+	.remove		= sa1100_irda_remove,
+	.suspend	= sa1100_irda_suspend,
+	.resume		= sa1100_irda_resume,
+};
 
+static int __init sa1100_irda_init(void)
+{
 	/*
 	 * Limit power level a sensible range.
 	 */
@@ -1120,76 +1023,23 @@ int __init sa1100_irda_init(void)
 	if (power_level > 3)
 		power_level = 3;
 
-	err = request_mem_region(__PREG(Ser2UTCR0), 0x24, "IrDA") ? 0 : -EBUSY;
-	if (err)
-		goto err_mem_1;
-	err = request_mem_region(__PREG(Ser2HSCR0), 0x1c, "IrDA") ? 0 : -EBUSY;
-	if (err)
-		goto err_mem_2;
-	err = request_mem_region(__PREG(Ser2HSCR2), 0x04, "IrDA") ? 0 : -EBUSY;
-	if (err)
-		goto err_mem_3;
-
-	rtnl_lock();
-	dev = dev_alloc("irda%d", &err);
-	if (dev) {
-		dev->irq    = IRQ_Ser2ICP;
-		dev->init   = sa1100_irda_net_init;
-		dev->uninit = sa1100_irda_net_uninit;
-
-		err = register_netdevice(dev);
-
-		if (err)
-			kfree(dev);
-		else
-			netdev = dev;
-	}
-	rtnl_unlock();
-
-	if (err) {
-		release_mem_region(__PREG(Ser2HSCR2), 0x04);
-err_mem_3:
-		release_mem_region(__PREG(Ser2HSCR0), 0x1c);
-err_mem_2:
-		release_mem_region(__PREG(Ser2UTCR0), 0x24);
-	}
-err_mem_1:
-	return err;
+	return driver_register(&sa1100ir_driver);
 }
 
 static void __exit sa1100_irda_exit(void)
 {
-	struct net_device *dev = netdev;
-
-	netdev = NULL;
-	if (dev) {
-		rtnl_lock();
-		unregister_netdevice(dev);
-		rtnl_unlock();
-	}
-
-	release_mem_region(__PREG(Ser2HSCR2), 0x04);
-	release_mem_region(__PREG(Ser2HSCR0), 0x1c);
-	release_mem_region(__PREG(Ser2UTCR0), 0x24);
-
-	/*
-	 * We now know that the netdevice is no longer in use, and all
-	 * references to our driver have been removed.  The only structure
-	 * which may still be present is the netdevice, which will get
-	 * cleaned up by net/core/dev.c
-	 */
+	driver_unregister(&sa1100ir_driver);
 }
 
-#ifdef MODULE
 module_init(sa1100_irda_init);
 module_exit(sa1100_irda_exit);
-#endif
+module_param(power_level, int, 0);
+module_param(tx_lpm, int, 0);
+module_param(max_rate, int, 0);
 
 MODULE_AUTHOR("Russell King <rmk@arm.linux.org.uk>");
 MODULE_DESCRIPTION("StrongARM SA1100 IrDA driver");
 MODULE_LICENSE("GPL");
-MODULE_PARM(power_level, "i");
 MODULE_PARM_DESC(power_level, "IrDA power level, 1 (low) to 3 (high)");
-MODULE_PARM(tx_lpm, "i");
 MODULE_PARM_DESC(tx_lpm, "Enable transmitter low power (1.6us) mode");
-EXPORT_NO_SYMBOLS;
+MODULE_PARM_DESC(max_rate, "Maximum baud rate (4000000, 115200, 57600, 38400, 19200, 9600)");

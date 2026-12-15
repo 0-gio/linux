@@ -1,4 +1,4 @@
-/* $Id: watchdog.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: watchdog.h,v 1.1 2001/01/18 04:47:44 davem Exp $
  *
  * watchdog - Driver interface for the hardware watchdog timers
  * present on Sun Microsystems boardsets

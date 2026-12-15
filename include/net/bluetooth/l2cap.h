@@ -22,18 +22,14 @@
    SOFTWARE IS DISCLAIMED.
 */
 
-/*
- *  $Id: l2cap.h,v 1.1.1.1 2002/03/08 21:03:15 maxk Exp $
- */
-
 #ifndef __L2CAP_H
 #define __L2CAP_H
 
 /* L2CAP defaults */
-#define L2CAP_DEFAULT_MTU 	672
+#define L2CAP_DEFAULT_MTU	672
 #define L2CAP_DEFAULT_FLUSH_TO	0xFFFF
 
-#define L2CAP_CONN_TIMEOUT 	(HZ * 40)
+#define L2CAP_CONN_TIMEOUT	(HZ * 40)
 
 /* L2CAP socket address */
 struct sockaddr_l2 {
@@ -42,17 +38,19 @@ struct sockaddr_l2 {
 	bdaddr_t	l2_bdaddr;
 };
 
-/* Socket options */
+/* L2CAP socket options */
 #define L2CAP_OPTIONS	0x01
 struct l2cap_options {
 	__u16 omtu;
 	__u16 imtu;
 	__u16 flush_to;
+	__u8  mode;
 };
 
-#define L2CAP_CONNINFO  0x02
+#define L2CAP_CONNINFO	0x02
 struct l2cap_conninfo {
 	__u16 hci_handle;
+	__u8  dev_class[3];
 };
 
 #define L2CAP_LM	0x03
@@ -61,20 +59,7 @@ struct l2cap_conninfo {
 #define L2CAP_LM_ENCRYPT	0x0004
 #define L2CAP_LM_TRUSTED	0x0008
 #define L2CAP_LM_RELIABLE	0x0010
-
-#define L2CAP_QOS	0x04
-struct l2cap_qos {
-	__u16 service_type;
-	__u32 token_rate;
-	__u32 token_bucket_size;
-	__u32 peak_bandwidth;
-	__u32 latency;
-	__u32 delay_variation;
-};
-
-#define L2CAP_SERV_NO_TRAFFIC	0x00
-#define L2CAP_SERV_BEST_EFFORT	0x01
-#define L2CAP_SERV_GUARANTEED	0x02
+#define L2CAP_LM_SECURE		0x0020
 
 /* L2CAP command codes */
 #define L2CAP_COMMAND_REJ 0x01
@@ -90,37 +75,34 @@ struct l2cap_qos {
 #define L2CAP_INFO_RSP    0x0b
 
 /* L2CAP structures */
-typedef struct {
+struct l2cap_hdr {
 	__u16      len;
 	__u16      cid;
-} __attribute__ ((packed)) 	l2cap_hdr;
+} __attribute__ ((packed));
 #define L2CAP_HDR_SIZE		4
 
-typedef struct {
+struct l2cap_cmd_hdr {
 	__u8       code;
 	__u8       ident;
 	__u16      len;
-} __attribute__ ((packed))	l2cap_cmd_hdr;
+} __attribute__ ((packed));
 #define L2CAP_CMD_HDR_SIZE	4
 
-typedef struct {
+struct l2cap_cmd_rej {
 	__u16      reason;
-} __attribute__ ((packed))	l2cap_cmd_rej;
-#define L2CAP_CMD_REJ_SIZE	2
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_conn_req {
 	__u16      psm;
 	__u16      scid;
-} __attribute__ ((packed))	l2cap_conn_req;
-#define L2CAP_CONN_REQ_SIZE	4
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_conn_rsp {
 	__u16      dcid;
 	__u16      scid;
 	__u16      result;
 	__u16      status;
-} __attribute__ ((packed))	l2cap_conn_rsp;
-#define L2CAP_CONN_RSP_SIZE	8
+} __attribute__ ((packed));
 
 /* connect result */
 #define L2CAP_CR_SUCCESS    0x0000
@@ -134,61 +116,56 @@ typedef struct {
 #define L2CAP_CS_AUTHEN_PEND  0x0001
 #define L2CAP_CS_AUTHOR_PEND  0x0002
 
-typedef struct {
+struct l2cap_conf_req {
 	__u16      dcid;
 	__u16      flags;
 	__u8       data[0];
-} __attribute__ ((packed))	l2cap_conf_req;
-#define L2CAP_CONF_REQ_SIZE	4
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_conf_rsp {
 	__u16      scid;
 	__u16      flags;
 	__u16      result;
 	__u8       data[0];
-} __attribute__ ((packed))	l2cap_conf_rsp;
-#define L2CAP_CONF_RSP_SIZE   	6
+} __attribute__ ((packed));
 
 #define L2CAP_CONF_SUCCESS	0x00
 #define L2CAP_CONF_UNACCEPT	0x01
 
-typedef struct {
+struct l2cap_conf_opt {
 	__u8       type;
 	__u8       len;
 	__u8       val[0];
-} __attribute__ ((packed))	l2cap_conf_opt;
+} __attribute__ ((packed));
 #define L2CAP_CONF_OPT_SIZE	2
 
 #define L2CAP_CONF_MTU		0x01
 #define L2CAP_CONF_FLUSH_TO	0x02
 #define L2CAP_CONF_QOS		0x03
+#define L2CAP_CONF_RFC		0x04
 
 #define L2CAP_CONF_MAX_SIZE	22
 
-typedef struct {
+struct l2cap_disconn_req {
 	__u16      dcid;
 	__u16      scid;
-} __attribute__ ((packed)) 	l2cap_disconn_req;
-#define L2CAP_DISCONN_REQ_SIZE	4
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_disconn_rsp {
 	__u16      dcid;
 	__u16      scid;
-} __attribute__ ((packed)) 	l2cap_disconn_rsp;
-#define L2CAP_DISCONN_RSP_SIZE	4
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_info_req {
 	__u16       type;
 	__u8        data[0];
-} __attribute__ ((packed))	l2cap_info_req;
-#define L2CAP_INFO_REQ_SIZE	2
+} __attribute__ ((packed));
 
-typedef struct {
+struct l2cap_info_rsp {
 	__u16       type;
 	__u16       result;
 	__u8        data[0];
-} __attribute__ ((packed))	l2cap_info_rsp;
-#define L2CAP_INFO_RSP_SIZE	4
+} __attribute__ ((packed));
 
 /* info type */
 #define L2CAP_IT_CL_MTU     0x0001
@@ -208,13 +185,13 @@ struct l2cap_chan_list {
 struct l2cap_conn {
 	struct hci_conn	*hcon;
 
-	bdaddr_t 	*dst;
-	bdaddr_t 	*src;
-	
-	unsigned int    mtu;
+	bdaddr_t	*dst;
+	bdaddr_t	*src;
+
+	unsigned int	mtu;
 
 	spinlock_t	lock;
-	
+
 	struct sk_buff *rx_skb;
 	__u32		rx_len;
 	__u8		rx_ident;
@@ -224,9 +201,10 @@ struct l2cap_conn {
 };
 
 /* ----- L2CAP channel and socket info ----- */
-#define l2cap_pi(sk)   ((struct l2cap_pinfo *) &sk->tp_pinfo)
+#define l2cap_pi(sk) ((struct l2cap_pinfo *) sk)
 
 struct l2cap_pinfo {
+	struct bt_sock	bt;
 	__u16		psm;
 	__u16		dcid;
 	__u16		scid;
@@ -234,7 +212,7 @@ struct l2cap_pinfo {
 	__u16		imtu;
 	__u16		omtu;
 	__u16		flush_to;
-	
+
 	__u32		link_mode;
 
 	__u8		conf_state;
@@ -243,9 +221,11 @@ struct l2cap_pinfo {
 
 	__u8		ident;
 
-	struct l2cap_conn 	*conn;
-	struct sock 		*next_c;
-	struct sock 		*prev_c;
+	__u16		sport;
+
+	struct l2cap_conn	*conn;
+	struct sock		*next_c;
+	struct sock		*prev_c;
 };
 
 #define L2CAP_CONF_REQ_SENT    0x01

@@ -1,8 +1,8 @@
-/* $Id: md.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
- * md.h: High speed xor_block operation for RAID4/5 
+/* $Id: md.h,v 1.1 1997/12/15 15:12:04 jj Exp $
+ * md.h: High speed xor_block operation for RAID4/5
  *
  */
- 
+
 #ifndef __ASM_MD_H
 #define __ASM_MD_H
 

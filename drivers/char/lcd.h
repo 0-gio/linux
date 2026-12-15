@@ -1,16 +1,21 @@
 /*
-*
-*
-*	File: 	lcd.h
-*	Andrew Bose	
-*
-*/
-
+ * LED, LCD and Button panel driver for Cobalt
+ *
+ * This file is subject to the terms and conditions of the GNU General Public
+ * License.  See the file "COPYING" in the main directory of this archive
+ * for more details.
+ *
+ * Copyright (C) 1996, 1997 by Andrew Bose
+ *
+ * Linux kernel version history:
+ *       March 2001: Ported from 2.0.34  by Liam Davies
+ *
+ */
 
 // function headers
 
-int dqpoll( volatile unsigned long, volatile unsigned char );
-int timeout( volatile unsigned long );
+static int dqpoll(volatile unsigned long, volatile unsigned char );
+static int timeout(volatile unsigned long);
 
 #define LCD_CHARS_PER_LINE 40
 #define FLASH_SIZE 524288
@@ -32,10 +37,12 @@ struct lcd_display {
 
 #define LCD_DRIVER	"Cobalt LCD Driver v2.10"
 
-#define kLCD_IR		0xBF000000
-#define kLCD_DR		0xBF000010
-#define kGPI            0xBD000000
-#define kLED		0xBC000000
+#define LCD		"lcd: "
+
+#define kLCD_IR		0x0F000000
+#define kLCD_DR		0x0F000010
+#define kGPI		0x0D000000
+#define kLED		0x0C000000
 
 #define kDD_R00         0x00
 #define kDD_R01         0x27
@@ -48,7 +55,7 @@ struct lcd_display {
 
 
 // Flash definitions AMD 29F040
-#define kFlashBase      0xBFC00000
+#define kFlashBase	0x0FC00000
 
 #define kFlash_Addr1    0x5555
 #define kFlash_Addr2    0x2AAA
@@ -69,25 +76,25 @@ struct lcd_display {
 
 // Macros
 
-#define LCDWriteData(x)	(*(volatile unsigned long *) kLCD_DR) = (x << 24)
-#define LCDWriteInst(x)	(*(volatile unsigned long *) kLCD_IR) = (x << 24)
+#define LCDWriteData(x)	outl((x << 24), kLCD_DR)
+#define LCDWriteInst(x)	outl((x << 24), kLCD_IR)
 
-#define LCDReadData	(((*(volatile unsigned long *) kLCD_DR) >> 24))
-#define LCDReadInst	(((*(volatile unsigned long *) kLCD_IR) >> 24))
+#define LCDReadData	(inl(kLCD_DR) >> 24)
+#define LCDReadInst	(inl(kLCD_IR) >> 24)
 
-#define GPIRead         (( (*(volatile unsigned long *) kGPI) >> 24))
+#define GPIRead		(inl(kGPI) >> 24)
 
-#define LEDSet(x)	(*(volatile unsigned char *) kLED) = ((char)x)
+#define LEDSet(x)	outb((char)x, kLED)
 
-#define WRITE_GAL(x,y)  (*((volatile unsigned long *) (0xB4000000 | (x)) ) =y)
-#define BusyCheck()     while ((LCDReadInst & 0x80) == 0x80)
+#define WRITE_GAL(x,y)	outl(y, 0x04000000 | (x))
+#define BusyCheck()	while ((LCDReadInst & 0x80) == 0x80)
 
-#define WRITE_FLASH(x,y)  (*((volatile unsigned char *) (kFlashBase | (x)) ) = y)
-#define READ_FLASH(x)     *((volatile unsigned char *) (kFlashBase | (x)) )
+#define WRITE_FLASH(x,y) outb((char)y, kFlashBase | (x))
+#define READ_FLASH(x)	(inb(kFlashBase | (x)))
 
 
 
-/* 
+/*
  * Function command codes for io_ctl.
  */
 #define LCD_On			1
@@ -101,21 +108,21 @@ struct lcd_display {
 #define LCD_Get_Cursor		9
 #define LCD_Set_Cursor		10
 #define LCD_Home		11
-#define LCD_Read		12		
-#define LCD_Write		13	
+#define LCD_Read		12
+#define LCD_Write		13
 #define LCD_Cursor_Off		14
 #define LCD_Cursor_On		15
 #define LCD_Get_Cursor_Pos	16
 #define LCD_Set_Cursor_Pos	17
 #define LCD_Blink_Off           18
 
-#define LED_Set			40	
+#define LED_Set			40
 #define LED_Bit_Set		41
 #define LED_Bit_Clear		42
 
 
 //  Button defs
-#define BUTTON_Read             50  
+#define BUTTON_Read             50
 
 //  Flash command codes
 #define FLASH_Erase		60
@@ -166,13 +173,14 @@ struct lcd_display {
 #define kGal_DevBank3Cfg        0x146FDFFB
 #define kGal_DevBank3PReg       0x468
 
-// Network 
+// Network
 
 #define kIPADDR			1
 #define kNETMASK		2
-#define kGATEWAY		3	
+#define kGATEWAY		3
 #define kDNS			4
 
 #define kClassA			5
 #define kClassB			6
 #define kClassC			7
+

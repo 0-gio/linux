@@ -2,14 +2,8 @@
 # Makefile for the S/390 specific device drivers
 #
 
-O_TARGET := io.o
+obj-y += s390mach.o sysinfo.o
+obj-y += cio/ block/ char/ crypto/ net/ scsi/
 
-subdir-y := block char misc net
-subdir-m := $(subdir-y)
+drivers-y += drivers/s390/built-in.o
 
-obj-y := s390io.o s390mach.o s390dyn.o idals.o ccwcache.o
-export-objs += ccwcache.o idals.o s390dyn.o s390io.o
-
-obj-y += $(foreach dir,$(subdir-y),$(dir)/s390-$(dir).o)
-
-include $(TOPDIR)/Rules.make

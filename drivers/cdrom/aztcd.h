@@ -1,4 +1,4 @@
-/* $Id: aztcd.h,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $
+/* $Id: aztcd.h,v 2.60 1997/11/29 09:51:22 root Exp root $
  *
  * Definitions for a AztechCD268 CD-ROM interface
  *	Copyright (C) 1994-98  Werner Zimmermann

@@ -35,23 +35,15 @@
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/delay.h>
-#include <linux/selection.h>
-#include <linux/console.h>
 #include <linux/fb.h>
 #include <linux/init.h>
 #include <linux/pci.h>
-#include <linux/vt_kern.h>
-#include <linux/kd.h> 
 #include <asm/io.h>
-#include <video/fbcon.h>
-#include "mach64.h"
+#include <video/mach64.h>
 #include "atyfb.h"
 
 #define MPLL_GAIN       0xad
 #define VPLL_GAIN       0xd5
-
-#define XPERT98_SUB_ID  0x8008
-#define VICTORIA_SUB_ID 0x0000
 
 enum {
 	VICTORIA = 0,
@@ -60,6 +52,9 @@ enum {
 };
 
 extern const struct aty_pll_ops aty_pll_ct;
+
+#define DEFAULT_CARD XPERT98
+static int xl_card = DEFAULT_CARD;
 
 static const struct xl_card_cfg_t {
 	int ref_crystal; // 10^4 Hz
@@ -110,110 +105,79 @@ static const lcd_tbl_t lcd_tbl[] = {
 	{ 0x37,	0x00000000 }
 };
 
-static inline u32 aty_ld_lcd(u8 lcd_reg, struct fb_info_aty *info)
+static void reset_gui(struct atyfb_par *par)
 {
-	aty_st_8(LCD_INDEX, lcd_reg, info);
-	return aty_ld_le32(LCD_DATA, info);
-}
-
-static inline void aty_st_lcd(u8 lcd_reg, u32 val,
-			      struct fb_info_aty *info)
-{
-	aty_st_8(LCD_INDEX, lcd_reg, info);
-	aty_st_le32(LCD_DATA, val, info);
-}
-
-static void reset_gui(struct fb_info_aty *info)
-{
-	aty_st_8(GEN_TEST_CNTL+1, 0x01, info);
-	aty_st_8(GEN_TEST_CNTL+1, 0x00, info);
-	aty_st_8(GEN_TEST_CNTL+1, 0x02, info);
+	aty_st_8(GEN_TEST_CNTL+1, 0x01, par);
+	aty_st_8(GEN_TEST_CNTL+1, 0x00, par);
+	aty_st_8(GEN_TEST_CNTL+1, 0x02, par);
 	mdelay(5);
 }
 
-
-static void reset_sdram(struct fb_info_aty *info)
+static void reset_sdram(struct atyfb_par *par)
 {
 	u8 temp;
 
-	temp = aty_ld_8(EXT_MEM_CNTL, info);
+	temp = aty_ld_8(EXT_MEM_CNTL, par);
 	temp |= 0x02;
-	aty_st_8(EXT_MEM_CNTL, temp, info); // MEM_SDRAM_RESET = 1b
+	aty_st_8(EXT_MEM_CNTL, temp, par); // MEM_SDRAM_RESET = 1b
 	temp |= 0x08;
-	aty_st_8(EXT_MEM_CNTL, temp, info); // MEM_CYC_TEST    = 10b
+	aty_st_8(EXT_MEM_CNTL, temp, par); // MEM_CYC_TEST    = 10b
 	temp |= 0x0c;
-	aty_st_8(EXT_MEM_CNTL, temp, info); // MEM_CYC_TEST    = 11b
+	aty_st_8(EXT_MEM_CNTL, temp, par); // MEM_CYC_TEST    = 11b
 	mdelay(5);
 	temp &= 0xf3;
-	aty_st_8(EXT_MEM_CNTL, temp, info); // MEM_CYC_TEST    = 00b
+	aty_st_8(EXT_MEM_CNTL, temp, par); // MEM_CYC_TEST    = 00b
 	temp &= 0xfd;
-	aty_st_8(EXT_MEM_CNTL, temp, info); // MEM_SDRAM_REST  = 0b
+	aty_st_8(EXT_MEM_CNTL, temp, par); // MEM_SDRAM_REST  = 0b
 	mdelay(5);
 }
 
-static void init_dll(struct fb_info_aty *info)
+static void init_dll(struct atyfb_par *par)
 {
 	// enable DLL
-	aty_st_pll(PLL_GEN_CNTL,
-		   aty_ld_pll(PLL_GEN_CNTL, info) & 0x7f,
-		   info);
+	aty_st_pll_ct(PLL_GEN_CNTL,
+		   aty_ld_pll_ct(PLL_GEN_CNTL, par) & 0x7f,
+		   par);
 
 	// reset DLL
-	aty_st_pll(DLL_CNTL, 0x82, info);
-	aty_st_pll(DLL_CNTL, 0xE2, info);
+	aty_st_pll_ct(DLL_CNTL, 0x82, par);
+	aty_st_pll_ct(DLL_CNTL, 0xE2, par);
 	mdelay(5);
-	aty_st_pll(DLL_CNTL, 0x82, info);
+	aty_st_pll_ct(DLL_CNTL, 0x82, par);
 	mdelay(6);
 }
 
-static void reset_clocks(struct fb_info_aty *info, struct pll_ct *pll,
+static void reset_clocks(struct atyfb_par *par, struct pll_ct *pll,
 			 int hsync_enb)
 {
-	reset_gui(info);
-	aty_st_pll(MCLK_FB_DIV, pll->mclk_fb_div, info);
-	aty_st_pll(SCLK_FB_DIV, pll->sclk_fb_div, info);
+	reset_gui(par);
+	aty_st_pll_ct(MCLK_FB_DIV, pll->mclk_fb_div, par);
+	aty_st_pll_ct(SCLK_FB_DIV, pll->sclk_fb_div, par);
 
 	mdelay(15);
-	init_dll(info);
-	aty_st_8(GEN_TEST_CNTL+1, 0x00, info);
+	init_dll(par);
+	aty_st_8(GEN_TEST_CNTL+1, 0x00, par);
 	mdelay(5);
-	aty_st_8(CRTC_GEN_CNTL+3, 0x04, info);
+	aty_st_8(CRTC_GEN_CNTL+3, 0x04, par);
 	mdelay(6);
-	reset_sdram(info);
+	reset_sdram(par);
 	aty_st_8(CRTC_GEN_CNTL+3,
-		 hsync_enb ? 0x00 : 0x04, info);
+		 hsync_enb ? 0x00 : 0x04, par);
 
-	aty_st_pll(SPLL_CNTL2, pll->spll_cntl2, info);
-	aty_st_pll(PLL_GEN_CNTL, pll->pll_gen_cntl, info);
-	aty_st_pll(PLL_VCLK_CNTL, pll->pll_vclk_cntl, info);
+	aty_st_pll_ct(SPLL_CNTL2, pll->spll_cntl2, par);
+	aty_st_pll_ct(PLL_GEN_CNTL, pll->pll_gen_cntl, par);
+	aty_st_pll_ct(PLL_VCLK_CNTL, pll->pll_vclk_cntl, par);
 }
 
-
-int atyfb_xl_init(struct fb_info_aty *info)
+int atyfb_xl_init(struct fb_info *info)
 {
-	int i, err, xl_card;
-	u32 temp;
-	u16 temp16;
+	const struct xl_card_cfg_t * card = &card_cfg[xl_card];
+	struct atyfb_par *par = (struct atyfb_par *) info->par;
 	union aty_pll pll;
-	const struct xl_card_cfg_t * card;
-
-	pci_read_config_word(info->pdev, PCI_SUBSYSTEM_ID, &temp16);
-	switch (temp16) {
-	case XPERT98_SUB_ID:
-		xl_card = XPERT98;
-		break;
-	case VICTORIA_SUB_ID:
-		xl_card = VICTORIA;
-		break;
-	default:
-		printk("\n" __FUNCTION__ ": unknown adapter id 0x%04x\n",
-		       temp16);
-		return -ENODEV;
-	}
+	int i, err;
+	u32 temp;
 	
-	card = &card_cfg[xl_card];
-
-	aty_st_8(CONFIG_STAT0, 0x85, info);
+	aty_st_8(CONFIG_STAT0, 0x85, par);
 	mdelay(10);
 
 	/*
@@ -221,16 +185,16 @@ int atyfb_xl_init(struct fb_info_aty *info)
 	 * to var_to_pll() below. They'll be re-set again
 	 * to the same values in aty_init().
 	 */
-	info->ref_clk_per = 100000000UL/card->ref_crystal;
-	info->ram_type = card->mem_type;
-	info->total_vram = card->mem_size;
+	par->ref_clk_per = 100000000UL/card->ref_crystal;
+	par->ram_type = card->mem_type;
+	info->fix.smem_len = card->mem_size;
 	if (xl_card == VICTORIA) {
 		// the MCLK, XCLK are 120MHz on victoria card
-		info->mclk_per = 1000000/120;
-		info->xclk_per = 1000000/120;
-		info->features &= ~M64F_MFB_TIMES_4;
+		par->mclk_per = 1000000/120;
+		par->xclk_per = 1000000/120;
+		par->features &= ~M64F_MFB_FORCE_4;
 	}
-
+	
 	/*
 	 * Calculate mclk and xclk dividers, etc. The passed
 	 * pixclock and bpp values don't matter yet, the vclk
@@ -239,153 +203,152 @@ int atyfb_xl_init(struct fb_info_aty *info)
 	if ((err = aty_pll_ct.var_to_pll(info, 39726, 8, &pll)))
 		return err;
 
-	aty_st_pll(LVDS_CNTL0, 0x00, info);
-	aty_st_pll(DLL2_CNTL, card->dll2_cntl, info);
-	aty_st_pll(V2PLL_CNTL, 0x10, info);
-	aty_st_pll(MPLL_CNTL, MPLL_GAIN, info);
-	aty_st_pll(VPLL_CNTL, VPLL_GAIN, info);
-	aty_st_pll(PLL_VCLK_CNTL, 0x00, info);
-	aty_st_pll(VFC_CNTL, 0x1B, info);
-	aty_st_pll(PLL_REF_DIV, pll.ct.pll_ref_div, info);
-	aty_st_pll(PLL_EXT_CNTL, pll.ct.pll_ext_cntl, info);
-	aty_st_pll(SPLL_CNTL2, 0x03, info);
-	aty_st_pll(PLL_GEN_CNTL, 0x44, info);
+	aty_st_pll_ct(LVDS_CNTL0, 0x00, par);
+	aty_st_pll_ct(DLL2_CNTL, card->dll2_cntl, par);
+	aty_st_pll_ct(V2PLL_CNTL, 0x10, par);
+	aty_st_pll_ct(MPLL_CNTL, MPLL_GAIN, par);
+	aty_st_pll_ct(VPLL_CNTL, VPLL_GAIN, par);
+	aty_st_pll_ct(PLL_VCLK_CNTL, 0x00, par);
+	aty_st_pll_ct(VFC_CNTL, 0x1B, par);
+	aty_st_pll_ct(PLL_REF_DIV, pll.ct.pll_ref_div, par);
+	aty_st_pll_ct(PLL_EXT_CNTL, pll.ct.pll_ext_cntl, par);
+	aty_st_pll_ct(SPLL_CNTL2, 0x03, par);
+	aty_st_pll_ct(PLL_GEN_CNTL, 0x44, par);
 
-	reset_clocks(info, &pll.ct, 0);
+	reset_clocks(par, &pll.ct, 0);
 	mdelay(10);
 
-	aty_st_pll(VCLK_POST_DIV, 0x03, info);
-	aty_st_pll(VCLK0_FB_DIV, 0xDA, info);
-	aty_st_pll(VCLK_POST_DIV, 0x0F, info);
-	aty_st_pll(VCLK1_FB_DIV, 0xF5, info);
-	aty_st_pll(VCLK_POST_DIV, 0x3F, info);
-	aty_st_pll(PLL_EXT_CNTL, 0x40 | pll.ct.pll_ext_cntl, info);
-	aty_st_pll(VCLK2_FB_DIV, 0x00, info);
-	aty_st_pll(VCLK_POST_DIV, 0xFF, info);
-	aty_st_pll(PLL_EXT_CNTL, 0xC0 | pll.ct.pll_ext_cntl, info);
-	aty_st_pll(VCLK3_FB_DIV, 0x00, info);
+	aty_st_pll_ct(VCLK_POST_DIV, 0x03, par);
+	aty_st_pll_ct(VCLK0_FB_DIV, 0xDA, par);
+	aty_st_pll_ct(VCLK_POST_DIV, 0x0F, par);
+	aty_st_pll_ct(VCLK1_FB_DIV, 0xF5, par);
+	aty_st_pll_ct(VCLK_POST_DIV, 0x3F, par);
+	aty_st_pll_ct(PLL_EXT_CNTL, 0x40 | pll.ct.pll_ext_cntl, par);
+	aty_st_pll_ct(VCLK2_FB_DIV, 0x00, par);
+	aty_st_pll_ct(VCLK_POST_DIV, 0xFF, par);
+	aty_st_pll_ct(PLL_EXT_CNTL, 0xC0 | pll.ct.pll_ext_cntl, par);
+	aty_st_pll_ct(VCLK3_FB_DIV, 0x00, par);
 
-	aty_st_8(BUS_CNTL, 0x01, info);
-	aty_st_le32(BUS_CNTL, card->bus_cntl | 0x08000000, info);
+	aty_st_8(BUS_CNTL, 0x01, par);
+	aty_st_le32(BUS_CNTL, card->bus_cntl | 0x08000000, par);
 
-	aty_st_le32(CRTC_GEN_CNTL, 0x04000200, info);
-	aty_st_le16(CONFIG_STAT0, 0x0020, info);
-	aty_st_le32(MEM_CNTL, 0x10151A33, info);
-	aty_st_le32(EXT_MEM_CNTL, 0xE0000C01, info);
-	aty_st_le16(CRTC_GEN_CNTL+2, 0x0000, info);
-	aty_st_le32(DAC_CNTL, card->dac_cntl, info);
-	aty_st_le16(GEN_TEST_CNTL, 0x0100, info);
-	aty_st_le32(CUSTOM_MACRO_CNTL, 0x003C0171, info);
-	aty_st_le32(MEM_BUF_CNTL, 0x00382848, info);
+	aty_st_le32(CRTC_GEN_CNTL, 0x04000200, par);
+	aty_st_le16(CONFIG_STAT0, 0x0020, par);
+	aty_st_le32(MEM_CNTL, 0x10151A33, par);
+	aty_st_le32(EXT_MEM_CNTL, 0xE0000C01, par);
+	aty_st_le16(CRTC_GEN_CNTL+2, 0x0000, par);
+	aty_st_le32(DAC_CNTL, card->dac_cntl, par);
+	aty_st_le16(GEN_TEST_CNTL, 0x0100, par);
+	aty_st_le32(CUSTOM_MACRO_CNTL, 0x003C0171, par);
+	aty_st_le32(MEM_BUF_CNTL, 0x00382848, par);
 
-	aty_st_le32(HW_DEBUG, card->hw_debug, info);
-	aty_st_le16(MEM_ADDR_CONFIG, 0x0000, info);
-	aty_st_le16(GP_IO+2, 0x0000, info);
-	aty_st_le16(GEN_TEST_CNTL, 0x0000, info);
-	aty_st_le16(EXT_DAC_REGS+2, 0x0000, info);
-	aty_st_le32(CRTC_INT_CNTL, 0x00000000, info);
-	aty_st_le32(TIMER_CONFIG, 0x00000000, info);
-	aty_st_le32(0xEC, 0x00000000, info);
-	aty_st_le32(0xFC, 0x00000000, info);
+	aty_st_le32(HW_DEBUG, card->hw_debug, par);
+	aty_st_le16(MEM_ADDR_CONFIG, 0x0000, par);
+	aty_st_le16(GP_IO+2, 0x0000, par);
+	aty_st_le16(GEN_TEST_CNTL, 0x0000, par);
+	aty_st_le16(EXT_DAC_REGS+2, 0x0000, par);
+	aty_st_le32(CRTC_INT_CNTL, 0x00000000, par);
+	aty_st_le32(TIMER_CONFIG, 0x00000000, par);
+	aty_st_le32(0xEC, 0x00000000, par);
+	aty_st_le32(0xFC, 0x00000000, par);
 
 	for (i=0; i<sizeof(lcd_tbl)/sizeof(lcd_tbl_t); i++) {
-		aty_st_lcd(lcd_tbl[i].lcd_reg, lcd_tbl[i].val, info);
+		aty_st_lcd(lcd_tbl[i].lcd_reg, lcd_tbl[i].val, par);
 	}
 
-	aty_st_le16(CONFIG_STAT0, 0x00A4, info);
+	aty_st_le16(CONFIG_STAT0, 0x00A4, par);
 	mdelay(10);
 
-	aty_st_8(BUS_CNTL+1, 0xA0, info);
+	aty_st_8(BUS_CNTL+1, 0xA0, par);
 	mdelay(10);
 	
-	reset_clocks(info, &pll.ct, 1);
+	reset_clocks(par, &pll.ct, 1);
 	mdelay(10);
 
 	// something about power management
-	aty_st_8(LCD_INDEX, 0x08, info);
-	aty_st_8(LCD_DATA, 0x0A, info);
-	aty_st_8(LCD_INDEX, 0x08, info);
-	aty_st_8(LCD_DATA+3, 0x02, info);
-	aty_st_8(LCD_INDEX, 0x08, info);
-	aty_st_8(LCD_DATA, 0x0B, info);
+	aty_st_8(LCD_INDEX, 0x08, par);
+	aty_st_8(LCD_DATA, 0x0A, par);
+	aty_st_8(LCD_INDEX, 0x08, par);
+	aty_st_8(LCD_DATA+3, 0x02, par);
+	aty_st_8(LCD_INDEX, 0x08, par);
+	aty_st_8(LCD_DATA, 0x0B, par);
 	mdelay(2);
 	
 	// enable display requests, enable CRTC
-	aty_st_8(CRTC_GEN_CNTL+3, 0x02, info);
+	aty_st_8(CRTC_GEN_CNTL+3, 0x02, par);
 	// disable display
-	aty_st_8(CRTC_GEN_CNTL, 0x40, info);
+	aty_st_8(CRTC_GEN_CNTL, 0x40, par);
 	// disable display requests, disable CRTC
-	aty_st_8(CRTC_GEN_CNTL+3, 0x04, info);
+	aty_st_8(CRTC_GEN_CNTL+3, 0x04, par);
 	mdelay(10);
 
-	aty_st_pll(PLL_YCLK_CNTL, 0x25, info);
+	aty_st_pll_ct(PLL_YCLK_CNTL, 0x25, par);
 
-	aty_st_le16(CUSTOM_MACRO_CNTL, 0x0179, info);
-	aty_st_le16(CUSTOM_MACRO_CNTL+2, 0x005E, info);
-	aty_st_le16(CUSTOM_MACRO_CNTL+2, card->custom_macro_cntl>>16, info);
+	aty_st_le16(CUSTOM_MACRO_CNTL, 0x0179, par);
+	aty_st_le16(CUSTOM_MACRO_CNTL+2, 0x005E, par);
+	aty_st_le16(CUSTOM_MACRO_CNTL+2, card->custom_macro_cntl>>16, par);
 	aty_st_8(CUSTOM_MACRO_CNTL+1,
-		 (card->custom_macro_cntl>>8) & 0xff, info);
+		 (card->custom_macro_cntl>>8) & 0xff, par);
 
-	aty_st_le32(MEM_ADDR_CONFIG, card->mem_addr_config, info);
-	aty_st_le32(MEM_CNTL, card->mem_cntl, info);
-	aty_st_le32(EXT_MEM_CNTL, card->ext_mem_cntl, info);
+	aty_st_le32(MEM_ADDR_CONFIG, card->mem_addr_config, par);
+	aty_st_le32(MEM_CNTL, card->mem_cntl, par);
+	aty_st_le32(EXT_MEM_CNTL, card->ext_mem_cntl, par);
 
-	aty_st_8(CONFIG_STAT0, 0xA0 | card->mem_type, info);
+	aty_st_8(CONFIG_STAT0, 0xA0 | card->mem_type, par);
 
-	aty_st_pll(PLL_YCLK_CNTL, 0x01, info);
+	aty_st_pll_ct(PLL_YCLK_CNTL, 0x01, par);
 	mdelay(15);
-	aty_st_pll(PLL_YCLK_CNTL, card->pll_yclk_cntl, info);
+	aty_st_pll_ct(PLL_YCLK_CNTL, card->pll_yclk_cntl, par);
 	mdelay(1);
 	
-	reset_clocks(info, &pll.ct, 0);
+	reset_clocks(par, &pll.ct, 0);
 	mdelay(50);
-	reset_clocks(info, &pll.ct, 0);
+	reset_clocks(par, &pll.ct, 0);
 	mdelay(50);
 
 	// enable extended register block
-	aty_st_8(BUS_CNTL+3, 0x7B, info);
+	aty_st_8(BUS_CNTL+3, 0x7B, par);
 	mdelay(1);
 	// disable extended register block
-	aty_st_8(BUS_CNTL+3, 0x73, info);
+	aty_st_8(BUS_CNTL+3, 0x73, par);
 
-	aty_st_8(CONFIG_STAT0, 0x80 | card->mem_type, info);
+	aty_st_8(CONFIG_STAT0, 0x80 | card->mem_type, par);
 
 	// disable display requests, disable CRTC
-	aty_st_8(CRTC_GEN_CNTL+3, 0x04, info);
+	aty_st_8(CRTC_GEN_CNTL+3, 0x04, par);
 	// disable mapping registers in VGA aperture
-	aty_st_8(CONFIG_CNTL, aty_ld_8(CONFIG_CNTL, info) & ~0x04, info);
+	aty_st_8(CONFIG_CNTL, aty_ld_8(CONFIG_CNTL, par) & ~0x04, par);
 	mdelay(50);
 	// enable display requests, enable CRTC
-	aty_st_8(CRTC_GEN_CNTL+3, 0x02, info);
+	aty_st_8(CRTC_GEN_CNTL+3, 0x02, par);
 
 	// make GPIO's 14,15,16 all inputs
-	aty_st_8(LCD_INDEX, 0x07, info);
-	aty_st_8(LCD_DATA+3, 0x00, info);
+	aty_st_8(LCD_INDEX, 0x07, par);
+	aty_st_8(LCD_DATA+3, 0x00, par);
 
 	// enable the display
-	aty_st_8(CRTC_GEN_CNTL, 0x00, info);
+	aty_st_8(CRTC_GEN_CNTL, 0x00, par);
 	mdelay(17);
 	// reset the memory controller
-	aty_st_8(GEN_TEST_CNTL+1, 0x02, info);
+	aty_st_8(GEN_TEST_CNTL+1, 0x02, par);
 	mdelay(15);
-	aty_st_8(GEN_TEST_CNTL+1, 0x00, info);
+	aty_st_8(GEN_TEST_CNTL+1, 0x00, par);
 	mdelay(30);
 
 	// enable extended register block
 	aty_st_8(BUS_CNTL+3,
-		 (u8)(aty_ld_8(BUS_CNTL+3, info) | 0x08),
-		 info);
+		 (u8)(aty_ld_8(BUS_CNTL+3, par) | 0x08),
+		 par);
 	// set FIFO size to 512 (PIO)
 	aty_st_le32(GUI_CNTL,
-		    aty_ld_le32(GUI_CNTL, info) & ~0x3,
-		    info);
+		    aty_ld_le32(GUI_CNTL, par) & ~0x3,
+		    par);
 
 	// enable CRT and disable lcd
-	aty_st_8(LCD_INDEX, 0x01, info);
-	temp = aty_ld_le32(LCD_DATA, info);
+	aty_st_8(LCD_INDEX, 0x01, par);
+	temp = aty_ld_le32(LCD_DATA, par);
 	temp = (temp | 0x01) & ~0x02;
-	aty_st_le32(LCD_DATA, temp, info);
-
+	aty_st_le32(LCD_DATA, temp, par);
 	return 0;
 }
 

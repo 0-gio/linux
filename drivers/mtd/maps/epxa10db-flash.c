@@ -3,8 +3,9 @@
  *
  * (C) 2000 Nicolas Pitre <nico@cam.org>
  *  Copyright (C) 2001 Altera Corporation
+ *  Copyright (C) 2001 Red Hat, Inc.
  *
- * $Id: epxa10db-flash.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $ 
+ * $Id: epxa10db-flash.c,v 1.13 2004/11/04 13:24:14 gleixner Exp $ 
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,151 +26,99 @@
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-
+#include <linux/init.h>
+#include <asm/io.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/partitions.h>
 
 #include <asm/hardware.h>
+#ifdef CONFIG_EPXA10DB
+#define BOARD_NAME "EPXA10DB"
+#else
+#define BOARD_NAME "EPXA1DB"
+#endif
 
+static int nr_parts = 0;
+static struct mtd_partition *parts;
 
-MODULE_AUTHOR("Clive Davies");
-MODULE_DESCRIPTION("Altera epxa10db mtd flash map");
-MODULE_LICENSE("GPL");
-
-static __u8 epxa10db_read8(struct map_info *map, unsigned long ofs)
-{
-	return *(__u8 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + ofs));
-}
-
-static __u16 epxa10db_read16(struct map_info *map, unsigned long ofs)
-{
-	return *(__u16 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + ofs));
-}
-
-static __u32 epxa10db_read32(struct map_info *map, unsigned long ofs)
-{
-	return *(__u32 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + ofs));
-}
-
-static void epxa10db_copy_from(struct map_info *map, void *to, unsigned long from, ssize_t len)
-{
-	memcpy(to, (void *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + from)), len);
-}
-
-static void epxa10db_write8(struct map_info *map, __u8 d, unsigned long adr)
-{
-	*(__u8 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + adr)) = d;
-}
-
-static void epxa10db_write16(struct map_info *map, __u16 d, unsigned long adr)
-{
-	*(__u16 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + adr)) = d;
-}
-
-static void epxa10db_write32(struct map_info *map, __u32 d, unsigned long adr)
-{
-	*(__u32 *)(FLASH_VADDR(EXC_EBI_BLOCK0_BASE + adr)) = d;
-}
-
-static void epxa10db_copy_to(struct map_info *map, unsigned long to, const void *from, ssize_t len)
-{
-	memcpy((void *)FLASH_VADDR(EXC_EBI_BLOCK0_BASE + to), from, len);
-}
-
-
-
-static struct map_info epxa10db_map = {
-	name:		"EPXA10DB flash",
-	read8:		epxa10db_read8,
-	read16:		epxa10db_read16,
-	read32:		epxa10db_read32,
-	copy_from:	epxa10db_copy_from,
-	write8:		epxa10db_write8,
-	write16:	epxa10db_write16,
-	write32:	epxa10db_write32,
-	copy_to:	epxa10db_copy_to
-};
-
-
-
-
-
-static int fixup_epxa10db_partitions(struct mtd_info *master, struct mtd_partition **pparts);
-
-static struct mtd_partition *parsed_parts;
 static struct mtd_info *mymtd;
 
-static int __init epxa10db_mtd_init(void)
+static int epxa_default_partitions(struct mtd_info *master, struct mtd_partition **pparts);
+
+
+static struct map_info epxa_map = {
+	.name =		"EPXA flash",
+	.size =		FLASH_SIZE,
+	.bankwidth =	2,
+	.phys =		FLASH_START,
+};
+
+static const char *probes[] = { "RedBoot", "afs", NULL };
+
+static int __init epxa_mtd_init(void)
 {
-	struct mtd_partition *parts=NULL;
-	int nb_parts = 0;
-	int parsed_nr_parts = 0;
-	char *part_type="";
 	int i;
-	char* master_name="master";
 	
-	epxa10db_map.buswidth =  2;
-	epxa10db_map.size = 0x01000000;
-	printk(KERN_NOTICE "EPXA10DB flash: probing %d-bit flash bus\n", epxa10db_map.buswidth*8);
-	mymtd = do_map_probe("cfi_probe", &epxa10db_map);
-	if (!mymtd)
+	printk(KERN_NOTICE "%s flash device: 0x%x at 0x%x\n", BOARD_NAME, FLASH_SIZE, FLASH_START);
+
+	epxa_map.virt = ioremap(FLASH_START, FLASH_SIZE);
+	if (!epxa_map.virt) {
+		printk("Failed to ioremap %s flash\n",BOARD_NAME);
+		return -EIO;
+	}
+	simple_map_init(&epxa_map);
+
+	mymtd = do_map_probe("cfi_probe", &epxa_map);
+	if (!mymtd) {
+		iounmap((void *)epxa_map.virt);
 		return -ENXIO;
-	mymtd->module = THIS_MODULE;
+	}
 
+	mymtd->owner = THIS_MODULE;
 
-
-	/*
-	 * Dynamic partition selection stuff (might override the static ones)
-	 */
-	if (parsed_nr_parts == 0) {
-		int ret = fixup_epxa10db_partitions(mymtd, &parsed_parts);
-		if (ret > 0) {
-			part_type = "Epxa10db fixup";
-			parsed_nr_parts = ret;
+	/* Unlock the flash device. */
+	if(mymtd->unlock){
+		for (i=0; i<mymtd->numeraseregions;i++){
+			int j;
+			for(j=0;j<mymtd->eraseregions[i].numblocks;j++){
+				mymtd->unlock(mymtd,mymtd->eraseregions[i].offset + j * mymtd->eraseregions[i].erasesize,mymtd->eraseregions[i].erasesize);
+			}
 		}
 	}
 
-	if (parsed_nr_parts > 0) {
-		parts = parsed_parts;
-		nb_parts = parsed_nr_parts;
+#ifdef CONFIG_MTD_PARTITIONS
+	nr_parts = parse_mtd_partitions(mymtd, probes, &parts, 0);
+
+	if (nr_parts > 0) {
+		add_mtd_partitions(mymtd, parts, nr_parts);
+		return 0;
+	}
+#endif
+	/* No recognised partitioning schemes found - use defaults */
+	nr_parts = epxa_default_partitions(mymtd, &parts);
+	if (nr_parts > 0) {
+		add_mtd_partitions(mymtd, parts, nr_parts);
+		return 0;
 	}
 
-	if (nb_parts == 0) {
-		printk(KERN_NOTICE "EPXA10DB flash: no partition info available, registering whole flash at once\n");
-		add_mtd_device(mymtd);
-	} else {
-		printk(KERN_NOTICE "Using %s partition definition\n", part_type);
-		add_mtd_partitions(mymtd, parts, nb_parts);
-	}
-	
-        /* unlock the flash device */
-
-	for (i=0; i<mymtd->numeraseregions;i++){
-		int j;
-		for(j=0;j<mymtd->eraseregions[i].numblocks;j++){
-			mymtd->unlock(mymtd,mymtd->eraseregions[i].offset + j * mymtd->eraseregions[i].erasesize,4);
-		}
-	}
-
-	/* 
-	 * Register mymtd as an mtd device so that we can read the 
-	 * protection data 
-	 */
-	mymtd->name=master_name;
+	/* If all else fails... */
 	add_mtd_device(mymtd);
-
-
 	return 0;
 }
 
-static void __exit epxa10db_mtd_cleanup(void)
+static void __exit epxa_mtd_cleanup(void)
 {
 	if (mymtd) {
-		del_mtd_partitions(mymtd);
+		if (nr_parts)
+			del_mtd_partitions(mymtd);
+		else
+			del_mtd_device(mymtd);
 		map_destroy(mymtd);
-		if (parsed_parts)
-			kfree(parsed_parts);
+	}
+	if (epxa_map.virt) {
+		iounmap((void *)epxa_map.virt);
+		epxa_map.virt = 0;
 	}
 }
 
@@ -183,7 +132,7 @@ static void __exit epxa10db_mtd_cleanup(void)
  * 0x00400000 - 0x00FFFFFF - Flashdisk
  */
 
-static int fixup_epxa10db_partitions(struct mtd_info *master, struct mtd_partition **pparts)
+static int __init epxa_default_partitions(struct mtd_info *master, struct mtd_partition **pparts)
 {
 	struct mtd_partition *parts;
 	int ret, i;
@@ -191,9 +140,10 @@ static int fixup_epxa10db_partitions(struct mtd_info *master, struct mtd_partiti
 	char *names; 
 	const char *name = "jffs";
 
-	printk("Fixing up epxa10db partitions\n");
+	printk("Using default partitions for %s\n",BOARD_NAME);
 	npartitions=1;
 	parts = kmalloc(npartitions*sizeof(*parts)+strlen(name), GFP_KERNEL);
+	memzero(parts,npartitions*sizeof(*parts)+strlen(name));
 	if (!parts) {
 		ret = -ENOMEM;
 		goto out;
@@ -204,15 +154,23 @@ static int fixup_epxa10db_partitions(struct mtd_info *master, struct mtd_partiti
 	names += strlen(name) + 1;
 	strcpy(parts[i].name, name);
 
-	parts[i].size = 0x00C00000;
+#ifdef CONFIG_EPXA10DB
+	parts[i].size = FLASH_SIZE-0x00400000;
 	parts[i].offset = 0x00400000;
-	parts[i].mask_flags = 0;
-		
+#else
+	parts[i].size = FLASH_SIZE-0x00180000;
+	parts[i].offset = 0x00180000;
+#endif
 
  out:
 	*pparts = parts;
 	return npartitions;
 }
 
-module_init(epxa10db_mtd_init);
-module_exit(epxa10db_mtd_cleanup);
+
+module_init(epxa_mtd_init);
+module_exit(epxa_mtd_cleanup);
+
+MODULE_AUTHOR("Clive Davies");
+MODULE_DESCRIPTION("Altera epxa mtd flash map");
+MODULE_LICENSE("GPL");

@@ -1,4 +1,4 @@
-/* $Id: l3_1tr6.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
+/* $Id: l3_1tr6.h,v 2.2.6.2 2001/09/23 22:24:49 kai Exp $
  *
  * German 1TR6 D-channel protocol defines
  *

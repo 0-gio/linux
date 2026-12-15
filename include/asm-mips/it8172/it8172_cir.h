@@ -54,7 +54,7 @@
   #define CFQ_38_480           0xB       /* 38 KHz low, 480 KHz high */
 #define CIR_HCFS               0x20
   #define CIR_SET_HS(x)        (((x)&0x1)<<5)
-    
+
 
 /* Receiver Control Register */
 #define CIR_SET_RXDCR(x)       ((x)&0x7)
@@ -119,12 +119,10 @@ struct it8172_cir_regs {
 	char pad11;
 	unsigned char rfsr;     /* rx fifo status              */
 	char pad12;
-	char pad13;
-	char pad14;
 	unsigned char wcl;      /* wakeup code length          */
-	char pad15;
+	char pad13;
 	unsigned char wcr;      /* wakeup code read/write      */
-	char pad16;
+	char pad14;
 	unsigned char wps;      /* wakeup power control/status */
 };
 

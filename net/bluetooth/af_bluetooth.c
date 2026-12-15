@@ -22,12 +22,7 @@
    SOFTWARE IS DISCLAIMED.
 */
 
-/*
- * BlueZ Bluetooth address family and sockets.
- *
- * $Id: af_bluetooth.c,v 1.8 2002/07/22 20:32:54 maxk Exp $
- */
-#define VERSION "2.4"
+/* Bluetooth address family and sockets. */
 
 #include <linux/config.h>
 #include <linux/module.h>
@@ -36,7 +31,6 @@
 #include <linux/list.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
-#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/skbuff.h>
@@ -51,145 +45,145 @@
 
 #include <net/bluetooth/bluetooth.h>
 
-#ifndef AF_BLUETOOTH_DEBUG
+#ifndef CONFIG_BT_SOCK_DEBUG
 #undef  BT_DBG
-#define BT_DBG( A... )
+#define BT_DBG(D...)
 #endif
 
-/* Bluetooth sockets */
-#define BLUEZ_MAX_PROTO	7
-static struct net_proto_family *bluez_proto[BLUEZ_MAX_PROTO];
+#define VERSION "2.7"
 
-int bluez_sock_register(int proto, struct net_proto_family *ops)
+struct proc_dir_entry *proc_bt;
+EXPORT_SYMBOL(proc_bt);
+
+/* Bluetooth sockets */
+#define BT_MAX_PROTO	8
+static struct net_proto_family *bt_proto[BT_MAX_PROTO];
+
+int bt_sock_register(int proto, struct net_proto_family *ops)
 {
-	if (proto >= BLUEZ_MAX_PROTO)
+	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
 
-	if (bluez_proto[proto])
+	if (bt_proto[proto])
 		return -EEXIST;
 
-	bluez_proto[proto] = ops;
+	bt_proto[proto] = ops;
 	return 0;
 }
+EXPORT_SYMBOL(bt_sock_register);
 
-int bluez_sock_unregister(int proto)
+int bt_sock_unregister(int proto)
 {
-	if (proto >= BLUEZ_MAX_PROTO)
+	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
 
-	if (!bluez_proto[proto])
+	if (!bt_proto[proto])
 		return -ENOENT;
 
-	bluez_proto[proto] = NULL;
+	bt_proto[proto] = NULL;
 	return 0;
 }
+EXPORT_SYMBOL(bt_sock_unregister);
 
-static int bluez_sock_create(struct socket *sock, int proto)
+static int bt_sock_create(struct socket *sock, int proto)
 {
-	if (proto >= BLUEZ_MAX_PROTO)
+	int err = 0;
+
+	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
 
 #if defined(CONFIG_KMOD)
-	if (!bluez_proto[proto]) {
-		char module_name[30];
-		sprintf(module_name, "bt-proto-%d", proto);
-		request_module(module_name);
+	if (!bt_proto[proto]) {
+		request_module("bt-proto-%d", proto);
 	}
 #endif
-
-	if (!bluez_proto[proto])
-		return -ENOENT;
-
-	return bluez_proto[proto]->create(sock, proto);
-}
-
-void bluez_sock_init(struct socket *sock, struct sock *sk)
-{ 
-	sock_init_data(sock, sk);
-	INIT_LIST_HEAD(&bluez_pi(sk)->accept_q);
-}
-
-void bluez_sock_link(struct bluez_sock_list *l, struct sock *sk)
-{
-	write_lock_bh(&l->lock);
-	sk->next = l->head;
-	l->head = sk;
-	sock_hold(sk);
-	write_unlock_bh(&l->lock);
-}
-
-void bluez_sock_unlink(struct bluez_sock_list *l, struct sock *sk)
-{
-	struct sock **skp;
-
-	write_lock_bh(&l->lock);
-	for (skp = &l->head; *skp; skp = &((*skp)->next)) {
-		if (*skp == sk) {
-			*skp = sk->next;
-			__sock_put(sk);
-			break;
-		}
+	err = -EPROTONOSUPPORT;
+	if (bt_proto[proto] && try_module_get(bt_proto[proto]->owner)) {
+		err = bt_proto[proto]->create(sock, proto);
+		module_put(bt_proto[proto]->owner);
 	}
-	write_unlock_bh(&l->lock);
+	return err; 
 }
 
-void bluez_accept_enqueue(struct sock *parent, struct sock *sk)
+void bt_sock_link(struct bt_sock_list *l, struct sock *sk)
+{
+	write_lock_bh(&l->lock);
+	sk_add_node(sk, &l->head);
+	write_unlock_bh(&l->lock);
+}
+EXPORT_SYMBOL(bt_sock_link);
+
+void bt_sock_unlink(struct bt_sock_list *l, struct sock *sk)
+{
+	write_lock_bh(&l->lock);
+	sk_del_node_init(sk);
+	write_unlock_bh(&l->lock);
+}
+EXPORT_SYMBOL(bt_sock_unlink);
+
+void bt_accept_enqueue(struct sock *parent, struct sock *sk)
 {
 	BT_DBG("parent %p, sk %p", parent, sk);
 
 	sock_hold(sk);
-	list_add_tail(&bluez_pi(sk)->accept_q, &bluez_pi(parent)->accept_q);
-	bluez_pi(sk)->parent = parent;
-	parent->ack_backlog++;
+	list_add_tail(&bt_sk(sk)->accept_q, &bt_sk(parent)->accept_q);
+	bt_sk(sk)->parent = parent;
+	parent->sk_ack_backlog++;
 }
+EXPORT_SYMBOL(bt_accept_enqueue);
 
-static void bluez_accept_unlink(struct sock *sk)
+void bt_accept_unlink(struct sock *sk)
 {
-	BT_DBG("sk %p state %d", sk, sk->state);
+	BT_DBG("sk %p state %d", sk, sk->sk_state);
 
-	list_del_init(&bluez_pi(sk)->accept_q);
-	bluez_pi(sk)->parent->ack_backlog--;
-	bluez_pi(sk)->parent = NULL;
+	list_del_init(&bt_sk(sk)->accept_q);
+	bt_sk(sk)->parent->sk_ack_backlog--;
+	bt_sk(sk)->parent = NULL;
 	sock_put(sk);
 }
+EXPORT_SYMBOL(bt_accept_unlink);
 
-struct sock *bluez_accept_dequeue(struct sock *parent, struct socket *newsock)
+struct sock *bt_accept_dequeue(struct sock *parent, struct socket *newsock)
 {
 	struct list_head *p, *n;
-	struct bluez_pinfo *pi;
 	struct sock *sk;
-	
+
 	BT_DBG("parent %p", parent);
 
-	list_for_each_safe(p, n, &bluez_pi(parent)->accept_q) {
-		pi = list_entry(p, struct bluez_pinfo, accept_q);
-		sk = bluez_sk(pi);
-		
+	list_for_each_safe(p, n, &bt_sk(parent)->accept_q) {
+		sk = (struct sock *) list_entry(p, struct bt_sock, accept_q);
+
 		lock_sock(sk);
-		if (sk->state == BT_CLOSED) {
+
+		/* FIXME: Is this check still needed */
+		if (sk->sk_state == BT_CLOSED) {
 			release_sock(sk);
-			bluez_accept_unlink(sk);
+			bt_accept_unlink(sk);
 			continue;
 		}
-		
-		if (sk->state == BT_CONNECTED || !newsock) {
-			bluez_accept_unlink(sk);
+
+		if (sk->sk_state == BT_CONNECTED || !newsock) {
+			bt_accept_unlink(sk);
 			if (newsock)
 				sock_graft(sk, newsock);
 			release_sock(sk);
 			return sk;
 		}
+
 		release_sock(sk);
 	}
 	return NULL;
 }
+EXPORT_SYMBOL(bt_accept_dequeue);
 
-int bluez_sock_recvmsg(struct socket *sock, struct msghdr *msg, int len, int flags, struct scm_cookie *scm)
+int bt_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
+	struct msghdr *msg, size_t len, int flags)
 {
 	int noblock = flags & MSG_DONTWAIT;
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
-	int copied, err;
+	size_t copied;
+	int err;
 
 	BT_DBG("sock %p sk %p len %d", sock, sk, len);
 
@@ -197,7 +191,7 @@ int bluez_sock_recvmsg(struct socket *sock, struct msghdr *msg, int len, int fla
 		return -EOPNOTSUPP;
 
 	if (!(skb = skb_recv_datagram(sk, flags, noblock, &err))) {
-		if (sk->shutdown & RCV_SHUTDOWN)
+		if (sk->sk_shutdown & RCV_SHUTDOWN)
 			return 0;
 		return err;
 	}
@@ -217,52 +211,70 @@ int bluez_sock_recvmsg(struct socket *sock, struct msghdr *msg, int len, int fla
 
 	return err ? : copied;
 }
+EXPORT_SYMBOL(bt_sock_recvmsg);
 
-unsigned int bluez_sock_poll(struct file * file, struct socket *sock, poll_table *wait)
+static inline unsigned int bt_accept_poll(struct sock *parent)
+{
+	struct list_head *p, *n;
+	struct sock *sk;
+
+	list_for_each_safe(p, n, &bt_sk(parent)->accept_q) {
+		sk = (struct sock *) list_entry(p, struct bt_sock, accept_q);
+		if (sk->sk_state == BT_CONNECTED)
+			return POLLIN | POLLRDNORM;
+	}
+
+	return 0;
+}
+
+unsigned int bt_sock_poll(struct file * file, struct socket *sock, poll_table *wait)
 {
 	struct sock *sk = sock->sk;
 	unsigned int mask = 0;
 
 	BT_DBG("sock %p, sk %p", sock, sk);
 
-	poll_wait(file, sk->sleep, wait);
+	poll_wait(file, sk->sk_sleep, wait);
 
-	if (sk->err || !skb_queue_empty(&sk->error_queue))
+	if (sk->sk_state == BT_LISTEN)
+		return bt_accept_poll(sk);
+
+	if (sk->sk_err || !skb_queue_empty(&sk->sk_error_queue))
 		mask |= POLLERR;
 
-	if (sk->shutdown == SHUTDOWN_MASK)
+	if (sk->sk_shutdown == SHUTDOWN_MASK)
 		mask |= POLLHUP;
 
-	if (!skb_queue_empty(&sk->receive_queue) || 
-			!list_empty(&bluez_pi(sk)->accept_q) ||
-			(sk->shutdown & RCV_SHUTDOWN))
+	if (!skb_queue_empty(&sk->sk_receive_queue) || 
+			(sk->sk_shutdown & RCV_SHUTDOWN))
 		mask |= POLLIN | POLLRDNORM;
 
-	if (sk->state == BT_CLOSED)
+	if (sk->sk_state == BT_CLOSED)
 		mask |= POLLHUP;
 
-	if (sk->state == BT_CONNECT ||
-			sk->state == BT_CONNECT2 ||
-			sk->state == BT_CONFIG)
+	if (sk->sk_state == BT_CONNECT ||
+			sk->sk_state == BT_CONNECT2 ||
+			sk->sk_state == BT_CONFIG)
 		return mask;
 
 	if (sock_writeable(sk))
 		mask |= POLLOUT | POLLWRNORM | POLLWRBAND;
 	else
-		set_bit(SOCK_ASYNC_NOSPACE, &sk->socket->flags);
+		set_bit(SOCK_ASYNC_NOSPACE, &sk->sk_socket->flags);
 
 	return mask;
 }
+EXPORT_SYMBOL(bt_sock_poll);
 
-int bluez_sock_wait_state(struct sock *sk, int state, unsigned long timeo)
+int bt_sock_wait_state(struct sock *sk, int state, unsigned long timeo)
 {
 	DECLARE_WAITQUEUE(wait, current);
 	int err = 0;
 
 	BT_DBG("sk %p", sk);
 
-	add_wait_queue(sk->sleep, &wait);
-	while (sk->state != state) {
+	add_wait_queue(sk->sk_sleep, &wait);
+	while (sk->sk_state != state) {
 		set_current_state(TASK_INTERRUPTIBLE);
 
 		if (!timeo) {
@@ -279,58 +291,64 @@ int bluez_sock_wait_state(struct sock *sk, int state, unsigned long timeo)
 		timeo = schedule_timeout(timeo);
 		lock_sock(sk);
 
-		if (sk->err) {
+		if (sk->sk_err) {
 			err = sock_error(sk);
 			break;
 		}
 	}
 	set_current_state(TASK_RUNNING);
-	remove_wait_queue(sk->sleep, &wait);
+	remove_wait_queue(sk->sk_sleep, &wait);
 	return err;
 }
+EXPORT_SYMBOL(bt_sock_wait_state);
 
-struct net_proto_family bluez_sock_family_ops =
-{
-	PF_BLUETOOTH, bluez_sock_create
+static struct net_proto_family bt_sock_family_ops = {
+	.owner	= THIS_MODULE,
+	.family	= PF_BLUETOOTH,
+	.create	= bt_sock_create,
 };
 
-int bluez_init(void)
+extern int hci_sock_init(void);
+extern int hci_sock_cleanup(void);
+
+extern int bt_sysfs_init(void);
+extern int bt_sysfs_cleanup(void);
+
+static int __init bt_init(void)
 {
-	BT_INFO("BlueZ Core ver %s Copyright (C) 2000,2001 Qualcomm Inc",
-		 VERSION);
-	BT_INFO("Written 2000,2001 by Maxim Krasnyansky <maxk@qualcomm.com>");
+	BT_INFO("Core ver %s", VERSION);
 
-	proc_mkdir("bluetooth", NULL);
+	proc_bt = proc_mkdir("bluetooth", NULL);
+	if (proc_bt)
+		proc_bt->owner = THIS_MODULE;
 
-	sock_register(&bluez_sock_family_ops);
+	sock_register(&bt_sock_family_ops);
 
-	/* Init HCI Core */
-	hci_core_init();
+	BT_INFO("HCI device and connection manager initialized");
 
-	/* Init sockets */
+	bt_sysfs_init();
+
 	hci_sock_init();
 
 	return 0;
 }
 
-void bluez_cleanup(void)
+static void __exit bt_exit(void)
 {
-	/* Release socket */
 	hci_sock_cleanup();
 
-	/* Release core */
-	hci_core_cleanup();
+	bt_sysfs_cleanup();
 
 	sock_unregister(PF_BLUETOOTH);
 
 	remove_proc_entry("bluetooth", NULL);
 }
 
-#ifdef MODULE
-module_init(bluez_init);
-module_exit(bluez_cleanup);
+subsys_initcall(bt_init);
+module_exit(bt_exit);
 
-MODULE_AUTHOR("Maxim Krasnyansky <maxk@qualcomm.com>");
-MODULE_DESCRIPTION("BlueZ Core ver " VERSION);
+MODULE_AUTHOR("Maxim Krasnyansky <maxk@qualcomm.com>, Marcel Holtmann <marcel@holtmann.org>");
+MODULE_DESCRIPTION("Bluetooth Core ver " VERSION);
+MODULE_VERSION(VERSION);
 MODULE_LICENSE("GPL");
-#endif
+MODULE_ALIAS_NETPROTO(PF_BLUETOOTH);

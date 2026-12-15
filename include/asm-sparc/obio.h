@@ -1,4 +1,4 @@
-/* $Id: obio.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: obio.h,v 1.4 1998/03/09 14:04:55 jj Exp $
  * obio.h:  Some useful locations in 0xFXXXXXXXX PA obio space on sun4d.
  *
  * Copyright (C) 1997 Jakub Jelinek <jj@sunsite.mff.cuni.cz>

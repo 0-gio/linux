@@ -26,7 +26,6 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
-#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
@@ -38,12 +37,14 @@
 #include <linux/init.h>
 #include <net/sock.h>
 
+#include <linux/isdn/capilli.h>
+
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/l2cap.h>
 
 #include "cmtp.h"
 
-#ifndef CONFIG_BLUEZ_CMTP_DEBUG
+#ifndef CONFIG_BT_CMTP_DEBUG
 #undef  BT_DBG
 #define BT_DBG(D...)
 #endif
@@ -70,14 +71,14 @@ static struct cmtp_session *__cmtp_get_session(bdaddr_t *bdaddr)
 
 static void __cmtp_link_session(struct cmtp_session *session)
 {
-	MOD_INC_USE_COUNT;
+	__module_get(THIS_MODULE);
 	list_add(&session->list, &cmtp_session_list);
 }
 
 static void __cmtp_unlink_session(struct cmtp_session *session)
 {
 	list_del(&session->list);
-	MOD_DEC_USE_COUNT;
+	module_put(THIS_MODULE);
 }
 
 static void __cmtp_copy_session(struct cmtp_session *session, struct cmtp_conninfo *ci)
@@ -199,9 +200,8 @@ static inline int cmtp_recv_frame(struct cmtp_session *session, struct sk_buff *
 static int cmtp_send_frame(struct cmtp_session *session, unsigned char *data, int len)
 {
 	struct socket *sock = session->sock;
-	struct iovec iv = { data, len };
+	struct kvec iv = { data, len };
 	struct msghdr msg;
-	int err;
 
 	BT_DBG("session %p data %p len %d", session, data, len);
 
@@ -209,14 +209,11 @@ static int cmtp_send_frame(struct cmtp_session *session, unsigned char *data, in
 		return 0;
 
 	memset(&msg, 0, sizeof(msg));
-	msg.msg_iovlen = 1;
-	msg.msg_iov = &iv;
 
-	err = sock->ops->sendmsg(sock, &msg, len, 0);
-	return err;
+	return kernel_sendmsg(sock, &msg, &iv, 1, len);
 }
 
-static int cmtp_process_transmit(struct cmtp_session *session)
+static void cmtp_process_transmit(struct cmtp_session *session)
 {
 	struct sk_buff *skb, *nskb;
 	unsigned char *hdr;
@@ -226,7 +223,7 @@ static int cmtp_process_transmit(struct cmtp_session *session)
 
 	if (!(nskb = alloc_skb(session->mtu, GFP_ATOMIC))) {
 		BT_ERR("Can't allocate memory for new frame");
-		return -ENOMEM;
+		return;
 	}
 
 	while ((skb = skb_dequeue(&session->transmit))) {
@@ -278,8 +275,6 @@ static int cmtp_process_transmit(struct cmtp_session *session)
 	cmtp_send_frame(session, nskb->data, nskb->len);
 
 	kfree_skb(nskb);
-
-	return skb_queue_len(&session->transmit);
 }
 
 static int cmtp_session(void *arg)
@@ -291,26 +286,19 @@ static int cmtp_session(void *arg)
 
 	BT_DBG("session %p", session);
 
-	daemonize(); reparent_to_init();
-
-	sprintf(current->comm, "kcmtpd_ctr_%d", session->num);
-
-	sigfillset(&current->blocked);
-	flush_signals(current);
-
-	current->nice = -15;
-
-	set_fs(KERNEL_DS);
+	daemonize("kcmtpd_ctr_%d", session->num);
+	set_user_nice(current, -15);
+	current->flags |= PF_NOFREEZE;
 
 	init_waitqueue_entry(&wait, current);
-	add_wait_queue(sk->sleep, &wait);
+	add_wait_queue(sk->sk_sleep, &wait);
 	while (!atomic_read(&session->terminate)) {
 		set_current_state(TASK_INTERRUPTIBLE);
 
-		if (sk->state != BT_CONNECTED)
+		if (sk->sk_state != BT_CONNECTED)
 			break;
 
-		while ((skb = skb_dequeue(&sk->receive_queue))) {
+		while ((skb = skb_dequeue(&sk->sk_receive_queue))) {
 			skb_orphan(skb);
 			cmtp_recv_frame(session, skb);
 		}
@@ -320,7 +308,7 @@ static int cmtp_session(void *arg)
 		schedule();
 	}
 	set_current_state(TASK_RUNNING);
-	remove_wait_queue(sk->sleep, &wait);
+	remove_wait_queue(sk->sk_sleep, &wait);
 
 	down_write(&cmtp_session_sem);
 
@@ -345,8 +333,8 @@ int cmtp_add_connection(struct cmtp_connadd_req *req, struct socket *sock)
 
 	BT_DBG("");
 
-	baswap(&src, &bluez_pi(sock->sk)->src);
-	baswap(&dst, &bluez_pi(sock->sk)->dst);
+	baswap(&src, &bt_sk(sock->sk)->src);
+	baswap(&dst, &bt_sk(sock->sk)->dst);
 
 	session = kmalloc(sizeof(struct cmtp_session), GFP_KERNEL);
 	if (!session) 
@@ -355,13 +343,13 @@ int cmtp_add_connection(struct cmtp_connadd_req *req, struct socket *sock)
 
 	down_write(&cmtp_session_sem);
 
-	s = __cmtp_get_session(&bluez_pi(sock->sk)->dst);
+	s = __cmtp_get_session(&bt_sk(sock->sk)->dst);
 	if (s && s->state == BT_CONNECTED) {
 		err = -EEXIST;
 		goto failed;
 	}
 
-	bacpy(&session->bdaddr, &bluez_pi(sock->sk)->dst);
+	bacpy(&session->bdaddr, &bt_sk(sock->sk)->dst);
 
 	session->mtu = min_t(uint, l2cap_pi(sock->sk)->omtu, l2cap_pi(sock->sk)->imtu);
 
@@ -374,7 +362,6 @@ int cmtp_add_connection(struct cmtp_connadd_req *req, struct socket *sock)
 
 	init_waitqueue_head(&session->wait);
 
-	session->ctrl   = NULL;
 	session->msgnum = CMTP_INITIAL_MSGNUM;
 
 	INIT_LIST_HEAD(&session->applications);
@@ -388,7 +375,7 @@ int cmtp_add_connection(struct cmtp_connadd_req *req, struct socket *sock)
 
 	__cmtp_link_session(session);
 
-	err = kernel_thread(cmtp_session, session, CLONE_FS | CLONE_FILES | CLONE_SIGHAND);
+	err = kernel_thread(cmtp_session, session, CLONE_KERNEL);
 	if (err < 0)
 		goto unlink;
 
@@ -488,28 +475,27 @@ int cmtp_get_conninfo(struct cmtp_conninfo *ci)
 }
 
 
-int __init init_cmtp(void)
+static int __init cmtp_init(void)
 {
 	l2cap_load();
 
-	cmtp_init_capi();
-	cmtp_init_sockets();
+	BT_INFO("CMTP (CAPI Emulation) ver %s", VERSION);
 
-	BT_INFO("BlueZ CMTP ver %s", VERSION);
-	BT_INFO("Copyright (C) 2002-2003 Marcel Holtmann <marcel@holtmann.org>");
+	cmtp_init_sockets();
 
 	return 0;
 }
 
-void __exit exit_cmtp(void)
+static void __exit cmtp_exit(void)
 {
 	cmtp_cleanup_sockets();
-	cmtp_cleanup_capi();
 }
 
-module_init(init_cmtp);
-module_exit(exit_cmtp);
+module_init(cmtp_init);
+module_exit(cmtp_exit);
 
 MODULE_AUTHOR("Marcel Holtmann <marcel@holtmann.org>");
-MODULE_DESCRIPTION("BlueZ CMTP ver " VERSION);
+MODULE_DESCRIPTION("Bluetooth CMTP ver " VERSION);
+MODULE_VERSION(VERSION);
 MODULE_LICENSE("GPL");
+MODULE_ALIAS("bt-proto-5");

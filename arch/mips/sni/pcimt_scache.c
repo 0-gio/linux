@@ -1,5 +1,4 @@
-/* $Id: pcimt_scache.c,v 1.1.1.1 2003/06/23 22:18:24 jharrell Exp $
- *
+/*
  * arch/mips/sni/pcimt_scache.c
  *
  * This file is subject to the terms and conditions of the GNU General Public

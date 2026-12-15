@@ -1,4 +1,4 @@
-/* $Id: user.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: user.h,v 1.1 1996/12/26 14:22:44 davem Exp $
  * asm-sparc64/user.h: Core file definitions for the Sparc.
  *
  * Keep in sync with reg.h.  Actually, we could get rid of this

@@ -1,4 +1,4 @@
-/* $Id: dcu.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
+/* $Id: dcu.h,v 1.2 2001/03/01 23:23:33 davem Exp $ */
 #ifndef _SPARC64_DCU_H
 #define _SPARC64_DCU_H
 

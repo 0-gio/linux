@@ -1,23 +1,17 @@
-/* $Id: scatterlist.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
+/* $Id: scatterlist.h,v 1.11 2001/12/17 07:05:15 davem Exp $ */
 #ifndef _SPARC64_SCATTERLIST_H
 #define _SPARC64_SCATTERLIST_H
 
 #include <asm/page.h>
 
 struct scatterlist {
-	/* This will disappear in 2.5.x */
-	char *address;
+	struct page	*page;
+	unsigned int	offset;
 
-	/* These two are only valid if ADDRESS member of this
-	 * struct is NULL.
-	 */
-	struct page *page;
-	unsigned int offset;
+	unsigned int	length;
 
-	unsigned int length;
-
-	dma_addr_t dma_address;
-	__u32 dma_length;
+	dma_addr_t	dma_address;
+	__u32		dma_length;
 };
 
 #define sg_dma_address(sg)	((sg)->dma_address)

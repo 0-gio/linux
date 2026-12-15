@@ -1,4 +1,4 @@
-/* $Id: sigcontext.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $ */
+/* $Id: sigcontext.h,v 1.1 2000/07/10 16:32:31 bjornw Exp $ */
 
 #ifndef _ASM_CRIS_SIGCONTEXT_H
 #define _ASM_CRIS_SIGCONTEXT_H

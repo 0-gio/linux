@@ -1,0 +1,5 @@
+./drivers/net/avm_cpmac/TagHistory
+./drivers/isdn/capi_oslib/TagHistory
+./drivers/char/avm_new/TagHistory
+./drivers/char/avm_power/TagHistory
+./drivers/char/avm_net_trace/TagHistory

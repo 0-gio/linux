@@ -7,6 +7,7 @@
  * Copyright (C) 2001 MIPS Technologies, Inc.
  */
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/reboot.h>
 #include <asm/reboot.h>
@@ -34,3 +35,4 @@ void machine_power_off(void)
 {
 	_machine_power_off();
 }
+

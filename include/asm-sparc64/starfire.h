@@ -1,4 +1,4 @@
-/* $Id: starfire.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: starfire.h,v 1.2 2001/07/04 00:18:18 davem Exp $
  * starfire.h: Group all starfire specific code together.
  *
  * Copyright (C) 2000 Anton Blanchard (anton@samba.org)

@@ -1,4 +1,4 @@
-/* $Id: arcofi.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
+/* $Id: arcofi.c,v 1.14.2.3 2004/01/13 14:31:24 keil Exp $
  *
  * Ansteuerung ARCOFI 2165
  *
@@ -10,7 +10,6 @@
  *
  */
  
-#define __NO_VERSION__
 #include "hisax.h"
 #include "isdnl1.h"
 #include "isac.h"

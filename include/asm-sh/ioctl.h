@@ -1,4 +1,4 @@
-/* $Id: ioctl.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: ioctl.h,v 1.1.1.1 2001/10/15 20:45:09 mrbrown Exp $
  *
  * linux/ioctl.h for Linux by H.H. Bergman.
  */

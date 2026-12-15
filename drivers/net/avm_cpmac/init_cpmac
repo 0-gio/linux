@@ -1,0 +1,46 @@
+#!/bin/bash
+
+KERNEL_CLASS=$1
+DRIVER_NAME=$2
+
+if [ -z "$KERNEL_CLASS" ] ; then
+    KERNEL_CLASS=26
+fi
+
+tmp=`  grep 'ETH_COUNT=4' $FRITZ_BOX_BUILD_DIR/arch/etc/init.d/rc.${KERNEL_LAYOUT}.init \
+     | sed -e "s/^ *#.*$//g" \
+     | sed -e "s/^HW=\([0-9]*\).*$/\1 /g" \
+     | sort -nu`
+AVM_CPMAC_SWITCH_HWREV_LIST=`echo $tmp`
+
+tmp=`  grep 'VINAX=y' $FRITZ_BOX_BUILD_DIR/arch/etc/init.d/rc.${KERNEL_LAYOUT}.init \
+     | sed -e "s/^ *#.*$//g" \
+     | sed -e "s/^HW=\([0-9]*\).*$/\1 /g" \
+     | sort -nu`
+AVM_CPMAC_VINAX_HWREV_LIST=`echo $tmp`
+
+for i in `find . -name Makefile.$KERNEL_CLASS` ; do
+    dest=${i%.$KERNEL_CLASS}
+    source="`pwd`/$i"
+    rm -f $dest
+    cp -fv $source $dest
+    echo "EXTRA_CFLAGS += -DAVM_CPMAC_SWITCH_HWREV_LIST=\"\\\"$AVM_CPMAC_SWITCH_HWREV_LIST \\\"\"" >>$dest
+    echo "EXTRA_CFLAGS += -DAVM_CPMAC_VINAX_HWREV_LIST=\"\\\"$AVM_CPMAC_VINAX_HWREV_LIST \\\"\"" >>$dest
+    echo "EXTRA_CFLAGS += -DAVM_CPMAC_NO_PHY0_HWREV_LIST=\"\\\"79 84 138 \\\"\"" >>$dest
+    echo "EXTRA_CFLAGS += -DAVM_CPMAC_NO_PHY1_HWREV_LIST=\"\\\"K 58 60 61 64 65 66 71 78 122 135 136 137 139 141 143 144 145 146 147 148 149 \\\"\"" >>$dest
+done
+
+ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h
+ln -fs `pwd`/linux_adm_reg.h ../../../include/linux/adm_reg.h
+ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h
+
+if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
+    if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
+        mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux
+    fi
+#    Command moved to Makefile
+#    cp -vf `pwd`/linux_avm_cpmac.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_cpmac.h
+fi
+
+exit 0
+

@@ -4,19 +4,19 @@
  * for more details.
  *
  * Copyright (C) 1999 by Michael Klar
- * 
+ *
  * Copyright 2001 MontaVista Software Inc.
  * Author: jsun@mvista.com or jsun@junsun.net
  *
  */
-#ifndef __ASM_VR4181_VR4181_H 
-#define __ASM_VR4181_VR4181_H 
+#ifndef __ASM_VR4181_VR4181_H
+#define __ASM_VR4181_VR4181_H
 
 #include <asm/addrspace.h>
 
 #include <asm/vr4181/irq.h>
 
-#ifndef _LANGUAGE_ASSEMBLY
+#ifndef __ASSEMBLY__
 #define __preg8		(volatile unsigned char*)
 #define __preg16	(volatile unsigned short*)
 #define __preg32	(volatile unsigned int*)
