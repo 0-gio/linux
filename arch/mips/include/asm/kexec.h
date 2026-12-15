@@ -11,14 +11,12 @@
 
 #include <asm/stacktrace.h>
 
-extern unsigned long long elfcorehdr_addr;
-
 /* Maximum physical address we can use pages from */
-#define KEXEC_SOURCE_MEMORY_LIMIT (0x20000000)
+#define KEXEC_SOURCE_MEMORY_LIMIT (-1UL)
 /* Maximum address we can reach in physical address mode */
-#define KEXEC_DESTINATION_MEMORY_LIMIT (0x20000000)
+#define KEXEC_DESTINATION_MEMORY_LIMIT (-1UL)
  /* Maximum address we can use for the control code buffer */
-#define KEXEC_CONTROL_MEMORY_LIMIT (0x20000000)
+#define KEXEC_CONTROL_MEMORY_LIMIT (-1UL)
 /* Reserve 3*4096 bytes for board-specific info */
 #define KEXEC_CONTROL_PAGE_SIZE (4096 + 3*4096)
 
@@ -27,7 +25,7 @@ extern unsigned long long elfcorehdr_addr;
 #define MAX_NOTE_BYTES 1024
 
 static inline void crash_setup_regs(struct pt_regs *newregs,
-					struct pt_regs *oldregs)
+				    struct pt_regs *oldregs)
 {
 	if (oldregs)
 		memcpy(newregs, oldregs, sizeof(*newregs));
@@ -36,16 +34,6 @@ static inline void crash_setup_regs(struct pt_regs *newregs,
 }
 
 #ifdef CONFIG_KEXEC
-
-#define __kexec __attribute__((__section__(".__kexec.relocate")))
-
-/* The linker tells us where the relocate_new_kernel part is. */
-extern const unsigned char __start___kexec_relocate;
-extern const unsigned char __end___kexec_relocate;
-
-extern unsigned long kexec_start_address;
-extern unsigned long kexec_indirection_page;
-
 struct kimage;
 extern unsigned long kexec_args[4];
 extern int (*_machine_kexec_prepare)(struct kimage *);
@@ -57,6 +45,7 @@ extern const unsigned char kexec_smp_wait[];
 extern unsigned long secondary_kexec_args[4];
 extern void (*relocated_kexec_smp_wait) (void *);
 extern atomic_t kexec_ready_to_reboot;
+extern void (*_crash_smp_send_stop)(void);
 #endif
 #endif
 

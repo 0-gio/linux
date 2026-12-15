@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef __APPLE__
 #include <elf.h>
 #else
-#include "../../../../../tools/sstrip/include/elf.h"
+#include "elf.h"
 #endif
 
 int
@@ -58,4 +59,3 @@ main(int argc, char **argv)
 
 	return 0;
 }
-
