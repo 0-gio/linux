@@ -15,13 +15,11 @@
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
-#include <linux/slab.h>
-#include <linux/module.h>
 
 struct virtual_consumer_data {
 	struct mutex lock;
 	struct regulator *regulator;
-	bool enabled;
+	int enabled;
 	int min_uV;
 	int max_uV;
 	int min_uA;
@@ -29,81 +27,71 @@ struct virtual_consumer_data {
 	unsigned int mode;
 };
 
-static void update_voltage_constraints(struct device *dev,
-				       struct virtual_consumer_data *data)
+static void update_voltage_constraints(struct virtual_consumer_data *data)
 {
 	int ret;
 
 	if (data->min_uV && data->max_uV
 	    && data->min_uV <= data->max_uV) {
-		dev_dbg(dev, "Requesting %d-%duV\n",
-			data->min_uV, data->max_uV);
 		ret = regulator_set_voltage(data->regulator,
-					data->min_uV, data->max_uV);
+					    data->min_uV, data->max_uV);
 		if (ret != 0) {
-			dev_err(dev,
-				"regulator_set_voltage() failed: %d\n", ret);
+			printk(KERN_ERR "regulator_set_voltage() failed: %d\n",
+			       ret);
 			return;
 		}
 	}
 
 	if (data->min_uV && data->max_uV && !data->enabled) {
-		dev_dbg(dev, "Enabling regulator\n");
 		ret = regulator_enable(data->regulator);
 		if (ret == 0)
-			data->enabled = true;
+			data->enabled = 1;
 		else
-			dev_err(dev, "regulator_enable() failed: %d\n",
+			printk(KERN_ERR "regulator_enable() failed: %d\n",
 				ret);
 	}
 
 	if (!(data->min_uV && data->max_uV) && data->enabled) {
-		dev_dbg(dev, "Disabling regulator\n");
 		ret = regulator_disable(data->regulator);
 		if (ret == 0)
-			data->enabled = false;
+			data->enabled = 0;
 		else
-			dev_err(dev, "regulator_disable() failed: %d\n",
+			printk(KERN_ERR "regulator_disable() failed: %d\n",
 				ret);
 	}
 }
 
-static void update_current_limit_constraints(struct device *dev,
-					  struct virtual_consumer_data *data)
+static void update_current_limit_constraints(struct virtual_consumer_data
+						*data)
 {
 	int ret;
 
 	if (data->max_uA
 	    && data->min_uA <= data->max_uA) {
-		dev_dbg(dev, "Requesting %d-%duA\n",
-			data->min_uA, data->max_uA);
 		ret = regulator_set_current_limit(data->regulator,
 					data->min_uA, data->max_uA);
 		if (ret != 0) {
-			dev_err(dev,
-				"regulator_set_current_limit() failed: %d\n",
-				ret);
+			pr_err("regulator_set_current_limit() failed: %d\n",
+			       ret);
 			return;
 		}
 	}
 
 	if (data->max_uA && !data->enabled) {
-		dev_dbg(dev, "Enabling regulator\n");
 		ret = regulator_enable(data->regulator);
 		if (ret == 0)
-			data->enabled = true;
+			data->enabled = 1;
 		else
-			dev_err(dev, "regulator_enable() failed: %d\n",
+			printk(KERN_ERR "regulator_enable() failed: %d\n",
 				ret);
 	}
 
 	if (!(data->min_uA && data->max_uA) && data->enabled) {
-		dev_dbg(dev, "Disabling regulator\n");
 		ret = regulator_disable(data->regulator);
 		if (ret == 0)
-			data->enabled = false;
+			data->enabled = 0;
 		else
-			dev_err(dev, "regulator_disable() failed: %d\n",
+			printk(KERN_ERR "regulator_disable() failed: %d\n",
 				ret);
 	}
 }
@@ -121,13 +109,13 @@ static ssize_t set_min_uV(struct device *dev, struct device_attribute *attr,
 	struct virtual_consumer_data *data = dev_get_drvdata(dev);
 	long val;
 
-	if (kstrtol(buf, 10, &val) != 0)
+	if (strict_strtol(buf, 10, &val) != 0)
 		return count;
 
 	mutex_lock(&data->lock);
 
 	data->min_uV = val;
-	update_voltage_constraints(dev, data);
+	update_voltage_constraints(data);
 
 	mutex_unlock(&data->lock);
 
@@ -147,13 +135,13 @@ static ssize_t set_max_uV(struct device *dev, struct device_attribute *attr,
 	struct virtual_consumer_data *data = dev_get_drvdata(dev);
 	long val;
 
-	if (kstrtol(buf, 10, &val) != 0)
+	if (strict_strtol(buf, 10, &val) != 0)
 		return count;
 
 	mutex_lock(&data->lock);
 
 	data->max_uV = val;
-	update_voltage_constraints(dev, data);
+	update_voltage_constraints(data);
 
 	mutex_unlock(&data->lock);
 
@@ -173,13 +161,13 @@ static ssize_t set_min_uA(struct device *dev, struct device_attribute *attr,
 	struct virtual_consumer_data *data = dev_get_drvdata(dev);
 	long val;
 
-	if (kstrtol(buf, 10, &val) != 0)
+	if (strict_strtol(buf, 10, &val) != 0)
 		return count;
 
 	mutex_lock(&data->lock);
 
 	data->min_uA = val;
-	update_current_limit_constraints(dev, data);
+	update_current_limit_constraints(data);
 
 	mutex_unlock(&data->lock);
 
@@ -199,13 +187,13 @@ static ssize_t set_max_uA(struct device *dev, struct device_attribute *attr,
 	struct virtual_consumer_data *data = dev_get_drvdata(dev);
 	long val;
 
-	if (kstrtol(buf, 10, &val) != 0)
+	if (strict_strtol(buf, 10, &val) != 0)
 		return count;
 
 	mutex_lock(&data->lock);
 
 	data->max_uA = val;
-	update_current_limit_constraints(dev, data);
+	update_current_limit_constraints(data);
 
 	mutex_unlock(&data->lock);
 
@@ -272,46 +260,38 @@ static DEVICE_ATTR(min_microamps, 0666, show_min_uA, set_min_uA);
 static DEVICE_ATTR(max_microamps, 0666, show_max_uA, set_max_uA);
 static DEVICE_ATTR(mode, 0666, show_mode, set_mode);
 
-static struct attribute *regulator_virtual_attributes[] = {
-	&dev_attr_min_microvolts.attr,
-	&dev_attr_max_microvolts.attr,
-	&dev_attr_min_microamps.attr,
-	&dev_attr_max_microamps.attr,
-	&dev_attr_mode.attr,
-	NULL
+static struct device_attribute *attributes[] = {
+	&dev_attr_min_microvolts,
+	&dev_attr_max_microvolts,
+	&dev_attr_min_microamps,
+	&dev_attr_max_microamps,
+	&dev_attr_mode,
 };
 
-static const struct attribute_group regulator_virtual_attr_group = {
-	.attrs	= regulator_virtual_attributes,
-};
-
-static int regulator_virtual_probe(struct platform_device *pdev)
+static int regulator_virtual_consumer_probe(struct platform_device *pdev)
 {
 	char *reg_id = pdev->dev.platform_data;
 	struct virtual_consumer_data *drvdata;
-	int ret;
+	int ret, i;
 
-	drvdata = devm_kzalloc(&pdev->dev, sizeof(struct virtual_consumer_data),
-			       GFP_KERNEL);
-	if (drvdata == NULL)
-		return -ENOMEM;
+	drvdata = kzalloc(sizeof(struct virtual_consumer_data), GFP_KERNEL);
+	if (drvdata == NULL) {
+		ret = -ENOMEM;
+		goto err;
+	}
 
 	mutex_init(&drvdata->lock);
 
-	drvdata->regulator = devm_regulator_get(&pdev->dev, reg_id);
+	drvdata->regulator = regulator_get(&pdev->dev, reg_id);
 	if (IS_ERR(drvdata->regulator)) {
 		ret = PTR_ERR(drvdata->regulator);
-		dev_err(&pdev->dev, "Failed to obtain supply '%s': %d\n",
-			reg_id, ret);
-		return ret;
+		goto err;
 	}
 
-	ret = sysfs_create_group(&pdev->dev.kobj,
-				 &regulator_virtual_attr_group);
-	if (ret != 0) {
-		dev_err(&pdev->dev,
-			"Failed to create attribute group: %d\n", ret);
-		return ret;
+	for (i = 0; i < ARRAY_SIZE(attributes); i++) {
+		ret = device_create_file(&pdev->dev, attributes[i]);
+		if (ret != 0)
+			goto err;
 	}
 
 	drvdata->mode = regulator_get_mode(drvdata->regulator);
@@ -319,34 +299,51 @@ static int regulator_virtual_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, drvdata);
 
 	return 0;
+
+err:
+	for (i = 0; i < ARRAY_SIZE(attributes); i++)
+		device_remove_file(&pdev->dev, attributes[i]);
+	kfree(drvdata);
+	return ret;
 }
 
-static int regulator_virtual_remove(struct platform_device *pdev)
+static int regulator_virtual_consumer_remove(struct platform_device *pdev)
 {
 	struct virtual_consumer_data *drvdata = platform_get_drvdata(pdev);
+	int i;
 
-	sysfs_remove_group(&pdev->dev.kobj, &regulator_virtual_attr_group);
-
+	for (i = 0; i < ARRAY_SIZE(attributes); i++)
+		device_remove_file(&pdev->dev, attributes[i]);
 	if (drvdata->enabled)
 		regulator_disable(drvdata->regulator);
+	regulator_put(drvdata->regulator);
 
-	platform_set_drvdata(pdev, NULL);
+	kfree(drvdata);
 
 	return 0;
 }
 
 static struct platform_driver regulator_virtual_consumer_driver = {
-	.probe		= regulator_virtual_probe,
-	.remove		= regulator_virtual_remove,
+	.probe		= regulator_virtual_consumer_probe,
+	.remove		= regulator_virtual_consumer_remove,
 	.driver		= {
 		.name		= "reg-virt-consumer",
-		.owner		= THIS_MODULE,
 	},
 };
 
-module_platform_driver(regulator_virtual_consumer_driver);
+
+static int __init regulator_virtual_consumer_init(void)
+{
+	return platform_driver_register(&regulator_virtual_consumer_driver);
+}
+module_init(regulator_virtual_consumer_init);
+
+static void __exit regulator_virtual_consumer_exit(void)
+{
+	platform_driver_unregister(&regulator_virtual_consumer_driver);
+}
+module_exit(regulator_virtual_consumer_exit);
 
 MODULE_AUTHOR("Mark Brown <broonie@opensource.wolfsonmicro.com>");
 MODULE_DESCRIPTION("Virtual regulator consumer");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:reg-virt-consumer");

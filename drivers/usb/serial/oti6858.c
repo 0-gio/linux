@@ -51,19 +51,41 @@
 #include <linux/usb.h>
 #include <linux/usb/serial.h>
 #include <linux/uaccess.h>
-#include <linux/kfifo.h>
 #include "oti6858.h"
 
 #define OTI6858_DESCRIPTION \
 	"Ours Technology Inc. OTi-6858 USB to serial adapter driver"
 #define OTI6858_AUTHOR "Tomasz Michal Lukaszewski <FIXME@FIXME>"
+#define OTI6858_VERSION "0.1"
 
-static const struct usb_device_id id_table[] = {
+static struct usb_device_id id_table [] = {
 	{ USB_DEVICE(OTI6858_VENDOR_ID, OTI6858_PRODUCT_ID) },
 	{ }
 };
 
 MODULE_DEVICE_TABLE(usb, id_table);
+
+static struct usb_driver oti6858_driver = {
+	.name =		"oti6858",
+	.probe =	usb_serial_probe,
+	.disconnect =	usb_serial_disconnect,
+	.id_table =	id_table,
+	.no_dynamic_id = 	1,
+};
+
+static int debug;
+
+
+/* buffering code, copied from pl2303 driver */
+#define PL2303_BUF_SIZE		1024
+#define PL2303_TMP_BUF_SIZE	1024
+
+struct oti6858_buf {
+	unsigned int	buf_size;
+	char		*buf_buf;
+	char		*buf_get;
+	char		*buf_put;
+};
 
 /* requests */
 #define	OTI6858_REQ_GET_STATUS		(USB_DIR_IN | USB_TYPE_VENDOR | 0x00)
@@ -119,11 +141,14 @@ struct oti6858_control_pkt {
 	  && ((a)->frame_fmt == (priv)->pending_setup.frame_fmt))
 
 /* function prototypes */
-static int oti6858_open(struct tty_struct *tty, struct usb_serial_port *port);
-static void oti6858_close(struct usb_serial_port *port);
+static int oti6858_open(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp);
+static void oti6858_close(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp);
 static void oti6858_set_termios(struct tty_struct *tty,
 			struct usb_serial_port *port, struct ktermios *old);
-static void oti6858_init_termios(struct tty_struct *tty);
+static int oti6858_ioctl(struct tty_struct *tty, struct file *file,
+			unsigned int cmd, unsigned long arg);
 static void oti6858_read_int_callback(struct urb *urb);
 static void oti6858_read_bulk_callback(struct urb *urb);
 static void oti6858_write_bulk_callback(struct urb *urb);
@@ -131,12 +156,23 @@ static int oti6858_write(struct tty_struct *tty, struct usb_serial_port *port,
 			const unsigned char *buf, int count);
 static int oti6858_write_room(struct tty_struct *tty);
 static int oti6858_chars_in_buffer(struct tty_struct *tty);
-static int oti6858_tiocmget(struct tty_struct *tty);
-static int oti6858_tiocmset(struct tty_struct *tty,
+static int oti6858_tiocmget(struct tty_struct *tty, struct file *file);
+static int oti6858_tiocmset(struct tty_struct *tty, struct file *file,
 				unsigned int set, unsigned int clear);
-static int oti6858_tiocmiwait(struct tty_struct *tty, unsigned long arg);
-static int oti6858_port_probe(struct usb_serial_port *port);
-static int oti6858_port_remove(struct usb_serial_port *port);
+static int oti6858_startup(struct usb_serial *serial);
+static void oti6858_release(struct usb_serial *serial);
+
+/* functions operating on buffers */
+static struct oti6858_buf *oti6858_buf_alloc(unsigned int size);
+static void oti6858_buf_free(struct oti6858_buf *pb);
+static void oti6858_buf_clear(struct oti6858_buf *pb);
+static unsigned int oti6858_buf_data_avail(struct oti6858_buf *pb);
+static unsigned int oti6858_buf_space_avail(struct oti6858_buf *pb);
+static unsigned int oti6858_buf_put(struct oti6858_buf *pb, const char *buf,
+					unsigned int count);
+static unsigned int oti6858_buf_get(struct oti6858_buf *pb, char *buf,
+					unsigned int count);
+
 
 /* device info */
 static struct usb_serial_driver oti6858_device = {
@@ -149,32 +185,29 @@ static struct usb_serial_driver oti6858_device = {
 	.open =			oti6858_open,
 	.close =		oti6858_close,
 	.write =		oti6858_write,
+	.ioctl =		oti6858_ioctl,
 	.set_termios =		oti6858_set_termios,
-	.init_termios = 	oti6858_init_termios,
 	.tiocmget =		oti6858_tiocmget,
 	.tiocmset =		oti6858_tiocmset,
-	.tiocmiwait =		oti6858_tiocmiwait,
 	.read_bulk_callback =	oti6858_read_bulk_callback,
 	.read_int_callback =	oti6858_read_int_callback,
 	.write_bulk_callback =	oti6858_write_bulk_callback,
 	.write_room =		oti6858_write_room,
 	.chars_in_buffer =	oti6858_chars_in_buffer,
-	.port_probe =		oti6858_port_probe,
-	.port_remove =		oti6858_port_remove,
-};
-
-static struct usb_serial_driver * const serial_drivers[] = {
-	&oti6858_device, NULL
+	.attach =		oti6858_startup,
+	.release =		oti6858_release,
 };
 
 struct oti6858_private {
 	spinlock_t lock;
 
+	struct oti6858_buf *buf;
 	struct oti6858_control_pkt status;
 
 	struct {
 		u8 read_urb_in_use;
 		u8 write_urb_in_use;
+		u8 termios_initialized;
 	} flags;
 	struct delayed_work delayed_write_work;
 
@@ -187,6 +220,7 @@ struct oti6858_private {
 	u8 setup_done;
 	struct delayed_work delayed_setup_work;
 
+	wait_queue_head_t intr_wait;
 	struct usb_serial_port *port;   /* USB port with which associated */
 };
 
@@ -198,6 +232,8 @@ static void setup_line(struct work_struct *work)
 	struct oti6858_control_pkt *new_setup;
 	unsigned long flags;
 	int result;
+
+	dbg("%s(port = %d)", __func__, port->number);
 
 	new_setup = kmalloc(OTI6858_CTRL_PKT_SIZE, GFP_KERNEL);
 	if (new_setup == NULL) {
@@ -251,22 +287,25 @@ static void setup_line(struct work_struct *work)
 	priv->setup_done = 1;
 	spin_unlock_irqrestore(&priv->lock, flags);
 
-	dev_dbg(&port->dev, "%s(): submitting interrupt urb\n", __func__);
-	result = usb_submit_urb(port->interrupt_in_urb, GFP_KERNEL);
+	dbg("%s(): submitting interrupt urb", __func__);
+	port->interrupt_in_urb->dev = port->serial->dev;
+	result = usb_submit_urb(port->interrupt_in_urb, GFP_ATOMIC);
 	if (result != 0) {
-		dev_err(&port->dev, "%s(): usb_submit_urb() failed with error %d\n",
-			__func__, result);
+		dev_err(&port->dev, "%s(): usb_submit_urb() failed"
+				" with error %d\n", __func__, result);
 	}
 }
 
-static void send_data(struct work_struct *work)
+void send_data(struct work_struct *work)
 {
 	struct oti6858_private *priv = container_of(work,
 			struct oti6858_private, delayed_write_work.work);
 	struct usb_serial_port *port = priv->port;
 	int count = 0, result;
 	unsigned long flags;
-	u8 *allow;
+	unsigned char allow;
+
+	dbg("%s(port = %d)", __func__, port->number);
 
 	spin_lock_irqsave(&priv->lock, flags);
 	if (priv->flags.write_urb_in_use) {
@@ -276,93 +315,103 @@ static void send_data(struct work_struct *work)
 		return;
 	}
 	priv->flags.write_urb_in_use = 1;
+
+	count = oti6858_buf_data_avail(priv->buf);
 	spin_unlock_irqrestore(&priv->lock, flags);
-
-	spin_lock_irqsave(&port->lock, flags);
-	count = kfifo_len(&port->write_fifo);
-	spin_unlock_irqrestore(&port->lock, flags);
-
 	if (count > port->bulk_out_size)
 		count = port->bulk_out_size;
 
 	if (count != 0) {
-		allow = kmalloc(1, GFP_KERNEL);
-		if (!allow) {
-			dev_err_console(port, "%s(): kmalloc failed\n",
-					__func__);
-			return;
-		}
 		result = usb_control_msg(port->serial->dev,
 				usb_rcvctrlpipe(port->serial->dev, 0),
 				OTI6858_REQ_T_CHECK_TXBUFF,
 				OTI6858_REQ_CHECK_TXBUFF,
-				count, 0, allow, 1, 100);
-		if (result != 1 || *allow != 0)
+				count, 0, &allow, 1, 100);
+		if (result != 1 || allow != 0)
 			count = 0;
-		kfree(allow);
 	}
 
 	if (count == 0) {
 		priv->flags.write_urb_in_use = 0;
 
-		dev_dbg(&port->dev, "%s(): submitting interrupt urb\n", __func__);
-		result = usb_submit_urb(port->interrupt_in_urb, GFP_NOIO);
+		dbg("%s(): submitting interrupt urb", __func__);
+		port->interrupt_in_urb->dev = port->serial->dev;
+		result = usb_submit_urb(port->interrupt_in_urb, GFP_ATOMIC);
 		if (result != 0) {
-			dev_err(&port->dev, "%s(): usb_submit_urb() failed with error %d\n",
-				__func__, result);
+			dev_err(&port->dev, "%s(): usb_submit_urb() failed"
+				" with error %d\n", __func__, result);
 		}
 		return;
 	}
 
-	count = kfifo_out_locked(&port->write_fifo,
-					port->write_urb->transfer_buffer,
-					count, &port->lock);
+	spin_lock_irqsave(&priv->lock, flags);
+	oti6858_buf_get(priv->buf, port->write_urb->transfer_buffer, count);
+	spin_unlock_irqrestore(&priv->lock, flags);
+
 	port->write_urb->transfer_buffer_length = count;
-	result = usb_submit_urb(port->write_urb, GFP_NOIO);
+	port->write_urb->dev = port->serial->dev;
+	result = usb_submit_urb(port->write_urb, GFP_ATOMIC);
 	if (result != 0) {
-		dev_err_console(port, "%s(): usb_submit_urb() failed with error %d\n",
-				__func__, result);
+		dev_err(&port->dev, "%s(): usb_submit_urb() failed"
+			       " with error %d\n", __func__, result);
 		priv->flags.write_urb_in_use = 0;
 	}
 
 	usb_serial_port_softint(port);
 }
 
-static int oti6858_port_probe(struct usb_serial_port *port)
+static int oti6858_startup(struct usb_serial *serial)
 {
+	struct usb_serial_port *port = serial->port[0];
 	struct oti6858_private *priv;
+	int i;
 
-	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
-	if (!priv)
-		return -ENOMEM;
+	for (i = 0; i < serial->num_ports; ++i) {
+		priv = kzalloc(sizeof(struct oti6858_private), GFP_KERNEL);
+		if (!priv)
+			break;
+		priv->buf = oti6858_buf_alloc(PL2303_BUF_SIZE);
+		if (priv->buf == NULL) {
+			kfree(priv);
+			break;
+		}
 
-	spin_lock_init(&priv->lock);
-	priv->port = port;
-	INIT_DELAYED_WORK(&priv->delayed_setup_work, setup_line);
-	INIT_DELAYED_WORK(&priv->delayed_write_work, send_data);
+		spin_lock_init(&priv->lock);
+		init_waitqueue_head(&priv->intr_wait);
+/*		INIT_WORK(&priv->setup_work, setup_line, serial->port[i]); */
+/*		INIT_WORK(&priv->write_work, send_data, serial->port[i]); */
+		priv->port = port;
+		INIT_DELAYED_WORK(&priv->delayed_setup_work, setup_line);
+		INIT_DELAYED_WORK(&priv->delayed_write_work, send_data);
 
-	usb_set_serial_port_data(port, priv);
+		usb_set_serial_port_data(serial->port[i], priv);
+	}
+	if (i == serial->num_ports)
+		return 0;
 
-	return 0;
-}
-
-static int oti6858_port_remove(struct usb_serial_port *port)
-{
-	struct oti6858_private *priv;
-
-	priv = usb_get_serial_port_data(port);
-	kfree(priv);
-
-	return 0;
+	for (--i; i >= 0; --i) {
+		priv = usb_get_serial_port_data(serial->port[i]);
+		oti6858_buf_free(priv->buf);
+		kfree(priv);
+		usb_set_serial_port_data(serial->port[i], NULL);
+	}
+	return -ENOMEM;
 }
 
 static int oti6858_write(struct tty_struct *tty, struct usb_serial_port *port,
 			const unsigned char *buf, int count)
 {
+	struct oti6858_private *priv = usb_get_serial_port_data(port);
+	unsigned long flags;
+
+	dbg("%s(port = %d, count = %d)", __func__, port->number, count);
+
 	if (!count)
 		return count;
 
-	count = kfifo_in_locked(&port->write_fifo, buf, count, &port->lock);
+	spin_lock_irqsave(&priv->lock, flags);
+	count = oti6858_buf_put(priv->buf, buf, count);
+	spin_unlock_irqrestore(&priv->lock, flags);
 
 	return count;
 }
@@ -370,12 +419,15 @@ static int oti6858_write(struct tty_struct *tty, struct usb_serial_port *port,
 static int oti6858_write_room(struct tty_struct *tty)
 {
 	struct usb_serial_port *port = tty->driver_data;
+	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	int room = 0;
 	unsigned long flags;
 
-	spin_lock_irqsave(&port->lock, flags);
-	room = kfifo_avail(&port->write_fifo);
-	spin_unlock_irqrestore(&port->lock, flags);
+	dbg("%s(port = %d)", __func__, port->number);
+
+	spin_lock_irqsave(&priv->lock, flags);
+	room = oti6858_buf_space_avail(priv->buf);
+	spin_unlock_irqrestore(&priv->lock, flags);
 
 	return room;
 }
@@ -383,22 +435,17 @@ static int oti6858_write_room(struct tty_struct *tty)
 static int oti6858_chars_in_buffer(struct tty_struct *tty)
 {
 	struct usb_serial_port *port = tty->driver_data;
+	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	int chars = 0;
 	unsigned long flags;
 
-	spin_lock_irqsave(&port->lock, flags);
-	chars = kfifo_len(&port->write_fifo);
-	spin_unlock_irqrestore(&port->lock, flags);
+	dbg("%s(port = %d)", __func__, port->number);
+
+	spin_lock_irqsave(&priv->lock, flags);
+	chars = oti6858_buf_data_avail(priv->buf);
+	spin_unlock_irqrestore(&priv->lock, flags);
 
 	return chars;
-}
-
-static void oti6858_init_termios(struct tty_struct *tty)
-{
-	tty->termios = tty_std_termios;
-	tty->termios.c_cflag = B38400 | CS8 | CREAD | HUPCL | CLOCAL;
-	tty->termios.c_ispeed = 38400;
-	tty->termios.c_ospeed = 38400;
 }
 
 static void oti6858_set_termios(struct tty_struct *tty,
@@ -411,10 +458,24 @@ static void oti6858_set_termios(struct tty_struct *tty,
 	__le16 divisor;
 	int br;
 
-	if (!tty)
-		return;
+	dbg("%s(port = %d)", __func__, port->number);
 
-	cflag = tty->termios.c_cflag;
+	if (!tty) {
+		dbg("%s(): no tty structures", __func__);
+		return;
+	}
+
+	spin_lock_irqsave(&priv->lock, flags);
+	if (!priv->flags.termios_initialized) {
+		*(tty->termios) = tty_std_termios;
+		tty->termios->c_cflag = B38400 | CS8 | CREAD | HUPCL | CLOCAL;
+		tty->termios->c_ispeed = 38400;
+		tty->termios->c_ospeed = 38400;
+		priv->flags.termios_initialized = 1;
+	}
+	spin_unlock_irqrestore(&priv->lock, flags);
+
+	cflag = tty->termios->c_cflag;
 
 	spin_lock_irqsave(&priv->lock, flags);
 	divisor = priv->pending_setup.divisor;
@@ -506,7 +567,8 @@ static void oti6858_set_termios(struct tty_struct *tty,
 	spin_unlock_irqrestore(&priv->lock, flags);
 }
 
-static int oti6858_open(struct tty_struct *tty, struct usb_serial_port *port)
+static int oti6858_open(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp)
 {
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	struct ktermios tmp_termios;
@@ -515,8 +577,13 @@ static int oti6858_open(struct tty_struct *tty, struct usb_serial_port *port)
 	unsigned long flags;
 	int result;
 
+	dbg("%s(port = %d)", __func__, port->number);
+
 	usb_clear_halt(serial->dev, port->write_urb->pipe);
 	usb_clear_halt(serial->dev, port->read_urb->pipe);
+
+	if (port->port.count != 1)
+		return 0;
 
 	buf = kmalloc(OTI6858_CTRL_PKT_SIZE, GFP_KERNEL);
 	if (buf == NULL) {
@@ -549,46 +616,96 @@ static int oti6858_open(struct tty_struct *tty, struct usb_serial_port *port)
 	spin_unlock_irqrestore(&priv->lock, flags);
 	kfree(buf);
 
-	dev_dbg(&port->dev, "%s(): submitting interrupt urb\n", __func__);
+	dbg("%s(): submitting interrupt urb", __func__);
+	port->interrupt_in_urb->dev = serial->dev;
 	result = usb_submit_urb(port->interrupt_in_urb, GFP_KERNEL);
 	if (result != 0) {
-		dev_err(&port->dev, "%s(): usb_submit_urb() failed with error %d\n",
-			__func__, result);
-		oti6858_close(port);
-		return result;
+		dev_err(&port->dev, "%s(): usb_submit_urb() failed"
+			       " with error %d\n", __func__, result);
+		oti6858_close(tty, port, NULL);
+		return -EPROTO;
 	}
 
 	/* setup termios */
 	if (tty)
 		oti6858_set_termios(tty, port, &tmp_termios);
-	port->port.drain_delay = 256;	/* FIXME: check the FIFO length */
+
 	return 0;
 }
 
-static void oti6858_close(struct usb_serial_port *port)
+static void oti6858_close(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp)
 {
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	unsigned long flags;
+	long timeout;
+	wait_queue_t wait;
 
-	spin_lock_irqsave(&port->lock, flags);
+	dbg("%s(port = %d)", __func__, port->number);
+
+	/* wait for data to drain from the buffer */
+	spin_lock_irqsave(&priv->lock, flags);
+	timeout = 30 * HZ;	/* PL2303_CLOSING_WAIT */
+	init_waitqueue_entry(&wait, current);
+	add_wait_queue(&tty->write_wait, &wait);
+	dbg("%s(): entering wait loop", __func__);
+	for (;;) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		if (oti6858_buf_data_avail(priv->buf) == 0
+		|| timeout == 0 || signal_pending(current)
+		|| port->serial->disconnected)
+			break;
+		spin_unlock_irqrestore(&priv->lock, flags);
+		timeout = schedule_timeout(timeout);
+		spin_lock_irqsave(&priv->lock, flags);
+	}
+	set_current_state(TASK_RUNNING);
+	remove_wait_queue(&tty->write_wait, &wait);
+	dbg("%s(): after wait loop", __func__);
+
 	/* clear out any remaining data in the buffer */
-	kfifo_reset_out(&port->write_fifo);
-	spin_unlock_irqrestore(&port->lock, flags);
+	oti6858_buf_clear(priv->buf);
+	spin_unlock_irqrestore(&priv->lock, flags);
 
-	dev_dbg(&port->dev, "%s(): after buf_clear()\n", __func__);
+	/* wait for characters to drain from the device */
+	/* (this is long enough for the entire 256 byte */
+	/* pl2303 hardware buffer to drain with no flow */
+	/* control for data rates of 1200 bps or more, */
+	/* for lower rates we should really know how much */
+	/* data is in the buffer to compute a delay */
+	/* that is not unnecessarily long) */
+	/* FIXME
+	bps = tty_get_baud_rate(tty);
+	if (bps > 1200)
+		timeout = max((HZ*2560)/bps,HZ/10);
+	else
+	*/
+		timeout = 2*HZ;
+	schedule_timeout_interruptible(timeout);
+	dbg("%s(): after schedule_timeout_interruptible()", __func__);
 
 	/* cancel scheduled setup */
-	cancel_delayed_work_sync(&priv->delayed_setup_work);
-	cancel_delayed_work_sync(&priv->delayed_write_work);
+	cancel_delayed_work(&priv->delayed_setup_work);
+	cancel_delayed_work(&priv->delayed_write_work);
+	flush_scheduled_work();
 
 	/* shutdown our urbs */
-	dev_dbg(&port->dev, "%s(): shutting down urbs\n", __func__);
+	dbg("%s(): shutting down urbs", __func__);
 	usb_kill_urb(port->write_urb);
 	usb_kill_urb(port->read_urb);
 	usb_kill_urb(port->interrupt_in_urb);
+
+	/*
+	if (tty && (tty->termios->c_cflag) & HUPCL) {
+		// drop DTR and RTS
+		spin_lock_irqsave(&priv->lock, flags);
+		priv->pending_setup.control &= ~CONTROL_MASK;
+		spin_unlock_irqrestore(&priv->lock, flags);
+	}
+	*/
 }
 
-static int oti6858_tiocmset(struct tty_struct *tty,
+static int oti6858_tiocmset(struct tty_struct *tty, struct file *file,
 				unsigned int set, unsigned int clear)
 {
 	struct usb_serial_port *port = tty->driver_data;
@@ -596,8 +713,11 @@ static int oti6858_tiocmset(struct tty_struct *tty,
 	unsigned long flags;
 	u8 control;
 
-	dev_dbg(&port->dev, "%s(set = 0x%08x, clear = 0x%08x)\n",
-		__func__, set, clear);
+	dbg("%s(port = %d, set = 0x%08x, clear = 0x%08x)",
+				__func__, port->number, set, clear);
+
+	if (!usb_get_intfdata(port->serial->interface))
+		return -ENODEV;
 
 	/* FIXME: check if this is correct (active high/low) */
 	spin_lock_irqsave(&priv->lock, flags);
@@ -618,13 +738,18 @@ static int oti6858_tiocmset(struct tty_struct *tty,
 	return 0;
 }
 
-static int oti6858_tiocmget(struct tty_struct *tty)
+static int oti6858_tiocmget(struct tty_struct *tty, struct file *file)
 {
 	struct usb_serial_port *port = tty->driver_data;
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	unsigned long flags;
 	unsigned pin_state;
 	unsigned result = 0;
+
+	dbg("%s(port = %d)", __func__, port->number);
+
+	if (!usb_get_intfdata(port->serial->interface))
+		return -ENODEV;
 
 	spin_lock_irqsave(&priv->lock, flags);
 	pin_state = priv->status.pin_state & PIN_MASK;
@@ -644,14 +769,13 @@ static int oti6858_tiocmget(struct tty_struct *tty)
 	if ((pin_state & PIN_DCD) != 0)
 		result |= TIOCM_CD;
 
-	dev_dbg(&port->dev, "%s() = 0x%08x\n", __func__, result);
+	dbg("%s() = 0x%08x", __func__, result);
 
 	return result;
 }
 
-static int oti6858_tiocmiwait(struct tty_struct *tty, unsigned long arg)
+static int wait_modem_info(struct usb_serial_port *port, unsigned int arg)
 {
-	struct usb_serial_port *port = tty->driver_data;
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	unsigned long flags;
 	unsigned int prev, status;
@@ -662,14 +786,10 @@ static int oti6858_tiocmiwait(struct tty_struct *tty, unsigned long arg)
 	spin_unlock_irqrestore(&priv->lock, flags);
 
 	while (1) {
-		wait_event_interruptible(port->port.delta_msr_wait,
-					port->serial->disconnected ||
+		wait_event_interruptible(priv->intr_wait,
 					priv->status.pin_state != prev);
 		if (signal_pending(current))
 			return -ERESTARTSYS;
-
-		if (port->serial->disconnected)
-			return -EIO;
 
 		spin_lock_irqsave(&priv->lock, flags);
 		status = priv->status.pin_state & PIN_MASK;
@@ -689,12 +809,51 @@ static int oti6858_tiocmiwait(struct tty_struct *tty, unsigned long arg)
 	return 0;
 }
 
+static int oti6858_ioctl(struct tty_struct *tty, struct file *file,
+			unsigned int cmd, unsigned long arg)
+{
+	struct usb_serial_port *port = tty->driver_data;
+
+	dbg("%s(port = %d, cmd = 0x%04x, arg = 0x%08lx)",
+				__func__, port->number, cmd, arg);
+
+	switch (cmd) {
+	case TIOCMIWAIT:
+		dbg("%s(): TIOCMIWAIT", __func__);
+		return wait_modem_info(port, arg);
+	default:
+		dbg("%s(): 0x%04x not supported", __func__, cmd);
+		break;
+	}
+	return -ENOIOCTLCMD;
+}
+
+
+static void oti6858_release(struct usb_serial *serial)
+{
+	struct oti6858_private *priv;
+	int i;
+
+	dbg("%s()", __func__);
+
+	for (i = 0; i < serial->num_ports; ++i) {
+		priv = usb_get_serial_port_data(serial->port[i]);
+		if (priv) {
+			oti6858_buf_free(priv->buf);
+			kfree(priv);
+		}
+	}
+}
+
 static void oti6858_read_int_callback(struct urb *urb)
 {
 	struct usb_serial_port *port =  urb->context;
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
 	int transient = 0, can_recv = 0, resubmit = 1;
 	int status = urb->status;
+
+	dbg("%s(port = %d, status = %d)",
+				__func__, port->number, status);
 
 	switch (status) {
 	case 0:
@@ -704,12 +863,12 @@ static void oti6858_read_int_callback(struct urb *urb)
 	case -ENOENT:
 	case -ESHUTDOWN:
 		/* this urb is terminated, clean up */
-		dev_dbg(&urb->dev->dev, "%s(): urb shutting down with status: %d\n",
-			__func__, status);
+		dbg("%s(): urb shutting down with status: %d",
+					__func__, status);
 		return;
 	default:
-		dev_dbg(&urb->dev->dev, "%s(): nonzero urb status received: %d\n",
-			__func__, status);
+		dbg("%s(): nonzero urb status received: %d",
+					__func__, status);
 		break;
 	}
 
@@ -725,7 +884,8 @@ static void oti6858_read_int_callback(struct urb *urb)
 					priv->transient = 4;
 					priv->setup_done = 0;
 					resubmit = 0;
-					dev_dbg(&port->dev, "%s(): scheduling setup_line()\n", __func__);
+					dbg("%s(): scheduling setup_line()",
+					    __func__);
 					schedule_delayed_work(&priv->delayed_setup_work, 0);
 				}
 			}
@@ -739,7 +899,8 @@ static void oti6858_read_int_callback(struct urb *urb)
 					priv->transient = 4;
 					priv->setup_done = 0;
 					resubmit = 0;
-					dev_dbg(&port->dev, "%s(): scheduling setup_line()\n", __func__);
+					dbg("%s(): scheduling setup_line()",
+					    __func__);
 					schedule_delayed_work(&priv->delayed_setup_work, 0);
 				}
 			}
@@ -747,7 +908,7 @@ static void oti6858_read_int_callback(struct urb *urb)
 
 		if (!priv->transient) {
 			if (xs->pin_state != priv->status.pin_state)
-				wake_up_interruptible(&port->port.delta_msr_wait);
+				wake_up_interruptible(&priv->intr_wait);
 			memcpy(&priv->status, xs, OTI6858_CTRL_PKT_SIZE);
 		}
 
@@ -763,6 +924,7 @@ static void oti6858_read_int_callback(struct urb *urb)
 	if (can_recv) {
 		int result;
 
+		port->read_urb->dev = port->serial->dev;
 		result = usb_submit_urb(port->read_urb, GFP_ATOMIC);
 		if (result != 0) {
 			priv->flags.read_urb_in_use = 0;
@@ -773,14 +935,10 @@ static void oti6858_read_int_callback(struct urb *urb)
 		}
 	} else if (!transient) {
 		unsigned long flags;
-		int count;
-
-		spin_lock_irqsave(&port->lock, flags);
-		count = kfifo_len(&port->write_fifo);
-		spin_unlock_irqrestore(&port->lock, flags);
 
 		spin_lock_irqsave(&priv->lock, flags);
-		if (priv->flags.write_urb_in_use == 0 && count != 0) {
+		if (priv->flags.write_urb_in_use == 0
+				&& oti6858_buf_data_avail(priv->buf) != 0) {
 			schedule_delayed_work(&priv->delayed_write_work, 0);
 			resubmit = 0;
 		}
@@ -790,7 +948,8 @@ static void oti6858_read_int_callback(struct urb *urb)
 	if (resubmit) {
 		int result;
 
-/*		dev_dbg(&urb->dev->dev, "%s(): submitting interrupt urb\n", __func__); */
+/*		dbg("%s(): submitting interrupt urb", __func__); */
+		urb->dev = port->serial->dev;
 		result = usb_submit_urb(urb, GFP_ATOMIC);
 		if (result != 0) {
 			dev_err(&urb->dev->dev,
@@ -804,30 +963,55 @@ static void oti6858_read_bulk_callback(struct urb *urb)
 {
 	struct usb_serial_port *port =  urb->context;
 	struct oti6858_private *priv = usb_get_serial_port_data(port);
+	struct tty_struct *tty;
 	unsigned char *data = urb->transfer_buffer;
 	unsigned long flags;
 	int status = urb->status;
 	int result;
+
+	dbg("%s(port = %d, status = %d)",
+				__func__, port->number, status);
 
 	spin_lock_irqsave(&priv->lock, flags);
 	priv->flags.read_urb_in_use = 0;
 	spin_unlock_irqrestore(&priv->lock, flags);
 
 	if (status != 0) {
-		dev_dbg(&urb->dev->dev, "%s(): unable to handle the error, exiting\n", __func__);
+		if (!port->port.count) {
+			dbg("%s(): port is closed, exiting", __func__);
+			return;
+		}
+		/*
+		if (status == -EPROTO) {
+			* PL2303 mysteriously fails with -EPROTO reschedule
+			   the read *
+			dbg("%s - caught -EPROTO, resubmitting the urb",
+								__func__);
+			result = usb_submit_urb(urb, GFP_ATOMIC);
+			if (result)
+				dev_err(&urb->dev->dev, "%s - failed resubmitting read urb, error %d\n", __func__, result);
+			return;
+		}
+		*/
+		dbg("%s(): unable to handle the error, exiting", __func__);
 		return;
 	}
 
-	if (urb->actual_length > 0) {
-		tty_insert_flip_string(&port->port, data, urb->actual_length);
-		tty_flip_buffer_push(&port->port);
+	tty = tty_port_tty_get(&port->port);
+	if (tty != NULL && urb->actual_length > 0) {
+		tty_insert_flip_string(tty, data, urb->actual_length);
+		tty_flip_buffer_push(tty);
 	}
+	tty_kref_put(tty);
 
-	/* schedule the interrupt urb */
-	result = usb_submit_urb(port->interrupt_in_urb, GFP_ATOMIC);
-	if (result != 0 && result != -EPERM) {
-		dev_err(&port->dev, "%s(): usb_submit_urb() failed,"
-				" error %d\n", __func__, result);
+	/* schedule the interrupt urb if we are still open */
+	if (port->port.count != 0) {
+		port->interrupt_in_urb->dev = port->serial->dev;
+		result = usb_submit_urb(port->interrupt_in_urb, GFP_ATOMIC);
+		if (result != 0) {
+			dev_err(&port->dev, "%s(): usb_submit_urb() failed,"
+					" error %d\n", __func__, result);
+		}
 	}
 }
 
@@ -838,6 +1022,9 @@ static void oti6858_write_bulk_callback(struct urb *urb)
 	int status = urb->status;
 	int result;
 
+	dbg("%s(port = %d, status = %d)",
+				__func__, port->number, status);
+
 	switch (status) {
 	case 0:
 		/* success */
@@ -846,18 +1033,21 @@ static void oti6858_write_bulk_callback(struct urb *urb)
 	case -ENOENT:
 	case -ESHUTDOWN:
 		/* this urb is terminated, clean up */
-		dev_dbg(&urb->dev->dev, "%s(): urb shutting down with status: %d\n", __func__, status);
+		dbg("%s(): urb shutting down with status: %d",
+					__func__, status);
 		priv->flags.write_urb_in_use = 0;
 		return;
 	default:
 		/* error in the urb, so we have to resubmit it */
-		dev_dbg(&urb->dev->dev, "%s(): nonzero write bulk status received: %d\n", __func__, status);
-		dev_dbg(&urb->dev->dev, "%s(): overflow in write\n", __func__);
+		dbg("%s(): nonzero write bulk status received: %d",
+					__func__, status);
+		dbg("%s(): overflow in write", __func__);
 
 		port->write_urb->transfer_buffer_length = 1;
+		port->write_urb->dev = port->serial->dev;
 		result = usb_submit_urb(port->write_urb, GFP_ATOMIC);
 		if (result) {
-			dev_err_console(port, "%s(): usb_submit_urb() failed,"
+			dev_err(&port->dev, "%s(): usb_submit_urb() failed,"
 					" error %d\n", __func__, result);
 		} else {
 			return;
@@ -867,7 +1057,8 @@ static void oti6858_write_bulk_callback(struct urb *urb)
 	priv->flags.write_urb_in_use = 0;
 
 	/* schedule the interrupt urb if we are still open */
-	dev_dbg(&port->dev, "%s(): submitting interrupt urb\n", __func__);
+	port->interrupt_in_urb->dev = port->serial->dev;
+	dbg("%s(): submitting interrupt urb", __func__);
 	result = usb_submit_urb(port->interrupt_in_urb, GFP_ATOMIC);
 	if (result != 0) {
 		dev_err(&port->dev, "%s(): failed submitting int urb,"
@@ -875,8 +1066,194 @@ static void oti6858_write_bulk_callback(struct urb *urb)
 	}
 }
 
-module_usb_serial_driver(serial_drivers, id_table);
+
+/*
+ * oti6858_buf_alloc
+ *
+ * Allocate a circular buffer and all associated memory.
+ */
+static struct oti6858_buf *oti6858_buf_alloc(unsigned int size)
+{
+	struct oti6858_buf *pb;
+
+	if (size == 0)
+		return NULL;
+
+	pb = kmalloc(sizeof(struct oti6858_buf), GFP_KERNEL);
+	if (pb == NULL)
+		return NULL;
+
+	pb->buf_buf = kmalloc(size, GFP_KERNEL);
+	if (pb->buf_buf == NULL) {
+		kfree(pb);
+		return NULL;
+	}
+
+	pb->buf_size = size;
+	pb->buf_get = pb->buf_put = pb->buf_buf;
+
+	return pb;
+}
+
+/*
+ * oti6858_buf_free
+ *
+ * Free the buffer and all associated memory.
+ */
+static void oti6858_buf_free(struct oti6858_buf *pb)
+{
+	if (pb) {
+		kfree(pb->buf_buf);
+		kfree(pb);
+	}
+}
+
+/*
+ * oti6858_buf_clear
+ *
+ * Clear out all data in the circular buffer.
+ */
+static void oti6858_buf_clear(struct oti6858_buf *pb)
+{
+	if (pb != NULL) {
+		/* equivalent to a get of all data available */
+		pb->buf_get = pb->buf_put;
+	}
+}
+
+/*
+ * oti6858_buf_data_avail
+ *
+ * Return the number of bytes of data available in the circular
+ * buffer.
+ */
+static unsigned int oti6858_buf_data_avail(struct oti6858_buf *pb)
+{
+	if (pb == NULL)
+		return 0;
+	return (pb->buf_size + pb->buf_put - pb->buf_get) % pb->buf_size;
+}
+
+/*
+ * oti6858_buf_space_avail
+ *
+ * Return the number of bytes of space available in the circular
+ * buffer.
+ */
+static unsigned int oti6858_buf_space_avail(struct oti6858_buf *pb)
+{
+	if (pb == NULL)
+		return 0;
+	return (pb->buf_size + pb->buf_get - pb->buf_put - 1) % pb->buf_size;
+}
+
+/*
+ * oti6858_buf_put
+ *
+ * Copy data data from a user buffer and put it into the circular buffer.
+ * Restrict to the amount of space available.
+ *
+ * Return the number of bytes copied.
+ */
+static unsigned int oti6858_buf_put(struct oti6858_buf *pb, const char *buf,
+					unsigned int count)
+{
+	unsigned int len;
+
+	if (pb == NULL)
+		return 0;
+
+	len  = oti6858_buf_space_avail(pb);
+	if (count > len)
+		count = len;
+
+	if (count == 0)
+		return 0;
+
+	len = pb->buf_buf + pb->buf_size - pb->buf_put;
+	if (count > len) {
+		memcpy(pb->buf_put, buf, len);
+		memcpy(pb->buf_buf, buf+len, count - len);
+		pb->buf_put = pb->buf_buf + count - len;
+	} else {
+		memcpy(pb->buf_put, buf, count);
+		if (count < len)
+			pb->buf_put += count;
+		else /* count == len */
+			pb->buf_put = pb->buf_buf;
+	}
+
+	return count;
+}
+
+/*
+ * oti6858_buf_get
+ *
+ * Get data from the circular buffer and copy to the given buffer.
+ * Restrict to the amount of data available.
+ *
+ * Return the number of bytes copied.
+ */
+static unsigned int oti6858_buf_get(struct oti6858_buf *pb, char *buf,
+					unsigned int count)
+{
+	unsigned int len;
+
+	if (pb == NULL)
+		return 0;
+
+	len = oti6858_buf_data_avail(pb);
+	if (count > len)
+		count = len;
+
+	if (count == 0)
+		return 0;
+
+	len = pb->buf_buf + pb->buf_size - pb->buf_get;
+	if (count > len) {
+		memcpy(buf, pb->buf_get, len);
+		memcpy(buf+len, pb->buf_buf, count - len);
+		pb->buf_get = pb->buf_buf + count - len;
+	} else {
+		memcpy(buf, pb->buf_get, count);
+		if (count < len)
+			pb->buf_get += count;
+		else /* count == len */
+			pb->buf_get = pb->buf_buf;
+	}
+
+	return count;
+}
+
+/* module description and (de)initialization */
+
+static int __init oti6858_init(void)
+{
+	int retval;
+
+	retval = usb_serial_register(&oti6858_device);
+	if (retval == 0) {
+		retval = usb_register(&oti6858_driver);
+		if (retval)
+			usb_serial_deregister(&oti6858_device);
+	}
+	return retval;
+}
+
+static void __exit oti6858_exit(void)
+{
+	usb_deregister(&oti6858_driver);
+	usb_serial_deregister(&oti6858_device);
+}
+
+module_init(oti6858_init);
+module_exit(oti6858_exit);
 
 MODULE_DESCRIPTION(OTI6858_DESCRIPTION);
 MODULE_AUTHOR(OTI6858_AUTHOR);
+MODULE_VERSION(OTI6858_VERSION);
 MODULE_LICENSE("GPL");
+
+module_param(debug, bool, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(debug, "enable debug output");
+
