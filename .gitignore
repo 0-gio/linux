@@ -32,7 +32,6 @@ modules.builtin
 *.lzo
 *.patch
 *.gcno
-*.swp
 
 #
 # Top-level generic files
@@ -45,7 +44,6 @@ modules.builtin
 /System.map
 /Module.markers
 /Module.symvers
-/vmlinux-gdb.py
 
 #
 # Debian directory (make deb-pkg)
@@ -93,34 +91,3 @@ extra_certificates
 signing_key.priv
 signing_key.x509
 x509.genkey
-
-#
-# AVM external repositories
-#
-arx188_sdk/
-atheros_sdk/
-drivers/block/virtual_fat/
-drivers/char/Piglet_noemif/
-drivers/char/avm_net_trace/
-drivers/char/avm_new/
-drivers/char/avm_power/
-drivers/char/dect_io/
-drivers/char/echo_lib_ubik2/
-drivers/char/flash_update/
-drivers/char/ubik2/
-drivers/dsl/
-drivers/isdn/avm_dect/
-drivers/isdn/capi_codec/
-drivers/isdn/capi_oslib/
-drivers/isdn/isdn_fon5/
-drivers/mei/
-drivers/mtd/nand/avm_nand/
-drivers/net/avm_cpmac/
-drivers/net/nlaudio/
-drivers/usb/musb/
-fusiv_src/
-include/linux/ar7wdt.h
-include/linux/avm_debug.h
-include/linux/avm_event.h
-include/linux/avm_profile.h
-include/linux/simple_proc.h

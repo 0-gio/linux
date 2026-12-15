@@ -124,10 +124,12 @@ static inline struct rtable *ip_route_output_key(struct net *net, struct flowi4 
 static inline struct rtable *ip_route_output(struct net *net, __be32 daddr,
 					     __be32 saddr, u8 tos, int oif)
 {
-	struct flowi4 fl4;
-
-	flowi4_init_output(&fl4, oif, 0, tos, 0, 0, 0, daddr, saddr, 0, 0);
-
+	struct flowi4 fl4 = {
+		.flowi4_oif = oif,
+		.flowi4_tos = tos,
+		.daddr = daddr,
+		.saddr = saddr,
+	};
 	return ip_route_output_key(net, &fl4);
 }
 

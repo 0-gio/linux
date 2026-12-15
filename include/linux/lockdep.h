@@ -462,7 +462,7 @@ do {								\
 #ifdef CONFIG_TRACE_IRQFLAGS
 extern void print_irqtrace_events(struct task_struct *curr);
 #else
-static inline void print_irqtrace_events(struct task_struct *curr __attribute__((unused)))
+static inline void print_irqtrace_events(struct task_struct *curr)
 {
 }
 #endif

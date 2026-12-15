@@ -33,15 +33,6 @@ struct pt_regs {
 	unsigned long cp0_status;
 	unsigned long hi;
 	unsigned long lo;
-#ifdef __mips_dsp
-	unsigned long ac1hi;
-	unsigned long ac1lo;
-	unsigned long ac2hi;
-	unsigned long ac2lo;
-	unsigned long ac3hi;
-	unsigned long ac3lo;
-	unsigned long dspctrl;
-#endif /* __mips_dsp */
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	unsigned long acx;
 #endif
@@ -90,8 +81,9 @@ static inline long regs_return_value(struct pt_regs *regs)
 
 #define instruction_pointer(regs) ((regs)->cp0_epc)
 #define profile_pc(regs) instruction_pointer(regs)
+#define user_stack_pointer(r) ((r)->regs[29])
 
-extern asmlinkage long syscall_trace_enter(struct pt_regs *regs, long syscall);
+extern asmlinkage void syscall_trace_enter(struct pt_regs *regs);
 extern asmlinkage void syscall_trace_leave(struct pt_regs *regs);
 
 extern void die(const char *, struct pt_regs *) __noreturn;
@@ -107,18 +99,5 @@ static inline void die_if_kernel(const char *str, struct pt_regs *regs)
 	unsigned long sp = (unsigned long)__builtin_frame_address(0);	\
 	(struct pt_regs *)((sp | (THREAD_SIZE - 1)) + 1 - 32) - 1;	\
 })
-
-/* Helpers for working with the user stack pointer */
-
-static inline unsigned long user_stack_pointer(struct pt_regs *regs)
-{
-	return regs->regs[29];
-}
-
-static inline void user_stack_pointer_set(struct pt_regs *regs,
-	unsigned long val)
-{
-	regs->regs[29] = val;
-}
 
 #endif /* _ASM_PTRACE_H */

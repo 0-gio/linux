@@ -117,34 +117,6 @@ pci_find_next_bus(const struct pci_bus *from)
 }
 
 /**
- * pci_find_preexist_bus_nr - find the maximum bus number before the current bus
- * @from: the current bus number.
- *
- * Iterates through the list of known PCI busses and return the maximum bus
- * number in front of the current bus.
- */
-int pci_find_preexist_bus_nr(const struct pci_bus *from)
-{
-	struct pci_bus *bus = NULL;
-	int max = 0; /* If only one host controller exists */
-
-	down_read(&pci_bus_sem);
-
-	list_for_each_entry(bus, &pci_root_buses, node) {
-		if (bus->sysdata == from->sysdata) {
-			/* Hit the same host controller */
-			break;
-		}
-		max = pci_bus_max_busnr(bus) + 1;
-	}
-
-	up_read(&pci_bus_sem);
-
-	return max;
-}
-EXPORT_SYMBOL_GPL(pci_find_preexist_bus_nr);
-
-/**
  * pci_get_slot - locate PCI device for a given PCI slot
  * @bus: PCI bus on which desired PCI device resides
  * @devfn: encodes number of PCI slot in which the desired PCI 

@@ -556,13 +556,6 @@ char *symbol_string(char *buf, char *end, void *ptr,
 
 	return string(buf, end, sym, spec);
 #else
-#if defined(CONFIG_AVM_ENHANCED) 
-    if(!IS_ERR(module_alloc_find_module_name)) {
-        char sym[KSYM_SYMBOL_LEN];
-        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
-        return string(buf, end, sym, spec);
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENH)  ---*/
 	spec.field_width = 2 * sizeof(void *);
 	spec.flags |= SPECIAL | SMALL | ZEROPAD;
 	spec.base = 16;

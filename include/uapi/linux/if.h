@@ -83,10 +83,6 @@
 #define IFF_SUPP_NOFCS	0x80000		/* device supports sending custom FCS */
 #define IFF_LIVE_ADDR_CHANGE 0x100000	/* device supports hardware address
 					 * change when it's running */
-#define IFF_AVM_WLAN_OFFLOAD_DEVICE 0x200000 /* wlan offload devices need special handling in ioctrl code */
-#define IFF_MACVLAN 0x400000		/* Macvlan device */
-#define IFF_NO_IP_ALIGN	0x800000	/* do not ip-align allocated rx pkts */
-#define IFF_AVM_INTERNAL_VLAN_DEV 0x1000000 /* internal vlan tagging for switch port seperation */
 
 
 #define IF_GET_IFACE	0x0001		/* for querying only */

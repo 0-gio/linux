@@ -97,9 +97,6 @@
 	mfc0	t0, CP0_STATUS
 	or	t0, ST0_CU0|\set|0x1f|\clr
 	xor	t0, 0x1f|\clr
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	or      t0, ST0_MX
-#endif
 	mtc0	t0, CP0_STATUS
 	.set	noreorder
 	sll	zero,3				# ehb
@@ -111,7 +108,7 @@
 #ifdef CONFIG_64BIT
 	setup_c0_status ST0_KX 0
 #else
-	setup_c0_status ST0_MX 0
+	setup_c0_status 0 0
 #endif
 	.endm
 
@@ -145,13 +142,9 @@ FEXPORT(__kernel_entry)
 
 	__REF
 
-#ifdef CONFIG_EVA
-	.align  8
-#endif
-
 NESTED(kernel_entry, 16, sp)			# kernel entry point
 
-	kernel_entry_setup                      # cpu specific setup
+	kernel_entry_setup			# cpu specific setup
 
 	setup_c0_status_pri
 
@@ -159,9 +152,6 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	   so we jump there.  */
 	PTR_LA	t0, 0f
 	jr	t0
-#ifdef CONFIG_EVA
-	.align  8
-#endif
 0:
 
 #ifdef CONFIG_MIPS_MT_SMTC
@@ -204,15 +194,6 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	set_saved_sp	sp, t0, t1
 	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
 
-#ifdef CONFIG_BDI_SWITCH
-	/* Setup the PTE pointers for the Abatron bdiGDB.  */
-	la t0, 0x800002f0
-	la t1, swapper_pg_dir
-	sw t1, (t0)
-	addiu t0, 4
-	la t1, pgd_current
-	sw t1, (t0)
-#endif
 	j		start_kernel
 	END(kernel_entry)
 
@@ -223,13 +204,7 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
  * SMP slave cpus entry point.	Board specific code for bootstrap calls this
  * function after setting up the stack and gp registers.
  */
-
-#ifdef CONFIG_EVA
-	.align  8
-#endif
-
 NESTED(smp_bootstrap, 16, sp)
-
 #ifdef CONFIG_MIPS_MT_SMTC
 	/*
 	 * Read-modify-writes of Status must be atomic, and this
@@ -250,9 +225,6 @@ NESTED(smp_bootstrap, 16, sp)
 2:
 #endif /* CONFIG_MIPS_MT_SMTC */
 	j	start_secondary
-#ifdef CONFIG_EVA
-	.align  8
-#endif
 	END(smp_bootstrap)
 #endif /* CONFIG_SMP */
 

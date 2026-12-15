@@ -193,7 +193,6 @@ struct l2tp_tunnel {
 	bool			v4mapped;
 #endif
 
-	int                 deleted;
 	struct work_struct	del_work;
 
 	uint8_t			priv[0];	/* private data */
