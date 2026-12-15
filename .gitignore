@@ -22,16 +22,23 @@
 *.lst
 *.symtypes
 *.order
-modules.builtin
 *.elf
 *.bin
+*.tar
 *.gz
 *.bz2
 *.lzma
 *.xz
+*.lz4
 *.lzo
 *.patch
 *.gcno
+*.ll
+modules.builtin
+Module.symvers
+*.dwo
+*.su
+*.c.[012]*.*
 
 #
 # Top-level generic files
@@ -40,10 +47,22 @@ modules.builtin
 /TAGS
 /linux
 /vmlinux
+/vmlinux.32
+/vmlinux-gdb.py
 /vmlinuz
 /System.map
 /Module.markers
-/Module.symvers
+/GNUmakefile
+
+#
+# Debian directory (make deb-pkg)
+#
+/debian/
+
+#
+# tar directory (make tar*-pkg)
+#
+/tar-install/
 
 #
 # git files that we don't want to ignore even it they are dot-files
@@ -55,8 +74,8 @@ modules.builtin
 # Generated include files
 #
 include/config
-include/linux/version.h
 include/generated
+arch/*/include/generated
 
 # stgit generated dirs
 patches-*
@@ -75,17 +94,24 @@ GRTAGS
 GSYMS
 GTAGS
 
+# id-utils files
+ID
+
 *.orig
 *~
 \#*#
 
-# AVM subprojects
-/drivers/char/avm_net_trace/
-/drivers/char/avm_new/
-/drivers/char/avm_power/
-/drivers/char/tffs/
-/drivers/isdn/capi_oslib/
-/drivers/net/avm_cpmac/
-/fs/antfs/
-/kernel/rte/
-/net/avm_pa/
+#
+# Leavings from module signing
+#
+extra_certificates
+signing_key.pem
+signing_key.priv
+signing_key.x509
+x509.genkey
+
+# Kconfig presets
+all.config
+
+# Kdevelop4
+*.kdev4
