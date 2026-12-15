@@ -19,7 +19,7 @@ struct task_struct;
 
 struct plat_smp_ops {
 	void (*send_ipi_single)(int cpu, unsigned int action);
-	void (*send_ipi_mask)(cpumask_t mask, unsigned int action);
+	void (*send_ipi_mask)(const struct cpumask *mask, unsigned int action);
 	void (*init_secondary)(void);
 	void (*smp_finish)(void);
 	void (*cpus_done)(void);
@@ -59,5 +59,6 @@ static inline void register_smp_ops(struct plat_smp_ops *ops)
 extern struct plat_smp_ops up_smp_ops;
 extern struct plat_smp_ops cmp_smp_ops;
 extern struct plat_smp_ops vsmp_smp_ops;
+extern struct plat_smp_ops smtc_smp_ops;
 
 #endif /* __ASM_SMP_OPS_H */

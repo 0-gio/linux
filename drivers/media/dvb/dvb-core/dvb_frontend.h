@@ -41,6 +41,8 @@
 
 #include "dvbdev.h"
 
+#define MAX_DELSYS      8
+
 struct dvb_frontend_tune_settings {
 	int min_delay_ms;
 	int step_size;
@@ -192,6 +194,8 @@ struct dvb_tuner_ops {
 
 	struct dvb_tuner_info info;
 
+	u8 delsys[MAX_DELSYS];
+
 	int (*release)(struct dvb_frontend *fe);
 	int (*init)(struct dvb_frontend *fe);
 	int (*sleep)(struct dvb_frontend *fe);
@@ -252,6 +256,8 @@ struct analog_demod_ops {
 struct dvb_frontend_ops {
 
 	struct dvb_frontend_info info;
+
+	u8 delsys[MAX_DELSYS];
 
 	void (*release)(struct dvb_frontend* fe);
 	void (*release_sec)(struct dvb_frontend* fe);
@@ -341,6 +347,34 @@ struct dtv_frontend_properties {
 	fe_rolloff_t		rolloff;
 
 	fe_delivery_system_t	delivery_system;
+
+	/* ISDB-T specifics */
+	u8			isdbt_partial_reception;
+	u8			isdbt_sb_mode;
+	u8			isdbt_sb_subchannel;
+	u32			isdbt_sb_segment_idx;
+	u32			isdbt_sb_segment_count;
+	u8			isdbt_layer_enabled;
+	struct {
+	    u8			segment_count;
+	    fe_code_rate_t	fec;
+	    fe_modulation_t	modulation;
+	    u8			interleaving;
+	} layer[3];
+
+	/* ISDB-T specifics */
+	u32			isdbs_ts_id;
+
+	/* statistics data */
+	struct dtv_fe_stats     strength;
+	struct dtv_fe_stats     cnr;
+	struct dtv_fe_stats     pre_bit_error;
+	struct dtv_fe_stats     pre_bit_count;
+	struct dtv_fe_stats     post_bit_error;
+	struct dtv_fe_stats     post_bit_count;
+	struct dtv_fe_stats     block_error;
+	struct dtv_fe_stats     block_count;
+
 };
 
 struct dvb_frontend {
