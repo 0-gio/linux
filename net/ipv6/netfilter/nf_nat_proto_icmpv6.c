@@ -22,9 +22,11 @@
 static bool
 icmpv6_in_range(const struct nf_conntrack_tuple *tuple,
 		enum nf_nat_manip_type maniptype,
-		const union nf_conntrack_man_proto *min,
-		const union nf_conntrack_man_proto *max)
+		const struct nf_nat_range *range)
 {
+	const union nf_conntrack_man_proto *min = &range->min_proto;
+	const union nf_conntrack_man_proto *max = &range->max_proto;
+
 	return ntohs(tuple->src.u.icmp.id) >= ntohs(min->icmp.id) &&
 	       ntohs(tuple->src.u.icmp.id) <= ntohs(max->icmp.id);
 }
@@ -73,7 +75,7 @@ icmpv6_manip_pkt(struct sk_buff *skb,
 	    hdr->icmp6_type == ICMPV6_ECHO_REPLY) {
 		inet_proto_csum_replace2(&hdr->icmp6_cksum, skb,
 					 hdr->icmp6_identifier,
-					 tuple->src.u.icmp.id, 0);
+					 tuple->src.u.icmp.id, false);
 		hdr->icmp6_identifier = tuple->src.u.icmp.id;
 	}
 	return true;

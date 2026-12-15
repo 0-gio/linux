@@ -60,6 +60,7 @@ void machine_halt(void)
  * Function pointers to optional machine specific functions
  */
 void (*pm_power_off)(void) = NULL;
+EXPORT_SYMBOL(pm_power_off);
 
 void machine_power_off(void)
 {
@@ -198,13 +199,6 @@ void show_regs(struct pt_regs *regs)
 			task_pid_nr(current), current->comm);
 	__show_regs(regs);
 	__backtrace();
-}
-
-/*
- * Free current thread data structures etc..
- */
-void exit_thread(void)
-{
 }
 
 void flush_thread(void)

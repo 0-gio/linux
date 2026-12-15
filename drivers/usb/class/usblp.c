@@ -57,7 +57,42 @@
 #include <linux/mutex.h>
 #undef DEBUG
 #include <linux/usb.h>
+#include <linux/usb/ch9.h>
 #include <linux/ratelimit.h>
+
+/* Added by PaN */
+#include <linux/proc_fs.h>
+#include <asm/uaccess.h>
+// End PaN
+
+/* Added by PaN */
+struct print_buffer
+{
+	int len;
+	char *buf;
+};
+#define MODULE_NAME "usblp"
+#define MAX_CLASS_NAME	16
+#define MAX_MFR		16
+#define MAX_MODEL	32
+#define MAX_DESCRIPT	64
+#define MAX_STATUS_TYPE	6
+
+static struct proc_dir_entry *usblp_dir, *usblpid_file;
+struct parport_splink_device_info {
+	char class_name[MAX_CLASS_NAME];
+	char mfr[MAX_MFR];
+	char model[MAX_MODEL];
+	char description[MAX_DESCRIPT];
+};
+static struct parport_splink_device_info usblpid_info;
+struct parport_splink_device_info prn_info_tmp, *prn_info; // Added by JYWeng 20031212:
+char *strunknown = "unknown"; // Added by JYWeng 20031212:
+void parseKeywords(char *str_dev_id, char *keyword1, char *keyword2, char *prn_info_data, char *usblpid_info_data); // Added by JYWeng 20031212:
+static ssize_t usblp_write(struct file *file, const char *buffer, size_t count, loff_t *ppos);
+static ssize_t usblp_read(struct file *file, char *buffer, size_t count, loff_t *ppos);
+static long usblp_ioctl(struct file *file, unsigned int cmd, unsigned long arg); // modified by Jiahao
+// END PaN
 
 /*
  * Version Information
@@ -69,6 +104,15 @@
 #define USBLP_BUF_SIZE_IN	1024
 #define USBLP_DEVICE_ID_SIZE	1024
 
+/****************add by JY 20031118*************************************/
+#define LPGETID		0x0610  /* get printer's device ID */
+#define LPWRITEDATA	0x0613  /* write data to printer */
+#define LPWRITEADDR	0x0614  /* write address to printer */
+#define LPREADDATA	0x0615  /* read data from pinter */
+#define LPREADADDR	0x0616  /* read address from pinter */
+//#define DEVICE_ID_SIZE	1024
+/*******************************************************/
+
 /* ioctls: */
 #define IOCNR_GET_DEVICE_ID		1
 #define IOCNR_GET_PROTOCOLS		2
@@ -79,12 +123,20 @@
 #define IOCNR_SOFT_RESET		7
 /* Get device_id string: */
 #define LPIOC_GET_DEVICE_ID(len) _IOC(_IOC_READ, 'P', IOCNR_GET_DEVICE_ID, len)
-/* The following ioctls were added for http://hpoj.sourceforge.net: */
-/* Get two-int array:
- * [0]=current protocol (1=7/1/1, 2=7/1/2, 3=7/1/3),
- * [1]=supported protocol mask (mask&(1<<n)!=0 means 7/1/n supported): */
+/* The following ioctls were added for http://hpoj.sourceforge.net:
+ * Get two-int array:
+ * [0]=current protocol
+ *     (1=USB_CLASS_PRINTER/1/1, 2=USB_CLASS_PRINTER/1/2,
+ *         3=USB_CLASS_PRINTER/1/3),
+ * [1]=supported protocol mask (mask&(1<<n)!=0 means
+ *     USB_CLASS_PRINTER/1/n supported):
+ */
 #define LPIOC_GET_PROTOCOLS(len) _IOC(_IOC_READ, 'P', IOCNR_GET_PROTOCOLS, len)
-/* Set protocol (arg: 1=7/1/1, 2=7/1/2, 3=7/1/3): */
+/*
+ * Set protocol
+ *     (arg: 1=USB_CLASS_PRINTER/1/1, 2=USB_CLASS_PRINTER/1/2,
+ *         3=USB_CLASS_PRINTER/1/3):
+ */
 #define LPIOC_SET_PROTOCOL _IOC(_IOC_WRITE, 'P', IOCNR_SET_PROTOCOL, 0)
 /* Set channel number (HP Vendor-specific command): */
 #define LPIOC_HP_SET_CHANNEL _IOC(_IOC_WRITE, 'P', IOCNR_HP_SET_CHANNEL, 0)
@@ -146,8 +198,10 @@ struct usblp {
 	int			readcount;		/* Counter for reads */
 	int			ifnum;			/* Interface number */
 	struct usb_interface	*intf;			/* The interface */
-	/* Alternate-setting numbers and endpoints for each protocol
-	 * (7/1/{index=1,2,3}) that the device supports: */
+	/*
+	 * Alternate-setting numbers and endpoints for each protocol
+	 * (USB_CLASS_PRINTER/1/{index=1,2,3}) that the device supports:
+	 */
 	struct {
 		int				alt_setting;
 		struct usb_endpoint_descriptor	*epwrite;
@@ -395,6 +449,8 @@ static int usblp_open(struct inode *inode, struct file *file)
 	struct usblp *usblp;
 	struct usb_interface *intf;
 	int retval;
+	unsigned long arg = 0; // Added by PaN. Modified by Jiahao
+	long ioctl_retval; // Added by Jiahao
 
 	if (minor < 0)
 		return -ENODEV;
@@ -435,6 +491,12 @@ static int usblp_open(struct inode *inode, struct file *file)
 		file->private_data = NULL;
 		retval = -EIO;
 	}
+
+	/* Added by PaN */
+	if ((ioctl_retval = usblp_ioctl(file, LPGETID, arg)) < 0)  // modified by Jiahao
+	{
+		// Update device id failed
+	}
 out:
 	mutex_unlock(&usblp_mutex);
 	return retval;
@@ -444,9 +506,15 @@ static void usblp_cleanup(struct usblp *usblp)
 {
 	printk(KERN_INFO "usblp%d: removed\n", usblp->minor);
 
+	/* Added by PaN */
+	remove_proc_entry("usblpid", usblp_dir);
+	remove_proc_entry(MODULE_NAME, NULL);
+	/* End PaN */
+
 	kfree(usblp->readbuf);
 	kfree(usblp->device_id_string);
 	kfree(usblp->statusbuf);
+	usb_put_intf(usblp->intf);
 	kfree(usblp);
 }
 
@@ -463,10 +531,12 @@ static int usblp_release(struct inode *inode, struct file *file)
 
 	mutex_lock(&usblp_mutex);
 	usblp->used = 0;
-	if (usblp->present) {
+	if (usblp->present)
 		usblp_unlink_urbs(usblp);
-		usb_autopm_put_interface(usblp->intf);
-	} else		/* finish cleanup from disconnect */
+
+	usb_autopm_put_interface(usblp->intf);
+
+	if (!usblp->present)		/* finish cleanup from disconnect */
 		usblp_cleanup(usblp);
 	mutex_unlock(&usblp_mutex);
 	return 0;
@@ -492,6 +562,8 @@ static unsigned int usblp_poll(struct file *file, struct poll_table_struct *wait
 static long usblp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct usblp *usblp = file->private_data;
+	struct print_buffer *user_buf; // Added by PaN
+	char *str_dev_id; // Added by PaN: JYWeng 20031212: modified from the above
 	int length, err, i;
 	unsigned char newChannel;
 	int status;
@@ -658,9 +730,64 @@ static long usblp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		}
 	else	/* old-style ioctl value */
 		switch (cmd) {
+			/*=================================================================================== PaN */
+		case LPGETID: /* get the DEVICE_ID string */
+			err = usblp_get_id(usblp, 0, usblp->device_id_string, USBLP_DEVICE_ID_SIZE - 1);
+			if (err < 0) {
+				dev_dbg(&usblp->intf->dev, "usblp%d: error = %d reading IEEE-1284 Device ID string",
+					usblp->minor, err);
+				usblp->device_id_string[0] = usblp->device_id_string[1] = '\0';
+				retval = -EIO;
+				goto done;
+			}
+
+			length = (usblp->device_id_string[0] << 8) + usblp->device_id_string[1]; /* big-endian */
+			if (length < USBLP_DEVICE_ID_SIZE)
+				usblp->device_id_string[length] = '\0';
+			else
+				usblp->device_id_string[USBLP_DEVICE_ID_SIZE - 1] = '\0';
+
+			dev_dbg(&usblp->intf->dev, "usblp%d Device ID string [%d/max %d]='%s'",
+				usblp->minor, length, cmd, &usblp->device_id_string[2]);
+
+			str_dev_id = &usblp->device_id_string[2];
+#if 1//JYWeng 20031212: modified from below
+			parseKeywords(str_dev_id, "MFG:", "MANUFACTURE:", prn_info->mfr, usblpid_info.mfr);
+			parseKeywords(str_dev_id, "MDL:", "MODEL:", prn_info->model, usblpid_info.model);
+			parseKeywords(str_dev_id, "CLS:", "CLASS:", prn_info->class_name, usblpid_info.class_name);
+			parseKeywords(str_dev_id, "DES:", "DESCRIPTION:", prn_info->description, usblpid_info.description);
+#endif//JYWeng 20031212: end
+
+			dev_dbg(&usblp->intf->dev, "Parsing USBLPID...");
+			if (copy_to_user((unsigned char *) arg,
+					prn_info, (unsigned long) length)) {
+				retval = -EFAULT;
+				goto done;
+			}
+			break;
+
+		case LPREADDATA:
+			mutex_unlock (&usblp_mutex);
+			user_buf = (struct print_buffer *)arg;
+			retval = usblp_read(file, user_buf->buf, user_buf->len, NULL);
+			mutex_lock (&usblp_mutex);
+			break;
+
+		case LPWRITEDATA:
+			mutex_unlock (&usblp_mutex);
+			user_buf = (struct print_buffer *)arg;
+			retval = usblp_write(file, user_buf->buf, user_buf->len, NULL);
+			mutex_lock (&usblp_mutex);
+			break;
+
+		case LPRESET:
+			usblp_reset(usblp);
+			break;
 
 		case LPGETSTATUS:
-			if ((retval = usblp_read_status(usblp, usblp->statusbuf))) {
+			/* OLD USB Code Removed by PaN for Printer Server
+			retval = usblp_read_status(usblp, usblp->statusbuf);
+			if (retval) {
 				printk_ratelimited(KERN_ERR "usblp%d:"
 					    "failed reading printer status (%d)\n",
 					    usblp->minor, retval);
@@ -668,9 +795,12 @@ static long usblp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				goto done;
 			}
 			status = *usblp->statusbuf;
+			*/
+			status = 0;
 			if (copy_to_user((void __user *)arg, &status, sizeof(int)))
 				retval = -EFAULT;
 			break;
+/*=================================================================== PaN for Printer Server */
 
 		case LPABORT:
 			if (arg)
@@ -693,9 +823,11 @@ static struct urb *usblp_new_writeurb(struct usblp *usblp, int transfer_length)
 	struct urb *urb;
 	char *writebuf;
 
-	if ((writebuf = kmalloc(transfer_length, GFP_KERNEL)) == NULL)
+	writebuf = kmalloc(transfer_length, GFP_KERNEL);
+	if (writebuf == NULL)
 		return NULL;
-	if ((urb = usb_alloc_urb(0, GFP_KERNEL)) == NULL) {
+	urb = usb_alloc_urb(0, GFP_KERNEL);
+	if (urb == NULL) {
 		kfree(writebuf);
 		return NULL;
 	}
@@ -732,7 +864,8 @@ static ssize_t usblp_write(struct file *file, const char __user *buffer, size_t 
 			transfer_length = USBLP_BUF_SIZE;
 
 		rv = -ENOMEM;
-		if ((writeurb = usblp_new_writeurb(usblp, transfer_length)) == NULL)
+		writeurb = usblp_new_writeurb(usblp, transfer_length);
+		if (writeurb == NULL)
 			goto raise_urb;
 		usb_anchor_urb(writeurb, &usblp->urbs);
 
@@ -980,7 +1113,8 @@ static int usblp_submit_read(struct usblp *usblp)
 	int rc;
 
 	rc = -ENOMEM;
-	if ((urb = usb_alloc_urb(0, GFP_KERNEL)) == NULL)
+	urb = usb_alloc_urb(0, GFP_KERNEL);
+	if (urb == NULL)
 		goto raise_urb;
 
 	usb_fill_bulk_urb(urb, usblp->dev,
@@ -1077,7 +1211,106 @@ static ssize_t usblp_show_ieee1284_id(struct device *dev, struct device_attribut
 	return sprintf(buf, "%s", usblp->device_id_string+2);
 }
 
+/* Added by PaN */
+
+/*********************************************************
+** JYWeng 20031212: parsing the information of printers **
+*********************************************************/
+void parseKeywords(char *str_dev_id, char *keyword1, char *keyword2, char *prn_info_data, char *usblpid_info_data)
+{
+	char *strtmp;
+	int i, unk = 0;
+
+	if ((strtmp = strstr(str_dev_id, keyword1)) == NULL) {
+		if ((strtmp = strstr(str_dev_id, keyword2)) == NULL) {
+			for (i = 0; i < 7; i++) {
+				prn_info_data[i] = strunknown[i];
+				usblpid_info_data[i] = strunknown[i];
+			}
+			prn_info_data[i] = '\0';
+			usblpid_info_data[i] = '\0';
+			unk = 1;
+
+			return;
+		}
+		else
+			strtmp += strlen(keyword2);
+	}
+	else
+		strtmp += strlen(keyword1);
+
+	i = 0;
+	while (unk == 0 && strtmp[i] && strtmp[i] != ';') {
+		prn_info_data[i] = strtmp[i];
+		usblpid_info_data[i] = strtmp[i];
+		i++;
+	}
+	prn_info_data[i] = '\0';
+	usblpid_info_data[i] = '\0';
+
+	return;
+}
+
+static ssize_t proc_read_usblpid(struct file *file, char __user *buf, size_t count, loff_t *ppos)
+{
+	int len = 0;
+
+	len=sprintf(buf, "Manufacturer=%s\nModel=%s\nClass=%s\nDescription=%s\n\n",
+	usblpid_info.mfr, usblpid_info.model, usblpid_info.class_name, usblpid_info.description);
+
+	return len;
+}
+
+static int proc_get_usblpid(struct usblp *usblp)
+{
+//JYWeng 20031212: set this as global char *strtmp, *str_dev_id, *strunknown = "unknown"; // Added by PaN
+	char *str_dev_id; // Added by PaN: JYWeng 20031212: modified from the above
+	int length, err;
+	int retval = 0;
+
+	prn_info= &prn_info_tmp; // Added by JYWeng 20031212:
+
+	err = usblp_get_id(usblp, 0, usblp->device_id_string, USBLP_DEVICE_ID_SIZE - 1);
+
+	if (err < 0) {
+		dev_dbg(&usblp->intf->dev, "usblp%d: error = %d reading IEEE-1284 Device ID string",
+			usblp->minor, err);
+			usblp->device_id_string[0] = usblp->device_id_string[1] = '\0';
+		retval = -EIO;
+		goto done;
+	}
+
+	length = (usblp->device_id_string[0] << 8) + usblp->device_id_string[1]; /* big-endian */
+	if (length < USBLP_DEVICE_ID_SIZE)
+		usblp->device_id_string[length] = '\0';
+	else
+		usblp->device_id_string[USBLP_DEVICE_ID_SIZE - 1] = '\0';
+
+	dev_dbg(&usblp->intf->dev, "usblp%d Device ID string [%d]='%s'",
+		usblp->minor, length, &usblp->device_id_string[2]);
+
+	str_dev_id = &usblp->device_id_string[2];
+#if 1//JYWeng 20031212: modified from below
+				parseKeywords(str_dev_id, "MFG:", "MANUFACTURE:", prn_info->mfr, usblpid_info.mfr);
+				parseKeywords(str_dev_id, "MDL:", "MODEL:", prn_info->model, usblpid_info.model);
+				parseKeywords(str_dev_id, "CLS:", "CLASS:", prn_info->class_name, usblpid_info.class_name);
+				parseKeywords(str_dev_id, "DES:", "DESCRIPTION:", prn_info->description, usblpid_info.description);
+#endif//JYWeng 20031212: end
+
+done:
+	return retval;
+}
+
+int pan_count = 0;
+// End PaN
+
 static DEVICE_ATTR(ieee1284_id, S_IRUGO, usblp_show_ieee1284_id, NULL);
+
+static const struct file_operations usblpid_fops =
+{
+	.owner = THIS_MODULE,
+	.read = proc_read_usblpid,
+};
 
 static int usblp_probe(struct usb_interface *intf,
 		       const struct usb_device_id *id)
@@ -1102,7 +1335,7 @@ static int usblp_probe(struct usb_interface *intf,
 	init_waitqueue_head(&usblp->wwait);
 	init_usb_anchor(&usblp->urbs);
 	usblp->ifnum = intf->cur_altsetting->desc.bInterfaceNumber;
-	usblp->intf = intf;
+	usblp->intf = usb_get_intf(intf);
 
 	/* Malloc device ID string buffer to the largest expected length,
 	 * since we can re-query it on an ioctl and a dynamic string
@@ -1182,6 +1415,34 @@ static int usblp_probe(struct usb_interface *intf,
 		le16_to_cpu(usblp->dev->descriptor.idVendor),
 		le16_to_cpu(usblp->dev->descriptor.idProduct));
 
+	/* Added by PaN */
+	/* create directory */
+	if (pan_count < 0)
+		pan_count = 0;
+	++pan_count;
+	if (pan_count == 1)
+	{
+		usblp_dir = proc_mkdir(MODULE_NAME, NULL);
+		if (usblp_dir == NULL) {
+			goto outpan;
+		}
+		//usblp_dir->owner = THIS_MODULE;
+
+		usblpid_file = proc_create("usblpid", 0444, usblp_dir, &usblpid_fops);
+		if (usblpid_file == NULL) {
+			remove_proc_entry(MODULE_NAME, NULL);
+
+			goto outpan;
+		}
+		//usblpid_file->owner = THIS_MODULE;
+		/* get device id */
+		if (proc_get_usblpid(usblp) < 0)
+			dev_dbg(&usblp->intf->dev, "proc:get usblpid error!!");
+
+	}
+outpan:
+	// End PaN
+
 	return 0;
 
 abort_intfdata:
@@ -1191,6 +1452,7 @@ abort:
 	kfree(usblp->readbuf);
 	kfree(usblp->statusbuf);
 	kfree(usblp->device_id_string);
+	usb_put_intf(usblp->intf);
 	kfree(usblp);
 abort_ret:
 	return retval;
@@ -1201,19 +1463,23 @@ abort_ret:
  * but our requirements are too intricate for simple match to handle.
  *
  * The "proto_bias" option may be used to specify the preferred protocol
- * for all USB printers (1=7/1/1, 2=7/1/2, 3=7/1/3).  If the device
- * supports the preferred protocol, then we bind to it.
+ * for all USB printers (1=USB_CLASS_PRINTER/1/1, 2=USB_CLASS_PRINTER/1/2,
+ * 3=USB_CLASS_PRINTER/1/3).  If the device supports the preferred protocol,
+ * then we bind to it.
  *
- * The best interface for us is 7/1/2, because it is compatible
- * with a stream of characters. If we find it, we bind to it.
+ * The best interface for us is USB_CLASS_PRINTER/1/2, because it
+ * is compatible with a stream of characters. If we find it, we bind to it.
  *
  * Note that the people from hpoj.sourceforge.net need to be able to
- * bind to 7/1/3 (MLC/1284.4), so we provide them ioctls for this purpose.
+ * bind to USB_CLASS_PRINTER/1/3 (MLC/1284.4), so we provide them ioctls
+ * for this purpose.
  *
- * Failing 7/1/2, we look for 7/1/3, even though it's probably not
- * stream-compatible, because this matches the behaviour of the old code.
+ * Failing USB_CLASS_PRINTER/1/2, we look for USB_CLASS_PRINTER/1/3,
+ * even though it's probably not stream-compatible, because this matches
+ * the behaviour of the old code.
  *
- * If nothing else, we bind to 7/1/1 - the unidirectional interface.
+ * If nothing else, we bind to USB_CLASS_PRINTER/1/1
+ * - the unidirectional interface.
  */
 static int usblp_select_alts(struct usblp *usblp)
 {
@@ -1231,7 +1497,8 @@ static int usblp_select_alts(struct usblp *usblp)
 	for (i = 0; i < if_alt->num_altsetting; i++) {
 		ifd = &if_alt->altsetting[i];
 
-		if (ifd->desc.bInterfaceClass != 7 || ifd->desc.bInterfaceSubClass != 1)
+		if (ifd->desc.bInterfaceClass != USB_CLASS_PRINTER ||
+		    ifd->desc.bInterfaceSubClass != 1)
 			if (!(usblp->quirks & USBLP_QUIRK_BAD_CLASS))
 				continue;
 
@@ -1257,8 +1524,10 @@ static int usblp_select_alts(struct usblp *usblp)
 		if (!epwrite || (ifd->desc.bInterfaceProtocol > 1 && !epread))
 			continue;
 
-		/* Turn off reads for 7/1/1 (unidirectional) interfaces
-		 * and buggy bidirectional printers. */
+		/*
+		 * Turn off reads for USB_CLASS_PRINTER/1/1 (unidirectional)
+		 * interfaces and buggy bidirectional printers.
+		 */
 		if (ifd->desc.bInterfaceProtocol == 1) {
 			epread = NULL;
 		} else if (usblp->quirks & USBLP_QUIRK_BIDIR) {
@@ -1364,6 +1633,8 @@ static void usblp_disconnect(struct usb_interface *intf)
 	mutex_lock(&usblp_mutex);
 	mutex_lock(&usblp->mut);
 	usblp->present = 0;
+	if (pan_count > 0)
+		--pan_count;
 	wake_up(&usblp->wwait);
 	wake_up(&usblp->rwait);
 	usb_set_intfdata(intf, NULL);
@@ -1401,12 +1672,12 @@ static int usblp_resume(struct usb_interface *intf)
 }
 
 static const struct usb_device_id usblp_ids[] = {
-	{ USB_DEVICE_INFO(7, 1, 1) },
-	{ USB_DEVICE_INFO(7, 1, 2) },
-	{ USB_DEVICE_INFO(7, 1, 3) },
-	{ USB_INTERFACE_INFO(7, 1, 1) },
-	{ USB_INTERFACE_INFO(7, 1, 2) },
-	{ USB_INTERFACE_INFO(7, 1, 3) },
+	{ USB_DEVICE_INFO(USB_CLASS_PRINTER, 1, 1) },
+	{ USB_DEVICE_INFO(USB_CLASS_PRINTER, 1, 2) },
+	{ USB_DEVICE_INFO(USB_CLASS_PRINTER, 1, 3) },
+	{ USB_INTERFACE_INFO(USB_CLASS_PRINTER, 1, 1) },
+	{ USB_INTERFACE_INFO(USB_CLASS_PRINTER, 1, 2) },
+	{ USB_INTERFACE_INFO(USB_CLASS_PRINTER, 1, 3) },
 	{ USB_DEVICE(0x04b8, 0x0202) },	/* Seiko Epson Receipt Printer M129C */
 	{ }						/* Terminating entry */
 };
