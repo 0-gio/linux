@@ -60,11 +60,8 @@ static __init int avm_check_cpu_features(void) {
     AVM_OPTION_CHECK(c->options, MIPS_CPU_SEGMENTS         , cpu_has_segments  );
     AVM_OPTION_CHECK(c->options, MIPS_CPU_EVA              , cpu_has_eva       );
     AVM_OPTION_CHECK(c->options, MIPS_CPU_TLBINV           , cpu_has_tlbinv    );
-    /* === Kernel 4.4 does not support Level2 Cache out-of-the-box === */
-    #if 0
     AVM_OPTION_CHECK(c->options, MIPS_CPU_CM2              , cpu_has_cm2       );
     AVM_OPTION_CHECK(c->options, MIPS_CPU_CM2_L2SYNC       , cpu_has_cm2_l2sync);
-    #endif
 
     AVM_OPTION_CHECK(c->icache.flags, MIPS_CACHE_VTAG        , cpu_has_vtag_icache);
     AVM_OPTION_CHECK(c->icache.flags, MIPS_CACHE_ALIASES     , cpu_has_ic_aliases );
@@ -75,10 +72,7 @@ static __init int avm_check_cpu_features(void) {
     AVM_OPTION_CHECK(c->dcache.flags, MIPS_CACHE_ALIASES , cpu_has_dc_aliases);
     AVM_OPTION_CHECK(c->dcache.flags, MIPS_CACHE_PINDEX  , cpu_has_pindexed_dcache);
 
-    /* === Uncecessary, every MIPS running linux needs to support ISA 1 === */
-    #if 0
     AVM_OPTION_CHECK(c->isa_level, MIPS_CPU_ISA_I   , cpu_has_mips_1);
-    #endif
     AVM_OPTION_CHECK(c->isa_level, MIPS_CPU_ISA_II  , cpu_has_mips_2);
     AVM_OPTION_CHECK(c->isa_level, MIPS_CPU_ISA_III , cpu_has_mips_3);
     AVM_OPTION_CHECK(c->isa_level, MIPS_CPU_ISA_IV  , cpu_has_mips_4);
@@ -95,7 +89,7 @@ static __init int avm_check_cpu_features(void) {
     AVM_OPTION_CHECK(c->ases, MIPS_ASE_DSP2P,  cpu_has_dsp2);
     AVM_OPTION_CHECK(c->ases, MIPS_ASE_MIPSMT, cpu_has_mipsmt);
 
-    printk(KERN_ERR"%s: mips-options: 0x%08llx icache.flags 0x%08x dcache.flags 0x%08x isa_level 0x%08x ases %08lx\n", __func__, c->options, c->icache.flags, c->dcache.flags, c->isa_level, c->ases);
+    printk(KERN_ERR"%s: mips-options: 0x%08lx icache.flags 0x%08x dcache.flags 0x%08x isa_level 0x%08x ases %08lx\n", __func__, c->options, c->icache.flags, c->dcache.flags, c->isa_level, c->ases);
     return 0;
 }
 arch_initcall(avm_check_cpu_features);

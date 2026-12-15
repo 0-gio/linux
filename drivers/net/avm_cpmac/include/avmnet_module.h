@@ -131,7 +131,7 @@ struct avmnet_initdata_swi
     unsigned int flags;
     int reset;
     int irq;
-    int cpu_mac_port;
+	int cpu_mac_port;
     unsigned int rx_delay;
     unsigned int tx_delay;
 };
@@ -335,7 +335,6 @@ typedef struct _avmnet_device
     struct net_device_stats device_stats;
     const char device_name[NETDEV_NAME_LEN];
     unsigned char external_port_no; /* 255 indicates, that this is no external port */
-    const unsigned char offload_mac[ETH_ALEN];
     unsigned int vlanID;
     unsigned int vlanCFG;
     int sizeof_priv;

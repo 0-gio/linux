@@ -50,9 +50,7 @@
 #define CP0_PAGEMASK $5
 #define CP0_WIRED $6
 #define CP0_INFO $7
-#define CP0_HWRENA $7, 0
 #define CP0_BADVADDR $8
-#define CP0_BADINSTR $8, 1
 #define CP0_COUNT $9
 #define CP0_ENTRYHI $10
 #define CP0_COMPARE $11
@@ -60,11 +58,7 @@
 #define CP0_CAUSE $13
 #define CP0_EPC $14
 #define CP0_PRID $15
-#define CP0_EBASE $15, 1
-#define CP0_CMGCRBASE $15, 3
 #define CP0_CONFIG $16
-#define CP0_CONFIG3 $16, 3
-#define CP0_CONFIG5 $16, 5
 #define CP0_LLADDR $17
 #define CP0_WATCHLO $18
 #define CP0_WATCHHI $19
@@ -117,24 +111,76 @@
  */
 #define CP0_TX39_CACHE	$7
 
+/*
+ * Coprocessor 1 (FPU) register names
+ */
+#define CP1_REVISION   $0
+#define CP1_STATUS     $31
 
-/* Generic EntryLo bit definitions */
-#define ENTRYLO_G		(_ULCAST_(1) << 0)
-#define ENTRYLO_V		(_ULCAST_(1) << 1)
-#define ENTRYLO_D		(_ULCAST_(1) << 2)
-#define ENTRYLO_C_SHIFT		3
-#define ENTRYLO_C		(_ULCAST_(7) << ENTRYLO_C_SHIFT)
+/*
+ * FPU Status Register Values
+ */
+/*
+ * Status Register Values
+ */
 
-/* R3000 EntryLo bit definitions */
-#define R3K_ENTRYLO_G		(_ULCAST_(1) << 8)
-#define R3K_ENTRYLO_V		(_ULCAST_(1) << 9)
-#define R3K_ENTRYLO_D		(_ULCAST_(1) << 10)
-#define R3K_ENTRYLO_N		(_ULCAST_(1) << 11)
+#define FPU_CSR_FLUSH	0x01000000	/* flush denormalised results to 0 */
+#define FPU_CSR_COND	0x00800000	/* $fcc0 */
+#define FPU_CSR_COND0	0x00800000	/* $fcc0 */
+#define FPU_CSR_COND1	0x02000000	/* $fcc1 */
+#define FPU_CSR_COND2	0x04000000	/* $fcc2 */
+#define FPU_CSR_COND3	0x08000000	/* $fcc3 */
+#define FPU_CSR_COND4	0x10000000	/* $fcc4 */
+#define FPU_CSR_COND5	0x20000000	/* $fcc5 */
+#define FPU_CSR_COND6	0x40000000	/* $fcc6 */
+#define FPU_CSR_COND7	0x80000000	/* $fcc7 */
 
-/* MIPS32/64 EntryLo bit definitions */
-#define MIPS_ENTRYLO_PFN_SHIFT	6
-#define MIPS_ENTRYLO_XI		(_ULCAST_(1) << (BITS_PER_LONG - 2))
-#define MIPS_ENTRYLO_RI		(_ULCAST_(1) << (BITS_PER_LONG - 1))
+/*
+ * Bits 18 - 20 of the FPU Status Register will be read as 0,
+ * and should be written as zero.
+ */
+#define FPU_CSR_RSVD	0x001c0000
+/* ... but FPU2 uses that bits */
+#define FPU_CSR_NAN2008 0x00040000
+#define FPU_CSR_ABS2008 0x00080000
+#define FPU_CSR_MAC2008 0x00100000
+
+#define FPU_CSR_DEFAULT 0x00000000
+
+/*
+ * X the exception cause indicator
+ * E the exception enable
+ * S the sticky/flag bit
+*/
+#define FPU_CSR_ALL_X	0x0003f000
+#define FPU_CSR_UNI_X	0x00020000
+#define FPU_CSR_INV_X	0x00010000
+#define FPU_CSR_DIV_X	0x00008000
+#define FPU_CSR_OVF_X	0x00004000
+#define FPU_CSR_UDF_X	0x00002000
+#define FPU_CSR_INE_X	0x00001000
+
+#define FPU_CSR_ALL_E	0x00000f80
+#define FPU_CSR_INV_E	0x00000800
+#define FPU_CSR_DIV_E	0x00000400
+#define FPU_CSR_OVF_E	0x00000200
+#define FPU_CSR_UDF_E	0x00000100
+#define FPU_CSR_INE_E	0x00000080
+
+#define FPU_CSR_ALL_S	0x0000007c
+#define FPU_CSR_INV_S	0x00000040
+#define FPU_CSR_DIV_S	0x00000020
+#define FPU_CSR_OVF_S	0x00000010
+#define FPU_CSR_UDF_S	0x00000008
+#define FPU_CSR_INE_S	0x00000004
+
+/* Bits 0 and 1 of FPU Status Register specify the rounding mode */
+#define FPU_CSR_RM	0x00000003
+#define FPU_CSR_RN	0x0	/* nearest */
+#define FPU_CSR_RZ	0x1	/* towards zero */
+#define FPU_CSR_RU	0x2	/* towards +Infinity */
+#define FPU_CSR_RD	0x3	/* towards -Infinity */
+
 
 /*
  * Values for PageMask register
@@ -225,10 +271,6 @@
 #define PG_XIE		(_ULCAST_(1) <<	 30)
 #define PG_ELPA		(_ULCAST_(1) <<	 29)
 #define PG_ESP		(_ULCAST_(1) <<	 28)
-#define PG_IEC		(_ULCAST_(1) <<  27)
-
-/* MIPS32/64 EntryHI bit definitions */
-#define MIPS_ENTRYHI_EHINV	(_ULCAST_(1) << 10)
 
 /*
  * R4x00 interrupt enable / cause bits
@@ -269,7 +311,6 @@
 #define ST0_KX			0x00000080
 #define ST0_DE			0x00010000
 #define ST0_CE			0x00020000
-#define ST0_NMI         0x00080000
 
 /*
  * Setting c0_status.co enables Hit_Writeback and Hit_Writeback_Invalidate
@@ -303,6 +344,39 @@
  * Enable the MIPS MDMX and DSP ASEs
  */
 #define ST0_MX			0x01000000
+
+/*
+ * Bitfields in the TX39 family CP0 Configuration Register 3
+ */
+#define TX39_CONF_ICS_SHIFT	19
+#define TX39_CONF_ICS_MASK	0x00380000
+#define TX39_CONF_ICS_1KB	0x00000000
+#define TX39_CONF_ICS_2KB	0x00080000
+#define TX39_CONF_ICS_4KB	0x00100000
+#define TX39_CONF_ICS_8KB	0x00180000
+#define TX39_CONF_ICS_16KB	0x00200000
+
+#define TX39_CONF_DCS_SHIFT	16
+#define TX39_CONF_DCS_MASK	0x00070000
+#define TX39_CONF_DCS_1KB	0x00000000
+#define TX39_CONF_DCS_2KB	0x00010000
+#define TX39_CONF_DCS_4KB	0x00020000
+#define TX39_CONF_DCS_8KB	0x00030000
+#define TX39_CONF_DCS_16KB	0x00040000
+
+#define TX39_CONF_CWFON		0x00004000
+#define TX39_CONF_WBON		0x00002000
+#define TX39_CONF_RF_SHIFT	10
+#define TX39_CONF_RF_MASK	0x00000c00
+#define TX39_CONF_DOZE		0x00000200
+#define TX39_CONF_HALT		0x00000100
+#define TX39_CONF_LOCK		0x00000080
+#define TX39_CONF_ICE		0x00000020
+#define TX39_CONF_DCE		0x00000010
+#define TX39_CONF_IRSIZE_SHIFT	2
+#define TX39_CONF_IRSIZE_MASK	0x0000000c
+#define TX39_CONF_DRSIZE_SHIFT	0
+#define TX39_CONF_DRSIZE_MASK	0x00000003
 
 /*
  * Status register bits available in all MIPS CPUs.
@@ -345,8 +419,10 @@
 #define ST0_SR			0x00100000
 #define ST0_TS			0x00200000
 #define ST0_BEV			0x00400000
+#define ST0_MX			0x01000000
 #define ST0_RE			0x02000000
 #define ST0_FR			0x04000000
+#define _ST0_FR                 (26)
 #define ST0_CU			0xf0000000
 #define ST0_CU0			0x10000000
 #define ST0_CU1			0x20000000
@@ -356,9 +432,9 @@
 
 /*
  * Bitfields and bit numbers in the coprocessor 0 IntCtl register. (MIPSR2)
+ *
+ * Refer to your MIPS R4xx0 manual, chapter 5 for explanation.
  */
-#define INTCTLB_IPFDC		23
-#define INTCTLF_IPFDC		(_ULCAST_(7) << INTCTLB_IPFDC)
 #define INTCTLB_IPPCI		26
 #define INTCTLF_IPPCI		(_ULCAST_(7) << INTCTLB_IPPCI)
 #define INTCTLB_IPTI		29
@@ -369,10 +445,10 @@
  *
  * Refer to your MIPS R4xx0 manual, chapter 5 for explanation.
  */
-#define CAUSEB_EXCCODE		2
-#define CAUSEF_EXCCODE		(_ULCAST_(31)  <<  2)
-#define CAUSEB_IP		8
-#define CAUSEF_IP		(_ULCAST_(255) <<  8)
+#define	 CAUSEB_EXCCODE		2
+#define	 CAUSEF_EXCCODE		(_ULCAST_(31)  <<  2)
+#define	 CAUSEB_IP		8
+#define	 CAUSEF_IP		(_ULCAST_(255) <<  8)
 #define	 CAUSEB_IP0		8
 #define	 CAUSEF_IP0		(_ULCAST_(1)   <<  8)
 #define	 CAUSEB_IP1		9
@@ -389,18 +465,16 @@
 #define	 CAUSEF_IP6		(_ULCAST_(1)   << 14)
 #define	 CAUSEB_IP7		15
 #define	 CAUSEF_IP7		(_ULCAST_(1)   << 15)
-#define CAUSEB_FDCI		21
-#define CAUSEF_FDCI		(_ULCAST_(1)   << 21)
-#define CAUSEB_IV		23
-#define CAUSEF_IV		(_ULCAST_(1)   << 23)
-#define CAUSEB_PCI		26
-#define CAUSEF_PCI		(_ULCAST_(1)   << 26)
-#define CAUSEB_CE		28
-#define CAUSEF_CE		(_ULCAST_(3)   << 28)
-#define CAUSEB_TI		30
-#define CAUSEF_TI		(_ULCAST_(1)   << 30)
-#define CAUSEB_BD		31
-#define CAUSEF_BD		(_ULCAST_(1)   << 31)
+#define	 CAUSEB_IV		23
+#define	 CAUSEF_IV		(_ULCAST_(1)   << 23)
+#define	 CAUSEB_PCI		26
+#define	 CAUSEF_PCI		(_ULCAST_(1)   << 26)
+#define	 CAUSEB_CE		28
+#define	 CAUSEF_CE		(_ULCAST_(3)   << 28)
+#define	 CAUSEB_TI		30
+#define	 CAUSEF_TI		(_ULCAST_(1)   << 30)
+#define	 CAUSEB_BD		31
+#define	 CAUSEF_BD		(_ULCAST_(1)   << 31)
 
 /*
  * Bits in the coprocessor 0 config register.
@@ -488,8 +562,6 @@
 
 /* Bits specific to the MIPS32/64 PRA.	*/
 #define MIPS_CONF_MT		(_ULCAST_(7) <<	 7)
-#define MIPS_CONF_MT_TLB	(_ULCAST_(1) <<  7)
-#define MIPS_CONF_MT_FTLB	(_ULCAST_(4) <<  7)
 #define MIPS_CONF_AR		(_ULCAST_(7) << 10)
 #define MIPS_CONF_AT		(_ULCAST_(3) << 13)
 #define MIPS_CONF_M		(_ULCAST_(1) << 31)
@@ -524,7 +596,7 @@
 #define MIPS_CONF1_IS		(_ULCAST_(7) << 22)
 #define MIPS_CONF1_TLBS_SHIFT   (25)
 #define MIPS_CONF1_TLBS_SIZE    (6)
-#define MIPS_CONF1_TLBS         (_ULCAST_(63) << MIPS_CONF1_TLBS_SHIFT)
+#define MIPS_CONF1_TLBS         (_ULCAST_(63)<< MIPS_CONF1_TLBS_SHIFT)
 
 #define MIPS_CONF2_SA		(_ULCAST_(15)<<	 0)
 #define MIPS_CONF2_SL		(_ULCAST_(15)<<	 4)
@@ -570,12 +642,10 @@
 #define MIPS_CONF4_FTLBWAYS_SHIFT	(4)
 #define MIPS_CONF4_FTLBWAYS	(_ULCAST_(15) << MIPS_CONF4_FTLBWAYS_SHIFT)
 #define MIPS_CONF4_FTLBPAGESIZE_SHIFT	(8)
-/* bits 10:8 in FTLB-only configurations */
-#define MIPS_CONF4_FTLBPAGESIZE (_ULCAST_(7) << MIPS_CONF4_FTLBPAGESIZE_SHIFT)
-/* bits 12:8 in VTLB-FTLB only configurations */
-#define MIPS_CONF4_VFTLBPAGESIZE (_ULCAST_(31) << MIPS_CONF4_FTLBPAGESIZE_SHIFT)
+#define MIPS_CONF4_FTLBPAGESIZE	(_ULCAST_(31) << MIPS_CONF4_FTLBPAGESIZE_SHIFT)
 #define MIPS_CONF4_MMUEXTDEF	(_ULCAST_(3) << 14)
 #define MIPS_CONF4_MMUEXTDEF_MMUSIZEEXT (_ULCAST_(1) << 14)
+
 #define MIPS_CONF4_MMUEXTDEF_FTLBSIZEEXT	(_ULCAST_(2) << 14)
 #define MIPS_CONF4_MMUEXTDEF_VTLBSIZEEXT	(_ULCAST_(3) << 14)
 #define MIPS_CONF4_KSCREXIST	(_ULCAST_(255) << 16)
@@ -585,42 +655,41 @@
 #define MIPS_CONF4_IE		(_ULCAST_(3) << 29)
 #define MIPS_CONF4_TLBINV	(_ULCAST_(2) << 29)
 
-#define MIPS_CONF5_NF		(_ULCAST_(1) << 0)
-#define MIPS_CONF5_UFR		(_ULCAST_(1) << 2)
-#define MIPS_CONF5_MRP		(_ULCAST_(1) << 3)
-#define MIPS_CONF5_LLB		(_ULCAST_(1) << 4)
-#define MIPS_CONF5_MVH		(_ULCAST_(1) << 5)
-#define MIPS_CONF5_FRE		(_ULCAST_(1) << 8)
-#define MIPS_CONF5_UFE		(_ULCAST_(1) << 9)
-#define MIPS_CONF5_MSAEN	(_ULCAST_(1) << 27)
 #define MIPS_CONF5_EVA		(_ULCAST_(1) << 28)
 #define MIPS_CONF5_CV		(_ULCAST_(1) << 29)
 #define MIPS_CONF5_K		(_ULCAST_(1) << 30)
 
+#define MIPS_CONF6_JRCD		(_ULCAST_(1) << 0)
+#define MIPS_CONF6_JRCP		(_ULCAST_(1) << 1)
 #define MIPS_CONF6_SYND		(_ULCAST_(1) << 13)
-/* proAptiv FTLB on/off bit */
-#define MIPS_CONF6_FTLBEN	(_ULCAST_(1) << 15)
-/* FTLB probability bits */
-#define MIPS_CONF6_FTLBP_SHIFT	(16)
+#define MIPS_CONF6_SPCD		(_ULCAST_(1) << 14)
+#define MIPS_CONF6_FTLBEN       (_ULCAST_(1) << 15)
 
 #define MIPS_CONF7_WII		(_ULCAST_(1) << 31)
-
-#define MIPS_CONF7_RPS		(_ULCAST_(1) << 2)
-
-#define MIPS_CONF7_IAR		(_ULCAST_(1) << 10)
 #define MIPS_CONF7_AR		(_ULCAST_(1) << 16)
-/* FTLB probability bits for R6 */
-#define MIPS_CONF7_FTLBP_SHIFT	(18)
-
-/* MAAR bit definitions */
-#define MIPS_MAAR_ADDR		((BIT_ULL(BITS_PER_LONG - 12) - 1) << 12)
-#define MIPS_MAAR_ADDR_SHIFT	12
-#define MIPS_MAAR_S		(_ULCAST_(1) << 1)
-#define MIPS_MAAR_V		(_ULCAST_(1) << 0)
+#define MIPS_CONF7_IAR		(_ULCAST_(1) << 10)
+#define MIPS_CONF7_RPS		(_ULCAST_(1) << 2)
 
 /* CMGCRBase bit definitions */
 #define MIPS_CMGCRB_BASE	11
 #define MIPS_CMGCRF_BASE	(~_ULCAST_((1 << MIPS_CMGCRB_BASE) - 1))
+
+/*  EntryHI bit definition */
+#define MIPS_EHINV		(_ULCAST_(1) << 10)
+
+/*
+ * Bits in the MIPS32/64 coprocessor 1 (FPU) revision register.
+ */
+#define MIPS_FPIR_S		(_ULCAST_(1) << 16)
+#define MIPS_FPIR_D		(_ULCAST_(1) << 17)
+#define MIPS_FPIR_PS		(_ULCAST_(1) << 18)
+#define MIPS_FPIR_3D		(_ULCAST_(1) << 19)
+#define MIPS_FPIR_W		(_ULCAST_(1) << 20)
+#define MIPS_FPIR_L		(_ULCAST_(1) << 21)
+#define MIPS_FPIR_F64		(_ULCAST_(1) << 22)
+/* additional bits in MIPS32/64 coprocessor 2 (FPU) */
+#define MIPS_FPIR_HAS2008       (_ULCAST_(1) << 23)
+#define MIPS_FPIR_FC            (_ULCAST_(1) << 24)
 
 /*
  * Bits in the MIPS32 Memory Segmentation registers.
@@ -642,227 +711,17 @@
 #define MIPS_SEGCFG_MK		_ULCAST_(1)
 #define MIPS_SEGCFG_UK		_ULCAST_(0)
 
-#define MIPS_PWFIELD_GDI_SHIFT	24
-#define MIPS_PWFIELD_GDI_MASK	0x3f000000
-#define MIPS_PWFIELD_UDI_SHIFT	18
-#define MIPS_PWFIELD_UDI_MASK	0x00fc0000
-#define MIPS_PWFIELD_MDI_SHIFT	12
-#define MIPS_PWFIELD_MDI_MASK	0x0003f000
-#define MIPS_PWFIELD_PTI_SHIFT	6
-#define MIPS_PWFIELD_PTI_MASK	0x00000fc0
-#define MIPS_PWFIELD_PTEI_SHIFT	0
-#define MIPS_PWFIELD_PTEI_MASK	0x0000003f
-
-#define MIPS_PWSIZE_GDW_SHIFT	24
-#define MIPS_PWSIZE_GDW_MASK	0x3f000000
-#define MIPS_PWSIZE_UDW_SHIFT	18
-#define MIPS_PWSIZE_UDW_MASK	0x00fc0000
-#define MIPS_PWSIZE_MDW_SHIFT	12
-#define MIPS_PWSIZE_MDW_MASK	0x0003f000
-#define MIPS_PWSIZE_PTW_SHIFT	6
-#define MIPS_PWSIZE_PTW_MASK	0x00000fc0
-#define MIPS_PWSIZE_PTEW_SHIFT	0
-#define MIPS_PWSIZE_PTEW_MASK	0x0000003f
-
-#define MIPS_PWCTL_PWEN_SHIFT	31
-#define MIPS_PWCTL_PWEN_MASK	0x80000000
-#define MIPS_PWCTL_DPH_SHIFT	7
-#define MIPS_PWCTL_DPH_MASK	0x00000080
-#define MIPS_PWCTL_HUGEPG_SHIFT	6
-#define MIPS_PWCTL_HUGEPG_MASK	0x00000060
-#define MIPS_PWCTL_PSN_SHIFT	0
-#define MIPS_PWCTL_PSN_MASK	0x0000003f
-
-/* CDMMBase register bit definitions */
-#define MIPS_CDMMBASE_SIZE_SHIFT 0
-#define MIPS_CDMMBASE_SIZE	(_ULCAST_(511) << MIPS_CDMMBASE_SIZE_SHIFT)
-#define MIPS_CDMMBASE_CI	(_ULCAST_(1) << 9)
-#define MIPS_CDMMBASE_EN	(_ULCAST_(1) << 10)
-#define MIPS_CDMMBASE_ADDR_SHIFT 11
-#define MIPS_CDMMBASE_ADDR_START 15
-
-/*
- * Bitfields in the TX39 family CP0 Configuration Register 3
- */
-#define TX39_CONF_ICS_SHIFT	19
-#define TX39_CONF_ICS_MASK	0x00380000
-#define TX39_CONF_ICS_1KB	0x00000000
-#define TX39_CONF_ICS_2KB	0x00080000
-#define TX39_CONF_ICS_4KB	0x00100000
-#define TX39_CONF_ICS_8KB	0x00180000
-#define TX39_CONF_ICS_16KB	0x00200000
-
-#define TX39_CONF_DCS_SHIFT	16
-#define TX39_CONF_DCS_MASK	0x00070000
-#define TX39_CONF_DCS_1KB	0x00000000
-#define TX39_CONF_DCS_2KB	0x00010000
-#define TX39_CONF_DCS_4KB	0x00020000
-#define TX39_CONF_DCS_8KB	0x00030000
-#define TX39_CONF_DCS_16KB	0x00040000
-
-#define TX39_CONF_CWFON		0x00004000
-#define TX39_CONF_WBON		0x00002000
-#define TX39_CONF_RF_SHIFT	10
-#define TX39_CONF_RF_MASK	0x00000c00
-#define TX39_CONF_DOZE		0x00000200
-#define TX39_CONF_HALT		0x00000100
-#define TX39_CONF_LOCK		0x00000080
-#define TX39_CONF_ICE		0x00000020
-#define TX39_CONF_DCE		0x00000010
-#define TX39_CONF_IRSIZE_SHIFT	2
-#define TX39_CONF_IRSIZE_MASK	0x0000000c
-#define TX39_CONF_DRSIZE_SHIFT	0
-#define TX39_CONF_DRSIZE_MASK	0x00000003
-
-/*
- * Interesting Bits in the R10K CP0 Branch Diagnostic Register
- */
-/* Disable Branch Target Address Cache */
-#define R10K_DIAG_D_BTAC	(_ULCAST_(1) << 27)
-/* Enable Branch Prediction Global History */
-#define R10K_DIAG_E_GHIST	(_ULCAST_(1) << 26)
-/* Disable Branch Return Cache */
-#define R10K_DIAG_D_BRC		(_ULCAST_(1) << 22)
-
-/*
- * Coprocessor 1 (FPU) register names
- */
-#define CP1_REVISION	$0
-#define CP1_UFR		$1
-#define CP1_UNFR	$4
-#define CP1_FCCR	$25
-#define CP1_FEXR	$26
-#define CP1_FENR	$28
-#define CP1_STATUS	$31
-
-
-/*
- * Bits in the MIPS32/64 coprocessor 1 (FPU) revision register.
- */
-#define MIPS_FPIR_S		(_ULCAST_(1) << 16)
-#define MIPS_FPIR_D		(_ULCAST_(1) << 17)
-#define MIPS_FPIR_PS		(_ULCAST_(1) << 18)
-#define MIPS_FPIR_3D		(_ULCAST_(1) << 19)
-#define MIPS_FPIR_W		(_ULCAST_(1) << 20)
-#define MIPS_FPIR_L		(_ULCAST_(1) << 21)
-#define MIPS_FPIR_F64		(_ULCAST_(1) << 22)
-#define MIPS_FPIR_HAS2008	(_ULCAST_(1) << 23)
-#define MIPS_FPIR_UFRP		(_ULCAST_(1) << 28)
-#define MIPS_FPIR_FREP		(_ULCAST_(1) << 29)
-
-/*
- * Bits in the MIPS32/64 coprocessor 1 (FPU) condition codes register.
- */
-#define MIPS_FCCR_CONDX_S	0
-#define MIPS_FCCR_CONDX		(_ULCAST_(255) << MIPS_FCCR_CONDX_S)
-#define MIPS_FCCR_COND0_S	0
-#define MIPS_FCCR_COND0		(_ULCAST_(1) << MIPS_FCCR_COND0_S)
-#define MIPS_FCCR_COND1_S	1
-#define MIPS_FCCR_COND1		(_ULCAST_(1) << MIPS_FCCR_COND1_S)
-#define MIPS_FCCR_COND2_S	2
-#define MIPS_FCCR_COND2		(_ULCAST_(1) << MIPS_FCCR_COND2_S)
-#define MIPS_FCCR_COND3_S	3
-#define MIPS_FCCR_COND3		(_ULCAST_(1) << MIPS_FCCR_COND3_S)
-#define MIPS_FCCR_COND4_S	4
-#define MIPS_FCCR_COND4		(_ULCAST_(1) << MIPS_FCCR_COND4_S)
-#define MIPS_FCCR_COND5_S	5
-#define MIPS_FCCR_COND5		(_ULCAST_(1) << MIPS_FCCR_COND5_S)
-#define MIPS_FCCR_COND6_S	6
-#define MIPS_FCCR_COND6		(_ULCAST_(1) << MIPS_FCCR_COND6_S)
-#define MIPS_FCCR_COND7_S	7
-#define MIPS_FCCR_COND7		(_ULCAST_(1) << MIPS_FCCR_COND7_S)
-
-/*
- * Bits in the MIPS32/64 coprocessor 1 (FPU) enables register.
- */
-#define MIPS_FENR_FS_S		2
-#define MIPS_FENR_FS		(_ULCAST_(1) << MIPS_FENR_FS_S)
-
-/*
- * FPU Status Register Values
- */
-#define FPU_CSR_COND_S	23					/* $fcc0 */
-#define FPU_CSR_COND	(_ULCAST_(1) << FPU_CSR_COND_S)
-
-#define FPU_CSR_FS_S	24		/* flush denormalised results to 0 */
-#define FPU_CSR_FS	(_ULCAST_(1) << FPU_CSR_FS_S)
-
-#define FPU_CSR_CONDX_S	25					/* $fcc[7:1] */
-#define FPU_CSR_CONDX	(_ULCAST_(127) << FPU_CSR_CONDX_S)
-#define FPU_CSR_COND1_S	25					/* $fcc1 */
-#define FPU_CSR_COND1	(_ULCAST_(1) << FPU_CSR_COND1_S)
-#define FPU_CSR_COND2_S	26					/* $fcc2 */
-#define FPU_CSR_COND2	(_ULCAST_(1) << FPU_CSR_COND2_S)
-#define FPU_CSR_COND3_S	27					/* $fcc3 */
-#define FPU_CSR_COND3	(_ULCAST_(1) << FPU_CSR_COND3_S)
-#define FPU_CSR_COND4_S	28					/* $fcc4 */
-#define FPU_CSR_COND4	(_ULCAST_(1) << FPU_CSR_COND4_S)
-#define FPU_CSR_COND5_S	29					/* $fcc5 */
-#define FPU_CSR_COND5	(_ULCAST_(1) << FPU_CSR_COND5_S)
-#define FPU_CSR_COND6_S	30					/* $fcc6 */
-#define FPU_CSR_COND6	(_ULCAST_(1) << FPU_CSR_COND6_S)
-#define FPU_CSR_COND7_S	31					/* $fcc7 */
-#define FPU_CSR_COND7	(_ULCAST_(1) << FPU_CSR_COND7_S)
-
-/*
- * Bits 22:20 of the FPU Status Register will be read as 0,
- * and should be written as zero.
- */
-#define FPU_CSR_RSVD	(_ULCAST_(7) << 20)
-
-#define FPU_CSR_ABS2008	(_ULCAST_(1) << 19)
-#define FPU_CSR_NAN2008	(_ULCAST_(1) << 18)
-
-/*
- * X the exception cause indicator
- * E the exception enable
- * S the sticky/flag bit
-*/
-#define FPU_CSR_ALL_X	0x0003f000
-#define FPU_CSR_UNI_X	0x00020000
-#define FPU_CSR_INV_X	0x00010000
-#define FPU_CSR_DIV_X	0x00008000
-#define FPU_CSR_OVF_X	0x00004000
-#define FPU_CSR_UDF_X	0x00002000
-#define FPU_CSR_INE_X	0x00001000
-
-#define FPU_CSR_ALL_E	0x00000f80
-#define FPU_CSR_INV_E	0x00000800
-#define FPU_CSR_DIV_E	0x00000400
-#define FPU_CSR_OVF_E	0x00000200
-#define FPU_CSR_UDF_E	0x00000100
-#define FPU_CSR_INE_E	0x00000080
-
-#define FPU_CSR_ALL_S	0x0000007c
-#define FPU_CSR_INV_S	0x00000040
-#define FPU_CSR_DIV_S	0x00000020
-#define FPU_CSR_OVF_S	0x00000010
-#define FPU_CSR_UDF_S	0x00000008
-#define FPU_CSR_INE_S	0x00000004
-
-/* Bits 0 and 1 of FPU Status Register specify the rounding mode */
-#define FPU_CSR_RM	0x00000003
-#define FPU_CSR_RN	0x0	/* nearest */
-#define FPU_CSR_RZ	0x1	/* towards zero */
-#define FPU_CSR_RU	0x2	/* towards +Infinity */
-#define FPU_CSR_RD	0x3	/* towards -Infinity */
-
+/* ebase register bit definition */
+#define MIPS_EBASE_WG           (_ULCAST_(1) << 11)
 
 #ifndef __ASSEMBLY__
 
 /*
- * Macros for handling the ISA mode bit for MIPS16 and microMIPS.
+ * Macros for handling the ISA mode bit for microMIPS.
  */
-#if defined(CONFIG_SYS_SUPPORTS_MIPS16) || \
-    defined(CONFIG_SYS_SUPPORTS_MICROMIPS)
 #define get_isa16_mode(x)		((x) & 0x1)
 #define msk_isa16_mode(x)		((x) & ~0x1)
 #define set_isa16_mode(x)		do { (x) |= 0x1; } while(0)
-#else
-#define get_isa16_mode(x)		0
-#define msk_isa16_mode(x)		(x)
-#define set_isa16_mode(x)		do { } while(0)
-#endif
 
 /*
  * microMIPS instructions can be 16-bit or 32-bit in length. This
@@ -874,19 +733,6 @@ static inline int mm_insn_16bit(u16 insn)
 
 	return (opcode >= 1 && opcode <= 3) ? 1 : 0;
 }
-
-/*
- * TLB Invalidate Flush
- */
-static inline void tlbinvf(void)
-{
-	__asm__ __volatile__(
-		".set push\n\t"
-		".set noreorder\n\t"
-		".word 0x42000004\n\t" /* tlbinvf */
-		".set pop");
-}
-
 
 /*
  * Functions to access the R10000 performance counters.	 These are basically
@@ -939,14 +785,14 @@ do {								\
  */
 
 #define __read_32bit_c0_register(source, sel)				\
-({ unsigned int __res;							\
+({ int __res;								\
 	if (sel == 0)							\
 		__asm__ __volatile__(					\
 			"mfc0\t%0, " #source "\n\t"			\
 			: "=r" (__res));				\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips32r2\n\t"				\
 			"mfc0\t%0, " #source ", " #sel "\n\t"		\
 			".set\tmips0\n\t"				\
 			: "=r" (__res));				\
@@ -959,13 +805,13 @@ do {								\
 		__res = __read_64bit_c0_split(source, sel);		\
 	else if (sel == 0)						\
 		__asm__ __volatile__(					\
-			".set\tmips3\n\t"				\
+			".set\tmips32r2\n\t"				\
 			"dmfc0\t%0, " #source "\n\t"			\
 			".set\tmips0"					\
 			: "=r" (__res));				\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dmfc0\t%0, " #source ", " #sel "\n\t"		\
 			".set\tmips0"					\
 			: "=r" (__res));				\
@@ -980,7 +826,7 @@ do {									\
 			: : "Jr" ((unsigned int)(value)));		\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips32r2\n\t"				\
 			"mtc0\t%z0, " #register ", " #sel "\n\t"	\
 			".set\tmips0"					\
 			: : "Jr" ((unsigned int)(value)));		\
@@ -992,13 +838,13 @@ do {									\
 		__write_64bit_c0_split(register, sel, value);		\
 	else if (sel == 0)						\
 		__asm__ __volatile__(					\
-			".set\tmips3\n\t"				\
+			".set\tmips32r2\n\t"				\
 			"dmtc0\t%z0, " #register "\n\t"			\
 			".set\tmips0"					\
 			: : "Jr" (value));				\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dmtc0\t%z0, " #register ", " #sel "\n\t"	\
 			".set\tmips0"					\
 			: : "Jr" (value));				\
@@ -1021,7 +867,7 @@ do {									\
  * On RM7000/RM9000 these are uses to access cop0 set 1 registers
  */
 #define __read_32bit_c0_ctrl_register(source)				\
-({ unsigned int __res;							\
+({ int __res;								\
 	__asm__ __volatile__(						\
 		"cfc0\t%0, " #source "\n\t"				\
 		: "=r" (__res));					\
@@ -1047,7 +893,7 @@ do {									\
 	local_irq_save(__flags);					\
 	if (sel == 0)							\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dmfc0\t%M0, " #source "\n\t"			\
 			"dsll\t%L0, %M0, 32\n\t"			\
 			"dsra\t%M0, %M0, 32\n\t"			\
@@ -1056,7 +902,7 @@ do {									\
 			: "=r" (__val));				\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dmfc0\t%M0, " #source ", " #sel "\n\t"		\
 			"dsll\t%L0, %M0, 32\n\t"			\
 			"dsra\t%M0, %M0, 32\n\t"			\
@@ -1075,7 +921,7 @@ do {									\
 	local_irq_save(__flags);					\
 	if (sel == 0)							\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dsll\t%L0, %L0, 32\n\t"			\
 			"dsrl\t%L0, %L0, 32\n\t"			\
 			"dsll\t%M0, %M0, 32\n\t"			\
@@ -1085,7 +931,7 @@ do {									\
 			: : "r" (val));					\
 	else								\
 		__asm__ __volatile__(					\
-			".set\t"MIPS_ISA_LEVEL"\n\t"				\
+			".set\tmips64\n\t"				\
 			"dsll\t%L0, %L0, 32\n\t"			\
 			"dsrl\t%L0, %L0, 32\n\t"			\
 			"dsll\t%M0, %M0, 32\n\t"			\
@@ -1094,39 +940,6 @@ do {									\
 			".set\tmips0"					\
 			: : "r" (val));					\
 	local_irq_restore(__flags);					\
-} while (0)
-
-#define __readx_32bit_c0_register(source)				\
-({									\
-	unsigned int __res;						\
-									\
-	__asm__ __volatile__(						\
-	"	.set	push					\n"	\
-	"	.set	noat					\n"	\
-	"	.set	mips32r2				\n"	\
-	"	.insn						\n"	\
-	"	# mfhc0 $1, %1					\n"	\
-	"	.word	(0x40410000 | ((%1 & 0x1f) << 11))	\n"	\
-	"	move	%0, $1					\n"	\
-	"	.set	pop					\n"	\
-	: "=r" (__res)							\
-	: "i" (source));						\
-	__res;								\
-})
-
-#define __writex_32bit_c0_register(register, value)			\
-do {									\
-	__asm__ __volatile__(						\
-	"	.set	push					\n"	\
-	"	.set	noat					\n"	\
-	"	.set	mips32r2				\n"	\
-	"	move	$1, %0					\n"	\
-	"	# mthc0 $1, %1					\n"	\
-	"	.insn						\n"	\
-	"	.word	(0x40c10000 | ((%1 & 0x1f) << 11))	\n"	\
-	"	.set	pop					\n"	\
-	:								\
-	: "r" (value), "i" (register));					\
 } while (0)
 
 #define read_c0_index()		__read_32bit_c0_register($0, 0)
@@ -1138,14 +951,8 @@ do {									\
 #define read_c0_entrylo0()	__read_ulong_c0_register($2, 0)
 #define write_c0_entrylo0(val)	__write_ulong_c0_register($2, 0, val)
 
-#define readx_c0_entrylo0()	__readx_32bit_c0_register(2)
-#define writex_c0_entrylo0(val)	__writex_32bit_c0_register(2, val)
-
 #define read_c0_entrylo1()	__read_ulong_c0_register($3, 0)
 #define write_c0_entrylo1(val)	__write_ulong_c0_register($3, 0, val)
-
-#define readx_c0_entrylo1()	__readx_32bit_c0_register(3)
-#define writex_c0_entrylo1(val)	__writex_32bit_c0_register(3, val)
 
 #define read_c0_conf()		__read_32bit_c0_register($3, 0)
 #define write_c0_conf(val)	__write_32bit_c0_register($3, 0, val)
@@ -1164,6 +971,19 @@ do {									\
 
 #define read_c0_wired()		__read_32bit_c0_register($6, 0)
 #define write_c0_wired(val)	__write_32bit_c0_register($6, 0, val)
+
+#if defined(CONFIG_CPU_MIPS_34K)
+#define read_c0_srsconf0()   __read_32bit_c0_register($6, 1)
+#define write_c0_srsconf0(val) __write_32bit_c0_register($6, 1, val)
+#define read_c0_srsconf1()   __read_32bit_c0_register($6, 2)
+#define write_c0_srsconf1(val) __write_32bit_c0_register($6, 2, val)
+#define read_c0_srsconf2()   __read_32bit_c0_register($6, 3)
+#define write_c0_srsconf2(val) __write_32bit_c0_register($6, 3, val)
+#define read_c0_srsconf3()   __read_32bit_c0_register($6, 4)
+#define write_c0_srsconf3(val) __write_32bit_c0_register($6, 4, val)
+#define read_c0_srsconf4()   __read_32bit_c0_register($6, 5)
+#define write_c0_srsconf4(val) __write_32bit_c0_register($6, 5, val)
+#endif /*--- #if defined(CONFIG_CPU_MIPS_34K) ---*/
 
 #define read_c0_info()		__read_32bit_c0_register($7, 0)
 
@@ -1195,8 +1015,19 @@ do {									\
 #define write_c0_compare3(val)	__write_32bit_c0_register($11, 7, val)
 
 #define read_c0_status()	__read_32bit_c0_register($12, 0)
-
+#ifdef CONFIG_MIPS_MT_SMTC
+#define write_c0_status(val)						\
+do {									\
+	__write_32bit_c0_register($12, 0, val);				\
+	__ehb();							\
+} while (0)
+#else
+/*
+ * Legacy non-SMTC code, which may be hazardous
+ * but which might not support EHB
+ */
 #define write_c0_status(val)	__write_32bit_c0_register($12, 0, val)
+#endif /* CONFIG_MIPS_MT_SMTC */
 
 #define read_c0_cause()		__read_32bit_c0_register($13, 0)
 #define write_c0_cause(val)	__write_32bit_c0_register($13, 0, val)
@@ -1205,8 +1036,7 @@ do {									\
 #define write_c0_epc(val)	__write_ulong_c0_register($14, 0, val)
 
 #define read_c0_prid()		__read_32bit_c0_register($15, 0)
-
-#define read_c0_cmgcrbase()	__read_ulong_c0_register($15, 3)
+#define read_c0_cmgcrbase()     __read_ulong_c0_register($15, 3)
 
 #define read_c0_config()	__read_32bit_c0_register($16, 0)
 #define read_c0_config1()	__read_32bit_c0_register($16, 1)
@@ -1224,13 +1054,6 @@ do {									\
 #define write_c0_config5(val)	__write_32bit_c0_register($16, 5, val)
 #define write_c0_config6(val)	__write_32bit_c0_register($16, 6, val)
 #define write_c0_config7(val)	__write_32bit_c0_register($16, 7, val)
-
-#define read_c0_lladdr()	__read_ulong_c0_register($17, 0)
-#define write_c0_lladdr(val)	__write_ulong_c0_register($17, 0, val)
-#define read_c0_maar()		__read_ulong_c0_register($17, 1)
-#define write_c0_maar(val)	__write_ulong_c0_register($17, 1, val)
-#define read_c0_maari()		__read_32bit_c0_register($17, 2)
-#define write_c0_maari(val)	__write_32bit_c0_register($17, 2, val)
 
 /*
  * The WatchLo register.  There may be up to 8 of them.
@@ -1284,10 +1107,6 @@ do {									\
 
 #define read_c0_diag()		__read_32bit_c0_register($22, 0)
 #define write_c0_diag(val)	__write_32bit_c0_register($22, 0, val)
-
-/* R10K CP0 Branch Diagnostic register is 64bits wide */
-#define read_c0_r10k_diag()	__read_64bit_c0_register($22, 0)
-#define write_c0_r10k_diag(val)	__write_64bit_c0_register($22, 0, val)
 
 #define read_c0_diag1()		__read_32bit_c0_register($22, 1)
 #define write_c0_diag1(val)	__write_32bit_c0_register($22, 1, val)
@@ -1383,9 +1202,6 @@ do {									\
 #define read_c0_ebase()		__read_32bit_c0_register($15, 1)
 #define write_c0_ebase(val)	__write_32bit_c0_register($15, 1, val)
 
-#define read_c0_cdmmbase()	__read_ulong_c0_register($15, 2)
-#define write_c0_cdmmbase(val)	__write_ulong_c0_register($15, 2, val)
-
 /* MIPSR3 */
 #define read_c0_segctl0()	__read_32bit_c0_register($5, 2)
 #define write_c0_segctl0(val)	__write_32bit_c0_register($5, 2, val)
@@ -1395,19 +1211,6 @@ do {									\
 
 #define read_c0_segctl2()	__read_32bit_c0_register($5, 4)
 #define write_c0_segctl2(val)	__write_32bit_c0_register($5, 4, val)
-
-/* Hardware Page Table Walker */
-#define read_c0_pwbase()	__read_ulong_c0_register($5, 5)
-#define write_c0_pwbase(val)	__write_ulong_c0_register($5, 5, val)
-
-#define read_c0_pwfield()	__read_ulong_c0_register($5, 6)
-#define write_c0_pwfield(val)	__write_ulong_c0_register($5, 6, val)
-
-#define read_c0_pwsize()	__read_ulong_c0_register($5, 7)
-#define write_c0_pwsize(val)	__write_ulong_c0_register($5, 7, val)
-
-#define read_c0_pwctl()		__read_32bit_c0_register($6, 6)
-#define write_c0_pwctl(val)	__write_32bit_c0_register($6, 6, val)
 
 /* Cavium OCTEON (cnMIPS) */
 #define read_c0_cvmcount()	__read_ulong_c0_register($9, 6)
@@ -1476,46 +1279,38 @@ do {									\
 /*
  * Macros to access the floating point coprocessor control registers
  */
-#define _read_32bit_cp1_register(source, gas_hardfloat)			\
+#define read_32bit_cp1_register(source)					\
 ({									\
-	unsigned int __res;						\
+	int __res;							\
 									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
 	"	.set	reorder					\n"	\
 	"	# gas fails to assemble cfc1 for some archs,	\n"	\
 	"	# like Octeon.					\n"	\
-	"	.set	"MIPS_ISA_LEVEL"		\n"	\
-	"	"STR(gas_hardfloat)"				\n"	\
+	"	.set	mips32r2					\n"	\
 	"	cfc1	%0,"STR(source)"			\n"	\
 	"	.set	pop					\n"	\
 	: "=r" (__res));						\
 	__res;								\
 })
 
-#define _write_32bit_cp1_register(dest, val, gas_hardfloat)		\
-do {									\
+#define write_32bit_cp1_register(dest,value)                            \
+({									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
 	"	.set	reorder					\n"	\
-	"	"STR(gas_hardfloat)"				\n"	\
-	"	ctc1	%0,"STR(dest)"				\n"	\
+	"	# gas fails to assemble cfc1 for some archs,	\n"	\
+	"	# like Octeon.					\n"	\
+	"	.set	mips32r2					\n"	\
+	"       ctc1    %0,"STR(dest)"                          \n"     \
 	"	.set	pop					\n"	\
-	: : "r" (val));							\
-} while (0)
+	:: "r" (value));                                                \
+})
 
-#ifdef GAS_HAS_SET_HARDFLOAT
-#define read_32bit_cp1_register(source)					\
-	_read_32bit_cp1_register(source, .set hardfloat)
-#define write_32bit_cp1_register(dest, val)				\
-	_write_32bit_cp1_register(dest, val, .set hardfloat)
-#else
-#define read_32bit_cp1_register(source)					\
-	_read_32bit_cp1_register(source, )
-#define write_32bit_cp1_register(dest, val)				\
-	_write_32bit_cp1_register(dest, val, )
-#endif
-
+/*
+ * Macros to access the DSP ASE registers
+ */
 #ifdef HAVE_AS_DSP
 #define rddsp(mask)							\
 ({									\
@@ -1736,6 +1531,7 @@ do {									\
 									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	# rddsp $1, %x1					\n"	\
 	"	.hword	((0x0020067c | (%x1 << 14)) >> 16)	\n"	\
@@ -1751,6 +1547,7 @@ do {									\
 do {									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	move	$1, %0					\n"	\
 	"	# wrdsp $1, %x1					\n"	\
@@ -1767,6 +1564,7 @@ do {									\
 									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	.hword	0x0001					\n"	\
 	"	.hword	%x1					\n"	\
@@ -1781,6 +1579,7 @@ do {									\
 do {									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	move	$1, %0					\n"	\
 	"	.hword	0x0001					\n"	\
@@ -1823,6 +1622,7 @@ do {									\
 									\
 	__asm__ __volatile__(						\
 	"	.set	push				\n"		\
+	"	.set	dsp				\n"		\
 	"	.set	noat				\n"		\
 	"	# rddsp $1, %x1				\n"		\
 	"	.word	0x7c000cb8 | (%x1 << 16)	\n"		\
@@ -1837,6 +1637,7 @@ do {									\
 do {									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	move	$1, %0					\n"	\
 	"	# wrdsp $1, %x1					\n"	\
@@ -1852,6 +1653,7 @@ do {									\
 									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	.word	(0x00000810 | %1)			\n"	\
 	"	move	%0, $1					\n"	\
@@ -1865,6 +1667,7 @@ do {									\
 do {									\
 	__asm__ __volatile__(						\
 	"	.set	push					\n"	\
+	"	.set	dsp					\n"	\
 	"	.set	noat					\n"	\
 	"	move	$1, %0					\n"	\
 	"	.word	(0x00200011 | %1)			\n"	\
@@ -1968,8 +1771,22 @@ static inline void tlb_write_random(void)
 		".set reorder");
 }
 
+static inline void tlbinvf(void)
+{
+	__asm__ __volatile__(
+		".set push\n\t"
+		".set noreorder\n\t"
+		".word 0x42000004\n\t"
+		".set pop");
+}
+
 /*
  * Manipulate bits in a c0 register.
+ */
+#ifndef CONFIG_MIPS_MT_SMTC
+/*
+ * SMTC Linux requires shutting-down microthread scheduling
+ * during CP0 register read-modify-write sequences.
  */
 #define __BUILD_SET_C0(name)					\
 static inline unsigned int					\
@@ -2009,14 +1826,127 @@ change_c0_##name(unsigned int change, unsigned int val)		\
 	return res;						\
 }
 
+#else /* SMTC versions that manage MT scheduling */
+
+#include <linux/irqflags.h>
+
+/*
+ * This is a duplicate of dmt() in mipsmtregs.h to avoid problems with
+ * header file recursion.
+ */
+static inline unsigned int __dmt(void)
+{
+	int res;
+
+	__asm__ __volatile__(
+	"	.set	push						\n"
+	"	.set	mips32r2					\n"
+	"	.set	noat						\n"
+	"	.word	0x41610BC1			# dmt $1	\n"
+	"	ehb							\n"
+	"	move	%0, $1						\n"
+	"	.set	pop						\n"
+	: "=r" (res));
+
+	instruction_hazard();
+
+	return res;
+}
+
+#define __VPECONTROL_TE_SHIFT	15
+#define __VPECONTROL_TE		(1UL << __VPECONTROL_TE_SHIFT)
+
+#define __EMT_ENABLE		__VPECONTROL_TE
+
+static inline void __emt(unsigned int previous)
+{
+	if ((previous & __EMT_ENABLE))
+		__asm__ __volatile__(
+		"	.set	mips32r2				\n"
+		"	.word	0x41600be1		# emt		\n"
+		"	ehb						\n"
+		"	.set	mips0					\n");
+}
+
+static inline void __ehb(void)
+{
+	__asm__ __volatile__(
+	"	.set	mips32r2					\n"
+	"	ehb							\n"		"	.set	mips0						\n");
+}
+
+/*
+ * Note that local_irq_save/restore affect TC-specific IXMT state,
+ * not Status.IE as in non-SMTC kernel.
+ */
+
+#define __BUILD_SET_C0(name)					\
+static inline unsigned int					\
+set_c0_##name(unsigned int set)					\
+{								\
+	unsigned int res;					\
+	unsigned int new;					\
+	unsigned int omt;					\
+	unsigned long flags;					\
+								\
+	local_irq_save(flags);					\
+	omt = __dmt();						\
+	res = read_c0_##name();					\
+	new = res | set;					\
+	write_c0_##name(new);					\
+	__emt(omt);						\
+	local_irq_restore(flags);				\
+								\
+	return res;						\
+}								\
+								\
+static inline unsigned int					\
+clear_c0_##name(unsigned int clear)				\
+{								\
+	unsigned int res;					\
+	unsigned int new;					\
+	unsigned int omt;					\
+	unsigned long flags;					\
+								\
+	local_irq_save(flags);					\
+	omt = __dmt();						\
+	res = read_c0_##name();					\
+	new = res & ~clear;					\
+	write_c0_##name(new);					\
+	__emt(omt);						\
+	local_irq_restore(flags);				\
+								\
+	return res;						\
+}								\
+								\
+static inline unsigned int					\
+change_c0_##name(unsigned int change, unsigned int newbits)	\
+{								\
+	unsigned int res;					\
+	unsigned int new;					\
+	unsigned int omt;					\
+	unsigned long flags;					\
+								\
+	local_irq_save(flags);					\
+								\
+	omt = __dmt();						\
+	res = read_c0_##name();					\
+	new = res & ~change;					\
+	new |= (newbits & change);				\
+	write_c0_##name(new);					\
+	__emt(omt);						\
+	local_irq_restore(flags);				\
+								\
+	return res;						\
+}
+#endif
+
 __BUILD_SET_C0(status)
 __BUILD_SET_C0(cause)
 __BUILD_SET_C0(config)
-__BUILD_SET_C0(config5)
 __BUILD_SET_C0(intcontrol)
 __BUILD_SET_C0(intctl)
 __BUILD_SET_C0(srsmap)
-__BUILD_SET_C0(pagegrain)
 __BUILD_SET_C0(brcm_config_0)
 __BUILD_SET_C0(brcm_bus_pll)
 __BUILD_SET_C0(brcm_reset)
@@ -2024,15 +1954,6 @@ __BUILD_SET_C0(brcm_cmt_intr)
 __BUILD_SET_C0(brcm_cmt_ctrl)
 __BUILD_SET_C0(brcm_config)
 __BUILD_SET_C0(brcm_mode)
-
-/*
- * Return low 10 bits of ebase.
- * Note that under KVM (MIPSVZ) this returns vcpu id.
- */
-static inline unsigned int get_ebase_cpunum(void)
-{
-	return read_c0_ebase() & 0x3ff;
-}
 
 #endif /* !__ASSEMBLY__ */
 

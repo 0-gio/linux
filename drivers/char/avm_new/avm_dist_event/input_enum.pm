@@ -127,6 +127,7 @@ $enum{_avm_event_push_button_key} = {
         { "name" => "avm_event_push_button_dect_on_off", "value" => "42" },
         { "name" => "avm_event_push_button_dect_standby", "value" => "43" },
         { "name" => "avm_event_push_button_power_set_factory", "value" => "7" },
+        { "name" => "avm_event_push_button_power_set_factory_kernel", "value" => "8" },
         { "name" => "avm_event_push_button_power_on_off", "value" => "51" },
         { "name" => "avm_event_push_button_power_standby", "value" => "52" },
         { "name" => "avm_event_push_button_power_socket_on_off", "value" => "53" },
@@ -538,7 +539,7 @@ $enum{fax_file_event_type} = {
 ##########################################################################################
 sub input_enum_init {
     my $count = 0; 
-    foreach my $i ( keys %enum ) {
+    foreach my $i ( sort %enum ) {
         $count++;
     }
     print STDERR "[avm_event_input_enum_init] " . $count . " structs defined\n";
