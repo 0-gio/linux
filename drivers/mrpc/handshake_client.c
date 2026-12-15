@@ -46,7 +46,7 @@
 #include <linux/types.h>
 #include <linux/err.h>
 #include <linux/netdevice.h>
-#include <linux/mrpc.h>
+#include <linux/mrpc/mrpc.h>
 
 #ifdef DEBUG
 #define DBG(fmt, ...) pr_err(fmt, ##__VA_ARGS__)
@@ -190,8 +190,6 @@ static int __init handshake_mrpc_init(void)
         return ret;
     }
 
-    pr_debug("handshake client platform driver is registered");
-
     handshake_device = platform_device_register_simple(HANDSHAKE_CLIENT_NAME, -1, NULL, 0);
     if (IS_ERR(handshake_device)) {
         ret = PTR_ERR(handshake_device);
@@ -199,8 +197,6 @@ static int __init handshake_mrpc_init(void)
         platform_driver_unregister(&handshake_driver);
         return ret;
     }
-
-    dev_info(&handshake_device->dev, "platform device is registered\n");
 
     return 0;
 }

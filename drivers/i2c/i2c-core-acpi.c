@@ -324,13 +324,6 @@ static const struct acpi_device_id i2c_acpi_force_400khz_device_ids[] = {
 	 * the speed of the bus to 400 KHz if a Silead device is present.
 	 */
 	{ "MSSL1680", 0 },
-	/*
-	 * For the FRITZ!Box 6690 we have a speed of 1 MHz defined in ACPI for
-	 * the PMIC, while the MPS PMIC only works with 400 KHz or 3.4 MHZ. As
-	 * all PMICs of our PUMA7 devices should have set a speed of 400KHz,
-	 * force this speed for all of them.
-	 */
-	{ "INT34D9", 0 },
 	{}
 };
 

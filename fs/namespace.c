@@ -3301,7 +3301,9 @@ int path_mount(const char *dev_name, struct path *path,
 		mnt_flags |= MNT_NODEV;
 #ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
 	if (!(flags & MS_NOEXEC) && mount_exec_disabled)
+	{
 		return -EPERM;
+	}
 #endif
 	if (flags & MS_NOEXEC)
 		mnt_flags |= MNT_NOEXEC;
