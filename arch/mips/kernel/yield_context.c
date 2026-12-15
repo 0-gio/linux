@@ -47,7 +47,7 @@
 
 #define YIELD_STAT
 
-#define MAGIC_YIELD_STACK      0x595F5350 
+#define MAGIG_YIELD_STACK      0x595F5350 
 
 #if defined(YIELD_STAT)
 struct _generic_stat {
@@ -90,10 +90,10 @@ struct _yield_handler {
 #if defined(YIELD_STAT)
     unsigned int last_access;
     struct _generic_stat consumption;
-    struct _generic_stat trigger;
+    struct _generic_stat latency;
 #endif/*--- #if defined(YIELD_STAT) ---*/
 };
-#define YIELD_MAX_STACK_ELEMENTS 1024
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _yield_per_tc {
@@ -102,16 +102,13 @@ struct _yield_per_tc {
     volatile int tc_init;
     volatile unsigned long yield_counter;
     struct thread_info yield_gp;
-	struct _yield_handler *act_yh;
-	unsigned int exception;
-    unsigned int yield_sp[YIELD_MAX_STACK_ELEMENTS] __attribute__((aligned(8)));
+    unsigned int yield_sp[1024] __attribute__((aligned(8)));
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _yield_ctrl {
     volatile int yield_all_init;
     volatile int yield_all_mask;
-    volatile int yield_all_tcmask;
     struct _yield_handler handler[MAX_YIELDSIGNALS]; 
     volatile struct _yield_per_tc *per_tc[YIELD_MAX_TC];
 };
@@ -183,18 +180,6 @@ static inline unsigned int fork(void *startaddr, void *arg) {
     );
 	return res;
 }
-
-/*--------------------------------------------------------------------------------*\
- * tell me if we in any yield instead linux context
-\*--------------------------------------------------------------------------------*/
-int is_yield_context(void){
-    struct _yield_ctrl *pyield_ctrl = &yield_ctrl;
-    unsigned int act_tc;
-    act_tc = (read_c0_tcbind() & TCBIND_CURTC) >> TCBIND_CURTC_SHIFT;
-    return (pyield_ctrl->yield_all_tcmask & (1 << act_tc)) ? 1 : 0;
-}
-EXPORT_SYMBOL(is_yield_context);
-
 /*--------------------------------------------------------------------------------*\
  * start function in non-linux-yield-context
  *
@@ -214,11 +199,11 @@ int request_yield_handler(int signal, int (*yield_handler)(int signal, void *ref
 		printk(KERN_ERR "%s signal %d to large \n", __func__, signal);
         return -ERANGE;
     }
-    if (((long)yield_handler < KSEG0) || ((long)yield_handler >= KSEG1)) {
-		printk(KERN_ERR "%s only KSEG0 for yield_handler (%p) allowed\n", __func__, yield_handler);
+    if ((long)yield_handler < KSEG0 || (long)yield_handler >= KSEG1) {
+		printk(KERN_ERR "%s only KSEG0/KSEG1 for yield_handler (%p) allowed\n", __func__, yield_handler);
         return -ERANGE;
     }
-    if (((long)ref < KSEG0) || ((long)ref >= KSEG2)) {
+    if ((long)ref < KSEG0 || (long)ref >= KSEG1) {
 		printk(KERN_ERR "%s only KSEG0/KSEG1 for ref (%p) allowed\n", __func__, ref);
         return -ERANGE;
     }
@@ -232,15 +217,15 @@ int request_yield_handler(int signal, int (*yield_handler)(int signal, void *ref
 		printk(KERN_ERR "%s signalhandler for signal %d already installed\n", __func__, signal);
         return -EBUSY;
     }
-    pyield_ctrl->handler[signal].yield_handler = yield_handler;
-    pyield_ctrl->handler[signal].ref           = ref;
-    pyield_ctrl->handler[signal].counter       = 0;
-    pyield_ctrl->handler[signal].unhandled     = 0;
+    pyield_ctrl->handler[signal].yield_handler   = yield_handler;
+    pyield_ctrl->handler[signal].ref             = ref;
+    pyield_ctrl->handler[signal].counter         = 0;
+    pyield_ctrl->handler[signal].unhandled       = 0;
     atomic_set(&pyield_ctrl->handler[signal].enable, 1);
 #if defined(YIELD_STAT)
     pyield_ctrl->handler[signal].last_access     = 0;
     init_generic_stat(&pyield_ctrl->handler[signal].consumption);
-    init_generic_stat(&pyield_ctrl->handler[signal].trigger);
+    init_generic_stat(&pyield_ctrl->handler[signal].latency);
 #endif/*--- #if defined(YIELD_STAT) ---*/
     spin_unlock_irqrestore(&pyield_ctrl->handler[signal].progress, flags);
     return signal;
@@ -320,7 +305,7 @@ static void yield_context_thread(void) {
 
     for(i = 0; i < YIELD_MAX_TC; i++) {
         if(pyield_ctrl->per_tc[i] && (pyield_ctrl->per_tc[i]->tc_init == 0)) {
-            pyield_ctrl->per_tc[i]->tc_init = (read_c0_tcbind() & TCBIND_CURTC) >> TCBIND_CURTC_SHIFT;
+            pyield_ctrl->per_tc[i]->tc_init = 1;
             pyield_tc = (struct _yield_per_tc *)pyield_ctrl->per_tc[i];
             break;
         }
@@ -335,7 +320,7 @@ static void yield_context_thread(void) {
     yield_predefmask = pyield_tc->yield_mask;
     mask = yield_predefmask;
     /*--- prom_printf("[%s tcstatus=%x tcbind=%x yqmask=%x(%x)]\n", __func__, read_tc_c0_tcstatus(), read_tc_c0_tcbind(), read_vpe_c0_yqmask(), mask);  ---*/
-    first_signal = ffs(yield_predefmask) - 1;
+    first_signal = fls(yield_predefmask) - 1;
     for(;;) {
         unsigned int signal = first_signal;
         settings = (yield_events(mask) & yield_predefmask) >> signal;
@@ -345,11 +330,6 @@ static void yield_context_thread(void) {
                 settings >>= 1;
                 continue;
             }
-			if(unlikely(signal >= MAX_YIELDSIGNALS)) {
-				/*--- unnecessary but ... ---*/
-				settings = 0;
-                continue;
-			}
             pyieldh = &pyield_ctrl->handler[signal];
             pyieldh->counter++;
             __raw_spin_lock(&pyieldh->progress.raw_lock);
@@ -368,18 +348,17 @@ static void yield_context_thread(void) {
 #if defined(YIELD_STAT)
             start_time = get_cycles() | 1;
             if(pyieldh->last_access) {
-                generic_stat(&pyieldh->trigger, start_time - pyieldh->last_access);
+                generic_stat(&pyieldh->latency, start_time - pyieldh->last_access);
             }
             pyieldh->last_access = start_time;
 #endif/*--- #if defined(YIELD_STAT) ---*/
-			pyield_tc->act_yh = pyieldh;
             if(pyieldh->yield_handler(signal, pyieldh->ref) != YIELD_HANDLED) {
                 pyieldh->unhandled++;
             }
-			pyield_tc->act_yh = NULL;
 #if defined(YIELD_STAT)
             generic_stat(&pyieldh->consumption, get_cycles() - start_time);
 #endif/*--- #if defined(YIELD_STAT) ---*/
+
             __raw_spin_unlock(&pyieldh->progress.raw_lock);
             signal++;
             settings >>= 1;
@@ -390,50 +369,49 @@ static void yield_context_thread(void) {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int yield_proc_stat(struct seq_file *m, void *data __maybe_unused)
-{
+static int yield_proc_stat(char *buf, char **start, off_t offset, int count, int *eof, void *data) {
+    char tmpbuf[256];
     struct _yield_ctrl *pyield_ctrl = &yield_ctrl;
     unsigned int i, tc, stack_used, *p;
     unsigned long flags;
-
+	int idx = 0;
+    if(buf == NULL) {
+        buf = tmpbuf;
+    }
     for(tc = 0; tc < YIELD_MAX_TC; tc++) {
         struct _yield_per_tc *pyield_tc = (struct _yield_per_tc *)pyield_ctrl->per_tc[tc];
         if(pyield_tc == NULL) {
             continue;
         }
-        stack_used = YIELD_MAX_STACK_ELEMENTS;
+        stack_used = sizeof(pyield_tc->yield_sp) / sizeof(unsigned int);
         p = pyield_tc->yield_sp;
         while(stack_used) {
-            if(*p++ != MAGIC_YIELD_STACK) {
+            if(*p++ != MAGIG_YIELD_STACK) {
                 break;
             }
             stack_used--;
         }
-		seq_printf(m, "[cpu=%d tc=%d]yield: mask=0x%x trigger=%lu stack-used=%u(stack-start=%p) from %u bytes%s\n", 
-			   pyield_tc->yield_gp.cpu, pyield_tc->yield_tc,
-			   pyield_tc->yield_mask, pyield_tc->yield_counter,
-                stack_used * sizeof(unsigned int), 
-				(unsigned char *)pyield_tc->yield_sp + sizeof(pyield_tc->yield_sp),
-				sizeof(pyield_tc->yield_sp),
-			    stack_used >= YIELD_MAX_STACK_ELEMENTS ?
-				"stack overflow!!!" : "");
-
+        idx += sprintf(buf+idx, "[cpu=%d tc=%d]yield: mask=0x%x trigger=%lu stack-used=%u from %u bytes%s\n", 
+                pyield_tc->yield_gp.cpu,
+                pyield_tc->yield_tc, pyield_tc->yield_mask, pyield_tc->yield_counter, 
+                stack_used * sizeof(unsigned int), sizeof(pyield_tc->yield_sp),
+                stack_used * sizeof(unsigned int) == sizeof(pyield_tc->yield_sp) ? "stack overflow!!!" : ""
+                );
+        if(buf == tmpbuf) printk(KERN_ERR"%s", buf), idx = 0;
         for(i = 0; i < MAX_YIELDSIGNALS; i++) {
             struct _yield_handler *pyieldh = &pyield_ctrl->handler[i]; 
 #if defined(YIELD_STAT)
             struct _generic_stat *pstat;
             unsigned long cnt, max, min;
             unsigned long long avg64;
-#endif
-
-			if (pyieldh->yield_handler &&
-			    (pyield_tc->yield_mask & (0x1 << i))) {
-				seq_printf(m, "\t[%2d]handler: %pS enable=%d "
-					   "count=%lu unhandled=%lu\n", i,
-					   pyieldh->yield_handler,
+#endif/*--- #if defined(YIELD_STAT) ---*/
+            if(pyieldh->yield_handler && (pyield_tc->yield_mask & (0x1 << i))) {
+                idx += sprintf(buf+idx, "\t[%2d]handler: %pS enable=%d count=%lu unhandled=%lu\n",i, pyieldh->yield_handler,
                                                                            atomic_read(&pyieldh->enable),
                                                                            pyieldh->counter,
-					   pyieldh->unhandled);
+                                                                           pyieldh->unhandled
+                              );
+                if(buf == tmpbuf) printk(KERN_ERR"%s", buf), idx = 0;
 #if defined(YIELD_STAT)
                 pstat = &pyieldh->consumption;
 
@@ -447,12 +425,11 @@ static int yield_proc_stat(struct seq_file *m, void *data __maybe_unused)
 
                 if(cnt) {
                     do_div(avg64, cnt);
-					seq_printf(m, "\t\t\tcycle-stat: "
-						   "[%lu]consumption: min=%lu "
-						   "max=%lu avg=%lu\n", cnt,
+                    idx += sprintf(buf+idx, "\t\t\tcycle-stat: [%lu]consumption: min=%lu max=%lu avg=%lu\n", cnt,
                                                    min, max, (unsigned long)avg64);
+                    if(buf == tmpbuf) printk(KERN_ERR"%s", buf), idx = 0;
                 }
-                pstat = &pyieldh->trigger;
+                pstat = &pyieldh->latency;
                 spin_lock_irqsave(&pyieldh->progress, flags);
                 cnt = pstat->cnt;
                 max = pstat->max;
@@ -462,58 +439,33 @@ static int yield_proc_stat(struct seq_file *m, void *data __maybe_unused)
                 spin_unlock_irqrestore(&pyieldh->progress, flags);
                 if(cnt) {
                     do_div(avg64, cnt);
-					seq_printf(m, "\t\t\tcycle-stat: "
-						   "[%lu]trigger: min=%lu "
-						   "max=%lu avg=%lu\n", cnt,
-						   min, max,
-						   (unsigned long)avg64);
+                    idx += sprintf(buf+idx, "\t\t\tcycle-stat: [%lu]latency: min=%lu max=%lu avg=%lu\n", cnt,
+                                                   min, max, (unsigned long)avg64);
+                    if(buf == tmpbuf) printk(KERN_ERR"%s", buf), idx = 0;
                 }
 #endif/*--- #if defined(YIELD_STAT) ---*/
             }
         }
     }
-	return 0;
+	return idx;
 }
-#ifdef CONFIG_PROC_FS
-static int yield_proc_open(struct inode *inode, struct file *file) {
-	return single_open(file, yield_proc_stat, NULL);
-}
-
-struct file_operations yield_proc_fops = {
-	.open = yield_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-#endif /* CONFIG_PROC_FS */
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-void yield_context_dump(void)
-{
-	char buf[512];
-	struct seq_file s = {
-		.buf = buf,
-		.size = sizeof(buf),
-	};
-
-	memset(buf, 0, sizeof(buf));
-
-	yield_proc_stat(&s, NULL);
-	printk(s.buf);
-
-/*--- 	mips_mt_regdump(0); ---*/
+void yield_context_dump(void){
+    yield_proc_stat(NULL, NULL, 0, 0, NULL, NULL);
 }
 EXPORT_SYMBOL(yield_context_dump);
 #ifdef CONFIG_PROC_FS
-static struct proc_dir_entry *yield_proc_dir;
+static struct proc_dir_entry *g_yield_procdev;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static int yield_proc_init(void) {
 
-static int yield_proc_init(void)
-{
-	yield_proc_dir = proc_mkdir("yield", NULL);
-	proc_create("stat", 0, yield_proc_dir, &yield_proc_fops);
+	g_yield_procdev= proc_mkdir("yield", NULL);
+	create_proc_read_entry("stat", 0, g_yield_procdev, yield_proc_stat, NULL);
 	return 0;
 }
-#endif /* CONFIG_PROC_FS */
+#endif/*--- #ifdef CONFIG_PROC_FS ---*/
 
 /*--------------------------------------------------------------------------------*\
 TCSTATUS_TCU=S:28,31
@@ -557,8 +509,8 @@ static void yield_context_init(int cpu, int yield_tc, unsigned int yield_mask) {
                 return;
             }
             memset(pyield_tc, 0, sizeof(struct _yield_per_tc));
-            for(i = 0; i < YIELD_MAX_STACK_ELEMENTS; i++) {
-                pyield_tc->yield_sp[i] =  MAGIC_YIELD_STACK;
+            for(i = 0; i < sizeof(pyield_tc->yield_sp) / sizeof(unsigned int); i++) {
+                pyield_tc->yield_sp[i] =  MAGIG_YIELD_STACK;
             }
             break;
         } else {
@@ -621,9 +573,8 @@ static void yield_context_init(int cpu, int yield_tc, unsigned int yield_mask) {
     pyield_tc->yield_mask = yield_mask;
     pyield_tc->yield_tc   = yield_tc;
 
-    pyield_ctrl->yield_all_mask   |= yield_mask;
-    pyield_ctrl->yield_all_tcmask |= (1 << yield_tc);
-    pyield_ctrl->per_tc[tc]        = pyield_tc;
+    pyield_ctrl->yield_all_mask |= yield_mask;
+    pyield_ctrl->per_tc[tc]      = pyield_tc;
 
 	val = read_tc_c0_tcstatus();
 
@@ -712,123 +663,4 @@ int yield_context_init_on(int cpu, unsigned int yield_tc, unsigned int yield_mas
     yield_on_work.yield_mask = yield_mask;
     yield_on_work.yield_tc   = yield_tc;
     return workprocess(cpu, &yield_on_work, "yield_w");
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static const char *name_exception(unsigned int exception) {
-    return
-                                 exception == 0  ?    "Interrupt" :
-                                 exception == 1  ?    "TLB modiﬁcation exception" :
-                                 exception == 2  ?    "TLB exception (load or instruction fetch)" :
-                                 exception == 3  ?    "TLB exception (store)" :
-                                 exception == 4  ?    "Address error exception (load or instruction fetch)" :
-                                 exception == 5  ?    "Address error exception (store)" :
-                                 exception == 6  ?    "Bus error exception (instruction fetch)" :
-                                 exception == 7  ?    "Bus error exception (data reference: load or store)" :
-                                 exception == 8  ?    "Syscall exception" :
-                                 exception == 9  ?    "Breakpoint exception" :
-                                 exception == 10 ?    "Reserved instruction exception" :
-                                 exception == 11 ?    "Coprocessor Unusable exception" :
-                                 exception == 12 ?    "Arithmetic Overﬂow exception" :
-                                 exception == 13 ?    "Trap exception" :
-                                 exception == 15 ?    "Floating point exception" :
-                                 exception == 16 ?    "Coprocessor 2 implementation speciﬁc exception" :
-                                 exception == 17 ?    "CorExtend Unusable" :
-                                 exception == 18 ?    "Precise Coprocessor 2 exception" :
-                                 exception == 23 ?    "Reference to WatchHi/WatchLo address" :
-                                 exception == 24 ?    "Machine check - will not happen on 34K core" :
-                                 exception == 25 ?    "Thread exception. VPEControlEXCPT speciﬁes the type of the thread exception." :
-                                 exception == 26 ?    "DSP ASE State Disabled exception"  :   "Reserved";
-}
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _yield_per_tc *get_per_tc_struct(struct _yield_ctrl *pyield_ctrl, int tc) {
-	unsigned int i;
-
-    for(i = 0; i < YIELD_MAX_TC; i++) {
-        if(pyield_ctrl->per_tc[i]->tc_init == tc) {
-			return (struct _yield_per_tc *)pyield_ctrl->per_tc[i];
-        }
-    }
-	return NULL;
-}
-/*--------------------------------------------------------------------------------*\
- * yield-context: wait until kernel angry and make panic-log
-\*--------------------------------------------------------------------------------*/
-static void while_exception_in_yield_handler(void) {
-	for(;;);
-}
-/*--------------------------------------------------------------------------------*\
- * regs = NULL if invalid SP not in KSEG0-Area 
- * ret: new stackpointer (for lazy handling)
-\*--------------------------------------------------------------------------------*/
-asmlinkage unsigned long do_yield(struct pt_regs *regs) {
-    struct _yield_ctrl *pyield_ctrl = &yield_ctrl;
-	unsigned int exception = (read_c0_cause() >> 2) & 0x1F;
-	unsigned long stackpointer;
-	struct _yield_per_tc *per_tc;
-	struct _yield_handler *pyieldh = NULL;
-	unsigned long *epc;
-	int tc;
-
-    tc  = (read_c0_tcbind() & TCBIND_CURTC) >> TCBIND_CURTC_SHIFT;
-	epc =  (unsigned long *)read_c0_epc();
-	per_tc = get_per_tc_struct(pyield_ctrl, tc);
-	if(per_tc) {
-		if(per_tc->exception) {
-			/*--- recursive exception ---*/
-			write_c0_epc(while_exception_in_yield_handler);
-			write_c0_errorepc(while_exception_in_yield_handler);
-			return 0;
-		}
-		per_tc->exception = exception;
-		pyieldh = per_tc->act_yh;
-	}
-	bust_spinlocks(1);
-    printk(KERN_EMERG"\n"
-					 "FATAL ERROR : YIELD-EXCEPTION in TC%d Exception: %x(%s)\n"
-					 "EPC         : %p %pS\n"
-					 "yieldhandler: %pS\n"
-					 "SP          : %08lx\n",
-								 tc, 
-                                 exception, 
-                                 name_exception(exception),
-								 epc, epc,
-								 pyieldh ? pyieldh->yield_handler : NULL,
-                                 regs ? regs->regs[29] : 0L
-								 );
-	epc -= 2;
-    if(((long)epc >= KSEG0) && ((long)epc < KSEG1)) {
-		printk(KERN_EMERG"Code: %08lx %08lx <%08lx> %08lx %08lx\n", epc[0], epc[1], epc[2], epc[3], epc[4]);
-    }
-	if(regs)show_regs(regs);
-
-	stackpointer = regs ? regs->regs[29] : 0L;
-	if((stackpointer < (unsigned long)&per_tc->yield_sp[0]) || (stackpointer >= (unsigned long)&per_tc->yield_sp[YIELD_MAX_STACK_ELEMENTS])) {
-		printk(KERN_EMERG"Fatal Error: Stackpointer %08lx exceed stack!\n", stackpointer);
-	} else if(stackpointer) {
-		unsigned int linenefeed = 0;
-		unsigned int *p      = (unsigned int *)stackpointer;
-		printk(KERN_EMERG"Stack:\n");
-		while(p < &per_tc->yield_sp[YIELD_MAX_STACK_ELEMENTS]) {
-			printk(KERN_CONT"%08x%s", *p++, (((++linenefeed) & 0x7) == 0) ? "\n" : " ");
-		}
-		printk(KERN_EMERG"\n");
-	}
-	if(pyieldh)  {
-		/*--- if you want lazy handling (reinstall yield_context_thread):---*/
-#if 0
-        __raw_spin_unlock(&pyieldh->progress.raw_lock);
-		write_c0_epc(yield_context_thread);
-		write_c0_errorepc(yield_context_thread);
-		per_tc->tc_init   = 0;
-		per_tc->exception = 0;
-		printk(KERN_EMERG"-> try to restart yield_context_thread\n");
-		return (unsigned long)&per_tc->yield_sp[YIELD_MAX_STACK_ELEMENTS];
-#endif
-	}
-	write_c0_epc(while_exception_in_yield_handler);
-	write_c0_errorepc(while_exception_in_yield_handler);
-	return 0;
 }

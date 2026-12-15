@@ -1,5 +1,3 @@
-#define KSPEEDTEST_VERSION "2.0.0 2014-20-03"
-
 /*-------------------------------------------------------------------------------
  *
  *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
@@ -39,7 +37,6 @@
  * - bidirect [port]    - Bidirect UDP traffic (default Port 4712)
  * - nobidirect         - Stop bidirectional traffic
  * - reset              - Reset stats
- *
  * 
  * Show stats (Received Bytes, BPS, AVG BPS):
  *
@@ -69,16 +66,13 @@
 #include <linux/inet.h>
 #include <linux/in6.h>
 #include <linux/proc_fs.h>
+#include <linux/smp_lock.h>
 
 #include <linux/delay.h>
 #include <linux/socket.h>
 #include <linux/tcp.h>
 #include <net/sock.h>
 #include <net/tcp_states.h>
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #define DEFAULT_UDP_PORT 4711
 #define DEFAULT_UDP_BIDIRECT_PORT 4712
@@ -90,8 +84,6 @@
 const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
 
 MODULE_LICENSE("GPL");
-
-static DEFINE_MUTEX(kspeedtest_mutex);
 
 static struct timer_list ktimer;
 
@@ -455,19 +447,6 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 	  while ((skb = skb_peek(rcvq)) != NULL) {
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 		   // create null vpid
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
-		   struct net_device* dev = __dev_get_by_index (&init_net,skb->skb_iif);
-		   if (kspeedtest.null_vpid == -1
-				 && dev && dev->vpid_handle != -1) {
-			   kspeedtest.null_vpid = 
-				  ti_ppm_create_vpid(&dev->vpid_block);
-			   if (kspeedtest.null_vpid < 0)
-				  printk(KERN_ERR "creating null vpid failed \n");
-			   else {
-				  ti_ppm_set_vpid_flags( kspeedtest.null_vpid, TI_PP_VPID_FLG_RX_DISBL );
-			   }
-		   }
-#else
 		   if (kspeedtest.null_vpid == -1
 				 && skb->input_dev->vpid_handle != -1) {
 			   kspeedtest.null_vpid = 
@@ -478,7 +457,6 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 				  ti_ppm_set_vpid_flags( kspeedtest.null_vpid, TI_PP_VPID_FLG_RX_DISBL );
 			   }
 		   }
-#endif
 		   if (kspeedtest.null_vpid != -1) {
 			   skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_ROUTED;
 			   ti_hil_null_hook(skb, kspeedtest.null_vpid);
@@ -678,14 +656,14 @@ int kspeedtest_tcp_worker(void)
    printk(KERN_ERR "kspeedtest_tcp_worker fired\n");
 
 
-   mutex_lock(&kspeedtest_mutex);
+   lock_kernel();
    {
 		tcp_thread->running = 1;
 		current->flags |= PF_NOFREEZE;
 		daemonize("kspeedtest_tcp");
 		allow_signal(SIGKILL);
    }
-   mutex_unlock(&kspeedtest_mutex);
+   unlock_kernel();
 
 
    while (tcp_thread && tcp_thread->running == 1) {
@@ -724,7 +702,7 @@ static int kspeedtest_tcp_thread(void)
 
 	DECLARE_WAITQUEUE(wait, current);
 
-    mutex_lock(&kspeedtest_mutex);
+	lock_kernel();
 	{
 		/* kernel thread initialization */
 		tcp_thread->running = 1;
@@ -733,7 +711,7 @@ static int kspeedtest_tcp_thread(void)
 		daemonize(MODULE_NAME);
 		allow_signal(SIGKILL);
 	}
-    mutex_unlock(&kspeedtest_mutex);
+	unlock_kernel();
 
 	/* create a tcp socket */
 	if ((err = sock_create_kern(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &tcp_thread->sock)) < 0) {
@@ -777,19 +755,11 @@ static int kspeedtest_tcp_thread(void)
 			break;
 
 		if (reqsk_queue_empty(&isock->icsk_accept_queue)) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
-			add_wait_queue(sk_sleep(tcp_thread->sock->sk), &wait);
-#else
 			add_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
-#endif
 			__set_current_state(TASK_INTERRUPTIBLE);
 			schedule_timeout(HZ);
 			__set_current_state(TASK_RUNNING);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
-			remove_wait_queue(sk_sleep(tcp_thread->sock->sk), &wait);
-#else
 			remove_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
-#endif
 			continue;
 		}
         err = sock_create_lite(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &client_sock);

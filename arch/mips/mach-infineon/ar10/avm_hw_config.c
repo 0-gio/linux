@@ -9,7 +9,6 @@
 
 #include "avm_hw_config_hw192.h"
 #include "avm_hw_config_hw198.h"
-#include "avm_hw_config_hw211.h"
 
 
 extern void prom_printf(const char * fmt, ...);
@@ -19,8 +18,6 @@ extern void prom_printf(const char * fmt, ...);
 struct _avm_hw_config_table avm_hw_config_tables[] = {
     { .hwrev= 192, .table = avm_hardware_config_hw192 },   /*--- FRITZ!Box Italo ---*/
     { .hwrev= 198, .table = avm_hardware_config_hw198 },   /*--- FRITZ!Box Italo R ---*/
-    { .hwrev= 210, .table = avm_hardware_config_hw211 },   /*--- FRITZ!Box 4040 ---*/
-    { .hwrev= 211, .table = avm_hardware_config_hw211 },   /*--- FRITZ!Box 4080 ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 
@@ -102,9 +99,9 @@ void init_gpio_config(void)
             g_board_gpio_pin_map[index].pin       = config->value;
             g_board_gpio_pin_map[index].module_id = config->manufactor_hw_config.manufactor_lantiq_gpio_config.module_id;
             g_board_gpio_pin_map[index].config    = config->manufactor_hw_config.manufactor_lantiq_gpio_config.config;
+            index++;
             /*--- prom_printf("[%s] %d: GPIO config for %s: pin=%d module_id=0x%x config=0x%x\n", __FUNCTION__, index, config->name, config->value, ---*/
                     /*--- g_board_gpio_pin_map[index].module_id,  g_board_gpio_pin_map[index].config); ---*/
-            index++;
         }
         config++;
     }

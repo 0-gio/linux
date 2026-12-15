@@ -563,10 +563,10 @@ enum {
                                      PCIE_REPLAY_TIMER_TIMEOUT_ERR | PCIE_ADVISORY_NONFTAL_ERR)
 
 /* Correctable Error Mask Register */
-#define PCIE_CEMR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x114)
+#define PCIE_CEMR(X)                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x114)
 
 /* Advanced Error Capabilities and Control Register */
-#define PCIE_AECCR(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x118)
+#define PCIE_AECCR(X)                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x118)
 #define PCIE_AECCR_FIRST_ERR_PTR            0x0000001F  /* First Error Pointer */
 #define PCIE_AECCR_FIRST_ERR_PTR_S          0
 #define PCIE_AECCR_ECRC_GEN_CAP             0x00000020  /* ECRC Generation Capable */

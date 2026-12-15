@@ -16,6 +16,8 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -29,7 +31,6 @@
 #include <linux/poll.h>
 #include <linux/timer.h>
 #include <linux/fs.h>
-#include <linux/proc_fs.h>
 /*--- #include <asm/semaphore.h> ---*/
 
 /*------------------------------------------------------------------------------------------*\
@@ -67,6 +68,7 @@
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
+#include "avm_led.h"
 #include "avm_event.h"
 #include "avm_debug.h"
 #include "ar7wdt.h"
@@ -98,14 +100,19 @@ int __init avm_sammel_init(void) {
         char buff[20];
         char *p;
 
-        snprintf(buff, sizeof(buff), "%s ", hwrev);
+        strcpy(buff, hwrev);
+        strcat(buff, " ");
         /*----------------------------------------------------------------------------------*\
          * aus "94.0.0.1 "  -->   "94 " erzeugen
         \*----------------------------------------------------------------------------------*/
         p = strchr(buff, '.');
         if(p) {
             *p++ = ' ';
-            *p   = '\0';
+            *p++ = '\0';
+        }
+
+        if(strstr(AVM_NEW_HWREV_LIST, buff)) {
+            avm_event_enable_push_button = 1;
         }
     }
 
@@ -127,7 +134,30 @@ int __init avm_sammel_init(void) {
 #ifdef CONFIG_AVM_EVENT_MODULE
             "event (module) "
 #endif
-          );
+#ifdef CONFIG_AVM_LED
+            "led "
+#endif
+#ifdef CONFIG_AVM_LED_MODULE
+            "led (module) "
+#endif
+#ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+            "enable shift register "
+#endif 
+#ifdef CONFIG_AVM_LED_OUTPUT_GPIO
+            "enable direct gpio "
+#endif
+            "\n");
+#ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+    printk("\tgpio usage: "
+            "reset=%u "
+            "clock=%u "
+            "store=%u "
+            "data=%u ",
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_MASTER_RESET,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_SHIFT_CLOCK,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_STORAGE_CLOCK,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_DATA);
+#endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER ---*/
     printk("\n");
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
@@ -139,6 +169,17 @@ int __init avm_sammel_init(void) {
         return ret;
     }
 #endif /*--- #if (CONFIG_AVM_WATCHDOG == 1) || (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
+#ifdef CONFIG_AVM_LED
+#ifdef CONFIG_AVM_LED_MODULE
+    ret = avm_led_init() || avm_led_load_config();
+#else /*--- #ifdef CONFIG_AVM_LED_MODULE ---*/
+    ret = avm_led_init();
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_AVM_LED_MODULE ---*/
+    if(ret) {
+        printk("[avm]: led_init: failed\n");
+        return ret;
+    }
+#endif /*--- #ifdef CONFIG_AVM_LED ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
     ret = avm_event_init();
     if(ret) {
@@ -152,6 +193,10 @@ int __init avm_sammel_init(void) {
         printk("[avm]: avm_event_init: failed\n");
         return ret;
     }
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_profiler_init();
+    printk("[avm]: AVM Simple Profiling enabled.\n");
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
     return 0;
 }
@@ -159,20 +204,7 @@ int __init avm_sammel_init(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
-/*--------------------------------------------------------------------------------*\
- * neccessary: early install the '/proc/avm' directory 
-\*--------------------------------------------------------------------------------*/
 
-struct proc_dir_entry *proc_avm __attribute__((weak));
-
-static int __init early_avm_proc_init(void)
-{
-	if (!proc_avm)
-		proc_avm = proc_mkdir("avm", NULL);
-
-	return 0;
-}
-fs_initcall(early_avm_proc_init);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -181,6 +213,9 @@ int avm_sammel_deinit(void) {
 #if (CONFIG_AVM_WATCHDOG_MODULE == 1)
     ar7wdt_cleanup();
 #endif /*--- #if (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
+#ifdef CONFIG_AVM_LED
+    avm_led_cleanup();
+#endif /*--- #ifdef CONFIG_AVM_LED ---*/
 #if (CONFIG_AVM_EVENT_MODULE == 1)
     avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
@@ -188,6 +223,9 @@ int avm_sammel_deinit(void) {
     avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if (CONFIG_AVM_DEBUG_MODULE == 1)
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_profiler_exit();
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
     avm_debug_cleanup();
 #endif /*--- #if (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
     return 0;

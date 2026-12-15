@@ -44,18 +44,18 @@ ifx_pcie_fixup_resource(struct pci_dev *dev)
     u32 reg;
 #ifdef IFX_PCIE_DBG
     struct ifx_pcie_controller *ctrl = dev->bus->sysdata;
-    int rc_port = ctrl->port;
+    int pcie_port = ctrl->port;
 #endif /* IFX_PCIE_DBG */
-    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: enter\n", __func__, rc_port, pci_name(dev));
+    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: enter\n", __func__, pcie_port, pci_name(dev));
 
     IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d : fixup host controller %s (%04x:%04x)\n", 
-        __func__, rc_port, pci_name(dev), dev->vendor, dev->device); 
+        __func__, pcie_port, pci_name(dev), dev->vendor, dev->device); 
 
    /* Setup COMMAND register */
     reg = PCI_COMMAND_IO | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER /* | 
           PCI_COMMAND_INTX_DISABLE */| PCI_COMMAND_SERR;
     pci_write_config_word(dev, PCI_COMMAND, reg);
-    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: exit\n", __func__, rc_port, pci_name(dev));
+    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: exit\n", __func__, pcie_port, pci_name(dev));
 }
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INFINEON, PCI_DEVICE_ID_INFINEON_PCIE, ifx_pcie_fixup_resource);
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_LANTIQ, PCI_DEVICE_ID_LANTIQ_PCIE, ifx_pcie_fixup_resource);
@@ -64,9 +64,9 @@ static void __devinit
 ifx_pcie_rc_class_early_fixup(struct pci_dev *dev)
 {
     struct ifx_pcie_controller *ctrl = dev->bus->sysdata;
-    int rc_port = ctrl->port;
+    int pcie_port = ctrl->port;
     
-    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: enter\n", __func__, rc_port, pci_name(dev));
+    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: enter\n", __func__, pcie_port, pci_name(dev));
 
     /* G.HN also has wrong class code */
     if (dev->devfn == PCI_DEVFN(0, 0) && (
@@ -75,9 +75,9 @@ ifx_pcie_rc_class_early_fixup(struct pci_dev *dev)
 
         dev->class = (PCI_CLASS_BRIDGE_PCI << 8) | (dev->class & 0xff);
 
-        printk(KERN_INFO "%s port %d: fixed pcie host bridge to pci-pci bridge\n", __func__, rc_port);
+        printk(KERN_INFO "%s port %d: fixed pcie host bridge to pci-pci bridge\n", __func__, pcie_port);
     }
-    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: exit\n", __func__, rc_port, pci_name(dev));
+    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s: exit\n", __func__, pcie_port, pci_name(dev));
 }
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INFINEON, PCI_DEVICE_ID_INFINEON_PCIE,

@@ -8,9 +8,6 @@
 #include <linux/stop_machine.h>
 #include <asm/processor.h>
 #include <asm/irq.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-#include <asm/idle.h>
-#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
 
 #include "avm_power.h"
 #include <linux/env.h>
@@ -193,12 +190,8 @@ static void machine_stopped(void) {
     unsigned int last_cycle = 0;
     local_irq_disable();
     dvpe();
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-	vprintk_restore();
-#else
-	restore_printk();
-#endif
-    /*--- printk_sync(KERN_ERR"%s cpu=%x\n", __func__, smp_processor_id());  ---*/
+    restore_printk();
+    /*--- __printk(KERN_ERR"%s cpu=%x\n", __func__, smp_processor_id());  ---*/
     init_leds();
     AVM_WATCHDOG_disable(0, NULL, 0);
     for(;;) {

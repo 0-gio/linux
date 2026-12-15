@@ -71,9 +71,6 @@
 #include <linux/debugfs.h>
 #include <linux/ctype.h>
 #include <linux/ftrace.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #include <asm/tlb.h>
 #include <asm/irq_regs.h>
@@ -2619,10 +2616,9 @@ out:
  * It may be assumed that this function implies a write memory barrier before
  * changing the task state if and only if any tasks are woken up.
  */
-int wake_up_process(struct task_struct *p)
+inline int wake_up_process(struct task_struct *p)
 {
-	WARN_ON(task_is_stopped_or_traced(p));
-	return try_to_wake_up(p, TASK_NORMAL, 0);
+	return try_to_wake_up(p, TASK_ALL, 0);
 }
 EXPORT_SYMBOL(wake_up_process);
 
@@ -5600,7 +5596,7 @@ static noinline void __schedule_bug(struct task_struct *prev)
 {
 	struct pt_regs *regs = get_irq_regs();
 
-    console_verbose();
+	console_verbose();
     restore_printk();
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
@@ -5614,11 +5610,12 @@ static noinline void __schedule_bug(struct task_struct *prev)
 		show_regs(regs);
 	else
 		dump_stack();
+
 #ifdef CONFIG_SMP
     /*--- get information about all cpus ! ---*/
     BUG();
 #else
-    panic("BUG: scheduling while atomic: %s/%d/0x%08x\n", prev->comm, prev->pid, preempt_count());
+	panic("BUG: scheduling while atomic: %s/%d/0x%08x\n", prev->comm, prev->pid, preempt_count());
 #endif
 }
 
@@ -5757,9 +5754,6 @@ need_resched_nonpreemptible:
 		++*switch_count;
 
 		context_switch(rq, prev, next); /* unlocks the rq */
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-        avm_simple_profiling_schedule();
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 		/*
 		 * the context switch might have flipped the stack from under
 		 * us, hence refresh the local variables.
@@ -6377,6 +6371,7 @@ int can_nice(const struct task_struct *p, const int nice)
 	return (nice_rlim <= p->signal->rlim[RLIMIT_NICE].rlim_cur ||
 		capable(CAP_SYS_NICE));
 }
+EXPORT_SYMBOL_GPL(can_nice);
 
 #ifdef __ARCH_WANT_SYS_NICE
 
@@ -6428,7 +6423,7 @@ SYSCALL_DEFINE1(nice, int, increment)
  * RT tasks are offset by -200. Normal tasks are centered
  * around 0, value goes from -16 to +15.
  */
-int task_prio(const struct task_struct *p)
+inline int task_prio(const struct task_struct *p)
 {
 	return p->prio - MAX_RT_PRIO;
 }
@@ -6437,7 +6432,7 @@ int task_prio(const struct task_struct *p)
  * task_nice - return the nice value of a given task.
  * @p: the task in question.
  */
-int task_nice(const struct task_struct *p)
+inline int task_nice(const struct task_struct *p)
 {
 	return TASK_NICE(p);
 }
@@ -9884,9 +9879,9 @@ void __might_sleep(char *file, int line, int preempt_offset)
 		"BUG: sleeping function called from invalid context at %s:%d\n",
 			file, line);
 	printk(KERN_ERR
-        "in_atomic(): %d, irqs_disabled(): %d, pid: %d, name: %s preempt_count=%d\n",
+		"in_atomic(): %d, irqs_disabled(): %d, pid: %d, name: %s preempt_count=%d\n",
 			in_atomic(), irqs_disabled(),
-            current->pid, current->comm, preempt_count());
+			current->pid, current->comm, preempt_count());
 
 	debug_show_held_locks(current);
 	if (irqs_disabled())
@@ -9960,7 +9955,6 @@ void normalize_rt_tasks(void)
 
 #if defined(CONFIG_IA64) || defined(CONFIG_MIPS)
 /*
- * These functions are only useful for the IA64 MCA handling.
  *
  * They can only be called when the whole system has been
  * stopped - every CPU needs to be quiescent, and no scheduling

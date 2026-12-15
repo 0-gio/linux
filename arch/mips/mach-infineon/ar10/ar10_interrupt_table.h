@@ -35,19 +35,12 @@ struct _infineon_irq_index {
     [INT_NUM_IM0_IRL16  ] = { .cpu_used = 1, .name = "SPI Error", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL17  ] = { .cpu_used = 1, .name = "SPI Frame", .second = 0, .func = NULL, .cpu_mask = 3 },
     /*--- [INT_NUM_IM0_IRL18  ] = { .cpu_used = 1, .name = "SDIO 0", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
-    [INT_NUM_IM0_IRL19  ] = { .cpu_used = 1, .name = "PCIe_2_INTA", .second = 0, .func = NULL, .cpu_mask = 3 },
+    [INT_NUM_IM0_IRL19  ] = { .cpu_used = 1, .name = "TOH_2.5 Volt Error", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL20  ] = { .cpu_used = 2, .name = "PCMLINK_SMP", .second = 0, .func = NULL, .cpu_mask = 2 },
     [INT_NUM_IM0_IRL21  ] = { .cpu_used = 1, .name = "USIF TX INT", .second = 0, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM0_IRL22  ] = { .cpu_used = 1, .name = "EBU", .second = 0, .func = NULL, .cpu_mask = 3 },
-
-#if defined(CONFIG_SMP)
-    [INT_NUM_IM0_IRL24  ] = { .cpu_used = 1, .name = "USB0-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM0_IRL25  ] = { .cpu_used = 1, .name = "USB1-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
-#else
     /*--- [INT_NUM_IM0_IRL24  ] = { .cpu_used = 1, .name = "MBox 1", .second = 1, .func = NULL, .cpu_mask = 3 }, ---*/
     /*--- [INT_NUM_IM0_IRL25  ] = { .cpu_used = 1, .name = "FPI Master Bus BCU", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
-#endif
-
     [INT_NUM_IM0_IRL26  ] = { .cpu_used = 1, .name = "WLAN_BMP", .second = 0, .func = NULL, .cpu_mask = 3 },
     /*--- [INT_NUM_IM0_IRL27  ] = { .cpu_used = 1, .name = "DEU DES/3DES", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     /*--- [INT_NUM_IM0_IRL28  ] = { .cpu_used = 1, .name = "DEU AES", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
@@ -116,7 +109,7 @@ struct _infineon_irq_index {
     [INT_NUM_IM2_IRL27  ] = { .cpu_used = 1, .name = "DMA Channel 14", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM2_IRL28  ] = { .cpu_used = 1, .name = "DMA Channel 15", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM2_IRL29  ] = { .cpu_used = 1, .name = "DMA Channel 16", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM2_IRL30  ] = { .cpu_used = 1, .name = "PCIE2_L3", .second = 0, .func = NULL, .cpu_mask = 3 },
+    /*--- [INT_NUM_IM2_IRL30  ] = { .cpu_used = 1, .name = "EIU 6", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     [INT_NUM_IM2_IRL31  ] = { .cpu_used = 1, .name = "8KHz", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM3_IRL0   ] = { .cpu_used = 1, .name = "HS NAND", .second = 1, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM3_IRL1   ] = { .cpu_used = 1, .name = "WDT_PIR", .second = 1, .func = NULL, .cpu_mask = 3 },

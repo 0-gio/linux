@@ -13,7 +13,6 @@
 #include <linux/bitops.h>
 #include <asm/irq.h>
 #include <asm/io.h>
-#include <asm/mach_avm.h>
 
 #include <atheros.h>
 
@@ -77,8 +76,6 @@ void ath_sys_frequency(void)
 	if (ath_cpu_freq)
 		return;
 
-    ath_ref_freq= (40 * 1000000);
-
 	pll = ath_reg_rd(ATH_PLL_CONFIG);
 
 	pll_div = ((pll >> PLL_DIV_SHIFT) & PLL_DIV_MASK);
@@ -95,27 +92,6 @@ void ath_sys_frequency(void)
 	ath_uart_freq = ath_ahb_freq;
 #endif
 }
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-unsigned int ath_get_clock(enum _avm_clock_id id) {
-    switch(id) {
-        case avm_clock_id_cpu:
-            return ath_cpu_freq;
-        case avm_clock_id_peripheral:
-            return ath_uart_freq;
-        case avm_clock_id_ahb:
-            return ath_ahb_freq;
-        case avm_clock_id_ddr:
-            return ath_ddr_freq;
-        case avm_clock_id_ref:
-            return ath_ref_freq;
-        default:
-            break;
-    }
-    return 0;
-}
-EXPORT_SYMBOL(ath_get_clock);
 
 #ifdef CONFIG_USB_OHCI_ATH
 /*
@@ -263,8 +239,6 @@ int ath_platform_init(void)
     }
 #endif
     printk("[%s] init devices for '%s'\n", __FUNCTION__, CONFIG_ATH_SYS_TYPE);
-
-    ath_reg_rmw_set(ATH_RESET,  ATH_RESET_USB_PHY | ATH_RESET_USB_HOST | ATH_RESET_USB_PHY_ANALOG);
 
 #ifdef CONFIG_USB_SUPPORT 
 	if (is_ar7240()) {

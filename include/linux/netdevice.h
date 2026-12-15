@@ -750,13 +750,7 @@ struct net_device
 	struct iw_public_data *	wireless_data;
 #endif
 	/* Management operations */
-
-#ifdef CONFIG_LANTIQ
-	struct net_device_ops *netdev_ops;
-#else
 	const struct net_device_ops *netdev_ops;
-#endif
-
 	const struct ethtool_ops *ethtool_ops;
 
 	/* Hardware header description */

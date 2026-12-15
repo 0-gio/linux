@@ -39,7 +39,6 @@
 #include <linux/pci.h>
 #include <linux/pci_regs.h>
 #include <linux/avm_hw_config.h>
-#include <linux/spinlock_types.h>
 
 /* Project header file */
 #include <ifx_types.h>
@@ -56,34 +55,36 @@
 #include "ifxmips_pcie_pm.h"
 #endif /* CONFIG_IFX_PMCU */
 
-#define IFX_PCIE_VER_MAJOR          2
-#define IFX_PCIE_VER_MID            0
-#define IFX_PCIE_VER_MINOR          0
+#define IFX_PCIE_VER_MAJOR          1
+#define IFX_PCIE_VER_MID            7
+#define IFX_PCIE_VER_MINOR          3
 //#define IFX_PCIE_PHY_DBG
 
 /* Enable 32bit io due to its mem mapped io nature */
 #define IFX_PCIE_IO_32BIT
 
-static int ifxmips_avm_pcie_chip_reset[IFX_PCIE_PORT_MAX];
-static int ifxmips_avm_pcie_hw_reset[IFX_PCIE_PORT_MAX];
+static int ifxmips_avm_pcie_chip_reset[IFX_PCIE_CORE_NR];
+static int ifxmips_avm_pcie_hw_reset[IFX_PCIE_CORE_NR];
 
 
 static const int ifx_pcie_gpio_module_id = IFX_GPIO_MODULE_PCIE;
+
+static DEFINE_SPINLOCK(ifx_pcie_lock);
+/* Bitmap can easily solve more than 1 core selection issue */
+static unsigned long pcie_rc_bitmap = 0;
 
 static int ifx_pcie_read_config(struct pci_bus *bus, u32 devfn, 
                     int where, int size, u32 *value);
 static int ifx_pcie_write_config(struct pci_bus *bus, u32 devfn,
                   int where, int size, u32 value);
 
-/*--- u32 g_pcie_debug_flag = PCIE_MSG_ANY & (~PCIE_MSG_CFG); ---*/
-u32 g_pcie_debug_flag = PCIE_MSG_ERR;
+u32 g_pcie_debug_flag = PCIE_MSG_ANY & (~PCIE_MSG_CFG);
 
 /* 
  * If more than 2 cores used and defined third core, the second core must be defined 
  * so that there is no hole in data structure
  */
 
-#if defined(CONFIG_IFX_PCIE_1ST_CORE)
 static struct resource ifx_pcie_io_resource = {
     .name   = "PCIe0 I/O space",
     .start  = PCIE_IO_PHY_BASE,
@@ -97,14 +98,13 @@ static struct resource ifx_pcie_mem_resource = {
     .end    = PCIE_MEM_PHY_END,
     .flags  = IORESOURCE_MEM,
 };
-#endif /* CONFIG_IFX_PCIE_1ST_CORE */
 
 static struct pci_ops ifx_pcie_ops = {
     .read  = ifx_pcie_read_config,
     .write = ifx_pcie_write_config,
 };
 
-#if  defined(CONFIG_IFX_PCIE_2ND_CORE)
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
 static struct resource ifx_pcie1_io_resource = {
     .name   = "PCIe1 I/O space",
     .start  = PCIE1_IO_PHY_BASE,
@@ -120,24 +120,9 @@ static struct resource ifx_pcie1_mem_resource = {
 };
 #endif /* CONFIG_IFX_PCIE_2ND_CORE */
 
-#if defined(CONFIG_IFX_PCIE_3RD_CORE)
-static struct resource ifx_pcie2_io_resource = {
-    .name   = "PCIe2 I/O space",
-    .start  = PCIE2_IO_PHY_BASE,
-    .end    = PCIE2_IO_PHY_END,
-    .flags  = IORESOURCE_IO,
-};
-
-static struct resource ifx_pcie2_mem_resource = {
-    .name   = "PCIe2 Memory space",
-    .start  = PCIE2_MEM_PHY_BASE,
-    .end    = PCIE2_MEM_PHY_END,
-    .flags  = IORESOURCE_MEM,
-};
-#endif /* CONFIG_IFX_PCIE_3RD_CORE */
-
-ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_PORT_MAX] = {
-#if defined(CONFIG_IFX_PCIE_1ST_CORE)
+/* XXX, the following table should be in one separte file to make it clear */
+#if defined (CONFIG_VR9)  || defined (CONFIG_HN1)
+ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_CORE_NR] = {
 {
     .port_to_addr = {
         .cfg_base       = PCIE_CFG_BASE,
@@ -200,11 +185,75 @@ ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_PORT_MAX] = {
         .msi_free_irq_bitmask = 0,
         .msi_multiple_irq_bitmask= 0,
     },
-    .rc_physical_port = IFX_PCIE_PORT0,
 },
-#endif /* CONFIG_IFX_PCIE_1ST_CORE */
+};
+#elif defined (CONFIG_AR10)
+ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_CORE_NR] = {
+{
+    .port_to_addr = {
+        .cfg_base       = PCIE_CFG_BASE,
+        .mem_base       = PCIE_MEM_BASE,
+        .io_base        = PCIE_IO_BASE,
+        .mem_phy_base   = PCIE_MEM_PHY_BASE,
+        .mem_phy_end    = PCIE_MEM_PHY_END,
+        .io_phy_base    = PCIE_IO_PHY_BASE,
+        .io_phy_end     = PCIE_IO_PHY_END,
+        .app_logic_base = PCIE_APP_LOGIC_REG,
+        .rc_addr_base   = PCIE_RC_CFG_BASE,
+        .phy_base       = PCIE_PDI_BASE,
+     },
+    .controller = {
+        .pcic = {
+            .pci_ops      = &ifx_pcie_ops,
+            .mem_resource = &ifx_pcie_mem_resource,
+            .io_resource  = &ifx_pcie_io_resource,
+        },
+        .port = IFX_PCIE_PORT0,
+    },
+    .legacy_irqs = {
+        .ir_irq = {
+            .irq  = IFX_PCIE_IR,
+            .name = "ifx_pcie_rc0",
+        },
 
-#if defined(CONFIG_IFX_PCIE_2ND_CORE)
+        .legacy_irq = {
+            {
+                .irq_bit = PCIE_IRN_INTA,
+                .irq     = IFX_PCIE_INTA,
+            },
+            {
+                .irq_bit = PCIE_IRN_INTB,
+                .irq     = IFX_PCIE_INTB,
+            },
+            {
+                .irq_bit = PCIE_IRN_INTC,
+                .irq     = IFX_PCIE_INTC,
+            },
+            {
+                .irq_bit = PCIE_IRN_INTD,
+                .irq     = IFX_PCIE_INTD,
+            },
+        },
+    },
+    .msi_irqs = {
+        .msi_pic_p = (const volatile ifx_msi_pic_t)IFX_MSI_PIC_REG_BASE,
+        .msi_phy_base = PCIE_MSI_PHY_BASE,
+        .msi_irq_idx = {
+            {IFX_PCIE_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE_MSI_IR1, IFX_PCIE_MSI_IDX1},
+            {IFX_PCIE_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE_MSI_IR3, IFX_PCIE_MSI_IDX3},
+            {IFX_PCIE_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE_MSI_IR1, IFX_PCIE_MSI_IDX1},
+            {IFX_PCIE_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE_MSI_IR3, IFX_PCIE_MSI_IDX3},
+            {IFX_PCIE_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE_MSI_IR1, IFX_PCIE_MSI_IDX1},
+            {IFX_PCIE_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE_MSI_IR3, IFX_PCIE_MSI_IDX3},
+            {IFX_PCIE_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE_MSI_IR1, IFX_PCIE_MSI_IDX1},
+            {IFX_PCIE_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE_MSI_IR3, IFX_PCIE_MSI_IDX3},
+        },
+        .msi_free_irq_bitmask = 0,
+        .msi_multiple_irq_bitmask= 0,
+    },
+},
+
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
 {
     .port_to_addr = {
         .cfg_base       = PCIE1_CFG_BASE,
@@ -267,78 +316,12 @@ ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_PORT_MAX] = {
         .msi_free_irq_bitmask = 0,
         .msi_multiple_irq_bitmask= 0,
     },
-    .rc_physical_port = IFX_PCIE_PORT1,
 },
-#endif /* CONFIG_IFX_PCIE_2ND_CORE */
-
-/* Third core */
-#if defined(CONFIG_IFX_PCIE_3RD_CORE)
-{
-    .port_to_addr = {
-        .cfg_base       = PCIE2_CFG_BASE,
-        .mem_base       = PCIE2_MEM_BASE,
-        .io_base        = PCIE2_IO_BASE,
-        .mem_phy_base   = PCIE2_MEM_PHY_BASE,
-        .mem_phy_end    = PCIE2_MEM_PHY_END,
-        .io_phy_base    = PCIE2_IO_PHY_BASE,
-        .io_phy_end     = PCIE2_IO_PHY_END,
-        .app_logic_base = PCIE2_APP_LOGIC_REG,
-        .rc_addr_base   = PCIE2_RC_CFG_BASE,
-        .phy_base       = PCIE2_PDI_BASE,
-     },
-    .controller = {
-        .pcic = {
-            .pci_ops      = &ifx_pcie_ops,
-            .mem_resource = &ifx_pcie2_mem_resource,
-            .io_resource  = &ifx_pcie2_io_resource,
-        },
-        .port = IFX_PCIE_PORT2,
-    },
-    .legacy_irqs = {
-        .ir_irq = {
-            .irq  = IFX_PCIE2_IR,
-            .name = "ifx_pcie_rc2",
-        },
-
-        .legacy_irq = {
-            {
-                .irq_bit = PCIE_IRN_INTA,
-                .irq     = IFX_PCIE2_INTA,
-            },
-            {
-                .irq_bit = PCIE_IRN_INTB,
-                .irq     = IFX_PCIE2_INTB,
-            },
-            {
-                .irq_bit = PCIE_IRN_INTC,
-                .irq     = IFX_PCIE2_INTC,
-            },
-            {
-                .irq_bit = PCIE_IRN_INTD,
-                .irq     = IFX_PCIE2_INTD,
-            },
-        },
-    },
-    .msi_irqs = {
-        .msi_pic_p = (const volatile ifx_msi_pic_t)IFX_MSI2_PIC_REG_BASE,
-        .msi_phy_base = PCIE2_MSI_PHY_BASE,
-        .msi_irq_idx = {
-            {IFX_PCIE2_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE2_MSI_IR1, IFX_PCIE_MSI_IDX1},
-            {IFX_PCIE2_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE2_MSI_IR3, IFX_PCIE_MSI_IDX3},
-            {IFX_PCIE2_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE2_MSI_IR1, IFX_PCIE_MSI_IDX1},
-            {IFX_PCIE2_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE2_MSI_IR3, IFX_PCIE_MSI_IDX3},
-            {IFX_PCIE2_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE2_MSI_IR1, IFX_PCIE_MSI_IDX1},
-            {IFX_PCIE2_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE2_MSI_IR3, IFX_PCIE_MSI_IDX3},
-            {IFX_PCIE2_MSI_IR0, IFX_PCIE_MSI_IDX0}, {IFX_PCIE2_MSI_IR1, IFX_PCIE_MSI_IDX1},
-            {IFX_PCIE2_MSI_IR2, IFX_PCIE_MSI_IDX2}, {IFX_PCIE2_MSI_IR3, IFX_PCIE_MSI_IDX3},
-        },
-        .msi_free_irq_bitmask = 0,
-        .msi_multiple_irq_bitmask= 0,
-    },
-    .rc_physical_port = IFX_PCIE_PORT2,
-},
-#endif /* CONFIG_IFX_PCIE_3RD_CORE */
+#endif /* CONFIG_IFX_PCIE_2ND_CORE  */
 };
+#else
+#error "No platform defined for PCIe"
+#endif
 
 void 
 ifx_pcie_debug(const char *fmt, ...)
@@ -377,6 +360,7 @@ pcie_secondary_bus_reset(int pcie_port)
     }
 #undef IFX_PCIE_RESET_TIME
 }
+
 
 /* Error or L0s to L0 */
 static INLINE int 
@@ -421,52 +405,38 @@ pcie_disable_scrambling(int pcie_port)
 static void pcie_device_rst_assert(int pcie_port) {
     if(ifxmips_avm_pcie_chip_reset[pcie_port] != -1) {
         if(ifx_gpio_output_clear(ifxmips_avm_pcie_chip_reset[pcie_port], ifx_pcie_gpio_module_id) == IFX_ERROR) {
-            printk(KERN_ERR "[%s] ifxmips_avm_pcie_chip_reset[%d] reset failed \n", __FUNCTION__, pcie_port);
-        } 
-#if defined(IFX_PCIE_DBG)
-        else {
-            printk("[%s] ifxmips_avm_pcie_chip_reset[%d] reset \n", __FUNCTION__, pcie_port);
+            printk(KERN_ERR "[%s] ifxmips_avm_pcie_chip_reset[%d] reset fsiled \n", __FUNCTION__, pcie_port);
+        } else {
+            printk("[%s] ifxmips_avm_pcie_chip_reset[%d] reseted \n", __FUNCTION__, pcie_port);
         }
-#endif
     }
     if(ifxmips_avm_pcie_hw_reset[pcie_port] != -1) {
         if(ifx_gpio_output_clear(ifxmips_avm_pcie_hw_reset[pcie_port], ifx_pcie_gpio_module_id) == IFX_ERROR) {
-            printk(KERN_ERR "[%s] ifxmips_avm_pcie_hw_reset[%d] reset failed \n", __FUNCTION__, pcie_port);
-        } 
-#if defined(IFX_PCIE_DBG)
-        else {
-            printk("[%s] ifxmips_avm_pcie_hw_reset[%d] reset \n", __FUNCTION__, pcie_port);
+            printk(KERN_ERR "[%s] ifxmips_avm_pcie_hw_reset[%d] reset fsiled \n", __FUNCTION__, pcie_port);
+        } else {
+            printk("[%s] ifxmips_avm_pcie_hw_reset[%d] reseted \n", __FUNCTION__, pcie_port);
         }
-#endif
     }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void pcie_device_rst_deassert(int pcie_port) {
-#if defined(IFX_PCIE_DBG)
     printk("[%s] ifxmips_avm_pcie_chip_reset  set\n", __FUNCTION__);
-#endif
     if(ifxmips_avm_pcie_chip_reset[pcie_port] != -1) {
         if(ifx_gpio_output_set(ifxmips_avm_pcie_chip_reset[pcie_port], ifx_pcie_gpio_module_id) == IFX_ERROR) {
             printk(KERN_ERR "[%s] ifxmips_avm_pcie_chip_reset[%d] release failed\n", __FUNCTION__, pcie_port);
-        } 
-#if defined(IFX_PCIE_DBG)
-        else {
+        } else {
             printk("[%s] ifxmips_avm_pcie_chip_reset[%d] released \n", __FUNCTION__, pcie_port);
         }
-#endif
     }
     mdelay(100);
     if(ifxmips_avm_pcie_hw_reset[pcie_port] != -1) {
         if(ifx_gpio_output_set(ifxmips_avm_pcie_hw_reset[pcie_port], ifx_pcie_gpio_module_id) == IFX_ERROR) {
             printk(KERN_ERR "[%s] ifxmips_avm_pcie_hw_reset[%d] release failed\n", __FUNCTION__, pcie_port);
-        } 
-#if defined(IFX_PCIE_DBG)
-        else {
+        } else {
             printk("[%s] ifxmips_avm_pcie_hw_reset[%d] released \n", __FUNCTION__, pcie_port);
         }
-#endif
     }
     /* Some devices need more than 200ms reset time */
     mdelay(200);
@@ -484,51 +454,31 @@ static void pcie_ep_rst_init(int pcie_port) {
         return;
     }
 
-    sprintf(name, "gpio_avm_pcie_reset%d", pcie_port);
+    if(pcie_port > 0) {
+        sprintf(name, "gpio_avm_pcie_reset%d", pcie_port);
+    } else {
+        strcpy(name, "gpio_avm_pcie_reset");
+    }
 
     if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, name, &ifxmips_avm_pcie_hw_reset[pcie_port], NULL)) {
         ifxmips_avm_pcie_hw_reset[pcie_port] = -1;
-    } 
-#if defined(IFX_PCIE_DBG)
-    else {
-        printk("[%s] %s = GPIO %d\n", __FUNCTION__, name, ifxmips_avm_pcie_hw_reset[pcie_port]);
+    } else {
+        printk("[%s] %s[%d] = GPIO %d\n", __FUNCTION__, name, pcie_port, ifxmips_avm_pcie_hw_reset[pcie_port]);
     }
-#endif
 
-    sprintf(name, "gpio_avm_pcie_chip_reset%d", pcie_port);
-
+    if(pcie_port > 0) {
+        sprintf(name, "gpio_avm_pcie_chip_reset%d", pcie_port);
+    } else {
+        strcpy(name, "gpio_avm_pcie_chip_reset");
+    }
     if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, name, &ifxmips_avm_pcie_chip_reset[pcie_port], NULL)) {
         ifxmips_avm_pcie_chip_reset[pcie_port] = -1;
-    } 
-#if defined(IFX_PCIE_DBG)
-    else {
-        printk("[%s] %s = GPIO %d\n", __FUNCTION__, name, ifxmips_avm_pcie_chip_reset[pcie_port]);
+    } else {
+        printk("[%s] %s[%d] = GPIO %d\n", __FUNCTION__, name, pcie_port, ifxmips_avm_pcie_chip_reset[pcie_port]);
     }
-#endif
-}
 
-/* Physical to logical */
-int pcie_rc_port_to_pcie_port(int rc_port, int *pcie_port)
-{
-    int i;
-
-    for (i = IFX_PCIE_PORT0; i < IFX_PCIE_PORT_MAX; i++) {
-        if (g_pcie_port_defs[i].rc_physical_port == rc_port) {
-            *pcie_port = i;
-            return 0;
-        }
-    }
-    if (i >= IFX_PCIE_PORT_MAX) {
-        printk(KERN_ERR "%s invalid pcie physical port %d to logical port index\n",
-            __func__, rc_port);
-        return -EINVAL;
-    }
-    return 0;
-}
-
-int pcie_port_idx_to_rc_port(int pcie_port)
-{
-    return g_pcie_port_defs[pcie_port].rc_physical_port;
+    pcie_device_rst_assert(pcie_port);
+    mdelay(100);
 }
 
 static INLINE int 
@@ -558,7 +508,8 @@ static INLINE void
 pcie_ltssm_disable(int pcie_port) 
 {
     IFX_REG_W32(0, PCIE_RC_CCR(pcie_port)); /* Disable LTSSM */
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_RC_CCR 0x%08x\n", __func__, IFX_REG_R32(PCIE_RC_CCR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_RC_CCR 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_RC_CCR(pcie_port)));
 }
 
 static INLINE void
@@ -590,56 +541,6 @@ pcie_status_register_clear(int pcie_port)
     IFX_REG_W32(0, PCIE_TCFCS(pcie_port));
     IFX_REG_W32(0, PCIE_QSR(pcie_port));
     IFX_REG_W32(0, PCIE_IOBLSECS(pcie_port));
-}
-
-/* 
- * Must be done after ltssm due to based on negotiated link 
- * width and payload size
- * Update the Replay Time Limit. Empirically, some PCIe 
- * devices take a little longer to respond than expected under 
- * load. As a workaround for this we configure the Replay Time 
- * Limit to the value expected for a 512 byte MPS instead of 
- * our actual 128 byte MPS. The numbers below are directly 
- * from the PCIe spec table 3-4/5.
- * Please note, our PIPE interface is 16b/125MHz, so the table
- * value has to be divided by 2
- */ 
-static INLINE void
-pcie_replay_time_update(int pcie_port)
-{
-    u32 reg;
-    int nlw;
-    int rtl;
-
-    reg = IFX_REG_R32(PCIE_LCTLSTS(pcie_port));
-    nlw = MS(reg, PCIE_LCTLSTS_NEGOTIATED_LINK_WIDTH);
-    switch (nlw) {
-        case PCIE_MAX_LENGTH_WIDTH_X1:
-            if (pcie_phy_clock_ppm_enabled()) {
-                rtl = 6215; /* 4KB replay timeout */
-            }
-            else {
-                rtl = 839; /* 512B replay timeout */
-            }
-            break;
-        case PCIE_MAX_LENGTH_WIDTH_X2:
-            rtl = 818;
-            break;
-        case PCIE_MAX_LENGTH_WIDTH_X4:
-            rtl = 423;
-            break;
-        case PCIE_MAX_LENGTH_WIDTH_X8:
-            rtl = 225;
-            break;
-        default:
-            rtl = 1606;
-            break;
-    }
-    reg = IFX_REG_R32(PCIE_ALTRT(pcie_port));
-    reg &= ~PCIE_ALTRT_REPLAY_TIME_LIMIT;
-    reg |= SM(rtl, PCIE_ALTRT_REPLAY_TIME_LIMIT);
-    IFX_REG_W32(reg, PCIE_ALTRT(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_ALTRT 0x%08x\n", __func__, IFX_REG_R32(PCIE_ALTRT(pcie_port)));
 }
 
 static inline int 
@@ -734,7 +635,8 @@ pcie_mem_io_setup(int pcie_port)
 
     IFX_REG_W32(reg, PCIE_MBML(pcie_port));
 
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_MBML: 0x%08x\n", __func__, IFX_REG_R32(PCIE_MBML(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_MBML: 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_MBML(pcie_port)));
 
 #ifdef IFX_PCIE_PREFETCH_MEM_64BIT
     reg = SM((PCIE_MEM_PHY_PORT_TO_END(pcie_port) >> 20), PCIE_PMBL_END_ADDR)
@@ -749,7 +651,8 @@ pcie_mem_io_setup(int pcie_port)
     /* PCIe_PBML, same as MBML */
     IFX_REG_W32(IFX_REG_R32(PCIE_MBML(pcie_port)), PCIE_PMBL(pcie_port));
 #endif 
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PMBL: 0x%08x\n", __func__, IFX_REG_R32(PCIE_PMBL(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PMBL: 0x%08x\n",
+    __func__, IFX_REG_R32(PCIE_PMBL(pcie_port)));
 
     /* IO Address Range */
     reg = SM((PCIE_IO_PHY_PORT_TO_END(pcie_port) >> 12), PCIE_IOBLSECS_IO_LIMIT_ADDR)
@@ -759,13 +662,15 @@ pcie_mem_io_setup(int pcie_port)
 #endif /* IFX_PCIE_IO_32BIT */
     IFX_REG_W32(reg, PCIE_IOBLSECS(pcie_port));
 
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IOBLSECS: 0x%08x\n", __func__, IFX_REG_R32(PCIE_IOBLSECS(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IOBLSECS: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_IOBLSECS(pcie_port)));
 #ifdef IFX_PCIE_IO_32BIT
     reg = SM((PCIE_IO_PHY_PORT_TO_END(pcie_port) >> 16), PCIE_IO_BANDL_UPPER_16BIT_IO_LIMIT)
         | SM((PCIE_IO_PHY_PORT_TO_BASE(pcie_port) >> 16), PCIE_IO_BANDL_UPPER_16BIT_IO_BASE);
     IFX_REG_W32(reg, PCIE_IO_BANDL(pcie_port));
 
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IO_BANDL: 0x%08x\n", __func__, IFX_REG_R32(PCIE_IO_BANDL(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IO_BANDL: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_IO_BANDL(pcie_port)));
 #endif /* IFX_PCIE_IO_32BIT */
 }
 
@@ -784,7 +689,8 @@ pcie_msi_setup(int pcie_port)
     /* Disable multiple message */
     reg &= ~(PCIE_MCAPR_MULTI_MSG_CAP | PCIE_MCAPR_MULTI_MSG_ENABLE);
     IFX_REG_W32(reg, PCIE_MCAPR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_MCAPR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_MCAPR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_MCAPR: 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_MCAPR(pcie_port)));
 }
 
 static INLINE void
@@ -796,7 +702,8 @@ pcie_pm_setup(int pcie_port)
     reg = IFX_REG_R32(PCIE_PM_CSR(pcie_port));
     reg |= PCIE_PM_CSR_PME_ENABLE | PCIE_PM_CSR_SW_RST;
     IFX_REG_W32(reg, PCIE_PM_CSR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PM_CSR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_PM_CSR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PM_CSR: 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_PM_CSR(pcie_port)));
 }
 
 static INLINE void
@@ -806,7 +713,8 @@ pcie_bus_setup(int pcie_port)
 
     reg = SM(0, PCIE_BNR_PRIMARY_BUS_NUM) | SM(1, PCIE_PNR_SECONDARY_BUS_NUM) | SM(0xFF, PCIE_PNR_SUB_BUS_NUM);
     IFX_REG_W32(reg, PCIE_BNR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_BNR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_BNR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_BNR: 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_BNR(pcie_port)));
 }
 
 static INLINE void
@@ -822,7 +730,8 @@ pcie_device_setup(int pcie_port)
     /* Only available for EP */
     reg &= ~(PCIE_DCAP_EP_L0S_LATENCY | PCIE_DCAP_EP_L1_LATENCY);
     IFX_REG_W32(reg, PCIE_DCAP(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_DCAP: 0x%08x\n", __func__, IFX_REG_R32(PCIE_DCAP(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_DCAP: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_DCAP(pcie_port)));
 
     /* Device control and status register */
     /* Set Maximum Read Request size for the device as a Requestor */
@@ -841,7 +750,8 @@ pcie_device_setup(int pcie_port)
     reg |= PCIE_DCTLSTS_RELAXED_ORDERING_EN | PCIE_DCTLSTS_ERR_EN | PCIE_DCTLSTS_NO_SNOOP_EN;
 
     IFX_REG_W32(reg, PCIE_DCTLSTS(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_DCTLSTS: 0x%08x\n", __func__, IFX_REG_R32(PCIE_DCTLSTS(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_DCTLSTS: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_DCTLSTS(pcie_port)));
 }
 
 static INLINE void
@@ -857,7 +767,8 @@ pcie_link_setup(int pcie_port)
     reg &= ~PCIE_LCAP_L0S_EIXT_LATENCY;
     reg |= SM(3, PCIE_LCAP_L0S_EIXT_LATENCY);
     IFX_REG_W32(reg, PCIE_LCAP(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LCAP: 0x%08x\n", __func__, IFX_REG_R32(PCIE_LCAP(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LCAP: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_LCAP(pcie_port)));
 
     /* Link control and status register */
     reg = IFX_REG_R32(PCIE_LCTLSTS(pcie_port));
@@ -890,7 +801,8 @@ pcie_link_setup(int pcie_port)
     reg &= ~ PCIE_LCTLSTS_RCB128;
 
     IFX_REG_W32(reg, PCIE_LCTLSTS(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LCTLSTS: 0x%08x\n", __func__, IFX_REG_R32(PCIE_LCTLSTS(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LCTLSTS: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_LCTLSTS(pcie_port)));
 }
 
 static INLINE void
@@ -906,23 +818,27 @@ pcie_error_setup(int pcie_port)
     reg |= PCIE_INTRBCTRL_SERR_ENABLE | PCIE_INTRBCTRL_PARITY_ERR_RESP_ENABLE;
 
     IFX_REG_W32(reg, PCIE_INTRBCTRL(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_INTRBCTRL: 0x%08x\n", __func__, IFX_REG_R32(PCIE_INTRBCTRL(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_INTRBCTRL: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_INTRBCTRL(pcie_port)));
 
     /* Uncorrectable Error Mask Register, Unmask <enable> all bits in PCIE_UESR */
     reg = IFX_REG_R32(PCIE_UEMR(pcie_port));
     reg &= ~PCIE_ALL_UNCORRECTABLE_ERR;
     IFX_REG_W32(reg, PCIE_UEMR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_UEMR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_UEMR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_UEMR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_UEMR(pcie_port)));
 
     /* Uncorrectable Error Severity Register, ALL errors are FATAL */
     IFX_REG_W32(PCIE_ALL_UNCORRECTABLE_ERR, PCIE_UESR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_UESR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_UESR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_UESR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_UESR(pcie_port)));
 
     /* Correctable Error Mask Register, unmask <enable> all bits */
     reg = IFX_REG_R32(PCIE_CEMR(pcie_port));
     reg &= ~PCIE_CORRECTABLE_ERR;
     IFX_REG_W32(reg, PCIE_CEMR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_CEMR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_CEMR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_CEMR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_CEMR(pcie_port)));
 
     /* Advanced Error Capabilities and Control Register */
     /* plat_dev_init will do the related stuff */
@@ -944,13 +860,15 @@ pcie_vc_setup(int pcie_port)
     reg &= ~PCIE_PVC2_VC_ARB_WRR;
     reg |= PCIE_PVC2_VC_ARB_16P_FIXED_WRR;
     IFX_REG_W32(reg, PCIE_PVC2(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PVC2: 0x%08x\n", __func__, IFX_REG_R32(PCIE_PVC2(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PVC2: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_PVC2(pcie_port)));
 
     /* VC0 Resource Capability Register */
     reg = IFX_REG_R32(PCIE_VC0_RC(pcie_port));
     reg &= ~PCIE_VC0_RC_REJECT_SNOOP;
     IFX_REG_W32(reg, PCIE_VC0_RC(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_VC0_RC: 0x%08x\n", __func__, IFX_REG_R32(PCIE_VC0_RC(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_VC0_RC: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_VC0_RC(pcie_port)));
 }
 
 static INLINE void
@@ -969,20 +887,23 @@ pcie_port_logic_setup(int pcie_port)
         | SM(PCIE_AFR_L1_ENTRY_LATENCY_DEFAULT, PCIE_AFR_L1_ENTRY_LATENCY);
     IFX_REG_W32(reg, PCIE_AFR(pcie_port));
 
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_AFR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_AFR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_AFR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_AFR(pcie_port)));
 
     /* Port Link Control Register */
     reg = IFX_REG_R32(PCIE_PLCR(pcie_port));
     reg |= PCIE_PLCR_DLL_LINK_EN;  /* Enable the DLL link */
     IFX_REG_W32(reg, PCIE_PLCR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PLCR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_PLCR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_PLCR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_PLCR(pcie_port)));
 
     /* Lane Skew Register */
     reg = IFX_REG_R32(PCIE_LSR(pcie_port));
     /* Enable ACK/NACK and FC */
     reg &= ~(PCIE_LSR_ACKNAK_DISABLE | PCIE_LSR_FC_DISABLE); 
     IFX_REG_W32(reg, PCIE_LSR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LSR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_LSR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_LSR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_LSR(pcie_port)));
 
     /* Symbol Timer Register and Filter Mask Register 1 */
     reg = IFX_REG_R32(PCIE_STRFMR(pcie_port));
@@ -993,20 +914,23 @@ pcie_port_logic_setup(int pcie_port)
     /* Disable FC WDT */
     reg &= ~PCIE_STRFMR_FC_WDT_DISABLE;
     IFX_REG_W32(reg, PCIE_STRFMR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_STRFMR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_STRFMR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_STRFMR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_STRFMR(pcie_port)));
 
     /* Filter Masker Register 2 */
     reg = IFX_REG_R32(PCIE_FMR2(pcie_port));
     reg |= PCIE_FMR2_VENDOR_MSG1_PASSED_TO_TRGT1 | PCIE_FMR2_VENDOR_MSG0_PASSED_TO_TRGT1;
     IFX_REG_W32(reg, PCIE_FMR2(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_FMR2: 0x%08x\n", __func__, IFX_REG_R32(PCIE_FMR2(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_FMR2: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_FMR2(pcie_port)));
 
     /* VC0 Completion Receive Queue Control Register */
     reg = IFX_REG_R32(PCIE_VC0_CRQCR(pcie_port));
     reg &= ~PCIE_VC0_CRQCR_CPL_TLP_QUEUE_MODE;
     reg |= SM(PCIE_VC0_TLP_QUEUE_MODE_BYPASS, PCIE_VC0_CRQCR_CPL_TLP_QUEUE_MODE);
     IFX_REG_W32(reg, PCIE_VC0_CRQCR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_VC0_CRQCR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_VC0_CRQCR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_VC0_CRQCR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_VC0_CRQCR(pcie_port)));
 }
 
 static INLINE void 
@@ -1030,7 +954,6 @@ ifx_pcie_wait_phy_link_up(int pcie_port)
 {
 #define IFX_PCIE_PHY_LINK_UP_TIMEOUT  3000 /* XXX, tunable */
     int i;
-    int rc_port = pcie_port_idx_to_rc_port(pcie_port);
 
     /* Wait for PHY link is up */
     for (i = 0; i < IFX_PCIE_PHY_LINK_UP_TIMEOUT; i++) {
@@ -1040,19 +963,19 @@ ifx_pcie_wait_phy_link_up(int pcie_port)
         udelay(100);
     }
     if (i >= IFX_PCIE_PHY_LINK_UP_TIMEOUT) {
-        printk(KERN_ERR "%s port %d timeout\n", __func__, rc_port);
+        printk(KERN_ERR "%s port %d timeout\n", __func__, pcie_port);
         return -1;
     }
 
     /* Check data link up or not */
     if (!(IFX_REG_R32(PCIE_RC_DR(pcie_port)) & PCIE_RC_DR_DLL_UP)) {
-        printk(KERN_ERR "%s port %d DLL link is still down\n", __func__, rc_port);
+        printk(KERN_ERR "%s port %d DLL link is still down\n", __func__, pcie_port);
         return -1;
     }
 
     /* Check Data link active or not */
     if (!(IFX_REG_R32(PCIE_LCTLSTS(pcie_port)) & PCIE_LCTLSTS_DLL_ACTIVE)) {
-        printk(KERN_ERR "%s port %d DLL is not active\n", __func__, rc_port);
+        printk(KERN_ERR "%s port %d DLL is not active\n", __func__, pcie_port);
         return -1;
     }
     return 0;
@@ -1062,14 +985,14 @@ ifx_pcie_wait_phy_link_up(int pcie_port)
 static INLINE int
 pcie_app_loigc_setup(int pcie_port)
 {
-    int rc_port = pcie_port_idx_to_rc_port(pcie_port);
 #ifdef IFX_PCIE_PHY_DBG
     pcie_disable_scrambling(pcie_port);
 #endif /* IFX_PCIE_PHY_DBG */
     pcie_ahb_bus_error_suppress(pcie_port);
 
     /* Pull PCIe EP out of reset */
-    pcie_device_rst_deassert(rc_port);
+    pcie_device_rst_deassert(pcie_port);
+
     /* Start LTSSM training between RC and EP */
     pcie_ltssm_enable(pcie_port);
 
@@ -1292,10 +1215,7 @@ ifx_pcie_read_config(struct pci_bus *bus, u32 devfn,
     static const u32 mask[8] = {0, 0xff, 0xffff, 0, 0xffffffff, 0, 0, 0};    
     int ret = PCIBIOS_SUCCESSFUL;
     struct ifx_pcie_controller *ctrl = bus->sysdata;
-    int rc_port = ctrl->port;
-    int pcie_port;
-
-    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
+    int pcie_port = ctrl->port;
 
     if (unlikely(size != 1 && size != 2 && size != 4)){
         ret = PCIBIOS_BAD_REGISTER_NUMBER;
@@ -1343,35 +1263,31 @@ ifx_pcie_read_config(struct pci_bus *bus, u32 devfn,
     IFX_PCIE_PRINT(PCIE_MSG_READ_CFG, "%s: %02x:%02x.%01x/%02x:%01d\n", __func__, bus_number,
         PCI_SLOT(devfn), PCI_FUNC(devfn), where, size);
 
-    PCIE_IRQ_LOCK(ctrl->lock);
+    PCIE_IRQ_LOCK(ifx_pcie_lock);
     if (bus_number == 0) { /* RC itself */
         u32 t;
 
         t = (where & ~3);
         data = ifx_pcie_rc_cfg_rd(pcie_port, t);
-        IFX_PCIE_PRINT(PCIE_MSG_READ_CFG, "%s: rd local cfg, offset:%08x, data:%08x\n", __func__, t, data);
+        IFX_PCIE_PRINT(PCIE_MSG_READ_CFG, "%s: rd local cfg, offset:%08x, data:%08x\n",
+            __func__, t, data);
     }
     else {
         u32 addr = pcie_bus_addr(bus_number, devfn, where);
 
         data = ifx_pcie_cfg_rd(pcie_port, addr);
-        if (rc_port == IFX_PCIE_PORT0) {
+        if (pcie_port == IFX_PCIE_PORT0) {
     #ifdef CONFIG_IFX_PCIE_HW_SWAP
             data = le32_to_cpu(data);
     #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
-        else if (rc_port == IFX_PCIE_PORT1) {
+        else if (pcie_port == IFX_PCIE_PORT1) {
     #ifdef CONFIG_IFX_PCIE1_HW_SWAP
             data = le32_to_cpu(data);
-    #endif /* CONFIG_IFX_PCIE1_HW_SWAP */
-        }
-        else if (rc_port == IFX_PCIE_PORT2) {
-    #ifdef CONFIG_IFX_PCIE2_HW_SWAP
-            data = le32_to_cpu(data);
-    #endif /* CONFIG_IFX_PCIE2_HW_SWAP */
+    #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
         else {
-            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
         }
     }
     
@@ -1379,7 +1295,7 @@ ifx_pcie_read_config(struct pci_bus *bus, u32 devfn,
     if (pcie_dev_header_type_bridge(bus, devfn)) {
         data = ifx_pcie_bus_enum_read_hack(bus_nr_offset, where, data); 
     }
-    PCIE_IRQ_UNLOCK(ctrl->lock);
+    PCIE_IRQ_UNLOCK(ifx_pcie_lock);
     IFX_PCIE_PRINT(PCIE_MSG_READ_CFG, "%s: read config: data=%08x raw=%08x\n",
         __func__, (data >> (8 * (where & 3))) & mask[size & 7], data); 
 
@@ -1435,12 +1351,9 @@ ifx_pcie_write_config(struct pci_bus *bus, u32 devfn,
     int bus_nr_offset;
     int ret = PCIBIOS_SUCCESSFUL;
     struct ifx_pcie_controller *ctrl = bus->sysdata;
+    int pcie_port = ctrl->port;
     u32 tvalue = value;
     u32 data;
-    int rc_port = ctrl->port;
-    int pcie_port;
-
-    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
 
     /* Make sure the address is aligned to natural boundary */
     if (unlikely(((size - 1) & where))) {
@@ -1473,7 +1386,7 @@ ifx_pcie_write_config(struct pci_bus *bus, u32 devfn,
         bus_number, PCI_SLOT(devfn), PCI_FUNC(devfn), where, size, value);
 
     /* XXX, some PCIe device may need some delay */
-    PCIE_IRQ_LOCK(ctrl->lock);
+    PCIE_IRQ_LOCK(ifx_pcie_lock);
 
     /* 
      * To configure the correct bus topology using native way, we have to cheat Os so that
@@ -1495,57 +1408,49 @@ ifx_pcie_write_config(struct pci_bus *bus, u32 devfn,
 
         IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG,"%s: wr local cfg, offset:%08x, value:%08x\n", __func__, t, data);
         ifx_pcie_rc_cfg_wr(pcie_port, t, data);     
-        IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG,"%s: rd local cfg, offset:%08x, value:%08x\n", __func__, t, ifx_pcie_rc_cfg_rd(pcie_port, t));
+        IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG,"%s: rd local cfg, offset:%08x, value:%08x\n", 
+            __func__, t, ifx_pcie_rc_cfg_rd(pcie_port, t));
     }
     else {
         u32 addr = pcie_bus_addr(bus_number, devfn, where);
 
         IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG,"%s: wr cfg, offset:%08x, fill:%08x\n", __func__, addr, value);
         data = ifx_pcie_cfg_rd(pcie_port, addr);
-        if (rc_port == IFX_PCIE_PORT0) {
+        if (pcie_port == IFX_PCIE_PORT0) {
     #ifdef CONFIG_IFX_PCIE_HW_SWAP
             data = le32_to_cpu(data);
     #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
-        else if (rc_port == IFX_PCIE_PORT1) {
+        else if (pcie_port == IFX_PCIE_PORT1) {
     #ifdef CONFIG_IFX_PCIE1_HW_SWAP
             data = le32_to_cpu(data);
-    #endif /* CONFIG_IFX_PCIE1_HW_SWAP */
-        }
-        else if (rc_port == IFX_PCIE_PORT2) {
-    #ifdef CONFIG_IFX_PCIE2_HW_SWAP
-            data = le32_to_cpu(data);
-    #endif /* CONFIG_IFX_PCIE2_HW_SWAP */
+    #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
         else {
-            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
         }
         IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG,"%s: rd cfg, offset:%08x, data:%08x\n", __func__, addr, data);
 
         data = ifx_pcie_size_to_value(where, size, data, tvalue);
-        if (rc_port == IFX_PCIE_PORT0) {
+        if (pcie_port == IFX_PCIE_PORT0) {
     #ifdef CONFIG_IFX_PCIE_HW_SWAP
             data = cpu_to_le32(data);
     #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
-        else if (rc_port == IFX_PCIE_PORT1){
+        else if (pcie_port == IFX_PCIE_PORT1){
     #ifdef CONFIG_IFX_PCIE1_HW_SWAP
             data = cpu_to_le32(data);
-    #endif /* CONFIG_IFX_PCIE1_HW_SWAP */
-        }
-        else if (rc_port == IFX_PCIE_PORT2){
-    #ifdef CONFIG_IFX_PCIE2_HW_SWAP
-            data = cpu_to_le32(data);
-    #endif /* CONFIG_IFX_PCIE2_HW_SWAP */
+    #endif /* CONFIG_IFX_PCIE_HW_SWAP */
         }
         else {
-            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+            IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
         }
         IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG, "%s: wr cfg, offset:%08x, value:%08x\n", __func__, addr, data);
         ifx_pcie_cfg_wr(pcie_port, addr, data);
-        IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG, "%s: rd cfg, offset:%08x, value:%08x\n", __func__, addr, ifx_pcie_cfg_rd(pcie_port, addr));
+        IFX_PCIE_PRINT(PCIE_MSG_WRITE_CFG, "%s: rd cfg, offset:%08x, value:%08x\n", 
+            __func__, addr, ifx_pcie_cfg_rd(pcie_port, addr));
     }
-    PCIE_IRQ_UNLOCK(ctrl->lock);
+    PCIE_IRQ_UNLOCK(ifx_pcie_lock);
 out:
     return ret;
 }
@@ -1595,12 +1500,11 @@ pcie_core_int_clear_all(int irq, struct pci_dev *dev, void *context)
 {
     u32 reg;
     struct ifx_pcie_controller *ctrl = dev->bus->sysdata;
-    int pcie_port;
-    int rc_port = ctrl->port;
-
-    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
+    int pcie_port = ctrl->port;
+    
     reg = IFX_REG_R32(PCIE_IRNCR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_ISR, "%s port %d PCIE_IRNCR: %s\n", __func__, rc_port, pcie_errno_to_str(IFX_REG_R32(PCIE_IRNCR(pcie_port))));
+    IFX_PCIE_PRINT(PCIE_MSG_ISR, "%s port %d PCIE_IRNCR: %s\n", 
+        __func__, pcie_port, pcie_errno_to_str(IFX_REG_R32(PCIE_IRNCR(pcie_port))));
 #ifdef IFX_PCIE_AER_REPORT
     if ((reg & PCIE_IRN_AER_REPORT) != 0) {
         aer_irq(irq, context);
@@ -1629,11 +1533,13 @@ pcie_rc_core_int_init(int pcie_port)
 
     /* Disable core interrupt */
     IFX_REG_CLR_BIT(PCIE_RC_CORE_COMBINED_INT, PCIE_IRNEN(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IRNEN: 0x%08x\n", __func__, IFX_REG_R32(PCIE_IRNEN(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IRNEN: 0x%08x\n", 
+        __func__, IFX_REG_R32(PCIE_IRNEN(pcie_port)));
 
     /* Clear it first */
     IFX_REG_SET_BIT(PCIE_RC_CORE_COMBINED_INT, PCIE_IRNCR(pcie_port));
-    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IRNCR: 0x%08x\n", __func__, IFX_REG_R32(PCIE_IRNCR(pcie_port)));
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s PCIE_IRNCR: 0x%08x\n",
+        __func__, IFX_REG_R32(PCIE_IRNCR(pcie_port)));
 
     IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s exit \n", __func__);
 }
@@ -1642,10 +1548,7 @@ int ifx_pcie_rc_aer_irq_register(struct pci_dev *dev, void *context)
 {
     int ret =  0;
     struct ifx_pcie_controller *ctrl = dev->bus->sysdata;
-    int rc_port = ctrl->port;
-    int pcie_port;
-
-    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
+    int pcie_port = ctrl->port;
 
     ret = request_irq(g_pcie_port_defs[pcie_port].legacy_irqs.ir_irq.irq, pcie_rc_core_isr, IRQF_DISABLED,
                 g_pcie_port_defs[pcie_port].legacy_irqs.ir_irq.name, context);
@@ -1653,7 +1556,7 @@ int ifx_pcie_rc_aer_irq_register(struct pci_dev *dev, void *context)
         printk(KERN_ERR "%s request irq %d failed\n", __func__, IFX_PCIE_IR);
     }
     /* Enable error interrupts */
-    IFX_REG_SET_BIT(PCIE_RC_CORE_COMBINED_INT, PCIE_IRNEN(pcie_port));
+    IFX_REG_SET_BIT(PCIE_RC_CORE_COMBINED_INT, PCIE_IRNEN(pcie_port));    
     return ret;
 }
 EXPORT_SYMBOL_GPL(ifx_pcie_rc_aer_irq_register);
@@ -1679,11 +1582,9 @@ ifx_pcie_bios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot, u8 pin)
     u32 irq_bit = 0;
     int irq = 0;
     struct ifx_pcie_controller *ctrl = dev->bus->sysdata;
-    int pcie_port;
-    int rc_port = ctrl->port;
+    int pcie_port = ctrl->port;
 
-    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
-    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s slot %d pin %d \n", __func__, rc_port, pci_name(dev), slot, pin);
+    IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s port %d dev %s slot %d pin %d \n", __func__, pcie_port, pci_name(dev), slot, pin);
 
     if ((pin == PCIE_LEGACY_DISABLE) || (pin > PCIE_LEGACY_INT_MAX)) {
         printk(KERN_WARNING "WARNING: dev %s: invalid interrupt pin %d\n", pci_name(dev), pin);
@@ -1829,10 +1730,9 @@ pcie_rc_initialize(int pcie_port)
 {
     int disable_interface = 0;
     int i;
-    int rc_port = pcie_port_idx_to_rc_port(pcie_port);
 #define IFX_PCIE_PHY_LOOP_CNT  5
 
-    if (pcie_rc_fused(rc_port)) {
+    if (pcie_rc_fused(pcie_port)) {
         printk(KERN_INFO "%s: PCIe Core %d and SERDES fused!!!!!!!!!!!\n", __func__, pcie_port);
         return -EIO;
     }
@@ -1842,30 +1742,35 @@ pcie_rc_initialize(int pcie_port)
         disable_interface = 0;
     }
     
-    pcie_rcu_endian_setup(rc_port);
+    pcie_rcu_endian_setup(pcie_port);
 
-    pcie_ep_rst_init(rc_port);
+    pcie_ep_rst_init(pcie_port);
+
     /* 
      * XXX, PCIe elastic buffer bug will cause not to be detected. One more 
      * reset PCIe PHY will solve this issue 
      */
     for (i = 0; i < IFX_PCIE_PHY_LOOP_CNT; i++) {
         /* Disable PCIe PHY Analog part for sanity check */
-        pcie_phy_pmu_disable(rc_port);
-        pcie_phy_rst(rc_port);
+        pcie_phy_pmu_disable(pcie_port);
+
+        pcie_phy_rst(pcie_port);
+
         /* PCIe Core reset enabled, low active, sw programmed */
-        pcie_core_rst_assert(rc_port);
+        pcie_core_rst_assert(pcie_port);
+
         /* Put PCIe EP in reset status */
-        pcie_device_rst_assert(rc_port);
+        pcie_device_rst_assert(pcie_port);
 
         if(disable_interface)  /* interface ist abgeschaltet */
             return -EIO;
 
         /* PCI PHY & Core reset disabled, high active, sw programmed */
-        pcie_core_rst_deassert(rc_port);
+        pcie_core_rst_deassert(pcie_port);
+
     #ifndef CONFIG_USE_EMULATOR
         /* Already in a quiet state, program PLL, enable PHY, check ready bit */
-        if (pcie_phy_clock_mode_setup(pcie_port) != 0){
+        if (pcie_phy_clock_mode_setup(pcie_port) !=0){
         #ifndef CONFIG_HN1
             return -EIO;
         #endif
@@ -1873,7 +1778,7 @@ pcie_rc_initialize(int pcie_port)
     #endif /* CONFIG_USE_EMULATOR */
 
         /* Enable PCIe PHY and Clock */
-        pcie_core_pmu_setup(rc_port);
+        pcie_core_pmu_setup(pcie_port);
 
         /* Clear status registers */
         pcie_status_register_clear(pcie_port);
@@ -1889,16 +1794,27 @@ pcie_rc_initialize(int pcie_port)
         }
     }
     if (i >= IFX_PCIE_PHY_LOOP_CNT) {
-        printk(KERN_ERR "%s port %d link up failed!!!!!\n", __func__, rc_port);
+        printk(KERN_ERR "%s port %d link up failed!!!!!\n", __func__, pcie_port);
         return -EIO;
     }
-    /* NB, don't increase ACK/NACK timer timeout value, which will cause a lot of COR errors */
-    pcie_replay_time_update(pcie_port);
 #ifdef IFX_PCIE_DBG
     pcie_post_dump(pcie_port);
     pcie_status_registers_dump(pcie_port);
 #endif /* IFX_PCIE_DBG */
     return 0;
+}
+
+static void inline
+ifx_pcie_rc_nr_bitmap_init(void)
+{
+#if defined (CONFIG_IFX_PCIE_1ST_CORE)
+    set_bit(IFX_PCIE_PORT0, &pcie_rc_bitmap);
+#endif
+
+#if defined (CONFIG_IFX_PCIE_2ND_CORE)
+    set_bit(IFX_PCIE_PORT1, &pcie_rc_bitmap);
+#endif
+    /* More cores */
 }
 
 /** 
@@ -1915,42 +1831,39 @@ ifx_pcie_bios_init(void)
 {
     char ver_str[128] = {0};
     void __iomem *io_map_base;
-    int pcie_port; /* Logical index */
+    int pcie_port;
 
     IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s enter \n", __func__);
 
-#ifdef CONFIG_VR9
-    /* Enable AHB Master/ Slave, shared by all RCs */
+    /* Enable AHB Master/ Slave */
     pcie_ahb_pmu_setup();
-#endif /* CONFIG_VR9 */
 
-#ifdef CONFIG_AR10_GRX390
-    pcie_ahb_arbiter_setup();
-#endif /* CONFIG_GRX390 */
+    ifx_pcie_rc_nr_bitmap_init();
+    
+    for (pcie_port = IFX_PCIE_PORT0; pcie_port < IFX_PCIE_CORE_NR; pcie_port++) {
+        if (test_bit(pcie_port, &pcie_rc_bitmap)) {
+            if (pcie_rc_initialize(pcie_port) == 0) {
+                IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s: ifx_pcie_cfg_base 0x%p\n", 
+                     __func__, PCIE_CFG_PORT_TO_BASE(pcie_port));
+                /* Otherwise, warning will pop up */
+                io_map_base = ioremap(PCIE_IO_PHY_PORT_TO_BASE(pcie_port), PCIE_IO_SIZE);
+                if (io_map_base == NULL) {
+                    IFX_PCIE_PRINT(PCIE_MSG_ERR, "%s io space ioremap failed\n", __func__);
+                    return -ENOMEM;
+                }
+                g_pcie_port_defs[pcie_port].controller.pcic.io_map_base = (unsigned long)io_map_base;
 
-    for (pcie_port = IFX_PCIE_PORT0; pcie_port < IFX_PCIE_PORT_MAX; pcie_port++) {
-        if (pcie_rc_initialize(pcie_port) == 0) {
-            IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s: ifx_pcie_cfg_base 0x%p\n", 
-                 __func__, PCIE_CFG_PORT_TO_BASE(pcie_port));
-            /* Otherwise, warning will pop up */
-            io_map_base = ioremap(PCIE_IO_PHY_PORT_TO_BASE(pcie_port),
-                (g_pcie_port_defs[pcie_port].port_to_addr.io_phy_end - g_pcie_port_defs[pcie_port].port_to_addr.io_phy_base) + 1);
-            if (io_map_base == NULL) {
-                IFX_PCIE_PRINT(PCIE_MSG_ERR, "%s io space ioremap failed\n", __func__);
-                return -ENOMEM;
+                register_pci_controller(&g_pcie_port_defs[pcie_port].controller.pcic);
+                /* XXX, clear error status */
+
+                IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s: mem_resource 0x%p, io_resource 0x%p\n", 
+                                  __func__, &g_pcie_port_defs[pcie_port].controller.pcic.mem_resource, 
+                                  &g_pcie_port_defs[pcie_port].controller.pcic.io_resource);
+
+            #ifdef IFX_PCIE_BASIC_ERROR_INT
+                pcie_rc_core_int_init(pcie_port);
+            #endif /* IFX_PCIE_BASIC_ERROR_INT */
             }
-            spin_lock_init(&g_pcie_port_defs[pcie_port].controller.lock);
-            g_pcie_port_defs[pcie_port].controller.pcic.io_map_base = (unsigned long)io_map_base;
-
-            register_pci_controller(&g_pcie_port_defs[pcie_port].controller.pcic);
-            /* XXX, clear error status */
-            IFX_PCIE_PRINT(PCIE_MSG_INIT, "%s: mem_resource 0x%p, io_resource 0x%p\n", 
-                              __func__, &g_pcie_port_defs[pcie_port].controller.pcic.mem_resource, 
-                              &g_pcie_port_defs[pcie_port].controller.pcic.io_resource);
-
-        #ifdef IFX_PCIE_BASIC_ERROR_INT
-            pcie_rc_core_int_init(pcie_port);
-        #endif /* IFX_PCIE_BASIC_ERROR_INT */
         }
     }
 

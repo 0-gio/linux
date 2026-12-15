@@ -159,10 +159,8 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 						"ACM capabilities %02x, "
 						"not really RNDIS?\n",
 						acm->bmCapabilities);
-/* 20140313 AVM/WK: Fix for buggy ZTE rndis modems, ignore buggy descriptor
-**						goto bad_desc;
-*/						
-					}
+					goto bad_desc;
+				}
 			}
 			break;
 		case USB_CDC_UNION_TYPE:

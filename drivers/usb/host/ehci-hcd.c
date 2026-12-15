@@ -90,8 +90,7 @@ static const char	hcd_name [] = "ehci_hcd";
 #define EHCI_IAA_MSECS		10		/* arbitrary */
 #define EHCI_IO_JIFFIES		(HZ/10)		/* io watchdog > irq_thresh */
 #define EHCI_ASYNC_JIFFIES	(HZ/20)		/* async idle timeout */
-#define EHCI_SHRINK_JIFFIES	(DIV_ROUND_UP(HZ, 200) + 1)
-						/* 200-ms async qh unlink delay */
+#define EHCI_SHRINK_FRAMES	5		/* async qh unlink delay */
 
 /* Initial IRQ latency:  faster than hw default */
 static int log2_irq_thresh = 0;		// 0 to 6
@@ -115,12 +114,6 @@ MODULE_PARM_DESC (ignore_oc, "ignore bogus hardware overcurrent indications");
 static unsigned int DBE_count = 0;
 module_param(DBE_count, uint, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC (DBE_count, "AVM Data Buffer Error count");
-#endif
-
-#ifdef CONFIG_MACH_QCA955x
-static unsigned int fatal_counter = 0;
-module_param (fatal_counter, uint, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC (fatal_counter, "number of fatal errors");
 #endif
 
 #define	INTR_MASK (STS_IAA | STS_FATAL | STS_PCD | STS_ERR | STS_INT)
@@ -210,7 +203,10 @@ timer_action(struct ehci_hcd *ehci, enum ehci_timer_action action)
 			break;
 		/* case TIMER_ASYNC_SHRINK: */
 		default:
-			t = EHCI_SHRINK_JIFFIES;
+			/* add a jiffie since we synch against the
+			 * 8 KHz uframe counter.
+			 */
+			t = DIV_ROUND_UP(EHCI_SHRINK_FRAMES * HZ, 1000) + 1;
 			break;
 		}
 		mod_timer(&ehci->watchdog, t + jiffies);
@@ -913,10 +909,6 @@ static int ehci_run (struct usb_hcd *hcd)
 
 static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 {
-#ifdef CONFIG_MACH_QCA955x
-#define STS_RX_OVERFLOW STS_FATAL
-#endif /* CONFIG_MACH_QCA955x */
-
 	struct ehci_hcd		*ehci = hcd_to_ehci (hcd);
 	u32			status, masked_status, pcd_status = 0, cmd;
 #ifdef CONFIG_MACH_QCA955x
@@ -946,18 +938,6 @@ static irqreturn_t ehci_irq (struct usb_hcd *hcd)
 	ehci_writel(ehci, masked_status, &ehci->regs->status);
 	cmd = ehci_readl(ehci, &ehci->regs->command);
 	bh = 0;
-
-#ifdef CONFIG_MACH_QCA955x
-	/* AVM/BC 25.03.2014: Atheros BSP */
-	if (unlikely ((status & STS_RX_OVERFLOW) != 0)) {
-		fatal_counter++;
-		//ehci_dbg(ehci, "Rx Overflow encountered\n");
-		printk(KERN_INFO "%s Rx Overflow encountered\n", __FUNCTION__);
-		ehci_writel(ehci, cmd | CMD_RUN, &ehci->regs->command);
-		status &= ~STS_RX_OVERFLOW;
-		udelay(5);
-	}
-#endif /* CONFIG_MACH_AR934x */
 
 #ifdef	VERBOSE_DEBUG
 	/* unrequested/ignored: Frame List Rollover */
@@ -1083,10 +1063,6 @@ dead:
 	if (pcd_status)
 		usb_hcd_poll_rh_status(hcd);
 	return IRQ_HANDLED;
-
-#ifdef CONFIG_MACH_QCA955x
-#undef STS_RX_OVERFLOW 
-#endif /* CONFIG_MACH_QCA955x */
 }
 
 /*-------------------------------------------------------------------------*/

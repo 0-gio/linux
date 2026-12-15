@@ -81,18 +81,6 @@
 #define IFX_PCIE1_MSI_IR3               INT_NUM_IM1_IRL12
 #define IFX_PCIE1_L3_INT                INT_NUM_IM1_IRL13
 
-#define IFX_PCIE2_INTA                  INT_NUM_IM0_IRL19
-#define IFX_PCIE2_INTB                  INT_NUM_IM1_IRL31
-#define IFX_PCIE2_INTC                  INT_NUM_IM2_IRL17
-#define IFX_PCIE2_INTD                  INT_NUM_IM2_IRL18
-#define IFX_PCIE2_IR                    INT_NUM_IM1_IRL21
-#define IFX_PCIE2_WAKE                  INT_NUM_IM1_IRL23
-#define IFX_PCIE2_MSI_IR0               INT_NUM_IM2_IRL12
-#define IFX_PCIE2_MSI_IR1               INT_NUM_IM2_IRL13
-#define IFX_PCIE2_MSI_IR2               INT_NUM_IM2_IRL14
-#define IFX_PCIE2_MSI_IR3               INT_NUM_IM2_IRL15
-#define IFX_PCIE2_L3_INT                INT_NUM_IM2_IRL30
-
 #define IFX_VOICE_DFE0_CH0_RX           INT_NUM_IM4_IRL12
 #define IFX_VOICE_DFE0_CH0_TX           INT_NUM_IM4_IRL13
 #define IFX_VOICE_DFE0_CH0_GP           INT_NUM_IM0_IRL31
@@ -208,12 +196,6 @@
 #define IFX_USB1_OCIR                   INT_NUM_IM1_IRL24   //  same as IFX_DSL_AFEOVL_IR
 #define IFX_USB_INT                     IFX_USB0_IR
 #define IFX_USB_OC_INT                  IFX_USB0_OCIR
-
-#if defined(CONFIG_SMP)
-#define IFX_USB0_IR_SOFT                INT_NUM_IM0_IRL24
-#define IFX_USB1_IR_SOFT                INT_NUM_IM0_IRL25
-#define IFX_USBX_IR_SOFT_CPU            0
-#endif
 
 #define IFX_WDT_AEIR                    INT_NUM_IM4_IRL24
 

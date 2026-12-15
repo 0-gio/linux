@@ -10,20 +10,16 @@
 #if defined(CONFIG_VR9)
 static DEFINE_SPINLOCK(ifx_yield_lock);
 /*--------------------------------------------------------------------------------*\
- * ret: old status (0/1)
 \*--------------------------------------------------------------------------------*/
-int ifx_yield_en(unsigned int reg, unsigned int bit, unsigned int on) {
+void ifx_yield_en(unsigned int reg, unsigned int bit, unsigned int on) {
     unsigned long flags;
-	unsigned int value;
     spin_lock_irqsave(&ifx_yield_lock, flags);
-	value = (*IFX_YIELDEN(reg) >> bit) & 0x1;
     if(on) {
         *IFX_YIELDEN(reg) |= 0x1 << (bit);
     } else {
         *IFX_YIELDEN(reg) &= ~(0x1 << (bit));
     }
     spin_unlock_irqrestore(&ifx_yield_lock, flags);
-	return value;
 }
 EXPORT_SYMBOL(ifx_yield_en);
 #endif /*--- #if defined(CONFIG_VR9) ---*/

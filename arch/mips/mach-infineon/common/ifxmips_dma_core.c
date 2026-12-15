@@ -76,10 +76,10 @@
 #define DMA_MAJOR 						250
 #define IFX_DMA_DRV_MODULE_NAME         "ifxmips_dma_core"
 #define IFX_DRV_MODULE_VERSION          "1.0.17"
-/*--- #define DEBUG_IFX_DMA                   1 ---*/
+#define DEBUG_IFX_DMA                   0
 
 static char version[] __devinitdata =
-        IFX_DMA_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " ";
+        IFX_DMA_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
 
 static struct proc_dir_entry*           g_dma_dir;
 static u64*                             g_desc_list;
@@ -125,7 +125,7 @@ _dma_channel_info dummy_chan;
 \*----------------------------------------------------------------*/
 int dma_verbose = 0;
 module_param(dma_verbose, int, S_IRUSR | S_IWUSR);
-#define dbg_verbose(format, arg...)  do { if ( unlikely( dma_verbose ) ) printk(KERN_ERR "[%s]: " format "\n", __FUNCTION__, ##arg); } while ( 0 )
+#define dbg_verbose(format, arg...)  do { if ( unlikely( dma_verbose ) ) printk(KERN_INFO "[%s]: " format "\n", __FUNCTION__, ##arg); } while ( 0 )
 
 #else /*--- #if defined(DEBUG_IFX_DMA) ---*/
 
@@ -152,7 +152,7 @@ static void do_dma_fix(unsigned long chan_no)
             IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNICR_REG) | (1 << chan_no)), IFX_DMA_IRNICR_REG);
             ++g_dma_fix_counter;
             tmp2 = IFX_REG_R32(IFX_DMA_CS_REG);
-            dbg_verbose( "sending pseudo-IRQ for channel %ld", chan_no);
+            dbg_verbose( "sending pseudo-IRQ for channel %d", chan_no);
             if(tmp2 != chan_no){
                 dbg_verbose( " ***!!!*** IFX_DMA_CS_REG changed to %d ***!!!***", tmp2);
             }
@@ -456,13 +456,13 @@ static void close_chan(_dma_channel_info* pCh) {
     int chan_no = (int)(pCh - dma_chan);
     unsigned int tmp;
     unsigned int cctrl_reg_val;
-    unsigned long _ilockflags;                     \
+    unsigned long __ilockflags;                     \
 
     dbg_verbose( "chan: %d\n", chan_no );
 
     // we need this lock to protect us against
     // shutting down while only some fragments have been sent so far
-    spin_lock_irqsave(&(pCh->irq_lock), _ilockflags);
+    spin_lock_irqsave(&(pCh->irq_lock), __ilockflags);
 
 //    DMA_IRQ_LOCK(pCh);
     DMA_IRQ_SPIN_LOCK(&dummy_chan);
@@ -489,7 +489,7 @@ static void close_chan(_dma_channel_info* pCh) {
         dump_stack();
     }
 
-    spin_unlock_irqrestore(&(pCh->irq_lock), _ilockflags);
+    spin_unlock_irqrestore(&(pCh->irq_lock), __ilockflags);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -500,7 +500,7 @@ static void reset_chan(_dma_channel_info* pCh) {
     int chan_no = (int)(pCh - dma_chan);
     int i;
 
-    //    DMA_IRQ_LOCK(pCh);
+//    DMA_IRQ_LOCK(pCh);
     DMA_IRQ_SPIN_LOCK(&dummy_chan);
 
     g_dma_int_status &= ~(1 << chan_no);
@@ -536,7 +536,7 @@ static void reset_chan(_dma_channel_info* pCh) {
     /* TODO: Reset DMA descriptors (free buffer, reset owner bit, allocate new buffer) */
 
     //    DMA_IRQ_UNLOCK(pCh);
-    DMA_IRQ_SPIN_UNLOCK(&dummy_chan);
+        DMA_IRQ_SPIN_UNLOCK(&dummy_chan);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1768,7 +1768,7 @@ EXPORT_SYMBOL(tx_channels_busy);
  * Update current descriptor position
  * If the channel is not open, then it will open.
 \*------------------------------------------------------------------------------------------*/
-int dma_device_write(struct dma_device_info* dma_dev, const unsigned char* dataptr, int len_sop_eop_lock, void* opt, int tx_chan_no) {
+int dma_device_write(struct dma_device_info* dma_dev, unsigned char* dataptr, int len_sop_eop_lock, void* opt, int tx_chan_no) {
     unsigned int tmp, reg_val, list_full = 0;
     _dma_channel_info* pCh;
 
@@ -2846,7 +2846,6 @@ static int map_dma_chan(_dma_chan_map* map) {
             dma_chan[j].prev_desc       		= 0;
             dma_chan[j].req_irq_to_free			= -1;
             dma_chan[j].dur                     = 0;
-            spin_lock_init(&dma_chan[j].irq_lock);
         }
 
         for (j = 0; j < MAX_DMA_CHANNEL_NUM; j++) {

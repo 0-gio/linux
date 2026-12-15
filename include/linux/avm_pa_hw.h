@@ -111,7 +111,6 @@ struct avm_pa_egress {
          u8                        cpmac_prio;
          u16                       tc_index;
          u32                       priority;
-         u32                       hw_priority;
 		 u8                        cb[48];
       } output;
       struct avm_pa_localinfo {
@@ -184,7 +183,6 @@ struct avm_pa_session {
 #define AVM_PA_HW_FEATURE_DSLITE    0x00000001
 #define AVM_PA_HW_FEATURE_6TO4      0x00000002
 #define AVM_PA_HW_FEATURE_L2TP      0x00000004
-#define AVM_PA_HW_FEATURE_GRE       0x00000008
 
 #define ALLOC_VIRT_DEV_FAILED         -1
 #define FREE_VIRT_DEV_FAILED          -1
@@ -228,9 +226,6 @@ struct avm_hardware_pa {
     int  (*free_rx_channel)(avm_pid_handle pid_handle);
     int  (*free_tx_channel)(avm_pid_handle pid_handle);
     int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
-
-    /* telephon state */
-    void (*telephony_state)(int active);
 };
 
 void avm_pa_register_hardware_pa( struct avm_hardware_pa *pa_functions );

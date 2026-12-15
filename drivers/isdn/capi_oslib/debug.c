@@ -308,18 +308,13 @@ void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data) {
 int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *read_buffer, size_t max_read_length, loff_t *read_pos) {
     static struct _capi_oslib_open_data *O = NULL;
     static char Buffer[1024];
-    int len;
-	unsigned int maxlen = sizeof(Buffer);
-	char *p = Buffer;
+    unsigned int len;
 
     if(*read_pos == (loff_t)0) {
         extern struct capi_pipe CapiReceivePipe;
         O = first_open_data;
         DEB_INFO("[dump] first (0x%p)\n", O);
-        len = snprintf(p, maxlen, "[Capi] Pipe=%s\n", Capi_Pipe_Status(&CapiReceivePipe));
-		if(len > 0) {
-			p += len, maxlen -= len;
-		}
+        sprintf(Buffer, "[Capi] Pipe=%s\n", Capi_Pipe_Status(&CapiReceivePipe));
         goto copy_to_user_appl;
     }
 
@@ -339,20 +334,14 @@ int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *r
     } else {
         struct _ApplData *A;
         unsigned int MapperId = Appl_Find_ApplId(O->mode, O->ApplId);
-        len = snprintf(p, maxlen , "O->ApplId %u ---> MapperId %u\n", O->ApplId, MapperId);
-		if(len > 0) {
-			p += len, maxlen -= len;
-		}
+        sprintf(Buffer + strlen(Buffer), "O->ApplId %u ---> MapperId %u\n", O->ApplId, MapperId);
         if(MapperId) {
             A = &ApplData[MapperId - 1];
-            len = snprintf(p, maxlen, "%s\n", Appl_PrintOneAppl(A));
-			if(len > 0) {
-				p += len, maxlen -= len;
-			}
+            sprintf(Buffer + strlen(Buffer), "%s\n", Appl_PrintOneAppl(A));
         }
     }
 
-    len = snprintf(p, maxlen, 
+    sprintf(Buffer + strlen(Buffer), 
             "[ApplId %u] LastErr %s Mode=%s Pipe=%s\n"
             "B3BlockSize=%u B3WindowSize=%u MaxNCCIs=%u MessageBufferSize=%u\n",
             O->ApplId, 
@@ -360,17 +349,15 @@ int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *r
             capi_source_name[O->mode],
             O->read_pipe ?  Capi_Pipe_Status(O->read_pipe) : "no pipe",
             O->B3BlockSize, O->B3WindowSize, O->MaxNCCIs, O->MessageBufferSize);
-	if(len > 0) {
-		p += len, maxlen -= len;
-	}
+
     DEB_INFO("O(%p) -> next (%p)\n", O, O->next);
 
     O = O->next;
 
 copy_to_user_appl:
 
-    len = p - Buffer;
-    len = min(max_read_length, (size_t)len);
+    len = strlen(Buffer);
+    len = min(max_read_length, len);
 
     len -= copy_to_user(read_buffer, Buffer, len);
 

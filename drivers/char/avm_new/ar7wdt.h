@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_AVM_WATCHDOG
 #ifndef _AR7WDT_H_
 #define _AR7WDT_H_
 
@@ -67,4 +66,3 @@ int write_disable_reg(unsigned int disable_value);
 
 
 #endif /*--- #ifndef _AR7WDT_H_ ---*/
-#endif /* CONFIG_AVM_WATCHDOG */

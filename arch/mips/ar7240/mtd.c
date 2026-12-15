@@ -525,7 +525,7 @@ static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info * ar7240_urlader_mtd;
 
-void ar7240_mtd_add_notifier(struct mtd_info *mtd) {
+void __init ar7240_mtd_add_notifier(struct mtd_info *mtd) {
 	extern int tffs_mtd[2];
 	extern struct mtd_info *mtd_table[MAX_MTD_DEVICES];
     int i, index;
@@ -593,7 +593,7 @@ void __init ar7240_mtd_rm_notifier(struct mtd_info *mtd) {
     printk("[ar7240_mtd_rm_notifier] ignore %s\n", mtd->name);
 }
 
-struct mtd_notifier ar7240_mtd_notifier = {
+struct mtd_notifier __initdata ar7240_mtd_notifier = {
     add: ar7240_mtd_add_notifier,
     remove: ar7240_mtd_rm_notifier
 };

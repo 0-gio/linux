@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.11 ***/
+/*** LED-Events Version 2.10 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 11
+#define LED_EVENT_SUBVERSION 10
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -115,7 +115,6 @@ enum _led_event {
 	event_wlan_stopping = 153,
 	event_wlan_configuring = 154,
 	event_wlan_dfs_starting = 155,
-	event_wlan_error = 156,
 	event_wlan_device_init = 157,
 	event_wlan_device_present = 158,
 	event_wlan_device_gone = 159,

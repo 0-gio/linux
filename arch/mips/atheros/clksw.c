@@ -858,7 +858,7 @@ unsigned int cpu_set_clock(unsigned int freq_new) {
     PRINTD("[%s:%d] set bypass\n", __FUNCTION__, __LINE__);
 	val = ath_reg_rd(ATH_CPU_DDR_CLOCK_CONTROL);
 	val &= ~CPU_DDR_CLOCK_CONTROL_CPU_PLL_BYPASS_MASK;
-	val |= CPU_DDR_CLOCK_CONTROL_CPU_PLL_BYPASS_SET(1);
+	val |= CPU_DDR_CLOCK_CONTROL_CPU_PLL_BYPASS_SET(RANGE);
 	ath_reg_wr(ATH_CPU_DDR_CLOCK_CONTROL, val);
 	udelay(10);
 

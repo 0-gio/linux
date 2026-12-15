@@ -240,7 +240,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_pwr_en0",
         .value  =  IFX_GPIO_USB_VBUS1, /*--- => 50 ---*/
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
+            .module_id = IFX_GPIO_MODULE_USB,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
@@ -248,7 +248,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_pwr_en1",
         .value  =  IFX_GPIO_USB_VBUS2, /*--- => 51 ---*/
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
+            .module_id = IFX_GPIO_MODULE_USB,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },

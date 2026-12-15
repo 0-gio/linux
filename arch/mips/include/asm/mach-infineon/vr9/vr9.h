@@ -114,40 +114,8 @@
 #define IFX_RCU_USB_AFE_CFG_1B                  ((volatile u32*)(IFX_RCU + 0x003C))
 #define IFX_RCU_USB_AFE_CFG_2A                  ((volatile u32*)(IFX_RCU + 0x0040))
 #define IFX_RCU_USB_AFE_CFG_2B                  ((volatile u32*)(IFX_RCU + 0x0044))
-
-/* RCU_RST_REQ2 */
 #define IFX_RCU_SLIC_USB_RST_REQ                ((volatile u32*)(IFX_RCU + 0x0048))
-#define IFX_RCU_RST_REQ2                        ((volatile u32*)(IFX_RCU + 0x0048))
 
-#define IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT        7
-#define IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT_COUNT  1
-#define IFX_RCU_SLIC_USB_RST_GPHY0_SR            IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT,\
-                                                 IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT_COUNT
-
-#define IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT        6
-#define IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT_COUNT  1
-#define IFX_RCU_SLIC_USB_RST_GPHY1_SR            IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT,\
-               
-
-#define IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT        5
-#define IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT_COUNT  1
-#define IFX_RCU_SLIC_USB_RST_USB_PHY1            IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT,\
-                                                 IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT_COUNT
-
-#define IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT        4
-#define IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT_COUNT  1
-#define IFX_RCU_SLIC_USB_RST_USB_PHY0            IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT,\
-                                                 IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT_COUNT
-
-#define IFX_RCU_SLIC_USB_RST_S2_REQ_BIT          1
-#define IFX_RCU_SLIC_USB_RST_S2_REQ_BIT_COUNT    1
-#define IFX_RCU_SLIC_USB_RST_S2_REQ              IFX_RCU_SLIC_USB_RST_S2_REQ_BIT,\
-                                                 IFX_RCU_SLIC_USB_RST_S2_REQ_BIT_COUNT
-
-#define IFX_RCU_SLIC_USB_RST_S1_REQ_BIT          0
-#define IFX_RCU_SLIC_USB_RST_S1_REQ_BIT_COUNT    1
-#define IFX_RCU_SLIC_USB_RST_S1_REQ              IFX_RCU_SLIC_USB_RST_S1_REQ_BIT,\
-                                                 IFX_RCU_SLIC_USB_RST_S1_REQ_BIT_COUNT
 /* AHB Endian Register */
 #define IFX_RCU_AHB_ENDIAN                      ((volatile u32*)(IFX_RCU + 0x004C))
 
@@ -527,10 +495,6 @@ enum {
 /***GPHY Configuration Registers**/
 #define IFX_GPHY0_CFG                           ((volatile u32*)(IFX_CGU + 0x004C))
 #define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
-
-#define IFX_SPI                                 (KSEG1 | 0x1E100800)
-#define IFX_SPI_SIZE                            0x100
-
 #define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
 #define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
 #define IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK      0x00000040

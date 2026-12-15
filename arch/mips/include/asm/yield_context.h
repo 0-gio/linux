@@ -41,11 +41,6 @@ int request_yield_handler(int signal, int (*yield_handler)(int signal, void *ref
 int free_yield_handler(int signal, void *ref);
 
 /*--------------------------------------------------------------------------------*\
- * tell me if we in any yield instead linux context
-\*--------------------------------------------------------------------------------*/
-int is_yield_context(void);
-
-/*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void disable_yield_handler(int signal);
 void enable_yield_handler(int signal);

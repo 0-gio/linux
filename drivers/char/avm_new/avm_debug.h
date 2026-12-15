@@ -26,4 +26,12 @@
 int __init avm_debug_init(void);
 void avm_debug_cleanup(void);
 
+/*--------------------------------------------------------------------------------*\
+ * Das Led-Modul ist komplett ausgelagert worden, so ist es nun notwendig
+ * den Profiler ebenfalls anders anzusteuern:
+ * echo profiler <val> >/dev/debug
+\*--------------------------------------------------------------------------------*/
+void __init avm_profiler_init(void);
+void avm_profiler_exit(void);
+
 #endif/*--- #ifndef _AVM_DEBUG_H_ ---*/

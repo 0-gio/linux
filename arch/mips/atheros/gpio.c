@@ -29,8 +29,10 @@
 
 
 struct _hw_gpio_irqhandle *ath_avm_gpio_first_handle;
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
 static struct _gpio_function *current_gpio_table;
 static unsigned int current_gpio_table_size;
+#endif
 unsigned int ath_gpio_int_both_edge;
 unsigned int ath_gpio_int_active_low;
 unsigned int ath_gpio_shiftreg_size = 0;
@@ -396,7 +398,7 @@ static inline void ath_avm_gpio_inoutfunction_set(unsigned int gpio_pin, int fun
     __gpio_infunction_set(gpio_pin, func & 0xFFFF);
     __gpio_outfunction_set(gpio_pin, func >> 16);
 }
-#endif  /*--- #if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) ---*/
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -446,26 +448,21 @@ void ath_avm_gpio_init_functions(void)
 
         switch (current_gpio_table[pin].dir) {
             case GPIO_INPUT_PIN:
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
                 ath_avm_gpio_infunction_set(pin, current_gpio_table[pin].func);
-#endif
                 ath_gpio_config_input(pin);
                 break;
             case GPIO_OUTPUT_PIN:
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
                 ath_avm_gpio_outfunction_set(pin, current_gpio_table[pin].func);
-#endif
                 ath_gpio_config_output(pin);
                 break;
             case GPIO_OUTPUT_INPUT_PIN:
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
                 ath_avm_gpio_inoutfunction_set(pin, current_gpio_table[pin].func);
-#endif
                 ath_gpio_config_output(pin);
                 break;
         }
     }
 }
+#endif  /*--- #if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -499,7 +496,6 @@ void ath_gpio_shift_register_load(unsigned int mask, unsigned int values) {
         else
             gpio_ath_reg_wr(ATH_GPIO_CLEAR, din);
         gpio_ath_reg_wr(ATH_GPIO_SET, clk);
-        udelay(1);
         wmb();
     }
 
@@ -758,9 +754,9 @@ int ath_avm_gpio_init(void){
     printk("[%s]\n", __FUNCTION__);
     /*--- ath_avm_gpio_dump_registers(__func__); ---*/
     ath_avm_gpio_first_handle = NULL;
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
     ath_avm_gpio_init_functions();
 
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
     avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_clk", &ath_gpio_shiftreg_clk_pin, NULL);
     avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_din", &ath_gpio_shiftreg_din_pin, NULL);
     avm_get_hw_config(AVM_HW_CONFIG_VERSION, "shift_register_size", &ath_gpio_shiftreg_size, NULL);
@@ -773,10 +769,6 @@ int ath_avm_gpio_init(void){
     if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_peregrine_reset", &gpio, NULL) == 0) {
         printk("Peregrine out of reset\n");
         ath_avm_gpio_out_bit(gpio, 1); /*--- disable RESET ---*/
-    }
-
-    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb_reset", &gpio, NULL) == 0) {
-        ath_avm_gpio_out_bit(gpio, 0); /*--- enable RESET ---*/
     }
 
 #endif

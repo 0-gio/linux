@@ -418,12 +418,8 @@ static void mcgroupmember_timer_handler(unsigned long arg)
 			if (*pp == needle) {
 			   *pp = needle->next;
                mcgroupmember_free(grp, needle, "timed out");
-			   if (grp->members == 0) {
-#ifdef CONFIG_AVM_PA
-                  avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
+			   if (grp->members == 0)
 				  mcgroup_del(grp->group, 0);
-			   }
 		       else
 		          calc_routes(grp);
 			   goto out;
@@ -447,7 +443,6 @@ static int mcgroupmember_change(struct mcgroup *grp,
 {
    struct mcgroupmember *p, **pp;
    char buf[128];
-   int flush = 0;
 
    for (pp = &grp->members; (p = *pp) != 0;  pp = &p->next) {
 	  if (p->drv == drv && memcmp(p->ethaddr, ethaddr, ETH_ALEN) == 0) {
@@ -456,7 +451,6 @@ static int mcgroupmember_change(struct mcgroup *grp,
 	        printk(KERN_DEBUG "mcfw: %u.%u.%u.%u now on other port %s:%d->%d\n",
 			                   NIPQUAD(p->ipaddr), drv->name, p->port, port);
 			p->port = port;
-		    flush = 1;
 		 }
 		 if (p->ipaddr != ipaddr) {
             if (mcfwglob.debug)
@@ -464,7 +458,6 @@ static int mcgroupmember_change(struct mcgroup *grp,
 			                   NIPQUAD(p->ipaddr), NIPQUAD(ipaddr),
 							   drv->name, p->port);
 		    p->ipaddr = ipaddr;
-		    flush = 1;
 		 }
 		 break;
 	  }
@@ -490,10 +483,6 @@ static int mcgroupmember_change(struct mcgroup *grp,
 		 default:
             return -1;
 	  }
-
-#ifdef CONFIG_AVM_PA
-      avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
 
 	  if (mode == MCAST_INCLUDE && n == 0) {
          if (mcfwglob.debug)
@@ -556,9 +545,7 @@ static int mcgroupmember_change(struct mcgroup *grp,
    }
 
    if (p->filter.mode == MCAST_INCLUDE && p->filter.n == 0) {
-#ifdef CONFIG_AVM_PA
-      avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
+
 	  *pp = p->next;
 	  mcgroupmember_free(grp, p, "deleted");
 	  if (grp->members == 0)
@@ -567,9 +554,6 @@ static int mcgroupmember_change(struct mcgroup *grp,
          calc_routes(grp);
 
    } else {
-#ifdef CONFIG_AVM_PA
-      if (flush) avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
 
 	  p->checking = 0;
 	  calc_routes(grp);
@@ -929,9 +913,6 @@ static void mcgroup_checking_timer_handler(unsigned long arg)
 	  }
 	  if (changed) {
 		 if (grp->members == 0) {
-#ifdef CONFIG_AVM_PA
-            avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
             mcgroup_del(grp->group, 0);
 		 } else {
 		    calc_routes(grp);
@@ -1326,9 +1307,6 @@ static struct mcsourcedata {
    atomic_t                        index;
    struct encapdesc               *descs;
    struct mcfw_iface_rx_statistic  stat;
-#ifdef CONFIG_AVM_PA
-   struct avm_pa_dev_info         *devinfo;
-#endif
 } mcsourcedata[MCFW_MAXSOURCE];
 
 /* --------------------------------------------------------------------- */
@@ -1467,22 +1445,6 @@ int mcfw_multicast_forward_ethernet_add(int id,
    return -1;
 }
 
-#ifdef CONFIG_AVM_PA
-int mcfw_set_avm_pa_dev_info(int id, struct avm_pa_dev_info *devinfo)
-{
-   unsigned long flags;
-   if (id >= 0 && id < MCFW_MAXSOURCE) {
-      struct mcsourcedata *dp = &mcsourcedata[id];
-      spin_lock_irqsave(&mcfwglob.group_lock, flags);
-	  dp->devinfo = devinfo;
-      spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
-	  return 0;
-   }
-   printk(KERN_ERR "mcfw: set avm pa dev info: id %d out of range\n", id);
-   return -1;
-}
-#endif
-
 void mcfw_multicast_get_statistic(struct mcfw_statistic *p, int reset)
 {
    unsigned long flags;
@@ -1579,6 +1541,10 @@ static int mcfw_multicast_forward(int sourceid,
    source = mcsource_find_or_add(grp, iph->saddr);
    if (source == 0 || source->nroutes == 0)
 	  goto drop;
+
+#ifdef CONFIG_AVM_PA
+   avm_pa_do_not_accelerate(skb);
+#endif
 
    mcfw_counter_add(skb, &statp->forwarded);
 
@@ -1693,11 +1659,6 @@ int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
    }
    if (!iph)
 	  return 0;
-
-#if defined(CONFIG_AVM_PA)
-   if (dp->devinfo)
-      avm_pa_dev_vpid_snoop_receive(dp->devinfo, skb);
-#endif
    return mcfw_multicast_forward(id, skb, iph, &p->stat);
 }
 
@@ -1710,10 +1671,6 @@ int mcfw_multicast_forward_ip(int id, struct sk_buff *skb)
 	  return 0;
 
    dp = &mcsourcedata[id];
-#if defined(CONFIG_AVM_PA)
-   if (dp->devinfo)
-      avm_pa_dev_vpid_snoop_receive(dp->devinfo, skb);
-#endif
    return mcfw_multicast_forward(id, skb, iph, &dp->stat);
 }
 
@@ -1797,9 +1754,6 @@ void mcfw_netdriver_unregister(struct mcfw_netdriver *drv)
 			}
 		 }
          if (grp->members == 0) {
-#ifdef CONFIG_AVM_PA
-            avm_pa_flush_multicast_sessions_for_group(grp->group);
-#endif
             mcgroup_del(grp->group, 0);
          } else {
             calc_routes(grp);
@@ -1818,7 +1772,6 @@ EXPORT_SYMBOL(mcfw_multicast_forward_alloc_id);
 EXPORT_SYMBOL(mcfw_multicast_forward_free_id);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_add);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_del);
-EXPORT_SYMBOL(mcfw_set_avm_pa_dev_info);
 EXPORT_SYMBOL(mcfw_multicast_get_iface_statistic);
 EXPORT_SYMBOL(mcfw_multicast_get_statistic);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet);

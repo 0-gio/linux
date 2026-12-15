@@ -208,7 +208,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_pwr_en0",
         .value  =  IFX_GPIO_USB_VBUS2,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
+            .module_id = IFX_GPIO_MODULE_USB,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
@@ -216,7 +216,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_fault_det0",
         .value  =  9,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
+            .module_id = IFX_GPIO_MODULE_USB,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
         }
     },
@@ -286,7 +286,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
      * PCIE / WLAN / Ext. WASP
     \*--------------------------------------------------------------------------------------*/
     {
-        .name   = "gpio_avm_pcie_reset0",
+        .name   = "gpio_avm_pcie_reset",
         .value  = 21,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -294,6 +294,8 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET 
         }
     },
+
+
 
 
     {   .name   = NULL }

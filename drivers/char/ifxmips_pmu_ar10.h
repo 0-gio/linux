@@ -16,7 +16,7 @@
 #define IFXMIPS_PMU_AR10_H
 
 #define IFX_PMU_MODULE_ID_IDX_MIN  IFX_PMU_MODULE_USB0_PHY
-#define IFX_PMU_MODULE_ID_IDX_MAX  IFX_PMU_MODULE_PCIE2_CTRL
+#define IFX_PMU_MODULE_ID_IDX_MAX  IFX_PMU_MODULE_MSI1
 
 static ifx_pmu_t g_ifx_pmu = {
     .pmu_pwdcr[0]  = IFX_PMU_CLKGCR1_A,
@@ -69,11 +69,7 @@ static ifx_pmu_t g_ifx_pmu = {
                     {IFX_PMU_MODULE_PDI0, IFX_PMU_MODULE_PDI0, 0, "PDI0",      1},
                     {IFX_PMU_MODULE_MSI0, IFX_PMU_MODULE_MSI0, 0, "MSI0",      1},
                     {IFX_PMU_MODULE_DDR_CKE, IFX_PMU_MODULE_DDR_CKE, 0, "DDR_CKE",  0},
-                    {IFX_PMU_MODULE_MSI1, 53, 0, "MSI1",      1},
-                    {IFX_PMU_MODULE_MSI2, 59, 0, "MSI2",      1},
-                    {IFX_PMU_MODULE_PDI2, 58, 0, "PDI2",      1},
-                    {IFX_PMU_MODULE_PCIE2_PHY, 74, 0, "PCIE2-PHY",         1},
-                    {IFX_PMU_MODULE_PCIE2_CTRL, 57, 0, "PCIE2-CTRL",         1},
+                    {IFX_PMU_MODULE_MSI1, 53, 0, "MSI1",         1},
                     },
 };
 #ifdef CONFIG_IFX_PMU_POWER_GATING

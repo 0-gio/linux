@@ -9,7 +9,7 @@ fi
 
 for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     dest=${i%.$KERNEL_CLASS}
-    source="${i##*/}"
+    source="`pwd`/$i"
     rm -f $dest
     ln -fvs $source $dest
 done

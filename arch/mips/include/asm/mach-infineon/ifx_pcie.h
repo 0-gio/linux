@@ -30,7 +30,6 @@
 typedef struct ifx_pcie_controller {
 	struct pci_controller   pcic; /*!<  PCI controller information used as system specific information */
 	const u32   port;             /*!< RC specific, per host bus information, port 0 -- RC 0, port 1 -- RC1 */
-    spinlock_t  lock;
 } ifx_pci_ctrl_t;
 
 /** Structure used to specify interrupt source so that EP can assign unique interruot to it */

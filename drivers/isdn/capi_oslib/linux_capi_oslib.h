@@ -76,17 +76,11 @@ void os_trigger_scheduler(void);
 void os_disable_scheduler (void);
 void os_enable_scheduler (void);
 
-#if 0
-unsigned long EnterCritical (void);
-unsigned long _EnterCritical (char *, int);
-void LeaveCritical (unsigned long);
-void _LeaveCritical (unsigned long, char *, int);
-#else
 void EnterCritical (void);
 void _EnterCritical (char *, int);
 void LeaveCritical (void);
 void _LeaveCritical (char *, int);
-#endif
+
 /*--------------------------------------------------------------------------------*\
  * only for test
 \*--------------------------------------------------------------------------------*/

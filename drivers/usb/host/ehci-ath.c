@@ -128,18 +128,6 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 		}
 	}
 
-	/* == AVM/BC 20140108 activate EM28174 (DVB Rep.) == */
-	{
-		int pin, ret;
-		enum _avm_hw_param param;
-
-		//check if "em28174_reset" is present
-		ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_em28174_reset", &pin, &param);
-		if(ret == 0) {
-			avm_gpio_out_bit(pin, 1);
-		}
-	}
-
 	return ret;
 }
 

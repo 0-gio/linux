@@ -1,6 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
  *   
- *   Copyright (C) 2014 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2004 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -37,16 +37,8 @@ extern unsigned char *tffs_fs_key;
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6)
-#include "linux/avm_event.h"
-#if defined(CONFIG_ARCH_GEN3)
-#define CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE
-#elif defined(CONFIG_MACH_PUMA6)
-#define CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK
-#endif
-#endif/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 extern unsigned int tffs_panic_mode;
-#if defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6))
+#if defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 #define SPI_PANIC_LOG
 #endif
 
@@ -110,7 +102,6 @@ struct _tffs_open {
     unsigned int init_flag;
     unsigned int id;
     unsigned int panic_mode;
-    unsigned int kernel_context;    /*--- set kernel_context: only used for tffs_read  ---*/
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;
@@ -151,14 +142,6 @@ void tffs_unlock(void);
 #ifdef CONFIG_PROC_FS
 int tffs_read_proc ( char *page, char **start, off_t off,int count, int *eof, void *data_unused);
 int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, void *data);
-
-/*--------------------------------------------------------------------------------*\
- * collect statistic value
- * id:  TFFS-ID
- * len: written/read len
- * mode: 0: read 1: write
-\*--------------------------------------------------------------------------------*/
-void tffs_write_statistic(unsigned int id, unsigned int len, unsigned int mode);
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
 
 /*------------------------------------------------------------------------------------------*\

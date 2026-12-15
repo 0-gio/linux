@@ -4,7 +4,6 @@
  * die /dev/debug-Schnittstelle
 \*--------------------------------------------------------------------------------*/
 #include <linux/types.h>
-#include <linux/version.h>
 #include <stdarg.h>
 
 /*--------------------------------------------------------------------------------*\
@@ -12,21 +11,6 @@
 \*--------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...);
 int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker);
-
-extern __printf(1, 2) __cold
-int printk_avm(const char *format, ...);
-
-extern __printf(1, 0) __cold
-int vprintk_avm(const char *format, va_list args);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
-static __printf(1, 2)
-int (*printk_linux)(const char *format, ...)
-	__attribute__((weakref, alias("__printk")));
-#endif
-
-extern void avm_debug_disable_avm_printk(void);
-extern void avm_debug_enable_avm_printk(void);
 
 /*-------------------------------------------------------------------------------------*\
  * Debug-Funktion am Treiber anmelden

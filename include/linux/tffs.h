@@ -32,10 +32,7 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Minor ID's  (0x0001 - 0x00FF)
     \*-------------------------------------------------------------------------------------*/
-        /*--- 0x0050 bis 0x005C ist reserviert ---*/
-    FLASH_FS_ID_CRASH2_LOG        = 0x005D,   
-    FLASH_FS_ID_PANIC2_LOG        = 0x005E,   
-    FLASH_FS_ID_CRASH_LOG         = 0x005F,   
+        /*--- 0x0050 bis 0x005F ist reserviert ---*/
     FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
@@ -197,7 +194,6 @@ enum _tffs_id {
     FLASH_FS_ID_USBGSMCFG           = 0xD8,   /* /var/flash/usbgsm.cfg */
     FLASH_FS_ID_PLCPIB              = 0xD9,   /* /var/flash/plc.pib, Konfig fuer Produkte mit internem Powerline ohne eigenen Flash */
     FLASH_FS_ID_MODULE_MEMORY       = 0xDA,   /* /var/flash/modulemem, Modulspeicherinfo */
-    FLASH_FS_ID_DVBCFG              = 0xDB,   /* /var/flash/dvb.cfg, Konfig fuer DVB: Senderliste und Konfig fuer TV */
 
 
 
@@ -637,8 +633,10 @@ extern unsigned int TFFS_Cleanup(void *);
 extern unsigned int TFFS_Info(void *, unsigned int *);
 extern unsigned char *TFFS_Read_Buffer(void *, unsigned int **);
 extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
+void tffs_panic_log_open(void);
+void tffs_panic_log_close(void);
+extern void tffs_panic_log_write(char *buffer, unsigned int len);
 extern unsigned int tffs_panic_log_suppress;
-void tffs_panic_log_printkbuf(void);
 void tffs_panic_log_register_spi(void);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 

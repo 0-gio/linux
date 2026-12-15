@@ -761,8 +761,8 @@ static ssize_t do_tcp_sendpages(struct sock *sk, struct page **pages, int poffse
 	long timeo = sock_sndtimeo(sk, flags & MSG_DONTWAIT);
 
 #if defined(CONFIG_AVM_SCATTER_GATHER)
-    int send_entire_page = (psize == PAGE_SIZE );
-    int socket_is_corked = (tp->nonagle&TCP_NAGLE_CORK);
+	int send_entire_page = (psize == PAGE_SIZE );
+	int socket_is_corked = (tp->nonagle&TCP_NAGLE_CORK);
 #endif
 
 	/* Wait for a connection to finish. */
@@ -860,19 +860,19 @@ wait_for_memory:
 out:
 
 #if defined(CONFIG_AVM_SCATTER_GATHER)
-    if ((copied && !(flags & MSG_SENDPAGE_NOTLAST) && !avm_scatter_gather_optimization) ||
-        (copied && !send_entire_page) ||
-        (copied && !socket_is_corked) ){
-        /*
-         * CBU@AVM:
-         * This is a performance optimization for small instruction cache CPUs
-         * It seems to be save to skip tcp_push here, as __tcp_push_pending_frames
-         * is also called by:
-         *      (1) tcp_rcv_established
-         *      (2) tcp_fin handler
-         */
+	if ((copied && !avm_scatter_gather_optimization) ||
+	    (copied && !send_entire_page) ||
+	    (copied && !socket_is_corked) ){
+	    /*
+	     * CBU@AVM:
+	     * This is a performance optimization for small instruction cache CPUs
+	     * It seems to be save to skip tcp_push here, as __tcp_push_pending_frames
+	     * is also called by:
+	     *      (1) tcp_rcv_established
+	     *      (2) tcp_fin handler
+	     */
 #else
-	if (copied && !(flags & MSG_SENDPAGE_NOTLAST)){
+	if (copied){
 #endif
 
 		tcp_push(sk, flags, mss_now, tp->nonagle);

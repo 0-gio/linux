@@ -845,7 +845,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 		 printk(KERN_ERR "llq: too much different priorities\n");
 		 return -ENOBUFS;
 	  }
-      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
+      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
       if (nhead == 0)
          return -ENOMEM;
       memset(nhead, 0, sizeof(*nhead));

@@ -1346,9 +1346,9 @@ struct task_struct {
 /* process credentials */
     //--------------------
     // hbl
-    uid_t uid,euid,suid,fsuid;
-    gid_t gid,egid,sgid,fsgid;
-    __u32           netmark; /* AVM calle, generic network mark */
+	uid_t uid,euid,suid,fsuid;
+	gid_t gid,egid,sgid,fsgid;
+    __u32			netmark; /* AVM calle, generic network mark */
     // hbl
     //--------------------
 
@@ -2381,7 +2381,7 @@ static inline int fatal_signal_pending(struct task_struct *p)
 
 static inline int signal_pending_state(long state, struct task_struct *p)
 {
-    if (!(state & (TASK_INTERRUPTIBLE | TASK_WAKEKILL))) {
+	if (!(state & (TASK_INTERRUPTIBLE | TASK_WAKEKILL))) {
 #if defined(CONFIG_AVM_WATCHDOG)
         if(p == hungingtask) {
             /*--------------------------------------------------------------------------------*\
@@ -2479,16 +2479,7 @@ static inline void thread_group_cputime_free(struct signal_struct *sig __attribu
 extern void recalc_sigpending_and_wake(struct task_struct *t);
 extern void recalc_sigpending(void);
 
-extern void signal_wake_up_state(struct task_struct *t, unsigned int state);
-
-static inline void signal_wake_up(struct task_struct *t, bool resume)
-{
-	signal_wake_up_state(t, resume ? TASK_WAKEKILL : 0);
-}
-static inline void ptrace_signal_wake_up(struct task_struct *t, bool resume)
-{
-	signal_wake_up_state(t, resume ? __TASK_TRACED : 0);
-}
+extern void signal_wake_up(struct task_struct *t, int resume_stopped);
 
 /*
  * Wrappers for p->thread_info->cpu access. No-op on UP.

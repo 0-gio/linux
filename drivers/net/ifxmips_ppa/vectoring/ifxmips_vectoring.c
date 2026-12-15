@@ -33,7 +33,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/etherdevice.h>
-#include <linux/pkt_sched.h>
 
 /*
  *  Chip Specific Head File
@@ -64,26 +63,15 @@
 #define DBG_ENABLE_MASK_DUMP_SKB_TX             (1 << 9)
 #define DBG_ENABLE_MASK_ALL                     (DBG_ENABLE_MASK_ERR | DBG_ENABLE_MASK_DEBUG_PRINT | DBG_ENABLE_MASK_ASSERT | DBG_ENABLE_MASK_DUMP_SKB_TX)
 
-#define VECTOR_QUEUE_XMIT
-
 #if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK
 static unsigned int vector_timer_interval=32; /*in millseconds */
 static unsigned int en_vector_tx_api=1;
 static unsigned int en_vector_tx_api_test=0;
 static unsigned int avm_mei_dsm_cb_func_call_cnt = 0;
 static unsigned int avm_mei_dsm_cb_func_call_too_fast = 0;
-static unsigned int avm_in_irq = 0;
-static unsigned int avm_in_interrupt = 0;
-static unsigned int avm_irqs_disabled = 0;
-static unsigned int avm_irqs_queue_cnt = 0;
-static unsigned int avm_tasklet_dequeue_cnt = 0;
-
 static uint64_t avm_sum_delta_ms = 0;
 static uint32_t avm_sum_delta_ms_count = 0;
 #endif /* CONFIG_IFX_VECTOR_TIMER_CHECK*/
-
-
-
 /*
  * ####################################
  *             Declaration
@@ -143,34 +131,9 @@ static int g_dbg_enable = 0;
  * ####################################
  */
 
-/* ------------------------------------------------------------------------ */
-
-#if defined(VECTOR_QUEUE_XMIT)
-#define MAX_TASKLET_PACKETS 32
-
-static struct sk_buff_head 	 vector_irq_queue;
-static struct tasklet_struct vector_irq_tasklet;
-
-static void vector_irq_tasklet_fn(unsigned long data)
-{
-   int count = MAX_TASKLET_PACKETS;
-   struct sk_buff *skb;
-
-   while (count-- > 0 && (skb = skb_dequeue(&vector_irq_queue)) != 0) {
-	   dev_queue_xmit(skb);
-#if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK
-	   avm_tasklet_dequeue_cnt ++;
-#endif
-   }
-   if (skb_queue_len(&vector_irq_queue))
-      tasklet_schedule(&vector_irq_tasklet);
-}
-#endif
-/* ------------------------------------------------------------------------ */
-
 static int mei_dsm_cb_func(unsigned int *p_error_vector)
 {
-    int rc = 0;
+    int rc, ret;
     struct sk_buff *skb_list = NULL;
     struct sk_buff *skb;
     struct erb_head *erb;
@@ -179,13 +142,9 @@ static int mei_dsm_cb_func(unsigned int *p_error_vector)
     unsigned int segment_code;
     unsigned int i;
 
-
-
 #if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK
     static int f_first_call=1;    
     static unsigned long last_jiffies=0;
-
-
 
     avm_mei_dsm_cb_func_call_cnt++;
 
@@ -257,12 +216,10 @@ static int mei_dsm_cb_func(unsigned int *p_error_vector)
         }
     }
 
+    rc = 0;
     sent_size = 0;
     segment_code = 0;
     while ( (skb = skb_list) != NULL ) {
-#if !defined(VECTOR_QUEUE_XMIT)
-    	int ret = 0;
-#endif
         skb_list = skb_list->next;
         skb->next = NULL;
 
@@ -277,40 +234,15 @@ static int mei_dsm_cb_func(unsigned int *p_error_vector)
             segment_code |= 0xC0;
         ((struct erb_head *)skb->data)->segment_code = segment_code;
 
-#if defined(VECTOR_QUEUE_XMIT)
-#if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK
-        if(irqs_disabled()){
-        	avm_irqs_disabled++;
-        }
-
-        if(in_irq()){
-        	avm_in_irq++;
-        }
-
-        if(in_interrupt()){
-        	avm_in_interrupt++;
-        }
-#endif /*--- defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK ---*/
-
-        skb->dev = g_ptm_net_dev;
-        skb->priority = TC_H_MAKE(10,0);
-        dump_skb(skb, ~0, "vectoring TX", 0, 0, 1, 0);
-        skb_queue_tail(&vector_irq_queue, skb);
-        tasklet_schedule(&vector_irq_tasklet);
-#if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK
-        avm_irqs_queue_cnt++;;
-#endif
-
-#else /*--- #if defined(VECTOR_QUEUE_XMIT) ---*/
-
         skb->cb[13] = 0x5A; /* magic number indicating forcing QId */
         skb->cb[15] = 0x00; /* highest priority queue */
         skb->dev = g_ptm_net_dev;
+
         dump_skb(skb, ~0, "vectoring TX", 0, 0, 1, 0);
+
         ret = g_ptm_net_dev->netdev_ops->ndo_start_xmit(skb, g_ptm_net_dev);
-        if (rc == 0)
-        	rc = ret;
-#endif  /*--- #if defined(VECTOR_QUEUE_XMIT) ---*/
+        if ( rc == 0 )
+            rc = ret;
 
         segment_code++;
     }
@@ -398,15 +330,11 @@ static unsigned int get_number(char **p, int *len, int is_hex)
 
     return ret;
 }
-
-
 static int proc_read_dbg(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
 #if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK  
-    uint64_t avm_mean_time = avm_sum_delta_ms;
-    if ( avm_sum_delta_ms_count )
-    	do_div(avm_mean_time, avm_sum_delta_ms_count);
+    uint32_t avm_mean_time = avm_sum_delta_ms_count ? do_div(avm_sum_delta_ms, avm_sum_delta_ms_count) : 0;
 #endif /*CONFIG_IFX_VECTOR_TIMER_CHECK */        
 
     len += sprintf(page + len, "error print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ERR)              ? "enabled" : "disabled");
@@ -421,21 +349,8 @@ static int proc_read_dbg(char *page, char **start, off_t off, int count, int *eo
     len += sprintf(page + len, "Vector tx API is in %s\n", en_vector_tx_api_test?"Test mode":"Working mode");
     len += sprintf(page + len, "AVM mei_dsl_cb_func call cnt %u\n", avm_mei_dsm_cb_func_call_cnt);
     len += sprintf(page + len, "AVM mei_dsl_cb_func call too fast %u\n", avm_mei_dsm_cb_func_call_too_fast);
-    len += sprintf(page + len, "AVM mei_dsl_cb_func mean time between func calls=%llu \n", avm_mean_time);
-
-    len += sprintf(page + len, "avm_in_irq %u\n", avm_in_irq);
-    len += sprintf(page + len, "avm_in_interrupt %u\n", avm_in_interrupt);
-    len += sprintf(page + len, "avm_irqs_disabled %u\n", avm_irqs_disabled);
-    len += sprintf(page + len, "avm_irqs_queue_cnt %u\n", avm_irqs_queue_cnt);
-    len += sprintf(page + len, "avm_irqs_tasklet_dequeue %u\n", avm_tasklet_dequeue_cnt);
-
+    len += sprintf(page + len, "AVM mei_dsl_cb_func mean time between func calls=%u \n", avm_mean_time);
 #endif /*CONFIG_IFX_VECTOR_TIMER_CHECK */        
-
-#if defined(VECTOR_QUEUE_XMIT)
-    len += sprintf(page + len, "VECTOR_QUEUE_XMIT enabled\n");
-#else
-    len += sprintf(page + len, "VECTOR_QUEUE_XMIT disabled\n");
-#endif
     *eof = 1;
     return len;
 }
@@ -640,12 +555,6 @@ static int __init vectoring_init(void)
 {
     struct proc_dir_entry *res;
 
-#if defined(VECTOR_QUEUE_XMIT)
-
-    skb_queue_head_init(&vector_irq_queue);
-    tasklet_init(&vector_irq_tasklet, vector_irq_tasklet_fn, 0);
-#endif
-
     res = create_proc_entry("vectoring",
                             0,
                             NULL);
@@ -654,7 +563,6 @@ static int __init vectoring_init(void)
         res->read_proc  = proc_read_dbg;
         res->write_proc = proc_write_dbg;
     }
-
     printk("res = %p\n", res);
 
     register_netdev_event_handler();

@@ -87,12 +87,6 @@ struct l2tp_datahdr {
 	u32 default_l2_specific_sublayer;
 };
 
-struct tlb_grehdr { /* GRE Header for Transparent LAN Bridging */
-   u16 flags_and_version;
-   u16 protocol;
-   /* all optional fields not present */
-};
-
 /* ------------------------------------------------------------------------ */
 
 union hdrunion {
@@ -109,7 +103,6 @@ union hdrunion {
    struct icmp6hdr icmpv6h;
    struct llc_snap_hdr llcsnap;
    struct l2tp_datahdr l2tp;
-   struct tlb_grehdr   greh;
 };
 
 typedef union hdrunion hdrunion_t;

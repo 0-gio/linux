@@ -103,7 +103,8 @@ static void plat_nor_mtd_map_copy_from(struct map_info *map, void *to, unsigned 
 
     ifx_enable_ebu();
     
-    memcpy(dest, src, len);
+    while (len--)
+        *dest++ = *src++
 
     ifx_disable_ebu();
 }
