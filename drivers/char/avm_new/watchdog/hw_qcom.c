@@ -544,6 +544,7 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 #endif
 	pr_emerg("continuing in SVC\n");
 	console_verbose();
+	printk_avm_console_bend(0);
 	die(priv_str, priv_regs, priv_err);
 }
 
@@ -805,12 +806,23 @@ void register_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 			if (irq_desc)
 				hwirq = irq_desc->irq_data.hwirq;
 
-			// Set watchdog to its default priority
-			avm_gic_fiq_setup(
-				hwirq, (1 << num_possible_cpus()) - 1, FIQ_PRIO_WATCHDOG, 0x03, 0
-			);
-			pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with its default prio\n",
-				__func__, hwirq);
+			if (tz_version <= 10148) {
+				// We need to alter the WDOG priority to the highest possible, as the TZ registers
+				// all interrupts with it and there is a high chance that these interrupts prevent the
+				// wdog interrupt. This is necessary till we decide for a TZ update.
+				avm_gic_fiq_setup(
+					hwirq, (1 << num_possible_cpus()) - 1,
+					FIQ_PRIO_MONITOR, 0x03, 0);
+				pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with highest prio\n",
+					__func__, hwirq);
+			} else {
+				// Set watchdog to its default priority
+				avm_gic_fiq_setup(
+					hwirq, (1 << num_possible_cpus()) - 1,
+					FIQ_PRIO_WATCHDOG, 0x03, 0);
+				pr_info("[%s] watchdog as fastirq(%u) on all cpus registered with its default prio\n",
+					__func__, hwirq);
+			}
 
 			ret = avm_request_fiq_on((1 << num_possible_cpus()) - 1,
 						 AVM_IRQ_WD_BITE, wdt_bite_isr,

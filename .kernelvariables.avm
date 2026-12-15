@@ -26,13 +26,13 @@ $(if $(ADD_FILE_PID),,$(warning Guessing: ADD_FILE_PID should be $(_gu_product))
 ADD_FILE_PID ?= $(_gu_product)
 endif
 
-ARCH = arm
+ARCH = x86
 export ARCH
 
 ADD_FILE_PID = 
 export ADD_FILE_PID
 
-CROSS_COMPILE = armeb-buildroot-linux-gnueabi-$(ADD_FILE_PID)
+CROSS_COMPILE = i686-buildroot-linux-gnu-$(ADD_FILE_PID)
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -88,15 +88,9 @@ export INSTALL_MOD_STRIP
 CONFIG_DEBUG_SECTION_MISMATCH ?= y
 export CONFIG_DEBUG_SECTION_MISMATCH
 
-export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.armp7
+export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.atomp7
 
 # Possibly, variables specified in $(kernelvariables_extra) will follow here:
 
-# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
-override DOCSIS_SOC := PUMA7
-export DOCSIS_SOC
-
-# KCFLAGS is exported because it is included in $(kernelvariables_extra)
-override KCFLAGS := -mno-unaligned-access
-export KCFLAGS
+# No variables exported via $(kernelvariables_extra)
 

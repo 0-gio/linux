@@ -526,12 +526,14 @@ static void simulate_oom(unsigned int slab, unsigned int order,
 	pr_err("%s: measured %lu ms (%lu us/alloc)\n", __func__, tdiff / 1000, tdiff / limit);
 }
 
+#if defined(CONFIG_SMP)
 static void knockout_cpu(void *dummy)
 {
 	local_irq_disable();
 	for (;;)
 		;
 }
+#endif /*--- #if defined(CONFIG_SMP) ---*/
 #define SKIP_UNTIL_SPACES(txt)                                                 \
 	do {                                                                   \
 		while (*txt && ((*txt != ' ') && (*txt != '\t')))              \
@@ -1469,7 +1471,7 @@ static int oomskb_cmd(char *p)
 
 	if (alloc_limit)
 		pr_err("%s: skb-buffs limit=%u\n", __func__, alloc_limit);
-	for (;;) {
+	for(;;) {
 		get_random_bytes(&len, 1);
 		__netdev_alloc_skb(NULL, len, GFP_KERNEL);
 		if (alloc_limit) {
@@ -1509,14 +1511,14 @@ static int kcrash_cmd(char *p __maybe_unused)
 	return 0;
 }
 
-static int hw_wdog_cmd(char *p)
+static int hw_wdog_cmd(char *p __maybe_unused)
 {
-	int cpu;
-
-	if (sscanf(p, "%d",  &cpu) < 1 || cpu >= num_possible_cpus())
-		on_each_cpu(knockout_cpu, NULL, 0);
-	else
-		smp_call_function_single(cpu, knockout_cpu, NULL, 0);
+#if defined(CONFIG_SMP)
+	on_each_cpu(knockout_cpu, NULL, 0);
+#endif /*--- #if defined(CONFIG_SMP) ---*/
+	local_irq_disable();
+	for (;;)
+		;
 
 	return 0;
 }
@@ -1632,8 +1634,7 @@ static int mutex_hanging_task_fun(void *data)
 	struct mutex *m = data;
 
 	/* The hung task detector ignores tasks that have never been
-	 * scheduled.  Work around that.
-	 */
+	 * scheduled.  Work around that. */
 	schedule();
 
 	pr_info("%s: Taking mutex (this should hang)\n", __func__);
@@ -1795,7 +1796,7 @@ static struct cmd cmds[] = {
 	SIM_CALL("bug_on",       bug_on_cmd,       0,                        "Trigger bug on"),
 	SIM_CALL("event_ovr",    event_ovr_cmd,    "<trigger_msec> <count>", 0),
 	SIM_CALL("kcrash",       kcrash_cmd,       0,                        "Trigger NULL-Pointer access"),
-	SIM_CALL("hw_wdog",      hw_wdog_cmd,      "[<cpu>]",                "Lock up all cpus/specific cpu"),
+	SIM_CALL("hw_wdog",      hw_wdog_cmd,      0,                        "Lock up all cpus"),
 	SIM_CALL("timer",        timer_cmd,        "<percent> <cpu>",        "Waste <percent> of time in sw-irq on <cpu>"),
 	SIM_CALL("hang-mutex",   mutex_hang_cmd,   "<timeout>",              "Hang a task on a mutex for <timeout> seconds"),
 	SIM_CALL("alloc",        alloc_stress_cmd, 0,                        "Alloc limit=<kbyte> order=0x<order-mask> age=<age>(jiffies) num=<threads> [stop][GFP_KERNEL]"),

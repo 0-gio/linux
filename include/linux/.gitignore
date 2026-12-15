@@ -1,14 +1,12 @@
 /ar7wdt.h
 /avm_*.h
+/avmnet.h
 /capi_oslib.h
-/capidef.h
 /codec_dsp.h
 /import_rtp.h
 /irq_on.h
 /new_capi.h
-/pcmlink_audio.h
-/pcmroute.h
-/puma_autoconf.h
+/rprot_nettty.h
 /rtp_fastpath.h
 /simple_mempool.h
 /simple_proc.h

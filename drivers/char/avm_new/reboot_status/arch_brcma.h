@@ -176,7 +176,6 @@ arch_brcma_panic_notifier(struct notifier_block *notifier_block,
 }
 
 #define arch_panic_notifier arch_brcma_panic_notifier
-#define arch_panic_notifier_priority 0
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static int arch_flush_mailbox(char *mbox, size_t len)

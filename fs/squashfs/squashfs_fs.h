@@ -130,20 +130,9 @@
 
 #define SQUASHFS_COMPRESSED_BLOCK(B)	(!((B) & SQUASHFS_COMPRESSED_BIT_BLOCK))
 
-// AVM/TKL: support for native endian
-#ifdef CONFIG_SQUASHFS_NATIVE_ENDIAN
-#define sqsh16_to_cpu(x)    (x)
-#define sqsh32_to_cpu(x)    (x)
-#define sqsh64_to_cpu(x)    (x)
-#else
-#define sqsh16_to_cpu(x)    le16_to_cpu(x)
-#define sqsh32_to_cpu(x)    le32_to_cpu(x)
-#define sqsh64_to_cpu(x)    le64_to_cpu(x)
-#endif
-
 static inline int squashfs_block_size(__le32 raw)
 {
-	u32 size = sqsh32_to_cpu(raw);
+	u32 size = le32_to_cpu(raw);
 	return (size >> 25) ? -EIO : size;
 }
 

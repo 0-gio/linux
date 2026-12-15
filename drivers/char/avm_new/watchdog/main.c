@@ -1123,7 +1123,6 @@ static void panic_function(struct timer_list *timer)
 	ar7wdt_hw_trigger();
 	if (context) {
 		struct task_struct *hungtask = (struct task_struct *)context;
-		struct task_struct *thread;
 		siginfo_t info;
 
 		info.si_signo = SIGBUS;
@@ -1131,11 +1130,7 @@ static void panic_function(struct timer_list *timer)
 		info.si_code = BUS_OBJERR;
 		info.si_addr = (void *)0xEBADEBAD;
 
-		thread = hungtask;
-		do {
-			force_sig_info(SIGBUS, &info, thread);
-		} while_each_thread(hungtask, thread);
-
+		force_sig_info(SIGBUS, &info, hungtask);
 		if (hungtask->state == TASK_UNINTERRUPTIBLE) {
 			pr_emerg(
 				"ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",

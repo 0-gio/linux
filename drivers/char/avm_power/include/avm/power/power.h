@@ -158,7 +158,7 @@ void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
  *   * 0x400:  Protrace aus
  *   * 0x401:  Protrace an
  */
-void *PowerManagmentRegister(const char *client_name, int (*CallBackPowerManagmentControl)(int state));
+void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentControl)(int state));
 
 /*!
  * \brief
@@ -225,13 +225,13 @@ union  _powermanagment_ethernet_state {
  * * "e1_active"
  * * "e1_inactive"
  */
-int PowerManagmentActivatePowerMode(const char *powermodename);
+int PowerManagmentActivatePowerMode(char *powermodename);
 #else /*--- CONFIG_AVM_POWER ---*/
-static inline int PowerManagmentActivatePowerMode(const char *powermodename)
+static inline int PowerManagmentActivatePowerMode(char *powermodename)
 {
 	return -ENODEV;
 }
-static inline void *PowerManagmentRegister(const char *client_name __maybe_unused,
+static inline void *PowerManagmentRegister(char *client_name __maybe_unused,
 					   int (*CallBackPowerManagmentControl)(int state) __maybe_unused)
 {
 	return NULL;

@@ -172,7 +172,6 @@ arch_maple_panic_notifier(struct notifier_block *notifier_block,
 }
 
 #define arch_panic_notifier arch_maple_panic_notifier
-#define arch_panic_notifier_priority 0
 
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 

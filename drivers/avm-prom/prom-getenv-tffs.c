@@ -6,6 +6,9 @@
 #include <linux/slab.h>
 #include <avm/tffs/tffs.h>
 
+#warning prom_getenv() is using TFFS to access urlader environment; \
+	PLEASE PROVIDE A DIFFERENT prom_getenv() IMPLEMENTATION!
+
 char *prom_getenv(char *var)
 {
 	static char *last_buf = NULL;

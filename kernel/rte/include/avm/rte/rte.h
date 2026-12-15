@@ -2,7 +2,6 @@
 #ifndef __avm_rte_rte_h__
 #define __avm_rte_rte_h__
 
-#include <linux/err.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/sched.h>
@@ -262,7 +261,6 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
 {
 	kfree(ptr);
 }
-
 #endif /* !RTE */
 
 /*
@@ -291,16 +289,5 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
 #define __raw_rte_raw_spin_lock_irqsave  ___rte_func(raw_spin_lock_irqsave)
 #define __raw_rte_raw_spin_trylock_irqsave    ___rte_func(raw_spin_trylock_irqsave)
 #define __raw_rte_raw_spin_unlock_irqrestore  ___rte_func(raw_spin_unlock_irqrestore)
-
-
-static inline bool rte_rcu_read_lock_is_unsafe(void)
-{
-	/*
-	 * RCU quiescent cpu state tracking does not work at all with yield
-	 * threads.  If RCU thinks the current cpu has passed a quiescent
-	 * state, it may free RCU-protected resources.
-	 */
-	return IS_ENABLED(CONFIG_AVM_IPI_YIELD) && is_rte_context();
-}
 
 #endif

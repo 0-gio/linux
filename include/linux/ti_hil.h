@@ -30,9 +30,15 @@
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
 #include <linux/in.h>
 #include <linux/in6.h>
-#include <asm-arm/arch-avalanche/generic/avalanche_pp_api.h>
+#include <linux/avalanche/generic/avalanche_pp_api.h>
 #endif /* KERNEL*/
 
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+struct hil_core_notifier_param
+{
+    struct sk_buff    *skb;
+};
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */
 
 #define TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED          0x00000001
 #define TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS                    0x00000002
@@ -41,8 +47,9 @@
 #define TI_HIL_PACKET_FLAG_PP_SCB_VALID                         0x00000010
 #define TI_HIL_PACKET_FLAG_PP_SCB_CONNTRACK_ATTACHED            0x00000020
 #define TI_HIL_PACKET_FLAG_PP_B2B_ACCELERATED                   0x00000040
-#define TI_HIL_PACKET_FLAG_PP_SESSION_ALG_BYPASS                0x00000080
 #define TI_HIL_PACKET_FLAG_PP_SESSION_DROP_OFFSET               24
+#define TI_HIL_PACKET_FLAG_PP_SESSION_ALG_BYPASS                0x00000080
+#define TI_HIL_PACKET_FLAG_PP_TX_B2B                            0x00000100
 #define TI_HIL_PACKET_FLAG_PP_SESSION_FRAG                      0x00000200
 #define TI_HIL_PACKET_FLAG_OVS_PP_SESSION                       0x00000400
 
@@ -142,7 +149,6 @@
 
 /* Event generated when a VLAN device is deleted. */
 #define TI_VLAN_DEV_DELETED         (TI_VLAN_EVENT + 0x2)
-
 
 /**************************************************************************
  ********************* PP Connection Tracking Event Identifiers ***********
@@ -289,7 +295,7 @@ struct ct_entry_print_t {
 #define TI_PP_REMOVE_VPID       (TI_PP_GENERAL_EVENT + 0x2)
 
 /* Event generated when created session by sanity test module */
-#define TI_PP_TEST_SESSION       (TI_PP_GENERAL_EVENT + 0x3)
+#define TI_PP_TEST_SESSION      (TI_PP_GENERAL_EVENT + 0x3)
 
 /* Event generated when it is needed to disable moca pdsp */
 #define TI_PP_CONTROL_MOCA      (TI_PP_GENERAL_EVENT + 0x4)
@@ -341,6 +347,7 @@ typedef struct
     Uint32              time_gap_between_two_upstream_maps;
     int                 ret;
 } HIL_SET_DOCSIS_TURBODOX_TIMER_PARAM_t;
+
 #define TI_HIL_IPV6_ADDRESS_SIZE 4
 
 typedef union {
@@ -441,7 +448,8 @@ typedef enum
 
 /* Event generated PP driver wants to add a log string into PP logger  */
 #define TI_PP_LOG_ADD_ENTRY                          (TI_LOG_EVENT + 0x1)
-    
+
+
 /**************************************************************************
  **************************** HIL Profile Structures **********************
  **************************************************************************/
@@ -468,6 +476,10 @@ typedef struct TI_HIL_PROFILE
 /**************************************************************************
  ********************* PP Multicast Routing Event param *************
  **************************************************************************/
+struct pp_mr_param {
+    struct vif_device *vif_table;
+    struct mfc_cache *cache;
+};
 
 typedef enum {
         HIL_MR_IPV4 = 0,
@@ -507,7 +519,7 @@ extern void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_de
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-
+/* MAC Counter feature PP session notification */
 typedef int (*TI_HIL_MCS_START_SESSION)(unsigned int sessionHandle, struct sk_buff* skb);
 extern int ti_hil_mcs_ctl_register_start_session_notification(TI_HIL_MCS_START_SESSION ti_hil_mcs_start_session_notification);
 extern int ti_hil_mcs_ctl_unregister_start_session_notification(void);
@@ -541,3 +553,5 @@ extern int ti_hil_delete_tunnel(void);
 #endif /*CONFIG_INTEL_PP_TUNNEL_SUPPORT*/
 #endif /*KERNEL*/
 #endif /* __TI_HIL_H__ */
+
+

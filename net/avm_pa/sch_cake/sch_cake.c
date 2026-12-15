@@ -77,12 +77,7 @@
 #endif
 #include "cobalt_compat.h"
 
-/* LCS 20220404: workaround
- * on some Boxes (e.g 7530) NF_CONNTRACK is compiled as a Module but
- * not exported to the target filesystem,
- * compilation of the kernel succeeds but building an image failes
- */
-#if 0 && IS_REACHABLE(CONFIG_NF_CONNTRACK)
+#if IS_REACHABLE(CONFIG_NF_CONNTRACK)
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <net/netfilter/nf_conntrack.h>
@@ -647,7 +642,7 @@ static bool cobalt_should_drop(struct cobalt_vars *vars,
 	return drop;
 }
 
-#if 0 && IS_REACHABLE(CONFIG_NF_CONNTRACK)
+#if IS_REACHABLE(CONFIG_NF_CONNTRACK)
 
 static void cake_update_flowkeys(struct flow_keys *keys,
 				 const struct sk_buff *skb)
@@ -2724,7 +2719,7 @@ static int cake_change(struct Qdisc *sch, struct nlattr *opt,
 		return err;
 
 	if (tb[TCA_CAKE_NAT]) {
-#if 0 &&  IS_REACHABLE(CONFIG_NF_CONNTRACK)
+#if IS_REACHABLE(CONFIG_NF_CONNTRACK)
 		q->flow_mode &= ~CAKE_FLOW_NAT_FLAG;
 		q->flow_mode |= CAKE_FLOW_NAT_FLAG *
 			!!nla_get_u32(tb[TCA_CAKE_NAT]);

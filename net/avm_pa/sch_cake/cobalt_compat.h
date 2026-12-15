@@ -95,7 +95,7 @@ static inline unsigned int __tcp_hdrlen(const struct tcphdr *th)
 }
 #endif
 
-#if ((KERNEL_VERSION(4, 6, 0) > LINUX_VERSION_CODE) && !defined(CONFIG_ARCH_IPQ40XX))
+#if KERNEL_VERSION(4, 6, 0) > LINUX_VERSION_CODE
 static inline int skb_try_make_writable(struct sk_buff *skb,
 					unsigned int write_len)
 {

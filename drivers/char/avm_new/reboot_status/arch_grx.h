@@ -125,7 +125,6 @@ static int arch_grx_die_notifier(struct notifier_block *self,
 		avm_stack_check(current);
 		show_registers(regs);
 		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
-		avm_stop_all_other_cpus();
 		arch_trigger_all_cpu_backtrace(&cpu_mask);
 
 		avm_oom_show_memstat(
@@ -138,18 +137,4 @@ static int arch_grx_die_notifier(struct notifier_block *self,
 }
 
 #define arch_die_notifier arch_grx_die_notifier
-
-/**
- */
-static int
-arch_grx_panic_notifier(struct notifier_block *notifier_block,
-			  unsigned long event,
-			  void *cause_string)
-{
-	avm_stop_all_other_cpus();
-	return NOTIFY_OK;
-}
-#define arch_panic_notifier arch_grx_panic_notifier
-#define arch_panic_notifier_priority INT_MAX
-
 #endif /*--- #ifndef __arch_avm_reboot_status_grx_h__ ---*/

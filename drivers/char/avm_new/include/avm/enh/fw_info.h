@@ -134,13 +134,11 @@ extern struct _avm_kernel_urlader_env *avm_fw_urlader_env(void);
  * NOTE: This can be called before avm_fw_info_init
  */
 extern void *avm_fw_embedded_dtb(void);
-extern void avm_fw_info_embed_relocate(unsigned long offset);
 #else
 static inline void *avm_fw_embedded_dtb(void)
 {
 	return NULL;
 }
-static inline void avm_fw_info_embed_relocate(unsigned long offset) {}
 #endif
 
 #endif

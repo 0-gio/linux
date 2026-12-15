@@ -678,12 +678,10 @@ int avm_get_crashed_cpu(void)
 #endif /*--- #ifdef CONFIG_AVM_FASTIRQ ---*/
 static int panic_handler(struct notifier_block *notifier_block,
 			 unsigned long event, void *cause_string);
-static struct notifier_block panic_notifier[] = {
-
-	{.notifier_call	= panic_handler, .next = NULL, .priority = 1 },
-#if defined(arch_panic_notifier)
-	{.notifier_call	= arch_panic_notifier, .next = NULL, .priority = arch_panic_notifier_priority },
-#endif
+static struct notifier_block panic_notifier = {
+	.notifier_call	= panic_handler,
+	.next = NULL,
+	.priority = 0
 };
 
 /**
@@ -697,7 +695,11 @@ static int panic_handler(struct notifier_block *notifier_block,
 	avm_stack_check(NULL);
 	avm_oom_show_memstat(0x1); /* show memory depend on situation */
 	printk_avm_console_bend(0); /*--- force serial output ---*/
+#if defined(arch_panic_notifier)
+	return arch_panic_notifier(notifier_block, event, cause_string);
+#else /*--- #if #defined(arch_panic_notifier) ---*/
 	return NOTIFY_DONE;
+#endif /*--- #else ---*/ /*--- #if #defined(arch_panic_notifier) ---*/
 }
 
 /**
@@ -809,10 +811,7 @@ no_mailbox:
 	fixup_fwinfo_from_mailbox(avm_reboot_info);
 	set_reboot_status(1, RS_SHORTREBOOT);
 	register_die_notifier(&die_nb);
-
-	for (i = 0; i < ARRAY_SIZE(panic_notifier); i++)
-		atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier[i]);
-
+	atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier);
 	register_reboot_notifier(&avm_reboot_notifier);
 	return 0;
 }

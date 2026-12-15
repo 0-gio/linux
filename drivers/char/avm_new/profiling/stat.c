@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 /**
- * gcc stat.c -O3 -Wall -g -I../include -ggdb -o profile_new
+ * gcc avm_profile_stat.c -O3 -Wall -g -Iinclude -ggdb -o profile_new
  */
 #if defined(__KERNEL__)
 #pragma GCC push_options

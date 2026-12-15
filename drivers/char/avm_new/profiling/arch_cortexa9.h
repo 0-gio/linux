@@ -145,7 +145,7 @@ static inline int arch_is_linux_cpu(unsigned int core, unsigned int tc)
  */
 // clang-format off
 static struct _qcom_timer_firq {
-	const qtimer qtim;
+	const qtimer_ipq40xx qtim;
 	const int fiq;
 	const char *fiq_name;
 	 irqreturn_t (*firqfunc)(int irq, void *handle);
@@ -180,7 +180,7 @@ arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
 					  0);
 			/*--- pr_info("%s: %u %pS %p success\n", __func__, cpu, lfirqfunc, handle); ---*/
 			pfirq->enable_id = cpu;
-			qtimer_enable(pfirq->qtim, 1, 0);
+			qtimer_ipq40xx_enable(pfirq->qtim, 1, 0);
 		}
 #endif
 	}
@@ -202,7 +202,7 @@ static inline void arch_free_timer_firq(int id, void *handle)
 	cpu = pfirq->enable_id;
 	pfirq->enable_id = -1;
 #if defined(CONFIG_AVM_FASTIRQ)
-	qtimer_enable(pfirq->qtim, 0, 0);
+	qtimer_ipq40xx_enable(pfirq->qtim, 0, 0);
 	avm_free_fiq_on(cpu, pfirq->fiq, handle);
 	/*--- pr_info("%s: %u %p done\n", __func__, id, handle); ---*/
 #endif
@@ -221,7 +221,7 @@ static inline void arch_set_next_trigger(unsigned int next_us, int id)
 		return;
 	}
 #if defined(CONFIG_AVM_FASTIRQ)
-	qtimer_set_next_event(pfirq->qtim,
+	qtimer_ipq40xx_set_next_event(pfirq->qtim,
 				      PROFILING_USEC_TO_TIMER(next_us));
 #endif
 }

@@ -182,11 +182,11 @@ void avm_powermanager_load_control_setflags(unsigned int value, unsigned int mas
 /**
  * avm_power_if.c
  */
-const struct _power_managment_dest_entry *find_powermode(const char *powermode_name, unsigned int access);
-struct _power_managment_clients *find_pwclient_by_name(const char *client_name);
+const struct _power_managment_dest_entry *find_powermode(char *powermode_name, unsigned int access);
+struct _power_managment_clients *find_pwclient_by_name(char *client_name);
 int powermode_action(const struct _power_managment_dest_entry *powermodetab, unsigned int async_context);
-int powermode_action_nolist(const char *client_name, int State);
-void avm_power_writeformaterror(const char *text);
+int powermode_action_nolist(char *client_name, int State);
+void avm_power_writeformaterror(char *text);
 int PowerManagmentRessourceInfo_Init(void);
 #define LOAD_INT(x) ((x) >> FSHIFT)
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
@@ -213,10 +213,10 @@ char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate);
 int pm_ressourceinfo_init(void);
 void pm_ressourceinfo_exit(void);
 int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx,
-				   unsigned int force);
-void pm_ressourceinfo_parse(const char *line);
-void pm_ressourceinfo_scriptparse(const char *line);
-void display_pminfostat(const char *prefix);
+								   unsigned int force);
+void pm_ressourceinfo_parse(char *line);
+void pm_ressourceinfo_scriptparse(char *line);
+void display_pminfostat(char *prefix);
 
 extern struct _power_managment_ressource_info pm_ressourceinfo;
 
@@ -328,7 +328,7 @@ static inline const char *pm_name_device(enum  _powermanagment_device device)
 
 /**
  */
-static inline int avm_power_write_find_special_char(const char **p, char check_char)
+static inline int avm_power_write_find_special_char(char **p, char check_char)
 {
 	while (**p && **p != check_char) {
 		(*p)++;

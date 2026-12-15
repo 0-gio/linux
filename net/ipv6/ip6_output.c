@@ -25,10 +25,9 @@
  *			:       add ip6_append_data and related functions
  *				for datagram xmit
  */
-
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2018, 2020.
- * Changed/modified portions - Copyright (c) 2017-2020, Intel Corporation.
+ * Includes Intel Corporation's changes/modifications dated: 2018, 2020.
+ * Changed/modified portions - Copyright (c) 2018 - 2020, Intel Corporation.
  */
 
 #include <linux/errno.h>
@@ -64,7 +63,7 @@
 #include <net/lwtunnel.h>
 
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-#define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
+# define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
 { \
     if (((__ifindex) < 0) || ((__ifindex) >= TI_MAX_DEVICE_INDEX)) \
     { \
@@ -73,6 +72,8 @@
     } \
 }
 #endif
+
+#include <avm/pa/avm_pa.h>
 
 static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -128,10 +129,9 @@ static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
     ct = (struct nf_conn *)skb->nfct;
-    
     if (ct != NULL)
     {
-        ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, skb->nfct );
+        ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, skb->nfct);
     }
 #endif
 #endif
@@ -390,6 +390,8 @@ static inline int ip6_forward_finish(struct net *net, struct sock *sk,
 	__IP6_INC_STATS(net, ip6_dst_idev(dst), IPSTATS_MIB_OUTFORWDATAGRAMS);
 	__IP6_ADD_STATS(net, ip6_dst_idev(dst), IPSTATS_MIB_OUTOCTETS, skb->len);
 
+	avm_pa_mark_routed(skb);
+
 	return dst_output(net, sk, skb);
 }
 
@@ -610,6 +612,9 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
 #endif
+#ifdef CONFIG_AVM_PA
+	memcpy(AVM_PKT_INFO(to), AVM_PKT_INFO(from), sizeof(*AVM_PKT_INFO(to)));
+#endif
 	nf_copy(to, from);
 
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
@@ -619,18 +624,15 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
         DBRIDGE_IFINDEX_CHK(to->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", to->dev, to->dev ? to->dev->name : NULL, to->ti_docsis_input_dev, to->ti_docsis_input_dev->name);
     }
 #endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
     to->docsis_icmp_iif = from->docsis_icmp_iif;
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-	to->ti_selective_fwd_dev_info = from->ti_selective_fwd_dev_info;
+    to->ti_selective_fwd_dev_info = from->ti_selective_fwd_dev_info;
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     memcpy((void *)SKB_GET_PP_INFO_P(to), (void *)SKB_GET_PP_INFO_P(from), sizeof(*SKB_GET_PP_INFO_P(from)));
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+#endif
 
 	skb_copy_secmark(to, from);
 }
@@ -930,6 +932,7 @@ fail:
 	kfree_skb(skb);
 	return err;
 }
+EXPORT_SYMBOL(ip6_fragment);
 
 static inline int ip6_rt_check(const struct rt6key *rt_key,
 			       const struct in6_addr *fl_addr,

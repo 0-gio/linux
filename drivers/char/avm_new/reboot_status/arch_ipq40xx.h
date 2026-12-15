@@ -126,8 +126,6 @@ static int arch_dakota_die_notifier(struct notifier_block *self,
 		cpumask_clear(&cpu_mask);
 		cpumask_set_cpu(this_cpu, &cpu_mask);
 
-		printk_avm_console_bend(0);
-
 		avm_stack_check(tsk);
 		print_modules();
 
@@ -174,7 +172,6 @@ arch_dakota_panic_notifier(struct notifier_block *notifier_block,
 }
 
 #define arch_panic_notifier arch_dakota_panic_notifier
-#define arch_panic_notifier_priority 0
 
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 

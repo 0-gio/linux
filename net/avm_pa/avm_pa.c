@@ -106,7 +106,6 @@
 #include <linux/workqueue.h>
 #include <linux/cpumask.h>
 #include <linux/list.h>
-#include <linux/if_arp.h> /* ARPHRD_NONE */
 #include <linux/if_vlan.h>
 #include <linux/proc_fs.h>
 #include <linux/spinlock.h>

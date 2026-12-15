@@ -47,6 +47,7 @@
 #include <linux/syscalls.h>
 #include <linux/of.h>
 #include <linux/rcupdate.h>
+#include <linux/ratelimit.h>
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
@@ -529,9 +530,15 @@ static void __sysrq_put_key_op(int key, struct sysrq_key_op *op_p)
 
 void __handle_sysrq(int key, bool check_mask)
 {
+	static DEFINE_RATELIMIT_STATE(_rs, DEFAULT_RATELIMIT_INTERVAL,
+				      DEFAULT_RATELIMIT_BURST);
 	struct sysrq_key_op *op_p;
 	int orig_log_level;
 	int i;
+
+	if (__ratelimit(&_rs) && !WARN(in_interrupt(),
+	    "sysrq triggered in interrupt with (int) %d\n", key))
+		show_parent_tasks_cmdlines(current);
 
 	rcu_sysrq_start();
 	rcu_read_lock();

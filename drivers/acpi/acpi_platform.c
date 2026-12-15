@@ -1,7 +1,7 @@
 /*
  * ACPI support for platform bus type.
  *
- * Copyright (C) 2012, Intel Corporation
+ * Copyright (C) 2012-2019, Intel Corporation
  * Authors: Mika Westerberg <mika.westerberg@linux.intel.com>
  *          Mathias Nyman <mathias.nyman@linux.intel.com>
  *          Rafael J. Wysocki <rafael.j.wysocki@intel.com>
