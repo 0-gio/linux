@@ -40,6 +40,7 @@
 #include <linux/efi.h>
 
 #include <asm/pal.h>
+#include <asm/system.h>
 #include <asm/fpu.h>
 
 extern spinlock_t sal_lock;
@@ -105,10 +106,10 @@ struct ia64_sal_retval {
 	 * informational value should be printed (e.g., "reboot for
 	 * change to take effect").
 	 */
-	long status;
-	unsigned long v0;
-	unsigned long v1;
-	unsigned long v2;
+	s64 status;
+	u64 v0;
+	u64 v1;
+	u64 v2;
 };
 
 typedef struct ia64_sal_retval (*ia64_sal_handler) (u64, ...);

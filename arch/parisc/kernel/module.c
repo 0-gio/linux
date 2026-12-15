@@ -61,10 +61,7 @@
 #include <linux/string.h>
 #include <linux/kernel.h>
 #include <linux/bug.h>
-#include <linux/mm.h>
-#include <linux/slab.h>
 
-#include <asm/pgtable.h>
 #include <asm/unwind.h>
 
 #if 0
@@ -89,12 +86,8 @@
  * the bottom of the table, which has a maximum signed displacement of
  * 0x3fff; however, since we're only going forward, this becomes
  * 0x1fff, and thus, since each GOT entry is 8 bytes long we can have
- * at most 1023 entries.
- * To overcome this 14bit displacement with some kernel modules, we'll
- * use instead the unusal 16bit displacement method (see reassemble_16a)
- * which gives us a maximum positive displacement of 0x7fff, and as such
- * allows us to allocate up to 4095 GOT entries. */
-#define MAX_GOTS	4095
+ * at most 1023 entries */
+#define MAX_GOTS	1023
 
 /* three functions to determine where in the module core
  * or init pieces the location is */
@@ -152,39 +145,11 @@ struct stub_entry {
 /* The reassemble_* functions prepare an immediate value for
    insertion into an opcode. pa-risc uses all sorts of weird bitfields
    in the instruction to hold the value.  */
-static inline int sign_unext(int x, int len)
-{
-	int len_ones;
-
-	len_ones = (1 << len) - 1;
-	return x & len_ones;
-}
-
-static inline int low_sign_unext(int x, int len)
-{
-	int sign, temp;
-
-	sign = (x >> (len-1)) & 1;
-	temp = sign_unext(x, len-1);
-	return (temp << 1) | sign;
-}
-
 static inline int reassemble_14(int as14)
 {
 	return (((as14 & 0x1fff) << 1) |
 		((as14 & 0x2000) >> 13));
 }
-
-static inline int reassemble_16a(int as16)
-{
-	int s, t;
-
-	/* Unusual 16-bit encoding, for wide mode only.  */
-	t = (as16 << 1) & 0xffff;
-	s = (as16 & 0x8000);
-	return (t ^ s ^ (s >> 1)) | (s >> 15);
-}
-
 
 static inline int reassemble_17(int as17)
 {
@@ -214,13 +179,9 @@ static inline int reassemble_22(int as22)
 
 void *module_alloc(unsigned long size)
 {
-	/* using RWX means less protection for modules, but it's
-	 * easier than trying to map the text, data, init_text and
-	 * init_data correctly */
-	return __vmalloc_node_range(size, 1, VMALLOC_START, VMALLOC_END,
-				    GFP_KERNEL | __GFP_HIGHMEM,
-				    PAGE_KERNEL_RWX, -1,
-				    __builtin_return_address(0));
+	if (size == 0)
+		return NULL;
+	return vmalloc(size);
 }
 
 #ifndef CONFIG_64BIT
@@ -306,6 +267,8 @@ void module_free(struct module *mod, void *module_region)
 	mod->arch.section = NULL;
 
 	vfree(module_region);
+	/* FIXME: If module_region == mod->init_region, trim exception
+           table entries. */
 }
 
 /* Additional bytes needed in front of individual sections */
@@ -446,7 +409,6 @@ static Elf_Addr get_stub(struct module *me, unsigned long value, long addend,
 	enum elf_stub_type stub_type, Elf_Addr loc0, unsigned int targetsec)
 {
 	struct stub_entry *stub;
-	int __maybe_unused d;
 
 	/* initialize stub_offset to point in front of the section */
 	if (!me->arch.section[targetsec].stub_offset) {
@@ -500,19 +462,12 @@ static Elf_Addr get_stub(struct module *me, unsigned long value, long addend,
  */
 	switch (stub_type) {
 	case ELF_STUB_GOT:
-		d = get_got(me, value, addend);
-		if (d <= 15) {
-			/* Format 5 */
-			stub->insns[0] = 0x0f6010db; /* ldd 0(%dp),%dp	*/
-			stub->insns[0] |= low_sign_unext(d, 5) << 16;
-		} else {
-			/* Format 3 */
-			stub->insns[0] = 0x537b0000; /* ldd 0(%dp),%dp	*/
-			stub->insns[0] |= reassemble_16a(d);
-		}
+		stub->insns[0] = 0x537b0000;	/* ldd 0(%dp),%dp	*/
 		stub->insns[1] = 0x53610020;	/* ldd 10(%dp),%r1	*/
 		stub->insns[2] = 0xe820d000;	/* bve (%r1)		*/
 		stub->insns[3] = 0x537b0030;	/* ldd 18(%dp),%dp	*/
+
+		stub->insns[0] |= reassemble_14(get_got(me, value, addend) & 0x3fff);
 		break;
 	case ELF_STUB_MILLI:
 		stub->insns[0] = 0x20200000;	/* ldil 0,%r1		*/
@@ -536,6 +491,18 @@ static Elf_Addr get_stub(struct module *me, unsigned long value, long addend,
 #endif
 
 	return (Elf_Addr)stub;
+}
+
+int apply_relocate(Elf_Shdr *sechdrs,
+		   const char *strtab,
+		   unsigned int symindex,
+		   unsigned int relsec,
+		   struct module *me)
+{
+	/* parisc should not need this ... */
+	printk(KERN_ERR "module %s: RELOCATION unsupported\n",
+	       me->name);
+	return -ENOEXEC;
 }
 
 #ifndef CONFIG_64BIT
@@ -888,7 +855,7 @@ int module_finalize(const Elf_Ehdr *hdr,
 	 * ourselves */
 	for (i = 1; i < hdr->e_shnum; i++) {
 		if(sechdrs[i].sh_type == SHT_SYMTAB
-		   && (sechdrs[i].sh_flags & SHF_ALLOC)) {
+		   && (sechdrs[i].sh_type & SHF_ALLOC)) {
 			int strindex = sechdrs[i].sh_link;
 			/* FIXME: AWFUL HACK
 			 * The cast is to drop the const from
@@ -935,10 +902,11 @@ int module_finalize(const Elf_Ehdr *hdr,
 	nsyms = newptr - (Elf_Sym *)symhdr->sh_addr;
 	DEBUGP("NEW num_symtab %lu\n", nsyms);
 	symhdr->sh_size = nsyms * sizeof(Elf_Sym);
-	return 0;
+	return module_bug_finalize(hdr, sechdrs, me);
 }
 
 void module_arch_cleanup(struct module *mod)
 {
 	deregister_unwind_table(mod);
+	module_bug_cleanup(mod);
 }

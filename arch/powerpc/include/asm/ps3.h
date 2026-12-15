@@ -24,7 +24,7 @@
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/device.h>
-#include <asm/cell-pmu.h>
+#include "cell-pmu.h"
 
 union ps3_firmware_version {
 	u64 raw;
@@ -52,13 +52,6 @@ enum ps3_param_av_multi_out ps3_os_area_get_av_multi_out(void);
 
 extern u64 ps3_os_area_get_rtc_diff(void);
 extern void ps3_os_area_set_rtc_diff(u64 rtc_diff);
-
-struct ps3_os_area_flash_ops {
-	ssize_t (*read)(void *buf, size_t count, loff_t pos);
-	ssize_t (*write)(const void *buf, size_t count, loff_t pos);
-};
-
-extern void ps3_os_area_flash_register(const struct ps3_os_area_flash_ops *ops);
 
 /* dma routines */
 
@@ -245,7 +238,7 @@ enum lv1_result {
 
 static inline const char* ps3_result(int result)
 {
-#if defined(DEBUG) || defined(PS3_VERBOSE_RESULT)
+#if defined(DEBUG)
 	switch (result) {
 	case LV1_SUCCESS:
 		return "LV1_SUCCESS (0)";
@@ -425,15 +418,15 @@ static inline struct ps3_system_bus_driver *
  * @data: Data to set
  */
 
-static inline void ps3_system_bus_set_drvdata(
+static inline void ps3_system_bus_set_driver_data(
 	struct ps3_system_bus_device *dev, void *data)
 {
-	dev_set_drvdata(&dev->core, data);
+	dev->core.driver_data = data;
 }
-static inline void *ps3_system_bus_get_drvdata(
+static inline void *ps3_system_bus_get_driver_data(
 	struct ps3_system_bus_device *dev)
 {
-	return dev_get_drvdata(&dev->core);
+	return dev->core.driver_data;
 }
 
 /* These two need global scope for get_dma_ops(). */
@@ -526,5 +519,8 @@ u32 ps3_get_and_clear_pm_interrupts(u32 cpu);
 void ps3_sync_irq(int node);
 u32 ps3_get_hw_thread_id(int cpu);
 u64 ps3_get_spe_id(void *arg);
+
+/* mutex synchronizing GPU accesses and video mode changes */
+extern struct mutex ps3_gpu_mutex;
 
 #endif

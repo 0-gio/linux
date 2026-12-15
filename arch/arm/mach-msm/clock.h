@@ -1,6 +1,7 @@
-/* * Copyright (c) 2012 The Linux Foundation. All rights reserved.* */
-/*
- * Copyright (c) 2012, The Linux Foundation. All rights reserved.
+/* arch/arm/mach-msm/clock.h
+ *
+ * Copyright (C) 2007 Google, Inc.
+ * Copyright (c) 2007 QUALCOMM Incorporated
  *
  * This software is licensed under the terms of the GNU General Public
  * License version 2, as published by the Free Software Foundation, and
@@ -16,51 +17,32 @@
 #ifndef __ARCH_ARM_MACH_MSM_CLOCK_H
 #define __ARCH_ARM_MACH_MSM_CLOCK_H
 
-#include <linux/clkdev.h>
+#include <linux/list.h>
 
-/**
- * struct clock_init_data - SoC specific clock initialization data
- * @table: table of lookups to add
- * @size: size of @table
- * @pre_init: called before initializing the clock driver.
- * @post_init: called after registering @table. clock APIs can be called inside.
- * @late_init: called during late init
- */
-struct clock_init_data {
-	struct clk_lookup *table;
-	size_t size;
-	void (*pre_init)(void);
-	void (*post_init)(void);
-	int (*late_init)(void);
+#define CLKFLAG_INVERT			0x00000001
+#define CLKFLAG_NOINVERT		0x00000002
+#define CLKFLAG_NONEST			0x00000004
+#define CLKFLAG_NORESET			0x00000008
+
+#define CLK_FIRST_AVAILABLE_FLAG	0x00000100
+#define CLKFLAG_USE_MIN_MAX_TO_SET	0x00000200
+#define CLKFLAG_AUTO_OFF		0x00000400
+
+struct clk {
+	uint32_t id;
+	uint32_t count;
+	uint32_t flags;
+	const char *name;
+	struct list_head list;
+	struct device *dev;
 };
 
-extern struct clock_init_data apq8064_clock_init_data;
-extern struct clock_init_data fsm9xxx_clock_init_data;
-extern struct clock_init_data msm7x01a_clock_init_data;
-extern struct clock_init_data msm7x27_clock_init_data;
-extern struct clock_init_data msm7x27a_clock_init_data;
-extern struct clock_init_data msm7x30_clock_init_data;
-extern struct clock_init_data msm8960_clock_init_data;
-extern struct clock_init_data msm8x60_clock_init_data;
-extern struct clock_init_data qds8x50_clock_init_data;
-extern struct clock_init_data msm8625_dummy_clock_init_data;
-extern struct clock_init_data ipq806x_dummy_clock_init_data;
-extern struct clock_init_data ipq806x_clock_init_data;
+#define A11S_CLK_CNTL_ADDR		(MSM_CSR_BASE + 0x100)
+#define A11S_CLK_SEL_ADDR		(MSM_CSR_BASE + 0x104)
+#define A11S_VDD_SVS_PLEVEL_ADDR	(MSM_CSR_BASE + 0x124)
 
-int msm_clock_init(struct clock_init_data *data);
-int find_vdd_level(struct clk *clk, unsigned long rate);
-
-#ifdef CONFIG_DEBUG_FS
-int clock_debug_init(void);
-int clock_debug_register(struct clk_lookup *t, size_t s);
-void clock_debug_print_enabled(void);
-#else
-static inline int clock_debug_init(void) { return 0; }
-static inline int clock_debug_register(struct clk_lookup *t, size_t s)
-{
-	return 0;
-}
-static inline void clock_debug_print_enabled(void) { return; }
-#endif
+extern struct clk msm_clocks[];
+extern unsigned msm_num_clocks;
 
 #endif
+

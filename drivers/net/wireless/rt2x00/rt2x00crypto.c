@@ -1,5 +1,5 @@
 /*
-	Copyright (C) 2004 - 2009 Ivo van Doorn <IvDoorn@gmail.com>
+	Copyright (C) 2004 - 2009 rt2x00 SourceForge Project
 	<http://rt2x00.serialmonkey.com>
 
 	This program is free software; you can redistribute it and/or modify
@@ -31,28 +31,30 @@
 
 enum cipher rt2x00crypto_key_to_cipher(struct ieee80211_key_conf *key)
 {
-	switch (key->cipher) {
-	case WLAN_CIPHER_SUITE_WEP40:
-		return CIPHER_WEP64;
-	case WLAN_CIPHER_SUITE_WEP104:
-		return CIPHER_WEP128;
-	case WLAN_CIPHER_SUITE_TKIP:
+	switch (key->alg) {
+	case ALG_WEP:
+		if (key->keylen == LEN_WEP40)
+			return CIPHER_WEP64;
+		else
+			return CIPHER_WEP128;
+	case ALG_TKIP:
 		return CIPHER_TKIP;
-	case WLAN_CIPHER_SUITE_CCMP:
+	case ALG_CCMP:
 		return CIPHER_AES;
 	default:
 		return CIPHER_NONE;
 	}
 }
 
-void rt2x00crypto_create_tx_descriptor(struct rt2x00_dev *rt2x00dev,
-				       struct sk_buff *skb,
+void rt2x00crypto_create_tx_descriptor(struct queue_entry *entry,
 				       struct txentry_desc *txdesc)
 {
-	struct ieee80211_tx_info *tx_info = IEEE80211_SKB_CB(skb);
+	struct rt2x00_dev *rt2x00dev = entry->queue->rt2x00dev;
+	struct ieee80211_tx_info *tx_info = IEEE80211_SKB_CB(entry->skb);
 	struct ieee80211_key_conf *hw_key = tx_info->control.hw_key;
 
-	if (!test_bit(CAPABILITY_HW_CRYPTO, &rt2x00dev->cap_flags) || !hw_key)
+	if (!test_bit(CONFIG_SUPPORT_HW_CRYPTO, &rt2x00dev->flags) ||
+	    !hw_key || entry->skb->do_not_encrypt)
 		return;
 
 	__set_bit(ENTRY_TXD_ENCRYPT, &txdesc->flags);
@@ -63,8 +65,7 @@ void rt2x00crypto_create_tx_descriptor(struct rt2x00_dev *rt2x00dev,
 		__set_bit(ENTRY_TXD_ENCRYPT_PAIRWISE, &txdesc->flags);
 
 	txdesc->key_idx = hw_key->hw_key_idx;
-	txdesc->iv_offset = txdesc->header_length;
-	txdesc->iv_len = hw_key->iv_len;
+	txdesc->iv_offset = ieee80211_get_hdrlen_from_skb(entry->skb);
 
 	if (!(hw_key->flags & IEEE80211_KEY_FLAG_GENERATE_IV))
 		__set_bit(ENTRY_TXD_ENCRYPT_IV, &txdesc->flags);
@@ -80,7 +81,8 @@ unsigned int rt2x00crypto_tx_overhead(struct rt2x00_dev *rt2x00dev,
 	struct ieee80211_key_conf *key = tx_info->control.hw_key;
 	unsigned int overhead = 0;
 
-	if (!test_bit(CAPABILITY_HW_CRYPTO, &rt2x00dev->cap_flags) || !key)
+	if (!test_bit(CONFIG_SUPPORT_HW_CRYPTO, &rt2x00dev->flags) ||
+	    !key || skb->do_not_encrypt)
 		return overhead;
 
 	/*
@@ -94,52 +96,54 @@ unsigned int rt2x00crypto_tx_overhead(struct rt2x00_dev *rt2x00dev,
 		overhead += key->iv_len;
 
 	if (!(key->flags & IEEE80211_KEY_FLAG_GENERATE_MMIC)) {
-		if (key->cipher == WLAN_CIPHER_SUITE_TKIP)
+		if (key->alg == ALG_TKIP)
 			overhead += 8;
 	}
 
 	return overhead;
 }
 
-void rt2x00crypto_tx_copy_iv(struct sk_buff *skb, struct txentry_desc *txdesc)
+void rt2x00crypto_tx_copy_iv(struct sk_buff *skb, unsigned int iv_len)
 {
 	struct skb_frame_desc *skbdesc = get_skb_frame_desc(skb);
+	unsigned int header_length = ieee80211_get_hdrlen_from_skb(skb);
 
-	if (unlikely(!txdesc->iv_len))
+	if (unlikely(!iv_len))
 		return;
 
 	/* Copy IV/EIV data */
-	memcpy(skbdesc->iv, skb->data + txdesc->iv_offset, txdesc->iv_len);
+	memcpy(skbdesc->iv, skb->data + header_length, iv_len);
 }
 
-void rt2x00crypto_tx_remove_iv(struct sk_buff *skb, struct txentry_desc *txdesc)
+void rt2x00crypto_tx_remove_iv(struct sk_buff *skb, unsigned int iv_len)
 {
 	struct skb_frame_desc *skbdesc = get_skb_frame_desc(skb);
+	unsigned int header_length = ieee80211_get_hdrlen_from_skb(skb);
 
-	if (unlikely(!txdesc->iv_len))
+	if (unlikely(!iv_len))
 		return;
 
 	/* Copy IV/EIV data */
-	memcpy(skbdesc->iv, skb->data + txdesc->iv_offset, txdesc->iv_len);
+	memcpy(skbdesc->iv, skb->data + header_length, iv_len);
 
 	/* Move ieee80211 header */
-	memmove(skb->data + txdesc->iv_len, skb->data, txdesc->iv_offset);
+	memmove(skb->data + iv_len, skb->data, header_length);
 
 	/* Pull buffer to correct size */
-	skb_pull(skb, txdesc->iv_len);
-	txdesc->length -= txdesc->iv_len;
+	skb_pull(skb, iv_len);
 
-	/* IV/EIV data has officially been stripped */
-	skbdesc->flags |= SKBDESC_IV_STRIPPED;
+	/* IV/EIV data has officially be stripped */
+	skbdesc->flags |= FRAME_DESC_IV_STRIPPED;
 }
 
-void rt2x00crypto_tx_insert_iv(struct sk_buff *skb, unsigned int header_length)
+void rt2x00crypto_tx_insert_iv(struct sk_buff *skb)
 {
 	struct skb_frame_desc *skbdesc = get_skb_frame_desc(skb);
+	unsigned int header_length = ieee80211_get_hdrlen_from_skb(skb);
 	const unsigned int iv_len =
 	    ((!!(skbdesc->iv[0])) * 4) + ((!!(skbdesc->iv[1])) * 4);
 
-	if (!(skbdesc->flags & SKBDESC_IV_STRIPPED))
+	if (!(skbdesc->flags & FRAME_DESC_IV_STRIPPED))
 		return;
 
 	skb_push(skb, iv_len);
@@ -151,15 +155,14 @@ void rt2x00crypto_tx_insert_iv(struct sk_buff *skb, unsigned int header_length)
 	memcpy(skb->data + header_length, skbdesc->iv, iv_len);
 
 	/* IV/EIV data has returned into the frame */
-	skbdesc->flags &= ~SKBDESC_IV_STRIPPED;
+	skbdesc->flags &= ~FRAME_DESC_IV_STRIPPED;
 }
 
-void rt2x00crypto_rx_insert_iv(struct sk_buff *skb,
+void rt2x00crypto_rx_insert_iv(struct sk_buff *skb, unsigned int align,
 			       unsigned int header_length,
 			       struct rxdone_entry_desc *rxdesc)
 {
 	unsigned int payload_len = rxdesc->size - header_length;
-	unsigned int align = ALIGN_SIZE(skb, header_length);
 	unsigned int iv_len;
 	unsigned int icv_len;
 	unsigned int transfer = 0;
@@ -189,55 +192,39 @@ void rt2x00crypto_rx_insert_iv(struct sk_buff *skb,
 	}
 
 	/*
-	 * Make room for new data. There are 2 possibilities
-	 * either the alignment is already present between
-	 * the 802.11 header and payload. In that case we
-	 * we have to move the header less then the iv_len
-	 * since we can use the already available l2pad bytes
-	 * for the iv data.
-	 * When the alignment must be added manually we must
-	 * move the header more then iv_len since we must
-	 * make room for the payload move as well.
+	 * Make room for new data, note that we increase both
+	 * headsize and tailsize when required. The tailsize is
+	 * only needed when ICV data needs to be inserted and
+	 * the padding is smaller than the ICV data.
+	 * When alignment requirements is greater than the
+	 * ICV data we must trim the skb to the correct size
+	 * because we need to remove the extra bytes.
 	 */
-	if (rxdesc->dev_flags & RXDONE_L2PAD) {
-		skb_push(skb, iv_len - align);
-		skb_put(skb, icv_len);
+	skb_push(skb, iv_len + align);
+	if (align < icv_len)
+		skb_put(skb, icv_len - align);
+	else if (align > icv_len)
+		skb_trim(skb, rxdesc->size + iv_len + icv_len);
 
-		/* Move ieee80211 header */
-		memmove(skb->data + transfer,
-			skb->data + transfer + (iv_len - align),
-			header_length);
-		transfer += header_length;
-	} else {
-		skb_push(skb, iv_len + align);
-		if (align < icv_len)
-			skb_put(skb, icv_len - align);
-		else if (align > icv_len)
-			skb_trim(skb, rxdesc->size + iv_len + icv_len);
-
-		/* Move ieee80211 header */
-		memmove(skb->data + transfer,
-			skb->data + transfer + iv_len + align,
-			header_length);
-		transfer += header_length;
-	}
+	/* Move ieee80211 header */
+	memmove(skb->data + transfer,
+		skb->data + transfer + iv_len + align,
+		header_length);
+	transfer += header_length;
 
 	/* Copy IV/EIV data */
 	memcpy(skb->data + transfer, rxdesc->iv, iv_len);
 	transfer += iv_len;
 
-	/*
-	 * Move payload for alignment purposes. Note that
-	 * this is only needed when no l2 padding is present.
-	 */
-	if (!(rxdesc->dev_flags & RXDONE_L2PAD)) {
+	/* Move payload */
+	if (align) {
 		memmove(skb->data + transfer,
 			skb->data + transfer + align,
 			payload_len);
 	}
 
 	/*
-	 * NOTE: Always count the payload as transferred,
+	 * NOTE: Always count the payload as transfered,
 	 * even when alignment was set to zero. This is required
 	 * for determining the correct offset for the ICV data.
 	 */

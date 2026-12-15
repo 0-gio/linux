@@ -1,6 +1,11 @@
 addnote
+dtc
 empty.c
 hack-coff
+infblock.c
+infblock.h
+infcodes.c
+infcodes.h
 inffast.c
 inffast.h
 inffixed.h
@@ -23,6 +28,7 @@ zImage.bin.*
 zImage.chrp
 zImage.coff
 zImage.holly
+zImage.iseries
 zImage.*lds
 zImage.miboot
 zImage.pmac
@@ -30,13 +36,3 @@ zImage.pseries
 zconf.h
 zlib.h
 zutil.h
-fdt.c
-fdt.h
-fdt_ro.c
-fdt_rw.c
-fdt_strerror.c
-fdt_sw.c
-fdt_wip.c
-libfdt.h
-libfdt_internal.h
-
