@@ -27,6 +27,10 @@
 
 #define WARNING(s, args...)	pr_warning("SQUASHFS: "s, ## args)
 
+#define squash_le64_to_cpu(a)   (unsigned long long)(a)
+#define squash_le32_to_cpu(a)   (unsigned int)(a)
+#define squash_le16_to_cpu(a)   (unsigned short)((a) & 0xFFFF)
+
 /* block.c */
 extern int squashfs_read_data(struct super_block *, void **, u64, int, u64 *,
 				int, int);
