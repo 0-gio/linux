@@ -2,7 +2,7 @@
 
 /dts-v1/;
 
-#include "ipq5332-memory.dtsi"
+#include "ipq5332-default-memory.dtsi"
 #include "ipq5332-avm-common.dtsi"
 
 / {
@@ -13,6 +13,12 @@
 	reserved-memory {
 
 		/delete-node/ wcnss@4a900000;
+		/delete-node/ m3_dump@4cc00000;
+		/delete-node/ q6_etr_dump@1;
+		/delete-node/ q6_caldb_region@4ce00000;
+		/delete-node/ qcn9224_pcie0@4ed00000;
+		/delete-node/ qcn9224_pcie1@51f00000;
+		/delete-node/ mlo_global_mem_0@0x4db00000;
 
 		q6_mem_regions: q6_mem_regions@4A900000  {
 			no-map;
@@ -93,26 +99,6 @@
 			no-map;
 			size = <0x0 0x00f00000>;
 			status = "ok";
-		};
-
-		/*
-		* pstore             - 1MiB
-		* crash log record   - 512KiB
-		* console log record - 128KiB
-		* user log (pmsg)    - 128KiB
-		*/
-		ramoops@60000000 {
-			compatible = "ramoops";
-			reg = <0x0 0x60000000 0x0 0x100000>;
-			record-size = <0x80000>;
-			console-size = <0x20000>;
-			pmsg-size = <0x20000>;
-			no-dump-oops;
-			ecc-size = <0x10>;
-		};
-
-		tzlog@0x60100000 {
-			reg = <0x0 0x60100000 0x0 0x3000>;
 		};
 	};
 
@@ -503,6 +489,15 @@
 	};
 };
 
+&qcn9224_pcie0 {
+	status = "ok";
+};
+
+&mhi_region0 {
+	status = "ok";
+	size = <0x0 0x00f00000>;
+};
+
 &wifi1 {
 	hremote_node = <&qcn9224_pcie0>;
 	base-addr = <0x51400000>;
@@ -545,6 +540,15 @@
 		qti,rddm-seg-len = <0x1000>;
 		status = "ok";
 	};
+};
+
+&qcn9224_pcie1 {
+	status = "ok";
+};
+
+&mhi_region1 {
+	status = "ok";
+	size = <0x0 0x00f00000>;
 };
 
 &wifi2 {
