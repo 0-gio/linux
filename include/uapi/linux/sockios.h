@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
  *		operating system.  INET is implemented using the  BSD Socket
@@ -18,16 +19,39 @@
 #ifndef _LINUX_SOCKIOS_H
 #define _LINUX_SOCKIOS_H
 
+#include <asm/bitsperlong.h>
 #include <asm/sockios.h>
 
 /* Linux-specific socket ioctls */
 #define SIOCINQ		FIONREAD
 #define SIOCOUTQ	TIOCOUTQ        /* output queue size (not sent + not acked) */
 
+#define SOCK_IOC_TYPE	0x89
+
+/*
+ * the timeval/timespec data structure layout is defined by libc,
+ * so we need to cover both possible versions on 32-bit.
+ */
+/* Get stamp (timeval) */
+#define SIOCGSTAMP_NEW	 _IOR(SOCK_IOC_TYPE, 0x06, long long[2])
+/* Get stamp (timespec) */
+#define SIOCGSTAMPNS_NEW _IOR(SOCK_IOC_TYPE, 0x07, long long[2])
+
+#if __BITS_PER_LONG == 64 || (defined(__x86_64__) && defined(__ILP32__))
+/* on 64-bit and x32, avoid the ?: operator */
+#define SIOCGSTAMP	SIOCGSTAMP_OLD
+#define SIOCGSTAMPNS	SIOCGSTAMPNS_OLD
+#else
+#define SIOCGSTAMP	((sizeof(struct timeval))  == 8 ? \
+			 SIOCGSTAMP_OLD   : SIOCGSTAMP_NEW)
+#define SIOCGSTAMPNS	((sizeof(struct timespec)) == 8 ? \
+			 SIOCGSTAMPNS_OLD : SIOCGSTAMPNS_NEW)
+#endif
+
 /* Routing table calls. */
 #define SIOCADDRT	0x890B		/* add routing table entry	*/
 #define SIOCDELRT	0x890C		/* delete routing table entry	*/
-#define SIOCRTMSG	0x890D		/* call to routing system	*/
+#define SIOCRTMSG	0x890D		/* unused			*/
 
 /* Socket configuration controls. */
 #define SIOCGIFNAME	0x8910		/* get iface name		*/
@@ -84,6 +108,7 @@
 #define SIOCWANDEV	0x894A		/* get/set netdev parameters	*/
 
 #define SIOCOUTQNSD	0x894B		/* output queue size (not sent only) */
+#define SIOCGSKNS	0x894C		/* get socket network namespace */
 
 /* ARP cache control calls. */
 		    /*  0x8950 - 0x8952  * obsolete calls, don't re-use */
@@ -124,48 +149,26 @@
 #define SIOCBRADDIF	0x89a2		/* add interface to bridge      */
 #define SIOCBRDELIF	0x89a3		/* remove interface from bridge */
 
-/*linux-2.6.19*/
-/*patch from linux 2.4*/
-// Kaohj
-#define SIOCS8305VLAN   0x89b0      /* Set RTL-8305 VLAN        */
-#define SIOCETHTEST 	0x89b1
-#define SIOCBRIDGENF    0x89b2          /* Set Bridge Netfilter. Added by Mason Yu for brnf enable/disable buttom   */
-#define SIOCDIRECTBR    0x89b3      /* ioctl for direct bridge mode, jiunming */
-#define SIOCGMEDIALS    0x89b4      /* Jenny, ioctl for media link status */
-#define SIOCSIPQOS  	0x89b5      /* Mason Yu. Set IPQos      */
-#define SIOCSITFGROUP   0x89b6      /* set itfgroup, jiunming   */
-#define SIOCRESETSTAT   0x89b7      /* cathy, reset stat of every net device */
-#define SIOCUSBSTAT     0x89b8      /* eason, for tr069 usb status  */
-#define SIOCUSBRATE     0x89b9      /* eason, for tr069 usb rate  */
-
-#ifdef CONFIG_RTL_MULTI_WAN
-#define SIOCSIFSMUX     0x89c1
-#endif
-
-#ifdef CONFIG_RTL867X_VLAN_MAPPING
-#define SIOCSIFVLANMAP  0x89c2
-#endif
-
-
 /* hardware time stamping: parameters in linux/net_tstamp.h */
-//#define SIOCSHWTSTAMP   0x89b0
-/*linux-2.6.19*/
-#define SIOCSHWTSTAMP	0x89e0		/* set and get config		*/
-#define SIOCGHWTSTAMP	0x89e1		/* get config			*/
+#define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
+#define SIOCGHWTSTAMP	0x89b1		/* get config			*/
+
+/* applicaton mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
+#define SIOCSET_TC_INDEX	0x89d0	/* set tc_index for socket */
+#define SIOCGET_TC_INDEX	0x89d1	/* get tc_index for socket */
 
 /* Device private ioctl calls */
 
 /*
  *	These 16 ioctls are available to devices via the do_ioctl() device
  *	vector. Each device should include this file and redefine these names
-*	as their own. Because these are device dependent it is a good idea
+ *	as their own. Because these are device dependent it is a good idea
  *	_NOT_ to issue them to random objects and hope.
  *
  *	THESE IOCTLS ARE _DEPRECATED_ AND WILL DISAPPEAR IN 2.5.X -DaveM
  */
  
 #define SIOCDEVPRIVATE	0x89F0	/* to 89FF */
-#define SIOCSPTMQMAP 	0x89FE
 
 /*
  *	These 16 ioctl calls are protocol private

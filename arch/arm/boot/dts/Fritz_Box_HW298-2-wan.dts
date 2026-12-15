@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW298-wan.dts>
+#include "Fritz_Box_HW298-2.dtsi"

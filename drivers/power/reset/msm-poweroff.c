@@ -1,14 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2013, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
  */
 
 #include <linux/delay.h>
@@ -21,26 +12,34 @@
 #include <linux/module.h>
 #include <linux/reboot.h>
 #include <linux/pm.h>
+#include <linux/qcom_scm.h>
 
+static int secure;
 static void __iomem *msm_ps_hold;
-static int do_msm_restart(struct notifier_block *nb, unsigned long action,
+static int deassert_pshold(struct notifier_block *nb, unsigned long action,
 			   void *data)
 {
-	writel(0, msm_ps_hold);
-	mdelay(10000);
+	int ret;
+
+	if (secure) {
+		ret = qti_scm_pshold();
+		pr_info("Resetting using secure PSHOLD : returned %d\n", ret);
+	} else {
+		writel(0, msm_ps_hold);
+		mdelay(10000);
+	}
 
 	return NOTIFY_DONE;
 }
 
 static struct notifier_block restart_nb = {
-	.notifier_call = do_msm_restart,
+	.notifier_call = deassert_pshold,
 	.priority = 128,
 };
 
 static void do_msm_poweroff(void)
 {
-	/* TODO: Add poweroff capability */
-	do_msm_restart(&restart_nb, 0, NULL);
+	deassert_pshold(&restart_nb, 0, NULL);
 }
 
 static int msm_restart_probe(struct platform_device *pdev)
@@ -56,6 +55,8 @@ static int msm_restart_probe(struct platform_device *pdev)
 	register_restart_handler(&restart_nb);
 
 	pm_power_off = do_msm_poweroff;
+
+	secure = of_property_read_bool(pdev->dev.of_node, "qcom,secure");
 
 	return 0;
 }

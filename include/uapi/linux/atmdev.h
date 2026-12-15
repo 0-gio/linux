@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /* atmdev.h - ATM device driver declarations and various related items */
  
 /* Written 1995-2000 by Werner Almesberger, EPFL LRC/ICA */
@@ -106,28 +107,6 @@ struct atm_dev_stats {
 #endif
 #define ATM_DROPPARTY 	_IOW('a', ATMIOC_SPECIAL+5,int)
 					/* drop party from p2mp call */
-
-#define ATM_SETBRIDGEPPPOE _IOW('a',ATMIOC_SPECIAL+6,atm_backend_t)
-#define ATM_SETVLAN	_IOW('a',ATMIOC_SPECIAL+7,atm_backend_t)
-					/* set VLAN mapping */
-#define ATM_SETITFGRP	_IOW('a',ATMIOC_SPECIAL+8,atm_backend_t)
-					/* set interface group */
-#define ATM_SETFGROUP _IOW('a',ATMIOC_SPECIAL+9,atm_backend_t)
-
-#define ATM_SAR_GETSTAT _IOW('a',ATMIOC_SARPRV+1,struct atmif_sioc)
-					/* get channel statistics */
-#define ATM_OAM_SET_ID _IOW('a',ATMIOC_SARPRV+2,struct atmif_sioc)
-					/* start OAM near-end ID */
-#define ATM_OAM_LB_START _IOW('a',ATMIOC_SARPRV+3,struct atmif_sioc)
-					/* start OAM loopback ping */
-#define ATM_OAM_LB_STOP	 _IOW('a',ATMIOC_SARPRV+4,struct atmif_sioc)
-					/* stop OAM loopback ping */
-#define ATM_OAM_LB_STATUS _IOW('a',ATMIOC_SARPRV+5,struct atmif_sioc)
-					/* get OAM loopback ping status*/
-#define ATM_OAM_STATUS_FE _IOW('a',ATMIOC_SARPRV+6,struct atmif_sioc)
-					/* get OAM loopback far-end ping status*/
-#define ATM_SAR_GETCONFIG _IOW('a',ATMIOC_SARPRV+7,struct atmif_sioc)
-					/* get channel configuration */
 
 /*
  * These are backend handkers that can be set via the ATM_SETBACKEND call

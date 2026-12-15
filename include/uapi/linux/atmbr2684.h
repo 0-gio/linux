@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _LINUX_ATMBR2684_H
 #define _LINUX_ATMBR2684_H
 
@@ -73,18 +74,6 @@ struct br2684_if_spec {
 	} spec;
 };
 
-struct vlan {
-	int	vlan;		/* vlan flag */
-	int	vid;		/* vlan tag */
-	int	vlan_prio;	/* vlan priority bits */
-	int	vlan_pass;	/* vlan passthrough */
-};
-
-struct itfgrp {
-	int flag;		/* group flag */
-	int member;		/* bit-mapped LAN interface member */
-};
-
 /*
  * This is for the ATM_SETBACKEND call - these are like socket families:
  * the first element of the structure is the backend number and the rest
@@ -101,12 +90,6 @@ struct atm_backend_br2684 {
 	__u8 vpn_id[7];
 	int send_padding;	/* unsupported */
 	int min_size;		/* we will pad smaller packets than this */
-
-	struct vlan vlan_tag;
-	struct itfgrp ifgrp;	/* interface group */
-	#ifdef CONFIG_NEW_PORTMAPPING
-	uint16_t fgroup;
-	#endif
 };
 
 /*

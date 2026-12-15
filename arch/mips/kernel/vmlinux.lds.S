@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #include <asm/asm-offsets.h>
 #include <asm/thread_info.h>
 
@@ -17,7 +18,9 @@ OUTPUT_ARCH(mips)
 ENTRY(kernel_entry)
 PHDRS {
 	text PT_LOAD FLAGS(7);	/* RWX */
+#ifndef CONFIG_CAVIUM_OCTEON_SOC
 	note PT_NOTE FLAGS(4);	/* R__ */
+#endif /* CAVIUM_OCTEON_SOC */
 }
 
 #ifdef CONFIG_32BIT
@@ -47,132 +50,17 @@ SECTIONS
 	/* . = 0xa800000000300000; */
 	. = 0xffffffff80300000;
 #endif
-	. = VMLINUX_LOAD_ADDRESS;
+	. = LINKER_LOAD_ADDRESS;
 	/* read-only */
 	_text = .;	/* Text and read-only data */
 	.text : {
 		TEXT_TEXT
-
-		. = ALIGN(CONFIG_IMEM_SIZE);
-		__iram = . ;
-#ifdef CONFIG_RTK_VOIP
-		. = ALIGN(8);
-		*(.AllPoleFilter_fixed16s)
-		*(.AllZeroFilter_fixed16s)
-		*(.getCBvec_fixed16s)
-
-		/* . = ALIGN(ZZ_IRAMSIZE_ZZ); */
-		. = ALIGN(CONFIG_IMEM_SIZE);
-		__ILBCENC_IMEM_start = .;
-		*(.iLBC_Lsp_Azs)
-		*(.iLBC_Get_lsp_pols)
-		*(.iLBC_crossconvs)
-		*(.iLBC_Autocorrs)
-		*(.iLBC_Levinsons)
-		*(.iCBSearch_hbsrchlps)
-		*(.iCBSearch_mainlps)
-		*(.iCBSearch_hbsrchstg0s)
-		*(.iCBSearch_Loop4s)
-		*(.ilbcenc_oper_32bs)
-		*(.iLBC_Chebps_1xs)
-		*(.searchAugmentedCB_fixeds)
-		*(.createAugmentedVec_fixed16s)
-		*(.iCBSearch_scal_bufs)
-		*(.filteredCBvecs_fixed16s)
-		__ILBCENC_IMEM_end = .;
-
-		/* . = ALIGN(ZZ_IRAMSIZE_ZZ); */
-		. = ALIGN(CONFIG_IMEM_SIZE);
-		__ILBCDEC_IMEM_start = .;
-		*(.doThePLC_fixed16s)
-		*(.enhancerInterface_fixed16s)
-		*(.smath_fixed16s)
-		*(.ilbcdec_oper_32bs)
-		*(.compCorr_fixed16s)
-		*(.hpOutput_fixed16s)
-		*(.xCorrCoef_fixed16s)
-		*(.iLBC_Iirs)
-		*(.iLBC_Syn_filts)
-		*(.mycorr1_fixed16s)
-		*(.mycorr2_fixed16s)
-		*(.refiner_fixed16)
-		*(.enh_upsample_fixed16)
-		*(.iLBC_decode)
-		__ILBCDEC_IMEM_end = .;
-
-		__imem_G729_START = .;
-		*(.Cor_h_Xs)		/* G.729enc only start*/
-		*(.g729_crossconvs)
-		*(.Chebps_1xs)		/* G.729enc only end*/
-		
-		*(.agcs)		/* G.729dec only start*/
-		*(.preemphasiss)	/* G.729dec only end*/
-		
-		*(.g729_crosscorrs)	/* G.729 comm start*/
-		*(.Pred_lt_3s)
-		*(.filters)		/* G.729 comm end*/
-
-#ifdef CONFIG_RTL8672
-		/* g729 codec */
-		*(.Pre_Process2s)
-		*(.Cor_hs)
-		*(.D4i40_17_fasts)
-		*(.Corr_xy2s)
-		*(.imem8K)
-		*(.imem16K)
-		*(.imem32K)
-		*(.utility)
-		*(.memset)
-		*(.g729_utils)
-		*(.dspfuncs)
-
-		*(.Decod_ACELPs)
-		*(.Decod_ld8a_sub1s)
-		*(.Decod_ld8a_sub2s)
-		*(.bit2parm)
-		*(.Post_Processs)
-		*(.Post_Filters)
-		*(.Int_qlpcs)
-#endif
-		__imem_G729_END = .;
-		
-		__imem_common_start = .;
-		*(.basic_ops)
-		*(.oper_32bs)
-		__imem_common_end = .;
-#endif
-		*(.text.rlx_flush_dcache_range)
-		*(.text.rlx_dma_cache_wback_inv)
-		*(.text.bsp_irq_dispatch)
-		*(.text.do_IRQ)
-		*(.text.do_softirq)
-		*(.text.irq_exit)
-		*(.text.irq_to_desc)
-		*(.text.generic_handle_irq)
-		*(.text.handle_irq_event_percpu)
-		*(.text.handle_irq_event)
-		*(.text.handle_percpu_irq)
-		*(.text.handle_level_irq)
-		*(.text.sar_rx_bh)
-		*(.text.sar_rx)
-		*(.text.netif_rx)
-		*(.text.__netif_receive_skb)
-		*(.text.process_backlog)
-		*(.text.net_rx_action)
-		*(.text.eth_type_trans)
-		*(.text.__napi_schedule)
-		*(.text.__napi_complete)
-		*(.text.skb_release_head_state)
-		*(.text.skb_release_data)		
-		*(.text.ip_send_check)
-		*(.iram)
-		*(.iram*)
-		__iram_end = . ;
-
 		SCHED_TEXT
+		CPUIDLE_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
 		IRQENTRY_TEXT
+		SOFTIRQENTRY_TEXT
 		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
@@ -184,11 +72,16 @@ SECTIONS
 	/* Exception table for data bus errors */
 	__dbe_table : {
 		__start___dbe_table = .;
-		*(__dbe_table)
+		KEEP(*(__dbe_table))
 		__stop___dbe_table = .;
 	}
 
-	NOTES :text :note
+#ifdef CONFIG_CAVIUM_OCTEON_SOC
+#define NOTES_HEADER
+#else /* CONFIG_CAVIUM_OCTEON_SOC */
+#define NOTES_HEADER :note
+#endif /* CONFIG_CAVIUM_OCTEON_SOC */
+	NOTES :text NOTES_HEADER
 	.dummy : { *(.dummy) } :text
 
 	_sdata = .;			/* Start of data section */
@@ -200,11 +93,13 @@ SECTIONS
 
 		INIT_TASK_DATA(THREAD_SIZE)
 		NOSAVE_DATA
+		PAGE_ALIGNED_DATA(PAGE_SIZE)
 		CACHELINE_ALIGNED_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		READ_MOSTLY_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		DATA_DATA
 		CONSTRUCTORS
 	}
+	BUG_TABLE
 	_gp = . + 0x8000;
 	.lit8 : {
 		*(.lit8)
@@ -224,44 +119,12 @@ SECTIONS
 	. = ALIGN(PAGE_SIZE);		/* Init code and data */
 	__init_begin = .;
 	INIT_TEXT_SECTION(PAGE_SIZE)
-	/* INIT_DATA_SECTION(16) */
-	.init.data : AT(ADDR(.init.data) - LOAD_OFFSET) {               
-			INIT_DATA                                               
-			INIT_SETUP(16)                             
-			/* INIT_CALLS */ 
-			VMLINUX_SYMBOL(__initcall_start) = .;                   
-			KEEP(*(.initcallearly.init))                            
-			INIT_CALLS_LEVEL(0)                                     
-			INIT_CALLS_LEVEL(1)                                     
-			INIT_CALLS_LEVEL(2)                                     
-			INIT_CALLS_LEVEL(3)                                     
-			INIT_CALLS_LEVEL(4)                                     
-			INIT_CALLS_LEVEL(5)                                     
-			INIT_CALLS_LEVEL(rootfs)                                
-			INIT_CALLS_LEVEL(6)                                     
-			INIT_CALLS_LEVEL(7)                     
-#ifdef CONFIG_RTK_VOIP
-			VMLINUX_SYMBOL(__initcall98_start) = .;
-			KEEP(*(.initcall98.init)) 
-			KEEP(*(.initcall98a.init)) KEEP(*(.initcall98b.init)) KEEP(*(.initcall98c.init)) KEEP(*(.initcall98d.init)) KEEP(*(.initcall98e.init)) 
-			KEEP(*(.initcall98f.init)) KEEP(*(.initcall98g.init)) KEEP(*(.initcall98h.init)) KEEP(*(.initcall98i.init)) KEEP(*(.initcall98j.init))
-			VMLINUX_SYMBOL(__initcall99_start) = .;
-			KEEP(*(.initcall99.init)) 
-			KEEP(*(.initcall99a.init)) KEEP(*(.initcall99b.init)) KEEP(*(.initcall99c.init)) KEEP(*(.initcall99d.init)) KEEP(*(.initcall99e.init))
-			KEEP(*(.initcall99f.init)) KEEP(*(.initcall99g.init))
-			KEEP(*(.initcall99s.init))
-#endif			 
-			VMLINUX_SYMBOL(__initcall_end) = .;
-			
-			CON_INITCALL                                            
-			SECURITY_INITCALL                                       
-			INIT_RAM_FS                                             
-	}
+	INIT_DATA_SECTION(16)
 
 	. = ALIGN(4);
 	.mips.machines.init : AT(ADDR(.mips.machines.init) - LOAD_OFFSET) {
 		__mips_machines_start = .;
-		*(.mips.machines.init)
+		KEEP(*(.mips.machines.init))
 		__mips_machines_end = .;
 	}
 
@@ -274,8 +137,42 @@ SECTIONS
 	.exit.data : {
 		EXIT_DATA
 	}
-
+#ifdef CONFIG_SMP
 	PERCPU_SECTION(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
+#endif
+
+#ifdef CONFIG_MIPS_ELF_APPENDED_DTB
+	.appended_dtb : AT(ADDR(.appended_dtb) - LOAD_OFFSET) {
+		*(.appended_dtb)
+		KEEP(*(.appended_dtb))
+	}
+#endif
+
+#ifdef CONFIG_RELOCATABLE
+	. = ALIGN(4);
+
+	.data.reloc : {
+		_relocation_start = .;
+		/*
+		 * Space for relocation table
+		 * This needs to be filled so that the
+		 * relocs tool can overwrite the content.
+		 * An invalid value is left at the start of the
+		 * section to abort relocation if the table
+		 * has not been filled in.
+		 */
+		LONG(0xFFFFFFFF);
+		FILL(0);
+		. += CONFIG_RELOCATION_TABLE_SIZE - 4;
+		_relocation_end = .;
+	}
+#endif
+
+#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
+	__appended_dtb = .;
+	/* leave space for appended DTB */
+	. += 0x100000;
+#endif
 	/*
 	 * Align to 64K in attempt to eliminate holes before the
 	 * .bss..swapper_pg_dir section at the start of .bss.  This
@@ -285,108 +182,12 @@ SECTIONS
 	. = ALIGN(0x10000);
 	__init_end = .;
 	/* freed after init ends here */
-#ifdef CONFIG_RTK_VOIP
-  /* VoIP DMEM start */
-  	. = . + 2k; /* reserve 2k avoid voip stack grow to here. */
-   	/*. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );*/
-	__dmem_start = .;
-	/*__gsmfr_dmem_start = .;*/
-	/* rtk_voip start*/
-	/*.DMEM_GSMFR	:
-							{
-	*/							/* *(.gsmfr_dummy_topstack) */
-	/*						. = . + 4k;
-							. = ALIGN(4k);
-								*(.gsmfr_dmem_stack1K)
-								. = ALIGN(8);
-								*(.gsmfr_dmem_bss)
-								__gsmfr_dmem_end = .;
-							}
-	*/
-	. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );
-	__g729_dmem_start = .;
-	.DMEM_G729	:
-							{
-								/* *(.g729_dummy_topstack) */
-    							. = . + 4k;
-    							. = ALIGN(4k);
-								*(.g729_dmem_stack1K)
-								. = ALIGN(8);
-								*(.g729_dmem_bss.0)
-								*(.g729_dmem_bss.1)
-								__g729_dmem_end = .;
-							}
-
-	/*. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );
-	__g726_dmem_start = .;
-	.DMEM_G726	:
-							{
-	*/							/* *(.g726_dummy_topstack) */
-	/*						. = . + 4k;
-							. = ALIGN(4k);
-								*(.g726_dmem_stack1K)
-								*(.dmem_g726)
-								__g726_dmem_end = .;
-							}
-	*/
-
-	. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );
-	__lec_dmem_start = .;
-	.DMEM_LEC	:
-							{
-							. = . + 4k;
-							. = ALIGN(4k);
-								/* *(.lec_dummy_topstack) */
-								*(.lec_dmem_stack1K)
-								. = ALIGN(8);
-								*(.dmem_lec)
-								__lec_dmem_end = .;
-							}
-	. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );
-	__sys_dmem_start = .;
-	.DMEM_SYS	:
-							{
-							. = . + 4k;
-							. = ALIGN(4k);
-								/* *(.sys_dummy_topstack) */
-								*(.sys_dmem_stack)
-								__sys_dmem_end = .;
-							}
-	/* . = ALIGN(ZZ_DRAMSIZE_ZZ);*/
-	. = ALIGN( MAX(8k, ZZ_DRAMSIZE_ZZ) );
-	__codec_dmem_start = .;
-	.DMEM_CODEC	:
-							{
-							. = . + 4k;
-							. = ALIGN( MIN(4k, ZZ_DRAMSIZE_ZZ));
-							__codec_dmem_4k_start = .;
-								
-								*(.codec_dmem_area)
-								__codec_dmem_end = .;
-	}
-  
-	. = ALIGN( 4k );
-	__g7231_dmem_start = .;
-	.DMEM_G7231	__codec_dmem_4k_start : AT (__g7231_dmem_start)
-							{
-								*(.g7231_dmem_stack1K)
-								. = ALIGN(8);
-								*(.g7231_dmem_bss.0)
-								__g7231_dmem_end = .;
-							}
-	. = ADDR(.DMEM_CODEC) + MAX(8k, ZZ_DRAMSIZE_ZZ) + 4k; /* skip overlays address*/
-
-	. = . + 6k; /* reserve 6k avoid ilbc iLBCTmpVct grow here. */
-
-  	__voip_dmem_end = .;
-  /* VoIP DMEM end */
-#endif	
 
 	/*
 	 * Force .bss to 64K alignment so that .bss..swapper_pg_dir
 	 * gets that alignment.	 .sbss should be empty, so there will be
 	 * no holes after __init_end. */
-	BSS_SECTION(0, 0x10000, 0)
+	BSS_SECTION(0, 0x10000, 8)
 
 	_end = . ;
 
@@ -420,10 +221,10 @@ SECTIONS
 	DISCARDS
 	/DISCARD/ : {
 		/* ABI crap starts here */
+		*(.MIPS.abiflags)
 		*(.MIPS.options)
 		*(.options)
 		*(.pdr)
 		*(.reginfo)
-		*(.eh_frame)
 	}
 }

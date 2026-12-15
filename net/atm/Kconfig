@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 #
 # Asynchronous Transfer Mode (ATM)
 #
@@ -71,3 +72,9 @@ config ATM_BR2684_IPFILTER
 	  This is an experimental mechanism for users who need to terminate a
 	  large number of IP-only vcc's.  Do not enable this unless you are sure
 	  you know what you are doing.
+
+config ATM_MPOA_INTEL_DSL_PHY_SUPPORT
+        bool "Intel DSL Phy MPOA support"
+        depends on ATM && NET
+        help
+          Add support for Intel DSL Phy ATM MPOA
