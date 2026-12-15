@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.33 ***/
+/*** LED-Events Version 2.34 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 33
+#define LED_EVENT_SUBVERSION 34
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -338,20 +338,83 @@ enum _led_event {
 	event_button_connect_wlan_repeater_long_done = 471,
 	event_afb_aktiv = 472,
 	event_afb_inaktiv = 473,
-	LastEvent = 474
+	event_plc_low_phyrate = 474,
+	LastEvent = 475
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
 
 #ifndef __KERNEL__
+/**
+ * Initialize LED event API for the current process.
+ *
+ * @param version use LED_EVENT_VERSION
+ *
+ * @retval 0 on success
+ * @retval -2 on version mismatch
+ * @retval -1 on open(2) failure, will set \c errno
+ */
 int led_event_init(int version);  /* Aufruf: led_event_init(LED_EVENT_VERSION)*/
+
+/**
+ * Shutdown LED event API for the current process.
+ *
+ * @retval 0 on success
+ * @retval -1 if not initialized
+ * @retval -1 on close(2) failure, will set \c errno
+ */
 int led_event_deinit(void);
 
+/**
+ * Trigger LED event.
+ *
+ * @param event LED event.
+ * @param value event value
+ *
+ * @retval 0 on success
+ * @retval -1 if not initialized
+ * @retval -1 on ioctl(2) failure, will set \c errno
+ */
 int led_event_set(enum _led_event event, unsigned int value);
+
+/**
+ * Trigger LED event with \c value = 1.
+ *
+ * @param event LED event.
+ *
+ * @retval 0 on success
+ * @retval -1 if not initialized
+ * @retval -1 on ioctl(2) failure, will set \c errno
+ */
 int led_event(enum _led_event event);  /* macht implizit: value=1 */
 
+/**
+ * Trigger LED event with parameter \p param and its length \p param_len.
+ *
+ * @param event LED event.
+ * @param value event value
+ * @param param_len LED event parameter \p param length, MUST not be 0
+ * @param param LED event parameter, MUST not be NULL
+ *
+ * @retval 0 on success
+ * @retval -1 if not initialized or parameter failure
+ * @retval -1 on ioctl(2) failure, will set \c errno
+ */
 int led_event_set_with_event(enum _led_event event, unsigned int value, unsigned int param_len, void *param);
+
+/**
+ * Trigger LED event with \c value = 1 and parameter \p param and its length \p param_len.
+ *
+ * @param event LED event.
+ * @param param_len LED event parameter \p param length, MUST not be 0
+ * @param param LED event parameter, MUST not be NULL
+ *
+ * @retval 0 on success
+ * @retval -1 if not initialized or parameter failure
+ * @retval -1 on ioctl(2) failure, will set \c errno
+ */
 int led_event_with_event(enum _led_event event, unsigned int param_len, void *param);  /* macht implizit: value=1 */
+
 #endif /*--- #ifndef __KERNEL__ ---*/
 
 

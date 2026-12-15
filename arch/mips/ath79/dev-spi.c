@@ -10,13 +10,13 @@
  */
 
 #include <linux/platform_device.h>
-#include <atheros.h>
+#include <asm/mach-ath79/ar71xx_regs.h>
 #include "dev-spi.h"
 
 static struct resource ath79_spi_resources[] = {
 	{
-		.start	= ATH_SPI_BASE,
-		.end	= ATH_SPI_BASE + ATH_SPI_SIZE - 1,
+		.start	= AR71XX_SPI_BASE,
+		.end	= AR71XX_SPI_BASE + AR71XX_SPI_SIZE - 1,
 		.flags	= IORESOURCE_MEM,
 	},
 };

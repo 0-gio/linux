@@ -1,12 +1,12 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at build-88404
-# while generating for Fritz_Box_HW185
+# while generating for Fritz_Box_HW238
 #
 ARCH = mips
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW185
+ADD_FILE_PID = Fritz_Box_HW238
 export ADD_FILE_PID
 
 CROSS_COMPILE = mips-buildroot-linux-uclibc-
@@ -35,7 +35,7 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-3.10.vr9
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.scrpn
 
 # No variables exported via $(kernelvariables_extra)
 

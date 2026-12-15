@@ -42,8 +42,8 @@ static int apply_r_mips_26_rela(struct module *me, u32 *location, Elf_Addr v)
 
 	if ((v & 0xf0000000) != (((unsigned long)location + 4) & 0xf0000000)) {
 		printk(KERN_ERR
-		       "module %s: relocation overflow at location 0x%08lx\n",
-		       me->name, (unsigned long)location);
+		       "module %s: relocation overflow\n",
+		       me->name);
 		return -ENOEXEC;
 	}
 
