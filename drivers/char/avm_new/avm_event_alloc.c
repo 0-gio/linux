@@ -286,7 +286,7 @@ void avm_event_free_item(struct _avm_event_item *I) {
     int flags;
 
     if(I->data) {
-        avm_event_free_data((struct _avm_event_data *) I->data);
+        avm_event_free_data(I->data);
     }
     I->next = (struct _avm_event_item *)((unsigned int)-1);
     I->data = NULL;

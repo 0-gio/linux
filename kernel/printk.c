@@ -36,12 +36,6 @@
 
 #define __LOG_BUF_LEN	(1 << CONFIG_LOG_BUF_SHIFT)
 
-#ifdef CONFIG_TFFS_PANIC_LOG
-#if __LOG_BUF_LEN != 0x8000
-#warning CONFIG_LOG_BUF_SHIFT should be 15
-#endif
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
-
 /* printk's without a loglevel use this.. */
 #define DEFAULT_MESSAGE_LOGLEVEL 4 /* KERN_WARNING */
 
@@ -127,7 +121,6 @@ static char __log_buf[__LOG_BUF_LEN];
 static char *log_buf = __log_buf;
 static int log_buf_len = __LOG_BUF_LEN;
 static unsigned long logged_chars; /* Number of chars produced since last read+clear operation */
-#endif /*--- #ifdef CONFIG_PRINTK ---*/
 
 /*
  *	Setup a list of consoles. Called from init/main.c
@@ -166,19 +159,6 @@ static int __init console_setup(char *str)
 }
 
 __setup("console=", console_setup);
-
-#ifdef CONFIG_PRINTK
-
-#ifdef CONFIG_TFFS_PANIC_LOG
-unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl) {
-    *p_log_buf = log_buf;
-    *p_log_end = log_end & LOG_BUF_MASK;
-    *p_anzahl  = log_end;
-    /*--- printk("[printk_get_buffer] log_buf 0x%p len %d write_pos %ld anzahl %ld\n", log_buf, log_buf_len, log_end & LOG_BUF_MASK, log_end); ---*/
-    return log_buf_len;
-}
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
-
 
 static int __init log_buf_len_setup(char *str)
 {
@@ -459,30 +439,8 @@ static void call_console_drivers(unsigned long start, unsigned long end)
 	_call_console_drivers(start_print, end, msg_level);
 }
 
-#ifdef CONFIG_ARCH_DAVINCI
-unsigned int emit_log_char_state = 0;
-extern void sio_init(unsigned int Baud);
-extern void sio_putc(char ch);
-#endif
-
 static void emit_log_char(char c)
 {
-
-#ifdef CONFIG_ARCH_DAVINCI
-    switch(emit_log_char_state) {
-        case 0:  /*--- call serial init ---*/
-            /*--- sio_init(115200); ---*/
-            emit_log_char_state = 1;
-            /*--- kein break ---*/
-        case 1:
-            /*--- serial out ---*/
-            sio_putc(c);
-            return;
-        default:
-            break;
-    }
-#endif
-
     LOG_BUF(log_end) = c;
     log_end++;
     if (log_end - log_start > log_buf_len)
@@ -545,8 +503,7 @@ __setup("time", printk_time_setup);
  */
 
 #undef printk
-asmlinkage int printk(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));
-asmlinkage int printk(const char *fmt, ...) 
+asmlinkage int printk(const char *fmt, ...)
 {
 	va_list args;
 	int r;
@@ -558,20 +515,7 @@ asmlinkage int printk(const char *fmt, ...)
 	return r;
 }
 asmlinkage int (*__printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2))) = printk;
-asmlinkage int (*_printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)))  = printk;
-
-EXPORT_SYMBOL(__printk);  /* zeigt immer auf printk */
-EXPORT_SYMBOL(_printk);   /* wird umgesetzt */
-
-void set_printk(int (*__print)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)))) {
-    _printk = __print;
-} 
-EXPORT_SYMBOL(set_printk);
-
-void restore_printk(void) {
-    _printk = printk;
-} 
-EXPORT_SYMBOL(restore_printk);
+EXPORT_SYMBOL(__printk);
 
 asmlinkage int vprintk(const char *fmt, va_list args)
 {
@@ -725,10 +669,6 @@ int __init add_preferred_console(char *name, int idx, char *options)
 	c->name[sizeof(c->name) - 1] = 0;
 	c->options = options;
 	c->index = idx;
-#ifdef CONFIG_ARCH_DAVINCI
-    emit_log_char_state = 2;
-#endif
-
 	return 0;
 }
 

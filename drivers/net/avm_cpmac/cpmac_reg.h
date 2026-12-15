@@ -1,7 +1,7 @@
 /****************************************************************************
         TNETD73xx Software Support
         Copyright(c) 2000, Texas Instruments Incorporated. All Rights Reserved.
-        Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+        Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
 
         FILE: cpmac_reg.h   Register definitions for the CPMAC module
 
@@ -18,9 +18,9 @@
 #endif
 
 /***************************************************************************
- *
- *         C P M A C  M E M O R Y  M A P
- *
+ *                                                                         
+ *         C P M A C  M E M O R Y  M A P 
+ *                                                                         
  **************************************************************************/
 
 #define pCPMAC_TX_IDVER(base)                 ((MEM_PTR)((base) + 0x000))
@@ -47,7 +47,6 @@
 #define  CPMAC_RX_BUFFER_OFFSET(base)         (*pCPMAC_RX_BUFFER_OFFSET(base))
 #define pCPMAC_RX_FILTERLOWTHRESH(base)       ((MEM_PTR)((base) + 0x114))
 #define  CPMAC_RX_FILTERLOWTHRESH(base)       (*pCPMAC_RX_FILTERLOWTHRESH(base))
-#define  CPMAC_RX_FLOWTHRESH(base,ch)         (*(MEM_PTR)((base) + 0x120 + (4 * (ch))))
 #define pCPMAC_RX0_FLOWTHRESH(base)           ((MEM_PTR)((base) + 0x120))
 #define  CPMAC_RX0_FLOWTHRESH(base)           (*pCPMAC_RX0_FLOWTHRESH(base))
 #define pCPMAC_RX1_FLOWTHRESH(base)           ((MEM_PTR)((base) + 0x124))
@@ -64,7 +63,6 @@
 #define  CPMAC_RX6_FLOWTHRESH(base)           (*pCPMAC_RX6_FLOWTHRESH(base))
 #define pCPMAC_RX7_FLOWTHRESH(base)           ((MEM_PTR)((base) + 0x13C))
 #define  CPMAC_RX7_FLOWTHRESH(base)           (*pCPMAC_RX7_FLOWTHRESH(base))
-#define  CPMAC_RX_FREEBUFFER(base,ch)         (*(MEM_PTR)((base) + 0x140 + (4 * (ch))))
 #define pCPMAC_RX0_FREEBUFFER(base)           ((MEM_PTR)((base) + 0x140))
 #define  CPMAC_RX0_FREEBUFFER(base)           (*pCPMAC_RX0_FREEBUFFER(base))
 #define pCPMAC_RX1_FREEBUFFER(base)           ((MEM_PTR)((base) + 0x144))
@@ -388,7 +386,7 @@
 #define MAC_IN_VECTOR_RX_INT_OR    (1 << 17)
 #define MAC_IN_VECTOR_TX_INT_OR    (1 << 16)
 #define MAC_IN_VECTOR_RX_INT_VEC   (7 << 8)
-#define MAC_IN_VECTOR_TX_INT_VEC   (7)
+#define MAC_IN_VECTOR_TX_INT_VEC   (7)  
 
 
 /*  MacStatus */

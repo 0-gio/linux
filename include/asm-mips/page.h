@@ -132,12 +132,8 @@ static __inline__ int get_order(unsigned long size)
 #define page_to_pfn(page)	((unsigned long)((page) - mem_map))
 #ifdef CONFIG_MIPS_OHIO
 #define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT)))
-#elif CONFIG_MIPS_AR7
-#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_AR7_PHY_MEMSTART >> PAGE_SHIFT)))
-#elif CONFIG_MIPS_UR8
-#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT)))
 #else /*--- #ifdef CONFIG_MIPS_OHIO ---*/
-#define pfn_valid(pfn)		((pfn) < max_mapnr)
+#define pfn_valid(pfn)		(pfn) < max_mapnr)
 #endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #endif
 

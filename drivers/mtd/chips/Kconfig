@@ -16,13 +16,6 @@ config MTD_CFI
 	  option. Visit <http://www.amd.com/products/nvd/overview/cfi.html>
 	  for more information on CFI.
 
-config MTD_SPI
-	tristate "Detect spi flash chips by probe"
-	depends on MTD
-	select MTD_GEN_PROBE
-	help
-      ***
-
 config MTD_JEDECPROBE
 	tristate "Detect non-CFI AMD/JEDEC-compatible flash chips"
 	depends on MTD

@@ -1,5 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -12,15 +13,16 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <net/pkt_sched.h>
+#include <asm/mips-boards/ohioint.h>
 #include <asm/mips-boards/prom.h>
+#include <asm/mach-ohio/led_hal.h>
 #include <asm/mach_avm.h>
 #include <asm/io.h>
 #include <asm/atomic.h>
@@ -34,66 +36,60 @@
 
 #include "cpmac_if.h"
 #include "cpmac_const.h"
+#include "cpmac_types.h"
 #include "cpmac_debug.h"
 #include "cpmac_main.h"
 #include "cpmac_reg.h"
 #include "cpphy_const.h"
 #include "cpphy_types.h"
 #include "cpphy_mdio.h"
-#include "cpphy_mgmt.h"
 #include "cpphy_cppi.h"
 #include "cpphy_main.h"
 #include "cpphy_if.h"
-#include "cpphy_if_g.h"
 #include "cpphy_misc.h"
 #include "adm6996.h"
 #include "cpphy_adm6996.h"
-#include "cpphy_ar8216.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
-    /* TODO: remove NULL checks; IRQ disabling not necessary? */
-    if(tcb == NULL) {
-        DEB_ERR("[cpphy_if_free_tcb] tcb == NULL\n");
-        return;
-    }
-    if(tcb->IsDynamicallyAllocated) {
-        kfree(tcb->KMallocPtr);
-        return;
-    }
-    local_irq_disable();
-    if(cppi->TxLastFree == NULL) {
-        DEB_ERR("[cpphy_if_free_tcb] cppi->TxLastFree == NULL\n");
-        return;
-    }
+    /*--- FreeCount++; ---*/
+    /*--- if((FreeCount & 0xfff) == 0) ---*/
+        /*--- DEB_ERR("[avm cpmac test] FreeCount = %u\n", FreeCount); ---*/
+
+    /*--- if(cppi->FreeCount++ > 4) { ---*/
+        /*--- cppi->FreeCount = 0; ---*/
+    /*--- local_irq_disable(); ---*/
+        /*--- kfree(tcb); ---*/
+    /*--- local_irq_enable(); ---*/
+        /*--- return; ---*/
+    /*--- } ---*/
     tcb->Next = NULL;
     cppi->TxLastFree->Next = tcb;
     cppi->TxLastFree = tcb;
-    local_irq_enable();
 }
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int tcbSize = (sizeof (cpphy_tcb_t) + 0x3f) & ~0x3f;
+
+    /*--- AllocCount++; ---*/
+    /*--- if((AllocCount & 0xfff) == 0) ---*/
+        /*--- DEB_ERR("[avm cpmac test] AllocCount = %u\n", AllocCount); ---*/
 
     local_irq_disable();
     if(cppi->TxFirstFree->Next == NULL) {
-        cpphy_tcb_t *ptr;
         /* TODO Make freeing the allocated space possible */
-        ptr = kmalloc(tcbSize, GFP_ATOMIC);
-        if(ptr == NULL) {
-            local_irq_enable();
-            DEB_ERR("[cpphy_if_alloc_tcb] Unable to allocate a new tcb!\n");
-            return NULL;
-        }
-        tcb = (cpphy_tcb_t *)(((unsigned int) ptr + 0x3f) & ~0x3f);
-        tcb->KMallocPtr = (void *) ptr;
-        tcb->IsDynamicallyAllocated = 1;
-        /*--- DEB_TEST("[cpphy_if_alloc_tcb] Allocated new tcb 0x%p\n", tcb); ---*/
+        tcb = kmalloc(sizeof(cpphy_tcb_t), GFP_ATOMIC);
+        if(((unsigned int) tcb) & 0xf)
+            DEB_ERR("[avm cpmac test] Attention! Allocated tcb at unaligned address!\n");
+
+#       if 0
+        tcb = kmalloc(2 * sizeof(cpphy_tcb_t), GFP_ATOMIC);
+        /* Align at 16 bytes */
+        tcb = (cpphy_tcb_t *) (((unsigned int) tcb + 0xf) & ~0xf);
+#       endif /*--- #if 0 ---*/
         local_irq_enable();
         return tcb;
     }
@@ -104,44 +100,56 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
     return tcb;
 }
 
-
+void cpphy_if_data_from_queues(cpphy_cppi_t *cppi);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
-                          struct sk_buff *skb,
+void cpphy_if_tx_complete(cpphy_cppi_t *cppi, 
+                          struct sk_buff *skb, 
                           unsigned int status) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
-    unsigned int enough_free;
-    unsigned int prio_queue = skb->uniq_id >> 24;
-
+    /* FIXME Is it okay to comment this out? */
+    /*--- if (!cpmac_priv || !g_dev_array[cpmac_priv->inst].p_dev) { ---*/
+        /*--- return; ---*/
+    /*--- } ---*/
     if(status == CPMAC_ERR_NOERR) {
-        /*--- DEB_TRC("[cpphy_if_tx_complete] %u bytes sent\n", skb->len); ---*/
-        cpmac_priv->net_dev_stats.tx_packets++;
-        cpmac_priv->net_dev_stats.tx_bytes += skb->len;
+        DEB_INFO("cpphy_if_tx_complete, %u bytes sent\n", skb->len);
+        cpmac_priv->local_stats_tx_packets++;
+        cpmac_priv->local_stats_tx_bytes += skb->len;
     } else {
-        DEB_WARN("[cpphy_if_tx_complete] %u bytes dropped (%u)\n", skb->len, status);
+        DEB_WARN("cpphy_if_tx_complete, %u bytes dropped (%u)\n", skb->len, status);
         cpmac_priv->local_stats_tx_errors++;
     }
 
-    enough_free = cppi->TxPrioQueues.q[prio_queue].DMAFree++;
-    cppi->TxPrioQueues.q[prio_queue].BytesDequeued += skb->len;
+#   ifdef CPMAC_SIGNAL_CONGESTION
+    if(status != CPMAC_ERR_DROPPED) {
+        cpmac_priv->TxComplete++;
+        /* FIXME netif_wake_queue(cpmac_priv->owner); irgendwie beruecksichtigen */
+    }
+#   endif
+
+    cppi->TxPrioQueues.q[skb->uniq_id >> 24].DMAFree++;
 
     skb_trace(skb, 20);
     dev_kfree_skb_any(skb);
 
-    /* Wakeup of queue should be here, if there is more than one caller of this function */
+	{
+       struct net_device *p_dev = cpmac_priv->owner;
+	   struct Qdisc *q = p_dev->qdisc;
 
-    if(!enough_free) {
-        cpphy_if_data_from_queues(cppi);
-    }
+	   if (netif_queue_stopped(p_dev)) {
+	      netif_wake_queue(p_dev);
+	   } else if (q->q.qlen) {
+	      netif_schedule(p_dev);
+	   }
+	}
+
+    cpphy_if_data_from_queues(cppi);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
  * Garbage collect tx DMA queue                                                             *
 \*------------------------------------------------------------------------------------------*/
-#if 0
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
     register cpphy_tcb_t *tcb;
     static atomic_t only_one = { counter: 0 };
@@ -155,9 +163,8 @@ void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
             atomic_set(&only_one, 0);
             return;
         }
-        if(tcb->skb != NULL) {
+        if(tcb->skb != NULL)
             cpphy_if_tx_complete(cppi, (struct sk_buff *) tcb->skb, CPMAC_ERR_NOERR);
-        }
         tcb->skb = NULL;
 
         /*----------------------------------------------------------------------------------*\
@@ -174,14 +181,10 @@ void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
     atomic_set(&only_one, 0);
     return;
 }
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-#endif /*--- #if 0 ---*/
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
-    tcb->Next = NULL;
     if(queue->Last != NULL) {
         queue->Last->Next = tcb;
     }
@@ -197,7 +200,7 @@ inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
 inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     cpphy_tcb_t *tcb;
 
-    tcb = (cpphy_tcb_t *) queue->First;
+    tcb = queue->First;
     if(queue->First != NULL) {
         queue->First = queue->First->Next;
         queue->Free++;
@@ -211,19 +214,19 @@ inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 void cpphy_if_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     cpphy_tcb_t *TmpPrevEnqueue;
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
     unsigned int base = cpmac_priv->owner->base_addr;
     cpphy_tcb_t *tcb;
 
-    tcb = (cpphy_tcb_t *) cppi->TxPrevEnqueue->Next;
+    tcb = cppi->TxPrevEnqueue->Next;
 
     /* Setup Tx mode and size */
     memcpy(tcb, newtcb, 16);
     tcb->skb = newtcb->skb;
     cpphy_if_free_tcb(cppi, newtcb);
+    tcb->start_time = jiffies;
 
     /* prepare current buffer descriptor to be available for dma */
     dma_cache_wback_inv((unsigned long)(void *)tcb, 16);
@@ -239,41 +242,39 @@ void cpphy_if_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     /* If tx complete int handling has stopped, restart here. */
     /* It does not work to check CB_EOQ_BIT here and restart dma if bit is set: Bug of cpmac? */
 
-    if(!cppi->TxDmaActive) {
-        cppi->TxDmaActive = 1;
-        /* write CPPI TX HDP */
-        (CPMAC_TX_HDP(base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
+    if (!cppi->TxDmaActive) {
+      cppi->TxDmaActive = 1;
+      /* write CPPI TX HDP */
+      (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
     }
 }
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(CPMAC_DMA_TX_PRIOQUEUE_DEBUG)
+#ifdef CPMAC_DMA_TX_PRIOQUEUE_DEBUG
 static char buf[60];
 static int bufidx = 0;
 
-static void log_to_dmaqueue(int priority) {
-    if(bufidx == sizeof(buf)-1) {
-        buf[bufidx] = 0;
-        DEB_INFO("cpmac: tx %s\n", buf);
-        bufidx = 0;
-    }
-    buf[bufidx++] = '0'+ (priority % CPPHY_PRIO_QUEUES);
+static void log_to_dmaqueue(int priority)
+{
+  if (bufidx == sizeof(buf)-1) {
+	 buf[bufidx] = 0;
+	 DEB_INFO("cpmac: tx %s\n", buf);
+	 bufidx = 0;
+  }
+  buf[bufidx++] = '0'+ (priority % CPPHY_PRIO_QUEUES);
 }
-#endif /*--- #if defined(CPMAC_DMA_TX_PRIOQUEUE_DEBUG) ---*/
 
+#endif
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
     unsigned int priority, count;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
-        DEB_ERR("[cpphy_if_data_from_queues] conflict\n"); /* FIXME */
+        DEB_WARN("[avm cpmac test] cpphy_if_data_from_queues conflict\n"); /* FIXME */
         return;
     }
 
@@ -282,75 +283,37 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
         count = 0;
 
         for(priority = 0; priority < CPPHY_PRIO_QUEUES; priority++) {
-            if(cppi->TxPrioQueues.q[priority].Free == cppi->TxPrioQueues.q[priority].MaxSize) {
-                continue; /* TxPrioQueue is empty */
-            }
             if(cppi->TxPrioQueues.q[priority].DMAFree == 0) {
-                /*--- DEB_TRC("DMA queue full\n"); ---*/
+                /*--- DEB_ERR("[avm cpmac test] DMA queue full\n"); ---*/
+                continue;
+            }
+            if(cppi->TxPrioQueues.q[priority].Free == cppi->TxPrioQueues.q[priority].MaxSize) {
                 continue;
             }
             count++;
-            if(!cppi->TxPrioQueues.q[priority].Pause) {
-                tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[priority].First;
-                /* Find out, if the tagging has to be changed */
-                if(   (cppi->mdio->cpmac_switch != AVM_CPMAC_SWITCH_NONE)   /* Is a switch used? */
-                   && (priority == CPPHY_PRIO_QUEUE_WAN)                    /* Is this WAN traffic? */
-                   && (cppi->mdio->cpmac_switch != AVM_CPMAC_SWITCH_TANTOS) /* No bother for Tantos */
-                   && (CPMAC_VLAN_IS_802_1Q_FRAME(tcb->skb->data))) {       /* VLAN should be used */
-                    unsigned int is_tagged = cppi->cpmac_priv->wanport_default_vid != CPMAC_VLAN_GET_VLAN_ID(tcb->skb->data);
-                    unsigned int keep_tagging;
-                    assert(cppi->cpmac_priv->wanport < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
-                    keep_tagging = cppi->mdio->switch_status.port[cppi->cpmac_priv->wanport].keep_tag_outgoing;
-                    if(keep_tagging != is_tagged) {
-                        DEB_TRC("[cpphy_if_data_from_queues] Need to switch tagging\n");
-                        /* Need to change the keep_tagging setting */
-                        if(cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].DMAFree != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
-                            /* Wait until there are no more WAN packets in *\
-                             * the DMA queue before the tagging can be     *
-                            \* switched.                                   */
-                            DEB_TRC("[cpphy_if_data_from_queues] Waiting, until the WAN DMA queue is empty\n");
-                            count--;
-                            continue;
-                        }
-                        cppi->mdio->wan_tagging_enable = is_tagged;
-                        cpphy_mgmt_work_add(cppi->mdio, CPMAC_WORK_TOGGLE_VLAN, adm_set_wan_keep_tagging, 0);
-                        count--;
-                        continue;
-                    }
-                }
-
+            if(!cppi->TxPrioQueues.q[priority].Pause--) {
                 tcb = cpphy_if_tcb_dequeue(&cppi->TxPrioQueues.q[priority]);
                 if(tcb != NULL) {
                     cppi->TxPrioQueues.q[priority].DMAFree--;
-#                   ifdef CPMAC_DMA_TX_PRIOQUEUE_DEBUG
+#ifdef CPMAC_DMA_TX_PRIOQUEUE_DEBUG
                     log_to_dmaqueue(priority);
-#                   endif
-#                   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#endif
                     cpphy_if_data_to_phy_dma(cppi, tcb);
-#                   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-                    cpphy_if_g_data_to_phy_dma(cppi, tcb);
-#                   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-#                   warning "Missing cpphy_if_g_data_to_phy_dma for this architecture"
-#                   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                 }
                 cppi->TxPrioQueues.q[priority].Pause = cppi->TxPrioQueues.q[priority].PauseInit;
-            } else {
-                assert(cppi->TxPrioQueues.q[priority].Pause <= cppi->TxPrioQueues.q[priority].PauseInit);
-                cppi->TxPrioQueues.q[priority].Pause--;
             }
         }
         if((count == 0) && (atomic_sub_return(1, &cppi->dequeue_running) == 0)) {
             break;
         }
     }
-
+            
     /* Part 3 (optional): Reschedule queue priorities */
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *skb) {
     cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
     cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
@@ -358,18 +321,9 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     cpphy_tcb_t *tcb;
 
     if(!cppi->TxOpen || cppi->TxTeardownPending || (mdio->state != CPPHY_MDIO_ST_LINKED)) {
-        DEB_INFO("[cpphy_if_data_to_phy] chan closing or not opened (%u:%u)\n",
+        DEB_INFO("cpphy_if_data_to_phy, chan closing or not opened (%u:%u)\n",
             cppi->hw_state, cppi->TxTeardownPending);
         return CPMAC_ERR_CHAN_NOT_OPEN;
-    }
-
-    /* We do not want a zero length packet */
-    if(CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)) {
-        skb_trace(skb, 21);
-        dev_kfree_skb_any(skb);
-        cppi->cpmac_priv->local_stats_tx_errors++;
-        DEB_TRC("[cpphy_if_data_to_phy] packet dropped!\n");
-        return CPMAC_ERR_NOERR;
     }
 
     /******************************************\
@@ -378,34 +332,22 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
 
     /* Check which queue to use */
     priority = skb->uniq_id >> 24;
-    assert(priority < CPPHY_PRIO_QUEUES);
+
+    /*--- if(cppi->TxPrioQueues.q[priority].Free != 0) { ---*/
+    /* prepare tx data to be available for dma */
+    dma_cache_wback_inv((unsigned long)skb->data, skb->len);    
 
     /* supply min ether frame size */
     frame_length = skb->len;
-    if(frame_length < 60) {
-        /*--- if(mdio->pad_on) { ---*/
-            /*--- DEB_TEST("[cpphy_if_data_to_phy] (%u) before padding: %64B\n", skb->len, skb->len, skb->data); ---*/ /* FIXME */
-            /*--- skb = skb_padto(skb, 60); ---*/ /* + 4 byte hardware added fcs -> min frame length of 64 bytes */
-            /*--- if(skb == NULL) { ---*/
-                /*--- DEB_ERR("Out of memory when trying to pad a short packet in the send path.\n"); ---*/
-                /*--- return CPMAC_ERR_NOMEM; ---*/
-            /*--- } ---*/
-            /*--- DEB_TEST("[cpphy_if_data_to_phy] (%u) after padding : %64B\n", skb->len, 64, skb->data); ---*/ /* FIXME */
-        /*--- } ---*/
+    if (frame_length < 60) {
         frame_length = 60;  /* + 4 byte hardware added fcs -> min frame length of 64 bytes */
     }
 
-    /* prepare tx data to be available for dma */
-    dma_cache_wback_inv((unsigned long) skb->data, frame_length);
-
     if(cppi->TxPrioQueues.q[priority].Free == 0)
-        return CPMAC_ERR_NO_BUFFER;
+	  return CPMAC_ERR_NO_BUFFER;
 
     /* Allocate tcb, set it up with the skb data */
     tcb = cpphy_if_alloc_tcb(cppi);
-    if(tcb == NULL) {
-        return CPMAC_ERR_NO_BUFFER;
-    }
 
     tcb->HNext    = 0;
     tcb->BufPtr   = CPPHY_VIRT_TO_PHYS((unsigned int *)skb->data);
@@ -415,484 +357,465 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     tcb->Next     = NULL;
     tcb->skb      = skb;
 
+    /* If queue got to be too long, dequeue and throw away oldest element */
+    if(cppi->TxPrioQueues.q[priority].Free == 0) {
+        cpphy_tcb_t *oldtcb;
+
+        oldtcb = cpphy_if_tcb_dequeue(&cppi->TxPrioQueues.q[priority]);
+        if(oldtcb == NULL)
+            DEB_ERR("[avm cpmac test] Error: cpphy_if_data_to_phy oldtcb == NULL (prio = %u)\n", priority); /* FIXME */
+        cpphy_if_tx_complete(cppi, (struct sk_buff *) oldtcb->skb, CPMAC_ERR_DROPPED);
+        cpphy_if_free_tcb(cppi, oldtcb);
+        /*--- DEB_ERR("[avm cpmac] Dropped packet from priority queue %u!\n", priority); ---*/
+    }
     /* Enqueue tcb to the corresponding priority queue */
     cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
-    cppi->TxPrioQueues.q[priority].BytesEnqueued += skb->len;
+    /*--- if(cppi->TxPrioQueues.q[priority].Free < cppi->TxPrioQueues.q[priority].MaxSize - 3) { ---*/
+        /*--- DEB_ERR("[avm cpmac test] Queue %u contains more than three elements\n", priority); ---*/
+    /*--- } ---*/
+
+    /*--- } else { ---*/
+        /*--- err = CPMAC_ERR_NO_BUFFER; ---*/
+    /*--- } ---*/
+
     cpphy_if_data_from_queues(cppi);
 
     return CPMAC_ERR_NOERR;
 }
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
-                                 cpmac_control_req_t control, ...) {
-    va_list param;
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-    cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
-    cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
+#if 1
+#else /*--- #if 1 ---*/
+cpmac_err_t cpphy_if_data_to_phy (cpmac_phy_handle_t phy_handle, struct sk_buff *skb)
+{
+    cpphy_tcb_t *tcb;
+    cpmac_priv_t *cpmac_priv = ((cpphy_global_t *)phy_handle)->cpmac_priv;
+    cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
+    cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
+    register cpphy_tcb_t *last = (cpphy_tcb_t *) cppi->TxLast;
+    unsigned int base = cpmac_priv->owner->base_addr;
+    unsigned int frame_length, dma_has_stopped;
 
-    switch(control) {
-        case CPMAC_CONTROL_REQ_UPDATE:
-        {
-            struct cpmac_event_struct *event_struct;
+    if (!cppi->TxOpen || cppi->TxTeardownPending || (mdio->state != CPPHY_MDIO_ST_LINKED)) {
+        DEB_WARN("[cpphy_if_data_to_phy] chan closing or not opened (%u:%u)\n", cppi->hw_state, cppi->TxTeardownPending);
+        return CPMAC_ERR_CHAN_NOT_OPEN;
+    }
 
-            va_start(param, control);
-            event_struct = va_arg(param, void *);
-            cpphy_mdio_update(mdio, event_struct);
-            va_end(param);
+    /* prepare tx data to be available for dma */
+    dma_cache_wback_inv((unsigned long)skb->data, skb->len);    
+
+    /* supply min ether frame size */
+    frame_length = skb->len;
+    if (frame_length < 60) {
+        frame_length = 60;  /* + 4 byte hardware added fcs -> min frame length of 64 bytes */
+    }
+
+    /*--- tcb = cpphy_if_alloc_tcb(); ---*/
+    tcb = (cpphy_tcb_t *) cppi->TxLast->Next;
+
+    tcb->HNext    = 0;
+    tcb->BufPtr   = CPPHY_VIRT_TO_PHYS((unsigned int *)skb->data);
+    tcb->Off_BLen = frame_length;
+    tcb->mode     = (frame_length | CB_SOP_BIT | CB_EOP_BIT | CB_OWNERSHIP_BIT);
+    /*--- tcb->Next     = NULL; ---*/
+    tcb->skb      = skb;
+
+    if(last == NULL) {
+        /*----------------------------------------------------------------------------------*\
+         * Startup case   TODO possibly preset a packet in the init function
+        \*----------------------------------------------------------------------------------*/
+        DEB_ERR("[avm cpmac test] Error! Wrong place! Should not be called!\n"); /* FIXME */
+        /*--- if(cppi->TxFirst) ---*/
+            /*--- panic("[cpphy_if_data_to_phy]: First/Last Error\n"); ---*/
+        /*--- TxLast = TxFirst = last = tcb; ---*/
+        /*--- dma_has_stopped = 1; ---*/  /* auf jeden fall: Startup ! */
+        /*--- dma_cache_wback_inv((unsigned long)(void *)TxLast, 16); ---*/
+    } else {
+        /*----------------------------------------------------------------------------------*\
+         *  "normal case"
+         *
+         *  wenn Last schon abgearbeitet ist muss das EOQ bit gesetzt sein, 
+         *  der DMA Controller arbeitet nicht mehr !    dma_has_stopped = 1
+        \*----------------------------------------------------------------------------------*/
+        dma_cache_inv((unsigned long)(void *)last, 16);
+        dma_has_stopped = last->mode & CB_OWNERSHIP_BIT ? 0 : 1;
+
+        if(dma_has_stopped && !(last->mode & CB_EOQ_BIT)) {
+            DEB_ERR("[cpphy_if_data_to_phy] last is end but no EOQ bit set\n");
         }
-        break;
-        case CPMAC_CONTROL_REQ_IS_SWITCH:
-            if (!((cpphy_global_t *)phy_handle)->cpmac_switch) {
-                ret = CPMAC_ERR_NO_SWITCH;
-            }
-            break;
-        case CPMAC_CONTROL_REQ_MULTI_SINGLE:
-            cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi, 2, 0);
-            break;
-        case CPMAC_CONTROL_REQ_MULTI_ALL:
-            cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi, 1, 0);
-        break;
-        case CPMAC_CONTROL_REQ_PROMISCOUS:
-            cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi, 0, 1);
-        break;
-        case CPMAC_CONTROL_REQ_HW_STATUS:
-            {
-                struct net_device_stats *stats;
+        /*----------------------------------------------------------------------------------*\
+         * an den bestehenden last unser paket anhaengen
+        \*----------------------------------------------------------------------------------*/
+        last->HNext = CPPHY_VIRT_TO_PHYS(tcb);
+        dma_cache_wback_inv((unsigned long)(void *)last, 16);  /* zurueckschreiben */
+        /*--- last->Next  = tcb; ---*/
+        /*--- hierdurch wird u.U. die Werte im Mode zerstoert ---*/
+        cppi->TxLast = tcb;
 
-                va_start(param, control);
-                stats = va_arg(param, void *);
-                stats->collisions        = 0;
-                stats->rx_crc_errors     = 0;
-                stats->rx_dropped        = 0;
-                stats->rx_errors         = 0;
-                stats->rx_fifo_errors    = 0;
-                stats->rx_frame_errors   = 0;
-                stats->rx_length_errors  = 0;
-                stats->rx_missed_errors  = 0;
-                stats->rx_over_errors    = 0;
-                stats->tx_carrier_errors = 0;
-                stats->tx_errors         = 0;
-                stats->tx_fifo_errors    = 0;
-                cpphy_mdio_update_hw_status(mdio, stats);
-                cpphy_cppi_update_hw_status(cppi, stats);
-                va_end(param);
+        if(dma_has_stopped == 0) {  /* wir sollten eigentlich laufen */
+            /*--- waren wir bein anhaengen zu langsam ? ---*/
+            if((CPMAC_TX_HDP (base, cppi->TxChannel)) != 0) {
+                /*--- TxLast = tcb; ---*/
+                cpphy_if_gc_tx_queue(cppi);
+                return CPMAC_ERR_NOERR;
             }
-            break;
-        case CPMAC_CONTROL_REQ_TEARDOWN:
-            {
-                unsigned int mode;
-                cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
-
-                va_start(param, control);
-                mode = va_arg(param, unsigned int);
-                ret = cpphy_cppi_teardown(cppi, mode);
-                va_end(param);
-            }
-            break;
-        case CPMAC_CONTROL_REQ_START_DMA:
-            ret = cpphy_cppi_start_dma(&((cpphy_global_t *) phy_handle)->cppi);
-            break;
-        case CPMAC_CONTROL_REQ_PORT_COUNT:
-            /* to check: adjust port count in case of empty cpphy */
-            /* design: abuse ret as port count */
-            ret = (cpmac_err_t)((cpphy_global_t *) phy_handle)->cpmac_switch ? 4 : 1;
-            break;
-        case CPMAC_CONTROL_REQ_SET_CONFIG:
-            {
-                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
-                struct avm_cpmac_config_struct *info;
-
-                va_start(param, control);
-                info = va_arg(param, void *);
-                if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
-                    ret = adm_configure_cpmac(mdio, info);
-                } else {
-                    ret = CPMAC_ERR_NO_SWITCH;
-                }
-                va_end(param);
-            }
-            break;
-        case CPMAC_CONTROL_REQ_GET_CONFIG:
-            {
-                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
-                struct avm_cpmac_config_struct *info;
-
-                va_start(param, control);
-                info = va_arg(param, void *);
-                if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
-                    ret = adm_get_config_cpmac(mdio, info);
-                } else {
-                    ret = CPMAC_ERR_NO_SWITCH;
-                }
-                va_end(param);
-            }
-            break;
-        case CPMAC_CONTROL_REQ_GENERIC_CONFIG:
-            {
-                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
-                struct avm_cpmac_ioctl_struct *ioctl_struct;
-
-                va_start(param, control);
-                ioctl_struct = va_arg(param, void *);
-                ret = CPMAC_ERR_NOERR;
-                switch(ioctl_struct->type) {
-                    case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER:
-                        cpphy_mdio_user_access_write(mdio, 
-                                                     ioctl_struct->u.phy_register.reg, 
-                                                     ioctl_struct->u.phy_register.phy, 
-                                                     ioctl_struct->u.phy_register.value);
-                        break;
-                    case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER:
-                        ioctl_struct->u.phy_register.value = cpphy_mdio_user_access_read(mdio, 
-                                                                                         ioctl_struct->u.phy_register.reg,
-                                                                                         ioctl_struct->u.phy_register.phy);
-                        break;
-                    case AVM_CPMAC_IOCTL_CONFIG_GET_INFO:
-                        /*--- ioctl_struct->u.info.internal_ports = xxx ? 1 : 2; ---*/
-                        /*--- ioctl_struct->u.info.external_ports = (cpmac_err_t)((cpphy_global_t *) phy_handle)->cpmac_switch ? 4 : ioctl_struct->u.info.internal_ports; ---*/
-                        /*--- ret = CPMAC_ERR_NOERR; ---*/
-                        /* FIXME Must be corrected */
-                        ret = CPMAC_ERR_INTERNAL;
-                        break;
-                    default:
-#                       if defined(CONFIG_AVM_CPMAC_SWITCH)
-                        if(!((cpphy_global_t *) phy_handle)->cpmac_switch) {
-                            ret = CPMAC_ERR_ILL_CONTROL;
-                            break;
-                        }
-                        switch(ioctl_struct->type) {
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN:
-                                ioctl_struct->u.result =   cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].BytesEnqueued 
-                                                         - cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].BytesDequeued;
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_ADM6996:
-                                    case AVM_CPMAC_SWITCH_ADM6996L:
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ret = adm_configure_cpmac(mdio, &ioctl_struct->u.switch_mode);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_AR8216:
-                                        ret = ar_configure_cpmac(mdio, &ioctl_struct->u.switch_mode);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_NONE:
-                                    default:
-                                        ret = CPMAC_ERR_ILL_CONTROL;
-                                        break;
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA:
-                                ret = adm_set_mode_pppoa(mdio, ioctl_struct->u.value);
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE:
-                                /* This is generic enough to work with the Atheros as well */
-                                ret = adm_get_config_cpmac(mdio, &ioctl_struct->u.switch_mode);
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_ADM6996:
-                                    case AVM_CPMAC_SWITCH_ADM6996L:
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ret = adm_configure_special(mdio, &ioctl_struct->u.switch_config);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_AR8216:
-                                    case AVM_CPMAC_SWITCH_NONE:
-                                    default:
-                                        ret = CPMAC_ERR_ILL_CONTROL;
-                                        break;
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT:
-                                /* This is generic enough to work with the Atheros as well */
-                                ret = adm_get_configured(mdio, &ioctl_struct->u.switch_config);
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_ADM6996:
-                                    case AVM_CPMAC_SWITCH_ADM6996L:
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ADM_PUT_EEPROM_REG(mdio, ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_AR8216:
-                                        ar8216_mdio_write32(mdio, ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_NONE:
-                                    case AVM_CPMAC_SWITCH_ANY:
-                                    default:
-                                        break;
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_ADM6996:
-                                    case AVM_CPMAC_SWITCH_ADM6996L:
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ioctl_struct->u.switch_register.value = ADM_GET_EEPROM_REG(mdio, ioctl_struct->u.switch_register.reg);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_AR8216:
-                                        ioctl_struct->u.switch_register.value = ar8216_mdio_read32(mdio, ioctl_struct->u.switch_register.reg);
-                                        break;
-                                    case AVM_CPMAC_SWITCH_NONE:
-                                    case AVM_CPMAC_SWITCH_ANY:
-                                    default:
-                                        break;
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
-                                mdio->switch_dump_value = ioctl_struct->u.value;
-                                cpphy_mgmt_work_add(mdio, CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
-                                ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER:
-                                ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 0);
-                                break;
-#                           if defined(CPMAC_EXTERNAL_COMMAND_DEBUG)
-                            case AVM_CPMAC_IOCTL_CONFIG_TESTCMD:
-                                {
-                                    mdio->testvalue = mdio->testvalue ? 0 : 1;
-                                    DEB_TEST("%sable tagging of ethernet packets\n", mdio->testvalue ? "En" : "Dis");
-                                }
-                                break;
-#                           endif /*--- #if defined(CPMAC_EXTERNAL_COMMAND_DEBUG) ---*/
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG:
-                                ioctl_struct->u.result = mdio->cpmac_priv->wanport_keeptags;
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP:
-                                {
-                                    unsigned int port;
-                                    for(port = 0; port < 4; port++) {
-                                        switch(mdio->cpmac_switch) {
-                                            case AVM_CPMAC_SWITCH_ADM6996:
-                                            case AVM_CPMAC_SWITCH_ADM6996L:
-                                            case AVM_CPMAC_SWITCH_TANTOS:
-                                                ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port];
-                                                break;
-                                            case AVM_CPMAC_SWITCH_AR8216:
-                                                /* The external ports start at 1, not 0 */
-                                                ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port + 1];
-                                                break;
-                                            case AVM_CPMAC_SWITCH_NONE:
-                                            case AVM_CPMAC_SWITCH_ANY:
-                                            default:
-                                                break;
-                                        }
-                                    }
-                                }
-                                break;
-                            default:
-                                ret = CPMAC_ERR_ILL_CONTROL;
-                                break;
-                        }
-#                       else /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
-                        ret = CPMAC_ERR_ILL_CONTROL;
-                        break;
-#                       endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
-                    }
-                if(ret == CPMAC_ERR_ILL_CONTROL) {
-                    DEB_INFO("[cpphy_if_control_req] Unknown type for CPMAC_CONTROL_REQ_GENERIC_CONFIG: %u\n", ioctl_struct->type);
-                }
-                va_end(param);
-            }
-            break;
-        default:
-            DEB_INFO("[cpphy_if_control_req] unhandled control %u\n", control);
-            ret = CPMAC_ERR_ILL_CONTROL;
-            break;
+            last->mode  = CB_SOP_BIT | CB_EOP_BIT;
+            dma_cache_wback_inv((unsigned long)(void *)last, 16);  /* zurueckschreiben */
+        }
     }
-    return ret;
-}
+    cpphy_if_gc_tx_queue(cppi);
+    (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(cppi->TxFirst);
 
+    return CPMAC_ERR_NOERR;
+}
+#endif /*--- #else ---*/ /*--- #if 1 ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if 0
+int cpphy_cppi_tx_int (cpphy_cppi_t *cppi)
+{
+  cpphy_tcb_t *tcb, *tcb_ack, *tcb_last;
+  unsigned int mode;
+  unsigned int base = cppi->cpmac_priv->owner->base_addr;
+
+  /* Handle teardown interrupt */
+  if (cppi->TxTeardownPending) {
+    if (cpphy_cppi_tx_teardown_int (cppi) == CPMAC_ERR_NOERR) {
+      return CPMAC_ERR_NOERR;
+    }
+  }
+  tcb = cppi->TxCurrDequeue;
+  tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_CACHE(CPMAC_TX_INT_ACK (base, cppi->TxChannel));
+  dma_cache_inv((unsigned long)(void *)tcb_ack, 16);
+  /*--- mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&tcb_ack->mode)); ---*/
+  if (!(tcb_ack->mode & CB_OWNERSHIP_BIT)) {
+    /* Write the completion pointer */
+    (CPMAC_TX_INT_ACK (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb_ack);
+
+    /* if there is an error trace concerning locking: start here */
+    if (*((volatile unsigned int *)&tcb_ack->HNext)) {
+      /* check possible race condition with dma */
+      if (tcb_ack->mode & CB_EOQ_BIT) {
+        /* restart dma if halted */
+        (CPMAC_TX_HDP (base, cppi->TxChannel)) = tcb_ack->HNext;
+      }
+    } else {
+      cppi->TxDmaActive = 0;    /* signal cpphy_if_data_to_phy() to restart dma */
+      if (*((volatile unsigned int *)&tcb_ack->HNext)) {
+        /* this hopefully never happens, because of higher prio of tasklet */
+        DEB_ERR("cpphy_cppi_tx_int, need locking with cpphy_if_data_to_phy()\n");
+      }
+    }
+    /* if there is an error trace concerning locking: end here */
+
+    do {
+      cpmac_if_data_to_phy_complete (cppi->cpmac_priv, (struct sk_buff *)tcb->skb, CPMAC_ERR_NOERR);
+      tcb->skb = NULL; /* tcb may be reused immediately */
+      tcb_last = tcb;
+      tcb = tcb->Next;
+    } while (tcb_last != tcb_ack);
+    cppi->TxCurrDequeue = tcb;
+  } else {
+    /* should never happen: tx int while no buffer completed */
+    DEB_ERR("cpphy_cppi_tx_int, ill tcb_ack: %p (%p,%p)\n",
+        tcb_ack, cppi->TxFirst, cppi->TxLast);
+  }
+}
+#endif
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-void cpphy_if_isr_end(cpmac_phy_handle_t phy_handle) {
-    CPMAC_MAC_EOI_VECTOR(((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
-}
+cpmac_err_t cpphy_if_control_req (cpmac_phy_handle_t phy_handle,
+    cpmac_control_req_t control, ...)
+{
+  va_list param;
+  cpmac_err_t ret = CPMAC_ERR_NOERR;
 
+  switch (control) {
+    case CPMAC_CONTROL_REQ_UPDATE:
+      {
+        struct cpmac_event_struct *event_struct;
+        cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
 
-/*----------------------------------------------------------------------------------*\
-\*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-void cpphy_if_isr_tasklet(unsigned long context) {
-    cpmac_phy_handle_t phy_handle = (cpmac_phy_handle_t)context;
-    unsigned int IntVec;
-    cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
-    cpmac_priv_t *cpmac_priv = ((cpphy_global_t *) phy_handle)->cpmac_priv;
+        mdio->event_notify = 0;
+        mdio->event_last_update = 0;
 
-    /* Verify proper device state - important because a call prior to Open would *\
-    \* result in a lockup                                                        */
-    if(cppi->hw_state != CPPHY_HW_ST_OPENED)
-        return;
+        va_start (param, control);
+        event_struct = va_arg (param, void *); 
+        cpphy_mdio_update (mdio, event_struct);
+        va_end (param);
+      }
+      break;
+    case CPMAC_CONTROL_REQ_UPDATE_DETAIL:
+      {
+        struct cpmac_event_struct_verbose *event_struct;
+        cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
 
-    IntVec = CPMAC_MAC_IN_VECTOR(cpmac_priv->owner->base_addr);
-    if(IntVec == 0) {
-        return;
-    }
+        va_start (param, control);
+        event_struct = va_arg (param, void *); 
+        cpphy_mdio_update_detail (mdio, event_struct);
+        va_end (param);
+      }
+      break;
+    case CPMAC_CONTROL_REQ_IS_SWITCH:
+      if (!((cpphy_global_t *)phy_handle)->cpmac_switch) {
+        ret = CPMAC_ERR_NO_SWITCH;
+      }
+      break;
+    case CPMAC_CONTROL_REQ_MULTI_SINGLE:
+      cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi,
+          2, 0);
+      break;
+    case CPMAC_CONTROL_REQ_MULTI_ALL:
+      cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi,
+          1, 0);
+      break;
+    case CPMAC_CONTROL_REQ_PROMISCOUS:
+      cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi,
+          0, 1);
+      break;
+    case CPMAC_CONTROL_REQ_HW_STATUS:
+      {
+        struct net_device_stats *stats;
+        cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
+        cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
 
-    /*--- DEB_TRC("[cpphy_if_isr_tasklet] int vec 0x%X\n", IntVec); ---*/
+        va_start (param, control);
+        stats = va_arg (param, void *); 
+        memset (stats, 0, sizeof (*stats));
+        cpphy_mdio_update_hw_status (mdio, stats);
+        cpphy_cppi_update_hw_status (cppi, stats);
+        va_end (param);
+      }
+      break;
+    case CPMAC_CONTROL_REQ_TEARDOWN:
+      {
+        unsigned int mode;
+        cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
 
-    if(IntVec & MAC_IN_VECTOR_TX_INT_OR) { /* only chan 0 in use */
-        cpphy_cppi_tx_int(cppi);
-    }
+        va_start (param, control);
+        mode = va_arg (param, unsigned int);
+        ret = cpphy_cppi_teardown (cppi, mode);
+        va_end (param);
+      }
+      break;
+    case CPMAC_CONTROL_REQ_START_DMA:
+      ret = cpphy_cppi_start_dma (&((cpphy_global_t *)phy_handle)->cppi);
+      break;
+    case CPMAC_CONTROL_REQ_PORT_COUNT:
+      /* to check: adjust port count in case of empty cpphy */
+      /* design: abuse ret as port count */
+      ret = (cpmac_err_t)((cpphy_global_t *)phy_handle)->cpmac_switch ? 4 : 1;
+      break;
+    case CPMAC_CONTROL_REQ_SET_CONFIG:
+      {
+        cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
+        struct avm_cpmac_config_struct *info;
 
-    if(IntVec & MAC_IN_VECTOR_RX_INT_OR) { /* only chan 0 in use */
-        if((IntVec >> 8) & 0x7) {
-            DEB_ERR("[cpphy_if_isr_tasklet] unexpected rx chan %u\n",
-                    (IntVec >> 8) & 0x7);
+        va_start (param, control);
+        info = va_arg (param, void *); 
+        if (((cpphy_global_t *)phy_handle)->cpmac_switch) {
+          ret = adm_configure_cpmac (mdio, info);
         } else {
-            cpphy_cppi_rx_int(cppi);
+          ret = CPMAC_ERR_NO_SWITCH;
         }
-    }
+        va_end (param);
+      }
+      break;
+    case CPMAC_CONTROL_REQ_GET_CONFIG:
+      {
+        cpphy_mdio_t *mdio = &((cpphy_global_t *)phy_handle)->mdio;
+        struct avm_cpmac_config_struct *info;
 
-    if(IntVec & MAC_IN_VECTOR_HOST_INT) {
-        /* severe problem */
-        DEB_ERR("[cpphy_if_isr_tasklet] status %08X for base:%X\n",
-                CPMAC_MACSTATUS(cpmac_priv->owner->base_addr),
-                (unsigned int) cpmac_priv->owner->base_addr);
-        /* to do: reset hardware */
-    }
-    if(IntVec & (MAC_IN_VECTOR_TX_INT_OR | MAC_IN_VECTOR_RX_INT_OR | MAC_IN_VECTOR_HOST_INT)) {
-        CPMAC_MAC_EOI_VECTOR(cpmac_priv->owner->base_addr) = 0;
-    }
+        va_start (param, control);
+        info = va_arg (param, void *); 
+        if (((cpphy_global_t *)phy_handle)->cpmac_switch) {
+          ret = adm_get_config_cpmac (mdio, info);
+        } else {
+          ret = CPMAC_ERR_NO_SWITCH;
+        }
+        va_end (param);
+      }
+      break;
+    default:
+      DEB_INFO("cpphy_control_req, unhandled control %u\n",
+          control);
+      ret = CPMAC_ERR_ILL_CONTROL;
+      break;
+  }
+  return ret;
 }
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_priv) {
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-    struct net_device *p_dev = cpmac_priv->owner;
-    char *mac_name = NULL;
-    char *mac_string = NULL;
+void cpphy_if_isr_end(cpmac_phy_handle_t phy_handle)
+{
+  CPMAC_MAC_EOI_VECTOR (((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
+}
 
-    ((cpphy_global_t *) phy_handle)->cpmac_priv = cpmac_priv;
-    ((cpphy_global_t *) phy_handle)->cppi.cpmac_priv = cpmac_priv;
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+void cpphy_if_isr_tasklet (unsigned long context)
+{
+  cpmac_phy_handle_t phy_handle = (cpmac_phy_handle_t)context;
+  unsigned int IntVec;
+  cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
+  cpmac_priv_t *cpmac_priv = ((cpphy_global_t *)phy_handle)->cpmac_priv;
 
-    /* reset of cpmac and phy */
-#   if defined(CONFIG_MIPS_AR7)
-    if(((cpphy_global_t *) phy_handle)->high_phy) {
-        cpmac_priv->mac_reset_bit = EMACB_RESET_BIT;
-        /* to check: reset although no internal phy on high cpmac */
-        cpmac_priv->phy_reset_bit = -1; /* signal: no bit to reset */
-        cpmac_priv->mac_pdown_bit = PDCR_BIT_EMAC1;
-        cpmac_priv->intr = AR7INT_CPMAC1;
-        p_dev->if_port = CPPHY_CPMAC_HIGH_PORT_ID;
-        p_dev->base_addr = AR7_CPMAC1_BASE;
-        mac_name = "macb";
-    } else
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-    {
-        cpmac_priv->mac_reset_bit = EMACA_RESET_BIT;
-        cpmac_priv->phy_reset_bit = EMAC_PHY_RESET_BIT;
-        cpmac_priv->mac_pdown_bit = PDCR_BIT_EMAC0;
-#       if defined(CONFIG_MIPS_AR7)
-        cpmac_priv->intr = AR7INT_CPMAC0;
-        p_dev->base_addr = AR7_CPMAC0_BASE;
-#       else /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-        cpmac_priv->intr = OHIOINT_CPMAC0;
-        p_dev->base_addr = OHIO_CPMAC0_BASE;
-#       endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-        p_dev->if_port = CPPHY_CPMAC_LOW_PORT_ID;
-        mac_name = "maca";
-    }
-    avm_reset_device(cpmac_priv->mac_reset_bit, 100);
-    if(cpmac_priv->phy_reset_bit != -1) {
-        avm_reset_device (cpmac_priv->phy_reset_bit, 100);
-    }
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-    cpmac_priv->UR8_QUEUE = (struct ur8_queue_manager *) UR8_NWSS_QUEUE;
-    cpmac_priv->UR8_NWSS  = (struct ur8_nwss_register *)&(*(volatile unsigned int *)(UR8_NWSS_BASE));
-    if(((cpphy_global_t *) phy_handle)->high_phy) {
-        cpmac_priv->CPGMAC_F = (struct cpgmac_f_regs *) UR8_CPMAC1_BASE;
-        mac_name = "macb";
+  if (cpmac_priv->DoTick) {
+    cpmac_priv->DoTick = 0;
+    cpphy_mdio_tick (&((cpphy_global_t *)phy_handle)->mdio);
+  }
+
+  /* Verify proper device state - important because a call prior to Open would
+      result in a lockup */
+  if (cppi->hw_state != CPPHY_HW_ST_OPENED)
+     return;
+
+  IntVec = CPMAC_MAC_IN_VECTOR (cpmac_priv->owner->base_addr);
+
+  DEB_TRC("cpphy_if_isr_tasklet, int vec 0x%X\n",
+    IntVec);
+
+/*--- #if 0 ---*/
+  if (IntVec & MAC_IN_VECTOR_TX_INT_OR) { /* only chan 0 in use */
+    /*--- if (IntVec & 0x7) { ---*/
+      /*--- DEB_ERR("cpphy_if_isr_tasklet, unexpected tx chan %u\n", ---*/
+        /*--- IntVec & 0x7); ---*/
+    /*--- } else { ---*/
+      cpphy_cppi_tx_int (cppi);
+    /*--- } ---*/
+  }
+/*--- #endif ---*/ 
+
+  if (IntVec & MAC_IN_VECTOR_RX_INT_OR) { /* only chan 0 in use */
+    if ((IntVec >> 8) & 0x7) {
+      DEB_ERR("cpphy_if_isr_tasklet, unexpected rx chan %u\n",
+          (IntVec >> 8) & 0x7);
     } else {
-        cpmac_priv->CPGMAC_F = (struct cpgmac_f_regs *) UR8_CPMAC0_BASE;
-        mac_name = "maca";
+      cpphy_cppi_rx_int (cppi);
     }
-#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-#   warning "No reset routine for PHY"
-    mac_name = "maca";
-#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-    /*--- wait 100 ms ---*/
+  }
+
+  if (IntVec & MAC_IN_VECTOR_HOST_INT) {
+    /* severe problem */
+    DEB_ERR("cpphy_if_isr_tasklet, status %08X for base:%X\n",
+      CPMAC_MACSTATUS (cpmac_priv->owner->base_addr),
+      (unsigned int)cpmac_priv->owner->base_addr);
+    /* to do: reset hardware */
+  }
+  if (IntVec & (MAC_IN_VECTOR_TX_INT_OR | MAC_IN_VECTOR_RX_INT_OR | MAC_IN_VECTOR_HOST_INT)) {
+    CPMAC_MAC_EOI_VECTOR (cpmac_priv->owner->base_addr) = 0;
+  }
+}
+
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+cpmac_err_t cpphy_if_init (cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_priv)
+{
+  cpmac_err_t ret = CPMAC_ERR_NOERR;
+  struct net_device *p_dev = cpmac_priv->owner;
+  char *mac_name          = NULL;
+  char *mac_string        = NULL;
+
+  ((cpphy_global_t *)phy_handle)->cpmac_priv = cpmac_priv;
+  ((cpphy_global_t *)phy_handle)->cppi.cpmac_priv = cpmac_priv;
+
+  /* reset of cpmac and phy */
+  if (((cpphy_global_t *)phy_handle)->high_phy) {
+    cpmac_priv->mac_reset_bit = EMACB_RESET_BIT;
+    /* to check: reset allthough no internal phy on high cpmac */
+    cpmac_priv->phy_reset_bit = -1; /* signal: no bit to reset */
+    cpmac_priv->mac_pdown_bit = PDCR_BIT_EMAC1;
+    cpmac_priv->intr = OHIOINT_CPMAC1;
+    p_dev->if_port = CPPHY_CPMAC_HIGH_PORT_ID;            
+    p_dev->base_addr = OHIO_CPMAC1_BASE;
+    mac_name="macb";
+  } else {
+    cpmac_priv->mac_reset_bit = EMACA_RESET_BIT;
+    cpmac_priv->phy_reset_bit = EMAC_PHY_RESET_BIT;
+    cpmac_priv->mac_pdown_bit = PDCR_BIT_EMAC0;
+    cpmac_priv->intr = OHIOINT_CPMAC0;
+    p_dev->if_port = CPPHY_CPMAC_LOW_PORT_ID;            
+    p_dev->base_addr = OHIO_CPMAC0_BASE;
+    mac_name="maca";
+  }
+
+  avm_reset_device (cpmac_priv->mac_reset_bit, 100);
+  if (cpmac_priv->phy_reset_bit != -1) {
+      avm_reset_device (cpmac_priv->phy_reset_bit, 100);
+  }
+  /*--- wait 100 ms ---*/
+  set_current_state(TASK_INTERRUPTIBLE);
+  schedule_timeout(HZ / 10);
+  avm_take_device_out_of_power_down(cpmac_priv->mac_pdown_bit);
+
+  mac_string = prom_getenv(mac_name);
+  if (!mac_string) {
+      mac_string="08.00.28.32.06.02";
+      DEB_ERR("Error getting mac from Boot enviroment for %s\n", p_dev->name);
+      DEB_ERR("Using default mac address: %s\n",mac_string);
+      DEB_ERR("Use Bootloader command:\n");
+      DEB_ERR("    setenv %s xx.xx.xx.xx.xx.xx\n",mac_name);
+      DEB_ERR("to set mac address\n");
+  }
+  DEB_INFO("cpphy_if_init, dev %s has mac addr: %s\n",
+      p_dev->name, mac_string);
+  cpphy_misc_str2eaddr (p_dev->dev_addr, mac_string);
+
+  /* Use the external PHY only for the switch variants if the FBox */
+  if (((cpphy_global_t *)phy_handle)->cpmac_switch &&
+      ((cpphy_global_t *)phy_handle)->is_ohio) {
+    /* Reset EPHY, leave it in reset state, because we use the external PHY */
+    if (cpmac_priv->phy_reset_bit != -1) {
+      avm_put_device_into_reset (cpmac_priv->phy_reset_bit);
+    }
+
+    /* Delay 200ms */
     set_current_state(TASK_INTERRUPTIBLE);
-    schedule_timeout(HZ / 10);
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-    avm_take_device_out_of_power_down(cpmac_priv->mac_pdown_bit);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    schedule_timeout(HZ / 5);
 
-    mac_string = prom_getenv(mac_name);
-    if(!mac_string) {
-        mac_string="08.00.28.32.06.02";
-        DEB_ERR("Error getting mac from Boot enviroment for %s\n", p_dev->name);
-        DEB_ERR("Using default mac address: %s\n",mac_string);
-        DEB_ERR("Use Bootloader command:\n");
-        DEB_ERR("    setenv %s xx.xx.xx.xx.xx.xx\n",mac_name);
-        DEB_ERR("to set mac address\n");
-    }
-    DEB_INFO("[cpphy_if_init] dev %s has mac addr: %s\n", p_dev->name, mac_string);
-    cpphy_misc_str2eaddr(p_dev->dev_addr, mac_string);
+    /* MII pins are connected to the MII interface on the EMAC0 module */
+    *((volatile unsigned int *)OHIO_MII_SEL_REG) = 1;
+  }
 
-    /* Use the external PHY only for the switch variants if the FBox */
-#   if defined(CONFIG_MIPS_OHIO)
-    if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
-        /* Reset PHY, leave it in reset state, because we use the external PHY */
-        if(cpmac_priv->phy_reset_bit != -1) {
-            avm_put_device_into_reset (cpmac_priv->phy_reset_bit);
-        }
+  /* Tasklet is initialized at the isr registeration time. */
+  cpmac_priv->dev_size = 0x800;     /* to check */
 
-        /* Delay 200ms */
-        set_current_state(TASK_INTERRUPTIBLE);
-        schedule_timeout(HZ / 5);
+  request_mem_region(p_dev->base_addr, cpmac_priv->dev_size, p_dev->name);
 
-        /* MII pins are connected to the MII interface on the EMAC0 module */
-        *((volatile unsigned int *) OHIO_MII_SEL_REG) = 1;
-    }
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-    /* Tasklet is initialized at the isr registeration time. */
-    cpmac_priv->dev_size = 0x800;     /* to check */
-    request_mem_region(p_dev->base_addr, cpmac_priv->dev_size, p_dev->name);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-
-    cpphy_main_open((cpphy_global_t *) phy_handle, p_dev);
-    return ret;
+  cpphy_main_open ((cpphy_global_t *)phy_handle, p_dev);
+  return ret;
 }
-
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
-    cpmac_priv_t *cpmac_priv = ((cpphy_global_t *) phy_handle)->cpmac_priv;
-    struct net_device *p_dev = (struct net_device *) (cpmac_priv->owner);
-    cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
+void cpphy_if_deinit (cpmac_phy_handle_t phy_handle)
+{
+  cpmac_priv_t *cpmac_priv = ((cpphy_global_t *)phy_handle)->cpmac_priv;
+  struct net_device *p_dev = (struct net_device *)(cpmac_priv->owner);
+  cpphy_cppi_t *cppi = &((cpphy_global_t *)phy_handle)->cppi;
 
-    DEB_TRC("[cpphy_if_deinit]\n");
+  DEB_TRC("cpphy_if_deinit, init\n");
 
-    if(cpphy_main_close(cppi) != CPMAC_ERR_NOERR) {
-        DEB_ERR("[cpphy_if_deinit] failed to teardown channel\n");
-    } else {
-        /* hope that the HAL closes down the tick timer.*/
-        DEB_INFO("[cpphy_if_deinit] device %s closed\n", p_dev->name);
-    }
+  if (cpphy_main_close(cppi) != CPMAC_ERR_NOERR) {
+      DEB_ERR("cpphy_if_deinit, failed to teardown channel\n");
+  } else {
+      /* hope that the HAL closes down the tick timer.*/
+      DEB_INFO("cpphy_if_deinit, device %s closed\n", p_dev->name);
+  }
 
-    /* Buffer/descriptor resources may still need to be freed if a Close
-       Mode 1 was performed prior to Shutdown - clean up here */
-    if(cppi->RcbStart) {
-        cpphy_cppi_free_rcb(cppi);
-    }
-    if(cppi->TcbStart) {
-        cpphy_cppi_free_tcb(cppi);
-    }
+  /* Buffer/descriptor resources may still need to be freed if a Close
+    Mode 1 was performed prior to Shutdown - clean up here */
+  if (cppi->RcbStart) {
+    cpphy_cppi_free_rcb (cppi);
+  }
+  if (cppi->TcbStart) {
+    cpphy_cppi_free_tcb (cppi);
+  }
 
-    release_mem_region(p_dev->base_addr, cpmac_priv->dev_size);
+  release_mem_region(p_dev->base_addr, cpmac_priv->dev_size);
 }
-

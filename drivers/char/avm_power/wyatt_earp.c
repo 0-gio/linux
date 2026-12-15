@@ -19,8 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/autoconf.h>
-#if !defined(CONFIG_MIPS_UR8)
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -48,7 +47,6 @@
 #include <asm/mips-boards/ohio_clk.h>
 #include <asm/mach-ohio/hw_uart.h>
 #include <asm/mach-ohio/hw_reset.h>
-#include <asm/mach-ohio/hw_emif.h>
 #include <asm/mach_avm.h>
 /* Reset Control bits */
 #define UART0_RESET		    (1 <<  0)
@@ -82,7 +80,6 @@
 #else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 #include <asm/avalanche/avalanche_map.h>
 #include <asm/avalanche/sangam/hw_reset.h>
-#include <asm/avalanche/sangam/hw_emif.h>
 #include <asm/avalanche/sangam/hw_uart.h>
 #endif/*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
@@ -91,12 +88,6 @@ int SuspendGPIOs(int state);
 int MinimizeClocks(int state);
 int MinimizeCoreVoltage(int state);
 
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
-struct EMIF_register_memory_map *EMIF_addr = (struct EMIF_register_memory_map *) OHIO_EMIF_BASE;
-#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
-struct EMIF_register_memory_map *EMIF_addr = (struct EMIF_register_memory_map *) AVALANCHE_EMIF_CONTROL_BASE;
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -228,14 +219,13 @@ int printk_dummy(const char * fmt, ...) {
     Mitteilung erfolgt über Mailbox-System des TIATM
 *-----------------------------------------------------------------------------------------------*/
 void Wyatt_Earp(int Mask) {
-    int state = 0;
-    /*--- int i; ---*/
-    /*--- unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF; ---*/
+    int state = 0, i;
+    unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF;
     if(Mask) {
 #if !defined(WE_DEBUG)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     if(Mask & 0x800){
-        set_printk(printk_dummy);
+        __printk = printk_dummy;
     }
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 #endif/*--- #if defined(WE_DEBUG) ---*/
@@ -245,25 +235,6 @@ void Wyatt_Earp(int Mask) {
     if(Mask) {
         local_irq_disable();
         DBG_WE_TRC(("IRQ OFF\n"));
-    } else {
-        printk("Wyatt Earp:\n");
-        printk("\t0x0001: WLAN\n");
-        printk("\t0x0002: LED\n");
-        printk("\t0x0004: USB\n");
-        printk("\t0x0008: Ethernet\n");
-        printk("\t0x0010: ISDN\n");
-        printk("\t0x0020: VLYNC\n");
-        printk("\t0x0040: Piglet (disabled)\n");
-        printk("\t0x0080: Timer\n");
-        printk("\t0x0100: Minimize clocks\n");
-        printk("\t0x0200: Minimize core voltage\n");
-        printk("\t0x0400: (unused)\n");
-        printk("\t0x0800: (no exit procedure)\n");
-        printk("\t0x1000: Reset peripherie\n");
-        printk("\t0x2000: select Standby mode\n");
-        printk("\t0x4000: select Off mode\n");
-        printk("\t0x8000: (exit procedure)\n");
-        return;
     }
     if(Mask & 1)    SuspendWLAN(state);
     if(Mask & 2)    SuspendLEDs(state);
@@ -295,7 +266,6 @@ CachePreLoadReady:
     /*--- Reset-Register außer DSP alles aus ---*/
     /*--- Momentan an: UART0, GPIO, DSL, SAR, EMACA, DMA, VLINQ0, EMACB, MDIO ---*/
     /*--- nicht auschalten?!: GPIO, SAR ---*/
-    if(Mask & 0x1000)
     RESET_PRCR  = RESET_PRCR & (
 #if defined(WE_LIFE)
                   UART0_RESET   |
@@ -323,19 +293,6 @@ CachePreLoadReady:
                   ADSLSS_DSP_RESET | 
                   /*--- EMAC_PHY_RESET; ---*/
                   0);
-
-    if(Mask & 0x2000) {
-        EMIF_addr->SDRAMBankCR.Bits.sr = 1; 
-        *((volatile unsigned int *)0xa8610a00) = (*((volatile unsigned int *)0xa8610a00) & ~(3 << 30)) | (2 << 30);
-    }
-    if(Mask & 0x4000) {
-        *((volatile unsigned int *)0xa8610a00) = (*((volatile unsigned int *)0xa8610a00) & ~(3 << 30)) | (3 << 30);
-    }
-    if(Mask & 0x8000) {
-        local_irq_enable();
-        return;
-    }
-
     /*--- CPU (MIPS)	idle-Mode ---*/
     for(;Mask;) {
 #if defined(WE_LIFE)
@@ -365,7 +322,6 @@ int SuspendGPIOs(int state){
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int MinimizeClocks(int state) {
-#if defined(CONFIG_MIPS_OHIO)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     volatile unsigned int *system_pll_div1=(volatile unsigned int *)(CLOCK_BASE+0x118);
     DBG_WE_TRC(("MinimizeClocks\n"));
@@ -374,8 +330,6 @@ int MinimizeClocks(int state) {
     /* Setze Divider auf 10 => Geht davon aus, dass Standardeinstellung PreDiv=0 PLL=9 eingestellt ist.*/
     *system_pll_div1|=9;
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
-#elif defined(CONFIG_MIPS_UR8)/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-#endif/*--- #elif defined(CONFIG_MIPS_UR8) ---*//*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
 
@@ -430,4 +384,3 @@ int MinimizeCoreVoltage(int state){
 #endif
     return 0;
 }
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

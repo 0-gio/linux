@@ -28,7 +28,7 @@
 
 #include <asm/mips-boards/prom.h>
 
-/*--- #define DEBUG ---*/
+#define DEBUG
 #define prom_printf printk
 
 enum yamon_memtypes {
@@ -88,7 +88,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
 
 	memset(mdesc, 0, sizeof(mdesc));
 
-#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_UR8) && !defined(CONFIG_MIPS_AR7) 
+#if !defined(CONFIG_MIPS_OHIO)
 	mdesc[0].type = yamon_dontuse;
 	mdesc[0].base = 0x00000000;
 	mdesc[0].size = 0x00001000;
@@ -122,7 +122,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
 	mdesc[4].base = CPHYSADDR(PFN_ALIGN(&_end));
 	mdesc[4].size = memsize - mdesc[4].base;
 
-#else /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_UR8) && !defined(CONFIG_MIPS_AR7)  ---*/
+#else /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
     /*------------------------------------------------------------------------------------------*\
      * Memory Avail
      *
@@ -140,7 +140,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
      * RAM      0x1470 0700    -  0x1600 0000     32MB
      *
     \*------------------------------------------------------------------------------------------*/
-    prom_printf("&_end=0x%p PFN_ALIGN(&_end)=0x%lx CPHYSADDR(PFN_ALIGN(&_end))=0x%x memsize=0x%x\n",
+    prom_printf("&_end=0x%x PFN_ALIGN(&_end)=0x%x CPHYSADDR(PFN_ALIGN(&_end))=0x%x memsize=0x%x\n",
 	    &_end, PFN_ALIGN(&_end), CPHYSADDR(PFN_ALIGN(&_end)), memsize);
 
     /*--- kernel ---*/
@@ -150,13 +150,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
 
 	mdesc[1].type = yamon_free;
 	mdesc[1].base = mdesc[0].base + mdesc[0].size;
-#if defined(CONFIG_MIPS_OHIO)
 	mdesc[1].size = memsize - (mdesc[1].base - CONFIG_MIPS_OHIO_PHY_MEMSTART);
-#elif defined(CONFIG_MIPS_AR7)
-	mdesc[1].size = memsize - (mdesc[1].base - CONFIG_MIPS_AR7_PHY_MEMSTART);
-#elif defined(CONFIG_MIPS_UR8)
-	mdesc[1].size = memsize - (mdesc[1].base - CONFIG_MIPS_UR8_PHY_MEMSTART);
-#endif
 
 	mdesc[2].type = yamon_dontuse;
 	mdesc[2].base = 0;
@@ -170,7 +164,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
     mdesc[4].base = 0x10000000;
     mdesc[4].size = flashsize;
 
-#endif /*--- #else ---*/ /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_UR8)  && !defined(CONFIG_MIPS_AR7)---*/
+#endif /*--- #else ---*//*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
 	return &mdesc[0];
 }
 
@@ -196,7 +190,7 @@ void __init prom_meminit(void)
 	p = prom_getmdesc();
 	while (p->size) {
 		int i = 0;
-		prom_printf("[%d,%p]: base<%08lx> size<%08x> type<%s>\n",
+		prom_printf("[%d,%p]: base<%08lx> size<%08lx> type<%s>\n",
 			    i, p, p->base, p->size, mtypes[p->type]);
 		p++;
 		i++;

@@ -3,7 +3,7 @@
  *
  * TI DAVINCI I2C unified algorith+adapter driver
  *
- * Copyright (C) 2006 Texas Instruments.
+ * Copyright (C) 2004 Texas Instruments.
  *
  * ----------------------------------------------------------------------------
  *
@@ -22,7 +22,7 @@
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  * ----------------------------------------------------------------------------
  Modifications:
- ver. 1.0: Feb 2005, Vinod/Sudhakar
+ ver. 1.0: Feb 2005, Vinod Mistral
  -
  *
  */
@@ -51,8 +51,8 @@
 #include <asm/arch/irqs.h>
 #include "i2c-davinci.h"
 
-#define I2C_BASE        IO_ADDRESS(DAVINCI_I2C_BASE)
-#define I2C_IOSIZE      (0x40)
+#define I2C_BASE   IO_ADDRESS(DAVINCI_I2C_BASE)
+#define I2C_IOSIZE  (0x40)
 
 /* For sysctl stuff */
 #define	DAVINCI_I2C_DEBUG	1
@@ -90,14 +90,12 @@ static int i2c_davinci_debug = 0;
 				 DAVINCI_I2C_ICIMR_AL_MASK)
 
 /* Following are the default values for the module parameters */
-static int i2c_davinci_busFreq = 20;	/* Default: Fast Mode = 400 KHz, Standard Mode = 100 KHz */
-static unsigned long i2c_davinci_inputClock;	/* For I2C on DaVinci, the input clock frequency has been fixed at 27 MHz */
-static int i2c_davinci_own_addr = 0xa;	/* Randomly assigned own address */
+static int i2c_davinci_busFreq = 30;	/* Default: Fast Mode = 400 KHz, Standard Mode = 100 KHz */
+static int i2c_davinci_inputClock = 27000000;	/* For I2C on DaVinci, the input clock frequency has been fixed at 27 MHz */
+static int i2c_davinci_own_addr = 0x21;	/* Randomly assigned own address */
 
 /* Instance of the private I2C device structure */
 static struct i2c_davinci_device i2c_davinci_dev;
-
-static struct clk *i2c_clock;
 
 /*
  * This functions configures I2C and brings I2C out of reset.
@@ -110,34 +108,25 @@ static int i2c_davinci_reset(struct i2c_davinci_device *dev)
 	u16 psc;
 	u32 clk;
 
+	i2c_davinci_inputClock = 27000000;
+
 	/* put I2C into reset */
 	dev->regs->icmdr &= ~DAVINCI_I2C_ICMDR_IRS_MASK;
 
-        /* NOTE: I2C Clock divider programming info 
- 	 * As per I2C specs the following formulas provide prescalar and low/high divider values
- 	 *
- 	 * input clk --> PSC Div -----------> ICCL/H Div --> output clock
- 	 *                       module clk
- 	 *
- 	 * output clk = module clk / (PSC + 1) [ (ICCL + d) + (ICCH + d) ]
- 	 *
- 	 * Thus,
- 	 * (ICCL + ICCH) = clk = (input clk / ((psc +1) * output clk)) - 2d;
- 	 *
- 	 * where if PSC == 0, d = 7, 
- 	 *       if PSC == 1, d = 6
- 	 *       if PSC > 1 , d = 5
- 	 */
+	psc = (i2c_davinci_inputClock + 8000000) / 12000000;
 
-	psc = 26; /* To get 1MHz clock */
+	if (psc > 2)
+		psc = 2;
 
-        clk = ((i2c_davinci_inputClock/(psc + 1)) / (i2c_davinci_busFreq * 1000)) - 10;
+	i2c_davinci_inputClock /= (psc + 1) * 1000;
 
+	clk = i2c_davinci_inputClock / (i2c_davinci_busFreq * 2) - 7 + psc;
+
+	/* Following are the values calculated */
 	dev->regs->icpsc = psc;
-	dev->regs->icclkh = (27 * clk) / 100; /* duty cycle should be 27% */
-	dev->regs->icclkl = (clk - dev->regs->icclkh);
+	dev->regs->icclkh = (27 * clk) / 100;
+	dev->regs->icclkl = (73 * clk) / 100;
 
-	DEB1("CLK  = %d\n", clk);
 	DEB1("PSC  = %d\n", dev->regs->icpsc);
 	DEB1("CLKL = %d\n", dev->regs->icclkl);
 	DEB1("CLKH = %d\n", dev->regs->icclkh);
@@ -183,13 +172,10 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 {
 	struct i2c_davinci_device *dev = i2c_get_adapdata(adap);
 	u8 zero_byte = 0;
-	u32 flag = 0, stat = 0, cnt = 2000;
+	u32 flag = 0, stat = 0, cnt = 1000;
 
 	DEB1("addr: 0x%04x, len: %d, flags: 0x%x, stop: %d",
 	     msg->addr, msg->len, msg->flags, stop);
-
-	/* Introduce a 20musec delay.  Required for Davinci EVM */
-	while (cnt--);
 
 	/* set the slave address */
 	dev->regs->icsar = msg->addr;
@@ -209,6 +195,8 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 		dev->buf_len = msg->len;
 	}
 
+	/*printk ("HERE CMD\n");*/
+	while (cnt--);
 	dev->regs->iccnt = dev->buf_len;
 	dev->cmd_complete = 0;
 	dev->cmd_err = 0;
@@ -239,7 +227,7 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 		dev->regs->icimr |= DAVINCI_I2C_ICIMR_ICXRDY_MASK;
 
 	/* wait for the transaction to complete */
-	wait_event_timeout (dev->cmd_wait, dev->cmd_complete, DAVINCI_I2C_TIMEOUT);
+	wait_event(dev->cmd_wait, dev->cmd_complete);
 
 	dev->buf_len = 0;
 
@@ -279,7 +267,6 @@ i2c_davinci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 {
 	int count;
 	int ret = 0;
-	char retries = 5;
 
 	DEB1("msgs: %d", num);
 
@@ -299,17 +286,9 @@ i2c_davinci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 		     count, msgs[count].addr, msgs[count].len,
 		     msgs[count].flags);
 
-		do {
-			ret = i2c_davinci_xfer_msg(adap, &msgs[count],
-					   	   (count == (num - 1)));
-
-			if (ret < 0) {
-				DEB1 ("Retrying ...\n");
-				mdelay (1);
-				retries--;
-			} else
-				break;
-		} while (retries);
+		ret =
+		    i2c_davinci_xfer_msg(adap, &msgs[count],
+					 (count == (num - 1)));
 
 		DEB1("ret: %d", ret);
 
@@ -364,8 +343,7 @@ i2c_davinci_isr(int this_irq, void *dev_id, struct pt_regs *reg)
 			break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_RAR:
-                        dev->regs->icstr |= DAVINCI_I2C_ICSTR_ARDY_MASK;
-                        break;
+			break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_RDR:
 			if (dev->buf_len) {
@@ -376,6 +354,7 @@ i2c_davinci_isr(int this_irq, void *dev_id, struct pt_regs *reg)
 				} else {
 					dev->regs->icimr &=
 					    ~DAVINCI_I2C_ICIMR_ICRRDY_MASK;
+					i2c_davinci_complete_cmd(dev);
 				}
 			}
 			break;
@@ -389,14 +368,13 @@ i2c_davinci_isr(int this_irq, void *dev_id, struct pt_regs *reg)
 				else {
 					dev->regs->icimr &=
 					    ~DAVINCI_I2C_ICIMR_ICXRDY_MASK;
+					i2c_davinci_complete_cmd(dev);
 				}
 			}
 			break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_SCD:
-                        dev->regs->icstr |= DAVINCI_I2C_ICSTR_SCD_MASK;
-                        i2c_davinci_complete_cmd(dev);
-                        break;
+			break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_AAS:
 			i2c_warn("Address as slave interrupt");
@@ -458,7 +436,6 @@ static struct platform_device davinci_i2c_device = {
 static int __init i2c_davinci_init(void)
 {
 	int status;
-	struct device 	*dev = NULL;
 
 	DEB0("%s %s", __TIME__, __DATE__);
 
@@ -471,17 +448,6 @@ static int __init i2c_davinci_init(void)
 		i2c_davinci_busFreq = 100;	/*Standard mode */
 #endif
 
-	i2c_clock = clk_get (dev, "I2CCLK");	
-
-	if (IS_ERR(i2c_clock))
-        	return -1;
-        
-	clk_use (i2c_clock);
-	clk_enable (i2c_clock);
-	i2c_davinci_inputClock = clk_get_rate (i2c_clock);
-
-	DEB1 ("IP CLOCK = %ld\n", i2c_davinci_inputClock);
-
 	memset(&i2c_davinci_dev, 0, sizeof(i2c_davinci_dev));
 	init_waitqueue_head(&i2c_davinci_dev.cmd_wait);
 
@@ -493,7 +459,7 @@ static int __init i2c_davinci_init(void)
 		return -ENODEV;
 	}
 
-	status = request_irq(IRQ_I2C, i2c_davinci_isr, 0, "i2c",
+	status = request_irq(IRQ_I2C, i2c_davinci_isr, 0, MODULE_NAME,
 			     &i2c_davinci_dev);
 	if (status) {
 		i2c_err("failed to request I2C IRQ");
@@ -531,23 +497,25 @@ static void __exit i2c_davinci_exit(void)
 {
 	struct i2c_davinci_device dev;
 
-        clk_disable (i2c_clock);
-        clk_unuse (i2c_clock);        
 	i2c_del_adapter(&i2c_davinci_adap);
 	dev.regs->icmdr = 0;
 	free_irq(IRQ_I2C, &i2c_davinci_dev);
-	release_region(I2C_BASE, I2C_IOSIZE);
-        driver_unregister(&davinci_i2c_driver);
-        platform_device_unregister(&davinci_i2c_device);
 }
 
 MODULE_AUTHOR("Texas Instruments India");
 MODULE_DESCRIPTION("TI DAVINCI I2C bus adapter");
 MODULE_LICENSE("GPL");
 
+module_param(i2c_davinci_own_addr, int, 0);
+MODULE_PARM_DESC(i2c_davinci_own_addr, "Set I2C own address");
+
 module_param(i2c_davinci_busFreq, int, 0);
 MODULE_PARM_DESC(i2c_davinci_busFreq,
 		 "Set I2C bus frequency in KHz: 100 (Standard Mode) or 400 (Fast Mode)");
+
+module_param(i2c_davinci_inputClock, int, 0);
+MODULE_PARM_DESC(i2c_davinci_inputClock,
+		 "Set I2C input frequency in KHz: For I2C on DaVinci, the input clock frequency has been fixed at 27 MHz");
 
 module_param(i2c_davinci_debug, int, 0);
 MODULE_PARM_DESC(i2c_davinci_debug, "debug level - 0 off; 1 verbose;");

@@ -1,7 +1,7 @@
 /*
- * include/asm-arm/arch-davinci/entry-macro.S
+ * include/asm-arm/arch-pxa/entry-macro.S
  *
- * Low-level IRQ helper macros for TI DaVinci-based platforms
+ * Low-level IRQ helper macros for PXA-based platforms
  *
  * This file is licensed under  the terms of the GNU General Public
  * License version 2. This program is licensed "as is" without any
@@ -24,8 +24,7 @@
 	 */
 		ldr \base, =IO_ADDRESS(DAVINCI_ARM_INTC_BASE)
 		ldr \tmp, [\base, #0x14]
-//		ldr  \irqstat, =DAVINCI_IRAM_VIRT
-		ldr  \irqstat, =IRAM_VIRT
+		ldr  \irqstat, =DAVINCI_IRAM_VIRT
 		add  \tmp, \irqstat, \tmp
 		ldr  \irqnr, [\tmp]
 		ldr  \irqstat, =0xFFFFFFFF

@@ -80,7 +80,6 @@ static void destroy_nbp(struct net_bridge_port *p)
 	struct net_device *dev = p->dev;
 
 	p->br = NULL;
-	p->dev->br_port = NULL;
 	p->dev = NULL;
 	dev_put(dev);
 

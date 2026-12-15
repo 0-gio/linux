@@ -22,19 +22,11 @@
 #ifndef _linux_avm_led_h_
 #define _linux_avm_led_h_
 
-#include <linux/config.h>
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define AVM_LED_STATE_TABLE_SIZE        0x100
 #define AVM_LED_GOTO_PRIVIOUS_STATE     AVM_LED_STATE_TABLE_SIZE        
-
-#if defined(CONFIG_AVM_LED_BIER_HOLEN)
-#define AVM_LED_MAX_MODE_DRIVER         12
-#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
-#define AVM_LED_MAX_MODE_DRIVER         9
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
-
+#define AVM_LED_MAX_MODE_DRIVER         10
 #define AVM_LED_MAX_GPIO_DRIVER         8
 #define AVM_LED_GPIO_DRIVER_INCREDIBLE  99
 #define AVM_LED_MAX_INSTANCE            10

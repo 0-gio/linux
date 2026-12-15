@@ -1843,6 +1843,7 @@ uart_set_options(struct uart_port *port, struct console *co,
 
 	if (flow == 'r')
 		termios.c_cflag |= CRTSCTS;
+
 	port->ops->set_termios(port, &termios, NULL);
 	co->cflag = termios.c_cflag;
 
@@ -2228,10 +2229,10 @@ int uart_add_one_port(struct uart_driver *drv, struct uart_port *port)
 	 * It may be that the port was not available.
 	 */
 	if (port->type != PORT_UNKNOWN && port->cons && !(port->cons->flags & CON_ENABLED)) {
-        printk("[uart_add_one_port] now register console\n");
+        printk("[uart_add_one_port] now rigister console\n");
 		register_console(port->cons);
     } else {
-        printk("[uart_add_one_port] dont register console port->type = %u\n", port->type);
+        printk("[uart_add_one_port] dont rigister console port->type = %u\n", port->type);
         printk("port->cons = 0x%x port->cons->flags = 0x%x\n",
             port->cons, port->cons ?  port->cons->flags : 0);
     }
@@ -2239,7 +2240,7 @@ int uart_add_one_port(struct uart_driver *drv, struct uart_port *port)
  out:
 	up(&port_sem);
 
-    printk("[uart_add_one_port] success\n");
+    printk("[uart_add_one_port] sucess\n");
 	return ret;
 }
 

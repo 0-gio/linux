@@ -1,7 +1,7 @@
 /*
  *  linux/include/asm-arm/arch-davinci/hardware.h
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -33,7 +33,7 @@
 
 #include <linux/config.h>
 #include <asm/sizes.h>
-#include <asm/memory.h>
+#include <asm/arch/memory.h>
 #include <asm/arch/io.h>
 
 /*

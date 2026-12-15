@@ -1,17 +1,7 @@
-/*
- * <arch/arm/mach-davinci/leds-evm.c>
- *
- * LED support for TI DaVinci EVM
- *
- * 2006 (c) Texas Instruments, Inc. This file is licensed under
- * the terms of the GNU General Public License version 2. This program
- * is licensed "as is" without any warranty of any kind, whether express
- * or implied.
- */
-
+#define	DEBUG
 #include <linux/config.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
+#include <linux/workqueue.h>
 #include <linux/types.h>
 #include <linux/i2c.h>
 #include <linux/errno.h>
@@ -54,17 +44,12 @@ static u8	leds_change;
 
 #define	APP_LEDS	(GREEN_LED | AMBER_LED | RED_LED | BLUE_LED)
 
-/*--- static DEFINE_RAW_SPINLOCK(lock); ---*/
 static DEFINE_SPINLOCK(lock);
 
 
 #define	EVM_I2C_ADDR	0x38
 
-#ifdef CONFIG_PREEMPT_RT
-static void pcf_work(unsigned long unused)
-#else
 static void pcf_work(void *unused)
-#endif
 {
 	struct i2c_adapter	*adap;
 	int			err;
@@ -94,21 +79,9 @@ static void pcf_work(void *unused)
 		if (err < 0)
 			pr_debug("LED: set to %02x, err %d\n", leds, err);
 	}
-
 }
 
-/* Under PREEMPT_RT, this code may be called from the timer interrupt
- * with is a real hard IRQ.  Therefore, workqueues cannot be used
- * because 'schedule_work()' can sleep.  OTOH, for non-RT, tasklets
- * cannot be used to call sleeping functions (such as i2c stack) */
-
-#ifdef CONFIG_PREEMPT_RT
-static DECLARE_TASKLET(work, pcf_work, 0);
-#define doit() tasklet_schedule(&work)
-#else
 static DECLARE_WORK(work, pcf_work, NULL);
-#define doit() schedule_work(&work)
-#endif
 
 static void evm_leds_event(led_event_t evt)
 {
@@ -194,7 +167,7 @@ static void evm_leds_event(led_event_t evt)
 	leds ^= hw_led_state;
 	if (leds & 0xff) {
 		leds_change = (u8) leds;
-		doit();
+		schedule_work(&work);
 	}
 
 done:

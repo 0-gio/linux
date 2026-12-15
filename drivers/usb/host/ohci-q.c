@@ -605,7 +605,7 @@ static void td_submit_urb (
 	list_add (&urb_priv->pending, &ohci->pending);
 
 	if (data_len)
-        data = DMA_TO_OHCI_ADDRESS (urb->transfer_dma);
+		data = urb->transfer_dma;
 	else
 		data = 0;
 
@@ -656,7 +656,7 @@ static void td_submit_urb (
 	 */
 	case PIPE_CONTROL:
 		info = TD_CC | TD_DP_SETUP | TD_T_DATA0;
-		td_fill (ohci, info, DMA_TO_OHCI_ADDRESS (urb->setup_dma), 8, urb, cnt++);
+		td_fill (ohci, info, urb->setup_dma, 8, urb, cnt++);
 		if (data_len > 0) {
 			info = TD_CC | TD_R | TD_T_DATA1;
 			info |= is_out ? TD_DP_OUT : TD_DP_IN;

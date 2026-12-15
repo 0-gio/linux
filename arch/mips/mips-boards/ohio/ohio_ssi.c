@@ -5,7 +5,6 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
-#include <linux/ioport.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <asm/errno.h>
@@ -25,68 +24,6 @@
 #include <asm/mips-boards/ohio_ssi.h>
 #define TRUE  1
 #define FALSE 0
-
-static struct resource ssi_gpioressource[] = {
-{
-    .name  = "ssi_cs",
-    .flags = IORESOURCE_IO,		 
-    .start = CONFIG_GPIO_SSI_CS,
-    .end   = CONFIG_GPIO_SSI_CS
-},
-{
-    .name  = "ssi_cs2",
-    .flags = IORESOURCE_IO,		 
-    .start = CONFIG_GPIO_SSI_CS2,
-    .end   = CONFIG_GPIO_SSI_CS2
-},
-{
-    .name  = "ssi_cs3",
-    .flags = IORESOURCE_IO,		 
-    .start = CONFIG_GPIO_SSI_CS3,
-    .end   = CONFIG_GPIO_SSI_CS3
-},
-{
-    .name  = "ssi_clk",
-    .flags = IORESOURCE_IO,		 
-    .start = CONFIG_GPIO_SSI_CLK,
-    .end   = CONFIG_GPIO_SSI_CLK
-},
-{
-    .name  = "ssi_data",
-    .flags = IORESOURCE_IO,		 
-    .start = CONFIG_GPIO_SSI_DATA,
-    .end   = CONFIG_GPIO_SSI_DATA
-}
-};
-unsigned int gRequestSSI_ok;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int ssi_requestinit(void) {
-    int i;
-    if(gRequestSSI_ok == 0) {
-        for(i = 0; i < sizeof(ssi_gpioressource) / sizeof(struct resource); i++) {
-            if(request_resource(&gpio_resource, &ssi_gpioressource[i])) {
-                printk(KERN_ERR"[ssi_init]ERROR: ssi-resource %d gpio %ld-%ld not available\n", i, ssi_gpioressource[i].start, ssi_gpioressource[i].end);  
-                /*--- return 1; ---*/
-            }
-        }
-        gRequestSSI_ok = 1;
-    }
-    return 0;
-}
-#if 0
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void ssi_requestrelease(void) {
-    unsigned int i;
-    if(gRequestSSI_ok == 1) {
-        for(i = 0; i < sizeof(ssi_gpioressource) / sizeof(struct resource); i++) {
-            release_resource(&ssi_gpioressource[i]);
-        }
-        gRequestSSI_ok = 0;
-    }
-}
-#endif
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 extern spinlock_t	gpio_device_lock;
@@ -152,8 +89,6 @@ int gpio_dataonly_test(void) {
 \*-------------------------------------------------------------------------------------*/
 void gpio_ssi_init(void) {
 	unsigned int flags = 0x00;
-
-    ssi_requestinit();
 	spin_lock_irqsave(&gpio_device_lock, flags);
     /*--- printk("gpio_ssi_init: init\n"); ---*/
     avm_gpio_ctrl(CONFIG_GPIO_SSI_CS3,   GPIO_PIN, GPIO_OUTPUT_PIN);

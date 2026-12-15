@@ -11,9 +11,7 @@
 /*--- #define GPIO_DIR   		(*(volatile unsigned int *)(OHIO_GPIO_BASE+0x8)) ---*/ /* 0=o/p, 1=i/p */
 /*--- #define GPIO_EN    		(*(volatile unsigned int *)(OHIO_GPIO_BASE+0xc)) ---*/ /* 0=GPIO Mux 1=GPIO */
 
-#define OHIO_CVR    (*(volatile unsigned int *)(OHIO_GPIO_BASE+0x14))   /* see _chip_version */
-#define OHIO_DIDR1  (*(volatile unsigned int *)(OHIO_GPIO_BASE+0x18))
-#define OHIO_DIDR2  (*(volatile unsigned int *)(OHIO_GPIO_BASE+0x1C))
+#define OHIO_CVR (*(volatile unsigned int *)(OHIO_GPIO_BASE+0x14)) /* see _chip_version */
 
 #define GPIO_BIT_MII_MDIX           28
 #define GPIO_BIT_MII_DCLK           27
@@ -75,9 +73,7 @@
 #define GPIO_MASK_UART0_TD       	(1 <<  1)
 #define GPIO_MASK_UART0_RD       	(1 <<  0)
 
-
-#define OHIO_CHIP_ID_212    0x18                  /* Ohio212 Chip ID */
-#define OHIO_CHIP_ID        0x2b
+#define OHIO_CHIP_ID 0x2b
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

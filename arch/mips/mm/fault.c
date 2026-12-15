@@ -157,7 +157,6 @@ no_context:
 	 * terminate things with extreme prejudice.
 	 */
 
-    restore_printk();   /*--- standard-printk ---*/
 	bust_spinlocks(1);
 
 	printk(KERN_ALERT "CPU %d Unable to handle kernel paging request at "

@@ -293,8 +293,8 @@ struct _ohio_clock_pll {
     } PLL_stat;
     union _ohio_clock_pll_cmd_en {  /*--- offset: 0xC0, 0x140, 0x1C0 ---*/
         struct __ohio_clock_pll_cmd_en {
-            unsigned int goset : 2;     /*--- 2 bit nur bei System-PLL ---*/
-            unsigned int reserved1 : 30;
+            unsigned int goset : 1;
+            unsigned int reserved1 : 31;
         } Bits;
         volatile unsigned int Register;
     } PLL_cmd_en;
@@ -307,35 +307,35 @@ struct _ohio_clock_pll {
 struct _hw_clock {
     union __clock_PDCR {
         struct _clock_PDCR {
-            unsigned int usbp      : 1;  /*  0 */
-            unsigned int wdtp      : 1;  /*  1 */
-            unsigned int ut0p      : 1;  /*  2 */
-            unsigned int ut1p      : 1;  /*  3 */
-            unsigned int iicp      : 1;  /*  4 */
-            unsigned int vdmap     : 1;  /*  5 */
-            unsigned int gpiop     : 1;  /*  6 */
-            unsigned int vlynq1p   : 1;  /*  7 */
-            unsigned int sarp      : 1;  /*  8 */
-            unsigned int adslp     : 1;  /*  9 */
-            unsigned int emifp     : 1;  /* 10 */
-            unsigned int reserved0 : 1;  /* 11 */
-            unsigned int adspp     : 1;  /* 12 */
-            unsigned int ramp      : 1;  /* 13 */
-            unsigned int romp      : 1;  /* 14 */
-            unsigned int dmap      : 1;  /* 15 */
-            unsigned int bistp     : 1;  /* 16 */
-            unsigned int reserved1 : 1;  /* 17 */
-            unsigned int timer0p   : 1;  /* 18 */
-            unsigned int timer1p   : 1;  /* 19 */
-            unsigned int emac0p    : 1;  /* 20 */
-            unsigned int reserved2 : 1;  /* 21 */
-            unsigned int emac1p    : 1;  /* 22 */
-            unsigned int reserved3 : 1;  /* 23 */
-            unsigned int ephyp     : 1;  /* 24 */
-            unsigned int reserved4 : 2;  /* 25 */
-            unsigned int vlynq0p   : 1;  /* 27 */
-            unsigned int reserved5 : 2;  /* 28 */
-            unsigned int glbpd     : 2;  /* 30 */
+            unsigned int usbp      : 1;
+            unsigned int wdtp      : 1;
+            unsigned int ut0p      : 1;
+            unsigned int ut1p      : 1;
+            unsigned int iicp      : 1;
+            unsigned int vdmap     : 1;
+            unsigned int gpiop     : 1;
+            unsigned int vlynq1p   : 1;
+            unsigned int sarp      : 1;
+            unsigned int adslp     : 1;
+            unsigned int emifp     : 1;
+            unsigned int reserved0 : 1;
+            unsigned int adspp     : 1;
+            unsigned int ramp      : 1;
+            unsigned int romp      : 1;
+            unsigned int dmap      : 1;
+            unsigned int bistp     : 1;
+            unsigned int reserved1 : 1;
+            unsigned int timer0p   : 1;
+            unsigned int timer1p   : 1;
+            unsigned int emac0p    : 1;
+            unsigned int reserved2 : 1;
+            unsigned int emac1p    : 1;
+            unsigned int reserved3 : 1;
+            unsigned int ephyp     : 1;
+            unsigned int reserved4 : 2;
+            unsigned int vlynq0p   : 1;
+            unsigned int reserved5 : 2;
+            unsigned int glbpd     : 2;
         } Bits;
         volatile unsigned int Register;
     } PDCR;

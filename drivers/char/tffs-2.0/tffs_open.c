@@ -63,11 +63,9 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int tffs_open(struct inode *inode, struct file *filp) {
-    int minor = MINOR(inode->i_rdev);
-    int major = MAJOR(inode->i_rdev);
+    int minor = inode->i_rdev & 0xFF;
 
     DBG((KERN_INFO "%s: tffs_open: MAJOR %u MINOR %u\n", MODULE_NAME, MAJOR(inode->i_rdev), MINOR(inode->i_rdev)));
-    /*--- printk(KERN_INFO "%s: tffs_open: MAJOR %u MINOR %u\n", MODULE_NAME, MAJOR(inode->i_rdev), MINOR(inode->i_rdev)); ---*/
                 
     if(down_interruptible(&tffs_sema)) {
         DBG((KERN_ERR "%s tffs_open: down_interruptible() failed\n", MODULE_NAME));
@@ -101,27 +99,15 @@ int tffs_open(struct inode *inode, struct file *filp) {
         struct _tffs_open *open_data = (struct _tffs_open *)filp->private_data;
 
         memset((void *)open_data, 0, sizeof(*open_data));
-        open_data->id         = minor;
-        open_data->panic_mode = major == 0 ? 1 : 0;
-        if(open_data->panic_mode) {
-             printk("WARING: use tffs in panic mode (minor %d)\n", minor);
-        }
+        open_data->id       = minor;
         open_data->z_length = (32 * 1024) + 12;
-#ifdef CONFIG_TFFS_PANIC_LOG
-        if(open_data->panic_mode) {
-            static unsigned char static_z_Buffer[(32 * 1024) + 12];
-            open_data->z_Buffer = static_z_Buffer;
-        } else 
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
-            open_data->z_Buffer = vmalloc(open_data->z_length);
-
+        open_data->z_Buffer = vmalloc(open_data->z_length);
         if(open_data->z_Buffer == NULL) {
             DBG((KERN_ERR "%s: tffs_open: no memory for z_buffer\n", MODULE_NAME));
             TFFS_Close(filp->private_data);
             up(&tffs_sema);
             return -ENOMEM;
         }
-
 
         open_data->stream.data_type = Z_ASCII;
         open_data->stream.workspace = NULL;
@@ -130,22 +116,11 @@ int tffs_open(struct inode *inode, struct file *filp) {
         \*----------------------------------------------------------------------------------*/
         if(filp->f_flags & O_WRONLY) {
             int workspacesize = zlib_deflate_workspacesize();
-            if(open_data->panic_mode) {
-                open_data->stream.workspace = kmalloc(workspacesize, GFP_ATOMIC);
-                if(open_data->stream.workspace == NULL) {
-                    /*--- printk("WARING: no memory (len=%d)\n", workspacesize); ---*/
-                    /*--- return -1; ---*/
-                    open_data->stream.workspace = vmalloc(workspacesize);
-                }
-            } else {
-                open_data->stream.workspace = vmalloc(workspacesize);
-            }
+            open_data->stream.workspace = vmalloc(workspacesize);
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (write) workspace\n", MODULE_NAME));
                 TFFS_Close(filp->private_data);
-                if(open_data->panic_mode == 0) {
-                    vfree(open_data->z_Buffer);
-                }
+                vfree(open_data->z_Buffer);
                 up(&tffs_sema);
                 return -ENOMEM;
             } else {
@@ -251,7 +226,7 @@ int tffs_release(struct inode *inode, struct file *filp) {
                     dump_buffer("TFFS", open_data->stream.total_out, open_data->z_Buffer);
 #endif /*--- #if defined(TFFS_DEBUG) ---*/
 
-                    TFFS_Write(open_data, open_data->id, open_data->z_Buffer, open_data->stream.total_out, open_data->panic_mode);
+                    TFFS_Write(open_data, open_data->id, open_data->z_Buffer, open_data->stream.total_out, 0);
                     up(&tffs_sema);
                 }
                 status = 0; /*--- kein Fehler ---*/
@@ -261,12 +236,10 @@ int tffs_release(struct inode *inode, struct file *filp) {
         } else {
             zlib_inflateEnd(&open_data->stream);
         }
-        if(open_data->panic_mode == 0) {
-            if(open_data->stream.workspace)
-                vfree(open_data->stream.workspace);
-            if(open_data->z_Buffer)
-                vfree(open_data->z_Buffer);
-        }
+        if(open_data->stream.workspace)
+            vfree(open_data->stream.workspace);
+        if(open_data->z_Buffer)
+            vfree(open_data->z_Buffer);
     }
 
     TFFS_Close(filp->private_data);

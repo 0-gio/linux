@@ -29,31 +29,14 @@
 
 #define KERNEL_ADDR(a)      ((a) | 0xA0000000)
 
-#define DSL_REG32( addr )   (*(volatile unsigned int *)KERNEL_ADDR(addr))
-#define DSL_REG8( addr )    (*(volatile unsigned char *)KERNEL_ADDR(addr))
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define OHIO_ADSLSS_BASE0       (0x01000000)
-#define OHIO_ADSLSS_BASE1       (0x01800000)
-#define OHIO_ADSLSS_BASE2       (0x01C00000)
+#define OHIO_ADSLSS_BASE0       KERNEL_ADDR(0x01000000)
+#define OHIO_ADSLSS_BASE1       KERNEL_ADDR(0x01800000)
+#define OHIO_ADSLSS_BASE2       KERNEL_ADDR(0x01C00000)
 
-#define OHIO_ATMSAR_BASE        (0x03000000)
-
-#define DSP_ADDRMASK            0xff000000
-#define DSP_PMEM_MASK           0x00000000
-#define DSP_DMEM_MASK           0x80000000
-#define DSP_RMEM_MASK           0x02000000
-
-/*--- direkter Zugriff auf DSP-Registerset:  ---*/
-/*--- Analog front end subsystem specification ---*/
-#define DSP_DEV_CODEC_BASE                       (DSP_RMEM_MASK + 0x40000)
-#define DSP_DEV_CODEC_CTRL2_OFFSET               (0x11)   
-#define DSP_DEV_CODEC_BUCK_TRIM_PASSWORD_OFFSET  (0x67)
-
-#define OHIO_ADSLSS_PRCR_BASE       (0x01000600)
-#define OHIO_ADSLSS_PRCR            (OHIO_ADSLSS_PRCR_BASE + 0x00)
-#define OHIO_ADSLSS_PRCR_DSL_SPA    0x40
-#define OHIO_ADSLSS_BUCKTRIM_READ   (0x01040000 + 0x18) 
+#define OHIO_ATMSAR_BASE        KERNEL_ADDR(0x03000000)
 
 #define OHIO_USB_BASE           KERNEL_ADDR(0x03400000)
 

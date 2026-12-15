@@ -4,7 +4,7 @@
  *  BRIEF MODULE DESCRIPTION
  *      DAVINCI Virtual preempt definitions
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -31,23 +31,11 @@
 #ifndef __ASM_ARCH_PREEMPT_H
 #define __ASM_ARCH_PREEMPT_H
 
-#include <asm/hrtime.h> /* for cycles-to-nsec macros */
+/**************************************************************************
+ * Included Files
+ **************************************************************************/
 
-static inline unsigned long clock_diff(unsigned long start, unsigned long stop)
-{
-        return (stop - start);
-}
-
-/*
- * DaVinci timers run at clk_ref = 27MHz
- */
-#define TICKS_PER_USEC		27
-#define ARCH_PREDEFINES_TICKS_PER_USEC
-#define readclock()		davinci_get_cycles()
-#define INTERRUPTS_ENABLED(x)   (!(x & PSR_I_BIT))
-
-static inline u32 clock_to_usecs(u32 cycles) {
-	u32 nsec = arch_cycle_to_nsec(cycles);
-	return nsec / 1000;
-}
+/**************************************************************************
+ * Global Function Prototypes
+ **************************************************************************/
 #endif				/* __ASM_ARCH_PREEMPT_H */

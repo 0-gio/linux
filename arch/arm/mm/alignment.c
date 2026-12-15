@@ -113,7 +113,7 @@ static int proc_alignment_write(struct file *file, const char __user *buffer,
 	char mode;
 
 	if (count > 0) {
-		if (get_user(mode, (char __user *)buffer))
+		if (get_user(mode, buffer))
 			return -EFAULT;
 		if (mode >= '0' && mode <= '5')
 			   ai_usermode = mode - '0';

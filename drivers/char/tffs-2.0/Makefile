@@ -16,7 +16,5 @@ EXTRA_CFLAGS += -DFLASH_FS_INDEX
 
 obj-$(CONFIG_TFFS2)	+= tffs_init.o tffs_open.o \
                        tffs_read.o tffs_write.o \
-                       tffs_mtd.o tffs_intern.o tffs_proc.o \
-					   tffs_ioctl.o
+                       tffs_ioctl.o tffs_mtd.o tffs_intern.o tffs_proc.o
 
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o

@@ -63,7 +63,7 @@ register struct thread_info *__current_thread_info __asm__("$28");
 
 /* thread information allocation */
 #if defined(CONFIG_PAGE_SIZE_4KB) && defined(CONFIG_MIPS32)
-#define THREAD_SIZE_ORDER (2)
+#define THREAD_SIZE_ORDER (1)
 #endif
 #if defined(CONFIG_PAGE_SIZE_4KB) && defined(CONFIG_MIPS64)
 #define THREAD_SIZE_ORDER (2)

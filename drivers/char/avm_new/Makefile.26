@@ -45,12 +45,7 @@ avm-objs     += \
 				   avm_led_gpio_mask_driver.o 
 
 ifneq ($(CONFIG_AVM_LED_BIER_HOLEN),n)
-avm-objs     += avm_led_shift_register_bier_holen_driver.o  \
- 				avm_led_gpio_bier_holen_driver.o 
-endif
-
-ifeq ($(CONFIG_AVM_LED_OUTPUT_DUAL_GPIO),y)
-avm-objs     += avm_led_gpio_dual_bit_driver.o 
+avm-objs     += avm_led_gpio_bier_holen_driver.o 
 endif
 endif
 
@@ -59,7 +54,7 @@ avm-objs     += \
 				   avm_led_shift_register_bit_driver.o \
 				   avm_led_shift_register_mask_driver.o 
 endif
-ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
+ifneq ($(CONFIG_MIPS_OHIO_SIMPLE_PROFILING),0)
 avm-objs     += \
 				   avm_led_profile.o 
 endif
@@ -80,12 +75,6 @@ ifneq ($(CONFIG_AR7WDT),n)
     avm-objs	 += ar7wdt_main.o \
                     ar7wdt_file.o \
 					ar7wdt_hw_26.o
-endif
-
-
-######################################################################################
-ifneq ($(CONFIG_AVM_DEBUG),n)
-    avm-objs	 += avm_debug.o
 endif
 
 ######################################################################################

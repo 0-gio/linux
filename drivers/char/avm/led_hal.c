@@ -26,20 +26,6 @@
 #include <asm/uaccess.h>
 #include <linux/module.h>
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-#if defined(CONFIG_MIPS_AR7)
-#include <asm/mips-boards/ar7.h>
-#include <asm/mach_avm.h>
-#include <linux/avm_event.h>
-#include <asm/uaccess.h>
-#include <linux/module.h>
-#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mips-boards/ur8.h>
-#include <asm/mach_avm.h>
-#include <linux/avm_event.h>
-#include <asm/uaccess.h>
-#include <linux/module.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -271,11 +257,11 @@ found:
         ubik2_ioarea_systemservices->GPIO.GPOUT[index] &= ~pos_map[index];
         ubik2_ioarea_systemservices->GPIO.GPOUT[index] |= output_set_map & pos_map[index];
 #endif /*--- #if defined(CONFIG_AVM_UBIK2) ---*/
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
         /*--- *GPIO_OUT &=  ~pos_map[index]; ---*/
         /*--- *GPIO_OUT |= output_set_map & pos_map[index]; ---*/
         avm_gpio_set_bitmask(pos_map[index], output_set_map); 
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
     }
 }

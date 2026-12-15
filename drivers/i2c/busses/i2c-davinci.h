@@ -1,7 +1,7 @@
 /*
  * linux/drivers/i2c/busses/davinci/i2c_davinci.h
  *
- * Copyright (C) 2006 Texas Instruments.
+ * Copyright (C) 2004 Texas Instruments.
  *
  * ----------------------------------------------------------------------------
  *
@@ -20,7 +20,7 @@
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  * ----------------------------------------------------------------------------
  Modifications:
- ver. 1.0: Feb 2005, Vinod/Sudhakar
+ ver. 1.0: Feb 2005, Vinod Mistral
  -
  *
  */

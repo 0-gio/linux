@@ -5,7 +5,6 @@
  * Copyright (C) 1997 - 2000 Ralf Baechle (ralf@gnu.org)
  * Copyright (C) 2000 Silicon Graphics, Inc.
  */
-#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/mm.h>

@@ -94,7 +94,7 @@ const char *get_system_type(void) {
 static int __init ohio_setup(void) {
 	ioport_resource.end = 0x7fffffff;
 
-    /*--- prom_printf("[ohio_setup]\n"); ---*/
+    prom_printf("[ohio_setup]\n");
     /*--- { ---*/
         /*--- unsigned char test[] = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B"; ---*/
 
@@ -129,7 +129,7 @@ static void __init ohio_serial_init(void) {
 #ifdef CONFIG_SERIAL_8250
 	struct uart_port s;
 
-    /*--- prom_printf("[ohio_serial_init]\n"); ---*/
+    prom_printf("[ohio_serial_init]\n");
 	memset(&s, 0, sizeof(s));
 
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
@@ -163,14 +163,14 @@ unsigned int ohio_pre_init_system_clock_change(enum _avm_clock_id clock_id, unsi
     struct _hw_uart *U = (struct _hw_uart *)OHIO_UART0_BASE;
     unsigned int baud = ((new_clk / 2 / 38400) + 8) >> 4;
 
-    /*--- printk("[ohio_pre_init_system_clock_change] called new_clk = %u start\n", new_clk); ---*/
+    printk("[ohio_pre_init_system_clock_change] called new_clk = %u start\n", new_clk);
 
     U->lc.Register |=  (1 << 7);  /* dlab bit setzen */
     U->data.tx.data = baud;
     U->ie.Register  = baud >> 8;
     U->lc.Register &= ~(1 << 7);  /* dlab bit setzen */
 
-    /*--- printk("[ohio_pre_init_system_clock_change] called new_clk = %u done\n", new_clk); ---*/
+    printk("[ohio_pre_init_system_clock_change] called new_clk = %u done\n", new_clk);
     return 0;
 }
 
@@ -217,13 +217,6 @@ void ohio_pre_init(void) {
 	board_time_init = mips_time_init;
 	board_timer_setup = mips_timer_setup;
 
-    memset((char *)0xA0000000, 0, 4096);  /*--- internal ram loeschen ---*/
+    memset((char *)0xA0000000, 0, 0x4096);  /*--- internal ram loeschen ---*/
 }
-
-
-
-
-/*--- Kernel-Schnittstelle für das neue LED-Modul ---*/
-int (*led_event_action)(int, enum _led_event , unsigned int ) = NULL;
-EXPORT_SYMBOL(led_event_action);
 

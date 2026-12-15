@@ -131,19 +131,7 @@
 #define ATM_CBR		2
 #define ATM_VBR		3
 #define ATM_ABR		4
-
-// bk Adding support for the VBR for TI DSL chips
-#ifdef CONFIG_MIPS_UR8
-
-    #define ATM_VBR_NRT    ATM_VBR
-    #define ATM_VBR_RT     5
-    #define ATM_ANYCLASS   6        /* compatible with everything */
-
-#else
-    #define ATM_ANYCLASS	5		/* compatible with everything */ 
-#endif
-// end bk
-
+#define ATM_ANYCLASS	5		/* compatible with everything */
 
 #define ATM_MAX_PCR	-1		/* maximum available PCR */
 
@@ -154,14 +142,7 @@ struct atm_trafprm {
 	int		min_pcr;	/* minimum PCR in cells per second */
 	int		max_cdv;	/* maximum CDV in microseconds */
 	int		max_sdu;	/* maximum SDU in bytes */
-
-// bk Adding support for the VBR for TI DSL chips which support this QoS
-#ifdef CONFIG_MIPS_UR8
-    unsigned int scr;
-#endif
-// end bk
-
-    /* extra params for ABR */
+        /* extra params for ABR */
         unsigned int 	icr;         	/* Initial Cell Rate (24-bit) */
         unsigned int	tbe;		/* Transient Buffer Exposure (24-bit) */ 
         unsigned int 	frtt : 24;	/* Fixed Round Trip Time (24-bit) */

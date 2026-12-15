@@ -269,7 +269,7 @@ static struct inode *usbfs_get_inode (struct super_block *sb, int mode, dev_t de
 			break;
 		}
 	}
-	return inode;
+	return inode; 
 }
 
 /* SMP-safe */
@@ -386,13 +386,13 @@ static loff_t default_file_lseek (struct file *file, loff_t offset, int orig)
 		if (offset > 0) {
 			file->f_pos = offset;
 			retval = file->f_pos;
-		}
+		} 
 		break;
 	case 1:
 		if ((offset + file->f_pos) > 0) {
 			file->f_pos += offset;
 			retval = file->f_pos;
-		}
+		} 
 		break;
 	default:
 		break;
@@ -468,7 +468,7 @@ static int fs_create_by_name (const char *name, mode_t mode,
 	int error = 0;
 
 	/* If the parent is not specified, we create it in the root.
-	 * We need the root dentry to do this, which is in the super
+	 * We need the root dentry to do this, which is in the super 
 	 * block. A pointer to that is in the struct vfsmount that we
 	 * have around.
 	 */
@@ -489,7 +489,7 @@ static int fs_create_by_name (const char *name, mode_t mode,
 	if (!IS_ERR(dentry)) {
 		if ((mode & S_IFMT) == S_IFDIR)
 			error = usbfs_mkdir (parent->d_inode, *dentry, mode);
-		else
+		else 
 			error = usbfs_create (parent->d_inode, *dentry, mode);
 	} else
 		error = PTR_ERR(dentry);
@@ -528,7 +528,7 @@ static struct dentry *fs_create_file (const char *name, mode_t mode,
 static void fs_remove_file (struct dentry *dentry)
 {
 	struct dentry *parent = dentry->d_parent;
-
+	
 	if (!parent || !parent->d_inode)
 		return;
 
@@ -593,7 +593,7 @@ static int create_special_files (void)
 	}
 
 	goto exit;
-
+	
 error_clean_mounts:
 	simple_release_fs(&usbfs_mount, &usbfs_mount_count);
 exit:
@@ -722,9 +722,7 @@ void usbfs_remove_device(struct usb_device *dev)
 
 /* --------------------------------------------------------------------- */
 
-#if defined(CONFIG_PROC_FS)
 static struct proc_dir_entry *usbdir = NULL;
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 int __init usbfs_init(void)
 {
@@ -741,9 +739,7 @@ int __init usbfs_init(void)
 	}
 
 	/* create mount point for usbfs */
-#if defined(CONFIG_PROC_FS)
 	usbdir = proc_mkdir("usb", proc_bus);
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 	return 0;
 }
@@ -752,9 +748,7 @@ void usbfs_cleanup(void)
 {
 	usb_deregister(&usbfs_driver);
 	unregister_filesystem(&usb_fs_type);
-#if defined(CONFIG_PROC_FS)
 	if (usbdir)
 		remove_proc_entry("usb", proc_bus);
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 }
 

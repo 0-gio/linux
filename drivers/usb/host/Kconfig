@@ -108,22 +108,6 @@ config USB_OHCI_HCD_PCI
 	  Enables support for PCI-bus plug-in USB controller cards.
 	  If unsure, say Y.
 
-config USB_OHCI_VLYNQ
-	bool "OHCI support for Vlynq-bus USB controllers"
-	depends on USB_OHCI_HCD && VLYNQ_SUPPORT
-	default n
-	select USB_OHCI_LITTLE_ENDIAN
-	select USB_OHCI_DMA_ADDRESS_TRANSLATION
-	---help---
-	  Enabled support for Vlnyq-bus USB controllers.
-
-config USB_OHCI_DMA_ADDRESS_TRANSLATION
-	bool
-	depends on USB_OHCI_HCD
-	default n
-	---help---
-	  Needed for Vlynq
-
 config USB_OHCI_BIG_ENDIAN
 	bool
 	depends on USB_OHCI_HCD

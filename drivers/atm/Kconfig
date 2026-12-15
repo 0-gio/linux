@@ -446,7 +446,7 @@ config ATM_HE_USE_SUNI
 
 config ATM_AVM
 	tristate "AVM ATM driver for ar7/ohio"
-    depends on MIPS_OHIO || MIPS_AR7
+    depends on MIPS_OHIO
 
 config AVM_DSP_PRINTF
     bool "PRINTF for the DSP-Firmware"

@@ -3,7 +3,7 @@
  *
  * TI DaVinci INTC config file
  *
- * Copyright (C) 2006 Texas Instruments.
+ * Copyright (C) 2004 Texas Instruments.
  *
  * ----------------------------------------------------------------------------
  *
@@ -21,6 +21,9 @@
  *  along with this program; if not, write to the Free Software
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  * ----------------------------------------------------------------------------
+ Modifications:
+ ver. 1.0: Oct 2005, Swaminathan S
+ -
  *
  */
 
@@ -47,15 +50,14 @@ void intcInit(void);
 #define EXCNUM                      ( 8 - 1 )
 #define INTC_NUM_INTS_ONE_REGISTER  32
 
-#define INTC_CLEAR_INTERRUPTS           0xFFFFFFFF
-/*--- #define INTC_IDT_BASE			DAVINCI_IRAM_VIRT ---*/
-#define INTC_IDT_BASE			        IRAM_VIRT      
-#define INTC_DISABLE_WHEN_CLEARED_MODE  0x4
+#define INTC_CLEAR_INTERRUPTS       0xFFFFFFFF
+#define INTC_IDT_BASE			DAVINCI_IRAM_VIRT
+#define INTC_DISABLE_WHEN_CLEARED_MODE   0x4
 #define INTC_IRQ_ENTRY_RAW				0x2
 #define INTC_FIQ_ENTRY_RAW				0x1
 #define INTC_VECT_OFFSET				0x100
 
-volatile intc_registers *pintc = (intc_registers *) IO_ADDRESS(DAVINCI_ARM_INTC_BASE);
+intc_registers *pintc = (intc_registers *) IO_ADDRESS(DAVINCI_ARM_INTC_BASE);
 
 
 void davinci_intcinit(void);
@@ -98,6 +100,7 @@ void davinci_xeoi_pic(unsigned int intno)
 		mask = 1 << (intno - INTC_NUM_INTS_ONE_REGISTER);
 		pintc->irq1 = mask;
 	}
+	davinci_xdisable_int(intno);
 }
 
 static struct irqchip irqchip_0 = {
@@ -126,10 +129,7 @@ void davinci_irq_init(void)
 	/* Proggam the irqchip structures for ARM INTC */
 
 	for (i = 0; i < NR_IRQS; i++) {
-                if (i != IRQ_TINT1_TINT34)
-                        set_irq_handler(i, do_edge_IRQ);
-                else
-                        set_irq_handler(i, do_level_IRQ);
+		set_irq_handler(i, do_level_IRQ);
 		set_irq_chip(i, &irqchip_0);
 		set_irq_flags(i, IRQF_VALID | IRQF_PROBE);
 	}
@@ -148,10 +148,8 @@ void davinci_intcinit(void)
 	/* Interrupts disabled immediately. IRQ entry reflects all interrupts */
 	pintc->inctl = 0;
 
-	/* Set vector table base address
-	 * last two bits are zero which means 4 byte entry */
+	/* Set vector table base address - last two bits are zero which means 4 byte entry */
 	pintc->eabase = (unsigned int)INTC_VECT_OFFSET;
-
 
 	/* Clear all interrupt requests - write 1 to clear the interrupt */
 	pintc->fiq0 = pintc->irq0 = INTC_CLEAR_INTERRUPTS;

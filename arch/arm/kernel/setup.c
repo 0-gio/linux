@@ -38,8 +38,6 @@
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
 
-#include <linux/env.h>
-
 #ifndef MEM_SIZE
 #define MEM_SIZE	(16*1024*1024)
 #endif
@@ -116,8 +114,6 @@ static char command_line[COMMAND_LINE_SIZE];
 static char default_command_line[COMMAND_LINE_SIZE] __initdata = CONFIG_CMDLINE;
 static union { char c[4]; unsigned long l; } endian_test __initdata = { { 'l', '?', '?', 'b' } };
 #define ENDIANNESS ((char)endian_test.l)
-
-int *pEnvironment;
 
 DEFINE_PER_CPU(struct cpuinfo_arm, cpu_data);
 
@@ -406,10 +402,7 @@ static void __init add_memory(unsigned long start, unsigned long size)
 	 * Ensure that start/size are aligned to a page boundary.
 	 * Size is appropriately rounded down, start is rounded up.
 	 */
-
 	size -= start & ~PAGE_MASK;
-
-    printk("[add_memory] size 0x%lx meminfo.nr_banks %d\n", size, meminfo.nr_banks);
 
 	meminfo.bank[meminfo.nr_banks].start = PAGE_ALIGN(start);
 	meminfo.bank[meminfo.nr_banks].size  = size & PAGE_MASK;
@@ -533,13 +526,11 @@ request_standard_resources(struct meminfo *mi, struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
-        printk("[request_standard_resources] bank %x: start=%lx end=%lx\n", i, res->start, res->end);
 	}
 
 	if (mdesc->video_start) {
 		video_ram.start = mdesc->video_start;
 		video_ram.end   = mdesc->video_end;
-        printk("[request_standard_resources] video:  start=%x end=%x\n", mdesc->video_start, mdesc->video_end);
 		request_resource(&iomem_resource, &video_ram);
 	}
 
@@ -585,9 +576,7 @@ static int __init parse_tag_mem32(const struct tag *tag)
 			tag->u.mem.start, tag->u.mem.size / 1024);
 		return -EINVAL;
 	}
-    printk("[parse_tag_mem32] start 0x%x size 0x%x\n", tag->u.mem.start, tag->u.mem.size);
 	add_memory(tag->u.mem.start, tag->u.mem.size);
-
 	return 0;
 }
 
@@ -669,23 +658,11 @@ __tagtable(ATAG_REVISION, parse_tag_revision);
 
 static int __init parse_tag_cmdline(const struct tag *tag)
 {
-    int len = strlen(default_command_line);
-    
-    if (len)
-        strncat(default_command_line, " ", COMMAND_LINE_SIZE - len);
-    strncat(default_command_line, tag->u.cmdline.cmdline, COMMAND_LINE_SIZE-len-1);
+	strlcpy(default_command_line, tag->u.cmdline.cmdline, COMMAND_LINE_SIZE);
 	return 0;
 }
 
 __tagtable(ATAG_CMDLINE, parse_tag_cmdline);
-
-static int __init parse_tag_envp(const struct tag *tag)
-{
-    pEnvironment = (int *)tag->u.envp.envp;
-    return 0;
-}
-
-__tagtable(ATAG_ENVP, parse_tag_envp);
 
 /*
  * Scan the tag table for this tag, and call its parse function.
@@ -697,7 +674,6 @@ static int __init parse_tag(const struct tag *tag)
 	extern struct tagtable __tagtable_begin, __tagtable_end;
 	struct tagtable *t;
 
-    printk("[parse_tag] tag 0x%x\n", tag->hdr.tag);
 	for (t = &__tagtable_begin; t < &__tagtable_end; t++)
 		if (tag->hdr.tag == t->tag) {
 			t->parse(tag);
@@ -748,8 +724,6 @@ static int __init customize_machine(void)
 }
 arch_initcall(customize_machine);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 void __init setup_arch(char **cmdline_p)
 {
 	struct tag *tags = (struct tag *)&init_tags;
@@ -760,28 +734,20 @@ void __init setup_arch(char **cmdline_p)
 	mdesc = setup_machine(machine_arch_type);
 	machine_name = mdesc->name;
 
-    printk("[setup_arch] mdesc 0x%p\n", mdesc);
-
 	if (mdesc->soft_reboot)
 		reboot_setup("s");
 
-	if (mdesc->boot_params) {
-        printk("[setup_arch] tags from boot_params\n");
+	if (mdesc->boot_params)
 		tags = phys_to_virt(mdesc->boot_params);
-    }
 
 	/*
 	 * If we have the old style parameters, convert them to
 	 * a tag list.
 	 */
-    printk("[setup_arch] search tags 0x%p\n", tags);
 	if (tags->hdr.tag != ATAG_CORE)
 		convert_to_tag_list(tags);
-
-	if (tags->hdr.tag != ATAG_CORE) {
-        printk ("[setup_arch] invalid tags in boot_params\n");
+	if (tags->hdr.tag != ATAG_CORE)
 		tags = (struct tag *)&init_tags;
-    }
 
 	if (mdesc->fixup)
 		mdesc->fixup(mdesc, tags, &from, &meminfo);
@@ -799,9 +765,7 @@ void __init setup_arch(char **cmdline_p)
 
 	memcpy(saved_command_line, from, COMMAND_LINE_SIZE);
 	saved_command_line[COMMAND_LINE_SIZE-1] = '\0';
-    printk("[setup_arch] saved_command_line %s\n", saved_command_line);
 	parse_cmdline(cmdline_p, from);
-
 	paging_init(&meminfo, mdesc);
 	request_standard_resources(&meminfo, mdesc);
 
@@ -821,15 +785,6 @@ void __init setup_arch(char **cmdline_p)
 	conswitchp = &dummy_con;
 #endif
 #endif
-
-    /*--- das Environment kann erst initialisiert werden, wenn das Memorymapping eingerichtet ist ---*/
-    env_init(phys_to_virt((unsigned long)pEnvironment));
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *getcmdline(void) {
-    return default_command_line;
 }
 
 

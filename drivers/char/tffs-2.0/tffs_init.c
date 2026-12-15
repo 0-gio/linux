@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2004 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -43,7 +43,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #define TFFS_DEBUG ---*/
+#define TFFS_DEBUG
 #include "tffs_local.h"
 
 /*------------------------------------------------------------------------------------------*\
@@ -85,7 +85,7 @@ static DECLARE_COMPLETION(tffs_evt_dead);
 enum _tffs_thread_state tffs_thread_state;
 unsigned int tffs_request_count = 0;
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 int tffs_lock(void) {
     if(down_interruptible(&tffs_sema)) {
@@ -94,13 +94,13 @@ int tffs_lock(void) {
     return 0;
 }
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 void tffs_unlock(void) {
     up(&tffs_sema);
 }
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 static int tffs_thread(void *reply_data) {
     unsigned int event;
@@ -161,10 +161,8 @@ void tffs_send_event(unsigned int event) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void __init tffs_init_cleanup(void) {
-#if defined(CONFIG_PROC_FS)
     if(tffs_proc)
          remove_proc_entry( "tffs", 0);
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
     if(tffs.cdev_ticfg) {
         kobject_put(&tffs.cdev_ticfg->kobj);
         cdev_del(tffs.cdev_ticfg);
@@ -203,7 +201,7 @@ int __init tffs_init(void) {
 	tffs.cdev->owner = tffs_fops.owner;
 	tffs.cdev->ops = &tffs_fops;
 	kobject_set_name(&(tffs.cdev->kobj), "tffs0");
-
+		
 	if(cdev_add(tffs.cdev, tffs.device, 256)) {
         DBG((KERN_ERR "[tffs] cdev_add failed!\n"));
         tffs_cleanup();
@@ -233,7 +231,7 @@ int __init tffs_init(void) {
 	tffs.cdev_ticfg->owner = tffs_fops.owner;
 	tffs.cdev_ticfg->ops = &tffs_fops;
 	kobject_set_name(&(tffs.cdev_ticfg->kobj), "ticfg");
-
+		
 	if(cdev_add(tffs.cdev_ticfg, tffs.device, 256)) {
         DBG((KERN_ERR "[tffs] cdev_add failed!\n"));
         tffs_cleanup();

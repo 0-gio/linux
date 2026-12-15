@@ -7,7 +7,6 @@ ifeq ($(CONFIG_ISDN_PPP),y)
 endif
 
 obj-$(CONFIG_AVM_CPMAC) += avm_cpmac/
-obj-$(CONFIG_MIPS_AVALANCHE_USB) += avm_usb/
 obj-$(CONFIG_E1000) += e1000/
 obj-$(CONFIG_IBM_EMAC) += ibm_emac/
 obj-$(CONFIG_IXGB) += ixgb/

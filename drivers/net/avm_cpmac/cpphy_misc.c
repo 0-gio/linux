@@ -1,5 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -12,9 +13,8 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
@@ -27,6 +27,7 @@
 
 #include "cpmac_if.h"
 #include "cpmac_const.h"
+#include "cpmac_types.h"
 #include "cpmac_debug.h"
 #include "cpmac_main.h"
 #include "cpphy_const.h"
@@ -43,7 +44,7 @@ static unsigned char cpphy_misc_str2hexnum(unsigned char c)
     return c - 'a' + 10;
   if (c >= 'A' && c <= 'F')
     return c - 'A' + 10;
-  return 0;
+  return 0; 
 }
 
 /*----------------------------------------------------------------------------------*\

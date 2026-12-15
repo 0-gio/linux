@@ -46,11 +46,11 @@ void  __init prom_init_cmdline(void)
 	char *cp;
 	int actr;
     unsigned int test = 0;
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
     unsigned int root_found = 0;
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
-    /*--- prom_printf("[prom_init_cmdline] 1\n"); ---*/
+    prom_printf("[prom_init_cmdline] 1\n");
 	actr = 1; /* Always ignore argv[0] */
 
 	cp = &(arcs_cmdline[0]);
@@ -58,10 +58,10 @@ void  __init prom_init_cmdline(void)
 	while(actr < prom_argc) {
         if(prom_argv(actr) == NULL)
             break;
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
         if(strstr(prom_argv(actr), "root="))
             root_found = 1;
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
         test++;
         /*--- prom_printf("[prom_init_cmdline] 2.%u next: strcpy(cp=0x%x, prom_argv=0x%x)\n", test, cp, prom_argv(actr)); ---*/
         strcpy(cp, prom_argv(actr));
@@ -72,14 +72,14 @@ void  __init prom_init_cmdline(void)
 		actr++;
         /*--- prom_printf("[prom_init_cmdline] 5.%u\n", test); ---*/
 	}
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
     if(root_found == 0) {
         strcpy(cp, "root=/dev/mtdblock3");
 		*cp++ = ' ';
 		actr++;
-        /*--- prom_printf("[prom_init_cmdline] root added\n"); ---*/
+        prom_printf("[prom_init_cmdline] root added\n");
     }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     /*--- prom_printf("[prom_init_cmdline] 4\n"); ---*/
 	if (cp != &(arcs_cmdline[0])) {
 		/* get rid of trailing space */

@@ -257,9 +257,6 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 
 			if (has_expired(br, f)) 
 				continue;
-			
-			if (!f->dst) 
-				continue;
 
 			if (skip) {
 				--skip;

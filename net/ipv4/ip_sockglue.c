@@ -676,7 +676,7 @@ int ip_setsockopt(struct sock *sk, int level, int optname, char __user *optval, 
 				mreq.imr_multiaddr.s_addr = mreqs.imr_multiaddr;
 				mreq.imr_address.s_addr = mreqs.imr_interface;
 				mreq.imr_ifindex = 0;
-				err = ip_mc_join_group_for_mode(sk, &mreq, MCAST_INCLUDE);
+				err = ip_mc_join_group(sk, &mreq);
 				if (err && err != -EADDRINUSE)
 					break;
 				omode = MCAST_INCLUDE;
@@ -753,7 +753,7 @@ int ip_setsockopt(struct sock *sk, int level, int optname, char __user *optval, 
 				mreq.imr_multiaddr = psin->sin_addr;
 				mreq.imr_address.s_addr = 0;
 				mreq.imr_ifindex = greqs.gsr_interface;
-				err = ip_mc_join_group_for_mode(sk, &mreq, MCAST_INCLUDE);
+				err = ip_mc_join_group(sk, &mreq);
 				if (err && err != -EADDRINUSE)
 					break;
 				greqs.gsr_interface = mreq.imr_ifindex;

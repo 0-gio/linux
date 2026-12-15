@@ -1,7 +1,7 @@
 /*
  * $Id: dbox2-flash.c,v 1.13 2004/11/04 13:24:14 gleixner Exp $
  *
- * es war einmal der ....  D-Box 2 flash driver
+ * D-Box 2 flash driver
  */
 
 #include <linux/module.h>
@@ -12,76 +12,31 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/partitions.h>
-#include <mtd/mtd-abi.h>
 #include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/squashfs_fs.h>
-#ifdef CONFIG_MIPS
 #include <asm/mips-boards/prom.h>
 #include <asm/addrspace.h>
-#endif /*--- #ifdef CONFIG_MIPS ---*/
 #include <linux/squashfs_fs.h>
-#include <linux/env.h>
-
-#ifdef CONFIG_ARCH_DAVINCI
-#include <linux/mm.h>
-#include <asm/arch/system_module.h>
-#include <asm/arch/io.h>
-#endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
-
-/*--- #define DEBUG_OHIO_FLASH ---*/ 
-
-#if defined(DEBUG_OHIO_FLASH)
-#define DBG_FLASH(...)      printk(KERN_NOTICE __VA_ARGS__)
-#else
-#define DBG_FLASH(...)  
-#endif
-
-#if defined(CONFIG_MIPS_UR8)
-#define CONFIG_UR8_DIEGO_CEBIT_DEFINE
-#endif
 
 #define WINDOW_ADDR     CONFIG_MTD_PHYSMAP_START
-#define WINDOW_SIZE     CONFIG_MTD_PHYSMAP_LEN
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
 #define FLASH_BASE      (CONFIG_MTD_PHYSMAP_START | 0xA0000000)
 #define RAM_BASE        (0x94000000 | 0xA0000000)
-#define EMIF_ADDRESS
-#elif defined(CONFIG_ARCH_DAVINCI)
-#define FLASH_BASE      (CONFIG_MTD_PHYSMAP_START)
-#define RAM_BASE        (CONFIG_DAVINCI_PHY_MEMSTART)
-#endif/*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#define WINDOW_SIZE     CONFIG_MTD_PHYSMAP_LEN
 
 static struct mtd_info *mymtd;
 static struct mtd_info *mymtdram;
 
-/*--- int debug_flag = 0; ---*/
 
 struct map_info ohio_flash_map = {
-#if defined(CONFIG_MIPS_OHIO)
 	.name		= "Ohio flash memory",
-#elif defined(CONFIG_MIPS_AR7)
-	.name		= "AR7 flash memory",
-#elif defined(CONFIG_MIPS_UR8)
-	.name		= "UR8 flash memory",
-#elif defined(CONFIG_ARCH_DAVINCI)
-	.name		= "Davinci flash memory",
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	.size		= WINDOW_SIZE,
 	.bankwidth	= 2,
 	.phys		= WINDOW_ADDR,
 };
 
 struct map_info ohio_ram_map = {
-#if defined(CONFIG_MIPS_OHIO)
 	.name		= "Ohio virtual ROM memory",
-#elif defined(CONFIG_MIPS_AR7)
-	.name		= "Ar7 virtual ROM memory",
-#elif defined(CONFIG_MIPS_UR8)
-	.name		= "UR8 virtual ROM memory",
-#elif defined(CONFIG_ARCH_DAVINCI)
-    .name       = "Davinci virtual ROM memory",
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	.size		= 0,
 	.bankwidth	= 2,
 	.phys		= 0,
@@ -91,57 +46,38 @@ extern int root_dev_setup(char *line);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int ohio_find_hidden_filesystem(struct mtd_info *mtd, unsigned int *size, unsigned int *start, unsigned int *fs_size, unsigned int ram) {
-
-    unsigned int first_start_pos;
+unsigned int ohio_find_hidden_filesystem(unsigned int *size, unsigned int *start, unsigned int *fs_size, unsigned int ram) {
+    unsigned int start_pos, first_start_pos;
     unsigned int end_pos;
-    squashfs_super_block super;
-    unsigned int retlen;
-    char buffer[64];
-    unsigned int *pint;
-    unsigned int kernel_len = 0;
+    squashfs_super_block *super;
 
-    DBG_FLASH("[ohio_find_hidden_filesystem] start=0x%x size=0x%x\n", *start, *size);
-
-    first_start_pos = *start;
-    end_pos = *start + *size;
-
-    DBG_FLASH("[ohio_find_hidden_filesystem] start=0x%x end=0x%x size=0x%x\n", *start, end_pos, *size);
-
-    mtd->read(mtd, *start, 3*sizeof(unsigned int), &retlen, buffer); /*--- das filesystem folgt dem kernel, die Kernel_len steht im Header ---*/
-    pint = (unsigned int *)buffer;
-
-    switch (*pint) {
-        case 0xfeed1281:    /*--- wir haben einen Kernel gefunden, dann müssen wir nicht so lange suchen ---*/
-            kernel_len = *(++pint);
-            kernel_len &= ~(256-1);
-            DBG_FLASH("[ohio_find_hidden_filesystem] kernel_len 0x%x\n", kernel_len);
-            *start += kernel_len;
-            break;
-        case -1:            /*--- flash ist leer ---*/
-        default:
-            break;          /*--- nichts gefunden ---*/
+    if(ram) {
+        start_pos  = (unsigned int)*start + RAM_BASE;
+        end_pos   = (unsigned int)(*start + RAM_BASE + *size);
+    } else {
+        start_pos  = (unsigned int)*start + FLASH_BASE;
+        end_pos   = (unsigned int)(*start + FLASH_BASE + *size);
     }
+    /*--- printk("[ohio_find_hidden_filesystem] start=0x%x end=0x%x\n", start_pos, end_pos); ---*/
 
-    DBG_FLASH("[ohio_find_hidden_filesystem] start=0x%x end=0x%x size=0x%x\n", *start, end_pos, *size);
-
-    while(*start < end_pos) {
-        /*--- if(debug_flag) ---*/
-            /*--- printk("[0x%x]", *start); ---*/
-        mtd->read(mtd, *start, sizeof(super), (size_t *)&retlen, (unsigned char *)&super);
-        if(super.s_magic == SQUASHFS_MAGIC) {
-            printk("[ohio_find_hidden_filesystem]: super block found: bytes_used: 0x%x/%u\n", super.bytes_used, super.bytes_used);
+    first_start_pos = start_pos;
+    while(start_pos < end_pos) {
+        /*--- printk("[0x%x]", *((unsigned int *)start_pos)); ---*/
+        if(*((unsigned int *)start_pos) == SQUASHFS_MAGIC) {
+            super = (squashfs_super_block *)start_pos;
+            printk("[ohio_find_hidden_filesystem]: super block found: bytes_used: 0x%x/%u\n",
+                    super->bytes_used, super->bytes_used);
             if(fs_size)
-                *fs_size = super.bytes_used + sizeof(super) + (*start - first_start_pos);
-            *size  = end_pos - *start;
-#ifdef CONFIG_ARCH_DAVINCI
+                *fs_size = super->bytes_used + sizeof(*super) + (start_pos - first_start_pos);
             if(ram) {
-                *start += first_start_pos;
+                *start = start_pos - RAM_BASE;
+            } else {
+                *start = start_pos - FLASH_BASE;
             }
-#endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
+            *size  = end_pos - start_pos;
             return 0;
         }
-        *start += 256;
+        start_pos += 256;
     }
     return 1;
 }   
@@ -168,52 +104,23 @@ static struct mtd_partition partition_info_ram[2];
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 char *get_mtdram1_param(void) {
-#if defined(CONFIG_MIPS)
     char *cmdline = prom_getcmdline();
-#else /*--- #ifdef CONFIG_MIPS ---*/
-    char *cmdline = getcmdline();
-#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS ---*/
     return strstr(cmdline, "mtdram1");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_ARCH_DAVINCI
-void enable_flash(void) {
-
-    extern struct system_regs *HW_SYSTEM;
-
-    if(get_mtdram1_param() == NULL) {
-        davinci_i2c_expander_op(0x3A, 2, 1);
-        printk("[WARNING] vlync disabled [WARNING]\n");
-        HW_SYSTEM->pinmux0.Bits.aeaw    = 0x1F; /*--- fuer alle Bits ---*/
-    } else {
-        HW_SYSTEM->pinmux0.Bits.aeaw    = 0x13; /*--- BA[1] + A[0..17] Bits ---*/
-    }
-
-    HW_SYSTEM->pinmux0.Bits.vlynqwd = 0;
-    HW_SYSTEM->pinmux0.Bits.vlscren = 0;
-    HW_SYSTEM->pinmux0.Bits.vlynqen = 0;
-
-    printk("pinmux0: 0x%x (0%o)\n", HW_SYSTEM->pinmux0.Reg, HW_SYSTEM->pinmux0.Reg);
-    printk("pinmux1: 0x%x (0%o)\n", HW_SYSTEM->pinmux1.Reg, HW_SYSTEM->pinmux1.Reg);
-
-}
-#endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int ohio_init_mtd_partitions(unsigned int *flash_size) {
-
+int __init init_ohio_flash(void) {
+    unsigned int flash_size = 0;
     unsigned int mtd_base[LOCAL_MAX_MTDS];
     unsigned int mtd_size[LOCAL_MAX_MTDS];
     unsigned int mtd_index;
     char *p;
     char name[10];
     unsigned int flash_mask;
+    unsigned int jffs2_size = 0;
 
-    DBG_FLASH("[ohio_init_mtd_partitions]\n");
-
+    printk(KERN_NOTICE "Ohio flash driver (size->0x%X mem->0x%X)\n", WINDOW_SIZE, WINDOW_ADDR);
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     p = prom_getenv("flashsize");
@@ -221,12 +128,10 @@ int ohio_init_mtd_partitions(unsigned int *flash_size) {
         printk(KERN_ERR "[init_ohio_flash] %s not found\n", "flashsize");
 	    return -ENXIO;
     }
-
-    *flash_size = simple_strtol(p, NULL, 0);
-    printk("flash_size=0x%x\n", *flash_size);
-    ohio_flash_map.size = *flash_size;
-    flash_mask = *flash_size * 2 - 1;
-    printk("flash_mask=0x%x\n", flash_mask);
+    flash_size = simple_strtol(p, NULL, 0);
+    printk("flash_size=0x%x\n", flash_size);
+    ohio_flash_map.size = flash_size;
+    flash_mask = flash_size * 2 - 1;
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
@@ -261,14 +166,11 @@ int ohio_init_mtd_partitions(unsigned int *flash_size) {
             *p1++ = '\0';
             /*----------------------------------------------------------------------------------*\
             \*------------------------------------------------------------------------------*/
-#ifdef CONFIG_MIPS
             mtd_base[mtd_index] = CPHYSADDR(simple_strtol(p, NULL, 0)) & flash_mask;
             mtd_size[mtd_index] = (CPHYSADDR(simple_strtol(p1, NULL, 0)) & flash_mask) - mtd_base[mtd_index];
-#else /*--- #ifdef CONFIG_MIPS ---*/
-            mtd_base[mtd_index] = simple_strtol(p, NULL, 0) - WINDOW_ADDR;
-            mtd_size[mtd_index] = (simple_strtol(p1, NULL, 0) - WINDOW_ADDR) - mtd_base[mtd_index];
-#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS ---*/
-            DBG_FLASH("[init_ohio_flash]: %s base=0x%x size=0x%x\n", name, mtd_base[mtd_index], mtd_size[mtd_index]);
+#if 0
+            printk("[init_ohio_flash]: %s base=0x%x size=0x%x\n", name, mtd_base[mtd_index], mtd_size[mtd_index]);
+#endif
             partition_info[mtd_index].size       = mtd_size[mtd_index];
             partition_info[mtd_index].offset     = mtd_base[mtd_index];
             switch(mtd_index) {
@@ -296,70 +198,44 @@ int ohio_init_mtd_partitions(unsigned int *flash_size) {
             if(partition_info[mtd_index].size == 0)
                 partition_info[mtd_index].offset = 0;
 
-#if defined(DEBUG_OHIO_FLASH)
+#if 0
             printk("partition_info[%u]: name=%s offset=%x size=%x\n",
                     mtd_index, 
                     partition_info[mtd_index].name,
                     partition_info[mtd_index].offset,
                     partition_info[mtd_index].size);
-            if (partition_info[LOCAL_MAX_MTDS + 0].name) {
-                printk("partition_info[%u]: name=%s offset=%x size=%x\n",
+            printk("partition_info[%u]: name=%s offset=%x size=%x\n",
                     LOCAL_MAX_MTDS + 0, 
                     partition_info[LOCAL_MAX_MTDS + 0].name,
                     partition_info[LOCAL_MAX_MTDS + 0].offset,
                     partition_info[LOCAL_MAX_MTDS + 0].size);
-            }
-            if (partition_info[LOCAL_MAX_MTDS + 1].name) {
-                printk("partition_info[%u]: name=%s offset=%x size=%x\n",
+            printk("partition_info[%u]: name=%s offset=%x size=%x\n",
                     LOCAL_MAX_MTDS + 1, 
                     partition_info[LOCAL_MAX_MTDS + 1].name,
                     partition_info[LOCAL_MAX_MTDS + 1].offset,
                     partition_info[LOCAL_MAX_MTDS + 1].size);
-            }
 #endif
         }
     }
-    return 0;
-}
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int __init init_ohio_flash(void) {
-
-    unsigned int flash_size = 0;
-    unsigned int jffs2_size = 0;
-    char *p;
-
-    printk(KERN_NOTICE "Ohio flash driver (size->0x%X mem->0x%X)\n", WINDOW_SIZE, WINDOW_ADDR);
-
-#ifdef CONFIG_ARCH_DAVINCI
-    enable_flash();
-#endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
-
-    if (ohio_init_mtd_partitions(&flash_size)) {
-        printk("[init_ohio_flash] failed to init partitions\n");
-        return -EIO;
-    }
-    
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
 	ohio_flash_map.virt = ioremap(WINDOW_ADDR, flash_size);
+
 	if (!ohio_flash_map.virt) {
 		printk("Failed to ioremap\n");
 		return -EIO;
 	}
+	simple_map_init(&ohio_flash_map);
 
-    DBG_FLASH("[flash] WINDOW_ADDR = 0x%x\n", WINDOW_ADDR);
-    DBG_FLASH("[flash] ohio_flash_map.virt = 0x%p\n", ohio_flash_map.virt);
-
-#if !defined(CONFIG_UR8_DIEGO_CEBIT_DEFINE)
+	// Probe for dual Intel 28F320 or dual AMD
 	mymtd = do_map_probe("cfi_probe", &ohio_flash_map);
-#endif
-
-#if defined(CONFIG_MIPS_UR8) && defined(CONFIG_MTD_SPI)
-    if (!mymtd)
-        mymtd = do_map_probe("spi_probe", &ohio_flash_map);
-#endif /*--- #if defined(CONFIG_MIPS_UR8) && defined(CONFIG_MTD_SPI) ---*/
+	if (!mymtd) {
+	    // Probe for single Intel 28F640
+	    ohio_flash_map.bankwidth = 2;
+	
+	    mymtd = do_map_probe("cfi_probe", &ohio_flash_map);
+	}
 	    
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
@@ -370,7 +246,7 @@ int __init init_ohio_flash(void) {
 		mymtd->owner = THIS_MODULE;
 
         for(i = LOCAL_URLADER_MTDS - 1 ; i >= 0 ; i--) {
-            DBG_FLASH("partition_info[%d].name = \"%s\"\n",i , partition_info[i].name);
+            /*--- printk("partition_info[i].name = \"%s\"\n", partition_info[i].name); ---*/
             if(!strcmp(partition_info[i].name, "kernel")) {
                 char *jffs2_ptr = prom_getenv("jffs2_size");
                 if(jffs2_ptr) {
@@ -383,9 +259,9 @@ int __init init_ohio_flash(void) {
 
                 hidden_size = partition_info[i].size, hidden_start = partition_info[i].offset;
 
-                if(ohio_find_hidden_filesystem(mymtd, &hidden_size, &hidden_start, &fs_size, 0)) {
+                if(ohio_find_hidden_filesystem(&hidden_size, &hidden_start, &fs_size, 0)) {
                     printk("[init_ohio_flash] find hidden root filesystem failed\n");
-	                /*--- iounmap((void *)ohio_flash_map.virt); ---*/
+	                iounmap((void *)ohio_flash_map.virt);
                     hidden_size = 0, hidden_start = 0;
                     if(get_mtdram1_param()) {
                         printk("[mtdram]: no filesystem found in FLASH, use hole partition for posible jffs2\n");
@@ -429,10 +305,7 @@ int __init init_ohio_flash(void) {
                 if(p) {
                     root_dev_setup(p);
                 } else {
-                    int mtd_index = i;
-                    if (mymtd->type != MTD_SPIFLASH)
-                        mtd_index += 1;         /*--- beim SPI-Flash gibt es eine Partition weniger (phys_mapped flash) ---*/
-                    sprintf(buff, "/dev/mtdblock%u", mtd_index);
+                    sprintf(buff, "/dev/mtdblock%u", i + 1);
                     root_dev_setup(buff);
                 }
             }
@@ -440,23 +313,12 @@ int __init init_ohio_flash(void) {
         if(jffs2_size == 0)
             NUM_PARTITIONS -= 2;
 
-        printk("[mtd] ohio_flash_map: name=%s bankwidth=%u virt=0x%p phys=0x%lx size=0x%lx\n",
-            ohio_flash_map.name, ohio_flash_map.bankwidth, ohio_flash_map.virt, ohio_flash_map.phys, ohio_flash_map.size);
+        /*--- printk("[mtd] ohio_flash_map: name=%s bankwidth=%u virt=0x%p phys=0x%x size=0x%lx\n", ---*/
+            /*--- ohio_flash_map.name, ohio_flash_map.bankwidth, ohio_flash_map.virt, ohio_flash_map.phys, ohio_flash_map.size); ---*/
 
-        mymtd->flags = MTD_CLEAR_BITS | MTD_CAP_NORFLASH;   /* Create MTD devices for each partition. */
+        /* Create MTD devices for each partition. */
+        mymtd->flags = MTD_CLEAR_BITS | MTD_CAP_NORFLASH | MTD_NO_VIRTBLOCKS;
         add_mtd_partitions(mymtd, partition_info, NUM_PARTITIONS);
-
-        for(i = 0 ; i < NUM_PARTITIONS ; i++) {
-            printk("partition_info[%u]: name=%s offset=%x size=%x\n",
-                    i, 
-                    partition_info[i].name,
-                    partition_info[i].offset,
-                    partition_info[i].size);
-           printk("partition_info[%u]: 0x%x: 0x%x 0x%x\n", i,
-                    (unsigned int)ohio_flash_map.virt + partition_info[i].offset,
-                    ((unsigned int *)((unsigned int)ohio_flash_map.virt + partition_info[i].offset))[0],
-                    ((unsigned int *)((unsigned int)ohio_flash_map.virt + partition_info[i].offset))[1]);
-        }
 
         /*----------------------------------------------------------------------------------*\
          * MTDRAM
@@ -476,7 +338,7 @@ int __init init_ohio_flash(void) {
 	            return 0;
             }
             ram_size = simple_strtol(p, NULL, 0);
-            printk("[mtdram] mem_size=0x%x\n", ram_size);
+            printk("mem_size=0x%x\n", ram_size);
             ohio_ram_map.size = ram_size;
             ram_mask = ram_size & (((1 << 20) *64) - 1);  /* funktioniert bis 64 MByte Speicher */
 
@@ -487,39 +349,27 @@ int __init init_ohio_flash(void) {
             }
 
             *p1++ = '\0';
-#ifdef CONFIG_MIPS
             mtdram_base = CPHYSADDR(simple_strtol(p, NULL, 0));
             printk("[mtdram] mtdram_base=0x%x ", mtdram_base);
             mtdram_size = CPHYSADDR(simple_strtol(p1, NULL, 0));
             printk(" mtdram_top=0x%x ", mtdram_size);
-#else /*--- #ifdef CONFIG_MIPS ---*/
-            mtdram_base = simple_strtol(p, NULL, 0);
-            printk("[mtdram] mtdram_base=0x%x ", mtdram_base);
-            mtdram_size = simple_strtol(p1, NULL, 0);
-            printk(" mtdram_top=0x%x ", mtdram_size);
-#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS ---*/
             mtdram_size -= mtdram_base;
             printk(" mtdram_size=0x%x\n", mtdram_size);
 
             /*------------------------------------------------------------------------------*\
             \*------------------------------------------------------------------------------*/
             printk("[mtdram]: ioremap(%x, %x)\n", mtdram_base, mtdram_size); 
-#ifdef CONFIG_MIPS
-            ohio_ram_map.virt = (void *)CKSEG0ADDR(ioremap(mtdram_base, mtdram_size));
-#endif /*--- #ifdef CONFIG_MIPS ---*/
-#if defined(CONFIG_ARCH_DAVINCI)
-	        ohio_ram_map.virt = ioremap(mtdram_base, mtdram_size);
-#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
+            ohio_ram_map.virt = CKSEG0ADDR(ioremap(mtdram_base, mtdram_size));
+
+            printk("[mtdram]: simple_map_init: ram mtd base is: 0x%x\n", mtdram_base);
+	        simple_map_init(&ohio_ram_map);
+
             ohio_ram_map.size = mtdram_size;
-#ifdef CONFIG_MIPS
             ohio_ram_map.phys = CPHYSADDR(mtdram_base);
-#else /*--- #ifdef CONFIG_MIPS ---*/
-            ohio_ram_map.phys = mtdram_base;
-#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS ---*/
 
             mtdram_base &= ram_mask;
 
-            printk("[mtdram] ohio_ram_map: name=%s bankwidth=%u virt=0x%p phys=0x%lx size=0x%lx\n",
+            printk("[mtdram] ohio_ram_map: name=%s bankwidth=%u virt=0x%p phys=0x%x size=0x%lx\n",
                 ohio_ram_map.name, ohio_ram_map.bankwidth, ohio_ram_map.virt, ohio_ram_map.phys, ohio_ram_map.size);
 
             printk("[mtdram]: do_map_probe\n");
@@ -532,44 +382,31 @@ int __init init_ohio_flash(void) {
 
             partition_info_ram[0].name       = "filesystem in ram";
             partition_info_ram[0].mask_flags = 0;
-            partition_info_ram[0].offset     = 0;   /* 0 ==> filesystem */
+            partition_info_ram[0].offset     = mtdram_base;   /* 0 ==> filesystem */
             partition_info_ram[0].size       = mtdram_size;
             partition_info_ram[1].name       = "kernel in ram";
             partition_info_ram[1].mask_flags = 0;
-            partition_info_ram[1].offset     = 0;   /* kernel + filesystem ==> kernel */
+            partition_info_ram[1].offset     = mtdram_base;   /* kernel + filesystem ==> kernel */
             partition_info_ram[1].size       = mtdram_size;
 
             printk("[mtdram]: [0].offset=0x%x [0].size=0x%x [1].offset=0x%x [1].size=0x%x\n",
                 partition_info_ram[0].offset, partition_info_ram[0].size, partition_info_ram[1].offset, partition_info_ram[1].size);
 
-    /*--- debug_flag = 1; ---*/
-            if(ohio_find_hidden_filesystem(mymtdram, &(partition_info_ram[0].size), &(partition_info_ram[0].offset), NULL, 1)) {
+            if(ohio_find_hidden_filesystem(&(partition_info_ram[0].size), &(partition_info_ram[0].offset), NULL, 1)) {
                 printk("[mtdram]: no hidden filesystem found\n");
 	            iounmap((void *)ohio_ram_map.virt);
                 return 0;
             }
             partition_info_ram[1].size   -= partition_info_ram[0].size;
+            partition_info_ram[0].offset -= mtdram_base;
+            partition_info_ram[1].offset -= mtdram_base;
 
-            printk("[mtdram] ohio_ram_map: name=%s bankwidth=%u virt=0x%p phys=0x%lx size=0x%lx\n",
+            printk("[mtdram] ohio_ram_map: name=%s bankwidth=%u virt=0x%p phys=0x%x size=0x%lx\n",
                 ohio_ram_map.name, ohio_ram_map.bankwidth, ohio_ram_map.virt, ohio_ram_map.phys, ohio_ram_map.size);
             printk("[mtdram]: [0].offset=0x%x [0].size=0x%x [1].offset=0x%x [1].size=0x%x\n",
                 partition_info_ram[0].offset, partition_info_ram[0].size, partition_info_ram[1].offset, partition_info_ram[1].size);
 
             add_mtd_partitions(mymtdram, partition_info_ram, 2);
-
-            for(i = 0 ; i < 2 ; i++) {
-                printk("partition_info[%u]: name=%s offset=%x size=%x\n",
-                        i, 
-                        partition_info_ram[i].name,
-                        partition_info_ram[i].offset,
-                        partition_info_ram[i].size);
-                printk("partition_info[%u]: 0x%x: 0x%x 0x%x\n", i,
-                        (unsigned int)ohio_ram_map.virt + partition_info_ram[i].offset,
-                        ((unsigned int *)((unsigned int)ohio_ram_map.virt + partition_info_ram[i].offset))[0],
-                        ((unsigned int *)((unsigned int)ohio_ram_map.virt + partition_info_ram[i].offset))[1]);
-
-            }
-
             {
                 char buff[64];
                 sprintf(buff, "/dev/mtdblock%u", NUM_PARTITIONS + 1);
@@ -600,4 +437,5 @@ module_exit(cleanup_ohio_flash);
 
 
 MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Martin Pommerenke m.pommerenke@avm.de");
 MODULE_DESCRIPTION("MTD map driver for ohio board (copied from dbox2 files)");

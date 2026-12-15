@@ -3,13 +3,12 @@
 #ifndef _hw_boot_h_
 #define _hw_boot_h_
 
-#if defined(CONFIG_MIPS_OHIO)
 
 struct _hw_boot {
     union _hw_boot_config {
         struct __hw_boot_config {
             unsigned int boots : 3;
-            unsigned int reserved1 : 1;
+            unsigned int wsdp : 1;
             unsigned int wdhe : 1;
             unsigned int pll_byp : 1;
             unsigned int endian : 1;
@@ -17,12 +16,15 @@ struct _hw_boot {
             unsigned int emifrate : 1;
             unsigned int emiftest : 1;
             unsigned int boots_int : 3;
-            unsigned int vlynq_clk_def_dir : 1;
-            unsigned int mips_2to1 : 1;
-            unsigned int reserved2 : 8;
+            unsigned int syspllsel : 2;
+            unsigned int mipspllsel : 2;
+            unsigned int usbpllsel : 2;
+            unsigned int ephypllsel : 2;
+            unsigned int adslpllsel : 2;
             unsigned int adsl_rst : 1;
             unsigned int mips_async : 1;
-            unsigned int reserved3 : 6;
+            unsigned int def : 1;
+            unsigned int reserved : 5;
         } Bits;
         volatile unsigned int Register;
     } hw_boot_config;
@@ -51,6 +53,16 @@ struct _hw_boot {
         volatile unsigned int Register;
     } hw_boot_test_mux_3 ;
 
+#if defined(CONFIG_MIPS_AR7)
+    union _hw_boot_adsl_pll_select {
+        struct __hw_boot_adsl_pll_select {
+            unsigned int pll_0_select : 1;
+        } Bits;
+        volatile unsigned int Register;
+    } hw_boot_adsl_pll_select ;
+#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
+
+#if defined(CONFIG_MIPS_OHIO)
     union _hw_boot_vserclksel {
         struct __hw_boot_vserclksel {
             unsigned int vlync_clk_sel : 1;
@@ -60,6 +72,7 @@ struct _hw_boot {
         } Bits;
         volatile unsigned int Register;
     } hw_boot_adsl_vserclksel ;
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
     union _hw_boot_speed_control {
         struct __hw_boot_speed_control {
@@ -86,6 +99,7 @@ struct _hw_boot {
 
 };
 
-#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+
+
 
 #endif /*--- #ifndef _hw_boot_h_ ---*/

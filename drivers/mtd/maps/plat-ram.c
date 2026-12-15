@@ -175,7 +175,7 @@ static int platram_probe(struct device *dev)
 
 	info->map.phys = res->start;
 	info->map.size = (res->end - res->start) + 1;
-	info->map.name = ((pdata->mapname != NULL) ? pdata->mapname : pd->name);
+	info->map.name = pdata->mapname != NULL ? pdata->mapname : pd->name;
 	info->map.bankwidth = pdata->bankwidth;
 
 	/* register our usage of the memory area */

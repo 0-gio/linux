@@ -392,15 +392,10 @@ set_format_error:
                     }
 
                     V->event_ptr->header.id = avm_event_id_led_status;
-#if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE)
                     V->event_ptr->led = avalanche_led_get_old_id_from_handle(handle);
                     if(V->event_ptr->led == 0) {
                         V->event_ptr->led = avalanche_led_get_new_id_from_handle(handle);
                     }
-#else/*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
-                    printk(KERN_ERR"[avm_led] fixme avalanche modell ???\n");
-                    V->event_ptr->led = 0;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
                     V->event_ptr->state = state;
                     V->event_ptr->param_len = event_len;
                     if(filp == NULL) {
@@ -444,7 +439,7 @@ map_format_error:
         }
         from_handle = avm_led_get_virt_led_handle(from_Name, from_instance);
         if((from_handle < 0) && (from_handle > -255)) {
-            DEB_ERR("[avm_led] from virt led ('%s', %u) not registered\n", from_Name, from_instance);
+            DEB_ERR("[avm_led] from virt led not registered\n");
             goto map_format_error;
         }
 

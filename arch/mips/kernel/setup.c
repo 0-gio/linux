@@ -278,7 +278,7 @@ static inline void bootmem_init(void)
 {
 	unsigned long start_pfn;
 	unsigned long reserved_end = (unsigned long)&_end;
-#ifndef CONFIG_SGI_IP27
+#ifndef CONFIG_SGI_IP27 
 	unsigned long first_usable_pfn;
 	unsigned long bootmap_size;
 	int i;
@@ -454,58 +454,6 @@ static inline void bootmem_init(void)
 			reserve_bootmem(CPHYSADDR(initrd_start), initrd_size);
 	}
 #endif /* CONFIG_BLK_DEV_INITRD  */
-
-
-    /* ram bug fix */
-    if ( ! strstr( prom_getcmdline(), "CPU_NR=2" ))
-    {
-        struct _ram_bug {
-            unsigned int start;  /* physikalische Adresse */
-            unsigned int length;
-        };
-        char *urlader = prom_getenv("mtd2");
-        char *memsize_str = prom_getenv("memsize");
-        unsigned int urlader_start, urlader_end, memsize;
-        struct _ram_bug *B;
-
-        if (!memsize_str) {
-             memsize = 0x02000000;
-        } else {
-             memsize = simple_strtol(memsize_str, NULL, 0);
-        }
-
-        if(urlader) {
-             urlader_start = simple_strtol(urlader, NULL, 0);
-             urlader = strchr(urlader,',');
-             if(urlader) {
-                 urlader++;
-                urlader_end = simple_strtol(urlader, NULL, 0);
-                B = (struct _ram_bug *)urlader_end;
-
-                while((--B)->start != 0xFFFFFFFF) {
-                    printk("&B 0x%p B->start 0x%x B->length 0x%x\n", B, B->start, B->length);
-                    if(B->start < 0x94000000) {
-                        printk("[reserve] start addr 0x%x to low\n", B->start);
-                        break;
-                    }
-                    if(B->start >= 0x94000000 + memsize) {
-                        printk("[reserve] start addr 0x%x to high\n", B->start);
-                        break;
-                    }
-                    if(B->length > (1 << 20)) {
-                        printk("[reserve] length %u grater then 1 MByte\n", B->length);
-                        break;
-                    }
-                    if(B->start < (unsigned int)&_end) {
-                        printk("[reserve] memory from 0x%x to 0x%x (inside kernel)\n", B->start, B->start + B->length);
-                    } else {
-                        printk("[reserve] memory from 0x%x to 0x%x\n", B->start, B->start + B->length);
-                        reserve_bootmem_node(NODE_DATA(0), B->start & ~0xE0000000, B->length);
-                    }
-                }
-            }
-        }
-    }
 }
 
 static inline void resource_init(void)
@@ -600,8 +548,8 @@ static void __init do_earlyinitcalls(void)
 			printk("calling earlyinitcall 0x%p\n", *call);
 
 
-        /*--- prom_printf("[do_earlyinitcalls]: call 0x%x", *call); ---*/
-	    /*--- print_symbol("%s\n", (unsigned int)*call); ---*/
+        prom_printf("[do_earlyinitcalls]: call 0x%x", *call);
+	    print_symbol("%s\n", (unsigned int)*call);
 		(*call)();
 	}
 }

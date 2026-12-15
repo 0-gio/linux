@@ -83,7 +83,7 @@ struct _hw_uart {
     union _hw_lc {
         struct __hw_lc {
             volatile unsigned int ws : 2;
-            volatile unsigned int stb : 1;
+            volatile unsigned int stb : 2;
             volatile unsigned int pen : 1;
             volatile unsigned int eps : 1;
             volatile unsigned int spb : 1;

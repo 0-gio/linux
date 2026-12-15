@@ -34,13 +34,14 @@
 #include <linux/version.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
 
+#include <linux/adm_reg.h>
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define MAX_EVENT_CLIENT_NAME_LEN   32
 #define MAX_EVENT_SOURCE_NAME_LEN   32
 #define MAX_AVM_EVENT_SOURCES       32
 
-#define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
 /*------------------------------------------------------------------------------------------*\
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
  *
@@ -77,14 +78,8 @@ enum _avm_event_id {
     avm_event_id_led_status              = 25,
     avm_event_id_led_info                = 26,
 
-    avm_event_id_telefonprofile          = 27,
-    avm_event_id_temperature             = 28,
-    avm_event_id_cpu_idle                = 29,
-
-    /*--- avm_event_id_ethernet_status         = 32, ---*/
+    avm_event_id_ethernet_status         = 32,
     avm_event_id_ethernet_connect_status = 33,
-
-    avm_event_id_pm_ressourceinfo_status = 40,
 
     avm_event_id_user_source_notify      = 63,
     avm_event_last                       = 64
@@ -344,13 +339,21 @@ struct cpmac_port {
 struct cpmac_event_struct {
     struct _avm_event_header event_header; /* Header for the event structure */
     unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[7];  /* Data for the given port */
+    struct cpmac_port port[5];  /* Data for the given port */
 };
 
-/* Derzeit keine Detailinfos notwendig */
-/*--- struct cpmac_event_struct_verbose { ---*/
-    /*--- struct _avm_event_header      event_header; ---*/
-/*--- }; ---*/
+enum _avm_event_ethernet_chip {
+    avm_event_ethernet_chip_none = 0,
+    avm_event_ethernet_chip_adm6696l = 1
+};
+
+struct cpmac_event_struct_verbose {
+    struct _avm_event_header      event_header;
+    enum _avm_event_ethernet_chip chiptype;
+    union {
+        struct adm_struct adm6996l;
+    } data;
+};
 
 enum _avm_event_led_id {
     logical_led_inval    = 0,
@@ -395,62 +398,5 @@ struct _avm_event_led_info {
     char Name[32];
 };
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_telefonprofile {
-    struct _avm_event_header      event_header;
-    unsigned int on;  /*--- 1 Telefonie aktiv  ---*/
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_temperature {
-    struct _avm_event_header      event_header;
-    int temperature;   
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_cpu_idle {
-    struct _avm_event_header      event_header;
-    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
-    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
-    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
-};
-
-/*--------------------------------------------------------------------------------*\
- * aktueller "Power"-Zustand der Box
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_pm_info_stat {
-	struct _avm_event_header header;
-    unsigned char   reserved1;
-	unsigned char   rate_sumact;      /*--- aktueller Energieverbrauch in Prozent ---*/
-	unsigned char   rate_sumcum;      /*--- kumulierter Energieverbrauch in Prozent (24 h-Fenster) ---*/
-	unsigned char   rate_systemact;   /*--- (gewichtete) aktuelle Aktivität MIPS, System und idle in Prozent ---*/
-	unsigned char   rate_systemcum;   /*--- (gewichtete) kumulierte Aktivität MIPS, System und idle in Prozent ---*/
-	unsigned char   system_status;    /*--- 0: Takt 125 MHz 1: 150 MHz 2: 62.5 MHz ---*/
-	unsigned char   rate_dspact;      /*--- aktueller Aktivität DSP in Prozent ---*/
-	unsigned char   rate_dspcum;      /*--- kumulierte Aktivität DSP in Prozent (24 h-Fenster) ---*/
-	unsigned char   rate_wlanact;     /*--- aktueller Verbrauch WLAN in Prozent ---*/
-	unsigned char   rate_wlancum;     /*--- kumulierter Verbrauch WLAN in Prozent (24 h-Fenster) ---*/
-	unsigned char   wlan_devices;     /*--- angemeldete WLAN-Devices ---*/
-	unsigned char   wlan_status;      /*--- WLAN-Status (1= ECO) ---*/
-	unsigned char   rate_ethact;      /*--- aktueller Ethernet-Verbrauch in Prozent ---*/
-	unsigned char   rate_ethcum;      /*--- kumulierter Ethernet-Verbrauch (24 h Fenster) ---*/
-	unsigned short  eth_status;       /*--- Maske: je 2 Bit ein LAN-Port: Lan1 ... dabei: Wert: 0 aus, 1 power_save, 2 normal, 3 verbunden ---*/
-	unsigned char   rate_abact;       /*--- aktueller Nebenstellen-Verbrauch in Prozent ---*/
-	unsigned char   rate_abcum;       /*--- kumulierter Nebenstellen-Verbrauch in Prozent (24 h Fenster) ---*/
-	unsigned short  isdn_status;      /*--- Maske: je 4 Bit ein Port (TEx/NTx): Bit0: TEx (E1+E3) aktiv, Bit1: NTx E1 aktiv, Bit2: NTx-E3 aktiv ---*/
-	unsigned char   rate_dectact;     /*--- aktueller Verbrauch DECT in Prozent ---*/
-	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
-    unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
-    unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
-	unsigned char   dect_status;      /*--- DECT-Status 1: ECO-Mode aktiv ---*/
-	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
-	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
-	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/
-    signed char     act_temperature;  /*--- aktuelle Temperatur ---*/
-    signed char     min_temperature;  /*--- minimale Temperatur (24 h Fenster) ---*/
-    signed char     max_temperature;  /*--- maximale Temperatur (24 h Fenster) ---*/
-    signed char     avg_temperature;  /*--- Durchschnitts Temperatur (24 h Fenster) ---*/
-};
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

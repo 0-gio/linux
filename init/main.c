@@ -53,7 +53,7 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 #include <asm/mach_avm.h>
 #endif
 
@@ -441,9 +441,9 @@ asmlinkage void __init start_kernel(void)
  */
 	lock_kernel();
 	page_address_init();
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#   if defined(CONFIG_MIPS_OHIO)
     avm_pre_init();
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	printk(KERN_NOTICE);
 	printk(linux_banner);
 	setup_arch(&command_line);
@@ -705,9 +705,7 @@ static int init(void * unused)
 	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
         printk(KERN_WARNING "Warning: unable to open an initial console.\n");
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
     avm_led_load_config(); /* HACK! Find a better point to start it! */
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 
 	(void) sys_dup(0);
 	(void) sys_dup(0);
@@ -719,7 +717,7 @@ static int init(void * unused)
 	 * trying to recover a really broken machine.
 	 */
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
     {
         int envs = 0;
         while (envs < MAX_INIT_ARGS && envp_init[envs]) envs++;
@@ -730,7 +728,7 @@ static int init(void * unused)
             envp_init[envs+1] = NULL;
         }
     }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif
 
 	if (execute_command)
 		run_init_process(execute_command);

@@ -486,7 +486,7 @@ static int nand_default_block_markbad(struct mtd_info *mtd, loff_t ofs)
  */
 static int nand_check_wp (struct mtd_info *mtd)
 {
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+#ifdef CONFIG_MIPS_OHIO
     return 0;   /*--- we can't read the right writeprotect bit ---*/
 #else
 	struct nand_chip *this = mtd->priv;

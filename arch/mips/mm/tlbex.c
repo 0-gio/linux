@@ -1492,13 +1492,13 @@ static void __init build_r3000_tlb_load_handler(void)
 	build_r3000_tlbchange_handler_tail(&p, K0);
 
 	l_nopage_tlbl(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_0 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_0)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_0 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbl) > FASTPATH_SIZE)
@@ -1542,13 +1542,13 @@ static void __init build_r3000_tlb_store_handler(void)
 	build_r3000_tlbchange_handler_tail(&p, K0);
 
 	l_nopage_tlbs(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_0 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_1)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_1 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbs) > FASTPATH_SIZE)
@@ -1592,13 +1592,13 @@ static void __init build_r3000_tlb_modify_handler(void)
 	build_r3000_tlbchange_handler_tail(&p, K0);
 
 	l_nopage_tlbm(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_1 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_1)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_1 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbm) > FASTPATH_SIZE)
@@ -1693,13 +1693,13 @@ static void __init build_r4000_tlb_load_handler(void)
 	build_r4000_tlbchange_handler_tail(&p, &l, &r, K0, K1);
 
 	l_nopage_tlbl(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_0 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_0)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_0 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbl) > FASTPATH_SIZE)
@@ -1741,13 +1741,13 @@ static void __init build_r4000_tlb_store_handler(void)
 	build_r4000_tlbchange_handler_tail(&p, &l, &r, K0, K1);
 
 	l_nopage_tlbs(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_1 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_1)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO)  || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_1 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbs) > FASTPATH_SIZE)
@@ -1790,13 +1790,13 @@ static void __init build_r4000_tlb_modify_handler(void)
 	build_r4000_tlbchange_handler_tail(&p, &l, &r, K0, K1);
 
 	l_nopage_tlbm(&l, p);
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 	i_lui(&p, K0, (unsigned short)((unsigned int)tlb_do_page_fault_1 >> 16)); 
 	i_ori(&p, K0, K0, ((unsigned short)tlb_do_page_fault_1)); 
 	i_jr(&p, K0);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_j(&p, (unsigned long)tlb_do_page_fault_1 & 0x0fffffff);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 	i_nop(&p);
 
 	if ((p - handle_tlbm) > FASTPATH_SIZE)

@@ -4,7 +4,7 @@
  *  BRIEF MODULE DESCRIPTION
  *      DAVINCI Virtual memofy definitions
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -31,16 +31,38 @@
 #ifndef __ASM_ARCH_TIMEX_H
 #define __ASM_ARCH_TIMEX_H
 
-/* The source frequency for the timers is the 27MHz MXI clock */
-#define CLOCK_TICK_RATE	        27000000
+/* The system clock is driven off timer 0.
+ *
+ */
 
-extern void davinci_watchdog_reset(void);
-extern cycles_t davinci_get_cycles(void);
+/* The source frequency is the 27MHz MXI clock */
 
-static inline cycles_t get_cycles(void)
-{
-	return davinci_get_cycles();
-}
-#define _DEF_GET_CYCLES_
+#define CLOCK_SOURCE_FREQUENCY 27000000
+#define DAVINCI_TIMER_FREQUENCY CLOCK_SOURCE_FREQUENCY
+
+#define CLOCK_TICK_RATE	       (CLOCK_SOURCE_FREQUENCY)
+
+/* timer0 memory map */
+typedef volatile struct timer0_registers_t {
+	unsigned int pid12;	/* 0x0 */
+	unsigned int emumgt_clksped;	/* 0x4 */
+	unsigned int gpint_en;	/* 0x8 */
+	unsigned int gpdir_dat;	/* 0xC */
+	unsigned int tim12;	/* 0x10 */
+	unsigned int tim34;	/* 0x14 */
+	unsigned int prd12;	/* 0x18 */
+	unsigned int prd34;	/* 0x1C */
+	unsigned int tcr;	/* 0x20 */
+	unsigned int tgcr;	/* 0x24 */
+	unsigned int wdtcr;	/* 0x28 */
+	unsigned int tlgc;	/* 0x2C */
+	unsigned int tlmr;	/* 0x30 */
+} timer0_registers;
+
+// static inline cycles_t get_cycles(void)
+// {
+//	return 0;
+// }
+
 
 #endif				/* __ASM_ARCH_TIMEX_H__ */

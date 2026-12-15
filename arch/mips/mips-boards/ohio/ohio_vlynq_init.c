@@ -28,7 +28,7 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _vlynq_context *vlynq_config[MAX_VLYNQ_DEVICES];
-int avm_vlync_double_speed = 0;
+int ohio_vlync_double_speed = 0;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -49,7 +49,7 @@ static unsigned int ohio_vlynq_startup_link(volatile struct _vlynq_registers *V,
     /*----------------------------------------------------------------------------------*\
      * clock divider einstellen
     \*----------------------------------------------------------------------------------*/
-    if(avm_vlync_double_speed) {
+    if(ohio_vlync_double_speed) {
         printk("[speedup]: vlynq_clock(%u) -> vlynq_clock(%u)\n", vlynq_clock, vlynq_clock << 1);
         vlynq_clock <<= 1;
     }

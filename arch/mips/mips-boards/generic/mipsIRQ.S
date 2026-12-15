@@ -99,7 +99,7 @@
      * Pruefen ob ein HW Interrupt vorliegt
     \*--------------------------------------------------------------------------------------*/
 mips_irq_check_hw_interrupt_0:
-#if defined(CONFIG_MIPS_SEAD) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_SEAD) || defined(CONFIG_MIPS_OHIO)
 	beq	a0, zero, mips_irq_check_hw_interrupt_1
 	andi	a0, s0, CAUSEF_IP3	# delay slot, check hw1 interrupt
 #else
@@ -116,10 +116,6 @@ mips_irq_check_hw_interrupt_0:
 	jal	sead_hw0_irqdispatch
 #elif defined(CONFIG_MIPS_OHIO)
 	jal	ohio_hw0_irqdispatch
-#elif defined(CONFIG_MIPS_AR7)
-	jal	ar7_hw0_irqdispatch
-#elif defined(CONFIG_MIPS_UR8)
-	jal	ur8_hw0_irqdispatch
 #else
 #error "MIPS board not supported\n"
 #endif
@@ -149,22 +145,6 @@ mips_irq_check_hw_interrupt_1:
 	j	ret_from_irq
 	 nop				# delay slot
 1:
-#elif defined(CONFIG_MIPS_AR7)
-	beq	a0, zero, 1f
-	andi	a0, s0, CAUSEF_IP5	# delay slot, check hw3 interrupt
-	jal	ar7_hw1_irqdispatch
-	 move	a0, sp			# delay slot
-	j	ret_from_irq
-	 nop				# delay slot
-1:
-#elif defined(CONFIG_MIPS_UR8)
-	beq	a0, zero, 1f
-	andi	a0, s0, CAUSEF_IP5	# delay slot, check hw3 interrupt
-	jal	ur8_hw1_irqdispatch
-	 move	a0, sp			# delay slot
-	j	ret_from_irq
-	 nop				# delay slot
-1:
 #endif
 #if defined(CONFIG_MIPS_MALTA)
 	beq	a0, zero, 1f            # check hw3 (coreHI) interrupt
@@ -179,11 +159,11 @@ mips_irq_check_hw_interrupt_1:
 	 * Here by mistake?  This is possible, what can happen is that by the
 	 * time we take the exception the IRQ pin goes low, so just leave if
 	 * this is the case.
+    \*--------------------------------------------------------------------------------------*/
 	move	a1,s0
 	PRINT("Got interrupt: c0_cause = %08x\n")
 	mfc0	a1, CP0_EPC
 	PRINT("c0_epc = %08x\n")
-    \*--------------------------------------------------------------------------------------*/
 
 	j	ret_from_irq
 	 nop

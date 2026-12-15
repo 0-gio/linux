@@ -1,7 +1,7 @@
 /*
  *  linux/include/asm-arm/arch-davinci/system.h
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -34,7 +34,6 @@
 
 #include <asm/io.h>
 #include <asm/hardware.h>
-#include <asm/arch/timex.h>
 
 /**************************************************************************
  * Global Functions
@@ -53,7 +52,6 @@ static void arch_idle(void)
 
 static void arch_reset(char mode)
 {
-	davinci_watchdog_reset();
 }
 
 #endif				/* __ASM_ARCH_SYSTEM_H */

@@ -1077,15 +1077,6 @@ sd_spinup_disk(struct scsi_disk *sdkp, char *diskname,
 			/* Wait 1 second for next try */
 			msleep(1000);
 			printk(".");
-		/* == AVM/WK Fix ported from Kernel 2.6.19 == */
-		} else if (sense_valid && sshdr.sense_key == UNIT_ATTENTION && sshdr.asc == 0x28) {
-			printk (KERN_NOTICE "AVM/WK fix: UNIT_ATTENTION: Medium changed\n");
-			if (!spintime) {
-				spintime = 1;
-				spintime_value = jiffies;
-			}
-			/* Wait 1 second for next try */
-			msleep(1000);
 		} else {
 			/* we don't understand the sense code, so it's
 			 * probably pointless to loop */

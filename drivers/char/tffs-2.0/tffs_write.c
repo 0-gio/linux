@@ -47,7 +47,7 @@
 ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp) {
     unsigned int status;
     struct _tffs_open *open_data = (struct _tffs_open *)filp->private_data;
-    char *local_write_buffer;
+    char *local_write_buffer = vmalloc(write_length);
 
     DBG((KERN_DEBUG "%s: tffs_write(%u bytes)\n", MODULE_NAME, write_length));
 
@@ -55,13 +55,8 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
         DBG((KERN_ERR "tffs_write: no read supported on minor 0\n"));
         return -EOPNOTSUPP;
     }
-    if(open_data->panic_mode) {
-        local_write_buffer = write_buffer;
-    } else {
-        local_write_buffer = vmalloc(write_length);
-        if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
-            return (unsigned int)-EFAULT;
-        }
+    if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
+        return (unsigned int)-EFAULT;
     }
 
     open_data->stream.next_in   = local_write_buffer;
@@ -78,9 +73,7 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
             (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out,
             status));
 
-    if(open_data->panic_mode == 0) {
-        vfree(local_write_buffer);
-    }
+    vfree(local_write_buffer);
 
     switch(status) {
         case Z_OK:

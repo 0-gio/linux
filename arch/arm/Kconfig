@@ -519,21 +519,6 @@ config XIP_PHYS_ADDR
 	  be linked for and stored to.  This address is dependent on your
 	  own flash usage.
 
-config HIGH_RES_TIMERS
-	bool "Configure High-Resolution-Timers"
-	help
-	  POSIX timers are available by default.  This option enables
-	  high-resolution POSIX timers.  With this option the resolution
-	  is about 10 microsecond.  High resolution is not free.  If
-	  enabled this option will add a small overhead each time a
-	  timer expires that is not on a 1/HZ tick boundary.  If no such
-	  timers are used the overhead is nil.
-
-	  This option enables two additional POSIX CLOCKS,
-	  CLOCK_REALTIME_HR and CLOCK_MONOTONIC_HR.  Note that this
-	  option does not change the resolution of CLOCK_REALTIME or
-	  CLOCK_MONOTONIC which remain at 1/HZ resolution.
-
 endmenu
 
 if (ARCH_SA1100 || ARCH_INTEGRATOR || ARCH_OMAP1)

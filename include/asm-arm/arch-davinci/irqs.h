@@ -1,7 +1,7 @@
 /*
  *  linux/include/asm-arm/arch-davinci/irqs.h
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -104,7 +104,6 @@
 #define DAVINCI_MAXIRQNUM  63
 #define NR_IRQS		   (DAVINCI_MAXIRQNUM + 1)
 #define DAVINCI_MAXSWINUM  DAVINCI_MAXIRQNUM
-#define DAVINCI_INT_START_VIRTUAL NR_IRQS
 
 #define DAVINCI_MAXFIQNUM  0
 

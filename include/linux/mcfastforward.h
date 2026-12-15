@@ -24,9 +24,9 @@
  * mcfw_multicast_forwarder_free_id()
  *    - free id got by mcfw_multicast_forward_get_id()
  *
- * mcfw_multicast_forward_ethernet():
+ * mcfw_multicast_forward():
  *  - called from cpmac (ATA-Mode) or kdsld (ADSL-Mode) for all packets
- *    received from "wire" with ethernet framing.
+ *    received from "wire".
  *    return 0: driver should process the packet the normal way
  *    return 1: packet is consumed by function (is udp multicast).
  *              The packet will be send to all ports that want
@@ -34,11 +34,6 @@
  *              netdriver_mc_transmit function.
  *    return 2: packet is consumed by function (is udp multicast).
  *              no one want this multicast stream, packet was dropped
- *
- * mcfw_multicast_forward_ip():
- *  - kdsld (ADSL-Mode) for all packets received from "wire" with
- *    ip framing (IP NLPID, IP SNAP, IP raw)
- *    same returncodes as mcfw_multicast_forward_ethernet().
  */
 
 #ifndef __MCFORWARD_H
@@ -55,10 +50,6 @@
 
 typedef unsigned long mcfw_portset;
 #define MCFW_MAX_PORT	32
-
-typedef struct _mcmemberinfo_ {
-  unsigned char ethaddr[ETH_ALEN];
-} mcfw_memberinfo;
 
 static inline void mcfw_portset_reset(mcfw_portset *p)
 {
@@ -101,15 +92,9 @@ struct mcfw_netdriver {
 								 int sourceid,
 								 mcfw_portset portset,
 								 struct sk_buff *skb);
-   void (*netdriver_mc_transmit_single)(void *privatedata,
-								        int sourceid,
-								        unsigned n,
-										mcfw_memberinfo *members,
-								        struct sk_buff *skb);
    void *privatedata;
 
    /* internal */
-   int has_singleport;
    int index;
 };
 
@@ -161,25 +146,19 @@ static inline int mcfw_snoop_send(struct mcfw_netdriver *drv,
 int  mcfw_multicast_forward_alloc_id(char *name);
 void mcfw_multicast_forward_free_id(int id);
 
+int mcfw_multicast_forward_ethernet(int sourceid, struct sk_buff *skb);
+
 /* kdsld */
 
-int mcfw_multicast_forward_ethernet_del(int sourceid, 
-                                        unsigned char mac[ETH_ALEN]);
-int mcfw_multicast_forward_ethernet_add(int sourceid,
-                                        unsigned char mac[ETH_ALEN],
-                                        unsigned short vlanid,
-									    unsigned short pppoesid);
-
-int mcfw_multicast_forward_ethernet(int sourceid, struct sk_buff *skb);
-int mcfw_multicast_forward_ip(int sourceid, struct sk_buff *skb);
-
+void mcfw_multicast_forward_disable(void);
+void mcfw_multicast_forward_ethernet_enable(unsigned char mac[ETH_ALEN],
+                                            unsigned short vlanid,
+											unsigned short pppsid);
 struct mcfw_statistic {
    __u64 pkt_dropped;
    __u64 pkt_forwarded;
    __u64 bytes_dropped;
    __u64 bytes_forwarded;
-   __u64 pkt_no_memory;
-   __u64 bytes_no_memory;
 };
 
 void mcfw_multicast_get_statistic(struct mcfw_statistic *p, int reset);

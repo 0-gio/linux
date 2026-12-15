@@ -17,8 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
-#include <linux/autoconf.h>
-#if !defined(CONFIG_MIPS_UR8)
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <asm/addrspace.h>
 #include "wyatt_earp.h"
@@ -97,4 +96,3 @@ int SuspendEthernet(int state) {
     DBG_WE_TRC(("SuspendEthernet\n"));
     return 0;
 }
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

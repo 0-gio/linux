@@ -1,4 +1,4 @@
-/* linux/include/asm-arm/arch-davinci/debug-macro.S
+/* linux/include/asm-arm/arch-pxa/debug-macro.S
  *
  * Debugging macro include header
  *
@@ -12,24 +12,18 @@
 */
 
 		.macro addruart, rx
-		mrc	p15, 0, \rx, c1, c0
-		tst	\rx, #1			@ MMU enabled?
-		moveq	\rx, #0x01c00000	@ physical base address
-		movne	\rx, #0xe1000000	@ virtual base
-		orr	\rx, \rx, #0x00020000   @ UART 0
+		/*REVISIT*/
 		.endm
 
-		.macro	senduart,rd,rx
-		strb	\rd, [\rx]
+		.macro senduart,rd,rx
+		/*REVISIT*/
 		.endm
 
-		.macro	busyuart,rd,rx
-1001:		ldrb	\rd, [\rx, #(0x5 << 2)]
-		and	\rd, \rd, #0x60
-		teq	\rd, #0x60
-		bne	1001b
+		.macro waituart,rd,rx
+		/*REVISIT*/
 		.endm
 
-		.macro	waituart,rd,rx
+		.macro busyuart,rd,rx
+		/*REVISIT*/
 		.endm
 

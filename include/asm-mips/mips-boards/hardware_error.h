@@ -24,7 +24,6 @@
 #define ISAC_ERR_LED                    6  /*--- isac ---*/
 #define CAPIINIT_ERR_LED                7  /*--- analog AB ---*/
 #define RAM_ERR_LED                     8
-#define DSL_BRIDGE_ERROR                8  /*--- die DSL Brigde haengt: hier hilft nur noch Power-Off ---*/
 
 #define FIFO_ERR_LED                    9  /*--- usb ---*/
 #define SL11_ERR_LED                    9

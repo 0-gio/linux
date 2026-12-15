@@ -168,11 +168,6 @@ extern void show_regs(struct pt_regs *);
  */
 extern void show_stack(struct task_struct *task, unsigned long *sp);
 
-#ifdef CONFIG_SCHEDSTATS
-extern void show_sched_stats(void);
-extern void show_process_eip(unsigned char* name);
-#endif
-
 void io_schedule(void);
 long io_schedule_timeout(long timeout);
 
@@ -446,9 +441,8 @@ struct reclaim_state;
 struct sched_info {
 	/* cumulative counters */
 	unsigned long	cpu_time,	/* time spent on the cpu */
-			run_delay,	        /* time spent waiting on a runqueue */
-			pcnt,		        /* # of timeslices run on this cpu */
-            cpu_last_hist;      /* time spent on the cpu during the last n seconds */
+			run_delay,	/* time spent waiting on a runqueue */
+			pcnt;		/* # of timeslices run on this cpu */
 
 	/* timestamps */
 	unsigned long	last_arrival,	/* when we last ran on a cpu */

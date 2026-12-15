@@ -39,9 +39,6 @@
 #include <asm/div64.h>
 #include <asm/timex.h>
 #include <asm/io.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #ifdef CONFIG_TIME_INTERPOLATION
 static void time_interpolator_update(long delta_nsec);
@@ -181,9 +178,6 @@ void fastcall init_timer(struct timer_list *timer)
 	timer->entry.next = NULL;
 	timer->base = &per_cpu(tvec_bases, raw_smp_processor_id()).t_base;
 	timer->magic = TIMER_MAGIC;
-#ifdef CONFIG_HIGH_RES_TIMERS
-    timer->arch_cycle_expires = 0;
-#endif /*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 }
 EXPORT_SYMBOL(init_timer);
 
@@ -496,13 +490,7 @@ static inline void __run_timers(tvec_base_t *base)
 			spin_unlock_irq(&base->t_base.lock);
 			{
 				int preempt_count = preempt_count();
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, 0);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				fn(data);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, 0);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				if (preempt_count != preempt_count()) {
 					printk(KERN_WARNING "huh, entered %p "
 					       "with preempt_count %08x, exited"

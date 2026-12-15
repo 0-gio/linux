@@ -393,8 +393,8 @@ config MTD_OCELOT
 	  and would like access to either of these, say 'Y'.
 
 config MTD_OHIO
-	tristate "AVM Ohio/Ar7 boot flash device"
-	depends on (MIPS && (MIPS_OHIO || MIPS_AR7 || MIPS_UR8)) || ARCH_DAVINCI
+	tristate "AVM Ohio boot flash device"
+	depends on MIPS && MIPS_OHIO
 	select MTD_CFI_I1
 	help
 	  This enables access routines for the boot flash device and for the

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -37,12 +37,12 @@
 #include <linux/poll.h>
 #include <linux/vmalloc.h>
 
-#define AVM_EVENT_PUSH_BUTTON_DEBUG
+/*--- #define AVM_EVENT_PUSH_BUTTON_DEBUG ---*/
 
 #if defined(AVM_EVENT_PUSH_BUTTON_DEBUG)
 #define DBG_TRC(args...)   printk(KERN_INFO args)
 #else /*--- #if defined(AVM_EVENT_PUSH_BUTTON_DEBUG) ---*/
-#define DBG_TRC(args...)
+#define DBG_TRC(args...) 
 #endif /*--- #else ---*/ /*--- #if !defined(AVM_EVENT_PUSH_BUTTON_DEBUG) ---*/
 
 #define AVM_EVENT_INTERNAL
@@ -59,11 +59,11 @@
 /*------------------------------------------------------------------------------------------*\
  * 2.4 Kernel H-Files
 \*------------------------------------------------------------------------------------------*/
-#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
 #include <asm/smplock.h>
 #include <asm/avalanche/avalanche_map.h>
 #include <asm/avalanche/sangam/hw_gpio.h>
-#endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/
+#endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 
 /*------------------------------------------------------------------------------------------*\
  * 2.6 Kernel H-Files
@@ -74,17 +74,17 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
 #define LOCAL_LOCK()                    { save_flags(flags); cli(); }
 #define LOCAL_UNLOCK()                  restore_flags(flags)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#else /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/
+#else /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 extern spinlock_t avm_event_lock;
 #define LOCAL_LOCK()                    spin_lock_irqsave(&avm_event_lock, flags)
 #define LOCAL_UNLOCK()                  spin_unlock_irqrestore(&avm_event_lock, flags)
-#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -100,7 +100,6 @@ static struct _avm_event_push_config {
     unsigned int gpio;
     volatile unsigned int *register_address; /*--- != NULL -> es handelt sich um kein GPIO sondern Registeraddresse (GPIO gibt dann das Bit an ---*/
     unsigned int value;
-    unsigned int locked;
     unsigned int enable;
     enum { taster, pre_taster, switcher } button_type;  /*--- Taster, Pre_Taster: vor Notify darf Event gesammelt werden, oder Schalter ---*/
     unsigned int key[3];
@@ -124,7 +123,7 @@ static struct _avm_event_push_config {
         key: { avm_event_push_button_key_4, avm_event_push_button_key_5, avm_event_push_button_key_6 },
         names: { "button_key_4", "button_key_5", "button_key_6" },
         button_type: pre_taster,
-        enable: 0,
+        enable: 1,
         name: "Werkseinstellungs-Taster"
     },
 #endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON2 ---*/
@@ -136,7 +135,7 @@ static struct _avm_event_push_config {
         name: "ATA-Schalter"
 
     },
-    {
+    {   
         name: NULL
     }
 };
@@ -171,12 +170,6 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 TriggerEvent = 1;
             }
         } else {
-            if(state == avm_event_push_button_gpio_low)
-                P->locked = 0;
-            if(P->locked) {  /*--- warten bis Taste losgelassen wurde ---*/
-                P++;
-                continue;
-            }
             /*--- es handelt sich um einen Taster ---*/
             /*--- new button pressed ---*/
             if(state == avm_event_push_button_gpio_high && P->value == avm_event_push_button_gpio_low) {
@@ -185,16 +178,8 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 P->value = avm_event_push_button_gpio_high;
                 DBG_TRC("[avm_new]push_button '%s' presses: GPIO=%u time=%u\n", P->name, P->gpio, (unsigned int)P->jiffies_64);
             }
-            /*--- losgelassen ---*/
             if(state == avm_event_push_button_gpio_low && P->value == avm_event_push_button_gpio_high) {
                 TriggerEvent = 1;
-            } else if(state == avm_event_push_button_gpio_high) {
-                unsigned int pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                if(pressed > MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2  + 100)) {
-                    P->locked = 1;
-                    state = avm_event_push_button_gpio_low;
-                    TriggerEvent = 1;
-                }
             }
         }
         /*--- new button released ---*/
@@ -209,9 +194,9 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                     event->pressed = 0;
                 } else {
                     event->pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                    if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_1)) {
+                    if(event->pressed < MSEC(2000)) {
                         event->key = P->key[0];
-                    } else if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2)) {
+                    } else if(event->pressed < MSEC(8000)) {
                         event->key = P->key[1];
                     } else {
                         event->key = P->key[2];
@@ -219,14 +204,14 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                     event->pressed *= 10;
                 }
                 P->value   = state;
-                P->lastkey = event->key;
-                DBG_TRC("[avm_new]push_button '%s', released: GPIO=%u presses=%u key=%s\n",
+                P->lastkey = event->key; 
+                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
+                DBG_TRC("[avm_new]push_button '%s', released: GPIO=%u presses=%u key=%s\n", 
                         P->name,
-                        P->gpio,
+                        P->gpio, 
                         (unsigned int)event->pressed,
                         P->names[event->key - P->key[0]]
-                );
-                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
+                    );
             }
         }
         P++;
@@ -243,7 +228,7 @@ void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
     struct _avm_event_push_button *event;
     struct _avm_event_push_config *P = &avm_event_push_config[0];
     unsigned int state;
-
+    
     while(P->name) {
         if(P->enable == 0) {
             P++;
@@ -274,14 +259,14 @@ void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
 }
 
 /*------------------------------------------------------------------------------------------*\
- * Ermoeglicht es die Nutzung eines Buttons extern an/abzuschalten und entsprechend zu
+ * Ermoeglicht es die Nutzung eines Buttons extern an/abzuschalten und entsprechend zu 
  * konfigurieren
- * Dies ist z.B. notwendig, wenn es sich bei dem Button um kein GPIO, sondern einem FPGA-Register
+ * Dies ist z.B. notwendig, wenn es sich bei dem Button um kein GPIO, sondern einem FPGA-Register 
  * handelt, der erst nach laden des FPGA's zur Verfügung steht.
  * name: Suchname der Schalters
- * enable:             0 aus, 1 an: Übernahme der Werte nur bei enable = 1,
+ * enable:             0 aus, 1 an: Übernahme der Werte nur bei enable = 1, 
  *                     2 keine Übernahme aber enable
- * gpio:               GPIO/Register-Bit
+ * gpio:               GPIO/Register-Bit 
  * register_address:   != NULL Register-Adresse anstelle GPIO
  * button_type:        0 = Taster, 1 = Schalter
  * Returnwert: 0: ok und gesetzt 1 Schalter nicht gefunden
@@ -295,7 +280,7 @@ int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpi
                     /*--- Uebernahme der Werte ---*/
                     P->gpio             = gpio;
                     P->register_address = register_addr;
-                    P->button_type      = button_type ? switcher : taster;
+                    P->button_type      = button_type ? switcher : taster; 
                 }
                 if(P->register_address == NULL) {
                     avm_gpio_ctrl(P->gpio, GPIO_PIN, GPIO_INPUT_PIN);
@@ -333,17 +318,15 @@ void avm_event_push_button_init(void) {
             P->value   = avm_gpio_in_bit(P->gpio) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
             DBG_TRC("[avm_new] push_button_gpio=%u value=%u enabled\n", P->gpio, P->value);
         }
-        P->lastkey = -1;
+        P->lastkey = -1; 
         P++;
     }
     add_timer(&(Button.timer));
 }
 
-#if defined(CONFIG_PROC_FS)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 late_initcall(avm_event_push_button_init);
 #endif
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

@@ -4,7 +4,7 @@
  *  BRIEF MODULE DESCRIPTION
  *      DAVINCI vmalloc definitions
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -39,9 +39,9 @@
  */
 
 #define VMALLOC_OFFSET	  (8*1024*1024)
-#define VMALLOC_START \
-  (((unsigned long)high_memory + VMALLOC_OFFSET) & ~(VMALLOC_OFFSET-1))
+#define VMALLOC_START	  (((unsigned long)high_memory + VMALLOC_OFFSET) & ~(VMALLOC_OFFSET-1))
 #define VMALLOC_VMADDR(x) ((unsigned long)(x))
 
 /* Allow vmalloc range until the IO virtual range minus a "hole" */
 #define VMALLOC_END	  (IO_VIRT - VMALLOC_OFFSET)
+

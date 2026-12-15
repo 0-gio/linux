@@ -413,11 +413,11 @@ static void __exit cleanup_mtd(void)
 #endif
 }
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
 subsys_initcall(init_mtd);
-#else /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 module_init(init_mtd);
-#endif /*--- #else  ---*//*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 module_exit(cleanup_mtd);
 
 

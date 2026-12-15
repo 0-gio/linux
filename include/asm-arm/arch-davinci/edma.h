@@ -1,10 +1,10 @@
 /*
- *  linux/include/asm-arm/arch-davinci/edma.h
+ *  linux/include/asm/arch/edma.h
  *
  *  BRIEF MODULE DESCRIPTION
  *      TI DAVINCI dma definitions
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -55,157 +55,158 @@
 * Register Overlay Structure for DRA
 \**************************************************************************/
 typedef struct {
-	unsigned int drae;
-	unsigned int draeh;
+	volatile unsigned int drae;
+	volatile unsigned int draeh;
 } edmacc_dra_regs;
 
 /**************************************************************************\
 * Register Overlay Structure for QUEEVTENTRY
 \**************************************************************************/
 typedef struct {
-	unsigned int evt_entry;
+	volatile unsigned int evt_entry;
 } edmacc_que_evtentry_regs;
 
 /**************************************************************************\
 * Register Overlay Structure for SHADOW
 \**************************************************************************/
 typedef struct {
-	unsigned int er;
-	unsigned int erh;
-	unsigned int ecr;
-	unsigned int ecrh;
-	unsigned int esr;
-	unsigned int esrh;
-	unsigned int cer;
-	unsigned int cerh;
-	unsigned int eer;
-	unsigned int eerh;
-	unsigned int eecr;
-	unsigned int eecrh;
-	unsigned int eesr;
-	unsigned int eesrh;
-	unsigned int ser;
-	unsigned int serh;
-	unsigned int secr;
-	unsigned int secrh;
-	unsigned char rsvd0[8];
-	unsigned int ier;
-	unsigned int ierh;
-	unsigned int iecr;
-	unsigned int iecrh;
-	unsigned int iesr;
-	unsigned int iesrh;
-	unsigned int ipr;
-	unsigned int iprh;
-	unsigned int icr;
-	unsigned int icrh;
-	unsigned int ieval;
-	unsigned char rsvd1[4];
-	unsigned int qer;
-	unsigned int qeer;
-	unsigned int qeecr;
-	unsigned int qeesr;
-	unsigned int qser;
-	unsigned int qsecr;
-	unsigned char rsvd2[360];
+	volatile unsigned int er;
+	volatile unsigned int erh;
+	volatile unsigned int ecr;
+	volatile unsigned int ecrh;
+	volatile unsigned int esr;
+	volatile unsigned int esrh;
+	volatile unsigned int cer;
+	volatile unsigned int cerh;
+	volatile unsigned int eer;
+	volatile unsigned int eerh;
+	volatile unsigned int eecr;
+	volatile unsigned int eecrh;
+	volatile unsigned int eesr;
+	volatile unsigned int eesrh;
+	volatile unsigned int ser;
+	volatile unsigned int serh;
+	volatile unsigned int secr;
+	volatile unsigned int secrh;
+	volatile unsigned char rsvd0[8];
+	volatile unsigned int ier;
+	volatile unsigned int ierh;
+	volatile unsigned int iecr;
+	volatile unsigned int iecrh;
+	volatile unsigned int iesr;
+	volatile unsigned int iesrh;
+	volatile unsigned int ipr;
+	volatile unsigned int iprh;
+	volatile unsigned int icr;
+	volatile unsigned int icrh;
+	volatile unsigned int ieval;
+	volatile unsigned char rsvd1[4];
+	volatile unsigned int qer;
+	volatile unsigned int qeer;
+	volatile unsigned int qeecr;
+	volatile unsigned int qeesr;
+	volatile unsigned int qser;
+	volatile unsigned int qsecr;
+	volatile unsigned char rsvd2[360];
 } edmacc_shadow_regs;
 
+typedef volatile edmacc_shadow_regs *edmacc_shadow_regs_ovly;
 /**************************************************************************\
 * Register Overlay Structure for PARAMENTRY
 \**************************************************************************/
 typedef struct {
-	unsigned int opt;
-	unsigned int src;
-	unsigned int a_b_cnt;
-	unsigned int dst;
-	unsigned int src_dst_bidx;
-	unsigned int link_bcntrld;
-	unsigned int src_dst_cidx;
-	unsigned int ccnt;
+	volatile unsigned int opt;
+	volatile unsigned int src;
+	volatile unsigned int a_b_cnt;
+	volatile unsigned int dst;
+	volatile unsigned int src_dst_bidx;
+	volatile unsigned int link_bcntrld;
+	volatile unsigned int src_dst_cidx;
+	volatile unsigned int ccnt;
 } edmacc_paramentry_regs;
-
+typedef volatile edmacc_paramentry_regs *edmacc_paramentry_regs_ovly;
 /**************************************************************************\
 * Register Overlay Structure
 \**************************************************************************/
 typedef struct {
-	unsigned int rev;
-	unsigned int cccfg;
-	unsigned char rsvd0[504];
-	unsigned int qchmap[8];
-	unsigned char rsvd1[32];
-	unsigned int dmaqnum[8];
-	unsigned int qdmaqnum;
-	unsigned char rsvd2[28];
-	unsigned int quetcmap;
-	unsigned int quepri;
-	unsigned char rsvd3[120];
-	unsigned int emr;
-	unsigned int emrh;
-	unsigned int emcr;
-	unsigned int emcrh;
-	unsigned int qemr;
-	unsigned int qemcr;
-	unsigned int ccerr;
-	unsigned int ccerrclr;
-	unsigned int eeval;
-	unsigned char rsvd4[28];
+	volatile unsigned int rev;
+	volatile unsigned int cccfg;
+	volatile unsigned char rsvd0[504];
+	volatile unsigned int qchmap[8];
+	volatile unsigned char rsvd1[32];
+	volatile unsigned int dmaqnum[8];
+	volatile unsigned int qdmaqnum;
+	volatile unsigned char rsvd2[28];
+	volatile unsigned int quetcmap;
+	volatile unsigned int quepri;
+	volatile unsigned char rsvd3[120];
+	volatile unsigned int emr;
+	volatile unsigned int emrh;
+	volatile unsigned int emcr;
+	volatile unsigned int emcrh;
+	volatile unsigned int qemr;
+	volatile unsigned int qemcr;
+	volatile unsigned int ccerr;
+	volatile unsigned int ccerrclr;
+	volatile unsigned int eeval;
+	volatile unsigned char rsvd4[28];
 	edmacc_dra_regs dra[4];
-	unsigned char rsvd5[32];
-	unsigned int qrae[4];
-	unsigned char rsvd6[112];
+	volatile unsigned char rsvd5[32];
+	volatile unsigned int qrae[4];
+	volatile unsigned char rsvd6[112];
 	edmacc_que_evtentry_regs queevtentry[2][16];
-	unsigned char rsvd7[384];
-	unsigned int qstat[2];
-	unsigned char rsvd8[24];
-	unsigned int qwmthra;
-	unsigned int qwmthrb;
-	unsigned char rsvd9[24];
-	unsigned int ccstat;
-	unsigned char rsvd10[188];
-	unsigned int aetctl;
-	unsigned int aetstat;
-	unsigned int aetcmd;
-	unsigned char rsvd11[2292];
-	unsigned int er;
-	unsigned int erh;
-	unsigned int ecr;
-	unsigned int ecrh;
-	unsigned int esr;
-	unsigned int esrh;
-	unsigned int cer;
-	unsigned int cerh;
-	unsigned int eer;
-	unsigned int eerh;
-	unsigned int eecr;
-	unsigned int eecrh;
-	unsigned int eesr;
-	unsigned int eesrh;
-	unsigned int ser;
-	unsigned int serh;
-	unsigned int secr;
-	unsigned int secrh;
-	unsigned char rsvd12[8];
-	unsigned int ier;
-	unsigned int ierh;
-	unsigned int iecr;
-	unsigned int iecrh;
-	unsigned int iesr;
-	unsigned int iesrh;
-	unsigned int ipr;
-	unsigned int iprh;
-	unsigned int icr;
-	unsigned int icrh;
-	unsigned int ieval;
-	unsigned char rsvd13[4];
-	unsigned int qer;
-	unsigned int qeer;
-	unsigned int qeecr;
-	unsigned int qeesr;
-	unsigned int qser;
-	unsigned int qsecr;
-	unsigned char rsvd14[3944];
+	volatile unsigned char rsvd7[384];
+	volatile unsigned int qstat[2];
+	volatile unsigned char rsvd8[24];
+	volatile unsigned int qwmthra;
+	volatile unsigned int qwmthrb;
+	volatile unsigned char rsvd9[24];
+	volatile unsigned int ccstat;
+	volatile unsigned char rsvd10[188];
+	volatile unsigned int aetctl;
+	volatile unsigned int aetstat;
+	volatile unsigned int aetcmd;
+	volatile unsigned char rsvd11[2292];
+	volatile unsigned int er;
+	volatile unsigned int erh;
+	volatile unsigned int ecr;
+	volatile unsigned int ecrh;
+	volatile unsigned int esr;
+	volatile unsigned int esrh;
+	volatile unsigned int cer;
+	volatile unsigned int cerh;
+	volatile unsigned int eer;
+	volatile unsigned int eerh;
+	volatile unsigned int eecr;
+	volatile unsigned int eecrh;
+	volatile unsigned int eesr;
+	volatile unsigned int eesrh;
+	volatile unsigned int ser;
+	volatile unsigned int serh;
+	volatile unsigned int secr;
+	volatile unsigned int secrh;
+	volatile unsigned char rsvd12[8];
+	volatile unsigned int ier;
+	volatile unsigned int ierh;
+	volatile unsigned int iecr;
+	volatile unsigned int iecrh;
+	volatile unsigned int iesr;
+	volatile unsigned int iesrh;
+	volatile unsigned int ipr;
+	volatile unsigned int iprh;
+	volatile unsigned int icr;
+	volatile unsigned int icrh;
+	volatile unsigned int ieval;
+	volatile unsigned char rsvd13[4];
+	volatile unsigned int qer;
+	volatile unsigned int qeer;
+	volatile unsigned int qeecr;
+	volatile unsigned int qeesr;
+	volatile unsigned int qser;
+	volatile unsigned int qsecr;
+	volatile unsigned char rsvd14[3944];
 	edmacc_shadow_regs shadow[4];
-	unsigned char rsvd15[6144];
+	volatile unsigned char rsvd15[6144];
 	edmacc_paramentry_regs paramentry[128];
 } edmacc_regs;
 
@@ -214,8 +215,11 @@ typedef struct {
 #define TCERRINT0_INTERRUPT   18
 #define TCERRINT1_INTERRUPT   19
 
-#define SAM (1)
-#define DAM (1<<1)
+//#define EINVAL -1
+//#define EBUSY  -2
+
+#define DAM (1)
+#define SAM (1<<1)
 #define SYNCDIM (1<<2)
 #define STATIC (1<<3)
 #define EDMA_FWID (0x7<<8)
@@ -308,6 +312,11 @@ typedef struct {
 #define DMA_TC1_ERROR 3
 #define DMA_TC2_ERROR 4
 
+/* ERROR FLAGS */
+#define ENOPARAM    -1		/* Error flag for no param are free */
+#define EDMAINUSE   -2		/* Error flag for DMA channel in use */
+#define EREQDMA     -3		/* Error flag if request dma failed */
+
 enum address_mode {
 	INCR = 0,
 	FIFO = 1
@@ -329,9 +338,18 @@ enum dma_event_q {
 };
 
 enum sync_dimension {
-	ASYNC = 0,
-	ABSYNC = 1
+	Async = 0,
+	ABsync = 1
 };
+
+#define PSP_SOK             (0)
+#define PSP_SINPROGRESS     (1)
+#define PSP_E_DRIVER_INIT   (-1)
+#define PSP_E_NO_MEMORY     (-2)
+#define PSP_E_RESOURCES     (-3)
+#define PSP_E_INVAL_STATE   (-4)
+#define PSP_E_INVAL_PARAM   (-5)
+#define PSP_E_NOT_SUPPORTED (-6)
 
 /******************************************************************************
  * davinci_request_dma - request for the Davinci DMA channel

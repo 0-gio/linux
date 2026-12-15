@@ -309,68 +309,29 @@ config MIPS_OHIO
 	bool "Support for the AVM Board family using the OHIO CPU"
 	select DMA_NONCOHERENT
 
-config MIPS_AR7
-	bool "Support for the AVM Board family using the AR7 CPU"
-	select DMA_NONCOHERENT
-
-config MIPS_UR8
-	bool "Support for the AVM Board family using the UR8 CPU"
-	select HW_HAS_PCI
-	select DMA_NONCOHERENT
-
-config UR8_EVM
-	bool "Support for the TI UR8 EVM Board"
-	depends on MIPS_UR8
-	default n
-
 config MIPS_OHIO_PHY_MEMSTART
     hex "Ohio physical ram start"
     depends on MIPS_OHIO
     default 0x14000000
 
-config MIPS_AR7_PHY_MEMSTART
-    hex "Ohio physical ram start"
-    depends on MIPS_AR7
-    default 0x14000000
-
-config MIPS_UR8_PHY_MEMSTART
-    hex "Ohio physical ram start"
-    depends on MIPS_UR8
-    default 0x14000000
+config DISABLE_OOM_KILLER
+    depends on MIPS_OHIO
+    bool "disable out of memory killer"
+    default y
 
 config OHIO_CLOCK_SWITCH
 	bool "Support Clock switching for OHIO"
 	depends on MIPS_OHIO
 	default y
 
-config AR7_CLOCK_SWITCH
-	bool "Support Clock switching for AR7"
-	depends on MIPS_AR7
-	default y
-
-config AVM_SIMPLE_PROFILING
-    bool "Enable support simple kernel profiling"
-    depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
-
-config AVM_PROFILING_TRACE_MODE
-    int "AVM Simple Profiling mode"
-    depends on AVM_SIMPLE_PROFILING
-    help
-        1024 * AVM_PROFILING_TRACE_MODE samples
-
-config DISABLE_OOM_KILLER
-    depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
-    bool "disable out of memory killer"
-    default y
-
-config UR8_CLOCK_SWITCH
-	bool "Support Clock switching for UR8"
-	depends on MIPS_UR8
-	default y
+config MIPS_OHIO_SIMPLE_PROFILING
+	int "Support simple kernel profiling (value in min trace time)"
+	depends on MIPS_OHIO
+	default 0
 
 config VLYNQ_SUPPORT
 	bool "Support for the Texas Instruments Vlynq"
-	depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
+	depends on MIPS_OHIO
 	default y
 
 config VLYNQ_SUPPORT_CLK
@@ -380,7 +341,7 @@ config VLYNQ_SUPPORT_CLK
 
 config GPIO_SSI
 	bool "Support for SSI emulation using GPIO pins"
-	depends on MIPS_OHIO || MIPS_UR8 || MIPS_AR7
+	depends on MIPS_OHIO
 	default n
 
 config GPIO_SSI_CS
@@ -1032,7 +993,7 @@ config LIMITED_DMA
 
 config MIPS_BONITO64
 	bool
-	depends on MIPS_ATLAS || MIPS_MALTA 
+	depends on MIPS_ATLAS || MIPS_MALTA
 	default y
 
 config MIPS_MSC
@@ -1073,7 +1034,7 @@ config DDB5XXX_COMMON
 
 config MIPS_BOARDS_GEN
 	bool
-	depends on MIPS_ATLAS || MIPS_MALTA || MIPS_SEAD || MIPS_OHIO || MIPS_UR8 || MIPS_AR7
+	depends on MIPS_ATLAS || MIPS_MALTA || MIPS_SEAD || MIPS_OHIO
 	default y
 
 config MIPS_GT64111

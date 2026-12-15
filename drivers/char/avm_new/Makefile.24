@@ -53,21 +53,12 @@ avm-objs     += \
 ifeq ($(CONFIG_AVM_LED_BIER_HOLEN),y)
 avm-objs     += avm_led_gpio_bier_holen_driver.o 
 endif
-
-ifeq ($(CONFIG_AVM_LED_OUTPUT_DUAL_GPIO),y)
-avm-objs     += avm_led_gpio_dual_bit_driver.o 
-endif
-
 endif
 
 ifeq ($(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER),y)
 avm-objs     += \
 				   avm_led_shift_register_bit_driver.o \
 				   avm_led_shift_register_mask_driver.o 
-endif
-ifneq ($(CONFIG_MIPS_OHIO_SIMPLE_PROFILING),0)
-avm-objs     += \
-				   avm_led_profile.o 
 endif
 endif
 

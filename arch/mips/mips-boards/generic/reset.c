@@ -34,14 +34,6 @@
 #include <asm/mips-boards/ohio.h>
 #include <asm/mach-ohio/hw_reset.h>
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-#if defined(CONFIG_MIPS_AR7)
-#include <asm/mips-boards/ar7.h>
-#include <asm/mach-ar7/hw_reset.h>
-#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mips-boards/ur8.h>
-#include <asm/mach-ur8/hw_reset.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 static void mips_machine_restart(char *command);
 static void mips_machine_halt(void);
@@ -57,21 +49,11 @@ static void mips_machine_restart(char *command) {
     reset->reset_ctrl.Bits.swr1 = 1;
     for( ;; )
         printk(".");
-#elif defined(CONFIG_MIPS_AR7)
-    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
-    reset->reset_ctrl.Bits.swr1 = 1;
-    for( ;; )
-        printk(".");
-#elif defined(CONFIG_MIPS_UR8)
-    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
-    reset->reset_ctrl.Bits.swr1 = 1;
-    for( ;; )
-        printk(".");
-#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO)  und andere---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -82,21 +64,11 @@ static void mips_machine_halt(void) {
     reset->reset_ctrl.Bits.swr1 = 1;
     for( ;; )
         printk(".");
-#elif defined(CONFIG_MIPS_AR7)
-    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
-    reset->reset_ctrl.Bits.swr1 = 1;
-    for( ;; )
-        printk(".");
-#elif defined(CONFIG_MIPS_UR8)
-    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
-    reset->reset_ctrl.Bits.swr1 = 1;
-    for( ;; )
-        printk(".");
-#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\

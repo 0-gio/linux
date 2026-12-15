@@ -50,20 +50,6 @@
 
 /* patch submitted by Vivian Bregier <Vivian.Bregier@imag.fr>
  */
-
-/* WK 20070606 Patch for TEAC HD-35PUK */
-UNUSUAL_DEV(  0x14cd, 0x6600, 0x0201, 0x0201,
-             "Super Top",
-             "IDE DEVICE",
-             US_SC_DEVICE, US_PR_DEVICE, NULL,
-             US_FL_IGNORE_RESIDUE ),
-
-UNUSUAL_DEV( 0x1652, 0x6600, 0x0201, 0x0201,
-               "Super Top",
-               "USB 2.0  IDE DEVICE",
-               US_SC_DEVICE, US_PR_DEVICE, NULL,
-               US_FL_IGNORE_RESIDUE),
-             
 UNUSUAL_DEV(  0x03eb, 0x2002, 0x0100, 0x0100,
                 "ATMEL",
                 "SND1 Storage",

@@ -1877,8 +1877,6 @@ static void __init free_area_init_core(struct pglist_data *pgdat,
 	int cpu, nid = pgdat->node_id;
 	unsigned long zone_start_pfn = pgdat->node_start_pfn;
 
-    /*--- printk("[free_area_init_core] (%s, %u) zones_size %x\n", __FILE__, __LINE__, zones_size); ---*/
-
 	pgdat->nr_zones = 0;
 	init_waitqueue_head(&pgdat->kswapd_wait);
 	pgdat->kswapd_max_order = 0;
@@ -1888,12 +1886,9 @@ static void __init free_area_init_core(struct pglist_data *pgdat,
 		unsigned long size, realsize;
 		unsigned long batch;
 
-        /*--- printk("[free_area_init_core] (%s, %u) zone %u\n", __FILE__, __LINE__, i); ---*/
-        printk("zone=%lu zone_size[j]=0x%lu\n", j, zones_size[j]);
 		realsize = size = zones_size[j];
 		if (zholes_size)
 			realsize -= zholes_size[j];
-        printk("realsize=%lu\n", realsize);
 
 		if (j == ZONE_DMA || j == ZONE_NORMAL)
 			nr_kernel_pages += realsize;
@@ -1973,35 +1968,21 @@ static void __init alloc_node_mem_map(struct pglist_data *pgdat)
 		struct page *map;
 
 		org_size = size = (pgdat->node_spanned_pages + 1) * sizeof(struct page);
-#if defined(CONFIG_MIPS_OHIO)
+#ifdef CONFIG_MIPS_OHIO
         printk("[alloc_node_mem_map] reduce size from %lu Bytes to ", size);
         size -= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT) *  sizeof(struct page);
         printk(" %lu Bytes\n", size);
-#elif defined(CONFIG_MIPS_AR7) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-        printk("[alloc_node_mem_map] reduce size from %lu Bytes to ", size);
-        size -= (CONFIG_MIPS_AR7_PHY_MEMSTART >> PAGE_SHIFT) *  sizeof(struct page);
-        printk(" %lu Bytes\n", size);
-#elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
-        printk("[alloc_node_mem_map] reduce size from %lu Bytes to ", size);
-        size -= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT) *  sizeof(struct page);
-        printk(" %lu Bytes\n", size);
-#endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 		map = alloc_remap(pgdat->node_id, size);
 		if (!map)
 			map = alloc_bootmem_node(pgdat, size);
-#if defined(CONFIG_MIPS_OHIO)
-        printk("[alloc_node_mem_map]: (org) sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", size, (unsigned int)map, (unsigned int)map + size);
+#ifdef CONFIG_MIPS_OHIO
+        printk("[alloc_node_mem_map]: (org) sizeof(mem_map) = %lu mem_map=0x%x-0x%x\n", size, (unsigned int)map, (unsigned int)map + size);
+#endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
         map -= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT);
-        printk("[alloc_node_mem_map]: sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", org_size, (unsigned int)map, (unsigned int)map + org_size);
-#elif defined(CONFIG_MIPS_AR7) /*--- #if defined(CONFIG_MIPS_AR7) ---*/
-        printk("[alloc_node_mem_map]: (org) sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", size, (unsigned int)map, (unsigned int)map + size);
-        map -= (CONFIG_MIPS_AR7_PHY_MEMSTART >> PAGE_SHIFT);
-        printk("[alloc_node_mem_map]: sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", org_size, (unsigned int)map, (unsigned int)map + org_size);
-#elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-        printk("[alloc_node_mem_map]: (org) sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", size, (unsigned int)map, (unsigned int)map + size);
-        map -= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT);
-        printk("[alloc_node_mem_map]: sizeof(mem_map) = %lu mem_map=0x%x-0x%lx\n", org_size, (unsigned int)map, (unsigned int)map + org_size);
-#endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#ifdef CONFIG_MIPS_OHIO
+        printk("[alloc_node_mem_map]: sizeof(mem_map) = %lu mem_map=0x%x-0x%x\n", org_size, (unsigned int)map, (unsigned int)map + org_size);
+#endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 		pgdat->node_mem_map = map;
 	}
 #ifdef CONFIG_FLATMEM
@@ -2018,20 +1999,13 @@ void __init free_area_init_node(int nid, struct pglist_data *pgdat,
 		unsigned long *zones_size, unsigned long node_start_pfn,
 		unsigned long *zholes_size)
 {
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 	pgdat->node_id = nid;
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 	pgdat->node_start_pfn = node_start_pfn;
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 	calculate_zone_totalpages(pgdat, zones_size, zholes_size);
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 
 	alloc_node_mem_map(pgdat);
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 
-    /*--- printk("[free_area_init_node] zones_size 0x%x zholed_size 0x%x\n", zones_size, zholes_size); ---*/
 	free_area_init_core(pgdat, zones_size, zholes_size);
-    /*--- printk("[free_area_init_node] (%s, %u)\n", __FILE__, __LINE__); ---*/
 }
 
 #ifndef CONFIG_NEED_MULTIPLE_NODES
@@ -2043,19 +2017,11 @@ EXPORT_SYMBOL(contig_page_data);
 
 void __init free_area_init(unsigned long *zones_size)
 {
-#if defined(CONFIG_MIPS_OHIO)
+#ifdef CONFIG_MIPS_OHIO
     static unsigned long hzones_size[MAX_NR_ZONES] = { CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT, 0, 0 };
 	free_area_init_node(0, NODE_DATA(0), zones_size,
 			__pa(PAGE_OFFSET) >> PAGE_SHIFT, hzones_size);
-#elif defined(CONFIG_MIPS_AR7) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-    static unsigned long hzones_size[MAX_NR_ZONES] = { CONFIG_MIPS_AR7_PHY_MEMSTART >> PAGE_SHIFT, 0, 0 };
-	free_area_init_node(0, NODE_DATA(0), zones_size,
-			__pa(PAGE_OFFSET) >> PAGE_SHIFT, hzones_size);
-#elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
-    static unsigned long hzones_size[MAX_NR_ZONES] = { CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT, 0, 0 };
-	free_area_init_node(0, NODE_DATA(0), zones_size,
-			__pa(PAGE_OFFSET) >> PAGE_SHIFT, hzones_size);
-#else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#else /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 	free_area_init_node(0, NODE_DATA(0), zones_size,
 			__pa(PAGE_OFFSET) >> PAGE_SHIFT, NULL);
 #endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS_OHIO ---*/

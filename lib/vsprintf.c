@@ -499,7 +499,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 				base = 8;
 				break;
 
-			case 'b':
+			case 'b':   /*--- mpommerenke@avm.de ---*/
 				base = 2;
 				break;
 

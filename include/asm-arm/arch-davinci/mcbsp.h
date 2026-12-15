@@ -4,7 +4,7 @@
  *  BRIEF MODULE DESCRIPTION
  *      DAVINCI McBSP driver Info
  *
- *  Copyright (C) 2006 Texas Instruments.
+ *  Copyright (C) 2004 Texas Instruments.
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -75,7 +75,7 @@
 
 #define DAVINCI_MAX_MCBSP_COUNT 1
 
-/********************** McBSP SPCR1 bit definitions ***********************/
+/************************** McBSP SPCR1 bit definitions ***********************/
 #define RRST			0x0001
 #define RRDY			0x0002
 #define RFULL			0x0004
@@ -87,7 +87,7 @@
 #define RJUST(value)		((value)<<13)	/* bits 13:14 */
 #define DLB			0x8000
 
-/********************** McBSP SPCR2 bit definitions ***********************/
+/************************** McBSP SPCR2 bit definitions ***********************/
 #define XRST		0x0001
 #define XRDY		0x0002
 #define XEMPTY		0x0004
@@ -98,7 +98,7 @@
 #define SOFT		0x0100
 #define FREE		0x0200
 
-/********************** McBSP PCR bit definitions *************************/
+/************************** McBSP PCR bit definitions *************************/
 #define CLKRP		0x0001
 #define CLKXP		0x0002
 #define FSRP		0x0004
@@ -115,15 +115,15 @@
 #define XIOEN		0x2000
 #define IDLE_EN		0x4000
 
-/********************** McBSP RCR1 bit definitions ************************/
+/************************** McBSP RCR1 bit definitions ************************/
 #define RWDLEN1(value)		((value)<<5)	/* Bits 5:7 */
 #define RFRLEN1(value)		((value)<<8)	/* Bits 8:14 */
 
-/********************** McBSP XCR1 bit definitions ************************/
+/************************** McBSP XCR1 bit definitions ************************/
 #define XWDLEN1(value)		((value)<<5)	/* Bits 5:7 */
 #define XFRLEN1(value)		((value)<<8)	/* Bits 8:14 */
 
-/*********************** McBSP RCR2 bit definitions ***********************/
+/*************************** McBSP RCR2 bit definitions ***********************/
 #define RDATDLY(value)		(value)	/* Bits 0:1 */
 #define RFIG			0x0004
 #define RCOMPAND(value)		((value)<<3)	/* Bits 3:4 */
@@ -131,7 +131,7 @@
 #define RFRLEN2(value)		((value)<<8)	/* Bits 8:14 */
 #define RPHASE			0x8000
 
-/*********************** McBSP XCR2 bit definitions ***********************/
+/*************************** McBSP XCR2 bit definitions ***********************/
 #define XDATDLY(value)		(value)	/* Bits 0:1 */
 #define XFIG			0x0004
 #define XCOMPAND(value)		((value)<<3)	/* Bits 3:4 */
@@ -139,24 +139,24 @@
 #define XFRLEN2(value)		((value)<<8)	/* Bits 8:14 */
 #define XPHASE			0x8000
 
-/********************* McBSP SRGR1 bit definitions ************************/
+/************************* McBSP SRGR1 bit definitions ************************/
 #define CLKGDV(value)		(value)	/* Bits 0:7 */
 #define FWID(value)		((value)<<8)	/* Bits 8:15 */
 
-/********************* McBSP SRGR2 bit definitions ************************/
+/************************* McBSP SRGR2 bit definitions ************************/
 #define FPER(value)		(value)	/* Bits 0:11 */
 #define FSGM			0x1000
 #define CLKSM			0x2000
 #define CLKSP			0x4000
 #define GSYNC			0x8000
 
-/********************* McBSP MCR1 bit definitions *************************/
+/************************* McBSP MCR1 bit definitions *************************/
 #define RMCM			0x0001
 #define RCBLK(value)		((value)<<2)	/* Bits 2:4 */
 #define RPABLK(value)		((value)<<5)	/* Bits 5:6 */
 #define RPBBLK(value)		((value)<<7)	/* Bits 7:8 */
 
-/********************* McBSP MCR2 bit definitions *************************/
+/************************* McBSP MCR2 bit definitions *************************/
 #define XMCM(value)		(value)	/* Bits 0:1 */
 #define XCBLK(value)		((value)<<2)	/* Bits 2:4 */
 #define XPABLK(value)		((value)<<5)	/* Bits 5:6 */

@@ -46,7 +46,6 @@ struct _asm_led_shift_register_mask_context {
 \*------------------------------------------------------------------------------------------*/
 int avm_led_shift_register_mask_driver_init(unsigned int shift_register_mask, unsigned int pos, char *name) {
     struct _asm_led_shift_register_mask_context *context;
-    extern unsigned int avm_led_shift_register_length;
     /*--- unsigned int i; ---*/
     context = (struct _asm_led_shift_register_mask_context *)kmalloc(sizeof(struct _asm_led_shift_register_mask_context), GFP_ATOMIC);
     if(context == NULL) {
@@ -58,9 +57,6 @@ int avm_led_shift_register_mask_driver_init(unsigned int shift_register_mask, un
     context->reverse_mask = shift_register_mask;
     memcpy(context->name, name, sizeof(context->name));
     context->name[sizeof(context->name) - 1] = '\0';
-
-    if(shift_register_mask & 0xFF00)
-        avm_led_shift_register_length = 16;
 
     avm_led_shift_register_mask_driver_action((unsigned int)context, 0);
     return (int)context;

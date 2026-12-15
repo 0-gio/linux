@@ -257,7 +257,7 @@ void __init mem_init(void)
 	       datasize >> 10,
 	       initsize >> 10,
 	       (unsigned long) (totalhigh_pages << (PAGE_SHIFT-10)));
-    printk(KERN_INFO "totalram_pages= %lu\n", totalram_pages);
+    printk(KERN_INFO "totalram_pages= %u\n", totalram_pages);
 }
 #endif /* !CONFIG_NEED_MULTIPLE_NODES */
 
@@ -305,5 +305,5 @@ void free_initmem(void)
 		freed += PAGE_SIZE;
 		addr += PAGE_SIZE;
 	}
-	printk(KERN_INFO "Freeing unused kernel memory: %ldk freed (%lu free)\n", freed >> 10, totalram_pages);
+	printk(KERN_INFO "Freeing unused kernel memory: %ldk freed (%u free)\n", freed >> 10, totalram_pages);
 }

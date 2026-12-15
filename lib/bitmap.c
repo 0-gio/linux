@@ -360,7 +360,7 @@ int bitmap_parse(const char __user *ubuf, unsigned int ubuflen,
 		/* Get the next chunk of the bitmap */
 		while (ubuflen) {
 			old_c = c;
-			if (get_user(c, (char __user *)ubuf++))
+			if (get_user(c, ubuf++))
 				return -EFAULT;
 			ubuflen--;
 			if (isspace(c))

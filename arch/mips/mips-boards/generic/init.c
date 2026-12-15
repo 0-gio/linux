@@ -35,7 +35,6 @@
 #ifdef CONFIG_MIPS_MALTA
 #include <asm/mips-boards/malta.h>
 #endif
-#include <linux/env.h>
 
 #ifdef CONFIG_KGDB
 extern int rs_kgdb_hook(int, int);
@@ -47,13 +46,14 @@ extern char saa9730_getDebugChar(void);
 #endif
 
 int prom_argc;
-int *_prom_argv;
+int *_prom_argv, *_prom_envp;
 
 /*--- #define prom_printf printk ---*/
 /*
  * YAMON (32-bit PROM) pass arguments and environment as 32-bit pointer.
  * This macro take care of sign extension, if running in 64-bit mode.
  */
+#define prom_envp(index) ((char *)(long)_prom_envp[(index)])
 
 int init_debug = 0;
 
@@ -68,6 +68,28 @@ unsigned long _pcictrl_gt64120;
 
 /* MIPS System controller register base */
 unsigned long _pcictrl_msc;
+
+char *prom_getenv(char *envname)
+{
+	/*
+	 * Return a pointer to the given environment variable.
+	 * In 64-bit mode: we're using 64-bit pointers, but all pointers
+	 * in the PROM structures are only 32-bit, so we need some
+	 * workarounds, if we are running in 64-bit mode.
+	 */
+	int i, index=0;
+
+	i = strlen(envname);
+
+	while (prom_envp(index)) {
+		if(strncmp(envname, prom_envp(index), i) == 0) {
+			return (prom_envp(index+1));
+		}
+		index += 2;
+	}
+
+	return NULL;
+}
 
 static inline unsigned char str2hexnum(unsigned char c)
 {
@@ -205,40 +227,51 @@ void __init kgdb_config (void)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static char env_buffer[2048];
-
-/*--- #define DEBUG_PROM_INIT ---*/
+static char *_local_envp[64 * 2];
 
 void __init prom_init(void)
 {
-#if defined(DEBUG_PROM_INIT)
     unsigned int i;
-#endif
     char *p;
     static unsigned int once = 0;
     if(once)
         return;
     once = 1;
-
 	prom_argc = fw_arg0;
 	_prom_argv = (int *) fw_arg1;
+	_prom_envp = (int *) fw_arg2;
 
-#if defined(DEBUG_PROM_INIT)
     prom_printf("[prom_init] 0\n");
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
-
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_OHIO)
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     env_buffer[0] = '\0';
     p = env_buffer;
-#if defined(DEBUG_PROM_INIT)
     for(i = 0 ; i < prom_argc ; i++) {
         prom_printf("[prom_init] argv[%u]=%s\n", i, _prom_argv[i]);
     }
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
 
-    env_init((int *)fw_arg2);
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+    /*--------------------------------------------------------------------------------------*\
+     * copy envp values from urlader memory to (non init) kernel memory
+    \*--------------------------------------------------------------------------------------*/
+    for(i = 0 ; _prom_envp && _prom_envp[i] && _prom_envp[i + 1] ; i += 2) {
+        prom_printf("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, _prom_envp[i], _prom_envp[i + 1]);
+        _local_envp[i] = p;
+        strcat(p, (char *)_prom_envp[i]);
+        p += strlen((char *)_prom_envp[i]) + 1;
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
+            *p++ = '\0';
+
+        _local_envp[i + 1] = p;
+        strcat(p, (char *)_prom_envp[i + 1]);
+        p += strlen((char *)_prom_envp[i + 1]) + 1;
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
+            *p++ = '\0';
+    }
+    _local_envp[i] = NULL;
+    _local_envp[i + 1] = NULL;
+    _prom_envp = (int *)_local_envp;
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
@@ -247,14 +280,14 @@ void __init prom_init(void)
 
 #if defined(CONFIG_MIPS_SEAD)
 	set_io_port_base(KSEG1);
-#elif defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#elif defined(CONFIG_MIPS_OHIO)  /* TODO */
 	set_io_port_base(KSEG1); 
 #else
 	/*
 	 * early setup of _pcictrl_bonito so that we can determine
 	 * the system controller on a CORE_EMUL board
 	 */
-#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8)
+#if !defined(CONFIG_MIPS_OHIO)
 	_pcictrl_bonito = (unsigned long)ioremap(BONITO_REG_BASE, BONITO_REG_SIZE);
 
 	mips_revision_corid = MIPS_REVISION_CORID;
@@ -351,7 +384,7 @@ void __init prom_init(void)
 		while(1);   /* We die here... */
 	}
 #endif
-#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
 	prom_printf("\nLINUX started...\n");
 	prom_init_cmdline();
 	prom_meminit();

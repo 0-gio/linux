@@ -27,26 +27,6 @@ union EMIF_AsyncBankCR {
     volatile unsigned int i;
 };
 
-union EMIF_AsyncWaitCR {
-    struct _EMIF_AsyncWaitCR {
-        volatile unsigned int max_ext_wait : 8;
-        volatile unsigned int reserved8 : 22;
-        volatile unsigned int wp : 1;
-        volatile unsigned int reserved31 : 1;
-    } Bits;
-    volatile unsigned int i;
-};
-
-union EMIF_SDRAM_RefreshCR {
-    struct _EMIF_SDRAM_RefreshCR {
-        volatile unsigned int refresh_rate : 13;
-        volatile unsigned int reserved : 17;
-        volatile unsigned int at : 1;
-        volatile unsigned int lt : 1;
-    } Bits;
-    volatile unsigned int i;
-};      
-
 union EMIF_SDRAMTimingReg {
     struct _EMIF_SDRAMTimingReg {
         volatile unsigned int t_rfc : 4;

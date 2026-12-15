@@ -206,9 +206,9 @@ fail:
 	goto done;
 }
 
-#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MIPS_UR8)
+#if !defined(CONFIG_MIPS_OHIO)
 static 
-#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
 int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
