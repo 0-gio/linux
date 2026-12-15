@@ -3,16 +3,6 @@
  * Copyright (c) 2007-2014 Nicira, Inc.
  */
 
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/init.h>
@@ -48,105 +38,17 @@
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 
-#include "am_pp.h"
 #include "datapath.h"
 #include "flow.h"
 #include "flow_table.h"
 #include "flow_netlink.h"
 #include "meter.h"
-#include "openvswitch_trace.h"
 #include "vport-internal_dev.h"
 #include "vport-netdev.h"
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-#include <net/br_compat.h>
-#endif
 
 unsigned int ovs_net_id __read_mostly;
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-int (*ovs_dp_ioctl_hook)(struct net_device *dev, struct ifreq *rq, void __user *data, int cmd);
-EXPORT_SYMBOL(ovs_dp_ioctl_hook);
-
-int (*ovs_dp_mac_addr_hook)(struct net_device *dev, void *p);
-EXPORT_SYMBOL(ovs_dp_mac_addr_hook);
-
-int (*ovs_dp_mtu_hook)(struct net_device *dev, int mtu);
-EXPORT_SYMBOL(ovs_dp_mtu_hook);
-
-int (*ovs_dp_add_del_port_hook)(struct net_device *br_dev, struct net_device *p_dev, int add);
-EXPORT_SYMBOL(ovs_dp_add_del_port_hook);
-
-int (*ovs_dp_br_changelink_hook)(struct vport *vport, struct nlattr *tb[], struct nlattr *data[]);
-EXPORT_SYMBOL(ovs_dp_br_changelink_hook);
-
-struct net_device *(*ovs_dp_br_get_netdev_hook)(void);
-EXPORT_SYMBOL(ovs_dp_br_get_netdev_hook);
-
-int (*ovs_dp_br_brc_add_bridge_netlink_hook)(struct net *net, struct net_device *dev);
-EXPORT_SYMBOL(ovs_dp_br_brc_add_bridge_netlink_hook);
-
-void (*ovs_dp_br_brc_del_bridge_netlink_hook)(struct net *net, struct net_device *dev);
-EXPORT_SYMBOL(ovs_dp_br_brc_del_bridge_netlink_hook);
-
-int (*ovs_dp_br_port_slave_changelink_hook)(struct vport *vport, struct net_device *br_dev, struct net_device *dev, struct nlattr *tb[], struct nlattr *data[], struct netlink_ext_ack *ack);
-EXPORT_SYMBOL(ovs_dp_br_port_slave_changelink_hook);
-
-int (*ovs_dp_br_fill_info_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *br_dev);
-EXPORT_SYMBOL(ovs_dp_br_fill_info_hook);
-
-int (*ovs_dp_br_fill_ifinfo_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *dev, u32 pid, u32 seq, int event, unsigned int flags);
-EXPORT_SYMBOL(ovs_dp_br_fill_ifinfo_hook);
-
-int (*ovs_dp_br_port_fill_slave_info_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *br_dev, const struct net_device *dev);
-EXPORT_SYMBOL(ovs_dp_br_port_fill_slave_info_hook);
-
-int (*ovs_dp_br_setlink_hook)(struct vport *vport, struct net_device *dev, struct nlmsghdr *nlh, u16 flags);
-EXPORT_SYMBOL(ovs_dp_br_setlink_hook);
-
-int (*ovs_dp_br_bridge_setup)(struct vport *vport, int add);
-EXPORT_SYMBOL(ovs_dp_br_bridge_setup);
-
-int (*ovs_dp_br_bridge_port_setup)(struct vport *br_vport, struct vport *vport, int add);
-EXPORT_SYMBOL(ovs_dp_br_bridge_port_setup);
-
-struct rtnl_link_ops * (*ovs_dp_get_rtnl_link_ops_hook)(void);
-EXPORT_SYMBOL(ovs_dp_get_rtnl_link_ops_hook);
-
-int (*ovs_dp_sysfs_hook)(struct net_device *dev, unsigned long *ul_value, int cmd, int oper);
-EXPORT_SYMBOL(ovs_dp_sysfs_hook);
-
-void (*ovs_dp_dev_init)(struct vport *vport);
-EXPORT_SYMBOL(ovs_dp_dev_init);
-
-void (*ovs_dp_dev_open)(struct vport *vport);
-EXPORT_SYMBOL(ovs_dp_dev_open);
-
-void (*ovs_dp_dev_stop)(struct vport *vport);
-EXPORT_SYMBOL(ovs_dp_dev_stop);
-
-int (*ovs_dp_dev_set_mtu_set_by_user)(struct net_device *dev, int is_set_by_user);
-EXPORT_SYMBOL(ovs_dp_dev_set_mtu_set_by_user);
-
-int (*ovs_dp_multicast_add_group)(struct vport *vport, struct br_ip *group, unsigned char *mac);
-EXPORT_SYMBOL(ovs_dp_multicast_add_group);
-
-int (*ovs_dp_multicast_del_group)(struct vport *vport, struct br_ip *group, unsigned char *mac);
-EXPORT_SYMBOL(ovs_dp_multicast_del_group);
-
-int (*ovs_dp_sysfs_string_hook)(struct net_device *dev, char *ustring, int cmd);
-EXPORT_SYMBOL(ovs_dp_sysfs_string_hook);
-
-int (*ovs_get_fdb_entries)(struct net_device *dev, void *user,
-			       unsigned long maxnum, unsigned long offset, bool is_user_buf);
-EXPORT_SYMBOL(ovs_get_fdb_entries);
-
-int (*brc_handle_event_hook)(struct net_device *dev, unsigned long event);
-EXPORT_SYMBOL(brc_handle_event_hook);
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
-
-static struct vport *lookup_vport(struct net *net,
-				  const struct ovs_header *ovs_header,
-				  struct nlattr *a[OVS_VPORT_ATTR_MAX + 1]);
+static struct ovs_accel_callback __rcu *ovs_accel_cb;
+static struct srcu_struct ovs_accel_cb_sp_rcu;
 
 static struct genl_family dp_packet_genl_family;
 static struct genl_family dp_flow_genl_family;
@@ -230,10 +132,6 @@ static int queue_userspace_packet(struct datapath *dp, struct sk_buff *,
 				  const struct dp_upcall_info *,
 				  uint32_t cutlen);
 
-static void ovs_dp_masks_rebalance(struct work_struct *work);
-
-static int ovs_dp_set_upcall_portids(struct datapath *, const struct nlattr *);
-
 /* Must be called with rcu_read_lock or ovs_mutex. */
 const char *ovs_dp_name(const struct datapath *dp)
 {
@@ -259,94 +157,6 @@ static int get_dpifindex(const struct datapath *dp)
 	return ifindex;
 }
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-static size_t br_nlmsg_size(void)
-{
-	return NLMSG_ALIGN(sizeof(struct ifinfomsg))
-	       + nla_total_size(IFNAMSIZ) /* IFLA_IFNAME */
-	       + nla_total_size(MAX_ADDR_LEN) /* IFLA_ADDRESS */
-	       + nla_total_size(4) /* IFLA_MASTER */
-	       + nla_total_size(4) /* IFLA_MTU */
-	       + nla_total_size(1); /* IFLA_OPERSTATE */
-}
-
-static int dp_fill_ifinfo(struct sk_buff *skb,
-			  const struct vport *port,
-			  int event, unsigned int flags)
-{
-	struct datapath *dp = port->dp;
-	struct ifinfomsg *hdr;
-	struct nlmsghdr *nlh;
-	struct net_device *upper_dev;
-
-	if (!port->ops->get_ifindex)
-		return -ENODEV;
-	rtnl_lock();
-	upper_dev = netdev_master_upper_dev_get(port->dev);
-	rtnl_unlock();
-
-	nlh = nlmsg_put(skb, 0, 0, event, sizeof(*hdr), flags);
-	if (nlh == NULL)
-		return -EMSGSIZE;
-
-	hdr = nlmsg_data(nlh);
-	hdr->ifi_family = AF_BRIDGE;
-	hdr->__ifi_pad = 0;
-	hdr->ifi_type = ARPHRD_ETHER;
-	hdr->ifi_index = port->ops->get_ifindex(port);
-	hdr->ifi_flags = port->ops->get_dev_flags(port);
-	hdr->ifi_change = 0;
-
-	if (nla_put_string(skb, IFLA_IFNAME, port->ops->get_name(port)) ||
-	    nla_put_u32(skb, IFLA_MASTER, upper_dev ? upper_dev->ifindex : get_dpifindex(dp)) ||
-	    nla_put_u32(skb, IFLA_MTU, port->ops->get_mtu(port)) ||
-#ifdef IFLA_OPERSTATE
-	    nla_put_u8(skb, IFLA_OPERSTATE,
-		       port->ops->is_running(port) ? port->ops->get_operstate(port) : IF_OPER_DOWN) ||
-#endif
-	    nla_put(skb, IFLA_ADDRESS, ETH_ALEN, port->ops->get_addr(port)))
-		goto nla_put_failure;
-
-	nlmsg_end(skb, nlh);
-	return 0;
-
-nla_put_failure:
-	nlmsg_cancel(skb, nlh);
-	return -EMSGSIZE;
-}
-
-static void dp_ifinfo_notify(int event, struct vport *port)
-{
-	struct sk_buff *skb;
-	int err;
-
-	skb = nlmsg_new(br_nlmsg_size(), GFP_KERNEL);
-	if (!skb) {
-		err = -ENOBUFS;
-		goto err;
-	}
-
-	err = dp_fill_ifinfo(skb, port, event, 0);
-	if (err < 0) {
-		if (err == -ENODEV) {
-			goto out;
-		} else {
-			/* -EMSGSIZE implies BUG in br_nlmsg_size() */
-			WARN_ON(err == -EMSGSIZE);
-			goto err;
-		}
-	}
-
-	rtnl_notify(skb, ovs_dp_get_net(port->dp), 0, RTNLGRP_LINK, NULL, GFP_KERNEL);
-
-	return;
-err:
-	rtnl_set_sk_err(ovs_dp_get_net(port->dp), RTNLGRP_LINK, err);
-out:
-	kfree_skb(skb);
-}
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
-
 static void destroy_dp_rcu(struct rcu_head *rcu)
 {
 	struct datapath *dp = container_of(rcu, struct datapath, rcu);
@@ -355,7 +165,6 @@ static void destroy_dp_rcu(struct rcu_head *rcu)
 	free_percpu(dp->stats_percpu);
 	kfree(dp->ports);
 	ovs_meters_exit(dp);
-	kfree(rcu_dereference_raw(dp->upcall_portids));
 	kfree(dp);
 }
 
@@ -372,8 +181,7 @@ struct vport *ovs_lookup_vport(const struct datapath *dp, u16 port_no)
 	struct hlist_head *head;
 
 	head = vport_hash_bucket(dp, port_no);
-	hlist_for_each_entry_rcu(vport, head, dp_hash_node,
-				 lockdep_ovsl_is_held()) {
+	hlist_for_each_entry_rcu(vport, head, dp_hash_node) {
 		if (vport->port_no == port_no)
 			return vport;
 	}
@@ -391,9 +199,6 @@ static struct vport *new_vport(const struct vport_parms *parms)
 		struct hlist_head *head = vport_hash_bucket(dp, vport->port_no);
 
 		hlist_add_head_rcu(&vport->dp_hash_node, head);
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-		dp_ifinfo_notify(RTM_NEWLINK, vport);
-#endif
 	}
 	return vport;
 }
@@ -402,21 +207,129 @@ void ovs_dp_detach_port(struct vport *p)
 {
 	ASSERT_OVSL();
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	OVS_LOG_DBG("detach vport %s from datapath\n", p->dev->name);
-	if (p->type != OVS_VPORT_TYPE_INTERNAL)
-		ovs_dp_sysfs_del_if(p);
-	else
-		ovs_dp_sysfs_del_bridge(p);
-
-	dp_ifinfo_notify(RTM_DELLINK, p);
-#endif
-
 	/* First drop references to device. */
 	hlist_del_rcu(&p->dp_hash_node);
 
 	/* Then destroy it. */
 	ovs_vport_del(p);
+}
+
+/* Notify datapath add event to acceleration callback */
+static void ovs_dp_add_notify(struct datapath *dp, struct vport *vp)
+{
+	struct ovs_accel_callback *ovs_cb;
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_add)
+		ovs_cb->ovs_accel_dp_add((void *)dp, vp->dev);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath delete event to acceleration callback */
+static void ovs_dp_del_notify(struct datapath *dp, struct vport *vp)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_del)
+		ovs_cb->ovs_accel_dp_del((void *)dp, vp->dev);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath port add event to acceleration callback */
+static void ovs_dp_port_add_notify(struct datapath *dp, struct vport *vp,
+				   struct nlattr **a)
+{
+	struct ovs_accel_callback *ovs_cb;
+	const char *master = NULL;
+	int idx;
+
+	if (a[OVS_VPORT_ATTR_MASTER])
+		master = nla_data(a[OVS_VPORT_ATTR_MASTER]);
+
+	idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_port_add)
+		ovs_cb->ovs_accel_dp_port_add((void *)dp, (void *)vp,
+					      vp->port_no, vp->ops->type,
+					      master, vp->dev);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath port delete event to acceleration callback */
+void ovs_dp_port_del_notify(struct datapath *dp, struct vport *vp)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_port_del)
+		ovs_cb->ovs_accel_dp_port_del((void *)dp, (void *)vp, vp->dev);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath flow add event to acceleration callback */
+static void ovs_dp_flow_add_notify(struct datapath *dp, struct sw_flow *sf)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_flow_add)
+		ovs_cb->ovs_accel_dp_flow_add((void *)dp, sf);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath flow delete event to acceleration callback */
+static void ovs_dp_flow_del_notify(struct datapath *dp, struct sw_flow *sf)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_flow_del)
+		ovs_cb->ovs_accel_dp_flow_del((void *)dp, sf);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath flow table flush event to acceleration callback */
+static void ovs_dp_flow_tbl_flush_notify(struct datapath *dp)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_flow_tbl_flush)
+		ovs_cb->ovs_accel_dp_flow_tbl_flush((void *)dp);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Notify datapath flow set/change event to acceleration callback */
+static void ovs_dp_flow_set_notify(struct datapath *dp, struct sw_flow *sf,
+				   struct sw_flow_actions *new_sfa)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	int idx = srcu_read_lock(&ovs_accel_cb_sp_rcu);
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_flow_set)
+		ovs_cb->ovs_accel_dp_flow_set((void *)dp, sf, new_sfa);
+	srcu_read_unlock(&ovs_accel_cb_sp_rcu, idx);
+}
+
+/* Forward datapath packet to acceleration callback
+ * Must be called with rcu_read_lock.
+ */
+static void ovs_dp_pkt_process_notify(struct datapath *dp, struct sk_buff *skb,
+				      struct sw_flow_key *key, struct sw_flow *sf,
+		struct sw_flow_actions *sfa)
+{
+	struct ovs_accel_callback *ovs_cb;
+
+	ovs_cb = rcu_dereference(ovs_accel_cb);
+	if (ovs_cb && ovs_cb->ovs_accel_dp_pkt_process)
+		ovs_cb->ovs_accel_dp_pkt_process((void *)dp, skb, key, sf, sfa);
 }
 
 /* Must be called with rcu_read_lock. */
@@ -429,49 +342,37 @@ void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key)
 	struct dp_stats_percpu *stats;
 	u64 *stats_counter;
 	u32 n_mask_hit;
-	u32 n_cache_hit;
 	int error;
 
 	stats = this_cpu_ptr(dp->stats_percpu);
 
+	ovs_dp_pkt_process_notify(dp, skb, key, NULL, NULL);
+
 	/* Look up flow. */
-	flow = ovs_flow_tbl_lookup_stats(&dp->table, key, skb_get_hash(skb),
-					 &n_mask_hit, &n_cache_hit);
+	flow = ovs_flow_tbl_lookup_stats(&dp->table, key, &n_mask_hit);
 	if (unlikely(!flow)) {
 		struct dp_upcall_info upcall;
 
 		memset(&upcall, 0, sizeof(upcall));
 		upcall.cmd = OVS_PACKET_CMD_MISS;
-
-		if (dp->user_features & OVS_DP_F_DISPATCH_UPCALL_PER_CPU)
-			upcall.portid =
-			    ovs_dp_get_upcall_portid(dp, smp_processor_id());
-		else
-			upcall.portid = ovs_vport_find_upcall_portid(p, skb);
-
+		upcall.portid = ovs_vport_find_upcall_portid(p, skb);
 		upcall.mru = OVS_CB(skb)->mru;
 		error = ovs_dp_upcall(dp, skb, key, &upcall, 0);
-		switch (error) {
-		case 0:
-		case -EAGAIN:
-		case -ERESTARTSYS:
-		case -EINTR:
-			consume_skb(skb);
-			break;
-		default:
+		if (unlikely(error))
 			kfree_skb(skb);
-			break;
-		}
+		else
+			consume_skb(skb);
 		stats_counter = &stats->n_missed;
 		goto out;
 	}
 
 	ovs_flow_stats_update(flow, key->tp.flags, skb);
 	sf_acts = rcu_dereference(flow->sf_acts);
-	error = ovs_execute_actions(dp, skb, sf_acts, flow /*key, &flow->id*/);
+	ovs_dp_pkt_process_notify(dp, skb, key, flow, sf_acts);
+	error = ovs_execute_actions(dp, skb, sf_acts, key);
 	if (unlikely(error))
 		net_dbg_ratelimited("ovs: action execution error on datapath %s: %d\n",
-				    ovs_dp_name(dp), error);
+							ovs_dp_name(dp), error);
 
 	stats_counter = &stats->n_hit;
 
@@ -480,7 +381,6 @@ out:
 	u64_stats_update_begin(&stats->syncp);
 	(*stats_counter)++;
 	stats->n_mask_hit += n_mask_hit;
-	stats->n_cache_hit += n_cache_hit;
 	u64_stats_update_end(&stats->syncp);
 }
 
@@ -491,9 +391,6 @@ int ovs_dp_upcall(struct datapath *dp, struct sk_buff *skb,
 {
 	struct dp_stats_percpu *stats;
 	int err;
-
-	if (trace_ovs_dp_upcall_enabled())
-		trace_ovs_dp_upcall(dp, skb, key, upcall_info);
 
 	if (upcall_info->portid == 0) {
 		err = -ENOTCONN;
@@ -522,14 +419,14 @@ err:
 static int queue_gso_packets(struct datapath *dp, struct sk_buff *skb,
 			     const struct sw_flow_key *key,
 			     const struct dp_upcall_info *upcall_info,
-			     uint32_t cutlen)
+				 uint32_t cutlen)
 {
 	unsigned int gso_type = skb_shinfo(skb)->gso_type;
 	struct sw_flow_key later_key;
 	struct sk_buff *segs, *nskb;
 	int err;
 
-	BUILD_BUG_ON(sizeof(*OVS_CB(skb)) > SKB_GSO_CB_OFFSET);
+	BUILD_BUG_ON(sizeof(*OVS_CB(skb)) > SKB_SGO_CB_OFFSET);
 	segs = __skb_gso_segment(skb, NETIF_F_SG, false);
 	if (IS_ERR(segs))
 		return PTR_ERR(segs);
@@ -546,7 +443,8 @@ static int queue_gso_packets(struct datapath *dp, struct sk_buff *skb,
 	}
 
 	/* Queue all of the segments. */
-	skb_list_walk_safe(segs, skb, nskb) {
+	skb = segs;
+	do {
 		if (gso_type & SKB_GSO_UDP && skb != segs)
 			key = &later_key;
 
@@ -554,15 +452,17 @@ static int queue_gso_packets(struct datapath *dp, struct sk_buff *skb,
 		if (err)
 			break;
 
-	}
+	} while ((skb = skb->next));
 
 	/* Free all of the segments. */
-	skb_list_walk_safe(segs, skb, nskb) {
+	skb = segs;
+	do {
+		nskb = skb->next;
 		if (err)
 			kfree_skb(skb);
 		else
 			consume_skb(skb);
-	}
+	} while ((skb = nskb));
 	return err;
 }
 
@@ -572,8 +472,7 @@ static size_t upcall_msg_size(const struct dp_upcall_info *upcall_info,
 	size_t size = NLMSG_ALIGN(sizeof(struct ovs_header))
 		+ nla_total_size(hdrlen) /* OVS_PACKET_ATTR_PACKET */
 		+ nla_total_size(ovs_key_attr_size()) /* OVS_PACKET_ATTR_KEY */
-		+ nla_total_size(sizeof(unsigned int)) /* OVS_PACKET_ATTR_LEN */
-		+ nla_total_size(sizeof(u64)); /* OVS_PACKET_ATTR_HASH */
+		+ nla_total_size(sizeof(unsigned int)); /* OVS_PACKET_ATTR_LEN */
 
 	/* OVS_PACKET_ATTR_USERDATA */
 	if (upcall_info->userdata)
@@ -616,7 +515,6 @@ static int queue_userspace_packet(struct datapath *dp, struct sk_buff *skb,
 	size_t len;
 	unsigned int hlen;
 	int err, dp_ifindex;
-	u64 hash;
 
 	dp_ifindex = get_dpifindex(dp);
 	if (!dp_ifindex)
@@ -709,30 +607,23 @@ static int queue_userspace_packet(struct datapath *dp, struct sk_buff *skb,
 	}
 
 	/* Add OVS_PACKET_ATTR_MRU */
-	if (upcall_info->mru &&
-	    nla_put_u16(user_skb, OVS_PACKET_ATTR_MRU, upcall_info->mru)) {
-		err = -ENOBUFS;
-		goto out;
+	if (upcall_info->mru) {
+		if (nla_put_u16(user_skb, OVS_PACKET_ATTR_MRU,
+				upcall_info->mru)) {
+			err = -ENOBUFS;
+			goto out;
+		}
+		pad_packet(dp, user_skb);
 	}
 
 	/* Add OVS_PACKET_ATTR_LEN when packet is truncated */
-	if (cutlen > 0 &&
-	    nla_put_u32(user_skb, OVS_PACKET_ATTR_LEN, skb->len)) {
-		err = -ENOBUFS;
-		goto out;
-	}
-
-	/* Add OVS_PACKET_ATTR_HASH */
-	hash = skb_get_hash_raw(skb);
-	if (skb->sw_hash)
-		hash |= OVS_PACKET_HASH_SW_BIT;
-
-	if (skb->l4_hash)
-		hash |= OVS_PACKET_HASH_L4_BIT;
-
-	if (nla_put(user_skb, OVS_PACKET_ATTR_HASH, sizeof (u64), &hash)) {
-		err = -ENOBUFS;
-		goto out;
+	if (cutlen > 0) {
+		if (nla_put_u32(user_skb, OVS_PACKET_ATTR_LEN,
+				skb->len)) {
+			err = -ENOBUFS;
+			goto out;
+		}
+		pad_packet(dp, user_skb);
 	}
 
 	/* Only reserve room for attribute header, packet data is added
@@ -757,9 +648,8 @@ static int queue_userspace_packet(struct datapath *dp, struct sk_buff *skb,
 out:
 	if (err)
 		skb_tx_error(skb);
-	consume_skb(user_skb);
-	consume_skb(nskb);
-
+	kfree_skb(user_skb);
+	kfree_skb(nskb);
 	return err;
 }
 
@@ -775,7 +665,6 @@ static int ovs_packet_cmd_execute(struct sk_buff *skb, struct genl_info *info)
 	struct datapath *dp;
 	struct vport *input_vport;
 	u16 mru = 0;
-	u64 hash;
 	int len;
 	int err;
 	bool log = !a[OVS_PACKET_ATTR_PROBE];
@@ -800,14 +689,6 @@ static int ovs_packet_cmd_execute(struct sk_buff *skb, struct genl_info *info)
 		packet->ignore_df = 1;
 	}
 	OVS_CB(packet)->mru = mru;
-
-	if (a[OVS_PACKET_ATTR_HASH]) {
-		hash = nla_get_u64(a[OVS_PACKET_ATTR_HASH]);
-
-		__skb_set_hash(packet, hash & 0xFFFFFFFFULL,
-			       !!(hash & OVS_PACKET_HASH_SW_BIT),
-			       !!(hash & OVS_PACKET_HASH_L4_BIT));
-	}
 
 	/* Build an sw_flow for sending this packet. */
 	flow = ovs_flow_alloc();
@@ -847,7 +728,7 @@ static int ovs_packet_cmd_execute(struct sk_buff *skb, struct genl_info *info)
 	sf_acts = rcu_dereference(flow->sf_acts);
 
 	local_bh_disable();
-	err = ovs_execute_actions(dp, packet, sf_acts, flow/*&flow->key, &flow->id*/);
+	err = ovs_execute_actions(dp, packet, sf_acts, &flow->key);
 	local_bh_enable();
 	rcu_read_unlock();
 
@@ -870,10 +751,9 @@ static const struct nla_policy packet_policy[OVS_PACKET_ATTR_MAX + 1] = {
 	[OVS_PACKET_ATTR_ACTIONS] = { .type = NLA_NESTED },
 	[OVS_PACKET_ATTR_PROBE] = { .type = NLA_FLAG },
 	[OVS_PACKET_ATTR_MRU] = { .type = NLA_U16 },
-	[OVS_PACKET_ATTR_HASH] = { .type = NLA_U64 },
 };
 
-static const struct genl_small_ops dp_packet_genl_ops[] = {
+static const struct genl_ops dp_packet_genl_ops[] = {
 	{ .cmd = OVS_PACKET_CMD_EXECUTE,
 	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
 	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
@@ -889,8 +769,8 @@ static struct genl_family dp_packet_genl_family __ro_after_init = {
 	.policy = packet_policy,
 	.netnsok = true,
 	.parallel_ops = true,
-	.small_ops = dp_packet_genl_ops,
-	.n_small_ops = ARRAY_SIZE(dp_packet_genl_ops),
+	.ops = dp_packet_genl_ops,
+	.n_ops = ARRAY_SIZE(dp_packet_genl_ops),
 	.module = THIS_MODULE,
 };
 
@@ -922,7 +802,6 @@ static void get_dp_stats(const struct datapath *dp, struct ovs_dp_stats *stats,
 		stats->n_missed += local_stats.n_missed;
 		stats->n_lost += local_stats.n_lost;
 		mega_stats->n_mask_hit += local_stats.n_mask_hit;
-		mega_stats->n_cache_hit += local_stats.n_cache_hit;
 	}
 }
 
@@ -983,7 +862,6 @@ static int ovs_flow_cmd_fill_stats(const struct sw_flow *flow,
 	unsigned long used;
 
 	ovs_flow_stats_get(flow, &stats, &used, &tcp_flags);
-	am_get_session_stats(flow, &stats, &used);
 
 	if (used &&
 	    nla_put_u64_64bit(skb, OVS_FLOW_ATTR_USED, ovs_flow_used_time(used),
@@ -998,15 +876,6 @@ static int ovs_flow_cmd_fill_stats(const struct sw_flow *flow,
 
 	if ((u8)ntohs(tcp_flags) &&
 	     nla_put_u8(skb, OVS_FLOW_ATTR_TCP_FLAGS, (u8)ntohs(tcp_flags)))
-		return -EMSGSIZE;
-
-	return 0;
-}
-
-/* Called with ovs_mutex or RCU read lock. */
-static int ovs_flow_cmd_fill_props(const struct sw_flow *flow, struct sk_buff *skb)
-{
-	if (nla_put_u32(skb, OVS_FLOW_ATTR_TIMEOUT, flow->session_timeout))
 		return -EMSGSIZE;
 
 	return 0;
@@ -1088,10 +957,6 @@ static int ovs_flow_cmd_fill_info(const struct sw_flow *flow, int dp_ifindex,
 	if (err)
 		goto error;
 
-	err = ovs_flow_cmd_fill_props(flow, skb);
-	if (err)
-		goto error;
-
 	if (should_fill_actions(ufid_flags)) {
 		err = ovs_flow_cmd_fill_actions(flow, skb, skb_orig_len);
 		if (err)
@@ -1160,7 +1025,6 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	struct sw_flow_mask mask;
 	struct sk_buff *reply;
 	struct datapath *dp;
-	struct sw_flow_key *key;
 	struct sw_flow_actions *acts;
 	struct sw_flow_match match;
 	u32 ufid_flags = ovs_nla_get_ufid_flags(a[OVS_FLOW_ATTR_UFID_FLAGS]);
@@ -1188,33 +1052,30 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	/* Extract key. */
-	key = kzalloc(sizeof(*key), GFP_KERNEL);
-	if (!key) {
-		error = -ENOMEM;
-		goto err_kfree_flow;
-	}
-
-	ovs_match_init(&match, key, false, &mask);
+	ovs_match_init(&match, &new_flow->key, false, &mask);
 	error = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY],
 				  a[OVS_FLOW_ATTR_MASK], log);
 	if (error)
-		goto err_kfree_key;
+		goto err_kfree_flow;
 
-	ovs_flow_mask_key(&new_flow->key, key, true, &mask);
-
-	new_flow->flow_type = nla_get_u32(a[OVS_FLOW_ATTR_FLOW_TYPE]);
 	/* Extract flow identifier. */
 	error = ovs_nla_get_identifier(&new_flow->id, a[OVS_FLOW_ATTR_UFID],
-				       key, log);
+				       &new_flow->key, log);
 	if (error)
-		goto err_kfree_key;
+		goto err_kfree_flow;
+
+	/* unmasked key is needed to match when ufid is not used. */
+	if (ovs_identifier_is_key(&new_flow->id))
+		match.key = new_flow->id.unmasked_key;
+
+	ovs_flow_mask_key(&new_flow->key, &new_flow->key, true, &mask);
 
 	/* Validate actions. */
 	error = ovs_nla_copy_actions(net, a[OVS_FLOW_ATTR_ACTIONS],
 				     &new_flow->key, &acts, log);
 	if (error) {
 		OVS_NLERR(log, "Flow actions may not be safe on all matching packets.");
-		goto err_kfree_key;
+		goto err_kfree_flow;
 	}
 
 	reply = ovs_flow_cmd_alloc_info(acts, &new_flow->id, info, false,
@@ -1235,7 +1096,7 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	if (ovs_identifier_is_ufid(&new_flow->id))
 		flow = ovs_flow_tbl_lookup_ufid(&dp->table, &new_flow->id);
 	if (!flow)
-		flow = ovs_flow_tbl_lookup(&dp->table, key);
+		flow = ovs_flow_tbl_lookup(&dp->table, &new_flow->key);
 	if (likely(!flow)) {
 		rcu_assign_pointer(new_flow->sf_acts, acts);
 
@@ -1245,8 +1106,8 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 			acts = NULL;
 			goto err_unlock_ovs;
 		}
-		am_create_session(dp, new_flow, a[OVS_FLOW_ATTR_PROACTIVE_FLAG]);
 
+		ovs_dp_flow_add_notify(dp, new_flow);
 		if (unlikely(reply)) {
 			error = ovs_flow_cmd_fill_info(new_flow,
 						       ovs_header->dp_ifindex,
@@ -1288,7 +1149,6 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 		/* Update actions. */
 		old_acts = ovsl_dereference(flow->sf_acts);
 		rcu_assign_pointer(flow->sf_acts, acts);
-		am_mod_session(dp, flow, old_acts);
 
 		if (unlikely(reply)) {
 			error = ovs_flow_cmd_fill_info(flow,
@@ -1307,8 +1167,6 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 
 	if (reply)
 		ovs_notify(&dp_flow_genl_family, reply, info);
-
-	kfree(key);
 	return 0;
 
 err_unlock_ovs:
@@ -1316,8 +1174,6 @@ err_unlock_ovs:
 	kfree_skb(reply);
 err_kfree_acts:
 	ovs_nla_free_flow_actions(acts);
-err_kfree_key:
-	kfree(key);
 err_kfree_flow:
 	ovs_flow_free(new_flow, false);
 error:
@@ -1325,12 +1181,11 @@ error:
 }
 
 /* Factor out action copy to avoid "Wframe-larger-than=1024" warning. */
-static noinline_for_stack
-struct sw_flow_actions *get_flow_actions(struct net *net,
-					 const struct nlattr *a,
-					 const struct sw_flow_key *key,
-					 const struct sw_flow_mask *mask,
-					 bool log)
+static noinline_for_stack struct sw_flow_actions *get_flow_actions(struct net *net,
+						const struct nlattr *a,
+						const struct sw_flow_key *key,
+						const struct sw_flow_mask *mask,
+						bool log)
 {
 	struct sw_flow_actions *acts;
 	struct sw_flow_key masked_key;
@@ -1460,7 +1315,7 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 	if (likely(acts)) {
 		old_acts = ovsl_dereference(flow->sf_acts);
 		rcu_assign_pointer(flow->sf_acts, acts);
-		am_mod_session(dp, flow, old_acts);
+		ovs_dp_flow_set_notify(dp, flow, old_acts);
 
 		if (unlikely(reply)) {
 			error = ovs_flow_cmd_fill_info(flow,
@@ -1476,7 +1331,6 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 		reply = ovs_flow_cmd_build_info(flow, ovs_header->dp_ifindex,
 						info, OVS_FLOW_CMD_SET, false,
 						ufid_flags);
-		am_mod_session(dp, flow, NULL);
 
 		if (IS_ERR(reply)) {
 			error = PTR_ERR(reply);
@@ -1597,6 +1451,7 @@ static int ovs_flow_cmd_del(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	if (unlikely(!a[OVS_FLOW_ATTR_KEY] && !ufid_present)) {
+		ovs_dp_flow_tbl_flush_notify(dp);
 		err = ovs_flow_tbl_flush(&dp->table);
 		goto unlock;
 	}
@@ -1611,7 +1466,7 @@ static int ovs_flow_cmd_del(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	ovs_flow_tbl_remove(&dp->table, flow);
-	am_remove_session(flow);
+	ovs_dp_flow_del_notify(dp, flow);
 	ovs_unlock();
 
 	reply = ovs_flow_cmd_alloc_info((const struct sw_flow_actions __force *) flow->sf_acts,
@@ -1632,8 +1487,7 @@ static int ovs_flow_cmd_del(struct sk_buff *skb, struct genl_info *info)
 
 			ovs_notify(&dp_flow_genl_family, reply, info);
 		} else {
-			netlink_set_err(sock_net(skb->sk)->genl_sock, 0, 0,
-					PTR_ERR(reply));
+			netlink_set_err(sock_net(skb->sk)->genl_sock, 0, 0, PTR_ERR(reply));
 		}
 	}
 
@@ -1699,10 +1553,9 @@ static const struct nla_policy flow_policy[OVS_FLOW_ATTR_MAX + 1] = {
 	[OVS_FLOW_ATTR_PROBE] = { .type = NLA_FLAG },
 	[OVS_FLOW_ATTR_UFID] = { .type = NLA_UNSPEC, .len = 1 },
 	[OVS_FLOW_ATTR_UFID_FLAGS] = { .type = NLA_U32 },
-	[OVS_FLOW_ATTR_PROACTIVE_FLAG] = { .type = NLA_FLAG },
 };
 
-static const struct genl_small_ops dp_flow_genl_ops[] = {
+static const struct genl_ops dp_flow_genl_ops[] = {
 	{ .cmd = OVS_FLOW_CMD_NEW,
 	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
 	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
@@ -1734,8 +1587,8 @@ static struct genl_family dp_flow_genl_family __ro_after_init = {
 	.policy = flow_policy,
 	.netnsok = true,
 	.parallel_ops = true,
-	.small_ops = dp_flow_genl_ops,
-	.n_small_ops = ARRAY_SIZE(dp_flow_genl_ops),
+	.ops = dp_flow_genl_ops,
+	.n_ops = ARRAY_SIZE(dp_flow_genl_ops),
 	.mcgrps = &ovs_dp_flow_multicast_group,
 	.n_mcgrps = 1,
 	.module = THIS_MODULE,
@@ -1749,7 +1602,6 @@ static size_t ovs_dp_cmd_msg_size(void)
 	msgsize += nla_total_size_64bit(sizeof(struct ovs_dp_stats));
 	msgsize += nla_total_size_64bit(sizeof(struct ovs_dp_megaflow_stats));
 	msgsize += nla_total_size(sizeof(u32)); /* OVS_DP_ATTR_USER_FEATURES */
-	msgsize += nla_total_size(sizeof(u32)); /* OVS_DP_ATTR_MASKS_CACHE_SIZE */
 
 	return msgsize;
 }
@@ -1764,7 +1616,7 @@ static int ovs_dp_cmd_fill_info(struct datapath *dp, struct sk_buff *skb,
 	int err;
 
 	ovs_header = genlmsg_put(skb, portid, seq, &dp_datapath_genl_family,
-				 flags, cmd);
+				   flags, cmd);
 	if (!ovs_header)
 		goto error;
 
@@ -1785,10 +1637,6 @@ static int ovs_dp_cmd_fill_info(struct datapath *dp, struct sk_buff *skb,
 		goto nla_put_failure;
 
 	if (nla_put_u32(skb, OVS_DP_ATTR_USER_FEATURES, dp->user_features))
-		goto nla_put_failure;
-
-	if (nla_put_u32(skb, OVS_DP_ATTR_MASKS_CACHE_SIZE,
-			ovs_flow_tbl_masks_cache_size(&dp->table)))
 		goto nla_put_failure;
 
 	genlmsg_end(skb, ovs_header);
@@ -1823,87 +1671,30 @@ static struct datapath *lookup_datapath(struct net *net,
 	return dp ? dp : ERR_PTR(-ENODEV);
 }
 
-static void ovs_dp_reset_user_features(struct sk_buff *skb,
-				       struct genl_info *info)
+static void ovs_dp_reset_user_features(struct sk_buff *skb, struct genl_info *info)
 {
 	struct datapath *dp;
 
-	dp = lookup_datapath(sock_net(skb->sk), info->userhdr,
-			     info->attrs);
+	dp = lookup_datapath(sock_net(skb->sk), info->userhdr, info->attrs);
 	if (IS_ERR(dp))
 		return;
 
-	pr_warn("%s: Dropping previously announced user features\n",
-		ovs_dp_name(dp));
+	WARN(dp->user_features, "Dropping previously announced user features\n");
 	dp->user_features = 0;
 }
 
 DEFINE_STATIC_KEY_FALSE(tc_recirc_sharing_support);
 
-static int ovs_dp_set_upcall_portids(struct datapath *dp,
-			      const struct nlattr *ids)
-{
-	struct dp_nlsk_pids *old, *dp_nlsk_pids;
-
-	if (!nla_len(ids) || nla_len(ids) % sizeof(u32))
-		return -EINVAL;
-
-	old = ovsl_dereference(dp->upcall_portids);
-
-	dp_nlsk_pids = kmalloc(sizeof(*dp_nlsk_pids) + nla_len(ids),
-			       GFP_KERNEL);
-	if (!dp_nlsk_pids)
-		return -ENOMEM;
-
-	dp_nlsk_pids->n_pids = nla_len(ids) / sizeof(u32);
-	nla_memcpy(dp_nlsk_pids->pids, ids, nla_len(ids));
-
-	rcu_assign_pointer(dp->upcall_portids, dp_nlsk_pids);
-
-	kfree_rcu(old, rcu);
-
-	return 0;
-}
-
-u32 ovs_dp_get_upcall_portid(const struct datapath *dp, uint32_t cpu_id)
-{
-	struct dp_nlsk_pids *dp_nlsk_pids;
-
-	dp_nlsk_pids = rcu_dereference(dp->upcall_portids);
-
-	if (dp_nlsk_pids) {
-		if (cpu_id < dp_nlsk_pids->n_pids) {
-			return dp_nlsk_pids->pids[cpu_id];
-		} else if (dp_nlsk_pids->n_pids > 0 &&
-			   cpu_id >= dp_nlsk_pids->n_pids) {
-			/* If the number of netlink PIDs is mismatched with
-			 * the number of CPUs as seen by the kernel, log this
-			 * and send the upcall to an arbitrary socket (0) in
-			 * order to not drop packets
-			 */
-			pr_info_ratelimited("cpu_id mismatch with handler threads");
-			return dp_nlsk_pids->pids[cpu_id %
-						  dp_nlsk_pids->n_pids];
-		} else {
-			return 0;
-		}
-	} else {
-		return 0;
-	}
-}
-
 static int ovs_dp_change(struct datapath *dp, struct nlattr *a[])
 {
 	u32 user_features = 0;
-	int err;
 
 	if (a[OVS_DP_ATTR_USER_FEATURES]) {
 		user_features = nla_get_u32(a[OVS_DP_ATTR_USER_FEATURES]);
 
 		if (user_features & ~(OVS_DP_F_VPORT_PIDS |
 				      OVS_DP_F_UNALIGNED |
-				      OVS_DP_F_TC_RECIRC_SHARING |
-				      OVS_DP_F_DISPATCH_UPCALL_PER_CPU))
+				      OVS_DP_F_TC_RECIRC_SHARING))
 			return -EOPNOTSUPP;
 
 #if !IS_ENABLED(CONFIG_NET_TC_SKB_EXT)
@@ -1912,56 +1703,12 @@ static int ovs_dp_change(struct datapath *dp, struct nlattr *a[])
 #endif
 	}
 
-	if (a[OVS_DP_ATTR_MASKS_CACHE_SIZE]) {
-		int err;
-		u32 cache_size;
-
-		cache_size = nla_get_u32(a[OVS_DP_ATTR_MASKS_CACHE_SIZE]);
-		err = ovs_flow_tbl_masks_cache_resize(&dp->table, cache_size);
-		if (err)
-			return err;
-	}
-
 	dp->user_features = user_features;
-
-	if (dp->user_features & OVS_DP_F_DISPATCH_UPCALL_PER_CPU &&
-	    a[OVS_DP_ATTR_PER_CPU_PIDS]) {
-		/* Upcall Netlink Port IDs have been updated */
-		err = ovs_dp_set_upcall_portids(dp,
-						a[OVS_DP_ATTR_PER_CPU_PIDS]);
-		if (err)
-			return err;
-	}
 
 	if (dp->user_features & OVS_DP_F_TC_RECIRC_SHARING)
 		static_branch_enable(&tc_recirc_sharing_support);
 	else
 		static_branch_disable(&tc_recirc_sharing_support);
-
-	return 0;
-}
-
-static int ovs_dp_stats_init(struct datapath *dp)
-{
-	dp->stats_percpu = netdev_alloc_pcpu_stats(struct dp_stats_percpu);
-	if (!dp->stats_percpu)
-		return -ENOMEM;
-
-	return 0;
-}
-
-static int ovs_dp_vport_init(struct datapath *dp)
-{
-	int i;
-
-	dp->ports = kmalloc_array(DP_VPORT_HASH_BUCKETS,
-				  sizeof(struct hlist_head),
-				  GFP_KERNEL);
-	if (!dp->ports)
-		return -ENOMEM;
-
-	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++)
-		INIT_HLIST_HEAD(&dp->ports[i]);
 
 	return 0;
 }
@@ -1974,7 +1721,7 @@ static int ovs_dp_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	struct datapath *dp;
 	struct vport *vport;
 	struct ovs_net *ovs_net;
-	int err;
+	int err, i;
 
 	err = -EINVAL;
 	if (!a[OVS_DP_ATTR_NAME] || !a[OVS_DP_ATTR_UPCALL_PID])
@@ -1987,26 +1734,35 @@ static int ovs_dp_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	err = -ENOMEM;
 	dp = kzalloc(sizeof(*dp), GFP_KERNEL);
 	if (dp == NULL)
-		goto err_destroy_reply;
+		goto err_free_reply;
 
 	ovs_dp_set_net(dp, sock_net(skb->sk));
 
 	/* Allocate table. */
 	err = ovs_flow_tbl_init(&dp->table);
 	if (err)
-		goto err_destroy_dp;
+		goto err_free_dp;
 
-	err = ovs_dp_stats_init(dp);
-	if (err)
+	dp->stats_percpu = netdev_alloc_pcpu_stats(struct dp_stats_percpu);
+	if (!dp->stats_percpu) {
+		err = -ENOMEM;
 		goto err_destroy_table;
+	}
 
-	err = ovs_dp_vport_init(dp);
-	if (err)
-		goto err_destroy_stats;
+	dp->ports = kmalloc_array(DP_VPORT_HASH_BUCKETS,
+				  sizeof(struct hlist_head),
+				  GFP_KERNEL);
+	if (!dp->ports) {
+		err = -ENOMEM;
+		goto err_destroy_percpu;
+	}
+
+	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++)
+		INIT_HLIST_HEAD(&dp->ports[i]);
 
 	err = ovs_meters_init(dp);
 	if (err)
-		goto err_destroy_ports;
+		goto err_destroy_ports_array;
 
 	/* Set up our datapath device. */
 	parms.name = nla_data(a[OVS_DP_ATTR_NAME]);
@@ -2016,12 +1772,12 @@ static int ovs_dp_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	parms.port_no = OVSP_LOCAL;
 	parms.upcall_portids = a[OVS_DP_ATTR_UPCALL_PID];
 
-	/* So far only local changes have been made, now need the lock. */
-	ovs_lock();
-
 	err = ovs_dp_change(dp, a);
 	if (err)
-		goto err_unlock_and_destroy_meters;
+		goto err_destroy_meters;
+
+	/* So far only local changes have been made, now need the lock. */
+	ovs_lock();
 
 	vport = new_vport(&parms);
 	if (IS_ERR(vport)) {
@@ -2038,7 +1794,8 @@ static int ovs_dp_cmd_new(struct sk_buff *skb, struct genl_info *info)
 				ovs_dp_reset_user_features(skb, info);
 		}
 
-		goto err_destroy_portids;
+		ovs_unlock();
+		goto err_destroy_meters;
 	}
 
 	err = ovs_dp_cmd_fill_info(dp, reply, info->snd_portid,
@@ -2047,72 +1804,32 @@ static int ovs_dp_cmd_new(struct sk_buff *skb, struct genl_info *info)
 
 	ovs_net = net_generic(ovs_dp_get_net(dp), ovs_net_id);
 	list_add_tail_rcu(&dp->list_node, &ovs_net->dps);
+	ovs_dp_add_notify(dp, vport);
 
 	ovs_unlock();
 
 	ovs_notify(&dp_datapath_genl_family, reply, info);
 	return 0;
 
-err_destroy_portids:
-	kfree(rcu_dereference_raw(dp->upcall_portids));
-err_unlock_and_destroy_meters:
-	ovs_unlock();
+err_destroy_meters:
 	ovs_meters_exit(dp);
-err_destroy_ports:
+err_destroy_ports_array:
 	kfree(dp->ports);
-err_destroy_stats:
+err_destroy_percpu:
 	free_percpu(dp->stats_percpu);
 err_destroy_table:
 	ovs_flow_tbl_destroy(&dp->table);
-err_destroy_dp:
+err_free_dp:
 	kfree(dp);
-err_destroy_reply:
+err_free_reply:
 	kfree_skb(reply);
 err:
 	return err;
 }
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-static void detach_internal_ifaces(struct vport *vport_master) {
-	struct datapath *dp;
-	int i;
-	struct vport *vport_next, *vport;
-	LIST_HEAD(head);
-
-	if (!vport_master){
-		pr_err("try to detach slave intrfaces from null master interface\n");
-		return;
-	}
-
-	if (vport_master->type != OVS_VPORT_TYPE_INTERNAL)
-		return;
-
-	rtnl_lock();
-	dp = vport_master->dp;
-	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++) {
-		struct hlist_node *n;
-
-		hlist_for_each_entry_safe(vport_next, n, &dp->ports[i], dp_hash_node)
-			if (vport_next->port_no != OVSP_LOCAL){
-				if (netdev_master_upper_dev_get(vport_next->dev) == vport_master->dev){
-					OVS_LOG_DBG("detach slave interface %s (master: %s)\n", vport_next->dev->name, vport_master->dev->name);
-					list_add(&vport_next->detach_list, &head);
-				}
-			}
-	}
-	rtnl_unlock();
-
-	list_for_each_entry_safe(vport, vport_next, &head, detach_list) {
-		list_del(&vport->detach_list);
-		ovs_dp_detach_port(vport);
-	}
-}
-#endif
-
 /* Called with ovs_mutex. */
 static void __dp_destroy(struct datapath *dp)
 {
-	struct flow_table *table = &dp->table;
 	int i;
 
 	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++) {
@@ -2124,6 +1841,7 @@ static void __dp_destroy(struct datapath *dp)
 				ovs_dp_detach_port(vport);
 	}
 
+	ovs_dp_del_notify(dp, ovs_vport_ovsl(dp, OVSP_LOCAL));
 	list_del_rcu(&dp->list_node);
 
 	/* OVSP_LOCAL is datapath internal port. We need to make sure that
@@ -2131,14 +1849,7 @@ static void __dp_destroy(struct datapath *dp)
 	 */
 	ovs_dp_detach_port(ovs_vport_ovsl(dp, OVSP_LOCAL));
 
-	/* Flush sw_flow in the tables. RCU cb only releases resource
-	 * such as dp, ports and tables. That may avoid some issues
-	 * such as RCU usage warning.
-	 */
-	table_instance_flow_flush(table, ovsl_dereference(table->ti),
-				  ovsl_dereference(table->ufid_ti));
-
-	/* RCU destroy the ports, meters and flow tables. */
+	/* RCU destroy the flow table */
 	call_rcu(&dp->rcu, destroy_dp_rcu);
 }
 
@@ -2262,371 +1973,13 @@ static int ovs_dp_cmd_dump(struct sk_buff *skb, struct netlink_callback *cb)
 	return skb->len;
 }
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-static inline size_t rtnl_fdb_nlmsg_size(void)
-{
-	return NLMSG_ALIGN(sizeof(struct ndmsg)) +
-		nla_total_size(ETH_ALEN) +       /* NDA_LLADDR */
-		nla_total_size(sizeof(u16)) +    /* NDA_VLAN */
-		0;
-}
-
-static int ovs_vport_cmd_newneigh(struct sk_buff *skbn, struct genl_info *info)
-{
-    struct nlattr **a = info->attrs;
-    struct nlmsghdr *nlh;
-    struct ndmsg *ndm;
-    struct sk_buff *skb;
-    struct net *net;
-    struct ovs_header *ovs_header = info->userhdr;
-    u8 mac_addr[ETH_ALEN];
-    int err;
-    struct vport *input_vport;
-    int if_index;
-
-    if (a[OVS_VPORT_ATTR_MAC]) {
-        struct nlattr *mac_attr = a[OVS_VPORT_ATTR_MAC];
-        memcpy(mac_addr, nla_data(mac_attr), nla_len(mac_attr));
-    } else {
-        return -EBADMSG;
-    }
-    net = sock_net(skbn->sk);
-
-    rcu_read_lock();
-    input_vport = lookup_vport(net, ovs_header, a);
-    err = PTR_ERR(input_vport);
-    if (IS_ERR(input_vport))
-        goto error;
-    if (input_vport->dev)
-        if_index = input_vport->dev->ifindex;
-    else {
-        err = -ENETDOWN;
-        goto error;
-    }
-    rcu_read_unlock();
-
-    skb = nlmsg_new(rtnl_fdb_nlmsg_size(), GFP_ATOMIC);
-    nlh = nlmsg_put(skb, 0, 0,  RTM_NEWNEIGH, sizeof(*ndm), 0);
-
-    ndm = nlmsg_data(nlh);
-    ndm->ndm_family  = AF_BRIDGE;
-    ndm->ndm_pad1    = 0;
-    ndm->ndm_pad2    = 0;
-    ndm->ndm_flags   = NTF_SELF;
-    ndm->ndm_type    = 0;
-    ndm->ndm_ifindex = if_index;
-    ndm->ndm_state   = NUD_REACHABLE;
-
-    if (nla_put(skb, NDA_LLADDR, ETH_ALEN, &mac_addr))
-        goto nla_put_failure;
-
-    nlmsg_end(skb, nlh);
-    rtnl_notify(skb, net, 0, RTNLGRP_NEIGH, NULL, GFP_ATOMIC);
-
-    return 0;
-
-nla_put_failure:
-    nlmsg_cancel(skb, nlh);
-    return -EMSGSIZE;
-
-error:
-    rcu_read_unlock();
-    return err;
-}
-
-static int ovs_vport_cmd_delneigh(struct sk_buff *skbn, struct genl_info *info)
-{
-    struct nlattr **a = info->attrs;
-    struct nlmsghdr *nlh;
-    struct ndmsg *ndm;
-    struct sk_buff *skb;
-    struct net *net;
-    struct ovs_header *ovs_header = info->userhdr;
-    u8 mac_addr[ETH_ALEN];
-    int err;
-    struct vport *input_vport;
-    int if_index;
-
-    if (a[OVS_VPORT_ATTR_MAC]) {
-        struct nlattr *mac_attr = a[OVS_VPORT_ATTR_MAC];
-        memcpy(mac_addr, nla_data(mac_attr), nla_len(mac_attr));
-    } else {
-        return -EBADMSG;
-    }
-    net = sock_net(skbn->sk);
-
-    rcu_read_lock();
-    input_vport = lookup_vport(net, ovs_header, a);
-    err = PTR_ERR(input_vport);
-    if (IS_ERR(input_vport))
-        goto error;
-    if (input_vport->dev)
-        if_index = input_vport->dev->ifindex;
-    else {
-        err = -ENETDOWN;
-        goto error;
-    }
-    rcu_read_unlock();
-
-    skb = nlmsg_new(rtnl_fdb_nlmsg_size(), GFP_ATOMIC);
-    nlh = nlmsg_put(skb, 0, 0,  RTM_DELNEIGH, sizeof(*ndm), 0);
-
-    ndm = nlmsg_data(nlh);
-    ndm->ndm_family  = AF_BRIDGE;
-    ndm->ndm_pad1    = 0;
-    ndm->ndm_pad2    = 0;
-    ndm->ndm_flags   = NTF_SELF;
-    ndm->ndm_type    = 0;
-    ndm->ndm_ifindex = if_index;
-    ndm->ndm_state   = NUD_FAILED;
-
-    if (nla_put(skb, NDA_LLADDR, ETH_ALEN, &mac_addr))
-        goto nla_put_failure;
-
-    nlmsg_end(skb, nlh);
-    rtnl_notify(skb, net, 0, RTNLGRP_NEIGH, NULL, GFP_ATOMIC);
-
-    return 0;
-
-nla_put_failure:
-    nlmsg_cancel(skb, nlh);
-    return -EMSGSIZE;
-
-error:
-    rcu_read_unlock();
-    return err;
-}
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
-
-static int ovs_vport_cmd_mcast_fill_msg(struct vport* vport, struct genl_info *info,
-                                        struct pp_am_multicast_event_msg *msg, struct br_ip *group,
-                                        unsigned char *mac)
-{
-    struct nlattr **a = info->attrs;
-    struct nlattr *ip_attr;
-
-    memset(msg, 0, sizeof(struct pp_am_multicast_event_msg));
-    memset(group, 0, sizeof(struct br_ip));
-
-    msg->ifindex = vport->dev->ifindex;
-
-    if (a[OVS_VPORT_ATTR_IPV4]) {
-        ip_attr = a[OVS_VPORT_ATTR_IPV4];
-        memcpy(&msg->ip.ipv4, nla_data(ip_attr), nla_len(ip_attr));
-        msg->ip.eth_proto = htons(ETH_P_IP);
-		group->dst.ip4 = msg->ip.ipv4.s_addr;
-		group->proto = msg->ip.eth_proto;
-    } else if (a[OVS_VPORT_ATTR_IPV6]) {
-        ip_attr = a[OVS_VPORT_ATTR_IPV6];
-        memcpy(&msg->ip.ipv6, nla_data(ip_attr), nla_len(ip_attr));
-        msg->ip.eth_proto = htons(ETH_P_IPV6);
-		group->dst.ip6 = msg->ip.ipv6;
-		group->proto = msg->ip.eth_proto;
-    } else {
-        return -EINVAL;
-    }
-
-	if (a[OVS_VPORT_ATTR_VLAN]) {
-		group->vid = nla_get_u16(a[OVS_VPORT_ATTR_VLAN]);
-	} else {
-		group->vid = 0;
-	}
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	if (a[OVS_VPORT_ATTR_MAC]) {
-		memcpy(mac, nla_data(a[OVS_VPORT_ATTR_MAC]), nla_len(a[OVS_VPORT_ATTR_MAC]));
-	}
-#endif
-
-    return 0;
-}
-
-static int ovs_vport_cmd_addmcastgrp(struct sk_buff *skb, struct genl_info *info)
-{
-    struct pp_am_multicast_event_msg msg;
-    int err = -1;
-    struct vport *vport;
-    struct nlattr **a = info->attrs;
-    struct br_ip group;
-    unsigned char mac[ETH_ALEN];
-
-    ovs_lock();
-
-    vport = lookup_vport(sock_net(skb->sk), info->userhdr, a);
-	err = PTR_ERR(vport);
-	if (IS_ERR(vport))
-        goto err;
-
-    err = ovs_vport_cmd_mcast_fill_msg(vport, info, &msg, &group, mac);
-    if (err)
-        goto err;
-
-    am_port_event(PP_AM_MULTICAST_JOIN, &msg);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-    if (ovs_dp_multicast_add_group)
-        err = ovs_dp_multicast_add_group(vport, &group, mac);
-#endif
-
-err:
-    ovs_unlock();
-    return err;
-}
-
-static int ovs_vport_cmd_delmcastgrp(struct sk_buff *skb, struct genl_info *info)
-{
-    struct pp_am_multicast_event_msg msg;
-    int err = -1;
-    struct vport *vport;
-    struct nlattr **a = info->attrs;
-    struct br_ip group;
-    unsigned char mac[ETH_ALEN];
-
-    ovs_lock();
-
-    vport = lookup_vport(sock_net(skb->sk), info->userhdr, a);
-	err = PTR_ERR(vport);
-	if (IS_ERR(vport))
-        goto err;
-
-    err = ovs_vport_cmd_mcast_fill_msg(vport, info, &msg, &group, mac);
-    if (err)
-        goto err;
-
-    am_port_event(PP_AM_MULTICAST_LEAVE, &msg);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-    if (ovs_dp_multicast_del_group)
-        err = ovs_dp_multicast_del_group(vport, &group, mac);
-#endif
-
-err:
-    ovs_unlock();
-    return err;
-}
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-uint32_t set_vport_flags(struct vport *vport, uint32_t flags)
-{
-	uint32_t old_flags;
-
-	old_flags = vport->flags;
-	vport->flags |= flags;
-
-	return old_flags;
-}
-
-uint32_t del_vport_flags(struct vport *vport, uint32_t flags)
-{
-	uint32_t old_flags;
-
-	old_flags = vport->flags;
-	vport->flags &= ~flags;
-
-	return old_flags;
-}
-
-static int ovs_vport_cmd_set_flags(struct sk_buff *skb, struct genl_info *info)
-{
-	int err = -1;
-	struct vport *vport;
-	struct nlattr **a = info->attrs;
-	uint32_t flags;
-
-	ovs_lock();
-
-	vport = lookup_vport(sock_net(skb->sk), info->userhdr, a);
-	err = PTR_ERR(vport);
-	if (IS_ERR(vport)) {
-		ovs_unlock();
-		return err;
-	}
-
-	if (a[OVS_VPORT_ATTR_FLAGS]) {
-		flags = nla_get_u32(a[OVS_VPORT_ATTR_FLAGS]);
-	} else {
-		flags = 0;
-	}
-
-	set_vport_flags(vport, flags);
-
-	ovs_unlock();
-
-	return 0;
-}
-
-static int ovs_vport_cmd_del_flags(struct sk_buff *skb, struct genl_info *info)
-{
-	int err = -1;
-	struct vport *vport;
-	struct nlattr **a = info->attrs;
-	uint32_t flags;
-
-	ovs_lock();
-
-	vport = lookup_vport(sock_net(skb->sk), info->userhdr, a);
-	err = PTR_ERR(vport);
-	if (IS_ERR(vport)) {
-		ovs_unlock();
-		return err;
-	}
-
-	if (a[OVS_VPORT_ATTR_FLAGS]) {
-		flags = nla_get_u32(a[OVS_VPORT_ATTR_FLAGS]);
-	} else {
-		flags = 0;
-	}
-
-	del_vport_flags(vport, flags);
-
-	ovs_unlock();
-
-	return 0;
-}
-
-static int ovs_vport_cmd_set_carrier(struct sk_buff *skb, struct genl_info *info)
-{
-	int err = -1;
-	struct vport *vport;
-	struct nlattr **a = info->attrs;
-	uint32_t carrier;
-
-	ovs_lock();
-
-	vport = lookup_vport(sock_net(skb->sk), info->userhdr, a);
-	err = PTR_ERR(vport);
-	if (IS_ERR(vport)){
-		ovs_unlock();
-		return err;
-	}
-
-	if (a[OVS_VPORT_ATTR_FLAGS]) {
-		carrier = nla_get_u32(a[OVS_VPORT_ATTR_FLAGS]);
-	} else {
-		ovs_unlock();
-		return -1;
-	}
-	if (carrier) {
-		netif_carrier_on(vport->dev);
-	} else {
-		netif_carrier_off(vport->dev);
-	}
-
-	ovs_unlock();
-
-	return 0;
-}
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
-
 static const struct nla_policy datapath_policy[OVS_DP_ATTR_MAX + 1] = {
 	[OVS_DP_ATTR_NAME] = { .type = NLA_NUL_STRING, .len = IFNAMSIZ - 1 },
 	[OVS_DP_ATTR_UPCALL_PID] = { .type = NLA_U32 },
 	[OVS_DP_ATTR_USER_FEATURES] = { .type = NLA_U32 },
-	[OVS_DP_ATTR_MASKS_CACHE_SIZE] =  NLA_POLICY_RANGE(NLA_U32, 0,
-		PCPU_MIN_UNIT_SIZE / sizeof(struct mask_cache_entry)),
 };
 
-static const struct genl_small_ops dp_datapath_genl_ops[] = {
+static const struct genl_ops dp_datapath_genl_ops[] = {
 	{ .cmd = OVS_DP_CMD_NEW,
 	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
 	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
@@ -2658,8 +2011,8 @@ static struct genl_family dp_datapath_genl_family __ro_after_init = {
 	.policy = datapath_policy,
 	.netnsok = true,
 	.parallel_ops = true,
-	.small_ops = dp_datapath_genl_ops,
-	.n_small_ops = ARRAY_SIZE(dp_datapath_genl_ops),
+	.ops = dp_datapath_genl_ops,
+	.n_ops = ARRAY_SIZE(dp_datapath_genl_ops),
 	.mcgrps = &ovs_dp_datapath_multicast_group,
 	.n_mcgrps = 1,
 	.module = THIS_MODULE,
@@ -2672,7 +2025,6 @@ static int ovs_vport_cmd_fill_info(struct vport *vport, struct sk_buff *skb,
 {
 	struct ovs_header *ovs_header;
 	struct ovs_vport_stats vport_stats;
-	struct net *net_vport;
 	int err;
 
 	ovs_header = genlmsg_put(skb, portid, seq, &dp_vport_genl_family,
@@ -2689,15 +2041,12 @@ static int ovs_vport_cmd_fill_info(struct vport *vport, struct sk_buff *skb,
 	    nla_put_u32(skb, OVS_VPORT_ATTR_IFINDEX, vport->dev->ifindex))
 		goto nla_put_failure;
 
-	rcu_read_lock();
-	net_vport = dev_net_rcu(vport->dev);
-	if (!net_eq(net, net_vport)) {
-		int id = peernet2id_alloc(net, net_vport, GFP_ATOMIC);
+	if (!net_eq(net, dev_net(vport->dev))) {
+		int id = peernet2id_alloc(net, dev_net(vport->dev), gfp);
 
 		if (nla_put_s32(skb, OVS_VPORT_ATTR_NETNSID, id))
-			goto nla_put_failure_unlock;
+			goto nla_put_failure;
 	}
-	rcu_read_unlock();
 
 	ovs_vport_get_stats(vport, &vport_stats);
 	if (nla_put_64bit(skb, OVS_VPORT_ATTR_STATS,
@@ -2715,8 +2064,6 @@ static int ovs_vport_cmd_fill_info(struct vport *vport, struct sk_buff *skb,
 	genlmsg_end(skb, ovs_header);
 	return 0;
 
-nla_put_failure_unlock:
-	rcu_read_unlock();
 nla_put_failure:
 	err = -EMSGSIZE;
 error:
@@ -2792,8 +2139,7 @@ static unsigned int ovs_get_max_headroom(struct datapath *dp)
 	int i;
 
 	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++) {
-		hlist_for_each_entry_rcu(vport, &dp->ports[i], dp_hash_node,
-					 lockdep_ovsl_is_held()) {
+		hlist_for_each_entry_rcu(vport, &dp->ports[i], dp_hash_node) {
 			dev = vport->dev;
 			dev_headroom = netdev_get_fwd_headroom(dev);
 			if (dev_headroom > max_headroom)
@@ -2811,85 +2157,10 @@ static void ovs_update_headroom(struct datapath *dp, unsigned int new_headroom)
 	int i;
 
 	dp->max_headroom = new_headroom;
-	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++) {
-		hlist_for_each_entry_rcu(vport, &dp->ports[i], dp_hash_node,
-					 lockdep_ovsl_is_held())
+	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++)
+		hlist_for_each_entry_rcu(vport, &dp->ports[i], dp_hash_node)
 			netdev_set_rx_headroom(vport->dev, new_headroom);
-	}
 }
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-/* Function to get the vport structure through its bridge name*/
-struct vport* get_vport_by_bridge(struct datapath *dp, const char *bridge)
-{
-	int i;
-
-	for (i = 0; i < DP_VPORT_HASH_BUCKETS; i++) {
-		struct vport *vport;
-		struct hlist_node *n;
-
-		hlist_for_each_entry_safe(vport, n, &dp->ports[i], dp_hash_node) {
-			if (!(strcmp(vport->dev->name, bridge)))
-				return vport;
-		}
-	}
-
-	return NULL;
-}
-
-static int ovs_brcompat_port_setup(struct vport *vport, struct vport_parms *parms){
-	struct vport *br_vport;
-
-	if (!ovs_dp_br_bridge_port_setup) 
-		return -EOPNOTSUPP;
-
-	if (!parms->bridge_name || !*parms->bridge_name)
-			return -EINVAL;
-
-	br_vport = get_vport_by_bridge(vport->dp, parms->bridge_name);
-
-	if (br_vport == NULL)
-		return -EINVAL;
-
-	return ovs_dp_br_bridge_port_setup(br_vport, vport, 1);
-
-	return -EOPNOTSUPP;
-}
-
-static int ovs_dp_brcompat_init(struct vport *vport, struct vport_parms *parms)
-{
-	int err = 0;
-
-	if (vport->port_no == OVSP_LOCAL) {
-		return err;
-	}
-
-	if (parms->type != OVS_VPORT_TYPE_INTERNAL) {
-		err = ovs_brcompat_port_setup(vport, parms);
-	}
-
-	return err;
-}
-
-static int ovs_brcompat_bridge_destroy(struct vport *vport)
-{
-	if (ovs_dp_br_bridge_setup) {
-		return ovs_dp_br_bridge_setup( vport, 0);
-	}
-	return -EOPNOTSUPP;
-}
-
-static int ovs_dp_brcompat_destroy(struct vport *vport)
-{
-	int err = 0;
-
-	if (vport->type == OVS_VPORT_TYPE_INTERNAL) {
-		err = ovs_brcompat_bridge_destroy(vport);
-	}
-
-	return err;
-}
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
 
 static int ovs_vport_cmd_new(struct sk_buff *skb, struct genl_info *info)
 {
@@ -2899,10 +2170,6 @@ static int ovs_vport_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	struct sk_buff *reply;
 	struct vport *vport;
 	struct datapath *dp;
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	char *bridgeName = NULL;
-	struct vport *br;
-#endif
 	unsigned int new_headroom;
 	u32 port_no;
 	int err;
@@ -2912,11 +2179,6 @@ static int ovs_vport_cmd_new(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 	if (a[OVS_VPORT_ATTR_IFINDEX])
 		return -EOPNOTSUPP;
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	if (!!a[OVS_VPORT_ATTR_BRNAME])
-		bridgeName = nla_data(a[OVS_VPORT_ATTR_BRNAME]);
-#endif
 
 	port_no = a[OVS_VPORT_ATTR_PORT_NO]
 		? nla_get_u32(a[OVS_VPORT_ATTR_PORT_NO]) : 0;
@@ -2957,9 +2219,6 @@ restart:
 	parms.dp = dp;
 	parms.port_no = port_no;
 	parms.upcall_portids = a[OVS_VPORT_ATTR_UPCALL_PID];
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	parms.bridge_name = bridgeName;
-#endif
 
 	vport = new_vport(&parms);
 	err = PTR_ERR(vport);
@@ -2969,25 +2228,7 @@ restart:
 		goto exit_unlock_free;
 	}
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	ovs_dp_brcompat_init(vport, &parms);
-	vport->type = parms.type;
-	if (parms.type == OVS_VPORT_TYPE_INTERNAL) {
-		ovs_dp_sysfs_add_bridge(vport->dp, vport);
-	}
-	else{
-		if (!bridgeName || !*bridgeName)
-			goto cont_wo_sysfs;
-
-		br = get_vport_by_bridge(vport->dp, bridgeName);
-
-		if (br == NULL)
-			goto cont_wo_sysfs;
-		ovs_dp_sysfs_add_if(vport, br);
-	}
-
-cont_wo_sysfs:
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
+	ovs_dp_port_add_notify(dp, vport, a);
 	err = ovs_vport_cmd_fill_info(vport, reply, genl_info_net(info),
 				      info->snd_portid, info->snd_seq, 0,
 				      OVS_VPORT_CMD_NEW, GFP_KERNEL);
@@ -3040,7 +2281,6 @@ static int ovs_vport_cmd_set(struct sk_buff *skb, struct genl_info *info)
 			goto exit_unlock_free;
 	}
 
-
 	if (a[OVS_VPORT_ATTR_UPCALL_PID]) {
 		struct nlattr *ids = a[OVS_VPORT_ATTR_UPCALL_PID];
 
@@ -3084,15 +2324,12 @@ static int ovs_vport_cmd_del(struct sk_buff *skb, struct genl_info *info)
 	if (IS_ERR(vport))
 		goto exit_unlock_free;
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	OVS_LOG_DBG("Request to detach port %s (type: %d)\n", vport->dev->name, vport->type);
-#endif
-
 	if (vport->port_no == OVSP_LOCAL) {
 		err = -EINVAL;
 		goto exit_unlock_free;
 	}
 
+	ovs_dp_port_del_notify(vport->dp, vport);
 	err = ovs_vport_cmd_fill_info(vport, reply, genl_info_net(info),
 				      info->snd_portid, info->snd_seq, 0,
 				      OVS_VPORT_CMD_DEL, GFP_KERNEL);
@@ -3104,13 +2341,6 @@ static int ovs_vport_cmd_del(struct sk_buff *skb, struct genl_info *info)
 		update_headroom = true;
 
 	netdev_reset_rx_headroom(vport->dev);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	if (vport->type == OVS_VPORT_TYPE_INTERNAL) {
-		detach_internal_ifaces(vport);
-	}
-	ovs_dp_brcompat_destroy(vport);
-#endif
 	ovs_dp_detach_port(vport);
 
 	if (update_headroom) {
@@ -3129,6 +2359,273 @@ exit_unlock_free:
 	kfree_skb(reply);
 	return err;
 }
+
+/* Register OVS datapath accelerator */
+int ovs_register_accelerator(struct ovs_accel_callback *oac)
+{
+	ovs_lock();
+
+	if (unlikely(rcu_access_pointer(ovs_accel_cb))) {
+		ovs_unlock();
+		return -EEXIST;
+	}
+
+	rcu_assign_pointer(ovs_accel_cb, oac);
+	ovs_unlock();
+	synchronize_srcu(&ovs_accel_cb_sp_rcu);
+	return 0;
+}
+EXPORT_SYMBOL(ovs_register_accelerator);
+
+/* Unregister OVS datapath accelerator */
+void ovs_unregister_accelerator(struct ovs_accel_callback *oac)
+{
+	ovs_lock();
+	rcu_assign_pointer(ovs_accel_cb, NULL);
+	ovs_unlock();
+	synchronize_srcu(&ovs_accel_cb_sp_rcu);
+}
+EXPORT_SYMBOL(ovs_unregister_accelerator);
+
+/* Find datapath flow rule using the key*/
+struct sw_flow *ovs_accel_flow_find(void *dp_inst, struct sw_flow_key *key)
+{
+	struct datapath *dp = dp_inst;
+	struct sw_flow *flow;
+
+	rcu_read_lock();
+	flow = ovs_flow_tbl_lookup(&dp->table, key);
+	rcu_read_unlock();
+
+	return flow;
+}
+EXPORT_SYMBOL(ovs_accel_flow_find);
+
+/* Find datapath flow rule using MAC addresses*/
+struct sw_flow *ovs_accel_flow_find_by_mac(void *dp_inst,
+						struct net_device *indev,
+						struct net_device *outdev,
+						uint8_t *smac, uint8_t *dmac, uint16_t type)
+{
+	struct datapath *dp = dp_inst;
+	struct table_instance *ti;
+	struct sw_flow *flow = NULL;
+	struct sw_flow_actions *sf_acts;
+	const struct nlattr *a;
+	struct vport *vport;
+	bool flow_found = false;
+	int rem;
+	int i;
+
+	rcu_read_lock();
+	ti = rcu_dereference(dp->table.ti);
+
+	for (i = 0; i < ti->n_buckets; i++) {
+		struct hlist_head *head =  &ti->buckets[i];
+		struct hlist_node *n;
+
+		if (unlikely(!head))
+			continue;
+
+		hlist_for_each_entry_safe(flow, n, head,
+				flow_table.node[ti->node_ver]) {
+			if ((flow->key.eth.type == type) &&
+			     ether_addr_equal(flow->key.eth.src, smac) &&
+			     ether_addr_equal(flow->key.eth.dst, dmac)) {
+				flow_found = true;
+				goto found;
+			}
+		}
+	}
+found:
+	if (!flow_found) {
+		rcu_read_unlock();
+		return NULL;
+	}
+
+	/*
+	 * Flow is found, check if ingress port matches indev
+	 */
+	if (!indev) {
+		goto check_outdev;
+	}
+
+	vport = ovs_vport_ovsl_rcu(dp, flow->key.phy.in_port);
+	if (!vport || (indev != vport->dev)) {
+		rcu_read_unlock();
+		return NULL;
+	}
+
+check_outdev:
+	/*
+	 * if outdev is NULL, then the API is called
+	 * to find the flow only
+	 */
+	if (!outdev) {
+		rcu_read_unlock();
+		return flow;
+	}
+
+	/*
+	 * Flow is found, check if output action is outdev
+	 */
+	flow_found = false;
+	sf_acts = rcu_dereference(flow->sf_acts);
+	for (a = sf_acts->actions, rem = sf_acts->actions_len; rem > 0;
+			a = nla_next(a, &rem)) {
+		int port_no;
+
+		if (nla_type(a) != OVS_ACTION_ATTR_OUTPUT)
+			continue;
+
+		port_no = nla_get_u32(a);
+		vport = ovs_vport_ovsl_rcu(dp, port_no);
+
+		if (vport && (outdev == vport->dev)) {
+			flow_found = true;
+		}
+	}
+
+	if (!flow_found)
+		flow = NULL;
+
+	rcu_read_unlock();
+	return flow;
+}
+EXPORT_SYMBOL(ovs_accel_flow_find_by_mac);
+
+/* Update flow rule statistics */
+int ovs_accel_flow_stats_update(void *dp_inst, void *out_vport,
+				 struct sw_flow_key *key, int pkts, int bytes)
+{
+	struct datapath *dp = dp_inst;
+	struct sw_flow_stats *stats;
+	struct sw_flow *flow;
+	struct dp_stats_percpu *dp_stats;
+	int node = numa_node_id();
+	u64 *stats_counter;
+	u32 n_mask_hit;
+
+	rcu_read_lock();
+	flow = ovs_flow_tbl_lookup_stats(&dp->table, key, &n_mask_hit);
+	if (!flow) {
+		rcu_read_unlock();
+		return -EINVAL;
+	}
+
+	/* Update node specific statistics, if memory is not allocated
+	 * for this node then update in 0 node
+	 */
+	stats = rcu_dereference(flow->stats[node]);
+	if (unlikely(!stats))
+		stats = rcu_dereference(flow->stats[0]);
+
+	rcu_read_unlock();
+
+	spin_lock_bh(&stats->lock);
+	stats->used = jiffies;
+	stats->packet_count += pkts;
+	stats->byte_count += bytes;
+
+	/* Update datapath statistics, only hit count should be updated here,
+	 * miss count is taken care by datapath.
+	 * n_mask_hit and stats_counter are updated per packet, whereas
+	 * stats_counter will match the number of packets processed in datapath
+	 * n_mask_hit is updated number of packets times the total masks that
+	 * are processed.  Datapath flows are now accelerated and this API is
+	 * called to update flow statistics, datpath statistics should use
+	 * number of packets.
+	 */
+	dp_stats = this_cpu_ptr(dp->stats_percpu);
+	stats_counter = &dp_stats->n_hit;
+
+	u64_stats_update_begin(&dp_stats->syncp);
+	(*stats_counter) += pkts;
+	dp_stats->n_mask_hit += n_mask_hit * pkts;
+	u64_stats_update_end(&dp_stats->syncp);
+
+	spin_unlock_bh(&stats->lock);
+	return 0;
+}
+EXPORT_SYMBOL(ovs_accel_flow_stats_update);
+
+/* Find netdev using vport number */
+struct net_device *ovs_accel_dev_find(void *dp_inst, int vport_no)
+{
+	struct datapath *dp = dp_inst;
+	struct net_device *dev;
+	struct vport *vport;
+
+	rcu_read_lock();
+
+	vport = ovs_vport_rcu(dp, vport_no);
+	if (!vport) {
+		rcu_read_unlock();
+		return NULL;
+	}
+
+	dev = vport->dev;
+	rcu_read_unlock();
+	return dev;
+}
+EXPORT_SYMBOL(ovs_accel_dev_find);
+
+/* Find egress interface using key and skb */
+struct net_device *ovs_accel_egress_dev_find(void *dp_inst,
+					     struct sw_flow_key *key,
+					     struct sk_buff *skb)
+{
+	struct datapath *dp = dp_inst;
+	struct sw_flow *flow;
+	struct sw_flow_actions *sf_acts;
+	struct net_device *dev;
+	const struct nlattr *a;
+	int rem;
+	int egress_cnt = 0;
+
+	rcu_read_lock();
+	flow = ovs_accel_flow_find(dp_inst, key);
+	if (unlikely(!flow))
+		goto done;
+
+	sf_acts = rcu_dereference(flow->sf_acts);
+	for (a = sf_acts->actions, rem = sf_acts->actions_len; rem > 0;
+			     a = nla_next(a, &rem)) {
+		struct vport *vport;
+		int port_no;
+
+		switch (nla_type(a)) {
+		case OVS_ACTION_ATTR_OUTPUT:
+			port_no = nla_get_u32(a);
+			vport = ovs_vport_ovsl_rcu(dp, port_no);
+
+			/*
+			 * Avoid offloading flows with internal port as egress port
+			 */
+			if (!vport || (vport->ops->type == OVS_VPORT_TYPE_INTERNAL)) {
+				goto done;
+			}
+
+			dev = vport->dev;
+			egress_cnt++;
+		}
+	}
+
+	/*
+	 * Return dev only if flow is not a broadcast i.e.
+	 * there is only one egress interface for the flow
+	 */
+	if (egress_cnt == 1) {
+		dev_hold(dev);
+		rcu_read_unlock();
+		return dev;
+	}
+
+done:
+	rcu_read_unlock();
+	return NULL;
+}
+EXPORT_SYMBOL(ovs_accel_egress_dev_find);
 
 static int ovs_vport_cmd_get(struct sk_buff *skb, struct genl_info *info)
 {
@@ -3202,23 +2699,6 @@ out:
 	return skb->len;
 }
 
-static void ovs_dp_masks_rebalance(struct work_struct *work)
-{
-	struct ovs_net *ovs_net = container_of(work, struct ovs_net,
-					       masks_rebalance.work);
-	struct datapath *dp;
-
-	ovs_lock();
-
-	list_for_each_entry(dp, &ovs_net->dps, list_node)
-		ovs_flow_masks_rebalance(&dp->table);
-
-	ovs_unlock();
-
-	schedule_delayed_work(&ovs_net->masks_rebalance,
-			      msecs_to_jiffies(DP_MASKS_REBALANCE_INTERVAL));
-}
-
 static const struct nla_policy vport_policy[OVS_VPORT_ATTR_MAX + 1] = {
 	[OVS_VPORT_ATTR_NAME] = { .type = NLA_NUL_STRING, .len = IFNAMSIZ - 1 },
 	[OVS_VPORT_ATTR_STATS] = { .len = sizeof(struct ovs_vport_stats) },
@@ -3228,18 +2708,9 @@ static const struct nla_policy vport_policy[OVS_VPORT_ATTR_MAX + 1] = {
 	[OVS_VPORT_ATTR_OPTIONS] = { .type = NLA_NESTED },
 	[OVS_VPORT_ATTR_IFINDEX] = { .type = NLA_U32 },
 	[OVS_VPORT_ATTR_NETNSID] = { .type = NLA_S32 },
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	[OVS_VPORT_ATTR_MAC] = { .type = NLA_UNSPEC },
-#endif
-	[OVS_VPORT_ATTR_IPV4] = { .type = NLA_UNSPEC },
-	[OVS_VPORT_ATTR_IPV6] = { .type = NLA_UNSPEC },
-	[OVS_VPORT_ATTR_VLAN] = { .type = NLA_U16 },
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	[OVS_VPORT_ATTR_FLAGS] = { .type = NLA_U32 },
-#endif
 };
 
-static const struct genl_small_ops dp_vport_genl_ops[] = {
+static const struct genl_ops dp_vport_genl_ops[] = {
 	{ .cmd = OVS_VPORT_CMD_NEW,
 	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
 	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
@@ -3261,55 +2732,6 @@ static const struct genl_small_ops dp_vport_genl_ops[] = {
 	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
 	  .doit = ovs_vport_cmd_set,
 	},
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	{ .cmd = OVS_VPORT_CMD_NEWNEIGH,
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
-	  .doit = ovs_vport_cmd_newneigh,
-	},
-	{ .cmd = OVS_VPORT_CMD_DELNEIGH,
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-	  .flags = GENL_UNS_ADMIN_PERM, /* Requires CAP_NET_ADMIN privilege. */
-	  .doit = ovs_vport_cmd_delneigh,
-	},
-#endif
-	{ .cmd = OVS_VPORT_CMD_ADDMCASTGRP,
-#ifdef HAVE_GENL_VALIDATE_FLAGS
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-#endif
-	  .flags = 0,		    /* OK for unprivileged users. */
-	  .doit = ovs_vport_cmd_addmcastgrp,
-	},
-	{ .cmd = OVS_VPORT_CMD_DELMCASTGRP,
-#ifdef HAVE_GENL_VALIDATE_FLAGS
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-#endif
-	  .flags = 0,		    /* OK for unprivileged users. */
-	  .doit = ovs_vport_cmd_delmcastgrp,
-	},
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	{ .cmd = OVS_VPORT_CMD_SET_FLAGS,
-#ifdef HAVE_GENL_VALIDATE_FLAGS
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-#endif
-	  .flags = 0,		    /* OK for unprivileged users. */
-	  .doit = ovs_vport_cmd_set_flags,
-	},
-	{ .cmd = OVS_VPORT_CMD_DEL_FLAGS,
-#ifdef HAVE_GENL_VALIDATE_FLAGS
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-#endif
-	  .flags = 0,		    /* OK for unprivileged users. */
-	  .doit = ovs_vport_cmd_del_flags,
-	},
-	{ .cmd = OVS_VPORT_CMD_SET_CARRIER,
-#ifdef HAVE_GENL_VALIDATE_FLAGS
-	  .validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
-#endif
-	  .flags = 0,		    /* OK for unprivileged users. */
-	  .doit = ovs_vport_cmd_set_carrier,
-	},
-#endif /* CONFIG_OPENVSWITCH_BRCOMPAT */
 };
 
 struct genl_family dp_vport_genl_family __ro_after_init = {
@@ -3320,8 +2742,8 @@ struct genl_family dp_vport_genl_family __ro_after_init = {
 	.policy = vport_policy,
 	.netnsok = true,
 	.parallel_ops = true,
-	.small_ops = dp_vport_genl_ops,
-	.n_small_ops = ARRAY_SIZE(dp_vport_genl_ops),
+	.ops = dp_vport_genl_ops,
+	.n_ops = ARRAY_SIZE(dp_vport_genl_ops),
 	.mcgrps = &ovs_dp_vport_multicast_group,
 	.n_mcgrps = 1,
 	.module = THIS_MODULE,
@@ -3368,19 +2790,10 @@ error:
 static int __net_init ovs_init_net(struct net *net)
 {
 	struct ovs_net *ovs_net = net_generic(net, ovs_net_id);
-	int err;
 
 	INIT_LIST_HEAD(&ovs_net->dps);
 	INIT_WORK(&ovs_net->dp_notify_work, ovs_dp_notify_wq);
-	INIT_DELAYED_WORK(&ovs_net->masks_rebalance, ovs_dp_masks_rebalance);
-
-	err = ovs_ct_init(net);
-	if (err)
-		return err;
-
-	schedule_delayed_work(&ovs_net->masks_rebalance,
-			      msecs_to_jiffies(DP_MASKS_REBALANCE_INTERVAL));
-	return 0;
+	return ovs_ct_init(net);
 }
 
 static void __net_exit list_vports_from_net(struct net *net, struct net *dnet,
@@ -3434,7 +2847,6 @@ static void __net_exit ovs_exit_net(struct net *dnet)
 
 	ovs_unlock();
 
-	cancel_delayed_work_sync(&ovs_net->masks_rebalance);
 	cancel_work_sync(&ovs_net->dp_notify_work);
 }
 
@@ -3449,10 +2861,11 @@ static int __init dp_init(void)
 {
 	int err;
 
-	BUILD_BUG_ON(sizeof(struct ovs_skb_cb) >
-		     sizeof_field(struct sk_buff, cb));
+	BUILD_BUG_ON(sizeof(struct ovs_skb_cb) > FIELD_SIZEOF(struct sk_buff, cb));
 
 	pr_info("Open vSwitch switching datapath\n");
+
+	init_srcu_struct(&ovs_accel_cb_sp_rcu);
 
 	err = action_fifos_init();
 	if (err)
@@ -3503,6 +2916,7 @@ error_unreg_rtnl_link:
 error_action_fifos_exit:
 	action_fifos_exit();
 error:
+	cleanup_srcu_struct(&ovs_accel_cb_sp_rcu);
 	return err;
 }
 

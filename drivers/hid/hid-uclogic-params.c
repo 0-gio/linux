@@ -21,8 +21,7 @@
 #include <asm/unaligned.h>
 
 /**
- * uclogic_params_pen_inrange_to_str() - Convert a pen in-range reporting type
- *                                       to a string.
+ * Convert a pen in-range reporting type to a string.
  *
  * @inrange:	The in-range reporting type to convert.
  *
@@ -93,7 +92,7 @@ static int uclogic_params_get_str_desc(__u8 **pbuf, struct hid_device *hdev,
 		goto cleanup;
 	} else if (rc < 0) {
 		hid_err(hdev,
-			"failed retrieving string descriptor #%u: %d\n",
+			"failed retrieving string descriptor #%hhu: %d\n",
 			idx, rc);
 		goto cleanup;
 	}
@@ -521,8 +520,7 @@ void uclogic_params_cleanup(struct uclogic_params *params)
 }
 
 /**
- * uclogic_params_get_desc() - Get a replacement report descriptor for a
- *                             tablet's interface.
+ * Get a replacement report descriptor for a tablet's interface.
  *
  * @params:	The parameters of a tablet interface to get report
  *		descriptor for. Cannot be NULL.
@@ -695,7 +693,7 @@ static void uclogic_params_init_with_pen_unused(struct uclogic_params *params)
 }
 
 /**
- * uclogic_params_huion_init() - initialize a Huion tablet interface and discover
+ * uclogic_params_init() - initialize a Huion tablet interface and discover
  * its parameters.
  *
  * @params:	Parameters to fill in (to be cleaned with
@@ -988,7 +986,7 @@ int uclogic_params_init(struct uclogic_params *params,
 			}
 			break;
 		}
-		fallthrough;
+		/* FALL THROUGH */
 	case VID_PID(USB_VENDOR_ID_HUION,
 		     USB_DEVICE_ID_HUION_TABLET):
 	case VID_PID(USB_VENDOR_ID_HUION,
@@ -1059,8 +1057,6 @@ int uclogic_params_init(struct uclogic_params *params,
 			uclogic_params_init_with_pen_unused(&p);
 		}
 		break;
-	case VID_PID(USB_VENDOR_ID_TRUST,
-		     USB_DEVICE_ID_TRUST_PANORA_TABLET):
 	case VID_PID(USB_VENDOR_ID_UGEE,
 		     USB_DEVICE_ID_UGEE_TABLET_G5):
 		/* Ignore non-pen interfaces */

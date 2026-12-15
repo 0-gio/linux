@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <net/sock.h>
+#include <linux/of.h>
 
 #include "qrtr.h"
 
@@ -50,23 +51,24 @@ static int qcom_mhi_qrtr_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
 	struct qrtr_mhi_dev *qdev = container_of(ep, struct qrtr_mhi_dev, ep);
 	int rc;
 
-	if (skb->sk)
-		sock_hold(skb->sk);
-
 	rc = skb_linearize(skb);
 	if (rc)
 		goto free_skb;
 
+	if (skb->sk)
+		sock_hold(skb->sk);
+
 	rc = mhi_queue_skb(qdev->mhi_dev, DMA_TO_DEVICE, skb, skb->len,
 			   MHI_EOT);
-	if (rc)
+	if (rc) {
+		if (skb->sk)
+			sock_put(skb->sk);
 		goto free_skb;
+	}
 
 	return rc;
 
 free_skb:
-	if (skb->sk)
-		sock_put(skb->sk);
 	kfree_skb(skb);
 
 	return rc;
@@ -76,6 +78,7 @@ static int qcom_mhi_qrtr_probe(struct mhi_device *mhi_dev,
 			       const struct mhi_device_id *id)
 {
 	struct qrtr_mhi_dev *qdev;
+	u32 net_id;
 	int rc;
 
 	qdev = devm_kzalloc(&mhi_dev->dev, sizeof(*qdev), GFP_KERNEL);
@@ -86,17 +89,14 @@ static int qcom_mhi_qrtr_probe(struct mhi_device *mhi_dev,
 	qdev->dev = &mhi_dev->dev;
 	qdev->ep.xmit = qcom_mhi_qrtr_send;
 
+	rc = of_property_read_u32(mhi_dev->dev.of_node, "qcom,net-id", &net_id);
+	if (rc < 0)
+		net_id = QRTR_EP_NET_ID_AUTO;
+
 	dev_set_drvdata(&mhi_dev->dev, qdev);
-	rc = qrtr_endpoint_register(&qdev->ep, QRTR_EP_NID_AUTO);
+	rc = qrtr_endpoint_register(&qdev->ep, net_id);
 	if (rc)
 		return rc;
-
-	/* start channels */
-	rc = mhi_prepare_for_transfer(mhi_dev);
-	if (rc) {
-		qrtr_endpoint_unregister(&qdev->ep);
-		return rc;
-	}
 
 	dev_dbg(qdev->dev, "Qualcomm MHI QRTR driver probed\n");
 
@@ -108,7 +108,6 @@ static void qcom_mhi_qrtr_remove(struct mhi_device *mhi_dev)
 	struct qrtr_mhi_dev *qdev = dev_get_drvdata(&mhi_dev->dev);
 
 	qrtr_endpoint_unregister(&qdev->ep);
-	mhi_unprepare_from_transfer(mhi_dev);
 	dev_set_drvdata(&mhi_dev->dev, NULL);
 }
 

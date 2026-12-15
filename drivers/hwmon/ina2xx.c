@@ -4,23 +4,19 @@
  *
  * INA219:
  * Zero Drift Bi-Directional Current/Power Monitor with I2C Interface
- * Datasheet: https://www.ti.com/product/ina219
+ * Datasheet: http://www.ti.com/product/ina219
  *
  * INA220:
  * Bi-Directional Current/Power Monitor with I2C Interface
- * Datasheet: https://www.ti.com/product/ina220
+ * Datasheet: http://www.ti.com/product/ina220
  *
  * INA226:
  * Bi-Directional Current/Power Monitor with I2C Interface
- * Datasheet: https://www.ti.com/product/ina226
+ * Datasheet: http://www.ti.com/product/ina226
  *
  * INA230:
  * Bi-directional Current/Power Monitor with I2C Interface
- * Datasheet: https://www.ti.com/product/ina230
- *
- * INA232:
- * Bi-directional Current/Power Monitor with I2C Interface
- * Datasheet: http://www.ti.com/product/ina232
+ * Datasheet: http://www.ti.com/product/ina230
  *
  * INA234:
  * Bi-directional Current/Power Monitor with I2C Interface
@@ -29,6 +25,8 @@
  * Copyright (C) 2012 Lothar Felten <lothar.felten@gmail.com>
  * Thanks to Jan Volkering
  */
+
+#define pr_fmt(fmt) "ina2xx: " fmt
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -45,7 +43,8 @@
 #include <linux/util_macros.h>
 #include <linux/regmap.h>
 #include <linux/interrupt.h>
-#include <linux/gpio/consumer.h>
+#include <linux/of_irq.h>
+#include <linux/platform_device.h>
 
 #include <linux/platform_data/ina2xx.h>
 
@@ -64,17 +63,21 @@
 #define INA226_ALERT_LIMIT		0x07
 #define INA226_DIE_ID			0xFF
 
-/* INA23X register definitions */
-#define INA232_MANUFACTURER_ID		0x3E
-#define INA234_DEVICE_ID		0x3F
+/* INA234 register definitions */
+#define INA23X_MANUFACTURER_ID		0x3E
+#define INA23X_DEVICE_ID		0x3F
 
-/* Highest register address being used by the driver */
-#define INA219_MAX_REGISTER		INA2XX_CALIBRATION
-#define INA226_MAX_REGISTER		INA226_ALERT_LIMIT
+/* register count */
+#define INA219_REGISTERS		6
+#define INA226_REGISTERS		8
+#define ina236_REGISTERS		8
+#define INA234_REGISTERS		9
+
+#define INA2XX_MAX_REGISTERS		9
 
 /* settings - depend on use case */
 #define INA219_CONFIG_DEFAULT		0x399F	/* PGA=8 */
-#define INA226_CONFIG_DEFAULT		0x4527	/* averages=16 */
+#define INA226_CONFIG_DEFAULT		0x40DF	/* avg=1, ct=588us, adc=81.92mV, enob=15.1 */
 
 /* worst case is 68.10 ms (~14.6Hz, ina219) */
 #define INA2XX_CONVERSION_RATE		15
@@ -89,71 +92,24 @@
 #define INA226_SHIFT_AVG(val)		((val) << 9)
 
 /* bit number of alert functions in Mask/Enable Register */
+#define INA226_MAX_ALERT_BIT		16
 #define INA226_SHUNT_OVER_VOLTAGE_BIT	15
 #define INA226_SHUNT_UNDER_VOLTAGE_BIT	14
 #define INA226_BUS_OVER_VOLTAGE_BIT	13
 #define INA226_BUS_UNDER_VOLTAGE_BIT	12
 #define INA226_POWER_OVER_LIMIT_BIT	11
 
-#define INA226_ALERT_SHIFT		11
-#define INA226_ALERT_BIT_OFFSET(n)	((n) - INA226_ALERT_SHIFT)
-
-struct ina226_alert_info {
-	const char *name;
-	enum hwmon_sensor_types type;
-	u32 attr;
-	int channel;
-};
-
-static const struct ina226_alert_info ina226_alert_info_table[] = {
-	[INA226_ALERT_BIT_OFFSET(INA226_POWER_OVER_LIMIT_BIT)] = {
-		.name = "Power overlimit",
-		.type = hwmon_power,
-		.attr = hwmon_power_crit_alarm,
-		.channel = 0,
-	},
-	[INA226_ALERT_BIT_OFFSET(INA226_BUS_UNDER_VOLTAGE_BIT)] = {
-		.name = "Bus undervoltage",
-		.type = hwmon_in,
-		.attr = hwmon_in_lcrit_alarm,
-		.channel = 1,
-	},
-	[INA226_ALERT_BIT_OFFSET(INA226_BUS_OVER_VOLTAGE_BIT)] = {
-		.name = "Bus overvoltage",
-		.type = hwmon_in,
-		.attr = hwmon_in_crit_alarm,
-		.channel = 1,
-	},
-	[INA226_ALERT_BIT_OFFSET(INA226_SHUNT_UNDER_VOLTAGE_BIT)] = {
-		.name = "Shunt undervoltage",
-		.type = hwmon_in,
-		.attr = hwmon_in_lcrit_alarm,
-		.channel = 0,
-	},
-	[INA226_ALERT_BIT_OFFSET(INA226_SHUNT_OVER_VOLTAGE_BIT)] = {
-		.name = "Shunt overvoltage",
-		.type = hwmon_in,
-		.attr = hwmon_in_crit_alarm,
-		.channel = 0,
-	},
-};
-
-static int ina226_alert_info_to_bit(const struct ina226_alert_info *alert_info)
-{
-	return alert_info - ina226_alert_info_table + INA226_ALERT_SHIFT;
-}
-
-static const struct ina226_alert_info *ina226_alert_bit_to_info(int bit)
-{
-	return &ina226_alert_info_table[bit - INA226_ALERT_SHIFT];
-}
+#define ALERT_TYPE_OFFSET		10
+static char *alert_type[] = { "Unknown alert type",
+			      "Power overlimit",
+			      "Bus undervoltage",
+			      "Bus overvoltage",
+			      "Shunt undervoltage",
+			      "Shunt overvoltage" };
 
 /* bit mask for alert config bits of Mask/Enable Register */
-#define INA226_ALERT_LATCH_ENABLE	BIT(0)
+#define INA226_ALERT_CONFIG_MASK	0xFC00
 #define INA226_ALERT_FUNCTION_FLAG	BIT(4)
-#define INA226_ALERT_ENABLE_MASK	0xFC00
-#define INA226_ALERT_CONFIG_MASK	\
-	(INA226_ALERT_ENABLE_MASK | INA226_ALERT_LATCH_ENABLE)
 
 /* common attrs, ina226 attrs and NULL */
 #define INA2XX_MAX_ATTRIBUTE_GROUPS	3
@@ -169,12 +125,12 @@ static struct regmap_config ina2xx_regmap_config = {
 	.val_bits = 16,
 };
 
-enum ina2xx_ids { ina219, ina226, ina232, ina234, ina236 };
+enum ina2xx_ids { ina219, ina226, ina234, ina236 };
 
 struct ina2xx_config {
 	u16 config_default;
 	int calibration_value;
-	int max_register;
+	int registers;
 	int shunt_div;
 	int shunt_voltage_shift;
 	int bus_voltage_shift;
@@ -192,21 +148,17 @@ struct ina2xx_data {
 	struct mutex config_lock;
 	struct regmap *regmap;
 	enum ina2xx_ids chip;
-	const struct ina226_alert_info *alert_info;
+	int alert_type;
+	int alert_irq;
 
 	const struct attribute_group *groups[INA2XX_MAX_ATTRIBUTE_GROUPS];
-	struct i2c_client *client;
-	struct device *hwmon_dev;
-
-	unsigned int alarm_latch;
-	struct delayed_work unlatch_alarm_dwork;
 };
 
 static const struct ina2xx_config ina2xx_config[] = {
 	[ina219] = {
 		.config_default = INA219_CONFIG_DEFAULT,
 		.calibration_value = 4096,
-		.max_register = INA219_MAX_REGISTER,
+		.registers = INA219_REGISTERS,
 		.shunt_div = 100,
 		.bus_voltage_shift = 3,
 		.bus_voltage_lsb = 4000,
@@ -215,24 +167,16 @@ static const struct ina2xx_config ina2xx_config[] = {
 	[ina226] = {
 		.config_default = INA226_CONFIG_DEFAULT,
 		.calibration_value = 2048,
-		.max_register = INA226_MAX_REGISTER,
+		.registers = INA226_REGISTERS,
 		.shunt_div = 400,
 		.bus_voltage_shift = 0,
 		.bus_voltage_lsb = 1250,
 		.power_lsb_factor = 25,
 	},
-	[ina232] = {
-		.config_default = INA226_CONFIG_DEFAULT,
-		.calibration_value = 2048,
-		.max_register = INA226_MAX_REGISTER,
-		.shunt_div = 400,
-		.bus_voltage_lsb = 1600,
-		.power_lsb_factor = 32,
-	},
 	[ina234] = {
 		.config_default = INA226_CONFIG_DEFAULT,
 		.calibration_value = 2048,
-		.max_register = INA226_MAX_REGISTER,
+		.registers = INA234_REGISTERS,
 		.shunt_div = 25,
 		.shunt_voltage_shift = 4,
 		.bus_voltage_shift = 4,
@@ -243,7 +187,7 @@ static const struct ina2xx_config ina2xx_config[] = {
 	[ina236] = {
 		.config_default = INA226_CONFIG_DEFAULT,
 		.calibration_value = 2048,
-		.max_register = INA226_MAX_REGISTER,
+		.registers = ina236_REGISTERS,
 		.shunt_div = 400,
 		.bus_voltage_shift = 0,
 		.bus_voltage_lsb = 1600,
@@ -255,7 +199,7 @@ static const struct ina2xx_config ina2xx_config[] = {
  * Available averaging rates for ina226. The indices correspond with
  * the bit values expected by the chip (according to the ina226 datasheet,
  * table 3 AVG bit settings, found at
- * https://www.ti.com/lit/ds/symlink/ina226.pdf.
+ * http://www.ti.com/lit/ds/symlink/ina226.pdf.
  */
 static const int ina226_avg_tab[] = { 1, 4, 16, 64, 128, 256, 512, 1024 };
 
@@ -303,17 +247,9 @@ static int ina2xx_calibrate(struct ina2xx_data *data)
  */
 static int ina2xx_init(struct ina2xx_data *data)
 {
-	int ret;
-
-	/* Reset and clear alerts */
-	ret = regmap_clear_bits(data->regmap, INA226_MASK_ENABLE,
-				INA226_ALERT_CONFIG_MASK);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(data->regmap, INA2XX_CONFIG,
-			   data->config->config_default);
-	if (ret)
+	int ret = regmap_write(data->regmap, INA2XX_CONFIG,
+			       data->config->config_default);
+	if (ret < 0)
 		return ret;
 
 	return ina2xx_calibrate(data);
@@ -427,7 +363,8 @@ static ssize_t ina2xx_value_show(struct device *dev,
 	if (err < 0)
 		return err;
 
-	return sysfs_emit(buf, "%d\n", ina2xx_get_value(data, attr->index, regval));
+	return snprintf(buf, PAGE_SIZE, "%d\n",
+			ina2xx_get_value(data, attr->index, regval));
 }
 
 static int ina226_reg_to_alert(struct ina2xx_data *data, u8 bit, u16 regval)
@@ -481,6 +418,41 @@ static s16 ina226_alert_to_reg(struct ina2xx_data *data, u8 bit, int val)
 	}
 }
 
+static int ina226_set_alert(struct ina2xx_data *data, u8 bit, int val)
+{
+	int ret;
+
+	/*
+	 * Clear all alerts first to avoid accidentally triggering ALERT pin
+	 * due to register write sequence. Then, only enable the alert
+	 * if the value is non-zero.
+	 */
+	mutex_lock(&data->config_lock);
+	ret = regmap_update_bits(data->regmap, INA226_MASK_ENABLE,
+				 INA226_ALERT_CONFIG_MASK, 0);
+	if (ret < 0)
+		goto abort;
+
+	ret = regmap_write(data->regmap, INA226_ALERT_LIMIT,
+			   ina226_alert_to_reg(data, bit, val));
+	if (ret < 0)
+		goto abort;
+
+	if (val != 0) {
+		ret = regmap_update_bits(data->regmap, INA226_MASK_ENABLE,
+					 INA226_ALERT_CONFIG_MASK,
+					 BIT(bit));
+		if (ret < 0)
+			goto abort;
+	}
+
+	data->alert_type = bit;
+
+abort:
+	mutex_unlock(&data->config_lock);
+	return ret;
+}
+
 static ssize_t ina226_alert_show(struct device *dev,
 				 struct device_attribute *da, char *buf)
 {
@@ -502,7 +474,7 @@ static ssize_t ina226_alert_show(struct device *dev,
 		val = ina226_reg_to_alert(data, attr->index, regval);
 	}
 
-	ret = sysfs_emit(buf, "%d\n", val);
+	ret = snprintf(buf, PAGE_SIZE, "%d\n", val);
 abort:
 	mutex_unlock(&data->config_lock);
 	return ret;
@@ -521,56 +493,12 @@ static ssize_t ina226_alert_store(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	/*
-	 * Clear all alerts first to avoid accidentally triggering ALERT pin
-	 * due to register write sequence. Then, only enable the alert
-	 * if the value is non-zero.
-	 */
-	mutex_lock(&data->config_lock);
-	ret = regmap_update_bits(data->regmap, INA226_MASK_ENABLE,
-				 INA226_ALERT_CONFIG_MASK, 0);
-	if (ret < 0)
-		goto abort;
+	ret = ina226_set_alert(data, attr->index, val);
 
-	ret = regmap_write(data->regmap, INA226_ALERT_LIMIT,
-			   ina226_alert_to_reg(data, attr->index, val));
-	if (ret < 0)
-		goto abort;
+	if (ret == 0)
+		ret = count;
 
-	if (val != 0) {
-		ret = regmap_update_bits(data->regmap, INA226_MASK_ENABLE,
-					 INA226_ALERT_CONFIG_MASK,
-					 BIT(attr->index) | INA226_ALERT_LATCH_ENABLE);
-		if (ret < 0)
-			goto abort;
-	}
-
-	ret = count;
-
-	data->alert_info = NULL;
-	cancel_delayed_work(&data->unlatch_alarm_dwork);
-abort:
-	mutex_unlock(&data->config_lock);
 	return ret;
-}
-
-static const struct ina226_alert_info *ina226_read_alert_info(struct ina2xx_data *data)
-{
-	unsigned int regval;
-	int ret, alert_bit;
-
-	ret = regmap_read(data->regmap, INA226_MASK_ENABLE, &regval);
-	if (ret)
-		return NULL;
-
-	if ((regval & INA226_ALERT_FUNCTION_FLAG) == 0)
-		return NULL;
-
-	alert_bit = ffs(regval & INA226_ALERT_ENABLE_MASK);
-	if (!alert_bit--)
-		return NULL;
-
-	return ina226_alert_bit_to_info(alert_bit);
 }
 
 static ssize_t ina226_alarm_show(struct device *dev,
@@ -578,85 +506,59 @@ static ssize_t ina226_alarm_show(struct device *dev,
 {
 	struct sensor_device_attribute *attr = to_sensor_dev_attr(da);
 	struct ina2xx_data *data = dev_get_drvdata(dev);
-	const struct ina226_alert_info *alert_info;
-	int alarm_active;
-
-	mutex_lock(&data->config_lock);
-	alert_info = data->alert_info ?: ina226_read_alert_info(data);
-	alarm_active = ina226_alert_bit_to_info(attr->index) == alert_info;
-	mutex_unlock(&data->config_lock);
-
-	return sysfs_emit(buf, "%d\n", alarm_active);
-}
-
-static irqreturn_t ina226_isr(int irq, void *device)
-{
-	/* Defer everything to thread */
-	return IRQ_WAKE_THREAD;
-}
-
-static void ina226_unlatch_alarm(struct work_struct *work)
-{
-	struct ina2xx_data *data = container_of(to_delayed_work(work),
-			struct ina2xx_data, unlatch_alarm_dwork);
-	struct i2c_client *client = data->client;
+	int regval;
+	int alarm = 0;
 	int ret;
 
-	mutex_lock(&data->config_lock);
-	if (data->alert_info) {
-		dev_dbg(&client->dev, "Unlatching %s alarm\n", data->alert_info->name);
+	ret = regmap_read(data->regmap, INA226_MASK_ENABLE, &regval);
+	if (ret)
+		return ret;
 
-		/* Re-enable alert irq */
-		ret = regmap_update_bits(data->regmap, INA226_MASK_ENABLE,
-					 INA226_ALERT_CONFIG_MASK,
-					 BIT(ina226_alert_info_to_bit(data->alert_info)) |
-						INA226_ALERT_LATCH_ENABLE);
-		if (ret)
-			dev_err(&client->dev, "Error re-enabling alert irq: %d\n", ret);
-
-		data->alert_info = NULL;
-	}
-	mutex_unlock(&data->config_lock);
+	alarm = (regval & BIT(attr->index)) &&
+		(regval & INA226_ALERT_FUNCTION_FLAG);
+	return snprintf(buf, PAGE_SIZE, "%d\n", alarm);
 }
 
-static irqreturn_t ina226_irq_thread(int irq, void *device)
+static irqreturn_t ina2xx_irq_thread(int irq, void *data)
 {
-	struct device *dev = device;
-	struct ina2xx_data *data = dev_get_drvdata(dev);
-	const struct ina226_alert_info *alert_info;
+	unsigned int regval;
+	int err, volt, ampere;
+	struct ina2xx_data *d = (struct ina2xx_data *) data;
 
-	alert_info = ina226_read_alert_info(data);
-	if (!alert_info)
-		return IRQ_NONE;
+	/*
+	 * From https://www.ti.com/lit/ds/symlink/ina236.pdf or
+	 * https://www.ti.com/lit/ds/symlink/ina232.pdf:
+	 * "Therefore, an alert can be issued during a conversion cycle
+	 * where the averaged value of the signal does not exceed the alert limit."
+	 *
+	 * We configured only one averaging sample, so we should get the measured value
+	 * which was compared to the alert limit.
+	 *
+	 */
 
-	mutex_lock(&data->config_lock);
-	data->alert_info = NULL;
+	err = regmap_read(d->regmap, INA2XX_BUS_VOLTAGE, &regval);
+	if (err < 0)
+		volt = err;
+	else
+		volt = ina2xx_get_value(d, INA2XX_BUS_VOLTAGE, regval);
 
-	dev_alert_ratelimited(dev, "%s detected\n", alert_info->name);
+	err = regmap_read(d->regmap, INA2XX_CURRENT, &regval);
+	if (err < 0)
+		ampere = err;
+	else
+		ampere = ina2xx_get_value(d, INA2XX_CURRENT, regval);
 
-	if (ina226_alert_info_to_bit(alert_info) == INA226_BUS_UNDER_VOLTAGE_BIT)
-		avm_set_reset_status(RS_DYING_GASP);
 
-	hwmon_notify_event(data->hwmon_dev, alert_info->type,
-				 alert_info->attr,
-				 alert_info->channel);
+	pr_emerg("%s detected with voltage=%dmV current=%dmA\n",
+		 alert_type[d->alert_type - ALERT_TYPE_OFFSET], volt, ampere);
+	avm_set_reset_status(RS_DYING_GASP);
 
-	if (data->alarm_latch) {
-		int ret;
-
-		data->alert_info = alert_info;
-
-		ret = regmap_clear_bits(data->regmap, INA226_MASK_ENABLE,
-					INA226_ALERT_CONFIG_MASK);
-		if (ret)
-			dev_err(&data->client->dev,
-				"Error disabling alert irq: %d\n", ret);
-		schedule_delayed_work(&data->unlatch_alarm_dwork,
-				      msecs_to_jiffies(data->alarm_latch));
-	}
-
-	mutex_unlock(&data->config_lock);
 	return IRQ_HANDLED;
+}
+
+static irqreturn_t ina2xx_irq_handler(int irq, void *data)
+{
+	return IRQ_WAKE_THREAD;
 }
 
 /*
@@ -687,7 +589,7 @@ static ssize_t ina2xx_shunt_show(struct device *dev,
 {
 	struct ina2xx_data *data = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%li\n", data->rshunt);
+	return snprintf(buf, PAGE_SIZE, "%li\n", data->rshunt);
 }
 
 static ssize_t ina2xx_shunt_store(struct device *dev,
@@ -743,33 +645,7 @@ static ssize_t ina226_interval_show(struct device *dev,
 	if (status)
 		return status;
 
-	return sysfs_emit(buf, "%d\n", ina226_reg_to_interval(regval));
-}
-
-static ssize_t ina226_alarm_latch_store(struct device *dev,
-					   struct device_attribute *da,
-					   const char *buf, size_t count)
-{
-	struct ina2xx_data *data = dev_get_drvdata(dev);
-	int ret;
-
-	mutex_lock(&data->config_lock);
-	ret = kstrtouint(buf, 10, &data->alarm_latch) ?: count;
-	mutex_unlock(&data->config_lock);
-	return ret;
-}
-
-static ssize_t ina226_alarm_latch_show(struct device *dev,
-					  struct device_attribute *da,
-					  char *buf)
-{
-	struct ina2xx_data *data = dev_get_drvdata(dev);
-	int ret;
-
-	mutex_lock(&data->config_lock);
-	ret = sysfs_emit(buf, "%u\n", data->alarm_latch);
-	mutex_unlock(&data->config_lock);
-	return ret;
+	return snprintf(buf, PAGE_SIZE, "%d\n", ina226_reg_to_interval(regval));
 }
 
 /* shunt voltage */
@@ -812,7 +688,6 @@ static SENSOR_DEVICE_ATTR_RW(shunt_resistor, ina2xx_shunt, INA2XX_CALIBRATION);
 
 /* update interval (ina226 only) */
 static SENSOR_DEVICE_ATTR_RW(update_interval, ina226_interval, 0);
-static SENSOR_DEVICE_ATTR_RW(alarm_latch, ina226_alarm_latch, 0);
 
 /* pointers to created device attributes */
 static struct attribute *ina2xx_attrs[] = {
@@ -840,7 +715,6 @@ static struct attribute *ina226_attrs[] = {
 	&sensor_dev_attr_power1_crit.dev_attr.attr,
 	&sensor_dev_attr_power1_crit_alarm.dev_attr.attr,
 	&sensor_dev_attr_update_interval.dev_attr.attr,
-	&sensor_dev_attr_alarm_latch.dev_attr.attr,
 	NULL,
 };
 
@@ -848,24 +722,20 @@ static const struct attribute_group ina226_group = {
 	.attrs = ina226_attrs,
 };
 
-static const struct i2c_device_id ina2xx_id[];
-
-static int ina2xx_probe(struct i2c_client *client)
+static int ina2xx_probe(struct i2c_client *client,
+			const struct i2c_device_id *id)
 {
 	struct device *dev = &client->dev;
 	struct ina2xx_data *data;
-	struct gpio_desc *alert_gpio;
 	struct device *hwmon_dev;
-	u32 val;
+	u32 val, alert_type;
 	int ret, group = 0;
 	enum ina2xx_ids chip;
 
 	if (client->dev.of_node)
 		chip = (enum ina2xx_ids)of_device_get_match_data(&client->dev);
-	else if (ACPI_HANDLE(dev))
-		chip = (enum ina2xx_ids)acpi_device_get_match_data(dev);
 	else
-		chip = i2c_match_id(ina2xx_id, client)->driver_data;
+		chip = id->driver_data;
 
 	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
 	if (!data)
@@ -874,12 +744,9 @@ static int ina2xx_probe(struct i2c_client *client)
 	/* set the device type */
 	data->config = &ina2xx_config[chip];
 	data->chip   = chip;
-	data->client = client;
 	mutex_init(&data->config_lock);
-	INIT_DELAYED_WORK(&data->unlatch_alarm_dwork, ina226_unlatch_alarm);
-	dev_set_drvdata(dev, data);
 
-	if (device_property_read_u32(dev, "shunt-resistor", &val) < 0) {
+	if (of_property_read_u32(dev->of_node, "shunt-resistor", &val) < 0) {
 		struct ina2xx_platform_data *pdata = dev_get_platdata(dev);
 
 		if (pdata)
@@ -890,7 +757,7 @@ static int ina2xx_probe(struct i2c_client *client)
 
 	ina2xx_set_shunt(data, val);
 
-	ina2xx_regmap_config.max_register = data->config->max_register;
+	ina2xx_regmap_config.max_register = data->config->registers;
 
 	data->regmap = devm_regmap_init_i2c(client, &ina2xx_regmap_config);
 	if (IS_ERR(data->regmap)) {
@@ -905,34 +772,42 @@ static int ina2xx_probe(struct i2c_client *client)
 	}
 
 	data->groups[group++] = &ina2xx_group;
-	if (chip == ina226 || chip == ina232 ||chip == ina234 || chip == ina236)
+	if (chip == ina226 || chip == ina234 || chip == ina236)
 		data->groups[group++] = &ina226_group;
 
 	hwmon_dev = devm_hwmon_device_register_with_groups(dev, client->name,
 							   data, data->groups);
 	if (IS_ERR(hwmon_dev))
 		return PTR_ERR(hwmon_dev);
-	data->hwmon_dev = hwmon_dev;
 
-	alert_gpio = devm_gpiod_get_optional(dev, NULL, GPIOD_IN);
-	if (client->irq) {
-		/*
-		 * When called in chained interrupt context, the handler can't
-		 * sleep.  To be compatible with that, we install a
-		 * non-threaded stub handler that delegates the real work to a
-		 * thread.
-		 */
-		ret = devm_request_threaded_irq(dev, client->irq,
-						ina226_isr,
-						ina226_irq_thread,
-						IRQF_ONESHOT,
-						"alert",
-						dev);
-		if (ret < 0)
-			return dev_err_probe(dev, ret, "cannot request IRQ %d: %d\n",
-					     client->irq, ret);
+	data->alert_irq = platform_get_irq_byname(to_platform_device(dev), "alert");
 
-		dev_dbg(dev, "Using ALERT irq %d\n", client->irq);
+	if (data->alert_irq) {
+		ret = devm_request_threaded_irq(dev, data->alert_irq,
+					    ina2xx_irq_handler,
+					    ina2xx_irq_thread,
+					    IRQF_TRIGGER_FALLING,
+					    "ina2xx",
+					    data);
+		if (ret < 0) {
+			dev_err(dev, "cannot request IRQ %d\n", data->alert_irq);
+			return ret;
+		}
+
+		if (of_property_read_u32(dev->of_node, "alert-type", &val) < 0 ||
+			val <= ALERT_TYPE_OFFSET || val >= INA226_MAX_ALERT_BIT) {
+			dev_err(dev, "No alert-type or wrong given, please set it via sysfs.\n");
+		} else {
+			alert_type = val;
+			if (of_property_read_u32(dev->of_node, "alert-limit", &val) < 0)
+				dev_err(dev, "No alert-limit given, please set it via sysfs.\n");
+			else
+				ina226_set_alert(data, alert_type, val);
+		}
+
+		dev_info(dev, "IRQ: %d successfully configured\n", data->alert_irq);
+	} else {
+		dev_err(dev, "no IRQ configured for %s\n", client->name);
 	}
 
 	dev_info(dev, "power monitor %s (Rshunt = %li uOhm)\n",
@@ -947,7 +822,6 @@ static const struct i2c_device_id ina2xx_id[] = {
 	{ "ina226", ina226 },
 	{ "ina230", ina226 },
 	{ "ina231", ina226 },
-	{ "ina232", ina232 },
 	{ "ina234", ina234 },
 	{ "ina236", ina236 },
 	{ }
@@ -976,35 +850,23 @@ static const struct of_device_id __maybe_unused ina2xx_of_match[] = {
 		.data = (void *)ina226
 	},
 	{
-		.compatible = "ti,ina232",
-		.data = (void *)ina232
+		.compatible = "ti,ina236",
+		.data = (void *)ina236
 	},
 	{
 		.compatible = "ti,ina234",
 		.data = (void *)ina234
 	},
-	{
-		.compatible = "ti,ina236",
-		.data = (void *)ina236
-	},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, ina2xx_of_match);
-
-static const struct acpi_device_id __maybe_unused ina2xx_acpi_id[] = {
-	{"TXNW0232", ina232}, // FIXME: Not an official ID
-	{"RCTK6056", ina226},
-	{},
-};
-MODULE_DEVICE_TABLE(acpi, ina2xx_acpi_id);
 
 static struct i2c_driver ina2xx_driver = {
 	.driver = {
 		.name	= "ina2xx",
 		.of_match_table = of_match_ptr(ina2xx_of_match),
-		.acpi_match_table = ACPI_PTR(ina2xx_acpi_id),
 	},
-	.probe_new	= ina2xx_probe,
+	.probe		= ina2xx_probe,
 	.id_table	= ina2xx_id,
 };
 

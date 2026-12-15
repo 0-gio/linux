@@ -41,14 +41,6 @@ struct temp_sensor_2 {
 	u8 value;
 } __packed;
 
-struct temp_sensor_10 {
-	u32 sensor_id;
-	u8 fru_type;
-	u8 value;
-	u8 throttle;
-	u8 reserved;
-} __packed;
-
 struct freq_sensor_1 {
 	u16 sensor_id;
 	u16 value;
@@ -132,20 +124,22 @@ struct extended_sensor {
 static int occ_poll(struct occ *occ)
 {
 	int rc;
-	u8 cmd[7];
+	u16 checksum = occ->poll_cmd_data + occ->seq_no + 1;
+	u8 cmd[8];
 	struct occ_poll_response_header *header;
 
 	/* big endian */
-	cmd[0] = 0;			/* sequence number */
+	cmd[0] = occ->seq_no++;		/* sequence number */
 	cmd[1] = 0;			/* cmd type */
 	cmd[2] = 0;			/* data length msb */
 	cmd[3] = 1;			/* data length lsb */
 	cmd[4] = occ->poll_cmd_data;	/* data */
-	cmd[5] = 0;			/* checksum msb */
-	cmd[6] = 0;			/* checksum lsb */
+	cmd[5] = checksum >> 8;		/* checksum msb */
+	cmd[6] = checksum & 0xFF;	/* checksum lsb */
+	cmd[7] = 0;
 
 	/* mutex should already be locked if necessary */
-	rc = occ->send_cmd(occ, cmd, sizeof(cmd), &occ->resp, sizeof(occ->resp));
+	rc = occ->send_cmd(occ, cmd);
 	if (rc) {
 		occ->last_error = rc;
 		if (occ->error_count++ > OCC_ERROR_COUNT_THRESHOLD)
@@ -182,24 +176,25 @@ static int occ_set_user_power_cap(struct occ *occ, u16 user_power_cap)
 {
 	int rc;
 	u8 cmd[8];
-	u8 resp[8];
+	u16 checksum = 0x24;
 	__be16 user_power_cap_be = cpu_to_be16(user_power_cap);
 
-	cmd[0] = 0;	/* sequence number */
-	cmd[1] = 0x22;	/* cmd type */
-	cmd[2] = 0;	/* data length msb */
-	cmd[3] = 2;	/* data length lsb */
+	cmd[0] = 0;
+	cmd[1] = 0x22;
+	cmd[2] = 0;
+	cmd[3] = 2;
 
 	memcpy(&cmd[4], &user_power_cap_be, 2);
 
-	cmd[6] = 0;	/* checksum msb */
-	cmd[7] = 0;	/* checksum lsb */
+	checksum += cmd[4] + cmd[5];
+	cmd[6] = checksum >> 8;
+	cmd[7] = checksum & 0xFF;
 
 	rc = mutex_lock_interruptible(&occ->lock);
 	if (rc)
 		return rc;
 
-	rc = occ->send_cmd(occ, cmd, sizeof(cmd), resp, sizeof(resp));
+	rc = occ->send_cmd(occ, cmd);
 
 	mutex_unlock(&occ->lock);
 
@@ -258,7 +253,7 @@ static ssize_t occ_show_temp_1(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%u\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%u\n", val);
 }
 
 static ssize_t occ_show_temp_2(struct device *dev,
@@ -309,54 +304,7 @@ static ssize_t occ_show_temp_2(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%u\n", val);
-}
-
-static ssize_t occ_show_temp_10(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	int rc;
-	u32 val = 0;
-	struct temp_sensor_10 *temp;
-	struct occ *occ = dev_get_drvdata(dev);
-	struct occ_sensors *sensors = &occ->sensors;
-	struct sensor_device_attribute_2 *sattr = to_sensor_dev_attr_2(attr);
-
-	rc = occ_update_response(occ);
-	if (rc)
-		return rc;
-
-	temp = ((struct temp_sensor_10 *)sensors->temp.data) + sattr->index;
-
-	switch (sattr->nr) {
-	case 0:
-		val = get_unaligned_be32(&temp->sensor_id);
-		break;
-	case 1:
-		val = temp->value;
-		if (val == OCC_TEMP_SENSOR_FAULT)
-			return -EREMOTEIO;
-
-		/* sensor not ready */
-		if (val == 0)
-			return -EAGAIN;
-
-		val *= 1000;
-		break;
-	case 2:
-		val = temp->fru_type;
-		break;
-	case 3:
-		val = temp->value == OCC_TEMP_SENSOR_FAULT;
-		break;
-	case 4:
-		val = temp->throttle * 1000;
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	return sysfs_emit(buf, "%u\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%u\n", val);
 }
 
 static ssize_t occ_show_freq_1(struct device *dev,
@@ -386,7 +334,7 @@ static ssize_t occ_show_freq_1(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%u\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%u\n", val);
 }
 
 static ssize_t occ_show_freq_2(struct device *dev,
@@ -416,7 +364,7 @@ static ssize_t occ_show_freq_2(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%u\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%u\n", val);
 }
 
 static ssize_t occ_show_power_1(struct device *dev,
@@ -455,7 +403,7 @@ static ssize_t occ_show_power_1(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%llu\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%llu\n", val);
 }
 
 static u64 occ_get_powr_avg(u64 *accum, u32 *samples)
@@ -484,9 +432,9 @@ static ssize_t occ_show_power_2(struct device *dev,
 
 	switch (sattr->nr) {
 	case 0:
-		return sysfs_emit(buf, "%u_%u_%u\n",
-				  get_unaligned_be32(&power->sensor_id),
-				  power->function_id, power->apss_channel);
+		return snprintf(buf, PAGE_SIZE - 1, "%u_%u_%u\n",
+				get_unaligned_be32(&power->sensor_id),
+				power->function_id, power->apss_channel);
 	case 1:
 		val = occ_get_powr_avg(&power->accumulator,
 				       &power->update_tag);
@@ -502,7 +450,7 @@ static ssize_t occ_show_power_2(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%llu\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%llu\n", val);
 }
 
 static ssize_t occ_show_power_a0(struct device *dev,
@@ -523,8 +471,8 @@ static ssize_t occ_show_power_a0(struct device *dev,
 
 	switch (sattr->nr) {
 	case 0:
-		return sysfs_emit(buf, "%u_system\n",
-				  get_unaligned_be32(&power->sensor_id));
+		return snprintf(buf, PAGE_SIZE - 1, "%u_system\n",
+				get_unaligned_be32(&power->sensor_id));
 	case 1:
 		val = occ_get_powr_avg(&power->system.accumulator,
 				       &power->system.update_tag);
@@ -537,8 +485,8 @@ static ssize_t occ_show_power_a0(struct device *dev,
 		val = get_unaligned_be16(&power->system.value) * 1000000ULL;
 		break;
 	case 4:
-		return sysfs_emit(buf, "%u_proc\n",
-				  get_unaligned_be32(&power->sensor_id));
+		return snprintf(buf, PAGE_SIZE - 1, "%u_proc\n",
+				get_unaligned_be32(&power->sensor_id));
 	case 5:
 		val = occ_get_powr_avg(&power->proc.accumulator,
 				       &power->proc.update_tag);
@@ -551,8 +499,8 @@ static ssize_t occ_show_power_a0(struct device *dev,
 		val = get_unaligned_be16(&power->proc.value) * 1000000ULL;
 		break;
 	case 8:
-		return sysfs_emit(buf, "%u_vdd\n",
-				  get_unaligned_be32(&power->sensor_id));
+		return snprintf(buf, PAGE_SIZE - 1, "%u_vdd\n",
+				get_unaligned_be32(&power->sensor_id));
 	case 9:
 		val = occ_get_powr_avg(&power->vdd.accumulator,
 				       &power->vdd.update_tag);
@@ -565,8 +513,8 @@ static ssize_t occ_show_power_a0(struct device *dev,
 		val = get_unaligned_be16(&power->vdd.value) * 1000000ULL;
 		break;
 	case 12:
-		return sysfs_emit(buf, "%u_vdn\n",
-				  get_unaligned_be32(&power->sensor_id));
+		return snprintf(buf, PAGE_SIZE - 1, "%u_vdn\n",
+				get_unaligned_be32(&power->sensor_id));
 	case 13:
 		val = occ_get_powr_avg(&power->vdn.accumulator,
 				       &power->vdn.update_tag);
@@ -582,7 +530,7 @@ static ssize_t occ_show_power_a0(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%llu\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%llu\n", val);
 }
 
 static ssize_t occ_show_caps_1_2(struct device *dev,
@@ -603,7 +551,7 @@ static ssize_t occ_show_caps_1_2(struct device *dev,
 
 	switch (sattr->nr) {
 	case 0:
-		return sysfs_emit(buf, "system\n");
+		return snprintf(buf, PAGE_SIZE - 1, "system\n");
 	case 1:
 		val = get_unaligned_be16(&caps->cap) * 1000000ULL;
 		break;
@@ -632,7 +580,7 @@ static ssize_t occ_show_caps_1_2(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%llu\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%llu\n", val);
 }
 
 static ssize_t occ_show_caps_3(struct device *dev,
@@ -653,7 +601,7 @@ static ssize_t occ_show_caps_3(struct device *dev,
 
 	switch (sattr->nr) {
 	case 0:
-		return sysfs_emit(buf, "system\n");
+		return snprintf(buf, PAGE_SIZE - 1, "system\n");
 	case 1:
 		val = get_unaligned_be16(&caps->cap) * 1000000ULL;
 		break;
@@ -679,7 +627,7 @@ static ssize_t occ_show_caps_3(struct device *dev,
 		return -EINVAL;
 	}
 
-	return sysfs_emit(buf, "%llu\n", val);
+	return snprintf(buf, PAGE_SIZE - 1, "%llu\n", val);
 }
 
 static ssize_t occ_store_caps_user(struct device *dev,
@@ -722,22 +670,21 @@ static ssize_t occ_show_extended(struct device *dev,
 
 	switch (sattr->nr) {
 	case 0:
-		if (extn->flags & EXTN_FLAG_SENSOR_ID) {
-			rc = sysfs_emit(buf, "%u",
-					get_unaligned_be32(&extn->sensor_id));
-		} else {
-			rc = sysfs_emit(buf, "%02x%02x%02x%02x\n",
-					extn->name[0], extn->name[1],
-					extn->name[2], extn->name[3]);
-		}
+		if (extn->flags & EXTN_FLAG_SENSOR_ID)
+			rc = snprintf(buf, PAGE_SIZE - 1, "%u",
+				      get_unaligned_be32(&extn->sensor_id));
+		else
+			rc = snprintf(buf, PAGE_SIZE - 1, "%02x%02x%02x%02x\n",
+				      extn->name[0], extn->name[1],
+				      extn->name[2], extn->name[3]);
 		break;
 	case 1:
-		rc = sysfs_emit(buf, "%02x\n", extn->flags);
+		rc = snprintf(buf, PAGE_SIZE - 1, "%02x\n", extn->flags);
 		break;
 	case 2:
-		rc = sysfs_emit(buf, "%02x%02x%02x%02x%02x%02x\n",
-				extn->data[0], extn->data[1], extn->data[2],
-				extn->data[3], extn->data[4], extn->data[5]);
+		rc = snprintf(buf, PAGE_SIZE - 1, "%02x%02x%02x%02x%02x%02x\n",
+			      extn->data[0], extn->data[1], extn->data[2],
+			      extn->data[3], extn->data[4], extn->data[5]);
 		break;
 	default:
 		return -EINVAL;
@@ -798,10 +745,6 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 		num_attrs += (sensors->temp.num_sensors * 4);
 		show_temp = occ_show_temp_2;
 		break;
-	case 0x10:
-		num_attrs += (sensors->temp.num_sensors * 5);
-		show_temp = occ_show_temp_10;
-		break;
 	default:
 		sensors->temp.num_sensors = 0;
 	}
@@ -809,7 +752,7 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 	switch (sensors->freq.version) {
 	case 2:
 		show_freq = occ_show_freq_2;
-		fallthrough;
+		/* fall through */
 	case 1:
 		num_attrs += (sensors->freq.num_sensors * 2);
 		break;
@@ -820,7 +763,7 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 	switch (sensors->power.version) {
 	case 2:
 		show_power = occ_show_power_2;
-		fallthrough;
+		/* fall through */
 	case 1:
 		num_attrs += (sensors->power.num_sensors * 4);
 		break;
@@ -838,7 +781,7 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 		break;
 	case 3:
 		show_caps = occ_show_caps_3;
-		fallthrough;
+		/* fall through */
 	case 2:
 		num_attrs += (sensors->caps.num_sensors * 8);
 		break;
@@ -876,7 +819,7 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 					     0, i);
 		attr++;
 
-		if (sensors->temp.version == 2 &&
+		if (sensors->temp.version > 1 &&
 		    temp->fru_type == OCC_FRU_TYPE_VRM) {
 			snprintf(attr->name, sizeof(attr->name),
 				 "temp%d_alarm", s);
@@ -901,15 +844,6 @@ static int occ_setup_sensor_attrs(struct occ *occ)
 			attr->sensor = OCC_INIT_ATTR(attr->name, 0444,
 						     show_temp, NULL, 3, i);
 			attr++;
-
-			if (sensors->temp.version == 0x10) {
-				snprintf(attr->name, sizeof(attr->name),
-					 "temp%d_max", s);
-				attr->sensor = OCC_INIT_ATTR(attr->name, 0444,
-							     show_temp, NULL,
-							     4, i);
-				attr++;
-			}
 		}
 	}
 
@@ -1150,9 +1084,8 @@ int occ_setup(struct occ *occ, const char *name)
 		dev_info(occ->bus_dev, "host is not ready\n");
 		return rc;
 	} else if (rc < 0) {
-		dev_err(occ->bus_dev,
-			"failed to get OCC poll response=%02x: %d\n",
-			occ->resp.return_status, rc);
+		dev_err(occ->bus_dev, "failed to get OCC poll response: %d\n",
+			rc);
 		return rc;
 	}
 

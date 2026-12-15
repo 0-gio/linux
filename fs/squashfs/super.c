@@ -28,9 +28,9 @@
 #include <linux/module.h>
 #include <linux/magic.h>
 #include <linux/xattr.h>
-#ifdef CONFIG_SQUASHFS_DISABLE_READAHEAD
-#include <linux/backing-dev.h>
-#endif
+#include <linux/root_dev.h>
+#include <linux/syscalls.h>
+#include <linux/mtd/mtd.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -55,16 +55,23 @@ struct squashfs_mount_opts {
 	enum Opt_errors errors;
 };
 
-static const struct constant_table squashfs_param_errors[] = {
-	{"continue",   Opt_errors_continue },
-	{"panic",      Opt_errors_panic },
+static const struct fs_parameter_enum squashfs_param_enums[] = {
+	{Opt_errors, "continue",   Opt_errors_continue },
+	{Opt_errors, "panic",      Opt_errors_panic },
 	{}
 };
 
-static const struct fs_parameter_spec squashfs_fs_parameters[] = {
-	fsparam_enum("errors", Opt_errors, squashfs_param_errors),
+static const struct fs_parameter_spec squashfs_fs_specs[] = {
+	fsparam_enum("errors", Opt_errors),
 	{}
 };
+
+static const struct fs_parameter_description squashfs_fs_parameters = {
+	.name		= "SQUASHFS",
+	.specs		= squashfs_fs_specs,
+	.enums		= squashfs_param_enums,
+};
+
 
 static int squashfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 {
@@ -72,7 +79,7 @@ static int squashfs_parse_param(struct fs_context *fc, struct fs_parameter *para
 	struct fs_parse_result result;
 	int opt;
 
-	opt = fs_parse(fc, squashfs_fs_parameters, param, &result);
+	opt = fs_parse(fc, &squashfs_fs_parameters, param, &result);
 	if (opt < 0)
 		return opt;
 
@@ -114,26 +121,6 @@ static const struct squashfs_decompressor *supported_squashfs_filesystem(
 	return decompressor;
 }
 
-#ifdef CONFIG_SQUASHFS_DISABLE_READAHEAD
-static int squashfs_bdi_init(struct super_block *sb)
-{
-	int err;
-	unsigned int major = MAJOR(sb->s_dev);
-	unsigned int minor = MINOR(sb->s_dev);
-
-	bdi_put(sb->s_bdi);
-	sb->s_bdi = &noop_backing_dev_info;
-
-	err = super_setup_bdi_name(sb, "squashfs_%u_%u", major, minor);
-	if (err)
-		return err;
-
-	sb->s_bdi->ra_pages = 0;
-	sb->s_bdi->io_pages = 0;
-
-	return 0;
-}
-#endif
 
 static int squashfs_fill_super(struct super_block *sb, struct fs_context *fc)
 {
@@ -148,22 +135,6 @@ static int squashfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	int err;
 
 	TRACE("Entered squashfs_fill_superblock\n");
-
-#ifdef CONFIG_SQUASHFS_DISABLE_READAHEAD
-	/*
-	 * squashfs provides 'backing_dev_info' in order to disable read-ahead. For
-	 * squashfs, I/O is not deferred, it is done immediately in readpage,
-	 * which means the user would always have to wait their own I/O. So the effect
-	 * of readahead is very weak for squashfs. squashfs_bdi_init will set
-	 * sb->s_bdi->ra_pages and sb->s_bdi->io_pages to 0 and close readahead for
-	 * squashfs.
-	 */
-	err = squashfs_bdi_init(sb);
-	if (err) {
-		errorf(fc, "squashfs init bdi failed");
-		return err;
-	}
-#endif
 
 	sb->s_fs_info = kzalloc(sizeof(*msblk), GFP_KERNEL);
 	if (sb->s_fs_info == NULL) {
@@ -190,7 +161,8 @@ static int squashfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	if (IS_ERR(sblk)) {
 		errorf(fc, "unable to read squashfs_super_block");
-		err = PTR_ERR(sblk);
+		/*--- err = PTR_ERR(sblk); ---*//*--- JZ-27891 mit err = -EIO wird kein anderes FS mehr gemountet ---*/
+        	err = -EINVAL;
 		sblk = NULL;
 		goto failed_mount;
 	}
@@ -219,8 +191,11 @@ static int squashfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	   block device */
 	msblk->bytes_used = le64_to_cpu(sblk->bytes_used);
 	if (msblk->bytes_used < 0 || msblk->bytes_used >
-			i_size_read(sb->s_bdev->bd_inode))
+			i_size_read(sb->s_bdev->bd_inode)){
+		pr_err("SQFS-Size %llu is to big for given device size %llu. Is mtdram1 too small?\n",
+			msblk->bytes_used, i_size_read(sb->s_bdev->bd_inode));
 		goto failed_mount;
+	}
 
 	/* Check block size for sanity */
 	msblk->block_size = le32_to_cpu(sblk->block_size);
@@ -432,8 +407,44 @@ failed_mount:
 	return err;
 }
 
+/* copy from init/do_mounts.h */
+static inline int create_dev(char *name, dev_t dev)
+{
+	ksys_unlink(name);
+	return ksys_mknod(name, S_IFBLK|0600, new_encode_dev(dev));
+}
+
+static void squashfs_mount(struct fs_context *fc)
+{
+	if (!strncmp(fc->source, "mtd:", 4) || !strncmp(fc->source, "ubi:", 4)) {
+		struct mtd_info *mtd = get_mtd_device_nm("ubi_rootfs");
+
+		if (!IS_ERR(mtd)) {
+			void *bdev;
+			char *dev;
+			dev = kmalloc(32, GFP_KERNEL);
+
+			scnprintf(dev, 32, "/dev/mtdblock%d", mtd->index);
+			bdev = blkdev_get_by_path(dev, FMODE_READ, fc->fs_type);
+
+			if (!IS_ERR(bdev)) {
+				kfree(fc->source);
+				fc->source = dev;
+			} else if (PTR_ERR(bdev) == -ENOENT) {
+				create_dev(dev,
+					MKDEV(MTD_BLOCK_MAJOR, mtd->index));
+				kfree(fc->source);
+				fc->source = dev;
+			} else
+				kfree(dev);
+		}
+	}
+
+}
+
 static int squashfs_get_tree(struct fs_context *fc)
 {
+	squashfs_mount(fc);
 	return get_tree_bdev(fc, squashfs_fill_super);
 }
 
@@ -503,7 +514,8 @@ static int squashfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_files = msblk->inodes;
 	buf->f_ffree = 0;
 	buf->f_namelen = SQUASHFS_NAME_LEN;
-	buf->f_fsid = u64_to_fsid(id);
+	buf->f_fsid.val[0] = (u32)id;
+	buf->f_fsid.val[1] = (u32)(id >> 32);
 
 	return 0;
 }
@@ -604,7 +616,7 @@ static struct file_system_type squashfs_fs_type = {
 	.owner = THIS_MODULE,
 	.name = "squashfs",
 	.init_fs_context = squashfs_init_fs_context,
-	.parameters = squashfs_fs_parameters,
+	.parameters = &squashfs_fs_parameters,
 	.kill_sb = kill_block_super,
 	.fs_flags = FS_REQUIRES_DEV
 };

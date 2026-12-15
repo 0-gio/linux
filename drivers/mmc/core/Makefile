@@ -2,11 +2,6 @@
 #
 # Makefile for the kernel mmc core.
 #
-# Includes Intel Corporation's changes/modifications dated: 2018.
-# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
-#
-
-ccflags-y += -Werror
 
 obj-$(CONFIG_MMC)		+= mmc_core.o
 mmc_core-y			:= core.o bus.o host.o \
@@ -15,6 +10,7 @@ mmc_core-y			:= core.o bus.o host.o \
 				   sdio_cis.o sdio_io.o sdio_irq.o \
 				   slot-gpio.o regulator.o
 mmc_core-$(CONFIG_OF)		+= pwrseq.o
+obj-$(CONFIG_PWRSEQ_IPQ)    	+= pwrseq_ipq.o
 obj-$(CONFIG_PWRSEQ_SIMPLE)	+= pwrseq_simple.o
 obj-$(CONFIG_PWRSEQ_SD8787)	+= pwrseq_sd8787.o
 obj-$(CONFIG_PWRSEQ_EMMC)	+= pwrseq_emmc.o
@@ -23,4 +19,3 @@ obj-$(CONFIG_MMC_BLOCK)		+= mmc_block.o
 mmc_block-objs			:= block.o queue.o
 obj-$(CONFIG_MMC_TEST)		+= mmc_test.o
 obj-$(CONFIG_SDIO_UART)		+= sdio_uart.o
-mmc_core-$(CONFIG_MMC_CRYPTO)	+= crypto.o

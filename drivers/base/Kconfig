@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 menu "Generic Driver Options"
 
-config AUXILIARY_BUS
-	bool
-
 config UEVENT_HELPER
 	bool "Support for uevent helper"
 	help
@@ -151,17 +148,12 @@ config DEBUG_TEST_DRIVER_REMOVE
 	  unusable. You should say N here unless you are explicitly looking to
 	  test this functionality.
 
-config PM_QOS_KUNIT_TEST
-	bool "KUnit Test for PM QoS features" if !KUNIT_ALL_TESTS
-	depends on KUNIT=y
-	default KUNIT_ALL_TESTS
-
 config HMEM_REPORTING
 	bool
 	default n
 	depends on NUMA
 	help
-	  Enable reporting for heterogeneous memory access attributes under
+	  Enable reporting for heterogenous memory access attributes under
 	  their non-uniform memory nodes.
 
 source "drivers/base/test/Kconfig"
@@ -187,7 +179,7 @@ config SOC_BUS
 source "drivers/base/regmap/Kconfig"
 
 config DMA_SHARED_BUFFER
-	bool
+	tristate
 	default n
 	select IRQ_WORK
 	help
@@ -212,11 +204,5 @@ config GENERIC_ARCH_TOPOLOGY
 	  CPU capacity information from DT, usage of such information for
 	  appropriate scaling, sysfs interface for reading capacity values at
 	  runtime.
-
-config GENERIC_ARCH_NUMA
-	bool
-	help
-	  Enable support for generic NUMA implementation. Currently, RISC-V
-	  and ARM64 use it.
 
 endmenu

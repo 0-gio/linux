@@ -471,7 +471,7 @@ mtk_stp_split(struct btmtkuart_dev *bdev, const unsigned char *data, int count,
 	return data;
 }
 
-static void btmtkuart_recv(struct hci_dev *hdev, const u8 *data, size_t count)
+static int btmtkuart_recv(struct hci_dev *hdev, const u8 *data, size_t count)
 {
 	struct btmtkuart_dev *bdev = hci_get_drvdata(hdev);
 	const unsigned char *p_left = data, *p_h4;
@@ -510,20 +510,25 @@ static void btmtkuart_recv(struct hci_dev *hdev, const u8 *data, size_t count)
 			bt_dev_err(bdev->hdev,
 				   "Frame reassembly failed (%d)", err);
 			bdev->rx_skb = NULL;
-			return;
+			return err;
 		}
 
 		sz_left -= sz_h4;
 		p_left += sz_h4;
 	}
+
+	return 0;
 }
 
 static int btmtkuart_receive_buf(struct serdev_device *serdev, const u8 *data,
 				 size_t count)
 {
 	struct btmtkuart_dev *bdev = serdev_device_get_drvdata(serdev);
+	int err;
 
-	btmtkuart_recv(bdev->hdev, data, count);
+	err = btmtkuart_recv(bdev->hdev, data, count);
+	if (err < 0)
+		return err;
 
 	bdev->hdev->stat.byte_rx += count;
 
@@ -579,9 +584,11 @@ static int btmtkuart_open(struct hci_dev *hdev)
 
 	/* Enable the power domain and clock the device requires */
 	pm_runtime_enable(dev);
-	err = pm_runtime_resume_and_get(dev);
-	if (err < 0)
+	err = pm_runtime_get_sync(dev);
+	if (err < 0) {
+		pm_runtime_put_noidle(dev);
 		goto err_disable_rpm;
+	}
 
 	err = clk_prepare_enable(bdev->clk);
 	if (err < 0)
@@ -691,7 +698,8 @@ static int btmtkuart_change_baudrate(struct hci_dev *hdev)
 
 	/* Send a dummy byte 0xff to activate the new baudrate */
 	param = 0xff;
-	err = serdev_device_write_buf(bdev->serdev, &param, sizeof(param));
+	err = serdev_device_write(bdev->serdev, &param, sizeof(param),
+				  MAX_SCHEDULE_TIMEOUT);
 	if (err < 0 || err < sizeof(param))
 		return err;
 
