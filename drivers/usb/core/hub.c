@@ -31,6 +31,15 @@
 #include "hcd.h"
 #include "hub.h"
 
+/* Patch for USB Led, yuanshang, 2011-11-30
+ * Attention: USB leds only for root hub
+ * For Lantiq by yangxv, 2012.4
+ */
+extern USB_LED_HANDLE g_usbLedTbl[TL_MAX_USB_NUM];
+extern unsigned int g_usbLedNum;
+extern unsigned int g_hubAddr[TL_MAX_USB_NUM];
+/* end added */
+
 /* if we are in debug mode, always announce new devices */
 #ifdef DEBUG
 #ifndef CONFIG_USB_ANNOUNCE_NEW_DEVICES
@@ -936,6 +945,36 @@ static int hub_configure(struct usb_hub *hub,
 		goto fail;
 	}
 
+	/* Maybe we can use usb_bus->busnum */
+#if 0
+	/* added by yangxv, 2012.4 */
+
+	if (0 == hdev->level)
+	{
+		int index = 0;
+		char buff[16] = {0};
+
+		sscanf(dev_name(hub_dev), "%d%s", &index, buff);
+
+		printk("index is %d, buff is %s\n", index, buff);
+		if (1 == index)
+		{
+			g_hubAddr[0] = hdev;
+		}
+		else if (2 == index)
+		{
+			g_hubAddr[1] = hdev;
+		}
+		else
+		{
+			printk("Error:usb device addr is %x, %s\n\n", (u32)hdev, dev_name(hub_dev));
+		}
+		printk("usb device addr is %x, %d\n", hdev, hdev->devnum);
+		printk("usb device addr is %x, %s\n\n\n\n", hdev, dev_name(hub_dev));
+	}
+	/* end added */
+#endif
+	
 	wHubCharacteristics = le16_to_cpu(hub->descriptor->wHubCharacteristics);
 
 	if (wHubCharacteristics & HUB_CHAR_COMPOUND) {
@@ -2704,7 +2743,13 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 		udev->ttport = hdev->ttport;
 	} else if (udev->speed != USB_SPEED_HIGH
 			&& hdev->speed == USB_SPEED_HIGH) {
-		if (!hub->tt.hub) {
+		/* Modify by chz to fix a bug: 
+		   Infineon USB Host Controller has no TT in Root Hub, but it can 
+		   enumerates full/low speed devices without TT. Don't return if the
+		   hub is Root Hub. */
+		//if (!hub->tt.hub) {
+		if (!hub->tt.hub && hdev->parent) {
+		/* end modify */
 			dev_err(&udev->dev, "parent hub has no TT\n");
 			retval = -EINVAL;
 			goto fail;
@@ -2972,6 +3017,61 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 		set_port_led(hub, port1, HUB_LED_AUTO);
 		hub->indicator[port1-1] = INDICATOR_AUTO;
 	}
+
+#if 1
+	/* Patch for USB Led, yuanshang, 2011-11-30 
+	 * For Lantiq by yangxv, 2012.4
+	 */
+	if ((NULL != g_usbLedTbl) && (0 == hdev->level))
+	{
+		/* hdev->bus->bus_name is ifxusb_hcd_1 or ifxusb_hcd_2 */
+		/* Modify by wuzhiqin, 2012-9-7:
+		   If the USB device can't be enumerated,  hdev->children[port1-1] will be NULL, so 
+		   we can use hdev->children[port1-1] to decide put on led of not.
+		 */
+		//if (hdev->children[port1-1])
+		if (!portstatus)
+		/* end modify */
+		{
+			if (1 == hdev->bus->busnum)
+			{
+				g_usbLedTbl[0].fpLetOff(g_usbLedTbl[0].arg);
+			}
+			else if (2 == hdev->bus->busnum)
+			{
+				g_usbLedTbl[1].fpLetOff(g_usbLedTbl[1].arg);
+			}
+		}
+		else
+		{
+			if (1 == hdev->bus->busnum)
+			{
+				g_usbLedTbl[0].fpLetOn(g_usbLedTbl[0].arg);
+			}
+			else if (2 == hdev->bus->busnum)
+			{
+				g_usbLedTbl[1].fpLetOn(g_usbLedTbl[1].arg);
+			}			
+		}
+#if 0
+		if (hdev->children[port1-1])
+		{
+			if (usbLedTbl[port1-1].fpLetOff)
+				usbLedTbl[port1-1].fpLetOff(usbLedTbl[port1-1].arg);
+			else
+				usbLedTbl[port1-1].portStats = 0;
+		}
+		else
+		{
+			if (usbLedTbl[port1-1].fpLetOn)
+				usbLedTbl[port1-1].fpLetOn(usbLedTbl[port1-1].arg);
+			else
+				usbLedTbl[port1-1].portStats = 1;
+		}
+#endif
+	}
+	/* end added */
+#endif
 
 #ifdef	CONFIG_USB_OTG
 	/* during HNP, don't repeat the debounce */

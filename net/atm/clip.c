@@ -354,9 +354,17 @@ static struct neigh_table clip_tbl = {
  * clip_setentry.
  */
 
+extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
+
 static int clip_encap(struct atm_vcc *vcc, int mode)
 {
 	CLIP_VCC(vcc)->encap = mode;
+
+	if ( ppa_hook_mpoa_setup )	/* wzy: mpoa_setup(), 10Aug12 */
+    {
+		/* printk("clip_mkip(): ppa_hook_mpoa_setup() is called when setting ipoa interface!!!\n"); */
+		ppa_hook_mpoa_setup(vcc, 3/* routed */, mode);	//  IPoA, LLC/VC-Mux
+    }
 	return 0;
 }
 
@@ -493,6 +501,13 @@ static int clip_mkip(struct atm_vcc *vcc, int timeout)
 			kfree_skb(skb);
 		}
 	}
+	
+    if ( ppa_hook_mpoa_setup )	/* wzy: mpoa_setup(), 10Aug12 */
+    {
+		/* printk("clip_mkip(): ppa_hook_mpoa_setup() is called when setting ipoa interface!!!\n"); */
+		ppa_hook_mpoa_setup(vcc, 3/* routed */, 1/* default llc, will be modified in clip_encap() if vc-mux */);	//  IPoA, LLC
+    }
+
 	return 0;
 }
 
@@ -701,7 +716,11 @@ static int atm_init_atmarp(struct atm_vcc *vcc)
 	    /* allow replies and avoid getting closed if signaling dies */
 	vcc->dev = &atmarpd_dev;
 	vcc_insert_socket(sk_atm(vcc));
+#ifdef CONFIG_IFX_OAM
+	vcc->push_oam = ifx_push_oam;
+#else
 	vcc->push = NULL;
+#endif
 	vcc->pop = NULL; /* crash */
 	vcc->push_oam = NULL; /* crash */
 	rtnl_unlock();

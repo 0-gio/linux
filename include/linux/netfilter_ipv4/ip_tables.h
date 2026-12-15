@@ -34,6 +34,53 @@
 #define ipt_table xt_table
 #define ipt_get_revision xt_get_revision
 
+#if 1
+/* added by yangxv ,from x_tables.h */
+/* fn returns 0 to continue iteration */ 
+#define XT_MATCH_ITERATE(type, e, fn, args...)          \
+({                              \
+    unsigned int __i;                   \
+    int __ret = 0;                      \
+    struct xt_entry_match *__m;             \
+                                \
+    for (__i = sizeof(type);                \
+         __i < (e)->target_offset;              \
+         __i += __m->u.match_size) {            \
+        __m = (void *)e + __i;              \
+                                \
+        __ret = fn(__m , ## args);          \
+        if (__ret != 0)                 \
+            break;                  \
+    }                           \
+    __ret;                          \
+}) 
+ 
+/* fn returns 0 to continue iteration */ 
+#define XT_ENTRY_ITERATE_CONTINUE(type, entries, size, n, fn, args...) \
+({                              \
+    unsigned int __i, __n;                  \
+    int __ret = 0;                      \
+    type *__entry;                      \
+                                \
+    for (__i = 0, __n = 0; __i < (size);            \
+         __i += __entry->next_offset, __n++) {      \
+        __entry = (void *)(entries) + __i;      \
+        if (__n < n)                    \
+            continue;               \
+                                \
+        __ret = fn(__entry , ## args);          \
+        if (__ret != 0)                 \
+            break;                  \
+    }                           \
+    __ret;                          \
+})
+
+/* fn returns 0 to continue iteration */
+#define XT_ENTRY_ITERATE(type, entries, size, fn, args...) \
+    XT_ENTRY_ITERATE_CONTINUE(type, entries, size, 0, fn, args)
+/* end added */
+#endif
+
 /* Yes, Virginia, you have to zero the padding. */
 struct ipt_ip {
 	/* Source and destination IP addr */
@@ -62,6 +109,7 @@ struct ipt_ip {
 #define IPT_F_FRAG		0x01	/* Set if rule is a fragment rule */
 #define IPT_F_GOTO		0x02	/* Set if jump is a goto */
 #define IPT_F_MASK		0x03	/* All possible flag bits mask. */
+#define IPT_F_NO_DEF_MATCH	0x80	/* Internal: no default match rules present */
 
 /* Values for "inv" field in struct ipt_ip. */
 #define IPT_INV_VIA_IN		0x01	/* Invert the sense of IN IFACE. */
@@ -109,7 +157,11 @@ struct ipt_entry
 
 #define IPT_SO_SET_REPLACE	(IPT_BASE_CTL)
 #define IPT_SO_SET_ADD_COUNTERS	(IPT_BASE_CTL + 1)
-#define IPT_SO_SET_MAX		IPT_SO_SET_ADD_COUNTERS
+/* add by wangwenhao for massurl 2011-10-25 */	
+/*#define IPT_SO_SET_MAX		IPT_SO_SET_ADD_COUNTERS*/
+#define IPT_SO_SET_ADD_URL	(IPT_BASE_CTL + 2)
+#define IPT_SO_SET_MAX		IPT_SO_SET_ADD_URL
+/* add end */
 
 #define IPT_SO_GET_INFO			(IPT_BASE_CTL)
 #define IPT_SO_GET_ENTRIES		(IPT_BASE_CTL + 1)

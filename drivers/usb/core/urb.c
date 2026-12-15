@@ -10,6 +10,14 @@
 
 #define to_urb(d) container_of(d, struct urb, kref)
 
+/* Patch for USB Led, yuanshang, 2011-11-30
+ * For Lantiq by yangxv, 2012.4
+ */
+extern USB_LED_HANDLE g_usbLedTbl[TL_MAX_USB_NUM];
+extern unsigned int g_usbLedNum;
+extern unsigned int g_hubAddr[TL_MAX_USB_NUM];
+/* end added */
+
 
 static void urb_destroy(struct kref *kref)
 {
@@ -323,7 +331,70 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	urb->ep = ep;
 	urb->status = -EINPROGRESS;
 	urb->actual_length = 0;
+#if 1
+	/* Patch for USB Led, yuanshang, 2011-11-30 
+	 * For Lantiq by yangxv, 2012.4
+	 */
+	{
+		//int idx = 0;
+		struct usb_device *parent = dev;
+		struct usb_device *child = NULL;
+		do
+		{
+			if ((0 == parent->level) || (NULL == parent->parent))
+			{
+				/* parent is root */
+				break;
+			}
+			/* go ahead to find root */
+			child = parent;
+			parent = child->parent;
+		}while(1);
+		
+		if (NULL != child)
+		{
+			/*printk("bus is %d, %s\n", parent->bus->busnum, parent->bus->bus_name);*/
+			if (1== parent->bus->busnum)
+			{
+				g_usbLedTbl[0].fpLetBlink(g_usbLedTbl[0].arg);
+			}
+			else if (2 == parent->bus->busnum)
+			{
+				g_usbLedTbl[1].fpLetBlink(g_usbLedTbl[1].arg);
+			}	
 
+#if 0
+			if (parent == g_hubAddr[0])
+			{
+				g_usbLedTbl[1].fpLetBlink(g_usbLedTbl[1].arg);
+			}
+			else if (parent == g_hubAddr[1])
+			{
+				g_usbLedTbl[0].fpLetBlink(g_usbLedTbl[0].arg);
+			}
+#endif
+#if 0
+			for (idx = 0; (idx < g_usbLedNum) && (idx < USB_MAXCHILDREN); idx++)
+			{
+				printk("%s(): parent 0x%08x, child[%d] 0x%08x\n", 
+						__FUNCTION__, parent, idx, parent->children[idx]);
+				if (child == parent->children[idx])
+				{
+					printk("here idx is %d\n", idx);
+					/* get the port */
+					if (g_usbLedTbl[idx].fpLetBlink)
+						g_usbLedTbl[idx].fpLetBlink(g_usbLedTbl[idx].arg);
+					break;
+				}
+			}
+#endif
+		}
+	}
+
+	/*printk("%s(): usb_device 0x%08x, descriptor %d, level %d, parent 0x%08x\n", 
+		__FUNCTION__, dev, dev->descriptor.bDeviceClass, dev->level, dev->parent);*/
+	/* end added */ 
+#endif
 	/* Lots of sanity checks, so HCDs can rely on clean data
 	 * and don't need to duplicate tests
 	 */

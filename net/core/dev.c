@@ -96,6 +96,9 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <linux/rtnetlink.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/stat.h>
@@ -129,6 +132,11 @@
 #include <trace/events/napi.h>
 
 #include "net-sysfs.h"
+
+#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
+#include <net/udp.h>
+#include <linux/udp_redirect.h>
+#endif
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -192,6 +200,11 @@ static struct list_head ptype_all __read_mostly;	/* Taps */
  */
 DEFINE_RWLOCK(dev_base_lock);
 EXPORT_SYMBOL(dev_base_lock);
+
+
+/* brief 对所有来自WAN的流量均设置数据包的mark字段的第15位为1。	zl added 2012-3-17 */
+#define MASK_FOR_WAN2LAN    (0X00008000)
+
 
 #define NETDEV_HASHBITS	8
 #define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
@@ -1704,7 +1717,11 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 	int rc;
 
 	if (likely(!skb->next)) {
-		if (!list_empty(&ptype_all))
+		if (!list_empty(&ptype_all)
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+		    && !(skb->imq_flags & IMQ_F_ENQUEUE)
+#endif
+		    )
 			dev_queue_xmit_nit(skb, dev);
 
 		if (netif_needs_gso(dev, skb)) {
@@ -1721,7 +1738,7 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 		if (dev->priv_flags & IFF_XMIT_DST_RELEASE)
 			skb_dst_drop(skb);
 
-		rc = ops->ndo_start_xmit(skb, dev);
+		rc = ops->ndo_start_xmit(skb, dev);	/* br_dev_xmit()/br2684_start_xmit() */
 		if (rc == NETDEV_TX_OK)
 			txq_trans_update(txq);
 		/*
@@ -1797,8 +1814,7 @@ u16 skb_tx_hash(const struct net_device *dev, const struct sk_buff *skb)
 }
 EXPORT_SYMBOL(skb_tx_hash);
 
-static struct netdev_queue *dev_pick_tx(struct net_device *dev,
-					struct sk_buff *skb)
+struct netdev_queue *dev_pick_tx(struct net_device *dev, struct sk_buff *skb)
 {
 	const struct net_device_ops *ops = dev->netdev_ops;
 	u16 queue_index = 0;
@@ -1811,6 +1827,7 @@ static struct netdev_queue *dev_pick_tx(struct net_device *dev,
 	skb_set_queue_mapping(skb, queue_index);
 	return netdev_get_tx_queue(dev, queue_index);
 }
+EXPORT_SYMBOL(dev_pick_tx);
 
 static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 				 struct net_device *dev,
@@ -2001,7 +2018,11 @@ DEFINE_PER_CPU(struct netif_rx_stats, netdev_rx_stat) = { 0, };
  *
  */
 
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge netif_rx(struct sk_buff *skb)
+#else
 int netif_rx(struct sk_buff *skb)
+#endif
 {
 	struct softnet_data *queue;
 	unsigned long flags;
@@ -2012,6 +2033,14 @@ int netif_rx(struct sk_buff *skb)
 
 	if (!skb->tstamp.tv64)
 		net_timestamp(skb);
+
+
+	/* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
 
 	/*
 	 * The code is rearranged so that the path is the most
@@ -2289,7 +2318,12 @@ void netif_nit_deliver(struct sk_buff *skb)
  *	NET_RX_SUCCESS: no congestion
  *	NET_RX_DROP: packet was dropped
  */
+
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge netif_receive_skb(struct sk_buff *skb)
+#else
 int netif_receive_skb(struct sk_buff *skb)
+#endif
 {
 	struct packet_type *ptype, *pt_prev;
 	struct net_device *orig_dev;
@@ -2309,6 +2343,13 @@ int netif_receive_skb(struct sk_buff *skb)
 
 	if (!skb->iif)
 		skb->iif = skb->dev->ifindex;
+
+    /* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
 
 	null_or_orig = NULL;
 	orig_dev = skb->dev;
@@ -2707,7 +2748,11 @@ int napi_gro_frags(struct napi_struct *napi)
 }
 EXPORT_SYMBOL(napi_gro_frags);
 
+#ifdef CONFIG_LTQ_BR_OPT
+static int __bridge process_backlog(struct napi_struct *napi, int quota)
+#else
 static int process_backlog(struct napi_struct *napi, int quota)
+#endif
 {
 	int work = 0;
 	struct softnet_data *queue = &__get_cpu_var(softnet_data);
@@ -4417,6 +4462,11 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCSMIIREG ||
 		    cmd == SIOCBRADDIF ||
 		    cmd == SIOCBRDELIF ||
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+			cmd == SIOCBRADDMGREC ||
+			cmd == SIOCBRDELMGREC ||
+			cmd == SIOCBRSETROUTERPORT ||
+#endif
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCWANDEV) {
 			err = -EOPNOTSUPP;
@@ -4572,6 +4622,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	case SIOCBRADDMGREC:
+	case SIOCBRDELMGREC:
+	case SIOCBRSETROUTERPORT:
+#endif
 	case SIOCSHWTSTAMP:
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
@@ -5201,6 +5256,86 @@ free_p:
 }
 EXPORT_SYMBOL(alloc_netdev_mq);
 
+
+/**
+ *	init_extnetdev_mq - init network device for ext netdev(Wenzhenyu@TP-LINK Porting from alloc_netdev_mq(), 27Apr12)
+ *	@dev:		ext netdev
+ *	@name:		device name format string
+ *	@setup:		callback to initialize device
+ *	@queue_count:	the number of subqueues to allocate
+ *
+ *	Performs basic initialization for ext netdev.  Also allocates subquue structs
+ *	for each queue on the device at the end of the netdevice.
+ */
+struct net_device *init_extnetdev_mq(struct net_device *dev, void (*setup)(struct net_device *), 
+									unsigned int queue_count)
+{
+	struct netdev_queue *tx;
+
+
+#if 0	/* wzy: 在call init_extnetdev_mq()之前已经申请了空间, 02May12 */
+	BUG_ON(strlen(name) >= sizeof(dev->name));
+
+	alloc_size = sizeof(struct net_device);
+	if (sizeof_priv) {
+		/* ensure 32-byte alignment of private area */
+		alloc_size = ALIGN(alloc_size, NETDEV_ALIGN);
+		alloc_size += sizeof_priv;
+	}
+	/* ensure 32-byte alignment of whole construct */
+	alloc_size += NETDEV_ALIGN - 1;
+
+	p = kzalloc(alloc_size, GFP_KERNEL);
+	if (!p) {
+		printk(KERN_ERR "alloc_netdev: Unable to allocate device.\n");
+		return NULL;
+	}
+#endif 
+
+	tx = kcalloc(queue_count, sizeof(struct netdev_queue), GFP_KERNEL);
+	if (!tx) {
+		printk(KERN_ERR "alloc_netdev: Unable to allocate "
+		       "tx qdiscs.\n");
+		goto err_return;
+	}
+
+#if 0	
+	dev = PTR_ALIGN(p, NETDEV_ALIGN);
+	dev->padded = (char *)dev - (char *)p;
+#endif 
+
+
+	if (dev_addr_init(dev))		
+		goto free_tx;
+
+	dev_unicast_init(dev);
+
+	dev_net_set(dev, &init_net);
+
+	dev->_tx = tx;
+	dev->num_tx_queues = queue_count;
+	dev->real_num_tx_queues = queue_count;
+
+	dev->gso_max_size = GSO_MAX_SIZE;
+
+	netdev_init_queues(dev);
+
+	INIT_LIST_HEAD(&dev->napi_list);
+	dev->priv_flags = IFF_XMIT_DST_RELEASE;
+	setup(dev);	/*  */
+#if 0	
+	strcpy(dev->name, name);
+#endif 
+	return dev;
+
+free_tx:
+	kfree(tx);
+
+err_return:
+	return NULL;
+}
+EXPORT_SYMBOL(init_extnetdev_mq);
+
 /**
  *	free_netdev - free network device
  *	@dev: device
@@ -5236,6 +5371,45 @@ void free_netdev(struct net_device *dev)
 	put_device(&dev->dev);
 }
 EXPORT_SYMBOL(free_netdev);
+
+/**
+ *	free_extnetdev - free network device for ext netdev(Wenzhenyu@TP-LINK Porting from alloc_netdev_mq(), 27Apr12)
+ *	@dev: device
+ *
+ *	This function does the last stage of destroying an allocated device
+ * 	interface. The reference to the device object is released.
+ *	If this is the last reference then it will be freed.
+ */
+void free_extnetdev(struct net_device *dev)
+{
+	struct napi_struct *p, *n;
+
+	release_net(dev_net(dev));
+
+	kfree(dev->_tx);
+
+	/* Flush device addresses */
+	dev_addr_flush(dev);
+
+	list_for_each_entry_safe(p, n, &dev->napi_list, dev_list)
+		netif_napi_del(p);
+
+#if 0	
+	/*  Compatibility with error handling in drivers */
+	if (dev->reg_state == NETREG_UNINITIALIZED) {
+		kfree((char *)dev - dev->padded);
+		return;
+	}
+
+	BUG_ON(dev->reg_state != NETREG_UNREGISTERED);
+	dev->reg_state = NETREG_RELEASED;
+
+	/* will free via device release */
+	put_device(&dev->dev);
+#endif /* #if 0 */
+}
+EXPORT_SYMBOL(free_extnetdev);
+
 
 /**
  *	synchronize_net -  Synchronize with packet receive processing

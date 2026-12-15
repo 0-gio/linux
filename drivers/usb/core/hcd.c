@@ -1376,6 +1376,16 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
 	atomic_inc(&urb->dev->urbnum);
 	usbmon_urb_submit(&hcd->self, urb);
 
+	/* Add by zjj, 20121017, start--> */
+	/* Check that the URB isn't being killed */
+	if (unlikely(atomic_read(&urb->reject)))
+	{
+		status = -EPERM;
+		usbmon_urb_submit_error(&hcd->self, urb, status);
+		goto error;
+	}
+	/* <--End by zjj, 20121017 */
+
 	/* NOTE requirements on root-hub callers (usbfs and the hub
 	 * driver, for now):  URBs' urb->transfer_buffer must be
 	 * valid and usb_buffer_{sync,unmap}() not be needed, since
