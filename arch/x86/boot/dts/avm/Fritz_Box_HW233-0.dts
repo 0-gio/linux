@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/dts-v1/;
+#include <dt-bindings/gpio/avm-gpio.h> /* AVM_DEF_HW_PARAM_GPIO_* */
+/ {
+	model = "AVM FRITZ!Box 6591";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "233";
+		subrevision = "0";
+	};
+
+	avm-portinfo {
+		lan4 {
+			ifname = "eth3";
+			case_label = "LAN4";
+			wan-capable;
+			guestport;
+			description = "master:nsgmii1;sw:0;port:3";
+		};
+		lan3 {
+			ifname = "eth2";
+			case_label = "LAN3";
+			wan-capable;
+			description = "master:nsgmii1;sw:0;port:4";
+		};
+		lan2 {
+			ifname = "eth1";
+			case_label = "LAN2";
+			wan-capable;
+			description = "master:nsgmii1;sw:0;port:2";
+		};
+		lan1 {
+			ifname = "eth0";
+			case_label = "LAN1";
+			wan-capable;
+			ataport;
+			description = "master:nsgmii1;sw:0;port:1";
+		};
+	};
+
+	avm_hui {
+		compatible = "avm,hui";
+
+		box-power {
+			compatible = "avm,hui-generic-led-avm";
+			avm-gpios = <&led_power>;
+			location = <1>;
+		};
+
+		box-fon@0 {
+			compatible = "avm,hui-generic-led-avm";
+			avm-gpios = <&led_fon>;
+			location = <2>;
+		};
+
+		box-dect {
+			compatible = "avm,hui-generic-led-avm";
+			avm-gpios = <&led_dect>;
+			location = <3>;
+		};
+
+		box-wlan-connect {
+			compatible = "avm,hui-generic-led-avm";
+			avm-gpios = <&led_wlan>;
+			location = <4>;
+		};
+
+		info {
+			compatible = "avm,hui-generic-led-avm";
+			avm-gpios = <&led_info_red>, <&led_info>;
+			location = <5>;
+
+			colors {
+				normal = <0x00>, <0xFF>, <0x00>;
+				warn = <0xFF>, <0x00>, <0x00>;
+				error = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+
+		box-connect@1 {
+			compatible = "avm,hui-generic-button-avm";
+			avm-gpios = <&button_connect>;
+		};
+
+		box-fon@1 {
+			compatible = "avm,hui-generic-button-avm";
+			avm-gpios = <&button_dect>;
+		};
+	};
+
+	avm_gpio {
+
+		compatible = "avm,avm_gpio_generic";
+
+		led_power: gpio_avm_led_power {
+			value = <285>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		led_fon: gpio_avm_led_fon {
+			value = <286>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		led_dect: gpio_avm_led_dect {
+			value = <287>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		led_wlan: gpio_avm_led_wlan {
+			value = <290>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		led_info: gpio_avm_led_info {
+			value = <289>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		led_info_red: gpio_avm_led_info_red {
+			value = <288>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		};
+
+		button_connect: gpio_avm_button_connect {
+			value = <113>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+		};
+
+		button_dect: gpio_avm_button_dect {
+			value = <122>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+		};
+	};
+
+	//ToDO:
+	/* DECT 2x gpio*/
+	/* FPGA 4x gpio*/
+	/* TDM 4x gpio*/
+	/* USB 1x gpio*/
+};

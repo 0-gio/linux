@@ -1,8 +1,0 @@
-#
-# AVM Coredump configuration
-#
-
-config AVM_COREDUMP
-    tristate "AVM Coredump Support for sending core files over udp"
-    default n
-

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
- * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/etherdevice.h>
@@ -10,6 +10,7 @@
 #include <linux/moduleparam.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
+#include <linux/if_vlan.h>
 #include <net/ipv6.h>
 #include <linux/prefetch.h>
 
@@ -17,66 +18,18 @@
 #include "wmi.h"
 #include "txrx.h"
 #include "trace.h"
-#if defined(CONFIG_WIL6210_NSS_SUPPORT)
-#include <nss_api_if.h>
-#endif
 #include "txrx_edma.h"
 
-#if defined(CONFIG_WIL6210_NSS_SUPPORT)
-bool rx_align_2 = true;
-MODULE_PARM_DESC(rx_align_2, " align Rx buffers on 4*n+2, default - true");
-
-bool drop_if_ring_full = true;
-MODULE_PARM_DESC(drop_if_ring_full,
-                 " drop Tx packets in case tx ring is full, default - true");
-#else
 bool rx_align_2;
-MODULE_PARM_DESC(rx_align_2, " align Rx buffers on 4*n+2, default - no");
-
-bool drop_if_ring_full;
-MODULE_PARM_DESC(drop_if_ring_full,
-                 " drop Tx packets in case tx ring is full, default - no");
-#endif
-
 module_param(rx_align_2, bool, 0444);
-module_param(drop_if_ring_full, bool, 0444);
+MODULE_PARM_DESC(rx_align_2, " align Rx buffers on 4*n+2, default - no");
 
 bool rx_large_buf;
 module_param(rx_large_buf, bool, 0444);
 MODULE_PARM_DESC(rx_large_buf, " allocate 8KB RX buffers, default - no");
 
-ushort headroom_size; /* = 0; */
-static int headroom_size_set(const char *val, const struct kernel_param *kp)
-{
-	int ret;
-
-	ret = param_set_uint(val, kp);
-	if (ret)
-		return ret;
-
-	if (headroom_size > WIL6210_MAX_HEADROOM_SIZE)
-		return -EINVAL;
-
-	return 0;
-}
-
-static const struct kernel_param_ops headroom_ops = {
-	.set = headroom_size_set,
-	.get = param_get_ushort,
-};
-
-module_param_cb(headroom_size, &headroom_ops, &headroom_size, 0644);
-MODULE_PARM_DESC(headroom_size,
-		 " headroom size for rx skb allocation, default - 0");
-
-/* Layer 2 Update frame (802.2 Type 1 LLC XID Update response) */
-struct l2_update_frame {
-	struct ethhdr eh;
-	u8 dsap;
-	u8 ssap;
-	u8 control;
-	u8 xid_info[3];
-} __packed;
+/* Drop Tx packets in case Tx ring is full */
+bool drop_if_ring_full;
 
 static inline uint wil_rx_snaplen(void)
 {
@@ -107,52 +60,14 @@ static inline int wil_ring_avail_high(struct wil_ring *ring)
 	return wil_ring_avail_tx(ring) > wil_ring_wmark_high(ring);
 }
 
-/**
- * Send Level 2 Update Frame to update forwarding tables in
- * layer 2 bridge devices
- */
-void wil_indicate_layer2_update(struct wil6210_vif *vif,
-				struct wil_sta_info *sta)
-{
-	struct l2_update_frame *msg;
-	struct sk_buff *skb;
-	struct net_device *ndev = vif_to_ndev(vif);
-
-	skb = dev_alloc_skb(sizeof(*msg));
-	if (!skb)
-		return;
-
-	msg = (struct l2_update_frame *)skb_put(skb, sizeof(*msg));
-
-	/* 802.2 Type 1 Logical Link Control (LLC) Exchange Identifier (XID)
-	 * Update response frame; IEEE Std 802.2-1998, 5.4.1.2.1
-	 */
-	eth_broadcast_addr(msg->eh.h_dest);
-	ether_addr_copy(msg->eh.h_source, sta->addr);
-	msg->eh.h_proto = htons(skb->len - sizeof(struct ethhdr));
-	msg->dsap = 0;
-	msg->ssap = 0; /* NULL LSAP, CR Bit: Response */
-
-	/* XID response lsb.1111F101.
-	 * F=0 (no poll command; unsolicited frame)
-	 */
-	msg->control = 0xaf;
-	msg->xid_info[0] = 0x81; /* XID format identifier */
-	msg->xid_info[1] = 1; /* LLC types/classes: Type 1 LLC */
-	msg->xid_info[2] = 0; /* XID sender's receive window size (RW) */
-
-	skb->dev = ndev;
-	skb->protocol = eth_type_trans(skb, ndev);
-	netif_rx_ni(skb);
-}
-
 /* returns true when all tx vrings are empty */
 bool wil_is_tx_idle(struct wil6210_priv *wil)
 {
 	int i;
 	unsigned long data_comp_to;
+	int min_ring_id = wil_get_min_tx_ring_id(wil);
 
-	for (i = 0; i < WIL6210_MAX_TX_RINGS; i++) {
+	for (i = min_ring_id; i < WIL6210_MAX_TX_RINGS; i++) {
 		struct wil_ring *vring = &wil->ring_tx[i];
 		int vring_index = vring - wil->ring_tx;
 		struct wil_ring_tx_data *txdata =
@@ -334,8 +249,7 @@ static void wil_vring_free(struct wil6210_priv *wil, struct wil_ring *vring)
 	vring->ctx = NULL;
 }
 
-/**
- * Allocate one skb for Rx VRING
+/* Allocate one skb for Rx VRING
  *
  * Safe to call from IRQ
  */
@@ -380,8 +294,7 @@ static int wil_vring_alloc_skb(struct wil6210_priv *wil, struct wil_ring *vring,
 	return 0;
 }
 
-/**
- * Adds radiotap header
+/* Adds radiotap header
  *
  * Any error indicated as "Bad FCS"
  *
@@ -412,11 +325,11 @@ static void wil_rx_add_radiotap_header(struct wil6210_priv *wil,
 
 	if (skb_headroom(skb) < rtap_len &&
 	    pskb_expand_head(skb, rtap_len, 0, GFP_ATOMIC)) {
-		wil_err(wil, "Unable to expand headrom to %d\n", rtap_len);
+		wil_err(wil, "Unable to expand headroom to %d\n", rtap_len);
 		return;
 	}
 
-	rtap = (void *)skb_push(skb, rtap_len);
+	rtap = skb_push(skb, rtap_len);
 	memset(rtap, 0, rtap_len);
 
 	rtap->rthdr.it_version = PKTHDR_RADIOTAP_VERSION;
@@ -486,7 +399,7 @@ static int wil_rx_get_cid_by_skb(struct wil6210_priv *wil, struct sk_buff *skb)
 		ta = hdr->addr2;
 	}
 
-	if (max_assoc_sta <= WIL6210_RX_DESC_MAX_CID)
+	if (wil->max_assoc_sta <= WIL6210_RX_DESC_MAX_CID)
 		return cid;
 
 	/* assuming no concurrency between AP interfaces and STA interfaces.
@@ -501,14 +414,14 @@ static int wil_rx_get_cid_by_skb(struct wil6210_priv *wil, struct sk_buff *skb)
 	 * to find the real cid, compare transmitter address with the stored
 	 * stations mac address in the driver sta array
 	 */
-	for (i = cid; i < ARRAY_SIZE(wil->sta); i += WIL6210_RX_DESC_MAX_CID) {
+	for (i = cid; i < wil->max_assoc_sta; i += WIL6210_RX_DESC_MAX_CID) {
 		if (wil->sta[i].status != wil_sta_unused &&
 		    ether_addr_equal(wil->sta[i].addr, ta)) {
 			cid = i;
 			break;
 		}
 	}
-	if (i >= ARRAY_SIZE(wil->sta)) {
+	if (i >= wil->max_assoc_sta) {
 		wil_err_ratelimited(wil, "Could not find cid for frame with transmit addr = %pM, iftype = %d, frametype = %d, len = %d\n",
 				    ta, vif->wdev.iftype, ftype, skb->len);
 		cid = -ENOENT;
@@ -517,8 +430,7 @@ static int wil_rx_get_cid_by_skb(struct wil6210_priv *wil, struct sk_buff *skb)
 	return cid;
 }
 
-/**
- * reap 1 frame from @swhead
+/* reap 1 frame from @swhead
  *
  * Rx descriptor copied to skb->cb
  *
@@ -682,8 +594,7 @@ again:
 	return skb;
 }
 
-/**
- * allocate and fill up to @count buffers in rx ring
+/* allocate and fill up to @count buffers in rx ring
  * buffers posted at @swtail
  * Note: we have a single RX queue for servicing all VIFs, but we
  * allocate skbs with headroom according to main interface only. This
@@ -698,7 +609,7 @@ static int wil_rx_refill(struct wil6210_priv *wil, int count)
 	u32 next_tail;
 	int rc = 0;
 	int headroom = ndev->type == ARPHRD_IEEE80211_RADIOTAP ?
-			WIL6210_RTAP_SIZE : headroom_size;
+			WIL6210_RTAP_SIZE : 0;
 
 	for (; next_tail = wil_ring_next_tail(v),
 	     (next_tail != v->swhead) && (count-- > 0);
@@ -755,7 +666,7 @@ static int wil_rx_crypto_check(struct wil6210_priv *wil, struct sk_buff *skb)
 	struct wil_tid_crypto_rx *c = mc ? &s->group_crypto_rx :
 				      &s->tid_crypto_rx[tid];
 	struct wil_tid_crypto_rx_single *cc = &c->key_id[key_id];
-	const u8 *pn = (u8 *)&d->mac.pn_15_0;
+	const u8 *pn = (u8 *)&d->mac.pn;
 
 	if (!cc->key_set) {
 		wil_err_ratelimited(wil,
@@ -800,13 +711,188 @@ static void wil_get_netif_rx_params(struct sk_buff *skb, int *cid,
 }
 
 /*
+ * Check if skb is ptk eapol key message
+ *
+ * returns a pointer to the start of the eapol key structure, NULL
+ * if frame is not PTK eapol key
+ */
+static struct wil_eapol_key *wil_is_ptk_eapol_key(struct wil6210_priv *wil,
+						  struct sk_buff *skb)
+{
+	u8 *buf;
+	const struct wil_1x_hdr *hdr;
+	struct wil_eapol_key *key;
+	u16 key_info;
+	int len = skb->len;
+
+	if (!skb_mac_header_was_set(skb)) {
+		wil_err(wil, "mac header was not set\n");
+		return NULL;
+	}
+
+	len -= skb_mac_offset(skb);
+
+	if (len < sizeof(struct ethhdr) + sizeof(struct wil_1x_hdr) +
+	    sizeof(struct wil_eapol_key))
+		return NULL;
+
+	buf = skb_mac_header(skb) + sizeof(struct ethhdr);
+
+	hdr = (const struct wil_1x_hdr *)buf;
+	if (hdr->type != WIL_1X_TYPE_EAPOL_KEY)
+		return NULL;
+
+	key = (struct wil_eapol_key *)(buf + sizeof(struct wil_1x_hdr));
+	if (key->type != WIL_EAPOL_KEY_TYPE_WPA &&
+	    key->type != WIL_EAPOL_KEY_TYPE_RSN)
+		return NULL;
+
+	key_info = be16_to_cpu(key->key_info);
+	if (!(key_info & WIL_KEY_INFO_KEY_TYPE)) /* check if pairwise */
+		return NULL;
+
+	return key;
+}
+
+static bool wil_skb_is_eap_3(struct wil6210_priv *wil, struct sk_buff *skb)
+{
+	struct wil_eapol_key *key;
+	u16 key_info;
+
+	key = wil_is_ptk_eapol_key(wil, skb);
+	if (!key)
+		return false;
+
+	key_info = be16_to_cpu(key->key_info);
+	if (key_info & (WIL_KEY_INFO_MIC |
+			WIL_KEY_INFO_ENCR_KEY_DATA)) {
+		/* 3/4 of 4-Way Handshake */
+		wil_dbg_misc(wil, "EAPOL key message 3\n");
+		return true;
+	}
+	/* 1/4 of 4-Way Handshake */
+	wil_dbg_misc(wil, "EAPOL key message 1\n");
+
+	return false;
+}
+
+static bool wil_skb_is_eap_4(struct wil6210_priv *wil, struct sk_buff *skb)
+{
+	struct wil_eapol_key *key;
+	u32 *nonce, i;
+
+	key = wil_is_ptk_eapol_key(wil, skb);
+	if (!key)
+		return false;
+
+	nonce = (u32 *)key->key_nonce;
+	for (i = 0; i < WIL_EAP_NONCE_LEN / sizeof(u32); i++, nonce++) {
+		if (*nonce != 0) {
+			/* message 2/4 */
+			wil_dbg_misc(wil, "EAPOL key message 2\n");
+			return false;
+		}
+	}
+	wil_dbg_misc(wil, "EAPOL key message 4\n");
+
+	return true;
+}
+
+void wil_enable_tx_key_worker(struct work_struct *work)
+{
+	struct wil6210_vif *vif = container_of(work,
+			struct wil6210_vif, enable_tx_key_worker);
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	int rc, cid;
+
+	rtnl_lock();
+	if (vif->ptk_rekey_state != WIL_REKEY_WAIT_M4_SENT) {
+		wil_dbg_misc(wil, "Invalid rekey state = %d\n",
+			     vif->ptk_rekey_state);
+		rtnl_unlock();
+		return;
+	}
+
+	cid =  wil_find_cid_by_idx(wil, vif->mid, 0);
+	if (!wil_cid_valid(wil, cid)) {
+		wil_err(wil, "Invalid cid = %d\n", cid);
+		rtnl_unlock();
+		return;
+	}
+
+	wil_dbg_misc(wil, "Apply PTK key after eapol was sent out\n");
+	rc = wmi_add_cipher_key(vif, 0, wil->sta[cid].addr, 0, NULL,
+				WMI_KEY_USE_APPLY_PTK);
+
+	vif->ptk_rekey_state = WIL_REKEY_IDLE;
+	rtnl_unlock();
+
+	if (rc)
+		wil_err(wil, "Apply PTK key failed %d\n", rc);
+}
+
+void wil_tx_complete_handle_eapol(struct wil6210_vif *vif, struct sk_buff *skb)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wireless_dev *wdev = vif_to_wdev(vif);
+	bool q = false;
+
+	if (wdev->iftype != NL80211_IFTYPE_STATION ||
+	    !test_bit(WMI_FW_CAPABILITY_SPLIT_REKEY, wil->fw_capabilities))
+		return;
+
+	/* check if skb is an EAP message 4/4 */
+	if (!wil_skb_is_eap_4(wil, skb))
+		return;
+
+	spin_lock_bh(&wil->eap_lock);
+	switch (vif->ptk_rekey_state) {
+	case WIL_REKEY_IDLE:
+		/* ignore idle state, can happen due to M4 retransmission */
+		break;
+	case WIL_REKEY_M3_RECEIVED:
+		vif->ptk_rekey_state = WIL_REKEY_IDLE;
+		break;
+	case WIL_REKEY_WAIT_M4_SENT:
+		q = true;
+		break;
+	default:
+		wil_err(wil, "Unknown rekey state = %d",
+			vif->ptk_rekey_state);
+	}
+	spin_unlock_bh(&wil->eap_lock);
+
+	if (q) {
+		q = queue_work(wil->wmi_wq, &vif->enable_tx_key_worker);
+		wil_dbg_misc(wil, "queue_work of enable_tx_key_worker -> %d\n",
+			     q);
+	}
+}
+
+static void wil_rx_handle_eapol(struct wil6210_vif *vif, struct sk_buff *skb)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wireless_dev *wdev = vif_to_wdev(vif);
+
+	if (wdev->iftype != NL80211_IFTYPE_STATION ||
+	    !test_bit(WMI_FW_CAPABILITY_SPLIT_REKEY, wil->fw_capabilities))
+		return;
+
+	/* check if skb is a EAP message 3/4 */
+	if (!wil_skb_is_eap_3(wil, skb))
+		return;
+
+	if (vif->ptk_rekey_state == WIL_REKEY_IDLE)
+		vif->ptk_rekey_state = WIL_REKEY_M3_RECEIVED;
+}
+
+/*
  * Pass Rx packet to the netif. Update statistics.
  * Called in softirq context (NAPI poll).
  */
 void wil_netif_rx(struct sk_buff *skb, struct net_device *ndev, int cid,
 		  struct wil_net_stats *stats, bool gro)
 {
-	gro_result_t rc = GRO_NORMAL;
 	struct wil6210_vif *vif = ndev_to_vif(ndev);
 	struct wil6210_priv *wil = ndev_to_wil(ndev);
 	struct wireless_dev *wdev = vif_to_wdev(vif);
@@ -817,28 +903,18 @@ void wil_netif_rx(struct sk_buff *skb, struct net_device *ndev, int cid,
 	 */
 	int mcast = is_multicast_ether_addr(da);
 	struct sk_buff *xmit_skb = NULL;
-	static const char * const gro_res_str[] = {
-		[GRO_MERGED]		= "GRO_MERGED",
-		[GRO_MERGED_FREE]	= "GRO_MERGED_FREE",
-		[GRO_HELD]		= "GRO_HELD",
-		[GRO_NORMAL]		= "GRO_NORMAL",
-		[GRO_DROP]		= "GRO_DROP",
-	};
-
-	if (vif->umac_vap)
-		wil->umac_ops.rx_notify(wil->umac_handle, vif->umac_vap, skb);
 
 	if (wdev->iftype == NL80211_IFTYPE_STATION) {
 		sa = wil_skb_get_sa(skb);
 		if (mcast && ether_addr_equal(sa, ndev->dev_addr)) {
 			/* mcast packet looped back to us */
-			rc = GRO_DROP;
 			dev_kfree_skb(skb);
-			goto stats;
+			ndev->stats.rx_dropped++;
+			stats->rx_dropped++;
+			wil_dbg_txrx(wil, "Rx drop %d bytes\n", len);
+			return;
 		}
-	} else if (wdev->iftype == NL80211_IFTYPE_AP && !vif->ap_isolate &&
-		   /* pass EAPOL packets to local net stack only */
-		   (wil_skb_get_protocol(skb) != htons(ETH_P_PAE))) {
+	} else if (wdev->iftype == NL80211_IFTYPE_AP && !vif->ap_isolate) {
 		if (mcast) {
 			/* send multicast frames both to higher layers in
 			 * local net stack and back to the wireless medium
@@ -873,52 +949,29 @@ void wil_netif_rx(struct sk_buff *skb, struct net_device *ndev, int cid,
 	}
 
 	if (skb) { /* deliver to local stack */
-		bool deliver_skb = true;
-#if defined(CONFIG_WIL6210_NSS_SUPPORT)
-		if (rx_align_2) {
-			int rc1 = nss_virt_if_tx_buf(vif->nss_handle, skb);
+		skb->protocol = eth_type_trans(skb, ndev);
+		skb->dev = ndev;
 
-			if (rc1) {
-				wil_err_ratelimited(wil, "NSS Rx error: %d\n",
-						    rc1);
-			} else {
-				rc = GRO_NORMAL;
-				deliver_skb = false;
-			}
-		}
-#endif /* #if defined(CONFIG_WIL6210_NSS_SUPPORT) */
-		if (deliver_skb) {
-			skb->protocol = eth_type_trans(skb, ndev);
-			skb->dev = ndev;
-			if (gro)
-				rc = napi_gro_receive(&wil->napi_rx, skb);
-			else
-				netif_rx_ni(skb);
-		}
-		wil_dbg_txrx(wil, "Rx complete %d bytes => %s\n",
-			     len, gro_res_str[rc]);
+		if (skb->protocol == cpu_to_be16(ETH_P_PAE))
+			wil_rx_handle_eapol(vif, skb);
+
+		if (gro)
+			napi_gro_receive(&wil->napi_rx, skb);
+		else
+			netif_rx_ni(skb);
 	}
-stats:
-	/* statistics. rc set to GRO_NORMAL for AP bridging */
-	if (unlikely(rc == GRO_DROP)) {
-		ndev->stats.rx_dropped++;
-		stats->rx_dropped++;
-		wil_dbg_txrx(wil, "Rx drop %d bytes\n", len);
-	} else {
-		ndev->stats.rx_packets++;
-		stats->rx_packets++;
-		ndev->stats.rx_bytes += len;
-		stats->rx_bytes += len;
-		if (mcast)
-			ndev->stats.multicast++;
-	}
+	ndev->stats.rx_packets++;
+	stats->rx_packets++;
+	ndev->stats.rx_bytes += len;
+	stats->rx_bytes += len;
+	if (mcast)
+		ndev->stats.multicast++;
 }
 
 void wil_netif_rx_any(struct sk_buff *skb, struct net_device *ndev)
 {
 	int cid, security;
 	struct wil6210_priv *wil = ndev_to_wil(ndev);
-	struct wil6210_vif *vif = ndev_to_vif(ndev);
 	struct wil_net_stats *stats;
 
 	wil->txrx_ops.get_netif_rx_params(skb, &cid, &security);
@@ -927,24 +980,12 @@ void wil_netif_rx_any(struct sk_buff *skb, struct net_device *ndev)
 
 	skb_orphan(skb);
 
-	/* pass only EAPOL packets as plaintext */
-	if (vif->privacy && !security &&
-	    wil_skb_get_protocol(skb) != htons(ETH_P_PAE)) {
-		wil_dbg_txrx(wil,
-			     "Rx drop plaintext frame with %d bytes in secure network\n",
-			     skb->len);
-		dev_kfree_skb(skb);
-		ndev->stats.rx_dropped++;
-		stats->rx_dropped++;
-		return;
-	}
-
 	if (security && (wil->txrx_ops.rx_crypto_check(wil, skb) != 0)) {
+		wil_dbg_txrx(wil, "Rx drop %d bytes\n", skb->len);
 		dev_kfree_skb(skb);
 		ndev->stats.rx_dropped++;
 		stats->rx_replay++;
 		stats->rx_dropped++;
-		wil_dbg_txrx(wil, "Rx drop %d bytes\n", skb->len);
 		return;
 	}
 
@@ -957,8 +998,7 @@ void wil_netif_rx_any(struct sk_buff *skb, struct net_device *ndev)
 	wil_netif_rx(skb, ndev, cid, stats, true);
 }
 
-/**
- * Proceed all completed skb's from Rx VRING
+/* Proceed all completed skb's from Rx VRING
  *
  * Safe to call from NAPI poll, i.e. softirq with interrupts enabled
  */
@@ -1075,11 +1115,10 @@ static int wil_tx_desc_map(union wil_tx_desc *desc, dma_addr_t pa,
 	return 0;
 }
 
-void wil_tx_data_init(const struct wil6210_priv *wil,
-		      struct wil_ring_tx_data *txdata)
+void wil_tx_data_init(struct wil_ring_tx_data *txdata)
 {
 	spin_lock_bh(&txdata->lock);
-	txdata->dot1x_open = 0;
+	txdata->dot1x_open = false;
 	txdata->enabled = 0;
 	txdata->idle = 0;
 	txdata->last_idle = 0;
@@ -1089,9 +1128,6 @@ void wil_tx_data_init(const struct wil6210_priv *wil,
 	txdata->agg_amsdu = 0;
 	txdata->addba_in_progress = false;
 	txdata->mid = U8_MAX;
-	txdata->tx_reserved_count = wil->tx_reserved_entries;
-	txdata->tx_reserved_count_used = 0;
-	txdata->tx_reserved_count_not_avail = 0;
 	spin_unlock_bh(&txdata->lock);
 }
 
@@ -1117,7 +1153,6 @@ static int wil_vring_init_tx(struct wil6210_vif *vif, int id, int size,
 				.priority = cpu_to_le16(0),
 				.timeslot_us = cpu_to_le16(0xfff),
 			},
-			.qos_priority = WMI_QOS_DEFAULT_PRIORITY,
 		},
 	};
 	struct {
@@ -1147,7 +1182,7 @@ static int wil_vring_init_tx(struct wil6210_vif *vif, int id, int size,
 		goto out;
 	}
 
-	wil_tx_data_init(wil, txdata);
+	wil_tx_data_init(txdata);
 	vring->is_rx = false;
 	vring->size = size;
 	rc = wil_vring_alloc(wil, vring);
@@ -1190,7 +1225,7 @@ static int wil_vring_init_tx(struct wil6210_vif *vif, int id, int size,
 	txdata->enabled = 0;
 	spin_unlock_bh(&txdata->lock);
 	wil_vring_free(wil, vring);
-	wil->ring2cid_tid[id][0] = max_assoc_sta;
+	wil->ring2cid_tid[id][0] = wil->max_assoc_sta;
 	wil->ring2cid_tid[id][1] = 0;
 
  out:
@@ -1276,7 +1311,7 @@ fail:
 	txdata->dot1x_open = false;
 	txdata->enabled = 0;
 	spin_unlock_bh(&txdata->lock);
-	wil->ring2cid_tid[ring_id][0] = max_assoc_sta;
+	wil->ring2cid_tid[ring_id][0] = wil->max_assoc_sta;
 	wil->ring2cid_tid[ring_id][1] = 0;
 	return rc;
 }
@@ -1316,14 +1351,14 @@ int wil_vring_init_bcast(struct wil6210_vif *vif, int id, int size)
 		goto out;
 	}
 
-	wil_tx_data_init(wil, txdata);
+	wil_tx_data_init(txdata);
 	vring->is_rx = false;
 	vring->size = size;
 	rc = wil_vring_alloc(wil, vring);
 	if (rc)
 		goto out;
 
-	wil->ring2cid_tid[id][0] = max_assoc_sta; /* CID */
+	wil->ring2cid_tid[id][0] = wil->max_assoc_sta; /* CID */
 	wil->ring2cid_tid[id][1] = 0; /* TID */
 
 	cmd.vring_cfg.tx_sw_ring.ring_mem_base = cpu_to_le64(vring->pa);
@@ -1370,17 +1405,9 @@ static struct wil_ring *wil_find_tx_ucast(struct wil6210_priv *wil,
 	const u8 *da = wil_skb_get_da(skb);
 	int min_ring_id = wil_get_min_tx_ring_id(wil);
 
-	if (WIL_Q_PER_STA_USED(vif))
-		/* assuming skb->queue_mapping was set according to cid
-		 * after calling to net_device_ops.ndo_select_queue
-		 */
-		cid = ac_queues ?
-			skb_get_queue_mapping(skb) / WIL6210_TX_AC_QUEUES :
-			skb_get_queue_mapping(skb);
-	else
-		cid = wil_find_cid(wil, vif->mid, da);
+	cid = wil_find_cid(wil, vif->mid, da);
 
-	if (cid < 0 || cid >= max_assoc_sta)
+	if (cid < 0 || cid >= wil->max_assoc_sta)
 		return NULL;
 
 	/* TODO: fix for multiple TID */
@@ -1432,7 +1459,7 @@ static struct wil_ring *wil_find_tx_ring_sta(struct wil6210_priv *wil,
 			continue;
 
 		cid = wil->ring2cid_tid[i][0];
-		if (cid >= max_assoc_sta) /* skip BCAST */
+		if (cid >= wil->max_assoc_sta) /* skip BCAST */
 			continue;
 
 		if (!wil->ring_tx_data[i].dot1x_open &&
@@ -1481,6 +1508,35 @@ static struct wil_ring *wil_find_tx_bcast_1(struct wil6210_priv *wil,
 	return v;
 }
 
+/* apply multicast to unicast only for ARP and IP packets
+ * (see NL80211_CMD_SET_MULTICAST_TO_UNICAST for more info)
+ */
+static bool wil_check_multicast_to_unicast(struct wil6210_priv *wil,
+					   struct sk_buff *skb)
+{
+	const struct ethhdr *eth = (void *)skb->data;
+	const struct vlan_ethhdr *ethvlan = (void *)skb->data;
+	__be16 ethertype;
+
+	if (!wil->multicast_to_unicast)
+		return false;
+
+	/* multicast to unicast conversion only for some payload */
+	ethertype = eth->h_proto;
+	if (ethertype == htons(ETH_P_8021Q) && skb->len >= VLAN_ETH_HLEN)
+		ethertype = ethvlan->h_vlan_encapsulated_proto;
+	switch (ethertype) {
+	case htons(ETH_P_ARP):
+	case htons(ETH_P_IP):
+	case htons(ETH_P_IPV6):
+		break;
+	default:
+		return false;
+	}
+
+	return true;
+}
+
 static void wil_set_da_for_vring(struct wil6210_priv *wil,
 				 struct sk_buff *skb, int vring_index)
 {
@@ -1510,7 +1566,7 @@ static struct wil_ring *wil_find_tx_bcast_2(struct wil6210_priv *wil,
 			continue;
 
 		cid = wil->ring2cid_tid[i][0];
-		if (cid >= max_assoc_sta) /* skip BCAST */
+		if (cid >= wil->max_assoc_sta) /* skip BCAST */
 			continue;
 		if (!wil->ring_tx_data[i].dot1x_open &&
 		    skb->protocol != cpu_to_be16(ETH_P_PAE))
@@ -1538,7 +1594,7 @@ found:
 		if (!v2->va || txdata2->mid != vif->mid)
 			continue;
 		cid = wil->ring2cid_tid[i][0];
-		if (cid >= max_assoc_sta) /* skip BCAST */
+		if (cid >= wil->max_assoc_sta) /* skip BCAST */
 			continue;
 		if (!wil->ring_tx_data[i].dot1x_open &&
 		    skb->protocol != cpu_to_be16(ETH_P_PAE))
@@ -1562,8 +1618,13 @@ found:
 	return v;
 }
 
-/**
- * Sets the descriptor @d up for csum and/or TSO offloading. The corresponding
+static inline
+void wil_tx_desc_set_nr_frags(struct vring_tx_desc *d, int nr_frags)
+{
+	d->mac.d[2] |= (nr_frags << MAC_CFG_DESC_TX_2_NUM_OF_DESCRIPTORS_POS);
+}
+
+/* Sets the descriptor @d up for csum and/or TSO offloading. The corresponding
  * @skb is used to obtain the protocol and headers length.
  * @tso_desc_type is a descriptor type for TSO: 0 - a header, 1 - first data,
  * 2 - middle, 3 - last descriptor.
@@ -1593,8 +1654,7 @@ static void wil_tx_desc_offload_setup_tso(struct vring_tx_desc *d,
 	d->dma.d0 |= BIT(DMA_CFG_DESC_TX_0_PSEUDO_HEADER_CALC_EN_POS);
 }
 
-/**
- * Sets the descriptor @d up for csum. The corresponding
+/* Sets the descriptor @d up for csum. The corresponding
  * @skb is used to obtain the protocol and headers length.
  * Returns the protocol: 0 - not TCP, 1 - TCPv4, 2 - TCPv6.
  * Note, if d==NULL, the function only returns the protocol result.
@@ -1784,7 +1844,7 @@ static int __wil_tx_vring_tso(struct wil6210_priv *wil, struct wil6210_vif *vif,
 				     len);
 		} else {
 			frag = &skb_shinfo(skb)->frags[f];
-			len = frag->size;
+			len = skb_frag_size(frag);
 			wil_dbg_txrx(wil, "TSO: frag[%d]: len %u\n", f, len);
 		}
 
@@ -1805,8 +1865,8 @@ static int __wil_tx_vring_tso(struct wil6210_priv *wil, struct wil6210_vif *vif,
 
 			if (!headlen) {
 				pa = skb_frag_dma_map(dev, frag,
-						      frag->size - len, lenmss,
-						      DMA_TO_DEVICE);
+						      skb_frag_size(frag) - len,
+						      lenmss, DMA_TO_DEVICE);
 				vring->ctx[i].mapped_as = wil_mapped_as_page;
 			} else {
 				pa = dma_map_single(dev,
@@ -1965,20 +2025,6 @@ err_exit:
 	return rc;
 }
 
-static inline bool is_special_packet(const struct sk_buff *skb)
-{
-	if (skb->protocol == cpu_to_be16(ETH_P_ARP) ||
-	    skb->protocol == cpu_to_be16(ETH_P_RARP) ||
-	    (skb->protocol == cpu_to_be16(ETH_P_IP) &&
-	     ip_hdr(skb)->protocol == IPPROTO_ICMP) ||
-	    (skb->protocol == cpu_to_be16(ETH_P_IPV6) &&
-	     ipv6_hdr(skb)->nexthdr == IPPROTO_ICMPV6) ||
-	    skb->protocol == cpu_to_be16(ETH_P_PAE))
-		return true;
-
-	return false;
-}
-
 static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 			 struct wil_ring *ring, struct sk_buff *skb)
 {
@@ -1986,6 +2032,7 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	struct vring_tx_desc dd, *d = &dd;
 	volatile struct vring_tx_desc *_d;
 	u32 swhead = ring->swhead;
+	int avail = wil_ring_avail_tx(ring);
 	int nr_frags = skb_shinfo(skb)->nr_frags;
 	uint f = 0;
 	int ring_index = ring - wil->ring_tx;
@@ -1995,11 +2042,6 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	int used;
 	bool mcast = (ring_index == vif->bcast_ring);
 	uint len = skb_headlen(skb);
-	bool special_packet = (wil->tx_reserved_entries != 0 &&
-			       is_special_packet(skb));
-	int avail = wil_ring_avail_tx(ring) -
-		(special_packet ? 0 : txdata->tx_reserved_count);
-	u8 ctx_flags = special_packet ? WIL_CTX_FLAG_RESERVED_USED : 0;
 
 	wil_dbg_txrx(wil, "tx_ring: %d bytes to ring %d, nr_frags %d\n",
 		     skb->len, ring_index, nr_frags);
@@ -2008,17 +2050,9 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 		return -EINVAL;
 
 	if (unlikely(avail < 1 + nr_frags)) {
-		if (special_packet) {
-			txdata->tx_reserved_count_not_avail++;
-			wil_err_ratelimited(wil,
-					    "TX ring[%2d] full. No space for %d fragments for special packet. Tx-reserved-count is %d\n",
-					    ring_index, 1 + nr_frags,
-					    txdata->tx_reserved_count);
-		} else {
-			wil_err_ratelimited(wil,
-					    "Tx ring[%2d] full. No space for %d fragments\n",
-					    ring_index, 1 + nr_frags);
-		}
+		wil_err_ratelimited(wil,
+				    "Tx ring[%2d] full. No space for %d fragments\n",
+				    ring_index, 1 + nr_frags);
 		return -ENOMEM;
 	}
 	_d = &ring->va[i].tx.legacy;
@@ -2033,7 +2067,6 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	if (unlikely(dma_mapping_error(dev, pa)))
 		return -EINVAL;
 	ring->ctx[i].mapped_as = wil_mapped_as_single;
-	ring->ctx[i].flags = ctx_flags;
 	/* 1-st segment */
 	wil->txrx_ops.tx_desc_map((union wil_tx_desc *)d, pa, len,
 				   ring_index);
@@ -2054,8 +2087,7 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 
 	/* middle segments */
 	for (; f < nr_frags; f++) {
-		const struct skb_frag_struct *frag =
-				&skb_shinfo(skb)->frags[f];
+		const skb_frag_t *frag = &skb_shinfo(skb)->frags[f];
 		int len = skb_frag_size(frag);
 
 		*_d = *d;
@@ -2072,8 +2104,6 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 			goto dma_error;
 		}
 		ring->ctx[i].mapped_as = wil_mapped_as_page;
-		ring->ctx[i].flags = ctx_flags;
-
 		wil->txrx_ops.tx_desc_map((union wil_tx_desc *)d,
 					   pa, len, ring_index);
 		/* no need to check return code -
@@ -2104,14 +2134,6 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 		txdata->idle += get_cycles() - txdata->last_idle;
 		wil_dbg_txrx(wil,  "Ring[%2d] not idle %d -> %d\n",
 			     ring_index, used, used + nr_frags + 1);
-	}
-
-	if (special_packet) {
-		txdata->tx_reserved_count -= (f + 1);
-		txdata->tx_reserved_count_used += (f + 1);
-		wil_dbg_txrx(wil,
-			     "Ring[%2d] tx_reserved_count: %d, reduced by %d\n",
-			     ring_index, txdata->tx_reserved_count, f + 1);
 	}
 
 	/* Make sure to advance the head only after descriptor update is done.
@@ -2187,93 +2209,7 @@ static int wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	return rc;
 }
 
-static int wil_get_cid_by_ring(struct wil6210_priv *wil,
-			       struct wil6210_vif *vif,
-			       struct wil_ring *ring)
-{
-	int ring_index = ring - wil->ring_tx;
-
-	if (unlikely(ring_index < 0 || ring_index >= WIL6210_MAX_TX_RINGS)) {
-		wil_err(wil, "cid by ring 0x%p: invalid ring index %d\n",
-			ring, ring_index);
-		return max_assoc_sta;
-	}
-
-	return wil->ring2cid_tid[ring_index][0];
-}
-
-static void wil_tx_stop_cid_queues(struct wil6210_priv *wil,
-				   struct wil6210_vif *vif,
-				   int cid)
-{
-	struct net_device *ndev = vif_to_ndev(vif);
-	u16 start_qid, qid, queues_per_cid;
-
-	queues_per_cid = ac_queues ? WIL6210_TX_AC_QUEUES : 1;
-	start_qid = cid * queues_per_cid;
-
-	wil_dbg_txrx(wil, "stop queues for cid=%d queues (%d .. %d)\n",
-		     cid, start_qid, start_qid + queues_per_cid - 1);
-
-	for (qid = start_qid; qid < start_qid + queues_per_cid; qid++) {
-		struct netdev_queue *txq = netdev_get_tx_queue(ndev, qid);
-
-		netif_tx_stop_queue(txq);
-	}
-	if (cid < max_assoc_sta)
-		wil->sta[cid].net_queue_stopped = true;
-}
-
-static void wil_tx_wake_cid_queues(struct wil6210_priv *wil,
-				   struct wil6210_vif *vif,
-				   int cid)
-{
-	struct net_device *ndev = vif_to_ndev(vif);
-	u16 start_qid, qid, queues_per_cid;
-
-	queues_per_cid = ac_queues ? WIL6210_TX_AC_QUEUES : 1;
-	start_qid = cid * queues_per_cid;
-
-	wil_dbg_txrx(wil, "wake queues for cid=%d queues (%d .. %d)\n",
-		     cid, start_qid, start_qid + queues_per_cid - 1);
-
-	for (qid = start_qid; qid < start_qid + queues_per_cid; qid++) {
-		struct netdev_queue *txq = netdev_get_tx_queue(ndev, qid);
-
-		netif_tx_wake_queue(txq);
-	}
-	if (cid < max_assoc_sta)
-		wil->sta[cid].net_queue_stopped = false;
-}
-
-static inline void __wil_update_net_queues_per_sta(struct wil6210_priv *wil,
-						   struct wil6210_vif *vif,
-						   struct wil_ring *ring,
-						   bool check_stop)
-{
-	int cid;
-
-	/* ring is not null - checked by caller */
-	cid = wil_get_cid_by_ring(wil, vif, ring);
-	if (cid < max_assoc_sta &&
-	    check_stop == wil->sta[cid].net_queue_stopped)
-		/* net queues already in desired state */
-		return;
-
-	if (check_stop) {
-		/* check not enough room in the vring */
-		if (unlikely(wil_ring_avail_low(ring)))
-			wil_tx_stop_cid_queues(wil, vif, cid);
-		return;
-	}
-
-	/* check for enough room in the vring */
-	if (wil_ring_avail_high(ring))
-		wil_tx_wake_cid_queues(wil, vif, cid);
-}
-
-/**
- * Check status of tx vrings and stop/wake net queues if needed
+/* Check status of tx vrings and stop/wake net queues if needed
  * It will start/stop net queues of a specific VIF net_device.
  *
  * This function does one of two checks:
@@ -2295,12 +2231,13 @@ static inline void __wil_update_net_queues(struct wil6210_priv *wil,
 					   bool check_stop)
 {
 	int i;
+	int min_ring_id = wil_get_min_tx_ring_id(wil);
 
 	if (unlikely(!vif))
 		return;
 
 	if (ring)
-		wil_dbg_txrx(wil, "ring %d, mid %d, check_stop=%d, stopped=%d",
+		wil_dbg_txrx(wil, "vring %d, mid %d, check_stop=%d, stopped=%d",
 			     (int)(ring - wil->ring_tx), vif->mid, check_stop,
 			     vif->net_queue_stopped);
 	else
@@ -2311,11 +2248,6 @@ static inline void __wil_update_net_queues(struct wil6210_priv *wil,
 		/* no need to stop/wake net queues */
 		return;
 
-	if (ring && WIL_Q_PER_STA_USED(vif)) {
-		__wil_update_net_queues_per_sta(wil, vif, ring, check_stop);
-		return;
-	}
-
 	if (check_stop == vif->net_queue_stopped)
 		/* net queues already in desired state */
 		return;
@@ -2325,9 +2257,6 @@ static inline void __wil_update_net_queues(struct wil6210_priv *wil,
 			/* not enough room in the vring */
 			netif_tx_stop_all_queues(vif_to_ndev(vif));
 			vif->net_queue_stopped = true;
-			if (WIL_Q_PER_STA_USED(vif))
-				for (i = 0; i < max_assoc_sta; i++)
-					wil->sta[i].net_queue_stopped = true;
 			wil_dbg_txrx(wil, "netif_tx_stop called\n");
 		}
 		return;
@@ -2339,7 +2268,7 @@ static inline void __wil_update_net_queues(struct wil6210_priv *wil,
 		return;
 
 	/* check wake */
-	for (i = 0; i < WIL6210_MAX_TX_RINGS; i++) {
+	for (i = min_ring_id; i < WIL6210_MAX_TX_RINGS; i++) {
 		struct wil_ring *cur_ring = &wil->ring_tx[i];
 		struct wil_ring_tx_data  *txdata = &wil->ring_tx_data[i];
 
@@ -2359,52 +2288,22 @@ static inline void __wil_update_net_queues(struct wil6210_priv *wil,
 		wil_dbg_txrx(wil, "calling netif_tx_wake\n");
 		netif_tx_wake_all_queues(vif_to_ndev(vif));
 		vif->net_queue_stopped = false;
-		if (WIL_Q_PER_STA_USED(vif))
-			for (i = 0; i < max_assoc_sta; i++)
-				wil->sta[i].net_queue_stopped = false;
 	}
 }
 
-void wil_update_net_queues(struct wil6210_priv *wil,
-			   struct wil6210_vif *vif,
-			   struct wil_ring *ring,
-			   bool check_stop)
+void wil_update_net_queues(struct wil6210_priv *wil, struct wil6210_vif *vif,
+			   struct wil_ring *ring, bool check_stop)
 {
 	spin_lock(&wil->net_queue_lock);
 	__wil_update_net_queues(wil, vif, ring, check_stop);
 	spin_unlock(&wil->net_queue_lock);
 }
 
-void wil_update_net_queues_bh(struct wil6210_priv *wil,
-			      struct wil6210_vif *vif,
-			      struct wil_ring *ring,
-			      bool check_stop)
+void wil_update_net_queues_bh(struct wil6210_priv *wil, struct wil6210_vif *vif,
+			      struct wil_ring *ring, bool check_stop)
 {
 	spin_lock_bh(&wil->net_queue_lock);
 	__wil_update_net_queues(wil, vif, ring, check_stop);
-	spin_unlock_bh(&wil->net_queue_lock);
-}
-
-void wil_update_cid_net_queues_bh(struct wil6210_priv *wil,
-				  struct wil6210_vif *vif,
-				  int cid,
-				  bool should_stop)
-{
-	if (!WIL_Q_PER_STA_USED(vif)) {
-		wil_update_net_queues_bh(wil, vif, NULL, should_stop);
-		return;
-	}
-
-	if (cid < max_assoc_sta &&
-	    should_stop == wil->sta[cid].net_queue_stopped)
-		/* net queues already in desired state */
-		return;
-
-	spin_lock_bh(&wil->net_queue_lock);
-	if (should_stop)
-		wil_tx_stop_cid_queues(wil, vif, cid);
-	else
-		wil_tx_wake_cid_queues(wil, vif, cid);
 	spin_unlock_bh(&wil->net_queue_lock);
 }
 
@@ -2442,7 +2341,7 @@ netdev_tx_t wil_start_xmit(struct sk_buff *skb, struct net_device *ndev)
 		/* in STA mode (ESS), all to same VRING (to AP) */
 		ring = wil_find_tx_ring_sta(wil, vif, skb);
 	} else if (bcast) {
-		if (vif->pbss)
+		if (vif->pbss || wil_check_multicast_to_unicast(wil, skb))
 			/* in pbss, no bcast VRING - duplicate skb in
 			 * all stations VRINGs
 			 */
@@ -2512,8 +2411,7 @@ void wil_tx_latency_calc(struct wil6210_priv *wil, struct sk_buff *skb,
 		sta->stats.tx_latency_max_us = skb_time_us;
 }
 
-/**
- * Clean up transmitted skb's from the Tx VRING
+/* Clean up transmitted skb's from the Tx VRING
  *
  * Return number of descriptors cleared
  *
@@ -2547,14 +2445,13 @@ int wil_tx_complete(struct wil6210_vif *vif, int ringid)
 
 	used_before_complete = wil_ring_used_tx(vring);
 
-	if (cid < max_assoc_sta)
+	if (cid < wil->max_assoc_sta)
 		stats = &wil->sta[cid].stats;
 
 	while (!wil_ring_is_empty(vring)) {
 		int new_swtail;
 		struct wil_ctx *ctx = &vring->ctx[vring->swtail];
-		/**
-		 * For the fragmented skb, HW will set DU bit only for the
+		/* For the fragmented skb, HW will set DU bit only for the
 		 * last fragment. look for it.
 		 * In TSO the first DU will include hdr desc
 		 */
@@ -2608,10 +2505,8 @@ int wil_tx_complete(struct wil6210_vif *vif, int ringid)
 						stats->tx_errors++;
 				}
 
-				if (vif->umac_vap)
-					wil->umac_ops.tx_notify(
-						wil->umac_handle,
-						vif->umac_vap, skb);
+				if (skb->protocol == cpu_to_be16(ETH_P_PAE))
+					wil_tx_complete_handle_eapol(vif, skb);
 
 				wil_consume_skb(skb, d->dma.error == 0);
 			}
