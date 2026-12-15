@@ -24,6 +24,32 @@
 
 #define NF_CT_TUPLE_L3SIZE	ARRAY_SIZE(((union nf_inet_addr *)NULL)->all)
 
+/* The protocol-specific manipulable parts of the tuple: always in
+   network order! */
+union nf_conntrack_man_proto {
+	/* Add other protocols here. */
+	__be16 all;
+
+	struct {
+		__be16 port;
+	} tcp;
+	struct {
+		__be16 port;
+	} udp;
+	struct {
+		__be16 id;
+	} icmp;
+	struct {
+		__be16 port;
+	} dccp;
+	struct {
+		__be16 port;
+	} sctp;
+	struct {
+		__be16 key;	/* GRE key is 32bit, PPtP only uses 16bit */
+	} gre;
+};
+
 /* The manipulable part of the tuple. */
 struct nf_conntrack_man {
 	union nf_inet_addr u3;
@@ -78,6 +104,8 @@ struct nf_conntrack_tuple_mask {
 	} src;
 };
 
+#ifdef __KERNEL__
+
 static inline void nf_ct_dump_tuple_ip(const struct nf_conntrack_tuple *t)
 {
 #ifdef DEBUG
@@ -120,17 +148,10 @@ struct nf_conntrack_tuple_hash {
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 
-#if PUMA7_OR_NEWER_SOC_TYPE
-#define    TI_PP_SESSION_CT_IDLE            0xA000
-#define    TI_PP_SESSION_CT_TCP_UPDATE      0xB000
-#define IS_TI_PP_SESSION_CT_INVALID(s)      ((s) >= TI_PP_SESSION_CT_IDLE)
-#define IS_TI_PP_SESSION_CT_IDLE(s)         ((s) == TI_PP_SESSION_CT_IDLE)
-#else
 #define    TI_PP_SESSION_CT_IDLE            0x8000
 #define    TI_PP_SESSION_CT_TCP_UPDATE      0x4000
 #define IS_TI_PP_SESSION_CT_INVALID(s)      ((s) & 0xF000)
 #define IS_TI_PP_SESSION_CT_IDLE(s)         ((s) & TI_PP_SESSION_CT_IDLE)
-#endif
 
     unsigned short        ti_pp_session_handle;
     unsigned short        ti_pp_sessions_count;
@@ -138,6 +159,8 @@ struct nf_conntrack_tuple_hash {
 
 	struct nf_conntrack_tuple tuple;
 };
+
+#endif /* __KERNEL__ */
 
 static inline bool __nf_ct_tuple_src_equal(const struct nf_conntrack_tuple *t1,
 					   const struct nf_conntrack_tuple *t2)

@@ -43,20 +43,16 @@
 //#ifdef CONFIG_SMP
 static inline void hw_mutex_set_owner(struct hw_mutex *lock)
 {
-	lock->owner = current;
+	lock->owner = current_thread_info();
 }
 
 static inline void hw_mutex_clear_owner(struct hw_mutex *lock)
 {
 	lock->owner = NULL;
 }
-static inline struct task_struct* hw_mutex_get_owner(struct hw_mutex *lock)
+static inline struct thread_info* hw_mutex_get_owner(struct hw_mutex *lock)
 {
 	return lock->owner;
-}
-static inline int hw_mutex_is_same_owner(struct hw_mutex *lock)
-{
-    return (lock->owner == current) ? 1 : 0;
 }
 
 #endif 

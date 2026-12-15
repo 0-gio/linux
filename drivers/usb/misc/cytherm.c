@@ -16,6 +16,7 @@
 
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/usb.h>
@@ -101,8 +102,10 @@ static ssize_t set_brightness(struct device *dev, struct device_attribute *attr,
 	int retval;
    
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	cytherm->brightness = simple_strtoul(buf, NULL, 10);
    
@@ -146,8 +149,10 @@ static ssize_t show_temp(struct device *dev, struct device_attribute *attr, char
 	int temp, sign;
    
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	/* read temperature */
 	retval = vendor_command(cytherm->udev, READ_RAM, TEMP, 0, buffer, 8);
@@ -188,8 +193,10 @@ static ssize_t show_button(struct device *dev, struct device_attribute *attr, ch
 	unsigned char *buffer;
 
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	/* check button */
 	retval = vendor_command(cytherm->udev, READ_RAM, BUTTON, 0, buffer, 8);
@@ -224,8 +231,10 @@ static ssize_t show_port0(struct device *dev, struct device_attribute *attr, cha
 	unsigned char *buffer;
 
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	retval = vendor_command(cytherm->udev, READ_PORT, 0, 0, buffer, 8);
 	if (retval)
@@ -249,8 +258,10 @@ static ssize_t set_port0(struct device *dev, struct device_attribute *attr, cons
 	int tmp;
    
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	tmp = simple_strtoul(buf, NULL, 10);
    
@@ -280,8 +291,10 @@ static ssize_t show_port1(struct device *dev, struct device_attribute *attr, cha
 	unsigned char *buffer;
 
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	retval = vendor_command(cytherm->udev, READ_PORT, 1, 0, buffer, 8);
 	if (retval)
@@ -305,8 +318,10 @@ static ssize_t set_port1(struct device *dev, struct device_attribute *attr, cons
 	int tmp;
    
 	buffer = kmalloc(8, GFP_KERNEL);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&cytherm->udev->dev, "out of memory\n");
 		return 0;
+	}
 
 	tmp = simple_strtoul(buf, NULL, 10);
    
@@ -337,8 +352,10 @@ static int cytherm_probe(struct usb_interface *interface,
 	int retval = -ENOMEM;
 
 	dev = kzalloc (sizeof(struct usb_cytherm), GFP_KERNEL);
-	if (!dev)
+	if (dev == NULL) {
+		dev_err (&interface->dev, "Out of memory\n");
 		goto error_mem;
+	}
 
 	dev->udev = usb_get_dev(udev);
 
@@ -400,7 +417,31 @@ static void cytherm_disconnect(struct usb_interface *interface)
 	dev_info(&interface->dev, "Cypress thermometer now disconnected\n");
 }
 
-module_usb_driver(cytherm_driver);
+
+static int __init usb_cytherm_init(void)
+{
+	int result;
+
+	result = usb_register(&cytherm_driver);
+	if (result) {
+		printk(KERN_ERR KBUILD_MODNAME ": usb_register failed! "
+		       "Error number: %d\n", result);
+		return result;
+	}
+
+	printk(KERN_INFO KBUILD_MODNAME ": " DRIVER_VERSION ":"
+	       DRIVER_DESC "\n");
+	return 0;
+}
+
+static void __exit usb_cytherm_exit(void)
+{
+	usb_deregister(&cytherm_driver);
+}
+
+
+module_init (usb_cytherm_init);
+module_exit (usb_cytherm_exit);
 
 MODULE_AUTHOR(DRIVER_AUTHOR);
 MODULE_DESCRIPTION(DRIVER_DESC);

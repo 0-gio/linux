@@ -29,22 +29,18 @@
  */
 #ifndef LINUX_HW_MUTEX_H
 #define LINUX_HW_MUTEX_H
-
+ 
 
 #include <linux/spinlock.h>
 #include <linux/mutex.h>
 #include <asm/atomic.h>
 
-#ifdef CONFIG_X86_PUMA6 /* For Puma-6 SoC */
+
 /* 4 masters */
-#define MASTER_TOTAL        (4)
-#define HW_MUTEX_DEV_ID         0x0949
-#endif
-#ifdef CONFIG_X86_PUMA7 /* For Puma-7 SoC */
-/* 16 masters */
-#define MASTER_TOTAL        (16)
-#define HW_MUTEX_DEV_ID     0x2BE9
-#endif
+#define MASTER_TOTAL 			(4) 
+
+
+#define HW_MUTEX_DEV_ID		0x0949
 
 
 /* HW MUTEX controller working mode */
@@ -53,65 +49,40 @@ typedef enum {
 	HW_MUTEX_FIFO_SCHE,
 	HW_MUTEX_NULL_SCHE
 } hw_mutex_mode_type;
-
-#ifdef CONFIG_X86_PUMA6
-/* Totally 4 masters are supported */
+/* Totally four masters are supported */
 typedef enum {
-    MASTER_ARM11 = 0,
-    MASTER_PP    = 1,
-    MASTER_ATOM  = 2,
-    MASTER_RESV
+	MASTER_ARM11 = 0,
+	MASTER_PP =1 ,
+	MASTER_ATOM = 2 ,
+	MASTER_RESV
 } hw_mutex_master_type;
-#endif
-#ifdef CONFIG_X86_PUMA7
-/* Totally 16 masters are supported */
-typedef enum {
-    MASTER_ARM11   = 0,
-    MASTER_BBU_C   = 1,
-    MASTER_ATOM    = 2,
-    MASTER_ARM9    = 3,
-    MASTER_PHY_CPU = 4,
-    MASTER_CSE     = 5,
-    MASTER_SEC     = 6,
-    MASTER_POLL0   = 7,  /* use for polling */
-    MASTER_POLL1   = 8,  /* use for polling */
-    MASTER_MOCA_C  = 9,
-    MASTER_RCE     = 10,
-    MASTER_RESV,
-    MASTER_RESV1,
-    MASTER_RESV2,
-    MASTER_RESV3,
-    MASTER_RESV4
-} hw_mutex_master_type;
-#endif
-
-/* Devices use HW mutex */
-typedef enum {
-    HW_MUTEX_NOR_SPI   = 0,
-    HW_MUTEX_EMMC      = 1,
-    HW_MUTEX_ARM_MBX   = 2,  /* Mutex for protect the ARM Mbox Structure */
-    HW_MUTEX_ATOM_MBX  = 3,  /* Mutex for protect the ATOM Mbox Structure */
-    HW_MUTEX_GPIO      = 4,  /* Mutex for protect the GPIOs access */
-    HW_MUTEX_MAX_VAL
-} hw_mutex_device_type;
 
 /* 0: SPI_NOR_FLASH, 1: eMMC, 2,3: Mailbox*/
-#define HW_MUTEX_TOTAL        (HW_MUTEX_MAX_VAL)
+#define HW_MUTEX_TOTAL 			(5) 
+/* Devices use HW mutex */
+typedef enum {
+	HW_MUTEX_NOR_SPI = 0,
+	HW_MUTEX_EMMC = 1,
+	HW_MUTEX_ARM_MBX = 2,
+	HW_MUTEX_ATOM_MBX = 3,
+	HW_MUTEX_GPIO = 4,
+    HW_MUTEX_TFFS = 5,
+    HW_MUTEX_LED = 6,
+	HW_MUTEX_RESV
+} hw_mutex_device_type;
+
 
 /* Each HW mutex is controlled by a software mutex */
 struct hw_mutex {
 		hw_mutex_device_type lock_name;
 		spinlock_t irq_lock;
-		struct mutex soft_lock;     /* Causes a different thread to sleep waiting for the HW mutex */
-		struct mutex data_mutex;    /* Protects the struct */
-		struct task_struct *owner; /* Which thread owns the MUTEX */
+		struct mutex lock;
+		struct thread_info	*owner; /* Which thread owns the MUTEX */
 		atomic_t	status;			/* 1: unlocked, 0: requesting, negative: locked, possible waiters */
-        unsigned int lock_count;    /* Counts the number of lock/unlock calls. 0 = Unlocked */
-
+		
 #define	HW_MUTEX_LOCKED  	(-1)	/* The MUTEX is locked 							*/
 #define	HW_MUTEX_REQUESTING (0)		/* We've requested for the MUTEX, but not get it yet 	*/
 #define	HW_MUTEX_UNLOCKED  	(1)		/* The HW mutex is free 							*/
-#define HW_MUTEX_JAMMED		(2)	/* AVM: We took the HW mutex by force. */
 
 }__attribute__((aligned(4)));
 
@@ -120,24 +91,22 @@ struct hw_master {
 	hw_mutex_mode_type mode; 		/* polling , fifo_interrupt, null_interrupt */
 	uint32_t irq_num;				/* The irq number used for HW mutex */
 	void __iomem *reg_base;			/* Mapped io reg base address */
-	struct pci_dev *dev;
+	struct pci_dev *dev;	
 	struct hw_mutex hw_mutexes[HW_MUTEX_TOTAL];
-	struct hw_mutex_operations *ops;
-    bool use_sw_mutex_only;         /* Indicates the NetIP driver is unavailable */
-    atomic_t dev_is_off;             /* Indicates the HW Mutex is suspended or off, because of whether NetIP is off or on */
+	struct hw_mutex_operations *ops;	
 }__attribute__((aligned(4)));
 
 /* Abstraction oprations of a HW mutex */
 struct hw_mutex_operations {
 	char *name;
-	void (*clr_intr)(struct hw_master* pmaster);
+	void (*clr_intr)(struct hw_master* pmaster);	
 	int (*lock)(struct hw_mutex* hmutex, int force);
 	void (*unlock)(struct hw_mutex* hmutex);
 	uint8_t (*is_locked)(struct hw_mutex* hmutex);
-	uint8_t (*is_waiting)(struct hw_mutex* hmutex);
+	uint8_t (*is_waiting)(struct hw_mutex* hmutex);	
 }__attribute__((aligned(4)));
 
-
+ 
 /*
   * hw_mutex_lock - acquire the mutex
   * @mutex: the mutex to be acquired
@@ -183,27 +152,6 @@ extern int __must_check hw_mutex_is_locked(uint8_t mutex);
  */
 extern void hw_mutex_unlock(uint8_t mutex);
 
-/*
-  * hw_mutex_lock_test - lock as different master before acquiring the mutex
-  *                      Then check if lock available to force the current master
-  *                      to be kept on waitlist. Unlock as different master.
-  *                      Now the current master should get the lock.
-  * @mutex: the mutex to be acquired
-  *
-  * Lock the mutex exclusively for this task. If the mutex is not
-  * available right now, it will sleep until we can get it.
-  *
-  * The function is non interruptible.
-  * The function is exposed only if TEST_HWMUTEX is defined.
-  */
-#ifdef TEST_HWMUTEX
-extern void hw_mutex_lock_test(uint8_t mutex);
-#endif
-
-/* AVM */
-#if defined(CONFIG_TFFS_PANIC_LOG)
-extern void hw_mutex_jam_lock(uint8_t mutex);
-#endif
 
 //#define HW_MUTEX_DEBUG 1
 #ifdef HW_MUTEX_DEBUG

@@ -41,7 +41,6 @@
 #include <linux/io.h>
 #include <linux/fs.h>
 #include <linux/delay.h>
-#include <linux/module.h>
 
 #include <sound/core.h>
 #include <sound/initval.h>
@@ -679,7 +678,8 @@ static struct snd_pcm_ops snd_msnd_capture_ops = {
 };
 
 
-int snd_msnd_pcm(struct snd_card *card, int device)
+int snd_msnd_pcm(struct snd_card *card, int device,
+			struct snd_pcm **rpcm)
 {
 	struct snd_msnd *chip = card->private_data;
 	struct snd_pcm	*pcm;
@@ -695,6 +695,9 @@ int snd_msnd_pcm(struct snd_card *card, int device)
 	pcm->private_data = chip;
 	strcpy(pcm->name, "Hurricane");
 
+
+	if (rpcm)
+		*rpcm = pcm;
 	return 0;
 }
 EXPORT_SYMBOL(snd_msnd_pcm);

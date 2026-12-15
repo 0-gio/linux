@@ -110,6 +110,7 @@ avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
 ### special compile flag handling
 ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
+ccflags-$(CONFIG_AVM_EVENT_20) += -I$(objtree)/$(obj)/avm_dist_event/
 
 ### AVM KPI
 # Test module wird nur gebaut und kann zum testen auf die box geladen werden
