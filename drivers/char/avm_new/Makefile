@@ -1,6 +1,6 @@
 #############################################
-# Makefile: automaticly genereated by /home/jpluschke/FBox/test/GPL_test/7270_05.20-22011/GPL/linux-2.6.32/drivers/char/avm_new/init_avm
-#           Fr 23. Mär 14:17:39 CET 2012
+# Makefile: automaticly genereated by /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/drivers/char/avm_new/init_avm
+#           Fr 23. Mär 14:44:47 CET 2012
 #############################################
 
 #####################################################################################

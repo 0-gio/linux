@@ -1,1 +1,1 @@
-cmd_drivers/usb/host/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o drivers/usb/host/built-in.o drivers/usb/host/pci-quirks.o 
+cmd_drivers/usb/host/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/usb/host/built-in.o drivers/usb/host/pci-quirks.o 
