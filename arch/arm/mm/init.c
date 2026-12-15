@@ -23,7 +23,6 @@
 #include <linux/dma-contiguous.h>
 #include <linux/sizes.h>
 #include <linux/stop_machine.h>
-
 #include <asm/cp15.h>
 #include <asm/mach-types.h>
 #include <asm/memblock.h>
@@ -152,7 +151,8 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 	 */
 	zone_size[0] = max_low - min;
 #ifdef CONFIG_HIGHMEM
-	zone_size[ZONE_HIGHMEM] = max_high - max_low;
+	if (max_high >= max_low)
+		zone_size[ZONE_HIGHMEM] = max_high - max_low;
 #endif
 
 	/*
@@ -473,6 +473,7 @@ static void __init free_highpages(void)
  */
 void __init mem_init(void)
 {
+
 #ifdef CONFIG_HAVE_TCM
 	/* These pointers are filled in on TCM detection */
 	extern u32 dtcm_end;
@@ -567,6 +568,7 @@ void __init mem_init(void)
 		 */
 		sysctl_overcommit_memory = OVERCOMMIT_ALWAYS;
 	}
+
 }
 
 #ifdef CONFIG_ARM_KERNMEM_PERMS
@@ -782,4 +784,13 @@ static int __init keepinitrd_setup(char *__unused)
 }
 
 __setup("keepinitrd", keepinitrd_setup);
+#endif
+
+#ifdef CONFIG_QCA_MINIDUMP
+/* Get base address of PGD.*/
+void minidump_get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
+{
+	*pt_start = (uintptr_t)swapper_pg_dir;
+	*pt_len = SZ_16K;
+}
 #endif

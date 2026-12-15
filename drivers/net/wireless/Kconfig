@@ -265,6 +265,12 @@ config MWL8K
 	  To compile this driver as a module, choose M here: the module
 	  will be called mwl8k.  If unsure, say N.
 
+config CNSS_QCN9000
+	bool "Enable CNSS QCN9000 specific changes"
+	---help---
+	  This enables the changes that are specific to CNSS QCN9000 chipset.
+	  These changes are only needed for QCN9000 pre-silicon development.
+
 source "drivers/net/wireless/ath/Kconfig"
 source "drivers/net/wireless/b43/Kconfig"
 source "drivers/net/wireless/b43legacy/Kconfig"
@@ -285,5 +291,5 @@ source "drivers/net/wireless/zd1211rw/Kconfig"
 source "drivers/net/wireless/mwifiex/Kconfig"
 source "drivers/net/wireless/cw1200/Kconfig"
 source "drivers/net/wireless/rsi/Kconfig"
-
+source "drivers/net/wireless/cnss2/Kconfig"
 endif # WLAN

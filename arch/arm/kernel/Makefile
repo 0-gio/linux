@@ -2,6 +2,8 @@
 # Makefile for the linux kernel.
 #
 
+KASAN_SANITIZE := n
+
 CPPFLAGS_vmlinux.lds := -DTEXT_OFFSET=$(TEXT_OFFSET)
 AFLAGS_head.o        := -DTEXT_OFFSET=$(TEXT_OFFSET)
 
@@ -12,7 +14,7 @@ CFLAGS_REMOVE_patch.o = -pg
 endif
 
 CFLAGS_REMOVE_return_address.o = -pg
-
+KASAN_SANITIZE_stacktrace.o := n
 # Object file lists.
 
 obj-y		:= elf.o entry-common.o irq.o opcodes.o \

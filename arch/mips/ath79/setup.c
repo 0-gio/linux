@@ -33,6 +33,7 @@
 #include "common.h"
 #include "dev-common.h"
 #include "machtypes.h"
+#include <linux/ath79_wlan.h>
 
 #define ATH79_SYS_TYPE_LEN	64
 
@@ -41,9 +42,11 @@
 #define AR913X_BASE_FREQ	5000000
 
 static char ath79_sys_type[ATH79_SYS_TYPE_LEN];
+extern char __owrt_dtb[];
 
 static void ath79_restart(char *command)
 {
+	local_irq_disable();
 	ath79_device_reset_set(AR71XX_RESET_FULL_CHIP);
 	for (;;)
 		if (cpu_wait)
@@ -63,6 +66,7 @@ static void __init ath79_detect_sys_type(void)
 	u32 major;
 	u32 minor;
 	u32 rev = 0;
+	u32 ver = 1;
 
 	id = ath79_reset_rr(AR71XX_RESET_REG_REV_ID);
 	major = id & REV_ID_MAJOR_MASK;
@@ -155,6 +159,17 @@ static void __init ath79_detect_sys_type(void)
 		rev = id & AR934X_REV_ID_REVISION_MASK;
 		break;
 
+	case REV_ID_MAJOR_QCA9533_V2:
+		ver = 2;
+		ath79_soc_rev = 2;
+		/* drop through */
+
+	case REV_ID_MAJOR_QCA9533:
+		ath79_soc = ATH79_SOC_QCA9533;
+		chip = "9533";
+		rev = id & QCA953X_REV_ID_REVISION_MASK;
+		break;
+
 	case REV_ID_MAJOR_QCA9556:
 		ath79_soc = ATH79_SOC_QCA9556;
 		chip = "9556";
@@ -167,17 +182,41 @@ static void __init ath79_detect_sys_type(void)
 		rev = id & QCA955X_REV_ID_REVISION_MASK;
 		break;
 
+	case REV_ID_MAJOR_QCA956X:
+		ath79_soc = ATH79_SOC_QCA956X;
+		chip = "956X";
+		rev = id & QCA956X_REV_ID_REVISION_MASK;
+		break;
+
+	case REV_ID_MAJOR_TP9343:
+		ath79_soc = ATH79_SOC_TP9343;
+		chip = "9343";
+		rev = id & QCA956X_REV_ID_REVISION_MASK;
+		break;
+
+	case REV_ID_MAJOR_QCN5502:
+		ath79_soc = ATH79_SOC_QCN5502;
+		chip = "5502";
+		rev = id & QCN550X_REV_ID_REVISION_MASK;
+		break;
+
 	default:
 		panic("ath79: unknown SoC, id:0x%08x", id);
 	}
 
-	ath79_soc_rev = rev;
+	if (ver == 1)
+		ath79_soc_rev = rev;
 
-	if (soc_is_qca955x())
-		sprintf(ath79_sys_type, "Qualcomm Atheros QCA%s rev %u",
-			chip, rev);
+	if (soc_is_qca953x() || soc_is_qca955x() || soc_is_qca956x() ||
+		soc_is_qcn550x())
+		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
+			"Qualcomm Atheros QCA%s ver %u rev %u", chip, ver, rev);
+	else if (soc_is_tp9343())
+		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
+			"Qualcomm Atheros TP%s rev %u", chip, rev);
 	else
-		sprintf(ath79_sys_type, "Atheros AR%s rev %u", chip, rev);
+		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
+			"Atheros AR%s rev %u", chip, rev);
 	pr_info("SoC: %s\n", ath79_sys_type);
 }
 
@@ -210,6 +249,11 @@ void __init plat_mem_setup(void)
 #ifdef CONFIG_BUILTIN_DTB
 	else
 		__dt_setup_arch(__dtb_start);
+#else
+	else {
+		__dt_setup_arch(__owrt_dtb);
+		initial_boot_params = (void *)__owrt_dtb;
+	}
 #endif
 
 	ath79_reset_base = ioremap_nocache(AR71XX_RESET_BASE,
@@ -250,11 +294,15 @@ void __init plat_time_init(void)
 	mips_hpt_frequency = cpu_clk_rate / 2;
 }
 
+__setup("board=", mips_machtype_setup);
+
 static int __init ath79_setup(void)
 {
 	of_platform_populate(NULL, of_default_bus_match_table, NULL, NULL);
-	if  (mips_machtype == ATH79_MACH_GENERIC_OF)
+	if (mips_machtype == ATH79_MACH_GENERIC_OF) {
+		ath79_init_wlan_fw_dump_buffer();
 		return 0;
+	}
 
 	ath79_gpio_init();
 	ath79_register_uart();

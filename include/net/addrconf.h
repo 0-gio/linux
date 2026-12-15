@@ -43,7 +43,7 @@ struct prefix_info {
 	__be32			reserved2;
 
 	struct in6_addr		prefix;
-};
+} __attribute__((packed, aligned(2)));
 
 
 #include <linux/netdevice.h>
@@ -384,6 +384,9 @@ static inline bool ipv6_addr_is_solict_mult(const struct in6_addr *addr)
 		(addr->s6_addr[12] ^ 0xff)) == 0;
 #endif
 }
+
+struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
+				 int strict);
 
 #ifdef CONFIG_PROC_FS
 int if6_proc_init(void);
