@@ -231,15 +231,9 @@ static int __init br_init(void)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
-#ifdef CONFIG_MCAST_SNOOPING
-	br_mcast_snoop_init();
-#endif
-
-#if IS_MODULE(CONFIG_BRIDGE_NETFILTER)
-	pr_info("bridge: filtering via arp/ip/ip6tables is no longer available "
-		"by default. Update your scripts to load br_netfilter if you "
+	pr_info("bridge: automatic filtering via arp/ip/ip6tables has been "
+		"deprecated. Update your scripts to load br_netfilter if you "
 		"need this.\n");
-#endif
 
 	return 0;
 
@@ -277,10 +271,11 @@ static void __exit br_deinit(void)
 	br_fdb_test_addr_hook = NULL;
 #endif
 	br_fdb_fini();
-#ifdef CONFIG_MCAST_SNOOPING
-	br_mcast_snoop_deinit();
-#endif
 }
+
+/* Hook for bridge event notifications */
+br_notify_hook_t __rcu *br_notify_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_notify_hook);
 
 module_init(br_init)
 module_exit(br_deinit)

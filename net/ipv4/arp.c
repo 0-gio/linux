@@ -317,11 +317,6 @@ static void arp_send_dst(int type, int ptype, __be32 dest_ip,
 	if (!skb)
 		return;
 
-#ifdef CONFIG_INTEL_IPQOS
-	/* For ARP Prioritization */
-	skb->priority = 7;
-#endif /* CONFIG_INTEL_IPQOS */
-
 	skb_dst_set(skb, dst_clone(dst));
 	arp_xmit(skb);
 }
@@ -446,7 +441,7 @@ static int arp_filter(__be32 sip, __be32 tip, struct net_device *dev)
 	if (IS_ERR(rt))
 		return 1;
 	if (rt->dst.dev != dev) {
-		__NET_INC_STATS(net, LINUX_MIB_ARPFILTER);
+		NET_INC_STATS_BH(net, LINUX_MIB_ARPFILTER);
 		flag = 1;
 	}
 	ip_rt_put(rt);
@@ -676,7 +671,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 	 */
 
 	if (!in_dev)
-		goto out_free_skb;
+		goto out;
 
 	arp = arp_hdr(skb);
 
@@ -684,7 +679,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 	default:
 		if (arp->ar_pro != htons(ETH_P_IP) ||
 		    htons(dev_type) != arp->ar_hrd)
-			goto out_free_skb;
+			goto out;
 		break;
 	case ARPHRD_ETHER:
 	case ARPHRD_FDDI:
@@ -701,17 +696,17 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 		if ((arp->ar_hrd != htons(ARPHRD_ETHER) &&
 		     arp->ar_hrd != htons(ARPHRD_IEEE802)) ||
 		    arp->ar_pro != htons(ETH_P_IP))
-			goto out_free_skb;
+			goto out;
 		break;
 	case ARPHRD_AX25:
 		if (arp->ar_pro != htons(AX25_P_IP) ||
 		    arp->ar_hrd != htons(ARPHRD_AX25))
-			goto out_free_skb;
+			goto out;
 		break;
 	case ARPHRD_NETROM:
 		if (arp->ar_pro != htons(AX25_P_IP) ||
 		    arp->ar_hrd != htons(ARPHRD_NETROM))
-			goto out_free_skb;
+			goto out;
 		break;
 	}
 
@@ -719,7 +714,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 	if (arp->ar_op != htons(ARPOP_REPLY) &&
 	    arp->ar_op != htons(ARPOP_REQUEST))
-		goto out_free_skb;
+		goto out;
 
 /*
  *	Extract fields
@@ -745,15 +740,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
  */
 	if (ipv4_is_multicast(tip) ||
 	    (!IN_DEV_ROUTE_LOCALNET(in_dev) && ipv4_is_loopback(tip)))
-		goto out_free_skb;
-
- /*
-  *	For some 802.11 wireless deployments (and possibly other networks),
-  *	there will be an ARP proxy and gratuitous ARP frames are attacks
-  *	and thus should not be accepted.
-  */
-	if (sip == tip && IN_DEV_ORCONF(in_dev, DROP_GRATUITOUS_ARP))
-		goto out_free_skb;
+		goto out;
 
 /*
  *     Special case: We must set Frame Relay source Q.922 address
@@ -790,7 +777,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 		    !arp_ignore(in_dev, sip, tip))
 			arp_send_dst(ARPOP_REPLY, ETH_P_ARP, sip, dev, tip,
 				     sha, dev->dev_addr, sha, reply_dst);
-		goto out_consume_skb;
+		goto out;
 	}
 
 	if (arp->ar_op == htons(ARPOP_REQUEST) &&
@@ -815,7 +802,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 					neigh_release(n);
 				}
 			}
-			goto out_consume_skb;
+			goto out;
 		} else if (IN_DEV_FORWARD(in_dev)) {
 			if (addr_type == RTN_UNICAST  &&
 			    (arp_fwd_proxy(in_dev, dev, rt) ||
@@ -838,7 +825,7 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 						       in_dev->arp_parms, skb);
 					goto out_free_dst;
 				}
-				goto out_consume_skb;
+				goto out;
 			}
 		}
 	}
@@ -898,16 +885,11 @@ static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 		neigh_release(n);
 	}
 
-out_consume_skb:
+out:
 	consume_skb(skb);
-
 out_free_dst:
 	dst_release(reply_dst);
-	return NET_RX_SUCCESS;
-
-out_free_skb:
-	kfree_skb(skb);
-	return NET_RX_DROP;
+	return 0;
 }
 
 static void parp_redo(struct sk_buff *skb)
@@ -951,11 +933,11 @@ static int arp_rcv(struct sk_buff *skb, struct net_device *dev,
 
 consumeskb:
 	consume_skb(skb);
-	return NET_RX_SUCCESS;
+	return 0;
 freeskb:
 	kfree_skb(skb);
 out_of_mem:
-	return NET_RX_DROP;
+	return 0;
 }
 
 /*

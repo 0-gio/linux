@@ -196,7 +196,7 @@ static struct {
 	{ XFER_PIO_0,			"XFER_PIO_0" },
 	{ XFER_PIO_SLOW,		"XFER_PIO_SLOW" }
 };
-ata_bitfield_name_search(xfer, ata_xfer_names)
+ata_bitfield_name_match(xfer,ata_xfer_names)
 
 /*
  * ATA Port attributes
@@ -493,13 +493,12 @@ struct ata_show_ering_arg {
 static int ata_show_ering(struct ata_ering_entry *ent, void *void_arg)
 {
 	struct ata_show_ering_arg* arg = void_arg;
-	u64 seconds;
-	u32 rem;
+	struct timespec time;
 
-	seconds = div_u64_rem(ent->timestamp, HZ, &rem);
+	jiffies_to_timespec(ent->timestamp,&time);
 	arg->written += sprintf(arg->buf + arg->written,
-			        "[%5llu.%09lu]", seconds,
-				rem * NSEC_PER_SEC / HZ);
+			       "[%5lu.%06lu]",
+			       time.tv_sec, time.tv_nsec);
 	arg->written += get_ata_err_names(ent->err_mask,
 					  arg->buf + arg->written);
 	return 0;

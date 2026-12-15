@@ -113,6 +113,17 @@ static int of_thermal_set_trips(struct thermal_zone_device *tz,
 	return data->ops->set_trips(data->sensor_data, low, high);
 }
 
+static int of_thermal_panic_notify(struct thermal_zone_device *tz)
+{
+	struct __thermal_zone *data = tz->devdata;
+
+	if ((data->ops->panic_notify) &&
+			(data->mode != THERMAL_DEVICE_DISABLED))
+		data->ops->panic_notify(data->sensor_data);
+
+	return 0;
+}
+
 /**
  * of_thermal_get_ntrips - function to export number of available trip
  *			   points.
@@ -290,7 +301,7 @@ static int of_thermal_set_mode(struct thermal_zone_device *tz,
 	mutex_unlock(&tz->lock);
 
 	data->mode = mode;
-	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+	thermal_zone_device_update(tz);
 
 	return 0;
 }
@@ -304,6 +315,31 @@ static int of_thermal_get_trip_type(struct thermal_zone_device *tz, int trip,
 		return -EDOM;
 
 	*type = data->trips[trip].type;
+
+	return 0;
+}
+
+static int of_thermal_activate_trip_type(struct thermal_zone_device *tz,
+			int trip, enum thermal_trip_activation_mode mode)
+{
+	struct __thermal_zone *data = tz->devdata;
+
+	if (trip >= data->ntrips || trip < 0)
+		return -EDOM;
+
+	/*
+	 * The configurable_hi and configurable_lo trip points can be
+	 * activated and deactivated.
+	 */
+
+	if (data->ops->set_trip_activate) {
+		int ret;
+
+		ret = data->ops->set_trip_activate(data->sensor_data,
+								trip, mode);
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }
@@ -424,6 +460,7 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	tz->sensor_data = data;
 
 	tzd->ops->get_temp = of_thermal_get_temp;
+	tzd->ops->panic_notify = of_thermal_panic_notify;
 	tzd->ops->get_trend = of_thermal_get_trend;
 
 	/*
@@ -436,12 +473,15 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	if (ops->set_emul_temp)
 		tzd->ops->set_emul_temp = of_thermal_set_emul_temp;
 
+	if (ops->set_trip_activate)
+		tzd->ops->set_trip_activate = of_thermal_activate_trip_type;
+
 	mutex_unlock(&tzd->lock);
 
 	return tzd;
 }
 
-#define MILLI_TO_DEZI_CELSIUS(x) ((x)/100)
+#define CONVERT_TO_DEZI_CELSIUS(x) ((x)*10)
 
 int read_temp_callback(void *avm_power_handle, void *context, int *value)
 {
@@ -450,7 +490,7 @@ int read_temp_callback(void *avm_power_handle, void *context, int *value)
 
 	ret = thermal_zone_get_temp(tzd, value);
 	if (!ret)
-		*value = MILLI_TO_DEZI_CELSIUS(*value);
+		*value = CONVERT_TO_DEZI_CELSIUS(*value);
 
 	return ret;
 }
@@ -541,9 +581,16 @@ exit:
 	of_node_put(sensor_np);
 	of_node_put(np);
 
+/*
+ * FIXME: Sensors use read_temp_callback that expects degrees Celsius,
+ * which is used for qcoms tsens sensors. Typically, thermal framework
+ * uses millidegrees Celsius.
+ */
+#if !defined(CONFIG_MIPS)
 	if (!IS_ERR(tzd))
 		tzd->avm_power_handle = TemperaturSensorRegister(tzd->type,
 						read_temp_callback, tzd);
+#endif
 	return tzd;
 }
 EXPORT_SYMBOL_GPL(thermal_zone_of_sensor_register);
@@ -750,7 +797,11 @@ static const char * const trip_types[] = {
 	[THERMAL_TRIP_ACTIVE]	= "active",
 	[THERMAL_TRIP_PASSIVE]	= "passive",
 	[THERMAL_TRIP_HOT]	= "hot",
-	[THERMAL_TRIP_CRITICAL]	= "critical",
+	[THERMAL_TRIP_CRITICAL]	= "critical_high",
+	[THERMAL_TRIP_CONFIGURABLE_HI] = "configurable_hi",
+	[THERMAL_TRIP_CONFIGURABLE_LOW] = "configurable_lo",
+	[THERMAL_TRIP_CRITICAL_LOW] = "critical_low",
+	[THERMAL_TRIP_AVM_HOT] = "avm_hot",
 };
 
 /**

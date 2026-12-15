@@ -82,7 +82,6 @@
 #define QUEUE_SIZE		16
 #define WRITE_BUF_SIZE		8192		/* TX only */
 #define GS_CONSOLE_BUF_SIZE	8192
-
 /* circular buffer */
 struct gs_buf {
 	unsigned		buf_size;
@@ -90,7 +89,6 @@ struct gs_buf {
 	char			*buf_get;
 	char			*buf_put;
 };
-
 /* console info */
 struct gscons_info {
 	struct gs_port		*port;
@@ -517,7 +515,7 @@ static void gs_rx_push(unsigned long _port)
 		req = list_first_entry(queue, struct usb_request, list);
 
 		/* leave data queued if tty was rx throttled */
-		if (tty && tty_throttled(tty))
+		if (tty && test_bit(TTY_THROTTLED, &tty->flags))
 			break;
 
 		switch (req->status) {
@@ -584,7 +582,7 @@ static void gs_rx_push(unsigned long _port)
 	 * from starving ... but it's not clear that case ever happens.
 	 */
 	if (!list_empty(queue) && tty) {
-		if (!tty_throttled(tty)) {
+		if (!test_bit(TTY_THROTTLED, &tty->flags)) {
 			if (do_push)
 				tasklet_schedule(&port->push);
 			else
@@ -914,6 +912,7 @@ static int gs_write(struct tty_struct *tty, const unsigned char *buf, int count)
 {
 	struct gs_port	*port = tty->driver_data;
 	unsigned long	flags;
+	int		status;
 
 	pr_vdebug("gs_write: ttyGS%d (%p) writing %d bytes\n",
 			port->port_num, tty, count);
@@ -923,7 +922,7 @@ static int gs_write(struct tty_struct *tty, const unsigned char *buf, int count)
 		count = gs_buf_put(&port->port_write_buf, buf, count);
 	/* treat count == 0 as flush_chars() */
 	if (port->port_usb)
-		gs_start_tx(port);
+		status = gs_start_tx(port);
 	spin_unlock_irqrestore(&port->port_lock, flags);
 
 	return count;
@@ -1482,7 +1481,6 @@ int gserial_connect(struct gserial *gser, u8 port_num)
 		if (gser->disconnect)
 			gser->disconnect(gser);
 	}
-
 	status = gs_console_connect(port_num);
 	spin_unlock_irqrestore(&port->port_lock, flags);
 
