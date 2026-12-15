@@ -1,5 +1,5 @@
 /*
- * drivers/net/ethernet/ibm/emac/mal.c
+ * drivers/net/ibm_newemac/mal.c
  *
  * Memory Access Layer (MAL) support
  *

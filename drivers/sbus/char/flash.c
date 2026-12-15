@@ -16,6 +16,7 @@
 #include <linux/of.h>
 #include <linux/of_device.h>
 
+#include <asm/system.h>
 #include <asm/uaccess.h>
 #include <asm/pgtable.h>
 #include <asm/io.h>

@@ -137,14 +137,6 @@ struct pid_entry {
 
 static int proc_fd_permission(struct inode *inode, int mask);
 
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-/* ANDROID is for special files in /proc. */
-#define ANDROID(NAME, MODE, OTYPE)			\
-	NOD(NAME, (S_IFREG|(MODE)),			\
-		&proc_##OTYPE##_inode_operations,	\
-		&proc_##OTYPE##_operations, {})
-
-#endif
 /*
  * Count the number of hardlinks for the pid_entry table, excluding the .
  * and .. links.
@@ -977,37 +969,6 @@ out:
 	return err < 0 ? err : count;
 }
 
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-static int oom_adjust_permission(struct inode *inode, int mask)
-{
-	uid_t uid;
-	struct task_struct *p;
-
-	p = get_proc_task(inode);
-	if(p) {
-		uid = task_uid(p);
-		put_task_struct(p);
-	}
-
-	/*
-	 * System Server (uid == 1000) is granted access to oom_adj of all 
-	 * android applications (uid > 10000) as and services (uid >= 1000)
-	 */
-	if (p && (current_fsuid() == 1000) && (uid >= 1000)) {
-		if (inode->i_mode >> 6 & mask) {
-			return 0;
-		}
-	}
-
-	/* Fall back to default. */
-	return generic_permission(inode, mask);
-}
-
-static const struct inode_operations proc_oom_adjust_inode_operations = {
-	.permission	= oom_adjust_permission,
-};
-
-#endif
 static const struct file_operations proc_oom_adjust_operations = {
 	.read		= oom_adjust_read,
 	.write		= oom_adjust_write,
@@ -1306,130 +1267,6 @@ static const struct file_operations proc_pid_sched_operations = {
 
 #endif
 
-#if defined(CONFIG_BCM_KF_SCHEDAUDIT)
-
-void proc_schedaudit_show_task(struct task_struct *p, struct seq_file *m)
-{
-	seq_printf(m, "trig_latency=%u\n", p->bcm_saudit.trig_latency);
-	seq_printf(m, "trig_runtime=%u\n", p->bcm_saudit.trig_runtime);
-	seq_printf(m, "trig_printk=%u\n", p->bcm_saudit.trig_printk);
-	seq_printf(m, "conforming_latency=%u\n", p->bcm_saudit.conforming_latency);
-	seq_printf(m, "conforming_runtime=%u\n", p->bcm_saudit.conforming_runtime);
-	seq_printf(m, "latency_violations=%u\n", p->bcm_saudit.latency_violations);
-	seq_printf(m, "runtime_violations=%u\n", p->bcm_saudit.runtime_violations);
-	seq_printf(m, "max_latency=%u\n", p->bcm_saudit.max_latency);
-	seq_printf(m, "max_runtime=%u\n", p->bcm_saudit.max_runtime);
-}
-EXPORT_SYMBOL(proc_schedaudit_show_task);
-
-void proc_schedaudit_set_task(struct task_struct *p, uint32_t setindex,
-          uint32_t trig_latency, uint32_t trig_runtime, uint32_t trig_printk)
-{
-	if (setindex == 0) {
-		p->bcm_saudit.conforming_latency = 0;
-		p->bcm_saudit.conforming_runtime = 0;
-		p->bcm_saudit.latency_violations = 0;
-		p->bcm_saudit.runtime_violations = 0;
-		p->bcm_saudit.max_latency = 0;
-		p->bcm_saudit.max_runtime = 0;
-	} else if (setindex == 1) {
-		p->bcm_saudit.trig_latency = trig_latency;
-	} else if (setindex == 2) {
-		p->bcm_saudit.trig_runtime = trig_runtime;
-	} else if (setindex == 3) {
-		p->bcm_saudit.trig_printk = trig_printk;
-	}
-}
-EXPORT_SYMBOL(proc_schedaudit_set_task);
-#endif
-
-#if defined(CONFIG_BCM_KF_SCHEDAUDIT)
-/*
- * Print out various scheduling related per-task fields:
- */
-static int schedaudit_show(struct seq_file *m, void *v)
-{
-	struct inode *inode = m->private;
-	struct task_struct *p;
-
-	p = get_proc_task(inode);
-	if (!p)
-		return -ESRCH;
-	proc_schedaudit_show_task(p, m);
-
-	put_task_struct(p);
-
-	return 0;
-}
-
-static ssize_t
-schedaudit_write(struct file *file, const char __user *buf,
-                 size_t count, loff_t *offset)
-{
-	struct inode *inode = file->f_path.dentry->d_inode;
-	struct task_struct *p;
-	uint32_t setindex=0;
-	uint32_t trig_latency=0;
-	uint32_t trig_runtime=0;
-	uint32_t trig_printk=0;
-	char kbuf[100]={0};
-
-	if (copy_from_user(kbuf, buf, sizeof(kbuf)-1))
-		return -EFAULT;
-
-	p = get_proc_task(inode);
-	if (!p)
-		return -ESRCH;
-
-	if (!strncmp(kbuf, "reset", 5)) {
-		setindex=0;
-	} else if (!strncmp(kbuf, "trig_latency=", 13)) {
-		setindex=1;
-		trig_latency=simple_strtol(&kbuf[13], NULL, 0);
-	} else if (!strncmp(kbuf, "trig_runtime=", 13)) {
-		setindex=2;
-		trig_runtime=simple_strtol(&kbuf[13], NULL, 0);
-	} else if (!strncmp(kbuf, "trig_printk=", 12)) {
-		setindex=3;
-		trig_printk=simple_strtol(&kbuf[12], NULL, 0);
-	} else {
-		printk(KERN_WARNING "invalid input, ignored\n");
-		setindex = 999;
-	}
-
-	if (setindex < 999)
-		proc_schedaudit_set_task(p, setindex,
-                                 trig_latency, trig_runtime, trig_printk);
-
-	put_task_struct(p);
-
-	return count;
-}
-
-static int schedaudit_open(struct inode *inode, struct file *filp)
-{
-	int ret;
-
-	ret = single_open(filp, schedaudit_show, NULL);
-	if (!ret) {
-		struct seq_file *m = filp->private_data;
-
-		m->private = inode;
-	}
-	return ret;
-}
-
-static const struct file_operations proc_pid_schedaudit_operations = {
-	.open		= schedaudit_open,
-	.read		= seq_read,
-	.write		= schedaudit_write,
-	.llseek		= seq_lseek,
-	.release	= single_release,
-};
-
-#endif  /* CONFIG_BCM_KF_SCHEDAUDIT */
-
-
 #ifdef CONFIG_SCHED_AUTOGROUP
 /*
  * Print out autogroup related information:
@@ -1473,7 +1310,8 @@ sched_autogroup_write(struct file *file, const char __user *buf,
 	if (!p)
 		return -ESRCH;
 
-	err = proc_sched_autogroup_set_nice(p, nice);
+	err = nice;
+	err = proc_sched_autogroup_set_nice(p, &err);
 	if (err)
 		count = err;
 
@@ -1916,7 +1754,7 @@ static int proc_fd_info(struct inode *inode, struct path *path, char *info)
 
 			fdt = files_fdtable(files);
 			f_flags = file->f_flags & ~O_CLOEXEC;
-			if (close_on_exec(fd, fdt))
+			if (FD_ISSET(fd, fdt->close_on_exec))
 				f_flags |= O_CLOEXEC;
 
 			if (path) {
@@ -1962,15 +1800,10 @@ static int tid_fd_revalidate(struct dentry *dentry, struct nameidata *nd)
 	if (task) {
 		files = get_files_struct(task);
 		if (files) {
-			struct file *file;
 			rcu_read_lock();
-			file = fcheck_files(files, fd);
-			if (file) {
-				unsigned f_mode = file->f_mode;
-
+			if (fcheck_files(files, fd)) {
 				rcu_read_unlock();
 				put_files_struct(files);
-
 				if (task_dumpable(task)) {
 					rcu_read_lock();
 					cred = __task_cred(task);
@@ -1981,16 +1814,7 @@ static int tid_fd_revalidate(struct dentry *dentry, struct nameidata *nd)
 					inode->i_uid = 0;
 					inode->i_gid = 0;
 				}
-
-				if (S_ISLNK(inode->i_mode)) {
-					unsigned i_mode = S_IFLNK;
-					if (f_mode & FMODE_READ)
-						i_mode |= S_IRUSR | S_IXUSR;
-					if (f_mode & FMODE_WRITE)
-						i_mode |= S_IWUSR | S_IXUSR;
-					inode->i_mode = i_mode;
-				}
-
+				inode->i_mode &= ~(S_ISUID | S_ISGID);
 				security_task_to_inode(task, inode);
 				put_task_struct(task);
 				return 1;
@@ -2014,6 +1838,8 @@ static struct dentry *proc_fd_instantiate(struct inode *dir,
 	struct dentry *dentry, struct task_struct *task, const void *ptr)
 {
 	unsigned fd = *(const unsigned *)ptr;
+	struct file *file;
+	struct files_struct *files;
  	struct inode *inode;
  	struct proc_inode *ei;
 	struct dentry *error = ERR_PTR(-ENOENT);
@@ -2023,8 +1849,26 @@ static struct dentry *proc_fd_instantiate(struct inode *dir,
 		goto out;
 	ei = PROC_I(inode);
 	ei->fd = fd;
-
+	files = get_files_struct(task);
+	if (!files)
+		goto out_iput;
 	inode->i_mode = S_IFLNK;
+
+	/*
+	 * We are not taking a ref to the file structure, so we must
+	 * hold ->file_lock.
+	 */
+	spin_lock(&files->file_lock);
+	file = fcheck_files(files, fd);
+	if (!file)
+		goto out_unlock;
+	if (file->f_mode & FMODE_READ)
+		inode->i_mode |= S_IRUSR | S_IXUSR;
+	if (file->f_mode & FMODE_WRITE)
+		inode->i_mode |= S_IWUSR | S_IXUSR;
+	spin_unlock(&files->file_lock);
+	put_files_struct(files);
+
 	inode->i_op = &proc_pid_link_inode_operations;
 	inode->i_size = 64;
 	ei->op.proc_get_link = proc_fd_link;
@@ -2036,6 +1880,12 @@ static struct dentry *proc_fd_instantiate(struct inode *dir,
 
  out:
 	return error;
+out_unlock:
+	spin_unlock(&files->file_lock);
+	put_files_struct(files);
+out_iput:
+	iput(inode);
+	goto out;
 }
 
 static struct dentry *proc_lookupfd_common(struct inode *dir,
@@ -2328,16 +2178,16 @@ static struct dentry *proc_map_files_lookup(struct inode *dir,
 		goto out;
 
 	result = ERR_PTR(-EACCES);
-	if (!ptrace_may_access(task, PTRACE_MODE_READ))
+	if (lock_trace(task))
 		goto out_put_task;
 
 	result = ERR_PTR(-ENOENT);
 	if (dname_to_vma_addr(dentry, &vm_start, &vm_end))
-		goto out_put_task;
+		goto out_unlock;
 
 	mm = get_task_mm(task);
 	if (!mm)
-		goto out_put_task;
+		goto out_unlock;
 
 	down_read(&mm->mmap_sem);
 	vma = find_exact_vma(mm, vm_start, vm_end);
@@ -2349,6 +2199,8 @@ static struct dentry *proc_map_files_lookup(struct inode *dir,
 out_no_vma:
 	up_read(&mm->mmap_sem);
 	mmput(mm);
+out_unlock:
+	unlock_trace(task);
 out_put_task:
 	put_task_struct(task);
 out:
@@ -2382,7 +2234,7 @@ proc_map_files_readdir(struct file *filp, void *dirent, filldir_t filldir)
 		goto out;
 
 	ret = -EACCES;
-	if (!ptrace_may_access(task, PTRACE_MODE_READ))
+	if (lock_trace(task))
 		goto out_put_task;
 
 	ret = 0;
@@ -2390,12 +2242,12 @@ proc_map_files_readdir(struct file *filp, void *dirent, filldir_t filldir)
 	case 0:
 		ino = inode->i_ino;
 		if (filldir(dirent, ".", 1, 0, ino, DT_DIR) < 0)
-			goto out_put_task;
+			goto out_unlock;
 		filp->f_pos++;
 	case 1:
 		ino = parent_ino(dentry);
 		if (filldir(dirent, "..", 2, 1, ino, DT_DIR) < 0)
-			goto out_put_task;
+			goto out_unlock;
 		filp->f_pos++;
 	default:
 	{
@@ -2406,7 +2258,7 @@ proc_map_files_readdir(struct file *filp, void *dirent, filldir_t filldir)
 
 		mm = get_task_mm(task);
 		if (!mm)
-			goto out_put_task;
+			goto out_unlock;
 		down_read(&mm->mmap_sem);
 
 		nr_files = 0;
@@ -2436,7 +2288,7 @@ proc_map_files_readdir(struct file *filp, void *dirent, filldir_t filldir)
 					flex_array_free(fa);
 				up_read(&mm->mmap_sem);
 				mmput(mm);
-				goto out_put_task;
+				goto out_unlock;
 			}
 			for (i = 0, vma = mm->mmap, pos = 2; vma;
 					vma = vma->vm_next) {
@@ -2481,6 +2333,8 @@ proc_map_files_readdir(struct file *filp, void *dirent, filldir_t filldir)
 	}
 	}
 
+out_unlock:
+	unlock_trace(task);
 out_put_task:
 	put_task_struct(task);
 out:
@@ -3126,9 +2980,6 @@ static const struct pid_entry tgid_base_stuff[] = {
 #ifdef CONFIG_SCHED_DEBUG
 	REG("sched",      S_IRUGO|S_IWUSR, proc_pid_sched_operations),
 #endif
-#if defined(CONFIG_BCM_KF_SCHEDAUDIT)
-	REG("bcm_schedaudit",  S_IRUGO|S_IWUSR, proc_pid_schedaudit_operations),
-#endif
 #ifdef CONFIG_SCHED_AUTOGROUP
 	REG("autogroup",  S_IRUGO|S_IWUSR, proc_pid_sched_autogroup_operations),
 #endif
@@ -3139,9 +2990,9 @@ static const struct pid_entry tgid_base_stuff[] = {
 	INF("cmdline",    S_IRUGO, proc_pid_cmdline),
 	ONE("stat",       S_IRUGO, proc_tgid_stat),
 	ONE("statm",      S_IRUGO, proc_pid_statm),
-	REG("maps",       S_IRUGO, proc_pid_maps_operations),
+	REG("maps",       S_IRUGO, proc_maps_operations),
 #ifdef CONFIG_NUMA
-	REG("numa_maps",  S_IRUGO, proc_pid_numa_maps_operations),
+	REG("numa_maps",  S_IRUGO, proc_numa_maps_operations),
 #endif
 	REG("mem",        S_IRUSR|S_IWUSR, proc_mem_operations),
 	LNK("cwd",        proc_cwd_link),
@@ -3152,7 +3003,7 @@ static const struct pid_entry tgid_base_stuff[] = {
 	REG("mountstats", S_IRUSR, proc_mountstats_operations),
 #ifdef CONFIG_PROC_PAGE_MONITOR
 	REG("clear_refs", S_IWUSR, proc_clear_refs_operations),
-	REG("smaps",      S_IRUGO, proc_pid_smaps_operations),
+	REG("smaps",      S_IRUGO, proc_smaps_operations),
 	REG("pagemap",    S_IRUGO, proc_pagemap_operations),
 #endif
 #ifdef CONFIG_SECURITY
@@ -3177,11 +3028,7 @@ static const struct pid_entry tgid_base_stuff[] = {
 	REG("cgroup",  S_IRUGO, proc_cgroup_operations),
 #endif
 	INF("oom_score",  S_IRUGO, proc_oom_score),
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	REG("oom_adj",    S_IRUGO|S_IWUSR, proc_oom_adjust_operations),
-#else
-	ANDROID("oom_adj",S_IRUGO|S_IWUSR, oom_adjust),
-#endif
 	REG("oom_score_adj", S_IRUGO|S_IWUSR, proc_oom_score_adj_operations),
 #ifdef CONFIG_AUDITSYSCALL
 	REG("loginuid",   S_IWUSR|S_IRUGO, proc_loginuid_operations),
@@ -3495,9 +3342,6 @@ static const struct pid_entry tid_base_stuff[] = {
 #ifdef CONFIG_SCHED_DEBUG
 	REG("sched",     S_IRUGO|S_IWUSR, proc_pid_sched_operations),
 #endif
-#if defined(CONFIG_BCM_KF_SCHEDAUDIT)
-	REG("bcm_schedaudit",  S_IRUGO|S_IWUSR, proc_pid_schedaudit_operations),
-#endif
 	REG("comm",      S_IRUGO|S_IWUSR, proc_pid_set_comm_operations),
 #ifdef CONFIG_HAVE_ARCH_TRACEHOOK
 	INF("syscall",   S_IRUGO, proc_pid_syscall),
@@ -3505,9 +3349,9 @@ static const struct pid_entry tid_base_stuff[] = {
 	INF("cmdline",   S_IRUGO, proc_pid_cmdline),
 	ONE("stat",      S_IRUGO, proc_tid_stat),
 	ONE("statm",     S_IRUGO, proc_pid_statm),
-	REG("maps",      S_IRUGO, proc_tid_maps_operations),
+	REG("maps",      S_IRUGO, proc_maps_operations),
 #ifdef CONFIG_NUMA
-	REG("numa_maps", S_IRUGO, proc_tid_numa_maps_operations),
+	REG("numa_maps", S_IRUGO, proc_numa_maps_operations),
 #endif
 	REG("mem",       S_IRUSR|S_IWUSR, proc_mem_operations),
 	LNK("cwd",       proc_cwd_link),
@@ -3517,7 +3361,7 @@ static const struct pid_entry tid_base_stuff[] = {
 	REG("mountinfo",  S_IRUGO, proc_mountinfo_operations),
 #ifdef CONFIG_PROC_PAGE_MONITOR
 	REG("clear_refs", S_IWUSR, proc_clear_refs_operations),
-	REG("smaps",     S_IRUGO, proc_tid_smaps_operations),
+	REG("smaps",     S_IRUGO, proc_smaps_operations),
 	REG("pagemap",    S_IRUGO, proc_pagemap_operations),
 #endif
 #ifdef CONFIG_SECURITY

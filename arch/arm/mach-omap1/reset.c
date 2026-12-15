@@ -4,9 +4,8 @@
 #include <linux/kernel.h>
 #include <linux/io.h>
 
-#include <plat/prcm.h>
-
 #include <mach/hardware.h>
+#include <plat/prcm.h>
 
 void omap1_restart(char mode, const char *cmd)
 {

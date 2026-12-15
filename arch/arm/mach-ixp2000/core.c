@@ -32,6 +32,7 @@
 #include <asm/memory.h>
 #include <mach/hardware.h>
 #include <asm/irq.h>
+#include <asm/system.h>
 #include <asm/tlbflush.h>
 #include <asm/pgtable.h>
 

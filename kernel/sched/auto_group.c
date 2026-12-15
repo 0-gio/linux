@@ -143,19 +143,15 @@ autogroup_move_group(struct task_struct *p, struct autogroup *ag)
 
 	p->signal->autogroup = autogroup_kref_get(ag);
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	if (!ACCESS_ONCE(sysctl_sched_autogroup_enabled))
 		goto out;
 
-#endif
 	t = p;
 	do {
 		sched_move_task(t);
 	} while_each_thread(p, t);
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 out:
-#endif
 	unlock_task_sighand(p, &flags);
 	autogroup_kref_put(prev);
 }
@@ -199,20 +195,20 @@ __setup("noautogroup", setup_autogroup);
 
 #ifdef CONFIG_PROC_FS
 
-int proc_sched_autogroup_set_nice(struct task_struct *p, int nice)
+int proc_sched_autogroup_set_nice(struct task_struct *p, int *nice)
 {
 	static unsigned long next = INITIAL_JIFFIES;
 	struct autogroup *ag;
 	int err;
 
-	if (nice < -20 || nice > 19)
+	if (*nice < -20 || *nice > 19)
 		return -EINVAL;
 
-	err = security_task_setnice(current, nice);
+	err = security_task_setnice(current, *nice);
 	if (err)
 		return err;
 
-	if (nice < 0 && !can_nice(current, nice))
+	if (*nice < 0 && !can_nice(current, *nice))
 		return -EPERM;
 
 	/* this is a heavy operation taking global locks.. */
@@ -223,9 +219,9 @@ int proc_sched_autogroup_set_nice(struct task_struct *p, int nice)
 	ag = autogroup_task_get(p);
 
 	down_write(&ag->lock);
-	err = sched_group_set_shares(ag->tg, prio_to_weight[nice + 20]);
+	err = sched_group_set_shares(ag->tg, prio_to_weight[*nice + 20]);
 	if (!err)
-		ag->nice = nice;
+		ag->nice = *nice;
 	up_write(&ag->lock);
 
 	autogroup_kref_put(ag);

@@ -18,8 +18,7 @@ struct clk_mapping {
 	struct kref		ref;
 };
 
-
-struct sh_clk_ops {
+struct clk_ops {
 #ifdef CONFIG_SH_CLK_CPG_LEGACY
 	void (*init)(struct clk *clk);
 #endif
@@ -38,7 +37,7 @@ struct clk {
 	unsigned short		parent_num;	/* choose between */
 	unsigned char		src_shift;	/* source clock field in the */
 	unsigned char		src_width;	/* configuration register */
-	struct sh_clk_ops	*ops;
+	struct clk_ops		*ops;
 
 	struct list_head	children;
 	struct list_head	sibling;	/* node for children */

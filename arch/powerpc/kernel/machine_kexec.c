@@ -23,10 +23,13 @@
 
 void machine_kexec_mask_interrupts(void) {
 	unsigned int i;
-	struct irq_desc *desc;
 
-	for_each_irq_desc(i, desc) {
+	for_each_irq(i) {
+		struct irq_desc *desc = irq_to_desc(i);
 		struct irq_chip *chip;
+
+		if (!desc)
+			continue;
 
 		chip = irq_desc_get_chip(desc);
 		if (!chip)

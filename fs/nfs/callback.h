@@ -38,8 +38,7 @@ enum nfs4_callback_opnum {
 struct cb_process_state {
 	__be32			drc_status;
 	struct nfs_client	*clp;
-	u32			slotid;
-	struct net		*net;
+	int			slotid;
 };
 
 struct cb_compound_hdr_arg {

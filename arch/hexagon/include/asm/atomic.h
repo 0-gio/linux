@@ -23,7 +23,6 @@
 #define _ASM_ATOMIC_H
 
 #include <linux/types.h>
-#include <asm/cmpxchg.h>
 
 #define ATOMIC_INIT(i)		{ (i) }
 #define atomic_set(v, i)	((v)->counter = (i))

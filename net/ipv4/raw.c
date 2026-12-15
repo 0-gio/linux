@@ -131,41 +131,18 @@ found:
  *	0 - deliver
  *	1 - block
  */
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 static __inline__ int icmp_filter(struct sock *sk, struct sk_buff *skb)
-#else
-static int icmp_filter(const struct sock *sk, const struct sk_buff *skb)
-#endif
 {
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	int type;
-#else
-	struct icmphdr _hdr;
-	const struct icmphdr *hdr;
-#endif
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	if (!pskb_may_pull(skb, sizeof(struct icmphdr)))
-#else
-	hdr = skb_header_pointer(skb, skb_transport_offset(skb),
-				 sizeof(_hdr), &_hdr);
-	if (!hdr)
-#endif
 		return 1;
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	type = icmp_hdr(skb)->type;
 	if (type < 32) {
-#else
-	if (hdr->type < 32) {
-#endif
 		__u32 data = raw_sk(sk)->filter.data;
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 		return ((1 << type) & data) != 0;
-#else
-		return ((1U << hdr->type) & data) != 0;
-#endif
 	}
 
 	/* Do not block unknown ICMP types */
@@ -514,8 +491,11 @@ static int raw_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 		if (msg->msg_namelen < sizeof(*usin))
 			goto out;
 		if (usin->sin_family != AF_INET) {
-			pr_info_once("%s: %s forgot to set AF_INET. Fix it!\n",
-				     __func__, current->comm);
+			static int complained;
+			if (!complained++)
+				printk(KERN_INFO "%s forgot to set AF_INET in "
+						 "raw sendmsg. Fix it!\n",
+						 current->comm);
 			err = -EAFNOSUPPORT;
 			if (usin->sin_family)
 				goto out;
@@ -583,8 +563,7 @@ static int raw_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 			ipc.oif = inet->mc_index;
 		if (!saddr)
 			saddr = inet->mc_addr;
-	} else if (!ipc.oif)
-		ipc.oif = inet->uc_index;
+	}
 
 	flowi4_init_output(&fl4, ipc.oif, sk->sk_mark, tos,
 			   RT_SCOPE_UNIVERSE,

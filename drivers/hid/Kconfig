@@ -34,7 +34,7 @@ config HID
 config HID_BATTERY_STRENGTH
 	bool
 	depends on HID && POWER_SUPPLY && HID = POWER_SUPPLY
-	default n
+	default y
 
 config HIDRAW
 	bool "/dev/hidraw raw HID device support"
@@ -54,28 +54,6 @@ config HIDRAW
 	userspace libhid/libusb libraries.
 
 	If unsure, say Y.
-
-config UHID
-	tristate "User-space I/O driver support for HID subsystem"
-	depends on HID
-	depends on BCM_KF_ANDROID && BCM_ANDROID
-	default n
-	---help---
-	Say Y here if you want to provide HID I/O Drivers from user-space.
-	This allows to write I/O drivers in user-space and feed the data from
-	the device into the kernel. The kernel parses the HID reports, loads the
-	corresponding HID Device Driver or provides input devices on top of your
-	user-space device.
-
-	This driver cannot be used to parse HID-reports in user-space and write
-	special HID-drivers. You should use hidraw for that.
-	Instead, this driver allows to write the transport-layer driver in
-	user-space like USB-HID and Bluetooth-HID do in kernel-space.
-
-	If unsure, say N.
-
-	To compile this driver as a module, choose M here: the
-	module will be called uhid.
 
 source "drivers/hid/usbhid/Kconfig"
 
@@ -222,14 +200,11 @@ config HID_KEYTOUCH
 		- Keytouch IEC 60945
 
 config HID_KYE
-	tristate "KYE/Genius devices"
+	tristate "Kye/Genius Ergo Mouse" if EXPERT
 	depends on USB_HID
+	default !EXPERT
 	---help---
-	Support for KYE/Genius devices not fully compliant with HID standard:
-	- Ergo Mouse
-	- EasyPen i405X tablet
-	- MousePen i608X tablet
-	- EasyPen M610X tablet
+	Support for Kye/Genius Ergo Mouse.
 
 config HID_UCLOGIC
 	tristate "UC-Logic"
@@ -282,9 +257,7 @@ config HID_LOGITECH_DJ
 	---help---
 	Say Y if you want support for Logitech Unifying receivers and devices.
 	Unifying receivers are capable of pairing up to 6 Logitech compliant
-	devices to the same receiver. Without this driver it will be handled by
-	generic USB_HID driver and all incomming events will be multiplexed
-	into a single mouse and a single keyboard device.
+	devices to the same receiver.
 
 config LOGITECH_FF
 	bool "Logitech force feedback support"
@@ -381,9 +354,7 @@ config HID_MULTITOUCH
 	  - LG Display panels (Dell ST2220Tc)
 	  - Lumio CrystalTouch panels
 	  - MosArt dual-touch panels
-	  - Panasonic multitouch panels
 	  - PenMount dual touch panels
-	  - Perixx Peripad 701 touchpad
 	  - PixArt optical touch screen
 	  - Pixcir dual touch panels
 	  - Quanta panels
@@ -505,21 +476,59 @@ config HID_PRIMAX
 	HID standard.
 
 config HID_ROCCAT
-	tristate "Roccat device support"
+	tristate "Roccat special event support"
 	depends on USB_HID
+	select HID_ROCCAT_COMMON
 	---help---
-	Support for Roccat devices.
-	Say Y here if you have a Roccat mouse or keyboard and want
-	support for its special functionalities.
+	Support for Roccat special events.
+	Say Y here if you have a Roccat mouse or keyboard and want OSD or
+	macro execution support.
 
-config HID_SAITEK
-	tristate "Saitek non-fully HID-compliant devices"
+config HID_ROCCAT_COMMON
+	tristate
+	depends on HID_ROCCAT
+
+config HID_ROCCAT_ARVO
+	tristate "Roccat Arvo keyboard support"
 	depends on USB_HID
+	depends on HID_ROCCAT
 	---help---
-	Support for Saitek devices that are not fully compliant with the
-	HID standard.
+	Support for Roccat Arvo keyboard.
 
-	Currently only supports the PS1000 controller.
+config HID_ROCCAT_ISKU
+	tristate "Roccat Isku keyboard support"
+	depends on USB_HID
+	depends on HID_ROCCAT
+	---help---
+	Support for Roccat Isku keyboard.
+
+config HID_ROCCAT_KONE
+	tristate "Roccat Kone Mouse support"
+	depends on USB_HID
+	depends on HID_ROCCAT
+	---help---
+	Support for Roccat Kone mouse.
+
+config HID_ROCCAT_KONEPLUS
+	tristate "Roccat Kone[+] mouse support"
+	depends on USB_HID
+	depends on HID_ROCCAT
+	---help---
+	Support for Roccat Kone[+] mouse.
+
+config HID_ROCCAT_KOVAPLUS
+	tristate "Roccat Kova[+] mouse support"
+	depends on USB_HID
+	depends on HID_ROCCAT
+	---help---
+	Support for Roccat Kova[+] mouse.
+
+config HID_ROCCAT_PYRA
+	tristate "Roccat Pyra mouse support"
+	depends on USB_HID
+	depends on HID_ROCCAT
+	---help---
+	Support for Roccat Pyra mouse.
 
 config HID_SAMSUNG
 	tristate "Samsung InfraRed remote control or keyboards"
@@ -584,12 +593,6 @@ config SMARTJOYPLUS_FF
 	---help---
 	Say Y here if you have a SmartJoy PLUS PS2/USB adapter and want to
 	enable force feedback support for it.
-
-config HID_TIVO
-	tristate "TiVo Slide Bluetooth remote control support"
-	depends on (USB_HID || BT_HIDP)
-	---help---
-	Say Y if you have a TiVo Slide Bluetooth remote control.
 
 config HID_TOPSEED
 	tristate "TopSeed Cyberlink, BTC Emprex, Conceptronic remote control support"

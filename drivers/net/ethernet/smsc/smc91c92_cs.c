@@ -53,6 +53,7 @@
 #include <pcmcia/ss.h>
 
 #include <asm/io.h>
+#include <asm/system.h>
 #include <asm/uaccess.h>
 
 /*====================================================================*/
@@ -1499,7 +1500,7 @@ static void smc_rx(struct net_device *dev)
 	struct sk_buff *skb;
 	
 	/* Note: packet_length adds 5 or 6 extra bytes here! */
-	skb = netdev_alloc_skb(dev, packet_length+2);
+	skb = dev_alloc_skb(packet_length+2);
 	
 	if (skb == NULL) {
 	    pr_debug("%s: Low memory, packet dropped.\n", dev->name);

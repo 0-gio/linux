@@ -59,7 +59,7 @@ static irqreturn_t xen_reschedule_interrupt(int irq, void *dev_id)
 
 static void __cpuinit cpu_bringup(void)
 {
-	int cpu;
+	int cpu = smp_processor_id();
 
 	cpu_init();
 	touch_softlockup_watchdog();
@@ -75,14 +75,8 @@ static void __cpuinit cpu_bringup(void)
 
 	xen_setup_cpu_clockevents();
 
-	notify_cpu_starting(cpu);
-
-	ipi_call_lock();
 	set_cpu_online(cpu, true);
-	ipi_call_unlock();
-
-	this_cpu_write(cpu_state, CPU_ONLINE);
-
+	percpu_write(cpu_state, CPU_ONLINE);
 	wmb();
 
 	/* We can take interrupts now: we're officially "up". */

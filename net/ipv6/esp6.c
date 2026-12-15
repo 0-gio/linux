@@ -42,10 +42,6 @@
 #include <net/protocol.h>
 #include <linux/icmpv6.h>
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
@@ -166,14 +162,6 @@ static int esp6_output(struct xfrm_state *x, struct sk_buff *skb)
 	u8 *tail;
 	__be32 *seqhi;
 	struct esp_data *esp = x->data;
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	u8 next_hdr;
-#endif
-
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
 
 	/* skb is pure payload to encrypt */
 	err = -ENOMEM;
@@ -234,10 +222,6 @@ static int esp6_output(struct xfrm_state *x, struct sk_buff *skb)
 	} while (0);
 	tail[plen - 2] = plen - 2;
 	tail[plen - 1] = *skb_mac_header(skb);
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	next_hdr = *skb_mac_header(skb);
-#endif
-
 	pskb_put(skb, trailer, clen - skb->len + alen);
 
 	skb_push(skb, -skb_network_offset(skb));
@@ -268,26 +252,6 @@ static int esp6_output(struct xfrm_state *x, struct sk_buff *skb)
 			      XFRM_SKB_CB(skb)->seq.output.low);
 
 	ESP_SKB_CB(skb)->tmp = tmp;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-	req->areq.data_offset = (unsigned char *)esph - skb->data;
-	req->areq.next_hdr    = next_hdr;
-#else
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 16))
-	{
-		req->areq.alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->areq.alloc_buff_spu = 0;
-	}
-	req->areq.headerLen = esph->enc_data + crypto_aead_ivsize(aead) - skb->data;
-#endif
-#endif
-
 	err = crypto_aead_givencrypt(req);
 	if (err == -EINPROGRESS)
 		goto error;
@@ -370,13 +334,6 @@ static int esp6_input(struct xfrm_state *x, struct sk_buff *skb)
 	u8 *iv;
 	struct scatterlist *sg;
 	struct scatterlist *asg;
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	int macLen;
-#endif
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
 
 	if (!pskb_may_pull(skb, sizeof(*esph) + crypto_aead_ivsize(aead))) {
 		ret = -EINVAL;
@@ -439,28 +396,6 @@ static int esp6_input(struct xfrm_state *x, struct sk_buff *skb)
 	aead_request_set_crypt(req, sg, sg, elen, iv);
 	aead_request_set_assoc(req, asg, assoclen);
 
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-	req->data_offset = 0;
-	req->next_hdr    = 0;
-#else
-	/* ensure there is enough headroom and tailroom for HW info */
-	if ( (skb->data >= skb_mac_header(skb)) &&
-	     (skb_headroom(skb) >= ((skb->data - skb_mac_header(skb)) + 12)) &&
-	     (skb_tailroom(skb) >= 16))
-	{
-		macLen = skb->data - skb_mac_header(skb);
-		req->alloc_buff_spu = 0;
-	}
-	else
-	{
-		macLen = 0;
-		req->alloc_buff_spu = 1;
-	}
-	req->headerLen = sizeof(*esph) + crypto_aead_ivsize(aead) + macLen;
-#endif
-#endif
-
 	ret = crypto_aead_decrypt(req);
 	if (ret == -EINPROGRESS)
 		goto out;
@@ -476,15 +411,19 @@ static u32 esp6_get_mtu(struct xfrm_state *x, int mtu)
 	struct esp_data *esp = x->data;
 	u32 blksize = ALIGN(crypto_aead_blocksize(esp->aead), 4);
 	u32 align = max_t(u32, blksize, esp->padlen);
-	unsigned int net_adj;
+	u32 rem;
 
-	if (x->props.mode != XFRM_MODE_TUNNEL)
-		net_adj = sizeof(struct ipv6hdr);
-	else
-		net_adj = 0;
+	mtu -= x->props.header_len + crypto_aead_authsize(esp->aead);
+	rem = mtu & (align - 1);
+	mtu &= ~(align - 1);
 
-	return ((mtu - x->props.header_len - crypto_aead_authsize(esp->aead) -
-		 net_adj) & ~(align - 1)) + (net_adj - 2);
+	if (x->props.mode != XFRM_MODE_TUNNEL) {
+		u32 padsize = ((blksize - 1) & 7) + 1;
+		mtu -= blksize - padsize;
+		mtu += min_t(u32, blksize - padsize, rem);
+	}
+
+	return mtu - 2;
 }
 
 static void esp6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,

@@ -23,6 +23,7 @@
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
+#include <asm/system.h>
 
 #undef TTY_DEBUG_WAIT_UNTIL_SENT
 
@@ -617,11 +618,7 @@ static int set_termios(struct tty_struct *tty, void __user *arg, int opt)
 	if (opt & TERMIOS_WAIT) {
 		tty_wait_until_sent(tty, 0);
 		if (signal_pending(current))
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 			return -EINTR;
-#else
-			return -ERESTARTSYS;
-#endif
 	}
 
 	tty_set_termios(tty, &tmp_termios);
@@ -688,11 +685,7 @@ static int set_termiox(struct tty_struct *tty, void __user *arg, int opt)
 	if (opt & TERMIOS_WAIT) {
 		tty_wait_until_sent(tty, 0);
 		if (signal_pending(current))
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 			return -EINTR;
-#else
-			return -ERESTARTSYS;
-#endif
 	}
 
 	mutex_lock(&tty->termios_mutex);

@@ -86,7 +86,8 @@
 // #include <linux/in.h>
 // #include <linux/delay.h>
 // #include <asm/io.h>
-// // #include <asm/bitops.h>
+// #include <asm/system.h>
+// #include <asm/bitops.h>
 #include <linux/unistd.h>
 #include <asm/uaccess.h>
 

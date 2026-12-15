@@ -10,14 +10,8 @@
 
 #include <asm/unistd.h>
 #include <asm/ftrace.h>
-#include <asm/unwind.h>
-
-#ifdef CONFIG_NEED_RET_TO_USER
 #include <mach/entry-macro.S>
-#else
-	.macro  arch_ret_to_user, tmp1, tmp2
-	.endm
-#endif
+#include <asm/unwind.h>
 
 #include "entry-header.S"
 

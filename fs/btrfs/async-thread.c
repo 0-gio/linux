@@ -171,11 +171,11 @@ out:
 	spin_unlock_irqrestore(&workers->lock, flags);
 }
 
-static noinline void run_ordered_completions(struct btrfs_workers *workers,
+static noinline int run_ordered_completions(struct btrfs_workers *workers,
 					    struct btrfs_work *work)
 {
 	if (!workers->ordered)
-		return;
+		return 0;
 
 	set_bit(WORK_DONE_BIT, &work->flags);
 
@@ -206,20 +206,14 @@ static noinline void run_ordered_completions(struct btrfs_workers *workers,
 
 		work->ordered_func(work);
 
-		/* now take the lock again and drop our item from the list */
+		/* now take the lock again and call the freeing code */
 		spin_lock(&workers->order_lock);
 		list_del(&work->order_list);
-		spin_unlock(&workers->order_lock);
-
-		/*
-		 * we don't want to call the ordered free functions
-		 * with the lock held though
-		 */
 		work->ordered_free(work);
-		spin_lock(&workers->order_lock);
 	}
 
 	spin_unlock(&workers->order_lock);
+	return 0;
 }
 
 static void put_worker(struct btrfs_worker_thread *worker)
@@ -405,7 +399,7 @@ again:
 /*
  * this will wait for all the worker threads to shutdown
  */
-void btrfs_stop_workers(struct btrfs_workers *workers)
+int btrfs_stop_workers(struct btrfs_workers *workers)
 {
 	struct list_head *cur;
 	struct btrfs_worker_thread *worker;
@@ -433,6 +427,7 @@ void btrfs_stop_workers(struct btrfs_workers *workers)
 		put_worker(worker);
 	}
 	spin_unlock_irq(&workers->lock);
+	return 0;
 }
 
 /*
@@ -620,14 +615,14 @@ found:
  * it was taken from.  It is intended for use with long running work functions
  * that make some progress and want to give the cpu up for others.
  */
-void btrfs_requeue_work(struct btrfs_work *work)
+int btrfs_requeue_work(struct btrfs_work *work)
 {
 	struct btrfs_worker_thread *worker = work->worker;
 	unsigned long flags;
 	int wake = 0;
 
 	if (test_and_set_bit(WORK_QUEUED_BIT, &work->flags))
-		return;
+		goto out;
 
 	spin_lock_irqsave(&worker->lock, flags);
 	if (test_bit(WORK_HIGH_PRIO_BIT, &work->flags))
@@ -654,6 +649,9 @@ void btrfs_requeue_work(struct btrfs_work *work)
 	if (wake)
 		wake_up_process(worker->task);
 	spin_unlock_irqrestore(&worker->lock, flags);
+out:
+
+	return 0;
 }
 
 void btrfs_set_work_high_prio(struct btrfs_work *work)

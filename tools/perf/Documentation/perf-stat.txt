@@ -35,11 +35,11 @@ OPTIONS
         child tasks do not inherit counters
 -p::
 --pid=<pid>::
-        stat events on existing process id (comma separated list)
+        stat events on existing process id
 
 -t::
 --tid=<tid>::
-        stat events on existing thread id (comma separated list)
+        stat events on existing thread id
 
 
 -a::

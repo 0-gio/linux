@@ -26,11 +26,6 @@
  *	YOSHIFUJI,H. @USAGI	Always remove fragment header to
  *				calculate ICV correctly.
  */
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-
-#define pr_fmt(fmt) "IPv6: " fmt
-
-#endif
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/string.h>
@@ -245,18 +240,9 @@ fq_find(struct net *net, __be32 id, const struct in6_addr *src, const struct in6
 	hash = inet6_hash_frag(id, src, dst, ip6_frags.rnd);
 
 	q = inet_frag_find(&net->ipv6.frags, &ip6_frags, &arg, hash);
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	if (q == NULL)
-#else
-	if (IS_ERR_OR_NULL(q)) {
-		inet_frag_maybe_warn_overflow(q, pr_fmt());
-#endif
 		return NULL;
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 
-#else
-	}
-#endif
 	return container_of(q, struct frag_queue, q);
 }
 
@@ -350,11 +336,12 @@ static int ip6_frag_queue(struct frag_queue *fq, struct sk_buff *skb,
 	}
 
 found:
-	/* RFC5722, Section 4, amended by Errata ID : 3089
-	 *                          When reassembling an IPv6 datagram, if
+	/* RFC5722, Section 4:
+	 *                                  When reassembling an IPv6 datagram, if
 	 *   one or more its constituent fragments is determined to be an
 	 *   overlapping fragment, the entire datagram (and any constituent
-	 *   fragments) MUST be silently discarded.
+	 *   fragments, including those not yet received) MUST be silently
+	 *   discarded.
 	 */
 
 	/* Check for overlap with preceding fragment. */
@@ -397,14 +384,10 @@ found:
 	if (fq->q.last_in == (INET_FRAG_FIRST_IN | INET_FRAG_LAST_IN) &&
 	    fq->q.meat == fq->q.len)
 		return ip6_frag_reasm(fq, prev, dev);
-#if !defined(CONFIG_BCM_KF_MISC_3_4_CVE_PORTS)
+
 	write_lock(&ip6_frags.lock);
 	list_move_tail(&fq->q.lru_list, &fq->q.net->lru_list);
 	write_unlock(&ip6_frags.lock);
-#else
-	/*CVE-2014-0100*/
-	inet_frag_lru_move(&fq->q);
-#endif
 	return -1;
 
 discard_fq:

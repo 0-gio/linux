@@ -350,19 +350,18 @@ static void prot_queue_add(struct ubi_device *ubi, struct ubi_wl_entry *e)
 /**
  * find_wl_entry - find wear-leveling entry closest to certain erase counter.
  * @root: the RB-tree where to look for
- * @diff: maximum possible difference from the smallest erase counter
+ * @max: highest possible erase counter
  *
  * This function looks for a wear leveling entry with erase counter closest to
- * min + @diff, where min is the smallest erase counter.
+ * @max and less than @max.
  */
-static struct ubi_wl_entry *find_wl_entry(struct rb_root *root, int diff)
+static struct ubi_wl_entry *find_wl_entry(struct rb_root *root, int max)
 {
 	struct rb_node *p;
 	struct ubi_wl_entry *e;
-	int max;
 
 	e = rb_entry(rb_first(root), struct ubi_wl_entry, u.rb);
-	max = e->ec + diff;
+	max += e->ec;
 
 	p = root->rb_node;
 	while (p) {
@@ -798,7 +797,7 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 			scrubbing = 1;
 			goto out_not_moved;
 		}
-		if (err == MOVE_TARGET_BITFLIPS || err == MOVE_TARGET_WR_ERR ||
+		if (err == MOVE_CANCEL_BITFLIPS || err == MOVE_TARGET_WR_ERR ||
 		    err == MOVE_TARGET_RD_ERR) {
 			/*
 			 * Target PEB had bit-flips or write error - torture it.

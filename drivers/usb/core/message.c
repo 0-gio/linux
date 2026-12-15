@@ -1547,11 +1547,6 @@ static int usb_if_uevent(struct device *dev, struct kobj_uevent_env *env)
 		   alt->desc.bInterfaceProtocol))
 		return -ENOMEM;
 
-#if defined(CONFIG_BCM_KF_USB_HOSTS)
-	if (add_uevent_var(env, "USBDEVNAME=%s", dev_name(dev)))
-		return -ENOMEM;
-#endif
-
 	return 0;
 }
 
@@ -1775,7 +1770,6 @@ free_interfaces:
 		goto free_interfaces;
 	}
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	ret = usb_control_msg(dev, usb_sndctrlpipe(dev, 0),
 			      USB_REQ_SET_CONFIGURATION, 0, configuration, 0,
 			      NULL, 0, USB_CTRL_SET_TIMEOUT);
@@ -1797,7 +1791,6 @@ free_interfaces:
 	mutex_unlock(hcd->bandwidth_mutex);
 	usb_set_device_state(dev, USB_STATE_CONFIGURED);
 
-#endif
 	/* Initialize the new interface structures and the
 	 * hc/hcd/usbcore interface/endpoint state.
 	 */
@@ -1810,6 +1803,7 @@ free_interfaces:
 		intfc = cp->intf_cache[i];
 		intf->altsetting = intfc->altsetting;
 		intf->num_altsetting = intfc->num_altsetting;
+		intf->intf_assoc = find_iad(dev, cp, i);
 		kref_get(&intfc->ref);
 
 		alt = usb_altnum_to_altsetting(intf, 0);
@@ -1822,8 +1816,6 @@ free_interfaces:
 		if (!alt)
 			alt = &intf->altsetting[0];
 
-		intf->intf_assoc =
-			find_iad(dev, cp, alt->desc.bInterfaceNumber);
 		intf->cur_altsetting = alt;
 		usb_enable_interface(dev, intf, true);
 		intf->dev.parent = &dev->dev;
@@ -1842,37 +1834,6 @@ free_interfaces:
 	}
 	kfree(new_interfaces);
 
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-	ret = usb_control_msg(dev, usb_sndctrlpipe(dev, 0),
-			      USB_REQ_SET_CONFIGURATION, 0, configuration, 0,
-			      NULL, 0, USB_CTRL_SET_TIMEOUT);
-	if (ret < 0 && cp) {
-		/*
-		 * All the old state is gone, so what else can we do?
-		 * The device is probably useless now anyway.
-		 */
-		usb_hcd_alloc_bandwidth(dev, NULL, NULL, NULL);
-		for (i = 0; i < nintf; ++i) {
-			usb_disable_interface(dev, cp->interface[i], true);
-			put_device(&cp->interface[i]->dev);
-			cp->interface[i] = NULL;
-		}
-		cp = NULL;
-	}
-
-	dev->actconfig = cp;
-	mutex_unlock(hcd->bandwidth_mutex);
-
-	if (!cp) {
-		usb_set_device_state(dev, USB_STATE_ADDRESS);
-
-		/* Leave LPM disabled while the device is unconfigured. */
-		usb_autosuspend_device(dev);
-		return ret;
-	}
-	usb_set_device_state(dev, USB_STATE_CONFIGURED);
-
-#endif
 	if (cp->string == NULL &&
 			!(dev->quirks & USB_QUIRK_CONFIG_INTF_STRINGS))
 		cp->string = usb_cache_string(dev, cp->desc.iConfiguration);

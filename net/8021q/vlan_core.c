@@ -4,15 +4,13 @@
 #include <linux/netpoll.h>
 #include <linux/export.h>
 #include "vlan.h"
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
+
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+u16 (*iptv_handle_frame_hook)(struct sk_buff *skb, u16 vlan_tci, int flag) __read_mostly;
+EXPORT_SYMBOL_GPL(iptv_handle_frame_hook);
 #endif
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 bool vlan_do_receive(struct sk_buff **skbp, bool last_handler)
-#else
-bool vlan_do_receive(struct sk_buff **skbp)
-#endif
 {
 	struct sk_buff *skb = *skbp;
 	u16 vlan_id = skb->vlan_tci & VLAN_VID_MASK;
@@ -20,20 +18,14 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	struct vlan_pcpu_stats *rx_stats;
 
 	vlan_dev = vlan_find_dev(skb->dev, vlan_id);
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	if (!vlan_dev) {
 		/* Only the last call to vlan_do_receive() should change
 		 * pkt_type to PACKET_OTHERHOST
 		 */
 		if (vlan_id && last_handler)
 			skb->pkt_type = PACKET_OTHERHOST;
-#else
-	if (!vlan_dev)
-#endif
 		return false;
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	}
-#endif
 
 	skb = *skbp = skb_share_check(skb, GFP_ATOMIC);
 	if (unlikely(!skb))
@@ -69,12 +61,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	skb->vlan_tci = 0;
 
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_lock();
-	blog_link(IF_DEVICE, blog_ptr(skb), (void*)vlan_dev, DIR_RX, skb->len);
-	blog_unlock();
-#endif
 
 	u64_stats_update_begin(&rx_stats->syncp);
 	rx_stats->rx_packets++;
@@ -121,13 +107,14 @@ EXPORT_SYMBOL(vlan_dev_vlan_id);
 
 static struct sk_buff *vlan_reorder_header(struct sk_buff *skb)
 {
-	if (skb_cow(skb, skb_headroom(skb)) < 0)
+	if (skb_cow(skb, skb_headroom(skb)) < 0) {
+                kfree_skb(skb);
 		return NULL;
+	}
+
 	memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 2 * ETH_ALEN);
 	skb->mac_header += VLAN_HLEN;
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	skb_reset_mac_len(skb);
-#endif
 	return skb;
 }
 
@@ -135,6 +122,7 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 {
 	struct vlan_hdr *vhdr;
 	u16 vlan_tci;
+	u16 tmp_tci;
 
 	if (unlikely(vlan_tx_tag_present(skb))) {
 		/* vlan_tci is already set-up so leave this for another time */
@@ -150,6 +138,14 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 
 	vhdr = (struct vlan_hdr *) skb->data;
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+	if (iptv_handle_frame_hook)
+	{
+		tmp_tci  = iptv_handle_frame_hook(skb, vlan_tci, 0);
+		vlan_tci = tmp_tci?tmp_tci:vlan_tci;
+	}
+#endif
+	/*add by huluyao: no vlan_tci, just get port number*/
 	__vlan_hwaccel_put_tag(skb, vlan_tci);
 
 	skb_pull_rcsum(skb, VLAN_HLEN);
@@ -161,10 +157,6 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 
 	skb_reset_network_header(skb);
 	skb_reset_transport_header(skb);
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-	skb_reset_mac_len(skb);
-
-#endif
 	return skb;
 
 err_free:

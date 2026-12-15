@@ -6,20 +6,6 @@ menu "Character devices"
 
 source "drivers/tty/Kconfig"
 
-config DEVMEM
-	bool "Memory device driver"
-	depends on BCM_KF_ANDROID && BCM_ANDROID
-	default y
-	help
-	  The memory driver provides two character devices, mem and kmem, which
-	  provide access to the system's memory. The mem device is a view of
-	  physical memory, and each byte in the device corresponds to the
-	  matching physical address. The kmem device is the same as mem, but
-	  the addresses correspond to the kernel's virtual address space rather
-	  than physical memory. These devices are standard parts of a Linux
-	  system and most users should say Y here. You might say N if very
-	  security conscience or memory is tight.
-
 config DEVKMEM
 	bool "/dev/kmem virtual device support"
 	default y
@@ -79,6 +65,21 @@ config TTY_PRINTK
 	  to /dev/ttyprintk or redirect console to this TTY.
 
 	  If unsure, say N.
+
+config BRIQ_PANEL
+	tristate 'Total Impact briQ front panel driver'
+	depends on PPC_CHRP
+	---help---
+	  The briQ is a small footprint CHRP computer with a frontpanel VFD, a
+	  tristate led and two switches. It is the size of a CDROM drive.
+
+	  If you have such one and want anything showing on the VFD then you
+	  must answer Y here.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called briq_panel.
+
+	  It's safe to say N here.
 
 config BFIN_OTP
 	tristate "Blackfin On-Chip OTP Memory Support"
@@ -510,6 +511,14 @@ config NSC_GPIO
 	  pc8736x_gpio drivers.  If those drivers are built as
 	  modules, this one will be too, named nsc_gpio
 
+config GPIO_DEVICE
+	tristate "GPIO device support"
+	depends on GENERIC_GPIO
+	help
+	  Say Y to enable Linux GPIO device support.  This allows control of
+	  GPIO pins using a character device
+
+
 config RAW_DRIVER
 	tristate "RAW driver (/dev/raw/rawN)"
 	depends on BLOCK
@@ -596,11 +605,6 @@ config DEVPORT
 	depends on !M68K
 	depends on ISA || PCI
 	default y
-
-config DCC_TTY
-	tristate "DCC tty driver"
-	depends on ARM
-	depends on BCM_KF_ANDROID && BCM_ANDROID
 
 source "drivers/s390/char/Kconfig"
 

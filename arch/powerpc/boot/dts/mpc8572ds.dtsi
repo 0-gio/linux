@@ -41,47 +41,37 @@
 		bank-width = <2>;
 		device-width = <1>;
 
-		partition@0 {
+		ramdisk@0 {
 			reg = <0x0 0x03000000>;
-			label = "ramdisk-nor";
+			read-only;
 		};
 
-		partition@3000000 {
+		diagnostic@3000000 {
 			reg = <0x03000000 0x00e00000>;
-			label = "diagnostic-nor";
 			read-only;
 		};
 
-		partition@3e00000 {
+		dink@3e00000 {
 			reg = <0x03e00000 0x00200000>;
-			label = "dink-nor";
 			read-only;
 		};
 
-		partition@4000000 {
+		kernel@4000000 {
 			reg = <0x04000000 0x00400000>;
-			label = "kernel-nor";
-		};
-
-		partition@4400000 {
-			reg = <0x04400000 0x03b00000>;
-			label = "fs-nor";
-		};
-
-		partition@7f00000 {
-			reg = <0x07f00000 0x00060000>;
-			label = "dtb-nor";
-		};
-
-		partition@7f60000 {
-			reg = <0x07f60000 0x00020000>;
-			label = "env-nor";
 			read-only;
 		};
 
-		partition@7f80000 {
+		jffs2@4400000 {
+			reg = <0x04400000 0x03b00000>;
+		};
+
+		dtb@7f00000 {
+			reg = <0x07f00000 0x00080000>;
+			read-only;
+		};
+
+		u-boot@7f80000 {
 			reg = <0x07f80000 0x00080000>;
-			label = "u-boot-nor";
 			read-only;
 		};
 	};
@@ -93,35 +83,31 @@
 			     "fsl,elbc-fcm-nand";
 		reg = <0x2 0x0 0x40000>;
 
-		partition@0 {
+		u-boot@0 {
 			reg = <0x0 0x02000000>;
-			label = "u-boot-nand";
 			read-only;
 		};
 
-		partition@2000000 {
+		jffs2@2000000 {
 			reg = <0x02000000 0x10000000>;
-			label = "fs-nand";
 		};
 
-		partition@12000000 {
+		ramdisk@12000000 {
 			reg = <0x12000000 0x08000000>;
-			label = "ramdisk-nand";
+			read-only;
 		};
 
-		partition@1a000000 {
+		kernel@1a000000 {
 			reg = <0x1a000000 0x04000000>;
-			label = "kernel-nand";
 		};
 
-		partition@1e000000 {
+		dtb@1e000000 {
 			reg = <0x1e000000 0x01000000>;
-			label = "dtb-nand";
+			read-only;
 		};
 
-		partition@1f000000 {
+		empty@1f000000 {
 			reg = <0x1f000000 0x21000000>;
-			label = "empty-nand";
 		};
 	};
 

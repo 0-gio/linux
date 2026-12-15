@@ -21,6 +21,7 @@
 #include <asm/setup.h>
 #include <asm/prom.h>
 
+static u32 early_console_initialized;
 static u32 base_addr;
 
 #ifdef CONFIG_SERIAL_UARTLITE_CONSOLE
@@ -108,11 +109,27 @@ static struct console early_serial_uart16550_console = {
 };
 #endif /* CONFIG_SERIAL_8250_CONSOLE */
 
+static struct console *early_console;
+
+void early_printk(const char *fmt, ...)
+{
+	char buf[512];
+	int n;
+	va_list ap;
+
+	if (early_console_initialized) {
+		va_start(ap, fmt);
+		n = vscnprintf(buf, 512, fmt, ap);
+		early_console->write(early_console, buf, n);
+		va_end(ap);
+	}
+}
+
 int __init setup_early_printk(char *opt)
 {
 	int version = 0;
 
-	if (early_console)
+	if (early_console_initialized)
 		return 1;
 
 	base_addr = of_early_console(&version);
@@ -142,6 +159,7 @@ int __init setup_early_printk(char *opt)
 		}
 
 		register_console(early_console);
+		early_console_initialized = 1;
 		return 0;
 	}
 	return 1;
@@ -151,35 +169,19 @@ int __init setup_early_printk(char *opt)
  * only for early console because of performance degression */
 void __init remap_early_printk(void)
 {
-	if (!early_console)
+	if (!early_console_initialized || !early_console)
 		return;
-	printk(KERN_INFO "early_printk_console remapping from 0x%x to ",
+	printk(KERN_INFO "early_printk_console remaping from 0x%x to ",
 								base_addr);
 	base_addr = (u32) ioremap(base_addr, PAGE_SIZE);
 	printk(KERN_CONT "0x%x\n", base_addr);
-
-#ifdef CONFIG_MMU
-	/*
-	 * Early console is on the top of skipped TLB entries
-	 * decrease tlb_skip size ensure that hardcoded TLB entry will be
-	 * used by generic algorithm
-	 * FIXME check if early console mapping is on the top by rereading
-	 * TLB entry and compare baseaddr
-	 *  mts  rtlbx, (tlb_skip - 1)
-	 *  nop
-	 *  mfs  rX, rtlblo
-	 *  nop
-	 *  cmp rX, orig_base_addr
-	 */
-	tlb_skip -= 1;
-#endif
 }
 
 void __init disable_early_printk(void)
 {
-	if (!early_console)
+	if (!early_console_initialized || !early_console)
 		return;
 	printk(KERN_WARNING "disabling early console\n");
 	unregister_console(early_console);
-	early_console = NULL;
+	early_console_initialized = 0;
 }

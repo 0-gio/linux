@@ -19,6 +19,7 @@
  * It should not be re-used except for that purpose.
  */
 #include <linux/spinlock.h>
+#include <asm/system.h>
 #include <asm/scatterlist.h>
 
 #include <mach/isa-dma.h>

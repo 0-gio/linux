@@ -117,14 +117,9 @@ static int crypto_aead_report(struct sk_buff *skb, struct crypto_alg *alg)
 	struct crypto_report_aead raead;
 	struct aead_alg *aead = &alg->cra_aead;
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	snprintf(raead.type, CRYPTO_MAX_ALG_NAME, "%s", "aead");
 	snprintf(raead.geniv, CRYPTO_MAX_ALG_NAME, "%s",
 		 aead->geniv ?: "<built-in>");
-#else
-	strncpy(raead.type, "aead", sizeof(raead.type));
-	strncpy(raead.geniv, aead->geniv ?: "<built-in>", sizeof(raead.geniv));
-#endif
 
 	raead.blocksize = alg->cra_blocksize;
 	raead.maxauthsize = aead->maxauthsize;
@@ -208,13 +203,8 @@ static int crypto_nivaead_report(struct sk_buff *skb, struct crypto_alg *alg)
 	struct crypto_report_aead raead;
 	struct aead_alg *aead = &alg->cra_aead;
 
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	snprintf(raead.type, CRYPTO_MAX_ALG_NAME, "%s", "nivaead");
 	snprintf(raead.geniv, CRYPTO_MAX_ALG_NAME, "%s", aead->geniv);
-#else
-	strncpy(raead.type, "nivaead", sizeof(raead.type));
-	strncpy(raead.geniv, aead->geniv, sizeof(raead.geniv));
-#endif
 
 	raead.blocksize = alg->cra_blocksize;
 	raead.maxauthsize = aead->maxauthsize;
@@ -480,7 +470,8 @@ out:
 	return err;
 }
 
-struct crypto_alg *crypto_lookup_aead(const char *name, u32 type, u32 mask)
+static struct crypto_alg *crypto_lookup_aead(const char *name, u32 type,
+					     u32 mask)
 {
 	struct crypto_alg *alg;
 
@@ -512,7 +503,6 @@ struct crypto_alg *crypto_lookup_aead(const char *name, u32 type, u32 mask)
 
 	return ERR_PTR(crypto_nivaead_default(alg, type, mask));
 }
-EXPORT_SYMBOL_GPL(crypto_lookup_aead);
 
 int crypto_grab_aead(struct crypto_aead_spawn *spawn, const char *name,
 		     u32 type, u32 mask)

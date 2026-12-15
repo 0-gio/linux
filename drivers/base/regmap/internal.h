@@ -22,7 +22,6 @@ struct regcache_ops;
 struct regmap_format {
 	size_t buf_size;
 	size_t reg_bytes;
-	size_t pad_bytes;
 	size_t val_bytes;
 	void (*format_write)(struct regmap *map,
 			     unsigned int reg, unsigned int val);
@@ -66,19 +65,16 @@ struct regmap {
 	unsigned int num_reg_defaults_raw;
 
 	/* if set, only the cache is modified not the HW */
-	u32 cache_only;
+	unsigned int cache_only:1;
 	/* if set, only the HW is modified not the cache */
-	u32 cache_bypass;
+	unsigned int cache_bypass:1;
 	/* if set, remember to free reg_defaults_raw */
-	bool cache_free;
+	unsigned int cache_free:1;
 
 	struct reg_default *reg_defaults;
 	const void *reg_defaults_raw;
 	void *cache;
-	u32 cache_dirty;
-
-	struct reg_default *patch;
-	int patch_regs;
+	bool cache_dirty;
 };
 
 struct regcache_ops {
@@ -88,7 +84,7 @@ struct regcache_ops {
 	int (*exit)(struct regmap *map);
 	int (*read)(struct regmap *map, unsigned int reg, unsigned int *value);
 	int (*write)(struct regmap *map, unsigned int reg, unsigned int value);
-	int (*sync)(struct regmap *map, unsigned int min, unsigned int max);
+	int (*sync)(struct regmap *map);
 };
 
 bool regmap_writeable(struct regmap *map, unsigned int reg);

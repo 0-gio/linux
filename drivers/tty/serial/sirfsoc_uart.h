@@ -162,7 +162,7 @@ struct sirfsoc_uart_port {
 	unsigned char			ms_enabled;
 
 	struct uart_port		port;
-	struct pinctrl			*p;
+	struct pinmux			*pmx;
 };
 
 /* Hardware Flow Control */

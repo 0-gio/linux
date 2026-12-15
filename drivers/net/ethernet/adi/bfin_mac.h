@@ -101,6 +101,6 @@ struct bfin_mac_local {
 #endif
 };
 
-extern int bfin_get_ether_addr(char *addr);
+extern void bfin_get_ether_addr(char *addr);
 
 #endif

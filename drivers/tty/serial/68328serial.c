@@ -39,6 +39,7 @@
 
 #include <asm/io.h>
 #include <asm/irq.h>
+#include <asm/system.h>
 #include <asm/delay.h>
 #include <asm/uaccess.h>
 
@@ -1189,9 +1190,14 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 int rs_open(struct tty_struct *tty, struct file * filp)
 {
 	struct m68k_serial	*info;
-	int retval;
+	int 			retval, line;
 
-	info = &m68k_soft[tty->index];
+	line = tty->index;
+	
+	if (line >= NR_PORTS || line < 0) /* we have exactly one */
+		return -ENODEV;
+
+	info = &m68k_soft[line];
 
 	if (serial_paranoia_check(info, tty->name, "rs_open"))
 		return -ENODEV;

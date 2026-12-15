@@ -172,11 +172,10 @@ static int tmds_register_read_bytes(int index, u8 *buff, int buff_len)
 }
 
 /* DVI Set Mode */
-void viafb_dvi_set_mode(const struct fb_var_screeninfo *var,
-	u16 cxres, u16 cyres, int iga)
+void viafb_dvi_set_mode(const struct fb_var_screeninfo *var, int iga)
 {
 	struct fb_var_screeninfo dvi_var = *var;
-	const struct fb_videomode *rb_mode;
+	struct crt_mode_table *rb_mode;
 	int maxPixelClock;
 
 	maxPixelClock = viaparinfo->shared->tmds_setting_info.max_pixel_clock;
@@ -186,7 +185,7 @@ void viafb_dvi_set_mode(const struct fb_var_screeninfo *var,
 			viafb_fill_var_timing_info(&dvi_var, rb_mode);
 	}
 
-	viafb_fill_crtc_timing(&dvi_var, cxres, cyres, iga);
+	viafb_fill_crtc_timing(&dvi_var, iga);
 }
 
 /* Sense DVI Connector */

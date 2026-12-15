@@ -77,7 +77,20 @@ int ip_forward(struct sk_buff *skb)
 	 *	that the packet's lifetime expired.
 	 */
 	if (ip_hdr(skb)->ttl <= 1)
-		goto too_many_hops;
+    {
+        /* When skb with TTL <= 1 send to wan, forward to lan, we need to set TTL = 128 */
+        if (strncmp(skb->dev->name, "br", 2))
+		{
+			ip_hdr(skb)->ttl = 128;	/* set ttl back to 128 */
+
+			ip_hdr(skb)->check = 0x0000;
+			ip_hdr(skb)->check = ip_fast_csum((u8 *)(ip_hdr(skb)), ip_hdr(skb)->ihl);
+		}
+		else
+		{
+		    goto too_many_hops;
+		}
+    }
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
@@ -111,13 +124,6 @@ int ip_forward(struct sk_buff *skb)
 		ip_rt_send_redirect(skb);
 
 	skb->priority = rt_tos2priority(iph->tos);
-
-#if defined(CONFIG_BCM_KF_WANDEV)
-	/* Never forward a packet from a WAN intf to the other WAN intf */
-	if( (skb->dev) && (rt->dst.dev) && 
-		((skb->dev->priv_flags & rt->dst.dev->priv_flags) & IFF_WANDEV) )
-		goto drop;
-#endif
 
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev,
 		       rt->dst.dev, ip_forward_finish);

@@ -1,4 +1,3 @@
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet Another Flash File System. A NAND-flash specific file system.
  *
@@ -14,16 +13,16 @@
 
 #include "yaffs_tagsvalidity.h"
 
-void yaffs_init_tags(struct yaffs_ext_tags *tags)
+void yaffs_init_tags(yaffs_ext_tags *tags)
 {
-	memset(tags, 0, sizeof(struct yaffs_ext_tags));
-	tags->validity0 = 0xAAAAAAAA;
-	tags->validity1 = 0x55555555;
+	memset(tags, 0, sizeof(yaffs_ext_tags));
+	tags->validity1 = 0xAAAAAAAA;
+	tags->validty1 = 0x55555555;
 }
 
-int yaffs_validate_tags(struct yaffs_ext_tags *tags)
+int yaffs_validate_tags(yaffs_ext_tags *tags)
 {
-	return (tags->validity0 == 0xAAAAAAAA && tags->validity1 == 0x55555555);
+	return (tags->validity1 == 0xAAAAAAAA &&
+		tags->validty1 == 0x55555555);
 
 }
-#endif

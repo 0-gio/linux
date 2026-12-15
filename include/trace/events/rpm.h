@@ -7,8 +7,7 @@
 
 #include <linux/ktime.h>
 #include <linux/tracepoint.h>
-
-struct device;
+#include <linux/device.h>
 
 /*
  * The rpm_internal events are used for tracing some important

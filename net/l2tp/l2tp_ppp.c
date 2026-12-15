@@ -82,7 +82,7 @@
 #include <net/sock.h>
 #include <linux/ppp_channel.h>
 #include <linux/ppp_defs.h>
-#include <linux/ppp-ioctl.h>
+#include <linux/if_ppp.h>
 #include <linux/file.h>
 #include <linux/hash.h>
 #include <linux/sort.h>
@@ -304,6 +304,7 @@ static int pppol2tp_sendmsg(struct kiocb *iocb, struct socket *sock, struct msgh
 {
 	static const unsigned char ppph[2] = { 0xff, 0x03 };
 	struct sock *sk = sock->sk;
+	struct sock *sk_tun;
 	struct sk_buff *skb;
 	int error;
 	struct l2tp_session *session;
@@ -322,7 +323,10 @@ static int pppol2tp_sendmsg(struct kiocb *iocb, struct socket *sock, struct msgh
 		goto error;
 
 	ps = l2tp_session_priv(session);
-	tunnel = l2tp_sock_to_tunnel(ps->tunnel_sock);
+	sk_tun = ps->tunnel_sock;
+	if (sk_tun == NULL)
+		goto error_put_sess;
+	tunnel = l2tp_sock_to_tunnel(sk_tun);
 	if (tunnel == NULL)
 		goto error_put_sess;
 
@@ -357,17 +361,17 @@ static int pppol2tp_sendmsg(struct kiocb *iocb, struct socket *sock, struct msgh
 	}
 	skb_put(skb, total_len);
 
+	/* bound device in order to ignore route */
+	sk_tun->sk_bound_dev_if = sk->sk_bound_dev_if;
+
 	l2tp_xmit_skb(session, skb, session->hdr_len);
 
-	sock_put(ps->tunnel_sock);
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-	sock_put(sk);
-#endif
+	sock_put(sk_tun);
 
 	return error;
 
 error_put_sess_tun:
-	sock_put(ps->tunnel_sock);
+	sock_put(sk_tun);
 error_put_sess:
 	sock_put(sk);
 error:
@@ -433,6 +437,9 @@ static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	__skb_push(skb, sizeof(ppph));
 	skb->data[0] = ppph[0];
 	skb->data[1] = ppph[1];
+
+    /* bound device in order to ignore route */
+	sk_tun->sk_bound_dev_if = sk->sk_bound_dev_if;
 
 	l2tp_xmit_skb(session, skb, session->hdr_len);
 
@@ -1848,4 +1855,3 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("PPP over L2TP over UDP");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(PPPOL2TP_DRV_VERSION);
-MODULE_ALIAS("pppox-proto-" __stringify(PX_PROTO_OL2TP));

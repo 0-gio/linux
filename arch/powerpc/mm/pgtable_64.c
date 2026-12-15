@@ -51,6 +51,7 @@
 #include <asm/processor.h>
 #include <asm/cputable.h>
 #include <asm/sections.h>
+#include <asm/system.h>
 #include <asm/abs_addr.h>
 #include <asm/firmware.h>
 

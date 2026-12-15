@@ -32,6 +32,7 @@
 #include <asm/io.h>
 #include <asm/leds.h>
 #include <asm/mach-types.h>
+#include <asm/system.h>
 #include <asm/uaccess.h>
 
 /*****************************************************************************/

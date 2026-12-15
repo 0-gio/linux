@@ -266,7 +266,6 @@ int start_dma_without_bch_irq(struct gpmi_nand_data *this,
 	desc->callback		= dma_irq_callback;
 	desc->callback_param	= this;
 	dmaengine_submit(desc);
-	dma_async_issue_pending(get_dma_chan(this));
 
 	/* Wait for the interrupt from the DMA block. */
 	err = wait_for_completion_timeout(dma_c, msecs_to_jiffies(1000));
@@ -1156,7 +1155,7 @@ static int gpmi_block_markbad(struct mtd_info *mtd, loff_t ofs)
 	return ret;
 }
 
-static int nand_boot_set_geometry(struct gpmi_nand_data *this)
+static int __devinit nand_boot_set_geometry(struct gpmi_nand_data *this)
 {
 	struct boot_rom_geometry *geometry = &this->rom_geometry;
 
@@ -1183,7 +1182,7 @@ static int nand_boot_set_geometry(struct gpmi_nand_data *this)
 }
 
 static const char  *fingerprint = "STMP";
-static int mx23_check_transcription_stamp(struct gpmi_nand_data *this)
+static int __devinit mx23_check_transcription_stamp(struct gpmi_nand_data *this)
 {
 	struct boot_rom_geometry *rom_geo = &this->rom_geometry;
 	struct device *dev = this->dev;
@@ -1240,7 +1239,7 @@ static int mx23_check_transcription_stamp(struct gpmi_nand_data *this)
 }
 
 /* Writes a transcription stamp. */
-static int mx23_write_transcription_stamp(struct gpmi_nand_data *this)
+static int __devinit mx23_write_transcription_stamp(struct gpmi_nand_data *this)
 {
 	struct device *dev = this->dev;
 	struct boot_rom_geometry *rom_geo = &this->rom_geometry;
@@ -1323,7 +1322,7 @@ static int mx23_write_transcription_stamp(struct gpmi_nand_data *this)
 	return 0;
 }
 
-static int mx23_boot_init(struct gpmi_nand_data  *this)
+static int __devinit mx23_boot_init(struct gpmi_nand_data  *this)
 {
 	struct device *dev = this->dev;
 	struct nand_chip *chip = &this->nand;
@@ -1392,7 +1391,7 @@ static int mx23_boot_init(struct gpmi_nand_data  *this)
 	return 0;
 }
 
-static int nand_boot_init(struct gpmi_nand_data  *this)
+static int __devinit nand_boot_init(struct gpmi_nand_data  *this)
 {
 	nand_boot_set_geometry(this);
 
@@ -1402,7 +1401,7 @@ static int nand_boot_init(struct gpmi_nand_data  *this)
 	return 0;
 }
 
-static int gpmi_set_geometry(struct gpmi_nand_data *this)
+static int __devinit gpmi_set_geometry(struct gpmi_nand_data *this)
 {
 	int ret;
 

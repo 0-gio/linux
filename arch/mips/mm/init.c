@@ -133,7 +133,7 @@ void *kmap_coherent(struct page *page, unsigned long addr)
 	idx = (addr >> PAGE_SHIFT) & (FIX_N_COLOURS - 1);
 #ifdef CONFIG_MIPS_MT_SMTC
 	idx += FIX_N_COLOURS * smp_processor_id() +
-			(in_interrupt() ? (FIX_N_COLOURS * NR_CPUS) : 0);
+		(in_interrupt() ? (FIX_N_COLOURS * NR_CPUS) : 0);
 #else
 	idx += in_interrupt() ? FIX_N_COLOURS : 0;
 #endif
@@ -207,21 +207,21 @@ void copy_user_highpage(struct page *to, struct page *from,
 {
 	void *vfrom, *vto;
 
-	vto = kmap_atomic(to);
+	vto = kmap_atomic(to, KM_USER1);
 	if (cpu_has_dc_aliases &&
 	    page_mapped(from) && !Page_dcache_dirty(from)) {
 		vfrom = kmap_coherent(from, vaddr);
 		copy_page(vto, vfrom);
 		kunmap_coherent();
 	} else {
-		vfrom = kmap_atomic(from);
+		vfrom = kmap_atomic(from, KM_USER0);
 		copy_page(vto, vfrom);
-		kunmap_atomic(vfrom);
+		kunmap_atomic(vfrom, KM_USER0);
 	}
 	if ((!cpu_has_ic_fills_f_dc) ||
 	    pages_do_alias((unsigned long)vto, vaddr & PAGE_MASK))
 		flush_data_cache_page((unsigned long)vto);
-	kunmap_atomic(vto);
+	kunmap_atomic(vto, KM_USER1);
 	/* Make sure this page is cleared on other CPU's too before using it */
 	smp_wmb();
 }

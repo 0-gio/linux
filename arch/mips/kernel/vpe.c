@@ -49,6 +49,7 @@
 #include <asm/cpu.h>
 #include <asm/mips_mt.h>
 #include <asm/processor.h>
+#include <asm/system.h>
 #include <asm/vpe.h>
 #include <asm/kspd.h>
 

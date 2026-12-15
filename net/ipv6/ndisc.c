@@ -593,11 +593,7 @@ static void ndisc_send_unsol_na(struct net_device *dev)
 {
 	struct inet6_dev *idev;
 	struct inet6_ifaddr *ifa;
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	struct in6_addr mcaddr;
-#else
-	struct in6_addr mcaddr = IN6ADDR_LINKLOCAL_ALLNODES_INIT;
-#endif
 
 	idev = in6_dev_get(dev);
 	if (!idev)
@@ -605,9 +601,7 @@ static void ndisc_send_unsol_na(struct net_device *dev)
 
 	read_lock_bh(&idev->lock);
 	list_for_each_entry(ifa, &idev->addr_list, if_list) {
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 		addrconf_addr_solict_mult(&ifa->addr, &mcaddr);
-#endif
 		ndisc_send_na(dev, NULL, &mcaddr, &ifa->addr,
 			      /*router=*/ !!idev->cnf.forwarding,
 			      /*solicited=*/ false, /*override=*/ true,
@@ -1036,12 +1030,8 @@ static void ndisc_recv_rs(struct sk_buff *skb)
 		return;
 	}
 
-#if defined(CONFIG_BCM_KF_IP)
-	if (!idev->cnf.forwarding  || (idev->dev->priv_flags & IFF_WANDEV))
-#else
 	/* Don't accept RS if we're not in router mode */
 	if (!idev->cnf.forwarding)
-#endif
 		goto out;
 
 	/*
@@ -1125,20 +1115,11 @@ errout:
 
 static inline int accept_ra(struct inet6_dev *in6_dev)
 {
-#if defined(CONFIG_BCM_KF_IP)
-	/* WAN interface needs to act like a host. */
-	if (((in6_dev->cnf.forwarding) && 
-		(!(in6_dev->dev->priv_flags & IFF_WANDEV) || 
-		((in6_dev->dev->priv_flags & IFF_WANDEV) && 
-		netdev_path_is_root(in6_dev->dev))))
-		&& (in6_dev->cnf.accept_ra < 2))
-#else
 	/*
 	 * If forwarding is enabled, RA are not accepted unless the special
 	 * hybrid mode (accept_ra=2) is enabled.
 	 */
 	if (in6_dev->cnf.forwarding && in6_dev->cnf.accept_ra < 2)
-#endif
 		return 0;
 
 	return in6_dev->cnf.accept_ra;
@@ -1190,6 +1171,15 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		return;
 	}
 
+	/*  by Huangwenzhong, 03Apr14 */
+	/*ignore RA from myself*/
+#if 1
+	if(ipv6_chk_addr(dev_net(skb->dev), &ipv6_hdr(skb)->saddr, NULL, 0)){
+		return;
+	}
+#endif
+	/* end added */
+
 	if (!ndisc_parse_options(opt, optlen, &ndopts)) {
 		ND_PRINTK2(KERN_WARNING
 			   "ICMP6 RA: invalid ND options\n");
@@ -1223,6 +1213,11 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 					IF_RA_MANAGED : 0) |
 				(ra_msg->icmph.icmp6_addrconf_other ?
 					IF_RA_OTHERCONF : 0);
+				
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	in6_dev->cnf.ndisc_mbit = ra_msg->icmph.icmp6_addrconf_managed ? 1 : 0;
+	in6_dev->cnf.ndisc_obit = ra_msg->icmph.icmp6_addrconf_other ? 1 : 0;
+#endif
 
 	if (!in6_dev->cnf.accept_ra_defrtr)
 		goto skip_defrtr;
@@ -1242,17 +1237,11 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 
 	rt = rt6_get_dflt_router(&ipv6_hdr(skb)->saddr, skb->dev);
 
-	if (rt) {
-		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
-		if (!neigh) {
-			ND_PRINTK0(KERN_ERR
-				   "ICMPv6 RA: %s() got default router without neighbour.\n",
-				   __func__);
-			dst_release(&rt->dst);
-			return;
-		}
-	}
+	if (rt)
+		neigh = dst_get_neighbour_noref(&rt->dst);
+
 	if (rt && lifetime == 0) {
+		neigh_clone(neigh);
 		ip6_del_rt(rt);
 		rt = NULL;
 	}
@@ -1268,8 +1257,12 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				   __func__);
 			return;
 		}
+		else
+		{
+			sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+		}
 
-		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
+		neigh = dst_get_neighbour_noref(&rt->dst);
 		if (neigh == NULL) {
 			ND_PRINTK0(KERN_ERR
 				   "ICMPv6 RA: %s() got default router without neighbour.\n",
@@ -1283,7 +1276,8 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	}
 
 	if (rt)
-		rt6_set_expires(rt, jiffies + (HZ * lifetime));
+		rt->dst.expires = jiffies + (HZ * lifetime);
+
 	if (ra_msg->icmph.icmp6_hop_limit) {
 		in6_dev->cnf.hop_limit = ra_msg->icmph.icmp6_hop_limit;
 		if (rt)
@@ -1435,7 +1429,7 @@ skip_routeinfo:
 out:
 	if (rt)
 		dst_release(&rt->dst);
-	if (neigh)
+	else if (neigh)
 		neigh_release(neigh);
 }
 
@@ -1498,13 +1492,7 @@ static void ndisc_redirect_rcv(struct sk_buff *skb)
 	in6_dev = __in6_dev_get(skb->dev);
 	if (!in6_dev)
 		return;
-#if defined(CONFIG_BCM_KF_IP)
-	/* WAN interface needs to act like a host. */
-	if (((in6_dev->cnf.forwarding) && !(in6_dev->dev->priv_flags & IFF_WANDEV))
-		|| (!in6_dev->cnf.accept_redirects))
-#else
 	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_redirects)
-#endif
 		return;
 
 	/* RFC2461 8.1:
@@ -1536,7 +1524,8 @@ static void ndisc_redirect_rcv(struct sk_buff *skb)
 	}
 }
 
-void ndisc_send_redirect(struct sk_buff *skb, const struct in6_addr *target)
+void ndisc_send_redirect(struct sk_buff *skb, struct neighbour *neigh,
+			 const struct in6_addr *target)
 {
 	struct net_device *dev = skb->dev;
 	struct net *net = dev_net(dev);
@@ -1595,13 +1584,6 @@ void ndisc_send_redirect(struct sk_buff *skb, const struct in6_addr *target)
 		goto release;
 
 	if (dev->addr_len) {
-		struct neighbour *neigh = dst_neigh_lookup(skb_dst(skb), target);
-		if (!neigh) {
-			ND_PRINTK2(KERN_WARNING
-				   "ICMPv6 Redirect: no neigh for target address\n");
-			goto release;
-		}
-
 		read_lock_bh(&neigh->lock);
 		if (neigh->nud_state & NUD_VALID) {
 			memcpy(ha_buf, neigh->ha, dev->addr_len);
@@ -1610,8 +1592,6 @@ void ndisc_send_redirect(struct sk_buff *skb, const struct in6_addr *target)
 			len += ndisc_opt_addr_space(dev);
 		} else
 			read_unlock_bh(&neigh->lock);
-
-		neigh_release(neigh);
 	}
 
 	rd_len = min_t(unsigned int,

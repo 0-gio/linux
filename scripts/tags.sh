@@ -116,7 +116,7 @@ docscope()
 
 dogtags()
 {
-	all_sources | gtags -i -f -
+	all_sources | gtags -f -
 }
 
 exuberant()
@@ -166,6 +166,9 @@ exuberant()
 	all_defconfigs | xargs -r $1 -a                         \
 	--langdef=dotconfig --language-force=dotconfig          \
 	--regex-dotconfig='/^#?[[:blank:]]*(CONFIG_[[:alnum:]_]+)/\1/'
+
+	# Remove structure forward declarations.
+	LANG=C sed -i -e '/^\([a-zA-Z_][a-zA-Z0-9_]*\)\t.*\t\/\^struct \1;.*\$\/;"\tx$/d' tags
 }
 
 emacs()
@@ -230,7 +233,6 @@ if [ "${ARCH}" = "um" ]; then
 	fi
 fi
 
-remove_structs=
 case "$1" in
 	"cscope")
 		docscope
@@ -243,17 +245,10 @@ case "$1" in
 	"tags")
 		rm -f tags
 		xtags ctags
-		remove_structs=y
 		;;
 
 	"TAGS")
 		rm -f TAGS
 		xtags etags
-		remove_structs=y
 		;;
 esac
-
-# Remove structure forward declarations.
-if [ -n "$remove_structs" ]; then
-    LANG=C sed -i -e '/^\([a-zA-Z_][a-zA-Z0-9_]*\)\t.*\t\/\^struct \1;.*\$\/;"\tx$/d' $1
-fi

@@ -28,6 +28,7 @@
 #include <linux/of_platform.h>
 #include <linux/module.h>
 
+#include <asm/system.h>
 #include <asm/time.h>
 #include <asm/machdep.h>
 #include <asm/prom.h>
@@ -153,9 +154,11 @@ static void __init holly_init_IRQ(void)
 	struct device_node *cascade_node = NULL;
 #endif
 
-	mpic = mpic_alloc(NULL, 0, MPIC_BIG_ENDIAN |
+	mpic = mpic_alloc(NULL, 0,
+			MPIC_BIG_ENDIAN | MPIC_WANTS_RESET |
 			MPIC_SPV_EOI | MPIC_NO_PTHROU_DIS | MPIC_REGSET_TSI108,
-			24, 0,
+			24,
+			NR_IRQS-4, /* num_sources used */
 			"Tsi108_PIC");
 
 	BUG_ON(mpic == NULL);

@@ -7,7 +7,7 @@
  */
 #include <linux/rwsem.h>
 #include <linux/sched.h>
-#include <linux/export.h>
+#include <linux/module.h>
 
 struct rwsem_waiter {
 	struct list_head list;

@@ -88,8 +88,11 @@ static inline void set_current(struct task_struct *task)
 
 extern void arch_switch_to(struct task_struct *to);
 
-void *__switch_to(struct task_struct *from, struct task_struct *to)
+void *_switch_to(void *prev, void *next, void *last)
 {
+	struct task_struct *from = prev;
+	struct task_struct *to = next;
+
 	to->thread.prev_sched = from;
 	set_current(to);
 
@@ -108,6 +111,7 @@ void *__switch_to(struct task_struct *from, struct task_struct *to)
 	} while (current->thread.saved_task);
 
 	return current->thread.prev_sched;
+
 }
 
 void interrupt_end(void)
@@ -122,9 +126,9 @@ void exit_thread(void)
 {
 }
 
-int get_current_pid(void)
+void *get_current(void)
 {
-	return task_pid_nr(current);
+	return current;
 }
 
 /*

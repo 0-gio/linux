@@ -11,6 +11,8 @@
 # Copyright (C) 1995-2002 Russell King
 #
 
+MKIMAGE         := $(srctree)/scripts/mkuboot.sh
+
 ifneq ($(MACHINE),)
 include $(srctree)/$(MACHINE)/Makefile.boot
 endif
@@ -27,17 +29,6 @@ export ZRELADDR INITRD_PHYS PARAMS_PHYS
 
 targets := Image zImage xipImage bootpImage uImage
 
-ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-ifneq ($(strip $(CONFIG_BCM_ANDROID)),)
-DTB_NAMES := $(subst $\",,$(CONFIG_BUILD_ARM_APPENDED_DTB_IMAGE_NAMES))
-ifneq ($(DTB_NAMES),)
-DTB_LIST := $(addsuffix .dtb,$(DTB_NAMES))
-else
-DTB_LIST := $(dtb-y)
-endif
-DTB_OBJS := $(addprefix $(obj)/,$(DTB_LIST))
-endif
-endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
 ifeq ($(CONFIG_XIP_KERNEL),y)
 
 $(obj)/xipImage: vmlinux FORCE
@@ -66,55 +57,34 @@ $(obj)/zImage:	$(obj)/compressed/vmlinux FORCE
 	$(call if_changed,objcopy)
 	@echo '  Kernel: $@ is ready'
 
-ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-ifneq ($(strip $(CONFIG_BCM_ANDROID)),)
-$(obj)/zImage-dtb:	$(obj)/zImage $(DTB_OBJS) FORCE
-	$(call if_changed,cat)
-	@echo '  Kernel: $@ is ready'
-endif
-endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-
 endif
 
-ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-ifneq ($(strip $(CONFIG_BCM_ANDROID)),)
-targets += $(DTB_LIST)
-else
 targets += $(dtb-y)
-endif
-else # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-targets += $(dtb-y)
-endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
 
 # Rule to build device tree blobs
 $(obj)/%.dtb: $(src)/dts/%.dts FORCE
 	$(call if_changed_dep,dtc)
 
-ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-ifneq ($(strip $(CONFIG_BCM_ANDROID)),)
-$(obj)/dtbs: $(DTB_OBJS)
-else
 $(obj)/dtbs: $(addprefix $(obj)/, $(dtb-y))
-endif
-else # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-$(obj)/dtbs: $(addprefix $(obj)/, $(dtb-y))
-endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
 
 clean-files := *.dtb
 
-ifneq ($(LOADADDR),)
-  UIMAGE_LOADADDR=$(LOADADDR)
+quiet_cmd_uimage = UIMAGE  $@
+      cmd_uimage = $(CONFIG_SHELL) $(MKIMAGE) -A arm -O linux -T kernel \
+		   -C none -a $(LOADADDR) -e $(STARTADDR) \
+		   -n 'Linux-$(KERNELRELEASE)' -d $< $@
+
+ifeq ($(CONFIG_ZBOOT_ROM),y)
+$(obj)/uImage: LOADADDR=$(CONFIG_ZBOOT_ROM_TEXT)
 else
-  ifeq ($(CONFIG_ZBOOT_ROM),y)
-    UIMAGE_LOADADDR=$(CONFIG_ZBOOT_ROM_TEXT)
-  else
-    UIMAGE_LOADADDR=$(ZRELADDR)
-  endif
+$(obj)/uImage: LOADADDR=$(ZRELADDR)
 endif
 
+$(obj)/uImage: STARTADDR=$(LOADADDR)
+
 check_for_multiple_loadaddr = \
-if [ $(words $(UIMAGE_LOADADDR)) -gt 1 ]; then \
-	echo 'multiple load addresses: $(UIMAGE_LOADADDR)'; \
+if [ $(words $(LOADADDR)) -gt 1 ]; then \
+	echo 'multiple load addresses: $(LOADADDR)'; \
 	echo 'This is incompatible with uImages'; \
 	echo 'Specify LOADADDR on the commandline to build an uImage'; \
 	false; \

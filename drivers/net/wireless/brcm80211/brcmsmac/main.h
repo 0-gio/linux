@@ -648,12 +648,10 @@ extern void brcms_c_print_txstatus(struct tx_status *txs);
 extern int brcms_b_xmtfifo_sz_get(struct brcms_hardware *wlc_hw, uint fifo,
 		   uint *blocks);
 
-#if defined(DEBUG)
+#if defined(BCMDBG)
 extern void brcms_c_print_txdesc(struct d11txh *txh);
 #else
-static inline void brcms_c_print_txdesc(struct d11txh *txh)
-{
-}
+#define brcms_c_print_txdesc(a)
 #endif
 
 extern int brcms_c_set_gmode(struct brcms_c_info *wlc, u8 gmode, bool config);

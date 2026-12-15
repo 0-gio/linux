@@ -20,8 +20,8 @@
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/clocksource.h>
-#include <linux/rtc.h>
 #include <asm/setup.h>
+#include <asm/system.h>
 #include <asm/pgtable.h>
 #include <asm/machdep.h>
 #include <asm/MC68VZ328.h>
@@ -119,17 +119,14 @@ void hw_timer_init(void)
 
 /***************************************************************************/
 
-int m68328_hwclk(int set, struct rtc_time *t)
+void m68328_timer_gettod(int *year, int *mon, int *day, int *hour, int *min, int *sec)
 {
-	if (!set) {
-		long now = RTCTIME;
-		t->tm_year = t->tm_mon = t->tm_mday = 1;
-		t->tm_hour = (now >> 24) % 24;
-		t->tm_min = (now >> 16) % 60;
-		t->tm_sec = now % 60;
-	}
+	long now = RTCTIME;
 
-	return 0;
+	*year = *mon = *day = 1;
+	*hour = (now >> 24) % 24;
+	*min = (now >> 16) % 60;
+	*sec = now % 60;
 }
 
 /***************************************************************************/

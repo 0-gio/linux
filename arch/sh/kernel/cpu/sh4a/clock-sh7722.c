@@ -64,7 +64,7 @@ static unsigned long dll_recalc(struct clk *clk)
 	return clk->parent->rate * mult;
 }
 
-static struct sh_clk_ops dll_clk_ops = {
+static struct clk_ops dll_clk_ops = {
 	.recalc		= dll_recalc,
 };
 
@@ -87,7 +87,7 @@ static unsigned long pll_recalc(struct clk *clk)
 	return (clk->parent->rate * mult) / div;
 }
 
-static struct sh_clk_ops pll_clk_ops = {
+static struct clk_ops pll_clk_ops = {
 	.recalc		= pll_recalc,
 };
 

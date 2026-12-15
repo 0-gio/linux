@@ -28,6 +28,7 @@
 #include <asm/time.h>
 #include <asm/pgtable.h>
 #include <asm/processor.h>
+#include <asm/system.h>
 #include <asm/bootinfo.h>
 #include <asm/pmon.h>
 #include <asm/cacheflush.h>
@@ -317,7 +318,7 @@ static int bmips_cpu_disable(void)
 
 	pr_info("SMP: CPU%d is offline\n", cpu);
 
-	set_cpu_online(cpu, false);
+	cpu_clear(cpu, cpu_online_map);
 	cpu_clear(cpu, cpu_callin_map);
 
 	local_flush_tlb_all();

@@ -1,6 +1,5 @@
 menu "Mapping drivers for chip access"
 	depends on MTD!=n
-	depends on HAS_IOMEM
 
 config MTD_COMPLEX_MAPPINGS
 	bool "Support non-linear mappings of flash chips"
@@ -73,12 +72,6 @@ config MTD_PHYSMAP_OF
 	  ROM driver code to communicate with chips which are mapped
 	  physically into the CPU's memory. The mapping description here is
 	  taken from OF device tree.
-
-config MTD_BCM963XX
-	tristate "Broadcom 963xx ADSL board flash memory support"
-	depends on BCM_KF_MTD_BCM963XX
-	help
-	  Broadcom 963xx ADSL board flash memory
 
 config MTD_PMC_MSP_EVM
 	tristate "CFI Flash device mapped on PMC-Sierra MSP"

@@ -410,23 +410,13 @@ static int validate_sb(struct ubifs_info *c, struct ubifs_sb_node *sup)
 	}
 
 	if (c->main_lebs < UBIFS_MIN_MAIN_LEBS) {
-		ubifs_err("too few main LEBs count %d, must be at least %d",
-			  c->main_lebs, UBIFS_MIN_MAIN_LEBS);
+		err = 7;
 		goto failed;
 	}
 
-	max_bytes = (long long)c->leb_size * UBIFS_MIN_BUD_LEBS;
-	if (c->max_bud_bytes < max_bytes) {
-		ubifs_err("too small journal (%lld bytes), must be at least "
-			  "%lld bytes",  c->max_bud_bytes, max_bytes);
-		goto failed;
-	}
-
-	max_bytes = (long long)c->leb_size * c->main_lebs;
-	if (c->max_bud_bytes > max_bytes) {
-		ubifs_err("too large journal size (%lld bytes), only %lld bytes"
-			  "available in the main area",
-			  c->max_bud_bytes, max_bytes);
+	if (c->max_bud_bytes < (long long)c->leb_size * UBIFS_MIN_BUD_LEBS ||
+	    c->max_bud_bytes > (long long)c->leb_size * c->main_lebs) {
+		err = 8;
 		goto failed;
 	}
 
@@ -460,6 +450,7 @@ static int validate_sb(struct ubifs_info *c, struct ubifs_sb_node *sup)
 		goto failed;
 	}
 
+	max_bytes = c->main_lebs * (long long)c->leb_size;
 	if (c->rp_size < 0 || max_bytes < c->rp_size) {
 		err = 14;
 		goto failed;
@@ -724,12 +715,8 @@ static int fixup_free_space(struct ubifs_info *c)
 		lnum = ubifs_next_log_lnum(c, lnum);
 	}
 
-	/*
-	 * Fixup the log head which contains the only a CS node at the
-	 * beginning.
-	 */
-	err = fixup_leb(c, c->lhead_lnum,
-			ALIGN(UBIFS_CS_NODE_SZ, c->min_io_size));
+	/* Fixup the current log head */
+	err = fixup_leb(c, c->lhead_lnum, c->lhead_offs);
 	if (err)
 		goto out;
 

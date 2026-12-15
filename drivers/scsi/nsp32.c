@@ -38,6 +38,7 @@
 #include <linux/dma-mapping.h>
 
 #include <asm/dma.h>
+#include <asm/system.h>
 #include <asm/io.h>
 
 #include <scsi/scsi.h>

@@ -40,7 +40,7 @@ enum {
 #define MAX_RTR_SOLICITATION_DELAY	HZ
 
 #define ND_REACHABLE_TIME		(30*HZ)
-#define ND_RETRANS_TIMER		HZ
+#define ND_RETRANS_TIMER		(1*HZ)
 
 #include <linux/compiler.h>
 #include <linux/icmpv6.h>
@@ -133,6 +133,7 @@ extern void			ndisc_send_rs(struct net_device *dev,
 					      const struct in6_addr *daddr);
 
 extern void			ndisc_send_redirect(struct sk_buff *skb,
+						    struct neighbour *neigh,
 						    const struct in6_addr *target);
 
 extern int			ndisc_mc_map(const struct in6_addr *addr, char *buf,

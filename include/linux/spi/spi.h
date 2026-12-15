@@ -254,7 +254,7 @@ static inline void spi_unregister_driver(struct spi_driver *sdrv)
  *	driver is finished with this message, it must call
  *	spi_finalize_current_message() so the subsystem can issue the next
  *	transfer
- * @unprepare_transfer_hardware: there are currently no more messages on the
+ * @prepare_transfer_hardware: there are currently no more messages on the
  *	queue so the subsystem notifies the driver that it may relax the
  *	hardware by issuing this call
  *
@@ -406,6 +406,12 @@ extern struct spi_master *spi_busnum_to_master(u16 busnum);
 
 /*---------------------------------------------------------------------------*/
 
+enum spi_transfer_type {
+	SPI_TRANSFER_GENERIC = 0,
+	SPI_TRANSFER_FLASH_READ_CMD,
+	SPI_TRANSFER_FLASH_READ_DATA,
+};
+
 /*
  * I/O INTERFACE between SPI controller and protocol drivers
  *
@@ -503,42 +509,12 @@ struct spi_transfer {
 	dma_addr_t	rx_dma;
 
 	unsigned	cs_change:1;
+	unsigned	verify:1;
+	unsigned	fast_write:1;
 	u8		bits_per_word;
 	u16		delay_usecs;
 	u32		speed_hz;
-
-#if defined(CONFIG_BCM_KF_SPI)
-    /* added for controllers that support an ignore count for read
-       operations. This is useful if the read requires command bytes
-       and you want to ignore the read data on the bus during the 
-       transmission of those bytes. Note that only prepend_cnt bytes
-       of data will be written from tx_buf.
-    */
-    u8  prepend_cnt;
-    
-    /* added for multibit support 
-       @multi_bit_en - enable multibit operation for this transfer
-       @multi_bit_start_offset - start offset for multibit data
-    */
-    u8  multi_bit_en;
-    u8  multi_bit_start_offset;
-    
-    /* added for controllers that do not support large transfers
-       the controller will break up the transfer into smaller
-       transfers to avoid additional data copies
-       Note that hdr_len should not be included in len
-       @hdr_len - length of header
-       @unit_size - data for each transfer will be divided into multiples of 
-                   unit_size
-       @adr_len - length of address field (max 4 bytes)
-       @adr_offset - offset of first addr byte in header
-    */
-    u8  hdr_len;
-    u8  unit_size;
-    u8  addr_len;
-    u8  addr_offset;
-#endif
-
+	enum spi_transfer_type type;
 
 	struct list_head transfer_list;
 };
@@ -577,6 +553,7 @@ struct spi_message {
 	struct spi_device	*spi;
 
 	unsigned		is_dma_mapped:1;
+	unsigned		fast_read:1;
 
 	/* REVISIT:  we might want a flag affecting the behavior of the
 	 * last transfer ... allowing things like "read 16 bit length L"
@@ -633,7 +610,7 @@ static inline struct spi_message *spi_message_alloc(unsigned ntrans, gfp_t flags
 			+ ntrans * sizeof(struct spi_transfer),
 			flags);
 	if (m) {
-		unsigned i;
+		int i;
 		struct spi_transfer *t = (struct spi_transfer *)(m + 1);
 
 		INIT_LIST_HEAD(&m->transfers);

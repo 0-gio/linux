@@ -1467,32 +1467,28 @@ void viafb_set_vclock(u32 clk, int set_iga)
 	via_write_misc_reg_mask(0x0C, 0x0C); /* select external clock */
 }
 
-struct display_timing var_to_timing(const struct fb_var_screeninfo *var,
-	u16 cxres, u16 cyres)
+static struct display_timing var_to_timing(const struct fb_var_screeninfo *var)
 {
 	struct display_timing timing;
-	u16 dx = (var->xres - cxres) / 2, dy = (var->yres - cyres) / 2;
 
-	timing.hor_addr = cxres;
-	timing.hor_sync_start = timing.hor_addr + var->right_margin + dx;
+	timing.hor_addr = var->xres;
+	timing.hor_sync_start = timing.hor_addr + var->right_margin;
 	timing.hor_sync_end = timing.hor_sync_start + var->hsync_len;
-	timing.hor_total = timing.hor_sync_end + var->left_margin + dx;
-	timing.hor_blank_start = timing.hor_addr + dx;
-	timing.hor_blank_end = timing.hor_total - dx;
-	timing.ver_addr = cyres;
-	timing.ver_sync_start = timing.ver_addr + var->lower_margin + dy;
+	timing.hor_total = timing.hor_sync_end + var->left_margin;
+	timing.hor_blank_start = timing.hor_addr;
+	timing.hor_blank_end = timing.hor_total;
+	timing.ver_addr = var->yres;
+	timing.ver_sync_start = timing.ver_addr + var->lower_margin;
 	timing.ver_sync_end = timing.ver_sync_start + var->vsync_len;
-	timing.ver_total = timing.ver_sync_end + var->upper_margin + dy;
-	timing.ver_blank_start = timing.ver_addr + dy;
-	timing.ver_blank_end = timing.ver_total - dy;
+	timing.ver_total = timing.ver_sync_end + var->upper_margin;
+	timing.ver_blank_start = timing.ver_addr;
+	timing.ver_blank_end = timing.ver_total;
 	return timing;
 }
 
-void viafb_fill_crtc_timing(const struct fb_var_screeninfo *var,
-	u16 cxres, u16 cyres, int iga)
+void viafb_fill_crtc_timing(const struct fb_var_screeninfo *var, int iga)
 {
-	struct display_timing crt_reg = var_to_timing(var,
-		cxres ? cxres : var->xres, cyres ? cyres : var->yres);
+	struct display_timing crt_reg = var_to_timing(var);
 
 	if (iga == IGA1)
 		via_set_primary_timing(&crt_reg);
@@ -1530,6 +1526,13 @@ void viafb_update_device_setting(int hres, int vres, int bpp, int flag)
 	if (flag == 0) {
 		viaparinfo->tmds_setting_info->h_active = hres;
 		viaparinfo->tmds_setting_info->v_active = vres;
+
+		viaparinfo->lvds_setting_info->h_active = hres;
+		viaparinfo->lvds_setting_info->v_active = vres;
+		viaparinfo->lvds_setting_info->bpp = bpp;
+		viaparinfo->lvds_setting_info2->h_active = hres;
+		viaparinfo->lvds_setting_info2->v_active = vres;
+		viaparinfo->lvds_setting_info2->bpp = bpp;
 	} else {
 
 		if (viaparinfo->tmds_setting_info->iga_path == IGA2) {
@@ -1537,6 +1540,16 @@ void viafb_update_device_setting(int hres, int vres, int bpp, int flag)
 			viaparinfo->tmds_setting_info->v_active = vres;
 		}
 
+		if (viaparinfo->lvds_setting_info->iga_path == IGA2) {
+			viaparinfo->lvds_setting_info->h_active = hres;
+			viaparinfo->lvds_setting_info->v_active = vres;
+			viaparinfo->lvds_setting_info->bpp = bpp;
+		}
+		if (IGA2 == viaparinfo->lvds_setting_info2->iga_path) {
+			viaparinfo->lvds_setting_info2->h_active = hres;
+			viaparinfo->lvds_setting_info2->v_active = vres;
+			viaparinfo->lvds_setting_info2->bpp = bpp;
+		}
 	}
 }
 
@@ -1745,13 +1758,13 @@ static void set_display_channel(void)
 	}
 }
 
-static u8 get_sync(struct fb_var_screeninfo *var)
+static u8 get_sync(struct fb_info *info)
 {
 	u8 polarity = 0;
 
-	if (!(var->sync & FB_SYNC_HOR_HIGH_ACT))
+	if (!(info->var.sync & FB_SYNC_HOR_HIGH_ACT))
 		polarity |= VIA_HSYNC_NEGATIVE;
-	if (!(var->sync & FB_SYNC_VERT_HIGH_ACT))
+	if (!(info->var.sync & FB_SYNC_VERT_HIGH_ACT))
 		polarity |= VIA_VSYNC_NEGATIVE;
 	return polarity;
 }
@@ -1831,9 +1844,9 @@ static void hw_init(void)
 	load_fix_bit_crtc_reg();
 }
 
-int viafb_setmode(void)
+int viafb_setmode(int video_bpp, int video_bpp1)
 {
-	int j, cxres = 0, cyres = 0;
+	int j;
 	int port;
 	u32 devices = viaparinfo->shared->iga1_devices
 		| viaparinfo->shared->iga2_devices;
@@ -1882,8 +1895,6 @@ int viafb_setmode(void)
 	} else if (viafb_SAMM_ON) {
 		viafb_fill_var_timing_info(&var2, viafb_get_best_mode(
 			viafb_second_xres, viafb_second_yres, viafb_refresh1));
-		cxres = viafbinfo->var.xres;
-		cyres = viafbinfo->var.yres;
 		var2.bits_per_pixel = viafbinfo->var.bits_per_pixel;
 	}
 
@@ -1891,9 +1902,9 @@ int viafb_setmode(void)
 	if (viafb_CRT_ON) {
 		if (viaparinfo->shared->iga2_devices & VIA_CRT
 			&& viafb_SAMM_ON)
-			viafb_fill_crtc_timing(&var2, cxres, cyres, IGA2);
+			viafb_fill_crtc_timing(&var2, IGA2);
 		else
-			viafb_fill_crtc_timing(&viafbinfo->var, 0, 0,
+			viafb_fill_crtc_timing(&viafbinfo->var,
 				(viaparinfo->shared->iga1_devices & VIA_CRT)
 				? IGA1 : IGA2);
 
@@ -1911,17 +1922,17 @@ int viafb_setmode(void)
 	if (viafb_DVI_ON) {
 		if (viaparinfo->shared->tmds_setting_info.iga_path == IGA2
 			&& viafb_SAMM_ON)
-			viafb_dvi_set_mode(&var2, cxres, cyres, IGA2);
+			viafb_dvi_set_mode(&var2, IGA2);
 		else
-			viafb_dvi_set_mode(&viafbinfo->var, 0, 0,
+			viafb_dvi_set_mode(&viafbinfo->var,
 				viaparinfo->tmds_setting_info->iga_path);
 	}
 
 	if (viafb_LCD_ON) {
 		if (viafb_SAMM_ON &&
 			(viaparinfo->lvds_setting_info->iga_path == IGA2)) {
-			viafb_lcd_set_mode(&var2, cxres, cyres,
-				viaparinfo->lvds_setting_info,
+			viaparinfo->lvds_setting_info->bpp = video_bpp1;
+			viafb_lcd_set_mode(viaparinfo->lvds_setting_info,
 				&viaparinfo->chip_info->lvds_chip_info);
 		} else {
 			/* IGA1 doesn't have LCD scaling, so set it center. */
@@ -1929,16 +1940,16 @@ int viafb_setmode(void)
 				viaparinfo->lvds_setting_info->display_method =
 				    LCD_CENTERING;
 			}
-			viafb_lcd_set_mode(&viafbinfo->var, 0, 0,
-				viaparinfo->lvds_setting_info,
+			viaparinfo->lvds_setting_info->bpp = video_bpp;
+			viafb_lcd_set_mode(viaparinfo->lvds_setting_info,
 				&viaparinfo->chip_info->lvds_chip_info);
 		}
 	}
 	if (viafb_LCD2_ON) {
 		if (viafb_SAMM_ON &&
 			(viaparinfo->lvds_setting_info2->iga_path == IGA2)) {
-			viafb_lcd_set_mode(&var2, cxres, cyres,
-				viaparinfo->lvds_setting_info2,
+			viaparinfo->lvds_setting_info2->bpp = video_bpp1;
+			viafb_lcd_set_mode(viaparinfo->lvds_setting_info2,
 				&viaparinfo->chip_info->lvds_chip_info2);
 		} else {
 			/* IGA1 doesn't have LCD scaling, so set it center. */
@@ -1946,8 +1957,8 @@ int viafb_setmode(void)
 				viaparinfo->lvds_setting_info2->display_method =
 				    LCD_CENTERING;
 			}
-			viafb_lcd_set_mode(&viafbinfo->var, 0, 0,
-				viaparinfo->lvds_setting_info2,
+			viaparinfo->lvds_setting_info2->bpp = video_bpp;
+			viafb_lcd_set_mode(viaparinfo->lvds_setting_info2,
 				&viaparinfo->chip_info->lvds_chip_info2);
 		}
 	}
@@ -1960,7 +1971,7 @@ int viafb_setmode(void)
 	if (!viafb_hotplug) {
 		viafb_hotplug_Xres = viafbinfo->var.xres;
 		viafb_hotplug_Yres = viafbinfo->var.yres;
-		viafb_hotplug_bpp = viafbinfo->var.bits_per_pixel;
+		viafb_hotplug_bpp = video_bpp;
 		viafb_hotplug_refresh = viafb_refresh;
 
 		if (viafb_DVI_ON)
@@ -1969,13 +1980,13 @@ int viafb_setmode(void)
 			viafb_DeviceStatus = CRT_Device;
 	}
 	device_on();
-	if (!viafb_SAMM_ON)
-		via_set_sync_polarity(devices, get_sync(&viafbinfo->var));
+	if (!viafb_dual_fb)
+		via_set_sync_polarity(devices, get_sync(viafbinfo));
 	else {
 		via_set_sync_polarity(viaparinfo->shared->iga1_devices,
-			get_sync(&viafbinfo->var));
+			get_sync(viafbinfo));
 		via_set_sync_polarity(viaparinfo->shared->iga2_devices,
-			get_sync(&var2));
+			get_sync(viafbinfo1));
 	}
 
 	clock.set_engine_pll_state(VIA_STATE_ON);
@@ -2012,20 +2023,20 @@ int viafb_setmode(void)
 
 int viafb_get_refresh(int hres, int vres, u32 long_refresh)
 {
-	const struct fb_videomode *best;
+	struct crt_mode_table *best;
 
 	best = viafb_get_best_mode(hres, vres, long_refresh);
 	if (!best)
 		return 60;
 
-	if (abs(best->refresh - long_refresh) > 3) {
+	if (abs(best->refresh_rate - long_refresh) > 3) {
 		if (hres == 1200 && vres == 900)
 			return 49; /* OLPC DCON only supports 50 Hz */
 		else
 			return 60;
 	}
 
-	return best->refresh;
+	return best->refresh_rate;
 }
 
 static void device_off(void)
@@ -2118,17 +2129,26 @@ void viafb_set_dpa_gfx(int output_interface, struct GFX_DPA_SETTING\
 	}
 }
 
+/*According var's xres, yres fill var's other timing information*/
 void viafb_fill_var_timing_info(struct fb_var_screeninfo *var,
-	const struct fb_videomode *mode)
+	struct crt_mode_table *mode)
 {
-	var->pixclock = mode->pixclock;
-	var->xres = mode->xres;
-	var->yres = mode->yres;
-	var->left_margin = mode->left_margin;
-	var->right_margin = mode->right_margin;
-	var->hsync_len = mode->hsync_len;
-	var->upper_margin = mode->upper_margin;
-	var->lower_margin = mode->lower_margin;
-	var->vsync_len = mode->vsync_len;
-	var->sync = mode->sync;
+	struct display_timing crt_reg;
+
+	crt_reg = mode->crtc;
+	var->pixclock = 1000000000 / (crt_reg.hor_total * crt_reg.ver_total)
+		* 1000 / mode->refresh_rate;
+	var->left_margin =
+	    crt_reg.hor_total - (crt_reg.hor_sync_start + crt_reg.hor_sync_end);
+	var->right_margin = crt_reg.hor_sync_start - crt_reg.hor_addr;
+	var->hsync_len = crt_reg.hor_sync_end;
+	var->upper_margin =
+	    crt_reg.ver_total - (crt_reg.ver_sync_start + crt_reg.ver_sync_end);
+	var->lower_margin = crt_reg.ver_sync_start - crt_reg.ver_addr;
+	var->vsync_len = crt_reg.ver_sync_end;
+	var->sync = 0;
+	if (mode->h_sync_polarity == POSITIVE)
+		var->sync |= FB_SYNC_HOR_HIGH_ACT;
+	if (mode->v_sync_polarity == POSITIVE)
+		var->sync |= FB_SYNC_VERT_HIGH_ACT;
 }

@@ -70,6 +70,7 @@ static const char *version =
 #include <linux/bitops.h>
 #include <linux/jiffies.h>
 
+#include <asm/system.h>
 #include <asm/io.h>
 #include <asm/dma.h>
 

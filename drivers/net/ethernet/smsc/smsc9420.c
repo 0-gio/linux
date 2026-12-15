@@ -509,9 +509,10 @@ static void smsc9420_check_mac_address(struct net_device *dev)
 			smsc_dbg(PROBE, "Mac Address is read from EEPROM");
 		} else {
 			/* eeprom values are invalid, generate random MAC */
-			eth_hw_addr_random(dev);
+			random_ether_addr(dev->dev_addr);
 			smsc9420_set_mac_address(dev);
-			smsc_dbg(PROBE, "MAC Address is set to random");
+			smsc_dbg(PROBE,
+				"MAC Address is set to random_ether_addr");
 		}
 	}
 }
@@ -848,6 +849,8 @@ static int smsc9420_alloc_rx_buffer(struct smsc9420_pdata *pd, int index)
 		smsc_warn(RX_ERR, "Failed to allocate new skb!");
 		return -ENOMEM;
 	}
+
+	skb->dev = pd->dev;
 
 	mapping = pci_map_single(pd->pdev, skb_tail_pointer(skb),
 				 PKT_BUF_SZ, PCI_DMA_FROMDEVICE);
@@ -1595,8 +1598,10 @@ smsc9420_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	pci_set_master(pdev);
 
 	dev = alloc_etherdev(sizeof(*pd));
-	if (!dev)
+	if (!dev) {
+		printk(KERN_ERR "ether device alloc failed\n");
 		goto out_disable_pci_device_1;
+	}
 
 	SET_NETDEV_DEV(dev, &pdev->dev);
 

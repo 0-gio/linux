@@ -1029,7 +1029,6 @@ int gnttab_init(void)
 	int i;
 	unsigned int max_nr_glist_frames, nr_glist_frames;
 	unsigned int nr_init_grefs;
-	int ret;
 
 	nr_grant_frames = 1;
 	boot_max_nr_grant_frames = __max_nr_grant_frames();
@@ -1048,16 +1047,12 @@ int gnttab_init(void)
 	nr_glist_frames = (nr_grant_frames * GREFS_PER_GRANT_FRAME + RPP - 1) / RPP;
 	for (i = 0; i < nr_glist_frames; i++) {
 		gnttab_list[i] = (grant_ref_t *)__get_free_page(GFP_KERNEL);
-		if (gnttab_list[i] == NULL) {
-			ret = -ENOMEM;
+		if (gnttab_list[i] == NULL)
 			goto ini_nomem;
-		}
 	}
 
-	if (gnttab_resume() < 0) {
-		ret = -ENODEV;
-		goto ini_nomem;
-	}
+	if (gnttab_resume() < 0)
+		return -ENODEV;
 
 	nr_init_grefs = nr_grant_frames * GREFS_PER_GRANT_FRAME;
 
@@ -1075,7 +1070,7 @@ int gnttab_init(void)
 	for (i--; i >= 0; i--)
 		free_page((unsigned long)gnttab_list[i]);
 	kfree(gnttab_list);
-	return ret;
+	return -ENOMEM;
 }
 EXPORT_SYMBOL_GPL(gnttab_init);
 

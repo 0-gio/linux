@@ -10,8 +10,6 @@
  *
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/mtd/mtd.h>
@@ -32,9 +30,6 @@ static void jffs2_erase_callback(struct erase_info *);
 static void jffs2_erase_failed(struct jffs2_sb_info *c, struct jffs2_eraseblock *jeb, uint32_t bad_offset);
 static void jffs2_erase_succeeded(struct jffs2_sb_info *c, struct jffs2_eraseblock *jeb);
 static void jffs2_mark_erased_block(struct jffs2_sb_info *c, struct jffs2_eraseblock *jeb);
-#if defined(CONFIG_MTD_BRCMNAND) && defined(CONFIG_BCM_KF_MTD_BCMNAND) && defined(CONFIG_BCM_KF_NAND)
-extern int g_nand_nop;
-#endif
 
 static void jffs2_erase_block(struct jffs2_sb_info *c,
 			      struct jffs2_eraseblock *jeb)
@@ -51,12 +46,11 @@ static void jffs2_erase_block(struct jffs2_sb_info *c,
 #else /* Linux */
 	struct erase_info *instr;
 
-	jffs2_dbg(1, "%s(): erase block %#08x (range %#08x-%#08x)\n",
-		  __func__,
-		  jeb->offset, jeb->offset, jeb->offset + c->sector_size);
+	D1(printk(KERN_DEBUG "jffs2_erase_block(): erase block %#08x (range %#08x-%#08x)\n",
+				jeb->offset, jeb->offset, jeb->offset + c->sector_size));
 	instr = kmalloc(sizeof(struct erase_info) + sizeof(struct erase_priv_struct), GFP_KERNEL);
 	if (!instr) {
-		pr_warn("kmalloc for struct erase_info in jffs2_erase_block failed. Refiling block for later\n");
+		printk(KERN_WARNING "kmalloc for struct erase_info in jffs2_erase_block failed. Refiling block for later\n");
 		mutex_lock(&c->erase_free_sem);
 		spin_lock(&c->erase_completion_lock);
 		list_move(&jeb->list, &c->erase_pending_list);
@@ -75,48 +69,10 @@ static void jffs2_erase_block(struct jffs2_sb_info *c,
 	instr->len = c->sector_size;
 	instr->callback = jffs2_erase_callback;
 	instr->priv = (unsigned long)(&instr[1]);
+	instr->fail_addr = MTD_FAIL_ADDR_UNKNOWN;
 
 	((struct erase_priv_struct *)instr->priv)->jeb = jeb;
 	((struct erase_priv_struct *)instr->priv)->c = c;
-#if defined(CONFIG_MTD_BRCMNAND) && defined(CONFIG_BCM_KF_MTD_BCMNAND) && defined(CONFIG_BCM_KF_NAND)
-	if (g_nand_nop == 1)
-	{ /* check if block is empty first, may not have to erase. must do this at the time of erasing a block
-	and cannot put this in jffs2_check_nand_cleanmarker since that routine is called often, even when not
-	attempting to erase the block and even in non writeable JFFS2 partition. Do this only for NOP=1 device since
-	device is not allowed to have write to spare area only (JFFS2 clean marker inserted after erase) and thus
-	there will be an erase attempt at every boot when JFFS2 checks for erased blocks and the missing clean
-	marker. Do not do erase check for NOP > 1 devices since they are allowed to have a JFFS2 clean marker
-	inserted and by not doing the erase check this will save time */
-		struct mtd_oob_ops ops;
-		loff_t page_offset;
-		int i, dirty = 0;
-		unsigned char buf[c->mtd->oobsize];
-
-		for (page_offset = 0; !dirty && (page_offset < c->mtd->erasesize); page_offset += c->mtd->writesize)
-		{ // check to see that ECC is empty to determine if page is erased
-			ops.mode = MTD_OPS_RAW;
-			ops.ooblen = c->mtd->oobsize;
-			ops.oobbuf = buf;
-			ops.len = ops.ooboffs = ops.retlen = ops.oobretlen = 0;
-			ops.datbuf = NULL;
-
-			i = mtd_read_oob(c->mtd, jeb->offset + page_offset, &ops);
-
-			if (i || ops.oobretlen != ops.ooblen)
-				dirty = 1;
-
-			for (i = 0; !dirty && (i < c->mtd->oobsize); i++)
-				if (buf[i] != 0xFF)
-					dirty = 1;
-		}
-		if (!dirty)
-		{
-			instr->state = MTD_ERASE_DONE;
-			jffs2_erase_callback(instr);
-			return;
-		}
-	}
-#endif
 
 	ret = mtd_erase(c->mtd, instr);
 	if (!ret)
@@ -128,8 +84,7 @@ static void jffs2_erase_block(struct jffs2_sb_info *c,
 
 	if (ret == -ENOMEM || ret == -EAGAIN) {
 		/* Erase failed immediately. Refile it on the list */
-		jffs2_dbg(1, "Erase at 0x%08x failed: %d. Refiling on erase_pending_list\n",
-			  jeb->offset, ret);
+		D1(printk(KERN_DEBUG "Erase at 0x%08x failed: %d. Refiling on erase_pending_list\n", jeb->offset, ret));
 		mutex_lock(&c->erase_free_sem);
 		spin_lock(&c->erase_completion_lock);
 		list_move(&jeb->list, &c->erase_pending_list);
@@ -142,11 +97,9 @@ static void jffs2_erase_block(struct jffs2_sb_info *c,
 	}
 
 	if (ret == -EROFS)
-		pr_warn("Erase at 0x%08x failed immediately: -EROFS. Is the sector locked?\n",
-			jeb->offset);
+		printk(KERN_WARNING "Erase at 0x%08x failed immediately: -EROFS. Is the sector locked?\n", jeb->offset);
 	else
-		pr_warn("Erase at 0x%08x failed immediately: errno %d\n",
-			jeb->offset, ret);
+		printk(KERN_WARNING "Erase at 0x%08x failed immediately: errno %d\n", jeb->offset, ret);
 
 	jffs2_erase_failed(c, jeb, bad_offset);
 }
@@ -172,14 +125,13 @@ int jffs2_erase_pending_blocks(struct jffs2_sb_info *c, int count)
 
 			work_done++;
 			if (!--count) {
-				jffs2_dbg(1, "Count reached. jffs2_erase_pending_blocks leaving\n");
+				D1(printk(KERN_DEBUG "Count reached. jffs2_erase_pending_blocks leaving\n"));
 				goto done;
 			}
 
 		} else if (!list_empty(&c->erase_pending_list)) {
 			jeb = list_entry(c->erase_pending_list.next, struct jffs2_eraseblock, list);
-			jffs2_dbg(1, "Starting erase of pending block 0x%08x\n",
-				  jeb->offset);
+			D1(printk(KERN_DEBUG "Starting erase of pending block 0x%08x\n", jeb->offset));
 			list_del(&jeb->list);
 			c->erasing_size += c->sector_size;
 			c->wasted_size -= jeb->wasted_size;
@@ -207,13 +159,13 @@ int jffs2_erase_pending_blocks(struct jffs2_sb_info *c, int count)
 	spin_unlock(&c->erase_completion_lock);
 	mutex_unlock(&c->erase_free_sem);
  done:
-	jffs2_dbg(1, "jffs2_erase_pending_blocks completed\n");
+	D1(printk(KERN_DEBUG "jffs2_erase_pending_blocks completed\n"));
 	return work_done;
 }
 
 static void jffs2_erase_succeeded(struct jffs2_sb_info *c, struct jffs2_eraseblock *jeb)
 {
-	jffs2_dbg(1, "Erase completed successfully at 0x%08x\n", jeb->offset);
+	D1(printk(KERN_DEBUG "Erase completed successfully at 0x%08x\n", jeb->offset));
 	mutex_lock(&c->erase_free_sem);
 	spin_lock(&c->erase_completion_lock);
 	list_move_tail(&jeb->list, &c->erase_complete_list);
@@ -262,7 +214,7 @@ static void jffs2_erase_callback(struct erase_info *instr)
 	struct erase_priv_struct *priv = (void *)instr->priv;
 
 	if(instr->state != MTD_ERASE_DONE) {
-		pr_warn("Erase at 0x%08llx finished, but state != MTD_ERASE_DONE. State is 0x%x instead.\n",
+		printk(KERN_WARNING "Erase at 0x%08llx finished, but state != MTD_ERASE_DONE. State is 0x%x instead.\n",
 			(unsigned long long)instr->addr, instr->state);
 		jffs2_erase_failed(priv->c, priv->jeb, instr->fail_addr);
 	} else {
@@ -317,8 +269,8 @@ static inline void jffs2_remove_node_refs_from_ino_list(struct jffs2_sb_info *c,
 		return;
 	}
 
-	jffs2_dbg(1, "Removed nodes in range 0x%08x-0x%08x from ino #%u\n",
-		  jeb->offset, jeb->offset + c->sector_size, ic->ino);
+	D1(printk(KERN_DEBUG "Removed nodes in range 0x%08x-0x%08x from ino #%u\n",
+		  jeb->offset, jeb->offset + c->sector_size, ic->ino));
 
 	D2({
 		int i=0;
@@ -329,7 +281,7 @@ static inline void jffs2_remove_node_refs_from_ino_list(struct jffs2_sb_info *c,
 
 		printk(KERN_DEBUG);
 		while(this) {
-			pr_cont("0x%08x(%d)->",
+			printk(KERN_CONT "0x%08x(%d)->",
 			       ref_offset(this), ref_flags(this));
 			if (++i == 5) {
 				printk(KERN_DEBUG);
@@ -337,7 +289,7 @@ static inline void jffs2_remove_node_refs_from_ino_list(struct jffs2_sb_info *c,
 			}
 			this = this->next_in_ino;
 		}
-		pr_cont("\n");
+		printk(KERN_CONT "\n");
 	});
 
 	switch (ic->class) {
@@ -358,8 +310,7 @@ static inline void jffs2_remove_node_refs_from_ino_list(struct jffs2_sb_info *c,
 void jffs2_free_jeb_node_refs(struct jffs2_sb_info *c, struct jffs2_eraseblock *jeb)
 {
 	struct jffs2_raw_node_ref *block, *ref;
-	jffs2_dbg(1, "Freeing all node refs for eraseblock offset 0x%08x\n",
-		  jeb->offset);
+	D1(printk(KERN_DEBUG "Freeing all node refs for eraseblock offset 0x%08x\n", jeb->offset));
 
 	block = ref = jeb->first_node;
 
@@ -391,13 +342,12 @@ static int jffs2_block_check_erase(struct jffs2_sb_info *c, struct jffs2_erasebl
 			&ebuf, NULL);
 	if (ret != -EOPNOTSUPP) {
 		if (ret) {
-			jffs2_dbg(1, "MTD point failed %d\n", ret);
+			D1(printk(KERN_DEBUG "MTD point failed %d\n", ret));
 			goto do_flash_read;
 		}
 		if (retlen < c->sector_size) {
 			/* Don't muck about if it won't let us point to the whole erase sector */
-			jffs2_dbg(1, "MTD point returned len too short: 0x%zx\n",
-				  retlen);
+			D1(printk(KERN_DEBUG "MTD point returned len too short: 0x%zx\n", retlen));
 			mtd_unpoint(c->mtd, jeb->offset, retlen);
 			goto do_flash_read;
 		}
@@ -409,10 +359,8 @@ static int jffs2_block_check_erase(struct jffs2_sb_info *c, struct jffs2_erasebl
 		} while(--retlen);
 		mtd_unpoint(c->mtd, jeb->offset, c->sector_size);
 		if (retlen) {
-			pr_warn("Newly-erased block contained word 0x%lx at offset 0x%08tx\n",
-				*wordebuf,
-				jeb->offset +
-				c->sector_size-retlen * sizeof(*wordebuf));
+			printk(KERN_WARNING "Newly-erased block contained word 0x%lx at offset 0x%08tx\n",
+			       *wordebuf, jeb->offset + c->sector_size-retlen*sizeof(*wordebuf));
 			return -EIO;
 		}
 		return 0;
@@ -420,12 +368,11 @@ static int jffs2_block_check_erase(struct jffs2_sb_info *c, struct jffs2_erasebl
  do_flash_read:
 	ebuf = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!ebuf) {
-		pr_warn("Failed to allocate page buffer for verifying erase at 0x%08x. Refiling\n",
-			jeb->offset);
+		printk(KERN_WARNING "Failed to allocate page buffer for verifying erase at 0x%08x. Refiling\n", jeb->offset);
 		return -EAGAIN;
 	}
 
-	jffs2_dbg(1, "Verifying erase at 0x%08x\n", jeb->offset);
+	D1(printk(KERN_DEBUG "Verifying erase at 0x%08x\n", jeb->offset));
 
 	for (ofs = jeb->offset; ofs < jeb->offset + c->sector_size; ) {
 		uint32_t readlen = min((uint32_t)PAGE_SIZE, jeb->offset + c->sector_size - ofs);
@@ -435,14 +382,12 @@ static int jffs2_block_check_erase(struct jffs2_sb_info *c, struct jffs2_erasebl
 
 		ret = mtd_read(c->mtd, ofs, readlen, &retlen, ebuf);
 		if (ret) {
-			pr_warn("Read of newly-erased block at 0x%08x failed: %d. Putting on bad_list\n",
-				ofs, ret);
+			printk(KERN_WARNING "Read of newly-erased block at 0x%08x failed: %d. Putting on bad_list\n", ofs, ret);
 			ret = -EIO;
 			goto fail;
 		}
 		if (retlen != readlen) {
-			pr_warn("Short read from newly-erased block at 0x%08x. Wanted %d, got %zd\n",
-				ofs, readlen, retlen);
+			printk(KERN_WARNING "Short read from newly-erased block at 0x%08x. Wanted %d, got %zd\n", ofs, readlen, retlen);
 			ret = -EIO;
 			goto fail;
 		}
@@ -451,8 +396,7 @@ static int jffs2_block_check_erase(struct jffs2_sb_info *c, struct jffs2_erasebl
 			unsigned long *datum = ebuf + i;
 			if (*datum + 1) {
 				*bad_offset += i;
-				pr_warn("Newly-erased block contained word 0x%lx at offset 0x%08x\n",
-					*datum, *bad_offset);
+				printk(KERN_WARNING "Newly-erased block contained word 0x%lx at offset 0x%08x\n", *datum, *bad_offset);
 				ret = -EIO;
 				goto fail;
 			}
@@ -478,7 +422,7 @@ static void jffs2_mark_erased_block(struct jffs2_sb_info *c, struct jffs2_eraseb
 	}
 
 	/* Write the erase complete marker */
-	jffs2_dbg(1, "Writing erased marker to block at 0x%08x\n", jeb->offset);
+	D1(printk(KERN_DEBUG "Writing erased marker to block at 0x%08x\n", jeb->offset));
 	bad_offset = jeb->offset;
 
 	/* Cleanmarker in oob area or no cleanmarker at all ? */
@@ -507,10 +451,10 @@ static void jffs2_mark_erased_block(struct jffs2_sb_info *c, struct jffs2_eraseb
 
 		if (ret || retlen != sizeof(marker)) {
 			if (ret)
-				pr_warn("Write clean marker to block at 0x%08x failed: %d\n",
+				printk(KERN_WARNING "Write clean marker to block at 0x%08x failed: %d\n",
 				       jeb->offset, ret);
 			else
-				pr_warn("Short write to newly-erased block at 0x%08x: Wanted %zd, got %zd\n",
+				printk(KERN_WARNING "Short write to newly-erased block at 0x%08x: Wanted %zd, got %zd\n",
 				       jeb->offset, sizeof(marker), retlen);
 
 			goto filebad;

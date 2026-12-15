@@ -2,26 +2,32 @@
  * (C) 1997 Linus Torvalds
  * (C) 1999 Andrea Arcangeli <andrea@suse.de> (dynamic inode allocation)
  */
-#include <linux/export.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
+#include <linux/dcache.h>
+#include <linux/init.h>
+#include <linux/slab.h>
+#include <linux/writeback.h>
+#include <linux/module.h>
 #include <linux/backing-dev.h>
+#include <linux/wait.h>
+#include <linux/rwsem.h>
 #include <linux/hash.h>
 #include <linux/swap.h>
 #include <linux/security.h>
+#include <linux/pagemap.h>
 #include <linux/cdev.h>
 #include <linux/bootmem.h>
 #include <linux/fsnotify.h>
 #include <linux/mount.h>
+#include <linux/async.h>
 #include <linux/posix_acl.h>
 #include <linux/prefetch.h>
+#include <linux/ima.h>
+#include <linux/cred.h>
 #include <linux/buffer_head.h> /* for inode_has_buffers */
 #include <linux/ratelimit.h>
 #include "internal.h"
-#if defined(CONFIG_BCM_KF_512MB_DDR) && defined(CONFIG_BCM_512MB_DDR)
-#include "./ubifs/ubifs.h"
-#include <linux/magic.h>
-#endif
 
 /*
  * Inode locking rules:
@@ -168,13 +174,6 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
 	mapping->a_ops = &empty_aops;
 	mapping->host = inode;
 	mapping->flags = 0;
-
-#if defined(CONFIG_BCM_KF_512MB_DDR) && defined(CONFIG_BCM_512MB_DDR)
-    /* force jffs2 and ubifs to use lowmem */
-    if (sb->s_magic == UBIFS_SUPER_MAGIC || sb->s_magic == JFFS2_SUPER_MAGIC || sb->s_magic == SQUASHFS_MAGIC)
-		mapping_set_gfp_mask(mapping, GFP_HIGHUSER_MOVABLE & (~__GFP_HIGHMEM));
-	else
-#endif
 	mapping_set_gfp_mask(mapping, GFP_HIGHUSER_MOVABLE);
 	mapping->assoc_mapping = NULL;
 	mapping->backing_dev_info = &default_backing_dev_info;
@@ -1370,6 +1369,17 @@ int generic_delete_inode(struct inode *inode)
 EXPORT_SYMBOL(generic_delete_inode);
 
 /*
+ * Normal UNIX filesystem behaviour: delete the
+ * inode when the usage count drops to zero, and
+ * i_nlink is zero.
+ */
+int generic_drop_inode(struct inode *inode)
+{
+	return !inode->i_nlink || inode_unhashed(inode);
+}
+EXPORT_SYMBOL_GPL(generic_drop_inode);
+
+/*
  * Called when we're dropping the last reference
  * to an inode.
  *
@@ -1500,10 +1510,9 @@ static int relatime_need_update(struct vfsmount *mnt, struct inode *inode,
  *	This function automatically handles read only file systems and media,
  *	as well as the "noatime" flag and inode specific "noatime" markers.
  */
-void touch_atime(struct path *path)
+void touch_atime(struct vfsmount *mnt, struct dentry *dentry)
 {
-	struct vfsmount *mnt = path->mnt;
-	struct inode *inode = path->dentry->d_inode;
+	struct inode *inode = dentry->d_inode;
 	struct timespec now;
 
 	if (inode->i_flags & S_NOATIME)

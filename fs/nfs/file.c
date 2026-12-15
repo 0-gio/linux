@@ -30,6 +30,7 @@
 #include <linux/swap.h>
 
 #include <asm/uaccess.h>
+#include <asm/system.h>
 
 #include "delegation.h"
 #include "internal.h"
@@ -451,11 +452,8 @@ static int nfs_release_page(struct page *page, gfp_t gfp)
 
 	dfprintk(PAGECACHE, "NFS: release_page(%p)\n", page);
 
-	/* Only do I/O if gfp is a superset of GFP_KERNEL, and we're not
-	 * doing this memory reclaim for a fs-related allocation.
-	 */
-	if (mapping && (gfp & GFP_KERNEL) == GFP_KERNEL &&
-	    !(current->flags & PF_FSTRANS)) {
+	/* Only do I/O if gfp is a superset of GFP_KERNEL */
+	if (mapping && (gfp & GFP_KERNEL) == GFP_KERNEL) {
 		int how = FLUSH_SYNC;
 
 		/* Don't let kswapd deadlock waiting for OOM RPC calls */
@@ -531,8 +529,6 @@ static int nfs_vm_page_mkwrite(struct vm_area_struct *vma, struct vm_fault *vmf)
 	mapping = page->mapping;
 	if (mapping != dentry->d_inode->i_mapping)
 		goto out_unlock;
-
-	wait_on_page_writeback(page);
 
 	pagelen = nfs_page_length(page);
 	if (pagelen == 0)

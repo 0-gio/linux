@@ -25,6 +25,7 @@
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_rule.h>
+#include <linux/inetdevice.h>
 
 #define NAT_VALID_HOOKS ((1 << NF_INET_PRE_ROUTING) | \
 			 (1 << NF_INET_POST_ROUTING) | \
@@ -55,6 +56,31 @@ ipt_snat_target(struct sk_buff *skb, const struct xt_action_param *par)
 	NF_CT_ASSERT(ct && (ctinfo == IP_CT_NEW || ctinfo == IP_CT_RELATED ||
 			    ctinfo == IP_CT_RELATED_REPLY));
 	NF_CT_ASSERT(par->out != NULL);
+    /* If not DNAT status we have to skip loopback, add by Jason Guo <guodongxian@tp-link.net> */
+    {
+        struct in_device *in_dev = in_dev_get(par->out);
+        __be32 mask = 0;
+
+        /*printk("SNAT begin\n");*/
+        if (in_dev && in_dev->ifa_list)
+        {
+            mask = in_dev->ifa_list->ifa_mask;
+            in_dev_put(in_dev); 
+            /* printk("mask: %x saddr: %x daddr: %x\n", mask, ip_hdr(skb)->saddr, ip_hdr(skb)->daddr); */
+            
+            if ((ip_hdr(skb)->saddr & mask) == (ip_hdr(skb)->daddr & mask))
+            {   
+                /* printk("Same lan subnet\n"); */
+                if (!test_bit(IPS_DST_NAT_BIT, &ct->status) || !test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))
+                {
+                    /*printk("continue\n");*/
+                    return XT_CONTINUE;
+                }
+                /*printk("CT status DNAT\n");*/
+            }	
+        }
+    }
+
 
 	return nf_nat_setup_info(ct, &mr->range[0], NF_NAT_MANIP_SRC);
 }

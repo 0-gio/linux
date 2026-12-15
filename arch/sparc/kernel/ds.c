@@ -1244,7 +1244,10 @@ static struct vio_driver ds_driver = {
 	.id_table	= ds_match,
 	.probe		= ds_probe,
 	.remove		= ds_remove,
-	.name		= "ds",
+	.driver		= {
+		.name	= "ds",
+		.owner	= THIS_MODULE,
+	}
 };
 
 static int __init ds_init(void)

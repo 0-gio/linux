@@ -1,5 +1,3 @@
-#define pr_fmt(fmt) "IPsec: " fmt
-
 #include <crypto/hash.h>
 #include <linux/err.h>
 #include <linux/module.h>
@@ -12,10 +10,6 @@
 #include <linux/scatterlist.h>
 #include <net/icmp.h>
 #include <net/protocol.h>
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
 
 struct ah_skb_cb {
 	struct xfrm_skb_cb xfrm;
@@ -160,10 +154,6 @@ static int ah_output(struct xfrm_state *x, struct sk_buff *skb)
 	struct ip_auth_hdr *ah;
 	struct ah_data *ahp;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
-
 	ahp = x->data;
 	ahash = ahp->ahash;
 
@@ -225,22 +215,6 @@ static int ah_output(struct xfrm_state *x, struct sk_buff *skb)
 	ahash_request_set_callback(req, 0, ah_output_done, skb);
 
 	AH_SKB_CB(skb)->tmp = iph;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 20))
-	{
-		req->alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->alloc_buff_spu = 0;
-	}
-
-	/* not used for output */   
-	req->headerLen = 0;
-#endif
 
 	err = crypto_ahash_digest(req);
 	if (err) {
@@ -316,10 +290,6 @@ static int ah_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct ah_data *ahp;
 	int err = -ENOMEM;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb);
-#endif
-
 	if (!pskb_may_pull(skb, sizeof(*ah)))
 		goto out;
 
@@ -350,6 +320,7 @@ static int ah_input(struct xfrm_state *x, struct sk_buff *skb)
 		goto out;
 
 	skb->ip_summed = CHECKSUM_NONE;
+
 
 	if ((err = skb_cow_data(skb, 0, &trailer)) < 0)
 		goto out;
@@ -392,22 +363,6 @@ static int ah_input(struct xfrm_state *x, struct sk_buff *skb)
 	ahash_request_set_callback(req, 0, ah_input_done, skb);
 
 	AH_SKB_CB(skb)->tmp = work_iph;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 20))
-	{
-		req->alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->alloc_buff_spu = 0;
-	}
-
-	/* offset to icv */
-	req->headerLen = &ah->auth_data[0] - skb->data;
-#endif
 
 	err = crypto_ahash_digest(req);
 	if (err) {
@@ -490,10 +445,9 @@ static int ah_init_state(struct xfrm_state *x)
 
 	if (aalg_desc->uinfo.auth.icv_fullbits/8 !=
 	    crypto_ahash_digestsize(ahash)) {
-		pr_info("%s: %s digestsize %u != %hu\n",
-			__func__, x->aalg->alg_name,
-			crypto_ahash_digestsize(ahash),
-			aalg_desc->uinfo.auth.icv_fullbits / 8);
+		printk(KERN_INFO "AH: %s digestsize %u != %hu\n",
+		       x->aalg->alg_name, crypto_ahash_digestsize(ahash),
+		       aalg_desc->uinfo.auth.icv_fullbits/8);
 		goto error;
 	}
 
@@ -556,11 +510,11 @@ static const struct net_protocol ah4_protocol = {
 static int __init ah4_init(void)
 {
 	if (xfrm_register_type(&ah_type, AF_INET) < 0) {
-		pr_info("%s: can't add xfrm type\n", __func__);
+		printk(KERN_INFO "ip ah init: can't add xfrm type\n");
 		return -EAGAIN;
 	}
 	if (inet_add_protocol(&ah4_protocol, IPPROTO_AH) < 0) {
-		pr_info("%s: can't add protocol\n", __func__);
+		printk(KERN_INFO "ip ah init: can't add protocol\n");
 		xfrm_unregister_type(&ah_type, AF_INET);
 		return -EAGAIN;
 	}
@@ -570,9 +524,9 @@ static int __init ah4_init(void)
 static void __exit ah4_fini(void)
 {
 	if (inet_del_protocol(&ah4_protocol, IPPROTO_AH) < 0)
-		pr_info("%s: can't remove protocol\n", __func__);
+		printk(KERN_INFO "ip ah close: can't remove protocol\n");
 	if (xfrm_unregister_type(&ah_type, AF_INET) < 0)
-		pr_info("%s: can't remove xfrm type\n", __func__);
+		printk(KERN_INFO "ip ah close: can't remove xfrm type\n");
 }
 
 module_init(ah4_init);

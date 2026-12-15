@@ -38,6 +38,7 @@
 #include <linux/atomic.h>
 #include <asm/cpu.h>
 #include <asm/processor.h>
+#include <asm/system.h>
 #include <asm/vpe.h>
 #include <asm/rtlx.h>
 

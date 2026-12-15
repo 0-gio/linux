@@ -27,6 +27,7 @@
 #include <linux/root_dev.h>
 #include <linux/of_platform.h>
 
+#include <asm/system.h>
 #include <linux/atomic.h>
 #include <asm/time.h>
 #include <asm/io.h>

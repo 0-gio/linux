@@ -14,6 +14,7 @@
 #include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/threads.h>
+#include <linux/device.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
 #include <linux/completion.h>
@@ -34,7 +35,6 @@
 #ifdef CONFIG_CPU_FREQ
 int cpufreq_register_notifier(struct notifier_block *nb, unsigned int list);
 int cpufreq_unregister_notifier(struct notifier_block *nb, unsigned int list);
-extern void disable_cpufreq(void);
 #else		/* CONFIG_CPU_FREQ */
 static inline int cpufreq_register_notifier(struct notifier_block *nb,
 						unsigned int list)
@@ -46,7 +46,6 @@ static inline int cpufreq_unregister_notifier(struct notifier_block *nb,
 {
 	return 0;
 }
-static inline void disable_cpufreq(void) { }
 #endif		/* CONFIG_CPU_FREQ */
 
 /* if (cpufreq_driver->target) exists, the ->governor decides what frequency
@@ -236,9 +235,6 @@ struct cpufreq_driver {
 	int	(*exit)		(struct cpufreq_policy *policy);
 	int	(*suspend)	(struct cpufreq_policy *policy);
 	int	(*resume)	(struct cpufreq_policy *policy);
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-	int	(*init_sysfs)	(struct cpufreq_policy *policy);
-#endif
 	struct freq_attr	**attr;
 };
 
@@ -313,14 +309,6 @@ __ATTR(_name, 0644, show_##_name, store_##_name)
  *                        CPUFREQ 2.6. INTERFACE                     *
  *********************************************************************/
 int cpufreq_get_policy(struct cpufreq_policy *policy, unsigned int cpu);
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-int cpufreq_set_policy(struct cpufreq_policy *data, struct cpufreq_policy *policy);
-int cpufreq_set_speed(const char *govstr, int fraction);
-unsigned cpufreq_get_freq_max(unsigned *max_out);
-
-int cpufreq_minimum_reserve(int freq);
-int cpufreq_minimum_unreserve(int freq);
-#endif
 int cpufreq_update_policy(unsigned int cpu);
 
 #ifdef CONFIG_CPU_FREQ
@@ -376,12 +364,6 @@ extern struct cpufreq_governor cpufreq_gov_ondemand;
 extern struct cpufreq_governor cpufreq_gov_conservative;
 #define CPUFREQ_DEFAULT_GOVERNOR	(&cpufreq_gov_conservative)
 #endif
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-#if defined(CONFIG_CPU_FREQ_DEFAULT_GOV_INTERACTIVE)
-extern struct cpufreq_governor cpufreq_gov_interactive;
-#define CPUFREQ_DEFAULT_GOVERNOR	(&cpufreq_gov_interactive)
-#endif
-#endif /* ANDROID */
 
 
 /*********************************************************************

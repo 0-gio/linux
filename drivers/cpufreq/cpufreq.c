@@ -126,15 +126,6 @@ static int __init init_cpufreq_transition_notifier_list(void)
 }
 pure_initcall(init_cpufreq_transition_notifier_list);
 
-static int off __read_mostly;
-int cpufreq_disabled(void)
-{
-	return off;
-}
-void disable_cpufreq(void)
-{
-	off = 1;
-}
 static LIST_HEAD(cpufreq_governor_list);
 static DEFINE_MUTEX(cpufreq_governor_mutex);
 
@@ -968,13 +959,6 @@ static int cpufreq_add_dev(struct device *dev, struct subsys_interface *sif)
 	if (ret)
 		goto err_out_unregister;
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-	if (cpufreq_driver->init_sysfs) {
-		ret = cpufreq_driver->init_sysfs(policy);
-		if (ret)
-			goto err_out_unregister;
-	}
-#endif
 	unlock_policy_rwsem_write(cpu);
 
 	kobject_uevent(&policy->kobj, KOBJ_ADD);
@@ -1457,9 +1441,6 @@ int __cpufreq_driver_target(struct cpufreq_policy *policy,
 {
 	int retval = -EINVAL;
 
-	if (cpufreq_disabled())
-		return -ENODEV;
-
 	pr_debug("target for CPU %u: %u kHz, relation %u\n", policy->cpu,
 		target_freq, relation);
 	if (cpu_online(policy->cpu) && cpufreq_driver->target)
@@ -1568,9 +1549,6 @@ int cpufreq_register_governor(struct cpufreq_governor *governor)
 	if (!governor)
 		return -EINVAL;
 
-	if (cpufreq_disabled())
-		return -ENODEV;
-
 	mutex_lock(&cpufreq_governor_mutex);
 
 	err = -EBUSY;
@@ -1592,9 +1570,6 @@ void cpufreq_unregister_governor(struct cpufreq_governor *governor)
 #endif
 
 	if (!governor)
-		return;
-
-	if (cpufreq_disabled())
 		return;
 
 #ifdef CONFIG_HOTPLUG_CPU
@@ -1732,61 +1707,6 @@ error_out:
 	return ret;
 }
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-int cpufreq_set_policy(struct cpufreq_policy *data, struct cpufreq_policy *policy)
-{
-	return __cpufreq_set_policy(data, policy);
-}
-EXPORT_SYMBOL(cpufreq_set_policy);
-
-// set governor, and if supported, set speed to specified fraction of max
-int cpufreq_set_speed(const char *govstr, int fraction)
-{
-	struct cpufreq_policy *data, policy;
-	struct cpufreq_governor *governor;
-	unsigned cpu = smp_processor_id();
-	int rc;
-
-	governor = __find_governor(govstr);
-	if (governor == 0) {
-		printk("governor %s unavailable\n", govstr);
-		return -ENOENT;
-	}
-
-	data = cpufreq_cpu_get(cpu);
-	policy = *data;
-	policy.governor = governor;
-	rc = __cpufreq_set_policy(data, &policy);
-	if (rc == 0) {
-		data->user_policy.policy = data->policy;
-		data->user_policy.governor = data->governor;
-		if (fraction && data->governor->store_setspeed) {
-			data->governor->store_setspeed(data, data->max / fraction);
-		}
-	}
-	cpufreq_cpu_put(data);
-	return rc;
-}
-EXPORT_SYMBOL(cpufreq_set_speed);
-
-// return current frequency (0 if dynamic) and max frequency
-unsigned cpufreq_get_freq_max(unsigned *max)
-{
-	unsigned cpu = smp_processor_id();
-	struct cpufreq_policy *data;
-	unsigned freq = 0;
-
-	data = cpufreq_cpu_get(cpu);
-	if (max) *max = data->max;
-	if (data->governor && data->governor->store_setspeed) {
-		freq = data->cur;
-	}
-	cpufreq_cpu_put(data);
-
-	return freq;
-}
-EXPORT_SYMBOL(cpufreq_get_freq_max);
-#endif
 /**
  *	cpufreq_update_policy - re-evaluate an existing cpufreq policy
  *	@cpu: CPU which shall be re-evaluated
@@ -1894,9 +1814,6 @@ int cpufreq_register_driver(struct cpufreq_driver *driver_data)
 	unsigned long flags;
 	int ret;
 
-	if (cpufreq_disabled())
-		return -ENODEV;
-
 	if (!driver_data || !driver_data->verify || !driver_data->init ||
 	    ((!driver_data->setpolicy) && (!driver_data->target)))
 		return -EINVAL;
@@ -1983,9 +1900,6 @@ EXPORT_SYMBOL_GPL(cpufreq_unregister_driver);
 static int __init cpufreq_core_init(void)
 {
 	int cpu;
-
-	if (cpufreq_disabled())
-		return -ENODEV;
 
 	for_each_possible_cpu(cpu) {
 		per_cpu(cpufreq_policy_cpu, cpu) = -1;

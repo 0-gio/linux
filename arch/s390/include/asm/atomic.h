@@ -15,7 +15,7 @@
 
 #include <linux/compiler.h>
 #include <linux/types.h>
-#include <asm/cmpxchg.h>
+#include <asm/system.h>
 
 #define ATOMIC_INIT(i)  { (i) }
 

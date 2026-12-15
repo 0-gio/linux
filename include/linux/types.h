@@ -210,12 +210,6 @@ typedef u32 phys_addr_t;
 
 typedef phys_addr_t resource_size_t;
 
-/*
- * This type is the placeholder for a hardware interrupt number. It has to be
- * big enough to enclose whatever representation is used by a given platform.
- */
-typedef unsigned long irq_hw_number_t;
-
 typedef struct {
 	int counter;
 } atomic_t;
@@ -256,15 +250,5 @@ struct rcu_head {
 };
 
 #endif	/* __KERNEL__ */
-
-
-#if defined(CONFIG_BCM_KF_UNALIGNED_EXCEPTION)
-#if defined(CONFIG_MIPS_BCM963XX)
-#define LINUX_NET_PACKED __attribute__((packed))
-#else
-#define LINUX_NET_PACKED 
-#endif /* CONFIG_MIPS_BCM963XX */
-#endif /* CONFIG_BCM_KF_UNALIGNED_EXCEPTION  */
-
 #endif /*  __ASSEMBLY__ */
 #endif /* _LINUX_TYPES_H */

@@ -484,7 +484,7 @@ static void spi_match_master_to_boardinfo(struct spi_master *master,
  * The board info passed can safely be __initdata ... but be careful of
  * any embedded pointers (platform_data, etc), they're copied as-is.
  */
-int __devinit
+int __init
 spi_register_board_info(struct spi_board_info const *info, unsigned n)
 {
 	struct boardinfo *bi;
@@ -530,10 +530,9 @@ static void spi_pump_messages(struct kthread_work *work)
 	/* Lock queue and check for queue work */
 	spin_lock_irqsave(&master->queue_lock, flags);
 	if (list_empty(&master->queue) || !master->running) {
-		if (master->busy) {
+		if (master->busy && master->unprepare_transfer_hardware) {
 			ret = master->unprepare_transfer_hardware(master);
 			if (ret) {
-				spin_unlock_irqrestore(&master->queue_lock, flags);
 				dev_err(&master->dev,
 					"failed to unprepare transfer hardware\n");
 				return;
@@ -560,7 +559,7 @@ static void spi_pump_messages(struct kthread_work *work)
 		master->busy = true;
 	spin_unlock_irqrestore(&master->queue_lock, flags);
 
-	if (!was_busy) {
+	if (!was_busy && master->prepare_transfer_hardware) {
 		ret = master->prepare_transfer_hardware(master);
 		if (ret) {
 			dev_err(&master->dev,
@@ -831,8 +830,7 @@ static struct class spi_master_class = {
  *
  * The caller is responsible for assigning the bus number and initializing
  * the master's methods before calling spi_register_master(); and (after errors
- * adding the device) calling spi_master_put() and kfree() to prevent a memory
- * leak.
+ * adding the device) calling spi_master_put() to prevent a memory leak.
  */
 struct spi_master *spi_alloc_master(struct device *dev, unsigned size)
 {
@@ -915,9 +913,7 @@ int spi_register_master(struct spi_master *master)
 			dynamic ? " (dynamic)" : "");
 
 	/* If we're using a queued driver, start the queue */
-	if (master->transfer)
-		dev_info(dev, "master is unqueued, this is deprecated\n");
-	else {
+	if (!master->transfer) {
 		status = spi_master_initialize_queue(master);
 		if (status) {
 			device_unregister(&master->dev);
@@ -930,6 +926,8 @@ int spi_register_master(struct spi_master *master)
 	list_for_each_entry(bi, &board_list, list)
 		spi_match_master_to_boardinfo(master, &bi->board_info);
 	mutex_unlock(&board_lock);
+
+	status = 0;
 
 	/* Register devices from the device tree */
 	of_register_spi_devices(master);
@@ -1154,24 +1152,6 @@ static int __spi_async(struct spi_device *spi, struct spi_message *message)
  * which are wrappers around this core asynchronous primitive.)
  */
 int spi_async(struct spi_device *spi, struct spi_message *message)
-#if defined(CONFIG_BCM_KF_SPI)
-{
-	struct spi_master *master = spi->master;
-	unsigned long flags;
-
-	/* holding the spinlock and disabling irqs for the duration of the transfer is problematic
-	   the controller driver manages the locking so call __spi_async without the lock */
-
-	spin_lock_irqsave(&master->bus_lock_spinlock, flags);
-	if (master->bus_lock_flag){
-		spin_unlock_irqrestore(&master->bus_lock_spinlock, flags);
-		return -EBUSY;
-        }
-	spin_unlock_irqrestore(&master->bus_lock_spinlock, flags);
-
-	return __spi_async(spi, message);
-}
-#else
 {
 	struct spi_master *master = spi->master;
 	int ret;
@@ -1188,7 +1168,6 @@ int spi_async(struct spi_device *spi, struct spi_message *message)
 
 	return ret;
 }
-#endif
 EXPORT_SYMBOL_GPL(spi_async);
 
 /**

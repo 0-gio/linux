@@ -50,7 +50,7 @@ int __cpuinit bridge_probe(nasid_t nasid, int widget_id, int masterwid)
 	bridge_t *bridge;
 	int slot;
 
-	pci_set_flags(PCI_PROBE_ONLY);
+	pci_probe_only = 1;
 
 	printk("a bridge\n");
 

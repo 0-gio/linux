@@ -543,9 +543,9 @@ void move_page_to_btree(struct page *page)
 		BUG_ON(!item); /* mempool empty */
 		memset(item, 0, sizeof(*item));
 
-		child = kmap_atomic(page);
+		child = kmap_atomic(page, KM_USER0);
 		item->val = child[pos];
-		kunmap_atomic(child);
+		kunmap_atomic(child, KM_USER0);
 		item->child_no = pos;
 		list_add(&item->list, &block->item_list);
 	}

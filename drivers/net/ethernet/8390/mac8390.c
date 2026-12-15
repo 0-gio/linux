@@ -37,6 +37,7 @@
 #include <linux/bitops.h>
 #include <linux/io.h>
 
+#include <asm/system.h>
 #include <asm/dma.h>
 #include <asm/hwtest.h>
 #include <asm/macints.h>
