@@ -104,7 +104,7 @@ static inline unsigned int lavm_simple_profiling_incpos(
 		curr_param->lr = KSTK_RA(current);
 		curr_param->pc = KSTK_EIP(current);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(curr_param->comm, current->comm,
+		memcpy(curr_param->comm, current->comm,
 			sizeof(curr_param->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
@@ -150,7 +150,7 @@ void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
 	data->type = mode & 0x1 ? avm_profile_data_type_irq_disable_begin : avm_profile_data_type_irq_disable_end;
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+	memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
@@ -192,7 +192,7 @@ void __avm_simple_profiling_irqcontext(unsigned long epc,
 	data = profiling_data(pos);
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+	memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->type = avm_profile_data_type_code_address_info;
 	data->cpu_id = cpu_id;
@@ -337,7 +337,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	case avm_profile_data_type_sched:
 		id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+		memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		lr = (unsigned int)curr_param.lr;
 		addr = (unsigned int)curr_param.pc;
@@ -351,7 +351,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 			lr = (unsigned int)KSTK_RA(tsk);
 			id = task_pid_nr(tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(data->comm, tsk->comm, sizeof(data->comm));
+			memcpy(data->comm, tsk->comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		}
 		break;
@@ -360,7 +360,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 			/*--- if no reserved id used - remark with pid ---*/
 			id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(data->comm, curr_param.comm,
+			memcpy(data->comm, curr_param.comm,
 				sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 			lr = (unsigned int)curr_param.lr;
@@ -429,7 +429,7 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
+		memcpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
@@ -472,7 +472,7 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
+		memcpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/

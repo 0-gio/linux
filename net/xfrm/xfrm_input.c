@@ -18,7 +18,10 @@
 
 #ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
+#ifdef AVM_PA_ADD_XFRM_SESSION
+#define AVM_PA_XFRM
 static struct avm_pa_dev_info xfrm_in_dev_info;
+#endif
 #endif
 
 static struct kmem_cache *secpath_cachep __read_mostly;
@@ -159,8 +162,8 @@ int xfrm_parse_spi(struct sk_buff *skb, u8 nexthdr, __be32 *spi, __be32 *seq)
 	if (!pskb_may_pull(skb, hlen))
 		return -EINVAL;
 
-	*spi = net_hdr_word(skb_transport_header(skb) + offset);
-	*seq = net_hdr_word(skb_transport_header(skb) + offset_seq);
+	*spi = *(__be32 *)(skb_transport_header(skb) + offset);
+	*seq = *(__be32 *)(skb_transport_header(skb) + offset_seq);
 	return 0;
 }
 
@@ -212,15 +215,15 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 	family = XFRM_SPI_SKB_CB(skb)->family;
 
 	/* if tunnel is present override skb->mark value with tunnel i_key */
-	if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4) {
-		switch (family) {
-		case AF_INET:
+	switch (family) {
+	case AF_INET:
+		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4)
 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4->parms.i_key);
-			break;
-		case AF_INET6:
+		break;
+	case AF_INET6:
+		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6)
 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6->parms.i_key);
-			break;
-		}
+		break;
 	}
 
 	/* Allocate new secpath or COW existing one. */
@@ -239,18 +242,21 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 
 	seq = 0;
 	if (!spi && (err = xfrm_parse_spi(skb, nexthdr, &spi, &seq)) != 0) {
+		secpath_reset(skb);
 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
 		goto drop;
 	}
 
 	do {
 		if (skb->sp->len == XFRM_MAX_DEPTH) {
+			secpath_reset(skb);
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
 			goto drop;
 		}
 
 		x = xfrm_state_lookup(net, mark, daddr, spi, nexthdr, family);
 		if (x == NULL) {
+			secpath_reset(skb);
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINNOSTATES);
 			xfrm_audit_state_notfound(skb, family, spi, seq);
 			goto drop;
@@ -299,7 +305,7 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 		skb_dst_force(skb);
 		dev_hold(skb->dev);
 
-#ifdef CONFIG_AVM_PA
+#ifdef AVM_PA_XFRM
 		avm_pa_add_local_session(skb, NULL);
 		/* xfrm session is better, allow to take over (if pid is registered) */
 		avm_pa_add_xfrm_session(&xfrm_in_dev_info, skb, x);
@@ -355,7 +361,7 @@ resume:
 			goto drop;
 		}
 
-#ifdef CONFIG_AVM_PA
+#ifdef AVM_PA_XFRM
 		/* Now decrypted and past inner_mode->input() which fixes up
 		 * skb offsets for the inner headers. Try to accelerate the
 		 * other half. Reset ingress_pid_handle to allow for a second
@@ -420,7 +426,7 @@ int xfrm_input_resume(struct sk_buff *skb, int nexthdr)
 }
 EXPORT_SYMBOL(xfrm_input_resume);
 
-#ifdef CONFIG_AVM_PA
+#ifdef AVM_PA_XFRM
 static void xfrm_in_transmit(void *arg, struct sk_buff *skb)
 {
 	int ret;
@@ -473,7 +479,7 @@ void __init xfrm_input_init(void)
 					   sizeof(struct sec_path),
 					   0, SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 					   NULL);
-#ifdef CONFIG_AVM_PA
+#ifdef AVM_PA_XFRM
 	xfrm_input_avm_pa_register();
 #endif
 }

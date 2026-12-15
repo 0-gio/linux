@@ -31,29 +31,9 @@
 #include <linux/export.h>
 #include <linux/string.h>
 #include <linux/thermal.h>
+#include <avm/power/power.h>
 
 #include "thermal_core.h"
-
-/*
- * For some reason QCOM introduced checks throughout this code
- * to abort calls when the thermal zone is disabled.
- *
- * However these checks seem to be completely counter-productive and
- * unnessecary. Especially the thermal-core checks upon zone instantiation
- * if the trip points are properly configured and usable. As the device
- * is initializied disabled these checks will fail and the core will
- * permanently disable the trip handling of these zones.
- *
- * This may be working for the tsense driver which seems to use hw based
- * trip points. But this definitly does not work for polled sensor
- * configurations like the lm75 might be. Therefore this disabled check
- * is only active when the tsens driver is enabled.
- */
-#if CONFIG_QCOM_TSENS
-#define CHECK_MODE_DISABLED (data->mode == THERMAL_DEVICE_DISABLED)
-#else
-#define CHECK_MODE_DISABLED 0
-#endif
 
 /***   Private data structures to represent thermal device tree data ***/
 
@@ -116,7 +96,7 @@ static int of_thermal_get_temp(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops->get_temp || CHECK_MODE_DISABLED)
+	if (!data->ops->get_temp)
 		return -EINVAL;
 
 	return data->ops->get_temp(data->sensor_data, temp);
@@ -127,21 +107,10 @@ static int of_thermal_set_trips(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops || !data->ops->set_trips || CHECK_MODE_DISABLED)
+	if (!data->ops || !data->ops->set_trips)
 		return -EINVAL;
 
 	return data->ops->set_trips(data->sensor_data, low, high);
-}
-
-static int of_thermal_panic_notify(struct thermal_zone_device *tz)
-{
-	struct __thermal_zone *data = tz->devdata;
-
-	if ((data->ops->panic_notify) &&
-			(data->mode != THERMAL_DEVICE_DISABLED))
-		data->ops->panic_notify(data->sensor_data);
-
-	return 0;
 }
 
 /**
@@ -224,9 +193,6 @@ static int of_thermal_set_emul_temp(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (CHECK_MODE_DISABLED)
-		return -EINVAL;
-
 	return data->ops->set_emul_temp(data->sensor_data, temp);
 }
 
@@ -235,7 +201,7 @@ static int of_thermal_get_trend(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops->get_trend || CHECK_MODE_DISABLED)
+	if (!data->ops->get_trend)
 		return -EINVAL;
 
 	return data->ops->get_trend(data->sensor_data, trip, trend);
@@ -313,17 +279,18 @@ static int of_thermal_set_mode(struct thermal_zone_device *tz,
 
 	mutex_lock(&tz->lock);
 
-	if (mode == THERMAL_DEVICE_ENABLED)
+	if (mode == THERMAL_DEVICE_ENABLED) {
 		tz->polling_delay = data->polling_delay;
-	else
+		tz->passive_delay = data->passive_delay;
+	} else {
 		tz->polling_delay = 0;
+		tz->passive_delay = 0;
+	}
 
 	mutex_unlock(&tz->lock);
 
 	data->mode = mode;
-
-	if (mode == THERMAL_DEVICE_ENABLED)
-		thermal_zone_device_update(tz);
+	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 
 	return 0;
 }
@@ -341,37 +308,12 @@ static int of_thermal_get_trip_type(struct thermal_zone_device *tz, int trip,
 	return 0;
 }
 
-static int of_thermal_activate_trip_type(struct thermal_zone_device *tz,
-			int trip, enum thermal_trip_activation_mode mode)
-{
-	struct __thermal_zone *data = tz->devdata;
-
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
-		return -EDOM;
-
-	/*
-	 * The configurable_hi and configurable_lo trip points can be
-	 * activated and deactivated.
-	 */
-
-	if (data->ops->set_trip_activate) {
-		int ret;
-
-		ret = data->ops->set_trip_activate(data->sensor_data,
-								trip, mode);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
 static int of_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip,
 				    int *temp)
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0)
 		return -EDOM;
 
 	*temp = data->trips[trip].temperature;
@@ -384,7 +326,7 @@ static int of_thermal_set_trip_temp(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0)
 		return -EDOM;
 
 	if (data->ops->set_trip_temp) {
@@ -406,7 +348,7 @@ static int of_thermal_get_trip_hyst(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0)
 		return -EDOM;
 
 	*hyst = data->trips[trip].hysteresis;
@@ -419,7 +361,7 @@ static int of_thermal_set_trip_hyst(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0)
 		return -EDOM;
 
 	/* thermal framework should take care of data->mask & (1 << trip) */
@@ -482,7 +424,6 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	tz->sensor_data = data;
 
 	tzd->ops->get_temp = of_thermal_get_temp;
-	tzd->ops->panic_notify = of_thermal_panic_notify;
 	tzd->ops->get_trend = of_thermal_get_trend;
 
 	/*
@@ -495,12 +436,23 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	if (ops->set_emul_temp)
 		tzd->ops->set_emul_temp = of_thermal_set_emul_temp;
 
-	if (ops->set_trip_activate)
-		tzd->ops->set_trip_activate = of_thermal_activate_trip_type;
-
 	mutex_unlock(&tzd->lock);
 
 	return tzd;
+}
+
+#define MILLI_TO_DEZI_CELSIUS(x) ((x)/100)
+
+int read_temp_callback(void *avm_power_handle, void *context, int *value)
+{
+	struct thermal_zone_device *tzd = context;
+	int ret;
+
+	ret = thermal_zone_get_temp(tzd, value);
+	if (!ret)
+		*value = MILLI_TO_DEZI_CELSIUS(*value);
+
+	return ret;
 }
 
 /**
@@ -589,6 +541,9 @@ exit:
 	of_node_put(sensor_np);
 	of_node_put(np);
 
+	if (!IS_ERR(tzd))
+		tzd->avm_power_handle = TemperaturSensorRegister(tzd->type,
+						read_temp_callback, tzd);
 	return tzd;
 }
 EXPORT_SYMBOL_GPL(thermal_zone_of_sensor_register);
@@ -615,6 +570,9 @@ void thermal_zone_of_sensor_unregister(struct device *dev,
 
 	if (!dev || !tzd || !tzd->devdata)
 		return;
+
+	if (tzd->avm_power_handle)
+		TemperaturSensorDeregister(tzd->avm_power_handle);
 
 	tz = tzd->devdata;
 
@@ -792,10 +750,7 @@ static const char * const trip_types[] = {
 	[THERMAL_TRIP_ACTIVE]	= "active",
 	[THERMAL_TRIP_PASSIVE]	= "passive",
 	[THERMAL_TRIP_HOT]	= "hot",
-	[THERMAL_TRIP_CRITICAL]	= "critical_high",
-	[THERMAL_TRIP_CONFIGURABLE_HI] = "configurable_hi",
-	[THERMAL_TRIP_CONFIGURABLE_LOW] = "configurable_lo",
-	[THERMAL_TRIP_CRITICAL_LOW] = "critical_low",
+	[THERMAL_TRIP_CRITICAL]	= "critical",
 };
 
 /**

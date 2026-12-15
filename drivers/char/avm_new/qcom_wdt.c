@@ -350,7 +350,6 @@ void avm_finalize_session(void)
 		atomic_notifier_call_chain(&panic_notifier_list, 0, NULL);
 	}
 
-	avm_tz_log_print();
 	kmsg_dump(KMSG_DUMP_PANIC);
 
 	pr_emerg(

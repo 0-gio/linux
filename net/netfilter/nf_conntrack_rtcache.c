@@ -125,7 +125,7 @@ static void nf_conn_rtcache_dst_obsolete(struct nf_conn_rtcache *rtc,
 	rtc->cached_dst[dir].iif = -1;
 }
 
-static unsigned int nf_rtcache_in(u_int8_t pf,
+static unsigned int nf_rtcache_in(u8 pf,
 				  struct sk_buff *skb,
 				  const struct nf_hook_state *state)
 {
@@ -162,7 +162,7 @@ static unsigned int nf_rtcache_in(u_int8_t pf,
 		return NF_ACCEPT;
 	}
 	dst = nf_conn_rtcache_dst_get(rtc, dir);
-	if (dst == NULL)
+	if (!dst)
 		return NF_ACCEPT;
 
 	cookie = nf_rtcache_get_cookie(pf, dst);
@@ -177,7 +177,7 @@ static unsigned int nf_rtcache_in(u_int8_t pf,
 	return NF_ACCEPT;
 }
 
-static unsigned int nf_rtcache_forward(u_int8_t pf,
+static unsigned int nf_rtcache_forward(u8 pf,
 				       struct sk_buff *skb,
 				       const struct nf_hook_state *state)
 {
@@ -195,11 +195,8 @@ static unsigned int nf_rtcache_forward(u_int8_t pf,
 	if (dst && dst_xfrm(dst))
 		return NF_ACCEPT;
 
-	if (dst && (dst->flags & DST_FAKE_RTABLE))
-		return NF_ACCEPT;
-
 	if (!nf_ct_is_confirmed(ct)) {
-		if (nf_ct_rtcache_find(ct))
+		if (WARN_ON(nf_ct_rtcache_find(ct)))
 			return NF_ACCEPT;
 		nf_ct_rtcache_ext_add(ct);
 		return NF_ACCEPT;
@@ -221,32 +218,32 @@ static unsigned int nf_rtcache_forward(u_int8_t pf,
 }
 
 static unsigned int nf_rtcache_in4(void *priv,
-				  struct sk_buff *skb,
-				  const struct nf_hook_state *state)
+				   struct sk_buff *skb,
+				   const struct nf_hook_state *state)
 {
 	return nf_rtcache_in(NFPROTO_IPV4, skb, state);
 }
 
 static unsigned int nf_rtcache_forward4(void *priv,
-				       struct sk_buff *skb,
-				       const struct nf_hook_state *state)
+					struct sk_buff *skb,
+					const struct nf_hook_state *state)
 {
 	return nf_rtcache_forward(NFPROTO_IPV4, skb, state);
 }
 
 #if IS_ENABLED(CONFIG_NF_CONNTRACK_IPV6)
 static unsigned int nf_rtcache_in6(void *priv,
-				  struct sk_buff *skb,
-				  const struct nf_hook_state *state)
+				   struct sk_buff *skb,
+				   const struct nf_hook_state *state)
 {
 	return nf_rtcache_in(NFPROTO_IPV6, skb, state);
 }
 
 static unsigned int nf_rtcache_forward6(void *priv,
-				       struct sk_buff *skb,
-				       const struct nf_hook_state *state)
+					struct sk_buff *skb,
+					const struct nf_hook_state *state)
 {
- 	return nf_rtcache_forward(NFPROTO_IPV6, skb, state);
+	return nf_rtcache_forward(NFPROTO_IPV6, skb, state);
 }
 #endif
 
@@ -285,37 +282,37 @@ static struct notifier_block nf_rtcache_notifier = {
 
 static struct nf_hook_ops rtcache_ops[] = {
 	{
-		.hook		= nf_rtcache_in4,
-		.pf		= NFPROTO_IPV4,
-		.hooknum	= NF_INET_PRE_ROUTING,
-		.priority       = NF_IP_PRI_LAST,
+		.hook = nf_rtcache_in4,
+		.pf = NFPROTO_IPV4,
+		.hooknum = NF_INET_PRE_ROUTING,
+		.priority = NF_IP_PRI_LAST,
 	},
 	{
-		.hook           = nf_rtcache_forward4,
-		.pf             = NFPROTO_IPV4,
-		.hooknum        = NF_INET_FORWARD,
-		.priority       = NF_IP_PRI_LAST,
+		.hook = nf_rtcache_forward4,
+		.pf = NFPROTO_IPV4,
+		.hooknum = NF_INET_FORWARD,
+		.priority = NF_IP_PRI_LAST,
 	},
 #if IS_ENABLED(CONFIG_NF_CONNTRACK_IPV6)
 	{
-		.hook		= nf_rtcache_in6,
-		.pf		= NFPROTO_IPV6,
-		.hooknum	= NF_INET_PRE_ROUTING,
-		.priority       = NF_IP_PRI_LAST,
+		.hook = nf_rtcache_in6,
+		.pf = NFPROTO_IPV6,
+		.hooknum = NF_INET_PRE_ROUTING,
+		.priority = NF_IP_PRI_LAST,
 	},
 	{
-		.hook           = nf_rtcache_forward6,
-		.pf             = NFPROTO_IPV6,
-		.hooknum        = NF_INET_FORWARD,
-		.priority       = NF_IP_PRI_LAST,
+		.hook = nf_rtcache_forward6,
+		.pf = NFPROTO_IPV6,
+		.hooknum = NF_INET_FORWARD,
+		.priority = NF_IP_PRI_LAST,
 	},
 #endif
 };
 
 static struct nf_ct_ext_type rtcache_extend __read_mostly = {
-	.len	= sizeof(struct nf_conn_rtcache),
-	.align	= __alignof__(struct nf_conn_rtcache),
-	.id	= NF_CT_EXT_RTCACHE,
+	.len = sizeof(struct nf_conn_rtcache),
+	.align = __alignof__(struct nf_conn_rtcache),
+	.id = NF_CT_EXT_RTCACHE,
 	.destroy = nf_conn_rtcache_destroy,
 };
 
@@ -347,7 +344,7 @@ static int nf_rtcache_ext_remove(struct nf_conn *ct, void *data)
 {
 	struct nf_conn_rtcache *rtc = nf_ct_rtcache_find(ct);
 
-	return rtc != NULL;
+	return rtc;
 }
 
 static bool __exit nf_conntrack_rtcache_wait_for_dying(struct net *net)
@@ -355,7 +352,7 @@ static bool __exit nf_conntrack_rtcache_wait_for_dying(struct net *net)
 	bool wait = false;
 	int cpu;
 
-	for_each_possible_cpu(cpu) {
+	for_each_possible_cpu (cpu) {
 		struct nf_conntrack_tuple_hash *h;
 		struct hlist_nulls_node *n;
 		struct nf_conn *ct;
@@ -364,7 +361,7 @@ static bool __exit nf_conntrack_rtcache_wait_for_dying(struct net *net)
 		rcu_read_lock();
 		spin_lock_bh(&pcpu->lock);
 
-		hlist_nulls_for_each_entry(h, n, &pcpu->dying, hnnode) {
+		hlist_nulls_for_each_entry (h, n, &pcpu->dying, hnnode) {
 			ct = nf_ct_tuplehash_to_ctrack(h);
 			if (nf_ct_rtcache_find(ct) != NULL) {
 				wait = true;
@@ -393,10 +390,10 @@ static void __exit nf_conntrack_rtcache_fini(void)
 	rtnl_lock();
 
 	/* zap all conntracks with rtcache extension */
-	for_each_net(net)
+	for_each_net (net)
 		nf_ct_iterate_cleanup(net, nf_rtcache_ext_remove, NULL, 0, 0);
 
-	for_each_net(net) {
+	for_each_net (net) {
 		/* .. and make sure they're gone from dying list, too */
 		while (nf_conntrack_rtcache_wait_for_dying(net)) {
 			msleep(200);
