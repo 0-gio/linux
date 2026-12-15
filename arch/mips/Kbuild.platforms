@@ -9,6 +9,7 @@ platforms += cavium-octeon
 platforms += cobalt
 platforms += dec
 platforms += emma
+platforms += fusiv
 platforms += jazz
 platforms += jz4740
 platforms += lantiq

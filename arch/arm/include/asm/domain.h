@@ -78,8 +78,9 @@ static inline void set_domain(unsigned val)
 	} while (0)
 
 #else
-static inline void set_domain(unsigned val) { }
-static inline void modify_domain(unsigned dom, unsigned type)	{ }
+static inline void set_domain(unsigned val __maybe_unused) { }
+static inline void modify_domain(unsigned dom __maybe_unused,
+				 unsigned type __maybe_unused) { }
 #endif
 
 /*

@@ -81,20 +81,27 @@ debug_object_active_state(void *addr, struct debug_obj_descr *descr,
 extern void debug_objects_early_init(void);
 extern void debug_objects_mem_init(void);
 #else
-static inline void
-debug_object_init      (void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_init_on_stack(void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_activate  (void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_deactivate(void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_destroy   (void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_free      (void *addr, struct debug_obj_descr *descr) { }
-static inline void
-debug_object_assert_init(void *addr, struct debug_obj_descr *descr) { }
+static inline void debug_object_init(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_init_on_stack(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_activate(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_deactivate(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_destroy(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_free(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
+static inline void debug_object_assert_init(
+			void *addr __maybe_unused,
+			struct debug_obj_descr *descr __maybe_unused) { }
 
 static inline void debug_objects_early_init(void) { }
 static inline void debug_objects_mem_init(void) { }
@@ -104,7 +111,8 @@ static inline void debug_objects_mem_init(void) { }
 extern void debug_check_no_obj_freed(const void *address, unsigned long size);
 #else
 static inline void
-debug_check_no_obj_freed(const void *address, unsigned long size) { }
+debug_check_no_obj_freed(const void *address __maybe_unused,
+			 unsigned long size __maybe_unused) { }
 #endif
 
 #endif
