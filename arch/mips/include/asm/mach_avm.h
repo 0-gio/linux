@@ -1,26 +1,28 @@
 #ifndef _mach_avm_h_
 #define _mach_avm_h_
 
+#include <linux/err.h>
 #include <linux/kconfig.h>
-#include <linux/mutex.h>
-#if !defined(CONFIG_SOC_GRX500_BOOTCORE)
+#include <asm/ptrace.h>
+#include <spaces.h>
+#if !defined(CONFIG_SOC_TYPE_GRX500_TEP)
 #include <avm/enh/reboot_status.h>
 #endif
+#include <clocksource/intel-gptc-timer.h>
 
 #if defined(CONFIG_LANTIQ)
-#include <lantiq_gptc.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_fpi        = 0x02, /*--- On-Chip Bus ---*/
-    avm_clock_id_usb        = 0x04,
-    avm_clock_id_pci        = 0x08,
-    avm_clock_id_ephy       = 0x10, /*--- Ethernet CLKO ---*/
-    avm_clock_id_ddr        = 0x20, /*--- DDR ---*/
-    avm_clock_id_pp32       = 0x40, /*--- Paketprocessor ---*/
+	avm_clock_id_non = 0x00,
+	avm_clock_id_cpu = 0x01,
+	avm_clock_id_fpi = 0x02, /*--- On-Chip Bus ---*/
+	avm_clock_id_usb = 0x04,
+	avm_clock_id_pci = 0x08,
+	avm_clock_id_ephy = 0x10, /*--- Ethernet CLKO ---*/
+	avm_clock_id_ddr = 0x20, /*--- DDR ---*/
+	avm_clock_id_pp32 = 0x40, /*--- Paketprocessor ---*/
 };
 /*--------------------------------------------------------------------------------*\
  * based on gptc (independent from cpu-clock)
@@ -30,118 +32,81 @@ extern unsigned long grx_get_cycles(void);
 
 extern void show_registers(const struct pt_regs *regs);
 
-#define OPTIMIZE_CYCLE
+#ifdef CONFIG_GRX5_AVM_FRITZ_BOX
+# define OPTIMIZE_CYCLE
+#else
+# undef OPTIMIZE_CYCLE
+#endif
+
 #if defined(OPTIMIZE_CYCLE)
 /*--------------------------------------------------------------------------------*\
- * dirty - aber wir brauchen den Cycle-Timer ohne Umweg ueber Funktion 
+ * dirty - aber wir brauchen den Cycle-Timer ohne Umweg ueber Funktion
 \*--------------------------------------------------------------------------------*/
-#define GPTC_CLKSRC_TIMER3_A        4
-#define GPTC0_ADDR ((void __iomem *)(IO_BASE | GPTC0_BASE_ADDRESS))
-static inline unsigned long avm_get_cycles(void) {
-	return *((volatile unsigned long *)(GPTC0_ADDR + GPTU_CLKSRC_CNT(GPTC_CLKSRC_TIMER3_A)));
+#define GPTC_CLKSRC_TIMER3_A 4
+#define GPTC0_ADDR ((void __iomem *)(IO_BASE | 0x16b00000))
+#define GPTC_CNT(X) (0x28 + (X/2)*0x20 + (X%2)*0x04)
+static inline unsigned long avm_get_cycles(void)
+{
+	return *((volatile unsigned long *)(GPTC0_ADDR + GPTC_CNT(GPTC_CLKSRC_TIMER3_A)));
 }
-#else/*--- #if defined(OPTIMIZE_CYCLE) ---*/
-#define avm_get_cycles()             grx_get_cycles()
-#endif/*--- #else ---*//*--- #if defined(OPTIMIZE_CYCLE) ---*/
+#else /*--- #if defined(OPTIMIZE_CYCLE) ---*/
+#define avm_get_cycles() grx_get_cycles()
+#endif /*--- #else ---*/ /*--- #if defined(OPTIMIZE_CYCLE) ---*/
 
-#define avm_get_cyclefreq()          grx_get_cyclefreq()
+#define avm_get_cyclefreq() grx_get_cyclefreq()
 #define avm_cycles_cpuclock_depend() (0)
 
-/*--------------------------------------------------------------------------------*\
- * nur channel 0 und channel 1
- * ret: Fixpoint (2 Bit Nachkomma)
-\*--------------------------------------------------------------------------------*/
-extern int grx_get_chip_temperature(int channel);
 extern unsigned int lantiq_get_clock(enum _avm_clock_id clock_id);
 
-#define avm_get_clock               lantiq_get_clock
+#define avm_get_clock lantiq_get_clock
 
-#if defined(CONFIG_SOC_GRX500) || defined(CONFIG_SOC_GRX500_BOOTCORE)
+#if defined(CONFIG_SOC_GRX500) || defined(CONFIG_SOC_TYPE_GRX500_TEP)
 #include <linux/avm_hw_config_def.h>
 
-enum _hw_gpio_direction {
-    GPIO_INPUT_PIN  = 0,
-    GPIO_OUTPUT_PIN = 1
-};
+enum _hw_gpio_direction { GPIO_INPUT_PIN = 0, GPIO_OUTPUT_PIN = 1 };
 
 enum _hw_gpio_function {
-    GPIO_PIN              = AVM_DEF_HW_FUNCTION_GPIO_PIN,
-    FUNCTION_PINMUX1      = AVM_DEF_HW_FUNCTION_PINMUX1,
-    FUNCTION_PINMUX2      = AVM_DEF_HW_FUNCTION_PINMUX2,
-    FUNCTION_PINMUX3      = AVM_DEF_HW_FUNCTION_PINMUX3,
-    FUNCTION_PIN_NOCHANGE = AVM_DEF_HW_FUNCTION_PIN_NOCHANGE,
+	GPIO_PIN = AVM_DEF_HW_FUNCTION_GPIO_PIN,
+	FUNCTION_PINMUX1 = AVM_DEF_HW_FUNCTION_PINMUX1,
+	FUNCTION_PINMUX2 = AVM_DEF_HW_FUNCTION_PINMUX2,
+	FUNCTION_PINMUX3 = AVM_DEF_HW_FUNCTION_PINMUX3,
+	FUNCTION_PIN_NOCHANGE = AVM_DEF_HW_FUNCTION_PIN_NOCHANGE,
 };
 
 enum _hw_gpio_config {
-	PINCONF_PARAM_PULLDOWN      = 0,
-	PINCONF_PARAM_PULLUP        = 1,
-	PINCONF_PARAM_OPEN_DRAIN    = 2,
-	PINCONF_PARAM_SLEW_RATE     = 3,
+	PINCONF_PARAM_PULLDOWN = 0,
+	PINCONF_PARAM_PULLUP = 1,
+	PINCONF_PARAM_OPEN_DRAIN = 2,
+	PINCONF_PARAM_SLEW_RATE = 3,
 	PINCONF_PARAM_DRIVE_CURRENT = 4,
-	PINCONF_PARAM_NOCHANGE      = 0xFF
+	PINCONF_PARAM_NOCHANGE = 0xFF
 };
 
-extern int grx_avm_gpio_init(int port, void __iomem *iobase);
-extern unsigned char *grx_avm_gpio_get_membase_and_bit(unsigned int gpio_pin, unsigned int *bit);
-extern int grx_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir);
-extern int grx_avm_gpio_out_bit(unsigned int gpio_pin, int value);
-extern int grx_avm_gpio_in_bit(unsigned int gpio_pin);
-extern enum _hw_gpio_direction grx_avm_gpio_get_dir(unsigned int gpio_pin);
+extern void __iomem *avm_gpio_shim_get_inputreg_and_bit(unsigned int gpio_pin,
+						       int *bit);
+extern int avm_gpio_shim_ctrl(unsigned int gpio_pin,
+			     enum _hw_gpio_function pin_mode,
+			     enum _hw_gpio_direction pin_dir);
+extern int avm_gpio_shim_out_bit(unsigned int gpio_pin, int value);
+extern int avm_gpio_shim_in_bit(unsigned int gpio_pin);
 
-#define avm_gpio_ctrl           grx_avm_gpio_ctrl
-#define avm_gpio_out_bit        grx_avm_gpio_out_bit
-#define avm_gpio_in_bit         grx_avm_gpio_in_bit
+#define avm_gpio_ctrl avm_gpio_shim_ctrl
+#define avm_gpio_out_bit avm_gpio_shim_out_bit
+#define avm_gpio_in_bit avm_gpio_shim_in_bit
+static inline void __iomem *avm_gpio_get_membase_and_bit(unsigned int gpio_pin,
+		int *bit)
+{
+	void __iomem *ret = avm_gpio_shim_get_inputreg_and_bit(gpio_pin, bit);
 
-extern int grx_avm_pinctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode);
-extern int grx_avm_pinctrl_config(unsigned int gpio_pin, enum _hw_gpio_config param, unsigned int set);
-
-extern int grx_avm_pinctrl_init(struct mutex *pmutex, int ports, void __iomem *iobase[]);
-extern void grx_avm_pinctrl_show(void);
-struct seq_file;
-extern int grx_avm_pinctrl_show_gpio(struct seq_file *seq, unsigned int gpio_pin);
-
-enum _hw_gpio_polarity {
-    GPIO_ACTIVE_HIGH = 0,
-    GPIO_ACTIVE_LOW  = 1
-};
-
-enum _hw_gpio_sensitivity {
-    GPIO_LEVEL_SENSITIVE       = 0,
-    GPIO_EDGE_SENSITIVE        = 1,
-    GPIO_BOTH_EDGES_SENSITIVE  = 2
-};
-
-struct _hw_gpio_irqhandle {
-    int enabled;
-    unsigned int mask;
-    unsigned int is_edge, is_both_edges, is_active_low;
-    int delayed_irq;
-    int (*func)(unsigned int mask);
-    struct _hw_gpio_irqhandle *next;
-};
-extern struct _hw_gpio_irqhandle *grx_avm_gpio_request_irq(unsigned int mask, enum _hw_gpio_polarity mode, 
-                                                       enum _hw_gpio_sensitivity edge, int (*handle_func)(unsigned int));
-extern int grx_avm_gpio_enable_irq(struct _hw_gpio_irqhandle *handle);
-extern int grx_avm_gpio_disable_irq(struct _hw_gpio_irqhandle *handle);
-
-#define avm_gpio_request_irq    grx_avm_gpio_request_irq
-#define avm_gpio_enable_irq     grx_avm_gpio_enable_irq
-#define avm_gpio_disable_irq    grx_avm_gpio_disable_irq
-
-/*--------------------------------------------------------------------------------*\
- * GPTU like ifx_... but not the same
-\*--------------------------------------------------------------------------------*/
-extern int grx_gptu_timer_set(unsigned int timer, unsigned int cpu, unsigned int freq, void (*timer_handler)(void *priv), void *priv);
-extern int grx_gptu_timer_free(unsigned int timer);
-extern int grx_gptu_timer_start(unsigned int timer);
-extern int grx_gptu_timer_stop(unsigned int timer);
-
+	return IS_ERR(ret) ? NULL : ret;
+}
 
 /*--------------------------------------------------------------------------------*\
  * collect info about which cpuid use core_x, tc_x and linux-mode
  * (needed for backtrace)
 \*--------------------------------------------------------------------------------*/
-void avm_register_cpuid(char *name, unsigned int cpuid, unsigned int core, unsigned int tc);
+void avm_register_cpuid(char *name, unsigned int cpuid, unsigned int core,
+			unsigned int tc);
 
 /*--------------------------------------------------------------------------------*\
  * Request which (linux-)cpu_id  behind tc/core
@@ -153,7 +118,7 @@ int get_cpuid_by_mt(unsigned int core, unsigned int tc, char **name);
 /*--------------------------------------------------------------------------------*\
  * Request which tc/core behind linux-cpu
  *
- * ret:   0      Linux-OS 
+ * ret:   0      Linux-OS
  *      < 0      invalid CPU_ID
  *      > 0      other
 \*--------------------------------------------------------------------------------*/
@@ -174,73 +139,72 @@ int get_mt_by_cpuid(unsigned int cpu_id, unsigned int *core, unsigned int *tc);
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
-#define AVM_DECT_IO_MAJOR	    227
-#define AVM_USERMAN_MAJOR	    228
-#define KDSLD_USERMAN_MAJOR	    229
-#define AVM_TIATM_MAJOR         230
-#define AVM_EVENT_MAJOR         241
-#define WATCHDOG_MAJOR          242
-#define KDSLD_MAJOR             243
-#define KDSLDPTRACE_MAJOR       244
-#define UBIK_MAJOR              245
-#define DEBUG_TRACE_MAJOR       246
-#define AVM_LED_MAJOR           247
-#define AVM_I2C_MAJOR           248
-#define YAFFS                   249
-#define AVM_AUDIO_MAJOR         250
-#define AVM_NEW_LED_MAJOR       251
-#define AVM_POWER_MAJOR         252
-#define AVM_NET_TRACE_MAJOR     255
-#define AVM_VINAX_MAJOR		    253
-#define AVM_HSK_MAJOR		    254
-#define AVM_ATH_EEPROM		    239
+#define AVM_DECT_IO_MAJOR 227
+#define AVM_USERMAN_MAJOR 228
+#define KDSLD_USERMAN_MAJOR 229
+#define AVM_TIATM_MAJOR 230
+#define AVM_EVENT_MAJOR 241
+#define WATCHDOG_MAJOR 242
+#define KDSLD_MAJOR 243
+#define KDSLDPTRACE_MAJOR 244
+#define UBIK_MAJOR 245
+#define DEBUG_TRACE_MAJOR 246
+#define AVM_LED_MAJOR 247
+#define AVM_I2C_MAJOR 248
+#define YAFFS 249
+#define AVM_AUDIO_MAJOR 250
+#define AVM_NEW_LED_MAJOR 251
+#define AVM_POWER_MAJOR 252
+#define AVM_NET_TRACE_MAJOR 255
+#define AVM_VINAX_MAJOR 253
+#define AVM_HSK_MAJOR 254
+#define AVM_ATH_EEPROM 239
 
 #endif // CONFIG_SOC_GRX500 else
-#endif/*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
 
 /*------------------------------------------------------------------------------------------*\
- * VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN 
+ * VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) ||                \
+	defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) ||          \
+	defined(CONFIG_SOC_QCA956X)
 
-#include <avm_atheros_gpio.h>
-#define avm_gpio_init           ath_avm_gpio_init			/*--- init ath_avm_gpio_init(void) ---*/ 
-#define avm_gpio_ctrl           ath_avm_gpio_ctrl			/*--- int ath_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir) ---*/
-#define avm_gpio_out_bit        ath_avm_gpio_out_bit		/*--- int ath_avm_gpio_out_bit(unsigned int gpio_pin, int value)  ---*/
-#define avm_gpio_in_bit         ath_avm_gpio_in_bit		    /*--- int ath_avm_gpio_in_bit(unsigned int gpio_pin)  ---*/
-#define avm_gpio_in_value       ath_avm_gpio_in_value		/*--- unsigned int ath_avm_gpio_in_value(void)  ---*/
-#define avm_gpio_set_bitmask    ath_avm_gpio_set_bitmask	/*--- void ath_avm_gpio_set_bitmask(unsigned int mask, unsigned int value)  ---*/
-#define avm_gpio_request_irq    ath_avm_gpio_request_irq
-#define avm_gpio_enable_irq     ath_avm_gpio_enable_irq
-#define avm_gpio_disable_irq    ath_avm_gpio_disable_irq
+#include <atheros.h>
+#include <atheros_gpio.h>
+#define avm_gpio_init ath_avm_gpio_init /*--- init ath_avm_gpio_init(void) ---*/
+#define avm_gpio_ctrl                                                          \
+	ath_avm_gpio_ctrl /*--- int ath_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir) ---*/
+#define avm_gpio_out_bit                                                       \
+	ath_avm_gpio_out_bit /*--- int ath_avm_gpio_out_bit(unsigned int gpio_pin, int value)  ---*/
+#define avm_gpio_in_bit                                                        \
+	ath_avm_gpio_in_bit /*--- int ath_avm_gpio_in_bit(unsigned int gpio_pin)  ---*/
+#define avm_gpio_in_value                                                      \
+	ath_avm_gpio_in_value /*--- unsigned int ath_avm_gpio_in_value(void)  ---*/
+#define avm_gpio_set_bitmask                                                   \
+	ath_avm_gpio_set_bitmask /*--- void ath_avm_gpio_set_bitmask(unsigned int mask, unsigned int value)  ---*/
+#define avm_gpio_request_irq ath_avm_gpio_request_irq
+#define avm_gpio_enable_irq ath_avm_gpio_enable_irq
+#define avm_gpio_disable_irq ath_avm_gpio_disable_irq
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_ddr        = 0x02,
-    avm_clock_id_ahb        = 0x04,
-    avm_clock_id_ref        = 0x08,
-    avm_clock_id_peripheral = 0x10,  /*--- Uart ---*/
-    avm_clock_id_wdt        = 0x20
+	avm_clock_id_non = 0x00,
+	avm_clock_id_cpu = 0x01,
+	avm_clock_id_ddr = 0x02,
+	avm_clock_id_ahb = 0x04,
+	avm_clock_id_ref = 0x08,
+	avm_clock_id_peripheral = 0x10 /*--- Uart ---*/
 };
-
-extern unsigned int ath79_get_clock(enum _avm_clock_id id);
-
-#define avm_get_cycles()             get_cycles()
-#define avm_get_cyclefreq()          (avm_get_clock(avm_clock_id_cpu) / 2 )
-#define avm_cycles_cpuclock_depend() (1)
-#define avm_get_clock                ath79_get_clock
+extern unsigned int ath_get_clock(enum _avm_clock_id id);
+#define avm_get_clock ath_get_clock
 
 extern void ath_avm_gpio_dump_registers(const char *prefix);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#ifdef FLASH_ENV_ENTRY_SIZE
-#undef FLASH_ENV_ENTRY_SIZE
-#endif
-#define FLASH_ENV_ENTRY_SIZE        64
+#define MAX_ENV_ENTRY 256
+#define FLASH_ENV_ENTRY_SIZE 64
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_variable(int idx);
@@ -251,77 +215,67 @@ int avm_urlader_env_unset_variable(char *var);
 int avm_urlader_env_defrag(void);
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X)
-void ath79_set_boot_mdio_regs(unsigned int num_vals, uint16_t *vals);
-#endif
-
-/*------------------------------------------------------------------------------------------*\
  * 240-254 char	LOCAL/EXPERIMENTAL USE
  * 240-254 block	LOCAL/EXPERIMENTAL USE
  *         Allocated for local/experimental use.  For devices not
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
-#define AVM_DECT_IO_MAJOR	    227
-#define AVM_USERMAN_MAJOR	    228
-#define KDSLD_USERMAN_MAJOR	    229
-#define AVM_TIATM_MAJOR         230
-#define AVM_EVENT_MAJOR         241
-#define WATCHDOG_MAJOR          242
-#define KDSLD_MAJOR             243
-#define KDSLDPTRACE_MAJOR       244
-#define UBIK_MAJOR              245
-#define DEBUG_TRACE_MAJOR       246
-#define AVM_LED_MAJOR           247
-#define AVM_I2C_MAJOR           248
-#define YAFFS                   249
-#define AVM_AUDIO_MAJOR         250
-#define AVM_NEW_LED_MAJOR       251
-#define AVM_POWER_MAJOR         252
-#define AVM_NET_TRACE_MAJOR     255
-#define AVM_VINAX_MAJOR		    253
-#define AVM_HSK_MAJOR		    254
-#define AVM_ATH_EEPROM		    239
+#define AVM_DECT_IO_MAJOR 227
+#define AVM_USERMAN_MAJOR 228
+#define KDSLD_USERMAN_MAJOR 229
+#define AVM_TIATM_MAJOR 230
+#define AVM_EVENT_MAJOR 241
+#define WATCHDOG_MAJOR 242
+#define KDSLD_MAJOR 243
+#define KDSLDPTRACE_MAJOR 244
+#define UBIK_MAJOR 245
+#define DEBUG_TRACE_MAJOR 246
+#define AVM_LED_MAJOR 247
+#define AVM_I2C_MAJOR 248
+#define YAFFS 249
+#define AVM_AUDIO_MAJOR 250
+#define AVM_NEW_LED_MAJOR 251
+#define AVM_POWER_MAJOR 252
+#define AVM_NET_TRACE_MAJOR 255
+#define AVM_VINAX_MAJOR 253
+#define AVM_HSK_MAJOR 254
+#define AVM_ATH_EEPROM 239
 
 #endif /*--- #if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) ---*/
-
-
-
 
 /*------------------------------------------------------------------------------------------*\
  * IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_MACH_FUSIV
 
-#define default_ikan_lan_xtal    25000000
-#define default_ikan_vdsl_xtal   16328000
-
+#define default_ikan_lan_xtal 25000000
+#define default_ikan_vdsl_xtal 16328000
 
 enum _avm_clock_id {
-    avm_clock_id_non        =  0x00,
-    avm_clock_id_cpu        =  0x01,  /*--- default: 500.000 MHz ---*/
-    avm_clock_id_system     =  0x02,  /*--- default: 166.000 MHz ---*/
-    avm_clock_id_usb        =  0x04,  /*--- default:  12.000 MHz ---*/
-    avm_clock_id_usb2       =  0x08,  /*--- default: 480.000 MHz ---*/
-    avm_clock_id_21xx       =  0x10,  /*--- default: 100.000 MHz ??? ---*/
-    avm_clock_id_ddr        =  0x20,  /*--- default: 333.000 MHz ---*/
-    avm_clock_id_ephy       =  0x80,  /*--- default: 125.000 MHz ---*/
-    avm_clock_id_pci        = 0x100,  /*--- default:  33.000 MHz ---*/
-    avm_clock_id_pci66      = 0x200,  /*--- default:  63.000 MHz ---*/
-    avm_clock_id_ap         = 0x400,  /*--- default: 400.000 MHz ??? ---*/
-    avm_clock_id_bme        = 0x800,  /*--- default: 400.000 MHz ---*/
-    avm_clock_id_fd         = 0x1000,
+	avm_clock_id_non = 0x00,
+	avm_clock_id_cpu = 0x01, /*--- default: 500.000 MHz ---*/
+	avm_clock_id_system = 0x02, /*--- default: 166.000 MHz ---*/
+	avm_clock_id_usb = 0x04, /*--- default:  12.000 MHz ---*/
+	avm_clock_id_usb2 = 0x08, /*--- default: 480.000 MHz ---*/
+	avm_clock_id_21xx = 0x10, /*--- default: 100.000 MHz ??? ---*/
+	avm_clock_id_ddr = 0x20, /*--- default: 333.000 MHz ---*/
+	avm_clock_id_ephy = 0x80, /*--- default: 125.000 MHz ---*/
+	avm_clock_id_pci = 0x100, /*--- default:  33.000 MHz ---*/
+	avm_clock_id_pci66 = 0x200, /*--- default:  63.000 MHz ---*/
+	avm_clock_id_ap = 0x400, /*--- default: 400.000 MHz ??? ---*/
+	avm_clock_id_bme = 0x800, /*--- default: 400.000 MHz ---*/
+	avm_clock_id_fd = 0x1000,
 };
 
 #include <ikan_clk.h>
 
-#define avm_get_clock               ikan_get_clock
+#define avm_get_clock ikan_get_clock
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#define FLASH_ENV_ENTRY_SIZE        64
+#define MAX_ENV_ENTRY 256
+#define FLASH_ENV_ENTRY_SIZE 64
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -337,16 +291,16 @@ int avm_urlader_env_defrag(void);
 #include <asm/mach-fusiv/hw_gpio.h>
 #include <ikan_gpio.h>
 
-#define avm_gpio_init        ikan_gpio_init
-#define avm_gpio_ctrl        ikan_gpio_ctrl
+#define avm_gpio_init ikan_gpio_init
+#define avm_gpio_ctrl ikan_gpio_ctrl
 #define avm_gpio_request_irq ikan_gpio_request_irq
-#define avm_gpio_enable_irq  ikan_gpio_enable_irq
+#define avm_gpio_enable_irq ikan_gpio_enable_irq
 #define avm_gpio_disable_irq ikan_gpio_disable_irq
-#define avm_read_irq_gpio               ikan_read_irq_gpio
-#define avm_gpio_set_delayed_irq_mode   ikan_gpio_set_delayed_irq_mode
-#define avm_gpio_out_bit     ikan_gpio_out_bit
-#define avm_gpio_in_bit      ikan_gpio_in_bit
-#define avm_gpio_in_value    ikan_gpio_in_value
+#define avm_read_irq_gpio ikan_read_irq_gpio
+#define avm_gpio_set_delayed_irq_mode ikan_gpio_set_delayed_irq_mode
+#define avm_gpio_out_bit ikan_gpio_out_bit
+#define avm_gpio_in_bit ikan_gpio_in_bit
+#define avm_gpio_in_value ikan_gpio_in_value
 #define avm_gpio_set_bitmask ikan_gpio_set_bitmask
 
 /*------------------------------------------------------------------------------------------*\
@@ -356,27 +310,27 @@ int avm_urlader_env_defrag(void);
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
-#define AVM_DECT_IO_MAJOR       227
-#define AVM_USERMAN_MAJOR       228
-#define KDSLD_USERMAN_MAJOR     229
-#define AVM_TIATM_MAJOR         230
-#define TFFS_MAJOR              240
-#define AVM_EVENT_MAJOR         241
-#define WATCHDOG_MAJOR          242
-#define KDSLD_MAJOR             243
-#define KDSLDPTRACE_MAJOR       244
-#define UBIK_MAJOR              245
-#define DEBUG_TRACE_MAJOR       246
-#define AVM_LED_MAJOR           247
-#define AVM_I2C_MAJOR           248
-#define YAFFS                   249
-#define AVM_AUDIO_MAJOR         250
-#define AVM_NEW_LED_MAJOR       251
-#define AVM_POWER_MAJOR         252
-#define AVM_NET_TRACE_MAJOR     255
-#define AVM_VINAX_MAJOR         253
-#define AVM_HSK_MAJOR           254
-#define AVM_ATH_EEPROM          239
+#define AVM_DECT_IO_MAJOR 227
+#define AVM_USERMAN_MAJOR 228
+#define KDSLD_USERMAN_MAJOR 229
+#define AVM_TIATM_MAJOR 230
+#define TFFS_MAJOR 240
+#define AVM_EVENT_MAJOR 241
+#define WATCHDOG_MAJOR 242
+#define KDSLD_MAJOR 243
+#define KDSLDPTRACE_MAJOR 244
+#define UBIK_MAJOR 245
+#define DEBUG_TRACE_MAJOR 246
+#define AVM_LED_MAJOR 247
+#define AVM_I2C_MAJOR 248
+#define YAFFS 249
+#define AVM_AUDIO_MAJOR 250
+#define AVM_NEW_LED_MAJOR 251
+#define AVM_POWER_MAJOR 252
+#define AVM_NET_TRACE_MAJOR 255
+#define AVM_VINAX_MAJOR 253
+#define AVM_HSK_MAJOR 254
+#define AVM_ATH_EEPROM 239
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -414,7 +368,6 @@ int avm_urlader_env_defrag(void);
 /*--- #define avm_int_ctrl_irq_pacing_set         ur8int_ctrl_irq_pacing_set ---*/
 /*--- #define avm_nsec_timer                      ur8_nsec_timer ---*/
 
-
 #endif /*--- #ifdef CONFIG_MACH_FUSIV ---*/
 
 /*------------------------------------------------------------------------------------------*\
@@ -431,5 +384,8 @@ int avm_urlader_env_defrag(void);
  *
 \*------------------------------------------------------------------------------------------*/
 
+//Only used as fallback, if location is not stored in device-tree under reserved-memory with compatible 'avm,reboot_string' or with name 'avm_reboot_string'
+#define AVM_REBOOT_STRING_LOCATION (0xa0001000)
+#define AVM_REBOOT_STRING_SIZE 512
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

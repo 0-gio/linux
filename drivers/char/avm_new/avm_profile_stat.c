@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 /**
- * Originalsource im avm_new -Treiber (avm_profile_stat.c)
- * gcc profile_new.c -O3 -Wall -g -ggdb -o profile_new
+ * gcc avm_profile_stat.c -O3 -Wall -g -Iinclude -ggdb -o profile_new
  */
 #if defined(__KERNEL__)
 #pragma GCC push_options
@@ -1246,7 +1245,7 @@ fill_profilecall_lists(struct _profile_codeaddrcallheader **call_list,
 		if (pce) {
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 			if (unlikely(pce->comm[0] == 0) && pce->id_is_pid) {
-				strncpy(pce->comm, pdata->comm,
+				memcpy(pce->comm, pdata->comm,
 					sizeof(pce->comm));
 			}
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
@@ -1491,7 +1490,7 @@ static __u64 fill_profilestat_lists(unsigned int *entries,
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 			(dtm->operation & ID_IS_PID)) {
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(ple->comm, pdata->comm, sizeof(ple->comm));
+			memcpy(ple->comm, pdata->comm, sizeof(ple->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		}
 		DBG_TRC("line=%u:activ_cpus=%u cpu=%u irq_bh=%u curr_id=%u typ=%s act_time=%llu delta=%x: act_total=%u/%u last_total %u/%u %p (%s) id=%d: last_btime=%llx consumption %llx max_consumption %x total=%u/%u last=%u/%u\n",
@@ -2784,7 +2783,7 @@ static int parse_cmdline(int argc, char *argv[])
 }
 
 /**
- * gcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -o profile_stat
+ * gcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -I "include" -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -o profile_new
  * lantiq:
  * crossgcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -DCONFIG_MIPS -DCONFIG_MIPS_MT_SMTC  -o profile_stat
  */

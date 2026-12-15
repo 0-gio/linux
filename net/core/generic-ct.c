@@ -45,7 +45,7 @@ EXPORT_SYMBOL(generic_ct_destroy);
 void __init generic_ct_init(void)
 {
 	generic_ct_cache = kmem_cache_create("generic_ct",
-	                                     sizeof(struct generic_ct),
-	                                     0, SLAB_HWCACHE_ALIGN|SLAB_PANIC,
-	                                     NULL);
+					     sizeof(struct generic_ct),
+					     0, SLAB_HWCACHE_ALIGN | SLAB_PANIC,
+					     NULL);
 }

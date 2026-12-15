@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
-# while generating for scrpn
+# while generating for grx5
 #
 ARCH = mips
 export ARCH
 
-ADD_FILE_PID = scrpn
+ADD_FILE_PID = grx5
 export ADD_FILE_PID
 
-CROSS_COMPILE = mips-buildroot-linux-uclibc-
+CROSS_COMPILE = mips-buildroot-linux-musl-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,7 +35,7 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.scrpn
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.9.grx5
 
 # No variables exported via $(kernelvariables_extra)
 
