@@ -1,6 +1,6 @@
 /* bnx2x_main.c: Broadcom Everest network driver.
  *
- * Copyright (c) 2007-2013 Broadcom Corporation
+ * Copyright (c) 2007-2012 Broadcom Corporation
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -39,6 +39,7 @@
 #include <linux/time.h>
 #include <linux/ethtool.h>
 #include <linux/mii.h>
+#include <linux/if.h>
 #include <linux/if_vlan.h>
 #include <net/ip.h>
 #include <net/ipv6.h>
@@ -59,7 +60,6 @@
 #include "bnx2x_init.h"
 #include "bnx2x_init_ops.h"
 #include "bnx2x_cmn.h"
-#include "bnx2x_vfpf.h"
 #include "bnx2x_dcb.h"
 #include "bnx2x_sp.h"
 
@@ -78,7 +78,7 @@
 /* Time in jiffies before concluding the transmitter is hung */
 #define TX_TIMEOUT		(5*HZ)
 
-static char version[] =
+static char version[] __devinitdata =
 	"Broadcom NetXtreme II 5771x/578xx 10/20-Gigabit Ethernet Driver "
 	DRV_MODULE_NAME " " DRV_MODULE_VERSION " (" DRV_MODULE_RELDATE ")\n";
 
@@ -93,11 +93,15 @@ MODULE_FIRMWARE(FW_FILE_NAME_E1);
 MODULE_FIRMWARE(FW_FILE_NAME_E1H);
 MODULE_FIRMWARE(FW_FILE_NAME_E2);
 
+static int multi_mode = 1;
+module_param(multi_mode, int, 0);
+MODULE_PARM_DESC(multi_mode, " Multi queue mode "
+			     "(0 Disable; 1 Enable (default))");
 
 int num_queues;
 module_param(num_queues, int, 0);
-MODULE_PARM_DESC(num_queues,
-		 " Set number of queues (default is as a number of CPUs)");
+MODULE_PARM_DESC(num_queues, " Number of queues for multi_mode=1"
+				" (default is as a number of CPUs)");
 
 static int disable_tpa;
 module_param(disable_tpa, int, 0);
@@ -105,7 +109,7 @@ MODULE_PARM_DESC(disable_tpa, " Disable the TPA (LRO) feature");
 
 #define INT_MODE_INTx			1
 #define INT_MODE_MSI			2
-int int_mode;
+static int int_mode;
 module_param(int_mode, int, 0);
 MODULE_PARM_DESC(int_mode, " Force interrupt mode other than MSI-X "
 				"(1 INT#x; 2 MSI)");
@@ -126,66 +130,36 @@ MODULE_PARM_DESC(debug, " Default debug msglevel");
 
 struct workqueue_struct *bnx2x_wq;
 
-struct bnx2x_mac_vals {
-	u32 xmac_addr;
-	u32 xmac_val;
-	u32 emac_addr;
-	u32 emac_val;
-	u32 umac_addr;
-	u32 umac_val;
-	u32 bmac_addr;
-	u32 bmac_val[2];
-};
-
 enum bnx2x_board_type {
 	BCM57710 = 0,
 	BCM57711,
 	BCM57711E,
 	BCM57712,
 	BCM57712_MF,
-	BCM57712_VF,
 	BCM57800,
 	BCM57800_MF,
-	BCM57800_VF,
 	BCM57810,
 	BCM57810_MF,
-	BCM57810_VF,
-	BCM57840_4_10,
-	BCM57840_2_20,
-	BCM57840_MF,
-	BCM57840_VF,
-	BCM57811,
-	BCM57811_MF,
-	BCM57840_O,
-	BCM57840_MFO,
-	BCM57811_VF
+	BCM57840,
+	BCM57840_MF
 };
 
 /* indexed by board_type, above */
 static struct {
 	char *name;
-} board_info[] = {
-	[BCM57710]	= { "Broadcom NetXtreme II BCM57710 10 Gigabit PCIe [Everest]" },
-	[BCM57711]	= { "Broadcom NetXtreme II BCM57711 10 Gigabit PCIe" },
-	[BCM57711E]	= { "Broadcom NetXtreme II BCM57711E 10 Gigabit PCIe" },
-	[BCM57712]	= { "Broadcom NetXtreme II BCM57712 10 Gigabit Ethernet" },
-	[BCM57712_MF]	= { "Broadcom NetXtreme II BCM57712 10 Gigabit Ethernet Multi Function" },
-	[BCM57712_VF]	= { "Broadcom NetXtreme II BCM57712 10 Gigabit Ethernet Virtual Function" },
-	[BCM57800]	= { "Broadcom NetXtreme II BCM57800 10 Gigabit Ethernet" },
-	[BCM57800_MF]	= { "Broadcom NetXtreme II BCM57800 10 Gigabit Ethernet Multi Function" },
-	[BCM57800_VF]	= { "Broadcom NetXtreme II BCM57800 10 Gigabit Ethernet Virtual Function" },
-	[BCM57810]	= { "Broadcom NetXtreme II BCM57810 10 Gigabit Ethernet" },
-	[BCM57810_MF]	= { "Broadcom NetXtreme II BCM57810 10 Gigabit Ethernet Multi Function" },
-	[BCM57810_VF]	= { "Broadcom NetXtreme II BCM57810 10 Gigabit Ethernet Virtual Function" },
-	[BCM57840_4_10]	= { "Broadcom NetXtreme II BCM57840 10 Gigabit Ethernet" },
-	[BCM57840_2_20]	= { "Broadcom NetXtreme II BCM57840 20 Gigabit Ethernet" },
-	[BCM57840_MF]	= { "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet Multi Function" },
-	[BCM57840_VF]	= { "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet Virtual Function" },
-	[BCM57811]	= { "Broadcom NetXtreme II BCM57811 10 Gigabit Ethernet" },
-	[BCM57811_MF]	= { "Broadcom NetXtreme II BCM57811 10 Gigabit Ethernet Multi Function" },
-	[BCM57840_O]	= { "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet" },
-	[BCM57840_MFO]	= { "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet Multi Function" },
-	[BCM57811_VF]	= { "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet Virtual Function" }
+} board_info[] __devinitdata = {
+	{ "Broadcom NetXtreme II BCM57710 10 Gigabit PCIe [Everest]" },
+	{ "Broadcom NetXtreme II BCM57711 10 Gigabit PCIe" },
+	{ "Broadcom NetXtreme II BCM57711E 10 Gigabit PCIe" },
+	{ "Broadcom NetXtreme II BCM57712 10 Gigabit Ethernet" },
+	{ "Broadcom NetXtreme II BCM57712 10 Gigabit Ethernet Multi Function" },
+	{ "Broadcom NetXtreme II BCM57800 10 Gigabit Ethernet" },
+	{ "Broadcom NetXtreme II BCM57800 10 Gigabit Ethernet Multi Function" },
+	{ "Broadcom NetXtreme II BCM57810 10 Gigabit Ethernet" },
+	{ "Broadcom NetXtreme II BCM57810 10 Gigabit Ethernet Multi Function" },
+	{ "Broadcom NetXtreme II BCM57840 10/20 Gigabit Ethernet" },
+	{ "Broadcom NetXtreme II BCM57840 10/20 Gigabit "
+						"Ethernet Multi Function"}
 };
 
 #ifndef PCI_DEVICE_ID_NX2_57710
@@ -203,17 +177,11 @@ static struct {
 #ifndef PCI_DEVICE_ID_NX2_57712_MF
 #define PCI_DEVICE_ID_NX2_57712_MF	CHIP_NUM_57712_MF
 #endif
-#ifndef PCI_DEVICE_ID_NX2_57712_VF
-#define PCI_DEVICE_ID_NX2_57712_VF	CHIP_NUM_57712_VF
-#endif
 #ifndef PCI_DEVICE_ID_NX2_57800
 #define PCI_DEVICE_ID_NX2_57800		CHIP_NUM_57800
 #endif
 #ifndef PCI_DEVICE_ID_NX2_57800_MF
 #define PCI_DEVICE_ID_NX2_57800_MF	CHIP_NUM_57800_MF
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57800_VF
-#define PCI_DEVICE_ID_NX2_57800_VF	CHIP_NUM_57800_VF
 #endif
 #ifndef PCI_DEVICE_ID_NX2_57810
 #define PCI_DEVICE_ID_NX2_57810		CHIP_NUM_57810
@@ -221,59 +189,24 @@ static struct {
 #ifndef PCI_DEVICE_ID_NX2_57810_MF
 #define PCI_DEVICE_ID_NX2_57810_MF	CHIP_NUM_57810_MF
 #endif
-#ifndef PCI_DEVICE_ID_NX2_57840_O
-#define PCI_DEVICE_ID_NX2_57840_O	CHIP_NUM_57840_OBSOLETE
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57810_VF
-#define PCI_DEVICE_ID_NX2_57810_VF	CHIP_NUM_57810_VF
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57840_4_10
-#define PCI_DEVICE_ID_NX2_57840_4_10	CHIP_NUM_57840_4_10
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57840_2_20
-#define PCI_DEVICE_ID_NX2_57840_2_20	CHIP_NUM_57840_2_20
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57840_MFO
-#define PCI_DEVICE_ID_NX2_57840_MFO	CHIP_NUM_57840_MF_OBSOLETE
+#ifndef PCI_DEVICE_ID_NX2_57840
+#define PCI_DEVICE_ID_NX2_57840		CHIP_NUM_57840
 #endif
 #ifndef PCI_DEVICE_ID_NX2_57840_MF
 #define PCI_DEVICE_ID_NX2_57840_MF	CHIP_NUM_57840_MF
 #endif
-#ifndef PCI_DEVICE_ID_NX2_57840_VF
-#define PCI_DEVICE_ID_NX2_57840_VF	CHIP_NUM_57840_VF
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57811
-#define PCI_DEVICE_ID_NX2_57811		CHIP_NUM_57811
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57811_MF
-#define PCI_DEVICE_ID_NX2_57811_MF	CHIP_NUM_57811_MF
-#endif
-#ifndef PCI_DEVICE_ID_NX2_57811_VF
-#define PCI_DEVICE_ID_NX2_57811_VF	CHIP_NUM_57811_VF
-#endif
-
 static DEFINE_PCI_DEVICE_TABLE(bnx2x_pci_tbl) = {
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57710), BCM57710 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57711), BCM57711 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57711E), BCM57711E },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57712), BCM57712 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57712_MF), BCM57712_MF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57712_VF), BCM57712_VF },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57800), BCM57800 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57800_MF), BCM57800_MF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57800_VF), BCM57800_VF },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57810), BCM57810 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57810_MF), BCM57810_MF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_O), BCM57840_O },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_4_10), BCM57840_4_10 },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_2_20), BCM57840_2_20 },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57810_VF), BCM57810_VF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_MFO), BCM57840_MFO },
+	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840), BCM57840 },
 	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_MF), BCM57840_MF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57840_VF), BCM57840_VF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57811), BCM57811 },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57811_MF), BCM57811_MF },
-	{ PCI_VDEVICE(BROADCOM, PCI_DEVICE_ID_NX2_57811_VF), BCM57811_VF },
 	{ 0 }
 };
 
@@ -287,15 +220,15 @@ static LIST_HEAD(bnx2x_prev_list);
 * General service functions
 ****************************************************************************/
 
-static void __storm_memset_dma_mapping(struct bnx2x *bp,
+static inline void __storm_memset_dma_mapping(struct bnx2x *bp,
 				       u32 addr, dma_addr_t mapping)
 {
 	REG_WR(bp,  addr, U64_LO(mapping));
 	REG_WR(bp,  addr + 4, U64_HI(mapping));
 }
 
-static void storm_memset_spq_addr(struct bnx2x *bp,
-				  dma_addr_t mapping, u16 abs_fid)
+static inline void storm_memset_spq_addr(struct bnx2x *bp,
+					 dma_addr_t mapping, u16 abs_fid)
 {
 	u32 addr = XSEM_REG_FAST_MEMORY +
 			XSTORM_SPQ_PAGE_BASE_OFFSET(abs_fid);
@@ -303,8 +236,8 @@ static void storm_memset_spq_addr(struct bnx2x *bp,
 	__storm_memset_dma_mapping(bp, addr, mapping);
 }
 
-static void storm_memset_vf_to_pf(struct bnx2x *bp, u16 abs_fid,
-				  u16 pf_id)
+static inline void storm_memset_vf_to_pf(struct bnx2x *bp, u16 abs_fid,
+					 u16 pf_id)
 {
 	REG_WR8(bp, BAR_XSTRORM_INTMEM + XSTORM_VF_TO_PF_OFFSET(abs_fid),
 		pf_id);
@@ -316,8 +249,8 @@ static void storm_memset_vf_to_pf(struct bnx2x *bp, u16 abs_fid,
 		pf_id);
 }
 
-static void storm_memset_func_en(struct bnx2x *bp, u16 abs_fid,
-				 u8 enable)
+static inline void storm_memset_func_en(struct bnx2x *bp, u16 abs_fid,
+					u8 enable)
 {
 	REG_WR8(bp, BAR_XSTRORM_INTMEM + XSTORM_FUNC_EN_OFFSET(abs_fid),
 		enable);
@@ -329,8 +262,8 @@ static void storm_memset_func_en(struct bnx2x *bp, u16 abs_fid,
 		enable);
 }
 
-static void storm_memset_eq_data(struct bnx2x *bp,
-				 struct event_ring_data *eq_data,
+static inline void storm_memset_eq_data(struct bnx2x *bp,
+				struct event_ring_data *eq_data,
 				u16 pfid)
 {
 	size_t size = sizeof(struct event_ring_data);
@@ -340,8 +273,8 @@ static void storm_memset_eq_data(struct bnx2x *bp,
 	__storm_memset_struct(bp, addr, size, (u32 *)eq_data);
 }
 
-static void storm_memset_eq_prod(struct bnx2x *bp, u16 eq_prod,
-				 u16 pfid)
+static inline void storm_memset_eq_prod(struct bnx2x *bp, u16 eq_prod,
+					u16 pfid)
 {
 	u32 addr = BAR_CSTRORM_INTMEM + CSTORM_EVENT_RING_PROD_OFFSET(pfid);
 	REG_WR16(bp, addr, eq_prod);
@@ -376,7 +309,8 @@ static u32 bnx2x_reg_rd_ind(struct bnx2x *bp, u32 addr)
 #define DMAE_DP_DST_PCI		"pci dst_addr [%x:%08x]"
 #define DMAE_DP_DST_NONE	"dst_addr [none]"
 
-void bnx2x_dp_dmae(struct bnx2x *bp, struct dmae_command *dmae, int msglvl)
+static void bnx2x_dp_dmae(struct bnx2x *bp, struct dmae_command *dmae,
+			  int msglvl)
 {
 	u32 src_type = dmae->opcode & DMAE_COMMAND_SRC;
 
@@ -434,6 +368,7 @@ void bnx2x_dp_dmae(struct bnx2x *bp, struct dmae_command *dmae, int msglvl)
 			   dmae->comp_val);
 		break;
 	}
+
 }
 
 /* copy command into DMAE command memory and set DMAE command go */
@@ -485,7 +420,7 @@ u32 bnx2x_dmae_opcode(struct bnx2x *bp, u8 src_type, u8 dst_type,
 	return opcode;
 }
 
-void bnx2x_prep_dmae_with_comp(struct bnx2x *bp,
+static void bnx2x_prep_dmae_with_comp(struct bnx2x *bp,
 				      struct dmae_command *dmae,
 				      u8 src_type, u8 dst_type)
 {
@@ -501,8 +436,9 @@ void bnx2x_prep_dmae_with_comp(struct bnx2x *bp,
 	dmae->comp_val = DMAE_COMP_VAL;
 }
 
-/* issue a dmae command over the init-channel and wait for completion */
-int bnx2x_issue_dmae_with_comp(struct bnx2x *bp, struct dmae_command *dmae)
+/* issue a dmae command over the init-channel and wailt for completion */
+static int bnx2x_issue_dmae_with_comp(struct bnx2x *bp,
+				      struct dmae_command *dmae)
 {
 	u32 *wb_comp = bnx2x_sp(bp, wb_comp);
 	int cnt = CHIP_REV_IS_SLOW(bp) ? (400000) : 4000;
@@ -570,6 +506,8 @@ void bnx2x_write_dmae(struct bnx2x *bp, dma_addr_t dma_addr, u32 dst_addr,
 	dmae.dst_addr_hi = 0;
 	dmae.len = len32;
 
+	bnx2x_dp_dmae(bp, &dmae, BNX2X_MSG_OFF);
+
 	/* issue the command and wait for completion */
 	bnx2x_issue_dmae_with_comp(bp, &dmae);
 }
@@ -602,6 +540,8 @@ void bnx2x_read_dmae(struct bnx2x *bp, u32 src_addr, u32 len32)
 	dmae.dst_addr_hi = U64_HI(bnx2x_sp_mapping(bp, wb_data));
 	dmae.len = len32;
 
+	bnx2x_dp_dmae(bp, &dmae, BNX2X_MSG_OFF);
+
 	/* issue the command and wait for completion */
 	bnx2x_issue_dmae_with_comp(bp, &dmae);
 }
@@ -621,6 +561,27 @@ static void bnx2x_write_dmae_phys_len(struct bnx2x *bp, dma_addr_t phys_addr,
 
 	bnx2x_write_dmae(bp, phys_addr + offset, addr + offset, len);
 }
+
+/* used only for slowpath so not inlined */
+static void bnx2x_wb_wr(struct bnx2x *bp, int reg, u32 val_hi, u32 val_lo)
+{
+	u32 wb_write[2];
+
+	wb_write[0] = val_hi;
+	wb_write[1] = val_lo;
+	REG_WR_DMAE(bp, reg, wb_write, 2);
+}
+
+#ifdef USE_WB_RD
+static u64 bnx2x_wb_rd(struct bnx2x *bp, int reg)
+{
+	u32 wb_data[2];
+
+	REG_RD_DMAE(bp, reg, wb_data, 2);
+
+	return HILO_U64(wb_data[0], wb_data[1]);
+}
+#endif
 
 static int bnx2x_mc_assert(struct bnx2x *bp)
 {
@@ -780,16 +741,12 @@ void bnx2x_fw_dump_lvl(struct bnx2x *bp, const char *lvl)
 	printk("%s" "begin fw dump (mark 0x%x)\n", lvl, mark);
 
 	printk("%s", lvl);
-
-	/* dump buffer after the mark */
 	for (offset = mark; offset <= trace_shmem_base; offset += 0x8*4) {
 		for (word = 0; word < 8; word++)
 			data[word] = htonl(REG_RD(bp, offset + 4*word));
 		data[8] = 0x0;
 		pr_cont("%s", (char *)data);
 	}
-
-	/* dump buffer before the mark */
 	for (offset = addr + 4; offset <= mark; offset += 0x8*4) {
 		for (word = 0; word < 8; word++)
 			data[word] = htonl(REG_RD(bp, offset + 4*word));
@@ -799,76 +756,12 @@ void bnx2x_fw_dump_lvl(struct bnx2x *bp, const char *lvl)
 	printk("%s" "end of fw dump\n", lvl);
 }
 
-static void bnx2x_fw_dump(struct bnx2x *bp)
+static inline void bnx2x_fw_dump(struct bnx2x *bp)
 {
 	bnx2x_fw_dump_lvl(bp, KERN_ERR);
 }
 
-static void bnx2x_hc_int_disable(struct bnx2x *bp)
-{
-	int port = BP_PORT(bp);
-	u32 addr = port ? HC_REG_CONFIG_1 : HC_REG_CONFIG_0;
-	u32 val = REG_RD(bp, addr);
-
-	/* in E1 we must use only PCI configuration space to disable
-	 * MSI/MSIX capablility
-	 * It's forbitten to disable IGU_PF_CONF_MSI_MSIX_EN in HC block
-	 */
-	if (CHIP_IS_E1(bp)) {
-		/* Since IGU_PF_CONF_MSI_MSIX_EN still always on
-		 * Use mask register to prevent from HC sending interrupts
-		 * after we exit the function
-		 */
-		REG_WR(bp, HC_REG_INT_MASK + port*4, 0);
-
-		val &= ~(HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
-			 HC_CONFIG_0_REG_INT_LINE_EN_0 |
-			 HC_CONFIG_0_REG_ATTN_BIT_EN_0);
-	} else
-		val &= ~(HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
-			 HC_CONFIG_0_REG_MSI_MSIX_INT_EN_0 |
-			 HC_CONFIG_0_REG_INT_LINE_EN_0 |
-			 HC_CONFIG_0_REG_ATTN_BIT_EN_0);
-
-	DP(NETIF_MSG_IFDOWN,
-	   "write %x to HC %d (addr 0x%x)\n",
-	   val, port, addr);
-
-	/* flush all outstanding writes */
-	mmiowb();
-
-	REG_WR(bp, addr, val);
-	if (REG_RD(bp, addr) != val)
-		BNX2X_ERR("BUG! proper val not read from IGU!\n");
-}
-
-static void bnx2x_igu_int_disable(struct bnx2x *bp)
-{
-	u32 val = REG_RD(bp, IGU_REG_PF_CONFIGURATION);
-
-	val &= ~(IGU_PF_CONF_MSI_MSIX_EN |
-		 IGU_PF_CONF_INT_LINE_EN |
-		 IGU_PF_CONF_ATTN_BIT_EN);
-
-	DP(NETIF_MSG_IFDOWN, "write %x to IGU\n", val);
-
-	/* flush all outstanding writes */
-	mmiowb();
-
-	REG_WR(bp, IGU_REG_PF_CONFIGURATION, val);
-	if (REG_RD(bp, IGU_REG_PF_CONFIGURATION) != val)
-		BNX2X_ERR("BUG! proper val not read from IGU!\n");
-}
-
-static void bnx2x_int_disable(struct bnx2x *bp)
-{
-	if (bp->common.int_block == INT_BLOCK_HC)
-		bnx2x_hc_int_disable(bp);
-	else
-		bnx2x_igu_int_disable(bp);
-}
-
-void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
+void bnx2x_panic_dump(struct bnx2x *bp)
 {
 	int i;
 	u16 j;
@@ -878,8 +771,6 @@ void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
 	u16 start = 0, end = 0;
 	u8 cos;
 #endif
-	if (disable_int)
-		bnx2x_int_disable(bp);
 
 	bp->stats_state = STATS_STATE_DISABLED;
 	bp->eth_stats.unrecoverable_error++;
@@ -947,7 +838,7 @@ void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
 		/* Tx */
 		for_each_cos_in_tx_queue(fp, cos)
 		{
-			txdata = *fp->txdata_ptr[cos];
+			txdata = fp->txdata[cos];
 			BNX2X_ERR("fp%d: tx_pkt_prod(0x%x)  tx_pkt_cons(0x%x)  tx_bd_prod(0x%x)  tx_bd_cons(0x%x)  *tx_cons_sb(0x%x)\n",
 				  i, txdata.tx_pkt_prod,
 				  txdata.tx_pkt_cons, txdata.tx_bd_prod,
@@ -960,9 +851,10 @@ void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
 
 		/* host sb data */
 
+#ifdef BCM_CNIC
 		if (IS_FCOE_FP(fp))
 			continue;
-
+#endif
 		BNX2X_ERR("     run indexes (");
 		for (j = 0; j < HC_SB_MAX_SM; j++)
 			pr_cont("0x%x%s",
@@ -1025,20 +917,9 @@ void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
 	}
 
 #ifdef BNX2X_STOP_ON_ERROR
-
-	/* event queue */
-	for (i = 0; i < NUM_EQ_DESC; i++) {
-		u32 *data = (u32 *)&bp->eq_ring[i].message.data;
-
-		BNX2X_ERR("event queue [%d]: header: opcode %d, error %d\n",
-			  i, bp->eq_ring[i].message.opcode,
-			  bp->eq_ring[i].message.error);
-		BNX2X_ERR("data: %x %x %x\n", data[0], data[1], data[2]);
-	}
-
 	/* Rings */
 	/* Rx */
-	for_each_valid_rx_queue(bp, i) {
+	for_each_rx_queue(bp, i) {
 		struct bnx2x_fastpath *fp = &bp->fp[i];
 
 		start = RX_BD(le16_to_cpu(*fp->rx_cons_sb) - 10);
@@ -1072,10 +953,10 @@ void bnx2x_panic_dump(struct bnx2x *bp, bool disable_int)
 	}
 
 	/* Tx */
-	for_each_valid_tx_queue(bp, i) {
+	for_each_tx_queue(bp, i) {
 		struct bnx2x_fastpath *fp = &bp->fp[i];
 		for_each_cos_in_tx_queue(fp, cos) {
-			struct bnx2x_fp_txdata *txdata = fp->txdata_ptr[cos];
+			struct bnx2x_fp_txdata *txdata = &fp->txdata[cos];
 
 			start = TX_BD(le16_to_cpu(*txdata->tx_cons_sb) - 10);
 			end = TX_BD(le16_to_cpu(*txdata->tx_cons_sb) + 245);
@@ -1195,8 +1076,8 @@ static void bnx2x_pbf_pN_cmd_flushed(struct bnx2x *bp,
 	   poll_count-cur_cnt, FLR_WAIT_INTERVAL, regs->pN);
 }
 
-static u32 bnx2x_flr_clnup_reg_poll(struct bnx2x *bp, u32 reg,
-				    u32 expected, u32 poll_count)
+static inline u32 bnx2x_flr_clnup_reg_poll(struct bnx2x *bp, u32 reg,
+				     u32 expected, u32 poll_count)
 {
 	u32 cur_cnt = poll_count;
 	u32 val;
@@ -1207,8 +1088,8 @@ static u32 bnx2x_flr_clnup_reg_poll(struct bnx2x *bp, u32 reg,
 	return val;
 }
 
-int bnx2x_flr_clnup_poll_hw_counter(struct bnx2x *bp, u32 reg,
-				    char *msg, u32 poll_cnt)
+static inline int bnx2x_flr_clnup_poll_hw_counter(struct bnx2x *bp, u32 reg,
+						  char *msg, u32 poll_cnt)
 {
 	u32 val = bnx2x_flr_clnup_reg_poll(bp, reg, 0, poll_cnt);
 	if (val != 0) {
@@ -1218,8 +1099,7 @@ int bnx2x_flr_clnup_poll_hw_counter(struct bnx2x *bp, u32 reg,
 	return 0;
 }
 
-/* Common routines with VF FLR cleanup */
-u32 bnx2x_flr_clnup_poll_count(struct bnx2x *bp)
+static u32 bnx2x_flr_clnup_poll_count(struct bnx2x *bp)
 {
 	/* adjust polling timeout */
 	if (CHIP_REV_IS_EMUL(bp))
@@ -1231,7 +1111,7 @@ u32 bnx2x_flr_clnup_poll_count(struct bnx2x *bp)
 	return FLR_POLL_CNT;
 }
 
-void bnx2x_tx_hw_flushed(struct bnx2x *bp, u32 poll_count)
+static void bnx2x_tx_hw_flushed(struct bnx2x *bp, u32 poll_count)
 {
 	struct pbf_pN_cmd_regs cmd_regs[] = {
 		{0, (CHIP_IS_E3B0(bp)) ?
@@ -1306,9 +1186,10 @@ void bnx2x_tx_hw_flushed(struct bnx2x *bp, u32 poll_count)
 	(((index) << SDM_OP_GEN_AGG_VECT_IDX_SHIFT) & SDM_OP_GEN_AGG_VECT_IDX)
 
 
-int bnx2x_send_final_clnup(struct bnx2x *bp, u8 clnup_func, u32 poll_cnt)
+static inline int bnx2x_send_final_clnup(struct bnx2x *bp, u8 clnup_func,
+					 u32 poll_cnt)
 {
-	u32 op_gen_command = 0;
+	struct sdm_op_gen op_gen = {0};
 
 	u32 comp_addr = BAR_CSTRORM_INTMEM +
 			CSTORM_FINAL_CLEANUP_COMPLETE_OFFSET(clnup_func);
@@ -1319,20 +1200,19 @@ int bnx2x_send_final_clnup(struct bnx2x *bp, u8 clnup_func, u32 poll_cnt)
 		return 1;
 	}
 
-	op_gen_command |= OP_GEN_PARAM(XSTORM_AGG_INT_FINAL_CLEANUP_INDEX);
-	op_gen_command |= OP_GEN_TYPE(XSTORM_AGG_INT_FINAL_CLEANUP_COMP_TYPE);
-	op_gen_command |= OP_GEN_AGG_VECT(clnup_func);
-	op_gen_command |= 1 << SDM_OP_GEN_AGG_VECT_IDX_VALID_SHIFT;
+	op_gen.command |= OP_GEN_PARAM(XSTORM_AGG_INT_FINAL_CLEANUP_INDEX);
+	op_gen.command |= OP_GEN_TYPE(XSTORM_AGG_INT_FINAL_CLEANUP_COMP_TYPE);
+	op_gen.command |= OP_GEN_AGG_VECT(clnup_func);
+	op_gen.command |= 1 << SDM_OP_GEN_AGG_VECT_IDX_VALID_SHIFT;
 
 	DP(BNX2X_MSG_SP, "sending FW Final cleanup\n");
-	REG_WR(bp, XSDM_REG_OPERATION_GEN, op_gen_command);
+	REG_WR(bp, XSDM_REG_OPERATION_GEN, op_gen.command);
 
 	if (bnx2x_flr_clnup_reg_poll(bp, comp_addr, 1, poll_cnt) != 1) {
 		BNX2X_ERR("FW final cleanup did not succeed\n");
 		DP(BNX2X_MSG_SP, "At timeout completion address contained %x\n",
 		   (REG_RD(bp, comp_addr)));
-		bnx2x_panic();
-		return 1;
+		ret = 1;
 	}
 	/* Zero completion for nxt FLR */
 	REG_WR(bp, comp_addr, 0);
@@ -1340,11 +1220,16 @@ int bnx2x_send_final_clnup(struct bnx2x *bp, u8 clnup_func, u32 poll_cnt)
 	return ret;
 }
 
-u8 bnx2x_is_pcie_pending(struct pci_dev *dev)
+static inline u8 bnx2x_is_pcie_pending(struct pci_dev *dev)
 {
+	int pos;
 	u16 status;
 
-	pcie_capability_read_word(dev, PCI_EXP_DEVSTA, &status);
+	pos = pci_pcie_cap(dev);
+	if (!pos)
+		return false;
+
+	pci_read_config_word(dev, pos + PCI_EXP_DEVSTA, &status);
 	return status & PCI_EXP_DEVSTA_TRPND;
 }
 
@@ -1476,17 +1361,14 @@ static void bnx2x_hc_int_enable(struct bnx2x *bp)
 	int port = BP_PORT(bp);
 	u32 addr = port ? HC_REG_CONFIG_1 : HC_REG_CONFIG_0;
 	u32 val = REG_RD(bp, addr);
-	bool msix = (bp->flags & USING_MSIX_FLAG) ? true : false;
-	bool single_msix = (bp->flags & USING_SINGLE_MSIX_FLAG) ? true : false;
-	bool msi = (bp->flags & USING_MSI_FLAG) ? true : false;
+	int msix = (bp->flags & USING_MSIX_FLAG) ? 1 : 0;
+	int msi = (bp->flags & USING_MSI_FLAG) ? 1 : 0;
 
 	if (msix) {
 		val &= ~(HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
 			 HC_CONFIG_0_REG_INT_LINE_EN_0);
 		val |= (HC_CONFIG_0_REG_MSI_MSIX_INT_EN_0 |
 			HC_CONFIG_0_REG_ATTN_BIT_EN_0);
-		if (single_msix)
-			val |= HC_CONFIG_0_REG_SINGLE_ISR_EN_0;
 	} else if (msi) {
 		val &= ~HC_CONFIG_0_REG_INT_LINE_EN_0;
 		val |= (HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
@@ -1543,47 +1425,35 @@ static void bnx2x_hc_int_enable(struct bnx2x *bp)
 static void bnx2x_igu_int_enable(struct bnx2x *bp)
 {
 	u32 val;
-	bool msix = (bp->flags & USING_MSIX_FLAG) ? true : false;
-	bool single_msix = (bp->flags & USING_SINGLE_MSIX_FLAG) ? true : false;
-	bool msi = (bp->flags & USING_MSI_FLAG) ? true : false;
+	int msix = (bp->flags & USING_MSIX_FLAG) ? 1 : 0;
+	int msi = (bp->flags & USING_MSI_FLAG) ? 1 : 0;
 
 	val = REG_RD(bp, IGU_REG_PF_CONFIGURATION);
 
 	if (msix) {
 		val &= ~(IGU_PF_CONF_INT_LINE_EN |
 			 IGU_PF_CONF_SINGLE_ISR_EN);
-		val |= (IGU_PF_CONF_MSI_MSIX_EN |
+		val |= (IGU_PF_CONF_FUNC_EN |
+			IGU_PF_CONF_MSI_MSIX_EN |
 			IGU_PF_CONF_ATTN_BIT_EN);
-
-		if (single_msix)
-			val |= IGU_PF_CONF_SINGLE_ISR_EN;
 	} else if (msi) {
 		val &= ~IGU_PF_CONF_INT_LINE_EN;
-		val |= (IGU_PF_CONF_MSI_MSIX_EN |
+		val |= (IGU_PF_CONF_FUNC_EN |
+			IGU_PF_CONF_MSI_MSIX_EN |
 			IGU_PF_CONF_ATTN_BIT_EN |
 			IGU_PF_CONF_SINGLE_ISR_EN);
 	} else {
 		val &= ~IGU_PF_CONF_MSI_MSIX_EN;
-		val |= (IGU_PF_CONF_INT_LINE_EN |
+		val |= (IGU_PF_CONF_FUNC_EN |
+			IGU_PF_CONF_INT_LINE_EN |
 			IGU_PF_CONF_ATTN_BIT_EN |
 			IGU_PF_CONF_SINGLE_ISR_EN);
 	}
-
-	/* Clean previous status - need to configure igu prior to ack*/
-	if ((!msix) || single_msix) {
-		REG_WR(bp, IGU_REG_PF_CONFIGURATION, val);
-		bnx2x_ack_int(bp);
-	}
-
-	val |= IGU_PF_CONF_FUNC_EN;
 
 	DP(NETIF_MSG_IFUP, "write 0x%x to IGU  mode %s\n",
 	   val, (msix ? "MSI-X" : (msi ? "MSI" : "INTx")));
 
 	REG_WR(bp, IGU_REG_PF_CONFIGURATION, val);
-
-	if (val & IGU_PF_CONF_INT_LINE_EN)
-		pci_intx(bp->pdev, true);
 
 	barrier();
 
@@ -1611,6 +1481,71 @@ void bnx2x_int_enable(struct bnx2x *bp)
 		bnx2x_igu_int_enable(bp);
 }
 
+static void bnx2x_hc_int_disable(struct bnx2x *bp)
+{
+	int port = BP_PORT(bp);
+	u32 addr = port ? HC_REG_CONFIG_1 : HC_REG_CONFIG_0;
+	u32 val = REG_RD(bp, addr);
+
+	/*
+	 * in E1 we must use only PCI configuration space to disable
+	 * MSI/MSIX capablility
+	 * It's forbitten to disable IGU_PF_CONF_MSI_MSIX_EN in HC block
+	 */
+	if (CHIP_IS_E1(bp)) {
+		/*  Since IGU_PF_CONF_MSI_MSIX_EN still always on
+		 *  Use mask register to prevent from HC sending interrupts
+		 *  after we exit the function
+		 */
+		REG_WR(bp, HC_REG_INT_MASK + port*4, 0);
+
+		val &= ~(HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
+			 HC_CONFIG_0_REG_INT_LINE_EN_0 |
+			 HC_CONFIG_0_REG_ATTN_BIT_EN_0);
+	} else
+		val &= ~(HC_CONFIG_0_REG_SINGLE_ISR_EN_0 |
+			 HC_CONFIG_0_REG_MSI_MSIX_INT_EN_0 |
+			 HC_CONFIG_0_REG_INT_LINE_EN_0 |
+			 HC_CONFIG_0_REG_ATTN_BIT_EN_0);
+
+	DP(NETIF_MSG_IFDOWN,
+	   "write %x to HC %d (addr 0x%x)\n",
+	   val, port, addr);
+
+	/* flush all outstanding writes */
+	mmiowb();
+
+	REG_WR(bp, addr, val);
+	if (REG_RD(bp, addr) != val)
+		BNX2X_ERR("BUG! proper val not read from IGU!\n");
+}
+
+static void bnx2x_igu_int_disable(struct bnx2x *bp)
+{
+	u32 val = REG_RD(bp, IGU_REG_PF_CONFIGURATION);
+
+	val &= ~(IGU_PF_CONF_MSI_MSIX_EN |
+		 IGU_PF_CONF_INT_LINE_EN |
+		 IGU_PF_CONF_ATTN_BIT_EN);
+
+	DP(NETIF_MSG_IFDOWN, "write %x to IGU\n", val);
+
+	/* flush all outstanding writes */
+	mmiowb();
+
+	REG_WR(bp, IGU_REG_PF_CONFIGURATION, val);
+	if (REG_RD(bp, IGU_REG_PF_CONFIGURATION) != val)
+		BNX2X_ERR("BUG! proper val not read from IGU!\n");
+}
+
+void bnx2x_int_disable(struct bnx2x *bp)
+{
+	if (bp->common.int_block == INT_BLOCK_HC)
+		bnx2x_hc_int_disable(bp);
+	else
+		bnx2x_igu_int_disable(bp);
+}
+
 void bnx2x_int_disable_sync(struct bnx2x *bp, int disable_hw)
 {
 	int msix = (bp->flags & USING_MSIX_FLAG) ? 1 : 0;
@@ -1624,8 +1559,9 @@ void bnx2x_int_disable_sync(struct bnx2x *bp, int disable_hw)
 	if (msix) {
 		synchronize_irq(bp->msix_table[0].vector);
 		offset = 1;
-		if (CNIC_SUPPORT(bp))
-			offset++;
+#ifdef BCM_CNIC
+		offset++;
+#endif
 		for_each_eth_queue(bp, i)
 			synchronize_irq(bp->msix_table[offset++].vector);
 	} else
@@ -1687,7 +1623,7 @@ static bool bnx2x_trylock_hw_lock(struct bnx2x *bp, u32 resource)
  * Returns the recovery leader resource id according to the engine this function
  * belongs to. Currently only only 2 engines is supported.
  */
-static int bnx2x_get_leader_lock_resource(struct bnx2x *bp)
+static inline int bnx2x_get_leader_lock_resource(struct bnx2x *bp)
 {
 	if (BP_PATH(bp))
 		return HW_LOCK_RESOURCE_RECOVERY_LEADER_1;
@@ -1696,37 +1632,20 @@ static int bnx2x_get_leader_lock_resource(struct bnx2x *bp)
 }
 
 /**
- * bnx2x_trylock_leader_lock- try to acquire a leader lock.
+ * bnx2x_trylock_leader_lock- try to aquire a leader lock.
  *
  * @bp: driver handle
  *
- * Tries to acquire a leader lock for current engine.
+ * Tries to aquire a leader lock for cuurent engine.
  */
-static bool bnx2x_trylock_leader_lock(struct bnx2x *bp)
+static inline bool bnx2x_trylock_leader_lock(struct bnx2x *bp)
 {
 	return bnx2x_trylock_hw_lock(bp, bnx2x_get_leader_lock_resource(bp));
 }
 
+#ifdef BCM_CNIC
 static void bnx2x_cnic_cfc_comp(struct bnx2x *bp, int cid, u8 err);
-
-/* schedule the sp task and mark that interrupt occurred (runs from ISR) */
-static int bnx2x_schedule_sp_task(struct bnx2x *bp)
-{
-	/* Set the interrupt occurred bit for the sp-task to recognize it
-	 * must ack the interrupt and transition according to the IGU
-	 * state machine.
-	 */
-	atomic_set(&bp->interrupt_occurred, 1);
-
-	/* The sp_task must execute only after this bit
-	 * is set, otherwise we will get out of sync and miss all
-	 * further interrupts. Hence, the barrier.
-	 */
-	smp_wmb();
-
-	/* schedule sp_task to workqueue */
-	return queue_delayed_work(bnx2x_wq, &bp->sp_task, 0);
-}
+#endif
 
 void bnx2x_sp_event(struct bnx2x_fastpath *fp, union eth_rx_cqe *rr_cqe)
 {
@@ -1734,19 +1653,12 @@ void bnx2x_sp_event(struct bnx2x_fastpath *fp, union eth_rx_cqe *rr_cqe)
 	int cid = SW_CID(rr_cqe->ramrod_cqe.conn_and_cmd_data);
 	int command = CQE_CMD(rr_cqe->ramrod_cqe.conn_and_cmd_data);
 	enum bnx2x_queue_cmd drv_cmd = BNX2X_Q_CMD_MAX;
-	struct bnx2x_queue_sp_obj *q_obj = &bnx2x_sp_obj(bp, fp).q_obj;
+	struct bnx2x_queue_sp_obj *q_obj = &fp->q_obj;
 
 	DP(BNX2X_MSG_SP,
 	   "fp %d  cid %d  got ramrod #%d  state is %x  type is %d\n",
 	   fp->index, cid, command, bp->state,
 	   rr_cqe->ramrod_cqe.ramrod_type);
-
-	/* If cid is within VF range, replace the slowpath object with the
-	 * one corresponding to this VF
-	 */
-	if (cid >= BNX2X_FIRST_VF_CID  &&
-	    cid < BNX2X_FIRST_VF_CID + BNX2X_VF_CIDS)
-		bnx2x_iov_set_queue_sp_obj(bp, cid, &q_obj);
 
 	switch (command) {
 	case (RAMROD_CMD_ID_ETH_CLIENT_UPDATE):
@@ -1799,8 +1711,6 @@ void bnx2x_sp_event(struct bnx2x_fastpath *fp, union eth_rx_cqe *rr_cqe)
 #else
 		return;
 #endif
-	/* SRIOV: reschedule any 'in_progress' operations */
-	bnx2x_iov_sp_event(bp, cid, true);
 
 	smp_mb__before_atomic_inc();
 	atomic_inc(&bp->cq_spq_left);
@@ -1809,28 +1719,16 @@ void bnx2x_sp_event(struct bnx2x_fastpath *fp, union eth_rx_cqe *rr_cqe)
 
 	DP(BNX2X_MSG_SP, "bp->cq_spq_left %x\n", atomic_read(&bp->cq_spq_left));
 
-	if ((drv_cmd == BNX2X_Q_CMD_UPDATE) && (IS_FCOE_FP(fp)) &&
-	    (!!test_bit(BNX2X_AFEX_FCOE_Q_UPDATE_PENDING, &bp->sp_state))) {
-		/* if Q update ramrod is completed for last Q in AFEX vif set
-		 * flow, then ACK MCP at the end
-		 *
-		 * mark pending ACK to MCP bit.
-		 * prevent case that both bits are cleared.
-		 * At the end of load/unload driver checks that
-		 * sp_state is cleared, and this order prevents
-		 * races
-		 */
-		smp_mb__before_clear_bit();
-		set_bit(BNX2X_AFEX_PENDING_VIFSET_MCP_ACK, &bp->sp_state);
-		wmb();
-		clear_bit(BNX2X_AFEX_FCOE_Q_UPDATE_PENDING, &bp->sp_state);
-		smp_mb__after_clear_bit();
-
-		/* schedule the sp task as mcp ack is required */
-		bnx2x_schedule_sp_task(bp);
-	}
-
 	return;
+}
+
+void bnx2x_update_rx_prod(struct bnx2x *bp, struct bnx2x_fastpath *fp,
+			u16 bd_prod, u16 rx_comp_prod, u16 rx_sge_prod)
+{
+	u32 start = BAR_USTRORM_INTMEM + fp->ustorm_rx_prods_offset;
+
+	bnx2x_update_rx_prod_gen(bp, fp, bd_prod, rx_comp_prod, rx_sge_prod,
+				 start);
 }
 
 irqreturn_t bnx2x_interrupt(int irq, void *dev_instance)
@@ -1856,40 +1754,37 @@ irqreturn_t bnx2x_interrupt(int irq, void *dev_instance)
 	for_each_eth_queue(bp, i) {
 		struct bnx2x_fastpath *fp = &bp->fp[i];
 
-		mask = 0x2 << (fp->index + CNIC_SUPPORT(bp));
+		mask = 0x2 << (fp->index + CNIC_PRESENT);
 		if (status & mask) {
 			/* Handle Rx or Tx according to SB id */
 			prefetch(fp->rx_cons_sb);
 			for_each_cos_in_tx_queue(fp, cos)
-				prefetch(fp->txdata_ptr[cos]->tx_cons_sb);
+				prefetch(fp->txdata[cos].tx_cons_sb);
 			prefetch(&fp->sb_running_index[SM_RX_ID]);
 			napi_schedule(&bnx2x_fp(bp, fp->index, napi));
 			status &= ~mask;
 		}
 	}
 
-	if (CNIC_SUPPORT(bp)) {
-		mask = 0x2;
-		if (status & (mask | 0x1)) {
-			struct cnic_ops *c_ops = NULL;
+#ifdef BCM_CNIC
+	mask = 0x2;
+	if (status & (mask | 0x1)) {
+		struct cnic_ops *c_ops = NULL;
 
+		if (likely(bp->state == BNX2X_STATE_OPEN)) {
 			rcu_read_lock();
 			c_ops = rcu_dereference(bp->cnic_ops);
-			if (c_ops && (bp->cnic_eth_dev.drv_state &
-				      CNIC_DRV_STATE_HANDLES_IRQ))
+			if (c_ops)
 				c_ops->cnic_handler(bp->cnic_data, NULL);
 			rcu_read_unlock();
-
-			status &= ~mask;
 		}
+
+		status &= ~mask;
 	}
+#endif
 
 	if (unlikely(status & 0x1)) {
-
-		/* schedule sp task to perform default status block work, ack
-		 * attentions and enable interrupts.
-		 */
-		bnx2x_schedule_sp_task(bp);
+		queue_delayed_work(bnx2x_wq, &bp->sp_task, 0);
 
 		status &= ~0x1;
 		if (!status)
@@ -2173,39 +2068,40 @@ int bnx2x_set_gpio_int(struct bnx2x *bp, int gpio_num, u32 mode, u8 port)
 	return 0;
 }
 
-static int bnx2x_set_spio(struct bnx2x *bp, int spio, u32 mode)
+static int bnx2x_set_spio(struct bnx2x *bp, int spio_num, u32 mode)
 {
+	u32 spio_mask = (1 << spio_num);
 	u32 spio_reg;
 
-	/* Only 2 SPIOs are configurable */
-	if ((spio != MISC_SPIO_SPIO4) && (spio != MISC_SPIO_SPIO5)) {
-		BNX2X_ERR("Invalid SPIO 0x%x\n", spio);
+	if ((spio_num < MISC_REGISTERS_SPIO_4) ||
+	    (spio_num > MISC_REGISTERS_SPIO_7)) {
+		BNX2X_ERR("Invalid SPIO %d\n", spio_num);
 		return -EINVAL;
 	}
 
 	bnx2x_acquire_hw_lock(bp, HW_LOCK_RESOURCE_SPIO);
 	/* read SPIO and mask except the float bits */
-	spio_reg = (REG_RD(bp, MISC_REG_SPIO) & MISC_SPIO_FLOAT);
+	spio_reg = (REG_RD(bp, MISC_REG_SPIO) & MISC_REGISTERS_SPIO_FLOAT);
 
 	switch (mode) {
-	case MISC_SPIO_OUTPUT_LOW:
-		DP(NETIF_MSG_HW, "Set SPIO 0x%x -> output low\n", spio);
+	case MISC_REGISTERS_SPIO_OUTPUT_LOW:
+		DP(NETIF_MSG_HW, "Set SPIO %d -> output low\n", spio_num);
 		/* clear FLOAT and set CLR */
-		spio_reg &= ~(spio << MISC_SPIO_FLOAT_POS);
-		spio_reg |=  (spio << MISC_SPIO_CLR_POS);
+		spio_reg &= ~(spio_mask << MISC_REGISTERS_SPIO_FLOAT_POS);
+		spio_reg |=  (spio_mask << MISC_REGISTERS_SPIO_CLR_POS);
 		break;
 
-	case MISC_SPIO_OUTPUT_HIGH:
-		DP(NETIF_MSG_HW, "Set SPIO 0x%x -> output high\n", spio);
+	case MISC_REGISTERS_SPIO_OUTPUT_HIGH:
+		DP(NETIF_MSG_HW, "Set SPIO %d -> output high\n", spio_num);
 		/* clear FLOAT and set SET */
-		spio_reg &= ~(spio << MISC_SPIO_FLOAT_POS);
-		spio_reg |=  (spio << MISC_SPIO_SET_POS);
+		spio_reg &= ~(spio_mask << MISC_REGISTERS_SPIO_FLOAT_POS);
+		spio_reg |=  (spio_mask << MISC_REGISTERS_SPIO_SET_POS);
 		break;
 
-	case MISC_SPIO_INPUT_HI_Z:
-		DP(NETIF_MSG_HW, "Set SPIO 0x%x -> input\n", spio);
+	case MISC_REGISTERS_SPIO_INPUT_HI_Z:
+		DP(NETIF_MSG_HW, "Set SPIO %d -> input\n", spio_num);
 		/* set FLOAT */
-		spio_reg |= (spio << MISC_SPIO_FLOAT_POS);
+		spio_reg |= (spio_mask << MISC_REGISTERS_SPIO_FLOAT_POS);
 		break;
 
 	default:
@@ -2244,25 +2140,22 @@ void bnx2x_calc_fc_adv(struct bnx2x *bp)
 	}
 }
 
-static void bnx2x_set_requested_fc(struct bnx2x *bp)
+u8 bnx2x_initial_phy_init(struct bnx2x *bp, int load_mode)
 {
-	/* Initialize link parameters structure variables
-	 * It is recommended to turn off RX FC for jumbo frames
-	 *  for better performance
-	 */
-	if (CHIP_IS_E1x(bp) && (bp->dev->mtu > 5000))
-		bp->link_params.req_fc_auto_adv = BNX2X_FLOW_CTRL_TX;
-	else
-		bp->link_params.req_fc_auto_adv = BNX2X_FLOW_CTRL_BOTH;
-}
-
-int bnx2x_initial_phy_init(struct bnx2x *bp, int load_mode)
-{
-	int rc, cfx_idx = bnx2x_get_link_cfg_idx(bp);
-	u16 req_line_speed = bp->link_params.req_line_speed[cfx_idx];
-
 	if (!BP_NOMCP(bp)) {
-		bnx2x_set_requested_fc(bp);
+		u8 rc;
+		int cfx_idx = bnx2x_get_link_cfg_idx(bp);
+		u16 req_line_speed = bp->link_params.req_line_speed[cfx_idx];
+		/*
+		 * Initialize link parameters structure variables
+		 * It is recommended to turn off RX FC for jumbo frames
+		 * for better performance
+		 */
+		if (CHIP_IS_E1x(bp) && (bp->dev->mtu > 5000))
+			bp->link_params.req_fc_auto_adv = BNX2X_FLOW_CTRL_TX;
+		else
+			bp->link_params.req_fc_auto_adv = BNX2X_FLOW_CTRL_BOTH;
+
 		bnx2x_acquire_phy_lock(bp);
 
 		if (load_mode == LOAD_DIAG) {
@@ -2280,22 +2173,17 @@ int bnx2x_initial_phy_init(struct bnx2x *bp, int load_mode)
 			}
 		}
 
-		if (load_mode == LOAD_LOOPBACK_EXT) {
-			struct link_params *lp = &bp->link_params;
-			lp->loopback_mode = LOOPBACK_EXT;
-		}
-
 		rc = bnx2x_phy_init(&bp->link_params, &bp->link_vars);
 
 		bnx2x_release_phy_lock(bp);
 
 		bnx2x_calc_fc_adv(bp);
 
-		if (bp->link_vars.link_up) {
+		if (CHIP_REV_IS_SLOW(bp) && bp->link_vars.link_up) {
 			bnx2x_stats_handle(bp, STATS_EVENT_LINK_UP);
 			bnx2x_link_report(bp);
-		}
-		queue_delayed_work(bnx2x_wq, &bp->period_task, 0);
+		} else
+			queue_delayed_work(bnx2x_wq, &bp->period_task, 0);
 		bp->link_params.req_line_speed[cfx_idx] = req_line_speed;
 		return rc;
 	}
@@ -2307,6 +2195,7 @@ void bnx2x_link_set(struct bnx2x *bp)
 {
 	if (!BP_NOMCP(bp)) {
 		bnx2x_acquire_phy_lock(bp);
+		bnx2x_link_reset(&bp->link_params, &bp->link_vars, 1);
 		bnx2x_phy_init(&bp->link_params, &bp->link_vars);
 		bnx2x_release_phy_lock(bp);
 
@@ -2319,17 +2208,10 @@ static void bnx2x__link_reset(struct bnx2x *bp)
 {
 	if (!BP_NOMCP(bp)) {
 		bnx2x_acquire_phy_lock(bp);
-		bnx2x_lfa_reset(&bp->link_params, &bp->link_vars);
+		bnx2x_link_reset(&bp->link_params, &bp->link_vars, 1);
 		bnx2x_release_phy_lock(bp);
 	} else
 		BNX2X_ERR("Bootcode is missing - can not reset link\n");
-}
-
-void bnx2x_force_link_reset(struct bnx2x *bp)
-{
-	bnx2x_acquire_phy_lock(bp);
-	bnx2x_link_reset(&bp->link_params, &bp->link_vars, 1);
-	bnx2x_release_phy_lock(bp);
 }
 
 u8 bnx2x_link_test(struct bnx2x *bp, u8 is_serdes)
@@ -2347,6 +2229,40 @@ u8 bnx2x_link_test(struct bnx2x *bp, u8 is_serdes)
 	return rc;
 }
 
+static void bnx2x_init_port_minmax(struct bnx2x *bp)
+{
+	u32 r_param = bp->link_vars.line_speed / 8;
+	u32 fair_periodic_timeout_usec;
+	u32 t_fair;
+
+	memset(&(bp->cmng.rs_vars), 0,
+	       sizeof(struct rate_shaping_vars_per_port));
+	memset(&(bp->cmng.fair_vars), 0, sizeof(struct fairness_vars_per_port));
+
+	/* 100 usec in SDM ticks = 25 since each tick is 4 usec */
+	bp->cmng.rs_vars.rs_periodic_timeout = RS_PERIODIC_TIMEOUT_USEC / 4;
+
+	/* this is the threshold below which no timer arming will occur
+	   1.25 coefficient is for the threshold to be a little bigger
+	   than the real time, to compensate for timer in-accuracy */
+	bp->cmng.rs_vars.rs_threshold =
+				(RS_PERIODIC_TIMEOUT_USEC * r_param * 5) / 4;
+
+	/* resolution of fairness timer */
+	fair_periodic_timeout_usec = QM_ARB_BYTES / r_param;
+	/* for 10G it is 1000usec. for 1G it is 10000usec. */
+	t_fair = T_FAIR_COEF / bp->link_vars.line_speed;
+
+	/* this is the threshold below which we won't arm the timer anymore */
+	bp->cmng.fair_vars.fair_threshold = QM_ARB_BYTES;
+
+	/* we multiply by 1e3/8 to get bytes/msec.
+	   We don't want the credits to pass a credit
+	   of the t_fair*FAIR_MEM (algorithm resolution) */
+	bp->cmng.fair_vars.upper_bound = r_param * t_fair * FAIR_MEM;
+	/* since each tick is 4 usec */
+	bp->cmng.fair_vars.fairness_timeout = fair_periodic_timeout_usec / 4;
+}
 
 /* Calculates the sum of vn_min_rates.
    It's needed for further normalizing of the min_rates.
@@ -2357,12 +2273,12 @@ u8 bnx2x_link_test(struct bnx2x *bp, u8 is_serdes)
      In the later case fainess algorithm should be deactivated.
      If not all min_rates are zero then those that are zeroes will be set to 1.
  */
-static void bnx2x_calc_vn_min(struct bnx2x *bp,
-				      struct cmng_init_input *input)
+static void bnx2x_calc_vn_weight_sum(struct bnx2x *bp)
 {
 	int all_zero = 1;
 	int vn;
 
+	bp->vn_weight_sum = 0;
 	for (vn = VN_0; vn < BP_MAX_VN_NUM(bp); vn++) {
 		u32 vn_cfg = bp->mf_config[vn];
 		u32 vn_min_rate = ((vn_cfg & FUNC_MF_CFG_MIN_BW_MASK) >>
@@ -2370,55 +2286,105 @@ static void bnx2x_calc_vn_min(struct bnx2x *bp,
 
 		/* Skip hidden vns */
 		if (vn_cfg & FUNC_MF_CFG_FUNC_HIDE)
-			vn_min_rate = 0;
+			continue;
+
 		/* If min rate is zero - set it to 1 */
-		else if (!vn_min_rate)
+		if (!vn_min_rate)
 			vn_min_rate = DEF_MIN_RATE;
 		else
 			all_zero = 0;
 
-		input->vnic_min_rate[vn] = vn_min_rate;
+		bp->vn_weight_sum += vn_min_rate;
 	}
 
 	/* if ETS or all min rates are zeros - disable fairness */
 	if (BNX2X_IS_ETS_ENABLED(bp)) {
-		input->flags.cmng_enables &=
+		bp->cmng.flags.cmng_enables &=
 					~CMNG_FLAGS_PER_PORT_FAIRNESS_VN;
 		DP(NETIF_MSG_IFUP, "Fairness will be disabled due to ETS\n");
 	} else if (all_zero) {
-		input->flags.cmng_enables &=
+		bp->cmng.flags.cmng_enables &=
 					~CMNG_FLAGS_PER_PORT_FAIRNESS_VN;
-		DP(NETIF_MSG_IFUP,
-		   "All MIN values are zeroes fairness will be disabled\n");
+		DP(NETIF_MSG_IFUP, "All MIN values are zeroes"
+		   "  fairness will be disabled\n");
 	} else
-		input->flags.cmng_enables |=
+		bp->cmng.flags.cmng_enables |=
 					CMNG_FLAGS_PER_PORT_FAIRNESS_VN;
 }
 
-static void bnx2x_calc_vn_max(struct bnx2x *bp, int vn,
-				    struct cmng_init_input *input)
+static void bnx2x_init_vn_minmax(struct bnx2x *bp, int vn)
 {
-	u16 vn_max_rate;
+	struct rate_shaping_vars_per_vn m_rs_vn;
+	struct fairness_vars_per_vn m_fair_vn;
 	u32 vn_cfg = bp->mf_config[vn];
+	int func = func_by_vn(bp, vn);
+	u16 vn_min_rate, vn_max_rate;
+	int i;
 
-	if (vn_cfg & FUNC_MF_CFG_FUNC_HIDE)
+	/* If function is hidden - set min and max to zeroes */
+	if (vn_cfg & FUNC_MF_CFG_FUNC_HIDE) {
+		vn_min_rate = 0;
 		vn_max_rate = 0;
-	else {
+
+	} else {
 		u32 maxCfg = bnx2x_extract_max_cfg(bp, vn_cfg);
 
-		if (IS_MF_SI(bp)) {
+		vn_min_rate = ((vn_cfg & FUNC_MF_CFG_MIN_BW_MASK) >>
+				FUNC_MF_CFG_MIN_BW_SHIFT) * 100;
+		/* If fairness is enabled (not all min rates are zeroes) and
+		   if current min rate is zero - set it to 1.
+		   This is a requirement of the algorithm. */
+		if (bp->vn_weight_sum && (vn_min_rate == 0))
+			vn_min_rate = DEF_MIN_RATE;
+
+		if (IS_MF_SI(bp))
 			/* maxCfg in percents of linkspeed */
 			vn_max_rate = (bp->link_vars.line_speed * maxCfg) / 100;
-		} else /* SD modes */
+		else
 			/* maxCfg is absolute in 100Mb units */
 			vn_max_rate = maxCfg * 100;
 	}
 
-	DP(NETIF_MSG_IFUP, "vn %d: vn_max_rate %d\n", vn, vn_max_rate);
+	DP(NETIF_MSG_IFUP,
+	   "func %d: vn_min_rate %d  vn_max_rate %d  vn_weight_sum %d\n",
+	   func, vn_min_rate, vn_max_rate, bp->vn_weight_sum);
 
-	input->vnic_max_rate[vn] = vn_max_rate;
+	memset(&m_rs_vn, 0, sizeof(struct rate_shaping_vars_per_vn));
+	memset(&m_fair_vn, 0, sizeof(struct fairness_vars_per_vn));
+
+	/* global vn counter - maximal Mbps for this vn */
+	m_rs_vn.vn_counter.rate = vn_max_rate;
+
+	/* quota - number of bytes transmitted in this period */
+	m_rs_vn.vn_counter.quota =
+				(vn_max_rate * RS_PERIODIC_TIMEOUT_USEC) / 8;
+
+	if (bp->vn_weight_sum) {
+		/* credit for each period of the fairness algorithm:
+		   number of bytes in T_FAIR (the vn share the port rate).
+		   vn_weight_sum should not be larger than 10000, thus
+		   T_FAIR_COEF / (8 * vn_weight_sum) will always be greater
+		   than zero */
+		m_fair_vn.vn_credit_delta =
+			max_t(u32, (vn_min_rate * (T_FAIR_COEF /
+						   (8 * bp->vn_weight_sum))),
+			      (bp->cmng.fair_vars.fair_threshold +
+							MIN_ABOVE_THRESH));
+		DP(NETIF_MSG_IFUP, "m_fair_vn.vn_credit_delta %d\n",
+		   m_fair_vn.vn_credit_delta);
+	}
+
+	/* Store it to internal memory */
+	for (i = 0; i < sizeof(struct rate_shaping_vars_per_vn)/4; i++)
+		REG_WR(bp, BAR_XSTRORM_INTMEM +
+		       XSTORM_RATE_SHAPING_PER_VN_VARS_OFFSET(func) + i * 4,
+		       ((u32 *)(&m_rs_vn))[i]);
+
+	for (i = 0; i < sizeof(struct fairness_vars_per_vn)/4; i++)
+		REG_WR(bp, BAR_XSTRORM_INTMEM +
+		       XSTORM_FAIRNESS_PER_VN_VARS_OFFSET(func) + i * 4,
+		       ((u32 *)(&m_fair_vn))[i]);
 }
-
 
 static int bnx2x_get_cmng_fns_mode(struct bnx2x *bp)
 {
@@ -2457,77 +2423,44 @@ void bnx2x_read_mf_cfg(struct bnx2x *bp)
 		bp->mf_config[vn] =
 			MF_CFG_RD(bp, func_mf_config[func].config);
 	}
-	if (bp->mf_config[BP_VN(bp)] & FUNC_MF_CFG_FUNC_DISABLED) {
-		DP(NETIF_MSG_IFUP, "mf_cfg function disabled\n");
-		bp->flags |= MF_FUNC_DIS;
-	} else {
-		DP(NETIF_MSG_IFUP, "mf_cfg function enabled\n");
-		bp->flags &= ~MF_FUNC_DIS;
-	}
 }
 
 static void bnx2x_cmng_fns_init(struct bnx2x *bp, u8 read_cfg, u8 cmng_type)
 {
-	struct cmng_init_input input;
-	memset(&input, 0, sizeof(struct cmng_init_input));
-
-	input.port_rate = bp->link_vars.line_speed;
 
 	if (cmng_type == CMNG_FNS_MINMAX) {
 		int vn;
+
+		/* clear cmng_enables */
+		bp->cmng.flags.cmng_enables = 0;
 
 		/* read mf conf from shmem */
 		if (read_cfg)
 			bnx2x_read_mf_cfg(bp);
 
+		/* Init rate shaping and fairness contexts */
+		bnx2x_init_port_minmax(bp);
+
 		/* vn_weight_sum and enable fairness if not 0 */
-		bnx2x_calc_vn_min(bp, &input);
+		bnx2x_calc_vn_weight_sum(bp);
 
 		/* calculate and set min-max rate for each vn */
 		if (bp->port.pmf)
 			for (vn = VN_0; vn < BP_MAX_VN_NUM(bp); vn++)
-				bnx2x_calc_vn_max(bp, vn, &input);
+				bnx2x_init_vn_minmax(bp, vn);
 
 		/* always enable rate shaping and fairness */
-		input.flags.cmng_enables |=
+		bp->cmng.flags.cmng_enables |=
 					CMNG_FLAGS_PER_PORT_RATE_SHAPING_VN;
-
-		bnx2x_init_cmng(&input, &bp->cmng);
+		if (!bp->vn_weight_sum)
+			DP(NETIF_MSG_IFUP, "All MIN values are zeroes"
+				   "  fairness will be disabled\n");
 		return;
 	}
 
 	/* rate shaping and fairness are disabled */
 	DP(NETIF_MSG_IFUP,
 	   "rate shaping and fairness are disabled\n");
-}
-
-static void storm_memset_cmng(struct bnx2x *bp,
-			      struct cmng_init *cmng,
-			      u8 port)
-{
-	int vn;
-	size_t size = sizeof(struct cmng_struct_per_port);
-
-	u32 addr = BAR_XSTRORM_INTMEM +
-			XSTORM_CMNG_PER_PORT_VARS_OFFSET(port);
-
-	__storm_memset_struct(bp, addr, size, (u32 *)&cmng->port);
-
-	for (vn = VN_0; vn < BP_MAX_VN_NUM(bp); vn++) {
-		int func = func_by_vn(bp, vn);
-
-		addr = BAR_XSTRORM_INTMEM +
-		       XSTORM_RATE_SHAPING_PER_VN_VARS_OFFSET(func);
-		size = sizeof(struct rate_shaping_vars_per_vn);
-		__storm_memset_struct(bp, addr, size,
-				      (u32 *)&cmng->vnic.vnic_max_rate[vn]);
-
-		addr = BAR_XSTRORM_INTMEM +
-		       XSTORM_FAIRNESS_PER_VN_VARS_OFFSET(func);
-		size = sizeof(struct fairness_vars_per_vn);
-		__storm_memset_struct(bp, addr, size,
-				      (u32 *)&cmng->vnic.vnic_min_rate[vn]);
-	}
 }
 
 /* This function is called upon link interrupt */
@@ -2589,233 +2522,17 @@ void bnx2x__link_status_update(struct bnx2x *bp)
 		return;
 
 	/* read updated dcb configuration */
-	if (IS_PF(bp)) {
-		bnx2x_dcbx_pmf_update(bp);
-		bnx2x_link_status_update(&bp->link_params, &bp->link_vars);
-		if (bp->link_vars.link_up)
-			bnx2x_stats_handle(bp, STATS_EVENT_LINK_UP);
-		else
-			bnx2x_stats_handle(bp, STATS_EVENT_STOP);
-			/* indicate link status */
-		bnx2x_link_report(bp);
+	bnx2x_dcbx_pmf_update(bp);
 
-	} else { /* VF */
-		bp->port.supported[0] |= (SUPPORTED_10baseT_Half |
-					  SUPPORTED_10baseT_Full |
-					  SUPPORTED_100baseT_Half |
-					  SUPPORTED_100baseT_Full |
-					  SUPPORTED_1000baseT_Full |
-					  SUPPORTED_2500baseX_Full |
-					  SUPPORTED_10000baseT_Full |
-					  SUPPORTED_TP |
-					  SUPPORTED_FIBRE |
-					  SUPPORTED_Autoneg |
-					  SUPPORTED_Pause |
-					  SUPPORTED_Asym_Pause);
-		bp->port.advertising[0] = bp->port.supported[0];
+	bnx2x_link_status_update(&bp->link_params, &bp->link_vars);
 
-		bp->link_params.bp = bp;
-		bp->link_params.port = BP_PORT(bp);
-		bp->link_params.req_duplex[0] = DUPLEX_FULL;
-		bp->link_params.req_flow_ctrl[0] = BNX2X_FLOW_CTRL_NONE;
-		bp->link_params.req_line_speed[0] = SPEED_10000;
-		bp->link_params.speed_cap_mask[0] = 0x7f0000;
-		bp->link_params.switch_cfg = SWITCH_CFG_10G;
-		bp->link_vars.mac_type = MAC_TYPE_BMAC;
-		bp->link_vars.line_speed = SPEED_10000;
-		bp->link_vars.link_status =
-			(LINK_STATUS_LINK_UP |
-			 LINK_STATUS_SPEED_AND_DUPLEX_10GTFD);
-		bp->link_vars.link_up = 1;
-		bp->link_vars.duplex = DUPLEX_FULL;
-		bp->link_vars.flow_ctrl = BNX2X_FLOW_CTRL_NONE;
-		__bnx2x_link_report(bp);
+	if (bp->link_vars.link_up)
 		bnx2x_stats_handle(bp, STATS_EVENT_LINK_UP);
-	}
-}
+	else
+		bnx2x_stats_handle(bp, STATS_EVENT_STOP);
 
-static int bnx2x_afex_func_update(struct bnx2x *bp, u16 vifid,
-				  u16 vlan_val, u8 allowed_prio)
-{
-	struct bnx2x_func_state_params func_params = {NULL};
-	struct bnx2x_func_afex_update_params *f_update_params =
-		&func_params.params.afex_update;
-
-	func_params.f_obj = &bp->func_obj;
-	func_params.cmd = BNX2X_F_CMD_AFEX_UPDATE;
-
-	/* no need to wait for RAMROD completion, so don't
-	 * set RAMROD_COMP_WAIT flag
-	 */
-
-	f_update_params->vif_id = vifid;
-	f_update_params->afex_default_vlan = vlan_val;
-	f_update_params->allowed_priorities = allowed_prio;
-
-	/* if ramrod can not be sent, response to MCP immediately */
-	if (bnx2x_func_state_change(bp, &func_params) < 0)
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_VIFSET_ACK, 0);
-
-	return 0;
-}
-
-static int bnx2x_afex_handle_vif_list_cmd(struct bnx2x *bp, u8 cmd_type,
-					  u16 vif_index, u8 func_bit_map)
-{
-	struct bnx2x_func_state_params func_params = {NULL};
-	struct bnx2x_func_afex_viflists_params *update_params =
-		&func_params.params.afex_viflists;
-	int rc;
-	u32 drv_msg_code;
-
-	/* validate only LIST_SET and LIST_GET are received from switch */
-	if ((cmd_type != VIF_LIST_RULE_GET) && (cmd_type != VIF_LIST_RULE_SET))
-		BNX2X_ERR("BUG! afex_handle_vif_list_cmd invalid type 0x%x\n",
-			  cmd_type);
-
-	func_params.f_obj = &bp->func_obj;
-	func_params.cmd = BNX2X_F_CMD_AFEX_VIFLISTS;
-
-	/* set parameters according to cmd_type */
-	update_params->afex_vif_list_command = cmd_type;
-	update_params->vif_list_index = vif_index;
-	update_params->func_bit_map =
-		(cmd_type == VIF_LIST_RULE_GET) ? 0 : func_bit_map;
-	update_params->func_to_clear = 0;
-	drv_msg_code =
-		(cmd_type == VIF_LIST_RULE_GET) ?
-		DRV_MSG_CODE_AFEX_LISTGET_ACK :
-		DRV_MSG_CODE_AFEX_LISTSET_ACK;
-
-	/* if ramrod can not be sent, respond to MCP immediately for
-	 * SET and GET requests (other are not triggered from MCP)
-	 */
-	rc = bnx2x_func_state_change(bp, &func_params);
-	if (rc < 0)
-		bnx2x_fw_command(bp, drv_msg_code, 0);
-
-	return 0;
-}
-
-static void bnx2x_handle_afex_cmd(struct bnx2x *bp, u32 cmd)
-{
-	struct afex_stats afex_stats;
-	u32 func = BP_ABS_FUNC(bp);
-	u32 mf_config;
-	u16 vlan_val;
-	u32 vlan_prio;
-	u16 vif_id;
-	u8 allowed_prio;
-	u8 vlan_mode;
-	u32 addr_to_write, vifid, addrs, stats_type, i;
-
-	if (cmd & DRV_STATUS_AFEX_LISTGET_REQ) {
-		vifid = SHMEM2_RD(bp, afex_param1_to_driver[BP_FW_MB_IDX(bp)]);
-		DP(BNX2X_MSG_MCP,
-		   "afex: got MCP req LISTGET_REQ for vifid 0x%x\n", vifid);
-		bnx2x_afex_handle_vif_list_cmd(bp, VIF_LIST_RULE_GET, vifid, 0);
-	}
-
-	if (cmd & DRV_STATUS_AFEX_LISTSET_REQ) {
-		vifid = SHMEM2_RD(bp, afex_param1_to_driver[BP_FW_MB_IDX(bp)]);
-		addrs = SHMEM2_RD(bp, afex_param2_to_driver[BP_FW_MB_IDX(bp)]);
-		DP(BNX2X_MSG_MCP,
-		   "afex: got MCP req LISTSET_REQ for vifid 0x%x addrs 0x%x\n",
-		   vifid, addrs);
-		bnx2x_afex_handle_vif_list_cmd(bp, VIF_LIST_RULE_SET, vifid,
-					       addrs);
-	}
-
-	if (cmd & DRV_STATUS_AFEX_STATSGET_REQ) {
-		addr_to_write = SHMEM2_RD(bp,
-			afex_scratchpad_addr_to_write[BP_FW_MB_IDX(bp)]);
-		stats_type = SHMEM2_RD(bp,
-			afex_param1_to_driver[BP_FW_MB_IDX(bp)]);
-
-		DP(BNX2X_MSG_MCP,
-		   "afex: got MCP req STATSGET_REQ, write to addr 0x%x\n",
-		   addr_to_write);
-
-		bnx2x_afex_collect_stats(bp, (void *)&afex_stats, stats_type);
-
-		/* write response to scratchpad, for MCP */
-		for (i = 0; i < (sizeof(struct afex_stats)/sizeof(u32)); i++)
-			REG_WR(bp, addr_to_write + i*sizeof(u32),
-			       *(((u32 *)(&afex_stats))+i));
-
-		/* send ack message to MCP */
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_STATSGET_ACK, 0);
-	}
-
-	if (cmd & DRV_STATUS_AFEX_VIFSET_REQ) {
-		mf_config = MF_CFG_RD(bp, func_mf_config[func].config);
-		bp->mf_config[BP_VN(bp)] = mf_config;
-		DP(BNX2X_MSG_MCP,
-		   "afex: got MCP req VIFSET_REQ, mf_config 0x%x\n",
-		   mf_config);
-
-		/* if VIF_SET is "enabled" */
-		if (!(mf_config & FUNC_MF_CFG_FUNC_DISABLED)) {
-			/* set rate limit directly to internal RAM */
-			struct cmng_init_input cmng_input;
-			struct rate_shaping_vars_per_vn m_rs_vn;
-			size_t size = sizeof(struct rate_shaping_vars_per_vn);
-			u32 addr = BAR_XSTRORM_INTMEM +
-			    XSTORM_RATE_SHAPING_PER_VN_VARS_OFFSET(BP_FUNC(bp));
-
-			bp->mf_config[BP_VN(bp)] = mf_config;
-
-			bnx2x_calc_vn_max(bp, BP_VN(bp), &cmng_input);
-			m_rs_vn.vn_counter.rate =
-				cmng_input.vnic_max_rate[BP_VN(bp)];
-			m_rs_vn.vn_counter.quota =
-				(m_rs_vn.vn_counter.rate *
-				 RS_PERIODIC_TIMEOUT_USEC) / 8;
-
-			__storm_memset_struct(bp, addr, size, (u32 *)&m_rs_vn);
-
-			/* read relevant values from mf_cfg struct in shmem */
-			vif_id =
-				(MF_CFG_RD(bp, func_mf_config[func].e1hov_tag) &
-				 FUNC_MF_CFG_E1HOV_TAG_MASK) >>
-				FUNC_MF_CFG_E1HOV_TAG_SHIFT;
-			vlan_val =
-				(MF_CFG_RD(bp, func_mf_config[func].e1hov_tag) &
-				 FUNC_MF_CFG_AFEX_VLAN_MASK) >>
-				FUNC_MF_CFG_AFEX_VLAN_SHIFT;
-			vlan_prio = (mf_config &
-				     FUNC_MF_CFG_TRANSMIT_PRIORITY_MASK) >>
-				    FUNC_MF_CFG_TRANSMIT_PRIORITY_SHIFT;
-			vlan_val |= (vlan_prio << VLAN_PRIO_SHIFT);
-			vlan_mode =
-				(MF_CFG_RD(bp,
-					   func_mf_config[func].afex_config) &
-				 FUNC_MF_CFG_AFEX_VLAN_MODE_MASK) >>
-				FUNC_MF_CFG_AFEX_VLAN_MODE_SHIFT;
-			allowed_prio =
-				(MF_CFG_RD(bp,
-					   func_mf_config[func].afex_config) &
-				 FUNC_MF_CFG_AFEX_COS_FILTER_MASK) >>
-				FUNC_MF_CFG_AFEX_COS_FILTER_SHIFT;
-
-			/* send ramrod to FW, return in case of failure */
-			if (bnx2x_afex_func_update(bp, vif_id, vlan_val,
-						   allowed_prio))
-				return;
-
-			bp->afex_def_vlan_tag = vlan_val;
-			bp->afex_vlan_mode = vlan_mode;
-		} else {
-			/* notify link down because BP->flags is disabled */
-			bnx2x_link_report(bp);
-
-			/* send INVALID VIF ramrod to FW */
-			bnx2x_afex_func_update(bp, 0xFFFF, 0, 0);
-
-			/* Reset the default afex VLAN */
-			bp->afex_def_vlan_tag = -1;
-		}
-	}
+	/* indicate link status */
+	bnx2x_link_report(bp);
 }
 
 static void bnx2x_pmf_update(struct bnx2x *bp)
@@ -2902,18 +2619,6 @@ u32 bnx2x_fw_command(struct bnx2x *bp, u32 command, u32 param)
 }
 
 
-static void storm_memset_func_cfg(struct bnx2x *bp,
-				 struct tstorm_eth_function_common_config *tcfg,
-				 u16 abs_fid)
-{
-	size_t size = sizeof(struct tstorm_eth_function_common_config);
-
-	u32 addr = BAR_TSTRORM_INTMEM +
-			TSTORM_FUNCTION_COMMON_CONFIG_OFFSET(abs_fid);
-
-	__storm_memset_struct(bp, addr, size, (u32 *)tcfg);
-}
-
 void bnx2x_func_init(struct bnx2x *bp, struct bnx2x_func_init_params *p)
 {
 	if (CHIP_IS_E1x(bp)) {
@@ -2943,9 +2648,9 @@ void bnx2x_func_init(struct bnx2x *bp, struct bnx2x_func_init_params *p)
  *
  * Return the flags that are common for the Tx-only and not normal connections.
  */
-static unsigned long bnx2x_get_common_flags(struct bnx2x *bp,
-					    struct bnx2x_fastpath *fp,
-					    bool zero_stats)
+static inline unsigned long bnx2x_get_common_flags(struct bnx2x *bp,
+						   struct bnx2x_fastpath *fp,
+						   bool zero_stats)
 {
 	unsigned long flags = 0;
 
@@ -2953,27 +2658,21 @@ static unsigned long bnx2x_get_common_flags(struct bnx2x *bp,
 	__set_bit(BNX2X_Q_FLG_ACTIVE, &flags);
 
 	/* tx only connections collect statistics (on the same index as the
-	 * parent connection). The statistics are zeroed when the parent
-	 * connection is initialized.
+	 *  parent connection). The statistics are zeroed when the parent
+	 *  connection is initialized.
 	 */
 
 	__set_bit(BNX2X_Q_FLG_STATS, &flags);
 	if (zero_stats)
 		__set_bit(BNX2X_Q_FLG_ZERO_STATS, &flags);
 
-	__set_bit(BNX2X_Q_FLG_PCSUM_ON_PKT, &flags);
-	__set_bit(BNX2X_Q_FLG_TUN_INC_INNER_IP_ID, &flags);
-
-#ifdef BNX2X_STOP_ON_ERROR
-	__set_bit(BNX2X_Q_FLG_TX_SEC, &flags);
-#endif
 
 	return flags;
 }
 
-static unsigned long bnx2x_get_q_flags(struct bnx2x *bp,
-				       struct bnx2x_fastpath *fp,
-				       bool leading)
+static inline unsigned long bnx2x_get_q_flags(struct bnx2x *bp,
+					      struct bnx2x_fastpath *fp,
+					      bool leading)
 {
 	unsigned long flags = 0;
 
@@ -2981,11 +2680,8 @@ static unsigned long bnx2x_get_q_flags(struct bnx2x *bp,
 	if (IS_MF_SD(bp))
 		__set_bit(BNX2X_Q_FLG_OV, &flags);
 
-	if (IS_FCOE_FP(fp)) {
+	if (IS_FCOE_FP(fp))
 		__set_bit(BNX2X_Q_FLG_FCOE, &flags);
-		/* For FCoE - force usage of default priority (for afex) */
-		__set_bit(BNX2X_Q_FLG_FORCE_DEFAULT_PRI, &flags);
-	}
 
 	if (!fp->disable_tpa) {
 		__set_bit(BNX2X_Q_FLG_TPA, &flags);
@@ -3001,10 +2697,6 @@ static unsigned long bnx2x_get_q_flags(struct bnx2x *bp,
 
 	/* Always set HW VLAN stripping */
 	__set_bit(BNX2X_Q_FLG_VLAN, &flags);
-
-	/* configure silent vlan removal */
-	if (IS_MF_AFEX(bp))
-		__set_bit(BNX2X_Q_FLG_SILENT_VLAN_REM, &flags);
 
 
 	return flags | bnx2x_get_common_flags(bp, fp, true);
@@ -3043,12 +2735,15 @@ static void bnx2x_pf_rx_q_prep(struct bnx2x *bp,
 				pause->sge_th_hi + FW_PREFETCH_CNT >
 				MAX_RX_SGE_CNT * NUM_RX_SGE_PAGES);
 
-		tpa_agg_size = TPA_AGG_SIZE;
+		tpa_agg_size = min_t(u32,
+			(min_t(u32, 8, MAX_SKB_FRAGS) *
+			SGE_PAGE_SIZE * PAGES_PER_SGE), 0xffff);
 		max_sge = SGE_PAGE_ALIGN(bp->dev->mtu) >>
 			SGE_PAGE_SHIFT;
 		max_sge = ((max_sge + PAGES_PER_SGE - 1) &
 			  (~(PAGES_PER_SGE-1))) >> PAGES_PER_SGE_SHIFT;
-		sge_sz = (u16)min_t(u32, SGE_PAGES, 0xffff);
+		sge_sz = (u16)min_t(u32, SGE_PAGE_SIZE * PAGES_PER_SGE,
+				    0xffff);
 	}
 
 	/* pause - not for e1 */
@@ -3093,7 +2788,7 @@ static void bnx2x_pf_rx_q_prep(struct bnx2x *bp,
 
 	/* Maximum number or simultaneous TPA aggregation for this Queue.
 	 *
-	 * For PF Clients it should be the maximum available number.
+	 * For PF Clients it should be the maximum avaliable number.
 	 * VF driver(s) may want to define it to a smaller value.
 	 */
 	rxq_init->max_tpa_queues = MAX_AGG_QS(bp);
@@ -3105,20 +2800,13 @@ static void bnx2x_pf_rx_q_prep(struct bnx2x *bp,
 		rxq_init->sb_cq_index = HC_SP_INDEX_ETH_FCOE_RX_CQ_CONS;
 	else
 		rxq_init->sb_cq_index = HC_INDEX_ETH_RX_CQ_CONS;
-	/* configure silent vlan removal
-	 * if multi function mode is afex, then mask default vlan
-	 */
-	if (IS_MF_AFEX(bp)) {
-		rxq_init->silent_removal_value = bp->afex_def_vlan_tag;
-		rxq_init->silent_removal_mask = VLAN_VID_MASK;
-	}
 }
 
 static void bnx2x_pf_tx_q_prep(struct bnx2x *bp,
 	struct bnx2x_fastpath *fp, struct bnx2x_txq_setup_params *txq_init,
 	u8 cos)
 {
-	txq_init->dscr_map = fp->txdata_ptr[cos]->tx_desc_mapping;
+	txq_init->dscr_map = fp->txdata[cos].tx_desc_mapping;
 	txq_init->sb_cq_index = HC_INDEX_ETH_FIRST_TX_CQ_CONS + cos;
 	txq_init->traffic_type = LLFC_TRAFFIC_TYPE_NW;
 	txq_init->fw_sb_id = fp->fw_sb_id;
@@ -3187,7 +2875,7 @@ static void bnx2x_pf_init(struct bnx2x *bp)
 	if (bp->port.pmf)
 		storm_memset_cmng(bp, &bp->cmng, BP_PORT(bp));
 
-	/* init Event Queue - PCI bus guarantees correct endianity*/
+	/* init Event Queue */
 	eq_data.base_addr.hi = U64_HI(bp->eq_mapping);
 	eq_data.base_addr.lo = U64_LO(bp->eq_mapping);
 	eq_data.producer = bp->eq_prod;
@@ -3227,29 +2915,17 @@ static void bnx2x_drv_info_ether_stat(struct bnx2x *bp)
 {
 	struct eth_stats_info *ether_stat =
 		&bp->slowpath->drv_info_to_mcp.ether_stat;
-	struct bnx2x_vlan_mac_obj *mac_obj =
-		&bp->sp_objs->mac_obj;
-	int i;
 
-	strlcpy(ether_stat->version, DRV_MODULE_VERSION,
-		ETH_STAT_INFO_VERSION_LEN);
+	/* leave last char as NULL */
+	memcpy(ether_stat->version, DRV_MODULE_VERSION,
+	       ETH_STAT_INFO_VERSION_LEN - 1);
 
-	/* get DRV_INFO_ETH_STAT_NUM_MACS_REQUIRED macs, placing them in the
-	 * mac_local field in ether_stat struct. The base address is offset by 2
-	 * bytes to account for the field being 8 bytes but a mac address is
-	 * only 6 bytes. Likewise, the stride for the get_n_elements function is
-	 * 2 bytes to compensate from the 6 bytes of a mac to the 8 bytes
-	 * allocated by the ether_stat struct, so the macs will land in their
-	 * proper positions.
-	 */
-	for (i = 0; i < DRV_INFO_ETH_STAT_NUM_MACS_REQUIRED; i++)
-		memset(ether_stat->mac_local + i, 0,
-		       sizeof(ether_stat->mac_local[0]));
-	mac_obj->get_n_elements(bp, &bp->sp_objs[0].mac_obj,
-				DRV_INFO_ETH_STAT_NUM_MACS_REQUIRED,
-				ether_stat->mac_local + MAC_PAD, MAC_PAD,
-				ETH_ALEN);
+	bp->fp[0].mac_obj.get_n_elements(bp, &bp->fp[0].mac_obj,
+					 DRV_INFO_ETH_STAT_NUM_MACS_REQUIRED,
+					 ether_stat->mac_local);
+
 	ether_stat->mtu_size = bp->dev->mtu;
+
 	if (bp->dev->features & NETIF_F_RXCSUM)
 		ether_stat->feature_flags |= FEATURE_ETH_CHKSUM_OFFLOAD_MASK;
 	if (bp->dev->features & NETIF_F_TSO)
@@ -3264,14 +2940,12 @@ static void bnx2x_drv_info_ether_stat(struct bnx2x *bp)
 
 static void bnx2x_drv_info_fcoe_stat(struct bnx2x *bp)
 {
+#ifdef BCM_CNIC
 	struct bnx2x_dcbx_app_params *app = &bp->dcbx_port_params.app;
 	struct fcoe_stats_info *fcoe_stat =
 		&bp->slowpath->drv_info_to_mcp.fcoe_stat;
 
-	if (!CNIC_LOADED(bp))
-		return;
-
-	memcpy(fcoe_stat->mac_local + MAC_PAD, bp->fip_mac, ETH_ALEN);
+	memcpy(fcoe_stat->mac_local, bp->fip_mac, ETH_ALEN);
 
 	fcoe_stat->qos_priority =
 		app->traffic_type_priority[LLFC_TRAFFIC_TYPE_FCOE];
@@ -3279,108 +2953,97 @@ static void bnx2x_drv_info_fcoe_stat(struct bnx2x *bp)
 	/* insert FCoE stats from ramrod response */
 	if (!NO_FCOE(bp)) {
 		struct tstorm_per_queue_stats *fcoe_q_tstorm_stats =
-			&bp->fw_stats_data->queue_stats[FCOE_IDX(bp)].
+			&bp->fw_stats_data->queue_stats[FCOE_IDX].
 			tstorm_queue_statistics;
 
 		struct xstorm_per_queue_stats *fcoe_q_xstorm_stats =
-			&bp->fw_stats_data->queue_stats[FCOE_IDX(bp)].
+			&bp->fw_stats_data->queue_stats[FCOE_IDX].
 			xstorm_queue_statistics;
 
 		struct fcoe_statistics_params *fw_fcoe_stat =
 			&bp->fw_stats_data->fcoe;
 
-		ADD_64_LE(fcoe_stat->rx_bytes_hi, LE32_0,
-			  fcoe_stat->rx_bytes_lo,
-			  fw_fcoe_stat->rx_stat0.fcoe_rx_byte_cnt);
+		ADD_64(fcoe_stat->rx_bytes_hi, 0, fcoe_stat->rx_bytes_lo,
+		       fw_fcoe_stat->rx_stat0.fcoe_rx_byte_cnt);
 
-		ADD_64_LE(fcoe_stat->rx_bytes_hi,
-			  fcoe_q_tstorm_stats->rcv_ucast_bytes.hi,
-			  fcoe_stat->rx_bytes_lo,
-			  fcoe_q_tstorm_stats->rcv_ucast_bytes.lo);
+		ADD_64(fcoe_stat->rx_bytes_hi,
+		       fcoe_q_tstorm_stats->rcv_ucast_bytes.hi,
+		       fcoe_stat->rx_bytes_lo,
+		       fcoe_q_tstorm_stats->rcv_ucast_bytes.lo);
 
-		ADD_64_LE(fcoe_stat->rx_bytes_hi,
-			  fcoe_q_tstorm_stats->rcv_bcast_bytes.hi,
-			  fcoe_stat->rx_bytes_lo,
-			  fcoe_q_tstorm_stats->rcv_bcast_bytes.lo);
+		ADD_64(fcoe_stat->rx_bytes_hi,
+		       fcoe_q_tstorm_stats->rcv_bcast_bytes.hi,
+		       fcoe_stat->rx_bytes_lo,
+		       fcoe_q_tstorm_stats->rcv_bcast_bytes.lo);
 
-		ADD_64_LE(fcoe_stat->rx_bytes_hi,
-			  fcoe_q_tstorm_stats->rcv_mcast_bytes.hi,
-			  fcoe_stat->rx_bytes_lo,
-			  fcoe_q_tstorm_stats->rcv_mcast_bytes.lo);
+		ADD_64(fcoe_stat->rx_bytes_hi,
+		       fcoe_q_tstorm_stats->rcv_mcast_bytes.hi,
+		       fcoe_stat->rx_bytes_lo,
+		       fcoe_q_tstorm_stats->rcv_mcast_bytes.lo);
 
-		ADD_64_LE(fcoe_stat->rx_frames_hi, LE32_0,
-			  fcoe_stat->rx_frames_lo,
-			  fw_fcoe_stat->rx_stat0.fcoe_rx_pkt_cnt);
+		ADD_64(fcoe_stat->rx_frames_hi, 0, fcoe_stat->rx_frames_lo,
+		       fw_fcoe_stat->rx_stat0.fcoe_rx_pkt_cnt);
 
-		ADD_64_LE(fcoe_stat->rx_frames_hi, LE32_0,
-			  fcoe_stat->rx_frames_lo,
-			  fcoe_q_tstorm_stats->rcv_ucast_pkts);
+		ADD_64(fcoe_stat->rx_frames_hi, 0, fcoe_stat->rx_frames_lo,
+		       fcoe_q_tstorm_stats->rcv_ucast_pkts);
 
-		ADD_64_LE(fcoe_stat->rx_frames_hi, LE32_0,
-			  fcoe_stat->rx_frames_lo,
-			  fcoe_q_tstorm_stats->rcv_bcast_pkts);
+		ADD_64(fcoe_stat->rx_frames_hi, 0, fcoe_stat->rx_frames_lo,
+		       fcoe_q_tstorm_stats->rcv_bcast_pkts);
 
-		ADD_64_LE(fcoe_stat->rx_frames_hi, LE32_0,
-			  fcoe_stat->rx_frames_lo,
-			  fcoe_q_tstorm_stats->rcv_mcast_pkts);
+		ADD_64(fcoe_stat->rx_frames_hi, 0, fcoe_stat->rx_frames_lo,
+		       fcoe_q_tstorm_stats->rcv_mcast_pkts);
 
-		ADD_64_LE(fcoe_stat->tx_bytes_hi, LE32_0,
-			  fcoe_stat->tx_bytes_lo,
-			  fw_fcoe_stat->tx_stat.fcoe_tx_byte_cnt);
+		ADD_64(fcoe_stat->tx_bytes_hi, 0, fcoe_stat->tx_bytes_lo,
+		       fw_fcoe_stat->tx_stat.fcoe_tx_byte_cnt);
 
-		ADD_64_LE(fcoe_stat->tx_bytes_hi,
-			  fcoe_q_xstorm_stats->ucast_bytes_sent.hi,
-			  fcoe_stat->tx_bytes_lo,
-			  fcoe_q_xstorm_stats->ucast_bytes_sent.lo);
+		ADD_64(fcoe_stat->tx_bytes_hi,
+		       fcoe_q_xstorm_stats->ucast_bytes_sent.hi,
+		       fcoe_stat->tx_bytes_lo,
+		       fcoe_q_xstorm_stats->ucast_bytes_sent.lo);
 
-		ADD_64_LE(fcoe_stat->tx_bytes_hi,
-			  fcoe_q_xstorm_stats->bcast_bytes_sent.hi,
-			  fcoe_stat->tx_bytes_lo,
-			  fcoe_q_xstorm_stats->bcast_bytes_sent.lo);
+		ADD_64(fcoe_stat->tx_bytes_hi,
+		       fcoe_q_xstorm_stats->bcast_bytes_sent.hi,
+		       fcoe_stat->tx_bytes_lo,
+		       fcoe_q_xstorm_stats->bcast_bytes_sent.lo);
 
-		ADD_64_LE(fcoe_stat->tx_bytes_hi,
-			  fcoe_q_xstorm_stats->mcast_bytes_sent.hi,
-			  fcoe_stat->tx_bytes_lo,
-			  fcoe_q_xstorm_stats->mcast_bytes_sent.lo);
+		ADD_64(fcoe_stat->tx_bytes_hi,
+		       fcoe_q_xstorm_stats->mcast_bytes_sent.hi,
+		       fcoe_stat->tx_bytes_lo,
+		       fcoe_q_xstorm_stats->mcast_bytes_sent.lo);
 
-		ADD_64_LE(fcoe_stat->tx_frames_hi, LE32_0,
-			  fcoe_stat->tx_frames_lo,
-			  fw_fcoe_stat->tx_stat.fcoe_tx_pkt_cnt);
+		ADD_64(fcoe_stat->tx_frames_hi, 0, fcoe_stat->tx_frames_lo,
+		       fw_fcoe_stat->tx_stat.fcoe_tx_pkt_cnt);
 
-		ADD_64_LE(fcoe_stat->tx_frames_hi, LE32_0,
-			  fcoe_stat->tx_frames_lo,
-			  fcoe_q_xstorm_stats->ucast_pkts_sent);
+		ADD_64(fcoe_stat->tx_frames_hi, 0, fcoe_stat->tx_frames_lo,
+		       fcoe_q_xstorm_stats->ucast_pkts_sent);
 
-		ADD_64_LE(fcoe_stat->tx_frames_hi, LE32_0,
-			  fcoe_stat->tx_frames_lo,
-			  fcoe_q_xstorm_stats->bcast_pkts_sent);
+		ADD_64(fcoe_stat->tx_frames_hi, 0, fcoe_stat->tx_frames_lo,
+		       fcoe_q_xstorm_stats->bcast_pkts_sent);
 
-		ADD_64_LE(fcoe_stat->tx_frames_hi, LE32_0,
-			  fcoe_stat->tx_frames_lo,
-			  fcoe_q_xstorm_stats->mcast_pkts_sent);
+		ADD_64(fcoe_stat->tx_frames_hi, 0, fcoe_stat->tx_frames_lo,
+		       fcoe_q_xstorm_stats->mcast_pkts_sent);
 	}
 
 	/* ask L5 driver to add data to the struct */
 	bnx2x_cnic_notify(bp, CNIC_CTL_FCOE_STATS_GET_CMD);
+#endif
 }
 
 static void bnx2x_drv_info_iscsi_stat(struct bnx2x *bp)
 {
+#ifdef BCM_CNIC
 	struct bnx2x_dcbx_app_params *app = &bp->dcbx_port_params.app;
 	struct iscsi_stats_info *iscsi_stat =
 		&bp->slowpath->drv_info_to_mcp.iscsi_stat;
 
-	if (!CNIC_LOADED(bp))
-		return;
-
-	memcpy(iscsi_stat->mac_local + MAC_PAD, bp->cnic_eth_dev.iscsi_mac,
-	       ETH_ALEN);
+	memcpy(iscsi_stat->mac_local, bp->cnic_eth_dev.iscsi_mac, ETH_ALEN);
 
 	iscsi_stat->qos_priority =
 		app->traffic_type_priority[LLFC_TRAFFIC_TYPE_ISCSI];
 
 	/* ask L5 driver to add data to the struct */
 	bnx2x_cnic_notify(bp, CNIC_CTL_ISCSI_STATS_GET_CMD);
+#endif
 }
 
 /* called due to MCP event (on pmf):
@@ -3388,7 +3051,7 @@ static void bnx2x_drv_info_iscsi_stat(struct bnx2x *bp)
  *	configure FW
  *	notify others function about the change
  */
-static void bnx2x_config_mf_bw(struct bnx2x *bp)
+static inline void bnx2x_config_mf_bw(struct bnx2x *bp)
 {
 	if (bp->link_vars.link_up) {
 		bnx2x_cmng_fns_init(bp, true, CMNG_FNS_MINMAX);
@@ -3397,16 +3060,10 @@ static void bnx2x_config_mf_bw(struct bnx2x *bp)
 	storm_memset_cmng(bp, &bp->cmng, BP_PORT(bp));
 }
 
-static void bnx2x_set_mf_bw(struct bnx2x *bp)
+static inline void bnx2x_set_mf_bw(struct bnx2x *bp)
 {
 	bnx2x_config_mf_bw(bp);
 	bnx2x_fw_command(bp, DRV_MSG_CODE_SET_MF_BW_ACK, 0);
-}
-
-static void bnx2x_handle_eee_event(struct bnx2x *bp)
-{
-	DP(BNX2X_MSG_MCP, "EEE - LLDP event\n");
-	bnx2x_fw_command(bp, DRV_MSG_CODE_EEE_RESULTS_ACK, 0);
 }
 
 static void bnx2x_handle_drv_info_req(struct bnx2x *bp)
@@ -3490,7 +3147,7 @@ static void bnx2x_dcc_event(struct bnx2x *bp, u32 dcc_event)
 }
 
 /* must be called under the spq lock */
-static struct eth_spe *bnx2x_sp_get_next(struct bnx2x *bp)
+static inline struct eth_spe *bnx2x_sp_get_next(struct bnx2x *bp)
 {
 	struct eth_spe *next_spe = bp->spq_prod_bd;
 
@@ -3506,7 +3163,7 @@ static struct eth_spe *bnx2x_sp_get_next(struct bnx2x *bp)
 }
 
 /* must be called under the spq lock */
-static void bnx2x_sp_prod_update(struct bnx2x *bp)
+static inline void bnx2x_sp_prod_update(struct bnx2x *bp)
 {
 	int func = BP_FUNC(bp);
 
@@ -3528,7 +3185,7 @@ static void bnx2x_sp_prod_update(struct bnx2x *bp)
  * @cmd:	command to check
  * @cmd_type:	command type
  */
-static bool bnx2x_is_contextless_ramrod(int cmd, int cmd_type)
+static inline bool bnx2x_is_contextless_ramrod(int cmd, int cmd_type)
 {
 	if ((cmd_type == NONE_CONNECTION_TYPE) ||
 	    (cmd == RAMROD_CMD_ID_ETH_FORWARD_SETUP) ||
@@ -3662,7 +3319,7 @@ static void bnx2x_release_alr(struct bnx2x *bp)
 #define BNX2X_DEF_SB_ATT_IDX	0x0001
 #define BNX2X_DEF_SB_IDX	0x0002
 
-static u16 bnx2x_update_dsb_idx(struct bnx2x *bp)
+static inline u16 bnx2x_update_dsb_idx(struct bnx2x *bp)
 {
 	struct host_sp_status_block *def_sb = bp->def_status_blk;
 	u16 rc = 0;
@@ -3789,27 +3446,12 @@ static void bnx2x_attn_int_asserted(struct bnx2x *bp, u32 asserted)
 
 	/* now set back the mask */
 	if (asserted & ATTN_NIG_FOR_FUNC) {
-		/* Verify that IGU ack through BAR was written before restoring
-		 * NIG mask. This loop should exit after 2-3 iterations max.
-		 */
-		if (bp->common.int_block != INT_BLOCK_HC) {
-			u32 cnt = 0, igu_acked;
-			do {
-				igu_acked = REG_RD(bp,
-						   IGU_REG_ATTENTION_ACK_BITS);
-			} while (((igu_acked & ATTN_NIG_FOR_FUNC) == 0) &&
-				 (++cnt < MAX_IGU_ATTN_ACK_TO));
-			if (!igu_acked)
-				DP(NETIF_MSG_HW,
-				   "Failed to verify IGU ack on time\n");
-			barrier();
-		}
 		REG_WR(bp, nig_int_mask_addr, nig_mask);
 		bnx2x_release_phy_lock(bp);
 	}
 }
 
-static void bnx2x_fan_failure(struct bnx2x *bp)
+static inline void bnx2x_fan_failure(struct bnx2x *bp)
 {
 	int port = BP_PORT(bp);
 	u32 ext_phy_config;
@@ -3828,7 +3470,7 @@ static void bnx2x_fan_failure(struct bnx2x *bp)
 			    "Please contact OEM Support for assistance\n");
 
 	/*
-	 * Schedule device reset (unload)
+	 * Scheudle device reset (unload)
 	 * This is due to some boards consuming sufficient power when driver is
 	 * up to overheat if fan fails.
 	 */
@@ -3839,7 +3481,7 @@ static void bnx2x_fan_failure(struct bnx2x *bp)
 
 }
 
-static void bnx2x_attn_int_deasserted0(struct bnx2x *bp, u32 attn)
+static inline void bnx2x_attn_int_deasserted0(struct bnx2x *bp, u32 attn)
 {
 	int port = BP_PORT(bp);
 	int reg_offset;
@@ -3879,7 +3521,7 @@ static void bnx2x_attn_int_deasserted0(struct bnx2x *bp, u32 attn)
 	}
 }
 
-static void bnx2x_attn_int_deasserted1(struct bnx2x *bp, u32 attn)
+static inline void bnx2x_attn_int_deasserted1(struct bnx2x *bp, u32 attn)
 {
 	u32 val;
 
@@ -3910,7 +3552,7 @@ static void bnx2x_attn_int_deasserted1(struct bnx2x *bp, u32 attn)
 	}
 }
 
-static void bnx2x_attn_int_deasserted2(struct bnx2x *bp, u32 attn)
+static inline void bnx2x_attn_int_deasserted2(struct bnx2x *bp, u32 attn)
 {
 	u32 val;
 
@@ -3954,7 +3596,7 @@ static void bnx2x_attn_int_deasserted2(struct bnx2x *bp, u32 attn)
 	}
 }
 
-static void bnx2x_attn_int_deasserted3(struct bnx2x *bp, u32 attn)
+static inline void bnx2x_attn_int_deasserted3(struct bnx2x *bp, u32 attn)
 {
 	u32 val;
 
@@ -3964,7 +3606,6 @@ static void bnx2x_attn_int_deasserted3(struct bnx2x *bp, u32 attn)
 			int func = BP_FUNC(bp);
 
 			REG_WR(bp, MISC_REG_AEU_GENERAL_ATTN_12 + func*4, 0);
-			bnx2x_read_mf_cfg(bp);
 			bp->mf_config[BP_VN(bp)] = MF_CFG_RD(bp,
 					func_mf_config[BP_ABS_FUNC(bp)].config);
 			val = SHMEM_RD(bp,
@@ -3978,10 +3619,6 @@ static void bnx2x_attn_int_deasserted3(struct bnx2x *bp, u32 attn)
 
 			if (val & DRV_STATUS_DRV_INFO_REQ)
 				bnx2x_handle_drv_info_req(bp);
-
-			if (val & DRV_STATUS_VF_DISABLED)
-				bnx2x_vf_handle_flr_event(bp);
-
 			if ((bp->port.pmf == 0) && (val & DRV_STATUS_PMF))
 				bnx2x_pmf_update(bp);
 
@@ -3991,11 +3628,6 @@ static void bnx2x_attn_int_deasserted3(struct bnx2x *bp, u32 attn)
 				/* start dcbx state machine */
 				bnx2x_dcbx_set_params(bp,
 					BNX2X_DCBX_STATE_NEG_RECEIVED);
-			if (val & DRV_STATUS_AFEX_EVENT_MASK)
-				bnx2x_handle_afex_cmd(bp,
-					val & DRV_STATUS_AFEX_EVENT_MASK);
-			if (val & DRV_STATUS_EEE_NEGOTIATION_RESULTS)
-				bnx2x_handle_eee_event(bp);
 			if (bp->link_vars.periodic_flags &
 			    PERIODIC_FLAGS_LINK_EVENT) {
 				/*  sync with link */
@@ -4090,7 +3722,7 @@ void bnx2x_set_reset_global(struct bnx2x *bp)
  *
  * Should be run under rtnl lock
  */
-static void bnx2x_clear_reset_global(struct bnx2x *bp)
+static inline void bnx2x_clear_reset_global(struct bnx2x *bp)
 {
 	u32 val;
 	bnx2x_acquire_hw_lock(bp, HW_LOCK_RESOURCE_RECOVERY_REG);
@@ -4104,7 +3736,7 @@ static void bnx2x_clear_reset_global(struct bnx2x *bp)
  *
  * should be run under rtnl lock
  */
-static bool bnx2x_reset_is_global(struct bnx2x *bp)
+static inline bool bnx2x_reset_is_global(struct bnx2x *bp)
 {
 	u32 val	= REG_RD(bp, BNX2X_RECOVERY_GLOB_REG);
 
@@ -4117,7 +3749,7 @@ static bool bnx2x_reset_is_global(struct bnx2x *bp)
  *
  * Should be run under rtnl lock
  */
-static void bnx2x_set_reset_done(struct bnx2x *bp)
+static inline void bnx2x_set_reset_done(struct bnx2x *bp)
 {
 	u32 val;
 	u32 bit = BP_PATH(bp) ?
@@ -4242,7 +3874,7 @@ bool bnx2x_clear_pf_load(struct bnx2x *bp)
  *
  * should be run under rtnl lock
  */
-static bool bnx2x_get_load_status(struct bnx2x *bp, int engine)
+static inline bool bnx2x_get_load_status(struct bnx2x *bp, int engine)
 {
 	u32 mask = (engine ? BNX2X_PATH1_LOAD_CNT_MASK :
 			     BNX2X_PATH0_LOAD_CNT_MASK);
@@ -4260,13 +3892,27 @@ static bool bnx2x_get_load_status(struct bnx2x *bp, int engine)
 	return val != 0;
 }
 
-static void _print_next_block(int idx, const char *blk)
+/*
+ * Reset the load status for the current engine.
+ */
+static inline void bnx2x_clear_load_status(struct bnx2x *bp)
+{
+	u32 val;
+	u32 mask = (BP_PATH(bp) ? BNX2X_PATH1_LOAD_CNT_MASK :
+		    BNX2X_PATH0_LOAD_CNT_MASK);
+	bnx2x_acquire_hw_lock(bp, HW_LOCK_RESOURCE_RECOVERY_REG);
+	val = REG_RD(bp, BNX2X_RECOVERY_GLOB_REG);
+	REG_WR(bp, BNX2X_RECOVERY_GLOB_REG, val & (~mask));
+	bnx2x_release_hw_lock(bp, HW_LOCK_RESOURCE_RECOVERY_REG);
+}
+
+static inline void _print_next_block(int idx, const char *blk)
 {
 	pr_cont("%s%s", idx ? ", " : "", blk);
 }
 
-static int bnx2x_check_blocks_with_parity0(u32 sig, int par_num,
-					   bool print)
+static inline int bnx2x_check_blocks_with_parity0(u32 sig, int par_num,
+						  bool print)
 {
 	int i = 0;
 	u32 cur_bit = 0;
@@ -4313,8 +3959,8 @@ static int bnx2x_check_blocks_with_parity0(u32 sig, int par_num,
 	return par_num;
 }
 
-static int bnx2x_check_blocks_with_parity1(u32 sig, int par_num,
-					   bool *global, bool print)
+static inline int bnx2x_check_blocks_with_parity1(u32 sig, int par_num,
+						  bool *global, bool print)
 {
 	int i = 0;
 	u32 cur_bit = 0;
@@ -4399,8 +4045,8 @@ static int bnx2x_check_blocks_with_parity1(u32 sig, int par_num,
 	return par_num;
 }
 
-static int bnx2x_check_blocks_with_parity2(u32 sig, int par_num,
-					   bool print)
+static inline int bnx2x_check_blocks_with_parity2(u32 sig, int par_num,
+						  bool print)
 {
 	int i = 0;
 	u32 cur_bit = 0;
@@ -4451,8 +4097,8 @@ static int bnx2x_check_blocks_with_parity2(u32 sig, int par_num,
 	return par_num;
 }
 
-static int bnx2x_check_blocks_with_parity3(u32 sig, int par_num,
-					   bool *global, bool print)
+static inline int bnx2x_check_blocks_with_parity3(u32 sig, int par_num,
+						  bool *global, bool print)
 {
 	int i = 0;
 	u32 cur_bit = 0;
@@ -4493,8 +4139,8 @@ static int bnx2x_check_blocks_with_parity3(u32 sig, int par_num,
 	return par_num;
 }
 
-static int bnx2x_check_blocks_with_parity4(u32 sig, int par_num,
-					   bool print)
+static inline int bnx2x_check_blocks_with_parity4(u32 sig, int par_num,
+						  bool print)
 {
 	int i = 0;
 	u32 cur_bit = 0;
@@ -4520,8 +4166,8 @@ static int bnx2x_check_blocks_with_parity4(u32 sig, int par_num,
 	return par_num;
 }
 
-static bool bnx2x_parity_attn(struct bnx2x *bp, bool *global, bool print,
-			      u32 *sig)
+static inline bool bnx2x_parity_attn(struct bnx2x *bp, bool *global, bool print,
+				     u32 *sig)
 {
 	if ((sig[0] & HW_PRTY_ASSERT_SET_0) ||
 	    (sig[1] & HW_PRTY_ASSERT_SET_1) ||
@@ -4592,7 +4238,7 @@ bool bnx2x_chk_parity_attn(struct bnx2x *bp, bool *global, bool print)
 }
 
 
-static void bnx2x_attn_int_deasserted4(struct bnx2x *bp, u32 attn)
+static inline void bnx2x_attn_int_deasserted4(struct bnx2x *bp, u32 attn)
 {
 	u32 val;
 	if (attn & AEU_INPUTS_ATTN_BITS_PGLUE_HW_INTERRUPT) {
@@ -4778,19 +4424,20 @@ static void bnx2x_attn_int(struct bnx2x *bp)
 void bnx2x_igu_ack_sb(struct bnx2x *bp, u8 igu_sb_id, u8 segment,
 		      u16 index, u8 op, u8 update)
 {
-	u32 igu_addr = bp->igu_base_addr;
-	igu_addr += (IGU_CMD_INT_ACK_BASE + igu_sb_id)*8;
+	u32 igu_addr = BAR_IGU_INTMEM + (IGU_CMD_INT_ACK_BASE + igu_sb_id)*8;
+
 	bnx2x_igu_ack_sb_gen(bp, igu_sb_id, segment, index, op, update,
 			     igu_addr);
 }
 
-static void bnx2x_update_eq_prod(struct bnx2x *bp, u16 prod)
+static inline void bnx2x_update_eq_prod(struct bnx2x *bp, u16 prod)
 {
 	/* No memory barriers */
 	storm_memset_eq_prod(bp, prod, BP_FUNC(bp));
 	mmiowb(); /* keep prod updates ordered */
 }
 
+#ifdef BCM_CNIC
 static int  bnx2x_cnic_handle_cfc_del(struct bnx2x *bp, u32 cid,
 				      union event_ring_elem *elem)
 {
@@ -4807,13 +4454,14 @@ static int  bnx2x_cnic_handle_cfc_del(struct bnx2x *bp, u32 cid,
 
 		BNX2X_ERR("got delete ramrod for CNIC CID %d with error!\n",
 			  cid);
-		bnx2x_panic_dump(bp, false);
+		bnx2x_panic_dump(bp);
 	}
 	bnx2x_cnic_cfc_comp(bp, cid, err);
 	return 0;
 }
+#endif
 
-static void bnx2x_handle_mcast_eqe(struct bnx2x *bp)
+static inline void bnx2x_handle_mcast_eqe(struct bnx2x *bp)
 {
 	struct bnx2x_mcast_ramrod_params rparam;
 	int rc;
@@ -4838,8 +4486,8 @@ static void bnx2x_handle_mcast_eqe(struct bnx2x *bp)
 	netif_addr_unlock_bh(bp->dev);
 }
 
-static void bnx2x_handle_classification_eqe(struct bnx2x *bp,
-					    union event_ring_elem *elem)
+static inline void bnx2x_handle_classification_eqe(struct bnx2x *bp,
+						   union event_ring_elem *elem)
 {
 	unsigned long ramrod_flags = 0;
 	int rc = 0;
@@ -4849,14 +4497,15 @@ static void bnx2x_handle_classification_eqe(struct bnx2x *bp,
 	/* Always push next commands out, don't wait here */
 	__set_bit(RAMROD_CONT, &ramrod_flags);
 
-	switch (le32_to_cpu((__force __le32)elem->message.data.eth_event.echo)
-			    >> BNX2X_SWCID_SHIFT) {
+	switch (elem->message.data.eth_event.echo >> BNX2X_SWCID_SHIFT) {
 	case BNX2X_FILTER_MAC_PENDING:
 		DP(BNX2X_MSG_SP, "Got SETUP_MAC completions\n");
-		if (CNIC_LOADED(bp) && (cid == BNX2X_ISCSI_ETH_CID(bp)))
+#ifdef BCM_CNIC
+		if (cid == BNX2X_ISCSI_ETH_CID)
 			vlan_mac_obj = &bp->iscsi_l2_mac_obj;
 		else
-			vlan_mac_obj = &bp->sp_objs[cid].mac_obj;
+#endif
+			vlan_mac_obj = &bp->fp[cid].mac_obj;
 
 		break;
 	case BNX2X_FILTER_MCAST_PENDING:
@@ -4881,9 +4530,11 @@ static void bnx2x_handle_classification_eqe(struct bnx2x *bp,
 
 }
 
+#ifdef BCM_CNIC
 static void bnx2x_set_iscsi_eth_rx_mode(struct bnx2x *bp, bool start);
+#endif
 
-static void bnx2x_handle_rx_mode_eqe(struct bnx2x *bp)
+static inline void bnx2x_handle_rx_mode_eqe(struct bnx2x *bp)
 {
 	netif_addr_lock_bh(bp->dev);
 
@@ -4892,116 +4543,37 @@ static void bnx2x_handle_rx_mode_eqe(struct bnx2x *bp)
 	/* Send rx_mode command again if was requested */
 	if (test_and_clear_bit(BNX2X_FILTER_RX_MODE_SCHED, &bp->sp_state))
 		bnx2x_set_storm_rx_mode(bp);
+#ifdef BCM_CNIC
 	else if (test_and_clear_bit(BNX2X_FILTER_ISCSI_ETH_START_SCHED,
 				    &bp->sp_state))
 		bnx2x_set_iscsi_eth_rx_mode(bp, true);
 	else if (test_and_clear_bit(BNX2X_FILTER_ISCSI_ETH_STOP_SCHED,
 				    &bp->sp_state))
 		bnx2x_set_iscsi_eth_rx_mode(bp, false);
+#endif
 
 	netif_addr_unlock_bh(bp->dev);
 }
 
-static void bnx2x_after_afex_vif_lists(struct bnx2x *bp,
-					      union event_ring_elem *elem)
-{
-	if (elem->message.data.vif_list_event.echo == VIF_LIST_RULE_GET) {
-		DP(BNX2X_MSG_SP,
-		   "afex: ramrod completed VIF LIST_GET, addrs 0x%x\n",
-		   elem->message.data.vif_list_event.func_bit_map);
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_LISTGET_ACK,
-			elem->message.data.vif_list_event.func_bit_map);
-	} else if (elem->message.data.vif_list_event.echo ==
-		   VIF_LIST_RULE_SET) {
-		DP(BNX2X_MSG_SP, "afex: ramrod completed VIF LIST_SET\n");
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_LISTSET_ACK, 0);
-	}
-}
-
-/* called with rtnl_lock */
-static void bnx2x_after_function_update(struct bnx2x *bp)
-{
-	int q, rc;
-	struct bnx2x_fastpath *fp;
-	struct bnx2x_queue_state_params queue_params = {NULL};
-	struct bnx2x_queue_update_params *q_update_params =
-		&queue_params.params.update;
-
-	/* Send Q update command with afex vlan removal values for all Qs */
-	queue_params.cmd = BNX2X_Q_CMD_UPDATE;
-
-	/* set silent vlan removal values according to vlan mode */
-	__set_bit(BNX2X_Q_UPDATE_SILENT_VLAN_REM_CHNG,
-		  &q_update_params->update_flags);
-	__set_bit(BNX2X_Q_UPDATE_SILENT_VLAN_REM,
-		  &q_update_params->update_flags);
-	__set_bit(RAMROD_COMP_WAIT, &queue_params.ramrod_flags);
-
-	/* in access mode mark mask and value are 0 to strip all vlans */
-	if (bp->afex_vlan_mode == FUNC_MF_CFG_AFEX_VLAN_ACCESS_MODE) {
-		q_update_params->silent_removal_value = 0;
-		q_update_params->silent_removal_mask = 0;
-	} else {
-		q_update_params->silent_removal_value =
-			(bp->afex_def_vlan_tag & VLAN_VID_MASK);
-		q_update_params->silent_removal_mask = VLAN_VID_MASK;
-	}
-
-	for_each_eth_queue(bp, q) {
-		/* Set the appropriate Queue object */
-		fp = &bp->fp[q];
-		queue_params.q_obj = &bnx2x_sp_obj(bp, fp).q_obj;
-
-		/* send the ramrod */
-		rc = bnx2x_queue_state_change(bp, &queue_params);
-		if (rc < 0)
-			BNX2X_ERR("Failed to config silent vlan rem for Q %d\n",
-				  q);
-	}
-
-	if (!NO_FCOE(bp) && CNIC_ENABLED(bp)) {
-		fp = &bp->fp[FCOE_IDX(bp)];
-		queue_params.q_obj = &bnx2x_sp_obj(bp, fp).q_obj;
-
-		/* clear pending completion bit */
-		__clear_bit(RAMROD_COMP_WAIT, &queue_params.ramrod_flags);
-
-		/* mark latest Q bit */
-		smp_mb__before_clear_bit();
-		set_bit(BNX2X_AFEX_FCOE_Q_UPDATE_PENDING, &bp->sp_state);
-		smp_mb__after_clear_bit();
-
-		/* send Q update ramrod for FCoE Q */
-		rc = bnx2x_queue_state_change(bp, &queue_params);
-		if (rc < 0)
-			BNX2X_ERR("Failed to config silent vlan rem for Q %d\n",
-				  q);
-	} else {
-		/* If no FCoE ring - ACK MCP now */
-		bnx2x_link_report(bp);
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_VIFSET_ACK, 0);
-	}
-}
-
-static struct bnx2x_queue_sp_obj *bnx2x_cid_to_q_obj(
+static inline struct bnx2x_queue_sp_obj *bnx2x_cid_to_q_obj(
 	struct bnx2x *bp, u32 cid)
 {
 	DP(BNX2X_MSG_SP, "retrieving fp from cid %d\n", cid);
-
-	if (CNIC_LOADED(bp) && (cid == BNX2X_FCOE_ETH_CID(bp)))
-		return &bnx2x_fcoe_sp_obj(bp, q_obj);
+#ifdef BCM_CNIC
+	if (cid == BNX2X_FCOE_ETH_CID)
+		return &bnx2x_fcoe(bp, q_obj);
 	else
-		return &bp->sp_objs[CID_TO_FP(cid, bp)].q_obj;
+#endif
+		return &bnx2x_fp(bp, CID_TO_FP(cid), q_obj);
 }
 
 static void bnx2x_eq_int(struct bnx2x *bp)
 {
 	u16 hw_cons, sw_cons, sw_prod;
 	union event_ring_elem *elem;
-	u8 echo;
 	u32 cid;
 	u8 opcode;
-	int rc, spqe_cnt = 0;
+	int spqe_cnt = 0;
 	struct bnx2x_queue_sp_obj *q_obj;
 	struct bnx2x_func_sp_obj *f_obj = &bp->func_obj;
 	struct bnx2x_raw_obj *rss_raw = &bp->rss_conf_obj.raw;
@@ -5029,27 +4601,15 @@ static void bnx2x_eq_int(struct bnx2x *bp)
 	for (; sw_cons != hw_cons;
 	      sw_prod = NEXT_EQ_IDX(sw_prod), sw_cons = NEXT_EQ_IDX(sw_cons)) {
 
+
 		elem = &bp->eq_ring[EQ_DESC(sw_cons)];
 
-		rc = bnx2x_iov_eq_sp_event(bp, elem);
-		if (!rc) {
-			DP(BNX2X_MSG_IOV, "bnx2x_iov_eq_sp_event returned %d\n",
-			   rc);
-			goto next_spqe;
-		}
-
-		/* elem CID originates from FW; actually LE */
-		cid = SW_CID((__force __le32)
-			     elem->message.data.cfc_del_event.cid);
+		cid = SW_CID(elem->message.data.cfc_del_event.cid);
 		opcode = elem->message.opcode;
+
 
 		/* handle eq element */
 		switch (opcode) {
-		case EVENT_RING_OPCODE_VF_PF_CHANNEL:
-			DP(BNX2X_MSG_IOV, "vf pf channel element on eq\n");
-			bnx2x_vf_mbx(bp, &elem->message.data.vf_pf_event);
-			continue;
-
 		case EVENT_RING_OPCODE_STAT_QUERY:
 			DP(BNX2X_MSG_SP | BNX2X_MSG_STATS,
 			   "got statistics comp event %d\n",
@@ -5065,11 +4625,10 @@ static void bnx2x_eq_int(struct bnx2x *bp)
 			 */
 			DP(BNX2X_MSG_SP,
 			   "got delete ramrod for MULTI[%d]\n", cid);
-
-			if (CNIC_LOADED(bp) &&
-			    !bnx2x_cnic_handle_cfc_del(bp, cid, elem))
+#ifdef BCM_CNIC
+			if (!bnx2x_cnic_handle_cfc_del(bp, cid, elem))
 				goto next_spqe;
-
+#endif
 			q_obj = bnx2x_cid_to_q_obj(bp, cid);
 
 			if (q_obj->complete_cmd(bp, q_obj, BNX2X_Q_CMD_CFC_DEL))
@@ -5093,41 +4652,6 @@ static void bnx2x_eq_int(struct bnx2x *bp)
 						BNX2X_F_CMD_TX_START))
 				break;
 			bnx2x_dcbx_set_params(bp, BNX2X_DCBX_STATE_TX_RELEASED);
-			goto next_spqe;
-
-		case EVENT_RING_OPCODE_FUNCTION_UPDATE:
-			echo = elem->message.data.function_update_event.echo;
-			if (echo == SWITCH_UPDATE) {
-				DP(BNX2X_MSG_SP | NETIF_MSG_IFUP,
-				   "got FUNC_SWITCH_UPDATE ramrod\n");
-				if (f_obj->complete_cmd(
-					bp, f_obj, BNX2X_F_CMD_SWITCH_UPDATE))
-					break;
-
-			} else {
-				DP(BNX2X_MSG_SP | BNX2X_MSG_MCP,
-				   "AFEX: ramrod completed FUNCTION_UPDATE\n");
-				f_obj->complete_cmd(bp, f_obj,
-						    BNX2X_F_CMD_AFEX_UPDATE);
-
-				/* We will perform the Queues update from
-				 * sp_rtnl task as all Queue SP operations
-				 * should run under rtnl_lock.
-				 */
-				smp_mb__before_clear_bit();
-				set_bit(BNX2X_SP_RTNL_AFEX_F_UPDATE,
-					&bp->sp_rtnl_state);
-				smp_mb__after_clear_bit();
-
-				schedule_delayed_work(&bp->sp_rtnl_task, 0);
-			}
-
-			goto next_spqe;
-
-		case EVENT_RING_OPCODE_AFEX_VIF_LISTS:
-			f_obj->complete_cmd(bp, f_obj,
-					    BNX2X_F_CMD_AFEX_VIFLISTS);
-			bnx2x_after_afex_vif_lists(bp, elem);
 			goto next_spqe;
 		case EVENT_RING_OPCODE_FUNCTION_START:
 			DP(BNX2X_MSG_SP | NETIF_MSG_IFUP,
@@ -5215,72 +4739,51 @@ next_spqe:
 static void bnx2x_sp_task(struct work_struct *work)
 {
 	struct bnx2x *bp = container_of(work, struct bnx2x, sp_task.work);
+	u16 status;
 
-	DP(BNX2X_MSG_SP, "sp task invoked\n");
+	status = bnx2x_update_dsb_idx(bp);
+/*	if (status == 0)				     */
+/*		BNX2X_ERR("spurious slowpath interrupt!\n"); */
 
-	/* make sure the atomic interupt_occurred has been written */
-	smp_rmb();
-	if (atomic_read(&bp->interrupt_occurred)) {
+	DP(BNX2X_MSG_SP, "got a slowpath interrupt (status 0x%x)\n", status);
 
-		/* what work needs to be performed? */
-		u16 status = bnx2x_update_dsb_idx(bp);
-
-		DP(BNX2X_MSG_SP, "status %x\n", status);
-		DP(BNX2X_MSG_SP, "setting interrupt_occurred to 0\n");
-		atomic_set(&bp->interrupt_occurred, 0);
-
-		/* HW attentions */
-		if (status & BNX2X_DEF_SB_ATT_IDX) {
-			bnx2x_attn_int(bp);
-			status &= ~BNX2X_DEF_SB_ATT_IDX;
-		}
-
-		/* SP events: STAT_QUERY and others */
-		if (status & BNX2X_DEF_SB_IDX) {
-			struct bnx2x_fastpath *fp = bnx2x_fcoe_fp(bp);
-
-		if (FCOE_INIT(bp) &&
-			    (bnx2x_has_rx_work(fp) || bnx2x_has_tx_work(fp))) {
-				/* Prevent local bottom-halves from running as
-				 * we are going to change the local NAPI list.
-				 */
-				local_bh_disable();
-				napi_schedule(&bnx2x_fcoe(bp, napi));
-				local_bh_enable();
-			}
-
-			/* Handle EQ completions */
-			bnx2x_eq_int(bp);
-			bnx2x_ack_sb(bp, bp->igu_dsb_id, USTORM_ID,
-				     le16_to_cpu(bp->def_idx), IGU_INT_NOP, 1);
-
-			status &= ~BNX2X_DEF_SB_IDX;
-		}
-
-		/* if status is non zero then perhaps something went wrong */
-		if (unlikely(status))
-			DP(BNX2X_MSG_SP,
-			   "got an unknown interrupt! (status 0x%x)\n", status);
-
-		/* ack status block only if something was actually handled */
-		bnx2x_ack_sb(bp, bp->igu_dsb_id, ATTENTION_ID,
-			     le16_to_cpu(bp->def_att_idx), IGU_INT_ENABLE, 1);
-
+	/* HW attentions */
+	if (status & BNX2X_DEF_SB_ATT_IDX) {
+		bnx2x_attn_int(bp);
+		status &= ~BNX2X_DEF_SB_ATT_IDX;
 	}
 
-	/* must be called after the EQ processing (since eq leads to sriov
-	 * ramrod completion flows).
-	 * This flow may have been scheduled by the arrival of a ramrod
-	 * completion, or by the sriov code rescheduling itself.
-	 */
-	bnx2x_iov_sp_task(bp);
+	/* SP events: STAT_QUERY and others */
+	if (status & BNX2X_DEF_SB_IDX) {
+#ifdef BCM_CNIC
+		struct bnx2x_fastpath *fp = bnx2x_fcoe_fp(bp);
 
-	/* afex - poll to check if VIFSET_ACK should be sent to MFW */
-	if (test_and_clear_bit(BNX2X_AFEX_PENDING_VIFSET_MCP_ACK,
-			       &bp->sp_state)) {
-		bnx2x_link_report(bp);
-		bnx2x_fw_command(bp, DRV_MSG_CODE_AFEX_VIFSET_ACK, 0);
+		if ((!NO_FCOE(bp)) &&
+			(bnx2x_has_rx_work(fp) || bnx2x_has_tx_work(fp))) {
+			/*
+			 * Prevent local bottom-halves from running as
+			 * we are going to change the local NAPI list.
+			 */
+			local_bh_disable();
+			napi_schedule(&bnx2x_fcoe(bp, napi));
+			local_bh_enable();
+		}
+#endif
+		/* Handle EQ completions */
+		bnx2x_eq_int(bp);
+
+		bnx2x_ack_sb(bp, bp->igu_dsb_id, USTORM_ID,
+			le16_to_cpu(bp->def_idx), IGU_INT_NOP, 1);
+
+		status &= ~BNX2X_DEF_SB_IDX;
 	}
+
+	if (unlikely(status))
+		DP(BNX2X_MSG_SP, "got an unknown interrupt! (status 0x%x)\n",
+		   status);
+
+	bnx2x_ack_sb(bp, bp->igu_dsb_id, ATTENTION_ID,
+	     le16_to_cpu(bp->def_att_idx), IGU_INT_ENABLE, 1);
 }
 
 irqreturn_t bnx2x_msix_sp_int(int irq, void *dev_instance)
@@ -5296,7 +4799,8 @@ irqreturn_t bnx2x_msix_sp_int(int irq, void *dev_instance)
 		return IRQ_HANDLED;
 #endif
 
-	if (CNIC_LOADED(bp)) {
+#ifdef BCM_CNIC
+	{
 		struct cnic_ops *c_ops;
 
 		rcu_read_lock();
@@ -5305,11 +4809,8 @@ irqreturn_t bnx2x_msix_sp_int(int irq, void *dev_instance)
 			c_ops->cnic_handler(bp->cnic_data, NULL);
 		rcu_read_unlock();
 	}
-
-	/* schedule sp task to perform default status block work, ack
-	 * attentions and enable interrupts.
-	 */
-	bnx2x_schedule_sp_task(bp);
+#endif
+	queue_delayed_work(bnx2x_wq, &bp->sp_task, 0);
 
 	return IRQ_HANDLED;
 }
@@ -5323,6 +4824,7 @@ void bnx2x_drv_pulse(struct bnx2x *bp)
 		 bp->fw_drv_pulse_wr_seq);
 }
 
+
 static void bnx2x_timer(unsigned long data)
 {
 	struct bnx2x *bp = (struct bnx2x *) data;
@@ -5330,8 +4832,7 @@ static void bnx2x_timer(unsigned long data)
 	if (!netif_running(bp->dev))
 		return;
 
-	if (IS_PF(bp) &&
-	    !BP_NOMCP(bp)) {
+	if (!BP_NOMCP(bp)) {
 		int mb_idx = BP_FW_MB_IDX(bp);
 		u32 drv_pulse;
 		u32 mcp_pulse;
@@ -5358,10 +4859,6 @@ static void bnx2x_timer(unsigned long data)
 	if (bp->state == BNX2X_STATE_OPEN)
 		bnx2x_stats_handle(bp, STATS_EVENT_UPDATE);
 
-	/* sample pf vf bulletin board for new posts from pf */
-	if (IS_VF(bp))
-		bnx2x_sample_bulletin(bp);
-
 	mod_timer(&bp->timer, jiffies + bp->current_interval);
 }
 
@@ -5373,7 +4870,7 @@ static void bnx2x_timer(unsigned long data)
  * nic init service functions
  */
 
-static void bnx2x_fill(struct bnx2x *bp, u32 addr, int fill, u32 len)
+static inline void bnx2x_fill(struct bnx2x *bp, u32 addr, int fill, u32 len)
 {
 	u32 i;
 	if (!(len%4) && !(addr%4))
@@ -5386,10 +4883,10 @@ static void bnx2x_fill(struct bnx2x *bp, u32 addr, int fill, u32 len)
 }
 
 /* helper: writes FP SP data to FW - data_size in dwords */
-static void bnx2x_wr_fp_sb_data(struct bnx2x *bp,
-				int fw_sb_id,
-				u32 *sb_data_p,
-				u32 data_size)
+static inline void bnx2x_wr_fp_sb_data(struct bnx2x *bp,
+				       int fw_sb_id,
+				       u32 *sb_data_p,
+				       u32 data_size)
 {
 	int index;
 	for (index = 0; index < data_size; index++)
@@ -5399,7 +4896,7 @@ static void bnx2x_wr_fp_sb_data(struct bnx2x *bp,
 			*(sb_data_p + index));
 }
 
-static void bnx2x_zero_fp_sb(struct bnx2x *bp, int fw_sb_id)
+static inline void bnx2x_zero_fp_sb(struct bnx2x *bp, int fw_sb_id)
 {
 	u32 *sb_data_p;
 	u32 data_size = 0;
@@ -5432,7 +4929,7 @@ static void bnx2x_zero_fp_sb(struct bnx2x *bp, int fw_sb_id)
 }
 
 /* helper:  writes SP SB data to FW */
-static void bnx2x_wr_sp_sb_data(struct bnx2x *bp,
+static inline void bnx2x_wr_sp_sb_data(struct bnx2x *bp,
 		struct hc_sp_status_block_data *sp_sb_data)
 {
 	int func = BP_FUNC(bp);
@@ -5444,7 +4941,7 @@ static void bnx2x_wr_sp_sb_data(struct bnx2x *bp,
 			*((u32 *)sp_sb_data + i));
 }
 
-static void bnx2x_zero_sp_sb(struct bnx2x *bp)
+static inline void bnx2x_zero_sp_sb(struct bnx2x *bp)
 {
 	int func = BP_FUNC(bp);
 	struct hc_sp_status_block_data sp_sb_data;
@@ -5465,7 +4962,8 @@ static void bnx2x_zero_sp_sb(struct bnx2x *bp)
 }
 
 
-static void bnx2x_setup_ndsb_state_machine(struct hc_status_block_sm *hc_sm,
+static inline
+void bnx2x_setup_ndsb_state_machine(struct hc_status_block_sm *hc_sm,
 					   int igu_sb_id, int igu_seg_id)
 {
 	hc_sm->igu_sb_id = igu_sb_id;
@@ -5476,7 +4974,8 @@ static void bnx2x_setup_ndsb_state_machine(struct hc_status_block_sm *hc_sm,
 
 
 /* allocates state machine ids. */
-static void bnx2x_map_sb_state_machines(struct hc_index_data *index_data)
+static inline
+void bnx2x_map_sb_state_machines(struct hc_index_data *index_data)
 {
 	/* zero out state machine indices */
 	/* rx indices */
@@ -5504,7 +5003,7 @@ static void bnx2x_map_sb_state_machines(struct hc_index_data *index_data)
 		SM_TX_ID << HC_INDEX_DATA_SM_ID_SHIFT;
 }
 
-void bnx2x_init_sb(struct bnx2x *bp, dma_addr_t mapping, int vfid,
+static void bnx2x_init_sb(struct bnx2x *bp, dma_addr_t mapping, int vfid,
 			  u8 vf_valid, int fw_sb_id, int igu_sb_id)
 {
 	int igu_seg_id;
@@ -5560,7 +5059,7 @@ void bnx2x_init_sb(struct bnx2x *bp, dma_addr_t mapping, int vfid,
 
 	DP(NETIF_MSG_IFUP, "Init FW SB %d\n", fw_sb_id);
 
-	/* write indices to HW - PCI guarantees endianity of regpairs */
+	/* write indecies to HW */
 	bnx2x_wr_fp_sb_data(bp, fw_sb_id, sb_data_p, data_size);
 }
 
@@ -5648,7 +5147,6 @@ static void bnx2x_init_def_sb(struct bnx2x *bp)
 
 	bnx2x_zero_sp_sb(bp);
 
-	/* PCI guarantees endianity of regpairs */
 	sp_sb_data.state		= SB_ENABLED;
 	sp_sb_data.host_sb_addr.lo	= U64_LO(section);
 	sp_sb_data.host_sb_addr.hi	= U64_HI(section);
@@ -5705,12 +5203,13 @@ static void bnx2x_init_eq_ring(struct bnx2x *bp)
 		min_t(int, MAX_SP_DESC_CNT - MAX_SPQ_PENDING, NUM_EQ_DESC) - 1);
 }
 
+
 /* called with netif_addr_lock_bh() */
-int bnx2x_set_q_rx_mode(struct bnx2x *bp, u8 cl_id,
-			unsigned long rx_mode_flags,
-			unsigned long rx_accept_flags,
-			unsigned long tx_accept_flags,
-			unsigned long ramrod_flags)
+void bnx2x_set_q_rx_mode(struct bnx2x *bp, u8 cl_id,
+			 unsigned long rx_mode_flags,
+			 unsigned long rx_accept_flags,
+			 unsigned long tx_accept_flags,
+			 unsigned long ramrod_flags)
 {
 	struct bnx2x_rx_mode_ramrod_params ramrod_param;
 	int rc;
@@ -5740,21 +5239,24 @@ int bnx2x_set_q_rx_mode(struct bnx2x *bp, u8 cl_id,
 	rc = bnx2x_config_rx_mode(bp, &ramrod_param);
 	if (rc < 0) {
 		BNX2X_ERR("Set rx_mode %d failed\n", bp->rx_mode);
-		return rc;
+		return;
 	}
-
-	return 0;
 }
 
-static int bnx2x_fill_accept_flags(struct bnx2x *bp, u32 rx_mode,
-				   unsigned long *rx_accept_flags,
-				   unsigned long *tx_accept_flags)
+/* called with netif_addr_lock_bh() */
+void bnx2x_set_storm_rx_mode(struct bnx2x *bp)
 {
-	/* Clear the flags first */
-	*rx_accept_flags = 0;
-	*tx_accept_flags = 0;
+	unsigned long rx_mode_flags = 0, ramrod_flags = 0;
+	unsigned long rx_accept_flags = 0, tx_accept_flags = 0;
 
-	switch (rx_mode) {
+#ifdef BCM_CNIC
+	if (!NO_FCOE(bp))
+
+		/* Configure rx_mode of FCoE Queue */
+		__set_bit(BNX2X_RX_MODE_FCOE_ETH, &rx_mode_flags);
+#endif
+
+	switch (bp->rx_mode) {
 	case BNX2X_RX_MODE_NONE:
 		/*
 		 * 'drop all' supersedes any accept flags that may have been
@@ -5762,25 +5264,25 @@ static int bnx2x_fill_accept_flags(struct bnx2x *bp, u32 rx_mode,
 		 */
 		break;
 	case BNX2X_RX_MODE_NORMAL:
-		__set_bit(BNX2X_ACCEPT_UNICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_MULTICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_MULTICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &rx_accept_flags);
 
 		/* internal switching mode */
-		__set_bit(BNX2X_ACCEPT_UNICAST, tx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_MULTICAST, tx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNICAST, &tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_MULTICAST, &tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &tx_accept_flags);
 
 		break;
 	case BNX2X_RX_MODE_ALLMULTI:
-		__set_bit(BNX2X_ACCEPT_UNICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &rx_accept_flags);
 
 		/* internal switching mode */
-		__set_bit(BNX2X_ACCEPT_UNICAST, tx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, tx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNICAST, &tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, &tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &tx_accept_flags);
 
 		break;
 	case BNX2X_RX_MODE_PROMISC:
@@ -5788,57 +5290,36 @@ static int bnx2x_fill_accept_flags(struct bnx2x *bp, u32 rx_mode,
 		 * should receive matched and unmatched (in resolution of port)
 		 * unicast packets.
 		 */
-		__set_bit(BNX2X_ACCEPT_UNMATCHED, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_UNICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNMATCHED, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_UNICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &rx_accept_flags);
 
 		/* internal switching mode */
-		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, tx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_BROADCAST, tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ALL_MULTICAST, &tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_BROADCAST, &tx_accept_flags);
 
 		if (IS_MF_SI(bp))
-			__set_bit(BNX2X_ACCEPT_ALL_UNICAST, tx_accept_flags);
+			__set_bit(BNX2X_ACCEPT_ALL_UNICAST, &tx_accept_flags);
 		else
-			__set_bit(BNX2X_ACCEPT_UNICAST, tx_accept_flags);
+			__set_bit(BNX2X_ACCEPT_UNICAST, &tx_accept_flags);
 
 		break;
 	default:
-		BNX2X_ERR("Unknown rx_mode: %d\n", rx_mode);
-		return -EINVAL;
+		BNX2X_ERR("Unknown rx_mode: %d\n", bp->rx_mode);
+		return;
 	}
 
-	/* Set ACCEPT_ANY_VLAN as we do not enable filtering by VLAN */
 	if (bp->rx_mode != BNX2X_RX_MODE_NONE) {
-		__set_bit(BNX2X_ACCEPT_ANY_VLAN, rx_accept_flags);
-		__set_bit(BNX2X_ACCEPT_ANY_VLAN, tx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ANY_VLAN, &rx_accept_flags);
+		__set_bit(BNX2X_ACCEPT_ANY_VLAN, &tx_accept_flags);
 	}
-
-	return 0;
-}
-
-/* called with netif_addr_lock_bh() */
-int bnx2x_set_storm_rx_mode(struct bnx2x *bp)
-{
-	unsigned long rx_mode_flags = 0, ramrod_flags = 0;
-	unsigned long rx_accept_flags = 0, tx_accept_flags = 0;
-	int rc;
-
-	if (!NO_FCOE(bp))
-		/* Configure rx_mode of FCoE Queue */
-		__set_bit(BNX2X_RX_MODE_FCOE_ETH, &rx_mode_flags);
-
-	rc = bnx2x_fill_accept_flags(bp, bp->rx_mode, &rx_accept_flags,
-				     &tx_accept_flags);
-	if (rc)
-		return rc;
 
 	__set_bit(RAMROD_RX, &ramrod_flags);
 	__set_bit(RAMROD_TX, &ramrod_flags);
 
-	return bnx2x_set_q_rx_mode(bp, bp->fp->cl_id, rx_mode_flags,
-				   rx_accept_flags, tx_accept_flags,
-				   ramrod_flags);
+	bnx2x_set_q_rx_mode(bp, bp->fp->cl_id, rx_mode_flags, rx_accept_flags,
+			    tx_accept_flags, ramrod_flags);
 }
 
 static void bnx2x_init_internal_common(struct bnx2x *bp)
@@ -5894,15 +5375,15 @@ static void bnx2x_init_internal(struct bnx2x *bp, u32 load_code)
 
 static inline u8 bnx2x_fp_igu_sb_id(struct bnx2x_fastpath *fp)
 {
-	return fp->bp->igu_base_sb + fp->index + CNIC_SUPPORT(fp->bp);
+	return fp->bp->igu_base_sb + fp->index + CNIC_PRESENT;
 }
 
 static inline u8 bnx2x_fp_fw_sb_id(struct bnx2x_fastpath *fp)
 {
-	return fp->bp->base_fw_ndsb + fp->index + CNIC_SUPPORT(fp->bp);
+	return fp->bp->base_fw_ndsb + fp->index + CNIC_PRESENT;
 }
 
-static u8 bnx2x_fp_cl_id(struct bnx2x_fastpath *fp)
+static inline u8 bnx2x_fp_cl_id(struct bnx2x_fastpath *fp)
 {
 	if (CHIP_IS_E1x(fp->bp))
 		return BP_L_ID(fp->bp) + fp->index;
@@ -5938,22 +5419,15 @@ static void bnx2x_init_eth_fp(struct bnx2x *bp, int fp_idx)
 
 	/* init tx data */
 	for_each_cos_in_tx_queue(fp, cos) {
-		bnx2x_init_txdata(bp, fp->txdata_ptr[cos],
-				  CID_COS_TO_TX_ONLY_CID(fp->cid, cos, bp),
-				  FP_COS_TO_TXQ(fp, cos, bp),
-				  BNX2X_TX_SB_INDEX_BASE + cos, fp);
-		cids[cos] = fp->txdata_ptr[cos]->cid;
+		bnx2x_init_txdata(bp, &fp->txdata[cos],
+				  CID_COS_TO_TX_ONLY_CID(fp->cid, cos),
+				  FP_COS_TO_TXQ(fp, cos),
+				  BNX2X_TX_SB_INDEX_BASE + cos);
+		cids[cos] = fp->txdata[cos].cid;
 	}
 
-	/* nothing more for vf to do here */
-	if (IS_VF(bp))
-		return;
-
-	bnx2x_init_sb(bp, fp->status_blk_mapping, BNX2X_VF_ID_INVALID, false,
-		      fp->fw_sb_id, fp->igu_sb_id);
-	bnx2x_update_fpsb_idx(fp);
-	bnx2x_init_queue_obj(bp, &bnx2x_sp_obj(bp, fp).q_obj, fp->cl_id, cids,
-			     fp->max_cos, BP_FUNC(bp), bnx2x_sp(bp, q_rdata),
+	bnx2x_init_queue_obj(bp, &fp->q_obj, fp->cl_id, cids, fp->max_cos,
+			     BP_FUNC(bp), bnx2x_sp(bp, q_rdata),
 			     bnx2x_sp_mapping(bp, q_rdata), q_type);
 
 	/**
@@ -5961,58 +5435,22 @@ static void bnx2x_init_eth_fp(struct bnx2x *bp, int fp_idx)
 	 */
 	bnx2x_init_vlan_mac_fp_objs(fp, BNX2X_OBJ_TYPE_RX_TX);
 
-	DP(NETIF_MSG_IFUP,
-	   "queue[%d]:  bnx2x_init_sb(%p,%p)  cl_id %d  fw_sb %d  igu_sb %d\n",
-	   fp_idx, bp, fp->status_blk.e2_sb, fp->cl_id, fp->fw_sb_id,
-	   fp->igu_sb_id);
+	DP(NETIF_MSG_IFUP, "queue[%d]:  bnx2x_init_sb(%p,%p)  cl_id %d  fw_sb %d  igu_sb %d\n",
+		   fp_idx, bp, fp->status_blk.e2_sb, fp->cl_id, fp->fw_sb_id,
+		   fp->igu_sb_id);
+	bnx2x_init_sb(bp, fp->status_blk_mapping, BNX2X_VF_ID_INVALID, false,
+		      fp->fw_sb_id, fp->igu_sb_id);
+
+	bnx2x_update_fpsb_idx(fp);
 }
 
-static void bnx2x_init_tx_ring_one(struct bnx2x_fp_txdata *txdata)
+void bnx2x_nic_init(struct bnx2x *bp, u32 load_code)
 {
 	int i;
-
-	for (i = 1; i <= NUM_TX_RINGS; i++) {
-		struct eth_tx_next_bd *tx_next_bd =
-			&txdata->tx_desc_ring[TX_DESC_CNT * i - 1].next_bd;
-
-		tx_next_bd->addr_hi =
-			cpu_to_le32(U64_HI(txdata->tx_desc_mapping +
-				    BCM_PAGE_SIZE*(i % NUM_TX_RINGS)));
-		tx_next_bd->addr_lo =
-			cpu_to_le32(U64_LO(txdata->tx_desc_mapping +
-				    BCM_PAGE_SIZE*(i % NUM_TX_RINGS)));
-	}
-
-	SET_FLAG(txdata->tx_db.data.header.header, DOORBELL_HDR_DB_TYPE, 1);
-	txdata->tx_db.data.zero_fill1 = 0;
-	txdata->tx_db.data.prod = 0;
-
-	txdata->tx_pkt_prod = 0;
-	txdata->tx_pkt_cons = 0;
-	txdata->tx_bd_prod = 0;
-	txdata->tx_bd_cons = 0;
-	txdata->tx_pkt = 0;
-}
-
-static void bnx2x_init_tx_rings_cnic(struct bnx2x *bp)
-{
-	int i;
-
-	for_each_tx_queue_cnic(bp, i)
-		bnx2x_init_tx_ring_one(bp->fp[i].txdata_ptr[0]);
-}
-static void bnx2x_init_tx_rings(struct bnx2x *bp)
-{
-	int i;
-	u8 cos;
 
 	for_each_eth_queue(bp, i)
-		for_each_cos_in_tx_queue(&bp->fp[i], cos)
-			bnx2x_init_tx_ring_one(bp->fp[i].txdata_ptr[cos]);
-}
-
-void bnx2x_nic_init_cnic(struct bnx2x *bp)
-{
+		bnx2x_init_eth_fp(bp, i);
+#ifdef BCM_CNIC
 	if (!NO_FCOE(bp))
 		bnx2x_init_fcoe_fp(bp);
 
@@ -6020,49 +5458,20 @@ void bnx2x_nic_init_cnic(struct bnx2x *bp)
 		      BNX2X_VF_ID_INVALID, false,
 		      bnx2x_cnic_fw_sb_id(bp), bnx2x_cnic_igu_sb_id(bp));
 
+#endif
+
+	/* Initialize MOD_ABS interrupts */
+	bnx2x_init_mod_abs_int(bp, &bp->link_vars, bp->common.chip_id,
+			       bp->common.shmem_base, bp->common.shmem2_base,
+			       BP_PORT(bp));
 	/* ensure status block indices were read */
 	rmb();
-	bnx2x_init_rx_rings_cnic(bp);
-	bnx2x_init_tx_rings_cnic(bp);
 
-	/* flush all */
-	mb();
-	mmiowb();
-}
-
-void bnx2x_pre_irq_nic_init(struct bnx2x *bp)
-{
-	int i;
-
-	/* Setup NIC internals and enable interrupts */
-	for_each_eth_queue(bp, i)
-		bnx2x_init_eth_fp(bp, i);
-
-	/* ensure status block indices were read */
-	rmb();
+	bnx2x_init_def_sb(bp);
+	bnx2x_update_dsb_idx(bp);
 	bnx2x_init_rx_rings(bp);
 	bnx2x_init_tx_rings(bp);
-
-	if (IS_VF(bp)) {
-		bnx2x_memset_stats(bp);
-		return;
-	}
-
-	if (IS_PF(bp)) {
-		/* Initialize MOD_ABS interrupts */
-		bnx2x_init_mod_abs_int(bp, &bp->link_vars, bp->common.chip_id,
-				       bp->common.shmem_base,
-				       bp->common.shmem2_base, BP_PORT(bp));
-
-		/* initialize the default status block and sp ring */
-		bnx2x_init_def_sb(bp);
-		bnx2x_update_dsb_idx(bp);
-		bnx2x_init_sp_ring(bp);
-	}
-}
-
-void bnx2x_post_irq_nic_init(struct bnx2x *bp, u32 load_code)
-{
+	bnx2x_init_sp_ring(bp);
 	bnx2x_init_eq_ring(bp);
 	bnx2x_init_internal(bp, load_code);
 	bnx2x_pf_init(bp);
@@ -6080,7 +5489,12 @@ void bnx2x_post_irq_nic_init(struct bnx2x *bp, u32 load_code)
 				   AEU_INPUTS_ATTN_BITS_SPIO5);
 }
 
-/* gzip service functions */
+/* end of nic init */
+
+/*
+ * gzip service functions
+ */
+
 static int bnx2x_gunzip_init(struct bnx2x *bp)
 {
 	bp->gunzip_buf = dma_alloc_coherent(&bp->pdev->dev, FW_BUF_SIZE,
@@ -6331,9 +5745,10 @@ static int bnx2x_int_mem_test(struct bnx2x *bp)
 	msleep(50);
 	bnx2x_init_block(bp, BLOCK_BRB1, PHASE_COMMON);
 	bnx2x_init_block(bp, BLOCK_PRS, PHASE_COMMON);
-	if (!CNIC_SUPPORT(bp))
-		/* set NIC mode */
-		REG_WR(bp, PRS_REG_NIC_MODE, 1);
+#ifndef BCM_CNIC
+	/* set NIC mode */
+	REG_WR(bp, PRS_REG_NIC_MODE, 1);
+#endif
 
 	/* Enable inputs of parser neighbor blocks */
 	REG_WR(bp, TSDM_REG_ENABLE_IN1, 0x7fffffff);
@@ -6348,8 +5763,6 @@ static int bnx2x_int_mem_test(struct bnx2x *bp)
 
 static void bnx2x_enable_blocks_attention(struct bnx2x *bp)
 {
-	u32 val;
-
 	REG_WR(bp, PXP_REG_PXP_INT_MASK_0, 0);
 	if (!CHIP_IS_E1x(bp))
 		REG_WR(bp, PXP_REG_PXP_INT_MASK_1, 0x40);
@@ -6383,14 +5796,17 @@ static void bnx2x_enable_blocks_attention(struct bnx2x *bp)
 /*	REG_WR(bp, CSEM_REG_CSEM_INT_MASK_0, 0); */
 /*	REG_WR(bp, CSEM_REG_CSEM_INT_MASK_1, 0); */
 
-	val = PXP2_PXP2_INT_MASK_0_REG_PGL_CPL_AFT  |
-		PXP2_PXP2_INT_MASK_0_REG_PGL_CPL_OF |
-		PXP2_PXP2_INT_MASK_0_REG_PGL_PCIE_ATTN;
-	if (!CHIP_IS_E1x(bp))
-		val |= PXP2_PXP2_INT_MASK_0_REG_PGL_READ_BLOCKED |
-			PXP2_PXP2_INT_MASK_0_REG_PGL_WRITE_BLOCKED;
-	REG_WR(bp, PXP2_REG_PXP2_INT_MASK_0, val);
-
+	if (CHIP_REV_IS_FPGA(bp))
+		REG_WR(bp, PXP2_REG_PXP2_INT_MASK_0, 0x580000);
+	else if (!CHIP_IS_E1x(bp))
+		REG_WR(bp, PXP2_REG_PXP2_INT_MASK_0,
+			   (PXP2_PXP2_INT_MASK_0_REG_PGL_CPL_OF
+				| PXP2_PXP2_INT_MASK_0_REG_PGL_CPL_AFT
+				| PXP2_PXP2_INT_MASK_0_REG_PGL_PCIE_ATTN
+				| PXP2_PXP2_INT_MASK_0_REG_PGL_READ_BLOCKED
+				| PXP2_PXP2_INT_MASK_0_REG_PGL_WRITE_BLOCKED));
+	else
+		REG_WR(bp, PXP2_REG_PXP2_INT_MASK_0, 0x480000);
 	REG_WR(bp, TSDM_REG_TSDM_INT_MASK_0, 0);
 	REG_WR(bp, TSDM_REG_TSDM_INT_MASK_1, 0);
 	REG_WR(bp, TCM_REG_TCM_INT_MASK, 0);
@@ -6433,7 +5849,8 @@ static void bnx2x_init_pxp(struct bnx2x *bp)
 	u16 devctl;
 	int r_order, w_order;
 
-	pcie_capability_read_word(bp->pdev, PCI_EXP_DEVCTL, &devctl);
+	pci_read_config_word(bp->pdev,
+			     pci_pcie_cap(bp->pdev) + PCI_EXP_DEVCTL, &devctl);
 	DP(NETIF_MSG_HW, "read 0x%x from devctl\n", devctl);
 	w_order = ((devctl & PCI_EXP_DEVCTL_PAYLOAD) >> 5);
 	if (bp->mrrs == -1)
@@ -6483,17 +5900,62 @@ static void bnx2x_setup_fan_failure_detection(struct bnx2x *bp)
 		return;
 
 	/* Fan failure is indicated by SPIO 5 */
-	bnx2x_set_spio(bp, MISC_SPIO_SPIO5, MISC_SPIO_INPUT_HI_Z);
+	bnx2x_set_spio(bp, MISC_REGISTERS_SPIO_5,
+		       MISC_REGISTERS_SPIO_INPUT_HI_Z);
 
 	/* set to active low mode */
 	val = REG_RD(bp, MISC_REG_SPIO_INT);
-	val |= (MISC_SPIO_SPIO5 << MISC_SPIO_INT_OLD_SET_POS);
+	val |= ((1 << MISC_REGISTERS_SPIO_5) <<
+					MISC_REGISTERS_SPIO_INT_OLD_SET_POS);
 	REG_WR(bp, MISC_REG_SPIO_INT, val);
 
 	/* enable interrupt to signal the IGU */
 	val = REG_RD(bp, MISC_REG_SPIO_EVENT_EN);
-	val |= MISC_SPIO_SPIO5;
+	val |= (1 << MISC_REGISTERS_SPIO_5);
 	REG_WR(bp, MISC_REG_SPIO_EVENT_EN, val);
+}
+
+static void bnx2x_pretend_func(struct bnx2x *bp, u8 pretend_func_num)
+{
+	u32 offset = 0;
+
+	if (CHIP_IS_E1(bp))
+		return;
+	if (CHIP_IS_E1H(bp) && (pretend_func_num >= E1H_FUNC_MAX))
+		return;
+
+	switch (BP_ABS_FUNC(bp)) {
+	case 0:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F0;
+		break;
+	case 1:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F1;
+		break;
+	case 2:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F2;
+		break;
+	case 3:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F3;
+		break;
+	case 4:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F4;
+		break;
+	case 5:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F5;
+		break;
+	case 6:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F6;
+		break;
+	case 7:
+		offset = PXP2_REG_PGL_PRETEND_FUNC_F7;
+		break;
+	default:
+		return;
+	}
+
+	REG_WR(bp, offset, pretend_func_num);
+	REG_RD(bp, offset);
+	DP(NETIF_MSG_HW, "Pretending to func %d\n", pretend_func_num);
 }
 
 void bnx2x_pf_disable(struct bnx2x *bp)
@@ -6506,13 +5968,9 @@ void bnx2x_pf_disable(struct bnx2x *bp)
 	REG_WR(bp, CFC_REG_WEAK_ENABLE_PF, 0);
 }
 
-static void bnx2x__common_init_phy(struct bnx2x *bp)
+static inline void bnx2x__common_init_phy(struct bnx2x *bp)
 {
 	u32 shmem_base[2], shmem2_base[2];
-	/* Avoid common init in case MFW supports LFA */
-	if (SHMEM2_RD(bp, size) >
-	    (u32)offsetof(struct shmem2_region, lfa_host_addr[BP_PORT(bp)]))
-		return;
 	shmem_base[0] =  bp->common.shmem_base;
 	shmem2_base[0] = bp->common.shmem2_base;
 	if (!CHIP_IS_E1x(bp)) {
@@ -6539,7 +5997,7 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 	DP(NETIF_MSG_HW, "starting common init  func %d\n", BP_ABS_FUNC(bp));
 
 	/*
-	 * take the RESET lock to protect undi_unload flow from accessing
+	 * take the UNDI lock to protect undi_unload flow from accessing
 	 * registers while we're resetting the chip
 	 */
 	bnx2x_acquire_hw_lock(bp, HW_LOCK_RESOURCE_RESET);
@@ -6669,7 +6127,7 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
  *		    queues with "old" ILT addresses.
  *		c.  PF enable in the PGLC.
  *		d.  Clear the was_error of the PF in the PGLC. (could have
- *		    occurred while driver was down)
+ *		    occured while driver was down)
  *		e.  PF enable in the CFC (WEAK + STRONG)
  *		f.  Timers scan enable
  *	3.  PF driver unload flow:
@@ -6710,7 +6168,7 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 		/* Step 1: set zeroes to all ilt page entries with valid bit on
 		 * Step 2: set the timers first/last ilt entry to point
 		 * to the entire range to prevent ILT range error for 3rd/4th
-		 * vnic	(this code assumes existence of the vnic)
+		 * vnic	(this code assumes existance of the vnic)
 		 *
 		 * both steps performed by call to bnx2x_ilt_client_init_op()
 		 * with dummy TM client
@@ -6726,6 +6184,7 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 		REG_WR(bp, PXP2_REG_RQ_DRAM_ALIGN_RD, BNX2X_PXP_DRAM_ALIGN);
 		REG_WR(bp, PXP2_REG_RQ_DRAM_ALIGN_SEL, 1);
 	}
+
 
 	REG_WR(bp, PXP2_REG_RQ_DISABLE_INPUTS, 0);
 	REG_WR(bp, PXP2_REG_RD_DISABLE_INPUTS, 0);
@@ -6750,8 +6209,6 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 	}
 
 	bnx2x_init_block(bp, BLOCK_DMAE, PHASE_COMMON);
-
-	bnx2x_iov_init_dmae(bp);
 
 	/* clean the DMAE memory */
 	bp->dmae_ready = 1;
@@ -6780,8 +6237,9 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 	REG_WR(bp, QM_REG_SOFT_RESET, 1);
 	REG_WR(bp, QM_REG_SOFT_RESET, 0);
 
-	if (CNIC_SUPPORT(bp))
-		bnx2x_init_block(bp, BLOCK_TM, PHASE_COMMON);
+#ifdef BCM_CNIC
+	bnx2x_init_block(bp, BLOCK_TM, PHASE_COMMON);
+#endif
 
 	bnx2x_init_block(bp, BLOCK_DORQ, PHASE_COMMON);
 	REG_WR(bp, DORQ_REG_DPM_CID_OFST, BNX2X_DB_SHIFT);
@@ -6797,24 +6255,12 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 	if (!CHIP_IS_E1(bp))
 		REG_WR(bp, PRS_REG_E1HOV_MODE, bp->path_has_ovlan);
 
-	if (!CHIP_IS_E1x(bp) && !CHIP_IS_E3B0(bp)) {
-		if (IS_MF_AFEX(bp)) {
-			/* configure that VNTag and VLAN headers must be
-			 * received in afex mode
-			 */
-			REG_WR(bp, PRS_REG_HDRS_AFTER_BASIC, 0xE);
-			REG_WR(bp, PRS_REG_MUST_HAVE_HDRS, 0xA);
-			REG_WR(bp, PRS_REG_HDRS_AFTER_TAG_0, 0x6);
-			REG_WR(bp, PRS_REG_TAG_ETHERTYPE_0, 0x8926);
-			REG_WR(bp, PRS_REG_TAG_LEN_0, 0x4);
-		} else {
-			/* Bit-map indicating which L2 hdrs may appear
-			 * after the basic Ethernet header
-			 */
-			REG_WR(bp, PRS_REG_HDRS_AFTER_BASIC,
-			       bp->path_has_ovlan ? 7 : 6);
-		}
-	}
+	if (!CHIP_IS_E1x(bp) && !CHIP_IS_E3B0(bp))
+		/* Bit-map indicating which L2 hdrs may appear
+		 * after the basic Ethernet header
+		 */
+		REG_WR(bp, PRS_REG_HDRS_AFTER_BASIC,
+		       bp->path_has_ovlan ? 7 : 6);
 
 	bnx2x_init_block(bp, BLOCK_TSDM, PHASE_COMMON);
 	bnx2x_init_block(bp, BLOCK_CSDM, PHASE_COMMON);
@@ -6848,38 +6294,26 @@ static int bnx2x_init_hw_common(struct bnx2x *bp)
 	bnx2x_init_block(bp, BLOCK_XPB, PHASE_COMMON);
 	bnx2x_init_block(bp, BLOCK_PBF, PHASE_COMMON);
 
-	if (!CHIP_IS_E1x(bp)) {
-		if (IS_MF_AFEX(bp)) {
-			/* configure that VNTag and VLAN headers must be
-			 * sent in afex mode
-			 */
-			REG_WR(bp, PBF_REG_HDRS_AFTER_BASIC, 0xE);
-			REG_WR(bp, PBF_REG_MUST_HAVE_HDRS, 0xA);
-			REG_WR(bp, PBF_REG_HDRS_AFTER_TAG_0, 0x6);
-			REG_WR(bp, PBF_REG_TAG_ETHERTYPE_0, 0x8926);
-			REG_WR(bp, PBF_REG_TAG_LEN_0, 0x4);
-		} else {
-			REG_WR(bp, PBF_REG_HDRS_AFTER_BASIC,
-			       bp->path_has_ovlan ? 7 : 6);
-		}
-	}
+	if (!CHIP_IS_E1x(bp))
+		REG_WR(bp, PBF_REG_HDRS_AFTER_BASIC,
+		       bp->path_has_ovlan ? 7 : 6);
 
 	REG_WR(bp, SRC_REG_SOFT_RST, 1);
 
 	bnx2x_init_block(bp, BLOCK_SRC, PHASE_COMMON);
 
-	if (CNIC_SUPPORT(bp)) {
-		REG_WR(bp, SRC_REG_KEYSEARCH_0, 0x63285672);
-		REG_WR(bp, SRC_REG_KEYSEARCH_1, 0x24b8f2cc);
-		REG_WR(bp, SRC_REG_KEYSEARCH_2, 0x223aef9b);
-		REG_WR(bp, SRC_REG_KEYSEARCH_3, 0x26001e3a);
-		REG_WR(bp, SRC_REG_KEYSEARCH_4, 0x7ae91116);
-		REG_WR(bp, SRC_REG_KEYSEARCH_5, 0x5ce5230b);
-		REG_WR(bp, SRC_REG_KEYSEARCH_6, 0x298d8adf);
-		REG_WR(bp, SRC_REG_KEYSEARCH_7, 0x6eb0ff09);
-		REG_WR(bp, SRC_REG_KEYSEARCH_8, 0x1830f82f);
-		REG_WR(bp, SRC_REG_KEYSEARCH_9, 0x01e46be7);
-	}
+#ifdef BCM_CNIC
+	REG_WR(bp, SRC_REG_KEYSEARCH_0, 0x63285672);
+	REG_WR(bp, SRC_REG_KEYSEARCH_1, 0x24b8f2cc);
+	REG_WR(bp, SRC_REG_KEYSEARCH_2, 0x223aef9b);
+	REG_WR(bp, SRC_REG_KEYSEARCH_3, 0x26001e3a);
+	REG_WR(bp, SRC_REG_KEYSEARCH_4, 0x7ae91116);
+	REG_WR(bp, SRC_REG_KEYSEARCH_5, 0x5ce5230b);
+	REG_WR(bp, SRC_REG_KEYSEARCH_6, 0x298d8adf);
+	REG_WR(bp, SRC_REG_KEYSEARCH_7, 0x6eb0ff09);
+	REG_WR(bp, SRC_REG_KEYSEARCH_8, 0x1830f82f);
+	REG_WR(bp, SRC_REG_KEYSEARCH_9, 0x01e46be7);
+#endif
 	REG_WR(bp, SRC_REG_SOFT_RST, 0);
 
 	if (sizeof(union cdu_context) != 1024)
@@ -7013,6 +6447,7 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 	u32 low, high;
 	u32 val;
 
+	bnx2x__link_reset(bp);
 
 	DP(NETIF_MSG_HW, "starting port init  port %d\n", port);
 
@@ -7043,17 +6478,16 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 	/* QM cid (connection) count */
 	bnx2x_qm_init_cid_count(bp, bp->qm_cid_count, INITOP_SET);
 
-	if (CNIC_SUPPORT(bp)) {
-		bnx2x_init_block(bp, BLOCK_TM, init_phase);
-		REG_WR(bp, TM_REG_LIN0_SCAN_TIME + port*4, 20);
-		REG_WR(bp, TM_REG_LIN0_MAX_ACTIVE_CID + port*4, 31);
-	}
+#ifdef BCM_CNIC
+	bnx2x_init_block(bp, BLOCK_TM, init_phase);
+	REG_WR(bp, TM_REG_LIN0_SCAN_TIME + port*4, 20);
+	REG_WR(bp, TM_REG_LIN0_MAX_ACTIVE_CID + port*4, 31);
+#endif
 
 	bnx2x_init_block(bp, BLOCK_DORQ, init_phase);
 
-	bnx2x_init_block(bp, BLOCK_BRB1, init_phase);
-
 	if (CHIP_IS_E1(bp) || CHIP_IS_E1H(bp)) {
+		bnx2x_init_block(bp, BLOCK_BRB1, init_phase);
 
 		if (IS_MF(bp))
 			low = ((bp->flags & ONE_PORT_FLAG) ? 160 : 246);
@@ -7080,29 +6514,15 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 
 
 	bnx2x_init_block(bp, BLOCK_PRS, init_phase);
-	if (CHIP_IS_E3B0(bp)) {
-		if (IS_MF_AFEX(bp)) {
-			/* configure headers for AFEX mode */
-			REG_WR(bp, BP_PORT(bp) ?
-			       PRS_REG_HDRS_AFTER_BASIC_PORT_1 :
-			       PRS_REG_HDRS_AFTER_BASIC_PORT_0, 0xE);
-			REG_WR(bp, BP_PORT(bp) ?
-			       PRS_REG_HDRS_AFTER_TAG_0_PORT_1 :
-			       PRS_REG_HDRS_AFTER_TAG_0_PORT_0, 0x6);
-			REG_WR(bp, BP_PORT(bp) ?
-			       PRS_REG_MUST_HAVE_HDRS_PORT_1 :
-			       PRS_REG_MUST_HAVE_HDRS_PORT_0, 0xA);
-		} else {
-			/* Ovlan exists only if we are in multi-function +
-			 * switch-dependent mode, in switch-independent there
-			 * is no ovlan headers
-			 */
-			REG_WR(bp, BP_PORT(bp) ?
-			       PRS_REG_HDRS_AFTER_BASIC_PORT_1 :
-			       PRS_REG_HDRS_AFTER_BASIC_PORT_0,
-			       (bp->path_has_ovlan ? 7 : 6));
-		}
-	}
+	if (CHIP_IS_E3B0(bp))
+		/* Ovlan exists only if we are in multi-function +
+		 * switch-dependent mode, in switch-independent there
+		 * is no ovlan headers
+		 */
+		REG_WR(bp, BP_PORT(bp) ?
+		       PRS_REG_HDRS_AFTER_BASIC_PORT_1 :
+		       PRS_REG_HDRS_AFTER_BASIC_PORT_0,
+		       (bp->path_has_ovlan ? 7 : 6));
 
 	bnx2x_init_block(bp, BLOCK_TSDM, init_phase);
 	bnx2x_init_block(bp, BLOCK_CSDM, init_phase);
@@ -7134,9 +6554,9 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 		REG_WR(bp, PBF_REG_INIT_P0 + port*4, 0);
 	}
 
-	if (CNIC_SUPPORT(bp))
-		bnx2x_init_block(bp, BLOCK_SRC, init_phase);
-
+#ifdef BCM_CNIC
+	bnx2x_init_block(bp, BLOCK_SRC, init_phase);
+#endif
 	bnx2x_init_block(bp, BLOCK_CDU, init_phase);
 	bnx2x_init_block(bp, BLOCK_CFC, init_phase);
 
@@ -7164,15 +6584,10 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 		/* Bit-map indicating which L2 hdrs may appear after the
 		 * basic Ethernet header
 		 */
-		if (IS_MF_AFEX(bp))
-			REG_WR(bp, BP_PORT(bp) ?
-			       NIG_REG_P1_HDRS_AFTER_BASIC :
-			       NIG_REG_P0_HDRS_AFTER_BASIC, 0xE);
-		else
-			REG_WR(bp, BP_PORT(bp) ?
-			       NIG_REG_P1_HDRS_AFTER_BASIC :
-			       NIG_REG_P0_HDRS_AFTER_BASIC,
-			       IS_MF_SD(bp) ? 7 : 6);
+		REG_WR(bp, BP_PORT(bp) ?
+			   NIG_REG_P1_HDRS_AFTER_BASIC :
+			   NIG_REG_P0_HDRS_AFTER_BASIC,
+			   IS_MF_SD(bp) ? 7 : 6);
 
 		if (CHIP_IS_E3(bp))
 			REG_WR(bp, BP_PORT(bp) ?
@@ -7194,7 +6609,6 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 				val = 1;
 				break;
 			case MULTI_FUNCTION_SI:
-			case MULTI_FUNCTION_AFEX:
 				val = 2;
 				break;
 			}
@@ -7209,9 +6623,10 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 		}
 	}
 
+
 	/* If SPIO5 is set to generate interrupts, enable it for this port */
 	val = REG_RD(bp, MISC_REG_SPIO_EVENT_EN);
-	if (val & MISC_SPIO_SPIO5) {
+	if (val & (1 << MISC_REGISTERS_SPIO_5)) {
 		u32 reg_addr = (port ? MISC_REG_AEU_ENABLE1_FUNC_1_OUT_0 :
 				       MISC_REG_AEU_ENABLE1_FUNC_0_OUT_0);
 		val = REG_RD(bp, reg_addr);
@@ -7225,198 +6640,25 @@ static int bnx2x_init_hw_port(struct bnx2x *bp)
 static void bnx2x_ilt_wr(struct bnx2x *bp, u32 index, dma_addr_t addr)
 {
 	int reg;
-	u32 wb_write[2];
 
 	if (CHIP_IS_E1(bp))
 		reg = PXP2_REG_RQ_ONCHIP_AT + index*8;
 	else
 		reg = PXP2_REG_RQ_ONCHIP_AT_B0 + index*8;
 
-	wb_write[0] = ONCHIP_ADDR1(addr);
-	wb_write[1] = ONCHIP_ADDR2(addr);
-	REG_WR_DMAE(bp, reg, wb_write, 2);
+	bnx2x_wb_wr(bp, reg, ONCHIP_ADDR1(addr), ONCHIP_ADDR2(addr));
 }
 
-void bnx2x_igu_clear_sb_gen(struct bnx2x *bp, u8 func, u8 idu_sb_id, bool is_pf)
-{
-	u32 data, ctl, cnt = 100;
-	u32 igu_addr_data = IGU_REG_COMMAND_REG_32LSB_DATA;
-	u32 igu_addr_ctl = IGU_REG_COMMAND_REG_CTRL;
-	u32 igu_addr_ack = IGU_REG_CSTORM_TYPE_0_SB_CLEANUP + (idu_sb_id/32)*4;
-	u32 sb_bit =  1 << (idu_sb_id%32);
-	u32 func_encode = func | (is_pf ? 1 : 0) << IGU_FID_ENCODE_IS_PF_SHIFT;
-	u32 addr_encode = IGU_CMD_E2_PROD_UPD_BASE + idu_sb_id;
-
-	/* Not supported in BC mode */
-	if (CHIP_INT_MODE_IS_BC(bp))
-		return;
-
-	data = (IGU_USE_REGISTER_cstorm_type_0_sb_cleanup
-			<< IGU_REGULAR_CLEANUP_TYPE_SHIFT)	|
-		IGU_REGULAR_CLEANUP_SET				|
-		IGU_REGULAR_BCLEANUP;
-
-	ctl = addr_encode << IGU_CTRL_REG_ADDRESS_SHIFT		|
-	      func_encode << IGU_CTRL_REG_FID_SHIFT		|
-	      IGU_CTRL_CMD_TYPE_WR << IGU_CTRL_REG_TYPE_SHIFT;
-
-	DP(NETIF_MSG_HW, "write 0x%08x to IGU(via GRC) addr 0x%x\n",
-			 data, igu_addr_data);
-	REG_WR(bp, igu_addr_data, data);
-	mmiowb();
-	barrier();
-	DP(NETIF_MSG_HW, "write 0x%08x to IGU(via GRC) addr 0x%x\n",
-			  ctl, igu_addr_ctl);
-	REG_WR(bp, igu_addr_ctl, ctl);
-	mmiowb();
-	barrier();
-
-	/* wait for clean up to finish */
-	while (!(REG_RD(bp, igu_addr_ack) & sb_bit) && --cnt)
-		msleep(20);
-
-
-	if (!(REG_RD(bp, igu_addr_ack) & sb_bit)) {
-		DP(NETIF_MSG_HW,
-		   "Unable to finish IGU cleanup: idu_sb_id %d offset %d bit %d (cnt %d)\n",
-			  idu_sb_id, idu_sb_id/32, idu_sb_id%32, cnt);
-	}
-}
-
-static void bnx2x_igu_clear_sb(struct bnx2x *bp, u8 idu_sb_id)
+static inline void bnx2x_igu_clear_sb(struct bnx2x *bp, u8 idu_sb_id)
 {
 	bnx2x_igu_clear_sb_gen(bp, BP_FUNC(bp), idu_sb_id, true /*PF*/);
 }
 
-static void bnx2x_clear_func_ilt(struct bnx2x *bp, u32 func)
+static inline void bnx2x_clear_func_ilt(struct bnx2x *bp, u32 func)
 {
 	u32 i, base = FUNC_ILT_BASE(func);
 	for (i = base; i < base + ILT_PER_FUNC; i++)
 		bnx2x_ilt_wr(bp, i, 0);
-}
-
-
-static void bnx2x_init_searcher(struct bnx2x *bp)
-{
-	int port = BP_PORT(bp);
-	bnx2x_src_init_t2(bp, bp->t2, bp->t2_mapping, SRC_CONN_NUM);
-	/* T1 hash bits value determines the T1 number of entries */
-	REG_WR(bp, SRC_REG_NUMBER_HASH_BITS0 + port*4, SRC_HASH_BITS);
-}
-
-static inline int bnx2x_func_switch_update(struct bnx2x *bp, int suspend)
-{
-	int rc;
-	struct bnx2x_func_state_params func_params = {NULL};
-	struct bnx2x_func_switch_update_params *switch_update_params =
-		&func_params.params.switch_update;
-
-	/* Prepare parameters for function state transitions */
-	__set_bit(RAMROD_COMP_WAIT, &func_params.ramrod_flags);
-	__set_bit(RAMROD_RETRY, &func_params.ramrod_flags);
-
-	func_params.f_obj = &bp->func_obj;
-	func_params.cmd = BNX2X_F_CMD_SWITCH_UPDATE;
-
-	/* Function parameters */
-	switch_update_params->suspend = suspend;
-
-	rc = bnx2x_func_state_change(bp, &func_params);
-
-	return rc;
-}
-
-static int bnx2x_reset_nic_mode(struct bnx2x *bp)
-{
-	int rc, i, port = BP_PORT(bp);
-	int vlan_en = 0, mac_en[NUM_MACS];
-
-
-	/* Close input from network */
-	if (bp->mf_mode == SINGLE_FUNCTION) {
-		bnx2x_set_rx_filter(&bp->link_params, 0);
-	} else {
-		vlan_en = REG_RD(bp, port ? NIG_REG_LLH1_FUNC_EN :
-				   NIG_REG_LLH0_FUNC_EN);
-		REG_WR(bp, port ? NIG_REG_LLH1_FUNC_EN :
-			  NIG_REG_LLH0_FUNC_EN, 0);
-		for (i = 0; i < NUM_MACS; i++) {
-			mac_en[i] = REG_RD(bp, port ?
-					     (NIG_REG_LLH1_FUNC_MEM_ENABLE +
-					      4 * i) :
-					     (NIG_REG_LLH0_FUNC_MEM_ENABLE +
-					      4 * i));
-			REG_WR(bp, port ? (NIG_REG_LLH1_FUNC_MEM_ENABLE +
-					      4 * i) :
-				  (NIG_REG_LLH0_FUNC_MEM_ENABLE + 4 * i), 0);
-		}
-	}
-
-	/* Close BMC to host */
-	REG_WR(bp, port ? NIG_REG_P0_TX_MNG_HOST_ENABLE :
-	       NIG_REG_P1_TX_MNG_HOST_ENABLE, 0);
-
-	/* Suspend Tx switching to the PF. Completion of this ramrod
-	 * further guarantees that all the packets of that PF / child
-	 * VFs in BRB were processed by the Parser, so it is safe to
-	 * change the NIC_MODE register.
-	 */
-	rc = bnx2x_func_switch_update(bp, 1);
-	if (rc) {
-		BNX2X_ERR("Can't suspend tx-switching!\n");
-		return rc;
-	}
-
-	/* Change NIC_MODE register */
-	REG_WR(bp, PRS_REG_NIC_MODE, 0);
-
-	/* Open input from network */
-	if (bp->mf_mode == SINGLE_FUNCTION) {
-		bnx2x_set_rx_filter(&bp->link_params, 1);
-	} else {
-		REG_WR(bp, port ? NIG_REG_LLH1_FUNC_EN :
-			  NIG_REG_LLH0_FUNC_EN, vlan_en);
-		for (i = 0; i < NUM_MACS; i++) {
-			REG_WR(bp, port ? (NIG_REG_LLH1_FUNC_MEM_ENABLE +
-					      4 * i) :
-				  (NIG_REG_LLH0_FUNC_MEM_ENABLE + 4 * i),
-				  mac_en[i]);
-		}
-	}
-
-	/* Enable BMC to host */
-	REG_WR(bp, port ? NIG_REG_P0_TX_MNG_HOST_ENABLE :
-	       NIG_REG_P1_TX_MNG_HOST_ENABLE, 1);
-
-	/* Resume Tx switching to the PF */
-	rc = bnx2x_func_switch_update(bp, 0);
-	if (rc) {
-		BNX2X_ERR("Can't resume tx-switching!\n");
-		return rc;
-	}
-
-	DP(NETIF_MSG_IFUP, "NIC MODE disabled\n");
-	return 0;
-}
-
-int bnx2x_init_hw_func_cnic(struct bnx2x *bp)
-{
-	int rc;
-
-	bnx2x_ilt_init_op_cnic(bp, INITOP_SET);
-
-	if (CONFIGURE_NIC_MODE(bp)) {
-		/* Configrue searcher as part of function hw init */
-		bnx2x_init_searcher(bp);
-
-		/* Reset NIC mode */
-		rc = bnx2x_reset_nic_mode(bp);
-		if (rc)
-			BNX2X_ERR("Can't change NIC mode!\n");
-		return rc;
-	}
-
-	return 0;
 }
 
 static int bnx2x_init_hw_func(struct bnx2x *bp)
@@ -7435,10 +6677,8 @@ static int bnx2x_init_hw_func(struct bnx2x *bp)
 	/* FLR cleanup - hmmm */
 	if (!CHIP_IS_E1x(bp)) {
 		rc = bnx2x_pf_flr_clnup(bp);
-		if (rc) {
-			bnx2x_fw_dump(bp);
+		if (rc)
 			return rc;
-		}
 	}
 
 	/* set MSI reconfigure capability */
@@ -7455,33 +6695,27 @@ static int bnx2x_init_hw_func(struct bnx2x *bp)
 	ilt = BP_ILT(bp);
 	cdu_ilt_start = ilt->clients[ILT_CLIENT_CDU].start;
 
-	if (IS_SRIOV(bp))
-		cdu_ilt_start += BNX2X_FIRST_VF_CID/ILT_PAGE_CIDS;
-	cdu_ilt_start = bnx2x_iov_init_ilt(bp, cdu_ilt_start);
-
-	/* since BNX2X_FIRST_VF_CID > 0 the PF L2 cids precedes
-	 * those of the VFs, so start line should be reset
-	 */
-	cdu_ilt_start = ilt->clients[ILT_CLIENT_CDU].start;
 	for (i = 0; i < L2_ILT_LINES(bp); i++) {
-		ilt->lines[cdu_ilt_start + i].page = bp->context[i].vcxt;
+		ilt->lines[cdu_ilt_start + i].page =
+			bp->context.vcxt + (ILT_PAGE_CIDS * i);
 		ilt->lines[cdu_ilt_start + i].page_mapping =
-			bp->context[i].cxt_mapping;
-		ilt->lines[cdu_ilt_start + i].size = bp->context[i].size;
+			bp->context.cxt_mapping + (CDU_ILT_PAGE_SZ * i);
+		/* cdu ilt pages are allocated manually so there's no need to
+		set the size */
 	}
-
 	bnx2x_ilt_init_op(bp, INITOP_SET);
 
-	if (!CONFIGURE_NIC_MODE(bp)) {
-		bnx2x_init_searcher(bp);
-		REG_WR(bp, PRS_REG_NIC_MODE, 0);
-		DP(NETIF_MSG_IFUP, "NIC MODE disabled\n");
-	} else {
-		/* Set NIC mode */
-		REG_WR(bp, PRS_REG_NIC_MODE, 1);
-		DP(NETIF_MSG_IFUP, "NIC MODE configrued\n");
+#ifdef BCM_CNIC
+	bnx2x_src_init_t2(bp, bp->t2, bp->t2_mapping, SRC_CONN_NUM);
 
-	}
+	/* T1 hash bits value determines the T1 number of entries */
+	REG_WR(bp, SRC_REG_NUMBER_HASH_BITS0 + port*4, SRC_HASH_BITS);
+#endif
+
+#ifndef BCM_CNIC
+	/* set NIC mode */
+	REG_WR(bp, PRS_REG_NIC_MODE, 1);
+#endif  /* BCM_CNIC */
 
 	if (!CHIP_IS_E1x(bp)) {
 		u32 pf_conf = IGU_PF_CONF_FUNC_EN;
@@ -7542,9 +6776,6 @@ static int bnx2x_init_hw_func(struct bnx2x *bp)
 
 	bnx2x_init_block(bp, BLOCK_TM, init_phase);
 	bnx2x_init_block(bp, BLOCK_DORQ, init_phase);
-
-	bnx2x_iov_init_dq(bp);
-
 	bnx2x_init_block(bp, BLOCK_BRB1, init_phase);
 	bnx2x_init_block(bp, BLOCK_PRS, init_phase);
 	bnx2x_init_block(bp, BLOCK_TSDM, init_phase);
@@ -7735,23 +6966,11 @@ static int bnx2x_init_hw_func(struct bnx2x *bp)
 }
 
 
-void bnx2x_free_mem_cnic(struct bnx2x *bp)
-{
-	bnx2x_ilt_mem_op_cnic(bp, ILT_MEMOP_FREE);
-
-	if (!CHIP_IS_E1x(bp))
-		BNX2X_PCI_FREE(bp->cnic_sb.e2_sb, bp->cnic_sb_mapping,
-			       sizeof(struct host_hc_status_block_e2));
-	else
-		BNX2X_PCI_FREE(bp->cnic_sb.e1x_sb, bp->cnic_sb_mapping,
-			       sizeof(struct host_hc_status_block_e1x));
-
-	BNX2X_PCI_FREE(bp->t2, bp->t2_mapping, SRC_T2_SZ);
-}
-
 void bnx2x_free_mem(struct bnx2x *bp)
 {
-	int i;
+	/* fastpath */
+	bnx2x_free_fp_mem(bp);
+	/* end of fastpath */
 
 	BNX2X_PCI_FREE(bp->def_status_blk, bp->def_status_blk_mapping,
 		       sizeof(struct host_sp_status_block));
@@ -7762,62 +6981,107 @@ void bnx2x_free_mem(struct bnx2x *bp)
 	BNX2X_PCI_FREE(bp->slowpath, bp->slowpath_mapping,
 		       sizeof(struct bnx2x_slowpath));
 
-	for (i = 0; i < L2_ILT_LINES(bp); i++)
-		BNX2X_PCI_FREE(bp->context[i].vcxt, bp->context[i].cxt_mapping,
-			       bp->context[i].size);
+	BNX2X_PCI_FREE(bp->context.vcxt, bp->context.cxt_mapping,
+		       bp->context.size);
+
 	bnx2x_ilt_mem_op(bp, ILT_MEMOP_FREE);
 
 	BNX2X_FREE(bp->ilt->lines);
+
+#ifdef BCM_CNIC
+	if (!CHIP_IS_E1x(bp))
+		BNX2X_PCI_FREE(bp->cnic_sb.e2_sb, bp->cnic_sb_mapping,
+			       sizeof(struct host_hc_status_block_e2));
+	else
+		BNX2X_PCI_FREE(bp->cnic_sb.e1x_sb, bp->cnic_sb_mapping,
+			       sizeof(struct host_hc_status_block_e1x));
+
+	BNX2X_PCI_FREE(bp->t2, bp->t2_mapping, SRC_T2_SZ);
+#endif
 
 	BNX2X_PCI_FREE(bp->spq, bp->spq_mapping, BCM_PAGE_SIZE);
 
 	BNX2X_PCI_FREE(bp->eq_ring, bp->eq_mapping,
 		       BCM_PAGE_SIZE * NUM_EQ_PAGES);
+}
 
-	BNX2X_PCI_FREE(bp->t2, bp->t2_mapping, SRC_T2_SZ);
+static inline int bnx2x_alloc_fw_stats_mem(struct bnx2x *bp)
+{
+	int num_groups;
+	int is_fcoe_stats = NO_FCOE(bp) ? 0 : 1;
 
-	bnx2x_iov_free_mem(bp);
+	/* number of queues for statistics is number of eth queues + FCoE */
+	u8 num_queue_stats = BNX2X_NUM_ETH_QUEUES(bp) + is_fcoe_stats;
+
+	/* Total number of FW statistics requests =
+	 * 1 for port stats + 1 for PF stats + potential 1 for FCoE stats +
+	 * num of queues
+	 */
+	bp->fw_stats_num = 2 + is_fcoe_stats + num_queue_stats;
+
+
+	/* Request is built from stats_query_header and an array of
+	 * stats_query_cmd_group each of which contains
+	 * STATS_QUERY_CMD_COUNT rules. The real number or requests is
+	 * configured in the stats_query_header.
+	 */
+	num_groups = ((bp->fw_stats_num) / STATS_QUERY_CMD_COUNT) +
+		     (((bp->fw_stats_num) % STATS_QUERY_CMD_COUNT) ? 1 : 0);
+
+	bp->fw_stats_req_sz = sizeof(struct stats_query_header) +
+			num_groups * sizeof(struct stats_query_cmd_group);
+
+	/* Data for statistics requests + stats_conter
+	 *
+	 * stats_counter holds per-STORM counters that are incremented
+	 * when STORM has finished with the current request.
+	 *
+	 * memory for FCoE offloaded statistics are counted anyway,
+	 * even if they will not be sent.
+	 */
+	bp->fw_stats_data_sz = sizeof(struct per_port_stats) +
+		sizeof(struct per_pf_stats) +
+		sizeof(struct fcoe_statistics_params) +
+		sizeof(struct per_queue_stats) * num_queue_stats +
+		sizeof(struct stats_counter);
+
+	BNX2X_PCI_ALLOC(bp->fw_stats, &bp->fw_stats_mapping,
+			bp->fw_stats_data_sz + bp->fw_stats_req_sz);
+
+	/* Set shortcuts */
+	bp->fw_stats_req = (struct bnx2x_fw_stats_req *)bp->fw_stats;
+	bp->fw_stats_req_mapping = bp->fw_stats_mapping;
+
+	bp->fw_stats_data = (struct bnx2x_fw_stats_data *)
+		((u8 *)bp->fw_stats + bp->fw_stats_req_sz);
+
+	bp->fw_stats_data_mapping = bp->fw_stats_mapping +
+				   bp->fw_stats_req_sz;
+	return 0;
+
+alloc_mem_err:
+	BNX2X_PCI_FREE(bp->fw_stats, bp->fw_stats_mapping,
+		       bp->fw_stats_data_sz + bp->fw_stats_req_sz);
+	BNX2X_ERR("Can't allocate memory\n");
+	return -ENOMEM;
 }
 
 
-int bnx2x_alloc_mem_cnic(struct bnx2x *bp)
+int bnx2x_alloc_mem(struct bnx2x *bp)
 {
+#ifdef BCM_CNIC
 	if (!CHIP_IS_E1x(bp))
 		/* size = the status block + ramrod buffers */
 		BNX2X_PCI_ALLOC(bp->cnic_sb.e2_sb, &bp->cnic_sb_mapping,
 				sizeof(struct host_hc_status_block_e2));
 	else
-		BNX2X_PCI_ALLOC(bp->cnic_sb.e1x_sb,
-				&bp->cnic_sb_mapping,
-				sizeof(struct
-				       host_hc_status_block_e1x));
+		BNX2X_PCI_ALLOC(bp->cnic_sb.e1x_sb, &bp->cnic_sb_mapping,
+				sizeof(struct host_hc_status_block_e1x));
 
-	if (CONFIGURE_NIC_MODE(bp) && !bp->t2)
-		/* allocate searcher T2 table, as it wan't allocated before */
-		BNX2X_PCI_ALLOC(bp->t2, &bp->t2_mapping, SRC_T2_SZ);
+	/* allocate searcher T2 table */
+	BNX2X_PCI_ALLOC(bp->t2, &bp->t2_mapping, SRC_T2_SZ);
+#endif
 
-	/* write address to which L5 should insert its values */
-	bp->cnic_eth_dev.addr_drv_info_to_mcp =
-		&bp->slowpath->drv_info_to_mcp;
-
-	if (bnx2x_ilt_mem_op_cnic(bp, ILT_MEMOP_ALLOC))
-		goto alloc_mem_err;
-
-	return 0;
-
-alloc_mem_err:
-	bnx2x_free_mem_cnic(bp);
-	BNX2X_ERR("Can't allocate memory\n");
-	return -ENOMEM;
-}
-
-int bnx2x_alloc_mem(struct bnx2x *bp)
-{
-	int i, allocated, context_size;
-
-	if (!CONFIGURE_NIC_MODE(bp) && !bp->t2)
-		/* allocate searcher T2 table */
-		BNX2X_PCI_ALLOC(bp->t2, &bp->t2_mapping, SRC_T2_SZ);
 
 	BNX2X_PCI_ALLOC(bp->def_status_blk, &bp->def_status_blk_mapping,
 			sizeof(struct host_sp_status_block));
@@ -7825,35 +7089,23 @@ int bnx2x_alloc_mem(struct bnx2x *bp)
 	BNX2X_PCI_ALLOC(bp->slowpath, &bp->slowpath_mapping,
 			sizeof(struct bnx2x_slowpath));
 
-	/* Allocate memory for CDU context:
-	 * This memory is allocated separately and not in the generic ILT
-	 * functions because CDU differs in few aspects:
-	 * 1. There are multiple entities allocating memory for context -
-	 * 'regular' driver, CNIC and SRIOV driver. Each separately controls
-	 * its own ILT lines.
-	 * 2. Since CDU page-size is not a single 4KB page (which is the case
-	 * for the other ILT clients), to be efficient we want to support
-	 * allocation of sub-page-size in the last entry.
-	 * 3. Context pointers are used by the driver to pass to FW / update
-	 * the context (for the other ILT clients the pointers are used just to
-	 * free the memory during unload).
-	 */
-	context_size = sizeof(union cdu_context) * BNX2X_L2_CID_COUNT(bp);
+#ifdef BCM_CNIC
+	/* write address to which L5 should insert its values */
+	bp->cnic_eth_dev.addr_drv_info_to_mcp = &bp->slowpath->drv_info_to_mcp;
+#endif
 
-	for (i = 0, allocated = 0; allocated < context_size; i++) {
-		bp->context[i].size = min(CDU_ILT_PAGE_SZ,
-					  (context_size - allocated));
-		BNX2X_PCI_ALLOC(bp->context[i].vcxt,
-				&bp->context[i].cxt_mapping,
-				bp->context[i].size);
-		allocated += bp->context[i].size;
-	}
+	/* Allocated memory for FW statistics  */
+	if (bnx2x_alloc_fw_stats_mem(bp))
+		goto alloc_mem_err;
+
+	bp->context.size = sizeof(union cdu_context) * BNX2X_L2_CID_COUNT(bp);
+
+	BNX2X_PCI_ALLOC(bp->context.vcxt, &bp->context.cxt_mapping,
+			bp->context.size);
+
 	BNX2X_ALLOC(bp->ilt->lines, sizeof(struct ilt_line) * ILT_MAX_LINES);
 
 	if (bnx2x_ilt_mem_op(bp, ILT_MEMOP_ALLOC))
-		goto alloc_mem_err;
-
-	if (bnx2x_iov_alloc_mem(bp))
 		goto alloc_mem_err;
 
 	/* Slow path ring */
@@ -7863,6 +7115,13 @@ int bnx2x_alloc_mem(struct bnx2x *bp)
 	BNX2X_PCI_ALLOC(bp->eq_ring, &bp->eq_mapping,
 			BCM_PAGE_SIZE * NUM_EQ_PAGES);
 
+
+	/* fastpath */
+	/* need to be done at the end, since it's self adjusting to amount
+	 * of memory available for RSS queues
+	 */
+	if (bnx2x_alloc_fp_mem(bp))
+		goto alloc_mem_err;
 	return 0;
 
 alloc_mem_err:
@@ -7902,14 +7161,8 @@ int bnx2x_set_mac_one(struct bnx2x *bp, u8 *mac,
 	}
 
 	rc = bnx2x_config_vlan_mac(bp, &ramrod_param);
-
-	if (rc == -EEXIST) {
-		DP(BNX2X_MSG_SP, "Failed to schedule ADD operations: %d\n", rc);
-		/* do not treat adding same MAC as error */
-		rc = 0;
-	} else if (rc < 0)
+	if (rc < 0)
 		BNX2X_ERR("%s MAC failed\n", (set ? "Set" : "Del"));
-
 	return rc;
 }
 
@@ -7936,25 +7189,22 @@ int bnx2x_del_all_macs(struct bnx2x *bp,
 
 int bnx2x_set_eth_mac(struct bnx2x *bp, bool set)
 {
-	if (is_zero_ether_addr(bp->dev->dev_addr) &&
-	    (IS_MF_STORAGE_SD(bp) || IS_MF_FCOE_AFEX(bp))) {
+	unsigned long ramrod_flags = 0;
+
+#ifdef BCM_CNIC
+	if (is_zero_ether_addr(bp->dev->dev_addr) && IS_MF_STORAGE_SD(bp)) {
 		DP(NETIF_MSG_IFUP | NETIF_MSG_IFDOWN,
 		   "Ignoring Zero MAC for STORAGE SD mode\n");
 		return 0;
 	}
+#endif
 
-	if (IS_PF(bp)) {
-		unsigned long ramrod_flags = 0;
+	DP(NETIF_MSG_IFUP, "Adding Eth MAC\n");
 
-		DP(NETIF_MSG_IFUP, "Adding Eth MAC\n");
-		__set_bit(RAMROD_COMP_WAIT, &ramrod_flags);
-		return bnx2x_set_mac_one(bp, bp->dev->dev_addr,
-					 &bp->sp_objs->mac_obj, set,
-					 BNX2X_ETH_MAC, &ramrod_flags);
-	} else { /* vf */
-		return bnx2x_vfpf_config_mac(bp, bp->dev->dev_addr,
-					     bp->fp->index, true);
-	}
+	__set_bit(RAMROD_COMP_WAIT, &ramrod_flags);
+	/* Eth MAC is set on RSS leading client (fp[0]) */
+	return bnx2x_set_mac_one(bp, bp->dev->dev_addr, &bp->fp->mac_obj, set,
+				 BNX2X_ETH_MAC, &ramrod_flags);
 }
 
 int bnx2x_setup_leading(struct bnx2x *bp)
@@ -7969,53 +7219,44 @@ int bnx2x_setup_leading(struct bnx2x *bp)
  *
  * In case of MSI-X it will also try to enable MSI-X.
  */
-int bnx2x_set_int_mode(struct bnx2x *bp)
+static void __devinit bnx2x_set_int_mode(struct bnx2x *bp)
 {
-	int rc = 0;
-
-	if (IS_VF(bp) && int_mode != BNX2X_INT_MODE_MSIX)
-		return -EINVAL;
-
 	switch (int_mode) {
-	case BNX2X_INT_MODE_MSIX:
-		/* attempt to enable msix */
-		rc = bnx2x_enable_msix(bp);
-
-		/* msix attained */
-		if (!rc)
-			return 0;
-
-		/* vfs use only msix */
-		if (rc && IS_VF(bp))
-			return rc;
-
-		/* failed to enable multiple MSI-X */
-		BNX2X_DEV_INFO("Failed to enable multiple MSI-X (%d), set number of queues to %d\n",
-			       bp->num_queues,
-			       1 + bp->num_cnic_queues);
-
-		/* falling through... */
-	case BNX2X_INT_MODE_MSI:
+	case INT_MODE_MSI:
 		bnx2x_enable_msi(bp);
-
 		/* falling through... */
-	case BNX2X_INT_MODE_INTX:
-		bp->num_ethernet_queues = 1;
-		bp->num_queues = bp->num_ethernet_queues + bp->num_cnic_queues;
+	case INT_MODE_INTx:
+		bp->num_queues = 1 + NON_ETH_CONTEXT_USE;
 		BNX2X_DEV_INFO("set number of queues to 1\n");
 		break;
 	default:
-		BNX2X_DEV_INFO("unknown value in int_mode module parameter\n");
-		return -EINVAL;
+		/* Set number of queues according to bp->multi_mode value */
+		bnx2x_set_num_queues(bp);
+
+		BNX2X_DEV_INFO("set number of queues to %d\n", bp->num_queues);
+
+		/* if we can't use MSI-X we only need one fp,
+		 * so try to enable MSI-X with the requested number of fp's
+		 * and fallback to MSI or legacy INTx with one fp
+		 */
+		if (bnx2x_enable_msix(bp)) {
+			/* failed to enable MSI-X */
+			BNX2X_DEV_INFO("Failed to enable MSI-X (%d), set number of queues to %d\n",
+				       bp->num_queues, 1 + NON_ETH_CONTEXT_USE);
+
+			bp->num_queues = 1 + NON_ETH_CONTEXT_USE;
+
+			/* Try to enable MSI */
+			if (!(bp->flags & DISABLE_MSI_FLAG))
+				bnx2x_enable_msi(bp);
+		}
+		break;
 	}
-	return 0;
 }
 
-/* must be called prior to any HW initializations */
+/* must be called prioir to any HW initializations */
 static inline u16 bnx2x_cid_ilt_lines(struct bnx2x *bp)
 {
-	if (IS_SRIOV(bp))
-		return (BNX2X_FIRST_VF_CID + BNX2X_VF_CIDS)/ILT_PAGE_CIDS;
 	return L2_ILT_LINES(bp);
 }
 
@@ -8035,9 +7276,9 @@ void bnx2x_ilt_set_info(struct bnx2x *bp)
 	ilt_client->flags = ILT_CLIENT_SKIP_MEM;
 	ilt_client->start = line;
 	line += bnx2x_cid_ilt_lines(bp);
-
-	if (CNIC_SUPPORT(bp))
-		line += CNIC_ILT_LINES;
+#ifdef BCM_CNIC
+	line += CNIC_ILT_LINES;
+#endif
 	ilt_client->end = line - 1;
 
 	DP(NETIF_MSG_IFUP, "ilt client[CDU]: start %d, end %d, psz 0x%x, flags 0x%x, hw psz %d\n",
@@ -8070,43 +7311,49 @@ void bnx2x_ilt_set_info(struct bnx2x *bp)
 		   ilog2(ilt_client->page_size >> 12));
 
 	}
+	/* SRC */
+	ilt_client = &ilt->clients[ILT_CLIENT_SRC];
+#ifdef BCM_CNIC
+	ilt_client->client_num = ILT_CLIENT_SRC;
+	ilt_client->page_size = SRC_ILT_PAGE_SZ;
+	ilt_client->flags = 0;
+	ilt_client->start = line;
+	line += SRC_ILT_LINES;
+	ilt_client->end = line - 1;
 
-	if (CNIC_SUPPORT(bp)) {
-		/* SRC */
-		ilt_client = &ilt->clients[ILT_CLIENT_SRC];
-		ilt_client->client_num = ILT_CLIENT_SRC;
-		ilt_client->page_size = SRC_ILT_PAGE_SZ;
-		ilt_client->flags = 0;
-		ilt_client->start = line;
-		line += SRC_ILT_LINES;
-		ilt_client->end = line - 1;
+	DP(NETIF_MSG_IFUP,
+	   "ilt client[SRC]: start %d, end %d, psz 0x%x, flags 0x%x, hw psz %d\n",
+	   ilt_client->start,
+	   ilt_client->end,
+	   ilt_client->page_size,
+	   ilt_client->flags,
+	   ilog2(ilt_client->page_size >> 12));
 
-		DP(NETIF_MSG_IFUP,
-		   "ilt client[SRC]: start %d, end %d, psz 0x%x, flags 0x%x, hw psz %d\n",
-		   ilt_client->start,
-		   ilt_client->end,
-		   ilt_client->page_size,
-		   ilt_client->flags,
-		   ilog2(ilt_client->page_size >> 12));
+#else
+	ilt_client->flags = (ILT_CLIENT_SKIP_INIT | ILT_CLIENT_SKIP_MEM);
+#endif
 
-		/* TM */
-		ilt_client = &ilt->clients[ILT_CLIENT_TM];
-		ilt_client->client_num = ILT_CLIENT_TM;
-		ilt_client->page_size = TM_ILT_PAGE_SZ;
-		ilt_client->flags = 0;
-		ilt_client->start = line;
-		line += TM_ILT_LINES;
-		ilt_client->end = line - 1;
+	/* TM */
+	ilt_client = &ilt->clients[ILT_CLIENT_TM];
+#ifdef BCM_CNIC
+	ilt_client->client_num = ILT_CLIENT_TM;
+	ilt_client->page_size = TM_ILT_PAGE_SZ;
+	ilt_client->flags = 0;
+	ilt_client->start = line;
+	line += TM_ILT_LINES;
+	ilt_client->end = line - 1;
 
-		DP(NETIF_MSG_IFUP,
-		   "ilt client[TM]: start %d, end %d, psz 0x%x, flags 0x%x, hw psz %d\n",
-		   ilt_client->start,
-		   ilt_client->end,
-		   ilt_client->page_size,
-		   ilt_client->flags,
-		   ilog2(ilt_client->page_size >> 12));
-	}
+	DP(NETIF_MSG_IFUP,
+	   "ilt client[TM]: start %d, end %d, psz 0x%x, flags 0x%x, hw psz %d\n",
+	   ilt_client->start,
+	   ilt_client->end,
+	   ilt_client->page_size,
+	   ilt_client->flags,
+	   ilog2(ilt_client->page_size >> 12));
 
+#else
+	ilt_client->flags = (ILT_CLIENT_SKIP_INIT | ILT_CLIENT_SKIP_MEM);
+#endif
 	BUG_ON(line > ILT_MAX_LINES);
 }
 
@@ -8121,13 +7368,11 @@ void bnx2x_ilt_set_info(struct bnx2x *bp)
  *      - HC configuration
  *      - Queue's CDU context
  */
-static void bnx2x_pf_q_prep_init(struct bnx2x *bp,
+static inline void bnx2x_pf_q_prep_init(struct bnx2x *bp,
 	struct bnx2x_fastpath *fp, struct bnx2x_queue_init_params *init_params)
 {
 
 	u8 cos;
-	int cxt_index, cxt_offset;
-
 	/* FCoE Queue uses Default SB, thus has no HC capabilities */
 	if (!IS_FCOE_FP(fp)) {
 		__set_bit(BNX2X_Q_FLG_HC, &init_params->rx.flags);
@@ -8164,16 +7409,12 @@ static void bnx2x_pf_q_prep_init(struct bnx2x *bp,
 	    fp->index, init_params->max_cos);
 
 	/* set the context pointers queue object */
-	for (cos = FIRST_TX_COS_INDEX; cos < init_params->max_cos; cos++) {
-		cxt_index = fp->txdata_ptr[cos]->cid / ILT_PAGE_CIDS;
-		cxt_offset = fp->txdata_ptr[cos]->cid - (cxt_index *
-				ILT_PAGE_CIDS);
+	for (cos = FIRST_TX_COS_INDEX; cos < init_params->max_cos; cos++)
 		init_params->cxts[cos] =
-			&bp->context[cxt_index].vcxt[cxt_offset].eth;
-	}
+			&bp->context.vcxt[fp->txdata[cos].cid].eth;
 }
 
-static int bnx2x_setup_tx_only(struct bnx2x *bp, struct bnx2x_fastpath *fp,
+int bnx2x_setup_tx_only(struct bnx2x *bp, struct bnx2x_fastpath *fp,
 			struct bnx2x_queue_state_params *q_params,
 			struct bnx2x_queue_setup_tx_only_params *tx_only_params,
 			int tx_index, bool leading)
@@ -8235,7 +7476,7 @@ int bnx2x_setup_queue(struct bnx2x *bp, struct bnx2x_fastpath *fp,
 		bnx2x_ack_sb(bp, fp->igu_sb_id, USTORM_ID, 0,
 			     IGU_INT_ENABLE, 0);
 
-	q_params.q_obj = &bnx2x_sp_obj(bp, fp).q_obj;
+	q_params.q_obj = &fp->q_obj;
 	/* We want to wait for completion in this context */
 	__set_bit(RAMROD_COMP_WAIT, &q_params.ramrod_flags);
 
@@ -8274,9 +7515,6 @@ int bnx2x_setup_queue(struct bnx2x *bp, struct bnx2x_fastpath *fp,
 	/* Set the command */
 	q_params.cmd = BNX2X_Q_CMD_SETUP;
 
-	if (IS_FCOE_FP(fp))
-		bp->fcoe_init = true;
-
 	/* Change the state to SETUP */
 	rc = bnx2x_queue_state_change(bp, &q_params);
 	if (rc) {
@@ -8311,7 +7549,7 @@ static int bnx2x_stop_queue(struct bnx2x *bp, int index)
 
 	DP(NETIF_MSG_IFDOWN, "stopping queue %d cid %d\n", index, fp->cid);
 
-	q_params.q_obj = &bnx2x_sp_obj(bp, fp).q_obj;
+	q_params.q_obj = &fp->q_obj;
 	/* We want to wait for completion in this context */
 	__set_bit(RAMROD_COMP_WAIT, &q_params.ramrod_flags);
 
@@ -8322,7 +7560,7 @@ static int bnx2x_stop_queue(struct bnx2x *bp, int index)
 	     tx_index++){
 
 		/* ascertain this is a normal queue*/
-		txdata = fp->txdata_ptr[tx_index];
+		txdata = &fp->txdata[tx_index];
 
 		DP(NETIF_MSG_IFDOWN, "stopping tx-only queue %d\n",
 							txdata->txq_index);
@@ -8390,16 +7628,16 @@ static void bnx2x_reset_func(struct bnx2x *bp)
 			   SB_DISABLED);
 	}
 
-	if (CNIC_LOADED(bp))
-		/* CNIC SB */
-		REG_WR8(bp, BAR_CSTRORM_INTMEM +
-			CSTORM_STATUS_BLOCK_DATA_STATE_OFFSET
-			(bnx2x_cnic_fw_sb_id(bp)), SB_DISABLED);
-
+#ifdef BCM_CNIC
+	/* CNIC SB */
+	REG_WR8(bp, BAR_CSTRORM_INTMEM +
+		CSTORM_STATUS_BLOCK_DATA_STATE_OFFSET(bnx2x_cnic_fw_sb_id(bp)),
+		SB_DISABLED);
+#endif
 	/* SP SB */
 	REG_WR8(bp, BAR_CSTRORM_INTMEM +
-		CSTORM_SP_STATUS_BLOCK_DATA_STATE_OFFSET(func),
-		SB_DISABLED);
+		   CSTORM_SP_STATUS_BLOCK_DATA_STATE_OFFSET(func),
+		   SB_DISABLED);
 
 	for (i = 0; i < XSTORM_SPQ_DATA_SIZE / 4; i++)
 		REG_WR(bp, BAR_XSTRORM_INTMEM + XSTORM_SPQ_DATA_OFFSET(func),
@@ -8414,19 +7652,19 @@ static void bnx2x_reset_func(struct bnx2x *bp)
 		REG_WR(bp, IGU_REG_TRAILING_EDGE_LATCH, 0);
 	}
 
-	if (CNIC_LOADED(bp)) {
-		/* Disable Timer scan */
-		REG_WR(bp, TM_REG_EN_LINEAR0_TIMER + port*4, 0);
-		/*
-		 * Wait for at least 10ms and up to 2 second for the timers
-		 * scan to complete
-		 */
-		for (i = 0; i < 200; i++) {
-			msleep(10);
-			if (!REG_RD(bp, TM_REG_LIN0_SCAN_ON + port*4))
-				break;
-		}
+#ifdef BCM_CNIC
+	/* Disable Timer scan */
+	REG_WR(bp, TM_REG_EN_LINEAR0_TIMER + port*4, 0);
+	/*
+	 * Wait for at least 10ms and up to 2 second for the timers scan to
+	 * complete
+	 */
+	for (i = 0; i < 200; i++) {
+		msleep(10);
+		if (!REG_RD(bp, TM_REG_LIN0_SCAN_ON + port*4))
+			break;
 	}
+#endif
 	/* Clear ILT */
 	bnx2x_clear_func_ilt(bp, func);
 
@@ -8480,7 +7718,7 @@ static void bnx2x_reset_port(struct bnx2x *bp)
 	/* TODO: Close Doorbell port? */
 }
 
-static int bnx2x_reset_hw(struct bnx2x *bp, u32 load_code)
+static inline int bnx2x_reset_hw(struct bnx2x *bp, u32 load_code)
 {
 	struct bnx2x_func_state_params func_params = {NULL};
 
@@ -8495,7 +7733,7 @@ static int bnx2x_reset_hw(struct bnx2x *bp, u32 load_code)
 	return bnx2x_func_state_change(bp, &func_params);
 }
 
-static int bnx2x_func_stop(struct bnx2x *bp)
+static inline int bnx2x_func_stop(struct bnx2x *bp)
 {
 	struct bnx2x_func_state_params func_params = {NULL};
 	int rc;
@@ -8602,18 +7840,15 @@ u32 bnx2x_send_unload_req(struct bnx2x *bp, int unload_mode)
  * bnx2x_send_unload_done - send UNLOAD_DONE command to the MCP.
  *
  * @bp:		driver handle
- * @keep_link:		true iff link should be kept up
  */
-void bnx2x_send_unload_done(struct bnx2x *bp, bool keep_link)
+void bnx2x_send_unload_done(struct bnx2x *bp)
 {
-	u32 reset_param = keep_link ? DRV_MSG_CODE_UNLOAD_SKIP_LINK_RESET : 0;
-
 	/* Report UNLOAD_DONE to MCP */
 	if (!BP_NOMCP(bp))
-		bnx2x_fw_command(bp, DRV_MSG_CODE_UNLOAD_DONE, reset_param);
+		bnx2x_fw_command(bp, DRV_MSG_CODE_UNLOAD_DONE, 0);
 }
 
-static int bnx2x_func_wait_started(struct bnx2x *bp)
+static inline int bnx2x_func_wait_started(struct bnx2x *bp)
 {
 	int tout = 50;
 	int msix = (bp->flags & USING_MSIX_FLAG) ? 1 : 0;
@@ -8679,7 +7914,7 @@ static int bnx2x_func_wait_started(struct bnx2x *bp)
 	return 0;
 }
 
-void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode, bool keep_link)
+void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode)
 {
 	int port = BP_PORT(bp);
 	int i, rc = 0;
@@ -8692,7 +7927,7 @@ void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode, bool keep_link)
 		struct bnx2x_fastpath *fp = &bp->fp[i];
 
 		for_each_cos_in_tx_queue(fp, cos)
-			rc = bnx2x_clean_tx_queue(bp, fp->txdata_ptr[cos]);
+			rc = bnx2x_clean_tx_queue(bp, &fp->txdata[cos]);
 #ifdef BNX2X_STOP_ON_ERROR
 		if (rc)
 			return;
@@ -8700,16 +7935,15 @@ void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode, bool keep_link)
 	}
 
 	/* Give HW time to discard old tx messages */
-	usleep_range(1000, 2000);
+	usleep_range(1000, 1000);
 
 	/* Clean all ETH MACs */
-	rc = bnx2x_del_all_macs(bp, &bp->sp_objs[0].mac_obj, BNX2X_ETH_MAC,
-				false);
+	rc = bnx2x_del_all_macs(bp, &bp->fp[0].mac_obj, BNX2X_ETH_MAC, false);
 	if (rc < 0)
 		BNX2X_ERR("Failed to delete all ETH macs: %d\n", rc);
 
 	/* Clean up UC list  */
-	rc = bnx2x_del_all_macs(bp, &bp->sp_objs[0].mac_obj, BNX2X_UC_LIST_MAC,
+	rc = bnx2x_del_all_macs(bp, &bp->fp[0].mac_obj, BNX2X_UC_LIST_MAC,
 				true);
 	if (rc < 0)
 		BNX2X_ERR("Failed to schedule DEL commands for UC MACs list: %d\n",
@@ -8738,7 +7972,6 @@ void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode, bool keep_link)
 
 	netif_addr_unlock_bh(bp->dev);
 
-	bnx2x_iov_chip_cleanup(bp);
 
 
 	/*
@@ -8763,24 +7996,13 @@ void bnx2x_chip_cleanup(struct bnx2x *bp, int unload_mode, bool keep_link)
 	/* Close multi and leading connections
 	 * Completions for ramrods are collected in a synchronous way
 	 */
-	for_each_eth_queue(bp, i)
+	for_each_queue(bp, i)
 		if (bnx2x_stop_queue(bp, i))
 #ifdef BNX2X_STOP_ON_ERROR
 			return;
 #else
 			goto unload_error;
 #endif
-
-	if (CNIC_LOADED(bp)) {
-		for_each_cnic_queue(bp, i)
-			if (bnx2x_stop_queue(bp, i))
-#ifdef BNX2X_STOP_ON_ERROR
-				return;
-#else
-				goto unload_error;
-#endif
-	}
-
 	/* If SP settings didn't get completed so far - something
 	 * very wrong has happen.
 	 */
@@ -8800,10 +8022,6 @@ unload_error:
 
 	/* Disable HW interrupts, NAPI */
 	bnx2x_netif_stop(bp, 1);
-	/* Delete all NAPI objects */
-	bnx2x_del_all_napi(bp);
-	if (CNIC_LOADED(bp))
-		bnx2x_del_all_napi_cnic(bp);
 
 	/* Release IRQs */
 	bnx2x_free_irq(bp);
@@ -8815,7 +8033,7 @@ unload_error:
 
 
 	/* Report UNLOAD_DONE to MCP */
-	bnx2x_send_unload_done(bp, keep_link);
+	bnx2x_send_unload_done(bp);
 }
 
 void bnx2x_disable_close_the_gate(struct bnx2x *bp)
@@ -8866,7 +8084,7 @@ static void bnx2x_set_234_gates(struct bnx2x *bp, bool close)
 		       (!close) ? (val | HC_CONFIG_0_REG_BLOCK_DISABLE_0) :
 		       (val & ~(u32)HC_CONFIG_0_REG_BLOCK_DISABLE_0));
 	} else {
-		/* Prevent incoming interrupts in IGU */
+		/* Prevent incomming interrupts in IGU */
 		val = REG_RD(bp, IGU_REG_BLOCK_CONFIGURATION);
 
 		REG_WR(bp, IGU_REG_BLOCK_CONFIGURATION,
@@ -8925,8 +8143,7 @@ static void bnx2x_reset_mcp_prep(struct bnx2x *bp, u32 *magic_val)
 
 	/* Get shmem offset */
 	shmem = REG_RD(bp, MISC_REG_SHARED_MEM_ADDR);
-	validity_offset =
-		offsetof(struct shmem_region, validity_map[BP_PORT(bp)]);
+	validity_offset = offsetof(struct shmem_region, validity_map[0]);
 
 	/* Clear validity map flags */
 	if (shmem > 0)
@@ -8941,7 +8158,7 @@ static void bnx2x_reset_mcp_prep(struct bnx2x *bp, u32 *magic_val)
  *
  * @bp:	driver handle
  */
-static void bnx2x_mcp_wait_one(struct bnx2x *bp)
+static inline void bnx2x_mcp_wait_one(struct bnx2x *bp)
 {
 	/* special handling for emulation and FPGA,
 	   wait 10 times longer */
@@ -9019,11 +8236,7 @@ static void bnx2x_process_kill_chip_reset(struct bnx2x *bp, bool global)
 		MISC_REGISTERS_RESET_REG_2_RST_MCP_N_RESET_CMN_CPU |
 		MISC_REGISTERS_RESET_REG_2_RST_MCP_N_RESET_CMN_CORE;
 
-	/* Don't reset the following blocks.
-	 * Important: per port blocks (such as EMAC, BMAC, UMAC) can't be
-	 *            reset, as in 4 port device they might still be owned
-	 *            by the MCP (there is only one leader per path).
-	 */
+	/* Don't reset the following blocks */
 	not_reset_mask1 =
 		MISC_REGISTERS_RESET_REG_1_RST_HC |
 		MISC_REGISTERS_RESET_REG_1_RST_PXPV |
@@ -9039,19 +8252,19 @@ static void bnx2x_process_kill_chip_reset(struct bnx2x *bp, bool global)
 		MISC_REGISTERS_RESET_REG_2_RST_MCP_N_RESET_REG_HARD_CORE |
 		MISC_REGISTERS_RESET_REG_2_RST_MCP_N_HARD_CORE_RST_B |
 		MISC_REGISTERS_RESET_REG_2_RST_ATC |
-		MISC_REGISTERS_RESET_REG_2_PGLC |
-		MISC_REGISTERS_RESET_REG_2_RST_BMAC0 |
-		MISC_REGISTERS_RESET_REG_2_RST_BMAC1 |
-		MISC_REGISTERS_RESET_REG_2_RST_EMAC0 |
-		MISC_REGISTERS_RESET_REG_2_RST_EMAC1 |
-		MISC_REGISTERS_RESET_REG_2_UMAC0 |
-		MISC_REGISTERS_RESET_REG_2_UMAC1;
+		MISC_REGISTERS_RESET_REG_2_PGLC;
 
 	/*
 	 * Keep the following blocks in reset:
 	 *  - all xxMACs are handled by the bnx2x_link code.
 	 */
 	stay_reset2 =
+		MISC_REGISTERS_RESET_REG_2_RST_BMAC0 |
+		MISC_REGISTERS_RESET_REG_2_RST_BMAC1 |
+		MISC_REGISTERS_RESET_REG_2_RST_EMAC0 |
+		MISC_REGISTERS_RESET_REG_2_RST_EMAC1 |
+		MISC_REGISTERS_RESET_REG_2_UMAC0 |
+		MISC_REGISTERS_RESET_REG_2_UMAC1 |
 		MISC_REGISTERS_RESET_REG_2_XMAC |
 		MISC_REGISTERS_RESET_REG_2_XMAC_SOFT;
 
@@ -9124,7 +8337,7 @@ static int bnx2x_er_poll_igu_vq(struct bnx2x *bp)
 		if (pend_bits == 0)
 			break;
 
-		usleep_range(1000, 2000);
+		usleep_range(1000, 1000);
 	} while (cnt-- > 0);
 
 	if (cnt <= 0) {
@@ -9141,7 +8354,7 @@ static int bnx2x_process_kill(struct bnx2x *bp, bool global)
 	int cnt = 1000;
 	u32 val = 0;
 	u32 sr_cnt, blk_cnt, port_is_idle_0, port_is_idle_1, pgl_exp_rom2;
-	u32 tags_63_32 = 0;
+
 
 	/* Empty the Tetris buffer, wait for 1s */
 	do {
@@ -9150,16 +8363,12 @@ static int bnx2x_process_kill(struct bnx2x *bp, bool global)
 		port_is_idle_0 = REG_RD(bp, PXP2_REG_RD_PORT_IS_IDLE_0);
 		port_is_idle_1 = REG_RD(bp, PXP2_REG_RD_PORT_IS_IDLE_1);
 		pgl_exp_rom2 = REG_RD(bp, PXP2_REG_PGL_EXP_ROM2);
-		if (CHIP_IS_E3(bp))
-			tags_63_32 = REG_RD(bp, PGLUE_B_REG_TAGS_63_32);
-
 		if ((sr_cnt == 0x7e) && (blk_cnt == 0xa0) &&
 		    ((port_is_idle_0 & 0x1) == 0x1) &&
 		    ((port_is_idle_1 & 0x1) == 0x1) &&
-		    (pgl_exp_rom2 == 0xffffffff) &&
-		    (!CHIP_IS_E3(bp) || (tags_63_32 == 0xffffffff)))
+		    (pgl_exp_rom2 == 0xffffffff))
 			break;
-		usleep_range(1000, 2000);
+		usleep_range(1000, 1000);
 	} while (cnt-- > 0);
 
 	if (cnt <= 0) {
@@ -9192,7 +8401,7 @@ static int bnx2x_process_kill(struct bnx2x *bp, bool global)
 	/* Wait for 1ms to empty GLUE and PCI-E core queues,
 	 * PSWHST, GRC and PSWRD Tetris buffer.
 	 */
-	usleep_range(1000, 2000);
+	usleep_range(1000, 1000);
 
 	/* Prepare to chip reset: */
 	/* MCP */
@@ -9214,6 +8423,9 @@ static int bnx2x_process_kill(struct bnx2x *bp, bool global)
 
 	/* TBD: Add resetting the NO_MCP mode DB here */
 
+	/* PXP */
+	bnx2x_pxp_prep(bp);
+
 	/* Open the gates #2, #3 and #4 */
 	bnx2x_set_234_gates(bp, false);
 
@@ -9223,7 +8435,7 @@ static int bnx2x_process_kill(struct bnx2x *bp, bool global)
 	return 0;
 }
 
-static int bnx2x_leader_reset(struct bnx2x *bp)
+int bnx2x_leader_reset(struct bnx2x *bp)
 {
 	int rc = 0;
 	bool global = bnx2x_reset_is_global(bp);
@@ -9233,8 +8445,7 @@ static int bnx2x_leader_reset(struct bnx2x *bp)
 	 * driver is owner of the HW
 	 */
 	if (!global && !BP_NOMCP(bp)) {
-		load_code = bnx2x_fw_command(bp, DRV_MSG_CODE_LOAD_REQ,
-					     DRV_MSG_CODE_LOAD_REQ_WITH_LFA);
+		load_code = bnx2x_fw_command(bp, DRV_MSG_CODE_LOAD_REQ, 0);
 		if (!load_code) {
 			BNX2X_ERR("MCP response failure, aborting\n");
 			rc = -EAGAIN;
@@ -9283,7 +8494,7 @@ exit_leader_reset:
 	return rc;
 }
 
-static void bnx2x_recovery_failed(struct bnx2x *bp)
+static inline void bnx2x_recovery_failed(struct bnx2x *bp)
 {
 	netdev_err(bp->dev, "Recovery has failed. Power cycle is needed.\n");
 
@@ -9340,7 +8551,7 @@ static void bnx2x_parity_recover(struct bnx2x *bp)
 
 			/* Stop the driver */
 			/* If interface has been removed - break */
-			if (bnx2x_nic_unload(bp, UNLOAD_RECOVERY, false))
+			if (bnx2x_nic_unload(bp, UNLOAD_RECOVERY))
 				return;
 
 			bp->recovery_state = BNX2X_RECOVERY_WAIT;
@@ -9475,10 +8686,8 @@ static void bnx2x_sp_rtnl_task(struct work_struct *work)
 
 	rtnl_lock();
 
-	if (!netif_running(bp->dev)) {
-		rtnl_unlock();
-		return;
-	}
+	if (!netif_running(bp->dev))
+		goto sp_rtnl_exit;
 
 	/* if stop on error is defined no recovery flows should be executed */
 #ifdef BNX2X_STOP_ON_ERROR
@@ -9497,8 +8706,7 @@ static void bnx2x_sp_rtnl_task(struct work_struct *work)
 
 		bnx2x_parity_recover(bp);
 
-		rtnl_unlock();
-		return;
+		goto sp_rtnl_exit;
 	}
 
 	if (test_and_clear_bit(BNX2X_SP_RTNL_TX_TIMEOUT, &bp->sp_rtnl_state)) {
@@ -9509,19 +8717,17 @@ static void bnx2x_sp_rtnl_task(struct work_struct *work)
 		bp->sp_rtnl_state = 0;
 		smp_mb();
 
-		bnx2x_nic_unload(bp, UNLOAD_NORMAL, true);
+		bnx2x_nic_unload(bp, UNLOAD_NORMAL);
 		bnx2x_nic_load(bp, LOAD_NORMAL);
 
-		rtnl_unlock();
-		return;
+		goto sp_rtnl_exit;
 	}
 #ifdef BNX2X_STOP_ON_ERROR
 sp_rtnl_not_reset:
 #endif
 	if (test_and_clear_bit(BNX2X_SP_RTNL_SETUP_TC, &bp->sp_rtnl_state))
 		bnx2x_setup_tc(bp->dev, bp->dcbx_port_params.ets.num_of_cos);
-	if (test_and_clear_bit(BNX2X_SP_RTNL_AFEX_F_UPDATE, &bp->sp_rtnl_state))
-		bnx2x_after_function_update(bp);
+
 	/*
 	 * in case of fan failure we need to reset id if the "stop on error"
 	 * debug flag is set, since we trying to prevent permanent overheating
@@ -9531,39 +8737,13 @@ sp_rtnl_not_reset:
 		DP(NETIF_MSG_HW, "fan failure detected. Unloading driver\n");
 		netif_device_detach(bp->dev);
 		bnx2x_close(bp->dev);
-		rtnl_unlock();
-		return;
 	}
 
-	if (test_and_clear_bit(BNX2X_SP_RTNL_VFPF_MCAST, &bp->sp_rtnl_state)) {
-		DP(BNX2X_MSG_SP,
-		   "sending set mcast vf pf channel message from rtnl sp-task\n");
-		bnx2x_vfpf_set_mcast(bp->dev);
-	}
-
-	if (test_and_clear_bit(BNX2X_SP_RTNL_VFPF_STORM_RX_MODE,
-			       &bp->sp_rtnl_state)) {
-		DP(BNX2X_MSG_SP,
-		   "sending set storm rx mode vf pf channel message from rtnl sp-task\n");
-		bnx2x_vfpf_storm_rx_mode(bp);
-	}
-
-	if (test_and_clear_bit(BNX2X_SP_RTNL_HYPERVISOR_VLAN,
-			       &bp->sp_rtnl_state))
-		bnx2x_pf_set_vfs_vlan(bp);
-
-	/* work which needs rtnl lock not-taken (as it takes the lock itself and
-	 * can be called from other contexts as well)
-	 */
+sp_rtnl_exit:
 	rtnl_unlock();
-
-	/* enable SR-IOV if applicable */
-	if (IS_SRIOV(bp) && test_and_clear_bit(BNX2X_SP_RTNL_ENABLE_SRIOV,
-					       &bp->sp_rtnl_state)) {
-		bnx2x_disable_sriov(bp);
-		bnx2x_enable_sriov(bp);
-	}
 }
+
+/* end of nic load/unload */
 
 static void bnx2x_period_task(struct work_struct *work)
 {
@@ -9600,25 +8780,48 @@ period_task_exit:
  * Init service functions
  */
 
-u32 bnx2x_get_pretend_reg(struct bnx2x *bp)
+static u32 bnx2x_get_pretend_reg(struct bnx2x *bp)
 {
 	u32 base = PXP2_REG_PGL_PRETEND_FUNC_F0;
 	u32 stride = PXP2_REG_PGL_PRETEND_FUNC_F1 - base;
 	return base + (BP_ABS_FUNC(bp)) * stride;
 }
 
-static void bnx2x_prev_unload_close_mac(struct bnx2x *bp,
-					struct bnx2x_mac_vals *vals)
+static void bnx2x_undi_int_disable_e1h(struct bnx2x *bp)
+{
+	u32 reg = bnx2x_get_pretend_reg(bp);
+
+	/* Flush all outstanding writes */
+	mmiowb();
+
+	/* Pretend to be function 0 */
+	REG_WR(bp, reg, 0);
+	REG_RD(bp, reg);	/* Flush the GRC transaction (in the chip) */
+
+	/* From now we are in the "like-E1" mode */
+	bnx2x_int_disable(bp);
+
+	/* Flush all outstanding writes */
+	mmiowb();
+
+	/* Restore the original function */
+	REG_WR(bp, reg, BP_ABS_FUNC(bp));
+	REG_RD(bp, reg);
+}
+
+static inline void bnx2x_undi_int_disable(struct bnx2x *bp)
+{
+	if (CHIP_IS_E1(bp))
+		bnx2x_int_disable(bp);
+	else
+		bnx2x_undi_int_disable_e1h(bp);
+}
+
+static void __devinit bnx2x_prev_unload_close_mac(struct bnx2x *bp)
 {
 	u32 val, base_addr, offset, mask, reset_reg;
 	bool mac_stopped = false;
 	u8 port = BP_PORT(bp);
-
-	/* reset addresses as they also mark which values were changed */
-	vals->bmac_addr = 0;
-	vals->umac_addr = 0;
-	vals->xmac_addr = 0;
-	vals->emac_addr = 0;
 
 	reset_reg = REG_RD(bp, MISC_REG_RESET_REG_2);
 
@@ -9641,18 +8844,14 @@ static void bnx2x_prev_unload_close_mac(struct bnx2x *bp,
 			 */
 			wb_data[0] = REG_RD(bp, base_addr + offset);
 			wb_data[1] = REG_RD(bp, base_addr + offset + 0x4);
-			vals->bmac_addr = base_addr + offset;
-			vals->bmac_val[0] = wb_data[0];
-			vals->bmac_val[1] = wb_data[1];
 			wb_data[0] &= ~BMAC_CONTROL_RX_ENABLE;
-			REG_WR(bp, vals->bmac_addr, wb_data[0]);
-			REG_WR(bp, vals->bmac_addr + 0x4, wb_data[1]);
+			REG_WR(bp, base_addr + offset, wb_data[0]);
+			REG_WR(bp, base_addr + offset + 0x4, wb_data[1]);
 
 		}
 		BNX2X_DEV_INFO("Disable emac Rx\n");
-		vals->emac_addr = NIG_REG_NIG_EMAC0_EN + BP_PORT(bp)*4;
-		vals->emac_val = REG_RD(bp, vals->emac_addr);
-		REG_WR(bp, vals->emac_addr, 0);
+		REG_WR(bp, NIG_REG_NIG_EMAC0_EN + BP_PORT(bp)*4, 0);
+
 		mac_stopped = true;
 	} else {
 		if (reset_reg & MISC_REGISTERS_RESET_REG_2_XMAC) {
@@ -9663,18 +8862,14 @@ static void bnx2x_prev_unload_close_mac(struct bnx2x *bp,
 			       val & ~(1 << 1));
 			REG_WR(bp, base_addr + XMAC_REG_PFC_CTRL_HI,
 			       val | (1 << 1));
-			vals->xmac_addr = base_addr + XMAC_REG_CTRL;
-			vals->xmac_val = REG_RD(bp, vals->xmac_addr);
-			REG_WR(bp, vals->xmac_addr, 0);
+			REG_WR(bp, base_addr + XMAC_REG_CTRL, 0);
 			mac_stopped = true;
 		}
 		mask = MISC_REGISTERS_RESET_REG_2_UMAC0 << port;
 		if (mask & reset_reg) {
 			BNX2X_DEV_INFO("Disable umac Rx\n");
 			base_addr = BP_PORT(bp) ? GRCBASE_UMAC1 : GRCBASE_UMAC0;
-			vals->umac_addr = base_addr + UMAC_REG_COMMAND_CONFIG;
-			vals->umac_val = REG_RD(bp, vals->umac_addr);
-			REG_WR(bp, vals->umac_addr, 0);
+			REG_WR(bp, base_addr + UMAC_REG_COMMAND_CONFIG, 0);
 			mac_stopped = true;
 		}
 	}
@@ -9689,7 +8884,8 @@ static void bnx2x_prev_unload_close_mac(struct bnx2x *bp,
 #define BNX2X_PREV_UNDI_BD(val)		((val) >> 16 & 0xffff)
 #define BNX2X_PREV_UNDI_PROD(rcq, bd)	((bd) << 16 | (rcq))
 
-static void bnx2x_prev_unload_undi_inc(struct bnx2x *bp, u8 port, u8 inc)
+static void __devinit bnx2x_prev_unload_undi_inc(struct bnx2x *bp, u8 port,
+						 u8 inc)
 {
 	u16 rcq, bd;
 	u32 tmp_reg = REG_RD(bp, BNX2X_PREV_UNDI_PROD_ADDR(port));
@@ -9704,10 +8900,9 @@ static void bnx2x_prev_unload_undi_inc(struct bnx2x *bp, u8 port, u8 inc)
 		       port, bd, rcq);
 }
 
-static int bnx2x_prev_mcp_done(struct bnx2x *bp)
+static int __devinit bnx2x_prev_mcp_done(struct bnx2x *bp)
 {
-	u32 rc = bnx2x_fw_command(bp, DRV_MSG_CODE_UNLOAD_DONE,
-				  DRV_MSG_CODE_UNLOAD_SKIP_LINK_RESET);
+	u32 rc = bnx2x_fw_command(bp, DRV_MSG_CODE_UNLOAD_DONE, 0);
 	if (!rc) {
 		BNX2X_ERR("MCP response failure, aborting\n");
 		return -EBUSY;
@@ -9716,46 +8911,7 @@ static int bnx2x_prev_mcp_done(struct bnx2x *bp)
 	return 0;
 }
 
-static struct bnx2x_prev_path_list *
-		bnx2x_prev_path_get_entry(struct bnx2x *bp)
-{
-	struct bnx2x_prev_path_list *tmp_list;
-
-	list_for_each_entry(tmp_list, &bnx2x_prev_list, list)
-		if (PCI_SLOT(bp->pdev->devfn) == tmp_list->slot &&
-		    bp->pdev->bus->number == tmp_list->bus &&
-		    BP_PATH(bp) == tmp_list->path)
-			return tmp_list;
-
-	return NULL;
-}
-
-static int bnx2x_prev_path_mark_eeh(struct bnx2x *bp)
-{
-	struct bnx2x_prev_path_list *tmp_list;
-	int rc;
-
-	rc = down_interruptible(&bnx2x_prev_sem);
-	if (rc) {
-		BNX2X_ERR("Received %d when tried to take lock\n", rc);
-		return rc;
-	}
-
-	tmp_list = bnx2x_prev_path_get_entry(bp);
-	if (tmp_list) {
-		tmp_list->aer = 1;
-		rc = 0;
-	} else {
-		BNX2X_ERR("path %d: Entry does not exist for eeh; Flow occurs before initial insmod is over ?\n",
-			  BP_PATH(bp));
-	}
-
-	up(&bnx2x_prev_sem);
-
-	return rc;
-}
-
-static bool bnx2x_prev_is_path_marked(struct bnx2x *bp)
+static bool __devinit bnx2x_prev_is_path_marked(struct bnx2x *bp)
 {
 	struct bnx2x_prev_path_list *tmp_list;
 	int rc = false;
@@ -9763,15 +8919,14 @@ static bool bnx2x_prev_is_path_marked(struct bnx2x *bp)
 	if (down_trylock(&bnx2x_prev_sem))
 		return false;
 
-	tmp_list = bnx2x_prev_path_get_entry(bp);
-	if (tmp_list) {
-		if (tmp_list->aer) {
-			DP(NETIF_MSG_HW, "Path %d was marked by AER\n",
-			   BP_PATH(bp));
-		} else {
+	list_for_each_entry(tmp_list, &bnx2x_prev_list, list) {
+		if (PCI_SLOT(bp->pdev->devfn) == tmp_list->slot &&
+		    bp->pdev->bus->number == tmp_list->bus &&
+		    BP_PATH(bp) == tmp_list->path) {
 			rc = true;
 			BNX2X_DEV_INFO("Path %d was already cleaned from previous drivers\n",
 				       BP_PATH(bp));
+			break;
 		}
 	}
 
@@ -9780,34 +8935,13 @@ static bool bnx2x_prev_is_path_marked(struct bnx2x *bp)
 	return rc;
 }
 
-static int bnx2x_prev_mark_path(struct bnx2x *bp, bool after_undi)
+static int __devinit bnx2x_prev_mark_path(struct bnx2x *bp)
 {
 	struct bnx2x_prev_path_list *tmp_list;
 	int rc;
 
-	rc = down_interruptible(&bnx2x_prev_sem);
-	if (rc) {
-		BNX2X_ERR("Received %d when tried to take lock\n", rc);
-		return rc;
-	}
-
-	/* Check whether the entry for this path already exists */
-	tmp_list = bnx2x_prev_path_get_entry(bp);
-	if (tmp_list) {
-		if (!tmp_list->aer) {
-			BNX2X_ERR("Re-Marking the path.\n");
-		} else {
-			DP(NETIF_MSG_HW, "Removing AER indication from path %d\n",
-			   BP_PATH(bp));
-			tmp_list->aer = 0;
-		}
-		up(&bnx2x_prev_sem);
-		return 0;
-	}
-	up(&bnx2x_prev_sem);
-
-	/* Create an entry for this path and add it */
-	tmp_list = kmalloc(sizeof(struct bnx2x_prev_path_list), GFP_KERNEL);
+	tmp_list = (struct bnx2x_prev_path_list *)
+		    kmalloc(sizeof(struct bnx2x_prev_path_list), GFP_KERNEL);
 	if (!tmp_list) {
 		BNX2X_ERR("Failed to allocate 'bnx2x_prev_path_list'\n");
 		return -ENOMEM;
@@ -9816,16 +8950,14 @@ static int bnx2x_prev_mark_path(struct bnx2x *bp, bool after_undi)
 	tmp_list->bus = bp->pdev->bus->number;
 	tmp_list->slot = PCI_SLOT(bp->pdev->devfn);
 	tmp_list->path = BP_PATH(bp);
-	tmp_list->aer = 0;
-	tmp_list->undi = after_undi ? (1 << BP_PORT(bp)) : 0;
 
 	rc = down_interruptible(&bnx2x_prev_sem);
 	if (rc) {
 		BNX2X_ERR("Received %d when tried to take lock\n", rc);
 		kfree(tmp_list);
 	} else {
-		DP(NETIF_MSG_HW, "Marked path [%d] - finished previous unload\n",
-		   BP_PATH(bp));
+		BNX2X_DEV_INFO("Marked path [%d] - finished previous unload\n",
+				BP_PATH(bp));
 		list_add(&tmp_list->list, &bnx2x_prev_list);
 		up(&bnx2x_prev_sem);
 	}
@@ -9833,31 +8965,43 @@ static int bnx2x_prev_mark_path(struct bnx2x *bp, bool after_undi)
 	return rc;
 }
 
-static int bnx2x_do_flr(struct bnx2x *bp)
+static bool __devinit bnx2x_can_flr(struct bnx2x *bp)
 {
-	int i;
+	int pos;
+	u32 cap;
+	struct pci_dev *dev = bp->pdev;
+
+	pos = pci_pcie_cap(dev);
+	if (!pos)
+		return false;
+
+	pci_read_config_dword(dev, pos + PCI_EXP_DEVCAP, &cap);
+	if (!(cap & PCI_EXP_DEVCAP_FLR))
+		return false;
+
+	return true;
+}
+
+static int __devinit bnx2x_do_flr(struct bnx2x *bp)
+{
+	int i, pos;
 	u16 status;
 	struct pci_dev *dev = bp->pdev;
 
+	/* probe the capability first */
+	if (bnx2x_can_flr(bp))
+		return -ENOTTY;
 
-	if (CHIP_IS_E1x(bp)) {
-		BNX2X_DEV_INFO("FLR not supported in E1/E1H\n");
-		return -EINVAL;
-	}
-
-	/* only bootcode REQ_BC_VER_4_INITIATE_FLR and onwards support flr */
-	if (bp->common.bc_ver < REQ_BC_VER_4_INITIATE_FLR) {
-		BNX2X_ERR("FLR not supported by BC_VER: 0x%x\n",
-			  bp->common.bc_ver);
-		return -EINVAL;
-	}
+	pos = pci_pcie_cap(dev);
+	if (!pos)
+		return -ENOTTY;
 
 	/* Wait for Transaction Pending bit clean */
 	for (i = 0; i < 4; i++) {
 		if (i)
 			msleep((1 << (i - 1)) * 100);
 
-		pcie_capability_read_word(dev, PCI_EXP_DEVSTA, &status);
+		pci_read_config_word(dev, pos + PCI_EXP_DEVSTA, &status);
 		if (!(status & PCI_EXP_DEVSTA_TRPND))
 			goto clear;
 	}
@@ -9866,14 +9010,18 @@ static int bnx2x_do_flr(struct bnx2x *bp)
 		"transaction is not cleared; proceeding with reset anyway\n");
 
 clear:
+	if (bp->common.bc_ver < REQ_BC_VER_4_INITIATE_FLR) {
+		BNX2X_ERR("FLR not supported by BC_VER: 0x%x\n",
+			  bp->common.bc_ver);
+		return -EINVAL;
+	}
 
-	BNX2X_DEV_INFO("Initiating FLR\n");
 	bnx2x_fw_command(bp, DRV_MSG_CODE_INITIATE_FLR, 0);
 
 	return 0;
 }
 
-static int bnx2x_prev_unload_uncommon(struct bnx2x *bp)
+static int __devinit bnx2x_prev_unload_uncommon(struct bnx2x *bp)
 {
 	int rc;
 
@@ -9883,27 +9031,12 @@ static int bnx2x_prev_unload_uncommon(struct bnx2x *bp)
 	if (bnx2x_prev_is_path_marked(bp))
 		return bnx2x_prev_mcp_done(bp);
 
-	BNX2X_DEV_INFO("Path is unmarked\n");
-
 	/* If function has FLR capabilities, and existing FW version matches
 	 * the one required, then FLR will be sufficient to clean any residue
 	 * left by previous driver
 	 */
-	rc = bnx2x_nic_load_analyze_req(bp, FW_MSG_CODE_DRV_LOAD_FUNCTION);
-
-	if (!rc) {
-		/* fw version is good */
-		BNX2X_DEV_INFO("FW version matches our own. Attempting FLR\n");
-		rc = bnx2x_do_flr(bp);
-	}
-
-	if (!rc) {
-		/* FLR was performed */
-		BNX2X_DEV_INFO("FLR successful\n");
-		return 0;
-	}
-
-	BNX2X_DEV_INFO("Could not FLR\n");
+	if (bnx2x_test_firmware_version(bp, false) && bnx2x_can_flr(bp))
+		return bnx2x_do_flr(bp);
 
 	/* Close the MCP request, return failure*/
 	rc = bnx2x_prev_mcp_done(bp);
@@ -9913,19 +9046,14 @@ static int bnx2x_prev_unload_uncommon(struct bnx2x *bp)
 	return rc;
 }
 
-static int bnx2x_prev_unload_common(struct bnx2x *bp)
+static int __devinit bnx2x_prev_unload_common(struct bnx2x *bp)
 {
 	u32 reset_reg, tmp_reg = 0, rc;
-	bool prev_undi = false;
-	struct bnx2x_mac_vals mac_vals;
-
 	/* It is possible a previous function received 'common' answer,
 	 * but hasn't loaded yet, therefore creating a scenario of
 	 * multiple functions receiving 'common' on the same path.
 	 */
 	BNX2X_DEV_INFO("Common unload Flow\n");
-
-	memset(&mac_vals, 0, sizeof(mac_vals));
 
 	if (bnx2x_prev_is_path_marked(bp))
 		return bnx2x_prev_mcp_done(bp);
@@ -9935,16 +9063,15 @@ static int bnx2x_prev_unload_common(struct bnx2x *bp)
 	/* Reset should be performed after BRB is emptied */
 	if (reset_reg & MISC_REGISTERS_RESET_REG_1_RST_BRB1) {
 		u32 timer_count = 1000;
+		bool prev_undi = false;
 
 		/* Close the MAC Rx to prevent BRB from filling up */
-		bnx2x_prev_unload_close_mac(bp, &mac_vals);
-
-		/* close LLH filters towards the BRB */
-		bnx2x_set_rx_filter(&bp->link_params, 0);
+		bnx2x_prev_unload_close_mac(bp);
 
 		/* Check if the UNDI driver was previously loaded
 		 * UNDI driver initializes CID offset for normal bell to 0x7
 		 */
+		reset_reg = REG_RD(bp, MISC_REG_RESET_REG_1);
 		if (reset_reg & MISC_REGISTERS_RESET_REG_1_RST_DORQ) {
 			tmp_reg = REG_RD(bp, DORQ_REG_NORM_CID_OFST);
 			if (tmp_reg == 0x7) {
@@ -9952,14 +9079,8 @@ static int bnx2x_prev_unload_common(struct bnx2x *bp)
 				prev_undi = true;
 				/* clear the UNDI indication */
 				REG_WR(bp, DORQ_REG_NORM_CID_OFST, 0);
-				/* clear possible idle check errors */
-				REG_RD(bp, NIG_REG_NIG_INT_STS_CLR_0);
 			}
 		}
-		if (!CHIP_IS_E1x(bp))
-			/* block FW from writing to host */
-			REG_WR(bp, PGLUE_B_REG_INTERNAL_PFID_ENABLE_MASTER, 0);
-
 		/* wait until BRB is empty */
 		tmp_reg = REG_RD(bp, BRB1_REG_NUM_OF_FULL_BLOCKS);
 		while (timer_count) {
@@ -9992,18 +9113,7 @@ static int bnx2x_prev_unload_common(struct bnx2x *bp)
 	/* No packets are in the pipeline, path is ready for reset */
 	bnx2x_reset_common(bp);
 
-	if (mac_vals.xmac_addr)
-		REG_WR(bp, mac_vals.xmac_addr, mac_vals.xmac_val);
-	if (mac_vals.umac_addr)
-		REG_WR(bp, mac_vals.umac_addr, mac_vals.umac_val);
-	if (mac_vals.emac_addr)
-		REG_WR(bp, mac_vals.emac_addr, mac_vals.emac_val);
-	if (mac_vals.bmac_addr) {
-		REG_WR(bp, mac_vals.bmac_addr, mac_vals.bmac_val[0]);
-		REG_WR(bp, mac_vals.bmac_addr + 4, mac_vals.bmac_val[1]);
-	}
-
-	rc = bnx2x_prev_mark_path(bp, prev_undi);
+	rc = bnx2x_prev_mark_path(bp);
 	if (rc) {
 		bnx2x_prev_mcp_done(bp);
 		return rc;
@@ -10019,24 +9129,19 @@ static int bnx2x_prev_unload_common(struct bnx2x *bp)
  * to clear the interrupt which detected this from the pglueb and the was done
  * bit
  */
-static void bnx2x_prev_interrupted_dmae(struct bnx2x *bp)
+static void __devinit bnx2x_prev_interrupted_dmae(struct bnx2x *bp)
 {
-	if (!CHIP_IS_E1x(bp)) {
-		u32 val = REG_RD(bp, PGLUE_B_REG_PGLUE_B_INT_STS);
-		if (val & PGLUE_B_PGLUE_B_INT_STS_REG_WAS_ERROR_ATTN) {
-			DP(BNX2X_MSG_SP,
-			   "'was error' bit was found to be set in pglueb upon startup. Clearing\n");
-			REG_WR(bp, PGLUE_B_REG_WAS_ERROR_PF_7_0_CLR,
-			       1 << BP_FUNC(bp));
-		}
+	u32 val = REG_RD(bp, PGLUE_B_REG_PGLUE_B_INT_STS);
+	if (val & PGLUE_B_PGLUE_B_INT_STS_REG_WAS_ERROR_ATTN) {
+		BNX2X_ERR("was error bit was found to be set in pglueb upon startup. Clearing");
+		REG_WR(bp, PGLUE_B_REG_WAS_ERROR_PF_7_0_CLR, 1 << BP_FUNC(bp));
 	}
 }
 
-static int bnx2x_prev_unload(struct bnx2x *bp)
+static int __devinit bnx2x_prev_unload(struct bnx2x *bp)
 {
 	int time_counter = 10;
 	u32 rc, fw, hw_lock_reg, hw_lock_val;
-	struct bnx2x_prev_path_list *prev_list;
 	BNX2X_DEV_INFO("Entering Previous Unload Flow\n");
 
 	/* clear hw from errors which may have resulted from an interrupted
@@ -10067,8 +9172,8 @@ static int bnx2x_prev_unload(struct bnx2x *bp)
 		REG_WR(bp, MCP_REG_MCPR_ACCESS_LOCK, 0);
 	}
 
+
 	do {
-		int aer = 0;
 		/* Lock MCP using an unload request */
 		fw = bnx2x_fw_command(bp, DRV_MSG_CODE_UNLOAD_REQ_WOL_DIS, 0);
 		if (!fw) {
@@ -10077,18 +9182,7 @@ static int bnx2x_prev_unload(struct bnx2x *bp)
 			break;
 		}
 
-		rc = down_interruptible(&bnx2x_prev_sem);
-		if (rc) {
-			BNX2X_ERR("Cannot check for AER; Received %d when tried to take lock\n",
-				  rc);
-		} else {
-			/* If Path is marked by EEH, ignore unload status */
-			aer = !!(bnx2x_prev_path_get_entry(bp) &&
-				 bnx2x_prev_path_get_entry(bp)->aer);
-			up(&bnx2x_prev_sem);
-		}
-
-		if (fw == FW_MSG_CODE_DRV_UNLOAD_COMMON || aer) {
+		if (fw == FW_MSG_CODE_DRV_UNLOAD_COMMON) {
 			rc = bnx2x_prev_unload_common(bp);
 			break;
 		}
@@ -10106,18 +9200,12 @@ static int bnx2x_prev_unload(struct bnx2x *bp)
 		rc = -EBUSY;
 	}
 
-	/* Mark function if its port was used to boot from SAN */
-	prev_list = bnx2x_prev_path_get_entry(bp);
-	if (prev_list && (prev_list->undi & (1 << BP_PORT(bp))))
-		bp->link_params.feature_config_flags |=
-			FEATURE_CONFIG_BOOT_FROM_SAN;
-
 	BNX2X_DEV_INFO("Finished Previous Unload Flow [%d]\n", rc);
 
 	return rc;
 }
 
-static void bnx2x_get_common_hwinfo(struct bnx2x *bp)
+static void __devinit bnx2x_get_common_hwinfo(struct bnx2x *bp)
 {
 	u32 val, val2, val3, val4, id, boot_mode;
 	u16 pmc;
@@ -10128,26 +9216,11 @@ static void bnx2x_get_common_hwinfo(struct bnx2x *bp)
 	id = ((val & 0xffff) << 16);
 	val = REG_RD(bp, MISC_REG_CHIP_REV);
 	id |= ((val & 0xf) << 12);
-
-	/* Metal is read from PCI regs, but we can't access >=0x400 from
-	 * the configuration space (so we need to reg_rd)
-	 */
-	val = REG_RD(bp, PCICFG_OFFSET + PCI_ID_VAL3);
-	id |= (((val >> 24) & 0xf) << 4);
+	val = REG_RD(bp, MISC_REG_CHIP_METAL);
+	id |= ((val & 0xff) << 4);
 	val = REG_RD(bp, MISC_REG_BOND_ID);
 	id |= (val & 0xf);
 	bp->common.chip_id = id;
-
-	/* force 57811 according to MISC register */
-	if (REG_RD(bp, MISC_REG_CHIP_TYPE) & MISC_REG_CHIP_TYPE_57811_MASK) {
-		if (CHIP_IS_57810(bp))
-			bp->common.chip_id = (CHIP_NUM_57811 << 16) |
-				(bp->common.chip_id & 0x0000FFFF);
-		else if (CHIP_IS_57810_MF(bp))
-			bp->common.chip_id = (CHIP_NUM_57811_MF << 16) |
-				(bp->common.chip_id & 0x0000FFFF);
-		bp->common.chip_id |= 0x1;
-	}
 
 	/* Set doorbell size */
 	bp->db_size = (1 << BNX2X_DB_SHIFT);
@@ -10200,14 +9273,6 @@ static void bnx2x_get_common_hwinfo(struct bnx2x *bp)
 
 	bp->link_params.shmem_base = bp->common.shmem_base;
 	bp->link_params.shmem2_base = bp->common.shmem2_base;
-	if (SHMEM2_RD(bp, size) >
-	    (u32)offsetof(struct shmem2_region, lfa_host_addr[BP_PORT(bp)]))
-		bp->link_params.lfa_base =
-		REG_RD(bp, bp->common.shmem2_base +
-		       (u32)offsetof(struct shmem2_region,
-				     lfa_host_addr[BP_PORT(bp)]));
-	else
-		bp->link_params.lfa_base = 0;
 	BNX2X_DEV_INFO("shmem offset 0x%x  shmem2 offset 0x%x\n",
 		       bp->common.shmem_base, bp->common.shmem2_base);
 
@@ -10249,25 +9314,13 @@ static void bnx2x_get_common_hwinfo(struct bnx2x *bp)
 	bp->link_params.feature_config_flags |=
 		(val >= REQ_BC_VER_4_VRFY_SPECIFIC_PHY_OPT_MDL) ?
 		FEATURE_CONFIG_BC_SUPPORTS_DUAL_PHY_OPT_MDL_VRFY : 0;
-	bp->link_params.feature_config_flags |=
-		(val >= REQ_BC_VER_4_VRFY_AFEX_SUPPORTED) ?
-		FEATURE_CONFIG_BC_SUPPORTS_AFEX : 0;
+
 	bp->link_params.feature_config_flags |=
 		(val >= REQ_BC_VER_4_SFP_TX_DISABLE_SUPPORTED) ?
 		FEATURE_CONFIG_BC_SUPPORTS_SFP_TX_DISABLED : 0;
-
-	bp->link_params.feature_config_flags |=
-		(val >= REQ_BC_VER_4_MT_SUPPORTED) ?
-		FEATURE_CONFIG_MT_SUPPORT : 0;
-
 	bp->flags |= (val >= REQ_BC_VER_4_PFC_STATS_SUPPORTED) ?
 			BC_SUPPORTS_PFC_STATS : 0;
 
-	bp->flags |= (val >= REQ_BC_VER_4_FCOE_FEATURES) ?
-			BC_SUPPORTS_FCOE_FEATURES : 0;
-
-	bp->flags |= (val >= REQ_BC_VER_4_DCBX_ADMIN_MSG_NON_PMF) ?
-			BC_SUPPORTS_DCBX_MSG_NON_PMF : 0;
 	boot_mode = SHMEM_RD(bp,
 			dev_info.port_feature_config[BP_PORT(bp)].mba_config) &
 			PORT_FEATURE_MBA_BOOT_AGENT_TYPE_MASK;
@@ -10304,7 +9357,7 @@ static void bnx2x_get_common_hwinfo(struct bnx2x *bp)
 #define IGU_FID(val)	GET_FIELD((val), IGU_REG_MAPPING_MEMORY_FID)
 #define IGU_VEC(val)	GET_FIELD((val), IGU_REG_MAPPING_MEMORY_VECTOR)
 
-static int bnx2x_get_igu_cam_info(struct bnx2x *bp)
+static void __devinit bnx2x_get_igu_cam_info(struct bnx2x *bp)
 {
 	int pfid = BP_FUNC(bp);
 	int igu_sb_id;
@@ -10321,7 +9374,7 @@ static int bnx2x_get_igu_cam_info(struct bnx2x *bp)
 		bp->igu_dsb_id =  E1HVN_MAX * FP_SB_MAX_E1x +
 			(CHIP_MODE_IS_4_PORT(bp) ? pfid : vn);
 
-		return 0;
+		return;
 	}
 
 	/* IGU in normal mode - read CAM */
@@ -10346,24 +9399,20 @@ static int bnx2x_get_igu_cam_info(struct bnx2x *bp)
 	}
 
 #ifdef CONFIG_PCI_MSI
-	/* Due to new PF resource allocation by MFW T7.4 and above, it's
-	 * optional that number of CAM entries will not be equal to the value
-	 * advertised in PCI.
-	 * Driver should use the minimal value of both as the actual status
-	 * block count
+	/*
+	 * It's expected that number of CAM entries for this functions is equal
+	 * to the number evaluated based on the MSI-X table size. We want a
+	 * harsh warning if these values are different!
 	 */
-	bp->igu_sb_cnt = min_t(int, bp->igu_sb_cnt, igu_sb_cnt);
+	WARN_ON(bp->igu_sb_cnt != igu_sb_cnt);
 #endif
 
-	if (igu_sb_cnt == 0) {
+	if (igu_sb_cnt == 0)
 		BNX2X_ERR("CAM configuration error\n");
-		return -EINVAL;
-	}
-
-	return 0;
 }
 
-static void bnx2x_link_settings_supported(struct bnx2x *bp, u32 switch_cfg)
+static void __devinit bnx2x_link_settings_supported(struct bnx2x *bp,
+						    u32 switch_cfg)
 {
 	int cfg_size = 0, idx, port = BP_PORT(bp);
 
@@ -10461,7 +9510,7 @@ static void bnx2x_link_settings_supported(struct bnx2x *bp, u32 switch_cfg)
 		       bp->port.supported[1]);
 }
 
-static void bnx2x_link_settings_requested(struct bnx2x *bp)
+static void __devinit bnx2x_link_settings_requested(struct bnx2x *bp)
 {
 	u32 link_config, idx, cfg_size = 0;
 	bp->port.advertising[0] = 0;
@@ -10630,13 +9679,11 @@ static void bnx2x_link_settings_requested(struct bnx2x *bp)
 
 		bp->link_params.req_flow_ctrl[idx] = (link_config &
 					 PORT_FEATURE_FLOW_CONTROL_MASK);
-		if (bp->link_params.req_flow_ctrl[idx] ==
-		    BNX2X_FLOW_CTRL_AUTO) {
-			if (!(bp->port.supported[idx] & SUPPORTED_Autoneg))
-				bp->link_params.req_flow_ctrl[idx] =
-							BNX2X_FLOW_CTRL_NONE;
-			else
-				bnx2x_set_requested_fc(bp);
+		if ((bp->link_params.req_flow_ctrl[idx] ==
+		     BNX2X_FLOW_CTRL_AUTO) &&
+		    !(bp->port.supported[idx] & SUPPORTED_Autoneg)) {
+			bp->link_params.req_flow_ctrl[idx] =
+				BNX2X_FLOW_CTRL_NONE;
 		}
 
 		BNX2X_DEV_INFO("req_line_speed %d  req_duplex %d req_flow_ctrl 0x%x advertising 0x%x\n",
@@ -10647,19 +9694,19 @@ static void bnx2x_link_settings_requested(struct bnx2x *bp)
 	}
 }
 
-static void bnx2x_set_mac_buf(u8 *mac_buf, u32 mac_lo, u16 mac_hi)
+static void __devinit bnx2x_set_mac_buf(u8 *mac_buf, u32 mac_lo, u16 mac_hi)
 {
-	__be16 mac_hi_be = cpu_to_be16(mac_hi);
-	__be32 mac_lo_be = cpu_to_be32(mac_lo);
-	memcpy(mac_buf, &mac_hi_be, sizeof(mac_hi_be));
-	memcpy(mac_buf + sizeof(mac_hi_be), &mac_lo_be, sizeof(mac_lo_be));
+	mac_hi = cpu_to_be16(mac_hi);
+	mac_lo = cpu_to_be32(mac_lo);
+	memcpy(mac_buf, &mac_hi, sizeof(mac_hi));
+	memcpy(mac_buf + sizeof(mac_hi), &mac_lo, sizeof(mac_lo));
 }
 
-static void bnx2x_get_port_hwinfo(struct bnx2x *bp)
+static void __devinit bnx2x_get_port_hwinfo(struct bnx2x *bp)
 {
 	int port = BP_PORT(bp);
 	u32 config;
-	u32 ext_phy_type, ext_phy_config, eee_mode;
+	u32 ext_phy_type, ext_phy_config;
 
 	bp->link_params.bp = bp;
 	bp->link_params.port = port;
@@ -10669,12 +9716,10 @@ static void bnx2x_get_port_hwinfo(struct bnx2x *bp)
 
 	bp->link_params.speed_cap_mask[0] =
 		SHMEM_RD(bp,
-			 dev_info.port_hw_config[port].speed_capability_mask) &
-		PORT_HW_CFG_SPEED_CAPABILITY_D0_MASK;
+			 dev_info.port_hw_config[port].speed_capability_mask);
 	bp->link_params.speed_cap_mask[1] =
 		SHMEM_RD(bp,
-			 dev_info.port_hw_config[port].speed_capability_mask2) &
-		PORT_HW_CFG_SPEED_CAPABILITY_D0_MASK;
+			 dev_info.port_hw_config[port].speed_capability_mask2);
 	bp->port.link_config[0] =
 		SHMEM_RD(bp, dev_info.port_feature_config[port].link_config);
 
@@ -10689,13 +9734,6 @@ static void bnx2x_get_port_hwinfo(struct bnx2x *bp)
 	config = SHMEM_RD(bp, dev_info.port_feature_config[port].config);
 	bp->wol = (!(bp->flags & NO_WOL_FLAG) &&
 		   (config & PORT_FEATURE_WOL_ENABLED));
-
-	if ((config & PORT_FEAT_CFG_STORAGE_PERSONALITY_MASK) ==
-	    PORT_FEAT_CFG_STORAGE_PERSONALITY_FCOE && !IS_MF(bp))
-		bp->flags |= NO_ISCSI_FLAG;
-	if ((config & PORT_FEAT_CFG_STORAGE_PERSONALITY_MASK) ==
-	    PORT_FEAT_CFG_STORAGE_PERSONALITY_ISCSI && !(IS_MF(bp)))
-		bp->flags |= NO_FCOE_FLAG;
 
 	BNX2X_DEV_INFO("lane_config 0x%08x  speed_cap_mask0 0x%08x  link_config0 0x%08x\n",
 		       bp->link_params.lane_config,
@@ -10725,31 +9763,26 @@ static void bnx2x_get_port_hwinfo(struct bnx2x *bp)
 		bp->mdio.prtad =
 			XGXS_EXT_PHY_ADDR(ext_phy_config);
 
-	/* Configure link feature according to nvram value */
-	eee_mode = (((SHMEM_RD(bp, dev_info.
-		      port_feature_config[port].eee_power_mode)) &
-		     PORT_FEAT_CFG_EEE_POWER_MODE_MASK) >>
-		    PORT_FEAT_CFG_EEE_POWER_MODE_SHIFT);
-	if (eee_mode != PORT_FEAT_CFG_EEE_POWER_MODE_DISABLED) {
-		bp->link_params.eee_mode = EEE_MODE_ADV_LPI |
-					   EEE_MODE_ENABLE_LPI |
-					   EEE_MODE_OUTPUT_TIME;
-	} else {
-		bp->link_params.eee_mode = 0;
-	}
+	/*
+	 * Check if hw lock is required to access MDC/MDIO bus to the PHY(s)
+	 * In MF mode, it is set to cover self test cases
+	 */
+	if (IS_MF(bp))
+		bp->port.need_hw_lock = 1;
+	else
+		bp->port.need_hw_lock = bnx2x_hw_lock_required(bp,
+							bp->common.shmem_base,
+							bp->common.shmem2_base);
 }
 
 void bnx2x_get_iscsi_info(struct bnx2x *bp)
 {
 	u32 no_flags = NO_ISCSI_FLAG;
+#ifdef BCM_CNIC
 	int port = BP_PORT(bp);
+
 	u32 max_iscsi_conn = FW_ENCODE_32BIT_PATTERN ^ SHMEM_RD(bp,
 				drv_lic_key[port].max_iscsi_conn);
-
-	if (!CNIC_SUPPORT(bp)) {
-		bp->flags |= no_flags;
-		return;
-	}
 
 	/* Get the number of maximum allowed iSCSI connections */
 	bp->cnic_eth_dev.max_iscsi_conn =
@@ -10765,10 +9798,13 @@ void bnx2x_get_iscsi_info(struct bnx2x *bp)
 	 */
 	if (!bp->cnic_eth_dev.max_iscsi_conn)
 		bp->flags |= no_flags;
-
+#else
+	bp->flags |= no_flags;
+#endif
 }
 
-static void bnx2x_get_ext_wwn_info(struct bnx2x *bp, int func)
+#ifdef BCM_CNIC
+static void __devinit bnx2x_get_ext_wwn_info(struct bnx2x *bp, int func)
 {
 	/* Port info */
 	bp->cnic_eth_dev.fcoe_wwn_port_name_hi =
@@ -10782,61 +9818,54 @@ static void bnx2x_get_ext_wwn_info(struct bnx2x *bp, int func)
 	bp->cnic_eth_dev.fcoe_wwn_node_name_lo =
 		MF_CFG_RD(bp, func_ext_config[func].fcoe_wwn_node_name_lower);
 }
-static void bnx2x_get_fcoe_info(struct bnx2x *bp)
+#endif
+static void __devinit bnx2x_get_fcoe_info(struct bnx2x *bp)
 {
+#ifdef BCM_CNIC
 	int port = BP_PORT(bp);
 	int func = BP_ABS_FUNC(bp);
+
 	u32 max_fcoe_conn = FW_ENCODE_32BIT_PATTERN ^ SHMEM_RD(bp,
 				drv_lic_key[port].max_fcoe_conn);
-
-	if (!CNIC_SUPPORT(bp)) {
-		bp->flags |= NO_FCOE_FLAG;
-		return;
-	}
 
 	/* Get the number of maximum allowed FCoE connections */
 	bp->cnic_eth_dev.max_fcoe_conn =
 		(max_fcoe_conn & BNX2X_MAX_FCOE_INIT_CONN_MASK) >>
 		BNX2X_MAX_FCOE_INIT_CONN_SHIFT;
 
-	/* Calculate the number of maximum allowed FCoE tasks */
-	bp->cnic_eth_dev.max_fcoe_exchanges = MAX_NUM_FCOE_TASKS_PER_ENGINE;
-	if (IS_MF(bp) || CHIP_MODE_IS_4_PORT(bp))
-		bp->cnic_eth_dev.max_fcoe_exchanges /=
-						MAX_FCOE_FUNCS_PER_ENGINE;
-
 	/* Read the WWN: */
 	if (!IS_MF(bp)) {
 		/* Port info */
 		bp->cnic_eth_dev.fcoe_wwn_port_name_hi =
 			SHMEM_RD(bp,
-				 dev_info.port_hw_config[port].
+				dev_info.port_hw_config[port].
 				 fcoe_wwn_port_name_upper);
 		bp->cnic_eth_dev.fcoe_wwn_port_name_lo =
 			SHMEM_RD(bp,
-				 dev_info.port_hw_config[port].
+				dev_info.port_hw_config[port].
 				 fcoe_wwn_port_name_lower);
 
 		/* Node info */
 		bp->cnic_eth_dev.fcoe_wwn_node_name_hi =
 			SHMEM_RD(bp,
-				 dev_info.port_hw_config[port].
+				dev_info.port_hw_config[port].
 				 fcoe_wwn_node_name_upper);
 		bp->cnic_eth_dev.fcoe_wwn_node_name_lo =
 			SHMEM_RD(bp,
-				 dev_info.port_hw_config[port].
+				dev_info.port_hw_config[port].
 				 fcoe_wwn_node_name_lower);
 	} else if (!IS_MF_SD(bp)) {
+		u32 cfg = MF_CFG_RD(bp, func_ext_config[func].func_cfg);
+
 		/*
 		 * Read the WWN info only if the FCoE feature is enabled for
 		 * this function.
 		 */
-		if (BNX2X_MF_EXT_PROTOCOL_FCOE(bp) && !CHIP_IS_E1x(bp))
+		if (cfg & MACP_FUNC_CFG_FLAGS_FCOE_OFFLOAD)
 			bnx2x_get_ext_wwn_info(bp, func);
 
-	} else if (IS_MF_FCOE_SD(bp) && !CHIP_IS_E1x(bp)) {
+	} else if (IS_MF_FCOE_SD(bp))
 		bnx2x_get_ext_wwn_info(bp, func);
-	}
 
 	BNX2X_DEV_INFO("max_fcoe_conn 0x%x\n", bp->cnic_eth_dev.max_fcoe_conn);
 
@@ -10846,9 +9875,12 @@ static void bnx2x_get_fcoe_info(struct bnx2x *bp)
 	 */
 	if (!bp->cnic_eth_dev.max_fcoe_conn)
 		bp->flags |= NO_FCOE_FLAG;
+#else
+	bp->flags |= NO_FCOE_FLAG;
+#endif
 }
 
-static void bnx2x_get_cnic_info(struct bnx2x *bp)
+static void __devinit bnx2x_get_cnic_info(struct bnx2x *bp)
 {
 	/*
 	 * iSCSI may be dynamically disabled but reading
@@ -10859,103 +9891,15 @@ static void bnx2x_get_cnic_info(struct bnx2x *bp)
 	bnx2x_get_fcoe_info(bp);
 }
 
-static void bnx2x_get_cnic_mac_hwinfo(struct bnx2x *bp)
+static void __devinit bnx2x_get_mac_hwinfo(struct bnx2x *bp)
 {
 	u32 val, val2;
 	int func = BP_ABS_FUNC(bp);
 	int port = BP_PORT(bp);
+#ifdef BCM_CNIC
 	u8 *iscsi_mac = bp->cnic_eth_dev.iscsi_mac;
 	u8 *fip_mac = bp->fip_mac;
-
-	if (IS_MF(bp)) {
-		/* iSCSI and FCoE NPAR MACs: if there is no either iSCSI or
-		 * FCoE MAC then the appropriate feature should be disabled.
-		 * In non SD mode features configuration comes from struct
-		 * func_ext_config.
-		 */
-		if (!IS_MF_SD(bp) && !CHIP_IS_E1x(bp)) {
-			u32 cfg = MF_CFG_RD(bp, func_ext_config[func].func_cfg);
-			if (cfg & MACP_FUNC_CFG_FLAGS_ISCSI_OFFLOAD) {
-				val2 = MF_CFG_RD(bp, func_ext_config[func].
-						 iscsi_mac_addr_upper);
-				val = MF_CFG_RD(bp, func_ext_config[func].
-						iscsi_mac_addr_lower);
-				bnx2x_set_mac_buf(iscsi_mac, val, val2);
-				BNX2X_DEV_INFO
-					("Read iSCSI MAC: %pM\n", iscsi_mac);
-			} else {
-				bp->flags |= NO_ISCSI_OOO_FLAG | NO_ISCSI_FLAG;
-			}
-
-			if (cfg & MACP_FUNC_CFG_FLAGS_FCOE_OFFLOAD) {
-				val2 = MF_CFG_RD(bp, func_ext_config[func].
-						 fcoe_mac_addr_upper);
-				val = MF_CFG_RD(bp, func_ext_config[func].
-						fcoe_mac_addr_lower);
-				bnx2x_set_mac_buf(fip_mac, val, val2);
-				BNX2X_DEV_INFO
-					("Read FCoE L2 MAC: %pM\n", fip_mac);
-			} else {
-				bp->flags |= NO_FCOE_FLAG;
-			}
-
-			bp->mf_ext_config = cfg;
-
-		} else { /* SD MODE */
-			if (BNX2X_IS_MF_SD_PROTOCOL_ISCSI(bp)) {
-				/* use primary mac as iscsi mac */
-				memcpy(iscsi_mac, bp->dev->dev_addr, ETH_ALEN);
-
-				BNX2X_DEV_INFO("SD ISCSI MODE\n");
-				BNX2X_DEV_INFO
-					("Read iSCSI MAC: %pM\n", iscsi_mac);
-			} else if (BNX2X_IS_MF_SD_PROTOCOL_FCOE(bp)) {
-				/* use primary mac as fip mac */
-				memcpy(fip_mac, bp->dev->dev_addr, ETH_ALEN);
-				BNX2X_DEV_INFO("SD FCoE MODE\n");
-				BNX2X_DEV_INFO
-					("Read FIP MAC: %pM\n", fip_mac);
-			}
-		}
-
-		/* If this is a storage-only interface, use SAN mac as
-		 * primary MAC. Notice that for SD this is already the case,
-		 * as the SAN mac was copied from the primary MAC.
-		 */
-		if (IS_MF_FCOE_AFEX(bp))
-			memcpy(bp->dev->dev_addr, fip_mac, ETH_ALEN);
-	} else {
-		val2 = SHMEM_RD(bp, dev_info.port_hw_config[port].
-				iscsi_mac_upper);
-		val = SHMEM_RD(bp, dev_info.port_hw_config[port].
-			       iscsi_mac_lower);
-		bnx2x_set_mac_buf(iscsi_mac, val, val2);
-
-		val2 = SHMEM_RD(bp, dev_info.port_hw_config[port].
-				fcoe_fip_mac_upper);
-		val = SHMEM_RD(bp, dev_info.port_hw_config[port].
-			       fcoe_fip_mac_lower);
-		bnx2x_set_mac_buf(fip_mac, val, val2);
-	}
-
-	/* Disable iSCSI OOO if MAC configuration is invalid. */
-	if (!is_valid_ether_addr(iscsi_mac)) {
-		bp->flags |= NO_ISCSI_OOO_FLAG | NO_ISCSI_FLAG;
-		memset(iscsi_mac, 0, ETH_ALEN);
-	}
-
-	/* Disable FCoE if MAC configuration is invalid. */
-	if (!is_valid_ether_addr(fip_mac)) {
-		bp->flags |= NO_FCOE_FLAG;
-		memset(bp->fip_mac, 0, ETH_ALEN);
-	}
-}
-
-static void bnx2x_get_mac_hwinfo(struct bnx2x *bp)
-{
-	u32 val, val2;
-	int func = BP_ABS_FUNC(bp);
-	int port = BP_PORT(bp);
+#endif
 
 	/* Zero primary MAC configuration */
 	memset(bp->dev->dev_addr, 0, ETH_ALEN);
@@ -10970,48 +9914,112 @@ static void bnx2x_get_mac_hwinfo(struct bnx2x *bp)
 		    (val != FUNC_MF_CFG_LOWERMAC_DEFAULT))
 			bnx2x_set_mac_buf(bp->dev->dev_addr, val, val2);
 
-		if (CNIC_SUPPORT(bp))
-			bnx2x_get_cnic_mac_hwinfo(bp);
+#ifdef BCM_CNIC
+		/*
+		 * iSCSI and FCoE NPAR MACs: if there is no either iSCSI or
+		 * FCoE MAC then the appropriate feature should be disabled.
+		 *
+		 * In non SD mode features configuration comes from
+		 * struct func_ext_config.
+		 */
+		if (!IS_MF_SD(bp)) {
+			u32 cfg = MF_CFG_RD(bp, func_ext_config[func].func_cfg);
+			if (cfg & MACP_FUNC_CFG_FLAGS_ISCSI_OFFLOAD) {
+				val2 = MF_CFG_RD(bp, func_ext_config[func].
+						     iscsi_mac_addr_upper);
+				val = MF_CFG_RD(bp, func_ext_config[func].
+						    iscsi_mac_addr_lower);
+				bnx2x_set_mac_buf(iscsi_mac, val, val2);
+				BNX2X_DEV_INFO("Read iSCSI MAC: %pM\n",
+					       iscsi_mac);
+			} else
+				bp->flags |= NO_ISCSI_OOO_FLAG | NO_ISCSI_FLAG;
+
+			if (cfg & MACP_FUNC_CFG_FLAGS_FCOE_OFFLOAD) {
+				val2 = MF_CFG_RD(bp, func_ext_config[func].
+						     fcoe_mac_addr_upper);
+				val = MF_CFG_RD(bp, func_ext_config[func].
+						    fcoe_mac_addr_lower);
+				bnx2x_set_mac_buf(fip_mac, val, val2);
+				BNX2X_DEV_INFO("Read FCoE L2 MAC: %pM\n",
+					       fip_mac);
+
+			} else
+				bp->flags |= NO_FCOE_FLAG;
+		} else { /* SD MODE */
+			if (IS_MF_STORAGE_SD(bp)) {
+				if (BNX2X_IS_MF_SD_PROTOCOL_ISCSI(bp)) {
+					/* use primary mac as iscsi mac */
+					memcpy(iscsi_mac, bp->dev->dev_addr,
+					       ETH_ALEN);
+
+					BNX2X_DEV_INFO("SD ISCSI MODE\n");
+					BNX2X_DEV_INFO("Read iSCSI MAC: %pM\n",
+						       iscsi_mac);
+				} else { /* FCoE */
+					memcpy(fip_mac, bp->dev->dev_addr,
+					       ETH_ALEN);
+					BNX2X_DEV_INFO("SD FCoE MODE\n");
+					BNX2X_DEV_INFO("Read FIP MAC: %pM\n",
+						       fip_mac);
+				}
+				/* Zero primary MAC configuration */
+				memset(bp->dev->dev_addr, 0, ETH_ALEN);
+			}
+		}
+#endif
 	} else {
 		/* in SF read MACs from port configuration */
 		val2 = SHMEM_RD(bp, dev_info.port_hw_config[port].mac_upper);
 		val = SHMEM_RD(bp, dev_info.port_hw_config[port].mac_lower);
 		bnx2x_set_mac_buf(bp->dev->dev_addr, val, val2);
 
-		if (CNIC_SUPPORT(bp))
-			bnx2x_get_cnic_mac_hwinfo(bp);
+#ifdef BCM_CNIC
+		val2 = SHMEM_RD(bp, dev_info.port_hw_config[port].
+				    iscsi_mac_upper);
+		val = SHMEM_RD(bp, dev_info.port_hw_config[port].
+				   iscsi_mac_lower);
+		bnx2x_set_mac_buf(iscsi_mac, val, val2);
+
+		val2 = SHMEM_RD(bp, dev_info.port_hw_config[port].
+				    fcoe_fip_mac_upper);
+		val = SHMEM_RD(bp, dev_info.port_hw_config[port].
+				   fcoe_fip_mac_lower);
+		bnx2x_set_mac_buf(fip_mac, val, val2);
+#endif
 	}
 
 	memcpy(bp->link_params.mac_addr, bp->dev->dev_addr, ETH_ALEN);
+	memcpy(bp->dev->perm_addr, bp->dev->dev_addr, ETH_ALEN);
+
+#ifdef BCM_CNIC
+	/* Disable iSCSI if MAC configuration is
+	 * invalid.
+	 */
+	if (!is_valid_ether_addr(iscsi_mac)) {
+		bp->flags |= NO_ISCSI_FLAG;
+		memset(iscsi_mac, 0, ETH_ALEN);
+	}
+
+	/* Disable FCoE if MAC configuration is
+	 * invalid.
+	 */
+	if (!is_valid_ether_addr(fip_mac)) {
+		bp->flags |= NO_FCOE_FLAG;
+		memset(bp->fip_mac, 0, ETH_ALEN);
+	}
+#endif
 
 	if (!bnx2x_is_valid_ether_addr(bp, bp->dev->dev_addr))
 		dev_err(&bp->pdev->dev,
 			"bad Ethernet MAC address configuration: %pM\n"
 			"change it manually before bringing up the appropriate network interface\n",
 			bp->dev->dev_addr);
+
+
 }
 
-static bool bnx2x_get_dropless_info(struct bnx2x *bp)
-{
-	int tmp;
-	u32 cfg;
-
-	if (IS_MF(bp) && !CHIP_IS_E1x(bp)) {
-		/* Take function: tmp = func */
-		tmp = BP_ABS_FUNC(bp);
-		cfg = MF_CFG_RD(bp, func_ext_config[tmp].func_cfg);
-		cfg = !!(cfg & MACP_FUNC_CFG_PAUSE_ON_HOST_RING);
-	} else {
-		/* Take port: tmp = port */
-		tmp = BP_PORT(bp);
-		cfg = SHMEM_RD(bp,
-			       dev_info.port_hw_config[tmp].generic_features);
-		cfg = !!(cfg & PORT_HW_CFG_PAUSE_ON_HOST_RING_ENABLED);
-	}
-	return cfg;
-}
-
-static int bnx2x_get_hwinfo(struct bnx2x *bp)
+static int __devinit bnx2x_get_hwinfo(struct bnx2x *bp)
 {
 	int /*abs*/func = BP_ABS_FUNC(bp);
 	int vn;
@@ -11047,14 +10055,12 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 
 			while (tout && REG_RD(bp, IGU_REG_RESET_MEMORIES)) {
 				tout--;
-				usleep_range(1000, 2000);
+				usleep_range(1000, 1000);
 			}
 
 			if (REG_RD(bp, IGU_REG_RESET_MEMORIES)) {
 				dev_err(&bp->pdev->dev,
 					"FORCING Normal Mode failed!!!\n");
-				bnx2x_release_hw_lock(bp,
-						      HW_LOCK_RESOURCE_RESET);
 				return -EPERM;
 			}
 		}
@@ -11065,10 +10071,9 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 		} else
 			BNX2X_DEV_INFO("IGU Normal Mode\n");
 
-		rc = bnx2x_get_igu_cam_info(bp);
+		bnx2x_get_igu_cam_info(bp);
+
 		bnx2x_release_hw_lock(bp, HW_LOCK_RESOURCE_RESET);
-		if (rc)
-			return rc;
 	}
 
 	/*
@@ -11134,19 +10139,6 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 				} else
 					BNX2X_DEV_INFO("illegal MAC address for SI\n");
 				break;
-			case SHARED_FEAT_CFG_FORCE_SF_MODE_AFEX_MODE:
-				if ((!CHIP_IS_E1x(bp)) &&
-				    (MF_CFG_RD(bp, func_mf_config[func].
-					       mac_upper) != 0xffff) &&
-				    (SHMEM2_HAS(bp,
-						afex_driver_support))) {
-					bp->mf_mode = MULTI_FUNCTION_AFEX;
-					bp->mf_config[vn] = MF_CFG_RD(bp,
-						func_mf_config[func].config);
-				} else {
-					BNX2X_DEV_INFO("can not configure afex mode\n");
-				}
-				break;
 			case SHARED_FEAT_CFG_FORCE_SF_MODE_MF_ALLOWED:
 				/* get OV configuration */
 				val = MF_CFG_RD(bp,
@@ -11159,9 +10151,6 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 						func_mf_config[func].config);
 				} else
 					BNX2X_DEV_INFO("illegal OV for SD\n");
-				break;
-			case SHARED_FEAT_CFG_FORCE_SF_MODE_FORCED_SF:
-				bp->mf_config[vn] = 0;
 				break;
 			default:
 				/* Unknown configuration: reset mf_config */
@@ -11189,9 +10178,6 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 					func);
 				return -EPERM;
 			}
-			break;
-		case MULTI_FUNCTION_AFEX:
-			BNX2X_DEV_INFO("func %d is in MF afex mode\n", func);
 			break;
 		case MULTI_FUNCTION_SI:
 			BNX2X_DEV_INFO("func %d is in MF switch-independent mode\n",
@@ -11240,7 +10226,7 @@ static int bnx2x_get_hwinfo(struct bnx2x *bp)
 	return rc;
 }
 
-static void bnx2x_read_fwinfo(struct bnx2x *bp)
+static void __devinit bnx2x_read_fwinfo(struct bnx2x *bp)
 {
 	int cnt, i, block_end, rodi;
 	char vpd_start[BNX2X_VPD_LEN+1];
@@ -11325,7 +10311,7 @@ out_not_found:
 	return;
 }
 
-static void bnx2x_set_modes_bitmap(struct bnx2x *bp)
+static void __devinit bnx2x_set_modes_bitmap(struct bnx2x *bp)
 {
 	u32 flags = 0;
 
@@ -11360,9 +10346,6 @@ static void bnx2x_set_modes_bitmap(struct bnx2x *bp)
 		case MULTI_FUNCTION_SI:
 			SET_FLAGS(flags, MODE_MF_SI);
 			break;
-		case MULTI_FUNCTION_AFEX:
-			SET_FLAGS(flags, MODE_MF_AFEX);
-			break;
 		}
 	} else
 		SET_FLAGS(flags, MODE_SF);
@@ -11375,7 +10358,7 @@ static void bnx2x_set_modes_bitmap(struct bnx2x *bp)
 	INIT_MODE_FLAGS(bp) = flags;
 }
 
-static int bnx2x_init_bp(struct bnx2x *bp)
+static int __devinit bnx2x_init_bp(struct bnx2x *bp)
 {
 	int func;
 	int rc;
@@ -11383,18 +10366,16 @@ static int bnx2x_init_bp(struct bnx2x *bp)
 	mutex_init(&bp->port.phy_mutex);
 	mutex_init(&bp->fw_mb_mutex);
 	spin_lock_init(&bp->stats_lock);
-
+#ifdef BCM_CNIC
+	mutex_init(&bp->cnic_mutex);
+#endif
 
 	INIT_DELAYED_WORK(&bp->sp_task, bnx2x_sp_task);
 	INIT_DELAYED_WORK(&bp->sp_rtnl_task, bnx2x_sp_rtnl_task);
 	INIT_DELAYED_WORK(&bp->period_task, bnx2x_period_task);
-	if (IS_PF(bp)) {
-		rc = bnx2x_get_hwinfo(bp);
-		if (rc)
-			return rc;
-	} else {
-		random_ether_addr(bp->dev->dev_addr);
-	}
+	rc = bnx2x_get_hwinfo(bp);
+	if (rc)
+		return rc;
 
 	bnx2x_set_modes_bitmap(bp);
 
@@ -11407,7 +10388,7 @@ static int bnx2x_init_bp(struct bnx2x *bp)
 	func = BP_FUNC(bp);
 
 	/* need to reset chip if undi was active */
-	if (IS_PF(bp) && !BP_NOMCP(bp)) {
+	if (!BP_NOMCP(bp)) {
 		/* init fw_seq */
 		bp->fw_seq =
 			SHMEM_RD(bp, func_mb[BP_FW_MB_IDX(bp)].drv_mb_header) &
@@ -11424,8 +10405,13 @@ static int bnx2x_init_bp(struct bnx2x *bp)
 	if (BP_NOMCP(bp) && (func == 0))
 		dev_err(&bp->pdev->dev, "MCP disabled, must load devices in order!\n");
 
+	bp->multi_mode = multi_mode;
+
 	bp->disable_tpa = disable_tpa;
-	bp->disable_tpa |= IS_MF_STORAGE_SD(bp) || IS_MF_FCOE_AFEX(bp);
+
+#ifdef BCM_CNIC
+	bp->disable_tpa |= IS_MF_STORAGE_SD(bp);
+#endif
 
 	/* Set TPA flags */
 	if (bp->disable_tpa) {
@@ -11439,13 +10425,11 @@ static int bnx2x_init_bp(struct bnx2x *bp)
 	if (CHIP_IS_E1(bp))
 		bp->dropless_fc = 0;
 	else
-		bp->dropless_fc = dropless_fc | bnx2x_get_dropless_info(bp);
+		bp->dropless_fc = dropless_fc;
 
 	bp->mrrs = mrrs;
 
-	bp->tx_ring_size = IS_MF_FCOE_AFEX(bp) ? 0 : MAX_TX_AVAIL;
-	if (IS_VF(bp))
-		bp->rx_ring_size = MAX_RX_AVAIL;
+	bp->tx_ring_size = MAX_TX_AVAIL;
 
 	/* make sure that the numbers are in the right granularity */
 	bp->tx_ticks = (50 / BNX2X_BTR) * BNX2X_BTR;
@@ -11458,44 +10442,25 @@ static int bnx2x_init_bp(struct bnx2x *bp)
 	bp->timer.data = (unsigned long) bp;
 	bp->timer.function = bnx2x_timer;
 
-	if (SHMEM2_HAS(bp, dcbx_lldp_params_offset) &&
-	    SHMEM2_HAS(bp, dcbx_lldp_dcbx_stat_offset) &&
-	    SHMEM2_RD(bp, dcbx_lldp_params_offset) &&
-	    SHMEM2_RD(bp, dcbx_lldp_dcbx_stat_offset)) {
-		bnx2x_dcbx_set_state(bp, true, BNX2X_DCBX_ENABLED_ON_NEG_ON);
-		bnx2x_dcbx_init_params(bp);
-	} else {
-		bnx2x_dcbx_set_state(bp, false, BNX2X_DCBX_ENABLED_OFF);
-	}
+	bnx2x_dcbx_set_state(bp, true, BNX2X_DCBX_ENABLED_ON_NEG_ON);
+	bnx2x_dcbx_init_params(bp);
 
+#ifdef BCM_CNIC
 	if (CHIP_IS_E1x(bp))
 		bp->cnic_base_cl_id = FP_SB_MAX_E1x;
 	else
 		bp->cnic_base_cl_id = FP_SB_MAX_E2;
+#endif
 
 	/* multiple tx priority */
-	if (IS_VF(bp))
-		bp->max_cos = 1;
-	else if (CHIP_IS_E1x(bp))
+	if (CHIP_IS_E1x(bp))
 		bp->max_cos = BNX2X_MULTI_TX_COS_E1X;
-	else if (CHIP_IS_E2(bp) || CHIP_IS_E3A0(bp))
+	if (CHIP_IS_E2(bp) || CHIP_IS_E3A0(bp))
 		bp->max_cos = BNX2X_MULTI_TX_COS_E2_E3A0;
-	else if (CHIP_IS_E3B0(bp))
+	if (CHIP_IS_E3B0(bp))
 		bp->max_cos = BNX2X_MULTI_TX_COS_E3B0;
-	else
-		BNX2X_ERR("unknown chip %x revision %x\n",
-			  CHIP_NUM(bp), CHIP_REV(bp));
-	BNX2X_DEV_INFO("set bp->max_cos to %d\n", bp->max_cos);
 
-	/* We need at least one default status block for slow-path events,
-	 * second status block for the L2 queue, and a third status block for
-	 * CNIC if supproted.
-	 */
-	if (CNIC_SUPPORT(bp))
-		bp->min_msix_vec_cnt = 3;
-	else
-		bp->min_msix_vec_cnt = 2;
-	BNX2X_DEV_INFO("bp->min_msix_vec_cnt %d", bp->min_msix_vec_cnt);
+	bp->gro_check = bnx2x_need_gro_check(bp->dev->mtu);
 
 	return rc;
 }
@@ -11516,7 +10481,6 @@ static int bnx2x_open(struct net_device *dev)
 	bool global = false;
 	int other_engine = BP_PATH(bp) ? 0 : 1;
 	bool other_load_status, load_status;
-	int rc;
 
 	bp->stats_init = true;
 
@@ -11524,57 +10488,53 @@ static int bnx2x_open(struct net_device *dev)
 
 	bnx2x_set_power_state(bp, PCI_D0);
 
-	/* If parity had happen during the unload, then attentions
+	other_load_status = bnx2x_get_load_status(bp, other_engine);
+	load_status = bnx2x_get_load_status(bp, BP_PATH(bp));
+
+	/*
+	 * If parity had happen during the unload, then attentions
 	 * and/or RECOVERY_IN_PROGRES may still be set. In this case we
 	 * want the first function loaded on the current engine to
 	 * complete the recovery.
-	 * Parity recovery is only relevant for PF driver.
 	 */
-	if (IS_PF(bp)) {
-		other_load_status = bnx2x_get_load_status(bp, other_engine);
-		load_status = bnx2x_get_load_status(bp, BP_PATH(bp));
-		if (!bnx2x_reset_is_done(bp, BP_PATH(bp)) ||
-		    bnx2x_chk_parity_attn(bp, &global, true)) {
-			do {
-				/* If there are attentions and they are in a
-				 * global blocks, set the GLOBAL_RESET bit
-				 * regardless whether it will be this function
-				 * that will complete the recovery or not.
-				 */
-				if (global)
-					bnx2x_set_reset_global(bp);
+	if (!bnx2x_reset_is_done(bp, BP_PATH(bp)) ||
+	    bnx2x_chk_parity_attn(bp, &global, true))
+		do {
+			/*
+			 * If there are attentions and they are in a global
+			 * blocks, set the GLOBAL_RESET bit regardless whether
+			 * it will be this function that will complete the
+			 * recovery or not.
+			 */
+			if (global)
+				bnx2x_set_reset_global(bp);
 
-				/* Only the first function on the current
-				 * engine should try to recover in open. In case
-				 * of attentions in global blocks only the first
-				 * in the chip should try to recover.
-				 */
-				if ((!load_status &&
-				     (!global || !other_load_status)) &&
-				      bnx2x_trylock_leader_lock(bp) &&
-				      !bnx2x_leader_reset(bp)) {
-					netdev_info(bp->dev,
-						    "Recovered in open\n");
-					break;
-				}
+			/*
+			 * Only the first function on the current engine should
+			 * try to recover in open. In case of attentions in
+			 * global blocks only the first in the chip should try
+			 * to recover.
+			 */
+			if ((!load_status &&
+			     (!global || !other_load_status)) &&
+			    bnx2x_trylock_leader_lock(bp) &&
+			    !bnx2x_leader_reset(bp)) {
+				netdev_info(bp->dev, "Recovered in open\n");
+				break;
+			}
 
-				/* recovery has failed... */
-				bnx2x_set_power_state(bp, PCI_D3hot);
-				bp->recovery_state = BNX2X_RECOVERY_FAILED;
+			/* recovery has failed... */
+			bnx2x_set_power_state(bp, PCI_D3hot);
+			bp->recovery_state = BNX2X_RECOVERY_FAILED;
 
-				BNX2X_ERR("Recovery flow hasn't been properly completed yet. Try again later.\n"
-					  "If you still see this message after a few retries then power cycle is required.\n");
+			BNX2X_ERR("Recovery flow hasn't been properly completed yet. Try again later.\n"
+				  "If you still see this message after a few retries then power cycle is required.\n");
 
-				return -EAGAIN;
-			} while (0);
-		}
-	}
+			return -EAGAIN;
+		} while (0);
 
 	bp->recovery_state = BNX2X_RECOVERY_DONE;
-	rc = bnx2x_nic_load(bp, LOAD_OPEN);
-	if (rc)
-		return rc;
-	return bnx2x_open_epilog(bp);
+	return bnx2x_nic_load(bp, LOAD_OPEN);
 }
 
 /* called with rtnl_lock */
@@ -11583,7 +10543,7 @@ static int bnx2x_close(struct net_device *dev)
 	struct bnx2x *bp = netdev_priv(dev);
 
 	/* Unload the driver, release IRQs */
-	bnx2x_nic_unload(bp, UNLOAD_CLOSE, false);
+	bnx2x_nic_unload(bp, UNLOAD_CLOSE);
 
 	/* Power off */
 	bnx2x_set_power_state(bp, PCI_D3hot);
@@ -11591,8 +10551,8 @@ static int bnx2x_close(struct net_device *dev)
 	return 0;
 }
 
-static int bnx2x_init_mcast_macs_list(struct bnx2x *bp,
-				      struct bnx2x_mcast_ramrod_params *p)
+static inline int bnx2x_init_mcast_macs_list(struct bnx2x *bp,
+					 struct bnx2x_mcast_ramrod_params *p)
 {
 	int mc_count = netdev_mc_count(bp->dev);
 	struct bnx2x_mcast_list_elem *mc_mac =
@@ -11615,7 +10575,7 @@ static int bnx2x_init_mcast_macs_list(struct bnx2x *bp,
 	return 0;
 }
 
-static void bnx2x_free_mcast_macs_list(
+static inline void bnx2x_free_mcast_macs_list(
 	struct bnx2x_mcast_ramrod_params *p)
 {
 	struct bnx2x_mcast_list_elem *mc_mac =
@@ -11633,12 +10593,12 @@ static void bnx2x_free_mcast_macs_list(
  *
  * We will use zero (0) as a MAC type for these MACs.
  */
-static int bnx2x_set_uc_list(struct bnx2x *bp)
+static inline int bnx2x_set_uc_list(struct bnx2x *bp)
 {
 	int rc;
 	struct net_device *dev = bp->dev;
 	struct netdev_hw_addr *ha;
-	struct bnx2x_vlan_mac_obj *mac_obj = &bp->sp_objs->mac_obj;
+	struct bnx2x_vlan_mac_obj *mac_obj = &bp->fp->mac_obj;
 	unsigned long ramrod_flags = 0;
 
 	/* First schedule a cleanup up of old configuration */
@@ -11651,14 +10611,7 @@ static int bnx2x_set_uc_list(struct bnx2x *bp)
 	netdev_for_each_uc_addr(ha, dev) {
 		rc = bnx2x_set_mac_one(bp, bnx2x_uc_addr(ha), mac_obj, true,
 				       BNX2X_UC_LIST_MAC, &ramrod_flags);
-		if (rc == -EEXIST) {
-			DP(BNX2X_MSG_SP,
-			   "Failed to schedule ADD operations: %d\n", rc);
-			/* do not treat adding same MAC as error */
-			rc = 0;
-
-		} else if (rc < 0) {
-
+		if (rc < 0) {
 			BNX2X_ERR("Failed to schedule ADD operations: %d\n",
 				  rc);
 			return rc;
@@ -11671,7 +10624,7 @@ static int bnx2x_set_uc_list(struct bnx2x *bp)
 				 BNX2X_UC_LIST_MAC, &ramrod_flags);
 }
 
-static int bnx2x_set_mc_list(struct bnx2x *bp)
+static inline int bnx2x_set_mc_list(struct bnx2x *bp)
 {
 	struct net_device *dev = bp->dev;
 	struct bnx2x_mcast_ramrod_params rparam = {NULL};
@@ -11708,6 +10661,7 @@ static int bnx2x_set_mc_list(struct bnx2x *bp)
 	return rc;
 }
 
+
 /* If bp->state is OPEN, should be called with netif_addr_lock_bh() */
 void bnx2x_set_rx_mode(struct net_device *dev)
 {
@@ -11728,31 +10682,20 @@ void bnx2x_set_rx_mode(struct net_device *dev)
 		  CHIP_IS_E1(bp)))
 		rx_mode = BNX2X_RX_MODE_ALLMULTI;
 	else {
-		if (IS_PF(bp)) {
-			/* some multicasts */
-			if (bnx2x_set_mc_list(bp) < 0)
-				rx_mode = BNX2X_RX_MODE_ALLMULTI;
+		/* some multicasts */
+		if (bnx2x_set_mc_list(bp) < 0)
+			rx_mode = BNX2X_RX_MODE_ALLMULTI;
 
-			if (bnx2x_set_uc_list(bp) < 0)
-				rx_mode = BNX2X_RX_MODE_PROMISC;
-		} else {
-			/* configuring mcast to a vf involves sleeping (when we
-			 * wait for the pf's response). Since this function is
-			 * called from non sleepable context we must schedule
-			 * a work item for this purpose
-			 */
-			smp_mb__before_clear_bit();
-			set_bit(BNX2X_SP_RTNL_VFPF_MCAST,
-				&bp->sp_rtnl_state);
-			smp_mb__after_clear_bit();
-			schedule_delayed_work(&bp->sp_rtnl_task, 0);
-		}
+		if (bnx2x_set_uc_list(bp) < 0)
+			rx_mode = BNX2X_RX_MODE_PROMISC;
 	}
 
 	bp->rx_mode = rx_mode;
+#ifdef BCM_CNIC
 	/* handle ISCSI SD mode */
 	if (IS_MF_ISCSI_SD(bp))
 		bp->rx_mode = BNX2X_RX_MODE_NONE;
+#endif
 
 	/* Schedule the rx_mode command */
 	if (test_bit(BNX2X_FILTER_RX_MODE_PENDING, &bp->sp_state)) {
@@ -11760,20 +10703,7 @@ void bnx2x_set_rx_mode(struct net_device *dev)
 		return;
 	}
 
-	if (IS_PF(bp)) {
-		bnx2x_set_storm_rx_mode(bp);
-	} else {
-		/* configuring rx mode to storms in a vf involves sleeping (when
-		 * we wait for the pf's response). Since this function is
-		 * called from non sleepable context we must schedule
-		 * a work item for this purpose
-		 */
-		smp_mb__before_clear_bit();
-		set_bit(BNX2X_SP_RTNL_VFPF_STORM_RX_MODE,
-			&bp->sp_rtnl_state);
-		smp_mb__after_clear_bit();
-		schedule_delayed_work(&bp->sp_rtnl_task, 0);
-	}
+	bnx2x_set_storm_rx_mode(bp);
 }
 
 /* called with rtnl_lock */
@@ -11839,12 +10769,10 @@ static int bnx2x_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 static void poll_bnx2x(struct net_device *dev)
 {
 	struct bnx2x *bp = netdev_priv(dev);
-	int i;
 
-	for_each_eth_queue(bp, i) {
-		struct bnx2x_fastpath *fp = &bp->fp[i];
-		napi_schedule(&bnx2x_fp(bp, fp->index, napi));
-	}
+	disable_irq(bp->pdev->irq);
+	bnx2x_interrupt(bp->pdev->irq, dev);
+	enable_irq(bp->pdev->irq);
 }
 #endif
 
@@ -11876,17 +10804,13 @@ static const struct net_device_ops bnx2x_netdev_ops = {
 	.ndo_poll_controller	= poll_bnx2x,
 #endif
 	.ndo_setup_tc		= bnx2x_setup_tc,
-#ifdef CONFIG_BNX2X_SRIOV
-	.ndo_set_vf_mac		= bnx2x_set_vf_mac,
-	.ndo_set_vf_vlan        = bnx2x_set_vf_vlan,
-	.ndo_get_vf_config	= bnx2x_get_vf_config,
-#endif
-#ifdef NETDEV_FCOE_WWNN
+
+#if defined(NETDEV_FCOE_WWNN) && defined(BCM_CNIC)
 	.ndo_fcoe_get_wwn	= bnx2x_fcoe_get_wwn,
 #endif
 };
 
-static int bnx2x_set_coherency_mask(struct bnx2x *bp)
+static inline int bnx2x_set_coherency_mask(struct bnx2x *bp)
 {
 	struct device *dev = &bp->pdev->dev;
 
@@ -11904,9 +10828,11 @@ static int bnx2x_set_coherency_mask(struct bnx2x *bp)
 	return 0;
 }
 
-static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
-			  struct net_device *dev, unsigned long board_type)
+static int __devinit bnx2x_init_dev(struct pci_dev *pdev,
+				    struct net_device *dev,
+				    unsigned long board_type)
 {
+	struct bnx2x *bp;
 	int rc;
 	u32 pci_cfg_dword;
 	bool chip_is_e1x = (board_type == BCM57710 ||
@@ -11914,9 +10840,11 @@ static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
 			    board_type == BCM57711E);
 
 	SET_NETDEV_DEV(dev, &pdev->dev);
+	bp = netdev_priv(dev);
 
 	bp->dev = dev;
 	bp->pdev = pdev;
+	bp->flags = 0;
 
 	rc = pci_enable_device(pdev);
 	if (rc) {
@@ -11932,16 +10860,9 @@ static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
 		goto err_out_disable;
 	}
 
-	if (IS_PF(bp) && !(pci_resource_flags(pdev, 2) & IORESOURCE_MEM)) {
-		dev_err(&bp->pdev->dev, "Cannot find second PCI device base address, aborting\n");
-		rc = -ENODEV;
-		goto err_out_disable;
-	}
-
-	pci_read_config_dword(pdev, PCICFG_REVISION_ID_OFFSET, &pci_cfg_dword);
-	if ((pci_cfg_dword & PCICFG_REVESION_ID_MASK) ==
-	    PCICFG_REVESION_ID_ERROR_VAL) {
-		pr_err("PCI device error, probably due to fan failure, aborting\n");
+	if (!(pci_resource_flags(pdev, 2) & IORESOURCE_MEM)) {
+		dev_err(&bp->pdev->dev, "Cannot find second PCI device"
+		       " base address, aborting\n");
 		rc = -ENODEV;
 		goto err_out_disable;
 	}
@@ -11958,14 +10879,12 @@ static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
 		pci_save_state(pdev);
 	}
 
-	if (IS_PF(bp)) {
-		bp->pm_cap = pci_find_capability(pdev, PCI_CAP_ID_PM);
-		if (bp->pm_cap == 0) {
-			dev_err(&bp->pdev->dev,
-				"Cannot find power management capability, aborting\n");
-			rc = -EIO;
-			goto err_out_release;
-		}
+	bp->pm_cap = pci_find_capability(pdev, PCI_CAP_ID_PM);
+	if (bp->pm_cap == 0) {
+		dev_err(&bp->pdev->dev,
+			"Cannot find power management capability, aborting\n");
+		rc = -EIO;
+		goto err_out_release;
 	}
 
 	if (!pci_is_pcie(pdev)) {
@@ -11997,14 +10916,13 @@ static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
 	 * support Physical Device Assignment where kernel BDF maybe arbitrary
 	 * (depending on hypervisor).
 	 */
-	if (chip_is_e1x) {
+	if (chip_is_e1x)
 		bp->pf_num = PCI_FUNC(pdev->devfn);
-	} else {
-		/* chip is E2/3*/
+	else {/* chip is E2/3*/
 		pci_read_config_dword(bp->pdev,
 				      PCICFG_ME_REGISTER, &pci_cfg_dword);
 		bp->pf_num = (u8)((pci_cfg_dword & ME_REG_ABS_PF_NUM) >>
-				  ME_REG_ABS_PF_NUM_SHIFT);
+		    ME_REG_ABS_PF_NUM_SHIFT);
 	}
 	BNX2X_DEV_INFO("me reg PF num: %d\n", bp->pf_num);
 
@@ -12017,51 +10935,44 @@ static int bnx2x_init_dev(struct bnx2x *bp, struct pci_dev *pdev,
 	 * Clean the following indirect addresses for all functions since it
 	 * is not used by the driver.
 	 */
-	if (IS_PF(bp)) {
-		REG_WR(bp, PXP2_REG_PGL_ADDR_88_F0, 0);
-		REG_WR(bp, PXP2_REG_PGL_ADDR_8C_F0, 0);
-		REG_WR(bp, PXP2_REG_PGL_ADDR_90_F0, 0);
-		REG_WR(bp, PXP2_REG_PGL_ADDR_94_F0, 0);
+	REG_WR(bp, PXP2_REG_PGL_ADDR_88_F0, 0);
+	REG_WR(bp, PXP2_REG_PGL_ADDR_8C_F0, 0);
+	REG_WR(bp, PXP2_REG_PGL_ADDR_90_F0, 0);
+	REG_WR(bp, PXP2_REG_PGL_ADDR_94_F0, 0);
 
-		if (chip_is_e1x) {
-			REG_WR(bp, PXP2_REG_PGL_ADDR_88_F1, 0);
-			REG_WR(bp, PXP2_REG_PGL_ADDR_8C_F1, 0);
-			REG_WR(bp, PXP2_REG_PGL_ADDR_90_F1, 0);
-			REG_WR(bp, PXP2_REG_PGL_ADDR_94_F1, 0);
-		}
-
-		/* Enable internal target-read (in case we are probed after PF
-		 * FLR). Must be done prior to any BAR read access. Only for
-		 * 57712 and up
-		 */
-		if (!chip_is_e1x)
-			REG_WR(bp,
-			       PGLUE_B_REG_INTERNAL_PFID_ENABLE_TARGET_READ, 1);
+	if (chip_is_e1x) {
+		REG_WR(bp, PXP2_REG_PGL_ADDR_88_F1, 0);
+		REG_WR(bp, PXP2_REG_PGL_ADDR_8C_F1, 0);
+		REG_WR(bp, PXP2_REG_PGL_ADDR_90_F1, 0);
+		REG_WR(bp, PXP2_REG_PGL_ADDR_94_F1, 0);
 	}
+
+	/*
+	 * Enable internal target-read (in case we are probed after PF FLR).
+	 * Must be done prior to any BAR read access. Only for 57712 and up
+	 */
+	if (!chip_is_e1x)
+		REG_WR(bp, PGLUE_B_REG_INTERNAL_PFID_ENABLE_TARGET_READ, 1);
+
+	/* Reset the load counter */
+	bnx2x_clear_load_status(bp);
 
 	dev->watchdog_timeo = TX_TIMEOUT;
 
 	dev->netdev_ops = &bnx2x_netdev_ops;
-	bnx2x_set_ethtool_ops(bp, dev);
+	bnx2x_set_ethtool_ops(dev);
 
 	dev->priv_flags |= IFF_UNICAST_FLT;
 
 	dev->hw_features = NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM |
 		NETIF_F_TSO | NETIF_F_TSO_ECN | NETIF_F_TSO6 |
 		NETIF_F_RXCSUM | NETIF_F_LRO | NETIF_F_GRO |
-		NETIF_F_RXHASH | NETIF_F_HW_VLAN_CTAG_TX;
-	if (!CHIP_IS_E1x(bp)) {
-		dev->hw_features |= NETIF_F_GSO_GRE | NETIF_F_GSO_UDP_TUNNEL;
-		dev->hw_enc_features =
-			NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_SG |
-			NETIF_F_TSO | NETIF_F_TSO_ECN | NETIF_F_TSO6 |
-			NETIF_F_GSO_GRE | NETIF_F_GSO_UDP_TUNNEL;
-	}
+		NETIF_F_RXHASH | NETIF_F_HW_VLAN_TX;
 
 	dev->vlan_features = NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM |
 		NETIF_F_TSO | NETIF_F_TSO_ECN | NETIF_F_TSO6 | NETIF_F_HIGHDMA;
 
-	dev->features |= dev->hw_features | NETIF_F_HW_VLAN_CTAG_RX;
+	dev->features |= dev->hw_features | NETIF_F_HW_VLAN_RX;
 	if (bp->flags & USING_DAC_FLAG)
 		dev->features |= NETIF_F_HIGHDMA;
 
@@ -12094,11 +11005,11 @@ err_out:
 	return rc;
 }
 
-static void bnx2x_get_pcie_width_speed(struct bnx2x *bp, int *width, int *speed)
+static void __devinit bnx2x_get_pcie_width_speed(struct bnx2x *bp,
+						 int *width, int *speed)
 {
-	u32 val = 0;
+	u32 val = REG_RD(bp, PCICFG_OFFSET + PCICFG_LINK_CONTROL);
 
-	pci_read_config_dword(bp->pdev, PCICFG_LINK_CONTROL, &val);
 	*width = (val & PCICFG_LINK_WIDTH) >> PCICFG_LINK_WIDTH_SHIFT;
 
 	/* return value of 1=2.5GHz 2=5GHz */
@@ -12111,7 +11022,7 @@ static int bnx2x_check_firmware(struct bnx2x *bp)
 	struct bnx2x_fw_file_hdr *fw_hdr;
 	struct bnx2x_fw_file_section *sections;
 	u32 offset, len, num_ops;
-	__be16 *ops_offsets;
+	u16 *ops_offsets;
 	int i;
 	const u8 *fw_ver;
 
@@ -12136,7 +11047,7 @@ static int bnx2x_check_firmware(struct bnx2x *bp)
 
 	/* Likewise for the init_ops offsets */
 	offset = be32_to_cpu(fw_hdr->init_ops_offsets.offset);
-	ops_offsets = (__force __be16 *)(firmware->data + offset);
+	ops_offsets = (u16 *)(firmware->data + offset);
 	num_ops = be32_to_cpu(fw_hdr->init_ops.len) / sizeof(struct raw_op);
 
 	for (i = 0; i < be32_to_cpu(fw_hdr->init_ops_offsets.len) / 2; i++) {
@@ -12165,7 +11076,7 @@ static int bnx2x_check_firmware(struct bnx2x *bp)
 	return 0;
 }
 
-static void be32_to_cpu_n(const u8 *_source, u8 *_target, u32 n)
+static inline void be32_to_cpu_n(const u8 *_source, u8 *_target, u32 n)
 {
 	const __be32 *source = (const __be32 *)_source;
 	u32 *target = (u32 *)_target;
@@ -12179,7 +11090,7 @@ static void be32_to_cpu_n(const u8 *_source, u8 *_target, u32 n)
    Ops array is stored in the following format:
    {op(8bit), offset(24bit, big endian), data(32bit, big endian)}
  */
-static void bnx2x_prep_ops(const u8 *_source, u8 *_target, u32 n)
+static inline void bnx2x_prep_ops(const u8 *_source, u8 *_target, u32 n)
 {
 	const __be32 *source = (const __be32 *)_source;
 	struct raw_op *target = (struct raw_op *)_target;
@@ -12193,10 +11104,11 @@ static void bnx2x_prep_ops(const u8 *_source, u8 *_target, u32 n)
 	}
 }
 
-/* IRO array is stored in the following format:
+/**
+ * IRO array is stored in the following format:
  * {base(24bit), m1(16bit), m2(16bit), m3(16bit), size(16bit) }
  */
-static void bnx2x_prep_iro(const u8 *_source, u8 *_target, u32 n)
+static inline void bnx2x_prep_iro(const u8 *_source, u8 *_target, u32 n)
 {
 	const __be32 *source = (const __be32 *)_source;
 	struct iro *target = (struct iro *)_target;
@@ -12216,7 +11128,7 @@ static void bnx2x_prep_iro(const u8 *_source, u8 *_target, u32 n)
 	}
 }
 
-static void be16_to_cpu_n(const u8 *_source, u8 *_target, u32 n)
+static inline void be16_to_cpu_n(const u8 *_source, u8 *_target, u32 n)
 {
 	const __be16 *source = (const __be16 *)_source;
 	u16 *target = (u16 *)_target;
@@ -12353,22 +11265,17 @@ void bnx2x__init_func_obj(struct bnx2x *bp)
 	bnx2x_init_func_obj(bp, &bp->func_obj,
 			    bnx2x_sp(bp, func_rdata),
 			    bnx2x_sp_mapping(bp, func_rdata),
-			    bnx2x_sp(bp, func_afex_rdata),
-			    bnx2x_sp_mapping(bp, func_afex_rdata),
 			    &bnx2x_func_sp_drv);
 }
 
 /* must be called after sriov-enable */
-static int bnx2x_set_qm_cid_count(struct bnx2x *bp)
+static inline int bnx2x_set_qm_cid_count(struct bnx2x *bp)
 {
-	int cid_count = BNX2X_L2_MAX_CID(bp);
+	int cid_count = BNX2X_L2_CID_COUNT(bp);
 
-	if (IS_SRIOV(bp))
-		cid_count += BNX2X_VF_CIDS;
-
-	if (CNIC_SUPPORT(bp))
-		cid_count += CNIC_CID_MAX;
-
+#ifdef BCM_CNIC
+	cid_count += CNIC_CID_MAX;
+#endif
 	return roundup(cid_count, QM_CID_ROUND);
 }
 
@@ -12378,11 +11285,10 @@ static int bnx2x_set_qm_cid_count(struct bnx2x *bp)
  * @dev:	pci device
  *
  */
-static int bnx2x_get_num_non_def_sbs(struct pci_dev *pdev,
-				     int cnic_cnt, bool is_vf)
+static inline int bnx2x_get_num_non_def_sbs(struct pci_dev *pdev)
 {
-	int pos, index;
-	u16 control = 0;
+	int pos;
+	u16 control;
 
 	pos = pci_find_capability(pdev, PCI_CAP_ID_MSIX);
 
@@ -12390,89 +11296,29 @@ static int bnx2x_get_num_non_def_sbs(struct pci_dev *pdev,
 	 * If MSI-X is not supported - return number of SBs needed to support
 	 * one fast path queue: one FP queue + SB for CNIC
 	 */
-	if (!pos) {
-		dev_info(&pdev->dev, "no msix capability found\n");
-		return 1 + cnic_cnt;
-	}
-	dev_info(&pdev->dev, "msix capability found\n");
+	if (!pos)
+		return 1 + CNIC_PRESENT;
 
 	/*
 	 * The value in the PCI configuration space is the index of the last
 	 * entry, namely one less than the actual size of the table, which is
 	 * exactly what we want to return from this function: number of all SBs
 	 * without the default SB.
-	 * For VFs there is no default SB, then we return (index+1).
 	 */
 	pci_read_config_word(pdev, pos  + PCI_MSI_FLAGS, &control);
-
-	index = control & PCI_MSIX_FLAGS_QSIZE;
-
-	return is_vf ? index + 1 : index;
+	return control & PCI_MSIX_FLAGS_QSIZE;
 }
 
-static int set_max_cos_est(int chip_id)
-{
-	switch (chip_id) {
-	case BCM57710:
-	case BCM57711:
-	case BCM57711E:
-		return BNX2X_MULTI_TX_COS_E1X;
-	case BCM57712:
-	case BCM57712_MF:
-	case BCM57712_VF:
-		return BNX2X_MULTI_TX_COS_E2_E3A0;
-	case BCM57800:
-	case BCM57800_MF:
-	case BCM57800_VF:
-	case BCM57810:
-	case BCM57810_MF:
-	case BCM57840_4_10:
-	case BCM57840_2_20:
-	case BCM57840_O:
-	case BCM57840_MFO:
-	case BCM57810_VF:
-	case BCM57840_MF:
-	case BCM57840_VF:
-	case BCM57811:
-	case BCM57811_MF:
-	case BCM57811_VF:
-		return BNX2X_MULTI_TX_COS_E3B0;
-		return 1;
-	default:
-		pr_err("Unknown board_type (%d), aborting\n", chip_id);
-		return -ENODEV;
-	}
-}
-
-static int set_is_vf(int chip_id)
-{
-	switch (chip_id) {
-	case BCM57712_VF:
-	case BCM57800_VF:
-	case BCM57810_VF:
-	case BCM57840_VF:
-	case BCM57811_VF:
-		return true;
-	default:
-		return false;
-	}
-}
-
-struct cnic_eth_dev *bnx2x_cnic_probe(struct net_device *dev);
-
-static int bnx2x_init_one(struct pci_dev *pdev,
+static int __devinit bnx2x_init_one(struct pci_dev *pdev,
 				    const struct pci_device_id *ent)
 {
 	struct net_device *dev = NULL;
 	struct bnx2x *bp;
 	int pcie_width, pcie_speed;
 	int rc, max_non_def_sbs;
-	int rx_count, tx_count, rss_count, doorbell_size;
-	int max_cos_est;
-	bool is_vf;
-	int cnic_cnt;
-
-	/* An estimated maximum supported CoS number according to the chip
+	int rx_count, tx_count, rss_count;
+	/*
+	 * An estimated maximum supported CoS number according to the chip
 	 * version.
 	 * We will try to roughly estimate the maximum number of CoSes this chip
 	 * may support in order to minimize the memory allocated for Tx
@@ -12480,27 +11326,57 @@ static int bnx2x_init_one(struct pci_dev *pdev,
 	 * initialization of bp->max_cos based on the chip versions AND chip
 	 * revision in the bnx2x_init_bp().
 	 */
-	max_cos_est = set_max_cos_est(ent->driver_data);
-	if (max_cos_est < 0)
-		return max_cos_est;
-	is_vf = set_is_vf(ent->driver_data);
-	cnic_cnt = is_vf ? 0 : 1;
+	u8 max_cos_est = 0;
 
-	max_non_def_sbs = bnx2x_get_num_non_def_sbs(pdev, cnic_cnt, is_vf);
+	switch (ent->driver_data) {
+	case BCM57710:
+	case BCM57711:
+	case BCM57711E:
+		max_cos_est = BNX2X_MULTI_TX_COS_E1X;
+		break;
+
+	case BCM57712:
+	case BCM57712_MF:
+		max_cos_est = BNX2X_MULTI_TX_COS_E2_E3A0;
+		break;
+
+	case BCM57800:
+	case BCM57800_MF:
+	case BCM57810:
+	case BCM57810_MF:
+	case BCM57840:
+	case BCM57840_MF:
+		max_cos_est = BNX2X_MULTI_TX_COS_E3B0;
+		break;
+
+	default:
+		pr_err("Unknown board_type (%ld), aborting\n",
+			   ent->driver_data);
+		return -ENODEV;
+	}
+
+	max_non_def_sbs = bnx2x_get_num_non_def_sbs(pdev);
+
+	/* !!! FIXME !!!
+	 * Do not allow the maximum SB count to grow above 16
+	 * since Special CIDs starts from 16*BNX2X_MULTI_TX_COS=48.
+	 * We will use the FP_SB_MAX_E1x macro for this matter.
+	 */
+	max_non_def_sbs = min_t(int, FP_SB_MAX_E1x, max_non_def_sbs);
+
+	WARN_ON(!max_non_def_sbs);
 
 	/* Maximum number of RSS queues: one IGU SB goes to CNIC */
-	rss_count = is_vf ? 1 : max_non_def_sbs - cnic_cnt;
-
-	if (rss_count < 1)
-		return -EINVAL;
+	rss_count = max_non_def_sbs - CNIC_PRESENT;
 
 	/* Maximum number of netdev Rx queues: RSS + FCoE L2 */
-	rx_count = rss_count + cnic_cnt;
+	rx_count = rss_count + FCOE_PRESENT;
 
-	/* Maximum number of netdev Tx queues:
-	 * Maximum TSS queues * Maximum supported number of CoS  + FCoE L2
+	/*
+	 * Maximum number of netdev Tx queues:
+	 *      Maximum TSS queues * Maximum supported number of CoS  + FCoE L2
 	 */
-	tx_count = rss_count * max_cos_est + cnic_cnt;
+	tx_count = MAX_TXQS_PER_COS * max_cos_est + FCOE_PRESENT;
 
 	/* dev zeroed in init_etherdev */
 	dev = alloc_etherdev_mqs(sizeof(*bp), tx_count, rx_count);
@@ -12509,55 +11385,32 @@ static int bnx2x_init_one(struct pci_dev *pdev,
 
 	bp = netdev_priv(dev);
 
-	bp->flags = 0;
-	if (is_vf)
-		bp->flags |= IS_VF_FLAG;
+	BNX2X_DEV_INFO("Allocated netdev with %d tx and %d rx queues\n",
+			  tx_count, rx_count);
 
 	bp->igu_sb_cnt = max_non_def_sbs;
-	bp->igu_base_addr = IS_VF(bp) ? PXP_VF_ADDR_IGU_START : BAR_IGU_INTMEM;
 	bp->msg_enable = debug;
-	bp->cnic_support = cnic_cnt;
-	bp->cnic_probe = bnx2x_cnic_probe;
-
 	pci_set_drvdata(pdev, dev);
 
-	rc = bnx2x_init_dev(bp, pdev, dev, ent->driver_data);
+	rc = bnx2x_init_dev(pdev, dev, ent->driver_data);
 	if (rc < 0) {
 		free_netdev(dev);
 		return rc;
 	}
 
-	BNX2X_DEV_INFO("This is a %s function\n",
-		       IS_PF(bp) ? "physical" : "virtual");
-	BNX2X_DEV_INFO("Cnic support is %s\n", CNIC_SUPPORT(bp) ? "on" : "off");
-	BNX2X_DEV_INFO("Max num of status blocks %d\n", max_non_def_sbs);
-	BNX2X_DEV_INFO("Allocated netdev with %d tx and %d rx queues\n",
-		       tx_count, rx_count);
+	BNX2X_DEV_INFO("max_non_def_sbs %d\n", max_non_def_sbs);
 
 	rc = bnx2x_init_bp(bp);
 	if (rc)
 		goto init_one_exit;
 
-	/* Map doorbells here as we need the real value of bp->max_cos which
-	 * is initialized in bnx2x_init_bp() to determine the number of
-	 * l2 connections.
+	/*
+	 * Map doorbels here as we need the real value of bp->max_cos which
+	 * is initialized in bnx2x_init_bp().
 	 */
-	if (IS_VF(bp)) {
-		bp->doorbells = bnx2x_vf_doorbells(bp);
-		rc = bnx2x_vf_pci_alloc(bp);
-		if (rc)
-			goto init_one_exit;
-	} else {
-		doorbell_size = BNX2X_L2_MAX_CID(bp) * (1 << BNX2X_DB_SHIFT);
-		if (doorbell_size > pci_resource_len(pdev, 2)) {
-			dev_err(&bp->pdev->dev,
-				"Cannot map doorbells, bar size too small, aborting\n");
-			rc = -ENOMEM;
-			goto init_one_exit;
-		}
-		bp->doorbells = ioremap_nocache(pci_resource_start(pdev, 2),
-						doorbell_size);
-	}
+	bp->doorbells = ioremap_nocache(pci_resource_start(pdev, 2),
+					min_t(u64, BNX2X_DB_SIZE(bp),
+					      pci_resource_len(pdev, 2)));
 	if (!bp->doorbells) {
 		dev_err(&bp->pdev->dev,
 			"Cannot map doorbell space, aborting\n");
@@ -12565,57 +11418,40 @@ static int bnx2x_init_one(struct pci_dev *pdev,
 		goto init_one_exit;
 	}
 
-	if (IS_VF(bp)) {
-		rc = bnx2x_vfpf_acquire(bp, tx_count, rx_count);
-		if (rc)
-			goto init_one_exit;
-	}
-
-	/* Enable SRIOV if capability found in configuration space */
-	rc = bnx2x_iov_init_one(bp, int_mode, BNX2X_MAX_NUM_OF_VFS);
-	if (rc)
-		goto init_one_exit;
-
 	/* calc qm_cid_count */
 	bp->qm_cid_count = bnx2x_set_qm_cid_count(bp);
-	BNX2X_DEV_INFO("qm_cid_count %d\n", bp->qm_cid_count);
 
-	/* disable FCOE L2 queue for E1x*/
+#ifdef BCM_CNIC
+	/* disable FCOE L2 queue for E1x */
 	if (CHIP_IS_E1x(bp))
 		bp->flags |= NO_FCOE_FLAG;
 
-	/* Set bp->num_queues for MSI-X mode*/
-	bnx2x_set_num_queues(bp);
+#endif
 
 	/* Configure interrupt mode: try to enable MSI-X/MSI if
-	 * needed.
+	 * needed, set bp->num_queues appropriately.
 	 */
-	rc = bnx2x_set_int_mode(bp);
-	if (rc) {
-		dev_err(&pdev->dev, "Cannot set interrupts\n");
-		goto init_one_exit;
-	}
-	BNX2X_DEV_INFO("set interrupts successfully\n");
+	bnx2x_set_int_mode(bp);
 
-	/* register the net device */
+	/* Add all NAPI objects */
+	bnx2x_add_all_napi(bp);
+
 	rc = register_netdev(dev);
 	if (rc) {
 		dev_err(&pdev->dev, "Cannot register net device\n");
 		goto init_one_exit;
 	}
-	BNX2X_DEV_INFO("device name after netdev register %s\n", dev->name);
 
-
+#ifdef BCM_CNIC
 	if (!NO_FCOE(bp)) {
 		/* Add storage MAC address */
 		rtnl_lock();
 		dev_addr_add(bp->dev, bp->fip_mac, NETDEV_HW_ADDR_T_SAN);
 		rtnl_unlock();
 	}
+#endif
 
 	bnx2x_get_pcie_width_speed(bp, &pcie_width, &pcie_speed);
-	BNX2X_DEV_INFO("got pcie width %d and speed %d\n",
-		       pcie_width, pcie_speed);
 
 	BNX2X_DEV_INFO(
 		"%s (%c%d) PCI-E x%d %s found at mem %lx, IRQ %d, node addr %pM\n",
@@ -12633,7 +11469,7 @@ init_one_exit:
 	if (bp->regview)
 		iounmap(bp->regview);
 
-	if (IS_PF(bp) && bp->doorbells)
+	if (bp->doorbells)
 		iounmap(bp->doorbells);
 
 	free_netdev(dev);
@@ -12647,7 +11483,7 @@ init_one_exit:
 	return rc;
 }
 
-static void bnx2x_remove_one(struct pci_dev *pdev)
+static void __devexit bnx2x_remove_one(struct pci_dev *pdev)
 {
 	struct net_device *dev = pci_get_drvdata(pdev);
 	struct bnx2x *bp;
@@ -12658,12 +11494,14 @@ static void bnx2x_remove_one(struct pci_dev *pdev)
 	}
 	bp = netdev_priv(dev);
 
+#ifdef BCM_CNIC
 	/* Delete storage MAC address */
 	if (!NO_FCOE(bp)) {
 		rtnl_lock();
 		dev_addr_del(bp->dev, bp->fip_mac, NETDEV_HW_ADDR_T_SAN);
 		rtnl_unlock();
 	}
+#endif
 
 #ifdef BCM_DCBNL
 	/* Delete app tlvs from dcbnl */
@@ -12672,38 +11510,29 @@ static void bnx2x_remove_one(struct pci_dev *pdev)
 
 	unregister_netdev(dev);
 
+	/* Delete all NAPI objects */
+	bnx2x_del_all_napi(bp);
+
 	/* Power on: we can't let PCI layer write to us while we are in D3 */
-	if (IS_PF(bp))
-		bnx2x_set_power_state(bp, PCI_D0);
+	bnx2x_set_power_state(bp, PCI_D0);
 
 	/* Disable MSI/MSI-X */
 	bnx2x_disable_msi(bp);
 
 	/* Power off */
-	if (IS_PF(bp))
-		bnx2x_set_power_state(bp, PCI_D3hot);
+	bnx2x_set_power_state(bp, PCI_D3hot);
 
 	/* Make sure RESET task is not scheduled before continuing */
 	cancel_delayed_work_sync(&bp->sp_rtnl_task);
 
-	bnx2x_iov_remove_one(bp);
-
-	/* send message via vfpf channel to release the resources of this vf */
-	if (IS_VF(bp))
-		bnx2x_vfpf_release(bp);
-
 	if (bp->regview)
 		iounmap(bp->regview);
 
-	/* for vf doorbells are part of the regview and were unmapped along with
-	 * it. FW is only loaded by PF.
-	 */
-	if (IS_PF(bp)) {
-		if (bp->doorbells)
-			iounmap(bp->doorbells);
+	if (bp->doorbells)
+		iounmap(bp->doorbells);
 
-		bnx2x_release_firmware(bp);
-	}
+	bnx2x_release_firmware(bp);
+
 	bnx2x_free_mem_bp(bp);
 
 	free_netdev(dev);
@@ -12717,30 +11546,36 @@ static void bnx2x_remove_one(struct pci_dev *pdev)
 
 static int bnx2x_eeh_nic_unload(struct bnx2x *bp)
 {
-	bp->state = BNX2X_STATE_CLOSING_WAIT4_HALT;
+	int i;
+
+	bp->state = BNX2X_STATE_ERROR;
 
 	bp->rx_mode = BNX2X_RX_MODE_NONE;
 
-	if (CNIC_LOADED(bp))
-		bnx2x_cnic_notify(bp, CNIC_CTL_STOP_CMD);
-
+#ifdef BCM_CNIC
+	bnx2x_cnic_notify(bp, CNIC_CTL_STOP_CMD);
+#endif
 	/* Stop Tx */
 	bnx2x_tx_disable(bp);
-	/* Delete all NAPI objects */
-	bnx2x_del_all_napi(bp);
-	if (CNIC_LOADED(bp))
-		bnx2x_del_all_napi_cnic(bp);
-	netdev_reset_tc(bp->dev);
+
+	bnx2x_netif_stop(bp, 0);
 
 	del_timer_sync(&bp->timer);
-	cancel_delayed_work(&bp->sp_task);
-	cancel_delayed_work(&bp->period_task);
 
-	spin_lock_bh(&bp->stats_lock);
-	bp->stats_state = STATS_STATE_DISABLED;
-	spin_unlock_bh(&bp->stats_lock);
+	bnx2x_stats_handle(bp, STATS_EVENT_STOP);
 
-	bnx2x_save_statistics(bp);
+	/* Release IRQs */
+	bnx2x_free_irq(bp);
+
+	/* Free SKBs, SGEs, TPA pool and driver internals */
+	bnx2x_free_skbs(bp);
+
+	for_each_rx_queue(bp, i)
+		bnx2x_free_rx_sge_range(bp, bp->fp + i, NUM_RX_SGE);
+
+	bnx2x_free_mem(bp);
+
+	bp->state = BNX2X_STATE_CLOSED;
 
 	netif_carrier_off(bp->dev);
 
@@ -12776,8 +11611,6 @@ static pci_ers_result_t bnx2x_io_error_detected(struct pci_dev *pdev,
 
 	rtnl_lock();
 
-	BNX2X_ERR("IO error detected\n");
-
 	netif_device_detach(dev);
 
 	if (state == pci_channel_io_perm_failure) {
@@ -12787,8 +11620,6 @@ static pci_ers_result_t bnx2x_io_error_detected(struct pci_dev *pdev,
 
 	if (netif_running(dev))
 		bnx2x_eeh_nic_unload(bp);
-
-	bnx2x_prev_path_mark_eeh(bp);
 
 	pci_disable_device(pdev);
 
@@ -12808,10 +11639,9 @@ static pci_ers_result_t bnx2x_io_slot_reset(struct pci_dev *pdev)
 {
 	struct net_device *dev = pci_get_drvdata(pdev);
 	struct bnx2x *bp = netdev_priv(dev);
-	int i;
 
 	rtnl_lock();
-	BNX2X_ERR("IO slot reset initializing...\n");
+
 	if (pci_enable_device(pdev)) {
 		dev_err(&pdev->dev,
 			"Cannot re-enable PCI device after reset\n");
@@ -12821,46 +11651,9 @@ static pci_ers_result_t bnx2x_io_slot_reset(struct pci_dev *pdev)
 
 	pci_set_master(pdev);
 	pci_restore_state(pdev);
-	pci_save_state(pdev);
 
 	if (netif_running(dev))
 		bnx2x_set_power_state(bp, PCI_D0);
-
-	if (netif_running(dev)) {
-		BNX2X_ERR("IO slot reset --> driver unload\n");
-		if (IS_PF(bp) && SHMEM2_HAS(bp, drv_capabilities_flag)) {
-			u32 v;
-
-			v = SHMEM2_RD(bp,
-				      drv_capabilities_flag[BP_FW_MB_IDX(bp)]);
-			SHMEM2_WR(bp, drv_capabilities_flag[BP_FW_MB_IDX(bp)],
-				  v & ~DRV_FLAGS_CAPABILITIES_LOADED_L2);
-		}
-		bnx2x_drain_tx_queues(bp);
-		bnx2x_send_unload_req(bp, UNLOAD_RECOVERY);
-		bnx2x_netif_stop(bp, 1);
-		bnx2x_free_irq(bp);
-
-		/* Report UNLOAD_DONE to MCP */
-		bnx2x_send_unload_done(bp, true);
-
-		bp->sp_state = 0;
-		bp->port.pmf = 0;
-
-		bnx2x_prev_unload(bp);
-
-		/* We should have resetted the engine, so It's fair to
-		 * assume the FW will no longer write to the bnx2x driver.
-		 */
-		bnx2x_squeeze_objects(bp);
-		bnx2x_free_skbs(bp);
-		for_each_rx_queue(bp, i)
-			bnx2x_free_rx_sge_range(bp, bp->fp + i, NUM_RX_SGE);
-		bnx2x_free_fp_mem(bp);
-		bnx2x_free_mem(bp);
-
-		bp->state = BNX2X_STATE_CLOSED;
-	}
 
 	rtnl_unlock();
 
@@ -12888,9 +11681,6 @@ static void bnx2x_io_resume(struct pci_dev *pdev)
 
 	bnx2x_eeh_recover(bp);
 
-	bp->fw_seq = SHMEM_RD(bp, func_mb[BP_FW_MB_IDX(bp)].drv_mb_header) &
-							DRV_MSG_SEQ_NUMBER_MASK;
-
 	if (netif_running(dev))
 		bnx2x_nic_load(bp, LOAD_NORMAL);
 
@@ -12899,7 +11689,7 @@ static void bnx2x_io_resume(struct pci_dev *pdev)
 	rtnl_unlock();
 }
 
-static const struct pci_error_handlers bnx2x_err_handler = {
+static struct pci_error_handlers bnx2x_err_handler = {
 	.error_detected = bnx2x_io_error_detected,
 	.slot_reset     = bnx2x_io_slot_reset,
 	.resume         = bnx2x_io_resume,
@@ -12909,13 +11699,10 @@ static struct pci_driver bnx2x_pci_driver = {
 	.name        = DRV_MODULE_NAME,
 	.id_table    = bnx2x_pci_tbl,
 	.probe       = bnx2x_init_one,
-	.remove      = bnx2x_remove_one,
+	.remove      = __devexit_p(bnx2x_remove_one),
 	.suspend     = bnx2x_suspend,
 	.resume      = bnx2x_resume,
 	.err_handler = &bnx2x_err_handler,
-#ifdef CONFIG_BNX2X_SRIOV
-	.sriov_configure = bnx2x_sriov_configure,
-#endif
 };
 
 static int __init bnx2x_init(void)
@@ -12962,6 +11749,7 @@ void bnx2x_notify_link_changed(struct bnx2x *bp)
 module_init(bnx2x_init);
 module_exit(bnx2x_cleanup);
 
+#ifdef BCM_CNIC
 /**
  * bnx2x_set_iscsi_eth_mac_addr - set iSCSI MAC(s).
  *
@@ -12971,7 +11759,7 @@ module_exit(bnx2x_cleanup);
  * This function will wait until the ramdord completion returns.
  * Return 0 if success, -ENODEV if ramrod doesn't return.
  */
-static int bnx2x_set_iscsi_eth_mac_addr(struct bnx2x *bp)
+static inline int bnx2x_set_iscsi_eth_mac_addr(struct bnx2x *bp)
 {
 	unsigned long ramrod_flags = 0;
 
@@ -12985,7 +11773,6 @@ static int bnx2x_set_iscsi_eth_mac_addr(struct bnx2x *bp)
 static void bnx2x_cnic_sp_post(struct bnx2x *bp, int count)
 {
 	struct eth_spe *spe;
-	int cxt_index, cxt_offset;
 
 #ifdef BNX2X_STOP_ON_ERROR
 	if (unlikely(bp->panic))
@@ -13008,16 +11795,10 @@ static void bnx2x_cnic_sp_post(struct bnx2x *bp, int count)
 		 *  ramrod
 		 */
 		if (type == ETH_CONNECTION_TYPE) {
-			if (cmd == RAMROD_CMD_ID_ETH_CLIENT_SETUP) {
-				cxt_index = BNX2X_ISCSI_ETH_CID(bp) /
-					ILT_PAGE_CIDS;
-				cxt_offset = BNX2X_ISCSI_ETH_CID(bp) -
-					(cxt_index * ILT_PAGE_CIDS);
-				bnx2x_set_ctx_validation(bp,
-					&bp->context[cxt_index].
-							 vcxt[cxt_offset].eth,
-					BNX2X_ISCSI_ETH_CID(bp));
-			}
+			if (cmd == RAMROD_CMD_ID_ETH_CLIENT_SETUP)
+				bnx2x_set_ctx_validation(bp, &bp->context.
+					vcxt[BNX2X_ISCSI_ETH_CID].eth,
+					BNX2X_ISCSI_ETH_CID);
 		}
 
 		/*
@@ -13304,45 +12085,21 @@ static int bnx2x_drv_ctl(struct net_device *dev, struct drv_ctl_info *ctl)
 		break;
 	}
 	case DRV_CTL_ULP_REGISTER_CMD: {
-		int ulp_type = ctl->data.register_data.ulp_type;
+		int ulp_type = ctl->data.ulp_type;
 
 		if (CHIP_IS_E3(bp)) {
 			int idx = BP_FW_MB_IDX(bp);
-			u32 cap = SHMEM2_RD(bp, drv_capabilities_flag[idx]);
-			int path = BP_PATH(bp);
-			int port = BP_PORT(bp);
-			int i;
-			u32 scratch_offset;
-			u32 *host_addr;
+			u32 cap;
 
-			/* first write capability to shmem2 */
+			cap = SHMEM2_RD(bp, drv_capabilities_flag[idx]);
 			if (ulp_type == CNIC_ULP_ISCSI)
 				cap |= DRV_FLAGS_CAPABILITIES_LOADED_ISCSI;
 			else if (ulp_type == CNIC_ULP_FCOE)
 				cap |= DRV_FLAGS_CAPABILITIES_LOADED_FCOE;
 			SHMEM2_WR(bp, drv_capabilities_flag[idx], cap);
-
-			if ((ulp_type != CNIC_ULP_FCOE) ||
-			    (!SHMEM2_HAS(bp, ncsi_oem_data_addr)) ||
-			    (!(bp->flags &  BC_SUPPORTS_FCOE_FEATURES)))
-				break;
-
-			/* if reached here - should write fcoe capabilities */
-			scratch_offset = SHMEM2_RD(bp, ncsi_oem_data_addr);
-			if (!scratch_offset)
-				break;
-			scratch_offset += offsetof(struct glob_ncsi_oem_data,
-						   fcoe_features[path][port]);
-			host_addr = (u32 *) &(ctl->data.register_data.
-					      fcoe_features);
-			for (i = 0; i < sizeof(struct fcoe_capabilities);
-			     i += 4)
-				REG_WR(bp, scratch_offset + i,
-				       *(host_addr + i/4));
 		}
 		break;
 	}
-
 	case DRV_CTL_ULP_UNREGISTER_CMD: {
 		int ulp_type = ctl->data.ulp_type;
 
@@ -13394,50 +12151,16 @@ void bnx2x_setup_cnic_irq_info(struct bnx2x *bp)
 	cp->num_irq = 2;
 }
 
-void bnx2x_setup_cnic_info(struct bnx2x *bp)
-{
-	struct cnic_eth_dev *cp = &bp->cnic_eth_dev;
-
-
-	cp->ctx_tbl_offset = FUNC_ILT_BASE(BP_FUNC(bp)) +
-			     bnx2x_cid_ilt_lines(bp);
-	cp->starting_cid = bnx2x_cid_ilt_lines(bp) * ILT_PAGE_CIDS;
-	cp->fcoe_init_cid = BNX2X_FCOE_ETH_CID(bp);
-	cp->iscsi_l2_cid = BNX2X_ISCSI_ETH_CID(bp);
-
-	if (NO_ISCSI_OOO(bp))
-		cp->drv_state |= CNIC_DRV_STATE_NO_ISCSI_OOO;
-}
-
 static int bnx2x_register_cnic(struct net_device *dev, struct cnic_ops *ops,
 			       void *data)
 {
 	struct bnx2x *bp = netdev_priv(dev);
 	struct cnic_eth_dev *cp = &bp->cnic_eth_dev;
-	int rc;
-
-	DP(NETIF_MSG_IFUP, "Register_cnic called\n");
 
 	if (ops == NULL) {
 		BNX2X_ERR("NULL ops received\n");
 		return -EINVAL;
 	}
-
-	if (!CNIC_SUPPORT(bp)) {
-		BNX2X_ERR("Can't register CNIC when not supported\n");
-		return -EOPNOTSUPP;
-	}
-
-	if (!CNIC_LOADED(bp)) {
-		rc = bnx2x_load_cnic(bp);
-		if (rc) {
-			BNX2X_ERR("CNIC-related load failed\n");
-			return rc;
-		}
-
-	}
-
-	bp->cnic_enabled = true;
 
 	bp->cnic_kwq = kzalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!bp->cnic_kwq)
@@ -13473,7 +12196,6 @@ static int bnx2x_unregister_cnic(struct net_device *dev)
 	RCU_INIT_POINTER(bp->cnic_ops, NULL);
 	mutex_unlock(&bp->cnic_mutex);
 	synchronize_rcu();
-	bp->cnic_enabled = false;
 	kfree(bp->cnic_kwq);
 	bp->cnic_kwq = NULL;
 
@@ -13507,10 +12229,10 @@ struct cnic_eth_dev *bnx2x_cnic_probe(struct net_device *dev)
 	cp->drv_ctl = bnx2x_drv_ctl;
 	cp->drv_register_cnic = bnx2x_register_cnic;
 	cp->drv_unregister_cnic = bnx2x_unregister_cnic;
-	cp->fcoe_init_cid = BNX2X_FCOE_ETH_CID(bp);
+	cp->fcoe_init_cid = BNX2X_FCOE_ETH_CID;
 	cp->iscsi_l2_client_id =
 		bnx2x_cnic_eth_cl_id(bp, BNX2X_ISCSI_ETH_CL_ID_IDX);
-	cp->iscsi_l2_cid = BNX2X_ISCSI_ETH_CID(bp);
+	cp->iscsi_l2_cid = BNX2X_ISCSI_ETH_CID;
 
 	if (NO_ISCSI_OOO(bp))
 		cp->drv_state |= CNIC_DRV_STATE_NO_ISCSI_OOO;
@@ -13529,37 +12251,7 @@ struct cnic_eth_dev *bnx2x_cnic_probe(struct net_device *dev)
 	   cp->starting_cid);
 	return cp;
 }
+EXPORT_SYMBOL(bnx2x_cnic_probe);
 
-u32 bnx2x_rx_ustorm_prods_offset(struct bnx2x_fastpath *fp)
-{
-	struct bnx2x *bp = fp->bp;
-	u32 offset = BAR_USTRORM_INTMEM;
+#endif /* BCM_CNIC */
 
-	if (IS_VF(bp))
-		return bnx2x_vf_ustorm_prods_offset(bp, fp);
-	else if (!CHIP_IS_E1x(bp))
-		offset += USTORM_RX_PRODS_E2_OFFSET(fp->cl_qzone_id);
-	else
-		offset += USTORM_RX_PRODS_E1X_OFFSET(BP_PORT(bp), fp->cl_id);
-
-	return offset;
-}
-
-/* called only on E1H or E2.
- * When pretending to be PF, the pretend value is the function number 0...7
- * When pretending to be VF, the pretend val is the PF-num:VF-valid:ABS-VFID
- * combination
- */
-int bnx2x_pretend_func(struct bnx2x *bp, u16 pretend_func_val)
-{
-	u32 pretend_reg;
-
-	if (CHIP_IS_E1H(bp) && pretend_func_val >= E1H_FUNC_MAX)
-		return -1;
-
-	/* get my own pretend register */
-	pretend_reg = bnx2x_get_pretend_reg(bp);
-	REG_WR(bp, pretend_reg, pretend_func_val);
-	REG_RD(bp, pretend_reg);
-	return 0;
-}

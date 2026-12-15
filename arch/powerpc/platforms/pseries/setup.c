@@ -40,8 +40,6 @@
 #include <linux/seq_file.h>
 #include <linux/root_dev.h>
 #include <linux/cpuidle.h>
-#include <linux/of.h>
-#include <linux/kexec.h>
 
 #include <asm/mmu.h>
 #include <asm/processor.h>
@@ -65,7 +63,7 @@
 #include <asm/smp.h>
 #include <asm/firmware.h>
 #include <asm/eeh.h>
-#include <asm/reg.h>
+#include <asm/pSeries_reconfig.h>
 
 #include "plpar_wrappers.h"
 #include "pseries.h"
@@ -260,7 +258,7 @@ static int pci_dn_reconfig_notifier(struct notifier_block *nb, unsigned long act
 	int err = NOTIFY_OK;
 
 	switch (action) {
-	case OF_RECONFIG_ATTACH_NODE:
+	case PSERIES_RECONFIG_ADD:
 		pci = np->parent->data;
 		if (pci) {
 			update_dn_pci_info(np, pci->phb);
@@ -282,7 +280,7 @@ static struct notifier_block pci_dn_reconfig_nb = {
 
 struct kmem_cache *dtl_cache;
 
-#ifdef CONFIG_VIRT_CPU_ACCOUNTING_NATIVE
+#ifdef CONFIG_VIRT_CPU_ACCOUNTING
 /*
  * Allocate space for the dispatch trace log for all possible cpus
  * and register the buffers with the hypervisor.  This is used for
@@ -333,12 +331,12 @@ static int alloc_dispatch_logs(void)
 
 	return 0;
 }
-#else /* !CONFIG_VIRT_CPU_ACCOUNTING_NATIVE */
+#else /* !CONFIG_VIRT_CPU_ACCOUNTING */
 static inline int alloc_dispatch_logs(void)
 {
 	return 0;
 }
-#endif /* CONFIG_VIRT_CPU_ACCOUNTING_NATIVE */
+#endif /* CONFIG_VIRT_CPU_ACCOUNTING */
 
 static int alloc_dispatch_log_kmem_cache(void)
 {
@@ -354,7 +352,7 @@ static int alloc_dispatch_log_kmem_cache(void)
 }
 early_initcall(alloc_dispatch_log_kmem_cache);
 
-static void pseries_lpar_idle(void)
+static void pSeries_idle(void)
 {
 	/* This would call on the cpuidle framework, and the back-end pseries
 	 * driver to  go to idle states
@@ -362,85 +360,12 @@ static void pseries_lpar_idle(void)
 	if (cpuidle_idle_call()) {
 		/* On error, execute default handler
 		 * to go into low thread priority and possibly
-		 * low power mode by cedeing processor to hypervisor
+		 * low power mode.
 		 */
-
-		/* Indicate to hypervisor that we are idle. */
-		get_lppaca()->idle = 1;
-
-		/*
-		 * Yield the processor to the hypervisor.  We return if
-		 * an external interrupt occurs (which are driven prior
-		 * to returning here) or if a prod occurs from another
-		 * processor. When returning here, external interrupts
-		 * are enabled.
-		 */
-		cede_processor();
-
-		get_lppaca()->idle = 0;
+		HMT_low();
+		HMT_very_low();
 	}
 }
-
-/*
- * Enable relocation on during exceptions. This has partition wide scope and
- * may take a while to complete, if it takes longer than one second we will
- * just give up rather than wasting any more time on this - if that turns out
- * to ever be a problem in practice we can move this into a kernel thread to
- * finish off the process later in boot.
- */
-long pSeries_enable_reloc_on_exc(void)
-{
-	long rc;
-	unsigned int delay, total_delay = 0;
-
-	while (1) {
-		rc = enable_reloc_on_exceptions();
-		if (!H_IS_LONG_BUSY(rc))
-			return rc;
-
-		delay = get_longbusy_msecs(rc);
-		total_delay += delay;
-		if (total_delay > 1000) {
-			pr_warn("Warning: Giving up waiting to enable "
-				"relocation on exceptions (%u msec)!\n",
-				total_delay);
-			return rc;
-		}
-
-		mdelay(delay);
-	}
-}
-EXPORT_SYMBOL(pSeries_enable_reloc_on_exc);
-
-long pSeries_disable_reloc_on_exc(void)
-{
-	long rc;
-
-	while (1) {
-		rc = disable_reloc_on_exceptions();
-		if (!H_IS_LONG_BUSY(rc))
-			return rc;
-		mdelay(get_longbusy_msecs(rc));
-	}
-}
-EXPORT_SYMBOL(pSeries_disable_reloc_on_exc);
-
-#ifdef CONFIG_KEXEC
-static void pSeries_machine_kexec(struct kimage *image)
-{
-	long rc;
-
-	if (firmware_has_feature(FW_FEATURE_SET_MODE) &&
-	    (image->type != KEXEC_TYPE_CRASH)) {
-		rc = pSeries_disable_reloc_on_exc();
-		if (rc != H_SUCCESS)
-			pr_warning("Warning: Failed to disable relocation on "
-				   "exceptions: %ld\n", rc);
-	}
-
-	default_machine_kexec(image);
-}
-#endif
 
 static void __init pSeries_setup_arch(void)
 {
@@ -463,29 +388,22 @@ static void __init pSeries_setup_arch(void)
 
 	/* Find and initialize PCI host bridges */
 	init_pci_config_tokens();
+	eeh_pseries_init();
 	find_and_init_phbs();
-	of_reconfig_notifier_register(&pci_dn_reconfig_nb);
+	pSeries_reconfig_notifier_register(&pci_dn_reconfig_nb);
+	eeh_init();
 
 	pSeries_nvram_init();
 
-	if (firmware_has_feature(FW_FEATURE_LPAR)) {
+	if (firmware_has_feature(FW_FEATURE_SPLPAR)) {
 		vpa_init(boot_cpuid);
-		ppc_md.power_save = pseries_lpar_idle;
+		ppc_md.power_save = pSeries_idle;
+	}
+
+	if (firmware_has_feature(FW_FEATURE_LPAR))
 		ppc_md.enable_pmcs = pseries_lpar_enable_pmcs;
-	} else {
-		/* No special idle routine */
+	else
 		ppc_md.enable_pmcs = power4_enable_pmcs;
-	}
-
-	ppc_md.pcibios_root_bridge_prepare = pseries_root_bridge_prepare;
-
-	if (firmware_has_feature(FW_FEATURE_SET_MODE)) {
-		long rc;
-		if ((rc = pSeries_enable_reloc_on_exc()) != H_SUCCESS) {
-			pr_warn("Unable to enable relocation on exceptions: "
-				"%ld\n", rc);
-		}
-	}
 }
 
 static int __init pSeries_init_panel(void)
@@ -498,28 +416,16 @@ static int __init pSeries_init_panel(void)
 }
 machine_arch_initcall(pseries, pSeries_init_panel);
 
-static int pseries_set_dabr(unsigned long dabr, unsigned long dabrx)
+static int pseries_set_dabr(unsigned long dabr)
 {
 	return plpar_hcall_norets(H_SET_DABR, dabr);
 }
 
-static int pseries_set_xdabr(unsigned long dabr, unsigned long dabrx)
+static int pseries_set_xdabr(unsigned long dabr)
 {
-	/* Have to set at least one bit in the DABRX according to PAPR */
-	if (dabrx == 0 && dabr == 0)
-		dabrx = DABRX_USER;
-	/* PAPR says we can only set kernel and user bits */
-	dabrx &= DABRX_KERNEL | DABRX_USER;
-
-	return plpar_hcall_norets(H_SET_XDABR, dabr, dabrx);
-}
-
-static int pseries_set_dawr(unsigned long dawr, unsigned long dawrx)
-{
-	/* PAPR says we can't set HYP */
-	dawrx &= ~DAWRX_HYP;
-
-	return  plapr_set_watchpoint0(dawr, dawrx);
+	/* We want to catch accesses from kernel and userspace */
+	return plpar_hcall_norets(H_SET_XDABR, dabr,
+			H_DABRX_KERNEL | H_DABRX_USER);
 }
 
 #define CMO_CHARACTERISTICS_TOKEN 44
@@ -623,13 +529,10 @@ static void __init pSeries_init_early(void)
 	if (firmware_has_feature(FW_FEATURE_LPAR))
 		hvc_vio_init_early();
 #endif
-	if (firmware_has_feature(FW_FEATURE_XDABR))
-		ppc_md.set_dabr = pseries_set_xdabr;
-	else if (firmware_has_feature(FW_FEATURE_DABR))
+	if (firmware_has_feature(FW_FEATURE_DABR))
 		ppc_md.set_dabr = pseries_set_dabr;
-
-	if (firmware_has_feature(FW_FEATURE_SET_MODE))
-		ppc_md.set_dawr = pseries_set_dawr;
+	else if (firmware_has_feature(FW_FEATURE_XDABR))
+		ppc_md.set_dabr = pseries_set_xdabr;
 
 	pSeries_cmo_feature_init();
 	iommu_init_early_pSeries();
@@ -641,39 +544,25 @@ static void __init pSeries_init_early(void)
  * Called very early, MMU is off, device-tree isn't unflattened
  */
 
-static int __init pseries_probe_fw_features(unsigned long node,
-					    const char *uname, int depth,
-					    void *data)
+static int __init pSeries_probe_hypertas(unsigned long node,
+					 const char *uname, int depth,
+					 void *data)
 {
-	const char *prop;
+	const char *hypertas;
 	unsigned long len;
-	static int hypertas_found;
-	static int vec5_found;
 
-	if (depth != 1)
+	if (depth != 1 ||
+	    (strcmp(uname, "rtas") != 0 && strcmp(uname, "rtas@0") != 0))
 		return 0;
 
-	if (!strcmp(uname, "rtas") || !strcmp(uname, "rtas@0")) {
-		prop = of_get_flat_dt_prop(node, "ibm,hypertas-functions",
-					   &len);
-		if (prop) {
-			powerpc_firmware_features |= FW_FEATURE_LPAR;
-			fw_hypertas_feature_init(prop, len);
-		}
+	hypertas = of_get_flat_dt_prop(node, "ibm,hypertas-functions", &len);
+	if (!hypertas)
+		return 1;
 
-		hypertas_found = 1;
-	}
+	powerpc_firmware_features |= FW_FEATURE_LPAR;
+	fw_feature_init(hypertas, len);
 
-	if (!strcmp(uname, "chosen")) {
-		prop = of_get_flat_dt_prop(node, "ibm,architecture-vec-5",
-					   &len);
-		if (prop)
-			fw_vec5_feature_init(prop, len);
-
-		vec5_found = 1;
-	}
-
-	return hypertas_found && vec5_found;
+	return 1;
 }
 
 static int __init pSeries_probe(void)
@@ -696,7 +585,7 @@ static int __init pSeries_probe(void)
 	pr_debug("pSeries detected, looking for LPAR capability...\n");
 
 	/* Now try to figure out if we are running on LPAR */
-	of_scan_flat_dt(pseries_probe_fw_features, NULL);
+	of_scan_flat_dt(pSeries_probe_hypertas, NULL);
 
 	if (firmware_has_feature(FW_FEATURE_LPAR))
 		hpte_init_lpar();
@@ -768,7 +657,4 @@ define_machine(pseries) {
 	.progress		= rtas_progress,
 	.system_reset_exception = pSeries_system_reset_exception,
 	.machine_check_exception = pSeries_machine_check_exception,
-#ifdef CONFIG_KEXEC
-	.machine_kexec          = pSeries_machine_kexec,
-#endif
 };
