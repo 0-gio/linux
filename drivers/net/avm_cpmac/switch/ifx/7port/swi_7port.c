@@ -35,7 +35,7 @@
 #include <linux/if_vlan.h>
 #include <avm/pa/avm_pa.h>
 #include <avm/pa/avm_pa_hw.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <switch_api/ifx_ethsw_pce.h>
 #endif
 
@@ -138,7 +138,7 @@ static const struct file_operations proc_ssm_fops =
  * PCE PA
 \*------------------------------------------------------------------------------------------*/
 static int setup_pce(void);
-int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb);
+int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session);
 int avmnet_7port_pce_remove_session(struct avm_pa_session *avm_session);
 int avmnet_7port_pce_remove_session_entry(struct avmnet_7port_pce_session *session);
 int avmnet_7port_pce_session_stats(struct avm_pa_session *session,
@@ -2046,7 +2046,7 @@ static bool bsession_meets_contraints(struct avm_pa_session *avm_session)
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb) {
+int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
     unsigned int negress;
     int mac_nr;
     int status;

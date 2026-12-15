@@ -97,7 +97,7 @@
 #include <linux/interrupt.h>
 #include <linux/errno.h>
 #include <linux/xfrm.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <net/pkt_sched.h>
 #include <avm/net/net.h>
 #include <linux/mii.h>

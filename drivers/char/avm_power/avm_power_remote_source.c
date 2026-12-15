@@ -22,12 +22,17 @@
 		 PowerManagmentRegister
 		 PowerManagmentRelease
  */
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/kthread.h>
+#pragma GCC pop_options
 
 #include <avm/power/power.h>
 #include "avm_power.h"
@@ -209,7 +214,7 @@ EXPORT_SYMBOL(PowerManagmentRessourceInfo);
 
 /**
  */
-int PowerManagmentActivatePowerMode(const char *powermode_name)
+int PowerManagmentActivatePowerMode(char *powermode_name)
 {
 #if IS_ENABLED(CONFIG_AVM_EVENT)
 	struct _avm_event_powermanagment_remote *event;
@@ -238,8 +243,8 @@ EXPORT_SYMBOL(PowerManagmentActivatePowerMode);
 /**
  * dummy
  */
-void *PowerManagmentRegister(const char *client_name __attribute__((unused)),
-			     int (*CallBackPowerManagmentControl)(int state) __attribute__((unused)))
+void *PowerManagmentRegister(char *client_name __attribute__((unused)),
+				int (*CallBackPowerManagmentControl)(int state) __attribute__((unused)))
 {
 	pr_warn("%s(%s) (remote) not implemented\n", __func__, client_name);
 	return NULL;

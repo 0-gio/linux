@@ -11,7 +11,7 @@ mkdir -p "${INSTALL_DIR}/include/avm/event/"
 export objtree obj srctree
 
 # Generate header and put it into the source dir
-./event/generate-event-types $(pwd) > "include/uapi/avm/event/gen-types.h"
+./generate-event-types $(pwd) > "include/uapi/avm/event/gen-types.h"
 
 # "Install" header into resulting archiv package
 cp "include/uapi/avm/event/gen-types.h" "${INSTALL_DIR}/include/avm/event/gen-types.h"

@@ -1327,12 +1327,6 @@ int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd
         return -EINTR;
     }
 
-    if (phy->powerdown) {
-        AVMNET_WARN("[%s] PHY %s: not up -> do nothing\n", __func__, this->name);
-        this->unlock(this);
-        return -ENODEV;
-    }
-
     if(cmd->autoneg == AUTONEG_DISABLE) {
         switch(cmd->speed){
             case SPEED_10:
@@ -1441,12 +1435,6 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 
     if (this->lock(this)) {
         return -EINTR;
-    }
-
-    if (phy->powerdown) {
-        AVMNET_WARN("[%s] PHY %s: not up -> do nothing\n", __func__, this->name);
-        this->unlock(this);
-        return -ENODEV;
     }
 
     orig_pause_setup = phy->config.pause_setup;

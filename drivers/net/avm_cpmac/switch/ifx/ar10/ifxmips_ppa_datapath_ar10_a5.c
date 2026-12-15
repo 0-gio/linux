@@ -87,7 +87,7 @@
 #include <asm/prom.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <avm/net/net.h>
 #include <linux/pkt_sched.h>
 

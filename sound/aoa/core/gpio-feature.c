@@ -10,9 +10,8 @@
  * registers.
  */
 
-#include <linux/of_irq.h>
-#include <linux/interrupt.h>
 #include <asm/pmac_feature.h>
+#include <linux/interrupt.h>
 #include "../aoa.h"
 
 /* TODO: these are lots of global variables
@@ -88,10 +87,8 @@ static struct device_node *get_gpio(char *name,
 	}
 
 	reg = of_get_property(np, "reg", NULL);
-	if (!reg) {
-		of_node_put(np);
+	if (!reg)
 		return NULL;
-	}
 
 	*gpioptr = *reg;
 

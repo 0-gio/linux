@@ -20,7 +20,7 @@ export INSTALL_MOD_PATH = $(realpath $(srctree)/../../filesystem)
 $(info avmnet/common: Guessing INSTALL_MOD_PATH: $(INSTALL_MOD_PATH))
 endif
 
-$(INSTALL_MOD_PATH)/bin/supportdata.avmnet: $(srctree)/$(src)/supportdata.avmnet FORCE
+$(INSTALL_MOD_PATH)/bin/supportdata.avmnet: $(srctree)/$(src)/supportdata.avmnet
 	$(call if_changed,install)
 	$(call if_changed,set_executable)
 

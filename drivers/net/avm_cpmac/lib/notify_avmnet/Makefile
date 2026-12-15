@@ -73,17 +73,17 @@ extra_install_headers := $(INSTALL_MOD_PATH)/usr/include/notify_avmnet.h
 extra_install_sbin_binaries := $(INSTALL_MOD_PATH)/sbin/notify_avmnet
 
 # Install and strip libraries (and symlinks)
-$(extra_install_libs): $(INSTALL_MOD_PATH)/lib/%: $(obj)/% FORCE
+$(extra_install_libs): $(INSTALL_MOD_PATH)/lib/%: $(obj)/%
 	$(call if_changed,install)
 	$(if $(shell test -L $< || echo not-a-symlink),$(call if_changed,strip))
 	$(if $(shell test -L $< || echo not-a-symlink),@echo "  INFO    $@: strip: $$(stat --printf='%s' $<) -> $$(stat --printf='%s' $@)")
 
 # Install header files
-$(extra_install_headers): $(INSTALL_MOD_PATH)/usr/include/%: $(src)/% FORCE
+$(extra_install_headers): $(INSTALL_MOD_PATH)/usr/include/%: $(src)/%
 	$(call if_changed,install)
 
 # Install and strip sbin binaries
-$(extra_install_sbin_binaries): $(INSTALL_MOD_PATH)/sbin/%: $(obj)/% FORCE
+$(extra_install_sbin_binaries): $(INSTALL_MOD_PATH)/sbin/%: $(obj)/%
 	$(call if_changed,install)
 	$(call if_changed,strip)
 

@@ -1,11 +1,13 @@
-# SPDX-License-Identifier: GPL-2.0
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.116.1.2.1.1-d_do_not_use_jz115652-v1.116.2_gpl1
-# while generating for scrpn
+# Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
+# while generating for vr9
 #
 ARCH = mips
 export ARCH
+
+ADD_FILE_PID = vr9
+export ADD_FILE_PID
 
 CROSS_COMPILE = mips-buildroot-linux-uclibc-
 export CROSS_COMPILE
@@ -18,26 +20,22 @@ export LOCALVERSION
 
 INSTALL_HDR_PATH = ../filesystem/
 INSTALL_MOD_PATH = ../filesystem/
-INSTALL_MOD_STRIP =
+INSTALL_MOD_STRIP = 1
 
 override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
 override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
-export INSTALL_HDR_PATH INSTALL_MOD_PATH
+override INSTALL_MOD_STRIP := $(INSTALL_MOD_STRIP)
+export INSTALL_HDR_PATH INSTALL_MOD_PATH INSTALL_MOD_STRIP
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.4.scrpn
+ECHO ?= /bin/echo -e
+export ECHO
 
-# Enable reproducibility by setting 'reproducibility' to any nonempty value;
-# defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
-# where used to create the officially delivered F!OS kernel.
-#reproducibility = yes
+CP ?= /bin/cp
+export CP
 
-ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1696595743
-export KBUILD_BUILD_USER = kbuild-team
-export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2023-10-06
-endif
+export AVM_KCONFIG_CONFIG = avm/conf/linux-3.10.vr9
+
 # No variables exported via $(kernelvariables_extra)
 

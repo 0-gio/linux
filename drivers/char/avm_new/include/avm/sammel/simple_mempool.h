@@ -6,8 +6,8 @@
 #ifndef __simple_mempool_h__
 #define __simple_mempool_h__
 
-#ifdef CONFIG_AVM_RTE
-void *simplemempool_alloc_init(const char *pool_name, unsigned int pool_size);
+#if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ)
+void *simplemempool_alloc_init(char *pool_name, unsigned int pool_size);
 void simplemempool_alloc_exit(void *pmp);
 
 void *simplemempool_alloc(void *_pmp, unsigned int size, int zero,
@@ -35,5 +35,6 @@ void *my_krealloc(const void *p, size_t new_size, gfp_t flags,
 		  unsigned long caller);
 #endif /*--- #if defined(MY_TESTMEMPOOL) ---*/
 
-#endif /* CONFIG_AVM_RTE */
+#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ) ---*/
+
 #endif /*--- #ifndef __simple_mempool_h__ ---*/

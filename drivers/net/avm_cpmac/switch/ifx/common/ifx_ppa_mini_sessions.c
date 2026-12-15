@@ -13,7 +13,7 @@
 #include <net/pkt_sched.h>
 #include <avm/pa/avm_pa.h>
 #include <avm/pa/avm_pa_hw.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/if_ether.h>
@@ -857,7 +857,7 @@ void print_flags(unsigned int flags)
 /*------------------------------------------------------------------------------------------*\
  *
 \*------------------------------------------------------------------------------------------*/
-int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *skb)
+int avm_pa_add_ifx_session(struct avm_pa_session *avm_session)
 {
 	int aass = 0; //AVM_ADD_SESSION_STATE
 	uint16_t outgoing_vlan_tci[MAX_SUPPORTED_VLAN_TAGS];
@@ -918,6 +918,11 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 	}
 
 	p_item->session_id = session_id;
+#ifdef AVM_PA_MATCH_HAS_PKTLEN
+	p_item->pktlen = avm_session->ingress.pktlen;
+#else
+	p_item->pktlen = 0;
+#endif
 
 	if (avm_session->ingress.casttype == AVM_PA_IS_MULTICAST)
 		p_item->flags |= SESSION_MC_ENTRY;
@@ -1088,10 +1093,6 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 		      ingress_hw->mac_nr, egress_hw->mac_nr);
 
 	p_item->mtu = avm_egress->mtu;
-	/* calculate ingress packet length from the skb and session information */
-	p_item->pktlen = skb->len;
-	p_item->pktlen -= avm_egress->push_l2_len + avm_session->mod.push_encap_len;
-	p_item->pktlen += avm_session->mod.pull_encap_len + avm_session->mod.pull_l2_len;
 
 	/*--------------------*\
 	 * Ingress (pkt match)
@@ -1208,7 +1209,7 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 		}
 	}
 
-	if (avm_session->mod.modflags & AVM_PA_MOD_DADDR) {
+	if (avm_session->mod.v4_mod.flags & AVM_PA_V4_MOD_DADDR) {
 		if (p_item->flags & SESSION_LAN_ENTRY) {
 			session_error(
 				"DNAT only supported for WAN-SESSIONS flags:%x",
@@ -1219,7 +1220,7 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 		p_item->flags |= SESSION_VALID_NAT_IP;
 	}
 
-	if (avm_session->mod.modflags & AVM_PA_MOD_SADDR) {
+	if (avm_session->mod.v4_mod.flags & AVM_PA_V4_MOD_SADDR) {
 		if (p_item->flags & SESSION_WAN_ENTRY) {
 			session_error(
 				"SNAT only supported for LAN-SESSIONS; flags:%x",
@@ -1230,7 +1231,7 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 		p_item->flags |= SESSION_VALID_NAT_IP;
 	}
 
-	if (avm_session->mod.modflags & AVM_PA_MOD_SPORT) {
+	if (avm_session->mod.v4_mod.flags & AVM_PA_V4_MOD_SPORT) {
 		if (p_item->flags & SESSION_WAN_ENTRY) {
 			session_error(
 				"sport nat-port %d only supported for LAN-SESSIONS",
@@ -1248,7 +1249,7 @@ int avm_pa_add_ifx_session(struct avm_pa_session *avm_session, struct sk_buff *s
 		}
 	}
 
-	if (avm_session->mod.modflags & AVM_PA_MOD_DPORT) {
+	if (avm_session->mod.v4_mod.flags & AVM_PA_V4_MOD_DPORT) {
 		if (p_item->flags & SESSION_LAN_ENTRY) {
 			session_error(
 				"dport nat-port %d only supported for WAN-SESSIONS",

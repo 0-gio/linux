@@ -90,7 +90,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/errno.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <avm/net/net.h>
 #include <linux/mii.h>
 /*--- #include <linux/spinlock.h> ---*/

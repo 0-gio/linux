@@ -4,7 +4,51 @@
 #define _AVM_SAMMEL_H_
 
 #include <linux/version.h>
-#include <avm/rte/rte.h>
+#if defined(CONFIG_AVM_IPI_YIELD)
+
+#include <asm/yield_context.h>
+#define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
+
+#elif defined(CONFIG_AVM_FASTIRQ) || defined(CONFIG_AVM_FIQ_PUMA6)
+#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#include <asm/avm_enh/avm_fiq_os.h>
+#else
+#include <mach/avm_fiq_os.h>
+#endif
+#define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+
+#elif defined(CONFIG_SMP) && defined(CONFIG_MIPS)
+
+#include <asm/yield_context.h>
+/*--- shit Kompatibilitaets-hack (AR10 - kein CONFIG_AVM_IPI_YIELD - yield_spinlock().. muss aber existieren) ---*/
+#define yield_wake_up_interruptible(a)                                  \
+	do {								\
+		if (!yield_is_avm_rte())                                \
+			wake_up_interruptible(a);			\
+	} while (0)
+#define yield_wake_up(a)						\
+	do {								\
+		if (!yield_is_avm_rte())                                \
+			wake_up(a);					\
+	} while (0)
+#define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
+
+#else
+
+#define __BUILD_AVM_CONTEXT_FUNC(func) func
+#define is_avm_rte() 0
+
+#endif
+
+/*--- KOMPATIBILITAETS-DEFINITIONEN FÜR DIE UMBENENNUNG VON AVM_RTE MAKROS ---*/
+#ifndef is_avm_rte
+#ifdef yield_is_linux_context
+#define yield_is_avm_rte() (!yield_is_linux_context())
+#endif
+#ifdef firq_is_linux_context
+#define firq_is_avm_rte() (!firq_is_linux_context())
+#endif
+#endif
 
 /*--- #define AVM_LED_DEBUG ---*/
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
@@ -35,8 +79,6 @@ void show_avm_page_statistic(int complete);
  *              ored with 0x1: signalize that in crash or die-Mode (print only one time)
  *              ored with 0x2 print all infos
  */
-#define AVM_OOM_MEMSTAT_ONCE 1
-#define AVM_OOM_MEMSTAT_ALL  2
 void avm_oom_show_memstat(unsigned int force);
 
 /**

@@ -12,7 +12,7 @@
 #ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
 #include <avm/pa/avm_pa_hw.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #endif
 
 #include <avmnet_config.h>

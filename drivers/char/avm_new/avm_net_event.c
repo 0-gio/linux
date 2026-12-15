@@ -5,15 +5,23 @@
  *   description: generic avm_event source for ethernet device drivers
  */
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/env.h>
 #include <linux/of.h>
+#pragma GCC pop_options
 
 #if defined(CONFIG_AVM_POWER)
+#if __has_include(<avm/power/power.h>)
 #include <avm/power/power.h>
+#else
+#include <linux/avm_power.h>
+#endif
 #endif
 
 #if defined(CONFIG_AVM_EVENT)
@@ -332,14 +340,8 @@ update_cache_for_dev(struct net_device *dev)
 	if (!cache_entry)
 		return NULL;
 
-	if (dev->ethtool_ops->begin && dev->ethtool_ops->begin(dev) < 0)
-		return NULL;
-
 	dev->ethtool_ops->get_settings(dev, &ecmd);
-	cache_entry->link_state = netif_running(dev) &&
-				  dev->ethtool_ops->get_link(dev);
-	if (dev->ethtool_ops->complete)
-		dev->ethtool_ops->complete(dev);
+	cache_entry->link_state = dev->ethtool_ops->get_link(dev);
 
 #if defined(CONFIG_AVM_EVENT)
 	/*

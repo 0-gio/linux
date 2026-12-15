@@ -138,7 +138,6 @@ union hdrunion {
    u8              ppph[1];
    struct iphdr    iph;
    struct ipv6hdr  ipv6h;
-   u32             ipv6_vpfl; /* Version, Priority and Flow Label */
    u16             ports[2];
    struct tcphdr   tcph;
    struct udphdr   udph;
@@ -184,8 +183,7 @@ struct avm_pa_pid {
    struct hlist_head          hash_bsess[AVM_PA_MAX_HASH];
    struct avm_pa_pid_hwinfo  *hw;
    /* channel acceleration via hw */
-   unsigned                   bridging_ok:1,
-                              rx_channel_activated:1,
+   unsigned                   rx_channel_activated:1,
                               tx_channel_activated:1,
                               rx_channel_stopped:1;
 
@@ -209,6 +207,20 @@ struct avm_pa_pid {
 struct avm_pa_vpid {
    struct avm_pa_vpid_cfg           cfg;
    avm_vpid_handle                  vpid_handle;
+   rwlock_t                         slow_stats_lock;
+   struct avm_pa_vpid_stats         stats;
+   struct avm_pa_traffic_stats      sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_hw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_ingress_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      associated_ingress_hw_stats[AVM_PA_MAX_PRIOS];
+   /* at the end to enable clearing in one memset */
+   struct avm_pa_vpid_stats         slow_stats;
+   struct avm_pa_traffic_stats      slow_sw_stats[AVM_PA_MAX_PRIOS];
+   struct avm_pa_traffic_stats      ingress_slow_sw_stats[AVM_PA_MAX_PRIOS];
 };
 
 /**
@@ -260,21 +272,6 @@ struct avm_pa_vpid *avm_pa_vpid_get_vpid(avm_vpid_handle vpid_handle);
  * @return 1 if the vpid_handle was removed, otherwise 0. @see kref_put()
  */
 int avm_pa_vpid_put(avm_vpid_handle vpid_handle);
-
-/**
- * @internal
- * Perform fragmentation on skb according to the egress MTU.
- *
- * Returns a list of skbs or the original skb if fragmentation
- * isn't necessary.
- *
- * @param egress egress pid
- * @param skb the packet
- *
- * @return the (new) packet list ready to transmit, or NULL if an error occured
- *
- */
-struct sk_buff *avm_pa_fragment(struct avm_pa_egress *egress, struct sk_buff *skb);
 
 #ifdef CONFIG_PROC_FS
 
@@ -351,7 +348,7 @@ struct avm_pa_l2tp {
    u16 hdr_len; /* includes optional cookie, l2specific length and pad (all optional) */
 };
 
-#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 256 : 16)
+#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 40 : 10)
 
 /**
  * @internal
@@ -384,27 +381,7 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
    return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
 }
 
-enum avm_pa_session_flags {
-   PA_S_FLUSHED,
-   PA_S_IN_HW,
-   PA_S_NO_HW,
-   PA_S_ROUTED,
-   PA_S_REALTIME,
-   PA_S_PRIOACK_CHECK,
-   PA_S_PRIOACK_DONE,
-   PA_S_PRIOACK_ACK,
-};
-
-
 /* ------------------------------------------------------------------------ */
-
-/**
- * @internal
- * reset session groups in skb
- *
- * @param skb the paket
- */
-void avm_pa_skb_sg_reset(struct sk_buff *skb);
 
 /**
  * @internal
@@ -474,21 +451,14 @@ void avm_pa_sg_exit(void);
 
 /* ------------------------------------------------------------------------ */
 
-int avm_pa_netdev_init(void);
-
-/* ------------------------------------------------------------------------ */
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 32)
+int kstrtol(const char *s, unsigned int base, long *res);
+int kstrtoul(const char *s, unsigned int base, unsigned long *res);
+#endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define file_inode(file) (file->f_path.dentry->d_inode)
 #define PDE_DATA(_inode) (PDE(_inode)->data)
-static inline void kfree_skb_list(struct sk_buff *skb)
-{
-   while (skb) {
-      struct sk_buff *nskb = skb->next;
-      kfree_skb(skb);
-      skb = nskb;
-   }
-}
 #endif
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
@@ -501,7 +471,7 @@ static inline void kfree_skb_list(struct sk_buff *skb)
 #endif
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 178)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0)
 /**
  * hlist_add_tail_rcu
  * @n: the element to add to the hash list.
@@ -609,39 +579,6 @@ static inline int ktime_compare(const ktime_t cmp1, const ktime_t cmp2)
 #endif
 #define ktime_after(cmp1, cmp2) (ktime_compare(cmp1, cmp2) > 0)
 #define ktime_before(cmp1, cmp2) (ktime_compare(cmp1, cmp2) < 0)
-#endif
-
-/* See mainline commit>
- * commit ed067d4a859f linux/kernel.h: Add ALIGN_DOWN macro
- *
- * But older kernels like 4.9 contain the macro as well.
- */
-#ifndef ALIGN_DOWN
-#define ALIGN_DOWN(x, a)       __ALIGN_KERNEL((x) - ((a) - 1), (a))
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
-/* See mainline commits:
- * commit 97a32539b956 proc: convert everything to "struct proc_ops"
- * commit d56c0d45f0e2 proc: decouple proc from VFS with "struct proc_ops"
- *
- * proc_ops replaces file_operations and must be passed to proc_* interfaces.
- */
-struct proc_ops {
-#define proc_open    _fops.open
-#define proc_read    _fops.read
-#define proc_write   _fops.write
-#define proc_lseek   _fops.llseek
-#define proc_release _fops.release
-	struct file_operations _fops;
-};
-
-#define proc_create_data(name, mode, proc_dir, proc_ops, data) \
-	proc_create_data(name, mode, proc_dir, &(proc_ops)->_fops, data)
-
-#define proc_create(name, mode, proc_dir, proc_ops) \
-	proc_create(name, mode, proc_dir, &(proc_ops)->_fops)
-
 #endif
 
 #endif /* _LINUX_AVM_PA_INTERN */

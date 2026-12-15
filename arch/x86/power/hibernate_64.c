@@ -21,23 +21,23 @@
 #include <asm/suspend.h>
 
 /* Defined in hibernate_asm_64.S */
-extern asmlinkage __visible int restore_image(void);
+extern int restore_image(void);
 
 /*
  * Address to jump to in the last phase of restore in order to get to the image
  * kernel's text (this value is passed in the image header).
  */
-unsigned long restore_jump_address __visible;
+unsigned long restore_jump_address;
 
 /*
  * Value of the cr3 register from before the hibernation (this value is passed
  * in the image header).
  */
-unsigned long restore_cr3 __visible;
+unsigned long restore_cr3;
 
-pgd_t *temp_level4_pgt __visible;
+pgd_t *temp_level4_pgt;
 
-void *relocated_restore_code __visible;
+void *relocated_restore_code;
 
 static void *alloc_pgt_page(void *context)
 {
@@ -78,7 +78,7 @@ static int set_up_temporary_mappings(void)
 	return 0;
 }
 
-asmlinkage int swsusp_arch_resume(void)
+int swsusp_arch_resume(void)
 {
 	int error;
 
