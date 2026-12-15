@@ -102,6 +102,7 @@ obj-$(CONFIG_TRACEPOINTS) += trace/
 obj-$(CONFIG_IRQ_WORK) += irq_work.o
 obj-$(CONFIG_CPU_PM) += cpu_pm.o
 obj-$(CONFIG_BPF) += bpf/
+obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += env.o
 
 obj-$(CONFIG_PERF_EVENTS) += events/
 
@@ -114,8 +115,6 @@ obj-$(CONFIG_TORTURE_TEST) += torture.o
 obj-$(CONFIG_MEMBARRIER) += membarrier.o
 
 obj-$(CONFIG_HAS_IOMEM) += memremap.o
-
-obj-$(CONFIG_HW_MUTEXES) += hwmutex.o
 
 $(obj)/configs.o: $(obj)/config_data.h
 

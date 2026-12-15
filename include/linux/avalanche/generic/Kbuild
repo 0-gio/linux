@@ -1,6 +1,0 @@
-destination-y := include/linux/avalanche/generic/
-header-y += avalanche_pp_api.h
-header-y += avalanche_pdsp_api.h
-header-y += gpio_mrpc_api.h
-header-y += modphy_mrpc_api.h
-header-y += _tistdtypes.h

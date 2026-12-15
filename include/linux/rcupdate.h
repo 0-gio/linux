@@ -470,7 +470,7 @@ static inline void init_rcu_head_on_stack(struct rcu_head *head)
 {
 }
 
-static inline void destroy_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
+static inline void destroy_rcu_head_on_stack(struct rcu_head *head)
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */

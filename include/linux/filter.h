@@ -653,7 +653,7 @@ static inline bool bpf_jit_blinding_enabled(void)
 	return true;
 }
 #else
-static inline void bpf_jit_compile(struct bpf_prog __always_unused *fp)
+static inline void bpf_jit_compile(struct bpf_prog *fp)
 {
 }
 

@@ -18,7 +18,6 @@
 #include <linux/times.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
-#include <linux/ti_hil.h>
 #include <linux/jhash.h>
 #include <linux/random.h>
 #include <linux/slab.h>
@@ -27,8 +26,8 @@
 #include <linux/if_vlan.h>
 #include <net/switchdev.h>
 #include "br_private.h"
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-static int fdb_insert_cnt = 0;
+#ifdef CONFIG_PPA
+#include <net/ppa/ppa_api.h>
 #endif
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
@@ -152,6 +151,10 @@ static void fdb_del_external_learn(struct net_bridge_fdb_entry *f)
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
+#ifdef CONFIG_PPA
+	if (ppa_hook_bridge_entry_delete_fn)
+		ppa_hook_bridge_entry_delete_fn(f->addr.addr, br->dev, 0);
+#endif
 	if (f->is_static)
 		fdb_del_hw_addr(br, f->addr.addr);
 
@@ -161,11 +164,6 @@ static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
 	call_rcu(&f->rcu, fdb_rcu_free);
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-	if (fdb_insert_cnt >= 1) {
-		fdb_insert_cnt--;
-	}
-#endif
 }
 
 /* Delete a local entry if no other port had the same address. */
@@ -313,22 +311,23 @@ void br_fdb_cleanup(unsigned long _data)
 
 		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
 			unsigned long this_timer;
+#ifdef CONFIG_PPA
+			if (ppa_hook_bridge_entry_hit_time_fn &&
+			    !f->is_local) {
+				unsigned int last_hit_time;
+				if (ppa_hook_bridge_entry_hit_time_fn(f->addr.addr, br->dev,
+								      &last_hit_time) ==
+				    PPA_HIT)
+					f->updated = last_hit_time * HZ;
+			}
+#endif
 			if (f->is_static)
 				continue;
 			if (f->added_by_external_learn)
 				continue;
 			this_timer = f->updated + delay;
 			if (time_before_eq(this_timer, jiffies))
-			{
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-                if(!f->is_local)
-                    ti_hil_pp_event(TI_BRIDGE_FDB_DELETED, (void*)f);
-                if (!(f->ti_pp_fdb_status & TI_PP_FDB_ACTIVE))
 				fdb_delete(br, f);
-#else
-                    fdb_delete(br, f);
-#endif
-			}
 			else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
@@ -522,12 +521,6 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 {
 	struct net_bridge_fdb_entry *fdb;
 
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-    if (fdb_insert_cnt >= CONFIG_INTEL_MAX_BRIDGE_MACS) {
-        printk(KERN_WARNING "\n fdb_create reached max bridge macs limit \n");
-		return 0;
-    }
-#endif
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
@@ -538,17 +531,7 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->added_by_user = 0;
 		fdb->added_by_external_learn = 0;
 		fdb->updated = fdb->used = jiffies;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-        fdb->ti_pp_fdb_status = TI_PP_FDB_INACTIVE;
-#endif
 		hlist_add_head_rcu(&fdb->hlist, head);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-        if (!fdb->is_local)
-            ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
-#endif
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-        fdb_insert_cnt++;
-#endif
 	}
 	return fdb;
 }
@@ -627,8 +610,13 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 				fdb_modified = true;
 			}
 			fdb->updated = jiffies;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-			ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
+#ifdef CONFIG_PPA
+			if (ppa_hook_bridge_entry_add_fn &&
+			    source->dev)
+				ppa_hook_bridge_entry_add_fn(
+					(unsigned char *)addr,
+					br->dev, source->dev,
+					PPA_F_BRIDGE_ACCEL_MODE);
 #endif
 			if (unlikely(added_by_user))
 				fdb->added_by_user = 1;
@@ -648,6 +636,12 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		/* else  we lose race and someone else inserts
 		 * it first, don't bother updating
 		 */
+#ifdef CONFIG_PPA
+		if (ppa_hook_bridge_entry_add_fn && source->dev)
+			ppa_hook_bridge_entry_add_fn(
+				(unsigned char *)addr, br->dev,
+				source->dev, 0);
+#endif
 		spin_unlock(&br->hash_lock);
 	}
 }
@@ -1028,31 +1022,6 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 	return err;
 }
 
-#ifdef CONFIG_DIRECTCONNECT_DP_API
-/* named ppa for compatability with UGW, only used in DC_DP*/
-int ppa_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
-{
-       struct net_bridge_port *p;
-       int err;
-
-       if (!dev || !addr){
-               return -EINVAL;
-       }
-
-       p = br_port_get_rcu(dev);
-       if (!p) {
-               pr_info("bridge: %s not a bridge port\n",
-                       dev->name);
-               return -EINVAL;
-       }
-
-       err = __br_fdb_delete(p, addr, 0);
-
-       return err;
-}
-EXPORT_SYMBOL(ppa_br_fdb_delete);
-#endif
-
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 		  struct net_device *dev,
@@ -1110,6 +1079,32 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 out:
 	return err;
 }
+
+#if IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
+int dc_dp_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
+{
+	struct net_bridge_port *p;
+	int err = 0;
+
+	if (!dev)
+		return -EINVAL;
+
+	p = br_port_get_rcu(dev);
+	if (!p) {
+		pr_info("bridge: %s not a bridge port\n",
+			dev->name);
+		return -EINVAL;
+	}
+
+	if (addr)
+		err = __br_fdb_delete(p, addr, 0);
+	else
+		br_fdb_delete_by_port(p->br, p, 0, 0);
+
+	return err;
+}
+EXPORT_SYMBOL(dc_dp_br_fdb_delete);
+#endif
 
 int br_fdb_sync_static(struct net_bridge *br, struct net_bridge_port *p)
 {
@@ -1224,3 +1219,31 @@ int br_fdb_external_learn_del(struct net_bridge *br, struct net_bridge_port *p,
 
 	return err;
 }
+
+#if ((defined(CONFIG_PPA_API) && CONFIG_PPA_API) || \
+     (defined(CONFIG_PPA_API_MODULE) && CONFIG_PPA_API_MODULE))
+int ppa_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
+{
+	struct net_bridge_port *p;
+	int err = 0;
+
+	if (!dev) {
+		return -EINVAL;
+	}
+
+	p = br_port_get_rcu(dev);
+	if (!p) {
+		pr_info("bridge: %s not a bridge port\n",
+			dev->name);
+		return -EINVAL;
+	}
+
+	if (addr)
+		err = __br_fdb_delete(p, addr, 0);
+	else
+		br_fdb_delete_by_port(p->br, p, 1);
+
+	return err;
+}
+EXPORT_SYMBOL(ppa_br_fdb_delete);
+#endif

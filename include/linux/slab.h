@@ -26,15 +26,9 @@
 #define SLAB_HWCACHE_ALIGN	0x00002000UL	/* Align objs on cache lines */
 #define SLAB_CACHE_DMA		0x00004000UL	/* Use GFP_DMA memory */
 #define SLAB_STORE_USER		0x00010000UL	/* DEBUG: Store the last owner for bug hunting */
+#define SLAB_STORE_USER_LITE	0x00020000UL	/* AVM: need for slab_allocator usage */
 #define SLAB_PANIC		0x00040000UL	/* Panic if kmem_cache_create() fails */
-
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-#define SLAB_STORE_USER_AND_TIME		0x00020000UL	/* DEBUG_SLAB_AVM_LITE: Store the last owner for oom-analyzing */
-
-#if defined(CONFIG_DEBUG_SLAB)
-#error conflict DEBUG_SLAB versus DEBUG_SLAB_AVM_LITE
-#endif
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#define SLAB_PANIC_CORRUPTION	0x00080000UL	/* Panic if alloc/free consistency check fails */
 /*
  * SLAB_DESTROY_BY_RCU - **WARNING** READ THIS!
  *
@@ -362,12 +356,12 @@ static __always_inline void kfree_bulk(size_t size, void **p)
 void *__kmalloc_node(size_t size, gfp_t flags, int node) __assume_kmalloc_alignment __malloc;
 void *kmem_cache_alloc_node(struct kmem_cache *, gfp_t flags, int node) __assume_slab_alignment __malloc;
 #else
-static __always_inline void *__kmalloc_node(size_t size, gfp_t flags, int node __maybe_unused)
+static __always_inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
 {
 	return __kmalloc(size, flags);
 }
 
-static __always_inline void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node __maybe_unused)
+static __always_inline void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node)
 {
 	return kmem_cache_alloc(s, flags);
 }
@@ -384,7 +378,7 @@ extern void *kmem_cache_alloc_node_trace(struct kmem_cache *s,
 static __always_inline void *
 kmem_cache_alloc_node_trace(struct kmem_cache *s,
 			      gfp_t gfpflags,
-			      int node __maybe_unused, size_t size)
+			      int node, size_t size)
 {
 	return kmem_cache_alloc_trace(s, gfpflags, size);
 }
@@ -664,6 +658,13 @@ int slab_dead_cpu(unsigned int cpu);
 #else
 #define slab_prepare_cpu	NULL
 #define slab_dead_cpu		NULL
+#endif
+
+#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
+void kmem_cache_list_all_objects(struct kmem_cache *s, void *ref,
+				 int (*object_pointer)(void *ref, void *p));
+
+unsigned int kmem_cache_active_objects(struct kmem_cache *s);
 #endif
 
 #endif	/* _LINUX_SLAB_H */

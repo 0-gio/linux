@@ -32,7 +32,7 @@ struct user_struct;
 struct writeback_control;
 struct bdi_writeback;
 
-#if defined(CONFIG_AVM_PAGE_TRACE) 
+#if defined(CONFIG_AVM_PAGE_TRACE)
 unsigned long avm_get_page_current_pc(struct page *page);
 void avm_set_page_current_pc(struct page *page, unsigned long pc);
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
@@ -571,7 +571,14 @@ void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
 
-void split_page(struct page *page, unsigned int order);
+
+void __split_page(struct page *page, unsigned int order , unsigned long pc);
+
+#if defined(CONFIG_AVM_PAGE_TRACE)
+#define split_page(page, order)	__split_page(page, order, _RET_IP_)
+#else
+#define split_page(page, order)	__split_page(page, order, 0)
+#endif
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -823,7 +830,7 @@ static inline int page_zone_id(struct page *page)
 	return (page->flags >> ZONEID_PGSHIFT) & ZONEID_MASK;
 }
 
-static inline int zone_to_nid(struct zone *zone __maybe_unused)
+static inline int zone_to_nid(struct zone *zone)
 {
 #ifdef CONFIG_NUMA
 	return zone->node;
@@ -1560,8 +1567,8 @@ static inline pte_t *get_locked_pte(struct mm_struct *mm, unsigned long addr,
 }
 
 #ifdef __PAGETABLE_PUD_FOLDED
-static inline int __pud_alloc(struct mm_struct *mm __maybe_unused, pgd_t *pgd __maybe_unused,
-						unsigned long address __maybe_unused)
+static inline int __pud_alloc(struct mm_struct *mm, pgd_t *pgd,
+						unsigned long address)
 {
 	return 0;
 }
@@ -1570,9 +1577,8 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #if defined(__PAGETABLE_PMD_FOLDED) || !defined(CONFIG_MMU)
-static inline int __pmd_alloc(struct mm_struct __always_unused *mm,
-						pud_t __always_unused *pud,
-						unsigned long __always_unused address)
+static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
+						unsigned long address)
 {
 	return 0;
 }
@@ -2141,7 +2147,12 @@ int write_one_page(struct page *page, int wait);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#define VM_MAX_READAHEAD	128	/* kbytes */
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20160420 AVM/WK larger USB storage transfers for more speed */
+	#define VM_MAX_READAHEAD	512	/* kbytes */
+#else
+	#define VM_MAX_READAHEAD	128	/* kbytes */
+#endif
 #define VM_MIN_READAHEAD	16	/* kbytes (includes current page) */
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,
@@ -2336,12 +2347,9 @@ extern bool kernel_page_present(struct page *page);
 #endif	/* CONFIG_HIBERNATION */
 #else	/* CONFIG_DEBUG_PAGEALLOC */
 static inline void
-kernel_map_pages(struct page *page __maybe_unused, int numpages __maybe_unused, int enable __maybe_unused) {}
+kernel_map_pages(struct page *page, int numpages, int enable) {}
 #ifdef CONFIG_HIBERNATION
-static inline bool kernel_page_present(struct page __always_unused *page)
-{
-	return true;
-}
+static inline bool kernel_page_present(struct page *page) { return true; }
 #endif	/* CONFIG_HIBERNATION */
 static inline bool debug_pagealloc_enabled(void)
 {

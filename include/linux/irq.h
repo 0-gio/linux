@@ -493,7 +493,7 @@ extern int no_irq_affinity;
 #ifdef CONFIG_HARDIRQS_SW_RESEND
 int irq_set_parent(int irq, int parent_irq);
 #else
-static inline int irq_set_parent(int irq __maybe_unused, int parent_irq __maybe_unused)
+static inline int irq_set_parent(int irq, int parent_irq)
 {
 	return 0;
 }

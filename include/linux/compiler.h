@@ -367,6 +367,16 @@ unsigned long read_word_at_a_time(const void *addr)
 # define __deprecated		/* unimplemented */
 #endif
 
+/*
+ * The nonstring variable attribute specifies that an object or member
+ * declaration with type array of char, signed char, or unsigned char,
+ * or pointer to such a type is intended to store character arrays that
+ * do not necessarily contain a terminating NUL.
+ */
+#ifndef __nonstring
+#define __nonstring
+#endif
+
 #ifdef MODULE
 #define __deprecated_for_modules __deprecated
 #else
@@ -524,7 +534,8 @@ unsigned long read_word_at_a_time(const void *addr)
 # define __compiletime_error_fallback(condition) do { } while (0)
 #endif
 
-#define __compiletime_assert(condition, msg, prefix, suffix)		\
+#ifdef __OPTIMIZE__
+# define __compiletime_assert(condition, msg, prefix, suffix)		\
 	do {								\
 		bool __cond = !(condition);				\
 		extern void prefix ## suffix(void) __compiletime_error(msg); \
@@ -532,6 +543,9 @@ unsigned long read_word_at_a_time(const void *addr)
 			prefix ## suffix();				\
 		__compiletime_error_fallback(__cond);			\
 	} while (0)
+#else
+# define __compiletime_assert(condition, msg, prefix, suffix) do { } while (0)
+#endif
 
 #define _compiletime_assert(condition, msg, prefix, suffix) \
 	__compiletime_assert(condition, msg, prefix, suffix)
@@ -605,12 +619,4 @@ unsigned long read_word_at_a_time(const void *addr)
 # define __kprobes
 # define nokprobe_inline	inline
 #endif
-
-/*
- * Wrap a value that may be unused so that the compiler doesn't warn about it,
- * in a way that works with arbitrary expressions.  This generates no extra
- * code with optimization levels Os, O1 and better.
- */
-#define MAYBE_UNUSED_VALUE(v) ({ typeof(v) __u = (v); __u; })
-
 #endif /* __LINUX_COMPILER_H */

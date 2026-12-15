@@ -44,7 +44,7 @@
 #include "usb-wwan.h"
 
 
-/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+/*== 20170316 AVM/VGJ CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #define OPTION_USE_ID_PARAMS
 #ifdef OPTION_USE_ID_PARAMS
@@ -565,16 +565,6 @@ static void option_instat_callback(struct urb *urb);
 #define VIATELECOM_VENDOR_ID			0x15eb
 #define VIATELECOM_PRODUCT_CDS7			0x0001
 
-/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
-**== Use params instead of default tables ==*/
-#ifdef OPTION_USE_ID_PARAMS
-static struct usb_device_id option_ids[] = {
-	{ },				/* Optional parameter entry */
-	{ }					/* Terminating entry */
-};
-
-#else
-
 /* WeTelecom products */
 #define WETELECOM_VENDOR_ID			0x22de
 #define WETELECOM_PRODUCT_WMD200		0x6801
@@ -591,6 +581,15 @@ static struct usb_device_id option_ids[] = {
 #define RSVD(ifnum)	((BIT(ifnum) & 0xff) << 0)
 
 
+/*== 20170316 AVM/VGJ CHANGESET: Specific GSM Device ID ==
+**== Use params instead of default tables ==*/
+#ifdef OPTION_USE_ID_PARAMS
+static struct usb_device_id option_ids[] = {
+	{ },				/* Optional parameter entry */
+	{ }				/* Terminating entry */
+};
+
+#else
 static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COLT) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA) },
@@ -2061,9 +2060,9 @@ static struct usb_serial_driver * const serial_drivers[] = {
 	&option_1port_device, NULL
 };
 
-/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+/*== 20170316 AVM/VGJ CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
-#ifdef OPTION_USE_ID_PARAMS	
+#ifdef OPTION_USE_ID_PARAMS
 static int __init option_init(void)
 {
 	if (vendor > 0 && product > 0) {
@@ -2083,13 +2082,10 @@ static void __exit option_exit(void)
 module_init(option_init);
 module_exit(option_exit);
 
-#define RSVD(ifnum)  0
-#define NCTRL(ifnum) 0
-
 #else
 module_usb_serial_driver(serial_drivers, option_ids);
-#endif
 
+#endif
 static int option_probe(struct usb_serial *serial,
 			const struct usb_device_id *id)
 {
@@ -2102,11 +2098,19 @@ static int option_probe(struct usb_serial *serial,
 	if (iface_desc->bInterfaceClass == 0x08)
 		return -ENODEV;
 
-/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+	/*
+	 * Don't bind reserved interfaces (like network ones) which often have
+	 * the same class/subclass/protocol as the serial interfaces.  Look at
+	 * the Windows driver .INF files for reserved interface numbers.
+	 */
+	if (device_flags & RSVD(iface_desc->bInterfaceNumber))
+		return -ENODEV;
+
+/*== 20170316 AVM/VGJ CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #ifdef OPTION_USE_ID_PARAMS
 	{
-	
+
 		struct usb_host_interface *host_iface = serial->interface->cur_altsetting;
 		struct usb_endpoint_descriptor *endpoint;
 		int num_bulk_out=0;
@@ -2131,13 +2135,6 @@ static int option_probe(struct usb_serial *serial,
 	}
 #endif
 
-	/*
-	 * Don't bind reserved interfaces (like network ones) which often have
-	 * the same class/subclass/protocol as the serial interfaces.  Look at
-	 * the Windows driver .INF files for reserved interface numbers.
-	 */
-	if (device_flags & RSVD(iface_desc->bInterfaceNumber))
-		return -ENODEV;
 	/*
 	 * Don't bind network interface on Samsung GT-B3730, it is handled by
 	 * a separate module.

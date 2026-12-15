@@ -12,10 +12,6 @@
  * published by the Free Software Foundation.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/types.h>
@@ -40,6 +36,7 @@
 #include <linux/mm.h>
 #include <linux/nsproxy.h>
 #include <linux/rculist_nulls.h>
+
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
@@ -60,15 +57,9 @@
 #include <net/netfilter/nf_nat_helper.h>
 #include <net/netns/hash.h>
 
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-#include <linux/ti_hil.h>
-#endif /* CONFIG_TI_PACKET_PROCESSOR and CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL */
-
 #define NF_CONNTRACK_VERSION	"0.5.0"
-/*Some random value to indicate that the delete is due to CT timeout.
- *this is required to differentiate conntrack_flush related delete.
- */
-#define DEATH_BY_TIMEOUT 11
+
+#undef LTQ_IP_CONNTRACK_REPLACEMENT
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
@@ -498,36 +489,27 @@ bool nf_ct_delete(struct nf_conn *ct, u32 portid, int report)
 {
 	struct nf_conn_tstamp *tstamp;
 
-		/*PP on ATOM specific conntrack ti_hil_pp_event has to go in here */
-			/*go ahead and clear the ct record */
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-		   ti_hil_pp_event (TI_CT_DEATH_BY_TIMEOUT, (void *)ct);
-		   if ((ct->ti_pp_status_flag & TI_PP_KILL_CONNTRACK) == 0)
-			   return false;  /* HIL Profile took over... */
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+	if (test_and_set_bit(IPS_DYING_BIT, &ct->status))
+		return false;
 
-		   if (test_and_set_bit(IPS_DYING_BIT, &ct->status))
-			   return false;
+	tstamp = nf_conn_tstamp_find(ct);
+	if (tstamp && tstamp->stop == 0)
+		tstamp->stop = ktime_get_real_ns();
 
-		   tstamp = nf_conn_tstamp_find(ct);
-		   if (tstamp && tstamp->stop == 0)
-			   tstamp->stop = ktime_get_real_ns();
+	if (nf_conntrack_event_report(IPCT_DESTROY, ct,
+				    portid, report) < 0) {
+		/* destroy event was not delivered. nf_ct_put will
+		 * be done by event cache worker on redelivery.
+		 */
+		nf_ct_delete_from_lists(ct);
+		nf_conntrack_ecache_delayed_work(nf_ct_net(ct));
+		return false;
+	}
 
-		   if (nf_conntrack_event_report(IPCT_DESTROY, ct,
-						 portid, ((report != DEATH_BY_TIMEOUT) ? (report) : 0)) < 0) {
-			   /* destroy event was not delivered. nf_ct_put will
-			    * be done by event cache worker on redelivery.
-			    */
-			   nf_ct_delete_from_lists(ct);
-			   nf_conntrack_ecache_delayed_work(nf_ct_net(ct));
-			   return false;
-		   }
-
-		   nf_conntrack_ecache_work(nf_ct_net(ct));
-		   nf_ct_delete_from_lists(ct);
-		   nf_ct_put(ct);
-		   return true;
-
+	nf_conntrack_ecache_work(nf_ct_net(ct));
+	nf_ct_delete_from_lists(ct);
+	nf_ct_put(ct);
+	return true;
 }
 EXPORT_SYMBOL_GPL(nf_ct_delete);
 
@@ -947,8 +929,13 @@ EXPORT_SYMBOL_GPL(nf_conntrack_tuple_taken);
 
 /* There's a small race here where we may free a just-assured
    connection.  Too bad: we're in trouble anyway. */
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+static unsigned int early_drop_list(struct net *net,
+				    struct hlist_nulls_head *head, int force)
+#else
 static unsigned int early_drop_list(struct net *net,
 				    struct hlist_nulls_head *head)
+#endif
 {
 	struct nf_conntrack_tuple_hash *h;
 	struct hlist_nulls_node *n;
@@ -963,10 +950,23 @@ static unsigned int early_drop_list(struct net *net,
 			continue;
 		}
 
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+		if (!force) {
+			if (test_bit(IPS_ASSURED_BIT, &tmp->status) ||
+			    !net_eq(nf_ct_net(tmp), net) ||
+			    nf_ct_is_dying(tmp))
+				continue;
+		} else {
+			if (!net_eq(nf_ct_net(tmp), net) ||
+			    nf_ct_is_dying(tmp))
+				continue;
+		}
+#else
 		if (test_bit(IPS_ASSURED_BIT, &tmp->status) ||
 		    !net_eq(nf_ct_net(tmp), net) ||
 		    nf_ct_is_dying(tmp))
 			continue;
+#endif
 
 		if (!atomic_inc_not_zero(&tmp->ct_general.use))
 			continue;
@@ -978,10 +978,23 @@ static unsigned int early_drop_list(struct net *net,
 		 * already fired or someone else deleted it. Just drop ref
 		 * and move to next entry.
 		 */
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+		if (!force) {
+			if (net_eq(nf_ct_net(tmp), net) &&
+			    nf_ct_is_confirmed(tmp) &&
+			    nf_ct_delete(tmp, 0, 0))
+				drops++;
+		} else {
+			if (net_eq(nf_ct_net(tmp), net) &&
+			    nf_ct_delete(tmp, 0, 0))
+				drops++;
+		}
+#else
 		if (net_eq(nf_ct_net(tmp), net) &&
 		    nf_ct_is_confirmed(tmp) &&
 		    nf_ct_delete(tmp, 0, 0))
 			drops++;
+#endif
 
 		nf_ct_put(tmp);
 	}
@@ -992,6 +1005,11 @@ static unsigned int early_drop_list(struct net *net,
 static noinline int early_drop(struct net *net, unsigned int hash)
 {
 	unsigned int i, bucket;
+
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+	int recheck = 1;
+redo:
+#endif
 
 	for (i = 0; i < NF_CT_EVICTION_RANGE; i++) {
 		struct hlist_nulls_head *ct_hash;
@@ -1004,7 +1022,14 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 		else
 			bucket = (bucket + 1) % hsize;
 
-		drops = early_drop_list(net, &ct_hash[bucket]);
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+		if (!recheck)
+			drops = early_drop_list(net, &ct_hash[hash], 1);
+		else
+			drops = early_drop_list(net, &ct_hash[hash], 0);
+#else
+		drops = early_drop_list(net, &ct_hash[hash]);
+#endif
 		rcu_read_unlock();
 
 		if (drops) {
@@ -1012,7 +1037,12 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 			return true;
 		}
 	}
-
+#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
+	if (recheck) {
+		recheck = 0;
+		goto redo;
+	}
+#endif
 	return false;
 }
 
@@ -1123,7 +1153,7 @@ __nf_conntrack_alloc(struct net *net,
 	    unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
 		if (!early_drop(net, hash)) {
 			atomic_dec(&net->ct.count);
-			net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");
+			/*net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");*/
 			return ERR_PTR(-ENOMEM);
 		}
 	}
@@ -1137,7 +1167,6 @@ __nf_conntrack_alloc(struct net *net,
 		goto out;
 
 	spin_lock_init(&ct->lock);
-
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple = *orig;
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.pprev = NULL;
 	ct->tuplehash[IP_CT_DIR_REPLY].tuple = *repl;
@@ -1151,17 +1180,9 @@ __nf_conntrack_alloc(struct net *net,
 
 	nf_ct_zone_add(ct, zone);
 
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-	ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_IDLE;
-	ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle = TI_PP_SESSION_CT_IDLE;
-	ct->ti_pp_status_flag = 0;
-	ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_sessions_count = 0;
-	ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_sessions_count = 0;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
 	/* Because we use RCU lookups, we set ct_general.use to zero before
 	 * this is inserted in any list.
 	 */
-
 	atomic_set(&ct->ct_general.use, 0);
 	return ct;
 out:
@@ -1216,9 +1237,6 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 	struct nf_conn_timeout *timeout_ext;
 	struct nf_conntrack_zone tmp;
 	unsigned int *timeouts;
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-    struct ct_entry_created_t entry_info;
-#endif
 
 	if (!nf_ct_invert_tuple(&repl_tuple, tuple, l3proto, l4proto)) {
 		pr_debug("Can't invert tuple.\n");
@@ -1306,13 +1324,7 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 			exp->expectfn(ct, exp);
 		nf_ct_expect_put(exp);
 	}
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-    entry_info.skb = skb;
-    entry_info.ct = ct;
-    /* Generate an event indicating that a connection tracking
-       entry has been created. */
-    ti_hil_pp_event(TI_CT_ENTRY_CREATED, (void *)(&entry_info));
-#endif //CONFIG_TI_PACKET_PROCESSOR
+
 	return &ct->tuplehash[IP_CT_DIR_ORIGINAL];
 }
 
@@ -1451,13 +1463,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		goto out;
 	}
 
-#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
-	if (ct->ti_pp_status_flag & TI_PP_BYPASS)
-	{
-		TI_HIL_ADD_PP_INFO_FLAGS(skb, TI_HIL_PACKET_FLAG_PP_SESSION_ALG_BYPASS);
-	}
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
 	NF_CT_ASSERT(skb->nfct);
 
 	/* Decide what timeout policy we want to apply to this flow. */
@@ -1561,6 +1566,7 @@ bool nf_ct_kill_acct(struct nf_conn *ct,
 		     const struct sk_buff *skb)
 {
 	nf_ct_acct_update(ct, ctinfo, skb->len);
+
 	return nf_ct_delete(ct, 0, 0);
 }
 EXPORT_SYMBOL_GPL(nf_ct_kill_acct);

@@ -17,10 +17,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: [10/03/2016].
- * Changed/modified portions - Copyright © [2016], Intel Corporation.
- */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -69,10 +65,6 @@
 #include <linux/atomic.h>
 
 #include "l2tp_core.h"
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #define L2TP_DRV_VERSION	"V2.0"
 
@@ -320,11 +312,6 @@ int l2tp_session_register(struct l2tp_session *session,
 	} else {
 		l2tp_tunnel_inc_refcount(tunnel);
 	}
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if ((tunnel->version == L2TP_HDR_VER_3) && (!session->send_seq))
-		ti_hil_pp_event (TI_L2TP_ENTRY_CREATED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	hlist_add_head(&session->hlist, head);
 	write_unlock_bh(&tunnel->hlist_lock);
@@ -1674,11 +1661,6 @@ int l2tp_session_delete(struct l2tp_session *session)
 	if (test_and_set_bit(0, &session->dead))
 		return 0;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* For L2TPv3 - Generate the HIL Event indicating that the L2TPv3 session has been deleted. */
-	if (session->tunnel->version == L2TP_HDR_VER_3)
-		ti_hil_pp_event (TI_L2TP_ENTRY_DELETED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
 	__l2tp_session_unhash(session);
 	l2tp_session_queue_purge(session);
 	if (session->session_close != NULL)

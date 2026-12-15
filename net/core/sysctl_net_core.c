@@ -530,9 +530,8 @@ static __net_exit void sysctl_core_net_exit(struct net *net)
 
 	tbl = net->core.sysctl_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->core.sysctl_hdr);
-
-	if (tbl != netns_core_table)
-		kfree(tbl);
+	BUG_ON(tbl == netns_core_table);
+	kfree(tbl);
 }
 
 static __net_initdata struct pernet_operations sysctl_core_ops = {

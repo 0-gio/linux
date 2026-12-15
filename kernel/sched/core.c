@@ -75,6 +75,9 @@
 #include <linux/compiler.h>
 #include <linux/frame.h>
 #include <linux/prefetch.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 #include <asm/switch_to.h>
 #include <asm/tlb.h>
@@ -90,9 +93,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 DEFINE_MUTEX(sched_domains_mutex);
 DEFINE_PER_CPU_SHARED_ALIGNED(struct rq, runqueues);
@@ -2771,7 +2771,7 @@ static struct rq *finish_task_switch(struct task_struct *prev)
 	prev_state = prev->state;
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_sched();
-#endif
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	vtime_task_switch(prev);
 	perf_event_task_sched_in(prev, current);
 	finish_lock_switch(rq, prev);
@@ -3219,12 +3219,6 @@ static noinline void __schedule_bug(struct task_struct *prev)
 	if (oops_in_progress)
 		return;
 
-	if (IS_ENABLED(CONFIG_AVM_PRINTK)) {
-		console_verbose();
-		if (IS_ENABLED(CONFIG_PRINTK))
-			printk_avm_console_bend(0); /* force serial-output */
-	}
-
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
 
@@ -3243,14 +3237,6 @@ static noinline void __schedule_bug(struct task_struct *prev)
 
 	dump_stack();
 	add_taint(TAINT_WARN, LOCKDEP_STILL_OK);
-
-	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
-		if (IS_ENABLED(CONFIG_SMP))
-			BUG();
-		else
-			panic("BUG: scheduling while atomic: %s/%d/0x%08x\n",
-			      prev->comm, prev->pid, preempt_count());
-	}
 }
 
 /*
@@ -7785,7 +7771,8 @@ void ___might_sleep(const char *file, int line, int preempt_offset)
 
 	rcu_sleep_check(); /* WARN_ON_ONCE() by default, no rate limit reqd. */
 	if ((preempt_count_equals(preempt_offset) && !irqs_disabled() &&
-	     !is_idle_task(current)) || system_state != SYSTEM_RUNNING)
+	     !is_idle_task(current)) ||
+	    system_state != SYSTEM_RUNNING || oops_in_progress)
 		return;
 	if (time_before(jiffies, prev_jiffy + HZ) && prev_jiffy)
 		return;

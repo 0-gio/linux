@@ -478,12 +478,6 @@ static void __init mm_init(void)
 	kaiser_init();
 }
 
-static void avm_reset_console(void)
-{
-	if (IS_ENABLED(CONFIG_AVM_KERNEL))
-		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
-}
-
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -498,7 +492,6 @@ asmlinkage __visible void __init start_kernel(void)
 	 */
 	boot_init_stack_canary();
 
-	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();

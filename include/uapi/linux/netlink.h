@@ -30,9 +30,6 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
-/* Added definition for netlink socket to notify about defensive states switching. */
-#define NETLINK_DDH_NOTIFICATIONS 22
-
 #define MAX_LINKS 32		
 
 struct sockaddr_nl {

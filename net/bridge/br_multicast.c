@@ -35,7 +35,6 @@
 
 #include "br_private.h"
 
-
 static void br_multicast_start_querier(struct net_bridge *br,
 				       struct bridge_mcast_own_query *query);
 static void br_multicast_add_router(struct net_bridge *br,
@@ -229,14 +228,6 @@ void br_multicast_free_pg(struct rcu_head *head)
 	kfree(p);
 }
 
-/* must be called under the bridge's multicast lock */
-void br_multicast_delete_pg(struct net_bridge_port_group *p)
-{
-	hlist_del_init(&p->mglist);
-	del_timer(&p->timer);
-	call_rcu_bh(&p->rcu, br_multicast_free_pg);
-}
-
 static void br_multicast_free_group(struct rcu_head *head)
 {
 	struct net_bridge_mdb_entry *mp =
@@ -292,9 +283,11 @@ static void br_multicast_del_pg(struct net_bridge *br,
 			continue;
 
 		rcu_assign_pointer(*pp, p->next);
-		br_multicast_delete_pg(p);
+		hlist_del_init(&p->mglist);
+		del_timer(&p->timer);
 		br_mdb_notify(br->dev, p->port, &pg->addr, RTM_DELMDB,
 			      p->flags);
+		call_rcu_bh(&p->rcu, br_multicast_free_pg);
 
 		if (!mp->ports && !mp->mglist &&
 		    netif_running(br->dev))
@@ -1547,7 +1540,9 @@ br_multicast_leave_group(struct net_bridge *br,
 				break;
 
 			rcu_assign_pointer(*pp, p->next);
-			br_multicast_delete_pg(p);
+			hlist_del_init(&p->mglist);
+			del_timer(&p->timer);
+			call_rcu_bh(&p->rcu, br_multicast_free_pg);
 			br_mdb_notify(br->dev, port, group, RTM_DELMDB,
 				      p->flags);
 
@@ -1606,7 +1601,6 @@ br_multicast_leave_group(struct net_bridge *br,
 	     p = mlock_dereference(p->next, br)) {
 		if (p->port != port)
 			continue;
-
 
 		if (!hlist_unhashed(&p->mglist) &&
 		    (timer_pending(&p->timer) ?
@@ -1708,23 +1702,7 @@ static int br_multicast_ipv4_rcv(struct net_bridge *br,
 	struct sk_buff *skb_trimmed = NULL;
 	const unsigned char *src;
 	struct igmphdr *ih;
-	struct iphdr *iph;
 	int err;
-
-	iph = ip_hdr(skb);
-
-	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl))) {
-		/* Dear Apple, Inc.
-		 * Please fix those stupid iPads sending IGMP packets with bad ip
-		 * checksum. The checksum appears to be only calculated across the first
-		 * 20 bytes (without RA option). As of this writing, this applies to
-		 * iOS 9.1. We have this workaround but we'd feel better without.
-		 * TMA 2015/11/25 */
-		if (iph->ihl > 5 && iph->protocol == IPPROTO_IGMP && ip_fast_csum((u8 *)iph, 5) == 0)
-			ip_send_check(iph);
-		else
-			return -EINVAL;
-	}
 
 	err = ip_mc_check_igmp(skb, &skb_trimmed);
 

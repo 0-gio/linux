@@ -538,27 +538,27 @@ static inline void dma_descriptor_unmap(struct dma_async_tx_descriptor *tx)
 }
 
 #ifndef CONFIG_ASYNC_TX_ENABLE_CHANNEL_SWITCH
-static inline void txd_lock(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline void txd_lock(struct dma_async_tx_descriptor *txd)
 {
 }
-static inline void txd_unlock(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline void txd_unlock(struct dma_async_tx_descriptor *txd)
 {
 }
-static inline void txd_chain(struct dma_async_tx_descriptor *txd __maybe_unused, struct dma_async_tx_descriptor *next __maybe_unused)
+static inline void txd_chain(struct dma_async_tx_descriptor *txd, struct dma_async_tx_descriptor *next)
 {
 	BUG();
 }
-static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd)
 {
 }
-static inline void txd_clear_next(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline void txd_clear_next(struct dma_async_tx_descriptor *txd)
 {
 }
-static inline struct dma_async_tx_descriptor *txd_next(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline struct dma_async_tx_descriptor *txd_next(struct dma_async_tx_descriptor *txd)
 {
 	return NULL;
 }
-static inline struct dma_async_tx_descriptor *txd_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline struct dma_async_tx_descriptor *txd_parent(struct dma_async_tx_descriptor *txd)
 {
 	return NULL;
 }
@@ -1171,7 +1171,7 @@ static inline void async_dmaengine_put(void)
 {
 }
 static inline struct dma_chan *
-async_dma_find_channel(enum dma_transaction_type type __maybe_unused)
+async_dma_find_channel(enum dma_transaction_type type)
 {
 	return NULL;
 }

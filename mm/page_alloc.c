@@ -70,10 +70,6 @@
 #include <asm/div64.h>
 #include "internal.h"
 
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif
-
 /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
 static DEFINE_MUTEX(pcp_batch_high_lock);
 #define MIN_PERCPU_PAGELIST_FRACTION	(8)
@@ -2522,12 +2518,9 @@ void free_hot_cold_page_list(struct list_head *list, bool cold)
  * Note: this is probably too low level an operation for use in drivers.
  * Please consult with lkml before using this in your driver.
  */
-void split_page(struct page *page, unsigned int order)
+void __split_page(struct page *page, unsigned int order, unsigned long pc)
 {
 	int i;
-#if defined(CONFIG_AVM_PAGE_TRACE)
-    unsigned long current_pc = avm_get_page_current_pc(page);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 
 	VM_BUG_ON_PAGE(PageCompound(page), page);
 	VM_BUG_ON_PAGE(!page_count(page), page);
@@ -2538,17 +2531,20 @@ void split_page(struct page *page, unsigned int order)
 	 * otherwise free the whole shadow.
 	 */
 	if (kmemcheck_page_is_tracked(page))
-		split_page(virt_to_page(page[0].shadow), order);
+		__split_page(virt_to_page(page[0].shadow), order , pc);
+#endif
+#if defined(CONFIG_AVM_PAGE_TRACE)
+	avm_set_page_current_pc(page, pc);
 #endif
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 #if defined(CONFIG_AVM_PAGE_TRACE)
-		avm_set_page_current_pc(page + i, current_pc);
+		avm_set_page_current_pc(page + i, pc);
 #endif
 	}
 	split_page_owner(page, order);
 }
-EXPORT_SYMBOL_GPL(split_page);
+EXPORT_SYMBOL_GPL(__split_page);
 
 int __isolate_free_page(struct page *page, unsigned int order)
 {
@@ -3770,9 +3766,9 @@ struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
 			struct zonelist *zonelist, nodemask_t *nodemask
 #if defined(CONFIG_AVM_PAGE_TRACE)
-            , unsigned long pc
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
-            )
+			, unsigned long pc
+#endif
+	)
 {
 	struct page *page;
 	unsigned int alloc_flags = ALLOC_WMARK_LOW;
@@ -3864,11 +3860,9 @@ out:
 		kmemcheck_pagealloc_alloc(page, order, gfp_mask);
 
 	trace_mm_page_alloc(page, order, alloc_mask, ac.migratetype);
-
 #if defined(CONFIG_AVM_PAGE_TRACE)
-    	if (likely(page)) {
-        	avm_set_page_current_pc(page, pc);
-    	}
+	if (likely(page))
+		avm_set_page_current_pc(page, pc);
 #endif
 	return page;
 }
@@ -4021,13 +4015,13 @@ void __free_page_frag(void *addr)
 EXPORT_SYMBOL(__free_page_frag);
 
 static void *make_alloc_exact(unsigned long addr, unsigned int order,
-		size_t size)
+			      size_t size, unsigned long pc)
 {
 	if (addr) {
 		unsigned long alloc_end = addr + (PAGE_SIZE << order);
 		unsigned long used = addr + PAGE_ALIGN(size);
 
-		split_page(virt_to_page((void *)addr), order);
+		__split_page(virt_to_page((void *)addr), order, pc);
 		while (used < alloc_end) {
 			free_page(used);
 			used += PAGE_SIZE;
@@ -4055,7 +4049,7 @@ void *alloc_pages_exact(size_t size, gfp_t gfp_mask)
 	unsigned long addr;
 
 	addr = __get_free_pages(gfp_mask, order);
-	return make_alloc_exact(addr, order, size);
+	return make_alloc_exact(addr, order, size, _RET_IP_);
 }
 EXPORT_SYMBOL(alloc_pages_exact);
 
@@ -4075,7 +4069,7 @@ void * __meminit alloc_pages_exact_nid(int nid, size_t size, gfp_t gfp_mask)
 	struct page *p = alloc_pages_node(nid, gfp_mask, order);
 	if (!p)
 		return NULL;
-	return make_alloc_exact((unsigned long)page_address(p), order, size);
+	return make_alloc_exact((unsigned long)page_address(p), order, size, 0L);
 }
 
 /**
@@ -4316,32 +4310,7 @@ void show_free_areas(unsigned int filter)
 		for_each_online_cpu(cpu)
 			free_pcp += per_cpu_ptr(zone->pageset, cpu)->pcp.count;
 	}
-#if defined(CONFIG_AVM_ENHANCED) 
-    {
-    unsigned int sum_pages, v_mem;
-    sum_pages = global_page_state(NR_ACTIVE_ANON)+
-                global_page_state(NR_INACTIVE_ANON)+
-                global_page_state(NR_ISOLATED_ANON)+
-                global_page_state(NR_ACTIVE_FILE)+
-                global_page_state(NR_INACTIVE_FILE)+
-                global_page_state(NR_ISOLATED_FILE)+
-                global_page_state(NR_UNEVICTABLE)+
-                global_page_state(NR_FILE_DIRTY)+
-                global_page_state(NR_WRITEBACK)+
-                global_page_state(NR_UNSTABLE_NFS)+
-                global_page_state(NR_FREE_PAGES)+
-                global_page_state(NR_SLAB_RECLAIMABLE)+
-                global_page_state(NR_SLAB_UNRECLAIMABLE)+
-                global_page_state(NR_FILE_MAPPED)+
-                global_page_state(NR_SHMEM)+
-                global_page_state(NR_PAGETABLE)+
-                global_page_state(NR_BOUNCE)+
-                global_page_state(NR_FREE_CMA_PAGES);
-    v_mem = get_used_vmalloc_mem();
-	printk("global_page_sum %ukB(%u pages) + vmalloc-used = %ukB (%u pages)\n", sum_pages * 4, sum_pages, 
-            v_mem >> 10, v_mem >> PAGE_SHIFT);
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
 	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"
 		" active_file:%lu inactive_file:%lu isolated_file:%lu\n"
 		" unevictable:%lu dirty:%lu writeback:%lu unstable:%lu\n"

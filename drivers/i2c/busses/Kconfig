@@ -770,10 +770,7 @@ config I2C_PXA
 	  will be called i2c-pxa.
 
 config I2C_PXA_PCI
-	tristate "Intel CE I2C PCI adapter"
-	depends on I2C_PXA && X86_32 && PCI && OF
-	help
-	  This drivers supports the Intel CEXXXX I2C controller
+	def_bool I2C_PXA && X86_32 && PCI && OF
 
 config I2C_PXA_SLAVE
 	bool "Intel PXA2XX I2C Slave comms support"
@@ -1011,6 +1008,16 @@ config I2C_RCAR
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-rcar.
+
+config I2C_LANTIQ
+	tristate "Lantiq I2C interface"
+	depends on (SOC_XWAY || SOC_FALCON || SOC_GRX500 || X86_INTEL_LGM)
+	help
+	  If you say yes to this option, support will be included for the
+	  Lantiq I2C core.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called i2c-lantiq.
 
 comment "External I2C/SMBus adapter drivers"
 

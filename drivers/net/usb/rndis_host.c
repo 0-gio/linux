@@ -391,7 +391,7 @@ generic_rndis_bind(struct usbnet *dev, struct usb_interface *intf, int flags)
 				break;
 			}
 		}
-		dev_warn(&intf->dev, 
+		dev_warn(&intf->dev,
 			"dev needs rx_urb_size %d, adjusting to %d\n", tmp, dev->rx_urb_size);
 	}
 #endif

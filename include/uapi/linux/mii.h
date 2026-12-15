@@ -157,8 +157,6 @@ struct mii_ioctl_data {
 	__u16		reg_num;
 	__u16		val_in;
 	__u16		val_out;
-/* Puma7 specific addition */
-	__u16		mdio_num;
 };
 
 #endif /* _UAPI__LINUX_MII_H__ */

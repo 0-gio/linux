@@ -2000,12 +2000,8 @@ static void wait_for_xmitr(struct uart_8250_port *up, int bits)
 
 		if ((status & bits) == bits)
 			break;
-		if (--tmout == 0) {
-			dev_err(up->port.dev,
-					"timeout waiting for LSR bits %x\n",
-					bits);
+		if (--tmout == 0)
 			break;
-		}
 		udelay(1);
 		touch_nmi_watchdog();
 	}

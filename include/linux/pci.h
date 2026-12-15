@@ -372,9 +372,6 @@ struct pci_dev {
 	unsigned int	irq_managed:1;
 	unsigned int	has_secondary_link:1;
 	unsigned int	non_compliant_bars:1;	/* broken BARs; ignore them */
-#ifdef	CONFIG_INTEL_PCI_MULTI_MSI
-	unsigned int	mmsi_support:1;	/* support multiple MSI */
-#endif
 	pci_dev_flags_t dev_flags;
 	atomic_t	enable_cnt;	/* pci_enable_device has been called */
 
@@ -1304,11 +1301,6 @@ void pci_msix_shutdown(struct pci_dev *dev);
 void pci_disable_msix(struct pci_dev *dev);
 void pci_restore_msi_state(struct pci_dev *dev);
 int pci_msi_enabled(void);
-#ifdef CONFIG_INTEL_PCI_MULTI_MSI
-void pci_enable_multi_msi_support(struct pci_dev *dev);
-void pci_disable_multi_msi_support(struct pci_dev *dev);
-int pci_multi_msi_support_enabled(struct pci_dev *dev);
-#endif
 int pci_enable_msi_range(struct pci_dev *dev, int minvec, int maxvec);
 static inline int pci_enable_msi_exact(struct pci_dev *dev, int nvec)
 {
@@ -1602,7 +1594,7 @@ static inline int pci_block_cfg_access_in_atomic(struct pci_dev *dev)
 { return 0; }
 static inline void pci_unblock_cfg_access(struct pci_dev *dev) { }
 
-static inline struct pci_bus *pci_find_next_bus(const struct pci_bus *from __maybe_unused)
+static inline struct pci_bus *pci_find_next_bus(const struct pci_bus *from)
 { return NULL; }
 static inline struct pci_dev *pci_get_slot(struct pci_bus *bus,
 						unsigned int devfn)

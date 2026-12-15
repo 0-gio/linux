@@ -104,7 +104,8 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 
 	return ret;
 }
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
+
+#ifdef CONFIG_MCAST_SNOOPING
 
 /* Set router port ioctl request */
 static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
@@ -167,7 +168,7 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 
 	/* allocate buffer large enough to accommodate the src list also */
 	buf = kmalloc(sizeof(struct br_grp_rec) + nsrc * sizeof(ipaddr_t), GFP_KERNEL);
-	if(buf == NULL)
+	if (buf == NULL)
 		return -ENOMEM;
 
 	/* Step 2. now copy the entire record */
@@ -201,7 +202,7 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 	kfree(buf);
 	return ret;
 }
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
+#endif /* CONFIG_MCAST_SNOOPING */
 
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
@@ -492,13 +493,13 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
+#ifdef CONFIG_MCAST_SNOOPING
 	case SIOCBRADDMGREC:
 	case SIOCBRDELMGREC:
 		return add_del_mg_entry(br, rq, cmd == SIOCBRADDMGREC);
 	case SIOCBRSETROUTERPORT:
 		return mcast_snoop_set_router_port(br, rq);
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
+#endif /* CONFIG_MCAST_SNOOPING */
 	}
 
 	br_debug(br, "Bridge does not support ioctl 0x%x\n", cmd);

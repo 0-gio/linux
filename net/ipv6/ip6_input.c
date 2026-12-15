@@ -18,14 +18,6 @@
  *	Mitsuru KANDA @USAGI and
  *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
- /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright 2018, Intel Corporation.
- */
 
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -83,7 +75,7 @@ int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
 {
-	struct ipv6hdr *hdr;
+	const struct ipv6hdr *hdr;
 	u32 pkt_len;
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
@@ -221,18 +213,6 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 		}
 	}
 
-#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
-	if (hdr->nexthdr == IPPROTO_ICMPV6)
-	{
-		struct icmp6hdr *icmpv6_hdr;
-		icmpv6_hdr = icmp6_hdr(skb);
-		if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
-		{
-			if (intel_ns_handler (skb->dev,&(hdr->daddr),IFA_F_TENTATIVE) == 0)
-			goto drop;
-		}
-	}
-#endif
 	rcu_read_unlock();
 
 	/* Must drop socket now because of tproxy. */
@@ -254,7 +234,7 @@ drop:
  */
 
 
-int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+static int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	const struct inet6_protocol *ipprot;
 	struct inet6_dev *idev;
@@ -353,7 +333,7 @@ discard:
 	kfree_skb(skb);
 	return 0;
 }
-EXPORT_SYMBOL(ip6_input_finish);
+
 
 int ip6_input(struct sk_buff *skb)
 {

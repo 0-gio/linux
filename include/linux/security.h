@@ -1421,58 +1421,58 @@ static inline int security_xfrm_policy_alloc(struct xfrm_sec_ctx **ctxp,
 	return 0;
 }
 
-static inline int security_xfrm_policy_clone(struct xfrm_sec_ctx *old __maybe_unused, struct xfrm_sec_ctx **new_ctxp __maybe_unused)
+static inline int security_xfrm_policy_clone(struct xfrm_sec_ctx *old, struct xfrm_sec_ctx **new_ctxp)
 {
 	return 0;
 }
 
-static inline void security_xfrm_policy_free(struct xfrm_sec_ctx *ctx __maybe_unused)
+static inline void security_xfrm_policy_free(struct xfrm_sec_ctx *ctx)
 {
 }
 
-static inline int security_xfrm_policy_delete(struct xfrm_sec_ctx *ctx __maybe_unused)
-{
-	return 0;
-}
-
-static inline int security_xfrm_state_alloc(struct xfrm_state *x __maybe_unused,
-					struct xfrm_user_sec_ctx *sec_ctx __maybe_unused)
+static inline int security_xfrm_policy_delete(struct xfrm_sec_ctx *ctx)
 {
 	return 0;
 }
 
-static inline int security_xfrm_state_alloc_acquire(struct xfrm_state *x __maybe_unused,
-					struct xfrm_sec_ctx *polsec __maybe_unused, u32 secid __maybe_unused)
+static inline int security_xfrm_state_alloc(struct xfrm_state *x,
+					struct xfrm_user_sec_ctx *sec_ctx)
 {
 	return 0;
 }
 
-static inline void security_xfrm_state_free(struct xfrm_state *x __maybe_unused)
-{
-}
-
-static inline int security_xfrm_state_delete(struct xfrm_state *x __maybe_unused)
+static inline int security_xfrm_state_alloc_acquire(struct xfrm_state *x,
+					struct xfrm_sec_ctx *polsec, u32 secid)
 {
 	return 0;
 }
 
-static inline int security_xfrm_policy_lookup(struct xfrm_sec_ctx *ctx __maybe_unused, u32 fl_secid __maybe_unused, u8 dir __maybe_unused)
+static inline void security_xfrm_state_free(struct xfrm_state *x)
+{
+}
+
+static inline int security_xfrm_state_delete(struct xfrm_state *x)
 {
 	return 0;
 }
 
-static inline int security_xfrm_state_pol_flow_match(struct xfrm_state *x __maybe_unused,
-			struct xfrm_policy *xp __maybe_unused, const struct flowi *fl __maybe_unused)
+static inline int security_xfrm_policy_lookup(struct xfrm_sec_ctx *ctx, u32 fl_secid, u8 dir)
+{
+	return 0;
+}
+
+static inline int security_xfrm_state_pol_flow_match(struct xfrm_state *x,
+			struct xfrm_policy *xp, const struct flowi *fl)
 {
 	return 1;
 }
 
-static inline int security_xfrm_decode_session(struct sk_buff *skb __maybe_unused, u32 *secid __maybe_unused)
+static inline int security_xfrm_decode_session(struct sk_buff *skb, u32 *secid)
 {
 	return 0;
 }
 
-static inline void security_skb_classify_flow(struct sk_buff *skb __maybe_unused, struct flowi *fl __maybe_unused)
+static inline void security_skb_classify_flow(struct sk_buff *skb, struct flowi *fl)
 {
 }
 
@@ -1572,14 +1572,14 @@ int security_key_getsecurity(struct key *key, char **_buffer);
 
 #else
 
-static inline int security_key_alloc(struct key *key __maybe_unused,
-				     const struct cred *cred __maybe_unused,
-				     unsigned long flags __maybe_unused)
+static inline int security_key_alloc(struct key *key,
+				     const struct cred *cred,
+				     unsigned long flags)
 {
 	return 0;
 }
 
-static inline void security_key_free(struct key *key __maybe_unused)
+static inline void security_key_free(struct key *key)
 {
 }
 
@@ -1590,7 +1590,7 @@ static inline int security_key_permission(key_ref_t key_ref,
 	return 0;
 }
 
-static inline int security_key_getsecurity(struct key *key __maybe_unused, char **_buffer)
+static inline int security_key_getsecurity(struct key *key, char **_buffer)
 {
 	*_buffer = NULL;
 	return 0;
@@ -1609,24 +1609,24 @@ void security_audit_rule_free(void *lsmrule);
 
 #else
 
-static inline int security_audit_rule_init(u32 field __maybe_unused, u32 op __maybe_unused, char *rulestr __maybe_unused,
-					   void **lsmrule __maybe_unused)
+static inline int security_audit_rule_init(u32 field, u32 op, char *rulestr,
+					   void **lsmrule)
 {
 	return 0;
 }
 
-static inline int security_audit_rule_known(struct audit_krule *krule __maybe_unused)
+static inline int security_audit_rule_known(struct audit_krule *krule)
 {
 	return 0;
 }
 
-static inline int security_audit_rule_match(u32 secid __maybe_unused, u32 field __maybe_unused, u32 op __maybe_unused,
-				   void *lsmrule __maybe_unused, struct audit_context *actx __maybe_unused)
+static inline int security_audit_rule_match(u32 secid, u32 field, u32 op,
+				   void *lsmrule, struct audit_context *actx)
 {
 	return 0;
 }
 
-static inline void security_audit_rule_free(void *lsmrule __maybe_unused)
+static inline void security_audit_rule_free(void *lsmrule)
 { }
 
 #endif /* CONFIG_SECURITY */
@@ -1642,22 +1642,22 @@ extern void securityfs_remove(struct dentry *dentry);
 
 #else /* CONFIG_SECURITYFS */
 
-static inline struct dentry *securityfs_create_dir(const char *name __maybe_unused,
-						   struct dentry *parent __maybe_unused)
+static inline struct dentry *securityfs_create_dir(const char *name,
+						   struct dentry *parent)
 {
 	return ERR_PTR(-ENODEV);
 }
 
-static inline struct dentry *securityfs_create_file(const char *name __maybe_unused,
-						    umode_t mode __maybe_unused,
-						    struct dentry *parent __maybe_unused,
-						    void *data __maybe_unused,
-						    const struct file_operations *fops __maybe_unused)
+static inline struct dentry *securityfs_create_file(const char *name,
+						    umode_t mode,
+						    struct dentry *parent,
+						    void *data,
+						    const struct file_operations *fops)
 {
 	return ERR_PTR(-ENODEV);
 }
 
-static inline void securityfs_remove(struct dentry *dentry __maybe_unused)
+static inline void securityfs_remove(struct dentry *dentry)
 {}
 
 #endif
@@ -1681,7 +1681,7 @@ static inline char *alloc_secdata(void)
         return (char *)1;
 }
 
-static inline void free_secdata(void *secdata __maybe_unused)
+static inline void free_secdata(void *secdata)
 { }
 #endif /* CONFIG_SECURITY */
 

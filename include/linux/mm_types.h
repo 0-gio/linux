@@ -523,7 +523,7 @@ struct mm_struct {
 	struct work_struct async_put_work;
 };
 
-static inline void mm_init_cpumask(struct mm_struct *mm __maybe_unused)
+static inline void mm_init_cpumask(struct mm_struct *mm)
 {
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	mm->cpu_vm_mask_var = &mm->cpumask_allocation;

@@ -49,11 +49,11 @@
 #include <linux/moduleparam.h>
 #include <linux/uaccess.h>
 #include <linux/nmi.h>
-
-#include "workqueue_internal.h"
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#include "workqueue_internal.h"
 
 enum {
 	/*
@@ -2091,21 +2091,21 @@ __acquires(&pool->lock)
 
 	lock_map_acquire_read(&pwq->wq->lockdep_map);
 	lock_map_acquire(&lockdep_map);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_log(avm_profile_data_type_workitem_begin,
+				 (unsigned long)worker->current_func, (unsigned int)work);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	trace_workqueue_execute_start(work);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_workitem_begin, (unsigned int)worker->current_func, 
-                                                                   (unsigned int)work);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	worker->current_func(work);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_workitem_end, (unsigned int)worker->current_func, 
-                                                                 (unsigned int)work);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	/*
 	 * While we must be careful to not use "work" after this, the trace
 	 * point will only record its address.
 	 */
 	trace_workqueue_execute_end(work);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_log(avm_profile_data_type_workitem_end,
+			     (unsigned long)worker->current_func, (unsigned int)work);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	lock_map_release(&lockdep_map);
 	lock_map_release(&pwq->wq->lockdep_map);
 

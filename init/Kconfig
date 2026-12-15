@@ -1,8 +1,3 @@
-#
-# Includes Intel Corporation's changes dated: 2017,2019.
-# Changed portions - Copyright 2017-2019, Intel Corporation.
-#
-
 config ARCH
 	string
 	option env="ARCH"
@@ -1375,6 +1370,17 @@ config SYSCTL_ARCH_UNALIGN_ALLOW
 	  the unaligned access emulation.
 	  see arch/parisc/kernel/unaligned.c for reference
 
+config KALLSYMS_UNCOMPRESSED
+	bool "Keep kallsyms uncompressed"
+	depends on KALLSYMS
+	help
+		Normally kallsyms contains compressed symbols (using a token table),
+		reducing the uncompressed kernel image size. Keeping the symbol table
+		uncompressed significantly improves the size of this part in compressed
+		kernel images.
+
+		Say N unless you need compressed kernel images to be small.
+
 config HAVE_PCSPKR_PLATFORM
 	bool
 
@@ -1481,7 +1487,7 @@ config KALLSYMS_ABSOLUTE_PERCPU
 	default X86_64 && SMP
 
 config KALLSYMS_BASE_RELATIVE
-	bool
+	bool "Use relative offsets in kallsyms address table"
 	depends on KALLSYMS
 	default !IA64 && !(TILE && 64BIT)
 	help
@@ -1510,7 +1516,8 @@ config PRINTK
 	  strongly discouraged.
 
 config PRINTK_NMI
-	def_bool y
+	default y
+	bool "Enable printk NMI extensions" if EXPERT
 	depends on PRINTK
 	depends on HAVE_NMI
 
@@ -1540,14 +1547,6 @@ config PCSPKR_PLATFORM
 	help
           This option allows to disable the internal PC-Speaker
           support, saving some memory.
-
-config FULL_PANIC
-       bool "Full panic reporting data"
-       default y
-       help
-         This includes text descriptions of panics in addition to stack dumps.
-          Disabling compiles out the explanations for panics, saving
-         string space. Use with caution.
 
 config BASE_FULL
 	default y
@@ -1772,6 +1771,17 @@ config SLUB_DEBUG
 	  SLUB sysfs support. /sys/slab will not exist and there will be
 	  no support for cache validation etc.
 
+config SLUB_AVM_ALLOC_LIST
+	default y
+	bool "SLUB: trace alloc/free'd caller (AVM)"
+	depends on PROC_FS
+	depends on SLUB_DEBUG
+	depends on AVM_ENHANCED
+	help
+	  Very useful lightweight feature.
+	  See allocator and free-caller on memory-classifier
+	  Identify Memleak-caller on OOM or over /proc/slab_allocators
+
 config COMPAT_BRK
 	bool "Disable heap randomization"
 	default y
@@ -1906,6 +1916,7 @@ config SLABINFO
 	depends on SLAB || SLUB_DEBUG
 	default y
 
+
 config RT_MUTEXES
 	bool
 
@@ -1944,13 +1955,6 @@ config MODULE_FORCE_LOAD
 	  Allow loading of modules without version information (ie. modprobe
 	  --force).  Forced module loading sets the 'F' (forced) taint flag and
 	  is usually a really bad idea.
-
-config INTEL_DEBUG_MODULES
-	bool "Debug information about loaded modules"
-	default n
-	help
-	  Select this option to get information about start/end address of
-	  module on crash or while loading
 
 config MODULE_UNLOAD
 	bool "Module unloading"
@@ -2122,15 +2126,14 @@ config TRIM_UNUSED_KSYMS
 
 	  If unsure, or if you need to build out-of-tree modules, say N.
 
-endif # MODULES
-
-config INTEL_MOUNT_EXEC_DISABLED
-	bool "Restrict mounts to with noexec flag only if /proc/sys/kernel/mount_exec_disabled is true"
-	depends on SYSCTL
-	default n
+config MODULE_STRIPPED
+	bool "Reduce module size"
+	depends on MODULES
 	help
-	  This option adds the MS_NOEXEC flag when mounting a new filesystem.
-	  Do not allow programs to be executed from this filesystem.
+	  Remove module parameter descriptions, author info, version, aliases,
+	  device tables, etc.
+
+endif # MODULES
 
 config MODULES_TREE_LOOKUP
 	def_bool y
@@ -2163,4 +2166,5 @@ config ASN1
 	  functions to call on what tags.
 
 source "kernel/Kconfig.locks"
+
 source "kernel/Kconfig.avm"

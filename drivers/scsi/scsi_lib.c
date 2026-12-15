@@ -860,10 +860,9 @@ void scsi_io_completion(struct scsi_cmnd *cmd, unsigned int good_bytes)
 				/* Detected disc change.  Set a bit
 				 * and quietly refuse further access.
 				 */
-/* == 20171005 AVM/VGJ - Some devices need a retry after resume == */
-#if CONFIG_AVM_USB_PM
+#if defined (CONFIG_AVM_USB_SUSPEND)
 				action = ACTION_DELAYED_RETRY;
-				printk(KERN_INFO "%s(): possible media change detected - retry\n", __func__);
+				printk(KERN_INFO "%s(): unit attention - retry\n", __func__);
 #else
 				cmd->device->changed = 1;
 				action = ACTION_FAIL;

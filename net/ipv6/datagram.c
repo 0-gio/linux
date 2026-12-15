@@ -599,20 +599,6 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
 	struct inet6_skb_parm *opt = IP6CB(skb);
 	unsigned char *nh = skb_network_header(skb);
 
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	if (np->rxopt.bits.ti_rxinfo) {
-		struct ti_pktinfo info;
-		struct ethhdr *ehdr;
-#ifdef CONFIG_TI_META_DATA
-		info.ifcpe_side = skb->ti_meta_info;
-		skb->ti_meta_info=0;
-#endif
-		ehdr = eth_hdr(skb);
-		memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
-		put_cmsg(msg, SOL_IPV6, TI_IPV6_PKTINFO, sizeof(info), &info);
-	}
-#endif
-
 	if (np->rxopt.bits.rxhlim) {
 		int hlim = ipv6_hdr(skb)->hop_limit;
 		put_cmsg(msg, SOL_IPV6, IPV6_HOPLIMIT, sizeof(hlim), &hlim);

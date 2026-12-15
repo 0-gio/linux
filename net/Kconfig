@@ -53,22 +53,12 @@ config NET_EGRESS
 
 menu "Networking options"
 
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	  AVM extension
-
-	  Stores the lowest-level input device in skb, because iif gets overwritten as
-	  the skb travels through the networking stack
-
 source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-source "net/lantiq/Kconfig"
+source "net/mcast_helper/Kconfig"
 
 config AVM_RECV_HOOKS
 	bool "Module hooks in for received packets (AVM)"
@@ -78,13 +68,6 @@ config AVM_RECV_HOOKS
 	  This option enables the receive and early receive hooks for incoming
 	  packets (in netif_receive_skb()). These are required for kdsldsmod to
 	  do anything useful.
-
-config AVM_NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging (AVM)"
-	depends on AVM_ENHANCED
-	default n
-	help
-	  Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config INET
 	bool "TCP/IP networking"
@@ -110,6 +93,41 @@ config INET
 
 	  Short answer: say Y.
 
+config UDP_REDIRECT
+	bool "Kernel Packet Interface for UDP re-direction"
+	help
+	  You can say Y here if you want to use hooks from kernel for
+	  UDP re-direction (KPI2UDP redirection)
+
+config INTEL_IPQOS
+	bool "IPQOS support"
+	help
+	  Intel IPQOS support
+
+config INTEL_IPQOS_MARK_SKBPRIO
+	bool "Will derive skb prio from nfmark(0-31) bits 6-9"
+	depends on INTEL_IPQOS
+	help
+	  Select this to to derive skb priority from nfmark.
+
+	  If unsure, say N.
+
+config INTEL_IPQOS_ACCEL_DISABLE
+	bool "IPQOS Accelration Disable Support"
+	depends on INTEL_IPQOS
+	help
+	  Enable/Disable 'PPA session learning' using bit 13 in EXTMARK
+
+	  If unsure  say N
+
+config VLAN_8021Q_COPY_TO_EXTMARK
+	bool "Will copy 8021Q vlan-id and vlan-prio into extmark"
+	depends on VLAN_8021Q && NETWORK_EXTMARK
+	help
+	  Select this to copy 8021Q valn-id and vlan-prio into extmark.
+
+	  If unsure, say N.
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
@@ -126,6 +144,13 @@ config NETWORK_SECMARK
 
 config NET_PTP_CLASSIFY
 	def_bool n
+
+config NETWORK_EXTMARK
+	bool "Extended Marking"
+	help
+	  This enables extended marking in sk_buff strucure. This is
+	  extension of nfmark.
+	  If you are unsure how to answer this question, answer N.
 
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
@@ -147,15 +172,6 @@ config AVM_GENERIC_CONNTRACK
 	  entries. Do not use together with NETFILTER connection
 	  tracking.
 
-config AVM_GENERIC_CONNTRACK_PP_SUPPORT
-	bool "Generic connection tracking support for Vendor PP (e.g. Puma7 PP)"
-	depends on AVM_GENERIC_CONNTRACK
-	default n
-	help
-	   Enable if you have AVM PA and Vendor PP (e.g. Puma7 PP)
-	   running together to allow the connection tracking with
-	   generic interface to distinguish between AVM PA and
-	   Vendor PP sessions.
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -411,29 +427,6 @@ endmenu
 
 endmenu
 
-config APPCPU_GW_PP_HANDLE
-	bool "Enable packet processor handling for GW on ATOM"
-	depends on TI_PACKET_PROCESSOR
-	default n
-
-config INTEL_NF_GWMETA_SUPPORT
-        bool "Intel Gateway Packet Meta Data"
-        default y
-        help
-        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
-
-config INTEL_NF_TRIGGER_SUPPORT
-        bool "Intel Netfilter Port Trigger"
-    default y
-        help
-        This feature allows to use Port Trigger module of iptables/Netfilter
-
-config INTEL_NF_WEBSTR_SUPPORT
-        bool "WEBSTR match support"
-        default y
-        help
-        This option allows to match string in http web header
-
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -445,8 +438,6 @@ source "net/strparser/Kconfig"
 config FIB_RULES
 	bool
 
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
 menuconfig WIRELESS
 	bool "Wireless"
 	depends on !S390
@@ -498,13 +489,14 @@ config MAY_USE_DEVLINK
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"
 	depends on AVM_ENHANCED
+	depends on NET_SCHED
 	default y
-	---help---
-	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	Skbs arriving on this socket will inherit this.
-	We need this to automatically give voice traffic better priority.
+	help
+	  This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	  Skbs arriving on this socket will inherit this.
+	  We need this to automatically give voice traffic better priority.
 
-	Say y
+	  Say y
 
 endif   # if NET
 
