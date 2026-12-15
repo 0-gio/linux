@@ -1,6 +1,13 @@
-config  RA_HW_NAT
+config RA_HW_NAT
         tristate "Ralink HW NAT(** Work At Module Mode ONLY **)"
-	depends on RA_NAT_HW
+	depends on RA_NAT_HW && RAETH
+	---help---
+	  This driver supports Mediatek HW NAT.
+
+	  Note that the answer to this question doesn't directly affect the
+	  kernel: saying N will just cause the configurator to skip all
+	  the questions about Mediatek Ethernet devices. If you say Y,
+	  you will be asked for your specific card in the following questions.
 
 config  RA_HW_NAT_LAN_VLANID
         int "VLAN ID of LAN Ports"
@@ -23,28 +30,6 @@ config  RA_HW_NAT_BINDING_THRESHOLD
 	help
 	When flow rate > Binding Threshold  (# Packets Per Second),
 	the state will change to bind state
-
-#config  RA_HW_NAT_QURT_LMT
-#        int "Max entries allowed build when Free Entries>3/4 (MUST <16384)"
-#	depends on RA_HW_NAT
-#	default 100
-#	help
-#	Free entries > 3/4
-
-#config  RA_HW_NAT_HALF_LMT
-#        int "Max entries allowed build when Free Entries>1/2 (MUST <16384)"
-#	depends on RA_HW_NAT
-#	default 50
-#	help
-#	1/2 < Free entries < 3/4
-
-
-#config  RA_HW_NAT_FULL_LMT
-#        int "Max entries allowed build when Free Entries<1/2 (MUST <16384)"
-#	depends on RA_HW_NAT
-#	default 25
-#	help
-#	Free entries < 1/2
 
 choice
         prompt "Foe Table Size"
@@ -72,19 +57,18 @@ config  RA_HW_NAT_TBL_8K
 config  RA_HW_NAT_TBL_16K
         bool "16K"
 	depends on RA_HW_NAT
-	
 endchoice
 
 config  HNAT_V2
 	bool
-	default y if (RALINK_MT7620 || RALINK_MT7621 || ARCH_MT7623)
+	default y
 	depends on RA_HW_NAT
 
 choice
 	prompt "Hash Algorithm"
 	depends on RA_HW_NAT
 	default RA_HW_NAT_HASH1
-	
+
 config  RA_HW_NAT_HASH0
         bool "Hash0-Simple"
 	depends on RA_HW_NAT
@@ -103,7 +87,7 @@ config  RA_HW_NAT_HASH3
 
 config  RA_HW_NAT_HASH_DBG
         bool "Hash-Debug"
-	depends on RA_HW_NAT && ARCH_MT7623
+	depends on RA_HW_NAT && (MACH_MT7623 || MTK_EMI_7622)
 
 endchoice
 
@@ -112,19 +96,32 @@ choice
 	depends on RA_HW_NAT && (RA_HW_NAT_HASH1 || RA_HW_NAT_HASH2)
 	default HW_NAT_AUTO_MODE
 	help
-	HW_NAT OPERATIONE MODE
+	Say Y here if you want to enable HWNAT Operation mode on
+	MT762x series SoCs. There is three type operation mode you can choose.
 
 config  HW_NAT_AUTO_MODE
         bool "AUTO_MODE"
-	depends on RA_HW_NAT
+	help
+	Say Y here if you want to enable HWNAT Operation auto mode
+	on MT762x series SoCs.
+	There is hwnat auto learn mode, driver fill ppetable,
+	and set entry bind.
 
 config  HW_NAT_SEMI_AUTO_MODE
         bool "SEMI_AUTO_MODE"
-	depends on RA_HW_NAT
-	
+	help
+	Say Y here if you want to enable HWNAT Operation auto mode on
+	MT762x series SoCs.
+	There is hwnat semi-auto learn mode, driver fill ppetable,
+	but user set entry bind.
+
 config  HW_NAT_MANUAL_MODE
         bool "MANUAL_MODE"
-	depends on RA_HW_NAT	
+	help
+	Say Y here if you want to enable HWNAT Operation auto mode on
+	MT762x series SoCs.
+	There is hwnat manual mode, user fill ppetable,
+	but user set entry bind.
 
 endchoice
 
@@ -132,7 +129,7 @@ choice
 	prompt "Hash DBG Mode"
 	depends on RA_HW_NAT_HASH_DBG
 	default RA_HW_NAT_HASH_DBG_SPORT
-	
+
 config  RA_HW_NAT_HASH_DBG_IPV6_SIP
         bool "IPv6 source IP[15:0]"
 
@@ -311,7 +308,7 @@ config  RA_HW_NAT_ACL_DLTA
 	depends on RA_HW_NAT && !HNAT_V2
 	default 3
 	help
-	Set ageout time for ACL link to FoE entry 
+	Set ageout time for ACL link to FoE entry
 
 config  RA_HW_NAT_UNB_DLTA
         int "Life time of Unbind entry (Unit:1Sec)"
@@ -325,7 +322,7 @@ config  RA_HW_NAT_UNB_MNP
 	depends on RA_HW_NAT
 	default 1000
 	help
-	An unbind flow whose pkt counts < Min threshold and idle time > Life time 
+	An unbind flow whose pkt counts < Min threshold and idle time > Life time
 	=> This unbind entry would be aged out
 	[Notes: Idle time = current time - last packet receive time]
 
@@ -356,11 +353,11 @@ config  RA_HW_NAT_NTU_DLTA
 	default 5
 	help
 	Set ageout time for Non-TCP/UDP entry
-	
+
 config  RA_HW_NAT_IPV6
         bool "IPv6 Acceleration"
-	depends on RA_HW_NAT && (RALINK_MT7620 || RALINK_MT7621 || ARCH_MT7623) 
-	default n
+	depends on RA_HW_NAT
+	default y
 	help
 	"ipv6 routing accelerated by HNAT"
 
@@ -372,7 +369,7 @@ config  RA_HW_NAT_ACL2UP_HELPER
 
 config  RA_HW_NAT_PREBIND
         bool "Pre-bind support"
-	depends on RA_HW_NAT && (RALINK_MT7621 || ARCH_MT7623)
+	depends on RA_HW_NAT && (RALINK_MT7621 || MACH_MT7623 || MTK_EMI_7622)
 
 config  RA_HW_NAT_PBND_RD_PRD
         int "check interval in pause state (us) Max:65535"
@@ -386,30 +383,35 @@ config  RA_HW_NAT_PBND_RD_LMT
 
 config  PPE_MCAST
         bool "PPE built-in multicast table support"
-	depends on RA_HW_NAT && (RALINK_MT7621 || ARCH_MT7623)
+	depends on RA_HW_NAT && (RALINK_MT7621 || MACH_MT7623 || MTK_EMI_7622)
 
 config  RA_HW_NAT_WIFI
 	bool "WiFi Acceleration"
-	depends on RA_HW_NAT 
-	select RA_HW_NAT_WIFI_NEW_ARCH if CHIP_MT7615E
-	
+	depends on RA_HW_NAT
+	select RA_HW_NAT_WIFI_NEW_ARCH
+
 config  RA_HW_NAT_WIFI_NEW_ARCH
 	bool "WiFi Acceleration New Architecture"
-	depends on RA_HW_NAT_WIFI && CHIP_MT7615E
-	
+	depends on RA_HW_NAT_WIFI
+
+config ARCH_MT7622_WIFI_HW_NAT
+	bool "MT7622 WiFi Acceleration"
+	depends on RA_HW_NAT_WIFI && MTK_EMI_7622
+
 config  RA_HW_NAT_NIC_USB
 	bool "PCIe Ethernet NIC/USB Acceleration"
 	depends on RA_HW_NAT
 
 config  RA_HW_NAT_PPTP_L2TP
 	bool "PPTP_L2TP Acceleration"
-	depends on RA_HW_NAT && (!RAETH_HW_VLAN_TX) && (RALINK_MT7620 || (!RAETH_QDMA && !RAETH_GMAC2 && RALINK_MT7621))
+	default n
+	depends on RA_HW_NAT
 	help
 	MT7621: RAETHER with PAMA + GMAC1 only (No GMAC2 support).
 
 config  RA_HW_NAT_PACKET_SAMPLING
 	bool "Packet Sampling to CPU"
-	depends on RA_HW_NAT && (ARCH_MT7623) 
+	depends on RA_HW_NAT && (MACH_MT7623 || MTK_EMI_7622)
 
 config RA_HW_NAT_ACCNT_MAINTAINER
 	bool "byte/pkt count for LAN/WAN port"
@@ -417,17 +419,40 @@ config RA_HW_NAT_ACCNT_MAINTAINER
 	help
 	"if you need 64bits bytes/pkts counter, and ask HNAT module to get statistic counter periodically, please enable it"
 
-config SUPPORT_WLAN_OPTIMIZE
-	bool "PCIe/Wifi to Lan not binding"
+config PPE_MIB
+	bool "byte/pkt count for flow"
+	depends on RA_HW_NAT && HNAT_V2 && MTK_EMI_7622
+	help
+	"if you need bytes/pkts counter per flow entry, and ask HNAT module to get statistic counter periodically, please enable it"
+
+config QDMA_SUPPORT_QOS
+	bool "qdma support qos"
+	depends on RA_HW_NAT
 	default y
+	help
+	Say Y here if you want to enable HWNAT support qos on
+	MT762x series SoCs.
+	HWNAT lan <-> wan will go to qdma schedule.
+	If yoy say Y, short packet cannot wire speed.
+
+config WAN_TO_WLAN_SUPPORT_QOS
+	bool "wan to wlan support qos"
+	depends on RA_HW_NAT
+	select QDMA_SUPPORT_QoS
+	default y
+	help
+	Say Y here if you want to enable HWNAT support qos on
+	MT762x series SoCs.
+	HWNAT lan <-> wan will go to qdma schedule.
+	If yoy say Y, short packet cannot wire speed.
+
+config  SUPPORT_WLAN_OPTIMIZE
+	bool "bridge not binding"
 	depends on RA_HW_NAT
 
-config  SUPPORT_WLAN_OPTIMIZE_TX
-	bool "Lan to Wifi not binding"
-	default y
-	depends on SUPPORT_WLAN_OPTIMIZE
-
-config  SUPPORT_WLAN_OPTIMIZE_RX
-	bool "Wifi to Lan not binding"
-	default y
-	depends on SUPPORT_WLAN_OPTIMIZE
+config  HW_NAT_IPI
+        bool "Dispatch packets to CPUs"
+        default n
+        depends on RA_HW_NAT && HNAT_V2
+        help
+	"if you need hwnat ipi, must EXPORT_SYMBOL(get_rps_cpu)(net/core/dev.c)"
