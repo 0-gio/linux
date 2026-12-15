@@ -12,7 +12,6 @@
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
-#include <asm/mach_avm.h>
 
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
 DEFINE_SPINLOCK(avm_net_trace_lock);

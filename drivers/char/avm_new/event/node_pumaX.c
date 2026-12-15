@@ -1213,7 +1213,7 @@ static int send_ping(uint32_t seq, struct _event_node_ctrl *pctrl)
 	result = send_msg(&msg, pctrl);
 
 	if (result != 0) {
-		DBG_ERR("[%s] Error sending ping message\n", __func__);
+		DBG_ERR("[%s] Error sending ping message: %d\n", __func__, result);
 	}
 
 	return result;
@@ -1559,7 +1559,7 @@ static enum node_state node_action(struct _event_node_ctrl *pctrl)
 			change_state(&pctrl->node, NODE_PING_SENT);
 			pctrl->last_ping = jiffies;
 			pctrl->last_pong = jiffies;
-		} else {
+		} else if (result != -ESHUTDOWN) {
 			DBG_ERR("[%s] Can't send ping!\n", __func__);
 			change_state(&pctrl->node, NODE_ERROR);
 		}
@@ -1594,7 +1594,7 @@ static enum node_state node_action(struct _event_node_ctrl *pctrl)
 			}
 			result = send_ping(atomic_read(&pctrl->node.nonce),
 					   pctrl);
-			if (result != 0) {
+			if (result != 0 && result != -ESHUTDOWN) {
 				change_state(&pctrl->node, NODE_ERROR);
 			}
 			pctrl->last_ping = jiffies;
