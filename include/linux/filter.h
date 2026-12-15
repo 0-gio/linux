@@ -67,10 +67,10 @@ static inline void bpf_jit_dump(unsigned int flen, unsigned int proglen,
 }
 #define SK_RUN_FILTER(FILTER, SKB) (*FILTER->bpf_func)(SKB, FILTER->insns)
 #else
-static inline void bpf_jit_compile(struct sk_filter *fp)
+static inline void bpf_jit_compile(struct sk_filter *fp __maybe_unused)
 {
 }
-static inline void bpf_jit_free(struct sk_filter *fp)
+static inline void bpf_jit_free(struct sk_filter *fp __maybe_unused)
 {
 }
 #define SK_RUN_FILTER(FILTER, SKB) sk_run_filter(SKB, FILTER->insns)
