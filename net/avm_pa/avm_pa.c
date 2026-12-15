@@ -1,4 +1,4 @@
-#define AVM_PA_VERSION "4.1.1 2013-09-02"
+#define AVM_PA_VERSION "4.1.3 2013-11-18"
 /*
  * Packet Accelerator Interface
  *
@@ -167,7 +167,6 @@ static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
 #define PA_TCP_ACK(tcph)        ((tcph)->ack)
 #define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
 #endif
-
 /* ------------------------------------------------------------------------ */
 
 static inline void set_ip_checksum(struct iphdr *iph)
@@ -314,6 +313,11 @@ static DEFINE_RWLOCK(avm_pa_lock);
 #define AVM_PA_CPUTIME_IDLE_MSWIN_LOW           10  /* ms/s */
 #define AVM_PA_CPUTIME_IDLE_MSWIN_HIGH          50  /* ms/s */
 
+#define AVM_PA_PRIOACK_THRESH_PKTS   40   /* wait for X packets to do the TCP-ACK check */
+#define AVM_PA_PRIOACK_RATIO         70   /* % of packets have to be TCP-ACKs for positive check */
+#define AVM_PA_PRIOACK_PACKET_SIZE   120  /* packet-size to recognize a packet as TCP-ACK */
+#define AVM_PA_PRIOACK_PRIORITY      4    /* priority for TCP-ACK packets */
+
 /* ------------------------------------------------------------------------ */
 
 struct avm_pa_pid {
@@ -376,6 +380,7 @@ struct avm_pa_global {
    int                       dbgtrace;
    int                       dbgmatch;
    int                       dbgcputime;
+   int                       dbgprioack;
    unsigned long             tcp_timeout_secs;
    unsigned long             fin_timeout_secs;
    unsigned long             udp_timeout_secs;
@@ -444,6 +449,11 @@ struct avm_pa_global {
    unsigned                  tok_rate[TOK_SAMLES];
    unsigned                  tok_pps[TOK_SAMLES];
    unsigned long             tok_overlimit[TOK_SAMLES];
+   unsigned                  prioack_enabled;
+   unsigned                  prioack_packet_size;
+   unsigned                  prioack_thresh_packets;
+   unsigned                  prioack_ratio;
+   unsigned                  prioack_priority;
    struct avm_hardware_pa    hardware_pa;
    int                       hw_ppa_disabled;
 } pa_glob = {
@@ -460,6 +470,7 @@ struct avm_pa_global {
    .dbgtrace = 0,
    .dbgmatch = 0,
    .dbgcputime = 0,
+   .dbgprioack = 0,
    .tcp_timeout_secs = 30,
    .fin_timeout_secs = 0,
    .udp_timeout_secs = 10,
@@ -479,6 +490,11 @@ struct avm_pa_global {
    .ewma_log = AVM_PA_EST_DEFAULT_EWMA_LOG,
    .cputime_est_idx = AVM_PA_CPUTIME_EST_DEFAULT_IDX,
    .cputime_ewma_log = AVM_PA_CPUTIME_EST_DEFAULT_EWMA_LOG,
+   .prioack_enabled = 1,
+   .prioack_packet_size = AVM_PA_PRIOACK_PACKET_SIZE,
+   .prioack_thresh_packets = AVM_PA_PRIOACK_THRESH_PKTS,
+   .prioack_ratio = AVM_PA_PRIOACK_RATIO,
+   .prioack_priority = AVM_PA_PRIOACK_PRIORITY,
 };
 
 
@@ -1821,6 +1837,10 @@ static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_h
             pppoehdr->length = htons(PKT_LEN(pkt) - egress->pppoe_hdrlen);
          }
       }
+      if ((egress->match.pkttype & AVM_PA_PKTTYPE_PROTO_MASK) == IPPROTO_TCP
+            && PKT_LEN(pkt) < ctx->prioack_packet_size)
+         egress->tcpack_pkts++;
+
       pkt->priority = egress->output.priority;
       pkt->tc_index = egress->output.tc_index;
       if (pid->ecfg.cb_len) {
@@ -2849,6 +2869,35 @@ static void pa_kill_session(struct avm_pa_session *session,
    AVM_PA_WRITE_UNLOCK();
 }
 
+static void pa_session_prioack_check(struct avm_pa_session *session) {
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_egress *egress = &session->egress[0];
+
+   if (egress->tx_pkts > ctx->prioack_thresh_packets) {
+
+      if (ctx->dbgprioack)
+         pa_printk(KERN_DEBUG, "pa_session_tcpack_check: %u%% TCP-ACKs (%u Pkts %u ACKs) \n",
+            (egress->tcpack_pkts * 100) / egress->tx_pkts,
+            egress->tx_pkts, egress->tcpack_pkts);
+
+      if (((egress->tcpack_pkts * 100) / egress->tx_pkts) > ctx->prioack_ratio) {
+         if ((egress->output.priority & TC_H_MIN_MASK) > ctx->prioack_priority) {
+            if (ctx->dbgprioack)
+               pa_printk(KERN_DEBUG, "pa_session_tcpack_check: ACK-Session recognized, change prio %u->%u\n", 
+                         (egress->output.priority & TC_H_MIN_MASK), ctx->prioack_priority);
+            egress->output.priority = ctx->prioack_priority;
+         }
+      }
+
+      if (!ctx->hw_ppa_disabled && ctx->hardware_pa.add_session
+            && ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED))
+         session->in_hw = 1;
+
+      session->prioack_check = 0;
+   }
+}
+
+
 static void pa_session_gc(int force)
 {
    struct avm_pa_global *ctx = &pa_glob;
@@ -2875,10 +2924,17 @@ static void pa_session_gc(int force)
       session = next;
    }
 
-   while (   (session = ctx->sess_lru[AVM_PA_LRU_ACTIVE].lru_head) != 0
-          && time_is_before_eq_jiffies(session->endtime)) {
-      pa_kill_session_unlocked(session, "timeout");
-      ctx->stats.sess_timedout++;
+   session = ctx->sess_lru[AVM_PA_LRU_ACTIVE].lru_head;
+   while (session) {
+      next = session->lru_next;
+
+      if (time_is_before_eq_jiffies(session->endtime)) {
+         pa_kill_session_unlocked(session, "timeout");
+         ctx->stats.sess_timedout++;
+      } else if (session->prioack_check) {
+         pa_session_prioack_check(session);
+      }
+      session = next;
    }
 
    AVM_PA_WRITE_UNLOCK();
@@ -3831,8 +3887,12 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       }
 #endif
       if (!ctx->hw_ppa_disabled && ctx->hardware_pa.add_session) {
-         if ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED)
+         if (ctx->prioack_enabled && egress->not_local 
+               && (session->mod.pkttype & AVM_PA_PKTTYPE_PROTO_MASK) == IPPROTO_TCP) {
+            session->prioack_check = 1; /* add to HW after TCP-ACK-Check */
+         } else if ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED) {
             session->in_hw = 1;
+         }
       }
       pa_session_activate(session);
       /* Session State: ACTIVE */
@@ -4310,8 +4370,6 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
    AVM_PA_LOCK_DECLARE;
    int i;
 
-   if (pkts == 0 && bytes == 0) /* session not used */
-      return;
 
    AVM_PA_WRITE_LOCK();
    if ( (session = pa_session_get_unlocked(session_handle)) == 0 
@@ -4320,6 +4378,13 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
       if (net_ratelimit())
          printk(KERN_ERR "avm_pa_hardware_session_report: no session %u\n", 
                          session_handle);
+      return;
+   }
+
+   if (pkts == 0 && bytes == 0) { /* session not used */
+      pa_kill_session_unlocked(session, "hw timeout");
+      ctx->stats.sess_timedout++;
+      AVM_PA_WRITE_UNLOCK();
       return;
    }
 
@@ -5698,6 +5763,35 @@ static const struct file_operations hash_show_fops = {
 
 /* ------------------------------------------------------------------------ */
 
+static int prioack_show(struct seq_file *seq, void *v)
+{
+   struct avm_pa_global *ctx = &pa_glob;
+   seq_printf(seq, "State            : %s\n",ctx->prioack_enabled ? "enabled" : "disabled");
+   seq_printf(seq, "Packet Threshold : %u\n",ctx->prioack_thresh_packets);
+   seq_printf(seq, "Ratio            : %u\n",ctx->prioack_ratio);
+   seq_printf(seq, "ACK Size         : %u\n",ctx->prioack_packet_size);
+   seq_printf(seq, "ACK Priority     : %u\n",ctx->prioack_priority);
+   return 0;
+}
+
+static int prioack_show_open(struct inode *inode, struct file *file)
+{
+   return single_open(file, prioack_show, PDE(inode)->data);
+}
+
+
+static const struct file_operations prioack_show_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+   .owner   = THIS_MODULE,
+#endif
+   .open    = prioack_show_open,
+   .read    = seq_read,
+   .llseek  = seq_lseek,
+   .release = seq_release_private,
+};
+
+/* ------------------------------------------------------------------------ */
+
 #if AVM_PA_TOKSTATS
 static int tstats_show(struct seq_file *m, void *v)
 {
@@ -5986,6 +6080,7 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
       ctx->dbgtrace = 0;
       ctx->dbgmatch = 0;
       ctx->dbgcputime = 0;
+      ctx->dbgprioack = 0;
       printk(KERN_DEBUG "avm_pa: all debugs off\n");
 
    /* dbgcapture | nodbgcapture */
@@ -6041,6 +6136,14 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
       ctx->dbgcputime = 1;
       printk(KERN_DEBUG "avm_pa: %s\n", argv[0]);
 
+   /* dbgprioack | nodbgprioack */
+   } else if (strcmp(argv[0], "dbgprioack") == 0) {
+      ctx->dbgprioack = 1;
+      printk(KERN_DEBUG "avm_pa: %s\n", argv[0]);
+   } else if (strcmp(argv[0], "nodbgprioack") == 0) {
+      ctx->dbgprioack = 0;
+      printk(KERN_DEBUG "avm_pa: %s\n", argv[0]);
+
    /* pid <device> */
    } else if (strcmp(argv[0], "pid") == 0 && argv[1]) {
       struct net_device *dev = dev_get_by_name(&init_net, argv[1]);
@@ -6085,6 +6188,34 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
       } else {
          printk(KERN_ERR "avm_pa_write_cmds(unreg): dev %s not found\n", argv[1]);
       }
+
+   /* prioack <enable|disable|psize x|pthresh x|prio x|ratio x> */
+   } else if (strcmp(argv[0], "prioack") == 0) {
+      unsigned val = 0;
+
+      if (argv[1]) {
+         printk(KERN_DEBUG "avm_pa: prioack %s %s\n", 
+                           argv[1], argv[2] ? argv[2] : "");
+         if (strcmp(argv[1], "enable") == 0) {
+            ctx->prioack_enabled = 1;
+         } else if (strcmp(argv[1], "disable") == 0) {
+            ctx->prioack_enabled = 0;
+         } else if (strcmp(argv[1], "psize") == 0) {
+            if (argv[2]) val = simple_strtoul(argv[2], 0, 10);
+            if (val) ctx->prioack_packet_size = val;
+         } else if (strcmp(argv[1], "pthresh") == 0) {
+            if (argv[2]) val = simple_strtoul(argv[2], 0, 10);
+            if (val) ctx->prioack_thresh_packets = val;
+         } else if (strcmp(argv[1], "prio") == 0) {
+            if (argv[2]) val = simple_strtoul(argv[2], 0, 10);
+            if (val) ctx->prioack_priority = val;
+         } else if (strcmp(argv[1], "ratio") == 0) {
+            if (argv[2]) val = simple_strtoul(argv[2], 0, 10);
+            if (val) ctx->prioack_ratio = val;
+         } else {
+            printk(KERN_DEBUG "avm_pa: prioack unknown command %s \n (available commands: enable,disable,psize,pthresh,prio,ratio)\n", argv[1]);
+         }
+      }
    } else {
       printk(KERN_ERR "avm_pa_write_cmds: %s: unknown command\n", argv[0]);
    }
@@ -6128,6 +6259,7 @@ static void __init avm_pa_proc_init(void)
    file_entry = proc_create("tokstats", S_IRUGO, dir_entry, &tstats_show_fops);
 #endif
    file_entry = proc_create("hashes", S_IRUGO, dir_entry, &hash_show_fops);
+   file_entry = proc_create("prioack", S_IRUGO, dir_entry, &prioack_show_fops);
 }
 
 static void __exit avm_pa_proc_exit(void)
@@ -6145,6 +6277,7 @@ static void __exit avm_pa_proc_exit(void)
    remove_proc_entry("tokstats", dir_entry);
 #endif
    remove_proc_entry("hashes", dir_entry);
+   remove_proc_entry("prioack", dir_entry);
    remove_proc_entry("avm_pa", init_net.proc_net);
 }
 #endif

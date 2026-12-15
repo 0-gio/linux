@@ -121,6 +121,7 @@ struct avm_pa_egress {
    struct avm_pa_macaddr          *destmac;
    /* statistic */
    u32                             tx_pkts;
+   u32                             tcpack_pkts;
 };
 
 struct avm_pa_session_lru {
@@ -151,7 +152,8 @@ struct avm_pa_session {
                                    hashed:1,
                                    is_on_lru:1,
                                    in_hw:1,
-                                   realtime:1;
+                                   realtime:1,
+                                   prioack_check:1;
    /* 3 bits hole */
    u8                              lru; /* valid if is_on_lru == 1 */
    u8                              needed_headroom;

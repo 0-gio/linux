@@ -182,20 +182,122 @@
 #define IFX_PPA_BRG_VLAN_IG_COND_TYPE_VLAN              3
 
 typedef enum {
-  PPA_GENERIC_HAL_GET_DSL_MIB= 0,
-  PPA_GENERIC_HAL_CLEAR_DSL_MIB,
+  PPA_GENERIC_HAL_GET_DSL_MIB= 0,   //Get dsl mib
+  PPA_GENERIC_HAL_CLEAR_DSL_MIB,   //clear dsl mib
+  PPA_GENERIC_WAN_INFO,   //get wan information
+  PPA_GENERIC_HAL_GET_PORT_MIB,  //get alls ports mib
+  PPA_GENERIC_HAL_CLEAR_PORT_MIB,   //clear all ports mib
+  PPA_GENERIC_HAL_SET_DEBUG,    // turn on/off hal debug information 
+  PPA_GENERIC_HAL_GET_FEATURE_LIST, //get featuer list
 
+//Fix warning message when exports API from different PPE FW Driver--begin
+  PPA_GENERIC_HAL_GET_MAX_ENTRIES,  //get maximum ipv4 routing entry number
+  PPA_GENERIC_HAL_GET_HAL_VERSION,  //get hal version number
+  PPA_GENERIC_HAL_GET_PPE_FW_VERSION,  //get ppe fw version number
+  PPA_GENERIC_HAL_GET_PHYS_PORT_NUM,  //get maixum physical port number
+  PPA_GENERIC_HAL_GET_PHYS_PORT_INFO,  //get physical port information
+  PPA_GENERIC_HAL_SET_MIX_WAN_VLAN_ID,  //set WAN interface's vlan range for mixed mode
+  PPA_GENERIC_HAL_GET_MIX_WAN_VLAN_ID,  //get WAN interface's vlan range for mixed mode
+  PPA_GENERIC_HAL_SET_ROUT_CFG,   //set routing configuration
+  PPA_GENERIC_HAL_SET_BRDG_CFG,  //set bridge confgiration
+  PPA_GENERIC_HAL_SET_FAST_MODE_CFG,  //set fact mode configuration
+  PPA_GENERIC_HAL_SET_DEST_LIST,  // set destion list
+  PPA_GENERIC_HAL_SET_ACC_ENABLE,  // eanble/disable Lan/wan routing acceleration respectively
+  PPA_GENERIC_HAL_GET_ACC_ENABLE,  //get lan/wan routing eanble flag
+  PPA_GENERIC_HAL_SET_BRDG_VLAN_CFG,  //set vlan briding configuration for a4/d4/e4 only
+  PPA_GENERIC_HAL_GET_BRDG_VLAN_CFG,  //get vlan briding configuration for a4/d4/e4 only
+  PPA_GENERIC_HAL_ADD_BRDG_VLAN_FITLER, //set vlan briding flow  for a4/d4/e4 only
+  PPA_GENERIC_HAL_DEL_BRDG_VLAN_FITLER,  //del vlan briding flow  for a4/d4/e4 only
+  PPA_GENERIC_HAL_GET_BRDG_VLAN_FITLER,  //get vlan briding flow  for a4/d4/e4 only
+  PPA_GENERIC_HAL_DEL_BRDG_VLAN_ALL_FITLER_MAP, //delete all vlan briding filter's mapping
+  PPA_GENERIC_HAL_GET_MAX_VFILTER_ENTRY_NUM, //get the maxumum entry for vlan filter
+  PPA_GENERIC_HAL_GET_IPV6_FLAG,  //get ipv6 status : enabled or disabled
+  PPA_GENERIC_HAL_ACTIVATE_ROUTE_ENTRY, //add an ipv4 routing entry
+  PPA_GENERIC_HAL_ADD_ROUTE_ENTRY, //add an ipv4 routing entry
+  PPA_GENERIC_HAL_DEL_ROUTE_ENTRY,  //del an ipv4 routing entry
+  PPA_GENERIC_HAL_UPDATE_ROUTE_ENTRY,    //modify an ipv4 routing entry
+  PPA_GENERIC_HAL_ADD_MC_ENTRY,   //add a multicast entry
+  PPA_GENERIC_HAL_DEL_MC_ENTRY,  //del a multicast entry
+  PPA_GENERIC_HAL_UPDATE_MC_ENTRY,   //modify a multicast entry
+  PPA_GENERIC_HAL_ADD_BR_MAC_BRIDGING_ENTRY,  //add an mac address from brdging learning
+  PPA_GENERIC_HAL_DEL_BR_MAC_BRIDGING_ENTRY,  //del an mac address from brdging learning
+  PPA_GENERIC_HAL_ADD_PPPOE_ENTRY,   //add a pppoe entry
+  PPA_GENERIC_HAL_DEL_PPPOE_ENTRY,  //del a pppoe entry
+  PPA_GENERIC_HAL_GET_PPPOE_ENTRY,   //get a ppoe entry
+  PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY,  //add a 6rd tunnel entry
+  PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY,  //del a 6rd tunnel entry
+  PPA_GENERIC_HAL_GET_6RD_TUNNEL_ENTRY,  //get a 6rd tunnel entry
+  PPA_GENERIC_HAL_ADD_DSLITE_TUNNEL_ENTRY,  //add a dslite tunnel entry
+  PPA_GENERIC_HAL_DEL_DSLITE_TUNNEL_ENTRY,  //del a dslite tunnel entry
+  PPA_GENERIC_HAL_GET_DSLITE_TUNNEL_ENTRY,  //get a dslite tunnel entry
+  PPA_GENERIC_HAL_ADD_MTU_ENTRY,   //and a MTU entry
+  PPA_GENERIC_HAL_DEL_MTU_ENTRY,    //del a MTU entry
+  PPA_GENERIC_HAL_GET_MTU_ENTRY,    //get a MUT entry
+  PPA_GENERIC_HAL_GET_ROUTE_ACC_BYTES, //get the acclerated bytes counter for a specified acceleration routing entry
+  PPA_GENERIC_HAL_ADD_MAC_ENTRY,   //add a routing mac address 
+  PPA_GENERIC_HAL_DEL_MAC_ENTRY,  //del a routing mac address
+  PPA_GENERIC_HAL_GET_MAC_ENTRY,    //get a routing mac address
+  PPA_GENERIC_HAL_ADD_OUT_VLAN_ENTRY, //add a out vlan entry
+  PPA_GENERIC_HAL_DEL_OUT_VLAN_ENTRY,  //del a out vlan entry
+  PPA_GENERIC_HAL_GET_OUT_VLAN_ENTRY,  //get a out vlan entry info
+  PPA_GENERIC_HAL_GET_ITF_MIB,   /*get one port's mib counter. I think it should be merged with PPA_GENERIC_HAL_GET_PORT_MIB */
+  PPA_GENERIC_HAL_MFE_CONTROL,   //enable/disable multiple field vlan editing feature
+  PPA_GENERIC_HAL_MFE_STATUS,  // get a multiple field vlan editing feature status: enabled/disabled
+  PPA_GENERIC_HAL_MFE_GET_FLOW_MAX_ENTRY, // get muaximum entry number for multiple field vlan editing
+  PPA_GENERIC_HAL_MFE_ADD_FLOW,   //add a multiple field vlan editing entry
+  PPA_GENERIC_HAL_MFE_DEL_FLOW,   //del a multiple field vlan editing entry
+  PPA_GENERIC_HAL_MFE_DEL_FLOW_VIA_ENTRY,  //del a multiple field vlan editing entry
+  PPA_GENERIC_HAL_MFE_GET_FLOW,  //get a multiple field vlan editing entry
+  PPA_GENERIC_HAL_TEST_CLEAR_ROUTE_HIT_STAT, //check whether a routing session is hit or not
+  PPA_GENERIC_HAL_TEST_CLEAR_BR_HIT_STAT, //check whether a routing session is hit or not
+  PPA_GENERIC_HAL_INIT, //init HAL 
+  PPA_GENERIC_HAL_EXIT, //exit HAL   
+  PPA_GENERIC_HAL_GET_QOS_QUEUE_NUM,  //get maximum QOS queue number
+  PPA_GENERIC_HAL_GET_QOS_MIB,  //get maximum QOS queue number
+  PPA_GENERIC_HAL_SET_QOS_WFQ_CTRL,  //enable/disable WFQ
+  PPA_GENERIC_HAL_GET_QOS_WFQ_CTRL,  //get  WFQ status: enabeld/disabled
+  PPA_GENERIC_HAL_SET_QOS_WFQ_CFG,  //set WFQ cfg
+  PPA_GENERIC_HAL_RESET_QOS_WFQ_CFG,  //reset WFQ cfg
+  PPA_GENERIC_HAL_GET_QOS_WFQ_CFG,  //get WFQ cfg
+  PPA_GENERIC_HAL_INIT_QOS_WFQ, // init QOS Rateshapping
+  PPA_GENERIC_HAL_SET_QOS_RATE_SHAPING_CTRL,  //enable/disable Rate shaping
+  PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CTRL,  //get  Rateshaping status: enabeld/disabled
+  PPA_GENERIC_HAL_SET_QOS_RATE_SHAPING_CFG,  //set rate shaping
+  PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CFG,  //get rate shaping cfg
+  PPA_GENERIC_HAL_RESET_QOS_RATE_SHAPING_CFG,  //reset rate shaping cfg
+  PPA_GENERIC_HAL_INIT_QOS_RATE_SHAPING, // init QOS Rateshapping  
+  
+//Fix warning message when exports API from different PPE FW Driver--End
 
-
+  PPA_GENERIC_HAL_GET_QOS_STATUS, // get QOS tatus 
+  
+  
 
   /*make sure it is the last one */
   PPA_GENERIC_HAL_MAX_FLAG
 }PPA_GENERIC_HOOK_CMD;
 
+typedef enum {
+  PPA_GENERIC_DATAPATH_GET_PPE_VERION,  //for VR9 E5 only so far for there is two PP32 core
+
+
+  /*make sure it is the last one */
+  PPA_GENERIC_DATAPATH_TSET,   //test only
+  PPA_GENERIC_DATAPATH_ADDR_TO_FPI_ADDR,  //change to FPI address
+
+
+  /*last one for place holder */
+  PPA_GENERIC_DATAPATH_MAX_FLAG
+} PPA_GENERIC_DATAPATH_HOOK_CMD;
+
+
 #define IFX_PPA_PWM_LEVEL_D0                            0
 #define IFX_PPA_PWM_LEVEL_D1                            1
 #define IFX_PPA_PWM_LEVEL_D2                            2
 #define IFX_PPA_PWM_LEVEL_D3                            3
+
+#define IFX_VIRT_DEV_OFFSET                             3
+#define IFX_VIRT_DEV_EXTENDED_OFFSET                    7
 
 
 
@@ -205,29 +307,8 @@ typedef enum {
  * ####################################
  */
 
-struct ppe_itf_mib {
-    u32             ig_fast_brg_pkts;           // 0 bridge ?
-    u32             ig_fast_brg_bytes;          // 1 ?
 
-    u32             ig_fast_rt_ipv4_udp_pkts;   // 2 IPV4 routing
-    u32             ig_fast_rt_ipv4_tcp_pkts;   // 3
-    u32             ig_fast_rt_ipv4_mc_pkts;    // 4
-    u32             ig_fast_rt_ipv4_bytes;      // 5
 
-    u32             ig_fast_rt_ipv6_udp_pkts;   // 6 IPV6 routing
-    u32             ig_fast_rt_ipv6_tcp_pkts;   // 7
-    u32             res0;                       // 8
-    u32             ig_fast_rt_ipv6_bytes;      // 9
-
-    u32             res1;                       // A
-    u32             ig_cpu_pkts;
-    u32             ig_cpu_bytes;
-
-    u32             ig_drop_pkts;
-    u32             ig_drop_bytes;
-
-    u32             eg_fast_pkts;
-};
 
 
 
@@ -239,362 +320,13 @@ struct ppe_itf_mib {
 
 #ifdef __KERNEL__
 
-  void get_ppe_hal_id(uint32_t *p_family,
-                      uint32_t *p_type,
-                      uint32_t *p_if,
-                      uint32_t *p_mode,
-                      uint32_t *p_major,
-                      uint32_t *p_mid,
-                      uint32_t *p_minor);
-
-  void get_firmware_id(uint32_t *p_family,
-                       uint32_t *p_type,
-                       uint32_t *p_if,
-                       uint32_t *p_mode,
-                       uint32_t *p_major,
-                       uint32_t *p_minor);
-
-  uint32_t get_number_of_phys_port(void);
-
-  void get_phys_port_info(uint32_t port,
-                          uint32_t *p_flags,
-                          PPA_IFNAME ifname[PPA_IF_NAME_SIZE]);
-
-  void get_max_route_entries(uint32_t *p_entry,
-                             uint32_t *p_mc_entry);
-
-  void get_max_bridging_entries(uint32_t *p_entry);
-
-  void set_wan_vlan_id(uint32_t vlan_id);
-
-  uint32_t get_wan_vlan_id(void);
-
-  void set_if_type(uint32_t if_type,  //  1: LAN, 2: WAN, 3:MIX
-                   uint32_t if_no);
-
-  uint32_t get_if_type(uint32_t if_no);
-
-  void set_route_cfg(uint32_t f_is_lan,
-                     uint32_t entry_num,
-                     uint32_t mc_entry_num,
-                     uint32_t f_ip_verify,
-                     uint32_t f_tcpudp_verify,
-                     uint32_t f_tcpudp_err_drop,
-                     uint32_t f_drop_on_no_hit,
-                     uint32_t f_mc_drop_on_no_hit,
-                     uint32_t flags); //  bit 0: entry_num is valid
-                                      //  bit 1: mc_entry_num is valid
-                                      //  bit 2: f_ip_verify is valid
-                                      //  bit 3: f_tcpudp_verify is valid
-                                      //  bit 4: f_tcpudp_err_drop is valid
-                                      //  bit 5: f_drop_on_no_hit is valid
-                                      //  bit 6: f_mc_drop_on_no_hit is valid
-
-  void set_bridging_cfg(uint32_t entry_num,
-                        uint32_t br_to_src_port_mask, uint32_t br_to_src_port_en,
-                        uint32_t f_dest_vlan_en,
-                        uint32_t f_src_vlan_en,
-                        uint32_t f_mac_change_drop,
-                        uint32_t flags);
-
-  void set_fast_mode(uint32_t mode,
-                     uint32_t flags);
-
-  void set_if_wfq(uint32_t if_wfq,
-                  uint32_t if_no);
-
-  void set_dplus_wfq(uint32_t wfq);
-
-  void set_fastpath_wfq(uint32_t wfq);
-
-  void get_acc_mode(uint32_t f_is_lan,
-                    uint32_t *p_acc_mode);
-
-  void set_acc_mode(uint32_t f_is_lan,
-                    uint32_t acc_mode);   //  0: none, 2: routing
-
-  void set_default_dest_list(uint32_t uc_dest_list,
-                           uint32_t mc_dest_list,
-                           uint32_t if_no);
-
-  void set_bridge_if_vlan_config(uint32_t if_no,
-                                 uint32_t f_eg_vlan_insert,
-                                 uint32_t f_eg_vlan_remove,
-                                 uint32_t f_ig_vlan_aware,
-                                 uint32_t f_ig_src_ip_based,
-                                 uint32_t f_ig_eth_type_based,
-                                 uint32_t f_ig_vlanid_based,
-                                 uint32_t f_ig_port_based,
-                                 uint32_t f_eg_out_vlan_insert,
-                                 uint32_t f_eg_out_vlan_remove,
-                                 uint32_t f_ig_out_vlan_aware /* reserved */);
-
-  void get_bridge_if_vlan_config(uint32_t if_no,
-                                 uint32_t *f_eg_vlan_insert,
-                                 uint32_t *f_eg_vlan_remove,
-                                 uint32_t *f_ig_vlan_aware,
-                                 uint32_t *f_ig_src_ip_based,
-                                 uint32_t *f_ig_eth_type_based,
-                                 uint32_t *f_ig_vlanid_based,
-                                 uint32_t *f_ig_port_based,
-                                 uint32_t *f_eg_out_vlan_insert,
-                                 uint32_t *f_eg_out_vlan_remove,
-                                 uint32_t *f_ig_out_vlan_aware /* reserved */);
-
-  int32_t add_vlan_map(uint32_t ig_criteria_type,
-                       uint32_t ig_criteria,
-                       uint32_t new_in_vci,
-                       uint32_t dest_qos,
-                       uint32_t outer_vlan_ix,
-                       uint32_t in_out_etag_ctrl,
-                       uint32_t vlan_port_map);
-
-  void del_vlan_map(uint32_t ig_criteria_type,
-                    uint32_t ig_criteria);
-
-  int32_t get_vlan_map(uint32_t ig_criteria_type,
-                       uint32_t entry,
-                       uint32_t *ig_criteria,
-                       uint32_t *new_in_vci,
-                       uint32_t *dest_qos,
-                       uint32_t *outer_vlan_ix,
-                       uint32_t *in_out_etag_ctrl,
-                       uint32_t *vlan_port_map);
-
-  void del_all_vlan_map(void);
-
-  int32_t is_ipv6_enabled(void);
-
-  int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
-                                 uint32_t src_ip[4],
-                                 uint32_t src_port,
-                                 uint32_t dst_ip[4],
-                                 uint32_t dst_port,
-                                 uint32_t f_is_tcp,
-                                 uint32_t route_type,
-                                 uint32_t new_ip,
-                                 uint32_t new_port,
-                                 uint8_t  new_mac[PPA_ETH_ALEN],
-                                 uint32_t new_src_mac_ix,
-                                 uint32_t mtu_ix,
-                                 uint32_t f_new_dscp_enable,
-                                 uint32_t new_dscp,
-                                 uint32_t f_vlan_ins_enable,
-                                 uint32_t new_vci,
-                                 uint32_t f_vlan_rm_enable,
-                                 uint32_t pppoe_mode,
-                                 uint32_t pppoe_ix,
-                                 uint32_t f_out_vlan_ins_enable,
-                                 uint32_t out_vlan_ix,
-                                 uint32_t f_out_vlan_rm_enable,
-                                 uint32_t dslwan_qid,
-                                 uint32_t dest_list,
-                                 uint32_t *p_entry);
-
-  int32_t add_routing_entry(uint32_t f_is_lan,
-                            uint32_t src_ip,
-                            uint32_t src_port,
-                            uint32_t dst_ip,
-                            uint32_t dst_port,
-                            uint32_t f_is_tcp,
-                            uint32_t route_type,
-                            uint32_t new_ip,
-                            uint32_t new_port,
-                            uint8_t  new_mac[PPA_ETH_ALEN],
-                            uint32_t new_src_mac_ix,
-                            uint32_t mtu_ix,
-                            uint32_t f_new_dscp_enable,
-                            uint32_t new_dscp,
-                            uint32_t f_vlan_ins_enable,
-                            uint32_t new_vci,
-                            uint32_t f_vlan_rm_enable,
-                            uint32_t pppoe_mode,
-                            uint32_t pppoe_ix,
-                            uint32_t f_out_vlan_ins_enable,
-                            uint32_t out_vlan_ix,
-                            uint32_t f_out_vlan_rm_enable,
-                            uint32_t dslwan_qid,
-                            uint32_t dest_list,
-                            uint32_t *p_entry);
-
-  void del_routing_entry(uint32_t entry);
-
-  int32_t update_routing_entry(uint32_t entry,
-                               uint32_t route_type,
-                               uint32_t new_ip,
-                               uint32_t new_port,
-                               uint8_t  new_mac[PPA_ETH_ALEN],
-                               uint32_t new_src_mac_ix,
-                               uint32_t mtu_ix,
-                               uint32_t f_new_dscp_enable,
-                               uint32_t new_dscp,
-                               uint32_t f_vlan_ins_enable,
-                               uint32_t vlan_ix,
-                               uint32_t f_vlan_rm_enable,
-                               uint32_t pppoe_mode,
-                               uint32_t pppoe_ix,
-                               uint32_t f_out_vlan_ins_enable,
-                               uint32_t out_vlan_ix,
-                               uint32_t f_out_vlan_rm_enable,
-                               uint32_t dslwan_qid,
-                               uint32_t dest_list,
-                               uint32_t flags);
-
-  int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
-                           uint32_t f_vlan_ins_enable,
-                           uint32_t new_vci,
-                           uint32_t f_vlan_rm_enable,
-                           uint32_t f_src_mac_enable,
-                           uint32_t src_mac_ix,
-                           uint32_t pppoe_mode,
-                           uint32_t f_out_vlan_ins_enable,
-                           uint32_t out_vlan_ix,
-                           uint32_t f_out_vlan_rm_enable,
-                           uint32_t f_new_dscp_en,
-                           uint32_t new_dscp,
-                           uint32_t dest_qid,
-                           uint32_t dest_list,
-                           uint32_t route_type,
-                           uint32_t *p_entry);
-
-  void del_wan_mc_entry(uint32_t entry);
-
-  int32_t update_wan_mc_entry(uint32_t entry,
-                              uint32_t f_vlan_ins_enable,
-                              uint32_t vlan_ix,
-                              uint32_t f_vlan_rm_enable,
-                              uint32_t f_src_mac_enable,
-                              uint32_t src_mac_ix,
-                              uint32_t pppoe_mode,
-                              uint32_t f_out_vlan_ins_enable,
-                              uint32_t out_vlan_ix,
-                              uint32_t f_out_vlan_rm_enable,
-                              uint32_t f_new_dscp_en,
-                              uint32_t new_dscp,
-                              uint32_t dest_qid,
-                              uint32_t dest_list,
-                              uint32_t flags);
-
-  int32_t get_dest_ip_from_wan_mc_entry(uint32_t entry,
-                                        uint32_t *p_ip);
-
-  int32_t add_bridging_entry(uint32_t port,
-                             uint8_t  mac[PPA_ETH_ALEN],
-                             uint32_t f_src_mac_drop,
-                             uint32_t dslwan_qid,
-                             uint32_t dest_list,
-                             uint32_t *p_entry);
-
-  void del_bridging_entry(uint32_t entry);
-
-  int32_t add_pppoe_entry(uint32_t session_id,
-                          uint32_t *p_entry);
-
-  void del_pppoe_entry(uint32_t entry);
-
-  int32_t get_pppoe_entry(uint32_t entry,
-                          uint32_t *p_session_id);
-
-  int32_t add_mtu_entry(uint32_t mtu_size,
-                        uint32_t *p_entry);
-
-  void del_mtu_entry(uint32_t entry);
-
-  int32_t get_mtu_entry(uint32_t entry,
-                        uint32_t *p_mtu_size);
-
-  int32_t add_mac_entry(uint8_t mac[PPA_ETH_ALEN],
-                        uint32_t *p_entry);
-
-  void del_mac_entry(uint32_t entry);
-
-  int32_t get_mac_entry(uint32_t entry,
-                        uint8_t mac[PPA_ETH_ALEN]);
-
-  int32_t add_outer_vlan_entry(uint32_t new_tag,
-                               uint32_t *p_entry);
-
-  void del_outer_vlan_entry(uint32_t entry);
-
-  int32_t get_outer_vlan_entry(uint32_t entry,
-                               uint32_t *p_outer_vlan_tag);
-
-  uint8_t ifx_ppe_drv_multifield_control(uint8_t enable,
-                                         uint32_t flag);
-
-  uint8_t ifx_ppe_drv_get_multifield_status(uint8_t *enable,
-                                            uint32_t flag);
-
-  int32_t ifx_ppe_drv_get_multifield_max_entry(uint32_t flag);
-
-  int32_t ifx_ppe_drv_add_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info,
-                                           int32_t *index,
-                                           uint32_t flag);
-
-  int32_t ifx_ppe_drv_get_multifield_entry(int32_t index,
-                                           PPA_MULTIFIELD_FLOW_INFO *multifield_info,
-                                           uint32_t flag);
-
-  int32_t ifx_ppe_drv_del_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *multifield_info,
-                                           uint32_t flag);
-
-  int32_t ifx_ppe_drv_del_multifield_entry_via_index(int32_t index,
-                                                     uint32_t flag);
-
- #ifdef CONFIG_IFX_PPA_QOS
-  int32_t ifx_ppa_drv_get_qos_qnum( uint32_t portid, uint32_t flag);
-  int32_t ifx_ppa_drv_get_qos_mib( uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_t flag);
-  #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-  int32_t ifx_ppa_drv_set_ctrl_qos_rate(uint32_t portid,  uint32_t f_enable, uint32_t flag);
-  int32_t ifx_ppa_drv_get_ctrl_qos_rate(uint32_t portid,  uint32_t *f_enable, uint32_t flag);
-  int32_t ifx_ppa_drv_set_qos_rate( uint32_t portid, uint32_t queueid, uint32_t rate, uint32_t burst, uint32_t flag );
-  int32_t ifx_ppa_drv_get_qos_rate( uint32_t portid, uint32_t queueid, uint32_t *rate, uint32_t *burst, uint32_t flag);
-  int32_t ifx_ppa_drv_reset_qos_rate( uint32_t portid, uint32_t queueid, uint32_t flag);
-  int32_t ifx_ppa_drv_init_qos_rate(void);
-  #endif
-  #ifdef CONFIG_IFX_PPA_QOS_WFQ
-  int32_t ifx_ppa_drv_set_ctrl_qos_wfq(uint32_t portid,  uint32_t f_enable, uint32_t flag);
-  int32_t ifx_ppa_drv_get_ctrl_qos_wfq(uint32_t portid,  uint32_t *f_enable, uint32_t flag);
-  int32_t ifx_ppa_drv_set_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t weight_level, uint32_t flag );
-  int32_t ifx_ppa_drv_get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag);
-  int32_t ifx_ppa_drv_reset_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t flag);
-  int32_t ifx_ppa_drv_init_qos_wfq(void);
-  #endif
- #endif
-
-  void get_itf_mib(uint32_t itf,
-                   struct ppe_itf_mib *p);
-
-  uint32_t test_and_clear_hit_stat(uint32_t entry);
-
-  uint32_t test_and_clear_hit_stat_batch(uint32_t entry);
-
-  uint32_t test_and_clear_mc_hit_stat(uint32_t entry);
-
-  uint32_t test_and_clear_mc_hit_stat_batch(uint32_t entry);
-
-  uint32_t test_and_clear_bridging_hit_stat(uint32_t entry);
-
-  uint32_t test_and_clear_bridging_hit_stat_batch(uint32_t entry);
-
-  int32_t get_max_vfilter_entries(uint32_t);    //sgh add
-
-  int ifx_ppa_ppe_hal_init(void);
-  void ifx_ppa_ppe_hal_exit(void);
+  
 
   /*
    *    implemented in datapath driver
    */
-  int get_dslwan_qid_with_vcc(PPA_VCC *);
-  int get_netif_qid_with_pkt(PPA_BUF *, void *, int);
- #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-  int ppe_directpath_send(uint32_t, PPA_BUF *, int32_t, uint32_t);
-  int ppe_directpath_rx_stop(uint32_t, uint32_t);
-  int ppe_directpath_rx_start(uint32_t, uint32_t);
- #endif
-  int ppe_clk_change(unsigned int, unsigned int);
 
-
+extern int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag);
 
 #endif  //  __KERNEL__
 

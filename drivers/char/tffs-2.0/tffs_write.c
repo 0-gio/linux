@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/errno.h>
 #include <linux/semaphore.h>
+#include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -63,7 +62,7 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
     } else {
         local_write_buffer = vmalloc(write_length);
         if (local_write_buffer == NULL) {
-            return (unsigned)-ENOMEM;
+            return (unsigned int)-ENOMEM;
         }
         if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
             vfree(local_write_buffer);

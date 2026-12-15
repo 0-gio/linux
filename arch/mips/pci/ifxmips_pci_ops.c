@@ -91,11 +91,7 @@ pci_config_addr(u8 bus_num, u16 devfn, int where)
     return addr;
 }
 
-/*
- * Read/write 32-bit values in config space.
- */
-inline u32
-ifx_pci_config_read (u32 addr)
+u32 ifx_pci_config_read (u32 addr) 
 {
     return *(volatile u32 *)((u32)ifx_pci_cfg_space + addr);
 }
@@ -187,12 +183,14 @@ ifx_pcibios_read(struct pci_bus *bus, unsigned int devfn,
     IFX_PCI_PRINT("%s: %02x:%02x.%01x/%02x:%01d\n", __func__, bus->number,
         PCI_SLOT(devfn), PCI_FUNC(devfn), where, size); 
 
+    PCI_IRQ_LOCK(ifx_pci_lock);    
     if (!ifx_pci_can_access(bus, devfn, where)) {
+        /*--- printk(KERN_ERR "[%s] access failed\n", __FUNCTION__); ---*/
         err =  PCIBIOS_DEVICE_NOT_FOUND;
         goto out;
     }
+    /*--- printk(KERN_ERR "[%s] access success\n", __FUNCTION__); ---*/
     
-    PCI_IRQ_LOCK(ifx_pci_lock);    
     data = ifx_pci_config_read(pci_config_addr(bus->number, devfn, where));
 
     /* Prevent lxdb-1-1 optimization which causes system crash  */   
@@ -214,9 +212,9 @@ ifx_pcibios_read(struct pci_bus *bus, unsigned int devfn,
         *val = data;
         break;
     }
+out:
     PCI_IRQ_UNLOCK(ifx_pci_lock);      
     ifx_pci_clear_master_abort(bus);
-out:
     return err;
 }
 

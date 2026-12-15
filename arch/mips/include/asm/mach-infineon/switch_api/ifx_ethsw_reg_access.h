@@ -22,7 +22,7 @@
 typedef struct
 {
         IFX_return_t                (* register_write)(IFX_void_t *, IFX_int16_t, IFX_int16_t, IFX_int16_t, IFX_uint32_t);
-        IFX_int32_t                (* register_read)(IFX_void_t *, IFX_int16_t , IFX_int16_t , IFX_int16_t , IFX_uint32_t *);
+        IFX_uint32_t                (* register_read)(IFX_void_t *, IFX_int16_t , IFX_int16_t , IFX_int16_t , IFX_uint32_t *);
         IFX_FLOW_devType_t					eDev;
         IFX_uint32_t                nBaseAddress;
 } IFX_FLOW_RAL_Dev_t;

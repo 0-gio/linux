@@ -34,6 +34,7 @@
 #include <asm/inst_mips16.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
+#include <linux/proc_fs.h>
 #include "unaligned.h"
 
 #define REG_SP 29
@@ -46,14 +47,15 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 {
 	union mips16_instruction insn;
     char inst_buf[16];
-    
+
 #ifdef __BIG_ENDIAN
     short offset, rx, ry;
     unsigned char *base, *val;
     unsigned int dest = 0;
-	unsigned int res;
+    unsigned int res;
 #endif
 	siginfo_t info;
+
     inst_buf[0]   = 0;
 	regs->regs[0] = 0;
 
@@ -137,12 +139,6 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             get_mips16_rxy(&insn, &rx, &ry, &offset, 2);
             base  = (unsigned char *)(regs->regs[rx]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s:LW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
-
             if (!access_ok(VERIFY_READ, addr, 4))
                 goto sigbus;
 
@@ -177,6 +173,13 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
                     ".previous"
                     : "+r" (dest), "=r" (res)
                     : "r" (&base[offset]), "i" (-EFAULT));
+
+            if(unaligned_action & UNALIGNED_WARN) {
+                printk(KERN_ERR "[%s] %s:LW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                         inst_buf,
+                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
+            }
+
             if (res)
                 goto fault;
             regs->regs[ry] = dest;
@@ -184,16 +187,10 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             compute_return_epc(regs);
             break;
 
-        case mips16_op_lhu:
         case mips16_op_lh:
+        case mips16_op_lhu:
             get_mips16_rxy(&insn, &rx, &ry, &offset, 1);
             base  = (unsigned char *)(regs->regs[rx]);
-
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: LH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
 
             /*--- dest |= base[offset + 0] << 8; ---*/
             /*--- dest |= base[offset + 1] << 0; ---*/
@@ -219,9 +216,15 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
                     ".previous"
                     : "+r" (dest), "=r" (res)
                     : "r" (&base[offset]), "i" (-EFAULT));
+
             if (res)
                 goto fault;
             regs->regs[ry] = (insn.meta.opcode == mips16_op_lh) ? (short)dest : (unsigned short)dest;
+            if(unaligned_action & UNALIGNED_WARN) {
+                printk(KERN_ERR "[%s] %s: LH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                         inst_buf,
+                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
+            }
             compute_return_epc(regs);
             break;
 
@@ -229,11 +232,12 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             get_mips16_rxy(&insn, &rx, &ry, &offset, 1);
             base = (unsigned char *)(regs->regs[rx]);
             val  = (unsigned char *)&(regs->regs[ry]);
+            val += 2;  /* big endian, offset in word for lower-halfword */
 
             if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                printk(KERN_ERR "[%s] %s: SH%s r%d, 0x%x ( r%d ) #   *(unsigned int *)(0x%x + 0x%x) = 0x%lx\n", __FUNCTION__,  
                          inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
+                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, (unsigned int)base,  offset, regs->regs[ry]);
             }
 
             if (!access_ok(VERIFY_WRITE, addr, 2))
@@ -270,9 +274,9 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             val  = (unsigned char *)&(regs->regs[ry]);
 
             if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                printk(KERN_ERR "[%s] %s: SW%s r%d, 0x%x ( r%d ) #   *(unsigned int *)(0x%x + 0x%x) = 0x%lx\n", __FUNCTION__,  
                          inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
+                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, (unsigned int)base,  offset, regs->regs[ry]);
             }
 
             if (!access_ok(VERIFY_WRITE, addr, 4))
@@ -325,10 +329,11 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             val  = (unsigned char *)&(regs->regs[rx]);
 
             if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SWSP%s r%d, 0x%x ( SP ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                printk(KERN_ERR "[%s] %s: SWSP%s r%d, 0x%x ( SP ) #   *(unsigned int *)(0x%x + 0x%x) = 0x%lx\n", __FUNCTION__,  
                          inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", rx, offset, regs->regs[rx], (unsigned int)base,  offset);
+                        insn.meta.is_extended ? "_EXT" : "", rx, offset, (unsigned int)base,  offset, regs->regs[rx]);
             }
+
 
             if (!access_ok(VERIFY_WRITE, addr, 4))
                 goto sigbus;
@@ -360,6 +365,7 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
                     ".previous"
                     : "=r" (res) 
                     : "r" (&base[offset]), "i" (-EFAULT), "r" (&val[0]));
+
             if (res)
                 goto fault;
             compute_return_epc(regs);
@@ -376,17 +382,18 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 	return;
 
 #ifdef __BIG_ENDIAN
-fault:
+fault: 
 	/*--- Did we have an exception handler installed? ---*/
 	if (fixup_exception(regs))
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+
     info.si_signo = SIGSEGV;
     info.si_errno = 0;
     info.si_code = SEGV_MAPERR;
     info.si_addr = (void __user *) addr;
-	send_sig_info(SIGSEGV, &info, current);
+	force_sig_info(SIGSEGV, &info, current);
 
 	return;
 #endif /*--- #ifdef __BIG_ENDIAN ---*/
@@ -401,7 +408,7 @@ sigbus:
     info.si_errno = 0;
     info.si_code = BUS_ADRERR;
     info.si_addr = (void __user *) addr;
-	send_sig_info(SIGBUS, &info, current);
+	force_sig_info(SIGBUS, &info, current);
 
 	return;
 

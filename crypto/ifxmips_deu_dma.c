@@ -39,11 +39,20 @@
 */
 
 /* Project header files */ 
+
+#ifdef CONFIG_CRYPTO_DEV_DMA
+
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/delay.h>
+#include <linux/crypto.h>
+#include <linux/spinlock.h>
+#include <linux/smp_lock.h>
+#include <crypto/algapi.h>
+#include <crypto/scatterwalk.h>
+
 #include <asm/io.h> 
 #include <ifx_regs.h>
 #include <common_routines.h>
@@ -56,16 +65,30 @@
 #include "ifxmips_deu_danube.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9)
+#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
 #include "ifxmips_deu_vr9.h"
 #else
 #error "Platform unknown!"
 #endif
 
 extern _ifx_deu_device ifx_deu[1];
-extern spinlock_t ifx_deu_lock;
+void aes_dma_memory_copy(u32 *outcopy, u32 *out_dma, u8 *out_arg, int nbytes);
+extern deu_drv_priv_t deu_dma_priv;
+#if defined(CONFIG_ASYNC_AES) 
+extern aes_priv_t *aes_queue;
+#endif
+#if defined(CONFIG_ASYNC_DES)
+extern des_priv_t *des_queue;
+#endif
 
-//extern deu_drv_priv_t deu_dma_priv;
+#ifdef CONFIG_DEBUG
+static void hexdump(unsigned char *buf, unsigned int len) 
+{
+	print_hex_dump(KERN_CONT, "", DUMP_PREFIX_OFFSET,
+							16, 1,
+				   buf, len, false);
+}
+#endif
 
 /*! \fn int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
  *  \ingroup IFX_DMA_FUNCTIONS
@@ -75,40 +98,68 @@ extern spinlock_t ifx_deu_lock;
 */                                 
 int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
 {
-#if 0
-    int len = 0;
-    while (len <= 20000) { len++; }
-    u8 *buf;
-    int len = 0;
-
+#if !defined(CONFIG_CRYPTO_DEV_POLL_DMA) || defined(CONFIG_ASYNC_DES) || \
+     defined(CONFIG_ASYNC_AES)
 
     deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_dev->priv;
+    u8 *buf;
+    int len = 0;
+	int nbytes;
+	unsigned long flag;
+
     //printk("status:%d \n",status);
     switch(status) {
         case RCV_INT:
+
+			if (deu_priv->deu_rx_len != deu_priv->rx_aligned_len) 
+				nbytes = deu_priv->rx_aligned_len;
+			else
+				nbytes = deu_priv->deu_rx_len;
+
+			printk(KERN_DEBUG "actual bytes xfer >> %d, memcpy bytes >> %d\n", nbytes, deu_priv->deu_rx_len);
+
+			CRTCL_SECT_START;
             len = dma_device_read(dma_dev, (u8 **)&buf, NULL);
-            if ( len != deu_priv->deu_rx_len) {
+            if (len < nbytes) {
                 printk(KERN_ERR "%s packet length %d is not equal to expect %d\n", 
                     __func__, len, deu_priv->deu_rx_len);
-                return -1;
+                return -EINVAL;
             }
+			CRTCL_SECT_END;
+
+#ifdef CONFIG_DEBUG 
+            printk(" **** dumping buf of addr: %08x **** \n", buf);
+            hexdump((char *)buf, nbytes);
+#endif
             memcpy(deu_priv->deu_rx_buf, buf, deu_priv->deu_rx_len);
-            /* Reset for next usage */ 
             deu_priv->deu_rx_buf = NULL;
             deu_priv->deu_rx_len = 0;
-            DEU_WAKEUP_EVENT(deu_priv->deu_thread_wait, DEU_EVENT, deu_priv->deu_event_flags);
+			deu_priv->rx_aligned_len = 0;
+
+#if defined(CONFIG_ASYNC_DES) 
+            if (deu_priv->event_src == DES_ASYNC_EVENT) {
+				tasklet_schedule(&des_queue->des_task);
+	        return 0;
+	    }
+#endif
+#if defined(CONFIG_ASYNC_AES) 
+            if (deu_priv->event_src == AES_ASYNC_EVENT) {
+				tasklet_schedule(&aes_queue->aes_task);
+	        return 0;
+	    }
+#endif
             break;
         case TX_BUF_FULL_INT:
-             // delay for buffer to be cleared
-             while (len <= 20000) { len++; }
              break;
 
         case TRANSMIT_CPT_INT:
             break;
+
         default:
             break;
-    } 
-#endif 
+    }
+#endif
+
     return 0; 
 }
 
@@ -165,4 +216,4 @@ int deu_dma_buffer_free (u8 *dataptr, void *opt)
 #endif
     return 0;    
 }
-
+#endif /* CONFIG_CRYPTO_DEV_DMA */

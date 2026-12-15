@@ -20,7 +20,7 @@
 
 #include <netpro/apstatistics.h>
 
-#undef AVM_PA_FUSIV_DEBUG
+#define AVM_PA_FUSIV_DEBUG
 
 #if defined(AVM_PA_FUSIV_DEBUG)
 #  define AVM_PA_FUSIV_DBG(a...) printk(KERN_ERR "[avm_pa_fusiv] " a);
@@ -188,8 +188,7 @@ static int avm_pa_fusiv_add_session_v4(struct avm_pa_session *avm_session) {
 	}
 
 	/* ATA -> LAN: add port VLAN for WAN Port */
-	if (flow.vlanId == 0 
-		  && (egress_hw->apId == MAC1_ID) && (ingress_hw->apId == MAC1_ID)
+	if ((egress_hw->apId == MAC1_ID) && (ingress_hw->apId == MAC1_ID)
 		  && (avm_session->egress[0].pid_handle != avm_session->ingress_pid_handle)) {
 	   flow.vlanId = avm_cpmac_get_wan_port_vlan();
 	   flow.operations |= (1 << AP_ADD_VLAN_HDR_BIT);
@@ -230,7 +229,7 @@ static int avm_pa_fusiv_add_session_v4(struct avm_pa_session *avm_session) {
 
 	flow.egressList[0].pEgress = (void *)(K1_TO_PHYS(apArray[egress_hw->apId].apTxFifo));
 
-	flow.userHandle = (unsigned int)&fusiv_session_array[ avm_session->session_handle ];
+	flow.userHandle = (unsigned int)&new_session;
 	flow.operations |= (0x1 << AP_ROUTE_VALID_BIT);
 
 	flowhash = apCalculateHash(ingress_hw->apId, &flow);
@@ -392,7 +391,7 @@ static int avm_pa_fusiv_add_session_v6(struct avm_pa_session *avm_session) {
 	priority = (priority & TC_H_MIN_MASK);
 	if (priority > 7) priority = 7;
 
-	flow.userHandle = (unsigned int)&fusiv_session_array[ avm_session->session_handle ];
+	flow.userHandle = (unsigned int)&new_session;
 	flow.egressList[0].pEgress = (void *)(K1_TO_PHYS(apArray[egress_hw->apId].apTxFifo));
 	flow.egressList[0].pFlowID = (void *) priority;
 	flow.operations |= (0x1 << AP_ROUTE_VALID_BIT);
@@ -475,10 +474,6 @@ static int avm_pa_fusiv_add_session(struct avm_pa_session *avm_session) {
 	   AVM_PA_FUSIV_DBG("avm_pa_fusiv_add_session: can not accelerate, protocol %u not supported \n", proto);
 	   return AVM_PA_TX_ERROR_SESSION;
 	}
-	if ((ingress->pkttype & AVM_PA_PKTTYPE_LISP) || (egress->match.pkttype & AVM_PA_PKTTYPE_LISP)) {
-	   AVM_PA_FUSIV_DBG("avm_pa_fusiv_add_session: can not accelerate LISP tunnel packets \n");
-	   return AVM_PA_TX_ERROR_SESSION;
-	}
 
 	if (((ingress->pkttype & AVM_PA_PKTTYPE_IP_MASK) == AVM_PA_PKTTYPE_IPV4)) {
 	   /* IPV4 -> IPV4 */
@@ -541,31 +536,33 @@ static int avm_pa_fusiv_remove_session( struct avm_pa_session *avm_session ){
 	if (session_to_remove.flowtype == fusiv_flow_v4 && session_to_remove.flow.v4) {
 	   if ((rc = apDeleteFlowEntry(session_to_remove.rxApId, session_to_remove.flowhash, 
 				                   session_to_remove.flow.v4, (void *)&moved)) == 0) {
+		  struct avm_pa_fusiv_session *fusiv_session;
 		  apFlowEntry_t *flowp = session_to_remove.flow.v4;
 
-#if defined(CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE) && defined(AVM_PA_FUSIV_DEBUG)
+#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
 		  AVM_PA_FUSIV_DBG("ap2apFlowDelete Stats %lu rxPkt %lu rxByte %lu txPkt %lu txByte \n",
 				flowp->apStatistics.rxPkt, flowp->apStatistics.rxByte, flowp->apStatistics.txPkt, flowp->apStatistics.txByte);
 #endif
 		  if (moved) {
-		     struct avm_pa_fusiv_session *fusiv_session = (struct avm_pa_fusiv_session *) (flowp->userHandle);
+			 fusiv_session = (struct avm_pa_fusiv_session *)flowp->userHandle;
 			 fusiv_session->flow.v4 = flowp;
 			 AVM_PA_FUSIV_DBG("avm_pa_fusiv_remove_session: v4 flow entry moved \n");
 		  }
 	   } else {
-		  apFlowEntry_t *flowp = session_to_remove.flow.v4;
+		  AVM_PA_FUSIV_DBG("avm_pa_fusiv_remove_session: apDeleteFlowEntry failed (rc = %d) \n", rc);
 	   }
 	} else if (session_to_remove.flowtype == fusiv_flow_v6 && session_to_remove.flow.v6) {
 	   if ((rc = apIpv6DeleteFlowEntry(session_to_remove.rxApId, session_to_remove.flowhash, 
 				                   session_to_remove.flow.v6, (void *)&moved)) == 0) {
+		  struct avm_pa_fusiv_session *fusiv_session;
 		  apIpv6FlowEntry_t *flowp = session_to_remove.flow.v6;
 
-#if defined(CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE) && defined(AVM_PA_FUSIV_DEBUG)
+#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
 		  AVM_PA_FUSIV_DBG("ap2apFlowDelete Stats %lu rxPkt %lu rxByte %lu txPkt %lu txByte \n",
 				flowp->apStatistics.rxPkt, flowp->apStatistics.rxByte, flowp->apStatistics.txPkt, flowp->apStatistics.txByte);
 #endif
 		  if (moved) {
-		     struct avm_pa_fusiv_session *fusiv_session = (struct avm_pa_fusiv_session *) (flowp->userHandle);
+			 fusiv_session = (struct avm_pa_fusiv_session *)flowp->userHandle;
 			 fusiv_session->flow.v6 = flowp;
 			 AVM_PA_FUSIV_DBG("avm_pa_fusiv_remove_session: v6 flow entry moved \n");
 		  }

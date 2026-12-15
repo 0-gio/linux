@@ -27,12 +27,12 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	nop
 	and	t0,t1			/* isolate allowed ones */
 
-	/* First we check for the Periodic Timer IRQ */
+	/* First we check for the GPT-1 Timer IRQ */
 	andi	a0, t0, CAUSEF_IP7
 	beq	a0, zero, 1f
 	
         /* 
-	   We got Periodic Timer Interrupt, let's directly call the 
+	   We got Timer Interrupt from GPT-1, let's directly call the 
            Handler.Remember this do_IRQ for timer does not enable the 
 	   interrupts on the CPU as we have asserted SA_INTERRUPT bit 
 	   for the timer so we are 100 % sure nothing will go wrong as 
@@ -40,9 +40,8 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	*/
 
 	/* We are here to process Time Interrupts */
-	li	a0, 5			/* Priority 5 */
-	move	a1, sp
-	jal	fusiv_dispatch_irq
+	move	a0, sp
+	jal	fusiv_timer_interrupt
 	nop
 	j	ret_from_irq
 	nop
@@ -67,7 +66,7 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	beq	a0, zero, 2f
 	li	a0, 4			/* Priority 4 */
 	move	a1, sp
-	jal	fusiv_dispatch_irq
+	jal	adi_6843_dispatch_irq
 	nop
 	j	ret_from_irq
 	nop
@@ -77,7 +76,7 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	beq	a0, zero, 3f
 	li	a0, 3			/* Priority 3 */
 	move	a1, sp
-	jal	fusiv_dispatch_irq
+	jal	adi_6843_dispatch_irq
 	nop
 	j	ret_from_irq
 	nop
@@ -87,7 +86,7 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	beq	a0, zero, 4f
 	li	a0, 2			/* Priority 2 */
 	move	a1, sp
-	jal	fusiv_dispatch_irq
+	jal	adi_6843_dispatch_irq
 	nop
 	j	ret_from_irq
 	nop
@@ -97,7 +96,7 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	beq	a0, zero, 5f
 	li	a0, 1			/* Priority 1 */
 	move	a1, sp
-	jal	fusiv_dispatch_irq
+	jal	adi_6843_dispatch_irq
 	nop
 	j	ret_from_irq
 	nop
@@ -107,7 +106,7 @@ NESTED(plat_irq_dispatch, PT_SIZE, sp)
 	beq	a0, zero, 6f
 	li	a0, 0			/* Priority 0 */
 	move	a1, sp
-	jal	fusiv_dispatch_irq
+	jal	adi_6843_dispatch_irq
 	nop
 	j	ret_from_irq
 	nop

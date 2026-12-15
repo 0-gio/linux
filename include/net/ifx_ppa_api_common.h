@@ -24,5 +24,19 @@
 
 #define NO_DOXY                 1
 
+#ifndef CONFIG_IFX_PPA_DSLITE   //if not defined in kernel's .configure file, then use local's definition
+#define CONFIG_IFX_PPA_DSLITE            1
+#endif
+
+ /*force dynamic ppe driver's module parameter */
+#define IFX_PPA_DP_DBG_PARAM_ENABLE  0   //for PPA automation purpose. for non-linux os porting, just disable it
+
+#if IFX_PPA_DP_DBG_PARAM_ENABLE
+    extern int ifx_ppa_drv_dp_dbg_param_enable;
+    extern int  ifx_ppa_drv_dp_dbg_param_ethwan;
+    extern int ifx_ppa_drv_dp_dbg_param_wanitf;
+    extern int ifx_ppa_drv_dp_dbg_param_ipv6_acc_en;
+    extern int ifx_ppa_drv_dp_dbg_param_wanqos_en;
+#endif // end of IFX_PPA_DP_DBG_PARAM_ENABLE
 #endif
 

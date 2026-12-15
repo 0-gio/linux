@@ -416,13 +416,13 @@ struct iw_spy_data
  * data (i.e. valid as long as struct net_device exist, same locking rules).
  */
 /* Forward declaration */
-struct ieee80211_device;
+struct libipw_device;
 /* The struct */
 struct iw_public_data {
 	/* Driver enhanced spy support */
 	struct iw_spy_data *		spy_data;
-	/* Structure managed by the in-kernel IEEE 802.11 layer */
-	struct ieee80211_device *	ieee80211;
+	/* Legacy structure managed by the ipw2x00-specific IEEE 802.11 layer */
+	struct libipw_device *		libipw;
 };
 
 /**************************** PROTOTYPES ****************************/
@@ -443,7 +443,7 @@ extern int dev_get_wireless_info(char * buffer, char **start, off_t offset,
 extern void wireless_send_event(struct net_device *	dev,
 				unsigned int		cmd,
 				union iwreq_data *	wrqu,
-				char *			extra);
+				const char *		extra);
 
 /* We may need a function to send a stream of events to user space.
  * More on that later... */
@@ -478,7 +478,7 @@ extern void wireless_spy_update(struct net_device *	dev,
  * Function that are so simple that it's more efficient inlining them
  */
 
-static inline int iwe_stream_lcp_len(struct iw_request_info *info)
+static inline int iwe_stream_lcp_len(struct iw_request_info *info __attribute__ ((unused)))
 {
 #ifdef CONFIG_COMPAT
 	if (info->flags & IW_REQUEST_FLAG_COMPAT)
@@ -487,7 +487,7 @@ static inline int iwe_stream_lcp_len(struct iw_request_info *info)
 	return IW_EV_LCP_LEN;
 }
 
-static inline int iwe_stream_point_len(struct iw_request_info *info)
+static inline int iwe_stream_point_len(struct iw_request_info *info __attribute__ ((unused)))
 {
 #ifdef CONFIG_COMPAT
 	if (info->flags & IW_REQUEST_FLAG_COMPAT)
@@ -496,8 +496,8 @@ static inline int iwe_stream_point_len(struct iw_request_info *info)
 	return IW_EV_POINT_LEN;
 }
 
-static inline int iwe_stream_event_len_adjust(struct iw_request_info *info,
-					      int event_len)
+static inline int iwe_stream_event_len_adjust(struct iw_request_info *info __attribute__ ((unused)),
+                                              int event_len)
 {
 #ifdef CONFIG_COMPAT
 	if (info->flags & IW_REQUEST_FLAG_COMPAT) {
