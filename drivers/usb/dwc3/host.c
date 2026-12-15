@@ -83,7 +83,6 @@ err1:
 	platform_device_put(xhci);
 	return ret;
 }
-EXPORT_SYMBOL(dwc3_host_init);
 
 void dwc3_host_exit(struct dwc3 *dwc)
 {
@@ -93,4 +92,3 @@ void dwc3_host_exit(struct dwc3 *dwc)
 			  dev_name(&dwc->xhci->dev));
 	platform_device_unregister(dwc->xhci);
 }
-EXPORT_SYMBOL(dwc3_host_exit);

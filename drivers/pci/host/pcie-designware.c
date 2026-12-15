@@ -91,6 +91,7 @@
 #define PCIE_ATU_LOWER_TARGET_OUTBOUND_7_GEN3		0xE14
 #define PCIE_ATU_UPPER_TARGET_OUTBOUND_7_GEN3		0xE18
 
+#
 static struct pci_ops dw_pcie_ops;
 
 int dw_pcie_cfg_read(void __iomem *addr, int size, u32 *val)
@@ -579,22 +580,15 @@ static struct msi_controller dw_pcie_msi_chip = {
 
 int dw_pcie_wait_for_link(struct pcie_port *pp)
 {
-	int retries, max_link_retries;
-
-	if(pp->link_retries_count != 0)
-		max_link_retries = pp->link_retries_count;
-	else
-		max_link_retries = LINK_WAIT_MAX_RETRIES;
+	int retries;
 
 	/* check if the link is up or not */
-	for (retries = 0; retries < max_link_retries; retries++) {
+	for (retries = 0; retries < LINK_WAIT_MAX_RETRIES; retries++) {
 		if (dw_pcie_link_up(pp)) {
 			dev_info(pp->dev, "link up\n");
 			return 0;
 		}
 		usleep_range(LINK_WAIT_USLEEP_MIN, LINK_WAIT_USLEEP_MAX);
-		if(pp->use_delay)
-			mdelay(10000);
 	}
 
 	dev_err(pp->dev, "phy link never came up\n");
@@ -650,10 +644,6 @@ int dw_pcie_host_init(struct pcie_port *pp)
 	if (ret)
 		return ret;
 
-	ret = devm_request_pci_bus_resources(pp->dev, &res);
-	if (ret)
-		return ret;
-
 	/* Get the I/O and memory ranges from DT */
 	resource_list_for_each_entry(win, &res) {
 		switch (resource_type(win->res)) {
@@ -662,7 +652,7 @@ int dw_pcie_host_init(struct pcie_port *pp)
 			pp->io->name = "I/O";
 			pp->io_size = resource_size(pp->io);
 			pp->io_bus_addr = pp->io->start - win->offset;
-			ret = devm_pci_remap_iospace(pp->dev, pp->io, pp->io_base);
+			ret = pci_remap_iospace(pp->io, pp->io_base);
 			if (ret) {
 				dev_warn(pp->dev, "error %d: failed to map resource %pR\n",
 					 ret, pp->io);
@@ -818,7 +808,6 @@ int dw_pcie_host_init_pm(struct pcie_port *pp)
 	val |= PORT_LOGIC_SPEED_CHANGE;
 	dw_pcie_wr_own_conf(pp, PCIE_LINK_WIDTH_SPEED_CONTROL, 4, val);
 
-	pp->root_bus_nr = pp->busn->start;
 	if (IS_ENABLED(CONFIG_PCI_MSI)) {
 		bus = pci_scan_root_bus_msi(pp->dev, pp->root_bus_nr,
 					    &dw_pcie_ops, pp, &res,

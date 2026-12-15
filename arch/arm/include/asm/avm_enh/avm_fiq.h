@@ -152,7 +152,20 @@ static inline void avm_raw_local_fiq_and_iq_restore(unsigned long flags)
  */
 static inline void avm_arch_local_fiq_restore(unsigned long flags)
 {
-	avm_raw_local_fiq_and_iq_restore(flags);
+	unsigned long avm_rte_prio = (flags & 0x00F00000) >> 16;
+	unsigned long real_flags = flags & ~0x00F00000;
+
+	/*
+	 * At this point we do not need to remember the current I&F status.
+	 *
+	 * We just need to ensure that we're protected here. The desired
+	 * I&F state is passed in by flags from the caller.
+	 */
+	avm_arch_local_fiq_and_iq_disable();
+
+	avm_unmask_all_fiqs_up(avm_rte_prio, flags);
+
+	avm_raw_local_fiq_and_iq_restore(real_flags);
 }
 
 /**
@@ -164,10 +177,25 @@ static inline void avm_arch_local_fiq_restore(unsigned long flags)
 static inline unsigned long avm_arch_local_fiq_and_iq_save(void)
 {
 	unsigned long flags;
+	unsigned long restore_PMR = 0;
 
 	flags = avm_raw_local_fiq_and_iq_save();
 
-	return flags;
+	avm_mask_all_fiqs_down(CLIENT_FIQ_PRIO, &restore_PMR, flags);
+
+	/*
+	 * Restore the old firq mask but always mask the interrupts.
+	 *
+	 * Technically due to the min interrupt priority enforced by
+	 * mask_all_fiq_down no interrupts will be delivered. However linux
+	 * will still check the I bit to know whether interrupts are disabled.
+	 *
+	 * Therefore we will set the I bit to indicate that the interrupts
+	 * are disabled.
+	 */
+	avm_raw_local_fiq_and_iq_restore(flags | PSR_I_BIT);
+
+	return ((flags & (~0x00F00000)) | ((restore_PMR & 0xF0) << 16));
 }
 
 /**

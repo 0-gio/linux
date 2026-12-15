@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
-# while generating for qcaarmv8
+# while generating for Fritz_Box_HW238
 #
-ARCH = arm
+ARCH = mips
 export ARCH
 
-ADD_FILE_PID = qcaarmv8
+ADD_FILE_PID = Fritz_Box_HW238
 export ADD_FILE_PID
 
-CROSS_COMPILE = arm-buildroot-linux-musleabi-
+CROSS_COMPILE = mips-buildroot-linux-uclibc-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,7 +35,7 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.qcaarmv8
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.scrpn
 
 # No variables exported via $(kernelvariables_extra)
 

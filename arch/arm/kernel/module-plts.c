@@ -13,8 +13,6 @@
 #include <asm/cache.h>
 #include <asm/opcodes.h>
 
-#include <avm/enh/module_mem.h>
-
 #define PLT_ENT_STRIDE		L1_CACHE_BYTES
 #define PLT_ENT_COUNT		(PLT_ENT_STRIDE / sizeof(u32))
 #define PLT_ENT_SIZE		(sizeof(struct plt_entries) / PLT_ENT_COUNT)
@@ -164,11 +162,6 @@ int module_frob_arch_sections(Elf_Ehdr *ehdr, Elf_Shdr *sechdrs,
 			init_plts += count_plts(dstsec->sh_addr, rels, numrels);
 		else
 			core_plts += count_plts(dstsec->sh_addr, rels, numrels);
-	}
-
-	if (avm_module_is_allowed(mod->name)) {
-		pr_debug("[%s] no plts needed for core of module %s\n", __func__, mod->name);
-		core_plts = 0;
 	}
 
 	mod->arch.core_plt->sh_type = SHT_NOBITS;

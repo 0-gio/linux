@@ -944,9 +944,7 @@ static const char * const *of_get_probes(struct device_node *dp)
  * are changing this array!
  */
 static const char * const default_mtd_part_types[] = {
-#ifndef CONFIG_AVM_FIT_IMAGE_FW
 	"avmpart_of_nor_spi",
-#endif
 	"cmdlinepart",
 	"ofpart",
 	NULL

@@ -37,7 +37,6 @@
 
 #define IPQ807x_APSS_FUSE_CORNERS	4
 #define IPQ817x_APPS_FUSE_CORNERS	2
-#define IPQ6018_APSS_FUSE_CORNERS 	4
 
 u32 g_valid_fuse_count = IPQ807x_APSS_FUSE_CORNERS;
 
@@ -108,7 +107,7 @@ static const char * const cpr4_ipq807x_apss_fuse_corner_name[] = {
  *		order to form the full fuse parameter value.  The segments for
  *		a given parameter may correspond to different fuse rows.
  */
-static struct cpr3_fuse_param
+static const struct cpr3_fuse_param
 ipq807x_apss_ro_sel_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{73,  8, 11}, {} },
 	{{73,  4,  7}, {} },
@@ -116,7 +115,7 @@ ipq807x_apss_ro_sel_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{73, 12, 15}, {} },
 };
 
-static struct cpr3_fuse_param
+static const struct cpr3_fuse_param
 ipq807x_apss_init_voltage_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{71, 18, 23}, {} },
 	{{71, 12, 17}, {} },
@@ -124,7 +123,7 @@ ipq807x_apss_init_voltage_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{71,  0,  5}, {} },
 };
 
-static struct cpr3_fuse_param
+static const struct cpr3_fuse_param
 ipq807x_apss_target_quot_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{72, 32, 43}, {} },
 	{{72, 20, 31}, {} },
@@ -132,7 +131,7 @@ ipq807x_apss_target_quot_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{72, 44, 55}, {} },
 };
 
-static struct cpr3_fuse_param
+static const struct cpr3_fuse_param
 ipq807x_apss_quot_offset_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{} },
 	{{71, 46, 52}, {} },
@@ -140,41 +139,29 @@ ipq807x_apss_quot_offset_param[IPQ807x_APSS_FUSE_CORNERS][2] = {
 	{{71, 32, 38}, {} },
 };
 
-static struct cpr3_fuse_param ipq807x_cpr_fusing_rev_param[] = {
+static const struct cpr3_fuse_param ipq807x_cpr_fusing_rev_param[] = {
 	{71, 53, 55},
 	{},
 };
 
-static struct cpr3_fuse_param ipq807x_apss_speed_bin_param[] = {
+static const struct cpr3_fuse_param ipq807x_apss_speed_bin_param[] = {
 	{36, 40, 42},
 	{},
 };
 
-static struct cpr3_fuse_param ipq807x_cpr_boost_fuse_cfg_param[] = {
+static const struct cpr3_fuse_param ipq807x_cpr_boost_fuse_cfg_param[] = {
 	{36, 43, 45},
 	{},
 };
 
-static struct cpr3_fuse_param ipq807x_apss_boost_fuse_volt_param[] = {
+static const struct cpr3_fuse_param ipq807x_apss_boost_fuse_volt_param[] = {
 	{71, 0, 5},
 	{},
 };
 
-static struct cpr3_fuse_param ipq807x_misc_fuse_volt_adj_param[] = {
+static const struct cpr3_fuse_param ipq807x_misc_fuse_volt_adj_param[] = {
 	{36, 54, 54},
 	{},
-};
-
-static struct cpr3_fuse_parameters ipq807x_fuse_params = {
-	.apss_ro_sel_param = ipq807x_apss_ro_sel_param,
-	.apss_init_voltage_param = ipq807x_apss_init_voltage_param,
-	.apss_target_quot_param = ipq807x_apss_target_quot_param,
-	.apss_quot_offset_param = ipq807x_apss_quot_offset_param,
-	.cpr_fusing_rev_param = ipq807x_cpr_fusing_rev_param,
-	.apss_speed_bin_param = ipq807x_apss_speed_bin_param,
-	.cpr_boost_fuse_cfg_param = ipq807x_cpr_boost_fuse_cfg_param,
-	.apss_boost_fuse_volt_param = ipq807x_apss_boost_fuse_volt_param,
-	.misc_fuse_volt_adj_param = ipq807x_misc_fuse_volt_adj_param
 };
 
 /*
@@ -186,7 +173,7 @@ static struct cpr3_fuse_parameters ipq807x_fuse_params = {
 /*
  * Open loop voltage fuse reference voltages in microvolts for IPQ807x
  */
-static int ipq807x_apss_fuse_ref_volt
+static const int ipq807x_apss_fuse_ref_volt
 	[IPQ807x_APSS_FUSE_CORNERS] = {
 	720000,
 	864000,
@@ -225,125 +212,6 @@ static int ipq807x_apss_fuse_ref_volt
  */
 static bool boost_fuse[MAX_BOOST_CONFIG_FUSE_VALUE] = {0, 1, 1, 1, 1, 1, 1, 1};
 
-/*
- * IPQ6018 (Few parameters are changed, remaining are same as IPQ807x)
- */
-#define IPQ6018_APSS_FUSE_STEP_VOLT		12500
-#define IPQ6018_APSS_CPR_CLOCK_RATE		24000000
-
-static struct cpr3_fuse_param
-ipq6018_apss_ro_sel_param[IPQ6018_APSS_FUSE_CORNERS][2] = {
-	{{75,  8, 11}, {} },
-	{{75,  4,  7}, {} },
-	{{75,  0,  3}, {} },
-	{{75, 12, 15}, {} },
-};
-
-static struct cpr3_fuse_param
-ipq6018_apss_init_voltage_param[IPQ6018_APSS_FUSE_CORNERS][2] = {
-	{{73, 18, 23}, {} },
-	{{73, 12, 17}, {} },
-	{{73,  6, 11}, {} },
-	{{73,  0,  5}, {} },
-};
-
-static struct cpr3_fuse_param
-ipq6018_apss_target_quot_param[IPQ6018_APSS_FUSE_CORNERS][2] = {
-	{{74, 32, 43}, {} },
-	{{74, 20, 31}, {} },
-	{{74,  8, 19}, {} },
-	{{74, 44, 55}, {} },
-};
-
-static struct cpr3_fuse_param
-ipq6018_apss_quot_offset_param[IPQ6018_APSS_FUSE_CORNERS][2] = {
-	{{} },
-	{{73, 48, 55}, {} },
-	{{73, 40, 47}, {} },
-	{{73, 32, 39}, {} },
-};
-
-static struct cpr3_fuse_param ipq6018_cpr_fusing_rev_param[] = {
-	{75, 16, 18},
-	{},
-};
-
-static struct cpr3_fuse_param ipq6018_apss_speed_bin_param[] = {
-	{36, 40, 42},
-	{},
-};
-
-static struct cpr3_fuse_param ipq6018_cpr_boost_fuse_cfg_param[] = {
-	{36, 43, 45},
-	{},
-};
-
-static struct cpr3_fuse_param ipq6018_apss_boost_fuse_volt_param[] = {
-	{73, 0, 5},
-	{},
-};
-
-static struct cpr3_fuse_param ipq6018_misc_fuse_volt_adj_param[] = {
-	{36, 54, 54},
-	{},
-};
-
-static struct cpr3_fuse_parameters ipq6018_fuse_params = {
-	.apss_ro_sel_param = ipq6018_apss_ro_sel_param,
-	.apss_init_voltage_param = ipq6018_apss_init_voltage_param,
-	.apss_target_quot_param = ipq6018_apss_target_quot_param,
-	.apss_quot_offset_param = ipq6018_apss_quot_offset_param,
-	.cpr_fusing_rev_param = ipq6018_cpr_fusing_rev_param,
-	.apss_speed_bin_param = ipq6018_apss_speed_bin_param,
-	.cpr_boost_fuse_cfg_param = ipq6018_cpr_boost_fuse_cfg_param,
-	.apss_boost_fuse_volt_param = ipq6018_apss_boost_fuse_volt_param,
-	.misc_fuse_volt_adj_param = ipq6018_misc_fuse_volt_adj_param
-};
-
-
-/*
- * Boost voltage fuse reference and ceiling voltages in microvolts for
- * IPQ6018.
- */
-#define IPQ6018_APSS_BOOST_FUSE_REF_VOLT	1140000
-#define IPQ6018_APSS_BOOST_CEILING_VOLT	1140000
-#define IPQ6018_APSS_BOOST_FLOOR_VOLT	900000
-
-/*
- * Open loop voltage fuse reference voltages in microvolts for IPQ807x
- */
-static int ipq6018_apss_fuse_ref_volt
-	[IPQ6018_APSS_FUSE_CORNERS] = {
-	725000,
-	862500,
-	987500,
-	1062500,
-};
-
-/*
- * IPQ6018 Memory ACC settings on TCSR
- *
- * Turbo_L1: write TCSR_MEM_ACC_SW_OVERRIDE_LEGACY_APC0 0x10
- *           write TCSR_CUSTOM_VDDAPC0_ACC_1            0x1
- * Other modes: write TCSR_MEM_ACC_SW_OVERRIDE_LEGACY_APC0 0x0
- *              write TCSR_CUSTOM_VDDAPC0_ACC_1            0x0
- *
- */
-#define IPQ6018_APSS_MEM_ACC_TCSR_COUNT         2
-#define TCSR_MEM_ACC_SW_OVERRIDE_LEGACY_APC0    0x1946178
-#define TCSR_CUSTOM_VDDAPC0_ACC_1               0x1946124
-
-struct mem_acc_tcsr {
-	u32 phy_addr;
-	void __iomem *ioremap_addr;
-	u32 value;
-};
-
-static struct mem_acc_tcsr ipq6018_mem_acc_tcsr[IPQ6018_APSS_MEM_ACC_TCSR_COUNT] = {
-	{TCSR_MEM_ACC_SW_OVERRIDE_LEGACY_APC0, NULL, 0x10},
-	{TCSR_CUSTOM_VDDAPC0_ACC_1, NULL, 0x1},
-};
-
 /**
  * cpr4_ipq807x_apss_read_fuse_data() - load APSS specific fuse parameter values
  * @vreg:		Pointer to the CPR3 regulator
@@ -364,7 +232,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 	if (!fuse)
 		return -ENOMEM;
 
-	rc = cpr3_read_fuse_param(base, vreg->cpr4_regulator_data->cpr3_fuse_params->apss_speed_bin_param,
+	rc = cpr3_read_fuse_param(base, ipq807x_apss_speed_bin_param,
 				  &fuse->speed_bin);
 	if (rc) {
 		cpr3_err(vreg, "Unable to read speed bin fuse, rc=%d\n", rc);
@@ -372,7 +240,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 	}
 	cpr3_info(vreg, "speed bin = %llu\n", fuse->speed_bin);
 
-	rc = cpr3_read_fuse_param(base, vreg->cpr4_regulator_data->cpr3_fuse_params->cpr_fusing_rev_param,
+	rc = cpr3_read_fuse_param(base, ipq807x_cpr_fusing_rev_param,
 				  &fuse->cpr_fusing_rev);
 	if (rc) {
 		cpr3_err(vreg, "Unable to read CPR fusing revision fuse, rc=%d\n",
@@ -381,7 +249,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 	}
 	cpr3_info(vreg, "CPR fusing revision = %llu\n", fuse->cpr_fusing_rev);
 
-	rc = cpr3_read_fuse_param(base, vreg->cpr4_regulator_data->cpr3_fuse_params->misc_fuse_volt_adj_param,
+	rc = cpr3_read_fuse_param(base, ipq807x_misc_fuse_volt_adj_param,
 				  &fuse->misc);
 	if (rc) {
 		cpr3_err(vreg, "Unable to read misc voltage adjustment fuse, rc=%d\n",
@@ -397,7 +265,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 
 	for (i = 0; i < g_valid_fuse_count; i++) {
 		rc = cpr3_read_fuse_param(base,
-				vreg->cpr4_regulator_data->cpr3_fuse_params->apss_init_voltage_param[i],
+				ipq807x_apss_init_voltage_param[i],
 				&fuse->init_voltage[i]);
 		if (rc) {
 			cpr3_err(vreg, "Unable to read fuse-corner %d initial voltage fuse, rc=%d\n",
@@ -406,7 +274,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 		}
 
 		rc = cpr3_read_fuse_param(base,
-				vreg->cpr4_regulator_data->cpr3_fuse_params->apss_target_quot_param[i],
+				ipq807x_apss_target_quot_param[i],
 				&fuse->target_quot[i]);
 		if (rc) {
 			cpr3_err(vreg, "Unable to read fuse-corner %d target quotient fuse, rc=%d\n",
@@ -415,7 +283,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 		}
 
 		rc = cpr3_read_fuse_param(base,
-				vreg->cpr4_regulator_data->cpr3_fuse_params->apss_ro_sel_param[i],
+				ipq807x_apss_ro_sel_param[i],
 				&fuse->ro_sel[i]);
 		if (rc) {
 			cpr3_err(vreg, "Unable to read fuse-corner %d RO select fuse, rc=%d\n",
@@ -424,7 +292,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 		}
 
 		rc = cpr3_read_fuse_param(base,
-				vreg->cpr4_regulator_data->cpr3_fuse_params->apss_quot_offset_param[i],
+				ipq807x_apss_quot_offset_param[i],
 				&fuse->quot_offset[i]);
 		if (rc) {
 			cpr3_err(vreg, "Unable to read fuse-corner %d quotient offset fuse, rc=%d\n",
@@ -433,7 +301,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 		}
 	}
 
-	rc = cpr3_read_fuse_param(base, vreg->cpr4_regulator_data->cpr3_fuse_params->cpr_boost_fuse_cfg_param,
+	rc = cpr3_read_fuse_param(base, ipq807x_cpr_boost_fuse_cfg_param,
 				  &fuse->boost_cfg);
 	if (rc) {
 		cpr3_err(vreg, "Unable to read CPR boost config fuse, rc=%d\n",
@@ -445,7 +313,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
 			? "enable" : "disable");
 
 	rc = cpr3_read_fuse_param(base,
-				vreg->cpr4_regulator_data->cpr3_fuse_params->apss_boost_fuse_volt_param,
+				ipq807x_apss_boost_fuse_volt_param,
 				&fuse->boost_voltage);
 	if (rc) {
 		cpr3_err(vreg, "failed to read boost fuse voltage, rc=%d\n",
@@ -477,10 +345,7 @@ static int cpr4_ipq807x_apss_read_fuse_data(struct cpr3_regulator *vreg)
  */
 static int cpr4_apss_parse_corner_data(struct cpr3_regulator *vreg)
 {
-	struct device_node *node = vreg->of_node;
-	struct cpr4_ipq807x_apss_fuses *fuse = vreg->platform_fuses;
-	u32 *temp = NULL;
-	int i, rc;
+	int rc;
 
 	rc = cpr3_parse_common_corner_data(vreg);
 	if (rc) {
@@ -488,28 +353,6 @@ static int cpr4_apss_parse_corner_data(struct cpr3_regulator *vreg)
 		return rc;
 	}
 
-	/* If fuse has incorrect RO Select values and dtsi has "qcom,cpr-ro-sel"
-	 * entry with RO select values other than zero, then dtsi values will
-	 * be used.
-	 */
-	if (of_find_property(node, "qcom,cpr-ro-sel", NULL)) {
-		temp = kcalloc(vreg->fuse_corner_count, sizeof(*temp),
-				GFP_KERNEL);
-		if (!temp)
-			return -ENOMEM;
-
-		rc = cpr3_parse_array_property(vreg, "qcom,cpr-ro-sel",
-				vreg->fuse_corner_count, temp);
-		if (rc)
-			goto done;
-
-		for (i = 0; i < vreg->fuse_corner_count; i++) {
-			if (temp[i] != 0)
-				fuse->ro_sel[i] = temp[i];
-		}
-	}
-done:
-	kfree(temp);
 	return rc;
 }
 
@@ -625,11 +468,11 @@ static int cpr4_ipq807x_apss_calculate_open_loop_voltages(
 
 	for (i = 0; i < vreg->fuse_corner_count; i++) {
 		if (ctrl->cpr_global_setting == CPR_DISABLED)
-			fuse_volt[i] = vreg->cpr4_regulator_data->fuse_ref_volt[i];
+			fuse_volt[i] = ipq807x_apss_fuse_ref_volt[i];
 		else
 			fuse_volt[i] = cpr3_convert_open_loop_voltage_fuse(
-				vreg->cpr4_regulator_data->fuse_ref_volt[i],
-				vreg->cpr4_regulator_data->fuse_step_volt,
+				ipq807x_apss_fuse_ref_volt[i],
+				IPQ807x_APSS_FUSE_STEP_VOLT,
 				fuse->init_voltage[i],
 				IPQ807x_APSS_VOLTAGE_FUSE_SIZE);
 
@@ -1176,8 +1019,8 @@ static int cpr4_apss_parse_boost_properties(struct cpr3_regulator *vreg)
 	}
 
 	boost_voltage = cpr3_convert_open_loop_voltage_fuse(
-				vreg->cpr4_regulator_data->boost_fuse_ref_volt,
-				vreg->cpr4_regulator_data->fuse_step_volt,
+				IPQ807x_APSS_BOOST_FUSE_REF_VOLT,
+				IPQ807x_APSS_FUSE_STEP_VOLT,
 				fuse->boost_voltage,
 				IPQ807x_APSS_VOLTAGE_FUSE_SIZE);
 
@@ -1202,8 +1045,8 @@ static int cpr4_apss_parse_boost_properties(struct cpr3_regulator *vreg)
 	}
 
 	/* Limit boost voltage value between ceiling and floor voltage limits */
-	boost_voltage = min(boost_voltage, vreg->cpr4_regulator_data->boost_ceiling_volt);
-	boost_voltage = max(boost_voltage, vreg->cpr4_regulator_data->boost_floor_volt);
+	boost_voltage = min(boost_voltage, IPQ807x_APSS_BOOST_CEILING_VOLT);
+	boost_voltage = max(boost_voltage, IPQ807x_APSS_BOOST_FLOOR_VOLT);
 
 	/*
 	 * The boost feature can only be used for the highest voltage corner.
@@ -1272,9 +1115,9 @@ static int cpr4_apss_parse_boost_properties(struct cpr3_regulator *vreg)
 		 * and floor voltage limits
 		 */
 		final_boost_volt = min(final_boost_volt,
-					vreg->cpr4_regulator_data->boost_ceiling_volt);
+					IPQ807x_APSS_BOOST_CEILING_VOLT);
 		final_boost_volt = max(final_boost_volt,
-					vreg->cpr4_regulator_data->boost_floor_volt);
+					IPQ807x_APSS_BOOST_FLOOR_VOLT);
 
 		boost_table[i] = (corner->open_loop_volt - final_boost_volt)
 					/ ctrl->step_volt;
@@ -1282,7 +1125,7 @@ static int cpr4_apss_parse_boost_properties(struct cpr3_regulator *vreg)
 			i, boost_table[i]);
 	}
 
-	corner->ceiling_volt = vreg->cpr4_regulator_data->boost_ceiling_volt;
+	corner->ceiling_volt = IPQ807x_APSS_BOOST_CEILING_VOLT;
 	corner->sdelta->boost_table = boost_table;
 	corner->sdelta->allow_boost = true;
 	corner->sdelta->allow_core_count_adj = false;
@@ -1474,6 +1317,7 @@ static int cpr4_apss_init_controller(struct cpr3_controller *ctrl)
 	if (!ctrl->sensor_owner)
 		return -ENOMEM;
 
+	ctrl->cpr_clock_rate = IPQ807x_APSS_CPR_CLOCK_RATE;
 	ctrl->ctrl_type = CPR_CTRL_TYPE_CPR4;
 	ctrl->supports_hw_closed_loop = false;
 	ctrl->use_hw_closed_loop = of_property_read_bool(ctrl->dev->of_node,
@@ -1496,80 +1340,16 @@ static int cpr4_apss_regulator_resume(struct platform_device *pdev)
 	return cpr3_regulator_resume(ctrl);
 }
 
-static void ipq6018_set_mem_acc(struct regulator_dev *rdev)
-{
-	struct cpr3_regulator *vreg = rdev_get_drvdata(rdev);
-
-	ipq6018_mem_acc_tcsr[0].ioremap_addr =
-		ioremap(ipq6018_mem_acc_tcsr[0].phy_addr, 0x4);
-	ipq6018_mem_acc_tcsr[1].ioremap_addr =
-		ioremap(ipq6018_mem_acc_tcsr[1].phy_addr, 0x4);
-
-	if ((ipq6018_mem_acc_tcsr[0].ioremap_addr != NULL) &&
-			(ipq6018_mem_acc_tcsr[1].ioremap_addr != NULL) &&
-			(vreg->current_corner == (vreg->corner_count - CPR3_CORNER_OFFSET))) {
-
-		writel_relaxed(ipq6018_mem_acc_tcsr[0].value,
-				ipq6018_mem_acc_tcsr[0].ioremap_addr);
-		writel_relaxed(ipq6018_mem_acc_tcsr[1].value,
-				ipq6018_mem_acc_tcsr[1].ioremap_addr);
-	}
-}
-
-static void ipq6018_clr_mem_acc(struct regulator_dev *rdev)
-{
-	struct cpr3_regulator *vreg = rdev_get_drvdata(rdev);
-
-	if ((ipq6018_mem_acc_tcsr[0].ioremap_addr != NULL) &&
-			(ipq6018_mem_acc_tcsr[1].ioremap_addr != NULL) &&
-			(vreg->current_corner != vreg->corner_count - CPR3_CORNER_OFFSET)) {
-		writel_relaxed(0x0, ipq6018_mem_acc_tcsr[0].ioremap_addr);
-		writel_relaxed(0x0, ipq6018_mem_acc_tcsr[1].ioremap_addr);
-	}
-
-	iounmap(ipq6018_mem_acc_tcsr[0].ioremap_addr);
-	iounmap(ipq6018_mem_acc_tcsr[1].ioremap_addr);
-}
-
-static struct cpr4_mem_acc_func ipq6018_mem_acc_funcs = {
-	.set_mem_acc = ipq6018_set_mem_acc,
-	.clear_mem_acc = ipq6018_clr_mem_acc
+struct cpr4_apss_regulator_data {
+	u32 cpr_valid_fuse_count;
 };
 
-static const struct cpr4_reg_data ipq807x_cpr_apss = {
-	.cpr_valid_fuse_count = IPQ807x_APSS_FUSE_CORNERS,
-	.fuse_ref_volt = ipq807x_apss_fuse_ref_volt,
-	.fuse_step_volt = IPQ807x_APSS_FUSE_STEP_VOLT,
-	.cpr_clk_rate = IPQ807x_APSS_CPR_CLOCK_RATE,
-	.boost_fuse_ref_volt= IPQ807x_APSS_BOOST_FUSE_REF_VOLT,
-	.boost_ceiling_volt= IPQ807x_APSS_BOOST_CEILING_VOLT,
-	.boost_floor_volt= IPQ807x_APSS_BOOST_FLOOR_VOLT,
-	.cpr3_fuse_params = &ipq807x_fuse_params,
-	.mem_acc_funcs = NULL,
+static const struct cpr4_apss_regulator_data ipq807x_cpr_apss = {
+	.cpr_valid_fuse_count = IPQ807x_APSS_FUSE_CORNERS
 };
 
-static const struct cpr4_reg_data ipq817x_cpr_apss = {
-	.cpr_valid_fuse_count = IPQ817x_APPS_FUSE_CORNERS,
-	.fuse_ref_volt = ipq807x_apss_fuse_ref_volt,
-	.fuse_step_volt = IPQ807x_APSS_FUSE_STEP_VOLT,
-	.cpr_clk_rate = IPQ807x_APSS_CPR_CLOCK_RATE,
-	.boost_fuse_ref_volt= IPQ807x_APSS_BOOST_FUSE_REF_VOLT,
-	.boost_ceiling_volt= IPQ807x_APSS_BOOST_CEILING_VOLT,
-	.boost_floor_volt= IPQ807x_APSS_BOOST_FLOOR_VOLT,
-	.cpr3_fuse_params = &ipq807x_fuse_params,
-	.mem_acc_funcs = NULL,
-};
-
-static const struct cpr4_reg_data ipq6018_cpr_apss = {
-	.cpr_valid_fuse_count = IPQ6018_APSS_FUSE_CORNERS,
-	.fuse_ref_volt = ipq6018_apss_fuse_ref_volt,
-	.fuse_step_volt = IPQ6018_APSS_FUSE_STEP_VOLT,
-	.cpr_clk_rate = IPQ6018_APSS_CPR_CLOCK_RATE,
-	.boost_fuse_ref_volt = IPQ6018_APSS_BOOST_FUSE_REF_VOLT,
-	.boost_ceiling_volt = IPQ6018_APSS_BOOST_CEILING_VOLT,
-	.boost_floor_volt = IPQ6018_APSS_BOOST_FLOOR_VOLT,
-	.cpr3_fuse_params = &ipq6018_fuse_params,
-	.mem_acc_funcs = &ipq6018_mem_acc_funcs,
+static const struct cpr4_apss_regulator_data ipq817x_cpr_apss = {
+	.cpr_valid_fuse_count = IPQ817x_APPS_FUSE_CORNERS
 };
 
 static struct of_device_id cpr4_regulator_match_table[] = {
@@ -1581,10 +1361,6 @@ static struct of_device_id cpr4_regulator_match_table[] = {
 		.compatible = "qcom,cpr4-ipq817x-apss-regulator",
 		.data = &ipq817x_cpr_apss
 	},
-	{
-		.compatible = "qcom,cpr4-ipq6018-apss-regulator",
-		.data = &ipq6018_cpr_apss
-	},
 	{}
 };
 
@@ -1593,7 +1369,7 @@ static int cpr4_apss_regulator_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct cpr3_controller *ctrl;
 	const struct of_device_id *match;
-	struct cpr4_reg_data *cpr_data;
+	const struct cpr4_apss_regulator_data *cpr_data;
 	int i, rc;
 
 	if (!dev->of_node) {
@@ -1609,10 +1385,9 @@ static int cpr4_apss_regulator_probe(struct platform_device *pdev)
 	if (!match)
 		return -ENODEV;
 
-	cpr_data = (struct cpr4_reg_data *)match->data;
+	cpr_data = match->data;
 	g_valid_fuse_count = cpr_data->cpr_valid_fuse_count;
 	dev_info(dev, "CPR valid fuse count: %d\n", g_valid_fuse_count);
-	ctrl->cpr_clock_rate = cpr_data->cpr_clk_rate;
 
 	ctrl->dev = dev;
 	/* Set to false later if anything precludes CPR operation. */
@@ -1667,7 +1442,6 @@ static int cpr4_apss_regulator_probe(struct platform_device *pdev)
 	}
 
 	for (i = 0; i < ctrl->thread[0].vreg_count; i++) {
-		ctrl->thread[0].vreg[i].cpr4_regulator_data = cpr_data;
 		rc = cpr4_apss_init_regulator(&ctrl->thread[0].vreg[i]);
 		if (rc) {
 			cpr3_err(&ctrl->thread[0].vreg[i], "regulator initialization failed, rc=%d\n",

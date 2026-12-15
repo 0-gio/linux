@@ -26,6 +26,13 @@
 		subrevision = "2";
 	};
 
+	avm-rt-framework {
+		compatible = "avm,rt_framework";
+		/* For now only the highest ascending number is used */
+		monitor = <472 473 474 475>;
+		ipi = <476 477 478 479>;
+	};
+
 	avm-dectstub-uart {
 		compatible = "avm,dectstub_uart";
 		/* ttyMSM1 */
@@ -72,6 +79,7 @@
 			param    = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
 			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
 		};
+
 		button_connect: gpio_avm_button_connect {
 			value = <46>;
 			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
@@ -80,8 +88,6 @@
 
 	avm-hui {
 		compatible = "avm,hui";
-		pinctrl-0 = <&button_pins>;
-		pinctrl-names = "default";
 
 		colors {
 			normal = <0x07>, <0x0B>, <0x0>;

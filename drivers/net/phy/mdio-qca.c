@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2017, 2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2017, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -22,22 +22,11 @@
 #include <linux/phy.h>
 #include <linux/platform_device.h>
 #include <linux/of_gpio.h>
-#include <linux/debugfs.h>
 
 #if defined(CONFIG_AVM_KERNEL)
 #include <asm/mach_avm.h>
 #include <linux/avm_hw_config.h>
 #endif
-
-/* Uncomment this if PHYs should be reset during probe.
- * This is disabled by default because we want to minimize the number of autoneg
- * runs the PHY does during bootup.
- * The PHYs are at least reset during initialization in the qca-ssdk driver.
- * Unfortunately this driver uses the same dt property (phy-reset-gpio) as this
- * driver does for running PHY reset.
- * Because of this we use a define here until QCA sort's out this ambiguity.
- */
-// #define DO_PHY_RST 1
 
 #define MDIO_CTRL_0_REG		0x40
 #define MDIO_CTRL_1_REG		0x44
@@ -51,8 +40,8 @@
 #define MDIO_CTRL_4_ACCESS_CODE_C45_ADDR	0
 #define MDIO_CTRL_4_ACCESS_CODE_C45_WRITE	1
 #define MDIO_CTRL_4_ACCESS_CODE_C45_READ	2
-#define CTRL_0_REG_DEFAULT_VALUE	(0x1500F | am->speed_div)
-#define CTRL_0_REG_C45_DEFAULT_VALUE	(0x1510F | am->speed_div)
+#define CTRL_0_REG_DEFAULT_VALUE	0x1500F
+#define CTRL_0_REG_C45_DEFAULT_VALUE	0x1510F
 
 #define QCA_MDIO_RETRY	1000
 #define QCA_MDIO_DELAY	10
@@ -63,8 +52,6 @@ struct qca_mdio_data {
 	struct mii_bus *mii_bus;
 	void __iomem *membase;
 	int phy_irq[PHY_MAX_ADDR];
-	unsigned int speed_div;
-	struct dentry *speed_file;
 };
 
 static int qca_mdio_wait_busy(struct qca_mdio_data *am)
@@ -184,7 +171,6 @@ static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 	return 0;
 }
 
-#if defined(DO_PHY_RST)
 static int qca_phy_gpio_set(struct platform_device *pdev, int number)
 {
 	int ret;
@@ -242,51 +228,6 @@ static int qca_phy_reset(struct platform_device *pdev)
 
 	return 0;
 }
-#endif /*--- #if defined(DO_PHY_RST) ---*/
-
-static bool qca_mdio_clk_div_check(unsigned int val)
-{
-	return (val == 1 || val == 3 || val == 7 || val == 15);
-}
-
-static int qca_mdio_debug_speed_set(void *data, unsigned long long val)
-{
-	struct qca_mdio_data *am = data;
-
-	if (val & ~0xf || !qca_mdio_clk_div_check(val)) {
-		dev_warn(am->mii_bus->parent,
-			 "Invalid value %llx: Must be in 0x0, 0x1, 0x3, 0x7, 0xf\n",
-			 val);
-		return -EINVAL;
-	}
-
-	am->speed_div = (unsigned int)val << 4;
-
-	return 0;
-}
-
-static int qca_mdio_debug_speed_get(void *data, unsigned long long *val)
-{
-	struct qca_mdio_data *am = data;
-
-	*val = am->speed_div >> 4;
-	return 0;
-}
-DEFINE_SIMPLE_ATTRIBUTE(qca_mdio_debug_speed_fops, qca_mdio_debug_speed_get,
-			qca_mdio_debug_speed_set, "%llx\n");
-
-static void qca_mdio_debugfs_init(struct qca_mdio_data *am)
-{
-	am->speed_file = debugfs_create_file("qca_mdio_clk_div",
-					     0644, /* S_IRUGO | S_IWUSR,*/
-					     NULL,
-					     am,
-					     &qca_mdio_debug_speed_fops);
-
-	if (IS_ERR_OR_NULL(am->speed_file))
-		dev_err(am->mii_bus->parent,
-			"Cannot create qca_mdio_clk_div debug entry\n");
-}
 
 static int qca_mdio_probe(struct platform_device *pdev)
 {
@@ -294,7 +235,6 @@ static int qca_mdio_probe(struct platform_device *pdev)
 	struct resource *res;
 	int ret, i;
 
-#if defined(DO_PHY_RST)
 	ret = qca_phy_reset(pdev);
 	/* AVM/AMY: We don't exit when we did not find a reset GPIO since
 	 *          resetting PHY is not mandatory and for some products PHY
@@ -302,7 +242,6 @@ static int qca_mdio_probe(struct platform_device *pdev)
 	 */
 	if (ret)
 		dev_warn(&pdev->dev, "Could not find qca8075 reset gpio\n");
-#endif
 
 	am = devm_kzalloc(&pdev->dev, sizeof(*am), GFP_KERNEL);
 	if (!am)
@@ -343,17 +282,6 @@ static int qca_mdio_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, am);
 
-	of_property_read_u32(pdev->dev.of_node, "avm,speed_div",
-			     &am->speed_div);
-	if (!qca_mdio_clk_div_check(am->speed_div)) {
-		dev_warn(&pdev->dev,
-			 "avm,speed_dev=0x%x Invalid value: Must be in 0x0, 0x1, 0x3, 0x7, 0xf. Default to 0.\n",
-			 am->speed_div);
-		am->speed_div = 0;
-	} else {
-		am->speed_div <<= 4;
-	}
-
 	/* AVM: Get PLC out of reset. */
 #if defined(CONFIG_AVM_KERNEL)
 	/* AVM - For Powerline with PHY that goes into reset with PLC reset
@@ -373,8 +301,6 @@ static int qca_mdio_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_free_bus;
 
-	qca_mdio_debugfs_init(am);
-
 	dev_info(&pdev->dev, "qca-mdio driver was registered\n");
 
 	return 0;
@@ -385,7 +311,6 @@ err_iounmap:
 	iounmap(am->membase);
 err_free_mdio:
 	kfree(am);
-
 	return ret;
 }
 
@@ -394,7 +319,6 @@ static int qca_mdio_remove(struct platform_device *pdev)
 	struct qca_mdio_data *am = platform_get_drvdata(pdev);
 
 	if (am) {
-		debugfs_remove(am->speed_file);
 		mdiobus_unregister(am->mii_bus);
 		mdiobus_free(am->mii_bus);
 		iounmap(am->membase);

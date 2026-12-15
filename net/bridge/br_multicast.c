@@ -332,7 +332,7 @@ static void br_multicast_del_pg(struct net_bridge *br,
 #ifdef CONFIG_AVM_PA
 		/* Must re-learn multicast sessions because of removed port group,
 		 * otherwise avm_pa continues to forward to that port */
-		if (p->addr.proto == htons(ETH_P_IP))
+		if (p->addr.proto == __constant_htons(ETH_P_IP))
 			avm_pa_flush_multicast_sessions_for_group(p->addr.u.ip4);
 #endif
 		return;
@@ -844,7 +844,7 @@ found:
 	/* Must re-learn multicast sessions because of newly added port group,
 	 * otherwise avm_pa continues to forward only to existing egress ports and
 	 * not this one */
-	if (group->proto == htons(ETH_P_IP))
+	if (group->proto == __constant_htons(ETH_P_IP))
 		avm_pa_flush_multicast_sessions_for_group(group->u.ip4);
 #endif
 	mod_timer(&p->timer, now + br->multicast_membership_interval);

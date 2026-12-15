@@ -41,7 +41,7 @@ static int of_get_phy_id(struct device_node *device, u32 *phy_id)
 	return -EINVAL;
 }
 
-int of_mdiobus_register_phy(struct mii_bus *mdio, struct device_node *child,
+static int of_mdiobus_register_phy(struct mii_bus *mdio, struct device_node *child,
 				   u32 addr)
 {
 	struct phy_device *phy;
@@ -91,7 +91,6 @@ int of_mdiobus_register_phy(struct mii_bus *mdio, struct device_node *child,
 
 	return 0;
 }
-EXPORT_SYMBOL(of_mdiobus_register_phy);
 
 int of_mdio_parse_addr(struct device *dev, const struct device_node *np)
 {

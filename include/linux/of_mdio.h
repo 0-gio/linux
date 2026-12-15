@@ -25,8 +25,6 @@ struct phy_device *of_phy_attach(struct net_device *dev,
 
 extern struct mii_bus *of_mdio_find_bus(struct device_node *mdio_np);
 extern int of_mdio_parse_addr(struct device *dev, const struct device_node *np);
-extern int of_mdiobus_register_phy(struct mii_bus *mdio,
-		struct device_node *child, u32 addr);
 
 #else /* CONFIG_OF */
 static inline int of_mdiobus_register(struct mii_bus *mdio, struct device_node *np)
@@ -66,12 +64,6 @@ static inline struct mii_bus *of_mdio_find_bus(struct device_node *mdio_np)
 
 static inline int of_mdio_parse_addr(struct device *dev,
 				     const struct device_node *np)
-{
-	return -ENOSYS;
-}
-
-static int of_mdiobus_register_phy(struct mii_bus *mdio,
-		struct device_node *child, u32 addr)
 {
 	return -ENOSYS;
 }

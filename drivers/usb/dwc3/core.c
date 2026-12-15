@@ -103,7 +103,6 @@ void dwc3_set_mode(struct dwc3 *dwc, u32 mode)
 	reg |= DWC3_GCTL_PRTCAPDIR(mode);
 	dwc3_writel(dwc->regs, DWC3_GCTL, reg);
 }
-EXPORT_SYMBOL(dwc3_set_mode);
 
 /**
  * dwc3_core_soft_reset - Issues core soft reset and PHY reset
@@ -216,48 +215,6 @@ static void dwc3_frame_length_adjustment(struct dwc3 *dwc, u32 fladj)
 }
 
 /**
- * dwc3_ref_clk_adjustment - Reference clock settings for SOF and ITP
- *		Default reference clock configurations are calculated assuming
- *		19.2 MHz clock source. For other clock source, this will set
- *		configuration in DWC3_GFLADJ register
- * @dwc: Pointer to our controller context structure
- * @ref_clk_adj: Value of reference clock settings
- */
-static void dwc3_ref_clk_adjustment(struct dwc3 *dwc, u32 ref_clk_adj)
-{
-	u32 reg;
-
-	if (ref_clk_adj == 0)
-		return;
-
-	reg = dwc3_readl(dwc->regs, DWC3_GFLADJ);
-	reg &= ~DWC3_GFLADJ_REFCLK_MASK;
-	reg |=  (ref_clk_adj << DWC3_GFLADJ_REFCLK_SEL);
-	dwc3_writel(dwc->regs, DWC3_GFLADJ, reg);
-}
-
-/**
- * dwc3_ref_clk_period - Reference clock period configuration
- *		Default reference clock period is calculated assuming
- *		19.2 MHz as clock source. For other clock source, this
- *		will set clock period in DWC3_GUCTL register
- * @dwc: Pointer to our controller context structure
- * @ref_clk_per: reference clock period in ns
- */
-static void dwc3_ref_clk_period(struct dwc3 *dwc, u32 ref_clk_per)
-{
-	u32 reg;
-
-	if (ref_clk_per == 0)
-		return;
-
-	reg = dwc3_readl(dwc->regs, DWC3_GUCTL);
-	reg &= ~DWC3_GUCTL_REFCLKPER_MASK;
-	reg |=  (ref_clk_per << DWC3_GUCTL_REFCLKPER_SEL);
-	dwc3_writel(dwc->regs, DWC3_GUCTL, reg);
-}
-
-/**
  * dwc3_free_one_event_buffer - Frees one event buffer
  * @dwc: Pointer to our controller context structure
  * @evt: Pointer to event buffer to be freed
@@ -352,7 +309,7 @@ static int dwc3_alloc_event_buffers(struct dwc3 *dwc, unsigned length)
  *
  * Returns 0 on success otherwise negative errno.
  */
-int dwc3_event_buffers_setup(struct dwc3 *dwc)
+static int dwc3_event_buffers_setup(struct dwc3 *dwc)
 {
 	struct dwc3_event_buffer	*evt;
 	int				n;
@@ -376,7 +333,6 @@ int dwc3_event_buffers_setup(struct dwc3 *dwc)
 
 	return 0;
 }
-EXPORT_SYMBOL(dwc3_event_buffers_setup);
 
 static void dwc3_event_buffers_cleanup(struct dwc3 *dwc)
 {
@@ -868,7 +824,6 @@ static int dwc3_core_init_mode(struct dwc3 *dwc)
 
 	switch (dwc->dr_mode) {
 	case USB_DR_MODE_PERIPHERAL:
-		dwc->vbus_active = 1;
 		dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_DEVICE);
 		ret = dwc3_gadget_init(dwc);
 		if (ret) {
@@ -886,6 +841,12 @@ static int dwc3_core_init_mode(struct dwc3 *dwc)
 		break;
 	case USB_DR_MODE_OTG:
 		dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_OTG);
+		ret = dwc3_host_init(dwc);
+		if (ret) {
+			dev_err(dev, "failed to initialize host\n");
+			return ret;
+		}
+
 		ret = dwc3_gadget_init(dwc);
 		if (ret) {
 			dev_err(dev, "failed to initialize gadget\n");
@@ -910,6 +871,7 @@ static void dwc3_core_exit_mode(struct dwc3 *dwc)
 		dwc3_host_exit(dwc);
 		break;
 	case USB_DR_MODE_OTG:
+		dwc3_host_exit(dwc);
 		dwc3_gadget_exit(dwc);
 		break;
 	default:
@@ -930,8 +892,6 @@ static int dwc3_probe(struct platform_device *pdev)
 	u8			tx_de_emphasis;
 	u8			hird_threshold;
 	u32			fladj = 0;
-	u32			ref_clk_adj = 0;
-	u32			ref_clk_per = 0;
 
 	int			ret;
 
@@ -1059,10 +1019,6 @@ static int dwc3_probe(struct platform_device *pdev)
 				    &dwc->hsphy_interface);
 	device_property_read_u32(dev, "snps,quirk-frame-length-adjustment",
 				 &fladj);
-	device_property_read_u32(dev, "snps,quirk-ref-clock-adjustment",
-				 &ref_clk_adj);
-	device_property_read_u32(dev, "snps,quirk-ref-clock-period",
-				 &ref_clk_per);
 	dwc->emulation = of_property_read_bool(dev->of_node,
 					"qcom,emulation");
 
@@ -1161,9 +1117,6 @@ static int dwc3_probe(struct platform_device *pdev)
 	if (dwc->dr_mode == USB_DR_MODE_UNKNOWN)
 		dwc->dr_mode = USB_DR_MODE_OTG;
 
-	if (dwc->dr_mode == USB_DR_MODE_OTG)
-		dwc->is_drd = 1;
-
 	ret = dwc3_core_init(dwc);
 	if (ret) {
 		dev_err(dev, "failed to initialize core\n");
@@ -1172,12 +1125,6 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	/* Adjust Frame Length */
 	dwc3_frame_length_adjustment(dwc, fladj);
-
-	/* Adjust Reference Clock Settings */
-	dwc3_ref_clk_adjustment(dwc, ref_clk_adj);
-
-	/* Adjust Reference Clock Period */
-	dwc3_ref_clk_period(dwc, ref_clk_per);
 
 	usb_phy_set_suspend(dwc->usb2_phy, 0);
 	usb_phy_set_suspend(dwc->usb3_phy, 0);

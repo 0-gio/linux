@@ -16,45 +16,28 @@
 
 extern int tffs_mtd[];  /* TFFS-MTDs für den TFFS_LGCY-Treiber */
 
-#include <linux/ioport.h>
-#include <linux/memblock.h>
-
-#include <asm/avm_enh/avm_mtd.h>
-
-/*
- * Container-Aufbau:
- * (mtd-nand "ubi" (ubivol "avm_filesys_0" (mtd-gluebi "filesystem"), ... ))
- *
- * Ablauf:
- *
- * (0. mtdram1= ist gesetzt und prepare_ram_resource bereitet
- * avm_mtd_ram_resource vor.)
- * 1. init registriert notification handler und ggf. ein neues platram device
- * 2. mtd_add_handler wird über neue devices in RAM oder NAND informiert.
- *    a) abhängig von mtd->name wird der root= parameter gesetzt, wobei RAM
- *    priorisiert wird
- *    b) "nand-tffs" wird für TFFS3 registriert
- *    c) für "ubi" wird der ubi= parameter gesetz
- *    d) "urlader" wird als urlader_mtd gemerkt (z.B. für prom_getenv)
- * 3. gluebi stellt mtdblock devices auf ubi bereit und triggert
- *    mtd_add_handler, was mtd->name ändert und wieder nach Punkt 2 vorgeht.
- *
- * Wenn UBI_BLOCK vorhanden ist, wird alternativ zu 3. der ubi_add_notifier
- * benutzt.
- */
-
-static unsigned int next_mtd_slot;
-static unsigned int next_filesystem_slot = MAX_AVM_ADDITIONAL_MTDS;
-
-struct avm_mtdram_data {
-	char mapname[MAX_AVM_MTD_NAME_LENGTH];
-	struct resource resource;
-	struct platdata_mtd_ram data;
-	struct platform_device dev;
+struct resource avm_mtd_ram_resource[] = {
+    {   /* for RAM loaded filesystem */
+        .start      = 0, // set by mtdram_setup()
+        .end        = 0, // dito
+        .flags      = IORESOURCE_MEM,
+    }
 };
-static struct avm_mtdram_data avm_mtdram_data[NUM_AVM_MTDRAMS];
 
+static struct platdata_mtd_ram ram_data = {
+    .mapname       = "ram-filesystem",
+    .bankwidth     = 4, /* TODO warum 4? -phu */
+//    .partitions    = 
+//    .nr_partitions = 
+};
 
+static struct platform_device ram_device = {
+    .name           = "mtd-ram",
+    .id             = -1,
+    .dev            = { .platform_data  = &ram_data },
+    .num_resources  = 1,
+    //.resource       = 
+};
 
 #if defined(CONFIG_MTD_UBI)
 struct mtd_entry {
@@ -75,87 +58,6 @@ struct mtd_entry mtd_names_ubi[] = {
 static int root_from_ramfs = 0;  // Immer das root device aus dem RAM als letztes aufsetzen.
 extern int __init root_dev_setup(char *line);
 extern int __init ubi_mtd_param_parse(const char *val, struct kernel_param *kp);
-
-/* set_avm_mtdram_info */
-int avm_mtd_set_mtdram_info(char *name,
-			enum avm_mtd_group_selector group_selector,
-			resource_size_t start,
-			resource_size_t end, unsigned int flags)
-{
-	size_t size;
-	unsigned int dev_id;
-	char numstr[10];
-	struct avm_mtdram_data *pmtdram_data;
-	struct platform_device *pdev;
-	struct platdata_mtd_ram *pdata;
-	struct resource *res;
-
-	dev_id = (group_selector == GROUP_FILESYSTEMS) ?
-				(next_filesystem_slot++) : (next_mtd_slot++);
-
-	if ((group_selector == GROUP_FILESYSTEMS) ?
-	(dev_id >= NUM_AVM_MTDRAMS) : (dev_id >= MAX_AVM_ADDITIONAL_MTDS)) {
-		return -ENOSPC;
-	}
-
-	pmtdram_data = &(avm_mtdram_data[dev_id]);
-	pdev = &pmtdram_data->dev;
-	pdata = &pmtdram_data->data;
-	res =  &pmtdram_data->resource;
-
-	size = strlcpy(pmtdram_data->mapname, name, MAX_AVM_MTD_NAME_LENGTH);
-	if (size > MAX_AVM_MTD_NAME_LENGTH)
-		return -EINVAL;
-
-	if (group_selector == GROUP_MTDS) {
-		snprintf(numstr, sizeof(numstr), ".%x", dev_id);
-		if (strlcat(pmtdram_data->mapname, numstr,
-			MAX_AVM_MTD_NAME_LENGTH) >= MAX_AVM_MTD_NAME_LENGTH) {
-			return -EINVAL;
-		}
-	}
-
-	pr_info("[%s] ram device name \"%s\"\n", __func__,
-							pmtdram_data->mapname);
-
-	res->start = start;
-	res->end = end - 1;
-	res->flags = flags;
-
-	pr_info("[%s] registering ram device %d now\n", __func__, dev_id);
-
-	pdata->mapname = pmtdram_data->mapname;
-	pdata->bankwidth = 4;
-
-	pdev->name = "mtd-ram";
-	pdev->id = dev_id;
-	pdev->dev.platform_data = pdata;
-	pdev->num_resources = 1;
-	pdev->resource = res;
-
-	return 0;
-}
-
-/* remove and reserve mem areas */
-void avm_mtd_remove_and_reserve_mem_area(void)
-{
-	int i;
-
-	for (i = MAX_AVM_ADDITIONAL_MTDS; i < NUM_AVM_MTDRAMS; i++) {
-		struct resource *res = &(avm_mtdram_data[i].resource);
-		resource_size_t start = res->start;
-		resource_size_t size   = (res->end + 1) - start;
-
-		if (res->end <= 0)
-			break;
-
-		pr_debug("[%s] mem_area start: 0x%x, size: 0x%x\n", __func__,
-				start, size);
-
-		memblock_remove(start, size);
-		memblock_reserve(start, size);
-	}
-}
 
 /*
  * search a name table for runtime MTD name. Returns original name if no
@@ -347,47 +249,31 @@ static struct mtd_notifier mtd_postinit_notifier_ops =
         };
 #endif
 
-static int register_ram_device(unsigned int dev_id,
-					struct avm_mtdram_data *pmtdram_data)
-{
-	int result = 0;
-	struct platform_device *pdev = &pmtdram_data->dev;
+static int register_ram_device(struct resource *ram_resource) {
+	pr_debug("[%s] registering ram device now\n", __func__);
+	ram_device.resource = &ram_resource[0];
+	if(platform_device_register(&ram_device)) {
+		pr_debug("[%s] failed to register plat_mem device\n", __func__);
+	}
 
-	pr_info("[%s] registering ram device %d now\n", __func__, dev_id);
-
-	result = platform_device_register(pdev);
-	if (result)
-		pr_err("[%s] failed to register plat_mem device\n", __func__);
-	return result;
+	return 0;
 }
 
 extern struct mtd_part_parser avm_mtd_parser;
 static int __init avm_mtd_init(void)
 {
-	unsigned int i;
-	int result = 0;
-
 	pr_debug("[%s] entered\n", __func__);
-
+	
+	register_mtd_parser(&avm_mtd_parser);
 	register_mtd_user(&mtd_notifier_ops);
 
-	for (i = 0 ; i < NUM_AVM_MTDRAMS; i++) {
-		struct resource *res = &(avm_mtdram_data[i].resource);
-
-		if (res->end > 0) {
-			pr_info("[%s] #%d from %x to %x\n", __func__, i,
-				res->start,
-				res->end);
-			if (register_ram_device(i, &(avm_mtdram_data[i]))) {
-				result = -ENODEV;
-				pr_err("[%s] error while registering ram_device #%d\n", __func__, i);
-			}
-		} else {
-			pr_info("[%s] skipping ram_device #%d\n", __func__, i);
-		}
+	if(avm_mtd_ram_resource[0].start != avm_mtd_ram_resource[0].end) {
+		/* register plat_ram mtd device as per cmdline request */
+		register_ram_device(avm_mtd_ram_resource);
 	}
 
-	return result;
+
+	return 0;
 }
 
 /* this is called from free_initmem as late_initcall is still too early */
@@ -400,6 +286,7 @@ void __init avm_mtd_cleanup(void)
 #endif
 
 	unregister_mtd_user(&mtd_notifier_ops);
+	deregister_mtd_parser(&avm_mtd_parser);
 }
 
 subsys_initcall(avm_mtd_init);

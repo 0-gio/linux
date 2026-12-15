@@ -26,6 +26,10 @@
 #include <net/ipv6.h>
 #include <net/netns/hash.h>
 
+#ifdef CONFIG_AVM_PA
+#include <avm/pa/avm_pa.h>
+#endif
+
 struct inet_hashinfo;
 
 static inline unsigned int __inet6_ehashfn(const u32 lhash,
@@ -84,12 +88,19 @@ static inline struct sock *__inet6_lookup_skb(struct inet_hashinfo *hashinfo,
 	struct sock *sk = skb_steal_sock(skb);
 
 	if (sk)
-		return sk;
+		goto out;
 
-	return __inet6_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
+	sk = __inet6_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
 			      &ipv6_hdr(skb)->saddr, sport,
 			      &ipv6_hdr(skb)->daddr, ntohs(dport),
 			      iif);
+
+out:
+#ifdef CONFIG_AVM_PA
+	if (sk)
+		avm_pa_add_local_session(skb, sk);
+#endif
+	return sk;
 }
 
 struct sock *inet6_lookup(struct net *net, struct inet_hashinfo *hashinfo,

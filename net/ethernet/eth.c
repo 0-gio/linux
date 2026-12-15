@@ -500,8 +500,13 @@ static struct packet_offload eth_packet_offload __read_mostly = {
 	},
 };
 
+void (*ssdk_update_rmon_cnt_hook)
+	(struct avm_hw_rmon_counter *res, u32 devid, u32 port) = NULL;
+EXPORT_SYMBOL(ssdk_update_rmon_cnt_hook);
+
 static int __init eth_offload_init(void)
 {
+	ssdk_update_rmon_cnt_hook = NULL;
 	dev_add_offload(&eth_packet_offload);
 
 	return 0;

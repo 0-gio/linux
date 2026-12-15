@@ -334,8 +334,7 @@ static size_t write_reboot_counters_array(char *str, size_t size)
 		if (len >= size)
 			return len;
 	}
-	if (len)
-		str[--len] = '\0'; /* Strip final space */
+	str[--len] = '\0'; /* Strip final space */
 
 	return len;
 }

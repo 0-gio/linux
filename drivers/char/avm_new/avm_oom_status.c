@@ -19,7 +19,6 @@
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
-#include <avm/enh/semi_seq.h>
 #include "avm_sammel.h"
 
 static int oom_notify(struct notifier_block *self, unsigned long dummy,
@@ -299,36 +298,37 @@ out:
 static int dump_task_memory(struct notifier_block *block,
 			    unsigned long event, void *_data)
 {
-	struct seq_file *file = _data;
+	struct avm_oom_info_data *oom_data = _data;
 	struct task_struct *g, *task;
 	unsigned long no_mm = 0, child = 0;
 	unsigned long totalpages = totalram_pages + total_swap_pages;
+#define pr(...) oom_data->printf(oom_data, __VA_ARGS__)
 
 	if (!read_trylock(&tasklist_lock)) {
 		return NOTIFY_DONE;
 	}
 
-	sseq_printf(file, "Task-Memory in KiB:\n");
-	sseq_printf(file, "            "
-			  "  ----------------VM---------------"
-			  "  ---------PSS-------"
+	pr("Task-Memory in KiB:\n");
+	pr("            "
+	   "  ----------------VM---------------"
+	   "  ---------PSS-------"
 #if IS_ENABLED(CONFIG_SWAP)
 #if defined(AVM_ENH_SWAP_STATS)
-			  "  --------SWAP-------"
+	   "  --------SWAP-------"
 #endif
 #endif
-			  "\n");
-	sseq_printf(file, "   pid score"
-			  "  total   code    lib   data  stack"
-			  "  total   file   anon"
+	   "\n");
+	pr("   pid score"
+	   "  total   code    lib   data  stack"
+	   "  total   file   anon"
 #if IS_ENABLED(CONFIG_SWAP)
 #if defined(AVM_ENH_SWAP_STATS)
-			  "  total     in    out"
+	   "  total     in    out"
 #else
-			  "   swap"
+	   "   swap"
 #endif
 #endif
-			  " name\n");
+	   " name\n");
 
 	do_each_thread(g, task) {
 		struct mm_struct *mm = get_task_mm(task);
@@ -371,7 +371,7 @@ static int dump_task_memory(struct notifier_block *block,
 
 			mmput_avm_context(mm);
 
-			sseq_printf(file,
+			pr(
 				// General
 				"%6d %5lu "
 				// VMZ
@@ -409,9 +409,10 @@ static int dump_task_memory(struct notifier_block *block,
 			mmput_avm_context(mm);
 		}
 	} while_each_thread(g, task);
-	sseq_printf(file, "kthreads %lu childs %lu\n", no_mm, child);
+	pr("kthreads %lu childs %lu\n", no_mm, child);
 	read_unlock(&tasklist_lock);
 
+#undef pr
 	return NOTIFY_DONE;
 }
 
@@ -445,6 +446,21 @@ static int critical_slabmem_consume(unsigned int slab_pages,
 	return slab_pages > total_ram_pages / 2;
 }
 
+static int oom_printf(struct avm_oom_info_data *data, const char *f, ...)
+{
+	int ret;
+	va_list args;
+	struct va_format fmt;
+
+	va_start(args, f);
+
+	fmt.fmt = f;
+	fmt.va = &args;
+	ret = pr_emerg("%pV", &fmt);
+	va_end(args);
+	return ret;
+}
+
 /**
  * @brief show memory-info
  * @param force 0x0 depend on memory-situation
@@ -470,16 +486,14 @@ void avm_oom_show_memstat(unsigned int force)
 	/*--- pr_err("%s %u: slab_pages=%lu totalram_pages=%lu\n",  __func__, __LINE__, slab_pages, totalram_pages); ---*/
 	if (low_watermark ||
 	    critical_slabmem_consume(slab_pages, totalram_pages)) {
-		char buf[128];
-		struct semi_seq sseq;
-		struct seq_file *seq;
-
-		seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
+		struct avm_oom_info_data data = {
+			.printf = oom_printf,
+		};
 
 		pr_debug(
 			"-------------------- memory-situation --------------------\n");
 		show_mem(0);
-		atomic_notifier_call_chain(&oom_info_chain, 0, seq);
+		atomic_notifier_call_chain(&oom_info_chain, 0, &data);
 		if (!IS_ERR_OR_NULL(&show_slab)) {
 			show_slab();
 		}
@@ -500,15 +514,46 @@ static __init int avm_oom_init(void)
 arch_initcall(avm_oom_init);
 
 #if defined(CONFIG_PROC_FS)
+struct avm_oom_file_info_data {
+	struct avm_oom_info_data data;
+	struct seq_file *file;
+};
+
+static int file_printf(struct avm_oom_info_data *_data, const char *f, ...)
+{
+	struct avm_oom_file_info_data *data =
+		(struct avm_oom_file_info_data *)_data;
+	va_list args;
+	struct va_format fmt;
+
+	va_start(args, f);
+
+	fmt.fmt = f;
+	fmt.va = &args;
+	seq_printf(data->file, "%pV", &fmt);
+	va_end(args);
+
+	return 0;
+}
 
 static void avm_proc_mem_summary(struct seq_file *file, void *priv)
 {
-	atomic_notifier_call_chain(&oom_info_chain, 0, file);
+	struct avm_oom_file_info_data data = {
+		.data.printf = file_printf,
+		.file = file
+	};
+
+	atomic_notifier_call_chain(&oom_info_chain, 0, &data);
 }
 
 static void avm_proc_mem_tasks(struct seq_file *file, void *priv)
 {
-	dump_task_memory(NULL, 0, file);
+	struct avm_oom_file_info_data data = {
+		.data.printf = file_printf,
+		.file = file
+	};
+
+	dump_task_memory(NULL, 0, &data.data);
 }
 
 static __init int avm_oom_lateinit(void)

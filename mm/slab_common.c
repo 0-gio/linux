@@ -29,7 +29,6 @@
 #include <linux/proc_fs.h>
 #include <linux/sizes.h>
 #include <avm/sammel/simple_proc.h>
-#include <avm/enh/semi_seq.h>
 #endif
 
 enum slab_state slab_state;
@@ -1102,25 +1101,6 @@ memcg_accumulate_slabinfo(struct kmem_cache *s, struct slabinfo *info)
 	}
 }
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-/**
- * @brief
- * deliver active objects for kmem_cache-pool s
- * @param s	cachepool
- * @return active_objs
- */
-unsigned int kmem_cache_active_objects(struct kmem_cache *s)
-{
-	struct slabinfo sinfo;
-
-	memset(&sinfo, 0, sizeof(sinfo));
-	get_slabinfo(s, &sinfo);
-
-	memcg_accumulate_slabinfo(s, &sinfo);
-	return sinfo.active_objs;
-}
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
-
 static void cache_show(struct kmem_cache *s, struct seq_file *m)
 {
 	struct slabinfo sinfo;
@@ -1340,6 +1320,15 @@ static char *human_time(char *buf, int len, unsigned long secs)
  * @param threshsize only cache-pool-memory-usage greater this
  * return void
  */
+#define local_print(seq, args...)                                       \
+	do {								\
+		if (seq) {                                              \
+			seq_printf(seq, args);                          \
+		} else {                                                \
+			pr_err(args);                                   \
+		}							\
+	} while (0)
+
 static void show_cache_toplist(struct kmem_cache *cachep, struct seq_file *m,
 			     struct _slab_avm_topalloclist *toplist,
 			     unsigned long threshsize)
@@ -1349,28 +1338,35 @@ static void show_cache_toplist(struct kmem_cache *cachep, struct seq_file *m,
 
 	cache_avm_topalloc_list(toplist, cachep, 0);
 	if ((toplist->sum_count == 0) ||
-	    ((toplist->sum_count * cachep->object_size) < threshsize))
+	    ((toplist->sum_count * cachep->object_size) < threshsize)) {
 		return;
-
-	sseq_printf(m, "%s: %5lu KiB (%lu)\n", cachep->name,
-		    (cachep->object_size * toplist->sum_count) >> 10,
-		    toplist->sum_count);
-	for (i = 0; i < toplist->entries; i++) {
+	}
+	for (i = 0; i < ARRAY_SIZE(toplist->entry); i++) {
 		struct _slab_avm_alloc_entry *p = &toplist->entry[i];
 		unsigned long long avg = p->sum_time;
 
-		if ((p->count * cachep->object_size) > threshsize / ARRAY_SIZE(toplist->entry)) {
+		if ((i == 0) ||
+		    (p->count * cachep->object_size) > threshsize / 4) {
+			if (i == 0) {
+				local_print(m, "%s: %5lu KiB\n", cachep->name,
+					    (cachep->object_size * toplist->sum_count) >> 10);
+			}
 			do_div(avg, (p->count * HZ));
-			sseq_printf(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n",
-				    p->count,
-				    (cachep->object_size * p->count) >> 10,
+			local_print(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n",
+				p->count,
+				(cachep->object_size * p->count) >> 10,
 				    human_time(tmp, sizeof(tmp), (unsigned long)avg),
-				    (void *)p->caller);
+				(void *)p->caller);
+		} else {
+			break;
 		}
 	}
-	if (toplist->ignored && toplist->entries)
-		sseq_printf(m, "... but %d callers ignored (too much different callers)\n",
-			    toplist->ignored);
+	if (toplist->ignored) {
+		if (i) {
+			local_print(m, "... but %d callers ignored (too much different callers)\n",
+				toplist->ignored);
+		}
+	}
 }
 /**
  * @brief show all memory-usage-caller
@@ -1380,7 +1376,7 @@ static void show_cache_toplist(struct kmem_cache *cachep, struct seq_file *m,
  */
 static void proc_show_slab_allocator(struct seq_file *m,
 				     struct _slab_avm_topalloclist *ptoplist,
-				     unsigned long threshsize)
+					  unsigned long threshsize)
 {
 	struct kmem_cache *cachep = NULL;
 	struct slabinfo sinfo;
@@ -1390,7 +1386,7 @@ static void proc_show_slab_allocator(struct seq_file *m,
 	list_for_each_entry(cachep, &slab_caches, list) {
 
 		if (threshsize && (init == 0)) {
-			sseq_printf(m, "show all cache-pools greater %lu KiB:\n", threshsize >> 10);
+			local_print(m, "show all cache-pools greater %lu KiB:\n", threshsize >> 10);
 			init = 1;
 		}
 		memset(&sinfo, 0, sizeof(sinfo));
@@ -1401,57 +1397,11 @@ static void proc_show_slab_allocator(struct seq_file *m,
 		}
 		sum += sinfo.active_objs * cachep->object_size;
 	}
-	sseq_printf(m, "slab-pools use %lu MiB (netto)\n", sum >> 20);
+	local_print(m, "slab-pools use %lu MiB (netto)\n", sum >> 20);
 }
 
 static struct _slab_avm_topalloclist local_toplist;
 unsigned int slab_track_time;
-
-/**
- * @brief show allocator-statistic
- * @param m seq-pointer
- * @param priv
- * return void
- */
-static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
-{
-	struct _slab_avm_topalloclist *ptoplist;
-
-	ptoplist = kzalloc(sizeof(struct _slab_avm_topalloclist), GFP_KERNEL);
-	if (ptoplist == NULL) {
-		return;
-	}
-	mutex_lock(&slab_mutex);
-	proc_show_slab_allocator(m, ptoplist, 0);
-	mutex_unlock(&slab_mutex);
-	kfree(ptoplist);
-}
-
-/**
- * @brief delayed slab_allocator-trace on timer-context
- */
-static void slab_allocator_on(unsigned long data __maybe_unused)
-{
-	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
-	slab_track_time = 1;
-}
-
-static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
-/**
- * @brief install /proc/slab_allocators
- * return 0
- */
-int __init avm_proc_slaballocator(void)
-{
-	/*--- pr_err("%s()\n", __func__); ---*/
-	add_simple_proc_file("slab_allocators", NULL,
-			     lproc_slab_allocators, NULL);
-
-	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
-	return 0;
-}
-late_initcall(avm_proc_slaballocator);
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
 
 #ifdef CONFIG_SLABINFO
 
@@ -1512,19 +1462,59 @@ static void __show_slab(void)
  */
 void show_slab(void)
 {
-	char buf[256];
-	struct semi_seq sseq;
-	struct seq_file *seq;
-
 	if (!mutex_trylock(&slab_mutex)) {
 		return;
 	}
-	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
 #ifdef CONFIG_SLABINFO
 	__show_slab();
 #endif /* CONFIG_SLABINFO */
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-	proc_show_slab_allocator(seq, &local_toplist, SZ_1M);
-#endif
+	proc_show_slab_allocator(NULL, &local_toplist, SZ_1M);
 	mutex_unlock(&slab_mutex);
 }
+
+/**
+ * @brief show allocator-statistic
+ * @param m seq-pointer
+ * @param priv
+ * return void
+ */
+static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
+{
+	struct _slab_avm_topalloclist *ptoplist;
+
+	ptoplist = kzalloc(sizeof(struct _slab_avm_topalloclist), GFP_KERNEL);
+	if (ptoplist == NULL) {
+		return;
+		}
+		mutex_lock(&slab_mutex);
+	proc_show_slab_allocator(m, ptoplist, 0);
+		mutex_unlock(&slab_mutex);
+	kfree(ptoplist);
+	}
+
+
+/**
+ * @brief delayed slab_allocator-trace on timer-context
+ */
+static void slab_allocator_on(unsigned long data __maybe_unused)
+{
+	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
+	slab_track_time = 1;
+}
+
+static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
+/**
+ * @brief install /proc/slab_allocators
+ * return 0 
+ */
+int __init avm_proc_slaballocator(void)
+{
+	/*--- pr_err("%s()\n", __func__); ---*/
+	add_simple_proc_file("slab_allocators", NULL,
+			     lproc_slab_allocators, NULL);
+
+	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
+	return 0;
+}
+late_initcall(avm_proc_slaballocator);
+#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
