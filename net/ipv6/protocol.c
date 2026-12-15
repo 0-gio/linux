@@ -5,6 +5,8 @@
  *
  *		PF_INET6 protocol dispatch tables.
  *
+ * Version:	$Id: protocol.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
+ *
  * Authors:	Pedro Roque	<roque@di.fc.ul.pt>
  *
  *		This program is free software; you can redistribute it and/or
@@ -20,55 +22,97 @@
  *      - Removed unused variable 'inet6_protocol_base'
  *      - Modified inet6_del_protocol() to correctly maintain copy bit.
  */
-#include <linux/module.h>
+
+#include <linux/errno.h>
+#include <linux/types.h>
+#include <linux/socket.h>
+#include <linux/sockios.h>
+#include <linux/sched.h>
+#include <linux/net.h>
+#include <linux/in6.h>
 #include <linux/netdevice.h>
-#include <linux/spinlock.h>
+#include <linux/if_arp.h>
+#include <linux/brlock.h>
+
+#include <net/sock.h>
+#include <net/snmp.h>
+
+#include <net/ipv6.h>
 #include <net/protocol.h>
 
-#if IS_ENABLED(CONFIG_IPV6)
-const struct inet6_protocol __rcu *inet6_protos[MAX_INET_PROTOS] __read_mostly;
-EXPORT_SYMBOL(inet6_protos);
+struct inet6_protocol *inet6_protos[MAX_INET_PROTOS];
 
-int inet6_add_protocol(const struct inet6_protocol *prot, unsigned char protocol)
+void inet6_add_protocol(struct inet6_protocol *prot)
 {
-	return !cmpxchg((const struct inet6_protocol **)&inet6_protos[protocol],
-			NULL, prot) ? 0 : -1;
-}
-EXPORT_SYMBOL(inet6_add_protocol);
+	unsigned char hash;
+	struct inet6_protocol *p2;
 
-int inet6_del_protocol(const struct inet6_protocol *prot, unsigned char protocol)
+	hash = prot->protocol & (MAX_INET_PROTOS - 1);
+	br_write_lock_bh(BR_NETPROTO_LOCK);
+	prot->next = inet6_protos[hash];
+	inet6_protos[hash] = prot;
+	prot->copy = 0;
+
+	/*
+	 *	Set the copy bit if we need to. 
+	 */
+	 
+	p2 = (struct inet6_protocol *) prot->next;
+	while(p2 != NULL) {
+		if (p2->protocol == prot->protocol) {
+			prot->copy = 1;
+			break;
+		}
+		p2 = (struct inet6_protocol *) p2->next;
+	}
+	br_write_unlock_bh(BR_NETPROTO_LOCK);
+}
+
+/*
+ *	Remove a protocol from the hash tables.
+ */
+ 
+int inet6_del_protocol(struct inet6_protocol *prot)
 {
-	int ret;
+	struct inet6_protocol *p;
+	struct inet6_protocol *lp = NULL;
+	unsigned char hash;
 
-	ret = (cmpxchg((const struct inet6_protocol **)&inet6_protos[protocol],
-		       prot, NULL) == prot) ? 0 : -1;
+	hash = prot->protocol & (MAX_INET_PROTOS - 1);
+	br_write_lock_bh(BR_NETPROTO_LOCK);
+	if (prot == inet6_protos[hash]) {
+		inet6_protos[hash] = (struct inet6_protocol *) inet6_protos[hash]->next;
+		br_write_unlock_bh(BR_NETPROTO_LOCK);
+		return(0);
+	}
 
-	synchronize_net();
+	p = (struct inet6_protocol *) inet6_protos[hash];
 
-	return ret;
+        if (p != NULL && p->protocol == prot->protocol)
+                lp = p;
+
+	while(p != NULL) {
+		/*
+		 * We have to worry if the protocol being deleted is
+		 * the last one on the list, then we may need to reset
+		 * someone's copied bit.
+		 */
+		if (p->next != NULL && p->next == prot) {
+			/*
+			 * if we are the last one with this protocol and
+			 * there is a previous one, reset its copy bit.
+			 */
+			if (prot->copy == 0 && lp != NULL)
+				lp->copy = 0;
+			p->next = prot->next;
+			br_write_unlock_bh(BR_NETPROTO_LOCK);
+			return(0);
+		}
+		if (p->next != NULL && p->next->protocol == prot->protocol) 
+			lp = p->next;
+
+		p = (struct inet6_protocol *) p->next;
+	}
+	br_write_unlock_bh(BR_NETPROTO_LOCK);
+	return(-1);
 }
-EXPORT_SYMBOL(inet6_del_protocol);
-#endif
-
-const struct net_offload __rcu *inet6_offloads[MAX_INET_PROTOS] __read_mostly;
-EXPORT_SYMBOL(inet6_offloads);
-
-int inet6_add_offload(const struct net_offload *prot, unsigned char protocol)
-{
-	return !cmpxchg((const struct net_offload **)&inet6_offloads[protocol],
-			NULL, prot) ? 0 : -1;
-}
-EXPORT_SYMBOL(inet6_add_offload);
-
-int inet6_del_offload(const struct net_offload *prot, unsigned char protocol)
-{
-	int ret;
-
-	ret = (cmpxchg((const struct net_offload **)&inet6_offloads[protocol],
-		       prot, NULL) == prot) ? 0 : -1;
-
-	synchronize_net();
-
-	return ret;
-}
-EXPORT_SYMBOL(inet6_del_offload);

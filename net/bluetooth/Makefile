@@ -1,24 +1,20 @@
 #
-# Makefile for the Linux Bluetooth subsystem.
+# Makefile for the Bluetooth subsystem
 #
+O_TARGET	:= bluetooth.o
 
-obj-$(CONFIG_BT)	+= bluetooth.o
-obj-$(CONFIG_BT_RFCOMM)	+= rfcomm/
-obj-$(CONFIG_BT_BNEP)	+= bnep/
-obj-$(CONFIG_BT_CMTP)	+= cmtp/
-obj-$(CONFIG_BT_HIDP)	+= hidp/
-obj-$(CONFIG_BT_6LOWPAN) += bluetooth_6lowpan.o
+list-multi	:= hci.o l2cap.o
+export-objs	:= syms.o
+hci-objs	:= af_bluetooth.o hci_core.o hci_sock.o lib.o syms.o
+l2cap-objs	:= l2cap_core.o l2cap_proc.o
 
-bluetooth_6lowpan-y := 6lowpan.o
+obj-$(CONFIG_BLUEZ) += hci.o
+obj-$(CONFIG_BLUEZ_L2CAP) += l2cap.o
 
-bluetooth-y := af_bluetooth.o hci_core.o hci_conn.o hci_event.o mgmt.o \
-	hci_sock.o hci_sysfs.o l2cap_core.o l2cap_sock.o smp.o lib.o \
-	ecc.o hci_request.o mgmt_util.o
+include $(TOPDIR)/Rules.make
 
-bluetooth-$(CONFIG_BT_BREDR) += sco.o
-bluetooth-$(CONFIG_BT_HS) += a2mp.o amp.o
-bluetooth-$(CONFIG_BT_LEDS) += leds.o
-bluetooth-$(CONFIG_BT_DEBUGFS) += hci_debugfs.o
-bluetooth-$(CONFIG_BT_SELFTEST) += selftest.o
+hci.o: $(hci-objs)
+	$(LD) -r -o $@ $(hci-objs)
 
-subdir-ccflags-y += -D__CHECK_ENDIAN__
+l2cap.o: $(l2cap-objs)
+	$(LD) -r -o $@ $(l2cap-objs)

@@ -1,55 +1,56 @@
 /**
+ * $Id: fsm.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
+ *
  * A generic FSM based on fsm used in isdn4linux
  *
  */
 
 #include "fsm.h"
+#include <linux/version.h>
+#include <linux/config.h>
 #include <linux/module.h>
-#include <linux/slab.h>
-#include <linux/timer.h>
-
-MODULE_AUTHOR("(C) 2000 IBM Corp. by Fritz Elfert (felfert@millenux.com)");
-MODULE_DESCRIPTION("Finite state machine helper functions");
-MODULE_LICENSE("GPL");
 
 fsm_instance *
 init_fsm(char *name, const char **state_names, const char **event_names, int nr_states,
-		int nr_events, const fsm_node *tmpl, int tmpl_len, gfp_t order)
+		int nr_events, const fsm_node *tmpl, int tmpl_len, int order)
 {
 	int i;
 	fsm_instance *this;
 	fsm_function_t *m;
 	fsm *f;
 
-	this = kzalloc(sizeof(fsm_instance), order);
+	this = (fsm_instance *)kmalloc(sizeof(fsm_instance), order);
 	if (this == NULL) {
 		printk(KERN_WARNING
 			"fsm(%s): init_fsm: Couldn't alloc instance\n", name);
 		return NULL;
 	}
-	strlcpy(this->name, name, sizeof(this->name));
-	init_waitqueue_head(&this->wait_q);
+	memset(this, 0, sizeof(fsm_instance));
+	strncpy(this->name, name, sizeof(this->name));
 
-	f = kzalloc(sizeof(fsm), order);
+	f = (fsm *)kmalloc(sizeof(fsm), order);
 	if (f == NULL) {
 		printk(KERN_WARNING
 			"fsm(%s): init_fsm: Couldn't alloc fsm\n", name);
 		kfree_fsm(this);
 		return NULL;
 	}
+	memset(f, 0, sizeof(fsm));
 	f->nr_events = nr_events;
 	f->nr_states = nr_states;
 	f->event_names = event_names;
 	f->state_names = state_names;
 	this->f = f;
 
-	m = kcalloc(nr_states*nr_events, sizeof(fsm_function_t), order);
+	m = (fsm_function_t *)kmalloc(
+			sizeof(fsm_function_t) * nr_states * nr_events, order);
 	if (m == NULL) {
 		printk(KERN_WARNING
 			"fsm(%s): init_fsm: Couldn't alloc jumptable\n", name);
 		kfree_fsm(this);
 		return NULL;
 	}
+	memset(m, 0, sizeof(fsm_function_t) * f->nr_states * f->nr_events);
 	f->jumpmatrix = m;
 
 	for (i = 0; i < tmpl_len; i++) {
@@ -73,7 +74,8 @@ kfree_fsm(fsm_instance *this)
 {
 	if (this) {
 		if (this->f) {
-			kfree(this->f->jumpmatrix);
+			if (this->f->jumpmatrix)
+				kfree(this->f->jumpmatrix);
 			kfree(this->f);
 		}
 		kfree(this);
@@ -170,6 +172,19 @@ fsm_addtimer(fsm_timer *this, int millisec, int event, void *arg)
 	       this->fi->name, this, millisec);
 #endif
 
+#if LINUX_VERSION_CODE >= 0x020300
+	if (this->tl.list.next || this->tl.list.prev) {
+		printk(KERN_WARNING "fsm(%s): timer already active!\n",
+			this->fi->name);
+		return -1;
+	}
+#else
+	if (this->tl.next || this->tl.prev) {
+		printk(KERN_WARNING "fsm(%s): timer already active!\n",
+			this->fi->name);
+		return -1;
+	}
+#endif
 	init_timer(&this->tl);
 	this->tl.function = (void *)fsm_expire_timer;
 	this->tl.data = (long)this;
@@ -180,7 +195,6 @@ fsm_addtimer(fsm_timer *this, int millisec, int event, void *arg)
 	return 0;
 }
 
-/* FIXME: this function is never used, why */
 void
 fsm_modtimer(fsm_timer *this, int millisec, int event, void *arg)
 {
@@ -190,7 +204,13 @@ fsm_modtimer(fsm_timer *this, int millisec, int event, void *arg)
 		this->fi->name, this, millisec);
 #endif
 
-	del_timer(&this->tl);
+#if LINUX_VERSION_CODE >= 0x020300
+	if (this->tl.list.next || this->tl.list.prev)
+		del_timer(&this->tl);
+#else
+	if (this->tl.next || this->tl.prev)
+		del_timer(&this->tl);
+#endif
 	init_timer(&this->tl);
 	this->tl.function = (void *)fsm_expire_timer;
 	this->tl.data = (long)this;

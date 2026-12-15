@@ -1,7 +1,22 @@
 #
 # Makefile for the Cobalt micro systems family specific parts of the kernel
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
+#
 
-obj-y := buttons.o irq.o lcd.o led.o mtd.o reset.o rtc.o serial.o setup.o time.o
+.S.s:
+	$(CPP) $(CFLAGS) $< -o $*.s
+.S.o:
+	$(CC) $(CFLAGS) -c $< -o $*.o
 
-obj-$(CONFIG_PCI)		+= pci.o
+all: cobalt.o
+
+O_TARGET := cobalt.o
+
+obj-y   += rtc_dallas.o irq.o int-handler.o pci.o \
+		reset.o setup.o promcon.o ide.o
+
+include $(TOPDIR)/Rules.make

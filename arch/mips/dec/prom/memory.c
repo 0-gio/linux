@@ -2,23 +2,39 @@
  * memory.c: memory initialisation code.
  *
  * Copyright (C) 1998 Harald Koerfgen, Frieder Streffer and Paul M. Antoine
- * Copyright (C) 2000, 2002  Maciej W. Rozycki
+ * Copyright (C) 2000 Maciej W. Rozycki
+ *
+ * $Id: memory.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  */
 #include <linux/init.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/bootmem.h>
-#include <linux/types.h>
 
 #include <asm/addrspace.h>
-#include <asm/bootinfo.h>
-#include <asm/dec/machtype.h>
-#include <asm/dec/prom.h>
 #include <asm/page.h>
-#include <asm/sections.h>
 
+#include <asm/bootinfo.h>
 
-volatile unsigned long mem_err;		/* So we know an error occurred */
+#include <asm/dec/machtype.h>
+
+#include "prom.h"
+
+typedef struct {
+	int pagesize;
+	unsigned char bitmap[0];
+} memmap;
+
+extern int (*rex_getbitmap)(memmap *);
+
+#undef PROM_DEBUG
+
+#ifdef PROM_DEBUG
+extern int (*prom_printf)(char *, ...);
+#endif
+
+volatile unsigned long mem_err = 0;	/* So we know an error occurred */
 
 /*
  * Probe memory in 4MB chunks, waiting for an error to tell us we've fallen
@@ -27,29 +43,29 @@ volatile unsigned long mem_err;		/* So we know an error occurred */
 
 #define CHUNK_SIZE 0x400000
 
-static inline void pmax_setup_memory_region(void)
+static void __init pmax_setup_memory_region(void)
 {
 	volatile unsigned char *memory_page, dummy;
-	char old_handler[0x80];
+	char	old_handler[0x80];
 	extern char genexcept_early;
 
 	/* Install exception handler */
-	memcpy(&old_handler, (void *)(CKSEG0 + 0x80), 0x80);
-	memcpy((void *)(CKSEG0 + 0x80), &genexcept_early, 0x80);
+	memcpy(&old_handler, (void *)(KSEG0 + 0x80), 0x80);
+	memcpy((void *)(KSEG0 + 0x80), &genexcept_early, 0x80);
 
 	/* read unmapped and uncached (KSEG1)
 	 * DECstations have at least 4MB RAM
 	 * Assume less than 480MB of RAM, as this is max for 5000/2xx
 	 * FIXME this should be replaced by the first free page!
 	 */
-	for (memory_page = (unsigned char *)CKSEG1 + CHUNK_SIZE;
-	     mem_err == 0 && memory_page < (unsigned char *)CKSEG1 + 0x1e00000;
-	     memory_page += CHUNK_SIZE) {
+	for (memory_page = (unsigned char *) KSEG1 + CHUNK_SIZE;
+	     (mem_err== 0) && (memory_page < ((unsigned char *) KSEG1+0x1E000000));
+  	     memory_page += CHUNK_SIZE) {
 		dummy = *memory_page;
 	}
-	memcpy((void *)(CKSEG0 + 0x80), &old_handler, 0x80);
+	memcpy((void *)(KSEG0 + 0x80), &old_handler, 0x80);
 
-	add_memory_region(0, (unsigned long)memory_page - CKSEG1 - CHUNK_SIZE,
+	add_memory_region(0, (unsigned long)memory_page - KSEG1 - CHUNK_SIZE,
 			  BOOT_MEM_RAM);
 }
 
@@ -57,14 +73,14 @@ static inline void pmax_setup_memory_region(void)
  * Use the REX prom calls to get hold of the memory bitmap, and thence
  * determine memory size.
  */
-static inline void rex_setup_memory_region(void)
+static void __init rex_setup_memory_region(void)
 {
 	int i, bitmap_size;
 	unsigned long mem_start = 0, mem_size = 0;
 	memmap *bm;
 
 	/* some free 64k */
-	bm = (memmap *)CKSEG0ADDR(0x28000);
+	bm = (memmap *) 0x80028000;
 
 	bitmap_size = rex_getbitmap(bm);
 
@@ -84,24 +100,25 @@ static inline void rex_setup_memory_region(void)
 		add_memory_region(mem_start, mem_size, BOOT_MEM_RAM);
 }
 
-void __init prom_meminit(u32 magic)
+void __init prom_meminit(unsigned int magic)
 {
-	if (!prom_is_rex(magic))
+	if (magic != REX_PROM_MAGIC)
 		pmax_setup_memory_region();
 	else
 		rex_setup_memory_region();
 }
 
-void __init prom_free_prom_memory(void)
+void __init prom_free_prom_memory (void)
 {
-	unsigned long end;
+	unsigned long addr, end;
+	extern char _ftext;
 
 	/*
 	 * Free everything below the kernel itself but leave
 	 * the first page reserved for the exception handlers.
 	 */
 
-#if IS_ENABLED(CONFIG_DECLANCE)
+#ifdef CONFIG_DECLANCE
 	/*
 	 * Leave 128 KB reserved for Lance memory for
 	 * IOASIC DECstations.
@@ -109,10 +126,19 @@ void __init prom_free_prom_memory(void)
 	 * XXX: save this address for use in dec_lance.c?
 	 */
 	if (IOASIC)
-		end = __pa(&_text) - 0x00020000;
+		end = __pa(&_ftext) - 0x00020000;
 	else
 #endif
-		end = __pa(&_text);
+		end = __pa(&_ftext);
 
-	free_init_pages("unused PROM memory", PAGE_SIZE, end);
+	addr = PAGE_SIZE;
+	while (addr < end) {
+		ClearPageReserved(virt_to_page(__va(addr)));
+		set_page_count(virt_to_page(__va(addr)), 1);
+		free_page((unsigned long)__va(addr));
+		addr += PAGE_SIZE;
+	}
+
+	printk("Freeing unused PROM memory: %ldk freed\n",
+	       (end - PAGE_SIZE) >> 10);
 }

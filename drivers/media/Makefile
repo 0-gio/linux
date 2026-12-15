@@ -1,37 +1,18 @@
 #
 # Makefile for the kernel multimedia device drivers.
 #
-
-ifeq ($(CONFIG_MEDIA_CEC_EDID),y)
-  obj-$(CONFIG_MEDIA_SUPPORT) += cec-edid.o
-endif
-
-media-objs	:= media-device.o media-devnode.o media-entity.o
-
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
 #
-# I2C drivers should come before other drivers, otherwise they'll fail
-# when compiled as builtin drivers
-#
-obj-y += i2c/ tuners/
-obj-$(CONFIG_DVB_CORE)  += dvb-frontends/
-
-#
-# Now, let's link-in the media core
-#
-ifeq ($(CONFIG_MEDIA_CONTROLLER),y)
-  obj-$(CONFIG_MEDIA_SUPPORT) += media.o
-endif
-
-obj-$(CONFIG_VIDEO_DEV) += v4l2-core/
-obj-$(CONFIG_DVB_CORE)  += dvb-core/
-
-# There are both core and drivers at RC subtree - merge before drivers
-obj-y += rc/
-
-#
-# Finally, merge the drivers that require the core
+# Note 2! The CFLAGS definitions are now inherited from the
+# parent makes..
 #
 
-obj-y += common/ platform/ pci/ usb/ mmc/ firewire/ spi/
-obj-$(CONFIG_VIDEO_DEV) += radio/
+subdir-y     := video radio
+mod-subdirs  := video radio
 
+O_TARGET     := media.o
+obj-y        := $(join $(subdir-y),$(subdir-y:%=/%.o))
+
+include $(TOPDIR)/Rules.make

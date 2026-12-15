@@ -1,0 +1,193 @@
+     1     ar7bin # File: drivers/atm/Makefile
+     1     ar7bin #
+     1     ar7bin # Makefile for the Linux network (ATM) device drivers.
+     1     ar7bin #
+     1     ar7bin 
+     1     ar7bin O_TARGET := atm.o
+     1     ar7bin 
+   203 mpommerenke export-objs := uPD98402.o suni.o idt77105.o
+     1     ar7bin 
+     1     ar7bin obj-y := atmdev_init.o
+     1     ar7bin 
+     1     ar7bin obj-$(CONFIG_ATM_ENI) += eni.o suni.o
+     1     ar7bin obj-$(CONFIG_ATM_ZATM) += zatm.o uPD98402.o
+     1     ar7bin obj-$(CONFIG_ATM_NICSTAR) += nicstar.o
+     1     ar7bin obj-$(CONFIG_ATM_IDT77252) += idt77252.o
+     1     ar7bin 
+     1     ar7bin ifeq ($(CONFIG_ATM_NICSTAR_USE_SUNI),y)
+     1     ar7bin   obj-$(CONFIG_ATM_NICSTAR) += suni.o
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin ifeq ($(CONFIG_ATM_NICSTAR_USE_IDT77105),y)
+     1     ar7bin   obj-$(CONFIG_ATM_NICSTAR) += idt77105.o
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin #
+     1     ar7bin # Texas Instruments Avalanche ADSL/SAR module
+     1     ar7bin #
+     1     ar7bin 
+     1     ar7bin ifeq ($(CONFIG_MIPS_SANGAM),y)
+     1     ar7bin 
+     1     ar7bin subdir-$(CONFIG_MIPS_SANGAM_ATM) += sangam_atm
+     1     ar7bin 
+   383 mpommerenke EXTRA_CFLAGS += -DEL -I$(TOPDIR)/drivers/atm/sangam_atm -DPOST_SILICON -DCOMMON_NSP -DNO_ACT -DNO_ADV_STATS
+   383 mpommerenke 
+   203 mpommerenke ifeq ($(CONFIG_MIPS_AVALANCHE_LED),y)
+   396  ocapillon EXTRA_CFLAGS += -DCONFIG_LED_MODULE -DDEREGISTER_LED
+   203 mpommerenke endif
+   383 mpommerenke ifeq ($(CONFIG_MIPS_AVALANCHE_LED),m)
+   383 mpommerenke EXTRA_CFLAGS += -DCONFIG_LED_MODULE -DDEREGISTER_LED 
+   383 mpommerenke endif
+   396  ocapillon ifeq ($(CONFIG_AVM_ATM_DSP_MSG),y)
+   413  ocapillon EXTRA_CFLAGS += -O3
+   396  ocapillon endif
+   396  ocapillon 
+   396  ocapillon #EXTRA_CFLAGS += -DEL -I$(TOPDIR)/drivers/atm/sangam_atm -DPOST_SILICON -DCOMMON_NSP -DDEREGISTER_LED -DNO_ACT 
+     1     ar7bin #EXTRA_CFLAGS += -DEL -I$(TOPDIR)/drivers/atm/sangam_atm -DPOST_SILICON -DCOMMON_NSP
+     1     ar7bin 
+     1     ar7bin ifeq ($(ANNEX),B)
+     1     ar7bin EXTRA_CFLAGS += -DANNEX_B -DB
+     1     ar7bin else
+     1     ar7bin ifeq ($(ANNEX),C)
+     1     ar7bin EXTRA_CFLAGS += -DANNEX_C -DC
+     1     ar7bin else
+     1     ar7bin EXTRA_CFLAGS += -DANNEX_A -DP
+     1     ar7bin endif
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin list-multi	:= tiatm.o
+     1     ar7bin tiatm-objs	:= sangam_atm/tn7atm.o sangam_atm/tn7dsl.o sangam_atm/tn7sar.o \
+     1     ar7bin 	sangam_atm/dsl_hal_api.o sangam_atm/dsl_hal_support.o sangam_atm/cpsar.o \
+   396  ocapillon 	sangam_atm/aal5sar.o sangam_atm/dspMsg.o
+     1     ar7bin 
+     1     ar7bin obj-$(CONFIG_MIPS_SANGAM_ATM) += tiatm.o
+     1     ar7bin 
+     1     ar7bin else
+     1     ar7bin 
+     1     ar7bin subdir-$(CONFIG_MIPS_AVALANCHE_ATM) += avalanche_atm
+     1     ar7bin 
+     1     ar7bin ifeq ($(ANNEX),B)
+     1     ar7bin CFLAGS_avalanche_atm/tnetd53xx_ax5hw.o = -DGPIO3 -DNODIAG -DANNEX_B -DB -DEL -I.
+     1     ar7bin CFLAGS_avalanche_atm/shim.o = -DNODIAG -DEL -DANNEX_B -DB
+     1     ar7bin ifeq ($(TURBO),ON)
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_B -DTURBO_DSL
+     1     ar7bin else
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_B
+     1     ar7bin endif
+     1     ar7bin else
+     1     ar7bin ifeq ($(ANNEX),C)
+     1     ar7bin CFLAGS_avalanche_atm/tnetd53xx_ax5hw.o = -DGPIO3 -DNODIAG -DANNEX_C -DC -DEL -I.
+     1     ar7bin CFLAGS_avalanche_atm/shim.o = -DNODIAG -DEL -DANNEX_C -DC
+     1     ar7bin ifeq ($(TURBO),ON)
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_C -DTURBO_DSL
+     1     ar7bin else
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_C
+     1     ar7bin endif
+     1     ar7bin else
+     1     ar7bin CFLAGS_avalanche_atm/tnetd53xx_ax5hw.o = -DGPIO3 -DNODIAG -DANNEX_A -DP -DEL -I.
+     1     ar7bin CFLAGS_avalanche_atm/shim.o = -DNODIAG -DEL -DANNEX_A -DP
+     1     ar7bin ifeq ($(TURBO),ON)
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_A -DTURBO_DSL
+     1     ar7bin else
+     1     ar7bin CFLAGS_avalanche_atm/avsar.o = -DANNEX_A
+     1     ar7bin endif
+     1     ar7bin endif
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin list-multi	:= tiatm.o
+     1     ar7bin tiatm-objs	:= avalanche_atm/avdsl.o avalanche_atm/avsar.o avalanche_atm/tnetd53xx_ax5hw.o avalanche_atm/shim.o 
+     1     ar7bin 
+     1     ar7bin obj-$(CONFIG_MIPS_AVALANCHE_ATM) += tiatm.o
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin 
+     1     ar7bin ifeq ($(CONFIG_ATM_IDT77252_USE_SUNI),y)
+     1     ar7bin   obj-$(CONFIG_ATM_IDT77252) += suni.o
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin obj-$(CONFIG_ATM_HORIZON) += horizon.o
+     1     ar7bin obj-$(CONFIG_ATM_AMBASSADOR) += ambassador.o
+     1     ar7bin obj-$(CONFIG_ATM_TCP) += atmtcp.o
+     1     ar7bin obj-$(CONFIG_ATM_IA) += iphase.o suni.o
+     1     ar7bin obj-$(CONFIG_ATM_FIRESTREAM) += firestream.o
+     1     ar7bin obj-$(CONFIG_ATM_LANAI) += lanai.o
+     1     ar7bin 
+     1     ar7bin ifeq ($(CONFIG_ATM_FORE200E_PCA),y)
+     1     ar7bin   FORE200E_FW_OBJS += fore200e_pca_fw.o
+     1     ar7bin   ifeq ($(strip $(CONFIG_ATM_FORE200E_PCA_FW)),"")
+     1     ar7bin     CONFIG_ATM_FORE200E_PCA_DEFAULT_FW := y
+     1     ar7bin   endif
+     1     ar7bin   ifeq ($(CONFIG_ATM_FORE200E_PCA_DEFAULT_FW),y)
+     1     ar7bin #   guess the target endianess to choose the right PCA-200E firmware image
+     1     ar7bin     CONFIG_ATM_FORE200E_PCA_FW := $(shell if test -n "`$(CC) -E -dM ../../include/asm/byteorder.h | grep ' __LITTLE_ENDIAN '`"; then echo pca200e.bin; else echo pca200e_ecd.bin2; fi)
+     1     ar7bin   endif
+     1     ar7bin endif
+     1     ar7bin ifeq ($(CONFIG_ATM_FORE200E_SBA),y)
+     1     ar7bin   FORE200E_FW_OBJS += fore200e_sba_fw.o
+     1     ar7bin   ifeq ($(strip $(CONFIG_ATM_FORE200E_SBA_FW)),"")
+     1     ar7bin     CONFIG_ATM_FORE200E_SBA_DEFAULT_FW := y
+     1     ar7bin   endif
+     1     ar7bin   ifeq ($(CONFIG_ATM_FORE200E_SBA_DEFAULT_FW),y)
+     1     ar7bin     CONFIG_ATM_FORE200E_SBA_FW := sba200e_ecd.bin2
+     1     ar7bin   endif
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin obj-$(CONFIG_ATM_FORE200E) += fore_200e.o
+     1     ar7bin 
+     1     ar7bin #EXTRA_CFLAGS=-g
+     1     ar7bin 
+     1     ar7bin list-multi	:= fore_200e.o
+     1     ar7bin fore_200e-objs	:= fore200e.o $(FORE200E_FW_OBJS)
+     1     ar7bin 
+     1     ar7bin include $(TOPDIR)/Rules.make
+     1     ar7bin 
+     1     ar7bin 
+     1     ar7bin # FORE Systems 200E-series firmware magic
+     1     ar7bin fore200e_pca_fw.c: $(patsubst "%", %, $(CONFIG_ATM_FORE200E_PCA_FW)) \
+     1     ar7bin 	  fore200e_mkfirm
+     1     ar7bin 	./fore200e_mkfirm -k -b _fore200e_pca_fw \
+     1     ar7bin 	  -i $(CONFIG_ATM_FORE200E_PCA_FW) -o $@
+     1     ar7bin 	@ ( \
+     1     ar7bin 	  echo 'ifeq ($(strip $(CONFIG_ATM_FORE200E_PCA_FW)), $$(CONFIG_ATM_FORE200E_PCA_FW))'; \
+     1     ar7bin 	  echo 'FORE200E_FW_UP_TO_DATE += $@'; \
+     1     ar7bin 	  echo 'endif' \
+     1     ar7bin 	) >.$@.fw
+     1     ar7bin 
+     1     ar7bin fore200e_sba_fw.c: $(patsubst "%", %, $(CONFIG_ATM_FORE200E_SBA_FW)) \
+     1     ar7bin 	  fore200e_mkfirm
+     1     ar7bin 	./fore200e_mkfirm -k -b _fore200e_sba_fw \
+     1     ar7bin 	  -i $(CONFIG_ATM_FORE200E_SBA_FW) -o $@
+     1     ar7bin 	@ ( \
+     1     ar7bin 	  echo 'ifeq ($(strip $(CONFIG_ATM_FORE200E_SBA_FW)), $$(CONFIG_ATM_FORE200E_SBA_FW))'; \
+     1     ar7bin 	  echo 'FORE200E_FW_UP_TO_DATE += $@'; \
+     1     ar7bin 	  echo 'endif' \
+     1     ar7bin 	) >.$@.fw
+     1     ar7bin 
+     1     ar7bin fore200e_mkfirm: fore200e_mkfirm.c
+     1     ar7bin 	$(HOSTCC) $(HOSTCFLAGS) $< -o $@
+     1     ar7bin 
+     1     ar7bin # deal with the various suffixes of the binary firmware images
+     1     ar7bin %.bin %.bin1 %.bin2: %.data
+     1     ar7bin 	objcopy -Iihex $< -Obinary $@.gz
+     1     ar7bin 	gzip -df $@.gz
+     1     ar7bin 
+     1     ar7bin fore_200e.o: $(fore_200e-objs)
+     1     ar7bin 	$(LD) -r -o $@ $(fore_200e-objs)
+     1     ar7bin 
+     1     ar7bin # firmware dependency stuff taken from drivers/sound/Makefile
+     1     ar7bin FORE200E_FW_UP_TO_DATE :=
+     1     ar7bin 
+     1     ar7bin FORE200E_FW_FILES := $(wildcard .fore200e_*.fw)
+     1     ar7bin ifneq ($(FORE200E_FW_FILES),)
+     1     ar7bin include $(FORE200E_FW_FILES)
+     1     ar7bin endif
+     1     ar7bin 
+     1     ar7bin FORE200E_FW_CHANGED := $(filter-out $(FORE200E_FW_UP_TO_DATE), \
+     1     ar7bin                        fore200e_pca_fw.c fore200e_sba_fw.c)
+     1     ar7bin 
+     1     ar7bin ifneq ($(FORE200E_FW_CHANGED),)
+     1     ar7bin $(FORE200E_FW_CHANGED): dummy
+     1     ar7bin endif
+     1     ar7bin 
+   203 mpommerenke tiatm.o:	$(tiatm-objs)
+   203 mpommerenke 	$(LD) -r -o $@ $(tiatm-objs)

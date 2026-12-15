@@ -1,166 +1,115 @@
-/*
- * Copyright (C) 1999-2002 Vojtech Pavlik
-*
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License version 2 as published by
- * the Free Software Foundation.
- */
 #ifndef _SERIO_H
 #define _SERIO_H
 
+/*
+ * $Id: serio.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
+ *
+ * Copyright (C) 1999 Vojtech Pavlik
+ *
+ * Sponsored by SuSE
+ */
 
-#include <linux/types.h>
-#include <linux/interrupt.h>
-#include <linux/list.h>
-#include <linux/spinlock.h>
-#include <linux/mutex.h>
-#include <linux/device.h>
-#include <linux/mod_devicetable.h>
-#include <uapi/linux/serio.h>
+/*
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or 
+ * (at your option) any later version.
+ * 
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * 
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ * 
+ * Should you need to contact me, the author, you can do so either by
+ * e-mail - mail your message to <vojtech@ucw.cz>, or by paper mail:
+ * Vojtech Pavlik, Ucitelska 1576, Prague 8, 182 00 Czech Republic
+ */
 
-extern struct bus_type serio_bus;
+/*
+ * The serial port set type ioctl.
+ */
+
+#include <linux/ioctl.h>
+#define SPIOCSTYPE	_IOW('q', 0x01, unsigned long)
+
+struct serio;
 
 struct serio {
-	void *port_data;
 
-	char name[32];
-	char phys[32];
-	char firmware_id[128];
+	void *private;
+	void *driver;
 
-	bool manual_bind;
-
-	struct serio_device_id id;
-
-	/* Protects critical sections from port's interrupt handler */
-	spinlock_t lock;
+	unsigned long type;
+	int number;
 
 	int (*write)(struct serio *, unsigned char);
 	int (*open)(struct serio *);
 	void (*close)(struct serio *);
-	int (*start)(struct serio *);
-	void (*stop)(struct serio *);
 
-	struct serio *parent;
-	/* Entry in parent->children list */
-	struct list_head child_node;
-	struct list_head children;
-	/* Level of nesting in serio hierarchy */
-	unsigned int depth;
+	struct serio_dev *dev;
 
-	/*
-	 * serio->drv is accessed from interrupt handlers; when modifying
-	 * caller should acquire serio->drv_mutex and serio->lock.
-	 */
-	struct serio_driver *drv;
-	/* Protects serio->drv so attributes can pin current driver */
-	struct mutex drv_mutex;
-
-	struct device dev;
-
-	struct list_head node;
-
-	/*
-	 * For use by PS/2 layer when several ports share hardware and
-	 * may get indigestion when exposed to concurrent access (i8042).
-	 */
-	struct mutex *ps2_cmd_mutex;
+	struct serio *next;
 };
-#define to_serio_port(d)	container_of(d, struct serio, dev)
 
-struct serio_driver {
-	const char *description;
+struct serio_dev {
 
-	const struct serio_device_id *id_table;
-	bool manual_bind;
+	void *private;
 
-	void (*write_wakeup)(struct serio *);
-	irqreturn_t (*interrupt)(struct serio *, unsigned char, unsigned int);
-	int  (*connect)(struct serio *, struct serio_driver *drv);
-	int  (*reconnect)(struct serio *);
+	void (*interrupt)(struct serio *, unsigned char, unsigned int);
+	void (*connect)(struct serio *, struct serio_dev *dev);
 	void (*disconnect)(struct serio *);
-	void (*cleanup)(struct serio *);
 
-	struct device_driver driver;
+	struct serio_dev *next;
 };
-#define to_serio_driver(d)	container_of(d, struct serio_driver, driver)
 
-int serio_open(struct serio *serio, struct serio_driver *drv);
+int serio_open(struct serio *serio, struct serio_dev *dev);
 void serio_close(struct serio *serio);
 void serio_rescan(struct serio *serio);
-void serio_reconnect(struct serio *serio);
-irqreturn_t serio_interrupt(struct serio *serio, unsigned char data, unsigned int flags);
 
-void __serio_register_port(struct serio *serio, struct module *owner);
-
-/* use a define to avoid include chaining to get THIS_MODULE */
-#define serio_register_port(serio) \
-	__serio_register_port(serio, THIS_MODULE)
-
+void serio_register_port(struct serio *serio);
 void serio_unregister_port(struct serio *serio);
-void serio_unregister_child_port(struct serio *serio);
+void serio_register_device(struct serio_dev *dev);
+void serio_unregister_device(struct serio_dev *dev);
 
-int __must_check __serio_register_driver(struct serio_driver *drv,
-				struct module *owner, const char *mod_name);
-
-/* use a define to avoid include chaining to get THIS_MODULE & friends */
-#define serio_register_driver(drv) \
-	__serio_register_driver(drv, THIS_MODULE, KBUILD_MODNAME)
-
-void serio_unregister_driver(struct serio_driver *drv);
-
-/**
- * module_serio_driver() - Helper macro for registering a serio driver
- * @__serio_driver: serio_driver struct
- *
- * Helper macro for serio drivers which do not do anything special in
- * module init/exit. This eliminates a lot of boilerplate. Each module
- * may only use this macro once, and calling it replaces module_init()
- * and module_exit().
- */
-#define module_serio_driver(__serio_driver) \
-	module_driver(__serio_driver, serio_register_driver, \
-		       serio_unregister_driver)
-
-static inline int serio_write(struct serio *serio, unsigned char data)
+static __inline__ int serio_write(struct serio *serio, unsigned char data)
 {
-	if (serio->write)
-		return serio->write(serio, data);
-	else
-		return -1;
+	return serio->write(serio, data);
 }
 
-static inline void serio_drv_write_wakeup(struct serio *serio)
-{
-	if (serio->drv && serio->drv->write_wakeup)
-		serio->drv->write_wakeup(serio);
-}
+#define SERIO_TIMEOUT	1
+#define SERIO_PARITY	2
 
-/*
- * Use the following functions to manipulate serio's per-port
- * driver-specific data.
- */
-static inline void *serio_get_drvdata(struct serio *serio)
-{
-	return dev_get_drvdata(&serio->dev);
-}
+#define SERIO_TYPE	0xff000000UL
+#define SERIO_XT	0x00000000UL
+#define SERIO_8042	0x01000000UL
+#define SERIO_RS232	0x02000000UL
 
-static inline void serio_set_drvdata(struct serio *serio, void *data)
-{
-	dev_set_drvdata(&serio->dev, data);
-}
+#define SERIO_PROTO	0xFFUL
+#define SERIO_MSC	0x01
+#define SERIO_SUN	0x02
+#define SERIO_MS	0x03
+#define SERIO_MP	0x04
+#define SERIO_MZ	0x05
+#define SERIO_MZP	0x06
+#define SERIO_MZPP	0x07
+#define SERIO_SUNKBD	0x10
+#define SERIO_WARRIOR	0x18
+#define SERIO_SPACEORB	0x19
+#define SERIO_MAGELLAN	0x1a
+#define SERIO_SPACEBALL	0x1b
+#define SERIO_GUNZE	0x1c
+#define SERIO_IFORCE	0x1d
+#define SERIO_STINGER	0x1e
+#define SERIO_NEWTON	0x1f
+#define SERIO_STOWAWAY	0x20
+#define SERIO_H3600	0x21
+#define SERIO_PS2SER	0x22
 
-/*
- * Use the following functions to protect critical sections in
- * driver code from port's interrupt handler
- */
-static inline void serio_pause_rx(struct serio *serio)
-{
-	spin_lock_irq(&serio->lock);
-}
-
-static inline void serio_continue_rx(struct serio *serio)
-{
-	spin_unlock_irq(&serio->lock);
-}
+#define SERIO_ID	0xff00UL
+#define SERIO_EXTRA	0xff0000UL
 
 #endif

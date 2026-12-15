@@ -8,330 +8,181 @@
 #include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/file.h>
-#include <linux/fdtable.h>
 #include <linux/init.h>
 #include <linux/module.h>
-#include <linux/fs.h>
-#include <linux/security.h>
-#include <linux/eventpoll.h>
-#include <linux/rcupdate.h>
-#include <linux/mount.h>
-#include <linux/capability.h>
-#include <linux/cdev.h>
-#include <linux/fsnotify.h>
-#include <linux/sysctl.h>
-#include <linux/percpu_counter.h>
-#include <linux/percpu.h>
-#include <linux/hardirq.h>
-#include <linux/task_work.h>
-#include <linux/ima.h>
-#include <linux/swap.h>
-
-#include <linux/atomic.h>
-
-#include "internal.h"
+#include <linux/smp_lock.h>
+#include <linux/iobuf.h>
 
 /* sysctl tunables... */
-struct files_stat_struct files_stat = {
-	.max_files = NR_FILE
-};
+struct files_stat_struct files_stat = {0, 0, NR_FILE};
 
-/* SLAB cache for file structures */
-static struct kmem_cache *filp_cachep __read_mostly;
-
-static struct percpu_counter nr_files __cacheline_aligned_in_smp;
-
-static void file_free_rcu(struct rcu_head *head)
-{
-	struct file *f = container_of(head, struct file, f_u.fu_rcuhead);
-
-	put_cred(f->f_cred);
-	kmem_cache_free(filp_cachep, f);
-}
-
-static inline void file_free(struct file *f)
-{
-	percpu_counter_dec(&nr_files);
-	call_rcu(&f->f_u.fu_rcuhead, file_free_rcu);
-}
-
-/*
- * Return the total number of open files in the system
- */
-static long get_nr_files(void)
-{
-	return percpu_counter_read_positive(&nr_files);
-}
-
-/*
- * Return the maximum number of open files in the system
- */
-unsigned long get_max_files(void)
-{
-	return files_stat.max_files;
-}
-EXPORT_SYMBOL_GPL(get_max_files);
-
-/*
- * Handle nr_files sysctl
- */
-#if defined(CONFIG_SYSCTL) && defined(CONFIG_PROC_FS)
-int proc_nr_files(struct ctl_table *table, int write,
-                     void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	files_stat.nr_files = get_nr_files();
-	return proc_doulongvec_minmax(table, write, buffer, lenp, ppos);
-}
-#else
-int proc_nr_files(struct ctl_table *table, int write,
-                     void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	return -ENOSYS;
-}
-#endif
+/* Here the new files go */
+static LIST_HEAD(anon_list);
+/* And here the free ones sit */
+static LIST_HEAD(free_list);
+/* public *and* exported. Not pretty! */
+spinlock_t files_lock = SPIN_LOCK_UNLOCKED;
 
 /* Find an unused file structure and return a pointer to it.
- * Returns an error pointer if some error happend e.g. we over file
- * structures limit, run out of memory or operation is not permitted.
+ * Returns NULL, if there are no more free file structures or
+ * we run out of memory.
  *
- * Be very careful using this.  You are responsible for
- * getting write access to any mount that you might assign
- * to this filp, if it is opened for write.  If this is not
- * done, you will imbalance int the mount's writer count
- * and a warning at __fput() time.
+ * SMP-safe.
  */
-struct file *get_empty_filp(void)
+struct file * get_empty_filp(void)
 {
-	const struct cred *cred = current_cred();
-	static long old_max;
-	struct file *f;
-	int error;
+	static int old_max = 0;
+	struct file * f;
 
+	file_list_lock();
+	if (files_stat.nr_free_files > NR_RESERVED_FILES) {
+	used_one:
+		f = list_entry(free_list.next, struct file, f_list);
+		list_del(&f->f_list);
+		files_stat.nr_free_files--;
+	new_one:
+		memset(f, 0, sizeof(*f));
+		atomic_set(&f->f_count,1);
+		f->f_version = ++event;
+		f->f_uid = current->fsuid;
+		f->f_gid = current->fsgid;
+		list_add(&f->f_list, &anon_list);
+		file_list_unlock();
+		return f;
+	}
 	/*
-	 * Privileged users can go above max_files
+	 * Use a reserved one if we're the superuser
 	 */
-	if (get_nr_files() >= files_stat.max_files && !capable(CAP_SYS_ADMIN)) {
-		/*
-		 * percpu_counters are inaccurate.  Do an expensive check before
-		 * we go and fail.
-		 */
-		if (percpu_counter_sum_positive(&nr_files) >= files_stat.max_files)
-			goto over;
+	if (files_stat.nr_free_files && !current->euid)
+		goto used_one;
+	/*
+	 * Allocate a new one if we're below the limit.
+	 */
+	if (files_stat.nr_files < files_stat.max_files) {
+		file_list_unlock();
+		f = kmem_cache_alloc(filp_cachep, SLAB_KERNEL);
+		file_list_lock();
+		if (f) {
+			files_stat.nr_files++;
+			goto new_one;
+		}
+		/* Big problems... */
+		printk(KERN_WARNING "VFS: filp allocation failed\n");
+
+	} else if (files_stat.max_files > old_max) {
+		printk(KERN_INFO "VFS: file-max limit %d reached\n", files_stat.max_files);
+		old_max = files_stat.max_files;
 	}
-
-	f = kmem_cache_zalloc(filp_cachep, GFP_KERNEL);
-	if (unlikely(!f))
-		return ERR_PTR(-ENOMEM);
-
-	percpu_counter_inc(&nr_files);
-	f->f_cred = get_cred(cred);
-	error = security_file_alloc(f);
-	if (unlikely(error)) {
-		file_free(f);
-		return ERR_PTR(error);
-	}
-
-	atomic_long_set(&f->f_count, 1);
-	rwlock_init(&f->f_owner.lock);
-	spin_lock_init(&f->f_lock);
-	mutex_init(&f->f_pos_lock);
-	eventpoll_init_file(f);
-	/* f->f_version: 0 */
-	return f;
-
-over:
-	/* Ran out of filps - report that */
-	if (get_nr_files() > old_max) {
-		pr_info("VFS: file-max limit %lu reached\n", get_max_files());
-		old_max = get_nr_files();
-	}
-	return ERR_PTR(-ENFILE);
+	file_list_unlock();
+	return NULL;
 }
 
-/**
- * alloc_file - allocate and initialize a 'struct file'
- *
- * @path: the (dentry, vfsmount) pair for the new file
- * @mode: the mode with which the new file will be opened
- * @fop: the 'struct file_operations' for the new file
+/*
+ * Clear and initialize a (private) struct file for the given dentry,
+ * and call the open function (if any).  The caller must verify that
+ * inode->i_fop is not NULL.
  */
-struct file *alloc_file(struct path *path, fmode_t mode,
-		const struct file_operations *fop)
+int init_private_file(struct file *filp, struct dentry *dentry, int mode)
 {
-	struct file *file;
+	memset(filp, 0, sizeof(*filp));
+	filp->f_mode   = mode;
+	atomic_set(&filp->f_count, 1);
+	filp->f_dentry = dentry;
+	filp->f_uid    = current->fsuid;
+	filp->f_gid    = current->fsgid;
+	filp->f_op     = dentry->d_inode->i_fop;
+	if (filp->f_op->open)
+		return filp->f_op->open(dentry->d_inode, filp);
+	else
+		return 0;
+}
 
-	file = get_empty_filp();
-	if (IS_ERR(file))
-		return file;
+void fput(struct file * file)
+{
+	struct dentry * dentry = file->f_dentry;
+	struct vfsmount * mnt = file->f_vfsmnt;
+	struct inode * inode = dentry->d_inode;
 
-	file->f_path = *path;
-	file->f_inode = path->dentry->d_inode;
-	file->f_mapping = path->dentry->d_inode->i_mapping;
-	if ((mode & FMODE_READ) &&
-	     likely(fop->read || fop->read_iter))
-		mode |= FMODE_CAN_READ;
-	if ((mode & FMODE_WRITE) &&
-	     likely(fop->write || fop->write_iter))
-		mode |= FMODE_CAN_WRITE;
-	file->f_mode = mode;
-	file->f_op = fop;
-	if ((mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ)
-		i_readcount_inc(path->dentry->d_inode);
+	if (atomic_dec_and_test(&file->f_count)) {
+		locks_remove_flock(file);
+
+		if (file->f_iobuf)
+			free_kiovec(1, &file->f_iobuf);
+
+		if (file->f_op && file->f_op->release)
+			file->f_op->release(inode, file);
+		fops_put(file->f_op);
+		if (file->f_mode & FMODE_WRITE)
+			put_write_access(inode);
+		file_list_lock();
+		file->f_dentry = NULL;
+		file->f_vfsmnt = NULL;
+		list_del(&file->f_list);
+		list_add(&file->f_list, &free_list);
+		files_stat.nr_free_files++;
+		file_list_unlock();
+		dput(dentry);
+		mntput(mnt);
+	}
+}
+
+struct file * fget(unsigned int fd)
+{
+	struct file * file;
+	struct files_struct *files = current->files;
+
+	read_lock(&files->file_lock);
+	file = fcheck(fd);
+	if (file)
+		get_file(file);
+	read_unlock(&files->file_lock);
 	return file;
 }
-EXPORT_SYMBOL(alloc_file);
 
-/* the real guts of fput() - releasing the last reference to file
- */
-static void __fput(struct file *file)
-{
-	struct dentry *dentry = file->f_path.dentry;
-	struct vfsmount *mnt = file->f_path.mnt;
-	struct inode *inode = file->f_inode;
-
-	might_sleep();
-
-	fsnotify_close(file);
-	/*
-	 * The function eventpoll_release() should be the first called
-	 * in the file cleanup chain.
-	 */
-	eventpoll_release(file);
-	locks_remove_file(file);
-
-	if (unlikely(file->f_flags & FASYNC)) {
-		if (file->f_op->fasync)
-			file->f_op->fasync(-1, file, 0);
-	}
-	ima_file_free(file);
-	if (file->f_op->release)
-		file->f_op->release(inode, file);
-	security_file_free(file);
-	if (unlikely(S_ISCHR(inode->i_mode) && inode->i_cdev != NULL &&
-		     !(file->f_mode & FMODE_PATH))) {
-		cdev_put(inode->i_cdev);
-	}
-	fops_put(file->f_op);
-	put_pid(file->f_owner.pid);
-	if ((file->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ)
-		i_readcount_dec(inode);
-	if (file->f_mode & FMODE_WRITER) {
-		put_write_access(inode);
-		__mnt_drop_write(mnt);
-	}
-	file->f_path.dentry = NULL;
-	file->f_path.mnt = NULL;
-	file->f_inode = NULL;
-	file_free(file);
-	dput(dentry);
-	mntput(mnt);
-}
-
-static LLIST_HEAD(delayed_fput_list);
-static void delayed_fput(struct work_struct *unused)
-{
-	struct llist_node *node = llist_del_all(&delayed_fput_list);
-	struct llist_node *next;
-
-	for (; node; node = next) {
-		next = llist_next(node);
-		__fput(llist_entry(node, struct file, f_u.fu_llist));
-	}
-}
-
-static void ____fput(struct callback_head *work)
-{
-	__fput(container_of(work, struct file, f_u.fu_rcuhead));
-}
-
-/*
- * If kernel thread really needs to have the final fput() it has done
- * to complete, call this.  The only user right now is the boot - we
- * *do* need to make sure our writes to binaries on initramfs has
- * not left us with opened struct file waiting for __fput() - execve()
- * won't work without that.  Please, don't add more callers without
- * very good reasons; in particular, never call that with locks
- * held and never call that from a thread that might need to do
- * some work on any kind of umount.
- */
-void flush_delayed_fput(void)
-{
-	delayed_fput(NULL);
-}
-
-static DECLARE_DELAYED_WORK(delayed_fput_work, delayed_fput);
-
-void fput_many(struct file *file, unsigned int refs)
-{
-	if (atomic_long_sub_and_test(refs, &file->f_count)) {
-		struct task_struct *task = current;
-
-		if (likely(!in_interrupt() && !(task->flags & PF_KTHREAD))) {
-			init_task_work(&file->f_u.fu_rcuhead, ____fput);
-			if (!task_work_add(task, &file->f_u.fu_rcuhead, true))
-				return;
-			/*
-			 * After this task has run exit_task_work(),
-			 * task_work_add() will fail.  Fall through to delayed
-			 * fput to avoid leaking *file.
-			 */
-		}
-
-		if (llist_add(&file->f_u.fu_llist, &delayed_fput_list))
-			schedule_delayed_work(&delayed_fput_work, 1);
-	}
-}
-
-void fput(struct file *file)
-{
-	fput_many(file, 1);
-}
-
-/*
- * synchronous analog of fput(); for kernel threads that might be needed
- * in some umount() (and thus can't use flush_delayed_fput() without
- * risking deadlocks), need to wait for completion of __fput() and know
- * for this specific struct file it won't involve anything that would
- * need them.  Use only if you really need it - at the very least,
- * don't blindly convert fput() by kernel thread to that.
- */
-void __fput_sync(struct file *file)
-{
-	if (atomic_long_dec_and_test(&file->f_count)) {
-		struct task_struct *task = current;
-		BUG_ON(!(task->flags & PF_KTHREAD));
-		__fput(file);
-	}
-}
-
-EXPORT_SYMBOL(fput);
+/* Here. put_filp() is SMP-safe now. */
 
 void put_filp(struct file *file)
 {
-	if (atomic_long_dec_and_test(&file->f_count)) {
-		security_file_free(file);
-		file_free(file);
+	if(atomic_dec_and_test(&file->f_count)) {
+		file_list_lock();
+		list_del(&file->f_list);
+		list_add(&file->f_list, &free_list);
+		files_stat.nr_free_files++;
+		file_list_unlock();
 	}
 }
 
-void __init files_init(void)
-{ 
-	filp_cachep = kmem_cache_create("filp", sizeof(struct file), 0,
-			SLAB_HWCACHE_ALIGN | SLAB_PANIC, NULL);
-	percpu_counter_init(&nr_files, 0, GFP_KERNEL);
+void file_move(struct file *file, struct list_head *list)
+{
+	if (!list)
+		return;
+	file_list_lock();
+	list_del(&file->f_list);
+	list_add(&file->f_list, list);
+	file_list_unlock();
 }
 
-/*
- * One file with associated inode and dcache is very roughly 1K. Per default
- * do not use more than 10% of our memory for files.
- */
-void __init files_maxfiles_init(void)
+int fs_may_remount_ro(struct super_block *sb)
 {
-	unsigned long n;
-	unsigned long memreserve = (totalram_pages - nr_free_pages()) * 3/2;
+	struct list_head *p;
 
-	memreserve = min(memreserve, totalram_pages - 1);
-	n = ((totalram_pages - memreserve) * (PAGE_SIZE / 1024)) / 10;
+	/* Check that no files are currently opened for writing. */
+	file_list_lock();
+	for (p = sb->s_files.next; p != &sb->s_files; p = p->next) {
+		struct file *file = list_entry(p, struct file, f_list);
+		struct inode *inode = file->f_dentry->d_inode;
 
-	files_stat.max_files = max_t(unsigned long, n, NR_FILE);
-} 
+		/* File with pending delete? */
+		if (inode->i_nlink == 0)
+			goto too_bad;
+
+		/* Writable file? */
+		if (S_ISREG(inode->i_mode) && (file->f_mode & FMODE_WRITE))
+			goto too_bad;
+	}
+	file_list_unlock();
+	return 1; /* Tis' cool bro. */
+too_bad:
+	file_list_unlock();
+	return 0;
+}

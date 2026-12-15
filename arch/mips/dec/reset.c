@@ -1,40 +1,29 @@
 /*
- * Reset a DECstation machine.
+ *  $Id: reset.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
- * Copyright (C) 199x  the Anonymous
- * Copyright (C) 2001, 2002, 2003  Maciej W. Rozycki
+ *  Reset a DECstation machine.
+ *
  */
-#include <linux/interrupt.h>
-#include <linux/linkage.h>
 
-#include <asm/addrspace.h>
+void (*back_to_prom)(void) = (void (*)(void))0xBFC00000;
 
-typedef void __noreturn (* noret_func_t)(void);
-
-static inline void __noreturn back_to_prom(void)
-{
-	noret_func_t func = (void *)CKSEG1ADDR(0x1fc00000);
-
-	func();
-}
-
-void __noreturn dec_machine_restart(char *command)
+void dec_machine_restart(char *command)
 {
 	back_to_prom();
 }
 
-void __noreturn dec_machine_halt(void)
+void dec_machine_halt(void)
 {
 	back_to_prom();
 }
 
-void __noreturn dec_machine_power_off(void)
+void dec_machine_power_off(void)
 {
     /* DECstations don't have a software power switch */
 	back_to_prom();
 }
 
-irqreturn_t dec_intr_halt(int irq, void *dev_id)
+void dec_intr_halt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	dec_machine_halt();
 }

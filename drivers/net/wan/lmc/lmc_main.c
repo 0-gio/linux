@@ -1,7 +1,6 @@
  /*
   * Copyright (c) 1997-2000 LAN Media Corporation (LMC)
   * All rights reserved.  www.lanmedia.com
-  * Generic HDLC port Copyright (C) 2008 Krzysztof Halasa <khc@pm.waw.pl>
   *
   * This code is written by:
   * Andrew Stanley-Jones (asj@cban.com)
@@ -12,7 +11,7 @@
   * With Help By:
   * David Boggs
   * Ron Crane
-  * Alan Cox
+  * Allan Cox
   *
   * This software may be used and distributed according to the terms
   * of the GNU General Public License version 2, incorporated herein by reference.
@@ -24,7 +23,7 @@
   *
   * Linux driver notes:
   * Linux uses the device struct lmc_private to pass private information
-  * around.
+  * arround.
   *
   * The initialization portion of this driver (the lmc_reset() and the
   * lmc_dec_reset() functions, as well as the led controls and the
@@ -37,8 +36,11 @@
   *
   */
 
+/* $Id: lmc_main.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $ */
+
+#include <linux/version.h>
 #include <linux/kernel.h>
-#include <linux/module.h>
+#include <linux/sched.h>
 #include <linux/string.h>
 #include <linux/timer.h>
 #include <linux/ptrace.h>
@@ -48,19 +50,34 @@
 #include <linux/interrupt.h>
 #include <linux/pci.h>
 #include <linux/delay.h>
-#include <linux/hdlc.h>
+#include <asm/segment.h>
+#include <linux/init.h>
+
+#if LINUX_VERSION_CODE < 0x20155
+#include <linux/bios32.h>
+#endif
+
 #include <linux/in.h>
 #include <linux/if_arp.h>
+#include <asm/processor.h>             /* Processor type for cache alignment. */
+#include <asm/bitops.h>
+#include <asm/io.h>
+#include <asm/dma.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
+#include <net/syncppp.h>
 #include <linux/inet.h>
-#include <linux/bitops.h>
-#include <asm/processor.h>             /* Processor type for cache alignment. */
-#include <asm/io.h>
-#include <asm/dma.h>
+
+#if LINUX_VERSION_CODE >= 0x20200
 #include <asm/uaccess.h>
 //#include <asm/spinlock.h>
+#else				/* 2.0 kernel */
+#define ARPHRD_HDLC 513
+#endif
+
+#include <linux/module.h>
 
 #define DRIVER_MAJOR_VERSION     1
 #define DRIVER_MINOR_VERSION    34
@@ -68,53 +85,76 @@
 
 #define DRIVER_VERSION  ((DRIVER_MAJOR_VERSION << 8) + DRIVER_MINOR_VERSION)
 
+#include "lmc_ver.h"
 #include "lmc.h"
 #include "lmc_var.h"
 #include "lmc_ioctl.h"
 #include "lmc_debug.h"
 #include "lmc_proto.h"
 
-static int LMC_PKT_BUF_SZ = 1542;
 
-static const struct pci_device_id lmc_pci_tbl[] = {
-	{ PCI_VENDOR_ID_DEC, PCI_DEVICE_ID_DEC_TULIP_FAST,
-	  PCI_VENDOR_ID_LMC, PCI_ANY_ID },
-	{ PCI_VENDOR_ID_DEC, PCI_DEVICE_ID_DEC_TULIP_FAST,
-	  PCI_ANY_ID, PCI_VENDOR_ID_LMC },
-	{ 0 }
+static int Lmc_Count = 0;
+static struct net_device *Lmc_root_dev = NULL;
+static u8 cards_found = 0;
+
+static int lmc_first_load = 0;
+
+int LMC_PKT_BUF_SZ = 1542;
+
+#ifdef MODULE
+static struct pci_device_id lmc_pci_tbl[] __devinitdata = {
+    { 0x1011, 0x009, 0x1379, PCI_ANY_ID, 0, 0, 0},
+    { 0, }
 };
 
 MODULE_DEVICE_TABLE(pci, lmc_pci_tbl);
-MODULE_LICENSE("GPL v2");
+
+MODULE_LICENSE("GPL");
+#endif
 
 
-static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
-					struct net_device *dev);
+int lmc_probe_fake(struct net_device *dev);
+static struct net_device *lmc_probe1(struct net_device *dev, unsigned long ioaddr, unsigned int irq,
+				 int chip_id, int subdevice, int board_idx);
+static int lmc_start_xmit(struct sk_buff *skb, struct net_device *dev);
+static int lmc_start_xmit(struct sk_buff *skb, struct net_device *dev);
 static int lmc_rx (struct net_device *dev);
 static int lmc_open(struct net_device *dev);
 static int lmc_close(struct net_device *dev);
 static struct net_device_stats *lmc_get_stats(struct net_device *dev);
-static irqreturn_t lmc_interrupt(int irq, void *dev_instance);
+static void lmc_interrupt(int irq, void *dev_instance, struct pt_regs *regs);
+static int lmc_set_config(struct net_device *dev, struct ifmap *map);
 static void lmc_initcsrs(lmc_softc_t * const sc, lmc_csrptr_t csr_base, size_t csr_size);
 static void lmc_softreset(lmc_softc_t * const);
 static void lmc_running_reset(struct net_device *dev);
 static int lmc_ifdown(struct net_device * const);
 static void lmc_watchdog(unsigned long data);
+static int lmc_init(struct net_device * const);
 static void lmc_reset(lmc_softc_t * const sc);
 static void lmc_dec_reset(lmc_softc_t * const sc);
+#if LINUX_VERSION_CODE >= 0x20363
 static void lmc_driver_timeout(struct net_device *dev);
+int lmc_setup(void);
+#endif
+
 
 /*
  * linux reserves 16 device specific IOCTLs.  We call them
  * LMCIOC* to control various bits of our world.
  */
-int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
+int lmc_ioctl (struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc;
     lmc_ctl_t ctl;
-    int ret = -EOPNOTSUPP;
-    u16 regVal;
+    int ret;
+    u_int16_t regVal;
     unsigned long flags;
+
+    struct sppp *sp;
+
+    ret = -EOPNOTSUPP;
+
+    sc = dev->priv;
 
     lmc_trace(dev, "lmc_ioctl in");
 
@@ -122,6 +162,7 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
      * Most functions mess with the structure
      * Disable interrupts while we do the polling
      */
+    spin_lock_irqsave(&sc->lmc_lock, flags);
 
     switch (cmd) {
         /*
@@ -129,14 +170,13 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
          * To date internally, just copy this out to the user.
          */
     case LMCIOCGINFO: /*fold01*/
-	if (copy_to_user(ifr->ifr_data, &sc->ictl, sizeof(lmc_ctl_t)))
-		ret = -EFAULT;
-	else
-		ret = 0;
+        LMC_COPY_TO_USER(ifr->ifr_data, &sc->ictl, sizeof (lmc_ctl_t));
+        ret = 0;
         break;
 
     case LMCIOCSINFO: /*fold01*/
-        if (!capable(CAP_NET_ADMIN)) {
+        sp = &((struct ppp_device *) dev)->sppp;
+        if (!suser ()) {
             ret = -EPERM;
             break;
         }
@@ -146,12 +186,8 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
             break;
         }
 
-	if (copy_from_user(&ctl, ifr->ifr_data, sizeof(lmc_ctl_t))) {
-		ret = -EFAULT;
-		break;
-	}
+        LMC_COPY_FROM_USER(&ctl, ifr->ifr_data, sizeof (lmc_ctl_t));
 
-	spin_lock_irqsave(&sc->lmc_lock, flags);
         sc->lmc_media->set_status (sc, &ctl);
 
         if(ctl.crc_length != sc->ictl.crc_length) {
@@ -161,25 +197,26 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 	    else
 		sc->TxDescriptControlInit &= ~LMC_TDES_ADD_CRC_DISABLE;
         }
-	spin_unlock_irqrestore(&sc->lmc_lock, flags);
+
+        if (ctl.keepalive_onoff == LMC_CTL_OFF)
+            sp->pp_flags &= ~PP_KEEPALIVE;	/* Turn off */
+        else
+            sp->pp_flags |= PP_KEEPALIVE;	/* Turn on */
 
         ret = 0;
         break;
 
     case LMCIOCIFTYPE: /*fold01*/
         {
-	    u16 old_type = sc->if_type;
-	    u16	new_type;
+            u_int16_t	old_type = sc->if_type;
+            u_int16_t	new_type;
 
-	    if (!capable(CAP_NET_ADMIN)) {
+	    if (!suser ()) {
 		ret = -EPERM;
 		break;
 	    }
 
-	    if (copy_from_user(&new_type, ifr->ifr_data, sizeof(u16))) {
-		ret = -EFAULT;
-		break;
-	    }
+	    LMC_COPY_FROM_USER(&new_type, ifr->ifr_data, sizeof(u_int16_t));
 
             
 	    if (new_type == old_type)
@@ -188,18 +225,19 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 		break;				/* no change */
             }
             
-	    spin_lock_irqsave(&sc->lmc_lock, flags);
             lmc_proto_close(sc);
+            lmc_proto_detach(sc);
 
             sc->if_type = new_type;
+//            lmc_proto_init(sc);
             lmc_proto_attach(sc);
-	    ret = lmc_proto_open(sc);
-	    spin_unlock_irqrestore(&sc->lmc_lock, flags);
-	    break;
+            lmc_proto_open(sc);
+
+	    ret = 0 ;
+	    break ;
 	}
 
     case LMCIOCGETXINFO: /*fold01*/
-	spin_lock_irqsave(&sc->lmc_lock, flags);
         sc->lmc_xinfo.Magic0 = 0xBEEFCAFE;
 
         sc->lmc_xinfo.PciCardType = sc->lmc_cardtype;
@@ -212,72 +250,62 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
         sc->lmc_xinfo.MaxFrameSize = LMC_PKT_BUF_SZ;
         sc->lmc_xinfo.link_status = sc->lmc_media->get_link_status (sc);
         sc->lmc_xinfo.mii_reg16 = lmc_mii_readreg (sc, 0, 16);
-	spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
         sc->lmc_xinfo.Magic1 = 0xDEADBEEF;
 
-        if (copy_to_user(ifr->ifr_data, &sc->lmc_xinfo,
-			 sizeof(struct lmc_xinfo)))
-		ret = -EFAULT;
-	else
-		ret = 0;
+        LMC_COPY_TO_USER(ifr->ifr_data, &sc->lmc_xinfo,
+                         sizeof (struct lmc_xinfo));
+        ret = 0;
 
         break;
 
-    case LMCIOCGETLMCSTATS:
-	    spin_lock_irqsave(&sc->lmc_lock, flags);
-	    if (sc->lmc_cardtype == LMC_CARDTYPE_T1) {
-		    lmc_mii_writereg(sc, 0, 17, T1FRAMER_FERR_LSB);
-		    sc->extra_stats.framingBitErrorCount +=
-			    lmc_mii_readreg(sc, 0, 18) & 0xff;
-		    lmc_mii_writereg(sc, 0, 17, T1FRAMER_FERR_MSB);
-		    sc->extra_stats.framingBitErrorCount +=
-			    (lmc_mii_readreg(sc, 0, 18) & 0xff) << 8;
-		    lmc_mii_writereg(sc, 0, 17, T1FRAMER_LCV_LSB);
-		    sc->extra_stats.lineCodeViolationCount +=
-			    lmc_mii_readreg(sc, 0, 18) & 0xff;
-		    lmc_mii_writereg(sc, 0, 17, T1FRAMER_LCV_MSB);
-		    sc->extra_stats.lineCodeViolationCount +=
-			    (lmc_mii_readreg(sc, 0, 18) & 0xff) << 8;
-		    lmc_mii_writereg(sc, 0, 17, T1FRAMER_AERR);
-		    regVal = lmc_mii_readreg(sc, 0, 18) & 0xff;
+    case LMCIOCGETLMCSTATS: /*fold01*/
+        if (sc->lmc_cardtype == LMC_CARDTYPE_T1){
+            lmc_mii_writereg (sc, 0, 17, T1FRAMER_FERR_LSB);
+            sc->stats.framingBitErrorCount +=
+                lmc_mii_readreg (sc, 0, 18) & 0xff;
+            lmc_mii_writereg (sc, 0, 17, T1FRAMER_FERR_MSB);
+            sc->stats.framingBitErrorCount +=
+                (lmc_mii_readreg (sc, 0, 18) & 0xff) << 8;
+            lmc_mii_writereg (sc, 0, 17, T1FRAMER_LCV_LSB);
+            sc->stats.lineCodeViolationCount +=
+                lmc_mii_readreg (sc, 0, 18) & 0xff;
+            lmc_mii_writereg (sc, 0, 17, T1FRAMER_LCV_MSB);
+            sc->stats.lineCodeViolationCount +=
+                (lmc_mii_readreg (sc, 0, 18) & 0xff) << 8;
+            lmc_mii_writereg (sc, 0, 17, T1FRAMER_AERR);
+            regVal = lmc_mii_readreg (sc, 0, 18) & 0xff;
 
-		    sc->extra_stats.lossOfFrameCount +=
-			    (regVal & T1FRAMER_LOF_MASK) >> 4;
-		    sc->extra_stats.changeOfFrameAlignmentCount +=
-			    (regVal & T1FRAMER_COFA_MASK) >> 2;
-		    sc->extra_stats.severelyErroredFrameCount +=
-			    regVal & T1FRAMER_SEF_MASK;
-	    }
-	    spin_unlock_irqrestore(&sc->lmc_lock, flags);
-	    if (copy_to_user(ifr->ifr_data, &sc->lmc_device->stats,
-			     sizeof(sc->lmc_device->stats)) ||
-		copy_to_user(ifr->ifr_data + sizeof(sc->lmc_device->stats),
-			     &sc->extra_stats, sizeof(sc->extra_stats)))
-		    ret = -EFAULT;
-	    else
-		    ret = 0;
-	    break;
+            sc->stats.lossOfFrameCount +=
+                (regVal & T1FRAMER_LOF_MASK) >> 4;
+            sc->stats.changeOfFrameAlignmentCount +=
+                (regVal & T1FRAMER_COFA_MASK) >> 2;
+            sc->stats.severelyErroredFrameCount +=
+                regVal & T1FRAMER_SEF_MASK;
+        }
 
-    case LMCIOCCLEARLMCSTATS:
-	    if (!capable(CAP_NET_ADMIN)) {
-		    ret = -EPERM;
-		    break;
-	    }
+        LMC_COPY_TO_USER(ifr->ifr_data, &sc->stats,
+                         sizeof (struct lmc_statistics));
 
-	    spin_lock_irqsave(&sc->lmc_lock, flags);
-	    memset(&sc->lmc_device->stats, 0, sizeof(sc->lmc_device->stats));
-	    memset(&sc->extra_stats, 0, sizeof(sc->extra_stats));
-	    sc->extra_stats.check = STATCHECK;
-	    sc->extra_stats.version_size = (DRIVER_VERSION << 16) +
-		    sizeof(sc->lmc_device->stats) + sizeof(sc->extra_stats);
-	    sc->extra_stats.lmc_cardtype = sc->lmc_cardtype;
-	    spin_unlock_irqrestore(&sc->lmc_lock, flags);
-	    ret = 0;
-	    break;
+        ret = 0;
+        break;
+
+    case LMCIOCCLEARLMCSTATS: /*fold01*/
+        if (!suser ()){
+            ret = -EPERM;
+            break;
+        }
+
+        memset (&sc->stats, 0, sizeof (struct lmc_statistics));
+        sc->stats.check = STATCHECK;
+        sc->stats.version_size = (DRIVER_VERSION << 16) +
+            sizeof (struct lmc_statistics);
+        sc->stats.lmc_cardtype = sc->lmc_cardtype;
+        ret = 0;
+        break;
 
     case LMCIOCSETCIRCUIT: /*fold01*/
-        if (!capable(CAP_NET_ADMIN)){
+        if (!suser ()){
             ret = -EPERM;
             break;
         }
@@ -287,48 +315,35 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
             break;
         }
 
-	if (copy_from_user(&ctl, ifr->ifr_data, sizeof(lmc_ctl_t))) {
-		ret = -EFAULT;
-		break;
-	}
-	spin_lock_irqsave(&sc->lmc_lock, flags);
+        LMC_COPY_FROM_USER(&ctl, ifr->ifr_data, sizeof (lmc_ctl_t));
         sc->lmc_media->set_circuit_type(sc, ctl.circuit_type);
         sc->ictl.circuit_type = ctl.circuit_type;
-	spin_unlock_irqrestore(&sc->lmc_lock, flags);
         ret = 0;
 
         break;
 
     case LMCIOCRESET: /*fold01*/
-        if (!capable(CAP_NET_ADMIN)){
+        if (!suser ()){
             ret = -EPERM;
             break;
         }
 
-	spin_lock_irqsave(&sc->lmc_lock, flags);
         /* Reset driver and bring back to current state */
         printk (" REG16 before reset +%04x\n", lmc_mii_readreg (sc, 0, 16));
         lmc_running_reset (dev);
         printk (" REG16 after reset +%04x\n", lmc_mii_readreg (sc, 0, 16));
 
         LMC_EVENT_LOG(LMC_EVENT_FORCEDRESET, LMC_CSR_READ (sc, csr_status), lmc_mii_readreg (sc, 0, 16));
-	spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
         ret = 0;
         break;
 
 #ifdef DEBUG
     case LMCIOCDUMPEVENTLOG:
-	if (copy_to_user(ifr->ifr_data, &lmcEventLogIndex, sizeof(u32))) {
-		ret = -EFAULT;
-		break;
-	}
-	if (copy_to_user(ifr->ifr_data + sizeof(u32), lmcEventLogBuf,
-			 sizeof(lmcEventLogBuf)))
-		ret = -EFAULT;
-	else
-		ret = 0;
+        LMC_COPY_TO_USER(ifr->ifr_data, &lmcEventLogIndex, sizeof (u32));
+        LMC_COPY_TO_USER(ifr->ifr_data + sizeof (u32), lmcEventLogBuf, sizeof (lmcEventLogBuf));
 
+        ret = 0;
         break;
 #endif /* end ifdef _DBG_EVENTLOG */
     case LMCIOCT1CONTROL: /*fold01*/
@@ -341,7 +356,7 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
         {
             struct lmc_xilinx_control xc; /*fold02*/
 
-            if (!capable(CAP_NET_ADMIN)){
+            if (!suser ()){
                 ret = -EPERM;
                 break;
             }
@@ -349,17 +364,13 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
             /*
              * Stop the xwitter whlie we restart the hardware
              */
-            netif_stop_queue(dev);
+            LMC_XMITTER_BUSY(dev);
 
-	    if (copy_from_user(&xc, ifr->ifr_data, sizeof(struct lmc_xilinx_control))) {
-		ret = -EFAULT;
-		break;
-	    }
+            LMC_COPY_FROM_USER(&xc, ifr->ifr_data, sizeof (struct lmc_xilinx_control));
             switch(xc.command){
             case lmc_xilinx_reset: /*fold02*/
                 {
                     u16 mii;
-		    spin_lock_irqsave(&sc->lmc_lock, flags);
                     mii = lmc_mii_readreg (sc, 0, 16);
 
                     /*
@@ -418,7 +429,6 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                             lmc_led_off(sc, LMC_DS3_LED2);
                         }
                     }
-		    spin_unlock_irqrestore(&sc->lmc_lock, flags);
                     
                     
 
@@ -431,7 +441,6 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                 {
                     u16 mii;
                     int timeout = 500000;
-		    spin_lock_irqsave(&sc->lmc_lock, flags);
                     mii = lmc_mii_readreg (sc, 0, 16);
 
                     /*
@@ -467,14 +476,13 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                      */
                     while( (LMC_CSR_READ(sc, csr_gp) & LMC_GEP_INIT) == 0 &&
                            (timeout-- > 0))
-                        cpu_relax();
+                        ;
 
 
                     /*
                      * stop driving Xilinx-related signals
                      */
                     lmc_gpio_mkinput(sc, 0xff);
-		    spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
                     ret = 0x0;
                     
@@ -489,13 +497,14 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                     int pos;
                     int timeout = 500000;
 
-                    if (!xc.data) {
+                    if(xc.data == 0x0){
                             ret = -EINVAL;
                             break;
                     }
 
                     data = kmalloc(xc.len, GFP_KERNEL);
-                    if (!data) {
+                    if(data == 0x0){
+                            printk(KERN_WARNING "%s: Failed to allocate memory for copy\n", dev->name);
                             ret = -ENOMEM;
                             break;
                     }
@@ -509,7 +518,6 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 
                     printk("%s: Starting load of data Len: %d at 0x%p == 0x%p\n", dev->name, xc.len, xc.data, data);
 
-		    spin_lock_irqsave(&sc->lmc_lock, flags);
                     lmc_gpio_mkinput(sc, 0xff);
 
                     /*
@@ -562,7 +570,7 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                      */
                     while( (LMC_CSR_READ(sc, csr_gp) & LMC_GEP_INIT) == 0 &&
                            (timeout-- > 0))
-                        cpu_relax();
+                        ;
 
                     printk(KERN_DEBUG "%s: Waited %d for the Xilinx to clear it's memory\n", dev->name, 500000-timeout);
 
@@ -605,7 +613,6 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 
                     sc->lmc_miireg16 &= ~LMC_MII16_FIFO_RESET;
                     lmc_mii_writereg(sc, 0, 16, sc->lmc_miireg16);
-		    spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
                     kfree(data);
                     
@@ -618,7 +625,7 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
                 break;
             }
 
-            netif_wake_queue(dev);
+            LMC_XMITTER_FREE(dev);
             sc->lmc_txfull = 0;
 
         }
@@ -629,6 +636,8 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
         break;
     }
 
+    spin_unlock_irqrestore(&sc->lmc_lock, flags); /*fold01*/
+
     lmc_trace(dev, "lmc_ioctl out");
 
     return ret;
@@ -638,18 +647,20 @@ int lmc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) /*fold00*/
 /* the watchdog process that cruises around */
 static void lmc_watchdog (unsigned long data) /*fold00*/
 {
-    struct net_device *dev = (struct net_device *)data;
-    lmc_softc_t *sc = dev_to_sc(dev);
+    struct net_device *dev = (struct net_device *) data;
+    lmc_softc_t *sc;
     int link_status;
-    u32 ticks;
-    unsigned long flags;
+    u_int32_t ticks;
+    LMC_SPIN_FLAGS;
+
+    sc = dev->priv;
 
     lmc_trace(dev, "lmc_watchdog in");
 
     spin_lock_irqsave(&sc->lmc_lock, flags);
 
     if(sc->check != 0xBEAFCAFE){
-        printk("LMC: Corrupt net_device struct, breaking out\n");
+        printk("LMC: Corrupt net_device stuct, breaking out\n");
 	spin_unlock_irqrestore(&sc->lmc_lock, flags);
         return;
     }
@@ -672,22 +683,22 @@ static void lmc_watchdog (unsigned long data) /*fold00*/
      * check for a transmit interrupt timeout
      * Has the packet xmt vs xmt serviced threshold been exceeded */
     if (sc->lmc_taint_tx == sc->lastlmc_taint_tx &&
-	sc->lmc_device->stats.tx_packets > sc->lasttx_packets &&
-	sc->tx_TimeoutInd == 0)
+        sc->stats.tx_packets > sc->lasttx_packets &&
+        sc->tx_TimeoutInd == 0)
     {
 
         /* wait for the watchdog to come around again */
         sc->tx_TimeoutInd = 1;
     }
     else if (sc->lmc_taint_tx == sc->lastlmc_taint_tx &&
-	     sc->lmc_device->stats.tx_packets > sc->lasttx_packets &&
-	     sc->tx_TimeoutInd)
+             sc->stats.tx_packets > sc->lasttx_packets &&
+             sc->tx_TimeoutInd)
     {
 
         LMC_EVENT_LOG(LMC_EVENT_XMTINTTMO, LMC_CSR_READ (sc, csr_status), 0);
 
         sc->tx_TimeoutDisplay = 1;
-	sc->extra_stats.tx_TimeoutCnt++;
+        sc->stats.tx_TimeoutCnt++;
 
         /* DEC chip is stuck, hit it with a RESET!!!! */
         lmc_running_reset (dev);
@@ -707,11 +718,13 @@ static void lmc_watchdog (unsigned long data) /*fold00*/
         /* reset the transmit timeout detection flag */
         sc->tx_TimeoutInd = 0;
         sc->lastlmc_taint_tx = sc->lmc_taint_tx;
-	sc->lasttx_packets = sc->lmc_device->stats.tx_packets;
-    } else {
+        sc->lasttx_packets = sc->stats.tx_packets;
+    }
+    else
+    {
         sc->tx_TimeoutInd = 0;
         sc->lastlmc_taint_tx = sc->lmc_taint_tx;
-	sc->lasttx_packets = sc->lmc_device->stats.tx_packets;
+        sc->lasttx_packets = sc->stats.tx_packets;
     }
 
     /* --- end time out check ----------------------------------- */
@@ -729,7 +742,7 @@ static void lmc_watchdog (unsigned long data) /*fold00*/
         /* lmc_reset (sc); Why reset??? The link can go down ok */
 
         /* Inform the world that link has been lost */
-	netif_carrier_off(dev);
+        dev->flags &= ~IFF_RUNNING;
     }
 
     /*
@@ -741,7 +754,19 @@ static void lmc_watchdog (unsigned long data) /*fold00*/
          sc->last_link_status = 1;
          /* lmc_reset (sc); Again why reset??? */
 
-	 netif_carrier_on(dev);
+         /* Inform the world that link protocol is back up. */
+         dev->flags |= IFF_RUNNING;
+
+         /* Now we have to tell the syncppp that we had an outage
+          * and that it should deal.  Calling sppp_reopen here
+          * should do the trick, but we may have to call sppp_close
+          * when the link goes down, and call sppp_open here.
+          * Subject to more testing.
+          * --bbraun
+          */
+
+         lmc_proto_reopen(sc);
+
      }
 
     /* Call media specific watchdog functions */
@@ -797,134 +822,157 @@ kick_timer:
 
 }
 
-static int lmc_attach(struct net_device *dev, unsigned short encoding,
-		      unsigned short parity)
+static int lmc_init(struct net_device * const dev) /*fold00*/
 {
-	if (encoding == ENCODING_NRZ && parity == PARITY_CRC16_PR1_CCITT)
-		return 0;
-	return -EINVAL;
+    lmc_trace(dev, "lmc_init in");
+    lmc_trace(dev, "lmc_init out");
+	
+    return 0;
 }
 
-static const struct net_device_ops lmc_ops = {
-	.ndo_open       = lmc_open,
-	.ndo_stop       = lmc_close,
-	.ndo_change_mtu = hdlc_change_mtu,
-	.ndo_start_xmit = hdlc_start_xmit,
-	.ndo_do_ioctl   = lmc_ioctl,
-	.ndo_tx_timeout = lmc_driver_timeout,
-	.ndo_get_stats  = lmc_get_stats,
-};
-
-static int lmc_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
+/* This initializes each card from lmc_probe() */
+static struct net_device *lmc_probe1 (struct net_device *dev, unsigned long ioaddr, unsigned int irq, /*fold00*/
+                                  int chip_id, int subdevice, int board_idx)
 {
-	lmc_softc_t *sc;
-	struct net_device *dev;
-	u16 subdevice;
-	u16 AdapModelNum;
-	int err;
-	static int cards_found;
+    lmc_softc_t *sc = NULL;
+    u_int16_t AdapModelNum;
 
-	/* lmc_trace(dev, "lmc_init_one in"); */
+    /*
+     * Allocate our own device structure
+     */
 
-	err = pcim_enable_device(pdev);
-	if (err) {
-		printk(KERN_ERR "lmc: pci enable failed: %d\n", err);
-		return err;
-	}
+#if LINUX_VERSION_CODE < 0x20363
+    dev = kmalloc (sizeof (struct ppp_device)+8, GFP_KERNEL);
+#else
+    dev = kmalloc (sizeof (struct net_device)+8, GFP_KERNEL);
+#endif
+    if (dev == NULL){
+        printk (KERN_ERR "lmc: kmalloc for device failed\n");
+        return NULL;
+    }
+    memset (dev, 0, sizeof (struct net_device));
 
-	err = pci_request_regions(pdev, "lmc");
-	if (err) {
-		printk(KERN_ERR "lmc: pci_request_region failed\n");
-		return err;
-	}
+#ifndef GCOM
+    /*
+     *	Switch to common hdlc%d naming. We name by type not by vendor
+     */
+    
+    dev_alloc_name(dev, "hdlc%d");
+#else
+    /*
+     * GCOM uses LMC vendor name so that clients can know which card
+     * to attach to.
+     */
+    dev_alloc_name(dev, "lmc%d");
+#endif
 
-	/*
-	 * Allocate our own device structure
-	 */
-	sc = devm_kzalloc(&pdev->dev, sizeof(lmc_softc_t), GFP_KERNEL);
-	if (!sc)
-		return -ENOMEM;
+    lmc_trace(dev, "lmc_probe1 in");
+    
+    Lmc_Count++;
 
-	dev = alloc_hdlcdev(sc);
-	if (!dev) {
-		printk(KERN_ERR "lmc:alloc_netdev for device failed\n");
-		return -ENOMEM;
-	}
+    if(lmc_first_load == 0){
+        printk(KERN_INFO "Lan Media Corporation WAN Driver Version %d.%d.%d\n",DRIVER_MAJOR_VERSION, DRIVER_MINOR_VERSION,DRIVER_SUB_VERSION);
+        lmc_first_load = 1;
+    }
+    
+    /*
+     * Allocate space for the private data structure
+     */
 
+    sc = kmalloc (sizeof (lmc_softc_t), GFP_KERNEL);
+    if (sc == NULL) {
+        printk (KERN_WARNING "%s: Cannot allocate memory for device state\n",
+                dev->name);
+        return (NULL);
+    }
+    memset (sc, 0, sizeof (lmc_softc_t));
+    dev->priv = sc;
+    sc->lmc_device = dev;
+    sc->name = dev->name;
 
-	dev->type = ARPHRD_HDLC;
-	dev_to_hdlc(dev)->xmit = lmc_start_xmit;
-	dev_to_hdlc(dev)->attach = lmc_attach;
-	dev->netdev_ops = &lmc_ops;
-	dev->watchdog_timeo = HZ; /* 1 second */
-	dev->tx_queue_len = 100;
-	sc->lmc_device = dev;
-	sc->name = dev->name;
-	sc->if_type = LMC_PPP;
-	sc->check = 0xBEAFCAFE;
-	dev->base_addr = pci_resource_start(pdev, 0);
-	dev->irq = pdev->irq;
-	pci_set_drvdata(pdev, dev);
-	SET_NETDEV_DEV(dev, &pdev->dev);
+    /* Initialize the sppp layer */
+    /* An ioctl can cause a subsequent detach for raw frame interface */
+    sc->if_type = LMC_PPP;
+    sc->check = 0xBEAFCAFE;
+    dev->base_addr = ioaddr;
+    dev->irq = irq;
+    /*
+     * This will get the protocol layer ready and do any 1 time init's
+     * Must have a valid sc and dev structure
+     */
+    lmc_proto_init(sc);
 
-	/*
-	 * This will get the protocol layer ready and do any 1 time init's
-	 * Must have a valid sc and dev structure
-	 */
-	lmc_proto_attach(sc);
+    lmc_proto_attach(sc);
 
-	/* Init the spin lock so can call it latter */
+    /* Just fill in the entries for the device */
 
-	spin_lock_init(&sc->lmc_lock);
-	pci_set_master(pdev);
+    dev->init = lmc_init;
+    dev->type = ARPHRD_HDLC;
+    dev->hard_start_xmit = lmc_start_xmit;
+    dev->open = lmc_open;
+    dev->stop = lmc_close;
+    dev->get_stats = lmc_get_stats;
+    dev->do_ioctl = lmc_ioctl;
+    dev->set_config = lmc_set_config;
+#if LINUX_VERSION_CODE >= 0x20363
+    dev->tx_timeout = lmc_driver_timeout;
+    dev->watchdog_timeo = (HZ); /* 1 second */
+#endif
+    
+    /*
+     * Why were we changing this???
+     dev->tx_queue_len = 100;
+     */
 
-	printk(KERN_INFO "%s: detected at %lx, irq %d\n", dev->name,
-	       dev->base_addr, dev->irq);
+    /* Init the spin lock so can call it latter */
 
-	err = register_hdlc_device(dev);
-	if (err) {
-		printk(KERN_ERR "%s: register_netdev failed.\n", dev->name);
-		free_netdev(dev);
-		return err;
-	}
+    spin_lock_init(&sc->lmc_lock);
+
+    LMC_SETUP_20_DEV;
+
+    printk ("%s: detected at %lx, irq %d\n", dev->name, ioaddr, dev->irq);
+
+    if (register_netdev (dev) != 0) {
+        printk (KERN_ERR "%s: register_netdev failed.\n", dev->name);
+        lmc_proto_detach(sc);
+        kfree (dev->priv);
+        kfree (dev);
+        return NULL;
+    }
+
+    /*
+     * Request the region of registers we need, so that
+     * later on, no one else will take our card away from
+     * us.
+     */
+    request_region (ioaddr, LMC_REG_RANGE, dev->name);
 
     sc->lmc_cardtype = LMC_CARDTYPE_UNKNOWN;
     sc->lmc_timing = LMC_CTL_CLOCK_SOURCE_EXT;
 
-    /*
-     *
-     * Check either the subvendor or the subdevice, some systems reverse
-     * the setting in the bois, seems to be version and arch dependent?
-     * Fix the error, exchange the two values 
-     */
-    if ((subdevice = pdev->subsystem_device) == PCI_VENDOR_ID_LMC)
-	    subdevice = pdev->subsystem_vendor;
-
     switch (subdevice) {
-    case PCI_DEVICE_ID_LMC_HSSI:
-	printk(KERN_INFO "%s: LMC HSSI\n", dev->name);
+    case PCI_PRODUCT_LMC_HSSI:
+        printk ("%s: LMC HSSI\n", dev->name);
         sc->lmc_cardtype = LMC_CARDTYPE_HSSI;
         sc->lmc_media = &lmc_hssi_media;
         break;
-    case PCI_DEVICE_ID_LMC_DS3:
-	printk(KERN_INFO "%s: LMC DS3\n", dev->name);
+    case PCI_PRODUCT_LMC_DS3:
+        printk ("%s: LMC DS3\n", dev->name);
         sc->lmc_cardtype = LMC_CARDTYPE_DS3;
         sc->lmc_media = &lmc_ds3_media;
         break;
-    case PCI_DEVICE_ID_LMC_SSI:
-	printk(KERN_INFO "%s: LMC SSI\n", dev->name);
+    case PCI_PRODUCT_LMC_SSI:
+        printk ("%s: LMC SSI\n", dev->name);
         sc->lmc_cardtype = LMC_CARDTYPE_SSI;
         sc->lmc_media = &lmc_ssi_media;
         break;
-    case PCI_DEVICE_ID_LMC_T1:
-	printk(KERN_INFO "%s: LMC T1\n", dev->name);
+    case PCI_PRODUCT_LMC_T1:
+        printk ("%s: LMC T1\n", dev->name);
         sc->lmc_cardtype = LMC_CARDTYPE_T1;
         sc->lmc_media = &lmc_t1_media;
         break;
     default:
-	printk(KERN_WARNING "%s: LMC UNKNOWN CARD!\n", dev->name);
-	unregister_hdlc_device(dev);
-	return -EIO;
+        printk (KERN_WARNING "%s: LMC UNKOWN CARD!\n", dev->name);
         break;
     }
 
@@ -942,78 +990,195 @@ static int lmc_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
      */
     AdapModelNum = (lmc_mii_readreg (sc, 0, 3) & 0x3f0) >> 4;
 
-    if ((AdapModelNum != LMC_ADAP_T1 || /* detect LMC1200 */
-	 subdevice != PCI_DEVICE_ID_LMC_T1) &&
-	(AdapModelNum != LMC_ADAP_SSI || /* detect LMC1000 */
-	 subdevice != PCI_DEVICE_ID_LMC_SSI) &&
-	(AdapModelNum != LMC_ADAP_DS3 || /* detect LMC5245 */
-	 subdevice != PCI_DEVICE_ID_LMC_DS3) &&
-	(AdapModelNum != LMC_ADAP_HSSI || /* detect LMC5200 */
-	 subdevice != PCI_DEVICE_ID_LMC_HSSI))
-	    printk(KERN_WARNING "%s: Model number (%d) miscompare for PCI"
-		   " Subsystem ID = 0x%04x\n",
-		   dev->name, AdapModelNum, subdevice);
+    if ((AdapModelNum == LMC_ADAP_T1
+         && subdevice == PCI_PRODUCT_LMC_T1) ||		/* detect LMC1200 */
+        (AdapModelNum == LMC_ADAP_SSI
+         && subdevice == PCI_PRODUCT_LMC_SSI) ||	/* detect LMC1000 */
+        (AdapModelNum == LMC_ADAP_DS3
+         && subdevice == PCI_PRODUCT_LMC_DS3) ||	/* detect LMC5245 */
+        (AdapModelNum == LMC_ADAP_HSSI
+         && subdevice == PCI_PRODUCT_LMC_HSSI))
+    {				/* detect LMC5200 */
 
+    }
+    else {
+        printk ("%s: Model number (%d) miscompare for PCI Subsystem ID = 0x%04x\n",
+                dev->name, AdapModelNum, subdevice);
+//        return (NULL);
+    }
     /*
      * reset clock
      */
     LMC_CSR_WRITE (sc, csr_gp_timer, 0xFFFFFFFFUL);
 
-    sc->board_idx = cards_found++;
-    sc->extra_stats.check = STATCHECK;
-    sc->extra_stats.version_size = (DRIVER_VERSION << 16) +
-	    sizeof(sc->lmc_device->stats) + sizeof(sc->extra_stats);
-    sc->extra_stats.lmc_cardtype = sc->lmc_cardtype;
+    sc->board_idx = board_idx;
+
+    memset (&sc->stats, 0, sizeof (struct lmc_statistics));
+
+    sc->stats.check = STATCHECK;
+    sc->stats.version_size = (DRIVER_VERSION << 16) +
+        sizeof (struct lmc_statistics);
+    sc->stats.lmc_cardtype = sc->lmc_cardtype;
 
     sc->lmc_ok = 0;
     sc->last_link_status = 0;
 
-    lmc_trace(dev, "lmc_init_one out");
-    return 0;
+    lmc_trace(dev, "lmc_probe1 out");
+
+    return dev;
 }
 
-/*
- * Called from pci when removing module.
- */
-static void lmc_remove_one(struct pci_dev *pdev)
-{
-	struct net_device *dev = pci_get_drvdata(pdev);
 
-	if (dev) {
-		printk(KERN_DEBUG "%s: removing...\n", dev->name);
-		unregister_hdlc_device(dev);
-		free_netdev(dev);
-	}
+/* This is the entry point.  This is what is called immediatly. */
+/* This goes out and finds the card */
+
+int lmc_probe_fake(struct net_device *dev) /*fold00*/
+{
+    lmc_probe(NULL);
+    /* Return 1 to unloaded bogus device */
+    return 1;
+}
+
+int lmc_probe (struct net_device *dev) /*fold00*/
+{
+    int pci_index = 0;
+    unsigned long pci_ioaddr;
+    unsigned int pci_irq_line;
+    u16 vendor, subvendor, device, subdevice;
+    u32 foundaddr = 0;
+    unsigned char pci_bus, pci_device_fn;
+    u8 intcf = 0;
+
+    /* The card is only available on PCI, so if we don't have a
+     * PCI bus, we are in trouble.
+     */
+
+    if (!LMC_PCI_PRESENT()) {
+/*        printk ("%s: We really want a pci bios!\n", dev->name);*/
+        return -1;
+    }
+    /* Loop basically until we don't find anymore. */
+    while (pci_index < 0xff){
+    	struct pci_dev *pdev;
+        /* The tulip is considered an ethernet class of card... */
+        if (pcibios_find_class (PCI_CLASS_NETWORK_ETHERNET << 8,
+                                pci_index, &pci_bus,
+                                &pci_device_fn) != PCIBIOS_SUCCESSFUL) {
+            /* No card found on this pass */
+            break;
+        }
+        /* Read the info we need to determine if this is
+         * our card or not
+         */
+	pdev = pci_find_slot (pci_bus, pci_device_fn);
+	if (!pdev) break;
+
+	if (pci_enable_device(pdev))
+		break;
+
+        vendor = pdev->vendor;
+        device = pdev->device;
+        pci_irq_line = pdev->irq;
+        pci_ioaddr = pci_resource_start (pdev, 0);
+	subvendor = pdev->subsystem_vendor;
+	subdevice = pdev->subsystem_device;
+
+	pci_set_master (pdev);
+
+        /*
+         * Make sure it's the correct card.  CHECK SUBVENDOR ID!
+         * There are lots of tulip's out there.
+         * Also check the region of registers we will soon be
+         * poking, to make sure no one else has reserved them.
+         * This prevents taking someone else's device.
+         *
+         * Check either the subvendor or the subdevice, some systems reverse
+         * the setting in the bois, seems to be version and arch dependant?
+         * Fix the two variables
+         *
+         */
+        if (!(check_region (pci_ioaddr, LMC_REG_RANGE)) &&
+            (vendor == CORRECT_VENDOR_ID) &&
+            (device == CORRECT_DEV_ID) &&
+            ((subvendor == PCI_VENDOR_LMC)  || (subdevice == PCI_VENDOR_LMC))){
+            struct net_device *cur, *prev = NULL;
+
+            /* Fix the error, exchange the two values */
+            if(subdevice == PCI_VENDOR_LMC){
+                subdevice = subvendor;
+                subvendor = PCI_VENDOR_LMC ;
+            }
+
+            /* Make the call to actually setup this card */
+            dev = lmc_probe1 (dev, pci_ioaddr, pci_irq_line,
+                              device, subdevice, cards_found);
+            if (dev == NULL) {
+                printk ("lmc_probe: lmc_probe1 failed\n");
+                goto lmc_probe_next_card;
+            }
+            /* insert the device into the chain of lmc devices */
+            for (cur = Lmc_root_dev;
+                 cur != NULL;
+                 cur = ((lmc_softc_t *) cur->priv)->next_module) {
+                prev = cur;
+            }
+
+            if (prev == NULL)
+                Lmc_root_dev = dev;
+            else
+                ((lmc_softc_t *) prev->priv)->next_module = dev;
+
+            ((lmc_softc_t *) dev->priv)->next_module = NULL;
+            /* end insert */
+
+            foundaddr = dev->base_addr;
+
+            cards_found++;
+            intcf++;
+        }
+    lmc_probe_next_card:
+        pci_index++;
+    }
+
+    if (cards_found < 1)
+        return -1;
+
+#if LINUX_VERSION_CODE >= 0x20200
+    return foundaddr;
+#else
+    return 0;
+#endif
 }
 
 /* After this is called, packets can be sent.
  * Does not initialize the addresses
  */
-static int lmc_open(struct net_device *dev)
+static int lmc_open (struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
-    int err;
+    lmc_softc_t *sc = dev->priv;
 
     lmc_trace(dev, "lmc_open in");
 
     lmc_led_on(sc, LMC_DS3_LED0);
 
-    lmc_dec_reset(sc);
-    lmc_reset(sc);
+    lmc_dec_reset (sc);
+    lmc_reset (sc);
 
-    LMC_EVENT_LOG(LMC_EVENT_RESET1, LMC_CSR_READ(sc, csr_status), 0);
-    LMC_EVENT_LOG(LMC_EVENT_RESET2, lmc_mii_readreg(sc, 0, 16),
-		  lmc_mii_readreg(sc, 0, 17));
+    LMC_EVENT_LOG(LMC_EVENT_RESET1, LMC_CSR_READ (sc, csr_status), 0);
+    LMC_EVENT_LOG(LMC_EVENT_RESET2,
+                  lmc_mii_readreg (sc, 0, 16),
+                  lmc_mii_readreg (sc, 0, 17));
+
 
     if (sc->lmc_ok){
         lmc_trace(dev, "lmc_open lmc_ok out");
-        return 0;
+        return (0);
     }
 
     lmc_softreset (sc);
 
     /* Since we have to use PCI bus, this should work on x86,alpha,ppc */
-    if (request_irq (dev->irq, lmc_interrupt, IRQF_SHARED, dev->name, dev)){
+    if (request_irq (dev->irq, &lmc_interrupt, SA_SHIRQ, dev->name, dev)){
         printk(KERN_WARNING "%s: could not get irq: %d\n", dev->name, dev->irq);
         lmc_trace(dev, "lmc_open irq failed out");
         return -EAGAIN;
@@ -1048,11 +1213,20 @@ static int lmc_open(struct net_device *dev)
 
     /* dev->flags |= IFF_UP; */
 
-    if ((err = lmc_proto_open(sc)) != 0)
-	    return err;
+    lmc_proto_open(sc);
 
-    netif_start_queue(dev);
-    sc->extra_stats.tx_tbusy0++;
+    dev->do_ioctl = lmc_ioctl;
+
+
+    LMC_XMITTER_INIT(dev);
+    
+#if LINUX_VERSION_CODE < 0x20363
+    dev->start = 1;
+#endif
+    
+    sc->stats.tx_tbusy0++ ;
+
+    MOD_INC_USE_COUNT;
 
     /*
      * select what interrupts we want to get
@@ -1090,12 +1264,12 @@ static int lmc_open(struct net_device *dev)
     init_timer (&sc->timer);
     sc->timer.expires = jiffies + HZ;
     sc->timer.data = (unsigned long) dev;
-    sc->timer.function = lmc_watchdog;
+    sc->timer.function = &lmc_watchdog;
     add_timer (&sc->timer);
 
     lmc_trace(dev, "lmc_open out");
 
-    return 0;
+    return (0);
 }
 
 /* Total reset to compensate for the AdTran DSU doing bad things
@@ -1104,9 +1278,10 @@ static int lmc_open(struct net_device *dev)
 
 static void lmc_running_reset (struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
 
-    lmc_trace(dev, "lmc_running_reset in");
+    lmc_softc_t *sc = (lmc_softc_t *) dev->priv;
+
+    lmc_trace(dev, "lmc_runnig_reset in");
 
     /* stop interrupts */
     /* Clear the interrupt mask */
@@ -1119,10 +1294,12 @@ static void lmc_running_reset (struct net_device *dev) /*fold00*/
     sc->lmc_media->set_link_status (sc, 1);
     sc->lmc_media->set_status (sc, NULL);
 
-    netif_wake_queue(dev);
+    //dev->flags |= IFF_RUNNING;
+    
+    LMC_XMITTER_FREE(dev);
 
     sc->lmc_txfull = 0;
-    sc->extra_stats.tx_tbusy0++;
+    sc->stats.tx_tbusy0++ ;
 
     sc->lmc_intrmask = TULIP_DEFAULT_INTR_MASK;
     LMC_CSR_WRITE (sc, csr_intr, sc->lmc_intrmask);
@@ -1138,13 +1315,14 @@ static void lmc_running_reset (struct net_device *dev) /*fold00*/
  * This disables the timer for the watchdog and keepalives,
  * and disables the irq for dev.
  */
-static int lmc_close(struct net_device *dev)
+static int lmc_close (struct net_device *dev) /*fold00*/
 {
     /* not calling release_region() as we should */
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc;
 
     lmc_trace(dev, "lmc_close in");
-
+    
+    sc = dev->priv;
     sc->lmc_ok = 0;
     sc->lmc_media->set_link_status (sc, 0);
     del_timer (&sc->timer);
@@ -1152,7 +1330,7 @@ static int lmc_close(struct net_device *dev)
     lmc_ifdown (dev);
 
     lmc_trace(dev, "lmc_close out");
-
+    
     return 0;
 }
 
@@ -1160,16 +1338,16 @@ static int lmc_close(struct net_device *dev)
 /* When the interface goes down, this is called */
 static int lmc_ifdown (struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc = dev->priv;
     u32 csr6;
     int i;
 
     lmc_trace(dev, "lmc_ifdown in");
-
+    
     /* Don't let anything else go on right now */
     //    dev->start = 0;
-    netif_stop_queue(dev);
-    sc->extra_stats.tx_tbusy1++;
+    LMC_XMITTER_BUSY(dev);
+    sc->stats.tx_tbusy1++ ;
 
     /* stop interrupts */
     /* Clear the interrupt mask */
@@ -1181,8 +1359,10 @@ static int lmc_ifdown (struct net_device *dev) /*fold00*/
     csr6 &= ~LMC_DEC_SR;		/* Turn off the Receive bit */
     LMC_CSR_WRITE (sc, csr_command, csr6);
 
-    sc->lmc_device->stats.rx_missed_errors +=
-	    LMC_CSR_READ(sc, csr_missed_frames) & 0xffff;
+    dev->flags &= ~IFF_RUNNING;
+
+    sc->stats.rx_missed_errors +=
+        LMC_CSR_READ (sc, csr_missed_frames) & 0xffff;
 
     /* release the interrupt */
     if(sc->got_irq == 1){
@@ -1194,49 +1374,54 @@ static int lmc_ifdown (struct net_device *dev) /*fold00*/
     for (i = 0; i < LMC_RXDESCS; i++)
     {
         struct sk_buff *skb = sc->lmc_rxq[i];
-        sc->lmc_rxq[i] = NULL;
+        sc->lmc_rxq[i] = 0;
         sc->lmc_rxring[i].status = 0;
         sc->lmc_rxring[i].length = 0;
         sc->lmc_rxring[i].buffer1 = 0xDEADBEEF;
         if (skb != NULL)
-            dev_kfree_skb(skb);
+        {
+            LMC_SKB_FREE(skb, 1);
+            LMC_DEV_KFREE_SKB (skb);
+        }
         sc->lmc_rxq[i] = NULL;
     }
 
     for (i = 0; i < LMC_TXDESCS; i++)
     {
         if (sc->lmc_txq[i] != NULL)
-            dev_kfree_skb(sc->lmc_txq[i]);
+            LMC_DEV_KFREE_SKB (sc->lmc_txq[i]);
         sc->lmc_txq[i] = NULL;
     }
 
     lmc_led_off (sc, LMC_MII16_LED_ALL);
 
-    netif_wake_queue(dev);
-    sc->extra_stats.tx_tbusy0++;
+    LMC_XMITTER_FREE(dev);
+    sc->stats.tx_tbusy0++ ;
 
     lmc_trace(dev, "lmc_ifdown out");
 
+    MOD_DEC_USE_COUNT;
     return 0;
 }
 
 /* Interrupt handling routine.  This will take an incoming packet, or clean
  * up after a trasmit.
  */
-static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
+static void lmc_interrupt (int irq, void *dev_instance, struct pt_regs *regs) /*fold00*/
 {
     struct net_device *dev = (struct net_device *) dev_instance;
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc;
     u32 csr;
     int i;
     s32 stat;
     unsigned int badtx;
     u32 firstcsr;
     int max_work = LMC_RXDESCS;
-    int handled = 0;
 
     lmc_trace(dev, "lmc_interrupt in");
 
+    sc = dev->priv;
+    
     spin_lock(&sc->lmc_lock);
 
     /*
@@ -1255,8 +1440,6 @@ static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
 
     /* always go through this loop at least once */
     while (csr & sc->lmc_intrmask) {
-	handled = 1;
-
         /*
          * Clear interrupt bits, we handle all case below
          */
@@ -1289,7 +1472,7 @@ static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
 
 	    int		n_compl = 0 ;
             /* reset the transmit timeout detection flag -baz */
-	    sc->extra_stats.tx_NoCompleteCnt = 0;
+            sc->stats.tx_NoCompleteCnt = 0;
 
             badtx = sc->lmc_taint_tx;
             i = badtx % LMC_TXDESCS;
@@ -1313,28 +1496,32 @@ static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
                 if (sc->lmc_txq[i] == NULL)
                     continue;
 
-		/*
-		 * Check the total error summary to look for any errors
-		 */
-		if (stat & 0x8000) {
-			sc->lmc_device->stats.tx_errors++;
-			if (stat & 0x4104)
-				sc->lmc_device->stats.tx_aborted_errors++;
-			if (stat & 0x0C00)
-				sc->lmc_device->stats.tx_carrier_errors++;
-			if (stat & 0x0200)
-				sc->lmc_device->stats.tx_window_errors++;
-			if (stat & 0x0002)
-				sc->lmc_device->stats.tx_fifo_errors++;
-		} else {
-			sc->lmc_device->stats.tx_bytes += sc->lmc_txring[i].length & 0x7ff;
-
-			sc->lmc_device->stats.tx_packets++;
+                /*
+                 * Check the total error summary to look for any errors
+                 */
+                if (stat & 0x8000) {
+                    sc->stats.tx_errors++;
+                    if (stat & 0x4104)
+                        sc->stats.tx_aborted_errors++;
+                    if (stat & 0x0C00)
+                        sc->stats.tx_carrier_errors++;
+                    if (stat & 0x0200)
+                        sc->stats.tx_window_errors++;
+                    if (stat & 0x0002)
+                        sc->stats.tx_fifo_errors++;
                 }
-
-                //                dev_kfree_skb(sc->lmc_txq[i]);
+                else {
+                    
+#if LINUX_VERSION_CODE >= 0x20200
+                    sc->stats.tx_bytes += sc->lmc_txring[i].length & 0x7ff;
+#endif
+                    
+                    sc->stats.tx_packets++;
+                }
+                
+                //                LMC_DEV_KFREE_SKB (sc->lmc_txq[i]);
                 dev_kfree_skb_irq(sc->lmc_txq[i]);
-                sc->lmc_txq[i] = NULL;
+                sc->lmc_txq[i] = 0;
 
                 badtx++;
                 i = badtx % LMC_TXDESCS;
@@ -1347,14 +1534,20 @@ static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
             }
             LMC_EVENT_LOG(LMC_EVENT_TBUSY0, n_compl, 0);
             sc->lmc_txfull = 0;
-            netif_wake_queue(dev);
-	    sc->extra_stats.tx_tbusy0++;
+            LMC_XMITTER_FREE(dev);
+            sc->stats.tx_tbusy0++ ;
+#if LINUX_VERSION_CODE < 0x20363
+            mark_bh (NET_BH);	/* Tell Linux to give me more packets */
+#endif
 
 
 #ifdef DEBUG
-	    sc->extra_stats.dirtyTx = badtx;
-	    sc->extra_stats.lmc_next_tx = sc->lmc_next_tx;
-	    sc->extra_stats.lmc_txfull = sc->lmc_txfull;
+            sc->stats.dirtyTx = badtx;
+            sc->stats.lmc_next_tx = sc->lmc_next_tx;
+            sc->stats.lmc_txfull = sc->lmc_txfull;
+#if LINUX_VERSION_CODE < 0x20363
+            sc->stats.tbusy = dev->tbusy;
+#endif
 #endif
             sc->lmc_taint_tx = badtx;
 
@@ -1374,7 +1567,7 @@ static irqreturn_t lmc_interrupt (int irq, void *dev_instance) /*fold00*/
             case 0x001:
                 printk(KERN_WARNING "%s: Master Abort (naughty)\n", dev->name);
                 break;
-            case 0x002:
+            case 0x010:
                 printk(KERN_WARNING "%s: Target Abort (not so naughty)\n", dev->name);
                 break;
             default:
@@ -1406,21 +1599,76 @@ lmc_int_fail_out:
     spin_unlock(&sc->lmc_lock);
 
     lmc_trace(dev, "lmc_interrupt out");
-    return IRQ_RETVAL(handled);
 }
 
-static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
-					struct net_device *dev)
+static int lmc_start_xmit (struct sk_buff *skb, struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc;
     u32 flag;
     int entry;
-    unsigned long flags;
+    int ret = 0;
+    LMC_SPIN_FLAGS;
 
     lmc_trace(dev, "lmc_start_xmit in");
 
+    sc = dev->priv;
+
     spin_lock_irqsave(&sc->lmc_lock, flags);
 
+    /*
+     * If the transmitter is busy
+     * this must be the 5 second polling
+     * from the kernel which called us.
+     * Poke the chip and try to get it running
+     *
+     */
+#if LINUX_VERSION_CODE < 0x20363
+    if(dev->tbusy != 0){
+        u32 csr6;
+
+        printk("%s: Xmitter busy|\n", dev->name);
+
+	sc->stats.tx_tbusy_calls++ ;
+        if (jiffies - dev->trans_start < TX_TIMEOUT) {
+            ret = 1;
+            goto lmc_start_xmit_bug_out;
+        }
+
+        /*
+         * Chip seems to have locked up
+         * Reset it
+         * This whips out all our decriptor
+         * table and starts from scartch
+         */
+
+        LMC_EVENT_LOG(LMC_EVENT_XMTPRCTMO,
+                      LMC_CSR_READ (sc, csr_status),
+                      sc->stats.tx_ProcTimeout);
+
+        lmc_running_reset (dev);
+
+        LMC_EVENT_LOG(LMC_EVENT_RESET1, LMC_CSR_READ (sc, csr_status), 0);
+        LMC_EVENT_LOG(LMC_EVENT_RESET2,
+                      lmc_mii_readreg (sc, 0, 16),
+                      lmc_mii_readreg (sc, 0, 17));
+
+        /* restart the tx processes */
+        csr6 = LMC_CSR_READ (sc, csr_command);
+        LMC_CSR_WRITE (sc, csr_command, csr6 | 0x0002);
+        LMC_CSR_WRITE (sc, csr_command, csr6 | 0x2002);
+
+        /* immediate transmit */
+        LMC_CSR_WRITE (sc, csr_txpoll, 0);
+
+        sc->stats.tx_errors++;
+        sc->stats.tx_ProcTimeout++;	/* -baz */
+
+        dev->trans_start = jiffies;
+
+        ret = 1;
+        goto lmc_start_xmit_bug_out;
+    }
+#endif
     /* normal path, tbusy known to be zero */
 
     entry = sc->lmc_next_tx % LMC_TXDESCS;
@@ -1436,26 +1684,26 @@ static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
     {
         /* Do not interrupt on completion of this packet */
         flag = 0x60000000;
-        netif_wake_queue(dev);
+        LMC_XMITTER_FREE(dev);
     }
     else if (sc->lmc_next_tx - sc->lmc_taint_tx == LMC_TXDESCS / 2)
     {
         /* This generates an interrupt on completion of this packet */
         flag = 0xe0000000;
-        netif_wake_queue(dev);
+        LMC_XMITTER_FREE(dev);
     }
     else if (sc->lmc_next_tx - sc->lmc_taint_tx < LMC_TXDESCS - 1)
     {
         /* Do not interrupt on completion of this packet */
         flag = 0x60000000;
-        netif_wake_queue(dev);
+        LMC_XMITTER_FREE(dev);
     }
     else
     {
         /* This generates an interrupt on completion of this packet */
         flag = 0xe0000000;
         sc->lmc_txfull = 1;
-        netif_stop_queue(dev);
+        LMC_XMITTER_BUSY(dev);
     }
 #else
     flag = LMC_TDES_INTERRUPT_ON_COMPLETION;
@@ -1463,8 +1711,8 @@ static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
     if (sc->lmc_next_tx - sc->lmc_taint_tx >= LMC_TXDESCS - 1)
     {				/* ring full, go busy */
         sc->lmc_txfull = 1;
-	netif_stop_queue(dev);
-	sc->extra_stats.tx_tbusy1++;
+        LMC_XMITTER_BUSY(dev);
+        sc->stats.tx_tbusy1++ ;
         LMC_EVENT_LOG(LMC_EVENT_TBUSY1, entry, 0);
     }
 #endif
@@ -1481,7 +1729,7 @@ static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
      * the watchdog timer handler. -baz
      */
 
-    sc->extra_stats.tx_NoCompleteCnt++;
+    sc->stats.tx_NoCompleteCnt++;
     sc->lmc_next_tx++;
 
     /* give ownership to the chip */
@@ -1491,16 +1739,22 @@ static netdev_tx_t lmc_start_xmit(struct sk_buff *skb,
     /* send now! */
     LMC_CSR_WRITE (sc, csr_txpoll, 0);
 
+    dev->trans_start = jiffies;
+
+#if LINUX_VERSION_CODE < 0x20363
+lmc_start_xmit_bug_out:
+#endif
+
     spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
     lmc_trace(dev, "lmc_start_xmit_out");
-    return NETDEV_TX_OK;
+    return ret;
 }
 
 
-static int lmc_rx(struct net_device *dev)
+static int lmc_rx (struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
+    lmc_softc_t *sc;
     int i;
     int rx_work_limit = LMC_RXDESCS;
     unsigned int next_rx;
@@ -1511,6 +1765,8 @@ static int lmc_rx(struct net_device *dev)
     u16 len;
 
     lmc_trace(dev, "lmc_rx in");
+
+    sc = dev->priv;
 
     lmc_led_on(sc, LMC_DS3_LED3);
 
@@ -1524,38 +1780,39 @@ static int lmc_rx(struct net_device *dev)
         rxIntLoopCnt++;		/* debug -baz */
         len = ((stat & LMC_RDES_FRAME_LENGTH) >> RDES_FRAME_LENGTH_BIT_NUMBER);
         if ((stat & 0x0300) != 0x0300) {  /* Check first segment and last segment */
-		if ((stat & 0x0000ffff) != 0x7fff) {
-			/* Oversized frame */
-			sc->lmc_device->stats.rx_length_errors++;
-			goto skip_packet;
-		}
-	}
+            if ((stat & 0x0000ffff) != 0x7fff) {
+                /* Oversized frame */
+                sc->stats.rx_length_errors++;
+                goto skip_packet;
+            }
+        }
 
-	if (stat & 0x00000008) { /* Catch a dribbling bit error */
-		sc->lmc_device->stats.rx_errors++;
-		sc->lmc_device->stats.rx_frame_errors++;
-		goto skip_packet;
-	}
+        if(stat & 0x00000008){ /* Catch a dribbling bit error */
+            sc->stats.rx_errors++;
+            sc->stats.rx_frame_errors++;
+            goto skip_packet;
+        }
 
 
-	if (stat & 0x00000004) { /* Catch a CRC error by the Xilinx */
-		sc->lmc_device->stats.rx_errors++;
-		sc->lmc_device->stats.rx_crc_errors++;
-		goto skip_packet;
-	}
+        if(stat & 0x00000004){ /* Catch a CRC error by the Xilinx */
+            sc->stats.rx_errors++;
+            sc->stats.rx_crc_errors++;
+            goto skip_packet;
+        }
 
-	if (len > LMC_PKT_BUF_SZ) {
-		sc->lmc_device->stats.rx_length_errors++;
-		localLengthErrCnt++;
-		goto skip_packet;
-	}
 
-	if (len < sc->lmc_crcSize + 2) {
-		sc->lmc_device->stats.rx_length_errors++;
-		sc->extra_stats.rx_SmallPktCnt++;
-		localLengthErrCnt++;
-		goto skip_packet;
-	}
+        if (len > LMC_PKT_BUF_SZ){
+            sc->stats.rx_length_errors++;
+            localLengthErrCnt++;
+            goto skip_packet;
+        }
+
+        if (len < sc->lmc_crcSize + 2) {
+            sc->stats.rx_length_errors++;
+            sc->stats.rx_SmallPktCnt++;
+            localLengthErrCnt++;
+            goto skip_packet;
+        }
 
         if(stat & 0x00004000){
             printk(KERN_WARNING "%s: Receiver descriptor error, receiver out of sync?\n", dev->name);
@@ -1570,19 +1827,21 @@ static int lmc_rx(struct net_device *dev)
          * just allocate an skb buff and continue.
          */
         
-        if (!skb) {
+        if(skb == 0x0){
             nsb = dev_alloc_skb (LMC_PKT_BUF_SZ + 2);
             if (nsb) {
+                LMC_SKB_FREE(nsb, 1);
                 sc->lmc_rxq[i] = nsb;
                 nsb->dev = dev;
-                sc->lmc_rxring[i].buffer1 = virt_to_bus(skb_tail_pointer(nsb));
+                sc->lmc_rxring[i].buffer1 = virt_to_bus (nsb->tail);
             }
             sc->failed_recv_alloc = 1;
             goto skip_packet;
         }
         
-	sc->lmc_device->stats.rx_packets++;
-	sc->lmc_device->stats.rx_bytes += len;
+        dev->last_rx = jiffies;
+        sc->stats.rx_packets++;
+        sc->stats.rx_bytes += len;
 
         LMC_CONSOLE_LOG("recv", skb->data, len);
 
@@ -1599,13 +1858,14 @@ static int lmc_rx(struct net_device *dev)
              */
         give_it_anyways:
 
-            sc->lmc_rxq[i] = NULL;
+            sc->lmc_rxq[i] = 0x0;
             sc->lmc_rxring[i].buffer1 = 0x0;
 
             skb_put (skb, len);
             skb->protocol = lmc_proto_type(sc, skb);
-            skb_reset_mac_header(skb);
-            /* skb_reset_network_header(skb); */
+            skb->protocol = htons(ETH_P_WAN_PPP);
+            skb->mac.raw = skb->data;
+//            skb->nh.raw = skb->data;
             skb->dev = dev;
             lmc_proto_netif(sc, skb);
 
@@ -1614,9 +1874,10 @@ static int lmc_rx(struct net_device *dev)
              */
             nsb = dev_alloc_skb (LMC_PKT_BUF_SZ + 2);
             if (nsb) {
+                LMC_SKB_FREE(nsb, 1);
                 sc->lmc_rxq[i] = nsb;
                 nsb->dev = dev;
-                sc->lmc_rxring[i].buffer1 = virt_to_bus(skb_tail_pointer(nsb));
+                sc->lmc_rxring[i].buffer1 = virt_to_bus (nsb->tail);
                 /* Transferred to 21140 below */
             }
             else {
@@ -1628,7 +1889,7 @@ static int lmc_rx(struct net_device *dev)
                  * in which care we'll try to allocate the buffer
                  * again.  (once a second)
                  */
-		sc->extra_stats.rx_BuffAllocErr++;
+                sc->stats.rx_BuffAllocErr++;
                 LMC_EVENT_LOG(LMC_EVENT_RCVINT, stat, len);
                 sc->failed_recv_alloc = 1;
                 goto skip_out_of_mem;
@@ -1639,11 +1900,11 @@ static int lmc_rx(struct net_device *dev)
             if(!nsb) {
                 goto give_it_anyways;
             }
-            skb_copy_from_linear_data(skb, skb_put(nsb, len), len);
+            memcpy(skb_put(nsb, len), skb->data, len);
             
-            nsb->protocol = lmc_proto_type(sc, nsb);
-            skb_reset_mac_header(nsb);
-            /* skb_reset_network_header(nsb); */
+            nsb->protocol = lmc_proto_type(sc, skb);
+            nsb->mac.raw = nsb->data;
+//            nsb->nh.raw = nsb->data;
             nsb->dev = dev;
             lmc_proto_netif(sc, nsb);
         }
@@ -1663,14 +1924,16 @@ static int lmc_rx(struct net_device *dev)
      * descriptors with bogus packets
      *
     if (localLengthErrCnt > LMC_RXDESCS - 3) {
-	sc->extra_stats.rx_BadPktSurgeCnt++;
-	LMC_EVENT_LOG(LMC_EVENT_BADPKTSURGE, localLengthErrCnt,
-		      sc->extra_stats.rx_BadPktSurgeCnt);
+        sc->stats.rx_BadPktSurgeCnt++;
+        LMC_EVENT_LOG(LMC_EVENT_BADPKTSURGE,
+                      localLengthErrCnt,
+                      sc->stats.rx_BadPktSurgeCnt);
     } */
 
     /* save max count of receive descriptors serviced */
-    if (rxIntLoopCnt > sc->extra_stats.rxIntLoopCnt)
-	    sc->extra_stats.rxIntLoopCnt = rxIntLoopCnt; /* debug -baz */
+    if (rxIntLoopCnt > sc->stats.rxIntLoopCnt) {
+        sc->stats.rxIntLoopCnt = rxIntLoopCnt;	/* debug -baz */
+    }
 
 #ifdef DEBUG
     if (rxIntLoopCnt == 0)
@@ -1697,32 +1960,82 @@ skip_out_of_mem:
     return 0;
 }
 
-static struct net_device_stats *lmc_get_stats(struct net_device *dev)
+static struct net_device_stats *lmc_get_stats (struct net_device *dev) /*fold00*/
 {
-    lmc_softc_t *sc = dev_to_sc(dev);
-    unsigned long flags;
+    lmc_softc_t *sc;
+    LMC_SPIN_FLAGS;
 
     lmc_trace(dev, "lmc_get_stats in");
 
+    sc = dev->priv;
+
     spin_lock_irqsave(&sc->lmc_lock, flags);
 
-    sc->lmc_device->stats.rx_missed_errors += LMC_CSR_READ(sc, csr_missed_frames) & 0xffff;
+    sc->stats.rx_missed_errors += LMC_CSR_READ (sc, csr_missed_frames) & 0xffff;
 
     spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
     lmc_trace(dev, "lmc_get_stats out");
 
-    return &sc->lmc_device->stats;
+    return (struct net_device_stats *) &sc->stats;
 }
 
-static struct pci_driver lmc_driver = {
-	.name		= "lmc",
-	.id_table	= lmc_pci_tbl,
-	.probe		= lmc_init_one,
-	.remove		= lmc_remove_one,
-};
+#ifdef MODULE
 
-module_pci_driver(lmc_driver);
+int init_module (void) /*fold00*/
+{
+    printk ("lmc: module loaded\n");
+
+    /* Have lmc_probe search for all the cards, and allocate devices */
+    if (lmc_probe (NULL) < 0)
+        return -EIO;
+
+    return 0;
+}
+
+void cleanup_module (void) /*fold00*/
+{
+    struct net_device *dev, *next;
+    lmc_softc_t *sc;
+
+    /* we have no pointer to our devices, since they are all dynamically
+     * allocated.  So, here we loop through all the network devices
+     * looking for ours.  When found, dispose of them properly.
+     */
+
+    for (dev = Lmc_root_dev;
+         dev != NULL;
+         dev = next )
+    {
+
+        next = ((lmc_softc_t *) dev->priv)->next_module; /* get it now before we deallocate it */
+        printk ("%s: removing...\n", dev->name);
+
+        /* close the syncppp stuff, and release irq. Close is run on unreg net */
+        lmc_close (dev);
+	sc = dev->priv;
+        if (sc != NULL)
+            lmc_proto_detach(sc);
+
+        /* Remove the device from the linked list */
+        unregister_netdev (dev);
+
+        /* Let go of the io region */;
+        release_region (dev->base_addr, LMC_REG_RANGE);
+
+        /* free our allocated structures. */
+        kfree (dev->priv);
+        dev->priv = NULL;
+
+        kfree ((struct ppp_device *) dev);
+        dev = NULL;
+    }
+
+
+    Lmc_root_dev = NULL;
+    printk ("lmc module unloaded\n");
+}
+#endif
 
 unsigned lmc_mii_readreg (lmc_softc_t * const sc, unsigned devaddr, unsigned regno) /*fold00*/
 {
@@ -1850,12 +2163,13 @@ static void lmc_softreset (lmc_softc_t * const sc) /*fold00*/
         }
 
         skb->dev = sc->lmc_device;
+        LMC_SKB_FREE(skb, 1);
 
         /* owned by 21140 */
         sc->lmc_rxring[i].status = 0x80000000;
 
-        /* used to be PKT_BUF_SZ now uses skb since we lose some to head room */
-        sc->lmc_rxring[i].length = skb_tailroom(skb);
+        /* used to be PKT_BUF_SZ now uses skb since we loose some to head room */
+        sc->lmc_rxring[i].length = skb->end - skb->data;
 
         /* use to be tail which is dumb since you're thinking why write
          * to the end of the packj,et but since there's nothing there tail == data
@@ -1870,20 +2184,19 @@ static void lmc_softreset (lmc_softc_t * const sc) /*fold00*/
     /*
      * Sets end of ring
      */
-    if (i != 0) {
-        sc->lmc_rxring[i - 1].length |= 0x02000000; /* Set end of buffers flag */
-        sc->lmc_rxring[i - 1].buffer2 = virt_to_bus(&sc->lmc_rxring[0]); /* Point back to the start */
-    }
+    sc->lmc_rxring[i - 1].length |= 0x02000000; /* Set end of buffers flag */
+    sc->lmc_rxring[i - 1].buffer2 = virt_to_bus (&sc->lmc_rxring[0]); /* Point back to the start */
     LMC_CSR_WRITE (sc, csr_rxlist, virt_to_bus (sc->lmc_rxring)); /* write base address */
+
 
     /* Initialize the transmit rings and buffers */
     for (i = 0; i < LMC_TXDESCS; i++)
     {
         if (sc->lmc_txq[i] != NULL){		/* have buffer */
             dev_kfree_skb(sc->lmc_txq[i]);	/* free it */
-	    sc->lmc_device->stats.tx_dropped++;	/* We just dropped a packet */
+            sc->stats.tx_dropped++;      /* We just dropped a packet */
         }
-        sc->lmc_txq[i] = NULL;
+        sc->lmc_txq[i] = 0;
         sc->lmc_txring[i].status = 0x00000000;
         sc->lmc_txring[i].buffer2 = virt_to_bus (&sc->lmc_txring[i + 1]);
     }
@@ -1893,7 +2206,14 @@ static void lmc_softreset (lmc_softc_t * const sc) /*fold00*/
     lmc_trace(sc->lmc_device, "lmc_softreset out");
 }
 
-void lmc_gpio_mkinput(lmc_softc_t * const sc, u32 bits) /*fold00*/
+static int lmc_set_config(struct net_device *dev, struct ifmap *map) /*fold00*/
+{
+    lmc_trace(dev, "lmc_set_config in");
+    lmc_trace(dev, "lmc_set_config out");
+    return -EOPNOTSUPP;
+}
+
+void lmc_gpio_mkinput(lmc_softc_t * const sc, u_int32_t bits) /*fold00*/
 {
     lmc_trace(sc->lmc_device, "lmc_gpio_mkinput in");
     sc->lmc_gpio_io &= ~bits;
@@ -1901,7 +2221,7 @@ void lmc_gpio_mkinput(lmc_softc_t * const sc, u32 bits) /*fold00*/
     lmc_trace(sc->lmc_device, "lmc_gpio_mkinput out");
 }
 
-void lmc_gpio_mkoutput(lmc_softc_t * const sc, u32 bits) /*fold00*/
+void lmc_gpio_mkoutput(lmc_softc_t * const sc, u_int32_t bits) /*fold00*/
 {
     lmc_trace(sc->lmc_device, "lmc_gpio_mkoutput in");
     sc->lmc_gpio_io |= bits;
@@ -1909,7 +2229,7 @@ void lmc_gpio_mkoutput(lmc_softc_t * const sc, u32 bits) /*fold00*/
     lmc_trace(sc->lmc_device, "lmc_gpio_mkoutput out");
 }
 
-void lmc_led_on(lmc_softc_t * const sc, u32 led) /*fold00*/
+void lmc_led_on(lmc_softc_t * const sc, u_int32_t led) /*fold00*/
 {
     lmc_trace(sc->lmc_device, "lmc_led_on in");
     if((~sc->lmc_miireg16) & led){ /* Already on! */
@@ -1922,7 +2242,7 @@ void lmc_led_on(lmc_softc_t * const sc, u32 led) /*fold00*/
     lmc_trace(sc->lmc_device, "lmc_led_on out");
 }
 
-void lmc_led_off(lmc_softc_t * const sc, u32 led) /*fold00*/
+void lmc_led_off(lmc_softc_t * const sc, u_int32_t led) /*fold00*/
 {
     lmc_trace(sc->lmc_device, "lmc_led_off in");
     if(sc->lmc_miireg16 & led){ /* Already set don't do anything */
@@ -1972,13 +2292,13 @@ static void lmc_reset(lmc_softc_t * const sc) /*fold00*/
      */
     sc->lmc_media->init(sc);
 
-    sc->extra_stats.resetCount++;
+    sc->stats.resetCount++;
     lmc_trace(sc->lmc_device, "lmc_reset out");
 }
 
 static void lmc_dec_reset(lmc_softc_t * const sc) /*fold00*/
 {
-    u32 val;
+    u_int32_t val;
     lmc_trace(sc->lmc_device, "lmc_dec_reset in");
 
     /*
@@ -2062,21 +2382,24 @@ static void lmc_initcsrs(lmc_softc_t * const sc, lmc_csrptr_t csr_base, /*fold00
     lmc_trace(sc->lmc_device, "lmc_initcsrs out");
 }
 
-static void lmc_driver_timeout(struct net_device *dev)
-{
-    lmc_softc_t *sc = dev_to_sc(dev);
+#if LINUX_VERSION_CODE >= 0x20363
+static void lmc_driver_timeout(struct net_device *dev) { /*fold00*/
+    lmc_softc_t *sc;
     u32 csr6;
-    unsigned long flags;
+    LMC_SPIN_FLAGS;
 
     lmc_trace(dev, "lmc_driver_timeout in");
+
+    sc = dev->priv;
 
     spin_lock_irqsave(&sc->lmc_lock, flags);
 
     printk("%s: Xmitter busy|\n", dev->name);
 
-    sc->extra_stats.tx_tbusy_calls++;
-    if (jiffies - dev_trans_start(dev) < TX_TIMEOUT)
-	    goto bug_out;
+    sc->stats.tx_tbusy_calls++ ;
+    if (jiffies - dev->trans_start < TX_TIMEOUT) {
+        goto bug_out;
+    }
 
     /*
      * Chip seems to have locked up
@@ -2087,7 +2410,7 @@ static void lmc_driver_timeout(struct net_device *dev)
 
     LMC_EVENT_LOG(LMC_EVENT_XMTPRCTMO,
                   LMC_CSR_READ (sc, csr_status),
-		  sc->extra_stats.tx_ProcTimeout);
+                  sc->stats.tx_ProcTimeout);
 
     lmc_running_reset (dev);
 
@@ -2104,16 +2427,22 @@ static void lmc_driver_timeout(struct net_device *dev)
     /* immediate transmit */
     LMC_CSR_WRITE (sc, csr_txpoll, 0);
 
-    sc->lmc_device->stats.tx_errors++;
-    sc->extra_stats.tx_ProcTimeout++; /* -baz */
+    sc->stats.tx_errors++;
+    sc->stats.tx_ProcTimeout++;	/* -baz */
 
-    netif_trans_update(dev); /* prevent tx timeout */
+    dev->trans_start = jiffies;
 
 bug_out:
 
     spin_unlock_irqrestore(&sc->lmc_lock, flags);
 
-    lmc_trace(dev, "lmc_driver_timeout out");
+    lmc_trace(dev, "lmc_driver_timout out");
 
 
 }
+
+int lmc_setup(void) { /*FOLD00*/
+   return lmc_probe(NULL);
+}
+
+#endif

@@ -1,9 +1,8 @@
 /*
  *	X.25 Packet Layer release 002
  *
- *	This is ALPHA test software. This code may break your machine,
- *	randomly fail to work with new releases, misbehave and/or generally
- *	screw up. It might even work.
+ *	This is ALPHA test software. This code may break your machine, randomly fail to work with new 
+ *	releases, misbehave and/or generally screw up. It might even work. 
  *
  *	This code REQUIRES 2.1.15 or higher
  *
@@ -16,118 +15,126 @@
  *	History
  *	X.25 001	Jonathan Naylor	  Started coding.
  *	X.25 002	Jonathan Naylor	  New timer architecture.
- *	mar/20/00	Daniela Squassoni Disabling/enabling of facilities
+ *	mar/20/00	Daniela Squassoni Disabling/enabling of facilities 
  *					  negotiation.
  *	2000-09-04	Henner Eisen	  dev_hold() / dev_put() for x25_neigh.
  */
 
-#define pr_fmt(fmt) "X25: " fmt
-
+#include <linux/errno.h>
+#include <linux/types.h>
+#include <linux/socket.h>
+#include <linux/in.h>
 #include <linux/kernel.h>
-#include <linux/jiffies.h>
+#include <linux/sched.h>
 #include <linux/timer.h>
-#include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/sockios.h>
+#include <linux/net.h>
+#include <linux/inet.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
+#include <net/sock.h>
+#include <asm/segment.h>
+#include <asm/system.h>
 #include <asm/uaccess.h>
+#include <linux/fcntl.h>
+#include <linux/mm.h>
+#include <linux/interrupt.h>
 #include <linux/init.h>
 #include <net/x25.h>
 
-LIST_HEAD(x25_neigh_list);
-DEFINE_RWLOCK(x25_neigh_list_lock);
+static struct x25_neigh *x25_neigh_list /* = NULL initially */;
 
 static void x25_t20timer_expiry(unsigned long);
-
-static void x25_transmit_restart_confirmation(struct x25_neigh *nb);
-static void x25_transmit_restart_request(struct x25_neigh *nb);
 
 /*
  *	Linux set/reset timer routines
  */
-static inline void x25_start_t20timer(struct x25_neigh *nb)
+static void x25_start_t20timer(struct x25_neigh *neigh)
 {
-	mod_timer(&nb->t20timer, jiffies + nb->t20);
+	del_timer(&neigh->t20timer);
+
+	neigh->t20timer.data     = (unsigned long)neigh;
+	neigh->t20timer.function = &x25_t20timer_expiry;
+	neigh->t20timer.expires  = jiffies + neigh->t20;
+
+	add_timer(&neigh->t20timer);
 }
 
 static void x25_t20timer_expiry(unsigned long param)
 {
-	struct x25_neigh *nb = (struct x25_neigh *)param;
+	struct x25_neigh *neigh = (struct x25_neigh *)param;
 
-	x25_transmit_restart_request(nb);
+	x25_transmit_restart_request(neigh);
 
-	x25_start_t20timer(nb);
+	x25_start_t20timer(neigh);
 }
 
-static inline void x25_stop_t20timer(struct x25_neigh *nb)
+static void x25_stop_t20timer(struct x25_neigh *neigh)
 {
-	del_timer(&nb->t20timer);
+	del_timer(&neigh->t20timer);
 }
 
-static inline int x25_t20timer_pending(struct x25_neigh *nb)
+static int x25_t20timer_pending(struct x25_neigh *neigh)
 {
-	return timer_pending(&nb->t20timer);
+	return timer_pending(&neigh->t20timer);
 }
 
 /*
  *	This handles all restart and diagnostic frames.
  */
-void x25_link_control(struct sk_buff *skb, struct x25_neigh *nb,
-		      unsigned short frametype)
+void x25_link_control(struct sk_buff *skb, struct x25_neigh *neigh, unsigned short frametype)
 {
 	struct sk_buff *skbn;
 	int confirm;
 
 	switch (frametype) {
-	case X25_RESTART_REQUEST:
-		confirm = !x25_t20timer_pending(nb);
-		x25_stop_t20timer(nb);
-		nb->state = X25_LINK_STATE_3;
-		if (confirm)
-			x25_transmit_restart_confirmation(nb);
-		break;
-
-	case X25_RESTART_CONFIRMATION:
-		x25_stop_t20timer(nb);
-		nb->state = X25_LINK_STATE_3;
-		break;
-
-	case X25_DIAGNOSTIC:
-		if (!pskb_may_pull(skb, X25_STD_MIN_LEN + 4))
+		case X25_RESTART_REQUEST:
+			confirm = !x25_t20timer_pending(neigh);
+			x25_stop_t20timer(neigh);
+			neigh->state = X25_LINK_STATE_3;
+			if (confirm) x25_transmit_restart_confirmation(neigh);
 			break;
 
-		pr_warn("diagnostic #%d - %02X %02X %02X\n",
-		       skb->data[3], skb->data[4],
-		       skb->data[5], skb->data[6]);
-		break;
+		case X25_RESTART_CONFIRMATION:
+			x25_stop_t20timer(neigh);
+			neigh->state = X25_LINK_STATE_3;
+			break;
 
-	default:
-		pr_warn("received unknown %02X with LCI 000\n",
-		       frametype);
-		break;
+		case X25_DIAGNOSTIC:
+			printk(KERN_WARNING "x25: diagnostic #%d - %02X %02X %02X\n", skb->data[3], skb->data[4], skb->data[5], skb->data[6]);
+			break;
+			
+		default:
+			printk(KERN_WARNING "x25: received unknown %02X with LCI 000\n", frametype);
+			break;
 	}
 
-	if (nb->state == X25_LINK_STATE_3)
-		while ((skbn = skb_dequeue(&nb->queue)) != NULL)
-			x25_send_frame(skbn, nb);
+	if (neigh->state == X25_LINK_STATE_3) {
+		while ((skbn = skb_dequeue(&neigh->queue)) != NULL)
+			x25_send_frame(skbn, neigh);
+	}
 }
 
 /*
  *	This routine is called when a Restart Request is needed
  */
-static void x25_transmit_restart_request(struct x25_neigh *nb)
+void x25_transmit_restart_request(struct x25_neigh *neigh)
 {
+	struct sk_buff *skb;
 	unsigned char *dptr;
-	int len = X25_MAX_L2_LEN + X25_STD_MIN_LEN + 2;
-	struct sk_buff *skb = alloc_skb(len, GFP_ATOMIC);
+	int len;
 
-	if (!skb)
+	len = X25_MAX_L2_LEN + X25_STD_MIN_LEN + 2;
+
+	if ((skb = alloc_skb(len, GFP_ATOMIC)) == NULL)
 		return;
 
 	skb_reserve(skb, X25_MAX_L2_LEN);
 
 	dptr = skb_put(skb, X25_STD_MIN_LEN + 2);
 
-	*dptr++ = nb->extended ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
+	*dptr++ = (neigh->extended) ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
 	*dptr++ = 0x00;
 	*dptr++ = X25_RESTART_REQUEST;
 	*dptr++ = 0x00;
@@ -135,97 +142,126 @@ static void x25_transmit_restart_request(struct x25_neigh *nb)
 
 	skb->sk = NULL;
 
-	x25_send_frame(skb, nb);
+	x25_send_frame(skb, neigh);
 }
 
 /*
  * This routine is called when a Restart Confirmation is needed
  */
-static void x25_transmit_restart_confirmation(struct x25_neigh *nb)
+void x25_transmit_restart_confirmation(struct x25_neigh *neigh)
 {
+	struct sk_buff *skb;
 	unsigned char *dptr;
-	int len = X25_MAX_L2_LEN + X25_STD_MIN_LEN;
-	struct sk_buff *skb = alloc_skb(len, GFP_ATOMIC);
+	int len;
 
-	if (!skb)
+	len = X25_MAX_L2_LEN + X25_STD_MIN_LEN;
+
+	if ((skb = alloc_skb(len, GFP_ATOMIC)) == NULL)
 		return;
 
 	skb_reserve(skb, X25_MAX_L2_LEN);
 
 	dptr = skb_put(skb, X25_STD_MIN_LEN);
 
-	*dptr++ = nb->extended ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
+	*dptr++ = (neigh->extended) ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
 	*dptr++ = 0x00;
 	*dptr++ = X25_RESTART_CONFIRMATION;
 
 	skb->sk = NULL;
 
-	x25_send_frame(skb, nb);
+	x25_send_frame(skb, neigh);
+}
+
+/*
+ * This routine is called when a Diagnostic is required.
+ */
+void x25_transmit_diagnostic(struct x25_neigh *neigh, unsigned char diag)
+{
+	struct sk_buff *skb;
+	unsigned char *dptr;
+	int len;
+
+	len = X25_MAX_L2_LEN + X25_STD_MIN_LEN + 1;
+
+	if ((skb = alloc_skb(len, GFP_ATOMIC)) == NULL)
+		return;
+
+	skb_reserve(skb, X25_MAX_L2_LEN);
+
+	dptr = skb_put(skb, X25_STD_MIN_LEN + 1);
+
+	*dptr++ = (neigh->extended) ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
+	*dptr++ = 0x00;
+	*dptr++ = X25_DIAGNOSTIC;
+	*dptr++ = diag;
+
+	skb->sk = NULL;
+
+	x25_send_frame(skb, neigh);
 }
 
 /*
  *	This routine is called when a Clear Request is needed outside of the context
  *	of a connected socket.
  */
-void x25_transmit_clear_request(struct x25_neigh *nb, unsigned int lci,
-				unsigned char cause)
+void x25_transmit_clear_request(struct x25_neigh *neigh, unsigned int lci, unsigned char cause)
 {
+	struct sk_buff *skb;
 	unsigned char *dptr;
-	int len = X25_MAX_L2_LEN + X25_STD_MIN_LEN + 2;
-	struct sk_buff *skb = alloc_skb(len, GFP_ATOMIC);
+	int len;
 
-	if (!skb)
+	len = X25_MAX_L2_LEN + X25_STD_MIN_LEN + 2;
+
+	if ((skb = alloc_skb(len, GFP_ATOMIC)) == NULL)
 		return;
 
 	skb_reserve(skb, X25_MAX_L2_LEN);
 
 	dptr = skb_put(skb, X25_STD_MIN_LEN + 2);
 
-	*dptr++ = ((lci >> 8) & 0x0F) | (nb->extended ?
-					 X25_GFI_EXTSEQ :
-					 X25_GFI_STDSEQ);
-	*dptr++ = (lci >> 0) & 0xFF;
+	*dptr++ = ((lci >> 8) & 0x0F) | (neigh->extended) ? X25_GFI_EXTSEQ : X25_GFI_STDSEQ;
+	*dptr++ = ((lci >> 0) & 0xFF);
 	*dptr++ = X25_CLEAR_REQUEST;
 	*dptr++ = cause;
 	*dptr++ = 0x00;
 
 	skb->sk = NULL;
 
-	x25_send_frame(skb, nb);
+	x25_send_frame(skb, neigh);
 }
 
-void x25_transmit_link(struct sk_buff *skb, struct x25_neigh *nb)
+void x25_transmit_link(struct sk_buff *skb, struct x25_neigh *neigh)
 {
-	switch (nb->state) {
-	case X25_LINK_STATE_0:
-		skb_queue_tail(&nb->queue, skb);
-		nb->state = X25_LINK_STATE_1;
-		x25_establish_link(nb);
-		break;
-	case X25_LINK_STATE_1:
-	case X25_LINK_STATE_2:
-		skb_queue_tail(&nb->queue, skb);
-		break;
-	case X25_LINK_STATE_3:
-		x25_send_frame(skb, nb);
-		break;
+	switch (neigh->state) {
+		case X25_LINK_STATE_0:
+			skb_queue_tail(&neigh->queue, skb);
+			neigh->state = X25_LINK_STATE_1;
+			x25_establish_link(neigh);
+			break;
+		case X25_LINK_STATE_1:
+		case X25_LINK_STATE_2:
+			skb_queue_tail(&neigh->queue, skb);
+			break;
+		case X25_LINK_STATE_3:
+			x25_send_frame(skb, neigh);
+			break;
 	}
 }
 
 /*
  *	Called when the link layer has become established.
  */
-void x25_link_established(struct x25_neigh *nb)
+void x25_link_established(struct x25_neigh *neigh)
 {
-	switch (nb->state) {
-	case X25_LINK_STATE_0:
-		nb->state = X25_LINK_STATE_2;
-		break;
-	case X25_LINK_STATE_1:
-		x25_transmit_restart_request(nb);
-		nb->state = X25_LINK_STATE_2;
-		x25_start_t20timer(nb);
-		break;
+	switch (neigh->state) {
+		case X25_LINK_STATE_0:
+			neigh->state = X25_LINK_STATE_2;
+			break;
+		case X25_LINK_STATE_1:
+			x25_transmit_restart_request(neigh);
+			neigh->state = X25_LINK_STATE_2;
+			x25_start_t20timer(neigh);
+			break;
 	}
 }
 
@@ -234,11 +270,11 @@ void x25_link_established(struct x25_neigh *nb)
  *	request has failed.
  */
 
-void x25_link_terminated(struct x25_neigh *nb)
+void x25_link_terminated(struct x25_neigh *neigh)
 {
-	nb->state = X25_LINK_STATE_0;
+	neigh->state = X25_LINK_STATE_0;
 	/* Out of order: clear existing virtual calls (X.25 03/93 4.6.3) */
-	x25_kill_by_neigh(nb);
+	x25_kill_by_neigh(neigh);
 }
 
 /*
@@ -246,49 +282,59 @@ void x25_link_terminated(struct x25_neigh *nb)
  */
 void x25_link_device_up(struct net_device *dev)
 {
-	struct x25_neigh *nb = kmalloc(sizeof(*nb), GFP_ATOMIC);
+	struct x25_neigh *x25_neigh;
+	unsigned long flags;
 
-	if (!nb)
+	if ((x25_neigh = kmalloc(sizeof(*x25_neigh), GFP_ATOMIC)) == NULL)
 		return;
 
-	skb_queue_head_init(&nb->queue);
-	setup_timer(&nb->t20timer, x25_t20timer_expiry, (unsigned long)nb);
+	skb_queue_head_init(&x25_neigh->queue);
+
+	init_timer(&x25_neigh->t20timer);
 
 	dev_hold(dev);
-	nb->dev      = dev;
-	nb->state    = X25_LINK_STATE_0;
-	nb->extended = 0;
-	/*
-	 * Enables negotiation
-	 */
-	nb->global_facil_mask = X25_MASK_REVERSE |
-				       X25_MASK_THROUGHPUT |
-				       X25_MASK_PACKET_SIZE |
-				       X25_MASK_WINDOW_SIZE;
-	nb->t20      = sysctl_x25_restart_request_timeout;
-	atomic_set(&nb->refcnt, 1);
+	x25_neigh->dev      = dev;
+	x25_neigh->state    = X25_LINK_STATE_0;
+	x25_neigh->extended = 0;
+	x25_neigh->global_facil_mask = (X25_MASK_REVERSE | X25_MASK_THROUGHPUT | X25_MASK_PACKET_SIZE | X25_MASK_WINDOW_SIZE); /* enables negotiation */
+	x25_neigh->t20      = sysctl_x25_restart_request_timeout;
 
-	write_lock_bh(&x25_neigh_list_lock);
-	list_add(&nb->node, &x25_neigh_list);
-	write_unlock_bh(&x25_neigh_list_lock);
+	save_flags(flags); cli();
+	x25_neigh->next = x25_neigh_list;
+	x25_neigh_list  = x25_neigh;
+	restore_flags(flags);
 }
 
-/**
- *	__x25_remove_neigh - remove neighbour from x25_neigh_list
- *	@nb - neigh to remove
- *
- *	Remove neighbour from x25_neigh_list. If it was there.
- *	Caller must hold x25_neigh_list_lock.
- */
-static void __x25_remove_neigh(struct x25_neigh *nb)
+static void x25_remove_neigh(struct x25_neigh *x25_neigh)
 {
-	skb_queue_purge(&nb->queue);
-	x25_stop_t20timer(nb);
+	struct x25_neigh *s;
+	unsigned long flags;
 
-	if (nb->node.next) {
-		list_del(&nb->node);
-		x25_neigh_put(nb);
+	skb_queue_purge(&x25_neigh->queue);
+
+	x25_stop_t20timer(x25_neigh);
+
+	save_flags(flags); cli();
+
+	if ((s = x25_neigh_list) == x25_neigh) {
+		x25_neigh_list = x25_neigh->next;
+		restore_flags(flags);
+		kfree(x25_neigh);
+		return;
 	}
+
+	while (s != NULL && s->next != NULL) {
+		if (s->next == x25_neigh) {
+			s->next = x25_neigh->next;
+			restore_flags(flags);
+			kfree(x25_neigh);
+			return;
+		}
+
+		s = s->next;
+	}
+
+	restore_flags(flags);
 }
 
 /*
@@ -296,21 +342,17 @@ static void __x25_remove_neigh(struct x25_neigh *nb)
  */
 void x25_link_device_down(struct net_device *dev)
 {
-	struct x25_neigh *nb;
-	struct list_head *entry, *tmp;
+	struct x25_neigh *neigh, *x25_neigh = x25_neigh_list;
 
-	write_lock_bh(&x25_neigh_list_lock);
+	while (x25_neigh != NULL) {
+		neigh     = x25_neigh;
+		x25_neigh = x25_neigh->next;
 
-	list_for_each_safe(entry, tmp, &x25_neigh_list) {
-		nb = list_entry(entry, struct x25_neigh, node);
-
-		if (nb->dev == dev) {
-			__x25_remove_neigh(nb);
+		if (neigh->dev == dev){
+			x25_remove_neigh(neigh);
 			dev_put(dev);
 		}
 	}
-
-	write_unlock_bh(&x25_neigh_list_lock);
 }
 
 /*
@@ -318,74 +360,63 @@ void x25_link_device_down(struct net_device *dev)
  */
 struct x25_neigh *x25_get_neigh(struct net_device *dev)
 {
-	struct x25_neigh *nb, *use = NULL;
-	struct list_head *entry;
+	struct x25_neigh *x25_neigh;
 
-	read_lock_bh(&x25_neigh_list_lock);
-	list_for_each(entry, &x25_neigh_list) {
-		nb = list_entry(entry, struct x25_neigh, node);
+	for (x25_neigh = x25_neigh_list; x25_neigh != NULL; x25_neigh = x25_neigh->next)
+		if (x25_neigh->dev == dev)
+			return x25_neigh;
 
-		if (nb->dev == dev) {
-			use = nb;
-			break;
-		}
-	}
-
-	if (use)
-		x25_neigh_hold(use);
-	read_unlock_bh(&x25_neigh_list_lock);
-	return use;
+	return NULL;
 }
 
 /*
  *	Handle the ioctls that control the subscription functions.
  */
-int x25_subscr_ioctl(unsigned int cmd, void __user *arg)
+int x25_subscr_ioctl(unsigned int cmd, void *arg)
 {
 	struct x25_subscrip_struct x25_subscr;
-	struct x25_neigh *nb;
+	struct x25_neigh *x25_neigh;
 	struct net_device *dev;
-	int rc = -EINVAL;
 
-	if (cmd != SIOCX25GSUBSCRIP && cmd != SIOCX25SSUBSCRIP)
-		goto out;
+	switch (cmd) {
 
-	rc = -EFAULT;
-	if (copy_from_user(&x25_subscr, arg, sizeof(x25_subscr)))
-		goto out;
+		case SIOCX25GSUBSCRIP:
+			if (copy_from_user(&x25_subscr, arg, sizeof(struct x25_subscrip_struct)))
+				return -EFAULT;
+			if ((dev = x25_dev_get(x25_subscr.device)) == NULL)
+				return -EINVAL;
+			if ((x25_neigh = x25_get_neigh(dev)) == NULL) {
+				dev_put(dev);
+				return -EINVAL;
+			}
+			dev_put(dev);
+			x25_subscr.extended = x25_neigh->extended;
+			x25_subscr.global_facil_mask = x25_neigh->global_facil_mask;
+			if (copy_to_user(arg, &x25_subscr, sizeof(struct x25_subscrip_struct)))
+				return -EFAULT;
+			break;
 
-	rc = -EINVAL;
-	if ((dev = x25_dev_get(x25_subscr.device)) == NULL)
-		goto out;
+		case SIOCX25SSUBSCRIP:
+			if (copy_from_user(&x25_subscr, arg, sizeof(struct x25_subscrip_struct)))
+				return -EFAULT;
+			if ((dev = x25_dev_get(x25_subscr.device)) == NULL)
+				return -EINVAL;
+			if ((x25_neigh = x25_get_neigh(dev)) == NULL) {
+				dev_put(dev);
+				return -EINVAL;
+			}
+			dev_put(dev);
+			if (x25_subscr.extended != 0 && x25_subscr.extended != 1)
+				return -EINVAL;
+			x25_neigh->extended = x25_subscr.extended;
+			x25_neigh->global_facil_mask = x25_subscr.global_facil_mask;
+			break;
 
-	if ((nb = x25_get_neigh(dev)) == NULL)
-		goto out_dev_put;
-
-	dev_put(dev);
-
-	if (cmd == SIOCX25GSUBSCRIP) {
-		read_lock_bh(&x25_neigh_list_lock);
-		x25_subscr.extended	     = nb->extended;
-		x25_subscr.global_facil_mask = nb->global_facil_mask;
-		read_unlock_bh(&x25_neigh_list_lock);
-		rc = copy_to_user(arg, &x25_subscr,
-				  sizeof(x25_subscr)) ? -EFAULT : 0;
-	} else {
-		rc = -EINVAL;
-		if (!(x25_subscr.extended && x25_subscr.extended != 1)) {
-			rc = 0;
-			write_lock_bh(&x25_neigh_list_lock);
-			nb->extended	     = x25_subscr.extended;
-			nb->global_facil_mask = x25_subscr.global_facil_mask;
-			write_unlock_bh(&x25_neigh_list_lock);
-		}
+		default:
+			return -EINVAL;
 	}
-	x25_neigh_put(nb);
-out:
-	return rc;
-out_dev_put:
-	dev_put(dev);
-	goto out;
+
+	return 0;
 }
 
 
@@ -394,18 +425,12 @@ out_dev_put:
  */
 void __exit x25_link_free(void)
 {
-	struct x25_neigh *nb;
-	struct list_head *entry, *tmp;
+	struct x25_neigh *neigh, *x25_neigh = x25_neigh_list;
 
-	write_lock_bh(&x25_neigh_list_lock);
+	while (x25_neigh != NULL) {
+		neigh     = x25_neigh;
+		x25_neigh = x25_neigh->next;
 
-	list_for_each_safe(entry, tmp, &x25_neigh_list) {
-		struct net_device *dev;
-
-		nb = list_entry(entry, struct x25_neigh, node);
-		dev = nb->dev;
-		__x25_remove_neigh(nb);
-		dev_put(dev);
+		x25_remove_neigh(neigh);
 	}
-	write_unlock_bh(&x25_neigh_list_lock);
 }

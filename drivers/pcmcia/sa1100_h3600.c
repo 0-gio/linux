@@ -2,163 +2,203 @@
  * drivers/pcmcia/sa1100_h3600.c
  *
  * PCMCIA implementation routines for H3600
- *
+ * All true functionality is shuttled off to the
+ * pcmcia implementation for the current sleeve
  */
+#include <linux/config.h>
 #include <linux/module.h>
-#include <linux/kernel.h>
-#include <linux/device.h>
-#include <linux/interrupt.h>
 #include <linux/init.h>
-#include <linux/delay.h>
-#include <linux/gpio.h>
+#include <linux/kernel.h>
+#include <linux/sched.h>
+#include <linux/i2c.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/irq.h>
-#include <asm/mach-types.h>
-#include <mach/h3xxx.h>
+#include <asm/io.h>
+#include <asm/arch/pcmcia.h>
+#include <asm/arch/h3600-sleeve.h>
 
-#include "sa1100_generic.h"
+static struct pcmcia_init  sa1100_h3600_pcmcia_init;       // Store the interrupt handler
+struct pcmcia_low_level   *sa1100_h3600_pcmcia_ops = NULL; // Initialize with no sleeve
 
-static int h3600_pcmcia_hw_init(struct soc_pcmcia_socket *skt)
+/* Forward declaractions */
+int sa1100_h3600_common_pcmcia_get_irq_info( struct pcmcia_irq_info *info );
+
+/***********************************************/
+/* Stub routines called by the PCMCIA device.  */
+/***********************************************/
+
+static int h3600_pcmcia_init(struct pcmcia_init *init)
 {
-	int err;
+	sa1100_h3600_pcmcia_init = *init;
 
-	switch (skt->nr) {
-	case 0:
-		skt->stat[SOC_STAT_CD].gpio = H3XXX_GPIO_PCMCIA_CD0;
-		skt->stat[SOC_STAT_CD].name = "PCMCIA CD0";
-		skt->stat[SOC_STAT_RDY].gpio = H3XXX_GPIO_PCMCIA_IRQ0;
-		skt->stat[SOC_STAT_RDY].name = "PCMCIA IRQ0";
+	if ( sa1100_h3600_pcmcia_ops != NULL
+	     && sa1100_h3600_pcmcia_ops->init != NULL
+	     && init->handler != NULL )
+		return sa1100_h3600_pcmcia_ops->init( init );
 
-		err = gpio_request(H3XXX_EGPIO_OPT_NVRAM_ON, "OPT NVRAM ON");
-		if (err)
-			goto err01;
-		err = gpio_direction_output(H3XXX_EGPIO_OPT_NVRAM_ON, 0);
-		if (err)
-			goto err03;
-		err = gpio_request(H3XXX_EGPIO_OPT_ON, "OPT ON");
-		if (err)
-			goto err03;
-		err = gpio_direction_output(H3XXX_EGPIO_OPT_ON, 0);
-		if (err)
-			goto err04;
-		err = gpio_request(H3XXX_EGPIO_OPT_RESET, "OPT RESET");
-		if (err)
-			goto err04;
-		err = gpio_direction_output(H3XXX_EGPIO_OPT_RESET, 0);
-		if (err)
-			goto err05;
-		err = gpio_request(H3XXX_EGPIO_CARD_RESET, "PCMCIA CARD RESET");
-		if (err)
-			goto err05;
-		err = gpio_direction_output(H3XXX_EGPIO_CARD_RESET, 0);
-		if (err)
-			goto err06;
-		break;
-	case 1:
-		skt->stat[SOC_STAT_CD].gpio = H3XXX_GPIO_PCMCIA_CD1;
-		skt->stat[SOC_STAT_CD].name = "PCMCIA CD1";
-		skt->stat[SOC_STAT_RDY].gpio = H3XXX_GPIO_PCMCIA_IRQ1;
-		skt->stat[SOC_STAT_RDY].name = "PCMCIA IRQ1";
-		break;
-	}
-	return 0;
-
-err06:	gpio_free(H3XXX_EGPIO_CARD_RESET);
-err05:	gpio_free(H3XXX_EGPIO_OPT_RESET);
-err04:	gpio_free(H3XXX_EGPIO_OPT_ON);
-err03:	gpio_free(H3XXX_EGPIO_OPT_NVRAM_ON);
-err01:	gpio_free(H3XXX_GPIO_PCMCIA_IRQ0);
-	return err;
+	return 2;   /* Return by default */
 }
 
-static void h3600_pcmcia_hw_shutdown(struct soc_pcmcia_socket *skt)
+static int h3600_pcmcia_shutdown(void)
 {
-	switch (skt->nr) {
-	case 0:
-		/* Disable CF bus: */
-		gpio_set_value(H3XXX_EGPIO_OPT_NVRAM_ON, 0);
-		gpio_set_value(H3XXX_EGPIO_OPT_ON, 0);
-		gpio_set_value(H3XXX_EGPIO_OPT_RESET, 1);
+	if ( sa1100_h3600_pcmcia_ops != NULL 
+	     && sa1100_h3600_pcmcia_ops->shutdown != NULL )
+		sa1100_h3600_pcmcia_ops->shutdown();
 
-		gpio_free(H3XXX_EGPIO_CARD_RESET);
-		gpio_free(H3XXX_EGPIO_OPT_RESET);
-		gpio_free(H3XXX_EGPIO_OPT_ON);
-		gpio_free(H3XXX_EGPIO_OPT_NVRAM_ON);
-		break;
-	case 1:
-		break;
-	}
+	return 0;   /* Not examined */
 }
 
-static void
-h3600_pcmcia_socket_state(struct soc_pcmcia_socket *skt, struct pcmcia_state *state)
+static int h3600_pcmcia_socket_state(struct pcmcia_state_array *state_array)
 {
-	state->bvd1 = 0;
-	state->bvd2 = 0;
-	state->vs_3v = 0;
-	state->vs_Xv = 0;
-}
+	if ( sa1100_h3600_pcmcia_ops != NULL 
+	     && sa1100_h3600_pcmcia_ops->socket_state != NULL )
+		return sa1100_h3600_pcmcia_ops->socket_state( state_array );
 
-static int
-h3600_pcmcia_configure_socket(struct soc_pcmcia_socket *skt, const socket_state_t *state)
-{
-	if (state->Vcc != 0 && state->Vcc != 33 && state->Vcc != 50) {
-		printk(KERN_ERR "h3600_pcmcia: unrecognized Vcc %u.%uV\n",
-		       state->Vcc / 10, state->Vcc % 10);
+	/* Default actions */
+        if ( state_array->size < 2 ) 
 		return -1;
-	}
 
-	gpio_set_value(H3XXX_EGPIO_CARD_RESET, !!(state->flags & SS_RESET));
-
-	/* Silently ignore Vpp, output enable, speaker enable. */
-
+        memset(state_array->state, 0, (state_array->size)*sizeof(struct pcmcia_state));
 	return 0;
 }
 
-static void h3600_pcmcia_socket_init(struct soc_pcmcia_socket *skt)
+static int h3600_pcmcia_get_irq_info(struct pcmcia_irq_info *info)
 {
-	/* Enable CF bus: */
-	gpio_set_value(H3XXX_EGPIO_OPT_NVRAM_ON, 1);
-	gpio_set_value(H3XXX_EGPIO_OPT_ON, 1);
-	gpio_set_value(H3XXX_EGPIO_OPT_RESET, 0);
+	if ( sa1100_h3600_pcmcia_ops != NULL 
+	     && sa1100_h3600_pcmcia_ops->get_irq_info != NULL )
+		return sa1100_h3600_pcmcia_ops->get_irq_info( info );
 
-	msleep(10);
+	return
+		sa1100_h3600_common_pcmcia_get_irq_info( info );
 }
 
-static void h3600_pcmcia_socket_suspend(struct soc_pcmcia_socket *skt)
+static int h3600_pcmcia_configure_socket(const struct pcmcia_configure *configure)
 {
-	/*
-	 * FIXME:  This doesn't fit well.  We don't have the mechanism in
-	 * the generic PCMCIA layer to deal with the idea of two sockets
-	 * on one bus.  We rely on the cs.c behaviour shutting down
-	 * socket 0 then socket 1.
-	 */
-	if (skt->nr == 1) {
-		gpio_set_value(H3XXX_EGPIO_OPT_ON, 0);
-		gpio_set_value(H3XXX_EGPIO_OPT_NVRAM_ON, 0);
-		/* hmm, does this suck power? */
-		gpio_set_value(H3XXX_EGPIO_OPT_RESET, 1);
-	}
+	if ( sa1100_h3600_pcmcia_ops != NULL 
+	     && sa1100_h3600_pcmcia_ops->configure_socket != NULL )
+		return sa1100_h3600_pcmcia_ops->configure_socket( configure );
+
+        return 0;
 }
 
 struct pcmcia_low_level h3600_pcmcia_ops = { 
-	.owner			= THIS_MODULE,
-	.hw_init		= h3600_pcmcia_hw_init,
-	.hw_shutdown		= h3600_pcmcia_hw_shutdown,
-	.socket_state		= h3600_pcmcia_socket_state,
-	.configure_socket	= h3600_pcmcia_configure_socket,
-
-	.socket_init		= h3600_pcmcia_socket_init,
-	.socket_suspend		= h3600_pcmcia_socket_suspend,
+        h3600_pcmcia_init,
+        h3600_pcmcia_shutdown,
+        h3600_pcmcia_socket_state,
+        h3600_pcmcia_get_irq_info,
+        h3600_pcmcia_configure_socket
 };
 
-int pcmcia_h3600_init(struct device *dev)
+/****************************************************/
+/*  Swapping functions for PCMCIA operations        */
+/****************************************************/
+
+void sa1100_h3600_pcmcia_change_sleeves(struct pcmcia_low_level *ops)
 {
-	int ret = -ENODEV;
-
-	if (machine_is_h3600() || machine_is_h3100())
-		ret = sa11xx_drv_pcmcia_probe(dev, &h3600_pcmcia_ops, 0, 2);
-
-	return ret;
+	if ( ops != sa1100_h3600_pcmcia_ops ) {
+		h3600_pcmcia_shutdown();
+		sa1100_h3600_pcmcia_ops = ops;
+		h3600_pcmcia_init( &sa1100_h3600_pcmcia_init );
+	}
 }
+
+void sa1100_h3600_pcmcia_remove_sleeve( void )
+{
+	if ( sa1100_h3600_pcmcia_ops != NULL ) {
+		h3600_pcmcia_shutdown();
+		sa1100_h3600_pcmcia_ops = NULL;
+	}
+}
+
+EXPORT_SYMBOL(sa1100_h3600_pcmcia_change_sleeves);
+EXPORT_SYMBOL(sa1100_h3600_pcmcia_remove_sleeve);
+
+
+/****************************************************/
+/*  Common functions used by the different sleeves */
+/****************************************************/
+
+int sa1100_h3600_common_pcmcia_init( struct pcmcia_init *init )
+{
+        int irq, res;
+
+        /* Enable PCMCIA/CF bus: */
+	set_h3600_egpio(IPAQ_EGPIO_OPT_ON);
+        clr_h3600_egpio(IPAQ_EGPIO_OPT_RESET);
+        clr_h3600_egpio(IPAQ_EGPIO_CARD_RESET);
+
+        /* Set transition detect */
+        set_GPIO_IRQ_edge( GPIO_H3600_PCMCIA_CD0 | GPIO_H3600_PCMCIA_CD1, GPIO_BOTH_EDGES );
+        set_GPIO_IRQ_edge( GPIO_H3600_PCMCIA_IRQ0| GPIO_H3600_PCMCIA_IRQ1, GPIO_FALLING_EDGE );
+
+        /* Register interrupts */
+        irq = IRQ_GPIO_H3600_PCMCIA_CD0;
+        res = request_irq( irq, init->handler, SA_INTERRUPT, "PCMCIA_CD0", NULL );
+        if( res < 0 ) { 
+		printk( KERN_ERR __FUNCTION__ ": Request for IRQ %u failed\n", irq );
+		return -1;
+	}
+
+        irq = IRQ_GPIO_H3600_PCMCIA_CD1;
+        res = request_irq( irq, init->handler, SA_INTERRUPT, "PCMCIA_CD1", NULL );
+        if( res < 0 ) { 
+		printk( KERN_ERR __FUNCTION__ ": Request for IRQ %u failed\n", irq );
+		return -1;
+	}
+
+        return 2;  /* Always allow for two PCMCIA devices */
+}
+
+int sa1100_h3600_common_pcmcia_shutdown( void )
+{
+	/* disable IRQs */
+	free_irq( IRQ_GPIO_H3600_PCMCIA_CD0, NULL );
+	free_irq( IRQ_GPIO_H3600_PCMCIA_CD1, NULL );
+  
+	/* Disable CF bus: */
+	clr_h3600_egpio(IPAQ_EGPIO_OPT_ON);
+	set_h3600_egpio(IPAQ_EGPIO_OPT_RESET);
+	return 0;
+}
+
+int sa1100_h3600_common_pcmcia_socket_state( struct pcmcia_state_array *state_array )
+{
+        unsigned long levels;
+
+        if (state_array->size < 2) 
+		return -1;
+
+        memset(state_array->state, 0, (state_array->size)*sizeof(struct pcmcia_state));
+	
+	levels=GPLR;
+	
+	state_array->state[0].detect=((levels & GPIO_H3600_PCMCIA_CD0)==0)?1:0;
+	state_array->state[0].ready=(levels & GPIO_H3600_PCMCIA_IRQ0)?1:0;
+	state_array->state[1].detect=((levels & GPIO_H3600_PCMCIA_CD1)==0)?1:0;
+	state_array->state[1].ready=(levels & GPIO_H3600_PCMCIA_IRQ1)?1:0;
+
+	return 0;
+}
+
+int sa1100_h3600_common_pcmcia_get_irq_info( struct pcmcia_irq_info *info )
+{
+        switch (info->sock) {
+        case 0:
+                info->irq=IRQ_GPIO_H3600_PCMCIA_IRQ0;
+                break;
+        case 1:
+                info->irq=IRQ_GPIO_H3600_PCMCIA_IRQ1;
+                break;
+        default:
+                return -1;
+        }
+        return 0;
+}
+
+EXPORT_SYMBOL(sa1100_h3600_common_pcmcia_init);
+EXPORT_SYMBOL(sa1100_h3600_common_pcmcia_shutdown);
+EXPORT_SYMBOL(sa1100_h3600_common_pcmcia_socket_state);
+EXPORT_SYMBOL(sa1100_h3600_common_pcmcia_get_irq_info);
+
+

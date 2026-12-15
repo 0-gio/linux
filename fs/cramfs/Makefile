@@ -2,6 +2,12 @@
 # Makefile for the linux cramfs routines.
 #
 
-obj-$(CONFIG_CRAMFS) += cramfs.o
+O_TARGET := cramfs.o
 
-cramfs-objs := inode.o uncompress.o
+obj-y  := inode.o uncompress.o
+
+obj-m := $(O_TARGET)
+
+CFLAGS_uncompress.o := -I $(TOPDIR)/fs/inflate_fs
+
+include $(TOPDIR)/Rules.make

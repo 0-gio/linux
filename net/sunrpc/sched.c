@@ -4,171 +4,174 @@
  * Scheduling for synchronous and asynchronous RPC requests.
  *
  * Copyright (C) 1996 Olaf Kirch, <okir@monad.swb.de>
- *
+ * 
  * TCP NFS related read + write fixes
  * (C) 1999 Dave Airlie, University of Limerick, Ireland <airlied@linux.ie>
  */
 
 #include <linux/module.h>
 
+#define __KERNEL_SYSCALLS__
 #include <linux/sched.h>
 #include <linux/interrupt.h>
 #include <linux/slab.h>
-#include <linux/mempool.h>
+#include <linux/unistd.h>
 #include <linux/smp.h>
+#include <linux/smp_lock.h>
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
-#include <linux/freezer.h>
 
 #include <linux/sunrpc/clnt.h>
 
-#include "sunrpc.h"
-
-#if IS_ENABLED(CONFIG_SUNRPC_DEBUG)
+#ifdef RPC_DEBUG
 #define RPCDBG_FACILITY		RPCDBG_SCHED
+static int			rpc_task_id;
 #endif
 
-#define CREATE_TRACE_POINTS
-#include <trace/events/sunrpc.h>
+/*
+ * We give RPC the same get_free_pages priority as NFS
+ */
+#define GFP_RPC			GFP_NOFS
+
+static void			__rpc_default_timer(struct rpc_task *task);
+static void			rpciod_killall(void);
 
 /*
- * RPC slabs and memory pools
+ * When an asynchronous RPC task is activated within a bottom half
+ * handler, or while executing another RPC task, it is put on
+ * schedq, and rpciod is woken up.
  */
-#define RPC_BUFFER_MAXSIZE	(2048)
-#define RPC_BUFFER_POOLSIZE	(8)
-#define RPC_TASK_POOLSIZE	(8)
-static struct kmem_cache	*rpc_task_slabp __read_mostly;
-static struct kmem_cache	*rpc_buffer_slabp __read_mostly;
-static mempool_t	*rpc_task_mempool __read_mostly;
-static mempool_t	*rpc_buffer_mempool __read_mostly;
+static struct rpc_wait_queue	schedq = RPC_INIT_WAITQ("schedq");
 
-static void			rpc_async_schedule(struct work_struct *);
-static void			 rpc_release_task(struct rpc_task *task);
-static void __rpc_queue_timer_fn(unsigned long ptr);
+/*
+ * RPC tasks that create another task (e.g. for contacting the portmapper)
+ * will wait on this queue for their child's completion
+ */
+static struct rpc_wait_queue	childq = RPC_INIT_WAITQ("childq");
 
 /*
  * RPC tasks sit here while waiting for conditions to improve.
  */
-static struct rpc_wait_queue delay_queue;
+static struct rpc_wait_queue	delay_queue = RPC_INIT_WAITQ("delayq");
+
+/*
+ * All RPC tasks are linked into this list
+ */
+static struct rpc_task *	all_tasks;
 
 /*
  * rpciod-related stuff
  */
-struct workqueue_struct *rpciod_workqueue __read_mostly;
-struct workqueue_struct *xprtiod_workqueue __read_mostly;
+static DECLARE_WAIT_QUEUE_HEAD(rpciod_idle);
+static DECLARE_WAIT_QUEUE_HEAD(rpciod_killer);
+static DECLARE_MUTEX(rpciod_sema);
+static unsigned int		rpciod_users;
+static pid_t			rpciod_pid;
+static int			rpc_inhibit;
+
+/*
+ * Spinlock for wait queues. Access to the latter also has to be
+ * interrupt-safe in order to allow timers to wake up sleeping tasks.
+ */
+spinlock_t rpc_queue_lock = SPIN_LOCK_UNLOCKED;
+/*
+ * Spinlock for other critical sections of code.
+ */
+static spinlock_t rpc_sched_lock = SPIN_LOCK_UNLOCKED;
+
+/*
+ * This is the last-ditch buffer for NFS swap requests
+ */
+static u32			swap_buffer[PAGE_SIZE >> 2];
+static long			swap_buffer_used;
+
+/*
+ * Make allocation of the swap_buffer SMP-safe
+ */
+static __inline__ int rpc_lock_swapbuf(void)
+{
+	return !test_and_set_bit(1, &swap_buffer_used);
+}
+static __inline__ void rpc_unlock_swapbuf(void)
+{
+	clear_bit(1, &swap_buffer_used);
+}
 
 /*
  * Disable the timer for a given RPC task. Should be called with
- * queue->lock and bh_disabled in order to avoid races within
+ * rpc_queue_lock and bh_disabled in order to avoid races within
  * rpc_run_timer().
  */
-static void
-__rpc_disable_timer(struct rpc_wait_queue *queue, struct rpc_task *task)
+static inline void
+__rpc_disable_timer(struct rpc_task *task)
 {
-	if (task->tk_timeout == 0)
-		return;
-	dprintk("RPC: %5u disabling timer\n", task->tk_pid);
+	dprintk("RPC: %4d disabling timer\n", task->tk_pid);
+	task->tk_timeout_fn = NULL;
 	task->tk_timeout = 0;
-	list_del(&task->u.tk_wait.timer_list);
-	if (list_empty(&queue->timer_list.list))
-		del_timer(&queue->timer_list.timer);
 }
 
+/*
+ * Run a timeout function.
+ * We use the callback in order to allow __rpc_wake_up_task()
+ * and friends to disable the timer synchronously on SMP systems
+ * without calling del_timer_sync(). The latter could cause a
+ * deadlock if called while we're holding spinlocks...
+ */
 static void
-rpc_set_queue_timer(struct rpc_wait_queue *queue, unsigned long expires)
+rpc_run_timer(struct rpc_task *task)
 {
-	queue->timer_list.expires = expires;
-	mod_timer(&queue->timer_list.timer, expires);
+	void (*callback)(struct rpc_task *);
+
+	spin_lock_bh(&rpc_queue_lock);
+	callback = task->tk_timeout_fn;
+	task->tk_timeout_fn = NULL;
+	spin_unlock_bh(&rpc_queue_lock);
+	if (callback) {
+		dprintk("RPC: %4d running timer\n", task->tk_pid);
+		callback(task);
+	}
 }
 
 /*
  * Set up a timer for the current task.
  */
-static void
-__rpc_add_timer(struct rpc_wait_queue *queue, struct rpc_task *task)
+static inline void
+__rpc_add_timer(struct rpc_task *task, rpc_action timer)
 {
 	if (!task->tk_timeout)
 		return;
 
-	dprintk("RPC: %5u setting alarm for %u ms\n",
-		task->tk_pid, jiffies_to_msecs(task->tk_timeout));
+	dprintk("RPC: %4d setting alarm for %lu ms\n",
+			task->tk_pid, task->tk_timeout * 1000 / HZ);
 
-	task->u.tk_wait.expires = jiffies + task->tk_timeout;
-	if (list_empty(&queue->timer_list.list) || time_before(task->u.tk_wait.expires, queue->timer_list.expires))
-		rpc_set_queue_timer(queue, task->u.tk_wait.expires);
-	list_add(&task->u.tk_wait.timer_list, &queue->timer_list.list);
-}
-
-static void rpc_set_waitqueue_priority(struct rpc_wait_queue *queue, int priority)
-{
-	if (queue->priority != priority) {
-		queue->priority = priority;
-		queue->nr = 1U << priority;
-	}
-}
-
-static void rpc_reset_waitqueue_priority(struct rpc_wait_queue *queue)
-{
-	rpc_set_waitqueue_priority(queue, queue->maxpriority);
+	if (timer)
+		task->tk_timeout_fn = timer;
+	else
+		task->tk_timeout_fn = __rpc_default_timer;
+	mod_timer(&task->tk_timer, jiffies + task->tk_timeout);
 }
 
 /*
- * Add a request to a queue list
+ * Set up a timer for an already sleeping task.
  */
-static void
-__rpc_list_enqueue_task(struct list_head *q, struct rpc_task *task)
+void rpc_add_timer(struct rpc_task *task, rpc_action timer)
 {
-	struct rpc_task *t;
-
-	list_for_each_entry(t, q, u.tk_wait.list) {
-		if (t->tk_owner == task->tk_owner) {
-			list_add_tail(&task->u.tk_wait.links,
-					&t->u.tk_wait.links);
-			/* Cache the queue head in task->u.tk_wait.list */
-			task->u.tk_wait.list.next = q;
-			task->u.tk_wait.list.prev = NULL;
-			return;
-		}
-	}
-	INIT_LIST_HEAD(&task->u.tk_wait.links);
-	list_add_tail(&task->u.tk_wait.list, q);
+	spin_lock_bh(&rpc_queue_lock);
+	if (!(RPC_IS_RUNNING(task) || task->tk_wakeup))
+		__rpc_add_timer(task, timer);
+	spin_unlock_bh(&rpc_queue_lock);
 }
 
 /*
- * Remove request from a queue list
+ * Delete any timer for the current task. Because we use del_timer_sync(),
+ * this function should never be called while holding rpc_queue_lock.
  */
-static void
-__rpc_list_dequeue_task(struct rpc_task *task)
+static inline void
+rpc_delete_timer(struct rpc_task *task)
 {
-	struct list_head *q;
-	struct rpc_task *t;
-
-	if (task->u.tk_wait.list.prev == NULL) {
-		list_del(&task->u.tk_wait.links);
-		return;
+	if (timer_pending(&task->tk_timer)) {
+		dprintk("RPC: %4d deleting timer\n", task->tk_pid);
+		del_timer_sync(&task->tk_timer);
 	}
-	if (!list_empty(&task->u.tk_wait.links)) {
-		t = list_first_entry(&task->u.tk_wait.links,
-				struct rpc_task,
-				u.tk_wait.links);
-		/* Assume __rpc_list_enqueue_task() cached the queue head */
-		q = t->u.tk_wait.list.next;
-		list_add_tail(&t->u.tk_wait.list, q);
-		list_del(&task->u.tk_wait.links);
-	}
-	list_del(&task->u.tk_wait.list);
-}
-
-/*
- * Add new request to a priority queue.
- */
-static void __rpc_add_wait_queue_priority(struct rpc_wait_queue *queue,
-		struct rpc_task *task,
-		unsigned char queue_priority)
-{
-	if (unlikely(queue_priority > queue->maxpriority))
-		queue_priority = queue->maxpriority;
-	__rpc_list_enqueue_task(&queue->tasks[queue_priority], task);
 }
 
 /*
@@ -179,178 +182,126 @@ static void __rpc_add_wait_queue_priority(struct rpc_wait_queue *queue,
  * improve overall performance.
  * Everyone else gets appended to the queue to ensure proper FIFO behavior.
  */
-static void __rpc_add_wait_queue(struct rpc_wait_queue *queue,
-		struct rpc_task *task,
-		unsigned char queue_priority)
+static inline int
+__rpc_add_wait_queue(struct rpc_wait_queue *queue, struct rpc_task *task)
 {
-	WARN_ON_ONCE(RPC_IS_QUEUED(task));
-	if (RPC_IS_QUEUED(task))
-		return;
+	if (task->tk_rpcwait == queue)
+		return 0;
 
-	if (RPC_IS_PRIORITY(queue))
-		__rpc_add_wait_queue_priority(queue, task, queue_priority);
-	else if (RPC_IS_SWAPPER(task))
-		list_add(&task->u.tk_wait.list, &queue->tasks[0]);
+	if (task->tk_rpcwait) {
+		printk(KERN_WARNING "RPC: doubly enqueued task!\n");
+		return -EWOULDBLOCK;
+	}
+	if (RPC_IS_SWAPPER(task))
+		rpc_insert_list(&queue->task, task);
 	else
-		list_add_tail(&task->u.tk_wait.list, &queue->tasks[0]);
-	task->tk_waitqueue = queue;
-	queue->qlen++;
-	/* barrier matches the read in rpc_wake_up_task_queue_locked() */
-	smp_wmb();
-	rpc_set_queued(task);
+		rpc_append_list(&queue->task, task);
+	task->tk_rpcwait = queue;
 
-	dprintk("RPC: %5u added to queue %p \"%s\"\n",
-			task->tk_pid, queue, rpc_qname(queue));
+	dprintk("RPC: %4d added to queue %p \"%s\"\n",
+				task->tk_pid, queue, rpc_qname(queue));
+
+	return 0;
 }
 
-/*
- * Remove request from a priority queue.
- */
-static void __rpc_remove_wait_queue_priority(struct rpc_task *task)
+int
+rpc_add_wait_queue(struct rpc_wait_queue *q, struct rpc_task *task)
 {
-	__rpc_list_dequeue_task(task);
+	int		result;
+
+	spin_lock_bh(&rpc_queue_lock);
+	result = __rpc_add_wait_queue(q, task);
+	spin_unlock_bh(&rpc_queue_lock);
+	return result;
 }
 
 /*
  * Remove request from queue.
  * Note: must be called with spin lock held.
  */
-static void __rpc_remove_wait_queue(struct rpc_wait_queue *queue, struct rpc_task *task)
+static inline void
+__rpc_remove_wait_queue(struct rpc_task *task)
 {
-	__rpc_disable_timer(queue, task);
-	if (RPC_IS_PRIORITY(queue))
-		__rpc_remove_wait_queue_priority(task);
-	else
-		list_del(&task->u.tk_wait.list);
-	queue->qlen--;
-	dprintk("RPC: %5u removed from queue %p \"%s\"\n",
-			task->tk_pid, queue, rpc_qname(queue));
+	struct rpc_wait_queue *queue = task->tk_rpcwait;
+
+	if (!queue)
+		return;
+
+	rpc_remove_list(&queue->task, task);
+	task->tk_rpcwait = NULL;
+
+	dprintk("RPC: %4d removed from queue %p \"%s\"\n",
+				task->tk_pid, queue, rpc_qname(queue));
 }
 
-static void __rpc_init_priority_wait_queue(struct rpc_wait_queue *queue, const char *qname, unsigned char nr_queues)
+void
+rpc_remove_wait_queue(struct rpc_task *task)
 {
-	int i;
-
-	spin_lock_init(&queue->lock);
-	for (i = 0; i < ARRAY_SIZE(queue->tasks); i++)
-		INIT_LIST_HEAD(&queue->tasks[i]);
-	queue->maxpriority = nr_queues - 1;
-	rpc_reset_waitqueue_priority(queue);
-	queue->qlen = 0;
-	setup_timer(&queue->timer_list.timer, __rpc_queue_timer_fn, (unsigned long)queue);
-	INIT_LIST_HEAD(&queue->timer_list.list);
-	rpc_assign_waitqueue_name(queue, qname);
+	if (!task->tk_rpcwait)
+		return;
+	spin_lock_bh(&rpc_queue_lock);
+	__rpc_remove_wait_queue(task);
+	spin_unlock_bh(&rpc_queue_lock);
 }
-
-void rpc_init_priority_wait_queue(struct rpc_wait_queue *queue, const char *qname)
-{
-	__rpc_init_priority_wait_queue(queue, qname, RPC_NR_PRIORITY);
-}
-EXPORT_SYMBOL_GPL(rpc_init_priority_wait_queue);
-
-void rpc_init_wait_queue(struct rpc_wait_queue *queue, const char *qname)
-{
-	__rpc_init_priority_wait_queue(queue, qname, 1);
-}
-EXPORT_SYMBOL_GPL(rpc_init_wait_queue);
-
-void rpc_destroy_wait_queue(struct rpc_wait_queue *queue)
-{
-	del_timer_sync(&queue->timer_list.timer);
-}
-EXPORT_SYMBOL_GPL(rpc_destroy_wait_queue);
-
-static int rpc_wait_bit_killable(struct wait_bit_key *key, int mode)
-{
-	freezable_schedule_unsafe();
-	if (signal_pending_state(mode, current))
-		return -ERESTARTSYS;
-	return 0;
-}
-
-#if IS_ENABLED(CONFIG_SUNRPC_DEBUG) || IS_ENABLED(CONFIG_TRACEPOINTS)
-static void rpc_task_set_debuginfo(struct rpc_task *task)
-{
-	static atomic_t rpc_pid;
-
-	task->tk_pid = atomic_inc_return(&rpc_pid);
-}
-#else
-static inline void rpc_task_set_debuginfo(struct rpc_task *task)
-{
-}
-#endif
-
-static void rpc_set_active(struct rpc_task *task)
-{
-	rpc_task_set_debuginfo(task);
-	set_bit(RPC_TASK_ACTIVE, &task->tk_runstate);
-	trace_rpc_task_begin(task->tk_client, task, NULL);
-}
-
-/*
- * Mark an RPC call as having completed by clearing the 'active' bit
- * and then waking up all tasks that were sleeping.
- */
-static int rpc_complete_task(struct rpc_task *task)
-{
-	void *m = &task->tk_runstate;
-	wait_queue_head_t *wq = bit_waitqueue(m, RPC_TASK_ACTIVE);
-	struct wait_bit_key k = __WAIT_BIT_KEY_INITIALIZER(m, RPC_TASK_ACTIVE);
-	unsigned long flags;
-	int ret;
-
-	trace_rpc_task_complete(task->tk_client, task, NULL);
-
-	spin_lock_irqsave(&wq->lock, flags);
-	clear_bit(RPC_TASK_ACTIVE, &task->tk_runstate);
-	ret = atomic_dec_and_test(&task->tk_count);
-	if (waitqueue_active(wq))
-		__wake_up_locked_key(wq, TASK_NORMAL, &k);
-	spin_unlock_irqrestore(&wq->lock, flags);
-	return ret;
-}
-
-/*
- * Allow callers to wait for completion of an RPC call
- *
- * Note the use of out_of_line_wait_on_bit() rather than wait_on_bit()
- * to enforce taking of the wq->lock and hence avoid races with
- * rpc_complete_task().
- */
-int __rpc_wait_for_completion_task(struct rpc_task *task, wait_bit_action_f *action)
-{
-	if (action == NULL)
-		action = rpc_wait_bit_killable;
-	return out_of_line_wait_on_bit(&task->tk_runstate, RPC_TASK_ACTIVE,
-			action, TASK_KILLABLE);
-}
-EXPORT_SYMBOL_GPL(__rpc_wait_for_completion_task);
 
 /*
  * Make an RPC task runnable.
  *
- * Note: If the task is ASYNC, and is being made runnable after sitting on an
- * rpc_wait_queue, this must be called with the queue spinlock held to protect
- * the wait queue operation.
- * Note the ordering of rpc_test_and_set_running() and rpc_clear_queued(),
- * which is needed to ensure that __rpc_execute() doesn't loop (due to the
- * lockless RPC_IS_QUEUED() test) before we've had a chance to test
- * the RPC_TASK_RUNNING flag.
+ * Note: If the task is ASYNC, this must be called with 
+ * the spinlock held to protect the wait queue operation.
  */
-static void rpc_make_runnable(struct workqueue_struct *wq,
-		struct rpc_task *task)
+static inline void
+rpc_make_runnable(struct rpc_task *task)
 {
-	bool need_wakeup = !rpc_test_and_set_running(task);
-
-	rpc_clear_queued(task);
-	if (!need_wakeup)
+	if (task->tk_timeout_fn) {
+		printk(KERN_ERR "RPC: task w/ running timer in rpc_make_runnable!!\n");
 		return;
+	}
+	rpc_set_running(task);
 	if (RPC_IS_ASYNC(task)) {
-		INIT_WORK(&task->u.tk_work, rpc_async_schedule);
-		queue_work(wq, &task->u.tk_work);
-	} else
-		wake_up_bit(&task->tk_runstate, RPC_TASK_QUEUED);
+		if (RPC_IS_SLEEPING(task)) {
+			int status;
+			status = __rpc_add_wait_queue(&schedq, task);
+			if (status < 0) {
+				printk(KERN_WARNING "RPC: failed to add task to queue: error: %d!\n", status);
+				task->tk_status = status;
+				return;
+			}
+			rpc_clear_sleeping(task);
+			if (waitqueue_active(&rpciod_idle))
+				wake_up(&rpciod_idle);
+		}
+	} else {
+		rpc_clear_sleeping(task);
+		if (waitqueue_active(&task->tk_wait))
+			wake_up(&task->tk_wait);
+	}
+}
+
+/*
+ * Place a newly initialized task on the schedq.
+ */
+static inline void
+rpc_schedule_run(struct rpc_task *task)
+{
+	/* Don't run a child twice! */
+	if (RPC_IS_ACTIVATED(task))
+		return;
+	task->tk_active = 1;
+	rpc_set_sleeping(task);
+	rpc_make_runnable(task);
+}
+
+/*
+ *	For other people who may need to wake the I/O daemon
+ *	but should (for now) know nothing about its innards
+ */
+void rpciod_wake_up(void)
+{
+	if(rpciod_pid==0)
+		printk(KERN_ERR "rpciod: wot no daemon?\n");
+	if (waitqueue_active(&rpciod_idle))
+		wake_up(&rpciod_idle);
 }
 
 /*
@@ -359,477 +310,348 @@ static void rpc_make_runnable(struct workqueue_struct *wq,
  * NB: An RPC task will only receive interrupt-driven events as long
  * as it's on a wait queue.
  */
-static void __rpc_sleep_on_priority(struct rpc_wait_queue *q,
-		struct rpc_task *task,
-		rpc_action action,
-		unsigned char queue_priority)
+static void
+__rpc_sleep_on(struct rpc_wait_queue *q, struct rpc_task *task,
+			rpc_action action, rpc_action timer)
 {
-	dprintk("RPC: %5u sleep_on(queue \"%s\" time %lu)\n",
-			task->tk_pid, rpc_qname(q), jiffies);
+	int status;
 
-	trace_rpc_task_sleep(task->tk_client, task, q);
+	dprintk("RPC: %4d sleep_on(queue \"%s\" time %ld)\n", task->tk_pid,
+				rpc_qname(q), jiffies);
 
-	__rpc_add_wait_queue(q, task, queue_priority);
-
-	WARN_ON_ONCE(task->tk_callback != NULL);
-	task->tk_callback = action;
-	__rpc_add_timer(q, task);
-}
-
-void rpc_sleep_on(struct rpc_wait_queue *q, struct rpc_task *task,
-				rpc_action action)
-{
-	/* We shouldn't ever put an inactive task to sleep */
-	WARN_ON_ONCE(!RPC_IS_ACTIVATED(task));
-	if (!RPC_IS_ACTIVATED(task)) {
-		task->tk_status = -EIO;
-		rpc_put_task_async(task);
+	if (!RPC_IS_ASYNC(task) && !RPC_IS_ACTIVATED(task)) {
+		printk(KERN_ERR "RPC: Inactive synchronous task put to sleep!\n");
 		return;
 	}
 
-	/*
-	 * Protect the queue operations.
-	 */
-	spin_lock_bh(&q->lock);
-	__rpc_sleep_on_priority(q, task, action, task->tk_priority);
-	spin_unlock_bh(&q->lock);
-}
-EXPORT_SYMBOL_GPL(rpc_sleep_on);
-
-void rpc_sleep_on_priority(struct rpc_wait_queue *q, struct rpc_task *task,
-		rpc_action action, int priority)
-{
-	/* We shouldn't ever put an inactive task to sleep */
-	WARN_ON_ONCE(!RPC_IS_ACTIVATED(task));
+	/* Mark the task as being activated if so needed */
 	if (!RPC_IS_ACTIVATED(task)) {
-		task->tk_status = -EIO;
-		rpc_put_task_async(task);
-		return;
+		task->tk_active = 1;
+		rpc_set_sleeping(task);
 	}
 
+	status = __rpc_add_wait_queue(q, task);
+	if (status) {
+		printk(KERN_WARNING "RPC: failed to add task to queue: error: %d!\n", status);
+		task->tk_status = status;
+	} else {
+		rpc_clear_running(task);
+		if (task->tk_callback) {
+			dprintk(KERN_ERR "RPC: %4d overwrites an active callback\n", task->tk_pid);
+			BUG();
+		}
+		task->tk_callback = action;
+		__rpc_add_timer(task, timer);
+	}
+}
+
+void
+rpc_sleep_on(struct rpc_wait_queue *q, struct rpc_task *task,
+				rpc_action action, rpc_action timer)
+{
 	/*
 	 * Protect the queue operations.
 	 */
-	spin_lock_bh(&q->lock);
-	__rpc_sleep_on_priority(q, task, action, priority - RPC_PRIORITY_LOW);
-	spin_unlock_bh(&q->lock);
+	spin_lock_bh(&rpc_queue_lock);
+	__rpc_sleep_on(q, task, action, timer);
+	spin_unlock_bh(&rpc_queue_lock);
 }
-EXPORT_SYMBOL_GPL(rpc_sleep_on_priority);
+
+void
+rpc_sleep_locked(struct rpc_wait_queue *q, struct rpc_task *task,
+		 rpc_action action, rpc_action timer)
+{
+	/*
+	 * Protect the queue operations.
+	 */
+	spin_lock_bh(&rpc_queue_lock);
+	__rpc_sleep_on(q, task, action, timer);
+	__rpc_lock_task(task);
+	spin_unlock_bh(&rpc_queue_lock);
+}
 
 /**
- * __rpc_do_wake_up_task_on_wq - wake up a single rpc_task
- * @wq: workqueue on which to run task
- * @queue: wait queue
+ * __rpc_wake_up_task - wake up a single rpc_task
  * @task: task to be woken up
  *
- * Caller must hold queue->lock, and have cleared the task queued flag.
+ * If the task is locked, it is merely removed from the queue, and
+ * 'task->tk_wakeup' is set. rpc_unlock_task() will then ensure
+ * that it is woken up as soon as the lock count goes to zero.
+ *
+ * Caller must hold rpc_queue_lock
  */
-static void __rpc_do_wake_up_task_on_wq(struct workqueue_struct *wq,
-		struct rpc_wait_queue *queue,
-		struct rpc_task *task)
+static void
+__rpc_wake_up_task(struct rpc_task *task)
 {
-	dprintk("RPC: %5u __rpc_wake_up_task (now %lu)\n",
-			task->tk_pid, jiffies);
+	dprintk("RPC: %4d __rpc_wake_up_task (now %ld inh %d)\n",
+					task->tk_pid, jiffies, rpc_inhibit);
 
+#ifdef RPC_DEBUG
+	if (task->tk_magic != 0xf00baa) {
+		printk(KERN_ERR "RPC: attempt to wake up non-existing task!\n");
+		rpc_debug = ~0;
+		rpc_show_tasks();
+		return;
+	}
+#endif
 	/* Has the task been executed yet? If not, we cannot wake it up! */
 	if (!RPC_IS_ACTIVATED(task)) {
 		printk(KERN_ERR "RPC: Inactive task (%p) being woken up!\n", task);
 		return;
 	}
+	if (RPC_IS_RUNNING(task))
+		return;
 
-	trace_rpc_task_wakeup(task->tk_client, task, queue);
+	__rpc_disable_timer(task);
+	if (task->tk_rpcwait != &schedq)
+		__rpc_remove_wait_queue(task);
 
-	__rpc_remove_wait_queue(queue, task);
+	/* If the task has been locked, then set tk_wakeup so that
+	 * rpc_unlock_task() wakes us up... */
+	if (task->tk_lock) {
+		task->tk_wakeup = 1;
+		return;
+	} else
+		task->tk_wakeup = 0;
 
-	rpc_make_runnable(wq, task);
+	rpc_make_runnable(task);
 
-	dprintk("RPC:       __rpc_wake_up_task done\n");
+	dprintk("RPC:      __rpc_wake_up_task done\n");
 }
 
 /*
- * Wake up a queued task while the queue lock is being held
+ * Default timeout handler if none specified by user
  */
-static void rpc_wake_up_task_on_wq_queue_locked(struct workqueue_struct *wq,
-		struct rpc_wait_queue *queue, struct rpc_task *task)
+static void
+__rpc_default_timer(struct rpc_task *task)
 {
-	if (RPC_IS_QUEUED(task)) {
-		smp_rmb();
-		if (task->tk_waitqueue == queue)
-			__rpc_do_wake_up_task_on_wq(wq, queue, task);
-	}
+	dprintk("RPC: %d timeout (default timer)\n", task->tk_pid);
+	task->tk_status = -ETIMEDOUT;
+	rpc_wake_up_task(task);
 }
 
 /*
- * Wake up a queued task while the queue lock is being held
+ * Wake up the specified task
  */
-static void rpc_wake_up_task_queue_locked(struct rpc_wait_queue *queue, struct rpc_task *task)
+void
+rpc_wake_up_task(struct rpc_task *task)
 {
-	rpc_wake_up_task_on_wq_queue_locked(rpciod_workqueue, queue, task);
-}
-
-/*
- * Wake up a task on a specific queue
- */
-void rpc_wake_up_queued_task(struct rpc_wait_queue *queue, struct rpc_task *task)
-{
-	spin_lock_bh(&queue->lock);
-	rpc_wake_up_task_queue_locked(queue, task);
-	spin_unlock_bh(&queue->lock);
-}
-EXPORT_SYMBOL_GPL(rpc_wake_up_queued_task);
-
-/*
- * Wake up the next task on a priority queue.
- */
-static struct rpc_task *__rpc_find_next_queued_priority(struct rpc_wait_queue *queue)
-{
-	struct list_head *q;
-	struct rpc_task *task;
-
-	/*
-	 * Service the privileged queue.
-	 */
-	q = &queue->tasks[RPC_NR_PRIORITY - 1];
-	if (queue->maxpriority > RPC_PRIORITY_PRIVILEGED && !list_empty(q)) {
-		task = list_first_entry(q, struct rpc_task, u.tk_wait.list);
-		goto out;
-	}
-
-	/*
-	 * Service a batch of tasks from a single owner.
-	 */
-	q = &queue->tasks[queue->priority];
-	if (!list_empty(q) && queue->nr) {
-		queue->nr--;
-		task = list_first_entry(q, struct rpc_task, u.tk_wait.list);
-		goto out;
-	}
-
-	/*
-	 * Service the next queue.
-	 */
-	do {
-		if (q == &queue->tasks[0])
-			q = &queue->tasks[queue->maxpriority];
-		else
-			q = q - 1;
-		if (!list_empty(q)) {
-			task = list_first_entry(q, struct rpc_task, u.tk_wait.list);
-			goto new_queue;
-		}
-	} while (q != &queue->tasks[queue->priority]);
-
-	rpc_reset_waitqueue_priority(queue);
-	return NULL;
-
-new_queue:
-	rpc_set_waitqueue_priority(queue, (unsigned int)(q - &queue->tasks[0]));
-out:
-	return task;
-}
-
-static struct rpc_task *__rpc_find_next_queued(struct rpc_wait_queue *queue)
-{
-	if (RPC_IS_PRIORITY(queue))
-		return __rpc_find_next_queued_priority(queue);
-	if (!list_empty(&queue->tasks[0]))
-		return list_first_entry(&queue->tasks[0], struct rpc_task, u.tk_wait.list);
-	return NULL;
-}
-
-/*
- * Wake up the first task on the wait queue.
- */
-struct rpc_task *rpc_wake_up_first_on_wq(struct workqueue_struct *wq,
-		struct rpc_wait_queue *queue,
-		bool (*func)(struct rpc_task *, void *), void *data)
-{
-	struct rpc_task	*task = NULL;
-
-	dprintk("RPC:       wake_up_first(%p \"%s\")\n",
-			queue, rpc_qname(queue));
-	spin_lock_bh(&queue->lock);
-	task = __rpc_find_next_queued(queue);
-	if (task != NULL) {
-		if (func(task, data))
-			rpc_wake_up_task_on_wq_queue_locked(wq, queue, task);
-		else
-			task = NULL;
-	}
-	spin_unlock_bh(&queue->lock);
-
-	return task;
-}
-
-/*
- * Wake up the first task on the wait queue.
- */
-struct rpc_task *rpc_wake_up_first(struct rpc_wait_queue *queue,
-		bool (*func)(struct rpc_task *, void *), void *data)
-{
-	return rpc_wake_up_first_on_wq(rpciod_workqueue, queue, func, data);
-}
-EXPORT_SYMBOL_GPL(rpc_wake_up_first);
-
-static bool rpc_wake_up_next_func(struct rpc_task *task, void *data)
-{
-	return true;
+	if (RPC_IS_RUNNING(task))
+		return;
+	spin_lock_bh(&rpc_queue_lock);
+	__rpc_wake_up_task(task);
+	spin_unlock_bh(&rpc_queue_lock);
 }
 
 /*
  * Wake up the next task on the wait queue.
-*/
-struct rpc_task *rpc_wake_up_next(struct rpc_wait_queue *queue)
+ */
+struct rpc_task *
+rpc_wake_up_next(struct rpc_wait_queue *queue)
 {
-	return rpc_wake_up_first(queue, rpc_wake_up_next_func, NULL);
+	struct rpc_task	*task;
+
+	dprintk("RPC:      wake_up_next(%p \"%s\")\n", queue, rpc_qname(queue));
+	spin_lock_bh(&rpc_queue_lock);
+	if ((task = queue->task) != 0)
+		__rpc_wake_up_task(task);
+	spin_unlock_bh(&rpc_queue_lock);
+
+	return task;
 }
-EXPORT_SYMBOL_GPL(rpc_wake_up_next);
 
 /**
  * rpc_wake_up - wake up all rpc_tasks
  * @queue: rpc_wait_queue on which the tasks are sleeping
  *
- * Grabs queue->lock
+ * Grabs rpc_queue_lock
  */
-void rpc_wake_up(struct rpc_wait_queue *queue)
+void
+rpc_wake_up(struct rpc_wait_queue *queue)
 {
-	struct list_head *head;
-
-	spin_lock_bh(&queue->lock);
-	head = &queue->tasks[queue->maxpriority];
-	for (;;) {
-		while (!list_empty(head)) {
-			struct rpc_task *task;
-			task = list_first_entry(head,
-					struct rpc_task,
-					u.tk_wait.list);
-			rpc_wake_up_task_queue_locked(queue, task);
-		}
-		if (head == &queue->tasks[0])
-			break;
-		head--;
-	}
-	spin_unlock_bh(&queue->lock);
+	spin_lock_bh(&rpc_queue_lock);
+	while (queue->task)
+		__rpc_wake_up_task(queue->task);
+	spin_unlock_bh(&rpc_queue_lock);
 }
-EXPORT_SYMBOL_GPL(rpc_wake_up);
 
 /**
  * rpc_wake_up_status - wake up all rpc_tasks and set their status value.
  * @queue: rpc_wait_queue on which the tasks are sleeping
  * @status: status value to set
  *
- * Grabs queue->lock
+ * Grabs rpc_queue_lock
  */
-void rpc_wake_up_status(struct rpc_wait_queue *queue, int status)
+void
+rpc_wake_up_status(struct rpc_wait_queue *queue, int status)
 {
-	struct list_head *head;
+	struct rpc_task	*task;
 
-	spin_lock_bh(&queue->lock);
-	head = &queue->tasks[queue->maxpriority];
-	for (;;) {
-		while (!list_empty(head)) {
-			struct rpc_task *task;
-			task = list_first_entry(head,
-					struct rpc_task,
-					u.tk_wait.list);
-			task->tk_status = status;
-			rpc_wake_up_task_queue_locked(queue, task);
-		}
-		if (head == &queue->tasks[0])
-			break;
-		head--;
+	spin_lock_bh(&rpc_queue_lock);
+	while ((task = queue->task) != NULL) {
+		task->tk_status = status;
+		__rpc_wake_up_task(task);
 	}
-	spin_unlock_bh(&queue->lock);
-}
-EXPORT_SYMBOL_GPL(rpc_wake_up_status);
-
-static void __rpc_queue_timer_fn(unsigned long ptr)
-{
-	struct rpc_wait_queue *queue = (struct rpc_wait_queue *)ptr;
-	struct rpc_task *task, *n;
-	unsigned long expires, now, timeo;
-
-	spin_lock(&queue->lock);
-	expires = now = jiffies;
-	list_for_each_entry_safe(task, n, &queue->timer_list.list, u.tk_wait.timer_list) {
-		timeo = task->u.tk_wait.expires;
-		if (time_after_eq(now, timeo)) {
-			dprintk("RPC: %5u timeout\n", task->tk_pid);
-			task->tk_status = -ETIMEDOUT;
-			rpc_wake_up_task_queue_locked(queue, task);
-			continue;
-		}
-		if (expires == now || time_after(expires, timeo))
-			expires = timeo;
-	}
-	if (!list_empty(&queue->timer_list.list))
-		rpc_set_queue_timer(queue, expires);
-	spin_unlock(&queue->lock);
+	spin_unlock_bh(&rpc_queue_lock);
 }
 
-static void __rpc_atrun(struct rpc_task *task)
+/*
+ * Lock down a sleeping task to prevent it from waking up
+ * and disappearing from beneath us.
+ *
+ * This function should always be called with the
+ * rpc_queue_lock held.
+ */
+int
+__rpc_lock_task(struct rpc_task *task)
 {
-	if (task->tk_status == -ETIMEDOUT)
-		task->tk_status = 0;
+	if (!RPC_IS_RUNNING(task))
+		return ++task->tk_lock;
+	return 0;
+}
+
+void
+rpc_unlock_task(struct rpc_task *task)
+{
+	spin_lock_bh(&rpc_queue_lock);
+	if (task->tk_lock && !--task->tk_lock && task->tk_wakeup)
+		__rpc_wake_up_task(task);
+	spin_unlock_bh(&rpc_queue_lock);
 }
 
 /*
  * Run a task at a later time
  */
-void rpc_delay(struct rpc_task *task, unsigned long delay)
+static void	__rpc_atrun(struct rpc_task *);
+void
+rpc_delay(struct rpc_task *task, unsigned long delay)
 {
 	task->tk_timeout = delay;
-	rpc_sleep_on(&delay_queue, task, __rpc_atrun);
-}
-EXPORT_SYMBOL_GPL(rpc_delay);
-
-/*
- * Helper to call task->tk_ops->rpc_call_prepare
- */
-void rpc_prepare_task(struct rpc_task *task)
-{
-	task->tk_ops->rpc_call_prepare(task, task->tk_calldata);
+	rpc_sleep_on(&delay_queue, task, NULL, __rpc_atrun);
 }
 
 static void
-rpc_init_task_statistics(struct rpc_task *task)
+__rpc_atrun(struct rpc_task *task)
 {
-	/* Initialize retry counters */
-	task->tk_garb_retry = 2;
-	task->tk_cred_retry = 2;
-	task->tk_rebind_retry = 2;
-
-	/* starting timestamp */
-	task->tk_start = ktime_get();
-}
-
-static void
-rpc_reset_task_statistics(struct rpc_task *task)
-{
-	task->tk_timeouts = 0;
-	task->tk_flags &= ~(RPC_CALL_MAJORSEEN|RPC_TASK_KILLED|RPC_TASK_SENT);
-
-	rpc_init_task_statistics(task);
-}
-
-/*
- * Helper that calls task->tk_ops->rpc_call_done if it exists
- */
-void rpc_exit_task(struct rpc_task *task)
-{
-	task->tk_action = NULL;
-	if (task->tk_ops->rpc_call_done != NULL) {
-		task->tk_ops->rpc_call_done(task, task->tk_calldata);
-		if (task->tk_action != NULL) {
-			WARN_ON(RPC_ASSASSINATED(task));
-			/* Always release the RPC slot and buffer memory */
-			xprt_release(task);
-			rpc_reset_task_statistics(task);
-		}
-	}
-}
-
-void rpc_exit(struct rpc_task *task, int status)
-{
-	task->tk_status = status;
-	task->tk_action = rpc_exit_task;
-	if (RPC_IS_QUEUED(task))
-		rpc_wake_up_queued_task(task->tk_waitqueue, task);
-}
-EXPORT_SYMBOL_GPL(rpc_exit);
-
-void rpc_release_calldata(const struct rpc_call_ops *ops, void *calldata)
-{
-	if (ops->rpc_release != NULL)
-		ops->rpc_release(calldata);
+	task->tk_status = 0;
+	rpc_wake_up_task(task);
 }
 
 /*
  * This is the RPC `scheduler' (or rather, the finite state machine).
  */
-static void __rpc_execute(struct rpc_task *task)
+static int
+__rpc_execute(struct rpc_task *task)
 {
-	struct rpc_wait_queue *queue;
-	int task_is_async = RPC_IS_ASYNC(task);
-	int status = 0;
+	int		status = 0;
 
-	dprintk("RPC: %5u __rpc_execute flags=0x%x\n",
-			task->tk_pid, task->tk_flags);
+	dprintk("RPC: %4d rpc_execute flgs %x\n",
+				task->tk_pid, task->tk_flags);
 
-	WARN_ON_ONCE(RPC_IS_QUEUED(task));
-	if (RPC_IS_QUEUED(task))
-		return;
+	if (!RPC_IS_RUNNING(task)) {
+		printk(KERN_WARNING "RPC: rpc_execute called for sleeping task!!\n");
+		return 0;
+	}
 
-	for (;;) {
-		void (*do_action)(struct rpc_task *);
-
+ restarted:
+	while (1) {
 		/*
-		 * Execute any pending callback first.
+		 * Execute any pending callback.
 		 */
-		do_action = task->tk_callback;
-		task->tk_callback = NULL;
-		if (do_action == NULL) {
-			/*
-			 * Perform the next FSM step.
-			 * tk_action may be NULL if the task has been killed.
-			 * In particular, note that rpc_killall_tasks may
-			 * do this at any time, so beware when dereferencing.
+		if (RPC_DO_CALLBACK(task)) {
+			/* Define a callback save pointer */
+			void (*save_callback)(struct rpc_task *);
+	
+			/* 
+			 * If a callback exists, save it, reset it,
+			 * call it.
+			 * The save is needed to stop from resetting
+			 * another callback set within the callback handler
+			 * - Dave
 			 */
-			do_action = task->tk_action;
-			if (do_action == NULL)
+			save_callback=task->tk_callback;
+			task->tk_callback=NULL;
+			save_callback(task);
+		}
+
+		/*
+		 * Perform the next FSM step.
+		 * tk_action may be NULL when the task has been killed
+		 * by someone else.
+		 */
+		if (RPC_IS_RUNNING(task)) {
+			/*
+			 * Garbage collection of pending timers...
+			 */
+			rpc_delete_timer(task);
+			if (!task->tk_action)
 				break;
+			task->tk_action(task);
 		}
-		trace_rpc_task_run_action(task->tk_client, task, task->tk_action);
-		do_action(task);
 
 		/*
-		 * Lockless check for whether task is sleeping or not.
+		 * Check whether task is sleeping.
 		 */
-		if (!RPC_IS_QUEUED(task))
-			continue;
-		/*
-		 * The queue->lock protects against races with
-		 * rpc_make_runnable().
-		 *
-		 * Note that once we clear RPC_TASK_RUNNING on an asynchronous
-		 * rpc_task, rpc_make_runnable() can assign it to a
-		 * different workqueue. We therefore cannot assume that the
-		 * rpc_task pointer may still be dereferenced.
-		 */
-		queue = task->tk_waitqueue;
-		spin_lock_bh(&queue->lock);
-		if (!RPC_IS_QUEUED(task)) {
-			spin_unlock_bh(&queue->lock);
-			continue;
+		spin_lock_bh(&rpc_queue_lock);
+		if (!RPC_IS_RUNNING(task)) {
+			rpc_set_sleeping(task);
+			if (RPC_IS_ASYNC(task)) {
+				spin_unlock_bh(&rpc_queue_lock);
+				return 0;
+			}
 		}
-		rpc_clear_running(task);
-		spin_unlock_bh(&queue->lock);
-		if (task_is_async)
-			return;
+		spin_unlock_bh(&rpc_queue_lock);
 
-		/* sync task: sleep here */
-		dprintk("RPC: %5u sync task going to sleep\n", task->tk_pid);
-		status = out_of_line_wait_on_bit(&task->tk_runstate,
-				RPC_TASK_QUEUED, rpc_wait_bit_killable,
-				TASK_KILLABLE);
-		if (status == -ERESTARTSYS) {
+		while (RPC_IS_SLEEPING(task)) {
+			/* sync task: sleep here */
+			dprintk("RPC: %4d sync task going to sleep\n",
+							task->tk_pid);
+			if (current->pid == rpciod_pid)
+				printk(KERN_ERR "RPC: rpciod waiting on sync task!\n");
+
+			__wait_event(task->tk_wait, !RPC_IS_SLEEPING(task));
+			dprintk("RPC: %4d sync task resuming\n", task->tk_pid);
+
 			/*
 			 * When a sync task receives a signal, it exits with
 			 * -ERESTARTSYS. In order to catch any callbacks that
 			 * clean up after sleeping on some queue, we don't
 			 * break the loop here, but go around once more.
 			 */
-			dprintk("RPC: %5u got signal\n", task->tk_pid);
-			task->tk_flags |= RPC_TASK_KILLED;
-			rpc_exit(task, -ERESTARTSYS);
+			if (task->tk_client->cl_intr && signalled()) {
+				dprintk("RPC: %4d got signal\n", task->tk_pid);
+				task->tk_flags |= RPC_TASK_KILLED;
+				rpc_exit(task, -ERESTARTSYS);
+				rpc_wake_up_task(task);
+			}
 		}
-		dprintk("RPC: %5u sync task resuming\n", task->tk_pid);
 	}
 
-	dprintk("RPC: %5u return %d, status %d\n", task->tk_pid, status,
-			task->tk_status);
+	if (task->tk_exit) {
+		task->tk_exit(task);
+		/* If tk_action is non-null, the user wants us to restart */
+		if (task->tk_action) {
+			if (!RPC_ASSASSINATED(task)) {
+				/* Release RPC slot and buffer memory */
+				if (task->tk_rqstp)
+					xprt_release(task);
+				if (task->tk_buffer) {
+					rpc_free(task->tk_buffer);
+					task->tk_buffer = NULL;
+				}
+				goto restarted;
+			}
+			printk(KERN_ERR "RPC: dead task tries to walk away.\n");
+		}
+	}
+
+	dprintk("RPC: %4d exit() = %d\n", task->tk_pid, task->tk_status);
+	status = task->tk_status;
+
 	/* Release all resources associated with the task */
 	rpc_release_task(task);
+
+	return status;
 }
 
 /*
@@ -841,353 +663,571 @@ static void __rpc_execute(struct rpc_task *task)
  *	 released. In particular note that tk_release() will have
  *	 been called, so your task memory may have been freed.
  */
-void rpc_execute(struct rpc_task *task)
+int
+rpc_execute(struct rpc_task *task)
 {
-	bool is_async = RPC_IS_ASYNC(task);
+	int status = -EIO;
+	if (rpc_inhibit) {
+		printk(KERN_INFO "RPC: execution inhibited!\n");
+		goto out_release;
+	}
 
-	rpc_set_active(task);
-	rpc_make_runnable(rpciod_workqueue, task);
-	if (!is_async)
+	status = -EWOULDBLOCK;
+	if (task->tk_active) {
+		printk(KERN_ERR "RPC: active task was run twice!\n");
+		goto out_err;
+	}
+
+	task->tk_active = 1;
+	rpc_set_running(task);
+	return __rpc_execute(task);
+ out_release:
+	rpc_release_task(task);
+ out_err:
+	return status;
+}
+
+/*
+ * This is our own little scheduler for async RPC tasks.
+ */
+static void
+__rpc_schedule(void)
+{
+	struct rpc_task	*task;
+	int		count = 0;
+
+	dprintk("RPC:      rpc_schedule enter\n");
+	while (1) {
+		/* Ensure equal rights for tcp tasks... */
+		rpciod_tcp_dispatcher();
+
+		spin_lock_bh(&rpc_queue_lock);
+		if (!(task = schedq.task)) {
+			spin_unlock_bh(&rpc_queue_lock);
+			break;
+		}
+		if (task->tk_lock) {
+			spin_unlock_bh(&rpc_queue_lock);
+			printk(KERN_ERR "RPC: Locked task was scheduled !!!!\n");
+#ifdef RPC_DEBUG			
+			rpc_debug = ~0;
+			rpc_show_tasks();
+#endif			
+			break;
+		}
+		__rpc_remove_wait_queue(task);
+		spin_unlock_bh(&rpc_queue_lock);
+
 		__rpc_execute(task);
+
+		if (++count >= 200 || current->need_resched) {
+			count = 0;
+			schedule();
+		}
+	}
+	dprintk("RPC:      rpc_schedule leave\n");
 }
 
-static void rpc_async_schedule(struct work_struct *work)
-{
-	__rpc_execute(container_of(work, struct rpc_task, u.tk_work));
-}
-
-/**
- * rpc_malloc - allocate RPC buffer resources
- * @task: RPC task
+/*
+ * Allocate memory for RPC purpose.
  *
- * A single memory region is allocated, which is split between the
- * RPC call and RPC reply that this task is being used for. When
- * this RPC is retired, the memory is released by calling rpc_free.
+ * This is yet another tricky issue: For sync requests issued by
+ * a user process, we want to make kmalloc sleep if there isn't
+ * enough memory. Async requests should not sleep too excessively
+ * because that will block rpciod (but that's not dramatic when
+ * it's starved of memory anyway). Finally, swapout requests should
+ * never sleep at all, and should not trigger another swap_out
+ * request through kmalloc which would just increase memory contention.
  *
- * To prevent rpciod from hanging, this allocator never sleeps,
- * returning -ENOMEM and suppressing warning if the request cannot
- * be serviced immediately. The caller can arrange to sleep in a
- * way that is safe for rpciod.
+ * I hope the following gets it right, which gives async requests
+ * a slight advantage over sync requests (good for writeback, debatable
+ * for readahead):
  *
- * Most requests are 'small' (under 2KiB) and can be serviced from a
- * mempool, ensuring that NFS reads and writes can always proceed,
- * and that there is good locality of reference for these buffers.
- *
- * In order to avoid memory starvation triggering more writebacks of
- * NFS requests, we avoid using GFP_KERNEL.
+ *   sync user requests:	GFP_KERNEL
+ *   async requests:		GFP_RPC		(== GFP_NOFS)
+ *   swap requests:		GFP_ATOMIC	(or new GFP_SWAPPER)
  */
-int rpc_malloc(struct rpc_task *task)
+void *
+rpc_allocate(unsigned int flags, unsigned int size)
 {
-	struct rpc_rqst *rqst = task->tk_rqstp;
-	size_t size = rqst->rq_callsize + rqst->rq_rcvsize;
-	struct rpc_buffer *buf;
-	gfp_t gfp = GFP_NOIO | __GFP_NOWARN;
+	u32	*buffer;
+	int	gfp;
 
-	if (RPC_IS_ASYNC(task))
-		gfp = GFP_NOWAIT | __GFP_NOWARN;
-	if (RPC_IS_SWAPPER(task))
-		gfp |= __GFP_MEMALLOC;
-
-	size += sizeof(struct rpc_buffer);
-	if (size <= RPC_BUFFER_MAXSIZE)
-		buf = mempool_alloc(rpc_buffer_mempool, gfp);
+	if (flags & RPC_TASK_SWAPPER)
+		gfp = GFP_ATOMIC;
+	else if (flags & RPC_TASK_ASYNC)
+		gfp = GFP_RPC;
 	else
-		buf = kmalloc(size, gfp);
+		gfp = GFP_KERNEL;
 
-	if (!buf)
-		return -ENOMEM;
+	do {
+		if ((buffer = (u32 *) kmalloc(size, gfp)) != NULL) {
+			dprintk("RPC:      allocated buffer %p\n", buffer);
+			return buffer;
+		}
+		if ((flags & RPC_TASK_SWAPPER) && size <= sizeof(swap_buffer)
+		    && rpc_lock_swapbuf()) {
+			dprintk("RPC:      used last-ditch swap buffer\n");
+			return swap_buffer;
+		}
+		if (flags & RPC_TASK_ASYNC)
+			return NULL;
+		current->policy |= SCHED_YIELD;
+		schedule();
+	} while (!signalled());
 
-	buf->len = size;
-	dprintk("RPC: %5u allocated buffer of size %zu at %p\n",
-			task->tk_pid, size, buf);
-	rqst->rq_buffer = buf->data;
-	rqst->rq_rbuffer = (char *)rqst->rq_buffer + rqst->rq_callsize;
-	return 0;
+	return NULL;
 }
-EXPORT_SYMBOL_GPL(rpc_malloc);
 
-/**
- * rpc_free - free RPC buffer resources allocated via rpc_malloc
- * @task: RPC task
- *
- */
-void rpc_free(struct rpc_task *task)
+void
+rpc_free(void *buffer)
 {
-	void *buffer = task->tk_rqstp->rq_buffer;
-	size_t size;
-	struct rpc_buffer *buf;
-
-	buf = container_of(buffer, struct rpc_buffer, data);
-	size = buf->len;
-
-	dprintk("RPC:       freeing buffer of size %zu at %p\n",
-			size, buf);
-
-	if (size <= RPC_BUFFER_MAXSIZE)
-		mempool_free(buf, rpc_buffer_mempool);
-	else
-		kfree(buf);
+	if (buffer != swap_buffer) {
+		kfree(buffer);
+		return;
+	}
+	rpc_unlock_swapbuf();
 }
-EXPORT_SYMBOL_GPL(rpc_free);
 
 /*
  * Creation and deletion of RPC task structures
  */
-static void rpc_init_task(struct rpc_task *task, const struct rpc_task_setup *task_setup_data)
+inline void
+rpc_init_task(struct rpc_task *task, struct rpc_clnt *clnt,
+				rpc_action callback, int flags)
 {
 	memset(task, 0, sizeof(*task));
-	atomic_set(&task->tk_count, 1);
-	task->tk_flags  = task_setup_data->flags;
-	task->tk_ops = task_setup_data->callback_ops;
-	task->tk_calldata = task_setup_data->callback_data;
-	INIT_LIST_HEAD(&task->tk_task);
+	init_timer(&task->tk_timer);
+	task->tk_timer.data     = (unsigned long) task;
+	task->tk_timer.function = (void (*)(unsigned long)) rpc_run_timer;
+	task->tk_client = clnt;
+	task->tk_flags  = flags;
+	task->tk_exit   = callback;
+	init_waitqueue_head(&task->tk_wait);
+	if (current->uid != current->fsuid || current->gid != current->fsgid)
+		task->tk_flags |= RPC_TASK_SETUID;
 
-	task->tk_priority = task_setup_data->priority - RPC_PRIORITY_LOW;
-	task->tk_owner = current->tgid;
+	/* Initialize retry counters */
+	task->tk_garb_retry = 2;
+	task->tk_cred_retry = 2;
+	task->tk_suid_retry = 1;
 
-	/* Initialize workqueue for async tasks */
-	task->tk_workqueue = task_setup_data->workqueue;
+	/* Add to global list of all tasks */
+	spin_lock(&rpc_sched_lock);
+	task->tk_next_task = all_tasks;
+	task->tk_prev_task = NULL;
+	if (all_tasks)
+		all_tasks->tk_prev_task = task;
+	all_tasks = task;
+	spin_unlock(&rpc_sched_lock);
 
-	task->tk_xprt = xprt_get(task_setup_data->rpc_xprt);
+	if (clnt)
+		atomic_inc(&clnt->cl_users);
 
-	if (task->tk_ops->rpc_call_prepare != NULL)
-		task->tk_action = rpc_prepare_task;
-
-	rpc_init_task_statistics(task);
-
-	dprintk("RPC:       new task initialized, procpid %u\n",
-				task_pid_nr(current));
+#ifdef RPC_DEBUG
+	task->tk_magic = 0xf00baa;
+	task->tk_pid = rpc_task_id++;
+#endif
+	dprintk("RPC: %4d new task procpid %d\n", task->tk_pid,
+				current->pid);
 }
 
-static struct rpc_task *
-rpc_alloc_task(void)
+static void
+rpc_default_free_task(struct rpc_task *task)
 {
-	return (struct rpc_task *)mempool_alloc(rpc_task_mempool, GFP_NOIO);
+	dprintk("RPC: %4d freeing task\n", task->tk_pid);
+	rpc_free(task);
 }
 
 /*
- * Create a new task for the specified client.
+ * Create a new task for the specified client.  We have to
+ * clean up after an allocation failure, as the client may
+ * have specified "oneshot".
  */
-struct rpc_task *rpc_new_task(const struct rpc_task_setup *setup_data)
+struct rpc_task *
+rpc_new_task(struct rpc_clnt *clnt, rpc_action callback, int flags)
 {
-	struct rpc_task	*task = setup_data->task;
-	unsigned short flags = 0;
+	struct rpc_task	*task;
 
-	if (task == NULL) {
-		task = rpc_alloc_task();
-		if (task == NULL) {
-			rpc_release_calldata(setup_data->callback_ops,
-					setup_data->callback_data);
-			return ERR_PTR(-ENOMEM);
-		}
-		flags = RPC_TASK_DYNAMIC;
-	}
+	task = (struct rpc_task *) rpc_allocate(flags, sizeof(*task));
+	if (!task)
+		goto cleanup;
 
-	rpc_init_task(task, setup_data);
-	task->tk_flags |= flags;
-	dprintk("RPC:       allocated task %p\n", task);
+	rpc_init_task(task, clnt, callback, flags);
+
+	/* Replace tk_release */
+	task->tk_release = rpc_default_free_task;
+
+	dprintk("RPC: %4d allocated task\n", task->tk_pid);
+	task->tk_flags |= RPC_TASK_DYNAMIC;
+out:
 	return task;
-}
 
-/*
- * rpc_free_task - release rpc task and perform cleanups
- *
- * Note that we free up the rpc_task _after_ rpc_release_calldata()
- * in order to work around a workqueue dependency issue.
- *
- * Tejun Heo states:
- * "Workqueue currently considers two work items to be the same if they're
- * on the same address and won't execute them concurrently - ie. it
- * makes a work item which is queued again while being executed wait
- * for the previous execution to complete.
- *
- * If a work function frees the work item, and then waits for an event
- * which should be performed by another work item and *that* work item
- * recycles the freed work item, it can create a false dependency loop.
- * There really is no reliable way to detect this short of verifying
- * every memory free."
- *
- */
-static void rpc_free_task(struct rpc_task *task)
-{
-	unsigned short tk_flags = task->tk_flags;
-
-	rpc_release_calldata(task->tk_ops, task->tk_calldata);
-
-	if (tk_flags & RPC_TASK_DYNAMIC) {
-		dprintk("RPC: %5u freeing task\n", task->tk_pid);
-		mempool_free(task, rpc_task_mempool);
+cleanup:
+	/* Check whether to release the client */
+	if (clnt) {
+		printk("rpc_new_task: failed, users=%d, oneshot=%d\n",
+			atomic_read(&clnt->cl_users), clnt->cl_oneshot);
+		atomic_inc(&clnt->cl_users); /* pretend we were used ... */
+		rpc_release_client(clnt);
 	}
-}
-
-static void rpc_async_release(struct work_struct *work)
-{
-	rpc_free_task(container_of(work, struct rpc_task, u.tk_work));
-}
-
-static void rpc_release_resources_task(struct rpc_task *task)
-{
-	xprt_release(task);
-	if (task->tk_msg.rpc_cred) {
-		put_rpccred(task->tk_msg.rpc_cred);
-		task->tk_msg.rpc_cred = NULL;
-	}
-	rpc_task_release_client(task);
-}
-
-static void rpc_final_put_task(struct rpc_task *task,
-		struct workqueue_struct *q)
-{
-	if (q != NULL) {
-		INIT_WORK(&task->u.tk_work, rpc_async_release);
-		queue_work(q, &task->u.tk_work);
-	} else
-		rpc_free_task(task);
-}
-
-static void rpc_do_put_task(struct rpc_task *task, struct workqueue_struct *q)
-{
-	if (atomic_dec_and_test(&task->tk_count)) {
-		rpc_release_resources_task(task);
-		rpc_final_put_task(task, q);
-	}
-}
-
-void rpc_put_task(struct rpc_task *task)
-{
-	rpc_do_put_task(task, NULL);
-}
-EXPORT_SYMBOL_GPL(rpc_put_task);
-
-void rpc_put_task_async(struct rpc_task *task)
-{
-	rpc_do_put_task(task, task->tk_workqueue);
-}
-EXPORT_SYMBOL_GPL(rpc_put_task_async);
-
-static void rpc_release_task(struct rpc_task *task)
-{
-	dprintk("RPC: %5u release task\n", task->tk_pid);
-
-	WARN_ON_ONCE(RPC_IS_QUEUED(task));
-
-	rpc_release_resources_task(task);
-
-	/*
-	 * Note: at this point we have been removed from rpc_clnt->cl_tasks,
-	 * so it should be safe to use task->tk_count as a test for whether
-	 * or not any other processes still hold references to our rpc_task.
-	 */
-	if (atomic_read(&task->tk_count) != 1 + !RPC_IS_ASYNC(task)) {
-		/* Wake up anyone who may be waiting for task completion */
-		if (!rpc_complete_task(task))
-			return;
-	} else {
-		if (!atomic_dec_and_test(&task->tk_count))
-			return;
-	}
-	rpc_final_put_task(task, task->tk_workqueue);
-}
-
-int rpciod_up(void)
-{
-	return try_module_get(THIS_MODULE) ? 0 : -EINVAL;
-}
-
-void rpciod_down(void)
-{
-	module_put(THIS_MODULE);
-}
-
-/*
- * Start up the rpciod workqueue.
- */
-static int rpciod_start(void)
-{
-	struct workqueue_struct *wq;
-
-	/*
-	 * Create the rpciod thread and wait for it to start.
-	 */
-	dprintk("RPC:       creating workqueue rpciod\n");
-	wq = alloc_workqueue("rpciod", WQ_MEM_RECLAIM, 0);
-	if (!wq)
-		goto out_failed;
-	rpciod_workqueue = wq;
-	/* Note: highpri because network receive is latency sensitive */
-	wq = alloc_workqueue("xprtiod", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
-	if (!wq)
-		goto free_rpciod;
-	xprtiod_workqueue = wq;
-	return 1;
-free_rpciod:
-	wq = rpciod_workqueue;
-	rpciod_workqueue = NULL;
-	destroy_workqueue(wq);
-out_failed:
-	return 0;
-}
-
-static void rpciod_stop(void)
-{
-	struct workqueue_struct *wq = NULL;
-
-	if (rpciod_workqueue == NULL)
-		return;
-	dprintk("RPC:       destroying workqueue rpciod\n");
-
-	wq = rpciod_workqueue;
-	rpciod_workqueue = NULL;
-	destroy_workqueue(wq);
-	wq = xprtiod_workqueue;
-	xprtiod_workqueue = NULL;
-	destroy_workqueue(wq);
+	goto out;
 }
 
 void
-rpc_destroy_mempool(void)
+rpc_release_task(struct rpc_task *task)
 {
-	rpciod_stop();
-	mempool_destroy(rpc_buffer_mempool);
-	mempool_destroy(rpc_task_mempool);
-	kmem_cache_destroy(rpc_task_slabp);
-	kmem_cache_destroy(rpc_buffer_slabp);
-	rpc_destroy_wait_queue(&delay_queue);
+	struct rpc_task	*next, *prev;
+
+	dprintk("RPC: %4d release task\n", task->tk_pid);
+
+#ifdef RPC_DEBUG
+	if (task->tk_magic != 0xf00baa) {
+		printk(KERN_ERR "RPC: attempt to release a non-existing task!\n");
+		rpc_debug = ~0;
+		rpc_show_tasks();
+		return;
+	}
+#endif
+
+	/* Remove from global task list */
+	spin_lock(&rpc_sched_lock);
+	prev = task->tk_prev_task;
+	next = task->tk_next_task;
+	if (next)
+		next->tk_prev_task = prev;
+	if (prev)
+		prev->tk_next_task = next;
+	else
+		all_tasks = next;
+	task->tk_next_task = task->tk_prev_task = NULL;
+	spin_unlock(&rpc_sched_lock);
+
+	/* Protect the execution below. */
+	spin_lock_bh(&rpc_queue_lock);
+
+	/* Disable timer to prevent zombie wakeup */
+	__rpc_disable_timer(task);
+
+	/* Remove from any wait queue we're still on */
+	__rpc_remove_wait_queue(task);
+
+	task->tk_active = 0;
+
+	spin_unlock_bh(&rpc_queue_lock);
+
+	/* Synchronously delete any running timer */
+	rpc_delete_timer(task);
+
+	/* Release resources */
+	if (task->tk_rqstp)
+		xprt_release(task);
+	if (task->tk_msg.rpc_cred)
+		rpcauth_unbindcred(task);
+	if (task->tk_buffer) {
+		rpc_free(task->tk_buffer);
+		task->tk_buffer = NULL;
+	}
+	if (task->tk_client) {
+		rpc_release_client(task->tk_client);
+		task->tk_client = NULL;
+	}
+
+#ifdef RPC_DEBUG
+	task->tk_magic = 0;
+#endif
+	if (task->tk_release)
+		task->tk_release(task);
 }
 
-int
-rpc_init_mempool(void)
+/**
+ * rpc_find_parent - find the parent of a child task.
+ * @child: child task
+ *
+ * Checks that the parent task is still sleeping on the
+ * queue 'childq'. If so returns a pointer to the parent.
+ * Upon failure returns NULL.
+ *
+ * Caller must hold rpc_queue_lock
+ */
+static inline struct rpc_task *
+rpc_find_parent(struct rpc_task *child)
 {
+	struct rpc_task	*task, *parent;
+
+	parent = (struct rpc_task *) child->tk_calldata;
+	if ((task = childq.task) != NULL) {
+		do {
+			if (task == parent)
+				return parent;
+		} while ((task = task->tk_next) != childq.task);
+	}
+	return NULL;
+}
+
+static void
+rpc_child_exit(struct rpc_task *child)
+{
+	struct rpc_task	*parent;
+
+	spin_lock_bh(&rpc_queue_lock);
+	if ((parent = rpc_find_parent(child)) != NULL) {
+		parent->tk_status = child->tk_status;
+		__rpc_wake_up_task(parent);
+	}
+	spin_unlock_bh(&rpc_queue_lock);
+}
+
+/*
+ * Note: rpc_new_task releases the client after a failure.
+ */
+struct rpc_task *
+rpc_new_child(struct rpc_clnt *clnt, struct rpc_task *parent)
+{
+	struct rpc_task	*task;
+
+	task = rpc_new_task(clnt, NULL, RPC_TASK_ASYNC | RPC_TASK_CHILD);
+	if (!task)
+		goto fail;
+	task->tk_exit = rpc_child_exit;
+	task->tk_calldata = parent;
+	return task;
+
+fail:
+	parent->tk_status = -ENOMEM;
+	return NULL;
+}
+
+void
+rpc_run_child(struct rpc_task *task, struct rpc_task *child, rpc_action func)
+{
+	spin_lock_bh(&rpc_queue_lock);
+	/* N.B. Is it possible for the child to have already finished? */
+	__rpc_sleep_on(&childq, task, func, NULL);
+	rpc_schedule_run(child);
+	spin_unlock_bh(&rpc_queue_lock);
+}
+
+/*
+ * Kill all tasks for the given client.
+ * XXX: kill their descendants as well?
+ */
+void
+rpc_killall_tasks(struct rpc_clnt *clnt)
+{
+	struct rpc_task	**q, *rovr;
+
+	dprintk("RPC:      killing all tasks for client %p\n", clnt);
+
 	/*
-	 * The following is not strictly a mempool initialisation,
-	 * but there is no harm in doing it here
+	 * Spin lock all_tasks to prevent changes...
 	 */
-	rpc_init_wait_queue(&delay_queue, "delayq");
-	if (!rpciod_start())
-		goto err_nomem;
-
-	rpc_task_slabp = kmem_cache_create("rpc_tasks",
-					     sizeof(struct rpc_task),
-					     0, SLAB_HWCACHE_ALIGN,
-					     NULL);
-	if (!rpc_task_slabp)
-		goto err_nomem;
-	rpc_buffer_slabp = kmem_cache_create("rpc_buffers",
-					     RPC_BUFFER_MAXSIZE,
-					     0, SLAB_HWCACHE_ALIGN,
-					     NULL);
-	if (!rpc_buffer_slabp)
-		goto err_nomem;
-	rpc_task_mempool = mempool_create_slab_pool(RPC_TASK_POOLSIZE,
-						    rpc_task_slabp);
-	if (!rpc_task_mempool)
-		goto err_nomem;
-	rpc_buffer_mempool = mempool_create_slab_pool(RPC_BUFFER_POOLSIZE,
-						      rpc_buffer_slabp);
-	if (!rpc_buffer_mempool)
-		goto err_nomem;
-	return 0;
-err_nomem:
-	rpc_destroy_mempool();
-	return -ENOMEM;
+	spin_lock(&rpc_sched_lock);
+	for (q = &all_tasks; (rovr = *q); q = &rovr->tk_next_task) {
+		if (!clnt || rovr->tk_client == clnt) {
+			rovr->tk_flags |= RPC_TASK_KILLED;
+			rpc_exit(rovr, -EIO);
+			rpc_wake_up_task(rovr);
+		}
+	}
+	spin_unlock(&rpc_sched_lock);
 }
+
+static DECLARE_MUTEX_LOCKED(rpciod_running);
+
+static inline int
+rpciod_task_pending(void)
+{
+	return schedq.task != NULL || xprt_tcp_pending();
+}
+
+
+/*
+ * This is the rpciod kernel thread
+ */
+static int
+rpciod(void *ptr)
+{
+	wait_queue_head_t *assassin = (wait_queue_head_t*) ptr;
+	int		rounds = 0;
+
+	MOD_INC_USE_COUNT;
+	lock_kernel();
+	/*
+	 * Let our maker know we're running ...
+	 */
+	rpciod_pid = current->pid;
+	up(&rpciod_running);
+
+	daemonize();
+
+	spin_lock_irq(&current->sigmask_lock);
+	siginitsetinv(&current->blocked, sigmask(SIGKILL));
+	recalc_sigpending(current);
+	spin_unlock_irq(&current->sigmask_lock);
+
+	strcpy(current->comm, "rpciod");
+
+	dprintk("RPC: rpciod starting (pid %d)\n", rpciod_pid);
+	while (rpciod_users) {
+		if (signalled()) {
+			rpciod_killall();
+			flush_signals(current);
+		}
+		__rpc_schedule();
+
+		if (++rounds >= 64) {	/* safeguard */
+			schedule();
+			rounds = 0;
+		}
+
+		if (!rpciod_task_pending()) {
+			dprintk("RPC: rpciod back to sleep\n");
+			wait_event_interruptible(rpciod_idle, rpciod_task_pending());
+			dprintk("RPC: switch to rpciod\n");
+			rounds = 0;
+		}
+	}
+
+	dprintk("RPC: rpciod shutdown commences\n");
+	if (all_tasks) {
+		printk(KERN_ERR "rpciod: active tasks at shutdown?!\n");
+		rpciod_killall();
+	}
+
+	rpciod_pid = 0;
+	wake_up(assassin);
+
+	dprintk("RPC: rpciod exiting\n");
+	MOD_DEC_USE_COUNT;
+	return 0;
+}
+
+static void
+rpciod_killall(void)
+{
+	unsigned long flags;
+
+	while (all_tasks) {
+		current->sigpending = 0;
+		rpc_killall_tasks(NULL);
+		__rpc_schedule();
+		if (all_tasks) {
+			dprintk("rpciod_killall: waiting for tasks to exit\n");
+			current->policy |= SCHED_YIELD;
+			schedule();
+		}
+	}
+
+	spin_lock_irqsave(&current->sigmask_lock, flags);
+	recalc_sigpending(current);
+	spin_unlock_irqrestore(&current->sigmask_lock, flags);
+}
+
+/*
+ * Start up the rpciod process if it's not already running.
+ */
+int
+rpciod_up(void)
+{
+	int error = 0;
+
+	MOD_INC_USE_COUNT;
+	down(&rpciod_sema);
+	dprintk("rpciod_up: pid %d, users %d\n", rpciod_pid, rpciod_users);
+	rpciod_users++;
+	if (rpciod_pid)
+		goto out;
+	/*
+	 * If there's no pid, we should be the first user.
+	 */
+	if (rpciod_users > 1)
+		printk(KERN_WARNING "rpciod_up: no pid, %d users??\n", rpciod_users);
+	/*
+	 * Create the rpciod thread and wait for it to start.
+	 */
+	error = kernel_thread(rpciod, &rpciod_killer, 0);
+	if (error < 0) {
+		printk(KERN_WARNING "rpciod_up: create thread failed, error=%d\n", error);
+		rpciod_users--;
+		goto out;
+	}
+	down(&rpciod_running);
+	error = 0;
+out:
+	up(&rpciod_sema);
+	MOD_DEC_USE_COUNT;
+	return error;
+}
+
+void
+rpciod_down(void)
+{
+	unsigned long flags;
+
+	MOD_INC_USE_COUNT;
+	down(&rpciod_sema);
+	dprintk("rpciod_down pid %d sema %d\n", rpciod_pid, rpciod_users);
+	if (rpciod_users) {
+		if (--rpciod_users)
+			goto out;
+	} else
+		printk(KERN_WARNING "rpciod_down: pid=%d, no users??\n", rpciod_pid);
+
+	if (!rpciod_pid) {
+		dprintk("rpciod_down: Nothing to do!\n");
+		goto out;
+	}
+
+	kill_proc(rpciod_pid, SIGKILL, 1);
+	/*
+	 * Usually rpciod will exit very quickly, so we
+	 * wait briefly before checking the process id.
+	 */
+	current->sigpending = 0;
+	current->policy |= SCHED_YIELD;
+	schedule();
+	/*
+	 * Display a message if we're going to wait longer.
+	 */
+	while (rpciod_pid) {
+		dprintk("rpciod_down: waiting for pid %d to exit\n", rpciod_pid);
+		if (signalled()) {
+			dprintk("rpciod_down: caught signal\n");
+			break;
+		}
+		interruptible_sleep_on(&rpciod_killer);
+	}
+	spin_lock_irqsave(&current->sigmask_lock, flags);
+	recalc_sigpending(current);
+	spin_unlock_irqrestore(&current->sigmask_lock, flags);
+out:
+	up(&rpciod_sema);
+	MOD_DEC_USE_COUNT;
+}
+
+#ifdef RPC_DEBUG
+void rpc_show_tasks(void)
+{
+	struct rpc_task *t = all_tasks, *next;
+
+	spin_lock(&rpc_sched_lock);
+	t = all_tasks;
+	if (!t) {
+		spin_unlock(&rpc_sched_lock);
+		return;
+	}
+	printk("-pid- proc flgs status -client- -prog- --rqstp- -timeout "
+		"-rpcwait -action- --exit--\n");
+	for (; t; t = next) {
+		next = t->tk_next_task;
+		printk("%05d %04d %04x %06d %8p %6d %8p %08ld %8s %8p %8p\n",
+			t->tk_pid, t->tk_msg.rpc_proc, t->tk_flags, t->tk_status,
+			t->tk_client, t->tk_client->cl_prog,
+			t->tk_rqstp, t->tk_timeout,
+			t->tk_rpcwait ? rpc_qname(t->tk_rpcwait) : " <NULL> ",
+			t->tk_action, t->tk_exit);
+	}
+	spin_unlock(&rpc_sched_lock);
+}
+#endif

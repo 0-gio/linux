@@ -39,22 +39,19 @@
  * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGES.
  *
- * $Id: //depot/aic7xxx/aic7xxx/aic7xxx_pci.c#79 $
+ * $Id: aic7xxx_pci.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
+ *
+ * $FreeBSD: src/sys/dev/aic7xxx/aic7xxx_pci.c,v 1.6 2000/11/10 20:13:41 gibbs Exp $
  */
 
-#ifdef __linux__
 #include "aic7xxx_osm.h"
 #include "aic7xxx_inline.h"
 #include "aic7xxx_93cx6.h"
-#else
-#include <dev/aic7xxx/aic7xxx_osm.h>
-#include <dev/aic7xxx/aic7xxx_inline.h>
-#include <dev/aic7xxx/aic7xxx_93cx6.h>
-#endif
 
-#include "aic7xxx_pci.h"
+#define AHC_PCI_IOADDR	PCIR_MAPS	/* I/O Address */
+#define AHC_PCI_MEMADDR	(PCIR_MAPS + 4)	/* Mem I/O Address */
 
-static inline uint64_t
+static __inline uint64_t
 ahc_compose_id(u_int device, u_int vendor, u_int subdevice, u_int subvendor)
 {
 	uint64_t id;
@@ -67,8 +64,84 @@ ahc_compose_id(u_int device, u_int vendor, u_int subdevice, u_int subvendor)
 	return (id);
 }
 
-#define AHC_PCI_IOADDR	PCIR_MAPS	/* I/O Address */
-#define AHC_PCI_MEMADDR	(PCIR_MAPS + 4)	/* Mem I/O Address */
+#define ID_ALL_MASK			0xFFFFFFFFFFFFFFFFull
+#define ID_DEV_VENDOR_MASK		0xFFFFFFFF00000000ull
+#define ID_9005_GENERIC_MASK		0xFFF0FFFF00000000ull
+#define ID_9005_SISL_MASK		0x000FFFFF00000000ull
+#define ID_9005_SISL_ID			0x0005900500000000ull
+#define ID_AIC7850			0x5078900400000000ull
+#define ID_AHA_2902_04_10_15_20_30C	0x5078900478509004ull
+#define ID_AIC7855			0x5578900400000000ull
+#define ID_AIC7859			0x3860900400000000ull
+#define ID_AHA_2930CU			0x3860900438699004ull
+#define ID_AIC7860			0x6078900400000000ull
+#define ID_AIC7860C			0x6078900478609004ull
+#define ID_AHA_1480A			0x6075900400000000ull
+#define ID_AHA_2940AU_0			0x6178900400000000ull
+#define ID_AHA_2940AU_1			0x6178900478619004ull
+#define ID_AHA_2940AU_CN		0x2178900478219004ull
+#define ID_AHA_2930C_VAR		0x6038900438689004ull
+
+#define ID_AIC7870			0x7078900400000000ull
+#define ID_AHA_2940			0x7178900400000000ull
+#define ID_AHA_3940			0x7278900400000000ull
+#define ID_AHA_398X			0x7378900400000000ull
+#define ID_AHA_2944			0x7478900400000000ull
+#define ID_AHA_3944			0x7578900400000000ull
+#define ID_AHA_4944			0x7678900400000000ull
+
+#define ID_AIC7880			0x8078900400000000ull
+#define ID_AIC7880_B			0x8078900478809004ull
+#define ID_AHA_2940U			0x8178900400000000ull
+#define ID_AHA_3940U			0x8278900400000000ull
+#define ID_AHA_2944U			0x8478900400000000ull
+#define ID_AHA_3944U			0x8578900400000000ull
+#define ID_AHA_398XU			0x8378900400000000ull
+#define ID_AHA_4944U			0x8678900400000000ull
+#define ID_AHA_2940UB			0x8178900478819004ull
+#define ID_AHA_2930U			0x8878900478889004ull
+#define ID_AHA_2940U_PRO		0x8778900478879004ull
+#define ID_AHA_2940U_CN			0x0078900478009004ull
+
+#define ID_AIC7895			0x7895900478959004ull
+#define ID_AIC7895_ARO			0x7890900478939004ull
+#define ID_AIC7895_ARO_MASK		0xFFF0FFFFFFFFFFFFull
+#define ID_AHA_2940U_DUAL		0x7895900478919004ull
+#define ID_AHA_3940AU			0x7895900478929004ull
+#define ID_AHA_3944AU			0x7895900478949004ull
+
+#define ID_AIC7890			0x001F9005000F9005ull
+#define ID_AIC7890_ARO			0x00139005000F9005ull
+#define ID_AAA_131U2			0x0013900500039005ull
+#define ID_AHA_2930U2			0x0011900501819005ull
+#define ID_AHA_2940U2B			0x00109005A1009005ull
+#define ID_AHA_2940U2_OEM		0x0010900521809005ull
+#define ID_AHA_2940U2			0x00109005A1809005ull
+#define ID_AHA_2950U2B			0x00109005E1009005ull
+
+#define ID_AIC7892			0x008F9005FFFF9005ull
+#define ID_AIC7892_ARO			0x00839005FFFF9005ull
+#define ID_AHA_29160			0x00809005E2A09005ull
+#define ID_AHA_29160_CPQ		0x00809005E2A00E11ull
+#define ID_AHA_29160N			0x0080900562A09005ull
+#define ID_AHA_29160C			0x0080900562209005ull
+#define ID_AHA_29160B			0x00809005E2209005ull
+#define ID_AHA_19160B			0x0081900562A19005ull
+
+#define ID_AIC7896			0x005F9005FFFF9005ull
+#define ID_AIC7896_ARO			0x00539005FFFF9005ull
+#define ID_AHA_3950U2B_0		0x00509005FFFF9005ull
+#define ID_AHA_3950U2B_1		0x00509005F5009005ull
+#define ID_AHA_3950U2D_0		0x00519005FFFF9005ull
+#define ID_AHA_3950U2D_1		0x00519005B5009005ull
+
+#define ID_AIC7899			0x00CF9005FFFF9005ull
+#define ID_AIC7899_ARO			0x00C39005FFFF9005ull
+#define ID_AHA_3960D			0x00C09005F6209005ull
+#define ID_AHA_3960D_CPQ		0x00C09005F6200E11ull
+
+#define ID_AIC7810			0x1078900400000000ull
+#define ID_AIC7815			0x7815900400000000ull
 
 #define DEVID_9005_TYPE(id) ((id) & 0xF)
 #define		DEVID_9005_TYPE_HBA		0x0	/* Standard Card */
@@ -134,7 +207,7 @@ ahc_compose_id(u_int device, u_int vendor, u_int subdevice, u_int subvendor)
 	 : ((id) & 0x1000) >> 12)
 /*
  * Informational only. Should use chip register to be
- * certain, but may be use in identification strings.
+ * ceratian, but may be use in identification strings.
  */
 #define SUBID_9005_CARD_SCSIWIDTH_MASK	0x2000
 #define SUBID_9005_CARD_PCIWIDTH_MASK	0x4000
@@ -144,22 +217,16 @@ static ahc_device_setup_t ahc_aic785X_setup;
 static ahc_device_setup_t ahc_aic7860_setup;
 static ahc_device_setup_t ahc_apa1480_setup;
 static ahc_device_setup_t ahc_aic7870_setup;
-static ahc_device_setup_t ahc_aic7870h_setup;
 static ahc_device_setup_t ahc_aha394X_setup;
-static ahc_device_setup_t ahc_aha394Xh_setup;
 static ahc_device_setup_t ahc_aha494X_setup;
-static ahc_device_setup_t ahc_aha494Xh_setup;
 static ahc_device_setup_t ahc_aha398X_setup;
 static ahc_device_setup_t ahc_aic7880_setup;
-static ahc_device_setup_t ahc_aic7880h_setup;
 static ahc_device_setup_t ahc_aha2940Pro_setup;
 static ahc_device_setup_t ahc_aha394XU_setup;
-static ahc_device_setup_t ahc_aha394XUh_setup;
 static ahc_device_setup_t ahc_aha398XU_setup;
 static ahc_device_setup_t ahc_aic7890_setup;
 static ahc_device_setup_t ahc_aic7892_setup;
 static ahc_device_setup_t ahc_aic7895_setup;
-static ahc_device_setup_t ahc_aic7895h_setup;
 static ahc_device_setup_t ahc_aic7896_setup;
 static ahc_device_setup_t ahc_aic7899_setup;
 static ahc_device_setup_t ahc_aha29160C_setup;
@@ -168,12 +235,13 @@ static ahc_device_setup_t ahc_aha394XX_setup;
 static ahc_device_setup_t ahc_aha494XX_setup;
 static ahc_device_setup_t ahc_aha398XX_setup;
 
-static const struct ahc_pci_identity ahc_pci_ident_table[] = {
+struct ahc_pci_identity ahc_pci_ident_table [] =
+{
 	/* aic7850 based controllers */
 	{
-		ID_AHA_2902_04_10_15_20C_30C,
+		ID_AHA_2902_04_10_15_20_30C,
 		ID_ALL_MASK,
-		"Adaptec 2902/04/10/15/20C/30C SCSI adapter",
+		"Adaptec 2902/04/10/15/20/30C SCSI adapter",
 		ahc_aic785X_setup
 	},
 	/* aic7860 based controllers */
@@ -230,19 +298,19 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 		ID_AHA_2944,
 		ID_ALL_MASK,
 		"Adaptec 2944 SCSI adapter",
-		ahc_aic7870h_setup
+		ahc_aic7870_setup
 	},
 	{
 		ID_AHA_3944,
 		ID_ALL_MASK,
 		"Adaptec 3944 SCSI adapter",
-		ahc_aha394Xh_setup
+		ahc_aha394X_setup
 	},
 	{
 		ID_AHA_4944,
 		ID_ALL_MASK,
 		"Adaptec 4944 SCSI adapter",
-		ahc_aha494Xh_setup
+		ahc_aha494X_setup
 	},
 	/* aic7880 based controllers */
 	{
@@ -261,13 +329,13 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 		ID_AHA_2944U & ID_DEV_VENDOR_MASK,
 		ID_DEV_VENDOR_MASK,
 		"Adaptec 2944 Ultra SCSI adapter",
-		ahc_aic7880h_setup
+		ahc_aic7880_setup
 	},
 	{
 		ID_AHA_3944U & ID_DEV_VENDOR_MASK,
 		ID_DEV_VENDOR_MASK,
 		"Adaptec 3944 Ultra SCSI adapter",
-		ahc_aha394XUh_setup
+		ahc_aha394XU_setup
 	},
 	{
 		ID_AHA_398XU & ID_DEV_VENDOR_MASK,
@@ -283,7 +351,7 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 		ID_AHA_4944U & ID_DEV_VENDOR_MASK,
 		ID_DEV_VENDOR_MASK,
 		"Adaptec 4944 Ultra SCSI adapter",
-		ahc_aic7880h_setup
+		ahc_aic7880_setup
 	},
 	{
 		ID_AHA_2930U & ID_DEV_VENDOR_MASK,
@@ -396,12 +464,6 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 		"Adaptec aic7892 Ultra160 SCSI adapter (ARO)",
 		ahc_aic7892_setup
 	},
-	{
-		ID_AHA_2915_30LP,
-		ID_ALL_MASK,
-		"Adaptec 2915/30LP Ultra160 SCSI adapter",
-		ahc_aic7892_setup
-	},
 	/* aic7895 based controllers */	
 	{
 		ID_AHA_2940U_DUAL,
@@ -419,7 +481,7 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 		ID_AHA_3944AU,
 		ID_ALL_MASK,
 		"Adaptec 3944A Ultra SCSI adapter",
-		ahc_aic7895h_setup
+		ahc_aic7895_setup
 	},
 	{
 		ID_AIC7895_ARO,
@@ -558,7 +620,7 @@ static const struct ahc_pci_identity ahc_pci_ident_table[] = {
 	}
 };
 
-static const u_int ahc_num_pci_devs = ARRAY_SIZE(ahc_pci_ident_table);
+const u_int ahc_num_pci_devs = NUM_ELEMENTS(ahc_pci_ident_table);
 		
 #define AHC_394X_SLOT_CHANNEL_A	4
 #define AHC_394X_SLOT_CHANNEL_B	5
@@ -573,7 +635,6 @@ static const u_int ahc_num_pci_devs = ARRAY_SIZE(ahc_pci_ident_table);
 #define AHC_494X_SLOT_CHANNEL_D	7
 
 #define	DEVCONFIG		0x40
-#define		PCIERRGENDIS	0x80000000ul
 #define		SCBSIZE32	0x00010000ul	/* aic789X only */
 #define		REXTVALID	0x00001000ul	/* ultra cards only */
 #define		MPORTMODE	0x00000400ul	/* aic7870+ only */
@@ -593,14 +654,6 @@ static const u_int ahc_num_pci_devs = ARRAY_SIZE(ahc_pci_ident_table);
 #define		CACHESIZE	0x0000003ful	/* only 5 bits */
 #define		LATTIME		0x0000ff00ul
 
-/* PCI STATUS definitions */
-#define	DPE	0x80
-#define SSE	0x40
-#define	RMA	0x20
-#define	RTA	0x10
-#define STA	0x08
-#define DPR	0x01
-
 static int ahc_9005_subdevinfo_valid(uint16_t vendor, uint16_t device,
 				     uint16_t subvendor, uint16_t subdevice);
 static int ahc_ext_scbram_present(struct ahc_softc *ahc);
@@ -608,8 +661,6 @@ static void ahc_scbram_config(struct ahc_softc *ahc, int enable,
 				  int pcheck, int fast, int large);
 static void ahc_probe_ext_scbram(struct ahc_softc *ahc);
 static void check_extport(struct ahc_softc *ahc, u_int *sxfrctl1);
-static void ahc_parse_pci_eeprom(struct ahc_softc *ahc,
-				 struct seeprom_config *sc);
 static void configure_termination(struct ahc_softc *ahc,
 				  struct seeprom_descriptor *sd,
 				  u_int adapter_control,
@@ -628,10 +679,11 @@ static void aic787X_cable_detect(struct ahc_softc *ahc, int *internal50_present,
 static void aic785X_cable_detect(struct ahc_softc *ahc, int *internal50_present,
 				 int *externalcable_present,
 				 int *eeprom_present);
-static void    write_brdctl(struct ahc_softc *ahc, uint8_t value);
+static int acquire_seeprom(struct ahc_softc *ahc,
+			   struct seeprom_descriptor *sd);
+static void release_seeprom(struct seeprom_descriptor *sd);
+static void write_brdctl(struct ahc_softc *ahc, uint8_t value);
 static uint8_t read_brdctl(struct ahc_softc *ahc);
-static void ahc_pci_intr(struct ahc_softc *ahc);
-static int  ahc_pci_chip_init(struct ahc_softc *ahc);
 
 static int
 ahc_9005_subdevinfo_valid(uint16_t device, uint16_t vendor,
@@ -667,7 +719,7 @@ ahc_9005_subdevinfo_valid(uint16_t device, uint16_t vendor,
 	return (result);
 }
 
-const struct ahc_pci_identity *
+struct ahc_pci_identity *
 ahc_find_pci_device(ahc_dev_softc_t pci)
 {
 	uint64_t  full_id;
@@ -675,14 +727,17 @@ ahc_find_pci_device(ahc_dev_softc_t pci)
 	uint16_t  vendor;
 	uint16_t  subdevice;
 	uint16_t  subvendor;
-	const struct ahc_pci_identity *entry;
+	struct	  ahc_pci_identity *entry;
 	u_int	  i;
 
 	vendor = ahc_pci_read_config(pci, PCIR_DEVVENDOR, /*bytes*/2);
 	device = ahc_pci_read_config(pci, PCIR_DEVICE, /*bytes*/2);
 	subvendor = ahc_pci_read_config(pci, PCIR_SUBVEND_0, /*bytes*/2);
 	subdevice = ahc_pci_read_config(pci, PCIR_SUBDEV_0, /*bytes*/2);
-	full_id = ahc_compose_id(device, vendor, subdevice, subvendor);
+	full_id = ahc_compose_id(device,
+				 vendor,
+				 subdevice,
+				 subvendor);
 
 	/*
 	 * If the second function is not hooked up, ignore it.
@@ -692,7 +747,7 @@ ahc_find_pci_device(ahc_dev_softc_t pci)
 	 * ID as valid.
 	 */
 	if (ahc_get_pci_function(pci) > 0
-	 && ahc_9005_subdevinfo_valid(device, vendor, subdevice, subvendor)
+	 && ahc_9005_subdevinfo_valid(vendor, device, subvendor, subdevice)
 	 && SUBID_9005_MFUNCENB(subdevice) == 0)
 		return (NULL);
 
@@ -709,39 +764,29 @@ ahc_find_pci_device(ahc_dev_softc_t pci)
 }
 
 int
-ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
+ahc_pci_config(struct ahc_softc *ahc, struct ahc_pci_identity *entry)
 {
-	u_int	 command;
-	u_int	 our_id;
-	u_int	 sxfrctl1;
-	u_int	 scsiseq;
-	u_int	 dscommand0;
-	uint32_t devconfig;
-	int	 error;
-	uint8_t	 sblkctl;
+	struct scb_data *shared_scb_data;
+	u_int		 command;
+	u_int		 our_id = 0;
+	u_int		 sxfrctl1;
+	u_int		 scsiseq;
+	u_int		 dscommand0;
+	int		 error;
+	uint8_t		 sblkctl;
 
-	our_id = 0;
+	shared_scb_data = NULL;
 	error = entry->setup(ahc);
 	if (error != 0)
 		return (error);
 	ahc->chip |= AHC_PCI;
 	ahc->description = entry->name;
 
-	pci_set_power_state(ahc->dev_softc, AHC_POWER_STATE_D0);
-
 	error = ahc_pci_map_registers(ahc);
 	if (error != 0)
 		return (error);
 
-	/*
-	 * Before we continue probing the card, ensure that
-	 * its interrupts are *disabled*.  We don't want
-	 * a misstep to hang the machine in an interrupt
-	 * storm.
-	 */
-	ahc_intr_enable(ahc, FALSE);
-
-	devconfig = ahc_pci_read_config(ahc->dev_softc, DEVCONFIG, /*bytes*/4);
+	ahc_power_state_change(ahc, AHC_POWER_STATE_D0);
 
 	/*
 	 * If we need to support high memory, enable dual
@@ -750,23 +795,22 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 	 * 64bit bus (PCI64BIT set in devconfig).
 	 */
 	if ((ahc->flags & AHC_39BIT_ADDRESSING) != 0) {
+		uint32_t devconfig;
 
 		if (bootverbose)
-			printk("%s: Enabling 39Bit Addressing\n",
+			printf("%s: Enabling 39Bit Addressing\n",
 			       ahc_name(ahc));
+		devconfig = ahc_pci_read_config(ahc->dev_softc,
+						DEVCONFIG, /*bytes*/4);
 		devconfig |= DACEN;
+		ahc_pci_write_config(ahc->dev_softc, DEVCONFIG,
+				     devconfig, /*bytes*/4);
 	}
 	
-	/* Ensure that pci error generation, a test feature, is disabled. */
-	devconfig |= PCIERRGENDIS;
-
-	ahc_pci_write_config(ahc->dev_softc, DEVCONFIG, devconfig, /*bytes*/4);
-
 	/* Ensure busmastering is enabled */
-	command = ahc_pci_read_config(ahc->dev_softc, PCIR_COMMAND, /*bytes*/2);
+	command = ahc_pci_read_config(ahc->dev_softc, PCIR_COMMAND, /*bytes*/1);
 	command |= PCIM_CMD_BUSMASTEREN;
-
-	ahc_pci_write_config(ahc->dev_softc, PCIR_COMMAND, command, /*bytes*/2);
+	ahc_pci_write_config(ahc->dev_softc, PCIR_COMMAND, command, /*bytes*/1);
 
 	/* On all PCI adapters, we allow SCB paging */
 	ahc->flags |= AHC_PAGESCBS;
@@ -775,21 +819,9 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 	if (error != 0)
 		return (error);
 
-	/*
-	 * Disable PCI parity error checking.  Users typically
-	 * do this to work around broken PCI chipsets that get
-	 * the parity timing wrong and thus generate lots of spurious
-	 * errors.  The chip only allows us to disable *all* parity
-	 * error reporting when doing this, so CIO bus, scb ram, and
-	 * scratch ram parity errors will be ignored too.
-	 */
-	if ((ahc->flags & AHC_DISABLE_PCI_PERR) != 0)
-		ahc->seqctl |= FAILDIS;
-
 	ahc->bus_intr = ahc_pci_intr;
-	ahc->bus_chip_init = ahc_pci_chip_init;
 
-	/* Remember how the card was setup in case there is no SEEPROM */
+	/* Remeber how the card was setup in case there is no SEEPROM */
 	if ((ahc_inb(ahc, HCNTRL) & POWRDN) == 0) {
 		ahc_pause(ahc);
 		if ((ahc->features & AHC_ULTRA2) != 0)
@@ -804,7 +836,7 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 		scsiseq = 0;
 	}
 
-	error = ahc_reset(ahc, /*reinit*/FALSE);
+	error = ahc_reset(ahc);
 	if (error != 0)
 		return (ENXIO);
 
@@ -860,7 +892,7 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 	}
 
 	/*
-	 * We cannot perform ULTRA speeds without the presence
+	 * We cannot perform ULTRA speeds without the presense
 	 * of the external precision resistor.
 	 */
 	if ((ahc->features & AHC_ULTRA) != 0) {
@@ -894,9 +926,8 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 		 * a SEEPROM.
 		 */
 		/* See if someone else set us up already */
-		if ((ahc->flags & AHC_NO_BIOS_INIT) == 0
-		 && scsiseq != 0) {
-			printk("%s: Using left over BIOS settings\n",
+		if (scsiseq != 0) {
+			printf("%s: Using left over BIOS settings\n",
 				ahc_name(ahc));
 			ahc->flags &= ~AHC_USEDEFAULTS;
 			ahc->flags |= AHC_BIOS_ENABLED;
@@ -927,49 +958,30 @@ ahc_pci_config(struct ahc_softc *ahc, const struct ahc_pci_identity *entry)
 	if ((sxfrctl1 & STPWEN) != 0)
 		ahc->flags |= AHC_TERM_ENB_A;
 
-	/*
-	 * Save chip register configuration data for chip resets
-	 * that occur during runtime and resume events.
-	 */
-	ahc->bus_softc.pci_softc.devconfig =
-	    ahc_pci_read_config(ahc->dev_softc, DEVCONFIG, /*bytes*/4);
-	ahc->bus_softc.pci_softc.command =
-	    ahc_pci_read_config(ahc->dev_softc, PCIR_COMMAND, /*bytes*/1);
-	ahc->bus_softc.pci_softc.csize_lattime =
-	    ahc_pci_read_config(ahc->dev_softc, CSIZE_LATTIME, /*bytes*/1);
-	ahc->bus_softc.pci_softc.dscommand0 = ahc_inb(ahc, DSCOMMAND0);
-	ahc->bus_softc.pci_softc.dspcistatus = ahc_inb(ahc, DSPCISTATUS);
-	if ((ahc->features & AHC_DT) != 0) {
-		u_int sfunct;
-
-		sfunct = ahc_inb(ahc, SFUNCT) & ~ALT_MODE;
-		ahc_outb(ahc, SFUNCT, sfunct | ALT_MODE);
-		ahc->bus_softc.pci_softc.optionmode = ahc_inb(ahc, OPTIONMODE);
-		ahc->bus_softc.pci_softc.targcrccnt = ahc_inw(ahc, TARGCRCCNT);
-		ahc_outb(ahc, SFUNCT, sfunct);
-		ahc->bus_softc.pci_softc.crccontrol1 =
-		    ahc_inb(ahc, CRCCONTROL1);
-	}
-	if ((ahc->features & AHC_MULTI_FUNC) != 0)
-		ahc->bus_softc.pci_softc.scbbaddr = ahc_inb(ahc, SCBBADDR);
-
-	if ((ahc->features & AHC_ULTRA2) != 0)
-		ahc->bus_softc.pci_softc.dff_thrsh = ahc_inb(ahc, DFF_THRSH);
-
 	/* Core initialization */
 	error = ahc_init(ahc);
 	if (error != 0)
 		return (error);
-	ahc->init_level++;
+
+	/*
+	 * Link this softc in with all other ahc instances.
+	 */
+	ahc_softc_insert(ahc);
 
 	/*
 	 * Allow interrupts now that we are completely setup.
 	 */
-	return ahc_pci_map_int(ahc);
+	error = ahc_pci_map_int(ahc);
+	if (error != 0)
+		return (error);
+
+	ahc_intr_enable(ahc, TRUE);
+
+	return (0);
 }
 
 /*
- * Test for the presence of external sram in an
+ * Test for the presense of external sram in an
  * "unshared" configuration.
  */
 static int
@@ -987,14 +999,6 @@ ahc_ext_scbram_present(struct ahc_softc *ahc)
 
 	if ((ahc->features & AHC_ULTRA2) != 0)
 		ramps = (ahc_inb(ahc, DSCOMMAND0) & RAMPS) != 0;
-	else if (chip == AHC_AIC7895 || chip == AHC_AIC7895C)
-		/*
-		 * External SCBRAM arbitration is flakey
-		 * on these chips.  Unfortunately this means
-		 * we don't use the extra SCB ram space on the
-		 * 3940AUW.
-		 */
-		ramps = 0;
 	else if (chip >= AHC_AIC7870)
 		ramps = (devconfig & RAMPSM) != 0;
 	else
@@ -1022,9 +1026,6 @@ ahc_scbram_config(struct ahc_softc *ahc, int enable, int pcheck,
 		ahc_outb(ahc, SCBBADDR, ahc_get_pci_function(ahc->dev_softc));
 	}
 
-	ahc->flags &= ~AHC_LSCBS_ENABLED;
-	if (large)
-		ahc->flags |= AHC_LSCBS_ENABLED;
 	devconfig = ahc_pci_read_config(ahc->dev_softc, DEVCONFIG, /*bytes*/4);
 	if ((ahc->features & AHC_ULTRA2) != 0) {
 		u_int dscommand0;
@@ -1155,101 +1156,12 @@ done:
 	ahc_outb(ahc, CLRINT, CLRPARERR);
 	ahc_outb(ahc, CLRINT, CLRBRKADRINT);
 	if (bootverbose && enable) {
-		printk("%s: External SRAM, %s access%s, %dbytes/SCB\n",
+		printf("%s: External SRAM, %s access%s, %dbytes/SCB\n",
 		       ahc_name(ahc), fast ? "fast" : "slow", 
 		       pcheck ? ", parity checking enabled" : "",
 		       large ? 64 : 32);
 	}
 	ahc_scbram_config(ahc, enable, pcheck, fast, large);
-}
-
-/*
- * Perform some simple tests that should catch situations where
- * our registers are invalidly mapped.
- */
-int
-ahc_pci_test_register_access(struct ahc_softc *ahc)
-{
-	int	 error;
-	u_int	 status1;
-	uint32_t cmd;
-	uint8_t	 hcntrl;
-
-	error = EIO;
-
-	/*
-	 * Enable PCI error interrupt status, but suppress NMIs
-	 * generated by SERR raised due to target aborts.
-	 */
-	cmd = ahc_pci_read_config(ahc->dev_softc, PCIR_COMMAND, /*bytes*/2);
-	ahc_pci_write_config(ahc->dev_softc, PCIR_COMMAND,
-			     cmd & ~PCIM_CMD_SERRESPEN, /*bytes*/2);
-
-	/*
-	 * First a simple test to see if any
-	 * registers can be read.  Reading
-	 * HCNTRL has no side effects and has
-	 * at least one bit that is guaranteed to
-	 * be zero so it is a good register to
-	 * use for this test.
-	 */
-	hcntrl = ahc_inb(ahc, HCNTRL);
-
-	if (hcntrl == 0xFF)
-		goto fail;
-
-	if ((hcntrl & CHIPRST) != 0) {
-		/*
-		 * The chip has not been initialized since
-		 * PCI/EISA/VLB bus reset.  Don't trust
-		 * "left over BIOS data".
-		 */
-		ahc->flags |= AHC_NO_BIOS_INIT;
-	}
-
-	/*
-	 * Next create a situation where write combining
-	 * or read prefetching could be initiated by the
-	 * CPU or host bridge.  Our device does not support
-	 * either, so look for data corruption and/or flagged
-	 * PCI errors.  First pause without causing another
-	 * chip reset.
-	 */
-	hcntrl &= ~CHIPRST;
-	ahc_outb(ahc, HCNTRL, hcntrl|PAUSE);
-	while (ahc_is_paused(ahc) == 0)
-		;
-
-	/* Clear any PCI errors that occurred before our driver attached. */
-	status1 = ahc_pci_read_config(ahc->dev_softc,
-				      PCIR_STATUS + 1, /*bytes*/1);
-	ahc_pci_write_config(ahc->dev_softc, PCIR_STATUS + 1,
-			     status1, /*bytes*/1);
-	ahc_outb(ahc, CLRINT, CLRPARERR);
-
-	ahc_outb(ahc, SEQCTL, PERRORDIS);
-	ahc_outb(ahc, SCBPTR, 0);
-	ahc_outl(ahc, SCB_BASE, 0x5aa555aa);
-	if (ahc_inl(ahc, SCB_BASE) != 0x5aa555aa)
-		goto fail;
-
-	status1 = ahc_pci_read_config(ahc->dev_softc,
-				      PCIR_STATUS + 1, /*bytes*/1);
-	if ((status1 & STA) != 0)
-		goto fail;
-
-	error = 0;
-
-fail:
-	/* Silently clear any latched errors. */
-	status1 = ahc_pci_read_config(ahc->dev_softc,
-				      PCIR_STATUS + 1, /*bytes*/1);
-	ahc_pci_write_config(ahc->dev_softc, PCIR_STATUS + 1,
-			     status1, /*bytes*/1);
-	ahc_outb(ahc, CLRINT, CLRPARERR);
-	ahc_outb(ahc, SEQCTL, PERRORDIS|FAILDIS);
-	ahc_pci_write_config(ahc->dev_softc, PCIR_COMMAND, cmd, /*bytes*/2);
-	return (error);
 }
 
 /*
@@ -1260,7 +1172,9 @@ static void
 check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 {
 	struct	seeprom_descriptor sd;
-	struct	seeprom_config *sc;
+	struct	seeprom_config sc;
+	u_int	scsi_conf;
+	u_int	adapter_control;
 	int	have_seeprom;
 	int	have_autoterm;
 
@@ -1268,7 +1182,6 @@ check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 	sd.sd_control_offset = SEECTL;		
 	sd.sd_status_offset = SEECTL;		
 	sd.sd_dataout_offset = SEECTL;		
-	sc = ahc->seep_config;
 
 	/*
 	 * For some multi-channel devices, the c46 is simply too
@@ -1288,40 +1201,35 @@ check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 	sd.sd_DO = SEEDO;
 	sd.sd_DI = SEEDI;
 
-	have_seeprom = ahc_acquire_seeprom(ahc, &sd);
+	have_seeprom = acquire_seeprom(ahc, &sd);
 	if (have_seeprom) {
 
 		if (bootverbose) 
-			printk("%s: Reading SEEPROM...", ahc_name(ahc));
+			printf("%s: Reading SEEPROM...", ahc_name(ahc));
 
 		for (;;) {
 			u_int start_addr;
 
 			start_addr = 32 * (ahc->channel - 'A');
 
-			have_seeprom = ahc_read_seeprom(&sd, (uint16_t *)sc,
-							start_addr,
-							sizeof(*sc)/2);
+			have_seeprom = read_seeprom(&sd, (uint16_t *)&sc,
+						    start_addr, sizeof(sc)/2);
 
 			if (have_seeprom)
-				have_seeprom = ahc_verify_cksum(sc);
+				have_seeprom = verify_cksum(&sc);
 
 			if (have_seeprom != 0 || sd.sd_chip == C56_66) {
 				if (bootverbose) {
 					if (have_seeprom == 0)
-						printk ("checksum error\n");
+						printf ("checksum error\n");
 					else
-						printk ("done.\n");
+						printf ("done.\n");
 				}
 				break;
 			}
 			sd.sd_chip = C56_66;
 		}
-		ahc_release_seeprom(&sd);
-
-		/* Remember the SEEPROM type for later */
-		if (sd.sd_chip == C56_66)
-			ahc->flags |= AHC_LARGE_SEEPROM;
+		release_seeprom(&sd);
 	}
 
 	if (!have_seeprom) {
@@ -1340,35 +1248,138 @@ check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 			uint16_t *sc_data;
 			int	  i;
 
-			sc_data = (uint16_t *)sc;
-			for (i = 0; i < 32; i++, sc_data++) {
-				int	j;
+			sc_data = (uint16_t *)&sc;
+			for (i = 0; i < 32; i++) {
+				uint16_t val;
+				int	 j;
 
 				j = i * 2;
-				*sc_data = ahc_inb(ahc, SRAM_BASE + j)
-					 | ahc_inb(ahc, SRAM_BASE + j + 1) << 8;
+				val = ahc_inb(ahc, SRAM_BASE + j)
+				    | ahc_inb(ahc, SRAM_BASE + j + 1) << 8;
 			}
-			have_seeprom = ahc_verify_cksum(sc);
-			if (have_seeprom)
-				ahc->flags |= AHC_SCB_CONFIG_USED;
+			have_seeprom = verify_cksum(&sc);
 		}
-		/*
-		 * Clear any SCB parity errors in case this data and
-		 * its associated parity was not initialized by the BIOS
-		 */
-		ahc_outb(ahc, CLRINT, CLRPARERR);
-		ahc_outb(ahc, CLRINT, CLRBRKADRINT);
 	}
 
 	if (!have_seeprom) {
 		if (bootverbose)
-			printk("%s: No SEEPROM available.\n", ahc_name(ahc));
+			printf("%s: No SEEPROM available.\n", ahc_name(ahc));
 		ahc->flags |= AHC_USEDEFAULTS;
-		kfree(ahc->seep_config);
-		ahc->seep_config = NULL;
-		sc = NULL;
 	} else {
-		ahc_parse_pci_eeprom(ahc, sc);
+		/*
+		 * Put the data we've collected down into SRAM
+		 * where ahc_init will find it.
+		 */
+		int i;
+		int max_targ = sc.max_targets & CFMAXTARG;
+		uint16_t discenable;
+		uint16_t ultraenb;
+
+		discenable = 0;
+		ultraenb = 0;
+		if ((sc.adapter_control & CFULTRAEN) != 0) {
+			/*
+			 * Determine if this adapter has a "newstyle"
+			 * SEEPROM format.
+			 */
+			for (i = 0; i < max_targ; i++) {
+				if ((sc.device_flags[i] & CFSYNCHISULTRA) != 0){
+					ahc->flags |= AHC_NEWEEPROM_FMT;
+					break;
+				}
+			}
+		}
+
+		for (i = 0; i < max_targ; i++) {
+			u_int     scsirate;
+			uint16_t target_mask;
+
+			target_mask = 0x01 << i;
+			if (sc.device_flags[i] & CFDISC)
+				discenable |= target_mask;
+			if ((ahc->flags & AHC_NEWEEPROM_FMT) != 0) {
+				if ((sc.device_flags[i] & CFSYNCHISULTRA) != 0)
+					ultraenb |= target_mask;
+			} else if ((sc.adapter_control & CFULTRAEN) != 0) {
+				ultraenb |= target_mask;
+			}
+			if ((sc.device_flags[i] & CFXFER) == 0x04
+			 && (ultraenb & target_mask) != 0) {
+				/* Treat 10MHz as a non-ultra speed */
+				sc.device_flags[i] &= ~CFXFER;
+			 	ultraenb &= ~target_mask;
+			}
+			if ((ahc->features & AHC_ULTRA2) != 0) {
+				u_int offset;
+
+				if (sc.device_flags[i] & CFSYNCH)
+					offset = MAX_OFFSET_ULTRA2;
+				else 
+					offset = 0;
+				ahc_outb(ahc, TARG_OFFSET + i, offset);
+
+				/*
+				 * The ultra enable bits contain the
+				 * high bit of the ultra2 sync rate
+				 * field.
+				 */
+				scsirate = (sc.device_flags[i] & CFXFER)
+					 | ((ultraenb & target_mask)
+					    ? 0x8 : 0x0);
+				if (sc.device_flags[i] & CFWIDEB)
+					scsirate |= WIDEXFER;
+			} else {
+				scsirate = (sc.device_flags[i] & CFXFER) << 4;
+				if (sc.device_flags[i] & CFSYNCH)
+					scsirate |= SOFS;
+				if (sc.device_flags[i] & CFWIDEB)
+					scsirate |= WIDEXFER;
+			}
+			ahc_outb(ahc, TARG_SCSIRATE + i, scsirate);
+		}
+		ahc->our_id = sc.brtime_id & CFSCSIID;
+
+		scsi_conf = (ahc->our_id & 0x7);
+		if (sc.adapter_control & CFSPARITY)
+			scsi_conf |= ENSPCHK;
+		if (sc.adapter_control & CFRESETB)
+			scsi_conf |= RESET_SCSI;
+
+		ahc->flags |=
+		    (sc.adapter_control & CFBOOTCHAN) >> CFBOOTCHANSHIFT;
+
+		if (sc.bios_control & CFEXTEND)
+			ahc->flags |= AHC_EXTENDED_TRANS_A;
+
+		if (sc.bios_control & CFBIOSEN)
+			ahc->flags |= AHC_BIOS_ENABLED;
+		if (ahc->features & AHC_ULTRA
+		 && (ahc->flags & AHC_NEWEEPROM_FMT) == 0) {
+			/* Should we enable Ultra mode? */
+			if (!(sc.adapter_control & CFULTRAEN))
+				/* Treat us as a non-ultra card */
+				ultraenb = 0;
+		}
+
+		if (sc.signature == CFSIGNATURE
+		 || sc.signature == CFSIGNATURE2) {
+			uint32_t devconfig;
+
+			/* Honor the STPWLEVEL settings */
+			devconfig = ahc_pci_read_config(ahc->dev_softc,
+							DEVCONFIG, /*bytes*/4);
+			devconfig &= ~STPWLEVEL;
+			if ((sc.bios_control & CFSTPWLEVEL) != 0)
+				devconfig |= STPWLEVEL;
+			ahc_pci_write_config(ahc->dev_softc, DEVCONFIG,
+					     devconfig, /*bytes*/4);
+		}
+		/* Set SCSICONF info */
+		ahc_outb(ahc, SCSICONF, scsi_conf);
+		ahc_outb(ahc, DISC_DSB, ~(discenable & 0xff));
+		ahc_outb(ahc, DISC_DSB + 1, ~((discenable >> 8) & 0xff));
+		ahc_outb(ahc, ULTRA_ENB, ultraenb & 0xff);
+		ahc_outb(ahc, ULTRA_ENB + 1, (ultraenb >> 8) & 0xff);
 	}
 
 	/*
@@ -1378,6 +1389,10 @@ check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 	 * hasn't failed yet...
 	 */
 	have_autoterm = have_seeprom;
+	if (have_seeprom)
+		adapter_control = sc.adapter_control;
+	else
+		adapter_control = CFAUTOTERM;
 
 	/*
 	 * Some low-cost chips have SEEPROM and auto-term control built
@@ -1385,142 +1400,17 @@ check_extport(struct ahc_softc *ahc, u_int *sxfrctl1)
 	 * if the termination logic is enabled.
 	 */
 	if ((ahc->features & AHC_SPIOCAP) != 0) {
-		if ((ahc_inb(ahc, SPIOCAP) & SSPIOCPS) == 0)
+		if ((ahc_inb(ahc, SPIOCAP) & SSPIOCPS) != 0)
+			have_autoterm = TRUE;
+		else
 			have_autoterm = FALSE;
 	}
 
 	if (have_autoterm) {
-		ahc->flags |= AHC_HAS_TERM_LOGIC;
-		ahc_acquire_seeprom(ahc, &sd);
-		configure_termination(ahc, &sd, sc->adapter_control, sxfrctl1);
-		ahc_release_seeprom(&sd);
-	} else if (have_seeprom) {
-		*sxfrctl1 &= ~STPWEN;
-		if ((sc->adapter_control & CFSTERM) != 0)
-			*sxfrctl1 |= STPWEN;
-		if (bootverbose)
-			printk("%s: Low byte termination %sabled\n",
-			       ahc_name(ahc),
-			       (*sxfrctl1 & STPWEN) ? "en" : "dis");
+		acquire_seeprom(ahc, &sd);
+		configure_termination(ahc, &sd, adapter_control, sxfrctl1);
+		release_seeprom(&sd);
 	}
-}
-
-static void
-ahc_parse_pci_eeprom(struct ahc_softc *ahc, struct seeprom_config *sc)
-{
-	/*
-	 * Put the data we've collected down into SRAM
-	 * where ahc_init will find it.
-	 */
-	int	 i;
-	int	 max_targ = sc->max_targets & CFMAXTARG;
-	u_int	 scsi_conf;
-	uint16_t discenable;
-	uint16_t ultraenb;
-
-	discenable = 0;
-	ultraenb = 0;
-	if ((sc->adapter_control & CFULTRAEN) != 0) {
-		/*
-		 * Determine if this adapter has a "newstyle"
-		 * SEEPROM format.
-		 */
-		for (i = 0; i < max_targ; i++) {
-			if ((sc->device_flags[i] & CFSYNCHISULTRA) != 0) {
-				ahc->flags |= AHC_NEWEEPROM_FMT;
-				break;
-			}
-		}
-	}
-
-	for (i = 0; i < max_targ; i++) {
-		u_int     scsirate;
-		uint16_t target_mask;
-
-		target_mask = 0x01 << i;
-		if (sc->device_flags[i] & CFDISC)
-			discenable |= target_mask;
-		if ((ahc->flags & AHC_NEWEEPROM_FMT) != 0) {
-			if ((sc->device_flags[i] & CFSYNCHISULTRA) != 0)
-				ultraenb |= target_mask;
-		} else if ((sc->adapter_control & CFULTRAEN) != 0) {
-			ultraenb |= target_mask;
-		}
-		if ((sc->device_flags[i] & CFXFER) == 0x04
-		 && (ultraenb & target_mask) != 0) {
-			/* Treat 10MHz as a non-ultra speed */
-			sc->device_flags[i] &= ~CFXFER;
-		 	ultraenb &= ~target_mask;
-		}
-		if ((ahc->features & AHC_ULTRA2) != 0) {
-			u_int offset;
-
-			if (sc->device_flags[i] & CFSYNCH)
-				offset = MAX_OFFSET_ULTRA2;
-			else 
-				offset = 0;
-			ahc_outb(ahc, TARG_OFFSET + i, offset);
-
-			/*
-			 * The ultra enable bits contain the
-			 * high bit of the ultra2 sync rate
-			 * field.
-			 */
-			scsirate = (sc->device_flags[i] & CFXFER)
-				 | ((ultraenb & target_mask) ? 0x8 : 0x0);
-			if (sc->device_flags[i] & CFWIDEB)
-				scsirate |= WIDEXFER;
-		} else {
-			scsirate = (sc->device_flags[i] & CFXFER) << 4;
-			if (sc->device_flags[i] & CFSYNCH)
-				scsirate |= SOFS;
-			if (sc->device_flags[i] & CFWIDEB)
-				scsirate |= WIDEXFER;
-		}
-		ahc_outb(ahc, TARG_SCSIRATE + i, scsirate);
-	}
-	ahc->our_id = sc->brtime_id & CFSCSIID;
-
-	scsi_conf = (ahc->our_id & 0x7);
-	if (sc->adapter_control & CFSPARITY)
-		scsi_conf |= ENSPCHK;
-	if (sc->adapter_control & CFRESETB)
-		scsi_conf |= RESET_SCSI;
-
-	ahc->flags |= (sc->adapter_control & CFBOOTCHAN) >> CFBOOTCHANSHIFT;
-
-	if (sc->bios_control & CFEXTEND)
-		ahc->flags |= AHC_EXTENDED_TRANS_A;
-
-	if (sc->bios_control & CFBIOSEN)
-		ahc->flags |= AHC_BIOS_ENABLED;
-	if (ahc->features & AHC_ULTRA
-	 && (ahc->flags & AHC_NEWEEPROM_FMT) == 0) {
-		/* Should we enable Ultra mode? */
-		if (!(sc->adapter_control & CFULTRAEN))
-			/* Treat us as a non-ultra card */
-			ultraenb = 0;
-	}
-
-	if (sc->signature == CFSIGNATURE
-	 || sc->signature == CFSIGNATURE2) {
-		uint32_t devconfig;
-
-		/* Honor the STPWLEVEL settings */
-		devconfig = ahc_pci_read_config(ahc->dev_softc,
-						DEVCONFIG, /*bytes*/4);
-		devconfig &= ~STPWLEVEL;
-		if ((sc->bios_control & CFSTPWLEVEL) != 0)
-			devconfig |= STPWLEVEL;
-		ahc_pci_write_config(ahc->dev_softc, DEVCONFIG,
-				     devconfig, /*bytes*/4);
-	}
-	/* Set SCSICONF info */
-	ahc_outb(ahc, SCSICONF, scsi_conf);
-	ahc_outb(ahc, DISC_DSB, ~(discenable & 0xff));
-	ahc_outb(ahc, DISC_DSB + 1, ~((discenable >> 8) & 0xff));
-	ahc_outb(ahc, ULTRA_ENB, ultraenb & 0xff);
-	ahc_outb(ahc, ULTRA_ENB + 1, (ultraenb >> 8) & 0xff);
 }
 
 static void
@@ -1563,13 +1453,13 @@ configure_termination(struct ahc_softc *ahc,
 		enablePRI_high = 0;
 		if ((ahc->features & AHC_NEW_TERMCTL) != 0) {
 			ahc_new_term_detect(ahc, &enableSEC_low,
-					    &enableSEC_high,
-					    &enablePRI_low,
-					    &enablePRI_high,
-					    &eeprom_present);
+					       &enableSEC_high,
+					       &enablePRI_low,
+					       &enablePRI_high,
+					       &eeprom_present);
 			if ((adapter_control & CFSEAUTOTERM) == 0) {
 				if (bootverbose)
-					printk("%s: Manual SE Termination\n",
+					printf("%s: Manual SE Termination\n",
 					       ahc_name(ahc));
 				enableSEC_low = (adapter_control & CFSELOWTERM);
 				enableSEC_high =
@@ -1577,7 +1467,7 @@ configure_termination(struct ahc_softc *ahc,
 			}
 			if ((adapter_control & CFAUTOTERM) == 0) {
 				if (bootverbose)
-					printk("%s: Manual LVD Termination\n",
+					printf("%s: Manual LVD Termination\n",
 					       ahc_name(ahc));
 				enablePRI_low = (adapter_control & CFSTERM);
 				enablePRI_high = (adapter_control & CFWSTERM);
@@ -1590,8 +1480,6 @@ configure_termination(struct ahc_softc *ahc,
 			aic785X_cable_detect(ahc, &internal50_present,
 					     &externalcable_present,
 					     &eeprom_present);
-			/* Can never support a wide connector. */
-			internal68_present = 0;
 		} else {
 			aic787X_cable_detect(ahc, &internal50_present,
 					     &internal68_present,
@@ -1604,19 +1492,19 @@ configure_termination(struct ahc_softc *ahc,
 
 		if (bootverbose
 		 && (ahc->features & AHC_ULTRA2) == 0) {
-			printk("%s: internal 50 cable %s present",
+			printf("%s: internal 50 cable %s present",
 			       ahc_name(ahc),
 			       internal50_present ? "is":"not");
 
 			if ((ahc->features & AHC_WIDE) != 0)
-				printk(", internal 68 cable %s present",
+				printf(", internal 68 cable %s present",
 				       internal68_present ? "is":"not");
-			printk("\n%s: external cable %s present\n",
+			printf("\n%s: external cable %s present\n",
 			       ahc_name(ahc),
 			       externalcable_present ? "is":"not");
 		}
 		if (bootverbose)
-			printk("%s: BIOS eeprom %s present\n",
+			printf("%s: BIOS eeprom %s present\n",
 			       ahc_name(ahc), eeprom_present ? "is" : "not");
 
 		if ((ahc->flags & AHC_INT50_SPEEDFLEX) != 0) {
@@ -1642,19 +1530,10 @@ configure_termination(struct ahc_softc *ahc,
 		 && (internal50_present != 0)
 		 && (internal68_present != 0)
 		 && (externalcable_present != 0)) {
-			printk("%s: Illegal cable configuration!!. "
+			printf("%s: Illegal cable configuration!!. "
 			       "Only two connectors on the "
 			       "adapter may be used at a "
 			       "time!\n", ahc_name(ahc));
-
-			/*
-			 * Pretend there are no cables in the hope
-			 * that having all of the termination on
-			 * gives us a more stable bus.
-			 */
-		 	internal50_present = 0;
-			internal68_present = 0;
-			externalcable_present = 0;
 		}
 
 		if ((ahc->features & AHC_WIDE) != 0
@@ -1664,10 +1543,10 @@ configure_termination(struct ahc_softc *ahc,
 			brddat |= BRDDAT6;
 			if (bootverbose) {
 				if ((ahc->flags & AHC_INT50_SPEEDFLEX) != 0)
-					printk("%s: 68 pin termination "
+					printf("%s: 68 pin termination "
 					       "Enabled\n", ahc_name(ahc));
 				else
-					printk("%s: %sHigh byte termination "
+					printf("%s: %sHigh byte termination "
 					       "Enabled\n", ahc_name(ahc),
 					       enableSEC_high ? "Secondary "
 							      : "");
@@ -1683,10 +1562,10 @@ configure_termination(struct ahc_softc *ahc,
 				*sxfrctl1 |= STPWEN;
 			if (bootverbose) {
 				if ((ahc->flags & AHC_INT50_SPEEDFLEX) != 0)
-					printk("%s: 50 pin termination "
+					printf("%s: 50 pin termination "
 					       "Enabled\n", ahc_name(ahc));
 				else
-					printk("%s: %sLow byte termination "
+					printf("%s: %sLow byte termination "
 					       "Enabled\n", ahc_name(ahc),
 					       enableSEC_low ? "Secondary "
 							     : "");
@@ -1696,7 +1575,7 @@ configure_termination(struct ahc_softc *ahc,
 		if (enablePRI_low != 0) {
 			*sxfrctl1 |= STPWEN;
 			if (bootverbose)
-				printk("%s: Primary Low Byte termination "
+				printf("%s: Primary Low Byte termination "
 				       "Enabled\n", ahc_name(ahc));
 		}
 
@@ -1709,7 +1588,7 @@ configure_termination(struct ahc_softc *ahc,
 		if (enablePRI_high != 0) {
 			brddat |= BRDDAT4;
 			if (bootverbose)
-				printk("%s: Primary High Byte "
+				printf("%s: Primary High Byte "
 				       "termination Enabled\n",
 				       ahc_name(ahc));
 		}
@@ -1721,7 +1600,7 @@ configure_termination(struct ahc_softc *ahc,
 			*sxfrctl1 |= STPWEN;
 
 			if (bootverbose)
-				printk("%s: %sLow byte termination Enabled\n",
+				printf("%s: %sLow byte termination Enabled\n",
 				       ahc_name(ahc),
 				       (ahc->features & AHC_ULTRA2) ? "Primary "
 								    : "");
@@ -1731,7 +1610,7 @@ configure_termination(struct ahc_softc *ahc,
 		 && (ahc->features & AHC_WIDE) != 0) {
 			brddat |= BRDDAT6;
 			if (bootverbose)
-				printk("%s: %sHigh byte termination Enabled\n",
+				printf("%s: %sHigh byte termination Enabled\n",
 				       ahc_name(ahc),
 				       (ahc->features & AHC_ULTRA2)
 				     ? "Secondary " : "");
@@ -1817,26 +1696,18 @@ aic785X_cable_detect(struct ahc_softc *ahc, int *internal50_present,
 		     int *externalcable_present, int *eeprom_present)
 {
 	uint8_t brdctl;
-	uint8_t spiocap;
 
-	spiocap = ahc_inb(ahc, SPIOCAP);
-	spiocap &= ~SOFTCMDEN;
-	spiocap |= EXT_BRDCTL;
-	ahc_outb(ahc, SPIOCAP, spiocap);
 	ahc_outb(ahc, BRDCTL, BRDRW|BRDCS);
-	ahc_flush_device_writes(ahc);
-	ahc_delay(500);
 	ahc_outb(ahc, BRDCTL, 0);
-	ahc_flush_device_writes(ahc);
-	ahc_delay(500);
 	brdctl = ahc_inb(ahc, BRDCTL);
 	*internal50_present = (brdctl & BRDDAT5) ? 0 : 1;
 	*externalcable_present = (brdctl & BRDDAT6) ? 0 : 1;
+
 	*eeprom_present = (ahc_inb(ahc, SPIOCAP) & EEPROM) ? 1 : 0;
 }
 	
-int
-ahc_acquire_seeprom(struct ahc_softc *ahc, struct seeprom_descriptor *sd)
+static int
+acquire_seeprom(struct ahc_softc *ahc, struct seeprom_descriptor *sd)
 {
 	int wait;
 
@@ -1863,8 +1734,8 @@ ahc_acquire_seeprom(struct ahc_softc *ahc, struct seeprom_descriptor *sd)
 	return(1);
 }
 
-void
-ahc_release_seeprom(struct seeprom_descriptor *sd)
+static void
+release_seeprom(struct seeprom_descriptor *sd)
 {
 	/* Release access to the memory port and the serial EEPROM. */
 	SEEPROM_OUTB(sd, 0);
@@ -1903,7 +1774,8 @@ write_brdctl(struct ahc_softc *ahc, uint8_t value)
 }
 
 static uint8_t
-read_brdctl(struct ahc_softc *ahc)
+read_brdctl(ahc)
+	struct 	ahc_softc *ahc;
 {
 	uint8_t brdctl;
 	uint8_t value;
@@ -1924,7 +1796,14 @@ read_brdctl(struct ahc_softc *ahc)
 	return (value);
 }
 
-static void
+#define	DPE	0x80
+#define SSE	0x40
+#define	RMA	0x20
+#define	RTA	0x10
+#define STA	0x08
+#define DPR	0x01
+
+void
 ahc_pci_intr(struct ahc_softc *ahc)
 {
 	u_int error;
@@ -1937,29 +1816,28 @@ ahc_pci_intr(struct ahc_softc *ahc)
 	status1 = ahc_pci_read_config(ahc->dev_softc,
 				      PCIR_STATUS + 1, /*bytes*/1);
 
-	printk("%s: PCI error Interrupt at seqaddr = 0x%x\n",
+	printf("%s: PCI error Interrupt at seqaddr = 0x%x\n",
 	      ahc_name(ahc),
 	      ahc_inb(ahc, SEQADDR0) | (ahc_inb(ahc, SEQADDR1) << 8));
 
 	if (status1 & DPE) {
-		ahc->pci_target_perr_count++;
-		printk("%s: Data Parity Error Detected during address "
+		printf("%s: Data Parity Error Detected during address "
 		       "or write data phase\n", ahc_name(ahc));
 	}
 	if (status1 & SSE) {
-		printk("%s: Signal System Error Detected\n", ahc_name(ahc));
+		printf("%s: Signal System Error Detected\n", ahc_name(ahc));
 	}
 	if (status1 & RMA) {
-		printk("%s: Received a Master Abort\n", ahc_name(ahc));
+		printf("%s: Received a Master Abort\n", ahc_name(ahc));
 	}
 	if (status1 & RTA) {
-		printk("%s: Received a Target Abort\n", ahc_name(ahc));
+		printf("%s: Received a Target Abort\n", ahc_name(ahc));
 	}
 	if (status1 & STA) {
-		printk("%s: Signaled a Target Abort\n", ahc_name(ahc));
+		printf("%s: Signaled a Target Abort\n", ahc_name(ahc));
 	}
 	if (status1 & DPR) {
-		printk("%s: Data Parity Error has been reported via PERR#\n",
+		printf("%s: Data Parity Error has been reported via PERR#\n",
 		       ahc_name(ahc));
 	}
 
@@ -1968,86 +1846,14 @@ ahc_pci_intr(struct ahc_softc *ahc)
 			     status1, /*bytes*/1);
 
 	if ((status1 & (DPE|SSE|RMA|RTA|STA|DPR)) == 0) {
-		printk("%s: Latched PCIERR interrupt with "
+		printf("%s: Latched PCIERR interrupt with "
 		       "no status bits set\n", ahc_name(ahc)); 
 	} else {
 		ahc_outb(ahc, CLRINT, CLRPARERR);
 	}
 
-	if (ahc->pci_target_perr_count > AHC_PCI_TARGET_PERR_THRESH) {
-		printk(
-"%s: WARNING WARNING WARNING WARNING\n"
-"%s: Too many PCI parity errors observed as a target.\n"
-"%s: Some device on this bus is generating bad parity.\n"
-"%s: This is an error *observed by*, not *generated by*, this controller.\n"
-"%s: PCI parity error checking has been disabled.\n"
-"%s: WARNING WARNING WARNING WARNING\n",
-		       ahc_name(ahc), ahc_name(ahc), ahc_name(ahc),
-		       ahc_name(ahc), ahc_name(ahc), ahc_name(ahc));
-		ahc->seqctl |= FAILDIS;
-		ahc_outb(ahc, SEQCTL, ahc->seqctl);
-	}
 	ahc_unpause(ahc);
 }
-
-static int
-ahc_pci_chip_init(struct ahc_softc *ahc)
-{
-	ahc_outb(ahc, DSCOMMAND0, ahc->bus_softc.pci_softc.dscommand0);
-	ahc_outb(ahc, DSPCISTATUS, ahc->bus_softc.pci_softc.dspcistatus);
-	if ((ahc->features & AHC_DT) != 0) {
-		u_int sfunct;
-
-		sfunct = ahc_inb(ahc, SFUNCT) & ~ALT_MODE;
-		ahc_outb(ahc, SFUNCT, sfunct | ALT_MODE);
-		ahc_outb(ahc, OPTIONMODE, ahc->bus_softc.pci_softc.optionmode);
-		ahc_outw(ahc, TARGCRCCNT, ahc->bus_softc.pci_softc.targcrccnt);
-		ahc_outb(ahc, SFUNCT, sfunct);
-		ahc_outb(ahc, CRCCONTROL1,
-			 ahc->bus_softc.pci_softc.crccontrol1);
-	}
-	if ((ahc->features & AHC_MULTI_FUNC) != 0)
-		ahc_outb(ahc, SCBBADDR, ahc->bus_softc.pci_softc.scbbaddr);
-
-	if ((ahc->features & AHC_ULTRA2) != 0)
-		ahc_outb(ahc, DFF_THRSH, ahc->bus_softc.pci_softc.dff_thrsh);
-
-	return (ahc_chip_init(ahc));
-}
-
-#ifdef CONFIG_PM
-void
-ahc_pci_resume(struct ahc_softc *ahc)
-{
-	/*
-	 * We assume that the OS has restored our register
-	 * mappings, etc.  Just update the config space registers
-	 * that the OS doesn't know about and rely on our chip
-	 * reset handler to handle the rest.
-	 */
-	ahc_pci_write_config(ahc->dev_softc, DEVCONFIG,
-			     ahc->bus_softc.pci_softc.devconfig, /*bytes*/4);
-	ahc_pci_write_config(ahc->dev_softc, PCIR_COMMAND,
-			     ahc->bus_softc.pci_softc.command, /*bytes*/1);
-	ahc_pci_write_config(ahc->dev_softc, CSIZE_LATTIME,
-			     ahc->bus_softc.pci_softc.csize_lattime, /*bytes*/1);
-	if ((ahc->flags & AHC_HAS_TERM_LOGIC) != 0) {
-		struct	seeprom_descriptor sd;
-		u_int	sxfrctl1;
-
-		sd.sd_ahc = ahc;
-		sd.sd_control_offset = SEECTL;		
-		sd.sd_status_offset = SEECTL;		
-		sd.sd_dataout_offset = SEECTL;		
-
-		ahc_acquire_seeprom(ahc, &sd);
-		configure_termination(ahc, &sd,
-				      ahc->seep_config->adapter_control,
-				      &sxfrctl1);
-		ahc_release_seeprom(&sd);
-	}
-}
-#endif
 
 static int
 ahc_aic785X_setup(struct ahc_softc *ahc)
@@ -2063,7 +1869,6 @@ ahc_aic785X_setup(struct ahc_softc *ahc)
 	rev = ahc_pci_read_config(pci, PCIR_REVID, /*bytes*/1);
 	if (rev >= 1)
 		ahc->bugs |= AHC_PCI_2_1_RETRY_BUG;
-	ahc->instruction_ram_size = 512;
 	return (0);
 }
 
@@ -2081,15 +1886,16 @@ ahc_aic7860_setup(struct ahc_softc *ahc)
 	rev = ahc_pci_read_config(pci, PCIR_REVID, /*bytes*/1);
 	if (rev >= 1)
 		ahc->bugs |= AHC_PCI_2_1_RETRY_BUG;
-	ahc->instruction_ram_size = 512;
 	return (0);
 }
 
 static int
 ahc_apa1480_setup(struct ahc_softc *ahc)
 {
+	ahc_dev_softc_t pci;
 	int error;
 
+	pci = ahc->dev_softc;
 	error = ahc_aic7860_setup(ahc);
 	if (error != 0)
 		return (error);
@@ -2100,23 +1906,14 @@ ahc_apa1480_setup(struct ahc_softc *ahc)
 static int
 ahc_aic7870_setup(struct ahc_softc *ahc)
 {
+	ahc_dev_softc_t pci;
 
+	pci = ahc->dev_softc;
 	ahc->channel = 'A';
 	ahc->chip = AHC_AIC7870;
 	ahc->features = AHC_AIC7870_FE;
 	ahc->bugs |= AHC_TMODE_WIDEODD_BUG|AHC_CACHETHEN_BUG|AHC_PCI_MWI_BUG;
-	ahc->instruction_ram_size = 512;
 	return (0);
-}
-
-static int
-ahc_aic7870h_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aic7870_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
 }
 
 static int
@@ -2128,16 +1925,6 @@ ahc_aha394X_setup(struct ahc_softc *ahc)
 	if (error == 0)
 		error = ahc_aha394XX_setup(ahc);
 	return (error);
-}
-
-static int
-ahc_aha394Xh_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aha394X_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
 }
 
 static int
@@ -2163,16 +1950,6 @@ ahc_aha494X_setup(struct ahc_softc *ahc)
 }
 
 static int
-ahc_aha494Xh_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aha494X_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
-}
-
-static int
 ahc_aic7880_setup(struct ahc_softc *ahc)
 {
 	ahc_dev_softc_t pci;
@@ -2189,27 +1966,19 @@ ahc_aic7880_setup(struct ahc_softc *ahc)
 	} else {
 		ahc->bugs |= AHC_CACHETHEN_BUG|AHC_PCI_MWI_BUG;
 	}
-	ahc->instruction_ram_size = 512;
 	return (0);
 }
 
 static int
-ahc_aic7880h_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aic7880_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
-}
-
-
-static int
 ahc_aha2940Pro_setup(struct ahc_softc *ahc)
 {
+	ahc_dev_softc_t pci;
+	int error;
 
+	pci = ahc->dev_softc;
 	ahc->flags |= AHC_INT50_SPEEDFLEX;
-	return (ahc_aic7880_setup(ahc));
+	error = ahc_aic7880_setup(ahc);
+	return (0);
 }
 
 static int
@@ -2221,16 +1990,6 @@ ahc_aha394XU_setup(struct ahc_softc *ahc)
 	if (error == 0)
 		error = ahc_aha394XX_setup(ahc);
 	return (error);
-}
-
-static int
-ahc_aha394XUh_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aha394XU_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
 }
 
 static int
@@ -2258,20 +2017,20 @@ ahc_aic7890_setup(struct ahc_softc *ahc)
 	rev = ahc_pci_read_config(pci, PCIR_REVID, /*bytes*/1);
 	if (rev == 0)
 		ahc->bugs |= AHC_AUTOFLUSH_BUG|AHC_CACHETHEN_BUG;
-	ahc->instruction_ram_size = 768;
 	return (0);
 }
 
 static int
 ahc_aic7892_setup(struct ahc_softc *ahc)
 {
+	ahc_dev_softc_t pci;
 
+	pci = ahc->dev_softc;
 	ahc->channel = 'A';
 	ahc->chip = AHC_AIC7892;
 	ahc->features = AHC_AIC7892_FE;
 	ahc->flags |= AHC_NEWEEPROM_FMT;
 	ahc->bugs |= AHC_SCBCHAN_UPLOAD_BUG;
-	ahc->instruction_ram_size = 1024;
 	return (0);
 }
 
@@ -2327,18 +2086,7 @@ ahc_aic7895_setup(struct ahc_softc *ahc)
 	ahc_pci_write_config(pci, DEVCONFIG, devconfig, /*bytes*/1);
 #endif
 	ahc->flags |= AHC_NEWEEPROM_FMT;
-	ahc->instruction_ram_size = 512;
 	return (0);
-}
-
-static int
-ahc_aic7895h_setup(struct ahc_softc *ahc)
-{
-	int error = ahc_aic7895_setup(ahc);
-
-	ahc->features |= AHC_HVD;
-
-	return error;
 }
 
 static int
@@ -2352,7 +2100,6 @@ ahc_aic7896_setup(struct ahc_softc *ahc)
 	ahc->features = AHC_AIC7896_FE;
 	ahc->flags |= AHC_NEWEEPROM_FMT;
 	ahc->bugs |= AHC_CACHETHEN_DIS_BUG;
-	ahc->instruction_ram_size = 768;
 	return (0);
 }
 
@@ -2367,7 +2114,6 @@ ahc_aic7899_setup(struct ahc_softc *ahc)
 	ahc->features = AHC_AIC7899_FE;
 	ahc->flags |= AHC_NEWEEPROM_FMT;
 	ahc->bugs |= AHC_SCBCHAN_UPLOAD_BUG;
-	ahc->instruction_ram_size = 1024;
 	return (0);
 }
 
@@ -2386,7 +2132,7 @@ ahc_aha29160C_setup(struct ahc_softc *ahc)
 static int
 ahc_raid_setup(struct ahc_softc *ahc)
 {
-	printk("RAID functionality unsupported\n");
+	printf("RAID functionality unsupported\n");
 	return (ENXIO);
 }
 
@@ -2404,7 +2150,7 @@ ahc_aha394XX_setup(struct ahc_softc *ahc)
 		ahc->channel = 'B';
 		break;
 	default:
-		printk("adapter at unexpected slot %d\n"
+		printf("adapter at unexpected slot %d\n"
 		       "unable to map to a channel\n",
 		       ahc_get_pci_slot(pci));
 		ahc->channel = 'A';
@@ -2429,7 +2175,7 @@ ahc_aha398XX_setup(struct ahc_softc *ahc)
 		ahc->channel = 'C';
 		break;
 	default:
-		printk("adapter at unexpected slot %d\n"
+		printf("adapter at unexpected slot %d\n"
 		       "unable to map to a channel\n",
 		       ahc_get_pci_slot(pci));
 		ahc->channel = 'A';
@@ -2459,7 +2205,7 @@ ahc_aha494XX_setup(struct ahc_softc *ahc)
 		ahc->channel = 'D';
 		break;
 	default:
-		printk("adapter at unexpected slot %d\n"
+		printf("adapter at unexpected slot %d\n"
 		       "unable to map to a channel\n",
 		       ahc_get_pci_slot(pci));
 		ahc->channel = 'A';

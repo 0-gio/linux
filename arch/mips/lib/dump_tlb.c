@@ -6,182 +6,200 @@
  */
 #include <linux/kernel.h>
 #include <linux/mm.h>
+#include <linux/sched.h>
+#include <linux/string.h>
 
-#include <asm/hazards.h>
+#include <asm/bootinfo.h>
+#include <asm/cachectl.h>
+#include <asm/cpu.h>
 #include <asm/mipsregs.h>
 #include <asm/page.h>
 #include <asm/pgtable.h>
-#include <asm/tlbdebug.h>
 
-void dump_tlb_regs(void)
+void
+dump_tlb(int first, int last)
 {
-	const int field = 2 * sizeof(unsigned long);
+	int	i;
+	unsigned int pagemask, c0, c1, asid;
+	unsigned long entryhi, entrylo0, entrylo1;
 
-	pr_info("Index    : %0x\n", read_c0_index());
-	pr_info("PageMask : %0x\n", read_c0_pagemask());
-	if (cpu_has_guestid)
-		pr_info("GuestCtl1: %0x\n", read_c0_guestctl1());
-	pr_info("EntryHi  : %0*lx\n", field, read_c0_entryhi());
-	pr_info("EntryLo0 : %0*lx\n", field, read_c0_entrylo0());
-	pr_info("EntryLo1 : %0*lx\n", field, read_c0_entrylo1());
-	pr_info("Wired    : %0x\n", read_c0_wired());
-	switch (current_cpu_type()) {
-	case CPU_R10000:
-	case CPU_R12000:
-	case CPU_R14000:
-	case CPU_R16000:
-		pr_info("FrameMask: %0x\n", read_c0_framemask());
-		break;
-	}
-	if (cpu_has_small_pages || cpu_has_rixi || cpu_has_xpa)
-		pr_info("PageGrain: %0x\n", read_c0_pagegrain());
-	if (cpu_has_htw) {
-		pr_info("PWField  : %0*lx\n", field, read_c0_pwfield());
-		pr_info("PWSize   : %0*lx\n", field, read_c0_pwsize());
-		pr_info("PWCtl    : %0x\n", read_c0_pwctl());
-	}
-}
+	asid = get_entryhi() & 0xff;
 
-static inline const char *msk2str(unsigned int mask)
-{
-	switch (mask) {
-	case PM_4K:	return "4kb";
-	case PM_16K:	return "16kb";
-	case PM_64K:	return "64kb";
-	case PM_256K:	return "256kb";
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-	case PM_8K:	return "8kb";
-	case PM_32K:	return "32kb";
-	case PM_128K:	return "128kb";
-	case PM_512K:	return "512kb";
-	case PM_2M:	return "2Mb";
-	case PM_8M:	return "8Mb";
-	case PM_32M:	return "32Mb";
-#endif
-#ifndef CONFIG_CPU_VR41XX
-	case PM_1M:	return "1Mb";
-	case PM_4M:	return "4Mb";
-	case PM_16M:	return "16Mb";
-	case PM_64M:	return "64Mb";
-	case PM_256M:	return "256Mb";
-	case PM_1G:	return "1Gb";
-#endif
-	}
-	return "";
-}
+	for(i=first;i<=last;i++)
+	{
+		write_32bit_cp0_register(CP0_INDEX, i);
+		__asm__ __volatile__(
+			".set\tmips3\n\t"
+			".set\tnoreorder\n\t"
+			"nop;nop;nop;nop\n\t"
+			"tlbr\n\t"
+			"nop;nop;nop;nop\n\t"
+			".set\treorder\n\t"
+			".set\tmips0\n\t");
+		pagemask = read_32bit_cp0_register(CP0_PAGEMASK);
+		entryhi  = read_32bit_cp0_register(CP0_ENTRYHI);
+		entrylo0 = read_32bit_cp0_register(CP0_ENTRYLO0);
+		entrylo1 = read_32bit_cp0_register(CP0_ENTRYLO1);
 
-static void dump_tlb(int first, int last)
-{
-	unsigned long s_entryhi, entryhi, asid;
-	unsigned long long entrylo0, entrylo1, pa;
-	unsigned int s_index, s_pagemask, s_guestctl1 = 0;
-	unsigned int pagemask, guestctl1 = 0, c0, c1, i;
-	unsigned long asidmask = cpu_asid_mask(&current_cpu_data);
-	int asidwidth = DIV_ROUND_UP(ilog2(asidmask) + 1, 4);
-#ifdef CONFIG_32BIT
-	bool xpa = cpu_has_xpa && (read_c0_pagegrain() & PG_ELPA);
-	int pwidth = xpa ? 11 : 8;
-	int vwidth = 8;
-#else
-	bool xpa = false;
-	int pwidth = 11;
-	int vwidth = 11;
-#endif
+		/* Unused entries have a virtual address of KSEG0.  */
+		if ((entryhi & 0xffffe000) != 0x80000000
+		    && (entryhi & 0xff) == asid) {
+			/*
+			 * Only print entries in use
+			 */
+			printk("Index: %2d pgmask=%08x ", i, pagemask);
 
-	s_pagemask = read_c0_pagemask();
-	s_entryhi = read_c0_entryhi();
-	s_index = read_c0_index();
-	asid = s_entryhi & asidmask;
-	if (cpu_has_guestid)
-		s_guestctl1 = read_c0_guestctl1();
+			c0 = (entrylo0 >> 3) & 7;
+			c1 = (entrylo1 >> 3) & 7;
 
-	for (i = first; i <= last; i++) {
-		write_c0_index(i);
-		mtc0_tlbr_hazard();
-		tlb_read();
-		tlb_read_hazard();
-		pagemask = read_c0_pagemask();
-		entryhi	 = read_c0_entryhi();
-		entrylo0 = read_c0_entrylo0();
-		entrylo1 = read_c0_entrylo1();
-		if (cpu_has_guestid)
-			guestctl1 = read_c0_guestctl1();
-
-		/* EHINV bit marks entire entry as invalid */
-		if (cpu_has_tlbinv && entryhi & MIPS_ENTRYHI_EHINV)
-			continue;
-		/*
-		 * Prior to tlbinv, unused entries have a virtual address of
-		 * CKSEG0.
-		 */
-		if ((entryhi & ~0x1ffffUL) == CKSEG0)
-			continue;
-		/*
-		 * ASID takes effect in absence of G (global) bit.
-		 * We check both G bits, even though architecturally they should
-		 * match one another, because some revisions of the SB1 core may
-		 * leave only a single G bit set after a machine check exception
-		 * due to duplicate TLB entry.
-		 */
-		if (!((entrylo0 | entrylo1) & ENTRYLO_G) &&
-		    (entryhi & asidmask) != asid)
-			continue;
-
-		/*
-		 * Only print entries in use
-		 */
-		printk("Index: %2d pgmask=%s ", i, msk2str(pagemask));
-
-		c0 = (entrylo0 & ENTRYLO_C) >> ENTRYLO_C_SHIFT;
-		c1 = (entrylo1 & ENTRYLO_C) >> ENTRYLO_C_SHIFT;
-
-		pr_cont("va=%0*lx asid=%0*lx",
-			vwidth, (entryhi & ~0x1fffUL),
-			asidwidth, entryhi & asidmask);
-		if (cpu_has_guestid)
-			pr_cont(" gid=%02lx",
-				(guestctl1 & MIPS_GCTL1_RID)
-					>> MIPS_GCTL1_RID_SHIFT);
-		/* RI/XI are in awkward places, so mask them off separately */
-		pa = entrylo0 & ~(MIPS_ENTRYLO_RI | MIPS_ENTRYLO_XI);
-		if (xpa)
-			pa |= (unsigned long long)readx_c0_entrylo0() << 30;
-		pa = (pa << 6) & PAGE_MASK;
-		pr_cont("\n\t[");
-		if (cpu_has_rixi)
-			pr_cont("ri=%d xi=%d ",
-				(entrylo0 & MIPS_ENTRYLO_RI) ? 1 : 0,
-				(entrylo0 & MIPS_ENTRYLO_XI) ? 1 : 0);
-		pr_cont("pa=%0*llx c=%d d=%d v=%d g=%d] [",
-			pwidth, pa, c0,
-			(entrylo0 & ENTRYLO_D) ? 1 : 0,
-			(entrylo0 & ENTRYLO_V) ? 1 : 0,
-			(entrylo0 & ENTRYLO_G) ? 1 : 0);
-		/* RI/XI are in awkward places, so mask them off separately */
-		pa = entrylo1 & ~(MIPS_ENTRYLO_RI | MIPS_ENTRYLO_XI);
-		if (xpa)
-			pa |= (unsigned long long)readx_c0_entrylo1() << 30;
-		pa = (pa << 6) & PAGE_MASK;
-		if (cpu_has_rixi)
-			pr_cont("ri=%d xi=%d ",
-				(entrylo1 & MIPS_ENTRYLO_RI) ? 1 : 0,
-				(entrylo1 & MIPS_ENTRYLO_XI) ? 1 : 0);
-		pr_cont("pa=%0*llx c=%d d=%d v=%d g=%d]\n",
-			pwidth, pa, c1,
-			(entrylo1 & ENTRYLO_D) ? 1 : 0,
-			(entrylo1 & ENTRYLO_V) ? 1 : 0,
-			(entrylo1 & ENTRYLO_G) ? 1 : 0);
+			printk("va=%08lx asid=%08lx"
+			       "  [pa=%06lx c=%d d=%d v=%d g=%ld]"
+			       "  [pa=%06lx c=%d d=%d v=%d g=%ld]",
+			       (entryhi & 0xffffe000),
+			       entryhi & 0xff,
+			       entrylo0 & PAGE_MASK, c0,
+			       (entrylo0 & 4) ? 1 : 0,
+			       (entrylo0 & 2) ? 1 : 0,
+			       (entrylo0 & 1),
+			       entrylo1 & PAGE_MASK, c1,
+			       (entrylo1 & 4) ? 1 : 0,
+			       (entrylo1 & 2) ? 1 : 0,
+			       (entrylo1 & 1));
+			       
+		}
 	}
 	printk("\n");
 
-	write_c0_entryhi(s_entryhi);
-	write_c0_index(s_index);
-	write_c0_pagemask(s_pagemask);
-	if (cpu_has_guestid)
-		write_c0_guestctl1(s_guestctl1);
+	set_entryhi(asid);
 }
 
-void dump_tlb_all(void)
+void
+dump_tlb_all(void)
 {
-	dump_tlb(0, current_cpu_data.tlbsize - 1);
+	dump_tlb(0, mips_cpu.tlbsize - 1);
+}
+
+void
+dump_tlb_wired(void)
+{
+	int	wired;
+
+	wired = read_32bit_cp0_register(CP0_WIRED);
+	printk("Wired: %d", wired);
+	dump_tlb(0, read_32bit_cp0_register(CP0_WIRED));
+}
+
+#define BARRIER						\
+	__asm__ __volatile__(				\
+		".set\tnoreorder\n\t"			\
+		"nop;nop;nop;nop;nop;nop;nop\n\t"	\
+		".set\treorder");
+
+void
+dump_tlb_addr(unsigned long addr)
+{
+	unsigned int flags, oldpid;
+	int index;
+
+	__save_and_cli(flags);
+	oldpid = get_entryhi() & 0xff;
+	BARRIER;
+	set_entryhi((addr & PAGE_MASK) | oldpid);
+	BARRIER;
+	tlb_probe();
+	BARRIER;
+	index = get_index();
+	set_entryhi(oldpid);
+	__restore_flags(flags);
+
+	if (index < 0) {
+		printk("No entry for address 0x%08lx in TLB\n", addr);
+		return;
+	}
+
+	printk("Entry %d maps address 0x%08lx\n", index, addr);
+	dump_tlb(index, index);
+}
+
+void
+dump_tlb_nonwired(void)
+{
+	dump_tlb(read_32bit_cp0_register(CP0_WIRED), mips_cpu.tlbsize - 1);
+}
+
+void
+dump_list_process(struct task_struct *t, void *address)
+{
+	pgd_t	*page_dir, *pgd;
+	pmd_t	*pmd;
+	pte_t	*pte, page;
+	unsigned int addr;
+	unsigned long val;
+
+	addr = (unsigned int) address;
+
+	printk("Addr                 == %08x\n", addr);
+	printk("tasks->mm.pgd        == %08x\n", (unsigned int) t->mm->pgd);
+
+	page_dir = pgd_offset(t->mm, 0);
+	printk("page_dir == %08x\n", (unsigned int) page_dir);
+
+	pgd = pgd_offset(t->mm, addr);
+	printk("pgd == %08x, ", (unsigned int) pgd);
+
+	pmd = pmd_offset(pgd, addr);
+	printk("pmd == %08x, ", (unsigned int) pmd);
+
+	pte = pte_offset(pmd, addr);
+	printk("pte == %08x, ", (unsigned int) pte);
+
+	page = *pte;
+	printk("page == %08x\n", (unsigned int) pte_val(page));
+
+	val = pte_val(page);
+	if (val & _PAGE_PRESENT) printk("present ");
+	if (val & _PAGE_READ) printk("read ");
+	if (val & _PAGE_WRITE) printk("write ");
+	if (val & _PAGE_ACCESSED) printk("accessed ");
+	if (val & _PAGE_MODIFIED) printk("modified ");
+	if (val & _PAGE_R4KBUG) printk("r4kbug ");
+	if (val & _PAGE_GLOBAL) printk("global ");
+	if (val & _PAGE_VALID) printk("valid ");
+	printk("\n");
+}
+
+void
+dump_list_current(void *address)
+{
+	dump_list_process(current, address);
+}
+
+unsigned int
+vtop(void *address)
+{
+	pgd_t	*pgd;
+	pmd_t	*pmd;
+	pte_t	*pte;
+	unsigned int addr, paddr;
+
+	addr = (unsigned long) address;
+	pgd = pgd_offset(current->mm, addr);
+	pmd = pmd_offset(pgd, addr);
+	pte = pte_offset(pmd, addr);
+	paddr = (KSEG1 | (unsigned int) pte_val(*pte)) & PAGE_MASK;
+	paddr |= (addr & ~PAGE_MASK);
+
+	return paddr;
+}
+
+void
+dump16(unsigned long *p)
+{
+	int i;
+
+	for (i=0;i<8;i++) {
+		printk("*%08lx == %08lx, ", (unsigned long)p, p[0]);
+		printk("*%08lx == %08lx\n", (unsigned long)p, p[1]);
+		p += 2;
+	}
 }

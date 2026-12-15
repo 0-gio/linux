@@ -6,7 +6,7 @@
     the GNU General Public License.
 =========================================================================*/
 
-/* $Id: nsp_debug.c,v 1.3 2003/07/26 14:21:09 elca Exp $ */
+/* $Id: nsp_debug.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $ */
 
 /*
  * Show the command data of a command
@@ -15,7 +15,7 @@ static const char unknown[] = "UNKNOWN";
 
 static const char * group_0_commands[] = {
 /* 00-03 */ "Test Unit Ready", "Rezero Unit", unknown, "Request Sense",
-/* 04-07 */ "Format Unit", "Read Block Limits", unknown, "Reassign Blocks",
+/* 04-07 */ "Format Unit", "Read Block Limits", unknown, "Reasssign Blocks",
 /* 08-0d */ "Read (6)", unknown, "Write (6)", "Seek (6)", unknown, unknown,
 /* 0e-12 */ unknown, "Read Reverse", "Write Filemarks", "Space", "Inquiry",  
 /* 13-16 */ unknown, "Recover Buffered Data", "Mode Select", "Reserve",
@@ -87,21 +87,14 @@ static void print_opcodek(unsigned char opcode)
 
 static void print_commandk (unsigned char *command)
 {
-	int i, s;
+	int i,s;
 	printk(KERN_DEBUG);
 	print_opcodek(command[0]);
-	/*printk(KERN_DEBUG "%s ", __func__);*/
-	if ((command[0] >> 5) == 6 ||
-	    (command[0] >> 5) == 7 ) {
-		s = 12; /* vender specific */
-	} else {
-		s = COMMAND_SIZE(command[0]);
-	}
-	for ( i = 1; i < s; ++i) {
+	/*printk(KERN_DEBUG __FUNCTION__ " ");*/
+	for ( i = 1, s = COMMAND_SIZE(command[0]); i < s; ++i) {
 		printk("%02x ", command[i]);
 	}
-
-	switch (s) {
+	switch (COMMAND_SIZE(command[0])) {
 	case 6:
 		printk("LBA=%d len=%d",
 		       (((unsigned int)command[1] & 0x0f) << 16) |
@@ -138,12 +131,12 @@ static void print_commandk (unsigned char *command)
 	printk("\n");
 }
 
-static void show_command(struct scsi_cmnd *SCpnt)
+static void show_command(Scsi_Cmnd *ptr)
 {
-	print_commandk(SCpnt->cmnd);
+	print_commandk(ptr->cmnd);
 }
 
-static void show_phase(struct scsi_cmnd *SCpnt)
+static void show_phase(Scsi_Cmnd *SCpnt)
 {
 	int i = SCpnt->SCp.phase;
 

@@ -1,166 +1,237 @@
 /*
- * This file is subject to the terms and conditions of the GNU General Public
- * License.  See the file "COPYING" in the main directory of this archive
- * for more details.
+ * sgiwd93.c: SGI WD93 scsi driver.
  *
- * Copyright (C) 1996 David S. Miller (davem@davemloft.net)
- * Copyright (C) 1999 Andrew R. Baker (andrewb@uab.edu)
- * Copyright (C) 2001 Florian Lohoff (flo@rfc822.org)
- * Copyright (C) 2003, 07 Ralf Baechle (ralf@linux-mips.org)
+ * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
+ *		 1999 Andrew R. Baker (andrewb@uab.edu)
+ *		      - Support for 2nd SCSI controller on Indigo2
  * 
  * (In all truth, Jed Schimmel wrote all this code.)
+ *
+ * $Id: sgiwd93.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
  */
-
-#undef DEBUG
-
-#include <linux/delay.h>
-#include <linux/dma-mapping.h>
-#include <linux/gfp.h>
-#include <linux/interrupt.h>
 #include <linux/init.h>
-#include <linux/kernel.h>
 #include <linux/types.h>
-#include <linux/module.h>
-#include <linux/platform_device.h>
+#include <linux/mm.h>
+#include <linux/blk.h>
+#include <linux/version.h>
+#include <linux/delay.h>
 #include <linux/spinlock.h>
 
-#include <asm/sgi/hpc3.h>
-#include <asm/sgi/ip22.h>
-#include <asm/sgi/wd.h>
+#include <asm/page.h>
+#include <asm/pgtable.h>
+#include <asm/sgialib.h>
+#include <asm/sgi/sgi.h>
+#include <asm/sgi/sgimc.h>
+#include <asm/sgi/sgihpc.h>
+#include <asm/sgi/sgint23.h>
+#include <asm/irq.h>
+#include <asm/io.h>
 
 #include "scsi.h"
+#include "hosts.h"
 #include "wd33c93.h"
+#include "sgiwd93.h"
 
-struct ip22_hostdata {
-	struct WD33C93_hostdata wh;
-	dma_addr_t dma;
-	void *cpu;
-	struct device *dev;
-};
-
-#define host_to_hostdata(host) ((struct ip22_hostdata *)((host)->hostdata))
+#include <linux/stat.h>
 
 struct hpc_chunk {
 	struct hpc_dma_desc desc;
-	u32 _padding;	/* align to quadword boundary */
+	unsigned long padding;
 };
 
-/* space for hpc dma descriptors */
-#define HPC_DMA_SIZE   PAGE_SIZE
+struct Scsi_Host *sgiwd93_host = NULL;
+struct Scsi_Host *sgiwd93_host1 = NULL;
 
-#define DMA_DIR(d)   ((d == DATA_OUT_DIR) ? DMA_TO_DEVICE : DMA_FROM_DEVICE)
-
-static irqreturn_t sgiwd93_intr(int irq, void *dev_id)
+/* Wuff wuff, wuff, wd33c93.c, wuff wuff, object oriented, bow wow. */
+static inline void write_wd33c93_count(wd33c93_regs *regp, unsigned long value)
 {
-	struct Scsi_Host * host = dev_id;
-	unsigned long flags;
-
-	spin_lock_irqsave(host->host_lock, flags);
-	wd33c93_intr(host);
-	spin_unlock_irqrestore(host->host_lock, flags);
-
-	return IRQ_HANDLED;
+	regp->SASR = WD_TRANSFER_COUNT_MSB;
+	regp->SCMD = ((value >> 16) & 0xff);
+	regp->SCMD = ((value >>  8) & 0xff);
+	regp->SCMD = ((value >>  0) & 0xff);
 }
 
-static inline
-void fill_hpc_entries(struct ip22_hostdata *hd, struct scsi_cmnd *cmd, int din)
+static inline unsigned long read_wd33c93_count(wd33c93_regs *regp)
 {
-	unsigned long len = cmd->SCp.this_residual;
-	void *addr = cmd->SCp.ptr;
-	dma_addr_t physaddr;
+	unsigned long value;
+
+	regp->SASR = WD_TRANSFER_COUNT_MSB;
+	value =  ((regp->SCMD & 0xff) << 16);
+	value |= ((regp->SCMD & 0xff) <<  8);
+	value |= ((regp->SCMD & 0xff) <<  0);
+	return value;
+}
+
+/* XXX woof! */
+static void sgiwd93_intr(int irq, void *dev_id, struct pt_regs *regs)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&io_request_lock, flags);
+	wd33c93_intr((struct Scsi_Host *) dev_id);
+	spin_unlock_irqrestore(&io_request_lock, flags);
+}
+
+#undef DEBUG_DMA
+
+static inline
+void fill_hpc_entries (struct hpc_chunk **hcp, char *addr, unsigned long len)
+{
+	unsigned long physaddr;
 	unsigned long count;
-	struct hpc_chunk *hcp;
-
-	physaddr = dma_map_single(hd->dev, addr, len, DMA_DIR(din));
-	cmd->SCp.dma_handle = physaddr;
-	hcp = hd->cpu;
-
+	
+	dma_cache_wback_inv((unsigned long)addr,len);
+	physaddr = PHYSADDR(addr);
 	while (len) {
 		/*
 		 * even cntinfo could be up to 16383, without
 		 * magic only 8192 works correctly
 		 */
 		count = len > 8192 ? 8192 : len;
-		hcp->desc.pbuf = physaddr;
-		hcp->desc.cntinfo = count;
-		hcp++;
+		(*hcp)->desc.pbuf = physaddr;
+		(*hcp)->desc.cntinfo = count;
+		(*hcp)++;
 		len -= count;
 		physaddr += count;
 	}
-
-	/*
-	 * To make sure, if we trip an HPC bug, that we transfer every single
-	 * byte, we tag on an extra zero length dma descriptor at the end of
-	 * the chain.
-	 */
-	hcp->desc.pbuf = 0;
-	hcp->desc.cntinfo = HPCDMA_EOX;
-	dma_cache_sync(hd->dev, hd->cpu,
-		       (unsigned long)(hcp + 1) - (unsigned long)hd->cpu,
-		       DMA_TO_DEVICE);
 }
 
-static int dma_setup(struct scsi_cmnd *cmd, int datainp)
+static int dma_setup(Scsi_Cmnd *cmd, int datainp)
 {
-	struct ip22_hostdata *hdata = host_to_hostdata(cmd->device->host);
-	struct hpc3_scsiregs *hregs =
-		(struct hpc3_scsiregs *) cmd->device->host->base;
+	struct WD33C93_hostdata *hdata = (struct WD33C93_hostdata *)cmd->host->hostdata;
+	wd33c93_regs *regp = hdata->regp;
+	struct hpc3_scsiregs *hregs = (struct hpc3_scsiregs *) cmd->host->base;
+	struct hpc_chunk *hcp = (struct hpc_chunk *) hdata->dma_bounce_buffer;
 
-	pr_debug("dma_setup: datainp<%d> hcp<%p> ", datainp, hdata->cpu);
+#ifdef DEBUG_DMA
+	printk("dma_setup: datainp<%d> hcp<%p> ",
+	       datainp, hcp);
+#endif
 
-	hdata->wh.dma_dir = datainp;
+	hdata->dma_dir = datainp;
 
-	/*
-	 * wd33c93 shouldn't pass us bogus dma_setups, but it does:-(  The
-	 * other wd33c93 drivers deal with it the same way (which isn't that
-	 * obvious).  IMHO a better fix would be, not to do these dma setups
-	 * in the first place.
+	if(cmd->SCp.buffers_residual) {
+		struct scatterlist *slp = cmd->SCp.buffer;
+		int i, totlen = 0;
+
+#ifdef DEBUG_DMA
+		printk("SCLIST<");
+#endif
+		for(i = 0; i <= cmd->SCp.buffers_residual; i++) {
+#ifdef DEBUG_DMA
+			printk("[%p,%d]", slp[i].address, slp[i].length);
+#endif
+			fill_hpc_entries (&hcp, slp[i].address, slp[i].length);
+			totlen += slp[i].length;
+		}
+#ifdef DEBUG_DMA
+		printk(">tlen<%d>", totlen);
+#endif
+		hdata->dma_bounce_len = totlen; /* a trick... */
+		write_wd33c93_count(regp, totlen);
+	} else {
+		/* Non-scattered dma. */
+#ifdef DEBUG_DMA
+		printk("ONEBUF<%p,%d>", cmd->SCp.ptr, cmd->SCp.this_residual);
+#endif
+		/*
+		 * wd33c93 shouldn't pass us bogus dma_setups, but
+		 * it does:-( The other wd33c93 drivers deal with
+		 * it the same way (which isn't that obvious).
+		 * IMHO a better fix would be, not to do these
+		 * dma setups in the first place
+		 */
+		if (cmd->SCp.ptr == NULL)
+			return 1;
+		fill_hpc_entries (&hcp, cmd->SCp.ptr,cmd->SCp.this_residual);
+		write_wd33c93_count(regp, cmd->SCp.this_residual);
+	}
+
+	/* To make sure, if we trip an HPC bug, that we transfer
+	 * every single byte, we tag on an extra zero length dma
+	 * descriptor at the end of the chain.
 	 */
-	if (cmd->SCp.ptr == NULL || cmd->SCp.this_residual == 0)
-		return 1;
+	hcp->desc.pbuf = 0;
+	hcp->desc.cntinfo = (HPCDMA_EOX);
 
-	fill_hpc_entries(hdata, cmd, datainp);
-
-	pr_debug(" HPCGO\n");
+#ifdef DEBUG_DMA
+	printk(" HPCGO\n");
+#endif
 
 	/* Start up the HPC. */
-	hregs->ndptr = hdata->dma;
-	if (datainp)
-		hregs->ctrl = HPC3_SCTRL_ACTIVE;
+	hregs->ndptr = PHYSADDR(hdata->dma_bounce_buffer);
+	if(datainp)
+		hregs->ctrl = (HPC3_SCTRL_ACTIVE);
 	else
-		hregs->ctrl = HPC3_SCTRL_ACTIVE | HPC3_SCTRL_DIR;
-
+		hregs->ctrl = (HPC3_SCTRL_ACTIVE | HPC3_SCTRL_DIR);
 	return 0;
 }
 
-static void dma_stop(struct Scsi_Host *instance, struct scsi_cmnd *SCpnt,
+static void dma_stop(struct Scsi_Host *instance, Scsi_Cmnd *SCpnt,
 		     int status)
 {
-	struct ip22_hostdata *hdata = host_to_hostdata(instance);
+	struct WD33C93_hostdata *hdata = (struct WD33C93_hostdata *)instance->hostdata;
+	wd33c93_regs *regp = hdata->regp;
 	struct hpc3_scsiregs *hregs;
 
 	if (!SCpnt)
 		return;
 
-	if (SCpnt->SCp.ptr == NULL || SCpnt->SCp.this_residual == 0)
-		return;
+	hregs = (struct hpc3_scsiregs *) SCpnt->host->base;
 
-	hregs = (struct hpc3_scsiregs *) SCpnt->device->host->base;
-
-	pr_debug("dma_stop: status<%d> ", status);
+#ifdef DEBUG_DMA
+	printk("dma_stop: status<%d> ", status);
+#endif
 
 	/* First stop the HPC and flush it's FIFO. */
-	if (hdata->wh.dma_dir) {
+	if(hdata->dma_dir) {
 		hregs->ctrl |= HPC3_SCTRL_FLUSH;
-		while (hregs->ctrl & HPC3_SCTRL_ACTIVE)
+		while(hregs->ctrl & HPC3_SCTRL_ACTIVE)
 			barrier();
 	}
 	hregs->ctrl = 0;
-	dma_unmap_single(hdata->dev, SCpnt->SCp.dma_handle,
-			 SCpnt->SCp.this_residual,
-			 DMA_DIR(hdata->wh.dma_dir));
 
-	pr_debug("\n");
+	/* See how far we got and update scatterlist state if necessary. */
+	if(SCpnt->SCp.buffers_residual) {
+		struct scatterlist *slp = SCpnt->SCp.buffer;
+		int totlen, wd93_residual, transferred, i;
+
+		/* Yep, we were doing the scatterlist thang. */
+		totlen = hdata->dma_bounce_len;
+		wd93_residual = read_wd33c93_count(regp);
+		transferred = totlen - wd93_residual;
+
+#ifdef DEBUG_DMA
+		printk("tlen<%d>resid<%d>transf<%d> ",
+		       totlen, wd93_residual, transferred);
+#endif
+
+		/* Avoid long winded partial-transfer search for common case. */
+		if(transferred != totlen) {
+			/* This is the nut case. */
+#ifdef DEBUG_DMA
+			printk("Jed was here...");
+#endif
+			for(i = 0; i <= SCpnt->SCp.buffers_residual; i++) {
+				if(slp[i].length >= transferred)
+					break;
+				transferred -= slp[i].length;
+			}
+		} else {
+			/* This is the common case. */
+#ifdef DEBUG_DMA
+			printk("did it all...");
+#endif
+			i = SCpnt->SCp.buffers_residual;
+		}
+		SCpnt->SCp.buffer = &slp[i];
+		SCpnt->SCp.buffers_residual = SCpnt->SCp.buffers_residual - i;
+		SCpnt->SCp.ptr = (char *) slp[i].address;
+		SCpnt->SCp.this_residual = slp[i].length;
+	}
+#ifdef DEBUG_DMA
+	printk("\n");
+#endif
 }
 
 void sgiwd93_reset(unsigned long base)
@@ -168,170 +239,134 @@ void sgiwd93_reset(unsigned long base)
 	struct hpc3_scsiregs *hregs = (struct hpc3_scsiregs *) base;
 
 	hregs->ctrl = HPC3_SCTRL_CRESET;
-	udelay(50);
+	udelay (50);
 	hregs->ctrl = 0;
 }
-EXPORT_SYMBOL_GPL(sgiwd93_reset);
 
-static inline void init_hpc_chain(struct ip22_hostdata *hdata)
+static inline void init_hpc_chain(uchar *buf)
 {
-	struct hpc_chunk *hcp = (struct hpc_chunk *)hdata->cpu;
-	dma_addr_t dma = hdata->dma;
+	struct hpc_chunk *hcp = (struct hpc_chunk *) buf;
 	unsigned long start, end;
 
-	start = (unsigned long) hcp;
-	end = start + HPC_DMA_SIZE;
-	while (start < end) {
-		hcp->desc.pnext = (u32) (dma + sizeof(struct hpc_chunk));
+	start = (unsigned long) buf;
+	end = start + PAGE_SIZE;
+	while(start < end) {
+		hcp->desc.pnext = PHYSADDR((hcp + 1));
 		hcp->desc.cntinfo = HPCDMA_EOX;
 		hcp++;
-		dma += sizeof(struct hpc_chunk);
 		start += sizeof(struct hpc_chunk);
 	};
 	hcp--;
-	hcp->desc.pnext = hdata->dma;
+	hcp->desc.pnext = PHYSADDR(buf);
 }
 
-static int sgiwd93_bus_reset(struct scsi_cmnd *cmd)
+int __init sgiwd93_detect(Scsi_Host_Template *SGIblows)
 {
-	/* FIXME perform bus-specific reset */
+	static unsigned char called = 0;
+	struct hpc3_scsiregs *hregs = &hpc3c0->scsi_chan0;
+	struct hpc3_scsiregs *hregs1 = &hpc3c0->scsi_chan1;
+	struct WD33C93_hostdata *hdata;
+	struct WD33C93_hostdata *hdata1;
+	uchar *buf;
+	
+	if(called)
+		return 0; /* Should bitch on the console about this... */
 
-	/* FIXME 2: kill this function, and let midlayer fallback
-	   to the same result, calling wd33c93_host_reset() */
+	SGIblows->proc_name = "SGIWD93";
 
-	spin_lock_irq(cmd->device->host->host_lock);
-	wd33c93_host_reset(cmd);
-	spin_unlock_irq(cmd->device->host->host_lock);
+	sgiwd93_host = scsi_register(SGIblows, sizeof(struct WD33C93_hostdata));
+	if(sgiwd93_host == NULL)
+		return 0;
+	sgiwd93_host->base = (unsigned long) hregs;
+	sgiwd93_host->irq = SGI_WD93_0_IRQ;
 
-	return SUCCESS;
-}
-
-/*
- * Kludge alert - the SCSI code calls the abort and reset method with int
- * arguments not with pointers.  So this is going to blow up beautyfully
- * on 64-bit systems with memory outside the compat address spaces.
- */
-static struct scsi_host_template sgiwd93_template = {
-	.module			= THIS_MODULE,
-	.proc_name		= "SGIWD93",
-	.name			= "SGI WD93",
-	.queuecommand		= wd33c93_queuecommand,
-	.eh_abort_handler	= wd33c93_abort,
-	.eh_bus_reset_handler	= sgiwd93_bus_reset,
-	.eh_host_reset_handler	= wd33c93_host_reset,
-	.can_queue		= 16,
-	.this_id		= 7,
-	.sg_tablesize		= SG_ALL,
-	.cmd_per_lun		= 8,
-	.use_clustering		= DISABLE_CLUSTERING,
-};
-
-static int sgiwd93_probe(struct platform_device *pdev)
-{
-	struct sgiwd93_platform_data *pd = pdev->dev.platform_data;
-	unsigned char *wdregs = pd->wdregs;
-	struct hpc3_scsiregs *hregs = pd->hregs;
-	struct ip22_hostdata *hdata;
-	struct Scsi_Host *host;
-	wd33c93_regs regs;
-	unsigned int unit = pd->unit;
-	unsigned int irq = pd->irq;
-	int err;
-
-	host = scsi_host_alloc(&sgiwd93_template, sizeof(struct ip22_hostdata));
-	if (!host) {
-		err = -ENOMEM;
-		goto out;
+	buf = (uchar *) get_free_page(GFP_KERNEL);
+	if (!buf) {
+		printk(KERN_WARNING "sgiwd93: Could not allocate memory for host0 buffer.\n");
+		scsi_unregister(sgiwd93_host);
+		return 0;
 	}
+	init_hpc_chain(buf);
+	dma_cache_wback_inv((unsigned long) buf, PAGE_SIZE);
+	/* HPC_SCSI_REG0 | 0x03 | KSEG1 */
+	wd33c93_init(sgiwd93_host, (wd33c93_regs *) KSEG1ADDR (0x1fbc0003),
+		     dma_setup, dma_stop, WD33C93_FS_16_20);
 
-	host->base = (unsigned long) hregs;
-	host->irq = irq;
+	hdata = (struct WD33C93_hostdata *)sgiwd93_host->hostdata;
+	hdata->no_sync = 0;
+	hdata->dma_bounce_buffer = (uchar *) (KSEG1ADDR(buf));
 
-	hdata = host_to_hostdata(host);
-	hdata->dev = &pdev->dev;
-	hdata->cpu = dma_alloc_noncoherent(&pdev->dev, HPC_DMA_SIZE,
-					   &hdata->dma, GFP_KERNEL);
-	if (!hdata->cpu) {
-		printk(KERN_WARNING "sgiwd93: Could not allocate memory for "
-		       "host %d buffer.\n", unit);
-		err = -ENOMEM;
-		goto out_put;
+	if (request_irq(SGI_WD93_0_IRQ, sgiwd93_intr, 0, "SGI WD93", (void *) sgiwd93_host)) {
+		printk(KERN_WARNING "sgiwd93: Could not register IRQ %d (for host 0).\n", SGI_WD93_0_IRQ);
+#ifdef MODULE
+		wd33c93_release();
+#endif
+		free_page((unsigned long)buf);
+		scsi_unregister(sgiwd93_host);
+		return 0;
 	}
-
-	init_hpc_chain(hdata);
-
-	regs.SASR = wdregs + 3;
-	regs.SCMD = wdregs + 7;
-
-	hdata->wh.no_sync = 0;
-	hdata->wh.fast = 1;
-	hdata->wh.dma_mode = CTRL_BURST;
-
-	wd33c93_init(host, regs, dma_setup, dma_stop, WD33C93_FS_MHZ(20));
-
-	err = request_irq(irq, sgiwd93_intr, 0, "SGI WD93", host);
-	if (err) {
-		printk(KERN_WARNING "sgiwd93: Could not register irq %d "
-		       "for host %d.\n", irq, unit);
-		goto out_free;
+        /* set up second controller on the Indigo2 */
+	if(!sgi_guiness) {
+		sgiwd93_host1 = scsi_register(SGIblows, sizeof(struct WD33C93_hostdata));
+		if(sgiwd93_host1 != NULL)
+		{
+			sgiwd93_host1->base = (unsigned long) hregs1;
+			sgiwd93_host1->irq = SGI_WD93_1_IRQ;
+	
+			buf = (uchar *) get_free_page(GFP_KERNEL);
+			if (!buf) {
+				printk(KERN_WARNING "sgiwd93: Could not allocate memory for host1 buffer.\n");
+				scsi_unregister(sgiwd93_host1);
+				called = 1;
+				return 1; /* We registered host0 so return success*/
+			}
+			init_hpc_chain(buf);
+			dma_cache_wback_inv((unsigned long) buf, PAGE_SIZE);
+			/* HPC_SCSI_REG1 | 0x03 | KSEG1 */
+			wd33c93_init(sgiwd93_host1, (wd33c93_regs *) KSEG1ADDR (0x1fbc8003),
+				     dma_setup, dma_stop, WD33C93_FS_16_20);
+	
+			hdata1 = (struct WD33C93_hostdata *)sgiwd93_host1->hostdata;
+			hdata1->no_sync = 0;
+			hdata1->dma_bounce_buffer = (uchar *) (KSEG1ADDR(buf));
+			dma_cache_wback_inv((unsigned long) buf, PAGE_SIZE);
+	
+			if (request_irq(SGI_WD93_1_IRQ, sgiwd93_intr, 0, "SGI WD93", (void *) sgiwd93_host1)) {
+				printk(KERN_WARNING "sgiwd93: Could not allocate irq %d (for host1).\n", SGI_WD93_1_IRQ);
+#ifdef MODULE
+				wd33c93_release();
+#endif
+				free_page((unsigned long)buf);
+				scsi_unregister(sgiwd93_host1);
+				/* Fall through since host0 registered OK */
+			}
+		}
 	}
+	
+	called = 1;
 
-	platform_set_drvdata(pdev, host);
-
-	err = scsi_add_host(host, NULL);
-	if (err)
-		goto out_irq;
-
-	scsi_scan_host(host);
-
-	return 0;
-
-out_irq:
-	free_irq(irq, host);
-out_free:
-	dma_free_noncoherent(&pdev->dev, HPC_DMA_SIZE, hdata->cpu, hdata->dma);
-out_put:
-	scsi_host_put(host);
-out:
-
-	return err;
+	return 1; /* Found one. */
 }
 
-static int __exit sgiwd93_remove(struct platform_device *pdev)
+#define HOSTS_C
+
+#include "sgiwd93.h"
+
+static Scsi_Host_Template driver_template = SGIWD93_SCSI;
+
+#include "scsi_module.c"
+
+int sgiwd93_release(struct Scsi_Host *instance)
 {
-	struct Scsi_Host *host = platform_get_drvdata(pdev);
-	struct ip22_hostdata *hdata = (struct ip22_hostdata *) host->hostdata;
-	struct sgiwd93_platform_data *pd = pdev->dev.platform_data;
-
-	scsi_remove_host(host);
-	free_irq(pd->irq, host);
-	dma_free_noncoherent(&pdev->dev, HPC_DMA_SIZE, hdata->cpu, hdata->dma);
-	scsi_host_put(host);
-	return 0;
-}
-
-static struct platform_driver sgiwd93_driver = {
-	.probe  = sgiwd93_probe,
-	.remove = sgiwd93_remove,
-	.driver = {
-		.name   = "sgiwd93",
+#ifdef MODULE
+	free_irq(SGI_WD93_0_IRQ, sgiwd93_intr);
+	free_page(KSEG0ADDR(hdata->dma_bounce_buffer));
+	wd33c93_release();
+	if(!sgi_guiness) {
+		free_irq(SGI_WD93_1_IRQ, sgiwd93_intr);
+		free_page(KSEG0ADDR(hdata1->dma_bounce_buffer));
+		wd33c93_release();
 	}
-};
-
-static int __init sgiwd93_module_init(void)
-{
-	return platform_driver_register(&sgiwd93_driver);
+#endif
+	return 1;
 }
-
-static void __exit sgiwd93_module_exit(void)
-{
-	return platform_driver_unregister(&sgiwd93_driver);
-}
-
-module_init(sgiwd93_module_init);
-module_exit(sgiwd93_module_exit);
-
-MODULE_DESCRIPTION("SGI WD33C93 driver");
-MODULE_AUTHOR("Ralf Baechle <ralf@linux-mips.org>");
-MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:sgiwd93");

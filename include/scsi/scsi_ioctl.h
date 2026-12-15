@@ -17,8 +17,6 @@
 
 #ifdef __KERNEL__
 
-struct scsi_device;
-
 /*
  * Structures used for scsi_ioctl et al.
  */
@@ -35,14 +33,19 @@ typedef struct scsi_idlun {
 } Scsi_Idlun;
 
 /* Fibre Channel WWN, port_id struct */
-typedef struct scsi_fctargaddress {
+typedef struct scsi_fctargaddress
+{
 	__u32 host_port_id;
 	unsigned char host_wwn[8]; // include NULL term.
 } Scsi_FCTargAddress;
 
-int scsi_ioctl_block_when_processing_errors(struct scsi_device *sdev,
-		int cmd, bool ndelay);
-extern int scsi_ioctl(struct scsi_device *, int, void __user *);
+extern int scsi_ioctl (Scsi_Device *dev, int cmd, void *arg);
+extern int kernel_scsi_ioctl (Scsi_Device *dev, int cmd, void *arg);
+extern int scsi_ioctl_send_command(Scsi_Device *dev,
+				   Scsi_Ioctl_Command *arg);
 
-#endif /* __KERNEL__ */
-#endif /* _SCSI_IOCTL_H */
+#endif
+
+#endif
+
+

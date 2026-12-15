@@ -7,7 +7,7 @@
  *              as published by the Free Software Foundation; either version
  *              2 of the License, or (at your option) any later version.
  *
- * Authors:    J Hadi Salim (hadi@cyberus.ca) 1998-2002
+ * Authors:    J Hadi Salim (hadi@nortelnetworks.com) 1998,1999
  *
  *             991129: -  Bug fix with grio mode
  *		       - a better sing. AvgQ mode with Grio(WRED)
@@ -15,603 +15,617 @@
  *		         from Ren Liu
  *		       - More error checks
  *
- *  For all the glorious comments look at include/net/red.h
+ *
+ *
+ *  For all the glorious comments look at Alexey's sch_red.c
  */
 
-#include <linux/slab.h>
+#include <linux/config.h>
 #include <linux/module.h>
+#include <asm/uaccess.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
+#include <linux/string.h>
+#include <linux/mm.h>
+#include <linux/socket.h>
+#include <linux/sockios.h>
+#include <linux/in.h>
+#include <linux/errno.h>
+#include <linux/interrupt.h>
+#include <linux/if_ether.h>
+#include <linux/inet.h>
+#include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/notifier.h>
+#include <net/ip.h>
+#include <net/route.h>
 #include <linux/skbuff.h>
+#include <net/sock.h>
 #include <net/pkt_sched.h>
-#include <net/red.h>
 
-#define GRED_DEF_PRIO (MAX_DPs / 2)
-#define GRED_VQ_MASK (MAX_DPs - 1)
+#if 1 /* control */
+#define DPRINTK(format,args...) printk(KERN_DEBUG format,##args)
+#else
+#define DPRINTK(format,args...)
+#endif
+
+#if 0 /* data */
+#define D2PRINTK(format,args...) printk(KERN_DEBUG format,##args)
+#else
+#define D2PRINTK(format,args...)
+#endif
 
 struct gred_sched_data;
 struct gred_sched;
 
-struct gred_sched_data {
+struct gred_sched_data
+{
+/* Parameters */
 	u32		limit;		/* HARD maximal queue length	*/
-	u32		DP;		/* the drop parameters */
+	u32		qth_min;	/* Min average length threshold: A scaled */
+	u32		qth_max;	/* Max average length threshold: A scaled */
+	u32      	DP;		/* the drop pramaters */
+	char		Wlog;		/* log(W)		*/
+	char		Plog;		/* random number bits	*/
+	u32		Scell_max;
+	u32		Rmask;
 	u32		bytesin;	/* bytes seen on virtualQ so far*/
 	u32		packetsin;	/* packets seen on virtualQ so far*/
 	u32		backlog;	/* bytes on the virtualQ */
-	u8		prio;		/* the prio of this vq */
+	u32		forced;	/* packets dropped for exceeding limits */
+	u32		early;	/* packets dropped as a warning */
+	u32		other;	/* packets dropped by invoking drop() */
+	u32		pdrop;	/* packets dropped because we exceeded physical queue limits */
+	char		Scell_log;
+	u8		Stab[256];
+	u8              prio;        /* the prio of this vq */
 
-	struct red_parms parms;
-	struct red_vars  vars;
-	struct red_stats stats;
+/* Variables */
+	unsigned long	qave;		/* Average queue length: A scaled */
+	int		qcount;		/* Packets since last random number generation */
+	u32		qR;		/* Cached random number */
+
+	psched_time_t	qidlestart;	/* Start of idle period	*/
 };
 
-enum {
-	GRED_WRED_MODE = 1,
-	GRED_RIO_MODE,
-};
-
-struct gred_sched {
+struct gred_sched
+{
 	struct gred_sched_data *tab[MAX_DPs];
-	unsigned long	flags;
-	u32		red_flags;
-	u32 		DPs;
-	u32 		def;
-	struct red_vars wred_set;
+	u32 		DPs;   
+	u32 		def; 
+	u8 		initd; 
+	u8 		grio; 
+	u8 		eqp; 
 };
 
-static inline int gred_wred_mode(struct gred_sched *table)
+static int
+gred_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 {
-	return test_bit(GRED_WRED_MODE, &table->flags);
-}
+	psched_time_t now;
+	struct gred_sched_data *q=NULL;
+	struct gred_sched *t= (struct gred_sched *)sch->data;
+	unsigned long	qave=0;	
+	int i=0;
 
-static inline void gred_enable_wred_mode(struct gred_sched *table)
-{
-	__set_bit(GRED_WRED_MODE, &table->flags);
-}
-
-static inline void gred_disable_wred_mode(struct gred_sched *table)
-{
-	__clear_bit(GRED_WRED_MODE, &table->flags);
-}
-
-static inline int gred_rio_mode(struct gred_sched *table)
-{
-	return test_bit(GRED_RIO_MODE, &table->flags);
-}
-
-static inline void gred_enable_rio_mode(struct gred_sched *table)
-{
-	__set_bit(GRED_RIO_MODE, &table->flags);
-}
-
-static inline void gred_disable_rio_mode(struct gred_sched *table)
-{
-	__clear_bit(GRED_RIO_MODE, &table->flags);
-}
-
-static inline int gred_wred_mode_check(struct Qdisc *sch)
-{
-	struct gred_sched *table = qdisc_priv(sch);
-	int i;
-
-	/* Really ugly O(n^2) but shouldn't be necessary too frequent. */
-	for (i = 0; i < table->DPs; i++) {
-		struct gred_sched_data *q = table->tab[i];
-		int n;
-
-		if (q == NULL)
-			continue;
-
-		for (n = i + 1; n < table->DPs; n++)
-			if (table->tab[n] && table->tab[n]->prio == q->prio)
-				return 1;
+	if (!t->initd && skb_queue_len(&sch->q) <= sch->dev->tx_queue_len) {
+		D2PRINTK("NO GRED Queues setup yet! Enqueued anyway\n");
+		goto do_enqueue;
 	}
 
-	return 0;
-}
 
-static inline unsigned int gred_backlog(struct gred_sched *table,
-					struct gred_sched_data *q,
-					struct Qdisc *sch)
-{
-	if (gred_wred_mode(table))
-		return sch->qstats.backlog;
-	else
-		return q->backlog;
-}
-
-static inline u16 tc_index_to_dp(struct sk_buff *skb)
-{
-	return skb->tc_index & GRED_VQ_MASK;
-}
-
-static inline void gred_load_wred_set(const struct gred_sched *table,
-				      struct gred_sched_data *q)
-{
-	q->vars.qavg = table->wred_set.qavg;
-	q->vars.qidlestart = table->wred_set.qidlestart;
-}
-
-static inline void gred_store_wred_set(struct gred_sched *table,
-				       struct gred_sched_data *q)
-{
-	table->wred_set.qavg = q->vars.qavg;
-	table->wred_set.qidlestart = q->vars.qidlestart;
-}
-
-static inline int gred_use_ecn(struct gred_sched *t)
-{
-	return t->red_flags & TC_RED_ECN;
-}
-
-static inline int gred_use_harddrop(struct gred_sched *t)
-{
-	return t->red_flags & TC_RED_HARDDROP;
-}
-
-static int gred_enqueue(struct sk_buff *skb, struct Qdisc *sch,
-			struct sk_buff **to_free)
-{
-	struct gred_sched_data *q = NULL;
-	struct gred_sched *t = qdisc_priv(sch);
-	unsigned long qavg = 0;
-	u16 dp = tc_index_to_dp(skb);
-
-	if (dp >= t->DPs || (q = t->tab[dp]) == NULL) {
-		dp = t->def;
-
-		q = t->tab[dp];
-		if (!q) {
-			/* Pass through packets not assigned to a DP
-			 * if no default DP has been configured. This
-			 * allows for DP flows to be left untouched.
-			 */
-			if (likely(sch->qstats.backlog + qdisc_pkt_len(skb) <=
-					sch->limit))
-				return qdisc_enqueue_tail(skb, sch);
-			else
-				goto drop;
+	if ( ((skb->tc_index&0xf) > t->DPs) || !(q=t->tab[skb->tc_index&0xf])) {
+		printk("GRED: setting to default (%d)\n ",t->def);
+		if (!(q=t->tab[t->def])) {
+			DPRINTK("GRED: setting to default FAILED! dropping!! "
+			    "(%d)\n ", t->def);
+			goto drop;
 		}
-
-		/* fix tc_index? --could be controversial but needed for
+		/* fix tc_index? --could be controvesial but needed for
 		   requeueing */
-		skb->tc_index = (skb->tc_index & ~GRED_VQ_MASK) | dp;
+		skb->tc_index=(skb->tc_index&0xfffffff0) | t->def;
 	}
 
-	/* sum up all the qaves of prios < ours to get the new qave */
-	if (!gred_wred_mode(t) && gred_rio_mode(t)) {
-		int i;
-
-		for (i = 0; i < t->DPs; i++) {
-			if (t->tab[i] && t->tab[i]->prio < q->prio &&
-			    !red_is_idling(&t->tab[i]->vars))
-				qavg += t->tab[i]->vars.qavg;
+	D2PRINTK("gred_enqueue virtualQ 0x%x classid %x backlog %d "
+	    "general backlog %d\n",skb->tc_index&0xf,sch->handle,q->backlog,
+	    sch->stats.backlog);
+	/* sum up all the qaves of prios <= to ours to get the new qave*/
+	if (!t->eqp && t->grio) {
+		for (i=0;i<t->DPs;i++) {
+			if ((!t->tab[i]) || (i==q->DP))	
+				continue; 
+				
+			if ((t->tab[i]->prio < q->prio) && (PSCHED_IS_PASTPERFECT(t->tab[i]->qidlestart)))
+				qave +=t->tab[i]->qave;
 		}
-
+			
 	}
 
 	q->packetsin++;
-	q->bytesin += qdisc_pkt_len(skb);
+	q->bytesin+=skb->len;
 
-	if (gred_wred_mode(t))
-		gred_load_wred_set(t, q);
-
-	q->vars.qavg = red_calc_qavg(&q->parms,
-				     &q->vars,
-				     gred_backlog(t, q, sch));
-
-	if (red_is_idling(&q->vars))
-		red_end_of_idle_period(&q->vars);
-
-	if (gred_wred_mode(t))
-		gred_store_wred_set(t, q);
-
-	switch (red_action(&q->parms, &q->vars, q->vars.qavg + qavg)) {
-	case RED_DONT_MARK:
-		break;
-
-	case RED_PROB_MARK:
-		qdisc_qstats_overlimit(sch);
-		if (!gred_use_ecn(t) || !INET_ECN_set_ce(skb)) {
-			q->stats.prob_drop++;
-			goto congestion_drop;
-		}
-
-		q->stats.prob_mark++;
-		break;
-
-	case RED_HARD_MARK:
-		qdisc_qstats_overlimit(sch);
-		if (gred_use_harddrop(t) || !gred_use_ecn(t) ||
-		    !INET_ECN_set_ce(skb)) {
-			q->stats.forced_drop++;
-			goto congestion_drop;
-		}
-		q->stats.forced_mark++;
-		break;
+	if (t->eqp && t->grio) {
+		qave=0;
+		q->qave=t->tab[t->def]->qave;
+		q->qidlestart=t->tab[t->def]->qidlestart;
 	}
 
-	if (gred_backlog(t, q, sch) + qdisc_pkt_len(skb) <= q->limit) {
-		q->backlog += qdisc_pkt_len(skb);
-		return qdisc_enqueue_tail(skb, sch);
-	}
+	if (!PSCHED_IS_PASTPERFECT(q->qidlestart)) {
+		long us_idle;
+		PSCHED_GET_TIME(now);
+		us_idle = PSCHED_TDIFF_SAFE(now, q->qidlestart, q->Scell_max, 0);
+		PSCHED_SET_PASTPERFECT(q->qidlestart);
 
-	q->stats.pdrop++;
+		q->qave >>= q->Stab[(us_idle>>q->Scell_log)&0xFF];
+	} else {
+		if (t->eqp) {
+			q->qave += sch->stats.backlog - (q->qave >> q->Wlog);
+		} else {
+			q->qave += q->backlog - (q->qave >> q->Wlog);
+		}
+
+	}
+	
+
+	if (t->eqp && t->grio) 
+		t->tab[t->def]->qave=q->qave;
+
+	if ((q->qave+qave) < q->qth_min) {
+		q->qcount = -1;
+enqueue:
+		if (q->backlog <= q->limit) {
+			q->backlog += skb->len;
+do_enqueue:
+			__skb_queue_tail(&sch->q, skb);
+			sch->stats.backlog += skb->len;
+			sch->stats.bytes += skb->len;
+			sch->stats.packets++;
+			return 0;
+		} else {
+			q->pdrop++;
+		}
+
 drop:
-	return qdisc_drop(skb, sch, to_free);
-
-congestion_drop:
-	qdisc_drop(skb, sch, to_free);
-	return NET_XMIT_CN;
+		kfree_skb(skb);
+		sch->stats.drops++;
+		return NET_XMIT_DROP;
+	}
+	if ((q->qave+qave) >= q->qth_max) {
+		q->qcount = -1;
+		sch->stats.overlimits++;
+		q->forced++;
+		goto drop;
+	}
+	if (++q->qcount) {
+		if ((((qave+q->qave) - q->qth_min)>>q->Wlog)*q->qcount < q->qR)
+			goto enqueue;
+		q->qcount = 0;
+		q->qR = net_random()&q->Rmask;
+		sch->stats.overlimits++;
+		q->early++;
+		goto drop;
+	}
+	q->qR = net_random()&q->Rmask;
+	goto enqueue;
 }
 
-static struct sk_buff *gred_dequeue(struct Qdisc *sch)
+static int
+gred_requeue(struct sk_buff *skb, struct Qdisc* sch)
+{
+	struct gred_sched_data *q;
+	struct gred_sched *t= (struct gred_sched *)sch->data;
+	q= t->tab[(skb->tc_index&0xf)];
+/* error checking here -- probably unnecessary */
+	PSCHED_SET_PASTPERFECT(q->qidlestart);
+
+	__skb_queue_head(&sch->q, skb);
+	sch->stats.backlog += skb->len;
+	q->backlog += skb->len;
+	return 0;
+}
+
+static struct sk_buff *
+gred_dequeue(struct Qdisc* sch)
 {
 	struct sk_buff *skb;
-	struct gred_sched *t = qdisc_priv(sch);
+	struct gred_sched_data *q;
+	struct gred_sched *t= (struct gred_sched *)sch->data;
 
-	skb = qdisc_dequeue_head(sch);
-
+	skb = __skb_dequeue(&sch->q);
 	if (skb) {
-		struct gred_sched_data *q;
-		u16 dp = tc_index_to_dp(skb);
-
-		if (dp >= t->DPs || (q = t->tab[dp]) == NULL) {
-			net_warn_ratelimited("GRED: Unable to relocate VQ 0x%x after dequeue, screwing up backlog\n",
-					     tc_index_to_dp(skb));
+		sch->stats.backlog -= skb->len;
+		q= t->tab[(skb->tc_index&0xf)];
+		if (q) {
+			q->backlog -= skb->len;
+			if (!q->backlog && !t->eqp)
+				PSCHED_GET_TIME(q->qidlestart);
 		} else {
-			q->backlog -= qdisc_pkt_len(skb);
-
-			if (gred_wred_mode(t)) {
-				if (!sch->qstats.backlog)
-					red_start_of_idle_period(&t->wred_set);
-			} else {
-				if (!q->backlog)
-					red_start_of_idle_period(&q->vars);
-			}
+			D2PRINTK("gred_dequeue: skb has bad tcindex %x\n",skb->tc_index&0xf); 
 		}
-
 		return skb;
+	}
+
+	if (t->eqp) {
+			q= t->tab[t->def];
+			if (!q)	
+				D2PRINTK("no default VQ set: Results will be "
+				       "screwed up\n");
+			else
+				PSCHED_GET_TIME(q->qidlestart);
 	}
 
 	return NULL;
 }
 
-static void gred_reset(struct Qdisc *sch)
+static int
+gred_drop(struct Qdisc* sch)
+{
+	struct sk_buff *skb;
+
+	struct gred_sched_data *q;
+	struct gred_sched *t= (struct gred_sched *)sch->data;
+
+	skb = __skb_dequeue_tail(&sch->q);
+	if (skb) {
+		sch->stats.backlog -= skb->len;
+		sch->stats.drops++;
+		q= t->tab[(skb->tc_index&0xf)];
+		if (q) {
+			q->backlog -= skb->len;
+			q->other++;
+			if (!q->backlog && !t->eqp)
+				PSCHED_GET_TIME(q->qidlestart);
+			} else {
+				D2PRINTK("gred_dequeue: skb has bad tcindex %x\n",skb->tc_index&0xf); 
+			}
+
+		kfree_skb(skb);
+		return 1;
+	}
+
+	q=t->tab[t->def];
+	if (!q) {
+		D2PRINTK("no default VQ set: Results might be screwed up\n");
+		return 0;
+	}
+
+	PSCHED_GET_TIME(q->qidlestart);
+	return 0;
+
+}
+
+static void gred_reset(struct Qdisc* sch)
 {
 	int i;
-	struct gred_sched *t = qdisc_priv(sch);
+	struct gred_sched_data *q;
+	struct gred_sched *t= (struct gred_sched *)sch->data;
 
-	qdisc_reset_queue(sch);
+	__skb_queue_purge(&sch->q);
 
-	for (i = 0; i < t->DPs; i++) {
-		struct gred_sched_data *q = t->tab[i];
+	sch->stats.backlog = 0;
 
-		if (!q)
-			continue;
-
-		red_restart(&q->vars);
+        for (i=0;i<t->DPs;i++) {
+	        q= t->tab[i];
+		if (!q)	
+			continue; 
+		PSCHED_SET_PASTPERFECT(q->qidlestart);
+		q->qave = 0;
+		q->qcount = -1;
 		q->backlog = 0;
+		q->other=0;
+		q->forced=0;
+		q->pdrop=0;
+		q->early=0;
 	}
 }
 
-static inline void gred_destroy_vq(struct gred_sched_data *q)
+static int gred_change(struct Qdisc *sch, struct rtattr *opt)
 {
-	kfree(q);
-}
-
-static inline int gred_change_table_def(struct Qdisc *sch, struct nlattr *dps)
-{
-	struct gred_sched *table = qdisc_priv(sch);
+	struct gred_sched *table = (struct gred_sched *)sch->data;
+	struct gred_sched_data *q;
+	struct tc_gred_qopt *ctl;
 	struct tc_gred_sopt *sopt;
+	struct rtattr *tb[TCA_GRED_STAB];
+	struct rtattr *tb2[TCA_GRED_STAB];
 	int i;
 
-	if (dps == NULL)
-		return -EINVAL;
+	if (opt == NULL ||
+		rtattr_parse(tb, TCA_GRED_STAB, RTA_DATA(opt), RTA_PAYLOAD(opt)) )
+			return -EINVAL;
 
-	sopt = nla_data(dps);
+	if (tb[TCA_GRED_PARMS-1] == 0 && tb[TCA_GRED_STAB-1] == 0 &&
+	    tb[TCA_GRED_DPS-1] != 0) {
+		rtattr_parse(tb2, TCA_GRED_DPS, RTA_DATA(opt),
+		    RTA_PAYLOAD(opt));
 
-	if (sopt->DPs > MAX_DPs || sopt->DPs == 0 || sopt->def_DP >= sopt->DPs)
-		return -EINVAL;
+		sopt = RTA_DATA(tb2[TCA_GRED_DPS-1]);
+		table->DPs=sopt->DPs;   
+		table->def=sopt->def_DP; 
+		table->grio=sopt->grio; 
+		table->initd=0;
+		/* probably need to clear all the table DP entries as well */
+		MOD_INC_USE_COUNT;
+		return 0;
+	    }
 
-	sch_tree_lock(sch);
-	table->DPs = sopt->DPs;
-	table->def = sopt->def_DP;
-	table->red_flags = sopt->flags;
 
-	/*
-	 * Every entry point to GRED is synchronized with the above code
-	 * and the DP is checked against DPs, i.e. shadowed VQs can no
-	 * longer be found so we can unlock right here.
-	 */
-	sch_tree_unlock(sch);
+	if (!table->DPs || tb[TCA_GRED_PARMS-1] == 0 || tb[TCA_GRED_STAB-1] == 0 ||
+		RTA_PAYLOAD(tb[TCA_GRED_PARMS-1]) < sizeof(*ctl) ||
+		RTA_PAYLOAD(tb[TCA_GRED_STAB-1]) < 256)
+			return -EINVAL;
 
-	if (sopt->grio) {
-		gred_enable_rio_mode(table);
-		gred_disable_wred_mode(table);
-		if (gred_wred_mode_check(sch))
-			gred_enable_wred_mode(table);
+	ctl = RTA_DATA(tb[TCA_GRED_PARMS-1]);
+	if (ctl->DP > MAX_DPs-1 ) {
+		/* misbehaving is punished! Put in the default drop probability */
+		DPRINTK("\nGRED: DP %u not in  the proper range fixed. New DP "
+			"set to default at %d\n",ctl->DP,table->def);
+		ctl->DP=table->def;
+	}
+	
+	if (table->tab[ctl->DP] == NULL) {
+		table->tab[ctl->DP]=kmalloc(sizeof(struct gred_sched_data),
+					    GFP_KERNEL);
+		if (NULL == table->tab[ctl->DP])
+			return -ENOMEM;
+		memset(table->tab[ctl->DP], 0, (sizeof(struct gred_sched_data)));
+	}
+	q= table->tab[ctl->DP]; 
+
+	if (table->grio) {
+		if (ctl->prio <=0) {
+			if (table->def && table->tab[table->def]) {
+				DPRINTK("\nGRED: DP %u does not have a prio"
+					"setting default to %d\n",ctl->DP,
+					table->tab[table->def]->prio);
+				q->prio=table->tab[table->def]->prio;
+			} else { 
+				DPRINTK("\nGRED: DP %u does not have a prio"
+					" setting default to 8\n",ctl->DP);
+				q->prio=8;
+			}
+		} else {
+			q->prio=ctl->prio;
+		}
 	} else {
-		gred_disable_rio_mode(table);
-		gred_disable_wred_mode(table);
+		q->prio=8;
 	}
 
-	for (i = table->DPs; i < MAX_DPs; i++) {
-		if (table->tab[i]) {
-			pr_warn("GRED: Warning: Destroying shadowed VQ 0x%x\n",
-				i);
-			gred_destroy_vq(table->tab[i]);
-			table->tab[i] = NULL;
+
+	q->DP=ctl->DP;
+	q->Wlog = ctl->Wlog;
+	q->Plog = ctl->Plog;
+	q->limit = ctl->limit;
+	q->Scell_log = ctl->Scell_log;
+	q->Rmask = ctl->Plog < 32 ? ((1<<ctl->Plog) - 1) : ~0UL;
+	q->Scell_max = (255<<q->Scell_log);
+	q->qth_min = ctl->qth_min<<ctl->Wlog;
+	q->qth_max = ctl->qth_max<<ctl->Wlog;
+	q->qave=0;
+	q->backlog=0;
+	q->qcount = -1;
+	q->other=0;
+	q->forced=0;
+	q->pdrop=0;
+	q->early=0;
+
+	PSCHED_SET_PASTPERFECT(q->qidlestart);
+	memcpy(q->Stab, RTA_DATA(tb[TCA_GRED_STAB-1]), 256);
+
+	if ( table->initd && table->grio) {
+	/* this looks ugly but its not in the fast path */
+		for (i=0;i<table->DPs;i++) {
+			if ((!table->tab[i]) || (i==q->DP) )    
+				continue; 
+			if (table->tab[i]->prio == q->prio ){
+				/* WRED mode detected */
+				table->eqp=1;
+				break;
+			}
 		}
 	}
 
-	return 0;
-}
+	if (!table->initd) {
+		table->initd=1;
+		/* 
+        	the first entry also goes into the default until
+        	over-written 
+		*/
 
-static inline int gred_change_vq(struct Qdisc *sch, int dp,
-				 struct tc_gred_qopt *ctl, int prio,
-				 u8 *stab, u32 max_P,
-				 struct gred_sched_data **prealloc)
-{
-	struct gred_sched *table = qdisc_priv(sch);
-	struct gred_sched_data *q = table->tab[dp];
+		if (table->tab[table->def] == NULL) {
+			table->tab[table->def]=
+				kmalloc(sizeof(struct gred_sched_data), GFP_KERNEL);
+			if (NULL == table->tab[ctl->DP])
+				return -ENOMEM;
 
-	if (!red_check_params(ctl->qth_min, ctl->qth_max, ctl->Wlog, ctl->Scell_log, stab))
-		return -EINVAL;
-
-	if (!q) {
-		table->tab[dp] = q = *prealloc;
-		*prealloc = NULL;
-		if (!q)
-			return -ENOMEM;
-	}
-
-	q->DP = dp;
-	q->prio = prio;
-	if (ctl->limit > sch->limit)
-		q->limit = sch->limit;
-	else
+			memset(table->tab[table->def], 0,
+			       (sizeof(struct gred_sched_data)));
+		}
+		q= table->tab[table->def]; 
+		q->DP=table->def;
+		q->Wlog = ctl->Wlog;
+		q->Plog = ctl->Plog;
 		q->limit = ctl->limit;
+		q->Scell_log = ctl->Scell_log;
+		q->Rmask = ctl->Plog < 32 ? ((1<<ctl->Plog) - 1) : ~0UL;
+		q->Scell_max = (255<<q->Scell_log);
+		q->qth_min = ctl->qth_min<<ctl->Wlog;
+		q->qth_max = ctl->qth_max<<ctl->Wlog;
 
-	if (q->backlog == 0)
-		red_end_of_idle_period(&q->vars);
+		if (table->grio)
+			q->prio=table->tab[ctl->DP]->prio;
+		else
+			q->prio=8;
 
-	red_set_parms(&q->parms,
-		      ctl->qth_min, ctl->qth_max, ctl->Wlog, ctl->Plog,
-		      ctl->Scell_log, stab, max_P);
-	red_set_vars(&q->vars);
+		q->qcount = -1;
+		PSCHED_SET_PASTPERFECT(q->qidlestart);
+		memcpy(q->Stab, RTA_DATA(tb[TCA_GRED_STAB-1]), 256);
+	}
 	return 0;
+
 }
 
-static const struct nla_policy gred_policy[TCA_GRED_MAX + 1] = {
-	[TCA_GRED_PARMS]	= { .len = sizeof(struct tc_gred_qopt) },
-	[TCA_GRED_STAB]		= { .len = 256 },
-	[TCA_GRED_DPS]		= { .len = sizeof(struct tc_gred_sopt) },
-	[TCA_GRED_MAX_P]	= { .type = NLA_U32 },
-	[TCA_GRED_LIMIT]	= { .type = NLA_U32 },
-};
-
-static int gred_change(struct Qdisc *sch, struct nlattr *opt)
+static int gred_init(struct Qdisc *sch, struct rtattr *opt)
 {
-	struct gred_sched *table = qdisc_priv(sch);
-	struct tc_gred_qopt *ctl;
-	struct nlattr *tb[TCA_GRED_MAX + 1];
-	int err, prio = GRED_DEF_PRIO;
-	u8 *stab;
-	u32 max_P;
-	struct gred_sched_data *prealloc;
+	struct gred_sched *table = (struct gred_sched *)sch->data;
+	struct tc_gred_sopt *sopt;
+	struct rtattr *tb[TCA_GRED_STAB];
+	struct rtattr *tb2[TCA_GRED_STAB];
 
-	if (opt == NULL)
-		return -EINVAL;
+	if (opt == NULL ||
+		rtattr_parse(tb, TCA_GRED_STAB, RTA_DATA(opt), RTA_PAYLOAD(opt)) )
+			return -EINVAL;
 
-	err = nla_parse_nested(tb, TCA_GRED_MAX, opt, gred_policy);
-	if (err < 0)
-		return err;
+	if (tb[TCA_GRED_PARMS-1] == 0 && tb[TCA_GRED_STAB-1] == 0 &&
+	    tb[TCA_GRED_DPS-1] != 0) {
+		rtattr_parse(tb2, TCA_GRED_DPS, RTA_DATA(opt),RTA_PAYLOAD(opt));
 
-	if (tb[TCA_GRED_PARMS] == NULL && tb[TCA_GRED_STAB] == NULL) {
-		if (tb[TCA_GRED_LIMIT] != NULL)
-			sch->limit = nla_get_u32(tb[TCA_GRED_LIMIT]);
-		return gred_change_table_def(sch, tb[TCA_GRED_DPS]);
+		sopt = RTA_DATA(tb2[TCA_GRED_DPS-1]);
+		table->DPs=sopt->DPs;   
+		table->def=sopt->def_DP; 
+		table->grio=sopt->grio; 
+		table->initd=0;
+		MOD_INC_USE_COUNT;
+		return 0;
 	}
 
-	if (tb[TCA_GRED_PARMS] == NULL ||
-	    tb[TCA_GRED_STAB] == NULL ||
-	    tb[TCA_GRED_LIMIT] != NULL)
-		return -EINVAL;
-
-	max_P = tb[TCA_GRED_MAX_P] ? nla_get_u32(tb[TCA_GRED_MAX_P]) : 0;
-
-	err = -EINVAL;
-	ctl = nla_data(tb[TCA_GRED_PARMS]);
-	stab = nla_data(tb[TCA_GRED_STAB]);
-
-	if (ctl->DP >= table->DPs)
-		goto errout;
-
-	if (gred_rio_mode(table)) {
-		if (ctl->prio == 0) {
-			int def_prio = GRED_DEF_PRIO;
-
-			if (table->tab[table->def])
-				def_prio = table->tab[table->def]->prio;
-
-			printk(KERN_DEBUG "GRED: DP %u does not have a prio "
-			       "setting default to %d\n", ctl->DP, def_prio);
-
-			prio = def_prio;
-		} else
-			prio = ctl->prio;
-	}
-
-	prealloc = kzalloc(sizeof(*prealloc), GFP_KERNEL);
-	sch_tree_lock(sch);
-
-	err = gred_change_vq(sch, ctl->DP, ctl, prio, stab, max_P, &prealloc);
-	if (err < 0)
-		goto errout_locked;
-
-	if (gred_rio_mode(table)) {
-		gred_disable_wred_mode(table);
-		if (gred_wred_mode_check(sch))
-			gred_enable_wred_mode(table);
-	}
-
-	err = 0;
-
-errout_locked:
-	sch_tree_unlock(sch);
-	kfree(prealloc);
-errout:
-	return err;
-}
-
-static int gred_init(struct Qdisc *sch, struct nlattr *opt)
-{
-	struct nlattr *tb[TCA_GRED_MAX + 1];
-	int err;
-
-	if (opt == NULL)
-		return -EINVAL;
-
-	err = nla_parse_nested(tb, TCA_GRED_MAX, opt, gred_policy);
-	if (err < 0)
-		return err;
-
-	if (tb[TCA_GRED_PARMS] || tb[TCA_GRED_STAB])
-		return -EINVAL;
-
-	if (tb[TCA_GRED_LIMIT])
-		sch->limit = nla_get_u32(tb[TCA_GRED_LIMIT]);
-	else
-		sch->limit = qdisc_dev(sch)->tx_queue_len
-		             * psched_mtu(qdisc_dev(sch));
-
-	return gred_change_table_def(sch, tb[TCA_GRED_DPS]);
+	DPRINTK("\n GRED_INIT error!\n");
+	return -EINVAL;
 }
 
 static int gred_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
-	struct gred_sched *table = qdisc_priv(sch);
-	struct nlattr *parms, *opts = NULL;
+	unsigned long qave;
+	struct rtattr *rta;
+	struct tc_gred_qopt *opt;
+	struct tc_gred_qopt *dst;
+	struct gred_sched *table = (struct gred_sched *)sch->data;
+	struct gred_sched_data *q;
 	int i;
-	u32 max_p[MAX_DPs];
-	struct tc_gred_sopt sopt = {
-		.DPs	= table->DPs,
-		.def_DP	= table->def,
-		.grio	= gred_rio_mode(table),
-		.flags	= table->red_flags,
-	};
+	unsigned char	 *b = skb->tail;
 
-	opts = nla_nest_start(skb, TCA_OPTIONS);
-	if (opts == NULL)
-		goto nla_put_failure;
-	if (nla_put(skb, TCA_GRED_DPS, sizeof(sopt), &sopt))
-		goto nla_put_failure;
+	rta = (struct rtattr*)b;
+	RTA_PUT(skb, TCA_OPTIONS, 0, NULL);
 
-	for (i = 0; i < MAX_DPs; i++) {
-		struct gred_sched_data *q = table->tab[i];
+	opt=kmalloc(sizeof(struct tc_gred_qopt)*MAX_DPs, GFP_KERNEL);
 
-		max_p[i] = q ? q->parms.max_P : 0;
+	if (opt  == NULL) {
+		DPRINTK("gred_dump:failed to malloc for %Zd\n",
+		    sizeof(struct tc_gred_qopt)*MAX_DPs);
+		goto rtattr_failure;
 	}
-	if (nla_put(skb, TCA_GRED_MAX_P, sizeof(max_p), max_p))
-		goto nla_put_failure;
 
-	if (nla_put_u32(skb, TCA_GRED_LIMIT, sch->limit))
-		goto nla_put_failure;
+	memset(opt, 0, (sizeof(struct tc_gred_qopt))*table->DPs);
 
-	parms = nla_nest_start(skb, TCA_GRED_PARMS);
-	if (parms == NULL)
-		goto nla_put_failure;
+	if (!table->initd) {
+		DPRINTK("NO GRED Queues setup!\n");
+		return -1;
+	}
 
-	for (i = 0; i < MAX_DPs; i++) {
-		struct gred_sched_data *q = table->tab[i];
-		struct tc_gred_qopt opt;
-		unsigned long qavg;
-
-		memset(&opt, 0, sizeof(opt));
+	for (i=0;i<MAX_DPs;i++) {
+		dst= &opt[i]; 
+		q= table->tab[i]; 
 
 		if (!q) {
 			/* hack -- fix at some point with proper message
 			   This is how we indicate to tc that there is no VQ
 			   at this DP */
 
-			opt.DP = MAX_DPs + i;
-			goto append_opt;
+			dst->DP=MAX_DPs+i;
+			continue;
 		}
 
-		opt.limit	= q->limit;
-		opt.DP		= q->DP;
-		opt.backlog	= gred_backlog(table, q, sch);
-		opt.prio	= q->prio;
-		opt.qth_min	= q->parms.qth_min >> q->parms.Wlog;
-		opt.qth_max	= q->parms.qth_max >> q->parms.Wlog;
-		opt.Wlog	= q->parms.Wlog;
-		opt.Plog	= q->parms.Plog;
-		opt.Scell_log	= q->parms.Scell_log;
-		opt.other	= q->stats.other;
-		opt.early	= q->stats.prob_drop;
-		opt.forced	= q->stats.forced_drop;
-		opt.pdrop	= q->stats.pdrop;
-		opt.packets	= q->packetsin;
-		opt.bytesin	= q->bytesin;
+		dst->limit=q->limit;
+		dst->qth_min=q->qth_min>>q->Wlog;
+		dst->qth_max=q->qth_max>>q->Wlog;
+		dst->DP=q->DP;
+		dst->backlog=q->backlog;
+		if (q->qave) {
+			if (table->eqp && table->grio) {
+				q->qidlestart=table->tab[table->def]->qidlestart;
+				q->qave=table->tab[table->def]->qave;
+			}
+			if (!PSCHED_IS_PASTPERFECT(q->qidlestart)) {
+				long idle;
+				psched_time_t now;
+				PSCHED_GET_TIME(now);
+				idle = PSCHED_TDIFF_SAFE(now, q->qidlestart, q->Scell_max, 0);
+				qave  = q->qave >> q->Stab[(idle>>q->Scell_log)&0xFF];
+				dst->qave = qave >> q->Wlog;
 
-		if (gred_wred_mode(table))
-			gred_load_wred_set(table, q);
+			} else {
+				dst->qave = q->qave >> q->Wlog;
+			}
+		} else {
+			dst->qave = 0;
+		}
+		
 
-		qavg = red_calc_qavg(&q->parms, &q->vars,
-				     q->vars.qavg >> q->parms.Wlog);
-		opt.qave = qavg >> q->parms.Wlog;
-
-append_opt:
-		if (nla_append(skb, sizeof(opt), &opt) < 0)
-			goto nla_put_failure;
+		dst->Wlog = q->Wlog;
+		dst->Plog = q->Plog;
+		dst->Scell_log = q->Scell_log;
+		dst->other = q->other;
+		dst->forced = q->forced;
+		dst->early = q->early;
+		dst->pdrop = q->pdrop;
+		dst->prio = q->prio;
+		dst->packets=q->packetsin;
+		dst->bytesin=q->bytesin;
 	}
 
-	nla_nest_end(skb, parms);
+	RTA_PUT(skb, TCA_GRED_PARMS, sizeof(struct tc_gred_qopt)*MAX_DPs, opt);
+	rta->rta_len = skb->tail - b;
 
-	return nla_nest_end(skb, opts);
+	return skb->len;
 
-nla_put_failure:
-	nla_nest_cancel(skb, opts);
-	return -EMSGSIZE;
+rtattr_failure:
+	DPRINTK("gred_dump: FAILURE!!!!\n");
+
+/* also free the opt struct here */
+	skb_trim(skb, b - skb->data);
+	return -1;
 }
 
 static void gred_destroy(struct Qdisc *sch)
 {
-	struct gred_sched *table = qdisc_priv(sch);
+	struct gred_sched *table = (struct gred_sched *)sch->data;
 	int i;
 
-	for (i = 0; i < table->DPs; i++) {
+	for (i = 0;i < table->DPs; i++) {
 		if (table->tab[i])
-			gred_destroy_vq(table->tab[i]);
+			kfree(table->tab[i]);
 	}
+	MOD_DEC_USE_COUNT;
 }
 
-static struct Qdisc_ops gred_qdisc_ops __read_mostly = {
-	.id		=	"gred",
-	.priv_size	=	sizeof(struct gred_sched),
-	.enqueue	=	gred_enqueue,
-	.dequeue	=	gred_dequeue,
-	.peek		=	qdisc_peek_head,
-	.init		=	gred_init,
-	.reset		=	gred_reset,
-	.destroy	=	gred_destroy,
-	.change		=	gred_change,
-	.dump		=	gred_dump,
-	.owner		=	THIS_MODULE,
+struct Qdisc_ops gred_qdisc_ops =
+{
+	NULL,
+	NULL,
+	"gred",
+	sizeof(struct gred_sched),
+	gred_enqueue,
+	gred_dequeue,
+	gred_requeue,
+	gred_drop,
+	gred_init,
+	gred_reset,
+	gred_destroy,
+	gred_change, /* change */
+	gred_dump,
 };
 
-static int __init gred_module_init(void)
+
+#ifdef MODULE
+int init_module(void)
 {
 	return register_qdisc(&gred_qdisc_ops);
 }
 
-static void __exit gred_module_exit(void)
+void cleanup_module(void) 
 {
 	unregister_qdisc(&gred_qdisc_ops);
 }
-
-module_init(gred_module_init)
-module_exit(gred_module_exit)
-
+#endif
 MODULE_LICENSE("GPL");

@@ -9,452 +9,664 @@
  * Generic Generic NCR5380 driver
  *
  * Copyright 1995, Russell King
+ *
+ * ALPHA RELEASE 1.
+ *
+ * For more information, please consult
+ *
+ * NCR 5380 Family
+ * SCSI Protocol Controller
+ * Databook
+ *
+ * NCR Microelectronics
+ * 1635 Aeroplaza Drive
+ * Colorado Springs, CO 80916
+ * 1+ (719) 578-3400
+ * 1+ (800) 334-5454
  */
 
+
+/*
+ * Options :
+ *
+ * PARITY - enable parity checking.  Not supported.
+ *
+ * SCSI2 - enable support for SCSI-II tagged queueing.  Untested.
+ *
+ * USLEEP - enable support for devices that don't disconnect.  Untested.
+ */
+
+/*
+ * $Log: mac_scsi.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:33  jharrell
+ * Imported kernel sources
+ *
+ */
+
+#define AUTOSENSE
+#if 0
+#define PSEUDO_DMA
+#endif
+
 #include <linux/types.h>
+#include <linux/stddef.h>
+#include <linux/ctype.h>
+#include <linux/delay.h>
+
 #include <linux/module.h>
+#include <linux/signal.h>
+#include <linux/sched.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
-#include <linux/blkdev.h>
-#include <linux/interrupt.h>
-#include <linux/platform_device.h>
+#include <linux/blk.h>
 
-#include <asm/hwtest.h>
 #include <asm/io.h>
+#include <asm/irq.h>
+#include <asm/system.h>
+
+#include <asm/macintosh.h>
 #include <asm/macints.h>
-#include <asm/setup.h>
+#include <asm/machw.h>
+#include <asm/mac_via.h>
 
-#include <scsi/scsi_host.h>
-
-/* Definitions for the core NCR5380 driver. */
-
-#define NCR5380_implementation_fields   unsigned char *pdma_base; \
-                                        int pdma_residual
-
-#define NCR5380_read(reg)               macscsi_read(instance, reg)
-#define NCR5380_write(reg, value)       macscsi_write(instance, reg, value)
-
-#define NCR5380_dma_xfer_len(instance, cmd, phase) \
-        macscsi_dma_xfer_len(instance, cmd)
-#define NCR5380_dma_recv_setup          macscsi_pread
-#define NCR5380_dma_send_setup          macscsi_pwrite
-#define NCR5380_dma_residual(instance)  (hostdata->pdma_residual)
-
-#define NCR5380_intr                    macscsi_intr
-#define NCR5380_queue_command           macscsi_queue_command
-#define NCR5380_abort                   macscsi_abort
-#define NCR5380_bus_reset               macscsi_bus_reset
-#define NCR5380_info                    macscsi_info
-
+#include "scsi.h"
+#include "hosts.h"
+#include "mac_scsi.h"
 #include "NCR5380.h"
+#include "constants.h"
+
+#if 0
+#define NDEBUG (NDEBUG_INTR | NDEBUG_PSEUDO_DMA | NDEBUG_ARBITRATION | NDEBUG_SELECTION | NDEBUG_RESELECTION)
+#else
+#define NDEBUG (NDEBUG_ABORT)
+#endif
+
+#define RESET_BOOT
+#define DRIVER_SETUP
+
+/*
+ * BUG can be used to trigger a strange code-size related hang on 2.1 kernels
+ */
+#ifdef BUG
+#undef RESET_BOOT
+#undef DRIVER_SETUP
+#endif
+
+#define	ENABLE_IRQ()	mac_enable_irq( IRQ_MAC_SCSI ); 
+#define	DISABLE_IRQ()	mac_disable_irq( IRQ_MAC_SCSI );
+
+#ifdef RESET_BOOT
+static void mac_scsi_reset_boot(struct Scsi_Host *instance);
+#endif
+static char macscsi_read(struct Scsi_Host *instance, int reg);
+static void macscsi_write(struct Scsi_Host *instance, int reg, int value);
 
 static int setup_can_queue = -1;
-module_param(setup_can_queue, int, 0);
 static int setup_cmd_per_lun = -1;
-module_param(setup_cmd_per_lun, int, 0);
 static int setup_sg_tablesize = -1;
-module_param(setup_sg_tablesize, int, 0);
-static int setup_use_pdma = 512;
-module_param(setup_use_pdma, int, 0);
+#ifdef SUPPORT_TAGS
+static int setup_use_tagged_queuing = -1;
+#endif
 static int setup_hostid = -1;
-module_param(setup_hostid, int, 0);
-static int setup_toshiba_delay = -1;
-module_param(setup_toshiba_delay, int, 0);
+
+static int polled_scsi_on = 0;
+
+/* Time (in jiffies) to wait after a reset; the SCSI standard calls for 250ms,
+ * we usually do 0.5s to be on the safe side. But Toshiba CD-ROMs once more
+ * need ten times the standard value... */
+#define TOSHIBA_DELAY
+
+#ifdef TOSHIBA_DELAY
+#define	AFTER_RESET_DELAY	(5*HZ/2)
+#else
+#define	AFTER_RESET_DELAY	(HZ/2)
+#endif
+
+static volatile unsigned char *mac_scsi_regp = NULL;
+static volatile unsigned char *mac_scsi_drq  = NULL;
+static volatile unsigned char *mac_scsi_nodrq = NULL;
+
+/*
+ * Function : mac_scsi_setup(char *str, int *ints)
+ *
+ * Purpose : booter command line initialization of the overrides array,
+ *
+ * Inputs : str - unused, ints - array of integer parameters with ints[0]
+ *	equal to the number of ints.
+ *
+ */
+
+static int __init mac_scsi_setup(char *str, int *ints) {
+#ifdef DRIVER_SETUP
+	/* Format of mac5380 parameter is:
+	 *   mac5380=<can_queue>,<cmd_per_lun>,<sg_tablesize>,<hostid>,<use_tags>
+	 * Negative values mean don't change.
+	 */
+	
+	/* Grmbl... the standard parameter parsing can't handle negative numbers
+	 * :-( So let's do it ourselves!
+	 */
+
+	int i = ints[0]+1, fact;
+
+	while( str && (isdigit(*str) || *str == '-') && i <= 10) {
+		if (*str == '-')
+			fact = -1, ++str;
+		else
+			fact = 1;
+		ints[i++] = simple_strtoul( str, NULL, 0 ) * fact;
+		if ((str = strchr( str, ',' )) != NULL)
+			++str;
+	}
+	ints[0] = i-1;
+	
+	if (ints[0] < 1) {
+		printk( "mac_scsi_setup: no arguments!\n" );
+		return 0;
+	}
+
+	if (ints[0] >= 1) {
+		if (ints[1] > 0)
+			/* no limits on this, just > 0 */
+			setup_can_queue = ints[1];
+	}
+	if (ints[0] >= 2) {
+		if (ints[2] > 0)
+			setup_cmd_per_lun = ints[2];
+	}
+	if (ints[0] >= 3) {
+		if (ints[3] >= 0) {
+			setup_sg_tablesize = ints[3];
+			/* Must be <= SG_ALL (255) */
+			if (setup_sg_tablesize > SG_ALL)
+				setup_sg_tablesize = SG_ALL;
+		}
+	}
+	if (ints[0] >= 4) {
+		/* Must be between 0 and 7 */
+		if (ints[4] >= 0 && ints[4] <= 7)
+			setup_hostid = ints[4];
+		else if (ints[4] > 7)
+			printk( "mac_scsi_setup: invalid host ID %d !\n", ints[4] );
+	}
+#ifdef SUPPORT_TAGS
+	if (ints[0] >= 5) {
+		if (ints[5] >= 0)
+			setup_use_tagged_queuing = !!ints[5];
+	}
+#endif
+#endif
+	return 1; 
+}
+
+__setup("mac5380=", mac_scsi_setup);
+
+#if 0
+#define MAC_ADDRESS(card) (ecard_address((card), ECARD_IOC, ECARD_SLOW) + 0x800)
+#define MAC_IRQ(card)     ((card)->irq)
+#endif
+
+/*
+ * XXX: status debug
+ */
+static struct Scsi_Host *default_instance;
+
+/*
+ * Function : int macscsi_detect(Scsi_Host_Template * tpnt)
+ *
+ * Purpose : initializes mac NCR5380 driver based on the
+ *	command line / compile time port and irq definitions.
+ *
+ * Inputs : tpnt - template for this SCSI adapter.
+ *
+ * Returns : 1 if a host adapter was found, 0 if not.
+ *
+ */
+ 
+int macscsi_detect(Scsi_Host_Template * tpnt)
+{
+    int count = 0;
+    static int called = 0;
+    struct Scsi_Host *instance;
+
+    if (!MACH_IS_MAC || called)
+	return( 0 );
+
+    if (macintosh_config->scsi_type != MAC_SCSI_OLD)
+	 return( 0 );
+
+    tpnt->proc_name = "mac5380";
+
+    /* setup variables */
+    tpnt->can_queue =
+      (setup_can_queue > 0) ? setup_can_queue : CAN_QUEUE;
+    tpnt->cmd_per_lun =
+      (setup_cmd_per_lun > 0) ? setup_cmd_per_lun : CMD_PER_LUN;
+    tpnt->sg_tablesize = 
+      (setup_sg_tablesize >= 0) ? setup_sg_tablesize : SG_TABLESIZE;
+
+    if (setup_hostid >= 0)
+      tpnt->this_id = setup_hostid;
+    else {
+      /* use 7 as default */
+      tpnt->this_id = 7;
+    }
+
+#ifdef SUPPORT_TAGS
+	if (setup_use_tagged_queuing < 0)
+		setup_use_tagged_queuing = DEFAULT_USE_TAGGED_QUEUING;
+#endif
+
+#if 0	/* loop over multiple adapters (Powerbooks ??) */
+    for (count = 0; count < mac_num_scsi; count++) {
+#endif
+        instance = scsi_register (tpnt, sizeof(struct NCR5380_hostdata));
+        if(instance == NULL)
+        	continue;
+	default_instance = instance;
+
+	if (macintosh_config->ident == MAC_MODEL_IIFX) {
+		mac_scsi_regp  = via1+0x8000;
+		mac_scsi_drq   = via1+0xE000;
+		mac_scsi_nodrq = via1+0xC000;
+	} else {
+		mac_scsi_regp  = via1+0x10000;
+		mac_scsi_drq   = via1+0x6000;
+		mac_scsi_nodrq = via1+0x12000;
+	}
+
+
+        instance->io_port = (unsigned long) mac_scsi_regp;
+	instance->irq = IRQ_MAC_SCSI;
+
+#ifdef RESET_BOOT
+	mac_scsi_reset_boot(instance);
+#endif
+
+	NCR5380_init(instance, 0);
+
+	instance->n_io_port = 255;
+
+        ((struct NCR5380_hostdata *)instance->hostdata)->ctrl = 0;
+
+	if (instance->irq != IRQ_NONE)
+	    if (request_irq(instance->irq, NCR5380_intr, IRQ_FLG_SLOW, "ncr5380", NCR5380_intr)) {
+		printk("scsi%d: IRQ%d not free, interrupts disabled\n",
+		    instance->host_no, instance->irq);
+		instance->irq = IRQ_NONE;
+	    }
+
+	printk("scsi%d: generic 5380 at port %lX irq", instance->host_no, instance->io_port);
+	if (instance->irq == IRQ_NONE)
+	    printk ("s disabled");
+	else
+	    printk (" %d", instance->irq);
+	printk(" options CAN_QUEUE=%d CMD_PER_LUN=%d release=%d",
+	    instance->can_queue, instance->cmd_per_lun, MACSCSI_PUBLIC_RELEASE);
+	printk("\nscsi%d:", instance->host_no);
+	NCR5380_print_options(instance);
+	printk("\n");
+#if 0	/* multiple adapters */
+    }
+#endif
+    called = 1;
+    return 1;
+
+}
+
+int macscsi_release (struct Scsi_Host *shpnt)
+{
+	if (shpnt->irq != IRQ_NONE)
+		free_irq (shpnt->irq, NCR5380_intr);
+
+	return 0;
+}
+
+#ifdef RESET_BOOT
+/*
+ * Our 'bus reset on boot' function
+ */
+
+static void mac_scsi_reset_boot(struct Scsi_Host *instance)
+{
+	unsigned long end;
+
+	NCR5380_local_declare();
+	NCR5380_setup(instance);
+	
+	/*
+	 * Do a SCSI reset to clean up the bus during initialization. No messing
+	 * with the queues, interrupts, or locks necessary here.
+	 */
+
+	printk( "Macintosh SCSI: resetting the SCSI bus..." );
+
+	/* switch off SCSI IRQ - catch an interrupt without IRQ bit set else */
+       	mac_disable_irq(IRQ_MAC_SCSI);
+
+	/* get in phase */
+	NCR5380_write( TARGET_COMMAND_REG,
+		      PHASE_SR_TO_TCR( NCR5380_read(STATUS_REG) ));
+
+	/* assert RST */
+	NCR5380_write( INITIATOR_COMMAND_REG, ICR_BASE | ICR_ASSERT_RST );
+	/* The min. reset hold time is 25us, so 40us should be enough */
+	udelay( 50 );
+	/* reset RST and interrupt */
+	NCR5380_write( INITIATOR_COMMAND_REG, ICR_BASE );
+	NCR5380_read( RESET_PARITY_INTERRUPT_REG );
+
+	for( end = jiffies + AFTER_RESET_DELAY; jiffies < end; )
+		barrier();
+
+	/* switch on SCSI IRQ again */
+       	mac_enable_irq(IRQ_MAC_SCSI);
+
+	printk( " done\n" );
+}
+#endif
+
+const char * macscsi_info (struct Scsi_Host *spnt) {
+    return "";
+}
+
+void restore_irq(struct pt_regs *regs)
+{
+	unsigned long flags;
+
+	save_flags(flags);
+	flags = (flags & ~0x0700) | (regs->sr & 0x0700);
+	restore_flags(flags);
+}
+
+/*
+ * pseudo-DMA transfer functions, copied and modified from Russel King's
+ * ARM 5380 driver (cumana_1)
+ *
+ * Work in progress (sort of), didn't work last time I checked, don't use!
+ */
+
+#ifdef NOT_EFFICIENT
+#define CTRL(p,v)     outb(*ctrl = (v), (p) - 577)
+#define STAT(p)       inb((p)+1)
+#define IN(p)         inb((p))
+#define OUT(v,p)      outb((v), (p))
+#else
+#if 0
+#define CTRL(p,v)	(p[-2308] = (*ctrl = (v)))
+#else
+#define CTRL(p,v)	(*ctrl = (v))
+#endif
+#define STAT(p)		(p[1<<4])
+#define IN(p)		(*(p))
+#define IN2(p)		((unsigned short)(*(volatile unsigned long *)(p)))
+#define OUT(v,p)	(*(p) = (v))
+#define OUT2(v,p)	(*((volatile unsigned long *)(p)) = (v))
+#endif
+#define L(v)		(((v)<<16)|((v) & 0x0000ffff))
+#define H(v)		(((v)>>16)|((v) & 0xffff0000))
+#define ioaddr(v)	(v)
+
+static inline int NCR5380_pwrite(struct Scsi_Host *instance, unsigned char *addr,
+              int len)
+{
+  int *ctrl = &((struct NCR5380_hostdata *)instance->hostdata)->ctrl;
+  int oldctrl = *ctrl;
+  unsigned long *laddr;
+#ifdef NOT_EFFICIENT
+  int iobase = instance->io_port;
+  int dma_io = mac_scsi_nodrq;
+#else
+  volatile unsigned char *iobase = (unsigned char *)ioaddr(instance->io_port);
+  volatile unsigned char *dma_io = (unsigned char *)(mac_scsi_nodrq);
+#endif
+
+  if(!len) return 0;
+
+  CTRL(iobase, 0x02);
+  laddr = (unsigned long *)addr;
+  while(len >= 32)
+  {
+    int status;
+    unsigned long v;
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(!(status & 0x40))
+      continue;
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    v=*laddr++; OUT2(L(v),dma_io); OUT2(H(v),dma_io);
+    len -= 32;
+    if(len == 0)
+      break;
+  }
+
+  addr = (unsigned char *)laddr;
+  CTRL(iobase, 0x12);
+  while(len > 0)
+  {
+    int status;
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(status & 0x40)
+    {
+      OUT(*addr++, dma_io);
+      if(--len == 0)
+        break;
+    }
+
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(status & 0x40)
+    {
+      OUT(*addr++, dma_io);
+      if(--len == 0)
+        break;
+    }
+  }
+end:
+  CTRL(iobase, oldctrl|0x40);
+  return len;
+}
+
+static inline int NCR5380_pread(struct Scsi_Host *instance, unsigned char *addr,
+              int len)
+{
+  int *ctrl = &((struct NCR5380_hostdata *)instance->hostdata)->ctrl;
+  int oldctrl = *ctrl;
+  unsigned long *laddr;
+#ifdef NOT_EFFICIENT
+  int iobase = instance->io_port;
+  int dma_io = mac_scsi_nodrq;
+#else
+  volatile unsigned char *iobase = (unsigned char *)ioaddr(instance->io_port);
+  volatile unsigned char *dma_io = (unsigned char *)((int)mac_scsi_nodrq);
+#endif
+
+  if(!len) return 0;
+
+  CTRL(iobase, 0x00);
+  laddr = (unsigned long *)addr;
+  while(len >= 32)
+  {
+    int status;
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(!(status & 0x40))
+      continue;
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    *laddr++ = IN2(dma_io)|(IN2(dma_io)<<16);
+    len -= 32;
+    if(len == 0)
+      break;
+  }
+
+  addr = (unsigned char *)laddr;
+  CTRL(iobase, 0x10);
+  while(len > 0)
+  {
+    int status;
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(status & 0x40)
+    {
+      *addr++ = IN(dma_io);
+      if(--len == 0)
+        break;
+    }
+
+    status = STAT(iobase);
+    if(status & 0x80)
+      goto end;
+    if(status & 0x40)
+    {
+      *addr++ = IN(dma_io);
+      if(--len == 0)
+        break;
+    }
+  }
+end:
+  CTRL(iobase, oldctrl|0x40);
+  return len;
+}
+
+#undef STAT
+#undef CTRL
+#undef IN
+#undef OUT
 
 /*
  * NCR 5380 register access functions
  */
 
-static inline char macscsi_read(struct Scsi_Host *instance, int reg)
+#ifdef ORIG
+#if 0
+#define CTRL(p,v) outb(*ctrl = (v), (p) - 577)
+#else
+#define CTRL(p,v) (*ctrl = (v))
+#endif
+
+static char macscsi_read(struct Scsi_Host *instance, int reg)
 {
-	return in_8(instance->base + (reg << 4));
+  int iobase = instance->io_port;
+  int i;
+  int *ctrl = &((struct NCR5380_hostdata *)instance->hostdata)->ctrl;
+
+  CTRL(iobase, 0);
+#if 0
+  i = inb(iobase + 64 + reg);
+#else
+  i = inb(iobase + reg<<4);
+#endif
+  CTRL(iobase, 0x40);
+
+  return i;
 }
 
-static inline void macscsi_write(struct Scsi_Host *instance, int reg, int value)
+static void macscsi_write(struct Scsi_Host *instance, int reg, int value)
 {
-	out_8(instance->base + (reg << 4), value);
+  int iobase = instance->io_port;
+  int *ctrl = &((struct NCR5380_hostdata *)instance->hostdata)->ctrl;
+
+  CTRL(iobase, 0);
+#if 0
+  outb(value, iobase + 64 + reg);
+#else
+  outb(value, iobase + reg<<4);
+#endif
+  CTRL(iobase, 0x40);
 }
 
-#ifndef MODULE
-static int __init mac_scsi_setup(char *str)
+#undef CTRL
+
+#else
+static char macscsi_read(struct Scsi_Host *instance, int reg)
 {
-	int ints[8];
-
-	(void)get_options(str, ARRAY_SIZE(ints), ints);
-
-	if (ints[0] < 1) {
-		pr_err("Usage: mac5380=<can_queue>[,<cmd_per_lun>[,<sg_tablesize>[,<hostid>[,<use_tags>[,<use_pdma>[,<toshiba_delay>]]]]]]\n");
-		return 0;
-	}
-	if (ints[0] >= 1)
-		setup_can_queue = ints[1];
-	if (ints[0] >= 2)
-		setup_cmd_per_lun = ints[2];
-	if (ints[0] >= 3)
-		setup_sg_tablesize = ints[3];
-	if (ints[0] >= 4)
-		setup_hostid = ints[4];
-	/* ints[5] (use_tagged_queuing) is ignored */
-	if (ints[0] >= 6)
-		setup_use_pdma = ints[6];
-	if (ints[0] >= 7)
-		setup_toshiba_delay = ints[7];
-	return 1;
+	return( mac_scsi_regp[reg << 4] );
 }
 
-__setup("mac5380=", mac_scsi_setup);
-#endif /* !MODULE */
-
-/* Pseudo DMA asm originally by Ove Edlund */
-
-#define CP_IO_TO_MEM(s,d,n)				\
-__asm__ __volatile__					\
-    ("    cmp.w  #4,%2\n"				\
-     "    bls    8f\n"					\
-     "    move.w %1,%%d0\n"				\
-     "    neg.b  %%d0\n"				\
-     "    and.w  #3,%%d0\n"				\
-     "    sub.w  %%d0,%2\n"				\
-     "    bra    2f\n"					\
-     " 1: move.b (%0),(%1)+\n"				\
-     " 2: dbf    %%d0,1b\n"				\
-     "    move.w %2,%%d0\n"				\
-     "    lsr.w  #5,%%d0\n"				\
-     "    bra    4f\n"					\
-     " 3: move.l (%0),(%1)+\n"				\
-     "31: move.l (%0),(%1)+\n"				\
-     "32: move.l (%0),(%1)+\n"				\
-     "33: move.l (%0),(%1)+\n"				\
-     "34: move.l (%0),(%1)+\n"				\
-     "35: move.l (%0),(%1)+\n"				\
-     "36: move.l (%0),(%1)+\n"				\
-     "37: move.l (%0),(%1)+\n"				\
-     " 4: dbf    %%d0,3b\n"				\
-     "    move.w %2,%%d0\n"				\
-     "    lsr.w  #2,%%d0\n"				\
-     "    and.w  #7,%%d0\n"				\
-     "    bra    6f\n"					\
-     " 5: move.l (%0),(%1)+\n"				\
-     " 6: dbf    %%d0,5b\n"				\
-     "    and.w  #3,%2\n"				\
-     "    bra    8f\n"					\
-     " 7: move.b (%0),(%1)+\n"				\
-     " 8: dbf    %2,7b\n"				\
-     "    moveq.l #0, %2\n"				\
-     " 9: \n"						\
-     ".section .fixup,\"ax\"\n"				\
-     "    .even\n"					\
-     "91: moveq.l #1, %2\n"				\
-     "    jra 9b\n"					\
-     "94: moveq.l #4, %2\n"				\
-     "    jra 9b\n"					\
-     ".previous\n"					\
-     ".section __ex_table,\"a\"\n"			\
-     "   .align 4\n"					\
-     "   .long  1b,91b\n"				\
-     "   .long  3b,94b\n"				\
-     "   .long 31b,94b\n"				\
-     "   .long 32b,94b\n"				\
-     "   .long 33b,94b\n"				\
-     "   .long 34b,94b\n"				\
-     "   .long 35b,94b\n"				\
-     "   .long 36b,94b\n"				\
-     "   .long 37b,94b\n"				\
-     "   .long  5b,94b\n"				\
-     "   .long  7b,91b\n"				\
-     ".previous"					\
-     : "=a"(s), "=a"(d), "=d"(n)			\
-     : "0"(s), "1"(d), "2"(n)				\
-     : "d0")
-
-static int macscsi_pread(struct Scsi_Host *instance,
-                         unsigned char *dst, int len)
+static void macscsi_write(struct Scsi_Host *instance, int reg, int value)
 {
-	struct NCR5380_hostdata *hostdata = shost_priv(instance);
-	unsigned char *s = hostdata->pdma_base + (INPUT_DATA_REG << 4);
-	unsigned char *d = dst;
-	int n = len;
-	int transferred;
-
-	while (!NCR5380_poll_politely(instance, BUS_AND_STATUS_REG,
-	                              BASR_DRQ | BASR_PHASE_MATCH,
-	                              BASR_DRQ | BASR_PHASE_MATCH, HZ / 64)) {
-		CP_IO_TO_MEM(s, d, n);
-
-		transferred = d - dst - n;
-		hostdata->pdma_residual = len - transferred;
-
-		/* No bus error. */
-		if (n == 0)
-			return 0;
-
-		/* Target changed phase early? */
-		if (NCR5380_poll_politely2(instance, STATUS_REG, SR_REQ, SR_REQ,
-		                           BUS_AND_STATUS_REG, BASR_ACK, BASR_ACK, HZ / 64) < 0)
-			scmd_printk(KERN_ERR, hostdata->connected,
-			            "%s: !REQ and !ACK\n", __func__);
-		if (!(NCR5380_read(BUS_AND_STATUS_REG) & BASR_PHASE_MATCH))
-			return 0;
-
-		dsprintk(NDEBUG_PSEUDO_DMA, instance,
-		         "%s: bus error (%d/%d)\n", __func__, transferred, len);
-		NCR5380_dprint(NDEBUG_PSEUDO_DMA, instance);
-		d = dst + transferred;
-		n = len - transferred;
-	}
-
-	scmd_printk(KERN_ERR, hostdata->connected,
-	            "%s: phase mismatch or !DRQ\n", __func__);
-	NCR5380_dprint(NDEBUG_PSEUDO_DMA, instance);
-	return -1;
+	mac_scsi_regp[reg << 4] = value;
 }
 
-
-#define CP_MEM_TO_IO(s,d,n)				\
-__asm__ __volatile__					\
-    ("    cmp.w  #4,%2\n"				\
-     "    bls    8f\n"					\
-     "    move.w %0,%%d0\n"				\
-     "    neg.b  %%d0\n"				\
-     "    and.w  #3,%%d0\n"				\
-     "    sub.w  %%d0,%2\n"				\
-     "    bra    2f\n"					\
-     " 1: move.b (%0)+,(%1)\n"				\
-     " 2: dbf    %%d0,1b\n"				\
-     "    move.w %2,%%d0\n"				\
-     "    lsr.w  #5,%%d0\n"				\
-     "    bra    4f\n"					\
-     " 3: move.l (%0)+,(%1)\n"				\
-     "31: move.l (%0)+,(%1)\n"				\
-     "32: move.l (%0)+,(%1)\n"				\
-     "33: move.l (%0)+,(%1)\n"				\
-     "34: move.l (%0)+,(%1)\n"				\
-     "35: move.l (%0)+,(%1)\n"				\
-     "36: move.l (%0)+,(%1)\n"				\
-     "37: move.l (%0)+,(%1)\n"				\
-     " 4: dbf    %%d0,3b\n"				\
-     "    move.w %2,%%d0\n"				\
-     "    lsr.w  #2,%%d0\n"				\
-     "    and.w  #7,%%d0\n"				\
-     "    bra    6f\n"					\
-     " 5: move.l (%0)+,(%1)\n"				\
-     " 6: dbf    %%d0,5b\n"				\
-     "    and.w  #3,%2\n"				\
-     "    bra    8f\n"					\
-     " 7: move.b (%0)+,(%1)\n"				\
-     " 8: dbf    %2,7b\n"				\
-     "    moveq.l #0, %2\n"				\
-     " 9: \n"						\
-     ".section .fixup,\"ax\"\n"				\
-     "    .even\n"					\
-     "91: moveq.l #1, %2\n"				\
-     "    jra 9b\n"					\
-     "94: moveq.l #4, %2\n"				\
-     "    jra 9b\n"					\
-     ".previous\n"					\
-     ".section __ex_table,\"a\"\n"			\
-     "   .align 4\n"					\
-     "   .long  1b,91b\n"				\
-     "   .long  3b,94b\n"				\
-     "   .long 31b,94b\n"				\
-     "   .long 32b,94b\n"				\
-     "   .long 33b,94b\n"				\
-     "   .long 34b,94b\n"				\
-     "   .long 35b,94b\n"				\
-     "   .long 36b,94b\n"				\
-     "   .long 37b,94b\n"				\
-     "   .long  5b,94b\n"				\
-     "   .long  7b,91b\n"				\
-     ".previous"					\
-     : "=a"(s), "=a"(d), "=d"(n)			\
-     : "0"(s), "1"(d), "2"(n)				\
-     : "d0")
-
-static int macscsi_pwrite(struct Scsi_Host *instance,
-                          unsigned char *src, int len)
-{
-	struct NCR5380_hostdata *hostdata = shost_priv(instance);
-	unsigned char *s = src;
-	unsigned char *d = hostdata->pdma_base + (OUTPUT_DATA_REG << 4);
-	int n = len;
-	int transferred;
-
-	while (!NCR5380_poll_politely(instance, BUS_AND_STATUS_REG,
-	                              BASR_DRQ | BASR_PHASE_MATCH,
-	                              BASR_DRQ | BASR_PHASE_MATCH, HZ / 64)) {
-		CP_MEM_TO_IO(s, d, n);
-
-		transferred = s - src - n;
-		hostdata->pdma_residual = len - transferred;
-
-		/* Target changed phase early? */
-		if (NCR5380_poll_politely2(instance, STATUS_REG, SR_REQ, SR_REQ,
-		                           BUS_AND_STATUS_REG, BASR_ACK, BASR_ACK, HZ / 64) < 0)
-			scmd_printk(KERN_ERR, hostdata->connected,
-			            "%s: !REQ and !ACK\n", __func__);
-		if (!(NCR5380_read(BUS_AND_STATUS_REG) & BASR_PHASE_MATCH))
-			return 0;
-
-		/* No bus error. */
-		if (n == 0) {
-			if (NCR5380_poll_politely(instance, TARGET_COMMAND_REG,
-			                          TCR_LAST_BYTE_SENT,
-			                          TCR_LAST_BYTE_SENT, HZ / 64) < 0)
-				scmd_printk(KERN_ERR, hostdata->connected,
-				            "%s: Last Byte Sent timeout\n", __func__);
-			return 0;
-		}
-
-		dsprintk(NDEBUG_PSEUDO_DMA, instance,
-		         "%s: bus error (%d/%d)\n", __func__, transferred, len);
-		NCR5380_dprint(NDEBUG_PSEUDO_DMA, instance);
-		s = src + transferred;
-		n = len - transferred;
-	}
-
-	scmd_printk(KERN_ERR, hostdata->connected,
-	            "%s: phase mismatch or !DRQ\n", __func__);
-	NCR5380_dprint(NDEBUG_PSEUDO_DMA, instance);
-
-	return -1;
-}
-
-static int macscsi_dma_xfer_len(struct Scsi_Host *instance,
-                                struct scsi_cmnd *cmd)
-{
-	struct NCR5380_hostdata *hostdata = shost_priv(instance);
-
-	if (hostdata->flags & FLAG_NO_PSEUDO_DMA ||
-	    cmd->SCp.this_residual < setup_use_pdma)
-		return 0;
-
-	return cmd->SCp.this_residual;
-}
+#endif
 
 #include "NCR5380.c"
 
-#define DRV_MODULE_NAME         "mac_scsi"
-#define PFX                     DRV_MODULE_NAME ": "
+/*
+ * Debug stuff - to be called on NMI, or sysrq key. Use at your own risk; 
+ * reentering NCR5380_print_status seems to have ugly side effects
+ */
 
-static struct scsi_host_template mac_scsi_template = {
-	.module			= THIS_MODULE,
-	.proc_name		= DRV_MODULE_NAME,
-	.name			= "Macintosh NCR5380 SCSI",
-	.info			= macscsi_info,
-	.queuecommand		= macscsi_queue_command,
-	.eh_abort_handler	= macscsi_abort,
-	.eh_bus_reset_handler	= macscsi_bus_reset,
-	.can_queue		= 16,
-	.this_id		= 7,
-	.sg_tablesize		= 1,
-	.cmd_per_lun		= 2,
-	.use_clustering		= DISABLE_CLUSTERING,
-	.cmd_size		= NCR5380_CMD_SIZE,
-	.max_sectors		= 128,
-};
-
-static int __init mac_scsi_probe(struct platform_device *pdev)
+void scsi_mac_debug (void)
 {
+	unsigned long flags;
+	NCR5380_local_declare();
+
+	if (default_instance) {
+#if 0
+		NCR5380_setup(default_instance);
+		if(NCR5380_read(BUS_AND_STATUS_REG)&BASR_IRQ)
+#endif
+			save_flags(flags);
+			cli();
+			NCR5380_print_status(default_instance);
+			restore_flags(flags);
+	}
+#if 0
+	polled_scsi_on = 1;
+#endif
+}
+/*
+ * Helper function for interrupt trouble. More ugly side effects here.
+ */
+
+void scsi_mac_polled (void)
+{
+	unsigned long flags;
+	NCR5380_local_declare();
 	struct Scsi_Host *instance;
-	int error;
-	int host_flags = 0;
-	struct resource *irq, *pio_mem, *pdma_mem = NULL;
-
-	pio_mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!pio_mem)
-		return -ENODEV;
-
-	pdma_mem = platform_get_resource(pdev, IORESOURCE_MEM, 1);
-
-	irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-
-	if (!hwreg_present((unsigned char *)pio_mem->start +
-	                   (STATUS_REG << 4))) {
-		pr_info(PFX "no device detected at %pap\n", &pio_mem->start);
-		return -ENODEV;
-	}
-
-	if (setup_can_queue > 0)
-		mac_scsi_template.can_queue = setup_can_queue;
-	if (setup_cmd_per_lun > 0)
-		mac_scsi_template.cmd_per_lun = setup_cmd_per_lun;
-	if (setup_sg_tablesize > 0)
-		mac_scsi_template.sg_tablesize = setup_sg_tablesize;
-	if (setup_hostid >= 0)
-		mac_scsi_template.this_id = setup_hostid & 7;
-
-	instance = scsi_host_alloc(&mac_scsi_template,
-	                           sizeof(struct NCR5380_hostdata));
-	if (!instance)
-		return -ENOMEM;
-
-	instance->base = pio_mem->start;
-	if (irq)
-		instance->irq = irq->start;
-	else
-		instance->irq = NO_IRQ;
-
-	if (pdma_mem && setup_use_pdma) {
-		struct NCR5380_hostdata *hostdata = shost_priv(instance);
-
-		hostdata->pdma_base = (unsigned char *)pdma_mem->start;
-	} else
-		host_flags |= FLAG_NO_PSEUDO_DMA;
-
-	host_flags |= setup_toshiba_delay > 0 ? FLAG_TOSHIBA_DELAY : 0;
-
-	error = NCR5380_init(instance, host_flags | FLAG_LATE_DMA_SETUP);
-	if (error)
-		goto fail_init;
-
-	if (instance->irq != NO_IRQ) {
-		error = request_irq(instance->irq, macscsi_intr, IRQF_SHARED,
-		                    "NCR5380", instance);
-		if (error)
-			goto fail_irq;
-	}
-
-	NCR5380_maybe_reset_bus(instance);
-
-	error = scsi_add_host(instance, NULL);
-	if (error)
-		goto fail_host;
-
-	platform_set_drvdata(pdev, instance);
-
-	scsi_scan_host(instance);
-	return 0;
-
-fail_host:
-	if (instance->irq != NO_IRQ)
-		free_irq(instance->irq, instance);
-fail_irq:
-	NCR5380_exit(instance);
-fail_init:
-	scsi_host_put(instance);
-	return error;
+	
+#if 0
+	for (instance = first_instance; instance && (instance->hostt == 
+	    the_template); instance = instance->next)
+	    if (instance->irq == IRQ_MAC_SCSI && polled_scsi_on) {
+#else
+		instance = default_instance;
+#endif
+		NCR5380_setup(instance);
+		if(NCR5380_read(BUS_AND_STATUS_REG)&BASR_IRQ)
+		{
+			printk("SCSI poll\n");
+			save_flags(flags);
+			cli();
+			NCR5380_intr(IRQ_MAC_SCSI, instance, NULL);
+			restore_flags(flags);
+		}
+#if 0
+	    }
+#endif
 }
 
-static int __exit mac_scsi_remove(struct platform_device *pdev)
-{
-	struct Scsi_Host *instance = platform_get_drvdata(pdev);
 
-	scsi_remove_host(instance);
-	if (instance->irq != NO_IRQ)
-		free_irq(instance->irq, instance);
-	NCR5380_exit(instance);
-	scsi_host_put(instance);
-	return 0;
-}
 
-static struct platform_driver mac_scsi_driver = {
-	.remove = __exit_p(mac_scsi_remove),
-	.driver = {
-		.name	= DRV_MODULE_NAME,
-	},
-};
+static Scsi_Host_Template driver_template = MAC_NCR5380;
 
-module_platform_driver_probe(mac_scsi_driver, mac_scsi_probe);
-
-MODULE_ALIAS("platform:" DRV_MODULE_NAME);
-MODULE_LICENSE("GPL");
+#include "scsi_module.c"

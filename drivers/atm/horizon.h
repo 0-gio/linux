@@ -30,6 +30,8 @@
 #ifndef DRIVER_ATM_HORIZON_H
 #define DRIVER_ATM_HORIZON_H
 
+#include <linux/config.h>
+#include <linux/version.h>
 
 #ifdef CONFIG_ATM_HORIZON_DEBUG
 #define DEBUG_HORIZON
@@ -420,10 +422,14 @@ struct hrz_dev {
   unsigned int        tx_regions; // number of remaining regions
 
   spinlock_t          mem_lock;
+#if LINUX_VERSION_CODE >= 0x20303
   wait_queue_head_t   tx_queue;
+#else
+  struct wait_queue * tx_queue;
+#endif
 
   u8                  irq;
-  unsigned long	      flags;
+  u8                  flags;
   u8                  tx_last;
   u8                  tx_idle;
 
@@ -456,7 +462,7 @@ struct hrz_dev {
   unsigned long    unassigned_cell_count;
 
   struct pci_dev * pci_dev;
-  struct timer_list housekeeping;
+  struct hrz_dev * prev;
 };
 
 typedef struct hrz_dev hrz_dev;

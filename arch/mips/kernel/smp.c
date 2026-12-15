@@ -8,7 +8,7 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
- *
+ * 
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -16,462 +16,416 @@
  * Copyright (C) 2000, 2001 Kanoj Sarcar
  * Copyright (C) 2000, 2001 Ralf Baechle
  * Copyright (C) 2000, 2001 Silicon Graphics, Inc.
- * Copyright (C) 2000, 2001, 2003 Broadcom Corporation
- */
-#include <linux/cache.h>
-#include <linux/delay.h>
+ * Copyright (C) 2000, 2001 Broadcom Corporation
+ */ 
+#include <linux/config.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
-#include <linux/smp.h>
 #include <linux/spinlock.h>
 #include <linux/threads.h>
-#include <linux/export.h>
 #include <linux/time.h>
+#include <linux/module.h>
 #include <linux/timex.h>
 #include <linux/sched.h>
-#include <linux/cpumask.h>
-#include <linux/cpu.h>
-#include <linux/err.h>
-#include <linux/ftrace.h>
-#include <linux/irqdomain.h>
-#include <linux/of.h>
-#include <linux/of_irq.h>
+#include <linux/interrupt.h>
+#include <linux/cache.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/cpu.h>
 #include <asm/processor.h>
-#include <asm/idle.h>
-#include <asm/r4k-timer.h>
-#include <asm/mips-cpc.h>
+#include <asm/system.h>
+#include <asm/hardirq.h>
+#include <asm/softirq.h>
 #include <asm/mmu_context.h>
-#include <asm/time.h>
-#include <asm/setup.h>
-#include <asm/maar.h>
-#ifdef CONFIG_AVM_IPI_YIELD
-#include <asm/yield_context.h>
-#endif
+#include <asm/delay.h>
+#include <asm/smp.h>
 
-cpumask_t cpu_callin_map;		/* Bitmask of started secondaries */
+/* Ze Big Kernel Lock! */
+spinlock_t kernel_flag __cacheline_aligned_in_smp = SPIN_LOCK_UNLOCKED;
+int smp_threads_ready;
+int smp_num_cpus = 1;			/* Number that came online.  */
+cpumask_t cpu_online_map;		/* Bitmask of currently online CPUs */
+int global_irq_holder = NO_PROC_ID;
+spinlock_t global_irq_lock = SPIN_LOCK_UNLOCKED;
+struct cpuinfo_mips cpu_data[NR_CPUS];
+void (*volatile smp_cpu0_finalize)(void) = NULL;
 
-int __cpu_number_map[NR_CPUS];		/* Map physical to logical */
-EXPORT_SYMBOL(__cpu_number_map);
+static atomic_t cpus_booted = ATOMIC_INIT(0);
 
-int __cpu_logical_map[NR_CPUS];		/* Map logical to physical */
-EXPORT_SYMBOL(__cpu_logical_map);
 
-/* Number of TCs (or siblings in Intel speak) per CPU core */
-int smp_num_siblings = 1;
-EXPORT_SYMBOL(smp_num_siblings);
-
-/* representing the TCs (or siblings in Intel speak) of each logical CPU */
-cpumask_t cpu_sibling_map[NR_CPUS] __read_mostly;
-EXPORT_SYMBOL(cpu_sibling_map);
-
-/* representing the core map of multi-core chips of each logical CPU */
-cpumask_t cpu_core_map[NR_CPUS] __read_mostly;
-EXPORT_SYMBOL(cpu_core_map);
-
-static DECLARE_COMPLETION(cpu_starting);
-static DECLARE_COMPLETION(cpu_running);
+/* These are defined by the board-specific code. */
 
 /*
- * A logcal cpu mask containing only one VPE per core to
- * reduce the number of IPIs on large MT systems.
+ * Cause the function described by call_data to be executed on the passed
+ * cpu.  When the function has finished, increment the finished field of
+ * call_data.
  */
-cpumask_t cpu_foreign_map[NR_CPUS] __read_mostly;
-EXPORT_SYMBOL(cpu_foreign_map);
+void core_send_ipi(int cpu, unsigned int action);
 
-/* representing cpus for which sibling maps can be computed */
-static cpumask_t cpu_sibling_setup_map;
+/*
+ * Clear all undefined state in the cpu, set up sp and gp to the passed
+ * values, and kick the cpu into smp_bootstrap(); 
+ */
+void prom_boot_secondary(int cpu, unsigned long sp, unsigned long gp);
 
-/* representing cpus for which core maps can be computed */
-static cpumask_t cpu_core_setup_map;
+/*
+ *  After we've done initial boot, this function is called to allow the
+ *  board code to clean up state, if needed 
+ */
 
-cpumask_t cpu_coherent_mask;
+void prom_init_secondary(void);
 
-#ifdef CONFIG_GENERIC_IRQ_IPI
-static struct irq_desc *call_desc;
-static struct irq_desc *sched_desc;
-#endif
 
-static inline void set_cpu_sibling_map(int cpu)
+void cpu_idle(void);
+
+/* Do whatever setup needs to be done for SMP at the board level.  Return
+   the number of cpus in the system, including this one */
+int prom_setup_smp(void);
+
+/*
+ * Hook for doing final board-specific setup after the generic smp setup
+ * is done
+ */
+int start_secondary(void *unused)
+{
+	prom_init_secondary();
+
+	/* Do stuff that trap_init() did for the first processor */
+	clear_cp0_status(ST0_BEV);
+	if (mips_cpu.options & MIPS_CPU_DIVEC) {
+		set_cp0_cause(CAUSEF_IV);
+	}
+	/* XXX parity protection should be folded in here when it's converted to
+	   an option instead of something based on .cputype */
+
+	write_32bit_cp0_register(CP0_CONTEXT, smp_processor_id()<<23);
+	pgd_current[smp_processor_id()] = init_mm.pgd;
+	cpu_data[smp_processor_id()].udelay_val = loops_per_jiffy;
+	cpu_data[smp_processor_id()].asid_cache = ASID_FIRST_VERSION;
+	prom_smp_finish();
+	printk("Slave cpu booted successfully\n");
+	atomic_inc(&cpus_booted);
+	cpu_idle();
+	return 0;
+}
+
+void __init smp_boot_cpus(void)
 {
 	int i;
 
-	cpumask_set_cpu(cpu, &cpu_sibling_setup_map);
+	smp_num_cpus = prom_setup_smp();
+	init_new_context(current, &init_mm);
+	current->processor = 0;
+	cpu_data[0].udelay_val = loops_per_jiffy;
+	cpu_data[0].asid_cache = ASID_FIRST_VERSION;
+	atomic_set(&cpus_booted, 1);  /* Master CPU is already booted... */
+	init_idle();
+	for (i = 1; i < smp_num_cpus; i++) {
+		struct task_struct *p;
+		struct pt_regs regs;
+		printk("Starting CPU %d... ", i);
 
-	if (smp_num_siblings > 1) {
-		for_each_cpu(i, &cpu_sibling_setup_map) {
-			if (cpu_data[cpu].package == cpu_data[i].package &&
-				    cpu_data[cpu].core == cpu_data[i].core) {
-				cpumask_set_cpu(i, &cpu_sibling_map[cpu]);
-				cpumask_set_cpu(cpu, &cpu_sibling_map[i]);
-			}
-		}
-	} else
-		cpumask_set_cpu(cpu, &cpu_sibling_map[cpu]);
-}
+		/* Spawn a new process normally.  Grab a pointer to
+		   its task struct so we can mess with it */
+		do_fork(CLONE_VM|CLONE_PID, 0, &regs, 0);
+		p = init_task.prev_task;
 
-static inline void set_cpu_core_map(int cpu)
-{
-	int i;
+		/* Schedule the first task manually */
+		p->processor = i;
+		p->cpus_runnable = 1 << i; /* we schedule the first task manually */
 
-	cpumask_set_cpu(cpu, &cpu_core_setup_map);
+		/* Attach to the address space of init_task. */
+		atomic_inc(&init_mm.mm_count);
+		p->active_mm = &init_mm;
+		init_tasks[i] = p;
 
-	for_each_cpu(i, &cpu_core_setup_map) {
-		if (cpu_data[cpu].package == cpu_data[i].package) {
-			cpumask_set_cpu(i, &cpu_core_map[cpu]);
-			cpumask_set_cpu(cpu, &cpu_core_map[i]);
-		}
+		del_from_runqueue(p);
+		unhash_process(p);
+
+		prom_boot_secondary(i,
+				    (unsigned long)p + KERNEL_STACK_SIZE - 32,
+				    (unsigned long)p);
+
+#if 0
+
+		/* This is copied from the ip-27 code in the mips64 tree */
+
+		struct task_struct *p;
+
+		/*
+		 * The following code is purely to make sure
+		 * Linux can schedule processes on this slave.
+		 */
+		kernel_thread(0, NULL, CLONE_PID);
+		p = init_task.prev_task;
+		sprintf(p->comm, "%s%d", "Idle", i);
+		init_tasks[i] = p;
+		p->processor = i;
+		p->cpus_runnable = 1 << i; /* we schedule the first task manually *
+		del_from_runqueue(p);
+		unhash_process(p);
+		/* Attach to the address space of init_task. */
+		atomic_inc(&init_mm.mm_count);
+		p->active_mm = &init_mm;
+		prom_boot_secondary(i, 
+				    (unsigned long)p + KERNEL_STACK_SIZE - 32,
+				    (unsigned long)p);
+#endif
 	}
+
+	/* Wait for everyone to come up */
+	while (atomic_read(&cpus_booted) != smp_num_cpus);
+	smp_threads_ready = 1;
 }
+
+void __init smp_commence(void)
+{
+	/* Not sure what to do here yet */
+}
+
+static void reschedule_this_cpu(void *dummy)
+{
+	current->need_resched = 1;
+}
+
+void smp_send_reschedule(int cpu)
+{
+	smp_call_function(reschedule_this_cpu, NULL, 0, 0);
+}
+
+static spinlock_t call_lock = SPIN_LOCK_UNLOCKED;
+
+struct call_data_struct *call_data;
 
 /*
- * Calculate a new cpu_foreign_map mask whenever a
- * new cpu appears or disappears.
+ * The caller of this wants the passed function to run on every cpu.  If wait
+ * is set, wait until all cpus have finished the function before returning.
+ * The lock is here to protect the call structure.
  */
-void calculate_cpu_foreign_map(void)
+int smp_call_function (void (*func) (void *info), void *info, int retry, 
+								int wait)
 {
-	int i, k, core_present;
-	cpumask_t temp_foreign_map;
+	struct call_data_struct data;
+	int cpus = smp_num_cpus - 1;
+	int cpu = smp_processor_id();
+	int i;
 
-	/* Re-calculate the mask */
-	cpumask_clear(&temp_foreign_map);
-	for_each_online_cpu(i) {
-		core_present = 0;
-		for_each_cpu(k, &temp_foreign_map)
-			if (cpu_data[i].package == cpu_data[k].package &&
-			    cpu_data[i].core == cpu_data[k].core)
-				core_present = 1;
-		if (!core_present)
-			cpumask_set_cpu(i, &temp_foreign_map);
-	}
-
-	for_each_online_cpu(i)
-		cpumask_andnot(&cpu_foreign_map[i],
-			       &temp_foreign_map, &cpu_sibling_map[i]);
-}
-
-struct plat_smp_ops *mp_ops;
-EXPORT_SYMBOL(mp_ops);
-
-void register_smp_ops(struct plat_smp_ops *ops)
-{
-	if (mp_ops)
-		printk(KERN_WARNING "Overriding previously set SMP ops\n");
-
-	mp_ops = ops;
-}
-
-#ifdef CONFIG_GENERIC_IRQ_IPI
-void mips_smp_send_ipi_single(int cpu, unsigned int action)
-{
-	mips_smp_send_ipi_mask(cpumask_of(cpu), action);
-}
-
-void mips_smp_send_ipi_mask(const struct cpumask *mask, unsigned int action)
-{
-	unsigned long flags;
-	unsigned int core;
-	int cpu;
-
-	local_irq_save(flags);
-
-	switch (action) {
-	case SMP_CALL_FUNCTION:
-		__ipi_send_mask(call_desc, mask);
-		break;
-
-	case SMP_RESCHEDULE_YOURSELF:
-		__ipi_send_mask(sched_desc, mask);
-		break;
-
-	default:
-		BUG();
-	}
-
-	if (mips_cpc_present()) {
-		for_each_cpu(cpu, mask) {
-			core = cpu_data[cpu].core;
-
-			if (core == current_cpu_data.core)
-				continue;
-
-			while (!cpumask_test_cpu(cpu, &cpu_coherent_mask)) {
-				mips_cm_lock_other(core, 0);
-				mips_cpc_lock_other(core);
-				write_cpc_co_cmd(CPC_Cx_CMD_PWRUP);
-				mips_cpc_unlock_other();
-				mips_cm_unlock_other();
-			}
-		}
-	}
-
-	local_irq_restore(flags);
-}
-
-
-static irqreturn_t ipi_resched_interrupt(int irq, void *dev_id)
-{
-	scheduler_ipi();
-
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t ipi_call_interrupt(int irq, void *dev_id)
-{
-	generic_smp_call_function_interrupt();
-
-	return IRQ_HANDLED;
-}
-
-static struct irqaction irq_resched = {
-	.handler	= ipi_resched_interrupt,
-	.flags		= IRQF_PERCPU,
-	.name		= "IPI resched"
-};
-
-static struct irqaction irq_call = {
-	.handler	= ipi_call_interrupt,
-	.flags		= IRQF_PERCPU,
-	.name		= "IPI call"
-};
-
-static void smp_ipi_init_one(unsigned int virq,
-				    struct irqaction *action)
-{
-	int ret;
-
-	irq_set_handler(virq, handle_percpu_irq);
-	ret = setup_irq(virq, action);
-	BUG_ON(ret);
-}
-
-static unsigned int call_virq, sched_virq;
-
-int mips_smp_ipi_allocate(const struct cpumask *mask)
-{
-	int virq;
-	struct irq_domain *ipidomain;
-	struct device_node *node;
-
-	node = of_irq_find_parent(of_root);
-	ipidomain = irq_find_matching_host(node, DOMAIN_BUS_IPI);
-
-	/*
-	 * Some platforms have half DT setup. So if we found irq node but
-	 * didn't find an ipidomain, try to search for one that is not in the
-	 * DT.
-	 */
-	if (node && !ipidomain)
-		ipidomain = irq_find_matching_host(NULL, DOMAIN_BUS_IPI);
-
-	/*
-	 * There are systems which only use IPI domains some of the time,
-	 * depending upon configuration we don't know until runtime. An
-	 * example is Malta where we may compile in support for GIC & the
-	 * MT ASE, but run on a system which has multiple VPEs in a single
-	 * core and doesn't include a GIC. Until all IPI implementations
-	 * have been converted to use IPI domains the best we can do here
-	 * is to return & hope some other code sets up the IPIs.
-	 */
-	if (!ipidomain)
+	if (!cpus)
 		return 0;
 
-	virq = irq_reserve_ipi(ipidomain, mask);
-	BUG_ON(!virq);
-	if (!call_virq)
-		call_virq = virq;
+	data.func = func;
+	data.info = info;
+	atomic_set(&data.started, 0);
+	data.wait = wait;
+	if (wait)
+		atomic_set(&data.finished, 0);
 
-	virq = irq_reserve_ipi(ipidomain, mask);
-	BUG_ON(!virq);
-	if (!sched_virq)
-		sched_virq = virq;
-
-	if (irq_domain_is_ipi_per_cpu(ipidomain)) {
-		int cpu;
-
-		for_each_cpu(cpu, mask) {
-			smp_ipi_init_one(call_virq + cpu, &irq_call);
-			smp_ipi_init_one(sched_virq + cpu, &irq_resched);
-		}
-	} else {
-		smp_ipi_init_one(call_virq, &irq_call);
-		smp_ipi_init_one(sched_virq, &irq_resched);
-	}
-
-	return 0;
-}
-
-int mips_smp_ipi_free(const struct cpumask *mask)
-{
-	struct irq_domain *ipidomain;
-	struct device_node *node;
-
-	node = of_irq_find_parent(of_root);
-	ipidomain = irq_find_matching_host(node, DOMAIN_BUS_IPI);
-
-	/*
-	 * Some platforms have half DT setup. So if we found irq node but
-	 * didn't find an ipidomain, try to search for one that is not in the
-	 * DT.
-	 */
-	if (node && !ipidomain)
-		ipidomain = irq_find_matching_host(NULL, DOMAIN_BUS_IPI);
-
-	BUG_ON(!ipidomain);
-
-	if (irq_domain_is_ipi_per_cpu(ipidomain)) {
-		int cpu;
-
-		for_each_cpu(cpu, mask) {
-			remove_irq(call_virq + cpu, &irq_call);
-			remove_irq(sched_virq + cpu, &irq_resched);
+	spin_lock_bh(&call_lock);
+	call_data = &data;
+	for (i = 0; i < smp_num_cpus; i++) {
+		if (i != cpu) {
+			/* Call the board specific routine */
+			core_send_ipi(i, SMP_CALL_FUNCTION);
 		}
 	}
-	irq_destroy_ipi(call_virq, mask);
-	irq_destroy_ipi(sched_virq, mask);
-	return 0;
-}
 
+	/* Wait for response */
+	while (atomic_read(&data.started) != cpus)
+		barrier();
 
-static int __init mips_smp_ipi_init(void)
-{
-	mips_smp_ipi_allocate(cpu_possible_mask);
-
-	call_desc = irq_to_desc(call_virq);
-	sched_desc = irq_to_desc(sched_virq);
+	if (wait)
+		while(atomic_read(&data.finished) != cpus)
+			barrier();
+	spin_unlock_bh(&call_lock);
 
 	return 0;
 }
-early_initcall(mips_smp_ipi_init);
-#endif
 
-/*
- * First C code run on the secondary CPUs after being started up by
- * the master.
- */
-asmlinkage void start_secondary(void)
+void synchronize_irq(void)
 {
-	unsigned int cpu;
-
-	cpu_probe();
-	per_cpu_trap_init(false);
-	mips_clockevent_init();
-	mp_ops->init_secondary();
-	cpu_report();
-	maar_init();
-
-	/*
-	 * XXX parity protection should be folded in here when it's converted
-	 * to an option instead of something based on .cputype
-	 */
-
-	calibrate_delay();
-	preempt_disable();
-	cpu = smp_processor_id();
-	cpu_data[cpu].udelay_val = loops_per_jiffy;
-
-	set_cpu_sibling_map(cpu);
-	set_cpu_core_map(cpu);
-
-	cpumask_set_cpu(cpu, &cpu_coherent_mask);
-	notify_cpu_starting(cpu);
-
-	/* Notify boot CPU that we're starting & ready to sync counters */
-	complete(&cpu_starting);
-
-	synchronise_count_slave(cpu);
-
-	/* The CPU is running and counters synchronised, now mark it online */
-	set_cpu_online(cpu, true);
-
-	calculate_cpu_foreign_map();
-
-	/*
-	 * Notify boot CPU that we're up & online and it can safely return
-	 * from __cpu_up
-	 */
-	complete(&cpu_running);
-
-	/*
-	 * irq will be enabled in ->smp_finish(), enabling it too early
-	 * is dangerous.
-	 */
-	WARN_ON_ONCE(!irqs_disabled());
-	mp_ops->smp_finish();
-
-	cpu_startup_entry(CPUHP_AP_ONLINE_IDLE);
+	if (irqs_running()) {
+		/* Stupid approach */
+		cli();
+		sti();
+	}
 }
 
 static void stop_this_cpu(void *dummy)
 {
-	/*
-	 * Remove this CPU:
-	 */
-
-	set_cpu_online(smp_processor_id(), false);
-	calculate_cpu_foreign_map();
-	local_irq_disable();
-	while (1);
+	int cpu = smp_processor_id();
+	if (cpu)
+		for (;;);		/* XXX Use halt like i386 */
+	else {
+		/* XXXKW this isn't quite there yet */
+		while (!smp_cpu0_finalize) ;
+				smp_cpu0_finalize();
+		}
 }
 
 void smp_send_stop(void)
 {
-	smp_call_function(stop_this_cpu, NULL, 0);
-}
-
-void __init smp_cpus_done(unsigned int max_cpus)
-{
-#ifdef CONFIG_AVM_IPI_YIELD
-	avm_yield_setup();
-#endif
-}
-
-/* called from main before smp_init() */
-void __init smp_prepare_cpus(unsigned int max_cpus)
-{
-	init_new_context(current, &init_mm);
-	current_thread_info()->cpu = 0;
-	mp_ops->prepare_cpus(max_cpus);
-	set_cpu_sibling_map(0);
-	set_cpu_core_map(0);
-	calculate_cpu_foreign_map();
-#ifndef CONFIG_HOTPLUG_CPU
-	init_cpu_present(cpu_possible_mask);
-#endif
-	cpumask_copy(&cpu_coherent_mask, cpu_possible_mask);
-}
-
-/* preload SMP state for boot cpu */
-void smp_prepare_boot_cpu(void)
-{
-	set_cpu_possible(0, true);
-	set_cpu_online(0, true);
-}
-
-int __cpu_up(unsigned int cpu, struct task_struct *tidle)
-{
-	mp_ops->boot_secondary(cpu, tidle);
-
-	/* Wait for CPU to start and be ready to sync counters */
-	if (!wait_for_completion_timeout(&cpu_starting,
-					 msecs_to_jiffies(1000))) {
-		pr_crit("CPU%u: failed to start\n", cpu);
-		return -EIO;
-	}
-
-	synchronise_count_master(cpu);
-
-	/* Wait for CPU to finish startup & mark itself online before return */
-	wait_for_completion(&cpu_running);
-	return 0;
+	smp_call_function(stop_this_cpu, NULL, 1, 0);
+	smp_num_cpus = 1;
 }
 
 /* Not really SMP stuff ... */
 int setup_profiling_timer(unsigned int multiplier)
 {
 	return 0;
+}
+
+
+/*
+ * Most of this code is take from the mips64 tree (ip27-irq.c).  It's virtually
+ * identical to the i386 implentation in arh/i386/irq.c, with translations for
+ * the interrupt enable bit
+ */
+
+#define MAXCOUNT 		100000000
+#define SYNC_OTHER_CORES(x)	udelay(x+1)
+
+static inline void wait_on_irq(int cpu)
+{
+	int count = MAXCOUNT;
+
+	for (;;) {
+
+		/*
+		 * Wait until all interrupts are gone. Wait
+		 * for bottom half handlers unless we're
+		 * already executing in one..
+		 */
+		if (!irqs_running())
+			if (local_bh_count(cpu) || !spin_is_locked(&global_bh_lock))
+				break;
+
+		/* Duh, we have to loop. Release the lock to avoid deadlocks */
+		spin_unlock(&global_irq_lock);
+
+		for (;;) {
+			if (!--count) {
+				printk("Count spun out.  Huh?\n");
+				count = ~0;
+			}
+			__sti();
+			SYNC_OTHER_CORES(cpu);
+			__cli();
+			if (irqs_running())
+				continue;
+			if (spin_is_locked(&global_irq_lock))
+				continue;
+			if (!local_bh_count(cpu) && spin_is_locked(&global_bh_lock))
+				continue;
+			if (spin_trylock(&global_irq_lock))
+				break;
+		}
+	}
+}
+
+
+static inline void get_irqlock(int cpu)
+{
+	if (!spin_trylock(&global_irq_lock)) {
+		/* do we already hold the lock? */
+		if ((unsigned char) cpu == global_irq_holder)
+			return;
+		/* Uhhuh.. Somebody else got it. Wait.. */
+		spin_lock(&global_irq_lock);
+	}
+	/*
+	 * We also to make sure that nobody else is running
+	 * in an interrupt context.
+	 */
+	wait_on_irq(cpu);
+
+	/*
+	 * Ok, finally..
+	 */
+	global_irq_holder = cpu;
+}
+
+
+/*
+ * A global "cli()" while in an interrupt context
+ * turns into just a local cli(). Interrupts
+ * should use spinlocks for the (very unlikely)
+ * case that they ever want to protect against
+ * each other.
+ *
+ * If we already have local interrupts disabled,
+ * this will not turn a local disable into a
+ * global one (problems with spinlocks: this makes
+ * save_flags+cli+sti usable inside a spinlock).
+ */
+void __global_cli(void)
+{
+	unsigned int flags;
+
+	__save_flags(flags);
+	if (flags & ST0_IE) {
+		int cpu = smp_processor_id();
+		__cli();
+		if (!local_irq_count(cpu))
+			get_irqlock(cpu);
+	}
+}
+
+void __global_sti(void)
+{
+	int cpu = smp_processor_id();
+
+	if (!local_irq_count(cpu))
+		release_irqlock(cpu);
+	__sti();
+}
+
+/*
+ * SMP flags value to restore to:
+ * 0 - global cli
+ * 1 - global sti
+ * 2 - local cli
+ * 3 - local sti
+ */
+unsigned long __global_save_flags(void)
+{
+	int retval;
+	int local_enabled;
+	unsigned long flags;
+	int cpu = smp_processor_id();
+
+	__save_flags(flags);
+	local_enabled = (flags & ST0_IE);
+	/* default to local */
+	retval = 2 + local_enabled;
+
+	/* check for global flags if we're not in an interrupt */
+	if (!local_irq_count(cpu)) {
+		if (local_enabled)
+			retval = 1;
+		if (global_irq_holder == cpu)
+			retval = 0;
+	}
+
+	return retval;
+}
+
+void __global_restore_flags(unsigned long flags)
+{
+	switch (flags) {
+		case 0:
+			__global_cli();
+			break;
+		case 1:
+			__global_sti();
+			break;
+		case 2:
+			__cli();
+			break;
+		case 3:
+			__sti();
+			break;
+		default:
+			printk("global_restore_flags: %08lx\n", flags);
+	}
 }
 
 static void flush_tlb_all_ipi(void *info)
@@ -481,7 +435,8 @@ static void flush_tlb_all_ipi(void *info)
 
 void flush_tlb_all(void)
 {
-	on_each_cpu(flush_tlb_all_ipi, NULL, 1);
+	smp_call_function(flush_tlb_all_ipi, 0, 1, 1);
+	local_flush_tlb_all();
 }
 
 static void flush_tlb_mm_ipi(void *mm)
@@ -490,34 +445,11 @@ static void flush_tlb_mm_ipi(void *mm)
 }
 
 /*
- * Special Variant of smp_call_function for use by TLB functions:
- *
- *  o No return value
- *  o collapses to normal function call on UP kernels
- *  o collapses to normal function call on systems with a single shared
- *    primary cache.
- */
-static inline void smp_on_other_tlbs(void (*func) (void *info), void *info)
-{
-	smp_call_function(func, info, 1);
-}
-
-static inline void smp_on_each_tlb(void (*func) (void *info), void *info)
-{
-	preempt_disable();
-
-	smp_on_other_tlbs(func, info);
-	func(info);
-
-	preempt_enable();
-}
-
-/*
- * The following tlb flush calls are invoked when old translations are
+ * The following tlb flush calls are invoked when old translations are 
  * being torn down, or pte attributes are changing. For single threaded
  * address spaces, a new context is obtained on the current cpu, and tlb
  * context on other cpus are invalidated to force a new context allocation
- * at switch_mm time, should the mm ever be used on other cpus. For
+ * at switch_mm time, should the mm ever be used on other cpus. For 
  * multithreaded address spaces, intercpu interrupts have to be sent.
  * Another case where intercpu interrupts are required is when the target
  * mm might be active on another cpu (eg debuggers doing the flushes on
@@ -527,24 +459,19 @@ static inline void smp_on_each_tlb(void (*func) (void *info), void *info)
 
 void flush_tlb_mm(struct mm_struct *mm)
 {
-	preempt_disable();
-
 	if ((atomic_read(&mm->mm_users) != 1) || (current->mm != mm)) {
-		smp_on_other_tlbs(flush_tlb_mm_ipi, mm);
+		smp_call_function(flush_tlb_mm_ipi, (void *)mm, 1, 1);
 	} else {
-		unsigned int cpu;
-
-		for_each_online_cpu(cpu) {
-			if (cpu != smp_processor_id() && cpu_context(cpu, mm))
-				cpu_context(cpu, mm) = 0;
-		}
+		int i;
+		for (i = 0; i < smp_num_cpus; i++)
+			if (smp_processor_id() != i)
+				CPU_CONTEXT(i, mm) = 0;
 	}
 	local_flush_tlb_mm(mm);
-
-	preempt_enable();
 }
 
 struct flush_tlb_data {
+	struct mm_struct *mm;
 	struct vm_area_struct *vma;
 	unsigned long addr1;
 	unsigned long addr2;
@@ -552,166 +479,58 @@ struct flush_tlb_data {
 
 static void flush_tlb_range_ipi(void *info)
 {
-	struct flush_tlb_data *fd = info;
+	struct flush_tlb_data *fd = (struct flush_tlb_data *)info;
 
-	local_flush_tlb_range(fd->vma, fd->addr1, fd->addr2);
+	local_flush_tlb_range(fd->mm, fd->addr1, fd->addr2);
 }
 
-void flush_tlb_range(struct vm_area_struct *vma, unsigned long start, unsigned long end)
+void flush_tlb_range(struct mm_struct *mm, unsigned long start, unsigned long end)
 {
-	struct mm_struct *mm = vma->vm_mm;
-
-	preempt_disable();
 	if ((atomic_read(&mm->mm_users) != 1) || (current->mm != mm)) {
-		struct flush_tlb_data fd = {
-			.vma = vma,
-			.addr1 = start,
-			.addr2 = end,
-		};
+		struct flush_tlb_data fd;
 
-		smp_on_other_tlbs(flush_tlb_range_ipi, &fd);
+		fd.mm = mm;
+		fd.addr1 = start;
+		fd.addr2 = end;
+		smp_call_function(flush_tlb_range_ipi, (void *)&fd, 1, 1);
 	} else {
-		unsigned int cpu;
-		int exec = vma->vm_flags & VM_EXEC;
-
-		for_each_online_cpu(cpu) {
-			/*
-			 * flush_cache_range() will only fully flush icache if
-			 * the VMA is executable, otherwise we must invalidate
-			 * ASID without it appearing to has_valid_asid() as if
-			 * mm has been completely unused by that CPU.
-			 */
-			if (cpu != smp_processor_id() && cpu_context(cpu, mm))
-				cpu_context(cpu, mm) = !exec;
-		}
+		int i;
+		for (i = 0; i < smp_num_cpus; i++)
+			if (smp_processor_id() != i)
+				CPU_CONTEXT(i, mm) = 0;
 	}
-	local_flush_tlb_range(vma, start, end);
-	preempt_enable();
-}
-
-static void flush_tlb_kernel_range_ipi(void *info)
-{
-	struct flush_tlb_data *fd = info;
-
-	local_flush_tlb_kernel_range(fd->addr1, fd->addr2);
-}
-
-void flush_tlb_kernel_range(unsigned long start, unsigned long end)
-{
-	struct flush_tlb_data fd = {
-		.addr1 = start,
-		.addr2 = end,
-	};
-
-	on_each_cpu(flush_tlb_kernel_range_ipi, &fd, 1);
+	local_flush_tlb_range(mm, start, end);
 }
 
 static void flush_tlb_page_ipi(void *info)
 {
-	struct flush_tlb_data *fd = info;
+	struct flush_tlb_data *fd = (struct flush_tlb_data *)info;
 
 	local_flush_tlb_page(fd->vma, fd->addr1);
 }
 
 void flush_tlb_page(struct vm_area_struct *vma, unsigned long page)
 {
-	preempt_disable();
 	if ((atomic_read(&vma->vm_mm->mm_users) != 1) || (current->mm != vma->vm_mm)) {
-		struct flush_tlb_data fd = {
-			.vma = vma,
-			.addr1 = page,
-		};
+		struct flush_tlb_data fd;
 
-		smp_on_other_tlbs(flush_tlb_page_ipi, &fd);
+		fd.vma = vma;
+		fd.addr1 = page;
+		smp_call_function(flush_tlb_page_ipi, (void *)&fd, 1, 1);
 	} else {
-		unsigned int cpu;
-
-		for_each_online_cpu(cpu) {
-			/*
-			 * flush_cache_page() only does partial flushes, so
-			 * invalidate ASID without it appearing to
-			 * has_valid_asid() as if mm has been completely unused
-			 * by that CPU.
-			 */
-			if (cpu != smp_processor_id() && cpu_context(cpu, vma->vm_mm))
-				cpu_context(cpu, vma->vm_mm) = 1;
-		}
+		int i;
+		for (i = 0; i < smp_num_cpus; i++)
+			if (smp_processor_id() != i)
+				CPU_CONTEXT(i, vma->vm_mm) = 0;
 	}
 	local_flush_tlb_page(vma, page);
-	preempt_enable();
-}
-
-static void flush_tlb_one_ipi(void *info)
-{
-	unsigned long vaddr = (unsigned long) info;
-
-	local_flush_tlb_one(vaddr);
-}
-
-void flush_tlb_one(unsigned long vaddr)
-{
-	smp_on_each_tlb(flush_tlb_one_ipi, (void *) vaddr);
 }
 
 EXPORT_SYMBOL(flush_tlb_page);
-EXPORT_SYMBOL(flush_tlb_one);
-
-#if defined(CONFIG_KEXEC)
-void (*dump_ipi_function_ptr)(void *) = NULL;
-void dump_send_ipi(void (*dump_ipi_callback)(void *))
-{
-	int i;
-	int cpu = smp_processor_id();
-
-	dump_ipi_function_ptr = dump_ipi_callback;
-	smp_mb();
-	for_each_online_cpu(i)
-		if (i != cpu)
-			mp_ops->send_ipi_single(i, SMP_DUMP);
-
-}
-EXPORT_SYMBOL(dump_send_ipi);
-#endif
-
-#ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
-
-static DEFINE_PER_CPU(atomic_t, tick_broadcast_count);
-static DEFINE_PER_CPU(struct call_single_data, tick_broadcast_csd);
-
-void tick_broadcast(const struct cpumask *mask)
-{
-	atomic_t *count;
-	struct call_single_data *csd;
-	int cpu;
-
-	for_each_cpu(cpu, mask) {
-		count = &per_cpu(tick_broadcast_count, cpu);
-		csd = &per_cpu(tick_broadcast_csd, cpu);
-
-		if (atomic_inc_return(count) == 1)
-			smp_call_function_single_async(cpu, csd);
-	}
-}
-
-static void tick_broadcast_callee(void *info)
-{
-	int cpu = smp_processor_id();
-	tick_receive_broadcast();
-	atomic_set(&per_cpu(tick_broadcast_count, cpu), 0);
-}
-
-static int __init tick_broadcast_init(void)
-{
-	struct call_single_data *csd;
-	int cpu;
-
-	for (cpu = 0; cpu < NR_CPUS; cpu++) {
-		csd = &per_cpu(tick_broadcast_csd, cpu);
-		csd->func = tick_broadcast_callee;
-	}
-
-	return 0;
-}
-early_initcall(tick_broadcast_init);
-
-#endif /* CONFIG_GENERIC_CLOCKEVENTS_BROADCAST */
+EXPORT_SYMBOL(cpu_data);
+EXPORT_SYMBOL(synchronize_irq);
+EXPORT_SYMBOL(kernel_flag);
+EXPORT_SYMBOL(__global_sti);
+EXPORT_SYMBOL(__global_cli);
+EXPORT_SYMBOL(__global_save_flags);
+EXPORT_SYMBOL(__global_restore_flags);

@@ -1,7 +1,9 @@
 /*
+ *    $Id: zorro.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $
+ *
  *    Zorro Bus Services
  *
- *    Copyright (C) 1995-2003 Geert Uytterhoeven
+ *    Copyright (C) 1995-2000 Geert Uytterhoeven
  *
  *    This file is subject to the terms and conditions of the GNU General Public
  *    License.  See the file COPYING in the main directory of this archive
@@ -13,36 +15,34 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/zorro.h>
-#include <linux/bitops.h>
-#include <linux/string.h>
-#include <linux/platform_device.h>
-#include <linux/dma-mapping.h>
-#include <linux/slab.h>
-
-#include <asm/byteorder.h>
 #include <asm/setup.h>
+#include <asm/bitops.h>
 #include <asm/amigahw.h>
-
-#include "zorro.h"
 
 
     /*
      *  Zorro Expansion Devices
      */
 
-unsigned int zorro_num_autocon;
-struct zorro_dev_init zorro_autocon_init[ZORRO_NUM_AUTO] __initdata;
-struct zorro_dev *zorro_autocon;
+u_int zorro_num_autocon = 0;
+struct zorro_dev zorro_autocon[ZORRO_NUM_AUTO];
 
 
     /*
-     *  Zorro bus
+     *  Zorro Bus Resources
+     *  Order _does_ matter! (see code below)
      */
 
-struct zorro_bus {
-	struct device dev;
-	struct zorro_dev devices[0];
+static struct resource zorro_res[4] = {
+    /* Zorro II regions (on Zorro II/III) */
+    { "Zorro II exp", 0x00e80000, 0x00efffff },
+    { "Zorro II mem", 0x00200000, 0x009fffff },
+    /* Zorro III regions (on Zorro III only) */
+    { "Zorro III exp", 0xff000000, 0xffffffff },
+    { "Zorro III cfg", 0x40000000, 0x7fffffff }
 };
+
+static u_int zorro_num_res __initdata = 0;
 
 
     /*
@@ -51,19 +51,18 @@ struct zorro_bus {
 
 struct zorro_dev *zorro_find_device(zorro_id id, struct zorro_dev *from)
 {
-	struct zorro_dev *z;
+    struct zorro_dev *dev;
 
-	if (!zorro_num_autocon)
-		return NULL;
-
-	for (z = from ? from+1 : &zorro_autocon[0];
-	     z < zorro_autocon+zorro_num_autocon;
-	     z++)
-		if (id == ZORRO_WILDCARD || id == z->id)
-			return z;
+    if (!MACH_IS_AMIGA || !AMIGAHW_PRESENT(ZORRO))
 	return NULL;
+
+    for (dev = from ? from+1 : &zorro_autocon[0];
+	 dev < zorro_autocon+zorro_num_autocon;
+	 dev++)
+	if (id == ZORRO_WILDCARD || id == dev->id)
+	    return dev;
+    return NULL;
 }
-EXPORT_SYMBOL(zorro_find_device);
 
 
     /*
@@ -81,167 +80,98 @@ EXPORT_SYMBOL(zorro_find_device);
      *  FIXME: use the normal resource management
      */
 
-DECLARE_BITMAP(zorro_unused_z2ram, 128);
-EXPORT_SYMBOL(zorro_unused_z2ram);
+u32 zorro_unused_z2ram[4] = { 0, 0, 0, 0 };
 
 
 static void __init mark_region(unsigned long start, unsigned long end,
 			       int flag)
 {
+    if (flag)
+	start += Z2RAM_CHUNKMASK;
+    else
+	end += Z2RAM_CHUNKMASK;
+    start &= ~Z2RAM_CHUNKMASK;
+    end &= ~Z2RAM_CHUNKMASK;
+
+    if (end <= Z2RAM_START || start >= Z2RAM_END)
+	return;
+    start = start < Z2RAM_START ? 0x00000000 : start-Z2RAM_START;
+    end = end > Z2RAM_END ? Z2RAM_SIZE : end-Z2RAM_START;
+    while (start < end) {
+	u32 chunk = start>>Z2RAM_CHUNKSHIFT;
 	if (flag)
-		start += Z2RAM_CHUNKMASK;
+	    set_bit(chunk, zorro_unused_z2ram);
 	else
-		end += Z2RAM_CHUNKMASK;
-	start &= ~Z2RAM_CHUNKMASK;
-	end &= ~Z2RAM_CHUNKMASK;
-
-	if (end <= Z2RAM_START || start >= Z2RAM_END)
-		return;
-	start = start < Z2RAM_START ? 0x00000000 : start-Z2RAM_START;
-	end = end > Z2RAM_END ? Z2RAM_SIZE : end-Z2RAM_START;
-	while (start < end) {
-		u32 chunk = start>>Z2RAM_CHUNKSHIFT;
-		if (flag)
-			set_bit(chunk, zorro_unused_z2ram);
-		else
-			clear_bit(chunk, zorro_unused_z2ram);
-		start += Z2RAM_CHUNKSIZE;
-	}
+	    clear_bit(chunk, zorro_unused_z2ram);
+	start += Z2RAM_CHUNKSIZE;
+    }
 }
 
 
-static struct resource __init *zorro_find_parent_resource(
-	struct platform_device *bridge, struct zorro_dev *z)
+static struct resource __init *zorro_find_parent_resource(struct zorro_dev *z)
 {
-	int i;
+    int i;
 
-	for (i = 0; i < bridge->num_resources; i++) {
-		struct resource *r = &bridge->resource[i];
-		if (zorro_resource_start(z) >= r->start &&
-		    zorro_resource_end(z) <= r->end)
-			return r;
-	}
-	return &iomem_resource;
+    for (i = 0; i < zorro_num_res; i++)
+	if (z->resource.start >= zorro_res[i].start &&
+	    z->resource.end <= zorro_res[i].end)
+		return &zorro_res[i];
+    return &iomem_resource;
 }
 
 
+    /*
+     *  Initialization
+     */
 
-static int __init amiga_zorro_probe(struct platform_device *pdev)
+void __init zorro_init(void)
 {
-	struct zorro_bus *bus;
-	struct zorro_dev_init *zi;
-	struct zorro_dev *z;
-	struct resource *r;
-	unsigned int i;
-	int error;
+    struct zorro_dev *dev;
+    u_int i;
 
-	/* Initialize the Zorro bus */
-	bus = kzalloc(sizeof(*bus) +
-		      zorro_num_autocon * sizeof(bus->devices[0]),
-		      GFP_KERNEL);
-	if (!bus)
-		return -ENOMEM;
+    if (!MACH_IS_AMIGA || !AMIGAHW_PRESENT(ZORRO))
+	return;
 
-	zorro_autocon = bus->devices;
-	bus->dev.parent = &pdev->dev;
-	dev_set_name(&bus->dev, zorro_bus_type.name);
-	error = device_register(&bus->dev);
-	if (error) {
-		pr_err("Zorro: Error registering zorro_bus\n");
-		put_device(&bus->dev);
-		kfree(bus);
-		return error;
+    printk("Zorro: Probing AutoConfig expansion devices: %d device%s\n",
+	   zorro_num_autocon, zorro_num_autocon == 1 ? "" : "s");
+
+    /* Request the resources */
+    zorro_num_res = AMIGAHW_PRESENT(ZORRO3) ? 4 : 2;
+    for (i = 0; i < zorro_num_res; i++)
+	request_resource(&iomem_resource, &zorro_res[i]);
+    for (i = 0; i < zorro_num_autocon; i++) {
+	dev = &zorro_autocon[i];
+	dev->id = (dev->rom.er_Manufacturer<<16) | (dev->rom.er_Product<<8);
+	if (dev->id == ZORRO_PROD_GVP_EPC_BASE) {
+	    /* GVP quirk */
+	    unsigned long magic = dev->resource.start+0x8000;
+	    dev->id |= *(u16 *)ZTWO_VADDR(magic) & GVP_PRODMASK;
 	}
-	platform_set_drvdata(pdev, bus);
+	sprintf(dev->name, "Zorro device %08x", dev->id);
+	zorro_name_device(dev);
+	dev->resource.name = dev->name;
+	if (request_resource(zorro_find_parent_resource(dev), &dev->resource))
+	    printk(KERN_ERR "Zorro: Address space collision on device %s "
+		   "[%lx:%lx]\n",
+		   dev->name, dev->resource.start, dev->resource.end);
+    }
 
-	pr_info("Zorro: Probing AutoConfig expansion devices: %u device%s\n",
-		 zorro_num_autocon, zorro_num_autocon == 1 ? "" : "s");
+    /* Mark all available Zorro II memory */
+    for (i = 0; i < zorro_num_autocon; i++) {
+	dev = &zorro_autocon[i];
+	if (dev->rom.er_Type & ERTF_MEMLIST)
+	    mark_region(dev->resource.start, dev->resource.end+1, 1);
+    }
 
-	/* First identify all devices ... */
-	for (i = 0; i < zorro_num_autocon; i++) {
-		zi = &zorro_autocon_init[i];
-		z = &zorro_autocon[i];
-
-		z->rom = zi->rom;
-		z->id = (be16_to_cpu(z->rom.er_Manufacturer) << 16) |
-			(z->rom.er_Product << 8);
-		if (z->id == ZORRO_PROD_GVP_EPC_BASE) {
-			/* GVP quirk */
-			unsigned long magic = zi->boardaddr + 0x8000;
-			z->id |= *(u16 *)ZTWO_VADDR(magic) & GVP_PRODMASK;
-		}
-		z->slotaddr = zi->slotaddr;
-		z->slotsize = zi->slotsize;
-		sprintf(z->name, "Zorro device %08x", z->id);
-		zorro_name_device(z);
-		z->resource.start = zi->boardaddr;
-		z->resource.end = zi->boardaddr + zi->boardsize - 1;
-		z->resource.name = z->name;
-		r = zorro_find_parent_resource(pdev, z);
-		error = request_resource(r, &z->resource);
-		if (error)
-			dev_err(&bus->dev,
-				"Address space collision on device %s %pR\n",
-				z->name, &z->resource);
-		z->dev.parent = &bus->dev;
-		z->dev.bus = &zorro_bus_type;
-		z->dev.id = i;
-		switch (z->rom.er_Type & ERT_TYPEMASK) {
-		case ERT_ZORROIII:
-			z->dev.coherent_dma_mask = DMA_BIT_MASK(32);
-			break;
-
-		case ERT_ZORROII:
-		default:
-			z->dev.coherent_dma_mask = DMA_BIT_MASK(24);
-			break;
-		}
-		z->dev.dma_mask = &z->dev.coherent_dma_mask;
-	}
-
-	/* ... then register them */
-	for (i = 0; i < zorro_num_autocon; i++) {
-		z = &zorro_autocon[i];
-		error = device_register(&z->dev);
-		if (error) {
-			dev_err(&bus->dev, "Error registering device %s\n",
-				z->name);
-			put_device(&z->dev);
-			continue;
-		}
-		error = zorro_create_sysfs_dev_files(z);
-		if (error)
-			dev_err(&z->dev, "Error creating sysfs files\n");
-	}
-
-	/* Mark all available Zorro II memory */
-	zorro_for_each_dev(z) {
-		if (z->rom.er_Type & ERTF_MEMLIST)
-			mark_region(zorro_resource_start(z),
-				    zorro_resource_end(z)+1, 1);
-	}
-
-	/* Unmark all used Zorro II memory */
-	for (i = 0; i < m68k_num_memory; i++)
-		if (m68k_memory[i].addr < 16*1024*1024)
-			mark_region(m68k_memory[i].addr,
-				    m68k_memory[i].addr+m68k_memory[i].size,
-				    0);
-
-	return 0;
+    /* Unmark all used Zorro II memory */
+    for (i = 0; i < m68k_num_memory; i++)
+	if (m68k_memory[i].addr < 16*1024*1024)
+	    mark_region(m68k_memory[i].addr,
+			m68k_memory[i].addr+m68k_memory[i].size, 0);
 }
 
-static struct platform_driver amiga_zorro_driver = {
-	.driver   = {
-		.name	= "amiga-zorro",
-	},
-};
 
-static int __init amiga_zorro_init(void)
-{
-	return platform_driver_probe(&amiga_zorro_driver, amiga_zorro_probe);
-}
-
-module_init(amiga_zorro_init);
+EXPORT_SYMBOL(zorro_find_device);
+EXPORT_SYMBOL(zorro_unused_z2ram);
 
 MODULE_LICENSE("GPL");

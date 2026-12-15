@@ -19,17 +19,23 @@
  *
  *  adfs regular file handling primitives           
  */
+#include <linux/version.h>
+#include <linux/errno.h>
+#include <linux/fs.h>
+#include <linux/fcntl.h>
+#include <linux/sched.h>
+#include <linux/stat.h>
+
 #include "adfs.h"
 
-const struct file_operations adfs_file_operations = {
-	.llseek		= generic_file_llseek,
-	.read_iter	= generic_file_read_iter,
-	.mmap		= generic_file_mmap,
-	.fsync		= generic_file_fsync,
-	.write_iter	= generic_file_write_iter,
-	.splice_read	= generic_file_splice_read,
+struct file_operations adfs_file_operations = {
+	llseek:		generic_file_llseek,
+	read:		generic_file_read,
+	mmap:		generic_file_mmap,
+	fsync:		file_fsync,
+	write:		generic_file_write,
 };
 
-const struct inode_operations adfs_file_inode_operations = {
-	.setattr	= adfs_notify_change,
+struct inode_operations adfs_file_inode_operations = {
+	setattr:	adfs_notify_change,
 };

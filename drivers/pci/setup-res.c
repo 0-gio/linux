@@ -16,427 +16,219 @@
  *	     Resource sorting
  */
 
+#include <linux/init.h>
 #include <linux/kernel.h>
-#include <linux/export.h>
 #include <linux/pci.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
 #include <linux/cache.h>
 #include <linux/slab.h>
-#include "pci.h"
 
-static void pci_std_update_resource(struct pci_dev *dev, int resno)
-{
-	struct pci_bus_region region;
-	bool disable;
-	u16 cmd;
-	u32 new, check, mask;
-	int reg;
-	struct resource *res = dev->resource + resno;
 
-	/* Per SR-IOV spec 3.4.1.11, VF BARs are RO zero */
-	if (dev->is_virtfn)
-		return;
-
-	/*
-	 * Ignore resources for unimplemented BARs and unused resource slots
-	 * for 64 bit BARs.
-	 */
-	if (!res->flags)
-		return;
-
-	if (res->flags & IORESOURCE_UNSET)
-		return;
-
-	/*
-	 * Ignore non-moveable resources.  This might be legacy resources for
-	 * which no functional BAR register exists or another important
-	 * system resource we shouldn't move around.
-	 */
-	if (res->flags & IORESOURCE_PCI_FIXED)
-		return;
-
-	pcibios_resource_to_bus(dev->bus, &region, res);
-	new = region.start;
-
-	if (res->flags & IORESOURCE_IO) {
-		mask = (u32)PCI_BASE_ADDRESS_IO_MASK;
-		new |= res->flags & ~PCI_BASE_ADDRESS_IO_MASK;
-	} else if (resno == PCI_ROM_RESOURCE) {
-		mask = PCI_ROM_ADDRESS_MASK;
-	} else {
-		mask = (u32)PCI_BASE_ADDRESS_MEM_MASK;
-		new |= res->flags & ~PCI_BASE_ADDRESS_MEM_MASK;
-	}
-
-	if (resno < PCI_ROM_RESOURCE) {
-		reg = PCI_BASE_ADDRESS_0 + 4 * resno;
-	} else if (resno == PCI_ROM_RESOURCE) {
-
-		/*
-		 * Apparently some Matrox devices have ROM BARs that read
-		 * as zero when disabled, so don't update ROM BARs unless
-		 * they're enabled.  See https://lkml.org/lkml/2005/8/30/138.
-		 */
-		if (!(res->flags & IORESOURCE_ROM_ENABLE))
-			return;
-
-		reg = dev->rom_base_reg;
-		new |= PCI_ROM_ADDRESS_ENABLE;
-	} else
-		return;
-
-	/*
-	 * We can't update a 64-bit BAR atomically, so when possible,
-	 * disable decoding so that a half-updated BAR won't conflict
-	 * with another device.
-	 */
-	disable = (res->flags & IORESOURCE_MEM_64) && !dev->mmio_always_on;
-	if (disable) {
-		pci_read_config_word(dev, PCI_COMMAND, &cmd);
-		pci_write_config_word(dev, PCI_COMMAND,
-				      cmd & ~PCI_COMMAND_MEMORY);
-	}
-
-	pci_write_config_dword(dev, reg, new);
-	pci_read_config_dword(dev, reg, &check);
-
-	if ((new ^ check) & mask) {
-		dev_err(&dev->dev, "BAR %d: error updating (%#08x != %#08x)\n",
-			resno, new, check);
-	}
-
-	if (res->flags & IORESOURCE_MEM_64) {
-		new = region.start >> 16 >> 16;
-		pci_write_config_dword(dev, reg + 4, new);
-		pci_read_config_dword(dev, reg + 4, &check);
-		if (check != new) {
-			dev_err(&dev->dev, "BAR %d: error updating (high %#08x != %#08x)\n",
-				resno, new, check);
-		}
-	}
-
-	if (disable)
-		pci_write_config_word(dev, PCI_COMMAND, cmd);
-}
-
-void pci_update_resource(struct pci_dev *dev, int resno)
-{
-	if (resno <= PCI_ROM_RESOURCE)
-		pci_std_update_resource(dev, resno);
-#ifdef CONFIG_PCI_IOV
-	else if (resno >= PCI_IOV_RESOURCES && resno <= PCI_IOV_RESOURCE_END)
-		pci_iov_update_resource(dev, resno);
+#define DEBUG_CONFIG 0
+#if DEBUG_CONFIG
+# define DBGC(args)     printk args
+#else
+# define DBGC(args)
 #endif
-}
 
-int pci_claim_resource(struct pci_dev *dev, int resource)
+
+int __init
+pci_claim_resource(struct pci_dev *dev, int resource)
 {
-	struct resource *res = &dev->resource[resource];
-	struct resource *root, *conflict;
+        struct resource *res = &dev->resource[resource];
+	struct resource *root = pci_find_parent_resource(dev, res);
+	int err;
 
-	if (res->flags & IORESOURCE_UNSET) {
-		dev_info(&dev->dev, "can't claim BAR %d %pR: no address assigned\n",
-			 resource, res);
-		return -EINVAL;
+	err = -EINVAL;
+	if (root != NULL) {
+		err = request_resource(root, res);
+		if (err) {
+			printk(KERN_ERR "PCI: Address space collision on "
+			       "region %d of device %s [%lx:%lx]\n",
+			       resource, dev->name, res->start, res->end);
+		}
+	} else {
+		printk(KERN_ERR "PCI: No parent found for region %d "
+		       "of device %s\n", resource, dev->name);
 	}
 
-	/*
-	 * If we have a shadow copy in RAM, the PCI device doesn't respond
-	 * to the shadow range, so we don't need to claim it, and upstream
-	 * bridges don't need to route the range to the device.
-	 */
-	if (res->flags & IORESOURCE_ROM_SHADOW)
-		return 0;
-
-	root = pci_find_parent_resource(dev, res);
-	if (!root) {
-		dev_info(&dev->dev, "can't claim BAR %d %pR: no compatible bridge window\n",
-			 resource, res);
-		res->flags |= IORESOURCE_UNSET;
-		return -EINVAL;
-	}
-
-	conflict = request_resource_conflict(root, res);
-	if (conflict) {
-		dev_info(&dev->dev, "can't claim BAR %d %pR: address conflict with %s %pR\n",
-			 resource, res, conflict->name, conflict);
-		res->flags |= IORESOURCE_UNSET;
-		return -EBUSY;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL(pci_claim_resource);
-
-void pci_disable_bridge_window(struct pci_dev *dev)
-{
-	dev_info(&dev->dev, "disabling bridge mem windows\n");
-
-	/* MMIO Base/Limit */
-	pci_write_config_dword(dev, PCI_MEMORY_BASE, 0x0000fff0);
-
-	/* Prefetchable MMIO Base/Limit */
-	pci_write_config_dword(dev, PCI_PREF_LIMIT_UPPER32, 0);
-	pci_write_config_dword(dev, PCI_PREF_MEMORY_BASE, 0x0000fff0);
-	pci_write_config_dword(dev, PCI_PREF_BASE_UPPER32, 0xffffffff);
+	return err;
 }
 
 /*
- * Generic function that returns a value indicating that the device's
- * original BIOS BAR address was not saved and so is not available for
- * reinstatement.
- *
- * Can be over-ridden by architecture specific code that implements
- * reinstatement functionality rather than leaving it disabled when
- * normal allocation attempts fail.
+ * Given the PCI bus a device resides on, try to
+ * find an acceptable resource allocation for a
+ * specific device resource..
  */
-resource_size_t __weak pcibios_retrieve_fw_addr(struct pci_dev *dev, int idx)
+static int pci_assign_bus_resource(const struct pci_bus *bus,
+	struct pci_dev *dev,
+	struct resource *res,
+	unsigned long size,
+	unsigned long min,
+	unsigned int type_mask,
+	int resno)
 {
-	return 0;
+	int i;
+
+	type_mask |= IORESOURCE_IO | IORESOURCE_MEM;
+	for (i = 0 ; i < 4; i++) {
+		struct resource *r = bus->resource[i];
+		if (!r)
+			continue;
+
+		/* type_mask must match */
+		if ((res->flags ^ r->flags) & type_mask)
+			continue;
+
+		/* We cannot allocate a non-prefetching resource from a pre-fetching area */
+		if ((r->flags & IORESOURCE_PREFETCH) && !(res->flags & IORESOURCE_PREFETCH))
+			continue;
+
+		/* Ok, try it out.. */
+		if (allocate_resource(r, res, size, min, -1, size, pcibios_align_resource, dev) < 0)
+			continue;
+
+		/* Update PCI config space.  */
+		pcibios_update_resource(dev, r, res, resno);
+		return 0;
+	}
+	return -EBUSY;
 }
 
-static int pci_revert_fw_address(struct resource *res, struct pci_dev *dev,
-		int resno, resource_size_t size)
+int 
+pci_assign_resource(struct pci_dev *dev, int i)
 {
-	struct resource *root, *conflict;
-	resource_size_t fw_addr, start, end;
+	const struct pci_bus *bus = dev->bus;
+	struct resource *res = dev->resource + i;
+	unsigned long size, min;
 
-	fw_addr = pcibios_retrieve_fw_addr(dev, resno);
-	if (!fw_addr)
-		return -ENOMEM;
-
-	start = res->start;
-	end = res->end;
-	res->start = fw_addr;
-	res->end = res->start + size - 1;
-	res->flags &= ~IORESOURCE_UNSET;
-
-	root = pci_find_parent_resource(dev, res);
-	if (!root) {
-		/*
-		 * If dev is behind a bridge, accesses will only reach it
-		 * if res is inside the relevant bridge window.
-		 */
-		if (pci_upstream_bridge(dev))
-			return -ENXIO;
-
-		/*
-		 * On the root bus, assume the host bridge will forward
-		 * everything.
-		 */
-		if (res->flags & IORESOURCE_IO)
-			root = &ioport_resource;
-		else
-			root = &iomem_resource;
-	}
-
-	dev_info(&dev->dev, "BAR %d: trying firmware assignment %pR\n",
-		 resno, res);
-	conflict = request_resource_conflict(root, res);
-	if (conflict) {
-		dev_info(&dev->dev, "BAR %d: %pR conflicts with %s %pR\n",
-			 resno, res, conflict->name, conflict);
-		res->start = start;
-		res->end = end;
-		res->flags |= IORESOURCE_UNSET;
-		return -EBUSY;
-	}
-	return 0;
-}
-
-static int __pci_assign_resource(struct pci_bus *bus, struct pci_dev *dev,
-		int resno, resource_size_t size, resource_size_t align)
-{
-	struct resource *res = dev->resource + resno;
-	resource_size_t min;
-	int ret;
-
+	size = res->end - res->start + 1;
 	min = (res->flags & IORESOURCE_IO) ? PCIBIOS_MIN_IO : PCIBIOS_MIN_MEM;
 
-	/*
-	 * First, try exact prefetching match.  Even if a 64-bit
-	 * prefetchable bridge window is below 4GB, we can't put a 32-bit
-	 * prefetchable resource in it because pbus_size_mem() assumes a
-	 * 64-bit window will contain no 32-bit resources.  If we assign
-	 * things differently than they were sized, not everything will fit.
-	 */
-	ret = pci_bus_alloc_resource(bus, res, size, align, min,
-				     IORESOURCE_PREFETCH | IORESOURCE_MEM_64,
-				     pcibios_align_resource, dev);
-	if (ret == 0)
-		return 0;
-
-	/*
-	 * If the prefetchable window is only 32 bits wide, we can put
-	 * 64-bit prefetchable resources in it.
-	 */
-	if ((res->flags & (IORESOURCE_PREFETCH | IORESOURCE_MEM_64)) ==
-	     (IORESOURCE_PREFETCH | IORESOURCE_MEM_64)) {
-		ret = pci_bus_alloc_resource(bus, res, size, align, min,
-					     IORESOURCE_PREFETCH,
-					     pcibios_align_resource, dev);
-		if (ret == 0)
-			return 0;
+	/* First, try exact prefetching match.. */
+	if (pci_assign_bus_resource(bus, dev, res, size, min, IORESOURCE_PREFETCH, i) < 0) {
+		/*
+		 * That failed.
+		 *
+		 * But a prefetching area can handle a non-prefetching
+		 * window (it will just not perform as well).
+		 */
+		if (!(res->flags & IORESOURCE_PREFETCH) || pci_assign_bus_resource(bus, dev, res, size, min, 0, i) < 0) {
+			printk(KERN_ERR "PCI: Failed to allocate resource %d(%lx-%lx) for %s\n",
+			       i, res->start, res->end, dev->slot_name);
+			return -EBUSY;
+		}
 	}
 
-	/*
-	 * If we didn't find a better match, we can put any memory resource
-	 * in a non-prefetchable window.  If this resource is 32 bits and
-	 * non-prefetchable, the first call already tried the only possibility
-	 * so we don't need to try again.
-	 */
-	if (res->flags & (IORESOURCE_PREFETCH | IORESOURCE_MEM_64))
-		ret = pci_bus_alloc_resource(bus, res, size, align, min, 0,
-					     pcibios_align_resource, dev);
-
-	return ret;
-}
-
-static int _pci_assign_resource(struct pci_dev *dev, int resno,
-				resource_size_t size, resource_size_t min_align)
-{
-	struct pci_bus *bus;
-	int ret;
-
-	bus = dev->bus;
-	while ((ret = __pci_assign_resource(bus, dev, resno, size, min_align))) {
-		if (!bus->parent || !bus->self->transparent)
-			break;
-		bus = bus->parent;
-	}
-
-	return ret;
-}
-
-int pci_assign_resource(struct pci_dev *dev, int resno)
-{
-	struct resource *res = dev->resource + resno;
-	resource_size_t align, size;
-	int ret;
-
-	if (res->flags & IORESOURCE_PCI_FIXED)
-		return 0;
-
-	res->flags |= IORESOURCE_UNSET;
-	align = pci_resource_alignment(dev, res);
-	if (!align) {
-		dev_info(&dev->dev, "BAR %d: can't assign %pR (bogus alignment)\n",
-			 resno, res);
-		return -EINVAL;
-	}
-
-	size = resource_size(res);
-	ret = _pci_assign_resource(dev, resno, size, align);
-
-	/*
-	 * If we failed to assign anything, let's try the address
-	 * where firmware left it.  That at least has a chance of
-	 * working, which is better than just leaving it disabled.
-	 */
-	if (ret < 0) {
-		dev_info(&dev->dev, "BAR %d: no space for %pR\n", resno, res);
-		ret = pci_revert_fw_address(res, dev, resno, size);
-	}
-
-	if (ret < 0) {
-		dev_info(&dev->dev, "BAR %d: failed to assign %pR\n", resno,
-			 res);
-		return ret;
-	}
-
-	res->flags &= ~IORESOURCE_UNSET;
-	res->flags &= ~IORESOURCE_STARTALIGN;
-	dev_info(&dev->dev, "BAR %d: assigned %pR\n", resno, res);
-	if (resno < PCI_BRIDGE_RESOURCES)
-		pci_update_resource(dev, resno);
-
-	return 0;
-}
-EXPORT_SYMBOL(pci_assign_resource);
-
-int pci_reassign_resource(struct pci_dev *dev, int resno, resource_size_t addsize,
-			resource_size_t min_align)
-{
-	struct resource *res = dev->resource + resno;
-	unsigned long flags;
-	resource_size_t new_size;
-	int ret;
-
-	if (res->flags & IORESOURCE_PCI_FIXED)
-		return 0;
-
-	flags = res->flags;
-	res->flags |= IORESOURCE_UNSET;
-	if (!res->parent) {
-		dev_info(&dev->dev, "BAR %d: can't reassign an unassigned resource %pR\n",
-			 resno, res);
-		return -EINVAL;
-	}
-
-	/* already aligned with min_align */
-	new_size = resource_size(res) + addsize;
-	ret = _pci_assign_resource(dev, resno, new_size, min_align);
-	if (ret) {
-		res->flags = flags;
-		dev_info(&dev->dev, "BAR %d: %pR (failed to expand by %#llx)\n",
-			 resno, res, (unsigned long long) addsize);
-		return ret;
-	}
-
-	res->flags &= ~IORESOURCE_UNSET;
-	res->flags &= ~IORESOURCE_STARTALIGN;
-	dev_info(&dev->dev, "BAR %d: reassigned %pR (expanded by %#llx)\n",
-		 resno, res, (unsigned long long) addsize);
-	if (resno < PCI_BRIDGE_RESOURCES)
-		pci_update_resource(dev, resno);
+	DBGC((KERN_ERR "  got res[%lx:%lx] for resource %d of %s\n", res->start,
+						res->end, i, dev->name));
 
 	return 0;
 }
 
-int pci_enable_resources(struct pci_dev *dev, int mask)
+/* Sort resources of a given type by alignment */
+void __init
+pdev_sort_resources(struct pci_dev *dev,
+		    struct resource_list *head, u32 type_mask)
 {
-	u16 cmd, old_cmd;
 	int i;
-	struct resource *r;
-
-	pci_read_config_word(dev, PCI_COMMAND, &cmd);
-	old_cmd = cmd;
 
 	for (i = 0; i < PCI_NUM_RESOURCES; i++) {
-		if (!(mask & (1 << i)))
+		struct resource *r;
+		struct resource_list *list, *tmp;
+		unsigned long r_size;
+
+		/* PCI-PCI bridges may have I/O ports or
+		   memory on the primary bus */
+		if (dev->class >> 8 == PCI_CLASS_BRIDGE_PCI &&
+						i >= PCI_BRIDGE_RESOURCES)
 			continue;
 
 		r = &dev->resource[i];
-
-		if (!(r->flags & (IORESOURCE_IO | IORESOURCE_MEM)))
+		r_size = r->end - r->start;
+		
+		if (!(r->flags & type_mask) || r->parent)
 			continue;
-		if ((i == PCI_ROM_RESOURCE) &&
-				(!(r->flags & IORESOURCE_ROM_ENABLE)))
+		if (!r_size) {
+			printk(KERN_WARNING "PCI: Ignore bogus resource %d "
+					 "[%lx:%lx] of %s\n",
+					  i, r->start, r->end, dev->name);
 			continue;
-
-		if (r->flags & IORESOURCE_UNSET) {
-			dev_err(&dev->dev, "can't enable device: BAR %d %pR not assigned\n",
-				i, r);
-			return -EINVAL;
 		}
+		for (list = head; ; list = list->next) {
+			unsigned long size = 0;
+			struct resource_list *ln = list->next;
 
-		if (!r->parent) {
-			dev_err(&dev->dev, "can't enable device: BAR %d %pR not claimed\n",
-				i, r);
-			return -EINVAL;
+			if (ln)
+				size = ln->res->end - ln->res->start;
+			if (r_size > size) {
+				tmp = kmalloc(sizeof(*tmp), GFP_KERNEL);
+				if (!tmp) {
+					printk(KERN_ERR "pdev_sort_resources(): kmalloc() failed!\n");
+					continue;
+				}
+				tmp->next = ln;
+				tmp->res = r;
+				tmp->dev = dev;
+				list->next = tmp;
+				break;
+			}
 		}
+	}
+}
 
-		if (r->flags & IORESOURCE_IO)
+void __init
+pdev_enable_device(struct pci_dev *dev)
+{
+	u32 reg;
+	u16 cmd;
+	int i;
+
+	DBGC((KERN_ERR "PCI enable device: (%s)\n", dev->name));
+
+	pci_read_config_word(dev, PCI_COMMAND, &cmd);
+
+	for (i = 0; i < PCI_NUM_RESOURCES; i++) {
+		struct resource *res = &dev->resource[i];
+
+		if (res->flags & IORESOURCE_IO)
 			cmd |= PCI_COMMAND_IO;
-		if (r->flags & IORESOURCE_MEM)
+		else if (res->flags & IORESOURCE_MEM)
 			cmd |= PCI_COMMAND_MEMORY;
 	}
 
-	if (cmd != old_cmd) {
-		dev_info(&dev->dev, "enabling device (%04x -> %04x)\n",
-			 old_cmd, cmd);
-		pci_write_config_word(dev, PCI_COMMAND, cmd);
+	/* Special case, disable the ROM.  Several devices act funny
+	   (ie. do not respond to memory space writes) when it is left
+	   enabled.  A good example are QlogicISP adapters.  */
+
+	if (dev->rom_base_reg) {
+		pci_read_config_dword(dev, dev->rom_base_reg, &reg);
+		reg &= ~PCI_ROM_ADDRESS_ENABLE;
+		pci_write_config_dword(dev, dev->rom_base_reg, reg);
+		dev->resource[PCI_ROM_RESOURCE].flags &= ~PCI_ROM_ADDRESS_ENABLE;
 	}
-	return 0;
+
+	/* All of these (may) have I/O scattered all around and may not
+	   use I/O base address registers at all.  So we just have to
+	   always enable IO to these devices.  */
+	if ((dev->class >> 8) == PCI_CLASS_NOT_DEFINED
+	    || (dev->class >> 8) == PCI_CLASS_NOT_DEFINED_VGA
+	    || (dev->class >> 8) == PCI_CLASS_STORAGE_IDE
+	    || (dev->class >> 16) == PCI_BASE_CLASS_DISPLAY) {
+		cmd |= PCI_COMMAND_IO;
+	}
+
+	/* ??? Always turn on bus mastering.  If the device doesn't support
+	   it, the bit will go into the bucket. */
+	cmd |= PCI_COMMAND_MASTER;
+
+	/* Set the cache line and default latency (32).  */
+	pci_write_config_word(dev, PCI_CACHE_LINE_SIZE,
+			(32 << 8) | (L1_CACHE_BYTES / sizeof(u32)));
+
+	/* Enable the appropriate bits in the PCI command register.  */
+	pci_write_config_word(dev, PCI_COMMAND, cmd);
+
+	DBGC((KERN_ERR "  cmd reg 0x%x\n", cmd));
 }

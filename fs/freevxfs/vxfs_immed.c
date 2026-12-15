@@ -27,6 +27,8 @@
  * SUCH DAMAGE.
  */
 
+#ident "$Id: vxfs_immed.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - support for 'immed' inodes.
  */
@@ -34,18 +36,73 @@
 #include <linux/pagemap.h>
 
 #include "vxfs.h"
-#include "vxfs_extern.h"
 #include "vxfs_inode.h"
 
+
+static int	vxfs_immed_readlink(struct dentry *, char *, int);
+static int	vxfs_immed_follow_link(struct dentry *, struct nameidata *);
 
 static int	vxfs_immed_readpage(struct file *, struct page *);
 
 /*
- * Address space operations for immed files and directories.
+ * Inode operations for immed symlinks.
+ *
+ * Unliked all other operations we do not go through the pagecache,
+ * but do all work directly on the inode.
  */
-const struct address_space_operations vxfs_immed_aops = {
+struct inode_operations vxfs_immed_symlink_iops = {
+	.readlink =		vxfs_immed_readlink,
+	.follow_link =		vxfs_immed_follow_link,
+};
+
+/*
+ * Adress space operations for immed files and directories.
+ */
+struct address_space_operations vxfs_immed_aops = {
 	.readpage =		vxfs_immed_readpage,
 };
+
+
+/**
+ * vxfs_immed_readlink - read immed symlink
+ * @dp:		dentry for the link
+ * @bp:		output buffer
+ * @buflen:	length of @bp
+ *
+ * Description:
+ *   vxfs_immed_readlink calls vfs_readlink to read the link
+ *   described by @dp into userspace.
+ *
+ * Returns:
+ *   Number of bytes successfully copied to userspace.
+ */
+static int
+vxfs_immed_readlink(struct dentry *dp, char *bp, int buflen)
+{
+	struct vxfs_inode_info		*vip = VXFS_INO(dp->d_inode);
+
+	return (vfs_readlink(dp, bp, buflen, vip->vii_immed.vi_immed));
+}
+
+/**
+ * vxfs_immed_follow_link - follow immed symlink
+ * @dp:		dentry for the link
+ * @np:		pathname lookup data for the current path walk
+ *
+ * Description:
+ *   vxfs_immed_follow_link restarts the pathname lookup with
+ *   the data obtained from @dp.
+ *
+ * Returns:
+ *   Zero on success, else a negative error code.
+ */
+static int
+vxfs_immed_follow_link(struct dentry *dp, struct nameidata *np)
+{
+	struct vxfs_inode_info		*vip = VXFS_INO(dp->d_inode);
+
+	return (vfs_follow_link(np, vip->vii_immed.vi_immed));
+}
 
 /**
  * vxfs_immed_readpage - read part of an immed inode into pagecache
@@ -66,16 +123,16 @@ static int
 vxfs_immed_readpage(struct file *fp, struct page *pp)
 {
 	struct vxfs_inode_info	*vip = VXFS_INO(pp->mapping->host);
-	u_int64_t	offset = (u_int64_t)pp->index << PAGE_SHIFT;
-	caddr_t		kaddr;
+	u_int64_t		offset = pp->index << PAGE_CACHE_SHIFT;
+	caddr_t			kaddr;
 
 	kaddr = kmap(pp);
-	memcpy(kaddr, vip->vii_immed.vi_immed + offset, PAGE_SIZE);
+	memcpy(kaddr, vip->vii_immed.vi_immed + offset, PAGE_CACHE_SIZE);
 	kunmap(pp);
 	
 	flush_dcache_page(pp);
 	SetPageUptodate(pp);
-        unlock_page(pp);
+        UnlockPage(pp);
 
 	return 0;
 }

@@ -1,14 +1,14 @@
-/*
+/* $Id: strncpy_user.S,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
+ *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1996, 1999 by Ralf Baechle
- * Copyright (C) 2011 MIPS Technologies, Inc.
+ * Copyright (c) 1996, 1999 by Ralf Baechle
  */
 #include <linux/errno.h>
 #include <asm/asm.h>
-#include <asm/asm-offsets.h>
+#include <asm/offset.h>
 #include <asm/regdef.h>
 
 #define EX(insn,reg,addr,handler)			\
@@ -24,61 +24,36 @@
 
 /*
  * Ugly special case have to check: we might get passed a user space
- * pointer which wraps into the kernel space.  We don't deal with that.	 If
+ * pointer which wraps into the kernel space.  We don't deal with that.  If
  * it happens at most some bytes of the exceptions handlers will be copied.
  */
 
-	.macro __BUILD_STRNCPY_ASM func
-LEAF(__strncpy_from_\func\()_asm)
-	LONG_L		v0, TI_ADDR_LIMIT($28)	# pointer ok?
-	and		v0, a1
-	bnez		v0, .Lfault\@
+LEAF(__strncpy_from_user_asm)
+	lw	v0, THREAD_CURDS($28)	# pointer ok?
+	and	v0, a1
+	bltz	v0, fault
 
-FEXPORT(__strncpy_from_\func\()_nocheck_asm)
-	move		t0, zero
-	move		v1, a1
-.ifeqs "\func","kernel"
-1:	EX(lbu, v0, (v1), .Lfault\@)
-.else
-1:	EX(lbue, v0, (v1), .Lfault\@)
-.endif
-	PTR_ADDIU	v1, 1
-	R10KCBARRIER(0(ra))
-	sb		v0, (a0)
-	beqz		v0, 2f
-	PTR_ADDIU	t0, 1
-	PTR_ADDIU	a0, 1
-	bne		t0, a2, 1b
-2:	PTR_ADDU	v0, a1, t0
-	xor		v0, a1
-	bltz		v0, .Lfault\@
-	move		v0, t0
-	jr		ra			# return n
-	END(__strncpy_from_\func\()_asm)
+EXPORT(__strncpy_from_user_nocheck_asm)
+	move	v0, zero
+	move	v1, a1
+	.set	noreorder
+1:	EX(lbu,	 t0, (v1), fault)
+	addiu	v1, v1, 1
+	beqz	t0, 2f
+	 sb	t0, (a0)
+	addiu	v0, 1
+	bne	v0, a2, 1b
+	 addiu	a0, 1
+	.set	reorder
+2:	addu	t0, a1, v0
+	xor	t0, a1
+	bltz	t0, fault
+	jr	ra				# return n
+	END(__strncpy_from_user_asm)
 
-.Lfault\@:
-	li		v0, -EFAULT
-	jr		ra
+fault:	li	v0, -EFAULT
+	jr	ra
 
-	.section	__ex_table,"a"
-	PTR		1b, .Lfault\@
+	.section __ex_table,"a"
+	PTR	1b, fault
 	.previous
-
-	.endm
-
-#ifndef CONFIG_EVA
-	/* Set aliases */
-	.global __strncpy_from_user_asm
-	.global __strncpy_from_user_nocheck_asm
-	.set __strncpy_from_user_asm, __strncpy_from_kernel_asm
-	.set __strncpy_from_user_nocheck_asm, __strncpy_from_kernel_nocheck_asm
-#endif
-
-__BUILD_STRNCPY_ASM kernel
-
-#ifdef CONFIG_EVA
-	.set push
-	.set eva
-__BUILD_STRNCPY_ASM user
-	.set pop
-#endif

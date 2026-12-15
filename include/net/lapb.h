@@ -78,9 +78,9 @@ struct lapb_frame {
 /*
  *	The per LAPB connection control structure.
  */
-struct lapb_cb {
-	struct list_head	node;
-	struct net_device	*dev;
+typedef struct lapb_cb {
+	struct lapb_cb		*next;
+	void			*token;
 
 	/* Link status fields */
 	unsigned int		mode;
@@ -95,50 +95,48 @@ struct lapb_cb {
 	struct sk_buff_head	write_queue;
 	struct sk_buff_head	ack_queue;
 	unsigned char		window;
-	const struct lapb_register_struct *callbacks;
+	struct lapb_register_struct callbacks;
 
 	/* FRMR control information */
 	struct lapb_frame	frmr_data;
 	unsigned char		frmr_type;
-
-	atomic_t		refcnt;
-};
+} lapb_cb;
 
 /* lapb_iface.c */
-void lapb_connect_confirmation(struct lapb_cb *lapb, int);
-void lapb_connect_indication(struct lapb_cb *lapb, int);
-void lapb_disconnect_confirmation(struct lapb_cb *lapb, int);
-void lapb_disconnect_indication(struct lapb_cb *lapb, int);
-int lapb_data_indication(struct lapb_cb *lapb, struct sk_buff *);
-int lapb_data_transmit(struct lapb_cb *lapb, struct sk_buff *);
+extern void lapb_connect_confirmation(lapb_cb *, int);
+extern void lapb_connect_indication(lapb_cb *, int);
+extern void lapb_disconnect_confirmation(lapb_cb *, int);
+extern void lapb_disconnect_indication(lapb_cb *, int);
+extern int  lapb_data_indication(lapb_cb *, struct sk_buff *);
+extern int  lapb_data_transmit(lapb_cb *, struct sk_buff *);
 
 /* lapb_in.c */
-void lapb_data_input(struct lapb_cb *lapb, struct sk_buff *);
+extern void lapb_data_input(lapb_cb *, struct sk_buff *);
 
 /* lapb_out.c */
-void lapb_kick(struct lapb_cb *lapb);
-void lapb_transmit_buffer(struct lapb_cb *lapb, struct sk_buff *, int);
-void lapb_establish_data_link(struct lapb_cb *lapb);
-void lapb_enquiry_response(struct lapb_cb *lapb);
-void lapb_timeout_response(struct lapb_cb *lapb);
-void lapb_check_iframes_acked(struct lapb_cb *lapb, unsigned short);
-void lapb_check_need_response(struct lapb_cb *lapb, int, int);
+extern void lapb_kick(lapb_cb *);
+extern void lapb_transmit_buffer(lapb_cb *, struct sk_buff *, int);
+extern void lapb_establish_data_link(lapb_cb *);
+extern void lapb_enquiry_response(lapb_cb *);
+extern void lapb_timeout_response(lapb_cb *);
+extern void lapb_check_iframes_acked(lapb_cb *, unsigned short);
+extern void lapb_check_need_response(lapb_cb *, int, int);
 
 /* lapb_subr.c */
-void lapb_clear_queues(struct lapb_cb *lapb);
-void lapb_frames_acked(struct lapb_cb *lapb, unsigned short);
-void lapb_requeue_frames(struct lapb_cb *lapb);
-int lapb_validate_nr(struct lapb_cb *lapb, unsigned short);
-int lapb_decode(struct lapb_cb *lapb, struct sk_buff *, struct lapb_frame *);
-void lapb_send_control(struct lapb_cb *lapb, int, int, int);
-void lapb_transmit_frmr(struct lapb_cb *lapb);
+extern void lapb_clear_queues(lapb_cb *);
+extern void lapb_frames_acked(lapb_cb *, unsigned short);
+extern void lapb_requeue_frames(lapb_cb *);
+extern int  lapb_validate_nr(lapb_cb *, unsigned short);
+extern void lapb_decode(lapb_cb *, struct sk_buff *, struct lapb_frame *);
+extern void lapb_send_control(lapb_cb *, int, int, int);
+extern void lapb_transmit_frmr(lapb_cb *);
 
 /* lapb_timer.c */
-void lapb_start_t1timer(struct lapb_cb *lapb);
-void lapb_start_t2timer(struct lapb_cb *lapb);
-void lapb_stop_t1timer(struct lapb_cb *lapb);
-void lapb_stop_t2timer(struct lapb_cb *lapb);
-int lapb_t1timer_running(struct lapb_cb *lapb);
+extern void lapb_start_t1timer(lapb_cb *);
+extern void lapb_start_t2timer(lapb_cb *);
+extern void lapb_stop_t1timer(lapb_cb *);
+extern void lapb_stop_t2timer(lapb_cb *);
+extern int  lapb_t1timer_running(lapb_cb *);
 
 /*
  * Debug levels.
@@ -148,11 +146,5 @@ int lapb_t1timer_running(struct lapb_cb *lapb);
  *	3 = Hex dumps, Packets I/O and State Changes.
  */
 #define	LAPB_DEBUG	0
-
-#define lapb_dbg(level, fmt, ...)			\
-do {							\
-	if (level < LAPB_DEBUG)				\
-		pr_debug(fmt, ##__VA_ARGS__);		\
-} while (0)
 
 #endif

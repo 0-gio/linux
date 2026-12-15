@@ -34,19 +34,16 @@
  *              HP 6020 writers now supported.
  */
 
-#include <linux/cdrom.h>
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/string.h>
-#include <linux/bcd.h>
-#include <linux/blkdev.h>
-#include <linux/slab.h>
 
-#include <scsi/scsi.h>
-#include <scsi/scsi_cmnd.h>
-#include <scsi/scsi_device.h>
-#include <scsi/scsi_host.h>
+#include <linux/blk.h>
+#include "scsi.h"
+#include "hosts.h"
 #include <scsi/scsi_ioctl.h>
 
+#include <linux/cdrom.h>
 #include "sr.h"
 
 #if 0
@@ -61,27 +58,27 @@
 #define VENDOR_TOSHIBA         3
 #define VENDOR_WRITER          4	/* pre-scsi3 writers */
 
-#define VENDOR_TIMEOUT	30*HZ
+#define VENDOR_ID (scsi_CDs[minor].vendor)
 
-void sr_vendor_init(Scsi_CD *cd)
+void sr_vendor_init(int minor)
 {
 #ifndef CONFIG_BLK_DEV_SR_VENDOR
-	cd->vendor = VENDOR_SCSI3;
+	VENDOR_ID = VENDOR_SCSI3;
 #else
-	const char *vendor = cd->device->vendor;
-	const char *model = cd->device->model;
-	
+	char *vendor = scsi_CDs[minor].device->vendor;
+	char *model = scsi_CDs[minor].device->model;
+
 	/* default */
-	cd->vendor = VENDOR_SCSI3;
-	if (cd->readcd_known)
+	VENDOR_ID = VENDOR_SCSI3;
+	if (scsi_CDs[minor].readcd_known)
 		/* this is true for scsi3/mmc drives - no more checks */
 		return;
 
-	if (cd->device->type == TYPE_WORM) {
-		cd->vendor = VENDOR_WRITER;
+	if (scsi_CDs[minor].device->type == TYPE_WORM) {
+		VENDOR_ID = VENDOR_WRITER;
 
 	} else if (!strncmp(vendor, "NEC", 3)) {
-		cd->vendor = VENDOR_NEC;
+		VENDOR_ID = VENDOR_NEC;
 		if (!strncmp(model, "CD-ROM DRIVE:25", 15) ||
 		    !strncmp(model, "CD-ROM DRIVE:36", 15) ||
 		    !strncmp(model, "CD-ROM DRIVE:83", 15) ||
@@ -93,10 +90,10 @@ void sr_vendor_init(Scsi_CD *cd)
 #endif
 		    )
 			/* these can't handle multisession, may hang */
-			cd->cdi.mask |= CDC_MULTI_SESSION;
+			scsi_CDs[minor].cdi.mask |= CDC_MULTI_SESSION;
 
 	} else if (!strncmp(vendor, "TOSHIBA", 7)) {
-		cd->vendor = VENDOR_TOSHIBA;
+		VENDOR_ID = VENDOR_TOSHIBA;
 
 	}
 #endif
@@ -106,67 +103,66 @@ void sr_vendor_init(Scsi_CD *cd)
 /* small handy function for switching block length using MODE SELECT,
  * used by sr_read_sector() */
 
-int sr_set_blocklength(Scsi_CD *cd, int blocklength)
+int sr_set_blocklength(int minor, int blocklength)
 {
 	unsigned char *buffer;	/* the buffer for the ioctl */
-	struct packet_command cgc;
+	unsigned char cmd[MAX_COMMAND_SIZE];	/* the scsi-command */
 	struct ccs_modesel_head *modesel;
 	int rc, density = 0;
 
 #ifdef CONFIG_BLK_DEV_SR_VENDOR
-	if (cd->vendor == VENDOR_TOSHIBA)
+	if (VENDOR_ID == VENDOR_TOSHIBA)
 		density = (blocklength > 2048) ? 0x81 : 0x83;
 #endif
 
-	buffer = kmalloc(512, GFP_KERNEL);
+	buffer = (unsigned char *) scsi_malloc(512);
 	if (!buffer)
 		return -ENOMEM;
 
 #ifdef DEBUG
-	sr_printk(KERN_INFO, cd, "MODE SELECT 0x%x/%d\n", density, blocklength);
+	printk("sr%d: MODE SELECT 0x%x/%d\n", minor, density, blocklength);
 #endif
-	memset(&cgc, 0, sizeof(struct packet_command));
-	cgc.cmd[0] = MODE_SELECT;
-	cgc.cmd[1] = (1 << 4);
-	cgc.cmd[4] = 12;
+	memset(cmd, 0, MAX_COMMAND_SIZE);
+	cmd[0] = MODE_SELECT;
+	cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+	         (scsi_CDs[minor].device->lun << 5) : 0;
+	cmd[1] |= (1 << 4);
+	cmd[4] = 12;
 	modesel = (struct ccs_modesel_head *) buffer;
 	memset(modesel, 0, sizeof(*modesel));
 	modesel->block_desc_length = 0x08;
 	modesel->density = density;
 	modesel->block_length_med = (blocklength >> 8) & 0xff;
 	modesel->block_length_lo = blocklength & 0xff;
-	cgc.buffer = buffer;
-	cgc.buflen = sizeof(*modesel);
-	cgc.data_direction = DMA_TO_DEVICE;
-	cgc.timeout = VENDOR_TIMEOUT;
-	if (0 == (rc = sr_do_ioctl(cd, &cgc))) {
-		cd->device->sector_size = blocklength;
+	if (0 == (rc = sr_do_ioctl(minor, cmd, buffer, sizeof(*modesel), 0, SCSI_DATA_WRITE, NULL))) {
+		scsi_CDs[minor].device->sector_size = blocklength;
 	}
 #ifdef DEBUG
 	else
-		sr_printk(KERN_INFO, cd,
-			  "switching blocklength to %d bytes failed\n",
-			  blocklength);
+		printk("sr%d: switching blocklength to %d bytes failed\n",
+		       minor, blocklength);
 #endif
-	kfree(buffer);
+	scsi_free(buffer, 512);
 	return rc;
 }
 
 /* This function gets called after a media change. Checks if the CD is
    multisession, asks for offset etc. */
 
+#define BCD_TO_BIN(x)    ((((int)x & 0xf0) >> 4)*10 + ((int)x & 0x0f))
+
 int sr_cd_check(struct cdrom_device_info *cdi)
 {
-	Scsi_CD *cd = cdi->handle;
 	unsigned long sector;
 	unsigned char *buffer;	/* the buffer for the ioctl */
-	struct packet_command cgc;
-	int rc, no_multi;
+	unsigned char cmd[MAX_COMMAND_SIZE];	/* the scsi-command */
+	int rc, no_multi, minor;
 
-	if (cd->cdi.mask & CDC_MULTI_SESSION)
+	minor = MINOR(cdi->dev);
+	if (scsi_CDs[minor].cdi.mask & CDC_MULTI_SESSION)
 		return 0;
 
-	buffer = kmalloc(512, GFP_KERNEL);
+	buffer = (unsigned char *) scsi_malloc(512);
 	if (!buffer)
 		return -ENOMEM;
 
@@ -174,25 +170,21 @@ int sr_cd_check(struct cdrom_device_info *cdi)
 	no_multi = 0;		/* flag: the drive can't handle multisession */
 	rc = 0;
 
-	memset(&cgc, 0, sizeof(struct packet_command));
-
-	switch (cd->vendor) {
+	switch (VENDOR_ID) {
 
 	case VENDOR_SCSI3:
-		cgc.cmd[0] = READ_TOC;
-		cgc.cmd[8] = 12;
-		cgc.cmd[9] = 0x40;
-		cgc.buffer = buffer;
-		cgc.buflen = 12;
-		cgc.quiet = 1;
-		cgc.data_direction = DMA_FROM_DEVICE;
-		cgc.timeout = VENDOR_TIMEOUT;
-		rc = sr_do_ioctl(cd, &cgc);
+		memset(cmd, 0, MAX_COMMAND_SIZE);
+		cmd[0] = READ_TOC;
+		cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+		         (scsi_CDs[minor].device->lun << 5) : 0;
+		cmd[8] = 12;
+		cmd[9] = 0x40;
+		rc = sr_do_ioctl(minor, cmd, buffer, 12, 1, SCSI_DATA_READ, NULL);
 		if (rc != 0)
 			break;
 		if ((buffer[0] << 8) + buffer[1] < 0x0a) {
-			sr_printk(KERN_INFO, cd, "Hmm, seems the drive "
-			   "doesn't support multisession CD's\n");
+			printk(KERN_INFO "sr%d: Hmm, seems the drive "
+			   "doesn't support multisession CD's\n", minor);
 			no_multi = 1;
 			break;
 		}
@@ -207,27 +199,24 @@ int sr_cd_check(struct cdrom_device_info *cdi)
 #ifdef CONFIG_BLK_DEV_SR_VENDOR
 	case VENDOR_NEC:{
 			unsigned long min, sec, frame;
-			cgc.cmd[0] = 0xde;
-			cgc.cmd[1] = 0x03;
-			cgc.cmd[2] = 0xb0;
-			cgc.buffer = buffer;
-			cgc.buflen = 0x16;
-			cgc.quiet = 1;
-			cgc.data_direction = DMA_FROM_DEVICE;
-			cgc.timeout = VENDOR_TIMEOUT;
-			rc = sr_do_ioctl(cd, &cgc);
+			memset(cmd, 0, MAX_COMMAND_SIZE);
+			cmd[0] = 0xde;
+			cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+			         (scsi_CDs[minor].device->lun << 5) : 0;
+			cmd[1] |= 0x03;
+			cmd[2] = 0xb0;
+			rc = sr_do_ioctl(minor, cmd, buffer, 0x16, 1, SCSI_DATA_READ, NULL);
 			if (rc != 0)
 				break;
 			if (buffer[14] != 0 && buffer[14] != 0xb0) {
-				sr_printk(KERN_INFO, cd, "Hmm, seems the cdrom "
-					  "doesn't support multisession CD's\n");
-
+				printk(KERN_INFO "sr%d: Hmm, seems the cdrom "
+				       "doesn't support multisession CD's\n", minor);
 				no_multi = 1;
 				break;
 			}
-			min = bcd2bin(buffer[15]);
-			sec = bcd2bin(buffer[16]);
-			frame = bcd2bin(buffer[17]);
+			min = BCD_TO_BIN(buffer[15]);
+			sec = BCD_TO_BIN(buffer[16]);
+			frame = BCD_TO_BIN(buffer[17]);
 			sector = min * CD_SECS * CD_FRAMES + sec * CD_FRAMES + frame;
 			break;
 		}
@@ -237,60 +226,53 @@ int sr_cd_check(struct cdrom_device_info *cdi)
 
 			/* we request some disc information (is it a XA-CD ?,
 			 * where starts the last session ?) */
-			cgc.cmd[0] = 0xc7;
-			cgc.cmd[1] = 0x03;
-			cgc.buffer = buffer;
-			cgc.buflen = 4;
-			cgc.quiet = 1;
-			cgc.data_direction = DMA_FROM_DEVICE;
-			cgc.timeout = VENDOR_TIMEOUT;
-			rc = sr_do_ioctl(cd, &cgc);
+			memset(cmd, 0, MAX_COMMAND_SIZE);
+			cmd[0] = 0xc7;
+			cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+			         (scsi_CDs[minor].device->lun << 5) : 0;
+			cmd[1] |= 0x03;
+			rc = sr_do_ioctl(minor, cmd, buffer, 4, 1, SCSI_DATA_READ, NULL);
 			if (rc == -EINVAL) {
-				sr_printk(KERN_INFO, cd, "Hmm, seems the drive "
-					  "doesn't support multisession CD's\n");
+				printk(KERN_INFO "sr%d: Hmm, seems the drive "
+				       "doesn't support multisession CD's\n", minor);
 				no_multi = 1;
 				break;
 			}
 			if (rc != 0)
 				break;
-			min = bcd2bin(buffer[1]);
-			sec = bcd2bin(buffer[2]);
-			frame = bcd2bin(buffer[3]);
+			min = BCD_TO_BIN(buffer[1]);
+			sec = BCD_TO_BIN(buffer[2]);
+			frame = BCD_TO_BIN(buffer[3]);
 			sector = min * CD_SECS * CD_FRAMES + sec * CD_FRAMES + frame;
 			if (sector)
 				sector -= CD_MSF_OFFSET;
-			sr_set_blocklength(cd, 2048);
+			sr_set_blocklength(minor, 2048);
 			break;
 		}
 
 	case VENDOR_WRITER:
-		cgc.cmd[0] = READ_TOC;
-		cgc.cmd[8] = 0x04;
-		cgc.cmd[9] = 0x40;
-		cgc.buffer = buffer;
-		cgc.buflen = 0x04;
-		cgc.quiet = 1;
-		cgc.data_direction = DMA_FROM_DEVICE;
-		cgc.timeout = VENDOR_TIMEOUT;
-		rc = sr_do_ioctl(cd, &cgc);
+		memset(cmd, 0, MAX_COMMAND_SIZE);
+		cmd[0] = READ_TOC;
+		cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+		         (scsi_CDs[minor].device->lun << 5) : 0;
+		cmd[8] = 0x04;
+		cmd[9] = 0x40;
+		rc = sr_do_ioctl(minor, cmd, buffer, 0x04, 1, SCSI_DATA_READ, NULL);
 		if (rc != 0) {
 			break;
 		}
 		if ((rc = buffer[2]) == 0) {
-			sr_printk(KERN_WARNING, cd,
-				  "No finished session\n");
+			printk(KERN_WARNING
+			       "sr%d: No finished session\n", minor);
 			break;
 		}
-		cgc.cmd[0] = READ_TOC;	/* Read TOC */
-		cgc.cmd[6] = rc & 0x7f;	/* number of last session */
-		cgc.cmd[8] = 0x0c;
-		cgc.cmd[9] = 0x40;
-		cgc.buffer = buffer;
-		cgc.buflen = 12;
-		cgc.quiet = 1;
-		cgc.data_direction = DMA_FROM_DEVICE;
-		cgc.timeout = VENDOR_TIMEOUT;
-		rc = sr_do_ioctl(cd, &cgc);
+		cmd[0] = READ_TOC;	/* Read TOC */
+		cmd[1] = (scsi_CDs[minor].device->scsi_level <= SCSI_2) ?
+		         (scsi_CDs[minor].device->lun << 5) : 0;
+		cmd[6] = rc & 0x7f;	/* number of last session */
+		cmd[8] = 0x0c;
+		cmd[9] = 0x40;
+		rc = sr_do_ioctl(minor, cmd, buffer, 12, 1, SCSI_DATA_READ, NULL);
 		if (rc != 0) {
 			break;
 		}
@@ -301,29 +283,29 @@ int sr_cd_check(struct cdrom_device_info *cdi)
 
 	default:
 		/* should not happen */
-		sr_printk(KERN_WARNING, cd,
-			  "unknown vendor code (%i), not initialized ?\n",
-			  cd->vendor);
+		printk(KERN_WARNING
+		   "sr%d: unknown vendor code (%i), not initialized ?\n",
+		       minor, VENDOR_ID);
 		sector = 0;
 		no_multi = 1;
 		break;
 	}
-	cd->ms_offset = sector;
-	cd->xa_flag = 0;
-	if (CDS_AUDIO != sr_disk_status(cdi) && 1 == sr_is_xa(cd))
-		cd->xa_flag = 1;
+	scsi_CDs[minor].ms_offset = sector;
+	scsi_CDs[minor].xa_flag = 0;
+	if (CDS_AUDIO != sr_disk_status(cdi) && 1 == sr_is_xa(minor))
+		scsi_CDs[minor].xa_flag = 1;
 
-	if (2048 != cd->device->sector_size) {
-		sr_set_blocklength(cd, 2048);
+	if (2048 != scsi_CDs[minor].device->sector_size) {
+		sr_set_blocklength(minor, 2048);
 	}
 	if (no_multi)
 		cdi->mask |= CDC_MULTI_SESSION;
 
 #ifdef DEBUG
 	if (sector)
-		sr_printk(KERN_DEBUG, cd, "multisession offset=%lu\n",
-			  sector);
+		printk(KERN_DEBUG "sr%d: multisession offset=%lu\n",
+		       minor, sector);
 #endif
-	kfree(buffer);
+	scsi_free(buffer, 512);
 	return rc;
 }

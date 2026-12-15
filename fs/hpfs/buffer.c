@@ -5,64 +5,116 @@
  *
  *  general buffer i/o
  */
-#include <linux/sched.h>
-#include <linux/slab.h>
-#include <linux/blkdev.h>
+
+#include <linux/string.h>
 #include "hpfs_fn.h"
 
-secno hpfs_search_hotfix_map(struct super_block *s, secno sec)
+void hpfs_lock_creation(struct super_block *s)
 {
-	unsigned i;
-	struct hpfs_sb_info *sbi = hpfs_sb(s);
-	for (i = 0; unlikely(i < sbi->n_hotfixes); i++) {
-		if (sbi->hotfix_from[i] == sec) {
-			return sbi->hotfix_to[i];
-		}
-	}
-	return sec;
+#ifdef DEBUG_LOCKS
+	printk("lock creation\n");
+#endif
+	while (s->s_hpfs_creation_de_lock) sleep_on(&s->s_hpfs_creation_de);
+	s->s_hpfs_creation_de_lock = 1;
 }
 
-unsigned hpfs_search_hotfix_map_for_range(struct super_block *s, secno sec, unsigned n)
+void hpfs_unlock_creation(struct super_block *s)
 {
-	unsigned i;
-	struct hpfs_sb_info *sbi = hpfs_sb(s);
-	for (i = 0; unlikely(i < sbi->n_hotfixes); i++) {
-		if (sbi->hotfix_from[i] >= sec && sbi->hotfix_from[i] < sec + n) {
-			n = sbi->hotfix_from[i] - sec;
-		}
-	}
-	return n;
+#ifdef DEBUG_LOCKS
+	printk("unlock creation\n");
+#endif
+	s->s_hpfs_creation_de_lock = 0;
+	wake_up(&s->s_hpfs_creation_de);
 }
 
-void hpfs_prefetch_sectors(struct super_block *s, unsigned secno, int n)
+void hpfs_lock_iget(struct super_block *s, int mode)
 {
-	struct buffer_head *bh;
-	struct blk_plug plug;
+#ifdef DEBUG_LOCKS
+	printk("lock iget\n");
+#endif
+	while (s->s_hpfs_rd_inode) sleep_on(&s->s_hpfs_iget_q);
+	s->s_hpfs_rd_inode = mode;
+}
 
-	if (n <= 0 || unlikely(secno >= hpfs_sb(s)->sb_fs_size))
-		return;
+void hpfs_unlock_iget(struct super_block *s)
+{
+#ifdef DEBUG_LOCKS
+	printk("unlock iget\n");
+#endif
+	s->s_hpfs_rd_inode = 0;
+	wake_up(&s->s_hpfs_iget_q);
+}
 
-	if (unlikely(hpfs_search_hotfix_map_for_range(s, secno, n) != n))
-		return;
+void hpfs_lock_inode(struct inode *i)
+{
+	if (i) down(&i->i_hpfs_sem);
+}
 
-	bh = sb_find_get_block(s, secno);
-	if (bh) {
-		if (buffer_uptodate(bh)) {
-			brelse(bh);
-			return;
-		}
-		brelse(bh);
-	};
+void hpfs_unlock_inode(struct inode *i)
+{
+	if (i) up(&i->i_hpfs_sem);
+}
 
-	blk_start_plug(&plug);
-	while (n > 0) {
-		if (unlikely(secno >= hpfs_sb(s)->sb_fs_size))
-			break;
-		sb_breadahead(s, secno);
-		secno++;
-		n--;
-	}
-	blk_finish_plug(&plug);
+void hpfs_lock_2inodes(struct inode *i1, struct inode *i2)
+{
+	if (!i1) { if (i2) down(&i2->i_hpfs_sem); return; }
+	if (!i2) { if (i1) down(&i1->i_hpfs_sem); return; }
+	if (i1->i_ino < i2->i_ino) {
+		down(&i1->i_hpfs_sem);
+		down(&i2->i_hpfs_sem);
+	} else if (i1->i_ino > i2->i_ino) {
+		down(&i2->i_hpfs_sem);
+		down(&i1->i_hpfs_sem);
+	} else down(&i1->i_hpfs_sem);
+}
+
+void hpfs_unlock_2inodes(struct inode *i1, struct inode *i2)
+{
+	if (!i1) { if (i2) up(&i2->i_hpfs_sem); return; }
+	if (!i2) { if (i1) up(&i1->i_hpfs_sem); return; }
+	if (i1->i_ino < i2->i_ino) {
+		up(&i2->i_hpfs_sem);
+		up(&i1->i_hpfs_sem);
+	} else if (i1->i_ino > i2->i_ino) {
+		up(&i1->i_hpfs_sem);
+		up(&i2->i_hpfs_sem);
+	} else up(&i1->i_hpfs_sem);
+}
+
+void hpfs_lock_3inodes(struct inode *i1, struct inode *i2, struct inode *i3)
+{
+	if (!i1) { hpfs_lock_2inodes(i2, i3); return; }
+	if (!i2) { hpfs_lock_2inodes(i1, i3); return; }
+	if (!i3) { hpfs_lock_2inodes(i1, i2); return; }
+	if (i1->i_ino < i2->i_ino && i1->i_ino < i3->i_ino) {
+		down(&i1->i_hpfs_sem);
+		hpfs_lock_2inodes(i2, i3);
+	} else if (i2->i_ino < i1->i_ino && i2->i_ino < i3->i_ino) {
+		down(&i2->i_hpfs_sem);
+		hpfs_lock_2inodes(i1, i3);
+	} else if (i3->i_ino < i1->i_ino && i3->i_ino < i2->i_ino) {
+		down(&i3->i_hpfs_sem);
+		hpfs_lock_2inodes(i1, i2);
+	} else if (i1->i_ino != i2->i_ino) hpfs_lock_2inodes(i1, i2);
+	else hpfs_lock_2inodes(i1, i3);
+}
+		
+void hpfs_unlock_3inodes(struct inode *i1, struct inode *i2, struct inode *i3)
+{
+	if (!i1) { hpfs_unlock_2inodes(i2, i3); return; }
+	if (!i2) { hpfs_unlock_2inodes(i1, i3); return; }
+	if (!i3) { hpfs_unlock_2inodes(i1, i2); return; }
+	if (i1->i_ino < i2->i_ino && i1->i_ino < i3->i_ino) {
+		hpfs_unlock_2inodes(i2, i3);
+		up(&i1->i_hpfs_sem);
+	} else if (i2->i_ino < i1->i_ino && i2->i_ino < i3->i_ino) {
+		hpfs_unlock_2inodes(i1, i3);
+		up(&i2->i_hpfs_sem);
+	} else if (i3->i_ino < i1->i_ino && i3->i_ino < i2->i_ino) {
+		hpfs_unlock_2inodes(i1, i2);
+		up(&i3->i_hpfs_sem);
+	} else if (i1->i_ino != i2->i_ino) hpfs_unlock_2inodes(i1, i2);
+	else hpfs_unlock_2inodes(i1, i3);
 }
 
 /* Map a sector into a buffer and return pointers to it and to the buffer. */
@@ -70,19 +122,16 @@ void hpfs_prefetch_sectors(struct super_block *s, unsigned secno, int n)
 void *hpfs_map_sector(struct super_block *s, unsigned secno, struct buffer_head **bhp,
 		 int ahead)
 {
+	kdev_t dev = s->s_dev;
 	struct buffer_head *bh;
 
-	hpfs_lock_assert(s);
-
-	hpfs_prefetch_sectors(s, secno, ahead);
-
-	cond_resched();
-
-	*bhp = bh = sb_bread(s, hpfs_search_hotfix_map(s, secno));
+	if (!ahead || secno + ahead >= s->s_hpfs_fs_size)
+		*bhp = bh = bread(dev, secno, 512);
+	else *bhp = bh = bread(dev, secno, 512);
 	if (bh != NULL)
 		return bh->b_data;
 	else {
-		pr_err("%s(): read error\n", __func__);
+		printk("HPFS: hpfs_map_sector: read error\n");
 		return NULL;
 	}
 }
@@ -94,16 +143,12 @@ void *hpfs_get_sector(struct super_block *s, unsigned secno, struct buffer_head 
 	struct buffer_head *bh;
 	/*return hpfs_map_sector(s, secno, bhp, 0);*/
 
-	hpfs_lock_assert(s);
-
-	cond_resched();
-
-	if ((*bhp = bh = sb_getblk(s, hpfs_search_hotfix_map(s, secno))) != NULL) {
+	if ((*bhp = bh = getblk(s->s_dev, secno, 512)) != NULL) {
 		if (!buffer_uptodate(bh)) wait_on_buffer(bh);
-		set_buffer_uptodate(bh);
+		mark_buffer_uptodate(bh, 1);
 		return bh->b_data;
 	} else {
-		pr_err("%s(): getblk failed\n", __func__);
+		printk("HPFS: hpfs_get_sector: getblk failed\n");
 		return NULL;
 	}
 }
@@ -113,45 +158,45 @@ void *hpfs_get_sector(struct super_block *s, unsigned secno, struct buffer_head 
 void *hpfs_map_4sectors(struct super_block *s, unsigned secno, struct quad_buffer_head *qbh,
 		   int ahead)
 {
+	kdev_t dev = s->s_dev;
+	struct buffer_head *bh;
 	char *data;
 
-	hpfs_lock_assert(s);
-
-	cond_resched();
-
 	if (secno & 3) {
-		pr_err("%s(): unaligned read\n", __func__);
-		return NULL;
+		printk("HPFS: hpfs_map_4sectors: unaligned read\n");
+		return 0;
 	}
 
-	hpfs_prefetch_sectors(s, secno, 4 + ahead);
-
-	if (!hpfs_map_sector(s, secno + 0, &qbh->bh[0], 0)) goto bail0;
-	if (!hpfs_map_sector(s, secno + 1, &qbh->bh[1], 0)) goto bail1;
-	if (!hpfs_map_sector(s, secno + 2, &qbh->bh[2], 0)) goto bail2;
-	if (!hpfs_map_sector(s, secno + 3, &qbh->bh[3], 0)) goto bail3;
-
-	if (likely(qbh->bh[1]->b_data == qbh->bh[0]->b_data + 1 * 512) &&
-	    likely(qbh->bh[2]->b_data == qbh->bh[0]->b_data + 2 * 512) &&
-	    likely(qbh->bh[3]->b_data == qbh->bh[0]->b_data + 3 * 512)) {
-		return qbh->data = qbh->bh[0]->b_data;
-	}
-
-	qbh->data = data = kmalloc(2048, GFP_NOFS);
+	qbh->data = data = (char *)kmalloc(2048, GFP_KERNEL);
 	if (!data) {
-		pr_err("%s(): out of memory\n", __func__);
-		goto bail4;
+		printk("HPFS: hpfs_map_4sectors: out of memory\n");
+		goto bail;
 	}
 
-	memcpy(data + 0 * 512, qbh->bh[0]->b_data, 512);
-	memcpy(data + 1 * 512, qbh->bh[1]->b_data, 512);
-	memcpy(data + 2 * 512, qbh->bh[2]->b_data, 512);
-	memcpy(data + 3 * 512, qbh->bh[3]->b_data, 512);
+	if (!ahead || secno + 4 + ahead > s->s_hpfs_fs_size)
+		qbh->bh[0] = bh = bread(dev, secno, 512);
+	else qbh->bh[0] = bh = bread(dev, secno, 512);
+	if (!bh)
+		goto bail0;
+	memcpy(data, bh->b_data, 512);
+
+	qbh->bh[1] = bh = bread(dev, secno + 1, 512);
+	if (!bh)
+		goto bail1;
+	memcpy(data + 512, bh->b_data, 512);
+
+	qbh->bh[2] = bh = bread(dev, secno + 2, 512);
+	if (!bh)
+		goto bail2;
+	memcpy(data + 2 * 512, bh->b_data, 512);
+
+	qbh->bh[3] = bh = bread(dev, secno + 3, 512);
+	if (!bh)
+		goto bail3;
+	memcpy(data + 3 * 512, bh->b_data, 512);
 
 	return data;
 
- bail4:
-	brelse(qbh->bh[3]);
  bail3:
 	brelse(qbh->bh[2]);
  bail2:
@@ -159,6 +204,9 @@ void *hpfs_map_4sectors(struct super_block *s, unsigned secno, struct quad_buffe
  bail1:
 	brelse(qbh->bh[0]);
  bail0:
+	kfree(data);
+	printk("HPFS: hpfs_map_4sectors: read error\n");
+ bail:
 	return NULL;
 }
 
@@ -167,63 +215,50 @@ void *hpfs_map_4sectors(struct super_block *s, unsigned secno, struct quad_buffe
 void *hpfs_get_4sectors(struct super_block *s, unsigned secno,
                           struct quad_buffer_head *qbh)
 {
-	cond_resched();
-
-	hpfs_lock_assert(s);
-
 	if (secno & 3) {
-		pr_err("%s(): unaligned read\n", __func__);
+		printk("HPFS: hpfs_get_4sectors: unaligned read\n");
+		return 0;
+	}
+
+	/*return hpfs_map_4sectors(s, secno, qbh, 0);*/
+	if (!(qbh->data = kmalloc(2048, GFP_KERNEL))) {
+		printk("HPFS: hpfs_get_4sectors: out of memory\n");
 		return NULL;
 	}
-
-	if (!hpfs_get_sector(s, secno + 0, &qbh->bh[0])) goto bail0;
-	if (!hpfs_get_sector(s, secno + 1, &qbh->bh[1])) goto bail1;
-	if (!hpfs_get_sector(s, secno + 2, &qbh->bh[2])) goto bail2;
-	if (!hpfs_get_sector(s, secno + 3, &qbh->bh[3])) goto bail3;
-
-	if (likely(qbh->bh[1]->b_data == qbh->bh[0]->b_data + 1 * 512) &&
-	    likely(qbh->bh[2]->b_data == qbh->bh[0]->b_data + 2 * 512) &&
-	    likely(qbh->bh[3]->b_data == qbh->bh[0]->b_data + 3 * 512)) {
-		return qbh->data = qbh->bh[0]->b_data;
-	}
-
-	if (!(qbh->data = kmalloc(2048, GFP_NOFS))) {
-		pr_err("%s(): out of memory\n", __func__);
-		goto bail4;
-	}
+	if (!(hpfs_get_sector(s, secno, &qbh->bh[0]))) goto bail0;
+	if (!(hpfs_get_sector(s, secno + 1, &qbh->bh[1]))) goto bail1;
+	if (!(hpfs_get_sector(s, secno + 2, &qbh->bh[2]))) goto bail2;
+	if (!(hpfs_get_sector(s, secno + 3, &qbh->bh[3]))) goto bail3;
+	memcpy(qbh->data, qbh->bh[0]->b_data, 512);
+	memcpy(qbh->data + 512, qbh->bh[1]->b_data, 512);
+	memcpy(qbh->data + 2*512, qbh->bh[2]->b_data, 512);
+	memcpy(qbh->data + 3*512, qbh->bh[3]->b_data, 512);
 	return qbh->data;
 
-bail4:
-	brelse(qbh->bh[3]);
-bail3:
-	brelse(qbh->bh[2]);
-bail2:
-	brelse(qbh->bh[1]);
-bail1:
-	brelse(qbh->bh[0]);
-bail0:
+	bail3:	brelse(qbh->bh[2]);
+	bail2:	brelse(qbh->bh[1]);
+	bail1:	brelse(qbh->bh[0]);
+	bail0:
 	return NULL;
 }
 	
 
 void hpfs_brelse4(struct quad_buffer_head *qbh)
 {
-	if (unlikely(qbh->data != qbh->bh[0]->b_data))
-		kfree(qbh->data);
-	brelse(qbh->bh[0]);
-	brelse(qbh->bh[1]);
-	brelse(qbh->bh[2]);
 	brelse(qbh->bh[3]);
+	brelse(qbh->bh[2]);
+	brelse(qbh->bh[1]);
+	brelse(qbh->bh[0]);
+	kfree(qbh->data);
 }	
 
 void hpfs_mark_4buffers_dirty(struct quad_buffer_head *qbh)
 {
-	if (unlikely(qbh->data != qbh->bh[0]->b_data)) {
-		memcpy(qbh->bh[0]->b_data, qbh->data + 0 * 512, 512);
-		memcpy(qbh->bh[1]->b_data, qbh->data + 1 * 512, 512);
-		memcpy(qbh->bh[2]->b_data, qbh->data + 2 * 512, 512);
-		memcpy(qbh->bh[3]->b_data, qbh->data + 3 * 512, 512);
-	}
+	PRINTK(("hpfs_mark_4buffers_dirty\n"));
+	memcpy(qbh->bh[0]->b_data, qbh->data, 512);
+	memcpy(qbh->bh[1]->b_data, qbh->data + 512, 512);
+	memcpy(qbh->bh[2]->b_data, qbh->data + 2 * 512, 512);
+	memcpy(qbh->bh[3]->b_data, qbh->data + 3 * 512, 512);
 	mark_buffer_dirty(qbh->bh[0]);
 	mark_buffer_dirty(qbh->bh[1]);
 	mark_buffer_dirty(qbh->bh[2]);

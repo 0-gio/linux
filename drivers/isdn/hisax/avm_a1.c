@@ -1,4 +1,4 @@
-/* $Id: avm_a1.c,v 2.15.2.4 2004/01/13 21:46:03 keil Exp $
+/* $Id: avm_a1.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * low level stuff for AVM A1 (Fritz) isdn cards
  *
@@ -10,19 +10,21 @@
  *
  */
 
+#define __NO_VERSION__
 #include <linux/init.h>
 #include "hisax.h"
 #include "isac.h"
 #include "hscx.h"
 #include "isdnl1.h"
 
-static const char *avm_revision = "$Revision: 2.15.2.4 $";
+extern const char *CardType[];
+static const char *avm_revision = "$Revision: 1.1.1.1 $";
 
 #define	 AVM_A1_STAT_ISAC	0x01
 #define	 AVM_A1_STAT_HSCX	0x02
 #define	 AVM_A1_STAT_TIMER	0x04
 
-#define byteout(addr, val) outb(val, addr)
+#define byteout(addr,val) outb(val,addr)
 #define bytein(addr) inb(addr)
 
 static inline u_char
@@ -39,13 +41,13 @@ writereg(unsigned int adr, u_char off, u_char data)
 
 
 static inline void
-read_fifo(unsigned int adr, u_char *data, int size)
+read_fifo(unsigned int adr, u_char * data, int size)
 {
 	insb(adr, data, size);
 }
 
 static void
-write_fifo(unsigned int adr, u_char *data, int size)
+write_fifo(unsigned int adr, u_char * data, int size)
 {
 	outsb(adr, data, size);
 }
@@ -65,13 +67,13 @@ WriteISAC(struct IsdnCardState *cs, u_char offset, u_char value)
 }
 
 static void
-ReadISACfifo(struct IsdnCardState *cs, u_char *data, int size)
+ReadISACfifo(struct IsdnCardState *cs, u_char * data, int size)
 {
 	read_fifo(cs->hw.avm.isacfifo, data, size);
 }
 
 static void
-WriteISACfifo(struct IsdnCardState *cs, u_char *data, int size)
+WriteISACfifo(struct IsdnCardState *cs, u_char * data, int size)
 {
 	write_fifo(cs->hw.avm.isacfifo, data, size);
 }
@@ -99,14 +101,16 @@ WriteHSCX(struct IsdnCardState *cs, int hscx, u_char offset, u_char value)
 
 #include "hscx_irq.c"
 
-static irqreturn_t
-avm_a1_interrupt(int intno, void *dev_id)
+static void
+avm_a1_interrupt(int intno, void *dev_id, struct pt_regs *regs)
 {
 	struct IsdnCardState *cs = dev_id;
 	u_char val, sval;
-	u_long flags;
 
-	spin_lock_irqsave(&cs->lock, flags);
+	if (!cs) {
+		printk(KERN_WARNING "AVM A1: Spurious interrupt!\n");
+		return;
+	}
 	while (((sval = bytein(cs->hw.avm.cfg_reg)) & 0xf) != 0x7) {
 		if (!(sval & AVM_A1_STAT_TIMER)) {
 			byteout(cs->hw.avm.cfg_reg, 0x1E);
@@ -130,11 +134,9 @@ avm_a1_interrupt(int intno, void *dev_id)
 	writereg(cs->hw.avm.isac, ISAC_MASK, 0x0);
 	writereg(cs->hw.avm.hscx[0], HSCX_MASK, 0x0);
 	writereg(cs->hw.avm.hscx[1], HSCX_MASK, 0x0);
-	spin_unlock_irqrestore(&cs->lock, flags);
-	return IRQ_HANDLED;
 }
 
-static inline void
+inline static void
 release_ioregs(struct IsdnCardState *cs, int mask)
 {
 	release_region(cs->hw.avm.cfg_reg, 8);
@@ -155,32 +157,30 @@ release_ioregs(struct IsdnCardState *cs, int mask)
 static int
 AVM_card_msg(struct IsdnCardState *cs, int mt, void *arg)
 {
-	u_long flags;
-
 	switch (mt) {
-	case CARD_RESET:
-		return (0);
-	case CARD_RELEASE:
-		release_ioregs(cs, 0x3f);
-		return (0);
-	case CARD_INIT:
-		spin_lock_irqsave(&cs->lock, flags);
-		inithscxisac(cs, 1);
-		byteout(cs->hw.avm.cfg_reg, 0x16);
-		byteout(cs->hw.avm.cfg_reg, 0x1E);
-		inithscxisac(cs, 2);
-		spin_unlock_irqrestore(&cs->lock, flags);
-		return (0);
-	case CARD_TEST:
-		return (0);
+		case CARD_RESET:
+			return(0);
+		case CARD_RELEASE:
+			release_ioregs(cs, 0x3f);
+			return(0);
+		case CARD_INIT:
+			inithscxisac(cs, 1);
+			byteout(cs->hw.avm.cfg_reg, 0x16);
+			byteout(cs->hw.avm.cfg_reg, 0x1E);
+			inithscxisac(cs, 2);
+			return(0);
+		case CARD_TEST:
+			return(0);
 	}
-	return (0);
+	return(0);
 }
 
-int setup_avm_a1(struct IsdnCard *card)
+int __init
+setup_avm_a1(struct IsdnCard *card)
 {
 	u_char val;
 	struct IsdnCardState *cs = card->cs;
+	long flags;
 	char tmp[64];
 
 	strcpy(tmp, avm_revision);
@@ -196,59 +196,82 @@ int setup_avm_a1(struct IsdnCard *card)
 	cs->hw.avm.hscxfifo[0] = card->para[1];
 	cs->hw.avm.hscxfifo[1] = card->para[1] + 0x800;
 	cs->irq = card->para[0];
-	if (!request_region(cs->hw.avm.cfg_reg, 8, "avm cfg")) {
+	if (check_region((cs->hw.avm.cfg_reg), 8)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 config port %x-%x already in use\n",
+		       "HiSax: %s config port %x-%x already in use\n",
+		       CardType[card->typ],
 		       cs->hw.avm.cfg_reg,
 		       cs->hw.avm.cfg_reg + 8);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.cfg_reg, 8, "avm cfg");
 	}
-	if (!request_region(cs->hw.avm.isac + 32, 32, "HiSax isac")) {
+	if (check_region((cs->hw.avm.isac + 32), 32)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 isac ports %x-%x already in use\n",
+		       "HiSax: %s isac ports %x-%x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.isac + 32,
 		       cs->hw.avm.isac + 64);
 		release_ioregs(cs, 0);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.isac + 32, 32, "HiSax isac");
 	}
-	if (!request_region(cs->hw.avm.isacfifo, 1, "HiSax isac fifo")) {
+	if (check_region((cs->hw.avm.isacfifo), 1)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 isac fifo port %x already in use\n",
+		       "HiSax: %s isac fifo port %x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.isacfifo);
 		release_ioregs(cs, 1);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.isacfifo, 1, "HiSax isac fifo");
 	}
-	if (!request_region(cs->hw.avm.hscx[0] + 32, 32, "HiSax hscx A")) {
+	if (check_region((cs->hw.avm.hscx[0]) + 32, 32)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 hscx A ports %x-%x already in use\n",
+		       "HiSax: %s hscx A ports %x-%x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.hscx[0] + 32,
 		       cs->hw.avm.hscx[0] + 64);
 		release_ioregs(cs, 3);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.hscx[0] + 32, 32, "HiSax hscx A");
 	}
-	if (!request_region(cs->hw.avm.hscxfifo[0], 1, "HiSax hscx A fifo")) {
+	if (check_region(cs->hw.avm.hscxfifo[0], 1)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 hscx A fifo port %x already in use\n",
+		       "HiSax: %s hscx A fifo port %x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.hscxfifo[0]);
 		release_ioregs(cs, 7);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.hscxfifo[0], 1, "HiSax hscx A fifo");
 	}
-	if (!request_region(cs->hw.avm.hscx[1] + 32, 32, "HiSax hscx B")) {
+	if (check_region(cs->hw.avm.hscx[1] + 32, 32)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 hscx B ports %x-%x already in use\n",
+		       "HiSax: %s hscx B ports %x-%x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.hscx[1] + 32,
 		       cs->hw.avm.hscx[1] + 64);
 		release_ioregs(cs, 0xf);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.hscx[1] + 32, 32, "HiSax hscx B");
 	}
-	if (!request_region(cs->hw.avm.hscxfifo[1], 1, "HiSax hscx B fifo")) {
+	if (check_region(cs->hw.avm.hscxfifo[1], 1)) {
 		printk(KERN_WARNING
-		       "HiSax: AVM A1 hscx B fifo port %x already in use\n",
+		       "HiSax: %s hscx B fifo port %x already in use\n",
+		       CardType[cs->typ],
 		       cs->hw.avm.hscxfifo[1]);
 		release_ioregs(cs, 0x1f);
 		return (0);
+	} else {
+		request_region(cs->hw.avm.hscxfifo[1], 1, "HiSax hscx B fifo");
 	}
+	save_flags(flags);
 	byteout(cs->hw.avm.cfg_reg, 0x0);
+	sti();
 	HZDELAY(HZ / 5 + 1);
 	byteout(cs->hw.avm.cfg_reg, 0x1);
 	HZDELAY(HZ / 5 + 1);
@@ -261,6 +284,7 @@ int setup_avm_a1(struct IsdnCard *card)
 	HZDELAY(HZ / 5 + 1);
 	byteout(cs->hw.avm.cfg_reg, 0x0);
 	HZDELAY(HZ / 5 + 1);
+	restore_flags(flags);
 
 	val = bytein(cs->hw.avm.cfg_reg);
 	printk(KERN_INFO "AVM A1: Byte at %x is %x\n",
@@ -275,8 +299,9 @@ int setup_avm_a1(struct IsdnCard *card)
 	printk(KERN_INFO "AVM A1: Byte at %x is %x\n",
 	       cs->hw.avm.cfg_reg, val);
 
-	printk(KERN_INFO "HiSax: AVM A1 config irq:%d cfg:0x%X\n",
-	       cs->irq,
+	printk(KERN_INFO
+	       "HiSax: %s config irq:%d cfg:0x%X\n",
+	       CardType[cs->typ], cs->irq,
 	       cs->hw.avm.cfg_reg);
 	printk(KERN_INFO
 	       "HiSax: isac:0x%X/0x%X\n",
@@ -293,7 +318,6 @@ int setup_avm_a1(struct IsdnCard *card)
 	cs->BC_Read_Reg = &ReadHSCX;
 	cs->BC_Write_Reg = &WriteHSCX;
 	cs->BC_Send_Data = &hscx_fill_fifo;
-	setup_isac(cs);
 	cs->cardmsg = &AVM_card_msg;
 	cs->irq_func = &avm_a1_interrupt;
 	ISACVersion(cs, "AVM A1:");

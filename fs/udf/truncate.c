@@ -4,13 +4,18 @@
  * PURPOSE
  *	Truncate handling routines for the OSTA-UDF(tm) filesystem.
  *
+ * CONTACTS
+ *	E-mail regarding any portion of the Linux UDF file system should be
+ *	directed to the development team mailing list (run by majordomo):
+ *		linux_udf@hpesjro.fc.hp.com
+ *
  * COPYRIGHT
  *	This file is distributed under the terms of the GNU General Public
  *	License (GPL). Copies of the GPL can be obtained from:
  *		ftp://prep.ai.mit.edu/pub/gnu/GPL
  *	Each contributing author retains all rights to their own work.
  *
- *  (C) 1999-2004 Ben Fennema
+ *  (C) 1999-2000 Ben Fennema
  *  (C) 1999 Stelias Computing Inc
  *
  * HISTORY
@@ -22,250 +27,190 @@
 #include "udfdecl.h"
 #include <linux/fs.h>
 #include <linux/mm.h>
+#include <linux/udf_fs.h>
 
 #include "udf_i.h"
 #include "udf_sb.h"
 
-static void extent_trunc(struct inode *inode, struct extent_position *epos,
-			 struct kernel_lb_addr *eloc, int8_t etype, uint32_t elen,
-			 uint32_t nelen)
+static void extent_trunc(struct inode * inode, lb_addr bloc, int extoffset,
+	lb_addr eloc, Sint8 etype, Uint32 elen, struct buffer_head *bh, Uint32 nelen)
 {
-	struct kernel_lb_addr neloc = {};
-	int last_block = (elen + inode->i_sb->s_blocksize - 1) >>
-		inode->i_sb->s_blocksize_bits;
-	int first_block = (nelen + inode->i_sb->s_blocksize - 1) >>
-		inode->i_sb->s_blocksize_bits;
+	lb_addr neloc = { 0, 0 };
+	int last_block = (elen + inode->i_sb->s_blocksize - 1) >> inode->i_sb->s_blocksize_bits;
+	int first_block = (nelen + inode->i_sb->s_blocksize - 1) >> inode->i_sb->s_blocksize_bits;
 
-	if (nelen) {
-		if (etype == (EXT_NOT_RECORDED_ALLOCATED >> 30)) {
-			udf_free_blocks(inode->i_sb, inode, eloc, 0,
-					last_block);
-			etype = (EXT_NOT_RECORDED_NOT_ALLOCATED >> 30);
-		} else
-			neloc = *eloc;
+	if (nelen)
+	{
+		neloc = eloc;
 		nelen = (etype << 30) | nelen;
 	}
 
-	if (elen != nelen) {
-		udf_write_aext(inode, epos, &neloc, nelen, 0);
-		if (last_block - first_block > 0) {
-			if (etype == (EXT_RECORDED_ALLOCATED >> 30))
+	if (elen != nelen)
+	{
+		udf_write_aext(inode, bloc, &extoffset, neloc, nelen, bh, 0);
+		if (last_block - first_block > 0)
+		{
+			if (etype == EXTENT_RECORDED_ALLOCATED)
 				mark_inode_dirty(inode);
 
-			if (etype != (EXT_NOT_RECORDED_NOT_ALLOCATED >> 30))
-				udf_free_blocks(inode->i_sb, inode, eloc,
-						first_block,
-						last_block - first_block);
+			if (etype != EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+				udf_free_blocks(inode->i_sb, inode, eloc, first_block, last_block - first_block);
 		}
 	}
 }
 
-/*
- * Truncate the last extent to match i_size. This function assumes
- * that preallocation extent is already truncated.
- */
-void udf_truncate_tail_extent(struct inode *inode)
+void udf_truncate_extents(struct inode * inode)
 {
-	struct extent_position epos = {};
-	struct kernel_lb_addr eloc;
-	uint32_t elen, nelen;
-	uint64_t lbcount = 0;
-	int8_t etype = -1, netype;
+	lb_addr bloc, eloc, neloc = { 0, 0 };
+	Uint32 extoffset, elen, offset, nelen = 0, lelen = 0, lenalloc;
+	Sint8 etype;
+	int first_block = inode->i_size >> inode->i_sb->s_blocksize_bits;
+	struct buffer_head *bh = NULL;
 	int adsize;
-	struct udf_inode_info *iinfo = UDF_I(inode);
 
-	if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_IN_ICB ||
-	    inode->i_size == iinfo->i_lenExtents)
-		return;
-	/* Are we going to delete the file anyway? */
-	if (inode->i_nlink == 0)
-		return;
-
-	if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_SHORT)
-		adsize = sizeof(struct short_ad);
-	else if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_LONG)
-		adsize = sizeof(struct long_ad);
+	if (UDF_I_ALLOCTYPE(inode) == ICB_FLAG_AD_SHORT)
+		adsize = sizeof(short_ad);
+	else if (UDF_I_ALLOCTYPE(inode) == ICB_FLAG_AD_LONG)
+		adsize = sizeof(long_ad);
 	else
-		BUG();
+		adsize = 0;
 
-	/* Find the last extent in the file */
-	while ((netype = udf_next_aext(inode, &epos, &eloc, &elen, 1)) != -1) {
-		etype = netype;
-		lbcount += elen;
-		if (lbcount > inode->i_size) {
-			if (lbcount - inode->i_size >= inode->i_sb->s_blocksize)
-				udf_warn(inode->i_sb,
-					 "Too long extent after EOF in inode %u: i_size: %lld lbcount: %lld extent %u+%u\n",
-					 (unsigned)inode->i_ino,
-					 (long long)inode->i_size,
-					 (long long)lbcount,
-					 (unsigned)eloc.logicalBlockNum,
-					 (unsigned)elen);
-			nelen = elen - (lbcount - inode->i_size);
-			epos.offset -= adsize;
-			extent_trunc(inode, &epos, &eloc, etype, elen, nelen);
-			epos.offset += adsize;
-			if (udf_next_aext(inode, &epos, &eloc, &elen, 1) != -1)
-				udf_err(inode->i_sb,
-					"Extent after EOF in inode %u\n",
-					(unsigned)inode->i_ino);
-			break;
-		}
-	}
-	/* This inode entry is in-memory only and thus we don't have to mark
-	 * the inode dirty */
-	iinfo->i_lenExtents = inode->i_size;
-	brelse(epos.bh);
-}
+	etype = inode_bmap(inode, first_block, &bloc, &extoffset, &eloc, &elen, &offset, &bh);
+	offset += (inode->i_size & (inode->i_sb->s_blocksize - 1));
+	if (etype != -1)
+	{
+		extoffset -= adsize;
+		extent_trunc(inode, bloc, extoffset, eloc, etype, elen, bh, offset);
+		extoffset += adsize;
 
-void udf_discard_prealloc(struct inode *inode)
-{
-	struct extent_position epos = {};
-	struct extent_position prev_epos = {};
-	struct kernel_lb_addr eloc;
-	uint32_t elen;
-	uint64_t lbcount = 0;
-	int8_t etype = -1, netype;
-	struct udf_inode_info *iinfo = UDF_I(inode);
-	int bsize = 1 << inode->i_blkbits;
+		if (offset)
+			lenalloc = extoffset;
+		else
+			lenalloc = extoffset - adsize;
 
-	if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_IN_ICB ||
-	    ALIGN(inode->i_size, bsize) == ALIGN(iinfo->i_lenExtents, bsize))
-		return;
+		if (!memcmp(&UDF_I_LOCATION(inode), &bloc, sizeof(lb_addr)))
+			lenalloc -= udf_file_entry_alloc_offset(inode);
+		else
+			lenalloc -= sizeof(struct AllocExtDesc);
 
-	epos.block = iinfo->i_location;
+		while ((etype = udf_current_aext(inode, &bloc, &extoffset, &eloc, &elen, &bh, 0)) != -1)
+		{
+			if (etype == EXTENT_NEXT_EXTENT_ALLOCDECS)
+			{
+				udf_write_aext(inode, bloc, &extoffset, neloc, nelen, bh, 0);
+				extoffset = 0;
+				if (lelen)
+				{
+					if (!memcmp(&UDF_I_LOCATION(inode), &bloc, sizeof(lb_addr)))
+						memset(bh->b_data, 0x00, udf_file_entry_alloc_offset(inode));
+					else
+						memset(bh->b_data, 0x00, sizeof(struct AllocExtDesc));
+					udf_free_blocks(inode->i_sb, inode, bloc, 0, lelen);
+				}
+				else
+				{
+					if (!memcmp(&UDF_I_LOCATION(inode), &bloc, sizeof(lb_addr)))
+					{
+						UDF_I_LENALLOC(inode) = lenalloc;
+						mark_inode_dirty(inode);
+					}
+					else
+					{
+						struct AllocExtDesc *aed = (struct AllocExtDesc *)(bh->b_data);
+						aed->lengthAllocDescs = cpu_to_le32(lenalloc);
+						if (!UDF_QUERY_FLAG(inode->i_sb, UDF_FLAG_STRICT) || UDF_SB_UDFREV(inode->i_sb) >= 0x0201)
+							udf_update_tag(bh->b_data, lenalloc +
+								sizeof(struct AllocExtDesc));
+						else
+							udf_update_tag(bh->b_data, sizeof(struct AllocExtDesc));
+						mark_buffer_dirty_inode(bh, inode);
+					}
+				}
 
-	/* Find the last extent in the file */
-	while ((netype = udf_next_aext(inode, &epos, &eloc, &elen, 0)) != -1) {
-		brelse(prev_epos.bh);
-		prev_epos = epos;
-		if (prev_epos.bh)
-			get_bh(prev_epos.bh);
+				udf_release_data(bh);
+				bh = NULL;
 
-		etype = udf_next_aext(inode, &epos, &eloc, &elen, 1);
-		lbcount += elen;
-	}
-	if (etype == (EXT_NOT_RECORDED_ALLOCATED >> 30)) {
-		lbcount -= elen;
-		udf_delete_aext(inode, prev_epos);
-		udf_free_blocks(inode->i_sb, inode, &eloc, 0,
-				DIV_ROUND_UP(elen, 1 << inode->i_blkbits));
-	}
-	/* This inode entry is in-memory only and thus we don't have to mark
-	 * the inode dirty */
-	iinfo->i_lenExtents = lbcount;
-	brelse(epos.bh);
-	brelse(prev_epos.bh);
-}
-
-static void udf_update_alloc_ext_desc(struct inode *inode,
-				      struct extent_position *epos,
-				      u32 lenalloc)
-{
-	struct super_block *sb = inode->i_sb;
-	struct udf_sb_info *sbi = UDF_SB(sb);
-
-	struct allocExtDesc *aed = (struct allocExtDesc *) (epos->bh->b_data);
-	int len = sizeof(struct allocExtDesc);
-
-	aed->lengthAllocDescs =	cpu_to_le32(lenalloc);
-	if (!UDF_QUERY_FLAG(sb, UDF_FLAG_STRICT) || sbi->s_udfrev >= 0x0201)
-		len += lenalloc;
-
-	udf_update_tag(epos->bh->b_data, len);
-	mark_buffer_dirty_inode(epos->bh, inode);
-}
-
-/*
- * Truncate extents of inode to inode->i_size. This function can be used only
- * for making file shorter. For making file longer, udf_extend_file() has to
- * be used.
- */
-void udf_truncate_extents(struct inode *inode)
-{
-	struct extent_position epos;
-	struct kernel_lb_addr eloc, neloc = {};
-	uint32_t elen, nelen = 0, indirect_ext_len = 0, lenalloc;
-	int8_t etype;
-	struct super_block *sb = inode->i_sb;
-	sector_t first_block = inode->i_size >> sb->s_blocksize_bits, offset;
-	loff_t byte_offset;
-	int adsize;
-	struct udf_inode_info *iinfo = UDF_I(inode);
-
-	if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_SHORT)
-		adsize = sizeof(struct short_ad);
-	else if (iinfo->i_alloc_type == ICBTAG_FLAG_AD_LONG)
-		adsize = sizeof(struct long_ad);
-	else
-		BUG();
-
-	etype = inode_bmap(inode, first_block, &epos, &eloc, &elen, &offset);
-	byte_offset = (offset << sb->s_blocksize_bits) +
-		(inode->i_size & (sb->s_blocksize - 1));
-	if (etype == -1) {
-		/* We should extend the file? */
-		WARN_ON(byte_offset);
-		return;
-	}
-	epos.offset -= adsize;
-	extent_trunc(inode, &epos, &eloc, etype, elen, byte_offset);
-	epos.offset += adsize;
-	if (byte_offset)
-		lenalloc = epos.offset;
-	else
-		lenalloc = epos.offset - adsize;
-
-	if (!epos.bh)
-		lenalloc -= udf_file_entry_alloc_offset(inode);
-	else
-		lenalloc -= sizeof(struct allocExtDesc);
-
-	while ((etype = udf_current_aext(inode, &epos, &eloc,
-					 &elen, 0)) != -1) {
-		if (etype == (EXT_NEXT_EXTENT_ALLOCDECS >> 30)) {
-			udf_write_aext(inode, &epos, &neloc, nelen, 0);
-			if (indirect_ext_len) {
-				/* We managed to free all extents in the
-				 * indirect extent - free it too */
-				BUG_ON(!epos.bh);
-				udf_free_blocks(sb, NULL, &epos.block,
-						0, indirect_ext_len);
-			} else if (!epos.bh) {
-				iinfo->i_lenAlloc = lenalloc;
-				mark_inode_dirty(inode);
-			} else
-				udf_update_alloc_ext_desc(inode,
-						&epos, lenalloc);
-			brelse(epos.bh);
-			epos.offset = sizeof(struct allocExtDesc);
-			epos.block = eloc;
-			epos.bh = udf_tread(sb,
-					udf_get_lb_pblock(sb, &eloc, 0));
-			/* Error reading indirect block? */
-			if (!epos.bh)
-				return;
-			if (elen)
-				indirect_ext_len =
-					(elen + sb->s_blocksize - 1) >>
-					sb->s_blocksize_bits;
+				bloc = eloc;
+				if (elen)
+					lelen = (elen + inode->i_sb->s_blocksize - 1) >>
+						inode->i_sb->s_blocksize_bits;
+				else
+					lelen = 1;
+			}
 			else
-				indirect_ext_len = 1;
-		} else {
-			extent_trunc(inode, &epos, &eloc, etype, elen, 0);
-			epos.offset += adsize;
+			{
+				extent_trunc(inode, bloc, extoffset, eloc, etype, elen, bh, 0);
+				extoffset += adsize;
+			}
+		}
+
+		if (lelen)
+		{
+			if (!memcmp(&UDF_I_LOCATION(inode), &bloc, sizeof(lb_addr)))
+				memset(bh->b_data, 0x00, udf_file_entry_alloc_offset(inode));
+			else
+				memset(bh->b_data, 0x00, sizeof(struct AllocExtDesc));
+			udf_free_blocks(inode->i_sb, inode, bloc, 0, lelen);
+		}
+		else
+		{
+			if (!memcmp(&UDF_I_LOCATION(inode), &bloc, sizeof(lb_addr)))
+			{
+				UDF_I_LENALLOC(inode) = lenalloc;
+				mark_inode_dirty(inode);
+			}
+			else
+			{
+				struct AllocExtDesc *aed = (struct AllocExtDesc *)(bh->b_data);
+				aed->lengthAllocDescs = cpu_to_le32(lenalloc);
+				if (!UDF_QUERY_FLAG(inode->i_sb, UDF_FLAG_STRICT) || UDF_SB_UDFREV(inode->i_sb) >= 0x0201)
+					udf_update_tag(bh->b_data, lenalloc +
+						sizeof(struct AllocExtDesc));
+				else
+					udf_update_tag(bh->b_data, sizeof(struct AllocExtDesc));
+				mark_buffer_dirty_inode(bh, inode);
+			}
 		}
 	}
+	else if (inode->i_size)
+	{
+		if (offset)
+		{
+			extoffset -= adsize;
+			etype = udf_next_aext(inode, &bloc, &extoffset, &eloc, &elen, &bh, 1);
+			if (etype == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+			{
+				extoffset -= adsize;
+				elen = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30) | (elen + offset);
+				udf_write_aext(inode, bloc, &extoffset, eloc, elen, bh, 0);
+			}
+			else if (etype == EXTENT_NOT_RECORDED_ALLOCATED)
+			{
+				lb_addr neloc = { 0, 0 };
+				extoffset -= adsize;
+				nelen = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30) |
+					((elen + offset + inode->i_sb->s_blocksize - 1) &
+					~(inode->i_sb->s_blocksize - 1));
+				udf_write_aext(inode, bloc, &extoffset, neloc, nelen, bh, 1);
+				udf_add_aext(inode, &bloc, &extoffset, eloc, (etype << 30) | elen, &bh, 1);
+			}
+			else
+			{
+				if (elen & (inode->i_sb->s_blocksize - 1))
+				{
+					extoffset -= adsize;
+					elen = (EXTENT_RECORDED_ALLOCATED << 30) |
+						((elen + inode->i_sb->s_blocksize - 1) &
+						~(inode->i_sb->s_blocksize - 1));
+					udf_write_aext(inode, bloc, &extoffset, eloc, elen, bh, 1);
+				}
+				memset(&eloc, 0x00, sizeof(lb_addr));
+				elen = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30) | offset;
+				udf_add_aext(inode, &bloc, &extoffset, eloc, elen, &bh, 1);
+			}
+		}
+	}
+	UDF_I_LENEXTENTS(inode) = inode->i_size;
 
-	if (indirect_ext_len) {
-		BUG_ON(!epos.bh);
-		udf_free_blocks(sb, NULL, &epos.block, 0, indirect_ext_len);
-	} else if (!epos.bh) {
-		iinfo->i_lenAlloc = lenalloc;
-		mark_inode_dirty(inode);
-	} else
-		udf_update_alloc_ext_desc(inode, &epos, lenalloc);
-	iinfo->i_lenExtents = inode->i_size;
-
-	brelse(epos.bh);
+	udf_release_data(bh);
 }

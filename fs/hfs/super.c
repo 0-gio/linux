@@ -1,39 +1,104 @@
 /*
- *  linux/fs/hfs/super.c
+ * linux/fs/hfs/super.c
  *
  * Copyright (C) 1995-1997  Paul H. Hargrove
- * (C) 2003 Ardis Technologies <roman@ardistech.com>
  * This file may be distributed under the terms of the GNU General Public License.
  *
  * This file contains hfs_read_super(), some of the super_ops and
- * init_hfs_fs() and exit_hfs_fs().  The remaining super_ops are in
+ * init_module() and cleanup_module().	The remaining super_ops are in
  * inode.c since they deal with inodes.
  *
  * Based on the minix file system code, (C) 1991, 1992 by Linus Torvalds
+ *
+ * "XXX" in a comment is a note to myself to consider changing something.
+ *
+ * In function preconditions the term "valid" applied to a pointer to
+ * a structure means that the pointer is non-NULL and the structure it
+ * points to has all fields initialized to consistent values.
+ *
+ * The code in this file initializes some structures which contain
+ * pointers by calling memset(&foo, 0, sizeof(foo)).
+ * This produces the desired behavior only due to the non-ANSI
+ * assumption that the machine representation of NULL is all zeros.
  */
 
-#include <linux/module.h>
+#include "hfs.h"
+#include <linux/hfs_fs_sb.h>
+#include <linux/hfs_fs_i.h>
+#include <linux/hfs_fs.h>
+
+#include <linux/config.h> /* for CONFIG_MAC_PARTITION */
 #include <linux/blkdev.h>
-#include <linux/backing-dev.h>
-#include <linux/mount.h>
+#include <linux/module.h>
 #include <linux/init.h>
-#include <linux/nls.h>
-#include <linux/parser.h>
-#include <linux/seq_file.h>
-#include <linux/slab.h>
-#include <linux/vfs.h>
 
-#include "hfs_fs.h"
-#include "btree.h"
+/*================ Forward declarations ================*/
 
-static struct kmem_cache *hfs_inode_cachep;
+static void hfs_read_inode(struct inode *);
+static void hfs_put_super(struct super_block *);
+static int hfs_statfs(struct super_block *, struct statfs *);
+static void hfs_write_super(struct super_block *);
 
-MODULE_LICENSE("GPL");
+/*================ Global variables ================*/
 
-static int hfs_sync_fs(struct super_block *sb, int wait)
+static struct super_operations hfs_super_operations = { 
+	read_inode:	hfs_read_inode,
+	put_inode:	hfs_put_inode,
+	put_super:	hfs_put_super,
+	write_super:	hfs_write_super,
+	statfs:		hfs_statfs,
+};
+
+/*================ File-local variables ================*/
+
+static DECLARE_FSTYPE_DEV(hfs_fs, "hfs", hfs_read_super);
+
+/*================ File-local functions ================*/
+
+/* 
+ * hfs_read_inode()
+ *
+ * this doesn't actually do much. hfs_iget actually fills in the 
+ * necessary inode information.
+ */
+static void hfs_read_inode(struct inode *inode)
 {
-	hfs_mdb_commit(sb);
-	return 0;
+  inode->i_mode = 0;
+}
+
+/*
+ * hfs_write_super()
+ *
+ * Description:
+ *   This function is called by the VFS only. When the filesystem
+ *   is mounted r/w it updates the MDB on disk.
+ * Input Variable(s):
+ *   struct super_block *sb: Pointer to the hfs superblock
+ * Output Variable(s):
+ *   NONE
+ * Returns:
+ *   void
+ * Preconditions:
+ *   'sb' points to a "valid" (struct super_block).
+ * Postconditions:
+ *   The MDB is marked 'unsuccessfully unmounted' by clearing bit 8 of drAtrb
+ *   (hfs_put_super() must set this flag!). Some MDB fields are updated
+ *   and the MDB buffer is written to disk by calling hfs_mdb_commit().
+ */
+static void hfs_write_super(struct super_block *sb)
+{
+	struct hfs_mdb *mdb = HFS_SB(sb)->s_mdb;
+
+	/* is this a valid hfs superblock? */
+	if (!sb || sb->s_magic != HFS_SUPER_MAGIC) {
+		return;
+	}
+
+	if (!(sb->s_flags & MS_RDONLY)) {
+		/* sync everything to the buffers */
+		hfs_mdb_commit(mdb, 0);
+	}
+	sb->s_dirt = 0;
 }
 
 /*
@@ -45,42 +110,18 @@ static int hfs_sync_fs(struct super_block *sb, int wait)
  */
 static void hfs_put_super(struct super_block *sb)
 {
-	cancel_delayed_work_sync(&HFS_SB(sb)->mdb_work);
-	hfs_mdb_close(sb);
-	/* release the MDB's resources */
-	hfs_mdb_put(sb);
-}
-
-static void flush_mdb(struct work_struct *work)
-{
-	struct hfs_sb_info *sbi;
-	struct super_block *sb;
-
-	sbi = container_of(work, struct hfs_sb_info, mdb_work.work);
-	sb = sbi->sb;
-
-	spin_lock(&sbi->work_lock);
-	sbi->work_queued = 0;
-	spin_unlock(&sbi->work_lock);
-
-	hfs_mdb_commit(sb);
-}
-
-void hfs_mark_mdb_dirty(struct super_block *sb)
-{
-	struct hfs_sb_info *sbi = HFS_SB(sb);
-	unsigned long delay;
-
-	if (sb->s_flags & MS_RDONLY)
-		return;
-
-	spin_lock(&sbi->work_lock);
-	if (!sbi->work_queued) {
-		delay = msecs_to_jiffies(dirty_writeback_interval * 10);
-		queue_delayed_work(system_long_wq, &sbi->mdb_work, delay);
-		sbi->work_queued = 1;
+	struct hfs_mdb *mdb = HFS_SB(sb)->s_mdb;
+ 
+	if (!(sb->s_flags & MS_RDONLY)) {
+		hfs_mdb_commit(mdb, 0);
+		sb->s_dirt = 0;
 	}
-	spin_unlock(&sbi->work_lock);
+
+	/* release the MDB's resources */
+	hfs_mdb_put(mdb, sb->s_flags & MS_RDONLY);
+
+	/* restore default blocksize for the device */
+	set_blocksize(sb->s_dev, BLOCK_SIZE);
 }
 
 /*
@@ -92,284 +133,246 @@ void hfs_mark_mdb_dirty(struct super_block *sb)
  *
  * changed f_files/f_ffree to reflect the fs_ablock/free_ablocks.
  */
-static int hfs_statfs(struct dentry *dentry, struct kstatfs *buf)
+static int hfs_statfs(struct super_block *sb, struct statfs *buf)
 {
-	struct super_block *sb = dentry->d_sb;
-	u64 id = huge_encode_dev(sb->s_bdev->bd_dev);
+	struct hfs_mdb *mdb = HFS_SB(sb)->s_mdb;
 
 	buf->f_type = HFS_SUPER_MAGIC;
-	buf->f_bsize = sb->s_blocksize;
-	buf->f_blocks = (u32)HFS_SB(sb)->fs_ablocks * HFS_SB(sb)->fs_div;
-	buf->f_bfree = (u32)HFS_SB(sb)->free_ablocks * HFS_SB(sb)->fs_div;
+	buf->f_bsize = HFS_SECTOR_SIZE;
+	buf->f_blocks = mdb->alloc_blksz * mdb->fs_ablocks;
+	buf->f_bfree = mdb->alloc_blksz * mdb->free_ablocks;
 	buf->f_bavail = buf->f_bfree;
-	buf->f_files = HFS_SB(sb)->fs_ablocks;
-	buf->f_ffree = HFS_SB(sb)->free_ablocks;
-	buf->f_fsid.val[0] = (u32)id;
-	buf->f_fsid.val[1] = (u32)(id >> 32);
+	buf->f_files = mdb->fs_ablocks;  
+	buf->f_ffree = mdb->free_ablocks;
 	buf->f_namelen = HFS_NAMELEN;
 
 	return 0;
 }
 
-static int hfs_remount(struct super_block *sb, int *flags, char *data)
-{
-	sync_filesystem(sb);
-	*flags |= MS_NODIRATIME;
-	if ((*flags & MS_RDONLY) == (sb->s_flags & MS_RDONLY))
-		return 0;
-	if (!(*flags & MS_RDONLY)) {
-		if (!(HFS_SB(sb)->mdb->drAtrb & cpu_to_be16(HFS_SB_ATTRIB_UNMNT))) {
-			pr_warn("filesystem was not cleanly unmounted, running fsck.hfs is recommended.  leaving read-only.\n");
-			sb->s_flags |= MS_RDONLY;
-			*flags |= MS_RDONLY;
-		} else if (HFS_SB(sb)->mdb->drAtrb & cpu_to_be16(HFS_SB_ATTRIB_SLOCK)) {
-			pr_warn("filesystem is marked locked, leaving read-only.\n");
-			sb->s_flags |= MS_RDONLY;
-			*flags |= MS_RDONLY;
-		}
-	}
-	return 0;
-}
-
-static int hfs_show_options(struct seq_file *seq, struct dentry *root)
-{
-	struct hfs_sb_info *sbi = HFS_SB(root->d_sb);
-
-	if (sbi->s_creator != cpu_to_be32(0x3f3f3f3f))
-		seq_show_option_n(seq, "creator", (char *)&sbi->s_creator, 4);
-	if (sbi->s_type != cpu_to_be32(0x3f3f3f3f))
-		seq_show_option_n(seq, "type", (char *)&sbi->s_type, 4);
-	seq_printf(seq, ",uid=%u,gid=%u",
-			from_kuid_munged(&init_user_ns, sbi->s_uid),
-			from_kgid_munged(&init_user_ns, sbi->s_gid));
-	if (sbi->s_file_umask != 0133)
-		seq_printf(seq, ",file_umask=%o", sbi->s_file_umask);
-	if (sbi->s_dir_umask != 0022)
-		seq_printf(seq, ",dir_umask=%o", sbi->s_dir_umask);
-	if (sbi->part >= 0)
-		seq_printf(seq, ",part=%u", sbi->part);
-	if (sbi->session >= 0)
-		seq_printf(seq, ",session=%u", sbi->session);
-	if (sbi->nls_disk)
-		seq_printf(seq, ",codepage=%s", sbi->nls_disk->charset);
-	if (sbi->nls_io)
-		seq_printf(seq, ",iocharset=%s", sbi->nls_io->charset);
-	if (sbi->s_quiet)
-		seq_printf(seq, ",quiet");
-	return 0;
-}
-
-static struct inode *hfs_alloc_inode(struct super_block *sb)
-{
-	struct hfs_inode_info *i;
-
-	i = kmem_cache_alloc(hfs_inode_cachep, GFP_KERNEL);
-	return i ? &i->vfs_inode : NULL;
-}
-
-static void hfs_i_callback(struct rcu_head *head)
-{
-	struct inode *inode = container_of(head, struct inode, i_rcu);
-	kmem_cache_free(hfs_inode_cachep, HFS_I(inode));
-}
-
-static void hfs_destroy_inode(struct inode *inode)
-{
-	call_rcu(&inode->i_rcu, hfs_i_callback);
-}
-
-static const struct super_operations hfs_super_operations = {
-	.alloc_inode	= hfs_alloc_inode,
-	.destroy_inode	= hfs_destroy_inode,
-	.write_inode	= hfs_write_inode,
-	.evict_inode	= hfs_evict_inode,
-	.put_super	= hfs_put_super,
-	.sync_fs	= hfs_sync_fs,
-	.statfs		= hfs_statfs,
-	.remount_fs     = hfs_remount,
-	.show_options	= hfs_show_options,
-};
-
-enum {
-	opt_uid, opt_gid, opt_umask, opt_file_umask, opt_dir_umask,
-	opt_part, opt_session, opt_type, opt_creator, opt_quiet,
-	opt_codepage, opt_iocharset,
-	opt_err
-};
-
-static const match_table_t tokens = {
-	{ opt_uid, "uid=%u" },
-	{ opt_gid, "gid=%u" },
-	{ opt_umask, "umask=%o" },
-	{ opt_file_umask, "file_umask=%o" },
-	{ opt_dir_umask, "dir_umask=%o" },
-	{ opt_part, "part=%u" },
-	{ opt_session, "session=%u" },
-	{ opt_type, "type=%s" },
-	{ opt_creator, "creator=%s" },
-	{ opt_quiet, "quiet" },
-	{ opt_codepage, "codepage=%s" },
-	{ opt_iocharset, "iocharset=%s" },
-	{ opt_err, NULL }
-};
-
-static inline int match_fourchar(substring_t *arg, u32 *result)
-{
-	if (arg->to - arg->from != 4)
-		return -EINVAL;
-	memcpy(result, arg->from, 4);
-	return 0;
-}
-
 /*
  * parse_options()
- *
+ * 
  * adapted from linux/fs/msdos/inode.c written 1992,93 by Werner Almesberger
  * This function is called by hfs_read_super() to parse the mount options.
  */
-static int parse_options(char *options, struct hfs_sb_info *hsb)
+static int parse_options(char *options, struct hfs_sb_info *hsb, int *part)
 {
-	char *p;
-	substring_t args[MAX_OPT_ARGS];
-	int tmp, token;
+	char *this_char, *value;
+	char names, fork;
 
 	/* initialize the sb with defaults */
-	hsb->s_uid = current_uid();
-	hsb->s_gid = current_gid();
-	hsb->s_file_umask = 0133;
-	hsb->s_dir_umask = 0022;
-	hsb->s_type = hsb->s_creator = cpu_to_be32(0x3f3f3f3f);	/* == '????' */
-	hsb->s_quiet = 0;
-	hsb->part = -1;
-	hsb->session = -1;
+	memset(hsb, 0, sizeof(*hsb));
+	hsb->magic = HFS_SB_MAGIC;
+	hsb->s_uid   = current->uid;
+	hsb->s_gid   = current->gid;
+	hsb->s_umask = current->fs->umask;
+	hsb->s_type    = 0x3f3f3f3f;	/* == '????' */
+	hsb->s_creator = 0x3f3f3f3f;	/* == '????' */
+	hsb->s_lowercase = 0;
+	hsb->s_quiet     = 0;
+	hsb->s_afpd      = 0;
+        /* default version. 0 just selects the defaults */
+	hsb->s_version   = 0; 
+	hsb->s_conv = 'b';
+	names = '?';
+	fork = '?';
+	*part = 0;
 
-	if (!options)
-		return 1;
-
-	while ((p = strsep(&options, ",")) != NULL) {
-		if (!*p)
-			continue;
-
-		token = match_token(p, tokens, args);
-		switch (token) {
-		case opt_uid:
-			if (match_int(&args[0], &tmp)) {
-				pr_err("uid requires an argument\n");
+	if (!options) {
+		goto done;
+	}
+	for (this_char = strtok(options,","); this_char;
+	     this_char = strtok(NULL,",")) {
+		if ((value = strchr(this_char,'=')) != NULL) {
+			*value++ = 0;
+		}
+	/* Numeric-valued options */
+		if (!strcmp(this_char, "version")) {
+			if (!value || !*value) {
 				return 0;
 			}
-			hsb->s_uid = make_kuid(current_user_ns(), (uid_t)tmp);
-			if (!uid_valid(hsb->s_uid)) {
-				pr_err("invalid uid %d\n", tmp);
+			hsb->s_version = simple_strtoul(value,&value,0);
+			if (*value) {
 				return 0;
 			}
-			break;
-		case opt_gid:
-			if (match_int(&args[0], &tmp)) {
-				pr_err("gid requires an argument\n");
+		} else if (!strcmp(this_char,"uid")) {
+			if (!value || !*value) {
 				return 0;
 			}
-			hsb->s_gid = make_kgid(current_user_ns(), (gid_t)tmp);
-			if (!gid_valid(hsb->s_gid)) {
-				pr_err("invalid gid %d\n", tmp);
+			hsb->s_uid = simple_strtoul(value,&value,0);
+			if (*value) {
 				return 0;
 			}
-			break;
-		case opt_umask:
-			if (match_octal(&args[0], &tmp)) {
-				pr_err("umask requires a value\n");
+		} else if (!strcmp(this_char,"gid")) {
+			if (!value || !*value) {
 				return 0;
 			}
-			hsb->s_file_umask = (umode_t)tmp;
-			hsb->s_dir_umask = (umode_t)tmp;
-			break;
-		case opt_file_umask:
-			if (match_octal(&args[0], &tmp)) {
-				pr_err("file_umask requires a value\n");
+			hsb->s_gid = simple_strtoul(value,&value,0);
+			if (*value) {
 				return 0;
 			}
-			hsb->s_file_umask = (umode_t)tmp;
-			break;
-		case opt_dir_umask:
-			if (match_octal(&args[0], &tmp)) {
-				pr_err("dir_umask requires a value\n");
+		} else if (!strcmp(this_char,"umask")) {
+			if (!value || !*value) {
 				return 0;
 			}
-			hsb->s_dir_umask = (umode_t)tmp;
-			break;
-		case opt_part:
-			if (match_int(&args[0], &hsb->part)) {
-				pr_err("part requires an argument\n");
+			hsb->s_umask = simple_strtoul(value,&value,8);
+			if (*value) {
 				return 0;
 			}
-			break;
-		case opt_session:
-			if (match_int(&args[0], &hsb->session)) {
-				pr_err("session requires an argument\n");
+		} else if (!strcmp(this_char,"part")) {
+			if (!value || !*value) {
 				return 0;
 			}
-			break;
-		case opt_type:
-			if (match_fourchar(&args[0], &hsb->s_type)) {
-				pr_err("type requires a 4 character value\n");
+			*part = simple_strtoul(value,&value,0);
+			if (*value) {
 				return 0;
 			}
-			break;
-		case opt_creator:
-			if (match_fourchar(&args[0], &hsb->s_creator)) {
-				pr_err("creator requires a 4 character value\n");
+	/* String-valued options */
+		} else if (!strcmp(this_char,"type") && value) {
+			if (strlen(value) != 4) {
 				return 0;
 			}
-			break;
-		case opt_quiet:
+			hsb->s_type = hfs_get_nl(value);
+		} else if (!strcmp(this_char,"creator") && value) {
+			if (strlen(value) != 4) {
+				return 0;
+			}
+			hsb->s_creator = hfs_get_nl(value);
+	/* Boolean-valued options */
+		} else if (!strcmp(this_char,"quiet")) {
+			if (value) {
+				return 0;
+			}
 			hsb->s_quiet = 1;
-			break;
-		case opt_codepage:
-			if (hsb->nls_disk) {
-				pr_err("unable to change codepage\n");
+		} else if (!strcmp(this_char,"afpd")) {
+			if (value) {
 				return 0;
 			}
-			p = match_strdup(&args[0]);
-			if (p)
-				hsb->nls_disk = load_nls(p);
-			if (!hsb->nls_disk) {
-				pr_err("unable to load codepage \"%s\"\n", p);
-				kfree(p);
+			hsb->s_afpd = 1;
+	/* Multiple choice options */
+		} else if (!strcmp(this_char,"names") && value) {
+			if ((*value && !value[1] && strchr("ntal78c",*value)) ||
+			    !strcmp(value,"netatalk") ||
+			    !strcmp(value,"trivial") ||
+			    !strcmp(value,"alpha") ||
+			    !strcmp(value,"latin") ||
+			    !strcmp(value,"7bit") ||
+			    !strcmp(value,"8bit") ||
+			    !strcmp(value,"cap")) {
+				names = *value;
+			} else {
 				return 0;
 			}
-			kfree(p);
-			break;
-		case opt_iocharset:
-			if (hsb->nls_io) {
-				pr_err("unable to change iocharset\n");
+		} else if (!strcmp(this_char,"fork") && value) {
+			if ((*value && !value[1] && strchr("nsdc",*value)) ||
+			    !strcmp(value,"netatalk") ||
+			    !strcmp(value,"single") ||
+			    !strcmp(value,"double") ||
+			    !strcmp(value,"cap")) {
+				fork = *value;
+			} else {
 				return 0;
 			}
-			p = match_strdup(&args[0]);
-			if (p)
-				hsb->nls_io = load_nls(p);
-			if (!hsb->nls_io) {
-				pr_err("unable to load iocharset \"%s\"\n", p);
-				kfree(p);
+		} else if (!strcmp(this_char,"case") && value) {
+			if ((*value && !value[1] && strchr("la",*value)) ||
+			    !strcmp(value,"lower") ||
+			    !strcmp(value,"asis")) {
+				hsb->s_lowercase = (*value == 'l');
+			} else {
 				return 0;
 			}
-			kfree(p);
-			break;
-		default:
+		} else if (!strcmp(this_char,"conv") && value) {
+			if ((*value && !value[1] && strchr("bta",*value)) ||
+			    !strcmp(value,"binary") ||
+			    !strcmp(value,"text") ||
+			    !strcmp(value,"auto")) {
+				hsb->s_conv = *value;
+			} else {
+				return 0;
+			}
+		} else {
 			return 0;
 		}
 	}
 
-	if (hsb->nls_disk && !hsb->nls_io) {
-		hsb->nls_io = load_nls_default();
-		if (!hsb->nls_io) {
-			pr_err("unable to load default iocharset\n");
-			return 0;
-		}
+done:
+	/* Parse the "fork" and "names" options */
+	if (fork == '?') {
+		fork = hsb->s_afpd ? 'n' : 'c';
 	}
-	hsb->s_dir_umask &= 0777;
-	hsb->s_file_umask &= 0577;
+	switch (fork) {
+	default:
+	case 'c':
+		hsb->s_ifill = hfs_cap_ifill;
+		hsb->s_reserved1 = hfs_cap_reserved1;
+		hsb->s_reserved2 = hfs_cap_reserved2;
+		break;
+
+	case 's':
+		hfs_warn("hfs_fs: AppleSingle not yet implemented.\n");
+		return 0;
+		/* break; */
+	
+	case 'd':
+		hsb->s_ifill = hfs_dbl_ifill;
+		hsb->s_reserved1 = hfs_dbl_reserved1;
+		hsb->s_reserved2 = hfs_dbl_reserved2;
+		break;
+
+	case 'n':
+		hsb->s_ifill = hfs_nat_ifill;
+		hsb->s_reserved1 = hfs_nat_reserved1;
+		hsb->s_reserved2 = hfs_nat_reserved2;
+		break;
+	}
+
+	if (names == '?') {
+		names = fork;
+	}
+	switch (names) {
+	default:
+	case 'n':
+		hsb->s_nameout = hfs_colon2mac;
+		hsb->s_namein = hfs_mac2nat;
+		break;
+
+	case 'c':
+		hsb->s_nameout = hfs_colon2mac;
+		hsb->s_namein = hfs_mac2cap;
+		break;
+
+	case 't':
+		hsb->s_nameout = hfs_triv2mac;
+		hsb->s_namein = hfs_mac2triv;
+		break;
+
+	case '7':
+		hsb->s_nameout = hfs_prcnt2mac;
+		hsb->s_namein = hfs_mac2seven;
+		break;
+
+	case '8':
+		hsb->s_nameout = hfs_prcnt2mac;
+		hsb->s_namein = hfs_mac2eight;
+		break;
+
+	case 'l':
+		hsb->s_nameout = hfs_latin2mac;
+		hsb->s_namein = hfs_mac2latin;
+		break;
+
+ 	case 'a':	/* 's' and 'd' are unadvertised aliases for 'alpha', */
+ 	case 's':	/* since 'alpha' is the default if fork=s or fork=d. */
+ 	case 'd':	/* (It is also helpful for poor typists!)           */
+		hsb->s_nameout = hfs_prcnt2mac;
+		hsb->s_namein = hfs_mac2alpha;
+		break;
+	}
 
 	return 1;
 }
+
+/*================ Global functions ================*/
 
 /*
  * hfs_read_super()
@@ -382,129 +385,107 @@ static int parse_options(char *options, struct hfs_sb_info *hsb)
  * hfs_btree_init() to get the necessary data about the extents and
  * catalog B-trees and, finally, reading the root inode into memory.
  */
-static int hfs_fill_super(struct super_block *sb, void *data, int silent)
+struct super_block *hfs_read_super(struct super_block *s, void *data,
+				   int silent)
 {
-	struct hfs_sb_info *sbi;
-	struct hfs_find_data fd;
-	hfs_cat_rec rec;
+	struct hfs_mdb *mdb;
+	struct hfs_cat_key key;
+	kdev_t dev = s->s_dev;
+	hfs_s32 part_size, part_start;
 	struct inode *root_inode;
-	int res;
+	int part;
 
-	sbi = kzalloc(sizeof(struct hfs_sb_info), GFP_KERNEL);
-	if (!sbi)
-		return -ENOMEM;
-
-	sbi->sb = sb;
-	sb->s_fs_info = sbi;
-	spin_lock_init(&sbi->work_lock);
-	INIT_DELAYED_WORK(&sbi->mdb_work, flush_mdb);
-
-	res = -EINVAL;
-	if (!parse_options((char *)data, sbi)) {
-		pr_err("unable to parse mount options\n");
-		goto bail;
+	if (!parse_options((char *)data, HFS_SB(s), &part)) {
+		hfs_warn("hfs_fs: unable to parse mount options.\n");
+		goto bail3;
 	}
 
-	sb->s_op = &hfs_super_operations;
-	sb->s_xattr = hfs_xattr_handlers;
-	sb->s_flags |= MS_NODIRATIME;
-	mutex_init(&sbi->bitmap_lock);
+	/* set the device driver to 512-byte blocks */
+	set_blocksize(dev, HFS_SECTOR_SIZE);
 
-	res = hfs_mdb_get(sb);
-	if (res) {
-		if (!silent)
-			pr_warn("can't find a HFS filesystem on dev %s\n",
-				hfs_mdb_name(sb));
-		res = -EINVAL;
-		goto bail;
+#ifdef CONFIG_MAC_PARTITION
+	/* check to see if we're in a partition */
+	mdb = hfs_mdb_get(s, s->s_flags & MS_RDONLY, 0);
+
+	/* erk. try parsing the partition table ourselves */
+	if (!mdb) {
+		if (hfs_part_find(s, part, silent, &part_size, &part_start)) {
+	    		goto bail2;
+	  	}
+	  	mdb = hfs_mdb_get(s, s->s_flags & MS_RDONLY, part_start);
 	}
+#else
+	if (hfs_part_find(s, part, silent, &part_size, &part_start)) {
+		goto bail2;
+	}
+
+	mdb = hfs_mdb_get(s, s->s_flags & MS_RDONLY, part_start);
+#endif
+
+	if (!mdb) {
+		if (!silent) {
+			hfs_warn("VFS: Can't find a HFS filesystem on dev %s.\n",
+			       kdevname(dev));
+		}
+		goto bail2;
+	}
+
+	HFS_SB(s)->s_mdb = mdb;
+	if (HFS_ITYPE(mdb->next_id) != 0) {
+		hfs_warn("hfs_fs: too many files.\n");
+		goto bail1;
+	}
+
+	s->s_magic = HFS_SUPER_MAGIC;
+	s->s_blocksize_bits = HFS_SECTOR_SIZE_BITS;
+	s->s_blocksize = HFS_SECTOR_SIZE;
+	s->s_op = &hfs_super_operations;
 
 	/* try to get the root inode */
-	res = hfs_find_init(HFS_SB(sb)->cat_tree, &fd);
-	if (res)
+	hfs_cat_build_key(htonl(HFS_POR_CNID),
+			  (struct hfs_name *)(mdb->vname), &key);
+
+	root_inode = hfs_iget(hfs_cat_get(mdb, &key), HFS_ITYPE_NORM, NULL);
+	if (!root_inode) 
 		goto bail_no_root;
-	res = hfs_cat_find_brec(sb, HFS_ROOT_CNID, &fd);
-	if (!res) {
-		if (fd.entrylength > sizeof(rec) || fd.entrylength < 0) {
-			res =  -EIO;
-			goto bail_hfs_find;
-		}
-		hfs_bnode_read(fd.bnode, &rec, fd.entryoffset, fd.entrylength);
-	}
-	if (res)
-		goto bail_hfs_find;
-	res = -EINVAL;
-	root_inode = hfs_iget(sb, &fd.search_key->cat, &rec);
-	hfs_find_exit(&fd);
-	if (!root_inode)
+	  
+	s->s_root = d_alloc_root(root_inode);
+	if (!s->s_root) 
 		goto bail_no_root;
 
-	sb->s_d_op = &hfs_dentry_operations;
-	res = -ENOMEM;
-	sb->s_root = d_make_root(root_inode);
-	if (!sb->s_root)
-		goto bail_no_root;
+	/* fix up pointers. */
+	HFS_I(root_inode)->entry->sys_entry[HFS_ITYPE_TO_INT(HFS_ITYPE_NORM)] =
+	  s->s_root;
+	s->s_root->d_op = &hfs_dentry_operations;
 
 	/* everything's okay */
-	return 0;
+	return s;
 
-bail_hfs_find:
-	hfs_find_exit(&fd);
-bail_no_root:
-	pr_err("get root inode failed\n");
-bail:
-	hfs_mdb_put(sb);
-	return res;
-}
-
-static struct dentry *hfs_mount(struct file_system_type *fs_type,
-		      int flags, const char *dev_name, void *data)
-{
-	return mount_bdev(fs_type, flags, dev_name, data, hfs_fill_super);
-}
-
-static struct file_system_type hfs_fs_type = {
-	.owner		= THIS_MODULE,
-	.name		= "hfs",
-	.mount		= hfs_mount,
-	.kill_sb	= kill_block_super,
-	.fs_flags	= FS_REQUIRES_DEV,
-};
-MODULE_ALIAS_FS("hfs");
-
-static void hfs_init_once(void *p)
-{
-	struct hfs_inode_info *i = p;
-
-	inode_init_once(&i->vfs_inode);
+bail_no_root: 
+	hfs_warn("hfs_fs: get root inode failed.\n");
+	iput(root_inode);
+bail1:
+	hfs_mdb_put(mdb, s->s_flags & MS_RDONLY);
+bail2:
+	set_blocksize(dev, BLOCK_SIZE);
+bail3:
+	return NULL;	
 }
 
 static int __init init_hfs_fs(void)
 {
-	int err;
-
-	hfs_inode_cachep = kmem_cache_create("hfs_inode_cache",
-		sizeof(struct hfs_inode_info), 0,
-		SLAB_HWCACHE_ALIGN|SLAB_ACCOUNT, hfs_init_once);
-	if (!hfs_inode_cachep)
-		return -ENOMEM;
-	err = register_filesystem(&hfs_fs_type);
-	if (err)
-		kmem_cache_destroy(hfs_inode_cachep);
-	return err;
+        hfs_cat_init();
+	return register_filesystem(&hfs_fs);
 }
 
-static void __exit exit_hfs_fs(void)
-{
-	unregister_filesystem(&hfs_fs_type);
-
-	/*
-	 * Make sure all delayed rcu free inodes are flushed before we
-	 * destroy cache.
-	 */
-	rcu_barrier();
-	kmem_cache_destroy(hfs_inode_cachep);
+static void __exit exit_hfs_fs(void) {
+	hfs_cat_free();
+	unregister_filesystem(&hfs_fs);
 }
 
 module_init(init_hfs_fs)
 module_exit(exit_hfs_fs)
+
+#if defined(DEBUG_ALL) || defined(DEBUG_MEM)
+long int hfs_alloc = 0;
+#endif

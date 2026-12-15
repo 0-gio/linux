@@ -4,555 +4,144 @@
  * for more details.
  *
  * Copyright (C) 1991, 1992  Linus Torvalds
- * Copyright (C) 1994 - 2000  Ralf Baechle
- * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
- * Copyright (C) 2014, Imagination Technologies Ltd.
+ * Copyright (C) 1994 - 1999  Ralf Baechle
+ * Copyright (C) 1999 Silicon Graphics, Inc.
  */
-#include <linux/cache.h>
-#include <linux/context_tracking.h>
-#include <linux/irqflags.h>
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
-#include <linux/personality.h>
 #include <linux/smp.h>
+#include <linux/smp_lock.h>
 #include <linux/kernel.h>
+#include <linux/personality.h>
 #include <linux/signal.h>
 #include <linux/errno.h>
 #include <linux/wait.h>
 #include <linux/ptrace.h>
 #include <linux/unistd.h>
-#include <linux/uprobes.h>
-#include <linux/compiler.h>
-#include <linux/syscalls.h>
-#include <linux/uaccess.h>
-#include <linux/tracehook.h>
 
-#include <asm/abi.h>
 #include <asm/asm.h>
-#include <linux/bitops.h>
-#include <asm/cacheflush.h>
-#include <asm/fpu.h>
-#include <asm/sim.h>
+#include <asm/bitops.h>
+#include <asm/cpu.h>
+#include <asm/pgalloc.h>
+#include <asm/stackframe.h>
+#include <asm/uaccess.h>
 #include <asm/ucontext.h>
-#include <asm/cpu-features.h>
-#include <asm/war.h>
-#include <asm/dsp.h>
-#include <asm/inst.h>
-#include <asm/msa.h>
 
-#include "signal-common.h"
+#define DEBUG_SIG 0
 
-static int (*save_fp_context)(void __user *sc);
-static int (*restore_fp_context)(void __user *sc);
+#define _BLOCKABLE (~(sigmask(SIGKILL) | sigmask(SIGSTOP)))
 
-struct sigframe {
-	u32 sf_ass[4];		/* argument save space for o32 */
-	u32 sf_pad[2];		/* Was: signal trampoline */
+extern asmlinkage int do_signal(sigset_t *oldset, struct pt_regs *regs);
 
-	/* Matches struct ucontext from its uc_mcontext field onwards */
-	struct sigcontext sf_sc;
-	sigset_t sf_mask;
-	unsigned long long sf_extcontext[0];
-};
+extern asmlinkage int (*save_fp_context)(struct sigcontext *sc);
+extern asmlinkage int (*restore_fp_context)(struct sigcontext *sc);
 
-struct rt_sigframe {
-	u32 rs_ass[4];		/* argument save space for o32 */
-	u32 rs_pad[2];		/* Was: signal trampoline */
-	struct siginfo rs_info;
-	struct ucontext rs_uc;
-};
+extern asmlinkage void syscall_trace(void);
 
-/*
- * Thread saved context copy to/from a signal context presumed to be on the
- * user stack, and therefore accessed with appropriate macros from uaccess.h.
- */
-static int copy_fp_to_sigcontext(void __user *sc)
+int copy_siginfo_to_user(siginfo_t *to, siginfo_t *from)
 {
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-	int i;
-	int err = 0;
-	int inc = test_thread_flag(TIF_32BIT_FPREGS) ? 2 : 1;
-
-	for (i = 0; i < NUM_FPU_REGS; i += inc) {
-		err |=
-		    __put_user(get_fpr64(&current->thread.fpu.fpr[i], 0),
-			       &fpregs[i]);
-	}
-	err |= __put_user(current->thread.fpu.fcr31, csr);
-
-	return err;
-}
-
-static int copy_fp_from_sigcontext(void __user *sc)
-{
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-	int i;
-	int err = 0;
-	int inc = test_thread_flag(TIF_32BIT_FPREGS) ? 2 : 1;
-	u64 fpr_val;
-
-	for (i = 0; i < NUM_FPU_REGS; i += inc) {
-		err |= __get_user(fpr_val, &fpregs[i]);
-		set_fpr64(&current->thread.fpu.fpr[i], 0, fpr_val);
-	}
-	err |= __get_user(current->thread.fpu.fcr31, csr);
-
-	return err;
-}
-
-/*
- * Wrappers for the assembly _{save,restore}_fp_context functions.
- */
-static int save_hw_fp_context(void __user *sc)
-{
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-
-	return _save_fp_context(fpregs, csr);
-}
-
-static int restore_hw_fp_context(void __user *sc)
-{
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-
-	return _restore_fp_context(fpregs, csr);
-}
-
-/*
- * Extended context handling.
- */
-
-static inline void __user *sc_to_extcontext(void __user *sc)
-{
-	struct ucontext __user *uc;
-
-	/*
-	 * We can just pretend the sigcontext is always embedded in a struct
-	 * ucontext here, because the offset from sigcontext to extended
-	 * context is the same in the struct sigframe case.
-	 */
-	uc = container_of(sc, struct ucontext, uc_mcontext);
-	return &uc->uc_extcontext;
-}
-
-static int save_msa_extcontext(void __user *buf)
-{
-	struct msa_extcontext __user *msa = buf;
-	uint64_t val;
-	int i, err;
-
-	if (!thread_msa_context_live())
-		return 0;
-
-	/*
-	 * Ensure that we can't lose the live MSA context between checking
-	 * for it & writing it to memory.
-	 */
-	preempt_disable();
-
-	if (is_msa_enabled()) {
-		/*
-		 * There are no EVA versions of the vector register load/store
-		 * instructions, so MSA context has to be saved to kernel memory
-		 * and then copied to user memory. The save to kernel memory
-		 * should already have been done when handling scalar FP
-		 * context.
-		 */
-		BUG_ON(IS_ENABLED(CONFIG_EVA));
-
-		err = __put_user(read_msa_csr(), &msa->csr);
-		err |= _save_msa_all_upper(&msa->wr);
-
-		preempt_enable();
-	} else {
-		preempt_enable();
-
-		err = __put_user(current->thread.fpu.msacsr, &msa->csr);
-
-		for (i = 0; i < NUM_FPU_REGS; i++) {
-			val = get_fpr64(&current->thread.fpu.fpr[i], 1);
-			err |= __put_user(val, &msa->wr[i]);
-		}
-	}
-
-	err |= __put_user(MSA_EXTCONTEXT_MAGIC, &msa->ext.magic);
-	err |= __put_user(sizeof(*msa), &msa->ext.size);
-
-	return err ? -EFAULT : sizeof(*msa);
-}
-
-static int restore_msa_extcontext(void __user *buf, unsigned int size)
-{
-	struct msa_extcontext __user *msa = buf;
-	unsigned long long val;
-	unsigned int csr;
-	int i, err;
-
-	if (!IS_ENABLED(CONFIG_CPU_HAS_MSA))
-		return SIGSYS;
-
-	if (size != sizeof(*msa))
-		return -EINVAL;
-
-	err = get_user(csr, &msa->csr);
-	if (err)
-		return err;
-
-	preempt_disable();
-
-	if (is_msa_enabled()) {
-		/*
-		 * There are no EVA versions of the vector register load/store
-		 * instructions, so MSA context has to be copied to kernel
-		 * memory and later loaded to registers. The same is true of
-		 * scalar FP context, so FPU & MSA should have already been
-		 * disabled whilst handling scalar FP context.
-		 */
-		BUG_ON(IS_ENABLED(CONFIG_EVA));
-
-		write_msa_csr(csr);
-		err |= _restore_msa_all_upper(&msa->wr);
-		preempt_enable();
-	} else {
-		preempt_enable();
-
-		current->thread.fpu.msacsr = csr;
-
-		for (i = 0; i < NUM_FPU_REGS; i++) {
-			err |= __get_user(val, &msa->wr[i]);
-			set_fpr64(&current->thread.fpu.fpr[i], 1, val);
-		}
-	}
-
-	return err;
-}
-
-static int save_extcontext(void __user *buf)
-{
-	int sz;
-
-	sz = save_msa_extcontext(buf);
-	if (sz < 0)
-		return sz;
-	buf += sz;
-
-	/* If no context was saved then trivially return */
-	if (!sz)
-		return 0;
-
-	/* Write the end marker */
-	if (__put_user(END_EXTCONTEXT_MAGIC, (u32 *)buf))
+	if (!access_ok (VERIFY_WRITE, to, sizeof(siginfo_t)))
 		return -EFAULT;
+	if (from->si_code < 0)
+		return __copy_to_user(to, from, sizeof(siginfo_t));
+	else {
+		int err;
 
-	sz += sizeof(((struct extcontext *)NULL)->magic);
-	return sz;
-}
-
-static int restore_extcontext(void __user *buf)
-{
-	struct extcontext ext;
-	int err;
-
-	while (1) {
-		err = __get_user(ext.magic, (unsigned int *)buf);
-		if (err)
-			return err;
-
-		if (ext.magic == END_EXTCONTEXT_MAGIC)
-			return 0;
-
-		err = __get_user(ext.size, (unsigned int *)(buf
-			+ offsetof(struct extcontext, size)));
-		if (err)
-			return err;
-
-		switch (ext.magic) {
-		case MSA_EXTCONTEXT_MAGIC:
-			err = restore_msa_extcontext(buf, ext.size);
+		/* If you change siginfo_t structure, please be sure
+		   this code is fixed accordingly.
+		   It should never copy any pad contained in the structure
+		   to avoid security leaks, but must copy the generic
+		   3 ints plus the relevant union member.  */
+		err = __put_user(from->si_signo, &to->si_signo);
+		err |= __put_user(from->si_errno, &to->si_errno);
+		err |= __put_user((short)from->si_code, &to->si_code);
+		/* First 32bits of unions are always present.  */
+		err |= __put_user(from->si_pid, &to->si_pid);
+		switch (from->si_code >> 16) {
+		case __SI_FAULT >> 16:
 			break;
-
+		case __SI_TIMER >> 16:
+			err |= __put_user(from->si_tid, &to->si_tid);
+			err |= __put_user(from->si_overrun, &to->si_overrun);
+			err |= __put_user(from->si_ptr, &to->si_ptr);
+			break;
+		case __SI_CHLD >> 16:
+			err |= __put_user(from->si_utime, &to->si_utime);
+			err |= __put_user(from->si_stime, &to->si_stime);
+			err |= __put_user(from->si_status, &to->si_status);
 		default:
-			err = -EINVAL;
+			err |= __put_user(from->si_uid, &to->si_uid);
 			break;
+		/* case __SI_RT: This is not generated by the kernel as of now.  */
 		}
-
-		if (err)
-			return err;
-
-		buf += ext.size;
-	}
-}
-
-/*
- * Helper routines
- */
-int protected_save_fp_context(void __user *sc)
-{
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-	uint32_t __user *used_math = sc + abi->off_sc_used_math;
-	unsigned int used, ext_sz;
-	int err;
-
-	used = used_math() ? USED_FP : 0;
-	if (!used)
-		goto fp_done;
-
-	if (!test_thread_flag(TIF_32BIT_FPREGS))
-		used |= USED_FR1;
-	if (test_thread_flag(TIF_HYBRID_FPREGS))
-		used |= USED_HYBRID_FPRS;
-
-	/*
-	 * EVA does not have userland equivalents of ldc1 or sdc1, so
-	 * save to the kernel FP context & copy that to userland below.
-	 */
-	if (IS_ENABLED(CONFIG_EVA))
-		lose_fpu(1);
-
-	while (1) {
-		lock_fpu_owner();
-		if (is_fpu_owner()) {
-			err = save_fp_context(sc);
-			unlock_fpu_owner();
-		} else {
-			unlock_fpu_owner();
-			err = copy_fp_to_sigcontext(sc);
-		}
-		if (likely(!err))
-			break;
-		/* touch the sigcontext and try again */
-		err = __put_user(0, &fpregs[0]) |
-			__put_user(0, &fpregs[31]) |
-			__put_user(0, csr);
-		if (err)
-			return err;	/* really bad sigcontext */
-	}
-
-fp_done:
-	ext_sz = err = save_extcontext(sc_to_extcontext(sc));
-	if (err < 0)
 		return err;
-	used |= ext_sz ? USED_EXTCONTEXT : 0;
-
-	return __put_user(used, used_math);
-}
-
-int protected_restore_fp_context(void __user *sc)
-{
-	struct mips_abi *abi = current->thread.abi;
-	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
-	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
-	uint32_t __user *used_math = sc + abi->off_sc_used_math;
-	unsigned int used;
-	int err, sig = 0, tmp __maybe_unused;
-
-	err = __get_user(used, used_math);
-	conditional_used_math(used & USED_FP);
-
-	/*
-	 * The signal handler may have used FPU; give it up if the program
-	 * doesn't want it following sigreturn.
-	 */
-	if (err || !(used & USED_FP))
-		lose_fpu(0);
-	if (err)
-		return err;
-	if (!(used & USED_FP))
-		goto fp_done;
-
-	err = sig = fpcsr_pending(csr);
-	if (err < 0)
-		return err;
-
-	/*
-	 * EVA does not have userland equivalents of ldc1 or sdc1, so we
-	 * disable the FPU here such that the code below simply copies to
-	 * the kernel FP context.
-	 */
-	if (IS_ENABLED(CONFIG_EVA))
-		lose_fpu(0);
-
-	while (1) {
-		lock_fpu_owner();
-		if (is_fpu_owner()) {
-			err = restore_fp_context(sc);
-			unlock_fpu_owner();
-		} else {
-			unlock_fpu_owner();
-			err = copy_fp_from_sigcontext(sc);
-		}
-		if (likely(!err))
-			break;
-		/* touch the sigcontext and try again */
-		err = __get_user(tmp, &fpregs[0]) |
-			__get_user(tmp, &fpregs[31]) |
-			__get_user(tmp, csr);
-		if (err)
-			break;	/* really bad sigcontext */
 	}
-
-fp_done:
-	if (!err && (used & USED_EXTCONTEXT))
-		err = restore_extcontext(sc_to_extcontext(sc));
-
-	return err ?: sig;
-}
-
-int setup_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
-{
-	int err = 0;
-	int i;
-
-	err |= __put_user(regs->cp0_epc, &sc->sc_pc);
-
-	err |= __put_user(0, &sc->sc_regs[0]);
-	for (i = 1; i < 32; i++)
-		err |= __put_user(regs->regs[i], &sc->sc_regs[i]);
-
-#ifdef CONFIG_CPU_HAS_SMARTMIPS
-	err |= __put_user(regs->acx, &sc->sc_acx);
-#endif
-	err |= __put_user(regs->hi, &sc->sc_mdhi);
-	err |= __put_user(regs->lo, &sc->sc_mdlo);
-	if (cpu_has_dsp) {
-		err |= __put_user(mfhi1(), &sc->sc_hi1);
-		err |= __put_user(mflo1(), &sc->sc_lo1);
-		err |= __put_user(mfhi2(), &sc->sc_hi2);
-		err |= __put_user(mflo2(), &sc->sc_lo2);
-		err |= __put_user(mfhi3(), &sc->sc_hi3);
-		err |= __put_user(mflo3(), &sc->sc_lo3);
-		err |= __put_user(rddsp(DSP_MASK), &sc->sc_dsp);
-	}
-
-
-	/*
-	 * Save FPU state to signal context. Signal handler
-	 * will "inherit" current FPU state.
-	 */
-	err |= protected_save_fp_context(sc);
-
-	return err;
-}
-
-static size_t extcontext_max_size(void)
-{
-	size_t sz = 0;
-
-	/*
-	 * The assumption here is that between this point & the point at which
-	 * the extended context is saved the size of the context should only
-	 * ever be able to shrink (if the task is preempted), but never grow.
-	 * That is, what this function returns is an upper bound on the size of
-	 * the extended context for the current task at the current time.
-	 */
-
-	if (thread_msa_context_live())
-		sz += sizeof(struct msa_extcontext);
-
-	/* If any context is saved then we'll append the end marker */
-	if (sz)
-		sz += sizeof(((struct extcontext *)NULL)->magic);
-
-	return sz;
-}
-
-int fpcsr_pending(unsigned int __user *fpcsr)
-{
-	int err, sig = 0;
-	unsigned int csr, enabled;
-
-	err = __get_user(csr, fpcsr);
-	enabled = FPU_CSR_UNI_X | ((csr & FPU_CSR_ALL_E) << 5);
-	/*
-	 * If the signal handler set some FPU exceptions, clear it and
-	 * send SIGFPE.
-	 */
-	if (csr & enabled) {
-		csr &= ~enabled;
-		err |= __put_user(csr, fpcsr);
-		sig = SIGFPE;
-	}
-	return err ?: sig;
-}
-
-int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
-{
-	unsigned long treg;
-	int err = 0;
-	int i;
-
-	/* Always make any pending restarted system calls return -EINTR */
-	current->restart_block.fn = do_no_restart_syscall;
-
-	err |= __get_user(regs->cp0_epc, &sc->sc_pc);
-
-#ifdef CONFIG_CPU_HAS_SMARTMIPS
-	err |= __get_user(regs->acx, &sc->sc_acx);
-#endif
-	err |= __get_user(regs->hi, &sc->sc_mdhi);
-	err |= __get_user(regs->lo, &sc->sc_mdlo);
-	if (cpu_has_dsp) {
-		err |= __get_user(treg, &sc->sc_hi1); mthi1(treg);
-		err |= __get_user(treg, &sc->sc_lo1); mtlo1(treg);
-		err |= __get_user(treg, &sc->sc_hi2); mthi2(treg);
-		err |= __get_user(treg, &sc->sc_lo2); mtlo2(treg);
-		err |= __get_user(treg, &sc->sc_hi3); mthi3(treg);
-		err |= __get_user(treg, &sc->sc_lo3); mtlo3(treg);
-		err |= __get_user(treg, &sc->sc_dsp); wrdsp(treg, DSP_MASK);
-	}
-
-	for (i = 1; i < 32; i++)
-		err |= __get_user(regs->regs[i], &sc->sc_regs[i]);
-
-	return err ?: protected_restore_fp_context(sc);
-}
-
-void __user *get_sigframe(struct ksignal *ksig, struct pt_regs *regs,
-			  size_t frame_size)
-{
-	unsigned long sp;
-
-	/* Leave space for potential extended context */
-	frame_size += extcontext_max_size();
-
-	/* Default to using normal stack */
-	sp = regs->regs[29];
-
-	/*
-	 * FPU emulator may have it's own trampoline active just
-	 * above the user stack, 16-bytes before the next lowest
-	 * 16 byte boundary.  Try to avoid trashing it.
-	 */
-	sp -= 32;
-
-	sp = sigsp(sp, ksig);
-
-	return (void __user *)((sp - frame_size) & (ICACHE_REFILLS_WORKAROUND_WAR ? ~(cpu_icache_line_size()-1) : ALMASK));
 }
 
 /*
  * Atomically swap in the new signal mask, and wait for a signal.
  */
-
-#ifdef CONFIG_TRAD_SIGNALS
-SYSCALL_DEFINE1(sigsuspend, sigset_t __user *, uset)
+save_static_function(sys_sigsuspend);
+static_unused int _sys_sigsuspend(struct pt_regs regs)
 {
-	return sys_rt_sigsuspend(uset, sizeof(sigset_t));
-}
-#endif
+	sigset_t *uset, saveset, newset;
 
-#ifdef CONFIG_TRAD_SIGNALS
-SYSCALL_DEFINE3(sigaction, int, sig, const struct sigaction __user *, act,
-	struct sigaction __user *, oact)
+	uset = (sigset_t *) regs.regs[4];
+	if (copy_from_user(&newset, uset, sizeof(sigset_t)))
+		return -EFAULT;
+	sigdelsetmask(&newset, ~_BLOCKABLE);
+
+	spin_lock_irq(&current->sigmask_lock);
+	saveset = current->blocked;
+	current->blocked = newset;
+	recalc_sigpending(current);
+	spin_unlock_irq(&current->sigmask_lock);
+
+	regs.regs[2] = EINTR;
+	regs.regs[7] = 1;
+	while (1) {
+		current->state = TASK_INTERRUPTIBLE;
+		schedule();
+		if (do_signal(&saveset, &regs))
+			return -EINTR;
+	}
+}
+
+save_static_function(sys_rt_sigsuspend);
+static_unused int _sys_rt_sigsuspend(struct pt_regs regs)
+{
+	sigset_t *unewset, saveset, newset;
+        size_t sigsetsize;
+
+	/* XXX Don't preclude handling different sized sigset_t's.  */
+	sigsetsize = regs.regs[5];
+	if (sigsetsize != sizeof(sigset_t))
+		return -EINVAL;
+
+	unewset = (sigset_t *) regs.regs[4];
+	if (copy_from_user(&newset, unewset, sizeof(newset)))
+		return -EFAULT;
+	sigdelsetmask(&newset, ~_BLOCKABLE);
+
+	spin_lock_irq(&current->sigmask_lock);
+	saveset = current->blocked;
+	current->blocked = newset;
+        recalc_sigpending(current);
+	spin_unlock_irq(&current->sigmask_lock);
+
+	regs.regs[2] = EINTR;
+	regs.regs[7] = 1;
+	while (1) {
+		current->state = TASK_INTERRUPTIBLE;
+		schedule();
+		if (do_signal(&saveset, &regs))
+			return -EINTR;
+	}
+}
+
+asmlinkage int sys_sigaction(int sig, const struct sigaction *act,
+	struct sigaction *oact)
 {
 	struct k_sigaction new_ka, old_ka;
 	int ret;
@@ -566,6 +155,7 @@ SYSCALL_DEFINE3(sigaction, int, sig, const struct sigaction __user *, act,
 		err |= __get_user(new_ka.sa.sa_handler, &act->sa_handler);
 		err |= __get_user(new_ka.sa.sa_flags, &act->sa_flags);
 		err |= __get_user(mask, &act->sa_mask.sig[0]);
+		err |= __get_user(new_ka.sa.sa_restorer, &act->sa_restorer);
 		if (err)
 			return -EFAULT;
 
@@ -576,48 +166,174 @@ SYSCALL_DEFINE3(sigaction, int, sig, const struct sigaction __user *, act,
 
 	if (!ret && oact) {
 		if (!access_ok(VERIFY_WRITE, oact, sizeof(*oact)))
-			return -EFAULT;
+                        return -EFAULT;
 		err |= __put_user(old_ka.sa.sa_flags, &oact->sa_flags);
 		err |= __put_user(old_ka.sa.sa_handler, &oact->sa_handler);
 		err |= __put_user(old_ka.sa.sa_mask.sig[0], oact->sa_mask.sig);
-		err |= __put_user(0, &oact->sa_mask.sig[1]);
-		err |= __put_user(0, &oact->sa_mask.sig[2]);
-		err |= __put_user(0, &oact->sa_mask.sig[3]);
-		if (err)
+                err |= __put_user(0, &oact->sa_mask.sig[1]);
+                err |= __put_user(0, &oact->sa_mask.sig[2]);
+                err |= __put_user(0, &oact->sa_mask.sig[3]);
+		err |= __put_user(old_ka.sa.sa_restorer, &oact->sa_restorer);
+                if (err)
 			return -EFAULT;
 	}
 
 	return ret;
 }
-#endif
 
-#ifdef CONFIG_TRAD_SIGNALS
-asmlinkage void sys_sigreturn(nabi_no_regargs struct pt_regs regs)
+asmlinkage int sys_sigaltstack(struct pt_regs regs)
 {
-	struct sigframe __user *frame;
-	sigset_t blocked;
-	int sig;
+	const stack_t *uss = (const stack_t *) regs.regs[4];
+	stack_t *uoss = (stack_t *) regs.regs[5];
+	unsigned long usp = regs.regs[29];
 
-	frame = (struct sigframe __user *) regs.regs[29];
+	return do_sigaltstack(uss, uoss, usp);
+}
+
+static inline int restore_thread_fp_context(struct sigcontext *sc)
+{
+	u64 *pfreg = &current->thread.fpu.soft.regs[0];
+	int err = 0;
+
+	/* 
+	 * Copy all 32 64-bit values, for two reasons.  First, the R3000 and
+	 * R4000/MIPS32 kernels use the thread FP register storage differently,
+	 * such that a full copy is essentially necessary to support both.
+	 */
+
+#define restore_fpr(i) 						\
+	do { err |= __get_user(pfreg[i], &sc->sc_fpregs[i]); } while(0);
+
+	restore_fpr( 0); restore_fpr( 1); restore_fpr( 2); restore_fpr( 3);
+	restore_fpr( 4); restore_fpr( 5); restore_fpr( 6); restore_fpr( 7);
+	restore_fpr( 8); restore_fpr( 9); restore_fpr(10); restore_fpr(11);
+	restore_fpr(12); restore_fpr(13); restore_fpr(14); restore_fpr(15);
+	restore_fpr(16); restore_fpr(17); restore_fpr(18); restore_fpr(19);
+	restore_fpr(20); restore_fpr(21); restore_fpr(22); restore_fpr(23);
+	restore_fpr(24); restore_fpr(25); restore_fpr(26); restore_fpr(27);
+	restore_fpr(28); restore_fpr(29); restore_fpr(30); restore_fpr(31);
+
+	err |= __get_user(current->thread.fpu.soft.sr, &sc->sc_fpc_csr);
+
+	return err;
+}
+
+static inline int save_thread_fp_context(struct sigcontext *sc)
+{
+	u64 *pfreg = &current->thread.fpu.soft.regs[0];
+	int err = 0;
+
+#define save_fpr(i) 							\
+	do { err |= __put_user(pfreg[i], &sc->sc_fpregs[i]); } while(0)
+
+	save_fpr( 0); save_fpr( 1); save_fpr( 2); save_fpr( 3);
+	save_fpr( 4); save_fpr( 5); save_fpr( 6); save_fpr( 7);
+	save_fpr( 8); save_fpr( 9); save_fpr(10); save_fpr(11);
+	save_fpr(12); save_fpr(13); save_fpr(14); save_fpr(15);
+	save_fpr(16); save_fpr(17); save_fpr(18); save_fpr(19);
+	save_fpr(20); save_fpr(21); save_fpr(22); save_fpr(23);
+	save_fpr(24); save_fpr(25); save_fpr(26); save_fpr(27);
+	save_fpr(28); save_fpr(29); save_fpr(30); save_fpr(31);
+
+	err |= __put_user(current->thread.fpu.soft.sr, &sc->sc_fpc_csr);
+
+	return err;
+}
+
+static int restore_sigcontext(struct pt_regs *regs, struct sigcontext *sc)
+{
+	int owned_fp;
+	int err = 0;
+	u64 reg;
+
+	err |= __get_user(regs->cp0_epc, &sc->sc_pc);
+
+	err |= __get_user(reg, &sc->sc_mdhi);
+	regs->hi = (int) reg;
+	err |= __get_user(reg, &sc->sc_mdlo);
+	regs->lo = (int) reg;
+
+#define restore_gp_reg(i) do {						\
+	err |= __get_user(reg, &sc->sc_regs[i]);			\
+	regs->regs[i] = reg;						\
+} while(0);
+	restore_gp_reg( 1); restore_gp_reg( 2); restore_gp_reg( 3);
+	restore_gp_reg( 4); restore_gp_reg( 5); restore_gp_reg( 6);
+	restore_gp_reg( 7); restore_gp_reg( 8); restore_gp_reg( 9);
+	restore_gp_reg(10); restore_gp_reg(11); restore_gp_reg(12);
+	restore_gp_reg(13); restore_gp_reg(14); restore_gp_reg(15);
+	restore_gp_reg(16); restore_gp_reg(17); restore_gp_reg(18);
+	restore_gp_reg(19); restore_gp_reg(20); restore_gp_reg(21);
+	restore_gp_reg(22); restore_gp_reg(23); restore_gp_reg(24);
+	restore_gp_reg(25); restore_gp_reg(26); restore_gp_reg(27);
+	restore_gp_reg(28); restore_gp_reg(29); restore_gp_reg(30);
+	restore_gp_reg(31);
+#undef restore_gp_reg
+
+	err |= __get_user(owned_fp, &sc->sc_ownedfp);
+	err |= __get_user(current->used_math, &sc->sc_used_math);
+
+	if (owned_fp) {
+		err |= restore_fp_context(sc);
+		goto out;
+	}
+
+	if (current == last_task_used_math) {
+		/* Signal handler acquired FPU - give it back */
+		last_task_used_math = NULL;
+		regs->cp0_status &= ~ST0_CU1;
+	}
+	if (current->used_math) {
+		/* Undo possible contamination of thread state */
+		err |= restore_thread_fp_context(sc);
+	}
+
+out:
+	return err;
+}
+
+struct sigframe {
+	u32 sf_ass[4];			/* argument save space for o32 */
+	u32 sf_code[2];			/* signal trampoline */
+	struct sigcontext sf_sc;
+	sigset_t sf_mask;
+};
+
+struct rt_sigframe {
+	u32 rs_ass[4];			/* argument save space for o32 */
+	u32 rs_code[2];			/* signal trampoline */
+	struct siginfo rs_info;
+	struct ucontext rs_uc;
+};
+
+asmlinkage void sys_sigreturn(struct pt_regs regs)
+{
+	struct sigframe *frame;
+	sigset_t blocked;
+
+	frame = (struct sigframe *) regs.regs[29];
 	if (!access_ok(VERIFY_READ, frame, sizeof(*frame)))
 		goto badframe;
 	if (__copy_from_user(&blocked, &frame->sf_mask, sizeof(blocked)))
 		goto badframe;
 
-	set_current_blocked(&blocked);
+	sigdelsetmask(&blocked, ~_BLOCKABLE);
+	spin_lock_irq(&current->sigmask_lock);
+	current->blocked = blocked;
+	recalc_sigpending(current);
+	spin_unlock_irq(&current->sigmask_lock);
 
-	sig = restore_sigcontext(&regs, &frame->sf_sc);
-	if (sig < 0)
+	if (restore_sigcontext(&regs, &frame->sf_sc))
 		goto badframe;
-	else if (sig)
-		force_sig(sig, current);
 
 	/*
 	 * Don't let your children do this ...
 	 */
+	if (current->ptrace & PT_TRACESYS)
+		syscall_trace();
 	__asm__ __volatile__(
 		"move\t$29, %0\n\t"
-		"j\tsyscall_exit"
+		"j\tret_from_sys_call"
 		:/* no outputs */
 		:"r" (&regs));
 	/* Unreached */
@@ -625,37 +341,40 @@ asmlinkage void sys_sigreturn(nabi_no_regargs struct pt_regs regs)
 badframe:
 	force_sig(SIGSEGV, current);
 }
-#endif /* CONFIG_TRAD_SIGNALS */
 
-asmlinkage void sys_rt_sigreturn(nabi_no_regargs struct pt_regs regs)
+asmlinkage void sys_rt_sigreturn(struct pt_regs regs)
 {
-	struct rt_sigframe __user *frame;
+	struct rt_sigframe *frame;
 	sigset_t set;
-	int sig;
+	stack_t st;
 
-	frame = (struct rt_sigframe __user *) regs.regs[29];
+	frame = (struct rt_sigframe *) regs.regs[29];
 	if (!access_ok(VERIFY_READ, frame, sizeof(*frame)))
 		goto badframe;
 	if (__copy_from_user(&set, &frame->rs_uc.uc_sigmask, sizeof(set)))
 		goto badframe;
 
-	set_current_blocked(&set);
+	sigdelsetmask(&set, ~_BLOCKABLE);
+	spin_lock_irq(&current->sigmask_lock);
+	current->blocked = set;
+	recalc_sigpending(current);
+	spin_unlock_irq(&current->sigmask_lock);
 
-	sig = restore_sigcontext(&regs, &frame->rs_uc.uc_mcontext);
-	if (sig < 0)
+	if (restore_sigcontext(&regs, &frame->rs_uc.uc_mcontext))
 		goto badframe;
-	else if (sig)
-		force_sig(sig, current);
 
-	if (restore_altstack(&frame->rs_uc.uc_stack))
+	if (__copy_from_user(&st, &frame->rs_uc.uc_stack, sizeof(st)))
 		goto badframe;
+	/* It is more difficult to avoid calling this function than to
+	   call it and ignore errors.  */
+	do_sigaltstack(&st, NULL, regs.regs[29]);
 
 	/*
 	 * Don't let your children do this ...
 	 */
 	__asm__ __volatile__(
 		"move\t$29, %0\n\t"
-		"j\tsyscall_exit"
+		"j\tret_from_sys_call"
 		:/* no outputs */
 		:"r" (&regs));
 	/* Unreached */
@@ -664,21 +383,116 @@ badframe:
 	force_sig(SIGSEGV, current);
 }
 
-#ifdef CONFIG_TRAD_SIGNALS
-static int setup_frame(void *sig_return, struct ksignal *ksig,
-		       struct pt_regs *regs, sigset_t *set)
+static int inline setup_sigcontext(struct pt_regs *regs, struct sigcontext *sc)
 {
-	struct sigframe __user *frame;
+	int owned_fp;
+	int err = 0;
+	u64 reg;
+
+	err |= __put_user(regs->cp0_epc, &sc->sc_pc);
+	err |= __put_user(regs->cp0_status, &sc->sc_status);
+
+#define save_gp_reg(i) {						\
+	reg = regs->regs[i];						\
+	err |= __put_user(reg, &sc->sc_regs[i]);			\
+} while(0)
+	__put_user(0, &sc->sc_regs[0]); save_gp_reg(1); save_gp_reg(2);
+	save_gp_reg(3); save_gp_reg(4); save_gp_reg(5); save_gp_reg(6);
+	save_gp_reg(7); save_gp_reg(8); save_gp_reg(9); save_gp_reg(10);
+	save_gp_reg(11); save_gp_reg(12); save_gp_reg(13); save_gp_reg(14);
+	save_gp_reg(15); save_gp_reg(16); save_gp_reg(17); save_gp_reg(18);
+	save_gp_reg(19); save_gp_reg(20); save_gp_reg(21); save_gp_reg(22);
+	save_gp_reg(23); save_gp_reg(24); save_gp_reg(25); save_gp_reg(26);
+	save_gp_reg(27); save_gp_reg(28); save_gp_reg(29); save_gp_reg(30);
+	save_gp_reg(31);
+#undef save_gp_reg
+
+	err |= __put_user(regs->hi, &sc->sc_mdhi);
+	err |= __put_user(regs->lo, &sc->sc_mdlo);
+	err |= __put_user(regs->cp0_cause, &sc->sc_cause);
+	err |= __put_user(regs->cp0_badvaddr, &sc->sc_badvaddr);
+
+	owned_fp = (current == last_task_used_math);
+	err |= __put_user(owned_fp, &sc->sc_ownedfp);
+	err |= __put_user(current->used_math, &sc->sc_used_math);
+
+	if (!current->used_math)
+		goto out;
+
+	/* There exists FP thread state that may be trashed by signal */
+	if (owned_fp) {	
+		/* fp is active.  Save context from FPU */
+		err |= save_fp_context(sc);
+		goto out;
+	}
+
+	/* 
+	 * Someone else has FPU. 
+	 * Copy Thread context into signal context 
+	 */
+	err |= save_thread_fp_context(sc);
+
+out:
+	return err;
+}
+
+/*
+ * Determine which stack to use..
+ */
+static inline void * get_sigframe(struct k_sigaction *ka, struct pt_regs *regs,
+	size_t frame_size)
+{
+	unsigned long sp;
+
+	/* Default to using normal stack */
+	sp = regs->regs[29];
+
+	/* 
+ 	 * FPU emulator may have it's own trampoline active just
+ 	 * above the user stack, 16-bytes before the next lowest
+ 	 * 16 byte boundary.  Try to avoid trashing it.
+ 	 */
+ 	sp -= 32;
+
+	/* This is the X/Open sanctioned signal stack switching.  */
+	if ((ka->sa.sa_flags & SA_ONSTACK) && ! on_sig_stack(sp))
+                sp = current->sas_ss_sp + current->sas_ss_size;
+
+	return (void *)((sp - frame_size) & ALMASK);
+}
+
+static void inline setup_frame(struct k_sigaction * ka, struct pt_regs *regs,
+	int signr, sigset_t *set)
+{
+	struct sigframe *frame;
 	int err = 0;
 
-	frame = get_sigframe(ksig, regs, sizeof(*frame));
+	frame = get_sigframe(ka, regs, sizeof(*frame));
 	if (!access_ok(VERIFY_WRITE, frame, sizeof (*frame)))
-		return -EFAULT;
+		goto give_sigsegv;
+
+	/* Set up to return from userspace.  If provided, use a stub already
+	   in userspace.  */
+	if (ka->sa.sa_flags & SA_RESTORER)
+		regs->regs[31] = (unsigned long) ka->sa.sa_restorer;
+	else {
+		/*
+		 * Set up the return code ...
+		 *
+		 *         li      v0, __NR_sigreturn
+		 *         syscall
+		 */
+		err |= __put_user(0x24020000 + __NR_sigreturn,
+		                  frame->sf_code + 0);
+		err |= __put_user(0x0000000c                 ,
+		                  frame->sf_code + 1);
+		flush_cache_sigtramp((unsigned long) frame->sf_code);
+	}
 
 	err |= setup_sigcontext(regs, &frame->sf_sc);
 	err |= __copy_to_user(&frame->sf_mask, set, sizeof(*set));
 	if (err)
-		return -EFAULT;
+		goto give_sigsegv;
 
 	/*
 	 * Arguments to signal handler:
@@ -690,42 +504,70 @@ static int setup_frame(void *sig_return, struct ksignal *ksig,
 	 * $25 and c0_epc point to the signal handler, $29 points to the
 	 * struct sigframe.
 	 */
-	regs->regs[ 4] = ksig->sig;
+	regs->regs[ 4] = signr;
 	regs->regs[ 5] = 0;
 	regs->regs[ 6] = (unsigned long) &frame->sf_sc;
 	regs->regs[29] = (unsigned long) frame;
-	regs->regs[31] = (unsigned long) sig_return;
-	regs->cp0_epc = regs->regs[25] = (unsigned long) ksig->ka.sa.sa_handler;
+	regs->regs[31] = (unsigned long) frame->sf_code;
+	regs->cp0_epc = regs->regs[25] = (unsigned long) ka->sa.sa_handler;
 
-	DEBUGP("SIG deliver (%s:%d): sp=0x%p pc=0x%lx ra=0x%lx\n",
-	       current->comm, current->pid,
-	       frame, regs->cp0_epc, regs->regs[31]);
-	return 0;
-}
+#if DEBUG_SIG
+	printk("SIG deliver (%s:%d): sp=0x%p pc=0x%p ra=0x%p\n", current->comm,
+	       current->pid, frame, regs->cp0_epc, frame->code);
 #endif
+        return;
 
-static int setup_rt_frame(void *sig_return, struct ksignal *ksig,
-			  struct pt_regs *regs, sigset_t *set)
+give_sigsegv:
+	if (signr == SIGSEGV)
+		ka->sa.sa_handler = SIG_DFL;
+	force_sig(SIGSEGV, current);
+}
+
+static void inline setup_rt_frame(struct k_sigaction * ka, struct pt_regs *regs,
+	int signr, sigset_t *set, siginfo_t *info)
 {
-	struct rt_sigframe __user *frame;
+	struct rt_sigframe *frame;
 	int err = 0;
 
-	frame = get_sigframe(ksig, regs, sizeof(*frame));
+	frame = get_sigframe(ka, regs, sizeof(*frame));
 	if (!access_ok(VERIFY_WRITE, frame, sizeof (*frame)))
-		return -EFAULT;
+		goto give_sigsegv;
+
+	/* Set up to return from userspace.  If provided, use a stub already
+	   in userspace.  */
+	if (ka->sa.sa_flags & SA_RESTORER)
+		regs->regs[31] = (unsigned long) ka->sa.sa_restorer;
+	else {
+		/*
+		 * Set up the return code ...
+		 *
+		 *         li      v0, __NR_rt_sigreturn
+		 *         syscall
+		 */
+		err |= __put_user(0x24020000 + __NR_rt_sigreturn,
+		                  frame->rs_code + 0);
+		err |= __put_user(0x0000000c                 ,
+		                  frame->rs_code + 1);
+		flush_cache_sigtramp((unsigned long) frame->rs_code);
+	}
 
 	/* Create siginfo.  */
-	err |= copy_siginfo_to_user(&frame->rs_info, &ksig->info);
+	err |= copy_siginfo_to_user(&frame->rs_info, info);
 
-	/* Create the ucontext.	 */
+	/* Create the ucontext.  */
 	err |= __put_user(0, &frame->rs_uc.uc_flags);
-	err |= __put_user(NULL, &frame->rs_uc.uc_link);
-	err |= __save_altstack(&frame->rs_uc.uc_stack, regs->regs[29]);
+	err |= __put_user(0, &frame->rs_uc.uc_link);
+	err |= __put_user((void *)current->sas_ss_sp,
+	                  &frame->rs_uc.uc_stack.ss_sp);
+	err |= __put_user(sas_ss_flags(regs->regs[29]),
+	                  &frame->rs_uc.uc_stack.ss_flags);
+	err |= __put_user(current->sas_ss_size,
+	                  &frame->rs_uc.uc_stack.ss_size);
 	err |= setup_sigcontext(regs, &frame->rs_uc.uc_mcontext);
 	err |= __copy_to_user(&frame->rs_uc.uc_sigmask, set, sizeof(*set));
 
 	if (err)
-		return -EFAULT;
+		goto give_sigsegv;
 
 	/*
 	 * Arguments to signal handler:
@@ -737,185 +579,190 @@ static int setup_rt_frame(void *sig_return, struct ksignal *ksig,
 	 * $25 and c0_epc point to the signal handler, $29 points to
 	 * the struct rt_sigframe.
 	 */
-	regs->regs[ 4] = ksig->sig;
+	regs->regs[ 4] = signr;
 	regs->regs[ 5] = (unsigned long) &frame->rs_info;
 	regs->regs[ 6] = (unsigned long) &frame->rs_uc;
 	regs->regs[29] = (unsigned long) frame;
-	regs->regs[31] = (unsigned long) sig_return;
-	regs->cp0_epc = regs->regs[25] = (unsigned long) ksig->ka.sa.sa_handler;
+	regs->regs[31] = (unsigned long) frame->rs_code;
+	regs->cp0_epc = regs->regs[25] = (unsigned long) ka->sa.sa_handler;
 
-	DEBUGP("SIG deliver (%s:%d): sp=0x%p pc=0x%lx ra=0x%lx\n",
-	       current->comm, current->pid,
-	       frame, regs->cp0_epc, regs->regs[31]);
+#if DEBUG_SIG
+	printk("SIG deliver (%s:%d): sp=0x%p pc=0x%p ra=0x%p\n", current->comm,
+	       current->pid, frame, regs->cp0_epc, frame->rs_code);
+#endif
+	return;
 
-	return 0;
+give_sigsegv:
+	if (signr == SIGSEGV)
+		ka->sa.sa_handler = SIG_DFL;
+	force_sig(SIGSEGV, current);
 }
 
-struct mips_abi mips_abi = {
-#ifdef CONFIG_TRAD_SIGNALS
-	.setup_frame	= setup_frame,
-#endif
-	.setup_rt_frame = setup_rt_frame,
-	.restart	= __NR_restart_syscall,
-
-	.off_sc_fpregs = offsetof(struct sigcontext, sc_fpregs),
-	.off_sc_fpc_csr = offsetof(struct sigcontext, sc_fpc_csr),
-	.off_sc_used_math = offsetof(struct sigcontext, sc_used_math),
-
-	.vdso		= &vdso_image,
-};
-
-static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
+static inline void handle_signal(unsigned long sig, struct k_sigaction *ka,
+	siginfo_t *info, sigset_t *oldset, struct pt_regs * regs)
 {
-	sigset_t *oldset = sigmask_to_save();
-	int ret;
-	struct mips_abi *abi = current->thread.abi;
-	void *vdso = current->mm->context.vdso;
+	if (ka->sa.sa_flags & SA_SIGINFO)
+		setup_rt_frame(ka, regs, sig, oldset, info);
+	else
+		setup_frame(ka, regs, sig, oldset);
 
-	/*
-	 * If we were emulating a delay slot instruction, exit that frame such
-	 * that addresses in the sigframe are as expected for userland and we
-	 * don't have a problem if we reuse the thread's frame for an
-	 * instruction within the signal handler.
-	 */
-	dsemul_thread_rollback(regs);
+	if (ka->sa.sa_flags & SA_ONESHOT)
+		ka->sa.sa_handler = SIG_DFL;
+	if (!(ka->sa.sa_flags & SA_NODEFER)) {
+		spin_lock_irq(&current->sigmask_lock);
+		sigorsets(&current->blocked,&current->blocked,&ka->sa.sa_mask);
+		sigaddset(&current->blocked,sig);
+		recalc_sigpending(current);
+		spin_unlock_irq(&current->sigmask_lock);
+	}
+}
 
-	if (regs->regs[0]) {
-		switch(regs->regs[2]) {
-		case ERESTART_RESTARTBLOCK:
-		case ERESTARTNOHAND:
+static inline void syscall_restart(struct pt_regs *regs, struct k_sigaction *ka)
+{
+	switch(regs->regs[0]) {
+	case ERESTARTNOHAND:
+		regs->regs[2] = EINTR;
+		break;
+	case ERESTARTSYS:
+		if(!(ka->sa.sa_flags & SA_RESTART)) {
 			regs->regs[2] = EINTR;
 			break;
-		case ERESTARTSYS:
-			if (!(ksig->ka.sa.sa_flags & SA_RESTART)) {
-				regs->regs[2] = EINTR;
-				break;
-			}
-		/* fallthrough */
-		case ERESTARTNOINTR:
-			regs->regs[7] = regs->regs[26];
-			regs->regs[2] = regs->regs[0];
-			regs->cp0_epc -= 4;
 		}
-
-		regs->regs[0] = 0;		/* Don't deal with this again.	*/
+	/* fallthrough */
+	case ERESTARTNOINTR:		/* Userland will reload $v0.  */
+		regs->regs[7] = regs->regs[26];
+		regs->cp0_epc -= 8;
 	}
 
-	if (sig_uses_siginfo(&ksig->ka, abi))
-		ret = abi->setup_rt_frame(vdso + abi->vdso->off_rt_sigreturn,
-					  ksig, regs, oldset);
-	else
-		ret = abi->setup_frame(vdso + abi->vdso->off_sigreturn,
-				       ksig, regs, oldset);
-
-	signal_setup_done(ret, ksig, 0);
+	regs->regs[0] = 0;		/* Don't deal with this again.  */
 }
 
-static void do_signal(struct pt_regs *regs)
+extern int do_irix_signal(sigset_t *oldset, struct pt_regs *regs);
+
+asmlinkage int do_signal(sigset_t *oldset, struct pt_regs *regs)
 {
-	struct ksignal ksig;
+	struct k_sigaction *ka;
+	siginfo_t info;
 
-	if (get_signal(&ksig)) {
-		/* Whee!  Actually deliver the signal.	*/
-		handle_signal(&ksig, regs);
-		return;
-	}
-
-	if (regs->regs[0]) {
-		switch (regs->regs[2]) {
-		case ERESTARTNOHAND:
-		case ERESTARTSYS:
-		case ERESTARTNOINTR:
-			regs->regs[2] = regs->regs[0];
-			regs->regs[7] = regs->regs[26];
-			regs->cp0_epc -= 4;
-			break;
-
-		case ERESTART_RESTARTBLOCK:
-			regs->regs[2] = current->thread.abi->restart;
-			regs->regs[7] = regs->regs[26];
-			regs->cp0_epc -= 4;
-			break;
-		}
-		regs->regs[0] = 0;	/* Don't deal with this again.	*/
-	}
-
-	/*
-	 * If there's no signal to deliver, we just put the saved sigmask
-	 * back
-	 */
-	restore_saved_sigmask();
-}
-
-/*
- * notification of userspace execution resumption
- * - triggered by the TIF_WORK_MASK flags
- */
-asmlinkage void do_notify_resume(struct pt_regs *regs, void *unused,
-	__u32 thread_info_flags)
-{
-	local_irq_enable();
-
-	user_exit();
-
-	if (thread_info_flags & _TIF_UPROBE)
-		uprobe_notify_resume(regs);
-
-	/* deal with pending signal delivery */
-	if (thread_info_flags & _TIF_SIGPENDING)
-		do_signal(regs);
-
-	if (thread_info_flags & _TIF_NOTIFY_RESUME) {
-		clear_thread_flag(TIF_NOTIFY_RESUME);
-		tracehook_notify_resume(regs);
-	}
-
-	user_enter();
-}
-
-#ifdef CONFIG_SMP
-static int smp_save_fp_context(void __user *sc)
-{
-	return raw_cpu_has_fpu
-	       ? save_hw_fp_context(sc)
-	       : copy_fp_to_sigcontext(sc);
-}
-
-static int smp_restore_fp_context(void __user *sc)
-{
-	return raw_cpu_has_fpu
-	       ? restore_hw_fp_context(sc)
-	       : copy_fp_from_sigcontext(sc);
-}
+#ifdef CONFIG_BINFMT_IRIX
+	if (current->personality != PER_LINUX)
+		return do_irix_signal(oldset, regs);
 #endif
 
-static int signal_setup(void)
-{
-	/*
-	 * The offset from sigcontext to extended context should be the same
-	 * regardless of the type of signal, such that userland can always know
-	 * where to look if it wishes to find the extended context structures.
-	 */
-	BUILD_BUG_ON((offsetof(struct sigframe, sf_extcontext) -
-		      offsetof(struct sigframe, sf_sc)) !=
-		     (offsetof(struct rt_sigframe, rs_uc.uc_extcontext) -
-		      offsetof(struct rt_sigframe, rs_uc.uc_mcontext)));
+	if (!oldset)
+		oldset = &current->blocked;
 
-#ifdef CONFIG_SMP
-	/* For now just do the cpu_has_fpu check when the functions are invoked */
-	save_fp_context = smp_save_fp_context;
-	restore_fp_context = smp_restore_fp_context;
-#else
-	if (cpu_has_fpu) {
-		save_fp_context = save_hw_fp_context;
-		restore_fp_context = restore_hw_fp_context;
-	} else {
-		save_fp_context = copy_fp_to_sigcontext;
-		restore_fp_context = copy_fp_from_sigcontext;
+	for (;;) {
+		unsigned long signr;
+
+		spin_lock_irq(&current->sigmask_lock);
+		signr = dequeue_signal(&current->blocked, &info);
+		spin_unlock_irq(&current->sigmask_lock);
+
+		if (!signr)
+			break;
+
+		if ((current->ptrace & PT_PTRACED) && signr != SIGKILL) {
+			/* Let the debugger run.  */
+			current->exit_code = signr;
+			current->state = TASK_STOPPED;
+			notify_parent(current, SIGCHLD);
+			schedule();
+
+			/* We're back.  Did the debugger cancel the sig?  */
+			if (!(signr = current->exit_code))
+				continue;
+			current->exit_code = 0;
+
+			/* The debugger continued.  Ignore SIGSTOP.  */
+			if (signr == SIGSTOP)
+				continue;
+
+			/* Update the siginfo structure.  Is this good?  */
+			if (signr != info.si_signo) {
+				info.si_signo = signr;
+				info.si_errno = 0;
+				info.si_code = SI_USER;
+				info.si_pid = current->p_pptr->pid;
+				info.si_uid = current->p_pptr->uid;
+			}
+
+			/* If the (new) signal is now blocked, requeue it.  */
+			if (sigismember(&current->blocked, signr)) {
+				send_sig_info(signr, &info, current);
+				continue;
+			}
+		}
+
+		ka = &current->sig->action[signr-1];
+		if (ka->sa.sa_handler == SIG_IGN) {
+			if (signr != SIGCHLD)
+				continue;
+			/* Check for SIGCHLD: it's special.  */
+			while (sys_wait4(-1, NULL, WNOHANG, NULL) > 0)
+				/* nothing */;
+			continue;
+		}
+
+		if (ka->sa.sa_handler == SIG_DFL) {
+			int exit_code = signr;
+
+			/* Init gets no signals it doesn't want.  */
+			if (current->pid == 1)
+				continue;
+
+			switch (signr) {
+			case SIGCONT: case SIGCHLD: case SIGWINCH:
+				continue;
+
+			case SIGTSTP: case SIGTTIN: case SIGTTOU:
+				if (is_orphaned_pgrp(current->pgrp))
+					continue;
+				/* FALLTHRU */
+
+			case SIGSTOP:
+				current->state = TASK_STOPPED;
+				current->exit_code = signr;
+				if (!(current->p_pptr->sig->action[SIGCHLD-1].sa.sa_flags & SA_NOCLDSTOP))
+					notify_parent(current, SIGCHLD);
+				schedule();
+				continue;
+
+			case SIGQUIT: case SIGILL: case SIGTRAP:
+			case SIGABRT: case SIGFPE: case SIGSEGV:
+			case SIGBUS: case SIGSYS: case SIGXCPU: case SIGXFSZ:
+				if (do_coredump(signr, regs))
+					exit_code |= 0x80;
+				/* FALLTHRU */
+
+			default:
+				sigaddset(&current->pending.signal, signr);
+				recalc_sigpending(current);
+				current->flags |= PF_SIGNALED;
+				do_exit(exit_code);
+				/* NOTREACHED */
+			}
+		}
+
+		if (regs->regs[0])
+			syscall_restart(regs, ka);
+		/* Whee!  Actually deliver the signal.  */
+		handle_signal(signr, ka, &info, oldset, regs);
+		return 1;
 	}
-#endif /* CONFIG_SMP */
 
+	/*
+	 * Who's code doesn't conform to the restartable syscall convention
+	 * dies here!!!  The li instruction, a single machine instruction,
+	 * must directly be followed by the syscall instruction.
+	 */
+	if (regs->regs[0]) {
+		if (regs->regs[2] == ERESTARTNOHAND ||
+		    regs->regs[2] == ERESTARTSYS ||
+		    regs->regs[2] == ERESTARTNOINTR) {
+			regs->regs[7] = regs->regs[26];
+			regs->cp0_epc -= 8;
+		}
+	}
 	return 0;
 }
-
-arch_initcall(signal_setup);

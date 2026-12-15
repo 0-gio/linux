@@ -4,6 +4,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -23,11 +24,8 @@
 #define __NWBUTTON_C		/* Tell the header file who we are */
 #include "nwbutton.h"
 
-static void button_sequence_finished (unsigned long parameters);
-
 static int button_press_count;		/* The count of button presses */
-/* Times for the end of a sequence */
-static DEFINE_TIMER(button_timer, button_sequence_finished, 0, 0);
+static struct timer_list button_timer;	/* Times for the end of a sequence */ 
 static DECLARE_WAIT_QUEUE_HEAD(button_wait_queue); /* Used for blocking read */
 static char button_output_buffer[32];	/* Stores data to write out of device */
 static int bcount;			/* The number of bytes in the buffer */
@@ -75,7 +73,7 @@ int button_add_callback (void (*callback) (void), int count)
  * with -EINVAL. If there is more than one entry with the same address,
  * because it searches the list from end to beginning, it will unregister the
  * last one to be registered first (FILO- First In Last Out).
- * Note that this is not necessarily true if the entries are not submitted
+ * Note that this is not neccessarily true if the entries are not submitted
  * at the same time, because another driver could have unregistered a callback
  * between the submissions creating a gap earlier in the list, which would
  * be filled first at submission time.
@@ -93,9 +91,9 @@ int button_del_callback (void (*callback) (void))
 			button_callback_list [lp].count = 0;
 			callback_count--;
 			return 0;
-		}
+		};
 		lp--;
-	}
+	};
 	return -EINVAL;
 }
 
@@ -129,9 +127,11 @@ static void button_consume_callbacks (int bpcount)
 
 static void button_sequence_finished (unsigned long parameters)
 {
-	if (IS_ENABLED(CONFIG_NWBUTTON_REBOOT) &&
-	    button_press_count == reboot_count)
-		kill_cad_pid(SIGINT, 1);	/* Ask init to reboot us */
+#ifdef CONFIG_NWBUTTON_REBOOT		/* Reboot using button is enabled */
+	if (button_press_count == reboot_count) {
+		kill_proc (1, SIGINT, 1);	/* Ask init to reboot us */
+	}
+#endif /* CONFIG_NWBUTTON_REBOOT */
 	button_consume_callbacks (button_press_count);
 	bcount = sprintf (button_output_buffer, "%d\n", button_press_count);
 	button_press_count = 0;		/* Reset the button press counter */
@@ -146,12 +146,16 @@ static void button_sequence_finished (unsigned long parameters)
  *  increments the counter.
  */ 
 
-static irqreturn_t button_handler (int irq, void *dev_id)
+static void button_handler (int irq, void *dev_id, struct pt_regs *regs)
 {
+	if (button_press_count) {
+		del_timer (&button_timer);
+	}
 	button_press_count++;
-	mod_timer(&button_timer, jiffies + bdelay);
-
-	return IRQ_HANDLED;
+	init_timer (&button_timer);
+	button_timer.function = button_sequence_finished;
+	button_timer.expires = (jiffies + bdelay);
+	add_timer (&button_timer);
 }
 
 /*
@@ -164,13 +168,10 @@ static irqreturn_t button_handler (int irq, void *dev_id)
  * device at any one time.
  */
 
-static int button_read (struct file *filp, char __user *buffer,
+static int button_read (struct file *filp, char *buffer,
 			size_t count, loff_t *ppos)
 {
-	DEFINE_WAIT(wait);
-	prepare_to_wait(&button_wait_queue, &wait, TASK_INTERRUPTIBLE);
-	schedule();
-	finish_wait(&button_wait_queue, &wait);
+	interruptible_sleep_on (&button_wait_queue);
 	return (copy_to_user (buffer, &button_output_buffer, bcount))
 		 ? -EFAULT : bcount;
 }
@@ -181,10 +182,9 @@ static int button_read (struct file *filp, char __user *buffer,
  * attempts to perform these operations on the device.
  */
 
-static const struct file_operations button_fops = {
-	.owner		= THIS_MODULE,
-	.read		= button_read,
-	.llseek		= noop_llseek,
+static struct file_operations button_fops = {
+	owner:		THIS_MODULE,
+	read:		button_read,
 };
 
 /* 
@@ -222,7 +222,7 @@ static int __init nwbutton_init(void)
 		return -EBUSY;
 	}
 
-	if (request_irq (IRQ_NETWINDER_BUTTON, button_handler, 0,
+	if (request_irq (IRQ_NETWINDER_BUTTON, button_handler, SA_INTERRUPT,
 			"nwbutton", NULL)) {
 		printk (KERN_WARNING "nwbutton: IRQ %d is not free.\n",
 				IRQ_NETWINDER_BUTTON);
@@ -241,6 +241,7 @@ static void __exit nwbutton_exit (void)
 
 MODULE_AUTHOR("Alex Holden");
 MODULE_LICENSE("GPL");
+EXPORT_NO_SYMBOLS;
 
 module_init(nwbutton_init);
 module_exit(nwbutton_exit);

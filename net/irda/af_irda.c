@@ -1,5 +1,5 @@
 /*********************************************************************
- *
+ *                
  * Filename:      af_irda.c
  * Version:       0.9
  * Description:   IrDA sockets implementation
@@ -9,68 +9,82 @@
  * Modified at:   Sat Dec 25 21:10:23 1999
  * Modified by:   Dag Brattli <dag@brattli.net>
  * Sources:       af_netroom.c, af_ax25.c, af_rose.c, af_x25.c etc.
- *
+ * 
  *     Copyright (c) 1999 Dag Brattli <dagb@cs.uit.no>
- *     Copyright (c) 1999-2003 Jean Tourrilhes <jt@hpl.hp.com>
+ *     Copyright (c) 1999-2001 Jean Tourrilhes <jt@hpl.hp.com>
  *     All Rights Reserved.
  *
- *     This program is free software; you can redistribute it and/or
- *     modify it under the terms of the GNU General Public License as
- *     published by the Free Software Foundation; either version 2 of
+ *     This program is free software; you can redistribute it and/or 
+ *     modify it under the terms of the GNU General Public License as 
+ *     published by the Free Software Foundation; either version 2 of 
  *     the License, or (at your option) any later version.
- *
+ * 
  *     This program is distributed in the hope that it will be useful,
  *     but WITHOUT ANY WARRANTY; without even the implied warranty of
  *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
  *     GNU General Public License for more details.
- *
- *     You should have received a copy of the GNU General Public License
- *     along with this program; if not, see <http://www.gnu.org/licenses/>.
+ * 
+ *     You should have received a copy of the GNU General Public License 
+ *     along with this program; if not, write to the Free Software 
+ *     Foundation, Inc., 59 Temple Place, Suite 330, Boston, 
+ *     MA 02111-1307 USA
  *
  *     Linux-IrDA now supports four different types of IrDA sockets:
  *
  *     o SOCK_STREAM:    TinyTP connections with SAR disabled. The
  *                       max SDU size is 0 for conn. of this type
- *     o SOCK_SEQPACKET: TinyTP connections with SAR enabled. TTP may
+ *     o SOCK_SEQPACKET: TinyTP connections with SAR enabled. TTP may 
  *                       fragment the messages, but will preserve
  *                       the message boundaries
- *     o SOCK_DGRAM:     IRDAPROTO_UNITDATA: TinyTP connections with Unitdata
+ *     o SOCK_DGRAM:     IRDAPROTO_UNITDATA: TinyTP connections with Unitdata 
  *                       (unreliable) transfers
  *                       IRDAPROTO_ULTRA: Connectionless and unreliable data
- *
+ *     
  ********************************************************************/
 
-#include <linux/capability.h>
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/socket.h>
 #include <linux/sockios.h>
-#include <linux/slab.h>
 #include <linux/init.h>
+#include <linux/if_arp.h>
 #include <linux/net.h>
 #include <linux/irda.h>
 #include <linux/poll.h>
 
-#include <asm/ioctls.h>		/* TIOCOUTQ, TIOCINQ */
 #include <asm/uaccess.h>
 
 #include <net/sock.h>
-#include <net/tcp_states.h>
 
-#include <net/irda/af_irda.h>
+#include <net/irda/irda.h>
+#include <net/irda/iriap.h>
+#include <net/irda/irias_object.h>
+#include <net/irda/irlmp.h>
+#include <net/irda/irttp.h>
+#include <net/irda/discovery.h>
 
-static int irda_create(struct net *net, struct socket *sock, int protocol, int kern);
+extern int  irda_init(void);
+extern void irda_cleanup(void);
+extern int  irlap_driver_rcv(struct sk_buff *, struct net_device *, 
+			     struct packet_type *);
 
-static const struct proto_ops irda_stream_ops;
-static const struct proto_ops irda_seqpacket_ops;
-static const struct proto_ops irda_dgram_ops;
+static int irda_create(struct socket *sock, int protocol);
+
+static struct proto_ops irda_stream_ops;
+static struct proto_ops irda_seqpacket_ops;
+static struct proto_ops irda_dgram_ops;
 
 #ifdef CONFIG_IRDA_ULTRA
-static const struct proto_ops irda_ultra_ops;
+static struct proto_ops irda_ultra_ops;
 #define ULTRA_MAX_DATA 382
 #endif /* CONFIG_IRDA_ULTRA */
 
 #define IRDA_MAX_HEADER (TTP_MAX_HEADER)
+
+#ifdef CONFIG_IRDA_DEBUG
+__u32 irda_debug = IRDA_DEBUG_LEVEL;
+#endif
 
 /*
  * Function irda_data_indication (instance, sap, skb)
@@ -84,12 +98,17 @@ static int irda_data_indication(void *instance, void *sap, struct sk_buff *skb)
 	struct sock *sk;
 	int err;
 
-	self = instance;
-	sk = instance;
+	IRDA_DEBUG(3, __FUNCTION__ "()\n");
+
+	self = (struct irda_sock *) instance;
+	ASSERT(self != NULL, return -1;);
+
+	sk = self->sk;
+	ASSERT(sk != NULL, return -1;);
 
 	err = sock_queue_rcv_skb(sk, skb);
 	if (err) {
-		pr_debug("%s(), error: no more mem!\n", __func__);
+		IRDA_DEBUG(1, __FUNCTION__ "(), error: no more mem!\n");
 		self->rx_flow = FLOW_STOP;
 
 		/* When we return error, TTP will need to requeue the skb */
@@ -105,34 +124,32 @@ static int irda_data_indication(void *instance, void *sap, struct sk_buff *skb)
  *    Connection has been closed. Check reason to find out why
  *
  */
-static void irda_disconnect_indication(void *instance, void *sap,
+static void irda_disconnect_indication(void *instance, void *sap, 
 				       LM_REASON reason, struct sk_buff *skb)
 {
 	struct irda_sock *self;
 	struct sock *sk;
 
-	self = instance;
+	self = (struct irda_sock *) instance;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
 	/* Don't care about it, but let's not leak it */
 	if(skb)
 		dev_kfree_skb(skb);
 
-	sk = instance;
-	if (sk == NULL) {
-		pr_debug("%s(%p) : BUG : sk is NULL\n",
-			 __func__, self);
+	sk = self->sk;
+	if (sk == NULL)
 		return;
-	}
 
 	/* Prevent race conditions with irda_release() and irda_shutdown() */
-	bh_lock_sock(sk);
-	if (!sock_flag(sk, SOCK_DEAD) && sk->sk_state != TCP_CLOSE) {
-		sk->sk_state     = TCP_CLOSE;
-		sk->sk_shutdown |= SEND_SHUTDOWN;
+	if ((!sk->dead) && (sk->state != TCP_CLOSE)) {
+		sk->state     = TCP_CLOSE;
+		sk->err       = ECONNRESET;
+		sk->shutdown |= SEND_SHUTDOWN;
 
-		sk->sk_state_change(sk);
+		sk->state_change(sk);
+                sk->dead = 1;	/* Uh-oh... Should use sock_orphan ? */
 
 		/* Close our TSAP.
 		 * If we leave it open, IrLMP put it back into the list of
@@ -143,7 +160,7 @@ static void irda_disconnect_indication(void *instance, void *sap,
 		 * requests. Some apps forget to close sockets, or hang to it
 		 * a bit too long, so we may stay in this dead state long
 		 * enough to be noticed...
-		 * Note : all socket function do check sk->sk_state, so we are
+		 * Note : all socket function do check sk->state, so we are
 		 * safe...
 		 * Jean II
 		 */
@@ -151,13 +168,12 @@ static void irda_disconnect_indication(void *instance, void *sap,
 			irttp_close_tsap(self->tsap);
 			self->tsap = NULL;
 		}
-	}
-	bh_unlock_sock(sk);
+        }
 
 	/* Note : once we are there, there is not much you want to do
 	 * with the socket anymore, apart from closing it.
-	 * For example, bind() and connect() won't reset sk->sk_err,
-	 * sk->sk_shutdown and sk->sk_flags to valid values...
+	 * For example, bind() and connect() won't reset sk->err,
+	 * sk->shutdown and sk->dead to valid values...
 	 * Jean II
 	 */
 }
@@ -168,26 +184,21 @@ static void irda_disconnect_indication(void *instance, void *sap,
  *    Connections has been confirmed by the remote device
  *
  */
-static void irda_connect_confirm(void *instance, void *sap,
+static void irda_connect_confirm(void *instance, void *sap, 
 				 struct qos_info *qos,
-				 __u32 max_sdu_size, __u8 max_header_size,
+				 __u32 max_sdu_size, __u8 max_header_size, 
 				 struct sk_buff *skb)
 {
 	struct irda_sock *self;
 	struct sock *sk;
 
-	self = instance;
+	self = (struct irda_sock *) instance;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
-	sk = instance;
-	if (sk == NULL) {
-		dev_kfree_skb(skb);
+	sk = self->sk;
+	if (sk == NULL)
 		return;
-	}
-
-	dev_kfree_skb(skb);
-	// Should be ??? skb_queue_tail(&sk->sk_receive_queue, skb);
 
 	/* How much header space do we need to reserve */
 	self->max_header_size = max_header_size;
@@ -196,35 +207,35 @@ static void irda_connect_confirm(void *instance, void *sap,
 	self->max_sdu_size_tx = max_sdu_size;
 
 	/* Find out what the largest chunk of data that we can transmit is */
-	switch (sk->sk_type) {
+	switch (sk->type) {
 	case SOCK_STREAM:
 		if (max_sdu_size != 0) {
-			net_err_ratelimited("%s: max_sdu_size must be 0\n",
-					    __func__);
+			ERROR(__FUNCTION__ "(), max_sdu_size must be 0\n");
 			return;
 		}
 		self->max_data_size = irttp_get_max_seg_size(self->tsap);
 		break;
 	case SOCK_SEQPACKET:
 		if (max_sdu_size == 0) {
-			net_err_ratelimited("%s: max_sdu_size cannot be 0\n",
-					    __func__);
+			ERROR(__FUNCTION__ "(), max_sdu_size cannot be 0\n");
 			return;
 		}
 		self->max_data_size = max_sdu_size;
 		break;
 	default:
 		self->max_data_size = irttp_get_max_seg_size(self->tsap);
-	}
+	};
 
-	pr_debug("%s(), max_data_size=%d\n", __func__,
-		 self->max_data_size);
+	IRDA_DEBUG(2, __FUNCTION__ "(), max_data_size=%d\n", 
+		   self->max_data_size);
 
 	memcpy(&self->qos_tx, qos, sizeof(struct qos_info));
+	dev_kfree_skb(skb);
+	// Should be ??? skb_queue_tail(&sk->receive_queue, skb);
 
 	/* We are now connected! */
-	sk->sk_state = TCP_ESTABLISHED;
-	sk->sk_state_change(sk);
+	sk->state = TCP_ESTABLISHED;
+	sk->state_change(sk);
 }
 
 /*
@@ -233,60 +244,54 @@ static void irda_connect_confirm(void *instance, void *sap,
  *    Incoming connection
  *
  */
-static void irda_connect_indication(void *instance, void *sap,
+static void irda_connect_indication(void *instance, void *sap, 
 				    struct qos_info *qos, __u32 max_sdu_size,
 				    __u8 max_header_size, struct sk_buff *skb)
 {
 	struct irda_sock *self;
 	struct sock *sk;
 
-	self = instance;
+ 	self = (struct irda_sock *) instance;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
-	sk = instance;
-	if (sk == NULL) {
-		dev_kfree_skb(skb);
+	sk = self->sk;
+	if (sk == NULL)
 		return;
-	}
 
 	/* How much header space do we need to reserve */
 	self->max_header_size = max_header_size;
 
 	/* IrTTP max SDU size in transmit direction */
-	self->max_sdu_size_tx = max_sdu_size;
+	self->max_sdu_size_tx = max_sdu_size;	
 
 	/* Find out what the largest chunk of data that we can transmit is */
-	switch (sk->sk_type) {
+	switch (sk->type) {
 	case SOCK_STREAM:
 		if (max_sdu_size != 0) {
-			net_err_ratelimited("%s: max_sdu_size must be 0\n",
-					    __func__);
-			kfree_skb(skb);
+			ERROR(__FUNCTION__ "(), max_sdu_size must be 0\n");
 			return;
 		}
 		self->max_data_size = irttp_get_max_seg_size(self->tsap);
 		break;
 	case SOCK_SEQPACKET:
 		if (max_sdu_size == 0) {
-			net_err_ratelimited("%s: max_sdu_size cannot be 0\n",
-					    __func__);
-			kfree_skb(skb);
+			ERROR(__FUNCTION__ "(), max_sdu_size cannot be 0\n");
 			return;
 		}
 		self->max_data_size = max_sdu_size;
 		break;
 	default:
 		self->max_data_size = irttp_get_max_seg_size(self->tsap);
-	}
+	};
 
-	pr_debug("%s(), max_data_size=%d\n", __func__,
-		 self->max_data_size);
+	IRDA_DEBUG(2, __FUNCTION__ "(), max_data_size=%d\n", 
+		   self->max_data_size);
 
 	memcpy(&self->qos_tx, qos, sizeof(struct qos_info));
-
-	skb_queue_tail(&sk->sk_receive_queue, skb);
-	sk->sk_state_change(sk);
+	
+	skb_queue_tail(&sk->receive_queue, skb);
+	sk->state_change(sk);
 }
 
 /*
@@ -295,14 +300,17 @@ static void irda_connect_indication(void *instance, void *sap,
  *    Accept incoming connection
  *
  */
-static void irda_connect_response(struct irda_sock *self)
+void irda_connect_response(struct irda_sock *self)
 {
 	struct sk_buff *skb;
 
-	skb = alloc_skb(TTP_MAX_HEADER + TTP_SAR_HEADER, GFP_KERNEL);
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
+
+	ASSERT(self != NULL, return;);
+
+	skb = dev_alloc_skb(64);
 	if (skb == NULL) {
-		pr_debug("%s() Unable to allocate sk_buff!\n",
-			 __func__);
+		IRDA_DEBUG(0, __FUNCTION__ "() Unable to allocate sk_buff!\n");
 		return;
 	}
 
@@ -318,29 +326,32 @@ static void irda_connect_response(struct irda_sock *self)
  *    Used by TinyTP to tell us if it can accept more data or not
  *
  */
-static void irda_flow_indication(void *instance, void *sap, LOCAL_FLOW flow)
+static void irda_flow_indication(void *instance, void *sap, LOCAL_FLOW flow) 
 {
 	struct irda_sock *self;
 	struct sock *sk;
 
-	self = instance;
-	sk = instance;
-	BUG_ON(sk == NULL);
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
+	
+	self = (struct irda_sock *) instance;
+	ASSERT(self != NULL, return;);
 
+	sk = self->sk;
+	ASSERT(sk != NULL, return;);
+	
 	switch (flow) {
 	case FLOW_STOP:
-		pr_debug("%s(), IrTTP wants us to slow down\n",
-			 __func__);
+		IRDA_DEBUG(1, __FUNCTION__ "(), IrTTP wants us to slow down\n");
 		self->tx_flow = flow;
 		break;
 	case FLOW_START:
 		self->tx_flow = flow;
-		pr_debug("%s(), IrTTP wants us to start again\n",
-			 __func__);
-		wake_up_interruptible(sk_sleep(sk));
+		IRDA_DEBUG(1, __FUNCTION__ 
+			   "(), IrTTP wants us to start again\n");
+		wake_up_interruptible(sk->sleep);
 		break;
 	default:
-		pr_debug("%s(), Unknown flow command!\n", __func__);
+		IRDA_DEBUG( 0, __FUNCTION__ "(), Unknown flow command!\n");
 		/* Unknown flow command, better stop */
 		self->tx_flow = flow;
 		break;
@@ -355,18 +366,18 @@ static void irda_flow_indication(void *instance, void *sap, LOCAL_FLOW flow)
  * Note : duplicate from above, but we need our own version that
  * doesn't touch the dtsap_sel and save the full value structure...
  */
-static void irda_getvalue_confirm(int result, __u16 obj_id,
-				  struct ias_value *value, void *priv)
+static void irda_getvalue_confirm(int result, __u16 obj_id, 
+					  struct ias_value *value, void *priv)
 {
 	struct irda_sock *self;
-
-	self = priv;
+	
+	self = (struct irda_sock *) priv;
 	if (!self) {
-		net_warn_ratelimited("%s: lost myself!\n", __func__);
+		WARNING(__FUNCTION__ "(), lost myself!\n");
 		return;
 	}
 
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
 	/* We probably don't need to make any more queries */
 	iriap_close(self->iriap);
@@ -374,8 +385,8 @@ static void irda_getvalue_confirm(int result, __u16 obj_id,
 
 	/* Check if request succeeded */
 	if (result != IAS_SUCCESS) {
-		pr_debug("%s(), IAS query failed! (%d)\n", __func__,
-			 result);
+		IRDA_DEBUG(1, __FUNCTION__ "(), IAS query failed! (%d)\n",
+			   result);
 
 		self->errno = result;	/* We really need it later */
 
@@ -398,23 +409,35 @@ static void irda_getvalue_confirm(int result, __u16 obj_id,
  *
  *    Got a selective discovery indication from IrLMP.
  *
- * IrLMP is telling us that this node is new and matching our hint bit
- * filter. Wake up any process waiting for answer...
+ * IrLMP is telling us that this node is matching our hint bit
+ * filter. Check if it's a newly discovered node (or if node changed its
+ * hint bits), and then wake up any process waiting for answer...
  */
-static void irda_selective_discovery_indication(discinfo_t *discovery,
-						DISCOVERY_MODE mode,
+static void irda_selective_discovery_indication(discovery_t *discovery,
 						void *priv)
 {
 	struct irda_sock *self;
+	
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
 
-	self = priv;
+	self = (struct irda_sock *) priv;
 	if (!self) {
-		net_warn_ratelimited("%s: lost myself!\n", __func__);
+		WARNING(__FUNCTION__ "(), lost myself!\n");
 		return;
 	}
 
+	/* Check if node is discovered is a new one or an old one.
+	 * We check when how long ago this node was discovered, with a
+	 * coarse timeout (we may miss some discovery events or be delayed).
+	 * Note : by doing this test here, we avoid waking up a process ;-)
+	 */
+	if((jiffies - discovery->first_timestamp) >
+	   (sysctl_discovery_timeout * HZ)) {
+		return;		/* Too old, not interesting -> goodbye */
+	}
+
 	/* Pass parameter to the caller */
-	self->cachedaddr = discovery->daddr;
+	self->cachediscovery = discovery;
 
 	/* Wake up process if its waiting for device to be discovered */
 	wake_up_interruptible(&self->query_wait);
@@ -431,13 +454,15 @@ static void irda_selective_discovery_indication(discinfo_t *discovery,
 static void irda_discovery_timeout(u_long priv)
 {
 	struct irda_sock *self;
+	
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
 
 	self = (struct irda_sock *) priv;
-	BUG_ON(self == NULL);
+	ASSERT(self != NULL, return;);
 
 	/* Nothing for the caller */
 	self->cachelog = NULL;
-	self->cachedaddr = 0;
+	self->cachediscovery = NULL;
 	self->errno = -ETIME;
 
 	/* Wake up process if its still waiting... */
@@ -455,10 +480,10 @@ static int irda_open_tsap(struct irda_sock *self, __u8 tsap_sel, char *name)
 	notify_t notify;
 
 	if (self->tsap) {
-		pr_debug("%s: busy!\n", __func__);
+		WARNING(__FUNCTION__ "(), busy!\n");
 		return -EBUSY;
 	}
-
+	
 	/* Initialize callbacks to be used by the IrDA stack */
 	irda_notify_init(&notify);
 	notify.connect_confirm       = irda_connect_confirm;
@@ -471,10 +496,9 @@ static int irda_open_tsap(struct irda_sock *self, __u8 tsap_sel, char *name)
 	strncpy(notify.name, name, NOTIFY_MAX_NAME);
 
 	self->tsap = irttp_open_tsap(tsap_sel, DEFAULT_INITIAL_CREDIT,
-				     &notify);
+				     &notify);	
 	if (self->tsap == NULL) {
-		pr_debug("%s(), Unable to allocate TSAP!\n",
-			 __func__);
+		IRDA_DEBUG( 0, __FUNCTION__ "(), Unable to allocate TSAP!\n");
 		return -ENOMEM;
 	}
 	/* Remember which TSAP selector we actually got */
@@ -495,19 +519,19 @@ static int irda_open_lsap(struct irda_sock *self, int pid)
 	notify_t notify;
 
 	if (self->lsap) {
-		net_warn_ratelimited("%s(), busy!\n", __func__);
+		WARNING(__FUNCTION__ "(), busy!\n");
 		return -EBUSY;
 	}
-
+	
 	/* Initialize callbacks to be used by the IrDA stack */
 	irda_notify_init(&notify);
 	notify.udata_indication	= irda_data_indication;
 	notify.instance = self;
 	strncpy(notify.name, "Ultra", NOTIFY_MAX_NAME);
 
-	self->lsap = irlmp_open_lsap(LSAP_CONNLESS, &notify, pid);
+	self->lsap = irlmp_open_lsap(LSAP_CONNLESS, &notify, pid);	
 	if (self->lsap == NULL) {
-		pr_debug("%s(), Unable to allocate LSAP!\n", __func__);
+		IRDA_DEBUG( 0, __FUNCTION__ "(), Unable to allocate LSAP!\n");
 		return -ENOMEM;
 	}
 
@@ -528,11 +552,12 @@ static int irda_open_lsap(struct irda_sock *self, int pid)
  */
 static int irda_find_lsap_sel(struct irda_sock *self, char *name)
 {
-	pr_debug("%s(%p, %s)\n", __func__, self, name);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p, %s)\n", self, name);
+
+	ASSERT(self != NULL, return -1;);
 
 	if (self->iriap) {
-		net_warn_ratelimited("%s(): busy with a previous query\n",
-				     __func__);
+		WARNING(__FUNCTION__ "(), busy with a previous query\n");
 		return -EBUSY;
 	}
 
@@ -541,17 +566,15 @@ static int irda_find_lsap_sel(struct irda_sock *self, char *name)
 	if(self->iriap == NULL)
 		return -ENOMEM;
 
-	/* Treat unexpected wakeup as disconnect */
+	/* Treat unexpected signals as disconnect */
 	self->errno = -EHOSTUNREACH;
 
 	/* Query remote LM-IAS */
 	iriap_getvaluebyclass_request(self->iriap, self->saddr, self->daddr,
 				      name, "IrDA:TinyTP:LsapSel");
-
-	/* Wait for answer, if not yet finished (or failed) */
-	if (wait_event_interruptible(self->query_wait, (self->iriap==NULL)))
-		/* Treat signals as disconnect */
-		return -EHOSTUNREACH;
+	/* Wait for answer (if not already failed) */
+	if(self->iriap != NULL)
+		interruptible_sleep_on(&self->query_wait);
 
 	/* Check what happened */
 	if (self->errno)
@@ -559,25 +582,25 @@ static int irda_find_lsap_sel(struct irda_sock *self, char *name)
 		/* Requested object/attribute doesn't exist */
 		if((self->errno == IAS_CLASS_UNKNOWN) ||
 		   (self->errno == IAS_ATTRIB_UNKNOWN))
-			return -EADDRNOTAVAIL;
+			return (-EADDRNOTAVAIL);
 		else
-			return -EHOSTUNREACH;
+			return (-EHOSTUNREACH);
 	}
 
 	/* Get the remote TSAP selector */
 	switch (self->ias_result->type) {
 	case IAS_INTEGER:
-		pr_debug("%s() int=%d\n",
-			 __func__, self->ias_result->t.integer);
-
+		IRDA_DEBUG(4, __FUNCTION__ "() int=%d\n",
+			   self->ias_result->t.integer);
+		
 		if (self->ias_result->t.integer != -1)
 			self->dtsap_sel = self->ias_result->t.integer;
-		else
+		else 
 			self->dtsap_sel = 0;
 		break;
 	default:
 		self->dtsap_sel = 0;
-		pr_debug("%s(), bad type!\n", __func__);
+		IRDA_DEBUG(0, __FUNCTION__ "(), bad type!\n");
 		break;
 	}
 	if (self->ias_result)
@@ -608,26 +631,27 @@ static int irda_find_lsap_sel(struct irda_sock *self, char *name)
  */
 static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 {
-	discinfo_t *discoveries;	/* Copy of the discovery log */
+	struct irda_device_info *discoveries;	/* Copy of the discovery log */
 	int	number;			/* Number of nodes in the log */
 	int	i;
 	int	err = -ENETUNREACH;
 	__u32	daddr = DEV_ADDR_ANY;	/* Address we found the service on */
 	__u8	dtsap_sel = 0x0;	/* TSAP associated with it */
 
-	pr_debug("%s(), name=%s\n", __func__, name);
+	IRDA_DEBUG(2, __FUNCTION__ "(), name=%s\n", name);
+
+	ASSERT(self != NULL, return -1;);
 
 	/* Ask lmp for the current discovery log
 	 * Note : we have to use irlmp_get_discoveries(), as opposed
 	 * to play with the cachelog directly, because while we are
 	 * making our ias query, le log might change... */
-	discoveries = irlmp_get_discoveries(&number, self->mask.word,
-					    self->nslots);
+	discoveries = irlmp_get_discoveries(&number, self->mask, self->nslots);
 	/* Check if the we got some results */
 	if (discoveries == NULL)
 		return -ENETUNREACH;	/* No nodes discovered */
 
-	/*
+	/* 
 	 * Now, check all discovered devices (if any), and connect
 	 * client only about the services that the client is
 	 * interested in...
@@ -636,8 +660,8 @@ static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 		/* Try the address in the log */
 		self->daddr = discoveries[i].daddr;
 		self->saddr = 0x0;
-		pr_debug("%s(), trying daddr = %08x\n",
-			 __func__, self->daddr);
+		IRDA_DEBUG(1, __FUNCTION__ "(), trying daddr = %08x\n",
+			   self->daddr);
 
 		/* Query remote LM-IAS for this service */
 		err = irda_find_lsap_sel(self, name);
@@ -645,11 +669,12 @@ static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 		case 0:
 			/* We found the requested service */
 			if(daddr != DEV_ADDR_ANY) {
-				pr_debug("%s(), discovered service ''%s'' in two different devices !!!\n",
-					 __func__, name);
+				IRDA_DEBUG(1, __FUNCTION__
+					   "(), discovered service ''%s'' in two different devices !!!\n",
+					   name);
 				self->daddr = DEV_ADDR_ANY;
 				kfree(discoveries);
-				return -ENOTUNIQ;
+				return(-ENOTUNIQ);
 			}
 			/* First time we found that one, save it ! */
 			daddr = self->daddr;
@@ -660,11 +685,12 @@ static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 			break;
 		default:
 			/* Something bad did happen :-( */
-			pr_debug("%s(), unexpected IAS query failure\n",
-				 __func__);
+			IRDA_DEBUG(0, __FUNCTION__
+				   "(), unexpected IAS query failure\n");
 			self->daddr = DEV_ADDR_ANY;
 			kfree(discoveries);
-			return -EHOSTUNREACH;
+			return(-EHOSTUNREACH);
+			break;
 		}
 	}
 	/* Cleanup our copy of the discovery log */
@@ -672,10 +698,11 @@ static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 
 	/* Check out what we found */
 	if(daddr == DEV_ADDR_ANY) {
-		pr_debug("%s(), cannot discover service ''%s'' in any device !!!\n",
-			 __func__, name);
+		IRDA_DEBUG(1, __FUNCTION__
+			   "(), cannot discover service ''%s'' in any device !!!\n",
+			   name);
 		self->daddr = DEV_ADDR_ANY;
-		return -EADDRNOTAVAIL;
+		return(-EADDRNOTAVAIL);
 	}
 
 	/* Revert back to discovered device & service */
@@ -683,8 +710,9 @@ static int irda_discover_daddr_and_lsap_sel(struct irda_sock *self, char *name)
 	self->saddr = 0x0;
 	self->dtsap_sel = dtsap_sel;
 
-	pr_debug("%s(), discovered requested service ''%s'' at address %08x\n",
-		 __func__, name, self->daddr);
+	IRDA_DEBUG(1, __FUNCTION__ 
+		   "(), discovered requested service ''%s'' at address %08x\n",
+		   name, self->daddr);
 
 	return 0;
 }
@@ -700,13 +728,12 @@ static int irda_getname(struct socket *sock, struct sockaddr *uaddr,
 {
 	struct sockaddr_irda saddr;
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
+	struct irda_sock *self = sk->protinfo.irda;
 
-	memset(&saddr, 0, sizeof(saddr));
 	if (peer) {
-		if (sk->sk_state != TCP_ESTABLISHED)
+		if (sk->state != TCP_ESTABLISHED)
 			return -ENOTCONN;
-
+		
 		saddr.sir_family = AF_IRDA;
 		saddr.sir_lsap_sel = self->dtsap_sel;
 		saddr.sir_addr = self->daddr;
@@ -715,9 +742,9 @@ static int irda_getname(struct socket *sock, struct sockaddr *uaddr,
 		saddr.sir_lsap_sel = self->stsap_sel;
 		saddr.sir_addr = self->saddr;
 	}
-
-	pr_debug("%s(), tsap_sel = %#x\n", __func__, saddr.sir_lsap_sel);
-	pr_debug("%s(), addr = %08x\n", __func__, saddr.sir_addr);
+	
+	IRDA_DEBUG(1, __FUNCTION__ "(), tsap_sel = %#x\n", saddr.sir_lsap_sel);
+	IRDA_DEBUG(1, __FUNCTION__ "(), addr = %08x\n", saddr.sir_addr);
 
 	/* uaddr_len come to us uninitialised */
 	*uaddr_len = sizeof (struct sockaddr_irda);
@@ -735,24 +762,21 @@ static int irda_getname(struct socket *sock, struct sockaddr *uaddr,
 static int irda_listen(struct socket *sock, int backlog)
 {
 	struct sock *sk = sock->sk;
-	int err = -EOPNOTSUPP;
 
-	lock_sock(sk);
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
 
-	if ((sk->sk_type != SOCK_STREAM) && (sk->sk_type != SOCK_SEQPACKET) &&
-	    (sk->sk_type != SOCK_DGRAM))
-		goto out;
+	if ((sk->type != SOCK_STREAM) && (sk->type != SOCK_SEQPACKET) &&
+	    (sk->type != SOCK_DGRAM))
+		return -EOPNOTSUPP;
 
-	if (sk->sk_state != TCP_LISTEN) {
-		sk->sk_max_ack_backlog = backlog;
-		sk->sk_state           = TCP_LISTEN;
-
-		err = 0;
+	if (sk->state != TCP_LISTEN) {
+		sk->max_ack_backlog = backlog;
+		sk->state           = TCP_LISTEN;
+		
+		return 0;
 	}
-out:
-	release_sock(sk);
-
-	return err;
+	
+	return -EOPNOTSUPP;
 }
 
 /*
@@ -765,67 +789,52 @@ static int irda_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len)
 {
 	struct sock *sk = sock->sk;
 	struct sockaddr_irda *addr = (struct sockaddr_irda *) uaddr;
-	struct irda_sock *self = irda_sk(sk);
+	struct irda_sock *self;
 	int err;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
+
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
 	if (addr_len != sizeof(struct sockaddr_irda))
 		return -EINVAL;
 
-	lock_sock(sk);
-
-	/* Ensure that the socket is not already bound */
-	if (self->ias_obj) {
-		err = -EINVAL;
-		goto out;
-	}
-
 #ifdef CONFIG_IRDA_ULTRA
 	/* Special care for Ultra sockets */
-	if ((sk->sk_type == SOCK_DGRAM) &&
-	    (sk->sk_protocol == IRDAPROTO_ULTRA)) {
+	if ((sk->type == SOCK_DGRAM) && (sk->protocol == IRDAPROTO_ULTRA)) {
 		self->pid = addr->sir_lsap_sel;
-		err = -EOPNOTSUPP;
 		if (self->pid & 0x80) {
-			pr_debug("%s(), extension in PID not supp!\n",
-				 __func__);
-			goto out;
+			IRDA_DEBUG(0, __FUNCTION__ 
+				   "(), extension in PID not supp!\n");
+			return -EOPNOTSUPP;
 		}
 		err = irda_open_lsap(self, self->pid);
 		if (err < 0)
-			goto out;
+			return err;
+		
+		self->max_data_size = ULTRA_MAX_DATA - LMP_PID_HEADER;
+		self->max_header_size = IRDA_MAX_HEADER + LMP_PID_HEADER;
 
 		/* Pretend we are connected */
 		sock->state = SS_CONNECTED;
-		sk->sk_state   = TCP_ESTABLISHED;
-		err = 0;
+		sk->state   = TCP_ESTABLISHED;
 
-		goto out;
+		return 0;
 	}
 #endif /* CONFIG_IRDA_ULTRA */
 
-	self->ias_obj = irias_new_object(addr->sir_name, jiffies);
-	err = -ENOMEM;
-	if (self->ias_obj == NULL)
-		goto out;
-
 	err = irda_open_tsap(self, addr->sir_lsap_sel, addr->sir_name);
-	if (err < 0) {
-		irias_delete_object(self->ias_obj);
-		self->ias_obj = NULL;
-		goto out;
-	}
-
+	if (err < 0)
+		return err;
+	
 	/*  Register with LM-IAS */
-	irias_add_integer_attrib(self->ias_obj, "IrDA:TinyTP:LsapSel",
+	self->ias_obj = irias_new_object(addr->sir_name, jiffies);
+	irias_add_integer_attrib(self->ias_obj, "IrDA:TinyTP:LsapSel", 
 				 self->stsap_sel, IAS_KERNEL_ATTR);
 	irias_insert_object(self->ias_obj);
-
-	err = 0;
-out:
-	release_sock(sk);
-	return err;
+	
+	return 0;
 }
 
 /*
@@ -836,77 +845,62 @@ out:
  */
 static int irda_accept(struct socket *sock, struct socket *newsock, int flags)
 {
+	struct irda_sock *self, *new;
 	struct sock *sk = sock->sk;
-	struct irda_sock *new, *self = irda_sk(sk);
 	struct sock *newsk;
-	struct sk_buff *skb = NULL;
+	struct sk_buff *skb;
 	int err;
 
-	err = irda_create(sock_net(sk), newsock, sk->sk_protocol, 0);
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
+
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
+
+	err = irda_create(newsock, sk->protocol);
 	if (err)
 		return err;
 
-	err = -EINVAL;
-
-	lock_sock(sk);
 	if (sock->state != SS_UNCONNECTED)
-		goto out;
+		return -EINVAL;
 
-	err = -EOPNOTSUPP;
-	if ((sk->sk_type != SOCK_STREAM) && (sk->sk_type != SOCK_SEQPACKET) &&
-	    (sk->sk_type != SOCK_DGRAM))
-		goto out;
+	if ((sk = sock->sk) == NULL)
+		return -EINVAL;
 
-	err = -EINVAL;
-	if (sk->sk_state != TCP_LISTEN)
-		goto out;
+	if ((sk->type != SOCK_STREAM) && (sk->type != SOCK_SEQPACKET) &&
+	    (sk->type != SOCK_DGRAM))
+		return -EOPNOTSUPP;
+
+	if (sk->state != TCP_LISTEN) 
+		return -EINVAL;
 
 	/*
 	 *	The read queue this time is holding sockets ready to use
 	 *	hooked into the SABM we saved
 	 */
+	do {
+		if ((skb = skb_dequeue(&sk->receive_queue)) == NULL) {
+			if (flags & O_NONBLOCK)
+				return -EWOULDBLOCK;
 
-	/*
-	 * We can perform the accept only if there is incoming data
-	 * on the listening socket.
-	 * So, we will block the caller until we receive any data.
-	 * If the caller was waiting on select() or poll() before
-	 * calling us, the data is waiting for us ;-)
-	 * Jean II
-	 */
-	while (1) {
-		skb = skb_dequeue(&sk->sk_receive_queue);
-		if (skb)
-			break;
+			interruptible_sleep_on(sk->sleep);
+			if (signal_pending(current)) 
+				return -ERESTARTSYS;
+		}
+	} while (skb == NULL);
 
-		/* Non blocking operation */
-		err = -EWOULDBLOCK;
-		if (flags & O_NONBLOCK)
-			goto out;
+ 	newsk = newsock->sk;
+	newsk->state = TCP_ESTABLISHED;
 
-		err = wait_event_interruptible(*(sk_sleep(sk)),
-					skb_peek(&sk->sk_receive_queue));
-		if (err)
-			goto out;
-	}
-
-	newsk = newsock->sk;
-	err = -EIO;
-	if (newsk == NULL)
-		goto out;
-
-	newsk->sk_state = TCP_ESTABLISHED;
-
-	new = irda_sk(newsk);
+	new = newsk->protinfo.irda;
+	ASSERT(new != NULL, return -1;);
 
 	/* Now attach up the new socket */
 	new->tsap = irttp_dup(self->tsap, new);
-	err = -EPERM; /* value does not seem to make sense. -arnd */
 	if (!new->tsap) {
-		pr_debug("%s(), dup failed!\n", __func__);
-		goto out;
+		IRDA_DEBUG(0, __FUNCTION__ "(), dup failed!\n");
+		return -1;
 	}
-
+		
 	new->stsap_sel = new->tsap->stsap_sel;
 	new->dtsap_sel = new->tsap->dtsap_sel;
 	new->saddr = irttp_get_saddr(new->tsap);
@@ -922,16 +916,16 @@ static int irda_accept(struct socket *sock, struct socket *newsock, int flags)
 	/* Clean up the original one to keep it in listen state */
 	irttp_listen(self->tsap);
 
-	sk->sk_ack_backlog--;
+	skb->sk = NULL;
+	skb->destructor = NULL;
+	kfree_skb(skb);
+	sk->ack_backlog--;
 
 	newsock->state = SS_CONNECTED;
 
 	irda_connect_response(new);
-	err = 0;
-out:
-	kfree_skb(skb);
-	release_sock(sk);
-	return err;
+
+	return 0;
 }
 
 /*
@@ -942,7 +936,7 @@ out:
  * The main difference with a "standard" connect is that with IrDA we need
  * to resolve the service name into a TSAP selector (in TCP, port number
  * doesn't have to be resolved).
- * Because of this service name resolution, we can offer "auto-connect",
+ * Because of this service name resoltion, we can offer "auto-connect",
  * where we connect to a service without specifying a destination address.
  *
  * Note : by consulting "errno", the user space caller may learn the cause
@@ -959,126 +953,106 @@ static int irda_connect(struct socket *sock, struct sockaddr *uaddr,
 {
 	struct sock *sk = sock->sk;
 	struct sockaddr_irda *addr = (struct sockaddr_irda *) uaddr;
-	struct irda_sock *self = irda_sk(sk);
+	struct irda_sock *self;
 	int err;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	self = sk->protinfo.irda;
+	
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
-	lock_sock(sk);
 	/* Don't allow connect for Ultra sockets */
-	err = -ESOCKTNOSUPPORT;
-	if ((sk->sk_type == SOCK_DGRAM) && (sk->sk_protocol == IRDAPROTO_ULTRA))
-		goto out;
+	if ((sk->type == SOCK_DGRAM) && (sk->protocol == IRDAPROTO_ULTRA))
+		return -ESOCKTNOSUPPORT;
 
-	if (sk->sk_state == TCP_ESTABLISHED && sock->state == SS_CONNECTING) {
+	if (sk->state == TCP_ESTABLISHED && sock->state == SS_CONNECTING) {
 		sock->state = SS_CONNECTED;
-		err = 0;
-		goto out;   /* Connect completed during a ERESTARTSYS event */
+		return 0;   /* Connect completed during a ERESTARTSYS event */
 	}
-
-	if (sk->sk_state == TCP_CLOSE && sock->state == SS_CONNECTING) {
+	
+	if (sk->state == TCP_CLOSE && sock->state == SS_CONNECTING) {
 		sock->state = SS_UNCONNECTED;
-		err = -ECONNREFUSED;
-		goto out;
+		return -ECONNREFUSED;
 	}
-
-	err = -EISCONN;      /* No reconnect on a seqpacket socket */
-	if (sk->sk_state == TCP_ESTABLISHED)
-		goto out;
-
-	sk->sk_state   = TCP_CLOSE;
+	
+	if (sk->state == TCP_ESTABLISHED)
+		return -EISCONN;      /* No reconnect on a seqpacket socket */
+	
+	sk->state   = TCP_CLOSE;	
 	sock->state = SS_UNCONNECTED;
 
-	err = -EINVAL;
 	if (addr_len != sizeof(struct sockaddr_irda))
-		goto out;
+		return -EINVAL;
 
 	/* Check if user supplied any destination device address */
 	if ((!addr->sir_addr) || (addr->sir_addr == DEV_ADDR_ANY)) {
 		/* Try to find one suitable */
 		err = irda_discover_daddr_and_lsap_sel(self, addr->sir_name);
 		if (err) {
-			pr_debug("%s(), auto-connect failed!\n", __func__);
-			goto out;
+			IRDA_DEBUG(0, __FUNCTION__ 
+				   "(), auto-connect failed!\n");
+			return err;
 		}
 	} else {
 		/* Use the one provided by the user */
 		self->daddr = addr->sir_addr;
-		pr_debug("%s(), daddr = %08x\n", __func__, self->daddr);
-
-		/* If we don't have a valid service name, we assume the
-		 * user want to connect on a specific LSAP. Prevent
-		 * the use of invalid LSAPs (IrLMP 1.1 p10). Jean II */
-		if((addr->sir_name[0] != '\0') ||
-		   (addr->sir_lsap_sel >= 0x70)) {
-			/* Query remote LM-IAS using service name */
-			err = irda_find_lsap_sel(self, addr->sir_name);
-			if (err) {
-				pr_debug("%s(), connect failed!\n", __func__);
-				goto out;
-			}
-		} else {
-			/* Directly connect to the remote LSAP
-			 * specified by the sir_lsap field.
-			 * Please use with caution, in IrDA LSAPs are
-			 * dynamic and there is no "well-known" LSAP. */
-			self->dtsap_sel = addr->sir_lsap_sel;
+		IRDA_DEBUG(1, __FUNCTION__ "(), daddr = %08x\n", self->daddr);
+		
+		/* Query remote LM-IAS */
+		err = irda_find_lsap_sel(self, addr->sir_name);
+		if (err) {
+			IRDA_DEBUG(0, __FUNCTION__ "(), connect failed!\n");
+			return err;
 		}
 	}
 
 	/* Check if we have opened a local TSAP */
-	if (!self->tsap) {
-		err = irda_open_tsap(self, LSAP_ANY, addr->sir_name);
-		if (err)
-			goto out;
-	}
-
+	if (!self->tsap)
+		irda_open_tsap(self, LSAP_ANY, addr->sir_name);
+	
 	/* Move to connecting socket, start sending Connect Requests */
 	sock->state = SS_CONNECTING;
-	sk->sk_state   = TCP_SYN_SENT;
+	sk->state   = TCP_SYN_SENT;
 
 	/* Connect to remote device */
-	err = irttp_connect_request(self->tsap, self->dtsap_sel,
-				    self->saddr, self->daddr, NULL,
+	err = irttp_connect_request(self->tsap, self->dtsap_sel, 
+				    self->saddr, self->daddr, NULL, 
 				    self->max_sdu_size_rx, NULL);
 	if (err) {
-		pr_debug("%s(), connect failed!\n", __func__);
-		goto out;
+		IRDA_DEBUG(0, __FUNCTION__ "(), connect failed!\n");
+		return err;
 	}
 
 	/* Now the loop */
-	err = -EINPROGRESS;
-	if (sk->sk_state != TCP_ESTABLISHED && (flags & O_NONBLOCK))
-		goto out;
-
-	err = -ERESTARTSYS;
-	if (wait_event_interruptible(*(sk_sleep(sk)),
-				     (sk->sk_state != TCP_SYN_SENT)))
-		goto out;
-
-	if (sk->sk_state != TCP_ESTABLISHED) {
-		sock->state = SS_UNCONNECTED;
-		err = sock_error(sk);
-		if (!err)
-			err = -ECONNRESET;
-		goto out;
+	if (sk->state != TCP_ESTABLISHED && (flags & O_NONBLOCK))
+		return -EINPROGRESS;
+		
+	cli();	/* To avoid races on the sleep */
+	
+	/* A Connect Ack with Choke or timeout or failed routing will go to
+	 * closed.  */
+	while (sk->state == TCP_SYN_SENT) {
+		interruptible_sleep_on(sk->sleep);
+		if (signal_pending(current)) {
+			sti();
+			return -ERESTARTSYS;
+		}
 	}
-
+	
+	if (sk->state != TCP_ESTABLISHED) {
+		sti();
+		sock->state = SS_UNCONNECTED;
+		return sock_error(sk);	/* Always set at this point */
+	}
+	
 	sock->state = SS_CONNECTED;
-
+	
+	sti();
+	
 	/* At this point, IrLMP has assigned our source address */
 	self->saddr = irttp_get_saddr(self->tsap);
-	err = 0;
-out:
-	release_sock(sk);
-	return err;
-}
 
-static struct proto irda_proto = {
-	.name	  = "IRDA",
-	.owner	  = THIS_MODULE,
-	.obj_size = sizeof(struct irda_sock),
-};
+	return 0;
+}
 
 /*
  * Function irda_create (sock, protocol)
@@ -1086,18 +1060,13 @@ static struct proto irda_proto = {
  *    Create IrDA socket
  *
  */
-static int irda_create(struct net *net, struct socket *sock, int protocol,
-		       int kern)
+static int irda_create(struct socket *sock, int protocol)
 {
 	struct sock *sk;
 	struct irda_sock *self;
 
-	if (protocol < 0 || protocol > SK_PROTOCOL_MAX)
-		return -EINVAL;
-
-	if (net != &init_net)
-		return -EAFNOSUPPORT;
-
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
+	
 	/* Check for valid socket type */
 	switch (sock->type) {
 	case SOCK_STREAM:     /* For TTP connections with SAR disabled */
@@ -1109,14 +1078,28 @@ static int irda_create(struct net *net, struct socket *sock, int protocol,
 	}
 
 	/* Allocate networking socket */
-	sk = sk_alloc(net, PF_IRDA, GFP_KERNEL, &irda_proto, kern);
-	if (sk == NULL)
+	if ((sk = sk_alloc(PF_IRDA, GFP_ATOMIC, 1)) == NULL)
 		return -ENOMEM;
 
-	self = irda_sk(sk);
-	pr_debug("%s() : self is %p\n", __func__, self);
+	/* Allocate IrDA socket */
+	self = kmalloc(sizeof(struct irda_sock), GFP_ATOMIC);
+	if (self == NULL) {
+		sk_free(sk);
+		return -ENOMEM;
+	}
+	memset(self, 0, sizeof(struct irda_sock));
+
+	IRDA_DEBUG(2, __FUNCTION__ "() : self is %p\n", self);
 
 	init_waitqueue_head(&self->query_wait);
+
+	/* Initialise networking socket struct */ 
+	sock_init_data(sock, sk);	/* Note : set sk->refcnt to 1 */
+	sk->family = PF_IRDA;
+	sk->protocol = protocol;
+	/* Link networking socket and IrDA socket structs together */
+	sk->protinfo.irda = self;
+	self->sk = sk;
 
 	switch (sock->type) {
 	case SOCK_STREAM:
@@ -1132,10 +1115,6 @@ static int irda_create(struct net *net, struct socket *sock, int protocol,
 #ifdef CONFIG_IRDA_ULTRA
 		case IRDAPROTO_ULTRA:
 			sock->ops = &irda_ultra_ops;
-			/* Initialise now, because we may send on unbound
-			 * sockets. Jean II */
-			self->max_data_size = ULTRA_MAX_DATA - LMP_PID_HEADER;
-			self->max_header_size = IRDA_MAX_HEADER + LMP_PID_HEADER;
 			break;
 #endif /* CONFIG_IRDA_ULTRA */
 		case IRDAPROTO_UNITDATA:
@@ -1144,27 +1123,24 @@ static int irda_create(struct net *net, struct socket *sock, int protocol,
 			self->max_sdu_size_rx = TTP_SAR_UNBOUND;
 			break;
 		default:
-			sk_free(sk);
+			ERROR(__FUNCTION__ "(), protocol not supported!\n");
 			return -ESOCKTNOSUPPORT;
 		}
 		break;
 	default:
-		sk_free(sk);
 		return -ESOCKTNOSUPPORT;
-	}
-
-	/* Initialise networking socket struct */
-	sock_init_data(sock, sk);	/* Note : set sk->sk_refcnt to 1 */
-	sk->sk_family = PF_IRDA;
-	sk->sk_protocol = protocol;
+	}		
 
 	/* Register as a client with IrLMP */
 	self->ckey = irlmp_register_client(0, NULL, NULL, NULL);
-	self->mask.word = 0xffff;
+	self->mask = 0xffff;
 	self->rx_flow = self->tx_flow = FLOW_START;
 	self->nslots = DISCOVERY_DEFAULT_SLOTS;
 	self->daddr = DEV_ADDR_ANY;	/* Until we get connected */
 	self->saddr = 0x0;		/* so IrLMP assign us any link */
+
+	MOD_INC_USE_COUNT;
+
 	return 0;
 }
 
@@ -1174,9 +1150,11 @@ static int irda_create(struct net *net, struct socket *sock, int protocol,
  *    Destroy socket
  *
  */
-static void irda_destroy_socket(struct irda_sock *self)
+void irda_destroy_socket(struct irda_sock *self)
 {
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
+
+	ASSERT(self != NULL, return;);
 
 	/* Unregister with IrLMP */
 	irlmp_unregister_client(self->ckey);
@@ -1204,46 +1182,55 @@ static void irda_destroy_socket(struct irda_sock *self)
 		self->lsap = NULL;
 	}
 #endif /* CONFIG_IRDA_ULTRA */
+	kfree(self);
+	MOD_DEC_USE_COUNT;
+	
+	return;
 }
 
 /*
  * Function irda_release (sock)
+ *
+ *    
+ *
  */
 static int irda_release(struct socket *sock)
 {
 	struct sock *sk = sock->sk;
+	
+	IRDA_DEBUG(2, __FUNCTION__ "()\n");
 
-	if (sk == NULL)
+        if (sk == NULL) 
 		return 0;
-
-	lock_sock(sk);
-	sk->sk_state       = TCP_CLOSE;
-	sk->sk_shutdown   |= SEND_SHUTDOWN;
-	sk->sk_state_change(sk);
+	
+	sk->state       = TCP_CLOSE;
+	sk->shutdown   |= SEND_SHUTDOWN;
+	sk->state_change(sk);
 
 	/* Destroy IrDA socket */
-	irda_destroy_socket(irda_sk(sk));
+	irda_destroy_socket(sk->protinfo.irda);
+	/* Prevent sock_def_destruct() to create havoc */
+	sk->protinfo.irda = NULL;
 
 	sock_orphan(sk);
-	sock->sk   = NULL;
-	release_sock(sk);
+	sock->sk   = NULL;      
 
 	/* Purge queues (see sock_init_data()) */
-	skb_queue_purge(&sk->sk_receive_queue);
+	skb_queue_purge(&sk->receive_queue);
 
 	/* Destroy networking socket if we are the last reference on it,
-	 * i.e. if(sk->sk_refcnt == 0) -> sk_free(sk) */
+	 * i.e. if(sk->refcnt == 0) -> sk_free(sk) */
 	sock_put(sk);
 
 	/* Notes on socket locking and deallocation... - Jean II
 	 * In theory we should put pairs of sock_hold() / sock_put() to
 	 * prevent the socket to be destroyed whenever there is an
-	 * outstanding request or outstanding incoming packet or event.
+	 * outstanding request or outstanding incomming packet or event.
 	 *
 	 * 1) This may include IAS request, both in connect and getsockopt.
 	 * Unfortunately, the situation is a bit more messy than it looks,
 	 * because we close iriap and kfree(self) above.
-	 *
+	 * 
 	 * 2) This may include selective discovery in getsockopt.
 	 * Same stuff as above, irlmp registration and self are gone.
 	 *
@@ -1261,130 +1248,118 @@ static int irda_release(struct socket *sock)
 	 * memory leak is now gone... - Jean II
 	 */
 
-	return 0;
+        return 0;
 }
 
 /*
- * Function irda_sendmsg (sock, msg, len)
+ * Function irda_sendmsg (sock, msg, len, scm)
  *
  *    Send message down to TinyTP. This function is used for both STREAM and
- *    SEQPACK services. This is possible since it forces the client to
+ *    SEQPACK services. This is possible since it forces the client to 
  *    fragment the message if necessary
  */
-static int irda_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
+static int irda_sendmsg(struct socket *sock, struct msghdr *msg, int len, 
+			struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct irda_sock *self;
 	struct sk_buff *skb;
-	int err = -EPIPE;
+	unsigned char *asmptr;
+	int err;
 
-	pr_debug("%s(), len=%zd\n", __func__, len);
+	IRDA_DEBUG(4, __FUNCTION__ "(), len=%d\n", len);
 
 	/* Note : socket.c set MSG_EOR on SEQPACKET sockets */
-	if (msg->msg_flags & ~(MSG_DONTWAIT | MSG_EOR | MSG_CMSG_COMPAT |
-			       MSG_NOSIGNAL)) {
+	if (msg->msg_flags & ~(MSG_DONTWAIT | MSG_EOR))
 		return -EINVAL;
+
+	if (sk->shutdown & SEND_SHUTDOWN) {
+		send_sig(SIGPIPE, current, 0);
+		return -EPIPE;
 	}
 
-	lock_sock(sk);
+	if (sk->state != TCP_ESTABLISHED)
+		return -ENOTCONN;
 
-	if (sk->sk_shutdown & SEND_SHUTDOWN)
-		goto out_err;
-
-	if (sk->sk_state != TCP_ESTABLISHED) {
-		err = -ENOTCONN;
-		goto out;
-	}
-
-	self = irda_sk(sk);
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
 	/* Check if IrTTP is wants us to slow down */
-
-	if (wait_event_interruptible(*(sk_sleep(sk)),
-	    (self->tx_flow != FLOW_STOP  ||  sk->sk_state != TCP_ESTABLISHED))) {
-		err = -ERESTARTSYS;
-		goto out;
+	while (self->tx_flow == FLOW_STOP) {
+		IRDA_DEBUG(2, __FUNCTION__ "(), IrTTP is busy, going to sleep!\n");
+		interruptible_sleep_on(sk->sleep);
+		
+		/* Check if we are still connected */
+		if (sk->state != TCP_ESTABLISHED)
+			return -ENOTCONN;
 	}
 
-	/* Check if we are still connected */
-	if (sk->sk_state != TCP_ESTABLISHED) {
-		err = -ENOTCONN;
-		goto out;
-	}
-
-	/* Check that we don't send out too big frames */
+	/* Check that we don't send out to big frames */
 	if (len > self->max_data_size) {
-		pr_debug("%s(), Chopping frame from %zd to %d bytes!\n",
-			 __func__, len, self->max_data_size);
+		IRDA_DEBUG(2, __FUNCTION__ 
+			   "(), Chopping frame from %d to %d bytes!\n", len, 
+			   self->max_data_size);
 		len = self->max_data_size;
 	}
 
-	skb = sock_alloc_send_skb(sk, len + self->max_header_size + 16,
+	skb = sock_alloc_send_skb(sk, len + self->max_header_size, 
 				  msg->msg_flags & MSG_DONTWAIT, &err);
 	if (!skb)
-		goto out_err;
+		return -ENOBUFS;
 
-	skb_reserve(skb, self->max_header_size + 16);
-	skb_reset_transport_header(skb);
-	skb_put(skb, len);
-	err = memcpy_from_msg(skb_transport_header(skb), msg, len);
-	if (err) {
-		kfree_skb(skb);
-		goto out_err;
-	}
+	skb_reserve(skb, self->max_header_size);
+	
+	asmptr = skb->h.raw = skb_put(skb, len);
+	memcpy_fromiovec(asmptr, msg->msg_iov, len);
 
-	/*
-	 * Just send the message to TinyTP, and let it deal with possible
+	/* 
+	 * Just send the message to TinyTP, and let it deal with possible 
 	 * errors. No need to duplicate all that here
 	 */
 	err = irttp_data_request(self->tsap, skb);
 	if (err) {
-		pr_debug("%s(), err=%d\n", __func__, err);
-		goto out_err;
+		IRDA_DEBUG(0, __FUNCTION__ "(), err=%d\n", err);
+		return err;
 	}
-
-	release_sock(sk);
 	/* Tell client how much data we actually sent */
 	return len;
-
-out_err:
-	err = sk_stream_error(sk, msg->msg_flags, err);
-out:
-	release_sock(sk);
-	return err;
-
 }
 
 /*
- * Function irda_recvmsg_dgram (sock, msg, size, flags)
+ * Function irda_recvmsg_dgram (sock, msg, size, flags, scm)
  *
  *    Try to receive message and copy it to user. The frame is discarded
  *    after being read, regardless of how much the user actually read
  */
-static int irda_recvmsg_dgram(struct socket *sock, struct msghdr *msg,
-			      size_t size, int flags)
+static int irda_recvmsg_dgram(struct socket *sock, struct msghdr *msg, 
+			      int size, int flags, struct scm_cookie *scm)
 {
+	struct irda_sock *self;
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
 	struct sk_buff *skb;
-	size_t copied;
-	int err;
+	int copied, err;
 
-	skb = skb_recv_datagram(sk, flags & ~MSG_DONTWAIT,
+	IRDA_DEBUG(4, __FUNCTION__ "()\n");
+
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
+
+	skb = skb_recv_datagram(sk, flags & ~MSG_DONTWAIT, 
 				flags & MSG_DONTWAIT, &err);
 	if (!skb)
 		return err;
 
-	skb_reset_transport_header(skb);
-	copied = skb->len;
-
+	skb->h.raw = skb->data;
+	copied     = skb->len;
+	
 	if (copied > size) {
-		pr_debug("%s(), Received truncated frame (%zd < %zd)!\n",
-			 __func__, copied, size);
+		IRDA_DEBUG(2, __FUNCTION__ 
+			   "(), Received truncated frame (%d < %d)!\n",
+			   copied, size);
 		copied = size;
 		msg->msg_flags |= MSG_TRUNC;
 	}
-	skb_copy_datagram_msg(skb, 0, msg, copied);
+	skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copied);
 
 	skb_free_datagram(sk, skb);
 
@@ -1395,8 +1370,8 @@ static int irda_recvmsg_dgram(struct socket *sock, struct msghdr *msg,
 	 *  empty
 	 */
 	if (self->rx_flow == FLOW_STOP) {
-		if ((atomic_read(&sk->sk_rmem_alloc) << 2) <= sk->sk_rcvbuf) {
-			pr_debug("%s(), Starting IrTTP\n", __func__);
+		if ((atomic_read(&sk->rmem_alloc) << 2) <= sk->rcvbuf) {
+			IRDA_DEBUG(2, __FUNCTION__ "(), Starting IrTTP\n");
 			self->rx_flow = FLOW_START;
 			irttp_flow_request(self->tsap, FLOW_START);
 		}
@@ -1406,76 +1381,82 @@ static int irda_recvmsg_dgram(struct socket *sock, struct msghdr *msg,
 }
 
 /*
- * Function irda_recvmsg_stream (sock, msg, size, flags)
+ * Function irda_data_wait (sk)
+ *
+ *    Sleep until data has arrive. But check for races..
+ *
  */
-static int irda_recvmsg_stream(struct socket *sock, struct msghdr *msg,
-			       size_t size, int flags)
+static void irda_data_wait(struct sock *sk)
 {
+	if (!skb_peek(&sk->receive_queue)) {
+		set_bit(SOCK_ASYNC_WAITDATA, &sk->socket->flags);
+		interruptible_sleep_on(sk->sleep);
+		clear_bit(SOCK_ASYNC_WAITDATA, &sk->socket->flags);
+	}
+}
+
+/*
+ * Function irda_recvmsg_stream (sock, msg, size, flags, scm)
+ *
+ *    
+ *
+ */
+static int irda_recvmsg_stream(struct socket *sock, struct msghdr *msg, 
+			       int size, int flags, struct scm_cookie *scm)
+{
+	struct irda_sock *self;
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
 	int noblock = flags & MSG_DONTWAIT;
-	size_t copied = 0;
-	int target, err;
-	long timeo;
+	int copied = 0;
+	int target = 1;
 
-	if ((err = sock_error(sk)) < 0)
-		return err;
+	IRDA_DEBUG(3, __FUNCTION__ "()\n");
 
-	if (sock->flags & __SO_ACCEPTCON)
-		return -EINVAL;
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
-	err =-EOPNOTSUPP;
+	if (sock->flags & __SO_ACCEPTCON) 
+		return(-EINVAL);
+
 	if (flags & MSG_OOB)
 		return -EOPNOTSUPP;
 
-	err = 0;
-	target = sock_rcvlowat(sk, flags & MSG_WAITALL, size);
-	timeo = sock_rcvtimeo(sk, noblock);
+	if (flags & MSG_WAITALL)
+		target = size;
+		
+	msg->msg_namelen = 0;
 
 	do {
 		int chunk;
-		struct sk_buff *skb = skb_dequeue(&sk->sk_receive_queue);
+		struct sk_buff *skb;
 
-		if (skb == NULL) {
-			DEFINE_WAIT(wait);
-			err = 0;
-
+		skb=skb_dequeue(&sk->receive_queue);
+		if (skb==NULL) {
 			if (copied >= target)
 				break;
-
-			prepare_to_wait_exclusive(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
-
+			
 			/*
 			 *	POSIX 1003.1g mandates this order.
 			 */
-			err = sock_error(sk);
-			if (err)
-				;
-			else if (sk->sk_shutdown & RCV_SHUTDOWN)
-				;
-			else if (noblock)
-				err = -EAGAIN;
-			else if (signal_pending(current))
-				err = sock_intr_errno(timeo);
-			else if (sk->sk_state != TCP_ESTABLISHED)
-				err = -ENOTCONN;
-			else if (skb_peek(&sk->sk_receive_queue) == NULL)
-				/* Wait process until data arrives */
-				schedule();
+			
+			if (sk->err) {
+				return sock_error(sk);
+			}
 
-			finish_wait(sk_sleep(sk), &wait);
-
-			if (err)
-				return err;
-			if (sk->sk_shutdown & RCV_SHUTDOWN)
+			if (sk->shutdown & RCV_SHUTDOWN)
 				break;
 
+			if (noblock)
+				return -EAGAIN;
+			irda_data_wait(sk);
+			if (signal_pending(current))
+				return -ERESTARTSYS;
 			continue;
 		}
 
 		chunk = min_t(unsigned int, skb->len, size);
-		if (memcpy_to_msg(msg, skb->data, chunk)) {
-			skb_queue_head(&sk->sk_receive_queue, skb);
+		if (memcpy_toiovec(msg->msg_iov, skb->data, chunk)) {
+			skb_queue_head(&sk->receive_queue, skb);
 			if (copied == 0)
 				copied = -EFAULT;
 			break;
@@ -1489,18 +1470,17 @@ static int irda_recvmsg_stream(struct socket *sock, struct msghdr *msg,
 
 			/* put the skb back if we didn't use it up.. */
 			if (skb->len) {
-				pr_debug("%s(), back on q!\n",
-					 __func__);
-				skb_queue_head(&sk->sk_receive_queue, skb);
+				IRDA_DEBUG(1, __FUNCTION__ "(), back on q!\n");
+				skb_queue_head(&sk->receive_queue, skb);
 				break;
 			}
 
-			kfree_skb(skb);
+			kfree_skb(skb);			
 		} else {
-			pr_debug("%s() questionable!?\n", __func__);
+			IRDA_DEBUG(0, __FUNCTION__ "() questionable!?\n");
 
 			/* put message back and return */
-			skb_queue_head(&sk->sk_receive_queue, skb);
+			skb_queue_head(&sk->receive_queue, skb);
 			break;
 		}
 	} while (size);
@@ -1512,8 +1492,8 @@ static int irda_recvmsg_stream(struct socket *sock, struct msghdr *msg,
 	 *  empty
 	 */
 	if (self->rx_flow == FLOW_STOP) {
-		if ((atomic_read(&sk->sk_rmem_alloc) << 2) <= sk->sk_rcvbuf) {
-			pr_debug("%s(), Starting IrTTP\n", __func__);
+		if ((atomic_read(&sk->rmem_alloc) << 2) <= sk->rcvbuf) {
+			IRDA_DEBUG(2, __FUNCTION__ "(), Starting IrTTP\n");
 			self->rx_flow = FLOW_START;
 			irttp_flow_request(self->tsap, FLOW_START);
 		}
@@ -1523,200 +1503,150 @@ static int irda_recvmsg_stream(struct socket *sock, struct msghdr *msg,
 }
 
 /*
- * Function irda_sendmsg_dgram (sock, msg, len)
+ * Function irda_sendmsg_dgram (sock, msg, len, scm)
  *
  *    Send message down to TinyTP for the unreliable sequenced
  *    packet service...
  *
  */
 static int irda_sendmsg_dgram(struct socket *sock, struct msghdr *msg,
-			      size_t len)
+			      int len, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct irda_sock *self;
 	struct sk_buff *skb;
+	unsigned char *asmptr;
 	int err;
-
-	pr_debug("%s(), len=%zd\n", __func__, len);
-
-	if (msg->msg_flags & ~(MSG_DONTWAIT|MSG_CMSG_COMPAT))
+	
+	IRDA_DEBUG(4, __FUNCTION__ "(), len=%d\n", len);
+	
+	if (msg->msg_flags & ~MSG_DONTWAIT)
 		return -EINVAL;
 
-	lock_sock(sk);
-
-	if (sk->sk_shutdown & SEND_SHUTDOWN) {
+	if (sk->shutdown & SEND_SHUTDOWN) {
 		send_sig(SIGPIPE, current, 0);
-		err = -EPIPE;
-		goto out;
+		return -EPIPE;
 	}
 
-	err = -ENOTCONN;
-	if (sk->sk_state != TCP_ESTABLISHED)
-		goto out;
+	if (sk->state != TCP_ESTABLISHED)
+		return -ENOTCONN;
 
-	self = irda_sk(sk);
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
-	/*
-	 * Check that we don't send out too big frames. This is an unreliable
-	 * service, so we have no fragmentation and no coalescence
+	/*  
+	 * Check that we don't send out to big frames. This is an unreliable 
+	 * service, so we have no fragmentation and no coalescence 
 	 */
 	if (len > self->max_data_size) {
-		pr_debug("%s(), Warning too much data! Chopping frame from %zd to %d bytes!\n",
-			 __func__, len, self->max_data_size);
+		IRDA_DEBUG(0, __FUNCTION__ "(), Warning to much data! "
+			   "Chopping frame from %d to %d bytes!\n", len, 
+			   self->max_data_size);
 		len = self->max_data_size;
 	}
 
-	skb = sock_alloc_send_skb(sk, len + self->max_header_size,
+	skb = sock_alloc_send_skb(sk, len + self->max_header_size, 
 				  msg->msg_flags & MSG_DONTWAIT, &err);
-	err = -ENOBUFS;
 	if (!skb)
-		goto out;
+		return -ENOBUFS;
 
 	skb_reserve(skb, self->max_header_size);
-	skb_reset_transport_header(skb);
+	
+	IRDA_DEBUG(4, __FUNCTION__ "(), appending user data\n");
+	asmptr = skb->h.raw = skb_put(skb, len);
+	memcpy_fromiovec(asmptr, msg->msg_iov, len);
 
-	pr_debug("%s(), appending user data\n", __func__);
-	skb_put(skb, len);
-	err = memcpy_from_msg(skb_transport_header(skb), msg, len);
-	if (err) {
-		kfree_skb(skb);
-		goto out;
-	}
-
-	/*
-	 * Just send the message to TinyTP, and let it deal with possible
+	/* 
+	 * Just send the message to TinyTP, and let it deal with possible 
 	 * errors. No need to duplicate all that here
 	 */
 	err = irttp_udata_request(self->tsap, skb);
 	if (err) {
-		pr_debug("%s(), err=%d\n", __func__, err);
-		goto out;
+		IRDA_DEBUG(0, __FUNCTION__ "(), err=%d\n", err);
+		return err;
 	}
-
-	release_sock(sk);
 	return len;
-
-out:
-	release_sock(sk);
-	return err;
 }
 
 /*
- * Function irda_sendmsg_ultra (sock, msg, len)
+ * Function irda_sendmsg_ultra (sock, msg, len, scm)
  *
  *    Send message down to IrLMP for the unreliable Ultra
  *    packet service...
  */
 #ifdef CONFIG_IRDA_ULTRA
 static int irda_sendmsg_ultra(struct socket *sock, struct msghdr *msg,
-			      size_t len)
+			      int len, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct irda_sock *self;
-	__u8 pid = 0;
-	int bound = 0;
 	struct sk_buff *skb;
+	unsigned char *asmptr;
 	int err;
-
-	pr_debug("%s(), len=%zd\n", __func__, len);
-
-	err = -EINVAL;
-	if (msg->msg_flags & ~(MSG_DONTWAIT|MSG_CMSG_COMPAT))
+	
+	IRDA_DEBUG(4, __FUNCTION__ "(), len=%d\n", len);
+	
+	if (msg->msg_flags & ~MSG_DONTWAIT)
 		return -EINVAL;
 
-	lock_sock(sk);
-
-	err = -EPIPE;
-	if (sk->sk_shutdown & SEND_SHUTDOWN) {
+	if (sk->shutdown & SEND_SHUTDOWN) {
 		send_sig(SIGPIPE, current, 0);
-		goto out;
+		return -EPIPE;
 	}
 
-	self = irda_sk(sk);
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
-	/* Check if an address was specified with sendto. Jean II */
-	if (msg->msg_name) {
-		DECLARE_SOCKADDR(struct sockaddr_irda *, addr, msg->msg_name);
-		err = -EINVAL;
-		/* Check address, extract pid. Jean II */
-		if (msg->msg_namelen < sizeof(*addr))
-			goto out;
-		if (addr->sir_family != AF_IRDA)
-			goto out;
-
-		pid = addr->sir_lsap_sel;
-		if (pid & 0x80) {
-			pr_debug("%s(), extension in PID not supp!\n",
-				 __func__);
-			err = -EOPNOTSUPP;
-			goto out;
-		}
-	} else {
-		/* Check that the socket is properly bound to an Ultra
-		 * port. Jean II */
-		if ((self->lsap == NULL) ||
-		    (sk->sk_state != TCP_ESTABLISHED)) {
-			pr_debug("%s(), socket not bound to Ultra PID.\n",
-				 __func__);
-			err = -ENOTCONN;
-			goto out;
-		}
-		/* Use PID from socket */
-		bound = 1;
-	}
-
-	/*
-	 * Check that we don't send out too big frames. This is an unreliable
-	 * service, so we have no fragmentation and no coalescence
+	/*  
+	 * Check that we don't send out to big frames. This is an unreliable 
+	 * service, so we have no fragmentation and no coalescence 
 	 */
 	if (len > self->max_data_size) {
-		pr_debug("%s(), Warning too much data! Chopping frame from %zd to %d bytes!\n",
-			 __func__, len, self->max_data_size);
+		IRDA_DEBUG(0, __FUNCTION__ "(), Warning to much data! "
+			   "Chopping frame from %d to %d bytes!\n", len, 
+			   self->max_data_size);
 		len = self->max_data_size;
 	}
 
-	skb = sock_alloc_send_skb(sk, len + self->max_header_size,
+	skb = sock_alloc_send_skb(sk, len + self->max_header_size, 
 				  msg->msg_flags & MSG_DONTWAIT, &err);
-	err = -ENOBUFS;
 	if (!skb)
-		goto out;
+		return -ENOBUFS;
 
 	skb_reserve(skb, self->max_header_size);
-	skb_reset_transport_header(skb);
+	
+	IRDA_DEBUG(4, __FUNCTION__ "(), appending user data\n");
+	asmptr = skb->h.raw = skb_put(skb, len);
+	memcpy_fromiovec(asmptr, msg->msg_iov, len);
 
-	pr_debug("%s(), appending user data\n", __func__);
-	skb_put(skb, len);
-	err = memcpy_from_msg(skb_transport_header(skb), msg, len);
+	err = irlmp_connless_data_request(self->lsap, skb);
 	if (err) {
-		kfree_skb(skb);
-		goto out;
+		IRDA_DEBUG(0, __FUNCTION__ "(), err=%d\n", err);
+		return err;
 	}
-
-	err = irlmp_connless_data_request((bound ? self->lsap : NULL),
-					  skb, pid);
-	if (err)
-		pr_debug("%s(), err=%d\n", __func__, err);
-out:
-	release_sock(sk);
-	return err ? : len;
+	return len;
 }
 #endif /* CONFIG_IRDA_ULTRA */
 
 /*
  * Function irda_shutdown (sk, how)
+ *
+ *    
+ *
  */
 static int irda_shutdown(struct socket *sock, int how)
 {
+	struct irda_sock *self;
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
 
-	pr_debug("%s(%p)\n", __func__, self);
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
-	lock_sock(sk);
+	IRDA_DEBUG(1, __FUNCTION__ "(%p)\n", self);
 
-	sk->sk_state       = TCP_CLOSE;
-	sk->sk_shutdown   |= SEND_SHUTDOWN;
-	sk->sk_state_change(sk);
+	sk->state       = TCP_CLOSE;
+	sk->shutdown   |= SEND_SHUTDOWN;
+	sk->state_change(sk);
 
 	if (self->iriap) {
 		iriap_close(self->iriap);
@@ -1734,109 +1664,120 @@ static int irda_shutdown(struct socket *sock, int how)
 	self->daddr = DEV_ADDR_ANY;	/* Until we get re-connected */
 	self->saddr = 0x0;		/* so IrLMP assign us any link */
 
-	release_sock(sk);
-
-	return 0;
+        return 0;
 }
 
 /*
  * Function irda_poll (file, sock, wait)
+ *
+ *    
+ *
  */
-static unsigned int irda_poll(struct file * file, struct socket *sock,
+static unsigned int irda_poll(struct file * file, struct socket *sock, 
 			      poll_table *wait)
 {
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
 	unsigned int mask;
+	struct irda_sock *self;
 
-	poll_wait(file, sk_sleep(sk), wait);
+	IRDA_DEBUG(4, __FUNCTION__ "()\n");
+
+	self = sk->protinfo.irda;
+	poll_wait(file, sk->sleep, wait);
 	mask = 0;
 
 	/* Exceptional events? */
-	if (sk->sk_err)
+	if (sk->err)
 		mask |= POLLERR;
-	if (sk->sk_shutdown & RCV_SHUTDOWN) {
-		pr_debug("%s(), POLLHUP\n", __func__);
+	if (sk->shutdown & RCV_SHUTDOWN) {
+		IRDA_DEBUG(0, __FUNCTION__ "(), POLLHUP\n");
 		mask |= POLLHUP;
 	}
 
 	/* Readable? */
-	if (!skb_queue_empty(&sk->sk_receive_queue)) {
-		pr_debug("Socket is readable\n");
+	if (!skb_queue_empty(&sk->receive_queue)) {
+		IRDA_DEBUG(4, "Socket is readable\n");
 		mask |= POLLIN | POLLRDNORM;
 	}
 
 	/* Connection-based need to check for termination and startup */
-	switch (sk->sk_type) {
+	switch (sk->type) {
 	case SOCK_STREAM:
-		if (sk->sk_state == TCP_CLOSE) {
-			pr_debug("%s(), POLLHUP\n", __func__);
+		if (sk->state == TCP_CLOSE) {
+			IRDA_DEBUG(0, __FUNCTION__ "(), POLLHUP\n");
 			mask |= POLLHUP;
 		}
 
-		if (sk->sk_state == TCP_ESTABLISHED) {
-			if ((self->tx_flow == FLOW_START) &&
-			    sock_writeable(sk))
+		if (sk->state == TCP_ESTABLISHED) {
+			if ((self->tx_flow == FLOW_START) && 
+			    (sk->sndbuf - (int)atomic_read(&sk->wmem_alloc) >= SOCK_MIN_WRITE_SPACE))
 			{
 				mask |= POLLOUT | POLLWRNORM | POLLWRBAND;
 			}
 		}
 		break;
 	case SOCK_SEQPACKET:
-		if ((self->tx_flow == FLOW_START) &&
-		    sock_writeable(sk))
-		{
+		if ((self->tx_flow == FLOW_START) && 
+		    (sk->sndbuf - (int)atomic_read(&sk->wmem_alloc) >= SOCK_MIN_WRITE_SPACE))
+		{	
 			mask |= POLLOUT | POLLWRNORM | POLLWRBAND;
 		}
 		break;
 	case SOCK_DGRAM:
-		if (sock_writeable(sk))
+		if (sk->sndbuf - (int)atomic_read(&sk->wmem_alloc) >= SOCK_MIN_WRITE_SPACE)
 			mask |= POLLOUT | POLLWRNORM | POLLWRBAND;
 		break;
 	default:
 		break;
-	}
-
+	}		
 	return mask;
 }
 
 /*
  * Function irda_ioctl (sock, cmd, arg)
+ *
+ *    
+ *
  */
 static int irda_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 {
 	struct sock *sk = sock->sk;
-	int err;
 
-	pr_debug("%s(), cmd=%#x\n", __func__, cmd);
-
-	err = -EINVAL;
+	IRDA_DEBUG(4, __FUNCTION__ "(), cmd=%#x\n", cmd);
+	
 	switch (cmd) {
 	case TIOCOUTQ: {
 		long amount;
-
-		amount = sk->sk_sndbuf - sk_wmem_alloc_get(sk);
+		amount = sk->sndbuf - atomic_read(&sk->wmem_alloc);
 		if (amount < 0)
 			amount = 0;
-		err = put_user(amount, (unsigned int __user *)arg);
-		break;
+		if (put_user(amount, (unsigned int *)arg))
+			return -EFAULT;
+		return 0;
 	}
-
+	
 	case TIOCINQ: {
 		struct sk_buff *skb;
 		long amount = 0L;
 		/* These two are safe on a single CPU system as only user tasks fiddle here */
-		if ((skb = skb_peek(&sk->sk_receive_queue)) != NULL)
+		if ((skb = skb_peek(&sk->receive_queue)) != NULL)
 			amount = skb->len;
-		err = put_user(amount, (unsigned int __user *)arg);
-		break;
+		if (put_user(amount, (unsigned int *)arg))
+			return -EFAULT;
+		return 0;
 	}
-
+	
 	case SIOCGSTAMP:
-		if (sk != NULL)
-			err = sock_get_timestamp(sk, (struct timeval __user *)arg);
-		break;
-
+		if (sk != NULL) {
+			if (sk->stamp.tv_sec == 0)
+				return -ENOENT;
+			if (copy_to_user((void *)arg, &sk->stamp, 
+					 sizeof(struct timeval)))
+				return -EFAULT;
+			return 0;
+		}
+		return -EINVAL;
+		
 	case SIOCGIFADDR:
 	case SIOCSIFADDR:
 	case SIOCGIFDSTADDR:
@@ -1847,27 +1788,15 @@ static int irda_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 	case SIOCSIFNETMASK:
 	case SIOCGIFMETRIC:
 	case SIOCSIFMETRIC:
-		break;
+		return -EINVAL;		
 	default:
-		pr_debug("%s(), doing device ioctl!\n", __func__);
-		err = -ENOIOCTLCMD;
+		IRDA_DEBUG(1, __FUNCTION__ "(), doing device ioctl!\n");
+		return dev_ioctl(cmd, (void *) arg);
 	}
 
-	return err;
+	/*NOTREACHED*/
+	return 0;
 }
-
-#ifdef CONFIG_COMPAT
-/*
- * Function irda_ioctl (sock, cmd, arg)
- */
-static int irda_compat_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
-{
-	/*
-	 * All IRDA's ioctl are standard ones.
-	 */
-	return -ENOIOCTLCMD;
-}
-#endif
 
 /*
  * Function irda_setsockopt (sock, level, optname, optval, optlen)
@@ -1875,23 +1804,24 @@ static int irda_compat_ioctl(struct socket *sock, unsigned int cmd, unsigned lon
  *    Set some options for the socket
  *
  */
-static int irda_setsockopt(struct socket *sock, int level, int optname,
-			   char __user *optval, unsigned int optlen)
+static int irda_setsockopt(struct socket *sock, int level, int optname, 
+			   char *optval, int optlen)
 {
-	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
+ 	struct sock *sk = sock->sk;
+	struct irda_sock *self;
 	struct irda_ias_set    *ias_opt;
 	struct ias_object      *ias_obj;
 	struct ias_attrib *	ias_attr;	/* Attribute in IAS object */
-	int opt, free_ias = 0, err = 0;
+	int opt;
+	
+	self = sk->protinfo.irda;
+	ASSERT(self != NULL, return -1;);
 
-	pr_debug("%s(%p)\n", __func__, self);
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
 	if (level != SOL_IRLMP)
 		return -ENOPROTOOPT;
-
-	lock_sock(sk);
-
+		
 	switch (optname) {
 	case IRLMP_IAS_SET:
 		/* The user want to add an attribute to an existing IAS object
@@ -1901,22 +1831,17 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		 * create the right attribute...
 		 */
 
-		if (optlen != sizeof(struct irda_ias_set)) {
-			err = -EINVAL;
-			goto out;
-		}
-
+		if (optlen != sizeof(struct irda_ias_set))
+			return -EINVAL;
+	
 		ias_opt = kmalloc(sizeof(struct irda_ias_set), GFP_ATOMIC);
-		if (ias_opt == NULL) {
-			err = -ENOMEM;
-			goto out;
-		}
+		if (ias_opt == NULL)
+			return -ENOMEM;
 
 		/* Copy query to the driver. */
-		if (copy_from_user(ias_opt, optval, optlen)) {
+		if (copy_from_user(ias_opt, (char *)optval, optlen)) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 
 		/* Find the object we target.
@@ -1926,8 +1851,7 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		if(ias_opt->irda_class_name[0] == '\0') {
 			if(self->ias_obj == NULL) {
 				kfree(ias_opt);
-				err = -EINVAL;
-				goto out;
+				return -EINVAL;
 			}
 			ias_obj = self->ias_obj;
 		} else
@@ -1939,8 +1863,7 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		if((!capable(CAP_NET_ADMIN)) &&
 		   ((ias_obj == NULL) || (ias_obj != self->ias_obj))) {
 			kfree(ias_opt);
-			err = -EPERM;
-			goto out;
+			return -EPERM;
 		}
 
 		/* If the object doesn't exist, create it */
@@ -1948,23 +1871,12 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 			/* Create a new object */
 			ias_obj = irias_new_object(ias_opt->irda_class_name,
 						   jiffies);
-			if (ias_obj == NULL) {
-				kfree(ias_opt);
-				err = -ENOMEM;
-				goto out;
-			}
-			free_ias = 1;
 		}
 
 		/* Do we have the attribute already ? */
 		if(irias_find_attrib(ias_obj, ias_opt->irda_attrib_name)) {
 			kfree(ias_opt);
-			if (free_ias) {
-				kfree(ias_obj->name);
-				kfree(ias_obj);
-			}
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 
 		/* Look at the type */
@@ -1973,7 +1885,7 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 			/* Add an integer attribute */
 			irias_add_integer_attrib(
 				ias_obj,
-				ias_opt->irda_attrib_name,
+				ias_opt->irda_attrib_name, 
 				ias_opt->attribute.irda_attrib_int,
 				IAS_USER_ATTR);
 			break;
@@ -1982,18 +1894,12 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 			if(ias_opt->attribute.irda_attrib_octet_seq.len >
 			   IAS_MAX_OCTET_STRING) {
 				kfree(ias_opt);
-				if (free_ias) {
-					kfree(ias_obj->name);
-					kfree(ias_obj);
-				}
-
-				err = -EINVAL;
-				goto out;
+				return -EINVAL;
 			}
 			/* Add an octet sequence attribute */
 			irias_add_octseq_attrib(
 			      ias_obj,
-			      ias_opt->irda_attrib_name,
+			      ias_opt->irda_attrib_name, 
 			      ias_opt->attribute.irda_attrib_octet_seq.octet_seq,
 			      ias_opt->attribute.irda_attrib_octet_seq.len,
 			      IAS_USER_ATTR);
@@ -2001,33 +1907,25 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		case IAS_STRING:
 			/* Should check charset & co */
 			/* Check length */
-			/* The length is encoded in a __u8, and
-			 * IAS_MAX_STRING == 256, so there is no way
-			 * userspace can pass us a string too large.
-			 * Jean II */
+			if(ias_opt->attribute.irda_attrib_string.len >
+			   IAS_MAX_STRING) {
+				kfree(ias_opt);
+				return -EINVAL;
+			}
 			/* NULL terminate the string (avoid troubles) */
 			ias_opt->attribute.irda_attrib_string.string[ias_opt->attribute.irda_attrib_string.len] = '\0';
 			/* Add a string attribute */
 			irias_add_string_attrib(
 				ias_obj,
-				ias_opt->irda_attrib_name,
+				ias_opt->irda_attrib_name, 
 				ias_opt->attribute.irda_attrib_string.string,
 				IAS_USER_ATTR);
 			break;
 		default :
 			kfree(ias_opt);
-			if (free_ias) {
-				kfree(ias_obj->name);
-				kfree(ias_obj);
-			}
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
-
-		/* Only insert newly allocated objects */
-		if (free_ias)
-			irias_insert_object(ias_obj);
-
+		irias_insert_object(ias_obj);
 		kfree(ias_opt);
 		break;
 	case IRLMP_IAS_DEL:
@@ -2036,22 +1934,17 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		 * object is not owned by the kernel and delete it.
 		 */
 
-		if (optlen != sizeof(struct irda_ias_set)) {
-			err = -EINVAL;
-			goto out;
-		}
-
+		if (optlen != sizeof(struct irda_ias_set))
+			return -EINVAL;
+	
 		ias_opt = kmalloc(sizeof(struct irda_ias_set), GFP_ATOMIC);
-		if (ias_opt == NULL) {
-			err = -ENOMEM;
-			goto out;
-		}
-
+		if (ias_opt == NULL)
+			return -ENOMEM;
+	
 		/* Copy query to the driver. */
-		if (copy_from_user(ias_opt, optval, optlen)) {
+		if (copy_from_user(ias_opt, (char *)optval, optlen)) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 
 		/* Find the object we target.
@@ -2064,8 +1957,7 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 			ias_obj = irias_find_object(ias_opt->irda_class_name);
 		if(ias_obj == (struct ias_object *) NULL) {
 			kfree(ias_opt);
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 
 		/* Only ROOT can mess with the global IAS database.
@@ -2074,69 +1966,58 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		if((!capable(CAP_NET_ADMIN)) &&
 		   ((ias_obj == NULL) || (ias_obj != self->ias_obj))) {
 			kfree(ias_opt);
-			err = -EPERM;
-			goto out;
+			return -EPERM;
 		}
 
 		/* Find the attribute (in the object) we target */
 		ias_attr = irias_find_attrib(ias_obj,
-					     ias_opt->irda_attrib_name);
+					     ias_opt->irda_attrib_name); 
 		if(ias_attr == (struct ias_attrib *) NULL) {
 			kfree(ias_opt);
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 
 		/* Check is the user space own the object */
 		if(ias_attr->value->owner != IAS_USER_ATTR) {
-			pr_debug("%s(), attempting to delete a kernel attribute\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ 
+				   "(), attempting to delete a kernel attribute\n");
 			kfree(ias_opt);
-			err = -EPERM;
-			goto out;
+			return -EPERM;
 		}
 
 		/* Remove the attribute (and maybe the object) */
-		irias_delete_attrib(ias_obj, ias_attr, 1);
+		irias_delete_attrib(ias_obj, ias_attr);
 		kfree(ias_opt);
 		break;
 	case IRLMP_MAX_SDU_SIZE:
-		if (optlen < sizeof(int)) {
-			err = -EINVAL;
-			goto out;
-		}
-
-		if (get_user(opt, (int __user *)optval)) {
-			err = -EFAULT;
-			goto out;
-		}
-
+		if (optlen < sizeof(int))
+			return -EINVAL;
+	
+		if (get_user(opt, (int *)optval))
+			return -EFAULT;
+		
 		/* Only possible for a seqpacket service (TTP with SAR) */
-		if (sk->sk_type != SOCK_SEQPACKET) {
-			pr_debug("%s(), setting max_sdu_size = %d\n",
-				 __func__, opt);
+		if (sk->type != SOCK_SEQPACKET) {
+			IRDA_DEBUG(2, __FUNCTION__ 
+				   "(), setting max_sdu_size = %d\n", opt);
 			self->max_sdu_size_rx = opt;
 		} else {
-			net_warn_ratelimited("%s: not allowed to set MAXSDUSIZE for this socket type!\n",
-					     __func__);
-			err = -ENOPROTOOPT;
-			goto out;
+			WARNING(__FUNCTION__ 
+				"(), not allowed to set MAXSDUSIZE for this "
+				"socket type!\n");
+			return -ENOPROTOOPT;
 		}
 		break;
 	case IRLMP_HINTS_SET:
-		if (optlen < sizeof(int)) {
-			err = -EINVAL;
-			goto out;
-		}
-
-		/* The input is really a (__u8 hints[2]), easier as an int */
-		if (get_user(opt, (int __user *)optval)) {
-			err = -EFAULT;
-			goto out;
-		}
+		if (optlen < sizeof(int))
+			return -EINVAL;
+	
+		if (get_user(opt, (int *)optval))
+			return -EFAULT;
 
 		/* Unregister any old registration */
-		irlmp_unregister_service(self->skey);
+		if (self->skey)
+			irlmp_unregister_service(self->skey);
 
 		self->skey = irlmp_register_service((__u16) opt);
 		break;
@@ -2146,35 +2027,25 @@ static int irda_setsockopt(struct socket *sock, int level, int optname,
 		 * making a discovery (nodes which don't match any hint
 		 * bit in the mask are not reported).
 		 */
-		if (optlen < sizeof(int)) {
-			err = -EINVAL;
-			goto out;
-		}
-
-		/* The input is really a (__u8 hints[2]), easier as an int */
-		if (get_user(opt, (int __user *)optval)) {
-			err = -EFAULT;
-			goto out;
-		}
+		if (optlen < sizeof(int))
+			return -EINVAL;
+	
+		if (get_user(opt, (int *)optval))
+			return -EFAULT;
 
 		/* Set the new hint mask */
-		self->mask.word = (__u16) opt;
+		self->mask = (__u16) opt;
 		/* Mask out extension bits */
-		self->mask.word &= 0x7f7f;
+		self->mask &= 0x7f7f;
 		/* Check if no bits */
-		if(!self->mask.word)
-			self->mask.word = 0xFFFF;
+		if(!self->mask)
+			self->mask = 0xFFFF;
 
 		break;
 	default:
-		err = -ENOPROTOOPT;
-		break;
+		return -ENOPROTOOPT;
 	}
-
-out:
-	release_sock(sk);
-
-	return err;
+	return 0;
 }
 
 /*
@@ -2219,22 +2090,25 @@ static int irda_extract_ias_value(struct irda_ias_set *ias_opt,
 	default :
 		return -EINVAL;
 	}
-
+	
 	/* Copy type over */
 	ias_opt->irda_attrib_type = ias_value->type;
-
+	
 	return 0;
 }
 
 /*
  * Function irda_getsockopt (sock, level, optname, optval, optlen)
+ *
+ *    
+ *
  */
-static int irda_getsockopt(struct socket *sock, int level, int optname,
-			   char __user *optval, int __user *optlen)
+static int irda_getsockopt(struct socket *sock, int level, int optname, 
+			   char *optval, int *optlen)
 {
 	struct sock *sk = sock->sk;
-	struct irda_sock *self = irda_sk(sk);
-	struct irda_device_list list = { 0 };
+	struct irda_sock *self;
+	struct irda_device_list list;
 	struct irda_device_info *discoveries;
 	struct irda_ias_set *	ias_opt;	/* IAS get/query params */
 	struct ias_object *	ias_obj;	/* Object in IAS */
@@ -2242,10 +2116,12 @@ static int irda_getsockopt(struct socket *sock, int level, int optname,
 	int daddr = DEV_ADDR_ANY;	/* Dest address for IAS queries */
 	int val = 0;
 	int len = 0;
-	int err = 0;
+	int err;
 	int offset, total;
 
-	pr_debug("%s(%p)\n", __func__, self);
+	self = sk->protinfo.irda;
+
+	IRDA_DEBUG(2, __FUNCTION__ "(%p)\n", self);
 
 	if (level != SOL_IRLMP)
 		return -ENOPROTOOPT;
@@ -2255,36 +2131,30 @@ static int irda_getsockopt(struct socket *sock, int level, int optname,
 
 	if(len < 0)
 		return -EINVAL;
-
-	lock_sock(sk);
-
+		
 	switch (optname) {
 	case IRLMP_ENUMDEVICES:
-
-		/* Offset to first device entry */
-		offset = sizeof(struct irda_device_list) -
-			sizeof(struct irda_device_info);
-
-		if (len < offset) {
-			err = -EINVAL;
-			goto out;
-		}
-
 		/* Ask lmp for the current discovery log */
-		discoveries = irlmp_get_discoveries(&list.len, self->mask.word,
+		discoveries = irlmp_get_discoveries(&list.len, self->mask,
 						    self->nslots);
 		/* Check if the we got some results */
-		if (discoveries == NULL) {
-			err = -EAGAIN;
-			goto out;		/* Didn't find any devices */
-		}
+		if (discoveries == NULL)
+			return -EAGAIN;		/* Didn't find any devices */
+		err = 0;
 
 		/* Write total list length back to client */
-		if (copy_to_user(optval, &list, offset))
+		if (copy_to_user(optval, &list, 
+				 sizeof(struct irda_device_list) -
+				 sizeof(struct irda_device_info)))
 			err = -EFAULT;
 
+		/* Offset to first device entry */
+		offset = sizeof(struct irda_device_list) - 
+			sizeof(struct irda_device_info);
+
 		/* Copy the list itself - watch for overflow */
-		if (list.len > 2048) {
+		if(list.len > 2048)
+		{
 			err = -EINVAL;
 			goto bed;
 		}
@@ -2300,20 +2170,17 @@ static int irda_getsockopt(struct socket *sock, int level, int optname,
 bed:
 		/* Free up our buffer */
 		kfree(discoveries);
+		if (err)
+			return err;
 		break;
 	case IRLMP_MAX_SDU_SIZE:
 		val = self->max_data_size;
 		len = sizeof(int);
-		if (put_user(len, optlen)) {
-			err = -EFAULT;
-			goto out;
-		}
-
-		if (copy_to_user(optval, &val, len)) {
-			err = -EFAULT;
-			goto out;
-		}
-
+		if (put_user(len, optlen))
+			return -EFAULT;
+		
+		if (copy_to_user(optval, &val, len))
+			return -EFAULT;
 		break;
 	case IRLMP_IAS_GET:
 		/* The user want an object from our local IAS database.
@@ -2321,22 +2188,17 @@ bed:
 		 * that we found */
 
 		/* Check that the user has allocated the right space for us */
-		if (len != sizeof(struct irda_ias_set)) {
-			err = -EINVAL;
-			goto out;
-		}
+		if (len != sizeof(struct irda_ias_set))
+			return -EINVAL;
 
 		ias_opt = kmalloc(sizeof(struct irda_ias_set), GFP_ATOMIC);
-		if (ias_opt == NULL) {
-			err = -ENOMEM;
-			goto out;
-		}
+		if (ias_opt == NULL)
+			return -ENOMEM;
 
 		/* Copy query to the driver. */
-		if (copy_from_user(ias_opt, optval, len)) {
+		if (copy_from_user((char *) ias_opt, (char *)optval, len)) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 
 		/* Find the object we target.
@@ -2349,32 +2211,29 @@ bed:
 			ias_obj = irias_find_object(ias_opt->irda_class_name);
 		if(ias_obj == (struct ias_object *) NULL) {
 			kfree(ias_opt);
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 
 		/* Find the attribute (in the object) we target */
 		ias_attr = irias_find_attrib(ias_obj,
-					     ias_opt->irda_attrib_name);
+					     ias_opt->irda_attrib_name); 
 		if(ias_attr == (struct ias_attrib *) NULL) {
 			kfree(ias_opt);
-			err = -EINVAL;
-			goto out;
+			return -EINVAL;
 		}
 
 		/* Translate from internal to user structure */
 		err = irda_extract_ias_value(ias_opt, ias_attr->value);
 		if(err) {
 			kfree(ias_opt);
-			goto out;
+			return err;
 		}
 
 		/* Copy reply to the user */
-		if (copy_to_user(optval, ias_opt,
+		if (copy_to_user((char *)optval, (char *) ias_opt,
 				 sizeof(struct irda_ias_set))) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 		/* Note : don't need to put optlen, we checked it */
 		kfree(ias_opt);
@@ -2385,22 +2244,17 @@ bed:
 		 * then wait for the answer to come back. */
 
 		/* Check that the user has allocated the right space for us */
-		if (len != sizeof(struct irda_ias_set)) {
-			err = -EINVAL;
-			goto out;
-		}
+		if (len != sizeof(struct irda_ias_set))
+			return -EINVAL;
 
 		ias_opt = kmalloc(sizeof(struct irda_ias_set), GFP_ATOMIC);
-		if (ias_opt == NULL) {
-			err = -ENOMEM;
-			goto out;
-		}
+		if (ias_opt == NULL)
+			return -ENOMEM;
 
 		/* Copy query to the driver. */
-		if (copy_from_user(ias_opt, optval, len)) {
+		if (copy_from_user((char *) ias_opt, (char *)optval, len)) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 
 		/* At this point, there are two cases...
@@ -2421,30 +2275,22 @@ bed:
 			daddr = ias_opt->daddr;
 			if((!daddr) || (daddr == DEV_ADDR_ANY)) {
 				kfree(ias_opt);
-				err = -EINVAL;
-				goto out;
+				return -EINVAL;
 			}
 		}
 
 		/* Check that we can proceed with IAP */
 		if (self->iriap) {
-			net_warn_ratelimited("%s: busy with a previous query\n",
-					     __func__);
+			WARNING(__FUNCTION__
+				"(), busy with a previous query\n");
 			kfree(ias_opt);
-			err = -EBUSY;
-			goto out;
+			return -EBUSY;
 		}
 
 		self->iriap = iriap_open(LSAP_ANY, IAS_CLIENT, self,
 					 irda_getvalue_confirm);
 
-		if (self->iriap == NULL) {
-			kfree(ias_opt);
-			err = -ENOMEM;
-			goto out;
-		}
-
-		/* Treat unexpected wakeup as disconnect */
+		/* Treat unexpected signals as disconnect */
 		self->errno = -EHOSTUNREACH;
 
 		/* Query remote LM-IAS */
@@ -2452,18 +2298,9 @@ bed:
 					      self->saddr, daddr,
 					      ias_opt->irda_class_name,
 					      ias_opt->irda_attrib_name);
-
-		/* Wait for answer, if not yet finished (or failed) */
-		if (wait_event_interruptible(self->query_wait,
-					     (self->iriap == NULL))) {
-			/* pending request uses copy of ias_opt-content
-			 * we can free it regardless! */
-			kfree(ias_opt);
-			/* Treat signals as disconnect */
-			err = -EHOSTUNREACH;
-			goto out;
-		}
-
+		/* Wait for answer (if not already failed) */
+		if(self->iriap != NULL)
+			interruptible_sleep_on(&self->query_wait);
 		/* Check what happened */
 		if (self->errno)
 		{
@@ -2471,11 +2308,9 @@ bed:
 			/* Requested object/attribute doesn't exist */
 			if((self->errno == IAS_CLASS_UNKNOWN) ||
 			   (self->errno == IAS_ATTRIB_UNKNOWN))
-				err = -EADDRNOTAVAIL;
+				return (-EADDRNOTAVAIL);
 			else
-				err = -EHOSTUNREACH;
-
-			goto out;
+				return (-EHOSTUNREACH);
 		}
 
 		/* Translate from internal to user structure */
@@ -2484,15 +2319,14 @@ bed:
 			irias_delete_value(self->ias_result);
 		if (err) {
 			kfree(ias_opt);
-			goto out;
+			return err;
 		}
 
 		/* Copy reply to the user */
-		if (copy_to_user(optval, ias_opt,
+		if (copy_to_user((char *)optval, (char *) ias_opt,
 				 sizeof(struct irda_ias_set))) {
 			kfree(ias_opt);
-			err = -EFAULT;
-			goto out;
+		  	return -EFAULT;
 		}
 		/* Note : don't need to put optlen, we checked it */
 		kfree(ias_opt);
@@ -2513,216 +2347,281 @@ bed:
 		 */
 
 		/* Check that the user is passing us an int */
-		if (len != sizeof(int)) {
-			err = -EINVAL;
-			goto out;
-		}
+		if (len != sizeof(int))
+			return -EINVAL;
 		/* Get timeout in ms (max time we block the caller) */
-		if (get_user(val, (int __user *)optval)) {
-			err = -EFAULT;
-			goto out;
-		}
+		if (get_user(val, (int *)optval))
+			return -EFAULT;
 
 		/* Tell IrLMP we want to be notified */
-		irlmp_update_client(self->ckey, self->mask.word,
+		irlmp_update_client(self->ckey, self->mask,
 				    irda_selective_discovery_indication,
 				    NULL, (void *) self);
-
+		
 		/* Do some discovery (and also return cached results) */
 		irlmp_discovery_request(self->nslots);
-
+		
 		/* Wait until a node is discovered */
-		if (!self->cachedaddr) {
-			pr_debug("%s(), nothing discovered yet, going to sleep...\n",
-				 __func__);
+		if (!self->cachediscovery) {
+			IRDA_DEBUG(1, __FUNCTION__ 
+				   "(), nothing discovered yet, going to sleep...\n");
 
 			/* Set watchdog timer to expire in <val> ms. */
-			self->errno = 0;
-			setup_timer(&self->watchdog, irda_discovery_timeout,
-					(unsigned long)self);
-			mod_timer(&self->watchdog,
-				  jiffies + msecs_to_jiffies(val));
+			self->watchdog.function = irda_discovery_timeout;
+			self->watchdog.data = (unsigned long) self;
+			self->watchdog.expires = jiffies + (val * HZ/1000);
+			add_timer(&(self->watchdog));
 
 			/* Wait for IR-LMP to call us back */
-			err = __wait_event_interruptible(self->query_wait,
-			      (self->cachedaddr != 0 || self->errno == -ETIME));
+			interruptible_sleep_on(&self->query_wait);
 
 			/* If watchdog is still activated, kill it! */
-			del_timer(&(self->watchdog));
+			if(timer_pending(&(self->watchdog)))
+				del_timer(&(self->watchdog));
 
-			pr_debug("%s(), ...waking up !\n", __func__);
-
-			if (err != 0)
-				goto out;
+			IRDA_DEBUG(1, __FUNCTION__ 
+				   "(), ...waking up !\n");
 		}
 		else
-			pr_debug("%s(), found immediately !\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ 
+				   "(), found immediately !\n");
 
 		/* Tell IrLMP that we have been notified */
-		irlmp_update_client(self->ckey, self->mask.word,
-				    NULL, NULL, NULL);
+		irlmp_update_client(self->ckey, self->mask, NULL, NULL, NULL);
 
 		/* Check if the we got some results */
-		if (!self->cachedaddr) {
-			err = -EAGAIN;		/* Didn't find any devices */
-			goto out;
-		}
-		daddr = self->cachedaddr;
+		if (!self->cachediscovery)
+			return -EAGAIN;		/* Didn't find any devices */
 		/* Cleanup */
-		self->cachedaddr = 0;
+		self->cachediscovery = NULL;
 
-		/* We return the daddr of the device that trigger the
-		 * wakeup. As irlmp pass us only the new devices, we
-		 * are sure that it's not an old device.
-		 * If the user want more details, he should query
-		 * the whole discovery log and pick one device...
+		/* Note : We don't return anything to the user.
+		 * We could return the device that triggered the wake up,
+		 * but it's probably better to force the user to query
+		 * the whole discovery log and let him pick one device...
 		 */
-		if (put_user(daddr, (int __user *)optval)) {
-			err = -EFAULT;
-			goto out;
-		}
-
 		break;
 	default:
-		err = -ENOPROTOOPT;
+		return -ENOPROTOOPT;
 	}
-
-out:
-
-	release_sock(sk);
-
-	return err;
+	
+	return 0;
 }
 
-static const struct net_proto_family irda_family_ops = {
-	.family = PF_IRDA,
-	.create = irda_create,
-	.owner	= THIS_MODULE,
+static struct net_proto_family irda_family_ops =
+{
+	PF_IRDA,
+	irda_create
 };
 
-static const struct proto_ops irda_stream_ops = {
-	.family =	PF_IRDA,
-	.owner =	THIS_MODULE,
-	.release =	irda_release,
-	.bind =		irda_bind,
-	.connect =	irda_connect,
-	.socketpair =	sock_no_socketpair,
-	.accept =	irda_accept,
-	.getname =	irda_getname,
-	.poll =		irda_poll,
-	.ioctl =	irda_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl =	irda_compat_ioctl,
-#endif
-	.listen =	irda_listen,
-	.shutdown =	irda_shutdown,
-	.setsockopt =	irda_setsockopt,
-	.getsockopt =	irda_getsockopt,
-	.sendmsg =	irda_sendmsg,
-	.recvmsg =	irda_recvmsg_stream,
-	.mmap =		sock_no_mmap,
-	.sendpage =	sock_no_sendpage,
+static struct proto_ops SOCKOPS_WRAPPED(irda_stream_ops) = {
+	family:		PF_IRDA,
+	
+	release:	irda_release,
+	bind:		irda_bind,
+	connect:	irda_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		irda_accept,
+	getname:	irda_getname,
+	poll:		irda_poll,
+	ioctl:		irda_ioctl,
+	listen:		irda_listen,
+	shutdown:	irda_shutdown,
+	setsockopt:	irda_setsockopt,
+	getsockopt:	irda_getsockopt,
+	sendmsg:	irda_sendmsg,
+	recvmsg:	irda_recvmsg_stream,
+	mmap:		sock_no_mmap,
+	sendpage:	sock_no_sendpage,
 };
 
-static const struct proto_ops irda_seqpacket_ops = {
-	.family =	PF_IRDA,
-	.owner =	THIS_MODULE,
-	.release =	irda_release,
-	.bind =		irda_bind,
-	.connect =	irda_connect,
-	.socketpair =	sock_no_socketpair,
-	.accept =	irda_accept,
-	.getname =	irda_getname,
-	.poll =		datagram_poll,
-	.ioctl =	irda_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl =	irda_compat_ioctl,
-#endif
-	.listen =	irda_listen,
-	.shutdown =	irda_shutdown,
-	.setsockopt =	irda_setsockopt,
-	.getsockopt =	irda_getsockopt,
-	.sendmsg =	irda_sendmsg,
-	.recvmsg =	irda_recvmsg_dgram,
-	.mmap =		sock_no_mmap,
-	.sendpage =	sock_no_sendpage,
+static struct proto_ops SOCKOPS_WRAPPED(irda_seqpacket_ops) = {
+	family:		PF_IRDA,
+	
+	release:	irda_release,
+	bind:		irda_bind,
+	connect:	irda_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		irda_accept,
+	getname:	irda_getname,
+	poll:		datagram_poll,
+	ioctl:		irda_ioctl,
+	listen:		irda_listen,
+	shutdown:	irda_shutdown,
+	setsockopt:	irda_setsockopt,
+	getsockopt:	irda_getsockopt,
+	sendmsg:	irda_sendmsg,
+	recvmsg:	irda_recvmsg_dgram,
+	mmap:		sock_no_mmap,
+	sendpage:	sock_no_sendpage,
 };
 
-static const struct proto_ops irda_dgram_ops = {
-	.family =	PF_IRDA,
-	.owner =	THIS_MODULE,
-	.release =	irda_release,
-	.bind =		irda_bind,
-	.connect =	irda_connect,
-	.socketpair =	sock_no_socketpair,
-	.accept =	irda_accept,
-	.getname =	irda_getname,
-	.poll =		datagram_poll,
-	.ioctl =	irda_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl =	irda_compat_ioctl,
-#endif
-	.listen =	irda_listen,
-	.shutdown =	irda_shutdown,
-	.setsockopt =	irda_setsockopt,
-	.getsockopt =	irda_getsockopt,
-	.sendmsg =	irda_sendmsg_dgram,
-	.recvmsg =	irda_recvmsg_dgram,
-	.mmap =		sock_no_mmap,
-	.sendpage =	sock_no_sendpage,
+static struct proto_ops SOCKOPS_WRAPPED(irda_dgram_ops) = {
+	family:		PF_IRDA,
+       
+	release:	irda_release,
+	bind:		irda_bind,
+	connect:	irda_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		irda_accept,
+	getname:	irda_getname,
+	poll:		datagram_poll,
+	ioctl:		irda_ioctl,
+	listen:		irda_listen,
+	shutdown:	irda_shutdown,
+	setsockopt:	irda_setsockopt,
+	getsockopt:	irda_getsockopt,
+	sendmsg:	irda_sendmsg_dgram,
+	recvmsg:	irda_recvmsg_dgram,
+	mmap:		sock_no_mmap,
+	sendpage:	sock_no_sendpage,
 };
 
 #ifdef CONFIG_IRDA_ULTRA
-static const struct proto_ops irda_ultra_ops = {
-	.family =	PF_IRDA,
-	.owner =	THIS_MODULE,
-	.release =	irda_release,
-	.bind =		irda_bind,
-	.connect =	sock_no_connect,
-	.socketpair =	sock_no_socketpair,
-	.accept =	sock_no_accept,
-	.getname =	irda_getname,
-	.poll =		datagram_poll,
-	.ioctl =	irda_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl =	irda_compat_ioctl,
-#endif
-	.listen =	sock_no_listen,
-	.shutdown =	irda_shutdown,
-	.setsockopt =	irda_setsockopt,
-	.getsockopt =	irda_getsockopt,
-	.sendmsg =	irda_sendmsg_ultra,
-	.recvmsg =	irda_recvmsg_dgram,
-	.mmap =		sock_no_mmap,
-	.sendpage =	sock_no_sendpage,
+static struct proto_ops SOCKOPS_WRAPPED(irda_ultra_ops) = {
+	family:		PF_IRDA,
+       
+	release:	irda_release,
+	bind:		irda_bind,
+	connect:	sock_no_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		sock_no_accept,
+	getname:	irda_getname,
+	poll:		datagram_poll,
+	ioctl:		irda_ioctl,
+	listen:		sock_no_listen,
+	shutdown:	irda_shutdown,
+	setsockopt:	irda_setsockopt,
+	getsockopt:	irda_getsockopt,
+	sendmsg:	irda_sendmsg_ultra,
+	recvmsg:	irda_recvmsg_dgram,
+	mmap:		sock_no_mmap,
+	sendpage:	sock_no_sendpage,
 };
 #endif /* CONFIG_IRDA_ULTRA */
 
+#include <linux/smp_lock.h>
+SOCKOPS_WRAP(irda_stream, PF_IRDA);
+SOCKOPS_WRAP(irda_seqpacket, PF_IRDA);
+SOCKOPS_WRAP(irda_dgram, PF_IRDA);
+#ifdef CONFIG_IRDA_ULTRA
+SOCKOPS_WRAP(irda_ultra, PF_IRDA);
+#endif /* CONFIG_IRDA_ULTRA */
+
 /*
- * Function irsock_init (pro)
+ * Function irda_device_event (this, event, ptr)
  *
- *    Initialize IrDA protocol
+ *    Called when a device is taken up or down
  *
  */
-int __init irsock_init(void)
+static int irda_device_event(struct notifier_block *this, unsigned long event,
+			     void *ptr)
 {
-	int rc = proto_register(&irda_proto, 0);
+	struct net_device *dev = (struct net_device *) ptr;
+	
+        /* Reject non IrDA devices */
+	if (dev->type != ARPHRD_IRDA) 
+		return NOTIFY_DONE;
+	
+        switch (event) {
+	case NETDEV_UP:
+		IRDA_DEBUG(3, __FUNCTION__ "(), NETDEV_UP\n");
+		/* irda_dev_device_up(dev); */
+		break;
+	case NETDEV_DOWN:
+		IRDA_DEBUG(3, __FUNCTION__ "(), NETDEV_DOWN\n");
+		/* irda_kill_by_device(dev); */
+		/* irda_rt_device_down(dev); */
+		/* irda_dev_device_down(dev); */
+		break;
+	default:
+		break;
+        }
 
-	if (rc == 0)
-		rc = sock_register(&irda_family_ops);
+        return NOTIFY_DONE;
+}
 
-	return rc;
+static struct packet_type irda_packet_type = 
+{
+	0,	/* MUTTER ntohs(ETH_P_IRDA),*/
+	NULL,
+	irlap_driver_rcv,
+	NULL,
+	NULL,
+};
+
+static struct notifier_block irda_dev_notifier = {
+	irda_device_event,
+	NULL,
+	0
+};
+
+/*
+ * Function irda_proc_modcount (inode, fill)
+ *
+ *    Use by the proc file system functions to prevent the irda module
+ *    being removed while the use is standing in the net/irda directory
+ */
+void irda_proc_modcount(struct inode *inode, int fill)
+{
+#ifdef MODULE
+#ifdef CONFIG_PROC_FS
+	if (fill)
+		MOD_INC_USE_COUNT;
+	else
+		MOD_DEC_USE_COUNT;
+#endif /* CONFIG_PROC_FS */
+#endif /* MODULE */
 }
 
 /*
- * Function irsock_cleanup (void)
+ * Function irda_proto_init (pro)
  *
- *    Remove IrDA protocol
+ *    Initialize IrDA protocol layer
  *
  */
-void irsock_cleanup(void)
+int __init irda_proto_init(void)
 {
+	sock_register(&irda_family_ops);
+
+	irda_packet_type.type = htons(ETH_P_IRDA);
+	dev_add_pack(&irda_packet_type);
+
+	register_netdevice_notifier(&irda_dev_notifier);
+	irda_init();
+#ifdef MODULE
+	irda_device_init();  /* Called by init/main.c when non-modular */
+#endif
+	return 0;
+}
+
+/*
+ * Function irda_proto_cleanup (void)
+ *
+ *    Remove IrDA protocol layer
+ *
+ */
+static void __exit irda_proto_cleanup(void)
+{
+	irda_packet_type.type = htons(ETH_P_IRDA);
+	dev_remove_pack(&irda_packet_type);
+
+	unregister_netdevice_notifier(&irda_dev_notifier);
+
 	sock_unregister(PF_IRDA);
-	proto_unregister(&irda_proto);
+
+	irda_cleanup();
 }
+
+#ifdef MODULE
+module_init(irda_proto_init);
+module_exit(irda_proto_cleanup);
+
+MODULE_AUTHOR("Dag Brattli <dagb@cs.uit.no>");
+MODULE_DESCRIPTION("The Linux IrDA Protocol Subsystem");
+MODULE_LICENSE("GPL");
+#ifdef CONFIG_IRDA_DEBUG
+MODULE_PARM(irda_debug, "1l");
+#endif
+#endif
+

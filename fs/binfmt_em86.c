@@ -2,7 +2,7 @@
  *  linux/fs/binfmt_em86.c
  *
  *  Based on linux/fs/binfmt_script.c
- *  Copyright (C) 1996  Martin von LÃ¶wis
+ *  Copyright (C) 1996  Martin von Löwis
  *  original #!-checking implemented by tytso.
  *
  *  em86 changes Copyright (C) 1997  Jim Paradis
@@ -11,21 +11,21 @@
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/stat.h>
+#include <linux/slab.h>
+#include <linux/locks.h>
+#include <linux/smp_lock.h>
 #include <linux/binfmts.h>
 #include <linux/elf.h>
 #include <linux/init.h>
-#include <linux/fs.h>
 #include <linux/file.h>
-#include <linux/errno.h>
 
 
 #define EM86_INTERP	"/usr/bin/em86"
 #define EM86_I_NAME	"em86"
 
-static int load_em86(struct linux_binprm *bprm)
+static int load_em86(struct linux_binprm *bprm,struct pt_regs *regs)
 {
-	const char *i_name, *i_arg;
-	char *interp;
+	char *interp, *i_name, *i_arg;
 	struct file * file;
 	int retval;
 	struct elfhdr	elf_ex;
@@ -39,14 +39,11 @@ static int load_em86(struct linux_binprm *bprm)
 	/* First of all, some simple consistency checks */
 	if ((elf_ex.e_type != ET_EXEC && elf_ex.e_type != ET_DYN) ||
 		(!((elf_ex.e_machine == EM_386) || (elf_ex.e_machine == EM_486))) ||
-		!bprm->file->f_op->mmap) {
+		(!bprm->file->f_op || !bprm->file->f_op->mmap)) {
 			return -ENOEXEC;
 	}
 
-	/* Need to be able to load the file after exec */
-	if (bprm->interp_flags & BINPRM_FLAGS_PATH_INACCESSIBLE)
-		return -ENOENT;
-
+	bprm->sh_bang++;	/* Well, the bang-shell is implicit... */
 	allow_write_access(bprm->file);
 	fput(bprm->file);
 	bprm->file = NULL;
@@ -94,18 +91,16 @@ static int load_em86(struct linux_binprm *bprm)
 	if (retval < 0)
 		return retval;
 
-	return search_binary_handler(bprm);
+	return search_binary_handler(bprm, regs);
 }
 
-static struct linux_binfmt em86_format = {
-	.module		= THIS_MODULE,
-	.load_binary	= load_em86,
+struct linux_binfmt em86_format = {
+	NULL, THIS_MODULE, load_em86, NULL, NULL, 0
 };
 
 static int __init init_em86_binfmt(void)
 {
-	register_binfmt(&em86_format);
-	return 0;
+	return register_binfmt(&em86_format);
 }
 
 static void __exit exit_em86_binfmt(void)
@@ -113,6 +108,5 @@ static void __exit exit_em86_binfmt(void)
 	unregister_binfmt(&em86_format);
 }
 
-core_initcall(init_em86_binfmt);
-module_exit(exit_em86_binfmt);
-MODULE_LICENSE("GPL");
+module_init(init_em86_binfmt)
+module_exit(exit_em86_binfmt)

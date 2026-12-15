@@ -8,158 +8,181 @@
  * Copyright (C) 1997 Theodore Ts'o
  */
 
-#include <linux/errno.h>
-#include <linux/time.h>
-#include <linux/proc_fs.h>
-#include <linux/stat.h>
-#include <linux/mm.h>
-#include <linux/module.h>
-#include <linux/slab.h>
-#include <linux/printk.h>
-#include <linux/mount.h>
-#include <linux/init.h>
-#include <linux/idr.h>
-#include <linux/bitops.h>
-#include <linux/spinlock.h>
-#include <linux/completion.h>
 #include <asm/uaccess.h>
 
-#include "internal.h"
+#include <linux/errno.h>
+#include <linux/sched.h>
+#include <linux/proc_fs.h>
+#include <linux/stat.h>
+#define __NO_VERSION__
+#include <linux/module.h>
+#include <asm/bitops.h>
 
-static DEFINE_RWLOCK(proc_subdir_lock);
+static ssize_t proc_file_read(struct file * file, char * buf,
+			      size_t nbytes, loff_t *ppos);
+static ssize_t proc_file_write(struct file * file, const char * buffer,
+			       size_t count, loff_t *ppos);
+static loff_t proc_file_lseek(struct file *, loff_t, int);
 
-static int proc_match(unsigned int len, const char *name, struct proc_dir_entry *de)
+int proc_match(int len, const char *name,struct proc_dir_entry * de)
 {
-	if (len < de->namelen)
-		return -1;
-	if (len > de->namelen)
-		return 1;
-
-	return memcmp(name, de->name, len);
+	if (!de || !de->low_ino)
+		return 0;
+	if (de->namelen != len)
+		return 0;
+	return !memcmp(name, de->name, len);
 }
 
-static struct proc_dir_entry *pde_subdir_first(struct proc_dir_entry *dir)
-{
-	return rb_entry_safe(rb_first(&dir->subdir), struct proc_dir_entry,
-			     subdir_node);
-}
-
-static struct proc_dir_entry *pde_subdir_next(struct proc_dir_entry *dir)
-{
-	return rb_entry_safe(rb_next(&dir->subdir_node), struct proc_dir_entry,
-			     subdir_node);
-}
-
-static struct proc_dir_entry *pde_subdir_find(struct proc_dir_entry *dir,
-					      const char *name,
-					      unsigned int len)
-{
-	struct rb_node *node = dir->subdir.rb_node;
-
-	while (node) {
-		struct proc_dir_entry *de = container_of(node,
-							 struct proc_dir_entry,
-							 subdir_node);
-		int result = proc_match(len, name, de);
-
-		if (result < 0)
-			node = node->rb_left;
-		else if (result > 0)
-			node = node->rb_right;
-		else
-			return de;
-	}
-	return NULL;
-}
-
-static bool pde_subdir_insert(struct proc_dir_entry *dir,
-			      struct proc_dir_entry *de)
-{
-	struct rb_root *root = &dir->subdir;
-	struct rb_node **new = &root->rb_node, *parent = NULL;
-
-	/* Figure out where to put new node */
-	while (*new) {
-		struct proc_dir_entry *this =
-			container_of(*new, struct proc_dir_entry, subdir_node);
-		int result = proc_match(de->namelen, de->name, this);
-
-		parent = *new;
-		if (result < 0)
-			new = &(*new)->rb_left;
-		else if (result > 0)
-			new = &(*new)->rb_right;
-		else
-			return false;
-	}
-
-	/* Add new node and rebalance tree. */
-	rb_link_node(&de->subdir_node, parent, new);
-	rb_insert_color(&de->subdir_node, root);
-	return true;
-}
-
-static int proc_notify_change(struct dentry *dentry, struct iattr *iattr)
-{
-	struct inode *inode = d_inode(dentry);
-	struct proc_dir_entry *de = PDE(inode);
-	int error;
-
-	error = setattr_prepare(dentry, iattr);
-	if (error)
-		return error;
-
-	setattr_copy(inode, iattr);
-	mark_inode_dirty(inode);
-
-	proc_set_user(de, inode->i_uid, inode->i_gid);
-	de->mode = inode->i_mode;
-	return 0;
-}
-
-static int proc_getattr(struct vfsmount *mnt, struct dentry *dentry,
-			struct kstat *stat)
-{
-	struct inode *inode = d_inode(dentry);
-	struct proc_dir_entry *de = PDE(inode);
-	if (de && de->nlink)
-		set_nlink(inode, de->nlink);
-
-	generic_fillattr(inode, stat);
-	return 0;
-}
-
-static const struct inode_operations proc_file_inode_operations = {
-	.setattr	= proc_notify_change,
+static struct file_operations proc_file_operations = {
+	llseek:		proc_file_lseek,
+	read:		proc_file_read,
+	write:		proc_file_write,
 };
+
+#ifndef MIN
+#define MIN(a,b) (((a) < (b)) ? (a) : (b))
+#endif
+
+/* buffer size is one page but our output routines use some slack for overruns */
+#define PROC_BLOCK_SIZE	(PAGE_SIZE - 1024)
+
+static ssize_t
+proc_file_read(struct file * file, char * buf, size_t nbytes, loff_t *ppos)
+{
+	struct inode * inode = file->f_dentry->d_inode;
+	char 	*page;
+	ssize_t	retval=0;
+	int	eof=0;
+	ssize_t	n, count;
+	char	*start;
+	struct proc_dir_entry * dp;
+
+	dp = (struct proc_dir_entry *) inode->u.generic_ip;
+	if (!(page = (char*) __get_free_page(GFP_KERNEL)))
+		return -ENOMEM;
+
+	while ((nbytes > 0) && !eof)
+	{
+		count = MIN(PROC_BLOCK_SIZE, nbytes);
+
+		start = NULL;
+		if (dp->get_info) {
+			/*
+			 * Handle backwards compatibility with the old net
+			 * routines.
+			 */
+			n = dp->get_info(page, &start, *ppos, count);
+			if (n < count)
+				eof = 1;
+		} else if (dp->read_proc) {
+			n = dp->read_proc(page, &start, *ppos,
+					  count, &eof, dp->data);
+		} else
+			break;
+
+		if (!start) {
+			/*
+			 * For proc files that are less than 4k
+			 */
+			start = page + *ppos;
+			n -= *ppos;
+			if (n <= 0)
+				break;
+			if (n > count)
+				n = count;
+		}
+		if (n == 0)
+			break;	/* End of file */
+		if (n < 0) {
+			if (retval == 0)
+				retval = n;
+			break;
+		}
+		
+		/* This is a hack to allow mangling of file pos independent
+ 		 * of actual bytes read.  Simply place the data at page,
+ 		 * return the bytes, and set `start' to the desired offset
+ 		 * as an unsigned int. - Paul.Russell@rustcorp.com.au
+		 */
+ 		n -= copy_to_user(buf, start < page ? page : start, n);
+		if (n == 0) {
+			if (retval == 0)
+				retval = -EFAULT;
+			break;
+		}
+
+		*ppos += start < page ? (long)start : n; /* Move down the file */
+		nbytes -= n;
+		buf += n;
+		retval += n;
+	}
+	free_page((unsigned long) page);
+	return retval;
+}
+
+static ssize_t
+proc_file_write(struct file * file, const char * buffer,
+		size_t count, loff_t *ppos)
+{
+	struct inode *inode = file->f_dentry->d_inode;
+	struct proc_dir_entry * dp;
+	
+	dp = (struct proc_dir_entry *) inode->u.generic_ip;
+
+	if (!dp->write_proc)
+		return -EIO;
+
+	/* FIXME: does this routine need ppos?  probably... */
+	return dp->write_proc(file, buffer, count, dp->data);
+}
+
+
+static loff_t
+proc_file_lseek(struct file * file, loff_t offset, int orig)
+{
+    switch (orig) {
+    case 0:
+	if (offset < 0)
+	    return -EINVAL;    
+	file->f_pos = offset;
+	return(file->f_pos);
+    case 1:
+	if (offset + file->f_pos < 0)
+	    return -EINVAL;    
+	file->f_pos += offset;
+	return(file->f_pos);
+    case 2:
+	return(-EINVAL);
+    default:
+	return(-EINVAL);
+    }
+}
 
 /*
  * This function parses a name such as "tty/driver/serial", and
  * returns the struct proc_dir_entry for "/proc/tty/driver", and
  * returns "serial" in residual.
  */
-static int __xlate_proc_name(const char *name, struct proc_dir_entry **ret,
-			     const char **residual)
+static int xlate_proc_name(const char *name,
+			   struct proc_dir_entry **ret, const char **residual)
 {
 	const char     		*cp = name, *next;
 	struct proc_dir_entry	*de;
-	unsigned int		len;
+	int			len;
 
-	de = *ret;
-	if (!de)
-		de = &proc_root;
-
+	de = &proc_root;
 	while (1) {
 		next = strchr(cp, '/');
 		if (!next)
 			break;
 
 		len = next - cp;
-		de = pde_subdir_find(de, cp, len);
-		if (!de) {
-			WARN(1, "name '%s'\n", name);
-			return -ENOENT;
+		for (de = de->subdir; de ; de = de->next) {
+			if (proc_match(len, cp, de))
+				break;
 		}
+		if (!de)
+			return -ENOENT;
 		cp += len + 1;
 	}
 	*residual = cp;
@@ -167,90 +190,93 @@ static int __xlate_proc_name(const char *name, struct proc_dir_entry **ret,
 	return 0;
 }
 
-static int xlate_proc_name(const char *name, struct proc_dir_entry **ret,
-			   const char **residual)
-{
-	int rv;
+static unsigned long proc_alloc_map[(PROC_NDYNAMIC + BITS_PER_LONG - 1) / BITS_PER_LONG];
 
-	read_lock(&proc_subdir_lock);
-	rv = __xlate_proc_name(name, ret, residual);
-	read_unlock(&proc_subdir_lock);
-	return rv;
+spinlock_t proc_alloc_map_lock = SPIN_LOCK_UNLOCKED;
+
+static int make_inode_number(void)
+{
+	int i;
+	spin_lock(&proc_alloc_map_lock);
+	i = find_first_zero_bit(proc_alloc_map, PROC_NDYNAMIC);
+	if (i < 0 || i >= PROC_NDYNAMIC) {
+		i = -1;
+		goto out;
+	}
+	set_bit(i, proc_alloc_map);
+	i += PROC_DYNAMIC_FIRST;
+out:
+	spin_unlock(&proc_alloc_map_lock);
+	return i;
 }
 
-static DEFINE_IDA(proc_inum_ida);
-static DEFINE_SPINLOCK(proc_inum_lock); /* protects the above */
+static int proc_readlink(struct dentry *dentry, char *buffer, int buflen)
+{
+	char *s=((struct proc_dir_entry *)dentry->d_inode->u.generic_ip)->data;
+	return vfs_readlink(dentry, buffer, buflen, s);
+}
 
-#define PROC_DYNAMIC_FIRST 0xF0000000U
+static int proc_follow_link(struct dentry *dentry, struct nameidata *nd)
+{
+	char *s=((struct proc_dir_entry *)dentry->d_inode->u.generic_ip)->data;
+	return vfs_follow_link(nd, s);
+}
+
+static struct inode_operations proc_link_inode_operations = {
+	readlink:	proc_readlink,
+	follow_link:	proc_follow_link,
+};
 
 /*
- * Return an inode number between PROC_DYNAMIC_FIRST and
- * 0xffffffff, or zero on failure.
+ * As some entries in /proc are volatile, we want to 
+ * get rid of unused dentries.  This could be made 
+ * smarter: we could keep a "volatile" flag in the 
+ * inode to indicate which ones to keep.
  */
-int proc_alloc_inum(unsigned int *inum)
+static int proc_delete_dentry(struct dentry * dentry)
 {
-	unsigned int i;
-	int error;
-
-retry:
-	if (!ida_pre_get(&proc_inum_ida, GFP_KERNEL))
-		return -ENOMEM;
-
-	spin_lock_irq(&proc_inum_lock);
-	error = ida_get_new(&proc_inum_ida, &i);
-	spin_unlock_irq(&proc_inum_lock);
-	if (error == -EAGAIN)
-		goto retry;
-	else if (error)
-		return error;
-
-	if (i > UINT_MAX - PROC_DYNAMIC_FIRST) {
-		spin_lock_irq(&proc_inum_lock);
-		ida_remove(&proc_inum_ida, i);
-		spin_unlock_irq(&proc_inum_lock);
-		return -ENOSPC;
-	}
-	*inum = PROC_DYNAMIC_FIRST + i;
-	return 0;
+	return 1;
 }
 
-void proc_free_inum(unsigned int inum)
+static struct dentry_operations proc_dentry_operations =
 {
-	unsigned long flags;
-	spin_lock_irqsave(&proc_inum_lock, flags);
-	ida_remove(&proc_inum_ida, inum - PROC_DYNAMIC_FIRST);
-	spin_unlock_irqrestore(&proc_inum_lock, flags);
-}
+	d_delete:	proc_delete_dentry,
+};
 
 /*
  * Don't create negative dentries here, return -ENOENT by hand
  * instead.
  */
-struct dentry *proc_lookup_de(struct proc_dir_entry *de, struct inode *dir,
-		struct dentry *dentry)
+struct dentry *proc_lookup(struct inode * dir, struct dentry *dentry)
 {
 	struct inode *inode;
+	struct proc_dir_entry * de;
+	int error;
 
-	read_lock(&proc_subdir_lock);
-	de = pde_subdir_find(de, dentry->d_name.name, dentry->d_name.len);
+	error = -ENOENT;
+	inode = NULL;
+	de = (struct proc_dir_entry *) dir->u.generic_ip;
 	if (de) {
-		pde_get(de);
-		read_unlock(&proc_subdir_lock);
-		inode = proc_get_inode(dir->i_sb, de);
-		if (!inode)
-			return ERR_PTR(-ENOMEM);
-		d_set_d_op(dentry, &simple_dentry_operations);
+		for (de = de->subdir; de ; de = de->next) {
+			if (!de || !de->low_ino)
+				continue;
+			if (de->namelen != dentry->d_name.len)
+				continue;
+			if (!memcmp(dentry->d_name.name, de->name, de->namelen)) {
+				int ino = de->low_ino;
+				error = -EINVAL;
+				inode = proc_get_inode(dir->i_sb, ino, de);
+				break;
+			}
+		}
+	}
+
+	if (inode) {
+		dentry->d_op = &proc_dentry_operations;
 		d_add(dentry, inode);
 		return NULL;
 	}
-	read_unlock(&proc_subdir_lock);
-	return ERR_PTR(-ENOENT);
-}
-
-struct dentry *proc_lookup(struct inode *dir, struct dentry *dentry,
-		unsigned int flags)
-{
-	return proc_lookup_de(PDE(dir), dir, dentry);
+	return ERR_PTR(error);
 }
 
 /*
@@ -262,52 +288,55 @@ struct dentry *proc_lookup(struct inode *dir, struct dentry *dentry,
  * value of the readdir() call, as long as it's non-negative
  * for success..
  */
-int proc_readdir_de(struct proc_dir_entry *de, struct file *file,
-		    struct dir_context *ctx)
+int proc_readdir(struct file * filp,
+	void * dirent, filldir_t filldir)
 {
+	struct proc_dir_entry * de;
+	unsigned int ino;
 	int i;
+	struct inode *inode = filp->f_dentry->d_inode;
 
-	if (!dir_emit_dots(file, ctx))
-		return 0;
+	ino = inode->i_ino;
+	de = (struct proc_dir_entry *) inode->u.generic_ip;
+	if (!de)
+		return -EINVAL;
+	i = filp->f_pos;
+	switch (i) {
+		case 0:
+			if (filldir(dirent, ".", 1, i, ino, DT_DIR) < 0)
+				return 0;
+			i++;
+			filp->f_pos++;
+			/* fall through */
+		case 1:
+			if (filldir(dirent, "..", 2, i,
+				    filp->f_dentry->d_parent->d_inode->i_ino,
+				    DT_DIR) < 0)
+				return 0;
+			i++;
+			filp->f_pos++;
+			/* fall through */
+		default:
+			de = de->subdir;
+			i -= 2;
+			for (;;) {
+				if (!de)
+					return 1;
+				if (!i)
+					break;
+				de = de->next;
+				i--;
+			}
 
-	read_lock(&proc_subdir_lock);
-	de = pde_subdir_first(de);
-	i = ctx->pos - 2;
-	for (;;) {
-		if (!de) {
-			read_unlock(&proc_subdir_lock);
-			return 0;
-		}
-		if (!i)
-			break;
-		de = pde_subdir_next(de);
-		i--;
+			do {
+				if (filldir(dirent, de->name, de->namelen, filp->f_pos,
+					    de->low_ino, de->mode >> 12) < 0)
+					return 0;
+				filp->f_pos++;
+				de = de->next;
+			} while (de);
 	}
-
-	do {
-		struct proc_dir_entry *next;
-		pde_get(de);
-		read_unlock(&proc_subdir_lock);
-		if (!dir_emit(ctx, de->name, de->namelen,
-			    de->low_ino, de->mode >> 12)) {
-			pde_put(de);
-			return 0;
-		}
-		read_lock(&proc_subdir_lock);
-		ctx->pos++;
-		next = pde_subdir_next(de);
-		pde_put(de);
-		de = next;
-	} while (de);
-	read_unlock(&proc_subdir_lock);
 	return 1;
-}
-
-int proc_readdir(struct file *file, struct dir_context *ctx)
-{
-	struct inode *inode = file_inode(file);
-
-	return proc_readdir_de(PDE(inode), file, ctx);
 }
 
 /*
@@ -315,84 +344,101 @@ int proc_readdir(struct file *file, struct dir_context *ctx)
  * use the in-memory "struct proc_dir_entry" tree to parse
  * the /proc directory.
  */
-static const struct file_operations proc_dir_operations = {
-	.llseek			= generic_file_llseek,
-	.read			= generic_read_dir,
-	.iterate_shared		= proc_readdir,
+static struct file_operations proc_dir_operations = {
+	read:			generic_read_dir,
+	readdir:		proc_readdir,
 };
 
 /*
  * proc directories can do almost nothing..
  */
-static const struct inode_operations proc_dir_inode_operations = {
-	.lookup		= proc_lookup,
-	.getattr	= proc_getattr,
-	.setattr	= proc_notify_change,
+static struct inode_operations proc_dir_inode_operations = {
+	lookup:		proc_lookup,
 };
 
 static int proc_register(struct proc_dir_entry * dir, struct proc_dir_entry * dp)
 {
-	int ret;
-
-	ret = proc_alloc_inum(&dp->low_ino);
-	if (ret)
-		return ret;
-
-	write_lock(&proc_subdir_lock);
+	int	i;
+	
+	i = make_inode_number();
+	if (i < 0)
+		return -EAGAIN;
+	dp->low_ino = i;
+	dp->next = dir->subdir;
 	dp->parent = dir;
-	if (pde_subdir_insert(dir, dp) == false) {
-		WARN(1, "proc_dir_entry '%s/%s' already registered\n",
-		     dir->name, dp->name);
-		write_unlock(&proc_subdir_lock);
-		proc_free_inum(dp->low_ino);
-		return -EEXIST;
+	dir->subdir = dp;
+	if (S_ISDIR(dp->mode)) {
+		if (dp->proc_iops == NULL) {
+			dp->proc_fops = &proc_dir_operations;
+			dp->proc_iops = &proc_dir_inode_operations;
+		}
+		dir->nlink++;
+	} else if (S_ISLNK(dp->mode)) {
+		if (dp->proc_iops == NULL)
+			dp->proc_iops = &proc_link_inode_operations;
+	} else if (S_ISREG(dp->mode)) {
+		if (dp->proc_fops == NULL)
+			dp->proc_fops = &proc_file_operations;
 	}
-	write_unlock(&proc_subdir_lock);
-
 	return 0;
 }
 
-static struct proc_dir_entry *__proc_create(struct proc_dir_entry **parent,
+/*
+ * Kill an inode that got unregistered..
+ */
+static void proc_kill_inodes(struct proc_dir_entry *de)
+{
+	struct list_head *p;
+	struct super_block *sb = proc_mnt->mnt_sb;
+
+	/*
+	 * Actually it's a partial revoke().
+	 */
+	file_list_lock();
+	for (p = sb->s_files.next; p != &sb->s_files; p = p->next) {
+		struct file * filp = list_entry(p, struct file, f_list);
+		struct dentry * dentry = filp->f_dentry;
+		struct inode * inode;
+		struct file_operations *fops;
+
+		if (dentry->d_op != &proc_dentry_operations)
+			continue;
+		inode = dentry->d_inode;
+		if (inode->u.generic_ip != de)
+			continue;
+		fops = filp->f_op;
+		filp->f_op = NULL;
+		fops_put(fops);
+	}
+	file_list_unlock();
+}
+
+static struct proc_dir_entry *proc_create(struct proc_dir_entry **parent,
 					  const char *name,
-					  umode_t mode,
+					  mode_t mode,
 					  nlink_t nlink)
 {
 	struct proc_dir_entry *ent = NULL;
-	const char *fn;
-	struct qstr qstr;
+	const char *fn = name;
+	int len;
 
-	if (xlate_proc_name(name, parent, &fn) != 0)
+	/* make sure name is valid */
+	if (!name || !strlen(name)) goto out;
+
+	if (!(*parent) && xlate_proc_name(name, parent, &fn) != 0)
 		goto out;
-	qstr.name = fn;
-	qstr.len = strlen(fn);
-	if (qstr.len == 0 || qstr.len >= 256) {
-		WARN(1, "name len %u\n", qstr.len);
-		return NULL;
-	}
-	if (*parent == &proc_root && name_to_int(&qstr) != ~0U) {
-		WARN(1, "create '/proc/%s' by hand\n", qstr.name);
-		return NULL;
-	}
-	if (is_empty_pde(*parent)) {
-		WARN(1, "attempt to add to permanently empty directory");
-		return NULL;
-	}
+	len = strlen(fn);
 
-	ent = kzalloc(sizeof(struct proc_dir_entry) + qstr.len + 1, GFP_KERNEL);
-	if (!ent)
-		goto out;
+	ent = kmalloc(sizeof(struct proc_dir_entry) + len + 1, GFP_KERNEL);
+	if (!ent) goto out;
 
-	memcpy(ent->name, fn, qstr.len + 1);
-	ent->namelen = qstr.len;
+	memset(ent, 0, sizeof(struct proc_dir_entry));
+	memcpy(((char *) ent) + sizeof(struct proc_dir_entry), fn, len + 1);
+	ent->name = ((char *) ent) + sizeof(*ent);
+	ent->namelen = len;
 	ent->mode = mode;
 	ent->nlink = nlink;
-	ent->subdir = RB_ROOT;
-	atomic_set(&ent->count, 1);
-	spin_lock_init(&ent->pde_unload_lock);
-	INIT_LIST_HEAD(&ent->pde_openers);
-	proc_set_user(ent, (*parent)->uid, (*parent)->gid);
-
-out:
+ out:
 	return ent;
 }
 
@@ -401,19 +447,14 @@ struct proc_dir_entry *proc_symlink(const char *name,
 {
 	struct proc_dir_entry *ent;
 
-	ent = __proc_create(&parent, name,
+	ent = proc_create(&parent,name,
 			  (S_IFLNK | S_IRUGO | S_IWUGO | S_IXUGO),1);
 
 	if (ent) {
 		ent->data = kmalloc((ent->size=strlen(dest))+1, GFP_KERNEL);
 		if (ent->data) {
 			strcpy((char*)ent->data,dest);
-			ent->proc_iops = &proc_link_inode_operations;
-			if (proc_register(parent, ent) < 0) {
-				kfree(ent->data);
-				kfree(ent);
-				ent = NULL;
-			}
+			proc_register(parent, ent);
 		} else {
 			kfree(ent);
 			ent = NULL;
@@ -421,228 +462,111 @@ struct proc_dir_entry *proc_symlink(const char *name,
 	}
 	return ent;
 }
-EXPORT_SYMBOL(proc_symlink);
 
-struct proc_dir_entry *proc_mkdir_data(const char *name, umode_t mode,
-		struct proc_dir_entry *parent, void *data)
+struct proc_dir_entry *proc_mknod(const char *name, mode_t mode,
+		struct proc_dir_entry *parent, kdev_t rdev)
 {
 	struct proc_dir_entry *ent;
 
-	if (mode == 0)
-		mode = S_IRUGO | S_IXUGO;
-
-	ent = __proc_create(&parent, name, S_IFDIR | mode, 2);
+	ent = proc_create(&parent,name,mode,1);
 	if (ent) {
-		ent->data = data;
+		ent->rdev = rdev;
+		proc_register(parent, ent);
+	}
+	return ent;
+}
+
+struct proc_dir_entry *proc_mkdir(const char *name, struct proc_dir_entry *parent)
+{
+	struct proc_dir_entry *ent;
+
+	ent = proc_create(&parent,name,
+			  (S_IFDIR | S_IRUGO | S_IXUGO),2);
+	if (ent) {
 		ent->proc_fops = &proc_dir_operations;
 		ent->proc_iops = &proc_dir_inode_operations;
-		parent->nlink++;
-		if (proc_register(parent, ent) < 0) {
-			kfree(ent);
-			parent->nlink--;
-			ent = NULL;
-		}
+
+		proc_register(parent, ent);
 	}
 	return ent;
 }
-EXPORT_SYMBOL_GPL(proc_mkdir_data);
 
-struct proc_dir_entry *proc_mkdir_mode(const char *name, umode_t mode,
-				       struct proc_dir_entry *parent)
+struct proc_dir_entry *create_proc_entry(const char *name, mode_t mode,
+					 struct proc_dir_entry *parent)
 {
-	return proc_mkdir_data(name, mode, parent, NULL);
-}
-EXPORT_SYMBOL(proc_mkdir_mode);
+	struct proc_dir_entry *ent;
+	nlink_t nlink;
 
-struct proc_dir_entry *proc_mkdir(const char *name,
-		struct proc_dir_entry *parent)
-{
-	return proc_mkdir_data(name, 0, parent, NULL);
-}
-EXPORT_SYMBOL(proc_mkdir);
+	if (S_ISDIR(mode)) {
+		if ((mode & S_IALLUGO) == 0)
+			mode |= S_IRUGO | S_IXUGO;
+		nlink = 2;
+	} else {
+		if ((mode & S_IFMT) == 0)
+			mode |= S_IFREG;
+		if ((mode & S_IALLUGO) == 0)
+			mode |= S_IRUGO;
+		nlink = 1;
+	}
 
-struct proc_dir_entry *proc_create_mount_point(const char *name)
-{
-	umode_t mode = S_IFDIR | S_IRUGO | S_IXUGO;
-	struct proc_dir_entry *ent, *parent = NULL;
-
-	ent = __proc_create(&parent, name, mode, 2);
+	ent = proc_create(&parent,name,mode,nlink);
 	if (ent) {
-		ent->data = NULL;
-		ent->proc_fops = NULL;
-		ent->proc_iops = NULL;
-		parent->nlink++;
-		if (proc_register(parent, ent) < 0) {
-			kfree(ent);
-			parent->nlink--;
-			ent = NULL;
+		if (S_ISDIR(mode)) {
+			ent->proc_fops = &proc_dir_operations;
+			ent->proc_iops = &proc_dir_inode_operations;
 		}
+		proc_register(parent, ent);
 	}
 	return ent;
 }
 
-struct proc_dir_entry *proc_create_data(const char *name, umode_t mode,
-					struct proc_dir_entry *parent,
-					const struct file_operations *proc_fops,
-					void *data)
+void free_proc_entry(struct proc_dir_entry *de)
 {
-	struct proc_dir_entry *pde;
-	if ((mode & S_IFMT) == 0)
-		mode |= S_IFREG;
+	int ino = de->low_ino;
 
-	if (!S_ISREG(mode)) {
-		WARN_ON(1);	/* use proc_mkdir() */
-		return NULL;
-	}
-
-	BUG_ON(proc_fops == NULL);
-
-	if ((mode & S_IALLUGO) == 0)
-		mode |= S_IRUGO;
-	pde = __proc_create(&parent, name, mode, 1);
-	if (!pde)
-		goto out;
-	pde->proc_fops = proc_fops;
-	pde->data = data;
-	pde->proc_iops = &proc_file_inode_operations;
-	if (proc_register(parent, pde) < 0)
-		goto out_free;
-	return pde;
-out_free:
-	kfree(pde);
-out:
-	return NULL;
-}
-EXPORT_SYMBOL(proc_create_data);
- 
-void proc_set_size(struct proc_dir_entry *de, loff_t size)
-{
-	de->size = size;
-}
-EXPORT_SYMBOL(proc_set_size);
-
-void proc_set_user(struct proc_dir_entry *de, kuid_t uid, kgid_t gid)
-{
-	de->uid = uid;
-	de->gid = gid;
-}
-EXPORT_SYMBOL(proc_set_user);
-
-static void free_proc_entry(struct proc_dir_entry *de)
-{
-	proc_free_inum(de->low_ino);
-
-	if (S_ISLNK(de->mode))
+	if (ino < PROC_DYNAMIC_FIRST ||
+	    ino >= PROC_DYNAMIC_FIRST+PROC_NDYNAMIC)
+		return;
+	if (S_ISLNK(de->mode) && de->data)
 		kfree(de->data);
 	kfree(de);
 }
 
-void pde_put(struct proc_dir_entry *pde)
-{
-	if (atomic_dec_and_test(&pde->count))
-		free_proc_entry(pde);
-}
-
 /*
  * Remove a /proc entry and free it if it's not currently in use.
+ * If it is in use, we set the 'deleted' flag.
  */
 void remove_proc_entry(const char *name, struct proc_dir_entry *parent)
 {
-	struct proc_dir_entry *de = NULL;
+	struct proc_dir_entry **p;
+	struct proc_dir_entry *de;
 	const char *fn = name;
-	unsigned int len;
+	int len;
 
-	write_lock(&proc_subdir_lock);
-	if (__xlate_proc_name(name, &parent, &fn) != 0) {
-		write_unlock(&proc_subdir_lock);
-		return;
-	}
+	if (!parent && xlate_proc_name(name, &parent, &fn) != 0)
+		goto out;
 	len = strlen(fn);
-
-	de = pde_subdir_find(parent, fn, len);
-	if (de)
-		rb_erase(&de->subdir_node, &parent->subdir);
-	write_unlock(&proc_subdir_lock);
-	if (!de) {
-		WARN(1, "name '%s'\n", name);
-		return;
-	}
-
-	proc_entry_rundown(de);
-
-	if (S_ISDIR(de->mode))
-		parent->nlink--;
-	de->nlink = 0;
-	WARN(pde_subdir_first(de),
-	     "%s: removing non-empty directory '%s/%s', leaking at least '%s'\n",
-	     __func__, de->parent->name, de->name, pde_subdir_first(de)->name);
-	pde_put(de);
-}
-EXPORT_SYMBOL(remove_proc_entry);
-
-int remove_proc_subtree(const char *name, struct proc_dir_entry *parent)
-{
-	struct proc_dir_entry *root = NULL, *de, *next;
-	const char *fn = name;
-	unsigned int len;
-
-	write_lock(&proc_subdir_lock);
-	if (__xlate_proc_name(name, &parent, &fn) != 0) {
-		write_unlock(&proc_subdir_lock);
-		return -ENOENT;
-	}
-	len = strlen(fn);
-
-	root = pde_subdir_find(parent, fn, len);
-	if (!root) {
-		write_unlock(&proc_subdir_lock);
-		return -ENOENT;
-	}
-	rb_erase(&root->subdir_node, &parent->subdir);
-
-	de = root;
-	while (1) {
-		next = pde_subdir_first(de);
-		if (next) {
-			rb_erase(&next->subdir_node, &de->subdir);
-			de = next;
+	for (p = &parent->subdir; *p; p=&(*p)->next ) {
+		if (!proc_match(len, fn, *p))
 			continue;
-		}
-		write_unlock(&proc_subdir_lock);
-
-		proc_entry_rundown(de);
-		next = de->parent;
+		de = *p;
+		*p = de->next;
+		de->next = NULL;
 		if (S_ISDIR(de->mode))
-			next->nlink--;
+			parent->nlink--;
+		clear_bit(de->low_ino - PROC_DYNAMIC_FIRST,
+			  proc_alloc_map);
+		proc_kill_inodes(de);
 		de->nlink = 0;
-		if (de == root)
-			break;
-		pde_put(de);
-
-		write_lock(&proc_subdir_lock);
-		de = next;
+		if (!atomic_read(&de->count))
+			free_proc_entry(de);
+		else {
+			de->deleted = 1;
+			printk("remove_proc_entry: %s/%s busy, count=%d\n",
+				parent->name, de->name, atomic_read(&de->count));
+		}
+		break;
 	}
-	pde_put(root);
-	return 0;
+out:
+	return;
 }
-EXPORT_SYMBOL(remove_proc_subtree);
-
-void *proc_get_parent_data(const struct inode *inode)
-{
-	struct proc_dir_entry *de = PDE(inode);
-	return de->parent->data;
-}
-EXPORT_SYMBOL_GPL(proc_get_parent_data);
-
-void proc_remove(struct proc_dir_entry *de)
-{
-	if (de)
-		remove_proc_subtree(de->name, de->parent);
-}
-EXPORT_SYMBOL(proc_remove);
-
-void *PDE_DATA(const struct inode *inode)
-{
-	return __PDE_DATA(inode);
-}
-EXPORT_SYMBOL(PDE_DATA);

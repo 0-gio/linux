@@ -1,5 +1,6 @@
-/*
- * Driver for Freecom USB/IDE adaptor
+/* Driver for Freecom USB/IDE adaptor
+ *
+ * $Id: freecom.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  * Freecom v0.1:
  *
@@ -27,479 +28,624 @@
  * (http://www.freecom.de/)
  */
 
-#include <linux/module.h>
-#include <scsi/scsi.h>
-#include <scsi/scsi_cmnd.h>
-
-#include "usb.h"
+#include <linux/config.h>
 #include "transport.h"
 #include "protocol.h"
+#include "usb.h"
 #include "debug.h"
-#include "scsiglue.h"
-
-#define DRV_NAME "ums-freecom"
-
-MODULE_DESCRIPTION("Driver for Freecom USB/IDE adaptor");
-MODULE_AUTHOR("David Brown <usb-storage@davidb.org>");
-MODULE_LICENSE("GPL");
+#include "freecom.h"
+#include "linux/hdreg.h"
 
 #ifdef CONFIG_USB_STORAGE_DEBUG
-static void pdump(struct us_data *us, void *ibuffer, int length);
+static void pdump (void *, int);
 #endif
 
-/* Bits of HD_STATUS */
-#define ERR_STAT		0x01
-#define DRQ_STAT		0x08
+struct freecom_udata {
+        __u8    buffer[64];             /* Common command block. */
+};
+typedef struct freecom_udata *freecom_udata_t;
 
 /* All of the outgoing packets are 64 bytes long. */
 struct freecom_cb_wrap {
-	u8    Type;		/* Command type. */
-	u8    Timeout;		/* Timeout in seconds. */
-	u8    Atapi[12];	/* An ATAPI packet. */
-	u8    Filler[50];	/* Padding Data. */
+        __u8    Type;                   /* Command type. */
+        __u8    Timeout;                /* Timeout in seconds. */
+        __u8    Atapi[12];              /* An ATAPI packet. */
+        __u8    Filler[50];             /* Padding Data. */
 };
 
 struct freecom_xfer_wrap {
-	u8    Type;		/* Command type. */
-	u8    Timeout;		/* Timeout in seconds. */
-	__le32   Count;		/* Number of bytes to transfer. */
-	u8    Pad[58];
+        __u8    Type;                   /* Command type. */
+        __u8    Timeout;                /* Timeout in seconds. */
+        __u32   Count;                  /* Number of bytes to transfer. */
+        __u8    Pad[58];
 } __attribute__ ((packed));
 
 struct freecom_ide_out {
-	u8    Type;		/* Type + IDE register. */
-	u8    Pad;
-	__le16   Value;		/* Value to write. */
-	u8    Pad2[60];
+        __u8    Type;                   /* Type + IDE register. */
+        __u8    Pad;
+        __u16   Value;                  /* Value to write. */
+        __u8    Pad2[60];
 };
 
 struct freecom_ide_in {
-	u8    Type;		/* Type | IDE register. */
-	u8    Pad[63];
+        __u8    Type;                   /* Type | IDE register. */
+        __u8    Pad[63];
 };
 
 struct freecom_status {
-	u8    Status;
-	u8    Reason;
-	__le16   Count;
-	u8    Pad[60];
+        __u8    Status;
+        __u8    Reason;
+        __u16   Count;
+        __u8    Pad[60];
 };
 
-/*
- * Freecom stuffs the interrupt status in the INDEX_STAT bit of the ide
- * register.
- */
+/* Freecom stuffs the interrupt status in the INDEX_STAT bit of the ide
+ * register. */
 #define FCM_INT_STATUS		0x02 /* INDEX_STAT */
 #define FCM_STATUS_BUSY		0x80
 
-/*
- * These are the packet types.  The low bit indicates that this command
- * should wait for an interrupt.
- */
+/* These are the packet types.  The low bit indicates that this command
+ * should wait for an interrupt. */
 #define FCM_PACKET_ATAPI	0x21
 #define FCM_PACKET_STATUS	0x20
 
-/*
- * Receive data from the IDE interface.  The ATAPI packet has already
- * waited, so the data should be immediately available.
- */
+/* Receive data from the IDE interface.  The ATAPI packet has already
+ * waited, so the data should be immediately available. */
 #define FCM_PACKET_INPUT	0x81
 
 /* Send data to the IDE interface. */
 #define FCM_PACKET_OUTPUT	0x01
 
-/*
- * Write a value to an ide register.  Or the ide register to write after
- * munging the address a bit.
- */
+/* Write a value to an ide register.  Or the ide register to write after
+ * munging the address a bit. */
 #define FCM_PACKET_IDE_WRITE	0x40
 #define FCM_PACKET_IDE_READ	0xC0
 
 /* All packets (except for status) are 64 bytes long. */
-#define FCM_PACKET_LENGTH		64
-#define FCM_STATUS_PACKET_LENGTH	4
-
-static int init_freecom(struct us_data *us);
-
+#define FCM_PACKET_LENGTH	64
 
 /*
- * The table of devices
+ * Transfer an entire SCSI command's worth of data payload over the bulk
+ * pipe.
+ *
+ * Note that this uses usb_stor_transfer_partial to achieve it's goals -- this
+ * function simply determines if we're going to use scatter-gather or not,
+ * and acts appropriately.  For now, it also re-interprets the error codes.
  */
-#define UNUSUAL_DEV(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax, \
-		    vendorName, productName, useProtocol, useTransport, \
-		    initFunction, flags) \
-{ USB_DEVICE_VER(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax), \
-  .driver_info = (flags) }
+static void us_transfer_freecom(Scsi_Cmnd *srb, struct us_data* us, int transfer_amount)
+{
+	int i;
+	int result = -1;
+	struct scatterlist *sg;
+	unsigned int total_transferred = 0;
 
-static struct usb_device_id freecom_usb_ids[] = {
-#	include "unusual_freecom.h"
-	{ }		/* Terminating entry */
-};
-MODULE_DEVICE_TABLE(usb, freecom_usb_ids);
+	/* was someone foolish enough to request more data than available
+	 * buffer space? */
+	if (transfer_amount > srb->request_bufflen)
+		transfer_amount = srb->request_bufflen;
 
-#undef UNUSUAL_DEV
+	/* are we scatter-gathering? */
+	if (srb->use_sg) {
 
-/*
- * The flags table
- */
-#define UNUSUAL_DEV(idVendor, idProduct, bcdDeviceMin, bcdDeviceMax, \
-		    vendor_name, product_name, use_protocol, use_transport, \
-		    init_function, Flags) \
-{ \
-	.vendorName = vendor_name,	\
-	.productName = product_name,	\
-	.useProtocol = use_protocol,	\
-	.useTransport = use_transport,	\
-	.initFunction = init_function,	\
+		/* loop over all the scatter gather structures and 
+		 * make the appropriate requests for each, until done
+		 */
+		sg = (struct scatterlist *) srb->request_buffer;
+		for (i = 0; i < srb->use_sg; i++) {
+
+			US_DEBUGP("transfer_amount: %d and total_transferred: %d\n", transfer_amount, total_transferred);
+
+			/* End this if we're done */
+			if (transfer_amount == total_transferred)
+				break;
+
+			/* transfer the lesser of the next buffer or the
+			 * remaining data */
+			if (transfer_amount - total_transferred >= 
+					sg[i].length) {
+				result = usb_stor_transfer_partial(us,
+						sg[i].address, sg[i].length);
+				total_transferred += sg[i].length;
+			} else {
+				result = usb_stor_transfer_partial(us,
+						sg[i].address,
+						transfer_amount - total_transferred);
+				total_transferred += transfer_amount - total_transferred;
+			}
+
+			/* if we get an error, end the loop here */
+			if (result)
+				break;
+		}
+	}
+	else
+		/* no scatter-gather, just make the request */
+		result = usb_stor_transfer_partial(us, srb->request_buffer, 
+					     transfer_amount);
+
+	/* return the result in the data structure itself */
+	srb->result = result;
 }
 
-static struct us_unusual_dev freecom_unusual_dev_list[] = {
-#	include "unusual_freecom.h"
-	{ }		/* Terminating entry */
-};
+#if 0
+/* Write a value to an ide register. */
+static int
+freecom_ide_write (struct us_data *us, int reg, int value)
+{
+        freecom_udata_t extra = (freecom_udata_t) us->extra;
+        struct freecom_ide_out *ideout =
+                (struct freecom_ide_out *) extra->buffer;
+        int opipe;
+        int result, partial;
 
-#undef UNUSUAL_DEV
+        US_DEBUGP("IDE out 0x%02x <- 0x%02x\n", reg, value);
+
+        /* Get handles for both transports. */
+        opipe = usb_sndbulkpipe (us->pusb_dev, us->ep_out);
+
+        if (reg < 0 || reg > 8)
+                return USB_STOR_TRANSPORT_ERROR;
+        if (reg < 8)
+                reg |= 0x20;
+        else
+                reg = 0x0e;
+
+        ideout->Type = FCM_PACKET_IDE_WRITE | reg;
+        ideout->Pad = 0;
+        ideout->Value = cpu_to_le16 (value);
+        memset (ideout->Pad2, 0, sizeof (ideout->Pad2));
+
+        result = usb_stor_bulk_msg (us, ideout, opipe,
+                        FCM_PACKET_LENGTH, &partial);
+        if (result != 0) {
+                if (result == -ENOENT)
+                        return US_BULK_TRANSFER_ABORTED;
+                else
+                        return USB_STOR_TRANSPORT_ERROR;
+        }
+
+        return USB_STOR_TRANSPORT_GOOD;
+}
+#endif
+
+#if 0 /* Unused at this time */
+/* Read a value from an ide register. */
+static int
+freecom_ide_read (struct us_data *us, int reg, int *value)
+{
+        freecom_udata_t extra = (freecom_udata_t) us->extra;
+        struct freecom_ide_in *idein =
+                (struct freecom_ide_in *) extra->buffer;
+        __u8 *buffer = extra->buffer;
+        int ipipe, opipe;
+        int result, partial;
+        int desired_length;
+
+        /* Get handles for both transports. */
+        opipe = usb_sndbulkpipe (us->pusb_dev, us->ep_out);
+        ipipe = usb_rcvbulkpipe (us->pusb_dev, us->ep_in);
+
+        if (reg < 0 || reg > 8)
+                return USB_STOR_TRANSPORT_ERROR;
+        if (reg < 8)
+                reg |= 0x10;
+        else
+                reg = 0x0e;
+
+        US_DEBUGP("IDE in request for register 0x%02x\n", reg);
+
+        idein->Type = FCM_PACKET_IDE_READ | reg;
+        memset (idein->Pad, 0, sizeof (idein->Pad));
+
+        result = usb_stor_bulk_msg (us, idein, opipe,
+                        FCM_PACKET_LENGTH, &partial);
+        if (result != 0) {
+                if (result == -ENOENT)
+                        return US_BULK_TRANSFER_ABORTED;
+                else
+                        return USB_STOR_TRANSPORT_ERROR;
+        }
+
+        desired_length = 1;
+        if (reg == 0x10)
+                desired_length = 2;
+
+        result = usb_stor_bulk_msg (us, buffer, ipipe,
+                        desired_length, &partial);
+        if (result != 0) {
+                if (result == -ENOENT)
+                        return US_BULK_TRANSFER_ABORTED;
+                else
+                        return USB_STOR_TRANSPORT_ERROR;
+        }
+        US_DEBUGP("IDE in partial is %d\n", partial);
+
+        if (desired_length == 1)
+                *value = buffer[0];
+        else
+                *value = le16_to_cpu (*(__u16 *) buffer);
+
+        US_DEBUGP("IDE in 0x%02x -> 0x%02x\n", reg, *value);
+
+        return USB_STOR_TRANSPORT_GOOD;
+}
+#endif
 
 static int
-freecom_readdata (struct scsi_cmnd *srb, struct us_data *us,
-		unsigned int ipipe, unsigned int opipe, int count)
+freecom_readdata (Scsi_Cmnd *srb, struct us_data *us,
+                int ipipe, int opipe, int count)
 {
-	struct freecom_xfer_wrap *fxfr =
-		(struct freecom_xfer_wrap *) us->iobuf;
-	int result;
+        freecom_udata_t extra = (freecom_udata_t) us->extra;
+        struct freecom_xfer_wrap *fxfr =
+                (struct freecom_xfer_wrap *) extra->buffer;
+        int result, partial;
 
-	fxfr->Type = FCM_PACKET_INPUT | 0x00;
-	fxfr->Timeout = 0;    /* Short timeout for debugging. */
-	fxfr->Count = cpu_to_le32 (count);
-	memset (fxfr->Pad, 0, sizeof (fxfr->Pad));
+        fxfr->Type = FCM_PACKET_INPUT | 0x00;
+        fxfr->Timeout = 0;    /* Short timeout for debugging. */
+        fxfr->Count = cpu_to_le32 (count);
+        memset (fxfr->Pad, 0, sizeof (fxfr->Pad));
 
-	usb_stor_dbg(us, "Read data Freecom! (c=%d)\n", count);
+        US_DEBUGP("Read data Freecom! (c=%d)\n", count);
 
-	/* Issue the transfer command. */
-	result = usb_stor_bulk_transfer_buf (us, opipe, fxfr,
-			FCM_PACKET_LENGTH, NULL);
-	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "Freecom readdata transport error\n");
-		return USB_STOR_TRANSPORT_ERROR;
-	}
+        /* Issue the transfer command. */
+        result = usb_stor_bulk_msg (us, fxfr, opipe,
+                        FCM_PACKET_LENGTH, &partial);
+        if (result != 0) {
+                US_DEBUGP ("Freecom readdata xpot failure: r=%d, p=%d\n",
+                                result, partial);
 
-	/* Now transfer all of our blocks. */
-	usb_stor_dbg(us, "Start of read\n");
-	result = usb_stor_bulk_srb(us, ipipe, srb);
-	usb_stor_dbg(us, "freecom_readdata done!\n");
+		/* -ENOENT -- we canceled this transfer */
+		if (result == -ENOENT) {
+			US_DEBUGP("freecom_readdata(): transfer aborted\n");
+			return US_BULK_TRANSFER_ABORTED;
+		}
 
-	if (result > USB_STOR_XFER_SHORT)
-		return USB_STOR_TRANSPORT_ERROR;
-	return USB_STOR_TRANSPORT_GOOD;
+                return USB_STOR_TRANSPORT_ERROR;
+        }
+        US_DEBUGP("Done issuing read request: %d %d\n", result, partial);
+
+        /* Now transfer all of our blocks. */
+	US_DEBUGP("Start of read\n");
+	us_transfer_freecom(srb, us, count);
+        US_DEBUGP("freecom_readdata done!\n");
+
+        return USB_STOR_TRANSPORT_GOOD;
 }
 
 static int
-freecom_writedata (struct scsi_cmnd *srb, struct us_data *us,
-		int unsigned ipipe, unsigned int opipe, int count)
+freecom_writedata (Scsi_Cmnd *srb, struct us_data *us,
+                int ipipe, int opipe, int count)
 {
-	struct freecom_xfer_wrap *fxfr =
-		(struct freecom_xfer_wrap *) us->iobuf;
-	int result;
+        freecom_udata_t extra = (freecom_udata_t) us->extra;
+        struct freecom_xfer_wrap *fxfr =
+                (struct freecom_xfer_wrap *) extra->buffer;
+        int result, partial;
 
-	fxfr->Type = FCM_PACKET_OUTPUT | 0x00;
-	fxfr->Timeout = 0;    /* Short timeout for debugging. */
-	fxfr->Count = cpu_to_le32 (count);
-	memset (fxfr->Pad, 0, sizeof (fxfr->Pad));
+        fxfr->Type = FCM_PACKET_OUTPUT | 0x00;
+        fxfr->Timeout = 0;    /* Short timeout for debugging. */
+        fxfr->Count = cpu_to_le32 (count);
+        memset (fxfr->Pad, 0, sizeof (fxfr->Pad));
 
-	usb_stor_dbg(us, "Write data Freecom! (c=%d)\n", count);
+        US_DEBUGP("Write data Freecom! (c=%d)\n", count);
 
-	/* Issue the transfer command. */
-	result = usb_stor_bulk_transfer_buf (us, opipe, fxfr,
-			FCM_PACKET_LENGTH, NULL);
-	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "Freecom writedata transport error\n");
-		return USB_STOR_TRANSPORT_ERROR;
-	}
+        /* Issue the transfer command. */
+        result = usb_stor_bulk_msg (us, fxfr, opipe,
+                        FCM_PACKET_LENGTH, &partial);
+        if (result != 0) {
+                US_DEBUGP ("Freecom writedata xpot failure: r=%d, p=%d\n",
+                                result, partial);
 
-	/* Now transfer all of our blocks. */
-	usb_stor_dbg(us, "Start of write\n");
-	result = usb_stor_bulk_srb(us, opipe, srb);
+		/* -ENOENT -- we canceled this transfer */
+		if (result == -ENOENT) {
+			US_DEBUGP("freecom_writedata(): transfer aborted\n");
+			return US_BULK_TRANSFER_ABORTED;
+		}
 
-	usb_stor_dbg(us, "freecom_writedata done!\n");
-	if (result > USB_STOR_XFER_SHORT)
-		return USB_STOR_TRANSPORT_ERROR;
-	return USB_STOR_TRANSPORT_GOOD;
+                return USB_STOR_TRANSPORT_ERROR;
+        }
+        US_DEBUGP("Done issuing write request: %d %d\n",
+                        result, partial);
+
+        /* Now transfer all of our blocks. */
+	US_DEBUGP("Start of write\n");
+	us_transfer_freecom(srb, us, count);
+
+        US_DEBUGP("freecom_writedata done!\n");
+        return USB_STOR_TRANSPORT_GOOD;
 }
 
 /*
  * Transport for the Freecom USB/IDE adaptor.
  *
  */
-static int freecom_transport(struct scsi_cmnd *srb, struct us_data *us)
+int freecom_transport(Scsi_Cmnd *srb, struct us_data *us)
 {
-	struct freecom_cb_wrap *fcb;
-	struct freecom_status  *fst;
-	unsigned int ipipe, opipe;		/* We need both pipes. */
-	int result;
-	unsigned int partial;
-	int length;
+        struct freecom_cb_wrap *fcb;
+        struct freecom_status  *fst;
+        int ipipe, opipe;             /* We need both pipes. */
+        int result;
+        int partial;
+        int length;
+        freecom_udata_t extra;
 
-	fcb = (struct freecom_cb_wrap *) us->iobuf;
-	fst = (struct freecom_status *) us->iobuf;
+        extra = (freecom_udata_t) us->extra;
 
-	usb_stor_dbg(us, "Freecom TRANSPORT STARTED\n");
+        fcb = (struct freecom_cb_wrap *) extra->buffer;
+        fst = (struct freecom_status *) extra->buffer;
 
-	/* Get handles for both transports. */
-	opipe = us->send_bulk_pipe;
-	ipipe = us->recv_bulk_pipe;
+        US_DEBUGP("Freecom TRANSPORT STARTED\n");
 
-	/* The ATAPI Command always goes out first. */
-	fcb->Type = FCM_PACKET_ATAPI | 0x00;
-	fcb->Timeout = 0;
-	memcpy (fcb->Atapi, srb->cmnd, 12);
-	memset (fcb->Filler, 0, sizeof (fcb->Filler));
+        /* Get handles for both transports. */
+        opipe = usb_sndbulkpipe (us->pusb_dev, us->ep_out);
+        ipipe = usb_rcvbulkpipe (us->pusb_dev, us->ep_in);
 
-	US_DEBUG(pdump(us, srb->cmnd, 12));
+        /* The ATAPI Command always goes out first. */
+        fcb->Type = FCM_PACKET_ATAPI | 0x00;
+        fcb->Timeout = 0;
+        memcpy (fcb->Atapi, srb->cmnd, 12);
+        memset (fcb->Filler, 0, sizeof (fcb->Filler));
 
-	/* Send it out. */
-	result = usb_stor_bulk_transfer_buf (us, opipe, fcb,
-			FCM_PACKET_LENGTH, NULL);
+        US_DEBUG(pdump (srb->cmnd, 12));
 
-	/*
-	 * The Freecom device will only fail if there is something wrong in
-	 * USB land.  It returns the status in its own registers, which
-	 * come back in the bulk pipe.
-	 */
-	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "freecom transport error\n");
-		return USB_STOR_TRANSPORT_ERROR;
+        /* Send it out. */
+        result = usb_stor_bulk_msg (us, fcb, opipe,
+                        FCM_PACKET_LENGTH, &partial);
+
+        /* The Freecom device will only fail if there is something wrong in
+         * USB land.  It returns the status in its own registers, which
+         * come back in the bulk pipe. */
+        if (result != 0) {
+                US_DEBUGP ("freecom xport failure: r=%d, p=%d\n",
+                                result, partial);
+
+		/* -ENOENT -- we canceled this transfer */
+		if (result == -ENOENT) {
+			US_DEBUGP("freecom_transport(): transfer aborted\n");
+			return US_BULK_TRANSFER_ABORTED;
+		}
+
+                return USB_STOR_TRANSPORT_ERROR;
+        }
+
+        /* There are times we can optimize out this status read, but it
+         * doesn't hurt us to always do it now. */
+        result = usb_stor_bulk_msg (us, fst, ipipe,
+                        FCM_PACKET_LENGTH, &partial);
+        US_DEBUGP("foo Status result %d %d\n", result, partial);
+	/* -ENOENT -- we canceled this transfer */
+	if (result == -ENOENT) {
+		US_DEBUGP("freecom_transport(): transfer aborted\n");
+		return US_BULK_TRANSFER_ABORTED;
 	}
 
-	/*
-	 * There are times we can optimize out this status read, but it
-	 * doesn't hurt us to always do it now.
-	 */
-	result = usb_stor_bulk_transfer_buf (us, ipipe, fst,
-			FCM_STATUS_PACKET_LENGTH, &partial);
-	usb_stor_dbg(us, "foo Status result %d %u\n", result, partial);
-	if (result != USB_STOR_XFER_GOOD)
-		return USB_STOR_TRANSPORT_ERROR;
+        US_DEBUG(pdump ((void *) fst, partial));
 
-	US_DEBUG(pdump(us, (void *)fst, partial));
-
-	/*
-	 * The firmware will time-out commands after 20 seconds. Some commands
+	/* The firmware will time-out commands after 20 seconds. Some commands
 	 * can legitimately take longer than this, so we use a different
 	 * command that only waits for the interrupt and then sends status,
-	 * without having to send a new ATAPI command to the device.
+	 * without having to send a new ATAPI command to the device. 
 	 *
 	 * NOTE: There is some indication that a data transfer after a timeout
 	 * may not work, but that is a condition that should never happen.
 	 */
 	while (fst->Status & FCM_STATUS_BUSY) {
-		usb_stor_dbg(us, "20 second USB/ATAPI bridge TIMEOUT occurred!\n");
-		usb_stor_dbg(us, "fst->Status is %x\n", fst->Status);
+		US_DEBUGP("20 second USB/ATAPI bridge TIMEOUT occured!\n");
+		US_DEBUGP("fst->Status is %x\n", fst->Status);
 
 		/* Get the status again */
 		fcb->Type = FCM_PACKET_STATUS;
 		fcb->Timeout = 0;
-		memset (fcb->Atapi, 0, sizeof(fcb->Atapi));
+		memset (fcb->Atapi, 0, sizeof(fcb->Filler));
 		memset (fcb->Filler, 0, sizeof (fcb->Filler));
 
-		/* Send it out. */
-		result = usb_stor_bulk_transfer_buf (us, opipe, fcb,
-				FCM_PACKET_LENGTH, NULL);
+        	/* Send it out. */
+		result = usb_stor_bulk_msg (us, fcb, opipe,
+				FCM_PACKET_LENGTH, &partial);
 
-		/*
-		 * The Freecom device will only fail if there is something
+		/* The Freecom device will only fail if there is something
 		 * wrong in USB land.  It returns the status in its own
 		 * registers, which come back in the bulk pipe.
 		 */
-		if (result != USB_STOR_XFER_GOOD) {
-			usb_stor_dbg(us, "freecom transport error\n");
+		if (result != 0) {
+			US_DEBUGP ("freecom xport failure: r=%d, p=%d\n",
+					result, partial);
+
+			/* -ENOENT -- we canceled this transfer */
+			if (result == -ENOENT) {
+				US_DEBUGP("freecom_transport(): transfer aborted\n");
+				return US_BULK_TRANSFER_ABORTED;
+			}
+
 			return USB_STOR_TRANSPORT_ERROR;
 		}
 
 		/* get the data */
-		result = usb_stor_bulk_transfer_buf (us, ipipe, fst,
-				FCM_STATUS_PACKET_LENGTH, &partial);
+        	result = usb_stor_bulk_msg (us, fst, ipipe,
+				FCM_PACKET_LENGTH, &partial);
 
-		usb_stor_dbg(us, "bar Status result %d %u\n", result, partial);
-		if (result != USB_STOR_XFER_GOOD)
-			return USB_STOR_TRANSPORT_ERROR;
+		US_DEBUGP("bar Status result %d %d\n", result, partial);
 
-		US_DEBUG(pdump(us, (void *)fst, partial));
+		/* -ENOENT -- we canceled this transfer */
+		if (result == -ENOENT) {
+			US_DEBUGP("freecom_transport(): transfer aborted\n");
+			return US_BULK_TRANSFER_ABORTED;
+		}
+
+		US_DEBUG(pdump ((void *) fst, partial));
 	}
 
-	if (partial != 4)
-		return USB_STOR_TRANSPORT_ERROR;
-	if ((fst->Status & 1) != 0) {
-		usb_stor_dbg(us, "operation failed\n");
-		return USB_STOR_TRANSPORT_FAILED;
-	}
+        if (partial != 4 || result != 0) {
+                return USB_STOR_TRANSPORT_ERROR;
+        }
+        if ((fst->Status & 1) != 0) {
+                US_DEBUGP("operation failed\n");
+                return USB_STOR_TRANSPORT_FAILED;
+        }
 
-	/*
-	 * The device might not have as much data available as we
-	 * requested.  If you ask for more than the device has, this reads
-	 * and such will hang.
-	 */
-	usb_stor_dbg(us, "Device indicates that it has %d bytes available\n",
-		     le16_to_cpu(fst->Count));
-	usb_stor_dbg(us, "SCSI requested %d\n", scsi_bufflen(srb));
+        /* The device might not have as much data available as we
+         * requested.  If you ask for more than the device has, this reads
+         * and such will hang. */
+        US_DEBUGP("Device indicates that it has %d bytes available\n",
+                        le16_to_cpu (fst->Count));
 
-	/* Find the length we desire to read. */
-	switch (srb->cmnd[0]) {
-	case INQUIRY:
-	case REQUEST_SENSE:	/* 16 or 18 bytes? spec says 18, lots of devices only have 16 */
-	case MODE_SENSE:
-	case MODE_SENSE_10:
-		length = le16_to_cpu(fst->Count);
-		break;
-	default:
-		length = scsi_bufflen(srb);
-	}
+        /* Find the length we desire to read. */
+        length = usb_stor_transfer_length (srb);
+        US_DEBUGP("SCSI requested %d\n", length);
 
 	/* verify that this amount is legal */
-	if (length > scsi_bufflen(srb)) {
-		length = scsi_bufflen(srb);
-		usb_stor_dbg(us, "Truncating request to match buffer length: %d\n",
-			     length);
+	if (length > srb->request_bufflen) {
+		length = srb->request_bufflen;
+		US_DEBUGP("Truncating request to match buffer length: %d\n", length);
 	}
 
-	/*
-	 * What we do now depends on what direction the data is supposed to
-	 * move in.
-	 */
+        /* What we do now depends on what direction the data is supposed to
+         * move in. */
 
-	switch (us->srb->sc_data_direction) {
-	case DMA_FROM_DEVICE:
-		/* catch bogus "read 0 length" case */
-		if (!length)
-			break;
-		/*
-		 * Make sure that the status indicates that the device
-		 * wants data as well.
-		 */
-		if ((fst->Status & DRQ_STAT) == 0 || (fst->Reason & 3) != 2) {
-			usb_stor_dbg(us, "SCSI wants data, drive doesn't have any\n");
-			return USB_STOR_TRANSPORT_FAILED;
-		}
-		result = freecom_readdata (srb, us, ipipe, opipe, length);
-		if (result != USB_STOR_TRANSPORT_GOOD)
-			return result;
+        switch (us->srb->sc_data_direction) {
+        case SCSI_DATA_READ:
+                /* Make sure that the status indicates that the device
+                 * wants data as well. */
+                if ((fst->Status & DRQ_STAT) == 0 || (fst->Reason & 3) != 2) {
+                        US_DEBUGP("SCSI wants data, drive doesn't have any\n");
+                        return USB_STOR_TRANSPORT_FAILED;
+                }
+                result = freecom_readdata (srb, us, ipipe, opipe, length);
+                if (result != USB_STOR_TRANSPORT_GOOD)
+                        return result;
 
-		usb_stor_dbg(us, "Waiting for status\n");
-		result = usb_stor_bulk_transfer_buf (us, ipipe, fst,
-				FCM_PACKET_LENGTH, &partial);
-		US_DEBUG(pdump(us, (void *)fst, partial));
+                US_DEBUGP("FCM: Waiting for status\n");
+                result = usb_stor_bulk_msg (us, fst, ipipe,
+                                FCM_PACKET_LENGTH, &partial);
+		US_DEBUG(pdump ((void *) fst, partial));
+                if (result == -ENOENT) {
+                        US_DEBUGP ("freecom_transport: transfer aborted\n");
+                        return US_BULK_TRANSFER_ABORTED;
+                }
+                if (partial != 4 || result != 0)
+                        return USB_STOR_TRANSPORT_ERROR;
+                if ((fst->Status & ERR_STAT) != 0) {
+                        US_DEBUGP("operation failed\n");
+                        return USB_STOR_TRANSPORT_FAILED;
+                }
+                if ((fst->Reason & 3) != 3) {
+                        US_DEBUGP("Drive seems still hungry\n");
+                        return USB_STOR_TRANSPORT_FAILED;
+                }
+                US_DEBUGP("Transfer happy\n");
+                break;
 
-		if (partial != 4 || result > USB_STOR_XFER_SHORT)
-			return USB_STOR_TRANSPORT_ERROR;
-		if ((fst->Status & ERR_STAT) != 0) {
-			usb_stor_dbg(us, "operation failed\n");
-			return USB_STOR_TRANSPORT_FAILED;
-		}
-		if ((fst->Reason & 3) != 3) {
-			usb_stor_dbg(us, "Drive seems still hungry\n");
-			return USB_STOR_TRANSPORT_FAILED;
-		}
-		usb_stor_dbg(us, "Transfer happy\n");
-		break;
+        case SCSI_DATA_WRITE:
+                /* Make sure the status indicates that the device wants to
+                 * send us data. */
+                /* !!IMPLEMENT!! */
+                result = freecom_writedata (srb, us, ipipe, opipe, length);
+                if (result != USB_STOR_TRANSPORT_GOOD)
+                        return result;
 
-	case DMA_TO_DEVICE:
-		/* catch bogus "write 0 length" case */
-		if (!length)
-			break;
-		/*
-		 * Make sure the status indicates that the device wants to
-		 * send us data.
-		 */
-		/* !!IMPLEMENT!! */
-		result = freecom_writedata (srb, us, ipipe, opipe, length);
-		if (result != USB_STOR_TRANSPORT_GOOD)
-			return result;
+                US_DEBUGP("FCM: Waiting for status\n");
+                result = usb_stor_bulk_msg (us, fst, ipipe,
+                                FCM_PACKET_LENGTH, &partial);
+                if (result == -ENOENT) {
+                        US_DEBUGP ("freecom_transport: transfer aborted\n");
+                        return US_BULK_TRANSFER_ABORTED;
+                }
+                if (partial != 4 || result != 0)
+                        return USB_STOR_TRANSPORT_ERROR;
+                if ((fst->Status & ERR_STAT) != 0) {
+                        US_DEBUGP("operation failed\n");
+                        return USB_STOR_TRANSPORT_FAILED;
+                }
+                if ((fst->Reason & 3) != 3) {
+                        US_DEBUGP("Drive seems still hungry\n");
+                        return USB_STOR_TRANSPORT_FAILED;
+                }
 
-		usb_stor_dbg(us, "Waiting for status\n");
-		result = usb_stor_bulk_transfer_buf (us, ipipe, fst,
-				FCM_PACKET_LENGTH, &partial);
-
-		if (partial != 4 || result > USB_STOR_XFER_SHORT)
-			return USB_STOR_TRANSPORT_ERROR;
-		if ((fst->Status & ERR_STAT) != 0) {
-			usb_stor_dbg(us, "operation failed\n");
-			return USB_STOR_TRANSPORT_FAILED;
-		}
-		if ((fst->Reason & 3) != 3) {
-			usb_stor_dbg(us, "Drive seems still hungry\n");
-			return USB_STOR_TRANSPORT_FAILED;
-		}
-
-		usb_stor_dbg(us, "Transfer happy\n");
-		break;
+                US_DEBUGP("Transfer happy\n");
+                break;
 
 
-	case DMA_NONE:
-		/* Easy, do nothing. */
-		break;
+        case SCSI_DATA_NONE:
+                /* Easy, do nothing. */
+                break;
 
-	default:
-		/* should never hit here -- filtered in usb.c */
-		usb_stor_dbg(us, "freecom unimplemented direction: %d\n",
-			     us->srb->sc_data_direction);
-		/* Return fail, SCSI seems to handle this better. */
-		return USB_STOR_TRANSPORT_FAILED;
-		break;
-	}
+        default:
+                US_DEBUGP ("freecom unimplemented direction: %d\n",
+                                us->srb->sc_data_direction);
+                // Return fail, SCSI seems to handle this better.
+                return USB_STOR_TRANSPORT_FAILED;
+                break;
+        }
 
-	return USB_STOR_TRANSPORT_GOOD;
+        return USB_STOR_TRANSPORT_GOOD;
+
+        US_DEBUGP("Freecom: transfer_length = %d\n",
+			usb_stor_transfer_length (srb));
+
+        US_DEBUGP("Freecom: direction = %d\n", srb->sc_data_direction);
+
+        return USB_STOR_TRANSPORT_ERROR;
 }
 
-static int init_freecom(struct us_data *us)
+int
+freecom_init (struct us_data *us)
 {
-	int result;
-	char *buffer = us->iobuf;
+        int result;
+	char buffer[33];
 
-	/*
-	 * The DMA-mapped I/O buffer is 64 bytes long, just right for
-	 * all our packets.  No need to allocate any extra buffer space.
-	 */
+        /* Allocate a buffer for us.  The upper usb transport code will
+         * free this for us when cleaning up. */
+        if (us->extra == NULL) {
+                us->extra = kmalloc (sizeof (struct freecom_udata),
+                                GFP_KERNEL);
+                if (us->extra == NULL) {
+                        US_DEBUGP("Out of memory\n");
+                        return USB_STOR_TRANSPORT_ERROR;
+                }
+        }
 
-	result = usb_stor_control_msg(us, us->recv_ctrl_pipe,
+	result = usb_control_msg(us->pusb_dev,
+			usb_rcvctrlpipe(us->pusb_dev, 0),
 			0x4c, 0xc0, 0x4346, 0x0, buffer, 0x20, 3*HZ);
 	buffer[32] = '\0';
-	usb_stor_dbg(us, "String returned from FC init is: %s\n", buffer);
+	US_DEBUGP("String returned from FC init is: %s\n", buffer);
 
-	/*
-	 * Special thanks to the people at Freecom for providing me with
+	/* Special thanks to the people at Freecom for providing me with
 	 * this "magic sequence", which they use in their Windows and MacOS
 	 * drivers to make sure that all the attached perhiperals are
 	 * properly reset.
 	 */
 
 	/* send reset */
-	result = usb_stor_control_msg(us, us->send_ctrl_pipe,
+	result = usb_control_msg(us->pusb_dev,
+			usb_sndctrlpipe(us->pusb_dev, 0),
 			0x4d, 0x40, 0x24d8, 0x0, NULL, 0x0, 3*HZ);
-	usb_stor_dbg(us, "result from activate reset is %d\n", result);
+	US_DEBUGP("result from activate reset is %d\n", result);
 
 	/* wait 250ms */
 	mdelay(250);
 
 	/* clear reset */
-	result = usb_stor_control_msg(us, us->send_ctrl_pipe,
+	result = usb_control_msg(us->pusb_dev,
+			usb_sndctrlpipe(us->pusb_dev, 0),
 			0x4d, 0x40, 0x24f8, 0x0, NULL, 0x0, 3*HZ);
-	usb_stor_dbg(us, "result from clear reset is %d\n", result);
+	US_DEBUGP("result from clear reset is %d\n", result);
 
 	/* wait 3 seconds */
 	mdelay(3 * 1000);
 
-	return USB_STOR_TRANSPORT_GOOD;
+        return USB_STOR_TRANSPORT_GOOD;
 }
 
-static int usb_stor_freecom_reset(struct us_data *us)
+int usb_stor_freecom_reset(struct us_data *us)
 {
-	printk (KERN_CRIT "freecom reset called\n");
+        printk (KERN_CRIT "freecom reset called\n");
 
-	/* We don't really have this feature. */
-	return FAILED;
+        /* We don't really have this feature. */
+        return FAILED;
 }
 
 #ifdef CONFIG_USB_STORAGE_DEBUG
-static void pdump(struct us_data *us, void *ibuffer, int length)
+static void pdump (void *ibuffer, int length)
 {
 	static char line[80];
 	int offset = 0;
@@ -519,11 +665,12 @@ static void pdump(struct us_data *us, void *ibuffer, int length)
 						line[offset++] = '.';
 				}
 				line[offset] = 0;
-				usb_stor_dbg(us, "%s\n", line);
+				US_DEBUGP("%s\n", line);
 				offset = 0;
 			}
 			offset += sprintf (line+offset, "%08x:", i);
-		} else if ((i & 7) == 0) {
+		}
+		else if ((i & 7) == 0) {
 			offset += sprintf (line+offset, " -");
 		}
 		offset += sprintf (line+offset, " %02x", buffer[i] & 0xff);
@@ -546,46 +693,8 @@ static void pdump(struct us_data *us, void *ibuffer, int length)
 			line[offset++] = '.';
 	}
 	line[offset] = 0;
-	usb_stor_dbg(us, "%s\n", line);
+	US_DEBUGP("%s\n", line);
 	offset = 0;
 }
 #endif
 
-static struct scsi_host_template freecom_host_template;
-
-static int freecom_probe(struct usb_interface *intf,
-			 const struct usb_device_id *id)
-{
-	struct us_data *us;
-	int result;
-
-	result = usb_stor_probe1(&us, intf, id,
-			(id - freecom_usb_ids) + freecom_unusual_dev_list,
-			&freecom_host_template);
-	if (result)
-		return result;
-
-	us->transport_name = "Freecom";
-	us->transport = freecom_transport;
-	us->transport_reset = usb_stor_freecom_reset;
-	us->max_lun = 0;
-
-	result = usb_stor_probe2(us);
-	return result;
-}
-
-static struct usb_driver freecom_driver = {
-	.name =		DRV_NAME,
-	.probe =	freecom_probe,
-	.disconnect =	usb_stor_disconnect,
-	.suspend =	usb_stor_suspend,
-	.resume =	usb_stor_resume,
-	.reset_resume =	usb_stor_reset_resume,
-	.pre_reset =	usb_stor_pre_reset,
-	.post_reset =	usb_stor_post_reset,
-	.id_table =	freecom_usb_ids,
-	.soft_unbind =	1,
-	.no_dynamic_id = 1,
-};
-
-module_usb_stor_driver(freecom_driver, freecom_host_template, DRV_NAME);

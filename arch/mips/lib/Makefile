@@ -2,18 +2,26 @@
 # Makefile for MIPS-specific library files..
 #
 
-lib-y	+= bitops.o csum_partial.o delay.o memcpy.o memset.o \
-	   mips-atomic.o strlen_user.o strncpy_user.o \
-	   strnlen_user.o uncached.o memcmp.o
+.S.s:
+	$(CPP) $(CFLAGS) $< -o $*.s
+.S.o:
+	$(CC) $(CFLAGS) -c $< -o $*.o
 
-obj-y			+= iomap.o
-obj-$(CONFIG_PCI)	+= iomap-pci.o
-lib-$(CONFIG_GENERIC_CSUM)	:= $(filter-out csum_partial.o, $(lib-y))
+L_TARGET = lib.a
 
-obj-$(CONFIG_CPU_GENERIC_DUMP_TLB) += dump_tlb.o
-obj-$(CONFIG_CPU_R3000)		+= r3k_dump_tlb.o
-obj-$(CONFIG_CPU_TX39XX)	+= r3k_dump_tlb.o
+obj-y				+= csum_partial.o csum_partial_copy.o \
+				   rtc-std.o rtc-no.o memcpy.o memset.o \
+				   watch.o strlen_user.o strncpy_user.o \
+				   strnlen_user.o
 
-# libgcc-style stuff needed in the kernel
-obj-y += ashldi3.o ashrdi3.o bswapsi.o bswapdi.o cmpdi2.o lshrdi3.o multi3.o \
-	 ucmpdi2.o
+ifeq ($(CONFIG_CPU_R3000)$(CONFIG_CPU_TX39XX)$(CONFIG_CPU_LX45XXX),y)
+  obj-y	+= r3k_dump_tlb.o 
+else
+  obj-y	+= dump_tlb.o 
+endif
+
+obj-$(CONFIG_BLK_DEV_FD)	+= floppy-no.o floppy-std.o
+obj-$(CONFIG_IDE)		+= ide-std.o ide-no.o
+obj-$(CONFIG_PC_KEYB)		+= kbd-std.o kbd-no.o
+
+include $(TOPDIR)/Rules.make

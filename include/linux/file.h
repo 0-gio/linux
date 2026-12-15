@@ -5,87 +5,96 @@
 #ifndef __LINUX_FILE_H
 #define __LINUX_FILE_H
 
-#include <linux/compiler.h>
-#include <linux/types.h>
-#include <linux/posix_types.h>
-
-struct file;
-
-extern void fput(struct file *);
-extern void fput_many(struct file *, unsigned int);
-
-struct file_operations;
-struct vfsmount;
-struct dentry;
-struct path;
-extern struct file *alloc_file(struct path *, fmode_t mode,
-	const struct file_operations *fop);
-
-static inline void fput_light(struct file *file, int fput_needed)
+extern void FASTCALL(fput(struct file *));
+extern struct file * FASTCALL(fget(unsigned int fd));
+ 
+static inline int get_close_on_exec(unsigned int fd)
 {
-	if (fput_needed)
-		fput(file);
+	struct files_struct *files = current->files;
+	int res;
+	read_lock(&files->file_lock);
+	res = FD_ISSET(fd, files->close_on_exec);
+	read_unlock(&files->file_lock);
+	return res;
 }
 
-struct fd {
-	struct file *file;
-	unsigned int flags;
-};
-#define FDPUT_FPUT       1
-#define FDPUT_POS_UNLOCK 2
-
-static inline void fdput(struct fd fd)
+static inline void set_close_on_exec(unsigned int fd, int flag)
 {
-	if (fd.flags & FDPUT_FPUT)
-		fput(fd.file);
+	struct files_struct *files = current->files;
+	write_lock(&files->file_lock);
+	if (flag)
+		FD_SET(fd, files->close_on_exec);
+	else
+		FD_CLR(fd, files->close_on_exec);
+	write_unlock(&files->file_lock);
 }
 
-extern struct file *fget(unsigned int fd);
-extern struct file *fget_many(unsigned int fd, unsigned int refs);
-extern struct file *fget_raw(unsigned int fd);
-extern unsigned long __fdget(unsigned int fd);
-extern unsigned long __fdget_raw(unsigned int fd);
-extern unsigned long __fdget_pos(unsigned int fd);
-extern void __f_unlock_pos(struct file *);
-
-static inline struct fd __to_fd(unsigned long v)
+static inline struct file * fcheck_files(struct files_struct *files, unsigned int fd)
 {
-	return (struct fd){(struct file *)(v & ~3),v & 3};
+	struct file * file = NULL;
+
+	if (fd < files->max_fds)
+		file = files->fd[fd];
+	return file;
 }
 
-static inline struct fd fdget(unsigned int fd)
+/*
+ * Check whether the specified fd has an open file.
+ */
+static inline struct file * fcheck(unsigned int fd)
 {
-	return __to_fd(__fdget(fd));
+	struct file * file = NULL;
+	struct files_struct *files = current->files;
+
+	if (fd < files->max_fds)
+		file = files->fd[fd];
+	return file;
 }
 
-static inline struct fd fdget_raw(unsigned int fd)
-{
-	return __to_fd(__fdget_raw(fd));
-}
-
-static inline struct fd fdget_pos(int fd)
-{
-	return __to_fd(__fdget_pos(fd));
-}
-
-static inline void fdput_pos(struct fd f)
-{
-	if (f.flags & FDPUT_POS_UNLOCK)
-		__f_unlock_pos(f.file);
-	fdput(f);
-}
-
-extern int f_dupfd(unsigned int from, struct file *file, unsigned flags);
-extern int replace_fd(unsigned fd, struct file *file, unsigned flags);
-extern void set_close_on_exec(unsigned int fd, int flag);
-extern bool get_close_on_exec(unsigned int fd);
 extern void put_filp(struct file *);
-extern int get_unused_fd_flags(unsigned flags);
-extern void put_unused_fd(unsigned int fd);
 
-extern void fd_install(unsigned int fd, struct file *file);
+extern int get_unused_fd(void);
 
-extern void flush_delayed_fput(void);
-extern void __fput_sync(struct file *);
+static inline void __put_unused_fd(struct files_struct *files, unsigned int fd)
+{
+	FD_CLR(fd, files->open_fds);
+	if (fd < files->next_fd)
+		files->next_fd = fd;
+}
+
+static inline void put_unused_fd(unsigned int fd)
+{
+	struct files_struct *files = current->files;
+
+	write_lock(&files->file_lock);
+	__put_unused_fd(files, fd);
+	write_unlock(&files->file_lock);
+}
+
+/*
+ * Install a file pointer in the fd array.  
+ *
+ * The VFS is full of places where we drop the files lock between
+ * setting the open_fds bitmap and installing the file in the file
+ * array.  At any such point, we are vulnerable to a dup2() race
+ * installing a file in the array before us.  We need to detect this and
+ * fput() the struct file we are about to overwrite in this case.
+ *
+ * It should never happen - if we allow dup2() do it, _really_ bad things
+ * will follow.
+ */
+
+static inline void fd_install(unsigned int fd, struct file * file)
+{
+	struct files_struct *files = current->files;
+	
+	write_lock(&files->file_lock);
+	if (files->fd[fd])
+		BUG();
+	files->fd[fd] = file;
+	write_unlock(&files->file_lock);
+}
+
+void put_files_struct(struct files_struct *fs);
 
 #endif /* __LINUX_FILE_H */

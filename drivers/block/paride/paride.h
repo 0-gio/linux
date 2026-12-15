@@ -45,7 +45,7 @@ struct pi_adapter  {
 	int	saved_r0;	     /* saved port state */
 	int	saved_r2;	     /* saved port state */
 	int	reserved;	     /* number of ports reserved */
-	unsigned long	private;     /* for protocol module */
+	int	private;	     /* for protocol module */
 
 	wait_queue_head_t parq;     /* semaphore for parport sharing */
 	void	*pardev;	     /* pointer to pardevice */
@@ -93,11 +93,10 @@ extern void pi_connect(PIA *pi);
 extern void pi_disconnect(PIA *pi);
 
 extern void pi_do_claimed(PIA *pi, void (*cont)(void));
-extern int pi_schedule_claimed(PIA *pi, void (*cont)(void));
 
 /* macros and functions exported to the protocol modules */
 
-#define delay_p			(pi->delay?udelay(pi->delay):(void)0)
+#define delay_p			(pi->delay?udelay(pi->delay):0)
 #define out_p(offs,byte)	outb(byte,pi->port+offs); delay_p;
 #define in_p(offs)		(delay_p,inb(pi->port+offs))
 
@@ -156,17 +155,14 @@ struct pi_protocol {
 	int  (*test_proto)(PIA *,char *,int);
 	void (*log_adapter)(PIA *,char *,int);
 	
-	int (*init_proto)(PIA *);
+	void (*init_proto)(PIA *);
 	void (*release_proto)(PIA *);
-	struct module *owner;
 };
 
 typedef struct pi_protocol PIP;
 
-extern int paride_register( PIP * );
-extern void paride_unregister ( PIP * );
-void *pi_register_driver(char *);
-void pi_unregister_driver(void *);
+extern int pi_register( PIP * );
+extern void pi_unregister ( PIP * );
 
 #endif /* __DRIVERS_PARIDE_H__ */
 /* end of paride.h */

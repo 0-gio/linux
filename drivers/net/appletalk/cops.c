@@ -4,7 +4,7 @@
  *      - Jay Schulist <jschlst@samba.org>
  *
  *	With more than a little help from;
- *	- Alan Cox <alan@lxorguk.ukuu.org.uk>
+ *	- Alan Cox <Alan.Cox@linux.org> 
  *
  *      Derived from:
  *      - skeleton.c: A network driver outline for linux.
@@ -48,30 +48,34 @@ static const char *version =
  *	  the driver figure it out.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
+
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
 #include <linux/ptrace.h>
 #include <linux/ioport.h>
 #include <linux/in.h>
+#include <linux/slab.h>
 #include <linux/string.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
+#include <asm/io.h>
+#include <asm/dma.h>
 #include <linux/errno.h>
 #include <linux/init.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
+
 #include <linux/if_arp.h>
-#include <linux/if_ltalk.h>
+#include <linux/if_ltalk.h>	/* For ltalk_setup() */
 #include <linux/delay.h>	/* For udelay() */
 #include <linux/atalk.h>
-#include <linux/spinlock.h>
-#include <linux/bitops.h>
-#include <linux/jiffies.h>
-
-#include <asm/io.h>
-#include <asm/dma.h>
 
 #include "cops.h"		/* Our Stuff */
 #include "cops_ltdrv.h"		/* Firmware code for Tangent type cards. */
@@ -90,8 +94,12 @@ static int board_type = DAYNA;	/* Module exported */
 static int board_type = TANGENT;
 #endif
 
+#ifdef MODULE
 static int io = 0x240;		/* Default IO for Dayna */
 static int irq = 5;		/* Default IRQ */
+#else
+static int io;			/* Default IO for Dayna */
+#endif
 
 /*
  *	COPS Autoprobe information.
@@ -118,7 +126,7 @@ static int irq = 5;		/* Default IRQ */
  *      DAYNA driver mode:
  *              Dayna DL2000/DaynaTalk PC (Half Length), COPS LT-95, 
  *		Farallon PhoneNET PC III, Farallon PhoneNET PC II
- *	Other cards possibly supported mode unknown though:
+ *	Other cards possibly supported mode unkown though:
  *		Dayna DL2000 (Full length), COPS LT/M (Micro-Channel)
  *
  *	Cards NOT supported by this driver but supported by the ltpc.c
@@ -140,7 +148,7 @@ static int irq = 5;		/* Default IRQ */
  * Zero terminated list of IO ports to probe.
  */
 
-static unsigned int ports[] = { 
+static unsigned int cops_portlist[] = { 
 	0x240, 0x340, 0x200, 0x210, 0x220, 0x230, 0x260, 
 	0x2A0, 0x300, 0x310, 0x320, 0x330, 0x350, 0x360,
 	0
@@ -169,14 +177,15 @@ static unsigned int cops_debug = COPS_DEBUG;
 
 struct cops_local
 {
+        struct net_device_stats stats;
         int board;			/* Holds what board type is. */
 	int nodeid;			/* Set to 1 once have nodeid. */
         unsigned char node_acquire;	/* Node ID when acquired. */
-        struct atalk_addr node_addr;	/* Full node address */
-	spinlock_t lock;		/* RX/TX lock */
+        struct at_addr node_addr;	/* Full node address */
 };
 
 /* Index to functions, as function prototypes. */
+extern int  cops_probe (struct net_device *dev);
 static int  cops_probe1 (struct net_device *dev, int ioaddr);
 static int  cops_irq (int ioaddr, int board);
 
@@ -186,22 +195,20 @@ static void cops_reset (struct net_device *dev, int sleep);
 static void cops_load (struct net_device *dev);
 static int  cops_nodeid (struct net_device *dev, int nodeid);
 
-static irqreturn_t cops_interrupt (int irq, void *dev_id);
+static void cops_interrupt (int irq, void *dev_id, struct pt_regs *regs);
 static void cops_poll (unsigned long ltdev);
 static void cops_timeout(struct net_device *dev);
 static void cops_rx (struct net_device *dev);
-static netdev_tx_t  cops_send_packet (struct sk_buff *skb,
-					    struct net_device *dev);
+static int  cops_send_packet (struct sk_buff *skb, struct net_device *dev);
 static void set_multicast_list (struct net_device *dev);
+static int  cops_hard_header (struct sk_buff *skb, struct net_device *dev,
+			      unsigned short type, void *daddr, void *saddr, 
+			      unsigned len);
+
 static int  cops_ioctl (struct net_device *dev, struct ifreq *rq, int cmd);
 static int  cops_close (struct net_device *dev);
+static struct net_device_stats *cops_get_stats (struct net_device *dev);
 
-static void cleanup_card(struct net_device *dev)
-{
-	if (dev->irq)
-		free_irq(dev->irq, dev);
-	release_region(dev->base_addr, COPS_IO_EXTENT);
-}
 
 /*
  *      Check for a network adaptor of this type, and return '0' iff one exists.
@@ -209,62 +216,32 @@ static void cleanup_card(struct net_device *dev)
  *      If dev->base_addr in [1..0x1ff], always return failure.
  *        otherwise go with what we pass in.
  */
-struct net_device * __init cops_probe(int unit)
+int __init cops_probe(struct net_device *dev)
 {
-	struct net_device *dev;
-	unsigned *port;
-	int base_addr;
-	int err = 0;
+	int i;
+        int base_addr = dev->base_addr;
 
-	dev = alloc_ltalkdev(sizeof(struct cops_local));
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
+	SET_MODULE_OWNER(dev);
 
-	if (unit >= 0) {
-		sprintf(dev->name, "lt%d", unit);
-		netdev_boot_setup_check(dev);
-		irq = dev->irq;
-		base_addr = dev->base_addr;
-	} else {
-		base_addr = dev->base_addr = io;
-	}
+        if(base_addr == 0 && io)
+        	base_addr=io;
 
-	if (base_addr > 0x1ff) {    /* Check a single specified location. */
-		err = cops_probe1(dev, base_addr);
-	} else if (base_addr != 0) { /* Don't probe at all. */
-		err = -ENXIO;
-	} else {
-		/* FIXME  Does this really work for cards which generate irq?
-		 * It's definitely N.G. for polled Tangent. sh
-		 * Dayna cards don't autoprobe well at all, but if your card is
-		 * at IRQ 5 & IO 0x240 we find it every time. ;) JS
-		 */
-		for (port = ports; *port && cops_probe1(dev, *port) < 0; port++)
-			;
-		if (!*port)
-			err = -ENODEV;
-	}
-	if (err)
-		goto out;
-	err = register_netdev(dev);
-	if (err)
-		goto out1;
-	return dev;
-out1:
-	cleanup_card(dev);
-out:
-	free_netdev(dev);
-	return ERR_PTR(err);
+        if(base_addr > 0x1ff)    /* Check a single specified location. */
+                return cops_probe1(dev, base_addr);
+	else if(base_addr != 0)  /* Don't probe at all. */
+               	return -ENXIO;
+	
+	/* FIXME  Does this really work for cards which generate irq?
+	 * It's definitely N.G. for polled Tangent. sh
+	 * Dayna cards don't autoprobe well at all, but if your card is
+	 * at IRQ 5 & IO 0x240 we find it every time. ;) JS
+	 */
+        for(i=0; cops_portlist[i]; i++)
+                if(cops_probe1(dev, cops_portlist[i]) == 0)
+                        return 0;
+	
+        return -ENODEV;
 }
-
-static const struct net_device_ops cops_netdev_ops = {
-	.ndo_open               = cops_open,
-        .ndo_stop               = cops_close,
-	.ndo_start_xmit   	= cops_send_packet,
-	.ndo_tx_timeout		= cops_timeout,
-        .ndo_do_ioctl           = cops_ioctl,
-	.ndo_set_rx_mode	= set_multicast_list,
-};
 
 /*
  *      This is the real probe routine. Linux has a history of friendly device
@@ -292,15 +269,16 @@ static int __init cops_probe1(struct net_device *dev, int ioaddr)
          * interrupts are typically not reported by the boards, and we must
          * used AutoIRQ to find them.
 	 */
-	dev->irq = irq;
 	switch (dev->irq)
 	{
 		case 0:
 			/* COPS AutoIRQ routine */
 			dev->irq = cops_irq(ioaddr, board);
-			if (dev->irq)
-				break;
-			/* No IRQ found on this port, fallthrough */
+			if(!dev->irq) {
+				retval = -EINVAL;	/* No IRQ found on this port */
+				goto err_out;
+			}
+
 		case 1:
 			retval = -EINVAL;
 			goto err_out;
@@ -324,24 +302,43 @@ static int __init cops_probe1(struct net_device *dev, int ioaddr)
 			break;
 	}
 
-	dev->base_addr = ioaddr;
-
 	/* Reserve any actual interrupt. */
-	if (dev->irq) {
-		retval = request_irq(dev->irq, cops_interrupt, 0, dev->name, dev);
+	if(dev->irq) {
+		retval = request_irq(dev->irq, &cops_interrupt, 0, dev->name, dev);
 		if (retval)
 			goto err_out;
 	}
 
-        lp = netdev_priv(dev);
-        spin_lock_init(&lp->lock);
+	dev->base_addr		= ioaddr;
+
+	/* Initialize the private device structure. */
+        dev->priv = kmalloc(sizeof(struct cops_local), GFP_KERNEL);
+        if(dev->priv == NULL) {
+		if (dev->irq)
+			free_irq(dev->irq, dev);
+        	retval = -ENOMEM;
+		goto err_out;
+	}
+
+        lp = (struct cops_local *)dev->priv;
+        memset(lp, 0, sizeof(struct cops_local));
 
 	/* Copy local board variable to lp struct. */
 	lp->board               = board;
 
-	dev->netdev_ops 	= &cops_netdev_ops;
-	dev->watchdog_timeo	= HZ * 2;
+	/* Fill in the fields of the device structure with LocalTalk values. */
+	ltalk_setup(dev);
 
+	dev->hard_start_xmit    = cops_send_packet;
+	dev->tx_timeout		= cops_timeout;
+	dev->watchdog_timeo	= HZ * 2;
+	dev->hard_header	= cops_hard_header;
+        dev->get_stats          = cops_get_stats;
+	dev->open               = cops_open;
+        dev->stop               = cops_close;
+        dev->do_ioctl           = cops_ioctl;
+	dev->set_multicast_list = set_multicast_list;
+        dev->mc_list            = NULL;
 
 	/* Tell the user where the card is and what mode we're in. */
 	if(board==DAYNA)
@@ -414,7 +411,7 @@ static int __init cops_irq (int ioaddr, int board)
  */
 static int cops_open(struct net_device *dev)
 {
-    struct cops_local *lp = netdev_priv(dev);
+    struct cops_local *lp = (struct cops_local *)dev->priv;
 
 	if(dev->irq==0)
 	{
@@ -427,7 +424,7 @@ static int cops_open(struct net_device *dev)
 		    init_timer(&cops_timer);
 		    cops_timer.function = cops_poll;
 		    cops_timer.data 	= (unsigned long)dev;
-		    cops_timer.expires 	= jiffies + HZ/20;
+		    cops_timer.expires 	= jiffies + 5;
 		    add_timer(&cops_timer);
 		} 
 		else 
@@ -448,7 +445,7 @@ static int cops_open(struct net_device *dev)
  */
 static int cops_jumpstart(struct net_device *dev)
 {
-	struct cops_local *lp = netdev_priv(dev);
+	struct cops_local *lp = (struct cops_local *)dev->priv;
 
 	/*
          *      Once the card has the firmware loaded and has acquired
@@ -482,7 +479,7 @@ static void tangent_wait_reset(int ioaddr)
  */
 static void cops_reset(struct net_device *dev, int sleep)
 {
-        struct cops_local *lp = netdev_priv(dev);
+        struct cops_local *lp = (struct cops_local *)dev->priv;
         int ioaddr=dev->base_addr;
 
         if(lp->board==TANGENT)
@@ -498,20 +495,26 @@ static void cops_reset(struct net_device *dev, int sleep)
         {
                 outb(0, ioaddr+DAYNA_RESET);	/* Assert the reset port */
                 inb(ioaddr+DAYNA_RESET);	/* Clear the reset */
-		if (sleep)
-			msleep(333);
-		else
-			mdelay(333);
-        }
+                if(sleep)
+                {
+                        long snap=jiffies;
 
+			/* Let card finish initializing, about 1/3 second */
+	                while(jiffies-snap<HZ/3)
+                                schedule();
+                }
+                else
+                        mdelay(333);
+        }
 	netif_wake_queue(dev);
+	return;
 }
 
 static void cops_load (struct net_device *dev)
 {
         struct ifreq ifr;
-        struct ltfirmware *ltf= (struct ltfirmware *)&ifr.ifr_ifru;
-        struct cops_local *lp = netdev_priv(dev);
+        struct ltfirmware *ltf= (struct ltfirmware *)&ifr.ifr_data;
+        struct cops_local *lp=(struct cops_local *)dev->priv;
         int ioaddr=dev->base_addr;
 	int length, i = 0;
 
@@ -592,6 +595,8 @@ static void cops_load (struct net_device *dev)
                 tangent_wait_reset(ioaddr);
                 inb(ioaddr);	/* Clear initial ready signal. */
         }
+
+        return;
 }
 
 /*
@@ -602,7 +607,7 @@ static void cops_load (struct net_device *dev)
  */
 static int cops_nodeid (struct net_device *dev, int nodeid)
 {
-	struct cops_local *lp = netdev_priv(dev);
+	struct cops_local *lp = (struct cops_local *) dev->priv;
 	int ioaddr = dev->base_addr;
 
 	if(lp->board == DAYNA)
@@ -695,16 +700,17 @@ static void cops_poll(unsigned long ltdev)
 		status = inb(ioaddr+TANG_CARD_STATUS);
 	} while((++boguscount < 20) && (status&(TANG_RX_READY|TANG_TX_READY)));
 
-	/* poll 20 times per second */
-	cops_timer.expires = jiffies + HZ/20;
+	cops_timer.expires = jiffies+5;
 	add_timer(&cops_timer);
+
+	return;
 }
 
 /*
  *      The typical workload of the driver:
  *      Handle the network interface interrupts.
  */
-static irqreturn_t cops_interrupt(int irq, void *dev_id)
+static void cops_interrupt(int irq, void *dev_id, struct pt_regs * regs)
 {
         struct net_device *dev = dev_id;
         struct cops_local *lp;
@@ -712,7 +718,7 @@ static irqreturn_t cops_interrupt(int irq, void *dev_id)
         int boguscount = 0;
 
         ioaddr = dev->base_addr;
-        lp = netdev_priv(dev);
+        lp = (struct cops_local *)dev->priv;
 
 	if(lp->board==DAYNA)
 	{
@@ -736,7 +742,7 @@ static irqreturn_t cops_interrupt(int irq, void *dev_id)
 		} while((++boguscount < 20) && (status&(TANG_RX_READY|TANG_TX_READY)));
 	}
 
-        return IRQ_HANDLED;
+        return;
 }
 
 /*
@@ -747,14 +753,15 @@ static void cops_rx(struct net_device *dev)
         int pkt_len = 0;
         int rsp_type = 0;
         struct sk_buff *skb = NULL;
-        struct cops_local *lp = netdev_priv(dev);
+        struct cops_local *lp = dev->priv;
         int ioaddr = dev->base_addr;
         int boguscount = 0;
         unsigned long flags;
 
 
-	spin_lock_irqsave(&lp->lock, flags);
-	
+	save_flags(flags);
+        cli();  /* Disable interrupts. */
+
         if(lp->board==DAYNA)
         {
                 outb(0, ioaddr);                /* Send out Zero length. */
@@ -772,7 +779,7 @@ static void cops_rx(struct net_device *dev)
                 if(boguscount==1000000)
                 {
                         printk(KERN_WARNING "%s: DMA timed out.\n",dev->name);
-			spin_unlock_irqrestore(&lp->lock, flags);
+			restore_flags(flags);
                         return;
                 }
         }
@@ -792,10 +799,10 @@ static void cops_rx(struct net_device *dev)
         {
                 printk(KERN_WARNING "%s: Memory squeeze, dropping packet.\n",
 			dev->name);
-                dev->stats.rx_dropped++;
+                lp->stats.rx_dropped++;
                 while(pkt_len--)        /* Discard packet */
                         inb(ioaddr);
-                spin_unlock_irqrestore(&lp->lock, flags);
+		restore_flags(flags);
                 return;
         }
         skb->dev = dev;
@@ -807,14 +814,14 @@ static void cops_rx(struct net_device *dev)
         if(lp->board==DAYNA)
                 outb(1, ioaddr+DAYNA_INT_CARD);         /* Interrupt the card */
 
-        spin_unlock_irqrestore(&lp->lock, flags);  /* Restore interrupts. */
+        restore_flags(flags);  /* Restore interrupts. */
 
         /* Check for bad response length */
         if(pkt_len < 0 || pkt_len > MAX_LLAP_SIZE)
         {
 		printk(KERN_WARNING "%s: Bad packet length of %d bytes.\n", 
 			dev->name, pkt_len);
-                dev->stats.tx_errors++;
+                lp->stats.tx_errors++;
                 dev_kfree_skb_any(skb);
                 return;
         }
@@ -831,29 +838,30 @@ static void cops_rx(struct net_device *dev)
         if(rsp_type != LAP_RESPONSE)
         {
                 printk(KERN_WARNING "%s: Bad packet type %d.\n", dev->name, rsp_type);
-                dev->stats.tx_errors++;
+                lp->stats.tx_errors++;
                 dev_kfree_skb_any(skb);
                 return;
         }
 
-        skb_reset_mac_header(skb);    /* Point to entire packet. */
+        skb->mac.raw    = skb->data;    /* Point to entire packet. */
         skb_pull(skb,3);
-        skb_reset_transport_header(skb);    /* Point to data (Skip header). */
+        skb->h.raw      = skb->data;    /* Point to data (Skip header). */
 
         /* Update the counters. */
-        dev->stats.rx_packets++;
-        dev->stats.rx_bytes += skb->len;
+        lp->stats.rx_packets++;
+        lp->stats.rx_bytes += skb->len;
 
         /* Send packet to a higher place. */
         netif_rx(skb);
+	dev->last_rx = jiffies;
 }
 
 static void cops_timeout(struct net_device *dev)
 {
-        struct cops_local *lp = netdev_priv(dev);
+        struct cops_local *lp = (struct cops_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
-	dev->stats.tx_errors++;
+	lp->stats.tx_errors++;
         if(lp->board==TANGENT)
         {
 		if((inb(ioaddr+TANG_CARD_STATUS)&TANG_TX_READY)==0)
@@ -861,7 +869,7 @@ static void cops_timeout(struct net_device *dev)
 	}
 	printk(KERN_WARNING "%s: Transmit timed out.\n", dev->name);
 	cops_jumpstart(dev);	/* Restart the card. */
-	netif_trans_update(dev); /* prevent tx timeout */
+	dev->trans_start = jiffies;
 	netif_wake_queue(dev);
 }
 
@@ -870,10 +878,9 @@ static void cops_timeout(struct net_device *dev)
  *	Make the card transmit a LocalTalk packet.
  */
 
-static netdev_tx_t cops_send_packet(struct sk_buff *skb,
-					  struct net_device *dev)
+static int cops_send_packet(struct sk_buff *skb, struct net_device *dev)
 {
-        struct cops_local *lp = netdev_priv(dev);
+        struct cops_local *lp = (struct cops_local *)dev->priv;
         int ioaddr = dev->base_addr;
         unsigned long flags;
 
@@ -883,13 +890,12 @@ static netdev_tx_t cops_send_packet(struct sk_buff *skb,
 	 
 	netif_stop_queue(dev);
 
-	spin_lock_irqsave(&lp->lock, flags);
+	save_flags(flags);	
+	cli();	/* Disable interrupts. */
 	if(lp->board == DAYNA)	 /* Wait for adapter transmit buffer. */
-		while((inb(ioaddr+DAYNA_CARD_STATUS)&DAYNA_TX_READY)==0)
-			cpu_relax();
+		while((inb(ioaddr+DAYNA_CARD_STATUS)&DAYNA_TX_READY)==0);
 	if(lp->board == TANGENT) /* Wait for adapter transmit buffer. */
-		while((inb(ioaddr+TANG_CARD_STATUS)&TANG_TX_READY)==0)
-			cpu_relax();
+		while((inb(ioaddr+TANG_CARD_STATUS)&TANG_TX_READY)==0);
 
 	/* Output IO length. */
 	outb(skb->len, ioaddr);
@@ -909,13 +915,14 @@ static netdev_tx_t cops_send_packet(struct sk_buff *skb,
 	if(lp->board==DAYNA)	/* Dayna requires you kick the card */
 		outb(1, ioaddr+DAYNA_INT_CARD);
 
-	spin_unlock_irqrestore(&lp->lock, flags);	/* Restore interrupts. */
+	restore_flags(flags);	/* Restore interrupts. */
 
 	/* Done sending packet, update counters and cleanup. */
-	dev->stats.tx_packets++;
-	dev->stats.tx_bytes += skb->len;
+	lp->stats.tx_packets++;
+	lp->stats.tx_bytes += skb->len;
+	dev->trans_start = jiffies;
 	dev_kfree_skb (skb);
-	return NETDEV_TX_OK;
+        return 0;
 }
 
 /*
@@ -929,14 +936,27 @@ static void set_multicast_list(struct net_device *dev)
 }
 
 /*
+ *      Another Dummy function to keep the Appletalk layer happy.
+ */
+ 
+static int cops_hard_header(struct sk_buff *skb, struct net_device *dev,
+			    unsigned short type, void *daddr, void *saddr, 
+			    unsigned len)
+{
+        if(cops_debug >= 3)
+                printk("%s: cops_hard_header executed. Wow!\n", dev->name);
+        return 0;
+}
+
+/*
  *      System ioctls for the COPS LocalTalk card.
  */
  
 static int cops_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-        struct cops_local *lp = netdev_priv(dev);
-        struct sockaddr_at *sa = (struct sockaddr_at *)&ifr->ifr_addr;
-        struct atalk_addr *aa = &lp->node_addr;
+        struct cops_local *lp = (struct cops_local *)dev->priv;
+        struct sockaddr_at *sa=(struct sockaddr_at *)&ifr->ifr_addr;
+        struct at_addr *aa=(struct at_addr *)&lp->node_addr;
 
         switch(cmd)
         {
@@ -970,7 +990,7 @@ static int cops_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
  
 static int cops_close(struct net_device *dev)
 {
-	struct cops_local *lp = netdev_priv(dev);
+	struct cops_local *lp = (struct cops_local *)dev->priv;
 
 	/* If we were running polled, yank the timer.
 	 */
@@ -981,30 +1001,61 @@ static int cops_close(struct net_device *dev)
         return 0;
 }
 
+/*
+ *      Get the current statistics.
+ *      This may be called with the card open or closed.
+ */
+static struct net_device_stats *cops_get_stats(struct net_device *dev)
+{
+        struct cops_local *lp = (struct cops_local *)dev->priv;
+        return &lp->stats;
+}
 
 #ifdef MODULE
-static struct net_device *cops_dev;
+static struct net_device cops0_dev = { init: cops_probe };
 
 MODULE_LICENSE("GPL");
-module_param(io, int, 0);
-module_param(irq, int, 0);
-module_param(board_type, int, 0);
+MODULE_PARM(io, "i");
+MODULE_PARM(irq, "i");
+MODULE_PARM(board_type, "i");
 
-static int __init cops_module_init(void)
+int init_module(void)
 {
-	if (io == 0)
+        int result, err;
+
+        if(io == 0)
 		printk(KERN_WARNING "%s: You shouldn't autoprobe with insmod\n",
 			cardname);
-	cops_dev = cops_probe(-1);
-	return PTR_ERR_OR_ZERO(cops_dev);
+
+        /* Copy the parameters from insmod into the device structure. */
+        cops0_dev.base_addr = io;
+        cops0_dev.irq       = irq;
+
+	err=dev_alloc_name(&cops0_dev, "lt%d");
+        if(err < 0)
+                return err;
+
+        if((result = register_netdev(&cops0_dev)) != 0)
+                return result;
+
+        return 0;
 }
 
-static void __exit cops_module_exit(void)
+void cleanup_module(void)
 {
-	unregister_netdev(cops_dev);
-	cleanup_card(cops_dev);
-	free_netdev(cops_dev);
+        /* No need to check MOD_IN_USE, as sys_delete_module() checks. */
+	unregister_netdev(&cops0_dev);
+	kfree(cops0_dev.priv);
+	if(cops0_dev.irq)
+		free_irq(cops0_dev.irq, &cops0_dev);
+        release_region(cops0_dev.base_addr, COPS_IO_EXTENT);
 }
-module_init(cops_module_init);
-module_exit(cops_module_exit);
 #endif /* MODULE */
+
+/*
+ * Local variables:
+ *  compile-command: "gcc -DMODVERSIONS -DMODULE -D__KERNEL__ -Wall -Wstrict-prototypes -O2 -c cops.c"
+ *  c-basic-offset: 4
+ *  c-file-offsets: ((substatement-open . 0))
+ * End:
+ */

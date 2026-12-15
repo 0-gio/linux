@@ -17,23 +17,22 @@
  *  ext2 symlink handling code
  */
 
-#include "ext2.h"
-#include "xattr.h"
+#include <linux/fs.h>
+#include <linux/ext2_fs.h>
 
-const struct inode_operations ext2_symlink_inode_operations = {
-	.readlink	= generic_readlink,
-	.get_link	= page_get_link,
-	.setattr	= ext2_setattr,
-#ifdef CONFIG_EXT2_FS_XATTR
-	.listxattr	= ext2_listxattr,
-#endif
-};
- 
-const struct inode_operations ext2_fast_symlink_inode_operations = {
-	.readlink	= generic_readlink,
-	.get_link	= simple_get_link,
-	.setattr	= ext2_setattr,
-#ifdef CONFIG_EXT2_FS_XATTR
-	.listxattr	= ext2_listxattr,
-#endif
+static int ext2_readlink(struct dentry *dentry, char *buffer, int buflen)
+{
+	char *s = (char *)dentry->d_inode->u.ext2_i.i_data;
+	return vfs_readlink(dentry, buffer, buflen, s);
+}
+
+static int ext2_follow_link(struct dentry *dentry, struct nameidata *nd)
+{
+	char *s = (char *)dentry->d_inode->u.ext2_i.i_data;
+	return vfs_follow_link(nd, s);
+}
+
+struct inode_operations ext2_fast_symlink_inode_operations = {
+	readlink:	ext2_readlink,
+	follow_link:	ext2_follow_link,
 };

@@ -5,200 +5,249 @@
  *
  * Copyright (C) 1994, 1995 Waldorf Electronics
  * Written by Ralf Baechle and Andreas Busse
- * Copyright (C) 1994 - 99, 2003, 06 Ralf Baechle
+ * Copyright (C) 1995 - 1999 Ralf Baechle
  * Copyright (C) 1996 Paul M. Antoine
  * Modified for DECStation and hence R3000 support by Paul M. Antoine
  * Further modifications by David S. Miller and Harald Koerfgen
  * Copyright (C) 1999 Silicon Graphics, Inc.
- * Kevin Kissell, kevink@mips.com and Carsten Langgaard, carstenl@mips.com
- * Copyright (C) 2000 MIPS Technologies, Inc.  All rights reserved.
+ *
+ *  Kevin Kissell, kevink@mips.com and Carsten Langgaard, carstenl@mips.com
+ *  Copyright (C) 2000 MIPS Technologies, Inc.  All rights reserved.
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/threads.h>
 
-#include <asm/addrspace.h>
 #include <asm/asm.h>
-#include <asm/asmmacro.h>
-#include <asm/irqflags.h>
+#include <asm/current.h>
+#include <asm/offset.h>
+#include <asm/processor.h>
 #include <asm/regdef.h>
+#include <asm/cachectl.h>
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
+#include <asm/bootinfo.h>
 
-#include <kernel-entry-init.h>
+		__INIT
 
-	/*
-	 * For the moment disable interrupts, mark the kernel mode and
-	 * set ST0_KX so that the CPU does not spit fire when using
-	 * 64-bit addresses.  A full initialization of the CPU's status
-	 * register is done later in per_cpu_trap_init().
-	 */
-	.macro	setup_c0_status set clr
-	.set	push
-	mfc0	t0, CP0_STATUS
-	or	t0, ST0_CU0|\set|0x1f|\clr
-	xor	t0, 0x1f|\clr
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	or      t0, ST0_MX
-#endif
-	mtc0	t0, CP0_STATUS
-	.set	noreorder
-	sll	zero,3				# ehb
-	.set	pop
-	.endm
-
-	.macro	setup_c0_status_pri
-#ifdef CONFIG_64BIT
-	setup_c0_status ST0_KX 0
-#else
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	setup_c0_status ST0_MX 0
-#else
-	setup_c0_status 0 0
-#endif
-#endif
-	.endm
-
-	.macro	setup_c0_status_sec
-#ifdef CONFIG_64BIT
-	setup_c0_status ST0_KX ST0_BEV
-#else
-	setup_c0_status 0 ST0_BEV
-#endif
-	.endm
-
-#ifndef CONFIG_NO_EXCEPT_FILL
+	.text
 	/*
 	 * Reserved space for exception handlers.
 	 * Necessary for machines which link their kernels at KSEG0.
 	 */
-	.fill	0x400
-#endif
+	.fill	0x280
 
-EXPORT(_stext)
-
-#ifdef CONFIG_BOOT_RAW
+	/* Cache Error */
+	LEAF(except_vec2_generic)
+		.set	noreorder
+	.set	noat
+	.set    mips0
 	/*
-	 * Give us a fighting chance of running if execution beings at the
-	 * kernel load address.	 This is needed because this platform does
-	 * not have a ELF loader yet.
+	 * This is a very bad place to be.  Our cache error
+	 * detection has triggered.  If we have write-back data
+	 * in the cache, we may not be able to recover.  As a
+	 * first-order desperate measure, turn off KSEG0 cacheing.
 	 */
-FEXPORT(__kernel_entry)
-	j	kernel_entry
-#endif
-
-#ifdef CONFIG_IMAGE_CMDLINE_HACK
-	.ascii	"CMDLINE:"
-EXPORT(__image_cmdline)
-	.fill	0x400
-#endif /* CONFIG_IMAGE_CMDLINE_HACK */
-
-	__REF
-
-NESTED(kernel_entry, 16, sp)			# kernel entry point
-#ifdef CONFIG_AVM_FW_INFO_EMBED
-	b   9f
+	mfc0	k0,CP0_CONFIG
+	li	k1,~CONF_CM_CMASK
+	and	k0,k0,k1
+	ori	k0,k0,CONF_CM_UNCACHED
+	mtc0	k0,CP0_CONFIG
+	/* Give it a few cycles to sink in... */
+	nop
+	nop
 	nop
 
-	.word	__avm_kernel_config_start
+	j	cache_parity_error
+	nop
+	END(except_vec2_generic)
 
-
-9:
-#endif
-	kernel_entry_setup			# cpu specific setup
-
-	setup_c0_status_pri
-
-	/* We might not get launched at the address the kernel is linked to,
-	   so we jump there.  */
-	PTR_LA	t0, 0f
-	jr	t0
-0:
-
-#ifdef CONFIG_USE_OF
-#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
-	PTR_LA		t2, __appended_dtb
-
-#ifdef CONFIG_CPU_BIG_ENDIAN
-	li		t1, 0xd00dfeed
-#else
-	li		t1, 0xedfe0dd0
-#endif
-	lw		t0, (t2)
-	beq		t0, t1, dtb_found
-#endif
-	li		t1, -2
-	move		t2, a1
-	beq		a0, t1, dtb_found
-
-	li		t2, 0
-dtb_found:
-#endif
-	PTR_LA		t0, __bss_start		# clear .bss
-	LONG_S		zero, (t0)
-	PTR_LA		t1, __bss_stop - LONGSIZE
-1:
-	PTR_ADDIU	t0, LONGSIZE
-	LONG_S		zero, (t0)
-	bne		t0, t1, 1b
-
-	LONG_S		a0, fw_arg0		# firmware arguments
-	LONG_S		a1, fw_arg1
-	LONG_S		a2, fw_arg2
-	LONG_S		a3, fw_arg3
-
-#ifdef CONFIG_USE_OF
-	LONG_S		t2, fw_passed_dtb
-#endif
-
-	MTC0		zero, CP0_CONTEXT	# clear context register
-	PTR_LA		$28, init_thread_union
-	/* Set the SP after an empty pt_regs.  */
-	PTR_LI		sp, _THREAD_SIZE - 32 - PT_SIZE
-	PTR_ADDU	sp, $28
-	back_to_back_c0_hazard
-	set_saved_sp	sp, t0, t1
-	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
-
-#ifdef CONFIG_RELOCATABLE
-	/* Copy kernel and apply the relocations */
-	jal		relocate_kernel
-
-	/* Repoint the sp into the new kernel image */
-	PTR_LI		sp, _THREAD_SIZE - 32 - PT_SIZE
-	PTR_ADDU	sp, $28
-	set_saved_sp	sp, t0, t1
-	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
+	.set	at
 
 	/*
-	 * relocate_kernel returns the entry point either
-	 * in the relocated kernel or the original if for
-	 * some reason relocation failed - jump there now
-	 * with instruction hazard barrier because of the
-	 * newly sync'd icache.
+	 * Special interrupt vector for embedded MIPS.  This is a
+	 * dedicated interrupt vector which reduces interrupt processing
+	 * overhead.  The jump instruction will be inserted here at
+		 * initialization time.  This handler may only be 8 bytes in
+		 * size!
 	 */
-	jr.hb		v0
-#else
-	j		start_kernel
-#endif
+	NESTED(except_vec4, 0, sp)
+1:	j	1b			/* Dummy, will be replaced */
+	 nop
+	END(except_vec4)
+
+	/*
+	 * SBDDP EJTAG debug exception handler.
+	 * The EJTAG debug exception entry point is 0xbfc00480, which
+	 * normally is in the boot PROM, so the boot PROM must do a
+	 * unconditional jump to this vector.
+	 */	
+	NESTED(except_vec_ejtag_debug, 0, sp)
+	j	ejtag_debug_handler
+	 nop
+	END(except_vec_ejtag_debug)
+
+	/*
+	 * EJTAG debug exception handler.
+	 */
+	NESTED(ejtag_debug_handler, PT_SIZE, sp)
+	.set	noat
+	.set	noreorder
+	SAVE_ALL
+	PRINT("SDBBP EJTAG debug exception - not handled yet, just ignored!\n");
+	mfc0	k0, $23         # Get EJTAG Debug register.
+	mfc0    k1, $24         # Get DEPC register.
+	bgez	k0, 1f
+	 addiu	k1, k1, 4	# SBDDP inst. in delay slot.
+	addiu	k1, k1, 4
+1:	mtc0	k1, $24
+	RESTORE_ALL
+	.word	0x4200001f      # deret, return EJTAG debug exception.
+	 nop
+	.set	at
+	END(ejtag_debug_handler)
+
+#ifdef CONFIG_CPU_LX45XXX
+/*
+ * Lexra specific vectored interrupt handlers
+ */
+		.org	0x700
+		NESTED(lx_int_vec8, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec8)
+
+		NESTED(lx_int_vec9, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec9)	
+
+		NESTED(lx_int_vec10, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec10)	
+
+		NESTED(lx_int_vec11, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec11)	
+
+		NESTED(lx_int_vec12, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec12)	
+
+		NESTED(lx_int_vec13, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec13)	
+
+		NESTED(lx_int_vec14, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec14)	
+
+		NESTED(lx_int_vec15, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec15)	
+ 
+ 	.org	0x800
+#endif		
+
+		/*
+ * Kernel entry point
+ */
+NESTED(kernel_entry, 16, sp)
+	.set	noreorder
+	/* The following two symbols are used for kernel profiling. */
+	EXPORT(stext)
+	EXPORT(_stext)
+
+	/*
+	 * Stack for kernel and init, current variable
+	 */
+	la	$28, init_task_union
+	addiu	t0, $28, KERNEL_STACK_SIZE-32
+	subu	sp, t0, 4*SZREG
+
+	sw	t0, kernelsp
+	/* The firmware/bootloader passes argc/argp/envp
+	 * to us as arguments.  But clear bss first because
+	 * the romvec and other important info is stored there
+	 * by prom_init().
+	 */
+	la	t0, _edata
+	sw	zero, (t0)
+	la	t1, (_end - 4)
+1:
+	addiu	t0, 4
+	bne	t0, t1, 1b
+	 sw	zero, (t0)
+
+	jal	init_arch
+	 nop
 	END(kernel_entry)
 
-#ifdef CONFIG_SMP
-/*
- * SMP slave cpus entry point.	Board specific code for bootstrap calls this
- * function after setting up the stack and gp registers.
- */
-.global smp_bootstrap_end
 
-NESTED(smp_bootstrap, 16, sp)
-	smp_slave_setup
-	setup_c0_status_sec
-#ifdef CONFIG_EVA
-	PTR_LA  t9, start_secondary
-	jr      t9
-	.align  8
-#else
-	j       start_secondary
-#endif /* CONFIG_EVA */
-        END(smp_bootstrap)
-smp_bootstrap_end:
-#endif /* CONFIG_SMP */
+#ifdef CONFIG_SMP
+
+/*
+ * SMP slave cpus entry point.  Board specific code
+ * for bootstrap calls this function after setting up
+ * the stack and gp registers. 
+ */
+	LEAF(smp_bootstrap)
+	.set push
+	.set noreorder
+	mtc0	zero, CP0_WIRED
+	CLI
+	mfc0	t0, CP0_STATUS
+	li	t1, ~(ST0_CU1|ST0_CU2|ST0_CU3|ST0_BEV); 
+	and	t0, t1
+	or	t0, (ST0_CU0|ST0_KX|ST0_SX|ST0_FR);
+	addiu	a0, zero, 0
+	jal	start_secondary
+         mtc0	t0, CP0_STATUS
+	.set pop
+	END(smp_bootstrap)
+#endif
+	
+
+/*
+ * This buffer is reserved for the use of the cache error handler.
+ */
+		.data
+		EXPORT(cache_error_buffer)
+		.fill	32*4,1,0
+
+		__FINIT
+
+		.comm	kernelsp, NR_CPUS * 8, 8
+		.comm	pgd_current, NR_CPUS * 8, 8
+
+		.text
+		.org	0x1000
+EXPORT(swapper_pg_dir)
+
+		.org	0x2000
+EXPORT(empty_bad_page)
+
+		.org	0x3000
+EXPORT(empty_bad_page_table)
+
+		.org	0x4000
+EXPORT(invalid_pte_table)
+
+		.org	0x5000
+/*
+ * Odd MIPS as behaviour but no bug - this label is required to keep as from
+ * trying to be too clever ...
+ */
+dummy:
+
+/*
+ * Align to 8kb boundary for init_task_union which follows in the
+ * .text segment.
+ */
+		.align	13

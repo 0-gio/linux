@@ -8,8 +8,6 @@
  * Created at:    2000/10/16 03:46PM
  * Modified at:   2001/1/3 02:55PM
  * Modified by:   Benjamin Kong <benjamin_kong@ali.com.tw>
- * Modified at:   2003/11/6 and support for ALi south-bridge chipsets M1563
- * Modified by:   Clear Zhang <clear_zhang@ali.com.tw>
  * 
  *     Copyright (c) 2000 Benjamin Kong <benjamin_kong@ali.com.tw>
  *     All Rights Reserved
@@ -22,7 +20,6 @@
  ********************************************************************/
 
 #include <linux/module.h>
-#include <linux/gfp.h>
 
 #include <linux/kernel.h>
 #include <linux/types.h>
@@ -30,39 +27,29 @@
 #include <linux/netdevice.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
+#include <linux/slab.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 #include <linux/rtnetlink.h>
 #include <linux/serial_reg.h>
-#include <linux/dma-mapping.h>
-#include <linux/platform_device.h>
 
 #include <asm/io.h>
 #include <asm/dma.h>
 #include <asm/byteorder.h>
 
+#include <linux/pm.h>
+
 #include <net/irda/wrapper.h>
 #include <net/irda/irda.h>
+#include <net/irda/irmod.h>
+#include <net/irda/irlap_frame.h>
 #include <net/irda/irda_device.h>
 
-#include "ali-ircc.h"
+#include <net/irda/ali-ircc.h>
 
 #define CHIP_IO_EXTENT 8
 #define BROKEN_DONGLE_ID
 
-#define ALI_IRCC_DRIVER_NAME "ali-ircc"
-
-/* Power Management */
-static int ali_ircc_suspend(struct platform_device *dev, pm_message_t state);
-static int ali_ircc_resume(struct platform_device *dev);
-
-static struct platform_driver ali_ircc_driver = {
-	.suspend	= ali_ircc_suspend,
-	.resume		= ali_ircc_resume,
-	.driver		= {
-		.name	= ALI_IRCC_DRIVER_NAME,
-	},
-};
+static char *driver_name = "ali-ircc";
 
 /* Module parameters */
 static int qos_mtt_bits = 0x07;  /* 1 ms or more */
@@ -72,18 +59,18 @@ static unsigned int io[]  = { ~0, ~0, ~0, ~0 };
 static unsigned int irq[] = { 0, 0, 0, 0 };
 static unsigned int dma[] = { 0, 0, 0, 0 };
 
+static int  ali_ircc_probe_43(ali_chip_t *chip, chipio_t *info);
 static int  ali_ircc_probe_53(ali_chip_t *chip, chipio_t *info);
 static int  ali_ircc_init_43(ali_chip_t *chip, chipio_t *info);
 static int  ali_ircc_init_53(ali_chip_t *chip, chipio_t *info);
 
-/* These are the currently known ALi south-bridge chipsets, the only one difference
+/* These are the currently known ALi sourth-bridge chipsets, the only one difference
  * is that M1543C doesn't support HP HDSL-3600
  */
 static ali_chip_t chips[] =
 {
 	{ "M1543", { 0x3f0, 0x370 }, 0x51, 0x23, 0x20, 0x43, ali_ircc_probe_53, ali_ircc_init_43 },
 	{ "M1535", { 0x3f0, 0x370 }, 0x51, 0x23, 0x20, 0x53, ali_ircc_probe_53, ali_ircc_init_53 },
-	{ "M1563", { 0x3f0, 0x370 }, 0x51, 0x23, 0x20, 0x63, ali_ircc_probe_53, ali_ircc_init_53 },
 	{ NULL }
 };
 
@@ -101,29 +88,35 @@ static char *dongle_types[] = {
 /* Some prototypes */
 static int  ali_ircc_open(int i, chipio_t *info);
 
+#ifdef MODULE
 static int  ali_ircc_close(struct ali_ircc_cb *self);
+#endif /* MODULE */
 
 static int  ali_ircc_setup(chipio_t *info);
 static int  ali_ircc_is_receiving(struct ali_ircc_cb *self);
+static int  ali_ircc_net_init(struct net_device *dev);
 static int  ali_ircc_net_open(struct net_device *dev);
 static int  ali_ircc_net_close(struct net_device *dev);
 static int  ali_ircc_net_ioctl(struct net_device *dev, struct ifreq *rq, int cmd);
+static int  ali_ircc_pmproc(struct pm_dev *dev, pm_request_t rqst, void *data);
 static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud);
+static void ali_ircc_interrupt(int irq, void *dev_id, struct pt_regs *regs);
+static void ali_ircc_suspend(struct ali_ircc_cb *self);
+static void ali_ircc_wakeup(struct ali_ircc_cb *self);
+static struct net_device_stats *ali_ircc_net_get_stats(struct net_device *dev);
 
 /* SIR function */
-static netdev_tx_t ali_ircc_sir_hard_xmit(struct sk_buff *skb,
-						struct net_device *dev);
-static irqreturn_t ali_ircc_sir_interrupt(struct ali_ircc_cb *self);
+static int  ali_ircc_sir_hard_xmit(struct sk_buff *skb, struct net_device *dev);
+static void ali_ircc_sir_interrupt(int irq, struct ali_ircc_cb *self, struct pt_regs *regs);
 static void ali_ircc_sir_receive(struct ali_ircc_cb *self);
 static void ali_ircc_sir_write_wakeup(struct ali_ircc_cb *self);
 static int  ali_ircc_sir_write(int iobase, int fifo_size, __u8 *buf, int len);
 static void ali_ircc_sir_change_speed(struct ali_ircc_cb *priv, __u32 speed);
 
 /* FIR function */
-static netdev_tx_t  ali_ircc_fir_hard_xmit(struct sk_buff *skb,
-						 struct net_device *dev);
+static int  ali_ircc_fir_hard_xmit(struct sk_buff *skb, struct net_device *dev);
 static void ali_ircc_fir_change_speed(struct ali_ircc_cb *priv, __u32 speed);
-static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self);
+static void ali_ircc_fir_interrupt(int irq, struct ali_ircc_cb *self, struct pt_regs *regs);
 static int  ali_ircc_dma_receive(struct ali_ircc_cb *self); 
 static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self);
 static int  ali_ircc_dma_xmit_complete(struct ali_ircc_cb *self);
@@ -142,30 +135,23 @@ static void SetCOMInterrupts(struct ali_ircc_cb *self , unsigned char enable);
  * Function ali_ircc_init ()
  *
  *    Initialize chip. Find out whay kinds of chips we are dealing with
- *    and their configuration registers address
+ *    and their configuation registers address
  */
-static int __init ali_ircc_init(void)
+int __init ali_ircc_init(void)
 {
 	ali_chip_t *chip;
 	chipio_t info;
-	int ret;
+	int ret = -ENODEV;
 	int cfg, cfg_base;
 	int reg, revision;
 	int i = 0;
 	
-	ret = platform_driver_register(&ali_ircc_driver);
-        if (ret) {
-		net_err_ratelimited("%s, Can't register driver!\n",
-				    ALI_IRCC_DRIVER_NAME);
-                return ret;
-        }
-
-	ret = -ENODEV;
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	/* Probe for all the ALi chipsets we know about */
 	for (chip= chips; chip->name; chip++, i++) 
 	{
-		pr_debug("%s(), Probing for %s ...\n", __func__, chip->name);
+		IRDA_DEBUG(2, __FUNCTION__"(), Probing for %s ...\n", chip->name);
 				
 		/* Try all config registers for this chip */
 		for (cfg=0; cfg<2; cfg++)
@@ -195,13 +181,14 @@ static int __init ali_ircc_init(void)
 				
 			if (reg == chip->cid_value)
 			{
-				pr_debug("%s(), Chip found at 0x%03x\n",
-					 __func__, cfg_base);
+				IRDA_DEBUG(2, __FUNCTION__
+					"(), Chip found at 0x%03x\n", cfg_base);
 					   
 				outb(0x1F, cfg_base);
 				revision = inb(cfg_base+1);
-				pr_debug("%s(), Found %s chip, revision=%d\n",
-					 __func__, chip->name, revision);
+				IRDA_DEBUG(2, __FUNCTION__ 
+					   "(), Found %s chip, revision=%d\n",
+					   chip->name, revision);					
 				
 				/* 
 				 * If the user supplies the base address, then
@@ -223,17 +210,15 @@ static int __init ali_ircc_init(void)
 			}
 			else
 			{
-				pr_debug("%s(), No %s chip at 0x%03x\n",
-					 __func__, chip->name, cfg_base);
+				IRDA_DEBUG(2, __FUNCTION__ 
+					   "(), No %s chip at 0x%03x\n", chip->name, cfg_base);
 			}
 			/* Exit configuration */
 			outb(0xbb, cfg_base);
 		}
 	}		
 		
-	if (ret)
-		platform_driver_unregister(&ali_ircc_driver);
-
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End -----------------\n");					   		
 	return ret;
 }
 
@@ -243,32 +228,23 @@ static int __init ali_ircc_init(void)
  *    Close all configured chips
  *
  */
-static void __exit ali_ircc_cleanup(void)
+#ifdef MODULE
+static void ali_ircc_cleanup(void)
 {
 	int i;
 
-	for (i=0; i < ARRAY_SIZE(dev_self); i++) {
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");	
+	
+	pm_unregister_all(ali_ircc_pmproc);
+
+	for (i=0; i < 4; i++) {
 		if (dev_self[i])
 			ali_ircc_close(dev_self[i]);
 	}
 	
-	platform_driver_unregister(&ali_ircc_driver);
-
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End -----------------\n");
 }
-
-static const struct net_device_ops ali_ircc_sir_ops = {
-	.ndo_open       = ali_ircc_net_open,
-	.ndo_stop       = ali_ircc_net_close,
-	.ndo_start_xmit = ali_ircc_sir_hard_xmit,
-	.ndo_do_ioctl   = ali_ircc_net_ioctl,
-};
-
-static const struct net_device_ops ali_ircc_fir_ops = {
-	.ndo_open       = ali_ircc_net_open,
-	.ndo_stop       = ali_ircc_net_close,
-	.ndo_start_xmit = ali_ircc_fir_hard_xmit,
-	.ndo_do_ioctl   = ali_ircc_net_ioctl,
-};
+#endif /* MODULE */
 
 /*
  * Function ali_ircc_open (int i, chipio_t *inf)
@@ -280,28 +256,25 @@ static int ali_ircc_open(int i, chipio_t *info)
 {
 	struct net_device *dev;
 	struct ali_ircc_cb *self;
+	struct pm_dev *pmdev;
 	int dongle_id;
+	int ret;
 	int err;
 			
-	if (i >= ARRAY_SIZE(dev_self)) {
-		net_err_ratelimited("%s(), maximum number of supported chips reached!\n",
-				    __func__);
-		return -ENOMEM;
-	}
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");	
 	
 	/* Set FIR FIFO and DMA Threshold */
 	if ((ali_ircc_setup(info)) == -1)
 		return -1;
 		
-	dev = alloc_irdadev(sizeof(*self));
-	if (dev == NULL) {
-		net_err_ratelimited("%s(), can't allocate memory for control block!\n",
-				    __func__);
+	/* Allocate new instance of the driver */
+	self = kmalloc(sizeof(struct ali_ircc_cb), GFP_KERNEL);
+	if (self == NULL) 
+	{
+		ERROR(__FUNCTION__ "(), can't allocate memory for control block!\n");
 		return -ENOMEM;
 	}
-
-	self = netdev_priv(dev);
-	self->netdev = dev;
+	memset(self, 0, sizeof(struct ali_ircc_cb));
 	spin_lock_init(&self->lock);
    
 	/* Need to store self somewhere */
@@ -318,13 +291,15 @@ static int ali_ircc_open(int i, chipio_t *info)
         self->io.fifo_size = 16;		/* SIR: 16, FIR: 32 Benjamin 2000/11/1 */
 	
 	/* Reserve the ioports that we need */
-	if (!request_region(self->io.fir_base, self->io.fir_ext,
-			    ALI_IRCC_DRIVER_NAME)) {
-		net_warn_ratelimited("%s(), can't get iobase of 0x%03x\n",
-				     __func__, self->io.fir_base);
-		err = -ENODEV;
-		goto err_out1;
+	ret = check_region(self->io.fir_base, self->io.fir_ext);
+	if (ret < 0) { 
+		WARNING(__FUNCTION__ "(), can't get iobase of 0x%03x\n",
+			self->io.fir_base);
+		dev_self[i] = NULL;
+		kfree(self);
+		return -ENODEV;
 	}
+	request_region(self->io.fir_base, self->io.fir_ext, driver_name);
 
 	/* Initialize QoS for this device */
 	irda_init_max_qos_capabilies(&self->qos);
@@ -337,26 +312,30 @@ static int ali_ircc_open(int i, chipio_t *info)
 			
 	irda_qos_bits_to_value(&self->qos);
 	
+	self->flags = IFF_FIR|IFF_MIR|IFF_SIR|IFF_DMA|IFF_PIO; 	// benjamin 2000/11/8 05:27PM	
+
 	/* Max DMA buffer size needed = (data_size + 6) * (window_size) + 6; */
 	self->rx_buff.truesize = 14384; 
 	self->tx_buff.truesize = 14384;
 
 	/* Allocate memory if needed */
-	self->rx_buff.head =
-		dma_zalloc_coherent(NULL, self->rx_buff.truesize,
-				    &self->rx_buff_dma, GFP_KERNEL);
-	if (self->rx_buff.head == NULL) {
-		err = -ENOMEM;
-		goto err_out2;
+	self->rx_buff.head = (__u8 *) kmalloc(self->rx_buff.truesize,
+					      GFP_KERNEL |GFP_DMA); 
+	if (self->rx_buff.head == NULL) 
+	{
+		kfree(self);
+		return -ENOMEM;
 	}
+	memset(self->rx_buff.head, 0, self->rx_buff.truesize);
 	
-	self->tx_buff.head =
-		dma_zalloc_coherent(NULL, self->tx_buff.truesize,
-				    &self->tx_buff_dma, GFP_KERNEL);
+	self->tx_buff.head = (__u8 *) kmalloc(self->tx_buff.truesize, 
+					      GFP_KERNEL|GFP_DMA); 
 	if (self->tx_buff.head == NULL) {
-		err = -ENOMEM;
-		goto err_out3;
+		kfree(self->rx_buff.head);
+		kfree(self);
+		return -ENOMEM;
 	}
+	memset(self->tx_buff.head, 0, self->tx_buff.truesize);
 
 	self->rx_buff.in_frame = FALSE;
 	self->rx_buff.state = OUTSIDE_FRAME;
@@ -367,78 +346,89 @@ static int ali_ircc_open(int i, chipio_t *info)
 	self->tx_fifo.len = self->tx_fifo.ptr = self->tx_fifo.free = 0;
 	self->tx_fifo.tail = self->tx_buff.head;
 
-	/* Override the network functions we need to use */
-	dev->netdev_ops = &ali_ircc_sir_ops;
-
-	err = register_netdev(dev);
-	if (err) {
-		net_err_ratelimited("%s(), register_netdev() failed!\n",
-				    __func__);
-		goto err_out4;
+	if (!(dev = dev_alloc("irda%d", &err))) {
+		ERROR(__FUNCTION__ "(), dev_alloc() failed!\n");
+		return -ENOMEM;
 	}
-	net_info_ratelimited("IrDA: Registered device %s\n", dev->name);
+
+	dev->priv = (void *) self;
+	self->netdev = dev;
+	
+	/* Override the network functions we need to use */
+	dev->init            = ali_ircc_net_init;
+	dev->hard_start_xmit = ali_ircc_sir_hard_xmit;
+	dev->open            = ali_ircc_net_open;
+	dev->stop            = ali_ircc_net_close;
+	dev->do_ioctl        = ali_ircc_net_ioctl;
+	dev->get_stats	     = ali_ircc_net_get_stats;
+
+	rtnl_lock();
+	err = register_netdevice(dev);
+	rtnl_unlock();
+	if (err) {
+		ERROR(__FUNCTION__ "(), register_netdev() failed!\n");
+		return -1;
+	}
+	MESSAGE("IrDA: Registered device %s\n", dev->name);
 
 	/* Check dongle id */
 	dongle_id = ali_ircc_read_dongle_id(i, info);
-	net_info_ratelimited("%s(), %s, Found dongle: %s\n",
-			     __func__, ALI_IRCC_DRIVER_NAME,
-			     dongle_types[dongle_id]);
+	MESSAGE(__FUNCTION__ "(), %s, Found dongle: %s\n", driver_name, dongle_types[dongle_id]);
 		
 	self->io.dongle_id = dongle_id;
+	
+        pmdev = pm_register(PM_SYS_DEV, PM_SYS_IRDA, ali_ircc_pmproc);
+        if (pmdev)
+                pmdev->data = self;
 
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End -----------------\n");
 	
 	return 0;
-
- err_out4:
-	dma_free_coherent(NULL, self->tx_buff.truesize,
-			  self->tx_buff.head, self->tx_buff_dma);
- err_out3:
-	dma_free_coherent(NULL, self->rx_buff.truesize,
-			  self->rx_buff.head, self->rx_buff_dma);
- err_out2:
-	release_region(self->io.fir_base, self->io.fir_ext);
- err_out1:
-	dev_self[i] = NULL;
-	free_netdev(dev);
-	return err;
 }
 
 
+#ifdef MODULE
 /*
  * Function ali_ircc_close (self)
  *
  *    Close driver instance
  *
  */
-static int __exit ali_ircc_close(struct ali_ircc_cb *self)
+static int ali_ircc_close(struct ali_ircc_cb *self)
 {
 	int iobase;
 
-	IRDA_ASSERT(self != NULL, return -1;);
+	IRDA_DEBUG(4, __FUNCTION__ "(), ---------------- Start ----------------\n");
+
+	ASSERT(self != NULL, return -1;);
 
         iobase = self->io.fir_base;
 
 	/* Remove netdevice */
-	unregister_netdev(self->netdev);
+	if (self->netdev) {
+		rtnl_lock();
+		unregister_netdevice(self->netdev);
+		rtnl_unlock();
+	}
 
 	/* Release the PORT that this driver is using */
-	pr_debug("%s(), Releasing Region %03x\n", __func__, self->io.fir_base);
+	IRDA_DEBUG(4, __FUNCTION__ "(), Releasing Region %03x\n", self->io.fir_base);
 	release_region(self->io.fir_base, self->io.fir_ext);
 
 	if (self->tx_buff.head)
-		dma_free_coherent(NULL, self->tx_buff.truesize,
-				  self->tx_buff.head, self->tx_buff_dma);
+		kfree(self->tx_buff.head);
 	
 	if (self->rx_buff.head)
-		dma_free_coherent(NULL, self->rx_buff.truesize,
-				  self->rx_buff.head, self->rx_buff_dma);
+		kfree(self->rx_buff.head);
 
 	dev_self[self->index] = NULL;
-	free_netdev(self->netdev);
+	kfree(self);
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End -----------------\n");
 	
 	return 0;
 }
+#endif /* MODULE */
 
 /*
  * Function ali_ircc_init_43 (chip, info)
@@ -469,6 +459,16 @@ static int ali_ircc_init_53(ali_chip_t *chip, chipio_t *info)
 }
 
 /*
+ * Function ali_ircc_probe_43 (chip, info)
+ *    	
+ *	Probes for the ALi M1543
+ */
+static int ali_ircc_probe_43(ali_chip_t *chip, chipio_t *info)
+{
+	return 0;	
+}
+
+/*
  * Function ali_ircc_probe_53 (chip, info)
  *    	
  *	Probes for the ALi M1535D or M1535
@@ -478,6 +478,7 @@ static int ali_ircc_probe_53(ali_chip_t *chip, chipio_t *info)
 	int cfg_base = info->cfg_base;
 	int hi, low, reg;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	/* Enter Configuration */
 	outb(chip->entr1, cfg_base);
@@ -496,13 +497,13 @@ static int ali_ircc_probe_53(ali_chip_t *chip, chipio_t *info)
 	
 	info->sir_base = info->fir_base;
 	
-	pr_debug("%s(), probing fir_base=0x%03x\n", __func__, info->fir_base);
+	IRDA_DEBUG(2, __FUNCTION__ "(), probing fir_base=0x%03x\n", info->fir_base);
 		
 	/* Read IRQ control register */
 	outb(0x70, cfg_base);
 	reg = inb(cfg_base+1);
 	info->irq = reg & 0x0f;
-	pr_debug("%s(), probing irq=%d\n", __func__, info->irq);
+	IRDA_DEBUG(2, __FUNCTION__ "(), probing irq=%d\n", info->irq);
 	
 	/* Read DMA channel */
 	outb(0x74, cfg_base);
@@ -510,26 +511,26 @@ static int ali_ircc_probe_53(ali_chip_t *chip, chipio_t *info)
 	info->dma = reg & 0x07;
 	
 	if(info->dma == 0x04)
-		net_warn_ratelimited("%s(), No DMA channel assigned !\n",
-				     __func__);
+		WARNING(__FUNCTION__ "(), No DMA channel assigned !\n");
 	else
-		pr_debug("%s(), probing dma=%d\n", __func__, info->dma);
+		IRDA_DEBUG(2, __FUNCTION__ "(), probing dma=%d\n", info->dma);
 	
 	/* Read Enabled Status */
 	outb(0x30, cfg_base);
 	reg = inb(cfg_base+1);
 	info->enabled = (reg & 0x80) && (reg & 0x01);
-	pr_debug("%s(), probing enabled=%d\n", __func__, info->enabled);
+	IRDA_DEBUG(2, __FUNCTION__ "(), probing enabled=%d\n", info->enabled);
 	
 	/* Read Power Status */
 	outb(0x22, cfg_base);
 	reg = inb(cfg_base+1);
 	info->suspended = (reg & 0x20);
-	pr_debug("%s(), probing suspended=%d\n", __func__, info->suspended);
+	IRDA_DEBUG(2, __FUNCTION__ "(), probing suspended=%d\n", info->suspended);
 	
 	/* Exit configuration */
 	outb(0xbb, cfg_base);
 		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End -----------------\n");	
 	
 	return 0;	
 }
@@ -547,12 +548,8 @@ static int ali_ircc_setup(chipio_t *info)
 	int version;
 	int iobase = info->fir_base;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	/* Locking comments :
-	 * Most operations here need to be protected. We are called before
-	 * the device instance is created in ali_ircc_open(), therefore 
-	 * nobody can bother us - Jean II */
-
 	/* Switch to FIR space */
 	SIR2FIR(iobase);
 	
@@ -566,10 +563,11 @@ static int ali_ircc_setup(chipio_t *info)
 	/* Should be 0x00 in the M1535/M1535D */
 	if(version != 0x00)
 	{
-		net_err_ratelimited("%s, Wrong chip version %02x\n",
-				    ALI_IRCC_DRIVER_NAME, version);
+		ERROR("%s, Wrong chip version %02x\n", driver_name, version);
 		return -1;
 	}
+	
+	// MESSAGE("%s, Found chip at base=0x%03x\n", driver_name, info->cfg_base);
 	
 	/* Set FIR FIFO Threshold Register */
 	switch_bank(iobase, BANK1);
@@ -600,13 +598,13 @@ static int ali_ircc_setup(chipio_t *info)
 	/* Switch to SIR space */
 	FIR2SIR(iobase);
 	
-	net_info_ratelimited("%s, driver loaded (Benjamin Kong)\n",
-			     ALI_IRCC_DRIVER_NAME);
+	MESSAGE("%s, driver loaded (Benjamin Kong)\n", driver_name);
 	
 	/* Enable receive interrupts */ 
 	// outb(UART_IER_RDI, iobase+UART_IER); //benjamin 2000/11/23 01:25PM
 	// Turn on the interrupts in ali_ircc_net_open
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
 	return 0;
 }
@@ -614,7 +612,7 @@ static int ali_ircc_setup(chipio_t *info)
 /*
  * Function ali_ircc_read_dongle_id (int index, info)
  *
- * Try to read dongle identification. This procedure needs to be executed
+ * Try to read dongle indentification. This procedure needs to be executed
  * once after power-on/reset. It also needs to be used whenever you suspect
  * that the user may have plugged/unplugged the IrDA Dongle.
  */
@@ -623,6 +621,7 @@ static int ali_ircc_read_dongle_id (int i, chipio_t *info)
 	int dongle_id, reg;
 	int cfg_base = info->cfg_base;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 		
 	/* Enter Configuration */
 	outb(chips[i].entr1, cfg_base);
@@ -636,12 +635,13 @@ static int ali_ircc_read_dongle_id (int i, chipio_t *info)
 	outb(0xf0, cfg_base);
 	reg = inb(cfg_base+1);	
 	dongle_id = ((reg>>6)&0x02) | ((reg>>5)&0x01);
-	pr_debug("%s(), probing dongle_id=%d, dongle_types=%s\n",
-		 __func__, dongle_id, dongle_types[dongle_id]);
+	IRDA_DEBUG(2, __FUNCTION__ "(), probing dongle_id=%d, dongle_types=%s\n", 
+		dongle_id, dongle_types[dongle_id]);
 	
 	/* Exit configuration */
 	outb(0xbb, cfg_base);
 			
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
 	return dongle_id;
 }
@@ -652,38 +652,44 @@ static int ali_ircc_read_dongle_id (int i, chipio_t *info)
  *    An interrupt from the chip has arrived. Time to do some work
  *
  */
-static irqreturn_t ali_ircc_interrupt(int irq, void *dev_id)
+static void ali_ircc_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
-	struct net_device *dev = dev_id;
+	struct net_device *dev = (struct net_device *) dev_id;
 	struct ali_ircc_cb *self;
-	int ret;
 		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 		
-	self = netdev_priv(dev);
+ 	if (!dev) {
+		WARNING("%s: irq %d for unknown device.\n", driver_name, irq);
+		return;
+	}	
+	
+	self = (struct ali_ircc_cb *) dev->priv;
 	
 	spin_lock(&self->lock);
 	
 	/* Dispatch interrupt handler for the current speed */
 	if (self->io.speed > 115200)
-		ret = ali_ircc_fir_interrupt(self);
+		ali_ircc_fir_interrupt(irq, self, regs);
 	else
-		ret = ali_ircc_sir_interrupt(self);
+		ali_ircc_sir_interrupt(irq, self, regs);	
 		
 	spin_unlock(&self->lock);
 	
-	return ret;
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");		
 }
 /*
- * Function ali_ircc_fir_interrupt(irq, struct ali_ircc_cb *self)
+ * Function ali_ircc_fir_interrupt(irq, struct ali_ircc_cb *self, regs)
  *
  *    Handle MIR/FIR interrupt
  *
  */
-static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
+static void ali_ircc_fir_interrupt(int irq, struct ali_ircc_cb *self, struct pt_regs *regs)
 {
 	__u8 eir, OldMessageCount;
 	int iobase, tmp;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	iobase = self->io.fir_base;
 	
@@ -696,10 +702,10 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
 	//self->ier = inb(iobase+FIR_IER); 		2000/12/1 04:32PM
 	eir = self->InterruptID & self->ier; /* Mask out the interesting ones */ 
 	
-	pr_debug("%s(), self->InterruptID = %x\n", __func__, self->InterruptID);
-	pr_debug("%s(), self->LineStatus = %x\n", __func__, self->LineStatus);
-	pr_debug("%s(), self->ier = %x\n", __func__, self->ier);
-	pr_debug("%s(), eir = %x\n", __func__, eir);
+	IRDA_DEBUG(1, __FUNCTION__ "(), self->InterruptID = %x\n",self->InterruptID);
+	IRDA_DEBUG(1, __FUNCTION__ "(), self->LineStatus = %x\n",self->LineStatus);
+	IRDA_DEBUG(1, __FUNCTION__ "(), self->ier = %x\n",self->ier);
+	IRDA_DEBUG(1, __FUNCTION__ "(), eir = %x\n",eir);
 	
 	/* Disable interrupts */
 	 SetCOMInterrupts(self, FALSE);
@@ -710,8 +716,7 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
 	{		
 		if (self->io.direction == IO_XMIT) /* TX */
 		{
-			pr_debug("%s(), ******* IIR_EOM (Tx) *******\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ "(), ******* IIR_EOM (Tx) *******\n");
 			
 			if(ali_ircc_dma_xmit_complete(self))
 			{
@@ -730,27 +735,23 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
 		}	
 		else /* RX */
 		{
-			pr_debug("%s(), ******* IIR_EOM (Rx) *******\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ "(), ******* IIR_EOM (Rx) *******\n");
 			
 			if(OldMessageCount > ((self->LineStatus+1) & 0x07))
 			{
 				self->rcvFramesOverflow = TRUE;	
-				pr_debug("%s(), ******* self->rcvFramesOverflow = TRUE ********\n",
-					 __func__);
+				IRDA_DEBUG(1, __FUNCTION__ "(), ******* self->rcvFramesOverflow = TRUE ******** \n");
 			}
 						
 			if (ali_ircc_dma_receive_complete(self))
 			{
-				pr_debug("%s(), ******* receive complete ********\n",
-					 __func__);
+				IRDA_DEBUG(1, __FUNCTION__ "(), ******* receive complete ******** \n");
 				
 				self->ier = IER_EOM;				
 			}
 			else
 			{
-				pr_debug("%s(), ******* Not receive complete ********\n",
-					 __func__);
+				IRDA_DEBUG(1, __FUNCTION__ "(), ******* Not receive complete ******** \n");
 				
 				self->ier = IER_EOM | IER_TIMER;								
 			}	
@@ -763,8 +764,7 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
 		if(OldMessageCount > ((self->LineStatus+1) & 0x07))
 		{
 			self->rcvFramesOverflow = TRUE;	
-			pr_debug("%s(), ******* self->rcvFramesOverflow = TRUE *******\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ "(), ******* self->rcvFramesOverflow = TRUE ******* \n");
 		}
 		/* Disable Timer */
 		switch_bank(iobase, BANK1);
@@ -796,7 +796,7 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
 	/* Restore Interrupt */	
 	SetCOMInterrupts(self, TRUE);	
 		
-	return IRQ_RETVAL(eir);
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ---------------\n");
 }
 
 /*
@@ -805,11 +805,12 @@ static irqreturn_t ali_ircc_fir_interrupt(struct ali_ircc_cb *self)
  *    Handle SIR interrupt
  *
  */
-static irqreturn_t ali_ircc_sir_interrupt(struct ali_ircc_cb *self)
+static void ali_ircc_sir_interrupt(int irq, struct ali_ircc_cb *self, struct pt_regs *regs)
 {
 	int iobase;
 	int iir, lsr;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	iobase = self->io.sir_base;
 
@@ -818,13 +819,14 @@ static irqreturn_t ali_ircc_sir_interrupt(struct ali_ircc_cb *self)
 		/* Clear interrupt */
 		lsr = inb(iobase+UART_LSR);
 
-		pr_debug("%s(), iir=%02x, lsr=%02x, iobase=%#x\n",
-			 __func__, iir, lsr, iobase);
+		IRDA_DEBUG(4, __FUNCTION__ 
+			   "(), iir=%02x, lsr=%02x, iobase=%#x\n", 
+			   iir, lsr, iobase);
 
 		switch (iir) 
 		{
 			case UART_IIR_RLSI:
-				pr_debug("%s(), RLSI\n", __func__);
+				IRDA_DEBUG(2, __FUNCTION__ "(), RLSI\n");
 				break;
 			case UART_IIR_RDI:
 				/* Receive interrupt */
@@ -838,15 +840,14 @@ static irqreturn_t ali_ircc_sir_interrupt(struct ali_ircc_cb *self)
 				}				
 				break;
 			default:
-				pr_debug("%s(), unhandled IIR=%#x\n",
-					 __func__, iir);
+				IRDA_DEBUG(0, __FUNCTION__ "(), unhandled IIR=%#x\n", iir);
 				break;
 		} 
 		
 	}
 	
 	
-	return IRQ_RETVAL(iir);
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 
@@ -861,7 +862,8 @@ static void ali_ircc_sir_receive(struct ali_ircc_cb *self)
 	int boguscount = 0;
 	int iobase;
 	
-	IRDA_ASSERT(self != NULL, return;);
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
+	ASSERT(self != NULL, return;);
 
 	iobase = self->io.sir_base;
 
@@ -870,16 +872,17 @@ static void ali_ircc_sir_receive(struct ali_ircc_cb *self)
          * async_unwrap_char will deliver all found frames  
 	 */
 	do {
-		async_unwrap_char(self->netdev, &self->netdev->stats, &self->rx_buff,
+		async_unwrap_char(self->netdev, &self->stats, &self->rx_buff, 
 				  inb(iobase+UART_RX));
 
-		/* Make sure we don't stay here too long */
+		/* Make sure we don't stay here to long */
 		if (boguscount++ > 32) {
-			pr_debug("%s(), breaking!\n", __func__);
+			IRDA_DEBUG(2,__FUNCTION__ "(), breaking!\n");
 			break;
 		}
 	} while (inb(iobase+UART_LSR) & UART_LSR_DR);	
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 /*
@@ -894,8 +897,9 @@ static void ali_ircc_sir_write_wakeup(struct ali_ircc_cb *self)
 	int actual = 0;
 	int iobase;	
 
-	IRDA_ASSERT(self != NULL, return;);
+	ASSERT(self != NULL, return;);
 
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	iobase = self->io.sir_base;
 
@@ -914,18 +918,16 @@ static void ali_ircc_sir_write_wakeup(struct ali_ircc_cb *self)
 		{
 			/* We must wait until all data are gone */
 			while(!(inb(iobase+UART_LSR) & UART_LSR_TEMT))
-				pr_debug("%s(), UART_LSR_THRE\n", __func__);
+				IRDA_DEBUG(1, __FUNCTION__ "(), UART_LSR_THRE\n");
 			
-			pr_debug("%s(), Changing speed! self->new_speed = %d\n",
-				 __func__, self->new_speed);
+			IRDA_DEBUG(1, __FUNCTION__ "(), Changing speed! self->new_speed = %d\n", self->new_speed);
 			ali_ircc_change_speed(self, self->new_speed);
 			self->new_speed = 0;			
 			
 			// benjamin 2000/11/10 06:32PM
 			if (self->io.speed > 115200)
 			{
-				pr_debug("%s(), ali_ircc_change_speed from UART_LSR_TEMT\n",
-					 __func__);
+				IRDA_DEBUG(2, __FUNCTION__ "(), ali_ircc_change_speed from UART_LSR_TEMT \n");				
 					
 				self->ier = IER_EOM;
 				// SetCOMInterrupts(self, TRUE);							
@@ -937,12 +939,13 @@ static void ali_ircc_sir_write_wakeup(struct ali_ircc_cb *self)
 			netif_wake_queue(self->netdev);	
 		}
 			
-		self->netdev->stats.tx_packets++;
+		self->stats.tx_packets++;
 		
 		/* Turn on receive interrupts */
 		outb(UART_IER_RDI, iobase+UART_IER);
 	}
 		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud)
@@ -950,12 +953,10 @@ static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud)
 	struct net_device *dev = self->netdev;
 	int iobase;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	pr_debug("%s(), setting speed = %d\n", __func__, baud);
+	IRDA_DEBUG(2, __FUNCTION__ "(), setting speed = %d \n", baud);
 	
-	/* This function *must* be called with irq off and spin-lock.
-	 * - Jean II */
-
 	iobase = self->io.fir_base;
 	
 	SetCOMInterrupts(self, FALSE); // 2000/11/24 11:43AM
@@ -968,12 +969,12 @@ static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud)
 		ali_ircc_fir_change_speed(self, baud);			
 		
 		/* Install FIR xmit handler*/
-		dev->netdev_ops = &ali_ircc_fir_ops;
+		dev->hard_start_xmit = ali_ircc_fir_hard_xmit;		
 				
 		/* Enable Interuupt */
 		self->ier = IER_EOM; // benjamin 2000/11/20 07:24PM					
 				
-		/* Be ready for incoming frames */
+		/* Be ready for incomming frames */
 		ali_ircc_dma_receive(self);	// benajmin 2000/11/8 07:46PM not complete
 	}	
 	/* Go to SIR Speed */
@@ -982,7 +983,7 @@ static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud)
 		ali_ircc_sir_change_speed(self, baud);
 				
 		/* Install SIR xmit handler*/
-		dev->netdev_ops = &ali_ircc_sir_ops;
+		dev->hard_start_xmit = ali_ircc_sir_hard_xmit;
 	}
 	
 		
@@ -990,23 +991,24 @@ static void ali_ircc_change_speed(struct ali_ircc_cb *self, __u32 baud)
 		
 	netif_wake_queue(self->netdev);	
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 static void ali_ircc_fir_change_speed(struct ali_ircc_cb *priv, __u32 baud)
 {
 		
 	int iobase; 
-	struct ali_ircc_cb *self = priv;
+	struct ali_ircc_cb *self = (struct ali_ircc_cb *) priv;
 	struct net_device *dev;
 
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 		
-	IRDA_ASSERT(self != NULL, return;);
+	ASSERT(self != NULL, return;);
 
 	dev = self->netdev;
 	iobase = self->io.fir_base;
 	
-	pr_debug("%s(), self->io.speed = %d, change to speed = %d\n",
-		 __func__, self->io.speed, baud);
+	IRDA_DEBUG(1, __FUNCTION__ "(), self->io.speed = %d, change to speed = %d\n",self->io.speed,baud);
 	
 	/* Come from SIR speed */
 	if(self->io.speed <=115200)
@@ -1020,6 +1022,7 @@ static void ali_ircc_fir_change_speed(struct ali_ircc_cb *priv, __u32 baud)
 	// Set Dongle Speed mode
 	ali_ircc_change_dongle_speed(self, baud);
 		
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 /*
@@ -1030,16 +1033,18 @@ static void ali_ircc_fir_change_speed(struct ali_ircc_cb *priv, __u32 baud)
  */
 static void ali_ircc_sir_change_speed(struct ali_ircc_cb *priv, __u32 speed)
 {
-	struct ali_ircc_cb *self = priv;
+	struct ali_ircc_cb *self = (struct ali_ircc_cb *) priv;
+	unsigned long flags;
 	int iobase; 
 	int fcr;    /* FIFO control reg */
 	int lcr;    /* Line control reg */
 	int divisor;
 
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	pr_debug("%s(), Setting speed to: %d\n", __func__, speed);
+	IRDA_DEBUG(1, __FUNCTION__ "(), Setting speed to: %d\n", speed);
 
-	IRDA_ASSERT(self != NULL, return;);
+	ASSERT(self != NULL, return;);
 
 	iobase = self->io.sir_base;
 	
@@ -1059,6 +1064,8 @@ static void ali_ircc_sir_change_speed(struct ali_ircc_cb *priv, __u32 speed)
 		
 	/* Update accounting for new speed */
 	self->io.speed = speed;
+
+	spin_lock_irqsave(&self->lock, flags);
 
 	divisor = 115200/speed;
 	
@@ -1083,26 +1090,32 @@ static void ali_ircc_sir_change_speed(struct ali_ircc_cb *priv, __u32 speed)
 	outb(lcr,		  iobase+UART_LCR); /* Set 8N1	*/
 	outb(fcr,		  iobase+UART_FCR); /* Enable FIFO's */
 
-	/* without this, the connection will be broken after come back from FIR speed,
+	/* without this, the conection will be broken after come back from FIR speed,
 	   but with this, the SIR connection is harder to established */
 	outb((UART_MCR_DTR | UART_MCR_RTS | UART_MCR_OUT2), iobase+UART_MCR);
+	
+	spin_unlock_irqrestore(&self->lock, flags);
+	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 static void ali_ircc_change_dongle_speed(struct ali_ircc_cb *priv, int speed)
 {
 	
-	struct ali_ircc_cb *self = priv;
+	struct ali_ircc_cb *self = (struct ali_ircc_cb *) priv;
 	int iobase,dongle_id;
+	unsigned long flags;
 	int tmp = 0;
 			
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");	
 	
 	iobase = self->io.fir_base; 	/* or iobase = self->io.sir_base; */
 	dongle_id = self->io.dongle_id;
 	
-	/* We are already locked, no need to do it again */
+	save_flags(flags);
+	cli();
 		
-	pr_debug("%s(), Set Speed for %s , Speed = %d\n",
-		 __func__, dongle_types[dongle_id], speed);
+	IRDA_DEBUG(1, __FUNCTION__ "(), Set Speed for %s , Speed = %d\n", dongle_types[dongle_id], speed);		
 	
 	switch_bank(iobase, BANK2);
 	tmp = inb(iobase+FIR_IRDA_CR);
@@ -1266,6 +1279,9 @@ static void ali_ircc_change_dongle_speed(struct ali_ircc_cb *priv, int speed)
 			
 	switch_bank(iobase, BANK0);
 	
+	restore_flags(flags);
+		
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");		
 }
 
 /*
@@ -1278,10 +1294,11 @@ static int ali_ircc_sir_write(int iobase, int fifo_size, __u8 *buf, int len)
 {
 	int actual = 0;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 		
 	/* Tx FIFO should be empty! */
 	if (!(inb(iobase+UART_LSR) & UART_LSR_THRE)) {
-		pr_debug("%s(), failed, fifo not empty!\n", __func__);
+		IRDA_DEBUG(0, __FUNCTION__ "(), failed, fifo not empty!\n");
 		return 0;
 	}
         
@@ -1293,7 +1310,28 @@ static int ali_ircc_sir_write(int iobase, int fifo_size, __u8 *buf, int len)
 		actual++;
 	}
 	
+        IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	return actual;
+}
+
+/*
+ * Function ali_ircc_net_init (dev)
+ *
+ *    Initialize network device
+ *
+ */
+static int ali_ircc_net_init(struct net_device *dev)
+{
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
+	
+	/* Setup to be a normal IrDA network device driver */
+	irda_device_setup(dev);
+
+	/* Insert overrides below this line! */
+
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
+	
+	return 0;
 }
 
 /*
@@ -1308,20 +1346,21 @@ static int ali_ircc_net_open(struct net_device *dev)
 	int iobase;
 	char hwname[32];
 		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	IRDA_ASSERT(dev != NULL, return -1;);
+	ASSERT(dev != NULL, return -1;);
 	
-	self = netdev_priv(dev);
+	self = (struct ali_ircc_cb *) dev->priv;
 	
-	IRDA_ASSERT(self != NULL, return 0;);
+	ASSERT(self != NULL, return 0;);
 	
 	iobase = self->io.fir_base;
 	
 	/* Request IRQ and install Interrupt Handler */
 	if (request_irq(self->io.irq, ali_ircc_interrupt, 0, dev->name, dev)) 
 	{
-		net_warn_ratelimited("%s, unable to allocate irq=%d\n",
-				     ALI_IRCC_DRIVER_NAME, self->io.irq);
+		WARNING("%s, unable to allocate irq=%d\n", driver_name, 
+			self->io.irq);
 		return -EAGAIN;
 	}
 	
@@ -1330,14 +1369,14 @@ static int ali_ircc_net_open(struct net_device *dev)
 	 * failure.
 	 */
 	if (request_dma(self->io.dma, dev->name)) {
-		net_warn_ratelimited("%s, unable to allocate dma=%d\n",
-				     ALI_IRCC_DRIVER_NAME, self->io.dma);
-		free_irq(self->io.irq, dev);
+		WARNING("%s, unable to allocate dma=%d\n", driver_name, 
+			self->io.dma);
+		free_irq(self->io.irq, self);
 		return -EAGAIN;
 	}
 	
 	/* Turn on interrups */
-	outb(UART_IER_RDI , iobase+UART_IER);
+	outb(UART_IER_RLSI | UART_IER_RDI |UART_IER_THRI, iobase+UART_IER);
 
 	/* Ready to play! */
 	netif_start_queue(dev); //benjamin by irport
@@ -1351,6 +1390,9 @@ static int ali_ircc_net_open(struct net_device *dev)
 	 */
 	self->irlap = irlap_open(dev, &self->qos, hwname);
 		
+	MOD_INC_USE_COUNT;
+
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
 	return 0;
 }
@@ -1367,11 +1409,12 @@ static int ali_ircc_net_close(struct net_device *dev)
 	struct ali_ircc_cb *self;
 	//int iobase;
 			
+	IRDA_DEBUG(4, __FUNCTION__ "(), ---------------- Start ----------------\n");
 		
-	IRDA_ASSERT(dev != NULL, return -1;);
+	ASSERT(dev != NULL, return -1;);
 
-	self = netdev_priv(dev);
-	IRDA_ASSERT(self != NULL, return 0;);
+	self = (struct ali_ircc_cb *) dev->priv;
+	ASSERT(self != NULL, return 0;);
 
 	/* Stop device */
 	netif_stop_queue(dev);
@@ -1389,6 +1432,9 @@ static int ali_ircc_net_close(struct net_device *dev)
 	free_irq(self->io.irq, dev);
 	free_dma(self->io.dma);
 
+	MOD_DEC_USE_COUNT;
+
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
 	return 0;
 }
@@ -1399,8 +1445,7 @@ static int ali_ircc_net_close(struct net_device *dev)
  *    Transmit the frame
  *
  */
-static netdev_tx_t ali_ircc_fir_hard_xmit(struct sk_buff *skb,
-						struct net_device *dev)
+static int ali_ircc_fir_hard_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ali_ircc_cb *self;
 	unsigned long flags;
@@ -1408,42 +1453,37 @@ static netdev_tx_t ali_ircc_fir_hard_xmit(struct sk_buff *skb,
 	__u32 speed;
 	int mtt, diff;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start -----------------\n");	
 	
-	self = netdev_priv(dev);
+	self = (struct ali_ircc_cb *) dev->priv;
 	iobase = self->io.fir_base;
 
 	netif_stop_queue(dev);
 	
-	/* Make sure tests *& speed change are atomic */
-	spin_lock_irqsave(&self->lock, flags);
-	
-	/* Note : you should make sure that speed changes are not going
-	 * to corrupt any outgoing frame. Look at nsc-ircc for the gory
-	 * details - Jean II */
-
 	/* Check if we need to change the speed */
 	speed = irda_get_next_speed(skb);
 	if ((speed != self->io.speed) && (speed != -1)) {
 		/* Check for empty frame */
 		if (!skb->len) {
 			ali_ircc_change_speed(self, speed); 
-			netif_trans_update(dev);
-			spin_unlock_irqrestore(&self->lock, flags);
 			dev_kfree_skb(skb);
-			return NETDEV_TX_OK;
+			return 0;
 		} else
 			self->new_speed = speed;
 	}
 
+	spin_lock_irqsave(&self->lock, flags);
+	
 	/* Register and copy this frame to DMA memory */
 	self->tx_fifo.queue[self->tx_fifo.free].start = self->tx_fifo.tail;
 	self->tx_fifo.queue[self->tx_fifo.free].len = skb->len;
 	self->tx_fifo.tail += skb->len;
 
-	dev->stats.tx_bytes += skb->len;
+	self->stats.tx_bytes += skb->len;
 
-	skb_copy_from_linear_data(skb, self->tx_fifo.queue[self->tx_fifo.free].start,
-		      skb->len);
+	memcpy(self->tx_fifo.queue[self->tx_fifo.free].start, skb->data, 
+	       skb->len);
+	
 	self->tx_fifo.len++;
 	self->tx_fifo.free++;
 
@@ -1456,12 +1496,16 @@ static netdev_tx_t ali_ircc_fir_hard_xmit(struct sk_buff *skb,
 		if (mtt) 
 		{
 			/* Check how much time we have used already */
-			diff = ktime_us_delta(ktime_get(), self->stamp);
+			get_fast_time(&self->now);
+			
+			diff = self->now.tv_usec - self->stamp.tv_usec;
 			/* self->stamp is set from ali_ircc_dma_receive_complete() */
 							
-			pr_debug("%s(), ******* diff = %d *******\n",
-				 __func__, diff);
-
+			IRDA_DEBUG(1, __FUNCTION__ "(), ******* diff = %d ******* \n", diff);	
+			
+			if (diff < 0) 
+				diff += 1000000;
+			
 			/* Check if the mtt is larger than the time we have
 			 * already used by all the protocol processing
 			 */
@@ -1479,8 +1523,7 @@ static netdev_tx_t ali_ircc_fir_hard_xmit(struct sk_buff *skb,
 					/* Adjust for timer resolution */
 					mtt = (mtt+250) / 500; 	/* 4 discard, 5 get advanced, Let's round off */
 					
-					pr_debug("%s(), ************** mtt = %d ***********\n",
-						 __func__, mtt);
+					IRDA_DEBUG(1, __FUNCTION__ "(), ************** mtt = %d ***********\n", mtt);	
 					
 					/* Setup timer */
 					if (mtt == 1) /* 500 us */
@@ -1533,11 +1576,11 @@ static netdev_tx_t ali_ircc_fir_hard_xmit(struct sk_buff *skb,
 	/* Restore bank register */
 	switch_bank(iobase, BANK0);
 
-	netif_trans_update(dev);
 	spin_unlock_irqrestore(&self->lock, flags);
 	dev_kfree_skb(skb);
 
-	return NETDEV_TX_OK;	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
+	return 0;	
 }
 
 
@@ -1547,6 +1590,7 @@ static void ali_ircc_dma_xmit(struct ali_ircc_cb *self)
 	unsigned char FIFO_OPTI, Hi, Lo;
 	
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start -----------------\n");	
 	
 	iobase = self->io.fir_base;
 	
@@ -1563,11 +1607,10 @@ static void ali_ircc_dma_xmit(struct ali_ircc_cb *self)
 	
 	self->io.direction = IO_XMIT;
 	
-	irda_setup_dma(self->io.dma, 
-		       ((u8 *)self->tx_fifo.queue[self->tx_fifo.ptr].start -
-			self->tx_buff.head) + self->tx_buff_dma,
-		       self->tx_fifo.queue[self->tx_fifo.ptr].len, 
-		       DMA_TX_MODE);
+	setup_dma(self->io.dma, 
+		  self->tx_fifo.queue[self->tx_fifo.ptr].start, 
+		  self->tx_fifo.queue[self->tx_fifo.ptr].len, 
+		  DMA_TX_MODE);
 		
 	/* Reset Tx FIFO */
 	switch_bank(iobase, BANK0);
@@ -1597,8 +1640,7 @@ static void ali_ircc_dma_xmit(struct ali_ircc_cb *self)
 	tmp = inb(iobase+FIR_LCR_B);
 	tmp &= ~0x20; // Disable SIP
 	outb(((unsigned char)(tmp & 0x3f) | LCR_B_TX_MODE) & ~LCR_B_BW, iobase+FIR_LCR_B);
-	pr_debug("%s(), *** Change to TX mode: FIR_LCR_B = 0x%x ***\n",
-		 __func__, inb(iobase + FIR_LCR_B));
+	IRDA_DEBUG(1, __FUNCTION__ "(), ******* Change to TX mode: FIR_LCR_B = 0x%x ******* \n", inb(iobase+FIR_LCR_B));
 	
 	outb(0, iobase+FIR_LSR);
 			
@@ -1608,6 +1650,7 @@ static void ali_ircc_dma_xmit(struct ali_ircc_cb *self)
 	
 	switch_bank(iobase, BANK0); 
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");
 }
 
 static int  ali_ircc_dma_xmit_complete(struct ali_ircc_cb *self)
@@ -1615,6 +1658,7 @@ static int  ali_ircc_dma_xmit_complete(struct ali_ircc_cb *self)
 	int iobase;
 	int ret = TRUE;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start -----------------\n");	
 	
 	iobase = self->io.fir_base;
 	
@@ -1627,14 +1671,13 @@ static int  ali_ircc_dma_xmit_complete(struct ali_ircc_cb *self)
 	if((inb(iobase+FIR_LSR) & LSR_FRAME_ABORT) == LSR_FRAME_ABORT)
 	
 	{
-		net_err_ratelimited("%s(), ********* LSR_FRAME_ABORT *********\n",
-				    __func__);
-		self->netdev->stats.tx_errors++;
-		self->netdev->stats.tx_fifo_errors++;
+		ERROR(__FUNCTION__ "(), ********* LSR_FRAME_ABORT *********\n");	
+		self->stats.tx_errors++;
+		self->stats.tx_fifo_errors++;		
 	}
 	else 
 	{
-		self->netdev->stats.tx_packets++;
+		self->stats.tx_packets++;
 	}
 
 	/* Check if we need to change the speed */
@@ -1671,6 +1714,7 @@ static int  ali_ircc_dma_xmit_complete(struct ali_ircc_cb *self)
 		
 	switch_bank(iobase, BANK0); 
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	return ret;
 }
 
@@ -1685,6 +1729,7 @@ static int ali_ircc_dma_receive(struct ali_ircc_cb *self)
 {
 	int iobase, tmp;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start -----------------\n");	
 	
 	iobase = self->io.fir_base;
 	
@@ -1715,15 +1760,14 @@ static int ali_ircc_dma_receive(struct ali_ircc_cb *self)
 	self->st_fifo.len = self->st_fifo.pending_bytes = 0;
 	self->st_fifo.tail = self->st_fifo.head = 0;
 		
-	irda_setup_dma(self->io.dma, self->rx_buff_dma, self->rx_buff.truesize,
-		       DMA_RX_MODE);
+	setup_dma(self->io.dma, self->rx_buff.data, self->rx_buff.truesize, 
+		  DMA_RX_MODE);	
 	 
 	/* Set Receive Mode,Brick Wall */
 	//switch_bank(iobase, BANK0);
 	tmp = inb(iobase+FIR_LCR_B);
 	outb((unsigned char)(tmp &0x3f) | LCR_B_RX_MODE | LCR_B_BW , iobase + FIR_LCR_B); // 2000/12/1 05:16PM
-	pr_debug("%s(), *** Change To RX mode: FIR_LCR_B = 0x%x ***\n",
-		 __func__, inb(iobase + FIR_LCR_B));
+	IRDA_DEBUG(1, __FUNCTION__ "(), *** Change To RX mode: FIR_LCR_B = 0x%x *** \n", inb(iobase+FIR_LCR_B));
 			
 	/* Set Rx Threshold */
 	switch_bank(iobase, BANK1);
@@ -1735,6 +1779,7 @@ static int ali_ircc_dma_receive(struct ali_ircc_cb *self)
 	outb(CR_DMA_EN | CR_DMA_BURST, iobase+FIR_CR);
 				
 	switch_bank(iobase, BANK0); 
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	return 0;
 }
 
@@ -1745,6 +1790,8 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 	__u8 status, MessageCount;
 	int len, i, iobase, val;	
 
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start -----------------\n");	
+
 	st_fifo = &self->st_fifo;		
 	iobase = self->io.fir_base;	
 		
@@ -1752,7 +1799,7 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 	MessageCount = inb(iobase+ FIR_LSR)&0x07;
 	
 	if (MessageCount > 0)	
-		pr_debug("%s(), Message count = %d\n", __func__, MessageCount);
+		IRDA_DEBUG(0, __FUNCTION__ "(), Messsage count = %d,\n", MessageCount);	
 		
 	for (i=0; i<=MessageCount; i++)
 	{
@@ -1765,11 +1812,11 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 		len = len << 8; 
 		len |= inb(iobase+FIR_RX_DSR_LO);
 		
-		pr_debug("%s(), RX Length = 0x%.2x,\n", __func__ , len);
-		pr_debug("%s(), RX Status = 0x%.2x,\n", __func__ , status);
+		IRDA_DEBUG(1, __FUNCTION__ "(), RX Length = 0x%.2x,\n", len);	
+		IRDA_DEBUG(1, __FUNCTION__ "(), RX Status = 0x%.2x,\n", status);
 		
 		if (st_fifo->tail >= MAX_RX_WINDOW) {
-			pr_debug("%s(), window is full!\n", __func__);
+			IRDA_DEBUG(0, __FUNCTION__ "(), window is full!\n");
 			continue;
 		}
 			
@@ -1792,45 +1839,39 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 		/* Check for errors */
 		if ((status & 0xd8) || self->rcvFramesOverflow || (len==0)) 		
 		{
-			pr_debug("%s(), ************* RX Errors ************\n",
-				 __func__);
+			IRDA_DEBUG(0,__FUNCTION__ "(), ************* RX Errors ************ \n");	
 			
 			/* Skip frame */
-			self->netdev->stats.rx_errors++;
+			self->stats.rx_errors++;
 			
 			self->rx_buff.data += len;
 			
 			if (status & LSR_FIFO_UR) 
 			{
-				self->netdev->stats.rx_frame_errors++;
-				pr_debug("%s(), ************* FIFO Errors ************\n",
-					 __func__);
+				self->stats.rx_frame_errors++;
+				IRDA_DEBUG(0,__FUNCTION__ "(), ************* FIFO Errors ************ \n");
 			}	
 			if (status & LSR_FRAME_ERROR)
 			{
-				self->netdev->stats.rx_frame_errors++;
-				pr_debug("%s(), ************* FRAME Errors ************\n",
-					 __func__);
+				self->stats.rx_frame_errors++;
+				IRDA_DEBUG(0,__FUNCTION__ "(), ************* FRAME Errors ************ \n");
 			}
 							
 			if (status & LSR_CRC_ERROR) 
 			{
-				self->netdev->stats.rx_crc_errors++;
-				pr_debug("%s(), ************* CRC Errors ************\n",
-					 __func__);
+				self->stats.rx_crc_errors++;
+				IRDA_DEBUG(0,__FUNCTION__ "(), ************* CRC Errors ************ \n");
 			}
 			
 			if(self->rcvFramesOverflow)
 			{
-				self->netdev->stats.rx_frame_errors++;
-				pr_debug("%s(), ************* Overran DMA buffer ************\n",
-					 __func__);
+				self->stats.rx_frame_errors++;
+				IRDA_DEBUG(0,__FUNCTION__ "(), ************* Overran DMA buffer ************ \n");								
 			}
 			if(len == 0)
 			{
-				self->netdev->stats.rx_frame_errors++;
-				pr_debug("%s(), ********** Receive Frame Size = 0 *********\n",
-					 __func__);
+				self->stats.rx_frame_errors++;
+				IRDA_DEBUG(0,__FUNCTION__ "(), ********** Receive Frame Size = 0 ********* \n");
 			}
 		}	 
 		else 
@@ -1842,8 +1883,7 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 				val = inb(iobase+FIR_BSR);	
 				if ((val& BSR_FIFO_NOT_EMPTY)== 0x80) 
 				{
-					pr_debug("%s(), ************* BSR_FIFO_NOT_EMPTY ************\n",
-						 __func__);
+					IRDA_DEBUG(0, __FUNCTION__ "(), ************* BSR_FIFO_NOT_EMPTY ************ \n");
 					
 					/* Put this entry back in fifo */
 					st_fifo->head--;
@@ -1873,12 +1913,14 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 			 * reduce the min turn time a bit since we will know
 			 * how much time we have used for protocol processing
 			 */
-			self->stamp = ktime_get();
+			get_fast_time(&self->stamp);
 
 			skb = dev_alloc_skb(len+1);
 			if (skb == NULL)  
 			{
-				self->netdev->stats.rx_dropped++;
+				WARNING(__FUNCTION__ "(), memory squeeze, "
+					"dropping frame.\n");
+				self->stats.rx_dropped++;
 
 				return FALSE;
 			}
@@ -1888,15 +1930,15 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 			
 			/* Copy frame without CRC, CRC is removed by hardware*/
 			skb_put(skb, len);
-			skb_copy_to_linear_data(skb, self->rx_buff.data, len);
+			memcpy(skb->data, self->rx_buff.data, len);
 
 			/* Move to next frame */
 			self->rx_buff.data += len;
-			self->netdev->stats.rx_bytes += len;
-			self->netdev->stats.rx_packets++;
+			self->stats.rx_bytes += len;
+			self->stats.rx_packets++;
 
 			skb->dev = self->netdev;
-			skb_reset_mac_header(skb);
+			skb->mac.raw  = skb->data;
 			skb->protocol = htons(ETH_P_IRDA);
 			netif_rx(skb);
 		}
@@ -1904,6 +1946,7 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
 	
 	switch_bank(iobase, BANK0);	
 		
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	return TRUE;
 }
 
@@ -1915,44 +1958,37 @@ static int  ali_ircc_dma_receive_complete(struct ali_ircc_cb *self)
  *    Transmit the frame!
  *
  */
-static netdev_tx_t ali_ircc_sir_hard_xmit(struct sk_buff *skb,
-						struct net_device *dev)
+static int ali_ircc_sir_hard_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ali_ircc_cb *self;
 	unsigned long flags;
 	int iobase;
 	__u32 speed;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	IRDA_ASSERT(dev != NULL, return NETDEV_TX_OK;);
+	ASSERT(dev != NULL, return 0;);
 	
-	self = netdev_priv(dev);
-	IRDA_ASSERT(self != NULL, return NETDEV_TX_OK;);
+	self = (struct ali_ircc_cb *) dev->priv;
+	ASSERT(self != NULL, return 0;);
 
 	iobase = self->io.sir_base;
 
 	netif_stop_queue(dev);
 	
-	/* Make sure tests *& speed change are atomic */
-	spin_lock_irqsave(&self->lock, flags);
-
-	/* Note : you should make sure that speed changes are not going
-	 * to corrupt any outgoing frame. Look at nsc-ircc for the gory
-	 * details - Jean II */
-
 	/* Check if we need to change the speed */
 	speed = irda_get_next_speed(skb);
 	if ((speed != self->io.speed) && (speed != -1)) {
 		/* Check for empty frame */
 		if (!skb->len) {
 			ali_ircc_change_speed(self, speed); 
-			netif_trans_update(dev);
-			spin_unlock_irqrestore(&self->lock, flags);
 			dev_kfree_skb(skb);
-			return NETDEV_TX_OK;
+			return 0;
 		} else
 			self->new_speed = speed;
 	}
+
+	spin_lock_irqsave(&self->lock, flags);
 
 	/* Init tx buffer */
 	self->tx_buff.data = self->tx_buff.head;
@@ -1961,18 +1997,18 @@ static netdev_tx_t ali_ircc_sir_hard_xmit(struct sk_buff *skb,
 	self->tx_buff.len = async_wrap_skb(skb, self->tx_buff.data, 
 					   self->tx_buff.truesize);
 	
-	self->netdev->stats.tx_bytes += self->tx_buff.len;
+	self->stats.tx_bytes += self->tx_buff.len;
 
 	/* Turn on transmit finished interrupt. Will fire immediately!  */
 	outb(UART_IER_THRI, iobase+UART_IER); 
 
-	netif_trans_update(dev);
 	spin_unlock_irqrestore(&self->lock, flags);
 
 	dev_kfree_skb(skb);
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
-	return NETDEV_TX_OK;	
+	return 0;	
 }
 
 
@@ -1989,18 +2025,23 @@ static int ali_ircc_net_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	unsigned long flags;
 	int ret = 0;
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	IRDA_ASSERT(dev != NULL, return -1;);
+	ASSERT(dev != NULL, return -1;);
 
-	self = netdev_priv(dev);
+	self = dev->priv;
 
-	IRDA_ASSERT(self != NULL, return -1;);
+	ASSERT(self != NULL, return -1;);
 
-	pr_debug("%s(), %s, (cmd=0x%X)\n", __func__ , dev->name, cmd);
+	IRDA_DEBUG(2, __FUNCTION__ "(), %s, (cmd=0x%X)\n", dev->name, cmd);
+	
+	/* Disable interrupts & save flags */
+	save_flags(flags);
+	cli();	
 	
 	switch (cmd) {
 	case SIOCSBANDWIDTH: /* Set bandwidth */
-		pr_debug("%s(), SIOCSBANDWIDTH\n", __func__);
+		IRDA_DEBUG(1, __FUNCTION__ "(), SIOCSBANDWIDTH\n");
 		/*
 		 * This function will also be used by IrLAP to change the
 		 * speed, so we still must allow for speed change within
@@ -2009,25 +2050,25 @@ static int ali_ircc_net_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		if (!in_interrupt() && !capable(CAP_NET_ADMIN))
 			return -EPERM;
 		
-		spin_lock_irqsave(&self->lock, flags);
 		ali_ircc_change_speed(self, irq->ifr_baudrate);		
-		spin_unlock_irqrestore(&self->lock, flags);
 		break;
 	case SIOCSMEDIABUSY: /* Set media busy */
-		pr_debug("%s(), SIOCSMEDIABUSY\n", __func__);
+		IRDA_DEBUG(1, __FUNCTION__ "(), SIOCSMEDIABUSY\n");
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
 		irda_device_set_media_busy(self->netdev, TRUE);
 		break;
 	case SIOCGRECEIVING: /* Check if we are receiving right now */
-		pr_debug("%s(), SIOCGRECEIVING\n", __func__);
-		/* This is protected */
+		IRDA_DEBUG(2, __FUNCTION__ "(), SIOCGRECEIVING\n");
 		irq->ifr_receiving = ali_ircc_is_receiving(self);
 		break;
 	default:
 		ret = -EOPNOTSUPP;
 	}
 	
+	restore_flags(flags);
+	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 	
 	return ret;
 }
@@ -2044,8 +2085,9 @@ static int ali_ircc_is_receiving(struct ali_ircc_cb *self)
 	int status = FALSE;
 	int iobase;		
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start -----------------\n");
 	
-	IRDA_ASSERT(self != NULL, return FALSE;);
+	ASSERT(self != NULL, return FALSE;);
 
 	spin_lock_irqsave(&self->lock, flags);
 
@@ -2057,8 +2099,7 @@ static int ali_ircc_is_receiving(struct ali_ircc_cb *self)
 		if((inb(iobase+FIR_FIFO_FR) & 0x3f) != 0) 		
 		{
 			/* We are receiving something */
-			pr_debug("%s(), We are receiving something\n",
-				 __func__);
+			IRDA_DEBUG(1, __FUNCTION__ "(), We are receiving something\n");
 			status = TRUE;
 		}
 		switch_bank(iobase, BANK0);		
@@ -2070,41 +2111,76 @@ static int ali_ircc_is_receiving(struct ali_ircc_cb *self)
 	
 	spin_unlock_irqrestore(&self->lock, flags);
 	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");
 	
 	return status;
 }
 
-static int ali_ircc_suspend(struct platform_device *dev, pm_message_t state)
+static struct net_device_stats *ali_ircc_net_get_stats(struct net_device *dev)
 {
-	struct ali_ircc_cb *self = platform_get_drvdata(dev);
+	struct ali_ircc_cb *self = (struct ali_ircc_cb *) dev->priv;
 	
-	net_info_ratelimited("%s, Suspending\n", ALI_IRCC_DRIVER_NAME);
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
+		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
+	
+	return &self->stats;
+}
+
+static void ali_ircc_suspend(struct ali_ircc_cb *self)
+{
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
+	
+	MESSAGE("%s, Suspending\n", driver_name);
 
 	if (self->io.suspended)
-		return 0;
+		return;
 
 	ali_ircc_net_close(self->netdev);
 
 	self->io.suspended = 1;
 	
-	return 0;
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
-static int ali_ircc_resume(struct platform_device *dev)
+static void ali_ircc_wakeup(struct ali_ircc_cb *self)
 {
-	struct ali_ircc_cb *self = platform_get_drvdata(dev);
+	IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
 	if (!self->io.suspended)
-		return 0;
+		return;
 	
 	ali_ircc_net_open(self->netdev);
 	
-	net_info_ratelimited("%s, Waking up\n", ALI_IRCC_DRIVER_NAME);
+	MESSAGE("%s, Waking up\n", driver_name);
 
 	self->io.suspended = 0;
+	
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
+}
 
+static int ali_ircc_pmproc(struct pm_dev *dev, pm_request_t rqst, void *data)
+{
+        struct ali_ircc_cb *self = (struct ali_ircc_cb*) dev->data;
+        
+        IRDA_DEBUG(2, __FUNCTION__ "(), ---------------- Start ----------------\n");
+	
+        if (self) {
+                switch (rqst) {
+                case PM_SUSPEND:
+                        ali_ircc_suspend(self);
+                        break;
+                case PM_RESUME:
+                        ali_ircc_wakeup(self);
+                        break;
+                }
+        }
+        
+        IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
+        
 	return 0;
 }
+
 
 /* ALi Chip Function */
 
@@ -2115,8 +2191,7 @@ static void SetCOMInterrupts(struct ali_ircc_cb *self , unsigned char enable)
 	
 	int iobase = self->io.fir_base; /* or sir_base */
 
-	pr_debug("%s(), -------- Start -------- ( Enable = %d )\n",
-		 __func__, enable);
+	IRDA_DEBUG(2, __FUNCTION__ "(), -------- Start -------- ( Enable = %d )\n", enable);	
 	
 	/* Enable the interrupt which we wish to */
 	if (enable){
@@ -2157,20 +2232,25 @@ static void SetCOMInterrupts(struct ali_ircc_cb *self , unsigned char enable)
 	else
 		outb(newMask, iobase+UART_IER);
 		
+	IRDA_DEBUG(2, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 static void SIR2FIR(int iobase)
 {
 	//unsigned char tmp;
+	unsigned long flags;
 		
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	/* Already protected (change_speed() or setup()), no need to lock.
-	 * Jean II */
+	save_flags(flags);
+	cli();
 	
 	outb(0x28, iobase+UART_MCR);
 	outb(0x68, iobase+UART_MCR);
 	outb(0x88, iobase+UART_MCR);		
 	
+	restore_flags(flags);
+		
 	outb(0x60, iobase+FIR_MCR); 	/*  Master Reset */
 	outb(0x20, iobase+FIR_MCR); 	/*  Master Interrupt Enable */
 	
@@ -2178,15 +2258,18 @@ static void SIR2FIR(int iobase)
 	//tmp |= 0x20;
 	//outb(tmp, iobase+FIR_LCR_B);	
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");	
 }
 
 static void FIR2SIR(int iobase)
 {
 	unsigned char val;
+	unsigned long flags;
 	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ---------------- Start ----------------\n");
 	
-	/* Already protected (change_speed() or setup()), no need to lock.
-	 * Jean II */
+	save_flags(flags);
+	cli();
 	
 	outb(0x20, iobase+FIR_MCR); 	/* IRQ to low */
 	outb(0x00, iobase+UART_IER); 	
@@ -2199,20 +2282,31 @@ static void FIR2SIR(int iobase)
 	val = inb(iobase+UART_LSR);
 	val = inb(iobase+UART_MSR);
 	
+	restore_flags(flags);
+	
+	IRDA_DEBUG(1, __FUNCTION__ "(), ----------------- End ------------------\n");
 }
 
+#ifdef MODULE
 MODULE_AUTHOR("Benjamin Kong <benjamin_kong@ali.com.tw>");
 MODULE_DESCRIPTION("ALi FIR Controller Driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:" ALI_IRCC_DRIVER_NAME);
 
 
-module_param_array(io, int, NULL, 0);
+MODULE_PARM(io,  "1-4i");
 MODULE_PARM_DESC(io, "Base I/O addresses");
-module_param_array(irq, int, NULL, 0);
+MODULE_PARM(irq, "1-4i");
 MODULE_PARM_DESC(irq, "IRQ lines");
-module_param_array(dma, int, NULL, 0);
+MODULE_PARM(dma, "1-4i");
 MODULE_PARM_DESC(dma, "DMA channels");
 
-module_init(ali_ircc_init);
-module_exit(ali_ircc_cleanup);
+int init_module(void)
+{
+	return ali_ircc_init();	
+}
+
+void cleanup_module(void)
+{
+	ali_ircc_cleanup();
+}
+#endif /* MODULE */

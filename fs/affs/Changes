@@ -28,17 +28,6 @@ Known bugs:
 
 Please direct bug reports to: zippel@linux-m68k.org
 
-Version 3.20
-------------
-- kill kernel lock
-- fix for a possible bitmap corruption
-
-Version 3.19
-------------
-
-- sizeof changes from Kernel Janitor Project
-- several bug fixes found with fsx
-
 Version 3.18
 ------------
 
@@ -91,7 +80,7 @@ more 2.4 fixes: [Roman Zippel]
 Version 3.11
 ------------
 
-- Converted to use 2.3.x page cache [Dave Jones]
+- Converted to use 2.3.x page cache [Dave Jones <dave@powertweak.com>]
 - Corruption in truncate() bugfix [Ken Tyler <kent@werple.net.au>]
 
 Version 3.10

@@ -5,103 +5,125 @@
  * Copyright (C) 1994, 1995, 1996 by Andreas Busse
  *
  * Multi-cpu abstraction and macros for easier reading:
- * Copyright (C) 1996 David S. Miller (davem@davemloft.net)
+ * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  *
  * Further modifications to make this work:
  * Copyright (c) 1998-2000 Harald Koerfgen
  */
 #include <asm/asm.h>
+#include <asm/bootinfo.h>
 #include <asm/cachectl.h>
+#include <asm/current.h>
 #include <asm/fpregdef.h>
 #include <asm/mipsregs.h>
-#include <asm/asm-offsets.h>
+#include <asm/offset.h>
+#include <asm/page.h>
+#include <asm/pgtable.h>
+#include <asm/processor.h>
 #include <asm/regdef.h>
 #include <asm/stackframe.h>
-#include <asm/thread_info.h>
 
 #include <asm/asmmacro.h>
 
-	.set	mips32r2
+	.set	mips1
 	.align	5
 
 /*
- * Offset to the current process status flags, the first 32 bytes of the
- * stack are not used.
- */
-#define ST_OFF (_THREAD_SIZE - 32 - PT_SIZE + PT_STATUS)
-
-/*
- * task_struct *resume(task_struct *prev, task_struct *next,
- *		       struct thread_info *next_ti)
+ * task_struct *resume(task_struct *prev,
+ *                     task_struct *next)
  */
 LEAF(resume)
+#ifndef CONFIG_CPU_HAS_LLSC
+	sw      zero, ll_bit
+#endif
 	mfc0	t1, CP0_STATUS
 	sw	t1, THREAD_STATUS(a0)
-	cpu_save_nonscratch a0
+	CPU_SAVE_NONSCRATCH(a0)
 	sw	ra, THREAD_REG31(a0)
-
-#if defined(CONFIG_CC_STACKPROTECTOR) && !defined(CONFIG_SMP)
-	PTR_LA	t8, __stack_chk_guard
-	LONG_L	t9, TASK_STACK_CANARY(a1)
-	LONG_S	t9, 0(t8)
-#endif
 
 	/*
 	 * The order of restoring the registers takes care of the race
 	 * updating $28, $29 and kernelsp without disabling ints.
 	 */
-	move	$28, a2
-	cpu_restore_nonscratch a1
-
-	addiu	t1, $28, _THREAD_SIZE - 32
-	sw	t1, kernelsp
-
+	move	$28, a1
+	CPU_RESTORE_NONSCRATCH($28)
+	addiu	t0, $28, KERNEL_STACK_SIZE-32
+	sw	t0, kernelsp
 	mfc0	t1, CP0_STATUS		/* Do we really need this? */
-	li	a3, 0xff01
+	li	a3, 0xff00
 	and	t1, a3
-	lw	a2, THREAD_STATUS(a1)
+	lw	a2, THREAD_STATUS($28)
 	nor	a3, $0, a3
 	and	a2, a3
 	or	a2, t1
 	mtc0	a2, CP0_STATUS
-	move	v0, a0
+	.set	noreorder
 	jr	ra
+	 move	v0, a0
+	.set	reorder
 	END(resume)
+
+/*
+ * Do lazy fpu context switch.  Saves FPU context to the process in a0
+ * and loads the new context of the current process.
+ */
+
+#define ST_OFF (KERNEL_STACK_SIZE - 32 - PT_SIZE + PT_STATUS)
+
+LEAF(lazy_fpu_switch)
+	mfc0	t0, CP0_STATUS			# enable cp1
+	li	t3, 0x20000000
+	or	t0, t3
+	mtc0	t0, CP0_STATUS
+
+	.set	noreorder
+	beqz	a0, 2f				# Save floating point state
+	 nor	t3, zero, t3
+	.set	reorder
+	lw	t1, ST_OFF(a0)			# last thread looses fpu
+	and	t1, t3
+	sw	t1, ST_OFF(a0)
+	FPU_SAVE_SINGLE(a0, t1)			# clobbers t1
+
+2:
+	FPU_RESTORE_SINGLE($28, t0)		# clobbers t0
+	jr	ra
+	END(lazy_fpu_switch)
 
 /*
  * Save a thread's fp context.
  */
-LEAF(_save_fp)
-	fpu_save_single a0, t1			# clobbers t1
+LEAF(save_fp)
+	FPU_SAVE_SINGLE(a0, t1)			# clobbers t1
 	jr	ra
-	END(_save_fp)
+	END(save_fp)
 
 /*
  * Restore a thread's fp context.
  */
-LEAF(_restore_fp)
-	fpu_restore_single a0, t1		# clobbers t1
+LEAF(restore_fp)
+	FPU_RESTORE_SINGLE(a0, t1)		# clobbers t1
 	jr	ra
-	END(_restore_fp)
+	END(restore_fp)
 
 /*
  * Load the FPU with signalling NANS.  This bit pattern we're using has
- * the property that no matter whether considered as single or as double
- * precision represents signaling NANS.
+ * the property that no matter wether considered as single or as double
+ * precission represents signaling NANS.
  *
- * The value to initialize fcr31 to comes in $a0.
+ * We initialize fcr31 to rounding to nearest, no exceptions.
  */
 
-	.set push
-	SET_HARDFLOAT
+#define FPU_DEFAULT  0x00000000
 
-LEAF(_init_fpu)
+LEAF(init_fpu)
 	mfc0	t0, CP0_STATUS
-	li	t1, ST0_CU1
+	li	t1, 0x20000000
 	or	t0, t1
 	mtc0	t0, CP0_STATUS
 
-	ctc1	a0, fcr31
+	li	t1, FPU_DEFAULT
+	ctc1	t1, fcr31
 
 	li	t0, -1
 
@@ -136,8 +158,8 @@ LEAF(_init_fpu)
 	mtc1	t0, $f28
 	mtc1	t0, $f29
 	mtc1	t0, $f30
-	mtc1	t0, $f31
+	.set	noreorder
 	jr	ra
-	END(_init_fpu)
-
-	.set pop
+	 mtc1	t0, $f31
+	.set	reorder
+	END(init_fpu)

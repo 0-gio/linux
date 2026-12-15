@@ -7,21 +7,27 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/version.h>
 #include <linux/module.h>
-#include <linux/init.h>
-#include <linux/buffer_head.h>
-#include <linux/parser.h>
-#include <linux/mount.h>
-#include <linux/seq_file.h>
+#include <linux/errno.h>
+#include <linux/fs.h>
+#include <linux/adfs_fs.h>
 #include <linux/slab.h>
-#include <linux/statfs.h>
-#include <linux/user_namespace.h>
+#include <linux/sched.h>
+#include <linux/stat.h>
+#include <linux/string.h>
+#include <linux/locks.h>
+#include <linux/init.h>
+
+#include <asm/bitops.h>
+#include <asm/uaccess.h>
+#include <asm/system.h>
+
+#include <stdarg.h>
+
 #include "adfs.h"
 #include "dir_f.h"
 #include "dir_fplus.h"
-
-#define ADFS_DEFAULT_OWNER_MASK S_IRWXU
-#define ADFS_DEFAULT_OTHER_MASK (S_IRWXG | S_IRWXO)
 
 void __adfs_error(struct super_block *sb, const char *function, const char *fmt, ...)
 {
@@ -29,11 +35,11 @@ void __adfs_error(struct super_block *sb, const char *function, const char *fmt,
 	va_list args;
 
 	va_start(args, fmt);
-	vsnprintf(error_buf, sizeof(error_buf), fmt, args);
+	vsprintf(error_buf, fmt, args);
 	va_end(args);
 
 	printk(KERN_CRIT "ADFS-fs error (device %s)%s%s: %s\n",
-		sb->s_id, function ? ": " : "",
+		bdevname(sb->s_dev), function ? ": " : "",
 		function ? function : "", error_buf);
 }
 
@@ -55,12 +61,46 @@ static int adfs_checkdiscrecord(struct adfs_discrecord *dr)
 	 * are unable to represent sector offsets in
 	 * 32 bits.  This works out at 2.0 TB.
 	 */
-	if (le32_to_cpu(dr->disc_size_high) >> dr->log2secsize)
+	if (dr->disc_size_high >> dr->log2secsize)
 		return 1;
 
+	/*
+	 * The following checks are not required for F+
+	 * stage 1.
+	 */
+#if 0
+	/* idlen must be smaller be no greater than 15 */
+	if (dr->idlen > 15)
+		return 1;
+
+	/* nzones must be less than 128 for the root
+	 * directory to be addressable
+	 */
+	if (dr->nzones >= 128 && dr->nzones_high == 0)
+		return 1;
+
+	/* root must be of the form 0x2.. */
+	if ((le32_to_cpu(dr->root) & 0xffffff00) != 0x00000200)
+		return 1;
+#else
+	/*
+	 * Stage 2 F+ does not require the following check
+	 */
+#if 0
+	/* idlen must be no greater than 16 v2 [1.0] */
+	if (dr->idlen > 16)
+		return 1;
+
+	/* we can't handle F+ discs yet */
+	if (dr->format_version || dr->root_size)
+		return 1;
+
+#else
 	/* idlen must be no greater than 19 v2 [1.0] */
 	if (dr->idlen > 19)
 		return 1;
+#endif
+#endif
 
 	/* reserved bytes should be zero */
 	for (i = 0; i < sizeof(dr->unused52); i++)
@@ -99,7 +139,7 @@ static int adfs_checkmap(struct super_block *sb, struct adfs_discmap *dm)
 	unsigned char crosscheck = 0, zonecheck = 1;
 	int i;
 
-	for (i = 0; i < ADFS_SB(sb)->s_map_size; i++) {
+	for (i = 0; i < sb->u.adfs_sb.s_map_size; i++) {
 		unsigned char *map;
 
 		map = dm[i].dm_bh->b_data;
@@ -118,92 +158,53 @@ static int adfs_checkmap(struct super_block *sb, struct adfs_discmap *dm)
 static void adfs_put_super(struct super_block *sb)
 {
 	int i;
-	struct adfs_sb_info *asb = ADFS_SB(sb);
 
-	for (i = 0; i < asb->s_map_size; i++)
-		brelse(asb->s_map[i].dm_bh);
-	kfree(asb->s_map);
-	kfree_rcu(asb, rcu);
+	for (i = 0; i < sb->u.adfs_sb.s_map_size; i++)
+		brelse(sb->u.adfs_sb.s_map[i].dm_bh);
+	kfree(sb->u.adfs_sb.s_map);
 }
-
-static int adfs_show_options(struct seq_file *seq, struct dentry *root)
-{
-	struct adfs_sb_info *asb = ADFS_SB(root->d_sb);
-
-	if (!uid_eq(asb->s_uid, GLOBAL_ROOT_UID))
-		seq_printf(seq, ",uid=%u", from_kuid_munged(&init_user_ns, asb->s_uid));
-	if (!gid_eq(asb->s_gid, GLOBAL_ROOT_GID))
-		seq_printf(seq, ",gid=%u", from_kgid_munged(&init_user_ns, asb->s_gid));
-	if (asb->s_owner_mask != ADFS_DEFAULT_OWNER_MASK)
-		seq_printf(seq, ",ownmask=%o", asb->s_owner_mask);
-	if (asb->s_other_mask != ADFS_DEFAULT_OTHER_MASK)
-		seq_printf(seq, ",othmask=%o", asb->s_other_mask);
-	if (asb->s_ftsuffix != 0)
-		seq_printf(seq, ",ftsuffix=%u", asb->s_ftsuffix);
-
-	return 0;
-}
-
-enum {Opt_uid, Opt_gid, Opt_ownmask, Opt_othmask, Opt_ftsuffix, Opt_err};
-
-static const match_table_t tokens = {
-	{Opt_uid, "uid=%u"},
-	{Opt_gid, "gid=%u"},
-	{Opt_ownmask, "ownmask=%o"},
-	{Opt_othmask, "othmask=%o"},
-	{Opt_ftsuffix, "ftsuffix=%u"},
-	{Opt_err, NULL}
-};
 
 static int parse_options(struct super_block *sb, char *options)
 {
-	char *p;
-	struct adfs_sb_info *asb = ADFS_SB(sb);
-	int option;
+	char *value, *opt;
 
 	if (!options)
 		return 0;
 
-	while ((p = strsep(&options, ",")) != NULL) {
-		substring_t args[MAX_OPT_ARGS];
-		int token;
-		if (!*p)
-			continue;
+	for (opt = strtok(options, ","); opt != NULL; opt = strtok(NULL, ",")) {
+		value = strchr(opt, '=');
+		if (value)
+			*value++ = '\0';
 
-		token = match_token(p, tokens, args);
-		switch (token) {
-		case Opt_uid:
-			if (match_int(args, &option))
+		if (!strcmp(opt, "uid")) {	/* owner of all files */
+			if (!value || !*value)
 				return -EINVAL;
-			asb->s_uid = make_kuid(current_user_ns(), option);
-			if (!uid_valid(asb->s_uid))
+			sb->u.adfs_sb.s_uid = simple_strtoul(value, &value, 0);
+			if (*value)
 				return -EINVAL;
-			break;
-		case Opt_gid:
-			if (match_int(args, &option))
+		} else
+		if (!strcmp(opt, "gid")) {	/* group owner of all files */
+			if (!value || !*value)
 				return -EINVAL;
-			asb->s_gid = make_kgid(current_user_ns(), option);
-			if (!gid_valid(asb->s_gid))
+			sb->u.adfs_sb.s_gid = simple_strtoul(value, &value, 0);
+			if (*value)
 				return -EINVAL;
-			break;
-		case Opt_ownmask:
-			if (match_octal(args, &option))
+		} else
+		if (!strcmp(opt, "ownmask")) {	/* owner permission mask */
+			if (!value || !*value)
 				return -EINVAL;
-			asb->s_owner_mask = option;
-			break;
-		case Opt_othmask:
-			if (match_octal(args, &option))
+			sb->u.adfs_sb.s_owner_mask = simple_strtoul(value, &value, 8);
+			if (*value)
 				return -EINVAL;
-			asb->s_other_mask = option;
-			break;
-		case Opt_ftsuffix:
-			if (match_int(args, &option))
+		} else
+		if (!strcmp(opt, "othmask")) {	/* others permission mask */
+			if (!value || !*value)
 				return -EINVAL;
-			asb->s_ftsuffix = option;
-			break;
-		default:
-			printk("ADFS-fs: unrecognised mount option \"%s\" "
-					"or missing value\n", p);
+			sb->u.adfs_sb.s_other_mask = simple_strtoul(value, &value, 8);
+			if (*value)
+				return -EINVAL;
+		} else {			/* eh? say again. */
+			printk("ADFS-fs: unrecognised mount option %s\n", opt);
 			return -EINVAL;
 		}
 	}
@@ -212,90 +213,30 @@ static int parse_options(struct super_block *sb, char *options)
 
 static int adfs_remount(struct super_block *sb, int *flags, char *data)
 {
-	sync_filesystem(sb);
-	*flags |= MS_NODIRATIME;
 	return parse_options(sb, data);
 }
 
-static int adfs_statfs(struct dentry *dentry, struct kstatfs *buf)
+static int adfs_statfs(struct super_block *sb, struct statfs *buf)
 {
-	struct super_block *sb = dentry->d_sb;
-	struct adfs_sb_info *sbi = ADFS_SB(sb);
-	u64 id = huge_encode_dev(sb->s_bdev->bd_dev);
+	struct adfs_sb_info *asb = &sb->u.adfs_sb;
 
 	buf->f_type    = ADFS_SUPER_MAGIC;
-	buf->f_namelen = sbi->s_namelen;
+	buf->f_namelen = asb->s_namelen;
 	buf->f_bsize   = sb->s_blocksize;
-	buf->f_blocks  = sbi->s_size;
-	buf->f_files   = sbi->s_ids_per_zone * sbi->s_map_size;
+	buf->f_blocks  = asb->s_size;
+	buf->f_files   = asb->s_ids_per_zone * asb->s_map_size;
 	buf->f_bavail  =
 	buf->f_bfree   = adfs_map_free(sb);
-	buf->f_ffree   = (long)(buf->f_bfree * buf->f_files) / (long)buf->f_blocks;
-	buf->f_fsid.val[0] = (u32)id;
-	buf->f_fsid.val[1] = (u32)(id >> 32);
+	buf->f_ffree   = buf->f_bfree * buf->f_files / buf->f_blocks;
 
 	return 0;
 }
 
-static struct kmem_cache *adfs_inode_cachep;
-
-static struct inode *adfs_alloc_inode(struct super_block *sb)
-{
-	struct adfs_inode_info *ei;
-	ei = kmem_cache_alloc(adfs_inode_cachep, GFP_KERNEL);
-	if (!ei)
-		return NULL;
-	return &ei->vfs_inode;
-}
-
-static void adfs_i_callback(struct rcu_head *head)
-{
-	struct inode *inode = container_of(head, struct inode, i_rcu);
-	kmem_cache_free(adfs_inode_cachep, ADFS_I(inode));
-}
-
-static void adfs_destroy_inode(struct inode *inode)
-{
-	call_rcu(&inode->i_rcu, adfs_i_callback);
-}
-
-static void init_once(void *foo)
-{
-	struct adfs_inode_info *ei = (struct adfs_inode_info *) foo;
-
-	inode_init_once(&ei->vfs_inode);
-}
-
-static int __init init_inodecache(void)
-{
-	adfs_inode_cachep = kmem_cache_create("adfs_inode_cache",
-					     sizeof(struct adfs_inode_info),
-					     0, (SLAB_RECLAIM_ACCOUNT|
-						SLAB_MEM_SPREAD|SLAB_ACCOUNT),
-					     init_once);
-	if (adfs_inode_cachep == NULL)
-		return -ENOMEM;
-	return 0;
-}
-
-static void destroy_inodecache(void)
-{
-	/*
-	 * Make sure all delayed rcu free inodes are flushed before we
-	 * destroy cache.
-	 */
-	rcu_barrier();
-	kmem_cache_destroy(adfs_inode_cachep);
-}
-
-static const struct super_operations adfs_sops = {
-	.alloc_inode	= adfs_alloc_inode,
-	.destroy_inode	= adfs_destroy_inode,
-	.write_inode	= adfs_write_inode,
-	.put_super	= adfs_put_super,
-	.statfs		= adfs_statfs,
-	.remount_fs	= adfs_remount,
-	.show_options	= adfs_show_options,
+static struct super_operations adfs_sops = {
+	write_inode:	adfs_write_inode,
+	put_super:	adfs_put_super,
+	statfs:		adfs_statfs,
+	remount_fs:	adfs_remount,
 };
 
 static struct adfs_discmap *adfs_read_map(struct super_block *sb, struct adfs_discrecord *dr)
@@ -303,27 +244,26 @@ static struct adfs_discmap *adfs_read_map(struct super_block *sb, struct adfs_di
 	struct adfs_discmap *dm;
 	unsigned int map_addr, zone_size, nzones;
 	int i, zone;
-	struct adfs_sb_info *asb = ADFS_SB(sb);
 
-	nzones    = asb->s_map_size;
+	nzones    = sb->u.adfs_sb.s_map_size;
 	zone_size = (8 << dr->log2secsize) - le16_to_cpu(dr->zone_spare);
 	map_addr  = (nzones >> 1) * zone_size -
 		     ((nzones > 1) ? ADFS_DR_SIZE_BITS : 0);
-	map_addr  = signed_asl(map_addr, asb->s_map2blk);
+	map_addr  = signed_asl(map_addr, sb->u.adfs_sb.s_map2blk);
 
-	asb->s_ids_per_zone = zone_size / (asb->s_idlen + 1);
+	sb->u.adfs_sb.s_ids_per_zone = zone_size / (sb->u.adfs_sb.s_idlen + 1);
 
 	dm = kmalloc(nzones * sizeof(*dm), GFP_KERNEL);
 	if (dm == NULL) {
 		adfs_error(sb, "not enough memory");
-		return ERR_PTR(-ENOMEM);
+		return NULL;
 	}
 
 	for (zone = 0; zone < nzones; zone++, map_addr++) {
 		dm[zone].dm_startbit = 0;
 		dm[zone].dm_endbit   = zone_size;
 		dm[zone].dm_startblk = zone * zone_size - ADFS_DR_SIZE_BITS;
-		dm[zone].dm_bh       = sb_bread(sb, map_addr);
+		dm[zone].dm_bh       = bread(sb->s_dev, map_addr, sb->s_blocksize);
 
 		if (!dm[zone].dm_bh) {
 			adfs_error(sb, "unable to read map");
@@ -335,21 +275,21 @@ static struct adfs_discmap *adfs_read_map(struct super_block *sb, struct adfs_di
 	i = zone - 1;
 	dm[0].dm_startblk = 0;
 	dm[0].dm_startbit = ADFS_DR_SIZE_BITS;
-	dm[i].dm_endbit   = (le32_to_cpu(dr->disc_size_high) << (32 - dr->log2bpmb)) +
-			    (le32_to_cpu(dr->disc_size) >> dr->log2bpmb) +
+	dm[i].dm_endbit   = (dr->disc_size_high << (32 - dr->log2bpmb)) +
+			    (dr->disc_size >> dr->log2bpmb) +
 			    (ADFS_DR_SIZE_BITS - i * zone_size);
 
 	if (adfs_checkmap(sb, dm))
 		return dm;
 
-	adfs_error(sb, "map corrupted");
+	adfs_error(sb, NULL, "map corrupted");
 
 error_free:
 	while (--zone >= 0)
 		brelse(dm[zone].dm_bh);
 
 	kfree(dm);
-	return ERR_PTR(-EIO);
+	return NULL;
 }
 
 static inline unsigned long adfs_discsize(struct adfs_discrecord *dr, int block_bits)
@@ -362,38 +302,26 @@ static inline unsigned long adfs_discsize(struct adfs_discrecord *dr, int block_
 	return discsize;
 }
 
-static int adfs_fill_super(struct super_block *sb, void *data, int silent)
+struct super_block *adfs_read_super(struct super_block *sb, void *data, int silent)
 {
 	struct adfs_discrecord *dr;
 	struct buffer_head *bh;
 	struct object_info root_obj;
 	unsigned char *b_data;
-	unsigned int blocksize;
-	struct adfs_sb_info *asb;
-	struct inode *root;
-	int ret = -EINVAL;
-
-	sb->s_flags |= MS_NODIRATIME;
-
-	asb = kzalloc(sizeof(*asb), GFP_KERNEL);
-	if (!asb)
-		return -ENOMEM;
-	sb->s_fs_info = asb;
+	kdev_t dev = sb->s_dev;
 
 	/* set default options */
-	asb->s_uid = GLOBAL_ROOT_UID;
-	asb->s_gid = GLOBAL_ROOT_GID;
-	asb->s_owner_mask = ADFS_DEFAULT_OWNER_MASK;
-	asb->s_other_mask = ADFS_DEFAULT_OTHER_MASK;
-	asb->s_ftsuffix = 0;
+	sb->u.adfs_sb.s_uid = 0;
+	sb->u.adfs_sb.s_gid = 0;
+	sb->u.adfs_sb.s_owner_mask = S_IRWXU;
+	sb->u.adfs_sb.s_other_mask = S_IRWXG | S_IRWXO;
 
 	if (parse_options(sb, data))
 		goto error;
 
-	sb_set_blocksize(sb, BLOCK_SIZE);
-	if (!(bh = sb_bread(sb, ADFS_DISCRECORD / BLOCK_SIZE))) {
+	set_blocksize(dev, BLOCK_SIZE);
+	if (!(bh = bread(dev, ADFS_DISCRECORD / BLOCK_SIZE, BLOCK_SIZE))) {
 		adfs_error(sb, "unable to read superblock");
-		ret = -EIO;
 		goto error;
 	}
 
@@ -402,8 +330,7 @@ static int adfs_fill_super(struct super_block *sb, void *data, int silent)
 	if (adfs_checkbblk(b_data)) {
 		if (!silent)
 			printk("VFS: Can't find an adfs filesystem on dev "
-				"%s.\n", sb->s_id);
-		ret = -EINVAL;
+				"%s.\n", bdevname(dev));
 		goto error_free_bh;
 	}
 
@@ -415,54 +342,53 @@ static int adfs_fill_super(struct super_block *sb, void *data, int silent)
 	if (adfs_checkdiscrecord(dr)) {
 		if (!silent)
 			printk("VPS: Can't find an adfs filesystem on dev "
-				"%s.\n", sb->s_id);
-		ret = -EINVAL;
+				"%s.\n", bdevname(dev));
 		goto error_free_bh;
 	}
 
-	blocksize = 1 << dr->log2secsize;
-	brelse(bh);
+	sb->s_blocksize_bits = dr->log2secsize;
+	sb->s_blocksize = 1 << sb->s_blocksize_bits;
+	if (sb->s_blocksize != BLOCK_SIZE &&
+	    (sb->s_blocksize == 512 || sb->s_blocksize == 1024 ||
+	     sb->s_blocksize == 2048 || sb->s_blocksize == 4096)) {
 
-	if (sb_set_blocksize(sb, blocksize)) {
-		bh = sb_bread(sb, ADFS_DISCRECORD / sb->s_blocksize);
+		brelse(bh);
+		set_blocksize(dev, sb->s_blocksize);
+		bh = bread(dev, ADFS_DISCRECORD / sb->s_blocksize, sb->s_blocksize);
 		if (!bh) {
 			adfs_error(sb, "couldn't read superblock on "
 				"2nd try.");
-			ret = -EIO;
 			goto error;
 		}
 		b_data = bh->b_data + (ADFS_DISCRECORD % sb->s_blocksize);
 		if (adfs_checkbblk(b_data)) {
 			adfs_error(sb, "disc record mismatch, very weird!");
-			ret = -EINVAL;
 			goto error_free_bh;
 		}
 		dr = (struct adfs_discrecord *)(b_data + ADFS_DR_OFFSET);
-	} else {
+	}
+	if (sb->s_blocksize != bh->b_size) {
 		if (!silent)
 			printk(KERN_ERR "VFS: Unsupported blocksize on dev "
-				"%s.\n", sb->s_id);
-		ret = -EINVAL;
-		goto error;
+				"%s.\n", bdevname(dev));
+		goto error_free_bh;
 	}
 
 	/*
 	 * blocksize on this device should now be set to the ADFS log2secsize
 	 */
 
-	sb->s_magic		= ADFS_SUPER_MAGIC;
-	asb->s_idlen		= dr->idlen;
-	asb->s_map_size		= dr->nzones | (dr->nzones_high << 8);
-	asb->s_map2blk		= dr->log2bpmb - dr->log2secsize;
-	asb->s_size    		= adfs_discsize(dr, sb->s_blocksize_bits);
-	asb->s_version 		= dr->format_version;
-	asb->s_log2sharesize	= dr->log2sharesize;
-
-	asb->s_map = adfs_read_map(sb, dr);
-	if (IS_ERR(asb->s_map)) {
-		ret =  PTR_ERR(asb->s_map);
+	sb->s_magic		 = ADFS_SUPER_MAGIC;
+	sb->u.adfs_sb.s_idlen	 = dr->idlen;
+	sb->u.adfs_sb.s_map_size = dr->nzones | (dr->nzones_high << 8);
+	sb->u.adfs_sb.s_map2blk	 = dr->log2bpmb - dr->log2secsize;
+	sb->u.adfs_sb.s_size     = adfs_discsize(dr, sb->s_blocksize_bits);
+	sb->u.adfs_sb.s_version  = dr->format_version;
+	sb->u.adfs_sb.s_log2sharesize = dr->log2sharesize;
+	
+	sb->u.adfs_sb.s_map = adfs_read_map(sb, dr);
+	if (!sb->u.adfs_sb.s_map)
 		goto error_free_bh;
-	}
 
 	brelse(bh);
 
@@ -471,95 +397,61 @@ static int adfs_fill_super(struct super_block *sb, void *data, int silent)
 	 */
 	sb->s_op = &adfs_sops;
 
-	dr = (struct adfs_discrecord *)(asb->s_map[0].dm_bh->b_data + 4);
+	dr = (struct adfs_discrecord *)(sb->u.adfs_sb.s_map[0].dm_bh->b_data + 4);
 
 	root_obj.parent_id = root_obj.file_id = le32_to_cpu(dr->root);
 	root_obj.name_len  = 0;
-	/* Set root object date as 01 Jan 1987 00:00:00 */
-	root_obj.loadaddr  = 0xfff0003f;
-	root_obj.execaddr  = 0xec22c000;
+	root_obj.loadaddr  = 0;
+	root_obj.execaddr  = 0;
 	root_obj.size	   = ADFS_NEWDIR_SIZE;
 	root_obj.attr	   = ADFS_NDA_DIRECTORY   | ADFS_NDA_OWNER_READ |
 			     ADFS_NDA_OWNER_WRITE | ADFS_NDA_PUBLIC_READ;
-	root_obj.filetype  = -1;
 
 	/*
 	 * If this is a F+ disk with variable length directories,
 	 * get the root_size from the disc record.
 	 */
-	if (asb->s_version) {
-		root_obj.size = le32_to_cpu(dr->root_size);
-		asb->s_dir     = &adfs_fplus_dir_ops;
-		asb->s_namelen = ADFS_FPLUS_NAME_LEN;
+	if (sb->u.adfs_sb.s_version) {
+		root_obj.size = dr->root_size;
+		sb->u.adfs_sb.s_dir     = &adfs_fplus_dir_ops;
+		sb->u.adfs_sb.s_namelen = ADFS_FPLUS_NAME_LEN;
 	} else {
-		asb->s_dir     = &adfs_f_dir_ops;
-		asb->s_namelen = ADFS_F_NAME_LEN;
+		sb->u.adfs_sb.s_dir     = &adfs_f_dir_ops;
+		sb->u.adfs_sb.s_namelen = ADFS_F_NAME_LEN;
 	}
-	/*
-	 * ,xyz hex filetype suffix may be added by driver
-	 * to files that have valid RISC OS filetype
-	 */
-	if (asb->s_ftsuffix)
-		asb->s_namelen += 4;
 
-	sb->s_d_op = &adfs_dentry_operations;
-	root = adfs_iget(sb, &root_obj);
-	sb->s_root = d_make_root(root);
+	sb->s_root = d_alloc_root(adfs_iget(sb, &root_obj));
 	if (!sb->s_root) {
 		int i;
-		for (i = 0; i < asb->s_map_size; i++)
-			brelse(asb->s_map[i].dm_bh);
-		kfree(asb->s_map);
+
+		for (i = 0; i < sb->u.adfs_sb.s_map_size; i++)
+			brelse(sb->u.adfs_sb.s_map[i].dm_bh);
+		kfree(sb->u.adfs_sb.s_map);
 		adfs_error(sb, "get root inode failed\n");
-		ret = -EIO;
 		goto error;
-	}
-	return 0;
+	} else
+		sb->s_root->d_op = &adfs_dentry_operations;
+	return sb;
 
 error_free_bh:
 	brelse(bh);
 error:
-	sb->s_fs_info = NULL;
-	kfree(asb);
-	return ret;
+	return NULL;
 }
 
-static struct dentry *adfs_mount(struct file_system_type *fs_type,
-	int flags, const char *dev_name, void *data)
-{
-	return mount_bdev(fs_type, flags, dev_name, data, adfs_fill_super);
-}
-
-static struct file_system_type adfs_fs_type = {
-	.owner		= THIS_MODULE,
-	.name		= "adfs",
-	.mount		= adfs_mount,
-	.kill_sb	= kill_block_super,
-	.fs_flags	= FS_REQUIRES_DEV,
-};
-MODULE_ALIAS_FS("adfs");
+static DECLARE_FSTYPE_DEV(adfs_fs_type, "adfs", adfs_read_super);
 
 static int __init init_adfs_fs(void)
 {
-	int err = init_inodecache();
-	if (err)
-		goto out1;
-	err = register_filesystem(&adfs_fs_type);
-	if (err)
-		goto out;
-	return 0;
-out:
-	destroy_inodecache();
-out1:
-	return err;
+	return register_filesystem(&adfs_fs_type);
 }
 
 static void __exit exit_adfs_fs(void)
 {
 	unregister_filesystem(&adfs_fs_type);
-	destroy_inodecache();
 }
+
+EXPORT_NO_SYMBOLS;
 
 module_init(init_adfs_fs)
 module_exit(exit_adfs_fs)
-MODULE_LICENSE("GPL");

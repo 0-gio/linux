@@ -8,8 +8,12 @@
 #define UTS_SYSNAME "Linux"
 #endif
 
+#ifndef UTS_MACHINE
+#define UTS_MACHINE "unknown"
+#endif
+
 #ifndef UTS_NODENAME
-#define UTS_NODENAME CONFIG_DEFAULT_HOSTNAME /* set by sethostname() */
+#define UTS_NODENAME "(none)"	/* set by sethostname() */
 #endif
 
 #ifndef UTS_DOMAINNAME

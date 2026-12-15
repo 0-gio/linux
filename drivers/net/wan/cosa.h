@@ -1,4 +1,4 @@
-/* $Id: cosa.h,v 1.6 1999/01/06 14:02:44 kas Exp $ */
+/* $Id: cosa.h,v 1.1.1.1 2003/06/23 22:18:30 jharrell Exp $ */
 
 /*
  *  Copyright (C) 1995-1997  Jan "Yenya" Kasprzak <kas@fi.muni.cz>
@@ -66,32 +66,26 @@
 /* ioctls */
 struct cosa_download {
 	int addr, len;
-	char __user *code;
+	char *code;
 };
 
 /* Reset the device */
 #define COSAIORSET	_IO('C',0xf0)
 
 /* Start microcode at given address */
-#define COSAIOSTRT	_IOW('C',0xf1, int)
+#define COSAIOSTRT	_IOW('C',0xf1,sizeof(int))
 
 /* Read the block from the device memory */
-#define COSAIORMEM	_IOWR('C',0xf2, struct cosa_download *)
-	/* actually the struct cosa_download itself; this is to keep
-	 * the ioctl number same as in 2.4 in order to keep the user-space
-	 * utils compatible. */
+#define COSAIORMEM	_IOR('C',0xf2,sizeof(struct cosa_download *))
 
 /* Write the block to the device memory (i.e. download the microcode) */
-#define COSAIODOWNLD	_IOW('C',0xf2, struct cosa_download *)
-	/* actually the struct cosa_download itself; this is to keep
-	 * the ioctl number same as in 2.4 in order to keep the user-space
-	 * utils compatible. */
+#define COSAIODOWNLD	_IOW('C',0xf2,sizeof(struct cosa_download *))
 
 /* Read the device type (one of "srp", "cosa", and "cosa8" for now) */
-#define COSAIORTYPE	_IOR('C',0xf3, char *)
+#define COSAIORTYPE	_IOR('C',0xf3,sizeof(char *))
 
 /* Read the device identification string */
-#define COSAIORIDSTR	_IOR('C',0xf4, char *)
+#define COSAIORIDSTR	_IOR('C',0xf4,sizeof(char *))
 /* Maximum length of the identification string. */
 #define COSA_MAX_ID_STRING 128
 
@@ -106,7 +100,7 @@ struct cosa_download {
 #define COSAIONRCHANS	_IO('C',0xf8)
 
 /* Set the driver for the bus-master operations */
-#define COSAIOBMSET	_IOW('C', 0xf9, unsigned short)
+#define COSAIOBMSET	_IOW('C', 0xf9, sizeof(unsigned short))
 
 #define COSA_BM_OFF	0	/* Bus-mastering off - use ISA DMA (default) */
 #define COSA_BM_ON	1	/* Bus-mastering on - faster but untested */

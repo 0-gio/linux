@@ -9,268 +9,272 @@
 
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/stat.h>
-#include <linux/cred.h>
 #include <linux/errno.h>
-#include <linux/spinlock.h>
+#include <linux/locks.h>
+#include <linux/smp_lock.h>
+#include <asm/segment.h>
 #include <linux/string.h>
-#include <linux/slab.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #include <linux/coda.h>
+#include <linux/coda_linux.h>
+#include <linux/coda_fs_i.h>
 #include <linux/coda_psdev.h>
+#include <linux/coda_proc.h>
 
-#include "coda_linux.h"
-#include "coda_int.h"
+/* if CODA_STORE fails with EOPNOTSUPP, venus clearly doesn't support
+ * CODA_STORE/CODA_RELEASE and we fall back on using the CODA_CLOSE upcall */
+int use_coda_close;
 
 static ssize_t
-coda_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
+coda_file_read(struct file *file, char *buf, size_t count, loff_t *ppos)
 {
-	struct file *coda_file = iocb->ki_filp;
-	struct coda_file_info *cfi = CODA_FTOC(coda_file);
+	struct inode *inode = file->f_dentry->d_inode;
+	struct coda_inode_info *cii = ITOC(inode);
+	struct file *cfile;
 
-	BUG_ON(!cfi || cfi->cfi_magic != CODA_MAGIC);
+	cfile = cii->c_container;
+	if (!cfile) BUG();
 
-	return vfs_iter_read(cfi->cfi_container, to, &iocb->ki_pos);
+	if (!cfile->f_op || !cfile->f_op->read)
+		return -EINVAL;
+
+	return cfile->f_op->read(cfile, buf, count, ppos);
 }
 
 static ssize_t
-coda_file_write_iter(struct kiocb *iocb, struct iov_iter *to)
+coda_file_write(struct file *file,const char *buf,size_t count,loff_t *ppos)
 {
-	struct file *coda_file = iocb->ki_filp;
-	struct inode *coda_inode = file_inode(coda_file);
-	struct coda_file_info *cfi = CODA_FTOC(coda_file);
-	struct file *host_file;
+	struct inode *cinode, *inode = file->f_dentry->d_inode;
+	struct coda_inode_info *cii = ITOC(inode);
+	struct file *cfile;
 	ssize_t ret;
+	int flags;
 
-	BUG_ON(!cfi || cfi->cfi_magic != CODA_MAGIC);
+	cfile = cii->c_container;
+	if (!cfile) BUG();
 
-	host_file = cfi->cfi_container;
-	file_start_write(host_file);
-	inode_lock(coda_inode);
-	ret = vfs_iter_write(cfi->cfi_container, to, &iocb->ki_pos);
-	coda_inode->i_size = file_inode(host_file)->i_size;
-	coda_inode->i_blocks = (coda_inode->i_size + 511) >> 9;
-	coda_inode->i_mtime = coda_inode->i_ctime = current_time(coda_inode);
-	inode_unlock(coda_inode);
-	file_end_write(host_file);
+	if (!cfile->f_op || !cfile->f_op->write)
+		return -EINVAL;
+
+	cinode = cfile->f_dentry->d_inode;
+	down(&inode->i_sem);
+	flags = cfile->f_flags;
+        cfile->f_flags |= file->f_flags & (O_APPEND | O_SYNC);
+
+	ret = cfile->f_op->write(cfile, buf, count, ppos);
+
+	cfile->f_flags = flags;
+	inode->i_size = cinode->i_size;
+	up(&inode->i_sem);
+
 	return ret;
-}
-
-struct coda_vm_ops {
-	atomic_t refcnt;
-	struct file *coda_file;
-	const struct vm_operations_struct *host_vm_ops;
-	struct vm_operations_struct vm_ops;
-};
-
-static void
-coda_vm_open(struct vm_area_struct *vma)
-{
-	struct coda_vm_ops *cvm_ops =
-		container_of(vma->vm_ops, struct coda_vm_ops, vm_ops);
-
-	atomic_inc(&cvm_ops->refcnt);
-
-	if (cvm_ops->host_vm_ops && cvm_ops->host_vm_ops->open)
-		cvm_ops->host_vm_ops->open(vma);
-}
-
-static void
-coda_vm_close(struct vm_area_struct *vma)
-{
-	struct coda_vm_ops *cvm_ops =
-		container_of(vma->vm_ops, struct coda_vm_ops, vm_ops);
-
-	if (cvm_ops->host_vm_ops && cvm_ops->host_vm_ops->close)
-		cvm_ops->host_vm_ops->close(vma);
-
-	if (atomic_dec_and_test(&cvm_ops->refcnt)) {
-		vma->vm_ops = cvm_ops->host_vm_ops;
-		fput(cvm_ops->coda_file);
-		kfree(cvm_ops);
-	}
 }
 
 static int
-coda_file_mmap(struct file *coda_file, struct vm_area_struct *vma)
+coda_file_mmap(struct file *file, struct vm_area_struct *vma)
 {
-	struct coda_file_info *cfi;
-	struct coda_inode_info *cii;
-	struct file *host_file;
-	struct inode *coda_inode, *host_inode;
-	struct coda_vm_ops *cvm_ops;
-	int ret;
+	struct inode *inode = file->f_dentry->d_inode;
+	struct coda_inode_info *cii = ITOC(inode);
+	struct file *cfile;
 
-	cfi = CODA_FTOC(coda_file);
-	BUG_ON(!cfi || cfi->cfi_magic != CODA_MAGIC);
-	host_file = cfi->cfi_container;
+	cfile = cii->c_container;
 
-	if (!host_file->f_op->mmap)
+	if (!cfile) BUG();
+
+	if (!cfile->f_op || !cfile->f_op->mmap)
 		return -ENODEV;
 
-	if (WARN_ON(coda_file != vma->vm_file))
-		return -EIO;
-
-	cvm_ops = kmalloc(sizeof(struct coda_vm_ops), GFP_KERNEL);
-	if (!cvm_ops)
-		return -ENOMEM;
-
-	coda_inode = file_inode(coda_file);
-	host_inode = file_inode(host_file);
-
-	cii = ITOC(coda_inode);
-	spin_lock(&cii->c_lock);
-	coda_file->f_mapping = host_file->f_mapping;
-	if (coda_inode->i_mapping == &coda_inode->i_data)
-		coda_inode->i_mapping = host_inode->i_mapping;
-
-	/* only allow additional mmaps as long as userspace isn't changing
-	 * the container file on us! */
-	else if (coda_inode->i_mapping != host_inode->i_mapping) {
-		spin_unlock(&cii->c_lock);
-		kfree(cvm_ops);
-		return -EBUSY;
-	}
-
-	/* keep track of how often the coda_inode/host_file has been mmapped */
-	cii->c_mapcount++;
-	cfi->cfi_mapcount++;
-	spin_unlock(&cii->c_lock);
-
-	vma->vm_file = get_file(host_file);
-	ret = host_file->f_op->mmap(host_file, vma);
-
-	if (ret) {
-		/* if call_mmap fails, our caller will put coda_file so we
-		 * should drop the reference to the host_file that we got.
-		 */
-		fput(host_file);
-		kfree(cvm_ops);
-	} else {
-		/* here we add redirects for the open/close vm_operations */
-		cvm_ops->host_vm_ops = vma->vm_ops;
-		if (vma->vm_ops)
-			cvm_ops->vm_ops = *vma->vm_ops;
-
-		cvm_ops->vm_ops.open = coda_vm_open;
-		cvm_ops->vm_ops.close = coda_vm_close;
-		cvm_ops->coda_file = coda_file;
-		atomic_set(&cvm_ops->refcnt, 1);
-
-		vma->vm_ops = &cvm_ops->vm_ops;
-	}
-	return ret;
+	return cfile->f_op->mmap(cfile, vma);
 }
 
-int coda_open(struct inode *coda_inode, struct file *coda_file)
+int coda_open(struct inode *i, struct file *f)
 {
-	struct file *host_file = NULL;
-	int error;
-	unsigned short flags = coda_file->f_flags & (~O_EXCL);
+	struct file *fh = NULL;
+	int error = 0;
+	unsigned short flags = f->f_flags & (~O_EXCL);
 	unsigned short coda_flags = coda_flags_to_cflags(flags);
-	struct coda_file_info *cfi;
+	struct coda_cred *cred;
+	struct coda_inode_info *cii;
 
-	cfi = kmalloc(sizeof(struct coda_file_info), GFP_KERNEL);
-	if (!cfi)
-		return -ENOMEM;
+	lock_kernel();
+	coda_vfs_stat.open++;
 
-	error = venus_open(coda_inode->i_sb, coda_i2f(coda_inode), coda_flags,
-			   &host_file);
-	if (!host_file)
-		error = -EIO;
+	CDEBUG(D_SPECIAL, "OPEN inode number: %ld, count %d, flags %o.\n", 
+	       f->f_dentry->d_inode->i_ino, atomic_read(&f->f_dentry->d_count), flags);
 
-	if (error) {
-		kfree(cfi);
+	error = venus_open(i->i_sb, coda_i2f(i), coda_flags, &fh); 
+	if (error || !fh) {
+	        CDEBUG(D_FILE, "coda_open: venus_open result %d\n", error);
+		unlock_kernel();
 		return error;
 	}
 
-	host_file->f_flags |= coda_file->f_flags & (O_APPEND | O_SYNC);
+	/* coda_upcall returns filehandle of container file object */
+	cii = ITOC(i);
+	if (cii->c_container)
+		fput(cii->c_container);
 
-	cfi->cfi_magic = CODA_MAGIC;
-	cfi->cfi_mapcount = 0;
-	cfi->cfi_container = host_file;
+	cii->c_contcount++;
+	cii->c_container = fh;
+	i->i_mapping = &cii->c_container->f_dentry->d_inode->i_data;
 
-	BUG_ON(coda_file->private_data != NULL);
-	coda_file->private_data = cfi;
-	return 0;
-}
+	cred = kmalloc(sizeof(struct coda_cred), GFP_KERNEL);
 
-int coda_release(struct inode *coda_inode, struct file *coda_file)
-{
-	unsigned short flags = (coda_file->f_flags) & (~O_EXCL);
-	unsigned short coda_flags = coda_flags_to_cflags(flags);
-	struct coda_file_info *cfi;
-	struct coda_inode_info *cii;
-	struct inode *host_inode;
-	int err;
-
-	cfi = CODA_FTOC(coda_file);
-	BUG_ON(!cfi || cfi->cfi_magic != CODA_MAGIC);
-
-	err = venus_close(coda_inode->i_sb, coda_i2f(coda_inode),
-			  coda_flags, coda_file->f_cred->fsuid);
-
-	host_inode = file_inode(cfi->cfi_container);
-	cii = ITOC(coda_inode);
-
-	/* did we mmap this file? */
-	spin_lock(&cii->c_lock);
-	if (coda_inode->i_mapping == &host_inode->i_data) {
-		cii->c_mapcount -= cfi->cfi_mapcount;
-		if (!cii->c_mapcount)
-			coda_inode->i_mapping = &coda_inode->i_data;
+	/* If the allocation failed, we'll just muddle on. This actually works
+	 * fine for normal cases. (i.e. when open credentials are the same as
+	 * close credentials) */
+	if (cred) {
+		coda_load_creds(cred);
+		f->private_data = cred;
 	}
-	spin_unlock(&cii->c_lock);
 
-	fput(cfi->cfi_container);
-	kfree(coda_file->private_data);
-	coda_file->private_data = NULL;
-
-	/* VFS fput ignores the return value from file_operations->release, so
-	 * there is no use returning an error here */
+	CDEBUG(D_FILE, "result %d, coda i->i_count is %d, cii->contcount is %d for ino %ld\n", 
+	       error, atomic_read(&i->i_count), cii->c_contcount, i->i_ino);
+	CDEBUG(D_FILE, "cache ino: %ld, count %d, ops %p\n", 
+	       fh->f_dentry->d_inode->i_ino,
+	       atomic_read(&fh->f_dentry->d_inode->i_count),
+               fh->f_dentry->d_inode->i_op);
+	unlock_kernel();
 	return 0;
 }
 
-int coda_fsync(struct file *coda_file, loff_t start, loff_t end, int datasync)
-{
-	struct file *host_file;
-	struct inode *coda_inode = file_inode(coda_file);
-	struct coda_file_info *cfi;
-	int err;
 
-	if (!(S_ISREG(coda_inode->i_mode) || S_ISDIR(coda_inode->i_mode) ||
-	      S_ISLNK(coda_inode->i_mode)))
+int coda_flush(struct file *file)
+{
+	unsigned short flags = (file->f_flags) & (~O_EXCL);
+	unsigned short cflags;
+	struct coda_inode_info *cii;
+	struct file *cfile;
+	struct inode *cinode, *inode;
+	int err = 0, fcnt;
+
+	coda_vfs_stat.flush++;
+
+	/* No need to make an upcall when we have not made any modifications
+	 * to the file */
+	if ((file->f_flags & O_ACCMODE) == O_RDONLY)
+		return 0;
+
+	if (use_coda_close)
+		return 0;
+
+	fcnt = file_count(file);
+	if (fcnt > 1) return 0;
+
+	cflags = coda_flags_to_cflags(flags);
+
+	inode = file->f_dentry->d_inode;
+	cii = ITOC(inode);
+	cfile = cii->c_container;
+	if (!cfile) BUG();
+
+	cinode = cfile->f_dentry->d_inode;
+
+	CDEBUG(D_FILE, "FLUSH coda (file %p ct %d)\n", file, fcnt);
+
+	err = venus_store(inode->i_sb, coda_i2f(inode), cflags,
+                          (struct coda_cred *)file->private_data);
+	if (err == -EOPNOTSUPP) {
+		use_coda_close = 1;
+		err = 0;
+	}
+
+	CDEBUG(D_FILE, "coda_flush: result: %d\n", err);
+	return err;
+}
+
+int coda_release(struct inode *i, struct file *f)
+{
+	unsigned short flags = (f->f_flags) & (~O_EXCL);
+	unsigned short cflags = coda_flags_to_cflags(flags);
+	struct coda_inode_info *cii;
+	struct file *cfile;
+	int err = 0;
+
+	lock_kernel();
+	coda_vfs_stat.release++;
+ 
+	if (!use_coda_close) {
+		err = venus_release(i->i_sb, coda_i2f(i), cflags);
+		if (err == -EOPNOTSUPP) {
+			use_coda_close = 1;
+			err = 0;
+		}
+	}
+
+	if (use_coda_close)
+		err = venus_close(i->i_sb, coda_i2f(i), cflags,
+                                  (struct coda_cred *)f->private_data);
+
+	cii = ITOC(i);
+	cfile = cii->c_container;
+	if (!cfile) BUG();
+
+	if (--cii->c_contcount) {
+		unlock_kernel();
+		return err;
+	}
+
+	i->i_mapping = &i->i_data;
+	fput(cfile);
+	cii->c_container = NULL;
+
+	if (f->private_data) {
+		kfree(f->private_data);
+		f->private_data = NULL;
+	}
+
+	unlock_kernel();
+	return err;
+}
+
+int coda_fsync(struct file *file, struct dentry *dentry, int datasync)
+{
+	struct file *cfile;
+	struct dentry *cdentry;
+	struct inode *cinode, *inode = dentry->d_inode;
+	struct coda_inode_info *cii = ITOC(inode);
+	int err = 0;
+
+	if (!(S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode) ||
+	      S_ISLNK(inode->i_mode)))
 		return -EINVAL;
 
-	err = filemap_write_and_wait_range(coda_inode->i_mapping, start, end);
-	if (err)
-		return err;
-	inode_lock(coda_inode);
+	cfile = cii->c_container;
+	if (!cfile) BUG();
 
-	cfi = CODA_FTOC(coda_file);
-	BUG_ON(!cfi || cfi->cfi_magic != CODA_MAGIC);
-	host_file = cfi->cfi_container;
+	coda_vfs_stat.fsync++;
 
-	err = vfs_fsync(host_file, datasync);
-	if (!err && !datasync)
-		err = venus_fsync(coda_inode->i_sb, coda_i2f(coda_inode));
-	inode_unlock(coda_inode);
+	if (cfile->f_op && cfile->f_op->fsync) {
+		cdentry = cfile->f_dentry;
+		cinode = cdentry->d_inode;
+		down(&cinode->i_sem);
+		err = cfile->f_op->fsync(cfile, cdentry, datasync);
+		up(&cinode->i_sem);
+	}
+
+	if ( !err && !datasync ) {
+		lock_kernel();
+		err = venus_fsync(inode->i_sb, coda_i2f(inode));
+		unlock_kernel();
+	}
 
 	return err;
 }
 
-const struct file_operations coda_file_operations = {
-	.llseek		= generic_file_llseek,
-	.read_iter	= coda_file_read_iter,
-	.write_iter	= coda_file_write_iter,
-	.mmap		= coda_file_mmap,
-	.open		= coda_open,
-	.release	= coda_release,
-	.fsync		= coda_fsync,
-	.splice_read	= generic_file_splice_read,
+struct file_operations coda_file_operations = {
+	llseek:		generic_file_llseek,
+	read:		coda_file_read,
+	write:		coda_file_write,
+	mmap:		coda_file_mmap,
+	open:		coda_open,
+	flush:  	coda_flush,
+	release:	coda_release,
+	fsync:		coda_fsync,
 };
 

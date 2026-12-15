@@ -1,4 +1,6 @@
 /*
+ * linux/fs/nfsd/stats.c
+ *
  * procfs-based user access to knfsd statistics
  *
  * /proc/net/rpc/nfsd
@@ -8,7 +10,7 @@
  *			Statistsics for the reply cache
  *	fh <stale> <total-lookups> <anonlookups> <dir-not-in-dcache> <nondir-not-in-dcache>
  *			statistics for filehandle lookup
- *	io <bytes-read> <bytes-written>
+ *	io <bytes-read> <bytes-writtten>
  *			statistics for IO throughput
  *	th <threads> <fullcnt> <10%-20%> <20%-30%> ... <90%-100%> <100%> 
  *			time (seconds) when nfsd thread usage above thresholds
@@ -21,23 +23,29 @@
  * Copyright (C) 1995, 1996, 1997 Olaf Kirch <okir@monad.swb.de>
  */
 
-#include <linux/seq_file.h>
+#include <linux/kernel.h>
+#include <linux/sched.h>
+#include <linux/proc_fs.h>
+#include <linux/stat.h>
+#define __NO_VERSION__
 #include <linux/module.h>
-#include <linux/sunrpc/stats.h>
-#include <net/net_namespace.h>
 
-#include "nfsd.h"
+#include <linux/sunrpc/svc.h>
+#include <linux/sunrpc/stats.h>
+#include <linux/nfsd/nfsd.h>
+#include <linux/nfsd/stats.h>
 
 struct nfsd_stats	nfsdstats;
-struct svc_stat		nfsd_svcstats = {
-	.program	= &nfsd_program,
-};
+struct svc_stat		nfsd_svcstats = { &nfsd_program, };
 
-static int nfsd_proc_show(struct seq_file *seq, void *v)
+static int
+nfsd_proc_read(char *buffer, char **start, off_t offset, int count,
+				int *eof, void *data)
 {
-	int i;
+	int	len;
+	int	i;
 
-	seq_printf(seq, "rc %u %u %u\nfh %u %u %u %u %u\nio %u %u\n",
+	len = sprintf(buffer, "rc %u %u %u\nfh %u %u %u %u %u\nio %u %u\n",
 		      nfsdstats.rchits,
 		      nfsdstats.rcmisses,
 		      nfsdstats.rcnocache,
@@ -49,55 +57,61 @@ static int nfsd_proc_show(struct seq_file *seq, void *v)
 		      nfsdstats.io_read,
 		      nfsdstats.io_write);
 	/* thread usage: */
-	seq_printf(seq, "th %u %u", nfsdstats.th_cnt, nfsdstats.th_fullcnt);
+	len += sprintf(buffer+len, "th %u %u", nfsdstats.th_cnt, nfsdstats.th_fullcnt);
 	for (i=0; i<10; i++) {
 		unsigned int jifs = nfsdstats.th_usage[i];
 		unsigned int sec = jifs / HZ, msec = (jifs % HZ)*1000/HZ;
-		seq_printf(seq, " %u.%03u", sec, msec);
+		len += sprintf(buffer+len, " %u.%03u", sec, msec);
 	}
 
 	/* newline and ra-cache */
-	seq_printf(seq, "\nra %u", nfsdstats.ra_size);
+	len += sprintf(buffer+len, "\nra %u", nfsdstats.ra_size);
 	for (i=0; i<11; i++)
-		seq_printf(seq, " %u", nfsdstats.ra_depth[i]);
-	seq_putc(seq, '\n');
+		len += sprintf(buffer+len, " %u", nfsdstats.ra_depth[i]);
+	len += sprintf(buffer+len, "\n");
 	
-	/* show my rpc info */
-	svc_seq_show(seq, &nfsd_svcstats);
 
-#ifdef CONFIG_NFSD_V4
-	/* Show count for individual nfsv4 operations */
-	/* Writing operation numbers 0 1 2 also for maintaining uniformity */
-	seq_printf(seq,"proc4ops %u", LAST_NFS4_OP + 1);
-	for (i = 0; i <= LAST_NFS4_OP; i++)
-		seq_printf(seq, " %u", nfsdstats.nfs4_opcount[i]);
+	/* Assume we haven't hit EOF yet. Will be set by svc_proc_read. */
+	*eof = 0;
 
-	seq_putc(seq, '\n');
-#endif
+	/*
+	 * Append generic nfsd RPC statistics if there's room for it.
+	 */
+	if (len <= offset) {
+		len = svc_proc_read(buffer, start, offset - len, count,
+				    eof, data);
+		return len;
+	}
 
-	return 0;
+	if (len < count) {
+		len += svc_proc_read(buffer + len, start, 0, count - len,
+				     eof, data);
+	}
+
+	if (offset >= len) {
+		*start = buffer;
+		return 0;
+	}
+
+	*start = buffer + offset;
+	if ((len -= offset) > count)
+		return count;
+	return len;
 }
-
-static int nfsd_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, nfsd_proc_show, NULL);
-}
-
-static const struct file_operations nfsd_proc_fops = {
-	.open = nfsd_proc_open,
-	.read  = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
 
 void
 nfsd_stat_init(void)
 {
-	svc_proc_register(&init_net, &nfsd_svcstats, &nfsd_proc_fops);
+	struct proc_dir_entry	*ent;
+
+	if ((ent = svc_proc_register(&nfsd_svcstats)) != 0) {
+		ent->read_proc = nfsd_proc_read;
+		ent->owner = THIS_MODULE;
+	}
 }
 
 void
 nfsd_stat_shutdown(void)
 {
-	svc_proc_unregister(&init_net, "nfsd");
+	svc_proc_unregister("nfsd");
 }

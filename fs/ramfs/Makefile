@@ -2,8 +2,9 @@
 # Makefile for the linux ramfs routines.
 #
 
-obj-y += ramfs.o
+O_TARGET := ramfs.o
 
-file-mmu-y := file-nommu.o
-file-mmu-$(CONFIG_MMU) := file-mmu.o
-ramfs-objs += inode.o $(file-mmu-y)
+obj-y := inode.o
+obj-m := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

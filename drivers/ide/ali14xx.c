@@ -1,4 +1,6 @@
 /*
+ *  linux/drivers/ide/ali14xx.c		Version 0.03	Feb 09, 1996
+ *
  *  Copyright (C) 1996  Linus Torvalds & author (see below)
  */
 
@@ -35,7 +37,8 @@
  * mode 4 for a while now with no trouble.)  -Derek
  */
 
-#include <linux/module.h>
+#undef REALLY_SLOW_IO           /* most systems can safely undef this */
+
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
@@ -43,22 +46,22 @@
 #include <linux/mm.h>
 #include <linux/ioport.h>
 #include <linux/blkdev.h>
+#include <linux/hdreg.h>
 #include <linux/ide.h>
 #include <linux/init.h>
 
 #include <asm/io.h>
 
-#define DRV_NAME "ali14xx"
+#include "ide_modes.h"
 
 /* port addresses for auto-detection */
 #define ALI_NUM_PORTS 4
-static const int ports[ALI_NUM_PORTS] __initconst =
-	{ 0x074, 0x0f4, 0x034, 0x0e4 };
+static int ports[ALI_NUM_PORTS] __initdata = {0x074, 0x0f4, 0x034, 0x0e4};
 
 /* register initialization data */
-typedef struct { u8 reg, data; } RegInitializer;
+typedef struct { byte reg, data; } RegInitializer;
 
-static const RegInitializer initData[] __initconst = {
+static RegInitializer initData[] __initdata = {
 	{0x01, 0x0f}, {0x02, 0x00}, {0x03, 0x00}, {0x04, 0x00},
 	{0x05, 0x00}, {0x06, 0x00}, {0x07, 0x2b}, {0x0a, 0x0f},
 	{0x25, 0x00}, {0x26, 0x00}, {0x27, 0x00}, {0x28, 0x00},
@@ -68,8 +71,10 @@ static const RegInitializer initData[] __initconst = {
 	{0x35, 0x03}, {0x00, 0x00}
 };
 
+#define ALI_MAX_PIO 4
+
 /* timing parameter registers for each drive */
-static struct { u8 reg1, reg2, reg3, reg4; } regTab[4] = {
+static struct { byte reg1, reg2, reg3, reg4; } regTab[4] = {
 	{0x03, 0x26, 0x04, 0x27},     /* drive 0 */
 	{0x05, 0x28, 0x06, 0x29},     /* drive 1 */
 	{0x2b, 0x30, 0x2c, 0x31},     /* drive 2 */
@@ -79,15 +84,15 @@ static struct { u8 reg1, reg2, reg3, reg4; } regTab[4] = {
 static int basePort;	/* base port address */
 static int regPort;	/* port for register number */
 static int dataPort;	/* port for register data */
-static u8 regOn;	/* output to base port to access registers */
-static u8 regOff;	/* output to base port to close registers */
+static byte regOn;	/* output to base port to access registers */
+static byte regOff;	/* output to base port to close registers */
 
 /*------------------------------------------------------------------------*/
 
 /*
  * Read a controller register.
  */
-static inline u8 inReg(u8 reg)
+static inline byte inReg (byte reg)
 {
 	outb_p(reg, regPort);
 	return inb(dataPort);
@@ -96,63 +101,64 @@ static inline u8 inReg(u8 reg)
 /*
  * Write a controller register.
  */
-static void outReg(u8 data, u8 reg)
+static void outReg (byte data, byte reg)
 {
 	outb_p(reg, regPort);
 	outb_p(data, dataPort);
 }
-
-static DEFINE_SPINLOCK(ali14xx_lock);
 
 /*
  * Set PIO mode for the specified drive.
  * This function computes timing parameters
  * and sets controller registers accordingly.
  */
-static void ali14xx_set_pio_mode(ide_hwif_t *hwif, ide_drive_t *drive)
+static void ali14xx_tune_drive (ide_drive_t *drive, byte pio)
 {
 	int driveNum;
 	int time1, time2;
-	u8 param1, param2, param3, param4;
+	byte param1, param2, param3, param4;
 	unsigned long flags;
-	int bus_speed = ide_vlb_clk ? ide_vlb_clk : 50;
-	const u8 pio = drive->pio_mode - XFER_PIO_0;
-	struct ide_timing *t = ide_timing_find_mode(XFER_PIO_0 + pio);
+	ide_pio_data_t d;
+	int bus_speed = system_bus_clock();
+
+	pio = ide_get_best_pio_mode(drive, pio, ALI_MAX_PIO, &d);
 
 	/* calculate timing, according to PIO mode */
-	time1 = ide_pio_cycle_time(drive, pio);
-	time2 = t->active;
+	time1 = d.cycle_time;
+	time2 = ide_pio_timings[pio].active_time;
 	param3 = param1 = (time2 * bus_speed + 999) / 1000;
 	param4 = param2 = (time1 * bus_speed + 999) / 1000 - param1;
 	if (pio < 3) {
 		param3 += 8;
 		param4 += 8;
 	}
-	printk(KERN_DEBUG "%s: PIO mode%d, t1=%dns, t2=%dns, cycles = %d+%d, %d+%d\n",
+	printk("%s: PIO mode%d, t1=%dns, t2=%dns, cycles = %d+%d, %d+%d\n",
 		drive->name, pio, time1, time2, param1, param2, param3, param4);
 
 	/* stuff timing parameters into controller registers */
-	driveNum = (drive->hwif->index << 1) + (drive->dn & 1);
-	spin_lock_irqsave(&ali14xx_lock, flags);
+	driveNum = (HWIF(drive)->index << 1) + drive->select.b.unit;
+	save_flags(flags);	/* all CPUs */
+	cli();			/* all CPUs */
 	outb_p(regOn, basePort);
 	outReg(param1, regTab[driveNum].reg1);
 	outReg(param2, regTab[driveNum].reg2);
 	outReg(param3, regTab[driveNum].reg3);
 	outReg(param4, regTab[driveNum].reg4);
 	outb_p(regOff, basePort);
-	spin_unlock_irqrestore(&ali14xx_lock, flags);
+	restore_flags(flags);	/* all CPUs */
 }
 
 /*
  * Auto-detect the IDE controller port.
  */
-static int __init findPort(void)
+static int __init findPort (void)
 {
 	int i;
-	u8 t;
+	byte t;
 	unsigned long flags;
 
-	local_irq_save(flags);
+	__save_flags(flags);	/* local CPU only */
+	__cli();		/* local CPU only */
 	for (i = 0; i < ALI_NUM_PORTS; ++i) {
 		basePort = ports[i];
 		regOff = inb(basePort);
@@ -163,7 +169,7 @@ static int __init findPort(void)
 				dataPort = basePort + 8;
 				t = inReg(0) & 0xf0;
 				outb_p(regOff, basePort);
-				local_irq_restore(flags);
+				__restore_flags(flags);	/* local CPU only */
 				if (t != 0x50)
 					return 0;
 				return 1;  /* success */
@@ -171,79 +177,50 @@ static int __init findPort(void)
 		}
 		outb_p(regOff, basePort);
 	}
-	local_irq_restore(flags);
+	__restore_flags(flags);	/* local CPU only */
 	return 0;
 }
 
 /*
  * Initialize controller registers with default values.
  */
-static int __init initRegisters(void)
-{
-	const RegInitializer *p;
-	u8 t;
+static int __init initRegisters (void) {
+	RegInitializer *p;
+	byte t;
 	unsigned long flags;
 
-	local_irq_save(flags);
+	__save_flags(flags);	/* local CPU only */
+	__cli();		/* local CPU only */
 	outb_p(regOn, basePort);
 	for (p = initData; p->reg != 0; ++p)
 		outReg(p->data, p->reg);
 	outb_p(0x01, regPort);
 	t = inb(regPort) & 0x01;
 	outb_p(regOff, basePort);
-	local_irq_restore(flags);
+	__restore_flags(flags);	/* local CPU only */
 	return t;
 }
 
-static const struct ide_port_ops ali14xx_port_ops = {
-	.set_pio_mode		= ali14xx_set_pio_mode,
-};
-
-static const struct ide_port_info ali14xx_port_info = {
-	.name			= DRV_NAME,
-	.chipset		= ide_ali14xx,
-	.port_ops		= &ali14xx_port_ops,
-	.host_flags		= IDE_HFLAG_NO_DMA,
-	.pio_mask		= ATA_PIO4,
-};
-
-static int __init ali14xx_probe(void)
+void __init init_ali14xx (void)
 {
-	printk(KERN_DEBUG "ali14xx: base=0x%03x, regOn=0x%02x.\n",
-			  basePort, regOn);
+	/* auto-detect IDE controller port */
+	if (!findPort()) {
+		printk("\nali14xx: not found");
+		return;
+	}
+
+	printk("\nali14xx: base= 0x%03x, regOn = 0x%02x", basePort, regOn);
+	ide_hwifs[0].chipset = ide_ali14xx;
+	ide_hwifs[1].chipset = ide_ali14xx;
+	ide_hwifs[0].tuneproc = &ali14xx_tune_drive;
+	ide_hwifs[1].tuneproc = &ali14xx_tune_drive;
+	ide_hwifs[0].mate = &ide_hwifs[1];
+	ide_hwifs[1].mate = &ide_hwifs[0];
+	ide_hwifs[1].channel = 1;
 
 	/* initialize controller registers */
 	if (!initRegisters()) {
-		printk(KERN_ERR "ali14xx: Chip initialization failed.\n");
-		return 1;
+		printk("\nali14xx: Chip initialization failed");
+		return;
 	}
-
-	return ide_legacy_device_add(&ali14xx_port_info, 0);
 }
-
-static bool probe_ali14xx;
-
-module_param_named(probe, probe_ali14xx, bool, 0);
-MODULE_PARM_DESC(probe, "probe for ALI M14xx chipsets");
-
-static int __init ali14xx_init(void)
-{
-	if (probe_ali14xx == 0)
-		goto out;
-
-	/* auto-detect IDE controller port */
-	if (findPort()) {
-		if (ali14xx_probe())
-			return -ENODEV;
-		return 0;
-	}
-	printk(KERN_ERR "ali14xx: not found.\n");
-out:
-	return -ENODEV;
-}
-
-module_init(ali14xx_init);
-
-MODULE_AUTHOR("see local file");
-MODULE_DESCRIPTION("support of ALI 14XX IDE chipsets");
-MODULE_LICENSE("GPL");

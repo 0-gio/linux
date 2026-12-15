@@ -1,11 +1,29 @@
 # Makefile for the hysdn ISDN device driver
 
-# Each configuration option enables a list of files.
+# The target object and module list name.
 
-obj-$(CONFIG_HYSDN)		+= hysdn.o
+O_TARGET	:= vmlinux-obj.o
 
 # Multipart objects.
 
-hysdn-y				:= hysdn_procconf.o hysdn_proclog.o boardergo.o \
-				   hysdn_boot.o hysdn_sched.o hysdn_net.o hysdn_init.o
-hysdn-$(CONFIG_HYSDN_CAPI)	+= hycapi.o
+list-multi	:= hysdn.o
+hysdn-objs	:= hysdn_procconf.o hysdn_proclog.o boardergo.o hysdn_boot.o \
+		   hysdn_sched.o hysdn_net.o hysdn_init.o
+
+# Optional parts of multipart objects.
+
+hysdn-objs-$(CONFIG_HYSDN_CAPI) += hycapi.o
+
+hysdn-objs 	+= $(hysdn-objs-y)
+
+# Each configuration option enables a list of files.
+
+obj-$(CONFIG_HYSDN)	+= hysdn.o
+
+include $(TOPDIR)/Rules.make
+
+# Link rules for multi-part drivers.
+
+hysdn.o: $(hysdn-objs)
+	$(LD) -r -o $@ $(hysdn-objs)
+

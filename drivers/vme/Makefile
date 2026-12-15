@@ -1,7 +1,10 @@
 #
-# Makefile for the VME bridge device drivers.
+# Makefile for VME bus support
 #
-obj-$(CONFIG_VME_BUS)		+= vme.o
 
-obj-y				+= bridges/
-obj-y				+= boards/
+O_TARGET		:= vme.o
+
+export-objs		= vme_syms.o universe.o
+obj-$(CONFIG_VMEBUS)	= vme_init.o copy_user_io.o vme_syms.o universe.o
+
+include $(TOPDIR)/Rules.make

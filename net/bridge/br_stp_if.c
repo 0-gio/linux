@@ -5,6 +5,8 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
+ *	$Id: br_stp_if.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
+ *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
  *	as published by the Free Software Foundation; either version
@@ -12,102 +14,78 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/kmod.h>
-#include <linux/etherdevice.h>
-#include <linux/rtnetlink.h>
-#include <net/switchdev.h>
-
+#include <linux/if_bridge.h>
+#include <linux/smp_lock.h>
+#include <asm/uaccess.h>
 #include "br_private.h"
 #include "br_private_stp.h"
 
-
-/* Port id is composed of priority and port number.
- * NB: some bits of priority are dropped to
- *     make room for more ports.
- */
-static inline port_id br_make_port_id(__u8 priority, __u16 port_no)
+__u16 br_make_port_id(struct net_bridge_port *p)
 {
-	return ((u16)priority << BR_PORT_BITS)
-		| (port_no & ((1<<BR_PORT_BITS)-1));
+	return (p->priority << 8) | p->port_no;
 }
-
-#define BR_MAX_PORT_PRIORITY ((u16)~0 >> BR_PORT_BITS)
 
 /* called under bridge lock */
 void br_init_port(struct net_bridge_port *p)
 {
-	struct switchdev_attr attr_age = {
-		.orig_dev = p->dev,
-		.id = SWITCHDEV_ATTR_ID_BRIDGE_AGEING_TIME,
-		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP | SWITCHDEV_F_DEFER,
-		.u.ageing_time = jiffies_to_clock_t(p->br->ageing_time),
-	};
-	struct switchdev_attr attr_port_flags = {
-		.orig_dev = p->dev,
-		.id = SWITCHDEV_ATTR_ID_PORT_BRIDGE_FLAGS,
-		.u.brport_flags = 0,
-	};
-	int err;
-
-	p->port_id = br_make_port_id(p->priority, p->port_no);
+	p->port_id = br_make_port_id(p);
 	br_become_designated_port(p);
-	br_set_state(p, BR_STATE_BLOCKING);
+	p->state = BR_STATE_BLOCKING;
 	p->topology_change_ack = 0;
 	p->config_pending = 0;
-
-	err = switchdev_port_attr_set(p->dev, &attr_age);
-	if (err && err != -EOPNOTSUPP)
-		netdev_err(p->dev, "failed to set HW ageing time\n");
-
-	err = switchdev_port_attr_get(p->dev, &attr_port_flags);
-	if (err && err != -EOPNOTSUPP) {
-		netdev_err(p->dev, "failed to get the default bridge port flags\n");
-	} else if (!err) {
-		p->flags &= ~BR_PORT_FLAGS_HW_DEFAULT;
-		p->flags |= attr_port_flags.u.brport_flags & BR_PORT_FLAGS_HW_DEFAULT;
-	}
+	br_timer_clear(&p->message_age_timer);
+	br_timer_clear(&p->forward_delay_timer);
+	br_timer_clear(&p->hold_timer);
 }
 
-/* NO locks held */
+/* called under bridge lock */
 void br_stp_enable_bridge(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
+	struct timer_list *timer = &br->tick;
 
-	spin_lock_bh(&br->lock);
-	if (br->stp_enabled == BR_KERNEL_STP)
-		mod_timer(&br->hello_timer, jiffies + br->hello_time);
-	mod_timer(&br->gc_timer, jiffies + HZ/10);
+	init_timer(timer);
+	timer->data = (unsigned long) br;
+	timer->function = br_tick;
+	timer->expires = jiffies + 1;
+	add_timer(timer);
 
+	br_timer_set(&br->hello_timer, jiffies);
 	br_config_bpdu_generation(br);
 
-	list_for_each_entry(p, &br->port_list, list) {
-		if (netif_running(p->dev) && netif_oper_up(p->dev))
+	p = br->port_list;
+	while (p != NULL) {
+		if (p->dev->flags & IFF_UP)
 			br_stp_enable_port(p);
 
+		p = p->next;
 	}
-	spin_unlock_bh(&br->lock);
+
+	br_timer_set(&br->gc_timer, jiffies);
 }
 
-/* NO locks held */
+/* called under bridge lock */
 void br_stp_disable_bridge(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
 
-	spin_lock_bh(&br->lock);
-	list_for_each_entry(p, &br->port_list, list) {
+	br->topology_change = 0;
+	br->topology_change_detected = 0;
+	br_timer_clear(&br->hello_timer);
+	br_timer_clear(&br->topology_change_timer);
+	br_timer_clear(&br->tcn_timer);
+	br_timer_clear(&br->gc_timer);
+	br_fdb_cleanup(br);
+
+	p = br->port_list;
+	while (p != NULL) {
 		if (p->state != BR_STATE_DISABLED)
 			br_stp_disable_port(p);
 
+		p = p->next;
 	}
 
-	br->topology_change = 0;
-	br->topology_change_detected = 0;
-	spin_unlock_bh(&br->lock);
-
-	del_timer_sync(&br->hello_timer);
-	del_timer_sync(&br->topology_change_timer);
-	del_timer_sync(&br->tcn_timer);
-	del_timer_sync(&br->gc_timer);
+	del_timer(&br->tick);
 }
 
 /* called under bridge lock */
@@ -115,156 +93,55 @@ void br_stp_enable_port(struct net_bridge_port *p)
 {
 	br_init_port(p);
 	br_port_state_selection(p->br);
-	br_ifinfo_notify(RTM_NEWLINK, p);
 }
 
 /* called under bridge lock */
 void br_stp_disable_port(struct net_bridge_port *p)
 {
-	struct net_bridge *br = p->br;
+	struct net_bridge *br;
 	int wasroot;
+
+	br = p->br;
+	printk(KERN_INFO "%s: port %i(%s) entering %s state\n",
+	       br->dev.name, p->port_no, p->dev->name, "disabled");
 
 	wasroot = br_is_root_bridge(br);
 	br_become_designated_port(p);
-	br_set_state(p, BR_STATE_DISABLED);
+	p->state = BR_STATE_DISABLED;
 	p->topology_change_ack = 0;
 	p->config_pending = 0;
-
-	br_ifinfo_notify(RTM_NEWLINK, p);
-
-	del_timer(&p->message_age_timer);
-	del_timer(&p->forward_delay_timer);
-	del_timer(&p->hold_timer);
-
-	br_fdb_delete_by_port(br, p, 0, 0);
-	br_multicast_disable_port(p);
-
+	br_timer_clear(&p->message_age_timer);
+	br_timer_clear(&p->forward_delay_timer);
+	br_timer_clear(&p->hold_timer);
 	br_configuration_update(br);
-
 	br_port_state_selection(br);
 
 	if (br_is_root_bridge(br) && !wasroot)
 		br_become_root_bridge(br);
 }
 
-static int br_stp_call_user(struct net_bridge *br, char *arg)
-{
-	char *argv[] = { BR_STP_PROG, br->dev->name, arg, NULL };
-	char *envp[] = { NULL };
-	int rc;
-
-	/* call userspace STP and report program errors */
-	rc = call_usermodehelper(BR_STP_PROG, argv, envp, UMH_WAIT_PROC);
-	if (rc > 0) {
-		if (rc & 0xff)
-			br_debug(br, BR_STP_PROG " received signal %d\n",
-				 rc & 0x7f);
-		else
-			br_debug(br, BR_STP_PROG " exited with code %d\n",
-				 (rc >> 8) & 0xff);
-	}
-
-	return rc;
-}
-
-static void br_stp_start(struct net_bridge *br)
-{
-	struct net_bridge_port *p;
-	int err = -ENOENT;
-
-	if (net_eq(dev_net(br->dev), &init_net))
-		err = br_stp_call_user(br, "start");
-
-	if (err && err != -ENOENT)
-		br_err(br, "failed to start userspace STP (%d)\n", err);
-
-	spin_lock_bh(&br->lock);
-
-	if (br->bridge_forward_delay < BR_MIN_FORWARD_DELAY)
-		__br_set_forward_delay(br, BR_MIN_FORWARD_DELAY);
-	else if (br->bridge_forward_delay > BR_MAX_FORWARD_DELAY)
-		__br_set_forward_delay(br, BR_MAX_FORWARD_DELAY);
-
-	if (!err) {
-		br->stp_enabled = BR_USER_STP;
-		br_debug(br, "userspace STP started\n");
-
-		/* Stop hello and hold timers */
-		del_timer(&br->hello_timer);
-		list_for_each_entry(p, &br->port_list, list)
-			del_timer(&p->hold_timer);
-	} else {
-		br->stp_enabled = BR_KERNEL_STP;
-		br_debug(br, "using kernel STP\n");
-
-		/* To start timers on any ports left in blocking */
-		if (br->dev->flags & IFF_UP)
-			mod_timer(&br->hello_timer, jiffies + br->hello_time);
-		br_port_state_selection(br);
-	}
-
-	spin_unlock_bh(&br->lock);
-}
-
-static void br_stp_stop(struct net_bridge *br)
-{
-	struct net_bridge_port *p;
-	int err;
-
-	if (br->stp_enabled == BR_USER_STP) {
-		err = br_stp_call_user(br, "stop");
-		if (err)
-			br_err(br, "failed to stop userspace STP (%d)\n", err);
-
-		/* To start timers on any ports left in blocking */
-		mod_timer(&br->hello_timer, jiffies + br->hello_time);
-		list_for_each_entry(p, &br->port_list, list)
-			mod_timer(&p->hold_timer,
-				  round_jiffies(jiffies + BR_HOLD_TIME));
-		spin_lock_bh(&br->lock);
-		br_port_state_selection(br);
-		spin_unlock_bh(&br->lock);
-	}
-
-	br->stp_enabled = BR_NO_STP;
-}
-
-void br_stp_set_enabled(struct net_bridge *br, unsigned long val)
-{
-	ASSERT_RTNL();
-
-	if (val) {
-		if (br->stp_enabled == BR_NO_STP)
-			br_stp_start(br);
-	} else {
-		if (br->stp_enabled != BR_NO_STP)
-			br_stp_stop(br);
-	}
-}
-
 /* called under bridge lock */
-void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
+static void br_stp_change_bridge_id(struct net_bridge *br, unsigned char *addr)
 {
-	/* should be aligned on 2 bytes for ether_addr_equal() */
-	unsigned short oldaddr_aligned[ETH_ALEN >> 1];
-	unsigned char *oldaddr = (unsigned char *)oldaddr_aligned;
+	unsigned char oldaddr[6];
 	struct net_bridge_port *p;
 	int wasroot;
 
 	wasroot = br_is_root_bridge(br);
 
-	br_fdb_change_mac_address(br, addr);
-
 	memcpy(oldaddr, br->bridge_id.addr, ETH_ALEN);
 	memcpy(br->bridge_id.addr, addr, ETH_ALEN);
-	memcpy(br->dev->dev_addr, addr, ETH_ALEN);
+	memcpy(br->dev.dev_addr, addr, ETH_ALEN);
 
-	list_for_each_entry(p, &br->port_list, list) {
-		if (ether_addr_equal(p->designated_bridge.addr, oldaddr))
+	p = br->port_list;
+	while (p != NULL) {
+		if (!memcmp(p->designated_bridge.addr, oldaddr, ETH_ALEN))
 			memcpy(p->designated_bridge.addr, addr, ETH_ALEN);
 
-		if (ether_addr_equal(p->designated_root.addr, oldaddr))
+		if (!memcmp(p->designated_root.addr, oldaddr, ETH_ALEN))
 			memcpy(p->designated_root.addr, addr, ETH_ALEN);
+
+		p = p->next;
 	}
 
 	br_configuration_update(br);
@@ -273,51 +150,56 @@ void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
 		br_become_root_bridge(br);
 }
 
-/* should be aligned on 2 bytes for ether_addr_equal() */
-static const unsigned short br_mac_zero_aligned[ETH_ALEN >> 1];
+static unsigned char br_mac_zero[6] = {0,0,0,0,0,0};
 
 /* called under bridge lock */
-bool br_stp_recalculate_bridge_id(struct net_bridge *br)
+void br_stp_recalculate_bridge_id(struct net_bridge *br)
 {
-	const unsigned char *br_mac_zero =
-			(const unsigned char *)br_mac_zero_aligned;
-	const unsigned char *addr = br_mac_zero;
+	unsigned char *addr;
 	struct net_bridge_port *p;
 
-	/* user has chosen a value so keep it */
-	if (br->dev->addr_assign_type == NET_ADDR_SET)
-		return false;
+	addr = br_mac_zero;
 
-	list_for_each_entry(p, &br->port_list, list) {
+	p = br->port_list;
+	while (p != NULL) {
+
+	  if(br->stp_enabled == 1)
+	    goto original;
+
+	  if(strcmp(p->dev->name, "eth0") == 0) {
+	    addr =  p->dev->dev_addr;
+	    break;
+	  }
+
+	original:
 		if (addr == br_mac_zero ||
 		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
 			addr = p->dev->dev_addr;
 
+		p = p->next;
 	}
 
-	if (ether_addr_equal(br->bridge_id.addr, addr))
-		return false;	/* no change */
-
-	br_stp_change_bridge_id(br, addr);
-	return true;
+	if (memcmp(br->bridge_id.addr, addr, ETH_ALEN))
+		br_stp_change_bridge_id(br, addr);
 }
 
-/* Acquires and releases bridge lock */
-void br_stp_set_bridge_priority(struct net_bridge *br, u16 newprio)
+/* called under bridge lock */
+void br_stp_set_bridge_priority(struct net_bridge *br, int newprio)
 {
 	struct net_bridge_port *p;
 	int wasroot;
 
-	spin_lock_bh(&br->lock);
 	wasroot = br_is_root_bridge(br);
 
-	list_for_each_entry(p, &br->port_list, list) {
+	p = br->port_list;
+	while (p != NULL) {
 		if (p->state != BR_STATE_DISABLED &&
 		    br_is_designated_port(p)) {
 			p->designated_bridge.prio[0] = (newprio >> 8) & 0xFF;
 			p->designated_bridge.prio[1] = newprio & 0xFF;
 		}
 
+		p = p->next;
 	}
 
 	br->bridge_id.prio[0] = (newprio >> 8) & 0xFF;
@@ -326,50 +208,31 @@ void br_stp_set_bridge_priority(struct net_bridge *br, u16 newprio)
 	br_port_state_selection(br);
 	if (br_is_root_bridge(br) && !wasroot)
 		br_become_root_bridge(br);
-	spin_unlock_bh(&br->lock);
 }
 
 /* called under bridge lock */
-int br_stp_set_port_priority(struct net_bridge_port *p, unsigned long newprio)
+void br_stp_set_port_priority(struct net_bridge_port *p, int newprio)
 {
-	port_id new_port_id;
+	__u16 new_port_id;
 
-	if (newprio > BR_MAX_PORT_PRIORITY)
-		return -ERANGE;
+	p->priority = newprio & 0xFF;
+	new_port_id = br_make_port_id(p);
 
-	new_port_id = br_make_port_id(newprio, p->port_no);
 	if (br_is_designated_port(p))
 		p->designated_port = new_port_id;
 
 	p->port_id = new_port_id;
-	p->priority = newprio;
 	if (!memcmp(&p->br->bridge_id, &p->designated_bridge, 8) &&
 	    p->port_id < p->designated_port) {
 		br_become_designated_port(p);
 		br_port_state_selection(p->br);
 	}
-
-	return 0;
 }
 
 /* called under bridge lock */
-int br_stp_set_path_cost(struct net_bridge_port *p, unsigned long path_cost)
+void br_stp_set_path_cost(struct net_bridge_port *p, int path_cost)
 {
-	if (path_cost < BR_MIN_PATH_COST ||
-	    path_cost > BR_MAX_PATH_COST)
-		return -ERANGE;
-
-	p->flags |= BR_ADMIN_COST;
 	p->path_cost = path_cost;
 	br_configuration_update(p->br);
 	br_port_state_selection(p->br);
-	return 0;
-}
-
-ssize_t br_show_bridge_id(char *buf, const struct bridge_id *id)
-{
-	return sprintf(buf, "%.2x%.2x.%.2x%.2x%.2x%.2x%.2x%.2x\n",
-	       id->prio[0], id->prio[1],
-	       id->addr[0], id->addr[1], id->addr[2],
-	       id->addr[3], id->addr[4], id->addr[5]);
 }
