@@ -31,17 +31,19 @@
 #include <mach/board.h>
 #include <mach/hardware.h>
 #include <mach/system.h>
-#include <mach/proc_comm.h>
 
 #include "board-mahimahi.h"
 #include "devices.h"
+#include "proc_comm.h"
 
 static uint debug_uart;
 
 module_param_named(debug_uart, debug_uart, uint, 0);
 
 static struct platform_device *devices[] __initdata = {
+#if !defined(CONFIG_MSM_SERIAL_DEBUGGER)
 	&msm_device_uart1,
+#endif
 	&msm_device_uart_dm1,
 	&msm_device_nand,
 };
@@ -51,8 +53,8 @@ static void __init mahimahi_init(void)
 	platform_add_devices(devices, ARRAY_SIZE(devices));
 }
 
-static void __init mahimahi_fixup(struct tag *tags, char **cmdline,
-				  struct meminfo *mi)
+static void __init mahimahi_fixup(struct machine_desc *desc, struct tag *tags,
+				 char **cmdline, struct meminfo *mi)
 {
 	mi->nr_banks = 2;
 	mi->bank[0].start = PHYS_OFFSET;
@@ -69,19 +71,13 @@ static void __init mahimahi_map_io(void)
 	msm_clock_init();
 }
 
-static void __init mahimahi_init_late(void)
-{
-	smd_debugfs_init();
-}
-
 extern struct sys_timer msm_timer;
 
 MACHINE_START(MAHIMAHI, "mahimahi")
-	.atag_offset	= 0x100,
+	.boot_params	= 0x20000100,
 	.fixup		= mahimahi_fixup,
 	.map_io		= mahimahi_map_io,
 	.init_irq	= msm_init_irq,
 	.init_machine	= mahimahi_init,
-	.init_late	= mahimahi_init_late,
 	.timer		= &msm_timer,
 MACHINE_END

@@ -25,6 +25,7 @@
 
 #include <asm/irq.h>
 #include <asm/setup.h>
+#include <asm/system.h>
 #include <asm/uaccess.h>
 #include <asm/amigahw.h>
 #include <asm/amigaints.h>
@@ -146,6 +147,18 @@ static struct platform_driver amimouse_driver = {
 	},
 };
 
-module_platform_driver_probe(amimouse_driver, amimouse_probe);
+static int __init amimouse_init(void)
+{
+	return platform_driver_probe(&amimouse_driver, amimouse_probe);
+}
+
+module_init(amimouse_init);
+
+static void __exit amimouse_exit(void)
+{
+	platform_driver_unregister(&amimouse_driver);
+}
+
+module_exit(amimouse_exit);
 
 MODULE_ALIAS("platform:amiga-mouse");

@@ -25,17 +25,10 @@ if NET
 
 config NET_DEV_LOAD
 	bool "Automatic load of network device modules"
-    default n
 	help
 	  When this option is set access to a not existing network device,
 	  will trigger automatic module load for the network device.
 	  For desktop systems: say Y.
-
-config ETHERNET_PACKET_MANGLE
-	bool
-	help
-	  This option can be selected by phy drivers that need to mangle
-	  packets going in or out of an ethernet device.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -59,22 +52,14 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
-source "net/avm_pa/Kconfig"
-
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	default y
-	help
-		AVM extension
-
-		Stores the lowest-level input device in skb, because iif gets overwritten as
-		the skb travels through the networking stack
-
 config NET_DEBUG_SKBUFF_LEAK
 	bool "SKB leak debugging"
 	default n
 	help
-		Track last user of the SKBs, by looking into /proc/skbuff_last_user
+		"Track last user of the SKBs"
+
+source "net/avm_pa/Kconfig"
+source "net/avm_rtp_timestamp/Kconfig"
 
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
@@ -83,8 +68,6 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -113,12 +96,12 @@ source "net/netlabel/Kconfig"
 endif # if INET
 
 config AVM_GENERIC_CONNTRACK
-    bool "Generic connection tracking interface (AVM)"
-    help
-      This allows the use of a connection tracking with
-      a generic interface to access the connection tracking
-      entries. Do not use together with NETFILTER connection
-      tracking.
+	bool "Generic connection tracking interface (AVM)"
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -129,6 +112,7 @@ config NETWORK_SECMARK
 
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
+	depends on EXPERIMENTAL
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -213,7 +197,7 @@ config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default y
+	default n
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -247,16 +231,14 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 source "net/dns_resolver/Kconfig"
 source "net/batman-adv/Kconfig"
-source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
 
 config RPS
 	boolean
@@ -271,32 +253,8 @@ config RFS_ACCEL
 
 config XPS
 	boolean
-	depends on SMP && USE_GENERIC_SMP_HELPERS
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
-
-config NETPRIO_CGROUP
-	tristate "Network priority cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis
-
-config BQL
-	boolean
-	depends on SYSFS
-	select DQL
-	default y
-
-config BPF_JIT
-	bool "enable BPF Just In Time compiler"
-	depends on HAVE_BPF_JIT
-	depends on MODULES
-	---help---
-	  Berkeley Packet Filter filtering capabilities are normally handled
-	  by an interpreter. This option allows kernel to generate a native
-	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
-	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
 menu "Network testing"
 
@@ -317,7 +275,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -333,8 +291,8 @@ config NET_TCPPROBE
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -347,10 +305,6 @@ endmenu
 
 endmenu
 
-config AVM_NET_LINK_AUDIO
-        tristate "The AVM netlink-audio driver"
-        default n
-
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -359,6 +313,10 @@ source "net/rxrpc/Kconfig"
 
 config FIB_RULES
 	bool
+
+# TI Specific Networking Extensions
+source "net/ti.Kconfig"
+
 
 menuconfig WIRELESS
 	bool "Wireless"
@@ -378,32 +336,6 @@ source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
 source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
-source "net/nfc/Kconfig"
 
-config AVM_SKB_CACHE_SPLIT
-	bool "dedicated skbuff_head_cache for every softirq."
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	  AVM extension
-
-	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
-	  This can help to track down "use after free" issues.
-
-config AVM_SK_TC_INDEX
-	bool "Store tc_index in struct sock"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	Skbs arriving on this socket will inherit this.
-	We need this to automatically give voice traffic better priority.
-
-	Say y
 
 endif   # if NET
-
-
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
-	bool
