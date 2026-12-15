@@ -17,14 +17,6 @@
 #include <linux/capi.h>
 #include <linux/kernelcapi.h>
 
-#ifndef LINUX_VERSION_CODE
-# include <linux/version.h>
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
-#error "capilli.h aus linux-dir nur fuer kernel >= 2.6 einsetzen!"
-#endif
-
 typedef struct capiloaddatapart {
 	int user;		/* data in userspace ? */
 	int len;
@@ -87,7 +79,7 @@ int attach_capi_ctr(struct capi_ctr *);
 int detach_capi_ctr(struct capi_ctr *);
 
 void capi_ctr_ready(struct capi_ctr * card);
-void capi_ctr_reseted(struct capi_ctr * card);
+void capi_ctr_down(struct capi_ctr * card);
 void capi_ctr_suspend_output(struct capi_ctr * card);
 void capi_ctr_resume_output(struct capi_ctr * card);
 void capi_ctr_handle_message(struct capi_ctr * card, u16 appl, struct sk_buff *skb);

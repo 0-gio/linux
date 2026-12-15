@@ -9,6 +9,7 @@
  * 2 of the License, or (at your option) any later version.
  */
 #include <linux/highmem.h>
+#include <linux/module.h>
 
 void *kmap(struct page *page)
 {
@@ -18,6 +19,8 @@ void *kmap(struct page *page)
 	return kmap_high(page);
 }
 
+EXPORT_SYMBOL(kmap);
+
 void kunmap(struct page *page)
 {
 	if (in_interrupt())
@@ -26,6 +29,8 @@ void kunmap(struct page *page)
 		return;
 	kunmap_high(page);
 }
+
+EXPORT_SYMBOL(kunmap);
 
 struct page *kmap_atomic_to_page(void *ptr)
 {
