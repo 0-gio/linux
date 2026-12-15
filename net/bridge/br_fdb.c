@@ -215,29 +215,6 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	spin_unlock_bh(&br->hash_lock);
 }
 
-void br_fdb_delete_by_mac_if_local_without_port(struct net_bridge *br, unsigned char *addr)
-{
-	int i;
-
-	spin_lock_bh(&br->hash_lock);
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		struct hlist_node *h, *g;
-		
-		hlist_for_each_safe(h, g, &br->hash[i]) {
-			struct net_bridge_fdb_entry *f
-				= hlist_entry(h, struct net_bridge_fdb_entry, hlist);
-			if (0 == f->dst && f->is_local && !compare_ether_addr(f->addr.addr,	addr)) {
-				fdb_delete(f);
-				goto end;
-			}
-		}
-	}
-end:
-	spin_unlock_bh(&br->hash_lock);
-}
-
-
-
 /* No locking or refcounting, assumes caller has no preempt (rcu_read_lock) */
 struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 					  const unsigned char *addr)
@@ -351,7 +328,7 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
 		hlist_add_head_rcu(&fdb->hlist, head);
 
-		fdb->dst = source; /* AVM: note that source may be 0 if is_local */
+		fdb->dst = source;
 		fdb->is_local = is_local;
 		fdb->is_static = is_local;
 		fdb->ageing_timer = jiffies;
@@ -378,7 +355,7 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 
 		printk(KERN_WARNING "%s adding interface with same address "
 		       "as a received packet\n",
-			   source ? source->dev->name : "<null>");
+		       source->dev->name);
 		fdb_delete(fdb);
 	}
 

@@ -885,14 +885,6 @@ struct net_device
 	/* mid-layer private */
 	void			*ml_priv;
 
-#ifdef CONFIG_AVM_PA
-	union {
-		struct avm_pa_dev_info	devinfo;
-		u8			buf[32];
-	} avm_pa;
-#define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
-#endif
-
 	/* bridge stuff */
 	struct net_bridge_port	*br_port;
 	/* macvlan */
@@ -952,7 +944,7 @@ static inline void netdev_for_each_tx_queue(struct net_device *dev,
  * Net namespace inlines
  */
 static inline
-struct net *dev_net(const struct net_device *dev __attribute__ ((unused)))
+struct net *dev_net(const struct net_device *dev)
 {
 #ifdef CONFIG_NET_NS
 	return dev->nd_net;
@@ -962,7 +954,7 @@ struct net *dev_net(const struct net_device *dev __attribute__ ((unused)))
 }
 
 static inline
-void dev_net_set(struct net_device *dev __attribute__ ((unused)), struct net *net __attribute__ ((unused)))
+void dev_net_set(struct net_device *dev, struct net *net)
 {
 #ifdef CONFIG_NET_NS
 	release_net(dev->nd_net);
@@ -970,7 +962,7 @@ void dev_net_set(struct net_device *dev __attribute__ ((unused)), struct net *ne
 #endif
 }
 
-static inline bool netdev_uses_dsa_tags(struct net_device *dev __attribute__ ((unused)))
+static inline bool netdev_uses_dsa_tags(struct net_device *dev)
 {
 #ifdef CONFIG_NET_DSA_TAG_DSA
 	if (dev->dsa_ptr != NULL)
@@ -980,7 +972,7 @@ static inline bool netdev_uses_dsa_tags(struct net_device *dev __attribute__ ((u
 	return 0;
 }
 
-static inline bool netdev_uses_trailer_tags(struct net_device *dev __attribute__ ((unused)))
+static inline bool netdev_uses_trailer_tags(struct net_device *dev)
 {
 #ifdef CONFIG_NET_DSA_TAG_TRAILER
 	if (dev->dsa_ptr != NULL)
@@ -1568,8 +1560,6 @@ extern void netif_carrier_on(struct net_device *dev);
 
 extern void netif_carrier_off(struct net_device *dev);
 
-extern void netif_notify_peers(struct net_device *dev);
-
 /**
  *	netif_dormant_on - mark device as dormant.
  *	@dev: network device
@@ -1681,7 +1671,7 @@ enum {
 static inline u32 netif_msg_init(int debug_value, int default_msg_enable_bits)
 {
 	/* use default */
-	if (debug_value < 0 || debug_value >= (int) (sizeof(u32) * 8))
+	if (debug_value < 0 || debug_value >= (sizeof(u32) * 8))
 		return default_msg_enable_bits;
 	if (debug_value == 0)	/* no output */
 		return 0;

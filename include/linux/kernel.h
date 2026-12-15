@@ -139,17 +139,13 @@ extern int _cond_resched(void);
 # define might_sleep() \
 	do { __might_sleep(__FILE__, __LINE__, 0); might_resched(); } while (0)
 #else
-  static inline void __might_sleep(char *file __attribute__ ((unused)), int line __attribute__ ((unused)), int preempt_offset __attribute__ ((unused))) { }
+  static inline void __might_sleep(char *file, int line, int preempt_offset) { }
 # define might_sleep() do { might_resched(); } while (0)
 #endif
 
 #define might_sleep_if(cond) do { if (cond) might_sleep(); } while (0)
 
 #define abs(x) ({				\
-		long __x = (x);			\
-		(__x < 0) ? -__x : __x;		\
-	})
-#define labs(x) ({				\
 		long __x = (x);			\
 		(__x < 0) ? -__x : __x;		\
 	})
@@ -263,19 +259,6 @@ extern int printk_delay_msec;
 		printk(x);			\
 	}					\
 })
-/* zeigt immer auf printk */
-extern asmlinkage int (*__printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
-extern asmlinkage int (*__vprintk)(const char * fmt, va_list args);
-
-/* wird ggf. auf andere Funktion umgebogen */
-#define printk  _printk
-#define vprintk _vprintk
-extern asmlinkage int (*_printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
-extern asmlinkage int (*_vprintk)(const char * fmt, va_list args);
-
-void set_printk(int (*__print)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2))));
-void set_vprintk(int (*__vprint)(const char * fmt, va_list args));
-void restore_printk(void);
 
 void log_buf_kexec_setup(void);
 #else
@@ -536,7 +519,7 @@ __ftrace_vprintk(unsigned long ip, const char *fmt, va_list ap);
 extern void ftrace_dump(void);
 #else
 static inline void
-ftrace_special(unsigned long arg1 __attribute__ ((unused)), unsigned long arg2 __attribute__ ((unused)), unsigned long arg3 __attribute__ ((unused))) { }
+ftrace_special(unsigned long arg1, unsigned long arg2, unsigned long arg3) { }
 static inline int
 trace_printk(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));
 
@@ -544,12 +527,12 @@ static inline void tracing_start(void) { }
 static inline void tracing_stop(void) { }
 static inline void ftrace_off_permanent(void) { }
 static inline int
-trace_printk(const char *fmt __attribute__ ((unused)), ...)
+trace_printk(const char *fmt, ...)
 {
 	return 0;
 }
 static inline int
-ftrace_vprintk(const char *fmt __attribute__ ((unused)), va_list ap __attribute__ ((unused)))
+ftrace_vprintk(const char *fmt, va_list ap)
 {
 	return 0;
 }

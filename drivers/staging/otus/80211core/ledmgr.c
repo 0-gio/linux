@@ -322,10 +322,10 @@ void zfLedCtrlType2_scan(zdev_t* dev)
 /*    FUNCTION DESCRIPTION                  zfLedCtrlType3                        */
 /*      Customize for Netgear Single-LED state ((bug#32243))                      */
 /*                                                                                */
-/*  Â¡EOff: when the adapter is disabled or hasn't started to associate with AP    */
+/*  ¡EOff: when the adapter is disabled or hasn't started to associate with AP    */
 /*         yet.                                                                          */
-/*  Â¡EOn: Once adpater associate with AP successfully                             */
-/*  Â¡ESlow blinking: whenever adapters do site-survey or try to associate with AP */
+/*  ¡EOn: Once adpater associate with AP successfully                             */
+/*  ¡ESlow blinking: whenever adapters do site-survey or try to associate with AP */
 /*    - If there is a connection already, and adapters do site-survey or          */
 /*      re-associate action, the LED should keep LED backgraoud as ON, thus       */
 /*      the blinking behavior SHOULD be OFF (200ms) - ON (800ms) and continue this*/
@@ -336,7 +336,7 @@ void zfLedCtrlType2_scan(zdev_t* dev)
 /*      cycle.                                                                    */
 /*    - For the case that associate fail, adpater should keep associating, and the*/
 /*      LED should also keep slow blinking.                                       */
-/*  Â¡EQuick blinking: to blink OFF-ON cycle for each time that traffic packet is  */
+/*  ¡EQuick blinking: to blink OFF-ON cycle for each time that traffic packet is  */
 /*    received or is transmitted.                                                 */
 /*                                                                                */
 /*    INPUTS                                                                      */

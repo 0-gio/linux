@@ -60,13 +60,6 @@ do {								\
 #define IP_NF_ASSERT(x)
 #endif
 
-#ifdef CONFIG_ATHRS_HW_ACL
-
-athr_nf_acl_ops_t *athr_acl_sw_ops;
-EXPORT_SYMBOL(athr_acl_sw_ops);
-
-#endif
-
 #if 0
 /* All the better to debug you with... */
 #define static
@@ -329,20 +322,6 @@ ipt_do_table(struct sk_buff *skb,
 	struct xt_target_param tgpar;
 
 	/* Initialization */
-#ifdef CONFIG_ATHRS_HW_NAT
-        if ((skb->ath_hw_nat_fw_flags == 2 ||
-            skb->ath_hw_nat_fw_flags == 3) &&
-            (0 == strncmp(table->name,"nat",3))) {
-                return NF_ACCEPT;
-        }
-#endif
-#ifdef CONFIG_ATHRS_HW_ACL
-        if (skb->ath_hw_nat_fw_flags == 3 &&
-            (0 == strncmp(table->name,"filter",6))) {
-                return NF_ACCEPT;
-        }
-#endif
-
 	ip = ip_hdr(skb);
 	indev = in ? in->name : nulldevname;
 	outdev = out ? out->name : nulldevname;
@@ -830,9 +809,6 @@ translate_table(const char *name,
 {
 	unsigned int i;
 	int ret;
-#ifdef CONFIG_ATHRS_HW_ACL
-        void (*athr_parse_iptables)(void *, unsigned int, char *);
-#endif
 
 	newinfo->size = size;
 	newinfo->number = number;
@@ -897,14 +873,6 @@ translate_table(const char *name,
 		if (newinfo->entries[i] && newinfo->entries[i] != entry0)
 			memcpy(newinfo->entries[i], entry0, newinfo->size);
 	}
-
-#ifdef CONFIG_ATHRS_HW_ACL
-        if (athr_acl_sw_ops) {
-                athr_parse_iptables = rcu_dereference(athr_acl_sw_ops->nf_parse_tables);
-                if (athr_parse_iptables)
-                        athr_parse_iptables(entry0, newinfo->size, (char *)name);
-        }
-#endif
 
 	return ret;
 }

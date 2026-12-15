@@ -56,7 +56,7 @@ extern void r4k_wait(void);
  * interrupt is requested" restriction in the MIPS32/MIPS64 architecture makes
  * using this version a gamble.
  */
-inline void r4k_wait_irqoff(void)
+void r4k_wait_irqoff(void)
 {
 	local_irq_disable();
 	if (!need_resched())
@@ -710,12 +710,6 @@ static void __cpuinit decode_configs(struct cpuinfo_mips *c)
 
 	mips_probe_watch_registers(c);
 }
-
-#if defined(CONFIG_CPU_MIPSR2) && !defined(CONFIG_ATH_2X8)
-extern void spram_config(void);
-#else
-static inline void spram_config(void) {}
-#endif
 
 static inline void cpu_probe_mips(struct cpuinfo_mips *c, unsigned int cpu)
 {

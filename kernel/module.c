@@ -55,7 +55,6 @@
 #include <linux/async.h>
 #include <linux/percpu.h>
 #include <linux/kmemleak.h>
-#include <linux/io.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
@@ -80,7 +79,6 @@ EXPORT_TRACEPOINT_SYMBOL(module_get);
 DEFINE_MUTEX(module_mutex);
 EXPORT_SYMBOL_GPL(module_mutex);
 static LIST_HEAD(modules);
-EXPORT_SYMBOL(modules);
 
 /* Block module loading/unloading? */
 int modules_disabled = 0;
@@ -872,6 +870,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	mutex_lock(&module_mutex);
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
+	ddebug_remove_module(mod->name);
 	free_module(mod);
 
  out:
@@ -1533,9 +1532,6 @@ static void free_module(struct module *mod)
 	remove_notes_attrs(mod);
 	remove_sect_attrs(mod);
 	mod_kobject_remove(mod);
-
-	/* Remove dynamic debug info */
-	ddebug_remove_module(mod->name);
 
 	/* Arch-specific cleanup. */
 	module_arch_cleanup(mod);
@@ -2499,7 +2495,6 @@ static noinline struct module *load_module(void __user *umod,
 		flush_icache_range((unsigned long)mod->module_init,
 				   (unsigned long)mod->module_init
 				   + mod->init_size);
-    __io_remap_setwriteprotect((unsigned char*)(((unsigned long)mod->module_core + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)), mod->core_text_size & ~(PAGE_SIZE - 1), 1);
 	flush_icache_range((unsigned long)mod->module_core,
 			   (unsigned long)mod->module_core + mod->core_size);
 

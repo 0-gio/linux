@@ -494,7 +494,7 @@ static void clocksource_select(void)
 		break;
 	}
 	if (curr_clocksource != best) {
-		/*--- printk(KERN_INFO "Switching to clocksource %s\n", best->name); ---*/
+		printk(KERN_INFO "Switching to clocksource %s\n", best->name);
 		curr_clocksource = best;
 		timekeeping_notify(curr_clocksource);
 	}
@@ -515,10 +515,6 @@ static inline void clocksource_select(void) { }
  */
 static int __init clocksource_done_booting(void)
 {
-	mutex_lock(&clocksource_mutex);
-	curr_clocksource = clocksource_default_clock();
-	mutex_unlock(&clocksource_mutex);
-
 	finished_booting = 1;
 
 	/*
@@ -630,7 +626,7 @@ sysfs_show_current_clocksources(struct sys_device *dev,
  * Takes input from sysfs interface for manually overriding the default
  * clocksource selction.
  */
-ssize_t sysfs_override_clocksource(struct sys_device *dev,
+static ssize_t sysfs_override_clocksource(struct sys_device *dev,
 					  struct sysdev_attribute *attr,
 					  const char *buf, size_t count)
 {

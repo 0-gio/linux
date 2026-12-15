@@ -80,9 +80,6 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
-#ifdef  CONFIG_MAPPING
-#include "proto_trans.h"        /* for ip_mapping() */
-#endif
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 
 /* Generate a checksum for an outgoing IP datagram. */
@@ -300,16 +297,7 @@ int ip_mc_output(struct sk_buff *skb)
 int ip_output(struct sk_buff *skb)
 {
 	struct net_device *dev = skb_dst(skb)->dev;
-#ifdef CONFIG_MAPPING
-       struct rtable *rt;
-       struct iphdr *myiph;
-       myiph = (struct iphdr *)ip_hdr(skb);
-       rt = (struct rtable *)skb_dst(skb);
-       if (rt->mapping) {      /* Packet translation for local output */
-               ip_mapping(skb, rt->src_prefix, rt->dst_prefix);
-               return 0;
-       }
-#endif
+
 	IP_UPD_PO_STATS(dev_net(dev), IPSTATS_MIB_OUT, skb->len);
 
 	skb->dev = dev;
@@ -424,10 +412,6 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
-#endif
-#ifdef CONFIG_AVM_PA
-	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo,
-								sizeof(from->avm_pa.pktinfo));
 #endif
 	nf_copy(to, from);
 #if defined(CONFIG_NETFILTER_XT_TARGET_TRACE) || \

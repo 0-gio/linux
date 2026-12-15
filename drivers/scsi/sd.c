@@ -971,7 +971,6 @@ static void sd_prepare_flush(struct request_queue *q, struct request *rq)
 {
 	rq->cmd_type = REQ_TYPE_BLOCK_PC;
 	rq->timeout = SD_TIMEOUT;
-	rq->retries = SD_MAX_RETRIES;
 	rq->cmd[0] = SYNCHRONIZE_CACHE;
 	rq->cmd_len = 10;
 }
@@ -1203,30 +1202,21 @@ sd_spinup_disk(struct scsi_disk *sdkp)
 						      &sshdr, SD_TIMEOUT,
 						      SD_MAX_RETRIES, NULL);
 
-			/* 20110524 AVM/WK FIX: Some devices find their media after some polling 
-			**						more retries and no return here
-			*/
-			//if (media_not_present(sdkp, &sshdr)) {
-			//	return;
-			//}
+			/*
+			 * If the drive has indicated to us that it
+			 * doesn't have any media in it, don't bother
+			 * with any more polling.
+			 */
+			if (media_not_present(sdkp, &sshdr))
+				return;
+
 			if (the_result)
 				sense_valid = scsi_sense_valid(&sshdr);
 			retries++;
-		} while (retries < 25 && 
+		} while (retries < 3 && 
 			 (!scsi_status_is_good(the_result) ||
 			  ((driver_byte(the_result) & DRIVER_SENSE) &&
 			  sense_valid && sshdr.sense_key == UNIT_ATTENTION)));
-
-		/* 20110524 AVM/WK Move Code: Exit if still no media */
-		/*
-		 * If the drive has indicated to us that it
-		 * doesn't have any media in it, don't bother
-		 * with any more polling.
-		 */
-		if (media_not_present(sdkp, &sshdr)) {
-			sd_printk(KERN_NOTICE, sdkp, "Media Not Present\n");
-			return;
-		}
 
 		if ((driver_byte(the_result) & DRIVER_SENSE) == 0) {
 			/* no sense, TUR either succeeded or failed

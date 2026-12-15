@@ -107,19 +107,6 @@ struct atm_dev_stats {
 #define ATM_DROPPARTY 	_IOW('a', ATMIOC_SPECIAL+5,int)
 					/* drop party from p2mp call */
 
-/*! NOTE(bk): extensions for TI */
-#ifdef CONFIG_MIPS_UR8
-
-#define ATM_TXFLUSH     _IOW('a', ATMIOC_SPECIAL+6,int)
-                        /* Flush the device data cache on TI DSL modem */
-#define ATM_TXSTOP      _IOW('a', ATMIOC_SPECIAL+7,int)
-                        /* Stop the Tx on TI DSL modem device */
-#define ATM_DSL_READ_WRITE _IOW('a', ATMIOC_SPECIAL+8,int)
-                        /* read and write commands to TI DSL modem device */
-
-#endif //CONFIG_MIPS_UR8
-//end bk
-
 /*
  * These are backend handkers that can be set via the ATM_SETBACKEND call
  * above.  In the future we may support dynamic loading of these - for now,

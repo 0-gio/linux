@@ -399,4 +399,4 @@ char *print_mac(char *buf, const unsigned char *addr)
 	_format_mac_addr(buf, MAC_BUF_SIZE, addr, ETH_ALEN);
 	return buf;
 }
-//deprecated: EXPORT_SYMBOL(print_mac);
+EXPORT_SYMBOL(print_mac);

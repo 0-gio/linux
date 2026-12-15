@@ -452,7 +452,7 @@ void __symbol_put(const char *symbol);
 #define symbol_put(x) __symbol_put(MODULE_SYMBOL_PREFIX #x)
 void symbol_put_addr(void *addr);
 
-static inline local_t *__module_ref_addr(struct module *mod, int cpu __attribute__ ((unused)))
+static inline local_t *__module_ref_addr(struct module *mod, int cpu)
 {
 #ifdef CONFIG_SMP
 	return (local_t *) (mod->refptr + per_cpu_offset(cpu));
@@ -715,13 +715,13 @@ void module_bug_cleanup(struct module *);
 
 #else	/* !CONFIG_GENERIC_BUG */
 
-static inline int  module_bug_finalize(const Elf_Ehdr *hdr __attribute__ ((unused)),
-					const Elf_Shdr *sechdrs __attribute__ ((unused)),
-					struct module *mod __attribute__ ((unused)))
+static inline int  module_bug_finalize(const Elf_Ehdr *hdr,
+					const Elf_Shdr *sechdrs,
+					struct module *mod)
 {
 	return 0;
 }
-static inline void module_bug_cleanup(struct module *mod __attribute__ ((unused))) {}
+static inline void module_bug_cleanup(struct module *mod) {}
 #endif	/* CONFIG_GENERIC_BUG */
 
 #endif /* _LINUX_MODULE_H */

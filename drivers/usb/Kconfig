@@ -49,7 +49,6 @@ config USB_ARCH_HAS_OHCI
 	default y if CPU_SUBTYPE_SH7721
 	default y if CPU_SUBTYPE_SH7763
 	default y if CPU_SUBTYPE_SH7786
-    default y if MACH_AR7100
 	# more:
 	default PCI
 
@@ -61,9 +60,6 @@ config USB_ARCH_HAS_EHCI
 	default y if ARCH_IXP4XX
 	default y if ARCH_W90X900
 	default y if ARCH_AT91SAM9G45
-	default y if MACH_HORNET
-	default y if MACH_AR7100
-	default y if MACH_AR934x
 	default PCI
 
 # ARM SA1111 chips have a non-PCI based "OHCI-compatible" USB host interface.

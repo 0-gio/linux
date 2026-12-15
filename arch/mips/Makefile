@@ -48,10 +48,7 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
-ifndef CONFIG_MACH_AR7240
-### für GDB auskommentiert ###
-# cflags-y := -ffunction-sections
-endif
+cflags-y := -ffunction-sections
 cflags-y += $(call cc-option, -mno-check-zero-division)
 
 ifdef CONFIG_32BIT
@@ -130,15 +127,8 @@ cflags-$(CONFIG_CPU_LOONGSON2E) += \
 
 cflags-$(CONFIG_CPU_MIPS32_R1)	+= $(call cc-option,-march=mips32,-mips32 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32 -Wa,--trap
-
 cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=mips32r2,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_24K)	+= $(call cc-option,-march=24kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=24kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_34K)	+= $(call cc-option,-march=34kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=34kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_74K)	+= $(call cc-option,-march=74kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=74kc -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R1)	+= $(call cc-option,-march=mips64,-mips64 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
 			-Wa,-mips64 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R2)	+= $(call cc-option,-march=mips64r2,-mips64r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
@@ -192,13 +182,6 @@ libs-y				+= arch/mips/fw/lib/
 core-$(CONFIG_AR7)		+= arch/mips/ar7/
 cflags-$(CONFIG_AR7)		+= -I$(srctree)/arch/mips/include/asm/mach-ar7
 load-$(CONFIG_AR7)		+= 0xffffffff94100000
-
-#
-# Texas Instruments UR8
-#
-core-$(CONFIG_MIPS_UR8)		+= arch/mips/ur8/
-cflags-$(CONFIG_MIPS_UR8)	+= -I$(srctree)/arch/mips/include/asm/mach-ur8
-load-$(CONFIG_MIPS_UR8)		+= 0xffffffff94100000
 
 #
 # Acer PICA 61, Mips Magnum 4000 and Olivetti M700.
@@ -641,55 +624,7 @@ else
 load-$(CONFIG_CPU_CAVIUM_OCTEON) 	+= 0xffffffff81100000
 endif
 
-# Atheros Ar7240 (Virian alte Version)
-#
-core-$(CONFIG_MACH_AR7240)	+= arch/mips/ar7240/
-cflags-$(CONFIG_MACH_AR7240)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240 
-load-$(CONFIG_MACH_AR7240)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-
-# Atheros Ar724x (Virian, Python)
-#
-core-$(CONFIG_MACH_AR724x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR724x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-load-$(CONFIG_MACH_AR724x)	+= 0xffffffff80002000
-#load-$(CONFIG_MACH_AR724x)	+= 0xffffffffa0002000
-#
-
-# Atheros Ar933x (Hornet)
-#
-core-$(CONFIG_MACH_AR933x)	+= arch/mips/atheros/
-load-$(CONFIG_MACH_AR933x)	+= 0xffffffff80002000
-cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR933x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-#
-
-# Atheros Ar934x (Wasp)
-#
-core-$(CONFIG_MACH_AR934x)	+= arch/mips/atheros/
-cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
-# cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-ar7240
-load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
-#
-
-##Atheros Ar7100 ( Hydra )
-#
-core-$(CONFIG_MACH_AR7100)    += arch/mips/ar7100/
-load-$(CONFIG_MACH_AR7100)    += 0x80002000
-cflags-$(CONFIG_MACH_AR7100)  += -I$(srctree)/arch/mips/include/asm/mach-ar7100
-
-
-##Atheros Ar7100 ( Hydra )
-#
-core-$(CONFIG_MACH_AR7100)    += arch/mips/ar7100/
-load-$(CONFIG_MACH_AR7100)    += 0x80002000
-cflags-$(CONFIG_MACH_AR7100)  += -I$(srctree)/arch/mips/include/asm/mach-ar7100
-
 cflags-y			+= -I$(srctree)/arch/mips/include/asm/mach-generic
-
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
 
 #

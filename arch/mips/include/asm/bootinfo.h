@@ -69,24 +69,6 @@
 #define MACH_DEXXON_GDIUM2F10  5
 #define MACH_LOONGSON_END      6
 
-/*
- * Atheros ar7240
- */
-#define MACH_GROUP_AR7240       24
-#define MACH_ATHEROS_AR7240     1
-
-#define MACH_GROUP_ATHEROS	24
-#define MACH_ATHEROS_AR724x	1
-#define MACH_ATHEROS_AR933x	2
-#define MACH_ATHEROS_AR934x	3
-
-/*
- * Atheros ar7100 ( hydra )
- */
-#define MACH_GROUP_AR7100       23
-#define MACH_ATHEROS_AR7100     1
-
-
 #define CL_SIZE			COMMAND_LINE_SIZE
 
 extern char *system_type;
@@ -98,7 +80,6 @@ extern unsigned long mips_machtype;
 #define BOOT_MEM_RAM		1
 #define BOOT_MEM_ROM_DATA	2
 #define BOOT_MEM_RESERVED	3
-#define BOOT_MEM_BOOTLOADER	4
 
 /*
  * A memory map that's built upon what was determined

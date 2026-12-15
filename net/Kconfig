@@ -23,13 +23,6 @@ menuconfig NET
 
 if NET
 
-config NET_DEV_LOAD
-	bool "Automatic load of network device modules"
-	help
-	  When this option is set access to a not existing network device,
-	  will trigger automatic module load for the network device.
-	  For desktop systems: say Y.
-
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -52,7 +45,6 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
-source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -86,28 +78,6 @@ source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
-
-config MAPPING
-       bool "IVI(test only)"
-	   depends on MACH_ATHEROS
-       ---help---
-          This option enables the IVI function of the kernel.
-          It may introduce unstable factors to your system.
-          Please use mroute and mroute6 programs for configuration.
-          Recommended to read detailed information, available from
-          <http://www.ipivi.org>
-          Annotation:
-          This guard is needed, because e.g. the generic net code contains some
-          fragments which are possible dangerous for other architectures and
-          need a carefully examination before removing this dependency.
-
-config GENERIC_CONNTRACK
-    bool "Generic connection tracking interface (AVM)"
-    help
-      This allows the use of a connection tracking with
-      a generic interface to access the connection tracking
-      entries. Do not use together with NETFILTER connection
-      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"

@@ -87,9 +87,6 @@ struct inodes_stat_t {
  */
 #define FMODE_NOCMTIME		((__force fmode_t)2048)
 
-/* Expect random access pattern */
-#define FMODE_RANDOM		((__force fmode_t)4096)
-
 /*
  * The below are the various read and write types that we support. Some of
  * them include behavioral modifiers that send information down to the
@@ -145,11 +142,11 @@ struct inodes_stat_t {
  *
  */
 #define RW_MASK		1
-#define RWA_MASK		16
+#define RWA_MASK	2
 #define READ 0
 #define WRITE 1
-#define READA			16 /* readahead - don't block if no resources */
-#define SWRITE			17 /* for ll_rw_block(), wait for buffer lock */
+#define READA 2		/* read-ahead  - don't block if no resources */
+#define SWRITE 3	/* for ll_rw_block() - wait for buffer lock */
 #define READ_SYNC	(READ | (1 << BIO_RW_SYNCIO) | (1 << BIO_RW_UNPLUG))
 #define READ_META	(READ | (1 << BIO_RW_META))
 #define WRITE_SYNC_PLUG	(WRITE | (1 << BIO_RW_SYNCIO) | (1 << BIO_RW_NOIDLE))
@@ -986,11 +983,11 @@ static inline int file_check_writeable(struct file *f)
 	return -EINVAL;
 }
 #else /* !CONFIG_DEBUG_WRITECOUNT */
-static inline void file_take_write(struct file *filp __attribute__ ((unused))) {}
-static inline void file_release_write(struct file *filp __attribute__ ((unused))) {}
-static inline void file_reset_write(struct file *filp __attribute__ ((unused))) {}
-static inline void file_check_state(struct file *filp __attribute__ ((unused))) {}
-static inline int file_check_writeable(struct file *filp __attribute__ ((unused)))
+static inline void file_take_write(struct file *filp) {}
+static inline void file_release_write(struct file *filp) {}
+static inline void file_reset_write(struct file *filp) {}
+static inline void file_check_state(struct file *filp) {}
+static inline int file_check_writeable(struct file *filp)
 {
 	return 0;
 }
@@ -1137,143 +1134,143 @@ extern int lease_modify(struct file_lock **, int);
 extern int lock_may_read(struct inode *, loff_t start, unsigned long count);
 extern int lock_may_write(struct inode *, loff_t start, unsigned long count);
 #else /* !CONFIG_FILE_LOCKING */
-static inline int fcntl_getlk(struct file *file __attribute__ ((unused)), struct flock __user *user __attribute__ ((unused)))
+static inline int fcntl_getlk(struct file *file, struct flock __user *user)
 {
 	return -EINVAL;
 }
 
-static inline int fcntl_setlk(unsigned int fd __attribute__ ((unused)), struct file *file __attribute__ ((unused)),
-			      unsigned int cmd __attribute__ ((unused)), struct flock __user *user __attribute__ ((unused)))
+static inline int fcntl_setlk(unsigned int fd, struct file *file,
+			      unsigned int cmd, struct flock __user *user)
 {
 	return -EACCES;
 }
 
 #if BITS_PER_LONG == 32
-static inline int fcntl_getlk64(struct file *file __attribute__ ((unused)), struct flock64 __user *user __attribute__ ((unused)))
+static inline int fcntl_getlk64(struct file *file, struct flock64 __user *user)
 {
 	return -EINVAL;
 }
 
-static inline int fcntl_setlk64(unsigned int fd __attribute__ ((unused)), struct file *file __attribute__ ((unused)),
-				unsigned int cmd __attribute__ ((unused)), struct flock64 __user *user __attribute__ ((unused)))
+static inline int fcntl_setlk64(unsigned int fd, struct file *file,
+				unsigned int cmd, struct flock64 __user *user)
 {
 	return -EACCES;
 }
 #endif
-static inline int fcntl_setlease(unsigned int fd __attribute__ ((unused)), struct file *filp __attribute__ ((unused)), long arg __attribute__ ((unused)))
+static inline int fcntl_setlease(unsigned int fd, struct file *filp, long arg)
 {
 	return 0;
 }
 
-static inline int fcntl_getlease(struct file *filp __attribute__ ((unused)))
+static inline int fcntl_getlease(struct file *filp)
 {
 	return 0;
 }
 
-static inline void locks_init_lock(struct file_lock *fl __attribute__ ((unused)))
+static inline void locks_init_lock(struct file_lock *fl)
 {
 	return;
 }
 
-static inline void __locks_copy_lock(struct file_lock *new __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline void __locks_copy_lock(struct file_lock *new, struct file_lock *fl)
 {
 	return;
 }
 
-static inline void locks_copy_lock(struct file_lock *new __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline void locks_copy_lock(struct file_lock *new, struct file_lock *fl)
 {
 	return;
 }
 
-static inline void locks_remove_posix(struct file *filp __attribute__ ((unused)), fl_owner_t owner __attribute__ ((unused)))
+static inline void locks_remove_posix(struct file *filp, fl_owner_t owner)
 {
 	return;
 }
 
-static inline void locks_remove_flock(struct file *filp __attribute__ ((unused)))
+static inline void locks_remove_flock(struct file *filp)
 {
 	return;
 }
 
-static inline void posix_test_lock(struct file *filp __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline void posix_test_lock(struct file *filp, struct file_lock *fl)
 {
 	return;
 }
 
-static inline int posix_lock_file(struct file *filp __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)),
-				  struct file_lock *conflock __attribute__ ((unused)))
+static inline int posix_lock_file(struct file *filp, struct file_lock *fl,
+				  struct file_lock *conflock)
 {
 	return -ENOLCK;
 }
 
-static inline int posix_lock_file_wait(struct file *filp __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline int posix_lock_file_wait(struct file *filp, struct file_lock *fl)
 {
 	return -ENOLCK;
 }
 
-static inline int posix_unblock_lock(struct file *filp __attribute__ ((unused)),
-				     struct file_lock *waiter __attribute__ ((unused)))
+static inline int posix_unblock_lock(struct file *filp,
+				     struct file_lock *waiter)
 {
 	return -ENOENT;
 }
 
-static inline int vfs_test_lock(struct file *filp __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline int vfs_test_lock(struct file *filp, struct file_lock *fl)
 {
 	return 0;
 }
 
-static inline int vfs_lock_file(struct file *filp __attribute__ ((unused)), unsigned int cmd __attribute__ ((unused)),
-				struct file_lock *fl __attribute__ ((unused)), struct file_lock *conf __attribute__ ((unused)))
+static inline int vfs_lock_file(struct file *filp, unsigned int cmd,
+				struct file_lock *fl, struct file_lock *conf)
 {
 	return -ENOLCK;
 }
 
-static inline int vfs_cancel_lock(struct file *filp __attribute__ ((unused)), struct file_lock *fl __attribute__ ((unused)))
+static inline int vfs_cancel_lock(struct file *filp, struct file_lock *fl)
 {
 	return 0;
 }
 
-static inline int flock_lock_file_wait(struct file *filp __attribute__ ((unused)),
-				       struct file_lock *request __attribute__ ((unused)))
+static inline int flock_lock_file_wait(struct file *filp,
+				       struct file_lock *request)
 {
 	return -ENOLCK;
 }
 
-static inline int __break_lease(struct inode *inode __attribute__ ((unused)), unsigned int mode __attribute__ ((unused)))
+static inline int __break_lease(struct inode *inode, unsigned int mode)
 {
 	return 0;
 }
 
-static inline void lease_get_mtime(struct inode *inode __attribute__ ((unused)), struct timespec *time __attribute__ ((unused)))
+static inline void lease_get_mtime(struct inode *inode, struct timespec *time)
 {
 	return;
 }
 
-static inline int generic_setlease(struct file *filp __attribute__ ((unused)), long arg __attribute__ ((unused)),
-				    struct file_lock **flp __attribute__ ((unused)))
+static inline int generic_setlease(struct file *filp, long arg,
+				    struct file_lock **flp)
 {
 	return -EINVAL;
 }
 
-static inline int vfs_setlease(struct file *filp __attribute__ ((unused)), long arg __attribute__ ((unused)),
-			       struct file_lock **lease __attribute__ ((unused)))
+static inline int vfs_setlease(struct file *filp, long arg,
+			       struct file_lock **lease)
 {
 	return -EINVAL;
 }
 
-static inline int lease_modify(struct file_lock **before __attribute__ ((unused)), int arg __attribute__ ((unused)))
+static inline int lease_modify(struct file_lock **before, int arg)
 {
 	return -EINVAL;
 }
 
-static inline int lock_may_read(struct inode *inode __attribute__ ((unused)), loff_t start __attribute__ ((unused)),
-				unsigned long len __attribute__ ((unused)))
+static inline int lock_may_read(struct inode *inode, loff_t start,
+				unsigned long len)
 {
 	return 1;
 }
 
-static inline int lock_may_write(struct inode *inode __attribute__ ((unused)), loff_t start __attribute__ ((unused)),
-				 unsigned long len __attribute__ ((unused)))
+static inline int lock_may_write(struct inode *inode, loff_t start,
+				 unsigned long len)
 {
 	return 1;
 }
@@ -1310,8 +1307,6 @@ extern int send_sigurg(struct fown_struct *fown);
 #define MNT_FORCE	0x00000001	/* Attempt to forcibily umount */
 #define MNT_DETACH	0x00000002	/* Just detach from the tree */
 #define MNT_EXPIRE	0x00000004	/* Mark for expiry */
-#define UMOUNT_NOFOLLOW	0x00000008	/* Don't follow symlink on umount */
-#define UMOUNT_UNUSED	0x80000000	/* Flag guaranteed to be unused */
 
 extern struct list_head super_blocks;
 extern spinlock_t sb_lock;
@@ -1872,40 +1867,40 @@ static inline int break_lease(struct inode *inode, unsigned int mode)
 	return 0;
 }
 #else /* !CONFIG_FILE_LOCKING */
-static inline int locks_mandatory_locked(struct inode *inode __attribute__ ((unused)))
+static inline int locks_mandatory_locked(struct inode *inode)
 {
 	return 0;
 }
 
-static inline int locks_mandatory_area(int rw __attribute__ ((unused)), struct inode *inode __attribute__ ((unused)),
-				       struct file *filp __attribute__ ((unused)), loff_t offset __attribute__ ((unused)),
-				       size_t count __attribute__ ((unused)))
+static inline int locks_mandatory_area(int rw, struct inode *inode,
+				       struct file *filp, loff_t offset,
+				       size_t count)
 {
 	return 0;
 }
 
-static inline int __mandatory_lock(struct inode *inode __attribute__ ((unused)))
+static inline int __mandatory_lock(struct inode *inode)
 {
 	return 0;
 }
 
-static inline int mandatory_lock(struct inode *inode __attribute__ ((unused)))
+static inline int mandatory_lock(struct inode *inode)
 {
 	return 0;
 }
 
-static inline int locks_verify_locked(struct inode *inode __attribute__ ((unused)))
+static inline int locks_verify_locked(struct inode *inode)
 {
 	return 0;
 }
 
-static inline int locks_verify_truncate(struct inode *inode __attribute__ ((unused)), struct file *filp __attribute__ ((unused)),
-					size_t size __attribute__ ((unused)))
+static inline int locks_verify_truncate(struct inode *inode, struct file *filp,
+					size_t size)
 {
 	return 0;
 }
 
-static inline int break_lease(struct inode *inode __attribute__ ((unused)), unsigned int mode __attribute__ ((unused)))
+static inline int break_lease(struct inode *inode, unsigned int mode)
 {
 	return 0;
 }
@@ -2227,7 +2222,6 @@ extern int generic_segment_checks(const struct iovec *iov,
 /* fs/block_dev.c */
 extern ssize_t blkdev_aio_write(struct kiocb *iocb, const struct iovec *iov,
 				unsigned long nr_segs, loff_t pos);
-extern int block_fsync(struct file *filp, struct dentry *dentry, int datasync);
 
 /* fs/splice.c */
 extern ssize_t generic_file_splice_read(struct file *, loff_t *,
@@ -2258,7 +2252,7 @@ extern ssize_t xip_file_write(struct file *filp, const char __user *buf,
 			      size_t len, loff_t *ppos);
 extern int xip_truncate_page(struct address_space *mapping, loff_t from);
 #else
-static inline int xip_truncate_page(struct address_space *mapping __attribute__ ((unused)), loff_t from __attribute__ ((unused)))
+static inline int xip_truncate_page(struct address_space *mapping, loff_t from)
 {
 	return 0;
 }
@@ -2378,7 +2372,7 @@ extern const struct file_operations simple_dir_operations;
 extern const struct inode_operations simple_dir_inode_operations;
 struct tree_descr { char *name; const struct file_operations *ops; int mode; };
 struct dentry *d_alloc_name(struct dentry *, const char *);
-extern int simple_fill_super(struct super_block *, unsigned long, struct tree_descr *);
+extern int simple_fill_super(struct super_block *, int, struct tree_descr *);
 extern int simple_pin_fs(struct file_system_type *, struct vfsmount **mount, int *count);
 extern void simple_release_fs(struct vfsmount **mount, int *count);
 
@@ -2466,7 +2460,7 @@ static const struct file_operations __fops = {				\
 };
 
 static inline void __attribute__((format(printf, 1, 2)))
-__simple_attr_check_format(const char *fmt __attribute__ ((unused)), ...)
+__simple_attr_check_format(const char *fmt, ...)
 {
 	/* don't do anything, just let the compiler check the arguments; */
 }
