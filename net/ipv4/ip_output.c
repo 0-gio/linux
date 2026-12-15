@@ -41,11 +41,11 @@
  *					datagrams.
  *		Hirokazu Takahashi:	sendfile() on UDP works now.
  */
-
 /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ * Includes Intel Corporation's changes/modifications dated: 2011, 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
  */
+
 #include <asm/uaccess.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -85,18 +85,16 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
-#include <avm/pa/avm_pa.h>
-
 #if PUMA7_OR_NEWER_SOC_TYPE
-# ifdef CONFIG_ARM_AVALANCHE_SOC
-#  include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
-# else
-#  include <linux/avalanche/generic/pal_cppi41.h>
-# endif
+#ifdef CONFIG_ARM_AVALANCHE_SOC
+#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#else
+#include <linux/avalanche/generic/pal_cppi41.h>
+#endif
 #endif
 
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-# define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
+#define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
 { \
     if (((__ifindex) < 0) || ((__ifindex) >= TI_MAX_DEVICE_INDEX)) \
     { \
@@ -125,6 +123,16 @@ int __ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
+#ifdef CONFIG_TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS
+    if(iph->protocol == IPPROTO_ICMP) {
+        struct icmphdr *icmph = (struct icmphdr *)((unsigned char *)(iph)+iph->ihl*4);
+
+        /*  hack to short circuit the Netfilter logic for ICMP echo reply */
+        if(icmph->type == ICMP_ECHOREPLY) {
+            return 1;                   
+        } 
+    } 
+#endif /* CONFIG_TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS */
 
 	/* if egress device is enslaved to an L3 master device pass the
 	 * skb to its handler for processing
@@ -134,18 +142,6 @@ int __ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 		return 0;
 
 	skb->protocol = htons(ETH_P_IP);
-
-	if (avm_pa_dev_local_out(AVM_PA_NET_IP_DEVINFO(net), skb) == AVM_PA_RX_STOLEN)
-		return 0;
-
-#ifdef CONFIG_TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS
-	if(iph->protocol == IPPROTO_ICMP) {
-		struct icmphdr *icmph = (struct icmphdr *)((unsigned char *)(iph)+iph->ihl*4);
-		if(icmph->type == ICMP_ECHOREPLY) {
-			return 1;
-		}
-	}
-#endif /* CONFIG_TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS */
 
 	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT,
 		       net, sk, skb, NULL, skb_dst(skb)->dev,
@@ -226,9 +222,9 @@ static int ip_finish_output2(struct net *net, struct sock *sk, struct sk_buff *s
 	struct neighbour *neigh;
 	u32 nexthop;
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-# if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
-	const struct nf_conn *ct;
-# endif
+#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+    const struct nf_conn *ct;
+#endif
 #endif
 
 	if (rt->rt_type == RTN_MULTICAST) {
@@ -251,22 +247,23 @@ static int ip_finish_output2(struct net *net, struct sock *sk, struct sk_buff *s
 		skb = skb2;
 	}
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-# if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
-	ct = (struct nf_conn *)skb->nfct;
-	if (ct != NULL)
-	{
-		ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, (void *)ct );
-	}
-# endif
-#endif
-
 	if (lwtunnel_xmit_redirect(dst->lwtstate)) {
 		int res = lwtunnel_xmit(skb);
 
 		if (res < 0 || res == LWTUNNEL_XMIT_DONE)
 			return res;
 	}
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+
+    ct = (struct nf_conn *)skb->nfct;
+    
+    if (ct != NULL)
+    {
+        ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, skb->nfct );
+    }
+#endif
+#endif
 
 	rcu_read_lock_bh();
 	nexthop = (__force u32) rt_nexthop(rt, ip_hdr(skb)->daddr);
@@ -559,9 +556,6 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
 #endif
-#ifdef CONFIG_AVM_PA
-	memcpy(AVM_PKT_INFO(to), AVM_PKT_INFO(from), sizeof(*AVM_PKT_INFO(to)));
-#endif
 	nf_copy(to, from);
 #if IS_ENABLED(CONFIG_IP_VS)
 	to->ipvs_property = from->ipvs_property;
@@ -573,15 +567,18 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
         DBRIDGE_IFINDEX_CHK(to->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", to->dev, to->dev ? to->dev->name : NULL, to->ti_docsis_input_dev, to->ti_docsis_input_dev->name);
     }
 #endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
+
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
     to->docsis_icmp_iif = from->docsis_icmp_iif;
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
     to->ti_selective_fwd_dev_info = from->ti_selective_fwd_dev_info;
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     memcpy((void *)SKB_GET_PP_INFO_P(to), (void *)SKB_GET_PP_INFO_P(from), sizeof(*SKB_GET_PP_INFO_P(from)));
-#endif
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 	skb_copy_secmark(to, from);
 }
@@ -856,16 +853,17 @@ slow_path:
 		iph->tot_len = htons(len + hlen);
 
 		ip_send_check(iph);
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-		/* If this is not the last frag, clear the PTID Flag */
-		if (left > 0 )
-		{
-#if PUMA7_OR_NEWER_SOC_TYPE
-			*(Uint32*)(SKB_GET_PP_INFO_P(skb2)->ti_epi_header) &= (~PAL_CPPI4_HOSTDESC_NETINFW0_PTID_FLAG_MASK);
+        /* If this is not the last frag, clear the PTID Flag */
+        if (left > 0 )
+        {
+#ifdef PUMA7_OR_NEWER_SOC_TYPE
+            *(Uint32*)(SKB_GET_PP_INFO_P(skb2)->ti_epi_header) &= (~PAL_CPPI4_HOSTDESC_NETINFW0_PTID_FLAG_MASK);
 #else
-			SKB_GET_PP_INFO_P(skb2)->ti_epi_header[4] = 0;
+            SKB_GET_PP_INFO_P(skb2)->ti_epi_header[4] = 0;
 #endif
-		}
+        }
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 		err = output(net, sk, skb2);
@@ -974,7 +972,7 @@ static int __ip_append_data(struct sock *sk,
 			    int getfrag(void *from, char *to, int offset,
 					int len, int odd, struct sk_buff *skb),
 			    void *from, int length, int transhdrlen,
-                unsigned int flags
+			    unsigned int flags
 #ifdef CONFIG_TI_META_DATA
 ,unsigned int ti_meta_info
 #endif
@@ -1112,9 +1110,6 @@ alloc_new_skb:
 			if (!skb)
 				goto error;
 
-#ifdef CONFIG_TI_META_DATA
-            skb->ti_meta_info = ti_meta_info;
-#endif /* CONFIG_TI_META_DATA */
 			/*
 			 *	Fill in the control structures
 			 */
@@ -1127,6 +1122,11 @@ alloc_new_skb:
 			cork->tx_flags = 0;
 			skb_shinfo(skb)->tskey = tskey;
 			tskey = 0;
+
+#ifdef CONFIG_TI_META_DATA
+            /* Fill in the meta information from the cookie. */
+            skb->ti_meta_info = ti_meta_info;
+#endif /* CONFIG_TI_META_DATA */
 
 			/*
 			 *	Find where to start putting bytes.
@@ -1304,7 +1304,7 @@ int ip_append_data(struct sock *sk, struct flowi4 *fl4,
 
 	return __ip_append_data(sk, fl4, &sk->sk_write_queue, &inet->cork.base,
 				sk_page_frag(sk), getfrag,
-                from, length, transhdrlen, flags
+				from, length, transhdrlen, flags
 #ifdef CONFIG_TI_META_DATA
                 ,ipc->ti_meta_info
 #endif
@@ -1633,7 +1633,7 @@ struct sk_buff *ip_make_skb(struct sock *sk,
 
 	err = __ip_append_data(sk, fl4, &queue, &cork,
 			       &current->task_frag, getfrag,
-                   from, length, transhdrlen, flags
+			       from, length, transhdrlen, flags
 #ifdef CONFIG_TI_META_DATA
                 ,ipc->ti_meta_info
 #endif
@@ -1704,8 +1704,7 @@ void ip_send_unicast_reply(struct sock *sk, struct sk_buff *skb,
 			   RT_SCOPE_UNIVERSE, ip_hdr(skb)->protocol,
 			   ip_reply_arg_flowi_flags(arg),
 			   daddr, saddr,
-			   tcp_hdr(skb)->source, tcp_hdr(skb)->dest,
-			   arg->uid);
+			   tcp_hdr(skb)->source, tcp_hdr(skb)->dest);
 	security_skb_classify_flow(skb, flowi4_to_flowi(&fl4));
 	rt = ip_route_output_key(net, &fl4);
 	if (IS_ERR(rt))

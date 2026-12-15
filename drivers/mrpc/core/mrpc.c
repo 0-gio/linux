@@ -47,9 +47,10 @@
 #include <linux/mutex.h>
 #include <linux/workqueue.h>
 #include <linux/err.h>
-#include <linux/hw_mbox_defs.h>
-#include <linux/mrpc.h>
-#include <linux/avalanche/puma7/puma7_npcpu_appcpu_defs.h>
+#include <linux/mrpc/mrpc.h>
+#include "puma7_npcpu_appcpu_defs.h"
+#include "hw_mbox_drv.h"
+#include "hw_mbox_defs.h"
 
 #define DRIVER_VERSION "1.0.0"
 
@@ -62,6 +63,9 @@
 #else
 #define DBG(fmt, ...) pr_debug(fmt, ##__VA_ARGS__)
 #endif
+
+#define create_highpriority_workqueue(name) \
+        alloc_workqueue("%s", WQ_HIGHPRI, 0, (name))
 
 #define MAX_NAME_SIZE                       50
 #define DEFAULT_CLIENT_WAIT_TIMEOUT_MS      200
@@ -163,20 +167,6 @@ struct mrpc_private {
     hw_mbox_channelConfig_t rxch_cfg;   /* rx channel configuration */
     Uint32 tag;                         /* MRPC driver HW MBOX tag */
 };
-
-/************************************************/
-/**           Extern Functions                  */
-/************************************************/
-extern int hwMbox_isReady(void);
-extern int hwMbox_sendOpcode(hw_mbox_Masters_e, Uint32 ,Uint8 *, Uint32, Uint32, Uint32 *);
-extern int hwMbox_sendAckOpcode(hw_mbox_Masters_e );
-extern int hwMbox_sendReplyOpcode(hw_mbox_Masters_e ,Uint8 *, Uint32 );
-extern int hwMbox_registerRecvOpcode(hw_mbox_Masters_e ,
-                                     hwMboxRecvOpcodeCallback, Uint32, Uint32);
-extern int hwMbox_getChannelConfig(hw_mbox_Masters_e peer,
-                                   hw_mbox_type_e mboxType,
-                                   Bool isPeerCommander,
-                                   hw_mbox_channelConfig_t *cfg);
 
 /************************************************/
 /**                Globals                      */
@@ -415,7 +405,7 @@ static int server_handle_call(struct mrpc_hdr *hdr)
     if (procinfo.p_arglen != ntohl(hdr->h_arglen) &&
         procinfo.p_arglen != -1) {
         pr_err("[S%d (%s)] invalid proc arglen (%d)",
-		server->id, server->name, ntohl(hdr->h_arglen));
+        server->id, server->name, ntohl(hdr->h_arglen));
         err = MRPC_ERR_ARGLEN_MISMATCH;
         goto out_err;
     }
@@ -423,7 +413,7 @@ static int server_handle_call(struct mrpc_hdr *hdr)
     if (procinfo.p_replen != ntohl(hdr->h_replen) &&
         procinfo.p_replen != -1) {
         pr_err("[S%d (%s)] invalid proc replen (%d)",
-		server->id, server->name, ntohl(hdr->h_replen));
+        server->id, server->name, ntohl(hdr->h_replen));
         err = MRPC_ERR_REPLEN_MISMATCH;
         goto out_err;
     }
@@ -1066,11 +1056,13 @@ struct mrpc_server *mrpc_server_register(unsigned int id, const char *name,
     mutex_init(&server->lock);
     server->mrpc = mrpc;
     snprintf(worker_name, 30, "%s:%d mrpc server worker", name, id);
-    server->wq = create_singlethread_workqueue(worker_name);
+//    server->wq = create_singlethread_workqueue(worker_name);
+    server->wq = create_highpriority_workqueue(worker_name);
     if (!server->wq) {
-        pr_err("create workqueue failed");
+        pr_err("create highpriority workqueue failed");
         goto out_kfree;
     }
+    pr_info("MRPC Server: High Priority Workqueue Created");
 
     server->id = id;
     server->procs = procs;
@@ -1247,9 +1239,6 @@ static int mrpc_probe(struct platform_device *pdev)
 
     this = priv;
 
-    /* Execute all callbacks when mrpc becomes ready */
-    static_notifier_call(mrpc_ready);
-
     return 0;
 
 out_kset_servers:
@@ -1294,7 +1283,7 @@ static struct platform_driver mrpc_driver = {
 
 static struct platform_device *mrpc_device;
 
-static int mrpc_init(void)
+static int __init mrpc_init(void)
 {
     int ret;
 
@@ -1304,8 +1293,6 @@ static int mrpc_init(void)
         return ret;
     }
 
-    pr_debug("mrpc platform driver is registered");
-
     mrpc_device = platform_device_register_simple("mrpc", -1, NULL, 0);
     if (IS_ERR(mrpc_device)) {
         pr_err("Failed to register mrpc platform device\n");
@@ -1313,8 +1300,7 @@ static int mrpc_init(void)
         return PTR_ERR(mrpc_device);
     }
 
-    dev_info(&mrpc_device->dev, "platform device is registered\n");
-
+    pr_info("mrpc init done.");
     return 0;
 }
 
@@ -1328,8 +1314,12 @@ static void __exit mrpc_exit(void)
 /******************************************************/
 /**    Module Declarations                           **/
 /******************************************************/
-static_notifier_module_init(hwmbox_ready, mrpc_init);
+#ifdef MODULE
+module_init(mrpc_init);
 module_exit(mrpc_exit);
+#else
+subsys_initcall(mrpc_init);
+#endif
 
 MODULE_AUTHOR("Intel Corporation");
 MODULE_AUTHOR("Tomer Eliyahu tomer.b.eliyahu@intel.com");

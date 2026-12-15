@@ -20,6 +20,11 @@
  */
 
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * UBI input/output sub-system.
  *
  * This sub-system provides a uniform way to work with all kinds of the

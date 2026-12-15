@@ -64,7 +64,6 @@ static bool test_intel(int idx)
 	case INTEL_FAM6_ATOM_SILVERMONT:
 	case INTEL_FAM6_ATOM_SILVERMONT_X:
 	case INTEL_FAM6_ATOM_AIRMONT:
-	case INTEL_FAM6_ATOM_AIRMONT_PUMA7:
 		if (idx == PERF_MSR_SMI)
 			return true;
 		break;

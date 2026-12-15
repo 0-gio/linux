@@ -1,7 +1,7 @@
 /*
  * Secure Digital Host Controller Interface ACPI driver.
  *
- * Copyright (c) 2012, Intel Corporation.
+ * Copyright (c) 2012-2017, Intel Corporation.
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -48,10 +48,6 @@
 #endif
 
 #include "sdhci.h"
-
-#ifdef CONFIG_HW_MUTEXES
-#include <linux/hw_mutex.h>
-#endif
 
 enum {
 	SDHCI_ACPI_SD_CD		= BIT(0),
@@ -107,6 +103,7 @@ static void sdhci_acpi_int_hw_reset(struct sdhci_host *host)
 	usleep_range(300, 1000);
 }
 
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
 void puma7_write_l(struct sdhci_host *host, u32 val, int reg)
 {
 	if (!(host->flags & SDHCI_DISABLE_REGISTER_WRITE))
@@ -130,6 +127,7 @@ unsigned int sdhci_acpi_puma7_get_min_clock(struct sdhci_host *host)
 	/* PUMA7 host controllers only support down to 200kHz */
 	return 200000;
 }
+#endif
 
 static const struct sdhci_ops sdhci_acpi_ops_dflt = {
 	.set_clock = sdhci_set_clock,
@@ -146,6 +144,7 @@ static const struct sdhci_ops sdhci_acpi_ops_int = {
 	.hw_reset   = sdhci_acpi_int_hw_reset,
 };
 
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
 static const struct sdhci_ops sdhci_acpi_ops_int_puma7_emmc = {
 	.set_clock = sdhci_set_clock,
 	.set_bus_width = sdhci_set_bus_width,
@@ -153,7 +152,6 @@ static const struct sdhci_ops sdhci_acpi_ops_int_puma7_emmc = {
 	.set_uhs_signaling = sdhci_set_uhs_signaling,
 	.hw_reset   = sdhci_acpi_int_hw_reset,
 	.get_min_clock = sdhci_acpi_puma7_get_min_clock,
-#ifdef CONFIG_HW_MUTEXES
 	.write_l = puma7_write_l,
 	.write_w = puma7_write_w,
 	.write_b = puma7_write_b,
@@ -164,9 +162,11 @@ static const struct sdhci_acpi_chip sdhci_acpi_chip_int = {
 	.ops = &sdhci_acpi_ops_int,
 };
 
+#ifdef CONFIG_ARCH_GEN3
 static const struct sdhci_acpi_chip sdhci_acpi_chip_int_puma7_emmc = {
 	.ops = &sdhci_acpi_ops_int_puma7_emmc,
 };
+#endif
 
 #ifdef CONFIG_X86
 
@@ -331,6 +331,7 @@ static const struct sdhci_acpi_slot sdhci_acpi_slot_int_emmc = {
 	.probe_slot	= sdhci_acpi_emmc_probe_slot,
 };
 
+#ifdef CONFIG_ARCH_GEN3
 static const struct sdhci_acpi_slot sdhci_acpi_slot_int_puma7_emmc1 = {
 	.chip    = &sdhci_acpi_chip_int_puma7_emmc,
 	.caps    = MMC_CAP_8_BIT_DATA | MMC_CAP_NONREMOVABLE |
@@ -356,6 +357,7 @@ static const struct sdhci_acpi_slot sdhci_acpi_slot_int_puma7_emmc2 = {
 		   SDHCI_QUIRK2_STOP_WITH_TC,
 	.probe_slot	= sdhci_acpi_emmc_probe_slot,
 };
+#endif
 
 static const struct sdhci_acpi_slot sdhci_acpi_slot_int_sdio = {
 	.quirks  = SDHCI_QUIRK_BROKEN_CARD_DETECTION |
@@ -369,9 +371,19 @@ static const struct sdhci_acpi_slot sdhci_acpi_slot_int_sdio = {
 };
 
 static const struct sdhci_acpi_slot sdhci_acpi_slot_int_sd = {
+#ifdef CONFIG_ARCH_GEN3
 	.flags   = SDHCI_ACPI_RUNTIME_PM,
+#else
+	.flags   = SDHCI_ACPI_SD_CD | SDHCI_ACPI_SD_CD_OVERRIDE_LEVEL |
+		   SDHCI_ACPI_RUNTIME_PM,
+#endif
 	.quirks  = SDHCI_QUIRK_NO_ENDATTR_IN_NOPDESC,
+#ifdef CONFIG_ARCH_GEN3
 	.quirks2 = SDHCI_QUIRK2_STOP_WITH_TC,
+#else
+	.quirks2 = SDHCI_QUIRK2_CARD_ON_NEEDS_BUS_ON |
+		   SDHCI_QUIRK2_STOP_WITH_TC,
+#endif
 	.caps    = MMC_CAP_WAIT_WHILE_BUSY,
 	.probe_slot	= sdhci_acpi_sd_probe_slot,
 };
@@ -400,9 +412,11 @@ static const struct sdhci_acpi_uid_slot sdhci_acpi_uids[] = {
 	{ "80860F14" , "1" , &sdhci_acpi_slot_int_emmc },
 	{ "80860F14" , "3" , &sdhci_acpi_slot_int_sd   },
 	{ "80860F16" , NULL, &sdhci_acpi_slot_int_sd   },
+#ifdef CONFIG_ARCH_GEN3
 	{ "80862B94" , "1" , &sdhci_acpi_slot_int_puma7_emmc1 },
 	{ "80862B95" , "1" , &sdhci_acpi_slot_int_puma7_emmc2 },
 	{ "80862B96" , "1" , &sdhci_acpi_slot_int_sd   },
+#endif
 	{ "INT33BB"  , "2" , &sdhci_acpi_slot_int_sdio },
 	{ "INT33BB"  , "3" , &sdhci_acpi_slot_int_sd },
 	{ "INT33C6"  , NULL, &sdhci_acpi_slot_int_sdio },
@@ -421,7 +435,9 @@ static const struct acpi_device_id sdhci_acpi_ids[] = {
 	{ "80865AD0" },
 	{ "80860F14" },
 	{ "80860F16" },
+#ifdef CONFIG_ARCH_GEN3
 	{ "80862B94" },
+#endif
 	{ "INT33BB"  },
 	{ "INT33C6"  },
 	{ "INT3436"  },
@@ -458,8 +474,8 @@ static int sdhci_acpi_probe(struct platform_device *pdev)
 	struct sdhci_host *host;
 	struct resource *iomem;
 	resource_size_t len;
-	const char *hid = NULL;
-	const char *uid = NULL;
+	const char *hid;
+	const char *uid;
 	int err;
 
 	if (acpi_bus_get_device(handle, &device))
@@ -479,11 +495,6 @@ static int sdhci_acpi_probe(struct platform_device *pdev)
 
 	hid = acpi_device_hid(device);
 	uid = device->pnp.unique_id;
-
-	if (!hid || !uid) {
-		printk(KERN_ERR "Invalid device HID[%s] UID[%s]\n", hid, uid);
-		return -ENODEV;
-	}
 
 	iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!iomem)
@@ -554,7 +565,7 @@ static int sdhci_acpi_probe(struct platform_device *pdev)
 		}
 	}
 
-#ifdef CONFIG_HW_MUTEXES
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
 	if (SDHCI_HOST_SUPPORTS_HW_MUTEX(host)) {
 		MMC_LOCK_HW_MUTEX(host->mmc);
 		host->flags |= SDHCI_DISABLE_REGISTER_WRITE;
@@ -576,10 +587,6 @@ static int sdhci_acpi_probe(struct platform_device *pdev)
 		pm_runtime_set_autosuspend_delay(dev, 50);
 		pm_runtime_use_autosuspend(dev);
 		pm_runtime_enable(dev);
-		/**Puma power manager will enable runtime pm for
-		 * SD card controller*/
-		if (! strncmp(hid, "80862B96", 8))
-			pm_runtime_forbid(dev);
 	}
 
 	device_enable_async_suspend(dev);

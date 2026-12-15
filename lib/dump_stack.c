@@ -11,7 +11,7 @@
 
 static void __dump_stack(void)
 {
-	dump_stack_print_info(KERN_DEFAULT, NULL);
+	dump_stack_print_info(KERN_DEFAULT);
 	show_stack(NULL, NULL);
 }
 

@@ -19,11 +19,10 @@
  *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
 /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
  */
 
-#define pr_fmt(fmt) "IPv6: " fmt
 
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -53,8 +52,6 @@
 #include <net/inet_ecn.h>
 #include <net/dst_metadata.h>
 
-#include <avm/pa/avm_pa.h>
-
 int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	/* if ingress device is enslaved to an L3 master device pass the
@@ -79,7 +76,7 @@ int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
 {
-	struct ipv6hdr *hdr;
+	const struct ipv6hdr *hdr;
 	u32 pkt_len;
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
@@ -204,16 +201,17 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	}
 
 #ifdef CONFIG_INTEL_NS_DEVICE_FILTER
-	if (hdr->nexthdr == IPPROTO_ICMPV6)
-	{
-		struct icmp6hdr *icmpv6_hdr;
-		icmpv6_hdr = icmp6_hdr(skb);
-		if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
-		{
+/* filter neighbour solicit packets not targeted to the device*/
+    if (hdr->nexthdr == IPPROTO_ICMPV6)
+    {
+        struct icmp6hdr *icmpv6_hdr;
+        icmpv6_hdr = icmp6_hdr(skb);
+        if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
+        {
 			if (intel_ns_handler (skb->dev,&(hdr->daddr),IFA_F_TENTATIVE) == 0)
-			goto drop;
-		}
-	}
+				goto drop; 	 
+        }
+    }
 #endif
 	rcu_read_unlock();
 
@@ -236,7 +234,7 @@ drop:
  */
 
 
-int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+static int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	const struct inet6_protocol *ipprot;
 	struct inet6_dev *idev;
@@ -335,7 +333,7 @@ discard:
 	kfree_skb(skb);
 	return 0;
 }
-EXPORT_SYMBOL(ip6_input_finish);
+
 
 int ip6_input(struct sk_buff *skb)
 {
@@ -423,45 +421,4 @@ out:
 	}
 
 	return 0;
-}
-
-static void ip6_avm_pa_transmit(void *arg, struct sk_buff *skb)
-{
-	/* We can safely pass NULL as sk parameter, it is just required
-	 * to be a valid netfilter hook. The initiator, ip6_input()
-	 * passes a NULL sock because it doesn't even know the socket yet.
-	 */
-	ip6_input_finish((struct net *) arg, NULL, skb);
-}
-
-static void __init ip6_avm_pa_register(void)
-{
-	struct avm_pa_dev_info *ip6_dev = AVM_PA_NET_IP6_DEVINFO(&init_net);
-	struct avm_pa_pid_cfg cfg = {0};
-	struct avm_pa_pid_ecfg ecfg = {0};
-
-	if (!ip6_dev)
-		return;
-
-	strlcpy(cfg.name, "ipv6", sizeof(cfg.name));
-	cfg.framing = avm_pa_framing_ipdev;
-	cfg.default_mtu = 0xffff;
-	cfg.tx_func = &ip6_avm_pa_transmit;
-	cfg.tx_arg = &init_net;
-
-	if (avm_pa_dev_pid_register(ip6_dev, &cfg) < 0) {
-		pr_err("failed to register avm_pa pid %s\n", cfg.name);
-		return;
-	}
-
-	/* ip6_input_finish() needs a valid IP6CB */
-	ecfg.version = AVM_PA_PID_ECFG_VERSION;
-	ecfg.cb_start = 0;
-	ecfg.cb_len = sizeof(struct inet6_skb_parm);
-	avm_pa_pid_set_ecfg(ip6_dev->pid_handle, &ecfg);
-}
-
-void __init ip6_input_init(void)
-{
-	ip6_avm_pa_register();
 }

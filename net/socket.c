@@ -378,9 +378,6 @@ static struct file_system_type sock_fs_type = {
 	.kill_sb =	kill_anon_super,
 };
 
-int (*toe_acceleration_flag_set_hook)(struct sock *, struct pid *, enum toe_acceleration_flag_set_act);
-EXPORT_SYMBOL(toe_acceleration_flag_set_hook);
-
 /*
  *	Obtains the first available file descriptor and sets it up for use.
  *
@@ -403,7 +400,6 @@ struct file *sock_alloc_file(struct socket *sock, int flags, const char *dname)
 	struct qstr name = { .name = "" };
 	struct path path;
 	struct file *file;
-	struct pid *toe_pid;
 
 	if (dname) {
 		name.name = dname;
@@ -431,13 +427,6 @@ struct file *sock_alloc_file(struct socket *sock, int flags, const char *dname)
 	sock->file = file;
 	file->f_flags = O_RDWR | (flags & O_NONBLOCK);
 	file->private_data = sock;
-	if (sock->sk) {
-		if (toe_acceleration_flag_set_hook) {
-			toe_pid = find_get_pid(task_pid_nr(current));
-			toe_acceleration_flag_set_hook(sock->sk, toe_pid, SOCKET_ALLOCATE);
-			put_pid(toe_pid);
-		}
-	}
 	return file;
 }
 EXPORT_SYMBOL(sock_alloc_file);
@@ -545,22 +534,8 @@ static ssize_t sockfs_listxattr(struct dentry *dentry, char *buffer,
 	return used;
 }
 
-int sockfs_setattr(struct dentry *dentry, struct iattr *iattr)
-{
-	int err = simple_setattr(dentry, iattr);
-
-	if (!err) {
-		struct socket *sock = SOCKET_I(d_inode(dentry));
-
-		sock->sk->sk_uid = iattr->ia_uid;
-	}
-
-	return err;
-}
-
 static const struct inode_operations sockfs_inode_ops = {
 	.listxattr = sockfs_listxattr,
-	.setattr = sockfs_setattr,
 };
 
 /**
@@ -605,14 +580,6 @@ EXPORT_SYMBOL(sock_alloc);
 
 void sock_release(struct socket *sock)
 {
-	struct pid * toe_pid;
-	if (sock->sk) {
-		if (toe_acceleration_flag_set_hook) {
-			toe_pid = find_get_pid(task_pid_nr(current));
-			toe_acceleration_flag_set_hook(sock->sk, toe_pid, SOCKET_RELEASE);
-			put_pid(toe_pid);
-		}
-	}
 	if (sock->ops) {
 		struct module *owner = sock->ops->owner;
 
@@ -881,12 +848,6 @@ void brioctl_set(int (*hook) (struct net *, unsigned int, void __user *))
 }
 EXPORT_SYMBOL(brioctl_set);
 
-br_ioctl_hook_t brioctl_get(void)
-{
-	return br_ioctl_hook;
-}
-EXPORT_SYMBOL(brioctl_get);
-
 static DEFINE_MUTEX(vlan_ioctl_mutex);
 static int (*vlan_ioctl_hook) (struct net *, void __user *arg);
 
@@ -939,9 +900,6 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 	void __user *argp = (void __user *)arg;
 	int pid, err;
 	struct net *net;
-#ifdef CONFIG_AVM_SK_TC_INDEX
-	unsigned long tc_index;
-#endif
 
 	sock = file->private_data;
 	sk = sock->sk;
@@ -1003,21 +961,6 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 				err = dlci_ioctl_hook(cmd, argp);
 			mutex_unlock(&dlci_ioctl_mutex);
 			break;
-
-#ifdef CONFIG_AVM_SK_TC_INDEX
-		case SIOCSET_TC_INDEX:
-			err = -EFAULT;
-			if (get_user(tc_index, (unsigned long __user *)argp))
-				break;
-			sock->sk->sk_tc_index = tc_index;
-			err = 0;
-			break;
-
-		case SIOCGET_TC_INDEX:
-			err = put_user(sock->sk->sk_tc_index, (unsigned long __user *)argp);
-			break;
-#endif
-
 		default:
 			err = sock_do_ioctl(net, sock, cmd, arg);
 			break;
