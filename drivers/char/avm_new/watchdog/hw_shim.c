@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/watchdog.h>
 #include <linux/module.h>
 #include <avm/watchdog/watchdog.h>
@@ -14,7 +12,6 @@
 #ifdef CONFIG_X86
 #include <asm/nmi.h>
 #endif
-#pragma GCC pop_options
 
 #include <asm/avm_enh/avm_enh.h>
 #include <avm/enh/reboot_status.h>
@@ -192,7 +189,7 @@ static void backtrace_all_cpus(void)
 		show_task_regs(ctx->task, ctx->regs);
 	}
 
-	avm_oom_show_memstat(0x1);
+	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
 
 	oops_exit(); /* This triggers kmsg_dump */
 }

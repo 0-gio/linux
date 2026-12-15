@@ -17,10 +17,6 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #ifndef _UAPI_LINUX_IF_ETHER_H
 #define _UAPI_LINUX_IF_ETHER_H
@@ -36,13 +32,8 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #define ETH_TLEN	2		/* Octets in ethernet type field */
 #define ETH_HLEN	14		/* Total octets in header.	 */
 #define ETH_ZLEN	60		/* Min. octets in frame sans FCS */
-#ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT  // Support 1800 MTU
-#define ETH_DATA_LEN	1800		/* Max. octets in payload	 */
-#define ETH_FRAME_LEN	1814		/* Max. octets in frame sans FCS */
-#else
 #define ETH_DATA_LEN	1500		/* Max. octets in payload	 */
 #define ETH_FRAME_LEN	1514		/* Max. octets in frame sans FCS */
-#endif
 #define ETH_FCS_LEN	4		/* Octets in the FCS		 */
 
 /*
@@ -92,6 +83,7 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #define ETH_P_AOE	0x88A2		/* ATA over Ethernet		*/
 #define ETH_P_8021AD	0x88A8          /* 802.1ad Service VLAN		*/
 #define ETH_P_802_EX1	0x88B5		/* 802.1 Local Experimental 1.  */
+#define ETH_P_ANYVLAN 0x88C3 /* Intel internal EtherType used usually in special tag */
 #define ETH_P_TIPC	0x88CA		/* TIPC 			*/
 #define ETH_P_MACSEC	0x88E5		/* 802.1ae MACsec */
 #define ETH_P_8021AH	0x88E7          /* 802.1ah Backbone Service Tag */

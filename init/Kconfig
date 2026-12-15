@@ -1,8 +1,3 @@
-#
-# Includes Intel Corporation's changes dated: 2017,2019.
-# Changed portions - Copyright 2017-2019, Intel Corporation.
-#
-
 config ARCH
 	string
 	option env="ARCH"
@@ -70,7 +65,8 @@ config CROSS_COMPILE
 
 config COMPILE_TEST
 	bool "Compile also drivers which will not load"
-	depends on HAS_IOMEM
+	depends on !UML
+	default n
 	help
 	  Some drivers can be compiled on a different platform than they are
 	  intended to be run on. Despite they cannot be loaded there (or even
@@ -826,8 +822,7 @@ config IKCONFIG_PROC
 
 config LOG_BUF_SHIFT
 	int "Kernel log buffer size (16 => 64KB, 17 => 128KB)"
-	range 12 25 if !H8300
-	range 12 19 if H8300
+	range 12 25
 	default 17
 	depends on PRINTK
 	help
@@ -1303,6 +1298,10 @@ config RELAY
 
 	  If unsure, say N.
 
+config CRASHLOG
+	bool "Crash logging"
+	depends on (!NO_BOOTMEM || HAVE_MEMBLOCK)
+
 config BLK_DEV_INITRD
 	bool "Initial RAM filesystem and RAM disk (initramfs/initrd) support"
 	depends on BROKEN || !FRV
@@ -1374,6 +1373,17 @@ config SYSCTL_ARCH_UNALIGN_ALLOW
 	  Allows arches to define/use @unaligned_enabled to runtime toggle
 	  the unaligned access emulation.
 	  see arch/parisc/kernel/unaligned.c for reference
+
+config KALLSYMS_UNCOMPRESSED
+	bool "Keep kallsyms uncompressed"
+	depends on KALLSYMS
+	help
+		Normally kallsyms contains compressed symbols (using a token table),
+		reducing the uncompressed kernel image size. Keeping the symbol table
+		uncompressed significantly improves the size of this part in compressed
+		kernel images.
+
+		Say N unless you need compressed kernel images to be small.
 
 config HAVE_PCSPKR_PLATFORM
 	bool
@@ -1510,7 +1520,8 @@ config PRINTK
 	  strongly discouraged.
 
 config PRINTK_NMI
-	def_bool y
+	default y
+	bool "Enable printk NMI extensions" if EXPERT
 	depends on PRINTK
 	depends on HAVE_NMI
 
@@ -1540,14 +1551,6 @@ config PCSPKR_PLATFORM
 	help
           This option allows to disable the internal PC-Speaker
           support, saving some memory.
-
-config FULL_PANIC
-	bool "Full panic reporting data"
-	default y
-	help
-	  This includes text descriptions of panics in addition to stack dumps.
-	  Disabling compiles out the explanations for panics, saving
-	  string space. Use with caution.
 
 config BASE_FULL
 	default y
@@ -1772,6 +1775,17 @@ config SLUB_DEBUG
 	  SLUB sysfs support. /sys/slab will not exist and there will be
 	  no support for cache validation etc.
 
+config SLUB_AVM_ALLOC_LIST
+	default y
+	bool "SLUB: trace alloc/free'd caller (AVM)"
+	depends on PROC_FS
+	depends on SLUB_DEBUG
+	depends on AVM_ENHANCED
+	help
+	  Very useful lightweight feature.
+	  See allocator and free-caller on memory-classifier
+	  Identify Memleak-caller on OOM or over /proc/slab_allocators
+
 config COMPAT_BRK
 	bool "Disable heap randomization"
 	default y
@@ -1945,13 +1959,6 @@ config MODULE_FORCE_LOAD
 	  --force).  Forced module loading sets the 'F' (forced) taint flag and
 	  is usually a really bad idea.
 
-config INTEL_DEBUG_MODULES
-	bool "Add debug information about loaded modules"
-	default n
-	help
-	    Select this option to get information about start/end address of
-	    module on crash or while loading
-
 config MODULE_UNLOAD
 	bool "Module unloading"
 	help
@@ -2122,15 +2129,14 @@ config TRIM_UNUSED_KSYMS
 
 	  If unsure, or if you need to build out-of-tree modules, say N.
 
-endif # MODULES
-
-config INTEL_MOUNT_EXEC_DISABLED
-	bool "Restrict mounts to with noexec flag only if /proc/sys/kernel/mount_exec_disabled is true"
-	depends on SYSCTL
-	default n
+config MODULE_STRIPPED
+	bool "Reduce module size"
+	depends on MODULES
 	help
-	  This option adds the MS_NOEXEC flag when mounting a new filesystem.
-	  Do not allow programs to be executed from this filesystem.
+	  Remove module parameter descriptions, author info, version, aliases,
+	  device tables, etc.
+
+endif # MODULES
 
 config MODULES_TREE_LOOKUP
 	def_bool y
@@ -2163,4 +2169,5 @@ config ASN1
 	  functions to call on what tags.
 
 source "kernel/Kconfig.locks"
+
 source "kernel/Kconfig.avm"

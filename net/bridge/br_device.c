@@ -10,10 +10,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -181,7 +177,6 @@ static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
 		sum.rx_packets += tmp.rx_packets;
 	}
 
-	netdev_stats_to_stats64(stats, &dev->stats);
 	stats->tx_bytes   = sum.tx_bytes;
 	stats->tx_packets = sum.tx_packets;
 	stats->rx_bytes   = sum.rx_bytes;
@@ -428,7 +423,5 @@ void br_dev_setup(struct net_device *dev)
 	br_netfilter_rtable_init(br);
 	br_stp_timer_init(br);
 	br_multicast_init(br);
-#ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
-    br->selective_packet_handler = NULL;
-#endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
+	br_flood_rl_setup(br);
 }

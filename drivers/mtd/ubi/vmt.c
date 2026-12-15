@@ -19,11 +19,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * This file contains implementation of volume creation, deletion, updating and
  * resizing.
  */
@@ -34,11 +29,7 @@
 #include <linux/export.h>
 #include "ubi.h"
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 static int self_check_volumes(struct ubi_device *ubi);
-#else
-#define self_check_volumes(ubi) 0
-#endif
 
 static ssize_t vol_attribute_show(struct device *dev,
 				  struct device_attribute *attr, char *buf);
@@ -357,6 +348,7 @@ out_unlock:
 	ubi_err(ubi, "cannot create volume %d, error %d", vol_id, err);
 	return err;
 }
+EXPORT_SYMBOL_GPL(ubi_create_volume);
 
 /**
  * ubi_remove_volume - remove volume.
@@ -805,8 +797,6 @@ fail:
 	return -EINVAL;
 }
 
-#ifdef CONFIG_MTD_UBI_DEBUG
-
 /**
  * self_check_volumes - check information about all volumes.
  * @ubi: UBI device description object
@@ -828,4 +818,3 @@ static int self_check_volumes(struct ubi_device *ubi)
 
 	return err;
 }
-#endif

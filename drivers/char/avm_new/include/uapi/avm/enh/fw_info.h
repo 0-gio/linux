@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 
 #ifndef __UAPI_AVM_ENH_FW_INFO__
 #define __UAPI_AVM_ENH_FW_INFO__

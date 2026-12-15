@@ -35,11 +35,7 @@
 #include <asm/io.h>
 #include <linux/file.h>
 #include <avm/power/power.h>
-#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
-#else
-#include <linux/avm_event.h>
-#endif
 #include <linux/netdevice.h>
 #include <linux/mm.h>
 #include <linux/swap.h>
@@ -255,7 +251,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info)
 /**
  */
 int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_info,
-					unsigned int eth_idx, unsigned int force)
+				   unsigned int eth_idx, unsigned int force)
 {
 	union  _powermanagment_ethernet_state eth;
 	unsigned int eth_status = pm_info->eth_status[eth_idx];
@@ -505,9 +501,9 @@ int pm_ressourceinfo_init(void)
  * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
  * PMINFO= device, act_power_rate
  */
-void pm_ressourceinfo_parse(char *line)
+void pm_ressourceinfo_parse(const char *line)
 {
-	char *p = line;
+	const char *p = line;
 	int device, power_rate;
 
 	SKIP_SPACES(p);
@@ -534,10 +530,10 @@ void pm_ressourceinfo_parse(char *line)
  * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
  * PMINFO_MODE = device, norm_power_rate, multiplier, divider, offset
  */
-void pm_ressourceinfo_scriptparse(char *line)
+void pm_ressourceinfo_scriptparse(const char *line)
 {
 	struct _power_managment_device_info *df;
-	char *p = line;
+	const char *p = line;
 	int mWatt, device, i;
 
 	SKIP_SPACES(p);
@@ -606,7 +602,7 @@ void pm_ressourceinfo_scriptparse(char *line)
 
 /**
  */
-void display_pminfostat(char *prefix)
+void display_pminfostat(const char *prefix)
 {
 	struct _avm_event_pm_info_stat *pstat = &pm_ressourceinfo.stat;
 	unsigned int i;

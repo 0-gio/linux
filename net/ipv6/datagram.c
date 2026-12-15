@@ -11,11 +11,6 @@
  *      2 of the License, or (at your option) any later version.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/capability.h>
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -59,6 +54,7 @@ static void ip6_datagram_flow_key_init(struct flowi6 *fl6, struct sock *sk)
 	fl6->fl6_dport = inet->inet_dport;
 	fl6->fl6_sport = inet->inet_sport;
 	fl6->flowlabel = np->flow_label;
+	fl6->flowi6_uid = sk->sk_uid;
 
 	if (!fl6->flowi6_oif)
 		fl6->flowi6_oif = np->sticky_pktinfo.ipi6_ifindex;
@@ -92,7 +88,7 @@ int ip6_datagram_dst_update(struct sock *sk, bool fix_sk_saddr)
 	final_p = fl6_update_dst(&fl6, opt, &final);
 	rcu_read_unlock();
 
-	dst = ip6_dst_lookup_flow(sock_net(sk), sk, &fl6, final_p);
+	dst = ip6_dst_lookup_flow(sk, &fl6, final_p);
 	if (IS_ERR(dst)) {
 		err = PTR_ERR(dst);
 		goto out;
@@ -150,12 +146,10 @@ int __ip6_datagram_connect(struct sock *sk, struct sockaddr *uaddr,
 	struct sockaddr_in6	*usin = (struct sockaddr_in6 *) uaddr;
 	struct inet_sock	*inet = inet_sk(sk);
 	struct ipv6_pinfo	*np = inet6_sk(sk);
-	struct in6_addr		*daddr, old_daddr;
-	__be32			fl6_flowlabel = 0;
-	__be32			old_fl6_flowlabel;
-	__be32			old_dport;
+	struct in6_addr		*daddr;
 	int			addr_type;
 	int			err;
+	__be32			fl6_flowlabel = 0;
 
 	if (usin->sin6_family == AF_INET) {
 		if (__ipv6_only_sock(sk))
@@ -245,13 +239,9 @@ ipv4_connected:
 		}
 	}
 
-	/* save the current peer information before updating it */
-	old_daddr = sk->sk_v6_daddr;
-	old_fl6_flowlabel = np->flow_label;
-	old_dport = inet->inet_dport;
-
 	sk->sk_v6_daddr = *daddr;
 	np->flow_label = fl6_flowlabel;
+
 	inet->inet_dport = usin->sin6_port;
 
 	/*
@@ -260,15 +250,8 @@ ipv4_connected:
 	 */
 
 	err = ip6_datagram_dst_update(sk, true);
-	if (err) {
-		/* Restore the socket peer info, to keep it consistent with
-		 * the old socket state
-		 */
-		sk->sk_v6_daddr = old_daddr;
-		np->flow_label = old_fl6_flowlabel;
-		inet->inet_dport = old_dport;
+	if (err)
 		goto out;
-	}
 
 	sk->sk_state = TCP_ESTABLISHED;
 	sk_set_txhash(sk);
@@ -615,20 +598,7 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
 	struct ipv6_pinfo *np = inet6_sk(sk);
 	struct inet6_skb_parm *opt = IP6CB(skb);
 	unsigned char *nh = skb_network_header(skb);
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-    if (np->rxopt.bits.ti_rxinfo) {
-		struct ti_pktinfo info;
-        struct ethhdr *ehdr;
-#ifdef CONFIG_TI_META_DATA
-		info.ifcpe_side = skb->ti_meta_info;
-        skb->ti_meta_info=0;
-#endif
-        ehdr = eth_hdr(skb);
-        memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
 
-		put_cmsg(msg, SOL_IPV6, TI_IPV6_PKTINFO, sizeof(info), &info);
-	}
-#endif
 	if (np->rxopt.bits.rxhlim) {
 		int hlim = ipv6_hdr(skb)->hop_limit;
 		put_cmsg(msg, SOL_IPV6, IPV6_HOPLIMIT, sizeof(hlim), &hlim);

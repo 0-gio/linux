@@ -21,34 +21,7 @@
 #define OPT_FREE_BLOCKS	 0x4
 #define ANY_BLK_SEQ	 0xffffffff
 #define TFFS_SEG_CLEARED 0xFFFFFFFF
-#define TFFS_ENTRY_MAGIC 0x544646535F4E3331 // TFFS_E31
 #define MIN_WRITESIZE	 0x1000
-
-struct _TFFS_NAND_Entry {
-	__be32 ID;
-	__be32 Length;
-	__be32 timestamp;
-	__be32 revision_nr;
-	__be32 segment_nr;
-	__be32 next_segment;
-} __attribute__((packed));
-
-struct _TFFS_NAND_OOB {
-	__be32 ID;
-	__be32 Length;
-	__be32 Revision;
-} __attribute__((packed));
-
-struct _TFFS_NAND_Entry_31 {
-	__be64 magic;
-	__be32 ID;
-	__be32 Length;
-	__be32 timestamp;
-	__be32 revision_nr;
-	__be32 segment_nr;
-	__be32 next_segment;
-	__be32 crc;
-} __attribute__((packed));
 
 enum tffs_blk_state {
 	tffs_blk_raw = 0,
@@ -75,8 +48,8 @@ struct TFFS_NAND_Block {
 	struct list_head blk_entry_list;
 	// TODO: Don't need this here granted all blocks in a context have the same format.
 	int (*write_entry)(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
-			   struct TFFS_NAND_Block *blk, uint8_t *data_buf, size_t data_len,
-			   size_t *retlen);
+			   struct TFFS_NAND_Block *blk, const uint8_t *data_buf,
+			   size_t data_len, size_t *retlen);
 	int (*read_entry)(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, loff_t offset,
 			  uint8_t *buffer, size_t *len);
 	uint32_t entry_ver;

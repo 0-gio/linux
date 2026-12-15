@@ -22,21 +22,6 @@
 #define ANY_BLK_SEQ	 0xffffffff
 #define TFFS_SEG_CLEARED 0xFFFFFFFF
 
-struct _TFFS_NAND_Entry {
-	__be32 ID;
-	__be32 Length;
-	__be32 timestamp;
-	__be32 revision_nr;
-	__be32 segment_nr;
-	__be32 next_segment;
-} __attribute__((packed));
-
-struct _TFFS_NAND_OOB {
-	__be32 ID;
-	__be32 Length;
-	__be32 Revision;
-} __attribute__((packed));
-
 enum tffs_blk_state {
 	tffs_blk_raw = 0,
 	tffs_blk_bad,

@@ -374,7 +374,7 @@ err_out:
 	return result;
 }
 
-static int TFFS3_CACHE_Write(struct tffs_module *this, void *handle, uint8_t *write_buffer,
+static int TFFS3_CACHE_Write(struct tffs_module *this, void *handle, const uint8_t *write_buffer,
 			     size_t write_length, size_t *rlen, unsigned int final)
 {
 	struct tffs_cache_ctx *ctx;

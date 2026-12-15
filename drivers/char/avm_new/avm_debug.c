@@ -10,9 +10,6 @@
 #define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
 #endif
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -38,21 +35,12 @@
 #include <linux/delay.h>
 #include <linux/kallsyms.h>
 #include <linux/sysrq.h>
-#pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
 #include <asm/yield_context.h>
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) ---*/
-
-#if defined(CONFIG_AVM_FASTIRQ)
-#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
-#include <asm/avm_enh/avm_fiq_os.h>
-#else
-#include <mach/avm_fiq_os.h>
-#endif
-#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 #include <linux/kthread.h>
 #include <linux/kmsg_dump.h>
@@ -214,11 +202,11 @@ static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags,
 	int try = 0;
 
 	if (force) {
-		__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(lock, *flags);
+		rte_spin_lock_irqsave(lock, *flags);
 		return 1;
 	}
 	/*--- if interrupted with a fatal error on this vpe (and the other vpe is already disabled) ---*/
-	while (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(lock, *flags)) {
+	while (!rte_spin_trylock_irqsave(lock, *flags)) {
 		if (try++ > 3) {
 			return 0;
 		}
@@ -234,7 +222,7 @@ static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags,
  */
 static inline void avmdebug_unlock(spinlock_t *lock, unsigned long flags)
 {
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(lock, flags);
+	rte_spin_unlock_irqrestore(lock, flags);
 }
 
 /**
@@ -905,7 +893,7 @@ int avm_debug_console_write(const char *text, int len)
 		}
 		atomic_set(&avm_debug.write, local_write);
 		avmdebug_unlock(&avm_debug.con_lock, flags);
-		__BUILD_AVM_CONTEXT_FUNC(wake_up)(&avm_debug.recvwait);
+		rte_wake_up(&avm_debug.recvwait);
 	}
 	return 0;
 }
@@ -977,8 +965,7 @@ void avm_DebugSignal(unsigned int signal)
 		avmdebug_lock(&avm_debug.signallock, &flags, 1);
 		avm_debug.signal |= 0x1 << signal;
 		avmdebug_unlock(&avm_debug.signallock, flags);
-		__BUILD_AVM_CONTEXT_FUNC(wake_up_interruptible)
-		(&avm_debug.wait_queue);
+		rte_wake_up_interruptible(&avm_debug.wait_queue);
 	}
 }
 EXPORT_SYMBOL(avm_DebugSignal);

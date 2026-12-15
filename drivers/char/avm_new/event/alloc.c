@@ -2,9 +2,6 @@
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
 #if defined(__KERNEL__)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -20,7 +17,6 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <asm/atomic.h>
-#pragma GCC pop_options
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 /*--- #include <linux/avm_event.h> ---*/
@@ -80,8 +76,6 @@ int avm_event_deinit2(void)
 	return 0;
 }
 
-/*--- #pragma GCC push_options ---*/
-/*--- #pragma GCC optimize ("-O1") ---*/
 /**
  */
 int avm_event_init2(unsigned int max_items, unsigned int max_datas)
@@ -152,7 +146,6 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 	return 0;
 }
 
-/*--- #pragma GCC pop_options ---*/
 
 /**
  */

@@ -232,7 +232,7 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 	} else {
 		total = 0;
 		/* Scan through the flash, looking for each possible variable index */
-		for (i = 0; i < MAX_ENV_ENTRY; i++) {
+		for (i = 0; i < TFFS_MAX_ENV_ENTRY; i++) {
 			var = avm_urlader_env_get_variable(i);
 			if (var == NULL) {
 				continue;
@@ -322,6 +322,10 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 			avm_set_reset_status(RS_DOCSIS_LOCAL);
 		} else if (!strcmp(tmp_buf, "docsis-operator")) {
 			avm_set_reset_status(RS_DOCSIS_OPERATOR);
+		} else if (!strcmp(tmp_buf, "boxchange")) {
+			avm_set_reset_status(RS_BOXCHANGE);
+		} else if (!strcmp(tmp_buf, "operator")) {
+			avm_set_reset_status(RS_OPERATOR);
 		} else {
 			result = -EINVAL;
 		}
@@ -370,6 +374,12 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 			break;
 		case RS_DOCSIS_OPERATOR:
 			reason = "docsis-operator";
+			break;
+		case RS_BOXCHANGE:
+			reason = "boxchange";
+			break;
+		case RS_OPERATOR:
+			reason = "operator";
 			break;
 		default:
 			reason = "unbekannt";

@@ -3,13 +3,9 @@
 #define pr_fmt(fmt) "avm_kpi_test: " fmt
 
 #include "avm_kpi.h"
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/random.h>
-#pragma GCC pop_options
 
 #define MAX_TEST_ATTR 32u
 #define MAX_TEST_SAMPLER 16u

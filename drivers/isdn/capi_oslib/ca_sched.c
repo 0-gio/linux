@@ -71,17 +71,17 @@ void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned i
 	signed long cnt;
 	unsigned long flags;
 
-	pcmlink_ul_lock(&stat_lock, &flags);
+	rte_spin_lock_irqsave(&stat_lock, flags);
 	cnt = pgstat->cnt;
 	if (cnt == 0) {
-		pcmlink_ul_unlock(&stat_lock, &flags);
+		rte_spin_unlock_irqrestore(&stat_lock, flags);
 		return;
 	}
 	memcpy(&gstat, pgstat, sizeof(gstat));
 	if (reset) {
 		pgstat->cnt = 0;
 	}
-	pcmlink_ul_unlock(&stat_lock, &flags);
+	rte_spin_unlock_irqrestore(&stat_lock, flags);
 	pr_info("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max,
 		gstat.avg / cnt, mode == 0 ? "msec" :
 		mode == 2 ? "usec" : "");
@@ -142,7 +142,9 @@ void capi_oslib_trigger_scheduler(void)
 
 	if (p_local_scheduler_workqueue) {
 		/* yield/firq-context asynchron: see special handling before destroy_workqueue() */
-		pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
+		rte_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU,
+				  p_local_scheduler_workqueue,
+				  &scheduler_work);
 	}
 
 	/* ensure consistency of in-use counter vs. use of
@@ -217,14 +219,14 @@ void capi_oslib_scheduler_work_deinit(void)
 	if (!p_local_scheduler_workqueue)
 		return;
 
-	/* be sure that we not inside [pcmlink_ul_]queue_work_on()-area: */
+	/* be sure that we not inside [rte_]queue_work_on()-area: */
 	while (atomic_read(&scheduler_workqueue_trigger_busy))
 		schedule();
 
 	/* be sure that queue_work_on() not in yield/linux-ipi-queue pending,
-	 * because pcmlink_ul_queue_work_on() works asynchron:
+	 * because rte_queue_work_on() works asynchron:
 	 */
-	if (pcmlink_ul_to_linux_sync_ipi(HZ) == 0)
+	if (rte_synchronize_timeout(HZ) == 0)
 		pr_err("%s: no ipi-sync possible - strange\n", __func__);
 
 	destroy_workqueue(p_local_scheduler_workqueue);

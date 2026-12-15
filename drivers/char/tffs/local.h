@@ -23,10 +23,10 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME   "tffs"
-#define MAX_ENV_ENTRY 256
+#define MAX_ENV_ENTRY TFFS_MAX_ENV_ENTRY
 #if defined(FLASH_ENV_ENTRY_SIZE)
 	#undef FLASH_ENV_ENTRY_SIZE
-#endif /*--- #if defined(FLASH_ENV_ENTRY_SIZE) ---*/
+#endif
 #define FLASH_ENV_ENTRY_SIZE 256
 
 #ifdef CONFIG_TFFS_AUTO_INIT
@@ -34,6 +34,51 @@
 #else
 #  define __tffs_init
 #endif
+
+#if defined(CONFIG_X86_PUMA7)
+#  define TFFS_X86_PUMA7
+#endif
+#if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_MACH_PUMA7)
+#  define TFFS_ARM_PUMA7
+#endif
+#if defined(CONFIG_X86) && defined(CONFIG_ARCH_GEN3)
+#  define TFFS_X86_PUMA6
+#endif
+#if defined(CONFIG_ARM) && defined(CONFIG_MACH_PUMA6)
+#  define TFFS_ARM_PUMA6
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define TFFS_EVENT_BIT_TRIGGER (BITS_PER_LONG - 1)
+#define TFFS_EVENT_BIT_CLEANUP 0
+#define TFFS_EVENT_BIT_PANIC   1
+#define TFFS_EVENT_TRIGGER     (1 << TFFS_EVENT_BIT_TRIGGER)
+#define TFFS_EVENT_CLEANUP     (1 << TFFS_EVENT_BIT_CLEANUP)
+#define TFFS_EVENT_PANIC       (1 << TFFS_EVENT_BIT_PANIC)
+
+enum tffs3_types {
+	tffs3_type_legacy,
+	tffs3_type_mtdnor,
+	tffs3_type_bdev,
+	tffs3_type_mtdnand,
+	tffs3_type_cache,
+	tffs3_type_remote,
+	tffs3_type_last,
+};
+
+enum tffs3_handle_mode {
+	tffs3_mode_read,
+	tffs3_mode_write,
+	tffs3_mode_panic,
+};
+
+struct tffs_core_handle {
+	void *core_priv;
+	unsigned int id;
+	enum tffs3_handle_mode mode;
+	size_t max_segment_size;
+};
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -63,22 +108,7 @@ struct tffs_cdev {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern int tffs_thread_event;
-extern enum _tffs3_thread_state tffs_thread_state;
-extern unsigned int tffs_request_count;
-
-#define PANIC_LOG_WRKSPC_SIZE 268000
-extern char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct tffs_fops_handle {
-	struct tffs_core_handle *core_handle;
-	unsigned int init_flag;
-	unsigned char *z_Buffer;
-	unsigned int z_length;
-	z_stream stream;
-};
+extern void tffs_send_event(unsigned int event);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -90,21 +120,23 @@ size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
-	       unsigned long argv);
-long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param, unsigned long argv);
+extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode);
+extern int TFFS3_Close(struct tffs_core_handle *);
+extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
+extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, unsigned int, unsigned int);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+extern struct file_operations tffs_fops;
+
+struct tffs_fops_handle;
 ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffer,
 			size_t write_length, loff_t *offp);
-ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
 ssize_t tffs_read_kern(struct tffs_fops_handle *handle, char *read_buffer, size_t max_read_length,
 		       loff_t *offp);
-ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
 struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode);
 struct tffs_fops_handle *tffs_open_panic(void);
-int tffs_open(struct inode *inode, struct file *filp);
-int tffs_flush(struct file *filp, fl_owner_t id);
 int tffs_release_kern(struct tffs_fops_handle *handle);
-int tffs_release(struct inode *inode, struct file *filp);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -134,23 +166,12 @@ int avm_urlader_env_init(void);
 #include <linux/mtd/mtd.h>
 
 
-#define TFFS3_HDR_MAGIC     0x41564d5f54464653ULL // AVM_TFFS
-#define TFFS3_MAX_BADPAGES  0x4U
-
 enum tffs3_notify_event {
 	tffs3_notify_clear,
 	tffs3_notify_update,
 	tffs3_notify_reinit
 };
 
-enum tffs3_module_state {
-	tffs3_module_init,
-	tffs3_module_configured,
-	tffs3_module_running,
-	tffs3_module_error,
-};
-
-typedef struct _tffs_device tffs_device;
 typedef void (*tffs3_notify_fn)(void *priv, unsigned int id, enum tffs3_notify_event event);
 
 extern struct blocking_notifier_head tffs_state_notifier;
@@ -161,7 +182,7 @@ struct tffs_module {
 	int (*setup)(struct tffs_module *this);
 	int (*read)(struct tffs_module *this, void *handle, uint8_t *read_buffer,
 		    size_t *read_length);
-	int (*write)(struct tffs_module *this, void *handle, uint8_t *write_buffer,
+	int (*write)(struct tffs_module *this, void *handle, const uint8_t *write_buffer,
 		     size_t write_length, size_t *retlen, unsigned int level);
 	void *(*open)(struct tffs_module *this, struct tffs_core_handle *core_handle);
 	int (*close)(struct tffs_module *this, void *handle);
@@ -209,23 +230,6 @@ struct tffs3_cfg_funcs {
 	int (*efi)(struct tffs_module *this);
 	int (*efi_sync)(struct tffs_module *backend);
 };
-
-struct _TFFS_Block_Hdr_NAND {
-	__be32 blkseq_nr;
-	__be32 erase_cnt;
-	__be32 sect_per_pg;
-	__be32 num_bad_pages;
-	__be64 bad_pages[TFFS3_MAX_BADPAGES];
-} __attribute__((packed));
-
-struct _TFFS_Block_Hdr {
-	__be64 magic;
-	__be32 version;
-	__be32 type;
-	union {
-		struct _TFFS_Block_Hdr_NAND mtdnand;
-	};
-} __attribute__((packed));
 
 extern int tffs_init(void);
 extern int TFFS3_Init(void);

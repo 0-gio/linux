@@ -32,7 +32,7 @@ struct user_struct;
 struct writeback_control;
 struct bdi_writeback;
 
-#if defined(CONFIG_AVM_PAGE_TRACE) 
+#if defined(CONFIG_AVM_PAGE_TRACE)
 unsigned long avm_get_page_current_pc(struct page *page);
 void avm_set_page_current_pc(struct page *page, unsigned long pc);
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
@@ -509,11 +509,6 @@ static inline int is_vmalloc_or_module_addr(const void *x)
 
 extern void kvfree(const void *addr);
 
-/*
- * Mapcount of compound page as a whole, does not include mapped sub-pages.
- *
- * Must be called only for compound pages or any their tail sub-pages.
- */
 static inline int compound_mapcount(struct page *page)
 {
 	VM_BUG_ON_PAGE(!PageCompound(page), page);
@@ -533,16 +528,10 @@ static inline void page_mapcount_reset(struct page *page)
 
 int __page_mapcount(struct page *page);
 
-/*
- * Mapcount of 0-order page; when compound sub-page, includes
- * compound_mapcount().
- *
- * Result is undefined for pages which cannot be mapped into userspace.
- * For example SLAB or special types of pages. See function page_has_type().
- * They use this place in struct page differently.
- */
 static inline int page_mapcount(struct page *page)
 {
+	VM_BUG_ON_PAGE(PageSlab(page), page);
+
 	if (unlikely(PageCompound(page)))
 		return __page_mapcount(page);
 	return atomic_read(&page->_mapcount) + 1;
@@ -577,7 +566,18 @@ void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
 
-void split_page(struct page *page, unsigned int order);
+
+void __split_page(struct page *page, unsigned int order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		 , unsigned long pc
+#endif
+		);
+
+#if defined(CONFIG_AVM_PAGE_TRACE)
+#define split_page(page, order)	__split_page(page, order, _RET_IP_)
+#else
+#define split_page(page, order)	__split_page(page, order)
+#endif
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -1421,7 +1421,6 @@ void cancel_dirty_page(struct page *page);
 int clear_page_dirty_for_io(struct page *page);
 
 int get_cmdline(struct task_struct *task, char *buffer, int buflen);
-void show_parent_tasks_cmdlines(struct task_struct *task);
 
 static inline bool vma_is_anonymous(struct vm_area_struct *vma)
 {
@@ -2147,7 +2146,12 @@ int write_one_page(struct page *page, int wait);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#define VM_MAX_READAHEAD	128	/* kbytes */
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20160420 AVM/WK larger USB storage transfers for more speed */
+	#define VM_MAX_READAHEAD	512	/* kbytes */
+#else
+	#define VM_MAX_READAHEAD	128	/* kbytes */
+#endif
 #define VM_MIN_READAHEAD	16	/* kbytes (includes current page) */
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,

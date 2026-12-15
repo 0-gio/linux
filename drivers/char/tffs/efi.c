@@ -31,7 +31,6 @@
 #include "efi.h"
 
 #define MAX_SEGMENT_SIZE (32 * 1024)
-#define MAX_ENV_ENTRY	 256
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -156,7 +155,7 @@ static int TFFS3_EFI_Close(struct tffs_module *this, void *handle)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_EFI_Write(struct tffs_module *this, void *handle, uint8_t *write_buffer,
+static int TFFS3_EFI_Write(struct tffs_module *this, void *handle, const uint8_t *write_buffer,
 			   size_t write_length, size_t *rlen, unsigned int final)
 {
 #if 1
@@ -190,7 +189,7 @@ static int TFFS3_EFI_Write(struct tffs_module *this, void *handle, uint8_t *writ
 		write_length = 0;
 	}
 
-	result = avm_efivar_set(state->res, NULL, write_buffer, write_length);
+	result = avm_efivar_set(state->res, NULL, (uint8_t *)write_buffer, write_length);
 
 	/*
 	 * Entry was written. Send notification for ID

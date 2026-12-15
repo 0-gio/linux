@@ -38,6 +38,12 @@
 #define SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR                                \
         _repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
                        "\0(DOCSIS_OPERATOR)")
+#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(BOXCHANGE)")
+#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OPERATOR)")
 
 /*--- Achtung! Untermenge von obigen Einträgen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT                                                \
@@ -106,8 +112,10 @@ static int arch_x86_die_notifier(struct notifier_block *self,
 
 	show_regs(regs);
 	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
-	avm_oom_show_memstat(0x1);
-	/*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
+	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
+
+	/* oops_exit triggers kmsg_dump() -> last chance to get infos
+	 * for panic-log */
 	oops_exit();
 	panic("Fatal exception %s", in_interrupt() ? "in interrupt" : "");
 

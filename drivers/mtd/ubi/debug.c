@@ -18,11 +18,6 @@
  * Author: Artem Bityutskiy (Битюцкий Артём)
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include "ubi.h"
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
@@ -105,7 +100,6 @@ void ubi_dump_vid_hdr(const struct ubi_vid_hdr *vid_hdr)
 		       vid_hdr, UBI_VID_HDR_SIZE, 1);
 }
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 /**
  * ubi_dump_vol_info - dump volume information.
  * @vol: UBI volume description object
@@ -517,8 +511,6 @@ void ubi_debugfs_exit_dev(struct ubi_device *ubi)
 	if (IS_ENABLED(CONFIG_DEBUG_FS))
 		debugfs_remove_recursive(ubi->dbg.dfs_dir);
 }
-
-#endif /* CONFIG_MTD_UBI_DEBUG */
 
 /**
  * ubi_dbg_power_cut - emulate a power cut if it is time to do so

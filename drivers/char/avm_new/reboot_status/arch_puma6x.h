@@ -47,6 +47,14 @@
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot\0(DOCSIS_OPERATOR)"
+#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot\0(BOXCHANGE)"
+#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot\0(OPERATOR)"
 /*--- Achtung! Untermenge von obigen Eintraegen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT                                                \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \

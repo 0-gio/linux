@@ -11,6 +11,7 @@
 #include <asm/uaccess.h>
 #include <linux/timer.h>
 #include <avm/watchdog/watchdog.h>
+#include <linux/cpumask.h>
 
 #if defined(CONFIG_MACH_PUMA7) //PUMA7_ARM
 #include <asm-arm/arch-avalanche/generic/pal.h>
@@ -115,7 +116,7 @@ static irqreturn_t avm_wdt_bark (int irq, void *ref)
 
 		// the point no return
 		while(1) { }
-		
+
 	} else {
 		if(wd_kicked == 0) {
 			atomic_inc(&wd_count);
@@ -141,7 +142,7 @@ static int prepare_wdt_bark(void)
 				NULL);
 
 	irqid = AVALANCHE_TIMER_2_INT;
-	return avm_request_fiq_on(0, irqid, avm_wdt_bark, 0, "WDTimer bark/0", (void *)0xDEADDEAD);
+	return avm_request_fiq_on(cpumask_of(0), irqid, avm_wdt_bark, 0, "WDTimer bark/0", (void *)0xDEADDEAD);
 	{
 		printk(KERN_ERR "[%s] Watchdog timer bark setup failed, aborting!\n", __func__);
 		return 0;

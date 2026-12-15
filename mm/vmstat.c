@@ -61,16 +61,16 @@ void all_vm_events(unsigned long *ret)
 	put_online_cpus();
 }
 EXPORT_SYMBOL_GPL(all_vm_events);
-
-//original author: mbahr
-#if defined(CONFIG_AVM_POWERMETER)
-/**--------------------------------------------------------------------------------**\
- * unprotected - for bh/irq-context 
-\**--------------------------------------------------------------------------------**/
-void __all_vm_events(unsigned long *ret) {
+#if defined(CONFIG_AVM_POWER)
+/**
+ * unprotected - for bh/irq-context
+ */
+void __all_vm_events(unsigned long *ret)
+{
 	sum_vm_events(ret);
 }
-#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
+#endif
+
 /*
  * Fold the foreign cpu events into our own.
  *
@@ -1187,9 +1187,6 @@ static void pagetypeinfo_showfree_print(struct seq_file *m,
 			list_for_each(curr, &area->free_list[mtype])
 				freecount++;
 			seq_printf(m, "%6lu ", freecount);
-			spin_unlock_irq(&zone->lock);
-			cond_resched();
-			spin_lock_irq(&zone->lock);
 		}
 		seq_putc(m, '\n');
 	}
@@ -1805,10 +1802,12 @@ static int __init setup_vmstat(void)
 	cpu_notifier_register_done();
 #endif
 #ifdef CONFIG_PROC_FS
-	proc_create("buddyinfo", S_IRUGO, NULL, &fragmentation_file_operations);
+	if (!IS_ENABLED(CONFIG_PROC_STRIPPED)) {
+		proc_create("buddyinfo", S_IRUGO, NULL, &fragmentation_file_operations);
+		proc_create("zoneinfo", S_IRUGO, NULL, &proc_zoneinfo_file_operations);
+	}
 	proc_create("pagetypeinfo", 0400, NULL, &pagetypeinfo_file_ops);
 	proc_create("vmstat", S_IRUGO, NULL, &proc_vmstat_file_operations);
-	proc_create("zoneinfo", S_IRUGO, NULL, &proc_zoneinfo_file_operations);
 #endif
 	return 0;
 }

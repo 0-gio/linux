@@ -16,9 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -35,17 +32,12 @@
 #include <asm/io.h>
 #include <linux/file.h>
 #include <avm/power/power.h>
-#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
-#else
-#include <linux/avm_event.h>
-#endif
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
-#pragma GCC pop_options
 
 #include "avm_power.h"
 
@@ -177,7 +169,8 @@ static int avm_power_close(struct inode *inode __attribute__((unused)), struct f
  */
 static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos)
 {
-	char Buffer[256], *p;
+	char Buffer[256], *pm;
+	const char *p;
 #if defined(AVM_POWER_DEBUG)
 	unsigned int org_write_length;
 #endif
@@ -208,9 +201,9 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 #if defined(AVM_POWER_DEBUG)
 	DEB_NOTE("[%s] %s: org_len=%u len %u = '%s'\n", MODULE_NAME, __func__, org_write_length, write_length, Buffer);
 #endif
-	p = strchr(Buffer, 0x0A);
-	if (p) {
-		*p = '\0';
+	pm = strchr(Buffer, 0x0A);
+	if (pm) {
+		*pm = '\0';
 		write_length = strlen(Buffer) + 1;
 		DEB_NOTE("[%s] %s: multi line reduce to %u bytes\n", MODULE_NAME, __func__, write_length);
 	}

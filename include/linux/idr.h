@@ -84,7 +84,7 @@ int idr_for_each(struct idr *idp,
 		 int (*fn)(int id, void *p, void *data), void *data);
 void *idr_get_next(struct idr *idp, int *nextid);
 void *idr_replace(struct idr *idp, void *ptr, int id);
-void idr_remove(struct idr *idp, int id);
+void *idr_remove(struct idr *idp, int id);
 void idr_destroy(struct idr *idp);
 void idr_init(struct idr *idp);
 bool idr_is_empty(struct idr *idp);
@@ -193,11 +193,6 @@ void ida_simple_remove(struct ida *ida, unsigned int id);
 static inline int ida_get_new(struct ida *ida, int *p_id)
 {
 	return ida_get_new_above(ida, 0, p_id);
-}
-
-static inline bool ida_is_empty(struct ida *ida)
-{
-	return idr_is_empty(&ida->idr);
 }
 
 void __init idr_init_cache(void);

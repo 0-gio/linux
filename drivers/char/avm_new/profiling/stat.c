@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 /**
- * gcc avm_profile_stat.c -O3 -Wall -g -Iinclude -ggdb -o profile_new
+ * gcc stat.c -O3 -Wall -g -I../include -ggdb -o profile_new
  */
 #if defined(__KERNEL__)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kallsyms.h>
@@ -18,7 +15,6 @@
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
-#pragma GCC pop_options
 
 #include <avm/profile/profile.h>
 #include <avm/sammel/debug.h>

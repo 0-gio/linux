@@ -8,9 +8,6 @@
  * 3.) handle panic-notifier
  */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/module.h>
@@ -26,12 +23,7 @@
 #include <linux/proc_fs.h>
 #include <linux/env.h>
 #include <linux/rtc.h>
-#if __has_include(<avm/tffs/tffs.h>)
 #include <avm/tffs/tffs.h>
-#else
-#include <linux/tffs.h>
-#endif
-#pragma GCC pop_options
 #include <linux/avm_hw_config.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <uapi/avm/enh/fw_info.h>
@@ -147,6 +139,8 @@ static struct _reboot_info reboot_info[] = {
 	REBOOT_INFO_ENTRY(RS_OOPS,              "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OOPS,            "KCRASH"),
 	REBOOT_INFO_ENTRY(RS_DOCSIS_LOCAL,      "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_LOCAL,    "DOCSIS_LOCAL"),
 	REBOOT_INFO_ENTRY(RS_DOCSIS_OPERATOR,   "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR, "DOCSIS_OPERATOR"),
+	REBOOT_INFO_ENTRY(RS_BOXCHANGE,         "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_BOXCHANGE,       "BOXCHANGE"),
+	REBOOT_INFO_ENTRY(RS_OPERATOR,          "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OPERATOR,        "OPERATOR"),
 	/*--- als vorletzter Eintrag, da dieser Untermenge von RS_PANIC/RS_OOM/RS_OOPS ---*/
 	REBOOT_INFO_ENTRY(RS_REBOOT,            "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT,                 NULL),
 	/*--- definition: have to be last entry: ---*/
@@ -470,14 +464,11 @@ dump:
 
 static DEFINE_SEMAPHORE(mailbox_lock);
 
-#define avm_rte_down_trylock	__BUILD_AVM_CONTEXT_FUNC(down_trylock)
-#define avm_rte_up		__BUILD_AVM_CONTEXT_FUNC(up)
-
 static char *get_mailbox(void)
 {
 	int ret;
 
-	ret = avm_rte_down_trylock(&mailbox_lock);
+	ret = rte_down_trylock(&mailbox_lock);
 	if (ret)
 		return ERR_PTR(-EAGAIN);
 
@@ -486,7 +477,7 @@ static char *get_mailbox(void)
 
 static void put_mailbox(void)
 {
-	avm_rte_up(&mailbox_lock);
+	rte_up(&mailbox_lock);
 }
 
 #ifndef arch_read_mailbox
@@ -678,10 +669,12 @@ int avm_get_crashed_cpu(void)
 #endif /*--- #ifdef CONFIG_AVM_FASTIRQ ---*/
 static int panic_handler(struct notifier_block *notifier_block,
 			 unsigned long event, void *cause_string);
-static struct notifier_block panic_notifier = {
-	.notifier_call	= panic_handler,
-	.next = NULL,
-	.priority = 0
+static struct notifier_block panic_notifier[] = {
+
+	{.notifier_call	= panic_handler, .next = NULL, .priority = 1 },
+#if defined(arch_panic_notifier)
+	{.notifier_call	= arch_panic_notifier, .next = NULL, .priority = arch_panic_notifier_priority },
+#endif
 };
 
 /**
@@ -693,13 +686,9 @@ static int panic_handler(struct notifier_block *notifier_block,
 	console_verbose();
 	avm_set_reset_status(RS_PANIC);
 	avm_stack_check(NULL);
-	avm_oom_show_memstat(0x1); /* show memory depend on situation */
+	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
 	printk_avm_console_bend(0); /*--- force serial output ---*/
-#if defined(arch_panic_notifier)
-	return arch_panic_notifier(notifier_block, event, cause_string);
-#else /*--- #if #defined(arch_panic_notifier) ---*/
 	return NOTIFY_DONE;
-#endif /*--- #else ---*/ /*--- #if #defined(arch_panic_notifier) ---*/
 }
 
 /**
@@ -811,7 +800,10 @@ no_mailbox:
 	fixup_fwinfo_from_mailbox(avm_reboot_info);
 	set_reboot_status(1, RS_SHORTREBOOT);
 	register_die_notifier(&die_nb);
-	atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier);
+
+	for (i = 0; i < ARRAY_SIZE(panic_notifier); i++)
+		atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier[i]);
+
 	register_reboot_notifier(&avm_reboot_notifier);
 	return 0;
 }

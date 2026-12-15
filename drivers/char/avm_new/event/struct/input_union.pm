@@ -155,22 +155,10 @@ $union{avm_event_wlan_client_status_u1} = {
     "selecttype" => "enum wlan_event_sel",
     "union" => [
         { "type" => "unsigned int", "name" => "sub_event",          "select" => [ "INPUT_RADAR_DFS_WAIT" ] },
-        { "type" => "unsigned int", "name" => "active_rate",        "select" => [ "INPUT_MAC_AUTHORIZE" ] },
-        { "type" => "unsigned int", "name" => "active_rate1",       "select" => [ "INPUT_EAP_AUTHORIZED" ] },
-        { "type" => "unsigned int", "name" => "active_rate2",       "select" => [ "INPUT_MADWIFI_WRONG_PSK" ] },
-        { "type" => "unsigned int", "name" => "active_rate3",       "select" => [ "INPUT_AUTH_EXPIRED" ] },
-        { "type" => "unsigned int", "name" => "active_rate4",       "select" => [ "INPUT_STA" ] },
-        { "type" => "unsigned int", "name" => "active_rate5",       "select" => [ "INPUT_WDS_LINK_UP" ] },
-        { "type" => "unsigned int", "name" => "active_rate6",       "select" => [ "INPUT_WDS_LINK_DOWN" ] },
-        { "type" => "unsigned int", "name" => "radar_chan",         "select" => [ "INPUT_RADAR" ] },
-        { "type" => "unsigned int", "name" => "radar_chan1",        "select" => [ "INPUT_RADAR_DFS_WAIT_PRECAC" ] },
+        { "type" => "unsigned int", "name" => "radar_chan",         "select" => [ "INPUT_RADAR_DFS_WAIT_PRECAC" ] },
         { "type" => "unsigned int", "name" => "green_ap_ps_state",  "select" => [ "INPUT_GREENAP_PS" ] },
-        { "type" => "unsigned int", "name" => "coexist_ht40_state", "select" => [ "INPUT_COEXIST_SWITCH" ] },
-        { "type" => "unsigned int", "name" => "max_node_count",     "select" => [ "INPUT_MAX_NODE_REACHED" ] },
-        { "type" => "unsigned int", "name" => "channel",            "select" => [ "INPUT_INTERFERENCE_CHAN_CHANGE" ] },
-        { "type" => "unsigned int", "name" => "freq_start",         "select" => [ "INPUT_RADAR_END" ] },
-
-        { "type" => "unsigned int", "name" => "dummy0", "select" => [ "INPUT_AUTH_1_OS_A" ] },
+        { "type" => "unsigned int", "name" => "channel",            "select" => [ "INPUT_MWO_INTERFERENCE" ] },
+        { "type" => "unsigned int", "name" => "dummy0",             "select" => [ "INPUT_WPS", "INPUT_WPS_ENROLLEE" ] },
     ]
 };
 $union{avm_event_wlan_client_status_u2} = {
@@ -178,12 +166,8 @@ $union{avm_event_wlan_client_status_u2} = {
     "name" => "avm_event_wlan_client_status_u2",
     "selecttype" => "enum wlan_event_sel",
     "union" => [
-        { "type" => "unsigned int", "name" => "radar_freq", "select" =>     [ "INPUT_RADAR" ] },
-        { "type" => "unsigned int", "name" => "radar_freq1", "select" =>    [ "INPUT_RADAR_DFS_WAIT_PRECAC" ] },
-        { "type" => "unsigned int", "name" => "wlan_mode",  "select" =>     [ "INPUT_AUTH_1_D" ] },
-        { "type" => "unsigned int", "name" => "dummy0", "select" =>         [ "INPUT_AUTH_1_OS_A" ] },
-        { "type" => "unsigned int", "name" => "freq_end", "select" =>       [ "INPUT_RADAR_END" ] },
-        { "type" => "unsigned int", "name" => "ht40_plus", "select" =>      [ "INPUT_COEXIST_SWITCH" ] },
+        { "type" => "unsigned int", "name" => "radar_freq", "select" => [ "INPUT_RADAR_DFS_WAIT", "INPUT_RADAR_DFS_WAIT_PRECAC" ] },
+        { "type" => "unsigned int", "name" => "dummy0",     "select" => [ "INPUT_WPS", "INPUT_WPS_ENROLLEE", "INPUT_GREENAP_PS", "INPUT_MWO_INTERFERENCE" ] },
     ]
 };
 $union{avm_event_wlan_client_status_u3} = {
@@ -192,8 +176,7 @@ $union{avm_event_wlan_client_status_u3} = {
     "selecttype" => "enum wlan_event_sel",
     "union"  => [
         { "type" => "unsigned int", "name" => "radar_time", "select" => [ "INPUT_RADAR_DFS_WAIT" ] },
-        { "type" => "unsigned int", "name" => "flags"     , "select" => [ "INPUT_RADAR" ] },
-        { "type" => "unsigned int", "name" => "dummy0"    , "select" => [ "INPUT_AUTH_1_OS_A" ] },
+        { "type" => "unsigned int", "name" => "dummy0",     "select" => [ "INPUT_WPS", "INPUT_WPS_ENROLLEE", "INPUT_GREENAP_PS", "INPUT_MWO_INTERFERENCE", "INPUT_RADAR_DFS_WAIT_PRECAC" ] },
     ]
 };
 

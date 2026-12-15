@@ -2,9 +2,6 @@
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
 #if defined(__KERNEL__)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -26,7 +23,6 @@
 #include <asm/atomic.h>
 #include <linux/workqueue.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
-#pragma GCC pop_options
 
 #include <avm/event/event.h>
 #include "remote.h"

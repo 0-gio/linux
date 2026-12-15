@@ -53,6 +53,14 @@
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(DOCSIS_OPERATOR)"
+#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(BOXCHANGE)"
+#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(OPERATOR)"
 /*--- Achtung! Untermenge von obigen Eintraegen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT                                                \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
@@ -104,6 +112,7 @@ static atomic_t crashed_cpu = ATOMIC_INIT(-1);
 
 #define SET_CRASHED_CPU(cpu) atomic_set(&crashed_cpu, cpu)
 #define GET_CRASHED_CPU() atomic_read(&crashed_cpu)
+
 static int arch_maple_die_notifier(struct notifier_block *self,
 				   unsigned long cmd, void *ptr)
 {
@@ -121,7 +130,7 @@ static int arch_maple_die_notifier(struct notifier_block *self,
 			tsk = pthread->task;
 		}
 
-		this_cpu = atomic_read(&crashed_cpu);
+		this_cpu = avm_get_crashed_cpu();
 		this_cpu = (this_cpu != -1) ? this_cpu : 0;
 		cpumask_clear(&cpu_mask);
 		cpumask_set_cpu(this_cpu, &cpu_mask);
@@ -172,6 +181,7 @@ arch_maple_panic_notifier(struct notifier_block *notifier_block,
 }
 
 #define arch_panic_notifier arch_maple_panic_notifier
+#define arch_panic_notifier_priority 0
 
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 

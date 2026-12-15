@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
+/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /* Copyright (C) 2004 AVM GmbH <fritzbox_info@avm.de> */
 #ifndef _uapi_tffs_h_
 #define _uapi_tffs_h_
@@ -28,7 +28,7 @@ enum _tffs_id {
 	FLASH_FS_ID_TEL_DEFAULT	     = 0x0063, /*--- /var/flash/fx_def ---*/
 
 	/*-------------------------------------------------------------------------------------*\
-	 * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
+	 * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF geloescht
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_TICFG = 0x0064,
 	/*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
@@ -207,7 +207,7 @@ enum _tffs_id {
 	/*-------------------------------------------------------------------------------------*\
 	 * Home automation, 
 	\*-------------------------------------------------------------------------------------*/
-	FLASH_FS_ID_SMART_METER_CFG = 0xE0, /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
+	FLASH_FS_ID_SMART_METER_CFG = 0xE0, /* /var/flash/SmartMeterCfg, Konfiguration fuer EWTEL Projekt */
 	/*-------------------------------------------------------------------------------------*\
 	 * Home automation, AHA 
 	\*-------------------------------------------------------------------------------------*/
@@ -223,13 +223,12 @@ enum _tffs_id {
 	 * Asec
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_ASEC            = 0xF0, /* /var/flash/asec Aktive Asec Datenbank */
-	FLASH_FS_ID_ASEC_IMPORT_TMP = 0xF1, /* /var/flash/import_asec.tmp Wird beim Downgrade vom config-importer als temporärer Speicher verwendet */
+	FLASH_FS_ID_ASEC_IMPORT_TMP = 0xF1, /* /var/flash/import_asec.tmp Wird beim Downgrade vom config-importer als temporaerer Speicher verwendet */
 
 	/*-------------------------------------------------------------------------------------*\
 	\*-------------------------------------------------------------------------------------*/
 
 	FLASH_FS_ID_FIRMWARE_CONFIG_LAST = 0x00FF,
-#if defined(CONFIG_TFFS_ENV)
 	/*-------------------------------------------------------------------------------------*\
 	 * Adam2 ID's  (0x0100 - 0x01FF)
 	\*-------------------------------------------------------------------------------------*/
@@ -354,7 +353,6 @@ enum _tffs_id {
 	FLASH_FS_BB29 = 0x021d,
 	FLASH_FS_BB30 = 0x021e,
 	FLASH_FS_BB31 = 0x021f,
-#endif /*--- #if defined(CONFIG_TFFS_ENV) ---*/
 
 	/*-------------------------------------------------------------------------------------*\
 	 * Zaehler
@@ -488,140 +486,127 @@ static inline int provider_default_mapping(int id)
 		return 0;
 	}
 }
+
+#define TFFS_MAX_ENV_ENTRY 256
 struct _TFFS_Name_Table {
 	unsigned int id;
 	char Name[64];
 };
 
-#if defined(TFFS_NAME_TABLE)
-#define MAX_ENV_ENTRY 256
-
-struct _TFFS_Name_Table TFFS_Name_Table[MAX_ENV_ENTRY];
-
-#if defined(URLADER)
-struct _TFFS_Name_Table_Init {
-	unsigned int id;
-	char *Name;
-};
-#endif /*--- #if defined(URLADER) ---*/
-
-#if defined(URLADER)
-struct _TFFS_Name_Table_Init T_Init[] =
-#else /*--- #if defined(URLADER) ---*/
-struct _TFFS_Name_Table T_Init[] =
-#endif /*--- #else ---*/ /*--- #if defined(URLADER) ---*/
-	/*--- !!! alphabetisch sortiert -> !!! ---*/
-	{
-		/*--- neuer Versionseintrag ---*/
-		{ FLASH_FS_TABLE_VERSION,		"@N"			},
-
-		/*--- grosser erster Buchstaben ---*/
-		{ FLASH_FS_AUTO_MDIX,			"AutoMDIX"		},
-		{ FLASH_FS_DMC,				"DMC"			},
-		{ FLASH_FS_HWFEATURES,			"HardwareFeatures"	},
-		{ FLASH_FS_HWREVISION,			"HWRevision"		},
-		{ FLASH_FS_HWSUBREVISION,		"HWSubRevision"		},
-		{ FLASH_FS_PRODUCTID,			"ProductID"		},
-		{ FLASH_FS_SERIALNUMBER,		"SerialNumber"		},
-		{ FLASH_FS_SWFEATURES,			"SoftwareFeatures"	},
-
-		/*--- kleiner erster Buchstaben ---*/
-		{ FLASH_FS_ANNEX,			"annex"			},
-		{ FLASH_FS_AUTOLOAD,			"autoload"		},
-		{ FLASH_FS_BB0,				"bb0"			},
-		{ FLASH_FS_BB1,				"bb1"			},
-		{ FLASH_FS_BB2,				"bb2"			},
-		{ FLASH_FS_BB3,				"bb3"			},
-		{ FLASH_FS_BB4,				"bb4"			},
-		{ FLASH_FS_BB5,				"bb5"			},
-		{ FLASH_FS_BB6,				"bb6"			},
-		{ FLASH_FS_BB7,				"bb7"			},
-		{ FLASH_FS_BB8,				"bb8"			},
-		{ FLASH_FS_BB9,				"bb9"			},
-		{ FLASH_FS_BOOTLOADERvERSION,		"bootloaderVersion"	},
-		{ FLASH_FS_BOOTSERPORT,			"bootserport"		},
-		{ FLASH_FS_BLUETOOTH_KEY,		"bluetooth_key"		},
-		{ FLASH_FS_MAC_BLUETOOTH,		"bluetooth"		},
-		{ FLASH_FS_COUNTRY,			"country"		},
-		{ FLASH_FS_CPUFREQUENCY,		"cpufrequency"		},
-		{ FLASH_FS_CRASH,			"crash"			},
-		/*--- { FLASH_FS_ETHADDR,		"ethaddr"		}, ---*/
-		{ FLASH_FS_FIRSTFREEADDRESS,		"firstfreeaddress"	},
-		{ FLASH_FS_FIRMWARE_INFO,		"firmware_info"		},
-		{ FLASH_FS_FIRMWARE_VERSION,		"firmware_version"	},
-		{ FLASH_FS_FLASHSIZE,			"flashsize"		},
-		{ FLASH_FS_GPON_SERIAL,			"gpon_serial"		},
-		/*--- { FLASH_FS_HTTP_KEY,		"http_key"		}, ---*/
-		{ FLASH_FS_JFFS2_SIZE,			"jffs2_size"		},
-		{ FLASH_FS_KERNEL_ARGS,			"kernel_args"		},
-		{ FLASH_FS_KERNEL_ARGS1,		"kernel_args1"		},
-		{ FLASH_FS_LANGUAGE,			"language"		},
-		{ FLASH_FS_LINUX_FS_START,		"linux_fs_start"	},
-		{ FLASH_FS_LINUX_FS_STATUS,		"linux_fs_status"	},
-		/*--- { FLASH_FS_LINUXIP,		"linuxip"		}, ---*/
-		{ FLASH_FS_MAC_A,			"maca"			},
-		{ FLASH_FS_MAC_B,			"macb"			},
-		/*--- { FLASH_FS_MAC_C,			"macc"			}, ---*/
-		{ FLASH_FS_MAC_WLAN,			"macwlan"		},
-		{ FLASH_FS_MAC_WLAN2,			"macwlan2"		},
-		{ FLASH_FS_MAC_WLAN3,			"macwlan3"		},
-		{ FLASH_FS_MAC_DSL,			"macdsl"		},
-		{ FLASH_FS_MEMSIZE,			"memsize"		},
-		{ FLASH_FS_MODETTY0,			"modetty0"		},
-		{ FLASH_FS_MODETTY1,			"modetty1"		},
-		/*--- { FLASH_FS_MODULATION,		"modulation"		}, ---*/
-		{ FLASH_FS_MODULE_MEMORY,		"modulemem"		},
-		{ FLASH_FS_MTD_0,			"mtd0"			},
-		{ FLASH_FS_MTD_1,			"mtd1"			},
-		{ FLASH_FS_MTD_2,			"mtd2"			},
-		{ FLASH_FS_MTD_3,			"mtd3"			},
-		{ FLASH_FS_MTD_4,			"mtd4"			},
-		{ FLASH_FS_MTD_5,			"mtd5"			},
-		{ FLASH_FS_MTD_6,			"mtd6"			},
-		{ FLASH_FS_MTD_7,			"mtd7"			},
-		{ FLASH_FS_MTD_8,			"mtd8"			},
-		{ FLASH_FS_MTD_9,			"mtd9"			},
-		{ FLASH_FS_MTD_10,			"mtd10"			},
-		{ FLASH_FS_MTD_11,			"mtd11"			},
-		{ FLASH_FS_MTD_12,			"mtd12"			},
-		{ FLASH_FS_MTD_13,			"mtd13"			},
-		{ FLASH_FS_MTD_14,			"mtd14"			},
-		{ FLASH_FS_MTD_15,			"mtd15"			},
-		{ FLASH_FS_MY_IPADDRESS,		"my_ipaddress"		},
-		/*--- { FLASH_FS_NFS,			"nfs"			}, ---*/
-		/*--- { FLASH_FS_NFSROOT,		"nfsroot"		}, ---*/
-		/*--- { FLASH_FS_OAM_LB_TIMEOUT,	"oam_lb_timeout"	}, ---*/
-		{ FLASH_FS_PLC_DAK_NMK,			"plc_dak_nmk"		},
-		{ FLASH_FS_PROMPT,			"prompt"		},
-		{ FLASH_FS_PROVIDER_DEFAULT,		"provider"		},
-		{ FLASH_FS_PTEST,			"ptest"			},
-		{ FLASH_FS_MAC_RES,			"reserved"		},
-		{ FLASH_FS_REQ_FULLRATE_FREQ,		"req_fullrate_freq"	},
-		{ FLASH_FS_SYSFREQUENCY,		"sysfrequency"		},
-		/*--- { FLASH_FS_SYSTYPE,		"systype"		}, ---*/
-		{ FLASH_FS_TR069_PASSPHRASE,		"tr069_passphrase"	},
-		{ FLASH_FS_TR069_SERIAL,		"tr069_serial"		},
-		{ FLASH_FS_URLADER_VERSION,		"urlader-version"	},
-		{ FLASH_FS_MAC_USB_BOARD,		"usb_board_mac"		},
-		{ FLASH_FS_USB_DEVICE_ID,		"usb_device_id"		},
-		{ FLASH_FS_USB_DEVICE_NAME,		"usb_device_name"	},
-		{ FLASH_FS_USB_MANUFACTURER_NAME,	"usb_manufacturer_name"	},
-		{ FLASH_FS_USB_REVISION_ID,		"usb_revision_id"	},
-		{ FLASH_FS_MAC_USB_RNDIS,		"usb_rndis_mac"		},
-		{ FLASH_FS_WEBGUI_PASS,			"webgui_pass"		},
-		{ FLASH_FS_WLAN_CAL,			"wlan_cal"		},
-		{ FLASH_FS_WLAN_KEY,			"wlan_key"		},
-		{ FLASH_FS_WLAN_SSID,			"wlan_ssid"		},
-
-		/*--- ende ---*/
-
-		{ 0,					"zuende"		}
-};
-/*--- !!! <- alphabetisch sortiert !!!!! ---*/
-#if !defined(URLADER)
-static struct _TFFS_Name_Table *current_nametable = T_Init;
-#endif // !defined(URLADER)
-#endif // TFFS_NAME_TABLE
+/*
+ * The AVM Urlader is not exactly userspace, but it needs a copy of the
+ * initial nametable, so we provide it here.
+ */
+#define TFFS_NAMETABLE_INITIALIZER							\
+	/*--- !!! alphabetisch sortiert -> !!! ---*/					\
+	{										\
+		/*--- neuer Versionseintrag ---*/					\
+		{ FLASH_FS_TABLE_VERSION,		"@N"			},	\
+											\
+		/*--- grosser erster Buchstaben ---*/	\
+		{ FLASH_FS_AUTO_MDIX,			"AutoMDIX"		},	\
+		{ FLASH_FS_DMC,				"DMC"			},	\
+		{ FLASH_FS_HWFEATURES,			"HardwareFeatures"	},	\
+		{ FLASH_FS_HWREVISION,			"HWRevision"		},	\
+		{ FLASH_FS_HWSUBREVISION,		"HWSubRevision"		},	\
+		{ FLASH_FS_PRODUCTID,			"ProductID"		},	\
+		{ FLASH_FS_SERIALNUMBER,		"SerialNumber"		},	\
+		{ FLASH_FS_SWFEATURES,			"SoftwareFeatures"	},	\
+											\
+		/*--- kleiner erster Buchstaben ---*/					\
+		{ FLASH_FS_ANNEX,			"annex"			},	\
+		{ FLASH_FS_AUTOLOAD,			"autoload"		},	\
+		{ FLASH_FS_BB0,				"bb0"			},	\
+		{ FLASH_FS_BB1,				"bb1"			},	\
+		{ FLASH_FS_BB2,				"bb2"			},	\
+		{ FLASH_FS_BB3,				"bb3"			},	\
+		{ FLASH_FS_BB4,				"bb4"			},	\
+		{ FLASH_FS_BB5,				"bb5"			},	\
+		{ FLASH_FS_BB6,				"bb6"			},	\
+		{ FLASH_FS_BB7,				"bb7"			},	\
+		{ FLASH_FS_BB8,				"bb8"			},	\
+		{ FLASH_FS_BB9,				"bb9"			},	\
+		{ FLASH_FS_BOOTLOADERvERSION,		"bootloaderVersion"	},	\
+		{ FLASH_FS_BOOTSERPORT,			"bootserport"		},	\
+		{ FLASH_FS_BLUETOOTH_KEY,		"bluetooth_key"		},	\
+		{ FLASH_FS_MAC_BLUETOOTH,		"bluetooth"		},	\
+		{ FLASH_FS_COUNTRY,			"country"		},	\
+		{ FLASH_FS_CPUFREQUENCY,		"cpufrequency"		},	\
+		{ FLASH_FS_CRASH,			"crash"			},	\
+		/* { FLASH_FS_ETHADDR,		"ethaddr"			}, */	\
+		{ FLASH_FS_FIRSTFREEADDRESS,		"firstfreeaddress"	},	\
+		{ FLASH_FS_FIRMWARE_INFO,		"firmware_info"		},	\
+		{ FLASH_FS_FIRMWARE_VERSION,		"firmware_version"	},	\
+		{ FLASH_FS_FLASHSIZE,			"flashsize"		},	\
+		{ FLASH_FS_GPON_SERIAL,			"gpon_serial"		},	\
+		/* { FLASH_FS_HTTP_KEY,		"http_key"			}, */	\
+		{ FLASH_FS_JFFS2_SIZE,			"jffs2_size"		},	\
+		{ FLASH_FS_KERNEL_ARGS,			"kernel_args"		},	\
+		{ FLASH_FS_KERNEL_ARGS1,		"kernel_args1"		},	\
+		{ FLASH_FS_LANGUAGE,			"language"		},	\
+		{ FLASH_FS_LINUX_FS_START,		"linux_fs_start"	},	\
+		{ FLASH_FS_LINUX_FS_STATUS,		"linux_fs_status"	},	\
+		/* { FLASH_FS_LINUXIP,		"linuxip"			}, */	\
+		{ FLASH_FS_MAC_A,			"maca"			},	\
+		{ FLASH_FS_MAC_B,			"macb"			},	\
+		/* { FLASH_FS_MAC_C,			"macc"			}, */	\
+		{ FLASH_FS_MAC_WLAN,			"macwlan"		},	\
+		{ FLASH_FS_MAC_WLAN2,			"macwlan2"		},	\
+		{ FLASH_FS_MAC_WLAN3,			"macwlan3"		},	\
+		{ FLASH_FS_MAC_DSL,			"macdsl"		},	\
+		{ FLASH_FS_MEMSIZE,			"memsize"		},	\
+		{ FLASH_FS_MODETTY0,			"modetty0"		},	\
+		{ FLASH_FS_MODETTY1,			"modetty1"		},	\
+		/* { FLASH_FS_MODULATION,		"modulation"		}, */	\
+		{ FLASH_FS_MODULE_MEMORY,		"modulemem"		},	\
+		{ FLASH_FS_MTD_0,			"mtd0"			},	\
+		{ FLASH_FS_MTD_1,			"mtd1"			},	\
+		{ FLASH_FS_MTD_2,			"mtd2"			},	\
+		{ FLASH_FS_MTD_3,			"mtd3"			},	\
+		{ FLASH_FS_MTD_4,			"mtd4"			},	\
+		{ FLASH_FS_MTD_5,			"mtd5"			},	\
+		{ FLASH_FS_MTD_6,			"mtd6"			},	\
+		{ FLASH_FS_MTD_7,			"mtd7"			},	\
+		{ FLASH_FS_MTD_8,			"mtd8"			},	\
+		{ FLASH_FS_MTD_9,			"mtd9"			},	\
+		{ FLASH_FS_MTD_10,			"mtd10"			},	\
+		{ FLASH_FS_MTD_11,			"mtd11"			},	\
+		{ FLASH_FS_MTD_12,			"mtd12"			},	\
+		{ FLASH_FS_MTD_13,			"mtd13"			},	\
+		{ FLASH_FS_MTD_14,			"mtd14"			},	\
+		{ FLASH_FS_MTD_15,			"mtd15"			},	\
+		{ FLASH_FS_MY_IPADDRESS,		"my_ipaddress"		},	\
+		/* { FLASH_FS_NFS,			"nfs"			}, */	\
+		/* { FLASH_FS_NFSROOT,		"nfsroot"			}, */	\
+		/* { FLASH_FS_OAM_LB_TIMEOUT,	"oam_lb_timeout"		}, */	\
+		{ FLASH_FS_PLC_DAK_NMK,			"plc_dak_nmk"		},	\
+		{ FLASH_FS_PROMPT,			"prompt"		},	\
+		{ FLASH_FS_PROVIDER_DEFAULT,		"provider"		},	\
+		{ FLASH_FS_PTEST,			"ptest"			},	\
+		{ FLASH_FS_MAC_RES,			"reserved"		},	\
+		{ FLASH_FS_REQ_FULLRATE_FREQ,		"req_fullrate_freq"	},	\
+		{ FLASH_FS_SYSFREQUENCY,		"sysfrequency"		},	\
+		/* { FLASH_FS_SYSTYPE,		"systype"			}, */	\
+		{ FLASH_FS_TR069_PASSPHRASE,		"tr069_passphrase"	},	\
+		{ FLASH_FS_TR069_SERIAL,		"tr069_serial"		},	\
+		{ FLASH_FS_URLADER_VERSION,		"urlader-version"	},	\
+		{ FLASH_FS_MAC_USB_BOARD,		"usb_board_mac"		},	\
+		{ FLASH_FS_USB_DEVICE_ID,		"usb_device_id"		},	\
+		{ FLASH_FS_USB_DEVICE_NAME,		"usb_device_name"	},	\
+		{ FLASH_FS_USB_MANUFACTURER_NAME,	"usb_manufacturer_name"	},	\
+		{ FLASH_FS_USB_REVISION_ID,		"usb_revision_id"	},	\
+		{ FLASH_FS_MAC_USB_RNDIS,		"usb_rndis_mac"		},	\
+		{ FLASH_FS_WEBGUI_PASS,			"webgui_pass"		},	\
+		{ FLASH_FS_WLAN_CAL,			"wlan_cal"		},	\
+		{ FLASH_FS_WLAN_KEY,			"wlan_key"		},	\
+		{ FLASH_FS_WLAN_SSID,			"wlan_ssid"		},	\
+											\
+		/*--- ende ---*/							\
+											\
+		{ 0,					"zuende"		}	\
+											\
+		/*--- !!! <- alphabetisch sortiert !!!!! ---*/				\
+}
 
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/

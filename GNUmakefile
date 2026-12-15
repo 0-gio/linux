@@ -59,39 +59,13 @@ avm-subprojects = $(patsubst %/avm/conf/compat,%,\
 	$(shell find $(patsubst $(CURDIR)/%/.,%,$(wildcard $(CURDIR)/*/.)) -type f -regex '.*/avm/conf/compat$$'))
 export AVM_SUBPROJECTS_PATHS = $(avm-subprojects)
 
-## Detect and auto-remove symlinks in include/linux/ pointing into
-## LiSI-compliant subproject
-## TODO: move all this creapy search/find/replace stuff into a seperate script
-
-# find all symlinks below include/linux/
-symlinks-in-include = $(strip \
-	$(patsubst $(CURDIR)/%,%,\
-		$(shell find include/linux/ include/uapi/linux/ -type l | \
-			awk '{printf $$1 " "; system("readlink -m " $$1)}' | \
-			awk '{print $$2 ":" $$1}')))
-
-# filter all symlinks pointing into LiSI compliant
-obsolete-symlinks-in-include := \
-	$(foreach pair,$(filter $(addsuffix /%,$(avm-subprojects)),$(symlinks-in-include)),\
-		$(word 2,$(subst :, ,$(pair))))
-ifneq (,$(obsolete-symlinks-in-include))
-$(warning Removing obsolete symlinks below include/linux/:)
-$(foreach link,$(obsolete-symlinks-in-include),\
-	$(info REMOVE $(link))$(shell rm -f $(link)))
-$(warning There had been obsolete symlinks, which are now removed)
-$(error Please re-start the kernel build.  Good luck..)
-endif
-
 USERINCLUDE_AVM_SUBPROJECTS = \
 	$(foreach path,$(avm-subprojects),\
-		-I$(path)/include/uapi \
-		$(if $(O), -I$(CURDIR)/$(path)/include/uapi)) \
+		$(addprefix -I,$(wildcard $(and $(or $(O),$(KBUILD_OUTPUT)),$(CURDIR)/)$(path)/include/uapi)))
 
 LINUXINCLUDE_AVM_SUBPROJECTS = \
 	$(foreach path,$(avm-subprojects),\
-		-I$(path)/include \
-		$(if $(O), -I$(CURDIR)/$(path)/include)) \
-	-Iinclude/generated/lisi
+		$(addprefix -I,$(wildcard $(and $(or $(O),$(KBUILD_OUTPUT)),$(CURDIR)/)$(path)/include)))
 
 # ACHTUNG: Make wird hier neugestartet um die Übernahme der
 # Variablenzuweisungen aus .kernelvariables auch in allen Sub-Shells zu
@@ -126,6 +100,41 @@ DEPMOD = true
 endif
 export DEPMOD
 
+
+# When installing out-of-tree modules, move lib/modules/modules.* to
+# lib/modules/modules.*.d/PROJECT/$(notdir $(M)$(KBUILD_EXTMOD)); but not
+# modules.builtin{,.bin}.
+kmod-ddir-target = $(1).d/$(2)$(suffix $(1))
+kmod-name = $(addsuffix /,$(GU_PROJECT_NAME))$(notdir $(M)$(KBUILD_EXTMOD))
+cmd-move-to-dot-d-dir = ( mkdir -p $(dir $(2)) && mv -v $(1) $(2) )
+move-to-dot-d-dir = \
+	$(call cmd-move-to-dot-d-dir,\
+		$(1),$(call kmod-ddir-target,$(1),$(kmod-name)))
+filter-dirs = $(patsubst %/.,%,$(wildcard $(addsuffix /.,$(1))))
+filter-out-dirs = $(filter-out $(call filter-dirs,$(1)),$(1))
+kmod-move-files-to-dot-dir = \
+	$(foreach kmod-file,$(call filter-out-dirs,$(1)),\
+	  $(call move-to-dot-d-dir,$(kmod-file)) &&) true
+
+non-default-targets += modules_install.post
+.PHONY: modules_install.post
+ifeq ($(GU_PROJECT_NAME),)
+modules_install.post: force
+	@true
+else
+# Taken from linux/Makefile
+# Read KERNELRELEASE from include/config/kernel.release (if it exists)
+_kernelrelease = $(shell cat $(addsuffix /,$(firstword $(O) $(KBUILD_OUTPUT)))include/config/kernel.release 2> /dev/null)
+_modlib = $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
+
+# modules_install.post: Rename $(MODLIB)/modules.* only for GU-API2 projects
+modules_install.post: force
+	$(call kmod-move-files-to-dot-dir,\
+		$(filter-out %/modules.builtin %/modules.builtin.bin,\
+			$(wildcard $(_modlib)/modules.* $(_modlib)/Module.*)))
+endif
+
+
 # Macro for explicitly forwarding make variables to child instance
 forward_var = $(if $($(1)),$(1)=$($(1)))
 
@@ -140,23 +149,50 @@ recurse-wo-goal $(filter-out $(non-default-targets),$(MAKECMDGOALS)): $(KCONFIG_
 		$(call forward_var,INSTALL_MOD_PATH) \
 		$(call forward_var,INSTALL_HDR_PATH) \
 		$(call forward_var,DEPMOD) \
-		$(if $(GU_MAKE_J_OPTION),-j$(GU_MAKE_J_OPTION)) \
 		avm-subprojects='$(avm-subprojects)' \
 		USERINCLUDE_AVM_SUBPROJECTS='$(USERINCLUDE_AVM_SUBPROJECTS)' \
 		LINUXINCLUDE_AVM_SUBPROJECTS='$(LINUXINCLUDE_AVM_SUBPROJECTS)'
 	@# Skip config diff for out-of-tree module builds
 ifeq ($(KBUILD_EXTMOD)$(M),)
-    ifeq ($(words $(sort $(AVM_KCONFIG_CONFIG) $(KCONFIG_CONFIG))),2)
+    ifeq ($(words $(wildcard $(sort $(AVM_KCONFIG_CONFIG) $(KCONFIG_CONFIG)))),2)
 	$(if $(filter-out $(no-config-diff-targets),$@),\
 		@scripts/diffconfig $(AVM_KCONFIG_CONFIG) $(KCONFIG_CONFIG) | \
 		 sed -re '1{s|^|Linux config has changed compared to $(AVM_KCONFIG_CONFIG):\n|}' >&2)
     endif
+else
+	$(if $(filter modules_install,$@),\
+		@$(MAKE) --no-print-directory modules_install.post)
 endif
+
 
 $(KCONFIG_CONFIG): $(wildcard $(AVM_KCONFIG_CONFIG))
 	$(if $<,@echo "UPD $< -> $@")
 	$(if $<,@mkdir -p $(@D))
 	$(if $<,@cat </dev/null $< >$@)
+
+_kernelrelease = $(shell cat include/config/kernel.release 2> /dev/null)
+_modlib	= $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
+
+ifneq ($(M)$(KBUILD_EXTMOD),)
+# Install Module.symvers from out-of-tree modules into
+# $(_modlib)/build/$(project)-$(target).symvers where it can be found and used
+# by scripts/add-file-helpers/check-abi-compat.
+
+# $(GENERIC_NAME) has to be kept as long as there is at least one GU project
+# that requires GU-API 1.x.  Setting SYMVERS_NAME when calling
+# 'modules_install' allows oot kmods to explicitly set a proper basename for
+# their symvers file.
+project = $(or $(SYMVERS_NAME),$(or $(GU_PROJECT_NAME),$(GENERIC_NAME))$(and $(GU_TARGET),-$(GU_TARGET)))
+
+$(_modlib)/build/$(project).symvers: $(firstword $(M) $(KBUILD_EXTMOD))/Module.symvers
+	@echo "  APPEND $< -> $@"
+	@# When sponge becomes available, possibly switch to something like
+	@# flock --exclusive $@ sh -c '(sort -u $@ $< | sponge)'
+	@mkdir -p $(@D)
+	@flock --exclusive $@ --command cat <$< >>$@
+
+modules_install: $(_modlib)/build/$(project).symvers
+endif
 
 force: ;
 

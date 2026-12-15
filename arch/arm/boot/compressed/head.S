@@ -8,41 +8,11 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-
-/* Copyright 2008, Texas Instruments Incorporated
- *
- * This program has been modified from its original operation by 
- * Texas Instruments to do the following:
- * 
- * Explanation of modification:
- *  Increased stack size for lzma support
- *  
- *
- * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
- * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
- * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
- * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
- * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
- * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
- * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
- * See The GNU General Public License for more details.
- *
- * These changes are covered under version 2 of the GNU General Public License,
- * dated June 1991.
- */ 
-
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 #include <asm/v7m.h>
 
 #include "efi-header.S"
-
-#define ATAG_CORE 0x54410001
-#define ATAG_MEM 0x54410002
 
  AR_CLASS(	.arch	armv7-a	)
  M_CLASS(	.arch	armv7-m	)
@@ -214,34 +184,6 @@ not_angel:
 		.text
 
 #ifdef CONFIG_AUTO_ZRELADDR
-#ifdef CONFIG_ARM_PATCH_PHYS_VIRT
-		@ try get from atags first
-		ldr r0, [r8, #4]
-		ldr r1, =ATAG_CORE
-		cmp r0, r1
-		bne 4f	@ atag_core not found. not a atags list
-		mov r0, r8  @ atags pointer. r0 = current atag pointer
-		mov r1, #-1	@ keeps minimal address from all mem atags
-1:		ldr r2, [r0, #4]	@ atag.hdr.tag
-		cmp r2, #0	@ atag_none
-		beq 3f
-		ldr r3, =ATAG_MEM
-		cmp r2, r3
-		bne 2f
-		ldr r2, [r0, #0xc]	@ mem start (skip hdr + mem.size)
-		cmp r2, r1
-		bhi 2f
-		mov r1, r2
-2:		ldr r3, [r0, #0]	@ atag size
-		mov r3, r3, LSL#2
-		add r0, r0, r3
-		b 1b
-3:		mov r4, r1
-		adds r1, r1, #1	@ check if it's still -1
-		bne 1f
-
-		@ so we have failed to take start mem from atags, try mask
-#endif
 		/*
 		 * Find the start of physical memory.  As we are executing
 		 * without the MMU on, we are in the physical address space.
@@ -259,10 +201,10 @@ not_angel:
 		 * are already placing their zImage in (eg) the top 64MB
 		 * of this range.
 		 */
-4:		mov	r4, pc
+		mov	r4, pc
 		and	r4, r4, #0xf8000000
 		/* Determine final kernel image address. */
-1:		add	r4, r4, #TEXT_OFFSET
+		add	r4, r4, #TEXT_OFFSET
 #else
 		ldr	r4, =zreladdr
 #endif
@@ -1138,9 +1080,9 @@ __armv4_mmu_cache_off:
 __armv7_mmu_cache_off:
 		mrc	p15, 0, r0, c1, c0
 #ifdef CONFIG_MMU
-		bic	r0, r0, #0x0005
+		bic	r0, r0, #0x000d
 #else
-		bic	r0, r0, #0x0004
+		bic	r0, r0, #0x000c
 #endif
 		mcr	p15, 0, r0, c1, c0	@ turn MMU and cache off
 		mov	r12, lr
@@ -1480,9 +1422,5 @@ ENDPROC(efi_stub_entry)
 
 		.align
 		.section ".stack", "aw", %nobits
-#ifndef CONFIG_KERNEL_COMPRESS_7ZIP
 .L_user_stack:	.space	4096
-#else
-.L_user_stack:	.space	8192
-#endif
 .L_user_stack_end:

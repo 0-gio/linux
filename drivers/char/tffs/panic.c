@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (C) 2007 AVM GmbH <fritzbox_info@avm.de> */
+#define pr_fmt(fmt) "tffs/panic: " fmt
 #include <linux/version.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -19,12 +20,6 @@
 #include <avm/enh/fw_info.h>
 #include <avm/enh/reboot_status.h>
 #include "local.h"
-
-#ifdef TFFS_ARM_PUMA7
-#  define EXPOSE_PROC_FS_INTERFACE 0
-#else
-#  define EXPOSE_PROC_FS_INTERFACE 1
-#endif
 
 #ifdef DEBUG
 #  undef pr_devel
@@ -88,7 +83,15 @@ static struct tffs_fops_handle *panic_handle;
 unsigned int tffs_panic_log_suppress;
 EXPORT_SYMBOL(tffs_panic_log_suppress);
 
-static DEFINE_SEMAPHORE(log_sema);
+#if defined(CONFIG_TFFS_REMOTE_CRASHLOG_WRITER) || \
+    defined(CONFIG_TFFS_REMOTE_CRASHLOG_READER)
+#define __exported_for_remote_crashlog /* extern */
+#else
+#define __exported_for_remote_crashlog static
+#endif
+
+__exported_for_remote_crashlog DEFINE_SEMAPHORE(tffs_log_sema);
+
 
 #ifdef CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET
 /**
@@ -118,18 +121,17 @@ static int tffs_read_dummy_log(char *buf, size_t bufsiz, unsigned int id)
 /**
  * Schreiben im Panic-Kontext
  */
-void tffs_panic_log_open(void)
+static void tffs_panic_log_open(void)
 {
 	if (panic_handle == NULL) {
 		panic_handle = tffs_open_panic();
 	}
 }
-EXPORT_SYMBOL(tffs_panic_log_open);
 
 /**
  * Schreiben im Panic-Kontext
  */
-void tffs_panic_log_write(const char *buffer, unsigned int len)
+static void tffs_panic_log_write(const char *buffer, unsigned int len)
 {
 	static loff_t off;
 
@@ -137,19 +139,17 @@ void tffs_panic_log_write(const char *buffer, unsigned int len)
 		tffs_write_kern(panic_handle, buffer, len, &off);
 	}
 }
-EXPORT_SYMBOL(tffs_panic_log_write);
 
 /**
  * Schreiben im Panic-Kontext
  */
-void tffs_panic_log_close(void)
+static void tffs_panic_log_close(void)
 {
 	if (panic_handle != NULL) {
 		tffs_release_kern(panic_handle);
 		panic_handle = NULL;
 	}
 }
-EXPORT_SYMBOL(tffs_panic_log_close);
 
 static void replace_nulchars(unsigned char *buf, size_t buflen)
 {
@@ -221,11 +221,15 @@ static bool checksum_matches(const struct _time_checksum *chksum, char *buf, siz
 }
 
 #define MAX_LOG_IDS 6
+
+/* Do we have unreported userspace crashes from a previous boot? */
+static bool old_unreported_crash[MAX_LOG_IDS];
+
 /**
  */
-static int map_log_id_to_index(unsigned int id)
+static int array_index(unsigned int tffs_id)
 {
-	switch (id) {
+	switch (tffs_id) {
 	case FLASH_FS_ID_PANIC_LOG:
 		return 0x0;
 	case FLASH_FS_ID_PANIC2_LOG:
@@ -238,8 +242,9 @@ static int map_log_id_to_index(unsigned int id)
 		return 0x4;
 	case FLASH_FS_ID_USER2_LOG:
 		return 0x5;
+	default:
+		BUG();
 	}
-	return MAX_LOG_IDS;
 }
 
 /**
@@ -489,18 +494,6 @@ static bool tffs_userlog_reserved_for_paniclog;
 
 static bool tffs_log_read_forbidden(int tffs_id, bool crashreport)
 {
-	switch (tffs_id) {
-	case FLASH_FS_ID_USER_LOG:
-	case FLASH_FS_ID_USER2_LOG:
-		if (tffs_userlog_read_forbidden)
-			return true;
-		/* fallthrough */
-	case FLASH_FS_ID_CRASH_LOG:
-	case FLASH_FS_ID_CRASH2_LOG:
-		if (AVM_WATCHDOG_Crashlog_read_forbidden())
-			return true;
-	}
-
 	if (userlog_debug_enabled && crashreport && tffs_id == _FLASH_FS_ID_USER_LOG) {
 		/*
 		 * HAX: Block ctlmgr from messing with
@@ -511,6 +504,28 @@ static bool tffs_log_read_forbidden(int tffs_id, bool crashreport)
 
 		if (!strcmp(get_task_comm(comm, current), "ctlmgr"))
 			return true;
+	}
+
+	switch (tffs_id) {
+	case FLASH_FS_ID_USER_LOG:
+	case FLASH_FS_ID_USER2_LOG:
+		if (tffs_userlog_read_forbidden)
+			return true;
+		if (tffs_userlog_reserved_for_paniclog)
+			return false;
+		/* fallthrough */
+	case FLASH_FS_ID_CRASH_LOG:
+	case FLASH_FS_ID_CRASH2_LOG:
+		/* Support data can always read log data */
+		if (!crashreport)
+			return false;
+		/*
+		 * Forbidding locks are only in effect if all existing log
+		 * entries have been read.
+		 */
+		if (AVM_WATCHDOG_Crashlog_read_forbidden() ||
+		    avm_remote_crashlog_is_read_forbidden())
+			return !old_unreported_crash[array_index(tffs_id)];
 	}
 
 	return false;
@@ -546,13 +561,10 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 	size_t footsiz, footlen;
 	char *buf = NULL;
 	int buflen, bufsiz;
-	unsigned int map_idx;
+	unsigned int idx;
 	int err, result;
 
-	map_idx = map_log_id_to_index(id);
-	if (WARN_ON(map_idx >= MAX_LOG_IDS))
-		return -EINVAL;
-
+	idx = array_index(id);
 	footsiz = LOG_FOOTER_SIZE;
 	footer	= kmalloc(footsiz, GFP_KERNEL);
 	if (!footer)
@@ -561,12 +573,12 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 
 	crashreport = report_type == READ_BY_CR;
 
-	result = down_interruptible(&log_sema);
+	result = down_interruptible(&tffs_log_sema);
 	if (result) {
 		kfree(footer);
 		return result;
 	}
-	pr_devel("%s: id=%d map_idx=%x %s\n", __func__, id, map_idx, crashreport ? "cr" : "sd");
+	pr_devel("%s: id=%d idx=%x %s\n", __func__, id, idx, crashreport ? "cr" : "sd");
 
 	if (tffs_log_read_forbidden(id, crashreport)) {
 		result = -ENODATA;
@@ -606,7 +618,7 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 		goto err_out;
 	}
 
-	chksum = &saved_checksum[map_idx];
+	chksum = &saved_checksum[idx];
 
 	new_crc32 = calc_crc32(buf, buflen);
 
@@ -628,11 +640,11 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 	footlen += scnprintf(
 		&footer[footlen], footsiz - footlen,
 		"crashreport: old parsed checksum[%u]: .cs=%08x .crc32=%08x; new: .cs=%08x .crc32=%08x (new_len=%u)\n",
-		map_idx, chksum->cs, chksum->crc32, new_cs, new_crc32, buflen);
+		idx, chksum->cs, chksum->crc32, new_cs, new_crc32, buflen);
 
 	pr_devel(
 		"%s: id=%d: old parsed checksum[%u]: .cs=%08x .crc32=%08x .readmask=%u; new: .cs=%08x .crc32=%08x (new_len=%u)\n",
-		__func__, id, map_idx, chksum->cs, chksum->crc32, chksum->readmask, new_cs,
+		__func__, id, idx, chksum->cs, chksum->crc32, chksum->readmask, new_cs,
 		new_crc32, buflen);
 
 	if (new_report) {
@@ -697,19 +709,22 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 	result = single_open(file, paniclog_show, buf);
 
 read_done:
+	/* Log per Crashreport ausgelesen - ab jetzt gilt für (folgende) crashende WD-Applikationen wieder die Auslesesperre: */
+	if (crashreport)
+		old_unreported_crash[idx] = false;
 	if (id == FLASH_FS_ID_USER_LOG && crashreport)
 		tffs_userlog_reserved_for_paniclog = false;
 err_out:
 	kfree(footer);
 	if (result)
 		vfree(buf);
-	up(&log_sema);
+	up(&tffs_log_sema);
 
 	return result;
 }
 
 #define __generic_proc_log_open(name,  type, id)	\
-static int name(struct inode *inode, struct file *file)	\
+static int __maybe_unused name(struct inode *inode, struct file *file)	\
 {							\
 	return __log_proc_open(inode, file, type, id);	\
 }
@@ -733,7 +748,7 @@ __generic_proc_log_open(user2log_open_sd,  READ_BY_SD, FLASH_FS_ID_USER2_LOG);
 
 /**
  */
-static int log_proc_release(struct inode *inode, struct file *file)
+static int __maybe_unused log_proc_release(struct inode *inode, struct file *file)
 {
 	if (!(file->f_flags & O_WRONLY)) {
 		struct seq_file *seq = file->private_data;
@@ -1021,6 +1036,9 @@ static int userlog_save(void)
 	ssize_t size;
 	loff_t off;
 
+	if (!IS_ENABLED(CONFIG_TFFS_USER_LOG))
+		return 0;
+
 	pr_devel("Saving the userlog\n");
 
 #if IS_ENABLED(CONFIG_TFFS_USERLOG_TMPBUF_PSTORE)
@@ -1060,10 +1078,12 @@ out:
 
 static void logbuf_save_workfunc(struct work_struct *work)
 {
-	down(&log_sema);
+	down(&tffs_log_sema);
+
 	userlog_save();
 	tffs_userlog_read_forbidden = true;
-	up(&log_sema);
+
+	up(&tffs_log_sema);
 }
 
 static struct avm_watchdog_reboot_workdata {
@@ -1087,20 +1107,36 @@ static struct notifier_block avm_watchdog_reboot_nb = {
 	.priority      = 255,
 };
 
+/**
+ * Es handelt sich um einen neuen Logeintrag wenn:
+ *
+ * aus Crashvariable ermittelt:
+ * (a) Timestamp == 0 (generell noch kein Aufruf des log_sd/.. /log_cr/..)
+ * oder
+ * (b) kein Aufruf von log_cr/.. (nur Crashreport ist hier relevant)
+ * oder
+ * zusätzlich per Logbuffer ermittelt:
+ * (c) die Checksumme des Logs stimmt nicht mit Checksumme in der Crashvariable überein -> neuer Eintrag
+ */
 static bool have_new_logentry(int tffs_id)
 {
 	struct _time_checksum chksum[MAX_LOG_IDS] = { 0 };
 	unsigned char *buf;
 	bool have_new_log;
 	size_t bufsiz;
-	int map_idx;
+	int idx;
 	ssize_t len;
 
-	map_idx = map_log_id_to_index(tffs_id);
-	BUG_ON(map_idx >= MAX_LOG_IDS);
+	idx = array_index(tffs_id);
 
 	read_crash_var(chksum);
-	if (!checksum_valid(&chksum[map_idx]))
+	pr_devel("%s: tffs_id=%u crc32=0x%x ts= %llu readmask=%x\n", __func__, tffs_id,
+		 chksum[idx].crc32, chksum[idx].ts, chksum[idx].readmask);
+	/* niemals ausgelesen (kein read-timestamp gesetzt): */
+	if (!checksum_valid(&chksum[idx]))
+		return true;
+	/* niemals per log_cr ausgelesen: */
+	if ((chksum[idx].readmask & READ_BY_CR) == 0)
 		return true;
 
 	bufsiz = log_max_size(tffs_id);
@@ -1116,7 +1152,7 @@ static bool have_new_logentry(int tffs_id)
 		return false;
 	}
 
-	have_new_log = !checksum_matches(&chksum[map_idx], buf, len);
+	have_new_log = !checksum_matches(&chksum[idx], buf, len);
 	vfree(buf);
 	pr_devel("TFFS log entry %d: %snew log entry\n", tffs_id, have_new_log ? "" : "no ");
 
@@ -1143,6 +1179,8 @@ static bool rebooting_after_panic(void)
 	case RS_REBOOT_FOR_UPDATE:
 	case RS_DOCSIS_LOCAL:
 	case RS_DOCSIS_OPERATOR:
+	case RS_BOXCHANGE:
+	case RS_OPERATOR:
 		return false;
 	}
 
@@ -1169,6 +1207,40 @@ static int tffs_purge_userlog(void)
 	return tffs_simple_kern_write(NULL, 0, tffs_id);
 }
 
+/**
+ * Szenario: Usercrash einer an den Watchdog angemeldeten
+ *  Applikation in der Bootphase:
+ *-Versenden des Crash-Logs wird nun unterbunden um den Crash "kombiniert"
+ * inklusive dem folgenden Wd-panic-Log zu verschicken.
+ *-Nach dem erneuten Hochfahren passiert aber wieder ein Crash -> sperrt
+ * also wieder das Auslesen. Somit wird im besten Fall (Internet-Up)
+ * nur der panic-Log ohne Crashlog verschickt.
+ * Um dies zu verhindern wird nun initial, also bevor überhaupt
+ * eine Applikation crashen kann, geschaut, ob der letze Crash-Log
+ * schon ausgelesen(versendet) wurde. Falls nicht, so wird hier
+ * die Auslesesperre ausgeschaltet.
+ * Wenn der Crashlog per Crashreport endlich ausgelesen wurde, kann
+ * die Auslesesperre für evtl. nachfolgend crashende WD-Applikationen
+ * wieder wirksam werden.
+ */
+static void crashlog_handle_bootup_after_panic(void)
+{
+	bool new_crash[2];
+
+	if (IS_ENABLED(CONFIG_TFFS_REMOTE_CRASHLOG_READER))
+		return;
+
+	new_crash[0] = have_new_logentry(FLASH_FS_ID_CRASH_LOG);
+	new_crash[1] = have_new_logentry(FLASH_FS_ID_CRASH2_LOG);
+
+	if (new_crash[0] || new_crash[1])
+		pr_devel("TFFS: perhaps outstanding%s%s\n",
+			 new_crash[0] ? " crash" : "", new_crash[1] ? " crash2" : "");
+
+	old_unreported_crash[array_index(FLASH_FS_ID_CRASH_LOG)]  = new_crash[0];
+	old_unreported_crash[array_index(FLASH_FS_ID_CRASH2_LOG)] = new_crash[1];
+}
+
 /*
  * Check if tffs may have a user log for a preceding kernel panic during
  * "early" bootup, before userspace starts executing.
@@ -1185,19 +1257,23 @@ static bool userlog_may_have_panic_content_early(void)
 
 static void userlog_handle_bootup_after_panic(void)
 {
-	if (!system_is_primary_FritzOS)
+	bool new_entry;
+
+	if (!IS_ENABLED(CONFIG_TFFS_USER_LOG))
 		return;
 	if (!rebooting_after_panic())
 		return;
 
 	pr_info("Reboot after panic detected\n");
 
-	down(&log_sema);
-	if (!userlog_may_have_panic_content_early() || !have_new_logentry(FLASH_FS_ID_USER_LOG))
+	down(&tffs_log_sema);
+	new_entry = userlog_may_have_panic_content_early() &&
+		    have_new_logentry(FLASH_FS_ID_USER_LOG);
+	if (!new_entry)
 		tffs_purge_userlog();
-
 	tffs_userlog_reserved_for_paniclog = true;
-	up(&log_sema);
+	old_unreported_crash[array_index(FLASH_FS_ID_USER_LOG)] = new_entry;
+	up(&tffs_log_sema);
 }
 
 static int tffs_ready_notifier(struct notifier_block *nb, unsigned long action, void *data)
@@ -1205,9 +1281,10 @@ static int tffs_ready_notifier(struct notifier_block *nb, unsigned long action, 
 	enum tffs3_module_state state = (enum tffs3_module_state)action;
 
 	pr_devel("%s: tffs3_module_state=%d\n", __func__, state);
-	if (state == tffs3_module_running)
+	if (state == tffs3_module_running) {
 		userlog_handle_bootup_after_panic();
-
+		crashlog_handle_bootup_after_panic();
+	}
 	return NOTIFY_OK;
 }
 
@@ -1230,7 +1307,7 @@ static int crashlog_open_write(struct inode *inode, struct file *file)
 	if (!(file->f_flags & O_WRONLY))
 		return -EPERM;
 
-	result = down_interruptible(&log_sema);
+	result = down_interruptible(&tffs_log_sema);
 	if (result)
 		return result;
 
@@ -1243,7 +1320,7 @@ static int crashlog_open_write(struct inode *inode, struct file *file)
 
 	file->private_data = pclog_w;
 out:
-	up(&log_sema);
+	up(&tffs_log_sema);
 	return result;
 }
 
@@ -1305,7 +1382,7 @@ static int crashlog_close_write(struct inode *inode, struct file *file)
 	struct tffs_fops_handle *handle;
 	struct _time_checksum *chksum;
 	int id = _FLASH_FS_ID_CRASH_LOG;
-	unsigned int map_idx;
+	unsigned int idx;
 	ssize_t len, written;
 	bool appending;
 	char *oldlog;
@@ -1314,7 +1391,12 @@ static int crashlog_close_write(struct inode *inode, struct file *file)
 
 	pr_devel("%s: idx=%u\n", __func__, pclog_w->index);
 
-	down(&log_sema);
+	down(&tffs_log_sema);
+
+	result = avm_remote_crashlog_sem_down();
+	if (result)
+		goto no_remote_lock;
+
 	appending = false;
 
 	oldlog = vmalloc(CRASHLOG_BUFSIZE);
@@ -1326,8 +1408,8 @@ static int crashlog_close_write(struct inode *inode, struct file *file)
 		goto overwrite;
 
 	read_crash_var(saved_chksum);
-	map_idx = map_log_id_to_index(_FLASH_FS_ID_CRASH_LOG);
-	chksum	= &saved_chksum[map_idx];
+	idx = array_index(_FLASH_FS_ID_CRASH_LOG);
+	chksum	= &saved_chksum[idx];
 
 	/*
 	 * Note that we cannot safely modify the crashenv variable here,
@@ -1385,13 +1467,18 @@ overwrite:
 		userlog_save();
 	else
 		pr_devel("Not saving userlog entry as this would clobber panic-related log data\n");
-out:
-	if (result)
-		pr_err("%s: Error saving crashlog data: %d\n", __func__, result);
 
+out:
 	vfree(oldlog);
 	vfree(pclog_w);
-	up(&log_sema);
+
+	avm_remote_crashlog_sem_up();
+
+no_remote_lock:
+	up(&tffs_log_sema);
+
+	if (result)
+		pr_err("%s: Error saving crashlog data: %d\n", __func__, result);
 
 	return result;
 }
@@ -1417,10 +1504,11 @@ static struct _logproc {
 	const struct file_operations fops;
 	struct proc_dir_entry *dir_entry;
 } logproc[] = {
-#if !IS_ENABLED(CONFIG_TFFS_USERLOG_TMPBUF_PSTORE)
+#if !IS_ENABLED(CONFIG_TFFS_USERLOG_TMPBUF_PSTORE) && IS_ENABLED(CONFIG_TFFS_USER_LOG)
 	{ .dir =  NULL,         .name = "avm/user.log",  .mode = 0222, .fops = LOG_FOPS_WO(userlog_open_write, userlog_write, userlog_release), },
 #endif
 	{ .dir =  NULL,         .name = "avm/crash.log", .mode = 0222, .fops = LOG_FOPS_WO(crashlog_open_write, crashlog_write, crashlog_close_write), },
+#if !IS_ENABLED(CONFIG_TFFS_REMOTE_CRASHLOG_READER)
 	{ .dir =  "avm/log_cr", .name = "panic",	 .mode = 0444, .fops = LOG_FOPS_RO(paniclog_open_cr), },
 	{ .dir =  "avm/log_cr", .name = "crash",	 .mode = 0444, .fops = LOG_FOPS_RO(crashlog_open_cr), },
 	{ .dir =  "avm/log_cr", .name = "user",          .mode = 0444, .fops = LOG_FOPS_RO(userlog_open_cr), },
@@ -1433,6 +1521,7 @@ static struct _logproc {
 	{ .dir =  "avm/log_sd", .name = "crash2",	 .mode = 0444, .fops = LOG_FOPS_RO(crash2log_open_sd), },
 	{ .dir =  "avm/log_sd", .name = "user",	         .mode = 0444, .fops = LOG_FOPS_RO(userlog_open_sd), },
 	{ .dir =  "avm/log_sd", .name = "user2",         .mode = 0444, .fops = LOG_FOPS_RO(user2log_open_sd), },
+#endif
 };
 
 static int __init tffs_panic_init_early(void)
@@ -1451,7 +1540,7 @@ static int __init prepare_log_proc(void)
 
 	/*--- pr_info("%s\n", __func__); ---*/
 
-	/* FIXME: No support for userspace logs crash2 and user2 yet! */
+	/* FIXME: No support for user2 yet! */
 	if (!IS_ENABLED(CONFIG_TFFS_USERLOG_TMPBUF_PSTORE))
 		AVM_WATCHDOG_register_reboot_notifier(&avm_watchdog_reboot_nb);
 
@@ -1460,7 +1549,7 @@ static int __init prepare_log_proc(void)
 			dir_entry = proc_mkdir(logproc[i].dir, NULL);
 			lastdir	  = logproc[i].dir;
 		}
-#if EXPOSE_PROC_FS_INTERFACE
+
 		if (logproc[i].dir == NULL) {
 			if (!proc_create(logproc[i].name, logproc[i].mode, NULL,
 					 &logproc[i].fops)) {
@@ -1473,11 +1562,9 @@ static int __init prepare_log_proc(void)
 				pr_err("%s can't proc_create(%s)\n", __func__, logproc[i].name);
 			}
 		}
-#endif /* EXPOSE_PROC_FS_INTERFACE */
 	}
 	return 0;
 }
-
 late_initcall(prepare_log_proc);
 
 /**

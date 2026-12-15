@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2015-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -13,6 +10,7 @@
 #define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
 
+#include <linux/cpumask.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/types.h>
@@ -30,9 +28,10 @@
 #include <linux/nmi.h>
 #include <asm/irq_regs.h>
 #include <linux/kmsg_dump.h>
-#pragma GCC pop_options
+#include <linux/cpumask.h>
 
 #include <asm/mach_avm.h>
+#include <avm/rte/rte.h>
 
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
@@ -46,11 +45,8 @@
 #include <mach/avm_fiq.h>
 #include <mach/avm_fiq_os.h>
 #endif
-#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
 #else
 #include <bcm_intr.h>
-#define _BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_avm_rte() 0
 #endif
 
 #include "avm_sammel.h"
@@ -135,35 +131,35 @@ static void _bcm_stop_watchdog(void)
 static void bcm_start_watchdog(unsigned int timeout)
 {
 	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
+	__raw_rte_spin_lock_irqsave(&wd_lock, flags);
 	_bcm_start_watchdog(SECS_TO_WDOG_TICKS(timeout));
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
+	__raw_rte_spin_unlock_irqrestore(&wd_lock, flags);
 }
 
 static void bcm_stop_watchdog(void)
 {
 	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
+	__raw_rte_spin_lock_irqsave(&wd_lock, flags);
 	_bcm_stop_watchdog();
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
+	__raw_rte_spin_unlock_irqrestore(&wd_lock, flags);
 }
 
 static void bcm_acknowledge_watchdog(void)
 {
 	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
+	__raw_rte_spin_lock_irqsave(&wd_lock, flags);
 	writel(0xFF00, &WDTIMER0->WatchDogCtl);
 	writel(0x00FF, &WDTIMER0->WatchDogCtl);
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
+	__raw_rte_spin_unlock_irqrestore(&wd_lock, flags);
 }
 
 /* used by brcm code */
 int bcmbca_wd_start(unsigned int timeout)
 {
 	unsigned long flags;
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&wd_lock, flags));
+	__raw_rte_spin_lock_irqsave(&wd_lock, flags);
 	_bcm_start_watchdog(MICROSECS_TO_WDOG_TICKS(timeout));
-	_BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&wd_lock, flags));
+	__raw_rte_spin_unlock_irqrestore(&wd_lock, flags);
 
 	return 0;
 }
@@ -171,11 +167,7 @@ EXPORT_SYMBOL(bcmbca_wd_start);
 
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-static void wd_timer_function(unsigned long context)
-#else
 static void wd_timer_function(struct timer_list *t)
-#endif
 {
 	bcm_acknowledge_watchdog();
 	atomic_set(&wdt_busy, 0);
@@ -240,7 +232,7 @@ irqreturn_t wdt_isr(int irq, void *arg)
 	unsigned int cpu = raw_smp_processor_id();
 
 	pr_err("[%s]\n", __func__);
-	if (!_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&wd_lock))) {
+	if (!__raw_rte_spin_trylock(&wd_lock)) {
 		int wd_counter = 0;
 
 		pr_err("FIQ watchdog handling, slave CPU#%d caught!\n", cpu);
@@ -307,10 +299,10 @@ irqreturn_t wdt_isr(int irq, void *arg)
 #endif
 
 		/*Master-Slave Lock zuruecksetzen */
-		_BUILD_AVM_CONTEXT_FUNC(spin_unlock(&wd_lock));
+		__raw_rte_spin_unlock(&wd_lock);
 
 		if ((forced_panic) || (atomic_read(&wd_count) == 0)) {
-			if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte())) {
+			if (!is_rte_context()) {
 				pregs = get_irq_regs();
 			} else {
 				//avm_tick_jiffies_update(); //--- auch im FASTIRQ-Fall jiffies korrigieren ---
@@ -351,8 +343,8 @@ void register_wdt_irq(int irq)
 {
 	int ret;
 
-	ret = avm_request_fiq_on(((1 << num_possible_cpus()) - 1), irq, wdt_isr, FIQ_CPUMASK | FIQ_HWIRQ, "Watchdog", 0);
-	avm_gic_fiq_setup(irq, FIQ_HWIRQ, ((1 << num_possible_cpus()) - 1), FIQ_PRIO_WATCHDOG, 1, 0);
+	ret = avm_request_fiq_on(cpu_possible_mask, irq, wdt_isr, FIQ_HWIRQ, "Watchdog", 0);
+	avm_gic_fiq_setup(irq, FIQ_HWIRQ, cpu_possible_mask, FIQ_PRIO_WATCHDOG, 1, 0);
 	if (!ret) {
 		pr_err("[%s] Watchdog as fastirq(%u) on all cpus registered\n",
 		       __func__, irq);
@@ -371,16 +363,10 @@ void ar7wdt_hw_init(void)
 	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
 	       __func__);
 
-	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-		init_timer(&WDTimers[cpu]);
-		WDTimers[cpu].data = (unsigned long)&WDTimers[cpu];
-		WDTimers[cpu].function = wd_timer_function;
-#else
+	for (cpu = 0; cpu < num_possible_cpus(); cpu++)
 		timer_setup(&WDTimers[cpu], wd_timer_function, 0);
-#endif
-	}
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_init(&wd_lock));
+
+	__raw_rte_spin_lock_init(&wd_lock);
 	atomic_set(&wd_sync, 0);
 
 #ifdef CONFIG_AVM_FASTIRQ

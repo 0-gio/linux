@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 
 DUMP_DIR="/var/tmp/tffs-dump"
 ENC_CERT="/var/flash/test.cert"

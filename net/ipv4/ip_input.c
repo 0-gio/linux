@@ -112,11 +112,6 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
-/*
-         Includes Intel Corporation's changes/modifications dated: [Dec.2013].
-         Changed/modified portions - Copyright © 2011, Intel Corporation
-         1. PP Hook
-*/
 
 #define pr_fmt(fmt) "IPv4: " fmt
 
@@ -153,9 +148,7 @@
 #include <linux/netlink.h>
 #include <net/dst_metadata.h>
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
+#include <avm/pa/avm_pa.h>
 
 /*
  *	Process Router Attention IP option (RFC 2113)
@@ -404,10 +397,6 @@ static int ip_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 	return dst_input(skb);
 
 drop:
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Create a NULL PP device, to drop all dropped packets before they reach the host */
-    ti_hil_pp_event (TI_IP_DISCARD_PKT_IPV4, (void *)skb);
-#endif //CONFIG_TI_PACKET_PROCESSOR	
 	kfree_skb(skb);
 	return NET_RX_DROP;
 }
@@ -509,4 +498,44 @@ drop:
 	kfree_skb(skb);
 out:
 	return NET_RX_DROP;
+}
+
+static void ip_avm_pa_transmit(void *arg, struct sk_buff *skb)
+{
+	/* We can safely pass NULL as sk parameter, it is just required
+	 * to be a valid netfilter hook. The initiator, ip_local_deliver()
+	 * passes a NULL sock because it doesn't even know the socket yet.
+	 */
+	ip_local_deliver_finish((struct net *) arg, NULL, skb);
+}
+
+static void __init ip_avm_pa_register(void)
+{
+	struct avm_pa_dev_info *ip_dev = AVM_PA_NET_IP_DEVINFO(&init_net);
+	struct avm_pa_pid_cfg cfg = {0};
+	struct avm_pa_pid_ecfg ecfg = { 0 };
+
+	if (!ip_dev)
+		return;
+
+	strlcpy(cfg.name, "ipv4", sizeof(cfg.name));
+	cfg.framing = avm_pa_framing_ipdev;
+	cfg.default_mtu = 0xffff;
+	cfg.tx_func = ip_avm_pa_transmit;
+	cfg.tx_arg = &init_net;
+
+	if (avm_pa_dev_pid_register(ip_dev, &cfg) < 0) {
+		pr_err("failed to register avm_pa pid %s\n", cfg.name);
+		return;
+	}
+
+	ecfg.version = AVM_PA_PID_ECFG_VERSION;
+	ecfg.cb_start = 0;
+	ecfg.cb_len = sizeof(struct inet_skb_parm);
+	avm_pa_pid_set_ecfg(ip_dev->pid_handle, &ecfg);
+}
+
+void __init ip_input_init(void)
+{
+	ip_avm_pa_register();
 }

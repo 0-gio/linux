@@ -2,9 +2,6 @@
 
 #include "avm_kpi.h"
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
@@ -15,7 +12,6 @@
 #include <linux/sort.h>
 #include <linux/version.h>
 #include <linux/module.h>
-#pragma GCC pop_options
 
 #define ILLEGAL_CHARACTERS "\r\n"
 #define NAME_PREFIX_LEN 30u

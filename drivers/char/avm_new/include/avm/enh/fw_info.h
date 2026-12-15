@@ -140,5 +140,10 @@ static inline void *avm_fw_embedded_dtb(void)
 	return NULL;
 }
 #endif
+#if IS_ENABLED(CONFIG_AVM_FW_INFO_EMBED)
+extern void avm_fw_info_embed_relocate(unsigned long offset);
+#else
+static inline void avm_fw_info_embed_relocate(unsigned long offset) {}
+#endif
 
 #endif

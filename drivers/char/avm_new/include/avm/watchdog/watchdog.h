@@ -3,6 +3,8 @@
 #ifndef _linux_ar7wdt_h_
 #define _linux_ar7wdt_h_
 
+struct notifier_block;
+
 #if IS_ENABLED(CONFIG_AVM_WATCHDOG)
 extern void AVM_WATCHDOG_emergency_retrigger(void);
 /* An atomic notifier chain, called when the watchdog is about
@@ -35,6 +37,12 @@ extern int AVM_WATCHDOG_Crashlog_notify(void);
 int AVM_WATCHDOG_Crashlog_read_forbidden(void);
 
 /**
+ * \brief
+ * Abschalten des Watchdogs auf der lokalen CPU
+ */
+void AVM_WATCHDOG_local_stop(void);
+
+/**
  */
 extern int ar7wdt_no_reboot;
 
@@ -50,6 +58,7 @@ int ath_get_nmi_mode(void);
 #else /* #if IS_ENABLED(CONFIG_AVM_WATCHDOG) */
 
 
+static inline void AVM_WATCHDOG_local_stop(void) {}
 static inline void AVM_WATCHDOG_emergency_retrigger(void) {}
 static inline int AVM_WATCHDOG_Crashlog_notify(void) { return -ENODEV; }
 static inline int AVM_WATCHDOG_Crashlog_read_forbidden(void) { return 0; }

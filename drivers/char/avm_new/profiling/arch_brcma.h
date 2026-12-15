@@ -6,6 +6,7 @@
 #include <bcm_intr.h>
 #include <bcm_ext_timer.h>
 #include <asm/performance.h>
+#include <linux/cpumask.h>
 
 /* INTERRUPT_ID_TIMER not defined anymore in 4.19 sdk */
 #ifndef INTERRUPT_ID_TIMER
@@ -185,8 +186,8 @@ arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
 
 	irqid = INTERRUPT_ID_TIMER + timerid;
 	snprintf(txt, sizeof(txt), "Profiling");
-	if (avm_request_fiq_on(cpu, irqid, lfirqfunc, 0, txt, handle) >= 0) {
-		avm_gic_fiq_setup(irqid, 0, 1 << cpu, FIQ_PRIO_PROFILING, 1, 0);
+	if (avm_request_fiq_on(cpumask_of(cpu), irqid, lfirqfunc, 0, txt, handle) >= 0) {
+		avm_gic_fiq_setup(irqid, 0, cpumask_of(cpu), FIQ_PRIO_PROFILING, 1, 0);
 		if (!shared_timer) {
 			pr_err("%s: timerid=%u irqid=%u cpu%u\n", __func__,
 			       timerid, irqid, cpu);

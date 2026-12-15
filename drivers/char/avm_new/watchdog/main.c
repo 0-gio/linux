@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -31,7 +28,6 @@
 #include <linux/vmstat.h>
 #include <linux/slab.h>
 #include <linux/oom.h>
-#pragma GCC pop_options
 
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/debug.h>
@@ -69,6 +65,17 @@ struct ar7wdt_timer {
 	struct timer_list timer;
 	unsigned int handle;
 };
+
+struct panic_timer {
+	struct timer_list timer;
+	struct task_struct *hungtask;
+	const char *panic_string;
+};
+
+#define STRING_WATCHDOG_EXPIRED   "ar7wdt_hw_reboot: delayed watchdog expired"
+#define STRING_INITSEQUENCE_HANGS "ar7wdt_hw_reboot: init sequence hangs !"
+
+static void panic_function(struct timer_list *timer);
 
 struct _ar7wdt_appl_data {
 	char Name[MAX_WDT_NAME_LEN + 1];
@@ -108,20 +115,13 @@ EXPORT_SYMBOL(ar7wdt_no_reboot);
  */
 static struct _ar7wdt_data ar7wdt_data;
 static struct ar7wdt_timer ar7wdt_timer;
-static struct timer_list PanicTimer;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
-static struct task_struct *PanicTimer_hungtask;
+static struct panic_timer panic_timer;
 
-#endif
 static ATOMIC_NOTIFIER_HEAD(ar7wdt_reboot_nh);
 
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-static void AVM_WATCHDOG_timer_handler(unsigned long data);
-#else
 static void AVM_WATCHDOG_timer_handler(struct timer_list *timer);
-#endif
 static struct semaphore ar7wdt_sema;
 extern int ar7wdt_no_reboot;
 
@@ -269,21 +269,12 @@ void AVM_WATCHDOG_init(void)
 	memset(&ar7wdt_data, 0x00, sizeof(ar7wdt_data));
 	ar7wdt_data.last_hw_wd_trigger = jiffies;
 	sema_init(&ar7wdt_sema, 1);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-	init_timer(&ar7wdt_timer.timer);
-	init_timer(&PanicTimer);
-#else
 	timer_setup(&ar7wdt_timer.timer, NULL, 0);
-	timer_setup(&PanicTimer, NULL, 0);
-#endif
+	timer_setup(&panic_timer.timer, NULL, 0);
 
 	if (ar7wdt_no_reboot <= 1) {
-		ar7wdt_timer.timer.function = AVM_WATCHDOG_timer_handler;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-		ar7wdt_timer.timer.data = -1;
-#else
+		ar7wdt_timer.timer.function = (timer_func_t)AVM_WATCHDOG_timer_handler;
 		ar7wdt_timer.handle = -1;
-#endif
 		_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, -1);
 	}
 #if defined(REMOTE_WATCHDOG_HOST)
@@ -335,14 +326,34 @@ static int AVM_WATCHDOG_find_handle(char *name)
 
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle)
-#else
+static void panic_delayed(struct task_struct *hungtask, unsigned long timeout,
+			  const char *panic_string)
+{
+	if (panic_timer.timer.function)
+		return;
+	panic_timer.hungtask       = hungtask;
+	panic_timer.timer.function = (timer_func_t)panic_function;
+	panic_timer.timer.expires = jiffies + timeout;
+	panic_timer.panic_string  = panic_string;
+	add_timer(&panic_timer.timer);
+}
+
+/**
+ */
 static void AVM_WATCHDOG_timer_init_ctrl_handler(struct timer_list *_timer)
-#endif
 {
 	if (ar7wdt_no_reboot == 0) {
-		panic("ar7wdt_hw_reboot: init sequence hangs !\n");
+		/*
+		 * nur im Reboot-Status RS_SOFTWATCHDOG bleibt User-Log
+		 * nach Reboot erhalten
+		 */
+		avm_set_reset_status(RS_SOFTWATCHDOG);
+		/*
+		 * panic verzögern um asynchrones Schreiben des User-Logs in
+		 * Notifier-Callchain zu ermöglichen
+		 */
+		atomic_notifier_call_chain(&ar7wdt_reboot_nh, 0, get_current());
+		panic_delayed(NULL, 5 * HZ, STRING_INITSEQUENCE_HANGS);
 	}
 }
 
@@ -365,19 +376,9 @@ int AVM_WATCHDOG_init_start(int handle, char *name, int len)
 	init_waitqueue_head(&(ar7wdt_data.appl[MAX_WDT_APPLS].wait_queue));
 	ar7wdt_data.appl[MAX_WDT_APPLS].fasync = NULL;
 	ar7wdt_data.appl[MAX_WDT_APPLS].default_time = Sekunden;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.timer.function =
-		AVM_WATCHDOG_timer_init_ctrl_handler;
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.timer.data =
-		MAX_WDT_APPLS + 1; /*--- handle ---*/
-	init_timer(&(ar7wdt_data.appl[MAX_WDT_APPLS].Timer.timer));
-#else
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.handle =
-		MAX_WDT_APPLS + 1; /*--- handle ---*/
+	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.handle = MAX_WDT_APPLS + 1; /*--- handle ---*/
 	timer_setup(&ar7wdt_data.appl[MAX_WDT_APPLS].Timer.timer,
-		    AVM_WATCHDOG_timer_init_ctrl_handler, 0),
-#endif
-
+			AVM_WATCHDOG_timer_init_ctrl_handler, 0),
 
 	strcpy(ar7wdt_data.appl[MAX_WDT_APPLS].Name, "init-ctrl");
 
@@ -482,14 +483,8 @@ static int _AVM_WATCHDOG_register_or_announce(int handle,
 		init_waitqueue_head(&(ar7wdt_data.appl[i].wait_queue));
 		ar7wdt_data.appl[i].fasync         = NULL;
 		ar7wdt_data.appl[i].default_time   = WDT_DEFAULT_TIME;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-		init_timer(&(ar7wdt_data.appl[i].Timer.timer));
-		ar7wdt_data.appl[i].Timer.timer.data     = i + 1; /*--- handle ---*/
-		ar7wdt_data.appl[i].Timer.timer.function = AVM_WATCHDOG_timer_handler;
-#else
 		ar7wdt_data.appl[i].Timer.handle = i + 1; /*--- handle ---*/
 		timer_setup(&ar7wdt_data.appl[i].Timer.timer, AVM_WATCHDOG_timer_handler, 0);
-#endif
 		strncpy(ar7wdt_data.appl[i].Name, name, MAX_WDT_NAME_LEN);
 		ar7wdt_data.appl[i].Name[MAX_WDT_NAME_LEN] = '\0';
 
@@ -1099,7 +1094,9 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 		__sched_show_user_task(hungtask);
 	}
 	read_unlock_irqrestore(&tasklist_lock, flags);
-	avm_oom_show_memstat(rtnl_cur ? 0x1 : (0x1 | 0x2));
+	avm_oom_show_memstat(rtnl_cur ?
+				AVM_OOM_MEMSTAT_ONCE :
+				AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
 	printk_avm_console_bend(old_printk_status);
 	ar7wdt_hw_trigger();
 	return hungtask;
@@ -1107,22 +1104,20 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 
 /**
  * 2 stufig:
- * context != 0: hartes wakeup des haengenden Tasks (auch wenn TASK_UNINTERRUPTIBLE)
- * context  == 0: panic
+ * hungtask != 0: hartes wakeup des haengenden Tasks (auch wenn TASK_UNINTERRUPTIBLE)
+ * hungtask == 0: panic
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-static void panic_function(unsigned long context)
-{
-#else
 static void panic_function(struct timer_list *timer)
 {
-	struct task_struct *context = PanicTimer_hungtask;
-#endif
+	struct panic_timer *context = from_timer(context, timer, timer);
+	struct task_struct *hungtask = context->hungtask;
+
 	ar7wdt_hw_trigger();
 	avm_debug_disable_avm_printk();
 	ar7wdt_hw_trigger();
-	if (context) {
-		struct task_struct *hungtask = (struct task_struct *)context;
+	if (hungtask) {
+		struct task_struct *thread;
+
 		siginfo_t info;
 
 		info.si_signo = SIGBUS;
@@ -1130,7 +1125,11 @@ static void panic_function(struct timer_list *timer)
 		info.si_code = BUS_OBJERR;
 		info.si_addr = (void *)0xEBADEBAD;
 
-		force_sig_info(SIGBUS, &info, hungtask);
+		thread = hungtask;
+		do {
+			force_sig_info(SIGBUS, &info, thread);
+		} while_each_thread(hungtask, thread);
+
 		if (hungtask->state == TASK_UNINTERRUPTIBLE) {
 			pr_emerg(
 				"ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
@@ -1138,21 +1137,17 @@ static void panic_function(struct timer_list *timer)
 			wake_up_process(hungtask);
 		}
 		/*--- und nun noch panic verzoegert triggern ---*/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-		PanicTimer.data     = 0;
-#else
-		PanicTimer_hungtask = NULL;
-#endif
-		PanicTimer.function = panic_function;
-		PanicTimer.expires  = jiffies + HZ * 5;
-		add_timer(&PanicTimer);
-	} else {
-#if defined(CONFIG_ARCH_AVALANCHE)
-		ar7wdt_hw_reboot();
-#else
-		panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
-#endif
+		panic_timer.hungtask = NULL;
+		panic_timer.timer.function = (timer_func_t)panic_function;
+		panic_timer.timer.expires  = jiffies + HZ * 5;
+		add_timer(&panic_timer.timer);
+		return;
 	}
+#if defined(CONFIG_ARCH_AVALANCHE)
+	ar7wdt_hw_reboot();
+#else
+	panic("%s\n", panic_timer.panic_string);
+#endif
 }
 
 /**
@@ -1185,18 +1180,9 @@ int AVM_WATCHDOG_reboot(int handle)
 			avm_set_reset_status(RS_SOFTWATCHDOG);
 			avm_stack_check(NULL);
 			AVM_WATCHDOG_deinit();
-			if (PanicTimer.function == NULL) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-				PanicTimer.data     = (unsigned long)hungtask;
-#else
-				PanicTimer_hungtask = hungtask;
-#endif
-				PanicTimer.function = panic_function;
-				PanicTimer.expires =
-					hungtask ? (jiffies + HZ * 1) :
-						   (jiffies + HZ * 5);
-				add_timer(&PanicTimer);
-			}
+			panic_delayed(hungtask,
+				      hungtask ? (HZ * 1) : (HZ * 5),
+				      STRING_WATCHDOG_EXPIRED);
 			return 0;
 		}
 	}
@@ -1228,15 +1214,10 @@ static void AVM_WATCHDOG_timer_handler_action(unsigned int idx)
 
 /**
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
-static void AVM_WATCHDOG_timer_handler(unsigned long _handle)
-{
-#else
 static void AVM_WATCHDOG_timer_handler(struct timer_list *timer)
 {
 	struct ar7wdt_timer *at = from_timer(at, timer, timer);
 	int _handle = at->handle;
-#endif
 	unsigned long flags;
 	int idx, handle = (int)_handle;
 

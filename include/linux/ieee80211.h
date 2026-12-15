@@ -620,15 +620,6 @@ static inline bool ieee80211_is_qos_nullfunc(__le16 fc)
 }
 
 /**
- * ieee80211_is_any_nullfunc - check if frame is regular or QoS nullfunc frame
- * @fc: frame control bytes in little-endian byteorder
- */
-static inline bool ieee80211_is_any_nullfunc(__le16 fc)
-{
-	return (ieee80211_is_nullfunc(fc) || ieee80211_is_qos_nullfunc(fc));
-}
-
-/**
  * ieee80211_is_bufferable_mmpdu - check if frame is bufferable MMPDU
  * @fc: frame control field in little-endian byteorder
  */
@@ -2341,6 +2332,12 @@ enum ieee80211_sa_query_action {
 #define WLAN_OUI_TYPE_MICROSOFT_WPA	1
 #define WLAN_OUI_TYPE_MICROSOFT_WMM	2
 #define WLAN_OUI_TYPE_MICROSOFT_WPS	4
+
+#define WLAN_OUI_BROADCOM 0x00904c /* Broadcom (Epigram) */
+#define WLAN_VENDOR_VHT_TYPE 0x04
+#define WLAN_VENDOR_VHT_SUBTYPE 0x08
+#define WLAN_VENDOR_VHT_SUBTYPE2 0x00
+#define WLAN_VENDOR_VHT_SUBTYPE3 0x18
 
 /*
  * WMM/802.11e Tspec Element

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/swap.h>
@@ -17,7 +14,6 @@
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/task_stack.h>
 #endif
-#pragma GCC pop_options
 
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
@@ -85,9 +81,9 @@ static int get_taskstack_minfree(char *comm, int *pid,
 	if (comm) {
 		comm[0] = 0;
 	}
-	__BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);
+	rte_local_irq_save(flags);
 	if (!read_trylock(&tasklist_lock)) {
-		__BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
+		rte_local_irq_restore(flags);
 		return -EBUSY;
 	}
 	do_each_thread(g, task) {
@@ -130,7 +126,7 @@ stackfree_return:
 		strlcpy(comm, min_task->comm, TASK_COMM_LEN);
 	}
 	read_unlock(&tasklist_lock);
-	__BUILD_AVM_CONTEXT_FUNC(local_irq_restore(flags));
+	rte_local_irq_restore(flags);
 	if (pid)
 		*pid = min_pid;
 	if (err_task) {
@@ -235,9 +231,9 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
 		}
 		return check_stack_area(current, addr, comm, commlen);
 	}
-	__BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);
+	rte_local_irq_save(flags);
 	if (!read_trylock(&tasklist_lock)) {
-		__BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
+		rte_local_irq_restore(flags);
 		return 0;
 	}
 	do_each_thread(g, task) {
@@ -255,7 +251,7 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
 	} while_each_thread(g, task);
 end_task:
 	read_unlock(&tasklist_lock);
-	__BUILD_AVM_CONTEXT_FUNC(local_irq_restore(flags));
+	rte_local_irq_restore(flags);
 	if (err_task) {
 		pr_emerg("%s: FATAL ERROR: bad task-pointer %p\n", __func__, err_task);
 		if (prev_task)

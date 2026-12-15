@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2015-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/types.h>
@@ -18,7 +15,6 @@
 #include <linux/irqchip/mips-gic.h>
 #include <linux/of_irq.h>
 #include <asm/traps.h>
-#pragma GCC pop_options
 
 #include <avm/enh/reboot_status.h>
 #include <asm/yield_context.h>
@@ -53,7 +49,6 @@ void __iomem *rcu_membase = (void *)KSEG1ADDR(0x16000000);
 #define DBG_TRC(args...) no_printk(args)
 
 static atomic_t nmi_trigger_once;
-static atomic_t wdt_active;
 static int nmi_notify_first(struct notifier_block *self, unsigned long dummy,
 			    void *param);
 static int nmi_notify_last(struct notifier_block *self, unsigned long dummy,
@@ -64,11 +59,18 @@ static struct notifier_block nmi_nb[2] = {
 	{ .notifier_call = nmi_notify_last, .priority = 0 },
 };
 
-static struct timer_list WDTimer[NR_CPUS];
+/**
+ */
+struct grx_watchdog {
+	struct timer_list timer;
+	bool active;
+};
+
+static DEFINE_PER_CPU(struct grx_watchdog, WD);
 
 /**
  */
-static int grxwdt_start(void)
+static void grxwdt_start(void)
 {
 	uint32_t config0;
 
@@ -76,13 +78,11 @@ static int grxwdt_start(void)
 	rmb();
 	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), (config0 | WD_START));
 	wmb();
-
-	return 0;
 }
 
 /**
  */
-static int grxwdt_stop(void)
+static void grxwdt_stop(void)
 {
 	uint32_t config0;
 
@@ -90,89 +90,73 @@ static int grxwdt_stop(void)
 	rmb();
 	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), (config0 & ~WD_START));
 	wmb();
-	return 0;
 }
 
-#if 0
-/**
- */
-static int grxwdt_set_timeout(unsigned int new_timeout)
+static void grxwdt_config(int cpu, int wd_irq, int timeout)
 {
-	unsigned int cpu_clk;
+	unsigned int config0;
 
-	pr_err("%s: timeout = %d\n", __func__, new_timeout);
-	cpu_clk = avm_get_clock(avm_clock_id_cpu);
-
-	grxwdt_stop();
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_INITIAL0), (cpu_clk * new_timeout));
-	wmb();
-	grxwdt_start();
-	return 0;
-}
-
-/**
- */
-static uint32_t grxwdt_get_timeleft(void)
-{
-	unsigned int cpu_clk;
-	uint32_t count0, initial0, config0;
-
-	cpu_clk = avm_get_clock(avm_clock_id_cpu) / 1000;
-
-	initial0 = gic_read_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_INITIAL0));
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), 0x0); /* Reset CONFIG0 to 0x0 */
 	config0 = gic_read_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0));
-	count0 = gic_read_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_COUNT0));
-
-/*--- pr_err("%s cpu=%d , initial0=%x, count0=%x, config0=%x timeleftsecs=%d ms\n", __func__, smp_processor_id(), initial0, count0, config0, count0 / cpu_clk); ---*/
-	return count0 / cpu_clk;
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), (config0 | WD_TYPE_SCD  | WD_NWAIT));
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_INITIAL0), timeout);
+	wmb();
+	/* map to NMI */
+	gic_map_setup(cpu, wd_irq, GIC_IRQMODE_NMI, 0);
 }
-#endif
+
 /**
- * es werden soviel Timer wie CPU's aufgesetzt
  */
-static void wd_timer_function(unsigned long context)
+static void wd_timer_trigger(void)
 {
-	struct timer_list *pwdtimer = (struct timer_list *)context;
+	struct grx_watchdog *pwd = this_cpu_ptr(&WD);
 	unsigned long flags;
 
-	DBG_TRC("[%s]cpu = %d retrigger\n", __func__, smp_processor_id());
-	pwdtimer->expires += (HZ * 1);
-
 	local_irq_save(flags);
-	grxwdt_stop();
-	grxwdt_start();
+	if (pwd->active) {
+		grxwdt_stop();
+		grxwdt_start();
+	}
 	local_irq_restore(flags);
-	add_timer(pwdtimer);
+}
+
+/**
+ * es werden soviel timer wie CPU's aufgesetzt
+ */
+static void wd_timer_function(unsigned long context __maybe_unused)
+{
+	struct grx_watchdog *pwd = this_cpu_ptr(&WD);
+
+	DBG_TRC("[%s]cpu = %d retrigger\n", __func__, smp_processor_id());
+	pwd->timer.expires += (HZ * 1);
+
+	wd_timer_trigger();
+	add_timer_on(&pwd->timer, smp_processor_id());
 }
 
 /**
  */
 static void setup_watchog_per_cpu(void *irq)
 {
-	unsigned int timeout;
-	unsigned int config0;
+	struct grx_watchdog *pwd;
 	int wd_irq = *(int *)irq;
-	int cpu = get_cpu();
+	int cpu = smp_processor_id();
 
 	DBG_ERR("[grx:watchdog] start on cpu%x\n", cpu);
 	DBG_TRC("[%s]:[%d] irq= %d cpu = %d\n", __func__, __LINE__, wd_irq,
 		cpu);
-	/*--- timeout = (0xFFFF << 16) + ((cpu * 0xFFFF) / NR_CPUS);  ---*/
-	timeout = UINT_MAX;
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), 0x0); /* Reset CONFIG0 to 0x0 */
-	config0 = gic_read_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0));
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0), (config0 | WD_TYPE_SCD  | WD_NWAIT));
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_INITIAL0), timeout);
-	/* map to NMI */
-	gic_map_setup(cpu, wd_irq, 1 /* nmi */, 0);
 
-	init_timer(&WDTimer[cpu]);
-	WDTimer[cpu].data = (unsigned long)&WDTimer[cpu];
-	WDTimer[cpu].function = wd_timer_function;
+	pwd = per_cpu_ptr(&WD, cpu);
+
+	grxwdt_config(cpu, wd_irq, UINT_MAX);
+
+	init_timer(&pwd->timer);
+	pwd->timer.data = (unsigned long)pwd;
 	/*--- leicht zeitversetzt, damit bei Totalblockade nicht alle zur gleichen Zeit zuschlagen  ---*/
-	WDTimer[cpu].expires = jiffies + (HZ * 1) + (cpu * HZ) / 5;
-	add_timer(&WDTimer[cpu]);
-	put_cpu();
+	pwd->timer.expires = jiffies + (HZ * 1) + (cpu * HZ) / 5;
+	pwd->timer.function = wd_timer_function;
+	pwd->active = true;
+	add_timer_on(&pwd->timer, cpu);
 }
 
 /**
@@ -214,29 +198,44 @@ void ar7wdt_hw_init(void)
 	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
 	}
-	atomic_set(&wdt_active, 1);
 }
 
 /**
  */
 static void stop_per_cpu_wdt(void *data)
 {
-	int cpu = get_cpu();
+	struct grx_watchdog *pwd;
+
+	pwd = this_cpu_ptr(&WD);
+
+	del_timer(&pwd->timer);
+	DBG_ERR("[grx:watchdog] stop on cpu%x\n", smp_processor_id());
+	pwd->active = false;
+	grxwdt_stop();
+}
+
+/**
+ * export-function
+ */
+void AVM_WATCHDOG_local_stop(void)
+{
+	struct grx_watchdog *pwd;
 	unsigned long flags;
 
 	local_irq_save(flags);
-	DBG_ERR("[grx:watchdog] stop on cpu%x\n", cpu);
-	del_timer(&WDTimer[cpu]);
-	grxwdt_stop();
+	pwd = this_cpu_ptr(&WD);
+	if (pwd->active) {
+		pwd->active = false;
+		grxwdt_stop();
+	}
 	local_irq_restore(flags);
-	put_cpu();
 }
 
 /**
  */
 int ar7wdt_hw_is_wdt_running(void)
 {
-	return atomic_read(&wdt_active);
+	return this_cpu_ptr(&WD)->active;
 }
 
 /**
@@ -255,7 +254,6 @@ void ar7wdt_hw_deinit(void)
 	for_each_online_cpu(cpu) {
 		smp_call_function_single(cpu, stop_per_cpu_wdt, NULL, true);
 	}
-	atomic_set(&wdt_active, 0);
 }
 
 /**
@@ -270,10 +268,7 @@ void ar7wdt_hw_reboot(void)
  */
 void ar7wdt_hw_trigger(void)
 {
-	if (atomic_read(&nmi_trigger_once)) {
-		DBG_TRC("%s: ignore trigger after nmi\n", __func__);
-		return;
-	}
+	wd_timer_trigger();
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
@@ -283,50 +278,22 @@ static int nmi_notify_first(struct notifier_block *self,
 			    unsigned long dummy, void *param)
 {
 	struct pt_regs *regs = (struct pt_regs *)param;
-	unsigned int status;
 
 	if (regs)
 		regs->cp0_epc = read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
+
 	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_RMASK), 1 << GIC_LOCAL_INT_WD); /*--- switch off NMI-Mask ---*/
-	status = read_c0_status();
-	status &= ~(1 << 0);  /* disable all interrupts */
-	status &= ~(1 << 19); /* reset NMI status */
-	status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
-	/**
-	 * mbahr:
-	 * Doku MIPS32 4KE Processor Cores Software User's Manual:
-	 *	Operation:
-	 *	// If StatusEXL is 1, all exceptions go through the general exception vector !!!
-	 *	// and neither EPC nor CauseBD nor SRSCtl are modified
-	 *		if StatusEXL = 1 then
-	 *			vectorOffset ← 16#180
-	 *		else
-	 *			if InstructionInBranchDelaySlot then
-	 *			EPC ← restartPC // PC of branch/jump
-	 *			CauseBD ← 1
-	 *		else
-	 *			EPC ← restartPC //PC of instruction
-	 *			CauseBD ← 0
-	 *	endif
-	 *....
-	 *	-> NMI setzt EXL!!!!!!
-	 */
-
-	/*
-	 * Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend
-	 * auch TLB-Exceptions (Zugriff auf virtuellen Speicher)
-	 */
-	status &= ~(1 << 1);
-
-	write_c0_status(status);
 	if (atomic_add_return(1, &nmi_trigger_once) > 1) {
 		DBG_TRC("%s cpu=%d ->ignore\n", __func__,
 			raw_smp_processor_id());
 		for (;;)
 			;
 	}
+	wd_timer_trigger();
 	avm_set_reset_status(RS_NMIWATCHDOG);
 	avm_tick_jiffies_update();
+
+	avm_stop_all_other_cpus();
 	return NOTIFY_OK;
 }
 

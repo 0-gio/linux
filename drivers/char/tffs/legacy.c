@@ -41,6 +41,23 @@
 #define MAX_SEGMENT_SIZE    ((32 * 1024) + 16) // historic value
 #define CLEANUP_BUFFER_SIZE PAGE_SIZE /* Something small and reasonable. */
 
+#define TFFS_GET_SEGMENT_VALUE(E)                                               \
+	~(((unsigned int)((E)->Buffer[sizeof(struct _TFFS_Entry) + 3]) << 0) |  \
+	  ((unsigned int)((E)->Buffer[sizeof(struct _TFFS_Entry) + 2]) << 8) |  \
+	  ((unsigned int)((E)->Buffer[sizeof(struct _TFFS_Entry) + 1]) << 16) | \
+	  ((unsigned int)((E)->Buffer[sizeof(struct _TFFS_Entry) + 0]) << 24))
+
+#define TFFS_SET_SEGMENT_VALUE(E, value)                                          \
+	((E)->Buffer[sizeof(struct _TFFS_Entry) + 3] = ((~(value) >> 0) & 0xFF),  \
+	 (E)->Buffer[sizeof(struct _TFFS_Entry) + 2] = ((~(value) >> 8) & 0xFF),  \
+	 (E)->Buffer[sizeof(struct _TFFS_Entry) + 1] = ((~(value) >> 16) & 0xFF), \
+	 (E)->Buffer[sizeof(struct _TFFS_Entry) + 0] = ((~(value) >> 24) & 0xFF))
+
+union _tffs_segment_entry {
+	struct _TFFS_Entry Entry;
+	unsigned char Buffer[sizeof(struct _TFFS_Entry) + sizeof(unsigned int)];
+};
+
 // TODO: get rid of sparsely populated array, use something like a hashmap
 static loff_t TFFS_Global_Index[FLASH_FS_ID_LAST];
 
@@ -73,7 +90,7 @@ static inline int MTD_READ(struct tffs_mtd *local_TFFS, loff_t from, size_t len,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline int MTD_WRITE(struct tffs_mtd *local_TFFS, loff_t from, size_t len, size_t *retlen,
-			    u_char *buf)
+			    const u_char *buf)
 {
 	if (local_TFFS == NULL) {
 		pr_err("[%s] mtd_info/mtd_info->write is NULL\n", __func__);
@@ -359,7 +376,7 @@ err_out:
 enum _tffs_memcmp { tffs_memcmp_equal, tffs_memcmp_writeable, tffs_memcmp_clear_required };
 
 static enum _tffs_memcmp TFFS3_Memcmp(struct tffs_lgcy_ctx *ctx, struct _TFFS_Entry *Entry,
-				      loff_t offset, uint8_t *wr_buf, bool verify)
+				      loff_t offset, const uint8_t *wr_buf, bool verify)
 {
 	uint8_t *rd_buf, *my_buf;
 	int result;
@@ -457,7 +474,7 @@ err_out:
 	return writable;
 }
 
-static int do_write(struct tffs_lgcy_ctx *ctx, enum _tffs_id Id, uint8_t *write_buffer,
+static int do_write(struct tffs_lgcy_ctx *ctx, enum _tffs_id Id, const uint8_t *write_buffer,
 		    size_t write_length, size_t *rlen, unsigned int *fill_lvl)
 {
 	int result, retlen;
@@ -479,12 +496,6 @@ static int do_write(struct tffs_lgcy_ctx *ctx, enum _tffs_id Id, uint8_t *write_
 	if (write_buffer == NULL) {
 		TFFS_Global_Index[Id] = -1;
 	}
-
-#if defined(FORCE_DEBUG_DEFECT)
-	if (Id == 0xf4 && write_length > 0) {
-		write_buffer[0] ^= 42;
-	}
-#endif
 
 	do {
 		result = MTD_READ_HDR(ctx->active_mtd, offset, &Entry);
@@ -674,18 +685,12 @@ clear_old:
 		*fill_lvl /= (unsigned int)ctx->active_mtd->size;
 	}
 err_out:
-#if defined(FORCE_DEBUG_DEFECT)
-	if (Id == 0xf4 && write_length > 0) {
-		write_buffer[0] ^= 42;
-	}
-#endif
-
 	return result;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_LGCY_Write(struct tffs_module *this, void *handle, uint8_t *write_buffer,
+static int TFFS3_LGCY_Write(struct tffs_module *this, void *handle, const uint8_t *write_buffer,
 			    size_t write_length, size_t *rlen, unsigned int final)
 {
 	struct tffs_lgcy_ctx *ctx;

@@ -114,6 +114,44 @@ static inline void fw_info_embed_load(void)
 	fw_module_sizes =
 		fw_info_embed_get(avm_kernel_config_tags_module_memory);
 }
+
+#define RELOCATED(x, offset) ((void *)((long)x + offset))
+
+static void relocate_module_memory(struct _avm_kernel_module_memory_config *config,
+				   unsigned long offset)
+{
+	for (; config->name; config++)
+		config->name = RELOCATED(config->name, offset);
+}
+
+__init void avm_fw_info_embed_relocate(unsigned long offset)
+{
+
+	struct _avm_kernel_config *p_orig, *p_new;
+	void **root_ptr_new;
+
+	p_orig = __avm_kernel_config_start;
+
+	if (!p_orig)
+		return;
+
+	p_new = RELOCATED(p_orig, offset);
+	root_ptr_new = RELOCATED(&__avm_kernel_config_start, offset);
+	*root_ptr_new = p_new;
+
+	for (; p_orig->tag < avm_kernel_config_tags_last && p_orig->config; p_orig++, p_new++) {
+		p_new->config = RELOCATED(p_orig->config, offset);
+
+		switch(p_new->tag) {
+		case avm_kernel_config_tags_module_memory:
+			relocate_module_memory(p_new->config, offset);
+			break;
+		default:
+			break;
+		}
+	}
+}
+
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_DT)

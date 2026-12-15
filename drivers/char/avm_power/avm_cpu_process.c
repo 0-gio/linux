@@ -1,8 +1,3 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -19,29 +14,18 @@
 #include <linux/sched/signal.h>
 #endif
 
-#pragma GCC pop_options
-
 #if defined(CONFIG_AVM_POWER)
 #include <avm/power/power.h>
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#if __has_include(<avm/profile/profile.h>)
 #include <avm/profile/profile.h>
-#else
-#include <linux/avm_profile.h>
-#include <linux/simple_proc.h>
-#endif
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #include <asm/mach_avm.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
-#if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
-#else
-#include <linux/simple_proc.h>
-#endif
 
 DEFINE_PER_CPU(struct _avm_pagefault, avm_pagefault);
 

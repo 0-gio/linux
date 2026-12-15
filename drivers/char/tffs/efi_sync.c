@@ -202,7 +202,7 @@ static int TFFS3_EFI_SYNC_Read(struct tffs_module *this, void *handle, uint8_t *
 	return ctx->backend->read(ctx->backend, handle, read_buffer, read_length);
 }
 
-static int TFFS3_EFI_SYNC_Write(struct tffs_module *this, void *handle, uint8_t *data_buf,
+static int TFFS3_EFI_SYNC_Write(struct tffs_module *this, void *handle, const uint8_t *data_buf,
 				size_t data_len, size_t *retlen, unsigned int final)
 {
 	struct tffs_sync_ctx *ctx;

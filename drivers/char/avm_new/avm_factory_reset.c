@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/reboot.h>
 #include <linux/kmod.h>
-#pragma GCC pop_options
 #include <avm/event/event.h>
 
 static void *factory_reset_kernel_handle;

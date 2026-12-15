@@ -16,11 +16,7 @@
 #include <linux/mtd/nand.h>
 #include <linux/sched.h>
 #include <linux/err.h>
-#if __has_include(<avm/event/event.h>)
 #include <avm/event/event.h>
-#else
-#include <linux/avm_event.h>
-#endif
 #include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
 #include <linux/slab.h>
@@ -46,6 +42,65 @@
 
 #define CONN_TIMEOUT (5 * 60 * HZ) // 5 minutes
 #define CLOSE_WAIT   (30 * HZ) // 30 seconds
+
+enum tffs_srv_state {
+	tffs_srv_none,
+	tffs_srv_setup,
+	tffs_srv_wait_node,
+	tffs_srv_running,
+	tffs_srv_shutdown,
+	tffs_srv_error,
+};
+
+struct tffs_srv_ctx {
+	unsigned int node_id;
+	struct semaphore lock;
+	unsigned int in_panic_mode;
+	wait_queue_head_t wait_queue;
+	enum tffs_srv_state state;
+	void *node_priv;
+	unsigned long events;
+	spinlock_t req_lock;
+	struct task_struct *kthread;
+	struct list_head req_list;
+	struct list_head clnt_list;
+	struct avm_event_tffs send_msg;
+	atomic_t handle_seq;
+};
+
+struct tffs_remote_clnt {
+	struct list_head clnt_list;
+	struct list_head conn_list;
+	uint32_t clnt_id;
+	uint64_t clnt_handle;
+	int64_t mem_offset;
+	struct avm_event_tffs send_msg;
+};
+
+struct tffs_client_conn {
+	enum _tffs_id id;
+	struct kref refcnt;
+	struct list_head conn_list;
+	struct list_head msg_list;
+	spinlock_t msg_lock;
+	struct semaphore lock;
+	struct tffs_remote_clnt *clnt;
+	uint64_t clnt_handle;
+	uint64_t srv_handle;
+	uint32_t seq_nr;
+	uint32_t ack;
+	unsigned long timeout;
+	enum tffs_conn_state state;
+	enum avm_event_tffs_open_mode mode;
+	struct tffs_core_handle *loc_handle;
+	struct avm_event_tffs send_msg;
+	unsigned long events;
+	unsigned char *last_read;
+	size_t last_read_size;
+	size_t last_read_len;
+	size_t last_write_len;
+	size_t last_write_result;
+};
 
 struct node_id_table {
 	uint32_t node_id;
@@ -994,9 +1049,10 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 	struct tffs_remote_clnt *clnt;
 	unsigned int i;
 	unsigned char *buff;
+	size_t buff_len, written, partlen;
 	uintptr_t io_addr;
 	enum _tffs_id log_id;
-	int result;
+	int result, final;
 
 	//    pr_err("[%s] Called\n", __func__);
 
@@ -1013,6 +1069,19 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 		       msg->src_id);
 		goto err_out;
 	}
+
+	/*
+	 * If the client is panicking, attempts to talk to it may run into
+	 * long timeouts in the puma7 mailbox driver if the mbox channel to
+	 * the remote cpu is busy.
+	 *
+	 * This is bad as the system is about to go down, abruptly.  In
+	 * particular, trying to notify clients of changes can delay the
+	 * server enough to prevent the log data from hitting storage.
+	 *
+	 * Enter the error state to sidestep this.
+	 */
+	ctx->state = tffs_srv_error;
 
 	log_id = FLASH_FS_ID_SKIP;
 	for (i = 0; i < ARRAY_SIZE(log_id_map); ++i) {
@@ -1035,25 +1104,35 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 		goto err_out;
 	}
 
-	if (loc_handle->max_segment_size < msg->call.paniclog.len) {
-		pr_err("[%s] Received paniclog from source 0x%x too big.\n", __func__, msg->src_id);
-		goto err_out;
-	}
+	pr_devel("[%s] Received paniclog from source 0x%x with len=%llu\n",
+		__func__, msg->src_id, msg->call.paniclog.len);
 
 	// map foreign buffer
-	buff = (unsigned char *)ioremap_nocache(io_addr - REMOTE_MEM_OFFSET,
-						msg->call.paniclog.len);
+	buff_len = msg->call.paniclog.len;
+	buff = ioremap_nocache(io_addr - REMOTE_MEM_OFFSET, buff_len);
+
 	if (buff == NULL) {
 		pr_err("[%s] mapping remote buffer failed!\n", __func__);
 		goto err_out;
 	}
 
-	flush_cache(buff, msg->call.paniclog.len, flush_read);
+	flush_cache(buff, buff_len, flush_read);
 	// FIXME: should use extra buffer and memcpy_fromio
-	result = TFFS3_Write(loc_handle, buff, msg->call.paniclog.len, 1);
-	if (result != 0) {
-		pr_err("[%s] Writing paniclog from source 0x%x failed with error %d\n", __func__,
-		       msg->src_id, result);
+
+	/* The received panic log might be larger than one segment, so we write it
+	 * one segment at a time */
+	written = 0;
+	do {
+		partlen = min(buff_len - written, loc_handle->max_segment_size);
+		final   = written + partlen >= buff_len;
+		result  = TFFS3_Write(loc_handle, &buff[written], partlen, final);
+
+		written += partlen;
+	} while (!result && buff_len > written);
+
+	if (result) {
+		pr_err("[%s] Writing paniclog from source 0x%x failed with error %d\n",
+			__func__, msg->src_id, result);
 	}
 	iounmap(buff);
 
@@ -1232,8 +1311,8 @@ static void TFFS3_SERVER_Notify(void *priv, unsigned int id, enum tffs3_notify_e
 						      "unknown");
 
 	if (ctx->state != tffs_srv_running || ctx->node_priv == NULL) {
-		pr_err("[%s] Dropping notification while waiting for server connection\n",
-		       __func__);
+		pr_err("[%s] Server not running (state=%u), dropping notification\n",
+		       __func__, ctx->state);
 		return;
 	}
 
@@ -1286,7 +1365,6 @@ int TFFS3_SERVER_Setup(struct tffs_server *this)
 
 	return result;
 }
-
 EXPORT_SYMBOL(TFFS3_SERVER_Setup);
 
 /*-----------------------------------------------------------------------------------------------*\

@@ -18,7 +18,7 @@ avm-objs += avm_oom_status.o
 avm-objs += avm_page_statistic.o
 obj-$(CONFIG_AVM_SAMMEL) += reboot_status/
 avm-objs += avm_stack_usage.o
-avm-objs += simple_mempool.o
+avm-$(CONFIG_AVM_RTE) += simple_mempool.o
 avm-objs += simple_proc.o
 avm-objs += prom_config_procfs.o
 avm-objs += prom_config.o
@@ -53,10 +53,6 @@ avm-objs-$(CONFIG_AVM_DEBUG_CONSOLE) += avm_console.o
 ### AVM Net Event
 avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
-
-### special compile flag handling
-ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
-
 ### AVM KPI
 # Test module wird nur gebaut und kann zum testen auf die box geladen werden
 avm-objs-$(CONFIG_AVM_KPI) += avm_kpi.o
@@ -72,5 +68,8 @@ obj-$(if $(CONFIG_AVM_SAMMEL),m) += avm_core_debug.o
 
 ### AVM Companion CPU Panic via GPIO
 avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
+
+### AVM Devicetree Urlader Environment
+avm-objs-$(CONFIG_AVM_DT_URLADER_ENV) += dt_urlader_env.o
 
 obj-y += enh/

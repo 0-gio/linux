@@ -1,5 +1,3 @@
-# Includes Intel Corporation's changes/modifications dated: 2014. 
-# Changed/modified portions - Copyright © 2014, Intel Corporation.   All Rights Reserved
 #
 # Makefile for the i2c bus drivers.
 #
@@ -8,8 +6,6 @@
 obj-$(CONFIG_I2C_SCMI)		+= i2c-scmi.o
 
 # PC SMBus host controller drivers
-obj-$(CONFIG_I2C_AVALANCHE)	+= i2c-avalanche.o
-obj-$(CONFIG_I2C_DMA_AVALANCHE)	+= i2c_dma-avalanche.o
 obj-$(CONFIG_I2C_ALI1535)	+= i2c-ali1535.o
 obj-$(CONFIG_I2C_ALI1563)	+= i2c-ali1563.o
 obj-$(CONFIG_I2C_ALI15X3)	+= i2c-ali15x3.o
@@ -103,6 +99,7 @@ obj-$(CONFIG_I2C_XILINX)	+= i2c-xiic.o
 obj-$(CONFIG_I2C_XLR)		+= i2c-xlr.o
 obj-$(CONFIG_I2C_XLP9XX)	+= i2c-xlp9xx.o
 obj-$(CONFIG_I2C_RCAR)		+= i2c-rcar.o
+obj-$(CONFIG_I2C_LANTIQ)    += i2c-lantiq.o
 
 # External I2C/SMBus adapter drivers
 obj-$(CONFIG_I2C_DIOLAN_U2C)	+= i2c-diolan-u2c.o

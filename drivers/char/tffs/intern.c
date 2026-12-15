@@ -16,9 +16,12 @@
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
-#define TFFS_NAME_TABLE
 #include <avm/tffs/tffs.h>
 #include "local.h"
+
+static struct _TFFS_Name_Table T_Init[] = TFFS_NAMETABLE_INITIALIZER;
+static struct _TFFS_Name_Table TFFS_Name_Table[TFFS_MAX_ENV_ENTRY];
+static struct _TFFS_Name_Table *current_nametable = T_Init;
 
 static int avm_urlader_init(void);
 
@@ -109,7 +112,7 @@ const struct _TFFS_Name_Table *avm_urlader_get_nametable(void)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static unsigned int avm_urlader_get_name(char *Name)
+static unsigned int avm_urlader_get_name(const char *Name)
 {
 	struct _TFFS_Name_Table *T = &TFFS_Name_Table[0];
 	DBG_TRC("avm_urlader_get_name(%s)\n", Name);
@@ -440,7 +443,7 @@ err_out:
  *
  * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value(char *var)
+char *avm_urlader_env_get_value(const char *var)
 {
 	unsigned int id;
 	int result;
@@ -464,6 +467,7 @@ char *avm_urlader_env_get_value(char *var)
 
 	return avm_urlader_env_get_value_by_id(id);
 }
+EXPORT_SYMBOL(avm_urlader_env_get_value);
 
 /*-----------------------------------------------------------------------------------------------*\
  * Set the variable to a specific value.
@@ -471,7 +475,7 @@ char *avm_urlader_env_get_value(char *var)
  * NOTE: If the value is NULL, the variable will be unset. Otherwise, the
  * variable-value pair will be written to flash.
  \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_set_variable(char *var, char *val)
+int avm_urlader_env_set_variable(const char *var,const char *val)
 {
 	struct tffs_core_handle *handle;
 	unsigned int id;
@@ -520,14 +524,16 @@ int avm_urlader_env_set_variable(char *var, char *val)
 
 	return result;
 }
+EXPORT_SYMBOL(avm_urlader_env_set_variable);
 
 /*-----------------------------------------------------------------------------------------------*\
  * Unset the variable to a specific value.
  \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_unset_variable(char *var)
+int avm_urlader_env_unset_variable(const char *var)
 {
 	return avm_urlader_env_set_variable(var, NULL);
 }
+EXPORT_SYMBOL(avm_urlader_env_unset_variable);
 
 /*-----------------------------------------------------------------------------------------------*\
  * Defrag the block associated with the Adam2 environment variables.
@@ -548,11 +554,5 @@ int avm_urlader_env_defrag(void)
 
 	return result;
 }
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-EXPORT_SYMBOL(avm_urlader_env_get_value);
-EXPORT_SYMBOL(avm_urlader_env_unset_variable);
-EXPORT_SYMBOL(avm_urlader_env_set_variable);
 
 #endif /*--- #if defined(CONFIG_TFFS_ENV) ---*/

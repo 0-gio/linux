@@ -1,8 +1,3 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef _LINUX_KERNEL_H
 #define _LINUX_KERNEL_H
 
@@ -264,13 +259,8 @@ static inline void might_fault(void) { }
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
-#ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...) __noreturn __cold;
-#else
-#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
-void tiny_panic(int a, ...) __noreturn;
-#endif
 void nmi_panic(struct pt_regs *regs, const char *msg);
 extern void oops_enter(void);
 extern void oops_exit(void);
@@ -278,6 +268,13 @@ void print_oops_end_marker(void);
 extern int oops_may_print(void);
 void do_exit(long error_code) __noreturn;
 void complete_and_exit(struct completion *, long) __noreturn;
+
+#ifdef CONFIG_ARCH_HAS_REFCOUNT
+void refcount_error_report(struct pt_regs *regs, const char *err);
+#else
+static inline void refcount_error_report(struct pt_regs *regs, const char *err)
+{ }
+#endif
 
 /* Internal, do not use. */
 int __must_check _kstrtoul(const char *s, unsigned int base, unsigned long *res);
@@ -404,15 +401,6 @@ static inline int __must_check kstrtos32_from_user(const char __user *s, size_t 
 {
 	return kstrtoint_from_user(s, count, base, res);
 }
-
-/* kstrtox_from_user_strip_whitespaces version */
-
-int __must_check kstrtouint_from_user_strip_whitespaces(const char __user *s, size_t count, unsigned int *res);
-int __must_check kstrtoint_from_user_strip_whitespaces(const char __user *s, size_t count, int *res);
-int __must_check kstrtos32_from_user_strip_whitespaces(const char __user *s, size_t count, s32 *res);
-int __must_check kstrtou32_from_user_strip_whitespaces(const char __user *s, size_t count, u32 *res);
-int __must_check kstrtou16_from_user_strip_whitespaces(const char __user *s, size_t count, u16 *res);
-int __must_check kstrtou8_from_user_strip_whitespaces(const char __user *s, size_t count, u8 *res);
 
 /* Obsolete, do not use.  Use kstrto<foo> instead */
 

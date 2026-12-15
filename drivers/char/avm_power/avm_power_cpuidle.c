@@ -1,7 +1,3 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -11,7 +7,6 @@
 #include <linux/swap.h>
 #include <avm/power/power.h>
 #include <asm/uaccess.h>
-#pragma GCC pop_options
 #include "avm_power.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0)

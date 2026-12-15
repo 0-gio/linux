@@ -53,3 +53,8 @@ void __init generic_ct_init(void)
 					     0, SLAB_HWCACHE_ALIGN | SLAB_PANIC,
 					     NULL);
 }
+
+void __exit generic_ct_exit(void)
+{
+	kmem_cache_destroy(generic_ct_cache);
+}

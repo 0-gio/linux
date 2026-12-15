@@ -106,6 +106,7 @@
 #include <linux/workqueue.h>
 #include <linux/cpumask.h>
 #include <linux/list.h>
+#include <linux/if_arp.h> /* ARPHRD_NONE */
 #include <linux/if_vlan.h>
 #include <linux/proc_fs.h>
 #include <linux/spinlock.h>
@@ -124,6 +125,11 @@
 #include <linux/blog.h>
 #include <linux/bcm_skb_defines.h>
 #define BROADCOM_MAX_PRIOS 8
+#if IS_ENABLED(CONFIG_NF_CONNTRACK)
+#include <net/netfilter/nf_conntrack.h>
+#else
+#error missing NF_CONNTRACK for Broadcom
+#endif
 #endif
 
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
@@ -138,10 +144,46 @@
 #endif
 
 /* ------------------------------------------------------------------------ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+/* Until 5.0, call_rcu() call_rcu_bh() were semantically different.
+ * Then, 5.0 makde call_rcu_bh() be a wrapper because a refactoring
+ * makde call_rcu() and call_rcu_bh() semantically equivalent. Finally,
+ * 5.1 removed the call_rcu_bh() wrapper for greater good.
+ *
+ * => For older kernels we still need to call the _bh variant
+ */
+static inline void call_rcu_bh(struct rcu_head *head, rcu_callback_t func)
+{
+   call_rcu(head, func);
+}
+#endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+#define skb_vlan_tag_get_id  vlan_tx_tag_get_id
 #define skb_vlan_tag_get     vlan_tx_tag_get
 #define skb_vlan_tag_present vlan_tx_tag_present
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+static inline void skb_vlan_tag_put(struct sk_buff *skb,
+					  __be16 vlan_proto, u16 vlan_tci)
+{
+#ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
+	skb->vlan_proto = vlan_proto;
+#endif
+	skb->vlan_tci = VLAN_TAG_PRESENT | vlan_tci;
+}
+#else /* >= 4.0 */
+#define skb_vlan_tag_put __vlan_hwaccel_put_tag
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+static inline void skb_vlan_tag_clear(struct sk_buff *skb)
+{
+   skb->vlan_tci = 0;
+}
+#else /* >= 5.0 */
+#define skb_vlan_tag_clear __vlan_hwaccel_clear_tag
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
@@ -361,7 +403,8 @@ struct avm_pa_global {
    struct hlist_head         macaddr_hashtab[AVM_PA_MAX_MACADDR];
    struct avm_pa_stats       stats, stats_copy;
    struct hlist_head         egress_freelist;
-   u32                       next_session_uniq_id;
+   atomic_t                  session_uniq_id;
+   atomic_t                  ingress_uniq_id;
 
    struct timer_list         tick_timer;
    struct sk_buff_head       irqqueue;
@@ -378,9 +421,11 @@ struct avm_pa_global {
    char                      est_end[0];
    int                       rps_enabled;
 #ifdef CONFIG_AVM_PA_RPS
+#define PA_RPS_REVERSE_SIZE  256 /* 256 * sizeof(struct sk_buff *) */
    struct avm_pa_rps {
-      struct sk_buff_head    q_local; /* enqueue/dequeue from the same core, no locking */
-      struct sk_buff_head    q_other; /* enqueue/dequeue form other cores, with locking */
+      struct sk_buff        *q; /* lockless enqueue/dequeue (in reverse order) */
+      struct sk_buff       **r; /* Array for reverse, grows dynamically */
+      size_t                 r_sz;
       struct tasklet_struct  dequeue_task;
       struct tasklet_struct  ipi_task;
       call_single_data_t     csd;
@@ -483,21 +528,6 @@ static inline unsigned int avm_pa_pid_tget_prio(struct avm_pa_pid *pid, unsigned
    if (likely((prio & TC_H_MIN_MASK) < AVM_PA_MAX_PRIOS))
       return pid->prio_maps[AVM_PA_PRIO_MAP_TGET].prios[prio & TC_H_MIN_MASK];
    return prio;
-}
-
-static inline void change_tack_prio(struct avm_pa_global *ctx, struct avm_pa_pid *pid,
-                                    PKT *pkt, unsigned int org_prio)
-{
-   unsigned int tack_prio = avm_pa_pid_tack_prio(pid, org_prio);
-   if (tack_prio != 0 && pkt->priority > tack_prio) {
-      pkt->priority = tack_prio;
-#if AVM_PA_TRACE
-      if (ctx->dbgprioacktrace) {
-          pa_printk(KERN_DEBUG, "avm_pa: %lu - change_tack_prio(%s), reset tack prio to 0x%x\n",
-             pkt_uniq_id(pkt), pid->cfg.name, pkt->priority);
-      }
-#endif
-   }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -808,6 +838,7 @@ static inline void pa_reset_match(struct avm_pa_pkt_match *info)
    info->hdrlen = 0;
    info->full_hdrlen = 0;
    info->vlan_tci = 0;
+   info->vlan_proto = 0;
 }
 
 
@@ -928,10 +959,8 @@ static int set_pkt_match(enum avm_pa_framing framing,
                }
             }
             if (skb_vlan_tag_present(pkt)) {
-               info->vlan_tci = pkt->vlan_tci;
-#ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
-               info->vlan_proto = pkt->vlan_proto;
-#endif
+               info->vlan_tci = skb_vlan_tag_get(pkt);
+               info->vlan_proto = PA_VLAN_PROTO(pkt);
                if (pa_add_match(info, AVM_PA_OFFSET_NOT_SET, AVM_PA_VLAN) < 0)
                   RETURN(AVM_PA_RX_ERROR_MATCH);
             }
@@ -1166,7 +1195,6 @@ static int set_pkt_match(enum avm_pa_framing framing,
                case IPPROTO_L2TP:
                   if (AVM_PA_PKTTYPE_IPENCAP_VERSION(info->pkttype))
                      RETURN(AVM_PA_RX_OK);
-                  info->encap_offset = info->ip_offset;
                   if (pa_add_match(info, offset, AVM_PA_L2TP) < 0)
                      RETURN(AVM_PA_RX_ERROR_MATCH);
                   {
@@ -1190,6 +1218,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
                         if (p + l2tp->hdr_len > end)
                            RETURN(AVM_PA_RX_ERROR_LEN);
                         p += l2tp->hdr_len;
+                        info->encap_offset = info->ip_offset;
                         info->pkttype = AVM_PA_PKTTYPE_IP2IPENCAP_VERSION(info->pkttype);
                         info->pkttype |= AVM_PA_PKTTYPE_L2TP;
                         state = AVM_PA_ETH;
@@ -1220,10 +1249,10 @@ static int set_pkt_match(enum avm_pa_framing framing,
                      RETURN(AVM_PA_RX_OK);
                   if (p + sizeof(struct tlb_grehdr) > end)
                      RETURN(AVM_PA_RX_ERROR_LEN);
-                  info->encap_offset = info->ip_offset;
                   p += sizeof(struct tlb_grehdr);
                   if (pa_add_match(info, offset, AVM_PA_GRE) < 0)
                      RETURN(AVM_PA_RX_ERROR_MATCH);
+                  info->encap_offset = info->ip_offset;
                   info->pkttype = AVM_PA_PKTTYPE_IP2IPENCAP_VERSION(info->pkttype);
                   info->pkttype |= AVM_PA_PKTTYPE_GRE;
                   switch (hdr->greh.protocol) {
@@ -1271,8 +1300,6 @@ static int set_pkt_match(enum avm_pa_framing framing,
               RETURN(AVM_PA_RX_OK);
             if (p + LISP_DATAHDR_SIZE > end)
                RETURN(AVM_PA_RX_ERROR_LEN);
-            info->encap_offset = info->ip_offset;
-            info->lisp_offset = offset;
             p += LISP_DATAHDR_SIZE;
             hdr = (hdrunion_t *)p;
             if (hdr->iph.version == 4)
@@ -1283,6 +1310,8 @@ static int set_pkt_match(enum avm_pa_framing framing,
                RETURN(AVM_PA_RX_OK); /* not a lisp packet */
             if (pa_add_match(info, offset, AVM_PA_LISP) < 0)
                RETURN(AVM_PA_RX_ERROR_MATCH);
+            info->lisp_offset = offset;
+            info->encap_offset = info->ip_offset;
             info->pkttype = AVM_PA_PKTTYPE_IP2IPENCAP_VERSION(info->pkttype);
             info->pkttype |= AVM_PA_PKTTYPE_LISP;
             continue;
@@ -1297,6 +1326,7 @@ out:
    if (ret == AVM_PA_RX_OK && (p - data) > AVM_PA_MAX_HEADER)
       ret = AVM_PA_RX_ERROR_LEN;
    if (ret == AVM_PA_RX_OK || pa_glob.dbgmatch) {
+      info->protocol = pkt->protocol;
       info->hdrlen = p - data;
       memcpy(HDRCOPY(info), data, info->hdrlen);
    }
@@ -1446,9 +1476,9 @@ pa_match_cmp(struct avm_pa_pkt_match *a1, int a1_skip,
             break;
          case AVM_PA_VLAN:
             if (p->offset == AVM_PA_OFFSET_NOT_SET)
-               rc = (a1->vlan_tci ^ a2->vlan_tci) & VLAN_VID_MASK;
+               rc = a1->vlan_tci ^ a2->vlan_tci;
             else
-               rc = (int)VLAN_ID(&h1->vlanh) - (int)VLAN_ID(&h2->vlanh);
+               rc = h1->vlanh.vlan_tci ^ h2->vlanh.vlan_tci;
             if (rc) goto out;
             break;
          case AVM_PA_PPPOE:
@@ -1802,8 +1832,7 @@ static void pa_show_mod_rec(struct avm_pa_mod_rec *mod,
                             pa_fprintf fprintffunc, void *arg)
 
 {
-   if (mod->ipversion)
-      (*fprintffunc)(arg, "IP version     : %u\n", mod->ipversion);
+   (*fprintffunc)(arg, "IP version     : %u\n", mod->ipversion);
 
    if (mod->pull_l2_len)
       (*fprintffunc)(arg, "L2 pull        : %d\n", mod->pull_l2_len);
@@ -1811,8 +1840,8 @@ static void pa_show_mod_rec(struct avm_pa_mod_rec *mod,
    if (mod->pull_encap_len)
       (*fprintffunc)(arg, "Encap pull     : %d\n", mod->pull_encap_len);
 
-   if (mod->push_ipversion)
-      (*fprintffunc)(arg, "Push IPv       : %u\n", mod->push_ipversion);
+   if (mod->push_encap_len)
+      (*fprintffunc)(arg, "Push IPv       : %u\n", mod->outer_ipversion);
 
    if (mod->push_udpoffset)
       (*fprintffunc)(arg, "Push UDP       : %u\n", mod->push_udpoffset);
@@ -1822,8 +1851,6 @@ static void pa_show_mod_rec(struct avm_pa_mod_rec *mod,
       data2hex(HDRCOPY(mod)+mod->push_l2_len, mod->push_encap_len, buf, sizeof(buf));
       (*fprintffunc)(arg, "Encap push     : %s\n", buf);
    }
-
-   (*fprintffunc)(arg, "Protocol       : %04X\n", ntohs(mod->protocol));
 
    pa_show_v4_mod_rec(&mod->v4_mod, mod->modflags, fprintffunc, arg);
 
@@ -1864,75 +1891,77 @@ static void pa_calc_modify(struct avm_pa_session *session,
 
    mod->hdroff = egress->hdroff;
    memcpy(HDRCOPY(mod), HDRCOPY(egress), egress->hdrlen);
-   mod->protocol = 0;
    mod->pkttype = egress->pkttype;
    if (AVM_PA_PKTTYPE_EQ(ingress->pkttype, egress->pkttype)) {
-      mod->pull_encap_len = 0;
+
       if (ingress->encap_offset == AVM_PA_OFFSET_NOT_SET) {
          /* no tunnel, egress->encap_offset also not set */
          mod->pull_l2_len = ingress->ip_offset;
          mod->pull_encap_len = 0;
          mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(egress->pkttype);
+         mod->outer_ipversion = mod->ipversion;
          mod->push_encap_len = 0;
-         mod->push_ipversion = 0;
          mod->push_l2_len = egress->ip_offset;
       } else {
          /* untouched tunnel, egress->encap_offset also set */
          mod->pull_l2_len = ingress->encap_offset;
          mod->pull_encap_len = 0;
          mod->ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
+         mod->outer_ipversion = mod->ipversion;
          mod->push_encap_len = 0;
-         mod->push_ipversion = 0;
          mod->push_l2_len = egress->encap_offset;
       }
    } else { /* AVM_PA_PKTTYPE_BASE_EQ because of precheck */
+      BUG_ON(!ingress->encap_offset && !egress->encap_offset);
+
       if (ingress->encap_offset == AVM_PA_OFFSET_NOT_SET) {
-         /* no tunnel header on input */
+         /* tunnel header only on egress */
          mod->pull_l2_len = ingress->ip_offset;
          mod->pull_encap_len = 0;
-         mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(ingress->pkttype);
-      } else {
-         /* tunnel header on input */
+         mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(egress->pkttype);
+         mod->outer_ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
+         mod->push_encap_len = egress->ip_offset - egress->encap_offset;
+         mod->push_l2_len = egress->encap_offset;
+      } else if (egress->encap_offset == AVM_PA_OFFSET_NOT_SET) {
+         /* tunnel header only on ingress */
          mod->pull_l2_len = ingress->encap_offset;
          mod->pull_encap_len = ingress->ip_offset - ingress->encap_offset;
-         mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(ingress->pkttype);
-      }
-      if (egress->encap_offset == AVM_PA_OFFSET_NOT_SET) {
+         mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(egress->pkttype);
+         mod->outer_ipversion = mod->ipversion;
          mod->push_encap_len = 0;
-         mod->push_ipversion = 0;
          mod->push_l2_len = egress->ip_offset;
       } else {
+         /* different tunnel header on both ingress and egress (!AVM_PA_PKTTYPE_EQ) */
+         mod->pull_l2_len = ingress->encap_offset;
+         mod->pull_encap_len = ingress->ip_offset - ingress->encap_offset;
+         mod->ipversion = AVM_PA_PKTTYPE_IP_VERSION(egress->pkttype);
+         mod->outer_ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
          mod->push_encap_len = egress->ip_offset - egress->encap_offset;
-         mod->push_ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
          mod->push_l2_len = egress->encap_offset;
       }
    }
-   if (mod->push_ipversion) {
-      if (mod->push_ipversion == 4)
-         mod->protocol = constant_htons(ETH_P_IP);
-      else if (mod->push_ipversion == 6)
-         mod->protocol = constant_htons(ETH_P_IPV6);
+   if (mod->push_encap_len) {
       if (egress->lisp_offset != AVM_PA_OFFSET_NOT_SET) {
          mod->push_udpoffset = egress->lisp_offset - egress->encap_offset;
          mod->push_udpoffset -= sizeof(struct udphdr);
       }
    } else {
-      if (mod->ipversion == 4)
-         mod->protocol = constant_htons(ETH_P_IP);
-      else if (mod->ipversion == 6)
-         mod->protocol = constant_htons(ETH_P_IPV6);
       mod->push_udpoffset = 0;
    }
+
    if (mod->ipversion == 4) {
       int ingress_offset = mod->pull_l2_len + mod->pull_encap_len;
       int egress_offset = mod->push_l2_len + mod->push_encap_len;
-      mod->modflags = pa_set_v4_mod_rec(&mod->v4_mod, test_bit(PA_S_ROUTED, &session->flags),
-                                     HDRCOPY(ingress)+ingress_offset,
-                                     HDRCOPY(mod)+egress_offset);
+      mod->modflags = pa_set_v4_mod_rec(&mod->v4_mod,
+                                        test_bit(PA_S_ROUTED, &session->flags),
+                                        HDRCOPY(ingress)+ingress_offset,
+                                        HDRCOPY(mod)+egress_offset);
    } else if (mod->ipversion == 6) {
       if (test_bit(PA_S_ROUTED, &session->flags)) {
          mod->modflags = AVM_PA_MOD_TTL;
       }
+   } else {
+      BUG();
    }
 }
 
@@ -2034,6 +2063,7 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *pid = PA_PID(ctx, egress->pid_handle);
    struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
+   struct avm_pa_session *session __maybe_unused;
 
 #ifdef CONFIG_AVM_PA_TX_NAPI
    /* A non-NULL dev indicates avm_pa_dev_pid_register_tx_napi() was used */
@@ -2054,12 +2084,14 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
       egress->sw_stats.tx_pkts++;
       egress->sw_stats.tx_bytes += pkt->len + egress->push_l2_len;
    }
-   AVM_PKT_INFO(pkt)->is_accelerated = 1;
+   info->egress_pid_handle = egress->pid_handle;
    egress->tx_pkts++;
    pid->tx_pkts++;
 
    if (pid->ecfg.cb_len)
       memcpy(&pkt->cb[pid->ecfg.cb_start], egress->cb, pid->ecfg.cb_len);
+
+   pkt->protocol = egress->match.protocol;
 
    switch (egress->type) {
       case avm_pa_egresstype_output:
@@ -2067,12 +2099,15 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
          pkt->tc_index = egress->output.tc_index;
          pkt->skb_iif = egress->output.skb_iif;
          pkt->mac_len = egress->output.mac_len;
-         if (egress->match.vlan_tci & VLAN_TAG_PRESENT) {
-            pkt->vlan_tci = egress->match.vlan_tci;
-#ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
-            pkt->vlan_proto = egress->match.vlan_proto;
-#endif
-         }
+         if (egress->match.vlan_proto)
+            skb_vlan_tag_put(pkt, egress->match.vlan_proto, egress->match.vlan_tci);
+
+         /* skb_flow_dissect() expects network_header to point
+          * at the header indicated by skb->protocol */
+         if (pid->egress_framing == avm_pa_framing_ether)
+            skb_set_network_header(pkt, ETH_HLEN);
+         else
+            skb_reset_network_header(pkt);
 
          pkt->pkt_type = PACKET_OUTGOING;
          /* Checksum handling:
@@ -2096,17 +2131,11 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
             pkt->ip_summed = CHECKSUM_NONE;
          skb_reset_mac_header(pkt);
          skb_set_queue_mapping(pkt, egress->output.txq_id);
-         /* set priority for ack-only and keepalives */
          if (info->tcp_nodata) {
-            if (egress->output.tack_priority < egress->output.priority)
-               pkt->priority = egress->output.tack_priority;
-            else
-               pkt->priority = egress->output.priority;
             pid->prioack_accl_acks++;
             egress->tcpack_pkts++;
-         } else {
-            pkt->priority = egress->output.priority;
          }
+         pkt->priority = egress->output.priority;
          if (egress->output.dst)
             skb_dst_set(pkt, dst_clone(egress->output.dst));
          secpath_reset(pkt);
@@ -2116,6 +2145,33 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
             pkt->mark = SKBMARK_SET_Q(pkt->mark, (BROADCOM_MAX_PRIOS - (pkt->priority & TC_H_MIN_MASK)));
             pkt->mark = SKBMARK_SET_FLOW_ID(pkt->mark, 0x1);
          }
+
+         /*
+          * We have to let the flow cache know about the struct nf_conn *
+          * entry of the connection, so flow cache registers an accelerated session
+          * there.
+          */
+#if IS_ENABLED(CONFIG_NF_CONNTRACK)
+         if (!ctx->hw_ppa_disabled && (session = pa_session_get(info->session_handle)) && session->ct) {
+               /* In case the skb already has a conntrack entry:
+                * decrement refcount and overwrite it. */
+               if (skb_nfct(pkt)) {
+                  nf_conntrack_put(skb_nfct(pkt));
+                  pkt->_nfct = 0;
+                  if (net_ratelimit())
+                     pr_err("avm_pa: accelerated packet with exisitng nf_conn session_handle = %u\n", info->session_handle);
+               }
+               /* The nf_conn entry saved in the session contains the required generic_ct */
+               nf_conntrack_get(&session->ct->ct_general);
+               nf_ct_set(pkt, session->ct, 0);
+               /*
+                * here we save the nf_conn entry in the blog extension of the skb
+                * nothing is done if the blog_ptr(pkt) == NULL, this happens if we call blog_skip()
+                */
+               blog_link(FLOWTRACK, blog_ptr(pkt),
+				            (void*) session->ct, session->generic_ct_dir ? IP_CT_DIR_REPLY : IP_CT_DIR_ORIGINAL, 0 );
+         }
+#endif
 #endif
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR
@@ -2187,7 +2243,6 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
             skb_pull(pkt, hsize); /* skb->data points to udphdr */
             skb_set_transport_header(pkt, 0);
             pkt->pkt_type = casttype2pkt_type[egress->match.casttype];
-            pkt->dev = egress->rtp.dev;
             pkt->skb_iif = egress->rtp.skb_iif;
             ctx->stats.fw_rtp++;
             (*egress->rtp.transmit)(egress->rtp.sk, pkt);
@@ -2270,9 +2325,8 @@ static void pa_do_modify_l3(struct avm_pa_mod_rec *mod, PKT *pkt)
 
 static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridged)
 {
-   pkt->protocol = mod->protocol;
    /* The actual vlan_tci will be inserted on egress. */
-   pkt->vlan_tci = 0;
+   skb_vlan_tag_clear(pkt);
 
    if (bridged) {
       /* We have to initialize skb->network_header for Linux' transmit paths.
@@ -2292,9 +2346,9 @@ static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridge
     * This is required for Linux' transmit paths and some drivers (but remember that
     * this is not done for bridged sessions). */
    skb_reset_network_header(pkt);
-   if (mod->protocol == constant_htons(ETH_P_IP))
+   if (mod->ipversion == 4)
       skb_set_transport_header(pkt, mod->v4_mod.iphlen);
-   else if (mod->protocol == constant_htons(ETH_P_IPV6))
+   else if (mod->ipversion == 6)
       skb_set_transport_header(pkt, sizeof(struct ipv6hdr));
 
    if (mod->modflags)
@@ -2303,11 +2357,18 @@ static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridge
    if (mod->push_encap_len) {
       unsigned tot_len;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)
+      /* Checksum offloading might get it wrong if we don't indicate encapsulation */
+      pkt->encapsulation = 1;
+      skb_reset_inner_network_header(pkt);
+      skb_set_inner_transport_header(pkt, skb_transport_offset(pkt));
+#endif
+
       memcpy(PKT_PUSH(pkt, mod->push_encap_len),
              HDRCOPY(mod)+mod->push_l2_len, mod->push_encap_len);
       skb_reset_network_header(pkt);
       tot_len = pkt->len;
-      if (mod->push_ipversion == 4) {
+      if (mod->outer_ipversion == 4) {
          struct iphdr *iph = (struct iphdr *)PKT_DATA(pkt);
          iph->id = rand() & 0xffff;
          iph->tot_len = htons(tot_len);
@@ -2321,7 +2382,7 @@ static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridge
       if (mod->push_udpoffset) {
          struct udphdr *udph = (struct udphdr *)(PKT_DATA(pkt)+mod->push_udpoffset);
          udph->len = htons(tot_len - mod->push_udpoffset);
-         if (mod->push_ipversion == 4)
+         if (mod->outer_ipversion == 4)
             set_udp_checksum((struct iphdr *)PKT_DATA(pkt), udph);
          else
             set_udpv6_checksum((struct ipv6hdr *)PKT_DATA(pkt), udph);
@@ -2335,6 +2396,8 @@ _pa_do_send_egress(struct avm_pa_session *session, struct sk_buff *skb, int brid
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_egress *egress, *first;
    struct sk_buff *nskb;
+
+   AVM_PKT_INFO(skb)->is_accelerated = 1;
 
    egress = first = avm_pa_first_egress(session);
    /* We can transmit to the egress in any order as long as the skbs per egress are
@@ -2360,7 +2423,7 @@ pa_do_modify_and_send(struct avm_pa_session *session, struct sk_buff *skb)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct sk_buff *nskb;
-   int nfrags;
+   int nfrags, bridged;
 
    avm_simple_profiling_skb(0, skb);
 
@@ -2381,14 +2444,10 @@ pa_do_modify_and_send(struct avm_pa_session *session, struct sk_buff *skb)
    skb_walk_frags(skb, nskb)
       nfrags += 1;
 
+   bridged = session->bsession != NULL;
    if (AVM_PKT_INFO(skb)->already_modified) {
-      struct avm_pa_egress *egress = AVM_PKT_INFO(skb)->forced_egress;
-
-      pa_transmit(egress, skb, session->bsession != 0);
-   }
-   else {
-      int bridged = session->bsession != NULL;
-
+      _pa_do_send_egress(session, skb, bridged);
+   } else {
       session->ingress_sw_stats.tx_bytes += PKT_LEN(skb) + skb->data_len;
       session->ingress_sw_stats.tx_pkts  += nfrags;
 
@@ -2483,19 +2542,20 @@ pa_get_ethhdr(enum avm_pa_framing framing, struct sk_buff *skb)
 }
 
 static u16
-pa_get_vlan_tag(enum avm_pa_framing framing, struct sk_buff *skb)
+pa_get_vlan_id(enum avm_pa_framing framing, struct sk_buff *skb)
 {
    struct vlan_ethhdr *ethh = pa_get_ethhdr(framing, skb);
 
-   if (!ethh)
-      return 0;
-   else if (skb_vlan_tag_present(skb))
-      return skb->vlan_tci;
+   if (skb_vlan_tag_present(skb))
+      return skb_vlan_tag_get_id(skb);
    else if (  ethh->h_vlan_proto == htons(ETH_P_8021Q)
            || ethh->h_vlan_proto == htons(ETH_P_8021AD))
-      return ntohs(ethh->h_vlan_TCI) | VLAN_TAG_PRESENT;
-   else
-      return 0;
+      return ntohs(ethh->h_vlan_TCI) & VLAN_VID_MASK;
+
+   /* The null VID is equivlant to no VID, the header contains only priority information.
+    * Therefore we can indicate the null VID if there is no vlan header.
+    * See IEEE 802.1q */
+   return 0;
 }
 
 static u16
@@ -2512,10 +2572,10 @@ pa_get_vlan_match(struct avm_pa_pkt_match *match)
       return 0;
 
    if (info->offset == AVM_PA_OFFSET_NOT_SET)
-      return match->vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
+      return match->vlan_tci;
 
    vlanh = (struct vlanhdr *) (HDRCOPY(match) + info->offset);
-   return VLAN_ID(vlanh) | VLAN_TAG_PRESENT;
+   return ntohs(vlanh->vlan_tci);
 }
 
 static size_t pa_macaddr2str(struct avm_pa_macaddr *macaddr,
@@ -2525,8 +2585,8 @@ static size_t pa_macaddr2str(struct avm_pa_macaddr *macaddr,
    struct avm_pa_pid *pid = PA_PID(ctx, macaddr->pid_handle);
    char vlan_buf[16] = "";
 
-   if (macaddr->vlan & VLAN_TAG_PRESENT)
-      sprintf(vlan_buf, " vlan %u", macaddr->vlan&VLAN_VID_MASK);
+   if (macaddr->vlan_id)
+      sprintf(vlan_buf, " vlan %u", macaddr->vlan_id);
 
    return snprintf(buf, sz, "%pM%s%s ref %3lu pid %2d (%s)",
                    macaddr->mac, vlan_buf,
@@ -2585,7 +2645,7 @@ pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, bool is_
       if (ether_addr_equal(p->mac, mac)) {
          if (is_pvid && PA_MACADDR_IS_PVID(p))
             goto out;
-         else if (!is_pvid && !PA_MACADDR_IS_PVID(p) && vlan_id == p->vlan)
+         else if (!is_pvid && !PA_MACADDR_IS_PVID(p) && vlan_id == p->vlan_id)
             goto out;
       }
    }
@@ -2614,7 +2674,7 @@ pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, bool is_
 
 out:
    p->pid_handle = pid_handle;
-   p->vlan = vlan_id;
+   p->vlan_id = vlan_id;
    p->refcount++;
 
    spin_unlock(&avm_pa_lock);
@@ -2712,19 +2772,13 @@ unlock:
 /* must be called inside rcu read side */
 static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
                                                    avm_pid_handle pid_handle,
-                                                   u16 vlan_tci)
+                                                   u16 vlan_id)
 {
-   u16 vlan_id;
    struct avm_pa_macaddr *p, *p_pvid;
    struct avm_pa_global *ctx = &pa_glob;
    u32 hash;
    int pid_group = PA_PID(ctx, pid_handle)->ecfg.pid_group;
    bool pid_changed = false;
-
-   if (vlan_tci & VLAN_TAG_PRESENT)
-      vlan_id = vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
-   else
-      vlan_id = 0;
 
    hash = macaddr_hash(mac) % AVM_PA_MAX_MACADDR;
 
@@ -2757,7 +2811,7 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
              * and there is no uncertainty about which vlan tag to add.
              */
             return;
-         } else if (p->vlan == vlan_id) {
+         } else if (p->vlan_id == vlan_id) {
             /* If vlan_id matches the vlan of the macaddr then it's alright. */
             return;
          } else if (PA_MACADDR_IS_PVID(p)) {
@@ -2778,10 +2832,10 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
       } else if (p_pvid) {
          char vlan1[16] = "none";
          char vlan2[16] = "none";
-         if (p_pvid->vlan)
-            snprintf(vlan1, sizeof(vlan1), "%d", p_pvid->vlan & VLAN_VID_MASK);
+         if (p_pvid->vlan_id)
+            snprintf(vlan1, sizeof(vlan1), "%d", p_pvid->vlan_id);
          if (vlan_id)
-            snprintf(vlan2, sizeof(vlan2), "%d", vlan_id & VLAN_VID_MASK);
+            snprintf(vlan2, sizeof(vlan2), "%d", vlan_id);
          net_info_ratelimited("avm_pa: pid change (pvid) for %pM (%s -> %s)\n",
                  p_pvid->mac, vlan1, vlan2);
          avm_pa_flush_sessions_with_destmac(p_pvid);
@@ -2831,6 +2885,7 @@ pa_hw_pa_valid(struct avm_hardware_pa *hwpa)
       return 1;
    if (!hwpa->add_session && hwpa->add_session_skb)
       return 1;
+   /* probe_session will become mandatory as well after some transition period */
    return 0;
 }
 
@@ -3074,7 +3129,7 @@ pa_vlanh_vid(struct vlan_ethhdr *ethh)
 {
    if (  ethh->h_vlan_proto == __constant_htons(ETH_P_8021Q)
       || ethh->h_vlan_proto == __constant_htons(ETH_P_8021AD))
-      return (ntohs(ethh->h_vlan_TCI) & VLAN_VID_MASK) | VLAN_TAG_PRESENT;
+      return ntohs(ethh->h_vlan_TCI) & VLAN_VID_MASK;
    else
       return 0;
 }
@@ -3083,8 +3138,8 @@ static inline u32
 pa_bkey(struct vlan_ethhdr *ethh, u16 vlan_tci)
 {
    u16 vid;
-   if (vlan_tci & VLAN_TAG_PRESENT)
-      vid = vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
+   if (vlan_tci)
+      vid = vlan_tci & VLAN_VID_MASK;
    else
       vid = pa_vlanh_vid(ethh);
 
@@ -3153,8 +3208,6 @@ pa_change_to_bridge_session(struct avm_pa_session *session)
 
    pa_change_to_bridge_match(match);
    pa_change_to_bridge_match(&avm_pa_first_egress(session)->match);
-   /* VLAN protocol must be preserved, don't think of storing h_vlan_encapsulated_proto */
-   session->mod.protocol = p->hdr->h_vlan_proto;
    session->timeout = ctx->bridge_timeout_secs*HZ;
    session->bsession = p;
 }
@@ -3251,8 +3304,41 @@ pa_session_update(struct avm_pa_session *session)
    session->endtime = jiffies + session->timeout;
 }
 
+/**
+ * @brief Broadcom only function
+ *
+ * @param session session which is activated and must possess nf_conn entry
+ * @param pkt     struct sk_buff * with set nf_conn entry
+ */
+static inline void
+pa_brcm_conntrack(struct avm_pa_session *session __maybe_unused, PKT *pkt __maybe_unused)
+{
+#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK) && defined(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT))
+   /*
+    * If the hw_pa in this case flow cache is turned on:
+    * - register the struct generic_ct * of the datapipe flow
+    *   at the struct nf_conn * of the netfilter connection
+    * - save the struct nf_conn * in the avm_pa session
+    *
+    * Note: struct nf_conn* allocated in nf_conntrack_in()
+    */
+   if (skb_nfct(pkt) && (AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_TCP
+      ||   AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_UDP)) {
+      struct nf_conn *ctrack;
+      nf_conntrack_get(skb_nfct(pkt));
+      ctrack = (struct nf_conn *) skb_nfct(pkt);
+      /* another session may set it, check if it belongs to an old datapipe flow*/
+      if (ctrack->generic_ct == NULL || ctrack->generic_ct != session->generic_ct) {
+         generic_ct_put(ctrack->generic_ct);
+         ctrack->generic_ct = generic_ct_get(session->generic_ct);
+      }
+      session->ct = ctrack;
+   }
+#endif
+}
+
 static int
-pa_session_activate(struct avm_pa_session *session)
+pa_session_activate(struct avm_pa_session *session, PKT *pkt)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
@@ -3287,6 +3373,8 @@ pa_session_activate(struct avm_pa_session *session)
       if (session->generic_ct) {
          u32 session_handle = (u32)session->session_handle;
          generic_ct_sessionid_set(session->generic_ct, session->generic_ct_dir, (void *)session_handle);
+         if (!ctx->hw_ppa_disabled)
+            pa_brcm_conntrack(session, pkt);
       }
 #endif
       /* The sessions is now permanent, so are the sessions references to the pids. */
@@ -3344,7 +3432,7 @@ static struct avm_pa_session *pa_session_alloc(struct avm_pa_pkt_match *match)
       session->negress = 1;
       session->session_handle = session - pd->sessions;
       session->on_list = AVM_PA_LIST_MAX;
-      session->uniq_id = ctx->next_session_uniq_id++;
+      session->uniq_id = atomic_inc_return(&ctx->session_uniq_id);
       session->ingress = *match;
       session->starttime = jiffies;
       session->endtime = jiffies;
@@ -3354,11 +3442,15 @@ static struct avm_pa_session *pa_session_alloc(struct avm_pa_pkt_match *match)
             break;
          case IPPROTO_UDP:
          case IPPROTO_ESP:
+         case IPPROTO_L2TP:
             session->timeout = ctx->udp_timeout_secs*HZ;
             break;
          case IPPROTO_ICMPV6:
          case IPPROTO_ICMP:
             session->timeout = ctx->echo_timeout_secs*HZ;
+            break;
+         default:
+            session->timeout = ctx->bridge_timeout_secs * HZ;
             break;
       }
    }
@@ -3462,6 +3554,7 @@ pa_show_pkt_full_match(struct avm_pa_pkt_match *match, u16 egress_pkttype,
       (*fprintffunc)(arg, "%-15s: %s\n", prompt, buf);
    }
 
+   (*fprintffunc)(arg, "Protocol       : %04X\n", ntohs(match->protocol));
    (*fprintffunc)(arg, "%-15s: %d (stored %d)\n", "Header len", match->full_hdrlen, match->hdrlen);
 
    for (n=0; n < match->nmatch; n++) {
@@ -3651,7 +3744,7 @@ static void pa_show_session(struct avm_pa_session *session,
    u16 pkttype;
    void *handler;
 
-   (*fprintffunc)(arg, "Session        : %u (%d)\n", session->uniq_id, session->session_handle);
+   (*fprintffunc)(arg, "Session        : %d (%d)\n", session->uniq_id, session->session_handle);
 
    {
       unsigned long ms, s, min;
@@ -3708,6 +3801,13 @@ static void pa_show_session(struct avm_pa_session *session,
    } else {
       (*fprintffunc)(arg, "CT             : no entry\n");
    }
+#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK))
+   if (session->ct) {
+      (*fprintffunc)(arg, "nf_conntrack   : %lu\n", (unsigned long) session->ct);
+   } else {
+      (*fprintffunc)(arg, "nf_conntrack   : no entry\n");
+   }
+#endif
 #endif
 
    (*fprintffunc)(arg, "Realtime       : %s\n", test_bit(PA_S_REALTIME, &session->flags) ? "yes" : "no");
@@ -3771,17 +3871,9 @@ static void pa_show_session(struct avm_pa_session *session,
          case avm_pa_egresstype_output:
             {
                struct avm_pa_pid *pid = PA_PID(ctx, egress->pid_handle);
-               (*fprintffunc)(arg, "Orig Prio      : %hx:%hx\n",
-                              TC_H_MAJ(egress->output.orig_priority)>>16,
-                              TC_H_MIN(egress->output.orig_priority));
                (*fprintffunc)(arg, "Prio           : %hx:%hx\n",
                               TC_H_MAJ(egress->output.priority)>>16,
                               TC_H_MIN(egress->output.priority));
-               if (egress->output.tack_priority != egress->output.orig_priority) {
-                  (*fprintffunc)(arg, "TACK prio      : %hx:%hx\n",
-                                 TC_H_MAJ(egress->output.tack_priority)>>16,
-                                 TC_H_MIN(egress->output.tack_priority));
-               }
                (*fprintffunc)(arg, "TX queue       : %hu\n", egress->output.txq_id);
                (*fprintffunc)(arg, "TC index       : %hu\n", egress->output.tc_index);
                if (avm_pa_pid_tack_enabled(pid)) {
@@ -3810,11 +3902,6 @@ static void pa_show_session(struct avm_pa_session *session,
             break;
          case avm_pa_egresstype_rtp:
             (*fprintffunc)(arg, "transmitfunc   : %pF\n", egress->rtp.transmit);
-            if ((dev = egress->rtp.dev) != 0) {
-               (*fprintffunc)(arg, "Input Dev      : %s\n", dev->name);
-            } else {
-               (*fprintffunc)(arg, "Input Dev      : <NOT SET>\n");
-            }
             break;
          case avm_pa_egresstype_xfrm:
             if (IS_ENABLED(CONFIG_XFRM)) {
@@ -3970,6 +4057,14 @@ pa_session_kill_rcu(struct rcu_head *head)
       generic_ct_sessionid_set(ct, session->generic_ct_dir, (void *)(1U << 31 | session_handle));
       generic_ct_put(ct);
    }
+#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK))
+   if (session->ct) {
+      struct nf_conn *nfct;
+      nfct = session->ct;
+      session->ct = NULL;
+      nf_conntrack_put(&nfct->ct_general);
+   }
+#endif
 #endif
 
    /*
@@ -4053,8 +4148,6 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_egress *egress = avm_pa_first_egress(session);
-   unsigned int oldprio = egress->output.priority;
-   int (*add_session)(struct avm_pa_session *avm_session);
 
    if (test_bit(PA_S_PRIOACK_CHECK, &session->flags) && egress->tx_pkts > ctx->prioack_thresh_packets) {
       /*
@@ -4064,40 +4157,25 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
        *   2016-10-14 calle
        */
       unsigned long percent_ack = (egress->tcpack_pkts * 100) / egress->tx_pkts;
-      int switched_to_tack = 0;
       if (ctx->dbgprioack) {
          pa_printk(KERN_DEBUG, "avm_pa: session %d: %lu%% TCP-ACKs (%u pkts %u ACKs) \n",
                                session->session_handle,
                                percent_ack, egress->tx_pkts, egress->tcpack_pkts);
       }
-      if (percent_ack > ctx->prioack_ratio) {
-         egress->output.priority = egress->output.tack_priority;
-         switched_to_tack = 1;
-      } else {
-         clear_bit(PA_S_NO_HW, &session->flags); /* revert sch_tack decision */
-         egress->output.priority = egress->output.orig_priority;
-      }
 
-      if (!test_bit(PA_S_NO_HW, &session->flags)) {
-         add_session = rcu_dereference(ctx->hardware_pa.add_session);
-         if (add_session && !ctx->hw_ppa_disabled && pa_hw_pa_get()) {
-            if (add_session(session) == AVM_PA_TX_SESSION_ADDED)
-               set_bit(PA_S_IN_HW, &session->flags);
-            else
-               pa_hw_pa_put();
-         }
-      }
+      if (percent_ack > ctx->prioack_ratio)
+         set_bit(PA_S_PRIOACK_ACK, &session->flags);
 
       if (ctx->dbgprioack) {
-         pa_printk(KERN_DEBUG, "avm_pa: session %d: priority %x:%x %s (old %x:%x)\n",
+         pa_printk(KERN_DEBUG, "avm_pa: session %d: priority %x:%x -> %s\n",
                                session->session_handle,
                                TC_H_MAJ(egress->output.priority)>>16,
                                TC_H_MIN(egress->output.priority),
-                               switched_to_tack ? "TACK" : "NORMAL",
-                               TC_H_MAJ(oldprio)>>16,
-                               TC_H_MIN(oldprio));
+                               test_bit(PA_S_PRIOACK_ACK, &session->flags) ? "TACK" : "NORMAL");
       }
 
+      /*  next packet will re-create a new session based on the new priority */
+      set_bit(PA_S_PRIOACK_DONE, &session->flags);
       /* atomic test_and_clear not necessary because we're only called from the tick */
       clear_bit(PA_S_PRIOACK_CHECK, &session->flags);
    }
@@ -4358,34 +4436,80 @@ static inline void pa_tbf_forward(struct avm_pa_session *session, PKT *pkt)
 
 #ifdef CONFIG_AVM_PA_RPS
 
+static bool
+pa_rps_reverse_array_grow(struct avm_pa_rps *rps, size_t new_size)
+{
+   struct sk_buff **p;
+
+   p = kmalloc_array(new_size, sizeof(struct sk_buff *), GFP_ATOMIC);
+   if (!p)
+      return false;
+
+   /* Replace the reverse array with the larger one. The content is maintained
+    * but towards the end of the new array as the array is filled from top to
+    * bottom.
+    */
+   memcpy(&p[rps->r_sz], &rps->r[0], rps->r_sz * sizeof(struct sk_buff *));
+   rps->r_sz = new_size;
+   kfree(rps->r);
+   rps->r = p;
+   return true;
+}
+
 static void
 pa_rps_dequeue_task(unsigned long data)
 {
    struct avm_pa_rps    *rps = (struct avm_pa_rps *) data;
-   struct sk_buff       *skb;
-   struct sk_buff_head   list;
-
-   /* Use temporary list which can be processed lockless */
-   __skb_queue_head_init(&list);
-
-   /* q_local is only filled in pa_rps_forward() on the same cpu. No
-    * locking needed because it cannot run at the same time (is a softirq too).
-    */
-   skb_queue_splice_init(&rps->q_local, &list);
-
-   /* q_other is filled by other cores and access must be locked. */
-   if (!skb_queue_empty(&rps->q_other)) {
-      spin_lock(&rps->q_other.lock);
-      skb_queue_splice_init(&rps->q_other, &list);
-      spin_unlock(&rps->q_other.lock);
-   }
+   struct sk_buff       *skb, *nskb;
+   int                   i;
 
    rps->rx_dequeued++;
+   /* atomically clear the skb queue to allow for concurrent enqueue
+    * on the emptied queue (again, based on llist).
+    *
+    * Afterwards, the skb queue must be reversed because enqueue has "add_head"
+    * semantics. We use an array instead of reversing the linked list because that
+    * was found to be faster (260 vs 295 Mbps on a 7590 with wireguard traffic).
+    */
+   skb = xchg(&rps->q, NULL);
+   i = rps->r_sz - 1;
+more:
+   while (skb && i >= 0) {
+      nskb = skb->next;
+      skb->next = NULL;
+      rps->r[i--] = skb;
+      skb = nskb;
+   }
+
+   /* Array too short, try to resize and continue filling the larger array.
+    * Send and restart anew if allocation fails.
+    */
+   if (unlikely(skb)) {
+      size_t new_size = rps->r_sz * 2;
+      if (pa_rps_reverse_array_grow(rps, new_size)) {
+         /* invariant: i == -1. We continue the loop at the half of the grown array. */
+         i += new_size/2;
+         goto more;
+      } else {
+         net_crit_ratelimited("%s realloc failed for %d bytes\n",
+                              __func__, new_size * sizeof(struct sk_buff *));
+      }
+   }
+
+   /* Now walk the reversed list that is back in the order of received skbs */
    rcu_read_lock();
-   while ((skb = __skb_dequeue(&list))) {
-      pa_do_modify_and_send(NULL, skb);
+   while (++i < rps->r_sz) {
+      pa_do_modify_and_send(NULL, rps->r[i]);
    }
    rcu_read_unlock();
+
+   if (unlikely(skb)) {
+      /* Handle allocation failure above simply by restarting with the smaller reverse
+       * array. This leads to packet reordering and should be avoided if possible.
+       */
+      i = rps->r_sz-1;
+      goto more;
+   }
 }
 
 static void
@@ -4413,6 +4537,7 @@ pa_rps_forward(struct avm_pa_session *session, struct sk_buff *skb)
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_rps    *rps;
    u32                   tcpu;
+   struct sk_buff       *qhead;
 
    /* RPS is done only in certain conditions. It's not done when
     * 1) rps globally disabled
@@ -4453,13 +4578,14 @@ pa_rps_forward(struct avm_pa_session *session, struct sk_buff *skb)
    rps = &ctx->rps[tcpu];
 
    rps->rx_enqueued++;
-   if (tcpu == smp_processor_id()) {
-      __skb_queue_tail(&rps->q_local, skb);
-   } else {
-      spin_lock(&rps->q_other.lock);
-      __skb_queue_tail(&rps->q_other, skb);
-      spin_unlock(&rps->q_other.lock);
-   }
+
+   /* Based on llist_add_batch, inline for performance. As this has
+    * add_head semantics the consumer must reverse the list to avoid
+    * packet reordering.
+    */
+   do {
+      skb->next = qhead = READ_ONCE(rps->q);
+   } while (cmpxchg(&rps->q, qhead, skb) != qhead);
    /* IPIs are relatively expensive. Hold IPIs up until there is
     * a sufficient number of packets queued up. This comes automatically
     * by deferring via tasklet. */
@@ -4554,39 +4680,30 @@ void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle,
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_session *session;
-   struct avm_pa_egress  *egress;
 
    rcu_read_lock_bh();
 
    session = pa_session_get(session_handle);
    if (session && session->on_list == AVM_PA_LIST_ACTIVE) {
-
-      avm_pa_for_each_egress(egress, session) {
-         /* Set some important skb fields, as pa_do_modify_non_l2() would have done */
-         if (egress->pid_handle == pid_handle) {
-            skb->protocol = session->mod.protocol; // 2016-03-01, calle
-            skb_reset_mac_header(skb);
-            if (session->bsession == 0) {
-               skb_pull(skb, ETH_HLEN); /* Is ETH_HLEN correct for pppoe egress? */
-               skb_reset_network_header(skb);
-               if (skb->protocol == constant_htons(ETH_P_IP))
-                  skb_set_transport_header(skb, session->mod.v4_mod.iphlen);
-               else if (skb->protocol == constant_htons(ETH_P_IPV6))
-                  skb_set_transport_header(skb, sizeof(struct ipv6hdr));
-            }
-            AVM_PKT_INFO(skb)->seen = 1;
-            AVM_PKT_INFO(skb)->already_modified = 1;
-            AVM_PKT_INFO(skb)->forced_egress = egress;
-            pa_forward(session, skb);
-            goto out;
-         }
+      /* Set some important skb fields, as pa_do_modify_non_l2() would have done */
+      skb_vlan_tag_clear(skb);
+      skb_reset_mac_header(skb);
+      if (session->bsession == 0) {
+         skb_pull(skb, ETH_HLEN);
+         skb_reset_network_header(skb);
+         if (session->mod.ipversion == 4)
+            skb_set_transport_header(skb, session->mod.v4_mod.iphlen);
+         else if (session->mod.ipversion == 6)
+            skb_set_transport_header(skb, sizeof(struct ipv6hdr));
       }
+      AVM_PKT_INFO(skb)->seen = 1;
+      AVM_PKT_INFO(skb)->already_modified = 1;
+      pa_forward(session, skb);
+   } else {
+      ctx->stats.tx_channel_dropped++;
+      PKT_FREE(skb);
    }
 
-   ctx->stats.tx_channel_dropped++;
-   PKT_FREE(skb);
-
-out:
    rcu_read_unlock_bh();
 }
 EXPORT_SYMBOL(avm_pa_tx_channel_accelerated_packet);
@@ -4629,6 +4746,21 @@ static int pa_try_accelerate(struct avm_pa_pid *pid, struct avm_pa_session *sess
    if (   avm_pa_first_egress(session)->type == avm_pa_egresstype_xfrm
        && avm_pa_first_egress(session)->xfrm.x->km.state != XFRM_STATE_VALID) {
       pa_session_flush(session, "xfrm state invalid");
+      return AVM_PA_RX_OK;
+   }
+
+   if (test_and_clear_bit(PA_S_PRIOACK_DONE, &session->flags)) {
+      /* This is the first packet after completed prioack_check. Force slow
+       * path so that a new session (based on the new priority) can be
+       * created. Furthermore, that session may use a different egress if
+       * that can be offloaded to hw. Flag the packet such that prioack won't
+       * be attempted again.
+       */
+      if (test_bit(PA_S_PRIOACK_ACK, &session->flags))
+         AVM_PKT_INFO(skb)->prioack_result = PRIOACK_ACK;
+      else
+         AVM_PKT_INFO(skb)->prioack_result = PRIOACK_NORMAL;
+      pa_session_flush(session, "prioack done");
       return AVM_PA_RX_OK;
    }
 
@@ -4847,6 +4979,7 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
       info->egress_pid_handle = 0;
       info->egress_vpid_handle = 0;
       info->is_accelerated = 0;
+      info->prioack_result = PRIOACK_UNKOWN;
       info->routed = info->shaped = 0;
       info->session_handle = 0;
       info->do_not_accelerate = 0;
@@ -4854,17 +4987,18 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 #ifdef CONFIG_AVM_PA_RPS
       info->rps_done = 1;
 #endif /* CONFIG_AVM_PA_RPS */
+      avm_pa_skb_sg_reset(pkt);
    }
 
    if ((ethh = pa_get_ethhdr(pid->ingress_framing, pkt)) != 0) {
-      if ((session = pa_bsession_search(pid, ethh, pkt->vlan_tci)) != 0) {
+      if ((session = pa_bsession_search(pid, ethh, skb_vlan_tag_get(pkt))) != 0) {
          ctx->stats.rx_match++;
          rc = pa_try_accelerate(pid, session, true, pkt);
          goto out_unlock;
       }
       if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0) {
-         u16 vlan_tci = pa_get_vlan_tag(pid->ingress_framing, pkt);
-         pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle, vlan_tci);
+         u16 vlan_id = pa_get_vlan_id(pid->ingress_framing, pkt);
+         pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle, vlan_id);
       }
    }
 
@@ -4876,7 +5010,6 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 
       ctx->stats.rx_search++;
       if ((session = pa_session_search(pid, &info->match)) == 0) {
-         info->ingress_pid_handle = pid_handle;
 #if AVM_PA_TRACE
          if (ctx->dbgtrace) {
             pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
@@ -4898,6 +5031,7 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 #endif
             info->do_not_accelerate = 1;
          }
+         info->uniq_id = atomic_inc_return(&ctx->ingress_uniq_id);
          rc = AVM_PA_RX_OK;
          goto out_unlock;
       }
@@ -5130,15 +5264,6 @@ static inline void avm_pa_vpid_snoop_transmit(avm_vpid_handle handle, PKT *pkt)
 #endif
 }
 
-static inline int avm_pa_sock_is_realtime(struct sock *sk)
-{
-#ifdef CONFIG_AVM_SK_TC_INDEX
-   return sk->sk_protocol == IPPROTO_UDP && sk->sk_tc_index != 0;
-#else
-   return 0;
-#endif
-}
-
 static inline unsigned int pa_calc_tack_priority(struct avm_pa_pkt_info *info,
                                                  struct avm_pa_pid *epid,
                                                  unsigned int orig_priority)
@@ -5180,7 +5305,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_data   *pd  = &pa_data;
    struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
-   struct avm_pa_session *session;
+   struct avm_pa_session *session, *take_over_session;
    struct avm_pa_egress *egress;
    struct avm_pa_pkt_match match;
    struct avm_pa_pid *ipid, *epid;
@@ -5247,6 +5372,17 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    ipid = PA_PID(ctx, info->ingress_pid_handle);
    ethh = pa_get_ethhdr(epid->egress_framing, pkt);
 
+   take_over_session = NULL;
+   if (info->session_handle != 0) {
+      BUG_ON(info->egress_pid_handle == 0);
+      if (info->egress_pid_handle != pid_handle) {
+         take_over_session = PA_SESSION(pd, info->session_handle);
+      } else {
+         ctx->stats.tx_already++;
+         goto tx_bypass;
+      }
+   }
+
    ret = pa_egress_precheck(epid, pkt, &info->match, &match);
    if (ret != AVM_PA_RX_OK) {
       ctx->stats.tx_bypass++;
@@ -5296,48 +5432,21 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          goto tx_bypass;
       }
    }
-
-   if (info->session_handle != 0) {
-      BUG_ON(info->egress_pid_handle == 0);
-      if (info->shaped == 0 && info->egress_pid_handle != pid_handle) {
-         /* A lower-level pid is taking over. This creates a new session,
-          * for many reasons:
-          * - updating the egress would be subject to race conditions
-          *   since the session is already in state ACTIVE
-          * - the egress match info and mod record must be parsed again
-          *   (for example, vlan may change)
-          * - as a result, the classification as bridged session may change
-          * - is super easy to implement (really just need to flush here)
-          *
-          * Keep in mind that this check is only done for the first packet
-          * (is_accelerated == 0).
-          *
-          * If the current pid performs traffic shaping, this take over is
-          * prevented, since traffic shaping wouldn't work anymore.
-          */
-         session = PA_SESSION(pd, info->session_handle);
-         ctx->stats.tx_pid_change++;
-         pa_session_flush(session, "pid take over");
-      } else {
-         ctx->stats.tx_already++;
-         goto tx_bypass;
-      }
-   }
    
-   vlan_id = pa_get_vlan_match(&match);
-   ingress_vlan_id = pa_get_vlan_match(&info->match);
-   if (vlan_id & ingress_vlan_id & VLAN_TAG_PRESENT) {
-      /* tagged in and out => non-pvid iff vlan id does not change */
-      is_pvid = vlan_id != ingress_vlan_id;
-   } else {
-      /* one (or both) of ingress and egress is untagged => pvid */
-      is_pvid = 1;
-   }
+   vlan_id = pa_get_vlan_match(&match) & VLAN_VID_MASK;
+   ingress_vlan_id = pa_get_vlan_match(&info->match) & VLAN_VID_MASK;
+   /* If vlan is the same ingress and egress then we consider this "non-pvid" */
+   is_pvid = vlan_id != ingress_vlan_id;
 
    /* This won't find bridge sessions which will create duplicate sessions.
     * Well, temporarly as they don't get past pa_session_activate().
+    *
+    * In case of pid take over, this would find the existing session, thus not
+    * proceed with session creation. But we do need to try that to decide
+    * whether to take over or not.
     */
-   if ((session = pa_session_search(ipid, &info->match)) == 0) {
+   if (take_over_session || !(session = pa_session_search(ipid, &info->match))) {
+      int (*probe_session)(struct avm_pa_session *avm_session);
       int (*add_session)(struct avm_pa_session *avm_session);
       int (*add_session_skb)(struct avm_pa_session *avm_session, struct sk_buff *skb);
       int hw_ok;
@@ -5351,7 +5460,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       avm_pid_handle ingress_pid_handle = pa_pid_get(info->ingress_pid_handle);
       avm_pid_handle egress_pid_handle = pa_pid_get(pid_handle);
 
-      if (likely(ingress_pid_handle && egress_pid_handle))
+      if (likely(ingress_pid_handle && egress_pid_handle) || take_over_session)
          session = pa_session_alloc(&info->match);
 
       if (!session) {
@@ -5368,6 +5477,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       }
 
       /* Session State: CREATE */
+      session->ingress_uniq_id = info->uniq_id;
       session->ingress_pid_handle = ingress_pid_handle;
       session->ingress_vpid_handle = info->ingress_vpid_handle;
       session->ingress_priority = pa_get_ingress_priority_from_pkt_mark(pkt->mark);
@@ -5384,8 +5494,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       egress->type = etype;
       switch (etype) {
          case avm_pa_egresstype_local:
-            if (sk && avm_pa_sock_is_realtime(sk))
-               set_bit(PA_S_REALTIME, &session->flags);
             egress->local.dev = pkt->dev;
             egress->local.dst = dst_clone(skb_dst(pkt));
             egress->local.skb_iif = pkt->skb_iif;
@@ -5409,9 +5517,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
             break;
          default:
             egress->output.dst = skb_dst(pkt) ? dst_clone(skb_dst(pkt)) : NULL;
-            egress->output.orig_priority = pkt->priority;
             egress->output.priority = pkt->priority;
-            egress->output.tack_priority = pa_calc_tack_priority(info, epid, pkt->priority);
             egress->output.txq_id = skb_get_queue_mapping(pkt);
             egress->output.tc_index = pkt->tc_index;
             egress->output.skb_iif = pkt->skb_iif;
@@ -5482,24 +5588,41 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          egress->push_l2_len = 0;
          egress->mtu = 0xffff;
       } else {
+         /* Carefully avoid doing prioack repeatedly for the same flow. */
          if (egress->type == avm_pa_egresstype_output) {
-            egress->output.priority = pa_calc_start_priority(info, epid, pkt->priority);
-            if (egress->output.priority != egress->output.orig_priority) {
-               set_bit(PA_S_PRIOACK_CHECK, &session->flags); /* pa_session_prioack_check() will check priority */
+             u32 priority;
+             if (info->prioack_result == PRIOACK_UNKOWN) {
+                priority = pa_calc_start_priority(info, epid, pkt->priority);
+                if (pkt->priority != priority) {
+                   set_bit(PA_S_PRIOACK_CHECK, &session->flags); /* pa_session_prioack_check() will check priority */
 #ifdef CONFIG_BLOG
-               blog_skip(pkt, blog_skip_reason_unknown);
+                   blog_skip(pkt, blog_skip_reason_unknown);
 #endif
-               pkt->priority = egress->output.priority;
-               if (ctx->dbgprioack) {
-                  pa_printk(KERN_DEBUG, "avm_pa: session %d: priority %x:%x TGET (orignal %x:%x)\n",
-                                        session->session_handle,
-                                        TC_H_MAJ(egress->output.priority)>>16,
-                                        TC_H_MIN(egress->output.priority),
-                                        TC_H_MAJ(egress->output.orig_priority)>>16,
-                                        TC_H_MIN(egress->output.orig_priority));
-               }
-            }
+                   if (ctx->dbgprioack) {
+                      pa_printk(KERN_DEBUG, "avm_pa: session %d: priority %x:%x TGET (orignal %x:%x)\n",
+                                            session->session_handle,
+                                            TC_H_MAJ(priority)>>16,
+                                            TC_H_MIN(priority),
+                                            TC_H_MAJ(pkt->priority)>>16,
+                                            TC_H_MIN(pkt->priority));
+                   }
+                }
+             } else if (info->prioack_result == PRIOACK_ACK) {
+                /* An earlier session has determined this is an ACK flow,
+                 * therefore this new session is using tack priority.
+                 */
+                priority = pa_calc_tack_priority(info, epid, pkt->priority);
+             } else {
+                priority = pkt->priority;
+             }
+
+             pkt->priority = egress->output.priority = priority;
+#ifdef CONFIG_BLOG
+             pkt->mark = SKBMARK_SET_Q(pkt->mark, (BROADCOM_MAX_PRIOS - (pkt->priority & TC_H_MIN_MASK)));
+             pkt->mark = SKBMARK_SET_FLOW_ID(pkt->mark, 0x1);
+#endif
          }
+
          pa_calc_modify(session, &info->match, &match);
          if (match.encap_offset == AVM_PA_OFFSET_NOT_SET)
             egress->push_l2_len = match.ip_offset;
@@ -5514,10 +5637,10 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          egress->mtu = epid->cfg.default_mtu;
          if (egress->vpid_handle) {
             evpid = PA_VPID(ctx, egress->vpid_handle);
-            if (session->mod.protocol == constant_htons(ETH_P_IP)) {
+            if (session->mod.outer_ipversion == 4) {
                if (evpid->cfg.v4_mtu < egress->mtu)
                   egress->mtu = evpid->cfg.v4_mtu;
-            } else if (session->mod.protocol == constant_htons(ETH_P_IPV6)) {
+            } else if (session->mod.outer_ipversion == 6) {
                if (evpid->cfg.v6_mtu < egress->mtu)
                   egress->mtu = evpid->cfg.v6_mtu;
             }
@@ -5536,6 +5659,72 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           * activated yet, so don't use the session_handle yet */
       }
 #endif
+
+      /* Hardware session offloading
+       *
+       * If all pre-conditions are met we first probe if the session is acceleratable at
+       * all. Actually adding the session to hardware is done once the session
+       * is transitioned to ACTIVE state. Before that transition there can be multiple
+       * packets racing to create the same session. probe_session() is expected to deal
+       * with that, on the assumption that it's mostly stateless and doesn't talk to
+       * the hardware yet.
+       *
+       * In contrast, add_session() does the actual work and we do not want to
+       * confuse that part with multiple, equal sessions.
+       *
+       * Pre-conditions for offloading:
+       * a) prioack_check is NOT set. Not all HW-PA provide packet and byte counters so
+       *    we must use counters from software acceleration.
+       * b) HW-PA is available
+       * c) HW-PA is not disabled
+       * d) no_hw flag was not set in AVM_PKT_INFO (eg. by sch_tack)
+       * e) On vr9, not a local session (JZ-26496)
+       *
+       * In the future probe_session will become mandatory. For now it's optional
+       * and if it's not provided we assume the session can be offloaded.
+       */
+      probe_session = rcu_dereference(ctx->hardware_pa.probe_session);
+      add_session = rcu_dereference(ctx->hardware_pa.add_session);
+      add_session_skb = rcu_dereference(ctx->hardware_pa.add_session_skb);
+      hw_ok =  !test_bit(PA_S_PRIOACK_CHECK, &session->flags)  // a
+            && (add_session || add_session_skb)                // b
+            && !ctx->hw_ppa_disabled                           // c
+            && !test_bit(PA_S_NO_HW, &session->flags);         // d
+#ifdef CONFIG_VR9
+      if (etype == avm_pa_egresstype_local) hw_ok = 0;         // e
+#endif
+
+      if (hw_ok && probe_session)
+         hw_ok = probe_session(session) != AVM_PA_TX_ERROR_SESSION;
+      /* A lower-level pid is taking over. This creates a new session,
+       * for many reasons:
+       * - updating the egress would be subject to race conditions
+       *   since the session is already in state ACTIVE
+       * - the egress match info and mod record must be parsed again
+       *   (for example, vlan may change)
+       * - as a result, the classification as bridged session may change
+       * - is super easy to implement (really just need to flush here)
+       *
+       * Keep in mind that this check is only done for the first packet
+       * (is_accelerated == 0).
+       *
+       * If the current pid performs traffic shaping, this take over is
+       * usually prevented since QoS would be bypassed. Except if the new
+       * session would qualify for HW offloading. Then we prefer offloading
+       * because we typically perform adequate HW-assisted QoS.
+       *
+       * If the current pid performs prioack check and the new pid doesn't,
+       * then this take over is also prevented. Once prioack decision is
+       * completed then the new session may take over, for this reason
+       * take over is possible in the accelerated path.
+       *
+       */
+      if (  take_over_session
+        && (hw_ok || info->shaped == 0)
+        && !test_bit(PA_S_PRIOACK_CHECK, &take_over_session->flags)) {
+         ctx->stats.tx_pid_change++;
+         pa_session_flush(take_over_session, "pid take over");
+      }
 
       /*
        * The selector is asked at last, because the session is not fully setup until now.
@@ -5556,7 +5745,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       /* activate guarantees that only one session of a kind exists but it also
        * hands over the session to the lookup so that newer packets (perhaps
        * on another CPU) can already use this session before we return */
-      ret = pa_session_activate(session);
+      ret = pa_session_activate(session, pkt);
       if (ret != AVM_PA_TX_SESSION_ADDED)
          goto out;
 
@@ -5579,34 +5768,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          }
       }
 
-      /*
-       * Add session to hardware is done after activate the session to not confuse hardware pa
-       * with multiple, equal sessions (in case of race condition with another CPU).
-       * This means that, possibly, the prioack check is done for later packets and
-       * not the first but this is not a problem as long as the session doesn't go in_hw
-       *
-       * Only add session to hardware here if:
-       * a) It's not a local session, because HW-PA seems to have a problem with acceleration
-       *    to local system (see JZ-26496 stockendes Internet). The problem seems to
-       *    be specific to the vr9 platform.
-       * b) prioack_check is NOT set. HW-PA dit't provide packet and byte counters so we
-       *    must use counters from software acceleration.
-       * c) HW-PA is available
-       * d) HW-PA is not disabled
-       * e) no_hw flag was not set in AVM_PKT_INFO (eg. by sch_tack)
-       */
-      add_session = rcu_dereference(ctx->hardware_pa.add_session);
-      add_session_skb = rcu_dereference(ctx->hardware_pa.add_session_skb);
-      hw_ok =  !test_bit(PA_S_PRIOACK_CHECK, &session->flags)  // b
-            && (add_session || add_session_skb)                // c
-            && !ctx->hw_ppa_disabled                           // d
-            && !test_bit(PA_S_NO_HW, &session->flags);         // e
-#ifdef CONFIG_VR9
-      if (etype == avm_pa_egresstype_local) hw_ok = 0;         // a
-#endif
-      /* Must get a ref on the hardware pa before adding the session
-       * to ensure that avm_pa_unregister_hardware_pa() doesn't do
-       * complete(done) prematurely.
+      /* Do the actual offload. If this succeeds the session will add a reference
+       * to the hardware pa.
        */
       if (hw_ok && pa_hw_pa_get()) {
          int added = add_session_skb ? add_session_skb(session, pkt) : add_session(session);
@@ -5630,31 +5793,44 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       goto out;
    }
 
-   /*
-    * It's a slow packet with existing session, this happens in case of
-    * active packet tracing or batched rx processing (i.e. GRX).
+   /* It's a slow packet with existing session, this happens in case of
+    * active packet tracing or batched rx processing (i.e. GRX) or concurrent
+    * packet processing (e.g. hawkeye).
+    *
+    * We only add egress to the session if the packet was cloned from the original one.
     */
-
-   info->session_handle = session->session_handle;
-   info->egress_pid_handle = pid_handle;
-   avm_pa_for_each_egress(egress, session) {
-      if (   egress->pid_handle == pid_handle
-          && egress->vpid_handle == info->egress_vpid_handle
-          && pa_match_eq(&egress->match, &match)) {
-         if (etype == avm_pa_egresstype_local) {
-            ctx->stats.local_sess_exists++;
-         } else {
-            ctx->stats.tx_sess_exists++;
-         }
-         pa_session_update(session);
-         /* use priority we decide to use for this egress */
-         if (egress->type == avm_pa_egresstype_output)
-            pkt->priority = egress->output.priority;
-         ret = AVM_PA_TX_SESSION_EXISTS;
-         goto out;
+   if (info->uniq_id != session->ingress_uniq_id) {
+      /* ignore concurrent packet (not cloned from original skb in ingress) */
+      if (etype == avm_pa_egresstype_local) {
+         ctx->stats.local_sess_exists++;
+      } else {
+         ctx->stats.tx_sess_exists++;
       }
+      pa_session_update(session);
+      /* use priority we decide to use for this egress */
+      avm_pa_for_each_egress(egress, session) {
+         if (egress->pid_handle != pid_handle)
+            continue;
+         if (egress->type == avm_pa_egresstype_output) {
+            pkt->priority = egress->output.priority;
+#ifdef CONFIG_BLOG
+            if (avm_pa_pid_tack_enabled(PA_PID(ctx, egress->pid_handle))) {
+               pkt->mark = SKBMARK_SET_Q(pkt->mark, (BROADCOM_MAX_PRIOS - (pkt->priority & TC_H_MIN_MASK)));
+               pkt->mark = SKBMARK_SET_FLOW_ID(pkt->mark, 0x1);
+            }
+#endif
+            break;
+         }
+      }
+      ret = AVM_PA_TX_SESSION_EXISTS;
+      goto out;
    }
 
+   /* Add egress for cloned packet.
+    *
+    * We don't check if the payload truly changed compared to existing egress,
+    * if the slow path demands duplicated packets we follow suit.
+    */
    if ((egress = pa_egress_alloc()) != NULL) {
       u16 mtu;
       egress->pid_handle = pa_pid_get(pid_handle);
@@ -5666,15 +5842,11 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       egress->match = match;
       egress->type = etype;
       if (etype == avm_pa_egresstype_local) {
-         if (sk && avm_pa_sock_is_realtime(sk))
-            set_bit(PA_S_REALTIME, &session->flags);
          egress->local.dev = pkt->dev;
          egress->local.dst = dst_clone(skb_dst(pkt));
          egress->local.skb_iif = pkt->skb_iif;
       } else if (etype == avm_pa_egresstype_output) {
-         egress->output.orig_priority = pkt->priority;
          egress->output.priority = pkt->priority;
-         egress->output.tack_priority = pkt->priority;
          egress->output.txq_id = skb_get_queue_mapping(pkt);
          egress->output.tc_index = pkt->tc_index;
          egress->output.skb_iif = pkt->skb_iif;
@@ -5693,10 +5865,10 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       mtu = epid->cfg.default_mtu;
       if (egress->vpid_handle) {
          evpid = PA_VPID(ctx, egress->vpid_handle);
-         if (session->mod.protocol == constant_htons(ETH_P_IP)) {
+         if (session->mod.outer_ipversion == 4) {
             if (evpid->cfg.v4_mtu < mtu)
                mtu = evpid->cfg.v4_mtu;
-         } else if (session->mod.protocol == constant_htons(ETH_P_IPV6)) {
+         } else if (session->mod.outer_ipversion == 6) {
             if (evpid->cfg.v6_mtu < mtu)
                mtu = evpid->cfg.v6_mtu;
          }
@@ -5757,6 +5929,9 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          pa_printk(KERN_DEBUG, "\navm_pa: new egress:\n");
          pa_show_session(session, pa_printk, KERN_DEBUG);
       }
+
+      info->session_handle = session->session_handle;
+      info->egress_pid_handle = pid_handle;
       ret = AVM_PA_TX_EGRESS_ADDED;
       goto out;
    }
@@ -5850,7 +6025,6 @@ void avm_pa_add_rtp_session(PKT *pkt,
    }
    set_bit(PA_S_REALTIME, &session->flags);
    egress->type = avm_pa_egresstype_rtp;
-   egress->rtp.dev = pkt->dev;
    egress->rtp.skb_iif = pkt->skb_iif;
    sock_hold(sk);
    egress->rtp.sk = sk;
@@ -6742,6 +6916,12 @@ static void pa_show_brief_status_header(pa_fprintf fprintffunc, void *arg)
       mode = ctx->hw_ppa_disabled ? "disabled" : "enable";
       (*fprintffunc)(arg, "HW State       : %s\n", mode);
    }
+#ifdef CONFIG_BLOG
+   else {
+      mode = !blog_fc_enabled() ? "disabled (flow cache)" : "enable (flow cache)";
+      (*fprintffunc)(arg, "HW State       : %s\n", mode);
+   }
+#endif
 
    if ((pa_hw_pa_valid(&ctx->hardware_pa) && (ctx->hardware_pa.flags & AVM_HW_F_NO_BSESSION)))
       mode = "no (by hw)";
@@ -6945,6 +7125,7 @@ pa_show_stats(pa_fprintf fprintffunc, void *arg)
          (*fprintffunc)(arg, "RPS enqueue %2d : %9lu\n", i, ctx->rps[i].rx_enqueued);
          (*fprintffunc)(arg, "RPS ipis    %2d : %9lu\n", i, ctx->rps[i].rx_rps_ipis);
          (*fprintffunc)(arg, "RPS dequeue %2d : %9lu\n", i, ctx->rps[i].rx_dequeued);
+         (*fprintffunc)(arg, "RPS rv size %2d : %9zu\n", i, ctx->rps[i].r_sz * sizeof(struct sk_buff *));
       }
    }
 #endif
@@ -8137,12 +8318,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
       } else if (strcmp(argv[0], "prioack") == 0) {
          unsigned val = 0;
 
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("prioack interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
-
          if (argv[1]) {
             pr_debug("avm_pa: prioack %s %s %s\n",
                      argv[1], argv[2] ? argv[2] : "", argv[3] ? argv[3] : "");
@@ -8204,12 +8379,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          }
       /* The priomap interface supersedes the old prioack interface. */
       } else if (strcmp(argv[0], "priomap") == 0) {
-
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("priomap interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
 
          if (argv[1] && argv[2] && argv[3]) {
             unsigned short prio_map = simple_strtoul(argv[1], 0, 0);
@@ -8327,7 +8496,7 @@ static ssize_t avm_pa_write_cmds(struct file *file,
              * (with 0 references) and should disappear after flushing all sessions.
              */
             local_bh_disable();
-            p = pa_macaddr_link(mac, pid_handle, 0, val | VLAN_TAG_PRESENT);
+            p = pa_macaddr_link(mac, pid_handle, 0, val);
             if (p)
                pa_macaddr_unlink(p);
             local_bh_enable();
@@ -8515,18 +8684,6 @@ int __init avm_pa_early_init(void)
    skb_queue_head_init(&ctx->irqqueue);
    tasklet_init(&ctx->irqtasklet, avm_pa_irq_tasklet, 0);
 
-#ifdef CONFIG_AVM_PA_RPS
-   for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
-      skb_queue_head_init(&ctx->rps[i].q_local);
-      skb_queue_head_init(&ctx->rps[i].q_other);
-      tasklet_init(&ctx->rps[i].ipi_task, pa_rps_ipi_task, (unsigned long) &ctx->rps[i]);
-      tasklet_init(&ctx->rps[i].dequeue_task, pa_rps_dequeue_task, (unsigned long) &ctx->rps[i]);
-      ctx->rps[i].csd.func = (smp_call_func_t) tasklet_schedule;
-      ctx->rps[i].csd.info = &ctx->rps[i].dequeue_task;
-      ctx->rps[i].csd.flags = 0;
-   }
-#endif
-
    avm_pa_init_freelist();
    avm_pa_sg_init();
 
@@ -8540,6 +8697,7 @@ int __init avm_pa_early_init(void)
 int __init avm_pa_init(void)
 {
    struct avm_pa_global *ctx = &pa_glob;
+   int __maybe_unused i;
 
    {
       /* complain if avm_pa_pkt_info or avm_pa_dev_info crosses the reserved
@@ -8570,6 +8728,26 @@ int __init avm_pa_init(void)
    avm_pa_proc_init();
 #endif
 
+#ifdef CONFIG_AVM_PA_RPS
+   for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
+      ctx->rps[i].q = NULL;
+      ctx->rps[i].r_sz = PA_RPS_REVERSE_SIZE;
+      ctx->rps[i].r = kmalloc_array(PA_RPS_REVERSE_SIZE, sizeof(struct sk_buff *), GFP_KERNEL);
+      tasklet_init(&ctx->rps[i].ipi_task, pa_rps_ipi_task, (unsigned long) &ctx->rps[i]);
+      tasklet_init(&ctx->rps[i].dequeue_task, pa_rps_dequeue_task, (unsigned long) &ctx->rps[i]);
+      ctx->rps[i].csd.func = (smp_call_func_t) tasklet_schedule;
+      ctx->rps[i].csd.info = &ctx->rps[i].dequeue_task;
+      ctx->rps[i].csd.flags = 0;
+
+      if (!ctx->rps[i].r) {
+         pr_crit("RPS disabled due to kmalloc failure");
+         ctx->rps_enabled = 0;
+      }
+   }
+#endif
+
+   avm_pa_netdev_init();
+
    avm_pa_enable();
    ctx->disabled = ctx->fw_disabled = 0;
    return 0;
@@ -8579,6 +8757,7 @@ void __exit avm_pa_exit(void)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct sk_buff *skb;
+   int __maybe_unused i;
 
    ctx->disabled = 1;
    ctx->fw_disabled = 1;
@@ -8592,6 +8771,12 @@ void __exit avm_pa_exit(void)
    pa_session_gc_once();
 
    avm_pa_sg_exit();
+
+#ifdef CONFIG_AVM_PA_RPS
+   for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
+      kfree(ctx->rps[i].r);
+   }
+#endif
 
 #ifdef CONFIG_PROC_FS
    avm_pa_proc_exit();
