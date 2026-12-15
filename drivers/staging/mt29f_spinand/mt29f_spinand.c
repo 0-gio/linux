@@ -158,7 +158,7 @@ struct spinand_ops spinand_dev[] = {
 		winbond_write_data,
 		gigadevice_erase_blk,
 		toshiba_parse_id,
-		toshiba_verify_ecc,
+		macronix_verify_ecc,
 		NULL,
 	},
 	{ },

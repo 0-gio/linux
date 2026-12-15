@@ -1037,7 +1037,7 @@ int brnf_sysctl_call_tables(struct ctl_table *ctl, int write,
 	return ret;
 }
 
-#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V) || defined(CONFIG_MAPAC1300V)
+#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300)
 char brnf_lan_nic[IFNAMSIZ];
 #endif
 static struct ctl_table brnf_table[] = {
@@ -1090,7 +1090,7 @@ static struct ctl_table brnf_table[] = {
 		.mode		= 0644,
 		.proc_handler	= brnf_sysctl_call_tables,
 	},
-#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V) || defined(CONFIG_MAPAC1300V)
+#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300)
 	{
 		.procname	= "lan_nic",
 		.data		= &brnf_lan_nic,

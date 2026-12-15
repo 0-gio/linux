@@ -304,10 +304,6 @@ static int ipq40xx_pcm_hw_free(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-#include <sound/soc.h>
-#include <linux/delay.h>
-#include "../codecs/rt5640.h"
-extern int unmute_by_soc;
 
 static int ipq40xx_pcm_i2s_prepare(struct snd_pcm_substream *substream)
 {
@@ -316,37 +312,6 @@ static int ipq40xx_pcm_i2s_prepare(struct snd_pcm_substream *substream)
 
 	uint32_t ret;
 
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec;
-	struct rt5640_priv *rt5640 = snd_soc_codec_get_drvdata(codec);
-	if(unmute_by_soc)
-	{
-		if(rt5640->eq_drc_mode == 0){
-			// if(eq_drc_mode_glb == EQ_DRC_B){
-				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
-					RT5640_DRC_AGC_P_MASK | RT5640_DRC_AGC_MASK,
-					RT5640_DRC_AGC_P_DAC | RT5640_DRC_AGC_DIS);
-				rt5640_drc_init(codec);
-				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
-					RT5640_DRC_AGC_UPD, RT5640_DRC_AGC_UPD);
-			// }
-			rt5640_update_eqmode(codec,SPKA);
-		}
-		else{
-			// if(eq_drc_mode_glb == EQ_DRC_A){
-				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
-					RT5640_DRC_AGC_P_MASK | RT5640_DRC_AGC_MASK,
-					RT5640_DRC_AGC_P_DAC | RT5640_DRC_AGC_DIS);
-				rt5640_drc_modeB(codec);
-				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
-					RT5640_DRC_AGC_UPD, RT5640_DRC_AGC_UPD);
-			// }
-			rt5640_update_eqmode(codec,SPKB);
-		}
-		msleep(20);
-		snd_soc_update_bits(codec, RT5640_PWR_DIG1, RT5640_PWR_CLS_D, 1<<RT5640_PWR_CLS_D_BIT);
-		snd_soc_update_bits(codec, RT5640_SPK_VOL, RT5640_L_MUTE, 0);
-	}
 	pcm_rtpriv = runtime->private_data;
 
 	ret = ipq40xx_mbox_dma_prepare(pcm_rtpriv->channel);
@@ -370,11 +335,6 @@ static int ipq40xx_pcm_i2s_close(struct snd_pcm_substream *substream)
 {
 	struct ipq40xx_pcm_rt_priv *pcm_rtpriv;
 	uint32_t ret;
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec;
-	snd_soc_update_bits(codec, RT5640_SPK_VOL, RT5640_L_MUTE, 1<<RT5640_L_MUTE_SFT);
-	snd_soc_update_bits(codec, RT5640_PWR_DIG1, RT5640_PWR_CLS_D, 0);
-	rt5640_update_eqmode(codec, NORMAL);
 	pcm_rtpriv = substream->runtime->private_data;
 	pcm_rtpriv->mmap_flag = 0;
 
@@ -650,4 +610,3 @@ module_platform_driver(ipq40xx_pcm_i2s_driver);
 MODULE_ALIAS("platform:qca-pcm-i2s");
 MODULE_LICENSE("Dual BSD/GPL");
 MODULE_DESCRIPTION("IPQ40xx PCM I2S Platform Driver");
-

@@ -77,37 +77,37 @@
 
 				chan0 {
 					chan-name = "blue1";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 
 				chan1 {
 					chan-name = "blue2";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 
 				chan2 {
 					chan-name = "blue3";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 
 				chan3 {
 					chan-name = "green1";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 
 				chan4 {
 					chan-name = "green2";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 
 				chan5 {
 					chan-name = "green3";
-					led-cur = /bits/ 8 <0x64>;
+					led-cur = /bits/ 8 <0xfa>;
 					max-cur = /bits/ 8 <0xff>;
 				};
 

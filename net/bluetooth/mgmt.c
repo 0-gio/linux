@@ -657,7 +657,7 @@ static u8 create_adv_data(struct hci_dev *hdev, u8 *ptr)
 		ad_len += 3;
 		ptr += 3;
 	}
-#if defined(CONFIG_MAPAC2200) || defined(CONFIG_MAPAC1300) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V) || defined(CONFIG_MAPAC1300V)
+#if defined(CONFIG_MAPAC2200) || defined(CONFIG_MAPAC1300) || defined(CONFIG_VZWAC1300)
 	// from base UUID 0x0000000000001000800000805F9B34FB
 	ptr[0] = 17;
 	ptr[1] = EIR_UUID128_ALL;
@@ -673,21 +673,10 @@ static u8 create_adv_data(struct hci_dev *hdev, u8 *ptr)
 	ptr[11] = 0x10;
 	ptr[12] = 0x00;
 	ptr[13] = 0x00;
-#if defined(CONFIG_RTAC92U)
-	ptr[14] = 0x00; // Temporarily use 0x00
-#elif defined(CONFIG_MAPAC2200V)
-	ptr[14] = 0x02; // Lyra Voice 0000AB02-0000-1000-8000-00805F9B34FB
-#elif defined(CONFIG_MAPAC1300V)
-	ptr[14] = 0x03;
-#else
 	ptr[14] = 0x00; // Lyra use 0x00, Lyra trio use 0x01
-#endif
 	ptr[15] = 0xAB;
 	ptr[16] = 0x00;
 	ptr[17] = 0x00;
-#if 1 /*AMAS*/
-	ptr[14] |= 0x80;
-#endif
 	ad_len += 18;
 	ptr += 18;
 #else
