@@ -33,8 +33,6 @@
 
 #include "mtdcore.h"
 
-#define MTD_ERASE_PARTIAL       0x8000 /* partition only covers parts of an erase block */
-
 /* Our partition linked list */
 static LIST_HEAD(mtd_partitions);
 static DEFINE_MUTEX(mtd_partitions_mutex);
@@ -49,10 +47,12 @@ struct mtd_part {
 
 /*
  * Given a pointer to the MTD object in the mtd_part structure, we can retrieve
- * the pointer to that structure with this macro.
+ * the pointer to that structure.
  */
-#define PART(x)  ((struct mtd_part *)(x))
-#define IS_PART(mtd) (mtd->_read == part_read)
+static inline struct mtd_part *mtd_to_part(const struct mtd_info *mtd)
+{
+	return container_of(mtd, struct mtd_part, mtd);
+}
 
 
 /*
@@ -63,7 +63,7 @@ struct mtd_part {
 static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	struct mtd_ecc_stats stats;
 	int res;
 
@@ -82,7 +82,7 @@ static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 static int part_point(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, void **virt, resource_size_t *phys)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 
 	return part->master->_point(part->master, from + part->offset, len,
 				    retlen, virt, phys);
@@ -90,7 +90,7 @@ static int part_point(struct mtd_info *mtd, loff_t from, size_t len,
 
 static int part_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 
 	return part->master->_unpoint(part->master, from + part->offset, len);
 }
@@ -100,7 +100,7 @@ static unsigned long part_get_unmapped_area(struct mtd_info *mtd,
 					    unsigned long offset,
 					    unsigned long flags)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 
 	offset += part->offset;
 	return part->master->_get_unmapped_area(part->master, len, offset,
@@ -110,7 +110,7 @@ static unsigned long part_get_unmapped_area(struct mtd_info *mtd,
 static int part_read_oob(struct mtd_info *mtd, loff_t from,
 		struct mtd_oob_ops *ops)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	int res;
 
 	if (from >= mtd->size)
@@ -125,10 +125,7 @@ static int part_read_oob(struct mtd_info *mtd, loff_t from,
 	if (ops->oobbuf) {
 		size_t len, pages;
 
-		if (ops->mode == MTD_OPS_AUTO_OOB)
-			len = mtd->oobavail;
-		else
-			len = mtd->oobsize;
+		len = mtd_oobavail(mtd, ops);
 		pages = mtd_div_by_ws(mtd->size, mtd);
 		pages -= mtd_div_by_ws(from, mtd);
 		if (ops->ooboffs + ops->ooblen > pages * len)
@@ -148,37 +145,39 @@ static int part_read_oob(struct mtd_info *mtd, loff_t from,
 static int part_read_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_read_user_prot_reg(part->master, from, len,
 						 retlen, buf);
 }
 
-static int part_get_user_prot_info(struct mtd_info *mtd,
-		struct otp_info *buf, size_t len)
+static int part_get_user_prot_info(struct mtd_info *mtd, size_t len,
+				   size_t *retlen, struct otp_info *buf)
 {
-	struct mtd_part *part = PART(mtd);
-	return part->master->_get_user_prot_info(part->master, buf, len);
+	struct mtd_part *part = mtd_to_part(mtd);
+	return part->master->_get_user_prot_info(part->master, len, retlen,
+						 buf);
 }
 
 static int part_read_fact_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_read_fact_prot_reg(part->master, from, len,
 						 retlen, buf);
 }
 
-static int part_get_fact_prot_info(struct mtd_info *mtd, struct otp_info *buf,
-		size_t len)
+static int part_get_fact_prot_info(struct mtd_info *mtd, size_t len,
+				   size_t *retlen, struct otp_info *buf)
 {
-	struct mtd_part *part = PART(mtd);
-	return part->master->_get_fact_prot_info(part->master, buf, len);
+	struct mtd_part *part = mtd_to_part(mtd);
+	return part->master->_get_fact_prot_info(part->master, len, retlen,
+						 buf);
 }
 
 static int part_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_write(part->master, to + part->offset, len,
 				    retlen, buf);
 }
@@ -186,7 +185,7 @@ static int part_write(struct mtd_info *mtd, loff_t to, size_t len,
 static int part_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_panic_write(part->master, to + part->offset, len,
 					  retlen, buf);
 }
@@ -194,7 +193,7 @@ static int part_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
 static int part_write_oob(struct mtd_info *mtd, loff_t to,
 		struct mtd_oob_ops *ops)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 
 	if (to >= mtd->size)
 		return -EINVAL;
@@ -206,7 +205,7 @@ static int part_write_oob(struct mtd_info *mtd, loff_t to,
 static int part_write_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len, size_t *retlen, u_char *buf)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_write_user_prot_reg(part->master, from, len,
 						  retlen, buf);
 }
@@ -214,68 +213,22 @@ static int part_write_user_prot_reg(struct mtd_info *mtd, loff_t from,
 static int part_lock_user_prot_reg(struct mtd_info *mtd, loff_t from,
 		size_t len)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_lock_user_prot_reg(part->master, from, len);
 }
 
 static int part_writev(struct mtd_info *mtd, const struct kvec *vecs,
 		unsigned long count, loff_t to, size_t *retlen)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_writev(part->master, vecs, count,
 				     to + part->offset, retlen);
 }
 
 static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	int ret;
-
-// TKL: funktioniert so nicht, callback muss gespeichert und umgebogen werden
-#if 0 //IS_ENABLED(CONFIG_AVM_ENHANCED)
-	instr->partial_start = false;
-	if (mtd->flags & MTD_ERASE_PARTIAL) {
-		size_t readlen = 0;
-		u64 mtd_ofs;
-
-		instr->erase_buf = kmalloc(part->master->erasesize, GFP_ATOMIC);
-		if (!instr->erase_buf)
-			return -ENOMEM;
-
-		mtd_ofs = part->offset + instr->addr;
-		instr->erase_buf_ofs = do_div(mtd_ofs, part->master->erasesize);
-
-		if (instr->erase_buf_ofs > 0) {
-			instr->addr -= instr->erase_buf_ofs;
-			ret = mtd_read(part->master,
-				instr->addr + part->offset,
-				part->master->erasesize,
-				&readlen, instr->erase_buf);
-
-			instr->partial_start = true;
-		} else {
-			mtd_ofs = part->offset + part->mtd.size;
-			instr->erase_buf_ofs = part->master->erasesize -
-				do_div(mtd_ofs, part->master->erasesize);
-
-			if (instr->erase_buf_ofs > 0) {
-				instr->len += instr->erase_buf_ofs;
-				ret = mtd_read(part->master,
-					part->offset + instr->addr +
-					instr->len - part->master->erasesize,
-					part->master->erasesize, &readlen,
-					instr->erase_buf);
-			} else {
-				ret = 0;
-			}
-		}
-		if (ret < 0) {
-			kfree(instr->erase_buf);
-			return ret;
-		}
-
-	}
-#endif
 
 	instr->addr += part->offset;
 	ret = part->master->_erase(part->master, instr);
@@ -283,10 +236,6 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 		if (instr->fail_addr != MTD_FAIL_ADDR_UNKNOWN)
 			instr->fail_addr -= part->offset;
 		instr->addr -= part->offset;
-#if 0//IS_ENABLED(CONFIG_AVM_ENHANCED)
-		if (mtd->flags & MTD_ERASE_PARTIAL)
-			kfree(instr->erase_buf);
-#endif
 	}
 	return ret;
 }
@@ -294,29 +243,7 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 void mtd_erase_callback(struct erase_info *instr)
 {
 	if (instr->mtd->_erase == part_erase) {
-		struct mtd_part *part = PART(instr->mtd);
-
-#if 0//IS_ENABLED(CONFIG_AVM_ENHANCED)
-		size_t wrlen = 0;
-
-		if (instr->mtd->flags & MTD_ERASE_PARTIAL) {
-			if (instr->partial_start) {
-				mtd_write(part->master,
-					instr->addr, instr->erase_buf_ofs,
-					&wrlen, instr->erase_buf);
-				instr->addr += instr->erase_buf_ofs;
-			} else {
-				instr->len -= instr->erase_buf_ofs;
-				mtd_write(part->master,
-					instr->addr + instr->len,
-					instr->erase_buf_ofs, &wrlen,
-					instr->erase_buf +
-					part->master->erasesize -
-					instr->erase_buf_ofs);
-			}
-			kfree(instr->erase_buf);
-		}
-#endif
+		struct mtd_part *part = mtd_to_part(instr->mtd);
 
 		if (instr->fail_addr != MTD_FAIL_ADDR_UNKNOWN)
 			instr->fail_addr -= part->offset;
@@ -329,50 +256,57 @@ EXPORT_SYMBOL_GPL(mtd_erase_callback);
 
 static int part_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_lock(part->master, ofs + part->offset, len);
 }
 
 static int part_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_unlock(part->master, ofs + part->offset, len);
 }
 
 static int part_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_is_locked(part->master, ofs + part->offset, len);
 }
 
 static void part_sync(struct mtd_info *mtd)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	part->master->_sync(part->master);
 }
 
 static int part_suspend(struct mtd_info *mtd)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	return part->master->_suspend(part->master);
 }
 
 static void part_resume(struct mtd_info *mtd)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	part->master->_resume(part->master);
+}
+
+static int part_block_isreserved(struct mtd_info *mtd, loff_t ofs)
+{
+	struct mtd_part *part = mtd_to_part(mtd);
+	ofs += part->offset;
+	return part->master->_block_isreserved(part->master, ofs);
 }
 
 static int part_block_isbad(struct mtd_info *mtd, loff_t ofs)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	ofs += part->offset;
 	return part->master->_block_isbad(part->master, ofs);
 }
 
 static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
-	struct mtd_part *part = PART(mtd);
+	struct mtd_part *part = mtd_to_part(mtd);
 	int res;
 
 	ofs += part->offset;
@@ -381,6 +315,39 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
 		mtd->ecc_stats.badblocks++;
 	return res;
 }
+
+static int part_get_device(struct mtd_info *mtd)
+{
+	struct mtd_part *part = mtd_to_part(mtd);
+	return part->master->_get_device(part->master);
+}
+
+static void part_put_device(struct mtd_info *mtd)
+{
+	struct mtd_part *part = mtd_to_part(mtd);
+	part->master->_put_device(part->master);
+}
+
+static int part_ooblayout_ecc(struct mtd_info *mtd, int section,
+			      struct mtd_oob_region *oobregion)
+{
+	struct mtd_part *part = mtd_to_part(mtd);
+
+	return mtd_ooblayout_ecc(part->master, section, oobregion);
+}
+
+static int part_ooblayout_free(struct mtd_info *mtd, int section,
+			       struct mtd_oob_region *oobregion)
+{
+	struct mtd_part *part = mtd_to_part(mtd);
+
+	return mtd_ooblayout_free(part->master, section, oobregion);
+}
+
+static const struct mtd_ooblayout_ops part_ooblayout_ops = {
+	.ecc = part_ooblayout_ecc,
+	.free = part_ooblayout_free,
+};
 
 static inline void free_partition(struct mtd_part *p)
 {
@@ -441,15 +408,22 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 	slave->mtd.oobsize = master->oobsize;
 	slave->mtd.oobavail = master->oobavail;
 	slave->mtd.subpage_sft = master->subpage_sft;
+	slave->mtd.pairing = master->pairing;
 
 	slave->mtd.name = name;
 	slave->mtd.owner = master->owner;
-	slave->mtd.backing_dev_info = master->backing_dev_info;
 
-	/* NOTE:  we don't arrange MTDs as a tree; it'd be error-prone
-	 * to have the same data be in two different partitions.
+	/* NOTE: Historically, we didn't arrange MTDs as a tree out of
+	 * concern for showing the same data in multiple partitions.
+	 * However, it is very useful to have the master node present,
+	 * so the MTD_PARTITIONED_MASTER option allows that. The master
+	 * will have device nodes etc only if this is set, so make the
+	 * parent conditional on that option. Note, this is a way to
+	 * distinguish between the master and the partition in sysfs.
 	 */
-	slave->mtd.dev.parent = master->dev.parent;
+	slave->mtd.dev.parent = IS_ENABLED(CONFIG_MTD_PARTITIONED_MASTER) ?
+				&master->dev :
+				master->dev.parent;
 
 	slave->mtd._read = part_read;
 	slave->mtd._write = part_write;
@@ -495,10 +469,18 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 		slave->mtd._unlock = part_unlock;
 	if (master->_is_locked)
 		slave->mtd._is_locked = part_is_locked;
+	if (master->_block_isreserved)
+		slave->mtd._block_isreserved = part_block_isreserved;
 	if (master->_block_isbad)
 		slave->mtd._block_isbad = part_block_isbad;
 	if (master->_block_markbad)
 		slave->mtd._block_markbad = part_block_markbad;
+
+	if (master->_get_device)
+		slave->mtd._get_device = part_get_device;
+	if (master->_put_device)
+		slave->mtd._put_device = part_put_device;
+
 	slave->mtd._erase = part_erase;
 	slave->master = master;
 	slave->offset = part->offset;
@@ -577,43 +559,21 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 	if ((slave->mtd.flags & MTD_WRITEABLE) &&
 	    mtd_mod_by_eb(slave->offset, &slave->mtd)) {
 		/* Doesn't start on a boundary of major erase size */
-
-// TKL: siehe part_erase()
-#if 0 //IS_ENABLED(CONFIG_AVM_ENHANCED)
-		slave->mtd.flags |= MTD_ERASE_PARTIAL;
-		if (((u32) slave->mtd.size) > master->erasesize)
-			slave->mtd.flags &= ~MTD_WRITEABLE;
-		else
-			slave->mtd.erasesize = slave->mtd.size;
-#else
 		/* FIXME: Let it be writable if it is on a boundary of
 		 * _minor_ erase size though */
 		slave->mtd.flags &= ~MTD_WRITEABLE;
 		printk(KERN_WARNING"mtd: partition \"%s\" doesn't start on an erase block boundary -- force read-only\n",
-		       part->name);
-#endif
+			part->name);
 	}
-
-#if 0 //IS_ENABLED(CONFIG_AVM_ENHANCED)
-	if ((slave->mtd.flags & MTD_WRITEABLE) &&
-	    mtd_mod_by_eb(slave->offset + slave->mtd.size, &slave->mtd)) {
-		slave->mtd.flags |= MTD_ERASE_PARTIAL;
-
-		if ((u32) slave->mtd.size > master->erasesize)
-			slave->mtd.flags &= ~MTD_WRITEABLE;
-		else
-			slave->mtd.erasesize = slave->mtd.size;
-	}
-#else
 	if ((slave->mtd.flags & MTD_WRITEABLE) &&
 	    mtd_mod_by_eb(slave->mtd.size, &slave->mtd)) {
 		slave->mtd.flags &= ~MTD_WRITEABLE;
 		printk(KERN_WARNING"mtd: partition \"%s\" doesn't end on an erase block -- force read-only\n",
-		       part->name);
+			part->name);
 	}
-#endif
 
-	slave->mtd.ecclayout = master->ecclayout;
+	mtd_set_ooblayout(&slave->mtd, &part_ooblayout_ops);
+	slave->mtd.ecc_step_size = master->ecc_step_size;
 	slave->mtd.ecc_strength = master->ecc_strength;
 	slave->mtd.bitflip_threshold = master->bitflip_threshold;
 
@@ -621,7 +581,9 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 		uint64_t offs = 0;
 
 		while (offs < slave->mtd.size) {
-			if (mtd_block_isbad(master, offs + slave->offset))
+			if (mtd_block_isreserved(master, offs + slave->offset))
+				slave->mtd.ecc_stats.bbtblocks++;
+			else if (mtd_block_isbad(master, offs + slave->offset))
 				slave->mtd.ecc_stats.badblocks++;
 			offs += slave->mtd.erasesize;
 		}
@@ -631,165 +593,35 @@ out_register:
 	return slave;
 }
 
+static ssize_t mtd_partition_offset_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_part *part = mtd_to_part(mtd);
+	return snprintf(buf, PAGE_SIZE, "%lld\n", part->offset);
+}
 
-#ifdef CONFIG_MTD_ROOTFS_SPLIT
-#define ROOTFS_SPLIT_NAME "rootfs_data"
-#define ROOTFS_REMOVED_NAME "<removed>"
+static DEVICE_ATTR(offset, S_IRUGO, mtd_partition_offset_show, NULL);
 
-struct squashfs_super_block {
-	__le32 s_magic;
-	__le32 pad0[9];
-	__le64 bytes_used;
+static const struct attribute *mtd_partition_attrs[] = {
+	&dev_attr_offset.attr,
+	NULL
 };
 
-
-static int split_squashfs(struct mtd_info *master, int offset, int *split_offset)
+static int mtd_add_partition_attrs(struct mtd_part *new)
 {
-	struct squashfs_super_block sb;
-	int len, ret;
-
-	ret = master->read(master, offset, sizeof(sb), &len, (void *) &sb);
-	if (ret || (len != sizeof(sb))) {
-		printk(KERN_ALERT "split_squashfs: error occured while reading "
-			"from \"%s\"\n", master->name);
-		return -EINVAL;
-	}
-
-	if (SQUASHFS_MAGIC != le32_to_cpu(sb.s_magic) ) {
-		printk(KERN_ALERT "split_squashfs: no squashfs found in \"%s\"\n",
-			master->name);
-		*split_offset = 0;
-		return 0;
-	}
-
-	if (le64_to_cpu((sb.bytes_used)) <= 0) {
-		printk(KERN_ALERT "split_squashfs: squashfs is empty in \"%s\"\n",
-			master->name);
-		*split_offset = 0;
-		return 0;
-	}
-
-	len = (u32) le64_to_cpu(sb.bytes_used);
-	len += (offset & 0x000fffff);
-	len +=  (master->erasesize - 1);
-	len &= ~(master->erasesize - 1);
-	len -= (offset & 0x000fffff);
-	*split_offset = offset + len;
-
-	return 0;
-}
-
-static int split_rootfs_data(struct mtd_info *master, struct mtd_info *rpart,
-			     const struct mtd_partition *part,
-			     const struct mtd_partition *mtd_partitions)
-{
-	struct mtd_partition *dpart;
-	struct mtd_part *slave = NULL;
-	int split_offset = 0;
-	int ret;
-
-	ret = split_squashfs(master, part->offset, &split_offset);
+	int ret = sysfs_create_files(&new->mtd.dev.kobj, mtd_partition_attrs);
 	if (ret)
-		return ret;
-
-	if (split_offset <= 0)
-		return 0;
-
-	dpart = kmalloc(sizeof(*part)+sizeof(ROOTFS_SPLIT_NAME)+1, GFP_KERNEL);
-	if (dpart == NULL) {
-		printk(KERN_INFO "split_squashfs: no memory for partition \"%s\"\n",
-			ROOTFS_SPLIT_NAME);
-		return -ENOMEM;
-	}
-
-	memcpy(dpart, part, sizeof(*part));
-	dpart->name = (unsigned char *)&dpart[1];
-	strcpy(dpart->name, ROOTFS_SPLIT_NAME);
-
-	dpart->size -= split_offset - dpart->offset;
-	dpart->offset = split_offset;
-
-	if (dpart == NULL)
-		return 1;
-
-	printk(KERN_INFO "mtd: partition \"%s\" created automatically, ofs=%llX, len=%llX \n",
-		ROOTFS_SPLIT_NAME, dpart->offset, dpart->size);
-
-	slave = allocate_partition(master, dparts, 0, split_offset);
-	if (IS_ERR(slave)) {
-		kfree(dpart);
-		return PTR_ERR(slave);
-	}
-
-	mutex_lock(&mtd_partitions_mutex);
-	list_add(&slave->list, &mtd_partitions);
-	mutex_unlock(&mtd_partitions_mutex);
-
-	rpart->split = &slave->mtd;
-
-	return 0;
+		printk(KERN_WARNING
+		       "mtd: failed to create partition attrs, err=%d\n", ret);
+	return ret;
 }
 
-static int refresh_rootfs_split(struct mtd_info *mtd)
-{
-	struct mtd_partition tpart;
-	struct mtd_part *part;
-	char *name;
-	//int index = 0;
-	int offset, size;
-	int ret;
-
-	part = PART(mtd);
-
-	/* check for the new squashfs offset first */
-	ret = split_squashfs(part->master, part->offset, &offset);
-	if (ret)
-		return ret;
-
-	if ((offset > 0) && !mtd->split) {
-		printk(KERN_INFO "%s: creating new split partition for \"%s\"\n", __func__, mtd->name);
-		/* if we don't have a rootfs split partition, create a new one */
-		tpart.name = (char *) mtd->name;
-		tpart.size = mtd->size;
-		tpart.offset = part->offset;
-
-		return split_rootfs_data(part->master, &part->mtd, &tpart);
-	} else if ((offset > 0) && mtd->split) {
-		/* update the offsets of the existing partition */
-		size = mtd->size + part->offset - offset;
-
-		part = PART(mtd->split);
-		part->offset = offset;
-		part->mtd.size = size;
-		printk(KERN_INFO "%s: %s partition \"" ROOTFS_SPLIT_NAME "\", offset: 0x%06x (0x%06x)\n",
-			__func__, (!strcmp(part->mtd.name, ROOTFS_SPLIT_NAME) ? "updating" : "creating"),
-			(u32) part->offset, (u32) part->mtd.size);
-		name = kmalloc(sizeof(ROOTFS_SPLIT_NAME) + 1, GFP_KERNEL);
-		strcpy(name, ROOTFS_SPLIT_NAME);
-		part->mtd.name = name;
-	} else if ((offset <= 0) && mtd->split) {
-		printk(KERN_INFO "%s: removing partition \"%s\"\n", __func__, mtd->split->name);
-
-		/* mark existing partition as removed */
-		part = PART(mtd->split);
-		name = kmalloc(sizeof(ROOTFS_SPLIT_NAME) + 1, GFP_KERNEL);
-		strcpy(name, ROOTFS_REMOVED_NAME);
-		part->mtd.name = name;
-		part->offset = 0;
-		part->mtd.size = 0;
-	}
-
-	return 0;
-}
-#endif /* CONFIG_MTD_ROOTFS_SPLIT */
-
-
-int mtd_add_partition(struct mtd_info *master, char *name,
+int mtd_add_partition(struct mtd_info *master, const char *name,
 		      long long offset, long long length)
 {
 	struct mtd_partition part;
-	struct mtd_part *p, *new;
-	uint64_t start, end;
+	struct mtd_part *new;
 	int ret = 0;
 
 	/* the direct offset is expected */
@@ -803,41 +635,24 @@ int mtd_add_partition(struct mtd_info *master, char *name,
 	if (length <= 0)
 		return -EINVAL;
 
+	memset(&part, 0, sizeof(part));
 	part.name = name;
 	part.size = length;
 	part.offset = offset;
-	part.mask_flags = 0;
-	part.ecclayout = NULL;
 
 	new = allocate_partition(master, &part, -1, offset);
 	if (IS_ERR(new))
 		return PTR_ERR(new);
 
-	start = offset;
-	end = offset + length;
-
 	mutex_lock(&mtd_partitions_mutex);
-	list_for_each_entry(p, &mtd_partitions, list)
-		if (p->master == master) {
-			if ((start >= p->offset) &&
-			    (start < (p->offset + p->mtd.size)))
-				goto err_inv;
-
-			if ((end >= p->offset) &&
-			    (end < (p->offset + p->mtd.size)))
-				goto err_inv;
-		}
-
 	list_add(&new->list, &mtd_partitions);
 	mutex_unlock(&mtd_partitions_mutex);
 
 	add_mtd_device(&new->mtd);
 
+	mtd_add_partition_attrs(new);
+
 	return ret;
-err_inv:
-	mutex_unlock(&mtd_partitions_mutex);
-	free_partition(new);
-	return -EINVAL;
 }
 EXPORT_SYMBOL_GPL(mtd_add_partition);
 
@@ -850,6 +665,8 @@ int mtd_del_partition(struct mtd_info *master, int partno)
 	list_for_each_entry_safe(slave, next, &mtd_partitions, list)
 		if ((slave->master == master) &&
 		    (slave->mtd.index == partno)) {
+			sysfs_remove_files(&slave->mtd.dev.kobj,
+					   mtd_partition_attrs);
 			ret = del_mtd_device(&slave->mtd);
 			if (ret < 0)
 				break;
@@ -869,8 +686,8 @@ EXPORT_SYMBOL_GPL(mtd_del_partition);
  * and registers slave MTD objects which are bound to the master according to
  * the partition definitions.
  *
- * We don't register the master, or expect the caller to have done so,
- * for reasons of data integrity.
+ * For historical reasons, this function's caller only registers the master
+ * if the MTD_PARTITIONED_MASTER config option is set.
  */
 
 int add_mtd_partitions(struct mtd_info *master,
@@ -890,24 +707,12 @@ int add_mtd_partitions(struct mtd_info *master,
 			return PTR_ERR(slave);
 		}
 
-		if (!strcmp(parts[i].name, "rootfs")) {
-#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
-			if (ROOT_DEV == 0) {
-				printk(KERN_NOTICE "mtd: partition \"rootfs\" "
-					"set to be root filesystem\n");
-				ROOT_DEV = MKDEV(MTD_BLOCK_MAJOR, slave->mtd.index);
-			}
-#endif
-#ifdef CONFIG_MTD_ROOTFS_SPLIT
-			split_rootfs_data(master, &slave->mtd, &parts[i], parts);
-#endif
-		}
-
 		mutex_lock(&mtd_partitions_mutex);
 		list_add(&slave->list, &mtd_partitions);
 		mutex_unlock(&mtd_partitions_mutex);
 
 		add_mtd_device(&slave->mtd);
+		mtd_add_partition_attrs(slave);
 
 		cur_offset = slave->offset + slave->mtd.size;
 	}
@@ -915,38 +720,10 @@ int add_mtd_partitions(struct mtd_info *master,
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_AVM_ENHANCED)
-int mtd_refresh_partitions(struct mtd_info *mtd)
-{
-	int ret = 0;
-
-	if (IS_PART(mtd)) {
-		struct mtd_part *part;
-		struct mtd_info *master;
-
-		part = PART(mtd);
-		master = part->master;
-		if (master->refresh_device)
-			ret = master->refresh_device(master);
-	}
-
-	if (!ret && mtd->refresh_device)
-		ret = mtd->refresh_device(mtd);
-
-#ifdef CONFIG_MTD_ROOTFS_SPLIT
-	if (!ret && IS_PART(mtd) && !strcmp(mtd->name, "rootfs"))
-		refresh_rootfs_split(mtd);
-#endif
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(mtd_refresh_partitions);
-#endif /* CONFIG_AVM_ENHANCED */
-
 static DEFINE_SPINLOCK(part_parser_lock);
 static LIST_HEAD(part_parsers);
 
-static struct mtd_part_parser *get_partition_parser(const char *name)
+static struct mtd_part_parser *mtd_part_parser_get(const char *name)
 {
 	struct mtd_part_parser *p, *ret = NULL;
 
@@ -963,24 +740,41 @@ static struct mtd_part_parser *get_partition_parser(const char *name)
 	return ret;
 }
 
-#define put_partition_parser(p) do { module_put((p)->owner); } while (0)
-
-int register_mtd_parser(struct mtd_part_parser *p)
+static inline void mtd_part_parser_put(const struct mtd_part_parser *p)
 {
+	module_put(p->owner);
+}
+
+/*
+ * Many partition parsers just expected the core to kfree() all their data in
+ * one chunk. Do that by default.
+ */
+static void mtd_part_parser_cleanup_default(const struct mtd_partition *pparts,
+					    int nr_parts)
+{
+	kfree(pparts);
+}
+
+int __register_mtd_parser(struct mtd_part_parser *p, struct module *owner)
+{
+	p->owner = owner;
+
+	if (!p->cleanup)
+		p->cleanup = &mtd_part_parser_cleanup_default;
+
 	spin_lock(&part_parser_lock);
 	list_add(&p->list, &part_parsers);
 	spin_unlock(&part_parser_lock);
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(register_mtd_parser);
+EXPORT_SYMBOL_GPL(__register_mtd_parser);
 
-int deregister_mtd_parser(struct mtd_part_parser *p)
+void deregister_mtd_parser(struct mtd_part_parser *p)
 {
 	spin_lock(&part_parser_lock);
 	list_del(&p->list);
 	spin_unlock(&part_parser_lock);
-	return 0;
 }
 EXPORT_SYMBOL_GPL(deregister_mtd_parser);
 
@@ -989,7 +783,6 @@ EXPORT_SYMBOL_GPL(deregister_mtd_parser);
  * are changing this array!
  */
 static const char * const default_mtd_part_types[] = {
-    "avmpart",
 	"cmdlinepart",
 	"ofpart",
 	NULL
@@ -999,7 +792,7 @@ static const char * const default_mtd_part_types[] = {
  * parse_mtd_partitions - parse MTD partitions
  * @master: the master partition (describes whole MTD device)
  * @types: names of partition parsers to try or %NULL
- * @pparts: array of partitions found is returned here
+ * @pparts: info about partitions found is returned here
  * @data: MTD partition parser-specific data
  *
  * This function tries to find partition on MTD device @master. It uses MTD
@@ -1011,35 +804,65 @@ static const char * const default_mtd_part_types[] = {
  *
  * This function may return:
  * o a negative error code in case of failure
- * o zero if no partitions were found
- * o a positive number of found partitions, in which case on exit @pparts will
- *   point to an array containing this number of &struct mtd_info objects.
+ * o zero otherwise, and @pparts will describe the partitions, number of
+ *   partitions, and the parser which parsed them. Caller must release
+ *   resources with mtd_part_parser_cleanup() when finished with the returned
+ *   data.
  */
 int parse_mtd_partitions(struct mtd_info *master, const char *const *types,
-			 struct mtd_partition **pparts,
+			 struct mtd_partitions *pparts,
 			 struct mtd_part_parser_data *data)
 {
 	struct mtd_part_parser *parser;
-	int ret = 0;
+	int ret, err = 0;
 
 	if (!types)
 		types = default_mtd_part_types;
 
-	for ( ; ret <= 0 && *types; types++) {
-		parser = get_partition_parser(*types);
+	for ( ; *types; types++) {
+		pr_debug("%s: parsing partitions %s\n", master->name, *types);
+		parser = mtd_part_parser_get(*types);
 		if (!parser && !request_module("%s", *types))
-			parser = get_partition_parser(*types);
+			parser = mtd_part_parser_get(*types);
+		pr_debug("%s: got parser %s\n", master->name,
+			 parser ? parser->name : NULL);
 		if (!parser)
 			continue;
-		ret = (*parser->parse_fn)(master, pparts, data);
-		put_partition_parser(parser);
+		ret = (*parser->parse_fn)(master, &pparts->parts, data);
+		pr_debug("%s: parser %s: %i\n",
+			 master->name, parser->name, ret);
 		if (ret > 0) {
 			printk(KERN_NOTICE "%d %s partitions found on MTD device %s\n",
 			       ret, parser->name, master->name);
-			break;
+			pparts->nr_parts = ret;
+			pparts->parser = parser;
+			return 0;
 		}
+		mtd_part_parser_put(parser);
+		/*
+		 * Stash the first error we see; only report it if no parser
+		 * succeeds
+		 */
+		if (ret < 0 && !err)
+			err = ret;
 	}
-	return ret;
+	return err;
+}
+
+void mtd_part_parser_cleanup(struct mtd_partitions *parts)
+{
+	const struct mtd_part_parser *parser;
+
+	if (!parts)
+		return;
+
+	parser = parts->parser;
+	if (parser) {
+		if (parser->cleanup)
+			parser->cleanup(parts->parts, parts->nr_parts);
+
+		mtd_part_parser_put(parser);
+	}
 }
 
 int mtd_is_partition(const struct mtd_info *mtd)
@@ -1065,21 +888,6 @@ uint64_t mtd_get_device_size(const struct mtd_info *mtd)
 	if (!mtd_is_partition(mtd))
 		return mtd->size;
 
-	return PART(mtd)->master->size;
+	return mtd_to_part(mtd)->master->size;
 }
 EXPORT_SYMBOL_GPL(mtd_get_device_size);
-
-// AVM/TKL: needed for setting up panic mode
-struct mtd_info *get_mtd_part_master(struct mtd_info *mtd)
-{
-    struct mtd_info *master = NULL;
-    struct mtd_part *part;
-
-    if(IS_PART(mtd)){
-        part = PART(mtd);
-        master = part->master;
-    }
-
-    return master;
-}
-EXPORT_SYMBOL(get_mtd_part_master);

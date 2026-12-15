@@ -19,6 +19,7 @@
  * Author: Will Deacon <will.deacon@arm.com>
  */
 
+#include <linux/clocksource.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -28,7 +29,7 @@
 /*
  * Default to the loop-based delay implementation.
  */
-struct arm_delay_ops arm_delay_ops = {
+struct arm_delay_ops arm_delay_ops __ro_after_init = {
 	.delay		= __loop_delay,
 	.const_udelay	= __loop_const_udelay,
 	.udelay		= __loop_udelay,
@@ -36,19 +37,7 @@ struct arm_delay_ops arm_delay_ops = {
 
 static const struct delay_timer *delay_timer;
 static bool delay_calibrated;
-
-/*                         
- * Oh, if only we had a cycle counter...
- */
-void delay_loop(unsigned long loops)
-{
-        asm volatile(
-        "1:     subs %0, %0, #1 \n"
-        "       bhi 1b          \n"
-        : /* No output */
-        : "r" (loops)
-        );
-}
+static u64 delay_res;
 
 int read_current_timer(unsigned long *timer_val)
 {
@@ -60,21 +49,17 @@ int read_current_timer(unsigned long *timer_val)
 }
 EXPORT_SYMBOL_GPL(read_current_timer);
 
+static inline u64 cyc_to_ns(u64 cyc, u32 mult, u32 shift)
+{
+	return (cyc * mult) >> shift;
+}
+
 static void __timer_delay(unsigned long cycles)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-    unsigned long start;
-    start = delay_timer->read_current_timer();
+	cycles_t start = get_cycles();
 
-    while ((delay_timer->read_current_timer() - start) < cycles)
+	while ((get_cycles() - start) < cycles)
 		cpu_relax();
-
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-    /*--- avm: get_cycles() do not use read_current_timer()  ---*/
-    cycles_t start = get_cycles();
-    while ((get_cycles() - start) < cycles)
-	    cpu_relax();
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 static void __timer_const_udelay(unsigned long xloops)
@@ -91,47 +76,42 @@ static void __timer_udelay(unsigned long usecs)
 
 void __init register_current_timer_delay(const struct delay_timer *timer)
 {
-	if (!delay_calibrated) {
-	    pr_info("Switching to timer-based delay loop\n");
+	u32 new_mult, new_shift;
+	u64 res;
+
+	clocks_calc_mult_shift(&new_mult, &new_shift, timer->freq,
+			       NSEC_PER_SEC, 3600);
+	res = cyc_to_ns(1ULL, new_mult, new_shift);
+
+	if (res > 1000) {
+		pr_err("Ignoring delay timer %ps, which has insufficient resolution of %lluns\n",
+			timer, res);
+		return;
+	}
+
+	if (!delay_calibrated && (!delay_res || (res < delay_res))) {
+		pr_info("Switching to timer-based delay loop, resolution %lluns\n", res);
 		delay_timer			= timer;
 		lpj_fine			= timer->freq / HZ;
+		delay_res			= res;
 
 		/* cpufreq may scale loops_per_jiffy, so keep a private copy */
 		arm_delay_ops.ticks_per_jiffy	= lpj_fine;
 		arm_delay_ops.delay		= __timer_delay;
 		arm_delay_ops.const_udelay	= __timer_const_udelay;
 		arm_delay_ops.udelay		= __timer_udelay;
-
-		delay_calibrated		= true;
 	} else {
-	    pr_info("Ignoring duplicate/late registration of read_current_timer delay\n");
+		pr_info("Ignoring duplicate/late registration of read_current_timer delay\n");
 	}
 }
 
-unsigned long __cpuinit calibrate_delay_is_known(void)
+unsigned long calibrate_delay_is_known(void)
 {
 	delay_calibrated = true;
 	return lpj_fine;
 }
 
-#ifdef ARCH_HAS_READ_CURRENT_TIMER
-/*
- * Assuming read_current_timer() is monotonically increasing
- * across calls.
- */
-void read_current_timer_delay_loop(unsigned long loops)
+void calibration_delay_done(void)
 {
-        unsigned long bclock = bclock,
-		      now = now;
-
-        read_current_timer(&bclock);
-        do {
-                read_current_timer(&now);
-        } while ((now - bclock) < loops);
-}
-#endif
-
-void set_delay_fn(void (*fn)(unsigned long))
-{
-        arm_delay_ops.delay = fn;
+	delay_calibrated = true;
 }
