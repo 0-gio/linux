@@ -271,8 +271,6 @@ void ar7wdt_hw_deinit(void) {
    bcm_acknowledge_watchdog();
    mdelay(100);
    bcm_configure_watchdog(0, 0x4000000, 0, 0);
-   mdelay(100);
-   bcm_configure_watchdog(1, 0x4000000, 0, 0);
    atomic_set(&wdt_active, 0);
 }
 

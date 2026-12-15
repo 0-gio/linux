@@ -23,18 +23,19 @@
 #####################################################################################
 
 
-avm-objs	:= avm_proc_calib.o avm_sammel.o simple_proc.o \
-			   avm_irq_on.o simple_mempool.o avm_reboot_status.o \
-			   avm_oom_status.o avm_stack_usage.o \
-			   avm_proc_call.o avm_page_statistic.o avm_helpers.o
-
+avm-objs     := \
+		avm_proc_calib.o avm_sammel.o simple_proc.o \
+		avm_irq_on.o simple_mempool.o avm_reboot_status.o \
+		avm_oom_status.o avm_stack_usage.o \
+		avm_proc_call.o avm_page_statistic.o avm_helpers.o \
+		avm_factory_reset.o
 
 ######################################################################################
 ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
 avm-objs     += \
-				   avm_proc_profile.o \
-				   simple_profile.o \
-				   avm_profile_stat.o
+		avm_proc_profile.o \
+		simple_profile.o \
+		avm_profile_stat.o
 			
 ifeq ($(CONFIG_MIPS),y)
 	avm-objs     += arch_mips_profile.o
@@ -58,38 +59,38 @@ endif
 endif
 
 ifeq ($(CONFIG_X86),y)
-	avm-objs     += arch_x86_profile.o
+	avm-objs    += arch_x86_profile.o
 endif
 ifeq ($(CONFIG_MIPS),y)
-	avm-objs	 += arch_mips_backtrace.o
+	avm-objs    += arch_mips_backtrace.o
 endif
 endif # ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
 
 ######################################################################################
 ifeq ($(CONFIG_AVM_EVENT),y)
-    avm-objs     += avm_event_main.o \
-                    avm_event_file.o \
-                    avm_event_alloc.o
+	avm-objs     += avm_event_main.o \
+			avm_event_file.o \
+			avm_event_alloc.o
 ifeq ($(CONFIG_AVM_EVENTNODE_PUMA6),y)
-    avm-objs     += avm_event_node_pumaX.o \
-                    remotecpu_irq.o \
-                    avm_event_remote.o
+	avm-objs     += avm_event_node_pumaX.o \
+			remotecpu_irq.o \
+			avm_event_remote.o
 endif # ($(CONFIG_AVM_EVENTNODE_PUMA6),y)
 ifeq ($(CONFIG_AVM_EVENTNODE_PUMA7),y)
 	avm-objs     += avm_event_node_pumaX.o \
-					remotecpu_irq.o \
-					avm_event_remote.o  
+			remotecpu_irq.o \
+			avm_event_remote.o
 endif # ($(CONFIG_AVM_EVENTNODE_PUMA7),y)
 
 endif # ifeq ($(CONFIG_AVM_EVENT),y)
 
 ifeq ($(CONFIG_AVM_EVENT_20),y)
-    obj-y        += avm_dist_event/
+	obj-y        += avm_dist_event/
 endif
 
 ######################################################################################
 ifeq ($(CONFIG_AVM_WATCHDOG),y)
-    avm-objs	 += ar7wdt_main.o \
+	avm-objs	 += ar7wdt_main.o \
                     ar7wdt_file.o 
 ifeq ($(CONFIG_MIPS_UR8),y)
 	avm-objs     += ar7wdt_hw_26.o
@@ -99,11 +100,11 @@ ifeq ($(CONFIG_ARCH_PUMA5),y)
 endif
 ifeq ($(CONFIG_MACH_PUMA6),y)
 	avm-objs     += ar7wdt_hw_puma.o \
-					checkpoint_proc.o
+			checkpoint_proc.o
 endif
 ifeq ($(CONFIG_ARCH_AVALANCHE),y) #PUMA7_ARM
 	avm-objs     += ar7wdt_hw_puma.o \
-					checkpoint_proc.o
+			checkpoint_proc.o
 endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)
 	avm-objs     += ikan_wdt.o
@@ -117,20 +118,22 @@ endif
 endif
 ifeq ($(CONFIG_MACH_ATHEROS),y)
 	avm-objs     += ath_wdt.o
+	EXTRA_CFLAGS += -DATH_NO_NMI
 endif
 ifeq ($(CONFIG_ATH79),y)
 	avm-objs     += ath_wdt.o
+	EXTRA_CFLAGS += -DATH_NO_NMI
 endif
 ifeq ($(CONFIG_ARCH_DAVINCI),y)
 	avm-objs     += davinci_watchdog_hw.o
 endif
 ifeq ($(CONFIG_X86),y)
 	avm-objs     += ar7wdt_hw_wdtremote.o \
-					checkpoint_proc.o
+			checkpoint_proc.o
 endif
 ifeq ($(CONFIG_MACH_BCM963138),y)
 	avm-objs     += brcm_wdt.o \
-				    avm_dma_device.o
+			avm_dma_device.o
 
 EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD) -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
 
@@ -143,7 +146,7 @@ endif
 
 ######################################################################################
 ifeq ($(CONFIG_AVM_DEBUG),y)
-    avm-objs	 += avm_debug.o avm_logger.o
+	avm-objs     += avm_debug.o avm_logger.o
 endif
 
 ######################################################################################

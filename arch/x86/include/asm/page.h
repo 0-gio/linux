@@ -17,14 +17,18 @@
 
 struct page;
 
-static inline void clear_user_page(void *page, unsigned long vaddr __attribute__((unused)),
-				   struct page *pg __attribute__((unused)))
+#include <linux/range.h>
+extern struct range pfn_mapped[];
+extern int nr_pfn_mapped;
+
+static inline void clear_user_page(void *page, unsigned long vaddr,
+				   struct page *pg)
 {
 	clear_page(page);
 }
 
-static inline void copy_user_page(void *to, void *from, unsigned long vaddr __attribute__((unused)),
-				  struct page *topage __attribute__((unused)))
+static inline void copy_user_page(void *to, void *from, unsigned long vaddr,
+				  struct page *topage)
 {
 	copy_page(to, from);
 }
@@ -44,7 +48,8 @@ static inline void copy_user_page(void *to, void *from, unsigned long vaddr __at
  * case properly. Once all supported versions of gcc understand it, we can
  * remove this Voodoo magic stuff. (i.e. once gcc3.x is deprecated)
  */
-#define __pa_symbol(x)	__pa(__phys_reloc_hide((unsigned long)(x)))
+#define __pa_symbol(x) \
+	__phys_addr_symbol(__phys_reloc_hide((unsigned long)(x)))
 
 #define __va(x)			((void *)((unsigned long)(x)+PAGE_OFFSET))
 
@@ -65,7 +70,7 @@ extern bool __virt_addr_valid(unsigned long kaddr);
 #include <asm-generic/memory_model.h>
 #include <asm-generic/getorder.h>
 
-#define __HAVE_ARCH_GATE_AREA 1
+#define HAVE_ARCH_HUGETLB_UNMAPPED_AREA
 
 #endif	/* __KERNEL__ */
 #endif /* _ASM_X86_PAGE_H */
