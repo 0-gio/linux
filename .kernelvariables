@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.157.1.14-release_smart24p2-v1.157.14
+# Auto-generated at 1.157.1.10-release_smart24p2-v1.157.10
 # while generating for armp7
 #
 ARCH = arm
@@ -38,10 +38,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.armp7
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1768494417
+export SOURCE_DATE_EPOCH = 1762861716
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-01-15
+export KBUILD_BUILD_TIMESTAMP = 2025-11-11
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the

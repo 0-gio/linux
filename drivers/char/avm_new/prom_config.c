@@ -52,11 +52,6 @@ static struct config_data configs[AVM_PROM_MAX_TYPE] = {
 		.has_zipped_src  = 1,
 		.zipped_src_type = WLAN3_ZIP
 	},
-	[AVM_PROM_WLAN4]  = {
-		.procfs_export   = 1,
-		.has_zipped_src  = 1,
-		.zipped_src_type = WLAN4_ZIP
-	},
 	[AVM_PROM_DECT]           = { .procfs_export = 1, },
 	[AVM_PROM_ZERTIFIKATE]    = { .procfs_export = 1, },
 	[AVM_PROM_DOCSIS]         = { .procfs_export = 1, },

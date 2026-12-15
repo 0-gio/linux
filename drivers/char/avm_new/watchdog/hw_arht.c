@@ -120,7 +120,6 @@ static void arht_wdog_timeout(struct pt_regs *pregs)
 	trigger_allbutcpu_cpu_backtrace(cpu);
 	printk_safe_flush();
 
-	avm_set_reset_status(RS_NMIWATCHDOG);
 	die("Hardware-Watchdog", pregs, 0);
 
 	while (1)
