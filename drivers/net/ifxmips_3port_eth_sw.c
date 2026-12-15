@@ -2,10 +2,10 @@
 **
 ** FILE NAME    : ifxmips_3port_eth_sw.c
 ** PROJECT      : IFX UEIP
-** MODULES      : IFX ethenret device driver 
+** MODULES      : IFX ethenret device driver
 ** DATE         : 30 July  2009
-** AUTHOR       : Reddy Mallikarjuna 
-** DESCRIPTION  : IFX Cross-Platform ethernet device driver 
+** AUTHOR       : Reddy Mallikarjuna
+** DESCRIPTION  : IFX Cross-Platform ethernet device driver
 ** COPYRIGHT    :       Copyright (c) 2009
 **                      Infineon Technologies AG
 **                      Am Campeon 1-12, 85579 Neubiberg, Germany
@@ -26,6 +26,7 @@
   \brief ETH driver source file for ARx.
 */
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h> /* printk() */
 #include <linux/moduleparam.h>
@@ -56,9 +57,8 @@
 #include "avm_cpmac/cpmac_ar9_if.h"
 
 #define IFX_DRV_MODULE_NAME             "ifxmips_3port_sw"
-#define IFX_DRV_MODULE_VERSION          "1.0.5"
-static char version[] __devinitdata =
-        IFX_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
+#define IFX_DRV_MODULE_VERSION          "1.0.7"
+static char version[] = IFX_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
 
 /* length of time before we decide the hardware is borked,
  * and dev->tx_timeout() should be called to fix the problem
@@ -76,7 +76,7 @@ static struct proc_dir_entry*   ifx_eth_dir;
 /* Pointer to netword devices structure */
 static struct net_device *ifx_eth_dev[NUM_ETH_INF ];
 /** PMAC header structure */
-cpu_egress_pkt_header_t eg_pkt_hdr; 
+cpu_egress_pkt_header_t eg_pkt_hdr;
 cpu_ingress_pkt_header_t ig_pkt_hdr;
 static int g_pmac_dma,g_dma_pmac;
 static int eth0_up;
@@ -92,20 +92,34 @@ static struct net_device_stats *ifx_get_stats (struct net_device *dev);
 /** change MTU values */
 static int ifx_change_mtu (struct net_device *dev, int new_mtu);
 /** Set mac address*/
-static int ifx_set_mac_address(struct net_device *dev, void *p); 
+static int ifx_set_mac_address(struct net_device *dev, void *p);
 /*Ethernet transmit timeout*/
 static void ifx_tx_timeout (struct net_device *dev);
 /* select the tx dma channel */
 static int ifx_select_tx_chan (struct sk_buff *skb, struct net_device *dev);
 /*open dma rx channel*/
-static void enable_dma_channel(void);  
+static void enable_dma_channel(void);
 /*close the dma rx channel*/
-static void disable_dma_channel(void); 
+static void disable_dma_channel(void);
 /** Init of the network device */
 static int switch_init(struct net_device *dev);
 /* Get the ether addr from u-boot */
 static unsigned char my_ethaddr[MAX_ADDR_LEN];
 
+
+static const struct net_device_ops netdev_ops = {
+    .ndo_init            = switch_init,
+
+    .ndo_open            = ifx_eth_open,
+    .ndo_stop            = ifx_eth_close,
+    .ndo_start_xmit      = ifx_start_xmit,
+    .ndo_do_ioctl        = ifx_eth_ioctl,
+    .ndo_get_stats       = ifx_get_stats,
+    .ndo_change_mtu      = ifx_change_mtu,
+    .ndo_set_mac_address = ifx_set_mac_address,
+    .ndo_tx_timeout      = ifx_tx_timeout,
+//    .ndo_set_rx_mode     = ifx_set_rx_mode,
+};
 
 /*--- #define PRINT_AR9_DEBUG(args...) printk(args) ---*/
 #define PRINT_AR9_DEBUG(args...) // leer
@@ -149,7 +163,7 @@ static int ifx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     IFX_switch_priv_t *priv = netdev_priv(dev);
     int dev_index = (!strcmp(dev->name, "eth0") ? 0 : 1);
     unsigned int  port_status;
-    
+
     cmd->supported = (SUPPORTED_Autoneg | SUPPORTED_TP);
     cmd->supported |= (SUPPORTED_100baseT_Half |    \
                     SUPPORTED_100baseT_Full |       \
@@ -157,8 +171,8 @@ static int ifx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
                     SUPPORTED_10baseT_Full |        \
                     SUPPORTED_1000baseT_Half |      \
                     SUPPORTED_1000baseT_Full |      \
-                    SUPPORTED_MII);    
-    
+                    SUPPORTED_MII);
+
     cmd->advertising = 0;
     if (priv->flags & IFX_FLAG_ADV_10HALF)
         cmd->advertising |= ADVERTISED_10baseT_Half;
@@ -171,10 +185,10 @@ static int ifx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     if (priv->flags & IFX_FLAG_ADV_1000HALF)
         cmd->advertising |= ADVERTISED_1000baseT_Half;
     if (priv->flags & IFX_FLAG_ADV_1000FULL)
-        cmd->advertising |= ADVERTISED_1000baseT_Full;  
-        
+        cmd->advertising |= ADVERTISED_1000baseT_Full;
+
     cmd->advertising |= ADVERTISED_Pause | ADVERTISED_Asym_Pause;
-    
+
     port_status = IFX_REG_R32(IFX_AR9_ETH_PS);
     switch( (port_status>> (1+(dev_index*0x8)) ) & 0x3) {
         case 0:
@@ -195,7 +209,7 @@ static int ifx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     else
         priv->full_duplex=DUPLEX_HALF;
     cmd->duplex = priv->full_duplex;
-    
+
     if ( (port_status >> (8*dev_index)) & 0x1 )
         cmd->reserved[0]=0x1;  /*link up bit:0*/
     else
@@ -209,7 +223,7 @@ static int ifx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     else
         cmd->phy_address = PHY0_ADDR;
     cmd->port = PORT_MII;
-    
+
     cmd->transceiver = (priv->flags & IFX_FLAG_INTERNAL_PHY) ? XCVR_INTERNAL : XCVR_EXTERNAL;
     return 0;
 }
@@ -220,7 +234,7 @@ static int ifx_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     IFX_switch_priv_t *priv = netdev_priv(dev);
     unsigned int  reg;
     int dev_index = (!strcmp(dev->name, "eth0") ? 0 : 1);
-    
+
     if (cmd->autoneg == AUTONEG_ENABLE) {
         /*TODO*/
         return 0;
@@ -241,7 +255,7 @@ static int ifx_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
         } else if(cmd->speed == SPEED_1000) {
             reg |= RGMII_CTL_SPD_1000_SET(dev_index);
             priv->flags |= IFX_FLAG_1000_BASE_T;
-        } 
+        }
         if (cmd->duplex == DUPLEX_FULL) {
             priv->flags |= IFX_FLAG_FULL_DUPLEX;
             reg |= RGMII_CTL_DUP_SET(dev_index, 1);
@@ -265,7 +279,7 @@ static int ifx_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 static int ifx_nway_reset(struct net_device *dev)
 {
      /*TODO*/
-#if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG 
+#if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG
 /*Reset GPHY, which is connected to extern GPHY chip*/
     int dev_index = (!strcmp(dev->name, "eth0") ? 0 : 1);
     if (dev_index) {
@@ -287,10 +301,12 @@ static const struct ethtool_ops ifx_ethtool_ops = {
         .set_settings           = ifx_set_settings,
         .nway_reset             = ifx_nway_reset,
         .get_link               = ethtool_op_get_link,
-/*--- XXX ---*/        /*--- .get_perm_addr          = ethtool_op_get_perm_addr, ---*/
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        .get_perm_addr          = ethtool_op_get_perm_addr,
+#endif
 };
 
+#ifndef MODULE
 /* Get the ether addr from u-boot */
 static int __init ethaddr_setup(char *line)
 {
@@ -313,13 +329,14 @@ static int __init ethaddr_setup(char *line)
     return 0;
 }
 __setup("ethaddr=", ethaddr_setup);
+#endif
 
 /** Turn On RX DMA channels */
 static void enable_dma_channel(void)
 {
     struct dma_device_info* dma_dev=g_dma_device;
     int i;
-    
+
     for(i=0; i<dma_dev->max_rx_chan_num; i++) {
         if ( (dma_dev->rx_chan[i])->control==IFX_DMA_CH_ON )
             dma_dev->rx_chan[i]->open(dma_dev->rx_chan[i]);
@@ -343,6 +360,10 @@ static int ifx_eth_open(struct net_device *dev)
     unsigned int reg_val;
     PRINT_AR9_DEBUG (KERN_ERR "[%s/%d] dev=%s\n", __FUNCTION__, __LINE__, dev->name);
 
+    if(index == 0) {
+        enable_dma_channel();
+    }
+    index++;
     if(strcmp(dev->name, "eth0") == 0) {
         reg_val = IFX_REG_R32(IFX_AR9_ETH_P0_CTL);
         reg_val &= ~(PX_CTL_FLD);
@@ -366,6 +387,7 @@ static int ifx_eth_open(struct net_device *dev)
     }
 
     if(!IS_ERR(&cpmac_ar9_open) && &cpmac_ar9_open) {
+        //hbl: cpmac_ar9_open(dev);
         cpmac_ar9_open();
     }
 
@@ -446,13 +468,13 @@ static void ifx_eth_rx(struct net_device *dev, int len,struct sk_buff* skb)
 }
 
 /**
-* This function is called in dma intr handler (DMA RCV_INT interrupt).
-* This function get the data from the DMA device. 
-*   if the packet is valid then it will send to upper layer based on  criteria.
-*       The switch CPU port PMAC status header is enabled, then remove the header and 
-*           look from which port the packet comes and send to relative network device.
-        if PMAC status header is not enabled, then send the packets eth0 interafce
-*/
+ * This function is called in dma intr handler (DMA RCV_INT interrupt).
+ * This function get the data from the DMA device.
+ * if the packet is valid then it will send to upper layer based on  criteria.
+ * The switch CPU port PMAC status header is enabled, then remove the header and
+ * look from which port the packet comes and send to relative network device.
+ * if PMAC status header is not enabled, then send the packets eth0 interafce
+ */
 static void switch_hw_receive(struct dma_device_info* dma_dev)
 {
     unsigned char* buf=NULL;
@@ -513,11 +535,11 @@ static void switch_hw_receive(struct dma_device_info* dma_dev)
         }
     } else
         dev= ifx_eth_dev[0];
-	    
+
     skb->dev = dev;
     ifx_eth_rx(dev,len,skb);
     return ;
-    
+
 rx_err_exit:
     if (skb)
         dev_kfree_skb_any(skb);
@@ -537,7 +559,7 @@ static void ifx_tx_timeout(struct net_device *dev)
     IFX_switch_priv_t *priv		= netdev_priv(dev);
     struct dma_device_info* dma_dev = g_dma_device;
     int i;
-    
+
     printk(KERN_ERR "%s: transmit timed out, disable the dma channel irq\n", dev->name);
     priv->stats.tx_errors++;
     for (i=0; i<dma_dev->num_tx_chan; i++) {
@@ -611,16 +633,16 @@ static int ifx_select_tx_chan (struct sk_buff *skb, struct net_device *dev)
 }
 
 /**
-* Transmit packet over DMA, which comes from the Tx Queue 
-* Note: Tx packet based on the interface queue.
-*       if packet comes from eth0, then sendout the packet over Tx DMA channel 0
-*       if packet comes from eth1, then sendout the packet over Tx DMA channel 1
-* refer the function "ifx_select_tx_chan" selection of dma channels
-* if switch CPU port PMAC status header is enabled, then set the status header 
-*   based on criteria and push the status header infront of header.
-* if head room is not availabe for status header(4-bytes), reallocate the head room 
-*   and push status header  infront of the header
-*/
+ * Transmit packet over DMA, which comes from the Tx Queue
+ * Note: Tx packet based on the interface queue.
+ *       if packet comes from eth0, then sendout the packet over Tx DMA channel 0
+ *       if packet comes from eth1, then sendout the packet over Tx DMA channel 1
+ * refer the function "ifx_select_tx_chan" selection of dma channels
+ * if switch CPU port PMAC status header is enabled, then set the status header
+ * based on criteria and push the status header infront of header.
+ * if head room is not availabe for status header(4-bytes), reallocate the head room
+ * and push status header  infront of the header
+ */
 static int ifx_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
     IFX_switch_priv_t *priv		= netdev_priv(dev);
@@ -641,7 +663,7 @@ static int ifx_start_xmit(struct sk_buff *skb, struct net_device *dev)
         memset((void *) &ig_pkt_hdr, 0, sizeof (ig_pkt_hdr));
         /*if DIRECT is set 1, then packet is directly forward to the physical port based on DPID (no learning),
 		if DIRECT is set 0, then switch will learn and decide forward the packet to which physical port*/
-		
+
 #ifdef CONFIG_SW_ROUTING_MODE
         ig_pkt_hdr.DIRECT= 1;
 #else
@@ -675,8 +697,8 @@ static int ifx_start_xmit(struct sk_buff *skb, struct net_device *dev)
             memcpy(skb->data, &ig_pkt_hdr, 4);
             len += 4;
         }
-    } 
-    
+    }
+
     data = skb->data;
     priv->skb = skb;
     dev->trans_start = jiffies;
@@ -684,7 +706,8 @@ static int ifx_start_xmit(struct sk_buff *skb, struct net_device *dev)
     dma_dev->current_tx_chan = ifx_select_tx_chan (skb, dev);
 
     if (dma_device_write(dma_dev, data, len, skb) != len ) {
-        dev_kfree_skb_any(skb);
+        if (skb)
+            dev_kfree_skb_any(skb);
         priv->stats.tx_errors++;
         priv->stats.tx_dropped++;
   /*      rc = NETDEV_TX_BUSY;  */
@@ -760,7 +783,7 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 			    IFX_REG_W32(reg_val, IFX_AR9_ETH_P0_CTL);
 			}
             break;
-            
+
         case ENABLE_DSCP_COS:
             if (dev_index) {
 			    reg_val = IFX_REG_R32(IFX_AR9_ETH_P1_CTL);
@@ -809,7 +832,7 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
             IFX_REG_W32(reg_val, IFX_AR9_ETH_DF_PORTMAP_REG);
             break;
         case DROP_MULTICAST_PACKETS:
-            reg_val = IFX_REG_R32(IFX_AR9_ETH_DF_PORTMAP_REG);
+             reg_val = IFX_REG_R32(IFX_AR9_ETH_DF_PORTMAP_REG);
             reg_val &= ~DF_PORTMAP_MP(dev_index);
             IFX_REG_W32(reg_val, IFX_AR9_ETH_DF_PORTMAP_REG);
             break;
@@ -831,16 +854,16 @@ out:
 * This function handle the DMA pseudo interrupts to handle the data packets Rx/Tx over DMA channels
 * It will handle the following interrupts
 *   RCV_INT: DMA receive the packet interrupt,So get from the PPE peripheral
-*   TX_BUF_FULL_INT: TX channel descriptors are not availabe, so, stop the transmission 
+*   TX_BUF_FULL_INT: TX channel descriptors are not availabe, so, stop the transmission
         and enable the Tx channel interrupt.
-*   TRANSMIT_CPT_INT: Tx channel descriptors are availabe and resume the transmission and 
+*   TRANSMIT_CPT_INT: Tx channel descriptors are availabe and resume the transmission and
         disable the Tx channel interrupt.
 */
 int sw_dma_intr_handler(struct dma_device_info* dma_dev,int status)
 {
     struct net_device* dev;
     int i;
-    
+
     switch(status) {
         case RCV_INT:
             switch_hw_receive(dma_dev);
@@ -870,7 +893,7 @@ int sw_dma_intr_handler(struct dma_device_info* dma_dev,int status)
 
 /**
 * Allocates the buffer for ethernet packet.
-* This function is invoke when DMA callback function to be called 
+* This function is invoke when DMA callback function to be called
 *   to allocate a new buffer for Rx packets.*/
 unsigned char* sw_dma_buffer_alloc(int len, int* byte_offset,void** opt)
 {
@@ -901,12 +924,12 @@ unsigned char* sw_dma_buffer_alloc(int len, int* byte_offset,void** opt)
 }
 
 /* Free skb buffer
-* This function frees a buffer previously allocated by the DMA buffer 
+* This function frees a buffer previously allocated by the DMA buffer
 *   alloc callback function. */
 int sw_dma_buffer_free(unsigned char* dataptr,void* opt)
 {
     struct sk_buff *skb=NULL;
-    
+
     if(opt==NULL){
         if(dataptr)
             kfree(dataptr);
@@ -915,11 +938,11 @@ int sw_dma_buffer_free(unsigned char* dataptr,void* opt)
         if(skb)
             dev_kfree_skb_any(skb);
     }
-    
+
     return IFX_SUCCESS;
 }
 
-#ifdef CONFIG_NAPI_ENABLED 
+#ifdef CONFIG_NAPI_ENABLED
 /** This function scheduled from upper layer when the NAPI is enabled*/
 static int switch_poll(struct napi_struct *napi, int budget)
 {
@@ -953,8 +976,8 @@ static void eth_activate_poll(struct dma_device_info* dma_dev)
     for(i=0; i < NUM_ETH_INF ; i++) {
         dev = ifx_eth_dev[i];
         priv = netdev_priv(dev);
-        if ( netif_rx_schedule_prep(dev, &priv->napi) ) {
-            __netif_rx_schedule(dev, &priv->napi);
+        if ( napi_schedule_prep(&priv->napi) ) {
+            __napi_schedule(&priv->napi);
             PRINT_AR9_DEBUG (KERN_ERR "[%s/%d] successful\n", __FUNCTION__, __LINE__);
         }
         else {
@@ -974,7 +997,7 @@ static void eth_inactivate_poll(struct dma_device_info* dma_dev)
         dev = ifx_eth_dev[i];
         priv = netdev_priv(dev);
         if(netif_running(dev) ) {
-            netif_rx_complete(dev, &priv->napi);
+            napi_complete(&priv->napi);
             success = 1;
             PRINT_AR9_DEBUG (KERN_ERR "[%s/%d] successful\n", __FUNCTION__, __LINE__);
         }
@@ -1024,28 +1047,28 @@ static int dma_setup_init(void)
     g_dma_device->tx_endianness_mode        = IFX_DMA_ENDIAN_TYPE3;
     g_dma_device->rx_endianness_mode        = IFX_DMA_ENDIAN_TYPE3;
     /*g_dma_device->port_packet_drop_enable   = IFX_DISABLE;*/
-    
+
     for (i = 0; i < g_dma_device->num_rx_chan; i++) {
         g_dma_device->rx_chan[i]->packet_size =  ETH_PKT_BUF_SIZE;
         g_dma_device->rx_chan[i]->control = IFX_DMA_CH_ON;
     }
     for (i = 0; i < g_dma_device->num_tx_chan; i++) {
-        /* TODO: Modify with application requirement 
+        /* TODO: Modify with application requirement
         * eth0 -->DMA Tx channel 0, eth1 --> DMA Tx channel 1
         */
-        if ( (i == 0) || (i == 1)) 
+        if ( (i == 0) || (i == 1))
             g_dma_device->tx_chan[i]->control = IFX_DMA_CH_ON;
         else
             g_dma_device->tx_chan[i]->control = IFX_DMA_CH_OFF;
     }
-#ifdef CONFIG_NAPI_ENABLED 
+#ifdef CONFIG_NAPI_ENABLED
     g_dma_device->activate_poll = eth_activate_poll;
     g_dma_device->inactivate_poll = eth_inactivate_poll;
 #endif
     ret = dma_device_register (g_dma_device);
     if ( ret != IFX_SUCCESS)
         printk(KERN_ERR "%s[%d]: Register with DMA core driver Failed!!!\n", __func__,__LINE__);
-        
+
     return ret;
 }
 
@@ -1055,42 +1078,45 @@ static int switch_init(struct net_device *dev)
     u64 retval=0;
     static int macVal=0;
     int i;
-    printk("%s up\n",dev->name);
-    dev->open            = ifx_eth_open;
-    dev->stop            = ifx_eth_close;
-    dev->hard_start_xmit = ifx_start_xmit;
-    dev->do_ioctl        = ifx_eth_ioctl;
-    dev->get_stats       = ifx_get_stats;
-    dev->change_mtu      = ifx_change_mtu;
-    dev->set_mac_address = ifx_set_mac_address;
-    dev->tx_timeout      = ifx_tx_timeout;
-    dev->watchdog_timeo  = IFX_TX_TIMEOUT;
-#ifdef CONFIG_NAPI_ENABLED 
-    //dev->poll            = switch_poll;
-    //dev->weight          = 64;
-#endif
+    /*printk("%s up\n",dev->name); */
+//    dev->open            = ifx_eth_open;
+//    dev->stop            = ifx_eth_close;
+//    dev->hard_start_xmit = ifx_start_xmit;
+//    dev->do_ioctl        = ifx_eth_ioctl;
+//    dev->get_stats       = ifx_get_stats;
+//    dev->change_mtu      = ifx_change_mtu;
+//    dev->set_mac_address = ifx_set_mac_address;
+//    dev->tx_timeout      = ifx_tx_timeout;
+//    dev->watchdog_timeo  = IFX_TX_TIMEOUT;
+//#ifdef CONFIG_NAPI_ENABLED
+//    dev->poll            = switch_poll;
+//    dev->weight          = 64;
+//#endif
     SET_ETHTOOL_OPS(dev, &ifx_ethtool_ops);
-    /*--- SET_MODULE_OWNER(dev); ---*/
 
-    /*read the mac address from the mac table and put them into the mac table.*/
-  	for (i = 0; i < 6; i++) {
-		retval +=my_ethaddr[i];
-	}
-	/* if ethaddr not set in u-boot, then use default one */
-	if (retval == 0) {
-	    dev->dev_addr[0] = 0x00;
-		dev->dev_addr[1] = 0x20;
-		dev->dev_addr[2] = 0xda;
-		dev->dev_addr[3] = 0x86;
-		dev->dev_addr[4] = 0x23;
-		dev->dev_addr[5] = 0x74 + macVal;
-	} else {
-	    for (i = 0; i < 6; i++) {
-	        dev->dev_addr[i] = my_ethaddr[i];
-	    }
-	    dev->dev_addr[5] += + macVal ;
-	}
-	macVal++;
+    for ( i = 0, retval = 0; i < 6; i++ )
+        retval += dev->dev_addr[i];
+    if ( retval == 0 ) {
+        /*read the mac address from the mac table and put them into the mac table.*/
+      	for (i = 0; i < 6; i++) {
+    		retval +=my_ethaddr[i];
+    	}
+    	/* if ethaddr not set in u-boot, then use default one */
+    	if (retval == 0) {
+    	    dev->dev_addr[0] = 0x00;
+    		dev->dev_addr[1] = 0x20;
+    		dev->dev_addr[2] = 0xda;
+    		dev->dev_addr[3] = 0x86;
+    		dev->dev_addr[4] = 0x23;
+    		dev->dev_addr[5] = 0x74 + macVal;
+    	} else {
+    	    for (i = 0; i < 6; i++) {
+    	        dev->dev_addr[i] = my_ethaddr[i];
+    	    }
+    	    dev->dev_addr[5] += + macVal ;
+    	}
+    	macVal++;
+    }
     return 0;
 }
 
@@ -1108,7 +1134,7 @@ static int eth_proc_version(IFX_char_t *buf, IFX_char_t **start, off_t offset,
     /* No sanity check cos length is smaller than one page */
     len += eth_drv_ver(buf + len);
     *eof = 1;
-    return len;    
+    return len;
 }
 
 /** create proc for debug  info, ifx_eth_module_init */
@@ -1128,7 +1154,7 @@ static int eth_proc_create(void)
 /** remove of the proc entries, ifx_eth_module_exit */
 static void eth_proc_delete(void)
 {
-    
+
     remove_proc_entry("version", ifx_eth_dir);
     remove_proc_entry("driver/ifx_eth",  NULL);
 }
@@ -1158,7 +1184,7 @@ int ifx_eth_module_init (void)
             err = -ENOMEM;
             goto err_out_free_res;
         }
-        ifx_eth_dev[i]->init=switch_init;
+        ifx_eth_dev[i]->netdev_ops = &netdev_ops;
         priv = netdev_priv(ifx_eth_dev[i]);
         priv->owner = ifx_eth_dev[i];
         priv->phy_addr = 0x00;
@@ -1170,7 +1196,7 @@ int ifx_eth_module_init (void)
                         | IFX_FLAG_ADV_1000HALF     \
                         | IFX_FLAG_ADV_1000FULL)    \
                         ;
-        /* By default, auto-negotiate PAUSE. */
+    /* By default, auto-negotiate PAUSE. */
         priv->flags |= IFX_FLAG_PAUSE_AUTO;
         spin_lock_init(&priv->lock);
         priv->napi.state = 0;
@@ -1188,10 +1214,10 @@ int ifx_eth_module_init (void)
         g_pmac_dma = 1;
     if (reg  & PMAC_HD_CTL_RXSH )
         g_dma_pmac = 1;
-    
-    if (eth_proc_create() == IFX_ERROR ) 
+
+    if (eth_proc_create() == IFX_ERROR )
         goto err_out_free_res;
-    /* Print the driver version info */                      
+    /* Print the driver version info */
     eth_drv_ver(ver_str);
     printk(KERN_INFO "%s", ver_str);
     return  0;
@@ -1207,10 +1233,10 @@ err_out_free_res:
 }
 
 
-/** 
-* 3 port ethernet module cleanup
-* Unregister with dma core driver and also network devices
-*/
+/**
+ * 3 port ethernet module cleanup
+ * Unregister with dma core driver and also network devices
+ */
 void  ifx_eth_module_exit (void) 
 {
     int i;
@@ -1218,13 +1244,13 @@ void  ifx_eth_module_exit (void)
     /* Un init of the GPIO's and free_irq*/
     ar9_3port_sw_hw_uninit();
 #endif /* CONFIG_AR9*/
-    /*Unregister with DMA core driver */
-    dma_setup_uninit();
     /* unregister the network devices */
     for (i=0; i< NUM_ETH_INF ; i++) {
         unregister_netdev(ifx_eth_dev[i]);
         free_netdev(ifx_eth_dev[i]);
     }
+    /*Unregister with DMA core driver */
+    dma_setup_uninit();
     /** remove of the proc entries */
     eth_proc_delete();
 }

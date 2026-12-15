@@ -51,6 +51,7 @@
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
 #define MACH_GROUP_IFX MACH_GROUP_DANUBE
+#define MACH_TYPE_IFX  MACH_DANUBE
 
 
 /***********************************************************************/

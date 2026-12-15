@@ -1,1 +1,0 @@
-cmd_net/sched/sch_cbq.ko := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7390/archiv/tmp-Fritz_Box_7390-gcc_x86_64/usr/bin/mips-linux-ld -r  -m elf32btsmip  --build-id -o net/sched/sch_cbq.ko net/sched/sch_cbq.o net/sched/sch_cbq.mod.o

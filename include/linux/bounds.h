@@ -7,7 +7,7 @@
  *
  */
 
-#define NR_PAGEFLAGS 20 /* __NR_PAGEFLAGS	 # */
+#define NR_PAGEFLAGS 23 /* __NR_PAGEFLAGS	 # */
 #define MAX_NR_ZONES 2 /* __MAX_NR_ZONES	 # */
 
 #endif

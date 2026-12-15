@@ -1,3 +1,0 @@
-kernel/drivers/block/loop.ko
-kernel/drivers/block/nbd.ko
-kernel/drivers/block/compcache/ramzswap.ko

@@ -2,7 +2,7 @@
  * Copyright (c) 2002-2005 Atheros Communications, Inc.
  * All rights reserved.
  *
- * $Id: //depot/sw/releases/7.3_AP/linux/drivers/net/ag7240/tools/ethreg.c#2 $
+ * $Id: //depot/sw/releases/Sagittarius_9.1.0/linux/drivers/net/ag7240/tools/ethreg.c#1 $
  */
 
 #include <stdio.h>

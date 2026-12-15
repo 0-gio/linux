@@ -52,9 +52,11 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 {
 	union mips16_instruction insn;
 
+#ifdef __BIG_ENDIAN
     short offset, rx, ry;
     unsigned char *base, *val;
     unsigned int dest = 0;
+#endif
 
 	regs->regs[0] = 0;
 

@@ -1,0 +1,1 @@
+cmd_arch/mips/pci/ifxmips_pci_drv.o := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7322-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o arch/mips/pci/ifxmips_pci_drv.o arch/mips/pci/ifxmips_pci_ops.o arch/mips/pci/ifxmips_pci.o arch/mips/pci/ifxmips_pci_pm.o 

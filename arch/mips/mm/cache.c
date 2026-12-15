@@ -13,12 +13,14 @@
 #include <linux/linkage.h>
 #include <linux/module.h>
 #include <linux/sched.h>
+#include <linux/syscalls.h>
 #include <linux/mm.h>
 
 #include <asm/cacheflush.h>
 #include <asm/processor.h>
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
+#include <asm/avm_cache.h>
 
 /* Cache operations. */
 void (*flush_cache_all)(void);
@@ -60,8 +62,8 @@ EXPORT_SYMBOL(_dma_cache_inv);
  * We could optimize the case where the cache argument is not BCACHE but
  * that seems very atypical use ...
  */
-asmlinkage int sys_cacheflush(unsigned long addr,
-	unsigned long bytes, unsigned int cache)
+SYSCALL_DEFINE3(cacheflush, unsigned long, addr, unsigned long, bytes,
+	unsigned int, cache)
 {
 	if (bytes == 0)
 		return 0;
@@ -158,6 +160,8 @@ static inline void setup_protection_map(void)
 
 void __devinit cpu_cache_init(void)
 {
+    avm_cache_set_coherency();
+
 	if (cpu_has_3k_cache) {
 		extern void __weak r3k_cache_init(void);
 
@@ -189,6 +193,12 @@ void __devinit cpu_cache_init(void)
 		extern void __weak tx39_cache_init(void);
 
 		tx39_cache_init();
+	}
+
+	if (cpu_has_octeon_cache) {
+		extern void __weak octeon_cache_init(void);
+
+		octeon_cache_init();
 	}
 
 	setup_protection_map();

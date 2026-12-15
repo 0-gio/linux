@@ -23,6 +23,7 @@
 
 
 
+#include <linux/version.h>
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -42,6 +43,7 @@
 #include <ifx_regs.h>
 #include <common_routines.h>
 #include <ifx_gpio.h>
+#include <ifx_si.h>
 #include "ifxmips_interrupt.h"
 #if defined(CONFIG_AR9)
     #include "../ar9/ar9_interrupt_table.h"
@@ -414,9 +416,11 @@ inline int ifx_irq_to_eiu(u32 irq)
         IFX_EIU_IR0,
         IFX_EIU_IR1,
         IFX_EIU_IR2,
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
         IFX_EIU_IR3,
         IFX_EIU_IR4,
+#endif
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
         IFX_EIU_IR5,
 #endif
     };
@@ -457,6 +461,7 @@ inline unsigned int bsp_eiu_startup_irq(u32 irq)
     /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
     i = ifx_irq_to_eiu(irq);
     if ( i >= 0 ) {
+    /*--- if ( bsp_eiu_icu_p->eiu_inen == 0 && (i = ifx_irq_to_eiu(irq)) >= 0 ) { ---*/
         spin_lock_irqsave(&g_icu_lock, sys_flags);
         if ( bsp_eiu_icu_p->eiu_inen == 0 ) {
             if ( ifx_gpio_register(IFX_GPIO_MODULE_EXIN) != IFX_SUCCESS )
@@ -537,6 +542,115 @@ int bsp_settype(unsigned int irq, unsigned int flow_type) {
     }
     return 0;
 }
+
+/* Serial In Interrupt */
+static inline unsigned int ifx_irq_to_si(u32 irq)
+{
+    return irq - INT_NUM_SI_EIU_IR0;
+}
+
+static inline void bsp_si_mask_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    IFX_ICU_PRINT("irq: %d\n", irq);
+    ifx_si_irq_enable(ifx_irq_to_si(irq), 0);
+    if ( ifx_si_irq_ier() == 0 )
+        bsp_mask_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+static inline void bsp_si_ack_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    bsp_ack_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+/* irq_hwmask is used by the following irq on IFX platforms:
+ * 0x8000 : MIPS_CPU_TIMER_IRQ
+ * 0x4000 : MIPS_CPU_CPUCTR_IRQ
+ * 0x0200 : MIPS_CPU_IPI_IRQ (smtc.c)
+ * 0x0100 : MIPS_CPU_RTLX_IRQ (rtlx.c)
+ */
+void bsp_si_mask_and_ack_irq(u32 irq)
+{
+    bsp_si_mask_irq(irq);
+    //  for both indirect & direct interrupt
+    //  clear of IM_ISR is done in both ack and unmask (enable) irq
+    //  double clear of IM_ISR before IRQ unmasked does no harm
+    //  for direct interrupt
+    //  acknowledge to peripheral is done while IM_IOSR turning into 1
+    //  it means before MIPS handle interrupt, acknowledge is done
+    //  for indirect interrupt
+    //  acknowledge is done by IRQ handle routine
+    //  clear of IM_ISR is done just before leaving interrupt service routine
+    bsp_si_ack_irq(irq);
+#ifdef CONFIG_MIPS_MT_SMTC
+    if ( (irq_hwmask[irq] & ST0_IM) )
+        set_c0_status(irq_hwmask[irq] & ST0_IM);
+#endif /* CONFIG_MIPS_MT_SMTC */
+}
+
+static inline void bsp_si_unmask_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    unsigned int ier;
+
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    IFX_ICU_PRINT("irq: %d\n", irq);
+    ier = ifx_si_irq_ier();
+    ifx_si_irq_enable(ifx_irq_to_si(irq), 1);
+    if ( ier == 0 )
+        bsp_unmask_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+static void bsp_si_end_irq(u32 irq)
+{
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    if ( !(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)) )
+        bsp_si_unmask_irq(irq);
+}
+
+static int bsp_si_settype(unsigned int irq, unsigned int flow_type)
+{
+#ifdef CONFIG_IFX_SI
+    int bit;
+
+    bit = ifx_irq_to_si(irq);
+    if ( bit >= 16 ) {
+        printk(KERN_ERR "[%s %d]: Invalid irq %d\n", __func__, __LINE__, irq);
+        return -EINVAL;
+    }
+
+    switch (flow_type) {
+        case IRQF_TRIGGER_NONE:
+            printk(KERN_ERR "[%s %d]: Assuming IRQ%d level triggered and EIU registers are already configured!\n", __func__, __LINE__, irq);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        case IRQF_TRIGGER_HIGH:
+            ifx_si_irq_active_high(bit, 1);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        case IRQF_TRIGGER_LOW:
+            ifx_si_irq_active_high(bit, 0);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        default:
+            printk(KERN_ERR "[%s %d]: Invalid irq %d trigger type %d\n", __func__, __LINE__, irq, flow_type);
+            ifx_si_irq_active_high(bit, 1);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+    }
+
+    return 0;
+#else
+    return -EIO;
+#endif
+}
+/* Serial In Interrupt End */
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -747,7 +861,8 @@ inline int retrigger_mips_timer_irq(u32 irq)
 }
 
 /* End of Time Interrupt functions */
-struct irq_chip bsp_timer_irq_type = {
+
+static struct irq_chip bsp_timer_irq_type = {
     .name     = "TIMER",
     .startup  = NULL,
     .shutdown = NULL,
@@ -785,7 +900,7 @@ static struct irq_chip bsp_irq_type = {
 };
 
 static struct irq_chip bsp_eiu_irq_type = {
-    .name       = "EIC",
+    .name       = "IFX_EIC",
     .set_type   = bsp_eiu_settype,
     .startup    = bsp_eiu_startup_irq,
     .shutdown   = bsp_eiu_shutdown_irq,
@@ -803,6 +918,19 @@ static struct irq_chip bsp_eiu_irq_type = {
 #endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
 };
 
+static struct irq_chip bsp_si_irq_type = {
+    .name       = "IFX_SI",
+    .set_type   = bsp_si_settype,
+    .ack        = bsp_si_ack_irq,
+    .mask       = bsp_si_mask_irq,
+    .mask_ack   = bsp_si_mask_and_ack_irq,
+    .unmask     = bsp_si_unmask_irq,
+    .eoi        = bsp_si_unmask_irq,
+    .end        = bsp_si_end_irq,
+#ifdef CONFIG_MIPS_MT_SMTC_IRQAFF
+    .set_affinity   = plat_set_irq_affinity,
+#endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
+};
 
 static irqreturn_t perf_irq_handle(int irq, void *dev_id);
 static struct irqaction perfirq = {
@@ -823,6 +951,21 @@ inline void ifx_enable_perf_counter(void)
 #endif
 }
 
+
+#ifdef CONFIG_IFX_SI
+  #define IFX_DO_IRQ_DISPATCH(__irq)  do                    \
+  {                                                         \
+    if ( __irq == IFX_SI_EIU_IR ) {                         \
+        si_eiu_irqdispatch();                               \
+    } else                                                  \
+        do_IRQ((int)__irq);                                 \
+  } while ( 0 )
+#else
+  #define IFX_DO_IRQ_DISPATCH(__irq)  do                    \
+  {                                                         \
+    do_IRQ((int)__irq);                                     \
+  } while ( 0 )
+#endif
 
 //  to make sure this function is really "inline"ed
 //  I use macro rather than inline function
@@ -1039,17 +1182,23 @@ extern int pci_bus_error_flag;
 
 int bus_error_handler(struct pt_regs *regs, int is_fixup)
 {
-#ifdef CONFIG_IFX_PCI
-    if ( pci_bus_error_flag ) {
-        return MIPS_BE_DISCARD;
-    }
-#endif
-    printk(KERN_INFO "Bus Error!\n");
+/*--- #ifdef CONFIG_IFX_PCI ---*/
+    /*--- if ( pci_bus_error_flag ) { ---*/
+        /*--- return MIPS_BE_DISCARD; ---*/
+    /*--- } ---*/
+/*--- #endif ---*/
     if (is_fixup) {
+        printk(KERN_INFO "Fixed Bus Error!\n");
         return MIPS_BE_FIXUP;
-    }
-    else {
+    } else {
+#ifdef CONFIG_IFX_PCI
+        printk(KERN_ERR "[%s] addr=0x%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, regs->cp0_epc);
+        printk(KERN_INFO "Ignored Bus Error!\n");
+        return MIPS_BE_DISCARD;
+#else
+        printk(KERN_INFO "Fatal Bus Error!\n");
         return MIPS_BE_FATAL;
+#endif
     }
 }
 
@@ -1243,9 +1392,14 @@ void __init arch_init_irq(void)
     board_be_handler = &bus_error_handler;
 
 #ifdef CONFIG_MIPS_MT
-    /*--- if ( !cpu_has_veic ) { ---*/
-    /*--- mips_cpu_irq_init(); ---*/
-    /*--- } ---*/
+    if ( !cpu_has_veic ) {
+  // hbl: War bei uns alles auskommentiert...
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        //mips_cpu_irq_init(MIPSCPU_INT_BASE);
+  #else
+        //mips_cpu_irq_init();
+  #endif
+    }
 #endif
 
     /* mask all interrupt sources */
@@ -1309,6 +1463,9 @@ void __init arch_init_irq(void)
 #endif
         else
             set_irq_chip_and_handler(i, &bsp_irq_type, handle_level_irq);
+    }
+    for ( i = INT_NUM_SI_EIU_IR0; i <= INT_NUM_SI_EIU_IR15; i++ ) {
+        set_irq_chip_and_handler(i, &bsp_si_irq_type, handle_level_irq);
     }
     /* This entry is for timer interrupt */
     /* /proc/irq/ needs irq_desc[].handler to create an entry for every interrupt */
@@ -1375,6 +1532,10 @@ unsigned int get_c0_compare_int(void) {
     return MIPS_CPU_TIMER_IRQ;  /*--- Kapitel 4.6.7 Global Interrupt Status ---*/
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_MT_SMP) ---*/
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+  int __cpuinitdata gic_present = 0;
+#endif
 
 
 

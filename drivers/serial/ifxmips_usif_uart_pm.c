@@ -51,10 +51,10 @@
 #include <asm/system.h>
 
 /* Project header */
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_regs.h>
-#include <asm/ifx/common_routines.h>
-#include <asm/ifx/ifx_pmcu.h>
+#include <ifx_types.h>
+#include <ifx_regs.h>
+#include <common_routines.h>
+#include <ifx_pmcu.h>
 #include "ifxmips_usif_uart.h"
 
 /** 

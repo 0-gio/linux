@@ -1,5 +1,5 @@
 /*
- * Definitions for AVM packet acceleration
+ *     Definitions for AVM packet acceleration
  *
  * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
  * All rights reserved.
@@ -244,11 +244,20 @@ int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
  *     0: hw info set
  *    <0: pid not registered
  */
+
+#ifdef CONFIG_IFX_PPA
+#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
+#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
+#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
+#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
+#endif
+
 #define AVM_PA_HWINFO_HAS_ATMVCC
 struct avm_pa_pid_hwinfo {
    void *atmvcc; /* points to struct atm_vcc for ATM */
-#ifdef CONFIG_IFX_PA
-   int if_id;
+#ifdef CONFIG_IFX_PPA
+   int mac_nr;
+   int flags;
 #endif
 };
 

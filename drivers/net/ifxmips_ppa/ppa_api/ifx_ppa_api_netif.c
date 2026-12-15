@@ -414,7 +414,7 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
     int32_t dslwan_qid;
     PPA_IFNAME underlying_ifname[PPA_IF_NAME_SIZE];
     uint32_t vid[2];
-    struct phys_port_info *p_phys_port;
+    struct phys_port_info *p_phys_port = NULL;
     #define DEFAULT_OUTER_VLAN_ID 0x81000000
     PPA_NETIF *tmp_vlan_netif[2]={NULL};
 

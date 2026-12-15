@@ -15,6 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #if !defined(TANTOS_H)
 #define TANTOS_H
 
@@ -90,19 +91,6 @@ typedef struct {
     } port[TANTOS_MAX_PORTS];
 } tantos_ports_struct;
 extern tantos_ports_struct *tantos_ports;
-
-/*--- typedef struct { ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short VID : 12; ---*/
-        /*--- unsigned short VP  :  3; ---*/
-        /*--- unsigned short VV  :  1; ---*/
-    /*--- } VFL; ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short M   : 7; ---*/
-        /*--- unsigned short TM  : 7; ---*/
-        /*--- unsigned short FID : 2; ---*/
-    /*--- } VFH; ---*/
-/*--- } tantos_vlan_filter; ---*/
 
 typedef struct {
     union {
