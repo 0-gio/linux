@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * u_uac2.h
  *
@@ -7,7 +6,11 @@
  * Copyright (c) 2014 Samsung Electronics Co., Ltd.
  *		http://www.samsung.com
  *
- * Author: Andrzej Pietrasiewicz <andrzejtp2010@gmail.com>
+ * Author: Andrzej Pietrasiewicz <andrzej.p@samsung.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #ifndef U_UAC2_H
@@ -21,17 +24,6 @@
 #define UAC2_DEF_CCHMASK 0x3
 #define UAC2_DEF_CSRATE 64000
 #define UAC2_DEF_CSSIZE 2
-#define UAC2_DEF_CSYNC		USB_ENDPOINT_SYNC_ASYNC
-
-#define UAC2_DEF_MUTE_PRESENT	1
-#define UAC2_DEF_VOLUME_PRESENT 1
-#define UAC2_DEF_MIN_DB		(-100*256)	/* -100 dB */
-#define UAC2_DEF_MAX_DB		0		/* 0 dB */
-#define UAC2_DEF_RES_DB		(1*256)		/* 1 dB */
-
-#define UAC2_DEF_REQ_NUM 2
-#define UAC2_DEF_FB_MAX 5
-#define UAC2_DEF_INT_REQ_NUM	10
 
 struct f_uac2_opts {
 	struct usb_function_instance	func_inst;
@@ -41,23 +33,7 @@ struct f_uac2_opts {
 	int				c_chmask;
 	int				c_srate;
 	int				c_ssize;
-	int				c_sync;
-
-	bool			p_mute_present;
-	bool			p_volume_present;
-	s16				p_volume_min;
-	s16				p_volume_max;
-	s16				p_volume_res;
-
-	bool			c_mute_present;
-	bool			c_volume_present;
-	s16				c_volume_min;
-	s16				c_volume_max;
-	s16				c_volume_res;
-
-	int				req_number;
-	int				fb_max;
-	bool			bound;
+	bool				bound;
 
 	struct mutex			lock;
 	int				refcnt;

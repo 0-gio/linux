@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 /*******************************************************************************
  *
  * Module Name: nsxfobj - Public interfaces to the ACPI subsystem
@@ -6,68 +5,51 @@
  *
  ******************************************************************************/
 
+/*
+ * Copyright (C) 2000 - 2015, Intel Corp.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions, and the following disclaimer,
+ *    without modification.
+ * 2. Redistributions in binary form must reproduce at minimum a disclaimer
+ *    substantially similar to the "NO WARRANTY" disclaimer below
+ *    ("Disclaimer") and any redistribution must be conditioned upon
+ *    including a substantially similar Disclaimer requirement for further
+ *    binary redistribution.
+ * 3. Neither the names of the above-listed copyright holders nor the names
+ *    of any contributors may be used to endorse or promote products derived
+ *    from this software without specific prior written permission.
+ *
+ * Alternatively, this software may be distributed under the terms of the
+ * GNU General Public License ("GPL") version 2 as published by the Free
+ * Software Foundation.
+ *
+ * NO WARRANTY
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+ * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGES.
+ */
+
 #define EXPORT_ACPI_INTERFACES
 
 #include <acpi/acpi.h>
 #include "accommon.h"
 #include "acnamesp.h"
-#include "amlcode.h"
 
 #define _COMPONENT          ACPI_NAMESPACE
 ACPI_MODULE_NAME("nsxfobj")
-
-/*
- * This table maps the various Attrib protocols to the byte transfer
- * length. Used for the generic serial bus.
- */
-#define ACPI_INVALID_PROTOCOL_ID        0x80
-#define ACPI_MAX_PROTOCOL_ID            0x0F
-const u8 acpi_protocol_lengths[] = {
-	ACPI_INVALID_PROTOCOL_ID,	/* 0 - reserved */
-	ACPI_INVALID_PROTOCOL_ID,	/* 1 - reserved */
-	0x00,			/* 2 - ATTRIB_QUICK */
-	ACPI_INVALID_PROTOCOL_ID,	/* 3 - reserved */
-	0x01,			/* 4 - ATTRIB_SEND_RECEIVE */
-	ACPI_INVALID_PROTOCOL_ID,	/* 5 - reserved */
-	0x01,			/* 6 - ATTRIB_BYTE */
-	ACPI_INVALID_PROTOCOL_ID,	/* 7 - reserved */
-	0x02,			/* 8 - ATTRIB_WORD */
-	ACPI_INVALID_PROTOCOL_ID,	/* 9 - reserved */
-	0xFF,			/* A - ATTRIB_BLOCK  */
-	0xFF,			/* B - ATTRIB_BYTES */
-	0x02,			/* C - ATTRIB_PROCESS_CALL */
-	0xFF,			/* D - ATTRIB_BLOCK_PROCESS_CALL */
-	0xFF,			/* E - ATTRIB_RAW_BYTES */
-	0xFF			/* F - ATTRIB_RAW_PROCESS_BYTES */
-};
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_get_serial_access_length
- *
- * PARAMETERS:  accessor_type   - The type of the protocol indicated by region
- *                                field access attributes
- *              access_length   - The access length of the region field
- *
- * RETURN:      Decoded access length
- *
- * DESCRIPTION: This routine returns the length of the generic_serial_bus
- *              protocol bytes
- *
- ******************************************************************************/
-u32 acpi_get_serial_access_length(u32 accessor_type, u32 access_length)
-{
-    if ((accessor_type > ACPI_MAX_PROTOCOL_ID) ||
-        (acpi_protocol_lengths[accessor_type] == ACPI_INVALID_PROTOCOL_ID))
-    {
-        ACPI_ERROR((AE_INFO, "Invalid Field/AccessAs protocol ID: 0x%4.4X",
-                    accessor_type));
-        return (ACPI_MAX_GSBUS_BUFFER_SIZE);
-    }
-
-    return (acpi_protocol_lengths[accessor_type]);
-}
-ACPI_EXPORT_SYMBOL(acpi_get_serial_access_length);
 
 /*******************************************************************************
  *
@@ -78,11 +60,10 @@ ACPI_EXPORT_SYMBOL(acpi_get_serial_access_length);
  *
  * RETURN:      Status
  *
- * DESCRIPTION: This routine returns the type associated with a particular
- *              handle
+ * DESCRIPTION: This routine returns the type associatd with a particular handle
  *
  ******************************************************************************/
-acpi_status acpi_get_type(acpi_handle handle, acpi_object_type *ret_type)
+acpi_status acpi_get_type(acpi_handle handle, acpi_object_type * ret_type)
 {
 	struct acpi_namespace_node *node;
 	acpi_status status;
@@ -93,8 +74,10 @@ acpi_status acpi_get_type(acpi_handle handle, acpi_object_type *ret_type)
 		return (AE_BAD_PARAMETER);
 	}
 
-	/* Special case for the predefined Root Node (return type ANY) */
-
+	/*
+	 * Special case for the predefined Root Node
+	 * (return type ANY)
+	 */
 	if (handle == ACPI_ROOT_OBJECT) {
 		*ret_type = ACPI_TYPE_ANY;
 		return (AE_OK);
@@ -134,7 +117,7 @@ ACPI_EXPORT_SYMBOL(acpi_get_type)
  *              Handle.
  *
  ******************************************************************************/
-acpi_status acpi_get_parent(acpi_handle handle, acpi_handle *ret_handle)
+acpi_status acpi_get_parent(acpi_handle handle, acpi_handle * ret_handle)
 {
 	struct acpi_namespace_node *node;
 	struct acpi_namespace_node *parent_node;
@@ -202,7 +185,7 @@ ACPI_EXPORT_SYMBOL(acpi_get_parent)
 acpi_status
 acpi_get_next_object(acpi_object_type type,
 		     acpi_handle parent,
-		     acpi_handle child, acpi_handle *ret_handle)
+		     acpi_handle child, acpi_handle * ret_handle)
 {
 	acpi_status status;
 	struct acpi_namespace_node *node;

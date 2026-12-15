@@ -1,12 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/err.h>
 #include <linux/of.h>
 #include <linux/io.h>
 #include <linux/delay.h>
-#include <linux/usb/otg.h>
-#include "phy-am335x-control.h"
+#include "am35x-phy-control.h"
 
 struct am335x_control_usb {
 	struct device *dev;
@@ -60,8 +58,7 @@ static void am335x_phy_wkup(struct  phy_control *phy_ctrl, u32 id, bool on)
 	spin_unlock(&usb_ctrl->lock);
 }
 
-static void am335x_phy_power(struct phy_control *phy_ctrl, u32 id,
-				enum usb_dr_mode dr_mode, bool on)
+static void am335x_phy_power(struct phy_control *phy_ctrl, u32 id, bool on)
 {
 	struct am335x_control_usb *usb_ctrl;
 	u32 val;
@@ -83,14 +80,8 @@ static void am335x_phy_power(struct phy_control *phy_ctrl, u32 id,
 
 	val = readl(usb_ctrl->phy_reg + reg);
 	if (on) {
-		if (dr_mode == USB_DR_MODE_HOST) {
-			val &= ~(USBPHY_CM_PWRDN | USBPHY_OTG_PWRDN |
-					USBPHY_OTGVDET_EN);
-			val |= USBPHY_OTGSESSEND_EN;
-		} else {
-			val &= ~(USBPHY_CM_PWRDN | USBPHY_OTG_PWRDN);
-			val |= USBPHY_OTGVDET_EN | USBPHY_OTGSESSEND_EN;
-		}
+		val &= ~(USBPHY_CM_PWRDN | USBPHY_OTG_PWRDN);
+		val |= USBPHY_OTGVDET_EN | USBPHY_OTGSESSEND_EN;
 	} else {
 		val |= USBPHY_CM_PWRDN | USBPHY_OTG_PWRDN;
 	}
@@ -118,9 +109,9 @@ static const struct of_device_id omap_control_usb_id_table[] = {
 MODULE_DEVICE_TABLE(of, omap_control_usb_id_table);
 
 static struct platform_driver am335x_control_driver;
-static int match(struct device *dev, const void *data)
+static int match(struct device *dev, void *data)
 {
-	const struct device_node *node = (const struct device_node *)data;
+	struct device_node *node = (struct device_node *)data;
 	return dev->of_node == node &&
 		dev->driver == &am335x_control_driver.driver;
 }
@@ -149,6 +140,7 @@ EXPORT_SYMBOL_GPL(am335x_get_phy_control);
 
 static int am335x_control_usb_probe(struct platform_device *pdev)
 {
+	struct resource	*res;
 	struct am335x_control_usb *ctrl_usb;
 	const struct of_device_id *of_id;
 	const struct phy_control *phy_ctrl;
@@ -165,11 +157,13 @@ static int am335x_control_usb_probe(struct platform_device *pdev)
 
 	ctrl_usb->dev = &pdev->dev;
 
-	ctrl_usb->phy_reg = devm_platform_ioremap_resource_byname(pdev, "phy_ctrl");
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "phy_ctrl");
+	ctrl_usb->phy_reg = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(ctrl_usb->phy_reg))
 		return PTR_ERR(ctrl_usb->phy_reg);
 
-	ctrl_usb->wkup = devm_platform_ioremap_resource_byname(pdev, "wakeup");
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "wakeup");
+	ctrl_usb->wkup = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(ctrl_usb->wkup))
 		return PTR_ERR(ctrl_usb->wkup);
 

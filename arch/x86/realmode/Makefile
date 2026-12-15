@@ -6,11 +6,7 @@
 # for more details.
 #
 #
-
-# Sanitizer runtimes are unavailable and cannot be linked here.
-KASAN_SANITIZE			:= n
-KCSAN_SANITIZE			:= n
-
+KASAN_SANITIZE := n
 subdir- := rm
 
 obj-y += init.o
