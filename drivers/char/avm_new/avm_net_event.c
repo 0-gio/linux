@@ -340,8 +340,14 @@ update_cache_for_dev(struct net_device *dev)
 	if (!cache_entry)
 		return NULL;
 
+	if (dev->ethtool_ops->begin && dev->ethtool_ops->begin(dev) < 0)
+		return NULL;
+
 	dev->ethtool_ops->get_settings(dev, &ecmd);
-	cache_entry->link_state = dev->ethtool_ops->get_link(dev);
+	cache_entry->link_state = netif_running(dev) &&
+				  dev->ethtool_ops->get_link(dev);
+	if (dev->ethtool_ops->complete)
+		dev->ethtool_ops->complete(dev);
 
 #if defined(CONFIG_AVM_EVENT)
 	/*
