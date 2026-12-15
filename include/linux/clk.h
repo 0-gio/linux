@@ -95,7 +95,7 @@ int clk_notifier_unregister(struct clk *clk, struct notifier_block *nb);
 #ifdef CONFIG_HAVE_CLK_PREPARE
 int clk_prepare(struct clk *clk);
 #else
-static inline int clk_prepare(struct clk *clk)
+static inline int clk_prepare(struct clk *clk __maybe_unused)
 {
 	might_sleep();
 	return 0;
@@ -114,7 +114,7 @@ static inline int clk_prepare(struct clk *clk)
 #ifdef CONFIG_HAVE_CLK_PREPARE
 void clk_unprepare(struct clk *clk);
 #else
-static inline void clk_unprepare(struct clk *clk)
+static inline void clk_unprepare(struct clk *clk __maybe_unused)
 {
 	might_sleep();
 }
@@ -369,15 +369,16 @@ struct clk *of_clk_get(struct device_node *np, int index);
 struct clk *of_clk_get_by_name(struct device_node *np, const char *name);
 struct clk *of_clk_get_from_provider(struct of_phandle_args *clkspec);
 #else
-static inline struct clk *of_clk_get(struct device_node *np, int index)
+static inline struct clk *of_clk_get(struct device_node *np __maybe_unused, int index __maybe_unused)
 {
 	return ERR_PTR(-ENOENT);
 }
-static inline struct clk *of_clk_get_by_name(struct device_node *np,
-					     const char *name)
+static inline struct clk *of_clk_get_by_name(struct device_node *np __maybe_unused, const char *name __maybe_unused)
 {
 	return ERR_PTR(-ENOENT);
 }
 #endif
+
+struct clk *__clk_lookup(const char *name);
 
 #endif
