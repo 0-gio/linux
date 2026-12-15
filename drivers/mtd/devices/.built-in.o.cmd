@@ -1,1 +1,1 @@
-cmd_drivers/mtd/devices/built-in.o :=  rm -f drivers/mtd/devices/built-in.o; /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ar rcs drivers/mtd/devices/built-in.o
+cmd_drivers/mtd/devices/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/mtd/devices/built-in.o drivers/mtd/devices/block2mtd.o 

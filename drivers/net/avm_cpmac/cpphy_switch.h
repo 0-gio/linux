@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2009,2010,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,6 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #ifndef _CPPHY_SWITCH_H_
 #define _CPPHY_SWITCH_H_
 
@@ -27,6 +28,7 @@ typedef struct cpmac_device_config_struct {
     unsigned char      FID; /* Tantos-FID / default bit combination for ADM6996 */
     unsigned char      adm_used_bit_combinations;
     unsigned short     vid;
+    unsigned int       external_portset;
     struct net_device *net_device;
 } t_cpmac_device_config;
 
@@ -42,17 +44,16 @@ enum avm_cpmac_mdio_targets {
 typedef struct {
     /* New switch config */
     unsigned char  is_switch;
-    unsigned char  ports;
+    unsigned char  is_being_configured;
+    unsigned char  ports; /* FIXME Already in phy_global_t given */
     unsigned char  cpu_port;
     unsigned char  external_port_offset;    /* Which port is the first external port? */
-    volatile unsigned short is_being_configured;
     unsigned short used_portset;
     unsigned short mii_portmask;
     unsigned short max_vid_groups;
     /*--- unsigned int   used_vidgroup_mask; ---*/
     struct {
         unsigned char  keep_tag_outgoing; /* Tag outgoing packets from this port */
-        unsigned char  use_tag_incoming;  /* Tag incoming packets into this port if untagged */
         unsigned short vid;               /* Tag untagged incoming packets with this VID */
         unsigned short port_vlan_mask;    /* Configured ports for port VLAN */
     } port[AVM_CPMAC_MAX_PORTS];
@@ -62,6 +63,7 @@ typedef struct {
     unsigned short assigned_vids[CPMAC_MAX_ASSIGNED_VIDS];
     unsigned short assigned_vids_count;
     unsigned short map_portset_out[AVM_CPMAC_MAX_PORTSET + 1]; /* assume max. four ports, possibly shifted by one */
+#   if defined(LITTLE_ENDIAN) || defined(BIG_ENDIAN) || defined(__LITTLE_ENDIAN) || defined(__BIG_ENDIAN)
     struct {
         unsigned int   vid       : 12;
         unsigned int   reserved  :  4; 
@@ -71,22 +73,13 @@ typedef struct {
         unsigned int   reserved2 :  1; 
         unsigned int   used      :  1;
     } vidgroup[4097];
+#   endif /*--- #if defined(LITTLE_ENDIAN) || defined(BIG_ENDIAN) || defined(__LITTLE_ENDIAN) || defined(__BIG_ENDIAN) ---*/
     unsigned short map_vid_to_group[4096];
     unsigned char map_port_to_dev[AVM_CPMAC_DEFAULT_PORT + 1];
     unsigned char adm_bitshift;
     unsigned char adm_used_bit_combinations; /* Bit 0 = 00, Bit 1 = 01, Bit 2 = 10, Bit 3 = 11 */
-    unsigned char          use_EMV;
-    unsigned char          devices;
-    t_cpmac_device_config  device[AVM_CPMAC_MAX_DEVS + 1];
-    struct net_device     *olddevs[AVM_CPMAC_MAX_DEVS];
     volatile enum avm_cpmac_mdio_targets mdio_target;
     volatile enum avm_cpmac_magpie_reset magpie_reset;
-    struct {
-        unsigned char enable_ingress;
-        unsigned char enable_egress;
-        unsigned char mirror_from_port;
-        unsigned char mirror_to_port;
-    } mirror_port;
     struct avm_cpmac_config_struct user_given_config;
 
 
@@ -104,5 +97,10 @@ typedef struct {
 #   endif /*--- #ifdef CONFIG_IP_MULTICAST_FASTFORWARD ---*/
 } t_cpphy_switch_config;
 
+void cpphy_switch_device_vlan_change_notify(char *devicename, unsigned short vid);
+unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f, 
+                                            unsigned char                  port);
+void cpphy_switch_unregister_ffw_port(unsigned char port);
 #endif /*--- #ifndef _CPPHY_SWITCH_H_ ---*/
+
 

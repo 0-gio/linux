@@ -1,1 +1,1 @@
-cmd_net/802/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o net/802/built-in.o net/802/p8022.o net/802/psnap.o net/802/stp.o 
+cmd_net/802/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/802/built-in.o net/802/p8022.o net/802/psnap.o net/802/stp.o 
