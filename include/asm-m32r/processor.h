@@ -14,7 +14,6 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/config.h>
 #include <asm/cache.h>
 #include <asm/ptrace.h>  /* pt_regs */
 
@@ -59,6 +58,11 @@ extern struct cpuinfo_m32r cpu_data[];
 #define TASK_SIZE  (0x80000000UL)
 #else
 #define TASK_SIZE  (0x00400000UL)
+#endif
+
+#ifdef __KERNEL__
+#define STACK_TOP	TASK_SIZE
+#define STACK_TOP_MAX	STACK_TOP
 #endif
 
 /* This decides where the kernel will search for a free chunk of vm

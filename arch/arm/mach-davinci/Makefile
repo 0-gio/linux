@@ -3,11 +3,9 @@
 #
 #
 
+# Common objects
+obj-y 			:= time.o irq.o clock.o serial.o io.o id.o psc.o \
+			   gpio.o mux.o devices.o usb.o
 
-# Object file lists.
-
-obj-y 				:= time.o arch.o irq.o dma.o serial_davinci.o dma_osdep.o
-
-ifeq ($(CONFIG_LEDS),y)
-obj-$(CONFIG_MACH_DAVINCI_EVM)		+= leds-evm.o
-endif
+# Board specific
+obj-$(CONFIG_MACH_DAVINCI_EVM)  += board-evm.o

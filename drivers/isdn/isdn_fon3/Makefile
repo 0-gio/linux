@@ -1,1 +1,0 @@
-/home/mpommerenke/GPL/GPL/kernel_8mb_26_build/kernel/linux-2.6.13.1/drivers/isdn/isdn_fon3/./Makefile.26

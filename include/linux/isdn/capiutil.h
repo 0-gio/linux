@@ -118,7 +118,6 @@ typedef struct {
 	__u16 FacilitySelector;
 	__u16 Flags;
 	__u32 Function;
-	_cstruct Globalconfiguration;
 	_cstruct HLC;
 	__u16 Info;
 	_cstruct InfoElement;
@@ -133,7 +132,6 @@ typedef struct {
 	__u16 Reason_B3;
 	__u16 Reject;
 	_cstruct Useruserdata;
-	_cstruct SendingComplete;
 
 	/* intern */
 	unsigned l, p;
@@ -176,9 +174,25 @@ char *capi_info2str(__u16 reason);
 /*
  * Debugging / Tracing functions
  */
+
 char *capi_cmd2str(__u8 cmd, __u8 subcmd);
-char *capi_cmsg2str(_cmsg * cmsg);
-char *capi_message2str(__u8 * msg);
+
+typedef struct {
+	u_char	*buf;
+	u_char	*p;
+	size_t	size;
+	size_t	pos;
+} _cdebbuf;
+
+#define	CDEBUG_SIZE	1024
+#define	CDEBUG_GSIZE	4096
+
+void cdebbuf_free(_cdebbuf *cdb);
+int cdebug_init(void);
+void cdebug_exit(void);
+
+_cdebbuf *capi_cmsg2str(_cmsg *cmsg);
+_cdebbuf *capi_message2str(__u8 *msg);
 
 /*-----------------------------------------------------------------------*/
 
@@ -244,16 +258,13 @@ static inline void capi_fill_ALERT_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Message
 				       _cstruct BChannelinformation,
 				       _cstruct Keypadfacility,
 				       _cstruct Useruserdata,
-				       _cstruct Facilitydataarray,
-				       _cstruct SendingComplete
-                       )
+				       _cstruct Facilitydataarray)
 {
 	capi_cmsg_header(cmsg, ApplId, 0x01, 0x80, Messagenumber, adr);
 	cmsg->BChannelinformation = BChannelinformation;
 	cmsg->Keypadfacility = Keypadfacility;
 	cmsg->Useruserdata = Useruserdata;
 	cmsg->Facilitydataarray = Facilitydataarray;
-	cmsg->SendingComplete = SendingComplete;
 }
 
 static inline void capi_fill_CONNECT_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Messagenumber,
@@ -269,16 +280,13 @@ static inline void capi_fill_CONNECT_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Messa
 					 _cstruct B1configuration,
 					 _cstruct B2configuration,
 					 _cstruct B3configuration,
-					 _cstruct Globalconfiguration,
 					 _cstruct BC,
 					 _cstruct LLC,
 					 _cstruct HLC,
 					 _cstruct BChannelinformation,
 					 _cstruct Keypadfacility,
 					 _cstruct Useruserdata,
-					 _cstruct Facilitydataarray,
-					 _cstruct SendingComplete
-                     )
+					 _cstruct Facilitydataarray)
 {
 
 	capi_cmsg_header(cmsg, ApplId, 0x02, 0x80, Messagenumber, adr);
@@ -293,7 +301,6 @@ static inline void capi_fill_CONNECT_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Messa
 	cmsg->B1configuration = B1configuration;
 	cmsg->B2configuration = B2configuration;
 	cmsg->B3configuration = B3configuration;
-	cmsg->Globalconfiguration = Globalconfiguration;
 	cmsg->BC = BC;
 	cmsg->LLC = LLC;
 	cmsg->HLC = HLC;
@@ -301,7 +308,6 @@ static inline void capi_fill_CONNECT_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Messa
 	cmsg->Keypadfacility = Keypadfacility;
 	cmsg->Useruserdata = Useruserdata;
 	cmsg->Facilitydataarray = Facilitydataarray;
-	cmsg->SendingComplete = SendingComplete;
 }
 
 static inline void capi_fill_DATA_B3_REQ(_cmsg * cmsg, __u16 ApplId, __u16 Messagenumber,
@@ -374,8 +380,7 @@ static inline void capi_fill_SELECT_B_PROTOCOL_REQ(_cmsg * cmsg, __u16 ApplId, _
 						   __u16 B3protocol,
 						_cstruct B1configuration,
 						_cstruct B2configuration,
-						_cstruct B3configuration,
-						_cstruct Globalconfiguration)
+						_cstruct B3configuration)
 {
 
 	capi_cmsg_header(cmsg, ApplId, 0x41, 0x80, Messagenumber, adr);
@@ -385,7 +390,6 @@ static inline void capi_fill_SELECT_B_PROTOCOL_REQ(_cmsg * cmsg, __u16 ApplId, _
 	cmsg->B1configuration = B1configuration;
 	cmsg->B2configuration = B2configuration;
 	cmsg->B3configuration = B3configuration;
-	cmsg->Globalconfiguration = Globalconfiguration;
 }
 
 static inline void capi_fill_CONNECT_RESP(_cmsg * cmsg, __u16 ApplId, __u16 Messagenumber,
@@ -397,7 +401,6 @@ static inline void capi_fill_CONNECT_RESP(_cmsg * cmsg, __u16 ApplId, __u16 Mess
 					  _cstruct B1configuration,
 					  _cstruct B2configuration,
 					  _cstruct B3configuration,
-					  _cstruct Globalconfiguration,
 					  _cstruct ConnectedNumber,
 					  _cstruct ConnectedSubaddress,
 					  _cstruct LLC,
@@ -414,7 +417,6 @@ static inline void capi_fill_CONNECT_RESP(_cmsg * cmsg, __u16 ApplId, __u16 Mess
 	cmsg->B1configuration = B1configuration;
 	cmsg->B2configuration = B2configuration;
 	cmsg->B3configuration = B3configuration;
-	cmsg->Globalconfiguration = Globalconfiguration;
 	cmsg->ConnectedNumber = ConnectedNumber;
 	cmsg->ConnectedSubaddress = ConnectedSubaddress;
 	cmsg->LLC = LLC;
