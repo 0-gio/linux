@@ -108,12 +108,6 @@ config SQUASHFS_XATTR
 
 	  If unsure, say N.
 
-config SQUASHFS_LZMA
-	bool "Include support for LZMA compressed file systems"
-	depends on SQUASHFS
-	select DECOMPRESS_LZMA
-	select DECOMPRESS_LZMA_NEEDED
-
 config SQUASHFS_ZLIB
 	bool "Include support for ZLIB compressed file systems"
 	depends on SQUASHFS
@@ -229,3 +223,11 @@ config SQUASHFS_FRAGMENT_CACHE_SIZE
 
 	  Note there must be at least one cached fragment.  Anything
 	  much more than three will probably not make much difference.
+
+config SQUASHFS_DISABLE_READAHEAD
+        bool "Disable readahead on SquashFS"
+        depends on SQUASHFS
+        default n
+        help
+          The SquashFS performance could be improved in the some cases
+          by disabling readahead functionality.

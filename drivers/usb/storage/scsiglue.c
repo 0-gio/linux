@@ -298,7 +298,7 @@ static int slave_configure(struct scsi_device *sdev)
 	} else {
 
 		/*
-		 * Non-disk-type devices don't need to blacklist any pages
+		 * Non-disk-type devices don't need to ignore any pages
 		 * or to force 192-byte transfer lengths for MODE SENSE.
 		 * But they do need to use MODE SENSE(10).
 		 */
@@ -370,8 +370,8 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 
 	/* check for state-transition errors */
 	if (us->srb != NULL) {
-		printk(KERN_ERR "usb-storage: Error in %s: us->srb = %p\n",
-			__func__, us->srb);
+		dev_err(&us->pusb_intf->dev,
+			"Error in %s: us->srb = %p\n", __func__, us->srb);
 		return SCSI_MLQUEUE_HOST_BUSY;
 	}
 
@@ -393,7 +393,6 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 	}
 
 	/* enqueue the command and wake up the control thread */
-	srb->scsi_done = done;
 	us->srb = srb;
 	complete(&us->cmnd_ready);
 
@@ -602,37 +601,8 @@ static ssize_t max_sectors_store(struct device *dev, struct device_attribute *at
 }
 static DEVICE_ATTR_RW(max_sectors);
 
-#if defined(CONFIG_AVM_USB_PM)
-/* Output routine for the sysfs max_spinup_ms file */
-static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct us_data *us = host_to_us(dev_to_shost(dev));
-
-	return sprintf(buf, "%u\n", us->max_spinup_ms);
-}
-
-/* Input routine for the sysfs max_sectors file */
-static ssize_t max_spinup_ms_store(struct device *dev, struct device_attribute *attr, const char *buf,
-		size_t count)
-{
-	struct us_data *us = host_to_us(dev_to_shost(dev));
-	unsigned int ms;
-
-	if (sscanf(buf, "%u", &ms) > 0) {
-		us->max_spinup_ms = ms;
-		return count;
-	}
-	return -EINVAL;
-}
-
-static DEVICE_ATTR_RW(max_spinup_ms);
-#endif
-
 static struct device_attribute *sysfs_device_attr_list[] = {
 	&dev_attr_max_sectors,
-#if defined(CONFIG_AVM_USB_PM)
-	&dev_attr_max_spinup_ms,
-#endif
 	NULL,
 };
 

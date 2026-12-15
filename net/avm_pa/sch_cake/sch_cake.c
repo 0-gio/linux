@@ -425,7 +425,6 @@ static const u8 besteffort[] = {
 /* tin priority order for stats dumping */
 
 static const u8 normal_order[] = {0, 1, 2, 3, 4, 5, 6, 7};
-static const u8 inverse_order[] = {7, 6, 5, 4, 3, 2, 1, 0};
 static const u8 bulk_order[] = {1, 0, 2, 3};
 
 #define REC_INV_SQRT_CACHE (16)
@@ -1632,7 +1631,7 @@ static u32 cake_calc_overhead(struct cake_sched_data *q, u32 len, u32 off)
 	if (q->min_netlen > len)
 		q->min_netlen = len;
 
-	len = clamp((int)len + q->rate_overhead, 0, 0xffff);
+	len += q->rate_overhead;
 
 	if (len < q->rate_mpu)
 		len = q->rate_mpu;
@@ -2798,69 +2797,6 @@ static int cake_config_diffserv8(struct Qdisc *sch)
 	return 0;
 }
 
-/* AVM Changeset
- * Prioritizes packets according to the AVM packet priority, i.e.:
- * skb->priority       tin_index
- *     1                   7
- *     2                   6
- *     3                   5
- *     4                   4
- *     5                   3
- *     6                   2
- *     7                   1
- *     8                   0
- *
- * NOTE: this yields an inconsistency with the output of qdisc stats.
- * There, the tin corresponds to the skb->priority-1
- */
-static int cake_config_fritzserv8(struct Qdisc *sch)
-{
-/*     Pruned list of traffic classes for typical applications:
- *
- *             Network Control          (CS6, CS7)
- *             Minimum Latency          (EF, VA, CS5, CS4)
- *             Interactive Shell        (CS2, TOS1)
- *             Low Latency Transactions (AF2x, TOS4)
- *             Video Streaming          (AF4x, AF3x, CS3)
- *             Bog Standard             (CS0 etc.)
- *             High Throughput          (AF1x, TOS2)
- *             Background Traffic       (CS1)
- *
- *             Total 8 traffic classes.
- */
-
-	struct cake_sched_data *q = qdisc_priv(sch);
-	u32 mtu = psched_mtu(qdisc_dev(sch));
-	u64 rate = q->rate_bps;
-	u32 quantum = 256;
-	u32 i;
-
-	q->tin_cnt = 8;
-
-	/* codepoint to class mapping */
-	q->tin_index = diffserv8;
-	q->tin_order = inverse_order;
-
-	/* class characteristics */
-	for (i = 0; i < q->tin_cnt; i++) {
-		struct cake_tin_data *b = &q->tins[i];
-
-		cake_set_rate(b, rate, mtu, us_to_ns(q->target),
-				us_to_ns(q->interval));
-
-		b->tin_quantum = max_t(u16, 1U, quantum);
-
-		/* calculate next class's parameters */
-		rate  *= 7;
-		rate >>= 3;
-
-		quantum  *= 3;
-		quantum >>= 1;
-	}
-
-	return 0;
-}
-
 static int cake_config_diffserv4(struct Qdisc *sch)
 {
 /*  Further pruned list of traffic classes for four-class system:
@@ -2953,10 +2889,6 @@ static void cake_reconfigure(struct Qdisc *sch)
 
 	case CAKE_DIFFSERV_DIFFSERV8:
 		ft = cake_config_diffserv8(sch);
-		break;
-
-	case CAKE_DIFFSERV_FRITZSERV8:
-		ft = cake_config_fritzserv8(sch);
 		break;
 
 	case CAKE_DIFFSERV_DIFFSERV4:

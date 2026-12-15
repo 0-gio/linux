@@ -7,6 +7,11 @@
  *	Lennert Buytenhek		<buytenh@gnu.org>
  */
 
+/* 
+ * Includes Intel Corporation's changes/modifications dated: 2011, 2018.
+ * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
+ */
+
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
@@ -15,11 +20,8 @@
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
-#include "ecnt_br.h"
+#include <linux/ti_hil.h>
 #include "br_private.h"
-#include <ecnt_hook/ecnt_hook_net.h>
-
-#include <avm/pa/avm_pa.h>
 
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
@@ -29,7 +31,7 @@ static inline int should_deliver(const struct net_bridge_port *p,
 
 	vg = nbp_vlan_group_rcu(p);
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		br_allowed_egress(vg, skb) && p->state == BR_STATE_FORWARDING &&
+		p->state == BR_STATE_FORWARDING && br_allowed_egress(vg, skb) &&
 		nbp_switchdev_allowed_egress(p, skb) &&
 		!br_skb_isolated(p, skb);
 }
@@ -43,8 +45,7 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 	br_drop_fake_rtable(skb);
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL &&
-	    (skb->protocol == htons(ETH_P_8021Q) ||
-	     skb->protocol == htons(ETH_P_8021AD))) {
+	    eth_type_vlan(skb->protocol)) {
 		int depth;
 
 		if (!vlan_get_protocol_and_depth(skb, skb->protocol, &depth))
@@ -52,6 +53,8 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 
 		skb_set_network_header(skb, depth);
 	}
+
+	br_switchdev_frame_set_offload_fwd_mark(skb);
 
 	dev_queue_xmit(skb);
 
@@ -81,6 +84,11 @@ static void __br_forward(const struct net_bridge_port *to,
 	struct net *net;
 	int br_hook;
 
+	/* Mark the skb for forwarding offload early so that br_handle_vlan()
+	 * can know whether to pop the VLAN header on egress or keep it.
+	 */
+	nbp_switchdev_frame_mark_tx_fwd_offload(to, skb);
+
 	vg = nbp_vlan_group_rcu(to);
 	skb = br_handle_vlan(to->br, to, vg, skb);
 	if (!skb)
@@ -109,8 +117,7 @@ static void __br_forward(const struct net_bridge_port *to,
 		net = dev_net(skb->dev);
 		indev = NULL;
 	}
-	if (1 == ecnt_br_drop_1905_discovery_hook(indev, skb))
-		return;
+
 	NF_HOOK(NFPROTO_BRIDGE, br_hook,
 		net, NULL, skb, indev, skb->dev,
 		br_forward_finish);
@@ -143,9 +150,6 @@ static int deliver_clone(const struct net_bridge_port *prev,
 void br_forward(const struct net_bridge_port *to,
 		struct sk_buff *skb, bool local_rcv, bool local_orig)
 {
-	struct net_data_s net_data;
-	int ret = 0;
-
 	if (unlikely(!to))
 		goto out;
 
@@ -157,14 +161,6 @@ void br_forward(const struct net_bridge_port *to,
 		if (unlikely(!backup_port))
 			goto out;
 		to = backup_port;
-	}
-
-	net_data.pskb = &skb;
-	ret = ECNT_BR_FORWARD_HOOK(ECNT_BR_FORWARD_BR_FORWARD, &net_data); /*ecnt_dp_hook*/
-	if (ECNT_RETURN == ret) {
-		return;
-	} else if (ECNT_RETURN_DROP == ret) {
-		goto out;
 	}
 
 	if (should_deliver(to, skb)) {
@@ -191,9 +187,7 @@ static struct net_bridge_port *maybe_deliver(
 	if (!should_deliver(p, skb))
 		return prev;
 
-	/*ecnt_dp_hook*/
-	if (ECNT_RETURN_DROP == ecnt_br_multicast_flood_check_bind_inline_hook(skb, p))
-		return prev;
+	nbp_switchdev_frame_mark_tx_fwd_to_hwdom(p, skb);
 
 	if (!prev)
 		goto out;
@@ -213,20 +207,13 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 {
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
-	struct net_data_s net_data;
-	int ret = 0;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
+#endif// CONFIG_TI_PACKET_PROCESSOR
 
-	avm_pa_do_not_accelerate(skb);
-
-	net_data.pskb = &skb;
-	ret = ECNT_BR_FORWARD_HOOK(ECNT_BR_FORWARD_BR_FLOOD, &net_data); /*ecnt_dp_hook*/
-	if (ECNT_RETURN == ret) {
-		return;
-	} else if (ECNT_RETURN_DROP == ret) {
-		goto out;
-	}
-
-	ecnt_br_flood_inline_hook(br, skb);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
+#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off, nor
@@ -305,40 +292,47 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 }
 
 /* called with rcu_read_lock */
-extern int isWiFiInterface(struct net_device *dev);
 void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 			struct sk_buff *skb,
+			struct net_bridge_mcast *brmctx,
 			bool local_rcv, bool local_orig)
 {
-	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
-	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port_group *p;
+	bool allow_mode_include = true;
 	struct hlist_node *rp;
 
-	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
-	p = mdst ? rcu_dereference(mdst->ports) : NULL;
+	rp = br_multicast_get_first_rport_node(brmctx, skb);
+
+	if (mdst) {
+		p = rcu_dereference(mdst->ports);
+		if (br_multicast_should_handle_mode(brmctx, mdst->addr.proto) &&
+		    br_multicast_is_star_g(&mdst->addr))
+			allow_mode_include = false;
+	} else {
+		p = NULL;
+	}
+
 	while (p || rp) {
 		struct net_bridge_port *port, *lport, *rport;
 
-		lport = p ? p->port : NULL;
-		rport = hlist_entry_safe(rp, struct net_bridge_port, rlist);
+		lport = p ? p->key.port : NULL;
+		rport = br_multicast_rport_from_node_skb(rp, skb);
 
 		if ((unsigned long)lport > (unsigned long)rport) {
 			port = lport;
 
-			if (!isWiFiInterface(port->dev) && (port->flags & BR_MULTICAST_TO_UNICAST)) {
+			if (port->flags & BR_MULTICAST_TO_UNICAST) {
 				maybe_deliver_addr(lport, skb, p->eth_addr,
 						   local_orig);
 				goto delivered;
 			}
+			if ((!allow_mode_include &&
+			     p->filter_mode == MCAST_INCLUDE) ||
+			    (p->flags & MDB_PG_FLAGS_BLOCKED))
+				goto delivered;
 		} else {
 			port = rport;
-		}
-
-		/*ecnt_dp_hook*/
-		if (ecnt_br_multicast_flood_igmp3_inline_hook(skb, mdst, br, prev, port) != ECNT_CONTINUE) {
-			goto delivered;
 		}
 
 		prev = maybe_deliver(prev, port, skb, local_orig);
@@ -361,9 +355,6 @@ delivered:
 	return;
 
 out:
-	if (ECNT_RETURN == ecnt_br_multicast_flood_inline_hook(skb, local_rcv))
-		return;
-
 	if (!local_rcv)
 		kfree_skb(skb);
 }

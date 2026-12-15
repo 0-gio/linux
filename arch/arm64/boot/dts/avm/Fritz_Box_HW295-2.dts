@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: GPL-2.0-only
-
-/dts-v1/;
-
-#include "hw295-2.dtsi"

@@ -67,14 +67,11 @@ static const struct squashfs_decompressor *decompressor[] = {
 	&squashfs_lz4_comp_ops,
 	&squashfs_lzo_comp_ops,
 	&squashfs_xz_comp_ops,
-#ifdef CONFIG_SQUASHFS_LZMA
-	&squashfs_lzma_comp_ops,
-#else
 	&squashfs_lzma_unsupported_comp_ops,
-#endif
 	&squashfs_zstd_comp_ops,
 	&squashfs_unknown_comp_ops
 };
+
 
 const struct squashfs_decompressor *squashfs_lookup_decompressor(int id)
 {

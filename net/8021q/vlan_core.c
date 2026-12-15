@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0
+/*
+ * Includes Maxlinear's changes dated: 2023.
+ * Changed portions - Copyright © 2023, MaxLinear, Inc.
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/netpoll.h>
 #include <linux/export.h>
-#include "ecnt_vlan.h"
+#include <net/gro.h>
 #include "vlan.h"
-#include <ecnt_hook/ecnt_hook_net.h>
 
 bool vlan_do_receive(struct sk_buff **skbp)
 {
@@ -17,13 +23,8 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	struct vlan_pcpu_stats *rx_stats;
 
 	vlan_dev = vlan_find_dev(skb->dev, vlan_proto, vlan_id);
-	if (!vlan_dev) {
-		int ret;
-		ret = ecnt_vlan_receive_inline_hook(skbp, vlan_proto);
-		if (ret != ECNT_CONTINUE)
-			return true;
+	if (!vlan_dev)
 		return false;
-	}
 
 	skb = *skbp = skb_share_check(skb, GFP_ATOMIC);
 	if (unlikely(!skb))
@@ -35,13 +36,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		return false;
 	}
 
-	struct net_data_s net_data;
-	net_data.pskb = &skb;
-	net_data.vlan_skb_rcv_data.orig_dev = skb->dev;
-	net_data.vlan_skb_rcv_data.vlan_dev = vlan_dev;
-	net_data.vlan_skb_rcv_data.ptype = skb->pkt_type;
-	ECNT_VLAN_DO_RCV_HOOK(ECNT_VLAN_SKB_RECV, &net_data);
-
 	skb->dev = vlan_dev;
 	if (unlikely(skb->pkt_type == PACKET_OTHERHOST)) {
 		/* Our lower layer thinks this is not local, let's make sure.
@@ -50,8 +44,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		if (ether_addr_equal_64bits(eth_hdr(skb)->h_dest, vlan_dev->dev_addr))
 			skb->pkt_type = PACKET_HOST;
 	}
-
-	ecnt_vlan_vxlan_rx(skb, vlan_dev);
 
 	if (!(vlan_dev_priv(vlan_dev)->flags & VLAN_FLAG_REORDER_HDR) &&
 	    !netif_is_macvlan_port(vlan_dev) &&
@@ -74,6 +66,17 @@ bool vlan_do_receive(struct sk_buff **skbp)
 
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
 	__vlan_hwaccel_clear_tag(skb);
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/* 
+	 * Need to save the vpid vlan_tci before it will erased
+	 * We will use it later in the ingress hook to reproduce 
+	 * the vlan_tci of the real internal vpid's Vlan. 
+	 */
+	if (IS_VLAN_VALID(skb->vpid_vlan_tci & VLAN_VID_MASK))
+		skb->parent_vpid_vlan_tci = skb->vpid_vlan_tci;
+	skb->vpid_vlan_tci = skb_vlan_tag_get(skb);
+#endif
 
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
 
@@ -375,9 +378,8 @@ static void __vlan_vid_del(struct vlan_info *vlan_info,
 	int err;
 
 	err = vlan_kill_rx_filter_info(dev, proto, vid);
-	if (err)
-		pr_warn("failed to kill vid %04x/%d for device %s\n",
-			proto, vid, dev->name);
+	if (err && dev->reg_state != NETREG_UNREGISTERING)
+		netdev_warn(dev, "failed to kill vid %04x/%d\n", proto, vid);
 
 	list_del(&vid_info->list);
 	kfree(vid_info);
@@ -499,10 +501,9 @@ static struct sk_buff *vlan_gro_receive(struct list_head *head,
 
 	type = vhdr->h_vlan_encapsulated_proto;
 
-	rcu_read_lock();
 	ptype = gro_find_receive_by_type(type);
 	if (!ptype)
-		goto out_unlock;
+		goto out;
 
 	flush = 0;
 
@@ -519,10 +520,11 @@ static struct sk_buff *vlan_gro_receive(struct list_head *head,
 
 	skb_gro_pull(skb, sizeof(*vhdr));
 	skb_gro_postpull_rcsum(skb, vhdr, sizeof(*vhdr));
-	pp = call_gro_receive(ptype->callbacks.gro_receive, head, skb);
 
-out_unlock:
-	rcu_read_unlock();
+	pp = indirect_call_gro_receive_inet(ptype->callbacks.gro_receive,
+					    ipv6_gro_receive, inet_gro_receive,
+					    head, skb);
+
 out:
 	skb_gro_flush_final(skb, pp, flush);
 
@@ -536,12 +538,12 @@ static int vlan_gro_complete(struct sk_buff *skb, int nhoff)
 	struct packet_offload *ptype;
 	int err = -ENOENT;
 
-	rcu_read_lock();
 	ptype = gro_find_complete_by_type(type);
 	if (ptype)
-		err = ptype->callbacks.gro_complete(skb, nhoff + sizeof(*vhdr));
+		err = INDIRECT_CALL_INET(ptype->callbacks.gro_complete,
+					 ipv6_gro_complete, inet_gro_complete,
+					 skb, nhoff + sizeof(*vhdr));
 
-	rcu_read_unlock();
 	return err;
 }
 

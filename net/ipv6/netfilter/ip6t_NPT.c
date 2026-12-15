@@ -11,12 +11,6 @@
 #include <linux/netfilter_ipv6.h>
 #include <linux/netfilter_ipv6/ip6t_NPT.h>
 #include <linux/netfilter/x_tables.h>
-#include "ecnt_netfilter_ipv6.h"
-
-static void ip6t_npt_destroy(const struct xt_tgdtor_param *par)
-{
-	nf_ct_netns_put(par->net, par->family);
-}
 
 static int ip6t_npt_checkentry(const struct xt_tgchk_param *par)
 {
@@ -39,7 +33,7 @@ static int ip6t_npt_checkentry(const struct xt_tgchk_param *par)
 	dst_sum = csum_partial(&npt->dst_pfx.in6, sizeof(npt->dst_pfx.in6), 0);
 
 	npt->adjustment = ~csum_fold(csum_sub(src_sum, dst_sum));
-	return nf_ct_netns_get(par->net, par->family);
+	return 0;
 }
 
 static bool ip6t_npt_map_pfx(const struct ip6t_npt_tginfo *npt,
@@ -83,10 +77,28 @@ static bool ip6t_npt_map_pfx(const struct ip6t_npt_tginfo *npt,
 	return true;
 }
 
+static struct ipv6hdr *icmpv6_bounced_ipv6hdr(struct sk_buff *skb,
+					      struct ipv6hdr *_bounced_hdr)
+{
+	if (ipv6_hdr(skb)->nexthdr != IPPROTO_ICMPV6)
+		return NULL;
+
+	if (!icmpv6_is_err(icmp6_hdr(skb)->icmp6_type))
+		return NULL;
+
+	return skb_header_pointer(skb,
+				  skb_transport_offset(skb) + sizeof(struct icmp6hdr),
+				  sizeof(struct ipv6hdr),
+				  _bounced_hdr);
+}
+
 static unsigned int
 ip6t_snpt_tg(struct sk_buff *skb, const struct xt_action_param *par)
 {
 	const struct ip6t_npt_tginfo *npt = par->targinfo;
+	struct ipv6hdr _bounced_hdr;
+	struct ipv6hdr *bounced_hdr;
+	struct in6_addr bounced_pfx;
 
 	if (!ip6t_npt_map_pfx(npt, &ipv6_hdr(skb)->saddr)) {
 		icmpv6_send(skb, ICMPV6_PARAMPROB, ICMPV6_HDR_FIELD,
@@ -94,7 +106,13 @@ ip6t_snpt_tg(struct sk_buff *skb, const struct xt_action_param *par)
 		return NF_DROP;
 	}
 
-	enct_ip6t_snpt_tg_inline_hook(skb);
+	/* rewrite dst addr of bounced packet which was sent to dst range */
+	bounced_hdr = icmpv6_bounced_ipv6hdr(skb, &_bounced_hdr);
+	if (bounced_hdr) {
+		ipv6_addr_prefix(&bounced_pfx, &bounced_hdr->daddr, npt->src_pfx_len);
+		if (ipv6_addr_cmp(&bounced_pfx, &npt->src_pfx.in6) == 0)
+			ip6t_npt_map_pfx(npt, &bounced_hdr->daddr);
+	}
 
 	return XT_CONTINUE;
 }
@@ -103,41 +121,51 @@ static unsigned int
 ip6t_dnpt_tg(struct sk_buff *skb, const struct xt_action_param *par)
 {
 	const struct ip6t_npt_tginfo *npt = par->targinfo;
+	struct ipv6hdr _bounced_hdr;
+	struct ipv6hdr *bounced_hdr;
+	struct in6_addr bounced_pfx;
 
 	if (!ip6t_npt_map_pfx(npt, &ipv6_hdr(skb)->daddr)) {
 		icmpv6_send(skb, ICMPV6_PARAMPROB, ICMPV6_HDR_FIELD,
 			    offsetof(struct ipv6hdr, daddr));
 		return NF_DROP;
 	}
+
+	/* rewrite src addr of bounced packet which was sent from dst range */
+	bounced_hdr = icmpv6_bounced_ipv6hdr(skb, &_bounced_hdr);
+	if (bounced_hdr) {
+		ipv6_addr_prefix(&bounced_pfx, &bounced_hdr->saddr, npt->src_pfx_len);
+		if (ipv6_addr_cmp(&bounced_pfx, &npt->src_pfx.in6) == 0)
+			ip6t_npt_map_pfx(npt, &bounced_hdr->saddr);
+	}
+
 	return XT_CONTINUE;
 }
 
 static struct xt_target ip6t_npt_target_reg[] __read_mostly = {
 	{
-		.name = "SNPT",
-		.table = "mangle",
-		.target = ip6t_snpt_tg,
-		.targetsize = sizeof(struct ip6t_npt_tginfo),
-		.usersize = offsetof(struct ip6t_npt_tginfo, adjustment),
-		.checkentry = ip6t_npt_checkentry,
-		.destroy = ip6t_npt_destroy,
-		.family = NFPROTO_IPV6,
-		.hooks = (1 << NF_INET_LOCAL_IN) |
-			 (1 << NF_INET_POST_ROUTING),
-		.me = THIS_MODULE,
+		.name		= "SNPT",
+		.table		= "mangle",
+		.target		= ip6t_snpt_tg,
+		.targetsize	= sizeof(struct ip6t_npt_tginfo),
+		.usersize	= offsetof(struct ip6t_npt_tginfo, adjustment),
+		.checkentry	= ip6t_npt_checkentry,
+		.family		= NFPROTO_IPV6,
+		.hooks		= (1 << NF_INET_LOCAL_IN) |
+				  (1 << NF_INET_POST_ROUTING),
+		.me		= THIS_MODULE,
 	},
 	{
-		.name = "DNPT",
-		.table = "mangle",
-		.target = ip6t_dnpt_tg,
-		.targetsize = sizeof(struct ip6t_npt_tginfo),
-		.usersize = offsetof(struct ip6t_npt_tginfo, adjustment),
-		.checkentry = ip6t_npt_checkentry,
-		.destroy = ip6t_npt_destroy,
-		.family = NFPROTO_IPV6,
-		.hooks = (1 << NF_INET_PRE_ROUTING) |
-			 (1 << NF_INET_LOCAL_OUT),
-		.me = THIS_MODULE,
+		.name		= "DNPT",
+		.table		= "mangle",
+		.target		= ip6t_dnpt_tg,
+		.targetsize	= sizeof(struct ip6t_npt_tginfo),
+		.usersize	= offsetof(struct ip6t_npt_tginfo, adjustment),
+		.checkentry	= ip6t_npt_checkentry,
+		.family		= NFPROTO_IPV6,
+		.hooks		= (1 << NF_INET_PRE_ROUTING) |
+				  (1 << NF_INET_LOCAL_OUT),
+		.me		= THIS_MODULE,
 	},
 };
 
